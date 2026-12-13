@@ -1,0 +1,5 @@
+model name	: AMD EPYC 9V74 80-Core Processor
+Python 3.12.16 | Linux x86_64 | n=30 por operação; sem E/S
+validacao: p50=3.542 ms, p95=3.803 ms, max=4.022 ms
+exportacao_13: p50=0.813 ms, p95=0.833 ms, max=0.833 ms
+contato_6x: p50=26.199 ms, p95=39.438 ms, max=41.679 ms

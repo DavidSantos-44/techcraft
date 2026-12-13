@@ -1,0 +1,180 @@
+{
+  "grade": "16x16",
+  "alfa": "binário",
+  "rampas": 7,
+  "cores_paleta": 35,
+  "contato_sha256": "6a4d6f4353e50ac321704b1fad6c73047b050023d9cfe85cce838d4f2d7a86dc",
+  "icones": [
+    {
+      "id": "engrenagem",
+      "largura": 14,
+      "altura": 14,
+      "opacos": 144,
+      "transparentes": 112,
+      "cores": 7,
+      "borda_pixels": 56,
+      "borda_tons_1_2": 50,
+      "furos_em_pixels": [
+        4
+      ],
+      "png_sha256": "5cc9bd0c3f806b7bc245064f2a85514c50312ce9b4b79d56ee6fe015ed53a442"
+    },
+    {
+      "id": "eixo",
+      "largura": 14,
+      "altura": 14,
+      "opacos": 89,
+      "transparentes": 167,
+      "cores": 9,
+      "borda_pixels": 33,
+      "borda_tons_1_2": 33,
+      "furos_em_pixels": [],
+      "png_sha256": "96445dc86bc183e7ced4029031a94def7724c67eaa18f9f3e19766e4a6f277f6"
+    },
+    {
+      "id": "correia",
+      "largura": 13,
+      "altura": 13,
+      "opacos": 94,
+      "transparentes": 162,
+      "cores": 4,
+      "borda_pixels": 56,
+      "borda_tons_1_2": 45,
+      "furos_em_pixels": [
+        32
+      ],
+      "png_sha256": "66695352c01c4e6b84eae6f0d52e3698c45f609b71a8dafad50b0c152865fcb4"
+    },
+    {
+      "id": "roda_dagua",
+      "largura": 14,
+      "altura": 14,
+      "opacos": 116,
+      "transparentes": 140,
+      "cores": 7,
+      "borda_pixels": 76,
+      "borda_tons_1_2": 54,
+      "furos_em_pixels": [
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "png_sha256": "e9a780ce1d3620daeb6c6dee5d76aa10572d3d3bd3680a26850476ce889cdadf"
+    },
+    {
+      "id": "manivela",
+      "largura": 14,
+      "altura": 14,
+      "opacos": 93,
+      "transparentes": 163,
+      "cores": 9,
+      "borda_pixels": 43,
+      "borda_tons_1_2": 43,
+      "furos_em_pixels": [],
+      "png_sha256": "a4b14c86eab5e31ce6d13e0304b74ccb1c78436617c070fe5f8fe2fe4df546c0"
+    },
+    {
+      "id": "placa",
+      "largura": 14,
+      "altura": 12,
+      "opacos": 149,
+      "transparentes": 107,
+      "cores": 5,
+      "borda_pixels": 43,
+      "borda_tons_1_2": 42,
+      "furos_em_pixels": [],
+      "png_sha256": "3ce93cfe517642726c1b8f3d4007a4a400fa3fba8f3bae13b8840a5bb4166467"
+    },
+    {
+      "id": "bobina",
+      "largura": 14,
+      "altura": 14,
+      "opacos": 137,
+      "transparentes": 119,
+      "cores": 10,
+      "borda_pixels": 47,
+      "borda_tons_1_2": 42,
+      "furos_em_pixels": [
+        2
+      ],
+      "png_sha256": "bb357e8ba50bb2ac39a6bb6054fe5ff5c19b826bacd12aba3b6380622e8040a7"
+    },
+    {
+      "id": "conduite",
+      "largura": 13,
+      "altura": 14,
+      "opacos": 76,
+      "transparentes": 180,
+      "cores": 11,
+      "borda_pixels": 35,
+      "borda_tons_1_2": 35,
+      "furos_em_pixels": [],
+      "png_sha256": "c06837a2b57cddbb603f787b4676bed094b11a6479647d921f31a518f99da5f2"
+    },
+    {
+      "id": "terminal",
+      "largura": 14,
+      "altura": 14,
+      "opacos": 168,
+      "transparentes": 88,
+      "cores": 11,
+      "borda_pixels": 46,
+      "borda_tons_1_2": 46,
+      "furos_em_pixels": [],
+      "png_sha256": "4662e294d7ff34f7e625f812725e40027e9feaded179b70a2dc7392741e5697a"
+    },
+    {
+      "id": "motor",
+      "largura": 14,
+      "altura": 14,
+      "opacos": 169,
+      "transparentes": 87,
+      "cores": 8,
+      "borda_pixels": 48,
+      "borda_tons_1_2": 48,
+      "furos_em_pixels": [],
+      "png_sha256": "45c5e890b92cd34e97a15d07c57e27883f87de2bcb660ff112a03b50059e292a"
+    },
+    {
+      "id": "gerador",
+      "largura": 14,
+      "altura": 14,
+      "opacos": 169,
+      "transparentes": 87,
+      "cores": 10,
+      "borda_pixels": 48,
+      "borda_tons_1_2": 48,
+      "furos_em_pixels": [],
+      "png_sha256": "afcbdc77ff514985ee1e542ecceb17aebb42fa24fbb4d70aa8306785d194a7e0"
+    },
+    {
+      "id": "controlador",
+      "largura": 14,
+      "altura": 14,
+      "opacos": 169,
+      "transparentes": 87,
+      "cores": 9,
+      "borda_pixels": 48,
+      "borda_tons_1_2": 48,
+      "furos_em_pixels": [],
+      "png_sha256": "b4618fdd5c0a40e1dc918c1f74aff0747097b7b0158245098ab862a73bb591c6"
+    },
+    {
+      "id": "celula_dados",
+      "largura": 14,
+      "altura": 14,
+      "opacos": 169,
+      "transparentes": 87,
+      "cores": 10,
+      "borda_pixels": 48,
+      "borda_tons_1_2": 48,
+      "furos_em_pixels": [],
+      "png_sha256": "f0369304e497fbcf1eb97d94e3fa163043795e275822526042471ae62b1635bd"
+    }
+  ]
+}
