@@ -1152,15 +1152,17 @@ fn particula(
             Some(ctx.copas[i.min(ctx.copas.len() - 1)])
         }
     };
-    // Folha: rodízio por índice (girando a cada ciclo) garante o
-    // teto de 4 por âncora de verdade — sorteio livre aglomerava
-    // até 40 numa âncora só (revisão do dot na v14).
-    let copa_folha = |indice: usize, ciclo: f64| -> Option<[i32; 3]> {
+    // Folha: índice fixo copas[indice % N] garante o teto de 4
+    // POR copa de verdade, com quantidade <= 4*N. Sorteio livre
+    // aglomerava até 40 numa âncora; rodízio girando pelo ciclo
+    // também falhava (revalidação do dot na v14: com duas copas,
+    // 103/128 amostras acima de 4 numa copa, pico 7), porque o
+    // ciclo difere por índice e o giro desequilibra a divisão.
+    let copa_folha = |indice: usize| -> Option<[i32; 3]> {
         if ctx.copas.is_empty() {
             None
         } else {
-            let giro = (ciclo as i64).rem_euclid(ctx.copas.len() as i64) as usize;
-            Some(ctx.copas[(indice + giro) % ctx.copas.len()])
+            Some(ctx.copas[indice % ctx.copas.len()])
         }
     };
     let centro_copa = |v: [i32; 3]| [v[0] as f32 + 0.5, v[1] as f32 + 0.5, v[2] as f32 + 0.5];
@@ -1171,7 +1173,7 @@ fn particula(
             // abaixo da face inferior (ar garantido pelo contrato),
             // e cai balançando — nunca no céu nem fora da copa ao
             // nascer (98/112 fora na v14, revisão do dot).
-            let voxel = copa_folha(indice, ciclo)?;
+            let voxel = copa_folha(indice)?;
             let x0 = voxel[0] as f32 + 0.05 + u(1) * 0.9;
             let z0 = voxel[2] as f32 + 0.05 + u(2) * 0.9;
             let y0 = voxel[1] as f32 - 0.05 - u(3) * 0.25;
@@ -1824,6 +1826,41 @@ mod testes {
         let n = particulas(7, 8_000_000, [0.0, 139.0, 0.0], &ctx2, &mut buffer);
         let folhas = buffer[..n].iter().filter(|p| p.tipo == TipoParticula::Folha).count();
         assert!(folhas <= 160, "teto global: {folhas}");
+    }
+
+    #[test]
+    fn folha_teto_de_quatro_por_copa_com_duas_copas() {
+        // Regressão da revalidação do dot na v14: o teto de 4 era
+        // global (4*N), não por copa — com duas copas separadas,
+        // 103/128 amostras tinham mais de 4 folhas numa copa só
+        // (pico 7), porque o rodízio girava pelo ciclo de cada
+        // partícula e os ciclos diferem por índice.
+        let duas = [[0, 140, 0], [30, 140, 0]];
+        let ctx = ContextoParticulas {
+            vento: [10.0, 6.0], solar: 1.0, umidade: 0.2,
+            vegetacao: 1.0, altura_solo: 131.0, copas: &duas,
+            ..ContextoParticulas::default()
+        };
+        let mut buffer = vec![Particula::default(); MAX_PARTICULAS];
+        let mut total = 0;
+        for passo in 0..128u64 {
+            let ms = 8_000_000 + passo * 733;
+            let n = particulas(7, ms, [15.0, 139.0, 0.0], &ctx, &mut buffer);
+            let mut por_copa = [0usize; 2];
+            for p in &buffer[..n] {
+                if p.tipo != TipoParticula::Folha {
+                    continue;
+                }
+                total += 1;
+                // Copas separadas por 30 blocos, deriva máxima 1,6:
+                // a copa dona é inequívoca pela distância em X.
+                let dona = if (p.pos[0] - 0.5).abs() < (p.pos[0] - 30.5).abs() { 0 } else { 1 };
+                por_copa[dona] += 1;
+            }
+            assert!(por_copa[0] <= 4 && por_copa[1] <= 4,
+                "teto por copa estourado em ms={ms}: {por_copa:?}");
+        }
+        assert!(total > 100, "teste precisa de folhas de verdade: {total}");
     }
 
     #[test]
