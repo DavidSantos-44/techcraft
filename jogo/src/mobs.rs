@@ -1,0 +1,1686 @@
+//! Mobs simples orientados a dados: passivos diurnos (porco/ovelha),
+//! hostil noturno (zumbi), porco-zumbi infernal e os moradores da vila
+//! (aldeão com profissão/comércio e golem protetor, ver `village.rs`),
+//! IA leve sem pathfinding.
+//!
+//! Orçamento pensado para a GTX 1650: teto baixo de entidades, decisão
+//! de IA por temporizador (não por frame), spawn/despawn por distância
+//! e luz, colisão AABB eixo a eixo igual à do jogador. A casca desenha
+//! os modelos de caixas; aqui é só lógica pura e testável.
+
+use crate::alchemy::{EffectKind, EffectSet};
+use crate::block::{door_info, GRASS, VOID_STONE};
+use crate::endgame::{infernal_fortress_center, Projectile, ProjectileKind};
+use crate::village::{tick_restock, Profession, VillagerData};
+use crate::dimension::Dimension;
+use crate::item::{
+    ItemId, ItemRegistry, ItemStack, ITEM_GOLD_NUGGET, ITEM_RAW_MUTTON, ITEM_RAW_PORK,
+    ITEM_BLAZE_ROD, ITEM_EMERALD, ITEM_ENDER_PEARL, ITEM_IRON_INGOT, ITEM_ROTTEN_FLESH,
+    ITEM_WOOL,
+};
+use crate::math::{Aabb, IVec3, Vec3};
+use crate::world::World;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MobKind {
+    Pig,
+    Sheep,
+    Zombie,
+    /// Porco-zumbi da dimensão infernal: neutro até apanhar.
+    PigZombie,
+    /// Aldeão da vila: profissão, comércio e rotina (village.rs).
+    /// Não dá despawn: a população da vila persiste.
+    Villager,
+    /// Golem protetor da vila: ataca hostis próximos. Sem despawn.
+    Golem,
+    /// Enderman placeholder contido: alto, neutro, agride ao olhar nos
+    /// olhos ou apanhar, teleporta perto do jogador e dropa a pérola
+    /// da progressão final. Nasce de noite no principal e na final.
+    Enderman,
+    /// Blaze da fortaleza infernal: voa/paira e atira bola de fogo;
+    /// dropa a vara (pó de blaze do olho do vazio).
+    Blaze,
+    /// Aranha noturna rápida: olho para veneno/fermentado e linha.
+    Spider,
+    /// Coelho passivo que pula: carne e, raro, pé para salto.
+    Rabbit,
+    /// Ghast infernal voador grande: bola de fogo e lágrima
+    /// (regeneração). Modelo contido, sem explosão que quebra bloco.
+    Ghast,
+    /// Esqueleto wither da fortaleza infernal: alto, escuro, espada
+    /// de pedra; golpe aplica murcha e o crânio é drop raro.
+    WitherSkeleton,
+}
+
+impl MobKind {
+    /// Morador de vila: persiste longe do jogador (congela a IA) em vez
+    /// de dar despawn como mob comum.
+    pub fn is_village_mob(self) -> bool {
+        matches!(self, MobKind::Villager | MobKind::Golem)
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct MobDef {
+    pub kind: MobKind,
+    pub name: &'static str,
+    pub max_health: f32,
+    pub speed: f32,
+    pub half_width: f32,
+    pub height: f32,
+    pub hostile: bool,
+    /// Neutro: só persegue/ataca depois de apanhar (porco-zumbi).
+    pub neutral: bool,
+    /// Dimensão onde este mob nasce.
+    pub home: Dimension,
+    /// Dano por golpe (hostil) e alcance do golpe.
+    pub damage: f32,
+    pub attack_range: f32,
+    pub attack_cooldown_secs: f32,
+    /// Raio em que percebe o jogador (hostil).
+    pub aggro_range: f32,
+    /// Queima sob céu aberto de dia (zumbi).
+    pub burns_in_day: bool,
+    pub xp: (u32, u32),
+    pub drop: (ItemId, u8, u8),
+    /// Segundo drop (ovelha: lã além da carne).
+    pub extra_drop: Option<(ItemId, u8, u8)>,
+}
+
+pub fn mob_def(kind: MobKind) -> MobDef {
+    match kind {
+        MobKind::Pig => MobDef {
+            kind,
+            name: "porco",
+            max_health: 10.0,
+            speed: 1.6,
+            half_width: 0.45,
+            height: 0.9,
+            hostile: false,
+            neutral: false,
+            home: Dimension::Overworld,
+            damage: 0.0,
+            attack_range: 0.0,
+            attack_cooldown_secs: 0.0,
+            aggro_range: 0.0,
+            burns_in_day: false,
+            xp: (1, 3),
+            drop: (ITEM_RAW_PORK, 1, 3),
+            extra_drop: None,
+        },
+        MobKind::Sheep => MobDef {
+            kind,
+            name: "ovelha",
+            max_health: 8.0,
+            speed: 1.5,
+            half_width: 0.45,
+            height: 1.3,
+            hostile: false,
+            neutral: false,
+            home: Dimension::Overworld,
+            damage: 0.0,
+            attack_range: 0.0,
+            attack_cooldown_secs: 0.0,
+            aggro_range: 0.0,
+            burns_in_day: false,
+            xp: (1, 3),
+            drop: (ITEM_WOOL, 1, 1),
+            extra_drop: Some((ITEM_RAW_MUTTON, 1, 2)),
+        },
+        MobKind::Zombie => MobDef {
+            kind,
+            name: "zumbi",
+            max_health: 20.0,
+            speed: 2.3,
+            half_width: 0.3,
+            height: 1.95,
+            hostile: true,
+            neutral: false,
+            home: Dimension::Overworld,
+            damage: 3.0,
+            attack_range: 1.7,
+            attack_cooldown_secs: 1.0,
+            aggro_range: 20.0,
+            burns_in_day: true,
+            xp: (5, 5),
+            drop: (ITEM_ROTTEN_FLESH, 0, 2),
+            // Sem creeper ainda: pólvora rara do zumbi alimenta a TNT.
+            extra_drop: Some((crate::item::ITEM_GUNPOWDER, 0, 1)),
+        },
+        MobKind::Villager => MobDef {
+            kind,
+            name: "aldeao",
+            max_health: 20.0,
+            speed: 2.2,
+            half_width: 0.3,
+            height: 1.95,
+            hostile: false,
+            neutral: false,
+            home: Dimension::Overworld,
+            damage: 0.0,
+            attack_range: 0.0,
+            attack_cooldown_secs: 0.0,
+            aggro_range: 0.0,
+            burns_in_day: false,
+            xp: (0, 0),
+            // Sem drop garantido: esmeralda rara, para matar aldeão não
+            // virar fonte de moeda (comércio é o caminho).
+            drop: (ITEM_EMERALD, 0, 0),
+            extra_drop: None,
+        },
+        MobKind::Golem => MobDef {
+            kind,
+            name: "golem",
+            max_health: 100.0,
+            speed: 2.7,
+            half_width: 0.7,
+            height: 2.7,
+            hostile: false,
+            neutral: false,
+            home: Dimension::Overworld,
+            damage: 7.0,
+            attack_range: 2.4,
+            attack_cooldown_secs: 1.0,
+            aggro_range: 20.0,
+            burns_in_day: false,
+            xp: (0, 0),
+            drop: (ITEM_IRON_INGOT, 3, 5),
+            extra_drop: None,
+        },
+        MobKind::Enderman => MobDef {
+            kind,
+            name: "enderman",
+            max_health: 40.0,
+            speed: 3.2,
+            half_width: 0.3,
+            height: 2.9,
+            hostile: false,
+            neutral: true,
+            home: Dimension::Final,
+            damage: 7.0,
+            attack_range: 1.9,
+            attack_cooldown_secs: 1.0,
+            aggro_range: 32.0,
+            burns_in_day: false,
+            xp: (5, 5),
+            // Pérola garantida nesta fase contida (progressão não pode
+            // depender de sorteio raro para abrir a dimensão final).
+            drop: (ITEM_ENDER_PEARL, 1, 1),
+            extra_drop: None,
+        },
+        MobKind::Blaze => MobDef {
+            kind,
+            name: "blaze",
+            max_health: 20.0,
+            speed: 2.8,
+            half_width: 0.35,
+            height: 1.8,
+            hostile: true,
+            neutral: false,
+            home: Dimension::Infernal,
+            damage: 5.0,
+            attack_range: 1.7,
+            attack_cooldown_secs: 1.0,
+            aggro_range: 32.0,
+            burns_in_day: false,
+            xp: (10, 10),
+            drop: (ITEM_BLAZE_ROD, 1, 1),
+            extra_drop: None,
+        },
+        MobKind::PigZombie => MobDef {
+            kind,
+            name: "porco-zumbi",
+            max_health: 20.0,
+            speed: 2.6,
+            half_width: 0.3,
+            height: 1.95,
+            hostile: false,
+            neutral: true,
+            home: Dimension::Infernal,
+            damage: 5.0,
+            attack_range: 1.7,
+            attack_cooldown_secs: 1.0,
+            aggro_range: 24.0,
+            burns_in_day: false,
+            xp: (5, 5),
+            drop: (ITEM_ROTTEN_FLESH, 0, 1),
+            extra_drop: Some((ITEM_GOLD_NUGGET, 0, 1)),
+        },
+        MobKind::Spider => MobDef {
+            kind,
+            name: "aranha",
+            max_health: 16.0,
+            speed: 3.4,
+            half_width: 0.7,
+            height: 0.9,
+            hostile: true,
+            neutral: false,
+            home: Dimension::Overworld,
+            damage: 2.0,
+            attack_range: 1.9,
+            attack_cooldown_secs: 1.0,
+            aggro_range: 20.0,
+            burns_in_day: false,
+            xp: (5, 5),
+            // Olho garantido nesta fase contida: é a porta do veneno
+            // e do fermentado; linha vem de bônus.
+            drop: (crate::item::ITEM_SPIDER_EYE, 1, 1),
+            extra_drop: Some((crate::item::ITEM_STRING, 0, 2)),
+        },
+        MobKind::Rabbit => MobDef {
+            kind,
+            name: "coelho",
+            max_health: 3.0,
+            speed: 2.6,
+            half_width: 0.25,
+            height: 0.5,
+            hostile: false,
+            neutral: false,
+            home: Dimension::Overworld,
+            damage: 0.0,
+            attack_range: 0.0,
+            attack_cooldown_secs: 0.0,
+            aggro_range: 0.0,
+            burns_in_day: false,
+            xp: (1, 3),
+            drop: (crate::item::ITEM_RAW_RABBIT, 0, 1),
+            // Pé raro: sorteio especial em death_loot_all (10%).
+            extra_drop: Some((crate::item::ITEM_RABBIT_FOOT, 1, 1)),
+        },
+        MobKind::WitherSkeleton => MobDef {
+            kind,
+            name: "esqueleto wither",
+            max_health: 20.0,
+            speed: 3.0,
+            half_width: 0.35,
+            height: 2.4,
+            hostile: true,
+            neutral: false,
+            home: Dimension::Infernal,
+            // Espada de pedra: dano contido do golpe clássico.
+            damage: 5.0,
+            attack_range: 1.9,
+            attack_cooldown_secs: 1.0,
+            aggro_range: 24.0,
+            burns_in_day: false,
+            xp: (5, 5),
+            drop: (crate::item::ITEM_BONE, 0, 2),
+            extra_drop: Some((crate::item::ITEM_COAL, 0, 1)),
+        },
+        MobKind::Ghast => MobDef {
+            kind,
+            name: "ghast",
+            max_health: 10.0,
+            speed: 2.2,
+            half_width: 1.6,
+            height: 3.2,
+            hostile: true,
+            neutral: false,
+            home: Dimension::Infernal,
+            damage: 6.0,
+            attack_range: 2.6,
+            attack_cooldown_secs: 1.0,
+            aggro_range: 48.0,
+            burns_in_day: false,
+            xp: (5, 5),
+            drop: (crate::item::ITEM_GHAST_TEAR, 1, 1),
+            extra_drop: Some((crate::item::ITEM_GUNPOWDER, 0, 1)),
+        },
+    }
+}
+
+/// Tetos de entidades vivas (orçamento de CPU/GPU).
+pub const MAX_PASSIVE: usize = 8;
+pub const MAX_HOSTILE: usize = 12;
+/// Além disso o mob some (despawn), como no clássico.
+pub const DESPAWN_DIST: f32 = 64.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MobState {
+    Idle,
+    Wander,
+    Graze,
+    Chase,
+    /// Aldeão indo/ficando na estação de trabalho.
+    Work,
+    /// Aldeão voltando para casa ao anoitecer.
+    Home,
+    /// Aldeão dormindo perto da cama.
+    Sleep,
+    /// Aldeão fugindo de hostil (ou de quem bateu nele).
+    Flee,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Mob {
+    /// Identidade estável (aldeão/golem têm ID determinístico da vila;
+    /// mob comum usa a seed de spawn). Save/UI de comércio usam isto.
+    pub id: u64,
+    pub kind: MobKind,
+    /// Posição dos pés (centro da base), igual ao jogador.
+    pub pos: Vec3,
+    pub vel: Vec3,
+    pub yaw: f32,
+    pub health: f32,
+    pub state: MobState,
+    /// Tempo até a próxima decisão de IA.
+    pub think_timer: f32,
+    /// Direção de passeio atual (x, z normalizada ou zero).
+    pub wander_dir: Vec3,
+    pub attack_cooldown: f32,
+    /// Tempo restante de raiva (mob neutro que apanhou).
+    pub aggro_timer: f32,
+    /// Pisca vermelho ao apanhar; também é a janela de invencibilidade.
+    pub hurt_timer: f32,
+    pub burn_timer: f32,
+    pub age: f32,
+    /// Fase da animação de andar (pernas), avança com o movimento.
+    pub walk_phase: f32,
+    /// Dados de comércio/rotina, só para aldeão.
+    pub villager: Option<VillagerData>,
+    /// Centro da vila (aldeão/golem): âncora da rotina.
+    pub home_center: Option<IVec3>,
+    /// Cooldown do teleporte do enderman.
+    pub teleport_cooldown: f32,
+    /// Cooldown do tiro do blaze.
+    pub shoot_cooldown: f32,
+    /// Efeitos de poção ativos (arremessável atinge mob também).
+    pub effects: EffectSet,
+    /// ID do registro ecológico quando este mob é projeção do
+    /// ecossistema (chave de desenvolvimento); None = mob comum.
+    pub eco_id: Option<u64>,
+    rng: u64,
+}
+
+impl Mob {
+    pub fn new(kind: MobKind, pos: Vec3, seed: u64) -> Self {
+        Self {
+            id: seed | 1,
+            kind,
+            pos,
+            vel: Vec3::ZERO,
+            yaw: 0.0,
+            health: mob_def(kind).max_health,
+            state: MobState::Idle,
+            think_timer: 0.0,
+            wander_dir: Vec3::ZERO,
+            attack_cooldown: 0.0,
+            aggro_timer: 0.0,
+            hurt_timer: 0.0,
+            burn_timer: 0.0,
+            age: 0.0,
+            walk_phase: 0.0,
+            villager: None,
+            home_center: None,
+            teleport_cooldown: 0.0,
+            shoot_cooldown: 1.5,
+            effects: EffectSet::new(),
+            eco_id: None,
+            rng: seed | 1,
+        }
+    }
+
+    pub fn def(&self) -> MobDef {
+        mob_def(self.kind)
+    }
+
+    pub fn aabb(&self) -> Aabb {
+        let def = self.def();
+        Aabb {
+            min: Vec3::new(self.pos.x - def.half_width, self.pos.y, self.pos.z - def.half_width),
+            max: Vec3::new(
+                self.pos.x + def.half_width,
+                self.pos.y + def.height,
+                self.pos.z + def.half_width,
+            ),
+        }
+    }
+
+    fn next_rand(&mut self) -> u64 {
+        // xorshift64*: barato, determinístico por mob.
+        let mut x = self.rng;
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        self.rng = x;
+        x.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+
+    fn rand_f32(&mut self) -> f32 {
+        (self.next_rand() % 10_000) as f32 / 10_000.0
+    }
+
+    /// Recebe dano com knockback na direção dada. Devolve true se morreu.
+    pub fn hurt(&mut self, damage: f32, knockback_dir: Vec3) -> bool {
+        if damage <= 0.0 || self.health <= 0.0 {
+            return false;
+        }
+        self.health -= damage;
+        self.hurt_timer = 0.35;
+        if self.def().neutral {
+            // Apanhou: fica bravo por um tempo (clássico).
+            self.aggro_timer = 20.0;
+        }
+        if self.kind == MobKind::Villager {
+            // Apanhou: entra em pânico e foge por um tempo.
+            self.aggro_timer = 6.0;
+            self.state = MobState::Flee;
+        }
+        let kb = Vec3::new(knockback_dir.x, 0.0, knockback_dir.z).normalized();
+        self.vel.x += kb.x * 6.0;
+        self.vel.z += kb.z * 6.0;
+        self.vel.y = self.vel.y.max(3.5);
+        self.health <= 0.0
+    }
+
+    /// Drop + XP da morte, sorteados pelo RNG do próprio mob.
+    pub fn death_loot(&mut self, registry: &ItemRegistry) -> (Option<ItemStack>, u32) {
+        let (mut stacks, xp) = self.death_loot_all(registry);
+        (if stacks.is_empty() { None } else { Some(stacks.remove(0)) }, xp)
+    }
+
+    /// Todos os drops da morte (ovelha dropa lã e carne), com os
+    /// dados vanilla globais quando houver arquivo: tabela vanilla
+    /// convertida inteira manda; senão a tabela própria abaixo.
+    /// XP é sempre próprio (loot table não traz XP).
+    pub fn death_loot_all(&mut self, registry: &ItemRegistry) -> (Vec<ItemStack>, u32) {
+        self.death_loot_with(crate::vanilla_data::global(), registry, false)
+    }
+
+    /// Como `death_loot_all`, com dados injetáveis (teste) e o
+    /// contexto de quem matou (`killed_by_player` destrava os
+    /// drops raros vanilla: vara do blaze, crânio, olho...).
+    pub fn death_loot_with(
+        &mut self,
+        data: Option<&crate::vanilla_data::VanillaData>,
+        registry: &ItemRegistry,
+        killed_by_player: bool,
+    ) -> (Vec<ItemStack>, u32) {
+        if let Some(table) = data.and_then(|d| d.mob_loot(self.kind)) {
+            let mut ctx = crate::vanilla_loot::LootContext::new(self.next_rand());
+            ctx.killed_by_player = killed_by_player;
+            ctx.has_entity = true;
+            // Pegando fogo: queimando no sol (burn_timer correndo)
+            // é o sinal que temos; `furnace_smelt` assa a carne.
+            ctx.on_fire = self.burn_timer > 0.0;
+            let stacks = data.unwrap().roll_loot(table, &ctx, registry);
+            let def = self.def();
+            let xp = if def.xp.1 > def.xp.0 {
+                def.xp.0 + (self.next_rand() % (def.xp.1 - def.xp.0 + 1) as u64) as u32
+            } else {
+                def.xp.0
+            };
+            return (stacks, xp);
+        }
+        self.death_loot_own(registry)
+    }
+
+    /// Tabela própria de drops (fallback sem arquivo vanilla e
+    /// para as exceções preservadas, ex.: lã da ovelha).
+    fn death_loot_own(&mut self, registry: &ItemRegistry) -> (Vec<ItemStack>, u32) {
+        let def = self.def();
+        let mut stacks = Vec::new();
+        for (item, min, max) in [Some(def.drop), def.extra_drop].into_iter().flatten() {
+            // Pé de coelho é raro (10%), não metade das mortes.
+            if self.kind == MobKind::Rabbit
+                && item == crate::item::ITEM_RABBIT_FOOT
+                && self.next_rand() % 100 >= 10
+            {
+                continue;
+            }
+            let count = if max > min {
+                min + (self.next_rand() % (max - min + 1) as u64) as u8
+            } else {
+                min
+            };
+            if count > 0 {
+                stacks.push(ItemStack::new(registry, item, count));
+            }
+        }
+        // Crânio de wither: raro (2,5%), é a porta do chefe.
+        if self.kind == MobKind::WitherSkeleton && self.next_rand() % 1000 < 25 {
+            stacks.push(ItemStack::new(registry, crate::item::ITEM_WITHER_SKULL, 1));
+        }
+        let xp = if def.xp.1 > def.xp.0 {
+            def.xp.0 + (self.next_rand() % (def.xp.1 - def.xp.0 + 1) as u64) as u32
+        } else {
+            def.xp.0
+        };
+        (stacks, xp)
+    }
+}
+
+/// Morte de mob num passo de IA (identidade + tipo + posição).
+#[derive(Clone, Copy, Debug)]
+pub struct MorteMob {
+    pub id: u64,
+    pub eco_id: Option<u64>,
+    pub kind: MobKind,
+    pub pos: Vec3,
+}
+
+/// O que aconteceu num passo de IA que a casca precisa aplicar.
+#[derive(Clone, Debug, Default)]
+pub struct MobOutcome {
+    /// Dano total ao jogador neste passo.
+    pub player_damage: f32,
+    /// Empurrão do golpe (direção horizontal, já com força).
+    pub player_knockback: Vec3,
+    /// Mobs que morreram (queimados etc.), para drop/XP e para o
+    /// ledger do ecossistema quando eram projeção dele.
+    pub deaths: Vec<MorteMob>,
+    /// Golpes mob→mob (golem em hostil, zumbi em aldeão):
+    /// (id do alvo, dano, direção do knockback). A casca aplica com
+    /// `apply_mob_hits` depois do passo.
+    pub mob_hits: Vec<(u64, f32, Vec3)>,
+    /// Portas fechadas no caminho de aldeão/golem para a casca abrir
+    /// (a IA só tem o mundo imutável).
+    pub door_toggles: Vec<IVec3>,
+    /// Projéteis disparados neste passo (bola de fogo do blaze).
+    pub projectiles: Vec<Projectile>,
+    /// Segundos de murcha para aplicar no jogador (esqueleto wither).
+    pub player_wither_secs: f32,
+}
+
+/// Olhar nos olhos do enderman agride (clássico contido): se o olhar do
+/// jogador aponta para a cabeça dele a até 32 blocos, sem bloco no
+/// caminho, ele fica bravo por 20 s. Devolve quantos agrediram agora.
+pub fn aggro_endermen_by_look(
+    mobs: &mut [Mob],
+    world: &World,
+    eye: Vec3,
+    look_dir: Vec3,
+) -> usize {
+    let look = look_dir.normalized();
+    let mut aggroed = 0;
+    for mob in mobs.iter_mut() {
+        if mob.kind != MobKind::Enderman || mob.aggro_timer > 0.0 {
+            continue;
+        }
+        let head = mob.pos + Vec3::new(0.0, 2.55, 0.0);
+        let to_head = head - eye;
+        let dist = to_head.length();
+        if dist < 2.0 || dist > 32.0 {
+            continue;
+        }
+        if look.dot(to_head.normalized()) < 0.985 {
+            continue;
+        }
+        // Parede entre o jogador e ele bloqueia o olhar.
+        if let Some(hit) = crate::raycast::raycast(world, eye, look, dist) {
+            if hit.distance < dist - 0.5 {
+                continue;
+            }
+        }
+        mob.aggro_timer = 20.0;
+        mob.state = MobState::Chase;
+        aggroed += 1;
+    }
+    aggroed
+}
+
+/// Destino válido de teleporte do enderman perto do jogador: anel de
+/// 4–8 blocos, chão sólido e 3 de altura livre (ele é alto).
+fn enderman_teleport_target(mob: &mut Mob, world: &World, player_pos: Vec3) -> Option<Vec3> {
+    for _ in 0..12 {
+        let angle = mob.rand_f32() * std::f32::consts::TAU;
+        let dist = 4.0 + mob.rand_f32() * 4.0;
+        let x = (player_pos.x + angle.cos() * dist).floor() as i32;
+        let z = (player_pos.z + angle.sin() * dist).floor() as i32;
+        let top = (player_pos.y as i32 + 5).min(crate::chunk::WORLD_HEIGHT - 4);
+        let bottom = (player_pos.y as i32 - 8).max(1);
+        for ground in (bottom..=top).rev() {
+            let below = IVec3::new(x, ground, z);
+            let free = (1..=3).all(|dy| !world.is_solid(IVec3::new(x, ground + dy, z)));
+            if world.is_solid(below) && free {
+                return Some(Vec3::new(x as f32 + 0.5, ground as f32 + 1.0, z as f32 + 0.5));
+            }
+        }
+    }
+    None
+}
+
+/// Aplica golpes mob→mob do passo: devolve (tipo, posição, drops, XP)
+/// de quem morreu, para a casca soltar no mundo.
+pub fn apply_mob_hits(
+    mobs: &mut Vec<Mob>,
+    hits: &[(u64, f32, Vec3)],
+    registry: &ItemRegistry,
+) -> Vec<(Option<u64>, MobKind, Vec3, Vec<ItemStack>, u32)> {
+    let mut deaths = Vec::new();
+    for (id, damage, dir) in hits {
+        if let Some(index) = mobs.iter().position(|m| m.id == *id) {
+            if mobs[index].hurt(*damage, *dir) {
+                let mut mob = mobs.remove(index);
+                let (stacks, xp) = mob.death_loot_all(registry);
+                deaths.push((mob.eco_id, mob.kind, mob.pos, stacks, xp));
+            }
+        }
+    }
+    deaths
+}
+
+/// Colisão eixo a eixo para uma AABB qualquer; devolve (pos, vel,
+/// no_chão, bateu_na_parede). Mesmo modelo do jogador.
+fn move_aabb(
+    world: &World,
+    mut pos: Vec3,
+    mut vel: Vec3,
+    half_width: f32,
+    height: f32,
+    dt: f32,
+    step_height: f32,
+) -> (Vec3, Vec3, bool, bool) {
+    let delta = vel * dt;
+    let mut on_ground = false;
+    let mut hit_wall = false;
+    for axis in [0usize, 2, 1] {
+        let amount = match axis {
+            0 => delta.x,
+            1 => delta.y,
+            _ => delta.z,
+        };
+        if amount == 0.0 {
+            continue;
+        }
+        match axis {
+            0 => pos.x += amount,
+            1 => pos.y += amount,
+            _ => pos.z += amount,
+        }
+        let bb = Aabb {
+            min: Vec3::new(pos.x - half_width, pos.y, pos.z - half_width),
+            max: Vec3::new(pos.x + half_width, pos.y + height, pos.z + half_width),
+        };
+        let min = bb.min.block_pos();
+        let max = Vec3::new(bb.max.x - 1e-4, bb.max.y - 1e-4, bb.max.z - 1e-4).block_pos();
+        'blocks: for by in min.y..=max.y {
+            for bz in min.z..=max.z {
+                for bx in min.x..=max.x {
+                    let block = IVec3::new(bx, by, bz);
+                    for shape in world.collision_boxes(block) {
+                        if !bb.intersects(shape) {
+                            continue;
+                        }
+                        // Degrau até `step_height`: sobe em vez de
+                        // travar, se houver espaço em cima. Aldeão/golem
+                        // sobem 1 bloco (caminho/praça da vila) sem
+                        // pular — o pulo de 1 bloco era o aldeão
+                        // "flutuando" da foto; os outros mobs mantêm
+                        // 0,6 (laje/escada) e pulam o resto.
+                        // Cerca/muro/portão (colisão 1,5) não são degrau:
+                        // o topo passa da célula, então nem aldeão
+                        // (step 1,0) nem mob pulando sobem neles.
+                        if axis != 1
+                            && shape.max.y - shape.min.y <= 1.0 + 1e-4
+                            && shape.max.y - pos.y <= step_height + 1e-4
+                        {
+                            let lifted = Aabb {
+                                min: Vec3::new(bb.min.x, shape.max.y, bb.min.z),
+                                max: Vec3::new(bb.max.x, shape.max.y + height, bb.max.z),
+                            };
+                            let free = (lifted.min.block_pos().y
+                                ..=Vec3::new(lifted.max.x - 1e-4, lifted.max.y - 1e-4, lifted.max.z - 1e-4)
+                                    .block_pos()
+                                    .y)
+                                .all(|yy| {
+                                    (lifted.min.block_pos().z
+                                        ..=Vec3::new(lifted.max.x - 1e-4, lifted.max.y - 1e-4, lifted.max.z - 1e-4)
+                                            .block_pos()
+                                            .z)
+                                        .all(|zz| {
+                                            (lifted.min.block_pos().x
+                                                ..=Vec3::new(lifted.max.x - 1e-4, lifted.max.y - 1e-4, lifted.max.z - 1e-4)
+                                                    .block_pos()
+                                                    .x)
+                                                .all(|xx| {
+                                                    !world
+                                                        .collision_boxes(IVec3::new(xx, yy, zz))
+                                                        .iter()
+                                                        .any(|b| lifted.intersects(*b))
+                                                })
+                                        })
+                                });
+                            if free {
+                                pos.y = shape.max.y;
+                                on_ground = true;
+                                continue 'blocks;
+                            }
+                        }
+                        const EPS: f32 = 1e-4;
+                        match (axis, amount > 0.0) {
+                            (0, true) => pos.x = shape.min.x - half_width - EPS,
+                            (0, false) => pos.x = shape.max.x + half_width + EPS,
+                            (1, true) => pos.y = shape.min.y - height - EPS,
+                            (1, false) => {
+                                pos.y = shape.max.y;
+                                on_ground = true;
+                            }
+                            (_, true) => pos.z = shape.min.z - half_width - EPS,
+                            (_, false) => pos.z = shape.max.z + half_width + EPS,
+                        }
+                        match axis {
+                            0 => vel.x = 0.0,
+                            1 => vel.y = 0.0,
+                            _ => vel.z = 0.0,
+                        }
+                        if axis != 1 {
+                            hit_wall = true;
+                        }
+                        break 'blocks;
+                    }
+                }
+            }
+        }
+    }
+    (pos, vel, on_ground, hit_wall)
+}
+
+/// Alvo horizontal: direção e distância até um ponto (sem Y).
+fn toward(from: Vec3, to: Vec3) -> (Vec3, f32) {
+    let d = Vec3::new(to.x - from.x, 0.0, to.z - from.z);
+    let dist = d.length();
+    (if dist > 0.001 { d * (1.0 / dist) } else { Vec3::ZERO }, dist)
+}
+
+fn block_center(pos: IVec3) -> Vec3 {
+    Vec3::new(pos.x as f32 + 0.5, pos.y as f32, pos.z as f32 + 0.5)
+}
+
+/// Atualiza todos os mobs um passo. `sun_elevation` > 0 é dia;
+/// `player_targetable` = survival e vivo (criativo não apanha nem atrai).
+///
+/// Aldeão/golem não dão despawn: longe do jogador (>80) a IA congela e
+/// eles só esperam (população da vila persiste; orçamento de CPU).
+/// Rotina do aldeão sem pathfinding: de dia passeia pela vila e visita
+/// a estação; de noite volta para a cama; hostil perto (ou pânico de
+/// apanhar) faz fugir. Golem persegue hostil perto da vila. Zumbi mira
+/// o aldeão mais perto se ele estiver mais perto que o jogador.
+pub fn update_mobs(
+    mobs: &mut Vec<Mob>,
+    world: &World,
+    player_pos: Vec3,
+    player_targetable: bool,
+    sun_elevation: f32,
+    dt: f32,
+) -> MobOutcome {
+    update_mobs_weather(mobs, world, player_pos, player_targetable, sun_elevation, dt, false)
+}
+
+/// Como `update_mobs`, sabendo se está precipitando: hostil que queima
+/// de dia não queima sob chuva (no deserto/neve a regra não vale —
+/// lá não chove; checado por bioma na posição do mob).
+#[allow(clippy::too_many_arguments)]
+pub fn update_mobs_weather(
+    mobs: &mut Vec<Mob>,
+    world: &World,
+    player_pos: Vec3,
+    player_targetable: bool,
+    sun_elevation: f32,
+    dt: f32,
+    precipitating: bool,
+) -> MobOutcome {
+    let dt = dt.min(0.05);
+    let mut outcome = MobOutcome::default();
+    let is_day = sun_elevation > 0.02;
+    // Retrato do passo para IA que olha os outros (fuga, golem, zumbi):
+    // posições/ids copiados antes do retain_mut, sem varrer o mundo.
+    let hostiles: Vec<(u64, Vec3)> = mobs
+        .iter()
+        .filter(|m| m.def().hostile || (m.def().neutral && m.aggro_timer > 0.0))
+        .map(|m| (m.id, m.pos))
+        .collect();
+    let villagers: Vec<(u64, Vec3)> = mobs
+        .iter()
+        .filter(|m| m.kind == MobKind::Villager)
+        .map(|m| (m.id, m.pos))
+        .collect();
+    let claimed_workstations: Vec<IVec3> = mobs
+        .iter()
+        .filter_map(|m| m.villager)
+        .filter(|v| v.profession.is_some())
+        .map(|v| v.workstation)
+        .collect();
+
+    mobs.retain_mut(|mob| {
+        let def = mob.def();
+        mob.age += dt;
+        mob.hurt_timer = (mob.hurt_timer - dt).max(0.0);
+        mob.attack_cooldown = (mob.attack_cooldown - dt).max(0.0);
+        mob.aggro_timer = (mob.aggro_timer - dt).max(0.0);
+        mob.teleport_cooldown = (mob.teleport_cooldown - dt).max(0.0);
+        mob.shoot_cooldown = (mob.shoot_cooldown - dt).max(0.0);
+        // Efeitos de poção no mob: regeneração cura, veneno machuca
+        // (e pode matar, com drop pelo caminho normal de morte).
+        for (kind, pulses) in mob.effects.tick(dt) {
+            match kind {
+                EffectKind::Regeneration => {
+                    mob.health = (mob.health + pulses as f32).min(def.max_health);
+                }
+                EffectKind::Poison | EffectKind::Wither => {
+                    mob.health -= pulses as f32;
+                    mob.hurt_timer = 0.35;
+                }
+                _ => {}
+            }
+        }
+        if mob.health <= 0.0 {
+            outcome.deaths.push(MorteMob {
+                id: mob.id,
+                eco_id: mob.eco_id,
+                kind: mob.kind,
+                pos: mob.pos,
+            });
+            return false;
+        }
+
+        let to_player = player_pos - mob.pos;
+        let dist_player = to_player.length();
+        if mob.kind.is_village_mob() {
+            if dist_player > 80.0 {
+                return true; // longe: congela, mas não some
+            }
+        } else if dist_player > DESPAWN_DIST {
+            return false; // longe demais: despawn sem drop
+        }
+
+        // Zumbi sob céu aberto de dia pega fogo (1 de dano por
+        // segundo) — mas não sob chuva, como no clássico.
+        let raining_here = precipitating
+            && crate::weather::precipitation_at(
+                crate::weather::WeatherKind::Rain,
+                crate::biome::biome_at(world.seed, mob.pos.x as i32, mob.pos.z as i32),
+            ) == crate::weather::Precipitation::Rain;
+        if def.burns_in_day && sun_elevation > 0.08 && !raining_here {
+            let head = (mob.pos + Vec3::new(0.0, def.height, 0.0)).block_pos();
+            if world.get_light(head).0 >= 15 {
+                mob.burn_timer += dt;
+                if mob.burn_timer >= 1.0 {
+                    mob.burn_timer = 0.0;
+                    mob.health -= 1.0;
+                    mob.hurt_timer = 0.35;
+                    if mob.health <= 0.0 {
+                        outcome.deaths.push(MorteMob {
+                id: mob.id,
+                eco_id: mob.eco_id,
+                kind: mob.kind,
+                pos: mob.pos,
+            });
+                        return false;
+                    }
+                }
+            }
+        }
+
+        // Hostil mais perto (para fuga do aldeão e caça do golem).
+        let nearest_hostile = hostiles
+            .iter()
+            .filter(|(id, _)| *id != mob.id)
+            .map(|(id, pos)| (*id, *pos, (*pos - mob.pos).length()))
+            .min_by(|a, b| a.2.total_cmp(&b.2));
+
+        let mut wish = Vec3::ZERO;
+        let mut speed_scale = 1.0f32;
+        // Alvo de golpe mob→mob decidido neste passo.
+        let mut strike: Option<(u64, Vec3)> = None;
+
+        if mob.kind == MobKind::Villager {
+            if let Some(data) = mob.villager.as_mut() {
+                // Descanso das trocas (relógio + condição dia/estação).
+                let near_ws =
+                    (block_center(data.workstation) - mob.pos).length() < 4.5;
+                tick_restock(data, dt, near_ws, is_day);
+            }
+            let flee_from = if mob.aggro_timer > 0.0 {
+                Some(player_pos) // pânico de apanhar: foge do jogador
+            } else {
+                nearest_hostile
+                    .filter(|(_, _, dist)| *dist < 12.0)
+                    .map(|(_, pos, _)| pos)
+            };
+            if let Some(threat) = flee_from {
+                mob.state = MobState::Flee;
+                let (away, _) = toward(threat, mob.pos);
+                // Foge para longe da ameaça, com viés para a vila/casa.
+                let home = mob
+                    .villager
+                    .map(|v| block_center(v.home))
+                    .unwrap_or(mob.pos);
+                let (to_home, home_dist) = toward(mob.pos, home);
+                wish = if home_dist > 3.0 {
+                    (away + to_home * 0.6).normalized()
+                } else {
+                    away
+                };
+                speed_scale = 1.45;
+            } else if !is_day {
+                // Noite: volta para a cama e dorme perto dela.
+                let bed = mob
+                    .villager
+                    .map(|v| block_center(v.bed))
+                    .unwrap_or(mob.pos);
+                let (dir, dist) = toward(mob.pos, bed);
+                if dist < 1.4 {
+                    mob.state = MobState::Sleep;
+                } else {
+                    mob.state = MobState::Home;
+                    wish = dir;
+                }
+            } else {
+                // Dia: decisão por temporizador — passear pela vila,
+                // visitar a estação ou ficar parado.
+                mob.think_timer -= dt;
+                if mob.think_timer <= 0.0 {
+                    mob.think_timer = 2.5 + mob.rand_f32() * 3.5;
+                    // Profissão: sem estação e sem comércio feito, perde
+                    // a profissão; sem profissão, procura estação livre
+                    // por perto e assume (modelo clássico contido).
+                    if let Some(data) = mob.villager.as_mut() {
+                        if let Some(profession) = data.profession {
+                            if data.xp == 0
+                                && world.get_block(data.workstation)
+                                    != profession.workstation()
+                            {
+                                data.profession = None;
+                                data.uses = [0; crate::village::OFFERS_PER_PROFESSION];
+                            }
+                        }
+                        if data.profession.is_none() {
+                            let center = mob.pos.block_pos();
+                            'search: for dy in -2..=2 {
+                                for dz in -6..=6 {
+                                    for dx in -6..=6 {
+                                        let pos = IVec3::new(
+                                            center.x + dx,
+                                            center.y + dy,
+                                            center.z + dz,
+                                        );
+                                        if claimed_workstations.contains(&pos) {
+                                            continue;
+                                        }
+                                        if let Some(profession) =
+                                            Profession::from_workstation(
+                                                world.get_block(pos),
+                                            )
+                                        {
+                                            data.profession = Some(profession);
+                                            data.workstation = pos;
+                                            break 'search;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    let roll = mob.rand_f32();
+                    let wander_angle = mob.rand_f32() * std::f32::consts::TAU;
+                    let wander_radius = 4.0 + mob.rand_f32() * 14.0;
+                    let mob_y = mob.pos.y;
+                    if let Some(data) = mob.villager.as_mut() {
+                        if roll < 0.40 {
+                            // Passeio ao redor do centro da vila.
+                            let center = block_center(data.village_center);
+                            data.target = Some(Vec3::new(
+                                center.x + wander_angle.cos() * wander_radius,
+                                mob_y,
+                                center.z + wander_angle.sin() * wander_radius,
+                            ));
+                            mob.state = MobState::Wander;
+                        } else if roll < 0.75 && data.profession.is_some() {
+                            data.target = Some(block_center(data.workstation));
+                            mob.state = MobState::Work;
+                        } else {
+                            data.target = None;
+                            mob.state = MobState::Idle;
+                        }
+                    }
+                }
+                if let Some(target) = mob.villager.and_then(|v| v.target) {
+                    let (dir, dist) = toward(mob.pos, target);
+                    let arrive = if mob.state == MobState::Work { 1.8 } else { 1.2 };
+                    if dist > arrive {
+                        wish = dir;
+                    } else if mob.state == MobState::Work {
+                        // Na estação: fica por perto (descanso acontece).
+                    } else {
+                        mob.state = MobState::Idle;
+                    }
+                }
+            }
+        } else if mob.kind == MobKind::Golem {
+            let center = mob.home_center.map(block_center).unwrap_or(mob.pos);
+            match nearest_hostile.filter(|(_, _, dist)| *dist < 20.0) {
+                Some((id, pos, dist)) => {
+                    mob.state = MobState::Chase;
+                    let (dir, _) = toward(mob.pos, pos);
+                    wish = dir;
+                    if dist <= def.attack_range && mob.attack_cooldown <= 0.0 {
+                        mob.attack_cooldown = def.attack_cooldown_secs;
+                        strike = Some((id, dir));
+                    }
+                }
+                None => {
+                    let (dir, dist) = toward(mob.pos, center);
+                    if dist > 22.0 {
+                        mob.state = MobState::Home;
+                        wish = dir;
+                    } else {
+                        mob.think_timer -= dt;
+                        if mob.think_timer <= 0.0 {
+                            mob.think_timer = 2.0 + mob.rand_f32() * 3.0;
+                            if mob.rand_f32() < 0.6 {
+                                mob.state = MobState::Wander;
+                                let a = mob.rand_f32() * std::f32::consts::TAU;
+                                mob.wander_dir = Vec3::new(a.cos(), 0.0, a.sin());
+                            } else {
+                                mob.state = MobState::Idle;
+                            }
+                        }
+                        if mob.state == MobState::Wander {
+                            wish = mob.wander_dir;
+                        }
+                    }
+                }
+            }
+        } else {
+            // Mob comum: hostil/neutro bravo persegue; resto passeia.
+            // Zumbi prefere aldeão mais perto que o jogador (clássico).
+            let villager_target = if mob.kind == MobKind::Zombie {
+                villagers
+                    .iter()
+                    .map(|(id, pos)| (*id, *pos, (*pos - mob.pos).length()))
+                    .filter(|(_, pos, dist)| {
+                        *dist <= def.aggro_range && (pos.y - mob.pos.y).abs() < 8.0
+                    })
+                    .min_by(|a, b| a.2.total_cmp(&b.2))
+                    .filter(|(_, _, dist)| *dist < dist_player || !player_targetable)
+            } else {
+                None
+            };
+            let height_window = if matches!(mob.kind, MobKind::Blaze | MobKind::Enderman | MobKind::Ghast) {
+                16.0
+            } else {
+                8.0
+            };
+            let chasing_player = (def.hostile || mob.aggro_timer > 0.0)
+                && player_targetable
+                && dist_player <= def.aggro_range
+                && (to_player.y).abs() < height_window;
+            if let Some((id, pos, dist)) = villager_target {
+                mob.state = MobState::Chase;
+                let (dir, _) = toward(mob.pos, pos);
+                wish = dir;
+                if dist <= def.attack_range && mob.attack_cooldown <= 0.0 {
+                    mob.attack_cooldown = def.attack_cooldown_secs;
+                    strike = Some((id, dir));
+                }
+            } else if chasing_player {
+                mob.state = MobState::Chase;
+                let toward_player = Vec3::new(to_player.x, 0.0, to_player.z).normalized();
+                if mob.kind == MobKind::Ghast {
+                    // Ghast mantém distância longa e atira bola de
+                    // fogo lenta (dá para desviar/devolver no futuro).
+                    let horizontal = (to_player.x * to_player.x + to_player.z * to_player.z).sqrt();
+                    wish = if horizontal < 14.0 {
+                        toward_player * -1.0
+                    } else if horizontal > 26.0 {
+                        toward_player
+                    } else {
+                        Vec3::new(-toward_player.z, 0.0, toward_player.x)
+                    };
+                    if mob.shoot_cooldown <= 0.0 && dist_player <= 40.0 {
+                        mob.shoot_cooldown = 3.5;
+                        let from = mob.pos + Vec3::new(0.0, 1.6, 0.0);
+                        let target = player_pos + Vec3::new(0.0, 0.9, 0.0);
+                        outcome.projectiles.push(Projectile::new(
+                            ProjectileKind::GhastFireball,
+                            from,
+                            (target - from).normalized() * 11.0,
+                            6.0,
+                        ));
+                    }
+                } else if mob.kind == MobKind::Blaze {
+                    // Blaze mantém distância de tiro e strafes devagar.
+                    let horizontal = (to_player.x * to_player.x + to_player.z * to_player.z).sqrt();
+                    wish = if horizontal < 9.0 {
+                        toward_player * -1.0
+                    } else if horizontal > 16.0 {
+                        toward_player
+                    } else {
+                        Vec3::new(-toward_player.z, 0.0, toward_player.x)
+                    };
+                    if mob.shoot_cooldown <= 0.0 && dist_player <= 26.0 {
+                        mob.shoot_cooldown = 2.5;
+                        let from = mob.pos + Vec3::new(0.0, 1.3, 0.0);
+                        let target = player_pos + Vec3::new(0.0, 0.9, 0.0);
+                        outcome.projectiles.push(Projectile::new(
+                            ProjectileKind::BlazeFireball,
+                            from,
+                            (target - from).normalized() * 14.0,
+                            5.0,
+                        ));
+                    }
+                } else if mob.kind == MobKind::Enderman {
+                    wish = toward_player;
+                    // Teleporta ao apanhar ou se o jogador está longe:
+                    // some e reaparece perto (sem pathfinding).
+                    if mob.teleport_cooldown <= 0.0
+                        && (mob.hurt_timer > 0.15 || dist_player > 12.0)
+                    {
+                        if let Some(dest) = enderman_teleport_target(mob, world, player_pos) {
+                            mob.pos = dest;
+                            mob.vel = Vec3::ZERO;
+                            mob.teleport_cooldown = 4.0;
+                        } else {
+                            mob.teleport_cooldown = 1.0;
+                        }
+                    }
+                } else {
+                    wish = toward_player;
+                }
+            } else {
+                mob.think_timer -= dt;
+                if mob.think_timer <= 0.0 {
+                    mob.think_timer = 1.5 + mob.rand_f32() * 2.5;
+                    let roll = mob.rand_f32();
+                    if def.hostile || def.neutral {
+                        if roll < 0.6 {
+                            mob.state = MobState::Wander;
+                            let a = mob.rand_f32() * std::f32::consts::TAU;
+                            mob.wander_dir = Vec3::new(a.cos(), 0.0, a.sin());
+                        } else {
+                            mob.state = MobState::Idle;
+                        }
+                    } else if roll < 0.45 {
+                        mob.state = MobState::Wander;
+                        let a = mob.rand_f32() * std::f32::consts::TAU;
+                        mob.wander_dir = Vec3::new(a.cos(), 0.0, a.sin());
+                    } else if roll < 0.75 {
+                        mob.state = MobState::Graze;
+                    } else {
+                        mob.state = MobState::Idle;
+                    }
+                }
+                wish = match mob.state {
+                    MobState::Wander => mob.wander_dir,
+                    _ => Vec3::ZERO,
+                };
+            }
+        }
+
+        if let Some((target_id, dir)) = strike {
+            outcome.mob_hits.push((target_id, (def.damage + mob.effects.attack_bonus()).max(0.0), dir));
+        }
+        if wish.length() > 0.0 {
+            mob.yaw = (-wish.x).atan2(-wish.z);
+        }
+
+        // Física: gravidade, andar, pular bloco de 1 de altura se barrado.
+        // Knockback decai em vez de ser apagado pelo controle direto.
+        let speed = def.speed * speed_scale * mob.effects.speed_multiplier();
+        let kb_decay = (1.0 - dt * 8.0).max(0.0);
+        let knock_x = (mob.vel.x - wish.x * speed) * kb_decay;
+        let knock_z = (mob.vel.z - wish.z * speed) * kb_decay;
+        mob.vel.x = wish.x * speed + knock_x;
+        mob.vel.z = wish.z * speed + knock_z;
+        if matches!(mob.kind, MobKind::Blaze | MobKind::Ghast) {
+            // Voo contido: paira acima dos pés do jogador quando
+            // persegue; fora disso mantém a altura com balanço leve.
+            let hover_offset = if mob.kind == MobKind::Ghast { 4.5 } else { 2.2 };
+            let hover_y = if mob.state == MobState::Chase {
+                player_pos.y + hover_offset
+            } else {
+                mob.pos.y
+            };
+            let bob = (mob.age * 3.0).sin() * 0.35;
+            mob.vel.y = ((hover_y + bob - mob.pos.y) * 2.2).clamp(-4.0, 4.0);
+        } else {
+            mob.vel.y = (mob.vel.y - 32.0 * dt).max(-55.0);
+        }
+        let before = mob.pos;
+        let step_height = if mob.kind.is_village_mob() { 1.02 } else { 0.6 };
+        let (pos, vel, on_ground, hit_wall) =
+            move_aabb(world, mob.pos, mob.vel, def.half_width, def.height, dt, step_height);
+        mob.pos = pos;
+        mob.vel = vel;
+        if hit_wall && on_ground && wish.length() > 0.0 {
+            // Aldeão/golem abre porta fechada no caminho em vez de pular
+            // contra ela (a casca alterna o bloco).
+            let front = (mob.pos + wish * 0.9).block_pos();
+            let door_below = door_info(world.get_block(front))
+                .map(|(upper, open, _)| (upper, open));
+            let door_above = door_info(
+                world.get_block(IVec3::new(front.x, front.y + 1, front.z)),
+            )
+            .map(|(upper, open, _)| (upper, open));
+            let closed_door = match (door_below, door_above) {
+                (Some((false, false)), _) => Some(front),
+                (_, Some((false, false))) => {
+                    Some(IVec3::new(front.x, front.y + 1, front.z))
+                }
+                _ => None,
+            };
+            if mob.kind.is_village_mob() {
+                if let Some(door) = closed_door {
+                    if !outcome.door_toggles.contains(&door) {
+                        outcome.door_toggles.push(door);
+                    }
+                } else {
+                    mob.vel.y = 8.5;
+                }
+            } else if !matches!(mob.kind, MobKind::Blaze | MobKind::Ghast) {
+                mob.vel.y = 8.5; // pula o degrau (sem pathfinding)
+            }
+        }
+        let moved = mob.pos - before;
+        mob.walk_phase += (moved.x * moved.x + moved.z * moved.z).sqrt() * 2.2;
+        // Coelho se move pulando: no chão e querendo andar, salta.
+        if mob.kind == MobKind::Rabbit && on_ground && wish.length() > 0.0 {
+            mob.vel.y = 5.2;
+        }
+
+        // Golpe no jogador com cooldown.
+        if (def.hostile || mob.aggro_timer > 0.0)
+            && player_targetable
+            && dist_player <= def.attack_range
+            && mob.attack_cooldown <= 0.0
+        {
+            mob.attack_cooldown = def.attack_cooldown_secs;
+            outcome.player_damage += (def.damage + mob.effects.attack_bonus()).max(0.0);
+            let dir = Vec3::new(to_player.x, 0.0, to_player.z).normalized();
+            outcome.player_knockback =
+                outcome.player_knockback + dir * 7.0 + Vec3::new(0.0, 3.0, 0.0);
+            if mob.kind == MobKind::WitherSkeleton {
+                outcome.player_wither_secs = crate::wither::WITHER_EFFECT_SECS;
+            }
+        }
+        true
+    });
+    outcome
+}
+
+/// Gerador de spawns: tenta de tempos em tempos, respeitando tetos,
+/// distância e luz. RNG próprio determinístico a partir da seed.
+pub struct Spawner {
+    timer: f32,
+    rng: u64,
+}
+
+impl Spawner {
+    pub fn new(seed: u64) -> Self {
+        Self { timer: 1.0, rng: seed ^ 0x5EED_5EED | 1 }
+    }
+
+    fn next_rand(&mut self) -> u64 {
+        let mut x = self.rng;
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        self.rng = x;
+        x.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+
+    /// Spawn na dimensão infernal: porco-zumbi sobre chão sólido
+    /// perto da altura do jogador (a superfície lá é o teto, então a
+    /// busca é local, não `surface_height`). Nunca dentro de lava.
+    fn tick_infernal(
+        &mut self,
+        world: &World,
+        mobs: &[Mob],
+        player_pos: Vec3,
+        hostile_cap: usize,
+    ) -> Option<Mob> {
+        // Perto da fortaleza infernal, o gerador cospe blaze (teto
+        // próprio de 4): é a fonte da vara/pó da progressão final.
+        let fortress = infernal_fortress_center(world.seed);
+        let fortress_dist = ((fortress.x as f32 - player_pos.x).powi(2)
+            + (fortress.z as f32 - player_pos.z).powi(2))
+        .sqrt();
+        let blazes = mobs.iter().filter(|m| m.kind == MobKind::Blaze).count();
+        if fortress_dist < 44.0 && blazes < 4.min(hostile_cap) && self.next_rand() % 2 == 0 {
+            for spawner in crate::endgame::blaze_spawner_positions(fortress) {
+                if world.get_block(spawner) != crate::block::BLAZE_SPAWNER {
+                    continue;
+                }
+                let pos = Vec3::new(
+                    spawner.x as f32 + 0.5,
+                    spawner.y as f32 + 1.0,
+                    spawner.z as f32 + 0.5,
+                );
+                if !world.is_solid(pos.block_pos()) {
+                    let seed = self.next_rand();
+                    return Some(Mob::new(MobKind::Blaze, pos, seed));
+                }
+            }
+        }
+        // Esqueleto wither: patrulha a plataforma da fortaleza
+        // (teto próprio de 3) — fonte do crânio do chefe.
+        let skeletons = mobs.iter().filter(|m| m.kind == MobKind::WitherSkeleton).count();
+        if fortress_dist < 44.0 && skeletons < 3.min(hostile_cap) && self.next_rand() % 2 == 0 {
+            for _ in 0..8 {
+                let dx = (self.next_rand() % 29) as i32 - 14;
+                let dz = (self.next_rand() % 15) as i32 - 7;
+                let feet = IVec3::new(fortress.x + dx, fortress.y + 1, fortress.z + dz);
+                let floor = IVec3::new(feet.x, feet.y - 1, feet.z);
+                let free = (0..=2).all(|dy| {
+                    !world.is_solid(IVec3::new(feet.x, feet.y + dy, feet.z))
+                });
+                if world.get_block(floor) == crate::block::INFERNAL_BRICKS && free {
+                    let seed = self.next_rand();
+                    return Some(Mob::new(
+                        MobKind::WitherSkeleton,
+                        Vec3::new(feet.x as f32 + 0.5, feet.y as f32, feet.z as f32 + 0.5),
+                        seed,
+                    ));
+                }
+            }
+        }
+        // Ghast: voador raro do infernal (teto 2), nasce no ar perto
+        // do jogador, fora de bloco/lava — fonte da lágrima.
+        let ghasts = mobs.iter().filter(|m| m.kind == MobKind::Ghast).count();
+        if hostile_cap > 0 && ghasts < 2 && self.next_rand() % 100 < 22 {
+            for _ in 0..8 {
+                let angle = (self.next_rand() % 6283) as f32 / 1000.0;
+                let dist = 20.0 + (self.next_rand() % 1400) as f32 / 100.0;
+                let pos = Vec3::new(
+                    player_pos.x + angle.cos() * dist,
+                    player_pos.y + 5.0 + (self.next_rand() % 600) as f32 / 100.0,
+                    player_pos.z + angle.sin() * dist,
+                );
+                let cell = pos.block_pos();
+                let free = (0..=3).all(|dy| {
+                    let c = IVec3::new(cell.x, cell.y + dy, cell.z);
+                    !world.is_solid(c) && !crate::block::is_lava(world.get_block(c))
+                });
+                if free {
+                    let seed = self.next_rand();
+                    return Some(Mob::new(MobKind::Ghast, pos, seed));
+                }
+            }
+        }
+        let count = mobs.iter().filter(|m| m.kind == MobKind::PigZombie).count();
+        if count >= hostile_cap {
+            return None;
+        }
+        for _ in 0..8 {
+            let angle = (self.next_rand() % 6283) as f32 / 1000.0;
+            let dist = 16.0 + (self.next_rand() % 1600) as f32 / 100.0;
+            let x = (player_pos.x + angle.cos() * dist).floor() as i32;
+            let z = (player_pos.z + angle.sin() * dist).floor() as i32;
+            let top = (player_pos.y as i32 + 14).min(crate::chunk::WORLD_HEIGHT - 3);
+            let bottom = (player_pos.y as i32 - 28).max(2);
+            for ground in (bottom..=top).rev() {
+                let below = IVec3::new(x, ground, z);
+                let feet = IVec3::new(x, ground + 1, z);
+                let head = IVec3::new(x, ground + 2, z);
+                if !world.is_solid(below)
+                    || world.is_solid(feet)
+                    || world.is_solid(head)
+                    || crate::block::is_lava(world.get_block(feet))
+                    || crate::block::is_lava(world.get_block(below))
+                {
+                    continue;
+                }
+                // Chão infernal de verdade (não teto de caverna fina
+                // nem plataforma de portal): rocha/areia/cascalho/magma.
+                if !matches!(
+                    world.get_block(below),
+                    crate::block::NETHERRACK
+                        | crate::block::SOUL_SAND
+                        | crate::block::GRAVEL
+                        | crate::block::MAGMA
+                        | crate::block::CRIMSON_LEAVES
+                ) {
+                    continue;
+                }
+                let seed = self.next_rand();
+                return Some(Mob::new(
+                    MobKind::PigZombie,
+                    Vec3::new(x as f32 + 0.5, ground as f32 + 1.0, z as f32 + 0.5),
+                    seed,
+                ));
+            }
+        }
+        None
+    }
+
+    /// Spawn na dimensão final: enderman sobre a pedra do vazio da
+    /// ilha (anel de 18–36, teto próprio), sem dia/noite.
+    fn tick_final(
+        &mut self,
+        world: &World,
+        mobs: &[Mob],
+        player_pos: Vec3,
+        hostile_cap: usize,
+    ) -> Option<Mob> {
+        let count = mobs.iter().filter(|m| m.kind == MobKind::Enderman).count();
+        if count >= hostile_cap.min(6) {
+            return None;
+        }
+        for _ in 0..8 {
+            let angle = (self.next_rand() % 6283) as f32 / 1000.0;
+            let dist = 18.0 + (self.next_rand() % 1800) as f32 / 100.0;
+            let x = (player_pos.x + angle.cos() * dist).floor() as i32;
+            let z = (player_pos.z + angle.sin() * dist).floor() as i32;
+            let ground = world.surface_height(x, z);
+            if ground < 1 || world.get_block(IVec3::new(x, ground, z)) != VOID_STONE {
+                continue;
+            }
+            let free = (1..=3).all(|dy| !world.is_solid(IVec3::new(x, ground + dy, z)));
+            if !free {
+                continue;
+            }
+            let seed = self.next_rand();
+            return Some(Mob::new(
+                MobKind::Enderman,
+                Vec3::new(x as f32 + 0.5, ground as f32 + 1.0, z as f32 + 0.5),
+                seed,
+            ));
+        }
+        None
+    }
+
+    /// Tenta spawnar com o teto hostil padrão (`MAX_HOSTILE`); é o
+    /// comportamento histórico, sem dificuldade. Ver `tick_difficulty`.
+    pub fn tick(
+        &mut self,
+        world: &World,
+        mobs: &[Mob],
+        player_pos: Vec3,
+        sun_elevation: f32,
+        dt: f32,
+    ) -> Option<Mob> {
+        self.tick_difficulty(world, mobs, player_pos, sun_elevation, dt, MAX_HOSTILE)
+    }
+
+    /// Tenta spawnar; devolve o mob novo se conseguiu. Passivo nasce de
+    /// dia sobre grama; hostil nasce de noite (ou no escuro) sobre sólido,
+    /// num anel de 18–36 blocos do jogador — perto o bastante para o
+    /// jogador ver, longe o bastante para não nascer na cara dele.
+    ///
+    /// `hostile_cap` é o teto de hostis da dificuldade (ver
+    /// `shell::Difficulty::hostile_cap`): vale no principal, no
+    /// infernal (porco-zumbi e blaze, este com teto próprio de 4) e na
+    /// final (enderman, teto `min(hostile_cap, 6)`). Com
+    /// `hostile_cap == 0` (pacífico) nenhum hostil nasce em dimensão
+    /// nenhuma, mas o passivo diurno continua nascendo normalmente.
+    pub fn tick_difficulty(
+        &mut self,
+        world: &World,
+        mobs: &[Mob],
+        player_pos: Vec3,
+        sun_elevation: f32,
+        dt: f32,
+        hostile_cap: usize,
+    ) -> Option<Mob> {
+        self.tick_difficulty_passivos(world, mobs, player_pos, sun_elevation, dt, hostile_cap, true)
+    }
+
+    /// Como `tick_difficulty`, podendo desligar o spawn passivo
+    /// espontâneo: com o ecossistema ligado, ovelha/porco/coelho vêm
+    /// da população regional (projeção), não do spawner — senão haveria
+    /// duas populações visíveis e a caça do jogador não fecharia a
+    /// conta. Hostil continua igual.
+    #[allow(clippy::too_many_arguments)]
+    pub fn tick_difficulty_passivos(
+        &mut self,
+        world: &World,
+        mobs: &[Mob],
+        player_pos: Vec3,
+        sun_elevation: f32,
+        dt: f32,
+        hostile_cap: usize,
+        passivos: bool,
+    ) -> Option<Mob> {
+        self.timer -= dt;
+        if self.timer > 0.0 {
+            return None;
+        }
+        self.timer = 2.0;
+        if world.dimension == Dimension::Infernal {
+            return self.tick_infernal(world, mobs, player_pos, hostile_cap);
+        }
+        if world.dimension == Dimension::Final {
+            return self.tick_final(world, mobs, player_pos, hostile_cap);
+        }
+        let passive = mobs.iter().filter(|m| matches!(m.kind, MobKind::Pig | MobKind::Sheep | MobKind::Rabbit)).count();
+        let hostile = mobs
+            .iter()
+            .filter(|m| m.def().hostile || m.kind == MobKind::Enderman)
+            .count();
+        let is_day = sun_elevation > 0.05;
+        // De dia tenta passivo; de noite, hostil. No crepúsculo, os dois.
+        // Teto 0 (pacífico) nunca quer hostil: cai no passivo diurno.
+        let want_hostile = if is_day {
+            (passive >= MAX_PASSIVE || !passivos) && hostile < hostile_cap && sun_elevation < 0.35
+        } else {
+            hostile < hostile_cap
+        };
+        let kind = if want_hostile {
+            // Noite no principal: zumbi na maioria, enderman raro
+            // (pérola da progressão final sem precisar da ilha).
+            let roll = self.next_rand() % 100;
+            if roll < 18 {
+                MobKind::Enderman
+            } else if roll < 45 {
+                MobKind::Spider
+            } else {
+                MobKind::Zombie
+            }
+        } else if passivos && passive < MAX_PASSIVE && sun_elevation > -0.1 {
+            // Passivo de dia: porco, ovelha (lã para a cama) ou
+            // coelho (carne e pé raro da poção de salto).
+            match self.next_rand() % 3 {
+                0 => MobKind::Pig,
+                1 => MobKind::Sheep,
+                _ => MobKind::Rabbit,
+            }
+        } else {
+            return None;
+        };
+
+        for _ in 0..6 {
+            let angle = (self.next_rand() % 6283) as f32 / 1000.0;
+            let dist = 18.0 + (self.next_rand() % 1800) as f32 / 100.0;
+            let x = (player_pos.x + angle.cos() * dist).floor() as i32;
+            let z = (player_pos.z + angle.sin() * dist).floor() as i32;
+            let ground = world.surface_height(x, z);
+            if ground < 1 {
+                continue;
+            }
+            let below = IVec3::new(x, ground, z);
+            let feet = IVec3::new(x, ground + 1, z);
+            let head = IVec3::new(x, ground + 2, z);
+            if world.is_solid(feet) || world.is_solid(head) {
+                continue;
+            }
+            // Enderman é alto: precisa do terceiro bloco livre também.
+            if kind == MobKind::Enderman
+                && world.is_solid(IVec3::new(x, ground + 3, z))
+            {
+                continue;
+            }
+            // Não nasce dentro d'água/lava.
+            let feet_block = world.get_block(feet);
+            if feet_block == crate::block::WATER || feet_block == crate::block::LAVA {
+                continue;
+            }
+            match kind {
+                MobKind::Pig | MobKind::Sheep | MobKind::Rabbit => {
+                    if world.get_block(below) != GRASS {
+                        continue;
+                    }
+                }
+                MobKind::PigZombie | MobKind::Villager | MobKind::Golem | MobKind::Blaze | MobKind::Ghast | MobKind::WitherSkeleton => {
+                    // Não nasce pelo spawner comum (infernal/vila).
+                    continue;
+                }
+                MobKind::Zombie | MobKind::Enderman | MobKind::Spider => {
+                    // Hostil pede escuro: luz do céu efetiva baixa ou noite.
+                    let (sky, block) = world.get_light(feet);
+                    let effective_sky = sky as f32 * sun_elevation.max(0.0);
+                    if effective_sky > 7.0 || block > 7 {
+                        continue;
+                    }
+                }
+            }
+            let seed = self.next_rand();
+            return Some(Mob::new(
+                kind,
+                Vec3::new(x as f32 + 0.5, ground as f32 + 1.0, z as f32 + 0.5),
+                seed,
+            ));
+        }
+        None
+    }
+}
+
+/// Raio contra a AABB do mob (método das lajes). Devolve a distância do
+/// impacto, se houver, até `max_dist`.
+pub fn ray_hit_mob(mob: &Mob, origin: Vec3, dir: Vec3, max_dist: f32) -> Option<f32> {
+    let bb = mob.aabb();
+    let mut t_min = 0.0f32;
+    let mut t_max = max_dist;
+    for (o, d, lo, hi) in [
+        (origin.x, dir.x, bb.min.x, bb.max.x),
+        (origin.y, dir.y, bb.min.y, bb.max.y),
+        (origin.z, dir.z, bb.min.z, bb.max.z),
+    ] {
+        if d.abs() < 1e-8 {
+            if o < lo || o > hi {
+                return None;
+            }
+        } else {
+            let inv = 1.0 / d;
+            let mut t0 = (lo - o) * inv;
+            let mut t1 = (hi - o) * inv;
+            if t0 > t1 {
+                std::mem::swap(&mut t0, &mut t1);
+            }
+            t_min = t_min.max(t0);
+            t_max = t_max.min(t1);
+            if t_max < t_min {
+                return None;
+            }
+        }
+    }
+    Some(t_min)
+}
+
+/// Mob mais próximo atingido pelo raio, se houver.
+pub fn nearest_mob_hit(
+    mobs: &[Mob],
+    origin: Vec3,
+    dir: Vec3,
+    max_dist: f32,
+) -> Option<(usize, f32)> {
+    let mut best: Option<(usize, f32)> = None;
+    for (i, mob) in mobs.iter().enumerate() {
+        if let Some(t) = ray_hit_mob(mob, origin, dir, max_dist) {
+            if best.map(|(_, bt)| t < bt).unwrap_or(true) {
+                best = Some((i, t));
+            }
+        }
+    }
+    best
+}

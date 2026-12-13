@@ -1,0 +1,981 @@
+//! Progressão final contida (lógica pura, sem janela/GPU): fortaleza
+//! subterrânea determinística com portal final de 12 olhos, fortaleza
+//! infernal pequena com blaze, ilha final com pilares/cristais e chefe
+//! dragão do vazio orientado a dados.
+//!
+//! Modelo clássico, nomes/texturas/estruturas próprios: olho do vazio
+//! (pérola do enderman + pó de blaze) localiza a fortaleza e encaixa na
+//! moldura; a dimensão final é uma ilha sobre o vazio, sem dia/noite,
+//! com cristais que curam o chefe; matar o dragão abre o portal de
+//! saída e deixa um ovo decorativo. Nada aqui copia código ou asset de
+//! outro jogo/mod — só as mecânicas gerais do gênero.
+
+use crate::block::{
+    is_final_frame, BlockId, AIR, BLAZE_SPAWNER, BOOKSHELF, CHEST, CHORUS_FLOWER, CHORUS_STEM,
+    DRAGON_EGG, FINAL_FRAME, FINAL_FRAME_EYE, FINAL_PORTAL, GLOWSTONE,
+    INFERNAL_BRICKS, LAVA, NETHERRACK, OBSIDIAN, STONE_BRICKS, VOID_STONE,
+};
+use std::collections::{HashMap, HashSet};
+
+use crate::chunk::ChunkPos;
+use crate::item::{
+    ItemRegistry, ItemStack, ITEM_CHORUS_FRUIT, ITEM_DIAMOND, ITEM_ELYTRA, ITEM_FIREWORK_ROCKET,
+};
+use crate::math::{Aabb, IVec3, Vec3};
+use crate::storage::ChestState;
+use crate::world::World;
+
+/// Raio aproximado da ilha central da dimensão final.
+pub const FINAL_ISLAND_RADIUS: i32 = 56;
+/// Altura típica do topo da ilha central.
+pub const FINAL_ISLAND_TOP_Y: i32 = 160;
+/// Chegada na dimensão final: plataforma de obsidiana na borda leste
+/// da ilha (ligada por ponte de pedra do vazio à ilha).
+pub const FINAL_ARRIVAL: Vec3 = Vec3::new(48.5, 161.0, 0.5);
+/// Vida do chefe (clássico: 200).
+pub const DRAGON_MAX_HEALTH: f32 = 200.0;
+/// XP total da primeira morte do chefe (chuva de orbes).
+pub const DRAGON_XP: u32 = 12_000;
+/// Número de pilares/cristais ao redor da ilha central.
+pub const CRYSTAL_COUNT: usize = 10;
+
+fn splitmix(mut h: u64) -> u64 {
+    h = (h ^ (h >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    h = (h ^ (h >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    h ^ (h >> 31)
+}
+
+fn hash_seed(seed: u64, salt: u64, index: u64) -> u64 {
+    splitmix(seed ^ salt.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ index.wrapping_mul(0xD1B5_4A32_D192_ED03))
+}
+
+fn angle_for(seed: u64, salt: u64, index: u64) -> f32 {
+    (hash_seed(seed, salt, index) % 6283) as f32 / 1000.0
+}
+
+// ---- fortaleza subterrânea (dimensão principal) ----
+
+/// Centros das 3 fortalezas da seed base: anéis raros a ~720/840/960
+/// blocos da origem, ângulo determinístico por seed. Y é o piso da sala
+/// do portal (bem abaixo da superfície: o olho/F3 apontam o XZ e o
+/// jogador cava para baixo).
+pub fn stronghold_centers(base_seed: u64) -> [IVec3; 3] {
+    let mut out = [IVec3::new(0, 44, 0); 3];
+    for (i, radius) in [720.0f32, 840.0, 960.0].into_iter().enumerate() {
+        let angle = angle_for(base_seed, 0x5700_6001, i as u64)
+            + i as f32 * std::f32::consts::TAU / 3.0;
+        out[i] = IVec3::new(
+            (angle.cos() * radius).round() as i32,
+            44,
+            (angle.sin() * radius).round() as i32,
+        );
+    }
+    out
+}
+
+/// Fortaleza mais perto de uma posição (centro, distância horizontal).
+pub fn nearest_stronghold(base_seed: u64, pos: Vec3) -> (IVec3, f32) {
+    stronghold_centers(base_seed)
+        .into_iter()
+        .map(|c| {
+            let dx = c.x as f32 + 0.5 - pos.x;
+            let dz = c.z as f32 + 0.5 - pos.z;
+            (c, (dx * dx + dz * dz).sqrt())
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .expect("sempre há 3 fortalezas")
+}
+
+/// Posições da moldura do portal final ao redor do centro (anel 5×5
+/// sem cantos = 12 molduras), na altura `y`.
+pub fn final_frame_positions(center: IVec3) -> [IVec3; 12] {
+    let y = center.y + 2;
+    let mut out = [center; 12];
+    let mut i = 0;
+    for dz in -2..=2i32 {
+        for dx in -2..=2i32 {
+            let ring = dx.abs() == 2 || dz.abs() == 2;
+            let corner = dx.abs() == 2 && dz.abs() == 2;
+            if ring && !corner {
+                out[i] = IVec3::new(center.x + dx, y, center.z + dz);
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
+/// Células internas 3×3 do portal final (onde o jogador entra).
+pub fn final_portal_cells(center: IVec3) -> [IVec3; 9] {
+    let y = center.y + 2;
+    let mut out = [center; 9];
+    let mut i = 0;
+    for dz in -1..=1i32 {
+        for dx in -1..=1i32 {
+            out[i] = IVec3::new(center.x + dx, y, center.z + dz);
+            i += 1;
+        }
+    }
+    out
+}
+
+/// Quantos olhos já vêm encaixados numa fortaleza (1..=4, por seed) e
+/// em quais molduras: o resto o jogador crafta (progressão clássica).
+pub fn stronghold_prefilled_eyes(base_seed: u64, center: IVec3) -> Vec<IVec3> {
+    let frames = final_frame_positions(center);
+    let count = 1 + (hash_seed(base_seed, 0xE7E5, center.x as u64 ^ (center.z as u64) << 21) % 4) as usize;
+    let mut order: Vec<usize> = (0..12).collect();
+    // Embaralha deterministicamente (Fisher-Yates com hash da seed).
+    for i in (1..12).rev() {
+        let j = (hash_seed(base_seed, 0xE7E6, i as u64) % (i as u64 + 1)) as usize;
+        order.swap(i, j);
+    }
+    order.into_iter().take(count).map(|i| frames[i]).collect()
+}
+
+/// Carimbo determinístico da fortaleza em coordenadas de mundo:
+/// sala do portal (13×7×13 de tijolos de pedra), plataforma elevada
+/// com lava embaixo do portal, 4 corredores e uma salinha com
+/// estantes/baú. A geração filtra só a parte que cai no chunk novo.
+pub fn stronghold_placements(base_seed: u64, center: IVec3) -> Vec<(IVec3, BlockId)> {
+    let mut out: Vec<(IVec3, BlockId)> = Vec::new();
+    let mut put = |x: i32, y: i32, z: i32, id: BlockId| {
+        out.push((IVec3::new(center.x + x, center.y + y, center.z + z), id));
+    };
+    // Sala principal: casca de tijolos, interior livre.
+    for dz in -7..=7i32 {
+        for dx in -7..=7i32 {
+            for dy in 0..=6i32 {
+                let shell = dx.abs() == 7 || dz.abs() == 7 || dy == 0 || dy == 6;
+                put(dx, dy, dz, if shell { STONE_BRICKS } else { AIR });
+            }
+        }
+    }
+    // Corredores nos 4 sentidos (largura 3, altura 3, comprimento 10).
+    for (dir_x, dir_z) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+        for step in 8..=17 {
+            for side in -1..=1i32 {
+                for dy in 0..=4i32 {
+                    let shell = side.abs() == 1 || dy == 0 || dy == 4;
+                    let (x, z) = if dir_x != 0 {
+                        (dir_x * step, side)
+                    } else {
+                        (side, dir_z * step)
+                    };
+                    put(x, dy, z, if shell { STONE_BRICKS } else { AIR });
+                }
+            }
+        }
+        // Salinha no fim de cada corredor.
+        let (ex, ez) = (dir_x * 20, dir_z * 20);
+        for dz in -3..=3i32 {
+            for dx in -3..=3i32 {
+                for dy in 0..=4i32 {
+                    let shell = dx.abs() == 3 || dz.abs() == 3 || dy == 0 || dy == 4;
+                    put(ex + dx, dy, ez + dz, if shell { STONE_BRICKS } else { AIR });
+                }
+            }
+        }
+    }
+    // Biblioteca/baú numa salinha (leste) e pedra luminosa nas outras.
+    put(20, 1, -2, BOOKSHELF);
+    put(20, 1, 2, BOOKSHELF);
+    put(21, 1, 0, CHEST);
+    put(-20, 3, 0, GLOWSTONE);
+    put(0, 3, 20, GLOWSTONE);
+    put(0, 3, -20, GLOWSTONE);
+    // Plataforma do portal: lava embaixo do centro, degrau de tijolos
+    // ao redor e a moldura de 12 (algumas já com olho).
+    for dz in -2..=2i32 {
+        for dx in -2..=2i32 {
+            if dx.abs() <= 1 && dz.abs() <= 1 {
+                put(dx, 0, dz, LAVA);
+                put(dx, 1, dz, AIR);
+            } else if !(dx.abs() == 2 && dz.abs() == 2) {
+                put(dx, 1, dz, STONE_BRICKS);
+            }
+        }
+    }
+    let prefilled = stronghold_prefilled_eyes(base_seed, center);
+    for frame in final_frame_positions(center) {
+        let id = if prefilled.contains(&frame) { FINAL_FRAME_EYE } else { FINAL_FRAME };
+        put(frame.x - center.x, frame.y - center.y, frame.z - center.z, id);
+    }
+    // Tochas de pedra luminosa nos cantos da sala.
+    for (x, z) in [(-6, -6), (6, -6), (-6, 6), (6, 6)] {
+        put(x, 4, z, GLOWSTONE);
+    }
+    out
+}
+
+/// A caixa da fortaleza cruza este chunk? (pré-checagem barata da
+/// geração: centro ±24 blocos).
+pub fn stronghold_intersects_chunk(center: IVec3, chunk_origin: (i32, i32)) -> bool {
+    let (ox, oz) = chunk_origin;
+    center.x + 24 >= ox && center.x - 24 < ox + 16 && center.z + 24 >= oz && center.z - 24 < oz + 16
+}
+
+/// Centro do portal a partir de uma moldura clicada, se o anel ao
+/// redor tiver molduras de verdade (pelo menos 8 das 12).
+pub fn final_portal_center(world: &World, frame_pos: IVec3) -> Option<IVec3> {
+    if !is_final_frame(world.get_block(frame_pos)) {
+        return None;
+    }
+    for dz in -2..=2i32 {
+        for dx in -2..=2i32 {
+            let center = IVec3::new(frame_pos.x - dx, frame_pos.y - 2, frame_pos.z - dz);
+            let frames = final_frame_positions(center);
+            if !frames.contains(&frame_pos) {
+                continue;
+            }
+            let present = frames.iter().filter(|p| is_final_frame(world.get_block(**p))).count();
+            if present >= 8 {
+                return Some(center);
+            }
+        }
+    }
+    None
+}
+
+/// Quantos olhos estão encaixados no anel deste centro (0..=12).
+pub fn final_portal_eye_count(world: &World, center: IVec3) -> usize {
+    final_frame_positions(center)
+        .iter()
+        .filter(|p| world.get_block(**p) == FINAL_FRAME_EYE)
+        .count()
+}
+
+/// Resultado de encaixar um olho na moldura.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InsertEyeOutcome {
+    pub eyes: usize,
+    pub activated: bool,
+}
+
+/// Encaixa um olho numa moldura vazia; com os 12, o interior 3×3 vira
+/// portal final ativo. None se a célula não é moldura vazia de um anel.
+pub fn insert_eye(world: &mut World, frame_pos: IVec3) -> Option<InsertEyeOutcome> {
+    if world.get_block(frame_pos) != FINAL_FRAME {
+        return None;
+    }
+    let center = final_portal_center(world, frame_pos)?;
+    world.set_block(frame_pos, FINAL_FRAME_EYE);
+    let eyes = final_portal_eye_count(world, center);
+    let activated = eyes >= 12;
+    if activated {
+        for cell in final_portal_cells(center) {
+            world.set_block_quiet(cell, FINAL_PORTAL);
+        }
+        world.relight_area(crate::chunk::ChunkPos::from_world(center.x, center.z));
+    }
+    Some(InsertEyeOutcome { eyes, activated })
+}
+
+/// O jogador está dentro do portal final (pés ou cabeça na lâmina)?
+pub fn player_in_final_portal(world: &World, pos: Vec3) -> bool {
+    let feet = pos.block_pos();
+    let head = (pos + Vec3::new(0.0, 1.0, 0.0)).block_pos();
+    world.get_block(feet) == FINAL_PORTAL || world.get_block(head) == FINAL_PORTAL
+}
+
+/// Dica de localização para F3/olho: direção cardeal + distância.
+pub fn locator_hint(from: Vec3, target: IVec3) -> String {
+    let dx = target.x as f32 + 0.5 - from.x;
+    let dz = target.z as f32 + 0.5 - from.z;
+    let dist = (dx * dx + dz * dz).sqrt();
+    let dir = if dist < 8.0 {
+        "AQUI - CAVE PARA BAIXO"
+    } else {
+        // 8 rumos: norte = -Z, leste = +X (convenção do jogo).
+        let angle = dz.atan2(dx);
+        let octant = ((angle / std::f32::consts::FRAC_PI_4).round() as i32).rem_euclid(8);
+        ["LESTE", "SUDESTE", "SUL", "SUDOESTE", "OESTE", "NOROESTE", "NORTE", "NORDESTE"][octant as usize]
+    };
+    format!("{dir} DIST {dist:.0} X {} Z {} Y {}", target.x, target.z, target.y + 2 - 64)
+}
+
+// ---- fortaleza infernal (blaze) ----
+
+/// Centro da fortaleza infernal da seed derivada da dimensão: anel a
+/// ~112 blocos da origem da infernal (perto o bastante para achar com
+/// F3/olho, longe o bastante para ser viagem).
+pub fn infernal_fortress_center(infernal_seed: u64) -> IVec3 {
+    let angle = angle_for(infernal_seed, 0xF027_1E55, 0);
+    IVec3::new(
+        (angle.cos() * 112.0).round() as i32,
+        140,
+        (angle.sin() * 112.0).round() as i32,
+    )
+}
+
+/// Posições dos geradores de blaze da fortaleza infernal.
+pub fn blaze_spawner_positions(center: IVec3) -> [IVec3; 2] {
+    [
+        IVec3::new(center.x - 12, center.y + 2, center.z),
+        IVec3::new(center.x + 12, center.y + 2, center.z),
+    ]
+}
+
+/// Carimbo da fortaleza infernal: plataforma de tijolos infernais com
+/// parapeito, duas torres com gerador de blaze, ponte central, pilares
+/// de apoio e pedra luminosa. Pequena de propósito (orçamento).
+pub fn infernal_fortress_placements(center: IVec3) -> Vec<(IVec3, BlockId)> {
+    let mut out: Vec<(IVec3, BlockId)> = Vec::new();
+    let mut put = |x: i32, y: i32, z: i32, id: BlockId| {
+        out.push((IVec3::new(center.x + x, center.y + y, center.z + z), id));
+    };
+    // Plataforma 31×17 e ar livre acima dela.
+    for dz in -8..=8i32 {
+        for dx in -15..=15i32 {
+            put(dx, 0, dz, INFERNAL_BRICKS);
+            for dy in 1..=5i32 {
+                put(dx, dy, dz, AIR);
+            }
+            // Parapeito baixo nas bordas (não cair na lava à toa).
+            if dx.abs() == 15 || dz.abs() == 8 {
+                put(dx, 1, dz, INFERNAL_BRICKS);
+            }
+        }
+    }
+    // Pilares de apoio descendo da plataforma.
+    for (x, z) in [(-14, -7), (14, -7), (-14, 7), (14, 7), (0, -7), (0, 7)] {
+        for dy in -14..0i32 {
+            put(x, dy, z, INFERNAL_BRICKS);
+        }
+    }
+    // Torres nas pontas com o gerador de blaze dentro.
+    for tower_x in [-12, 12] {
+        for dz in -3..=3i32 {
+            for dx in -3..=3i32 {
+                for dy in 1..=8i32 {
+                    let shell = dx.abs() == 3 || dz.abs() == 3 || dy == 8;
+                    // Porta voltada para o centro da plataforma.
+                    let door = dz == 0 && dx == if tower_x < 0 { 3 } else { -3 } && dy <= 3;
+                    put(
+                        tower_x + dx,
+                        dy,
+                        dz,
+                        if shell && !door { INFERNAL_BRICKS } else { AIR },
+                    );
+                }
+            }
+        }
+        put(tower_x, 2, 0, BLAZE_SPAWNER);
+        put(tower_x, 7, 0, GLOWSTONE);
+    }
+    // Ponte/passarela central elevada e luzes.
+    for dx in -9..=9i32 {
+        put(dx, 4, 0, INFERNAL_BRICKS);
+        if dx % 6 == 0 {
+            put(dx, 5, 0, GLOWSTONE);
+            for dy in 1..4i32 {
+                put(dx, dy, 0, INFERNAL_BRICKS);
+            }
+        }
+    }
+    // Baú de saque simples no meio (vazio: loot é fase futura).
+    put(0, 1, 5, CHEST);
+    put(0, 1, -5, NETHERRACK);
+    out
+}
+
+pub fn fortress_intersects_chunk(center: IVec3, chunk_origin: (i32, i32)) -> bool {
+    let (ox, oz) = chunk_origin;
+    center.x + 16 >= ox && center.x - 16 < ox + 16 && center.z + 9 >= oz && center.z - 9 < oz + 16
+}
+
+// ---- ilha final: pilares, cristais, ilhas externas, saída ----
+
+/// Pilares de obsidiana da ilha central: (x, z, topo_y) determinísticos
+/// em anel, alturas variadas como no clássico.
+pub fn crystal_pillars() -> [(i32, i32, i32); CRYSTAL_COUNT] {
+    let mut out = [(0, 0, 0); CRYSTAL_COUNT];
+    for i in 0..CRYSTAL_COUNT {
+        let angle = i as f32 * std::f32::consts::TAU / CRYSTAL_COUNT as f32 + 0.31;
+        let radius = 28.0 + (i % 4) as f32 * 4.0;
+        let top = 178 + ((i * 7) % 5) as i32 * 4;
+        out[i] = (
+            (angle.cos() * radius).round() as i32,
+            (angle.sin() * radius).round() as i32,
+            top,
+        );
+    }
+    out
+}
+
+/// Posição do cristal sobre cada pilar.
+pub fn crystal_positions() -> [IVec3; CRYSTAL_COUNT] {
+    crystal_pillars().map(|(x, z, top)| IVec3::new(x, top + 1, z))
+}
+
+/// Índice do cristal nesta posição, se for um dos 10 da ilha.
+pub fn crystal_index_at(pos: IVec3) -> Option<usize> {
+    crystal_positions().iter().position(|p| *p == pos)
+}
+
+/// Ilhas externas simples: (centro_x, centro_z, topo_y, raio).
+/// Determinísticas por seed da dimensão final; coro nasce nelas.
+pub fn outer_islands(final_seed: u64) -> [(i32, i32, i32, i32); 8] {
+    let mut out = [(0, 0, 0, 0); 8];
+    for i in 0..8 {
+        let angle = angle_for(final_seed, 0x0A7E_15A0, i as u64)
+            + i as f32 * std::f32::consts::TAU / 8.0;
+        let radius = 150.0 + (hash_seed(final_seed, 0x0A7E_15A1, i as u64) % 80) as f32;
+        let top = 154 + (hash_seed(final_seed, 0x0A7E_15A2, i as u64) % 10) as i32;
+        let island_radius = 16 + (hash_seed(final_seed, 0x0A7E_15A3, i as u64) % 14) as i32;
+        out[i] = (
+            (angle.cos() * radius).round() as i32,
+            (angle.sin() * radius).round() as i32,
+            top,
+            island_radius,
+        );
+    }
+    out
+}
+
+
+/// Baú de cada ilha externa (fonte contida dos élitros, já que não
+/// há navio/cidade do fim nesta fase): pedestal de pedra do vazio no
+/// centro da ilha e baú em cima, em `topo + 3`. A geração carimba o
+/// pedestal/baú; o saque entra uma vez só via `delivered` persistido.
+pub fn outer_island_chest_positions(final_seed: u64) -> [IVec3; 8] {
+    outer_islands(final_seed).map(|(cx, cz, top, _radius)| IVec3::new(cx, top + 3, cz))
+}
+
+/// Saque do baú da ilha externa: élitros garantidos (raros por serem
+/// 1 por ilha, longe, sobre o vazio), foguetes para voltar voando,
+/// fruta do coro e diamantes.
+pub fn outer_island_chest_loot(registry: &ItemRegistry) -> Vec<ItemStack> {
+    // Tabela vanilla da cidade do fim quando converteu inteira;
+    // senão o saque próprio com élitros garantidos abaixo.
+    if let Some(data) = crate::vanilla_data::global() {
+        if let Some(loot) = data.chest_loot_roll(
+            crate::vanilla_loot::ChestLootKind::OuterIsland,
+            0xE17A_2026,
+            registry,
+        ) {
+            return loot;
+        }
+    }
+    vec![
+        ItemStack::new(registry, ITEM_ELYTRA, 1),
+        ItemStack::new(registry, ITEM_FIREWORK_ROCKET, 8),
+        ItemStack::new(registry, ITEM_CHORUS_FRUIT, 4),
+        ItemStack::new(registry, ITEM_DIAMOND, 2),
+    ]
+}
+
+/// Entrega o saque dos baús de ilha externa perto do jogador, uma
+/// única vez por baú. Baú quebrado antes de abrir marca entregue
+/// (não reenche); chunk não carregado não marca.
+pub fn activate_outer_island_chests(
+    final_seed: u64,
+    world: &World,
+    chests: &mut HashMap<IVec3, ChestState>,
+    delivered: &mut HashSet<IVec3>,
+    registry: &ItemRegistry,
+    player_pos: Vec3,
+) -> usize {
+    let mut delivered_now = 0;
+    for pos in outer_island_chest_positions(final_seed) {
+        if delivered.contains(&pos) {
+            continue;
+        }
+        let center = Vec3::new(pos.x as f32 + 0.5, pos.y as f32 + 0.5, pos.z as f32 + 0.5);
+        if (center - player_pos).length() > 64.0 {
+            continue;
+        }
+        if world.chunk(ChunkPos::from_world(pos.x, pos.z)).is_none() {
+            continue;
+        }
+        delivered.insert(pos);
+        if world.get_block(pos) == CHEST {
+            let entry = chests.entry(pos).or_default();
+            for (slot, stack) in entry.slots.iter_mut().zip(outer_island_chest_loot(registry)) {
+                *slot = Some(stack);
+            }
+            delivered_now += 1;
+        }
+    }
+    delivered_now
+}
+
+/// Constrói o portal de saída + ovo no centro da ilha (morte do chefe):
+/// anel de obsidiana, lâmina de portal ao redor do pilar central e ovo
+/// decorativo no topo. Devolve as células mudadas para remesh.
+pub fn build_exit_portal(world: &mut World) -> Vec<IVec3> {
+    let mut changed = Vec::new();
+    let base_y = FINAL_ISLAND_TOP_Y;
+    for dz in -2..=2i32 {
+        for dx in -2..=2i32 {
+            let ring = dx.abs() == 2 || dz.abs() == 2;
+            let pos = IVec3::new(dx, base_y, dz);
+            world.set_block_quiet(pos, if ring { OBSIDIAN } else { VOID_STONE });
+            changed.push(pos);
+            // Limpa o ar acima do anel (menos o pilar central).
+            for dy in 1..=6i32 {
+                if dx == 0 && dz == 0 {
+                    continue;
+                }
+                let above = IVec3::new(dx, base_y + dy, dz);
+                if world.get_block(above) != AIR {
+                    world.set_block_quiet(above, AIR);
+                    changed.push(above);
+                }
+            }
+            if dx.abs() <= 1 && dz.abs() <= 1 && !(dx == 0 && dz == 0) {
+                let portal = IVec3::new(dx, base_y + 1, dz);
+                world.set_block_quiet(portal, FINAL_PORTAL);
+                changed.push(portal);
+            }
+        }
+    }
+    for dy in 1..=4i32 {
+        let pos = IVec3::new(0, base_y + dy, 0);
+        world.set_block_quiet(pos, OBSIDIAN);
+        changed.push(pos);
+    }
+    let egg = IVec3::new(0, base_y + 5, 0);
+    world.set_block_quiet(egg, DRAGON_EGG);
+    changed.push(egg);
+    world.relight_area(crate::chunk::ChunkPos::new(0, 0));
+    changed
+}
+
+/// Planta de coro determinística numa coluna de ilha externa:
+/// altura do caule (0 = nenhuma) a partir do hash da posição.
+pub fn chorus_height(final_seed: u64, x: i32, z: i32) -> i32 {
+    let h = hash_seed(final_seed ^ 0xC040_5001, x as u64, z as u64);
+    if h % 37 == 0 {
+        3 + (h % 4) as i32
+    } else {
+        0
+    }
+}
+
+pub const CHORUS_BLOCKS: (BlockId, BlockId) = (CHORUS_STEM, CHORUS_FLOWER);
+
+// ---- projéteis (blaze, dragão, olho, pérola) ----
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProjectileKind {
+    BlazeFireball,
+    DragonFireball,
+    /// Olho jogado: voa para a fortaleza e cai como item.
+    Eye,
+    /// Pérola jogada: teleporta o jogador ao bater.
+    Pearl,
+    /// Bola de fogo do ghast infernal (maior e mais lenta).
+    GhastFireball,
+    /// Poção arremessável: quebra e aplica efeito em área.
+    SplashPotion,
+    /// Crânio explosivo do chefe wither (dano + murcha + explosão
+    /// contida por dificuldade, aplicada pela casca).
+    WitherSkull,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Projectile {
+    pub kind: ProjectileKind,
+    pub pos: Vec3,
+    pub vel: Vec3,
+    pub damage: f32,
+    pub age: f32,
+    pub lifetime: f32,
+    /// Item da poção, só para `SplashPotion` (qual efeito aplicar).
+    pub item: Option<crate::item::ItemId>,
+}
+
+impl Projectile {
+    pub fn new(kind: ProjectileKind, pos: Vec3, vel: Vec3, damage: f32) -> Self {
+        let lifetime = match kind {
+            ProjectileKind::Eye => 3.5,
+            ProjectileKind::Pearl | ProjectileKind::SplashPotion => 5.0,
+            _ => 6.0,
+        };
+        Self { kind, pos, vel, damage, age: 0.0, lifetime, item: None }
+    }
+
+    /// Poção arremessável com o item que define o efeito.
+    pub fn splash(pos: Vec3, vel: Vec3, item: crate::item::ItemId) -> Self {
+        let mut p = Self::new(ProjectileKind::SplashPotion, pos, vel, 0.0);
+        p.item = Some(item);
+        p
+    }
+
+    fn gravity(self) -> f32 {
+        match self.kind {
+            ProjectileKind::Eye => -4.0,
+            ProjectileKind::Pearl | ProjectileKind::SplashPotion => -18.0,
+            _ => 0.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProjectileEvent {
+    Flying,
+    HitBlock,
+    HitPlayer,
+    Expired,
+}
+
+/// Avança um projétil um passo (colisão simples por célula sólida e
+/// distância ao jogador). A casca aplica dano/drop/teleporte.
+pub fn step_projectile(
+    projectile: &mut Projectile,
+    world: &World,
+    player_pos: Vec3,
+    player_targetable: bool,
+    dt: f32,
+) -> ProjectileEvent {
+    let dt = dt.min(0.05);
+    projectile.age += dt;
+    if projectile.age >= projectile.lifetime {
+        return ProjectileEvent::Expired;
+    }
+    projectile.vel.y += projectile.gravity() * dt;
+    // Subpassos para projétil rápido não atravessar parede fina.
+    let steps = 4;
+    for _ in 0..steps {
+        projectile.pos = projectile.pos + projectile.vel * (dt / steps as f32);
+        if player_targetable
+            && matches!(projectile.kind, ProjectileKind::BlazeFireball | ProjectileKind::DragonFireball | ProjectileKind::GhastFireball | ProjectileKind::WitherSkull)
+        {
+            let center = player_pos + Vec3::new(0.0, 0.9, 0.0);
+            if (projectile.pos - center).length() < 0.9 {
+                return ProjectileEvent::HitPlayer;
+            }
+        }
+        let cell = projectile.pos.block_pos();
+        if world.is_solid(cell) {
+            return ProjectileEvent::HitBlock;
+        }
+    }
+    ProjectileEvent::Flying
+}
+
+/// Velocidade inicial do olho jogado: sobe e voa na direção horizontal
+/// da fortaleza (perto dela, sobe quase reto = "é aqui embaixo").
+pub fn eye_throw_velocity(from: Vec3, target: IVec3) -> Vec3 {
+    let dx = target.x as f32 + 0.5 - from.x;
+    let dz = target.z as f32 + 0.5 - from.z;
+    let dist = (dx * dx + dz * dz).sqrt();
+    if dist < 16.0 {
+        Vec3::new(dx * 0.08, 8.0, dz * 0.08)
+    } else {
+        Vec3::new(dx / dist * 11.0, 7.0, dz / dist * 11.0)
+    }
+}
+
+// ---- chefe dragão do vazio ----
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DragonPhase {
+    /// Voando em círculo ao redor da ilha.
+    Circle,
+    /// Mergulhando na direção do jogador.
+    Dive,
+    /// Subindo de volta ao círculo depois do mergulho.
+    Climb,
+}
+
+impl DragonPhase {
+    pub fn id(self) -> u8 {
+        match self {
+            DragonPhase::Circle => 0,
+            DragonPhase::Dive => 1,
+            DragonPhase::Climb => 2,
+        }
+    }
+    pub fn from_id(id: u8) -> Self {
+        match id {
+            1 => DragonPhase::Dive,
+            2 => DragonPhase::Climb,
+            _ => DragonPhase::Circle,
+        }
+    }
+}
+
+/// Chefe contido orientado a dados: voo circular/mergulho por direção
+/// alvo (sem pathfinding), cura dos cristais vivos, dano de contato e
+/// bola de fogo simples. A casca desenha o modelo de caixas.
+#[derive(Clone, Copy, Debug)]
+pub struct DragonBoss {
+    /// Centro do corpo.
+    pub pos: Vec3,
+    pub vel: Vec3,
+    pub yaw: f32,
+    pub health: f32,
+    pub phase: DragonPhase,
+    pub phase_timer: f32,
+    pub angle: f32,
+    pub attack_cooldown: f32,
+    pub shoot_cooldown: f32,
+    pub hurt_timer: f32,
+    pub age: f32,
+}
+
+impl Default for DragonBoss {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl DragonBoss {
+    pub fn new() -> Self {
+        Self {
+            pos: Vec3::new(34.0, 184.0, 0.0),
+            vel: Vec3::new(0.0, 0.0, 8.0),
+            yaw: 0.0,
+            health: DRAGON_MAX_HEALTH,
+            phase: DragonPhase::Circle,
+            phase_timer: 10.0,
+            angle: 0.0,
+            attack_cooldown: 0.0,
+            shoot_cooldown: 3.0,
+            hurt_timer: 0.0,
+            age: 0.0,
+        }
+    }
+
+    pub fn health_fraction(&self) -> f32 {
+        (self.health / DRAGON_MAX_HEALTH).clamp(0.0, 1.0)
+    }
+
+    pub fn aabb(&self) -> Aabb {
+        Aabb {
+            min: self.pos - Vec3::new(3.0, 1.6, 3.0),
+            max: self.pos + Vec3::new(3.0, 1.6, 3.0),
+        }
+    }
+
+    /// Recebe dano; devolve true se morreu.
+    pub fn hurt(&mut self, damage: f32) -> bool {
+        if damage <= 0.0 || self.health <= 0.0 {
+            return false;
+        }
+        self.health -= damage;
+        self.hurt_timer = 0.35;
+        self.health <= 0.0
+    }
+}
+
+/// Raio contra AABB (método das lajes), para o golpe no chefe.
+pub fn ray_hit_aabb(bb: Aabb, origin: Vec3, dir: Vec3, max_dist: f32) -> Option<f32> {
+    let mut t_min = 0.0f32;
+    let mut t_max = max_dist;
+    for (o, d, lo, hi) in [
+        (origin.x, dir.x, bb.min.x, bb.max.x),
+        (origin.y, dir.y, bb.min.y, bb.max.y),
+        (origin.z, dir.z, bb.min.z, bb.max.z),
+    ] {
+        if d.abs() < 1e-8 {
+            if o < lo || o > hi {
+                return None;
+            }
+        } else {
+            let inv = 1.0 / d;
+            let mut t0 = (lo - o) * inv;
+            let mut t1 = (hi - o) * inv;
+            if t0 > t1 {
+                std::mem::swap(&mut t0, &mut t1);
+            }
+            t_min = t_min.max(t0);
+            t_max = t_max.min(t1);
+            if t_max < t_min {
+                return None;
+            }
+        }
+    }
+    Some(t_min)
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct DragonOutcome {
+    pub player_damage: f32,
+    pub player_knockback: Vec3,
+    pub projectile: Option<Projectile>,
+    pub healed: f32,
+}
+
+/// Um passo do chefe: cura dos cristais vivos, voo por fase, contato e
+/// tiro. `crystals_alive` vem do estado da dimensão (máscara).
+pub fn update_dragon(
+    boss: &mut DragonBoss,
+    crystals_alive: usize,
+    player_pos: Vec3,
+    player_targetable: bool,
+    dt: f32,
+) -> DragonOutcome {
+    let dt = dt.min(0.05);
+    let mut outcome = DragonOutcome::default();
+    boss.age += dt;
+    boss.hurt_timer = (boss.hurt_timer - dt).max(0.0);
+    boss.attack_cooldown = (boss.attack_cooldown - dt).max(0.0);
+    boss.shoot_cooldown = (boss.shoot_cooldown - dt).max(0.0);
+
+    // Cristais curam: 1 HP/s por cristal vivo (quebrar os cristais é
+    // a progressão da luta, como no clássico).
+    if crystals_alive > 0 && boss.health > 0.0 && boss.health < DRAGON_MAX_HEALTH {
+        let heal = (crystals_alive as f32 * dt).min(DRAGON_MAX_HEALTH - boss.health);
+        boss.health += heal;
+        outcome.healed = heal;
+    }
+
+    boss.phase_timer -= dt;
+    if boss.phase_timer <= 0.0 {
+        match boss.phase {
+            DragonPhase::Circle => {
+                boss.phase = DragonPhase::Dive;
+                boss.phase_timer = 4.0;
+            }
+            DragonPhase::Dive => {
+                boss.phase = DragonPhase::Climb;
+                boss.phase_timer = 3.0;
+            }
+            DragonPhase::Climb => {
+                boss.phase = DragonPhase::Circle;
+                boss.phase_timer = 10.0;
+            }
+        }
+    }
+
+    boss.angle += dt * 0.28;
+    let circle_target = Vec3::new(
+        boss.angle.cos() * 34.0,
+        184.0 + (boss.age * 0.4).sin() * 3.0,
+        boss.angle.sin() * 34.0,
+    );
+    let (target, speed) = match boss.phase {
+        DragonPhase::Circle => (circle_target, 11.0),
+        DragonPhase::Dive => (player_pos + Vec3::new(0.0, 2.0, 0.0), 15.0),
+        DragonPhase::Climb => (circle_target, 13.0),
+    };
+    let desired = (target - boss.pos).normalized() * speed;
+    // Direção suave (sem pathfinding): acelera para a velocidade alvo.
+    let steer = (desired - boss.vel) * (dt * 1.8).min(1.0);
+    boss.vel = boss.vel + steer;
+    boss.pos = boss.pos + boss.vel * dt;
+    // Nunca afunda na ilha nem foge para o vazio.
+    boss.pos.y = boss.pos.y.clamp(66.0, 104.0);
+    let horizontal = (boss.pos.x * boss.pos.x + boss.pos.z * boss.pos.z).sqrt();
+    if horizontal > 72.0 {
+        let scale = 72.0 / horizontal;
+        boss.pos.x *= scale;
+        boss.pos.z *= scale;
+    }
+    if boss.vel.x.abs() + boss.vel.z.abs() > 0.01 {
+        boss.yaw = (-boss.vel.x).atan2(-boss.vel.z);
+    }
+
+    if player_targetable {
+        let center = player_pos + Vec3::new(0.0, 0.9, 0.0);
+        let dist = (boss.pos - center).length();
+        if dist < 4.2 && boss.attack_cooldown <= 0.0 {
+            boss.attack_cooldown = 1.0;
+            outcome.player_damage = 8.0;
+            let dir = Vec3::new(center.x - boss.pos.x, 0.0, center.z - boss.pos.z).normalized();
+            outcome.player_knockback = dir * 11.0 + Vec3::new(0.0, 5.0, 0.0);
+        }
+        if boss.shoot_cooldown <= 0.0 && (12.0..=72.0).contains(&dist) {
+            boss.shoot_cooldown = 3.5;
+            let vel = (center - boss.pos).normalized() * 17.0;
+            outcome.projectile = Some(Projectile::new(
+                ProjectileKind::DragonFireball,
+                boss.pos + Vec3::new(0.0, -0.5, 0.0),
+                vel,
+                6.0,
+            ));
+        }
+    }
+    outcome
+}
+
+/// Dano de explosão de cristal por distância (cai com o raio).
+pub fn crystal_explosion_damage(distance: f32) -> f32 {
+    if distance >= 8.0 {
+        0.0
+    } else {
+        12.0 * (1.0 - distance / 8.0)
+    }
+}
+
+/// Estado da progressão final numa dimensão (só a final usa de fato;
+/// nas outras fica padrão e o save grava igual, sem caso especial).
+#[derive(Clone, Debug)]
+pub struct EndgameState {
+    pub boss_defeated: bool,
+    pub exit_portal_built: bool,
+    /// Bit i = cristal i vivo (começa com os 10 vivos).
+    pub crystal_mask: u16,
+    pub boss: Option<DragonBoss>,
+    pub projectiles: Vec<Projectile>,
+}
+
+impl Default for EndgameState {
+    fn default() -> Self {
+        Self {
+            boss_defeated: false,
+            exit_portal_built: false,
+            crystal_mask: (1u16 << CRYSTAL_COUNT) - 1,
+            boss: None,
+            projectiles: Vec::new(),
+        }
+    }
+}
+
+impl EndgameState {
+    pub fn crystals_alive(&self) -> usize {
+        (self.crystal_mask & ((1u16 << CRYSTAL_COUNT) - 1)).count_ones() as usize
+    }
+
+    /// Garante o chefe vivo ao entrar na dimensão final (se ainda não
+    /// foi derrotado). Devolve true se acabou de nascer.
+    pub fn ensure_boss(&mut self) -> bool {
+        if self.boss_defeated || self.boss.is_some() {
+            return false;
+        }
+        self.boss = Some(DragonBoss::new());
+        true
+    }
+
+    /// Cristal quebrado: apaga o bit e devolve o dano de explosão para
+    /// quem estiver perto (jogador/chefe), calculado pela casca.
+    pub fn break_crystal(&mut self, index: usize) -> bool {
+        if index >= CRYSTAL_COUNT || self.crystal_mask & (1u16 << index) == 0 {
+            return false;
+        }
+        self.crystal_mask &= !(1u16 << index);
+        true
+    }
+}
+
+/// Teleporte da fruta do coro: procura posição válida perto do jogador
+/// (chão sólido, pés/cabeça livres, fora de lava/portal). Determinístico
+/// por `seed` (a casca passa um contador).
+pub fn chorus_teleport_target(world: &World, player_pos: Vec3, seed: u64) -> Option<Vec3> {
+    for attempt in 0..24u64 {
+        let h = hash_seed(seed, 0xC040_7E1E, attempt);
+        let dx = (h % 17) as i32 - 8;
+        let dz = ((h >> 8) % 17) as i32 - 8;
+        let dy = ((h >> 16) % 9) as i32 - 4;
+        let feet = IVec3::new(
+            player_pos.x.floor() as i32 + dx,
+            player_pos.y.floor() as i32 + dy,
+            player_pos.z.floor() as i32 + dz,
+        );
+        let below = IVec3::new(feet.x, feet.y - 1, feet.z);
+        let head = IVec3::new(feet.x, feet.y + 1, feet.z);
+        if world.is_solid(below)
+            && !world.is_solid(feet)
+            && !world.is_solid(head)
+            && world.get_block(feet) != FINAL_PORTAL
+            && !crate::block::is_lava(world.get_block(feet))
+            && !crate::block::is_lava(world.get_block(below))
+        {
+            return Some(Vec3::new(feet.x as f32 + 0.5, feet.y as f32, feet.z as f32 + 0.5));
+        }
+    }
+    None
+}

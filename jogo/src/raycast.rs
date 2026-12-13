@@ -1,0 +1,86 @@
+//! Raycast voxel (algoritmo DDA de Amanatides & Woo): anda de célula em
+//! célula até acertar um bloco. É o que decide onde quebrar/colocar.
+
+use crate::block::BlockId;
+use crate::math::{IVec3, Vec3};
+use crate::world::World;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RayHit {
+    /// Bloco acertado.
+    pub block: IVec3,
+    /// Normal da face acertada (onde um bloco novo seria colocado).
+    pub normal: IVec3,
+    pub id: BlockId,
+    pub distance: f32,
+}
+
+impl RayHit {
+    pub fn place_pos(&self) -> IVec3 {
+        self.block + self.normal
+    }
+}
+
+/// Atira um raio a partir de `origin` na direção `dir` (não precisa estar
+/// normalizada). Ignora ar, água e lava; tocha (não sólida) é mirável,
+/// para poder quebrar/recuperar. Retorna `None` se passar de `max_dist`.
+pub fn raycast(world: &World, origin: Vec3, dir: Vec3, max_dist: f32) -> Option<RayHit> {
+    let dir = dir.normalized();
+    if dir == Vec3::ZERO {
+        return None;
+    }
+    let mut cell = origin.block_pos();
+    let step = IVec3::new(
+        if dir.x > 0.0 { 1 } else { -1 },
+        if dir.y > 0.0 { 1 } else { -1 },
+        if dir.z > 0.0 { 1 } else { -1 },
+    );
+    let delta = Vec3::new(
+        if dir.x != 0.0 { (1.0 / dir.x).abs() } else { f32::INFINITY },
+        if dir.y != 0.0 { (1.0 / dir.y).abs() } else { f32::INFINITY },
+        if dir.z != 0.0 { (1.0 / dir.z).abs() } else { f32::INFINITY },
+    );
+    let frac = Vec3::new(
+        origin.x - cell.x as f32,
+        origin.y - cell.y as f32,
+        origin.z - cell.z as f32,
+    );
+    let mut t_max = Vec3::new(
+        if dir.x > 0.0 { (1.0 - frac.x) * delta.x } else { frac.x * delta.x },
+        if dir.y > 0.0 { (1.0 - frac.y) * delta.y } else { frac.y * delta.y },
+        if dir.z > 0.0 { (1.0 - frac.z) * delta.z } else { frac.z * delta.z },
+    );
+
+    let mut normal = IVec3::new(0, 0, 0);
+    let mut t = 0.0f32;
+    loop {
+        let id = world.get_block(cell);
+        if !id.is_air()
+            && id != crate::block::WATER
+            && id != crate::block::LAVA
+            && !crate::block::is_portal(id)
+            && !crate::block::is_final_portal(id)
+        {
+            return Some(RayHit { block: cell, normal, id, distance: t });
+        }
+        if t_max.x < t_max.y && t_max.x < t_max.z {
+            cell.x += step.x;
+            t = t_max.x;
+            t_max.x += delta.x;
+            normal = IVec3::new(-step.x, 0, 0);
+        } else if t_max.y < t_max.z {
+            cell.y += step.y;
+            t = t_max.y;
+            t_max.y += delta.y;
+            normal = IVec3::new(0, -step.y, 0);
+        } else {
+            cell.z += step.z;
+            t = t_max.z;
+            t_max.z += delta.z;
+            normal = IVec3::new(0, 0, -step.z);
+        }
+        if t > max_dist {
+            return None;
+        }
+    }
+}

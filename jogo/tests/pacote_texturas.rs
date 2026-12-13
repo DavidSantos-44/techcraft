@@ -1,0 +1,768 @@
+//! Pacote de texturas externo local (`texpack`): decodificadores
+//! próprios (inflate/PNG/ZIP), mapeamento, tingimento, fallback
+//! procedural e aplicação no atlas.
+//!
+//! Todas as imagens daqui são geradas pelo próprio teste (ou
+//! fixtures minúsculas geradas com PIL a partir de padrões nossos):
+//! nenhum asset de terceiros entra no repositório.
+
+use std::collections::HashSet;
+use std::path::PathBuf;
+
+use jogo_voxel::item::ItemRegistry;
+use jogo_voxel::texture::{generate_atlas, variant_tile, TILE_BASE_COUNT, TILE_SIZE};
+use jogo_voxel::texpack::{
+    apply_pack_to_atlas, crc32, decode_png, discover_in, inflate, load_from_path, Image,
+    ITEM_ICON_SPECS, TILE_SPECS,
+};
+use jogo_voxel::texture as tex;
+
+// ---- fixtures geradas com PIL (padrões nossos, deflate de verdade) ----
+
+/// RGBA 16×16: r=x*16, g=y*16, b=128, diagonal transparente.
+const PNG_RGBA: &[u8] = &[
+    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 16, 0, 0, 0, 16, 8, 6,
+    0, 0, 0, 31, 243, 255, 97, 0, 0, 0, 91, 73, 68, 65, 84, 120, 218, 157, 204, 75, 14, 128, 48,
+    12, 3, 209, 169, 212, 3, 228, 200, 220, 60, 108, 10, 162, 165, 159, 196, 150, 102, 233, 87,
+    224, 194, 192, 13, 80, 170, 24, 14, 20, 192, 17, 86, 49, 104, 103, 9, 121, 0, 25, 249, 2, 18,
+    50, 2, 105, 100, 6, 164, 144, 21, 16, 70, 118, 64, 8, 57, 1, 71, 36, 2, 108, 145, 40, 176,
+    68, 50, 192, 20, 201, 2, 63, 68, 1, 58, 68, 5, 94, 228, 6, 196, 197, 32, 143, 160, 36, 239,
+    25, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+];
+/// Paleta 8×8: índice (x+y)%3, cores vermelho/verde/azul, alpha 255/128/0.
+const PNG_PALETTE: &[u8] = &[
+    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 8, 0, 0, 0, 8, 8, 3, 0,
+    0, 0, 243, 209, 78, 185, 0, 0, 0, 9, 80, 76, 84, 69, 255, 0, 0, 0, 255, 0, 0, 0, 255, 45,
+    74, 205, 138, 0, 0, 0, 3, 116, 82, 78, 83, 255, 128, 0, 127, 109, 104, 120, 0, 0, 0, 22, 73,
+    68, 65, 84, 120, 218, 99, 96, 96, 100, 2, 35, 24, 205, 196, 0, 163, 25, 72, 145, 2, 0, 9, 42,
+    0, 65, 159, 253, 115, 37, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+];
+/// RGB 13×11 entrelaçado (Adam7): r=x*19, g=y*23, b=(x+y)*7 (mod 256).
+const PNG_INTERLACED: &[u8] = &[
+    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 13, 0, 0, 0, 11,
+    8, 2, 0, 0, 1, 92, 215, 160, 160, 0, 0, 1, 103, 73, 68, 65, 84, 120, 218, 13, 202, 161, 206, 181,
+    32, 0, 6, 224, 183, 125, 237, 20, 118, 70, 177, 185, 17, 12, 108, 54, 73, 38, 76, 210, 108, 178, 185, 217,
+    108, 78, 130, 237, 52, 10, 59, 237, 43, 238, 107, 100, 110, 128, 228, 45, 48, 238, 193, 113, 29, 255, 255, 228,
+    7, 0, 46, 116, 64, 236, 174, 184, 99, 68, 245, 96, 194, 24, 167, 39, 126, 1, 93, 141, 186, 187, 244, 244,
+    232, 29, 12, 175, 3, 205, 141, 1, 76, 55, 135, 30, 110, 189, 130, 197, 225, 136, 235, 29, 63, 0, 127, 49,
+    94, 141, 188, 57, 120, 119, 241, 225, 230, 211, 195, 87, 192, 53, 204, 117, 163, 27, 14, 55, 93, 110, 189, 221,
+    254, 184, 255, 183, 12, 172, 76, 99, 89, 143, 178, 95, 229, 115, 151, 239, 83, 254, 64, 240, 35, 240, 94, 80,
+    91, 180, 1, 125, 134, 2, 225, 111, 193, 235, 133, 183, 150, 247, 129, 171, 204, 103, 16, 93, 11, 221, 46, 186,
+    183, 90, 5, 61, 103, 189, 129, 184, 86, 184, 126, 113, 202, 186, 57, 184, 45, 187, 19, 36, 246, 34, 170, 37,
+    206, 54, 110, 33, 158, 57, 90, 144, 162, 68, 153, 151, 178, 217, 114, 134, 98, 115, 249, 5, 232, 15, 161, 47,
+    70, 223, 130, 86, 35, 173, 23, 218, 28, 180, 181, 180, 187, 104, 31, 232, 112, 83, 149, 233, 244, 208, 25, 144,
+    111, 34, 43, 38, 107, 33, 155, 81, 182, 139, 236, 14, 217, 91, 57, 92, 82, 5, 57, 221, 114, 206, 114, 125,
+    228, 6, 152, 154, 152, 134, 153, 86, 152, 110, 52, 253, 98, 134, 195, 40, 107, 166, 203, 204, 193, 172, 183, 217,
+    178, 217, 31, 115, 2, 190, 37, 190, 99, 190, 23, 126, 24, 189, 90, 252, 116, 248, 217, 250, 245, 242, 91, 240,
+    251, 237, 207, 236, 63, 143, 183, 64, 234, 73, 26, 88, 82, 34, 77, 99, 154, 151, 180, 30, 105, 179, 105, 191,
+    210, 25, 210, 231, 78, 54, 167, 239, 147, 126, 255, 1, 199, 60, 170, 239, 151, 161, 40, 165, 0, 0, 0, 0,
+    73, 69, 78, 68, 174, 66, 96, 130,
+];
+/// Cinza 4×4: valor x*40+y*10.
+const PNG_GRAY: &[u8] = &[
+    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 4, 0, 0, 0, 4, 8, 0, 0,
+    0, 0, 140, 154, 193, 162, 0, 0, 0, 19, 73, 68, 65, 84, 120, 218, 99, 100, 208, 208, 208, 96,
+    226, 226, 226, 226, 66, 16, 0, 11, 224, 0, 248, 127, 111, 61, 140, 0, 0, 0, 0, 73, 69, 78, 68,
+    174, 66, 96, 130,
+];
+/// Deflate cru (Huffman dinâmico) de "voxel-texturas-" × 200.
+const RAW_DEFLATE: &[u8] = &[
+    237, 199, 177, 9, 0, 32, 12, 0, 176, 139, 60, 202, 193, 77, 16, 180, 150, 158, 239, 27, 14,
+    201, 150, 92, 53, 102, 139, 81, 113, 119, 63, 45, 85, 85, 85, 85, 85, 245, 191, 62,
+];
+
+#[test]
+fn inflate_huffman_dinamico() {
+    let out = inflate(RAW_DEFLATE).expect("inflate");
+    assert_eq!(out, b"voxel-texturas-".repeat(200));
+}
+
+#[test]
+fn png_rgba_paleta_cinza_e_entrelacado() {
+    let rgba = decode_png(PNG_RGBA).expect("rgba");
+    assert_eq!((rgba.width, rgba.height), (16, 16));
+    assert_eq!(rgba.pixel(3, 5), [48, 80, 128, 255]);
+    assert_eq!(rgba.pixel(7, 7)[3], 0, "diagonal transparente");
+
+    let palette = decode_png(PNG_PALETTE).expect("paleta");
+    assert_eq!(palette.pixel(0, 0), [255, 0, 0, 255]);
+    assert_eq!(palette.pixel(1, 0), [0, 255, 0, 128]);
+    assert_eq!(palette.pixel(2, 0), [0, 0, 255, 0]);
+
+    let gray = decode_png(PNG_GRAY).expect("cinza");
+    assert_eq!(gray.pixel(2, 3), [110, 110, 110, 255]);
+
+    let interlaced = decode_png(PNG_INTERLACED).expect("entrelacado");
+    assert_eq!((interlaced.width, interlaced.height), (13, 11));
+    assert_eq!(interlaced.pixel(12, 10), [(12 * 19 % 256) as u8, (10 * 23 % 256) as u8, (22 * 7 % 256) as u8, 255]);
+    assert_eq!(interlaced.pixel(0, 0), [0, 0, 0, 255]);
+}
+
+// ---- geradores de fixture do próprio teste ----
+
+fn adler32(data: &[u8]) -> u32 {
+    let (mut a, mut b) = (1u32, 0u32);
+    for &byte in data {
+        a = (a + byte as u32) % 65521;
+        b = (b + a) % 65521;
+    }
+    (b << 16) | a
+}
+
+/// Deflate só com blocos stored (válido, sem compressão).
+fn deflate_stored(data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (index, chunk) in data.chunks(65535).enumerate() {
+        let last = (index + 1) * 65535 >= data.len();
+        out.push(if last { 1 } else { 0 });
+        out.extend_from_slice(&(chunk.len() as u16).to_le_bytes());
+        out.extend_from_slice(&(!(chunk.len() as u16)).to_le_bytes());
+        out.extend_from_slice(chunk);
+    }
+    if data.is_empty() {
+        out.extend_from_slice(&[1, 0, 0, 0xff, 0xff]);
+    }
+    out
+}
+
+fn png_chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    out.extend_from_slice(kind);
+    out.extend_from_slice(data);
+    let mut crc_input = kind.to_vec();
+    crc_input.extend_from_slice(data);
+    out.extend_from_slice(&crc32(&crc_input).to_be_bytes());
+    out
+}
+
+/// PNG RGBA com filtro escolhido por linha (para testar os 5 filtros).
+fn encode_png_rgba(width: u32, height: u32, pixel: impl Fn(u32, u32) -> [u8; 4], filters: &[u8]) -> Vec<u8> {
+    let mut raw = Vec::new();
+    let mut previous = vec![0u8; (width * 4) as usize];
+    for y in 0..height {
+        let mut row = Vec::new();
+        for x in 0..width {
+            row.extend_from_slice(&pixel(x, y));
+        }
+        let filter = filters[(y as usize) % filters.len()];
+        raw.push(filter);
+        for i in 0..row.len() {
+            let left = if i >= 4 { row[i - 4] as i32 } else { 0 };
+            let up = previous[i] as i32;
+            let up_left = if i >= 4 { previous[i - 4] as i32 } else { 0 };
+            let predictor = match filter {
+                0 => 0,
+                1 => left,
+                2 => up,
+                3 => (left + up) / 2,
+                _ => {
+                    let p = left + up - up_left;
+                    let (pa, pb, pc) = ((p - left).abs(), (p - up).abs(), (p - up_left).abs());
+                    if pa <= pb && pa <= pc {
+                        left
+                    } else if pb <= pc {
+                        up
+                    } else {
+                        up_left
+                    }
+                }
+            };
+            raw.push((row[i] as i32 - predictor) as u8);
+        }
+        previous = row;
+    }
+    let mut zlib = vec![0x78, 0x01];
+    zlib.extend_from_slice(&deflate_stored(&raw));
+    zlib.extend_from_slice(&adler32(&raw).to_be_bytes());
+    let mut ihdr = Vec::new();
+    ihdr.extend_from_slice(&width.to_be_bytes());
+    ihdr.extend_from_slice(&height.to_be_bytes());
+    ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+    let mut png = vec![137, 80, 78, 71, 13, 10, 26, 10];
+    png.extend(png_chunk(b"IHDR", &ihdr));
+    png.extend(png_chunk(b"IDAT", &zlib));
+    png.extend(png_chunk(b"IEND", &[]));
+    png
+}
+
+fn solid_png(width: u32, height: u32, color: [u8; 4]) -> Vec<u8> {
+    encode_png_rgba(width, height, |_, _| color, &[0])
+}
+
+/// ZIP mínimo: entradas stored (método 0) ou deflate (8).
+fn encode_zip(entries: &[(&str, u16, Vec<u8>)]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut central = Vec::new();
+    for (name, method, data) in entries {
+        let compressed = if *method == 8 { deflate_stored(data) } else { data.clone() };
+        let offset = out.len() as u32;
+        let crc = crc32(data);
+        out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+        out.extend_from_slice(&20u16.to_le_bytes()); // versão
+        out.extend_from_slice(&0u16.to_le_bytes()); // flags
+        out.extend_from_slice(&method.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes()); // hora
+        out.extend_from_slice(&0u16.to_le_bytes()); // data
+        out.extend_from_slice(&crc.to_le_bytes());
+        out.extend_from_slice(&(compressed.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes()); // extra
+        out.extend_from_slice(name.as_bytes());
+        out.extend_from_slice(&compressed);
+
+        central.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+        central.extend_from_slice(&20u16.to_le_bytes());
+        central.extend_from_slice(&20u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&method.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&crc.to_le_bytes());
+        central.extend_from_slice(&(compressed.len() as u32).to_le_bytes());
+        central.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        central.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes()); // extra
+        central.extend_from_slice(&0u16.to_le_bytes()); // comentário
+        central.extend_from_slice(&0u16.to_le_bytes()); // disco
+        central.extend_from_slice(&0u16.to_le_bytes()); // attrs internos
+        central.extend_from_slice(&0u32.to_le_bytes()); // attrs externos
+        central.extend_from_slice(&offset.to_le_bytes());
+        central.extend_from_slice(name.as_bytes());
+    }
+    let central_offset = out.len() as u32;
+    out.extend_from_slice(&central);
+    out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+    out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+    out.extend_from_slice(&(central.len() as u32).to_le_bytes());
+    out.extend_from_slice(&central_offset.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out
+}
+
+fn temp_dir(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("jogo-voxel-texpack-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("criar temp");
+    dir
+}
+
+/// Pacote sintético completo o bastante para provar o caminho todo.
+fn synthetic_pack_entries() -> Vec<(String, u16, Vec<u8>)> {
+    let base = "assets/minecraft/textures";
+    vec![
+        // Topo da grama cinza (como no vanilla): tem que sair tingido.
+        (format!("{base}/block/grass_block_top.png"), 8, solid_png(16, 16, [200, 200, 200, 255])),
+        // Lateral: terra + overlay opaco só nas 4 linhas de cima.
+        (format!("{base}/block/grass_block_side.png"), 0, solid_png(16, 16, [120, 80, 50, 255])),
+        (
+            format!("{base}/block/grass_block_side_overlay.png"),
+            8,
+            encode_png_rgba(16, 16, |_, y| if y < 4 { [255, 255, 255, 255] } else { [0, 0, 0, 0] }, &[0]),
+        ),
+        // Folhas com furos de alpha.
+        (
+            format!("{base}/block/oak_leaves.png"),
+            8,
+            encode_png_rgba(16, 16, |x, y| if (x + y) % 5 == 0 { [0, 0, 0, 0] } else { [180, 180, 180, 255] }, &[0]),
+        ),
+        (format!("{base}/block/stone.png"), 8, solid_png(16, 16, [255, 0, 0, 255])),
+        // Água animada 16×512: primeiro quadro cinza, resto magenta.
+        (
+            format!("{base}/block/water_still.png"),
+            8,
+            encode_png_rgba(16, 512, |_, y| if y < 16 { [200, 200, 200, 255] } else { [255, 0, 255, 255] }, &[0]),
+        ),
+        // PNG corrompido: vira aviso + fallback, nunca panic.
+        (format!("{base}/block/dirt.png"), 0, b"isto nao e png".to_vec()),
+        (
+            format!("{base}/item/iron_pickaxe.png"),
+            8,
+            encode_png_rgba(16, 16, |x, y| if x == y { [10, 20, 30, 255] } else { [0, 0, 0, 0] }, &[0]),
+        ),
+        (format!("{base}/item/potion.png"), 8, solid_png(16, 16, [240, 240, 240, 255])),
+        (format!("{base}/item/splash_potion.png"), 8, solid_png(16, 16, [240, 240, 240, 255])),
+        (
+            format!("{base}/item/potion_overlay.png"),
+            8,
+            encode_png_rgba(16, 16, |_, y| if y >= 8 { [255, 255, 255, 255] } else { [0, 0, 0, 0] }, &[0]),
+        ),
+        // Piglin zumbificado mora em entity/piglin/, não entity/zombie/.
+        (format!("{base}/entity/piglin/zombified_piglin.png"), 8, solid_png(64, 64, [1, 2, 3, 255])),
+        // Folha 64×32 do wither skeleton: rosto em (8,8)..(16,16).
+        (
+            format!("{base}/entity/skeleton/wither_skeleton.png"),
+            8,
+            encode_png_rgba(
+                64,
+                32,
+                |x, y| if (8..16).contains(&x) && (8..16).contains(&y) { [9, 9, 9, 255] } else { [200, 0, 0, 255] },
+                &[0],
+            ),
+        ),
+        (format!("{base}/gui/sprites/hud/heart/container.png"), 8, solid_png(9, 9, [40, 40, 40, 255])),
+        (format!("{base}/gui/sprites/hud/heart/full.png"), 8, solid_png(9, 9, [255, 0, 0, 255])),
+        (format!("{base}/gui/sprites/hud/heart/half.png"), 8, solid_png(9, 9, [200, 0, 0, 255])),
+        (format!("{base}/gui/sprites/hud/food_empty.png"), 8, solid_png(9, 9, [40, 30, 20, 255])),
+        (format!("{base}/gui/sprites/hud/food_full.png"), 8, solid_png(9, 9, [180, 110, 50, 255])),
+        (format!("{base}/gui/sprites/hud/food_half.png"), 8, solid_png(9, 9, [150, 90, 40, 255])),
+        (format!("{base}/gui/sprites/hud/air.png"), 8, solid_png(9, 9, [120, 200, 255, 255])),
+        (format!("{base}/gui/sprites/hud/experience_bar_background.png"), 8, solid_png(182, 5, [30, 30, 30, 255])),
+        (format!("{base}/gui/sprites/hud/experience_bar_progress.png"), 8, solid_png(182, 5, [80, 255, 60, 255])),
+        // Arquivo fora do mapeamento: ignorado sem custo.
+        (format!("{base}/block/nao_mapeado.png"), 0, solid_png(16, 16, [1, 2, 3, 255])),
+    ]
+}
+
+#[test]
+fn png_todos_os_filtros() {
+    let png = encode_png_rgba(8, 5, |x, y| [(x * 30) as u8, (y * 50) as u8, ((x + y) * 17) as u8, 255], &[0, 1, 2, 3, 4]);
+    let image = decode_png(&png).expect("filtros");
+    assert_eq!(image.pixel(7, 4), [210, 200, 187, 255]);
+    assert_eq!(image.pixel(0, 0), [0, 0, 0, 255]);
+}
+
+#[test]
+fn jar_sintetico_mapeia_tinge_e_cai_para_procedural() {
+    let dir = temp_dir("jar");
+    let entries = synthetic_pack_entries();
+    let zip_entries: Vec<(&str, u16, Vec<u8>)> =
+        entries.iter().map(|(name, method, data)| (name.as_str(), *method, data.clone())).collect();
+    let jar = dir.join("texturas-minecraft.jar");
+    std::fs::write(&jar, encode_zip(&zip_entries)).expect("gravar jar");
+
+    let pack = load_from_path(&jar).expect("carregar pacote");
+    let report = &pack.report;
+    assert!(report.tiles_loaded >= 5, "tiles: {report:?}");
+    assert!(report.items_loaded >= 2, "itens: {report:?}");
+    assert!(report.hud_loaded.contains(&"coracao-cheio"));
+    assert!(report.hud_loaded.contains(&"xp-progresso"));
+    // Faltante conhecido entra no relatório (fallback procedural).
+    assert!(report.tiles_missing.iter().any(|name| name.contains("diamond_ore")));
+    // PNG corrompido vira aviso, tile fica procedural.
+    assert!(pack.tile(tex::TILE_DIRT).is_none());
+    assert!(!report.warnings.is_empty(), "aviso do PNG corrompido");
+
+    // Grama tingida: 200 * (0x91,0xbd,0x59)/255.
+    let grass = pack.tile(tex::TILE_GRASS_TOP).expect("grama");
+    assert_eq!((grass.width, grass.height), (TILE_SIZE, TILE_SIZE));
+    assert_eq!(grass.pixel(0, 0), [(200 * 0x91 / 255) as u8, (200 * 0xbd / 255) as u8, (200 * 0x59 / 255) as u8, 255]);
+
+    // Lateral: overlay tingido em cima, terra embaixo.
+    let side = pack.tile(tex::TILE_GRASS_SIDE).expect("lateral");
+    assert_eq!(side.pixel(0, 0), [0x91, 0xbd, 0x59, 255]);
+    assert_eq!(side.pixel(0, 63), [120, 80, 50, 255]);
+
+    // Folhas: alpha preservado (furo continua furo após escalar 4×).
+    let leaves = pack.tile(tex::TILE_LEAVES).expect("folhas");
+    assert_eq!(leaves.pixel(0, 0)[3], 0);
+    assert_eq!(leaves.pixel(4, 0)[3], 255);
+
+    // Água: primeiro quadro da tira, tingido de azul.
+    let water = pack.tile(tex::TILE_WATER).expect("água");
+    assert_eq!(water.pixel(0, 0), [(200 * 0x3f / 255) as u8, (200 * 0x76 / 255) as u8, (200 * 0xe4 / 255) as u8, 255]);
+
+    // Ícones: ferramenta e poção (líquido tingido na metade de baixo).
+    let pickaxe = pack.item_icon("picareta de ferro").expect("ícone picareta");
+    assert_eq!((pickaxe.width, pickaxe.height), (16, 16));
+    assert_eq!(pickaxe.pixel(5, 5), [10, 20, 30, 255]);
+    let potion = pack.item_icon("pocao de cura").expect("ícone poção");
+    assert_eq!(potion.pixel(0, 0), [240, 240, 240, 255]);
+    assert_eq!(potion.pixel(0, 15), [0xf8, 0x24, 0x23, 255]);
+    assert!(pack.item_icon("gerador a carvao").is_none(), "tech sem equivalente: procedural");
+    // Poção arremessável usa o mesmo potion_overlay da comum
+    // (não existe splash_potion_overlay no pacote): líquido tingido.
+    let splash = pack.item_icon("pocao arremessavel de cura").expect("ícone splash");
+    assert_eq!(splash.pixel(0, 15), [0xf8, 0x24, 0x23, 255]);
+    assert_eq!(pack.tile(tex::TILE_PIG_ZOMBIE_FACE).expect("piglin").pixel(0, 0), [1, 2, 3, 255]);
+    // Crânio de wither: recorte do rosto da folha 64×32, tile e ícone.
+    assert_eq!(pack.tile(tex::TILE_WITHER_SKULL).expect("crânio tile").pixel(0, 0), [9, 9, 9, 255]);
+    assert_eq!(pack.item_icon("cranio de wither").expect("crânio ícone").pixel(0, 0), [9, 9, 9, 255]);
+
+    // Atlas: pedra do pacote substitui base + variantes; terra
+    // (corrompida no pacote) continua a procedural.
+    let mut atlas = generate_atlas();
+    let procedural = atlas.clone();
+    let applied = apply_pack_to_atlas(&pack, &mut atlas);
+    assert_eq!(applied, report.tiles_loaded);
+    let tile_bytes = (TILE_SIZE * TILE_SIZE * 4) as usize;
+    let layer = |atlas: &[u8], tile: u16| atlas[tile as usize * tile_bytes..(tile as usize + 1) * tile_bytes].to_vec();
+    assert!(layer(&atlas, tex::TILE_STONE).chunks_exact(4).all(|p| p == [255, 0, 0, 255]));
+    for variant in 1..4 {
+        let variant_layer = variant_tile(tex::TILE_STONE, variant);
+        assert_eq!(layer(&atlas, variant_layer), layer(&atlas, tex::TILE_STONE), "variante {variant}");
+    }
+    assert_eq!(layer(&atlas, tex::TILE_DIRT), layer(&procedural, tex::TILE_DIRT));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn pasta_assets_e_pasta_do_pacote() {
+    let dir = temp_dir("pasta");
+    // Forma 1: pasta `assets/` solta.
+    let assets = dir.join("assets/minecraft/textures/block");
+    std::fs::create_dir_all(&assets).expect("mkdir");
+    std::fs::write(assets.join("stone.png"), solid_png(16, 16, [9, 8, 7, 255])).expect("png");
+    let pack = load_from_path(&dir.join("assets")).expect("pasta assets");
+    assert_eq!(pack.tile(tex::TILE_STONE).expect("pedra").pixel(0, 0), [9, 8, 7, 255]);
+
+    // Forma 2: pasta `texturas-minecraft/` com `assets/` dentro.
+    let inner = dir.join("texturas-minecraft/assets/minecraft/textures/block");
+    std::fs::create_dir_all(&inner).expect("mkdir");
+    std::fs::write(inner.join("sand.png"), solid_png(16, 16, [6, 5, 4, 255])).expect("png");
+    let pack = load_from_path(&dir.join("texturas-minecraft")).expect("pasta do pacote");
+    assert_eq!(pack.tile(tex::TILE_SAND).expect("areia").pixel(0, 0), [6, 5, 4, 255]);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+
+#[test]
+fn zip_layouts_textures_minecraft_e_pasta_extra() {
+    let dir = temp_dir("layouts-zip");
+    // O formato do `textures.zip` do David (`textures/…` na raiz),
+    // `minecraft/textures/…`, pasta extra por cima dos dois e do
+    // layout canônico — tudo no mesmo zip.
+    let entries: Vec<(&str, u16, Vec<u8>)> = vec![
+        ("textures/block/stone.png", 8, solid_png(16, 16, [255, 0, 0, 255])),
+        ("minecraft/textures/block/sand.png", 8, solid_png(16, 16, [0, 255, 0, 255])),
+        ("MeuPack/textures/block/dirt.png", 8, solid_png(16, 16, [0, 0, 255, 255])),
+        ("Outro/minecraft/textures/item/iron_pickaxe.png", 8, solid_png(16, 16, [10, 20, 30, 255])),
+        (
+            "Pack/assets/minecraft/textures/gui/sprites/hud/heart/full.png",
+            8,
+            solid_png(9, 9, [255, 0, 0, 255]),
+        ),
+        // Conflito de layout: o canônico vence o `textures/` mesmo
+        // aparecendo antes no zip (prioridade, não ordem).
+        ("assets/minecraft/textures/block/glass.png", 8, solid_png(16, 16, [0, 200, 0, 255])),
+        ("textures/block/glass.png", 8, solid_png(16, 16, [200, 0, 0, 255])),
+        // `mytextures/` não é layout: não pode virar alias.
+        ("mytextures/block/bedrock.png", 8, solid_png(16, 16, [255, 0, 255, 255])),
+    ];
+    let zip = dir.join("textures.zip");
+    std::fs::write(&zip, encode_zip(&entries)).expect("gravar zip");
+    let pack = load_from_path(&zip).expect("carregar layouts");
+    assert_eq!(pack.tile(tex::TILE_STONE).expect("pedra").pixel(0, 0), [255, 0, 0, 255]);
+    assert_eq!(pack.tile(tex::TILE_SAND).expect("areia").pixel(0, 0), [0, 255, 0, 255]);
+    assert_eq!(pack.tile(tex::TILE_DIRT).expect("terra").pixel(0, 0), [0, 0, 255, 255]);
+    assert_eq!(pack.tile(tex::TILE_GLASS).expect("vidro").pixel(0, 0), [0, 200, 0, 255]);
+    assert!(pack.tile(tex::TILE_BEDROCK).is_none(), "mytextures nao e layout");
+    assert_eq!(pack.item_icon("picareta de ferro").expect("picareta").pixel(0, 0), [10, 20, 30, 255]);
+    assert!(pack.report.hud_loaded.contains(&"coracao-cheio"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn pasta_layouts_textures_minecraft_e_pasta_extra() {
+    let dir = temp_dir("layouts-pasta");
+    let write = |rel: &str, color: [u8; 4]| {
+        let path = dir.join(rel);
+        std::fs::create_dir_all(path.parent().expect("pai")).expect("mkdir");
+        std::fs::write(&path, solid_png(16, 16, color)).expect("png");
+    };
+    // Raiz com `textures/` dentro.
+    write("raiz/textures/block/stone.png", [255, 0, 0, 255]);
+    let pack = load_from_path(&dir.join("raiz")).expect("raiz textures");
+    assert_eq!(pack.tile(tex::TILE_STONE).expect("pedra").pixel(0, 0), [255, 0, 0, 255]);
+    // Pasta extra com `minecraft/textures/` dentro.
+    write("extra/MeuPack/minecraft/textures/block/sand.png", [0, 255, 0, 255]);
+    let pack = load_from_path(&dir.join("extra")).expect("extra minecraft");
+    assert_eq!(pack.tile(tex::TILE_SAND).expect("areia").pixel(0, 0), [0, 255, 0, 255]);
+    // A própria pasta `textures/` apontada direto.
+    write("direta/textures/block/dirt.png", [0, 0, 255, 255]);
+    let pack = load_from_path(&dir.join("direta/textures")).expect("pasta textures direta");
+    assert_eq!(pack.tile(tex::TILE_DIRT).expect("terra").pixel(0, 0), [0, 0, 255, 255]);
+    // Pasta extra com o layout canônico dentro.
+    write("canonica/Pack/assets/minecraft/textures/block/glass.png", [0, 200, 200, 255]);
+    let pack = load_from_path(&dir.join("canonica")).expect("extra canonica");
+    assert_eq!(pack.tile(tex::TILE_GLASS).expect("vidro").pixel(0, 0), [0, 200, 200, 255]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn descoberta_textures_zip_e_prioridade_atual() {
+    let dir = temp_dir("descoberta");
+    std::fs::write(dir.join("textures.zip"), b"zip").expect("textures.zip");
+    std::fs::create_dir_all(dir.join("textures")).expect("pasta textures");
+    assert_eq!(discover_in(&[dir.clone()]), Some(dir.join("textures.zip")));
+    // Nomes que já existiam continuam vencendo os novos.
+    std::fs::create_dir_all(dir.join("assets")).expect("pasta assets");
+    assert_eq!(discover_in(&[dir.clone()]), Some(dir.join("assets")));
+    std::fs::write(dir.join("texturas-minecraft.zip"), b"zip").expect("zip antigo");
+    assert_eq!(discover_in(&[dir.clone()]), Some(dir.join("texturas-minecraft.zip")));
+    // Só a pasta `textures` também é descoberta.
+    let only = temp_dir("descoberta-textures");
+    std::fs::create_dir_all(only.join("textures")).expect("pasta textures");
+    assert_eq!(discover_in(&[only.clone()]), Some(only.join("textures")));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&only);
+}
+
+#[test]
+fn pacote_invalido_e_erro_sem_panic() {
+    let dir = temp_dir("invalido");
+    assert!(load_from_path(&dir.join("nao-existe.jar")).is_err());
+    let empty = dir.join("vazio.zip");
+    std::fs::write(&empty, encode_zip(&[])).expect("zip vazio");
+    assert!(load_from_path(&empty).is_err());
+    let garbage = dir.join("lixo.jar");
+    std::fs::write(&garbage, b"nem zip nem nada").expect("lixo");
+    assert!(load_from_path(&garbage).is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn escala_nearest_para_cima_e_media_para_baixo() {
+    let small = Image { width: 2, height: 2, rgba: vec![255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 0, 0, 0, 0] };
+    let big = small.scaled(64, 64);
+    assert_eq!(big.pixel(0, 0), [255, 0, 0, 255]);
+    assert_eq!(big.pixel(31, 0), [255, 0, 0, 255], "bloco exato, sem borrar");
+    assert_eq!(big.pixel(32, 0), [0, 255, 0, 255]);
+
+    // Resource pack 128 → ícone 16: média da caixa.
+    let mut rgba = Vec::new();
+    for _ in 0..128 * 128 {
+        rgba.extend_from_slice(&[100, 150, 200, 255]);
+    }
+    let icon = Image { width: 128, height: 128, rgba }.scaled(16, 16);
+    assert_eq!(icon.pixel(8, 8), [100, 150, 200, 255]);
+}
+
+#[test]
+fn tabelas_de_mapeamento_sao_consistentes() {
+    let mut tiles = HashSet::new();
+    for spec in TILE_SPECS {
+        assert!((spec.tile as u32) < TILE_BASE_COUNT, "tile fora da base: {}", spec.tile);
+        assert!(tiles.insert(spec.tile), "tile duplicado no mapeamento: {}", spec.tile);
+        assert!(!spec.paths.is_empty());
+    }
+    assert!(TILE_SPECS.len() >= 140, "cobertura de tiles: {}", TILE_SPECS.len());
+
+    // Todo nome de ícone existe de verdade no registro de itens
+    // (pega erro de digitação no nome PT).
+    let registry = ItemRegistry::new();
+    let names: HashSet<&str> = registry.ids().filter_map(|id| registry.get(id)).map(|def| def.name).collect();
+    let mut icon_names = HashSet::new();
+    for spec in ITEM_ICON_SPECS {
+        assert!(names.contains(spec.name), "ícone p/ item inexistente: {}", spec.name);
+        assert!(icon_names.insert(spec.name), "ícone duplicado: {}", spec.name);
+    }
+    assert!(ITEM_ICON_SPECS.len() >= 140, "cobertura de ícones: {}", ITEM_ICON_SPECS.len());
+}
+
+/// Folha de entidade sintética: regiões retangulares com cor
+/// própria sobre fundo escuro — prova que cada recorte cai na
+/// região certa da caixa vanilla, sem nenhum asset real.
+fn entity_sheet(
+    width: u32,
+    height: u32,
+    regions: &[(u32, u32, u32, u32, [u8; 4])],
+) -> Vec<u8> {
+    let regions: Vec<(u32, u32, u32, u32, [u8; 4])> = regions.to_vec();
+    encode_png_rgba(
+        width,
+        height,
+        move |x, y| {
+            for &(rx, ry, rw, rh, color) in &regions {
+                if (rx..rx + rw).contains(&x) && (ry..ry + rh).contains(&y) {
+                    return color;
+                }
+            }
+            [1, 1, 1, 255]
+        },
+        &[0],
+    )
+}
+
+/// Folha de overlay sintética: transparente fora das regiões.
+fn overlay_sheet(
+    width: u32,
+    height: u32,
+    regions: &[(u32, u32, u32, u32, [u8; 4])],
+) -> Vec<u8> {
+    let regions: Vec<(u32, u32, u32, u32, [u8; 4])> = regions.to_vec();
+    encode_png_rgba(
+        width,
+        height,
+        move |x, y| {
+            for &(rx, ry, rw, rh, color) in &regions {
+                if (rx..rx + rw).contains(&x) && (ry..ry + rh).contains(&y) {
+                    return color;
+                }
+            }
+            [0, 0, 0, 0]
+        },
+        &[0],
+    )
+}
+
+#[test]
+fn mobs_recortes_entity_e_overlays() {
+    let dir = temp_dir("mobs");
+    let base = "textures/entity";
+    let c = |r: u8| [r, 0, 0, 255];
+    let entries: Vec<(String, u16, Vec<u8>)> = vec![
+        // Porco 64×32: lateral do corpo x rosto.
+        (format!("{base}/pig/pig.png"), 8, entity_sheet(64, 32, &[(46, 16, 8, 14, c(10)), (8, 8, 8, 8, c(40))])),
+        // Zumbi 64×64: lateral da cabeça, rosto, torso, perna.
+        (
+            format!("{base}/zombie/zombie.png"),
+            8,
+            entity_sheet(64, 64, &[(0, 8, 8, 8, c(11)), (8, 8, 8, 8, c(22)), (20, 20, 8, 12, c(33)), (4, 20, 4, 12, c(44))]),
+        ),
+        // Ovelha: corpo cinza + lã branca só na metade esquerda do
+        // recorte (overlay composto com o mesmo recorte da base).
+        (
+            format!("{base}/sheep/sheep.png"),
+            8,
+            entity_sheet(64, 32, &[(8, 8, 8, 8, c(50)), (46, 16, 8, 14, [60, 60, 60, 255]), (4, 24, 4, 8, c(70))]),
+        ),
+        (format!("{base}/sheep/sheep_fur.png"), 8, overlay_sheet(64, 32, &[(46, 16, 4, 14, [240, 240, 240, 255])])),
+        // Porco-zumbi: braço (pele), rosto, torso, pernas.
+        (
+            format!("{base}/piglin/zombified_piglin.png"),
+            8,
+            entity_sheet(64, 64, &[(44, 20, 4, 12, c(80)), (8, 8, 8, 8, c(90)), (20, 20, 8, 12, c(100)), (4, 20, 4, 12, c(110))]),
+        ),
+        // Aldeão base + tipo (overlay) + profissões (overlay do avental).
+        (
+            format!("{base}/villager/villager.png"),
+            8,
+            entity_sheet(64, 64, &[(8, 8, 8, 10, c(150)), (0, 8, 8, 10, c(120)), (22, 26, 8, 12, c(130)), (4, 26, 4, 12, c(140))]),
+        ),
+        (
+            format!("{base}/villager/type/plains.png"),
+            8,
+            overlay_sheet(64, 64, &[(22, 26, 8, 6, c(161)), (4, 26, 4, 12, c(162)), (4, 47, 8, 15, c(160))]),
+        ),
+        (format!("{base}/villager/profession/farmer.png"), 8, overlay_sheet(64, 64, &[(4, 47, 8, 15, c(171))])),
+        (format!("{base}/villager/profession/toolsmith.png"), 8, overlay_sheet(64, 64, &[(4, 47, 8, 15, c(172))])),
+        (format!("{base}/villager/profession/librarian.png"), 8, overlay_sheet(64, 64, &[(4, 47, 8, 15, c(173))])),
+        // Clérigo: avental só na metade esquerda — a direita mostra
+        // a túnica do tipo por baixo.
+        (format!("{base}/villager/profession/cleric.png"), 8, overlay_sheet(64, 64, &[(4, 47, 4, 15, c(170))])),
+        // Golem 128×128: frente do torso x rosto.
+        (
+            format!("{base}/iron_golem/iron_golem.png"),
+            8,
+            entity_sheet(128, 128, &[(11, 51, 18, 12, c(180)), (8, 8, 8, 10, c(181))]),
+        ),
+        // Enderman: torso + rosto com olhos da folha emissiva.
+        (
+            format!("{base}/enderman/enderman.png"),
+            8,
+            entity_sheet(64, 32, &[(36, 20, 8, 12, c(190)), (8, 8, 8, 8, [10, 10, 10, 255])]),
+        ),
+        (format!("{base}/enderman/enderman_eyes.png"), 8, overlay_sheet(64, 32, &[(9, 11, 2, 1, [200, 0, 200, 255])])),
+        // Blaze: lateral da cabeça x rosto.
+        (format!("{base}/blaze.png"), 8, entity_sheet(64, 32, &[(0, 8, 8, 8, c(210)), (8, 8, 8, 8, c(211))])),
+        // Aranha: topo do abdômen + rosto com olhos da folha de olhos.
+        (
+            format!("{base}/spider/spider.png"),
+            8,
+            entity_sheet(64, 32, &[(12, 12, 10, 12, c(220)), (40, 12, 8, 8, [30, 30, 30, 255])]),
+        ),
+        (format!("{base}/spider_eyes.png"), 8, overlay_sheet(64, 32, &[(42, 14, 2, 2, [255, 0, 0, 255])])),
+        // Coelho marrom: lateral do corpo x frente da cabeça.
+        (format!("{base}/rabbit/brown.png"), 8, entity_sheet(64, 32, &[(0, 18, 14, 6, c(230)), (36, 5, 7, 4, c(231))])),
+        // Ghast: lateral x frente do cubo.
+        (format!("{base}/ghast/ghast.png"), 8, entity_sheet(64, 32, &[(0, 16, 16, 16, c(240)), (16, 16, 16, 16, c(241))])),
+        // Wither skeleton: braço (corpo opaco) x rosto.
+        (
+            format!("{base}/skeleton/wither_skeleton.png"),
+            8,
+            entity_sheet(64, 32, &[(40, 18, 8, 12, c(250)), (8, 8, 8, 8, c(251))]),
+        ),
+    ];
+    let zip_entries: Vec<(&str, u16, Vec<u8>)> =
+        entries.iter().map(|(name, method, data)| (name.as_str(), *method, data.clone())).collect();
+    let zip = dir.join("textures.zip");
+    std::fs::write(&zip, encode_zip(&zip_entries)).expect("gravar zip");
+    let pack = load_from_path(&zip).expect("carregar pacote de mobs");
+    assert!(pack.report.warnings.is_empty(), "avisos: {:?}", pack.report.warnings);
+
+    let px = |tile: u16| pack.tile(tile).unwrap_or_else(|| panic!("tile {tile} sem mapeamento")).pixel(0, 0);
+    // Corpo/cabeça/membros de cada mob caem na região certa.
+    assert_eq!(px(tex::TILE_PIG), c(10));
+    assert_eq!(px(tex::TILE_PIG_FACE), c(40));
+    assert_eq!(px(tex::TILE_ZOMBIE_SKIN), c(11));
+    assert_eq!(px(tex::TILE_ZOMBIE_FACE), c(22));
+    assert_eq!(px(tex::TILE_ZOMBIE_SHIRT), c(33));
+    assert_eq!(px(tex::TILE_ZOMBIE_PANTS), c(44));
+    assert_eq!(px(tex::TILE_SHEEP_FACE), c(50));
+    assert_eq!(px(tex::TILE_SHEEP_LEG), c(70));
+    assert_eq!(px(tex::TILE_PIG_ZOMBIE), c(80));
+    assert_eq!(px(tex::TILE_PIG_ZOMBIE_FACE), c(90));
+    assert_eq!(px(tex::TILE_PIG_ZOMBIE_TORSO), c(100));
+    assert_eq!(px(tex::TILE_PIG_ZOMBIE_LEGS), c(110));
+    assert_eq!(px(tex::TILE_VILLAGER_FACE), c(150));
+    assert_eq!(px(tex::TILE_VILLAGER_SKIN), c(120));
+    assert_eq!(px(tex::TILE_GOLEM), c(180));
+    assert_eq!(px(tex::TILE_GOLEM_FACE), c(181));
+    assert_eq!(px(tex::TILE_ENDERMAN), c(190));
+    assert_eq!(px(tex::TILE_BLAZE), c(210));
+    assert_eq!(px(tex::TILE_BLAZE_FACE), c(211));
+    assert_eq!(px(tex::TILE_SPIDER), c(220));
+    assert_eq!(px(tex::TILE_RABBIT), c(230));
+    assert_eq!(px(tex::TILE_RABBIT_FACE), c(231));
+    assert_eq!(px(tex::TILE_GHAST), c(240));
+    assert_eq!(px(tex::TILE_GHAST_FACE), c(241));
+    assert_eq!(px(tex::TILE_WITHER_SKELETON), c(250));
+    assert_eq!(px(tex::TILE_WITHER_SKELETON_FACE), c(251));
+
+    // Overlays compostos no mesmo recorte (não a folha espremida):
+    // lã cobre a esquerda do corpo da ovelha, o corpo aparece à direita.
+    let sheep_body = pack.tile(tex::TILE_SHEEP_BODY).expect("corpo ovelha");
+    assert_eq!(sheep_body.pixel(0, 0), [240, 240, 240, 255]);
+    assert_eq!(sheep_body.pixel(63, 0), [60, 60, 60, 255]);
+    // Túnica do aldeão: tipo por cima na metade superior, base embaixo;
+    // pernas: overlay do tipo cobre a base.
+    let robe = pack.tile(tex::TILE_VILLAGER_ROBE).expect("túnica");
+    assert_eq!(robe.pixel(0, 0), c(161));
+    assert_eq!(robe.pixel(0, 63), c(130));
+    assert_eq!(px(tex::TILE_VILLAGER_LEGS), c(162));
+    // Aventais de profissão sobre a túnica do tipo (antes o recorte
+    // do torso na folha de profissão era todo transparente).
+    assert_eq!(px(tex::TILE_VILLAGER_FARMER), c(171));
+    assert_eq!(px(tex::TILE_VILLAGER_SMITH), c(172));
+    assert_eq!(px(tex::TILE_VILLAGER_LIBRARIAN), c(173));
+    let cleric = pack.tile(tex::TILE_VILLAGER_CLERIC).expect("clérigo");
+    assert_eq!(cleric.pixel(0, 0), c(170));
+    assert_eq!(cleric.pixel(63, 0), c(160), "direita do avental = túnica do tipo");
+    // Olhos emissivos no lugar certo do rosto (recorte → tile 64).
+    let enderman_face = pack.tile(tex::TILE_ENDERMAN_FACE).expect("rosto enderman");
+    assert_eq!(enderman_face.pixel(0, 0), [10, 10, 10, 255]);
+    assert_eq!(enderman_face.pixel(8, 32), [200, 0, 200, 255], "olho roxo do overlay");
+    let spider_face = pack.tile(tex::TILE_SPIDER_FACE).expect("rosto aranha");
+    assert_eq!(spider_face.pixel(0, 0), [30, 30, 30, 255]);
+    assert_eq!(spider_face.pixel(16, 16), [255, 0, 0, 255], "olho vermelho do overlay");
+
+    // Sem pacote, os tiles novos têm desenho procedural próprio e
+    // distinto do mob que eles reusavam antes.
+    let atlas = generate_atlas();
+    let tile_bytes = (TILE_SIZE * TILE_SIZE * 4) as usize;
+    let layer = |tile: u16| &atlas[tile as usize * tile_bytes..(tile as usize + 1) * tile_bytes];
+    for (new_tile, reused) in [
+        (tex::TILE_SPIDER, tex::TILE_ENDERMAN),
+        (tex::TILE_SPIDER_FACE, tex::TILE_SPIDER_EYE),
+        (tex::TILE_RABBIT, tex::TILE_WOOL),
+        (tex::TILE_RABBIT_FACE, tex::TILE_SHEEP_FACE),
+        (tex::TILE_GHAST, tex::TILE_SNOW),
+        (tex::TILE_GHAST_FACE, tex::TILE_GHAST_TEAR),
+        (tex::TILE_ZOMBIE_FACE, tex::TILE_ZOMBIE_SKIN),
+    ] {
+        assert_ne!(layer(new_tile), layer(reused), "tile {new_tile} igual ao reusado {reused}");
+        assert!(
+            layer(new_tile).chunks_exact(4).all(|p| p[3] == 255),
+            "tile {new_tile} procedural com furo de alpha"
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

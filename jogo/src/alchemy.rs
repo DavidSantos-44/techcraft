@@ -1,0 +1,871 @@
+//! Alquimia e efeitos de status (lógica pura, sem janela/GPU).
+//!
+//! Modelo clássico contido: garrafa de vidro enche na água, suporte de
+//! poções queima pó de blaze como combustível (1 pó = 20 preparos),
+//! verruga infernal faz a poção estranha e cada ingrediente base vira
+//! um efeito; pedra vermelha alonga, pedra luminosa fortalece e
+//! pólvora torna arremessável. Olho de aranha fermentado corrompe
+//! (velocidade vira lentidão, cura/veneno vira dano, água vira
+//! fraqueza). Nomes, cores e desenhos são próprios; nenhum código ou
+//! asset de terceiros.
+//!
+//! Cada variante de poção é um `ItemId` próprio (faixa 500+, ver
+//! `item.rs`): assim pilha, baú, rede digital e save não precisam de
+//! metadado novo, e poção não empilha, como no clássico.
+
+use crate::item::{
+    ItemId, ItemStack, ITEM_BLAZE_POWDER, ITEM_FERMENTED_SPIDER_EYE, ITEM_GHAST_TEAR,
+    ITEM_GLASS_BOTTLE, ITEM_GLISTENING_MELON, ITEM_GLOWSTONE_DUST, ITEM_GOLDEN_CARROT,
+    ITEM_GUNPOWDER, ITEM_MAGMA_CREAM, ITEM_NETHER_WART, ITEM_PUFFERFISH, ITEM_RABBIT_FOOT,
+    ITEM_REDSTONE, ITEM_SPIDER_EYE, ITEM_SUGAR, ITEM_WATER_BOTTLE,
+};
+use crate::math::Vec3;
+use crate::mobs::Mob;
+use crate::survival::SurvivalState;
+
+/// Tempo de um preparo no suporte (clássico: 20 s por etapa).
+pub const BREW_SECS: f32 = 20.0;
+/// Preparos por pó de blaze de combustível (clássico).
+pub const BREWS_PER_BLAZE_POWDER: u8 = 20;
+/// Raio de efeito da poção arremessável (clássico aproximado).
+pub const SPLASH_RADIUS: f32 = 4.0;
+/// Tempo para beber uma poção (clássico aproximado).
+pub const DRINK_SECS: f32 = 1.6;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum EffectKind {
+    Healing,
+    Harming,
+    Regeneration,
+    Strength,
+    Speed,
+    FireResistance,
+    NightVision,
+    WaterBreathing,
+    Weakness,
+    Poison,
+    Slowness,
+    Leaping,
+    /// Murcha do chefe/esqueleto wither: pulso de dano que mata
+    /// (não para em 1 de vida como o veneno).
+    Wither,
+    /// Pressa do farol: quebra mais rápido.
+    Haste,
+    /// Resistência do farol: corta dano recebido.
+    Resistance,
+}
+
+impl EffectKind {
+    pub const ALL: [Self; 15] = [
+        Self::Healing,
+        Self::Harming,
+        Self::Regeneration,
+        Self::Strength,
+        Self::Speed,
+        Self::FireResistance,
+        Self::NightVision,
+        Self::WaterBreathing,
+        Self::Weakness,
+        Self::Poison,
+        Self::Slowness,
+        Self::Leaping,
+        // IDs novos sempre no fim: save antigo guarda o número.
+        Self::Wither,
+        Self::Haste,
+        Self::Resistance,
+    ];
+
+    pub fn id(self) -> u8 {
+        Self::ALL.iter().position(|k| *k == self).unwrap_or(0) as u8
+    }
+
+    pub fn from_id(id: u8) -> Option<Self> {
+        Self::ALL.get(id as usize).copied()
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Healing => "cura",
+            Self::Harming => "dano",
+            Self::Regeneration => "regeneracao",
+            Self::Strength => "forca",
+            Self::Speed => "velocidade",
+            Self::FireResistance => "resistencia ao fogo",
+            Self::NightVision => "visao noturna",
+            Self::WaterBreathing => "respiracao aquatica",
+            Self::Weakness => "fraqueza",
+            Self::Poison => "veneno",
+            Self::Slowness => "lentidao",
+            Self::Leaping => "salto",
+            Self::Wither => "murcha",
+            Self::Haste => "pressa",
+            Self::Resistance => "resistencia",
+        }
+    }
+
+    /// Cor do ícone no HUD e do líquido da garrafa.
+    pub fn color(self) -> [f32; 3] {
+        match self {
+            Self::Healing => [0.95, 0.25, 0.35],
+            Self::Harming => [0.45, 0.10, 0.16],
+            Self::Regeneration => [0.95, 0.45, 0.75],
+            Self::Strength => [0.72, 0.16, 0.12],
+            Self::Speed => [0.45, 0.75, 0.98],
+            Self::FireResistance => [0.98, 0.55, 0.14],
+            Self::NightVision => [0.20, 0.32, 0.72],
+            Self::WaterBreathing => [0.16, 0.55, 0.85],
+            Self::Weakness => [0.42, 0.42, 0.48],
+            Self::Poison => [0.35, 0.72, 0.20],
+            Self::Slowness => [0.38, 0.48, 0.62],
+            Self::Leaping => [0.45, 0.92, 0.45],
+            Self::Wither => [0.16, 0.14, 0.18],
+            Self::Haste => [0.98, 0.82, 0.30],
+            Self::Resistance => [0.62, 0.70, 0.78],
+        }
+    }
+
+    pub fn is_instant(self) -> bool {
+        matches!(self, Self::Healing | Self::Harming)
+    }
+
+    pub fn is_harmful(self) -> bool {
+        matches!(self, Self::Harming | Self::Weakness | Self::Poison | Self::Slowness | Self::Wither)
+    }
+}
+
+/// Um efeito ativo com tempo restante. `tick_accum` guarda o resto do
+/// intervalo periódico (regeneração/veneno) entre frames.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ActiveEffect {
+    pub kind: EffectKind,
+    /// 0 = nível I, 1 = nível II (lentidão forte usa 3, como no clássico).
+    pub amplifier: u8,
+    pub remaining: f32,
+    pub tick_accum: f32,
+}
+
+impl ActiveEffect {
+    pub fn new(kind: EffectKind, amplifier: u8, remaining: f32) -> Self {
+        Self { kind, amplifier, remaining, tick_accum: 0.0 }
+    }
+
+    /// Intervalo entre pulsos de regeneração/veneno (clássico
+    /// aproximado: regeneração I a cada 2,5 s, veneno I a cada 1,25 s;
+    /// cada nível divide o intervalo por 2).
+    pub fn pulse_interval(&self) -> Option<f32> {
+        let base = match self.kind {
+            EffectKind::Regeneration => 2.5,
+            EffectKind::Poison => 1.25,
+            EffectKind::Wither => 2.0,
+            _ => return None,
+        };
+        Some(base / (1u32 << self.amplifier.min(4)) as f32)
+    }
+}
+
+/// Coleção pequena de efeitos ativos (jogador ou mob). Array fixo
+/// sem alocação: mob continua `Copy` e o custo por frame é nulo.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EffectSet {
+    slots: [Option<ActiveEffect>; 16],
+}
+
+impl Default for EffectSet {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl EffectSet {
+    pub fn new() -> Self {
+        Self { slots: [None; 16] }
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &ActiveEffect> {
+        self.slots.iter().flatten()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.slots.iter().all(|s| s.is_none())
+    }
+
+    pub fn len(&self) -> usize {
+        self.iter().count()
+    }
+
+    pub fn get(&self, kind: EffectKind) -> Option<&ActiveEffect> {
+        self.iter().find(|e| e.kind == kind)
+    }
+
+    pub fn has(&self, kind: EffectKind) -> bool {
+        self.get(kind).is_some()
+    }
+
+    pub fn amplifier(&self, kind: EffectKind) -> Option<u8> {
+        self.get(kind).map(|e| e.amplifier)
+    }
+
+    /// Aplica um efeito com duração: nível maior substitui; mesmo
+    /// nível só substitui se durar mais; nível menor não rebaixa o
+    /// que já está ativo (modelo clássico contido).
+    pub fn apply(&mut self, kind: EffectKind, amplifier: u8, duration: f32) {
+        if kind.is_instant() || duration <= 0.0 {
+            return;
+        }
+        for slot in self.slots.iter_mut() {
+            if let Some(existing) = slot {
+                if existing.kind == kind {
+                    if amplifier > existing.amplifier
+                        || (amplifier == existing.amplifier && duration > existing.remaining)
+                    {
+                        existing.amplifier = amplifier;
+                        existing.remaining = duration;
+                        existing.tick_accum = 0.0;
+                    }
+                    return;
+                }
+            }
+        }
+        if let Some(slot) = self.slots.iter_mut().find(|s| s.is_none()) {
+            *slot = Some(ActiveEffect::new(kind, amplifier, duration));
+        }
+    }
+
+    /// Avança os temporizadores e devolve os pulsos periódicos que
+    /// venceram neste passo: (efeito, quantidade de pulsos). Quem
+    /// chama aplica cura/dano no dono dos efeitos.
+    pub fn tick(&mut self, dt: f32) -> Vec<(EffectKind, u32)> {
+        let mut pulses = Vec::new();
+        if dt <= 0.0 {
+            return pulses;
+        }
+        for slot in self.slots.iter_mut() {
+            let Some(effect) = slot else { continue };
+            effect.remaining -= dt;
+            if let Some(interval) = effect.pulse_interval() {
+                effect.tick_accum += dt;
+                let mut count = 0u32;
+                while effect.tick_accum >= interval {
+                    effect.tick_accum -= interval;
+                    count += 1;
+                }
+                if count > 0 {
+                    pulses.push((effect.kind, count));
+                }
+            }
+            if effect.remaining <= 0.0 {
+                *slot = None;
+            }
+        }
+        pulses
+    }
+
+    pub fn clear(&mut self) {
+        self.slots = [None; 16];
+    }
+
+    /// Restaura um efeito vindo do save, incluindo o resto do pulso
+    /// periódico (regeneração/veneno), sem passar pela regra de
+    /// substituição de `apply`.
+    pub fn restore(&mut self, kind: EffectKind, amplifier: u8, remaining: f32, tick_accum: f32) {
+        if kind.is_instant() || remaining <= 0.0 {
+            return;
+        }
+        let effect = ActiveEffect {
+            kind,
+            amplifier,
+            remaining,
+            tick_accum: tick_accum.max(0.0),
+        };
+        for slot in self.slots.iter_mut() {
+            if slot.map(|e| e.kind) == Some(kind) {
+                *slot = Some(effect);
+                return;
+            }
+        }
+        if let Some(slot) = self.slots.iter_mut().find(|s| s.is_none()) {
+            *slot = Some(effect);
+        }
+    }
+
+    /// Multiplicador de velocidade de movimento (velocidade +20% por
+    /// nível, lentidão −15% por nível, combinados).
+    pub fn speed_multiplier(&self) -> f32 {
+        let mut mult = 1.0f32;
+        if let Some(amp) = self.amplifier(EffectKind::Speed) {
+            mult *= 1.0 + 0.20 * (amp as f32 + 1.0);
+        }
+        if let Some(amp) = self.amplifier(EffectKind::Slowness) {
+            mult *= (1.0 - 0.15 * (amp as f32 + 1.0)).max(0.1);
+        }
+        mult
+    }
+
+    /// Bônus de dano corpo a corpo (força +3 por nível, fraqueza −4).
+    pub fn attack_bonus(&self) -> f32 {
+        let mut bonus = 0.0f32;
+        if let Some(amp) = self.amplifier(EffectKind::Strength) {
+            bonus += 3.0 * (amp as f32 + 1.0);
+        }
+        if let Some(amp) = self.amplifier(EffectKind::Weakness) {
+            bonus -= 4.0 * (amp as f32 + 1.0);
+        }
+        bonus
+    }
+
+    /// Bônus de velocidade vertical do pulo (salto: ~+0,5 bloco por nível).
+    pub fn jump_bonus(&self) -> f32 {
+        match self.amplifier(EffectKind::Leaping) {
+            Some(amp) => 1.6 * (amp as f32 + 1.0),
+            None => 0.0,
+        }
+    }
+
+    /// Multiplicador de velocidade de quebra (pressa: +20% por nível).
+    pub fn mining_multiplier(&self) -> f32 {
+        match self.amplifier(EffectKind::Haste) {
+            Some(amp) => 1.0 + 0.20 * (amp as f32 + 1.0),
+            None => 1.0,
+        }
+    }
+
+    /// Fração do dano que a resistência deixa passar (−20% por nível).
+    pub fn resistance_factor(&self) -> f32 {
+        match self.amplifier(EffectKind::Resistance) {
+            Some(amp) => (1.0 - 0.20 * (amp as f32 + 1.0)).clamp(0.0, 1.0),
+            None => 1.0,
+        }
+    }
+}
+
+// ---- poções como itens ----
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PotionKind {
+    Water,
+    Awkward,
+    Effect(EffectKind),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PotionVariant {
+    Base,
+    Extended,
+    Strong,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PotionSpec {
+    pub kind: PotionKind,
+    pub variant: PotionVariant,
+    pub splash: bool,
+}
+
+/// Primeiro ID da faixa de poções (ver `item.rs`).
+pub const POTION_ID_BASE: u16 = 500;
+/// Tipos na ordem dos IDs: água, estranha e os 12 efeitos.
+const POTION_KINDS: [PotionKind; 14] = [
+    PotionKind::Water,
+    PotionKind::Awkward,
+    PotionKind::Effect(EffectKind::Healing),
+    PotionKind::Effect(EffectKind::Harming),
+    PotionKind::Effect(EffectKind::Regeneration),
+    PotionKind::Effect(EffectKind::Strength),
+    PotionKind::Effect(EffectKind::Speed),
+    PotionKind::Effect(EffectKind::FireResistance),
+    PotionKind::Effect(EffectKind::NightVision),
+    PotionKind::Effect(EffectKind::WaterBreathing),
+    PotionKind::Effect(EffectKind::Weakness),
+    PotionKind::Effect(EffectKind::Poison),
+    PotionKind::Effect(EffectKind::Slowness),
+    PotionKind::Effect(EffectKind::Leaping),
+];
+
+impl PotionSpec {
+    /// ID estável: base + ((tipo × 3 + variante) × 2 + arremessável).
+    /// Combinações inválidas simplesmente não são registradas.
+    pub fn item_id(self) -> ItemId {
+        let kind = POTION_KINDS.iter().position(|k| *k == self.kind).unwrap_or(0) as u16;
+        let variant = match self.variant {
+            PotionVariant::Base => 0,
+            PotionVariant::Extended => 1,
+            PotionVariant::Strong => 2,
+        };
+        ItemId(POTION_ID_BASE + (kind * 3 + variant) * 2 + self.splash as u16)
+    }
+
+    pub fn is_valid(self) -> bool {
+        match self.kind {
+            PotionKind::Water | PotionKind::Awkward => self.variant == PotionVariant::Base,
+            PotionKind::Effect(EffectKind::Healing | EffectKind::Harming) => {
+                self.variant != PotionVariant::Extended
+            }
+            PotionKind::Effect(
+                EffectKind::FireResistance
+                | EffectKind::NightVision
+                | EffectKind::WaterBreathing
+                | EffectKind::Weakness,
+            ) => self.variant != PotionVariant::Strong,
+            PotionKind::Effect(_) => true,
+        }
+    }
+
+    pub fn name(self) -> String {
+        let base = match self.kind {
+            PotionKind::Water => "garrafa com agua".to_string(),
+            PotionKind::Awkward => "pocao estranha".to_string(),
+            PotionKind::Effect(kind) => format!("pocao de {}", kind.name()),
+        };
+        let variant = match self.variant {
+            PotionVariant::Base => "",
+            PotionVariant::Extended => " longa",
+            PotionVariant::Strong => {
+                if self.kind == PotionKind::Effect(EffectKind::Slowness) {
+                    " iv"
+                } else {
+                    " ii"
+                }
+            }
+        };
+        if self.splash {
+            format!("pocao arremessavel de {}{}", base.trim_start_matches("pocao de "), variant)
+                .replace("pocao arremessavel de garrafa com agua", "garrafa arremessavel com agua")
+                .replace("pocao arremessavel de pocao estranha", "pocao arremessavel estranha")
+        } else {
+            format!("{base}{variant}")
+        }
+    }
+
+    pub fn color(self) -> [f32; 3] {
+        match self.kind {
+            PotionKind::Water => [0.25, 0.45, 0.92],
+            PotionKind::Awkward => [0.55, 0.35, 0.75],
+            PotionKind::Effect(kind) => kind.color(),
+        }
+    }
+
+    /// (efeito, amplificador, duração em segundos) ao beber/arremessar.
+    /// Instantâneo devolve duração 0 e o valor vai em `instant_amount`.
+    pub fn effect(self) -> Option<(EffectKind, u8, f32)> {
+        let PotionKind::Effect(kind) = self.kind else {
+            return None;
+        };
+        let splash_factor = if self.splash { 0.75 } else { 1.0 };
+        let (amplifier, duration) = match (kind, self.variant) {
+            (EffectKind::Healing | EffectKind::Harming, PotionVariant::Strong) => (1, 0.0),
+            (EffectKind::Healing | EffectKind::Harming, _) => (0, 0.0),
+            (EffectKind::Regeneration | EffectKind::Poison, PotionVariant::Extended) => (0, 90.0),
+            (EffectKind::Regeneration | EffectKind::Poison, PotionVariant::Strong) => (1, 22.0),
+            (EffectKind::Regeneration | EffectKind::Poison, _) => (0, 45.0),
+            (EffectKind::Strength | EffectKind::Speed | EffectKind::Leaping, PotionVariant::Extended) => {
+                (0, 480.0)
+            }
+            (EffectKind::Strength | EffectKind::Speed | EffectKind::Leaping, PotionVariant::Strong) => {
+                (1, 90.0)
+            }
+            (EffectKind::Strength | EffectKind::Speed | EffectKind::Leaping, _) => (0, 180.0),
+            (
+                EffectKind::FireResistance
+                | EffectKind::NightVision
+                | EffectKind::WaterBreathing,
+                PotionVariant::Extended,
+            ) => (0, 480.0),
+            (
+                EffectKind::FireResistance
+                | EffectKind::NightVision
+                | EffectKind::WaterBreathing,
+                _,
+            ) => (0, 180.0),
+            (EffectKind::Weakness | EffectKind::Slowness, PotionVariant::Extended) => (0, 240.0),
+            (EffectKind::Slowness, PotionVariant::Strong) => (3, 20.0),
+            (EffectKind::Weakness | EffectKind::Slowness, _) => (0, 90.0),
+            // Murcha/pressa/resistência não são poção (chefe e farol);
+            // o braço só existe para o match fechar.
+            (EffectKind::Wither | EffectKind::Haste | EffectKind::Resistance, _) => (0, 30.0),
+        };
+        Some((kind, amplifier, duration * splash_factor))
+    }
+
+    /// Cura/dano instantâneo da poção (antes do fator de distância
+    /// da arremessável).
+    pub fn instant_amount(self) -> f32 {
+        match (self.kind, self.variant) {
+            (PotionKind::Effect(EffectKind::Healing), PotionVariant::Strong) => 8.0,
+            (PotionKind::Effect(EffectKind::Healing), _) => 4.0,
+            (PotionKind::Effect(EffectKind::Harming), PotionVariant::Strong) => 12.0,
+            (PotionKind::Effect(EffectKind::Harming), _) => 6.0,
+            _ => 0.0,
+        }
+    }
+}
+
+/// Todas as variantes válidas, para o registro de itens.
+pub fn all_potions() -> Vec<PotionSpec> {
+    let mut out = Vec::new();
+    for kind in POTION_KINDS {
+        for variant in [PotionVariant::Base, PotionVariant::Extended, PotionVariant::Strong] {
+            for splash in [false, true] {
+                let spec = PotionSpec { kind, variant, splash };
+                if spec.is_valid() {
+                    out.push(spec);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// A poção por trás de um item, se for poção (água inclusa).
+pub fn potion_spec(item: ItemId) -> Option<PotionSpec> {
+    if item == ITEM_WATER_BOTTLE {
+        return Some(PotionSpec {
+            kind: PotionKind::Water,
+            variant: PotionVariant::Base,
+            splash: false,
+        });
+    }
+    if item.0 < POTION_ID_BASE {
+        return None;
+    }
+    let offset = item.0 - POTION_ID_BASE;
+    let splash = offset % 2 == 1;
+    let variant = match (offset / 2) % 3 {
+        0 => PotionVariant::Base,
+        1 => PotionVariant::Extended,
+        _ => PotionVariant::Strong,
+    };
+    let kind = *POTION_KINDS.get((offset / 6) as usize)?;
+    let spec = PotionSpec { kind, variant, splash };
+    // Água na faixa 500 é a arremessável; a de beber é o item próprio.
+    if kind == PotionKind::Water && !splash {
+        return None;
+    }
+    spec.is_valid().then_some(spec)
+}
+
+pub fn is_potion(item: ItemId) -> bool {
+    potion_spec(item).is_some()
+}
+
+/// Item que representa a poção no inventário (água de beber tem ID
+/// próprio fora da faixa, como os outros materiais).
+pub fn potion_item(spec: PotionSpec) -> ItemId {
+    if spec.kind == PotionKind::Water && !spec.splash {
+        ITEM_WATER_BOTTLE
+    } else {
+        spec.item_id()
+    }
+}
+
+// ---- receitas do suporte ----
+
+/// Ingrediente que o suporte aceita no slot de cima.
+pub fn is_brewing_ingredient(item: ItemId) -> bool {
+    matches!(
+        item,
+        ITEM_NETHER_WART
+            | ITEM_SUGAR
+            | ITEM_SPIDER_EYE
+            | ITEM_FERMENTED_SPIDER_EYE
+            | ITEM_GHAST_TEAR
+            | ITEM_GLISTENING_MELON
+            | ITEM_GOLDEN_CARROT
+            | ITEM_RABBIT_FOOT
+            | ITEM_BLAZE_POWDER
+            | ITEM_MAGMA_CREAM
+            | ITEM_PUFFERFISH
+            | ITEM_REDSTONE
+            | ITEM_GLOWSTONE_DUST
+            | ITEM_GUNPOWDER
+    )
+}
+
+/// Garrafa que entra nos slots de baixo do suporte.
+pub fn is_bottle(item: ItemId) -> bool {
+    item == ITEM_GLASS_BOTTLE || is_potion(item)
+}
+
+/// Um passo de preparo: garrafa + ingrediente → garrafa nova, ou
+/// `None` se a combinação não faz nada (ingrediente não é consumido).
+pub fn brew_step(bottle: ItemId, ingredient: ItemId) -> Option<ItemId> {
+    let spec = potion_spec(bottle)?;
+    let out = |kind: PotionKind, variant: PotionVariant, splash: bool| {
+        let next = PotionSpec { kind, variant, splash };
+        next.is_valid().then(|| potion_item(next))
+    };
+    let effect = |kind: EffectKind| {
+        out(PotionKind::Effect(kind), PotionVariant::Base, spec.splash)
+    };
+    match ingredient {
+        ITEM_NETHER_WART => {
+            if spec.kind == PotionKind::Water {
+                out(PotionKind::Awkward, PotionVariant::Base, spec.splash)
+            } else {
+                None
+            }
+        }
+        ITEM_GUNPOWDER => {
+            if spec.splash {
+                None
+            } else {
+                out(spec.kind, spec.variant, true)
+            }
+        }
+        ITEM_REDSTONE => {
+            if spec.variant == PotionVariant::Base {
+                out(spec.kind, PotionVariant::Extended, spec.splash)
+            } else {
+                None
+            }
+        }
+        ITEM_GLOWSTONE_DUST => {
+            if spec.variant != PotionVariant::Strong {
+                out(spec.kind, PotionVariant::Strong, spec.splash)
+            } else {
+                None
+            }
+        }
+        ITEM_FERMENTED_SPIDER_EYE => match spec.kind {
+            PotionKind::Water | PotionKind::Awkward => effect(EffectKind::Weakness),
+            PotionKind::Effect(EffectKind::Speed) => {
+                out(
+                    PotionKind::Effect(EffectKind::Slowness),
+                    if spec.variant == PotionVariant::Extended {
+                        PotionVariant::Extended
+                    } else {
+                        PotionVariant::Base
+                    },
+                    spec.splash,
+                )
+            }
+            PotionKind::Effect(EffectKind::Healing | EffectKind::Poison) => out(
+                PotionKind::Effect(EffectKind::Harming),
+                if spec.variant == PotionVariant::Strong {
+                    PotionVariant::Strong
+                } else {
+                    PotionVariant::Base
+                },
+                spec.splash,
+            ),
+            _ => None,
+        },
+        _ => {
+            // Ingredientes base só agem na poção estranha.
+            if spec.kind != PotionKind::Awkward {
+                return None;
+            }
+            match ingredient {
+                ITEM_SUGAR => effect(EffectKind::Speed),
+                ITEM_SPIDER_EYE => effect(EffectKind::Poison),
+                ITEM_GHAST_TEAR => effect(EffectKind::Regeneration),
+                ITEM_GLISTENING_MELON => effect(EffectKind::Healing),
+                ITEM_GOLDEN_CARROT => effect(EffectKind::NightVision),
+                ITEM_RABBIT_FOOT => effect(EffectKind::Leaping),
+                ITEM_BLAZE_POWDER => effect(EffectKind::Strength),
+                ITEM_MAGMA_CREAM => effect(EffectKind::FireResistance),
+                ITEM_PUFFERFISH => effect(EffectKind::WaterBreathing),
+                _ => None,
+            }
+        }
+    }
+}
+
+/// Estado de um suporte de poções colocado no mundo: ingrediente em
+/// cima, combustível ao lado, até 3 garrafas embaixo. Prepara com a
+/// tela fechada, igual à fornalha; persiste no save (v14).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BrewingStandState {
+    pub ingredient: Option<ItemStack>,
+    pub fuel: Option<ItemStack>,
+    pub bottles: [Option<ItemStack>; 3],
+    /// Cargas de combustível restantes (1 pó de blaze = 20).
+    pub fuel_charges: u8,
+    /// Segundos restantes do preparo em andamento (0 = parado).
+    pub brew_remaining: f32,
+}
+
+impl Default for BrewingStandState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl BrewingStandState {
+    pub fn new() -> Self {
+        Self {
+            ingredient: None,
+            fuel: None,
+            bottles: [None; 3],
+            fuel_charges: 0,
+            brew_remaining: 0.0,
+        }
+    }
+
+    /// Dá para preparar agora? Precisa de ingrediente, pelo menos uma
+    /// garrafa que transforme e combustível (carga ou pó no slot).
+    pub fn can_brew(&self) -> bool {
+        let Some(ingredient) = self.ingredient else { return false };
+        if self.fuel_charges == 0
+            && self.fuel.map(|f| f.item) != Some(ITEM_BLAZE_POWDER)
+        {
+            return false;
+        }
+        self.bottles
+            .iter()
+            .flatten()
+            .any(|b| b.count == 1 && brew_step(b.item, ingredient.item).is_some())
+    }
+
+    /// Fração do preparo concluída (0..1) para a barra da tela.
+    pub fn progress(&self) -> f32 {
+        if self.brew_remaining <= 0.0 {
+            0.0
+        } else {
+            (1.0 - self.brew_remaining / BREW_SECS).clamp(0.0, 1.0)
+        }
+    }
+
+    /// Avança o preparo. Devolve true no passo em que concluiu um
+    /// preparo (para som/aviso da casca). Conservação: ingrediente e
+    /// carga só são gastos na conclusão, e só garrafa que transforma
+    /// muda — as outras ficam intactas.
+    pub fn tick(&mut self, dt: f32) -> bool {
+        if dt <= 0.0 {
+            return false;
+        }
+        if !self.can_brew() {
+            self.brew_remaining = 0.0;
+            return false;
+        }
+        if self.brew_remaining <= 0.0 {
+            // Começando: se não há carga, consome 1 pó de blaze do
+            // slot de combustível e enche as cargas.
+            if self.fuel_charges == 0 {
+                if let Some(fuel) = self.fuel.as_mut() {
+                    fuel.count -= 1;
+                    if fuel.count == 0 {
+                        self.fuel = None;
+                    }
+                }
+                self.fuel_charges = BREWS_PER_BLAZE_POWDER;
+            }
+            self.brew_remaining = BREW_SECS;
+        }
+        self.brew_remaining -= dt;
+        if self.brew_remaining > 0.0 {
+            return false;
+        }
+        self.brew_remaining = 0.0;
+        let Some(ingredient) = self.ingredient else { return false };
+        let mut transformed = false;
+        for bottle in self.bottles.iter_mut() {
+            if let Some(stack) = bottle {
+                // Pilha com mais de 1 garrafa nunca transforma: a tela
+                // só aceita 1 por slot e o núcleo não destrói itens.
+                if stack.count == 1 {
+                    if let Some(next) = brew_step(stack.item, ingredient.item) {
+                        stack.item = next;
+                        stack.count = 1;
+                        transformed = true;
+                    }
+                }
+            }
+        }
+        if transformed {
+            self.fuel_charges = self.fuel_charges.saturating_sub(1);
+            if let Some(ing) = self.ingredient.as_mut() {
+                ing.count -= 1;
+                if ing.count == 0 {
+                    self.ingredient = None;
+                }
+            }
+        }
+        transformed
+    }
+
+    /// Tudo que cai ao quebrar o suporte (ingrediente, combustível e
+    /// garrafas; carga restante se perde, como no clássico).
+    pub fn take_contents(&mut self) -> Vec<ItemStack> {
+        let mut out = Vec::new();
+        if let Some(stack) = self.ingredient.take() {
+            out.push(stack);
+        }
+        if let Some(stack) = self.fuel.take() {
+            out.push(stack);
+        }
+        for bottle in self.bottles.iter_mut() {
+            if let Some(stack) = bottle.take() {
+                out.push(stack);
+            }
+        }
+        self.fuel_charges = 0;
+        self.brew_remaining = 0.0;
+        out
+    }
+}
+
+// ---- aplicar efeitos ----
+
+/// Aplica o efeito de uma poção no jogador. Instantâneo cura/machuca
+/// na hora; o resto entra no conjunto de efeitos ativos.
+pub fn apply_potion_to_player(survival: &mut SurvivalState, spec: PotionSpec, factor: f32) {
+    let Some((kind, amplifier, duration)) = spec.effect() else {
+        return;
+    };
+    if kind.is_instant() {
+        let amount = spec.instant_amount() * factor.clamp(0.0, 1.0);
+        match kind {
+            EffectKind::Healing => {
+                survival.health = (survival.health + amount).min(crate::survival::MAX_HEALTH);
+            }
+            EffectKind::Harming => {
+                survival.damage(amount);
+            }
+            _ => {}
+        }
+    } else {
+        survival.effects.apply(kind, amplifier, duration * factor.clamp(0.0, 1.0));
+    }
+}
+
+/// Aplica o efeito de uma poção num mob (arremessável). Devolve true
+/// se o mob morreu do efeito instantâneo.
+pub fn apply_potion_to_mob(mob: &mut Mob, spec: PotionSpec, factor: f32) -> bool {
+    let Some((kind, amplifier, duration)) = spec.effect() else {
+        return false;
+    };
+    if kind.is_instant() {
+        let amount = spec.instant_amount() * factor.clamp(0.0, 1.0);
+        match kind {
+            EffectKind::Healing => {
+                mob.health = (mob.health + amount).min(mob.def().max_health);
+                false
+            }
+            EffectKind::Harming => mob.hurt(amount, Vec3::ZERO),
+            _ => false,
+        }
+    } else {
+        mob.effects.apply(kind, amplifier, duration * factor.clamp(0.0, 1.0));
+        false
+    }
+}
+
+/// Fator de força da arremessável pela distância ao centro da
+/// explosão: 1 no centro, 0 na borda do raio (clássico aproximado).
+pub fn splash_factor(distance: f32) -> f32 {
+    (1.0 - distance / SPLASH_RADIUS).clamp(0.0, 1.0)
+}
+
+/// Quem foi atingido por uma arremessável que quebrou em `center`:
+/// devolve os índices dos mobs no raio com o fator de cada um. O
+/// jogador a casca trata à parte (posição própria).
+pub fn splash_targets(center: Vec3, mobs: &[Mob]) -> Vec<(usize, f32)> {
+    mobs.iter()
+        .enumerate()
+        .filter_map(|(i, mob)| {
+            let mob_center = mob.pos + Vec3::new(0.0, mob.def().height * 0.5, 0.0);
+            let dist = (mob_center - center).length();
+            (dist <= SPLASH_RADIUS).then(|| (i, splash_factor(dist)))
+        })
+        .collect()
+}

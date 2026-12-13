@@ -1,0 +1,304 @@
+//! Agricultura mínima: arar com enxada, plantar sementes em terra
+//! arada, trigo crescendo por tempo/luz, muda de folha virando árvore.
+//!
+//! Crescimento por "random tick" igual ao modelo clássico: a cada passo
+//! sorteiam-se poucas posições ao redor do jogador e só elas têm chance
+//! de crescer — custo fixo e minúsculo, sem varrer o mundo inteiro.
+
+use crate::block::{
+    crop_block, crop_stage, is_crop, is_water, wheat_block, wheat_stage, BlockId, CARROT_0, DIRT,
+    FARMLAND, GRASS, LEAVES, LOG, MELON_BLOCK, MELON_STEM_0, NETHER_WART_0, SAND, SAPLING,
+    SOUL_SAND, SUGAR_CANE,
+};
+use crate::item::{
+    ItemId, ItemRegistry, ItemStack, ITEM_CARROT, ITEM_MELON_SEEDS, ITEM_NETHER_WART, ITEM_SEEDS,
+    ITEM_SAPLING, ITEM_WHEAT,
+};
+use crate::math::IVec3;
+use crate::world::World;
+
+/// Arar: grama/terra viram terra arada (enxada na mão, botão direito).
+pub fn till(world: &mut World, pos: IVec3) -> bool {
+    let id = world.get_block(pos);
+    if id == GRASS || id == DIRT {
+        // Só ara se o bloco acima estiver livre, como no clássico.
+        if world.get_block(IVec3::new(pos.x, pos.y + 1, pos.z)).is_air() {
+            world.set_block(pos, FARMLAND);
+            return true;
+        }
+    }
+    false
+}
+
+/// Plantar sementes: precisa de terra arada embaixo e ar no lugar.
+pub fn plant_seeds(world: &mut World, pos: IVec3) -> bool {
+    let below = IVec3::new(pos.x, pos.y - 1, pos.z);
+    if world.get_block(below) == FARMLAND && world.get_block(pos).is_air() {
+        world.set_block(pos, wheat_block(0));
+        return true;
+    }
+    false
+}
+
+/// Plantar cultura da alquimia: cenoura/semente de melancia em terra
+/// arada, verruga infernal em areia de almas. Devolve true se plantou.
+pub fn plant_crop(world: &mut World, pos: IVec3, item: ItemId) -> bool {
+    let below = world.get_block(IVec3::new(pos.x, pos.y - 1, pos.z));
+    let base = match item {
+        ITEM_CARROT if below == FARMLAND => CARROT_0,
+        ITEM_MELON_SEEDS if below == FARMLAND => MELON_STEM_0,
+        ITEM_NETHER_WART if below == SOUL_SAND => NETHER_WART_0,
+        _ => return false,
+    };
+    if !world.get_block(pos).is_air() {
+        return false;
+    }
+    world.set_block(pos, crop_block(base, 0));
+    true
+}
+
+/// Drops ao quebrar cultura nova: madura rende 2–4 (verruga/cenoura),
+/// verde devolve 1; caule de melancia devolve a semente (o fruto é o
+/// bloco ao lado). Quantidade por hash da posição, determinística.
+pub fn crop_drops(id: BlockId, pos: IVec3, registry: &ItemRegistry) -> Vec<ItemStack> {
+    let Some((base, stage)) = crop_stage(id) else {
+        return Vec::new();
+    };
+    let item = match base {
+        NETHER_WART_0 => ITEM_NETHER_WART,
+        CARROT_0 => ITEM_CARROT,
+        _ => ITEM_MELON_SEEDS,
+    };
+    let count = if stage >= 3 && base != MELON_STEM_0 {
+        2 + (hash_pos(pos, 0xC209) % 3) as u8
+    } else {
+        1
+    };
+    vec![ItemStack::new(registry, item, count)]
+}
+
+/// Drops ao quebrar trigo: maduro (estágio 3) dá 1 trigo + 1–3 sementes;
+/// verde dá só 1 semente (devolve o que plantou, sem lucro).
+pub fn wheat_drops(stage: u8, pos: IVec3, registry: &ItemRegistry) -> Vec<ItemStack> {
+    if stage >= 3 {
+        let extra = (hash_pos(pos, 0x5EED) % 3) as u8; // 0..2 extras
+        vec![
+            ItemStack::new(registry, ITEM_WHEAT, 1),
+            ItemStack::new(registry, ITEM_SEEDS, 1 + extra),
+        ]
+    } else {
+        vec![ItemStack::new(registry, ITEM_SEEDS, 1)]
+    }
+}
+
+fn hash_pos(pos: IVec3, salt: u64) -> u64 {
+    let mut h = (pos.x as i64 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        ^ (pos.y as i64 as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
+        ^ (pos.z as i64 as u64).wrapping_mul(0x1656_6679_19E3_779D)
+        ^ salt;
+    h ^= h >> 29;
+    h = h.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    h ^ (h >> 32)
+}
+
+/// Drop de muda ao quebrar folhas (5%, modelo clássico) e de sementes ao
+/// quebrar bloco de grama (15% — é a fonte inicial de sementes nesta
+/// fase sem grama alta).
+pub fn leaf_sapling_drop(pos: IVec3, registry: &ItemRegistry) -> Option<ItemStack> {
+    if hash_pos(pos, 0x5A91) % 20 == 0 {
+        Some(ItemStack::new(registry, ITEM_SAPLING, 1))
+    } else {
+        None
+    }
+}
+
+pub fn grass_seed_drop(pos: IVec3, registry: &ItemRegistry) -> Option<ItemStack> {
+    if hash_pos(pos, 0x6A55) % 100 < 15 {
+        Some(ItemStack::new(registry, ITEM_SEEDS, 1))
+    } else {
+        None
+    }
+}
+
+/// Gerador simples para o random tick (determinístico por seed).
+pub struct FarmRng(u64);
+
+impl FarmRng {
+    pub fn new(seed: u64) -> Self {
+        Self(seed ^ 0xFA12_9E37 | 1)
+    }
+    fn next(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        self.0 = x;
+        x.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+    fn range(&mut self, lo: i32, hi: i32) -> i32 {
+        lo + (self.next() % (hi - lo).max(1) as u64) as i32
+    }
+}
+
+/// Um passo de crescimento ao redor do jogador. Sorteia `attempts`
+/// posições num raio de 16 blocos; trigo com luz ≥ 9 tem chance de subir
+/// um estágio, muda tem chance de virar árvore, terra arada sem planta
+/// pode voltar a ser terra. Devolve as posições alteradas (para remesh).
+pub fn random_tick(
+    world: &mut World,
+    center: IVec3,
+    attempts: usize,
+    rng: &mut FarmRng,
+) -> Vec<IVec3> {
+    let mut changed = Vec::new();
+    for _ in 0..attempts {
+        let pos = IVec3::new(
+            center.x + rng.range(-16, 17),
+            center.y + rng.range(-6, 7),
+            center.z + rng.range(-16, 17),
+        );
+        let id = world.get_block(pos);
+        if let Some(stage) = wheat_stage(id) {
+            if stage < 3 {
+                let (sky, block) = world.get_light(pos);
+                // Luz efetiva: céu de dia ou luz de bloco (tocha ajuda).
+                if sky.max(block) >= 9 && rng.next() % 3 == 0 {
+                    world.set_block(pos, wheat_block(stage + 1));
+                    changed.push(pos);
+                }
+            }
+        } else if let Some((base, stage)) = crop_stage(id) {
+            // Verruga cresce sem luz (dimensão infernal); cenoura e
+            // melancia pedem luz como o trigo. Caule maduro produz
+            // melancia no bloco vizinho livre sobre terra/grama.
+            let (sky, block) = world.get_light(pos);
+            let lit = base == NETHER_WART_0 || sky.max(block) >= 9;
+            if stage < 3 {
+                if lit && rng.next() % 3 == 0 {
+                    world.set_block(pos, crop_block(base, stage + 1));
+                    changed.push(pos);
+                }
+            } else if base == MELON_STEM_0 && lit && rng.next() % 4 == 0 {
+                let (dx, dz) = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+                    [(rng.next() % 4) as usize];
+                let target = IVec3::new(pos.x + dx, pos.y, pos.z + dz);
+                let ground = world.get_block(IVec3::new(target.x, target.y - 1, target.z));
+                if world.get_block(target).is_air()
+                    && matches!(ground, FARMLAND | DIRT | GRASS)
+                {
+                    world.set_block(target, MELON_BLOCK);
+                    changed.push(target);
+                }
+            }
+        } else if id == SAPLING {
+            if rng.next() % 6 == 0 && grow_tree(world, pos) {
+                changed.push(pos);
+            }
+        } else if id == SUGAR_CANE {
+            // Cana cresce para cima até 3 de altura, com luz.
+            let above = IVec3::new(pos.x, pos.y + 1, pos.z);
+            let mut height = 1;
+            let mut y = pos.y - 1;
+            while world.get_block(IVec3::new(pos.x, y, pos.z)) == SUGAR_CANE {
+                height += 1;
+                y -= 1;
+            }
+            let (sky, block) = world.get_light(above);
+            if height < 3
+                && world.get_block(above).is_air()
+                && sky.max(block) >= 9
+                && rng.next() % 4 == 0
+            {
+                world.set_block(above, SUGAR_CANE);
+                changed.push(above);
+            }
+        } else if id == FARMLAND {
+            let above = IVec3::new(pos.x, pos.y + 1, pos.z);
+            let above_id = world.get_block(above);
+            if wheat_stage(above_id).is_none() && !is_crop(above_id) && rng.next() % 8 == 0 {
+                world.set_block(pos, DIRT);
+                changed.push(pos);
+            }
+        }
+    }
+    changed
+}
+
+/// Muda vira árvore (tronco de 4–5 + copa), se houver espaço livre.
+/// Só coloca em ar/folhas, nunca apaga construção do jogador.
+pub fn grow_tree(world: &mut World, pos: IVec3) -> bool {
+    let trunk_top = pos.y + 4 + (hash_pos(pos, 0x7EEE) % 2) as i32;
+    // Espaço do tronco precisa estar livre (a própria muda conta).
+    for y in pos.y..=trunk_top {
+        let id = world.get_block(IVec3::new(pos.x, y, pos.z));
+        if !id.is_air() && id != SAPLING && id != LEAVES {
+            return false;
+        }
+    }
+    for y in pos.y..=trunk_top {
+        world.set_block(IVec3::new(pos.x, y, pos.z), LOG);
+    }
+    for dy in -2..=0 {
+        let r: i32 = if dy == 0 { 1 } else { 2 };
+        for dx in -r..=r {
+            for dz in -r..=r {
+                if dx == 0 && dz == 0 && dy < 0 {
+                    continue;
+                }
+                if dx.abs() == r && dz.abs() == r && hash_pos(IVec3::new(pos.x + dx, pos.y, pos.z + dz), 0xF01A) % 2 == 0 {
+                    continue;
+                }
+                let p = IVec3::new(pos.x + dx, trunk_top + dy + 1, pos.z + dz);
+                if world.get_block(p).is_air() {
+                    world.set_block(p, LEAVES);
+                }
+            }
+        }
+    }
+    true
+}
+
+/// O bloco é planta que precisa de apoio (some se o apoio sair)?
+pub fn needs_support(id: BlockId) -> bool {
+    wheat_stage(id).is_some()
+        || is_crop(id)
+        || id == SAPLING
+        || id == crate::block::TORCH
+        || id == SUGAR_CANE
+        || crate::block::is_plant(id)
+        || id == crate::block::CACTUS
+        || id == crate::block::SNOW_LAYER
+}
+
+/// Cana pode plantar aqui? Areia/terra/grama com água ao lado do apoio
+/// (clássico), ou em cima de outra cana.
+pub fn can_plant_cane(world: &World, pos: IVec3) -> bool {
+    if !world.get_block(pos).is_air() {
+        return false;
+    }
+    let below = IVec3::new(pos.x, pos.y - 1, pos.z);
+    let support = world.get_block(below);
+    if support == SUGAR_CANE {
+        return true;
+    }
+    if support != SAND && support != DIRT && support != GRASS {
+        return false;
+    }
+    // Água adjacente ao bloco de apoio.
+    [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|(dx, dz)| {
+        is_water(world.get_block(IVec3::new(below.x + dx, below.y, below.z + dz)))
+    })
+}
+
+/// A cana nesta posição ainda tem apoio válido?
+pub fn cane_supported(world: &World, pos: IVec3) -> bool {
+    let below = IVec3::new(pos.x, pos.y - 1, pos.z);
+    let support = world.get_block(below);
+    if support == SUGAR_CANE {
+        return true;
+    }
+    (support == SAND || support == DIRT || support == GRASS)
+        && [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|(dx, dz)| {
+            is_water(world.get_block(IVec3::new(below.x + dx, below.y, below.z + dz)))
+        })
+}

@@ -1,0 +1,227 @@
+//! Fornalha: fundição com combustível, progresso e XP acumulado.
+//!
+//! Modelo clássico: cada item leva 10 s para fundir; carvão/carvão
+//! vegetal queimam 80 s (8 itens), tronco/tábuas 15 s, graveto 5 s.
+//! O XP da fundição fica guardado na fornalha e sai em orbes quando o
+//! jogador retira o resultado, como no clássico. Lógica pura: a UI e o
+//! mapa posição→fornalha moram na casca/save.
+
+use crate::item::{
+    ItemId, ItemRegistry, ItemStack, ITEM_CHARCOAL, ITEM_COAL, ITEM_COBBLESTONE,
+    ITEM_COPPER_INGOT, ITEM_COOKED_PORK, ITEM_GLASS, ITEM_GOLD_INGOT, ITEM_IRON_INGOT,
+    ITEM_COOKED_MUTTON, ITEM_LOG, ITEM_PLANKS, ITEM_RAW_COPPER, ITEM_RAW_GOLD, ITEM_RAW_IRON,
+    ITEM_COOKED_RABBIT, ITEM_RAW_MUTTON, ITEM_RAW_PORK, ITEM_RAW_RABBIT,
+    ITEM_SAND, ITEM_SAPLING, ITEM_SMOOTH_STONE, ITEM_STICK, ITEM_STONE,
+};
+
+/// Tempo para fundir um item, em segundos.
+pub const COOK_SECS: f32 = 10.0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SmeltRecipe {
+    pub output: ItemId,
+    /// XP por item fundido (fracionário, acumula na fornalha).
+    pub xp: f32,
+}
+
+/// Receita de fundição **própria** do item de entrada, se houver.
+/// É o fallback sem arquivo vanilla e vence conflito na mescla.
+pub fn own_smelt_recipe(input: ItemId) -> Option<SmeltRecipe> {
+    let (output, xp) = match input {
+        ITEM_RAW_IRON => (ITEM_IRON_INGOT, 0.7),
+        ITEM_RAW_COPPER => (ITEM_COPPER_INGOT, 0.7),
+        ITEM_RAW_GOLD => (ITEM_GOLD_INGOT, 1.0),
+        ITEM_SAND => (ITEM_GLASS, 0.1),
+        ITEM_COBBLESTONE => (ITEM_STONE, 0.1),
+        ITEM_STONE => (ITEM_SMOOTH_STONE, 0.1),
+        ITEM_LOG => (ITEM_CHARCOAL, 0.15),
+        ITEM_RAW_PORK => (ITEM_COOKED_PORK, 0.35),
+        ITEM_RAW_MUTTON => (ITEM_COOKED_MUTTON, 0.35),
+        ITEM_RAW_RABBIT => (ITEM_COOKED_RABBIT, 0.35),
+        _ => return None,
+    };
+    Some(SmeltRecipe { output, xp })
+}
+
+/// Receita de fundição de runtime: própria + vanilla convertida
+/// dos arquivos do jogador (bake na abertura), própria vencendo
+/// conflito. Sem arquivo, é exatamente a tabela própria. Todos os
+/// consumidores (fornalha, tech, cinética, UI) passam por aqui.
+pub fn smelt_recipe(input: ItemId) -> Option<SmeltRecipe> {
+    match crate::vanilla_data::global() {
+        Some(data) => data.merged_smelt_recipe(input),
+        None => own_smelt_recipe(input),
+    }
+}
+
+/// Tempo de queima do combustível, em segundos (0 = não é combustível).
+pub fn fuel_burn_secs(item: ItemId) -> f32 {
+    match item {
+        ITEM_COAL | ITEM_CHARCOAL => 80.0,
+        ITEM_LOG | ITEM_PLANKS => 15.0,
+        ITEM_STICK | ITEM_SAPLING => 5.0,
+        _ => 0.0,
+    }
+}
+
+pub fn is_fuel(item: ItemId) -> bool {
+    fuel_burn_secs(item) > 0.0
+}
+
+/// Estado de uma fornalha colocada no mundo.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FurnaceState {
+    pub input: Option<ItemStack>,
+    pub fuel: Option<ItemStack>,
+    pub output: Option<ItemStack>,
+    /// Segundos de queima restantes do combustível atual.
+    pub burn_remaining: f32,
+    /// Total do combustível atual (para a chama da UI).
+    pub burn_total: f32,
+    /// Progresso da fundição atual, em segundos (0..COOK_SECS).
+    pub cook_progress: f32,
+    /// XP acumulado esperando a retirada do resultado.
+    pub xp_pending: f32,
+}
+
+impl FurnaceState {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn is_burning(&self) -> bool {
+        self.burn_remaining > 0.0
+    }
+
+    /// Fração da chama (combustível restante) para a UI.
+    pub fn burn_fraction(&self) -> f32 {
+        if self.burn_total > 0.0 {
+            (self.burn_remaining / self.burn_total).clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    }
+
+    /// Fração da seta de progresso para a UI.
+    pub fn cook_fraction(&self) -> f32 {
+        (self.cook_progress / COOK_SECS).clamp(0.0, 1.0)
+    }
+
+    /// Dá para fundir agora? (entrada com receita e saída com espaço)
+    fn can_smelt(&self, registry: &ItemRegistry) -> Option<SmeltRecipe> {
+        let input = self.input?;
+        let recipe = smelt_recipe(input.item)?;
+        match self.output {
+            None => Some(recipe),
+            Some(out) => {
+                if out.item == recipe.output && out.count < registry.max_stack(out.item) {
+                    Some(recipe)
+                } else {
+                    None
+                }
+            }
+        }
+    }
+
+    /// Avança a fornalha por `dt` segundos. Devolve quantos itens
+    /// terminaram de fundir neste passo.
+    pub fn tick(&mut self, dt: f32, registry: &ItemRegistry) -> u32 {
+        if dt <= 0.0 {
+            return 0;
+        }
+        let mut finished = 0;
+        let mut remaining = dt;
+        // Laço em fatias: um dt grande (voltar de longe) pode consumir
+        // vários combustíveis/itens sem perder nem inventar tempo.
+        while remaining > 0.0 {
+            let recipe = self.can_smelt(registry);
+            if recipe.is_none() {
+                // Sem o que fundir: a queima continua até acabar (como no
+                // clássico) e o progresso regride ao dobro da velocidade.
+                let step = remaining.min(self.burn_remaining.max(0.0));
+                self.burn_remaining -= step;
+                remaining -= step;
+                self.cook_progress = (self.cook_progress - remaining * 2.0).max(0.0);
+                if self.burn_remaining <= 0.0 {
+                    self.burn_total = 0.0;
+                }
+                break;
+            }
+            if self.burn_remaining <= 0.0 {
+                // Acende o próximo combustível, se houver.
+                match self.fuel {
+                    Some(fuel) if is_fuel(fuel.item) => {
+                        self.burn_total = fuel_burn_secs(fuel.item);
+                        self.burn_remaining = self.burn_total;
+                        self.fuel = if fuel.count > 1 {
+                            Some(ItemStack { count: fuel.count - 1, ..fuel })
+                        } else {
+                            None
+                        };
+                    }
+                    _ => {
+                        // Sem fogo: progresso regride e para por aqui.
+                        self.cook_progress = (self.cook_progress - remaining * 2.0).max(0.0);
+                        break;
+                    }
+                }
+            }
+            let recipe = recipe.expect("can_smelt conferido acima");
+            let step = remaining
+                .min(self.burn_remaining)
+                .min(COOK_SECS - self.cook_progress);
+            self.burn_remaining -= step;
+            self.cook_progress += step;
+            remaining -= step;
+            if self.cook_progress >= COOK_SECS {
+                self.cook_progress = 0.0;
+                // Consome 1 da entrada, produz 1 na saída, guarda o XP.
+                if let Some(input) = self.input.as_mut() {
+                    input.count -= 1;
+                    if input.count == 0 {
+                        self.input = None;
+                    }
+                }
+                match self.output.as_mut() {
+                    Some(out) => out.count += 1,
+                    None => self.output = Some(ItemStack::new(registry, recipe.output, 1)),
+                }
+                self.xp_pending += recipe.xp;
+                finished += 1;
+            }
+            if self.burn_remaining <= 0.0 {
+                self.burn_total = 0.0;
+            }
+        }
+        finished
+    }
+
+    /// Retira o XP guardado proporcional ao que saiu da saída:
+    /// `taken` de `before` itens. Devolve os pontos inteiros para orbes
+    /// (a fração que sobrar continua guardada).
+    pub fn take_xp_for(&mut self, taken: u8, before: u8) -> u32 {
+        if before == 0 || taken == 0 || self.xp_pending <= 0.0 {
+            return 0;
+        }
+        let share = self.xp_pending * taken as f32 / before as f32;
+        self.xp_pending -= share;
+        if self.xp_pending < 0.001 {
+            self.xp_pending = 0.0;
+        }
+        share.floor() as u32
+    }
+
+    /// Tudo que está dentro (quebrar a fornalha dropa o conteúdo).
+    pub fn take_contents(&mut self) -> Vec<ItemStack> {
+        let mut out = Vec::new();
+        for slot in [&mut self.input, &mut self.fuel, &mut self.output] {
+            if let Some(stack) = slot.take() {
+                out.push(stack);
+            }
+        }
+        self.burn_remaining = 0.0;
+        self.burn_total = 0.0;
+        self.cook_progress = 0.0;
+        out
+    }
+}

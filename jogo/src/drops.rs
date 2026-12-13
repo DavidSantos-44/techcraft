@@ -1,0 +1,189 @@
+//! Itens dropados no mundo: caem com gravidade simples, pousam no bloco
+//! sólido, somem depois de 5 minutos e são coletados ao encostar no
+//! jogador (com coleta parcial se o inventário estiver quase cheio).
+
+use crate::item::{Inventory, ItemRegistry, ItemStack};
+use crate::math::Vec3;
+use crate::world::World;
+
+pub const DROP_LIFETIME_SECS: f32 = 300.0;
+pub const PICKUP_RADIUS: f32 = 1.6;
+/// Tempo mínimo no chão antes de poder coletar (não pegar de volta o
+/// item que o próprio jogador acabou de largar com Q).
+pub const PICKUP_DELAY_SECS: f32 = 0.5;
+
+#[derive(Clone, Copy, Debug)]
+pub struct DroppedItem {
+    pub stack: ItemStack,
+    pub pos: Vec3,
+    pub vel: Vec3,
+    pub age: f32,
+    pub pickup_delay: f32,
+}
+
+impl DroppedItem {
+    pub fn new(stack: ItemStack, pos: Vec3, vel: Vec3) -> Self {
+        Self { stack, pos, vel, age: 0.0, pickup_delay: PICKUP_DELAY_SECS }
+    }
+
+    /// Drop de bloco quebrado: nasce no centro do bloco com um empurrãozinho
+    /// determinístico (sem RNG global, para o comportamento ser reproduzível).
+    pub fn from_block(stack: ItemStack, block: crate::math::IVec3) -> Self {
+        let h = (block.x.wrapping_mul(31) ^ block.y.wrapping_mul(17) ^ block.z.wrapping_mul(13))
+            .rem_euclid(100) as f32
+            / 100.0;
+        let angle = h * std::f32::consts::TAU;
+        Self::new(
+            stack,
+            Vec3::new(block.x as f32 + 0.5, block.y as f32 + 0.5, block.z as f32 + 0.5),
+            Vec3::new(angle.cos() * 0.8, 2.2, angle.sin() * 0.8),
+        )
+    }
+}
+
+/// Atualiza todos os drops e coleta os que encostaram no jogador.
+/// Devolve quantos itens (unidades) foram coletados neste passo.
+pub fn update_drops(
+    drops: &mut Vec<DroppedItem>,
+    world: &World,
+    player_pos: Vec3,
+    inventory: &mut Inventory,
+    registry: &ItemRegistry,
+    dt: f32,
+) -> u32 {
+    let dt = dt.min(0.05);
+    let mut collected = 0u32;
+    drops.retain_mut(|drop| {
+        drop.age += dt;
+        drop.pickup_delay = (drop.pickup_delay - dt).max(0.0);
+        if drop.age > DROP_LIFETIME_SECS {
+            return false;
+        }
+        // Gravidade + pouso no topo do bloco sólido abaixo do centro.
+        drop.vel.y = (drop.vel.y - 18.0 * dt).max(-30.0);
+        let next = drop.pos + drop.vel * dt;
+        let below = Vec3::new(next.x, next.y - 0.15, next.z).block_pos();
+        if drop.vel.y <= 0.0 {
+            if let Some(top) = world.collision_top(below) {
+                drop.pos = Vec3::new(next.x, top + 0.15, next.z);
+                drop.vel = Vec3::ZERO;
+            } else {
+                drop.pos = next;
+                drop.vel.x *= 0.92;
+                drop.vel.z *= 0.92;
+            }
+        } else {
+            drop.pos = next;
+            // Atrito do ar horizontal, para o drop não deslizar para sempre.
+            drop.vel.x *= 0.92;
+            drop.vel.z *= 0.92;
+        }
+
+        // Coleta ao encostar (distância ao centro do jogador).
+        let center = player_pos + Vec3::new(0.0, 0.9, 0.0);
+        if drop.pickup_delay <= 0.0 && (drop.pos - center).length() <= PICKUP_RADIUS {
+            let room = inventory.room_for(&drop.stack, registry);
+            if room > 0 {
+                let taken = room.min(drop.stack.count);
+                let leftover = inventory.add(
+                    ItemStack { count: taken, ..drop.stack },
+                    registry,
+                );
+                debug_assert!(leftover.is_none(), "room_for garantiu o espaço");
+                collected += taken as u32;
+                drop.stack.count -= taken;
+                if drop.stack.count == 0 {
+                    return false;
+                }
+            }
+        }
+        true
+    });
+    collected
+}
+
+// ---- orbes de XP ----
+
+/// Orbe de experiência: voa até o jogador quando ele chega perto e
+/// soma os pontos ao encostar, como no clássico.
+#[derive(Clone, Copy, Debug)]
+pub struct XpOrb {
+    pub amount: u32,
+    pub pos: Vec3,
+    pub vel: Vec3,
+    pub age: f32,
+    /// Tempo até poder ser coletado (orbe da morte não volta na hora).
+    pub pickup_delay: f32,
+}
+
+impl XpOrb {
+    pub fn new(amount: u32, pos: Vec3) -> Self {
+        Self { amount, pos, vel: Vec3::new(0.0, 2.0, 0.0), age: 0.0, pickup_delay: 0.0 }
+    }
+}
+
+/// Atualiza os orbes e devolve os pontos coletados neste passo.
+/// Atração a partir de 8 blocos, coleta a 1,2 — barato e satisfatório.
+pub fn update_xp_orbs(
+    orbs: &mut Vec<XpOrb>,
+    world: &World,
+    player_pos: Vec3,
+    dt: f32,
+) -> u32 {
+    let dt = dt.min(0.05);
+    let center = player_pos + Vec3::new(0.0, 0.9, 0.0);
+    let mut collected = 0u32;
+    orbs.retain_mut(|orb| {
+        orb.age += dt;
+        orb.pickup_delay = (orb.pickup_delay - dt).max(0.0);
+        if orb.age > DROP_LIFETIME_SECS {
+            return false;
+        }
+        let to_player = center - orb.pos;
+        let dist = to_player.length();
+        if dist <= 1.2 && orb.pickup_delay <= 0.0 {
+            collected += orb.amount;
+            return false;
+        }
+        if dist <= 8.0 && orb.pickup_delay <= 0.0 {
+            // Acelera na direção do jogador (mais forte quanto mais perto).
+            let pull = to_player.normalized() * (14.0 / dist.max(1.0));
+            orb.vel = orb.vel + pull * dt * 4.0;
+            orb.vel = orb.vel * 0.92;
+        } else {
+            orb.vel.y = (orb.vel.y - 10.0 * dt).max(-20.0);
+            orb.vel.x *= 0.95;
+            orb.vel.z *= 0.95;
+        }
+        let next = orb.pos + orb.vel * dt;
+        let below = Vec3::new(next.x, next.y - 0.12, next.z).block_pos();
+        if orb.vel.y <= 0.0 && dist > 8.0 && world.is_solid(below) {
+            orb.pos = Vec3::new(next.x, below.y as f32 + 1.12, next.z);
+            orb.vel = Vec3::ZERO;
+        } else {
+            orb.pos = next;
+        }
+        true
+    });
+    collected
+}
+
+/// Quebra um total de XP em poucos orbes (morte/fundição), para não
+/// encher a tela de bolinha: valores clássicos de orbe.
+pub fn split_xp_orbs(total: u32, pos: Vec3) -> Vec<XpOrb> {
+    const SIZES: [u32; 8] = [2477, 1237, 617, 307, 149, 73, 37, 17];
+    let mut out = Vec::new();
+    let mut left = total;
+    for size in SIZES {
+        while left >= size {
+            out.push(XpOrb::new(size, pos));
+            left -= size;
+        }
+    }
+    while left > 0 {
+        let amount = left.min(7);
+        out.push(XpOrb::new(amount, pos));
+        left -= amount;
+    }
+    out
+}

@@ -1,0 +1,1053 @@
+//! Casca do jogo: tela inicial com panorama do mundo gerado, lista de
+//! mundos múltiplos, criar mundo (nome/seed/modo), pausa de verdade,
+//! configurações persistidas, tela de morte/respawn, carregamento e
+//! erro amigável de save corrompido (sem apagar o arquivo).
+//!
+//! A lógica pura (mundos no disco, configurações, dificuldade, layouts
+//! e geometria dos menus) mora em `crate::shell`; aqui fica só a
+//! ligação com o `App`: estados de tela, teclado/mouse e as transições
+//! abrir/criar/salvar mundo. O mundo de fundo do título é o terreno
+//! gerado da seed padrão (câmera orbitando devagar) — custo de um raio
+//! de chunks normal, sem cena extra.
+
+use super::*;
+use crate::hud::HudVertex;
+use crate::shell::{
+    build_create_screen, build_death_screen, build_loading_screen, build_menu_screen,
+    build_settings_screen, build_title_screen, build_worlds_screen, confirm_delete_buttons,
+    create_buttons, create_field_rects, death_buttons, delete_world, ensure_legacy_migrated,
+    error_buttons, list_worlds, parse_seed, pause_buttons, settings_buttons, settings_row_rects,
+    title_buttons, title_buttons_with_update, world_row_rects, worlds_buttons, write_world_meta,
+    ButtonId, Difficulty, MenuButton, MenuNav, SettingId, Settings, WorldEntry, WorldRowView,
+    WORLD_ROWS_VISIBLE,
+};
+
+/// Pasta dos mundos, ao lado de onde o jogo foi aberto. Cada mundo é
+/// uma subpasta com `mundo.dvxl` + `meta.cfg`.
+pub(super) const WORLDS_DIR: &str = "mundos";
+/// Configurações persistidas (preset, raio, áudio, mouse, FOV,
+/// dificuldade). O `audio.cfg` antigo continua sendo lido na primeira
+/// vez e mantido em sincronia.
+pub(super) const SETTINGS_PATH: &str = "configuracoes.cfg";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ShellScreen {
+    Title,
+    Worlds,
+    Create,
+    Settings,
+    Playing,
+    Paused,
+    Death,
+    Loading,
+    Error,
+}
+
+pub(super) enum PendingAction {
+    Open(WorldEntry),
+    Create { entry: WorldEntry, seed: u64, mode: GameMode },
+    /// Troca de dimensão já feita: só mostra o carregamento e volta.
+    Dimension,
+}
+
+pub(super) struct LoadingState {
+    pub message: String,
+    pub frames_left: u32,
+    pub pending: PendingAction,
+}
+
+fn entropy_seed() -> u64 {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0x2026_1212);
+    nanos ^ (std::process::id() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+}
+
+impl App {
+    /// Arranque da casca: migra o save antigo, carrega configurações
+    /// (importando o `audio.cfg` se ainda não há `configuracoes.cfg`),
+    /// aplica tudo e lista os mundos. Nunca trava sem save: a tela
+    /// inicial abre com "Jogar" desabilitado e "Novo mundo" pronto.
+    pub(super) fn init_shell(&mut self) {
+        match ensure_legacy_migrated(Path::new(WORLDS_DIR), Path::new(SAVE_PATH)) {
+            Ok(Some(entry)) => println!(
+                "Save antigo migrado (copiado, original preservado): {} em {}",
+                entry.name,
+                entry.save_path.display()
+            ),
+            Ok(None) => {}
+            Err(e) => eprintln!("Migracao do save antigo falhou (original intacto): {e}"),
+        }
+        if Path::new(SETTINGS_PATH).exists() {
+            self.settings = Settings::load(Path::new(SETTINGS_PATH));
+        } else {
+            // Primeira vez com a casca: o áudio que ele já configurou
+            // (M, [ ], N) entra nas configurações novas.
+            self.settings.apply_audio(self.audio.config);
+        }
+        self.apply_settings(false);
+        // Atualizador: consulta o manifesto em fundo (sem travar a
+        // abertura); sem release/rede, o jogo segue na versão atual.
+        self.updater = crate::updater::UpdateInbox::new(crate::updater::check_in_background());
+        // Dados vanilla (lang/receitas) assados em fundo uma vez.
+        std::thread::spawn(|| {
+            let _ = crate::vanilla_data::global();
+        });
+        self.refresh_worlds();
+        self.screen = ShellScreen::Title;
+        self.menu_nav = MenuNav::new(title_buttons(16.0 / 9.0, !self.worlds.is_empty()).len());
+    }
+
+    pub(super) fn refresh_worlds(&mut self) {
+        self.worlds = list_worlds(Path::new(WORLDS_DIR));
+        if self.world_selected >= self.worlds.len() {
+            self.world_selected = self.worlds.len().saturating_sub(1);
+        }
+        // Mantém a janela da lista contendo a seleção.
+        if self.world_selected < self.worlds_scroll {
+            self.worlds_scroll = self.world_selected;
+        }
+        if self.world_selected >= self.worlds_scroll + WORLD_ROWS_VISIBLE {
+            self.worlds_scroll = self.world_selected + 1 - WORLD_ROWS_VISIBLE;
+        }
+    }
+
+    /// Aplica as configurações ao jogo de verdade: preset/raio no
+    /// streaming e na GPU, áudio no motor, dificuldade pacífica remove
+    /// hostis vivos. Salva em disco se pedido.
+    pub(super) fn apply_settings(&mut self, save: bool) {
+        self.settings = self.settings.clone().clamped();
+        self.config.preset = self.settings.preset;
+        self.config.radius = self.settings.radius;
+        self.streamer.set_radius(self.settings.radius);
+        if let Some(gfx) = &mut self.gfx {
+            gfx.apply_graphics_settings(self.config.settings());
+        }
+        self.audio.apply_config(self.settings.audio_config());
+        self.apply_fullscreen();
+        if self.settings.difficulty == Difficulty::Peaceful {
+            self.mobs.retain(|m| !m.def().hostile);
+            for state in &mut self.inactive {
+                state.mobs.retain(|m| !m.def().hostile);
+            }
+        }
+        if save {
+            self.settings.save(Path::new(SETTINGS_PATH));
+        }
+    }
+
+    /// Aplica o estado de tela cheia das configurações na janela
+    /// (borderless no monitor atual), só quando difere do já
+    /// aplicado. Sem janela ainda (arranque) não faz nada: a janela
+    /// nasce no estado certo em `resumed`. O resize que o winit
+    /// dispara na troca reconfigura a surface/HUD pelo caminho
+    /// normal; o mouse capturado é recapturado para não soltar.
+    pub(super) fn apply_fullscreen(&mut self) {
+        if self.fullscreen_applied == Some(self.settings.fullscreen) {
+            return;
+        }
+        let Some(window) = self.gfx.as_ref().map(|gfx| gfx.window.clone()) else {
+            return;
+        };
+        if self.settings.fullscreen {
+            window.set_fullscreen(Some(Fullscreen::Borderless(
+                window.current_monitor(),
+            )));
+        } else {
+            window.set_fullscreen(None);
+        }
+        self.fullscreen_applied = Some(self.settings.fullscreen);
+        if self.grabbed {
+            self.set_grab(true);
+        }
+        window.request_redraw();
+    }
+
+    /// F11: alterna a tela cheia, aplica na janela e persiste nas
+    /// configurações (a linha TELA CHEIA mostra o mesmo estado).
+    pub(super) fn toggle_fullscreen(&mut self) {
+        let on = self.settings.toggle_fullscreen();
+        self.apply_settings(true);
+        println!(
+            "Tela cheia {} (F11 alterna; persiste nas configuracoes).",
+            if on { "ligada" } else { "desligada" }
+        );
+    }
+
+    /// Depois das teclas rápidas (P, +/-, M, [ ], N): o que mudou no
+    /// jogo volta para as configurações e persiste.
+    pub(super) fn sync_settings_from_game(&mut self) {
+        self.settings.preset = self.config.preset;
+        self.settings.radius = self.config.radius;
+        self.settings.apply_audio(self.audio.config);
+        self.settings.save(Path::new(SETTINGS_PATH));
+    }
+
+    /// Dano de origem hostil (mob, projétil, chefe, explosão) passa
+    /// pela dificuldade. Queda, lava, fogo e fome não mudam.
+    pub(super) fn hostile_damage(&self, amount: f32) -> f32 {
+        amount * self.settings.difficulty.hostile_damage_multiplier()
+    }
+
+    pub(super) fn in_title_background(&self) -> bool {
+        match self.screen {
+            ShellScreen::Title
+            | ShellScreen::Worlds
+            | ShellScreen::Create
+            | ShellScreen::Loading => true,
+            ShellScreen::Settings | ShellScreen::Error => !self.settings_from_pause,
+            _ => false,
+        }
+    }
+
+    /// Câmera do panorama: orbita devagar sobre o spawn do mundo de
+    /// fundo, olhando para o terreno. Leve: mesmo raio de chunks.
+    pub(super) fn panorama_camera(&self) -> (Vec3, Vec3) {
+        let t = self.start.elapsed().as_secs_f32() * 0.045;
+        let center = self.world_spawn;
+        let eye = Vec3::new(
+            center.x + t.cos() * 20.0,
+            center.y + 11.0 + (t * 0.7).sin() * 2.0,
+            center.z + t.sin() * 20.0,
+        );
+        let target = Vec3::new(center.x, center.y + 1.0, center.z);
+        (eye, (target - eye).normalized())
+    }
+
+    /// Coleta resultados do atualizador (consulta e download).
+    /// Chamado TODO frame no RedrawRequested, em qualquer tela —
+    /// inclusive na inicial, onde o botão precisa nascer.
+    pub(super) fn poll_updater(&mut self) {
+        match self.updater.poll() {
+            crate::updater::UpdatePoll::Available => {
+                // O ATUALIZAR entra no topo da pilha: desloca a
+                // seleção para o mesmo botão continuar selecionado.
+                if self.screen == ShellScreen::Title {
+                    self.menu_nav.selected += 1;
+                }
+            }
+            crate::updater::UpdatePoll::Done(exe) => {
+                if crate::updater::relaunch(&exe).is_ok() {
+                    std::process::exit(0);
+                }
+            }
+            crate::updater::UpdatePoll::Error(message) => {
+                crate::diag::warn(&format!("atualizador: {message}"));
+            }
+            crate::updater::UpdatePoll::None => {}
+        }
+    }
+
+    fn buttons_for(&self, aspect: f32) -> Vec<MenuButton> {
+        match self.screen {
+            ShellScreen::Title => {
+                let update = self.updater.button_label();
+                title_buttons_with_update(
+                    aspect,
+                    !self.worlds.is_empty(),
+                    update.as_ref().map(|(label, enabled)| (label.as_str(), *enabled)),
+                )
+            }
+            ShellScreen::Worlds => {
+                if self.confirm_delete {
+                    confirm_delete_buttons(aspect)
+                } else {
+                    worlds_buttons(aspect, !self.worlds.is_empty())
+                }
+            }
+            ShellScreen::Create => create_buttons(aspect),
+            ShellScreen::Settings => settings_buttons(aspect),
+            ShellScreen::Paused => pause_buttons(aspect),
+            ShellScreen::Death => death_buttons(aspect),
+            ShellScreen::Error => error_buttons(aspect),
+            ShellScreen::Playing | ShellScreen::Loading => Vec::new(),
+        }
+    }
+
+    fn hover_index(&self, buttons: &[MenuButton]) -> Option<usize> {
+        buttons
+            .iter()
+            .position(|b| b.enabled && b.rect.contains(self.mouse_ndc))
+    }
+
+    /// Geometria da tela da casca atual (vazia jogando).
+    pub(super) fn shell_hud(&self, aspect: f32) -> Vec<HudVertex> {
+        let buttons = self.buttons_for(aspect);
+        let hover = self.hover_index(&buttons);
+        let selected = self.menu_nav.selected.min(buttons.len().saturating_sub(1));
+        match self.screen {
+            ShellScreen::Playing => Vec::new(),
+            ShellScreen::Title => build_title_screen(
+                aspect,
+                &buttons,
+                selected,
+                hover,
+                self.start.elapsed().as_secs_f32(),
+            ),
+            ShellScreen::Loading => {
+                let (message, progress) = match &self.loading {
+                    Some(loading) => (
+                        loading.message.as_str(),
+                        1.0 - (loading.frames_left as f32 / 4.0).clamp(0.0, 1.0),
+                    ),
+                    None => ("CARREGANDO", 0.5),
+                };
+                build_loading_screen(aspect, message, progress)
+            }
+            ShellScreen::Paused => build_menu_screen(
+                aspect,
+                "PAUSADO",
+                "O mundo parou - Esc volta",
+                &buttons,
+                selected,
+                hover,
+            ),
+            ShellScreen::Death => {
+                build_death_screen(aspect, &self.death_message, &buttons, selected, hover)
+            }
+            ShellScreen::Error => build_menu_screen(
+                aspect,
+                &self.error_title,
+                &self.error_message,
+                &buttons,
+                selected,
+                hover,
+            ),
+            ShellScreen::Worlds => self.worlds_hud(aspect, &buttons, selected, hover),
+            ShellScreen::Create => self.create_hud(aspect, &buttons, selected, hover),
+            ShellScreen::Settings => self.settings_hud(aspect, &buttons, selected, hover),
+        }
+    }
+
+    fn worlds_hud(
+        &self,
+        aspect: f32,
+        buttons: &[MenuButton],
+        selected: usize,
+        hover: Option<usize>,
+    ) -> Vec<HudVertex> {
+        // Geometria pura em `shell::build_worlds_screen` (estilo do
+        // menu principal, prévia headless e testes de layout).
+        let rows: Vec<WorldRowView> = self
+            .worlds
+            .iter()
+            .skip(self.worlds_scroll)
+            .take(WORLD_ROWS_VISIBLE)
+            .map(|entry| WorldRowView {
+                name: entry.name.clone(),
+                detail: format!(
+                    "{} - {} - {} - {}",
+                    entry.mode.as_deref().unwrap_or("modo ?"),
+                    entry
+                        .seed
+                        .map(|seed| format!("seed {seed}"))
+                        .unwrap_or_else(|| "seed ?".to_string()),
+                    entry.date_text(),
+                    entry.size_text()
+                ),
+            })
+            .collect();
+        let selected_row = self
+            .world_selected
+            .checked_sub(self.worlds_scroll)
+            .filter(|row| *row < rows.len());
+        let hover_row = world_row_rects(aspect)
+            .iter()
+            .position(|rect| rect.contains(self.mouse_ndc))
+            .filter(|row| *row < rows.len());
+        let confirm_text = if self.confirm_delete {
+            self.worlds
+                .get(self.world_selected)
+                .map(|entry| format!("Apagar {} para sempre?", entry.name))
+        } else {
+            None
+        };
+        build_worlds_screen(
+            aspect,
+            &rows,
+            selected_row,
+            hover_row,
+            buttons,
+            selected,
+            hover,
+            confirm_text.as_deref(),
+        )
+    }
+
+    fn create_hud(
+        &self,
+        aspect: f32,
+        buttons: &[MenuButton],
+        selected: usize,
+        hover: Option<usize>,
+    ) -> Vec<HudVertex> {
+        let name = if self.create_name.is_empty() {
+            "Mundo novo".to_string()
+        } else {
+            self.create_name.clone()
+        };
+        let seed = if self.create_seed.is_empty() {
+            "(aleatória)".to_string()
+        } else {
+            self.create_seed.clone()
+        };
+        let mode = format!("< {} >", self.create_mode.name());
+        build_create_screen(
+            aspect,
+            [&name, &seed, &mode],
+            self.create_focus,
+            buttons,
+            selected,
+            hover,
+        )
+    }
+
+    fn settings_hud(
+        &self,
+        aspect: f32,
+        buttons: &[MenuButton],
+        _selected: usize,
+        hover: Option<usize>,
+    ) -> Vec<HudVertex> {
+        // Geometria pura em `shell::build_settings_screen` (testável e
+        // com prévia headless); aqui só entram os valores atuais.
+        let rows: Vec<(String, String)> = SettingId::ALL
+            .iter()
+            .map(|id| {
+                (
+                    id.label().to_string(),
+                    format!("< {} >", self.settings.value_text(*id)),
+                )
+            })
+            .collect();
+        let hover_row = settings_row_rects(aspect)
+            .iter()
+            .position(|rect| rect.contains(self.mouse_ndc));
+        let back = buttons
+            .first()
+            .cloned()
+            .unwrap_or_else(|| settings_buttons(aspect).remove(0));
+        build_settings_screen(
+            aspect,
+            &rows,
+            self.settings_selected,
+            hover_row,
+            &back,
+            hover == Some(0),
+        )
+    }
+}
+
+impl App {
+    pub(super) fn goto(&mut self, screen: ShellScreen) {
+        self.screen = screen;
+        self.confirm_delete = false;
+        let aspect = self
+            .gfx
+            .as_ref()
+            .map(|g| g.config.width as f32 / g.config.height.max(1) as f32)
+            .unwrap_or(16.0 / 9.0);
+        self.menu_nav = MenuNav::new(self.buttons_for(aspect).len());
+        self.keys.clear();
+        self.mouse_left = false;
+        self.mouse_right = false;
+        self.breaking.reset();
+    }
+
+    pub(super) fn show_error(&mut self, title: &str, message: String, back: ShellScreen) {
+        self.error_title = title.to_string();
+        self.error_message = message;
+        self.error_return = back;
+        self.settings_from_pause = back == ShellScreen::Paused;
+        self.set_grab(false);
+        self.goto(ShellScreen::Error);
+    }
+
+    pub(super) fn start_loading(&mut self, message: &str, pending: PendingAction) {
+        self.loading = Some(LoadingState {
+            message: message.to_string(),
+            frames_left: 4,
+            pending,
+        });
+        self.set_grab(false);
+        self.goto(ShellScreen::Loading);
+    }
+
+    /// Chamado depois de desenhar o frame de carregamento: a tela
+    /// aparece de verdade antes do trabalho pesado (abrir/criar mundo).
+    pub(super) fn shell_after_draw(&mut self) {
+        if self.screen != ShellScreen::Loading {
+            return;
+        }
+        let Some(loading) = &mut self.loading else {
+            self.goto(ShellScreen::Title);
+            return;
+        };
+        if loading.frames_left > 0 {
+            loading.frames_left -= 1;
+            return;
+        }
+        let loading = self.loading.take().expect("conferido acima");
+        match loading.pending {
+            PendingAction::Dimension => {
+                self.goto(ShellScreen::Playing);
+                self.set_grab(true);
+            }
+            PendingAction::Open(entry) => self.open_world(entry),
+            PendingAction::Create { entry, seed, mode } => {
+                self.new_game(seed, mode);
+                self.current_world = Some(entry);
+                self.save_game();
+                self.refresh_worlds();
+                self.goto(ShellScreen::Playing);
+                self.set_grab(true);
+                println!("Mundo criado: seed {seed}, modo {}", mode.name());
+            }
+        }
+    }
+
+    fn open_world(&mut self, entry: WorldEntry) {
+        if entry.save_path.exists() {
+            match self.load_save_from(&entry.save_path.clone()) {
+                Ok(()) => {
+                    let mut entry = entry;
+                    entry.seed = Some(self.base_seed);
+                    entry.mode = Some(self.survival.mode.name().to_string());
+                    let _ = write_world_meta(&entry);
+                    self.current_world = Some(entry);
+                    self.goto(ShellScreen::Playing);
+                    self.set_grab(true);
+                }
+                Err(message) => {
+                    // Save corrompido: avisa sem apagar nem sobrescrever.
+                    self.show_error(
+                        "NÃO DEU PARA ABRIR O MUNDO",
+                        format!("{message} - O ARQUIVO FICOU INTACTO"),
+                        ShellScreen::Worlds,
+                    );
+                }
+            }
+        } else {
+            // Pasta criada mas ainda sem save (ex.: fechou no meio):
+            // nasce um mundo novo com a seed/modo do meta.
+            let seed = entry.seed.unwrap_or_else(entropy_seed);
+            let mode = if entry.mode.as_deref() == Some("criativo") {
+                GameMode::Creative
+            } else {
+                GameMode::Survival
+            };
+            self.new_game(seed, mode);
+            self.current_world = Some(entry);
+            self.save_game();
+            self.refresh_worlds();
+            self.goto(ShellScreen::Playing);
+            self.set_grab(true);
+        }
+    }
+
+    /// Mundo novo do zero com seed/modo escolhidos: reseta dimensões,
+    /// jogador, survival, entidades e streaming. O panorama do título
+    /// é substituído por este mundo.
+    fn new_game(&mut self, seed: u64, mode: GameMode) {
+        self.base_seed = seed;
+        self.world = World::new(seed);
+        self.inactive = vec![
+            DimensionState::new(seed, Dimension::Infernal),
+            DimensionState::new(seed, Dimension::Final),
+        ];
+        self.portal_travel = PortalTravel::default();
+        self.streamer = ChunkStreamer::new(StreamConfig {
+            radius: self.config.radius,
+            unload_margin: 1,
+            load_budget: self.config.load_budget,
+        });
+        let (spawn_x, spawn_z) = crate::geography::find_spawn(seed);
+        let primed = self.streamer.prime(
+            &mut self.world,
+            ChunkPos::from_world(spawn_x, spawn_z),
+            2,
+        );
+        let spawn_y =
+            crate::generation::terrain_height(seed, spawn_x, spawn_z) as f32 + 1.0;
+        let spawn = Vec3::new(spawn_x as f32 + 0.5, spawn_y, spawn_z as f32 + 0.5);
+        self.spawn = spawn;
+        self.world_spawn = spawn;
+        self.spawn_is_bed = false;
+        self.player = Player::new(spawn);
+        self.survival = SurvivalState::new();
+        self.survival.mode = mode;
+        self.survival.enchant_seed = seed ^ 0xE7C4_2026_1212;
+        self.breaking = Breaking::default();
+        self.drops.clear();
+        self.orbs.clear();
+        self.mobs.clear();
+        self.spawner = Spawner::new(seed);
+        self.furnaces.clear();
+        self.chests.clear();
+        self.enchanting.clear();
+        self.anvils.clear();
+        self.brewing.clear();
+        self.drink = None;
+        self.fluids = FluidSystem::new();
+        self.redstone = Redstone::new();
+        self.tech = TechState::new();
+        self.village = VillageState::default();
+        self.endgame = EndgameState::default();
+        self.structures = StructureState::default();
+        self.weather = Weather::new(seed);
+        self.lightning_pos = None;
+        self.day = DayCycle {
+            day_length_secs: self.config.day_length_secs,
+            ..DayCycle::default()
+        };
+        self.farm_rng = FarmRng::new(seed);
+        // Ecossistema: mundo novo nasce sem estado (versão 0 = ainda
+        // sem arquivo; a primeira gravação já sai v17 se a chave
+        // estiver ligada, sem backup de arquivo inexistente).
+        self.eco_iniciar(None, 0);
+        self.fall_peak_y = spawn_y;
+        self.was_on_ground = false;
+        self.audio_prev_health = 20.0;
+        self.close_ui();
+        self.stream_epoch = self.stream_epoch.wrapping_add(1);
+        if let Some(gfx) = &mut self.gfx {
+            gfx.clear_chunks();
+        }
+        self.mesh_queue.clear();
+        self.mesh_queued.clear();
+        self.mesh_version.clear();
+        self.mesh_ready.clear();
+        for pos in primed {
+            self.queue_mesh(pos);
+        }
+    }
+
+    fn create_world(&mut self) {
+        let name = if self.create_name.trim().is_empty() {
+            "Mundo novo".to_string()
+        } else {
+            self.create_name.trim().to_string()
+        };
+        let seed = parse_seed(&self.create_seed, entropy_seed());
+        match crate::shell::create_world_entry(
+            Path::new(WORLDS_DIR),
+            &name,
+            seed,
+            self.create_mode.name(),
+        ) {
+            Ok(entry) => {
+                let message = format!("Criando {}", entry.name);
+                self.start_loading(
+                    &message,
+                    PendingAction::Create { entry, seed, mode: self.create_mode },
+                );
+            }
+            Err(e) => self.show_error(
+                "NÃO DEU PARA CRIAR O MUNDO",
+                format!("ERRO DE ARQUIVO: {e}"),
+                ShellScreen::Create,
+            ),
+        }
+    }
+
+    fn save_and_title(&mut self) {
+        if self.screen == ShellScreen::Death {
+            // Salva já renascido no spawn, não morto no lugar da morte.
+            self.apply_respawn_position();
+        }
+        self.close_ui();
+        self.save_game();
+        self.refresh_worlds();
+        self.set_grab(false);
+        self.goto(ShellScreen::Title);
+    }
+
+    fn apply_respawn_position(&mut self) {
+        if self.world.dimension != Dimension::Overworld {
+            self.swap_to_dimension(Dimension::Overworld);
+        }
+        if self.spawn_is_bed && !bed_exists_near(&self.world, self.spawn) {
+            println!("Sua cama não existe mais. Renasceu no spawn do mundo.");
+            self.spawn = self.world_spawn;
+            self.spawn_is_bed = false;
+        }
+        self.player.pos = self.spawn;
+        self.player.vel = Vec3::ZERO;
+        self.fall_peak_y = self.spawn.y;
+        self.reset_streaming_around_player();
+    }
+
+    pub(super) fn respawn_player(&mut self) {
+        self.apply_respawn_position();
+        self.goto(ShellScreen::Playing);
+        self.set_grab(true);
+    }
+
+    /// Morte: drops e XP caem no lugar, vida/fome resetam, e a tela de
+    /// morte espera a decisão (renascer ou salvar e sair). O mundo
+    /// para enquanto a tela está aberta.
+    pub(super) fn on_player_death(&mut self) {
+        self.drink = None;
+        println!("Você morreu.");
+        let death_pos = self.player.pos;
+        let xp_dropped = self.survival.experience.die();
+        if xp_dropped > 0 {
+            for mut orb in split_xp_orbs(xp_dropped, death_pos + Vec3::new(0.0, 0.5, 0.0)) {
+                orb.pickup_delay = 2.0;
+                self.orbs.push(orb);
+            }
+        }
+        for stack in self.survival.die_and_respawn() {
+            let mut drop = DroppedItem::new(
+                stack,
+                death_pos + Vec3::new(0.0, 0.5, 0.0),
+                Vec3::new(0.0, 2.0, 0.0),
+            );
+            drop.pickup_delay = 1.0;
+            self.drops.push(drop);
+        }
+        self.death_message = format!(
+            "Nível {} - seus itens ficaram onde você caiu",
+            self.survival.experience.level
+        );
+        self.close_ui();
+        self.set_grab(false);
+        self.audio.play(Sound::Hurt, 1.0);
+        self.goto(ShellScreen::Death);
+    }
+
+    /// Ativa um botão da casca. Devolve true se é para sair do jogo.
+    fn activate(&mut self, id: ButtonId) -> bool {
+        self.audio.play(Sound::UiClick, 0.8);
+        match id {
+            ButtonId::Play => {
+                self.refresh_worlds();
+                self.goto(ShellScreen::Worlds);
+            }
+            ButtonId::NewWorld => {
+                self.create_name = String::new();
+                self.create_seed = String::new();
+                self.create_mode = GameMode::Survival;
+                self.create_focus = 0;
+                self.goto(ShellScreen::Create);
+            }
+            ButtonId::Settings => {
+                self.settings_from_pause = self.screen == ShellScreen::Paused;
+                self.settings_selected = 0;
+                self.goto(ShellScreen::Settings);
+            }
+            ButtonId::Quit => return true,
+            ButtonId::Back => match self.screen {
+                ShellScreen::Settings => {
+                    if self.settings_from_pause {
+                        self.goto(ShellScreen::Paused);
+                    } else {
+                        self.goto(ShellScreen::Title);
+                    }
+                }
+                ShellScreen::Error => {
+                    let back = self.error_return;
+                    self.goto(back);
+                }
+                _ => self.goto(ShellScreen::Title),
+            },
+            ButtonId::OpenWorld => {
+                if let Some(entry) = self.worlds.get(self.world_selected).cloned() {
+                    let message = format!("Abrindo {}", entry.name);
+                    self.start_loading(&message, PendingAction::Open(entry));
+                }
+            }
+            ButtonId::DeleteWorld => {
+                if !self.worlds.is_empty() {
+                    self.confirm_delete = true;
+                    self.menu_nav = MenuNav::new(2);
+                }
+            }
+            ButtonId::ConfirmDelete => {
+                if let Some(entry) = self.worlds.get(self.world_selected).cloned() {
+                    match delete_world(Path::new(WORLDS_DIR), &entry.slug) {
+                        Ok(true) => println!("Mundo apagado: {}", entry.name),
+                        Ok(false) => println!("Mundo nao apagado: {}", entry.name),
+                        Err(e) => eprintln!("Falha ao apagar mundo: {e}"),
+                    }
+                    if self
+                        .current_world
+                        .as_ref()
+                        .map(|c| c.slug == entry.slug)
+                        .unwrap_or(false)
+                    {
+                        self.current_world = None;
+                    }
+                }
+                self.confirm_delete = false;
+                self.refresh_worlds();
+                self.goto(ShellScreen::Worlds);
+            }
+            ButtonId::CancelDelete => {
+                self.confirm_delete = false;
+                self.goto(ShellScreen::Worlds);
+            }
+            ButtonId::CreateWorld => self.create_world(),
+            ButtonId::ModeToggle => {
+                self.create_mode = self.create_mode.toggle();
+            }
+            ButtonId::Continue => {
+                self.goto(ShellScreen::Playing);
+                self.set_grab(true);
+            }
+            ButtonId::SaveAndTitle => self.save_and_title(),
+            ButtonId::Respawn => self.respawn_player(),
+            ButtonId::Title => {
+                self.set_grab(false);
+                self.goto(ShellScreen::Title);
+            }
+            ButtonId::Update => {
+                self.updater.start_download();
+            }
+        }
+        false
+    }
+
+    /// Teclado nas telas da casca. Devolve true se é para sair.
+    pub(super) fn shell_key(&mut self, code: KeyCode) -> bool {
+        let aspect = self
+            .gfx
+            .as_ref()
+            .map(|g| g.config.width as f32 / g.config.height.max(1) as f32)
+            .unwrap_or(16.0 / 9.0);
+        match self.screen {
+            ShellScreen::Playing | ShellScreen::Loading => false,
+            ShellScreen::Create => self.create_key(code),
+            ShellScreen::Settings => self.settings_key(code),
+            ShellScreen::Worlds if !self.confirm_delete => self.worlds_key(code, aspect),
+            _ => {
+                let buttons = self.buttons_for(aspect);
+                self.menu_nav.count = buttons.len();
+                self.menu_nav.clamp();
+                match code {
+                    KeyCode::ArrowUp | KeyCode::KeyW => self.menu_nav.move_by(-1),
+                    KeyCode::ArrowDown | KeyCode::KeyS => self.menu_nav.move_by(1),
+                    KeyCode::Enter | KeyCode::Space => {
+                        if let Some(button) = buttons.get(self.menu_nav.selected) {
+                            if button.enabled {
+                                return self.activate(button.id);
+                            }
+                        }
+                    }
+                    KeyCode::Escape => match self.screen {
+                        ShellScreen::Paused => return self.activate(ButtonId::Continue),
+                        ShellScreen::Worlds => self.goto(ShellScreen::Title),
+                        ShellScreen::Error => {
+                            let back = self.error_return;
+                            self.goto(back);
+                        }
+                        _ => {}
+                    },
+                    _ => {}
+                }
+                false
+            }
+        }
+    }
+
+    fn worlds_key(&mut self, code: KeyCode, aspect: f32) -> bool {
+        match code {
+            KeyCode::ArrowUp | KeyCode::KeyW => {
+                self.world_selected = self.world_selected.saturating_sub(1);
+                self.refresh_worlds();
+            }
+            KeyCode::ArrowDown | KeyCode::KeyS => {
+                if !self.worlds.is_empty() {
+                    self.world_selected =
+                        (self.world_selected + 1).min(self.worlds.len() - 1);
+                }
+                self.refresh_worlds();
+            }
+            KeyCode::Enter => return self.activate(ButtonId::OpenWorld),
+            KeyCode::KeyN => return self.activate(ButtonId::NewWorld),
+            KeyCode::Delete => return self.activate(ButtonId::DeleteWorld),
+            KeyCode::Escape => self.goto(ShellScreen::Title),
+            KeyCode::Tab => {
+                let buttons = self.buttons_for(aspect);
+                self.menu_nav.count = buttons.len();
+                self.menu_nav.move_by(1);
+            }
+            _ => {}
+        }
+        false
+    }
+
+    fn create_key(&mut self, code: KeyCode) -> bool {
+        match code {
+            KeyCode::Escape => self.goto(ShellScreen::Worlds),
+            KeyCode::Tab | KeyCode::ArrowDown => {
+                self.create_focus = (self.create_focus + 1) % 5;
+            }
+            KeyCode::ArrowUp => {
+                self.create_focus = (self.create_focus + 4) % 5;
+            }
+            KeyCode::Enter => match self.create_focus {
+                2 => self.create_mode = self.create_mode.toggle(),
+                3 => return self.activate(ButtonId::CreateWorld),
+                4 => self.goto(ShellScreen::Worlds),
+                _ => self.create_focus += 1,
+            },
+            KeyCode::ArrowLeft | KeyCode::ArrowRight if self.create_focus == 2 => {
+                self.create_mode = self.create_mode.toggle();
+            }
+            KeyCode::Backspace => match self.create_focus {
+                0 => {
+                    self.create_name.pop();
+                }
+                1 => {
+                    self.create_seed.pop();
+                }
+                _ => {}
+            },
+            KeyCode::Space if self.create_focus == 0 => {
+                if self.create_name.len() < 32 && !self.create_name.is_empty() {
+                    self.create_name.push(' ');
+                }
+            }
+            KeyCode::Minus if self.create_focus == 1 => {
+                if self.create_seed.is_empty() {
+                    self.create_seed.push('-');
+                }
+            }
+            _ => {
+                if let Some(ch) = key_char(code) {
+                    match self.create_focus {
+                        0 if self.create_name.len() < 32 => {
+                            // Nome com caixa normal: primeira letra de
+                            // cada palavra maiúscula, resto minúscula.
+                            let upper = self.create_name.is_empty()
+                                || self.create_name.ends_with(' ');
+                            self.create_name.push(if upper {
+                                ch
+                            } else {
+                                ch.to_ascii_lowercase()
+                            });
+                        }
+                        1 if self.create_seed.len() < 24 => {
+                            self.create_seed.push(ch.to_ascii_lowercase());
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    fn settings_key(&mut self, code: KeyCode) -> bool {
+        match code {
+            KeyCode::Escape | KeyCode::Enter => {
+                if code == KeyCode::Enter {
+                    self.adjust_setting(1);
+                } else if self.settings_from_pause {
+                    self.goto(ShellScreen::Paused);
+                } else {
+                    self.goto(ShellScreen::Title);
+                }
+            }
+            KeyCode::ArrowUp | KeyCode::KeyW => {
+                self.settings_selected =
+                    (self.settings_selected + SettingId::ALL.len() - 1) % SettingId::ALL.len();
+            }
+            KeyCode::ArrowDown | KeyCode::KeyS => {
+                self.settings_selected =
+                    (self.settings_selected + 1) % SettingId::ALL.len();
+            }
+            KeyCode::ArrowLeft | KeyCode::KeyA => self.adjust_setting(-1),
+            KeyCode::ArrowRight | KeyCode::KeyD => self.adjust_setting(1),
+            _ => {}
+        }
+        false
+    }
+
+    fn adjust_setting(&mut self, dir: i32) {
+        if let Some(id) = SettingId::ALL.get(self.settings_selected).copied() {
+            self.settings.adjust(id, dir);
+            self.apply_settings(true);
+            self.audio.play(Sound::UiClick, 0.6);
+        }
+    }
+
+    /// Clique esquerdo nas telas da casca. Devolve true se é para sair.
+    pub(super) fn shell_click(&mut self) -> bool {
+        let aspect = self
+            .gfx
+            .as_ref()
+            .map(|g| g.config.width as f32 / g.config.height.max(1) as f32)
+            .unwrap_or(16.0 / 9.0);
+        // Linhas/campos primeiro (ficam acima dos botões no desenho).
+        match self.screen {
+            ShellScreen::Worlds if !self.confirm_delete => {
+                for (row, rect) in world_row_rects(aspect).into_iter().enumerate() {
+                    if rect.contains(self.mouse_ndc) {
+                        if let Some(entry) = self.worlds.get(self.worlds_scroll + row) {
+                            let index = self.worlds_scroll + row;
+                            if index == self.world_selected {
+                                return self.activate(ButtonId::OpenWorld);
+                            }
+                            self.world_selected = index;
+                            let _ = entry;
+                            self.audio.play(Sound::UiClick, 0.6);
+                            return false;
+                        }
+                    }
+                }
+            }
+            ShellScreen::Create => {
+                for (i, rect) in create_field_rects(aspect).into_iter().enumerate() {
+                    if rect.contains(self.mouse_ndc) {
+                        self.create_focus = i;
+                        if i == 2 {
+                            self.create_mode = self.create_mode.toggle();
+                        }
+                        self.audio.play(Sound::UiClick, 0.6);
+                        return false;
+                    }
+                }
+            }
+            ShellScreen::Settings => {
+                for (i, rect) in settings_row_rects(aspect).into_iter().enumerate() {
+                    if rect.contains(self.mouse_ndc) {
+                        self.settings_selected = i;
+                        // Metade esquerda diminui, direita aumenta.
+                        let (cx, _) = rect.center();
+                        self.adjust_setting(if self.mouse_ndc.0 < cx { -1 } else { 1 });
+                        return false;
+                    }
+                }
+            }
+            _ => {}
+        }
+        let buttons = self.buttons_for(aspect);
+        for (i, button) in buttons.iter().enumerate() {
+            if button.enabled && button.rect.contains(self.mouse_ndc) {
+                self.menu_nav.selected = i;
+                return self.activate(button.id);
+            }
+        }
+        false
+    }
+
+    pub(super) fn shell_wheel(&mut self, lines: i32) {
+        match self.screen {
+            ShellScreen::Worlds if !self.confirm_delete && !self.worlds.is_empty() => {
+                let next = (self.world_selected as i32 + lines.signum())
+                    .clamp(0, self.worlds.len() as i32 - 1);
+                self.world_selected = next as usize;
+                self.refresh_worlds();
+            }
+            ShellScreen::Settings => {
+                let n = SettingId::ALL.len() as i32;
+                self.settings_selected =
+                    ((self.settings_selected as i32 + lines.signum()).rem_euclid(n)) as usize;
+            }
+            _ => {}
+        }
+    }
+}

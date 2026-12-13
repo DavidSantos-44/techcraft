@@ -1,0 +1,70 @@
+//! Núcleo do jogo voxel do David (fundação + streaming/iluminação/HUD + subsolo/luz/texturas).
+//!
+//! Tudo aqui é offline, singleplayer e sem dependências externas: mundo,
+//! blocos, geração, meshing, física/colisão, raycast e salvamento.
+//! A janela/GPU (`render`, feature opcional) é só uma casca sobre este núcleo.
+
+pub mod alchemy;
+pub mod ambience;
+pub mod anim;
+pub mod audio;
+pub mod beacon;
+pub mod biome;
+pub mod block;
+pub mod building;
+pub mod chunk;
+pub mod crafting;
+pub mod diag;
+pub mod digital;
+pub mod dimension;
+pub mod ecossistema;
+pub mod endgame;
+pub mod drops;
+pub mod enchant;
+pub mod experience;
+pub mod farming;
+pub mod flight;
+pub mod fluid;
+pub mod furnace;
+pub mod generation;
+pub mod geography;
+pub mod hud;
+pub mod icones;
+pub mod item;
+pub mod jobs;
+pub mod keys;
+pub mod kinetic;
+pub mod light;
+pub mod math;
+pub mod meshing;
+pub mod mob_model;
+pub mod mobs;
+pub mod occlusion;
+pub mod perf;
+pub mod physics;
+pub mod raycast;
+pub mod redstone;
+pub mod save;
+pub mod shaders;
+pub mod shell;
+pub mod sky;
+pub mod soundpack;
+pub mod storage;
+pub mod structures;
+pub mod streaming;
+pub mod survival;
+pub mod tech;
+pub mod updater;
+pub mod texture;
+pub mod texpack;
+pub mod vanilla_data;
+pub mod viewmodel;
+pub mod vanilla_loot;
+pub mod vanilla_model;
+pub mod village;
+pub mod weather;
+pub mod wither;
+pub mod world;
+
+#[cfg(feature = "render")]
+pub mod render;

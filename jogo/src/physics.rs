@@ -1,0 +1,267 @@
+//! Física do jogador: AABB de 0,6×1,8 (igual ao Minecraft), gravidade,
+//! pulo e colisão resolvida eixo a eixo (desliza na parede em vez de travar).
+
+use crate::block::{fluid_info, FluidKind};
+use crate::math::{Aabb, IVec3, Vec3};
+use crate::world::World;
+
+pub const PLAYER_HALF_WIDTH: f32 = 0.3;
+pub const PLAYER_HEIGHT: f32 = 1.8;
+pub const EYE_HEIGHT: f32 = 1.62;
+pub const GRAVITY: f32 = -32.0; // blocos/s², sensação próxima à do Minecraft
+pub const JUMP_SPEED: f32 = 8.5;
+pub const WALK_SPEED: f32 = 4.3;
+pub const SPRINT_SPEED: f32 = 5.6;
+/// Agachado no chão (Control): bem devagar, como o sneak do Minecraft.
+pub const SNEAK_SPEED: f32 = 1.3;
+pub const FLY_SPEED: f32 = 11.0;
+
+#[derive(Clone, Copy, Debug)]
+pub struct Player {
+    /// Posição dos pés (centro da base).
+    pub pos: Vec3,
+    pub vel: Vec3,
+    pub yaw: f32,   // radianos; 0 = olhando para -Z (norte)
+    pub pitch: f32, // radianos; positivo = olhando para cima
+    pub on_ground: bool,
+    pub flying: bool,
+    /// Corpo dentro de água/lava neste frame (natação/queima).
+    pub in_water: bool,
+    pub in_lava: bool,
+    pub head_in_water: bool,
+    /// Correndo (a casca liga/desliga; fome pode impedir no survival).
+    pub sprinting: bool,
+    /// Agachado (Control): no chão anda a `SNEAK_SPEED` e ganha do
+    /// correr se os dois estiverem apertados. Voando/nadando quem
+    /// desce é o `down` do `update` (mesma tecla). Sem mudar a
+    /// altura da caixa/câmera nesta etapa.
+    pub sneaking: bool,
+    /// Empurrão de golpe (decai rápido; somado ao controle direto).
+    pub knockback: Vec3,
+    /// Multiplicador de velocidade por poção (velocidade/lentidão);
+    /// a casca atualiza a cada frame a partir dos efeitos ativos.
+    pub speed_multiplier: f32,
+    /// Bônus de velocidade vertical do pulo (poção de salto).
+    pub jump_bonus: f32,
+    /// Planando com élitros (a casca abre/fecha as asas).
+    pub gliding: bool,
+    /// Segundos restantes de empurrão do foguete de papel.
+    pub rocket_timer: f32,
+}
+
+impl Player {
+    pub fn new(pos: Vec3) -> Self {
+        Self { pos, vel: Vec3::ZERO, yaw: 0.0, pitch: 0.0, on_ground: false, flying: false, in_water: false, in_lava: false, head_in_water: false, sprinting: false, sneaking: false, knockback: Vec3::ZERO, speed_multiplier: 1.0, jump_bonus: 0.0, gliding: false, rocket_timer: 0.0 }
+    }
+
+    pub fn eye(&self) -> Vec3 {
+        self.pos + Vec3::new(0.0, EYE_HEIGHT, 0.0)
+    }
+
+    pub fn look_dir(&self) -> Vec3 {
+        let (sy, cy) = self.yaw.sin_cos();
+        let (sp, cp) = self.pitch.sin_cos();
+        Vec3::new(-sy * cp, sp, -cy * cp)
+    }
+
+    pub fn aabb(&self) -> Aabb {
+        Aabb {
+            min: Vec3::new(self.pos.x - PLAYER_HALF_WIDTH, self.pos.y, self.pos.z - PLAYER_HALF_WIDTH),
+            max: Vec3::new(
+                self.pos.x + PLAYER_HALF_WIDTH,
+                self.pos.y + PLAYER_HEIGHT,
+                self.pos.z + PLAYER_HALF_WIDTH,
+            ),
+        }
+    }
+
+    fn fluid_at(&self, world: &World, y_offset: f32) -> Option<FluidKind> {
+        let cell = IVec3::new(
+            self.pos.x.floor() as i32,
+            (self.pos.y + y_offset).floor() as i32,
+            self.pos.z.floor() as i32,
+        );
+        fluid_info(world.get_block(cell)).map(|(k, _, _)| k)
+    }
+
+    /// Avança a física. `wish` é a direção horizontal desejada já no espaço
+    /// do mundo (pode ser zero); `jump`/`down` são as teclas de subir/descer.
+    /// Dentro de água/lava vira natação: afunda devagar, pulo nada para
+    /// cima, andar é mais lento (lava bem mais).
+    pub fn update(&mut self, world: &World, wish: Vec3, jump: bool, down: bool, dt: f32) {
+        let dt = dt.min(0.05); // trava de segurança contra travada longa
+        let body = self.fluid_at(world, 0.4);
+        self.in_water = body == Some(FluidKind::Water);
+        self.in_lava = body == Some(FluidKind::Lava);
+        self.head_in_water = self.fluid_at(world, EYE_HEIGHT) == Some(FluidKind::Water);
+        let swimming = !self.flying && (self.in_water || self.in_lava);
+        let mut speed = if self.flying {
+            // Voando, Shift (correr) acelera o voo como no clássico.
+            if self.sprinting { FLY_SPEED * 1.9 } else { FLY_SPEED }
+        } else if self.sneaking && self.on_ground && !swimming {
+            // Agachado no chão: devagar (e sem correr junto). No ar
+            // não freia; na água quem manda é a natação + `down`.
+            SNEAK_SPEED
+        } else if self.sprinting {
+            SPRINT_SPEED
+        } else {
+            WALK_SPEED
+        };
+        if swimming {
+            speed *= if self.in_lava { 0.30 } else if self.sprinting { 0.85 } else { 0.55 };
+        }
+        if !self.flying {
+            speed *= self.speed_multiplier;
+        }
+        let wish = Vec3::new(wish.x, 0.0, wish.z);
+        let wish = if wish.length() > 1.0 { wish.normalized() } else { wish };
+
+        // Controle horizontal direto (responsivo, estilo Minecraft),
+        // mais o knockback de golpe decaindo por cima. Planando, quem
+        // manda na velocidade é o olhar (ver `flight.rs`).
+        let gliding = self.gliding && !self.flying && !swimming && !self.on_ground;
+        if !gliding {
+            self.vel.x = wish.x * speed + self.knockback.x;
+            self.vel.z = wish.z * speed + self.knockback.z;
+        }
+        let decay = (1.0 - dt * 7.0).max(0.0);
+        self.knockback.x *= decay;
+        self.knockback.z *= decay;
+        if self.knockback.y > 0.0 && !self.flying {
+            self.vel.y = self.knockback.y;
+            self.knockback.y = 0.0;
+        }
+
+        self.rocket_timer = (self.rocket_timer - dt).max(0.0);
+        if self.flying {
+            // Sem gravidade voando: espaço sobe, Control desce, e a
+            // velocidade vertical aproxima do alvo com inércia leve
+            // (partida/parada e pouso suaves, sem tranco instantâneo).
+            let target = (jump as i32 - down as i32) as f32 * FLY_SPEED * 0.8;
+            self.vel.y += (target - self.vel.y) * (dt * 10.0).min(1.0);
+        } else if gliding {
+            self.vel = crate::flight::glide_velocity(
+                self.vel,
+                self.look_dir(),
+                self.pitch,
+                self.rocket_timer > 0.0,
+                dt,
+            );
+        } else if swimming {
+            let sink = if self.in_lava { -1.2 } else { -2.2 };
+            let target = if jump {
+                if self.in_lava { 2.2 } else { 3.6 }
+            } else if down {
+                sink * 1.8
+            } else {
+                sink
+            };
+            let drag = if self.in_lava { 3.0 } else { 6.0 };
+            self.vel.y += (target - self.vel.y) * (dt * drag).min(1.0);
+        } else {
+            self.vel.y += GRAVITY * dt;
+            self.vel.y = self.vel.y.max(-55.0); // velocidade terminal
+            if jump && self.on_ground {
+                self.vel.y = JUMP_SPEED + self.jump_bonus;
+                self.on_ground = false;
+            }
+        }
+
+        let delta = self.vel * dt;
+        self.on_ground = false;
+        self.move_axis(world, 0, delta.x);
+        self.move_axis(world, 2, delta.z);
+        self.move_axis(world, 1, delta.y);
+        if self.on_ground || swimming {
+            // Pousou ou entrou na água: asas fecham.
+            self.gliding = false;
+            self.rocket_timer = 0.0;
+        }
+    }
+
+    fn move_axis(&mut self, world: &World, axis: usize, amount: f32) {
+        if amount == 0.0 {
+            return;
+        }
+        match axis {
+            0 => self.pos.x += amount,
+            1 => self.pos.y += amount,
+            _ => self.pos.z += amount,
+        }
+        let bb = self.aabb();
+        let min = bb.min.block_pos();
+        let max = Vec3::new(bb.max.x - 1e-4, bb.max.y - 1e-4, bb.max.z - 1e-4).block_pos();
+        for by in min.y..=max.y {
+            for bz in min.z..=max.z {
+                for bx in min.x..=max.x {
+                    let block = IVec3::new(bx, by, bz);
+                    for shape in world.collision_boxes(block) {
+                        if !bb.intersects(shape) {
+                            continue;
+                        }
+                        // Degrau de até 0,6 (laje, escada, terra arada):
+                        // sobe em vez de travar, se houver espaço em cima.
+                        // É o auto-step clássico; bloco inteiro continua
+                        // pedindo pulo.
+                        // Cerca/muro/portão colidem até 1,5: sem o teto
+                        // da célula aqui, o auto-step no ápice do pulo
+                        // (pés a ~1,0, topo a 0,5) subia na cerca.
+                        if axis != 1
+                            && shape.max.y - shape.min.y <= 1.0 + 1e-4
+                            && shape.max.y - self.pos.y <= 0.6 + 1e-4
+                        {
+                            let lifted = Aabb {
+                                min: Vec3::new(bb.min.x, shape.max.y, bb.min.z),
+                                max: Vec3::new(bb.max.x, shape.max.y + PLAYER_HEIGHT, bb.max.z),
+                            };
+                            if !aabb_collides(world, lifted) {
+                                self.pos.y = shape.max.y;
+                                self.on_ground = true;
+                                continue;
+                            }
+                        }
+                        // Empurra de volta até encostar na face da forma.
+                        const EPS: f32 = 1e-4;
+                        match (axis, amount > 0.0) {
+                            (0, true) => self.pos.x = shape.min.x - PLAYER_HALF_WIDTH - EPS,
+                            (0, false) => self.pos.x = shape.max.x + PLAYER_HALF_WIDTH + EPS,
+                            (1, true) => self.pos.y = shape.min.y - PLAYER_HEIGHT - EPS,
+                            (1, false) => {
+                                self.pos.y = shape.max.y;
+                                self.on_ground = true;
+                            }
+                            (_, true) => self.pos.z = shape.min.z - PLAYER_HALF_WIDTH - EPS,
+                            (_, false) => self.pos.z = shape.max.z + PLAYER_HALF_WIDTH + EPS,
+                        }
+                        match axis {
+                            0 => self.vel.x = 0.0,
+                            1 => self.vel.y = 0.0,
+                            _ => self.vel.z = 0.0,
+                        }
+                        return;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A caixa intersecta alguma forma sólida do mundo?
+fn aabb_collides(world: &World, bb: Aabb) -> bool {
+    let min = bb.min.block_pos();
+    let max = Vec3::new(bb.max.x - 1e-4, bb.max.y - 1e-4, bb.max.z - 1e-4).block_pos();
+    for by in min.y..=max.y {
+        for bz in min.z..=max.z {
+            for bx in min.x..=max.x {
+                if world
+                    .collision_boxes(IVec3::new(bx, by, bz))
+                    .iter()
+                    .any(|b| bb.intersects(*b))
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}

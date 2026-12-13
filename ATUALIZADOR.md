@@ -5,18 +5,20 @@ hospedado em **GitHub Releases**.
 
 ## Estado
 
-- ✅ Conta do David: **DavidSantos-44** (conectada e verificada).
-- ✅ Repositório público criado pelo David: `github.com/DavidSantos-44/techcraft`
-  (com README; ainda sem releases).
-- ✅ Código do atualizador: `jogo/src/updater.rs` + testes em
-  `jogo/tests/atualizador.rs`.
-- ⏳ **Falta só publicar a primeira release** (manifesto + exe pelo
-  script abaixo) depois desta build, **com confirmação do David**.
-  Ele baixa manualmente **só essa primeira versão com atualizador**;
-  daí em diante, atualização é automática dentro do jogo.
-- ⚠️ Enquanto não houver release, a consulta ao manifesto falha
-  graciosamente (404), o jogo registra no `jogo.log` e segue na
-  versão atual — nada quebra.
+- ✅ Conta do David: **DavidSantos-44**; repositório público
+  `github.com/DavidSantos-44/techcraft`.
+- ✅ **Atualizador provado ao vivo (2026-12-12 23:21)**: David
+  publicou a release v7 manualmente (último upload manual), o jogo
+  v6 detectou, baixou, trocou o exe com backup e reabriu na
+  v-visual. Bug achado no caminho: o botão ATUALIZAR não aparecia na
+  tela inicial porque o poll só rodava jogando — corrigido na v8
+  (poll todo frame em qualquer tela, botão dourado pulsante no topo
+  da pilha, pílula de dica abaixo dos botões, teste de regressão).
+- ✅ **Release automática via GitHub Actions a partir da v8**: o
+  código-fonte mora no repo (`jogo/`, só arquivos nossos — nenhum
+  arquivo do Minecraft), push de tag `vN` compila o exe Windows no
+  runner, gera o manifesto com hash/tamanho reais e cria a release.
+  David não sobe mais nada manualmente.
 
 ## Como funciona
 
@@ -49,46 +51,31 @@ Ordem de precedência da URL do manifesto:
    URL, ou `off`/`desligado` para desligar o atualizador);
 3. Padrão embutido (URL do GitHub acima).
 
-## Publicar uma release nova
+## Publicar uma release nova (automático, desde a v8)
 
-1. Suba `CURRENT_VERSION` (inteiro crescente, nunca reusar) e
-   `CURRENT_LABEL` em `jogo/src/updater.rs` e recompile o exe Windows.
-2. Rode o script (gera `techcraft.exe` + `techcraft-manifest.json`
-   com hash/tamanho reais e imprime/executa o `gh release create`):
+1. Subir `CURRENT_VERSION` (inteiro crescente, nunca reusar) e
+   `CURRENT_LABEL` em `jogo/src/updater.rs` — **fonte única** da
+   versão: rodapé do jogo e manifesto leem daí.
+2. Push do código + tag `v<CURRENT_VERSION>` (ex.: `v8`) para
+   `DavidSantos-44/techcraft`.
+3. O workflow `.github/workflows/release.yml` roda no
+   `windows-latest`: confere tag × versão do código (divergiu =
+   para), recusa release duplicada da mesma versão, roda os testes
+   do núcleo, compila `cargo build --release --features render,audio`
+   (MSVC), monta `techcraft.exe` + `techcraft-manifest.json`
+   (SHA-256/tamanho reais) e cria a release com só esses dois
+   assets. O jogo do David detecta e se atualiza sozinho.
+4. **Nunca** subir `textures.zip`, sons ou qualquer arquivo do
+   Minecraft do David — o repo é público; esses arquivos continuam
+   locais, ao lado do exe dele, e o atualizador não os toca. O
+   `.gitignore` e o `preparar-publicacao-github.sh` barram isso.
 
-   ```sh
-   ./publicar-release.sh <caminho-do-exe> <version> <label> "notas da versão"
-   # ex.: ./publicar-release.sh jogo/target/x86_64-pc-windows-gnu/release/jogo-voxel-david.exe 2 v-sons "Sons e tela cheia"
-   ```
-
-3. A release sobe **só dois assets**: `techcraft.exe` e
-   `techcraft-manifest.json`. **Nunca** subir `textures.zip`, sons ou
-   qualquer arquivo do Minecraft do David — o repo é público; esses
-   arquivos continuam locais, ao lado do exe dele, e o atualizador
-   não os toca.
+Plano B se o Actions falhar: `publicar-release.sh` continua gerando
+`techcraft.exe` + manifesto localmente para upload manual daquela
+versão (o erro do workflow fica visível na aba Actions do repo).
 
 ## Rollback manual
 
 Se uma versão nova der problema, o exe anterior fica como
 `techcraft-backup.exe` na mesma pasta: é só fechar o jogo e renomear
 de volta (ou abrir o backup direto).
-
-## Quem publica o quê (atualizado 2026-12-12, autorização do David)
-
-O David autorizou publicar no GitHub se acelerar. Limite prático das
-ferramentas daqui:
-
-- **Automatizável daqui (texto UTF-8):** README, manifesto JSON,
-  scripts e notas de release — via conector GitHub.
-- **Não automatizável daqui:** criar a release e subir o binário
-  `techcraft.exe` (o conector não cria release nem faz upload de
-  binário). Esse passo é **manual do David**: na página
-  `github.com/DavidSantos-44/techcraft/releases`, "Draft a new
-  release", tag `v<version>-<label>`, anexar os dois arquivos gerados
-  pelo `publicar-release.sh` (`techcraft.exe` +
-  `techcraft-manifest.json`) e publicar. Alternativa: rodar o
-  `gh release create ...` que o script imprime, numa máquina com o
-  `gh` logado na conta dele.
-- **Nunca subir:** texturas, sons ou dados da Mojang, nem o
-  código-fonte sem necessidade — o repo é só para releases do
-  TechCraft (exe + manifesto).

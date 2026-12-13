@@ -1,0 +1,3258 @@
+//! Dados vanilla externos locais (decisão do David, 2026-12-12):
+//! "pega oq dá e adapta oq não dá".
+//!
+//! O que existe como arquivo na cópia dele (lang, receitas, loot,
+//! tags), o jogo lê em runtime e aproveita; o que não existe como
+//! arquivo (modelos de entidade, IA, física, comportamento),
+//! replicamos com código próprio. Regra dura, igual ao `texpack`:
+//! nenhum asset de terceiros é embutido nem distribuído — este
+//! módulo só lê, uma única vez na abertura, um arquivo/pasta que o
+//! próprio David colocou ao lado do executável, converte para
+//! tabelas compactas próprias (bake) e descarta o resto. Sem
+//! arquivo, tudo continua com os dados próprios. Custo por frame:
+//! zero (bake na abertura, antes do primeiro frame; drop/craft são
+//! eventos raros, nunca caminho de frame).
+//!
+//! O que é aproveitado:
+//! - `assets/minecraft/lang/pt_br.json`: nomes oficiais pt-BR com
+//!   acento/maiúscula para itens/blocos/mobs que têm equivalente
+//!   claro (ver `NAME_MAP`). Atenção: o `.jar` do cliente NÃO contém
+//!   o pt_br (só `en_us.json`); as outras línguas vivem nos
+//!   `assets/objects` do launcher, endereçadas pelo índice em
+//!   `assets/indexes/*.json`. Por isso a fonte também aceita uma
+//!   pasta `assets` do launcher (indexes+objects) e mescla fontes:
+//!   receitas podem vir do jar e o pt_br da pasta `assets`.
+//! - `data/minecraft/tags/{block,item,entity_type}/**`: tags
+//!   resolvidas recursivamente (teto de profundidade, ciclo
+//!   detectado) e bakeadas em conjuntos por bloco/item/mob nosso.
+//!   Destrava ingrediente de receita sem tabela manual e a
+//!   ferramenta certa (`mineable/*` + `needs_*_tool`).
+//! - `data/minecraft/recipe/*.json` (1.21+; `recipes/` pré-1.21):
+//!   receitas shaped/shapeless/smelting convertidas e **mescladas**
+//!   com as nossas no runtime (crafting e fornalha). Conflito de
+//!   mesma grade/entrada: a receita própria vence (preserva
+//!   tech/cinética/digital e adaptações documentadas), a vanilla
+//!   duplicada/conflitante é contada e registrada, nunca entra
+//!   silenciosamente.
+//! - `assets/minecraft/{models/block,blockstates}/*.json`: forma
+//!   oficial dos blocos não-cubo nossos, bakeada em quads compactos
+//!   (ver `vanilla_model.rs`); só os modelos do mapa explícito e a
+//!   cadeia de `parent` deles são lidos, o resto nem é extraído.
+//! - `data/minecraft/loot_table/{blocks,entities,chests}/**`
+//!   (ver `vanilla_loot.rs`): drop de bloco/mob/baú nosso usa a
+//!   tabela vanilla quando ela converte **inteira** (todo item,
+//!   condição e função têm equivalente/semântica nossa); senão
+//!   cai para a tabela própria daquele bloco/mob/baú. Exceções
+//!   explícitas preservam adaptações sem sistema equivalente
+//!   (lã da ovelha sem tosquia; tech/cinética/digital).
+//!
+//! Descoberta (mesmo padrão do texpack): variável de ambiente
+//! `DADOS_MINECRAFT` (arquivo ou pasta; `nenhum`/`off`/vazio desliga)
+//! tem prioridade; senão procura, ao lado do executável e na pasta
+//! atual, os nomes de `DATA_NAMES` — os mesmos do texpack mais
+//! `dados-minecraft.jar/.zip` e `assets.zip` (extraído do jar,
+//! como o que o David enviou em 2026-12-12). Fontes são mescladas
+//! por peça: a
+//! primeira que tiver lang fornece o lang, a primeira que tiver
+//! receitas fornece as receitas (o `textures.zip` do David, só com
+//! texturas, é pulado sem erro).
+//!
+//! Sem dependências novas: parser JSON mínimo próprio (com limites
+//! de tamanho/profundidade/nós) e leitor ZIP por seek (lê só o
+//! diretório central e as entradas que interessam — o jar inteiro
+//! nunca vai para a memória; o inflate é o `texpack::inflate`, já
+//! público e testado).
+
+use std::collections::{HashMap, HashSet};
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+use crate::block::{BlockId, ToolKind};
+use crate::crafting::Recipe;
+use crate::furnace::SmeltRecipe;
+use crate::item::{ItemId, ItemRegistry};
+use crate::mobs::MobKind;
+use crate::vanilla_loot::{ChestLootKind, LootBake, LootContext, LootTable};
+use crate::vanilla_model::ModelBake;
+
+// ------------------------------------------------------------------
+// JSON mínimo próprio
+// ------------------------------------------------------------------
+
+/// Valor JSON. Objeto preserva a ordem e duplicatas (`get` devolve a
+/// última ocorrência, como os parsers usuais).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Json {
+    Null,
+    Bool(bool),
+    Num(f64),
+    Str(String),
+    Arr(Vec<Json>),
+    Obj(Vec<(String, Json)>),
+}
+
+impl Json {
+    pub fn get(&self, key: &str) -> Option<&Json> {
+        match self {
+            Json::Obj(entries) => entries
+                .iter()
+                .rev()
+                .find(|(k, _)| k == key)
+                .map(|(_, v)| v),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(&self) -> Option<&str> {
+        match self {
+            Json::Str(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    pub fn as_arr(&self) -> Option<&[Json]> {
+        match self {
+            Json::Arr(items) => Some(items),
+            _ => None,
+        }
+    }
+
+    pub fn as_obj(&self) -> Option<&[(String, Json)]> {
+        match self {
+            Json::Obj(entries) => Some(entries),
+            _ => None,
+        }
+    }
+
+    pub fn as_bool(&self) -> Option<bool> {
+        match self {
+            Json::Bool(value) => Some(*value),
+            _ => None,
+        }
+    }
+
+    pub fn as_f64(&self) -> Option<f64> {
+        match self {
+            Json::Num(n) => Some(*n),
+            _ => None,
+        }
+    }
+}
+
+/// Teto de entrada do parser (lang pt_br tem ~1–2 MB; índice de
+/// assets, poucos MB). Acima disso é arquivo errado ou bomba.
+pub const MAX_JSON_BYTES: usize = 32 * 1024 * 1024;
+const MAX_JSON_DEPTH: usize = 64;
+const MAX_JSON_NODES: usize = 2_000_000;
+
+struct JsonParser<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+    nodes: usize,
+}
+
+/// Parseia JSON (objetos, arrays, strings com escapes `\uXXXX` e
+/// pares surrogate, números, bool, null). Robusto a lixo: qualquer
+/// malformação vira `Err` com posição, nunca panic.
+pub fn parse_json(data: &[u8]) -> Result<Json, String> {
+    if data.len() > MAX_JSON_BYTES {
+        return Err(format!("JSON grande demais ({} bytes)", data.len()));
+    }
+    // BOM UTF-8 é comum em arquivo salvo no Windows.
+    let data = data.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(data);
+    let text = std::str::from_utf8(data).map_err(|_| "JSON não é UTF-8".to_string())?;
+    let mut parser = JsonParser { bytes: text.as_bytes(), pos: 0, nodes: 0 };
+    parser.skip_ws();
+    let value = parser.value(0)?;
+    parser.skip_ws();
+    if parser.pos != parser.bytes.len() {
+        return Err(format!("lixo depois do JSON na posição {}", parser.pos));
+    }
+    Ok(value)
+}
+
+impl JsonParser<'_> {
+    fn err(&self, msg: &str) -> String {
+        format!("{msg} (posição {})", self.pos)
+    }
+
+    fn skip_ws(&mut self) {
+        while matches!(self.bytes.get(self.pos), Some(b' ' | b'\t' | b'\n' | b'\r')) {
+            self.pos += 1;
+        }
+    }
+
+    fn peek(&self) -> Option<u8> {
+        self.bytes.get(self.pos).copied()
+    }
+
+    fn expect(&mut self, byte: u8) -> Result<(), String> {
+        if self.peek() == Some(byte) {
+            self.pos += 1;
+            Ok(())
+        } else {
+            Err(self.err(&format!("esperava '{}'", byte as char)))
+        }
+    }
+
+    fn literal(&mut self, word: &str) -> Result<(), String> {
+        if self.bytes[self.pos..].starts_with(word.as_bytes()) {
+            self.pos += word.len();
+            Ok(())
+        } else {
+            Err(self.err("literal inválido"))
+        }
+    }
+
+    fn value(&mut self, depth: usize) -> Result<Json, String> {
+        if depth > MAX_JSON_DEPTH {
+            return Err(self.err("JSON fundo demais"));
+        }
+        self.nodes += 1;
+        if self.nodes > MAX_JSON_NODES {
+            return Err(self.err("JSON com nós demais"));
+        }
+        match self.peek() {
+            Some(b'{') => {
+                self.pos += 1;
+                let mut entries = Vec::new();
+                self.skip_ws();
+                if self.peek() == Some(b'}') {
+                    self.pos += 1;
+                    return Ok(Json::Obj(entries));
+                }
+                loop {
+                    self.skip_ws();
+                    let key = self.string()?;
+                    self.skip_ws();
+                    self.expect(b':')?;
+                    self.skip_ws();
+                    let value = self.value(depth + 1)?;
+                    entries.push((key, value));
+                    self.skip_ws();
+                    match self.peek() {
+                        Some(b',') => self.pos += 1,
+                        Some(b'}') => {
+                            self.pos += 1;
+                            return Ok(Json::Obj(entries));
+                        }
+                        _ => return Err(self.err("esperava ',' ou '}'")),
+                    }
+                }
+            }
+            Some(b'[') => {
+                self.pos += 1;
+                let mut items = Vec::new();
+                self.skip_ws();
+                if self.peek() == Some(b']') {
+                    self.pos += 1;
+                    return Ok(Json::Arr(items));
+                }
+                loop {
+                    self.skip_ws();
+                    items.push(self.value(depth + 1)?);
+                    self.skip_ws();
+                    match self.peek() {
+                        Some(b',') => self.pos += 1,
+                        Some(b']') => {
+                            self.pos += 1;
+                            return Ok(Json::Arr(items));
+                        }
+                        _ => return Err(self.err("esperava ',' ou ']'")),
+                    }
+                }
+            }
+            Some(b'"') => Ok(Json::Str(self.string()?)),
+            Some(b't') => {
+                self.literal("true")?;
+                Ok(Json::Bool(true))
+            }
+            Some(b'f') => {
+                self.literal("false")?;
+                Ok(Json::Bool(false))
+            }
+            Some(b'n') => {
+                self.literal("null")?;
+                Ok(Json::Null)
+            }
+            Some(b'-' | b'0'..=b'9') => self.number(),
+            _ => Err(self.err("valor JSON inesperado")),
+        }
+    }
+
+    fn number(&mut self) -> Result<Json, String> {
+        let start = self.pos;
+        if self.peek() == Some(b'-') {
+            self.pos += 1;
+        }
+        while matches!(self.peek(), Some(b'0'..=b'9')) {
+            self.pos += 1;
+        }
+        if self.peek() == Some(b'.') {
+            self.pos += 1;
+            while matches!(self.peek(), Some(b'0'..=b'9')) {
+                self.pos += 1;
+            }
+        }
+        if matches!(self.peek(), Some(b'e' | b'E')) {
+            self.pos += 1;
+            if matches!(self.peek(), Some(b'+' | b'-')) {
+                self.pos += 1;
+            }
+            while matches!(self.peek(), Some(b'0'..=b'9')) {
+                self.pos += 1;
+            }
+        }
+        let text = std::str::from_utf8(&self.bytes[start..self.pos]).unwrap_or("");
+        text.parse::<f64>()
+            .map(Json::Num)
+            .map_err(|_| self.err("número inválido"))
+    }
+
+    fn hex4(&mut self) -> Result<u32, String> {
+        let mut value = 0u32;
+        for _ in 0..4 {
+            let digit = match self.peek() {
+                Some(b @ b'0'..=b'9') => u32::from(b - b'0'),
+                Some(b @ b'a'..=b'f') => u32::from(b - b'a') + 10,
+                Some(b @ b'A'..=b'F') => u32::from(b - b'A') + 10,
+                _ => return Err(self.err("escape \\u inválido")),
+            };
+            value = value * 16 + digit;
+            self.pos += 1;
+        }
+        Ok(value)
+    }
+
+    fn string(&mut self) -> Result<String, String> {
+        self.expect(b'"')?;
+        let mut out = String::new();
+        loop {
+            let byte = self.peek().ok_or_else(|| self.err("string sem fechar"))?;
+            match byte {
+                b'"' => {
+                    self.pos += 1;
+                    return Ok(out);
+                }
+                b'\\' => {
+                    self.pos += 1;
+                    match self.peek() {
+                        Some(b'"') => out.push('"'),
+                        Some(b'\\') => out.push('\\'),
+                        Some(b'/') => out.push('/'),
+                        Some(b'b') => out.push('\u{0008}'),
+                        Some(b'f') => out.push('\u{000C}'),
+                        Some(b'n') => out.push('\n'),
+                        Some(b'r') => out.push('\r'),
+                        Some(b't') => out.push('\t'),
+                        Some(b'u') => {
+                            self.pos += 1;
+                            let first = self.hex4()?;
+                            if (0xD800..0xDC00).contains(&first) {
+                                // Par surrogate: espera \uDC00–\uDFFF.
+                                if self.bytes[self.pos..].starts_with(b"\\u") {
+                                    self.pos += 2;
+                                    let second = self.hex4()?;
+                                    if (0xDC00..0xE000).contains(&second) {
+                                        let code = 0x10000
+                                            + ((first - 0xD800) << 10)
+                                            + (second - 0xDC00);
+                                        out.push(char::from_u32(code).unwrap_or('\u{FFFD}'));
+                                    } else {
+                                        out.push('\u{FFFD}');
+                                    }
+                                } else {
+                                    out.push('\u{FFFD}');
+                                }
+                            } else if (0xDC00..0xE000).contains(&first) {
+                                out.push('\u{FFFD}');
+                            } else {
+                                out.push(char::from_u32(first).unwrap_or('\u{FFFD}'));
+                            }
+                            continue;
+                        }
+                        _ => return Err(self.err("escape inválido")),
+                    }
+                    self.pos += 1;
+                }
+                0x00..=0x1F => return Err(self.err("controle cru em string")),
+                _ => {
+                    // Copia o caractere UTF-8 inteiro (entrada já
+                    // validada como UTF-8 em parse_json).
+                    let rest = &self.bytes[self.pos..];
+                    let len = utf8_len(rest[0]);
+                    let chunk = rest.get(..len).ok_or_else(|| self.err("UTF-8 truncado"))?;
+                    out.push_str(std::str::from_utf8(chunk).map_err(|_| self.err("UTF-8 inválido"))?);
+                    self.pos += len;
+                }
+            }
+        }
+    }
+}
+
+fn utf8_len(first: u8) -> usize {
+    if first < 0x80 {
+        1
+    } else if first >> 5 == 0b110 {
+        2
+    } else if first >> 4 == 0b1110 {
+        3
+    } else {
+        4
+    }
+}
+
+// ------------------------------------------------------------------
+// Mapa de nomes: nosso nome PT (chave interna, sem acento) ->
+// chave(s) do lang vanilla, em ordem de preferência (a primeira que
+// existir no arquivo vence; alternativas cobrem renomeações entre
+// versões). Só entra equivalente claro: item tech/cinética/digital
+// nosso não tem equivalente e fica com o nome próprio (fallback).
+// O nome nosso continua sendo a chave interna (ícone do texpack,
+// classify_icon do HUD); o nome vanilla é só exibição.
+// ------------------------------------------------------------------
+
+pub const NAME_MAP: &[(&str, &[&str])] = &[
+    // Blocos e itens de bloco.
+    ("bloco de grama", &["block.minecraft.grass_block"]),
+    ("grama", &["block.minecraft.grass_block"]),
+    ("terra", &["block.minecraft.dirt"]),
+    ("pedra", &["block.minecraft.stone"]),
+    ("areia", &["block.minecraft.sand"]),
+    ("tronco", &["block.minecraft.oak_log"]),
+    ("folhas", &["block.minecraft.oak_leaves"]),
+    ("tabuas", &["block.minecraft.oak_planks"]),
+    ("vidro", &["block.minecraft.glass"]),
+    ("pedregulho", &["block.minecraft.cobblestone"]),
+    ("ardosia profunda", &["block.minecraft.deepslate"]),
+    ("cascalho", &["block.minecraft.gravel"]),
+    ("tocha", &["block.minecraft.torch"]),
+    ("bancada de trabalho", &["block.minecraft.crafting_table"]),
+    ("fornalha", &["block.minecraft.furnace"]),
+    ("pedra lisa", &["block.minecraft.smooth_stone"]),
+    ("bau", &["block.minecraft.chest"]),
+    ("la", &["block.minecraft.white_wool"]),
+    ("cama", &["block.minecraft.red_bed"]),
+    ("porta de madeira", &["block.minecraft.oak_door"]),
+    ("laje de madeira", &["block.minecraft.oak_slab"]),
+    ("laje de pedra", &["block.minecraft.stone_slab", "block.minecraft.smooth_stone_slab"]),
+    ("escada de madeira", &["block.minecraft.oak_stairs"]),
+    ("escada de pedra", &["block.minecraft.cobblestone_stairs"]),
+    ("estante de livros", &["block.minecraft.bookshelf"]),
+    ("mesa de encantamento", &["block.minecraft.enchanting_table"]),
+    ("bigorna", &["block.minecraft.anvil"]),
+    ("obsidiana", &["block.minecraft.obsidian"]),
+    ("cana-de-acucar", &["block.minecraft.sugar_cane"]),
+    ("bloco de ferro", &["block.minecraft.iron_block"]),
+    ("minerio de carvao", &["block.minecraft.coal_ore"]),
+    ("minerio de cobre", &["block.minecraft.copper_ore"]),
+    ("minerio de ferro", &["block.minecraft.iron_ore"]),
+    ("minerio de ouro", &["block.minecraft.gold_ore"]),
+    ("minerio de lapis", &["block.minecraft.lapis_ore"]),
+    ("minerio de redstone", &["block.minecraft.redstone_ore"]),
+    ("minerio de diamante", &["block.minecraft.diamond_ore"]),
+    ("minerio de esmeralda", &["block.minecraft.emerald_ore"]),
+    ("minerio de carvao de ardosia", &["block.minecraft.deepslate_coal_ore"]),
+    ("minerio de cobre de ardosia", &["block.minecraft.deepslate_copper_ore"]),
+    ("minerio de ferro de ardosia", &["block.minecraft.deepslate_iron_ore"]),
+    ("minerio de ouro de ardosia", &["block.minecraft.deepslate_gold_ore"]),
+    ("minerio de lapis de ardosia", &["block.minecraft.deepslate_lapis_ore"]),
+    ("minerio de redstone de ardosia", &["block.minecraft.deepslate_redstone_ore"]),
+    ("minerio de diamante de ardosia", &["block.minecraft.deepslate_diamond_ore"]),
+    ("minerio de esmeralda de ardosia", &["block.minecraft.deepslate_emerald_ore"]),
+    ("rocha infernal", &["block.minecraft.netherrack"]),
+    ("minerio de quartzo", &["block.minecraft.nether_quartz_ore"]),
+    ("pedra luminosa", &["block.minecraft.glowstone"]),
+    ("areia de almas", &["block.minecraft.soul_sand"]),
+    ("magma", &["block.minecraft.magma_block"]),
+    ("tronco carmesim", &["block.minecraft.crimson_stem"]),
+    ("folhas carmesim", &["block.minecraft.nether_wart_block"]),
+    ("fungo infernal", &["block.minecraft.crimson_fungus"]),
+    ("bloco de quartzo", &["block.minecraft.quartz_block"]),
+    ("arbusto seco", &["block.minecraft.dead_bush"]),
+    ("arenito", &["block.minecraft.sandstone"]),
+    ("bloco de diamante", &["block.minecraft.diamond_block"]),
+    ("bloco de esmeralda", &["block.minecraft.emerald_block"]),
+    ("bloco de neve", &["block.minecraft.snow_block"]),
+    ("bloco de ouro", &["block.minecraft.gold_block"]),
+    ("cacto", &["block.minecraft.cactus"]),
+    ("caldeirao", &["block.minecraft.cauldron"]),
+    ("caule do coro", &["block.minecraft.chorus_plant"]),
+    ("farol", &["block.minecraft.beacon"]),
+    ("gerador de blaze", &["block.minecraft.spawner"]),
+    ("grama alta", &["block.minecraft.tall_grass", "block.minecraft.short_grass"]),
+    ("folhas de acacia", &["block.minecraft.acacia_leaves"]),
+    ("folhas de pinheiro", &["block.minecraft.spruce_leaves"]),
+    ("folhas de selva", &["block.minecraft.jungle_leaves"]),
+    ("tabuas de pinheiro", &["block.minecraft.spruce_planks"]),
+    ("tronco de acacia", &["block.minecraft.acacia_log"]),
+    ("tronco de pinheiro", &["block.minecraft.spruce_log"]),
+    ("tronco de selva", &["block.minecraft.jungle_log"]),
+    ("tijolos de pedra", &["block.minecraft.stone_bricks"]),
+    ("tijolos infernais", &["block.minecraft.nether_bricks"]),
+    ("tnt", &["block.minecraft.tnt"]),
+    ("pedra do vazio", &["block.minecraft.end_stone"]),
+    ("moldura do portal final", &["block.minecraft.end_portal_frame"]),
+    ("placa de pressao de pedra", &["block.minecraft.stone_pressure_plate"]),
+    ("funil", &["block.minecraft.hopper"]),
+    ("composteira", &["block.minecraft.composter"]),
+    ("rebolo", &["block.minecraft.grindstone"]),
+    ("atril", &["block.minecraft.lectern"]),
+    ("suporte de pocoes", &["block.minecraft.brewing_stand"]),
+    ("caminho de terra", &["block.minecraft.dirt_path"]),
+    ("pedregulho musgoso", &["block.minecraft.mossy_cobblestone"]),
+    ("gelo", &["block.minecraft.ice"]),
+    ("melancia", &["block.minecraft.melon"]),
+    ("cerca de carvalho", &["block.minecraft.oak_fence"]),
+    ("muro de pedregulho", &["block.minecraft.cobblestone_wall"]),
+    ("portao de carvalho", &["block.minecraft.oak_fence_gate"]),
+    ("alcapao de carvalho", &["block.minecraft.oak_trapdoor"]),
+    ("lanterna", &["block.minecraft.lantern"]),
+    ("trilho", &["block.minecraft.rail"]),
+    ("pepita de ferro", &["item.minecraft.iron_nugget"]),
+    // Blocos sem item próprio (nome só aparece olhando o bloco).
+    ("agua", &["block.minecraft.water"]),
+    ("lava", &["block.minecraft.lava"]),
+    ("ar", &["block.minecraft.air"]),
+    ("bedrock", &["block.minecraft.bedrock"]),
+    ("camada de neve", &["block.minecraft.snow"]),
+    ("terra arada", &["block.minecraft.farmland"]),
+    ("portal", &["block.minecraft.nether_portal"]),
+    ("portal final", &["block.minecraft.end_portal"]),
+    ("cabeca do pistao", &["block.minecraft.piston_head"]),
+    ("flor do coro", &["block.minecraft.chorus_flower"]),
+    ("caule de melancia", &["block.minecraft.melon_stem"]),
+    // Materiais e itens.
+    ("graveto", &["item.minecraft.stick"]),
+    ("carvao", &["item.minecraft.coal"]),
+    ("cobre bruto", &["item.minecraft.raw_copper"]),
+    ("ferro bruto", &["item.minecraft.raw_iron"]),
+    ("ouro bruto", &["item.minecraft.raw_gold"]),
+    ("lapis-lazuli", &["item.minecraft.lapis_lazuli"]),
+    ("po de redstone", &["item.minecraft.redstone"]),
+    ("diamante", &["item.minecraft.diamond"]),
+    ("esmeralda", &["item.minecraft.emerald"]),
+    ("barra de ferro", &["item.minecraft.iron_ingot"]),
+    ("barra de cobre", &["item.minecraft.copper_ingot"]),
+    ("barra de ouro", &["item.minecraft.gold_ingot"]),
+    ("silex", &["item.minecraft.flint"]),
+    ("carvao vegetal", &["item.minecraft.charcoal"]),
+    ("trigo", &["item.minecraft.wheat", "block.minecraft.wheat"]),
+    ("sementes", &["item.minecraft.wheat_seeds"]),
+    ("tocha de redstone", &["block.minecraft.redstone_torch"]),
+    ("alavanca", &["block.minecraft.lever"]),
+    ("botao de pedra", &["block.minecraft.stone_button"]),
+    ("lampada de redstone", &["block.minecraft.redstone_lamp"]),
+    ("pistao", &["block.minecraft.piston"]),
+    ("muda", &["block.minecraft.oak_sapling"]),
+    ("papel", &["item.minecraft.paper"]),
+    ("livro", &["item.minecraft.book"]),
+    ("couro", &["item.minecraft.leather"]),
+    ("acucar", &["item.minecraft.sugar"]),
+    ("quartzo", &["item.minecraft.quartz"]),
+    ("po luminoso", &["item.minecraft.glowstone_dust"]),
+    ("pepita de ouro", &["item.minecraft.gold_nugget"]),
+    ("isqueiro", &["item.minecraft.flint_and_steel"]),
+    ("balde", &["item.minecraft.bucket"]),
+    ("balde de agua", &["item.minecraft.water_bucket"]),
+    ("balde de lava", &["item.minecraft.lava_bucket"]),
+    ("perola do vazio", &["item.minecraft.ender_pearl"]),
+    ("olho do vazio", &["item.minecraft.ender_eye"]),
+    ("cristal do vazio", &["item.minecraft.end_crystal"]),
+    ("estrela do vazio", &["item.minecraft.nether_star"]),
+    ("ovo do dragao do vazio", &["block.minecraft.dragon_egg"]),
+    ("fatia de melancia", &["item.minecraft.melon_slice"]),
+    ("sementes de melancia", &["item.minecraft.melon_seeds"]),
+    ("fatia de melancia reluzente", &["item.minecraft.glistering_melon_slice"]),
+    ("cenoura", &["item.minecraft.carrot", "block.minecraft.carrots"]),
+    ("cenoura dourada", &["item.minecraft.golden_carrot"]),
+    ("foguete de papel", &["item.minecraft.firework_rocket"]),
+    ("cranio de wither", &["block.minecraft.wither_skeleton_skull"]),
+    ("osso", &["item.minecraft.bone"]),
+    ("linha", &["item.minecraft.string"]),
+    ("olho de aranha", &["item.minecraft.spider_eye"]),
+    ("olho de aranha fermentado", &["item.minecraft.fermented_spider_eye"]),
+    ("pe de coelho", &["item.minecraft.rabbit_foot"]),
+    ("vara de blaze", &["item.minecraft.blaze_rod"]),
+    ("po de blaze", &["item.minecraft.blaze_powder"]),
+    ("lagrima de ghast", &["item.minecraft.ghast_tear"]),
+    ("creme de magma", &["item.minecraft.magma_cream"]),
+    ("verruga infernal", &["item.minecraft.nether_wart", "block.minecraft.nether_wart"]),
+    ("garrafa de vidro", &["item.minecraft.glass_bottle"]),
+    ("garrafa com agua", &["item.minecraft.potion.effect.water"]),
+    ("garrafa arremessavel com agua", &["item.minecraft.splash_potion.effect.water"]),
+    // Ferramentas e armadura.
+    ("picareta de madeira", &["item.minecraft.wooden_pickaxe"]),
+    ("machado de madeira", &["item.minecraft.wooden_axe"]),
+    ("pa de madeira", &["item.minecraft.wooden_shovel"]),
+    ("espada de madeira", &["item.minecraft.wooden_sword"]),
+    ("enxada de madeira", &["item.minecraft.wooden_hoe"]),
+    ("picareta de pedra", &["item.minecraft.stone_pickaxe"]),
+    ("machado de pedra", &["item.minecraft.stone_axe"]),
+    ("pa de pedra", &["item.minecraft.stone_shovel"]),
+    ("espada de pedra", &["item.minecraft.stone_sword"]),
+    ("enxada de pedra", &["item.minecraft.stone_hoe"]),
+    ("picareta de ferro", &["item.minecraft.iron_pickaxe"]),
+    ("machado de ferro", &["item.minecraft.iron_axe"]),
+    ("pa de ferro", &["item.minecraft.iron_shovel"]),
+    ("espada de ferro", &["item.minecraft.iron_sword"]),
+    ("enxada de ferro", &["item.minecraft.iron_hoe"]),
+    ("picareta de diamante", &["item.minecraft.diamond_pickaxe"]),
+    ("machado de diamante", &["item.minecraft.diamond_axe"]),
+    ("pa de diamante", &["item.minecraft.diamond_shovel"]),
+    ("espada de diamante", &["item.minecraft.diamond_sword"]),
+    ("enxada de diamante", &["item.minecraft.diamond_hoe"]),
+    ("capacete de ferro", &["item.minecraft.iron_helmet"]),
+    ("peitoral de ferro", &["item.minecraft.iron_chestplate"]),
+    ("calca de ferro", &["item.minecraft.iron_leggings"]),
+    ("botas de ferro", &["item.minecraft.iron_boots"]),
+    // Comidas.
+    ("maca", &["item.minecraft.apple"]),
+    ("pao", &["item.minecraft.bread"]),
+    ("maca dourada", &["item.minecraft.golden_apple"]),
+    ("bola de neve", &["item.minecraft.snowball"]),
+    ("polvora", &["item.minecraft.gunpowder"]),
+    ("elitros", &["item.minecraft.elytra"]),
+    ("fruta do coro", &["item.minecraft.chorus_fruit"]),
+    ("porco cru", &["item.minecraft.porkchop"]),
+    ("porco assado", &["item.minecraft.cooked_porkchop"]),
+    ("carneiro cru", &["item.minecraft.mutton"]),
+    ("carneiro assado", &["item.minecraft.cooked_mutton"]),
+    ("coelho cru", &["item.minecraft.rabbit"]),
+    ("coelho assado", &["item.minecraft.cooked_rabbit"]),
+    ("carne podre", &["item.minecraft.rotten_flesh"]),
+    ("baiacu", &["item.minecraft.pufferfish"]),
+    // Poções (chave por efeito; arremessável troca o prefixo).
+    ("pocao estranha", &["item.minecraft.potion.effect.awkward"]),
+    ("pocao de cura", &["item.minecraft.potion.effect.healing"]),
+    ("pocao de dano", &["item.minecraft.potion.effect.harming"]),
+    ("pocao de forca", &["item.minecraft.potion.effect.strength"]),
+    ("pocao de fraqueza", &["item.minecraft.potion.effect.weakness"]),
+    ("pocao de lentidao", &["item.minecraft.potion.effect.slowness"]),
+    ("pocao de regeneracao", &["item.minecraft.potion.effect.regeneration"]),
+    ("pocao de resistencia ao fogo", &["item.minecraft.potion.effect.fire_resistance"]),
+    ("pocao de respiracao aquatica", &["item.minecraft.potion.effect.water_breathing"]),
+    ("pocao de salto", &["item.minecraft.potion.effect.leaping"]),
+    ("pocao de velocidade", &["item.minecraft.potion.effect.swiftness"]),
+    ("pocao de veneno", &["item.minecraft.potion.effect.poison"]),
+    ("pocao de visao noturna", &["item.minecraft.potion.effect.night_vision"]),
+    ("pocao arremessavel estranha", &["item.minecraft.splash_potion.effect.awkward"]),
+    ("pocao arremessavel de cura", &["item.minecraft.splash_potion.effect.healing"]),
+    ("pocao arremessavel de dano", &["item.minecraft.splash_potion.effect.harming"]),
+    ("pocao arremessavel de forca", &["item.minecraft.splash_potion.effect.strength"]),
+    ("pocao arremessavel de fraqueza", &["item.minecraft.splash_potion.effect.weakness"]),
+    ("pocao arremessavel de lentidao", &["item.minecraft.splash_potion.effect.slowness"]),
+    ("pocao arremessavel de regeneracao", &["item.minecraft.splash_potion.effect.regeneration"]),
+    ("pocao arremessavel de resistencia ao fogo", &["item.minecraft.splash_potion.effect.fire_resistance"]),
+    ("pocao arremessavel de respiracao aquatica", &["item.minecraft.splash_potion.effect.water_breathing"]),
+    ("pocao arremessavel de salto", &["item.minecraft.splash_potion.effect.leaping"]),
+    ("pocao arremessavel de velocidade", &["item.minecraft.splash_potion.effect.swiftness"]),
+    ("pocao arremessavel de veneno", &["item.minecraft.splash_potion.effect.poison"]),
+    ("pocao arremessavel de visao noturna", &["item.minecraft.splash_potion.effect.night_vision"]),
+    // Mobs.
+    ("porco", &["entity.minecraft.pig"]),
+    ("ovelha", &["entity.minecraft.sheep"]),
+    ("zumbi", &["entity.minecraft.zombie"]),
+    ("aldeao", &["entity.minecraft.villager"]),
+    ("golem", &["entity.minecraft.iron_golem"]),
+    ("enderman", &["entity.minecraft.enderman"]),
+    ("blaze", &["entity.minecraft.blaze"]),
+    ("porco-zumbi", &["entity.minecraft.zombified_piglin", "entity.minecraft.zombie_pigman"]),
+    ("aranha", &["entity.minecraft.spider"]),
+    ("coelho", &["entity.minecraft.rabbit"]),
+    ("esqueleto wither", &["entity.minecraft.wither_skeleton"]),
+    ("ghast", &["entity.minecraft.ghast"]),
+];
+
+/// Chave(s) vanilla do nosso nome, se houver equivalente mapeado.
+pub fn vanilla_keys_for(our_name: &str) -> Option<&'static [&'static str]> {
+    NAME_MAP
+        .iter()
+        .find(|(name, _)| *name == our_name)
+        .map(|(_, keys)| *keys)
+}
+
+/// Ids vanilla de receita que não estão no `NAME_MAP` mas têm
+/// equivalente nosso claro (variantes de madeira que unificamos,
+/// formas "wood"/"hyphae" etc.): id sem namespace -> nosso nome.
+/// Receitas de variantes colapsam na nossa e são deduplicadas.
+const RECIPE_ID_ALIASES: &[(&str, &str)] = &[
+    ("oak_wood", "tronco"),
+    ("spruce_wood", "tronco de pinheiro"),
+    ("jungle_wood", "tronco de selva"),
+    ("acacia_wood", "tronco de acacia"),
+    ("birch_log", "tronco"),
+    ("birch_wood", "tronco"),
+    ("birch_planks", "tabuas"),
+    ("jungle_planks", "tabuas"),
+    ("acacia_planks", "tabuas"),
+    ("dark_oak_log", "tronco"),
+    ("dark_oak_wood", "tronco"),
+    ("dark_oak_planks", "tabuas"),
+    ("mangrove_log", "tronco"),
+    ("mangrove_wood", "tronco"),
+    ("mangrove_planks", "tabuas"),
+    ("cherry_log", "tronco"),
+    ("cherry_wood", "tronco"),
+    ("cherry_planks", "tabuas"),
+    ("bamboo_planks", "tabuas"),
+    ("crimson_hyphae", "tronco carmesim"),
+    ("crimson_planks", "tabuas"),
+    ("warped_stem", "tronco carmesim"),
+    ("warped_hyphae", "tronco carmesim"),
+    ("warped_planks", "tabuas"),
+    ("stripped_oak_log", "tronco"),
+    ("stripped_spruce_log", "tronco de pinheiro"),
+    ("stripped_jungle_log", "tronco de selva"),
+    ("stripped_acacia_log", "tronco de acacia"),
+    ("smooth_stone_slab", "laje de pedra"),
+    ("cobblestone_slab", "laje de pedra"),
+    ("spruce_slab", "laje de madeira"),
+    ("jungle_slab", "laje de madeira"),
+    ("acacia_slab", "laje de madeira"),
+    ("birch_slab", "laje de madeira"),
+    ("spruce_stairs", "escada de madeira"),
+    ("jungle_stairs", "escada de madeira"),
+    ("acacia_stairs", "escada de madeira"),
+    ("birch_stairs", "escada de madeira"),
+    ("spruce_door", "porta de madeira"),
+    ("jungle_door", "porta de madeira"),
+    ("acacia_door", "porta de madeira"),
+    ("birch_door", "porta de madeira"),
+    ("white_bed", "cama"),
+    ("light_gray_wool", "la"),
+    ("gray_wool", "la"),
+    ("black_wool", "la"),
+    ("red_wool", "la"),
+    // Variantes de ardósia têm bloco/item próprios (não colapsam
+    // mais no minério de pedra): alias explícito além do NAME_MAP.
+    ("deepslate_coal_ore", "minerio de carvao de ardosia"),
+    ("deepslate_copper_ore", "minerio de cobre de ardosia"),
+    ("deepslate_iron_ore", "minerio de ferro de ardosia"),
+    ("deepslate_gold_ore", "minerio de ouro de ardosia"),
+    ("deepslate_lapis_ore", "minerio de lapis de ardosia"),
+    ("deepslate_redstone_ore", "minerio de redstone de ardosia"),
+    ("deepslate_diamond_ore", "minerio de diamante de ardosia"),
+    ("deepslate_emerald_ore", "minerio de esmeralda de ardosia"),
+    ("nether_gold_ore", "minerio de ouro"),
+    ("quartz_slab", "laje de pedra"),
+    ("quartz_stairs", "escada de pedra"),
+    ("stone_brick_slab", "laje de pedra"),
+    ("stone_brick_stairs", "escada de pedra"),
+    ("nether_brick_slab", "laje de pedra"),
+    ("nether_brick_stairs", "escada de pedra"),
+    ("sandstone_slab", "laje de pedra"),
+    ("sandstone_stairs", "escada de pedra"),
+    // Variantes que unificamos num item só (loot/receita/tags).
+    ("spruce_sapling", "muda"),
+    ("jungle_sapling", "muda"),
+    ("acacia_sapling", "muda"),
+    ("birch_sapling", "muda"),
+    ("dark_oak_sapling", "muda"),
+    ("poppy", "flor"),
+    ("dandelion", "flor"),
+    ("snow", "bola de neve"),
+    ("chipped_anvil", "bigorna"),
+    ("damaged_anvil", "bigorna"),
+    ("orange_wool", "la"),
+    ("magenta_wool", "la"),
+    ("light_blue_wool", "la"),
+    ("yellow_wool", "la"),
+    ("lime_wool", "la"),
+    ("pink_wool", "la"),
+    ("cyan_wool", "la"),
+    ("purple_wool", "la"),
+    ("blue_wool", "la"),
+    ("brown_wool", "la"),
+    ("green_wool", "la"),
+    ("orange_bed", "cama"),
+    ("magenta_bed", "cama"),
+    ("light_blue_bed", "cama"),
+    ("yellow_bed", "cama"),
+    ("lime_bed", "cama"),
+    ("pink_bed", "cama"),
+    ("gray_bed", "cama"),
+    ("light_gray_bed", "cama"),
+    ("cyan_bed", "cama"),
+    ("purple_bed", "cama"),
+    ("blue_bed", "cama"),
+    ("brown_bed", "cama"),
+    ("green_bed", "cama"),
+    ("black_bed", "cama"),
+    ("dark_oak_slab", "laje de madeira"),
+    ("mangrove_slab", "laje de madeira"),
+    ("cherry_slab", "laje de madeira"),
+    ("dark_oak_stairs", "escada de madeira"),
+    ("mangrove_stairs", "escada de madeira"),
+    ("cherry_stairs", "escada de madeira"),
+    ("dark_oak_door", "porta de madeira"),
+    ("mangrove_door", "porta de madeira"),
+    ("cherry_door", "porta de madeira"),
+    ("stripped_birch_log", "tronco"),
+    ("stripped_dark_oak_log", "tronco"),
+    ("stripped_mangrove_log", "tronco"),
+    ("stripped_cherry_log", "tronco"),
+    ("bamboo_block", "tronco"),
+];
+
+/// Tags de ingrediente comuns -> nosso nome representante. Tag fora
+/// da tabela = receita pulada (contada), nunca chute.
+const TAG_ALIASES: &[(&str, &str)] = &[
+    ("planks", "tabuas"),
+    ("logs", "tronco"),
+    ("logs_that_burn", "tronco"),
+    ("oak_logs", "tronco"),
+    ("spruce_logs", "tronco de pinheiro"),
+    ("jungle_logs", "tronco de selva"),
+    ("acacia_logs", "tronco de acacia"),
+    ("birch_logs", "tronco"),
+    ("dark_oak_logs", "tronco"),
+    ("crimson_stems", "tronco carmesim"),
+    ("warped_stems", "tronco carmesim"),
+    ("wooden_slabs", "laje de madeira"),
+    ("wooden_stairs", "escada de madeira"),
+    ("wooden_doors", "porta de madeira"),
+    ("wool", "la"),
+    ("beds", "cama"),
+    ("stone_crafting_materials", "pedregulho"),
+    ("stone_tool_materials", "pedregulho"),
+    ("coals", "carvao"),
+    ("sand", "areia"),
+    ("dirt", "terra"),
+    ("leaves", "folhas"),
+    ("saplings", "muda"),
+    ("flowers", "flor"),
+    ("small_flowers", "flor"),
+    ("tall_flowers", "flor"),
+    ("stone_bricks", "tijolos de pedra"),
+    ("furnace_materials", "pedregulho"),
+];
+
+// ------------------------------------------------------------------
+// Tags bakeadas: data/minecraft/tags/{block,item,entity_type}/**
+// ------------------------------------------------------------------
+
+/// Uma tag já resolvida (referências `#outra` expandidas) para os
+/// nossos registros. `raw_ids` guarda os ids vanilla sem namespace
+/// (ferramenta certa e checagem de loot precisam deles);
+/// `unmapped` conta valores sem equivalente nosso — para receita
+/// isso só restringe o representante, para loot com entrada de tag
+/// derruba a tabela inteira para o fallback (probabilidade mudaria).
+#[derive(Clone, Debug, Default)]
+pub struct ResolvedTag {
+    pub items: HashSet<ItemId>,
+    pub blocks: HashSet<BlockId>,
+    pub mobs: HashSet<MobKind>,
+    pub raw_ids: HashSet<String>,
+    pub unmapped: usize,
+}
+
+/// Resultado do bake de tags + contadores de cobertura.
+#[derive(Clone, Debug, Default)]
+pub struct TagBake {
+    /// Chave `block/mineable/pickaxe`, `item/planks`,
+    /// `entity_type/undead` etc.
+    pub by_key: HashMap<String, ResolvedTag>,
+    pub files_seen: usize,
+    pub files_parsed: usize,
+    pub files_skipped: usize,
+    pub values_seen: usize,
+    pub values_resolved: usize,
+    /// Referências cíclicas / acima do teto encontradas (cortadas).
+    pub cycles_cut: usize,
+}
+
+impl TagBake {
+    pub fn get(&self, registry: &str, name: &str) -> Option<&ResolvedTag> {
+        let name = name.strip_prefix("minecraft:").unwrap_or(name);
+        self.by_key.get(&format!("{registry}/{name}"))
+    }
+}
+
+/// Teto de profundidade da resolução de tags (a real tem ~4 níveis).
+const MAX_TAG_DEPTH: usize = 32;
+/// Teto de valores expandidos por tag (bomba de datapack não trava).
+const MAX_TAG_VALUES: usize = 65_536;
+
+// ------------------------------------------------------------------
+// Dados bakeados
+// ------------------------------------------------------------------
+
+/// Dados vanilla já convertidos para as tabelas próprias. Só guarda
+/// o que mapeamos (nomes resolvidos + receitas convertidas): o resto
+/// do arquivo é descartado na abertura.
+#[derive(Debug, Default)]
+pub struct VanillaData {
+    /// De onde veio cada peça (para o log), ex.
+    /// "lang: assets; receitas: texturas-minecraft.jar".
+    pub source: String,
+    /// Nome nosso -> nome oficial pt-BR (com acento/maiúscula).
+    names_by_our: HashMap<&'static str, String>,
+    /// Chave vanilla -> nome oficial (só chaves mapeadas).
+    names_by_key: HashMap<String, String>,
+    /// Total de chaves no arquivo de lang (antes do bake).
+    pub lang_keys_total: usize,
+    /// Receitas shaped/shapeless convertidas (deduplicadas).
+    pub recipes: Vec<Recipe>,
+    /// Fundições convertidas: entrada -> saída/XP.
+    pub smelting: Vec<(ItemId, SmeltRecipe)>,
+    /// Arquivos de receita vistos / pulados (sem equivalente nosso,
+    /// tipo não suportado, JSON quebrado...).
+    pub recipes_seen: usize,
+    pub recipes_skipped: usize,
+    /// Mescla com as receitas próprias (runtime): quantas vanilla
+    /// entraram, quantas eram duplicadas exatas e quantas
+    /// conflitavam com receita própria (própria venceu).
+    pub recipes_merged_added: usize,
+    pub recipes_merged_duplicates: usize,
+    pub recipes_merged_conflicts: usize,
+    /// Nomes das receitas conflitantes (teto pequeno, para o log).
+    pub recipe_conflict_names: Vec<String>,
+    /// Fundições vanilla novas na mescla / duplicadas-conflitantes.
+    pub smelting_merged_added: usize,
+    pub smelting_merged_conflicts: usize,
+    /// Tags bakeadas (vazio sem fonte de `data/`).
+    pub tags: TagBake,
+    /// Ferramenta certa por bloco derivada das tags
+    /// (`mineable/*` + `needs_*_tool`), indexada por `BlockId`.
+    /// `None` = sem tag para o bloco: vale a tabela própria.
+    pub tool_by_block: Vec<Option<(ToolKind, u8)>>,
+    /// Loot bakeado (blocos/mobs/baús) + cobertura/fallback.
+    pub loot: LootBake,
+    /// Modelos de bloco bakeados (quads por bloco nosso) + cobertura.
+    pub models: ModelBake,
+    /// Tempo total de leitura+bake na abertura, em milissegundos.
+    pub bake_ms: u64,
+    /// Avisos não fatais da carga (arquivo quebrado pulado etc.).
+    pub warnings: Vec<String>,
+}
+
+impl VanillaData {
+    pub fn is_empty(&self) -> bool {
+        self.names_by_our.is_empty()
+            && self.recipes.is_empty()
+            && self.smelting.is_empty()
+            && self.tags.by_key.is_empty()
+            && self.loot.is_empty()
+            && self.models.is_empty()
+    }
+
+    /// Quantos nomes nossos foram resolvidos pelo lang.
+    pub fn names_resolved(&self) -> usize {
+        self.names_by_our.len()
+    }
+
+    /// Nome oficial de exibição pelo nosso nome ("graveto") ou pela
+    /// chave vanilla ("item.minecraft.stick"). `None` = sem
+    /// equivalente/sem arquivo: quem chama usa o nome próprio.
+    pub fn display_name(&self, name_or_key: &str) -> Option<&str> {
+        if let Some(name) = self.names_by_our.get(name_or_key) {
+            return Some(name);
+        }
+        self.names_by_key.get(name_or_key).map(String::as_str)
+    }
+
+    /// Nome de exibição com fallback para o nosso nome (o caso comum
+    /// da UI: nunca fica sem rótulo).
+    pub fn display_name_or<'a>(&'a self, our_name: &'a str) -> &'a str {
+        self.display_name(our_name)
+            .or_else(|| own_display_name(our_name))
+            .unwrap_or(our_name)
+    }
+
+    /// Fundição vanilla convertida para o item, se houver.
+    pub fn smelt_recipe(&self, input: ItemId) -> Option<SmeltRecipe> {
+        self.smelting
+            .iter()
+            .find(|(id, _)| *id == input)
+            .map(|(_, recipe)| *recipe)
+    }
+
+    /// Receitas de runtime: próprias primeiro (tech/cinética/
+    /// digital e adaptações intactas), vanilla convertidas depois,
+    /// sem duplicar grade nem sobrescrever conflito. Determinístico:
+    /// mesma fonte, mesma lista, mesma ordem.
+    pub fn merged_recipes(&self) -> Vec<Recipe> {
+        merge_recipes(crate::crafting::recipes(), &self.recipes).0
+    }
+
+    /// Fundição de runtime: própria vence em conflito de entrada;
+    /// vanilla só entra para entrada que não tínhamos.
+    pub fn merged_smelt_recipe(&self, input: ItemId) -> Option<SmeltRecipe> {
+        crate::furnace::own_smelt_recipe(input).or_else(|| self.smelt_recipe(input))
+    }
+
+    /// Tag de bloco contém o bloco nosso?
+    pub fn tag_contains_block(&self, tag: &str, block: BlockId) -> bool {
+        self.tags
+            .get("block", tag)
+            .map(|t| t.blocks.contains(&block))
+            .unwrap_or(false)
+    }
+
+    /// Tag de item contém o item nosso?
+    pub fn tag_contains_item(&self, tag: &str, item: ItemId) -> bool {
+        self.tags
+            .get("item", tag)
+            .map(|t| t.items.contains(&item))
+            .unwrap_or(false)
+    }
+
+    /// Ferramenta certa do bloco pelas tags, se a fonte tinha tag
+    /// para ele. `None` = usar a tabela própria do bloco.
+    pub fn tool_for_block(&self, block: BlockId) -> Option<(ToolKind, u8)> {
+        self.tool_by_block.get(block.0 as usize).copied().flatten()
+    }
+
+    /// Tabela de loot vanilla utilizável do bloco, se converteu
+    /// inteira. `None` = fallback para a tabela própria.
+    pub fn block_loot(&self, block: BlockId) -> Option<&LootTable> {
+        self.loot.block_table(block)
+    }
+
+    /// Tabela de loot vanilla utilizável do mob (exceções
+    /// preservadas devolvem `None` de propósito).
+    pub fn mob_loot(&self, kind: MobKind) -> Option<&LootTable> {
+        self.loot.mob_table(kind)
+    }
+
+    /// Tabela de loot vanilla utilizável do baú, se converteu.
+    pub fn chest_loot(&self, kind: ChestLootKind) -> Option<&LootTable> {
+        self.loot.chest_table(kind)
+    }
+
+    /// Saque de baú pela tabela vanilla, se ela converteu inteira.
+    /// `None` = quem chama usa o saque próprio (fallback).
+    pub fn chest_loot_roll(
+        &self,
+        kind: ChestLootKind,
+        seed: u64,
+        registry: &ItemRegistry,
+    ) -> Option<Vec<crate::item::ItemStack>> {
+        let table = self.chest_loot(kind)?;
+        Some(self.roll_loot(table, &LootContext::new(seed), registry))
+    }
+
+    /// Sorteia uma tabela bakeada no contexto dado.
+    pub fn roll_loot(
+        &self,
+        table: &LootTable,
+        context: &LootContext,
+        registry: &ItemRegistry,
+    ) -> Vec<crate::item::ItemStack> {
+        table.roll(context, registry, &|item| self.merged_smelt_recipe(item))
+    }
+}
+
+/// Limpa códigos de formatação `§x` e espaços das pontas.
+fn clean_lang_value(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '§' {
+            let _ = chars.next();
+        } else {
+            out.push(ch);
+        }
+    }
+    out.trim().to_string()
+}
+
+/// Bake do lang: parseia o arquivo inteiro uma vez, guarda só os
+/// nomes mapeados. Devolve quantos nomes nossos resolveram.
+fn bake_lang(data: &mut VanillaData, bytes: &[u8]) -> Result<usize, String> {
+    let json = parse_json(bytes)?;
+    let entries = json.as_obj().ok_or("lang não é um objeto JSON")?;
+    data.lang_keys_total = entries.len();
+    // Índice chave -> valor (última ocorrência vence).
+    let mut by_key: HashMap<&str, &str> = HashMap::with_capacity(entries.len());
+    for (key, value) in entries {
+        if let Some(text) = value.as_str() {
+            by_key.insert(key.as_str(), text);
+        }
+    }
+    let mut resolved = 0;
+    for (our_name, keys) in NAME_MAP {
+        for key in *keys {
+            if let Some(raw) = by_key.get(key) {
+                let clean = clean_lang_value(raw);
+                if clean.is_empty() {
+                    continue;
+                }
+                data.names_by_key.insert((*key).to_string(), clean.clone());
+                // Primeiro mapeamento do nome vence (ex.: "coelho"
+                // item antes de mob, se um dia colidirem).
+                if !data.names_by_our.contains_key(our_name) {
+                    data.names_by_our.insert(our_name, clean);
+                    resolved += 1;
+                }
+                break;
+            }
+        }
+    }
+    Ok(resolved)
+}
+
+// ------------------------------------------------------------------
+// Receitas: data/minecraft/recipe/*.json -> Recipe/SmeltRecipe
+// ------------------------------------------------------------------
+
+/// Resolve id vanilla ("minecraft:oak_planks" ou "oak_planks") para
+/// o nosso ItemId, via nome nosso + registro de itens.
+pub(crate) struct IdResolver {
+    /// id vanilla sem namespace -> nosso nome.
+    pub(crate) by_vanilla_id: HashMap<String, &'static str>,
+    /// nosso nome -> ItemId (primeiro item com esse nome).
+    pub(crate) by_our_name: HashMap<&'static str, ItemId>,
+    /// ItemId -> nosso nome (para nomear a Recipe convertida).
+    pub(crate) name_of: HashMap<ItemId, &'static str>,
+    /// id vanilla de bloco -> blocos nossos (variantes incluídas).
+    pub(crate) blocks_by_vanilla_id: HashMap<String, Vec<BlockId>>,
+    /// Tags bakeadas, quando a fonte tinha `data/` (ingrediente de
+    /// receita e entrada de loot resolvem por elas).
+    pub(crate) tags: Option<std::rc::Rc<TagBake>>,
+}
+
+impl IdResolver {
+    pub(crate) fn new() -> Self {
+        let registry = ItemRegistry::new();
+        let mut by_our_name: HashMap<&'static str, ItemId> = HashMap::new();
+        let mut name_of: HashMap<ItemId, &'static str> = HashMap::new();
+        for id in registry.ids() {
+            if let Some(def) = registry.get(id) {
+                by_our_name.entry(def.name).or_insert(id);
+                name_of.insert(id, def.name);
+            }
+        }
+        let mut by_vanilla_id: HashMap<String, &'static str> = HashMap::new();
+        // Item antes de bloco: "wheat"/"carrot" como ingrediente são
+        // o item, não o bloco plantado.
+        for prefix in ["item.minecraft.", "block.minecraft."] {
+            for (our_name, keys) in NAME_MAP {
+                if !by_our_name.contains_key(our_name) {
+                    continue; // bloco sem item não vira ingrediente
+                }
+                for key in *keys {
+                    if let Some(id) = key.strip_prefix(prefix) {
+                        // Poção tem id genérico no vanilla; fora.
+                        if id.contains('.') {
+                            continue;
+                        }
+                        by_vanilla_id.entry(id.to_string()).or_insert(our_name);
+                    }
+                }
+            }
+        }
+        for (id, our_name) in RECIPE_ID_ALIASES {
+            if by_our_name.contains_key(our_name) {
+                by_vanilla_id.entry((*id).to_string()).or_insert(our_name);
+            }
+        }
+        let mut blocks_by_vanilla_id: HashMap<String, Vec<BlockId>> = HashMap::new();
+        for (block, vanilla_id) in crate::vanilla_loot::block_vanilla_map() {
+            blocks_by_vanilla_id
+                .entry(vanilla_id.to_string())
+                .or_default()
+                .push(block);
+        }
+        // Variantes unificadas também contam como membro de tag de
+        // bloco (ex.: birch_log na tag logs aponta para o tronco).
+        for (id, our_name) in RECIPE_ID_ALIASES {
+            if let Some(item) = by_our_name.get(our_name) {
+                if let Some(block) = registry.get(*item).and_then(|d| d.places) {
+                    let entry = blocks_by_vanilla_id.entry((*id).to_string()).or_default();
+                    if !entry.contains(&block) {
+                        entry.push(block);
+                    }
+                }
+            }
+        }
+        Self {
+            by_vanilla_id,
+            by_our_name,
+            name_of,
+            blocks_by_vanilla_id,
+            tags: None,
+        }
+    }
+
+    pub(crate) fn with_tags(mut self, tags: std::rc::Rc<TagBake>) -> Self {
+        self.tags = Some(tags);
+        self
+    }
+
+    pub(crate) fn item(&self, vanilla_id: &str) -> Option<ItemId> {
+        let id = vanilla_id.strip_prefix("minecraft:").unwrap_or(vanilla_id);
+        if id.contains(':') {
+            return None; // outro namespace: sem equivalente nosso
+        }
+        let our_name = self.by_vanilla_id.get(id)?;
+        self.by_our_name.get(our_name).copied()
+    }
+
+    /// Representante nosso de uma tag de ingrediente. A grade de
+    /// crafting casa item exato, então a tag colapsa num
+    /// representante determinístico: primeiro o canônico conhecido
+    /// (`TAG_ALIASES`, ex.: planks -> tábuas) se ele estiver na tag
+    /// bakeada; senão o menor ItemId resolvido da tag. Sem tag
+    /// bakeada, vale só a tabela canônica (comportamento anterior).
+    pub(crate) fn tag(&self, vanilla_tag: &str) -> Option<ItemId> {
+        let tag = vanilla_tag.strip_prefix("minecraft:").unwrap_or(vanilla_tag);
+        if tag.contains(':') {
+            return None;
+        }
+        let canonical = TAG_ALIASES
+            .iter()
+            .find(|(t, _)| *t == tag)
+            .and_then(|(_, name)| self.by_our_name.get(name).copied());
+        if let Some(tags) = &self.tags {
+            if let Some(resolved) = tags.get("item", tag) {
+                if let Some(item) = canonical {
+                    if resolved.items.contains(&item) {
+                        return Some(item);
+                    }
+                }
+                return resolved.items.iter().min().copied();
+            }
+        }
+        canonical
+    }
+
+    /// Blocos nossos de um id vanilla de bloco (tag/loot).
+    pub(crate) fn blocks(&self, vanilla_id: &str) -> Option<&[BlockId]> {
+        let id = vanilla_id.strip_prefix("minecraft:").unwrap_or(vanilla_id);
+        if id.contains(':') {
+            return None;
+        }
+        self.blocks_by_vanilla_id.get(id).map(Vec::as_slice)
+    }
+
+    /// Mob nosso de um id vanilla de entidade (tag entity_type).
+    pub(crate) fn mob(&self, vanilla_id: &str) -> Option<MobKind> {
+        let id = vanilla_id.strip_prefix("minecraft:").unwrap_or(vanilla_id);
+        crate::vanilla_loot::mob_for_vanilla_id(id)
+    }
+
+    /// Ingrediente nos formatos 1.13–1.21+: string, {"item":..},
+    /// {"id":..}, {"tag":..}, lista de alternativas (primeira que
+    /// resolver) e {"items":[..]}.
+    fn ingredient(&self, json: &Json) -> Option<ItemId> {
+        match json {
+            Json::Str(id) => {
+                if let Some(tag) = id.strip_prefix('#') {
+                    self.tag(tag)
+                } else {
+                    self.item(id)
+                }
+            }
+            Json::Arr(alternatives) => alternatives.iter().find_map(|alt| self.ingredient(alt)),
+            Json::Obj(_) => {
+                if let Some(id) = json.get("item").and_then(Json::as_str) {
+                    return self.item(id);
+                }
+                if let Some(id) = json.get("id").and_then(Json::as_str) {
+                    return self.item(id);
+                }
+                if let Some(tag) = json.get("tag").and_then(Json::as_str) {
+                    return self.tag(tag);
+                }
+                if let Some(items) = json.get("items").and_then(Json::as_arr) {
+                    return items.iter().find_map(|alt| self.ingredient(alt));
+                }
+                None
+            }
+            _ => None,
+        }
+    }
+
+    /// Resultado: {"id":..,"count":n} (1.20.5+), {"item":..} (antes)
+    /// ou string solta.
+    fn result(&self, json: &Json) -> Option<(ItemId, u8)> {
+        match json {
+            Json::Str(id) => self.item(id).map(|item| (item, 1)),
+            Json::Obj(_) => {
+                let id = json
+                    .get("id")
+                    .and_then(Json::as_str)
+                    .or_else(|| json.get("item").and_then(Json::as_str))?;
+                let item = self.item(id)?;
+                let count = json
+                    .get("count")
+                    .and_then(Json::as_f64)
+                    .map(|n| n.clamp(1.0, 64.0) as u8)
+                    .unwrap_or(1);
+                Some((item, count))
+            }
+            _ => None,
+        }
+    }
+}
+
+enum Converted {
+    Crafting(Recipe),
+    Smelting(ItemId, SmeltRecipe),
+}
+
+/// Converte um arquivo de receita. `None` = tipo não suportado ou
+/// algum id sem equivalente nosso (receita pulada, sem chute).
+fn convert_recipe(resolver: &IdResolver, json: &Json) -> Option<Converted> {
+    let kind = json.get("type").and_then(Json::as_str)?;
+    let kind = kind.strip_prefix("minecraft:").unwrap_or(kind);
+    match kind {
+        "crafting_shaped" => {
+            let pattern_rows = json.get("pattern").and_then(Json::as_arr)?;
+            let key = json.get("key")?;
+            if pattern_rows.is_empty() || pattern_rows.len() > 3 {
+                return None;
+            }
+            let mut width = 0usize;
+            let mut rows: Vec<Vec<Option<ItemId>>> = Vec::new();
+            for row in pattern_rows {
+                let row = row.as_str()?;
+                if row.chars().count() > 3 {
+                    return None;
+                }
+                width = width.max(row.chars().count());
+                let mut cells = Vec::new();
+                for ch in row.chars() {
+                    if ch == ' ' {
+                        cells.push(None);
+                    } else {
+                        let ingredient = key.get(&ch.to_string())?;
+                        cells.push(Some(resolver.ingredient(ingredient)?));
+                    }
+                }
+                rows.push(cells);
+            }
+            if width == 0 {
+                return None;
+            }
+            let (output, count) = resolver.result(json.get("result")?)?;
+            let mut pattern = Vec::with_capacity(width * rows.len());
+            for row in &rows {
+                for x in 0..width {
+                    pattern.push(row.get(x).copied().flatten());
+                }
+            }
+            Some(Converted::Crafting(Recipe {
+                name: resolver.name_of.get(&output).copied().unwrap_or("receita"),
+                pattern,
+                width,
+                height: rows.len(),
+                ingredients: Vec::new(),
+                output,
+                output_count: count,
+            }))
+        }
+        "crafting_shapeless" => {
+            let ingredients = json.get("ingredients").and_then(Json::as_arr)?;
+            if ingredients.is_empty() || ingredients.len() > 9 {
+                return None;
+            }
+            let mut items = Vec::with_capacity(ingredients.len());
+            for ingredient in ingredients {
+                items.push(resolver.ingredient(ingredient)?);
+            }
+            let (output, count) = resolver.result(json.get("result")?)?;
+            Some(Converted::Crafting(Recipe {
+                name: resolver.name_of.get(&output).copied().unwrap_or("receita"),
+                pattern: Vec::new(),
+                width: 0,
+                height: 0,
+                ingredients: items,
+                output,
+                output_count: count,
+            }))
+        }
+        "smelting" => {
+            let input = resolver.ingredient(json.get("ingredient")?)?;
+            let (output, _) = resolver.result(json.get("result")?)?;
+            let xp = json
+                .get("experience")
+                .and_then(Json::as_f64)
+                .map(|n| n.clamp(0.0, 100.0) as f32)
+                .unwrap_or(0.0);
+            Some(Converted::Smelting(input, SmeltRecipe { output, xp }))
+        }
+        // blasting/smoking/campfire/stonecutting/smithing/transmute:
+        // sem sistema nosso equivalente nesta etapa.
+        _ => None,
+    }
+}
+
+/// Assinatura para deduplicar variantes que colapsam na nossa
+/// receita (ex.: tábuas de cada madeira viram a mesma).
+fn recipe_signature(recipe: &Recipe) -> String {
+    let mut sig = format!("{}x{}>{}x{}", recipe.width, recipe.height, recipe.output.0, recipe.output_count);
+    for cell in &recipe.pattern {
+        sig.push_str(&format!(",{}", cell.map(|id| id.0 as i32).unwrap_or(-1)));
+    }
+    let mut ingredients: Vec<u16> = recipe.ingredients.iter().map(|id| id.0).collect();
+    ingredients.sort_unstable();
+    for id in ingredients {
+        sig.push_str(&format!(";{id}"));
+    }
+    sig
+}
+
+/// Bake das receitas: parseia/converte cada arquivo, deduplica e
+/// conta vistos/pulados. Arquivo quebrado pula, não derruba o resto.
+fn bake_recipes(data: &mut VanillaData, files: &[(String, Vec<u8>)], resolver: &IdResolver) {
+    let mut seen_signatures: HashSet<String> = HashSet::new();
+    let mut seen_smelting: HashSet<ItemId> = HashSet::new();
+    for (_name, bytes) in files {
+        data.recipes_seen += 1;
+        let converted = parse_json(bytes)
+            .ok()
+            .and_then(|json| convert_recipe(resolver, &json));
+        match converted {
+            Some(Converted::Crafting(recipe)) => {
+                if seen_signatures.insert(recipe_signature(&recipe)) {
+                    data.recipes.push(recipe);
+                }
+            }
+            Some(Converted::Smelting(input, recipe)) => {
+                if seen_smelting.insert(input) {
+                    data.smelting.push((input, recipe));
+                }
+            }
+            None => data.recipes_skipped += 1,
+        }
+    }
+}
+
+/// Assinatura de grade para mescla: shaped aparada e canônica
+/// quanto ao espelho horizontal (a grade casa espelhada), shapeless
+/// com ingredientes ordenados. Duas receitas com a mesma assinatura
+/// disputam a mesma grade no runtime.
+fn recipe_grid_signature(recipe: &Recipe) -> String {
+    if recipe.is_shapeless() {
+        let mut ingredients: Vec<u16> = recipe.ingredients.iter().map(|id| id.0).collect();
+        ingredients.sort_unstable();
+        return format!("sem-forma:{ingredients:?}");
+    }
+    // Apara bordas vazias.
+    let (mut min_x, mut min_y) = (recipe.width, recipe.height);
+    let (mut max_x, mut max_y) = (0usize, 0usize);
+    for y in 0..recipe.height {
+        for x in 0..recipe.width {
+            if recipe.pattern.get(y * recipe.width + x).copied().flatten().is_some() {
+                min_x = min_x.min(x);
+                max_x = max_x.max(x);
+                min_y = min_y.min(y);
+                max_y = max_y.max(y);
+            }
+        }
+    }
+    if min_x > max_x {
+        return "vazia".to_string();
+    }
+    let cell = |x: usize, y: usize| {
+        recipe.pattern[y * recipe.width + x].map(|id| id.0 as i32).unwrap_or(-1)
+    };
+    let mut direct = Vec::new();
+    let mut mirrored = Vec::new();
+    for y in min_y..=max_y {
+        for x in min_x..=max_x {
+            direct.push(cell(x, y));
+            mirrored.push(cell(max_x - (x - min_x), y));
+        }
+    }
+    let canonical = direct.min(mirrored);
+    format!("{}x{}:{canonical:?}", max_x - min_x + 1, max_y - min_y + 1)
+}
+
+/// Mescla determinística de receitas: as próprias entram primeiro
+/// e vencem qualquer disputa de grade; vanilla com grade nova
+/// entra; duplicada exata e conflitante são contadas (conflito =
+/// mesma grade, saída/quantidade diferentes — ex.: nossa lâmpada
+/// de vidro e a vanilla de pedra luminosa têm grades diferentes e
+/// coexistem; já uma vanilla que mudasse a saída da nossa grade
+/// ficaria de fora e registrada).
+pub fn merge_recipes(
+    own: Vec<Recipe>,
+    vanilla: &[Recipe],
+) -> (Vec<Recipe>, usize, Vec<String>) {
+    let mut merged = own;
+    let mut by_signature: HashMap<String, (ItemId, u8)> = HashMap::new();
+    for recipe in &merged {
+        by_signature
+            .entry(recipe_grid_signature(recipe))
+            .or_insert((recipe.output, recipe.output_count));
+    }
+    let mut duplicates = 0usize;
+    let mut conflicts: Vec<String> = Vec::new();
+    for recipe in vanilla {
+        let signature = recipe_grid_signature(recipe);
+        match by_signature.get(&signature) {
+            None => {
+                by_signature.insert(signature, (recipe.output, recipe.output_count));
+                merged.push(recipe.clone());
+            }
+            Some(&(output, count)) if output == recipe.output && count == recipe.output_count => {
+                duplicates += 1;
+            }
+            Some(_) => {
+                if conflicts.len() < 16 {
+                    conflicts.push(recipe.name.to_string());
+                } else if conflicts.len() == 16 {
+                    conflicts.push("...".to_string());
+                }
+            }
+        }
+    }
+    (merged, duplicates, conflicts)
+}
+
+/// Contadores da mescla de receitas/fundição para o log, calculados
+/// uma vez no bake (não por consulta).
+fn bake_merge_counters(data: &mut VanillaData) {
+    let own = crate::crafting::recipes();
+    let own_len = own.len();
+    let (merged, duplicates, conflicts) = merge_recipes(own, &data.recipes);
+    data.recipes_merged_added = merged.len() - own_len;
+    data.recipes_merged_duplicates = duplicates;
+    data.recipes_merged_conflicts =
+        data.recipes.len() - data.recipes_merged_added - duplicates;
+    data.recipe_conflict_names = conflicts;
+    let mut added = 0usize;
+    let mut conflict = 0usize;
+    for (input, recipe) in &data.smelting {
+        match crate::furnace::own_smelt_recipe(*input) {
+            None => added += 1,
+            Some(own) if own.output != recipe.output => conflict += 1,
+            Some(_) => {}
+        }
+    }
+    data.smelting_merged_added = added;
+    data.smelting_merged_conflicts = conflict;
+}
+
+// ------------------------------------------------------------------
+// Bake de tags
+// ------------------------------------------------------------------
+
+/// Arquivo de tag cru já parseado: valores na ordem do arquivo
+/// (`#outra` = referência; `required:false` tolera ausência).
+struct RawTag {
+    values: Vec<(String, bool)>,
+}
+
+fn parse_raw_tag(bytes: &[u8]) -> Option<RawTag> {
+    let json = parse_json(bytes).ok()?;
+    let values = json.get("values")?.as_arr()?;
+    let mut out = Vec::with_capacity(values.len());
+    for value in values {
+        match value {
+            Json::Str(id) => out.push((id.clone(), true)),
+            Json::Obj(_) => {
+                let id = value.get("id").and_then(Json::as_str)?;
+                let required = !matches!(value.get("required"), Some(Json::Bool(false)));
+                out.push((id.to_string(), required));
+            }
+            _ => return None,
+        }
+    }
+    Some(RawTag { values: out })
+}
+
+/// Resolve uma tag recursivamente com teto de profundidade e
+/// detecção de ciclo. Valor sem equivalente nosso conta como
+/// `unmapped` (não derruba a tag); referência a tag inexistente
+/// com `required` também conta como não resolvida.
+#[allow(clippy::too_many_arguments)]
+fn resolve_tag(
+    key: &str,
+    raw: &HashMap<String, RawTag>,
+    resolver: &IdResolver,
+    depth: usize,
+    visiting: &mut Vec<String>,
+    out: &mut ResolvedTag,
+    cycles_cut: &mut usize,
+    budget: &mut usize,
+) {
+    if depth > MAX_TAG_DEPTH || visiting.iter().any(|k| k == key) {
+        *cycles_cut += 1;
+        return;
+    }
+    let Some(tag) = raw.get(key) else {
+        out.unmapped += 1;
+        return;
+    };
+    let registry = key.split('/').next().unwrap_or("");
+    visiting.push(key.to_string());
+    for (value, required) in &tag.values {
+        if *budget == 0 {
+            *cycles_cut += 1;
+            break;
+        }
+        *budget -= 1;
+        if let Some(reference) = value.strip_prefix('#') {
+            let reference = reference.strip_prefix("minecraft:").unwrap_or(reference);
+            if reference.contains(':') {
+                if *required {
+                    out.unmapped += 1;
+                }
+                continue;
+            }
+            resolve_tag(
+                &format!("{registry}/{reference}"),
+                raw,
+                resolver,
+                depth + 1,
+                visiting,
+                out,
+                cycles_cut,
+                budget,
+            );
+            continue;
+        }
+        let id = value.strip_prefix("minecraft:").unwrap_or(value);
+        if id.contains(':') {
+            if *required {
+                out.unmapped += 1;
+            }
+            continue;
+        }
+        out.raw_ids.insert(id.to_string());
+        let resolved = match registry {
+            "item" => resolver.item(id).map(|item| {
+                out.items.insert(item);
+            }),
+            "block" => resolver.blocks(id).map(|blocks| {
+                for block in blocks {
+                    out.blocks.insert(*block);
+                }
+            }),
+            "entity_type" => resolver.mob(id).map(|mob| {
+                out.mobs.insert(mob);
+            }),
+            _ => None,
+        };
+        if resolved.is_none() && *required {
+            out.unmapped += 1;
+        }
+    }
+    visiting.pop();
+}
+
+/// Bake das tags de `data/`: só os registros que usamos
+/// (block/item/entity_type); o resto é pulado e contado.
+fn bake_tags(files: &[(String, Vec<u8>)], resolver: &IdResolver) -> TagBake {
+    let mut bake = TagBake::default();
+    let mut raw: HashMap<String, RawTag> = HashMap::new();
+    for (key, bytes) in files {
+        bake.files_seen += 1;
+        let registry = key.split('/').next().unwrap_or("");
+        if !matches!(registry, "block" | "item" | "entity_type") {
+            bake.files_skipped += 1;
+            continue;
+        }
+        match parse_raw_tag(bytes) {
+            Some(tag) => {
+                bake.files_parsed += 1;
+                bake.values_seen += tag.values.len();
+                raw.insert(key.clone(), tag);
+            }
+            None => bake.files_skipped += 1,
+        }
+    }
+    let mut keys: Vec<String> = raw.keys().cloned().collect();
+    keys.sort();
+    for key in keys {
+        let mut resolved = ResolvedTag::default();
+        let mut budget = MAX_TAG_VALUES;
+        resolve_tag(
+            &key,
+            &raw,
+            resolver,
+            0,
+            &mut Vec::new(),
+            &mut resolved,
+            &mut bake.cycles_cut,
+            &mut budget,
+        );
+        bake.by_key.insert(key, resolved);
+    }
+    // Valores resolvidos = ids crus distintos que têm equivalente
+    // nosso em alguma tag (contagem de cobertura, não de uso).
+    let mut resolved_ids: HashSet<String> = HashSet::new();
+    for (key, tag) in &bake.by_key {
+        let registry = key.split('/').next().unwrap_or("");
+        for id in &tag.raw_ids {
+            let ok = match registry {
+                "item" => resolver.item(id).is_some(),
+                "block" => resolver.blocks(id).is_some(),
+                "entity_type" => resolver.mob(id).is_some(),
+                _ => false,
+            };
+            if ok {
+                resolved_ids.insert(format!("{registry}/{id}"));
+            }
+        }
+    }
+    bake.values_resolved = resolved_ids.len();
+    bake
+}
+
+/// Ferramenta certa por bloco a partir das tags: `mineable/*` diz o
+/// tipo, `needs_stone/iron/diamond_tool` o tier mínimo (2/3/4 na
+/// nossa escala: 1 madeira, 2 pedra, 3 ferro, 4 diamante). Bloco
+/// fora de qualquer `mineable/*` fica `None` (tabela própria).
+/// Bloco tech/cinética/digital não tem id vanilla: nunca entra.
+fn bake_tool_by_block(tags: &TagBake) -> Vec<Option<(ToolKind, u8)>> {
+    let registry_len = crate::block::BlockRegistry::new().len();
+    let mut out: Vec<Option<(ToolKind, u8)>> = vec![None; registry_len];
+    if tags.by_key.is_empty() {
+        return out;
+    }
+    let mineable: [(ToolKind, &str); 4] = [
+        (ToolKind::Pickaxe, "mineable/pickaxe"),
+        (ToolKind::Axe, "mineable/axe"),
+        (ToolKind::Shovel, "mineable/shovel"),
+        (ToolKind::Hoe, "mineable/hoe"),
+    ];
+    let needs: [(u8, &str); 3] = [
+        (2, "needs_stone_tool"),
+        (3, "needs_iron_tool"),
+        (4, "needs_diamond_tool"),
+    ];
+    for (block, vanilla_id) in crate::vanilla_loot::block_vanilla_map() {
+        let mut found: Option<(ToolKind, u8)> = None;
+        for (kind, tag_name) in mineable {
+            if let Some(tag) = tags.get("block", tag_name) {
+                if tag.raw_ids.contains(vanilla_id) {
+                    // Tipo que exige tier mínimo é o que colhe; os
+                    // demais só aceleram. Se dois tipos listam o
+                    // bloco, o primeiro na ordem picareta/machado/
+                    // pá/enxada vence (determinístico).
+                    let mut tier = 0u8;
+                    for (needs_tier, needs_name) in needs {
+                        if let Some(needs_tag) = tags.get("block", needs_name) {
+                            if needs_tag.raw_ids.contains(vanilla_id) {
+                                tier = tier.max(needs_tier);
+                            }
+                        }
+                    }
+                    // Bloco que exige ferramenta para dropar mas não
+                    // está em needs_*: tier 1 (madeira basta), como
+                    // pedra/pedregulho no clássico. Quem decide se
+                    // exige é a nossa tabela (min_tool_tier > 0);
+                    // aqui só registramos tipo+tier da tag e quem
+                    // consome combina com o próprio.
+                    found = Some((kind, tier));
+                    break;
+                }
+            }
+        }
+        if let Some(slot) = out.get_mut(block.0 as usize) {
+            *slot = found;
+        }
+    }
+    out
+}
+
+// ------------------------------------------------------------------
+// Fonte: jar/zip por seek ou pasta (assets extraída / launcher)
+// ------------------------------------------------------------------
+
+const MAX_LANG_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_RECIPE_BYTES: u64 = 256 * 1024;
+const MAX_RECIPE_FILES: usize = 4096;
+const MAX_RECIPES_TOTAL_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_ZIP_ENTRIES: u64 = 200_000;
+const MAX_CENTRAL_DIR_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Peças cruas de uma fonte, antes do bake.
+#[derive(Default)]
+struct RawPieces {
+    lang: Option<Vec<u8>>,
+    recipes: Vec<(String, Vec<u8>)>,
+    /// Chave `blocks/diamond_ore`, `entities/pig`, `chests/...`.
+    loot: Vec<(String, Vec<u8>)>,
+    /// Chave `block/mineable/pickaxe`, `item/planks`, ...
+    tags: Vec<(String, Vec<u8>)>,
+    /// Blockstates dos blocos do mapa de modelos: nome -> JSON cru.
+    blockstates: Vec<(String, Vec<u8>)>,
+    /// Modelos referenciados (+ cadeia de parent): `block/...` -> cru.
+    models: Vec<(String, Vec<u8>)>,
+}
+
+impl RawPieces {
+    fn is_empty(&self) -> bool {
+        self.lang.is_none()
+            && self.recipes.is_empty()
+            && self.loot.is_empty()
+            && self.tags.is_empty()
+            && self.blockstates.is_empty()
+    }
+}
+
+fn read_file_capped(path: &Path, cap: u64) -> Option<Vec<u8>> {
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > cap {
+        return None;
+    }
+    std::fs::read(path).ok()
+}
+
+/// Raízes candidatas de uma pasta: ela mesma, o pai quando ela já é
+/// uma subpasta conhecida (`assets`, `minecraft`, `data`...) e as
+/// subpastas imediatas (pacote com uma pasta extra por cima, ou
+/// `.minecraft` apontado direto). Limitado, sem seguir symlink.
+fn folder_roots(path: &Path) -> Vec<PathBuf> {
+    let mut roots: Vec<PathBuf> = Vec::new();
+    let mut push = |candidate: PathBuf| {
+        if !roots.contains(&candidate) {
+            roots.push(candidate);
+        }
+    };
+    let base = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    if matches!(base, "assets" | "minecraft" | "data" | "lang" | "recipe" | "recipes" | "loot_table" | "loot_tables" | "tags") {
+        if let Some(parent) = path.parent() {
+            push(parent.to_path_buf());
+        }
+    }
+    push(path.to_path_buf());
+    if let Ok(entries) = std::fs::read_dir(path) {
+        let mut children: Vec<PathBuf> = entries
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.file_type().map(|k| k.is_dir()).unwrap_or(false))
+            .map(|entry| entry.path())
+            .collect();
+        children.sort();
+        for child in children.into_iter().take(128) {
+            push(child);
+        }
+    }
+    roots
+}
+
+const LANG_RELPATHS: &[&str] = &[
+    "assets/minecraft/lang/pt_br.json",
+    "minecraft/lang/pt_br.json",
+    "lang/pt_br.json",
+    "pt_br.json",
+];
+
+const RECIPE_RELDIRS: &[&str] = &[
+    "data/minecraft/recipe",
+    "data/minecraft/recipes",
+    "minecraft/recipe",
+    "minecraft/recipes",
+    "recipe",
+    "recipes",
+];
+
+/// Lang via índice de assets do launcher: `assets/indexes/*.json`
+/// mapeia "minecraft/lang/pt_br.json" -> hash; o arquivo mora em
+/// `assets/objects/<2 primeiros>/<hash>`. É onde o pt_br realmente
+/// fica na instalação (o jar só traz en_us).
+fn lang_from_asset_index(roots: &[PathBuf]) -> Option<Vec<u8>> {
+    for root in roots {
+        for indexes in [root.join("indexes"), root.join("assets/indexes")] {
+            let Ok(entries) = std::fs::read_dir(&indexes) else { continue };
+            let mut index_files: Vec<PathBuf> = entries
+                .filter_map(|entry| entry.ok())
+                .map(|entry| entry.path())
+                .filter(|p| p.extension().map(|e| e == "json").unwrap_or(false))
+                .collect();
+            index_files.sort();
+            // Índice mais novo tende a ser o de nome maior/último;
+            // qualquer um com pt_br serve, tenta do último ao primeiro.
+            for index_path in index_files.iter().rev().take(32) {
+                let Some(bytes) = read_file_capped(index_path, MAX_JSON_BYTES as u64) else {
+                    continue;
+                };
+                let Ok(json) = parse_json(&bytes) else { continue };
+                let Some(hash) = json
+                    .get("objects")
+                    .and_then(|objects| objects.get("minecraft/lang/pt_br.json"))
+                    .and_then(|entry| entry.get("hash"))
+                    .and_then(Json::as_str)
+                else {
+                    continue;
+                };
+                if hash.len() != 40 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    continue;
+                }
+                let objects_dir = indexes
+                    .parent()
+                    .map(|assets| assets.join("objects"))
+                    .unwrap_or_default();
+                let object_path = objects_dir.join(&hash[..2]).join(hash);
+                if let Some(lang) = read_file_capped(&object_path, MAX_LANG_BYTES) {
+                    return Some(lang);
+                }
+            }
+        }
+    }
+    None
+}
+
+const LOOT_RELDIRS: &[&str] = &[
+    "data/minecraft/loot_table",
+    "data/minecraft/loot_tables",
+    "minecraft/loot_table",
+    "minecraft/loot_tables",
+    "loot_table",
+    "loot_tables",
+];
+
+const TAG_RELDIRS: &[&str] = &[
+    "data/minecraft/tags",
+    "minecraft/tags",
+    "tags",
+];
+
+/// Lê uma pasta de dados recursivamente (loot/tags têm subpastas),
+/// com tetos de arquivos/bytes/profundidade. Chave = caminho
+/// relativo sem `.json`, com `/`.
+fn load_data_dir(roots: &[PathBuf], reldirs: &[&str]) -> Vec<(String, Vec<u8>)> {
+    fn walk(
+        dir: &Path,
+        prefix: &str,
+        depth: usize,
+        out: &mut Vec<(String, Vec<u8>)>,
+        total: &mut u64,
+    ) {
+        if depth > 6 || out.len() >= MAX_RECIPE_FILES || *total > MAX_RECIPES_TOTAL_BYTES {
+            return;
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        let mut paths: Vec<PathBuf> = entries
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.path())
+            .collect();
+        paths.sort();
+        for path in paths {
+            let name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("")
+                .to_string();
+            if path.is_dir() {
+                let child_prefix = if prefix.is_empty() {
+                    name
+                } else {
+                    format!("{prefix}/{name}")
+                };
+                walk(&path, &child_prefix, depth + 1, out, total);
+            } else if name.ends_with(".json") {
+                if let Some(bytes) = read_file_capped(&path, MAX_RECIPE_BYTES) {
+                    *total += bytes.len() as u64;
+                    if *total > MAX_RECIPES_TOTAL_BYTES {
+                        return;
+                    }
+                    let stem = name.strip_suffix(".json").unwrap_or(&name);
+                    let key = if prefix.is_empty() {
+                        stem.to_string()
+                    } else {
+                        format!("{prefix}/{stem}")
+                    };
+                    out.push((key, bytes));
+                }
+            }
+        }
+    }
+    for rel in reldirs {
+        for root in roots {
+            let dir = root.join(rel);
+            if !dir.is_dir() {
+                continue;
+            }
+            let mut out = Vec::new();
+            let mut total = 0u64;
+            walk(&dir, "", 0, &mut out, &mut total);
+            if !out.is_empty() {
+                out.sort_by(|a, b| a.0.cmp(&b.0));
+                return out;
+            }
+        }
+    }
+    Vec::new()
+}
+
+
+/// Coleta referências `"model": "..."` de um blockstate (variants e
+/// multipart, incluindo listas ponderadas).
+fn collect_model_refs(json: &Json, out: &mut Vec<String>) {
+    match json {
+        Json::Obj(entries) => {
+            for (key, value) in entries {
+                if key == "model" {
+                    if let Some(model) = value.as_str() {
+                        out.push(model.to_string());
+                    }
+                } else {
+                    collect_model_refs(value, out);
+                }
+            }
+        }
+        Json::Arr(items) => {
+            for item in items {
+                collect_model_refs(item, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Lê só o necessário para o bake de modelos: os blockstates do
+/// mapa explícito, os modelos que eles referenciam e a cadeia de
+/// `parent` — nunca os milhares de modelos do jar. `get` recebe o
+/// caminho canônico (`assets/minecraft/blockstates/oak_door.json`,
+/// `assets/minecraft/models/block/oak_stairs.json`) e resolve o
+/// layout da fonte (zip com pasta extra, pasta `assets`, etc.).
+fn read_model_pieces<F: FnMut(&str) -> Option<Vec<u8>>>(
+    mut get: F,
+) -> (Vec<(String, Vec<u8>)>, Vec<(String, Vec<u8>)>) {
+    const MAX_MODELS: usize = 512;
+    let mut blockstates: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut queue: Vec<String> = Vec::new();
+    for name in crate::vanilla_model::needed_blockstates() {
+        let path = format!("assets/minecraft/blockstates/{name}.json");
+        if let Some(bytes) = get(&path) {
+            if let Ok(json) = parse_json(&bytes) {
+                collect_model_refs(&json, &mut queue);
+            }
+            blockstates.push((name.to_string(), bytes));
+        }
+    }
+    if blockstates.is_empty() {
+        return (blockstates, Vec::new());
+    }
+    // Braço lateral do fio não aparece como modelo escolhido no
+    // estado desconectado, mas o bake o usa para os braços.
+    queue.push("block/redstone_dust_side".to_string());
+    let mut models: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    while let Some(reference) = queue.pop() {
+        let Some(path) = reference
+            .strip_prefix("minecraft:")
+            .or(Some(reference.as_str()))
+        else {
+            continue;
+        };
+        if reference.contains(':') && !reference.starts_with("minecraft:") {
+            continue; // outro namespace: fallback no bake
+        }
+        let path = path.to_string();
+        if !seen.insert(path.clone()) || models.len() >= MAX_MODELS {
+            continue;
+        }
+        let file = format!("assets/minecraft/models/{path}.json");
+        if let Some(bytes) = get(&file) {
+            if let Ok(json) = parse_json(&bytes) {
+                if let Some(parent) = json.get("parent").and_then(Json::as_str) {
+                    queue.push(parent.to_string());
+                }
+            }
+            models.push((path, bytes));
+        }
+    }
+    blockstates.sort_by(|a, b| a.0.cmp(&b.0));
+    models.sort_by(|a, b| a.0.cmp(&b.0));
+    (blockstates, models)
+}
+
+/// Variantes de layout de um caminho canônico dentro de uma pasta:
+/// canônico, sem `assets/`, sem `assets/minecraft/`.
+fn layout_variants(canonical: &str) -> Vec<String> {
+    let mut out = vec![canonical.to_string()];
+    if let Some(rest) = canonical.strip_prefix("assets/") {
+        out.push(rest.to_string());
+        if let Some(rest) = rest.strip_prefix("minecraft/") {
+            out.push(rest.to_string());
+        }
+    }
+    out
+}
+
+fn folder_pieces(path: &Path) -> RawPieces {
+    let roots = folder_roots(path);
+    let mut pieces = RawPieces::default();
+    // Lang: layout canônico primeiro, em qualquer raiz.
+    'lang: for rel in LANG_RELPATHS {
+        for root in &roots {
+            if let Some(bytes) = read_file_capped(&root.join(rel), MAX_LANG_BYTES) {
+                pieces.lang = Some(bytes);
+                break 'lang;
+            }
+        }
+    }
+    if pieces.lang.is_none() {
+        pieces.lang = lang_from_asset_index(&roots);
+    }
+    // Receitas: primeira pasta de receitas não vazia.
+    'recipes: for rel in RECIPE_RELDIRS {
+        for root in &roots {
+            let dir = root.join(rel);
+            let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+            let mut files: Vec<PathBuf> = entries
+                .filter_map(|entry| entry.ok())
+                .map(|entry| entry.path())
+                .filter(|p| p.extension().map(|e| e == "json").unwrap_or(false))
+                .collect();
+            files.sort();
+            let mut total = 0u64;
+            let mut loaded: Vec<(String, Vec<u8>)> = Vec::new();
+            for file in files.into_iter().take(MAX_RECIPE_FILES) {
+                let Some(bytes) = read_file_capped(&file, MAX_RECIPE_BYTES) else {
+                    continue;
+                };
+                total += bytes.len() as u64;
+                if total > MAX_RECIPES_TOTAL_BYTES {
+                    break;
+                }
+                let name = file
+                    .file_stem()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("receita")
+                    .to_string();
+                loaded.push((name, bytes));
+            }
+            if !loaded.is_empty() {
+                pieces.recipes = loaded;
+                break 'recipes;
+            }
+        }
+    }
+    pieces.loot = load_data_dir(&roots, LOOT_RELDIRS);
+    pieces.tags = load_data_dir(&roots, TAG_RELDIRS);
+    let (blockstates, models) = read_model_pieces(|canonical| {
+        for variant in layout_variants(canonical) {
+            for root in &roots {
+                if let Some(bytes) = read_file_capped(&root.join(&variant), MAX_RECIPE_BYTES) {
+                    return Some(bytes);
+                }
+            }
+        }
+        None
+    });
+    pieces.blockstates = blockstates;
+    pieces.models = models;
+    pieces
+}
+
+// ---- ZIP por seek: só diretório central + entradas que interessam ----
+
+#[derive(Clone)]
+struct ZipEntryRef {
+    method: u16,
+    crc: u32,
+    compressed_size: u64,
+    uncompressed_size: u64,
+    local_offset: u64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum DataKind {
+    Recipe,
+    Loot,
+    Tag,
+}
+
+enum PieceKind {
+    Lang(u8),
+    Data(u8, DataKind, String),
+}
+
+/// Classifica um caminho dentro do zip: lang pt_br ou receita do
+/// namespace minecraft (layouts canônicos e com pasta extra por
+/// cima). Prioridade maior = layout mais canônico.
+fn classify_zip_path(name: &str) -> Option<PieceKind> {
+    let normalized = name.replace('\\', "/");
+    let normalized = normalized.trim_start_matches("./").trim_start_matches('/');
+    let parts: Vec<&str> = normalized.split('/').filter(|p| !p.is_empty()).collect();
+    if parts.is_empty() {
+        return None;
+    }
+    // Lang: termina em lang/pt_br.json (ou é o próprio arquivo).
+    if parts.last() == Some(&"pt_br.json") {
+        let priority = if parts.len() >= 4
+            && parts[parts.len() - 4..] == ["assets", "minecraft", "lang", "pt_br.json"]
+        {
+            5
+        } else if parts.len() >= 3 && parts[parts.len() - 3..] == ["minecraft", "lang", "pt_br.json"] {
+            4
+        } else if parts.len() >= 2 && parts[parts.len() - 2] == "lang" {
+            3
+        } else if parts.len() == 1 {
+            2
+        } else {
+            return None;
+        };
+        return Some(PieceKind::Lang(priority));
+    }
+    // Dados: .../recipe|recipes|loot_table|loot_tables|tags/<...>.json
+    // no namespace minecraft (data/minecraft, minecraft ou raiz,
+    // com pasta extra por cima), nunca assets/. `.class` nem entra:
+    // só `.json` é classificado.
+    if !parts.last().map(|p| p.ends_with(".json")).unwrap_or(false) {
+        return None;
+    }
+    if parts.first() == Some(&"assets") {
+        return None;
+    }
+    for i in 0..parts.len().saturating_sub(1) {
+        let (kind, canonical) = match parts[i] {
+            "recipe" => (DataKind::Recipe, true),
+            "recipes" => (DataKind::Recipe, false),
+            "loot_table" => (DataKind::Loot, true),
+            "loot_tables" => (DataKind::Loot, false),
+            "tags" => (DataKind::Tag, true),
+            _ => continue,
+        };
+        let prefix = &parts[..i];
+        let priority = if prefix.len() >= 2 && prefix[prefix.len() - 2..] == ["data", "minecraft"] {
+            if canonical { 5 } else { 4 }
+        } else if prefix.last() == Some(&"minecraft") {
+            3
+        } else if prefix.is_empty() {
+            2
+        } else {
+            continue;
+        };
+        let stem = parts[i + 1..].join("/");
+        let stem = stem.strip_suffix(".json").unwrap_or(&stem).to_string();
+        return Some(PieceKind::Data(priority, kind, stem));
+    }
+    None
+}
+fn read_exact_at(file: &mut File, offset: u64, len: usize) -> Result<Vec<u8>, String> {
+    file.seek(SeekFrom::Start(offset))
+        .map_err(|e| format!("seek no zip: {e}"))?;
+    let mut buf = vec![0u8; len];
+    file.read_exact(&mut buf)
+        .map_err(|e| format!("leitura do zip: {e}"))?;
+    Ok(buf)
+}
+
+fn u16le(bytes: &[u8], pos: usize) -> Option<u16> {
+    bytes.get(pos..pos + 2).map(|b| u16::from_le_bytes([b[0], b[1]]))
+}
+
+fn u32le(bytes: &[u8], pos: usize) -> Option<u32> {
+    bytes
+        .get(pos..pos + 4)
+        .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+}
+
+fn u64le(bytes: &[u8], pos: usize) -> Option<u64> {
+    bytes
+        .get(pos..pos + 8)
+        .map(|b| u64::from_le_bytes(b.try_into().unwrap()))
+}
+
+/// Extrai uma entrada (stored ou deflate via texpack::inflate),
+/// conferindo tamanho e CRC.
+fn extract_zip_entry(
+    file: &mut File,
+    entry: &ZipEntryRef,
+    cap: u64,
+) -> Result<Vec<u8>, String> {
+    if entry.uncompressed_size > cap {
+        return Err(format!("entrada grande demais ({} bytes)", entry.uncompressed_size));
+    }
+    let header = read_exact_at(file, entry.local_offset, 30)?;
+    if u32le(&header, 0) != Some(0x0403_4b50) {
+        return Err("cabeçalho local do zip inválido".into());
+    }
+    let name_len = u16le(&header, 26).unwrap_or(0) as u64;
+    let extra_len = u16le(&header, 28).unwrap_or(0) as u64;
+    let data_offset = entry.local_offset + 30 + name_len + extra_len;
+    let compressed = read_exact_at(file, data_offset, entry.compressed_size as usize)?;
+    let data = match entry.method {
+        0 => compressed,
+        8 => crate::texpack::inflate(&compressed)?,
+        other => return Err(format!("método de compressão zip não suportado: {other}")),
+    };
+    if data.len() as u64 != entry.uncompressed_size {
+        return Err("tamanho descomprimido não confere".into());
+    }
+    if entry.crc != 0 && crate::texpack::crc32(&data) != entry.crc {
+        return Err("CRC da entrada do zip não confere".into());
+    }
+    Ok(data)
+}
+
+/// Índice do zip: nome + referência de cada entrada (sem extrair).
+/// Aloca um nome por entrada (jar tem dezenas de milhares: poucos MB
+/// transitórios na abertura, descartados depois do bake).
+fn zip_index(path: &Path) -> Result<(File, Vec<(String, ZipEntryRef)>), String> {
+    let mut file = File::open(path).map_err(|e| format!("abrir {}: {e}", path.display()))?;
+    let file_len = file.metadata().map_err(|e| e.to_string())?.len();
+    if file_len < 22 {
+        return Err("arquivo pequeno demais para ser ZIP/JAR".into());
+    }
+    // End Of Central Directory no rabo do arquivo.
+    let tail_len = file_len.min(65_557) as usize;
+    let tail = read_exact_at(&mut file, file_len - tail_len as u64, tail_len)?;
+    let mut eocd = None;
+    for pos in (0..=tail_len - 22).rev() {
+        if u32le(&tail, pos) == Some(0x0605_4b50) {
+            eocd = Some(pos);
+            break;
+        }
+    }
+    let eocd = eocd.ok_or("não é ZIP/JAR (sem diretório central)")?;
+    let mut count = u16le(&tail, eocd + 10).ok_or("ZIP truncado")? as u64;
+    let mut cd_size = u32le(&tail, eocd + 12).ok_or("ZIP truncado")? as u64;
+    let mut cd_offset = u32le(&tail, eocd + 16).ok_or("ZIP truncado")? as u64;
+    // ZIP64: valores saturados apontam para o registro estendido,
+    // localizado pelo locator logo antes do EOCD.
+    if count == 0xFFFF || cd_size == 0xFFFF_FFFF || cd_offset == 0xFFFF_FFFF {
+        let eocd_abs = file_len - tail_len as u64 + eocd as u64;
+        if eocd_abs < 20 {
+            return Err("ZIP64 sem locator".into());
+        }
+        let locator = read_exact_at(&mut file, eocd_abs - 20, 20)?;
+        if u32le(&locator, 0) != Some(0x0706_4b50) {
+            return Err("ZIP64 sem locator".into());
+        }
+        let record_offset = u64le(&locator, 8).ok_or("ZIP64 truncado")?;
+        let record = read_exact_at(&mut file, record_offset, 56)?;
+        if u32le(&record, 0) != Some(0x0606_4b50) {
+            return Err("registro ZIP64 inválido".into());
+        }
+        count = u64le(&record, 32).ok_or("ZIP64 truncado")?;
+        cd_size = u64le(&record, 40).ok_or("ZIP64 truncado")?;
+        cd_offset = u64le(&record, 48).ok_or("ZIP64 truncado")?;
+    }
+    if count > MAX_ZIP_ENTRIES || cd_size > MAX_CENTRAL_DIR_BYTES {
+        return Err("diretório central do ZIP grande demais".into());
+    }
+    if cd_offset.checked_add(cd_size).map(|end| end > file_len).unwrap_or(true) {
+        return Err("diretório central fora do arquivo".into());
+    }
+    let cd = read_exact_at(&mut file, cd_offset, cd_size as usize)?;
+
+    let mut entries: Vec<(String, ZipEntryRef)> = Vec::new();
+    let mut pos = 0usize;
+    for _ in 0..count {
+        if u32le(&cd, pos) != Some(0x0201_4b50) {
+            break;
+        }
+        let method = u16le(&cd, pos + 10).ok_or("ZIP truncado")?;
+        let crc = u32le(&cd, pos + 16).ok_or("ZIP truncado")?;
+        let mut compressed_size = u32le(&cd, pos + 20).ok_or("ZIP truncado")? as u64;
+        let mut uncompressed_size = u32le(&cd, pos + 24).ok_or("ZIP truncado")? as u64;
+        let name_len = u16le(&cd, pos + 28).ok_or("ZIP truncado")? as usize;
+        let extra_len = u16le(&cd, pos + 30).ok_or("ZIP truncado")? as usize;
+        let comment_len = u16le(&cd, pos + 32).ok_or("ZIP truncado")? as usize;
+        let mut local_offset = u32le(&cd, pos + 42).ok_or("ZIP truncado")? as u64;
+        let name_start = pos + 46;
+        let name_bytes = cd
+            .get(name_start..name_start + name_len)
+            .ok_or("ZIP truncado")?;
+        // ZIP64: tamanhos/offset reais no extra field 0x0001.
+        if compressed_size == 0xFFFF_FFFF
+            || uncompressed_size == 0xFFFF_FFFF
+            || local_offset == 0xFFFF_FFFF
+        {
+            let mut extra = name_start + name_len;
+            let extra_end = extra + extra_len;
+            while extra + 4 <= extra_end {
+                let tag = u16le(&cd, extra).unwrap_or(0);
+                let size = u16le(&cd, extra + 2).unwrap_or(0) as usize;
+                if tag == 0x0001 {
+                    let mut field = extra + 4;
+                    let mut take64 = |current: u64| -> u64 {
+                        if current == 0xFFFF_FFFF {
+                            let value = u64le(&cd, field).unwrap_or(0);
+                            field += 8;
+                            value
+                        } else {
+                            current
+                        }
+                    };
+                    uncompressed_size = take64(uncompressed_size);
+                    compressed_size = take64(compressed_size);
+                    local_offset = take64(local_offset);
+                }
+                extra += 4 + size;
+            }
+        }
+        pos = name_start + name_len + extra_len + comment_len;
+        if name_bytes.ends_with(b"/") {
+            continue;
+        }
+        let name = String::from_utf8_lossy(name_bytes).replace('\\', "/");
+        entries.push((
+            name,
+            ZipEntryRef { method, crc, compressed_size, uncompressed_size, local_offset },
+        ));
+    }
+    Ok((file, entries))
+}
+
+fn zip_pieces(path: &Path) -> Result<RawPieces, String> {
+    let (mut file, entries) = zip_index(path)?;
+    let mut best_lang: Option<(u8, ZipEntryRef)> = None;
+    let mut data: HashMap<(DataKind, String), (u8, ZipEntryRef)> = HashMap::new();
+    for (name, entry) in &entries {
+        let entry = entry.clone();
+        if !name.ends_with(".json") {
+            continue;
+        }
+        let Some(kind) = classify_zip_path(&name) else { continue };
+        match kind {
+            PieceKind::Lang(priority) => {
+                if best_lang.as_ref().map(|(p, _)| priority > *p).unwrap_or(true) {
+                    best_lang = Some((priority, entry));
+                }
+            }
+            PieceKind::Data(priority, data_kind, stem) => {
+                // Tags fora dos registros que usamos nem são extraídas
+                // (worldgen/enchantment/... são a maioria dos arquivos).
+                if data_kind == DataKind::Tag
+                    && !matches!(
+                        stem.split('/').next(),
+                        Some("block" | "item" | "entity_type")
+                    )
+                {
+                    continue;
+                }
+                // Loot fora de blocks/entities/chests não é usado
+                // (gameplay/fishing, archaeology...): não extrai.
+                if data_kind == DataKind::Loot
+                    && !matches!(
+                        stem.split('/').next(),
+                        Some("blocks" | "entities" | "chests")
+                    )
+                {
+                    continue;
+                }
+                let key = (data_kind, stem);
+                let replace = data
+                    .get(&key)
+                    .map(|(p, _)| priority > *p)
+                    .unwrap_or(true);
+                if replace {
+                    data.insert(key, (priority, entry));
+                }
+            }
+        }
+    }
+
+    let mut pieces = RawPieces::default();
+    if let Some((_, entry)) = best_lang {
+        pieces.lang = Some(extract_zip_entry(&mut file, &entry, MAX_LANG_BYTES)?);
+    }
+    for data_kind in [DataKind::Recipe, DataKind::Loot, DataKind::Tag] {
+        let mut stems: Vec<String> = data
+            .keys()
+            .filter(|(kind, _)| *kind == data_kind)
+            .map(|(_, stem)| stem.clone())
+            .collect();
+        stems.sort();
+        let mut total = 0u64;
+        let mut loaded: Vec<(String, Vec<u8>)> = Vec::new();
+        for stem in stems.into_iter().take(MAX_RECIPE_FILES) {
+            let (_, entry) = &data[&(data_kind, stem.clone())];
+            // Arquivo individual quebrado/grande pula, não derruba o jar.
+            if let Ok(bytes) = extract_zip_entry(&mut file, entry, MAX_RECIPE_BYTES) {
+                total += bytes.len() as u64;
+                if total > MAX_RECIPES_TOTAL_BYTES {
+                    break;
+                }
+                loaded.push((stem, bytes));
+            }
+        }
+        match data_kind {
+            DataKind::Recipe => pieces.recipes = loaded,
+            DataKind::Loot => pieces.loot = loaded,
+            DataKind::Tag => pieces.tags = loaded,
+        }
+    }
+    // Modelos de bloco: só blockstates do mapa + modelos/pais
+    // referenciados, casando o caminho canônico ou com pasta extra
+    // por cima (o caminho mais curto vence, = layout mais canônico).
+    let (blockstates, models) = read_model_pieces(|canonical| {
+        let variants = layout_variants(canonical);
+        let mut best: Option<&ZipEntryRef> = None;
+        let mut best_len = usize::MAX;
+        for (name, entry) in &entries {
+            if !name.ends_with(".json") {
+                continue;
+            }
+            for variant in &variants {
+                let matches = name == variant
+                    || name
+                        .strip_suffix(variant.as_str())
+                        .map(|prefix| prefix.ends_with('/'))
+                        .unwrap_or(false);
+                if matches && name.len() < best_len {
+                    best = Some(entry);
+                    best_len = name.len();
+                }
+            }
+        }
+        best.and_then(|entry| extract_zip_entry(&mut file, entry, MAX_RECIPE_BYTES).ok())
+    });
+    pieces.blockstates = blockstates;
+    pieces.models = models;
+    Ok(pieces)
+}
+
+fn read_pieces(path: &Path) -> Result<RawPieces, String> {
+    if path.is_dir() {
+        return Ok(folder_pieces(path));
+    }
+    // Apontar direto para o pt_br.json também funciona.
+    if path.file_name().map(|n| n == "pt_br.json").unwrap_or(false) {
+        let lang = read_file_capped(path, MAX_LANG_BYTES)
+            .ok_or_else(|| format!("não consegui ler {}", path.display()))?;
+        return Ok(RawPieces { lang: Some(lang), ..RawPieces::default() });
+    }
+    zip_pieces(path)
+}
+
+// ------------------------------------------------------------------
+// Descoberta e carga global (uma vez, preguiçosa)
+// ------------------------------------------------------------------
+
+/// Nomes procurados ao lado do executável e na pasta atual, nesta
+/// ordem: os mesmos do texpack, mais `dados-minecraft.jar/.zip`
+/// (cópia do jar só para dados, sem mexer no pacote de texturas).
+pub const DATA_NAMES: &[&str] = &[
+    "texturas-minecraft.jar",
+    "texturas-minecraft.zip",
+    "dados-minecraft.jar",
+    "dados-minecraft.zip",
+    "assets.zip",
+    "texturas-minecraft",
+    "assets",
+    "textures.zip",
+    "textures",
+];
+
+/// Candidatos existentes nos diretórios dados (versão testável da
+/// descoberta), em ordem de prioridade, sem duplicar caminho.
+pub fn discover_in(dirs: &[PathBuf]) -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = Vec::new();
+    for dir in dirs {
+        for name in DATA_NAMES {
+            let candidate = dir.join(name);
+            if candidate.exists() && !found.contains(&candidate) {
+                found.push(candidate);
+            }
+        }
+    }
+    found
+}
+
+/// Interpretação da variável `DADOS_MINECRAFT` (testável sem mexer
+/// no ambiente do processo).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EnvChoice {
+    /// Não definida: descoberta normal ao lado do executável.
+    Unset,
+    /// `nenhum`/`off`/vazio: desligado mesmo com arquivo presente.
+    Disabled,
+    /// Caminho explícito (arquivo ou pasta).
+    Path(PathBuf),
+}
+
+pub fn parse_env_value(value: Option<&str>) -> EnvChoice {
+    match value {
+        None => EnvChoice::Unset,
+        Some(raw) => {
+            let trimmed = raw.trim();
+            if matches!(trimmed.to_ascii_lowercase().as_str(), "" | "nenhum" | "off") {
+                EnvChoice::Disabled
+            } else {
+                EnvChoice::Path(PathBuf::from(trimmed))
+            }
+        }
+    }
+}
+
+/// Carrega e bakeia de uma fonte só. `Err` = fonte ilegível ou sem
+/// nenhuma peça (lang/receitas); peça quebrada vira aviso e o resto
+/// aproveita.
+pub fn load_from_path(path: &Path) -> Result<VanillaData, String> {
+    load_from_paths(&[path.to_path_buf()])
+        .ok_or_else(|| format!("nenhum dado vanilla aproveitável em {}", path.display()))
+}
+
+/// Carrega mesclando fontes por peça: lang/receitas/loot/tags vêm,
+/// cada um, da primeira fonte que tiver a peça. É o caso real:
+/// jar (data/) + pasta `assets` do launcher (pt_br).
+/// `None` = nenhuma fonte tinha nada aproveitável.
+pub fn load_from_paths(paths: &[PathBuf]) -> Option<VanillaData> {
+    let started = std::time::Instant::now();
+    let mut lang: Option<(String, Vec<u8>)> = None;
+    let mut recipes: Option<(String, Vec<(String, Vec<u8>)>)> = None;
+    let mut loot: Option<(String, Vec<(String, Vec<u8>)>)> = None;
+    let mut tags: Option<(String, Vec<(String, Vec<u8>)>)> = None;
+    let mut model_files: Option<(
+        String,
+        Vec<(String, Vec<u8>)>,
+        Vec<(String, Vec<u8>)>,
+    )> = None;
+    let mut warnings: Vec<String> = Vec::new();
+    for path in paths {
+        if lang.is_some()
+            && recipes.is_some()
+            && loot.is_some()
+            && tags.is_some()
+            && model_files.is_some()
+        {
+            break;
+        }
+        let label = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("fonte")
+            .to_string();
+        match read_pieces(path) {
+            Ok(pieces) => {
+                if pieces.is_empty() {
+                    continue; // ex.: textures.zip só com texturas
+                }
+                if lang.is_none() {
+                    if let Some(bytes) = pieces.lang {
+                        lang = Some((label.clone(), bytes));
+                    }
+                }
+                if recipes.is_none() && !pieces.recipes.is_empty() {
+                    recipes = Some((label.clone(), pieces.recipes));
+                }
+                if loot.is_none() && !pieces.loot.is_empty() {
+                    loot = Some((label.clone(), pieces.loot));
+                }
+                if tags.is_none() && !pieces.tags.is_empty() {
+                    tags = Some((label.clone(), pieces.tags));
+                }
+                if model_files.is_none() && !pieces.blockstates.is_empty() {
+                    model_files = Some((label, pieces.blockstates, pieces.models));
+                }
+            }
+            Err(error) => warnings.push(format!("{}: {error}", path.display())),
+        }
+    }
+    if lang.is_none()
+        && recipes.is_none()
+        && loot.is_none()
+        && tags.is_none()
+        && model_files.is_none()
+    {
+        return None;
+    }
+    let mut data = VanillaData { warnings, ..VanillaData::default() };
+    let mut source_parts: Vec<String> = Vec::new();
+    if let Some((label, bytes)) = lang {
+        match bake_lang(&mut data, &bytes) {
+            Ok(_) => source_parts.push(format!("lang pt_br de {label}")),
+            Err(error) => data
+                .warnings
+                .push(format!("lang de {label} quebrado ({error}); nomes próprios")),
+        }
+    }
+    // Ordem do bake: tags primeiro (receita/loot resolvem por elas),
+    // depois receitas, depois loot. Tudo uma vez, na abertura.
+    let base_resolver = IdResolver::new();
+    let tag_bake = match tags {
+        Some((label, files)) => {
+            let bake = bake_tags(&files, &base_resolver);
+            source_parts.push(format!("tags de {label}"));
+            bake
+        }
+        None => TagBake::default(),
+    };
+    data.tool_by_block = bake_tool_by_block(&tag_bake);
+    let resolver = base_resolver.with_tags(std::rc::Rc::new(tag_bake.clone()));
+    data.tags = tag_bake;
+    if let Some((label, files)) = recipes {
+        bake_recipes(&mut data, &files, &resolver);
+        source_parts.push(format!("receitas de {label}"));
+    }
+    if let Some((label, files)) = loot {
+        data.loot = crate::vanilla_loot::bake_loot(&files, &resolver);
+        source_parts.push(format!("loot de {label}"));
+    }
+    if let Some((label, blockstate_files, model_files)) = model_files {
+        let parse_map = |files: Vec<(String, Vec<u8>)>| -> HashMap<String, Json> {
+            files
+                .into_iter()
+                .filter_map(|(name, bytes)| parse_json(&bytes).ok().map(|json| (name, json)))
+                .collect()
+        };
+        data.models = crate::vanilla_model::bake_models(
+            &parse_map(blockstate_files),
+            &parse_map(model_files),
+            crate::block::BlockRegistry::new().len(),
+        );
+        source_parts.push(format!("modelos de bloco de {label}"));
+    }
+    bake_merge_counters(&mut data);
+    data.source = source_parts.join("; ");
+    data.bake_ms = started.elapsed().as_millis() as u64;
+    if data.is_empty() {
+        None
+    } else {
+        Some(data)
+    }
+}
+/// Carga completa pela descoberta (env + ao lado do executável).
+/// Não registra log; quem chama (`global`) registra uma vez.
+pub fn load() -> Option<VanillaData> {
+    match parse_env_value(std::env::var("DADOS_MINECRAFT").ok().as_deref()) {
+        EnvChoice::Disabled => None,
+        EnvChoice::Path(path) if path.exists() => load_from_paths(&[path]),
+        EnvChoice::Path(_) | EnvChoice::Unset => {
+            let mut dirs: Vec<PathBuf> = Vec::new();
+            if let Some(dir) = crate::diag::exe_dir() {
+                dirs.push(dir);
+            }
+            if let Ok(cwd) = std::env::current_dir() {
+                if !dirs.contains(&cwd) {
+                    dirs.push(cwd);
+                }
+            }
+            load_from_paths(&discover_in(&dirs))
+        }
+    }
+}
+
+static GLOBAL: OnceLock<Option<VanillaData>> = OnceLock::new();
+
+/// Dados vanilla globais, descobertos e bakeados na primeira
+/// chamada. Registra o resumo no `jogo.log` uma única vez. Chamar
+/// na abertura (antes do primeiro frame) para o custo ficar fora do
+/// jogo; depois é só consulta.
+pub fn global() -> Option<&'static VanillaData> {
+    GLOBAL
+        .get_or_init(|| {
+            if parse_env_value(std::env::var("DADOS_MINECRAFT").ok().as_deref())
+                == EnvChoice::Disabled
+            {
+                crate::diag::info("dados vanilla: desligado via DADOS_MINECRAFT; nomes/receitas/loot proprios");
+                return None;
+            }
+            match load() {
+                Some(data) => {
+                    crate::diag::info(&format!(
+                        "dados vanilla: {}: {}/{} nomes pt_br resolvidos ({} chaves no arquivo), \
+                         {} receitas + {} fundicoes convertidas ({} arquivos vistos, {} pulados), \
+                         bake {} ms na abertura",
+                        data.source,
+                        data.names_resolved(),
+                        NAME_MAP.len(),
+                        data.lang_keys_total,
+                        data.recipes.len(),
+                        data.smelting.len(),
+                        data.recipes_seen,
+                        data.recipes_skipped,
+                        data.bake_ms,
+                    ));
+                    crate::diag::info(&format!(
+                        "dados vanilla: runtime mesclado: +{} receitas vanilla ({} duplicadas, \
+                         {} conflitos com receita propria, propria venceu{}), +{} fundicoes novas \
+                         ({} conflitos, propria venceu)",
+                        data.recipes_merged_added,
+                        data.recipes_merged_duplicates,
+                        data.recipes_merged_conflicts,
+                        if data.recipe_conflict_names.is_empty() {
+                            String::new()
+                        } else {
+                            format!(": {}", data.recipe_conflict_names.join(", "))
+                        },
+                        data.smelting_merged_added,
+                        data.smelting_merged_conflicts,
+                    ));
+                    crate::diag::info(&format!(
+                        "dados vanilla: tags {}/{} arquivos ({} valores, {} resolvidos, {} ciclos cortados); \
+                         loot blocos {}/{} convertidos ({} fallback), mobs {}/{} ({} fallback/preservado), \
+                         baus {}/{} ({} fallback proprio)",
+                        data.tags.files_parsed,
+                        data.tags.files_seen,
+                        data.tags.values_seen,
+                        data.tags.values_resolved,
+                        data.tags.cycles_cut,
+                        data.loot.blocks_converted,
+                        data.loot.blocks_mapped,
+                        data.loot.blocks_fallback,
+                        data.loot.mobs_converted,
+                        data.loot.mobs_mapped,
+                        data.loot.mobs_fallback,
+                        data.loot.chests_converted,
+                        data.loot.chests_mapped,
+                        data.loot.chests_fallback,
+                    ));
+                    crate::diag::info(&format!(
+                        "dados vanilla: modelos de bloco {}/{} convertidos ({} quads bakeados, {} arquivos lidos); resto geometria propria",
+                        data.models.converted,
+                        data.models.mapped,
+                        data.models.quads_total,
+                        data.models.files_read,
+                    ));
+                    if !data.models.fallback_reasons.is_empty() {
+                        crate::diag::info(&format!(
+                            "dados vanilla: modelos fallback (geometria propria): {}",
+                            data.models.fallback_reasons.join("; ")
+                        ));
+                    }
+                    if !data.loot.fallback_reasons.is_empty() {
+                        crate::diag::info(&format!(
+                            "dados vanilla: loot fallback (tabela propria): {}",
+                            data.loot.fallback_reasons.join("; ")
+                        ));
+                    }
+                    if data.names_resolved() == 0 {
+                        crate::diag::info(
+                            "dados vanilla: sem pt_br (o jar so traz en_us; o pt_br fica nos \
+                             assets/objects do launcher) — coloque a pasta assets ao lado do \
+                             executavel ou aponte DADOS_MINECRAFT para a .minecraft",
+                        );
+                    }
+                    for warning in &data.warnings {
+                        crate::diag::warn(&format!("dados vanilla: {warning}"));
+                    }
+                    Some(data)
+                }
+                None => {
+                    crate::diag::info(
+                        "dados vanilla: nenhum jar/assets aproveitavel ao lado do executavel; \
+                         nomes/receitas/loot proprios",
+                    );
+                    None
+                }
+            }
+        })
+        .as_ref()
+}
+
+
+/// Nomes de exibição próprios (tech/cinética/digital e fallback
+/// acentuado dos vanilla quando o pacote não traz o lang pt-BR):
+/// capitalização e acento corretos no hover — antes aparecia
+/// "placa de cobre" minúsculo e sem acento (foto do David,
+/// 2026-12-12). O nome oficial do lang, quando existe, vence.
+pub const OWN_DISPLAY_NAMES: &[(&str, &str)] = &[
+    // Tech unificada.
+    ("po de ferro", "Pó de ferro"),
+    ("po de cobre", "Pó de cobre"),
+    ("po de ouro", "Pó de ouro"),
+    ("placa de ferro", "Placa de ferro"),
+    ("placa de cobre", "Placa de cobre"),
+    ("placa de ouro", "Placa de ouro"),
+    ("fio de cobre", "Fio de cobre"),
+    ("circuito basico", "Circuito básico"),
+    ("gerador a carvao", "Gerador a carvão"),
+    ("gerador a carvao (media voltagem)", "Gerador a carvão (média voltagem)"),
+    ("bateria", "Bateria"),
+    ("bateria (media voltagem)", "Bateria (média voltagem)"),
+    ("triturador eletrico", "Triturador elétrico"),
+    ("triturador eletrico (media voltagem)", "Triturador elétrico (média voltagem)"),
+    ("fornalha eletrica", "Fornalha elétrica"),
+    ("fornalha eletrica (media voltagem)", "Fornalha elétrica (média voltagem)"),
+    ("compressor", "Compressor"),
+    ("compressor (media voltagem)", "Compressor (média voltagem)"),
+    ("cabo de baixa voltagem", "Cabo de baixa voltagem"),
+    ("cabo de media voltagem", "Cabo de média voltagem"),
+    ("cabo de alta voltagem", "Cabo de alta voltagem"),
+    ("conduite basico", "Conduíte básico"),
+    ("conduite avancado", "Conduíte avançado"),
+    ("conduite elite", "Conduíte elite"),
+    ("controlador de armazenamento", "Controlador de armazenamento"),
+    ("controlador de armazenamento (media voltagem)", "Controlador de armazenamento (média voltagem)"),
+    ("drive de celulas", "Drive de células"),
+    ("terminal de armazenamento", "Terminal de armazenamento"),
+    ("interface de armazenamento", "Interface de armazenamento"),
+    ("cpu de crafting", "CPU de crafting"),
+    ("celula de armazenamento 1k", "Célula de armazenamento 1K"),
+    ("celula de armazenamento 4k", "Célula de armazenamento 4K"),
+    ("celula de armazenamento 16k", "Célula de armazenamento 16K"),
+    // Cinética.
+    ("eixo", "Eixo"),
+    ("engrenagem", "Engrenagem"),
+    ("engrenagem grande", "Engrenagem grande"),
+    ("caixa de transmissao", "Caixa de transmissão"),
+    ("roda dagua", "Roda d'água"),
+    ("manivela", "Manivela"),
+    ("motor eletrico", "Motor elétrico"),
+    ("moedor cinetico", "Moedor cinético"),
+    ("prensa mecanica", "Prensa mecânica"),
+    ("misturador cinetico", "Misturador cinético"),
+    ("serraria cinetica", "Serraria cinética"),
+    ("correia transportadora", "Correia transportadora"),
+    // Fallback acentuado (sem lang do pacote).
+    ("bau", "Baú"),
+    ("cama", "Cama"),
+    ("pao", "Pão"),
+    ("maca", "Maçã"),
+    ("maca dourada", "Maçã dourada"),
+    ("carvao", "Carvão"),
+    ("carvao vegetal", "Carvão vegetal"),
+    ("pa de madeira", "Pá de madeira"),
+    ("pa de pedra", "Pá de pedra"),
+    ("pa de ferro", "Pá de ferro"),
+    ("pa de diamante", "Pá de diamante"),
+    ("calca de ferro", "Calça de ferro"),
+    ("acucar", "Açúcar"),
+    ("polvora", "Pólvora"),
+    ("silex", "Sílex"),
+    ("lapis-lazuli", "Lápis-lazúli"),
+    ("po de redstone", "Pó de redstone"),
+    ("po luminoso", "Pó luminoso"),
+    ("po de blaze", "Pó de blaze"),
+    ("perola do vazio", "Pérola do vazio"),
+    ("lagrima de ghast", "Lágrima de ghast"),
+    ("pe de coelho", "Pé de coelho"),
+    ("cranio de wither", "Crânio de wither"),
+    ("tabuas", "Tábuas"),
+    ("tabuas de pinheiro", "Tábuas de pinheiro"),
+    ("la", "Lã"),
+    ("ardosia profunda", "Ardósia profunda"),
+    ("minerio de carvao", "Minério de carvão"),
+    ("minerio de cobre", "Minério de cobre"),
+    ("minerio de ferro", "Minério de ferro"),
+    ("minerio de ouro", "Minério de ouro"),
+    ("minerio de lapis", "Minério de lápis"),
+    ("minerio de redstone", "Minério de redstone"),
+    ("minerio de diamante", "Minério de diamante"),
+    ("minerio de quartzo", "Minério de quartzo"),
+    ("botao de pedra", "Botão de pedra"),
+    ("placa de pressao de pedra", "Placa de pressão de pedra"),
+    ("caldeirao", "Caldeirão"),
+    ("lampada de redstone", "Lâmpada de redstone"),
+    ("pistao", "Pistão"),
+    ("balde de agua", "Balde de água"),
+    ("garrafa com agua", "Garrafa com água"),
+    ("garrafa arremessavel com agua", "Garrafa arremessável com água"),
+    ("pocao estranha", "Poção estranha"),
+    ("pocao de cura", "Poção de cura"),
+    ("pocao de dano", "Poção de dano"),
+    ("pocao de regeneracao", "Poção de regeneração"),
+    ("pocao de forca", "Poção de força"),
+    ("pocao de velocidade", "Poção de velocidade"),
+    ("pocao de resistencia ao fogo", "Poção de resistência ao fogo"),
+    ("pocao de visao noturna", "Poção de visão noturna"),
+    ("pocao de respiracao aquatica", "Poção de respiração aquática"),
+    ("pocao de fraqueza", "Poção de fraqueza"),
+    ("pocao de veneno", "Poção de veneno"),
+    ("pocao de lentidao", "Poção de lentidão"),
+    ("pocao de salto", "Poção de salto"),
+    ("suporte de pocoes", "Suporte de poções"),
+    ("elitros", "Élitros"),
+    ("ovo do dragao do vazio", "Ovo do dragão do vazio"),
+    ("tronco de acacia", "Tronco de acácia"),
+    ("folhas de acacia", "Folhas de acácia"),
+    ("cana-de-acucar", "Cana-de-açúcar"),
+];
+
+/// Nome próprio de exibição, se tabelado.
+pub fn own_display_name(name: &str) -> Option<&'static str> {
+    OWN_DISPLAY_NAMES
+        .iter()
+        .find(|(internal, _)| *internal == name)
+        .map(|(_, display)| *display)
+}
+
+/// Nome oficial de exibição (nosso nome ou chave vanilla), se
+/// houver dados carregados e equivalente mapeado.
+pub fn display_name(name_or_key: &str) -> Option<&'static str> {
+    global()?.display_name(name_or_key)
+}
+
+/// Nome de exibição com fallback para o nosso nome: o ponto de
+/// integração da UI é trocar `def.name` por
+/// `vanilla_data::display_name_or(def.name)` só onde o nome é
+/// mostrado ao jogador (nunca onde ele é chave interna de
+/// ícone/classificação).
+pub fn display_name_or<'a>(our_name: &'a str) -> &'a str {
+    // Oficial do lang > nome próprio tabelado > nome interno.
+    if let Some(data) = global() {
+        if let Some(official) = data.display_name(our_name) {
+            return official;
+        }
+    }
+    own_display_name(our_name).unwrap_or(our_name)
+}
+
+// ------------------------------------------------------------------
+// Auditoria de cobertura dos assets (ferramenta, não roda no jogo)
+// ------------------------------------------------------------------
+
+/// Cobertura de uma fonte de assets (ex.: o `assets.zip` extraído do
+/// jar que o David enviou): contagens por categoria, validação do
+/// parser JSON nos models/blockstates reais e quantos blocos nossos
+/// têm blockstate oficial. Não é chamada na abertura do jogo — é
+/// para decidir a próxima build com número, não com chute.
+#[derive(Debug, Default)]
+pub struct AssetsAudit {
+    pub entries_total: usize,
+    pub models_block: usize,
+    pub models_item: usize,
+    pub blockstates: usize,
+    pub particles_defs: usize,
+    pub particle_sprites: usize,
+    pub font_files: usize,
+    pub textures: usize,
+    /// Chaves no en_us.json (referência do que o pt_br terá) e
+    /// quantos nomes nossos ele resolveria.
+    pub lang_en_us_keys: usize,
+    pub names_resolved_en_us: usize,
+    pub has_pt_br: bool,
+    pub has_data_recipes: bool,
+    /// Models/blockstates parseados com o parser próprio.
+    pub json_parsed: usize,
+    pub json_failed: usize,
+    /// Blocos nossos mapeados (NAME_MAP) e quantos têm blockstate.
+    pub our_blocks_mapped: usize,
+    pub our_blocks_with_blockstate: usize,
+    /// Nossos nomes de bloco sem blockstate na fonte.
+    pub our_blocks_missing: Vec<&'static str>,
+    // ---- data/ (jar sem assets, ex.: zip que o David enviou) ----
+    pub data_recipe_files: usize,
+    pub data_loot_tables: usize,
+    pub data_tag_files: usize,
+    pub data_enchantments: usize,
+    pub data_worldgen_files: usize,
+    pub data_advancements: usize,
+    pub data_structures: usize,
+    /// JSON de data/ (receita/loot/tag/encantamento) parseados.
+    pub data_json_parsed: usize,
+    pub data_json_failed: usize,
+    /// Receitas reais convertidas para o nosso formato.
+    pub recipes_converted: usize,
+    pub smelting_converted: usize,
+    pub recipes_skipped: usize,
+    /// Blocos nossos mapeados com loot table de bloco na fonte.
+    pub our_blocks_with_loot: usize,
+    /// Valores de tag vistos e quantos resolvem para item nosso.
+    pub tag_values: usize,
+    pub tag_values_resolved: usize,
+    /// Loot convertido inteiro (mesmo bake da carga normal):
+    /// blocos/mobs/baús convertidos de mapeados, e tags bakeadas.
+    pub loot_blocks_converted: usize,
+    pub loot_blocks_mapped: usize,
+    pub loot_mobs_converted: usize,
+    pub loot_mobs_mapped: usize,
+    pub loot_chests_converted: usize,
+    pub loot_chests_mapped: usize,
+    pub tags_baked: usize,
+    pub tags_values_resolved: usize,
+}
+
+/// Audita um zip/jar de assets. Extrai e parseia models e
+/// blockstates (validação do parser em arquivo real); o resto é só
+/// contagem pelo índice. Nada é guardado depois da contagem.
+pub fn audit_assets(path: &Path) -> Result<AssetsAudit, String> {
+    let (mut file, entries) = zip_index(path)?;
+    let mut audit = AssetsAudit { entries_total: entries.len(), ..AssetsAudit::default() };
+    let mut blockstate_ids: HashSet<String> = HashSet::new();
+    let mut loot_block_ids: HashSet<String> = HashSet::new();
+    let mut recipe_files: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut tag_files: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut loot_files: Vec<(String, Vec<u8>)> = Vec::new();
+    let resolver = IdResolver::new();
+    for (name, entry) in &entries {
+        let normalized = name.trim_start_matches("./").trim_start_matches('/');
+        // Segmento a partir de assets/minecraft/ ou minecraft/.
+        let rel = normalized
+            .split("assets/minecraft/")
+            .last()
+            .unwrap_or(normalized);
+        let rel = rel.strip_prefix("minecraft/").unwrap_or(rel);
+        if rel == "lang/pt_br.json" {
+            audit.has_pt_br = true;
+        }
+        if normalized.contains("data/minecraft/recipe") {
+            audit.has_data_recipes = true;
+        }
+        let is_model_block = rel.starts_with("models/block/") && rel.ends_with(".json");
+        let is_model_item = rel.starts_with("models/item/") && rel.ends_with(".json");
+        let is_blockstate = rel.starts_with("blockstates/") && rel.ends_with(".json");
+        if is_model_block {
+            audit.models_block += 1;
+        } else if is_model_item {
+            audit.models_item += 1;
+        } else if is_blockstate {
+            audit.blockstates += 1;
+            if let Some(id) = rel
+                .strip_prefix("blockstates/")
+                .and_then(|r| r.strip_suffix(".json"))
+            {
+                blockstate_ids.insert(id.to_string());
+            }
+        } else if rel.starts_with("particles/") && rel.ends_with(".json") {
+            audit.particles_defs += 1;
+        } else if rel.starts_with("textures/particle/") {
+            audit.particle_sprites += 1;
+        } else if rel.starts_with("font/") || rel.starts_with("textures/font/") {
+            audit.font_files += 1;
+        } else if rel.starts_with("textures/") {
+            audit.textures += 1;
+        }
+        if is_model_block || is_model_item || is_blockstate {
+            match extract_zip_entry(&mut file, entry, MAX_RECIPE_BYTES)
+                .and_then(|bytes| parse_json(&bytes))
+            {
+                Ok(_) => audit.json_parsed += 1,
+                Err(_) => audit.json_failed += 1,
+            }
+        }
+        // data/minecraft/... (com ou sem pasta extra por cima).
+        // Só JSON de dados é lido; .class nunca é tocado.
+        let data_rel = normalized
+            .split("data/minecraft/")
+            .nth(1)
+            .filter(|_| normalized.contains("data/minecraft/"));
+        if let Some(data_rel) = data_rel {
+            let category = data_rel.split('/').next().unwrap_or("");
+            match category {
+                "recipe" | "recipes" => audit.data_recipe_files += 1,
+                "loot_table" | "loot_tables" => {
+                    audit.data_loot_tables += 1;
+                    if let Some(id) = data_rel
+                        .strip_prefix("loot_table/blocks/")
+                        .or_else(|| data_rel.strip_prefix("loot_tables/blocks/"))
+                        .and_then(|r| r.strip_suffix(".json"))
+                    {
+                        loot_block_ids.insert(id.to_string());
+                    }
+                }
+                "tags" => audit.data_tag_files += 1,
+                "enchantment" => audit.data_enchantments += 1,
+                "worldgen" => audit.data_worldgen_files += 1,
+                "advancement" | "advancements" => audit.data_advancements += 1,
+                "structure" | "structures" => audit.data_structures += 1,
+                _ => {}
+            }
+            if data_rel.ends_with(".json")
+                && matches!(
+                    category,
+                    "recipe" | "recipes" | "loot_table" | "loot_tables" | "tags" | "enchantment"
+                )
+            {
+                match extract_zip_entry(&mut file, entry, 8 * 1024 * 1024)
+                    .and_then(|bytes| parse_json(&bytes).map(|json| (bytes, json)))
+                {
+                    Ok((bytes, json)) => {
+                        audit.data_json_parsed += 1;
+                        if matches!(category, "recipe" | "recipes") {
+                            recipe_files.push((data_rel.to_string(), bytes.clone()));
+                        }
+                        if category == "tags" {
+                            if let Some(key) = data_rel
+                                .strip_prefix("tags/")
+                                .and_then(|r| r.strip_suffix(".json"))
+                            {
+                                if matches!(
+                                    key.split('/').next(),
+                                    Some("block" | "item" | "entity_type")
+                                ) {
+                                    tag_files.push((key.to_string(), bytes.clone()));
+                                }
+                            }
+                        }
+                        if matches!(category, "loot_table" | "loot_tables") {
+                            let key = data_rel
+                                .strip_prefix("loot_table/")
+                                .or_else(|| data_rel.strip_prefix("loot_tables/"))
+                                .and_then(|r| r.strip_suffix(".json"));
+                            if let Some(key) = key {
+                                if matches!(
+                                    key.split('/').next(),
+                                    Some("blocks" | "entities" | "chests")
+                                ) {
+                                    loot_files.push((key.to_string(), bytes.clone()));
+                                }
+                            }
+                        }
+                        if category == "tags" {
+                            if let Some(values) =
+                                json.get("values").and_then(Json::as_arr)
+                            {
+                                for value in values {
+                                    let id = match value {
+                                        Json::Str(id) => Some(id.as_str()),
+                                        Json::Obj(_) => {
+                                            value.get("id").and_then(Json::as_str)
+                                        }
+                                        _ => None,
+                                    };
+                                    if let Some(id) = id {
+                                        if id.starts_with('#') {
+                                            continue;
+                                        }
+                                        audit.tag_values += 1;
+                                        let bare =
+                                            id.strip_prefix("minecraft:").unwrap_or(id);
+                                        if resolver.by_vanilla_id.contains_key(bare) {
+                                            audit.tag_values_resolved += 1;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Err(_) => audit.data_json_failed += 1,
+                }
+            }
+        }
+        if rel == "lang/en_us.json" {
+            if let Ok(bytes) = extract_zip_entry(&mut file, entry, MAX_LANG_BYTES) {
+                let mut probe = VanillaData::default();
+                if bake_lang(&mut probe, &bytes).is_ok() {
+                    audit.lang_en_us_keys = probe.lang_keys_total;
+                    audit.names_resolved_en_us = probe.names_resolved();
+                }
+            }
+        }
+    }
+    // Receitas/loot reais convertidos (mesmo bake da carga
+    // normal: tags primeiro, depois receitas, depois loot).
+    {
+        let base = IdResolver::new();
+        let tag_bake = bake_tags(&tag_files, &base);
+        audit.tags_baked = tag_bake.by_key.len();
+        audit.tags_values_resolved = tag_bake.values_resolved;
+        let resolver = base.with_tags(std::rc::Rc::new(tag_bake));
+        if !recipe_files.is_empty() {
+            let mut probe = VanillaData::default();
+            bake_recipes(&mut probe, &recipe_files, &resolver);
+            audit.recipes_converted = probe.recipes.len();
+            audit.smelting_converted = probe.smelting.len();
+            audit.recipes_skipped = probe.recipes_skipped;
+        }
+        if !loot_files.is_empty() {
+            let loot = crate::vanilla_loot::bake_loot(&loot_files, &resolver);
+            audit.loot_blocks_converted = loot.blocks_converted;
+            audit.loot_blocks_mapped = loot.blocks_mapped;
+            audit.loot_mobs_converted = loot.mobs_converted;
+            audit.loot_mobs_mapped = loot.mobs_mapped;
+            audit.loot_chests_converted = loot.chests_converted;
+            audit.loot_chests_mapped = loot.chests_mapped;
+        }
+    }
+    // Cobertura dos nossos blocos: id vanilla do NAME_MAP tem
+    // blockstate/loot na fonte?
+    let mut seen_ids: HashSet<&str> = HashSet::new();
+    for (our_name, keys) in NAME_MAP {
+        for key in *keys {
+            if let Some(id) = key.strip_prefix("block.minecraft.") {
+                if !seen_ids.insert(id) {
+                    continue;
+                }
+                audit.our_blocks_mapped += 1;
+                if loot_block_ids.contains(id) {
+                    audit.our_blocks_with_loot += 1;
+                }
+                if blockstate_ids.contains(id) {
+                    audit.our_blocks_with_blockstate += 1;
+                } else {
+                    audit.our_blocks_missing.push(our_name);
+                }
+                break;
+            }
+        }
+    }
+    Ok(audit)
+}

@@ -1,0 +1,5107 @@
+//! HUD detalhado (geometria pura em coordenadas NDC, sem GPU): mira,
+//! hotbar, vida/fome/XP/ar, efeitos e telas de inventário.
+//!
+//! Tudo é desenho próprio por código, sem asset de terceiros
+//! embutido: os ícones de item são pixel-art 16x16 (padrões de
+//! caracteres abaixo) ou miniatura isométrica de bloco — ou, se
+//! houver pacote de texturas externo local (`texpack`), a imagem
+//! dele rasterizada do mesmo jeito. Tudo vira quads
+//! coloridos com runs horizontais fundidos (um quad por trecho de
+//! mesma cor na linha). Ícone procedural custa ~150-400 vértices;
+//! ícone do pacote, até 1536 (16×16 sem runs) — o buffer de HUD do
+//! render tem 262144 vértices para o baú cheio com pacote caber.
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HudVertex {
+    /// Posição NDC: x/y em -1..1, origem no centro, y para cima.
+    pub position: [f32; 2],
+    pub color: [f32; 4],
+}
+
+/// Retângulo NDC `(x0, y0, x1, y1)` (y0 embaixo, y1 em cima).
+pub type Rect = (f32, f32, f32, f32);
+
+fn push_quad(verts: &mut Vec<HudVertex>, x0: f32, y0: f32, x1: f32, y1: f32, color: [f32; 4]) {
+    let corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y0), (x1, y1), (x0, y1)];
+    verts.extend(corners.map(|(x, y)| HudVertex { position: [x, y], color }));
+}
+
+fn push_tri(verts: &mut Vec<HudVertex>, a: (f32, f32), b: (f32, f32), c: (f32, f32), color: [f32; 4]) {
+    verts.extend([a, b, c].map(|(x, y)| HudVertex { position: [x, y], color }));
+}
+
+/// Polígono convexo como leque de triângulos a partir do 1º vértice.
+fn push_poly(verts: &mut Vec<HudVertex>, pts: &[(f32, f32)], color: [f32; 4]) {
+    for i in 1..pts.len().saturating_sub(1) {
+        push_tri(verts, pts[0], pts[i], pts[i + 1], color);
+    }
+}
+
+/// Polígono convexo com cor por vértice (gradiente interpolado pelo
+/// shader): é o que dá volume 3D às faces do bloco isométrico —
+/// luz no vértice de cima, sombra descendo para a base da face.
+fn push_poly_gradient(verts: &mut Vec<HudVertex>, pts: &[((f32, f32), [f32; 4])]) {
+    for i in 1..pts.len().saturating_sub(1) {
+        for (pos, color) in [pts[0], pts[i], pts[i + 1]] {
+            verts.push(HudVertex { position: [pos.0, pos.1], color });
+        }
+    }
+}
+
+/// Segmento grosso (aresta iluminada do cubo isométrico).
+fn push_line(verts: &mut Vec<HudVertex>, a: (f32, f32), b: (f32, f32), width: f32, color: [f32; 4]) {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let len = (dx * dx + dy * dy).sqrt().max(1e-6);
+    let (nx, ny) = (-dy / len * width / 2.0, dx / len * width / 2.0);
+    push_poly(
+        verts,
+        &[
+            (a.0 + nx, a.1 + ny),
+            (b.0 + nx, b.1 + ny),
+            (b.0 - nx, b.1 - ny),
+            (a.0 - nx, a.1 - ny),
+        ],
+        color,
+    );
+}
+
+/// Retângulo sólido em NDC (telas da casca: título, pausa, mundos...).
+/// Geometria pura no mesmo pipeline do HUD, sem asset de terceiros.
+pub fn push_rect(
+    verts: &mut Vec<HudVertex>,
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+    color: [f32; 4],
+) {
+    push_quad(verts, x0, y0, x1, y1, color);
+}
+
+// ---- cores derivadas (sombreamento consistente dos ícones) ----
+
+fn shade(color: [f32; 4], factor: f32) -> [f32; 4] {
+    [
+        (color[0] * factor).clamp(0.0, 1.0),
+        (color[1] * factor).clamp(0.0, 1.0),
+        (color[2] * factor).clamp(0.0, 1.0),
+        color[3],
+    ]
+}
+
+/// Clareia em direção ao branco (`t` 0..1).
+fn tint(color: [f32; 4], t: f32) -> [f32; 4] {
+    let t = t.clamp(0.0, 1.0);
+    [
+        color[0] + (1.0 - color[0]) * t,
+        color[1] + (1.0 - color[1]) * t,
+        color[2] + (1.0 - color[2]) * t,
+        color[3],
+    ]
+}
+
+fn with_alpha(color: [f32; 4], alpha: f32) -> [f32; 4] {
+    [color[0], color[1], color[2], alpha]
+}
+
+/// Contorno escuro derivado da cor principal (nunca preto puro:
+/// mantém um pouco do matiz, como contorno de pixel-art).
+fn outline_of(color: [f32; 4]) -> [f32; 4] {
+    let d = shade(color, 0.22);
+    [d[0] * 0.7 + 0.03, d[1] * 0.7 + 0.025, d[2] * 0.7 + 0.035, color[3].max(0.95)]
+}
+
+// ---- identidade do ícone de item ----
+
+/// Que desenho um item ganha no slot. A cor principal continua em
+/// `SlotView::color` (cor média do `ItemDef`); `SlotView::accent` é
+/// a cor secundária opcional (topo do bloco de grama, líquido do
+/// balde/poção, folha da maçã, emblema do livro...) e
+/// `SlotView::tile` serve de semente determinística dos speckles do
+/// bloco. Sem accent, cada ícone usa um padrão sensato próprio.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum IconKind {
+    /// Slot vazio (só desenha se houver cor: legado vira bloco).
+    #[default]
+    Empty,
+    /// Miniatura isométrica 3D (3 faces sombreadas + speckles).
+    Block,
+    Pickaxe,
+    Axe,
+    Sword,
+    Shovel,
+    Hoe,
+    Apple,
+    Bread,
+    /// Bife/carne (porco, carneiro, carne podre...).
+    Meat,
+    /// Coxa de frango (carne + osso).
+    Drumstick,
+    Carrot,
+    /// Barra/lingote de metal.
+    Ingot,
+    /// Gema lapidada (diamante, esmeralda, ametista...).
+    Gem,
+    /// Montinho de pó com faíscas (redstone, blaze, minério moído).
+    Dust,
+    Stick,
+    /// Pepitas/fragmentos pequenos agrupados.
+    Nugget,
+    /// Pedaço bruto de minério/carvão com veios.
+    Chunk,
+    Bucket,
+    /// Frasco de poção/garrafa (líquido = accent ou cor principal).
+    Potion,
+    Book,
+    Helmet,
+    Chestplate,
+    Leggings,
+    Boots,
+    Bow,
+    Arrow,
+    Egg,
+    Bone,
+    Paper,
+    /// Muda/semente/planta.
+    Plant,
+    /// Célula/componente tech com núcleo brilhante.
+    Cell,
+    /// Placa de metal prensada com rebites (tech).
+    Plate,
+    /// Bobina de fio de cobre (tech).
+    Wire,
+    /// Máquina tech/cinética: carcaça com painel, respiro e luz.
+    Machine,
+    /// Cabo/conduíte: tubo diagonal com anéis.
+    Conduit,
+    /// Armazenamento digital: painel com tela e grade de células.
+    Storage,
+    /// Engrenagem cinética.
+    Gear,
+    /// Eixo de transmissão com colares.
+    Shaft,
+    /// Correia transportadora com roletes.
+    Belt,
+    /// Roda d'água com pás.
+    Wheel,
+    /// Manivela manual.
+    Crank,
+    /// Tocha (chama + cabo) — sem pacote não vira cubo genérico.
+    Torch,
+    /// Fallback bonito: amuleto redondo com estrela.
+    Generic,
+}
+
+/// Tipo de ferramenta simplificado para classificação (espelha o
+/// `ToolKind` do item sem acoplar o HUD ao registro de itens).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToolKindHint {
+    Pickaxe,
+    Axe,
+    Sword,
+    Shovel,
+    Hoe,
+    Other,
+}
+
+/// Peça de armadura simplificada para classificação.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArmorKindHint {
+    Helmet,
+    Chestplate,
+    Leggings,
+    Boots,
+}
+
+/// Dados simples para classificar o ícone, preenchidos pelo
+/// coordenador a partir do `ItemDef`:
+///
+/// ```text
+/// IconHints {
+///     name: def.name,                       // ex. "picareta de ferro"
+///     places_block: def.places.is_some(),
+///     tool: def.tool.map(|t| match t.kind { ToolKind::Pickaxe => ToolKindHint::Pickaxe, ... }),
+///     armor: def.armor.map(|a| match a.slot { ArmorSlot::Helmet => ArmorKindHint::Helmet, ... }),
+///     is_food: def.food.is_some(),
+///     tile: def.tile,
+/// }
+/// ```
+///
+/// E no `SlotView`: `icon: classify_icon(hints)`, `tile: def.tile`,
+/// `accent:` opcional (ex. grama: verde do topo; balde de água/lava e
+/// poções: cor do líquido — se omitido, usa a cor principal).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct IconHints<'a> {
+    pub name: &'a str,
+    pub places_block: bool,
+    pub tool: Option<ToolKindHint>,
+    pub armor: Option<ArmorKindHint>,
+    pub is_food: bool,
+    pub tile: u16,
+}
+
+/// Classificação pura item -> ícone. Prioridade: ferramenta e
+/// armadura (pelo tipo), depois nomes especiais (balde, poção,
+/// barra, pó... mesmo quando o item também coloca bloco, como o pó
+/// de redstone), comida pelo nome, bloco colocável e, por fim, o
+/// fallback genérico. Nomes são os do registro (minúsculos, sem
+/// acento: "maca", "pao", "pocao de cura", "barra de ferro"...).
+pub fn classify_icon(hints: IconHints) -> IconKind {
+    if let Some(tool) = hints.tool {
+        return match tool {
+            ToolKindHint::Pickaxe => IconKind::Pickaxe,
+            ToolKindHint::Axe => IconKind::Axe,
+            ToolKindHint::Sword => IconKind::Sword,
+            ToolKindHint::Shovel => IconKind::Shovel,
+            ToolKindHint::Hoe => IconKind::Hoe,
+            ToolKindHint::Other => IconKind::Generic,
+        };
+    }
+    if let Some(armor) = hints.armor {
+        return match armor {
+            ArmorKindHint::Helmet => IconKind::Helmet,
+            ArmorKindHint::Chestplate => IconKind::Chestplate,
+            ArmorKindHint::Leggings => IconKind::Leggings,
+            ArmorKindHint::Boots => IconKind::Boots,
+        };
+    }
+    let name = hints.name;
+    let has = |needle: &str| name.contains(needle);
+    // Item de bloco de minério é cubo (isométrico com o tile do
+    // minério), não a gema/material que ele dropa — sem isto,
+    // "minerio de diamante/esmeralda/lapis" caía no ícone de gema e
+    // "minerio de carvao" no de pedaço.
+    if hints.places_block && name.starts_with("minerio de") {
+        return IconKind::Block;
+    }
+    // Ferramentas/armadura pelo nome (se o tipo não veio).
+    if has("picareta") {
+        return IconKind::Pickaxe;
+    }
+    if has("machado") {
+        return IconKind::Axe;
+    }
+    if has("espada") {
+        return IconKind::Sword;
+    }
+    if has("pa de") {
+        return IconKind::Shovel;
+    }
+    if has("enxada") {
+        return IconKind::Hoe;
+    }
+    if has("capacete") {
+        return IconKind::Helmet;
+    }
+    if has("peitoral") {
+        return IconKind::Chestplate;
+    }
+    if has("calca") {
+        return IconKind::Leggings;
+    }
+    if has("bota") {
+        return IconKind::Boots;
+    }
+    // Especiais pelo nome (antes de bloco/comida genéricos).
+    if has("tocha") {
+        return IconKind::Torch;
+    }
+    if has("balde") {
+        return IconKind::Bucket;
+    }
+    if has("pocao") || has("garrafa") {
+        return IconKind::Potion;
+    }
+    if has("livro") {
+        return IconKind::Book;
+    }
+    if has("arco") && !has("arco-iris") {
+        return IconKind::Bow;
+    }
+    if has("flecha") {
+        return IconKind::Arrow;
+    }
+    if has("graveto") || has("vara de") {
+        return IconKind::Stick;
+    }
+    if has("pepita") {
+        return IconKind::Nugget;
+    }
+    if has("barra de") || has("lingote") {
+        return IconKind::Ingot;
+    }
+    if has("po de") || has("po luminoso") || has("acucar") {
+        return IconKind::Dust;
+    }
+    if has("diamante") || has("esmeralda") || has("ametista") || has("quartzo") || has("lapis") {
+        return IconKind::Gem;
+    }
+    if has("celula de armazenamento") || has("circuito") || has("chip") {
+        return IconKind::Cell;
+    }
+    // Tech/cinética/digital próprios (v7): desenho dedicado em vez
+    // de cubo genérico — era a diferença gritante para os ícones
+    // vanilla na grade criativa (foto do David, 2026-12-12).
+    if has("placa de") {
+        return IconKind::Plate;
+    }
+    if has("fio de") {
+        return IconKind::Wire;
+    }
+    if has("cabo de") || has("conduite") {
+        return IconKind::Conduit;
+    }
+    if has("controlador") || has("drive") || has("terminal") || has("interface") || has("cpu") {
+        return IconKind::Storage;
+    }
+    if has("engrenagem") {
+        return IconKind::Gear;
+    }
+    if has("eixo") {
+        return IconKind::Shaft;
+    }
+    if has("correia") {
+        return IconKind::Belt;
+    }
+    if has("roda dagua") {
+        return IconKind::Wheel;
+    }
+    if has("manivela") {
+        return IconKind::Crank;
+    }
+    if has("gerador")
+        || has("bateria")
+        || has("triturador")
+        || has("fornalha eletrica")
+        || has("compressor")
+        || has("motor")
+        || has("moedor")
+        || has("prensa")
+        || has("misturador")
+        || has("serraria")
+        || has("caixa de transmissao")
+    {
+        return IconKind::Machine;
+    }
+    if has("carvao") || has("bruto") || has("pedra lascada") || has("pederneira") {
+        return IconKind::Chunk;
+    }
+    if has("osso") {
+        return IconKind::Bone;
+    }
+    if has("papel") || has("mapa") {
+        return IconKind::Paper;
+    }
+    if has("muda") || has("semente") || has("flor") || has("trigo") {
+        return IconKind::Plant;
+    }
+    // Comida pelo nome (vale mesmo sem `food`, ex. fruta do coro).
+    if has("maca") || has("fruta") {
+        return IconKind::Apple;
+    }
+    if has("pao") {
+        return IconKind::Bread;
+    }
+    if has("cenoura") {
+        return IconKind::Carrot;
+    }
+    if has("frango") || has("coxa") {
+        return IconKind::Drumstick;
+    }
+    if has("ovo") && !has("dragao") {
+        return IconKind::Egg;
+    }
+    if has("porco") || has("carneiro") || has("carne") || has("bife") || has("peixe") {
+        return IconKind::Meat;
+    }
+    if hints.is_food {
+        return IconKind::Meat;
+    }
+    if hints.places_block {
+        return IconKind::Block;
+    }
+    IconKind::Generic
+}
+
+// ---- pixel-art 16x16 dos ícones ----
+//
+// Legenda da paleta (relativa à cor principal/secundária do item):
+//   K contorno escuro derivado   P principal      p principal escura
+//   L principal clara (brilho)   W branco especular
+//   A secundária (accent)        a secundária escura
+//   H cabo de madeira            h madeira escura
+//   S metal claro                s metal escuro
+//   B osso/papel creme           b creme sombreado
+//   . transparente
+// Desenho próprio, grade 16x16, contorno + sombreamento em todos.
+
+const ICON_SWORD: [&str; 16] = [
+    "..............K.",
+    ".............KLK",
+    "............KLLK",
+    "...........KLLpK",
+    "..........KLLpK.",
+    ".........KLLpK..",
+    "........KLLpK...",
+    ".......KLLpK....",
+    "..K....KLLpK....",
+    "...KAAKLLpK.....",
+    "....KAAKpK......",
+    "...KhHK.........",
+    "..KhHK..........",
+    ".KhHK...........",
+    "KhHK............",
+    "KKKK............",
+];
+const ICON_PICKAXE: [&str; 16] = [
+    "...KKKKKKKKK....",
+    ".KKLLPPPPPPPpKK.",
+    "KLLK.KKKKKKK.KpK",
+    "KpK.....HH...KpK",
+    "KK.....HHh....KK",
+    "......HHh.......",
+    ".....HHh........",
+    "....HHh.........",
+    "...HHh..........",
+    "..HHh...........",
+    ".HHh............",
+    "KhHK............",
+    "KKKK............",
+    "................",
+    "................",
+    "................",
+];
+const ICON_AXE: [&str; 16] = [
+    "......KKKKKKKK..",
+    ".....KLLPPPPPPK.",
+    "....KLLPPPPPPpK.",
+    "....KLPp...KPPK.",
+    "...KHHK....KPPK.",
+    "...HHhK...KPPpK.",
+    "..HHh.KKKKPPpK..",
+    "..HHh...KKKKK...",
+    ".HHh............",
+    ".HHh............",
+    "HHh.............",
+    "HHh.............",
+    "KhK.............",
+    "KKK.............",
+    "................",
+    "................",
+];
+const ICON_SHOVEL: [&str; 16] = [
+    "..........KKKK..",
+    ".........KLLPPK.",
+    "........KLLPPpK.",
+    ".......KLLPPppK.",
+    ".......KLPPppK..",
+    "......KPPppK....",
+    "......KKpKK.....",
+    ".....HHh........",
+    "....HHh.........",
+    "...HHh..........",
+    "..HHh...........",
+    ".HHh............",
+    "KhHK............",
+    "KKKK............",
+    "................",
+    "................",
+];
+const ICON_HOE: [&str; 16] = [
+    "....KKKKKKKKKK..",
+    "...KLLPPPPPPPpK.",
+    "...KLPp......KpK",
+    "...KKK.......KK.",
+    "...HHh..........",
+    "..HHh...........",
+    "..HHh...........",
+    ".HHh............",
+    ".HHh............",
+    "HHh.............",
+    "HHh.............",
+    "KhK.............",
+    "KKK.............",
+    "................",
+    "................",
+    "................",
+];
+const ICON_APPLE: [&str; 16] = [
+    ".......Kh.......",
+    "......Kh..KKK...",
+    "......h..KAAAK..",
+    ".....KKKKKaaK...",
+    "...KKLLPPPPKK...",
+    "..KLWPPPPPPpK...",
+    ".KLWPPPPPPppK...",
+    ".KLPPPPPPpppK...",
+    ".KPPPPPPppppK...",
+    ".KPPPPPPppppK...",
+    "..KPPPPppppK....",
+    "..KPPPPppppK....",
+    "...KPPppppK.....",
+    "...KKppppKK.....",
+    "....KKKKKK......",
+    "................",
+];
+const ICON_BREAD: [&str; 16] = [
+    "................",
+    "....KKKKKKKK....",
+    "..KKLLLLLLLLKK..",
+    ".KLLPPPPPPPPpK..",
+    ".KLPaPPaPPaPpK..",
+    "KLPPaPPaPPaPPpK.",
+    "KPPPPPPPPPPPPpK.",
+    "KPPPPPPPPPPPPpK.",
+    ".KPPPPPPPPPPpK..",
+    ".KpPPPPPPPPppK..",
+    "..KpppppppppK...",
+    "...KKKKKKKKK....",
+    "................",
+    "................",
+    "................",
+    "................",
+];
+const ICON_MEAT: [&str; 16] = [
+    "................",
+    ".....KKKKKK.....",
+    "...KKLLPPPPKK...",
+    "..KLWPPPPPPPpK..",
+    ".KLPPKKKKKKPppK.",
+    ".KPPKBBBBBBKppK.",
+    "KPPKBWWBBBbbKppK",
+    "KPPKBBBBBBbbKppK",
+    ".KPPKKKKKKKppK..",
+    ".KpPPPPPPpppK...",
+    "..KppPPPPppK....",
+    "...KKppppKK.....",
+    ".....KKKKK......",
+    "................",
+    "................",
+    "................",
+];
+const ICON_DRUMSTICK: [&str; 16] = [
+    ".......KKKKK....",
+    ".....KKLLPPPK...",
+    "....KLWPPPPPpK..",
+    "...KLPPPPPPppK..",
+    "...KPPPPPPpppK..",
+    "...KPPPPppppK...",
+    "....KPPppppK....",
+    "....KKpppKK.....",
+    "...KBbKKK.......",
+    "..KBBbK.........",
+    ".KBBbK..........",
+    "KBBK.KBK........",
+    "KBbKKBbK........",
+    ".KKKKKK.........",
+    "................",
+    "................",
+];
+const ICON_CARROT: [&str; 16] = [
+    "....KAK.KAK.....",
+    "...KAAK.KAAK....",
+    "....KAKAK.......",
+    ".....KKK........",
+    "...KKLLPPK......",
+    "..KLWPPPPpK.....",
+    "..KPPaPPppK.....",
+    "...KPPPPpK......",
+    "...KPaPPpK......",
+    "....KPPpK.......",
+    "....KPPK........",
+    ".....KpK........",
+    ".....KK.........",
+    "................",
+    "................",
+    "................",
+];
+const ICON_INGOT: [&str; 16] = [
+    "................",
+    "................",
+    "....KKKKKKKK....",
+    "...KLLLLLLLLK...",
+    "..KLLWWLLLLLpK..",
+    ".KLLLLLLLLLLppK.",
+    ".KKKKKKKKKKKKpK.",
+    "KPPPPPPPPPPPPppK",
+    "KPLPPPPPPPPPpppK",
+    "KPPPPPPPPPPppppK",
+    ".KppppppppppppK.",
+    "..KKKKKKKKKKKK..",
+    "................",
+    "................",
+    "................",
+    "................",
+];
+const ICON_GEM: [&str; 16] = [
+    "................",
+    "...KKKKKKKKKK...",
+    "..KLLLLWWLLLLK..",
+    ".KLLPPPPPPPPpK..",
+    ".KKKKKKKKKKKKK..",
+    "..KLLPAAAAppK...",
+    "..KLPPAAAAApK...",
+    "...KPPAAAApK....",
+    "...KPAAAAppK....",
+    "....KAAAApK.....",
+    "....KAAApK......",
+    ".....KApK.......",
+    ".....KKK........",
+    "................",
+    "................",
+    "................",
+];
+const ICON_DUST: [&str; 16] = [
+    "..W......W......",
+    ".....W.......W..",
+    "..K.....K.......",
+    ".......KKK......",
+    ".....KKLLLKK....",
+    "....KLLPPPpK....",
+    "...KLWPPPPPpK...",
+    "..KLPPPPPPppK...",
+    ".KLPPaPPPPpppK..",
+    ".KPPPPPPPPpppK..",
+    "KPPaPPPPaPPpppK.",
+    "KpppppppppppppK.",
+    ".KKKKKKKKKKKKK..",
+    "................",
+    "................",
+    "................",
+];
+const ICON_STICK: [&str; 16] = [
+    ".............KK.",
+    "............KhHK",
+    "...........KhHK.",
+    "......KK..KhHK..",
+    ".....KhHKKHHK...",
+    "....KhHHHK......",
+    "...KhHHK........",
+    "..KhHHK.........",
+    ".KhHHK..........",
+    ".KhHK...........",
+    "KhHK............",
+    "KhHK............",
+    "KKK.............",
+    "................",
+    "................",
+    "................",
+];
+const ICON_NUGGET: [&str; 16] = [
+    "................",
+    "................",
+    "....KKK....KK...",
+    "...KLLPK..KLLK..",
+    "..KLWPPpK.KPpK..",
+    "..KPPPPpKKKK....",
+    "...KpppK........",
+    "......KKKKK.....",
+    "..KKK.KLLPPK....",
+    ".KLLPKLWPPppK...",
+    ".KPppKPPPPppK...",
+    "..KKK.KppppK....",
+    ".......KKKK.....",
+    "................",
+    "................",
+    "................",
+];
+const ICON_CHUNK: [&str; 16] = [
+    "................",
+    ".....KKKKK......",
+    "...KKLLPPPpKK...",
+    "..KLWPPPPPPppK..",
+    ".KLPPaPPPPaPpK..",
+    ".KPPPPPPPPpppK..",
+    "KPPaPPPPPPaPppK.",
+    "KPPPPPaPPPPpppK.",
+    ".KPPPPPPPPpppK..",
+    ".KpPPaPPPPppK...",
+    "..KppppppppK....",
+    "...KKKKKKKK.....",
+    "................",
+    "................",
+    "................",
+    "................",
+];
+const ICON_BUCKET: [&str; 16] = [
+    "....KKKKKKKK....",
+    "..KKsSSSSSSsKK..",
+    ".KsK.KAAAAK.KsK.",
+    ".KsK.KAAAAK.KsK.",
+    "..KKKKKKKKKKKK..",
+    "..KSSSSSSSSsK...",
+    "..KSWSSSSSSsK...",
+    "..KSWSSSSSSsK...",
+    "...KSSSSSSsK....",
+    "...KSSSSSSsK....",
+    "...KsSSSSssK....",
+    "....KssssssK....",
+    "....KKKKKKKK....",
+    "................",
+    "................",
+    "................",
+];
+const ICON_POTION: [&str; 16] = [
+    "......KKKK......",
+    "......KhhK......",
+    "......KKKK......",
+    ".....KSSSSK.....",
+    ".....KS..SK.....",
+    "....KS....SK....",
+    "...KS.KKKK.SK...",
+    "..KS.KAAAAK.SK..",
+    "..K.KAWAAaaK.K..",
+    ".KS.KAAAAaaK.SK.",
+    ".K.KAAAAAaaaK.K.",
+    ".K.KAAWAAaaaK.K.",
+    "..K.KAAAAaaaK.K.",
+    "..KSKaaaaaaKSK..",
+    "...KKKKKKKKKK...",
+    "................",
+];
+const ICON_BOOK: [&str; 16] = [
+    "..KKKKKKKKKKK...",
+    ".KLLPPPPPPPPKBB.",
+    ".KLPpPPPPPPpKBb.",
+    ".KPp.KKKK.pKBb..",
+    ".KPp.KAAK.pKBb..",
+    ".KPpKAAAAKpKBb..",
+    ".KPp.KAAK.pKBb..",
+    ".KPp.KKKK.pKBb..",
+    ".KPpPPPPPPpKBb..",
+    ".KpppppppppKBb..",
+    ".KpppppppppKBB..",
+    "..KKKKKKKKKKK...",
+    "................",
+    "................",
+    "................",
+    "................",
+];
+const ICON_HELMET: [&str; 16] = [
+    "....KKKKKKKK....",
+    "..KKLLPPPPPPKK..",
+    ".KLWPPPPPPPPpK..",
+    ".KLPPPPPPPPppK..",
+    ".KPPPPPPPPpppK..",
+    ".KPPKKKKKKpppK..",
+    ".KPK......KpK...",
+    ".KPK.KAAK.KpK...",
+    ".KPK.KAAK.KpK...",
+    "..KK.KAAK.KK....",
+    "....KKKKKK......",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+];
+const ICON_CHESTPLATE: [&str; 16] = [
+    ".KKK........KKK.",
+    "KLLPK.KKKK.KPpK.",
+    "KLPPKKLLLLKKPpK.",
+    ".KPPPPPPPPPPpK..",
+    "..KLPPPPPPppK...",
+    "..KPPKAAKPPpK...",
+    "..KPPKAAKPPpK...",
+    "..KPPPPPPPPpK...",
+    "..KPPPPPPPPpK...",
+    "..KpPPPPPPppK...",
+    "..KppppppppK....",
+    "...KKKKKKKK.....",
+    "................",
+    "................",
+    "................",
+    "................",
+];
+const ICON_LEGGINGS: [&str; 16] = [
+    "..KKKKKKKKKKK...",
+    "..KLLPPPPPPpK...",
+    "..KLPPPPPPppK...",
+    "..KPPPPPPpppK...",
+    "..KPPPKKpppK....",
+    "..KPPK.KppK.....",
+    "..KPPK.KppK.....",
+    "..KPPK.KppK.....",
+    "..KPPK.KppK.....",
+    "..KpPK.KppK.....",
+    "..KppK.KppK.....",
+    "..KKKK.KKKK.....",
+    "................",
+    "................",
+    "................",
+    "................",
+];
+const ICON_BOOTS: [&str; 16] = [
+    "..KKKK...KKKK...",
+    "..KLLPK..KLLPK..",
+    "..KLPPK..KLPPK..",
+    "..KPPpK..KPPpK..",
+    "..KPPpK..KPPpK..",
+    "..KPPpK..KPPpK..",
+    "..KPPpKK.KPPpKK.",
+    "..KPPpppKKPppppK",
+    "..KpppppppppppK.",
+    "..KKKKKKKKKKKKK.",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+];
+const ICON_BOW: [&str; 16] = [
+    ".....KK.........",
+    "...KKLLK....K...",
+    "..KLPPK....K....",
+    ".KLPPK....K.....",
+    ".KPPK....K......",
+    "KPPK....K.......",
+    "KPPK...K........",
+    "KpPK..K.........",
+    "KpPK.K..........",
+    "KppK.K..........",
+    "KppK..K.........",
+    "KppK...K........",
+    ".KppK....K......",
+    "..KppK....K.....",
+    "...KKLLK....K...",
+    ".....KK.........",
+];
+const ICON_ARROW: [&str; 16] = [
+    ".............KK.",
+    "............KSSK",
+    "...........KSSsK",
+    "..........KSsK..",
+    ".........KHK....",
+    "........KHK.....",
+    ".......KHK......",
+    "......KHK.......",
+    ".....KHK........",
+    "....KHK.........",
+    "...KHK..........",
+    ".KAAKHK.........",
+    "KAAAAK..........",
+    "KAAK.KAAK.......",
+    ".KK..KAAK.......",
+    "......KK........",
+];
+const ICON_EGG: [&str; 16] = [
+    "......KKKK......",
+    "....KKLLLLKK....",
+    "...KLWPPPPpK....",
+    "...KLPPaPPpK....",
+    "..KLPPPPPPppK...",
+    "..KPPaPPPPppK...",
+    "..KPPPPPaPppK...",
+    "..KPPPPPPpppK...",
+    "..KpPPaPPppK....",
+    "...KppppppK.....",
+    "....KKKKKK......",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+];
+const ICON_BONE: [&str; 16] = [
+    "..........KKKK..",
+    ".........KBBbBK.",
+    "........KBBbK.K.",
+    ".......KBBbK....",
+    "......KBBbK.....",
+    ".....KBBbK......",
+    "....KBBbK.......",
+    "...KBBbK........",
+    "..KBBbK.........",
+    ".KBBbK..........",
+    "KBBbK.KKK.......",
+    "KBbK.KBBbK......",
+    ".KKKKBBbK.......",
+    "....KKKK........",
+    "................",
+    "................",
+];
+const ICON_PAPER: [&str; 16] = [
+    "...KKKKKKKKK....",
+    "..KBBBBBBBBBK...",
+    "..KBaaaaaaaBK...",
+    "..KBBBBBBBBBK...",
+    "..KBaaaaaBBBK...",
+    "..KBBBBBBBBBK...",
+    "..KBaaaaaaaBK...",
+    "..KBBBBBBBBBK...",
+    "..KBaaaaBBBK....",
+    "..KBBBBBBBBBK...",
+    "..KbbbbbbbbbK...",
+    "...KKKKKKKKK....",
+    "................",
+    "................",
+    "................",
+    "................",
+];
+const ICON_PLANT: [&str; 16] = [
+    "....KK....KK....",
+    "..KKAAK.KKAAK...",
+    ".KAAWAKKAAWAK...",
+    ".KAAAAKAAAAK....",
+    "..KAAKKKAAK.....",
+    "...KKKPKKK......",
+    "......KPK.......",
+    "..KK..KPK..KK...",
+    ".KAAKKKPKKKAAK..",
+    ".KAAAAKPKAAAAK..",
+    "..KAAKKPKKAAK...",
+    "...KK.KPK.KK....",
+    "......KpK.......",
+    ".....KhhK.......",
+    "....KKKKKK......",
+    "................",
+];
+const ICON_CELL: [&str; 16] = [
+    "....K.K..K.K....",
+    "...KKKKKKKKKK...",
+    "..KSSSSSSSSSsK..",
+    "..KSKKKKKKKKsK..",
+    "..KSKLLLLLLKsK..",
+    "..KSKLWAAALSKsK.",
+    "..KSKLAWAAAKsK..",
+    "..KSKAAAAAAKsK..",
+    "..KSKAAAAaaKsK..",
+    "..KSKaaaaaaKsK..",
+    "..KSKKKKKKKKsK..",
+    "..KssssssssssK..",
+    "...KKKKKKKKKK...",
+    "....K.K..K.K....",
+    "................",
+    "................",
+];
+
+const ICON_TORCH: [&str; 16] = [
+    ".......KK.......",
+    "......KAAK......",
+    ".....KAAWAK.....",
+    ".....KAWAAK.....",
+    "....KAAAAAAK....",
+    "....KALAAaAK....",
+    ".....KAAAAK.....",
+    "......KaaK......",
+    "......KHHK......",
+    "......KHhK......",
+    "......KHhK......",
+    "......KHhK......",
+    "......KHhK......",
+    "......KhhK......",
+    ".......KK.......",
+    "................",
+];
+const ICON_GENERIC: [&str; 16] = [
+    "......KKKK......",
+    "....KKLLLLKK....",
+    "...KLWPPPPpK....",
+    "..KLPPKKKPPpK...",
+    "..KPPKAAAKPpK...",
+    ".KPPKAAAAAKPpK..",
+    ".KPKAAAAAAAKpK..",
+    ".KPKAAWAAAAKpK..",
+    ".KPPKAAAAAKPpK..",
+    "..KPPKAAAKPpK...",
+    "..KpPPKKKPPpK...",
+    "...KppPPPPpK....",
+    "....KKppppKK....",
+    "......KKKK......",
+    "................",
+    "................",
+];
+
+// ---- ícones próprios tech/cinética/digital (v7) ----
+// Mesmo padrão dos vanilla: contorno escuro, luz de cima-esquerda,
+// sombra embaixo-direita, detalhe legível em 16×16. A cor principal
+// é a do item (laranja do gerador, azul do triturador...), o accent
+// é o brilho/painel.
+
+const ICON_PLATE: [&str; 16] = [
+    "................",
+    "................",
+    "...KKKKKKKKKK...",
+    "..KLLLLLLLLLLpK.",
+    ".KLLPPPPPPPPPPpK",
+    ".KLsPPPPPPPPsPpK",
+    "KPPPPPPPPPPPPPpK",
+    "KPPPPPPPPPPPPPpK",
+    "KPPPPPPPPPPPPPpK",
+    "KpPPPPPPPPPPPppK",
+    ".KpsPPPPPPPPspK.",
+    ".KppppppppppppK.",
+    "..KKKKKKKKKKKK..",
+    "................",
+    "................",
+    "................",
+];
+const ICON_WIRE: [&str; 16] = [
+    "................",
+    ".....KKKKKK.....",
+    "...KKLLLLLLKK...",
+    "..KLPPPPPPPPpK..",
+    ".KLPpKKKKKKpPpK.",
+    ".KPpK......KpPK.",
+    "KLPpK.KKKK.KpPpK",
+    "KPPpK.KLLK.KpPPK",
+    "KPPpK.KPPK.KpPPK",
+    ".KPpK.KppK.KpPK.",
+    ".KLPpK....KpPpK.",
+    "..KLPPpKKpPPpK..",
+    "...KKPPPPPPKK...",
+    ".....KKKKKK.....",
+    "................",
+    "................",
+];
+const ICON_MACHINE: [&str; 16] = [
+    "................",
+    "..KKKKKKKKKKKK..",
+    ".KLLLLLLLLLLLLpK",
+    ".KLSSSSSSSSSSspK",
+    ".KLSKKKKKKKKKspK",
+    ".KLSKAAAAAAKsspK",
+    ".KLSKAWAAAAKsspK",
+    ".KLSKAAAAaAKsspK",
+    ".KLSKKKKKKKKsspK",
+    ".KLSSSSSSSSssspK",
+    ".KLSsSsSsSsSsspK",
+    ".KLSSSSSSSSssspK",
+    ".KpppppppppppppK",
+    "..KKKKKKKKKKKKK.",
+    "................",
+    "................",
+];
+const ICON_CONDUIT: [&str; 16] = [
+    "................",
+    "..........KKKKK.",
+    ".........KLLLLpK",
+    "........KLPpPppK",
+    ".......KLPpKKK..",
+    "......KLPpK.....",
+    ".....KLPpK......",
+    "....KLPpKKKK....",
+    "...KLPpPppPpK...",
+    "..KLPpK.KKKK....",
+    ".KLPpK..........",
+    ".KPpK...........",
+    "KPpK............",
+    "KKK.............",
+    "................",
+    "................",
+];
+const ICON_STORAGE: [&str; 16] = [
+    "................",
+    "..KKKKKKKKKKKK..",
+    ".KLLLLLLLLLLLLpK",
+    ".KLKKKKKKKKKKKpK",
+    ".KLKAAAAAAAAKppK",
+    ".KLKAWAAAAAAKppK",
+    ".KLKAAAAAAaAKppK",
+    ".KLKKKKKKKKKKppK",
+    ".KLKAAKAAKAAKppK",
+    ".KLKAAKAAKAAKppK",
+    ".KLKKKKKKKKKKppK",
+    ".KLKAAKAAKAAKppK",
+    ".KppppppppppppK.",
+    "..KKKKKKKKKKKK..",
+    "................",
+    "................",
+];
+const ICON_GEAR: [&str; 16] = [
+    ".......KK.......",
+    "......KLLK......",
+    "..KK..KLLK..KK..",
+    ".KLLKKLLLLKKLpK.",
+    ".KLLLLLLLLLLLpK.",
+    "..KLLPPPPPPpK...",
+    "...KPPKKKKpK....",
+    ".KKKPK....KpKKK.",
+    ".KLLK......KpK..",
+    ".KKKPK....KpKKK.",
+    "...KPPKKKKpK....",
+    "..KPPPPPPPPpK...",
+    ".KPPPPPPPPPPPpK.",
+    ".KpPKKPPPKKpK...",
+    "..KK..KppK..KK..",
+    "......KKKK......",
+];
+const ICON_SHAFT: [&str; 16] = [
+    ".............KKK",
+    "............KLLK",
+    "...........KLLpK",
+    "..........KLPpK.",
+    ".........KLPpK..",
+    "....KKKKKLPpK...",
+    "...KLLLLPpK.....",
+    "..KLPpKKK.......",
+    ".KLPpK..........",
+    "KLPpK...........",
+    "KPpK....KKKK....",
+    "KKK....KLLLpK...",
+    "......KLPpPpK...",
+    ".....KPPpK......",
+    "....KppK........",
+    "....KKK.........",
+];
+const ICON_BELT: [&str; 16] = [
+    "................",
+    "................",
+    "................",
+    "..KKKKKKKKKKKK..",
+    ".KLLLLLLLLLLLLpK",
+    "KPPPPPPPPPPPPPpK",
+    "KpKKKKKKKKKKKKpK",
+    ".KsSKsSKsSKsSK..",
+    ".KsSKsSKsSKsSK..",
+    "..KKKKKKKKKKKK..",
+    "...s........s...",
+    "..KsK......KsK..",
+    "..KKK......KKK..",
+    "................",
+    "................",
+    "................",
+];
+const ICON_WHEEL: [&str; 16] = [
+    "......KKKK......",
+    "....KKLLLLKK....",
+    "...KLPpKKpPLK...",
+    "..KLPpK..KpPLK..",
+    ".KLPpK....KpPLK.",
+    ".KPpK..KK..KpPK.",
+    "KPPpK.KLLK.KpPPK",
+    "KPPpK.KPPK.KpPPK",
+    "KPPpK.KppK.KpPPK",
+    ".KPpK..KK..KpPK.",
+    ".KPPpK....KpPPK.",
+    "..KPPpK..KpPPK..",
+    "...KPPpKKpPPK...",
+    "....KKPPPPKK....",
+    "......KKKK......",
+    "................",
+];
+const ICON_CRANK: [&str; 16] = [
+    "................",
+    "..........KKKK..",
+    ".........KLLLLK.",
+    ".........KLHHhK.",
+    ".........KHHhK..",
+    "..........KKK...",
+    ".........KPPpK..",
+    "........KPPpK...",
+    "...KKKKKPPpK....",
+    "..KLLLLPpK......",
+    ".KLPpKKK........",
+    ".KPpK...........",
+    "KPPpK...........",
+    "KpK.............",
+    "KK..............",
+    "................",
+];
+
+fn icon_pattern(kind: IconKind) -> Option<&'static [&'static str; 16]> {
+    Some(match kind {
+        IconKind::Empty | IconKind::Block => return None,
+        IconKind::Pickaxe => &ICON_PICKAXE,
+        IconKind::Axe => &ICON_AXE,
+        IconKind::Sword => &ICON_SWORD,
+        IconKind::Shovel => &ICON_SHOVEL,
+        IconKind::Hoe => &ICON_HOE,
+        IconKind::Apple => &ICON_APPLE,
+        IconKind::Bread => &ICON_BREAD,
+        IconKind::Meat => &ICON_MEAT,
+        IconKind::Drumstick => &ICON_DRUMSTICK,
+        IconKind::Carrot => &ICON_CARROT,
+        IconKind::Ingot => &ICON_INGOT,
+        IconKind::Gem => &ICON_GEM,
+        IconKind::Dust => &ICON_DUST,
+        IconKind::Stick => &ICON_STICK,
+        IconKind::Nugget => &ICON_NUGGET,
+        IconKind::Chunk => &ICON_CHUNK,
+        IconKind::Bucket => &ICON_BUCKET,
+        IconKind::Potion => &ICON_POTION,
+        IconKind::Book => &ICON_BOOK,
+        IconKind::Helmet => &ICON_HELMET,
+        IconKind::Chestplate => &ICON_CHESTPLATE,
+        IconKind::Leggings => &ICON_LEGGINGS,
+        IconKind::Boots => &ICON_BOOTS,
+        IconKind::Bow => &ICON_BOW,
+        IconKind::Arrow => &ICON_ARROW,
+        IconKind::Egg => &ICON_EGG,
+        IconKind::Bone => &ICON_BONE,
+        IconKind::Paper => &ICON_PAPER,
+        IconKind::Plant => &ICON_PLANT,
+        IconKind::Cell => &ICON_CELL,
+        IconKind::Plate => &ICON_PLATE,
+        IconKind::Wire => &ICON_WIRE,
+        IconKind::Machine => &ICON_MACHINE,
+        IconKind::Conduit => &ICON_CONDUIT,
+        IconKind::Storage => &ICON_STORAGE,
+        IconKind::Gear => &ICON_GEAR,
+        IconKind::Shaft => &ICON_SHAFT,
+        IconKind::Belt => &ICON_BELT,
+        IconKind::Wheel => &ICON_WHEEL,
+        IconKind::Crank => &ICON_CRANK,
+        IconKind::Torch => &ICON_TORCH,
+        IconKind::Generic => &ICON_GENERIC,
+    })
+}
+
+/// Accent padrão por ícone quando o chamador não passa um.
+fn default_accent(kind: IconKind, primary: [f32; 4]) -> [f32; 4] {
+    match kind {
+        IconKind::Apple | IconKind::Carrot | IconKind::Plant => [0.30, 0.72, 0.28, primary[3]],
+        IconKind::Book => [0.95, 0.78, 0.28, primary[3]],
+        IconKind::Gem => tint(primary, 0.35),
+        IconKind::Chunk | IconKind::Egg => tint(primary, 0.45),
+        IconKind::Paper => [0.45, 0.42, 0.38, primary[3]],
+        IconKind::Arrow => [0.85, 0.30, 0.28, primary[3]],
+        IconKind::Torch => [0.98, 0.62, 0.16, primary[3]],
+        IconKind::Generic | IconKind::Cell | IconKind::Machine | IconKind::Storage => tint(primary, 0.30),
+        // Balde/poção: líquido é a própria cor principal do item.
+        _ => primary,
+    }
+}
+
+fn palette_color(ch: char, primary: [f32; 4], accent: [f32; 4]) -> Option<[f32; 4]> {
+    Some(match ch {
+        '.' | ' ' => return None,
+        'K' => outline_of(primary),
+        'P' => primary,
+        'p' => shade(primary, 0.62),
+        'L' => tint(primary, 0.38),
+        'W' => [1.0, 1.0, 1.0, primary[3]],
+        'A' => accent,
+        'a' => shade(accent, 0.60),
+        'H' => [0.62, 0.45, 0.26, primary[3]],
+        'h' => [0.42, 0.29, 0.16, primary[3]],
+        'S' => [0.78, 0.80, 0.85, primary[3]],
+        's' => [0.48, 0.50, 0.56, primary[3]],
+        'B' => [0.93, 0.89, 0.78, primary[3]],
+        'b' => [0.72, 0.66, 0.54, primary[3]],
+        _ => primary,
+    })
+}
+
+/// Desenha um padrão pixel-art dentro de `rect`, fundindo runs
+/// horizontais da mesma cor num quad só. `fill_frac` < 1 apaga
+/// (escurece) a parte à direita — meio coração/coxa.
+fn push_pattern(
+    verts: &mut Vec<HudVertex>,
+    pattern: &[&str],
+    rect: Rect,
+    primary: [f32; 4],
+    accent: [f32; 4],
+    fill_frac: f32,
+) {
+    push_pattern_inner(verts, pattern, rect, primary, accent, fill_frac, None);
+}
+
+/// Silhueta do padrão numa cor só: sombra projetada e parede
+/// extrudada do ícone 3D. Uma cor = fusão máxima de quads, custo
+/// baixo mesmo com o inventário cheio.
+fn push_pattern_silhouette(
+    verts: &mut Vec<HudVertex>,
+    pattern: &[&str],
+    rect: Rect,
+    color: [f32; 4],
+) {
+    push_pattern_inner(verts, pattern, rect, color, color, 1.0, Some(color[3]));
+}
+
+fn push_pattern_inner(
+    verts: &mut Vec<HudVertex>,
+    pattern: &[&str],
+    rect: Rect,
+    primary: [f32; 4],
+    accent: [f32; 4],
+    fill_frac: f32,
+    shadow_alpha: Option<f32>,
+) {
+    let rows = pattern.len().max(1);
+    let cols = pattern.iter().map(|r| r.chars().count()).max().unwrap_or(1);
+    let cell_w = (rect.2 - rect.0) / cols as f32;
+    let cell_h = (rect.3 - rect.1) / rows as f32;
+    let grid: Vec<Vec<char>> = pattern
+        .iter()
+        .map(|line| {
+            let mut row: Vec<char> = line.chars().collect();
+            row.resize(cols, '.');
+            row
+        })
+        .collect();
+    let lit = |col: usize| (col as f32 + 0.5) / cols as f32 <= fill_frac;
+    // Relevo 3D do padrão: célula na borda de cima/esquerda da
+    // silhueta pega luz (bevel claro), borda de baixo/direita fica
+    // em sombra — o ícone ganha espessura em vez de ser adesivo.
+    let empty = |row: i32, col: i32| -> bool {
+        row < 0
+            || col < 0
+            || row as usize >= rows
+            || col as usize >= cols
+            || matches!(grid[row as usize][col as usize], '.' | ' ')
+    };
+    let cell_color = |row: usize, col: usize| -> Option<[f32; 4]> {
+        let ch = grid[row][col];
+        let color = palette_color(ch, primary, accent)?;
+        if shadow_alpha.is_some() {
+            // Silhueta: primary já é a cor única (sombra ou parede).
+            return Some(primary);
+        }
+        if lit(col) {
+            if ch == 'K' {
+                Some(color)
+            } else if empty(row as i32 - 1, col as i32) {
+                // Luz de cima (bevel horizontal: funde bem em runs e
+                // não estoura o teto de vértices do inventário).
+                Some(tint(color, 0.22))
+            } else if empty(row as i32 + 1, col as i32) {
+                Some(shade(color, 0.74))
+            } else {
+                Some(color)
+            }
+        } else if ch == 'K' {
+            Some([0.10, 0.09, 0.10, 0.90])
+        } else {
+            let d = shade(color, 0.30);
+            Some([d[0], d[1], d[2], 0.88])
+        }
+    };
+    // Fusão gulosa de retângulos da mesma cor (horizontal + vertical):
+    // áreas chapadas viram um quad só, o custo cai ~4x.
+    let mut visited = vec![vec![false; cols]; rows];
+    for row in 0..rows {
+        for col in 0..cols {
+            if visited[row][col] {
+                continue;
+            }
+            let Some(color) = cell_color(row, col) else {
+                visited[row][col] = true;
+                continue;
+            };
+            let mut width = 1;
+            while col + width < cols
+                && !visited[row][col + width]
+                && cell_color(row, col + width) == Some(color)
+            {
+                width += 1;
+            }
+            let mut height = 1;
+            'grow: while row + height < rows {
+                for dc in 0..width {
+                    let (r, c) = (row + height, col + dc);
+                    if visited[r][c] || cell_color(r, c) != Some(color) {
+                        break 'grow;
+                    }
+                }
+                height += 1;
+            }
+            for r in row..row + height {
+                for c in col..col + width {
+                    visited[r][c] = true;
+                }
+            }
+            let x0 = rect.0 + col as f32 * cell_w;
+            let y1 = rect.3 - row as f32 * cell_h;
+            push_quad(
+                verts,
+                x0,
+                y1 - height as f32 * cell_h,
+                x0 + width as f32 * cell_w,
+                y1,
+                color,
+            );
+        }
+    }
+}
+
+/// Hash determinístico simples (speckles estáveis por tile/índice).
+fn hash01(seed: u32) -> f32 {
+    let mut x = seed.wrapping_mul(0x9E37_79B1);
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x85EB_CA6B);
+    x ^= x >> 13;
+    (x % 10000) as f32 / 10000.0
+}
+
+/// Rasteriza uma imagem do pacote externo como quads coloridos
+/// (runs horizontais de mesma cor fundidos, alpha respeitado) —
+/// o pipeline do HUD não amostra textura, então o PNG vira
+/// geometria, igual à pixel-art procedural. `u0..u1` recorta uma
+/// faixa horizontal (barra de XP parcial); `override_color`
+/// troca o RGB mantendo o alpha do pixel (sombra do ícone).
+fn push_image_region(
+    verts: &mut Vec<HudVertex>,
+    rect: Rect,
+    image: &crate::texpack::Image,
+    u0: f32,
+    u1: f32,
+    override_color: Option<[f32; 4]>,
+) {
+    if image.width == 0 || image.height == 0 || u1 <= u0 {
+        return;
+    }
+    let col_start = (u0.clamp(0.0, 1.0) * image.width as f32).floor() as u32;
+    let col_end = ((u1.clamp(0.0, 1.0) * image.width as f32).ceil() as u32)
+        .min(image.width)
+        .max(col_start + 1);
+    let px_w = (rect.2 - rect.0) / image.width as f32;
+    let px_h = (rect.3 - rect.1) / image.height as f32;
+    for y in 0..image.height {
+        // y=0 é o topo da imagem; o rect tem y0 embaixo.
+        let quad_y1 = rect.3 - y as f32 * px_h;
+        let quad_y0 = quad_y1 - px_h;
+        let mut x = col_start;
+        while x < col_end {
+            let pixel = image.pixel(x, y);
+            if pixel[3] < 8 {
+                x += 1;
+                continue;
+            }
+            let mut run_end = x + 1;
+            while run_end < col_end && image.pixel(run_end, y) == pixel {
+                run_end += 1;
+            }
+            let color = match override_color {
+                Some(c) => [c[0], c[1], c[2], c[3] * pixel[3] as f32 / 255.0],
+                None => [
+                    pixel[0] as f32 / 255.0,
+                    pixel[1] as f32 / 255.0,
+                    pixel[2] as f32 / 255.0,
+                    pixel[3] as f32 / 255.0,
+                ],
+            };
+            push_quad(
+                verts,
+                rect.0 + x as f32 * px_w,
+                quad_y0,
+                rect.0 + run_end as f32 * px_w,
+                quad_y1,
+                color,
+            );
+            x = run_end;
+        }
+    }
+}
+
+/// Imagem inteira do pacote externo dentro de `rect`.
+fn push_image(verts: &mut Vec<HudVertex>, rect: Rect, image: &crate::texpack::Image) {
+    push_image_region(verts, rect, image, 0.0, 1.0, None);
+}
+
+/// Ícone de item vindo do pacote externo: sombra da silhueta
+/// deslocada (mesma profundidade dos ícones procedurais) + imagem.
+fn push_pack_item_icon(verts: &mut Vec<HudVertex>, rect: Rect, image: &crate::texpack::Image) {
+    // Sombra só para ícone com recorte (ferramenta/comida); textura
+    // de bloco quase opaca dispensa — metade dos vértices.
+    let opaque = image.rgba.chunks_exact(4).filter(|p| p[3] >= 128).count();
+    let total = (image.width * image.height).max(1) as usize;
+    if opaque * 10 < total * 9 {
+        let dx = (rect.2 - rect.0) * 0.055;
+        let dy = (rect.3 - rect.1) * 0.055;
+        let shadow_rect = (rect.0 + dx, rect.1 - dy, rect.2 + dx, rect.3 - dy);
+        push_image_region(verts, shadow_rect, image, 0.0, 1.0, Some([0.0, 0.0, 0.0, 0.38]));
+    }
+    push_image(verts, rect, image);
+}
+
+/// Miniatura isométrica de bloco: topo claro (accent, se houver —
+/// ex. grama), face esquerda média, direita escura, contorno e
+/// speckles determinísticos pela semente (`tile`).
+fn push_block_icon(
+    verts: &mut Vec<HudVertex>,
+    rect: Rect,
+    primary: [f32; 4],
+    accent: Option<[f32; 4]>,
+    tile: u16,
+) {
+    let cx = (rect.0 + rect.2) / 2.0;
+    let cy = (rect.1 + rect.3) / 2.0;
+    let hw = (rect.2 - rect.0) / 2.0 * 0.92;
+    let hh = (rect.3 - rect.1) / 2.0 * 0.92;
+    // Vértices do hexágono isométrico.
+    let top = (cx, cy + hh);
+    let upper_r = (cx + hw, cy + hh * 0.5);
+    let lower_r = (cx + hw, cy - hh * 0.5);
+    let bottom = (cx, cy - hh);
+    let lower_l = (cx - hw, cy - hh * 0.5);
+    let upper_l = (cx - hw, cy + hh * 0.5);
+    let center = (cx, cy);
+    // Sombra de contato no fundo do slot: elipse escura sob o cubo,
+    // é o que "assenta" o bloco em vez de flutuar chapado.
+    let shadow_pts: Vec<(f32, f32)> = (0..16)
+        .map(|i| {
+            let a = i as f32 / 16.0 * std::f32::consts::TAU;
+            (cx + a.cos() * hw * 0.92, cy - hh * 0.94 + a.sin() * hh * 0.16)
+        })
+        .collect();
+    push_poly(verts, &shadow_pts, [0.0, 0.0, 0.0, 0.34 * primary[3]]);
+    // Contorno: hexágono um pouco maior atrás.
+    let grow = 1.07;
+    let outline: Vec<(f32, f32)> = [top, upper_r, lower_r, bottom, lower_l, upper_l]
+        .iter()
+        .map(|p| (cx + (p.0 - cx) * grow, cy + (p.1 - cy) * grow))
+        .collect();
+    push_poly(verts, &outline, outline_of(primary));
+    let top_color = accent.map(|a| tint(a, 0.10)).unwrap_or_else(|| tint(primary, 0.30));
+    let left_color = shade(primary, 0.82);
+    let right_color = shade(primary, 0.55);
+    // Faces levemente encolhidas rumo ao centro: a fresta escura
+    // entre elas vira a aresta do cubo. Cada face com gradiente
+    // próprio (luz no alto, sombra descendo) para volume 3D de
+    // verdade, não três cores chapadas.
+    let shrink = |p: (f32, f32)| (p.0 + (center.0 - p.0) * 0.035, p.1 + (center.1 - p.1) * 0.035);
+    push_poly_gradient(
+        verts,
+        &[
+            (shrink(top), tint(top_color, 0.28)),
+            (shrink(upper_r), shade(top_color, 0.92)),
+            (shrink(center), shade(top_color, 0.78)),
+            (shrink(upper_l), tint(top_color, 0.10)),
+        ],
+    );
+    push_poly_gradient(
+        verts,
+        &[
+            (shrink(upper_l), tint(left_color, 0.16)),
+            (shrink(center), shade(left_color, 0.88)),
+            (shrink(bottom), shade(left_color, 0.58)),
+            (shrink(lower_l), shade(left_color, 0.72)),
+        ],
+    );
+    push_poly_gradient(
+        verts,
+        &[
+            (shrink(center), shade(right_color, 1.05)),
+            (shrink(upper_r), shade(right_color, 0.95)),
+            (shrink(lower_r), shade(right_color, 0.62)),
+            (shrink(bottom), shade(right_color, 0.50)),
+        ],
+    );
+    // Arestas iluminadas: topo esquerdo e quina central pegando luz.
+    let edge_w = hw * 0.045;
+    push_line(
+        verts,
+        shrink(upper_l),
+        shrink(top),
+        edge_w,
+        [1.0, 1.0, 1.0, 0.38 * primary[3]],
+    );
+    push_line(
+        verts,
+        shrink(top),
+        shrink(upper_r),
+        edge_w,
+        [1.0, 1.0, 1.0, 0.20 * primary[3]],
+    );
+    push_line(
+        verts,
+        shrink(center),
+        shrink(bottom),
+        edge_w,
+        [0.0, 0.0, 0.0, 0.28 * primary[3]],
+    );
+    // Speckles: pontinhos claros/escuros dentro de cada face,
+    // posicionados por interpolação paramétrica da face.
+    let seed = (tile as u32).wrapping_mul(2654435761) ^ 0xA53A_9D01;
+    let speck_w = hw * 0.13;
+    let speck_h = hh * 0.13;
+    for i in 0..15u32 {
+        let face = i % 3;
+        let u = 0.15 + 0.70 * hash01(seed ^ i.wrapping_mul(0x0101_0101));
+        let v = 0.15 + 0.70 * hash01(seed ^ i.wrapping_mul(0x9E37_79B1) ^ 0x77);
+        let (a, b, c, d) = match face {
+            0 => (upper_l, top, upper_r, center), // topo (losango)
+            1 => (upper_l, center, bottom, lower_l),
+            _ => (center, upper_r, lower_r, bottom),
+        };
+        // Bilinear no quadrilátero a-b-c-d (a->b topo, d->c base).
+        let px = (a.0 * (1.0 - u) + b.0 * u) * (1.0 - v) + (d.0 * (1.0 - u) + c.0 * u) * v;
+        let py = (a.1 * (1.0 - u) + b.1 * u) * (1.0 - v) + (d.1 * (1.0 - u) + c.1 * u) * v;
+        let base = [top_color, left_color, right_color][face as usize];
+        let color = if i % 3 == 0 {
+            tint(base, 0.35)
+        } else if i % 3 == 1 {
+            shade(base, 0.68)
+        } else {
+            accent.unwrap_or_else(|| shade(base, 0.8))
+        };
+        push_quad(
+            verts,
+            px - speck_w / 2.0,
+            py - speck_h / 2.0,
+            px + speck_w / 2.0,
+            py + speck_h / 2.0,
+            with_alpha(color, primary[3]),
+        );
+    }
+    // Brilho especular no canto superior esquerdo do topo.
+    push_quad(
+        verts,
+        cx - hw * 0.55,
+        cy + hh * 0.62,
+        cx - hw * 0.30,
+        cy + hh * 0.74,
+        [1.0, 1.0, 1.0, 0.35 * primary[3]],
+    );
+}
+
+/// Desenha o ícone de um item dentro de `rect` (já com a margem do
+/// slot aplicada por quem chama). `Empty` sem cor não desenha nada;
+/// `Empty` com cor é o legado (paleta criativa/coordenador antigo)
+/// e vira miniatura de bloco.
+pub fn push_item_icon(
+    verts: &mut Vec<HudVertex>,
+    rect: Rect,
+    icon: IconKind,
+    color: Option<[f32; 4]>,
+    accent: Option<[f32; 4]>,
+    tile: u16,
+) {
+    let Some(primary) = color else { return };
+    if primary[3] <= 0.0 {
+        return;
+    }
+    match icon {
+        IconKind::Empty | IconKind::Block => push_block_icon(verts, rect, primary, accent, tile),
+        kind => {
+            if let Some(pattern) = icon_pattern(kind) {
+                let accent = accent.unwrap_or_else(|| default_accent(kind, primary));
+                // Profundidade 3D em duas camadas: parede extrudada
+                // escura deslocada (a "espessura" do item, que também
+                // faz o papel de sombra no slot) e a face da frente
+                // com bevel. Uma camada só de silhueta para o
+                // inventário cheio caber no teto de vértices.
+                let dx = (rect.2 - rect.0) * 0.055;
+                let dy = (rect.3 - rect.1) * 0.055;
+                let side_rect = (rect.0 + dx, rect.1 - dy, rect.2 + dx, rect.3 - dy);
+                push_pattern_silhouette(verts, pattern, side_rect, shade(primary, 0.42));
+                push_pattern(verts, pattern, rect, primary, accent, 1.0);
+            }
+        }
+    }
+}
+
+/// Geometria só do ícone (testes/prévia): vértices dentro de `rect`
+/// (a sombra pode passar ~5% da largura para direita/baixo).
+pub fn build_item_icon(
+    rect: Rect,
+    icon: IconKind,
+    color: Option<[f32; 4]>,
+    accent: Option<[f32; 4]>,
+    tile: u16,
+) -> Vec<HudVertex> {
+    let mut v = Vec::with_capacity(384);
+    push_item_icon(&mut v, rect, icon, color, accent, tile);
+    v
+}
+
+
+// ---- ícones próprios (v9): biblioteca de materiais do dot ----
+
+fn rgba_f32(px: [u8; 4], shade_factor: f32) -> [f32; 4] {
+    [
+        px[0] as f32 / 255.0 * shade_factor,
+        px[1] as f32 / 255.0 * shade_factor,
+        px[2] as f32 / 255.0 * shade_factor,
+        px[3] as f32 / 255.0,
+    ]
+}
+
+/// Rasteriza pixels 16×16 dentro de `rect` (runs horizontais
+/// fundidos, alpha binário — nearest, sem antialiasing).
+fn push_pixels16(verts: &mut Vec<HudVertex>, rect: Rect, pixels: &[[u8; 4]; 256]) {
+    let cell_w = (rect.2 - rect.0) / 16.0;
+    let cell_h = (rect.3 - rect.1) / 16.0;
+    for y in 0..16usize {
+        let quad_y1 = rect.3 - y as f32 * cell_h;
+        let mut x = 0usize;
+        while x < 16 {
+            let px = pixels[y * 16 + x];
+            if px[3] < 128 {
+                x += 1;
+                continue;
+            }
+            let mut end = x + 1;
+            while end < 16 && pixels[y * 16 + end] == px {
+                end += 1;
+            }
+            push_quad(
+                verts,
+                rect.0 + x as f32 * cell_w,
+                quad_y1 - cell_h,
+                rect.0 + end as f32 * cell_w,
+                quad_y1,
+                rgba_f32(px, 1.0),
+            );
+            x = end;
+        }
+    }
+}
+
+/// Miniatura isométrica da máquina colocável: cubo 3D com a frente
+/// real do bloco (carcaça comum + glifo do mecanismo, os mesmos
+/// pixels da face no mundo), topo claro com respiro e lateral
+/// escura — não um desenho chapado que diverge do bloco.
+fn push_machine_icon(verts: &mut Vec<HudVertex>, rect: Rect, maquina: &crate::icones::Maquina) {
+    let cx = (rect.0 + rect.2) / 2.0;
+    let cy = (rect.1 + rect.3) / 2.0;
+    let hw = (rect.2 - rect.0) / 2.0 * 0.94;
+    let hh = (rect.3 - rect.1) / 2.0 * 0.94;
+    // Vista 3/4: frente larga (o glifo precisa ler no slot), topo e
+    // lateral estreitos — miniatura do cubo, não desenho chapado.
+    let tl = (cx - hw, cy + hh * 0.30);
+    let tr = (cx + hw * 0.38, cy + hh * 0.58);
+    let br = (cx + hw * 0.38, cy - hh * 0.70);
+    let bl = (cx - hw, cy - hh * 0.98);
+    let d = (hw * 0.62, hh * 0.40); // vetor de profundidade
+    let tl_d = (tl.0 + d.0, tl.1 + d.1);
+    let tr_d = (tr.0 + d.0, tr.1 + d.1);
+    let br_d = (br.0 + d.0, br.1 + d.1);
+    // Sombra de contato + contorno.
+    let shadow_pts: Vec<(f32, f32)> = (0..16)
+        .map(|i| {
+            let a = i as f32 / 16.0 * std::f32::consts::TAU;
+            (cx + a.cos() * hw * 0.92, cy - hh * 0.96 + a.sin() * hh * 0.14)
+        })
+        .collect();
+    push_poly(verts, &shadow_pts, [0.0, 0.0, 0.0, 0.34]);
+    let outline = [tl, tl_d, tr_d, br_d, br, bl];
+    let grow = 1.06;
+    let outline: Vec<(f32, f32)> = outline
+        .iter()
+        .map(|p| (cx + (p.0 - cx) * grow, cy + (p.1 - cy) * grow))
+        .collect();
+    push_poly(verts, &outline, rgba_f32(crate::icones::Material::Aco.tone(1), 1.0));
+    // Topo: aço claro com respiro (linhas escuras) — família comum.
+    push_poly(
+        verts,
+        &[tl, tl_d, tr_d, tr],
+        rgba_f32(crate::icones::Material::Aco.tone(4), 1.0),
+    );
+    for t in [0.30f32, 0.55, 0.80] {
+        let a = (tl.0 + (tr.0 - tl.0) * t, tl.1 + (tr.1 - tl.1) * t);
+        let b = (tl_d.0 + (tr_d.0 - tl_d.0) * t, tl_d.1 + (tr_d.1 - tl_d.1) * t);
+        push_line(verts, a, b, hw * 0.05, rgba_f32(crate::icones::Material::Aco.tone(2), 1.0));
+    }
+    // Lateral direita: aço escuro com respiro.
+    push_poly(
+        verts,
+        &[tr, tr_d, br_d, br],
+        rgba_f32(crate::icones::Material::Aco.tone(2), 1.0),
+    );
+    for t in [0.35f32, 0.65] {
+        let a = (tr.0 + (tr_d.0 - tr.0) * t, tr.1 + (tr_d.1 - tr.1) * t);
+        let b = (br.0 + (br_d.0 - br.0) * t, br.1 + (br_d.1 - br.1) * t);
+        push_line(verts, a, b, hw * 0.05, rgba_f32(crate::icones::Material::Aco.tone(1), 1.0));
+    }
+    // Frente: pixels reais da frente do bloco, mapeados
+    // bilinearmente no paralelogramo, runs por linha.
+    let front = crate::icones::machine_front_pixels(maquina);
+    let bilinear = |u: f32, v: f32| {
+        let tx = tl.0 + (tr.0 - tl.0) * u;
+        let ty = tl.1 + (tr.1 - tl.1) * u;
+        let bx = bl.0 + (br.0 - bl.0) * u;
+        let by = bl.1 + (br.1 - bl.1) * u;
+        (tx + (bx - tx) * v, ty + (by - ty) * v)
+    };
+    for y in 0..16usize {
+        let mut x = 0usize;
+        while x < 16 {
+            let px = front[y * 16 + x];
+            let mut end = x + 1;
+            while end < 16 && front[y * 16 + end] == px {
+                end += 1;
+            }
+            let (u0, u1) = (x as f32 / 16.0, end as f32 / 16.0);
+            let (v0, v1) = (y as f32 / 16.0, (y + 1) as f32 / 16.0);
+            push_poly(
+                verts,
+                &[
+                    bilinear(u0, v0),
+                    bilinear(u1, v0),
+                    bilinear(u1, v1),
+                    bilinear(u0, v1),
+                ],
+                rgba_f32(px, 0.98),
+            );
+            x = end;
+        }
+    }
+}
+
+/// Ícone próprio (tech/cinética/digital) pelo nome interno do item:
+/// componente plano do dot com sombra da silhueta, ou miniatura 3D
+/// da máquina. `false` = item sem desenho próprio (vanilla).
+pub fn push_own_icon(verts: &mut Vec<HudVertex>, rect: Rect, name: &str) -> bool {
+    if let Some(maquina) = crate::icones::maquina_do_nome(name) {
+        push_machine_icon(verts, rect, maquina);
+        return true;
+    }
+    if let Some(icone) = crate::icones::icone_plano_do_nome(name) {
+        let pixels = icone.pixels();
+        // Sombra da silhueta deslocada (profundidade no slot).
+        let dx = (rect.2 - rect.0) * 0.055;
+        let dy = (rect.3 - rect.1) * 0.055;
+        let shadow: [[u8; 4]; 256] = pixels.map(|px| {
+            if px[3] >= 128 {
+                [0, 0, 0, 97]
+            } else {
+                [0, 0, 0, 0]
+            }
+        });
+        push_pixels16(verts, (rect.0 + dx, rect.1 - dy, rect.2 + dx, rect.3 - dy), &shadow);
+        push_pixels16(verts, rect, &pixels);
+        return true;
+    }
+    false
+}
+
+/// Sprite 16×16 do item para o viewmodel (extrusão pela máscara):
+/// desenho próprio, frente da máquina ou padrão procedural do HUD
+/// na cor do item. `None` = bloco (modelo 3D usa os tiles).
+pub fn icon_sprite_pixels(name: &str, color: [f32; 3]) -> Option<[[u8; 4]; 256]> {
+    if let Some(icone) = crate::icones::icone_plano_do_nome(name) {
+        return Some(icone.pixels());
+    }
+    if let Some(maquina) = crate::icones::maquina_do_nome(name) {
+        return Some(crate::icones::machine_front_pixels(maquina));
+    }
+    let kind = classify_icon(IconHints { name, ..Default::default() });
+    if kind == IconKind::Generic {
+        // Sem desenho próprio: quem chama usa o tile do item —
+        // amuleto genérico na mão era a "textura bugada" da v7.
+        return None;
+    }
+    let pattern = icon_pattern(kind)?;
+    let primary = [color[0], color[1], color[2], 1.0];
+    let accent = default_accent(kind, primary);
+    let mut out = [[0u8; 4]; 256];
+    for (y, row) in pattern.iter().enumerate() {
+        for (x, ch) in row.chars().take(16).enumerate() {
+            if let Some(c) = palette_color(ch, primary, accent) {
+                out[y * 16 + x] = [
+                    (c[0].clamp(0.0, 1.0) * 255.0) as u8,
+                    (c[1].clamp(0.0, 1.0) * 255.0) as u8,
+                    (c[2].clamp(0.0, 1.0) * 255.0) as u8,
+                    255,
+                ];
+            }
+        }
+    }
+    Some(out)
+}
+
+// ---- moldura de slot (bevel + gradiente + estados) ----
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SlotFrame {
+    Normal,
+    Selected,
+    Enchanted,
+    Highlight,
+}
+
+/// Moldura completa do slot: contorno externo, bevel (luz em
+/// cima/esquerda, sombra embaixo/direita), fundo com gradiente
+/// vertical + vinheta nas bordas internas. `hotbar` usa fundo
+/// translúcido sobre o mundo; painel usa fundo opaco. `time_secs`
+/// anima brilho do selecionado/encantado (0 = fase estática).
+fn push_slot_frame(
+    verts: &mut Vec<HudVertex>,
+    rect: Rect,
+    aspect: f32,
+    frame: SlotFrame,
+    hotbar: bool,
+    time_secs: f32,
+) {
+    let (x0, y0, x1, y1) = rect;
+    let w = x1 - x0;
+    let h = y1 - y0;
+    let pulse = 0.5 + 0.5 * (time_secs * 3.2).sin();
+    // Brilho externo (glow) do selecionado/encantado.
+    match frame {
+        SlotFrame::Selected | SlotFrame::Highlight => {
+            let g = 0.010 + 0.004 * pulse;
+            push_quad(
+                verts,
+                x0 - g / aspect,
+                y0 - g,
+                x1 + g / aspect,
+                y1 + g,
+                [1.0, 0.82, 0.30, 0.16 + 0.10 * pulse],
+            );
+        }
+        SlotFrame::Enchanted => {
+            let g = 0.008 + 0.004 * pulse;
+            push_quad(
+                verts,
+                x0 - g / aspect,
+                y0 - g,
+                x1 + g / aspect,
+                y1 + g,
+                [0.62, 0.30, 0.98, 0.18 + 0.12 * pulse],
+            );
+        }
+        SlotFrame::Normal => {}
+    }
+    // Borda externa: dourada grossa no selecionado, roxa no
+    // encantado, cinza-azulada nos demais.
+    let (border, grow) = match frame {
+        SlotFrame::Selected | SlotFrame::Highlight => {
+            (tint([1.0, 0.80, 0.25, 1.0], 0.25 * pulse), 0.0055)
+        }
+        SlotFrame::Enchanted => (tint([0.66, 0.34, 0.98, 1.0], 0.30 * pulse), 0.0040),
+        SlotFrame::Normal => ([0.55, 0.58, 0.64, 0.92], 0.0025),
+    };
+    let gx = grow / aspect;
+    push_quad(verts, x0 - gx, y0 - grow, x1 + gx, y1 + grow, border);
+    // Fundo com gradiente vertical (claro em cima, escuro embaixo).
+    let (top_bg, bot_bg) = if hotbar {
+        ([0.16, 0.17, 0.21, 0.66], [0.05, 0.05, 0.08, 0.72])
+    } else {
+        ([0.23, 0.24, 0.28, 0.97], [0.11, 0.12, 0.15, 0.97])
+    };
+    let bands = 3;
+    for i in 0..bands {
+        let t0 = i as f32 / bands as f32;
+        let t1 = (i + 1) as f32 / bands as f32;
+        let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
+        let color = [
+            mix(bot_bg[0], top_bg[0], (t0 + t1) / 2.0),
+            mix(bot_bg[1], top_bg[1], (t0 + t1) / 2.0),
+            mix(bot_bg[2], top_bg[2], (t0 + t1) / 2.0),
+            mix(bot_bg[3], top_bg[3], (t0 + t1) / 2.0),
+        ];
+        push_quad(verts, x0, y0 + h * t0, x1, y0 + h * t1, color);
+    }
+    // Bevel interno: luz cima/esquerda, sombra baixo/direita.
+    let bevel_y = h * 0.045;
+    let bevel_x = w * 0.045;
+    let light = [0.85, 0.88, 0.94, if hotbar { 0.35 } else { 0.55 }];
+    let dark = [0.0, 0.0, 0.0, if hotbar { 0.45 } else { 0.60 }];
+    push_quad(verts, x0, y1 - bevel_y, x1, y1, light);
+    push_quad(verts, x0, y0, x0 + bevel_x, y1, light);
+    push_quad(verts, x0, y0, x1, y0 + bevel_y, dark);
+    push_quad(verts, x1 - bevel_x, y0, x1, y1, dark);
+    // Vinheta: cantos internos levemente escurecidos.
+    let vx = w * 0.16;
+    let vy = h * 0.16;
+    let vin = [0.0, 0.0, 0.0, 0.16];
+    push_quad(verts, x0, y1 - vy, x0 + vx, y1, vin);
+    push_quad(verts, x1 - vx, y1 - vy, x1, y1, vin);
+    push_quad(verts, x0, y0, x0 + vx, y0 + vy, vin);
+    push_quad(verts, x1 - vx, y0, x1, y0 + vy, vin);
+    // Faíscas do encantamento (posições fixas, alpha pulsante).
+    if frame == SlotFrame::Enchanted {
+        for i in 0..4u32 {
+            let fx = x0 + w * (0.12 + 0.76 * hash01(i * 7919 + 13));
+            let fy = y0 + h * (0.12 + 0.76 * hash01(i * 104729 + 7));
+            let s = h * 0.035;
+            let alpha = 0.35 + 0.55 * (0.5 + 0.5 * (time_secs * 4.0 + i as f32 * 1.7).sin());
+            let sparkle = [0.85, 0.65, 1.0, alpha];
+            push_quad(verts, fx - s / aspect, fy - s * 0.35, fx + s / aspect, fy + s * 0.35, sparkle);
+            push_quad(verts, fx - s * 0.35 / aspect, fy - s, fx + s * 0.35 / aspect, fy + s, sparkle);
+        }
+    }
+}
+
+/// Mira refinada: 4 braços com contorno escuro, centro vazado e
+/// pontinho central — legível sobre qualquer fundo.
+fn push_crosshair(verts: &mut Vec<HudVertex>, aspect: f32) {
+    let arm_y = 0.021;
+    let arm_x = arm_y / aspect;
+    let gap_y = 0.0055;
+    let gap_x = gap_y / aspect;
+    let thick_y = 0.0032;
+    let thick_x = thick_y / aspect;
+    // Braços: (x0, y0, x1, y1) sem o centro.
+    let arms = [
+        (-arm_x, -thick_y, -gap_x, thick_y),
+        (gap_x, -thick_y, arm_x, thick_y),
+        (-thick_x, gap_y, thick_x, arm_y),
+        (-thick_x, -arm_y, thick_x, -gap_y),
+    ];
+    for (grow, color) in [
+        (0.0024, [0.0, 0.0, 0.0, 0.60]),
+        (0.0, [1.0, 1.0, 1.0, 0.95]),
+    ] {
+        let gx = grow / aspect;
+        for (x0, y0, x1, y1) in arms {
+            push_quad(verts, x0 - gx, y0 - grow, x1 + gx, y1 + grow, color);
+        }
+        // Ponto central.
+        let dot_y = 0.0022 + grow;
+        let dot_x = dot_y / aspect;
+        push_quad(verts, -dot_x, -dot_y, dot_x, dot_y, color);
+    }
+}
+
+/// Geometria da hotbar (mira opcional + 9 slots). Compartilhada por
+/// `build_hud` (legado, só cores = blocos) e pelo HUD de survival.
+fn hotbar_geometry(aspect: f32) -> (f32, f32, f32, f32, f32) {
+    // (x_start, y_bottom, slot_w, slot_h, gap)
+    let slot_h = 0.115;
+    let slot_w = slot_h / aspect;
+    let gap = 0.008 / aspect;
+    let total_w = 9.0 * slot_w + 8.0 * gap;
+    (-total_w / 2.0, -0.975, slot_w, slot_h, gap)
+}
+
+/// Geometria das fileiras de status (corações/fome/ar) sobre a hotbar:
+/// `(icon_w, icon_h, step, y)` em NDC. Proporções do vanilla: slot de
+/// 20 px, ícone de 9 px com passo de 8 px — a fileira de 10 ocupa
+/// 81 dos 182 px da hotbar, então vida (esquerda) e fome (direita)
+/// nunca se encontram no meio. A versão anterior usava ícone de
+/// 11×10 "px" com passo maior: cada fileira tinha 0,354 NDC e as duas
+/// somavam mais que a hotbar inteira (0,618) — na foto do David com o
+/// pacote, corações e coxinhas enormes se sobrepunham no centro.
+pub fn status_row_geometry(aspect: f32) -> (f32, f32, f32, f32) {
+    let aspect = aspect.max(0.1);
+    let (_, y_bottom, _, slot_h, _) = hotbar_geometry(aspect);
+    // 9/20 do slot, quadrado em pixels (x dividido pelo aspect).
+    let icon_h = slot_h * (9.0 / 20.0);
+    let icon_w = icon_h / aspect;
+    // Passo de 8/20 do slot: ícones vizinhos se encostam 1 px, como
+    // no vanilla, sem invadir a outra fileira.
+    let step = slot_h * (8.0 / 20.0) / aspect;
+    // Acima da barra de XP (que fica logo sobre a hotbar).
+    let y = y_bottom + slot_h + 0.045;
+    (icon_w, icon_h, step, y)
+}
+
+/// Monta a geometria do HUD para um frame (versão legada só com
+/// cores: cada slot vira miniatura isométrica de bloco).
+/// `aspect` = largura/altura da janela; `selected` = índice 0..9.
+pub fn build_hud(aspect: f32, selected: usize, slot_colors: [[f32; 4]; 9]) -> Vec<HudVertex> {
+    let aspect = aspect.max(0.1);
+    let mut v = Vec::with_capacity(4096);
+    push_crosshair(&mut v, aspect);
+    let (x_start, y_bottom, slot_w, slot_h, gap) = hotbar_geometry(aspect);
+    for i in 0..9 {
+        let x0 = x_start + i as f32 * (slot_w + gap);
+        let rect = (x0, y_bottom, x0 + slot_w, y_bottom + slot_h);
+        let frame = if i == selected {
+            SlotFrame::Selected
+        } else {
+            SlotFrame::Normal
+        };
+        push_slot_frame(&mut v, rect, aspect, frame, true, 0.0);
+        let inset_x = slot_w * 0.13;
+        let inset_y = slot_h * 0.13;
+        let icon_rect = (x0 + inset_x, y_bottom + inset_y, x0 + slot_w - inset_x, y_bottom + slot_h - inset_y);
+        let color = slot_colors[i];
+        if color[3] > 0.0 {
+            push_item_icon(&mut v, icon_rect, IconKind::Block, Some(color), None, i as u16 * 7 + 3);
+        }
+    }
+    v
+}
+
+
+// ---- survival: contadores, vida/fome, progresso de quebra, inventário ----
+
+/// O que desenhar num slot: ícone + cor do item (None = vazio),
+/// quantidade e fração de durabilidade restante para ferramenta.
+///
+/// Compatibilidade: campos novos (`icon`, `accent`, `tile`) têm
+/// padrão via `..Default::default()`; literais antigos sem o
+/// `..Default::default()` precisam ganhá-lo (ou preencher os
+/// campos). Slot vazio = `SlotView::default()` (sem cor, sem ícone).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SlotView {
+    pub color: Option<[f32; 4]>,
+    pub count: u8,
+    pub durability_frac: Option<f32>,
+    /// Encantado: moldura roxa brilhante + faíscas no slot.
+    pub enchanted: bool,
+    /// Desenho do item (ver `classify_icon` para o mapeamento a
+    /// partir do `ItemDef`). `Empty` com cor = legado, vira bloco.
+    pub icon: IconKind,
+    /// Cor secundária opcional (topo do bloco, líquido, folha...).
+    pub accent: Option<[f32; 4]>,
+    /// Tile do item: semente dos speckles do bloco isométrico.
+    pub tile: u16,
+    /// Nome PT do item (`ItemDef::name`): chave do ícone do pacote
+    /// de texturas externo (`texpack`), quando houver um ao lado do
+    /// executável. `None` = só ícone procedural.
+    pub name: Option<&'static str>,
+}
+
+impl SlotView {
+    /// Slot ocupado simples (ícone + cor + quantidade).
+    pub fn new(icon: IconKind, color: [f32; 4], count: u8) -> Self {
+        Self {
+            color: Some(color),
+            count,
+            icon,
+            ..Default::default()
+        }
+    }
+}
+
+/// Quantidade da pilha no canto do slot (fonte 5x11, alinhada à
+/// direita; `bottom_y` é a base dos dígitos).
+fn push_number(
+    verts: &mut Vec<HudVertex>,
+    value: u8,
+    right_x: f32,
+    bottom_y: f32,
+    px_h: f32,
+    aspect: f32,
+    color: [f32; 4],
+) {
+    if value <= 1 {
+        return; // pilha de 1 não mostra número, como no clássico
+    }
+    let text = value.to_string();
+    let x = right_x - text_width(&text, px_h, aspect);
+    push_text(verts, &text, x, bottom_y + text_height(px_h), px_h, aspect, color);
+}
+
+/// Número qualquer (nível de XP), centralizado em `center_x`.
+fn push_number_centered(
+    verts: &mut Vec<HudVertex>,
+    value: u32,
+    center_x: f32,
+    bottom_y: f32,
+    px_h: f32,
+    aspect: f32,
+    color: [f32; 4],
+) {
+    let text = value.to_string();
+    push_text_centered(
+        verts,
+        &text,
+        center_x,
+        bottom_y + text_height(px_h),
+        px_h,
+        aspect,
+        color,
+    );
+}
+
+// Coração e coxinha 11x10 com contorno, gradiente (L claro em cima,
+// p escuro embaixo), brilho especular W e, na coxa, osso B/b.
+// Mesma largura total de antes (11 * 0.0054 ≈ 7 * 0.0085).
+const HEART: [&str; 10] = [
+    ".KKK...KKK.",
+    "KLLLKKKPPpK",
+    "KLWLLPPPPpK",
+    "KLLPPPPPPpK",
+    "KLPPPPPPppK",
+    ".KPPPPPPpK.",
+    ".KpPPPPppK.",
+    "..KpPPppK..",
+    "...KpppK...",
+    "....KKK....",
+];
+const DRUMSTICK: [&str; 10] = [
+    "....KKKKK..",
+    "..KKLLPPPpK",
+    ".KLWPPPPPpK",
+    ".KLPPPPPPpK",
+    "..KPPPPPpK.",
+    "..KpPPPppK.",
+    "...KKppKK..",
+    "..KBbK.....",
+    ".KBBbK.KK..",
+    "KBBbKKBbK..",
+];
+const BUBBLE: [&str; 9] = [
+    "...KKK...",
+    ".KKLLLKK.",
+    ".KLWPPpK.",
+    "KLPPPPPpK",
+    "KLPPPPppK",
+    "KPPPPPppK",
+    ".KpppppK.",
+    ".KKpppKK.",
+    "...KKK...",
+];
+
+/// Ícone de status (coração/coxa/bolha) com preenchimento parcial:
+/// metade esquerda acesa, direita apagada mas com silhueta.
+fn push_status_icon(
+    verts: &mut Vec<HudVertex>,
+    pattern: &[&str],
+    rect: Rect,
+    fill_frac: f32,
+    color: [f32; 4],
+) {
+    if fill_frac <= 0.0 {
+        // Fundo apagado completo (contorno + interior escuro).
+        push_pattern(verts, pattern, rect, color, color, 0.0);
+        return;
+    }
+    push_pattern(verts, pattern, rect, color, color, fill_frac.clamp(0.0, 1.0));
+}
+
+/// Barra horizontal com moldura bevel, trilho escuro, preenchimento
+/// em gradiente (claro em cima), brilho na borda do preenchimento e
+/// segmentinhos verticais. Usada por XP e progresso de quebra.
+fn push_bar(
+    verts: &mut Vec<HudVertex>,
+    rect: Rect,
+    aspect: f32,
+    fraction: f32,
+    fill: [f32; 4],
+    segments: usize,
+) {
+    let (x0, y0, x1, y1) = rect;
+    let h = y1 - y0;
+    // Moldura externa escura + bevel claro em cima.
+    push_quad(verts, x0 - 0.003 / aspect, y0 - 0.003, x1 + 0.003 / aspect, y1 + 0.003, [0.04, 0.05, 0.05, 0.85]);
+    push_quad(verts, x0, y0, x1, y1, [0.10, 0.12, 0.10, 0.85]);
+    push_quad(verts, x0, y1 - h * 0.18, x1, y1, [0.85, 0.88, 0.90, 0.28]);
+    push_quad(verts, x0, y0, x1, y0 + h * 0.18, [0.0, 0.0, 0.0, 0.45]);
+    let fill_w = (x1 - x0) * fraction.clamp(0.0, 1.0);
+    if fill_w > 0.0 {
+        // Gradiente vertical em 3 faixas.
+        let bands = [
+            (0.0, 0.35, shade(fill, 0.62)),
+            (0.35, 0.75, fill),
+            (0.75, 1.0, tint(fill, 0.38)),
+        ];
+        for (t0, t1, color) in bands {
+            push_quad(verts, x0, y0 + h * t0, x0 + fill_w, y0 + h * t1, color);
+        }
+        // Brilho especular no topo do preenchimento + ponta clara.
+        push_quad(verts, x0, y1 - h * 0.22, x0 + fill_w, y1 - h * 0.08, [1.0, 1.0, 1.0, 0.35]);
+        let tip_w = (0.004 / aspect).min(fill_w);
+        push_quad(verts, x0 + fill_w - tip_w, y0, x0 + fill_w, y1, tint(fill, 0.55));
+    }
+    // Segmentos (risquinhos escuros regulares sobre a barra).
+    if segments > 1 {
+        for i in 1..segments {
+            let sx = x0 + (x1 - x0) * i as f32 / segments as f32;
+            push_quad(
+                verts,
+                sx - 0.0012 / aspect,
+                y0 + h * 0.12,
+                sx + 0.0012 / aspect,
+                y1 - h * 0.12,
+                [0.0, 0.0, 0.0, 0.40],
+            );
+        }
+    }
+}
+
+/// Ícone de status (coração/fome) do pacote externo: fundo +
+/// cheio/metade conforme `fill` (0, 0.5 ou 1). Devolve `false`
+/// sem sprite, para quem chama cair no desenho procedural.
+fn push_pack_status_icon(
+    verts: &mut Vec<HudVertex>,
+    rect: Rect,
+    container: Option<&crate::texpack::Image>,
+    full: Option<&crate::texpack::Image>,
+    half: Option<&crate::texpack::Image>,
+    fill: f32,
+) -> bool {
+    if full.is_none() && container.is_none() {
+        return false;
+    }
+    if let Some(image) = container {
+        push_image(verts, rect, image);
+    }
+    let foreground = if fill >= 1.0 {
+        full
+    } else if fill >= 0.5 {
+        half.or(full)
+    } else {
+        None
+    };
+    if let Some(image) = foreground {
+        push_image(verts, rect, image);
+    }
+    true
+}
+
+/// Bolhas de ar (submerso): 10 bolhas acima da fileira da fome,
+/// alinhadas à direita como ela. `air_points` 0..20 (como vida/fome;
+/// ímpar = meia bolha apagada à direita). Quem chama só inclui
+/// quando o jogador está debaixo d'água e o ar não está cheio:
+///
+/// ```text
+/// if submerged { hud.extend(build_air_hud(aspect, air)); }
+/// ```
+pub fn build_air_hud(aspect: f32, air_points: f32) -> Vec<HudVertex> {
+    let aspect = aspect.max(0.1);
+    let mut v = Vec::with_capacity(1024);
+    push_air_bubbles(&mut v, aspect, air_points);
+    v
+}
+
+/// Versão que anexa num vetor existente (ver `build_air_hud`).
+pub fn push_air_bubbles(verts: &mut Vec<HudVertex>, aspect: f32, air_points: f32) {
+    let aspect = aspect.max(0.1);
+    let (x_start, _, slot_w, _, gap) = hotbar_geometry(aspect);
+    let total_w = 9.0 * slot_w + 8.0 * gap;
+    let (icon_w, icon_h, step, row_y) = status_row_geometry(aspect);
+    // Fileira logo acima de corações/fome, alinhada à direita com a
+    // fome (mesmo passo, sem sobrepor a fileira de baixo).
+    let y = row_y + icon_h + 0.010;
+    for i in 0..10 {
+        let fill = ((air_points - i as f32 * 2.0) / 2.0).clamp(0.0, 1.0);
+        let x = x_start + total_w - icon_w - i as f32 * step;
+        let rect = (x, y, x + icon_w, y + icon_h);
+        let sprites = crate::texpack::hud_sprites();
+        let bubble = sprites.and_then(|s| {
+            if fill >= 1.0 {
+                s.air.as_ref()
+            } else if fill > 0.0 {
+                s.air_bursting.as_ref().or(s.air.as_ref())
+            } else {
+                None
+            }
+        });
+        match bubble {
+            Some(image) => push_image(verts, rect, image),
+            None if sprites.is_some_and(|s| s.air.is_some()) => {}
+            None => push_status_icon(verts, &BUBBLE, rect, fill, [0.55, 0.80, 0.98, 0.95]),
+        }
+    }
+}
+
+/// HUD de survival: mira + hotbar com ícones/quantidades, corações,
+/// fome, XP e barra de progresso de quebra. No criativo, vida/fome/
+/// XP somem. `time_secs` anima brilho do slot selecionado e faíscas
+/// de encantamento (passe o relógio do jogo; 0 = estático).
+#[allow(clippy::too_many_arguments)]
+pub fn build_survival_hud_timed(
+    aspect: f32,
+    selected: usize,
+    hotbar: [SlotView; 9],
+    health: f32,
+    hunger: f32,
+    break_progress: Option<f32>,
+    creative: bool,
+    xp_fraction: f32,
+    xp_level: u32,
+    time_secs: f32,
+) -> Vec<HudVertex> {
+    let aspect = aspect.max(0.1);
+    let mut v = Vec::with_capacity(8192);
+    push_crosshair(&mut v, aspect);
+
+    let (x_start, y_bottom, slot_w, slot_h, gap) = hotbar_geometry(aspect);
+    let total_w = 9.0 * slot_w + 8.0 * gap;
+
+    // Hotbar: moldura bevel + ícone detalhado + número/durabilidade.
+    for (i, slot) in hotbar.iter().enumerate() {
+        let x0 = x_start + i as f32 * (slot_w + gap);
+        let rect = (x0, y_bottom, x0 + slot_w, y_bottom + slot_h);
+        let frame = if i == selected {
+            SlotFrame::Selected
+        } else if slot.enchanted {
+            SlotFrame::Enchanted
+        } else {
+            SlotFrame::Normal
+        };
+        push_slot_frame(&mut v, rect, aspect, frame, true, time_secs);
+        push_slot_contents(&mut v, rect, *slot, aspect);
+    }
+
+    if !creative {
+        // Corações à esquerda, fome à direita, sobre a hotbar e acima
+        // da barra de XP (proporções vanilla, ver status_row_geometry).
+        let (icon_w, icon_h, step, y) = status_row_geometry(aspect);
+        let sprites = crate::texpack::hud_sprites();
+        for i in 0..10 {
+            let heart_fill = ((health - i as f32 * 2.0) / 2.0).clamp(0.0, 1.0);
+            let hx = x_start + i as f32 * step;
+            let heart_rect = (hx, y, hx + icon_w, y + icon_h);
+            let drew_heart = sprites.is_some_and(|s| {
+                push_pack_status_icon(
+                    &mut v,
+                    heart_rect,
+                    s.heart_container.as_ref(),
+                    s.heart_full.as_ref(),
+                    s.heart_half.as_ref(),
+                    heart_fill,
+                )
+            });
+            if !drew_heart {
+                push_status_icon(&mut v, &HEART, heart_rect, heart_fill, [0.92, 0.16, 0.20, 1.0]);
+            }
+            let hunger_fill = ((hunger - i as f32 * 2.0) / 2.0).clamp(0.0, 1.0);
+            let fx = x_start + total_w - icon_w - i as f32 * step;
+            let food_rect = (fx, y, fx + icon_w, y + icon_h);
+            let drew_food = sprites.is_some_and(|s| {
+                push_pack_status_icon(
+                    &mut v,
+                    food_rect,
+                    s.food_container.as_ref(),
+                    s.food_full.as_ref(),
+                    s.food_half.as_ref(),
+                    hunger_fill,
+                )
+            });
+            if !drew_food {
+                push_status_icon(&mut v, &DRUMSTICK, food_rect, hunger_fill, [0.85, 0.52, 0.22, 1.0]);
+            }
+        }
+
+        // Barra de XP logo acima da hotbar, com o nível no centro.
+        // Com pacote externo, fundo + progresso são os sprites
+        // dele (progresso recortado na fração); sem, a barra
+        // procedural de sempre.
+        let bar_y = y_bottom + slot_h + 0.016;
+        let bar_rect = (x_start, bar_y, x_start + total_w, bar_y + 0.016);
+        let xp_sprites = crate::texpack::hud_sprites()
+            .and_then(|s| Some((s.xp_background.as_ref()?, s.xp_progress.as_ref()?)));
+        match xp_sprites {
+            Some((background, progress)) => {
+                push_image(&mut v, bar_rect, background);
+                let fraction = xp_fraction.clamp(0.0, 1.0);
+                if fraction > 0.0 {
+                    // Região 0..fração mapeada no retângulo inteiro:
+                    // a largura desenhada sai fração × largura total.
+                    push_image_region(&mut v, bar_rect, progress, 0.0, fraction, None);
+                }
+            }
+            None => push_bar(&mut v, bar_rect, aspect, xp_fraction, [0.45, 0.95, 0.30, 0.95], 18),
+        }
+        // Nível com contorno escuro (desenha deslocado atrás).
+        for (dx, dy, color) in [
+            (0.0018, 0.0, [0.0, 0.0, 0.0, 0.9]),
+            (-0.0018, 0.0, [0.0, 0.0, 0.0, 0.9]),
+            (0.0, 0.0018, [0.0, 0.0, 0.0, 0.9]),
+            (0.0, 0.0, [0.55, 1.0, 0.35, 1.0]),
+        ] {
+            push_number_centered(
+                &mut v,
+                xp_level,
+                dx / aspect,
+                bar_y + 0.022 + dy,
+                0.010,
+                aspect,
+                color,
+            );
+        }
+    }
+
+    // Progresso de quebra: barra fina acima da hotbar, no centro.
+    if let Some(progress) = break_progress {
+        let bar_w = 0.22 / aspect;
+        let bar_y = y_bottom + slot_h + 0.175;
+        push_bar(
+            &mut v,
+            (-bar_w / 2.0, bar_y, bar_w / 2.0, bar_y + 0.014),
+            aspect,
+            progress,
+            [1.0, 0.95, 0.55, 0.95],
+            10,
+        );
+    }
+    v
+}
+
+/// HUD de survival sem relógio (brilhos em fase estática). Para
+/// animar selecionado/encantado, use `build_survival_hud_timed`.
+#[allow(clippy::too_many_arguments)]
+pub fn build_survival_hud(
+    aspect: f32,
+    selected: usize,
+    hotbar: [SlotView; 9],
+    health: f32,
+    hunger: f32,
+    break_progress: Option<f32>,
+    creative: bool,
+    xp_fraction: f32,
+    xp_level: u32,
+) -> Vec<HudVertex> {
+    build_survival_hud_timed(
+        aspect,
+        selected,
+        hotbar,
+        health,
+        hunger,
+        break_progress,
+        creative,
+        xp_fraction,
+        xp_level,
+        0.0,
+    )
+}
+
+/// Conteúdo do slot sobre a moldura: ícone com margem, quantidade
+/// no canto e barrinha de durabilidade embaixo.
+fn push_slot_contents(verts: &mut Vec<HudVertex>, rect: Rect, view: SlotView, aspect: f32) {
+    if view.color.is_none() {
+        return;
+    }
+    let inset_x = (rect.2 - rect.0) * 0.11;
+    let inset_y = (rect.3 - rect.1) * 0.11;
+    let icon_rect = (rect.0 + inset_x, rect.1 + inset_y, rect.2 - inset_x, rect.3 - inset_y);
+    if view.name.is_some_and(|name| push_own_icon(verts, icon_rect, name)) {
+        // Ícone próprio (dot/máquina): o pacote não tem esses itens.
+    } else {
+        match view.name.and_then(crate::texpack::item_icon) {
+            Some(image) => push_pack_item_icon(verts, icon_rect, image),
+            None => push_item_icon(verts, icon_rect, view.icon, view.color, view.accent, view.tile),
+        }
+    }
+    push_number(
+        verts,
+        view.count,
+        rect.2 - 0.006 / aspect,
+        rect.1 + 0.006,
+        0.0075,
+        aspect,
+        [1.0, 1.0, 1.0, 0.98],
+    );
+    if let Some(frac) = view.durability_frac {
+        let frac = frac.clamp(0.0, 1.0);
+        let bar_y = rect.1 + 0.004;
+        let x0 = rect.0 + 0.005 / aspect;
+        let x1 = rect.2 - 0.005 / aspect;
+        push_quad(verts, x0 - 0.0015 / aspect, bar_y - 0.0015, x1 + 0.0015 / aspect, bar_y + 0.0075, [0.05, 0.05, 0.05, 0.85]);
+        let color = if frac > 0.4 {
+            [0.35, 0.9, 0.35, 0.95]
+        } else if frac > 0.15 {
+            [0.95, 0.8, 0.25, 0.95]
+        } else {
+            [0.95, 0.3, 0.25, 0.95]
+        };
+        if frac > 0.0 {
+            push_quad(verts, x0, bar_y, x0 + (x1 - x0) * frac, bar_y + 0.006, color);
+            push_quad(verts, x0, bar_y + 0.004, x0 + (x1 - x0) * frac, bar_y + 0.006, tint(color, 0.4));
+        }
+    }
+}
+
+
+// ---- tela de inventário + crafting (geometria e clique puros) ----
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct InventoryLayout {
+    pub inventory: [Rect; 36],
+    pub craft: Vec<Rect>,
+    pub output: Rect,
+    pub panel: Rect,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UiHit {
+    Inventory(usize),
+    Craft(usize),
+    Output,
+}
+
+/// Layout da tela: crafting em cima (2x2 inventário, 3x3 bancada),
+/// inventário principal 9x3 e hotbar embaixo, tudo centrado.
+pub fn inventory_layout(aspect: f32, craft_width: usize, craft_height: usize) -> InventoryLayout {
+    let aspect = aspect.max(0.1);
+    let slot_h = 0.105;
+    let slot_w = slot_h / aspect;
+    let gap_x = 0.008 / aspect;
+    let gap_y = 0.008;
+    let grid_w = 9.0 * slot_w + 8.0 * gap_x;
+    let x_start = -grid_w / 2.0;
+
+    // Altura total: crafting + respiro + 3 linhas + respiro + hotbar.
+    let craft_h = craft_height as f32 * slot_h + (craft_height.saturating_sub(1)) as f32 * gap_y;
+    let inv_h = 4.0 * slot_h + 4.0 * gap_y;
+    let total_h = craft_h + 0.05 + inv_h;
+    let top = total_h / 2.0;
+
+    // Crafting encostado à esquerda, saída à direita dele.
+    let mut craft = Vec::with_capacity(craft_width * craft_height);
+    for row in 0..craft_height {
+        for col in 0..craft_width {
+            let x0 = x_start + col as f32 * (slot_w + gap_x);
+            let y1 = top - row as f32 * (slot_h + gap_y);
+            craft.push((x0, y1 - slot_h, x0 + slot_w, y1));
+        }
+    }
+    let output_x = x_start + (craft_width as f32 + 1.0) * (slot_w + gap_x);
+    let output_y1 = top - (craft_h - slot_h) / 2.0;
+    let output = (output_x, output_y1 - slot_h, output_x + slot_w, output_y1);
+
+    // Inventário: slots 9..36 nas 3 linhas de cima, hotbar 0..9 embaixo.
+    let inv_top = top - craft_h - 0.05;
+    let mut inventory = [(0.0, 0.0, 0.0, 0.0); 36];
+    for row in 0..4 {
+        for col in 0..9 {
+            let slot = if row < 3 { 9 + row * 9 + col } else { col };
+            let extra_gap = if row == 3 { gap_y } else { 0.0 };
+            let x0 = x_start + col as f32 * (slot_w + gap_x);
+            let y1 = inv_top - row as f32 * (slot_h + gap_y) - extra_gap;
+            inventory[slot] = (x0, y1 - slot_h, x0 + slot_w, y1);
+        }
+    }
+
+    let pad_x = 0.03 / aspect;
+    let panel = (x_start - pad_x, -top - 0.03, x_start + grid_w + pad_x, top + 0.03);
+    InventoryLayout { inventory, craft, output, panel }
+}
+
+pub fn inventory_hit_test(layout: &InventoryLayout, mouse_ndc: (f32, f32)) -> Option<UiHit> {
+    let inside = |r: &Rect| {
+        mouse_ndc.0 >= r.0 && mouse_ndc.0 <= r.2 && mouse_ndc.1 >= r.1 && mouse_ndc.1 <= r.3
+    };
+    if inside(&layout.output) {
+        return Some(UiHit::Output);
+    }
+    for (i, rect) in layout.craft.iter().enumerate() {
+        if inside(rect) {
+            return Some(UiHit::Craft(i));
+        }
+    }
+    for (i, rect) in layout.inventory.iter().enumerate() {
+        if inside(rect) {
+            return Some(UiHit::Inventory(i));
+        }
+    }
+    None
+}
+
+fn push_slot(verts: &mut Vec<HudVertex>, rect: Rect, view: SlotView, aspect: f32, highlight: bool) {
+    push_slot_timed(verts, rect, view, aspect, highlight, 0.0);
+}
+
+/// Slot de painel: moldura bevel/gradiente, ícone detalhado,
+/// quantidade e durabilidade. `highlight` = saída pronta (dourado);
+/// encantado ganha moldura roxa com faíscas animadas por `time_secs`.
+fn push_slot_timed(
+    verts: &mut Vec<HudVertex>,
+    rect: Rect,
+    view: SlotView,
+    aspect: f32,
+    highlight: bool,
+    time_secs: f32,
+) {
+    let frame = if highlight {
+        SlotFrame::Highlight
+    } else if view.enchanted {
+        SlotFrame::Enchanted
+    } else {
+        SlotFrame::Normal
+    };
+    push_slot_frame(verts, rect, aspect, frame, false, time_secs);
+    push_slot_contents(verts, rect, view, aspect);
+}
+
+/// Painel das telas no estilo TechCraft (mesmo do menu principal):
+/// sombra projetada, contorno escuro, fio dourado, corpo azul-noite
+/// em gradiente, fio verde no topo e bevel de luz. Usado por
+/// inventário, fornalha, baú, comércio e demais telas internas —
+/// um desenho só, sem custo novo por frame (geometria de HUD).
+fn push_panel(verts: &mut Vec<HudVertex>, p: Rect, aspect: f32) {
+    // Sombra projetada deslocada para baixo.
+    push_quad(
+        verts,
+        p.0 + 0.008 / aspect,
+        p.1 - 0.014,
+        p.2 + 0.008 / aspect,
+        p.3 - 0.014,
+        [0.0, 0.0, 0.0, 0.42],
+    );
+    // Contorno escuro externo.
+    push_quad(verts, p.0 - 0.006 / aspect, p.1 - 0.006, p.2 + 0.006 / aspect, p.3 + 0.006, [0.010, 0.025, 0.040, 0.97]);
+    // Fio dourado discreto.
+    push_quad(verts, p.0 - 0.0025 / aspect, p.1 - 0.0025, p.2 + 0.0025 / aspect, p.3 + 0.0025, [0.62, 0.46, 0.17, 0.92]);
+    // Corpo azul-noite em gradiente vertical.
+    let bands = 6;
+    for i in 0..bands {
+        let t0 = i as f32 / bands as f32;
+        let t1 = (i + 1) as f32 / bands as f32;
+        let t = (t0 + t1) / 2.0;
+        let color = [0.030 + 0.025 * t, 0.060 + 0.035 * t, 0.100 + 0.045 * t, 0.96];
+        push_quad(verts, p.0, p.1 + (p.3 - p.1) * t0, p.2, p.1 + (p.3 - p.1) * t1, color);
+    }
+    // Fio verde no topo (assinatura das telas) + brilho abaixo.
+    push_quad(verts, p.0, p.3 - 0.010, p.2, p.3, [0.24, 0.72, 0.32, 0.90]);
+    push_quad(verts, p.0, p.3 - 0.015, p.2, p.3 - 0.010, [1.0, 1.0, 1.0, 0.10]);
+    // Bevel: luz na esquerda, sombra embaixo/direita.
+    push_quad(verts, p.0, p.1, p.0 + 0.005 / aspect, p.3, [1.0, 1.0, 1.0, 0.14]);
+    push_quad(verts, p.0, p.1, p.2, p.1 + 0.006, [0.0, 0.0, 0.0, 0.45]);
+    push_quad(verts, p.2 - 0.005 / aspect, p.1, p.2, p.3, [0.0, 0.0, 0.0, 0.32]);
+}
+
+/// Véu atrás das telas internas: azul-noite translúcido (o mundo
+/// continua legível atrás), no lugar do preto chapado antigo.
+fn push_screen_veil(verts: &mut Vec<HudVertex>) {
+    push_quad(verts, -1.0, -1.0, 1.0, 1.0, [0.008, 0.030, 0.055, 0.55]);
+}
+
+/// Tela de inventário aberta: fundo escurecido, painel, slots, grade de
+/// crafting, saída e a pilha do cursor seguindo o mouse.
+#[allow(clippy::too_many_arguments)]
+pub fn build_inventory_ui(
+    aspect: f32,
+    layout: &InventoryLayout,
+    inventory: &[SlotView; 36],
+    craft: &[SlotView],
+    output: SlotView,
+    cursor: Option<SlotView>,
+    mouse_ndc: (f32, f32),
+) -> Vec<HudVertex> {
+    build_inventory_ui_timed(aspect, layout, inventory, craft, output, cursor, mouse_ndc, 0.0)
+}
+
+/// Inventário com relógio: anima faíscas de itens encantados.
+#[allow(clippy::too_many_arguments)]
+pub fn build_inventory_ui_timed(
+    aspect: f32,
+    layout: &InventoryLayout,
+    inventory: &[SlotView; 36],
+    craft: &[SlotView],
+    output: SlotView,
+    cursor: Option<SlotView>,
+    mouse_ndc: (f32, f32),
+    time_secs: f32,
+) -> Vec<HudVertex> {
+    let aspect = aspect.max(0.1);
+    let mut v = Vec::with_capacity(2048);
+    push_screen_veil(&mut v);
+    let p = layout.panel;
+    push_panel(&mut v, p, aspect);
+    for (i, rect) in layout.inventory.iter().enumerate() {
+        push_slot_timed(&mut v, *rect, inventory[i], aspect, false, time_secs);
+    }
+    for (i, rect) in layout.craft.iter().enumerate() {
+        push_slot_timed(&mut v, *rect, craft.get(i).copied().unwrap_or_default(), aspect, false, time_secs);
+    }
+    push_slot_timed(&mut v, layout.output, output, aspect, output.color.is_some(), time_secs);
+    push_cursor(&mut v, cursor, mouse_ndc, aspect);
+    v
+}
+
+
+// ---- inventário criativo: catálogo completo paginado + busca ----
+//
+// No modo criativo, abrir o inventário (E) mostra TODOS os itens do
+// registro (blocos, materiais, ferramentas, tech, cinética, digital)
+// numa grade paginada com busca, como o menu criativo clássico —
+// antes só havia a paleta de 9 blocos da hotbar (tecla V), e o David
+// não achava os itens (2026-12-12). Abaixo da grade fica o inventário
+// inteiro (principal + hotbar) para soltar o que pegou. Geometria,
+// catálogo e filtro são puros; a casca traduz clique/tecla.
+
+/// Colunas da grade do catálogo criativo (igual à hotbar).
+pub const CREATIVE_COLS: usize = 9;
+/// Linhas do catálogo por página.
+pub const CREATIVE_ROWS: usize = 5;
+/// Itens por página do catálogo.
+pub const CREATIVE_PAGE_SIZE: usize = CREATIVE_COLS * CREATIVE_ROWS;
+
+/// Catálogo criativo: todos os itens registrados, na ordem do
+/// registro (que já agrupa construção, materiais, tech, cinética,
+/// digital, vila, dimensão final, biomas...), sem repetir ID. É a
+/// fonte única da grade: item novo no registro entra sozinho.
+pub fn creative_catalog(registry: &crate::item::ItemRegistry) -> Vec<crate::item::ItemId> {
+    let mut catalog: Vec<crate::item::ItemId> = Vec::with_capacity(registry.len());
+    for id in registry.ids() {
+        if !catalog.contains(&id) {
+            catalog.push(id);
+        }
+    }
+    catalog
+}
+
+/// Normaliza para busca: minúsculas e sem acento ("pão" acha "pao",
+/// "AÇÚCAR" acha "acucar"), espaços das pontas fora.
+pub fn normalize_search(text: &str) -> String {
+    text.trim()
+        .chars()
+        .map(|ch| match ch {
+            'á' | 'à' | 'â' | 'ã' | 'Á' | 'À' | 'Â' | 'Ã' => 'a',
+            'é' | 'ê' | 'É' | 'Ê' => 'e',
+            'í' | 'Í' => 'i',
+            'ó' | 'ô' | 'õ' | 'Ó' | 'Ô' | 'Õ' => 'o',
+            'ú' | 'Ú' => 'u',
+            'ç' | 'Ç' => 'c',
+            other => other.to_ascii_lowercase(),
+        })
+        .collect()
+}
+
+/// Filtra o catálogo pela busca: casa no nome oficial exibido
+/// (`display_name`, o lang pt-BR quando houver) OU no nome interno
+/// do registro, sem acento/caixa. Busca vazia devolve tudo.
+pub fn creative_filter(
+    catalog: &[crate::item::ItemId],
+    registry: &crate::item::ItemRegistry,
+    query: &str,
+    display_name: &dyn for<'a> Fn(&'a str) -> &'a str,
+) -> Vec<crate::item::ItemId> {
+    let needle = normalize_search(query);
+    if needle.is_empty() {
+        return catalog.to_vec();
+    }
+    catalog
+        .iter()
+        .copied()
+        .filter(|id| {
+            registry.get(*id).is_some_and(|def| {
+                normalize_search(def.name).contains(&needle)
+                    || normalize_search(display_name(def.name)).contains(&needle)
+            })
+        })
+        .collect()
+}
+
+/// Pegar item da grade criativa para o cursor (lógica pura):
+/// clique esquerdo pega a pilha cheia (`max_stack`), direito pega
+/// 1; com o mesmo item no cursor, completa até o máximo (direito
+/// soma 1); com outro item no cursor, substitui — como no menu
+/// criativo clássico, a fonte é infinita e nada volta para a grade.
+pub fn creative_pick(
+    cursor: Option<crate::item::ItemStack>,
+    registry: &crate::item::ItemRegistry,
+    item: crate::item::ItemId,
+    right_button: bool,
+) -> Option<crate::item::ItemStack> {
+    let max = registry.max_stack(item);
+    match cursor {
+        Some(mut held) if held.item == item => {
+            held.count = if right_button {
+                (held.count + 1).min(max)
+            } else {
+                max
+            };
+            Some(held)
+        }
+        _ => Some(crate::item::ItemStack::new(
+            registry,
+            item,
+            if right_button { 1 } else { max },
+        )),
+    }
+}
+
+/// Quantas páginas o total filtrado ocupa (mínimo 1, mesmo vazio).
+pub fn creative_pages(total: usize) -> usize {
+    total.div_ceil(CREATIVE_PAGE_SIZE).max(1)
+}
+
+/// Prende a página no intervalo válido do total filtrado.
+pub fn creative_clamp_page(page: usize, total: usize) -> usize {
+    page.min(creative_pages(total) - 1)
+}
+
+/// Faixa [início, fim) da página dentro da lista filtrada.
+pub fn creative_page_range(page: usize, total: usize) -> std::ops::Range<usize> {
+    let page = creative_clamp_page(page, total);
+    let start = (page * CREATIVE_PAGE_SIZE).min(total);
+    start..(start + CREATIVE_PAGE_SIZE).min(total)
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CreativeLayout {
+    pub panel: Rect,
+    /// Caixa de busca (clique foca; digitar filtra).
+    pub search: Rect,
+    /// Botões de página anterior/seguinte.
+    pub prev_page: Rect,
+    pub next_page: Rect,
+    /// Slots do catálogo da página (9x5).
+    pub catalog: [Rect; CREATIVE_PAGE_SIZE],
+    /// Inventário inteiro: principal 9x3 + hotbar embaixo.
+    pub inventory: [Rect; 36],
+    /// Linha do nome do item sob o mouse / ajuda.
+    pub name_line: Rect,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CreativeHit {
+    Catalog(usize),
+    Inventory(usize),
+    Search,
+    PrevPage,
+    NextPage,
+}
+
+/// Layout da tela criativa: título + busca em cima, catálogo 9x5,
+/// linha de nome/página, inventário 9x3 e hotbar. Slots um pouco
+/// menores que os do inventário comum para caber tudo sem rolar a
+/// tela; a paginação é da grade, não da janela.
+pub fn creative_layout(aspect: f32) -> CreativeLayout {
+    let aspect = aspect.max(0.1);
+    let slot_h = 0.115;
+    let slot_w = slot_h / aspect;
+    let gap_x = 0.007 / aspect;
+    let gap_y = 0.007;
+    let grid_w = 9.0 * slot_w + 8.0 * gap_x;
+    let x_start = -grid_w / 2.0;
+
+    // Alturas: cabeçalho (título/busca) + catálogo + nome + inventário.
+    let header_h = 0.095;
+    let catalog_h = CREATIVE_ROWS as f32 * slot_h + (CREATIVE_ROWS - 1) as f32 * gap_y;
+    let name_h = 0.115;
+    let inv_h = 4.0 * slot_h + 4.0 * gap_y;
+    let total_h = header_h + catalog_h + name_h + inv_h;
+    let top = total_h / 2.0;
+
+    // Busca à direita do cabeçalho; botões de página nas pontas da
+    // linha do nome.
+    let search_w = grid_w * 0.52;
+    let search = (
+        x_start + grid_w - search_w,
+        top - header_h + 0.012,
+        x_start + grid_w,
+        top - 0.012,
+    );
+
+    let mut catalog = [(0.0, 0.0, 0.0, 0.0); CREATIVE_PAGE_SIZE];
+    let catalog_top = top - header_h;
+    for row in 0..CREATIVE_ROWS {
+        for col in 0..CREATIVE_COLS {
+            let x0 = x_start + col as f32 * (slot_w + gap_x);
+            let y1 = catalog_top - row as f32 * (slot_h + gap_y);
+            catalog[row * CREATIVE_COLS + col] = (x0, y1 - slot_h, x0 + slot_w, y1);
+        }
+    }
+
+    let name_top = catalog_top - catalog_h;
+    let button_w = 0.055 / aspect;
+    let prev_page = (x_start, name_top - name_h + 0.006, x_start + button_w, name_top - 0.006);
+    let next_page = (
+        x_start + grid_w - button_w,
+        name_top - name_h + 0.006,
+        x_start + grid_w,
+        name_top - 0.006,
+    );
+    let name_line = (
+        x_start + button_w + 0.01 / aspect,
+        name_top - name_h,
+        x_start + grid_w - button_w - 0.01 / aspect,
+        name_top,
+    );
+
+    // Inventário: slots 9..36 nas 3 linhas, hotbar 0..9 embaixo
+    // (mesma ordem visual do inventário comum).
+    let inv_top = name_top - name_h;
+    let mut inventory = [(0.0, 0.0, 0.0, 0.0); 36];
+    for row in 0..4 {
+        for col in 0..9 {
+            let slot = if row < 3 { 9 + row * 9 + col } else { col };
+            let extra_gap = if row == 3 { gap_y } else { 0.0 };
+            let x0 = x_start + col as f32 * (slot_w + gap_x);
+            let y1 = inv_top - row as f32 * (slot_h + gap_y) - extra_gap;
+            inventory[slot] = (x0, y1 - slot_h, x0 + slot_w, y1);
+        }
+    }
+
+    let pad_x = 0.03 / aspect;
+    let panel = (x_start - pad_x, -top - 0.03, x_start + grid_w + pad_x, top + 0.03);
+    CreativeLayout { panel, search, prev_page, next_page, catalog, inventory, name_line }
+}
+
+pub fn creative_hit_test(layout: &CreativeLayout, mouse_ndc: (f32, f32)) -> Option<CreativeHit> {
+    let inside = |r: &Rect| {
+        mouse_ndc.0 >= r.0 && mouse_ndc.0 <= r.2 && mouse_ndc.1 >= r.1 && mouse_ndc.1 <= r.3
+    };
+    if inside(&layout.search) {
+        return Some(CreativeHit::Search);
+    }
+    if inside(&layout.prev_page) {
+        return Some(CreativeHit::PrevPage);
+    }
+    if inside(&layout.next_page) {
+        return Some(CreativeHit::NextPage);
+    }
+    for (i, rect) in layout.catalog.iter().enumerate() {
+        if inside(rect) {
+            return Some(CreativeHit::Catalog(i));
+        }
+    }
+    for (i, rect) in layout.inventory.iter().enumerate() {
+        if inside(rect) {
+            return Some(CreativeHit::Inventory(i));
+        }
+    }
+    None
+}
+
+/// Tela do inventário criativo: painel, título, busca, grade da
+/// página (só os itens da página; slot além do total fica vazio),
+/// nome do item sob o mouse (oficial quando houver) ou ajuda,
+/// página atual, inventário inteiro e pilha do cursor.
+#[allow(clippy::too_many_arguments)]
+pub fn build_creative_ui(
+    aspect: f32,
+    layout: &CreativeLayout,
+    catalog_page: &[SlotView],
+    inventory: &[SlotView; 36],
+    cursor: Option<SlotView>,
+    mouse_ndc: (f32, f32),
+    search: &str,
+    search_focused: bool,
+    page: usize,
+    pages: usize,
+    hover_name: Option<&str>,
+) -> Vec<HudVertex> {
+    let aspect = aspect.max(0.1);
+    let mut v = Vec::with_capacity(8192);
+    push_screen_veil(&mut v);
+    push_panel(&mut v, layout.panel, aspect);
+
+    // Título à esquerda do cabeçalho (encolhe para não tocar a busca).
+    let title_x = layout.panel.0 + 0.035 / aspect;
+    push_text_fitted(
+        &mut v,
+        "CRIATIVO",
+        title_x,
+        layout.search.3 - 0.010,
+        0.012,
+        (layout.search.0 - title_x - 0.015 / aspect).max(0.01),
+        aspect,
+        [0.95, 0.96, 0.98, 0.98],
+    );
+
+    // Caixa de busca: fundo, borda (verde quando focada), texto ou
+    // dica, cursor piscante simples (barra fixa quando focada).
+    let s = layout.search;
+    push_quad(&mut v, s.0, s.1, s.2, s.3, [0.02, 0.04, 0.06, 0.95]);
+    let border = if search_focused {
+        [0.24, 0.72, 0.32, 0.95]
+    } else {
+        [0.45, 0.50, 0.55, 0.80]
+    };
+    let bw = 0.0035;
+    push_quad(&mut v, s.0, s.3 - bw, s.2, s.3, border);
+    push_quad(&mut v, s.0, s.1, s.2, s.1 + bw, border);
+    push_quad(&mut v, s.0, s.1, s.0 + bw / aspect, s.3, border);
+    push_quad(&mut v, s.2 - bw / aspect, s.1, s.2, s.3, border);
+    let search_px = 0.010;
+    let text_x = s.0 + 0.012 / aspect;
+    let text_top = s.3 - 0.010;
+    if search.is_empty() {
+        push_text_fitted(
+            &mut v,
+            "Buscar... (clique ou /)",
+            text_x,
+            text_top,
+            search_px,
+            (s.2 - s.0) - 0.03 / aspect,
+            aspect,
+            [0.55, 0.60, 0.65, 0.90],
+        );
+    } else {
+        push_text_fitted(
+            &mut v,
+            search,
+            text_x,
+            text_top,
+            search_px,
+            (s.2 - s.0) - 0.03 / aspect,
+            aspect,
+            [0.97, 0.97, 0.95, 0.98],
+        );
+    }
+    if search_focused {
+        let caret_x = text_x + text_width(search, search_px, aspect) + 0.004 / aspect;
+        if caret_x < s.2 - 0.008 / aspect {
+            push_quad(&mut v, caret_x, s.1 + 0.010, caret_x + 0.004 / aspect, s.3 - 0.010, [0.97, 0.97, 0.95, 0.95]);
+        }
+    }
+
+    // Grade do catálogo da página.
+    for (i, rect) in layout.catalog.iter().enumerate() {
+        let view = catalog_page.get(i).copied().unwrap_or_default();
+        push_slot(&mut v, *rect, view, aspect, false);
+    }
+
+    // Botões de página + linha do nome/ajuda + página atual.
+    for (rect, label, enabled) in [
+        (layout.prev_page, "<", page > 0),
+        (layout.next_page, ">", page + 1 < pages.max(1)),
+    ] {
+        let bg = if enabled { [0.10, 0.16, 0.22, 0.95] } else { [0.05, 0.07, 0.10, 0.80] };
+        push_quad(&mut v, rect.0, rect.1, rect.2, rect.3, bg);
+        let color = if enabled { [0.95, 0.96, 0.98, 0.98] } else { [0.40, 0.44, 0.48, 0.80] };
+        push_text_centered(
+            &mut v,
+            label,
+            (rect.0 + rect.2) / 2.0,
+            rect.3 - 0.019,
+            0.013,
+            aspect,
+            color,
+        );
+    }
+    let name_top = layout.name_line.3 - 0.010;
+    let label = hover_name.unwrap_or("Clique pega a pilha - Shift-clique guarda - roda pagina");
+    let px = fit_px_h(label, layout.name_line.2 - layout.name_line.0, 0.0105, aspect);
+    push_text_centered(
+        &mut v,
+        label,
+        (layout.name_line.0 + layout.name_line.2) / 2.0,
+        name_top,
+        px,
+        aspect,
+        if hover_name.is_some() { [1.0, 0.95, 0.75, 0.98] } else { [0.70, 0.75, 0.80, 0.92] },
+    );
+    let page_label = format!("{}/{}", page + 1, pages.max(1));
+    push_text_centered(
+        &mut v,
+        &page_label,
+        (layout.name_line.0 + layout.name_line.2) / 2.0,
+        layout.name_line.1 + 0.038,
+        0.0085,
+        aspect,
+        [0.60, 0.65, 0.70, 0.92],
+    );
+
+    // Inventário inteiro embaixo.
+    for (i, rect) in layout.inventory.iter().enumerate() {
+        push_slot(&mut v, *rect, inventory[i], aspect, false);
+    }
+    push_cursor(&mut v, cursor, mouse_ndc, aspect);
+    v
+}
+
+// ---- tela da fornalha (geometria e clique puros) ----
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct FurnaceLayout {
+    pub inventory: [Rect; 36],
+    pub input: Rect,
+    pub fuel: Rect,
+    pub output: Rect,
+    pub panel: Rect,
+    /// Área da chama (combustível) e da seta (progresso).
+    pub flame: Rect,
+    pub arrow: Rect,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FurnaceHit {
+    Inventory(usize),
+    Input,
+    Fuel,
+    Output,
+}
+
+/// Layout da fornalha: entrada em cima, combustível embaixo, chama ao
+/// lado do combustível, seta de progresso e saída à direita; inventário
+/// embaixo igual ao da tela de crafting.
+pub fn furnace_layout(aspect: f32) -> FurnaceLayout {
+    let aspect = aspect.max(0.1);
+    let slot_h = 0.105;
+    let slot_w = slot_h / aspect;
+    let gap_x = 0.008 / aspect;
+    let gap_y = 0.008;
+    let grid_w = 9.0 * slot_w + 8.0 * gap_x;
+    let x_start = -grid_w / 2.0;
+
+    // Parte de cima: 2 linhas (entrada/combustível) + inventário.
+    let top_h = 2.0 * slot_h + gap_y;
+    let inv_h = 4.0 * slot_h + 4.0 * gap_y;
+    let total_h = top_h + 0.05 + inv_h;
+    let top = total_h / 2.0;
+
+    let col = |c: usize| x_start + c as f32 * (slot_w + gap_x);
+    let input = (col(2), top - slot_h, col(2) + slot_w, top);
+    let fuel_y1 = top - slot_h - gap_y;
+    let fuel = (col(2), fuel_y1 - slot_h, col(2) + slot_w, fuel_y1);
+    // Chama entre entrada e combustível, à esquerda deles.
+    let flame = (
+        col(1),
+        fuel_y1 - slot_h * 0.45,
+        col(1) + slot_w,
+        top - slot_h * 0.55,
+    );
+    // Seta no meio, saída à direita na altura entre os dois slots.
+    let mid_y = top - slot_h - gap_y / 2.0;
+    let arrow = (col(3), mid_y - slot_h * 0.22, col(5), mid_y + slot_h * 0.22);
+    let output = (col(6), mid_y - slot_h / 2.0, col(6) + slot_w, mid_y + slot_h / 2.0);
+
+    let inv_top = top - top_h - 0.05;
+    let mut inventory = [(0.0, 0.0, 0.0, 0.0); 36];
+    for row in 0..4 {
+        for c in 0..9 {
+            let slot = if row < 3 { 9 + row * 9 + c } else { c };
+            let extra_gap = if row == 3 { gap_y } else { 0.0 };
+            let x0 = col(c);
+            let y1 = inv_top - row as f32 * (slot_h + gap_y) - extra_gap;
+            inventory[slot] = (x0, y1 - slot_h, x0 + slot_w, y1);
+        }
+    }
+    let pad_x = 0.03 / aspect;
+    let panel = (x_start - pad_x, -top - 0.03, x_start + grid_w + pad_x, top + 0.03);
+    FurnaceLayout { inventory, input, fuel, output, panel, flame, arrow }
+}
+
+pub fn furnace_hit_test(layout: &FurnaceLayout, mouse_ndc: (f32, f32)) -> Option<FurnaceHit> {
+    let inside = |r: &Rect| {
+        mouse_ndc.0 >= r.0 && mouse_ndc.0 <= r.2 && mouse_ndc.1 >= r.1 && mouse_ndc.1 <= r.3
+    };
+    if inside(&layout.output) {
+        return Some(FurnaceHit::Output);
+    }
+    if inside(&layout.input) {
+        return Some(FurnaceHit::Input);
+    }
+    if inside(&layout.fuel) {
+        return Some(FurnaceHit::Fuel);
+    }
+    for (i, rect) in layout.inventory.iter().enumerate() {
+        if inside(rect) {
+            return Some(FurnaceHit::Inventory(i));
+        }
+    }
+    None
+}
+
+/// Tela da fornalha aberta: painel, slots, chama (fração de combustível
+/// restante), seta de progresso e pilha do cursor.
+#[allow(clippy::too_many_arguments)]
+pub fn build_furnace_ui(
+    aspect: f32,
+    layout: &FurnaceLayout,
+    inventory: &[SlotView; 36],
+    input: SlotView,
+    fuel: SlotView,
+    output: SlotView,
+    burn_fraction: f32,
+    cook_fraction: f32,
+    cursor: Option<SlotView>,
+    mouse_ndc: (f32, f32),
+) -> Vec<HudVertex> {
+    let aspect = aspect.max(0.1);
+    let mut v = Vec::with_capacity(2048);
+    push_screen_veil(&mut v);
+    let p = layout.panel;
+    push_panel(&mut v, p, aspect);
+    for (i, rect) in layout.inventory.iter().enumerate() {
+        push_slot(&mut v, *rect, inventory[i], aspect, false);
+    }
+    push_slot(&mut v, layout.input, input, aspect, false);
+    push_slot(&mut v, layout.fuel, fuel, aspect, false);
+    push_slot(&mut v, layout.output, output, aspect, output.color.is_some());
+
+    // Chama: fundo escuro + parte acesa proporcional ao combustível.
+    let f = layout.flame;
+    push_quad(&mut v, f.0, f.1, f.2, f.3, [0.16, 0.17, 0.20, 0.95]);
+    let lit_h = (f.3 - f.1) * burn_fraction.clamp(0.0, 1.0);
+    if lit_h > 0.0 {
+        push_quad(&mut v, f.0, f.1, f.2, f.1 + lit_h, [0.98, 0.55, 0.14, 1.0]);
+        push_quad(
+            &mut v,
+            f.0 + (f.2 - f.0) * 0.3,
+            f.1,
+            f.2 - (f.2 - f.0) * 0.3,
+            f.1 + lit_h * 0.65,
+            [1.0, 0.85, 0.40, 1.0],
+        );
+    }
+    // Seta: trilho escuro + preenchimento do progresso.
+    let a = layout.arrow;
+    push_quad(&mut v, a.0, a.1, a.2, a.3, [0.16, 0.17, 0.20, 0.95]);
+    let fill_w = (a.2 - a.0) * cook_fraction.clamp(0.0, 1.0);
+    if fill_w > 0.0 {
+        push_quad(&mut v, a.0, a.1, a.0 + fill_w, a.3, [0.95, 0.95, 0.95, 1.0]);
+    }
+
+    push_cursor(&mut v, cursor, mouse_ndc, aspect);
+    v
+}
+
+/// Tela de máquina da tech unificada: mesmo layout da fornalha
+/// (entrada/combustível/saída + inventário), com a área da chama
+/// virando barra de energia e título com nome/tier/voltagem.
+/// `energy_fraction`/`progress_fraction` 0..1; fusível queimado
+/// pinta a barra de vermelho e mostra o aviso de troca.
+#[allow(clippy::too_many_arguments)]
+pub fn build_machine_ui(
+    aspect: f32,
+    layout: &FurnaceLayout,
+    inventory: &[SlotView; 36],
+    input: SlotView,
+    fuel: SlotView,
+    output: SlotView,
+    energy_fraction: f32,
+    progress_fraction: f32,
+    title: &str,
+    fuse_burned: bool,
+    cursor: Option<SlotView>,
+    mouse_ndc: (f32, f32),
+) -> Vec<HudVertex> {
+    let aspect = aspect.max(0.1);
+    let mut v = Vec::with_capacity(2048);
+    push_screen_veil(&mut v);
+    let p = layout.panel;
+    push_panel(&mut v, p, aspect);
+    push_text_fitted(
+        &mut v,
+        title,
+        layout.input.0,
+        p.3 - 0.012,
+        0.010,
+        p.2 - layout.input.0 - 0.02 / aspect,
+        aspect,
+        [0.92, 0.96, 1.0, 0.95],
+    );
+    for (i, rect) in layout.inventory.iter().enumerate() {
+        push_slot(&mut v, *rect, inventory[i], aspect, false);
+    }
+    push_slot(&mut v, layout.input, input, aspect, false);
+    push_slot(&mut v, layout.fuel, fuel, aspect, false);
+    push_slot(&mut v, layout.output, output, aspect, output.color.is_some());
+
+    // Barra de energia onde a fornalha tem a chama.
+    let f = layout.flame;
+    push_quad(&mut v, f.0, f.1, f.2, f.3, [0.16, 0.17, 0.20, 0.95]);
+    let fill_h = (f.3 - f.1) * energy_fraction.clamp(0.0, 1.0);
+    if fill_h > 0.0 {
+        let color = if fuse_burned {
+            [0.92, 0.20, 0.16, 1.0]
+        } else {
+            [0.98, 0.72, 0.16, 1.0]
+        };
+        push_quad(&mut v, f.0, f.1, f.2, f.1 + fill_h, color);
+    }
+    if fuse_burned {
+        push_text_fitted(
+            &mut v,
+            "FUSÍVEL QUEIMADO: botão direito com fio de cobre",
+            layout.input.0,
+            layout.fuel.1 - 0.012,
+            0.008,
+            p.2 - layout.input.0 - 0.02 / aspect,
+            aspect,
+            [0.98, 0.45, 0.40, 0.98],
+        );
+    }
+    // Seta de progresso da receita.
+    let a = layout.arrow;
+    push_quad(&mut v, a.0, a.1, a.2, a.3, [0.16, 0.17, 0.20, 0.95]);
+    let fill_w = (a.2 - a.0) * progress_fraction.clamp(0.0, 1.0);
+    if fill_w > 0.0 {
+        push_quad(&mut v, a.0, a.1, a.0 + fill_w, a.3, [0.55, 0.92, 0.45, 1.0]);
+    }
+    push_cursor(&mut v, cursor, mouse_ndc, aspect);
+    v
+}
+
+// ---- tela do suporte de poções (geometria e clique puros) ----
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BrewingLayout {
+    pub inventory: [Rect; 36],
+    pub ingredient: Rect,
+    pub fuel: Rect,
+    pub bottles: [Rect; 3],
+    pub panel: Rect,
+    /// Barra vertical de progresso do preparo.
+    pub progress: Rect,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BrewingHit {
+    Inventory(usize),
+    Ingredient,
+    Fuel,
+    Bottle(usize),
+}
+
+/// Layout do suporte: ingrediente no topo ao centro, combustível à
+/// esquerda, 3 garrafas embaixo e inventário igual às outras telas.
+pub fn brewing_layout(aspect: f32) -> BrewingLayout {
+    let aspect = aspect.max(0.1);
+    let slot_h = 0.105;
+    let slot_w = slot_h / aspect;
+    let gap_x = 0.008 / aspect;
+    let gap_y = 0.008;
+    let grid_w = 9.0 * slot_w + 8.0 * gap_x;
+    let x_start = -grid_w / 2.0;
+    let top_h = 2.0 * slot_h + gap_y;
+    let inv_h = 4.0 * slot_h + 4.0 * gap_y;
+    let total_h = top_h + 0.05 + inv_h;
+    let top = total_h / 2.0;
+    let col = |c: usize| x_start + c as f32 * (slot_w + gap_x);
+    let ingredient = (col(4), top - slot_h, col(4) + slot_w, top);
+    let fuel = (col(1), top - slot_h, col(1) + slot_w, top);
+    let bottle_y1 = top - slot_h - gap_y;
+    let bottles = [3usize, 4, 5].map(|c| (col(c), bottle_y1 - slot_h, col(c) + slot_w, bottle_y1));
+    let progress = (
+        col(4) + slot_w * 0.42,
+        bottle_y1 + 0.004,
+        col(4) + slot_w * 0.58,
+        top - slot_h - 0.004,
+    );
+    let inv_top = top - top_h - 0.05;
+    let mut inventory = [(0.0, 0.0, 0.0, 0.0); 36];
+    for row in 0..4 {
+        for c in 0..9 {
+            let slot = if row < 3 { 9 + row * 9 + c } else { c };
+            let extra_gap = if row == 3 { gap_y } else { 0.0 };
+            let x0 = col(c);
+            let y1 = inv_top - row as f32 * (slot_h + gap_y) - extra_gap;
+            inventory[slot] = (x0, y1 - slot_h, x0 + slot_w, y1);
+        }
+    }
+    let pad_x = 0.03 / aspect;
+    let panel = (x_start - pad_x, -top - 0.03, x_start + grid_w + pad_x, top + 0.03);
+    BrewingLayout { inventory, ingredient, fuel, bottles, panel, progress }
+}
+
+pub fn brewing_hit_test(layout: &BrewingLayout, mouse_ndc: (f32, f32)) -> Option<BrewingHit> {
+    let inside = |r: &Rect| {
+        mouse_ndc.0 >= r.0 && mouse_ndc.0 <= r.2 && mouse_ndc.1 >= r.1 && mouse_ndc.1 <= r.3
+    };
+    if inside(&layout.ingredient) {
+        return Some(BrewingHit::Ingredient);
+    }
+    if inside(&layout.fuel) {
+        return Some(BrewingHit::Fuel);
+    }
+    for (i, rect) in layout.bottles.iter().enumerate() {
+        if inside(rect) {
+            return Some(BrewingHit::Bottle(i));
+        }
+    }
+    for (i, rect) in layout.inventory.iter().enumerate() {
+        if inside(rect) {
+            return Some(BrewingHit::Inventory(i));
+        }
+    }
+    None
+}
+
+/// Tela do suporte aberta: título, slots, progresso do preparo,
+/// cargas de combustível restantes e dica do próximo passo.
+#[allow(clippy::too_many_arguments)]
+pub fn build_brewing_ui(
+    aspect: f32,
+    layout: &BrewingLayout,
+    inventory: &[SlotView; 36],
+    ingredient: SlotView,
+    fuel: SlotView,
+    bottles: [SlotView; 3],
+    progress_fraction: f32,
+    fuel_charges: u8,
+    status: &str,
+    cursor: Option<SlotView>,
+    mouse_ndc: (f32, f32),
+) -> Vec<HudVertex> {
+    let aspect = aspect.max(0.1);
+    let mut v = Vec::with_capacity(2048);
+    push_screen_veil(&mut v);
+    let p = layout.panel;
+    push_panel(&mut v, p, aspect);
+    push_text_fitted(
+        &mut v,
+        "SUPORTE DE POÇÕES",
+        layout.fuel.0,
+        p.3 - 0.012,
+        0.010,
+        p.2 - layout.fuel.0 - 0.02 / aspect,
+        aspect,
+        [0.92, 0.88, 1.0, 0.95],
+    );
+    for (i, rect) in layout.inventory.iter().enumerate() {
+        push_slot(&mut v, *rect, inventory[i], aspect, false);
+    }
+    push_slot(&mut v, layout.ingredient, ingredient, aspect, false);
+    push_slot(&mut v, layout.fuel, fuel, aspect, false);
+    for (rect, view) in layout.bottles.iter().zip(bottles.iter()) {
+        push_slot(&mut v, *rect, *view, aspect, false);
+    }
+    // Rótulos curtos sob combustível e garrafas.
+    push_text(&mut v, "PÓ DE BLAZE", layout.fuel.0, layout.fuel.1 - 0.012, 0.0075, aspect, [0.85, 0.80, 0.70, 0.95]);
+    push_text(
+        &mut v,
+        &format!("CARGAS: {fuel_charges}"),
+        layout.fuel.0,
+        layout.fuel.1 - 0.042,
+        0.0075,
+        aspect,
+        [0.98, 0.72, 0.30, 0.95],
+    );
+    // Progresso: trilho vertical + preenchimento de baixo para cima.
+    let pr = layout.progress;
+    push_quad(&mut v, pr.0, pr.1, pr.2, pr.3, [0.16, 0.17, 0.20, 0.95]);
+    let fill_h = (pr.3 - pr.1) * progress_fraction.clamp(0.0, 1.0);
+    if fill_h > 0.0 {
+        push_quad(&mut v, pr.0, pr.1, pr.2, pr.1 + fill_h, [0.72, 0.42, 0.98, 1.0]);
+    }
+    if !status.is_empty() {
+        push_text_fitted(
+            &mut v,
+            status,
+            layout.bottles[0].0,
+            layout.bottles[0].1 - 0.012,
+            0.008,
+            p.2 - layout.bottles[0].0 - 0.02 / aspect,
+            aspect,
+            [0.85, 0.92, 0.88, 0.95],
+        );
+    }
+    push_cursor(&mut v, cursor, mouse_ndc, aspect);
+    v
+}
+
+/// Um efeito ativo para desenhar no canto da tela.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EffectView {
+    pub color: [f32; 3],
+    pub amplifier: u8,
+    pub remaining_secs: f32,
+    pub name: &'static str,
+}
+
+// Símbolos 9x9 dos efeitos (branco com contorno sobre a cor do
+// efeito): coração, raio, escudo, olho, gota, estrela, cruz.
+const EFFECT_HEART: [&str; 9] = [
+    ".KKK.KKK.",
+    "KWWKKKWWK",
+    "KWWWWWWWK",
+    "KWWWWWWWK",
+    ".KWWWWWK.",
+    ".KWWWWWK.",
+    "..KWWWK..",
+    "...KWK...",
+    "....K....",
+];
+const EFFECT_BOLT: [&str; 9] = [
+    "....KKKK.",
+    "...KWWWK.",
+    "..KWWK...",
+    ".KWWKKK..",
+    "KWWWWWWK.",
+    ".KKKWWK..",
+    "...KWWK..",
+    "..KWWK...",
+    "..KK.....",
+];
+const EFFECT_SHIELD: [&str; 9] = [
+    ".KKKKKKK.",
+    "KWWWWWWWK",
+    "KWWKKKWWK",
+    "KWKWWKWWK",
+    "KWKWWKWWK",
+    ".KWKWKWK.",
+    ".KWWWWWK.",
+    "..KWWWK..",
+    "...KKK...",
+];
+const EFFECT_EYE: [&str; 9] = [
+    "...KKK...",
+    ".KKWWWKK.",
+    "KWWKKKWWK",
+    "KWKWWKWWK",
+    "KWWKKKWWK",
+    ".KKWWWKK.",
+    "...KKK...",
+    ".........",
+    ".........",
+];
+const EFFECT_DROP: [&str; 9] = [
+    "....K....",
+    "...KWK...",
+    "...KWK...",
+    "..KWWWK..",
+    ".KWWWWWK.",
+    ".KWWWWWK.",
+    "KWWWWWWWK",
+    ".KWWWWWK.",
+    "..KKKKK..",
+];
+const EFFECT_STAR: [&str; 9] = [
+    "....K....",
+    "...KWK...",
+    "...KWK...",
+    "KKKWWWWKK",
+    ".KWWWWWK.",
+    "..KWWWK..",
+    ".KWWKWWK.",
+    "KWK...KWK",
+    "KK.....KK",
+];
+const EFFECT_CROSS: [&str; 9] = [
+    "...KKK...",
+    "...KWK...",
+    "...KWK...",
+    ".KKKWWKKK",
+    ".KWWWWWWK",
+    ".KKKWWKKK",
+    "...KWK...",
+    "...KWK...",
+    "...KKK...",
+];
+
+/// Símbolo pelo nome do efeito (nomes do registro de poções).
+fn effect_symbol(name: &str) -> &'static [&'static str; 9] {
+    let n = name;
+    if n.contains("cura") || n.contains("regener") {
+        &EFFECT_HEART
+    } else if n.contains("forca") || n.contains("velocidade") || n.contains("salto") {
+        &EFFECT_BOLT
+    } else if n.contains("resistencia") || n.contains("protecao") {
+        &EFFECT_SHIELD
+    } else if n.contains("visao") {
+        &EFFECT_EYE
+    } else if n.contains("respiracao") || n.contains("agua") {
+        &EFFECT_DROP
+    } else if n.contains("veneno") || n.contains("fraqueza") || n.contains("lentidao") || n.contains("dano") {
+        &EFFECT_CROSS
+    } else {
+        &EFFECT_STAR
+    }
+}
+
+/// Ícones de efeitos ativos no canto superior direito: moldura
+/// bevel com gradiente da cor do efeito, símbolo pixel-art, nome,
+/// nível (II/IV) e tempo restante m:ss. Pisca quando faltam menos
+/// de 10 s (quem chama passa o relógio em `blink_on`).
+pub fn build_effect_hud(aspect: f32, effects: &[EffectView], blink_on: bool) -> Vec<HudVertex> {
+    let aspect = aspect.max(0.1);
+    let mut v = Vec::with_capacity(2048);
+    let icon_h = 0.085;
+    let icon_w = icon_h / aspect;
+    let gap = 0.012;
+    let right = 0.985;
+    for (i, effect) in effects.iter().take(8).enumerate() {
+        let y1 = 0.985 - i as f32 * (icon_h + gap);
+        let y0 = y1 - icon_h;
+        let x1 = right;
+        let x0 = x1 - icon_w;
+        let expiring = effect.remaining_secs < 10.0;
+        let alpha = if expiring && !blink_on { 0.35 } else { 0.95 };
+        let base = [effect.color[0], effect.color[1], effect.color[2], alpha];
+        // Moldura escura + bevel + fundo em gradiente da cor.
+        push_quad(&mut v, x0 - 0.004 / aspect, y0 - 0.004, x1 + 0.004 / aspect, y1 + 0.004, [0.04, 0.04, 0.07, 0.85 * alpha]);
+        let bands = 4;
+        for b in 0..bands {
+            let t0 = b as f32 / bands as f32;
+            let t1 = (b + 1) as f32 / bands as f32;
+            let factor = 0.55 + 0.55 * (t0 + t1) / 2.0;
+            push_quad(&mut v, x0, y0 + icon_h * t0, x1, y0 + icon_h * t1, shade(base, factor));
+        }
+        let bevel_y = icon_h * 0.05;
+        let bevel_x = icon_w * 0.05;
+        push_quad(&mut v, x0, y1 - bevel_y, x1, y1, [1.0, 1.0, 1.0, 0.35 * alpha]);
+        push_quad(&mut v, x0, y0, x0 + bevel_x, y1, [1.0, 1.0, 1.0, 0.22 * alpha]);
+        push_quad(&mut v, x0, y0, x1, y0 + bevel_y, [0.0, 0.0, 0.0, 0.45 * alpha]);
+        push_quad(&mut v, x1 - bevel_x, y0, x1, y1, [0.0, 0.0, 0.0, 0.35 * alpha]);
+        // Símbolo central (branco/contorno sobre a cor).
+        let inset_x = icon_w * 0.16;
+        let inset_y = icon_h * 0.16;
+        push_pattern(
+            &mut v,
+            effect_symbol(effect.name),
+            (x0 + inset_x, y0 + inset_y, x1 - inset_x, y1 - inset_y),
+            [1.0, 1.0, 1.0, alpha],
+            [1.0, 1.0, 1.0, alpha],
+            1.0,
+        );
+        // Pontinhos do amplificador no canto inferior do ícone.
+        for p in 0..=effect.amplifier.min(3) {
+            let px = x0 + icon_w * (0.14 + 0.16 * p as f32);
+            let s = icon_h * 0.045;
+            push_quad(&mut v, px, y0 + icon_h * 0.08, px + s / aspect, y0 + icon_h * 0.08 + s, [1.0, 0.92, 0.45, alpha]);
+        }
+        // Nome + nível à esquerda do ícone, tempo embaixo do nome.
+        let level = match effect.amplifier {
+            0 => "",
+            1 => " II",
+            3 => " IV",
+            _ => " III",
+        };
+        let label = format!("{}{}", effect.name.to_uppercase(), level);
+        let px_h = 0.008;
+        let label_w = text_width(&label, px_h, aspect);
+        push_text(&mut v, &label, x0 - label_w - 0.012 / aspect, y1 - 0.008, px_h, aspect, [0.95, 0.95, 0.98, alpha]);
+        let secs = effect.remaining_secs.ceil().max(0.0) as u32;
+        let timer = format!("{}:{:02}", secs / 60, secs % 60);
+        let timer_w = text_width(&timer, px_h, aspect);
+        push_text(&mut v, &timer, x0 - timer_w - 0.012 / aspect, y1 - 0.052, px_h, aspect, [0.85, 0.88, 0.92, alpha]);
+    }
+    v
+}
+
+// ---- tela do baú (geometria e clique puros) ----
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChestLayout {
+    pub chest: [Rect; 27],
+    pub inventory: [Rect; 36],
+    pub panel: Rect,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChestHit {
+    Chest(usize),
+    Inventory(usize),
+}
+
+/// Layout do baú: 9x3 do baú em cima, inventário embaixo igual às
+/// outras telas.
+pub fn chest_layout(aspect: f32) -> ChestLayout {
+    let aspect = aspect.max(0.1);
+    let slot_h = 0.105;
+    let slot_w = slot_h / aspect;
+    let gap_x = 0.008 / aspect;
+    let gap_y = 0.008;
+    let grid_w = 9.0 * slot_w + 8.0 * gap_x;
+    let x_start = -grid_w / 2.0;
+    let chest_h = 3.0 * slot_h + 2.0 * gap_y;
+    let inv_h = 4.0 * slot_h + 4.0 * gap_y;
+    let total_h = chest_h + 0.05 + inv_h;
+    let top = total_h / 2.0;
+
+    let mut chest = [(0.0, 0.0, 0.0, 0.0); 27];
+    for row in 0..3 {
+        for col in 0..9 {
+            let x0 = x_start + col as f32 * (slot_w + gap_x);
+            let y1 = top - row as f32 * (slot_h + gap_y);
+            chest[row * 9 + col] = (x0, y1 - slot_h, x0 + slot_w, y1);
+        }
+    }
+    let inv_top = top - chest_h - 0.05;
+    let mut inventory = [(0.0, 0.0, 0.0, 0.0); 36];
+    for row in 0..4 {
+        for col in 0..9 {
+            let slot = if row < 3 { 9 + row * 9 + col } else { col };
+            let extra_gap = if row == 3 { gap_y } else { 0.0 };
+            let x0 = x_start + col as f32 * (slot_w + gap_x);
+            let y1 = inv_top - row as f32 * (slot_h + gap_y) - extra_gap;
+            inventory[slot] = (x0, y1 - slot_h, x0 + slot_w, y1);
+        }
+    }
+    let pad_x = 0.03 / aspect;
+    let panel = (x_start - pad_x, -top - 0.03, x_start + grid_w + pad_x, top + 0.03);
+    ChestLayout { chest, inventory, panel }
+}
+
+pub fn chest_hit_test(layout: &ChestLayout, mouse_ndc: (f32, f32)) -> Option<ChestHit> {
+    let inside = |r: &Rect| {
+        mouse_ndc.0 >= r.0 && mouse_ndc.0 <= r.2 && mouse_ndc.1 >= r.1 && mouse_ndc.1 <= r.3
+    };
+    for (i, rect) in layout.chest.iter().enumerate() {
+        if inside(rect) {
+            return Some(ChestHit::Chest(i));
+        }
+    }
+    for (i, rect) in layout.inventory.iter().enumerate() {
+        if inside(rect) {
+            return Some(ChestHit::Inventory(i));
+        }
+    }
+    None
+}
+
+/// Tela do baú aberta: painel, slots do baú e do inventário, cursor.
+pub fn build_chest_ui(
+    aspect: f32,
+    layout: &ChestLayout,
+    chest: &[SlotView; 27],
+    inventory: &[SlotView; 36],
+    cursor: Option<SlotView>,
+    mouse_ndc: (f32, f32),
+) -> Vec<HudVertex> {
+    let aspect = aspect.max(0.1);
+    let mut v = Vec::with_capacity(2048);
+    push_screen_veil(&mut v);
+    let p = layout.panel;
+    push_panel(&mut v, p, aspect);
+    for (i, rect) in layout.chest.iter().enumerate() {
+        push_slot(&mut v, *rect, chest[i], aspect, false);
+    }
+    for (i, rect) in layout.inventory.iter().enumerate() {
+        push_slot(&mut v, *rect, inventory[i], aspect, false);
+    }
+    push_cursor(&mut v, cursor, mouse_ndc, aspect);
+    v
+}
+
+// ---- fonte bitmap 5x11 própria (menus, HUD, debug) ----
+//
+// Grade de 5 colunas por 11 linhas, desenhada por código (nenhum asset
+// de fonte de terceiros): linhas 0-1 são o acento, 2-8 a altura das
+// maiúsculas (7 linhas), 4-8 a altura-x das minúsculas e 9-10 os
+// descendentes (g, j, p, q, y) e a cedilha. Tem maiúsculas,
+// minúsculas, dígitos, pontuação e os acentos do português.
+//
+// Convenção de tamanho (compatível com a fonte 3x5 antiga): `px_h` é
+// a escala nominal do texto — a altura das maiúsculas é `5 * px_h` e
+// cada pixel da grade mede `5 * px_h / 7` de altura. `top_y` é o topo
+// das maiúsculas; acentos desenham um pouco acima e descendentes um
+// pouco abaixo da caixa nominal, como numa fonte de verdade.
+
+/// Acento sobreposto ao glifo base (linhas 0-1, ou 9-10 na cedilha).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Accent {
+    Acute,
+    Grave,
+    Circumflex,
+    Tilde,
+    Diaeresis,
+    Cedilla,
+}
+
+impl Accent {
+    /// Duas linhas de 5 colunas do acento.
+    fn rows(self) -> [&'static str; 2] {
+        match self {
+            Accent::Acute => ["...##", "..##."],
+            Accent::Grave => ["##...", ".##.."],
+            Accent::Circumflex => ["..#..", ".#.#."],
+            Accent::Tilde => ["..##.", ".##.."],
+            Accent::Diaeresis => [".....", ".#.#."],
+            Accent::Cedilla => ["..##.", ".##.."],
+        }
+    }
+}
+
+/// Monta a grade 5x11 a partir das 7 linhas das maiúsculas (linhas 2-8).
+const fn cap(rows: [&'static str; 7]) -> [&'static str; 11] {
+    [
+        ".....", ".....", rows[0], rows[1], rows[2], rows[3], rows[4], rows[5], rows[6],
+        ".....", ".....",
+    ]
+}
+
+/// Monta a grade 5x11 a partir das linhas 2-10 (minúsculas/pontuação).
+const fn low(rows: [&'static str; 9]) -> [&'static str; 11] {
+    [
+        ".....", ".....", rows[0], rows[1], rows[2], rows[3], rows[4], rows[5], rows[6],
+        rows[7], rows[8],
+    ]
+}
+
+const BLANK: [&str; 11] = ["....."; 11];
+
+/// Glifo 5x11 de um caractere + acento opcional. Caractere desconhecido
+/// vira espaço.
+fn glyph(ch: char) -> ([&'static str; 11], Option<Accent>) {
+    use Accent::*;
+    let (rows, accent) = match ch {
+        'A' => (cap([".###.", "#...#", "#...#", "#####", "#...#", "#...#", "#...#"]), None),
+        'B' => (cap(["####.", "#...#", "#...#", "####.", "#...#", "#...#", "####."]), None),
+        'C' => (cap([".####", "#....", "#....", "#....", "#....", "#....", ".####"]), None),
+        'D' => (cap(["###..", "#..#.", "#...#", "#...#", "#...#", "#..#.", "###.."]), None),
+        'E' => (cap(["#####", "#....", "#....", "####.", "#....", "#....", "#####"]), None),
+        'F' => (cap(["#####", "#....", "#....", "####.", "#....", "#....", "#...."]), None),
+        'G' => (cap([".####", "#....", "#....", "#.###", "#...#", "#...#", ".###."]), None),
+        'H' => (cap(["#...#", "#...#", "#...#", "#####", "#...#", "#...#", "#...#"]), None),
+        'I' => (cap([".###.", "..#..", "..#..", "..#..", "..#..", "..#..", ".###."]), None),
+        'J' => (cap(["..###", "...#.", "...#.", "...#.", "...#.", "#..#.", ".##.."]), None),
+        'K' => (cap(["#...#", "#..#.", "#.#..", "##...", "#.#..", "#..#.", "#...#"]), None),
+        'L' => (cap(["#....", "#....", "#....", "#....", "#....", "#....", "#####"]), None),
+        'M' => (cap(["#...#", "##.##", "#.#.#", "#.#.#", "#...#", "#...#", "#...#"]), None),
+        'N' => (cap(["#...#", "##..#", "##..#", "#.#.#", "#..##", "#..##", "#...#"]), None),
+        'O' => (cap([".###.", "#...#", "#...#", "#...#", "#...#", "#...#", ".###."]), None),
+        'P' => (cap(["####.", "#...#", "#...#", "####.", "#....", "#....", "#...."]), None),
+        'Q' => (cap([".###.", "#...#", "#...#", "#...#", "#.#.#", "#..#.", ".##.#"]), None),
+        'R' => (cap(["####.", "#...#", "#...#", "####.", "#.#..", "#..#.", "#...#"]), None),
+        'S' => (cap([".####", "#....", "#....", ".###.", "....#", "....#", "####."]), None),
+        'T' => (cap(["#####", "..#..", "..#..", "..#..", "..#..", "..#..", "..#.."]), None),
+        'U' => (cap(["#...#", "#...#", "#...#", "#...#", "#...#", "#...#", ".###."]), None),
+        'V' => (cap(["#...#", "#...#", "#...#", "#...#", "#...#", ".#.#.", "..#.."]), None),
+        'W' => (cap(["#...#", "#...#", "#...#", "#.#.#", "#.#.#", "##.##", "#...#"]), None),
+        'X' => (cap(["#...#", ".#.#.", "..#..", "..#..", "..#..", ".#.#.", "#...#"]), None),
+        'Y' => (cap(["#...#", "#...#", ".#.#.", "..#..", "..#..", "..#..", "..#.."]), None),
+        'Z' => (cap(["#####", "....#", "...#.", "..#..", ".#...", "#....", "#####"]), None),
+        'a' => (low([".....", ".....", ".###.", "....#", ".####", "#...#", ".####", ".....", "....."]), None),
+        'b' => (low(["#....", "#....", "####.", "#...#", "#...#", "#...#", "####.", ".....", "....."]), None),
+        'c' => (low([".....", ".....", ".####", "#....", "#....", "#....", ".####", ".....", "....."]), None),
+        'd' => (low(["....#", "....#", ".####", "#...#", "#...#", "#...#", ".####", ".....", "....."]), None),
+        'e' => (low([".....", ".....", ".###.", "#...#", "#####", "#....", ".###.", ".....", "....."]), None),
+        'f' => (low(["..##.", ".#...", "#####", ".#...", ".#...", ".#...", ".#...", ".....", "....."]), None),
+        'g' => (low([".....", ".....", ".####", "#...#", "#...#", ".####", "....#", "....#", ".###."]), None),
+        'h' => (low(["#....", "#....", "####.", "#...#", "#...#", "#...#", "#...#", ".....", "....."]), None),
+        'i' => (low(["..#..", ".....", ".##..", "..#..", "..#..", "..#..", ".###.", ".....", "....."]), None),
+        'j' => (low(["...#.", ".....", "..##.", "...#.", "...#.", "...#.", "...#.", "#..#.", ".##.."]), None),
+        'k' => (low(["#....", "#....", "#..#.", "#.#..", "##...", "#.#..", "#..#.", ".....", "....."]), None),
+        'l' => (low([".##..", "..#..", "..#..", "..#..", "..#..", "..#..", ".###.", ".....", "....."]), None),
+        'm' => (low([".....", ".....", "##.#.", "#.#.#", "#.#.#", "#.#.#", "#.#.#", ".....", "....."]), None),
+        'n' => (low([".....", ".....", "####.", "#...#", "#...#", "#...#", "#...#", ".....", "....."]), None),
+        'o' => (low([".....", ".....", ".###.", "#...#", "#...#", "#...#", ".###.", ".....", "....."]), None),
+        'p' => (low([".....", ".....", "####.", "#...#", "#...#", "####.", "#....", "#....", "#...."]), None),
+        'q' => (low([".....", ".....", ".####", "#...#", "#...#", ".####", "....#", "....#", "....#"]), None),
+        'r' => (low([".....", ".....", "#.##.", "##..#", "#....", "#....", "#....", ".....", "....."]), None),
+        's' => (low([".....", ".....", ".####", "#....", ".###.", "....#", "####.", ".....", "....."]), None),
+        't' => (low([".#...", ".#...", "#####", ".#...", ".#...", ".#..#", "..##.", ".....", "....."]), None),
+        'u' => (low([".....", ".....", "#...#", "#...#", "#...#", "#..##", ".##.#", ".....", "....."]), None),
+        'v' => (low([".....", ".....", "#...#", "#...#", "#...#", ".#.#.", "..#..", ".....", "....."]), None),
+        'w' => (low([".....", ".....", "#...#", "#.#.#", "#.#.#", "#.#.#", ".#.#.", ".....", "....."]), None),
+        'x' => (low([".....", ".....", "#...#", ".#.#.", "..#..", ".#.#.", "#...#", ".....", "....."]), None),
+        'y' => (low([".....", ".....", "#...#", "#...#", ".#.#.", "..#..", "..#..", ".#...", "#...."]), None),
+        'z' => (low([".....", ".....", "#####", "...#.", "..#..", ".#...", "#####", ".....", "....."]), None),
+        '0' => (cap([".###.", "#..##", "#.#.#", "##..#", "#...#", "#...#", ".###."]), None),
+        '1' => (cap(["..#..", ".##..", "..#..", "..#..", "..#..", "..#..", ".###."]), None),
+        '2' => (cap([".###.", "#...#", "....#", "...#.", "..#..", ".#...", "#####"]), None),
+        '3' => (cap([".###.", "#...#", "....#", "..##.", "....#", "#...#", ".###."]), None),
+        '4' => (cap(["...#.", "..##.", ".#.#.", "#..#.", "#####", "...#.", "...#."]), None),
+        '5' => (cap(["#####", "#....", "####.", "....#", "....#", "#...#", ".###."]), None),
+        '6' => (cap([".###.", "#....", "#....", "####.", "#...#", "#...#", ".###."]), None),
+        '7' => (cap(["#####", "....#", "...#.", "..#..", "..#..", "..#..", "..#.."]), None),
+        '8' => (cap([".###.", "#...#", "#...#", ".###.", "#...#", "#...#", ".###."]), None),
+        '9' => (cap([".###.", "#...#", "#...#", ".####", "....#", "....#", ".###."]), None),
+        '.' => (low([".....", ".....", ".....", ".....", ".....", ".....", ".##..", ".....", "....."]), None),
+        ',' => (low([".....", ".....", ".....", ".....", ".....", ".##..", "..#..", ".#...", "....."]), None),
+        ':' => (low([".....", ".....", ".##..", ".....", ".....", ".##..", ".....", ".....", "....."]), None),
+        ';' => (low([".....", ".....", ".##..", ".....", ".....", ".##..", "..#..", ".#...", "....."]), None),
+        '!' => (low(["..#..", "..#..", "..#..", "..#..", "..#..", ".....", "..#..", ".....", "....."]), None),
+        '?' => (low([".###.", "#...#", "....#", "..##.", "..#..", ".....", "..#..", ".....", "....."]), None),
+        '-' | '–' | '—' => (low([".....", ".....", ".....", "#####", ".....", ".....", ".....", ".....", "....."]), None),
+        '+' => (low([".....", "..#..", "..#..", "#####", "..#..", "..#..", ".....", ".....", "....."]), None),
+        '/' => (low(["....#", "....#", "...#.", "..#..", ".#...", "#....", "#....", ".....", "....."]), None),
+        '\\' => (low(["#....", "#....", ".#...", "..#..", "...#.", "....#", "....#", ".....", "....."]), None),
+        '(' => (low(["...#.", "..#..", ".#...", ".#...", ".#...", "..#..", "...#.", ".....", "....."]), None),
+        ')' => (low([".#...", "..#..", "...#.", "...#.", "...#.", "..#..", ".#...", ".....", "....."]), None),
+        '[' => (low(["..###", "..#..", "..#..", "..#..", "..#..", "..#..", "..###", ".....", "....."]), None),
+        ']' => (low(["###..", "..#..", "..#..", "..#..", "..#..", "..#..", "###..", ".....", "....."]), None),
+        '%' => (cap(["##..#", "##.#.", "...#.", "..#..", ".#...", ".#.#.", "#..##"]), None),
+        '=' => (low([".....", ".....", "#####", ".....", "#####", ".....", ".....", ".....", "....."]), None),
+        '<' => (low(["...#.", "..#..", ".#...", "#....", ".#...", "..#..", "...#.", ".....", "....."]), None),
+        '>' => (low([".#...", "..#..", "...#.", "....#", "...#.", "..#..", ".#...", ".....", "....."]), None),
+        '\'' => (low(["..#..", "..#..", ".#...", ".....", ".....", ".....", ".....", ".....", "....."]), None),
+        '"' => (low([".#.#.", ".#.#.", ".#.#.", ".....", ".....", ".....", ".....", ".....", "....."]), None),
+        '_' => (low([".....", ".....", ".....", ".....", ".....", ".....", "#####", ".....", "....."]), None),
+        '*' => (low([".....", "#.#.#", ".###.", "#####", ".###.", "#.#.#", ".....", ".....", "....."]), None),
+        '#' => (cap([".#.#.", ".#.#.", "#####", ".#.#.", "#####", ".#.#.", ".#.#."]), None),
+        '@' => (cap([".###.", "#...#", "#.###", "#.#.#", "#.##.", "#....", ".###."]), None),
+        '&' => (cap([".##..", "#..#.", "#.#..", ".#...", "#.#.#", "#..#.", ".##.#"]), None),
+        '$' => (cap(["..#..", ".####", "#.#..", ".###.", "..#.#", "####.", "..#.."]), None),
+        '°' => (low([".##..", "#..#.", ".##..", ".....", ".....", ".....", ".....", ".....", "....."]), None),
+        '•' => (low([".....", ".....", ".....", ".##..", ".##..", ".....", ".....", ".....", "....."]), None),
+        '×' => (low([".....", "#...#", ".#.#.", "..#..", ".#.#.", "#...#", ".....", ".....", "....."]), None),
+        // Acentos do português: glifo base + acento sobreposto.
+        'Á' => (glyph('A').0, Some(Acute)),
+        'À' => (glyph('A').0, Some(Grave)),
+        'Â' => (glyph('A').0, Some(Circumflex)),
+        'Ã' => (glyph('A').0, Some(Tilde)),
+        'Ä' => (glyph('A').0, Some(Diaeresis)),
+        'É' => (glyph('E').0, Some(Acute)),
+        'Ê' => (glyph('E').0, Some(Circumflex)),
+        'Í' => (glyph('I').0, Some(Acute)),
+        'Ó' => (glyph('O').0, Some(Acute)),
+        'Ô' => (glyph('O').0, Some(Circumflex)),
+        'Õ' => (glyph('O').0, Some(Tilde)),
+        'Ö' => (glyph('O').0, Some(Diaeresis)),
+        'Ú' => (glyph('U').0, Some(Acute)),
+        'Ü' => (glyph('U').0, Some(Diaeresis)),
+        'Ç' => (glyph('C').0, Some(Cedilla)),
+        'Ñ' => (glyph('N').0, Some(Tilde)),
+        'á' => (glyph('a').0, Some(Acute)),
+        'à' => (glyph('a').0, Some(Grave)),
+        'â' => (glyph('a').0, Some(Circumflex)),
+        'ã' => (glyph('a').0, Some(Tilde)),
+        'ä' => (glyph('a').0, Some(Diaeresis)),
+        'é' => (glyph('e').0, Some(Acute)),
+        'ê' => (glyph('e').0, Some(Circumflex)),
+        'í' => (low([".....", ".....", ".##..", "..#..", "..#..", "..#..", ".###.", ".....", "....."]), Some(Acute)),
+        'ó' => (glyph('o').0, Some(Acute)),
+        'ô' => (glyph('o').0, Some(Circumflex)),
+        'õ' => (glyph('o').0, Some(Tilde)),
+        'ö' => (glyph('o').0, Some(Diaeresis)),
+        'ú' => (glyph('u').0, Some(Acute)),
+        'ü' => (glyph('u').0, Some(Diaeresis)),
+        'ç' => (glyph('c').0, Some(Cedilla)),
+        'ñ' => (glyph('n').0, Some(Tilde)),
+        _ => (BLANK, None),
+    };
+    (rows, accent)
+}
+
+/// O caractere tem desenho na fonte? (espaço e desconhecido: não)
+pub fn glyph_has_ink(ch: char) -> bool {
+    let (rows, accent) = glyph(ch);
+    accent.is_some() || rows.iter().any(|row| row.contains('#'))
+}
+
+/// Avanço de um caractere em unidades de `px_h` (6 pixels de grade,
+/// cada um com `5/7` de `px_h` de altura): 30/7 ≈ 4,286.
+pub const TEXT_CHAR_PIXELS: f32 = 30.0 / 7.0;
+
+/// Altura nominal do texto (maiúsculas) para um `px_h`.
+pub fn text_height(px_h: f32) -> f32 {
+    5.0 * px_h
+}
+
+/// Altura de um pixel da grade 5x11 para um `px_h`.
+fn font_pixel_h(px_h: f32) -> f32 {
+    5.0 * px_h / 7.0
+}
+
+/// Largura de um texto em NDC, para centralizar/alinhar sem chutar.
+/// Conta caracteres (não bytes): acento ocupa um avanço só.
+pub fn text_width(text: &str, px_h: f32, aspect: f32) -> f32 {
+    text.chars().count() as f32 * TEXT_CHAR_PIXELS * px_h / aspect.max(0.1)
+}
+
+/// Caixa completa do texto desenhado por `push_text` em
+/// `(x, top_y)`: `(x0, y0, x1, y1)` incluindo acento acima e
+/// descendente abaixo da caixa nominal. Para testes de layout.
+pub fn text_rect(text: &str, x: f32, top_y: f32, px_h: f32, aspect: f32) -> (f32, f32, f32, f32) {
+    let fp = font_pixel_h(px_h);
+    (
+        x,
+        top_y - 5.0 * px_h - 2.0 * fp,
+        x + text_width(text, px_h, aspect),
+        top_y + 2.0 * fp,
+    )
+}
+
+/// Maior `px_h` (até `px_h_max`) com que `text` cabe em `max_width`
+/// NDC. É a garantia anti-sobreposição: em vez de estourar a caixa,
+/// a fonte encolhe.
+pub fn fit_px_h(text: &str, max_width: f32, px_h_max: f32, aspect: f32) -> f32 {
+    let natural = text_width(text, px_h_max, aspect);
+    if natural <= max_width || natural <= 0.0 {
+        px_h_max
+    } else {
+        (px_h_max * max_width / natural).max(0.0)
+    }
+}
+
+fn push_glyph_rows(
+    verts: &mut Vec<HudVertex>,
+    rows: &[&str],
+    first_row: usize,
+    x: f32,
+    top_y: f32,
+    fp_h: f32,
+    fp_w: f32,
+    color: [f32; 4],
+) {
+    for (i, line) in rows.iter().enumerate() {
+        let row = first_row + i;
+        // Linha 2 é o topo das maiúsculas (`top_y`); linhas acima
+        // (acento) sobem, abaixo descem.
+        let y1 = top_y - (row as f32 - 2.0) * fp_h;
+        let chars: Vec<char> = line.chars().collect();
+        let mut col = 0;
+        while col < chars.len() {
+            if chars[col] != '#' {
+                col += 1;
+                continue;
+            }
+            let start = col;
+            while col < chars.len() && chars[col] == '#' {
+                col += 1;
+            }
+            let x0 = x + start as f32 * fp_w;
+            push_quad(verts, x0, y1 - fp_h, x + col as f32 * fp_w, y1, color);
+        }
+    }
+}
+
+fn push_text_pass(
+    verts: &mut Vec<HudVertex>,
+    text: &str,
+    x: f32,
+    top_y: f32,
+    px_h: f32,
+    aspect: f32,
+    color: [f32; 4],
+) {
+    let fp_h = font_pixel_h(px_h);
+    let fp_w = fp_h / aspect.max(0.1);
+    let mut cx = x;
+    for ch in text.chars() {
+        let (rows, accent) = glyph(ch);
+        push_glyph_rows(verts, &rows, 0, cx, top_y, fp_h, fp_w, color);
+        if let Some(accent) = accent {
+            let first_row = if accent == Accent::Cedilla { 9 } else { 0 };
+            push_glyph_rows(verts, &accent.rows(), first_row, cx, top_y, fp_h, fp_w, color);
+        }
+        cx += 6.0 * fp_w;
+    }
+}
+
+/// Desenha texto a partir do canto superior esquerdo (`x`, `top_y` em
+/// NDC; `top_y` é o topo das maiúsculas). Com sombra sutil deslocada
+/// de um pixel da grade, para ler bem sobre o mundo/panorama.
+pub fn push_text(
+    verts: &mut Vec<HudVertex>,
+    text: &str,
+    x: f32,
+    top_y: f32,
+    px_h: f32,
+    aspect: f32,
+    color: [f32; 4],
+) {
+    if text.is_empty() || px_h <= 0.0 {
+        return;
+    }
+    let fp_h = font_pixel_h(px_h);
+    let fp_w = fp_h / aspect.max(0.1);
+    let shadow = [0.0, 0.0, 0.0, 0.55 * color[3]];
+    push_text_pass(verts, text, x + fp_w, top_y - fp_h, px_h, aspect, shadow);
+    push_text_pass(verts, text, x, top_y, px_h, aspect, color);
+}
+
+/// Texto centralizado horizontalmente em `center_x`; `top_y` é o topo
+/// das maiúsculas, como em `push_text`.
+pub fn push_text_centered(
+    verts: &mut Vec<HudVertex>,
+    text: &str,
+    center_x: f32,
+    top_y: f32,
+    px_h: f32,
+    aspect: f32,
+    color: [f32; 4],
+) {
+    let x = center_x - text_width(text, px_h, aspect) / 2.0;
+    push_text(verts, text, x, top_y, px_h, aspect, color);
+}
+
+/// Texto à esquerda que encolhe para caber em `max_width` NDC.
+/// Devolve o `px_h` usado.
+pub fn push_text_fitted(
+    verts: &mut Vec<HudVertex>,
+    text: &str,
+    x: f32,
+    top_y: f32,
+    px_h_max: f32,
+    max_width: f32,
+    aspect: f32,
+    color: [f32; 4],
+) -> f32 {
+    let px_h = fit_px_h(text, max_width, px_h_max, aspect);
+    push_text(verts, text, x, top_y, px_h, aspect, color);
+    px_h
+}
+
+/// Texto centrado que encolhe para caber em `max_width` NDC.
+/// Devolve o `px_h` usado.
+pub fn push_text_centered_fitted(
+    verts: &mut Vec<HudVertex>,
+    text: &str,
+    center_x: f32,
+    top_y: f32,
+    px_h_max: f32,
+    max_width: f32,
+    aspect: f32,
+    color: [f32; 4],
+) -> f32 {
+    let px_h = fit_px_h(text, max_width, px_h_max, aspect);
+    push_text_centered(verts, text, center_x, top_y, px_h, aspect, color);
+    px_h
+}
+
+/// Barra do chefe (dragão do vazio) no topo da tela: nome + vida.
+/// Geometria pura, mesmo pipeline do HUD.
+pub fn build_boss_bar(aspect: f32, name: &str, health_fraction: f32) -> Vec<HudVertex> {
+    let aspect = aspect.max(0.1);
+    let mut v = Vec::with_capacity(1024);
+    let bar_w = 0.72 / aspect;
+    let x0 = -bar_w / 2.0;
+    let y1 = 0.90;
+    let bar_h = 0.022;
+    // Nome centralizado acima da barra (fonte 5x11 própria).
+    push_text_centered_fitted(&mut v, name, 0.0, y1 + 0.075, 0.012, 1.6, aspect, [0.92, 0.88, 1.0, 0.98]);
+    push_quad(&mut v, x0 - 0.004 / aspect, y1 - bar_h - 0.004, x0 + bar_w + 0.004 / aspect, y1 + 0.004, [0.05, 0.03, 0.10, 0.85]);
+    push_quad(&mut v, x0, y1 - bar_h, x0 + bar_w, y1, [0.22, 0.10, 0.30, 0.90]);
+    let fill = bar_w * health_fraction.clamp(0.0, 1.0);
+    if fill > 0.0 {
+        push_quad(&mut v, x0, y1 - bar_h, x0 + fill, y1, [0.78, 0.30, 0.95, 0.98]);
+    }
+    v
+}
+
+/// Painel da tela de debug (F3): fundo escuro translúcido no canto
+/// superior esquerdo + linhas de texto por cima. Geometria pura.
+pub fn build_debug_overlay(aspect: f32, lines: &[String]) -> Vec<HudVertex> {
+    let aspect = aspect.max(0.1);
+    let mut v = Vec::with_capacity(8192);
+    let px_h = 0.011;
+    let px_w = px_h / aspect;
+    let line_h = px_h * 8.5;
+    let max_chars = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0) as f32;
+    let panel_w = max_chars * TEXT_CHAR_PIXELS * px_w + 0.03 / aspect;
+    let panel_h = lines.len() as f32 * line_h + 0.03;
+    let x0 = -0.99;
+    let y1 = 0.99;
+    push_quad(&mut v, x0, y1 - panel_h, x0 + panel_w, y1, [0.02, 0.02, 0.04, 0.72]);
+    for (i, line) in lines.iter().enumerate() {
+        push_text(
+            &mut v,
+            line,
+            x0 + 0.015 / aspect,
+            y1 - 0.015 - i as f32 * line_h,
+            px_h,
+            aspect,
+            [0.92, 0.96, 1.0, 0.95],
+        );
+    }
+    v
+}
+
+// ---- telas da mesa de encantamento e da bigorna (geometria pura) ----
+
+fn inventory_grid(x_start: f32, inv_top: f32, slot_w: f32, slot_h: f32, gap_x: f32, gap_y: f32) -> [Rect; 36] {
+    let mut inventory = [(0.0, 0.0, 0.0, 0.0); 36];
+    for row in 0..4 {
+        for c in 0..9 {
+            let slot = if row < 3 { 9 + row * 9 + c } else { c };
+            let extra_gap = if row == 3 { gap_y } else { 0.0 };
+            let x0 = x_start + c as f32 * (slot_w + gap_x);
+            let y1 = inv_top - row as f32 * (slot_h + gap_y) - extra_gap;
+            inventory[slot] = (x0, y1 - slot_h, x0 + slot_w, y1);
+        }
+    }
+    inventory
+}
+
+fn inside_rect(r: &Rect, mouse_ndc: (f32, f32)) -> bool {
+    mouse_ndc.0 >= r.0 && mouse_ndc.0 <= r.2 && mouse_ndc.1 >= r.1 && mouse_ndc.1 <= r.3
+}
+
+fn push_cursor(verts: &mut Vec<HudVertex>, cursor: Option<SlotView>, mouse_ndc: (f32, f32), aspect: f32) {
+    if let Some(view) = cursor {
+        if view.color.is_some() {
+            let size_h = 0.085;
+            let size_w = size_h / aspect;
+            let rect = (
+                mouse_ndc.0 - size_w / 2.0,
+                mouse_ndc.1 - size_h / 2.0,
+                mouse_ndc.0 + size_w / 2.0,
+                mouse_ndc.1 + size_h / 2.0,
+            );
+            // Ícone detalhado seguindo o mouse (sem moldura de slot):
+            // próprio, pacote externo ou procedural, como no slot.
+            if !view.name.is_some_and(|name| push_own_icon(verts, rect, name)) {
+                match view.name.and_then(crate::texpack::item_icon) {
+                    Some(image) => push_pack_item_icon(verts, rect, image),
+                    None => push_item_icon(verts, rect, view.icon, view.color, view.accent, view.tile),
+                }
+            }
+            push_number(verts, view.count, rect.2 - 0.002 / aspect, rect.1 + 0.002, 0.0075, aspect, [1.0, 1.0, 1.0, 0.98]);
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct EnchantLayout {
+    pub inventory: [Rect; 36],
+    pub item: Rect,
+    pub lapis: Rect,
+    pub options: [Rect; 3],
+    pub panel: Rect,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EnchantHit {
+    Inventory(usize),
+    Item,
+    Lapis,
+    Option(usize),
+}
+
+/// Mesa: item + lápis à esquerda, 3 opções empilhadas à direita,
+/// inventário embaixo.
+pub fn enchant_layout(aspect: f32) -> EnchantLayout {
+    let aspect = aspect.max(0.1);
+    let slot_h = 0.105;
+    let slot_w = slot_h / aspect;
+    let gap_x = 0.008 / aspect;
+    let gap_y = 0.008;
+    let grid_w = 9.0 * slot_w + 8.0 * gap_x;
+    let x_start = -grid_w / 2.0;
+    let top_h = 3.0 * slot_h + 2.0 * gap_y;
+    let inv_h = 4.0 * slot_h + 4.0 * gap_y;
+    let total_h = top_h + 0.05 + inv_h;
+    let top = total_h / 2.0;
+    let col = |c: usize| x_start + c as f32 * (slot_w + gap_x);
+    let item = (col(1), top - slot_h, col(1) + slot_w, top);
+    let lapis = (col(2), top - slot_h, col(2) + slot_w, top);
+    let mut options = [(0.0, 0.0, 0.0, 0.0); 3];
+    for (i, rect) in options.iter_mut().enumerate() {
+        let y1 = top - i as f32 * (slot_h + gap_y);
+        *rect = (col(4), y1 - slot_h, col(9) - gap_x, y1);
+    }
+    let inv_top = top - top_h - 0.05;
+    let inventory = inventory_grid(x_start, inv_top, slot_w, slot_h, gap_x, gap_y);
+    let pad_x = 0.03 / aspect;
+    let panel = (x_start - pad_x, -top - 0.03, x_start + grid_w + pad_x, top + 0.03);
+    EnchantLayout { inventory, item, lapis, options, panel }
+}
+
+pub fn enchant_hit_test(layout: &EnchantLayout, mouse_ndc: (f32, f32)) -> Option<EnchantHit> {
+    for (i, rect) in layout.options.iter().enumerate() {
+        if inside_rect(rect, mouse_ndc) {
+            return Some(EnchantHit::Option(i));
+        }
+    }
+    if inside_rect(&layout.item, mouse_ndc) {
+        return Some(EnchantHit::Item);
+    }
+    if inside_rect(&layout.lapis, mouse_ndc) {
+        return Some(EnchantHit::Lapis);
+    }
+    for (i, rect) in layout.inventory.iter().enumerate() {
+        if inside_rect(rect, mouse_ndc) {
+            return Some(EnchantHit::Inventory(i));
+        }
+    }
+    None
+}
+
+/// Uma opção desenhada na tela da mesa.
+#[derive(Clone, Debug)]
+pub struct EnchantOptionView {
+    /// Ex.: "EFIC 3" (nome curto + nível do encantamento principal).
+    pub label: String,
+    /// Nível de XP exigido para clicar.
+    pub requirement: u32,
+    /// Custo em níveis e em lápis.
+    pub cost: u32,
+    /// Jogador consegue pagar (nível + lápis) agora?
+    pub affordable: bool,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_enchant_ui(
+    aspect: f32,
+    layout: &EnchantLayout,
+    inventory: &[SlotView; 36],
+    item: SlotView,
+    lapis: SlotView,
+    options: &[Option<EnchantOptionView>; 3],
+    power: u32,
+    cursor: Option<SlotView>,
+    mouse_ndc: (f32, f32),
+) -> Vec<HudVertex> {
+    let aspect = aspect.max(0.1);
+    let mut v = Vec::with_capacity(4096);
+    push_screen_veil(&mut v);
+    let p = layout.panel;
+    push_panel(&mut v, p, aspect);
+    for (i, rect) in layout.inventory.iter().enumerate() {
+        push_slot(&mut v, *rect, inventory[i], aspect, false);
+    }
+    push_slot(&mut v, layout.item, item, aspect, false);
+    push_slot(&mut v, layout.lapis, lapis, aspect, false);
+    let title = format!("MESA DE ENCANTAMENTO - estantes {power}/15");
+    push_text_fitted(&mut v, &title, layout.item.0, layout.item.1 - 0.02, 0.009, p.2 - layout.item.0 - 0.02 / aspect, aspect, [0.85, 0.75, 1.0, 0.95]);
+    for (i, rect) in layout.options.iter().enumerate() {
+        match &options[i] {
+            Some(opt) => {
+                let bg = if opt.affordable { [0.24, 0.16, 0.42, 0.98] } else { [0.16, 0.15, 0.20, 0.98] };
+                push_quad(&mut v, rect.0, rect.1, rect.2, rect.3, bg);
+                let text_color = if opt.affordable { [0.95, 0.92, 1.0, 1.0] } else { [0.55, 0.55, 0.60, 1.0] };
+                push_text_fitted(&mut v, &opt.label, rect.0 + 0.015 / aspect, rect.3 - 0.018, 0.011, rect.2 - rect.0 - 0.03 / aspect, aspect, text_color);
+                let cost = format!("NÍVEL {} - custo {} - lápis {}", opt.requirement, opt.cost, opt.cost);
+                push_text_fitted(&mut v, &cost, rect.0 + 0.015 / aspect, rect.3 - 0.058, 0.009, rect.2 - rect.0 - 0.03 / aspect, aspect, text_color);
+            }
+            None => {
+                push_quad(&mut v, rect.0, rect.1, rect.2, rect.3, [0.13, 0.13, 0.16, 0.9]);
+            }
+        }
+    }
+    push_cursor(&mut v, cursor, mouse_ndc, aspect);
+    v
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AnvilLayout {
+    pub inventory: [Rect; 36],
+    pub left: Rect,
+    pub right: Rect,
+    pub output: Rect,
+    /// Campo de nome (texto digitado).
+    pub name_field: Rect,
+    pub panel: Rect,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AnvilHit {
+    Inventory(usize),
+    Left,
+    Right,
+    Output,
+}
+
+/// Bigorna: nome em cima, esquerda + direita -> saída, inventário embaixo.
+pub fn anvil_layout(aspect: f32) -> AnvilLayout {
+    let aspect = aspect.max(0.1);
+    let slot_h = 0.105;
+    let slot_w = slot_h / aspect;
+    let gap_x = 0.008 / aspect;
+    let gap_y = 0.008;
+    let grid_w = 9.0 * slot_w + 8.0 * gap_x;
+    let x_start = -grid_w / 2.0;
+    let top_h = 2.0 * slot_h + 2.0 * gap_y + 0.05;
+    let inv_h = 4.0 * slot_h + 4.0 * gap_y;
+    let total_h = top_h + 0.05 + inv_h;
+    let top = total_h / 2.0;
+    let col = |c: usize| x_start + c as f32 * (slot_w + gap_x);
+    let name_field = (col(1), top - 0.07, col(8), top);
+    let slots_y1 = top - 0.07 - gap_y - 0.02;
+    let left = (col(1), slots_y1 - slot_h, col(1) + slot_w, slots_y1);
+    let right = (col(3), slots_y1 - slot_h, col(3) + slot_w, slots_y1);
+    let output = (col(6), slots_y1 - slot_h, col(6) + slot_w, slots_y1);
+    let inv_top = top - top_h - 0.05;
+    let inventory = inventory_grid(x_start, inv_top, slot_w, slot_h, gap_x, gap_y);
+    let pad_x = 0.03 / aspect;
+    let panel = (x_start - pad_x, -top - 0.03, x_start + grid_w + pad_x, top + 0.03);
+    AnvilLayout { inventory, left, right, output, name_field, panel }
+}
+
+pub fn anvil_hit_test(layout: &AnvilLayout, mouse_ndc: (f32, f32)) -> Option<AnvilHit> {
+    if inside_rect(&layout.output, mouse_ndc) {
+        return Some(AnvilHit::Output);
+    }
+    if inside_rect(&layout.left, mouse_ndc) {
+        return Some(AnvilHit::Left);
+    }
+    if inside_rect(&layout.right, mouse_ndc) {
+        return Some(AnvilHit::Right);
+    }
+    for (i, rect) in layout.inventory.iter().enumerate() {
+        if inside_rect(rect, mouse_ndc) {
+            return Some(AnvilHit::Inventory(i));
+        }
+    }
+    None
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_anvil_ui(
+    aspect: f32,
+    layout: &AnvilLayout,
+    inventory: &[SlotView; 36],
+    left: SlotView,
+    right: SlotView,
+    output: SlotView,
+    rename: &str,
+    cost: Option<u32>,
+    too_expensive: bool,
+    cursor: Option<SlotView>,
+    mouse_ndc: (f32, f32),
+) -> Vec<HudVertex> {
+    let aspect = aspect.max(0.1);
+    let mut v = Vec::with_capacity(4096);
+    push_screen_veil(&mut v);
+    let p = layout.panel;
+    push_panel(&mut v, p, aspect);
+    for (i, rect) in layout.inventory.iter().enumerate() {
+        push_slot(&mut v, *rect, inventory[i], aspect, false);
+    }
+    // Campo de nome: digitar renomeia (custa 1 nível junto do trabalho).
+    let nf = layout.name_field;
+    push_quad(&mut v, nf.0, nf.1, nf.2, nf.3, [0.05, 0.05, 0.07, 0.98]);
+    let shown = if rename.is_empty() { "Digite para renomear" } else { rename };
+    let color = if rename.is_empty() { [0.50, 0.52, 0.58, 1.0] } else { [0.95, 0.95, 0.98, 1.0] };
+    push_text_fitted(&mut v, shown, nf.0 + 0.015 / aspect, nf.3 - 0.018, 0.011, nf.2 - nf.0 - 0.03 / aspect, aspect, color);
+    push_slot(&mut v, layout.left, left, aspect, false);
+    push_slot(&mut v, layout.right, right, aspect, false);
+    push_slot(&mut v, layout.output, output, aspect, output.color.is_some() && !too_expensive);
+    let plus_x = (layout.left.2 + layout.right.0) / 2.0 - 0.012 / aspect;
+    push_text(&mut v, "+", plus_x, layout.left.3 - 0.03, 0.014, aspect, [0.9, 0.9, 0.95, 0.95]);
+    let arrow_x = (layout.right.2 + layout.output.0) / 2.0 - 0.03 / aspect;
+    push_text(&mut v, "->", arrow_x, layout.left.3 - 0.03, 0.014, aspect, [0.9, 0.9, 0.95, 0.95]);
+    if let Some(cost) = cost {
+        let (label, color) = if too_expensive {
+            (format!("Custo {cost} níveis - caro demais"), [0.95, 0.35, 0.30, 1.0])
+        } else {
+            (format!("Custo {cost} níveis"), [0.65, 0.95, 0.55, 1.0])
+        };
+        push_text_fitted(&mut v, &label, layout.output.0, layout.output.1 - 0.02, 0.010, p.2 - layout.output.0 - 0.02 / aspect, aspect, color);
+    }
+    push_cursor(&mut v, cursor, mouse_ndc, aspect);
+    v
+}
+
+// ---- armazenamento digital: terminal e CPU (geometria pura) ----
+
+/// Linhas visíveis na lista do terminal.
+pub const TERMINAL_ROWS: usize = 10;
+
+/// Rolagem da lista do terminal: lógica pura, separada da
+/// renderização. `offset` é o índice da primeira linha visível;
+/// toda operação recebe o total atual e prende o offset no intervalo
+/// válido, então lista que encolhe (busca, retirar o último) nunca
+/// deixa a tela vazia com item escondido acima.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TerminalScroll {
+    pub offset: usize,
+}
+
+impl TerminalScroll {
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Maior offset válido para este total (última página cheia).
+    pub fn max_offset(total: usize) -> usize {
+        total.saturating_sub(TERMINAL_ROWS)
+    }
+    /// Prende o offset no intervalo válido deste total.
+    pub fn clamp(&mut self, total: usize) {
+        self.offset = self.offset.min(Self::max_offset(total));
+    }
+    /// Rola `delta` linhas (positivo desce, negativo sobe).
+    pub fn scroll_by(&mut self, delta: i32, total: usize) {
+        let max = Self::max_offset(total) as i64;
+        self.offset = (self.offset as i64 + delta as i64).clamp(0, max) as usize;
+    }
+    /// Rola uma página (PageUp/PageDown).
+    pub fn page(&mut self, down: bool, total: usize) {
+        self.scroll_by(
+            if down { TERMINAL_ROWS as i32 } else { -(TERMINAL_ROWS as i32) },
+            total,
+        );
+    }
+    pub fn to_top(&mut self) {
+        self.offset = 0;
+    }
+    pub fn to_bottom(&mut self, total: usize) {
+        self.offset = Self::max_offset(total);
+    }
+    /// Índice na lista completa da linha visível `row`, se existir.
+    pub fn entry_index(&self, row: usize, total: usize) -> Option<usize> {
+        let index = self.offset + row;
+        (row < TERMINAL_ROWS && index < total).then_some(index)
+    }
+    /// Faixa visível [início, fim) para desenhar só o que aparece.
+    pub fn visible_range(&self, total: usize) -> std::ops::Range<usize> {
+        let start = self.offset.min(Self::max_offset(total));
+        start..(start + TERMINAL_ROWS).min(total)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TerminalLayout {
+    pub panel: Rect,
+    pub search: Rect,
+    pub list: Rect,
+    pub rows: [Rect; TERMINAL_ROWS],
+    pub inventory: [Rect; 36],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TerminalHit {
+    Row(usize),
+    List,
+    Inventory(usize),
+}
+
+/// O que desenhar numa linha do terminal.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TerminalEntryView {
+    pub name: String,
+    pub count: u32,
+    pub craftable: bool,
+    pub color: [f32; 4],
+}
+
+pub fn terminal_layout(aspect: f32) -> TerminalLayout {
+    let aspect = aspect.max(0.1);
+    let slot_h = 0.088;
+    let slot_w = slot_h / aspect;
+    let gap_x = 0.008 / aspect;
+    let gap_y = 0.007;
+    let grid_w = 9.0 * slot_w + 8.0 * gap_x;
+    let x_start = -grid_w / 2.0;
+    let header_h = 0.17;
+    let row_h = 0.050;
+    let list_h = TERMINAL_ROWS as f32 * row_h;
+    let inv_h = 4.0 * slot_h + 4.0 * gap_y;
+    let total_h = header_h + list_h + 0.045 + inv_h;
+    let top = total_h / 2.0;
+    let search = (x_start, top - 0.145, x_start + grid_w, top - 0.085);
+    let list_top = top - header_h;
+    let list = (x_start, list_top - list_h, x_start + grid_w, list_top);
+    let mut rows = [(0.0, 0.0, 0.0, 0.0); TERMINAL_ROWS];
+    for (i, row) in rows.iter_mut().enumerate() {
+        let y1 = list_top - i as f32 * row_h;
+        *row = (x_start, y1 - row_h, x_start + grid_w, y1);
+    }
+    let inv_top = list.1 - 0.045;
+    let inventory = inventory_grid(x_start, inv_top, slot_w, slot_h, gap_x, gap_y);
+    let pad_x = 0.03 / aspect;
+    let panel = (x_start - pad_x, -top - 0.055, x_start + grid_w + pad_x, top + 0.03);
+    TerminalLayout { panel, search, list, rows, inventory }
+}
+
+pub fn terminal_hit_test(layout: &TerminalLayout, mouse_ndc: (f32, f32)) -> Option<TerminalHit> {
+    for (i, rect) in layout.rows.iter().enumerate() {
+        if inside_rect(rect, mouse_ndc) {
+            return Some(TerminalHit::Row(i));
+        }
+    }
+    if inside_rect(&layout.list, mouse_ndc) || inside_rect(&layout.search, mouse_ndc) {
+        return Some(TerminalHit::List);
+    }
+    for (i, rect) in layout.inventory.iter().enumerate() {
+        if inside_rect(rect, mouse_ndc) {
+            return Some(TerminalHit::Inventory(i));
+        }
+    }
+    None
+}
+
+/// Tela do terminal: status da rede, busca, lista rolável (nome +
+/// quantidade exata + marcador de craftable, barra de rolagem e
+/// faixa visível) e inventário. `entries` já vem recortado na faixa
+/// visível; `scroll`/`total` só desenham a barra e o indicador.
+/// Clique numa linha retira; com pilha no cursor, clique na lista
+/// deposita. Roda do mouse e setas/PageUp/PageDown/Home/End rolam.
+#[allow(clippy::too_many_arguments)]
+pub fn build_terminal_ui(
+    aspect: f32,
+    layout: &TerminalLayout,
+    entries: &[TerminalEntryView],
+    scroll: TerminalScroll,
+    total: usize,
+    search: &str,
+    status: &str,
+    inventory: &[SlotView; 36],
+    cursor: Option<SlotView>,
+    mouse_ndc: (f32, f32),
+) -> Vec<HudVertex> {
+    let aspect = aspect.max(0.1);
+    let mut v = Vec::with_capacity(8192);
+    push_screen_veil(&mut v);
+    let p = layout.panel;
+    push_quad(&mut v, p.0, p.1, p.2, p.3, [0.08, 0.11, 0.14, 0.97]);
+    let x = layout.search.0;
+    push_text_fitted(&mut v, "TERMINAL DE ARMAZENAMENTO", x, p.3 - 0.022, 0.011, p.2 - x - 0.02 / aspect, aspect, [0.55, 0.95, 0.98, 1.0]);
+    push_text_fitted(&mut v, status, x, p.3 - 0.062, 0.0085, p.2 - x - 0.02 / aspect, aspect, [0.85, 0.92, 0.98, 1.0]);
+    let s = layout.search;
+    push_quad(&mut v, s.0, s.1, s.2, s.3, [0.04, 0.05, 0.07, 0.98]);
+    let shown = if search.is_empty() { "Buscar: digite para filtrar" } else { search };
+    let color = if search.is_empty() { [0.50, 0.55, 0.62, 1.0] } else { [0.95, 0.98, 1.0, 1.0] };
+    push_text_fitted(&mut v, shown, s.0 + 0.015 / aspect, s.3 - 0.016, 0.010, s.2 - s.0 - 0.03 / aspect, aspect, color);
+    let l = layout.list;
+    push_quad(&mut v, l.0, l.1, l.2, l.3, [0.05, 0.06, 0.09, 0.98]);
+    for (i, rect) in layout.rows.iter().enumerate() {
+        if i % 2 == 1 {
+            push_quad(&mut v, rect.0, rect.1, rect.2, rect.3, [0.09, 0.11, 0.15, 0.9]);
+        }
+        let Some(entry) = entries.get(i) else { continue };
+        let box_h = (rect.3 - rect.1) * 0.62;
+        let box_w = box_h / aspect;
+        let bx = rect.0 + 0.012 / aspect;
+        let by = rect.1 + (rect.3 - rect.1 - box_h) / 2.0;
+        push_quad(&mut v, bx, by, bx + box_w, by + box_h, entry.color);
+        let count_text = if entry.craftable {
+            format!("+ {}", entry.count)
+        } else {
+            format!("{}", entry.count)
+        };
+        let text_w = text_width(&count_text, 0.0095, aspect);
+        // Nome encolhe para nunca encostar na quantidade.
+        let name_x = bx + box_w + 0.014 / aspect;
+        let name_max_w = (rect.2 - 0.014 / aspect - text_w - 0.03 / aspect - name_x).max(0.02);
+        push_text_fitted(
+            &mut v,
+            &entry.name,
+            name_x,
+            rect.3 - 0.014,
+            0.0095,
+            name_max_w,
+            aspect,
+            [0.93, 0.96, 1.0, 1.0],
+        );
+        let count_color = if entry.craftable {
+            [0.82, 0.55, 0.98, 1.0]
+        } else {
+            [0.98, 0.95, 0.70, 1.0]
+        };
+        push_text(
+            &mut v,
+            &count_text,
+            rect.2 - 0.014 / aspect - text_w,
+            rect.3 - 0.014,
+            0.0095,
+            aspect,
+            count_color,
+        );
+    }
+    if entries.is_empty() {
+        push_text(&mut v, "Nada aqui", l.0 + 0.02 / aspect, l.3 - 0.03, 0.010, aspect, [0.55, 0.60, 0.68, 1.0]);
+    }
+    // Barra de rolagem + faixa visível, só quando passa de uma página.
+    if total > TERMINAL_ROWS {
+        let range = scroll.visible_range(total);
+        let track_w = 0.012 / aspect;
+        let track_x = l.2 - track_w - 0.004 / aspect;
+        push_quad(&mut v, track_x, l.1, track_x + track_w, l.3, [0.16, 0.20, 0.26, 0.95]);
+        let list_h = l.3 - l.1;
+        let thumb_h = list_h * TERMINAL_ROWS as f32 / total as f32;
+        let thumb_top = l.3 - list_h * range.start as f32 / total as f32;
+        push_quad(
+            &mut v,
+            track_x,
+            thumb_top - thumb_h,
+            track_x + track_w,
+            thumb_top,
+            [0.55, 0.95, 0.98, 0.95],
+        );
+        let label = format!("{}-{} DE {}", range.start + 1, range.end, total);
+        let px_w = 0.0085 / aspect;
+        let text_w = label.chars().count() as f32 * TEXT_CHAR_PIXELS * px_w;
+        push_text(
+            &mut v,
+            &label,
+            l.2 - 0.02 / aspect - text_w,
+            l.3 + 0.012,
+            0.0085,
+            aspect,
+            [0.65, 0.72, 0.82, 1.0],
+        );
+    }
+    for (i, rect) in layout.inventory.iter().enumerate() {
+        push_slot(&mut v, *rect, inventory[i], aspect, false);
+    }
+    push_text_fitted(
+        &mut v,
+        "Clique retira - direito retira 1 - shift+clique crafta - roda/setas rolam",
+        x,
+        p.1 + 0.038,
+        0.0075,
+        p.2 - x - 0.02 / aspect,
+        aspect,
+        [0.65, 0.72, 0.82, 1.0],
+    );
+    push_cursor(&mut v, cursor, mouse_ndc, aspect);
+    v
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CpuLayout {
+    pub panel: Rect,
+    pub grid: [Rect; 9],
+    pub output: Rect,
+    pub encode: Rect,
+    pub cancel: Rect,
+    pub patterns: [Rect; 9],
+    pub inventory: [Rect; 36],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CpuHit {
+    Grid(usize),
+    Encode,
+    Cancel,
+    Pattern(usize),
+    Inventory(usize),
+}
+
+/// O que desenhar numa linha de padrão da CPU.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CpuPatternView {
+    pub name: String,
+    pub output_count: u8,
+    pub color: [f32; 4],
+}
+
+pub fn cpu_layout(aspect: f32) -> CpuLayout {
+    let aspect = aspect.max(0.1);
+    let slot_h = 0.088;
+    let slot_w = slot_h / aspect;
+    let gap_x = 0.008 / aspect;
+    let gap_y = 0.007;
+    let grid_w = 9.0 * slot_w + 8.0 * gap_x;
+    let x_start = -grid_w / 2.0;
+    let header_h = 0.11;
+    let upper_h = 9.0 * 0.042;
+    let inv_h = 4.0 * slot_h + 4.0 * gap_y;
+    let total_h = header_h + upper_h + 0.045 + inv_h;
+    let top = total_h / 2.0;
+    let upper_top = top - header_h;
+    let mut grid = [(0.0, 0.0, 0.0, 0.0); 9];
+    for row in 0..3 {
+        for col in 0..3 {
+            let x0 = x_start + col as f32 * (slot_w + gap_x);
+            let y1 = upper_top - row as f32 * (slot_h + gap_y);
+            grid[row * 3 + col] = (x0, y1 - slot_h, x0 + slot_w, y1);
+        }
+    }
+    let output_x = x_start + 4.0 * (slot_w + gap_x);
+    let output_y1 = upper_top - slot_h - gap_y;
+    let output = (output_x, output_y1 - slot_h, output_x + slot_w, output_y1);
+    let encode = (
+        x_start,
+        upper_top - 3.0 * (slot_h + gap_y) - 0.055,
+        x_start + 3.0 * slot_w + 2.0 * gap_x,
+        upper_top - 3.0 * (slot_h + gap_y) - 0.005,
+    );
+    let cancel = (
+        output_x,
+        encode.1,
+        output_x + slot_w,
+        encode.3,
+    );
+    let patterns_x = x_start + 5.5 * (slot_w + gap_x);
+    let patterns_w = x_start + grid_w - patterns_x;
+    let mut patterns = [(0.0, 0.0, 0.0, 0.0); 9];
+    for (i, rect) in patterns.iter_mut().enumerate() {
+        let y1 = upper_top - i as f32 * 0.042;
+        *rect = (patterns_x, y1 - 0.042, patterns_x + patterns_w, y1);
+    }
+    let inv_top = upper_top - upper_h - 0.045;
+    let inventory = inventory_grid(x_start, inv_top, slot_w, slot_h, gap_x, gap_y);
+    let pad_x = 0.03 / aspect;
+    let panel = (x_start - pad_x, -top - 0.055, x_start + grid_w + pad_x, top + 0.03);
+    CpuLayout { panel, grid, output, encode, cancel, patterns, inventory }
+}
+
+pub fn cpu_hit_test(layout: &CpuLayout, mouse_ndc: (f32, f32)) -> Option<CpuHit> {
+    if inside_rect(&layout.encode, mouse_ndc) {
+        return Some(CpuHit::Encode);
+    }
+    if inside_rect(&layout.cancel, mouse_ndc) {
+        return Some(CpuHit::Cancel);
+    }
+    for (i, rect) in layout.grid.iter().enumerate() {
+        if inside_rect(rect, mouse_ndc) {
+            return Some(CpuHit::Grid(i));
+        }
+    }
+    for (i, rect) in layout.patterns.iter().enumerate() {
+        if inside_rect(rect, mouse_ndc) {
+            return Some(CpuHit::Pattern(i));
+        }
+    }
+    for (i, rect) in layout.inventory.iter().enumerate() {
+        if inside_rect(rect, mouse_ndc) {
+            return Some(CpuHit::Inventory(i));
+        }
+    }
+    None
+}
+
+/// Tela da CPU: grade 3x3 para montar o padrão, saída prevista, botão
+/// gravar, lista de padrões (clique pede um lote, shift pede 8),
+/// status/faltantes do trabalho e inventário.
+#[allow(clippy::too_many_arguments)]
+pub fn build_cpu_ui(
+    aspect: f32,
+    layout: &CpuLayout,
+    grid: &[SlotView; 9],
+    output: SlotView,
+    patterns: &[CpuPatternView],
+    status: &str,
+    detail: &str,
+    inventory: &[SlotView; 36],
+    cursor: Option<SlotView>,
+    mouse_ndc: (f32, f32),
+) -> Vec<HudVertex> {
+    let aspect = aspect.max(0.1);
+    let mut v = Vec::with_capacity(8192);
+    push_screen_veil(&mut v);
+    let p = layout.panel;
+    push_quad(&mut v, p.0, p.1, p.2, p.3, [0.10, 0.08, 0.14, 0.97]);
+    let x = layout.grid[0].0;
+    push_text_fitted(&mut v, "CPU DE CRAFTING", x, p.3 - 0.022, 0.011, p.2 - x - 0.02 / aspect, aspect, [0.88, 0.60, 0.98, 1.0]);
+    push_text_fitted(&mut v, status, x, p.3 - 0.062, 0.0085, p.2 - x - 0.02 / aspect, aspect, [0.90, 0.92, 0.98, 1.0]);
+    for (i, rect) in layout.grid.iter().enumerate() {
+        push_slot(&mut v, *rect, grid[i], aspect, false);
+    }
+    push_slot(&mut v, layout.output, output, aspect, output.color.is_some());
+    let e = layout.encode;
+    push_quad(&mut v, e.0, e.1, e.2, e.3, [0.16, 0.34, 0.22, 0.98]);
+    push_text_fitted(&mut v, "GRAVAR PADRÃO", e.0 + 0.02 / aspect, e.3 - 0.014, 0.0095, e.2 - e.0 - 0.04 / aspect, aspect, [0.90, 1.0, 0.92, 1.0]);
+    let c = layout.cancel;
+    push_quad(&mut v, c.0, c.1, c.2, c.3, [0.38, 0.16, 0.16, 0.98]);
+    push_text(&mut v, "PARAR", c.0 + 0.012 / aspect, c.3 - 0.014, 0.0095, aspect, [1.0, 0.90, 0.90, 1.0]);
+    push_text_fitted(&mut v, detail, x, e.1 - 0.018, 0.0085, p.2 - x - 0.02 / aspect, aspect, [0.98, 0.85, 0.60, 1.0]);
+    for (i, rect) in layout.patterns.iter().enumerate() {
+        push_quad(&mut v, rect.0, rect.1, rect.2, rect.3, [0.07, 0.06, 0.11, 0.95]);
+        let Some(pattern) = patterns.get(i) else { continue };
+        let box_h = (rect.3 - rect.1) * 0.6;
+        let box_w = box_h / aspect;
+        let bx = rect.0 + 0.010 / aspect;
+        let by = rect.1 + (rect.3 - rect.1 - box_h) / 2.0;
+        push_quad(&mut v, bx, by, bx + box_w, by + box_h, pattern.color);
+        let label = format!("{} X{}", pattern.name.chars().take(18).collect::<String>(), pattern.output_count);
+        push_text_fitted(&mut v, &label, bx + box_w + 0.012 / aspect, rect.3 - 0.011, 0.0085, rect.2 - bx - box_w - 0.024 / aspect, aspect, [0.93, 0.94, 1.0, 1.0]);
+    }
+    for (i, rect) in layout.inventory.iter().enumerate() {
+        push_slot(&mut v, *rect, inventory[i], aspect, false);
+    }
+    push_text_fitted(
+        &mut v,
+        "Monte a receita - gravar - clique no padrão crafta 1 - shift+clique crafta 8",
+        x,
+        p.1 + 0.038,
+        0.0075,
+        p.2 - x - 0.02 / aspect,
+        aspect,
+        [0.70, 0.68, 0.82, 1.0],
+    );
+    push_cursor(&mut v, cursor, mouse_ndc, aspect);
+    v
+}
+
+// ---- tela de comércio com aldeão (geometria e clique puros) ----
+
+/// Uma linha de oferta na tela de trocas.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TradeOfferView {
+    pub cost: SlotView,
+    pub result: SlotView,
+    /// Ex.: "20 TRIGO = 1 ESMERALDA" (nomes vêm do registro de itens).
+    pub label: String,
+    pub uses: u8,
+    pub max_uses: u8,
+    /// Nível do aldeão ainda não destravou esta oferta.
+    pub locked: bool,
+    /// Jogador tem o custo agora (linha acesa).
+    pub affordable: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TradeLayout {
+    pub rows: [Rect; 10],
+    pub cost: [Rect; 10],
+    pub result: [Rect; 10],
+    pub inventory: [Rect; 36],
+    pub panel: Rect,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TradeHit {
+    Offer(usize),
+    Inventory(usize),
+}
+
+/// Layout do comércio: título, 10 ofertas (2 por nível) e o inventário
+/// do jogador embaixo, igual às outras telas. Compacto para caber tudo
+/// sem rolagem (orçamento de tela e de clique).
+pub fn trade_layout(aspect: f32) -> TradeLayout {
+    let aspect = aspect.max(0.1);
+    let slot_h = 0.095;
+    let slot_w = slot_h / aspect;
+    let gap_x = 0.008 / aspect;
+    let gap_y = 0.007;
+    let grid_w = 9.0 * slot_w + 8.0 * gap_x;
+    let x_start = -grid_w / 2.0;
+
+    let title_h = 0.140;
+    let row_h = 0.078;
+    let rows_h = 10.0 * row_h + 9.0 * 0.004;
+    let inv_h = 4.0 * slot_h + 4.0 * gap_y;
+    let total_h = title_h + rows_h + 0.035 + inv_h;
+    let top = total_h / 2.0;
+
+    let mut rows = [(0.0, 0.0, 0.0, 0.0); 10];
+    let mut cost = [(0.0, 0.0, 0.0, 0.0); 10];
+    let mut result = [(0.0, 0.0, 0.0, 0.0); 10];
+    let rows_top = top - title_h;
+    let mini_h = row_h * 0.82;
+    let mini_w = mini_h / aspect;
+    for i in 0..10 {
+        let y1 = rows_top - i as f32 * (row_h + 0.004);
+        rows[i] = (x_start, y1 - row_h, x_start + grid_w, y1);
+        let cy = y1 - row_h / 2.0;
+        cost[i] = (
+            x_start + 0.012 / aspect,
+            cy - mini_h / 2.0,
+            x_start + 0.012 / aspect + mini_w,
+            cy + mini_h / 2.0,
+        );
+        result[i] = (
+            x_start + grid_w - 0.012 / aspect - mini_w,
+            cy - mini_h / 2.0,
+            x_start + grid_w - 0.012 / aspect,
+            cy + mini_h / 2.0,
+        );
+    }
+    let inv_top = rows_top - rows_h - 0.035;
+    let inventory = inventory_grid(x_start, inv_top, slot_w, slot_h, gap_x, gap_y);
+    let pad_x = 0.03 / aspect;
+    let panel = (x_start - pad_x, -top - 0.075, x_start + grid_w + pad_x, top + 0.025);
+    TradeLayout { rows, cost, result, inventory, panel }
+}
+
+pub fn trade_hit_test(layout: &TradeLayout, mouse_ndc: (f32, f32)) -> Option<TradeHit> {
+    for (i, rect) in layout.rows.iter().enumerate() {
+        if inside_rect(rect, mouse_ndc) {
+            return Some(TradeHit::Offer(i));
+        }
+    }
+    for (i, rect) in layout.inventory.iter().enumerate() {
+        if inside_rect(rect, mouse_ndc) {
+            return Some(TradeHit::Inventory(i));
+        }
+    }
+    None
+}
+
+/// Tela de comércio aberta: profissão/nível no título, ofertas com
+/// custo → resultado e usos, inventário embaixo e cursor.
+pub fn build_trade_ui(
+    aspect: f32,
+    layout: &TradeLayout,
+    title: &str,
+    subtitle: &str,
+    offers: &[TradeOfferView],
+    inventory: &[SlotView; 36],
+    cursor: Option<SlotView>,
+    mouse_ndc: (f32, f32),
+) -> Vec<HudVertex> {
+    let aspect = aspect.max(0.1);
+    let mut v = Vec::with_capacity(4096);
+    push_screen_veil(&mut v);
+    let p = layout.panel;
+    push_panel(&mut v, p, aspect);
+    let x = layout.rows[0].0;
+    push_text_fitted(&mut v, title, x, p.3 - 0.024, 0.012, p.2 - x - 0.02 / aspect, aspect, [1.0, 0.84, 0.42, 1.0]);
+    push_text_fitted(&mut v, subtitle, x, p.3 - 0.092, 0.0085, p.2 - x - 0.02 / aspect, aspect, [0.88, 0.92, 0.88, 1.0]);
+    for (i, rect) in layout.rows.iter().enumerate() {
+        let Some(offer) = offers.get(i) else { continue };
+        let sold_out = offer.uses >= offer.max_uses;
+        // Linha com o acabamento dos botões do menu: contorno,
+        // moldura por estado (dourada quando dá para trocar,
+        // apagada quando trancada/esgotada) e bevel de luz.
+        let (bg, frame) = if offer.locked || sold_out {
+            ([0.10, 0.11, 0.13, 0.95], [0.30, 0.33, 0.37, 0.90])
+        } else if offer.affordable {
+            ([0.13, 0.36, 0.20, 0.97], [1.0, 0.78, 0.25, 1.0])
+        } else {
+            ([0.13, 0.22, 0.30, 0.95], [0.42, 0.62, 0.73, 0.90])
+        };
+        push_quad(&mut v, rect.0 - 0.003 / aspect, rect.1 - 0.003, rect.2 + 0.003 / aspect, rect.3 + 0.003, [0.012, 0.030, 0.045, 0.97]);
+        push_quad(&mut v, rect.0 - 0.0015 / aspect, rect.1 - 0.0015, rect.2 + 0.0015 / aspect, rect.3 + 0.0015, frame);
+        push_quad(&mut v, rect.0, rect.1, rect.2, rect.3, bg);
+        push_quad(&mut v, rect.0, rect.3 - 0.005, rect.2, rect.3, [1.0, 1.0, 1.0, 0.20]);
+        push_quad(&mut v, rect.0, rect.1, rect.2, rect.1 + 0.005, [0.0, 0.0, 0.0, 0.32]);
+        push_slot(&mut v, layout.cost[i], offer.cost, aspect, false);
+        push_slot(&mut v, layout.result[i], offer.result, aspect, offer.affordable && !offer.locked && !sold_out);
+        let text_color = if offer.locked || sold_out {
+            [0.68, 0.71, 0.74, 1.0]
+        } else {
+            [0.94, 0.96, 0.94, 1.0]
+        };
+        // Uma linha só (oferta + estado): duas linhas não cabiam na
+        // altura da linha sem se sobrepor na fonte do HUD.
+        let status = if offer.locked {
+            "trancado".to_string()
+        } else if sold_out {
+            "esgotado".to_string()
+        } else {
+            format!("usos {}/{}", offer.uses, offer.max_uses)
+        };
+        let line = format!("{} ({})", offer.label, status);
+        let label_x = layout.cost[i].2 + 0.018 / aspect;
+        let (_, cy) = ((rect.0 + rect.2) / 2.0, (rect.1 + rect.3) / 2.0);
+        push_text_fitted(
+            &mut v,
+            &line,
+            label_x,
+            cy + 0.020,
+            0.0085,
+            layout.result[i].0 - label_x - 0.02 / aspect,
+            aspect,
+            text_color,
+        );
+    }
+    for (i, rect) in layout.inventory.iter().enumerate() {
+        push_slot(&mut v, *rect, inventory[i], aspect, false);
+    }
+    push_text_fitted(
+        &mut v,
+        "Clique na oferta para trocar - esmeralda é a moeda",
+        x,
+        p.1 + 0.055,
+        0.0075,
+        p.2 - x - 0.02 / aspect,
+        aspect,
+        [0.68, 0.82, 0.68, 1.0],
+    );
+    push_cursor(&mut v, cursor, mouse_ndc, aspect);
+    v
+}

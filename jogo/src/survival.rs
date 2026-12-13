@@ -1,0 +1,928 @@
+//! Núcleo de survival: modo de jogo, vida/fome, quebra com tempo e
+//! ferramenta, dano de queda, morte/respawn. Lógica pura — quem desenha
+//! e quem lê o teclado é a casca em `render`.
+//!
+//! Números no modelo clássico do gênero: vida e fome de 0 a 20,
+//! regeneração com fome alta, dano de queda a partir de ~3,5 blocos,
+//! tempo de quebra = dureza × 1,5 ÷ velocidade da ferramenta (× 5 se a
+//! ferramenta não colhe o bloco).
+
+use crate::alchemy::{EffectKind, EffectSet};
+use crate::block::{BlockDef, BlockId};
+use crate::enchant::Enchantment;
+use crate::experience::Experience;
+use crate::item::{Inventory, ItemId, ItemRegistry, ItemStack};
+use crate::math::IVec3;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GameMode {
+    #[default]
+    Survival,
+    Creative,
+}
+
+impl GameMode {
+    pub fn toggle(self) -> Self {
+        match self {
+            Self::Survival => Self::Creative,
+            Self::Creative => Self::Survival,
+        }
+    }
+    pub fn is_creative(self) -> bool {
+        self == Self::Creative
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Survival => "survival",
+            Self::Creative => "criativo",
+        }
+    }
+}
+
+pub const MAX_HEALTH: f32 = 20.0;
+pub const MAX_HUNGER: f32 = 20.0;
+/// Fome mínima para regenerar vida.
+pub const REGEN_HUNGER: f32 = 18.0;
+/// Abaixo disso não dá para correr.
+pub const SPRINT_HUNGER: f32 = 6.0;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SurvivalState {
+    pub mode: GameMode,
+    pub health: f32,
+    pub hunger: f32,
+    /// Saturação: drena antes da fome aparecer (modelo clássico).
+    pub saturation: f32,
+    /// Exaustão acumulada por atividade; a cada 4,0 consome saturação/fome.
+    pub exhaustion: f32,
+    pub inventory: Inventory,
+    /// Armadura vestida: capacete, peitoral, calça, botas.
+    pub armor: [Option<ItemStack>; 4],
+    pub experience: Experience,
+    /// Semente das opções da mesa de encantamento (gira a cada uso).
+    pub enchant_seed: u64,
+    /// Segundos restantes pegando fogo (lava acende; água apaga).
+    pub fire_timer: f32,
+    /// Ar restante debaixo d'água (segundos; clássico ~15).
+    pub air_timer: f32,
+    /// Contador de usos de ferramenta/armadura: alimenta o sorteio
+    /// determinístico do Inquebrável sem RNG global.
+    pub use_counter: u64,
+    /// Efeitos de poção ativos (persistem no save v14 com o tempo restante).
+    pub effects: EffectSet,
+    /// Temporizadores internos de regeneração/fome (segundos).
+    regen_timer: f32,
+    starve_timer: f32,
+    lava_timer: f32,
+    burn_timer: f32,
+    cactus_timer: f32,
+}
+
+impl Default for SurvivalState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SurvivalState {
+    pub fn new() -> Self {
+        Self {
+            mode: GameMode::Survival,
+            health: MAX_HEALTH,
+            hunger: MAX_HUNGER,
+            saturation: 5.0,
+            exhaustion: 0.0,
+            inventory: Inventory::new(),
+            armor: [None; 4],
+            experience: Experience::new(),
+            enchant_seed: 0xE7C4_2026_1212,
+            fire_timer: 0.0,
+            air_timer: 15.0,
+            use_counter: 0,
+            effects: EffectSet::new(),
+            regen_timer: 0.0,
+            starve_timer: 0.0,
+            lava_timer: 0.0,
+            burn_timer: 0.0,
+            cactus_timer: 0.0,
+        }
+    }
+
+    pub fn is_dead(&self) -> bool {
+        self.health <= 0.0
+    }
+
+    pub fn can_sprint(&self) -> bool {
+        self.mode.is_creative() || self.hunger > SPRINT_HUNGER
+    }
+
+    /// Registra esforço (andar, correr, pular, quebrar). A cada 4 pontos
+    /// de exaustão, perde 1 de saturação; sem saturação, perde 1 de fome.
+    pub fn add_exhaustion(&mut self, amount: f32) {
+        if self.mode.is_creative() || amount <= 0.0 {
+            return;
+        }
+        self.exhaustion += amount;
+        while self.exhaustion >= 4.0 {
+            self.exhaustion -= 4.0;
+            if self.saturation > 0.0 {
+                self.saturation = (self.saturation - 1.0).max(0.0);
+            } else {
+                self.hunger = (self.hunger - 1.0).max(0.0);
+            }
+        }
+    }
+
+    /// Avança vida/fome por `dt` segundos. Criativo não drena nem morre.
+    pub fn tick(&mut self, dt: f32) {
+        if dt <= 0.0 || self.is_dead() {
+            return;
+        }
+        // Efeitos de poção: temporizador corre também no criativo,
+        // mas pulso de regeneração/veneno só age no survival. Veneno
+        // não derruba abaixo de 1 de vida (clássico).
+        for (kind, pulses) in self.effects.tick(dt) {
+            if self.mode.is_creative() {
+                continue;
+            }
+            match kind {
+                EffectKind::Regeneration => {
+                    self.health = (self.health + pulses as f32).min(MAX_HEALTH);
+                }
+                EffectKind::Poison => {
+                    self.health = (self.health - pulses as f32).max(1.0);
+                }
+                EffectKind::Wither => {
+                    // Murcha mata, diferente do veneno (clássico).
+                    self.health -= pulses as f32;
+                }
+                _ => {}
+            }
+        }
+        if self.mode.is_creative() || self.is_dead() {
+            return;
+        }
+        // Regeneração: fome alta cura 1 a cada 4 s, custando exaustão.
+        if self.hunger >= REGEN_HUNGER && self.health < MAX_HEALTH {
+            self.regen_timer += dt;
+            if self.regen_timer >= 4.0 {
+                self.regen_timer = 0.0;
+                self.health = (self.health + 1.0).min(MAX_HEALTH);
+                self.add_exhaustion(6.0);
+            }
+        } else {
+            self.regen_timer = 0.0;
+        }
+        // Fome zero: perde 1 de vida a cada 4 s, mas para em 1 (não mata
+        // de fome sozinho nesta fase, igual ao fácil do clássico).
+        if self.hunger <= 0.0 && self.health > 1.0 {
+            self.starve_timer += dt;
+            if self.starve_timer >= 4.0 {
+                self.starve_timer = 0.0;
+                self.health = (self.health - 1.0).max(1.0);
+            }
+        } else {
+            self.starve_timer = 0.0;
+        }
+    }
+
+    /// Dano direto. Devolve true se morreu com esse dano.
+    pub fn damage(&mut self, amount: f32) -> bool {
+        if self.mode.is_creative() || amount <= 0.0 || self.is_dead() {
+            return false;
+        }
+        self.health -= amount;
+        self.is_dead()
+    }
+
+    /// Pontos de armadura vestidos (0..20).
+    pub fn armor_points(&self, registry: &ItemRegistry) -> u32 {
+        self.armor
+            .iter()
+            .flatten()
+            .filter_map(|s| registry.get(s.item).and_then(|d| d.armor))
+            .map(|a| a.points as u32)
+            .sum()
+    }
+
+    /// Fração do dano que passa pela armadura + Proteção. Modelo
+    /// contido do clássico: cada ponto corta 4% (teto 80%); Proteção
+    /// soma EPF (teto 20) cortando até 80% do que sobrou.
+    pub fn damage_factor(&self, registry: &ItemRegistry) -> f32 {
+        let armor_red = (self.armor_points(registry) as f32 * 0.04).min(0.80);
+        let epf: u32 = self
+            .armor
+            .iter()
+            .flatten()
+            .map(|s| s.enchants.level(Enchantment::Protection) as u32)
+            .sum::<u32>()
+            .min(20);
+        (1.0 - armor_red) * (1.0 - epf as f32 * 0.04) * self.effects.resistance_factor()
+    }
+
+    /// Dano que armadura/Proteção reduzem (mob, lava, fogo — queda não).
+    /// Gasta durabilidade das peças vestidas (Inquebrável pode poupar).
+    /// Devolve (dano aplicado, morreu?).
+    pub fn damage_reduced(&mut self, amount: f32, registry: &ItemRegistry) -> (f32, bool) {
+        if self.mode.is_creative() || amount <= 0.0 || self.is_dead() {
+            return (0.0, false);
+        }
+        let applied = amount * self.damage_factor(registry);
+        self.wear_armor(amount, registry);
+        let died = self.damage(applied);
+        (applied, died)
+    }
+
+    /// Gasta durabilidade da armadura por um golpe recebido.
+    pub fn wear_armor(&mut self, amount: f32, _registry: &ItemRegistry) {
+        if self.mode.is_creative() || amount <= 0.0 {
+            return;
+        }
+        // Clássico aproximado: 1 de durabilidade a cada 4 de dano.
+        let wear = (amount / 4.0).floor() as u16;
+        if wear == 0 {
+            return;
+        }
+        for slot in self.armor.iter_mut() {
+            let Some(stack) = slot.as_mut() else { continue };
+            // Élitros só gastam planando e param em 1 (não somem).
+            if stack.item == crate::item::ITEM_ELYTRA {
+                continue;
+            }
+            if unbreaking_spares(stack.enchants.level(Enchantment::Unbreaking), self.use_counter) {
+                self.use_counter += 1;
+                continue;
+            }
+            self.use_counter += 1;
+            match stack.durability {
+                Some(d) if d > wear => stack.durability = Some(d - wear),
+                _ => *slot = None,
+            }
+        }
+    }
+
+    /// Veste a armadura da mão, trocando com a peça atual do slot.
+    /// Devolve true se vestiu (a peça antiga volta para a mão).
+    pub fn equip_held_armor(&mut self, registry: &ItemRegistry) -> bool {
+        let slot = self.inventory.selected;
+        let Some(held) = self.inventory.slots[slot] else { return false };
+        let Some(armor) = registry.get(held.item).and_then(|d| d.armor) else {
+            return false;
+        };
+        let idx = armor.slot as usize;
+        self.inventory.slots[slot] = self.armor[idx].take();
+        self.armor[idx] = Some(held);
+        true
+    }
+
+    /// Ambiente por frame: lava machuca e acende, fogo queima por
+    /// tempo, água apaga e enche o ar, cabeça submersa gasta ar e
+    /// afoga. Devolve o dano aplicado neste passo (para a casca avisar).
+    pub fn tick_environment(
+        &mut self,
+        dt: f32,
+        in_water: bool,
+        head_in_water: bool,
+        in_lava: bool,
+        registry: &ItemRegistry,
+    ) -> f32 {
+        self.tick_environment_rain(dt, in_water, head_in_water, in_lava, false, false, registry)
+    }
+
+    /// Como `tick_environment`, com chuva no jogador exposto: apaga o
+    /// fogo igual à água (neve não apaga — quem chama só passa chuva).
+    #[allow(clippy::too_many_arguments)]
+    pub fn tick_environment_rain(
+        &mut self,
+        dt: f32,
+        in_water: bool,
+        head_in_water: bool,
+        in_lava: bool,
+        raining_on_player: bool,
+        touching_cactus: bool,
+        registry: &ItemRegistry,
+    ) -> f32 {
+        if self.mode.is_creative() || self.is_dead() || dt <= 0.0 {
+            return 0.0;
+        }
+        let mut applied = 0.0;
+        let fire_resistant = self.effects.has(EffectKind::FireResistance);
+        if in_water || raining_on_player || fire_resistant {
+            self.fire_timer = 0.0;
+        }
+        if in_lava && !fire_resistant {
+            // Lava: 4 de dano a cada 0,5 s e acende por 15 s (clássico).
+            self.fire_timer = 15.0;
+            self.lava_timer += dt;
+            while self.lava_timer >= 0.5 {
+                self.lava_timer -= 0.5;
+                applied += self.damage_reduced(4.0, registry).0;
+            }
+        } else {
+            self.lava_timer = 0.0;
+            if self.fire_timer > 0.0 {
+                self.fire_timer = (self.fire_timer - dt).max(0.0);
+                self.burn_timer += dt;
+                while self.burn_timer >= 1.0 {
+                    self.burn_timer -= 1.0;
+                    applied += self.damage_reduced(1.0, registry).0;
+                }
+            } else {
+                self.burn_timer = 0.0;
+            }
+        }
+        // Cacto espetando: 1 de dano a cada 0,5 s de contato.
+        if touching_cactus {
+            self.cactus_timer += dt;
+            while self.cactus_timer >= 0.5 {
+                self.cactus_timer -= 0.5;
+                applied += self.damage_reduced(1.0, registry).0;
+            }
+        } else {
+            self.cactus_timer = 0.0;
+        }
+        if head_in_water && !in_lava && !self.effects.has(EffectKind::WaterBreathing) {
+            self.air_timer -= dt;
+            if self.air_timer <= 0.0 {
+                self.air_timer = 1.0; // afoga 2 a cada segundo sem ar
+                applied += 2.0;
+                self.damage(2.0);
+            }
+        } else {
+            self.air_timer = 15.0;
+        }
+        applied
+    }
+
+    /// Come a comida do slot selecionado, se houver e a fome não estiver
+    /// cheia. Devolve true se comeu.
+    pub fn eat_selected(&mut self, registry: &ItemRegistry) -> bool {
+        if self.mode.is_creative() {
+            return false;
+        }
+        let Some(stack) = self.inventory.held() else { return false };
+        let Some(food) = registry.get(stack.item).and_then(|d| d.food) else {
+            return false;
+        };
+        if self.hunger >= MAX_HUNGER {
+            return false;
+        }
+        if !self.inventory.consume_from(self.inventory.selected, 1) {
+            return false;
+        }
+        self.hunger = (self.hunger + food.hunger as f32).min(MAX_HUNGER);
+        self.saturation = (self.saturation + food.saturation).min(self.hunger);
+        // Maçã dourada: regeneração curta (clássico; absorção fica
+        // para uma etapa futura, sem coração extra por enquanto).
+        if stack.item == crate::item::ITEM_GOLDEN_APPLE {
+            self.effects.apply(EffectKind::Regeneration, 1, 5.0);
+        }
+        true
+    }
+
+    /// Morte: devolve tudo que cai no chão e restaura vida/fome para o
+    /// respawn (quem teleporta o jogador é a casca).
+    pub fn die_and_respawn(&mut self) -> Vec<ItemStack> {
+        let mut drops = self.inventory.take_all();
+        for piece in self.armor.iter_mut() {
+            if let Some(stack) = piece.take() {
+                drops.push(stack);
+            }
+        }
+        self.fire_timer = 0.0;
+        self.air_timer = 15.0;
+        self.health = MAX_HEALTH;
+        self.hunger = MAX_HUNGER;
+        self.saturation = 5.0;
+        self.exhaustion = 0.0;
+        self.regen_timer = 0.0;
+        self.starve_timer = 0.0;
+        self.effects.clear();
+        drops
+    }
+}
+
+/// Dano de queda pela distância caída (modelo clássico: até ~3,5 blocos
+/// não machuca; depois, 1 por bloco extra, arredondando).
+pub fn fall_damage(distance: f32) -> f32 {
+    if distance <= 3.5 {
+        0.0
+    } else {
+        (distance - 3.5).ceil()
+    }
+}
+
+/// A ferramenta na mão colhe este bloco (drop cai)?
+pub fn can_harvest(def: &BlockDef, held: Option<ItemStack>, registry: &ItemRegistry) -> bool {
+    if def.min_tool_tier == 0 {
+        return true;
+    }
+    let Some(stack) = held else { return false };
+    let Some(tool) = registry.get(stack.item).and_then(|d| d.tool) else {
+        return false;
+    };
+    Some(tool.kind) == def.preferred_tool && tool.tier >= def.min_tool_tier
+}
+
+/// Tempo para quebrar o bloco com o item na mão, em segundos.
+/// `None` = inquebrável no survival (bedrock/água/lava).
+pub fn break_time(
+    def: &BlockDef,
+    held: Option<ItemStack>,
+    registry: &ItemRegistry,
+    mode: GameMode,
+) -> Option<f32> {
+    break_time_haste(def, held, registry, mode, 1.0)
+}
+
+/// Tempo de quebra com o multiplicador de pressa do farol.
+pub fn break_time_haste(
+    def: &BlockDef,
+    held: Option<ItemStack>,
+    registry: &ItemRegistry,
+    mode: GameMode,
+    mining_multiplier: f32,
+) -> Option<f32> {
+    if mode.is_creative() {
+        return Some(0.0);
+    }
+    if !def.breakable || def.hardness < 0.0 {
+        return None;
+    }
+    if def.hardness == 0.0 {
+        return Some(0.0);
+    }
+    let tool = held.and_then(|s| registry.get(s.item)).and_then(|d| d.tool);
+    let right_tool = tool.map(|t| Some(t.kind) == def.preferred_tool).unwrap_or(false);
+    if can_harvest(def, held, registry) {
+        let mut speed = if right_tool { tool.map(|t| t.speed).unwrap_or(1.0) } else { 1.0 };
+        // Eficiência: soma nível² + 1 à velocidade (clássico).
+        if right_tool {
+            let eff = held.map(|s| s.enchants.level(Enchantment::Efficiency)).unwrap_or(0);
+            if eff > 0 {
+                speed += (eff as f32) * (eff as f32) + 1.0;
+            }
+        }
+        Some(def.hardness * 1.5 / (speed * mining_multiplier.max(0.1)))
+    } else {
+        // Sem a ferramenta certa quebra devagar e sem drop (pedra na
+        // mão); pressa acelera mesmo assim, como no clássico.
+        Some(def.hardness * 5.0 / mining_multiplier.max(0.1))
+    }
+}
+
+/// Multiplicador da Fortuna (clássico aproximado): 1..nível+1 com
+/// pesos decrescentes, determinístico pela posição.
+pub fn fortune_multiplier(pos: IVec3, level: u8) -> u8 {
+    if level == 0 {
+        return 1;
+    }
+    let mut h = (pos.x as i64 as u64).wrapping_mul(0xF027_2026)
+        ^ (pos.y as i64 as u64).wrapping_mul(0x9E37_79B9)
+        ^ (pos.z as i64 as u64).wrapping_mul(0xC2B2_AE3D)
+        ^ (level as u64).wrapping_mul(0x1656_6679);
+    h ^= h >> 29;
+    h = h.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    h ^= h >> 32;
+    // Rolagem 0..99: Fortuna III dobra ~35%, triplica ~20%, quadruplica ~10%.
+    let roll = (h % 100) as u32;
+    let mut mult = 1u8;
+    let mut threshold = 100u32;
+    for extra in 1..=level {
+        threshold = threshold * 2 / 3;
+        if roll < threshold {
+            mult = extra + 1;
+        }
+    }
+    mult
+}
+
+/// Itens cujo drop a Fortuna multiplica (gemas e materiais de minério).
+fn fortune_applies(item: ItemId) -> bool {
+    use crate::item::*;
+    matches!(
+        item,
+        ITEM_COAL | ITEM_DIAMOND | ITEM_EMERALD | ITEM_LAPIS | ITEM_REDSTONE | ITEM_RAW_COPPER
+        | ITEM_SEEDS | ITEM_QUARTZ | ITEM_GLOWSTONE_DUST
+    )
+}
+
+/// Drop de quebrar o bloco na posição, se a ferramenta colhe.
+/// Quantidade variável sorteia por hash da posição (determinístico:
+/// recarregar o mundo não muda o que aquele bloco daria).
+pub fn block_drop(
+    def: &BlockDef,
+    pos: IVec3,
+    held: Option<ItemStack>,
+    registry: &ItemRegistry,
+) -> Option<ItemStack> {
+    block_drop_id(BlockId::AIR, def, pos, held, registry)
+}
+
+/// Igual a `block_drop`, mas sabendo qual bloco é: Toque Suave dropa o
+/// bloco em si (pedra, grama, minério, vidro, folhas...), Fortuna
+/// multiplica drop de gema/material.
+pub fn block_drop_id(
+    id: BlockId,
+    def: &BlockDef,
+    pos: IVec3,
+    held: Option<ItemStack>,
+    registry: &ItemRegistry,
+) -> Option<ItemStack> {
+    if !can_harvest(def, held, registry) {
+        return None;
+    }
+    let silk = held.map(|s| s.enchants.level(Enchantment::SilkTouch)).unwrap_or(0) > 0;
+    if silk && !id.is_air() {
+        // Bloco que vira item dele mesmo (pelo `places` do registro,
+        // não pelo número: item e bloco podem ter IDs diferentes);
+        // variantes sem item próprio (laje dupla, bigorna danificada)
+        // caem no drop normal abaixo.
+        if let Some(item) = registry.item_for_block(id) {
+        if def.drop.map(|(d, _, _)| d) != Some(item) || def.min_tool_tier > 0 {
+            return Some(ItemStack::new(registry, item, 1));
+        }
+        }
+    }
+    // Cascalho: 10% de virar sílex em vez de cascalho (clássico; é a
+    // fonte do isqueiro). Fortuna aumenta a chance.
+    if id == crate::block::GRAVEL && !silk {
+        let fortune = held.map(|s| s.enchants.level(Enchantment::Fortune)).unwrap_or(0);
+        let chance = 0.10 + fortune as f32 * 0.14;
+        let mut h = (pos.x as i64 as u64).wrapping_mul(0x85EB_CA6B)
+            ^ (pos.y as i64 as u64).wrapping_mul(0x27D4_EB2F)
+            ^ (pos.z as i64 as u64).wrapping_mul(0x1656_6679)
+            ^ 0xF11A_7;
+        h ^= h >> 29;
+        h = h.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        h ^= h >> 32;
+        if (h % 10_000) as f32 / 10_000.0 < chance {
+            return Some(ItemStack::new(registry, crate::item::ITEM_FLINT, 1));
+        }
+    }
+    let (item, min, max) = def.drop?;
+    let count = if max > min {
+        let mut h = (pos.x as i64 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+            ^ (pos.y as i64 as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
+            ^ (pos.z as i64 as u64).wrapping_mul(0x1656_6679_19E3_779D);
+        h ^= h >> 29;
+        h = h.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        h ^= h >> 32;
+        min + (h % (max - min + 1) as u64) as u8
+    } else {
+        min
+    };
+    let fortune = held.map(|s| s.enchants.level(Enchantment::Fortune)).unwrap_or(0);
+    let count = if fortune > 0 && fortune_applies(item) {
+        count.saturating_mul(fortune_multiplier(pos, fortune)).min(64)
+    } else {
+        count
+    };
+    Some(ItemStack::new(registry, item, count))
+}
+
+/// Chance de maçã ao quebrar folhas (modelo clássico: 0,5% — aqui um
+/// pouco mais generosa nesta fase sem agricultura: 2%).
+pub fn leaf_apple_drop(pos: IVec3, registry: &ItemRegistry) -> Option<ItemStack> {
+    let mut h = (pos.x as i64 as u64).wrapping_mul(0x85EB_CA6B)
+        ^ (pos.y as i64 as u64).wrapping_mul(0x27D4_EB2F)
+        ^ (pos.z as i64 as u64).wrapping_mul(0x1656_6679);
+    h ^= h >> 31;
+    if h % 50 == 0 {
+        Some(ItemStack::new(registry, crate::item::ITEM_APPLE, 1))
+    } else {
+        None
+    }
+}
+
+/// Estado de quebra em andamento (segurar o botão esquerdo).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Breaking {
+    pub target: Option<IVec3>,
+    pub block: BlockId,
+    /// Progresso 0..1.
+    pub progress: f32,
+}
+
+impl Breaking {
+    pub fn reset(&mut self) {
+        self.target = None;
+        self.progress = 0.0;
+    }
+
+    /// Avança a quebra mirando `target`. Devolve true no frame em que o
+    /// bloco quebra. Trocar de alvo ou de bloco zera o progresso.
+    pub fn advance(
+        &mut self,
+        target: IVec3,
+        block: BlockId,
+        def: &BlockDef,
+        held: Option<ItemStack>,
+        registry: &ItemRegistry,
+        mode: GameMode,
+        dt: f32,
+    ) -> bool {
+        self.advance_haste(target, block, def, held, registry, mode, dt, 1.0)
+    }
+
+    /// Como `advance`, com o multiplicador de mineração da pressa
+    /// (farol): pressa I quebra 20% mais rápido, II 40%.
+    #[allow(clippy::too_many_arguments)]
+    pub fn advance_haste(
+        &mut self,
+        target: IVec3,
+        block: BlockId,
+        def: &BlockDef,
+        held: Option<ItemStack>,
+        registry: &ItemRegistry,
+        mode: GameMode,
+        dt: f32,
+        mining_multiplier: f32,
+    ) -> bool {
+        let Some(total) = break_time_block(
+            crate::vanilla_data::global(),
+            block,
+            def,
+            held,
+            registry,
+            mode,
+            mining_multiplier,
+        ) else {
+            self.reset();
+            return false;
+        };
+        if self.target != Some(target) || self.block != block {
+            self.target = Some(target);
+            self.block = block;
+            self.progress = 0.0;
+        }
+        if total <= 0.0 {
+            self.reset();
+            return true;
+        }
+        self.progress += dt / total;
+        if self.progress >= 1.0 {
+            self.reset();
+            true
+        } else {
+            false
+        }
+    }
+}
+
+/// Inquebrável poupa a durabilidade com chance nível/(nível+1)
+/// (clássico para ferramentas), sorteio determinístico pelo contador
+/// de usos — sem RNG global, testável e reproduzível.
+pub fn unbreaking_spares(level: u8, use_counter: u64) -> bool {
+    if level == 0 {
+        return false;
+    }
+    let mut h = use_counter.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0x1B2C_3D4E;
+    h ^= h >> 29;
+    h = h.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    h ^= h >> 32;
+    (h % (level as u64 + 1)) != 0
+}
+
+/// Gasta 1 de durabilidade da ferramenta do slot selecionado, se houver.
+/// Ferramenta que chega a 0 quebra e some. Devolve true se quebrou.
+/// Inquebrável pode poupar o gasto.
+pub fn damage_held_tool(state: &mut SurvivalState, registry: &ItemRegistry) -> bool {
+    if state.mode.is_creative() {
+        return false;
+    }
+    let slot = state.inventory.selected;
+    let Some(stack) = state.inventory.slots[slot] else {
+        return false;
+    };
+    if registry.get(stack.item).and_then(|d| d.tool).is_none() {
+        return false;
+    }
+    let level = stack.enchants.level(Enchantment::Unbreaking);
+    let spares = unbreaking_spares(level, state.use_counter);
+    state.use_counter += 1;
+    if spares {
+        return false;
+    }
+    let Some(stack) = state.inventory.slots[slot].as_mut() else {
+        return false;
+    };
+    match stack.durability {
+        Some(d) if d > 1 => {
+            stack.durability = Some(d - 1);
+            false
+        }
+        _ => {
+            state.inventory.slots[slot] = None;
+            true
+        }
+    }
+}
+
+/// XP direto de quebrar o bloco (minério de gema), sorteado por hash da
+/// posição. Zero se a ferramenta não colhe ou o bloco não dá XP.
+pub fn block_xp_drop(
+    def: &BlockDef,
+    pos: IVec3,
+    held: Option<ItemStack>,
+    registry: &ItemRegistry,
+) -> u32 {
+    let (min, max) = def.xp_drop;
+    if max == 0 || !can_harvest(def, held, registry) {
+        return 0;
+    }
+    if max == min {
+        return min as u32;
+    }
+    let mut h = (pos.x as i64 as u64).wrapping_mul(0xA24B_AED4_963E_E407)
+        ^ (pos.y as i64 as u64).wrapping_mul(0x9FB2_1C65_1E98_DF25)
+        ^ (pos.z as i64 as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F);
+    h ^= h >> 29;
+    h = h.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    h ^= h >> 32;
+    min as u32 + (h % (max - min + 1) as u64) as u32
+}
+
+// ------------------------------------------------------------------
+// Dados vanilla (v-dados): ferramenta por tags + drops por loot
+// table, sempre com fallback para as tabelas próprias acima.
+// ------------------------------------------------------------------
+
+use crate::block::ToolKind;
+use crate::vanilla_data::VanillaData;
+use crate::vanilla_loot::{block_state_props, LootContext};
+
+/// Ferramenta certa efetiva do bloco: tags vanilla
+/// (`mineable/*` + `needs_*_tool`) quando há arquivo, combinadas
+/// com a tabela própria **sem afrouxar** a exigência de colheita
+/// (tier efetivo = maior dos dois; tipo da tag quando houver).
+/// Sem arquivo, é exatamente a tabela própria.
+pub fn effective_tool(
+    data: Option<&VanillaData>,
+    block: BlockId,
+    def: &BlockDef,
+) -> (Option<ToolKind>, u8) {
+    match data.and_then(|d| d.tool_for_block(block)) {
+        Some((kind, tier)) => (Some(kind), tier.max(def.min_tool_tier)),
+        None => (def.preferred_tool, def.min_tool_tier),
+    }
+}
+
+/// `can_harvest` sabendo o bloco (ferramenta certa pode vir das
+/// tags vanilla). Sem dados, idêntico a `can_harvest`.
+pub fn can_harvest_block(
+    data: Option<&VanillaData>,
+    block: BlockId,
+    def: &BlockDef,
+    held: Option<ItemStack>,
+    registry: &ItemRegistry,
+) -> bool {
+    let (preferred, min_tier) = effective_tool(data, block, def);
+    if min_tier == 0 {
+        return true;
+    }
+    let Some(stack) = held else { return false };
+    let Some(tool) = registry.get(stack.item).and_then(|d| d.tool) else {
+        return false;
+    };
+    Some(tool.kind) == preferred && tool.tier >= min_tier
+}
+
+/// Tempo de quebra sabendo o bloco (velocidade da ferramenta certa
+/// pelas tags). Sem dados, idêntico a `break_time_haste`.
+#[allow(clippy::too_many_arguments)]
+pub fn break_time_block(
+    data: Option<&VanillaData>,
+    block: BlockId,
+    def: &BlockDef,
+    held: Option<ItemStack>,
+    registry: &ItemRegistry,
+    mode: GameMode,
+    mining_multiplier: f32,
+) -> Option<f32> {
+    if mode.is_creative() {
+        return Some(0.0);
+    }
+    if !def.breakable || def.hardness < 0.0 {
+        return None;
+    }
+    if def.hardness == 0.0 {
+        return Some(0.0);
+    }
+    let (preferred, _) = effective_tool(data, block, def);
+    let tool = held.and_then(|s| registry.get(s.item)).and_then(|d| d.tool);
+    let right_tool = tool.map(|t| Some(t.kind) == preferred).unwrap_or(false);
+    if can_harvest_block(data, block, def, held, registry) {
+        let mut speed = if right_tool { tool.map(|t| t.speed).unwrap_or(1.0) } else { 1.0 };
+        if right_tool {
+            let eff = held.map(|s| s.enchants.level(Enchantment::Efficiency)).unwrap_or(0);
+            if eff > 0 {
+                speed += (eff as f32) * (eff as f32) + 1.0;
+            }
+        }
+        Some(def.hardness * 1.5 / (speed * mining_multiplier.max(0.1)))
+    } else {
+        Some(def.hardness * 5.0 / mining_multiplier.max(0.1))
+    }
+}
+
+fn loot_seed(pos: IVec3, block: BlockId) -> u64 {
+    let mut h = (pos.x as i64 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        ^ (pos.y as i64 as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
+        ^ (pos.z as i64 as u64).wrapping_mul(0x1656_6679_19E3_779D)
+        ^ (block.0 as u64).wrapping_mul(0x85EB_CA6B);
+    h ^= h >> 29;
+    h = h.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    h ^ (h >> 32)
+}
+
+/// Drops completos de quebrar/destruir o bloco: loot table vanilla
+/// quando ela converteu inteira; senão a tabela própria completa
+/// (cultura, trigo, extras de folhas/grama, toque suave, fortuna).
+/// `explosion_radius` presente = destruído por explosão (só a
+/// tabela vanilla dropa nesse caso; sem arquivo, explosão continua
+/// sem drop, como antes). `has_entity` = jogador/mob causou.
+#[allow(clippy::too_many_arguments)]
+pub fn block_drops_with(
+    data: Option<&VanillaData>,
+    block: BlockId,
+    def: &BlockDef,
+    pos: IVec3,
+    held: Option<ItemStack>,
+    registry: &ItemRegistry,
+    explosion_radius: Option<f32>,
+    has_entity: bool,
+) -> Vec<ItemStack> {
+    if let Some(table) = data.and_then(|d| d.block_loot(block)) {
+        // Explosão ignora exigência de ferramenta (como no
+        // clássico: a tabela decide com survives_explosion/decay);
+        // quebra manual sem ferramenta que colhe não dropa.
+        if explosion_radius.is_none()
+            && !can_harvest_block(data, block, def, held, registry)
+        {
+            return Vec::new();
+        }
+        let mut ctx = LootContext::new(loot_seed(pos, block));
+        ctx.fortune = held.map(|s| s.enchants.level(Enchantment::Fortune)).unwrap_or(0);
+        ctx.silk_touch =
+            held.map(|s| s.enchants.level(Enchantment::SilkTouch)).unwrap_or(0) > 0;
+        ctx.tool = held.map(|s| s.item);
+        ctx.explosion_radius = explosion_radius;
+        ctx.has_entity = has_entity;
+        ctx.block_props = block_state_props(block);
+        return data.unwrap().roll_loot(table, &ctx, registry);
+    }
+    if explosion_radius.is_some() {
+        return Vec::new();
+    }
+    // Fallback próprio completo (comportamento anterior à v-dados).
+    let mut out = Vec::new();
+    if crate::block::crop_stage(block).is_some() {
+        out.extend(crate::farming::crop_drops(block, pos, registry));
+        return out;
+    }
+    if let Some(stage) = crate::block::wheat_stage(block) {
+        out.extend(crate::farming::wheat_drops(stage, pos, registry));
+        return out;
+    }
+    if let Some(stack) = block_drop_id(block, def, pos, held, registry) {
+        out.push(stack);
+    }
+    let silk = held.map(|s| s.enchants.level(Enchantment::SilkTouch)).unwrap_or(0) > 0;
+    if crate::block::is_leaves(block) && !silk {
+        if let Some(apple) = leaf_apple_drop(pos, registry) {
+            out.push(apple);
+        }
+        if let Some(sapling) = crate::farming::leaf_sapling_drop(pos, registry) {
+            out.push(sapling);
+        }
+    }
+    if block == crate::block::GRASS && !silk {
+        if let Some(seeds) = crate::farming::grass_seed_drop(pos, registry) {
+            out.push(seeds);
+        }
+    }
+    out
+}
+
+/// `block_drops_with` com os dados globais (runtime).
+pub fn block_drops(
+    block: BlockId,
+    def: &BlockDef,
+    pos: IVec3,
+    held: Option<ItemStack>,
+    registry: &ItemRegistry,
+    explosion_radius: Option<f32>,
+    has_entity: bool,
+) -> Vec<ItemStack> {
+    block_drops_with(
+        crate::vanilla_data::global(),
+        block,
+        def,
+        pos,
+        held,
+        registry,
+        explosion_radius,
+        has_entity,
+    )
+}

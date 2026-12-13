@@ -1,0 +1,362 @@
+//! Chunk: coluna de 16×16 blocos com altura fixa.
+//!
+//! Armazenamento: `Vec<BlockId>` denso (u16 por bloco), índice
+//! `x + z*16 + y*256` para varredura por camada ser sequencial na memória.
+//! Com altura 256 são 128 KB de blocos + 128 KB de luz por chunk
+//! (256 KB no total) — 13×13 chunks usam ~43 MB, bem abaixo do
+//! orçamento. Compressão por paleta entra se um dia precisar; no save
+//! já gravamos com RLE, então o arquivo fica pequeno.
+//!
+//! Coordenadas: o Y **interno** vai de 0 a 255; o Y **exibido** ao
+//! jogador é `interno + WORLD_MIN_Y` (-64..192, como no Minecraft
+//! moderno). Todo o motor trabalha no Y interno; só HUD/debug somam
+//! o deslocamento.
+//!
+//! Cada seção de 16 de altura mantém um [`SectionSummary`] atualizado
+//! em `set`/`from_blocks` (contagens exatas + máscara de IDs): é o que
+//! permite meshing, luz e occlusion pularem seções vazias/opacas sem
+//! varrer as 65 mil células do chunk — essencial agora que a altura
+//! dobrou e metade do volume típico é céu vazio ou subsolo selado.
+
+use std::sync::OnceLock;
+
+use crate::block::{is_full_cube, BlockId, BlockRegistry, AIR};
+
+pub const CHUNK_SIZE: i32 = 16;
+/// Altura do mundo em blocos (Y interno 0..256).
+pub const WORLD_HEIGHT: i32 = 256;
+/// Y exibido correspondente ao Y interno 0: exibido = interno - 64.
+pub const WORLD_MIN_Y: i32 = -64;
+/// Altura dos mundos/saves antigos (antes da v8).
+pub const LEGACY_WORLD_HEIGHT: i32 = 128;
+/// Deslocamento aplicado ao Y interno de um save legado na migração:
+/// bloco antigo em `y` (0..128) entra no mundo novo em `y + 96`
+/// (exibido `y + 32`), deixando 96 blocos de subsolo novo embaixo e
+/// 32 de céu novo em cima.
+pub const MIGRATION_Y_OFFSET: i32 = 96;
+/// Altura de uma seção (unidade de meshing/occlusion/resumo).
+pub const SECTION_HEIGHT: i32 = 16;
+/// Seções por chunk (256 / 16 = 16).
+pub const SECTIONS_PER_CHUNK: usize = (WORLD_HEIGHT / SECTION_HEIGHT) as usize;
+/// Células por seção (16×16×16).
+pub const SECTION_VOLUME: usize =
+    (CHUNK_SIZE * CHUNK_SIZE * SECTION_HEIGHT) as usize;
+const VOLUME: usize = (CHUNK_SIZE * CHUNK_SIZE * WORLD_HEIGHT) as usize;
+
+/// Classificação de um bloco para os resumos e para os caminhos
+/// quentes (luz/meshing/conectividade): derivada uma única vez do
+/// `BlockRegistry` canônico — o registry não tem API de mutação,
+/// então toda instância é idêntica e a tabela estática é exata,
+/// sem drift quando bloco novo entra na tabela de dados. ID
+/// desconhecido (save de versão futura) classifica como ar, igual
+/// a `BlockRegistry::get`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BlockClass {
+    pub opaque: bool,
+    pub emission: u8,
+    pub light_attenuation: u8,
+}
+
+static CLASS_TABLE: OnceLock<Box<[BlockClass]>> = OnceLock::new();
+
+/// Tabela estática de classificação, indexada por `BlockId.0`.
+pub(crate) fn class_table() -> &'static [BlockClass] {
+    CLASS_TABLE.get_or_init(|| {
+        let registry = BlockRegistry::new();
+        (0..registry.len())
+            .map(|i| {
+                let def = registry.get(BlockId(i as u16));
+                BlockClass {
+                    opaque: def.opaque,
+                    emission: def.emission,
+                    light_attenuation: def.light_attenuation,
+                }
+            })
+            .collect::<Vec<_>>()
+            .into_boxed_slice()
+    })
+}
+
+/// Classificação de um ID (desconhecido = ar).
+#[inline]
+pub(crate) fn classify(table: &[BlockClass], id: BlockId) -> BlockClass {
+    table.get(id.0 as usize).copied().unwrap_or_default()
+}
+
+/// Resumo de uma seção de 16×16×16, mantido pelo chunk.
+///
+/// As **contagens são exatas** (atualizadas a cada `set`). A
+/// `id_mask` é um superconjunto dos IDs presentes: bit liga quando
+/// um bloco entra e nunca desliga num `set` (desligar exigiria
+/// contar por ID); ela só é recalculada do zero em `from_blocks`.
+/// Quem usa a máscara para pular trabalho (ex.: "nenhum bloco com
+/// modelo nesta seção") fica conservador com bit velho: no pior
+/// caso não pula, nunca pula errado. IDs ≥ 512 não cabem na
+/// máscara e ligam `has_unknown_id`, que também bloqueia o skip.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SectionSummary {
+    /// Células não-ar.
+    pub non_air: u16,
+    /// Células opacas (bloqueiam luz e escondem face do vizinho).
+    pub opaque: u16,
+    /// Células emissivas (emission > 0).
+    pub emissive: u16,
+    /// Células de cubo cheio (`is_full_cube`), opacas ou não.
+    pub full_cube: u16,
+    /// Células opacas de cubo cheio: as únicas que o greedy desenha
+    /// e que, cercadas de opaco, não geram face nenhuma.
+    pub opaque_full_cube: u16,
+    /// Superconjunto dos IDs que já estiveram na seção (ver acima).
+    pub id_mask: [u64; 8],
+    /// Algum ID ≥ 512 já passou pela seção (fora da máscara).
+    pub has_unknown_id: bool,
+}
+
+impl SectionSummary {
+    /// Seção só de ar: meshing vazio, conectividade total.
+    pub fn is_empty(&self) -> bool {
+        self.non_air == 0
+    }
+    /// Toda célula opaca: conectividade zero, sem luz direta.
+    pub fn all_opaque(&self) -> bool {
+        self.opaque as usize == SECTION_VOLUME
+    }
+    /// Nenhuma célula opaca: conectividade total, luz ambiente
+    /// preenche a seção inteira de uma vez.
+    pub fn all_non_opaque(&self) -> bool {
+        self.opaque == 0
+    }
+    /// Algum ID da máscara satisfaz o predicado (conservador:
+    /// pode incluir ID que já saiu da seção; ID fora da máscara
+    /// conta como "talvez", ou seja, retorna `true`).
+    pub fn any_id(&self, mut pred: impl FnMut(BlockId) -> bool) -> bool {
+        if self.has_unknown_id {
+            return true;
+        }
+        for (word, bits) in self.id_mask.iter().enumerate() {
+            let mut bits = *bits;
+            while bits != 0 {
+                let bit = bits.trailing_zeros() as usize;
+                if pred(BlockId((word * 64 + bit) as u16)) {
+                    return true;
+                }
+                bits &= bits - 1;
+            }
+        }
+        false
+    }
+
+    fn add(&mut self, table: &[BlockClass], id: BlockId, delta: i32) {
+        let class = classify(table, id);
+        let full = is_full_cube(id);
+        let bump = |count: &mut u16, on: bool| {
+            if on {
+                *count = (*count as i32 + delta) as u16;
+            }
+        };
+        bump(&mut self.non_air, !id.is_air());
+        bump(&mut self.opaque, class.opaque);
+        bump(&mut self.emissive, class.emission > 0);
+        bump(&mut self.full_cube, full && !id.is_air());
+        bump(&mut self.opaque_full_cube, class.opaque && full);
+        if delta > 0 {
+            if (id.0 as usize) < 512 {
+                self.id_mask[id.0 as usize / 64] |= 1u64 << (id.0 % 64);
+            } else {
+                self.has_unknown_id = true;
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ChunkPos {
+    pub x: i32,
+    pub z: i32,
+}
+
+impl ChunkPos {
+    pub fn new(x: i32, z: i32) -> Self {
+        Self { x, z }
+    }
+    /// Chunk que contém a coordenada de mundo dada (divisão com piso,
+    /// para coordenadas negativas caírem no chunk certo).
+    pub fn from_world(x: i32, z: i32) -> Self {
+        Self {
+            x: x.div_euclid(CHUNK_SIZE),
+            z: z.div_euclid(CHUNK_SIZE),
+        }
+    }
+    pub fn origin(self) -> (i32, i32) {
+        (self.x * CHUNK_SIZE, self.z * CHUNK_SIZE)
+    }
+    pub fn offset(self, dx: i32, dz: i32) -> Self {
+        Self::new(self.x + dx, self.z + dz)
+    }
+    /// Distância de Chebyshev (em chunks): é a métrica do raio quadrado
+    /// de carregamento, igual à render distance do Minecraft.
+    pub fn chebyshev(self, o: Self) -> i32 {
+        (self.x - o.x).abs().max((self.z - o.z).abs())
+    }
+    pub fn dist2(self, o: Self) -> i32 {
+        let (dx, dz) = (self.x - o.x, self.z - o.z);
+        dx * dx + dz * dz
+    }
+}
+
+#[derive(Clone)]
+pub struct Chunk {
+    pub pos: ChunkPos,
+    blocks: Vec<BlockId>,
+    /// Luz do céu e luz de bloco por célula (0–15), calculadas em
+    /// `light.rs`. Não vão para o save: são derivadas dos blocos.
+    sky_light: Vec<u8>,
+    block_light: Vec<u8>,
+    /// Resumo por seção (ver [`SectionSummary`]), sempre em dia com
+    /// `blocks`: `set` atualiza em O(1), `from_blocks` recalcula.
+    sections: [SectionSummary; SECTIONS_PER_CHUNK],
+    /// Tabela de classificação guardada no chunk para `set` não
+    /// pagar o `OnceLock` a cada célula (geração chama `set` dezenas
+    /// de milhares de vezes por chunk).
+    class_table: &'static [BlockClass],
+    /// Mudou desde o último meshing/save.
+    pub dirty: bool,
+    /// Foi editado pelo jogador (ou veio de um save). Chunk editado nunca é
+    /// descartado pelo streaming nem regenerado por cima: ele fica guardado
+    /// no mundo mesmo fora do raio ativo, e é o único tipo gravado no save
+    /// (o resto a geração determinística recria igual).
+    pub edited: bool,
+}
+
+impl Chunk {
+    pub fn new(pos: ChunkPos) -> Self {
+        // Seção de ar puro: máscara só com o bit do ar, igual ao que
+        // `from_blocks` calcularia para o mesmo conteúdo.
+        let mut empty = SectionSummary::default();
+        empty.id_mask[0] = 1;
+        Self {
+            pos,
+            blocks: vec![AIR; VOLUME],
+            sky_light: vec![0; VOLUME],
+            block_light: vec![0; VOLUME],
+            sections: [empty; SECTIONS_PER_CHUNK],
+            class_table: class_table(),
+            dirty: true,
+            edited: false,
+        }
+    }
+
+    #[inline]
+    fn index(x: i32, y: i32, z: i32) -> usize {
+        (x + z * CHUNK_SIZE + y * CHUNK_SIZE * CHUNK_SIZE) as usize
+    }
+
+    pub fn in_bounds(x: i32, y: i32, z: i32) -> bool {
+        (0..CHUNK_SIZE).contains(&x)
+            && (0..WORLD_HEIGHT).contains(&y)
+            && (0..CHUNK_SIZE).contains(&z)
+    }
+
+    /// Coordenadas locais (0..16, 0..256, 0..16). Fora da faixa = ar.
+    pub fn get(&self, x: i32, y: i32, z: i32) -> BlockId {
+        if Self::in_bounds(x, y, z) {
+            self.blocks[Self::index(x, y, z)]
+        } else {
+            AIR
+        }
+    }
+
+    pub fn set(&mut self, x: i32, y: i32, z: i32, id: BlockId) {
+        if Self::in_bounds(x, y, z) {
+            let i = Self::index(x, y, z);
+            let old = self.blocks[i];
+            if old != id {
+                let section = (y / SECTION_HEIGHT) as usize;
+                let table = self.class_table;
+                self.sections[section].add(table, old, -1);
+                self.sections[section].add(table, id, 1);
+                self.blocks[i] = id;
+                self.dirty = true;
+            }
+        }
+    }
+
+    pub fn blocks(&self) -> &[BlockId] {
+        &self.blocks
+    }
+
+    /// Resumos das 16 seções, em dia com os blocos.
+    pub fn section_summaries(&self) -> &[SectionSummary; SECTIONS_PER_CHUNK] {
+        &self.sections
+    }
+
+    /// Resumo de uma seção (0..16).
+    pub fn section_summary(&self, section: usize) -> SectionSummary {
+        self.sections[section]
+    }
+
+    /// Luz (céu, bloco) na célula local; fora da faixa = (15, 0), como
+    /// céu aberto acima do mundo.
+    pub fn light(&self, x: i32, y: i32, z: i32) -> (u8, u8) {
+        if Self::in_bounds(x, y, z) {
+            let i = Self::index(x, y, z);
+            (self.sky_light[i], self.block_light[i])
+        } else {
+            (15, 0)
+        }
+    }
+
+    pub fn sky_light_mut(&mut self) -> &mut [u8] {
+        &mut self.sky_light
+    }
+    pub fn block_light_mut(&mut self) -> &mut [u8] {
+        &mut self.block_light
+    }
+    /// Fatias de luz para leitura (snapshot copia por `copy_from_slice`).
+    pub(crate) fn sky_light(&self) -> &[u8] {
+        &self.sky_light
+    }
+    pub(crate) fn block_light(&self) -> &[u8] {
+        &self.block_light
+    }
+    /// Blocos (leitura) + um canal de luz (escrita) ao mesmo tempo,
+    /// para a propagação de luz não brigar com o borrow checker.
+    pub(crate) fn blocks_and_light_mut(&mut self, sky: bool) -> (&[BlockId], &mut [u8]) {
+        if sky {
+            (&self.blocks, &mut self.sky_light)
+        } else {
+            (&self.blocks, &mut self.block_light)
+        }
+    }
+    /// Índice linear de uma célula local (mesma ordem de `blocks`).
+    pub fn cell_index(x: i32, y: i32, z: i32) -> usize {
+        Self::index(x, y, z)
+    }
+
+    pub fn from_blocks(pos: ChunkPos, blocks: Vec<BlockId>) -> Option<Self> {
+        if blocks.len() == VOLUME {
+            let table = class_table();
+            let mut sections = [SectionSummary::default(); SECTIONS_PER_CHUNK];
+            for (i, &id) in blocks.iter().enumerate() {
+                let section = i / SECTION_VOLUME;
+                sections[section].add(table, id, 1);
+            }
+            Some(Self {
+                pos,
+                blocks,
+                sky_light: vec![0; VOLUME],
+                block_light: vec![0; VOLUME],
+                sections,
+                class_table: table,
+                dirty: true,
+                edited: true,
+            })
+        } else {
+            None
+        }
+    }
+
+    pub fn volume() -> usize {
+        VOLUME
+    }
+}

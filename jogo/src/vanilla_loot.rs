@@ -1,0 +1,1501 @@
+//! Loot tables vanilla externas (etapa v-dados, 2026-12-12).
+//!
+//! Subconjunto fiel do formato `data/minecraft/loot_table/**` que
+//! cobre os nossos blocos/mobs/baús: pools com rolls/bonus_rolls,
+//! entradas item/empty/tag/tabela aninhada/alternatives/group/
+//! sequence com peso, condições (fortuna/toque suave/saque via
+//! `table_bonus`/`random_chance_with_enchanted_bonus`/`match_tool`,
+//! `survives_explosion`, `random_chance`, `killed_by_player`,
+//! `block_state_property`, `entity_properties` de fogo/ataque,
+//! `inverted`/`any_of`/`all_of`) e funções (`set_count`,
+//! `apply_bonus` nas 3 fórmulas, `enchanted_count_increase`,
+//! `explosion_decay`, `furnace_smelt`, `limit_count`).
+//!
+//! Regra dura de conversão: a tabela só entra no runtime se
+//! converter **inteira** — todo item com equivalente nosso, toda
+//! condição/função com semântica nossa. Qualquer pedaço sem
+//! equivalente (item que não temos, `location_check`, função de
+//! componente...) derruba aquela tabela para o fallback próprio
+//! daquele bloco/mob/baú, contado e registrado com o motivo.
+//! Nunca convertemos "quase tudo" mudando probabilidade em
+//! silêncio. Exceções explícitas (tabela converte, mas o drop
+//! próprio é preservado por falta de sistema equivalente):
+//! ovelha (lã sem tosquia), funil e blocos tech/cinética/digital
+//! (sem equivalente vanilla), caule de melancia (idade 0..7 sem
+//! correspondência exata nos nossos 4 estágios).
+//!
+//! Bake uma vez na abertura; sorteio é evento raro (quebrar,
+//! matar, abrir baú, explodir), custo de frame zero. Sorteio
+//! determinístico pela seed do contexto (posição/mob/baú), como o
+//! resto do jogo: recarregar não muda o resultado daquele evento.
+
+use std::collections::{HashMap, HashSet};
+
+use crate::block::BlockId;
+use crate::furnace::SmeltRecipe;
+use crate::item::{ItemId, ItemRegistry, ItemStack};
+use crate::mobs::MobKind;
+use crate::vanilla_data::{parse_json, IdResolver, Json};
+
+// ------------------------------------------------------------------
+// Mapa explícito nosso <-> vanilla
+// ------------------------------------------------------------------
+
+/// Id vanilla da loot table de bloco do nosso bloco, se houver
+/// equivalente claro. Variantes de estado (cama/porta/laje/
+/// escada/pistão/bigorna/culturas) apontam para a mesma tabela; o
+/// estado vai no contexto (`block_state_props`). Fora do mapa:
+/// ar/fluidos/portal/moldura (inquebráveis), tech/cinética/digital
+/// (drop próprio preservado), funil (cinética), caule de melancia.
+pub fn block_vanilla_id(block: BlockId) -> Option<&'static str> {
+    use crate::block as b;
+    let id = match block {
+        b::GRASS => "grass_block",
+        b::DIRT => "dirt",
+        b::STONE => "stone",
+        b::SAND => "sand",
+        b::LOG => "oak_log",
+        b::LEAVES => "oak_leaves",
+        b::PLANKS => "oak_planks",
+        b::GLASS => "glass",
+        b::COBBLESTONE => "cobblestone",
+        b::DEEPSLATE => "deepslate",
+        b::GRAVEL => "gravel",
+        b::COAL_ORE => "coal_ore",
+        b::COPPER_ORE => "copper_ore",
+        b::IRON_ORE => "iron_ore",
+        b::GOLD_ORE => "gold_ore",
+        b::LAPIS_ORE => "lapis_ore",
+        b::REDSTONE_ORE => "redstone_ore",
+        b::DIAMOND_ORE => "diamond_ore",
+        b::TORCH => "torch",
+        b::CRAFTING_TABLE => "crafting_table",
+        b::FURNACE => "furnace",
+        b::SMOOTH_STONE => "smooth_stone",
+        b::FARMLAND => "farmland",
+        b::SAPLING => "oak_sapling",
+        b::CHEST => "chest",
+        b::WOOL => "white_wool",
+        b::BOOKSHELF => "bookshelf",
+        b::ENCHANTING_TABLE => "enchanting_table",
+        b::OBSIDIAN => "obsidian",
+        b::SUGAR_CANE => "sugar_cane",
+        b::IRON_BLOCK => "iron_block",
+        b::NETHERRACK => "netherrack",
+        b::QUARTZ_ORE => "nether_quartz_ore",
+        b::GLOWSTONE => "glowstone",
+        b::SOUL_SAND => "soul_sand",
+        b::MAGMA => "magma_block",
+        b::CRIMSON_STEM => "crimson_stem",
+        b::CRIMSON_LEAVES => "nether_wart_block",
+        b::INFERNAL_FUNGUS => "crimson_fungus",
+        b::QUARTZ_BLOCK => "quartz_block",
+        b::COMPOSTER => "composter",
+        b::GRINDSTONE => "grindstone",
+        b::LECTERN => "lectern",
+        b::BREWING_STAND => "brewing_stand",
+        b::DIRT_PATH => "dirt_path",
+        b::STONE_BRICKS => "stone_bricks",
+        b::VOID_STONE => "end_stone",
+        b::CHORUS_STEM => "chorus_plant",
+        b::CHORUS_FLOWER => "chorus_flower",
+        b::INFERNAL_BRICKS => "nether_bricks",
+        b::DRAGON_EGG => "dragon_egg",
+        b::BLAZE_SPAWNER => "spawner",
+        b::SNOW_BLOCK => "snow_block",
+        b::SNOW_LAYER => "snow",
+        b::ICE => "ice",
+        b::CACTUS => "cactus",
+        b::DEAD_BUSH => "dead_bush",
+        b::SPRUCE_LOG => "spruce_log",
+        b::SPRUCE_LEAVES => "spruce_leaves",
+        b::JUNGLE_LOG => "jungle_log",
+        b::JUNGLE_LEAVES => "jungle_leaves",
+        b::ACACIA_LOG => "acacia_log",
+        b::ACACIA_LEAVES => "acacia_leaves",
+        b::SANDSTONE => "sandstone",
+        b::TNT => "tnt",
+        b::PRESSURE_PLATE => "stone_pressure_plate",
+        b::CAULDRON => "cauldron",
+        b::CAULDRON_WATER => "water_cauldron",
+        b::MOSSY_COBBLESTONE => "mossy_cobblestone",
+        b::SPRUCE_PLANKS => "spruce_planks",
+        b::TALL_GRASS => "tall_grass",
+        b::FLOWER => "poppy",
+        b::MELON_BLOCK => "melon",
+        b::WITHER_SKULL => "wither_skeleton_skull",
+        b::BEACON => "beacon",
+        b::GOLD_BLOCK => "gold_block",
+        b::DIAMOND_BLOCK => "diamond_block",
+        b::EMERALD_BLOCK => "emerald_block",
+        // Novos minérios: cada variante na sua loot table própria
+        // (Toque Suave devolve a variante, não o minério de pedra).
+        b::EMERALD_ORE => "emerald_ore",
+        b::DEEPSLATE_COAL_ORE => "deepslate_coal_ore",
+        b::DEEPSLATE_COPPER_ORE => "deepslate_copper_ore",
+        b::DEEPSLATE_IRON_ORE => "deepslate_iron_ore",
+        b::DEEPSLATE_GOLD_ORE => "deepslate_gold_ore",
+        b::DEEPSLATE_LAPIS_ORE => "deepslate_lapis_ore",
+        b::DEEPSLATE_REDSTONE_ORE => "deepslate_redstone_ore",
+        b::DEEPSLATE_DIAMOND_ORE => "deepslate_diamond_ore",
+        b::DEEPSLATE_EMERALD_ORE => "deepslate_emerald_ore",
+        // Blocos faltantes (v12).
+        b::OAK_FENCE => "oak_fence",
+        b::COBBLESTONE_WALL => "cobblestone_wall",
+        b::LANTERN => "lantern",
+        b::LANTERN_HANGING => "lantern",
+        b::RAIL => "rail",
+        _ => {
+            return match block.0 {
+                // Trigo/cenoura/verruga: estágios nossos.
+                27..=30 => Some("wheat"),
+                216..=219 => Some("nether_wart"),
+                220..=223 => Some("carrots"),
+                // Cama (pé/cabeça x direção), porta, lajes, escadas.
+                34..=41 => Some("red_bed"),
+                42..=57 => Some("oak_door"),
+                58..=60 => Some("oak_slab"),
+                61..=63 => Some("stone_slab"),
+                64..=67 => Some("oak_stairs"),
+                68..=71 => Some("cobblestone_stairs"),
+                // Redstone: fio, tocha, alavanca, botão, lâmpada.
+                72..=87 => Some("redstone_wire"),
+                88..=89 => Some("redstone_torch"),
+                90..=91 => Some("lever"),
+                92..=93 => Some("stone_button"),
+                94..=95 => Some("redstone_lamp"),
+                // Pistão recolhido/estendido (cabeça não tem tabela).
+                96..=103 => Some("piston"),
+                // Bigorna por desgaste.
+                // Portão e alçapão (todas as variantes).
+                245..=252 => Some("oak_fence_gate"),
+                253..=268 => Some("oak_trapdoor"),
+                110 => Some("anvil"),
+                111 => Some("chipped_anvil"),
+                112 => Some("damaged_anvil"),
+                _ => None,
+            };
+        }
+    };
+    Some(id)
+}
+
+/// Todos os (bloco nosso, id vanilla) mapeados, variantes incluídas.
+pub fn block_vanilla_map() -> Vec<(BlockId, &'static str)> {
+    let len = crate::block::BlockRegistry::new().len();
+    (0..len as u16)
+        .filter_map(|id| block_vanilla_id(BlockId(id)).map(|vanilla| (BlockId(id), vanilla)))
+        .collect()
+}
+
+/// Propriedades de estado do nosso bloco no vocabulário vanilla,
+/// para `block_state_property`. Só o que corresponde exatamente:
+/// maturidade de cultura (maduro = idade máxima vanilla), parte da
+/// cama, metade da porta, tipo da laje, TNT não instável, camada
+/// de neve única, composteira vazia.
+pub fn block_state_props(block: BlockId) -> Vec<(&'static str, &'static str)> {
+    use crate::block as b;
+    match block.0 {
+        27..=29 => vec![("age", "0")],
+        30 => vec![("age", "7")],
+        216 => vec![("age", "0")],
+        217 => vec![("age", "1")],
+        218 => vec![("age", "2")],
+        219 => vec![("age", "3")],
+        220..=222 => vec![("age", "0")],
+        223 => vec![("age", "7")],
+        34..=37 => vec![("part", "foot")],
+        38..=41 => vec![("part", "head")],
+        42..=45 | 50..=53 => vec![("half", "lower")],
+        46..=49 | 54..=57 => vec![("half", "upper")],
+        58 | 61 => vec![("type", "bottom")],
+        59 | 62 => vec![("type", "top")],
+        60 | 63 => vec![("type", "double")],
+        _ if block == b::TNT => vec![("unstable", "false")],
+        _ if block == b::SNOW_LAYER => vec![("layers", "1")],
+        _ if block == b::COMPOSTER => vec![("level", "0")],
+        _ => Vec::new(),
+    }
+}
+
+/// Id vanilla da loot table de entidade do nosso mob.
+pub fn mob_vanilla_id(kind: MobKind) -> &'static str {
+    match kind {
+        MobKind::Pig => "pig",
+        MobKind::Sheep => "sheep",
+        MobKind::Zombie => "zombie",
+        MobKind::Villager => "villager",
+        MobKind::Golem => "iron_golem",
+        MobKind::Enderman => "enderman",
+        MobKind::Blaze => "blaze",
+        MobKind::PigZombie => "zombified_piglin",
+        MobKind::Spider => "spider",
+        MobKind::Rabbit => "rabbit",
+        MobKind::WitherSkeleton => "wither_skeleton",
+        MobKind::Ghast => "ghast",
+    }
+}
+
+/// Mob nosso de um id vanilla de entidade (tags `entity_type`).
+pub fn mob_for_vanilla_id(id: &str) -> Option<MobKind> {
+    Some(match id {
+        "pig" => MobKind::Pig,
+        "sheep" => MobKind::Sheep,
+        "zombie" => MobKind::Zombie,
+        "villager" => MobKind::Villager,
+        "iron_golem" => MobKind::Golem,
+        "enderman" => MobKind::Enderman,
+        "blaze" => MobKind::Blaze,
+        "zombified_piglin" | "zombie_pigman" => MobKind::PigZombie,
+        "spider" => MobKind::Spider,
+        "rabbit" => MobKind::Rabbit,
+        "wither_skeleton" => MobKind::WitherSkeleton,
+        "ghast" => MobKind::Ghast,
+        _ => return None,
+    })
+}
+
+pub const ALL_MOBS: [MobKind; 12] = [
+    MobKind::Pig,
+    MobKind::Sheep,
+    MobKind::Zombie,
+    MobKind::Villager,
+    MobKind::Golem,
+    MobKind::Enderman,
+    MobKind::Blaze,
+    MobKind::PigZombie,
+    MobKind::Spider,
+    MobKind::Rabbit,
+    MobKind::WitherSkeleton,
+    MobKind::Ghast,
+];
+
+/// Baús de estrutura nossos e a tabela vanilla correspondente.
+/// A tabela só entra se converter inteira; hoje todas têm item sem
+/// equivalente nosso (sela, batata, mapa...), então o saque
+/// próprio continua — contado como fallback, sem chute.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ChestLootKind {
+    DesertTemple,
+    ShipwreckSupply,
+    ShipwreckTreasure,
+    VillageHouse,
+    OuterIsland,
+}
+
+impl ChestLootKind {
+    pub fn vanilla_id(self) -> &'static str {
+        match self {
+            ChestLootKind::DesertTemple => "chests/desert_pyramid",
+            ChestLootKind::ShipwreckSupply => "chests/shipwreck_supply",
+            ChestLootKind::ShipwreckTreasure => "chests/shipwreck_treasure",
+            ChestLootKind::VillageHouse => "chests/village/village_plains_house",
+            ChestLootKind::OuterIsland => "chests/end_city_treasure",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ChestLootKind::DesertTemple => "templo",
+            ChestLootKind::ShipwreckSupply => "navio-suprimentos",
+            ChestLootKind::ShipwreckTreasure => "navio-tesouro",
+            ChestLootKind::VillageHouse => "vila",
+            ChestLootKind::OuterIsland => "ilha-externa",
+        }
+    }
+}
+
+pub const ALL_CHESTS: [ChestLootKind; 5] = [
+    ChestLootKind::DesertTemple,
+    ChestLootKind::ShipwreckSupply,
+    ChestLootKind::ShipwreckTreasure,
+    ChestLootKind::VillageHouse,
+    ChestLootKind::OuterIsland,
+];
+
+// ------------------------------------------------------------------
+// Contexto e sorteio
+// ------------------------------------------------------------------
+
+/// Tudo que uma loot table pode consultar no nosso jogo. Fora
+/// daqui (bioma, hora, clima...) não existe no nosso mundo: tabela
+/// que pede isso não converte e cai no fallback próprio.
+#[derive(Clone, Debug)]
+pub struct LootContext {
+    pub seed: u64,
+    pub fortune: u8,
+    pub silk_touch: bool,
+    /// Saque (looting). Não temos o encantamento: sempre 0 hoje,
+    /// mas a semântica está pronta se ele entrar.
+    pub looting: u8,
+    pub killed_by_player: bool,
+    /// Raio da explosão que destruiu, se foi explosão.
+    pub explosion_radius: Option<f32>,
+    /// Item na mão (ferramenta) de quem causou, se houver.
+    pub tool: Option<ItemId>,
+    /// Entidade morta pegando fogo (para `furnace_smelt`).
+    pub on_fire: bool,
+    /// Há uma entidade causadora (jogador/mob) — `entity_properties
+    /// this {}`. Explosão e bloco sem suporte não têm.
+    pub has_entity: bool,
+    pub block_props: Vec<(&'static str, &'static str)>,
+}
+
+impl LootContext {
+    pub fn new(seed: u64) -> Self {
+        LootContext {
+            seed,
+            fortune: 0,
+            silk_touch: false,
+            looting: 0,
+            killed_by_player: false,
+            explosion_radius: None,
+            tool: None,
+            on_fire: false,
+            has_entity: false,
+            block_props: Vec::new(),
+        }
+    }
+
+    /// Sorteio determinístico próprio (splitmix64), sem estado
+    /// global: mesma seed + mesmo contexto = mesmo resultado.
+    fn rng(&self) -> LootRng {
+        LootRng(self.seed ^ 0x9E37_79B9_7F4A_7C15)
+    }
+}
+
+struct LootRng(u64);
+
+impl LootRng {
+    fn next_u64(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    /// [0, 1) com 53 bits.
+    fn unit(&mut self) -> f64 {
+        (self.next_u64() >> 11) as f64 / (1u64 << 53) as f64
+    }
+
+    fn chance(&mut self, p: f64) -> bool {
+        p > 0.0 && self.unit() < p.min(1.0)
+    }
+
+    /// Inteiro uniforme em [min, max] (inclusive).
+    fn range_i64(&mut self, min: i64, max: i64) -> i64 {
+        if max <= min {
+            return min;
+        }
+        let span = (max - min + 1) as u64;
+        min + (self.next_u64() % span) as i64
+    }
+}
+
+// ------------------------------------------------------------------
+// Tabela bakeada
+// ------------------------------------------------------------------
+
+#[derive(Clone, Debug)]
+enum NumberProvider {
+    Constant(f64),
+    Uniform(f64, f64),
+    Binomial(u32, f64),
+}
+
+impl NumberProvider {
+    fn roll(&self, rng: &mut LootRng) -> f64 {
+        match *self {
+            NumberProvider::Constant(value) => value,
+            NumberProvider::Uniform(min, max) => {
+                if max <= min {
+                    min
+                } else {
+                    min + rng.unit() * (max - min)
+                }
+            }
+            NumberProvider::Binomial(n, p) => {
+                (0..n).filter(|_| rng.chance(p)).count() as f64
+            }
+        }
+    }
+
+    fn roll_i64(&self, rng: &mut LootRng) -> i64 {
+        match *self {
+            NumberProvider::Constant(value) => value.round() as i64,
+            NumberProvider::Uniform(min, max) => {
+                rng.range_i64(min.round() as i64, max.round() as i64)
+            }
+            NumberProvider::Binomial(_, _) => self.roll(rng).round() as i64,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+enum ToolPredicate {
+    /// Item exato (resolvido) ou id cru sem equivalente nosso
+    /// (tesoura etc.): nunca casa, sem derrubar a tabela.
+    Item(Option<ItemId>),
+    /// Tag de item resolvida por completo.
+    Tag(HashSet<ItemId>),
+    /// Encantamento: toque suave/fortuna/saque nossos, ou
+    /// encantamento que não temos (nunca casa).
+    Enchant { kind: EnchantKind, min_level: u8 },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EnchantKind {
+    SilkTouch,
+    Fortune,
+    Looting,
+    Unknown,
+}
+
+#[derive(Clone, Debug)]
+enum Condition {
+    SurvivesExplosion,
+    RandomChance(f64),
+    RandomChanceWithEnchantedBonus {
+        unenchanted: f64,
+        /// (nível, chance) da tabela, se vier como lista.
+        table: Option<Vec<f64>>,
+        enchantment: EnchantKind,
+    },
+    TableBonus { enchantment: EnchantKind, chances: Vec<f64> },
+    MatchTool(Vec<ToolPredicate>),
+    KilledByPlayer,
+    Inverted(Box<Condition>),
+    AnyOf(Vec<Condition>),
+    AllOf(Vec<Condition>),
+    BlockStateProperty(Vec<(String, String)>),
+    /// `entity_properties` reduzido ao que sabemos responder.
+    Entity { on_fire: Option<bool>, is_attacker: bool },
+    /// Nunca verdadeiro no nosso universo (ex.: dano de fogo de
+    /// encantamento que não temos), sem derrubar a tabela.
+    Never,
+}
+
+impl Condition {
+    fn test(&self, ctx: &LootContext, rng: &mut LootRng) -> bool {
+        match self {
+            Condition::SurvivesExplosion => match ctx.explosion_radius {
+                None => true,
+                Some(radius) if radius > 0.0 => rng.chance(1.0 / radius as f64),
+                Some(_) => true,
+            },
+            Condition::RandomChance(p) => rng.chance(*p),
+            Condition::RandomChanceWithEnchantedBonus { unenchanted, table, enchantment } => {
+                let level = enchant_level(ctx, *enchantment);
+                let p = match table {
+                    Some(chances) if level > 0 => chances
+                        .get((level - 1) as usize)
+                        .copied()
+                        .unwrap_or_else(|| chances.last().copied().unwrap_or(*unenchanted)),
+                    _ => *unenchanted,
+                };
+                rng.chance(p)
+            }
+            Condition::TableBonus { enchantment, chances } => {
+                let level = enchant_level(ctx, *enchantment) as usize;
+                let p = chances
+                    .get(level)
+                    .copied()
+                    .unwrap_or_else(|| chances.last().copied().unwrap_or(0.0));
+                rng.chance(p)
+            }
+            Condition::MatchTool(predicates) => predicates.iter().all(|predicate| {
+                match predicate {
+                    ToolPredicate::Item(Some(item)) => ctx.tool == Some(*item),
+                    ToolPredicate::Item(None) => false,
+                    ToolPredicate::Tag(items) => ctx.tool.map(|t| items.contains(&t)).unwrap_or(false),
+                    ToolPredicate::Enchant { kind, min_level } => {
+                        enchant_level(ctx, *kind) >= *min_level
+                    }
+                }
+            }),
+            Condition::KilledByPlayer => ctx.killed_by_player,
+            Condition::Inverted(inner) => !inner.test(ctx, rng),
+            Condition::AnyOf(terms) => terms.iter().any(|term| term.test(ctx, rng)),
+            Condition::AllOf(terms) => terms.iter().all(|term| term.test(ctx, rng)),
+            Condition::BlockStateProperty(props) => props.iter().all(|(key, value)| {
+                ctx.block_props
+                    .iter()
+                    .any(|(k, v)| k == key && v == value)
+            }),
+            Condition::Entity { on_fire, is_attacker } => {
+                if *is_attacker && !ctx.has_entity {
+                    return false;
+                }
+                match on_fire {
+                    Some(expected) => ctx.on_fire == *expected,
+                    None => ctx.has_entity,
+                }
+            }
+            Condition::Never => false,
+        }
+    }
+}
+
+fn enchant_level(ctx: &LootContext, kind: EnchantKind) -> u8 {
+    match kind {
+        EnchantKind::SilkTouch => u8::from(ctx.silk_touch),
+        EnchantKind::Fortune => ctx.fortune,
+        EnchantKind::Looting => ctx.looting,
+        EnchantKind::Unknown => 0,
+    }
+}
+
+fn enchant_kind(id: &str) -> EnchantKind {
+    match id.rsplit(':').next().unwrap_or(id) {
+        "silk_touch" => EnchantKind::SilkTouch,
+        "fortune" => EnchantKind::Fortune,
+        "looting" => EnchantKind::Looting,
+        _ => EnchantKind::Unknown,
+    }
+}
+
+#[derive(Clone, Debug)]
+enum LootFunction {
+    SetCount(NumberProvider, bool), // provider, add
+    ApplyBonus { enchantment: EnchantKind, formula: BonusFormula },
+    EnchantedCountIncrease { enchantment: EnchantKind, count: NumberProvider },
+    ExplosionDecay,
+    FurnaceSmelt,
+    LimitCount { min: Option<i64>, max: Option<i64> },
+}
+
+#[derive(Clone, Debug)]
+enum BonusFormula {
+    OreDrops,
+    UniformBonusCount(i64),
+    BinomialWithBonusCount { extra: u32, probability: f64 },
+}
+
+/// Função com condições próprias (ex.: `furnace_smelt` só se
+/// pegando fogo) — condição falsa, função não aplica.
+type ConditionedFunction = (LootFunction, Vec<Condition>);
+
+#[derive(Clone, Debug)]
+enum EntryKind {
+    Item(ItemId),
+    Empty,
+    /// Tag resolvida por completo: escolhe um membro uniforme.
+    Tag(Vec<ItemId>),
+    Nested(Box<LootTable>),
+    Alternatives(Vec<LootEntry>),
+    Group(Vec<LootEntry>),
+    Sequence(Vec<LootEntry>),
+}
+
+#[derive(Clone, Debug)]
+struct LootEntry {
+    kind: EntryKind,
+    weight: i64,
+    quality: i64,
+    conditions: Vec<Condition>,
+    functions: Vec<ConditionedFunction>,
+}
+
+#[derive(Clone, Debug)]
+struct LootPool {
+    rolls: NumberProvider,
+    bonus_rolls: NumberProvider,
+    entries: Vec<LootEntry>,
+    conditions: Vec<Condition>,
+    functions: Vec<ConditionedFunction>,
+}
+
+/// Tabela bakeada pronta para sorteio (sem JSON, sem nomes).
+#[derive(Clone, Debug, Default)]
+pub struct LootTable {
+    pools: Vec<LootPool>,
+    functions: Vec<ConditionedFunction>,
+}
+
+impl LootTable {
+    pub fn is_empty(&self) -> bool {
+        self.pools.is_empty()
+    }
+
+    /// Sorteia as pilhas. `smelt` resolve `furnace_smelt` pela
+    /// fundição mesclada (própria + vanilla) de quem chama.
+    pub fn roll(
+        &self,
+        ctx: &LootContext,
+        registry: &ItemRegistry,
+        smelt: &dyn Fn(ItemId) -> Option<SmeltRecipe>,
+    ) -> Vec<ItemStack> {
+        let mut rng = ctx.rng();
+        let mut out: Vec<(ItemId, i64)> = Vec::new();
+        self.roll_into(ctx, &mut rng, smelt, &mut out);
+        // Junta iguais e divide pelo teto da pilha.
+        let mut merged: Vec<ItemStack> = Vec::new();
+        for (item, count) in out {
+            if count <= 0 {
+                continue;
+            }
+            let max = registry.max_stack(item).max(1) as i64;
+            let mut left = count;
+            while left > 0 {
+                let take = left.min(max) as u8;
+                match merged.iter_mut().find(|s| s.item == item && s.count < max as u8) {
+                    Some(stack) => {
+                        let room = max as u8 - stack.count;
+                        let add = take.min(room);
+                        stack.count += add;
+                        left -= add as i64;
+                    }
+                    None => {
+                        merged.push(ItemStack::new(registry, item, take));
+                        left -= take as i64;
+                    }
+                }
+            }
+        }
+        merged
+    }
+
+    fn roll_into(
+        &self,
+        ctx: &LootContext,
+        rng: &mut LootRng,
+        smelt: &dyn Fn(ItemId) -> Option<SmeltRecipe>,
+        out: &mut Vec<(ItemId, i64)>,
+    ) {
+        for pool in &self.pools {
+            if !pool.conditions.iter().all(|c| c.test(ctx, rng)) {
+                continue;
+            }
+            let mut rolls = pool.rolls.roll_i64(rng);
+            let luck = enchant_level(ctx, EnchantKind::Looting) as f64;
+            rolls += (pool.bonus_rolls.roll(rng) * luck).floor() as i64;
+            for _ in 0..rolls.max(0) {
+                // Entradas elegíveis: condições da entrada passam.
+                let eligible: Vec<&LootEntry> = pool
+                    .entries
+                    .iter()
+                    .filter(|entry| entry.conditions.iter().all(|c| c.test(ctx, rng)))
+                    .collect();
+                if eligible.is_empty() {
+                    continue;
+                }
+                let total_weight: i64 = eligible
+                    .iter()
+                    .map(|entry| entry.effective_weight(ctx))
+                    .sum();
+                if total_weight <= 0 {
+                    continue;
+                }
+                let mut pick = rng.range_i64(0, total_weight - 1);
+                for entry in eligible {
+                    let weight = entry.effective_weight(ctx);
+                    if pick < weight {
+                        let mut stacks = Vec::new();
+                        entry.produce(ctx, rng, smelt, &mut stacks);
+                        apply_functions(&pool.functions, ctx, rng, smelt, &mut stacks);
+                        apply_functions(&self.functions, ctx, rng, smelt, &mut stacks);
+                        out.extend(stacks);
+                        break;
+                    }
+                    pick -= weight;
+                }
+            }
+        }
+    }
+}
+
+impl LootEntry {
+    fn effective_weight(&self, ctx: &LootContext) -> i64 {
+        let luck = enchant_level(ctx, EnchantKind::Looting) as i64;
+        (self.weight + self.quality * luck).max(0)
+    }
+
+    fn produce(
+        &self,
+        ctx: &LootContext,
+        rng: &mut LootRng,
+        smelt: &dyn Fn(ItemId) -> Option<SmeltRecipe>,
+        out: &mut Vec<(ItemId, i64)>,
+    ) {
+        let mut stacks: Vec<(ItemId, i64)> = Vec::new();
+        match &self.kind {
+            EntryKind::Item(item) => stacks.push((*item, 1)),
+            EntryKind::Empty => {}
+            EntryKind::Tag(items) => {
+                if !items.is_empty() {
+                    let index = rng.range_i64(0, items.len() as i64 - 1) as usize;
+                    stacks.push((items[index], 1));
+                }
+            }
+            EntryKind::Nested(table) => table.roll_into(ctx, rng, smelt, &mut stacks),
+            EntryKind::Alternatives(children) => {
+                for child in children {
+                    if child.conditions.iter().all(|c| c.test(ctx, rng)) {
+                        child.produce(ctx, rng, smelt, &mut stacks);
+                        break;
+                    }
+                }
+            }
+            EntryKind::Group(children) => {
+                for child in children {
+                    if child.conditions.iter().all(|c| c.test(ctx, rng)) {
+                        child.produce(ctx, rng, smelt, &mut stacks);
+                    }
+                }
+            }
+            EntryKind::Sequence(children) => {
+                for child in children {
+                    if !child.conditions.iter().all(|c| c.test(ctx, rng)) {
+                        break;
+                    }
+                    child.produce(ctx, rng, smelt, &mut stacks);
+                }
+            }
+        }
+        apply_functions(&self.functions, ctx, rng, smelt, &mut stacks);
+        out.extend(stacks);
+    }
+}
+
+fn apply_functions(
+    functions: &[ConditionedFunction],
+    ctx: &LootContext,
+    rng: &mut LootRng,
+    smelt: &dyn Fn(ItemId) -> Option<SmeltRecipe>,
+    stacks: &mut Vec<(ItemId, i64)>,
+) {
+    for (function, conditions) in functions {
+        if !conditions.iter().all(|c| c.test(ctx, rng)) {
+            continue;
+        }
+        match function {
+            LootFunction::SetCount(provider, add) => {
+                for stack in stacks.iter_mut() {
+                    let value = provider.roll_i64(rng);
+                    stack.1 = if *add { stack.1 + value } else { value };
+                }
+            }
+            LootFunction::ApplyBonus { enchantment, formula } => {
+                let level = enchant_level(ctx, *enchantment) as i64;
+                if level <= 0 {
+                    continue;
+                }
+                for stack in stacks.iter_mut() {
+                    stack.1 = match formula {
+                        BonusFormula::OreDrops => {
+                            // Vanilla: multiplicador 1 com p=2/(L+2),
+                            // cada 2..=L+1 com p=1/(L+2).
+                            let roll = rng.range_i64(0, level + 1);
+                            let multiplier = if roll < 2 { 1 } else { roll };
+                            stack.1 * multiplier
+                        }
+                        BonusFormula::UniformBonusCount(multiplier) => {
+                            stack.1 + rng.range_i64(0, level * multiplier)
+                        }
+                        BonusFormula::BinomialWithBonusCount { extra, probability } => {
+                            let trials = (level as u32).saturating_add(*extra);
+                            let bonus =
+                                (0..trials).filter(|_| rng.chance(*probability)).count() as i64;
+                            stack.1 + bonus
+                        }
+                    };
+                }
+            }
+            LootFunction::EnchantedCountIncrease { enchantment, count } => {
+                let level = enchant_level(ctx, *enchantment) as f64;
+                if level <= 0.0 {
+                    continue;
+                }
+                for stack in stacks.iter_mut() {
+                    stack.1 += (count.roll(rng) * level).round() as i64;
+                }
+            }
+            LootFunction::ExplosionDecay => {
+                if let Some(radius) = ctx.explosion_radius {
+                    if radius > 0.0 {
+                        for stack in stacks.iter_mut() {
+                            stack.1 = (0..stack.1.max(0))
+                                .filter(|_| rng.chance(1.0 / radius as f64))
+                                .count() as i64;
+                        }
+                    }
+                }
+            }
+            LootFunction::FurnaceSmelt => {
+                for stack in stacks.iter_mut() {
+                    if let Some(recipe) = smelt(stack.0) {
+                        stack.0 = recipe.output;
+                    }
+                }
+            }
+            LootFunction::LimitCount { min, max } => {
+                for stack in stacks.iter_mut() {
+                    if let Some(min) = min {
+                        stack.1 = stack.1.max(*min);
+                    }
+                    if let Some(max) = max {
+                        stack.1 = stack.1.min(*max);
+                    }
+                }
+            }
+        }
+    }
+    stacks.retain(|(_, count)| *count > 0);
+}
+
+// ------------------------------------------------------------------
+// Conversão JSON -> tabela bakeada (inteira ou nada)
+// ------------------------------------------------------------------
+
+const MAX_LOOT_DEPTH: usize = 8;
+
+struct Converter<'a> {
+    resolver: &'a IdResolver,
+    /// Todas as tabelas cruas por chave (`blocks/diamond_ore`),
+    /// para entrada aninhada.
+    raw: &'a HashMap<String, Json>,
+    stack: Vec<String>,
+}
+
+fn strip_namespace(id: &str) -> &str {
+    id.rsplit(':').next().unwrap_or(id)
+}
+
+impl Converter<'_> {
+    fn number(&self, json: Option<&Json>) -> Result<NumberProvider, String> {
+        match json {
+            Some(Json::Num(value)) => Ok(NumberProvider::Constant(*value)),
+            Some(obj @ Json::Obj(_)) => {
+                let kind = obj
+                    .get("type")
+                    .and_then(|v| v.as_str())
+                    .map(strip_namespace)
+                    .unwrap_or("constant");
+                match kind {
+                    "constant" => Ok(NumberProvider::Constant(
+                        obj.get("value").and_then(|v| v.as_f64()).unwrap_or(0.0),
+                    )),
+                    "uniform" => Ok(NumberProvider::Uniform(
+                        self.number(obj.get("min"))?.constant()?,
+                        self.number(obj.get("max"))?.constant()?,
+                    )),
+                    "binomial" => Ok(NumberProvider::Binomial(
+                        self.number(obj.get("n"))?.constant()?.round().max(0.0) as u32,
+                        self.number(obj.get("p"))?.constant()?,
+                    )),
+                    other => Err(format!("number provider {other} sem equivalente")),
+                }
+            }
+            _ => Err("number provider ausente".into()),
+        }
+    }
+
+    fn conditions(&self, json: Option<&Json>) -> Result<Vec<Condition>, String> {
+        let mut out = Vec::new();
+        if let Some(Json::Arr(items)) = json {
+            for item in items {
+                out.push(self.condition(item)?);
+            }
+        }
+        Ok(out)
+    }
+
+    fn condition(&self, json: &Json) -> Result<Condition, String> {
+        let kind = json
+            .get("condition")
+            .and_then(|v| v.as_str())
+            .map(strip_namespace)
+            .ok_or("condição sem tipo")?;
+        Ok(match kind {
+            "survives_explosion" => Condition::SurvivesExplosion,
+            "random_chance" => Condition::RandomChance(
+                json.get("chance").and_then(|v| v.as_f64()).unwrap_or(0.0),
+            ),
+            "random_chance_with_enchanted_bonus" => {
+                let table = match json.get("enchanted_chance") {
+                    Some(Json::Arr(values)) => Some(
+                        values.iter().filter_map(|v| v.as_f64()).collect::<Vec<f64>>(),
+                    ),
+                    _ => None,
+                };
+                Condition::RandomChanceWithEnchantedBonus {
+                    unenchanted: json
+                        .get("unenchanted_chance")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(0.0),
+                    table,
+                    enchantment: enchant_kind(
+                        json.get("enchantment").and_then(|v| v.as_str()).unwrap_or(""),
+                    ),
+                }
+            }
+            "table_bonus" => Condition::TableBonus {
+                enchantment: enchant_kind(
+                    json.get("enchantment").and_then(|v| v.as_str()).unwrap_or(""),
+                ),
+                chances: match json.get("chances") {
+                    Some(Json::Arr(values)) => {
+                        values.iter().filter_map(|v| v.as_f64()).collect()
+                    }
+                    _ => Vec::new(),
+                },
+            },
+            "match_tool" => Condition::MatchTool(self.tool_predicates(json.get("predicate"))?),
+            "killed_by_player" => Condition::KilledByPlayer,
+            "inverted" => Condition::Inverted(Box::new(
+                self.condition(json.get("term").ok_or("inverted sem term")?)?,
+            )),
+            "any_of" => Condition::AnyOf(self.condition_list(json.get("terms"))?),
+            "all_of" => Condition::AllOf(self.condition_list(json.get("terms"))?),
+            "block_state_property" => {
+                let mut props = Vec::new();
+                if let Some(Json::Obj(map)) = json.get("properties") {
+                    for (key, value) in map {
+                        let value = match value {
+                            Json::Str(text) => text.clone(),
+                            Json::Bool(flag) => flag.to_string(),
+                            Json::Num(number) => format!("{}", *number as i64),
+                            _ => return Err("propriedade de estado não escalar".into()),
+                        };
+                        props.push((key.clone(), value));
+                    }
+                }
+                Condition::BlockStateProperty(props)
+            }
+            "entity_properties" => self.entity_condition(json)?,
+            "damage_source_properties" => self.damage_condition(json)?,
+            other => return Err(format!("condição {other} sem equivalente")),
+        })
+    }
+
+    fn condition_list(&self, json: Option<&Json>) -> Result<Vec<Condition>, String> {
+        match json {
+            Some(Json::Arr(items)) => items.iter().map(|item| self.condition(item)).collect(),
+            _ => Err("terms ausente".into()),
+        }
+    }
+
+    /// `entity_properties`: só aceitamos o que sabemos responder —
+    /// presença de entidade (`this {}`) e `flags.is_on_fire`.
+    /// Qualquer outra chave (equipamento, efeito, localização...)
+    /// derruba a tabela para o fallback.
+    fn entity_condition(&self, json: &Json) -> Result<Condition, String> {
+        let entity = json.get("entity").and_then(|v| v.as_str()).unwrap_or("this");
+        let predicate = json.get("predicate");
+        let mut on_fire = None;
+        if let Some(Json::Obj(map)) = predicate {
+            for (key, value) in map {
+                match key.as_str() {
+                    "flags" => {
+                        if let Json::Obj(flags) = value {
+                            for (flag, flag_value) in flags {
+                                if flag == "is_on_fire" {
+                                    on_fire = flag_value.as_bool();
+                                } else {
+                                    return Err(format!("flag de entidade {flag} sem equivalente"));
+                                }
+                            }
+                        }
+                    }
+                    // Equipamento com encantamento que não temos
+                    // (ex.: aspecto flamejante fundindo o loot):
+                    // nunca verdadeiro no nosso jogo. Mob nosso
+                    // também não veste nada.
+                    "equipment" => {
+                        let text = format!("{value:?}");
+                        if text.contains("enchantments") || entity == "this" {
+                            return Ok(Condition::Never);
+                        }
+                        return Err("predicado de equipamento sem equivalente".into());
+                    }
+                    other => {
+                        return Err(format!("predicado de entidade {other} sem equivalente"));
+                    }
+                }
+            }
+        }
+        match entity {
+            // `this` na tabela de mob é o morto; em bloco, quem
+            // quebrou. Nos dois casos `is_on_fire` é o nosso sinal.
+            "this" => Ok(Condition::Entity { on_fire, is_attacker: on_fire.is_none() }),
+            "attacker" | "direct_attacker" => {
+                if on_fire.is_some() {
+                    // Não rastreamos fogo do atacante.
+                    return Err("fogo do atacante sem equivalente".into());
+                }
+                Ok(Condition::Entity { on_fire: None, is_attacker: true })
+            }
+            other => Err(format!("entidade {other} sem equivalente")),
+        }
+    }
+
+    /// `damage_source_properties`: o único uso nas tabelas que nos
+    /// interessam é "atacante com encantamento que funde o loot"
+    /// (fire_aspect) — encantamento que não temos, logo nunca.
+    /// Qualquer outra forma derruba a tabela.
+    fn damage_condition(&self, json: &Json) -> Result<Condition, String> {
+        let Some(predicate) = json.get("predicate") else {
+            return Err("damage_source_properties sem predicate".into());
+        };
+        let text = format!("{predicate:?}");
+        if text.contains("fire_aspect") || text.contains("smelts_loot") {
+            Ok(Condition::Never)
+        } else {
+            Err("damage_source_properties sem equivalente".into())
+        }
+    }
+
+    fn tool_predicates(&self, json: Option<&Json>) -> Result<Vec<ToolPredicate>, String> {
+        let mut out = Vec::new();
+        let Some(predicate) = json else { return Ok(out) };
+        if let Some(items) = predicate.get("items") {
+            match items {
+                Json::Str(id) => {
+                    if let Some(tag) = id.strip_prefix('#') {
+                        out.push(ToolPredicate::Tag(self.tag_items(tag)?));
+                    } else {
+                        // Item sem equivalente (tesoura): nunca casa.
+                        out.push(ToolPredicate::Item(self.resolver.item(id)));
+                    }
+                }
+                Json::Arr(list) => {
+                    let mut set = HashSet::new();
+                    for entry in list {
+                        if let Some(id) = entry.as_str() {
+                            if let Some(tag) = id.strip_prefix('#') {
+                                set.extend(self.tag_items(tag)?);
+                            } else if let Some(item) = self.resolver.item(id) {
+                                set.insert(item);
+                            }
+                        }
+                    }
+                    out.push(ToolPredicate::Tag(set));
+                }
+                _ => return Err("predicate.items inválido".into()),
+            }
+        }
+        if let Some(Json::Obj(predicates)) = predicate.get("predicates") {
+            for (key, value) in predicates {
+                if strip_namespace(key) == "enchantments" {
+                    if let Json::Arr(list) = value {
+                        for entry in list {
+                            let id = entry
+                                .get("enchantments")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("");
+                            let min_level = entry
+                                .get("levels")
+                                .and_then(|levels| levels.get("min"))
+                                .and_then(|v| v.as_f64())
+                                .unwrap_or(1.0)
+                                .round()
+                                .max(1.0) as u8;
+                            out.push(ToolPredicate::Enchant {
+                                kind: enchant_kind(id),
+                                min_level,
+                            });
+                        }
+                    }
+                } else {
+                    return Err(format!("predicado de ferramenta {key} sem equivalente"));
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Tag de itens resolvida por completo: se algum valor não tem
+    /// equivalente nosso, a probabilidade mudaria — erro (a tabela
+    /// inteira cai no fallback).
+    fn tag_items(&self, tag: &str) -> Result<HashSet<ItemId>, String> {
+        let name = strip_namespace(tag);
+        let bake = self
+            .resolver
+            .tags
+            .as_ref()
+            .ok_or_else(|| format!("tag {name} sem fonte de tags"))?;
+        let resolved = bake
+            .get("item", name)
+            .ok_or_else(|| format!("tag item/{name} ausente"))?;
+        if resolved.unmapped > 0 {
+            return Err(format!(
+                "tag item/{name} tem {} valores sem equivalente",
+                resolved.unmapped
+            ));
+        }
+        Ok(resolved.items.clone())
+    }
+
+    fn functions(&self, json: Option<&Json>) -> Result<Vec<ConditionedFunction>, String> {
+        let mut out = Vec::new();
+        if let Some(Json::Arr(items)) = json {
+            for item in items {
+                if let Some(function) = self.function(item)? {
+                    let conditions = self.conditions(item.get("conditions"))?;
+                    out.push((function, conditions));
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    fn function(&self, json: &Json) -> Result<Option<LootFunction>, String> {
+        let kind = json
+            .get("function")
+            .and_then(|v| v.as_str())
+            .map(strip_namespace)
+            .ok_or("função sem tipo")?;
+        Ok(Some(match kind {
+            "set_count" => LootFunction::SetCount(
+                self.number(json.get("count"))?,
+                json.get("add").and_then(|v| v.as_bool()).unwrap_or(false),
+            ),
+            "apply_bonus" => {
+                let formula = match json
+                    .get("formula")
+                    .and_then(|v| v.as_str())
+                    .map(strip_namespace)
+                    .unwrap_or("")
+                {
+                    "ore_drops" => BonusFormula::OreDrops,
+                    "uniform_bonus_count" => BonusFormula::UniformBonusCount(
+                        json.get("parameters")
+                            .and_then(|p| p.get("bonusMultiplier"))
+                            .and_then(|v| v.as_f64())
+                            .unwrap_or(1.0)
+                            .round() as i64,
+                    ),
+                    "binomial_with_bonus_count" => BonusFormula::BinomialWithBonusCount {
+                        extra: json
+                            .get("parameters")
+                            .and_then(|p| p.get("extra"))
+                            .and_then(|v| v.as_f64())
+                            .unwrap_or(0.0)
+                            .round()
+                            .max(0.0) as u32,
+                        probability: json
+                            .get("parameters")
+                            .and_then(|p| p.get("probability"))
+                            .and_then(|v| v.as_f64())
+                            .unwrap_or(0.0),
+                    },
+                    other => return Err(format!("fórmula apply_bonus {other} sem equivalente")),
+                };
+                LootFunction::ApplyBonus {
+                    enchantment: enchant_kind(
+                        json.get("enchantment").and_then(|v| v.as_str()).unwrap_or(""),
+                    ),
+                    formula,
+                }
+            }
+            "enchanted_count_increase" => LootFunction::EnchantedCountIncrease {
+                enchantment: enchant_kind(
+                    json.get("enchantment").and_then(|v| v.as_str()).unwrap_or(""),
+                ),
+                count: self.number(json.get("count"))?,
+            },
+            "explosion_decay" => LootFunction::ExplosionDecay,
+            "furnace_smelt" => LootFunction::FurnaceSmelt,
+            "limit_count" => {
+                let limit = json.get("limit");
+                let bound = |key: &str| -> Option<i64> {
+                    match limit.and_then(|l| l.get(key)) {
+                        Some(Json::Num(value)) => Some(value.round() as i64),
+                        Some(obj) => obj
+                            .get("value")
+                            .and_then(|v| v.as_f64())
+                            .map(|v| v.round() as i64),
+                        None => None,
+                    }
+                };
+                LootFunction::LimitCount { min: bound("min"), max: bound("max") }
+            }
+            // Nome customizado de block entity: não guardamos nome
+            // em bloco colocado, então é no-op exato no nosso jogo.
+            "copy_components" | "copy_name" => {
+                let text = format!("{json:?}");
+                if text.contains("custom_name") && !text.contains("block_state") {
+                    return Ok(None);
+                }
+                return Err(format!("função {kind} sem equivalente"));
+            }
+            other => return Err(format!("função {other} sem equivalente")),
+        }))
+    }
+
+    fn entry(&mut self, json: &Json, depth: usize) -> Result<LootEntry, String> {
+        if depth > MAX_LOOT_DEPTH {
+            return Err("entrada aninhada fundo demais".into());
+        }
+        let kind_id = json
+            .get("type")
+            .and_then(|v| v.as_str())
+            .map(strip_namespace)
+            .ok_or("entrada sem tipo")?;
+        let kind = match kind_id {
+            "item" => {
+                let id = json.get("name").and_then(|v| v.as_str()).unwrap_or("");
+                let item = self
+                    .resolver
+                    .item(id)
+                    .ok_or_else(|| format!("item {} sem equivalente", strip_namespace(id)))?;
+                EntryKind::Item(item)
+            }
+            "empty" => EntryKind::Empty,
+            "tag" => {
+                let name = json.get("name").and_then(|v| v.as_str()).unwrap_or("");
+                let mut items: Vec<ItemId> = self.tag_items(name)?.into_iter().collect();
+                items.sort_by_key(|item| item.0);
+                if items.is_empty() {
+                    return Err(format!("tag {} vazia para nós", strip_namespace(name)));
+                }
+                EntryKind::Tag(items)
+            }
+            "loot_table" => {
+                let name = json.get("value").and_then(|v| v.as_str()).unwrap_or("");
+                let key = strip_namespace(name).to_string();
+                if self.stack.contains(&key) {
+                    return Err(format!("tabela aninhada em ciclo: {key}"));
+                }
+                let raw = self
+                    .raw
+                    .get(&key)
+                    .ok_or_else(|| format!("tabela aninhada {key} ausente"))?
+                    .clone();
+                self.stack.push(key);
+                let table = self.table(&raw, depth + 1);
+                self.stack.pop();
+                EntryKind::Nested(Box::new(table?))
+            }
+            "alternatives" | "group" | "sequence" => {
+                let children = match json.get("children") {
+                    Some(Json::Arr(list)) => list
+                        .iter()
+                        .map(|child| self.entry(child, depth + 1))
+                        .collect::<Result<Vec<LootEntry>, String>>()?,
+                    _ => return Err(format!("{kind_id} sem children")),
+                };
+                match kind_id {
+                    "alternatives" => EntryKind::Alternatives(children),
+                    "group" => EntryKind::Group(children),
+                    _ => EntryKind::Sequence(children),
+                }
+            }
+            other => return Err(format!("entrada {other} sem equivalente")),
+        };
+        Ok(LootEntry {
+            kind,
+            weight: json
+                .get("weight")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(1.0)
+                .round() as i64,
+            quality: json
+                .get("quality")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0)
+                .round() as i64,
+            conditions: self.conditions(json.get("conditions"))?,
+            functions: self.functions(json.get("functions"))?,
+        })
+    }
+
+    fn table(&mut self, json: &Json, depth: usize) -> Result<LootTable, String> {
+        if depth > MAX_LOOT_DEPTH {
+            return Err("tabela aninhada fundo demais".into());
+        }
+        let mut pools = Vec::new();
+        if let Some(Json::Arr(list)) = json.get("pools") {
+            for pool in list {
+                let entries = match pool.get("entries") {
+                    Some(Json::Arr(entries)) => entries
+                        .iter()
+                        .map(|entry| self.entry(entry, depth + 1))
+                        .collect::<Result<Vec<LootEntry>, String>>()?,
+                    _ => Vec::new(),
+                };
+                pools.push(LootPool {
+                    rolls: self.number(pool.get("rolls"))?,
+                    bonus_rolls: match pool.get("bonus_rolls") {
+                        Some(value) => self.number(Some(value))?,
+                        None => NumberProvider::Constant(0.0),
+                    },
+                    entries,
+                    conditions: self.conditions(pool.get("conditions"))?,
+                    functions: self.functions(pool.get("functions"))?,
+                });
+            }
+        }
+        Ok(LootTable { pools, functions: self.functions(json.get("functions"))? })
+    }
+}
+
+impl NumberProvider {
+    fn constant(&self) -> Result<f64, String> {
+        match self {
+            NumberProvider::Constant(value) => Ok(*value),
+            _ => Err("provider aninhado não constante".into()),
+        }
+    }
+}
+
+// ------------------------------------------------------------------
+// Bake: tabelas por bloco/mob/baú + cobertura
+// ------------------------------------------------------------------
+
+/// Resultado do bake de loot: só tabelas convertidas inteiras.
+/// Quem não está aqui usa o drop próprio (fallback), contado.
+#[derive(Clone, Debug, Default)]
+pub struct LootBake {
+    pub by_block: HashMap<BlockId, LootTable>,
+    pub by_mob: HashMap<MobKind, LootTable>,
+    pub by_chest: HashMap<ChestLootKind, LootTable>,
+    pub files_seen: usize,
+    pub blocks_mapped: usize,
+    pub blocks_converted: usize,
+    pub blocks_fallback: usize,
+    pub mobs_mapped: usize,
+    pub mobs_converted: usize,
+    pub mobs_fallback: usize,
+    pub chests_mapped: usize,
+    pub chests_converted: usize,
+    pub chests_fallback: usize,
+    /// Amostra de motivos de fallback (`diamond_ore: ...`), para o
+    /// log dizer exatamente o que ficou próprio e por quê.
+    pub fallback_reasons: Vec<String>,
+}
+
+impl LootBake {
+    pub fn block_table(&self, block: BlockId) -> Option<&LootTable> {
+        self.by_block.get(&block)
+    }
+
+    pub fn mob_table(&self, kind: MobKind) -> Option<&LootTable> {
+        self.by_mob.get(&kind)
+    }
+
+    pub fn chest_table(&self, kind: ChestLootKind) -> Option<&LootTable> {
+        self.by_chest.get(&kind)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.by_block.is_empty() && self.by_mob.is_empty() && self.by_chest.is_empty()
+    }
+}
+
+/// Converte uma tabela JSON isolada (fixtures de teste e tabelas
+/// aninhadas já resolvidas pelo bake). `raw` traz as tabelas
+/// aninhadas por chave, se houver.
+pub(crate) fn convert_table(
+    json: &Json,
+    resolver: &IdResolver,
+    raw: &HashMap<String, Json>,
+) -> Result<LootTable, String> {
+    let mut converter = Converter { resolver, raw, stack: Vec::new() };
+    converter.table(json, 0)
+}
+
+/// Bakeia as tabelas dos nossos blocos/mobs/baús a partir dos
+/// arquivos crus (`chave -> bytes`, chave sem `.json`). Arquivo
+/// quebrado/sem equivalente vira fallback contado, nunca erro.
+pub(crate) fn bake_loot(files: &[(String, Vec<u8>)], resolver: &IdResolver) -> LootBake {
+    let mut raw: HashMap<String, Json> = HashMap::new();
+    for (key, bytes) in files {
+        if let Ok(json) = parse_json(bytes) {
+            raw.insert(key.clone(), json);
+        }
+    }
+    let mut bake = LootBake { files_seen: files.len(), ..LootBake::default() };
+    let reason = |bake: &mut LootBake, label: &str, why: String| {
+        if bake.fallback_reasons.len() < 24 {
+            bake.fallback_reasons.push(format!("{label}: {why}"));
+        }
+    };
+
+    // Blocos: variantes do mesmo id compartilham a conversão.
+    let mut converted_by_id: HashMap<&'static str, Option<LootTable>> = HashMap::new();
+    for (block, vanilla) in block_vanilla_map() {
+        bake.blocks_mapped += 1;
+        let entry = converted_by_id.entry(vanilla).or_insert_with(|| {
+            let key = format!("blocks/{vanilla}");
+            match raw.get(&key) {
+                Some(json) => match convert_table(json, resolver, &raw) {
+                    Ok(table) => Some(table),
+                    Err(why) => {
+                        reason(&mut bake, &key, why);
+                        None
+                    }
+                },
+                None => {
+                    reason(&mut bake, &key, "sem arquivo de loot".into());
+                    None
+                }
+            }
+        });
+        match entry {
+            Some(table) => {
+                bake.by_block.insert(block, table.clone());
+                bake.blocks_converted += 1;
+            }
+            None => bake.blocks_fallback += 1,
+        }
+    }
+
+    // Mobs. Exceção explícita: ovelha — sem tosquia, a tabela
+    // vanilla (só carne) removeria a única fonte prática de lã
+    // para a cama; o drop próprio (lã + carne) é preservado e
+    // contado como fallback/preservado, mesmo convertendo.
+    for kind in ALL_MOBS {
+        bake.mobs_mapped += 1;
+        let vanilla = mob_vanilla_id(kind);
+        let key = format!("entities/{vanilla}");
+        let converted = match raw.get(&key) {
+            Some(json) => match convert_table(json, resolver, &raw) {
+                Ok(table) => Some(table),
+                Err(why) => {
+                    reason(&mut bake, &key, why);
+                    None
+                }
+            },
+            None => {
+                reason(&mut bake, &key, "sem arquivo de loot".into());
+                None
+            }
+        };
+        match converted {
+            Some(table) if kind != MobKind::Sheep => {
+                bake.by_mob.insert(kind, table);
+                bake.mobs_converted += 1;
+            }
+            Some(_) => {
+                reason(&mut bake, &key, "preservado: lã sem tosquia".into());
+                bake.mobs_fallback += 1;
+            }
+            None => bake.mobs_fallback += 1,
+        }
+    }
+
+    for chest in ALL_CHESTS {
+        bake.chests_mapped += 1;
+        let key = chest.vanilla_id().to_string();
+        match raw.get(&key) {
+            Some(json) => match convert_table(json, resolver, &raw) {
+                Ok(table) => {
+                    bake.by_chest.insert(chest, table);
+                    bake.chests_converted += 1;
+                }
+                Err(why) => {
+                    reason(&mut bake, &key, why);
+                    bake.chests_fallback += 1;
+                }
+            },
+            None => {
+                reason(&mut bake, &key, "sem arquivo de loot".into());
+                bake.chests_fallback += 1;
+            }
+        }
+    }
+    bake
+}

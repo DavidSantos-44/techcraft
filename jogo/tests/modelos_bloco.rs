@@ -1,0 +1,525 @@
+//! Modelos de bloco reais (v-modelos-bloco): parser/resolvedor de
+//! model JSON (parent, texturas, elements, UV, rotação, cullface),
+//! blockstate variants/multipart, fallback inteiro por bloco e
+//! integração com o meshing. Fixtures 100% sintéticas no formato
+//! público — nenhum asset real no repo. A validação no arquivo real
+//! do David é opcional via `TECHCRAFT_ASSETS_REAIS`.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use jogo_voxel::block::{
+    door_block, is_full_cube, piston_block, shape_boxes, stairs_block, wire_block, BlockId,
+    BlockRegistry, ANVIL, CHEST, COMPOSTER, FURNACE, GRINDSTONE, STONE, TORCH, WOOD_SLAB_BOTTOM,
+};
+use jogo_voxel::chunk::{Chunk, ChunkPos};
+use jogo_voxel::meshing::mesh_chunk_with_models;
+use jogo_voxel::shaders::SHADER;
+use jogo_voxel::texture::{
+    TILE_FURNACE, TILE_PISTON_BOTTOM, TILE_PISTON_FRONT, TILE_PLANKS, TILE_STONE,
+};
+use jogo_voxel::vanilla_data::{load_from_path, parse_json, Json};
+use jogo_voxel::vanilla_model::{bake_models, block_mappings, known_fallbacks, ModelBake};
+
+fn json(text: &str) -> Json {
+    parse_json(text.as_bytes()).expect("json da fixture")
+}
+
+/// Modelos sintéticos: cubo, escada, laje, fornalha orientável,
+/// composteira multipart, fio e tocha cruzada.
+fn fixture_models() -> HashMap<String, Json> {
+    let mut models = HashMap::new();
+    let mut add = |name: &str, text: &str| {
+        models.insert(name.to_string(), json(text));
+    };
+    add(
+        "block/cube",
+        r##"{"elements":[{"from":[0,0,0],"to":[16,16,16],"faces":{
+            "down":{"texture":"#down","cullface":"down"},
+            "up":{"texture":"#up","cullface":"up"},
+            "north":{"texture":"#north","cullface":"north"},
+            "south":{"texture":"#south","cullface":"south"},
+            "west":{"texture":"#west","cullface":"west"},
+            "east":{"texture":"#east","cullface":"east"}}}]}"##,
+    );
+    add(
+        "block/cube_all",
+        r##"{"parent":"block/cube","textures":{"particle":"#all","down":"#all","up":"#all","north":"#all","east":"#all","south":"#all","west":"#all"}}"##,
+    );
+    add(
+        "block/orientable",
+        r##"{"parent":"block/cube","textures":{"particle":"#front","down":"#top","up":"#top","north":"#front","east":"#side","south":"#side","west":"#side"}}"##,
+    );
+    add(
+        "block/furnace",
+        r##"{"parent":"block/orientable","textures":{"front":"block/furnace_front","side":"block/furnace_side","top":"block/furnace_top"}}"##,
+    );
+    // Escada: base inteira + degrau alto no leste (+x).
+    add(
+        "block/stairs",
+        r##"{"textures":{"particle":"#side"},"elements":[
+            {"from":[0,0,0],"to":[16,8,16],"faces":{
+                "down":{"texture":"#bottom","cullface":"down"},
+                "up":{"texture":"#top"},
+                "north":{"texture":"#side","cullface":"north"},
+                "south":{"texture":"#side","cullface":"south"},
+                "west":{"texture":"#side","cullface":"west"},
+                "east":{"texture":"#side","cullface":"east"}}},
+            {"from":[8,8,0],"to":[16,16,16],"faces":{
+                "up":{"texture":"#top","cullface":"up"},
+                "north":{"texture":"#side","cullface":"north"},
+                "south":{"texture":"#side","cullface":"south"},
+                "west":{"texture":"#side"},
+                "east":{"texture":"#side","cullface":"east"}}}]}"##,
+    );
+    add(
+        "block/oak_stairs",
+        r##"{"parent":"block/stairs","textures":{"bottom":"block/oak_planks","side":"block/oak_planks","top":"block/oak_planks"}}"##,
+    );
+    add(
+        "block/cobblestone_stairs",
+        r##"{"parent":"block/stairs","textures":{"bottom":"block/cobblestone","side":"block/cobblestone","top":"block/cobblestone"}}"##,
+    );
+    add(
+        "block/slab",
+        r##"{"elements":[{"from":[0,0,0],"to":[16,8,16],"faces":{
+            "down":{"texture":"#bottom","cullface":"down"},
+            "up":{"texture":"#top"},
+            "north":{"texture":"#side","cullface":"north"},
+            "south":{"texture":"#side","cullface":"south"},
+            "west":{"texture":"#side","cullface":"west"},
+            "east":{"texture":"#side","cullface":"east"}}}]}"##,
+    );
+    add(
+        "block/oak_slab",
+        r##"{"parent":"block/slab","textures":{"bottom":"block/oak_planks","side":"block/oak_planks","top":"block/oak_planks"}}"##,
+    );
+    // Composteira: paredes + conteúdo (multipart por nível).
+    add(
+        "block/composter",
+        r##"{"textures":{"side":"block/composter_side","inside":"block/composter_bottom"},"elements":[
+            {"from":[0,0,0],"to":[16,2,16],"faces":{"up":{"texture":"#inside"},"down":{"texture":"#side","cullface":"down"}}},
+            {"from":[0,0,0],"to":[2,16,16],"faces":{"west":{"texture":"#side","cullface":"west"},"east":{"texture":"#inside"}}},
+            {"from":[14,0,0],"to":[16,16,16],"faces":{"east":{"texture":"#side","cullface":"east"},"west":{"texture":"#inside"}}}]}"##,
+    );
+    add(
+        "block/composter_contents4",
+        r##"{"textures":{"inside":"block/composter_compost"},"elements":[
+            {"from":[2,0,2],"to":[14,9,14],"faces":{"up":{"texture":"#inside"}}}]}"##,
+    );
+    // Fio: ponto central + braço lateral (metade norte).
+    add(
+        "block/redstone_dust_dot",
+        r##"{"ambientocclusion":false,"textures":{"line":"block/redstone_dust_dot","overlay":"block/redstone_dust_overlay"},"elements":[
+            {"from":[0,0.25,0],"to":[16,0.25,16],"shade":false,"faces":{
+                "up":{"uv":[0,0,16,16],"texture":"#line","tintindex":0},
+                "down":{"uv":[0,16,16,0],"texture":"#line","tintindex":0}}}]}"##,
+    );
+    add(
+        "block/redstone_dust_side",
+        r##"{"ambientocclusion":false,"textures":{"overlay":"block/redstone_dust_overlay"},"elements":[
+            {"from":[0,0.25,0],"to":[16,0.25,8],"shade":false,"faces":{
+                "up":{"uv":[0,0,16,8],"texture":"#line","tintindex":0},
+                "down":{"uv":[0,8,16,0],"texture":"#line","tintindex":0}}}]}"##,
+    );
+    // Tocha: planos cruzados com rotação de element + rescale.
+    add(
+        "block/template_torch",
+        r##"{"ambientocclusion":false,"textures":{"particle":"#torch"},"elements":[
+            {"from":[7,0,7],"to":[9,10,9],"shade":false,"faces":{
+                "down":{"uv":[7,13,9,15],"texture":"#torch"},
+                "up":{"uv":[7,6,9,8],"texture":"#torch"}}},
+            {"from":[7,0,0],"to":[9,16,16],"shade":false,"faces":{
+                "west":{"uv":[0,0,16,16],"texture":"#torch"},
+                "east":{"uv":[0,0,16,16],"texture":"#torch"}}},
+            {"from":[0,0,7],"to":[16,16,9],"shade":false,"faces":{
+                "north":{"uv":[0,0,16,16],"texture":"#torch"},
+                "south":{"uv":[0,0,16,16],"texture":"#torch"}}}]}"##,
+    );
+    add(
+        "block/torch",
+        r##"{"parent":"block/template_torch","textures":{"torch":"block/torch"}}"##,
+    );
+    // Pistão recolhido: plataforma no norte do modelo, fundo no sul.
+    add(
+        "block/piston",
+        r##"{"textures":{"platform":"block/piston_top","side":"block/piston_side","bottom":"block/piston_bottom"},"elements":[
+            {"from":[0,0,0],"to":[16,16,16],"faces":{
+                "down":{"texture":"#side","cullface":"down","rotation":180},
+                "up":{"texture":"#side","cullface":"up"},
+                "north":{"texture":"#platform","cullface":"north"},
+                "south":{"texture":"#bottom","cullface":"south"},
+                "west":{"texture":"#side","cullface":"west","rotation":270},
+                "east":{"texture":"#side","cullface":"east","rotation":90}}}]}"##,
+    );
+    models
+}
+
+fn fixture_blockstates() -> HashMap<String, Json> {
+    let mut states = HashMap::new();
+    let mut add = |name: &str, text: &str| {
+        states.insert(name.to_string(), json(text));
+    };
+    add(
+        "oak_stairs",
+        r#"{"variants":{
+            "facing=east,half=bottom,shape=straight":{"model":"block/oak_stairs"},
+            "facing=south,half=bottom,shape=straight":{"model":"block/oak_stairs","y":90,"uvlock":true},
+            "facing=north,half=bottom,shape=straight":{"model":"block/oak_stairs","y":270,"uvlock":true},
+            "facing=west,half=bottom,shape=straight":{"model":"block/oak_stairs","y":180,"uvlock":true}}}"#,
+    );
+    add(
+        "cobblestone_stairs",
+        r#"{"variants":{
+            "facing=east,half=bottom,shape=straight":{"model":"block/cobblestone_stairs"},
+            "facing=south,half=bottom,shape=straight":{"model":"block/cobblestone_stairs","y":90},
+            "facing=north,half=bottom,shape=straight":{"model":"block/cobblestone_stairs","y":270},
+            "facing=west,half=bottom,shape=straight":{"model":"block/cobblestone_stairs","y":180}}}"#,
+    );
+    add(
+        "oak_slab",
+        r#"{"variants":{"type=bottom":{"model":"block/oak_slab"},"type=top":{"model":"block/oak_slab","x":180}}}"#,
+    );
+    add(
+        "furnace",
+        r#"{"variants":{"facing=north,lit=false":{"model":"block/furnace"}}}"#,
+    );
+    add(
+        "composter",
+        r#"{"multipart":[
+            {"apply":{"model":"block/composter"}},
+            {"apply":{"model":"block/composter_contents4"},"when":{"level":"4"}}]}"#,
+    );
+    add(
+        "redstone_wire",
+        r#"{"multipart":[
+            {"apply":{"model":"block/redstone_dust_dot"},
+             "when":{"OR":[{"east":"none","north":"none","south":"none","west":"none"}]}}]}"#,
+    );
+    add("torch", r#"{"variants":{"":{"model":"block/torch"}}}"#);
+    add(
+        "piston",
+        r#"{"variants":{
+            "extended=false,facing=north":{"model":"block/piston"},
+            "extended=false,facing=east":{"model":"block/piston","y":90},
+            "extended=false,facing=south":{"model":"block/piston","y":180},
+            "extended=false,facing=west":{"model":"block/piston","y":270}}}"#,
+    );
+    states
+}
+
+fn fixture_bake() -> ModelBake {
+    bake_models(
+        &fixture_blockstates(),
+        &fixture_models(),
+        BlockRegistry::new().len(),
+    )
+}
+
+fn bbox(quads: &[jogo_voxel::vanilla_model::BakedQuad]) -> ([f32; 3], [f32; 3]) {
+    let mut min = [f32::INFINITY; 3];
+    let mut max = [f32::NEG_INFINITY; 3];
+    for quad in quads {
+        for corner in quad.corners {
+            for axis in 0..3 {
+                min[axis] = min[axis].min(corner[axis]);
+                max[axis] = max[axis].max(corner[axis]);
+            }
+        }
+    }
+    (min, max)
+}
+
+#[test]
+fn parent_texturas_e_winding() {
+    let bake = fixture_bake();
+    // Fornalha: frente (norte) com tile da frente, lados com lateral.
+    let furnace = bake.quads(FURNACE).expect("fornalha converte");
+    assert_eq!(furnace.len(), 6);
+    let north = furnace
+        .iter()
+        .find(|q| q.normal == [0.0, 0.0, -1.0])
+        .expect("face norte");
+    assert_eq!(north.tile, TILE_FURNACE);
+    assert_eq!(north.cull, Some((2, -1)));
+    // Winding CCW de fora em todos os quads da fixture.
+    for mapping in block_mappings() {
+        if let Some(quads) = bake.quads(mapping.block) {
+            for quad in quads {
+                let a = [
+                    quad.corners[1][0] - quad.corners[0][0],
+                    quad.corners[1][1] - quad.corners[0][1],
+                    quad.corners[1][2] - quad.corners[0][2],
+                ];
+                let b = [
+                    quad.corners[2][0] - quad.corners[0][0],
+                    quad.corners[2][1] - quad.corners[0][1],
+                    quad.corners[2][2] - quad.corners[0][2],
+                ];
+                let cross = [
+                    a[1] * b[2] - a[2] * b[1],
+                    a[2] * b[0] - a[0] * b[2],
+                    a[0] * b[1] - a[1] * b[0],
+                ];
+                let dot = cross[0] * quad.normal[0]
+                    + cross[1] * quad.normal[1]
+                    + cross[2] * quad.normal[2];
+                assert!(dot > 0.0, "winding invertido em {:?}", quad.normal);
+            }
+        }
+    }
+}
+
+#[test]
+fn blockstate_rotacao_escada_e_laje() {
+    let bake = fixture_bake();
+    // Escada leste: degrau alto em +x (topo y=1 só na metade leste).
+    let east = bake.quads(stairs_block(false, 2)).expect("escada leste");
+    let top_east = east
+        .iter()
+        .filter(|q| q.normal[1] > 0.99 && q.corners[0][1] > 0.99)
+        .count();
+    assert_eq!(top_east, 1);
+    let high = east
+        .iter()
+        .find(|q| q.normal[1] > 0.99 && q.corners[0][1] > 0.99)
+        .unwrap();
+    assert!(high.corners.iter().all(|c| c[0] >= 0.5 - 0.001));
+    // Escada sul (y=90): degrau alto vai para +z.
+    let south = bake.quads(stairs_block(false, 1)).expect("escada sul");
+    let high = south
+        .iter()
+        .find(|q| q.normal[1] > 0.99 && q.corners[0][1] > 0.99)
+        .unwrap();
+    assert!(
+        high.corners.iter().all(|c| c[2] >= 0.5 - 0.001),
+        "degrau alto da escada sul tem que ficar em +z: {:?}",
+        high.corners
+    );
+    // Laje de baixo: altura 0,5 e tile de tábuas.
+    let slab = bake.quads(WOOD_SLAB_BOTTOM).expect("laje");
+    let (_, max) = bbox(slab);
+    assert!((max[1] - 0.5).abs() < 0.001);
+    assert!(slab.iter().all(|q| q.tile == TILE_PLANKS));
+}
+
+#[test]
+fn pistao_plataforma_na_direcao_e_eixo_das_estacoes() {
+    let bake = fixture_bake();
+    // Pistão para leste (y=90): plataforma (+x) com tile da frente,
+    // fundo (-x) com tile do fundo — rotação do blockstate no
+    // sentido certo (norte -> leste -> sul).
+    let piston = bake.quads(piston_block(0, 2)).expect("pistão leste");
+    let east = piston
+        .iter()
+        .find(|q| q.normal[0] > 0.99)
+        .expect("face leste");
+    assert_eq!(east.tile, TILE_PISTON_FRONT);
+    let west = piston
+        .iter()
+        .find(|q| q.normal[0] < -0.99)
+        .expect("face oeste");
+    assert_eq!(west.tile, TILE_PISTON_BOTTOM);
+    // Lateral norte (face oeste do modelo, rotation=270): a faixa
+    // de madeira do topo da textura (v pequeno) fica encostada na
+    // plataforma (borda leste, x=1), não no fundo.
+    let north = piston
+        .iter()
+        .find(|q| q.normal[2] < -0.99)
+        .expect("face norte");
+    for (corner, uv) in north.corners.iter().zip(north.uv.iter()) {
+        if corner[0] > 0.99 {
+            assert!(uv[1] < 0.01, "faixa na plataforma: canto {corner:?} uv {uv:?}");
+        } else {
+            assert!(uv[1] > 0.99, "fundo sem faixa: canto {corner:?} uv {uv:?}");
+        }
+    }
+    // Bigorna/rebolo sem estado de direção nosso: o mapa escolhe o
+    // facing que põe o eixo longo do modelo em X, igual à colisão.
+    for block in [ANVIL, GRINDSTONE] {
+        let mapping = block_mappings()
+            .into_iter()
+            .find(|m| m.block == block)
+            .expect("estação no mapa");
+        assert!(
+            mapping.state.contains(&("facing", "east")),
+            "eixo longo em X para {block:?}: {:?}",
+            mapping.state
+        );
+    }
+    // Vento: topo da planta do modelo (y inteiro, uv.y=0) tem peso
+    // cheio no shader, senão a planta cross parava de balançar.
+    assert!(SHADER.contains("uv_y < 0.001"));
+}
+
+#[test]
+fn multipart_composteira_e_bracos_do_fio() {
+    let bake = fixture_bake();
+    // Multipart: paredes + conteúdo do nível 4 (topo em 9/16).
+    let composter = bake.quads(COMPOSTER).expect("composteira");
+    assert!(composter
+        .iter()
+        .any(|q| (q.corners[0][1] - 9.0 / 16.0).abs() < 0.001));
+    // Fio: ponto central bakeado + braços nas 4 direções.
+    assert!(bake.quads(wire_block(15)).is_some());
+    let arms = bake.wire_arms.as_ref().expect("braços do fio");
+    let (min_n, max_n) = bbox(&arms.arms[0]); // norte: z 0..0,5
+    assert!(min_n[2].abs() < 0.001 && (max_n[2] - 0.5).abs() < 0.001);
+    let (min_e, max_e) = bbox(&arms.arms[2]); // leste: x 0,5..1
+    assert!((min_e[0] - 0.5).abs() < 0.001 && (max_e[0] - 1.0).abs() < 0.001);
+    let (min_s, max_s) = bbox(&arms.arms[1]); // sul: z 0,5..1
+    assert!((min_s[2] - 0.5).abs() < 0.001 && (max_s[2] - 1.0).abs() < 0.001);
+}
+
+#[test]
+fn fallback_inteiro_sem_equivalente() {
+    // Textura sem tile nosso, parent ausente e modelo sem elements:
+    // nenhum converte pela metade; todos caem no fallback contado.
+    let mut models = fixture_models();
+    models.insert(
+        "block/furnace".to_string(),
+        json(r##"{"parent":"block/orientable","textures":{"front":"block/textura_que_nao_temos","side":"block/furnace_side","top":"block/furnace_top"}}"##),
+    );
+    models.insert(
+        "block/torch".to_string(),
+        json(r#"{"parent":"block/nao_existe"}"#),
+    );
+    let bake = bake_models(&fixture_blockstates(), &models, BlockRegistry::new().len());
+    assert!(bake.quads(FURNACE).is_none(), "textura sem tile = fallback");
+    assert!(bake.quads(TORCH).is_none(), "parent ausente = fallback");
+    assert!(bake
+        .fallback_reasons
+        .iter()
+        .any(|r| r.contains("furnace")));
+    // Baú/cama estão no fallback conhecido (entidade no vanilla).
+    assert!(known_fallbacks().iter().any(|(id, _)| *id == CHEST));
+    // Mapa tem cobertura ampla e determinística.
+    assert_eq!(block_mappings().len(), 140); // +29 da v12 (cerca/muro/portão/alçapão/lanterna/trilho)
+}
+
+#[test]
+fn meshing_com_modelo_cull_luz_e_bracos() {
+    let bake = fixture_bake();
+    let registry = BlockRegistry::new();
+    // Fornalha encostada em pedra ao norte: face norte some (cull),
+    // e a luz vem da célula vizinha (a dela é 0 por ser opaca).
+    let mut chunk = Chunk::new(ChunkPos::new(0, 0));
+    chunk.set(8, 64, 8, FURNACE);
+    chunk.set(8, 64, 7, STONE);
+    // Céu aberto em tudo, menos nas células opacas (luz 0 nelas).
+    for value in chunk.sky_light_mut().iter_mut() {
+        *value = 15;
+    }
+    let furnace_index = jogo_voxel::chunk::Chunk::cell_index(8, 64, 8);
+    chunk.sky_light_mut()[furnace_index] = 0;
+    let mesh = mesh_chunk_with_models(&chunk, &registry, |_| jogo_voxel::block::AIR, |_| (15, 0), Some(&bake));
+    let furnace_quads = mesh
+        .vertices
+        .chunks_exact(4)
+        .filter(|quad| {
+            quad.iter().all(|v| {
+                (8.0..=9.0).contains(&v.position[0])
+                    && (64.0..=65.0).contains(&v.position[1])
+                    && (8.0..=9.0).contains(&v.position[2])
+            })
+        })
+        .count();
+    assert_eq!(furnace_quads, 5, "face contra pedra tem que sumir");
+    assert!(
+        mesh.vertices.iter().all(|v| v.light[0] > 0.9),
+        "luz do céu tem que vir do vizinho, não da célula opaca"
+    );
+    // Fio isolado x fio com vizinho: braço aparece.
+    let mut solo = Chunk::new(ChunkPos::new(0, 0));
+    solo.set(8, 64, 8, wire_block(15));
+    let solo_mesh =
+        mesh_chunk_with_models(&solo, &registry, |_| jogo_voxel::block::AIR, |_| (15, 0), Some(&bake));
+    let mut pair = Chunk::new(ChunkPos::new(0, 0));
+    pair.set(8, 64, 8, wire_block(15));
+    pair.set(9, 64, 8, wire_block(12));
+    let pair_mesh =
+        mesh_chunk_with_models(&pair, &registry, |_| jogo_voxel::block::AIR, |_| (15, 0), Some(&bake));
+    assert!(
+        pair_mesh.quad_count() > solo_mesh.quad_count() + 2,
+        "braços do fio: solo {} vs par {}",
+        solo_mesh.quad_count(),
+        pair_mesh.quad_count()
+    );
+    // Sem modelos, o mesmo chunk usa a geometria própria (não some).
+    let fallback_mesh =
+        mesh_chunk_with_models(&solo, &registry, |_| jogo_voxel::block::AIR, |_| (15, 0), None);
+    assert!(fallback_mesh.quad_count() > 0);
+    let _ = (door_block(false, false, 1), piston_block(0, 2), TILE_STONE, BlockId(0));
+}
+
+#[test]
+fn is_full_cube_equivale_shape_boxes() {
+    let registry = BlockRegistry::new();
+    for id in 0..registry.len() as u16 {
+        let block = BlockId(id);
+        let full = shape_boxes(block) == vec![([0.0, 0.0, 0.0], [1.0, 1.0, 1.0])];
+        assert_eq!(is_full_cube(block), full, "divergência no bloco {id}");
+    }
+}
+
+fn temp_dir(label: &str) -> PathBuf {
+    static COUNTER: AtomicUsize = AtomicUsize::new(0);
+    let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+    let dir = std::env::temp_dir().join(format!(
+        "techcraft-modelos-{label}-{}-{n}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("criar pasta temporária");
+    dir
+}
+
+#[test]
+fn pasta_com_assets_carrega_modelos() {
+    let dir = temp_dir("pasta");
+    let write = |rel: &str, content: &str| {
+        let path = dir.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, content).unwrap();
+    };
+    // Só alguns arquivos: o resto do mapa cai no fallback, sem erro.
+    write(
+        "assets/minecraft/blockstates/torch.json",
+        r#"{"variants":{"":{"model":"block/torch"}}}"#,
+    );
+    write(
+        "assets/minecraft/models/block/torch.json",
+        r##"{"parent":"block/template_torch","textures":{"torch":"block/torch"}}"##,
+    );
+    write(
+        "assets/minecraft/models/block/template_torch.json",
+        r##"{"elements":[{"from":[7,0,0],"to":[9,16,16],"shade":false,"faces":{"west":{"uv":[0,0,16,16],"texture":"#torch"},"east":{"uv":[0,0,16,16],"texture":"#torch"}}}]}"##,
+    );
+    let data = load_from_path(&dir).expect("pasta com models carrega");
+    assert!(data.models.quads(TORCH).is_some());
+    assert!(data.source.contains("modelos de bloco"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Validação no arquivo real do David (opcional, fora do repo):
+/// `TECHCRAFT_ASSETS_REAIS=~/workspace/user/files/assets.zip cargo
+/// test --release --test modelos_bloco reais -- --nocapture`
+#[test]
+fn reais_opcional() {
+    if let Ok(path) = std::env::var("TECHCRAFT_ASSETS_REAIS") {
+        let data = load_from_path(&PathBuf::from(&path)).expect("carga do arquivo real");
+        println!(
+            "modelos reais: {}/{} convertidos, {} quads, {} arquivos, bake {}ms, fallback {:?}",
+            data.models.converted,
+            data.models.mapped,
+            data.models.quads_total,
+            data.models.files_read,
+            data.bake_ms,
+            data.models.fallback_reasons
+        );
+        assert_eq!(data.models.converted, data.models.mapped);
+        assert!(data.models.quads_total > 900);
+        assert!(data.models.wire_arms.is_some());
+    }
+}

@@ -1,0 +1,405 @@
+//! Item na mão (viewmodel) refeito — v9 v-icones.
+//!
+//! Auditoria do anterior (v7/v8, "texturas todas bugadas" na foto do
+//! David): item não-cúbico virava uma caixa 0,32×0,60 com o tile do
+//! bloco esticado nas 6 faces — proporção deformada, sprite errado
+//! (tile de bloco, não o desenho do item), transparente virando
+//! parede opaca e nenhuma espessura seguindo a silhueta.
+//!
+//! Agora são três categorias com geometria e pose próprias:
+//! - [`Categoria::Plano`]: item plano (material, comida, tocha,
+//!   placa, engrenagem…) extrudado pela máscara alfa do sprite;
+//! - [`Categoria::Ferramenta`]: ferramenta extrudada em pose
+//!   handheld (diagonal, cabo na mão);
+//! - [`Categoria::Bloco`]: bloco colocável cúbico/objeto-entidade
+//!   como modelo 3D/miniatura (cubo com tiles por face, cama/baú…).
+//!
+//! Extrusão: frente/verso + paredes laterais seguindo a silhueta,
+//! inclusive furos internos (engrenagem, correia, roda d'água),
+//! espessura ~1/16 de bloco, runs fundidos. A malha é gerada uma vez
+//! no carregamento e fica em cache ([`SpriteAtlas`]) — por frame só
+//! transforma vértices, nunca regenera geometria. A escala física é
+//! fixa por categoria: sprite 16×16 ou 32×32 ocupa o mesmo tamanho
+//! na mão (resolução não dobra o item). O passe continua próprio no
+//! render (projeção fixa da mão, depth limpo, alpha cutout, nearest;
+//! mundo → mão → interface) e a luz é leve, modulada pela luz local
+//! sem sombreamento duplo (o sprite já tem sombra desenhada).
+//!
+//! Diagnóstico: `TECHCRAFT_UV_DEBUG=1` troca o sprite do item na mão
+//! pela textura assimétrica [`crate::icones::uv_debug_pixels`].
+
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+use crate::item::{ItemDef, ItemId, ItemRegistry};
+
+/// Categoria do item na mão (geometria + pose próprias).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Categoria {
+    /// Item plano extrudado pela máscara alfa.
+    Plano,
+    /// Ferramenta extrudada em pose handheld.
+    Ferramenta,
+    /// Bloco/modelo 3D (miniatura).
+    Bloco,
+}
+
+/// Classificação pura: ferramenta pelo tipo; bloco cúbico ou
+/// objeto-entidade (cama/baú/crânio/cristal) como modelo; o resto
+/// (material, comida, bloco fino tipo tocha/laje/planta) é plano
+/// extrudado — é o desenho do item, não um cubo esticado.
+pub fn categoria(def: &ItemDef) -> Categoria {
+    if def.tool.is_some() {
+        return Categoria::Ferramenta;
+    }
+    if let Some(block) = def.places {
+        let boxes = crate::block::shape_boxes(block);
+        let cubo = boxes.len() == 1 && boxes[0].0 == [0.0, 0.0, 0.0] && boxes[0].1 == [1.0, 1.0, 1.0];
+        let entidade = crate::block::is_bed(block)
+            || block == crate::block::CHEST
+            || block == crate::block::WITHER_SKULL
+            || block == crate::block::END_CRYSTAL;
+        if cubo || entidade {
+            return Categoria::Bloco;
+        }
+    }
+    Categoria::Plano
+}
+
+/// Pose de repouso por categoria no espaço da câmera (origem no
+/// olho, -Z para a frente): posição, rotação (pitch, yaw, roll) e
+/// tamanho físico do sprite/modelo. Item no canto inferior direito,
+/// sem invadir a mira (testado por projeção).
+#[derive(Clone, Copy, Debug)]
+pub struct Pose {
+    pub pos: [f32; 3],
+    pub rot: [f32; 3],
+    /// Largura física do sprite extrudado (altura = largura).
+    pub tamanho: f32,
+}
+
+pub fn pose(categoria: Categoria) -> Pose {
+    match categoria {
+        // Sprite quase de frente, leve ângulo para a espessura ler.
+        Categoria::Plano => Pose { pos: [0.50, -0.44, -0.88], rot: [-0.08, -0.38, 0.10], tamanho: 0.56 },
+        // Handheld: diagonal, cabo embaixo na mão, ponta para cima.
+        Categoria::Ferramenta => Pose { pos: [0.52, -0.46, -0.88], rot: [-0.12, -0.30, -0.42], tamanho: 0.62 },
+        // Miniatura do bloco (meia-aresta 0,17 no render).
+        Categoria::Bloco => Pose { pos: [0.47, -0.42, -0.90], rot: [-0.25, 0.45, 0.0], tamanho: 0.34 },
+    }
+}
+
+/// Espessura da extrusão: ~1/16 de bloco, como o item vanilla.
+pub const ESPESSURA: f32 = 1.0 / 16.0;
+
+/// Quad da malha extrudada em espaço local do sprite: x/y em
+/// -0,5..0,5 (y para cima), z em -espessura/2..+espessura/2.
+/// `uv` por canto (0..1, v para baixo como na imagem), `shade` é o
+/// sombreamento fixo da face (frente 1, verso/parede mais escuros).
+#[derive(Clone, Copy, Debug)]
+pub struct QuadExtrudido {
+    pub corners: [[f32; 3]; 4],
+    pub uv: [[f32; 2]; 4],
+    pub normal: [f32; 3],
+    pub shade: f32,
+}
+
+/// Máscara alfa binária do sprite (true = opaco).
+#[derive(Clone, Debug)]
+pub struct Mascara {
+    pub largura: usize,
+    pub altura: usize,
+    pub opaco: Vec<bool>,
+}
+
+impl Mascara {
+    pub fn de_pixels(pixels: &[[u8; 4]], largura: usize) -> Self {
+        let altura = if largura == 0 { 0 } else { pixels.len() / largura };
+        Self {
+            largura,
+            altura,
+            opaco: pixels.iter().map(|p| p[3] >= 128).collect(),
+        }
+    }
+
+    fn get(&self, x: i32, y: i32) -> bool {
+        x >= 0
+            && y >= 0
+            && (x as usize) < self.largura
+            && (y as usize) < self.altura
+            && self.opaco[y as usize * self.largura + x as usize]
+    }
+
+    pub fn opacos(&self) -> usize {
+        self.opaco.iter().filter(|&&o| o).count()
+    }
+}
+
+/// Extruda a máscara: frente (+Z, para a câmera), verso (-Z,
+/// espelhado como o verso real do item) e paredes em toda borda
+/// opaco→transparente, inclusive contorno de furos internos.
+/// Runs horizontais/verticais da mesma face são fundidos num quad.
+/// O tamanho físico é `tamanho` independente da resolução da
+/// máscara (16 ou 32 px ocupam o mesmo espaço).
+pub fn extrudar(mascara: &Mascara, tamanho: f32, espessura: f32) -> Vec<QuadExtrudido> {
+    let (w, h) = (mascara.largura.max(1), mascara.altura.max(1));
+    let px = tamanho / w as f32;
+    let py = tamanho / h as f32;
+    let x0 = |x: usize| -tamanho / 2.0 + x as f32 * px;
+    // Linha 0 da imagem é o topo: y cresce para cima no espaço local.
+    let y1 = |y: usize| tamanho / 2.0 - y as f32 * py;
+    let zf = espessura / 2.0;
+    let mut out = Vec::new();
+    // Frente e verso: runs horizontais de pixels opacos.
+    for y in 0..h {
+        let mut x = 0;
+        while x < w {
+            if !mascara.get(x as i32, y as i32) {
+                x += 1;
+                continue;
+            }
+            let start = x;
+            while x < w && mascara.get(x as i32, y as i32) {
+                x += 1;
+            }
+            let (xa, xb) = (x0(start), x0(x));
+            let (yt, yb) = (y1(y), y1(y + 1));
+            let (ua, ub) = (start as f32 / w as f32, x as f32 / w as f32);
+            let (va, vb) = (y as f32 / h as f32, (y + 1) as f32 / h as f32);
+            out.push(QuadExtrudido {
+                corners: [[xa, yb, zf], [xb, yb, zf], [xb, yt, zf], [xa, yt, zf]],
+                uv: [[ua, vb], [ub, vb], [ub, va], [ua, va]],
+                normal: [0.0, 0.0, 1.0],
+                shade: 1.0,
+            });
+            out.push(QuadExtrudido {
+                corners: [[xb, yb, -zf], [xa, yb, -zf], [xa, yt, -zf], [xb, yt, -zf]],
+                uv: [[ub, vb], [ua, vb], [ua, va], [ub, va]],
+                normal: [0.0, 0.0, -1.0],
+                shade: 0.72,
+            });
+        }
+    }
+    // Paredes verticais (bordas esquerda/direita de cada pixel
+    // opaco), fundidas em runs verticais contíguos da mesma coluna.
+    for x in 0..w {
+        for (lado, dx, normal, shade) in
+            [(-1i32, 0usize, [-1.0, 0.0, 0.0], 0.62f32), (1, 1, [1.0, 0.0, 0.0], 0.55)]
+        {
+            let mut y = 0;
+            while y < h {
+                let borda = |yy: usize| {
+                    mascara.get(x as i32, yy as i32)
+                        && !mascara.get(x as i32 + lado, yy as i32)
+                };
+                if !borda(y) {
+                    y += 1;
+                    continue;
+                }
+                let start = y;
+                while y < h && borda(y) {
+                    y += 1;
+                }
+                let xe = x0(x + dx);
+                let (yt, yb) = (y1(start), y1(y));
+                // UV da parede: texel da borda do sprite (cor da
+                // borda, sem esticar o desenho inteiro).
+                let u = (x as f32 + 0.5) / w as f32;
+                let (va, vb) = (start as f32 / h as f32, y as f32 / h as f32);
+                let corners = if lado < 0 {
+                    [[xe, yb, -zf], [xe, yb, zf], [xe, yt, zf], [xe, yt, -zf]]
+                } else {
+                    [[xe, yb, zf], [xe, yb, -zf], [xe, yt, -zf], [xe, yt, zf]]
+                };
+                out.push(QuadExtrudido {
+                    corners,
+                    uv: [[u, vb], [u, vb], [u, va], [u, va]],
+                    normal,
+                    shade,
+                });
+            }
+        }
+    }
+    // Paredes horizontais (bordas de cima/baixo), runs horizontais.
+    for y in 0..h {
+        for (lado, dy, normal, shade) in
+            [(-1i32, 0usize, [0.0, 1.0, 0.0], 0.85f32), (1, 1, [0.0, -1.0, 0.0], 0.48)]
+        {
+            let mut x = 0;
+            while x < w {
+                let borda = |xx: usize| {
+                    mascara.get(xx as i32, y as i32)
+                        && !mascara.get(xx as i32, y as i32 + lado)
+                };
+                if !borda(x) {
+                    x += 1;
+                    continue;
+                }
+                let start = x;
+                while x < w && borda(x) {
+                    x += 1;
+                }
+                let ye = y1(y + dy);
+                let (xa, xb) = (x0(start), x0(x));
+                let v = (y as f32 + 0.5) / h as f32;
+                let (ua, ub) = (start as f32 / w as f32, x as f32 / w as f32);
+                let corners = if lado < 0 {
+                    [[xa, ye, zf], [xb, ye, zf], [xb, ye, -zf], [xa, ye, -zf]]
+                } else {
+                    [[xb, ye, zf], [xa, ye, zf], [xa, ye, -zf], [xb, ye, -zf]]
+                };
+                out.push(QuadExtrudido {
+                    corners,
+                    uv: [[ua, v], [ub, v], [ub, v], [ua, v]],
+                    normal,
+                    shade,
+                });
+            }
+        }
+    }
+    out
+}
+
+/// Luz leve da mão: modulada pela luz local, com piso para o item
+/// não sumir no escuro e sem sombreamento duplo (o sprite já tem
+/// sombra desenhada). `sky`/`block` normalizados 0..1.
+pub fn luz_da_mao(sky: f32, block: f32) -> [f32; 2] {
+    [sky.clamp(0.30, 1.0), block.clamp(0.0, 1.0)]
+}
+
+/// UV_DEBUG ligado por ambiente (`TECHCRAFT_UV_DEBUG=1`)?
+pub fn uv_debug_ligado() -> bool {
+    static LIGADO: OnceLock<bool> = OnceLock::new();
+    *LIGADO.get_or_init(|| {
+        std::env::var("TECHCRAFT_UV_DEBUG").is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+    })
+}
+
+/// Sprite de um item pronto para a mão: camada extra do atlas,
+/// categoria e malha extrudada em cache (plano/ferramenta).
+pub struct SpriteItem {
+    pub camada: u32,
+    pub categoria: Categoria,
+    pub malha: Vec<QuadExtrudido>,
+}
+
+/// Atlas de sprites dos itens: camadas extras 64×64 (nearest a
+/// partir do sprite 16×16) anexadas depois das camadas normais do
+/// atlas, mais a malha extrudada de cada item plano/ferramenta.
+/// Construído uma vez no carregamento; por frame é só consulta.
+pub struct SpriteAtlas {
+    /// Bytes RGBA das camadas extras (64×64 cada), na ordem.
+    pub camadas: Vec<u8>,
+    pub primeira_camada: u32,
+    pub itens: HashMap<ItemId, SpriteItem>,
+    /// Camada + malha da textura diagnóstica UV_DEBUG.
+    pub uv_debug_camada: u32,
+    pub uv_debug_malha: Vec<QuadExtrudido>,
+    /// Quantas malhas foram geradas na construção (prova do cache:
+    /// consultar não gera malha nova).
+    pub malhas_geradas: usize,
+}
+
+fn camada_64(pixels16: &[[u8; 4]; 256]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(64 * 64 * 4);
+    for y in 0..64usize {
+        for x in 0..64usize {
+            out.extend_from_slice(&pixels16[(y / 4) * 16 + x / 4]);
+        }
+    }
+    out
+}
+
+/// Sprite 16×16 de um item: pacote externo do David se houver
+/// (lido em runtime, nunca embutido), senão desenho próprio
+/// (ícone do dot/máquina/padrão procedural do HUD), senão o tile do
+/// item recortado do atlas já montado.
+fn sprite_do_item(def: &ItemDef, atlas: &[u8]) -> [[u8; 4]; 256] {
+    if let Some(image) = crate::texpack::item_icon(def.name) {
+        // Ícone de bloco isométrico do pacote não serve de sprite
+        // plano; ele só existe para bloco cúbico (categoria Bloco,
+        // que nem pede sprite). Para o resto é o desenho do item.
+        let img = image.first_frame();
+        let mut out = [[0u8; 4]; 256];
+        for y in 0..16u32 {
+            for x in 0..16u32 {
+                let sx = x * img.width.max(1) / 16;
+                let sy = y * img.height.max(1) / 16;
+                out[(y * 16 + x) as usize] = img.pixel(sx.min(img.width - 1), sy.min(img.height - 1));
+            }
+        }
+        return out;
+    }
+    if let Some(pixels) = crate::hud::icon_sprite_pixels(def.name, def.color) {
+        return pixels;
+    }
+    // Fallback: tile do item no atlas (64×64 → 16×16 nearest).
+    let tile_bytes = 64 * 64 * 4;
+    let start = def.tile as usize * tile_bytes;
+    let mut out = [[0u8; 4]; 256];
+    if start + tile_bytes <= atlas.len() {
+        for y in 0..16usize {
+            for x in 0..16usize {
+                let i = start + ((y * 4 + 2) * 64 + x * 4 + 2) * 4;
+                out[y * 16 + x] = [atlas[i], atlas[i + 1], atlas[i + 2], atlas[i + 3]];
+            }
+        }
+    }
+    out
+}
+
+impl SpriteAtlas {
+    /// Constrói a partir do atlas já montado (procedural + pacote).
+    pub fn construir(atlas: &[u8]) -> Self {
+        let registry = ItemRegistry::new();
+        let primeira_camada = crate::texture::ATLAS_LAYERS;
+        let mut camadas = Vec::new();
+        let mut itens = HashMap::new();
+        let mut malhas_geradas = 0usize;
+        for def in registry.all() {
+            let cat = categoria(def);
+            if cat == Categoria::Bloco {
+                continue; // modelo 3D usa os tiles do bloco
+            }
+            let pixels = sprite_do_item(def, atlas);
+            let camada = primeira_camada + (camadas.len() / (64 * 64 * 4)) as u32;
+            camadas.extend_from_slice(&camada_64(&pixels));
+            let mascara = Mascara::de_pixels(&pixels, 16);
+            let malha = extrudar(&mascara, pose(cat).tamanho, ESPESSURA);
+            malhas_geradas += 1;
+            itens.insert(def.id, SpriteItem { camada, categoria: cat, malha });
+        }
+        let uv_pixels = crate::icones::uv_debug_pixels();
+        let uv_debug_camada = primeira_camada + (camadas.len() / (64 * 64 * 4)) as u32;
+        camadas.extend_from_slice(&camada_64(&uv_pixels));
+        let uv_debug_malha = extrudar(
+            &Mascara::de_pixels(&uv_pixels, 16),
+            pose(Categoria::Plano).tamanho,
+            ESPESSURA,
+        );
+        malhas_geradas += 1;
+        Self { camadas, primeira_camada, itens, uv_debug_camada, uv_debug_malha, malhas_geradas }
+    }
+
+    pub fn total_camadas(&self) -> u32 {
+        self.primeira_camada + (self.camadas.len() / (64 * 64 * 4)) as u32
+    }
+}
+
+static SPRITE_ATLAS: OnceLock<SpriteAtlas> = OnceLock::new();
+
+/// Inicializa o atlas de sprites com o atlas montado do render
+/// (chamado uma vez na criação da GPU, antes da textura do atlas).
+pub fn inicializar_sprite_atlas(atlas: &[u8]) -> &'static SpriteAtlas {
+    SPRITE_ATLAS.get_or_init(|| SpriteAtlas::construir(atlas))
+}
+
+/// Atlas de sprites (inicializa com atlas procedural+pacote se o
+/// render ainda não inicializou — ex.: prévia headless/teste).
+pub fn sprite_atlas() -> &'static SpriteAtlas {
+    SPRITE_ATLAS.get_or_init(|| {
+        let mut atlas = crate::texture::generate_atlas();
+        crate::texpack::apply_to_atlas(&mut atlas);
+        SpriteAtlas::construir(&atlas)
+    })
+}

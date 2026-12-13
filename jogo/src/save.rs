@@ -1,0 +1,2235 @@
+//! Salvamento em formato binário próprio, versionado e com checksum.
+//!
+//! Layout (little-endian):
+//!   magic "DVXL" | versão u32 | seed u64 | nº de chunks u32
+//!   por chunk: pos.x i32, pos.z i32, nº de runs u32,
+//!              runs RLE de (quantidade u32, bloco u16)
+//!   [v2] jogador: modo u8, vida/fome/saturação f32, posição/olhar f32,
+//!        spawn f32, slot selecionado u8, 36 slots de inventário
+//!        (item u16, quantidade u8, durabilidade u16; 0xFFFF = sem)
+//!   [v3] XP do jogador (nível/pontos/total u32) dentro da seção dele +
+//!        fornalhas: nº u32 e, por fornalha, posição xyz i32, 3 slots
+//!        (entrada/combustível/saída), queima/progresso/XP guardado f32
+//!   [v4] baús: nº u32 e, por baú, posição xyz i32 + 27 slots;
+//!        botões de redstone apertados: nº u32 e, por botão, posição
+//!        xyz i32 + segundos restantes f32. O resto do estado de
+//!        redstone/construção mora nas variantes de bloco do chunk.
+//!   [v5] slot ganha encantamentos empacotados u32 + nome (len u8 +
+//!        bytes); jogador ganha armadura (4 slots), seed de encantamento
+//!        u64, fogo/ar f32 e contador de usos u64; mesas de encantamento
+//!        e bigornas: nº u32 e, por uma, posição + slots (+ nome na bigorna)
+//!   [v6] duas dimensões: seed vira a seed base, vem o id da dimensão
+//!        ativa, a seção dela igual à v5 (chunks/jogador/extras) e a
+//!        seção da outra dimensão (id + chunks editados + extras, sem
+//!        jogador). Seed de cada dimensão é derivada da base.
+//!   [v7] tech unificada por dimensão, no fim dos extras de cada uma:
+//!        máquinas (posição, tipo/tier, slots, energia, progresso,
+//!        queima, fusível) e conduítes (posição, 6 faces com modo e
+//!        filtro, buffers de item/fluido, cooldown)
+//!   [v8] armazenamento digital por dimensão, depois da tech: drives
+//!        (posição, células com tier e conteúdo item→quantidade),
+//!        interfaces (modo, filtro, cooldown, buffer), CPUs (padrões
+//!        e trabalho com reservado/saída/faltantes) e terminais.
+//!        O controlador é máquina tipo 5 na seção tech; o estado da
+//!        rede (ligada/custo) é recalculado no primeiro tick.
+//!   [v17] ecossistema (chave de desenvolvimento): depois do clima,
+//!        flag u8 + tamanho u32 + snapshot textual do ecossistema
+//!        (ecossistema.rs, com checksum próprio). Só é gravada quando
+//!        o mundo tem estado ecológico; sem ele o save continua v16
+//!        byte a byte (chave desligada = comportamento da v9, e a v9
+//!        continua abrindo o mundo). Save v16 ou menos carrega sem
+//!        ecossistema; ao salvar com a chave ligada pela primeira vez,
+//!        a casca copia o arquivo anterior para `.bak` (sem
+//!        sobrescrever) antes da gravação v17. Com a chave desligada,
+//!        um estado ecológico já gravado é preservado intacto.
+//!   [v16] mundo alto: altura interna 256 (y 0..255; o Y exibido ao
+//!        jogador é interno-64). O layout é o da v15, mas cada chunk
+//!        editado guarda o volume novo (16×256×16 = 65536 blocos) e
+//!        toda posição Y persistida já está nas coordenadas novas.
+//!        Save v15 ou menos (altura 128, volume 32768) migra na
+//!        leitura deslocando tudo +96 em Y: o chunk editado antigo
+//!        ocupa y96..223, acima é ar e abaixo (y0..95) entra o
+//!        subsolo novo — no mundo principal, gerado na hora da mesma
+//!        seed/posição (`generation::generate_chunk` com a seed da
+//!        dimensão); no infernal/final, ar. A bedrock das duas
+//!        camadas inferiores antigas do mundo principal vira ardósia
+//!        profunda (DEEPSLATE) para dar para cavar até o subsolo
+//!        novo; bedrock em qualquer outra altura (inclusive o piso/
+//!        teto do infernal) fica como está. Posições persistidas
+//!        (jogador/spawn, fornalhas, baús, botões, mesas, bigornas,
+//!        tech/digital/cinética, aldeões/golem, dragão, suportes de
+//!        poções, wither, faróis, baús de vila/estrutura entregues)
+//!        sobem +96 junto. `load_game` de arquivo v15 ou menos copia
+//!        o original para `<arquivo>.bak` ao lado (sem sobrescrever
+//!        um `.bak` existente) antes de qualquer gravação futura
+//!        poder substituí-lo; save v16 não cria backup. Entidades
+//!        que já não persistiam (mob comum, projéteis em voo, alvo
+//!        atual do aldeão) continuam sem persistir.
+//!   [v15] chefe wither e faróis por dimensão, no fim dos extras de
+//!        cada uma: chefe vivo (vida/posição/velocidade/carga) e
+//!        faróis (posição, efeito escolhido, regeneração secundária).
+//!        Save v14 ou menos carrega sem chefe e sem farol escolhido
+//!        (o bloco do farol continua lá, só sem efeito pago). Efeitos
+//!        novos (murcha/pressa/resistência) usam IDs no fim da tabela
+//!        de efeitos, então o save v14 de efeitos continua válido.
+//!   [v14] alquimia: efeitos ativos do jogador (tipo, nível, segundos
+//!        restantes) no fim da seção dele e, no fim dos extras de cada
+//!        dimensão, os suportes de poções (posição, ingrediente,
+//!        combustível, 3 garrafas, cargas e preparo em andamento).
+//!        Save v13 ou menos carrega sem efeitos e sem suportes.
+//!   [v13] biomas/clima/estruturas: no fim dos extras de cada dimensão
+//!        vão os baús de estrutura já entregues (templo/navio, saque
+//!        uma vez só) e, depois das dimensões inativas, o clima global
+//!        da dimensão principal (tipo, segundos restantes, RNG) para
+//!        salvar no meio da chuva e voltar chovendo. Save v12 ou menos
+//!        carrega com clima limpo e nenhum baú entregue. Terreno não
+//!        editado regenera com os biomas novos (chunk editado fica).
+//!   [v12] três dimensões + progressão final: depois da ativa vem a
+//!        contagem de dimensões inativas (infernal/final) e, no fim
+//!        dos extras de cada dimensão, o estado final (chefe derrotado,
+//!        portal de saída, máscara de cristais vivos e chefe vivo com
+//!        vida/posição/fase). Projéteis em voo não persistem.
+//!   [v11] vila/aldeões por dimensão, depois da cinética: aldeões e
+//!        golem vivos (id, posição, vida, profissão, nível, XP, casa/
+//!        cama/estação, usos das trocas, descanso) + estado da vila
+//!        (quem já nasceu, baús de saque já entregues) para não duplicar
+//!        população nem reencher saque ao recarregar.
+//!   [v10] cinética própria por dimensão, depois do digital: nós
+//!        (posição, manivela restante, slots de máquina, progresso,
+//!        itens da correia com progresso, buffer/cooldown do funil,
+//!        ângulo visual). Velocidade/stress são recalculados no tick.
+//!   [v9] mesmo layout da v8, mais as etapas do plano de autocrafting
+//!        recursivo no trabalho da CPU (saída/contagem/lotes/progresso/
+//!        reservado/saída pronta por etapa). A versão nova também marca
+//!        a correção da colisão de IDs de item (ver migração abaixo).
+//!   crc32 u32 de tudo o que veio antes
+//!
+//! Saves v1 (sem jogador), v2 (sem XP/fornalhas), v3 (sem baús/botões),
+//! v4 (sem encantamentos/armadura), v5 (uma dimensão só), v6 (sem
+//! tech), v7 (sem armazenamento digital), v8 (autocrafting de um
+//! nível), v9 (sem cinética), v10 (sem aldeões) e v11 (duas
+//! dimensões, sem progressão final) continuam carregando: a dimensão
+//! final nasce nova da seed derivada e o chefe nasce vivo.
+//! o que falta volta padrão/vazio, a
+//! dimensão infernal nasce nova da seed derivada, tech/digital nascem
+//! vazias e trabalho antigo vira plano de uma etapa só.
+//!
+//! Migração da colisão de IDs (v8 ou menos): os itens dos blocos de
+//! encantamento/preparo usavam o número do bloco (108 estante, 109
+//! mesa, 110 bigorna, 113 obsidiana, 114 cana, 115 bloco de ferro),
+//! colidindo com materiais mais antigos (108 barra de ferro, 109 barra
+//! de cobre, 110 barra de ouro, 113 trigo, 114 sementes, 115 muda).
+//! Os itens de bloco foram para 400..405 e os materiais ficaram, então
+//! pilha antiga com esses números carrega como o **material**, com a
+//! quantidade preservada — nada some nem duplica em contagem. Bloco já
+//! colocado no mundo não muda (ID de bloco é outro espaço) e ao
+//! quebrar dropa o item novo. A ambiguidade inevitável: pilha de
+//! estante/mesa/bigorna/obsidiana/cana/bloco de ferro guardada em
+//! inventário/baú/célula de save v5–v8 volta como o material de mesmo
+//! número, porque o arquivo não guarda como distinguir. Exceção
+//! resgatável: padrão de autocrafting antigo é casado com as receitas
+//! conhecidas nas duas interpretações e, se só uma casa, ela vence
+//! (ex.: padrão com tábuas+livros saindo 108 é estante, não ferro).
+//!
+//! RLE funciona muito bem aqui: pedra/ar em sequência viram um run só,
+//! então um chunk típico salva em poucos KB.
+
+use std::fmt;
+use std::path::Path;
+
+use crate::alchemy::{BrewingStandState, EffectKind};
+use crate::block::{BlockId, AIR, BEDROCK, DEEPSLATE};
+use crate::chunk::{Chunk, ChunkPos};
+use std::collections::HashMap;
+
+use crate::dimension::Dimension;
+use crate::endgame::{DragonBoss, DragonPhase, EndgameState};
+use crate::enchant::{AnvilState, EnchantSet, EnchantingState};
+use crate::furnace::FurnaceState;
+use crate::block::FluidKind;
+use crate::storage::ChestState;
+use crate::digital::{
+    CpuState, CraftJob, CraftStep, DriveState, InterfaceMode, InterfaceState, Pattern,
+    StorageCell,
+};
+use crate::kinetic::{BeltItem, KineticNodeState};
+use crate::tech::{
+    ConduitState, FaceConfig, FaceMode, MachineKind, MachineState, TechState, VoltageTier,
+};
+use crate::item::{Inventory, ItemId, ItemName, ItemStack, INVENTORY_SLOTS};
+use crate::math::IVec3;
+use crate::math::Vec3;
+use crate::survival::{GameMode, SurvivalState};
+use crate::mobs::{Mob, MobKind};
+use crate::structures::StructureState;
+use crate::village::{Profession, VillagerData, VillageState, OFFERS_PER_PROFESSION};
+use crate::weather::{Weather, WeatherKind};
+use crate::world::World;
+
+const MAGIC: &[u8; 4] = b"DVXL";
+/// Versão gravada por padrão (sem estado de ecossistema).
+pub const SAVE_VERSION: u32 = 16;
+/// Versão gravada quando o mundo tem estado de ecossistema (v10,
+/// chave de desenvolvimento). Leitura aceita até esta.
+pub const SAVE_VERSION_ECO: u32 = 17;
+
+/// Altura do mundo até a v15 (y interno 0..127).
+pub const LEGACY_WORLD_HEIGHT: i32 = crate::chunk::LEGACY_WORLD_HEIGHT;
+/// Altura do mundo da v16 em diante (y interno 0..255; o Y exibido
+/// ao jogador é interno-64, ou seja, -64..191).
+pub const MIGRATED_WORLD_HEIGHT: i32 = crate::chunk::WORLD_HEIGHT;
+/// Deslocamento em Y aplicado a tudo o que um save v15 ou menos
+/// guardava: o mundo antigo (128 de altura) pousa em y96..223 do
+/// novo, com 96 camadas de subsolo novo embaixo e 32 de ar acima.
+pub const MIGRATION_Y_SHIFT: i32 = crate::chunk::MIGRATION_Y_OFFSET;
+/// Blocos por chunk no formato antigo (16×128×16).
+pub const LEGACY_CHUNK_VOLUME: usize = 16 * LEGACY_WORLD_HEIGHT as usize * 16;
+/// Blocos por chunk no formato v16 (16×256×16).
+pub const MIGRATED_CHUNK_VOLUME: usize = 16 * MIGRATED_WORLD_HEIGHT as usize * 16;
+
+/// Deslocamento em Y das posições lidas de um save desta versão:
+/// +96 migrando da v15 ou menos, zero já na v16.
+fn migration_dy(version: u32) -> i32 {
+    if version < 16 {
+        MIGRATION_Y_SHIFT
+    } else {
+        0
+    }
+}
+
+/// Converte os blocos de um chunk editado antigo (volume 32768,
+/// altura 128) para o volume novo (65536, altura 256), deslocando o
+/// conteúdo antigo +96 em Y.
+///
+/// - `generated`: blocos de um chunk recém-gerado na mesma
+///   seed/posição, de onde saem as camadas y0..95 do subsolo novo.
+///   Só o mundo principal passa `Some`; infernal/final passam `None`
+///   e o subsolo nasce ar (o piso/teto antigo continua deslocado).
+///   Camadas do gerado acima de y95 são ignoradas de propósito: quem
+///   manda em y96..223 é o chunk editado antigo.
+/// - No mundo principal, a bedrock das duas camadas inferiores
+///   antigas (y0/y1, que pousam em y96/y97) vira DEEPSLATE, senão o
+///   piso antigo selaria o subsolo novo. Bedrock em qualquer outra
+///   altura antiga — e em qualquer altura das outras dimensões —
+///   é preservada.
+/// - Acima do conteúdo antigo (y224..255) é ar.
+///
+/// Devolve `None` se `old` não tiver o volume antigo exato ou se
+/// `generated` não tiver camadas suficientes para o subsolo.
+pub fn migrate_legacy_chunk_blocks(
+    old: &[BlockId],
+    dimension: Dimension,
+    generated: Option<&[BlockId]>,
+) -> Option<Vec<BlockId>> {
+    if old.len() != LEGACY_CHUNK_VOLUME {
+        return None;
+    }
+    const LAYER: usize = 16 * 16;
+    let shift = MIGRATION_Y_SHIFT as usize;
+    let mut blocks = vec![AIR; MIGRATED_CHUNK_VOLUME];
+    if dimension == Dimension::Overworld {
+        if let Some(generated) = generated {
+            let underground = shift * LAYER;
+            if generated.len() < underground {
+                return None;
+            }
+            blocks[..underground].copy_from_slice(&generated[..underground]);
+        }
+    }
+    for y in 0..LEGACY_WORLD_HEIGHT as usize {
+        let src = &old[y * LAYER..(y + 1) * LAYER];
+        let dst_at = (y + shift) * LAYER;
+        let dst = &mut blocks[dst_at..dst_at + LAYER];
+        dst.copy_from_slice(src);
+        if dimension == Dimension::Overworld && y < 2 {
+            for block in dst.iter_mut() {
+                if *block == BEDROCK {
+                    *block = DEEPSLATE;
+                }
+            }
+        }
+    }
+    Some(blocks)
+}
+
+/// Versão gravada no cabeçalho de um save em bytes, se o cabeçalho
+/// for reconhecível (magic + versão). Não valida CRC nem conteúdo.
+pub fn save_version_of(data: &[u8]) -> Option<u32> {
+    if data.len() < 8 || &data[..4] != MAGIC {
+        return None;
+    }
+    Some(u32::from_le_bytes(data[4..8].try_into().unwrap()))
+}
+
+/// Caminho do backup de migração de um save: o mesmo nome com
+/// `.bak` acrescentado, ao lado do original (`mundo.dvxl` vira
+/// `mundo.dvxl.bak`, preservando o nome inteiro).
+pub fn backup_path(path: &Path) -> std::path::PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(".bak");
+    std::path::PathBuf::from(name)
+}
+
+/// Estado do jogador gravado no save v2 (posição, olhar, spawn, survival).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlayerSave {
+    pub pos: Vec3,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub spawn: Vec3,
+    pub survival: SurvivalState,
+}
+
+impl PlayerSave {
+    pub fn new(pos: Vec3, yaw: f32, pitch: f32, spawn: Vec3, survival: SurvivalState) -> Self {
+        Self { pos, yaw, pitch, spawn, survival }
+    }
+}
+
+/// Resultado de carregar um save: mundo + jogador (None em save v1).
+pub struct SaveGame {
+    /// Seed base do save (a de cada dimensão é derivada dela).
+    pub base_seed: u64,
+    /// Dimensão em que o jogador estava ao salvar.
+    pub dimension: Dimension,
+    /// Mundo da dimensão ativa (onde o jogador está).
+    pub world: World,
+    pub player: Option<PlayerSave>,
+    /// Fornalhas colocadas no mundo, por posição do bloco.
+    pub furnaces: HashMap<IVec3, FurnaceState>,
+    /// Baús colocados no mundo, por posição do bloco (v4).
+    pub chests: HashMap<IVec3, ChestState>,
+    /// Botões de redstone apertados: posição → segundos restantes (v4).
+    pub button_timers: HashMap<IVec3, f32>,
+    /// Conteúdo das mesas de encantamento por posição (v5).
+    pub enchanting: HashMap<IVec3, EnchantingState>,
+    /// Conteúdo das bigornas por posição (v5).
+    pub anvils: HashMap<IVec3, AnvilState>,
+    /// Tech unificada da dimensão ativa (v7; vazia em save antigo).
+    pub tech: TechState,
+    /// Estado da vila da dimensão ativa (v11; vazio em save antigo).
+    pub village_state: VillageState,
+    /// Aldeões/golem vivos da dimensão ativa (v11).
+    pub village_mobs: Vec<Mob>,
+    /// Progressão final da dimensão ativa (v12; padrão em save antigo).
+    pub endgame: EndgameState,
+    /// Baús de estrutura já entregues na dimensão ativa (v13).
+    pub structures: StructureState,
+    /// Suportes de poções da dimensão ativa (v14).
+    pub brewing: HashMap<IVec3, BrewingStandState>,
+    /// Chefe wither vivo na dimensão ativa (v15).
+    pub wither: Option<crate::wither::WitherBoss>,
+    /// Faróis e efeito escolhido na dimensão ativa (v15).
+    pub beacons: HashMap<IVec3, crate::beacon::BeaconState>,
+    /// Clima global da dimensão principal (v13; limpo em save antigo).
+    pub weather: Weather,
+    /// Snapshot textual do ecossistema (v17; None em save antigo ou
+    /// mundo que nunca ligou a chave de desenvolvimento).
+    pub ecossistema: Option<String>,
+    /// Versão do arquivo carregado (para backup antes de regravar).
+    pub versao: u32,
+    /// Dimensões inativas salvas (v12: infernal+final; v6–v11: uma só;
+    /// v5 ou menos: nenhuma, a casca cria as que faltam da seed).
+    pub others: Vec<DimensionSave>,
+}
+
+/// Mundo + extras de uma dimensão salva (a inativa, no v6).
+pub struct DimensionSave {
+    pub dimension: Dimension,
+    pub world: World,
+    pub furnaces: HashMap<IVec3, FurnaceState>,
+    pub chests: HashMap<IVec3, ChestState>,
+    pub button_timers: HashMap<IVec3, f32>,
+    pub enchanting: HashMap<IVec3, EnchantingState>,
+    pub anvils: HashMap<IVec3, AnvilState>,
+    /// Tech unificada desta dimensão (v7).
+    pub tech: TechState,
+    /// Estado da vila desta dimensão (v11).
+    pub village_state: VillageState,
+    /// Aldeões/golem vivos desta dimensão (v11).
+    pub village_mobs: Vec<Mob>,
+    /// Progressão final desta dimensão (v12).
+    pub endgame: EndgameState,
+    /// Baús de estrutura já entregues nesta dimensão (v13).
+    pub structures: StructureState,
+    /// Suportes de poções desta dimensão (v14).
+    pub brewing: HashMap<IVec3, BrewingStandState>,
+    /// Chefe wither vivo nesta dimensão (v15).
+    pub wither: Option<crate::wither::WitherBoss>,
+    /// Faróis e efeito escolhido nesta dimensão (v15).
+    pub beacons: HashMap<IVec3, crate::beacon::BeaconState>,
+}
+
+/// Vila para gravar: estado de materialização + entidades vivas
+/// (só aldeão/golem entram; mob comum continua sem persistir).
+pub struct VillageSave<'a> {
+    pub state: &'a VillageState,
+    pub mobs: &'a [Mob],
+}
+
+/// Extras do mundo além dos chunks/jogador, agrupados para a assinatura
+/// do save não crescer a cada sistema novo.
+pub struct SaveExtras<'a> {
+    pub furnaces: &'a HashMap<IVec3, FurnaceState>,
+    pub chests: &'a HashMap<IVec3, ChestState>,
+    pub button_timers: &'a HashMap<IVec3, f32>,
+    pub enchanting: &'a HashMap<IVec3, EnchantingState>,
+    pub anvils: &'a HashMap<IVec3, AnvilState>,
+    /// Tech unificada (v7); None grava vazia.
+    pub tech: Option<&'a TechState>,
+    /// Vila/aldeões (v11); None grava vazia.
+    pub village: Option<VillageSave<'a>>,
+    /// Progressão final (v12); None grava padrão (chefe vivo).
+    pub endgame: Option<&'a EndgameState>,
+    /// Baús de estrutura entregues (v13); None grava nenhum.
+    pub structures: Option<&'a StructureState>,
+    /// Suportes de poções (v14); None grava nenhum.
+    pub brewing: Option<&'a HashMap<IVec3, BrewingStandState>>,
+    /// Chefe wither vivo (v15); None grava nenhum.
+    pub wither: Option<&'a crate::wither::WitherBoss>,
+    /// Faróis (v15); None grava nenhum.
+    pub beacons: Option<&'a HashMap<IVec3, crate::beacon::BeaconState>>,
+}
+
+#[derive(Debug)]
+pub enum SaveError {
+    Io(std::io::Error),
+    BadMagic,
+    UnsupportedVersion(u32),
+    Truncated,
+    ChecksumMismatch,
+    CorruptChunk,
+}
+
+impl fmt::Display for SaveError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Io(e) => write!(f, "erro de arquivo: {e}"),
+            Self::BadMagic => write!(f, "arquivo não é um save deste jogo"),
+            Self::UnsupportedVersion(v) => write!(f, "versão de save não suportada: {v}"),
+            Self::Truncated => write!(f, "save truncado/corrompido"),
+            Self::ChecksumMismatch => write!(f, "checksum do save não confere (corrompido)"),
+            Self::CorruptChunk => write!(f, "chunk corrompido no save"),
+        }
+    }
+}
+impl std::error::Error for SaveError {}
+impl From<std::io::Error> for SaveError {
+    fn from(e: std::io::Error) -> Self {
+        Self::Io(e)
+    }
+}
+
+fn crc32(data: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFFu32;
+    for &b in data {
+        crc ^= b as u32;
+        for _ in 0..8 {
+            crc = if crc & 1 != 0 { (crc >> 1) ^ 0xEDB8_8320 } else { crc >> 1 };
+        }
+    }
+    !crc
+}
+
+pub fn world_to_bytes(world: &World) -> Vec<u8> {
+    game_to_bytes(world, None, &HashMap::new())
+}
+
+/// Slot no formato v5: item, quantidade, durabilidade, encantamentos
+/// empacotados e nome da bigorna.
+fn write_slot(out: &mut Vec<u8>, slot: Option<ItemStack>) {
+    match slot {
+        None => {
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.push(0);
+            out.extend_from_slice(&0xFFFFu16.to_le_bytes());
+            out.extend_from_slice(&0u32.to_le_bytes());
+            out.push(0);
+        }
+        Some(stack) => {
+            out.extend_from_slice(&stack.item.0.to_le_bytes());
+            out.push(stack.count);
+            out.extend_from_slice(&stack.durability.unwrap_or(0xFFFF).to_le_bytes());
+            out.extend_from_slice(&stack.enchants.pack().to_le_bytes());
+            match stack.name {
+                Some(name) => {
+                    out.push(name.as_str().len() as u8);
+                    out.extend_from_slice(name.as_str().as_bytes());
+                }
+                None => out.push(0),
+            }
+        }
+    }
+}
+
+pub fn game_to_bytes(
+    world: &World,
+    player: Option<&PlayerSave>,
+    furnaces: &HashMap<IVec3, FurnaceState>,
+) -> Vec<u8> {
+    let empty_chests = HashMap::new();
+    let empty_buttons = HashMap::new();
+    let empty_enchanting = HashMap::new();
+    let empty_anvils = HashMap::new();
+    game_to_bytes_extras(
+        world,
+        player,
+        &SaveExtras {
+            furnaces,
+            chests: &empty_chests,
+            button_timers: &empty_buttons,
+            enchanting: &empty_enchanting,
+            anvils: &empty_anvils,
+            tech: None,
+            village: None,
+            endgame: None,
+        structures: None,
+            brewing: None,
+            wither: None,
+            beacons: None,
+        },
+    )
+}
+
+pub fn game_to_bytes_extras(
+    world: &World,
+    player: Option<&PlayerSave>,
+    extras: &SaveExtras,
+) -> Vec<u8> {
+    // API antiga (uma dimensão ativa): a seed do mundo vira a seed base
+    // e as outras duas dimensões vão vazias (terreno nasce da seed
+    // derivada ao entrar). Quem tem os estados usa a de baixo.
+    let empty_worlds: Vec<World> = Dimension::ALL
+        .into_iter()
+        .filter(|dim| *dim != world.dimension)
+        .map(|dim| World::new_dimension(world.seed, dim))
+        .collect();
+    let empty_furnaces = HashMap::new();
+    let empty_chests = HashMap::new();
+    let empty_buttons = HashMap::new();
+    let empty_enchanting = HashMap::new();
+    let empty_anvils = HashMap::new();
+    let empty_extras = SaveExtras {
+        furnaces: &empty_furnaces,
+        chests: &empty_chests,
+        button_timers: &empty_buttons,
+        enchanting: &empty_enchanting,
+        anvils: &empty_anvils,
+        tech: None,
+        village: None,
+        endgame: None,
+        structures: None,
+        brewing: None,
+        wither: None,
+        beacons: None,
+    };
+    let others: Vec<(&World, &SaveExtras)> =
+        empty_worlds.iter().map(|w| (w, &empty_extras)).collect();
+    game_to_bytes_dimensions(world.seed, world, player, extras, &others)
+}
+
+/// Save completo sem clima explícito (API antiga/testes): grava clima
+/// limpo inicial da seed. A casca usa a variante com clima abaixo.
+pub fn game_to_bytes_dimensions(
+    base_seed: u64,
+    world: &World,
+    player: Option<&PlayerSave>,
+    extras: &SaveExtras,
+    others: &[(&World, &SaveExtras)],
+) -> Vec<u8> {
+    game_to_bytes_dimensions_weather(
+        base_seed,
+        world,
+        player,
+        extras,
+        others,
+        &Weather::new(base_seed),
+    )
+}
+
+/// Save v16 completo: seed base + dimensão ativa (mundo/jogador/extras)
+/// + contagem e seção de cada dimensão inativa + clima global.
+pub fn game_to_bytes_dimensions_weather(
+    base_seed: u64,
+    world: &World,
+    player: Option<&PlayerSave>,
+    extras: &SaveExtras,
+    others: &[(&World, &SaveExtras)],
+    weather: &Weather,
+) -> Vec<u8> {
+    game_to_bytes_dimensions_weather_ecossistema(
+        base_seed, world, player, extras, others, weather, None,
+    )
+}
+
+/// Como a de cima, com o snapshot do ecossistema: com estado, grava
+/// v17 (seção depois do clima); sem estado, grava v16 idêntico ao da
+/// v9. É o que mantém a chave desligada sem efeito no formato.
+#[allow(clippy::too_many_arguments)]
+pub fn game_to_bytes_dimensions_weather_ecossistema(
+    base_seed: u64,
+    world: &World,
+    player: Option<&PlayerSave>,
+    extras: &SaveExtras,
+    others: &[(&World, &SaveExtras)],
+    weather: &Weather,
+    ecossistema: Option<&str>,
+) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(MAGIC);
+    let version = if ecossistema.is_some() {
+        SAVE_VERSION_ECO
+    } else {
+        SAVE_VERSION
+    };
+    out.extend_from_slice(&version.to_le_bytes());
+    out.extend_from_slice(&base_seed.to_le_bytes());
+    out.push(world.dimension.id());
+    write_chunks(&mut out, world);
+    write_player(&mut out, player);
+    write_extras(&mut out, extras);
+    out.push(others.len().min(255) as u8);
+    for (other_world, other_extras) in others {
+        out.push(other_world.dimension.id());
+        write_chunks(&mut out, other_world);
+        write_extras(&mut out, other_extras);
+    }
+    // Clima global (v13): tipo, segundos restantes e estado do RNG.
+    out.push(weather.kind.id());
+    out.extend_from_slice(&weather.remaining.to_le_bytes());
+    out.extend_from_slice(&weather.rng_state().to_le_bytes());
+    // Ecossistema (v17): flag + tamanho + snapshot textual.
+    if let Some(texto) = ecossistema {
+        out.push(1);
+        out.extend_from_slice(&(texto.len() as u32).to_le_bytes());
+        out.extend_from_slice(texto.as_bytes());
+    }
+    let crc = crc32(&out);
+    out.extend_from_slice(&crc.to_le_bytes());
+    out
+}
+
+fn write_chunks(out: &mut Vec<u8>, world: &World) {
+// Só chunks editados vão para o save: o terreno gerado a seed recria
+// igual na volta (streaming), então gravar tudo só inchava o arquivo
+// conforme o jogador explorava. Saves antigos (v1, Fase 1) trazem todos
+// os chunks; ao carregar eles entram como "editados" e são preservados.
+// Ordena os chunks para o save ser determinístico.
+let mut chunks: Vec<&Chunk> = world.chunks().filter(|c| c.edited).collect();
+chunks.sort_by_key(|c| (c.pos.x, c.pos.z));
+out.extend_from_slice(&(chunks.len() as u32).to_le_bytes());
+
+for chunk in chunks {
+    out.extend_from_slice(&chunk.pos.x.to_le_bytes());
+    out.extend_from_slice(&chunk.pos.z.to_le_bytes());
+    // RLE
+    let mut runs: Vec<(u32, u16)> = Vec::new();
+    for &b in chunk.blocks() {
+        match runs.last_mut() {
+            Some((count, id)) if *id == b.0 => *count += 1,
+            _ => runs.push((1, b.0)),
+        }
+    }
+    out.extend_from_slice(&(runs.len() as u32).to_le_bytes());
+    for (count, id) in runs {
+        out.extend_from_slice(&count.to_le_bytes());
+        out.extend_from_slice(&id.to_le_bytes());
+    }
+}
+
+}
+
+fn write_player(out: &mut Vec<u8>, player: Option<&PlayerSave>) {
+// Seção do jogador (v2): flag + dados, ou só a flag zerada.
+match player {
+    None => out.push(0),
+    Some(player) => {
+        out.push(1);
+        let st = &player.survival;
+        out.push(match st.mode {
+            GameMode::Survival => 0,
+            GameMode::Creative => 1,
+        });
+        for v in [
+            st.health,
+            st.hunger,
+            st.saturation,
+            player.pos.x,
+            player.pos.y,
+            player.pos.z,
+            player.yaw,
+            player.pitch,
+            player.spawn.x,
+            player.spawn.y,
+            player.spawn.z,
+        ] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        out.push(st.inventory.selected.min(8) as u8);
+        for slot in st.inventory.slots.iter() {
+            write_slot(out, *slot);
+        }
+        // XP (v3).
+        for v in [st.experience.level, st.experience.points, st.experience.total] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        // Armadura, seed da mesa, fogo/ar e contador de usos (v5).
+        for piece in st.armor.iter() {
+            write_slot(out, *piece);
+        }
+        out.extend_from_slice(&st.enchant_seed.to_le_bytes());
+        out.extend_from_slice(&st.fire_timer.to_le_bytes());
+        out.extend_from_slice(&st.air_timer.to_le_bytes());
+        out.extend_from_slice(&st.use_counter.to_le_bytes());
+        // Efeitos de poção ativos (v14), com o tempo restante.
+        let effects: Vec<_> = st.effects.iter().collect();
+        out.push(effects.len().min(255) as u8);
+        for effect in effects {
+            out.push(effect.kind.id());
+            out.push(effect.amplifier);
+            out.extend_from_slice(&effect.remaining.to_le_bytes());
+            out.extend_from_slice(&effect.tick_accum.to_le_bytes());
+        }
+    }
+}
+
+}
+
+fn write_extras(out: &mut Vec<u8>, extras: &SaveExtras) {
+let furnaces = extras.furnaces;
+// Fornalhas (v3), ordenadas para o save ser determinístico.
+let mut furnace_list: Vec<(&IVec3, &FurnaceState)> = furnaces.iter().collect();
+furnace_list.sort_by_key(|(pos, _)| (pos.x, pos.y, pos.z));
+out.extend_from_slice(&(furnace_list.len() as u32).to_le_bytes());
+for (pos, furnace) in furnace_list {
+    for v in [pos.x, pos.y, pos.z] {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    for slot in [furnace.input, furnace.fuel, furnace.output] {
+        write_slot(out, slot);
+    }
+    for v in [
+        furnace.burn_remaining,
+        furnace.burn_total,
+        furnace.cook_progress,
+        furnace.xp_pending,
+    ] {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+}
+
+// Baús (v4), ordenados para o save ser determinístico.
+let mut chest_list: Vec<(&IVec3, &ChestState)> = extras.chests.iter().collect();
+chest_list.sort_by_key(|(pos, _)| (pos.x, pos.y, pos.z));
+out.extend_from_slice(&(chest_list.len() as u32).to_le_bytes());
+for (pos, chest) in chest_list {
+    for v in [pos.x, pos.y, pos.z] {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    for slot in chest.slots.iter() {
+        write_slot(out, *slot);
+    }
+}
+// Botões apertados (v4).
+let mut button_list: Vec<(&IVec3, &f32)> = extras.button_timers.iter().collect();
+button_list.sort_by_key(|(pos, _)| (pos.x, pos.y, pos.z));
+out.extend_from_slice(&(button_list.len() as u32).to_le_bytes());
+for (pos, left) in button_list {
+    for v in [pos.x, pos.y, pos.z] {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    out.extend_from_slice(&left.to_le_bytes());
+}
+
+// Mesas de encantamento e bigornas (v5), conteúdo por posição.
+let mut enchanting_list: Vec<(&IVec3, &EnchantingState)> = extras.enchanting.iter().collect();
+enchanting_list.sort_by_key(|(pos, _)| (pos.x, pos.y, pos.z));
+out.extend_from_slice(&(enchanting_list.len() as u32).to_le_bytes());
+for (pos, state) in enchanting_list {
+    for v in [pos.x, pos.y, pos.z] {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    write_slot(out, state.item);
+    write_slot(out, state.lapis);
+}
+let mut anvil_list: Vec<(&IVec3, &AnvilState)> = extras.anvils.iter().collect();
+anvil_list.sort_by_key(|(pos, _)| (pos.x, pos.y, pos.z));
+out.extend_from_slice(&(anvil_list.len() as u32).to_le_bytes());
+for (pos, state) in anvil_list {
+    for v in [pos.x, pos.y, pos.z] {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    write_slot(out, state.left);
+    write_slot(out, state.right);
+    let rename = state.rename.as_bytes();
+    out.push(rename.len().min(24) as u8);
+    out.extend_from_slice(&rename[..rename.len().min(24)]);
+}
+
+// Tech unificada (v7): máquinas e conduítes por posição, ordenados.
+let empty_tech = TechState::new();
+let tech = extras.tech.unwrap_or(&empty_tech);
+let mut machine_list: Vec<(&IVec3, &MachineState)> = tech.machines.iter().collect();
+machine_list.sort_by_key(|(pos, _)| (pos.x, pos.y, pos.z));
+out.extend_from_slice(&(machine_list.len() as u32).to_le_bytes());
+for (pos, machine) in machine_list {
+    for v in [pos.x, pos.y, pos.z] {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    out.push(match machine.kind {
+        MachineKind::Generator => 0,
+        MachineKind::Battery => 1,
+        MachineKind::Crusher => 2,
+        MachineKind::ElectricFurnace => 3,
+        MachineKind::Compressor => 4,
+        MachineKind::StorageController => 5,
+    });
+    out.push(machine.tier as u8);
+    for slot in [machine.input, machine.fuel, machine.output] {
+        write_slot(out, slot);
+    }
+    out.extend_from_slice(&machine.energy.to_le_bytes());
+    out.extend_from_slice(&machine.progress_ticks.to_le_bytes());
+    out.extend_from_slice(&machine.burn_remaining_ticks.to_le_bytes());
+    out.extend_from_slice(&machine.burn_total_ticks.to_le_bytes());
+    out.push(machine.fuse_burned as u8);
+}
+let mut conduit_list: Vec<(&IVec3, &ConduitState)> = tech.conduits.iter().collect();
+conduit_list.sort_by_key(|(pos, _)| (pos.x, pos.y, pos.z));
+out.extend_from_slice(&(conduit_list.len() as u32).to_le_bytes());
+for (pos, conduit) in conduit_list {
+    for v in [pos.x, pos.y, pos.z] {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    for face in conduit.faces {
+        out.push(face.mode as u8);
+        out.extend_from_slice(&face.filter.map(|f| f.0).unwrap_or(0).to_le_bytes());
+    }
+    write_slot(out, conduit.item_buffer);
+    match conduit.fluid_buffer {
+        None => {
+            out.push(0);
+            out.extend_from_slice(&0u32.to_le_bytes());
+        }
+        Some((kind, amount)) => {
+            out.push(match kind {
+                FluidKind::Water => 1,
+                FluidKind::Lava => 2,
+            });
+            out.extend_from_slice(&amount.to_le_bytes());
+        }
+    }
+    out.extend_from_slice(&conduit.item_cooldown.to_le_bytes());
+}
+
+    // Armazenamento digital (v8): drives, interfaces, CPUs, terminais.
+    let digital = &tech.digital;
+    let mut drive_list: Vec<(&IVec3, &DriveState)> = digital.drives.iter().collect();
+    drive_list.sort_by_key(|(pos, _)| (pos.x, pos.y, pos.z));
+    out.extend_from_slice(&(drive_list.len() as u32).to_le_bytes());
+    for (pos, drive) in drive_list {
+        for v in [pos.x, pos.y, pos.z] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        out.push(drive.cells.len().min(255) as u8);
+        for cell in &drive.cells {
+            out.push(cell.tier);
+            out.extend_from_slice(&(cell.contents.len() as u32).to_le_bytes());
+            for (item, count) in &cell.contents {
+                out.extend_from_slice(&item.0.to_le_bytes());
+                out.extend_from_slice(&count.to_le_bytes());
+            }
+        }
+    }
+    let mut interface_list: Vec<(&IVec3, &InterfaceState)> =
+        digital.interfaces.iter().collect();
+    interface_list.sort_by_key(|(pos, _)| (pos.x, pos.y, pos.z));
+    out.extend_from_slice(&(interface_list.len() as u32).to_le_bytes());
+    for (pos, interface) in interface_list {
+        for v in [pos.x, pos.y, pos.z] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        out.push(interface.mode as u8);
+        out.extend_from_slice(&interface.filter.map(|f| f.0).unwrap_or(0).to_le_bytes());
+        out.extend_from_slice(&interface.cooldown.to_le_bytes());
+        write_slot(out, interface.buffer);
+    }
+    let mut cpu_list: Vec<(&IVec3, &CpuState)> = digital.cpus.iter().collect();
+    cpu_list.sort_by_key(|(pos, _)| (pos.x, pos.y, pos.z));
+    out.extend_from_slice(&(cpu_list.len() as u32).to_le_bytes());
+    for (pos, cpu) in cpu_list {
+        for v in [pos.x, pos.y, pos.z] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        out.push(cpu.patterns.len().min(255) as u8);
+        for pattern in &cpu.patterns {
+            write_pattern(out, pattern);
+        }
+        match &cpu.job {
+            None => out.push(0),
+            Some(job) => {
+                out.push(1);
+                out.extend_from_slice(&job.output.0.to_le_bytes());
+                out.push(job.output_count);
+                out.extend_from_slice(&job.batches_left.to_le_bytes());
+                out.extend_from_slice(&job.progress_ticks.to_le_bytes());
+                write_amounts(out, &job.inputs);
+                write_amounts(out, &job.reserved);
+                match job.output_buffer {
+                    None => out.push(0),
+                    Some((item, count)) => {
+                        out.push(1);
+                        out.extend_from_slice(&item.0.to_le_bytes());
+                        out.extend_from_slice(&count.to_le_bytes());
+                    }
+                }
+                write_amounts(out, &job.missing);
+                // Etapas do plano recursivo (v9).
+                out.push(job.steps.len().min(255) as u8);
+                for step in job.steps.iter().take(255) {
+                    out.extend_from_slice(&step.output.0.to_le_bytes());
+                    out.push(step.output_count);
+                    out.extend_from_slice(&step.batches_left.to_le_bytes());
+                    out.extend_from_slice(&step.progress_ticks.to_le_bytes());
+                    write_amounts(out, &step.inputs);
+                    write_amounts(out, &step.reserved);
+                    match step.output_buffer {
+                        None => out.push(0),
+                        Some((item, count)) => {
+                            out.push(1);
+                            out.extend_from_slice(&item.0.to_le_bytes());
+                            out.extend_from_slice(&count.to_le_bytes());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut terminal_list: Vec<&IVec3> = digital.terminals.iter().collect();
+    terminal_list.sort_by_key(|pos| (pos.x, pos.y, pos.z));
+    out.extend_from_slice(&(terminal_list.len() as u32).to_le_bytes());
+    for pos in terminal_list {
+        for v in [pos.x, pos.y, pos.z] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+
+    // Cinética própria (v10): nós por posição, ordenados.
+    let mut kinetic_list: Vec<(&IVec3, &KineticNodeState)> =
+        tech.kinetic.nodes.iter().collect();
+    kinetic_list.sort_by_key(|(pos, _)| (pos.x, pos.y, pos.z));
+    out.extend_from_slice(&(kinetic_list.len() as u32).to_le_bytes());
+    for (pos, node) in kinetic_list {
+        for v in [pos.x, pos.y, pos.z] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        out.extend_from_slice(&node.crank_ticks.to_le_bytes());
+        write_slot(out, node.input);
+        write_slot(out, node.output);
+        out.extend_from_slice(&node.progress_ticks.to_le_bytes());
+        out.extend_from_slice(&node.progress_item.map(|i| i.0).unwrap_or(0).to_le_bytes());
+        out.push(node.belt_items.len().min(255) as u8);
+        for item in node.belt_items.iter().take(255) {
+            write_slot(out, Some(item.stack));
+            out.extend_from_slice(&item.progress.to_le_bytes());
+        }
+        write_slot(out, node.hopper_buffer);
+        out.extend_from_slice(&node.hopper_cooldown.to_le_bytes());
+        out.extend_from_slice(&node.angle.to_le_bytes());
+    }
+
+    // Vila/aldeões (v11): estado de materialização + aldeões/golem
+    // vivos, ordenados para o save ser determinístico.
+    let empty_state = VillageState::default();
+    let (village_state, village_mobs): (&VillageState, &[Mob]) = match &extras.village {
+        Some(v) => (v.state, v.mobs),
+        None => (&empty_state, &[]),
+    };
+    let mut spawned: Vec<(i32, i32, u8)> = village_state.spawned.iter().copied().collect();
+    spawned.sort();
+    out.extend_from_slice(&(spawned.len() as u32).to_le_bytes());
+    for (rx, rz, index) in spawned {
+        out.extend_from_slice(&rx.to_le_bytes());
+        out.extend_from_slice(&rz.to_le_bytes());
+        out.push(index);
+    }
+    let mut claimed: Vec<IVec3> = village_state.claimed_chests.iter().copied().collect();
+    claimed.sort_by_key(|pos| (pos.x, pos.y, pos.z));
+    out.extend_from_slice(&(claimed.len() as u32).to_le_bytes());
+    for pos in claimed {
+        for v in [pos.x, pos.y, pos.z] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+    let mut mobs: Vec<&Mob> = village_mobs
+        .iter()
+        .filter(|m| m.kind.is_village_mob() && m.health > 0.0)
+        .collect();
+    mobs.sort_by_key(|m| m.id);
+    out.extend_from_slice(&(mobs.len() as u32).to_le_bytes());
+    for mob in mobs {
+        out.push(match mob.kind {
+            MobKind::Golem => 1,
+            _ => 0,
+        });
+        out.extend_from_slice(&mob.id.to_le_bytes());
+        for v in [mob.pos.x, mob.pos.y, mob.pos.z, mob.vel.x, mob.vel.y, mob.vel.z] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        out.extend_from_slice(&mob.yaw.to_le_bytes());
+        out.extend_from_slice(&mob.health.to_le_bytes());
+        match mob.home_center {
+            Some(center) => {
+                out.push(1);
+                for v in [center.x, center.y, center.z] {
+                    out.extend_from_slice(&v.to_le_bytes());
+                }
+            }
+            None => out.push(0),
+        }
+        if mob.kind == MobKind::Villager {
+            let data = mob.villager.unwrap_or(VillagerData::new(
+                None,
+                IVec3::new(0, 0, 0),
+                IVec3::new(0, 0, 0),
+                IVec3::new(0, 0, 0),
+                IVec3::new(0, 0, 0),
+            ));
+            out.push(data.profession.map(|p| p.id() + 1).unwrap_or(0));
+            out.push(data.level);
+            out.extend_from_slice(&data.xp.to_le_bytes());
+            for pos in [data.home, data.bed, data.workstation, data.village_center] {
+                for v in [pos.x, pos.y, pos.z] {
+                    out.extend_from_slice(&v.to_le_bytes());
+                }
+            }
+            out.extend_from_slice(&data.uses);
+            out.extend_from_slice(&data.restock_timer.to_le_bytes());
+        }
+    }
+
+    // Progressão final (v12): chefe derrotado/saída/cristais/chefe vivo.
+    let default_endgame = EndgameState::default();
+    let endgame = extras.endgame.unwrap_or(&default_endgame);
+    out.push(endgame.boss_defeated as u8);
+    out.push(endgame.exit_portal_built as u8);
+    out.extend_from_slice(&endgame.crystal_mask.to_le_bytes());
+    match &endgame.boss {
+        Some(boss) if boss.health > 0.0 && !endgame.boss_defeated => {
+            out.push(1);
+            for v in [
+                boss.health,
+                boss.pos.x,
+                boss.pos.y,
+                boss.pos.z,
+                boss.vel.x,
+                boss.vel.y,
+                boss.vel.z,
+                boss.yaw,
+                boss.phase_timer,
+                boss.angle,
+            ] {
+                out.extend_from_slice(&v.to_le_bytes());
+            }
+            out.push(boss.phase.id());
+        }
+        _ => out.push(0),
+    }
+    // Baús de estrutura entregues (v13), ordenados (save determinístico).
+    let empty_structures = StructureState::default();
+    let structures = extras.structures.unwrap_or(&empty_structures);
+    let mut delivered: Vec<&IVec3> = structures.delivered.iter().collect();
+    delivered.sort_by_key(|pos| (pos.x, pos.y, pos.z));
+    out.extend_from_slice(&(delivered.len() as u32).to_le_bytes());
+    for pos in delivered {
+        for v in [pos.x, pos.y, pos.z] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+    // Suportes de poções (v14), ordenados (save determinístico).
+    let empty_brewing = HashMap::new();
+    let brewing = extras.brewing.unwrap_or(&empty_brewing);
+    let mut brewing_list: Vec<(&IVec3, &BrewingStandState)> = brewing.iter().collect();
+    brewing_list.sort_by_key(|(pos, _)| (pos.x, pos.y, pos.z));
+    out.extend_from_slice(&(brewing_list.len() as u32).to_le_bytes());
+    for (pos, stand) in brewing_list {
+        for v in [pos.x, pos.y, pos.z] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        write_slot(out, stand.ingredient);
+        write_slot(out, stand.fuel);
+        for bottle in stand.bottles {
+            write_slot(out, bottle);
+        }
+        out.push(stand.fuel_charges);
+        out.extend_from_slice(&stand.brew_remaining.to_le_bytes());
+    }
+    // Chefe wither vivo (v15): flag + estado para retomar a luta.
+    match extras.wither {
+        Some(boss) if boss.health > 0.0 => {
+            out.push(1);
+            for v in [
+                boss.health,
+                boss.pos.x,
+                boss.pos.y,
+                boss.pos.z,
+                boss.vel.x,
+                boss.vel.y,
+                boss.vel.z,
+                boss.yaw,
+                boss.charge_timer,
+            ] {
+                out.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+        _ => out.push(0),
+    }
+    // Faróis (v15), ordenados: posição, efeito (255 = nenhum) e
+    // regeneração secundária.
+    let empty_beacons = HashMap::new();
+    let beacons = extras.beacons.unwrap_or(&empty_beacons);
+    let mut beacon_list: Vec<(&IVec3, &crate::beacon::BeaconState)> = beacons.iter().collect();
+    beacon_list.sort_by_key(|(pos, _)| (pos.x, pos.y, pos.z));
+    out.extend_from_slice(&(beacon_list.len() as u32).to_le_bytes());
+    for (pos, state) in beacon_list {
+        for v in [pos.x, pos.y, pos.z] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        out.push(state.effect.map(|e| e.id()).unwrap_or(255));
+        out.push(state.secondary_regen as u8);
+    }
+}
+
+fn write_amounts(out: &mut Vec<u8>, amounts: &[(ItemId, u32)]) {
+    out.push(amounts.len().min(255) as u8);
+    for (item, count) in amounts.iter().take(255) {
+        out.extend_from_slice(&item.0.to_le_bytes());
+        out.extend_from_slice(&count.to_le_bytes());
+    }
+}
+
+fn write_pattern(out: &mut Vec<u8>, pattern: &Pattern) {
+    out.extend_from_slice(&pattern.output.0.to_le_bytes());
+    out.push(pattern.output_count);
+    write_amounts(out, &pattern.inputs);
+}
+
+/// IDs ambíguos de save antigo: (número gravado, item de bloco novo).
+/// O material de mesmo número é o próprio número (ficou onde estava).
+const LEGACY_AMBIGUOUS: [(u16, u16); 6] = [
+    (108, 400), // barra de ferro x estante de livros
+    (109, 401), // barra de cobre x mesa de encantamento
+    (110, 402), // barra de ouro x bigorna
+    (113, 403), // trigo x obsidiana
+    (114, 404), // sementes x cana-de-açúcar
+    (115, 405), // muda x bloco de ferro
+];
+
+/// Resgata padrão de save antigo (v8 ou menos) casando saída +
+/// ingredientes agregados com as receitas conhecidas nas duas
+/// interpretações de cada ID ambíguo. Só troca se exatamente uma
+/// interpretação casa com uma receita; senão fica o material
+/// (resolução padrão documentada no topo do módulo).
+fn migrate_legacy_pattern(version: u32, pattern: Pattern) -> Pattern {
+    if version >= 9 {
+        return pattern;
+    }
+    let ambiguous: Vec<u16> = LEGACY_AMBIGUOUS
+        .iter()
+        .map(|(old, _)| *old)
+        .filter(|old| {
+            pattern.output.0 == *old || pattern.inputs.iter().any(|(item, _)| item.0 == *old)
+        })
+        .collect();
+    if ambiguous.is_empty() {
+        return pattern;
+    }
+    let recipes = crate::crafting::recipes();
+    let mut matches: Vec<Pattern> = Vec::new();
+    for mask in 0..(1u32 << ambiguous.len()) {
+        let map = |id: ItemId| -> ItemId {
+            for (i, old) in ambiguous.iter().enumerate() {
+                if id.0 == *old && mask & (1 << i) != 0 {
+                    let new = LEGACY_AMBIGUOUS
+                        .iter()
+                        .find(|(o, _)| o == old)
+                        .map(|(_, n)| *n)
+                        .unwrap_or(*old);
+                    return ItemId(new);
+                }
+            }
+            id
+        };
+        let candidate = Pattern {
+            output: map(pattern.output),
+            output_count: pattern.output_count,
+            inputs: pattern
+                .inputs
+                .iter()
+                .map(|(item, count)| (map(*item), *count))
+                .collect(),
+        };
+        let is_recipe = recipes.iter().any(|recipe| {
+            if recipe.output != candidate.output
+                || recipe.output_count != candidate.output_count
+            {
+                return false;
+            }
+            let mut needed: Vec<(ItemId, u32)> = Vec::new();
+            let cells: Vec<ItemId> = if recipe.is_shapeless() {
+                recipe.ingredients.clone()
+            } else {
+                recipe.pattern.iter().flatten().copied().collect()
+            };
+            for item in cells {
+                match needed.iter_mut().find(|(i, _)| *i == item) {
+                    Some((_, n)) => *n += 1,
+                    None => needed.push((item, 1)),
+                }
+            }
+            needed.sort();
+            let mut have = candidate.inputs.clone();
+            have.sort();
+            needed == have
+        });
+        if is_recipe && !matches.contains(&candidate) {
+            matches.push(candidate);
+        }
+    }
+    if matches.len() == 1 {
+        matches.remove(0)
+    } else {
+        pattern
+    }
+}
+
+struct Reader<'a> {
+    data: &'a [u8],
+    at: usize,
+}
+impl<'a> Reader<'a> {
+    fn take(&mut self, n: usize) -> Result<&'a [u8], SaveError> {
+        let end = self.at.checked_add(n).ok_or(SaveError::Truncated)?;
+        let slice = self.data.get(self.at..end).ok_or(SaveError::Truncated)?;
+        self.at = end;
+        Ok(slice)
+    }
+    fn u32(&mut self) -> Result<u32, SaveError> {
+        Ok(u32::from_le_bytes(self.take(4)?.try_into().unwrap()))
+    }
+    fn i32(&mut self) -> Result<i32, SaveError> {
+        Ok(i32::from_le_bytes(self.take(4)?.try_into().unwrap()))
+    }
+    fn u64(&mut self) -> Result<u64, SaveError> {
+        Ok(u64::from_le_bytes(self.take(8)?.try_into().unwrap()))
+    }
+    fn u16(&mut self) -> Result<u16, SaveError> {
+        Ok(u16::from_le_bytes(self.take(2)?.try_into().unwrap()))
+    }
+    fn u8(&mut self) -> Result<u8, SaveError> {
+        Ok(self.take(1)?[0])
+    }
+    fn f32(&mut self) -> Result<f32, SaveError> {
+        Ok(f32::from_le_bytes(self.take(4)?.try_into().unwrap()))
+    }
+    /// Posição de bloco persistida, já com o deslocamento de
+    /// migração em Y (`dy` = +96 vindo da v15 ou menos, 0 na v16).
+    /// Toda posição lida do arquivo passa por aqui — é o que garante
+    /// que nenhum extra fique para trás na migração.
+    fn ivec3(&mut self, dy: i32) -> Result<IVec3, SaveError> {
+        Ok(IVec3::new(self.i32()?, self.i32()? + dy, self.i32()?))
+    }
+    /// Posição contínua persistida (jogador, aldeão, chefes), com o
+    /// mesmo deslocamento. Velocidade NÃO passa por aqui: lê f32
+    /// cru, porque velocidade não é posição.
+    fn vec3_pos(&mut self, dy: i32) -> Result<Vec3, SaveError> {
+        Ok(Vec3::new(self.f32()?, self.f32()? + dy as f32, self.f32()?))
+    }
+    fn slot(&mut self, version: u32) -> Result<Option<ItemStack>, SaveError> {
+        let item = ItemId(self.u16()?);
+        let count = self.u8()?;
+        let durability_raw = self.u16()?;
+        let (enchants, name) = if version >= 5 {
+            let packed = self.u32()?;
+            let name_len = self.u8()? as usize;
+            let name_bytes = self.take(name_len)?;
+            let name = std::str::from_utf8(name_bytes).ok().and_then(ItemName::new);
+            (EnchantSet::unpack(packed), name)
+        } else {
+            (EnchantSet::new(), None)
+        };
+        if item.is_none() || count == 0 {
+            return Ok(None);
+        }
+        Ok(Some(ItemStack {
+            item,
+            count,
+            durability: if durability_raw == 0xFFFF { None } else { Some(durability_raw) },
+            enchants,
+            name,
+        }))
+    }
+    fn amounts(&mut self) -> Result<Vec<(ItemId, u32)>, SaveError> {
+        let count = self.u8()?;
+        let mut out = Vec::new();
+        for _ in 0..count {
+            let item = ItemId(self.u16()?);
+            let amount = self.u32()?;
+            if !item.is_none() && amount > 0 {
+                out.push((item, amount));
+            }
+        }
+        Ok(out)
+    }
+    fn pattern(&mut self, version: u32) -> Result<Pattern, SaveError> {
+        let output = ItemId(self.u16()?);
+        let output_count = self.u8()?;
+        let inputs = self.amounts()?;
+        Ok(migrate_legacy_pattern(version, Pattern { output, output_count, inputs }))
+    }
+}
+
+pub fn world_from_bytes(data: &[u8]) -> Result<World, SaveError> {
+    Ok(game_from_bytes(data)?.world)
+}
+
+pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
+    if data.len() < 4 + 4 {
+        return Err(SaveError::Truncated);
+    }
+    let (body, crc_bytes) = data.split_at(data.len() - 4);
+    let expected = u32::from_le_bytes(crc_bytes.try_into().unwrap());
+    if crc32(body) != expected {
+        return Err(SaveError::ChecksumMismatch);
+    }
+
+    let mut r = Reader { data: body, at: 0 };
+    if r.take(4)? != MAGIC {
+        return Err(SaveError::BadMagic);
+    }
+    let version = r.u32()?;
+    if !(1..=SAVE_VERSION_ECO).contains(&version) {
+        return Err(SaveError::UnsupportedVersion(version));
+    }
+    // Migração v16: save antigo tinha altura 128; chunks e toda
+    // posição Y sobem +96 (ver migrate_legacy_chunk_blocks).
+    let dy = migration_dy(version);
+    let seed = r.u64()?;
+    // v6: seed é a base e vem o id da dimensão ativa; antes, a seed
+    // era a do mundo principal mesmo.
+    let (base_seed, dimension) = if version >= 6 {
+        let dim = Dimension::from_id(r.u8()?).ok_or(SaveError::CorruptChunk)?;
+        (seed, dim)
+    } else {
+        (seed, Dimension::Overworld)
+    };
+    let mut world = World::new_dimension(base_seed, dimension);
+    read_chunks_into(&mut r, &mut world, version)?;
+    // Jogador: só existe na v2 com a flag ligada; v1 volta padrão.
+    let mut player = None;
+    if version >= 2 && r.u8()? == 1 {
+        let mode = if r.u8()? == 1 { GameMode::Creative } else { GameMode::Survival };
+        let health = r.f32()?;
+        let hunger = r.f32()?;
+        let saturation = r.f32()?;
+        let pos = r.vec3_pos(dy)?;
+        let yaw = r.f32()?;
+        let pitch = r.f32()?;
+        let spawn = r.vec3_pos(dy)?;
+        let selected = (r.u8()? as usize).min(8);
+        let mut inventory = Inventory::new();
+        inventory.selected = selected;
+        for slot in inventory.slots.iter_mut().take(INVENTORY_SLOTS) {
+            *slot = r.slot(version)?;
+        }
+        let mut survival = SurvivalState::new();
+        survival.mode = mode;
+        survival.health = health;
+        survival.hunger = hunger;
+        survival.saturation = saturation;
+        survival.inventory = inventory;
+        if version >= 3 {
+            survival.experience.level = r.u32()?;
+            survival.experience.points = r.u32()?;
+            survival.experience.total = r.u32()?;
+        }
+        if version >= 5 {
+            for piece in survival.armor.iter_mut() {
+                *piece = r.slot(version)?;
+            }
+            survival.enchant_seed = r.u64()?;
+            survival.fire_timer = r.f32()?;
+            survival.air_timer = r.f32()?;
+            survival.use_counter = r.u64()?;
+        }
+        if version >= 14 {
+            let count = r.u8()?;
+            for _ in 0..count {
+                let kind = EffectKind::from_id(r.u8()?);
+                let amplifier = r.u8()?;
+                let remaining = r.f32()?;
+                let tick_accum = r.f32()?;
+                if let Some(kind) = kind {
+                    if remaining > 0.0 && !kind.is_instant() {
+                        survival
+                            .effects
+                            .restore(kind, amplifier, remaining, tick_accum);
+                    }
+                }
+            }
+        }
+        player = Some(PlayerSave { pos, yaw, pitch, spawn, survival });
+    }
+
+    let (furnaces, chests, button_timers, enchanting, anvils, tech, village_state, village_mobs, endgame, structures, brewing, wither, beacons) =
+        read_extras(&mut r, version)?;
+    // Dimensões inativas: v12 traz contagem + seções; v6–v11 trazem
+    // uma seção só; v5 ou menos nenhuma (nascem novas na casca).
+    let mut others: Vec<DimensionSave> = Vec::new();
+    if version >= 12 {
+        let count = r.u8()?;
+        for _ in 0..count {
+            let other_dim = Dimension::from_id(r.u8()?).ok_or(SaveError::CorruptChunk)?;
+            let mut other_world = World::new_dimension(base_seed, other_dim);
+            read_chunks_into(&mut r, &mut other_world, version)?;
+            let (furnaces, chests, button_timers, enchanting, anvils, tech, village_state, village_mobs, endgame, structures, brewing, wither, beacons) =
+                read_extras(&mut r, version)?;
+            others.push(DimensionSave {
+                dimension: other_dim,
+                world: other_world,
+                furnaces,
+                chests,
+                button_timers,
+                enchanting,
+                anvils,
+                tech,
+                village_state,
+                village_mobs,
+                endgame,
+                structures,
+                brewing,
+                wither,
+                beacons,
+            });
+        }
+    } else if version >= 6 {
+        let other_dim = Dimension::from_id(r.u8()?).ok_or(SaveError::CorruptChunk)?;
+        let mut other_world = World::new_dimension(base_seed, other_dim);
+        read_chunks_into(&mut r, &mut other_world, version)?;
+        let (furnaces, chests, button_timers, enchanting, anvils, tech, village_state, village_mobs, endgame, structures, brewing, wither, beacons) =
+            read_extras(&mut r, version)?;
+        others.push(DimensionSave {
+            dimension: other_dim,
+            world: other_world,
+            furnaces,
+            chests,
+            button_timers,
+            enchanting,
+            anvils,
+            tech,
+            village_state,
+            village_mobs,
+            endgame,
+            structures,
+            brewing,
+            wither,
+            beacons,
+        });
+    }
+    // Clima global: só na v13; save antigo nasce limpo da seed base.
+    let weather = if version >= 13 {
+        let kind = WeatherKind::from_id(r.u8()?);
+        let remaining = r.f32()?;
+        let rng = r.u64()?;
+        Weather::from_save(kind, remaining, rng)
+    } else {
+        Weather::new(base_seed)
+    };
+    // Ecossistema: só na v17; save antigo abre sem estado ecológico
+    // (mundo antigo sem ecossistema abre normal, migração segura).
+    let ecossistema = if version >= SAVE_VERSION_ECO {
+        if r.u8()? == 1 {
+            let len = r.u32()? as usize;
+            if len > 48 * 1024 * 1024 {
+                return Err(SaveError::CorruptChunk);
+            }
+            let bytes = r.take(len)?;
+            Some(String::from_utf8(bytes.to_vec()).map_err(|_| SaveError::CorruptChunk)?)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    Ok(SaveGame {
+        base_seed,
+        dimension,
+        world,
+        player,
+        furnaces,
+        chests,
+        button_timers,
+        enchanting,
+        anvils,
+        tech,
+        village_state,
+        village_mobs,
+        endgame,
+        structures,
+        brewing,
+        wither,
+        beacons,
+        weather,
+        ecossistema,
+        versao: version,
+        others,
+    })
+}
+
+fn read_chunks_into(r: &mut Reader, world: &mut World, version: u32) -> Result<(), SaveError> {
+    let chunk_count = r.u32()?;
+    // Volume esperado do RLE conforme a versão: v16 já guarda o
+    // chunk alto (65536); v15 ou menos guardava o baixo (32768) e
+    // migra na conversão abaixo.
+    let expected_volume = if version >= 16 {
+        Chunk::volume()
+    } else {
+        LEGACY_CHUNK_VOLUME
+    };
+
+    for _ in 0..chunk_count {
+        let pos = ChunkPos::new(r.i32()?, r.i32()?);
+        let run_count = r.u32()?;
+        let mut blocks: Vec<BlockId> = Vec::with_capacity(expected_volume);
+        for _ in 0..run_count {
+            let count = r.u32()? as usize;
+            let id = BlockId(r.u16()?);
+            if blocks.len() + count > expected_volume {
+                return Err(SaveError::CorruptChunk);
+            }
+            blocks.extend(std::iter::repeat_n(id, count));
+        }
+        if blocks.len() != expected_volume {
+            return Err(SaveError::CorruptChunk);
+        }
+        let chunk = if version >= 16 {
+            Chunk::from_blocks(pos, blocks).ok_or(SaveError::CorruptChunk)?
+        } else {
+            // Migração: o conteúdo antigo pousa em y96..223. No
+            // mundo principal o subsolo y0..95 vem de um chunk
+            // gerado agora da seed desta dimensão (world.seed já é
+            // a seed derivada da dimensão); infernal/final nascem
+            // com ar embaixo. O chunk continua "editado", então o
+            // subsolo gerado fica gravado no próximo save e não
+            // regenera diferente depois.
+            let generated = if world.dimension == Dimension::Overworld {
+                Some(crate::generation::generate_chunk(world.seed, pos))
+            } else {
+                None
+            };
+            let migrated = migrate_legacy_chunk_blocks(
+                &blocks,
+                world.dimension,
+                generated.as_ref().map(|chunk| chunk.blocks()),
+            )
+            .ok_or(SaveError::CorruptChunk)?;
+            if migrated.len() == Chunk::volume() {
+                Chunk::from_blocks(pos, migrated).ok_or(SaveError::CorruptChunk)?
+            } else {
+                // Transitório de integração: enquanto a frente
+                // principal não sobe WORLD_HEIGHT para 256, o
+                // Chunk ainda tem o volume antigo e não cabe o
+                // migrado inteiro. Monta pelo que cabe (o subsolo
+                // e a parte baixa do conteúdo deslocado) em vez de
+                // recusar o save; com a altura nova este ramo some
+                // sozinho, porque os volumes passam a coincidir.
+                let mut chunk = Chunk::new(pos);
+                for (index, block) in migrated.iter().enumerate() {
+                    let y = (index / (16 * 16)) as i32;
+                    let z = ((index / 16) % 16) as i32;
+                    let x = (index % 16) as i32;
+                    chunk.set(x, y, z, *block);
+                }
+                chunk.edited = true;
+                chunk
+            }
+        };
+        world.insert_chunk(chunk);
+    }
+
+    Ok(())
+}
+
+#[allow(clippy::type_complexity)]
+fn read_extras(
+    r: &mut Reader,
+    version: u32,
+) -> Result<
+    (
+        HashMap<IVec3, FurnaceState>,
+        HashMap<IVec3, ChestState>,
+        HashMap<IVec3, f32>,
+        HashMap<IVec3, EnchantingState>,
+        HashMap<IVec3, AnvilState>,
+        TechState,
+        VillageState,
+        Vec<Mob>,
+        EndgameState,
+        StructureState,
+        HashMap<IVec3, BrewingStandState>,
+        Option<crate::wither::WitherBoss>,
+        HashMap<IVec3, crate::beacon::BeaconState>,
+    ),
+    SaveError,
+> {
+// Migração v16: toda posição Y lida aqui sobe +96 vindo de save
+// antigo (r.ivec3(dy) / r.vec3_pos(dy)); velocidades e demais
+// escalares leem crus. Auditoria das posições desta função:
+// fornalhas, baús, botões, mesas, bigornas, máquinas, conduítes,
+// drives, interfaces, CPUs, terminais, nós cinéticos, baús de vila
+// entregues, aldeão/golem (pos, home_center, home, bed,
+// workstation, village_center), dragão (pos), baús de estrutura
+// entregues, suportes de poções, wither (pos) e faróis.
+let dy = migration_dy(version);
+// Fornalhas: só na v3; v1/v2 voltam sem nenhuma.
+let mut furnaces = HashMap::new();
+if version >= 3 {
+    let count = r.u32()?;
+    for _ in 0..count {
+        let pos = r.ivec3(dy)?;
+        let mut slots = [None, None, None];
+        for slot in slots.iter_mut() {
+            *slot = r.slot(version)?;
+        }
+        furnaces.insert(
+            pos,
+            FurnaceState {
+                input: slots[0],
+                fuel: slots[1],
+                output: slots[2],
+                burn_remaining: r.f32()?,
+                burn_total: r.f32()?,
+                cook_progress: r.f32()?,
+                xp_pending: r.f32()?,
+            },
+        );
+    }
+}
+// Baús e botões: só na v4; saves antigos voltam vazios.
+let mut chests = HashMap::new();
+let mut button_timers = HashMap::new();
+if version >= 4 {
+    let count = r.u32()?;
+    for _ in 0..count {
+        let pos = r.ivec3(dy)?;
+        let mut chest = ChestState::new();
+        for slot in chest.slots.iter_mut() {
+            *slot = r.slot(version)?;
+        }
+        chests.insert(pos, chest);
+    }
+    let count = r.u32()?;
+    for _ in 0..count {
+        let pos = r.ivec3(dy)?;
+        let left = r.f32()?;
+        if left > 0.0 {
+            button_timers.insert(pos, left);
+        }
+    }
+}
+// Mesas e bigornas: só na v5.
+let mut enchanting = HashMap::new();
+let mut anvils = HashMap::new();
+if version >= 5 {
+    let count = r.u32()?;
+    for _ in 0..count {
+        let pos = r.ivec3(dy)?;
+        let item = r.slot(version)?;
+        let lapis = r.slot(version)?;
+        enchanting.insert(pos, EnchantingState { item, lapis });
+    }
+    let count = r.u32()?;
+    for _ in 0..count {
+        let pos = r.ivec3(dy)?;
+        let left = r.slot(version)?;
+        let right = r.slot(version)?;
+        let rename_len = r.u8()? as usize;
+        let rename = String::from_utf8_lossy(r.take(rename_len)?).into_owned();
+        anvils.insert(pos, AnvilState { left, right, rename });
+    }
+}
+// Tech unificada: só na v7; save antigo nasce vazia.
+let mut tech = TechState::new();
+if version >= 7 {
+    let count = r.u32()?;
+    for _ in 0..count {
+        let pos = r.ivec3(dy)?;
+        let kind = match r.u8()? {
+            0 => MachineKind::Generator,
+            1 => MachineKind::Battery,
+            2 => MachineKind::Crusher,
+            3 => MachineKind::ElectricFurnace,
+            4 => MachineKind::Compressor,
+            5 => MachineKind::StorageController,
+            _ => return Err(SaveError::CorruptChunk),
+        };
+        let tier = VoltageTier::from_u8(r.u8()?);
+        let input = r.slot(version)?;
+        let fuel = r.slot(version)?;
+        let output = r.slot(version)?;
+        let mut machine = MachineState::new(kind, tier);
+        machine.input = input;
+        machine.fuel = fuel;
+        machine.output = output;
+        machine.energy = r.u64()?;
+        machine.progress_ticks = r.u32()?;
+        machine.burn_remaining_ticks = r.u32()?;
+        machine.burn_total_ticks = r.u32()?;
+        machine.fuse_burned = r.u8()? != 0;
+        tech.machines.insert(pos, machine);
+    }
+    let count = r.u32()?;
+    for _ in 0..count {
+        let pos = r.ivec3(dy)?;
+        let mut conduit = ConduitState::new();
+        for face in conduit.faces.iter_mut() {
+            *face = FaceConfig {
+                mode: FaceMode::from_u8(r.u8()?),
+                filter: match r.u16()? {
+                    0 => None,
+                    id => Some(ItemId(id)),
+                },
+            };
+        }
+        conduit.item_buffer = r.slot(version)?;
+        let fluid_kind = r.u8()?;
+        let fluid_amount = r.u32()?;
+        conduit.fluid_buffer = match fluid_kind {
+            1 => Some((FluidKind::Water, fluid_amount)),
+            2 => Some((FluidKind::Lava, fluid_amount)),
+            _ => None,
+        };
+        conduit.item_cooldown = r.u32()?;
+        tech.conduits.insert(pos, conduit);
+    }
+}
+
+    // Armazenamento digital: só na v8; save antigo nasce vazio.
+    if version >= 8 {
+        let count = r.u32()?;
+        for _ in 0..count {
+            let pos = r.ivec3(dy)?;
+            let mut drive = DriveState::new();
+            let cells = r.u8()?;
+            for _ in 0..cells {
+                let mut cell = StorageCell::new(r.u8()?);
+                let entries = r.u32()?;
+                for _ in 0..entries {
+                    let item = ItemId(r.u16()?);
+                    let amount = r.u32()?;
+                    if !item.is_none() && amount > 0 {
+                        cell.contents.insert(item, amount);
+                    }
+                }
+                drive.cells.push(cell);
+            }
+            tech.digital.drives.insert(pos, drive);
+        }
+        let count = r.u32()?;
+        for _ in 0..count {
+            let pos = r.ivec3(dy)?;
+            let mode = InterfaceMode::from_u8(r.u8()?);
+            let filter = match r.u16()? {
+                0 => None,
+                id => Some(ItemId(id)),
+            };
+            let cooldown = r.u32()?;
+            let buffer = r.slot(version)?;
+            tech.digital.interfaces.insert(
+                pos,
+                InterfaceState { mode, filter, cooldown, buffer },
+            );
+        }
+        let count = r.u32()?;
+        for _ in 0..count {
+            let pos = r.ivec3(dy)?;
+            let mut cpu = CpuState::new();
+            let patterns = r.u8()?;
+            for _ in 0..patterns {
+                cpu.patterns.push(r.pattern(version)?);
+            }
+            if r.u8()? != 0 {
+                let output = ItemId(r.u16()?);
+                let output_count = r.u8()?;
+                let batches_left = r.u32()?;
+                let progress_ticks = r.u32()?;
+                let inputs = r.amounts()?;
+                let reserved = r.amounts()?;
+                let output_buffer = if r.u8()? != 0 {
+                    Some((ItemId(r.u16()?), r.u32()?))
+                } else {
+                    None
+                };
+                let missing = r.amounts()?;
+                // v9: etapas do plano recursivo. v8 ou menos: o
+                // trabalho era de um nível só e vira etapa única,
+                // com saída/ingredientes resgatados como no padrão.
+                let (output, inputs, steps) = if version >= 9 {
+                    let step_count = r.u8()?;
+                    let mut steps = Vec::new();
+                    for _ in 0..step_count {
+                        let step_output = ItemId(r.u16()?);
+                        let step_output_count = r.u8()?;
+                        let step_batches = r.u32()?;
+                        let step_progress = r.u32()?;
+                        let step_inputs = r.amounts()?;
+                        let step_reserved = r.amounts()?;
+                        let step_buffer = if r.u8()? != 0 {
+                            Some((ItemId(r.u16()?), r.u32()?))
+                        } else {
+                            None
+                        };
+                        steps.push(CraftStep {
+                            output: step_output,
+                            output_count: step_output_count,
+                            inputs: step_inputs,
+                            batches_left: step_batches,
+                            progress_ticks: step_progress,
+                            reserved: step_reserved,
+                            output_buffer: step_buffer,
+                        });
+                    }
+                    (output, inputs, steps)
+                } else {
+                    let migrated = migrate_legacy_pattern(
+                        version,
+                        Pattern { output, output_count, inputs: inputs.clone() },
+                    );
+                    let steps = if batches_left > 0 || output_buffer.is_some() {
+                        vec![CraftStep {
+                            output: migrated.output,
+                            output_count,
+                            inputs: migrated.inputs.clone(),
+                            batches_left,
+                            progress_ticks,
+                            reserved: reserved.clone(),
+                            output_buffer,
+                        }]
+                    } else {
+                        Vec::new()
+                    };
+                    (migrated.output, migrated.inputs, steps)
+                };
+                let mut job = CraftJob {
+                    output,
+                    output_count,
+                    inputs,
+                    batches_left,
+                    progress_ticks,
+                    reserved,
+                    output_buffer,
+                    missing,
+                    steps,
+                };
+                job.sync_mirror();
+                cpu.job = Some(job);
+            }
+            tech.digital.cpus.insert(pos, cpu);
+        }
+        let count = r.u32()?;
+        for _ in 0..count {
+            let pos = r.ivec3(dy)?;
+            tech.digital.terminals.insert(pos);
+        }
+    }
+    // Cinética própria: só na v10; save antigo nasce vazia.
+    if version >= 10 {
+        let count = r.u32()?;
+        for _ in 0..count {
+            let pos = r.ivec3(dy)?;
+            let mut node = KineticNodeState::default();
+            node.crank_ticks = r.u32()?;
+            node.input = r.slot(version)?;
+            node.output = r.slot(version)?;
+            node.progress_ticks = r.f32()?;
+            node.progress_item = match r.u16()? {
+                0 => None,
+                id => Some(ItemId(id)),
+            };
+            let belt_count = r.u8()?;
+            for _ in 0..belt_count {
+                if let Some(stack) = r.slot(version)? {
+                    let progress = r.f32()?;
+                    node.belt_items.push(BeltItem {
+                        stack,
+                        progress: progress.clamp(0.0, 0.99),
+                    });
+                } else {
+                    let _ = r.f32()?;
+                }
+            }
+            node.hopper_buffer = r.slot(version)?;
+            node.hopper_cooldown = r.u32()?;
+            node.angle = r.f32()?;
+            tech.kinetic.nodes.insert(pos, node);
+        }
+    }
+    // Vila/aldeões: só na v11; save antigo nasce sem população (a vila
+    // materializa quando o jogador chegar perto).
+    let mut village_state = VillageState::default();
+    let mut village_mobs: Vec<Mob> = Vec::new();
+    if version >= 11 {
+        let count = r.u32()?;
+        for _ in 0..count {
+            let rx = r.i32()?;
+            let rz = r.i32()?;
+            let index = r.u8()?;
+            village_state.spawned.insert((rx, rz, index));
+        }
+        let count = r.u32()?;
+        for _ in 0..count {
+            village_state
+                .claimed_chests
+                .insert(r.ivec3(dy)?);
+        }
+        let count = r.u32()?;
+        for _ in 0..count {
+            let kind = if r.u8()? == 1 { MobKind::Golem } else { MobKind::Villager };
+            let id = r.u64()?;
+            let pos = r.vec3_pos(dy)?;
+            let vel = Vec3::new(r.f32()?, r.f32()?, r.f32()?);
+            let yaw = r.f32()?;
+            let health = r.f32()?;
+            let home_center = if r.u8()? != 0 {
+                Some(r.ivec3(dy)?)
+            } else {
+                None
+            };
+            let mut mob = Mob::new(kind, pos, id);
+            mob.id = id;
+            mob.vel = vel;
+            mob.yaw = yaw;
+            mob.health = health;
+            mob.home_center = home_center;
+            if kind == MobKind::Villager {
+                let profession = match r.u8()? {
+                    0 => None,
+                    n => Profession::from_id(n - 1),
+                };
+                let level = r.u8()?.clamp(1, 5);
+                let xp = r.u32()?;
+                let mut positions = [IVec3::new(0, 0, 0); 4];
+                for slot in positions.iter_mut() {
+                    *slot = r.ivec3(dy)?;
+                }
+                let mut uses = [0u8; OFFERS_PER_PROFESSION];
+                for slot in uses.iter_mut() {
+                    *slot = r.u8()?;
+                }
+                let restock_timer = r.f32()?;
+                mob.villager = Some(VillagerData {
+                    profession,
+                    level,
+                    xp,
+                    home: positions[0],
+                    bed: positions[1],
+                    workstation: positions[2],
+                    village_center: positions[3],
+                    uses,
+                    restock_timer,
+                    target: None,
+                });
+            }
+            if mob.health > 0.0 {
+                village_mobs.push(mob);
+            }
+        }
+    }
+    // Progressão final: só na v12; save antigo nasce com chefe vivo.
+    let mut endgame = EndgameState::default();
+    if version >= 12 {
+        endgame.boss_defeated = r.u8()? != 0;
+        endgame.exit_portal_built = r.u8()? != 0;
+        endgame.crystal_mask = r.u16()?;
+        if r.u8()? != 0 {
+            let health = r.f32()?;
+            let pos = r.vec3_pos(dy)?;
+            let vel = Vec3::new(r.f32()?, r.f32()?, r.f32()?);
+            let yaw = r.f32()?;
+            let phase_timer = r.f32()?;
+            let angle = r.f32()?;
+            let phase = DragonPhase::from_id(r.u8()?);
+            if health > 0.0 && !endgame.boss_defeated {
+                let mut boss = DragonBoss::new();
+                boss.health = health;
+                boss.pos = pos;
+                boss.vel = vel;
+                boss.yaw = yaw;
+                boss.phase_timer = phase_timer;
+                boss.angle = angle;
+                boss.phase = phase;
+                endgame.boss = Some(boss);
+            }
+        }
+    }
+    // Baús de estrutura entregues: só na v13.
+    let mut structures = StructureState::default();
+    if version >= 13 {
+        let count = r.u32()?;
+        for _ in 0..count {
+            structures
+                .delivered
+                .insert(r.ivec3(dy)?);
+        }
+    }
+    // Suportes de poções: só na v14; save antigo nasce sem nenhum
+    // (o bloco colocado continua lá, o conteúdo é que não existia).
+    let mut brewing = HashMap::new();
+    if version >= 14 {
+        let count = r.u32()?;
+        for _ in 0..count {
+            let pos = r.ivec3(dy)?;
+            let ingredient = r.slot(version)?;
+            let fuel = r.slot(version)?;
+            let mut bottles = [None, None, None];
+            for bottle in bottles.iter_mut() {
+                *bottle = r.slot(version)?;
+            }
+            let fuel_charges = r.u8()?;
+            let brew_remaining = r.f32()?;
+            brewing.insert(
+                pos,
+                BrewingStandState {
+                    ingredient,
+                    fuel,
+                    bottles,
+                    fuel_charges,
+                    brew_remaining: brew_remaining.clamp(0.0, crate::alchemy::BREW_SECS),
+                },
+            );
+        }
+    }
+    // Chefe wither e faróis: só na v15; save antigo nasce sem chefe
+    // e com farol sem efeito escolhido.
+    let mut wither = None;
+    let mut beacons = HashMap::new();
+    if version >= 15 {
+        if r.u8()? == 1 {
+            let health = r.f32()?;
+            let pos = r.vec3_pos(dy)?;
+            let vel = Vec3::new(r.f32()?, r.f32()?, r.f32()?);
+            let yaw = r.f32()?;
+            let charge_timer = r.f32()?;
+            if health > 0.0 {
+                let mut boss = crate::wither::WitherBoss::new(pos);
+                boss.health = health.min(crate::wither::WITHER_MAX_HEALTH);
+                boss.vel = vel;
+                boss.yaw = yaw;
+                boss.charge_timer = charge_timer.clamp(0.0, crate::wither::WITHER_CHARGE_SECS);
+                wither = Some(boss);
+            }
+        }
+        let count = r.u32()?;
+        for _ in 0..count {
+            let pos = r.ivec3(dy)?;
+            let effect_id = r.u8()?;
+            let secondary_regen = r.u8()? == 1;
+            beacons.insert(
+                pos,
+                crate::beacon::BeaconState {
+                    effect: if effect_id == 255 {
+                        None
+                    } else {
+                        EffectKind::from_id(effect_id)
+                    },
+                    secondary_regen,
+                },
+            );
+        }
+    }
+    Ok((
+        furnaces,
+        chests,
+        button_timers,
+        enchanting,
+        anvils,
+        tech,
+        village_state,
+        village_mobs,
+        endgame,
+        structures,
+        brewing,
+        wither,
+        beacons,
+    ))
+}
+
+pub fn save_world(world: &World, path: &Path) -> Result<(), SaveError> {
+    // Grava em arquivo temporário e renomeia: queda de energia no meio
+    // não destrói o save anterior.
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, world_to_bytes(world))?;
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+pub fn load_world(path: &Path) -> Result<World, SaveError> {
+    world_from_bytes(&std::fs::read(path)?)
+}
+
+pub fn save_game(
+    world: &World,
+    player: &PlayerSave,
+    furnaces: &HashMap<IVec3, FurnaceState>,
+    path: &Path,
+) -> Result<(), SaveError> {
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, game_to_bytes(world, Some(player), furnaces))?;
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+pub fn save_game_extras(
+    world: &World,
+    player: &PlayerSave,
+    extras: &SaveExtras,
+    path: &Path,
+) -> Result<(), SaveError> {
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, game_to_bytes_extras(world, Some(player), extras))?;
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+/// Grava o save com as três dimensões (arquivo temporário + rename).
+pub fn save_game_dimensions(
+    base_seed: u64,
+    world: &World,
+    player: &PlayerSave,
+    extras: &SaveExtras,
+    others: &[(&World, &SaveExtras)],
+    path: &Path,
+) -> Result<(), SaveError> {
+    save_game_dimensions_weather(
+        base_seed,
+        world,
+        player,
+        extras,
+        others,
+        &Weather::new(base_seed),
+        path,
+    )
+}
+
+/// Grava o save v16 com clima (o que a casca usa).
+#[allow(clippy::too_many_arguments)]
+pub fn save_game_dimensions_weather(
+    base_seed: u64,
+    world: &World,
+    player: &PlayerSave,
+    extras: &SaveExtras,
+    others: &[(&World, &SaveExtras)],
+    weather: &Weather,
+    path: &Path,
+) -> Result<(), SaveError> {
+    let tmp = path.with_extension("tmp");
+    std::fs::write(
+        &tmp,
+        game_to_bytes_dimensions_weather(
+            base_seed,
+            world,
+            Some(player),
+            extras,
+            others,
+            weather,
+        ),
+    )?;
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+/// Grava o save com clima e ecossistema (v17 se houver estado,
+/// v16 idêntico ao da v9 se não houver). Arquivo temporário + rename.
+#[allow(clippy::too_many_arguments)]
+pub fn save_game_dimensions_weather_ecossistema(
+    base_seed: u64,
+    world: &World,
+    player: &PlayerSave,
+    extras: &SaveExtras,
+    others: &[(&World, &SaveExtras)],
+    weather: &Weather,
+    ecossistema: Option<&str>,
+    path: &Path,
+) -> Result<(), SaveError> {
+    let tmp = path.with_extension("tmp");
+    std::fs::write(
+        &tmp,
+        game_to_bytes_dimensions_weather_ecossistema(
+            base_seed,
+            world,
+            Some(player),
+            extras,
+            others,
+            weather,
+            ecossistema,
+        ),
+    )?;
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+/// Copia o save atual para `<arquivo>.bak` se ainda não existir
+/// backup (sem sobrescrever). Usado antes da primeira gravação v17
+/// num mundo v16, como nas migrações anteriores. Devolve true se
+/// criou o backup agora.
+pub fn ensure_backup(path: &Path) -> Result<bool, SaveError> {
+    if !path.exists() {
+        return Ok(false);
+    }
+    let data = std::fs::read(path)?;
+    let backup = backup_path(path);
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&backup)
+    {
+        Ok(mut file) => {
+            use std::io::Write;
+            file.write_all(&data)?;
+            Ok(true)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+        Err(e) => Err(SaveError::Io(e)),
+    }
+}
+
+/// Carrega o save do arquivo. Se ele for da v15 ou menos (formato
+/// de altura 128, migrado na leitura para a v16), o arquivo
+/// original é copiado para `<arquivo>.bak` ao lado — sem
+/// sobrescrever um `.bak` que já exista — depois de a migração
+/// dar certo e antes de qualquer gravação futura poder substituir
+/// o original pelo formato novo. Save já v16 não cria backup.
+/// Se o backup não puder ser criado, o erro sobe em vez de deixar
+/// o original desprotegido para a próxima gravação apagar.
+pub fn load_game(path: &Path) -> Result<SaveGame, SaveError> {
+    let data = std::fs::read(path)?;
+    let version = save_version_of(&data);
+    let game = game_from_bytes(&data)?;
+    if version.is_some_and(|v| v < SAVE_VERSION) {
+        let backup = backup_path(path);
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&backup)
+        {
+            Ok(mut file) => {
+                use std::io::Write;
+                file.write_all(&data)?;
+            }
+            // Já existe backup de uma migração anterior: preserva.
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(SaveError::Io(e)),
+        }
+    }
+    Ok(game)
+}

@@ -1,0 +1,1474 @@
+//! Meshing greedy: transforma chunk em triângulos descartando faces ocultas
+//! e fundindo faces vizinhas iguais em retângulos maiores.
+//!
+//! É a otimização que mais importa num jogo voxel: um campo de grama plano
+//! vira poucos quads em vez de milhares. Sem isto, nem Sodium salva.
+//!
+//! Iluminação placeholder do visual Bedrock/Dungeons, toda embutida no
+//! vértice (custo zero por frame): sombreamento por direção da face +
+//! **ambient occlusion por vértice** — canto encostado em bloco opaco fica
+//! mais escuro, o que dá profundidade sem sombra de verdade. O padrão de AO
+//! faz parte da chave do greedy: faces só fundem se o AO dos 4 cantos for
+//! igual, então a fusão não borra a oclusão.
+//!
+//! Faces translúcidas (alpha < 1: água, vidro) vão para uma lista separada
+//! da mesh, para a renderização desenhar opacos primeiro (com escrita de
+//! profundidade) e translúcidos depois (com blend, sem escrever profundidade).
+//!
+//! Cada vértice carrega também o UV da textura procedural (em unidades de
+//! bloco, repetindo por bloco graças ao texture array), o tile e os níveis
+//! de luz (céu, bloco) da célula em frente à face. A luz entra na chave do
+//! greedy: faces só fundem com a mesma luz, então a fusão não borra a
+//! fronteira entre claro e escuro. Quem combina luz do céu com a hora do
+//! dia é o shader — assim a tocha continua acesa de noite sem remesh.
+
+use crate::block::{
+    bed_facing, cable_tier, conduit_tier, conductor_boxes, connector_boxes, connector_connects,
+    facing_offset, is_bed, is_bed_head, is_full_cube, piston_info, rail_shape, shape_boxes,
+    wire_power, BlockId, BlockRegistry, CHEST, COBBLESTONE_WALL, END_CRYSTAL, NEIGHBOR_DIRS,
+    OAK_FENCE, RAIL, RailShape, WITHER_SKULL,
+};
+use crate::chunk::{
+    class_table, classify, Chunk, ChunkPos, SectionSummary, CHUNK_SIZE, SECTION_HEIGHT,
+    SECTION_VOLUME, SECTIONS_PER_CHUNK, WORLD_HEIGHT,
+};
+use crate::block::{is_cross_plant, is_leaves, is_water, GRASS};
+use crate::math::IVec3;
+use crate::vanilla_model::{BakedQuad, ModelBake};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Vertex {
+    pub position: [f32; 3],
+    pub normal: [f32; 3],
+    /// RGB = sombreamento direcional + AO (cinza, multiplica a textura);
+    /// A = alpha do bloco.
+    pub color: [f32; 4],
+    /// UV em unidades de bloco (repete a cada bloco no texture array).
+    pub uv: [f32; 2],
+    /// Tile da textura procedural (camada do texture array).
+    pub tile: u32,
+    /// Luz da face já na curva de brilho: [céu, bloco], 0–1.
+    pub light: [f32; 2],
+}
+
+#[derive(Default, Debug, PartialEq)]
+pub struct Mesh {
+    pub vertices: Vec<Vertex>,
+    pub indices: Vec<u32>,
+    pub transparent_vertices: Vec<Vertex>,
+    pub transparent_indices: Vec<u32>,
+}
+
+impl Mesh {
+    pub fn quad_count(&self) -> usize {
+        (self.indices.len() + self.transparent_indices.len()) / 6
+    }
+    pub fn is_empty(&self) -> bool {
+        self.indices.is_empty() && self.transparent_indices.is_empty()
+    }
+    pub fn append(&mut self, other: Mesh) {
+        let base = self.vertices.len() as u32;
+        self.vertices.extend(other.vertices);
+        self.indices.extend(other.indices.iter().map(|i| i + base));
+        let tbase = self.transparent_vertices.len() as u32;
+        self.transparent_vertices.extend(other.transparent_vertices);
+        self.transparent_indices
+            .extend(other.transparent_indices.iter().map(|i| i + tbase));
+    }
+}
+
+/// Chunks cuja mesh pode mudar quando o bloco nesta posição é editado:
+/// o chunk do bloco e, se ele está na borda, o(s) vizinho(s) do outro lado
+/// (a face da borda depende do bloco vizinho, e o AO também).
+/// No meio do chunk é 1; na borda, 2; no canto, 4.
+pub fn affected_chunks(block: IVec3) -> Vec<ChunkPos> {
+    let cp = ChunkPos::from_world(block.x, block.z);
+    let (lx, lz) = (block.x.rem_euclid(CHUNK_SIZE), block.z.rem_euclid(CHUNK_SIZE));
+    let mut xs = vec![0];
+    if lx == 0 {
+        xs.push(-1);
+    } else if lx == CHUNK_SIZE - 1 {
+        xs.push(1);
+    }
+    let mut zs = vec![0];
+    if lz == 0 {
+        zs.push(-1);
+    } else if lz == CHUNK_SIZE - 1 {
+        zs.push(1);
+    }
+    let mut out = Vec::with_capacity(xs.len() * zs.len());
+    for dz in &zs {
+        for dx in &xs {
+            out.push(cp.offset(*dx, *dz));
+        }
+    }
+    out
+}
+
+const DIMS: [i32; 3] = [CHUNK_SIZE, WORLD_HEIGHT, CHUNK_SIZE];
+
+fn shade(axis: usize, sign: i32) -> f32 {
+    // Iluminação direcional falsa, estilo clássico: topo claro, fundo escuro.
+    match (axis, sign) {
+        (1, 1) => 1.0,
+        (1, _) => 0.55,
+        (0, _) => 0.80,
+        _ => 0.68,
+    }
+}
+
+/// Brilho por nível de AO (0 = canto fechado, 3 = livre).
+const AO_BRIGHTNESS: [f32; 4] = [0.42, 0.62, 0.82, 1.0];
+
+/// Chave da máscara greedy: bloco + AO dos 4 cantos (ordem (u,v):
+/// (0,0), (1,0), (1,1), (0,1)) + luz da célula em frente à face.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct FaceKey {
+    id: BlockId,
+    ao: [u8; 4],
+    sky: u8,
+    block: u8,
+    /// Tint de bioma quantizado (32 = neutro). Entra na chave para o
+    /// greedy não fundir faces de tons diferentes na fronteira.
+    tint: [u8; 3],
+    // Variante de textura por posição NÃO entra na chave: quem escolhe
+    // é o fragment shader pela célula do bloco (ver shaders.rs
+    // variant_layer). No meshing ela explodia os quads (plataforma 4x4
+    // de grama: 40 quads em vez de 6) e comia a folga de FPS.
+}
+
+/// Grade grossa de clima (âncoras a cada 4 blocos em coordenadas de
+/// mundo múltiplas de 4) interpolada por coluna: chunks vizinhos
+/// amostram as mesmas âncoras, então o tom é contínuo na borda — sem
+/// costura de cor. Custo: 36 amostras de clima por chunk.
+struct TintGrid {
+    anchors: [[crate::biome::Climate; 6]; 6],
+    ox: i32,
+    oz: i32,
+}
+
+impl TintGrid {
+    fn new(seed: u64, pos: ChunkPos) -> Self {
+        let (ox, oz) = pos.origin();
+        let mut anchors = [[crate::biome::Climate {
+            temperature: 0.5,
+            humidity: 0.5,
+            continentalness: 0.5,
+            erosion: 0.5,
+            weirdness: 0.5,
+        }; 6]; 6];
+        for (iz, row) in anchors.iter_mut().enumerate() {
+            for (ix, cell) in row.iter_mut().enumerate() {
+                *cell = crate::biome::climate_at(
+                    seed,
+                    ox - 4 + ix as i32 * 4,
+                    oz - 4 + iz as i32 * 4,
+                );
+            }
+        }
+        Self { anchors, ox, oz }
+    }
+
+    fn climate(&self, wx: i32, wz: i32) -> crate::biome::Climate {
+        let fx = (wx - (self.ox - 4)) as f32 / 4.0;
+        let fz = (wz - (self.oz - 4)) as f32 / 4.0;
+        let (ix, iz) = ((fx.floor() as usize).min(4), (fz.floor() as usize).min(4));
+        let (tx, tz) = (fx - ix as f32, fz - iz as f32);
+        let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
+        let mix = |pick: fn(&crate::biome::Climate) -> f32| {
+            let a = lerp(pick(&self.anchors[iz][ix]), pick(&self.anchors[iz][ix + 1]), tx);
+            let b = lerp(
+                pick(&self.anchors[iz + 1][ix]),
+                pick(&self.anchors[iz + 1][ix + 1]),
+                tx,
+            );
+            lerp(a, b, tz)
+        };
+        crate::biome::Climate {
+            temperature: mix(|c| c.temperature),
+            humidity: mix(|c| c.humidity),
+            continentalness: mix(|c| c.continentalness),
+            erosion: mix(|c| c.erosion),
+            weirdness: mix(|c| c.weirdness),
+        }
+    }
+
+    /// Tint quantizado da face: grama (topo cheio, lateral parcial
+    /// para não tingir a terra), folhas e plantas pela vegetação;
+    /// água pelo tint de água. Resto neutro.
+    fn tint(&self, id: BlockId, axis: usize, sign: i32, wx: i32, y: i32, wz: i32) -> [u8; 3] {
+        let raw = if id == GRASS {
+            let veg = crate::biome::vegetation_tint(self.climate(wx, wz));
+            if axis == 1 && sign > 0 {
+                veg
+            } else if axis == 1 {
+                [1.0; 3]
+            } else {
+                // Lateral: mistura 35% do tint (a faixa de grama tinge,
+                // a terra embaixo quase não).
+                [
+                    1.0 + (veg[0] - 1.0) * 0.35,
+                    1.0 + (veg[1] - 1.0) * 0.35,
+                    1.0 + (veg[2] - 1.0) * 0.35,
+                ]
+            }
+        } else if is_leaves(id) || is_cross_plant(id) {
+            crate::biome::vegetation_tint(self.climate(wx, wz))
+        } else if is_water(id) {
+            crate::biome::water_tint(self.climate(wx, wz), y)
+        } else {
+            return [32, 32, 32];
+        };
+        [
+            (raw[0] * 32.0).round().clamp(0.0, 255.0) as u8,
+            (raw[1] * 32.0).round().clamp(0.0, 255.0) as u8,
+            (raw[2] * 32.0).round().clamp(0.0, 255.0) as u8,
+        ]
+    }
+}
+
+/// Tint de bioma construído no máximo uma vez por chunk e
+/// compartilhado entre as seções: antes cada seção montava o seu
+/// (16 × 36 amostras de clima por chunk). Preguiçoso de propósito:
+/// chunk de seções todas puláveis (vazio/selado) não paga nada.
+struct TintCache {
+    seed: Option<u64>,
+    pos: ChunkPos,
+    grid: std::cell::OnceCell<TintGrid>,
+}
+
+impl TintCache {
+    fn new(seed: Option<u64>, pos: ChunkPos) -> Self {
+        Self { seed, pos, grid: std::cell::OnceCell::new() }
+    }
+    fn get(&self) -> Option<&TintGrid> {
+        self.seed
+            .map(|seed| self.grid.get_or_init(|| TintGrid::new(seed, self.pos)))
+    }
+}
+
+/// Curva de brilho por nível de luz (0–15 → 0–1), mesma de `light.rs`.
+fn light_curve(level: u8) -> f32 {
+    let t = level as f32 / crate::light::MAX_LIGHT as f32;
+    0.06 + 0.94 * t.powf(1.6)
+}
+
+/// Gera a mesh de um chunk. `neighbor` responde blocos fora do chunk
+/// (coordenada de mundo), para a face da borda saber se está oculta e
+/// para o AO enxergar o bloco do outro lado da borda; `neighbor_light`
+/// faz o mesmo para a luz (céu, bloco) fora do chunk.
+pub fn mesh_chunk<F: Fn(IVec3) -> BlockId, G: Fn(IVec3) -> (u8, u8)>(
+    chunk: &Chunk,
+    registry: &BlockRegistry,
+    neighbor: F,
+    neighbor_light: G,
+) -> Mesh {
+    let (ox, oz) = chunk.pos.origin();
+    let get = |c: [i32; 3]| -> BlockId {
+        if Chunk::in_bounds(c[0], c[1], c[2]) {
+            chunk.get(c[0], c[1], c[2])
+        } else {
+            neighbor(IVec3::new(ox + c[0], c[1], oz + c[2]))
+        }
+    };
+    let light = |c: [i32; 3]| -> (u8, u8) {
+        if Chunk::in_bounds(c[0], c[1], c[2]) {
+            chunk.light(c[0], c[1], c[2])
+        } else {
+            neighbor_light(IVec3::new(ox + c[0], c[1], oz + c[2]))
+        }
+    };
+    mesh_impl(chunk.pos, registry, &get, &light, 0, WORLD_HEIGHT, &TintCache::new(None, chunk.pos), global_models(), Some(chunk.section_summaries()))
+}
+
+/// Como `mesh_chunk`, com tint de bioma da seed (dimensão principal).
+pub fn mesh_chunk_tinted<F: Fn(IVec3) -> BlockId, G: Fn(IVec3) -> (u8, u8)>(
+    chunk: &Chunk,
+    registry: &BlockRegistry,
+    neighbor: F,
+    neighbor_light: G,
+    seed: u64,
+) -> Mesh {
+    let (ox, oz) = chunk.pos.origin();
+    let get = |c: [i32; 3]| -> BlockId {
+        if Chunk::in_bounds(c[0], c[1], c[2]) {
+            chunk.get(c[0], c[1], c[2])
+        } else {
+            neighbor(IVec3::new(ox + c[0], c[1], oz + c[2]))
+        }
+    };
+    let light = |c: [i32; 3]| -> (u8, u8) {
+        if Chunk::in_bounds(c[0], c[1], c[2]) {
+            chunk.light(c[0], c[1], c[2])
+        } else {
+            neighbor_light(IVec3::new(ox + c[0], c[1], oz + c[2]))
+        }
+    };
+    mesh_impl(chunk.pos, registry, &get, &light, 0, WORLD_HEIGHT, &TintCache::new(Some(seed), chunk.pos), global_models(), Some(chunk.section_summaries()))
+}
+
+/// Mesh dividida nas 16 seções de 16 de altura do chunk, para o
+/// occlusion culling e para buffers de GPU por seção. A soma dos quads
+/// pode ser um pouco maior que a mesh inteira (face que cruzaria a
+/// fronteira da seção não funde através dela) — é o preço de poder
+/// não desenhar a seção subterrânea selada.
+pub fn mesh_chunk_sections<F: Fn(IVec3) -> BlockId, G: Fn(IVec3) -> (u8, u8)>(
+    chunk: &Chunk,
+    registry: &BlockRegistry,
+    neighbor: F,
+    neighbor_light: G,
+) -> Vec<Mesh> {
+    let (ox, oz) = chunk.pos.origin();
+    let get = |c: [i32; 3]| -> BlockId {
+        if Chunk::in_bounds(c[0], c[1], c[2]) {
+            chunk.get(c[0], c[1], c[2])
+        } else {
+            neighbor(IVec3::new(ox + c[0], c[1], oz + c[2]))
+        }
+    };
+    let light = |c: [i32; 3]| -> (u8, u8) {
+        if Chunk::in_bounds(c[0], c[1], c[2]) {
+            chunk.light(c[0], c[1], c[2])
+        } else {
+            neighbor_light(IVec3::new(ox + c[0], c[1], oz + c[2]))
+        }
+    };
+    let tint = TintCache::new(None, chunk.pos);
+    (0..SECTIONS_PER_CHUNK)
+        .map(|section| {
+            let y0 = section as i32 * SECTION_HEIGHT;
+            mesh_impl(chunk.pos, registry, &get, &light, y0, y0 + SECTION_HEIGHT, &tint, global_models(), Some(chunk.section_summaries()))
+        })
+        .collect()
+}
+
+/// Snapshot de um chunk com borda de 1 bloco ao redor (18×256×18 de
+/// blocos e luz, ~324 KB): tudo que o meshing precisa ler, copiado na
+/// thread principal para a thread de trabalho gerar a mesh sem tocar
+/// no mundo. O interior copia por linha (`copy_from_slice`, memcpy);
+/// só a borda de 1 bloco consulta os vizinhos célula a célula. Os
+/// resumos por seção vão junto para a thread pular seção vazia/opaca
+/// sem varrer o snapshot. O resultado é idêntico ao meshing síncrono
+/// do mesmo estado — há teste disso. Edição durante o trabalho
+/// invalida o pedido por número de sequência (ver `jobs::MeshPool`
+/// e a fila no render).
+pub struct ChunkSnapshot {
+    pub pos: ChunkPos,
+    /// Seed para o tint de bioma (None = sem tint, outras dimensões).
+    tint_seed: Option<u64>,
+    blocks: Vec<BlockId>,
+    sky_light: Vec<u8>,
+    block_light: Vec<u8>,
+    summaries: [SectionSummary; SECTIONS_PER_CHUNK],
+}
+
+const PAD: i32 = CHUNK_SIZE + 2;
+
+impl ChunkSnapshot {
+    fn index(x: i32, y: i32, z: i32) -> usize {
+        // x/z locais -1..=16 viram 0..18 com o deslocamento da borda.
+        (((y * PAD) + (z + 1)) * PAD + (x + 1)) as usize
+    }
+
+    /// Copia o chunk e a borda dos vizinhos. `neighbor`/`neighbor_light`
+    /// respondem por coordenada de mundo, como em `mesh_chunk`.
+    pub fn capture<F: Fn(IVec3) -> BlockId, G: Fn(IVec3) -> (u8, u8)>(
+        chunk: &Chunk,
+        neighbor: F,
+        neighbor_light: G,
+    ) -> Self {
+        Self::capture_tinted(chunk, neighbor, neighbor_light, None)
+    }
+
+    /// Como `capture`, com seed de tint de bioma (dimensão principal):
+    /// a thread de meshing tinge igual ao meshing síncrono tingido.
+    pub fn capture_tinted<F: Fn(IVec3) -> BlockId, G: Fn(IVec3) -> (u8, u8)>(
+        chunk: &Chunk,
+        neighbor: F,
+        neighbor_light: G,
+        tint_seed: Option<u64>,
+    ) -> Self {
+        let (ox, oz) = chunk.pos.origin();
+        let volume = (PAD * WORLD_HEIGHT * PAD) as usize;
+        let mut snap = Self {
+            pos: chunk.pos,
+            tint_seed,
+            blocks: vec![crate::block::AIR; volume],
+            sky_light: vec![0; volume],
+            block_light: vec![0; volume],
+            summaries: *chunk.section_summaries(),
+        };
+        // Interior: cada linha (y, z) do chunk é contígua nos dois
+        // layouts, então copia com memcpy em vez de célula a célula.
+        let (src_blocks, src_sky, src_block) =
+            (chunk.blocks(), chunk.sky_light(), chunk.block_light());
+        for y in 0..WORLD_HEIGHT {
+            for z in 0..CHUNK_SIZE {
+                let src = Chunk::cell_index(0, y, z);
+                let dst = Self::index(0, y, z);
+                let row = CHUNK_SIZE as usize;
+                snap.blocks[dst..dst + row].copy_from_slice(&src_blocks[src..src + row]);
+                snap.sky_light[dst..dst + row].copy_from_slice(&src_sky[src..src + row]);
+                snap.block_light[dst..dst + row]
+                    .copy_from_slice(&src_block[src..src + row]);
+            }
+        }
+        // Borda de 1 bloco: laterais x=-1/16 em toda linha z, e as
+        // linhas z=-1/16 inteiras (cantos incluídos uma vez só).
+        let border_cell = |snap: &mut Self, x: i32, y: i32, z: i32| {
+            let i = Self::index(x, y, z);
+            snap.blocks[i] = neighbor(IVec3::new(ox + x, y, oz + z));
+            let (sky, block) = neighbor_light(IVec3::new(ox + x, y, oz + z));
+            snap.sky_light[i] = sky;
+            snap.block_light[i] = block;
+        };
+        for y in 0..WORLD_HEIGHT {
+            for z in 0..CHUNK_SIZE {
+                border_cell(&mut snap, -1, y, z);
+                border_cell(&mut snap, CHUNK_SIZE, y, z);
+            }
+            for x in -1..=CHUNK_SIZE {
+                border_cell(&mut snap, x, y, -1);
+                border_cell(&mut snap, x, y, CHUNK_SIZE);
+            }
+        }
+        snap
+    }
+
+    /// Resumos por seção do chunk no momento da captura (para o
+    /// skip de seção vazia/opaca e para a conectividade).
+    pub fn section_summaries(&self) -> &[SectionSummary; SECTIONS_PER_CHUNK] {
+        &self.summaries
+    }
+
+    /// Bloco em coordenada local (aceita a borda -1..=16 em x/z).
+    pub fn block_local(&self, x: i32, y: i32, z: i32) -> BlockId {
+        if !(0..WORLD_HEIGHT).contains(&y) || !(-1..=CHUNK_SIZE).contains(&x) || !(-1..=CHUNK_SIZE).contains(&z) {
+            return crate::block::AIR;
+        }
+        self.blocks[Self::index(x, y, z)]
+    }
+
+    fn get(&self, c: [i32; 3]) -> BlockId {
+        self.block_local(c[0], c[1], c[2])
+    }
+
+    fn light(&self, c: [i32; 3]) -> (u8, u8) {
+        if c[1] >= WORLD_HEIGHT {
+            return (15, 0);
+        }
+        if c[1] < 0 || !(-1..=CHUNK_SIZE).contains(&c[0]) || !(-1..=CHUNK_SIZE).contains(&c[2]) {
+            return (0, 0);
+        }
+        let i = Self::index(c[0], c[1], c[2]);
+        (self.sky_light[i], self.block_light[i])
+    }
+}
+
+/// Mesh inteira a partir do snapshot (idêntica à síncrona).
+pub fn mesh_snapshot(snapshot: &ChunkSnapshot, registry: &BlockRegistry) -> Mesh {
+    mesh_impl(
+        snapshot.pos,
+        registry,
+        &|c| snapshot.get(c),
+        &|c| snapshot.light(c),
+        0,
+        WORLD_HEIGHT,
+        &TintCache::new(snapshot.tint_seed, snapshot.pos),
+        global_models(),
+        Some(&snapshot.summaries),
+    )
+}
+
+/// Mesh por seção a partir do snapshot (o que a thread de trabalho faz).
+pub fn mesh_snapshot_sections(snapshot: &ChunkSnapshot, registry: &BlockRegistry) -> Vec<Mesh> {
+    let tint = TintCache::new(snapshot.tint_seed, snapshot.pos);
+    (0..SECTIONS_PER_CHUNK)
+        .map(|section| {
+            let y0 = section as i32 * SECTION_HEIGHT;
+            mesh_impl(
+                snapshot.pos,
+                registry,
+                &|c| snapshot.get(c),
+                &|c| snapshot.light(c),
+                y0,
+                y0 + SECTION_HEIGHT,
+                &tint,
+                global_models(),
+                Some(&snapshot.summaries),
+            )
+        })
+        .collect()
+}
+
+/// Modelos bakeados globais (arquivo do David ao lado do exe), se
+/// houver e converteram algo. Consulta barata (OnceLock já resolvido
+/// na abertura); sem arquivo, `None` e o meshing é o de sempre.
+fn global_models() -> Option<&'static ModelBake> {
+    crate::vanilla_data::global()
+        .map(|data| &data.models)
+        .filter(|models| !models.is_empty())
+}
+
+/// Como `mesh_chunk`, com modelos explícitos (prévia/bench/teste
+/// com e sem pacote, sem depender da descoberta global).
+pub fn mesh_chunk_with_models<F: Fn(IVec3) -> BlockId, G: Fn(IVec3) -> (u8, u8)>(
+    chunk: &Chunk,
+    registry: &BlockRegistry,
+    neighbor: F,
+    neighbor_light: G,
+    models: Option<&ModelBake>,
+) -> Mesh {
+    let (ox, oz) = chunk.pos.origin();
+    let get = |c: [i32; 3]| -> BlockId {
+        if Chunk::in_bounds(c[0], c[1], c[2]) {
+            chunk.get(c[0], c[1], c[2])
+        } else {
+            neighbor(IVec3::new(ox + c[0], c[1], oz + c[2]))
+        }
+    };
+    let light = |c: [i32; 3]| -> (u8, u8) {
+        if Chunk::in_bounds(c[0], c[1], c[2]) {
+            chunk.light(c[0], c[1], c[2])
+        } else {
+            neighbor_light(IVec3::new(ox + c[0], c[1], oz + c[2]))
+        }
+    };
+    mesh_impl(chunk.pos, registry, &get, &light, 0, WORLD_HEIGHT, &TintCache::new(None, chunk.pos), models, Some(chunk.section_summaries()))
+}
+
+/// Como `mesh_snapshot_sections`, com modelos explícitos (bench
+/// antes/depois na mesma cena, sem depender da descoberta global).
+pub fn mesh_snapshot_sections_with_models(
+    snapshot: &ChunkSnapshot,
+    registry: &BlockRegistry,
+    models: Option<&ModelBake>,
+) -> Vec<Mesh> {
+    let tint = TintCache::new(snapshot.tint_seed, snapshot.pos);
+    (0..SECTIONS_PER_CHUNK)
+        .map(|section| {
+            let y0 = section as i32 * SECTION_HEIGHT;
+            mesh_impl(
+                snapshot.pos,
+                registry,
+                &|c| snapshot.get(c),
+                &|c| snapshot.light(c),
+                y0,
+                y0 + SECTION_HEIGHT,
+                &tint,
+                models,
+                Some(&snapshot.summaries),
+            )
+        })
+        .collect()
+}
+
+/// Seção cercada de opaco por todos os lados? Só as cascas de 1
+/// bloco ao redor importam (1.536 consultas contra ~28 mil da
+/// varredura completa da seção). Usa o mesmo `get` do meshing,
+/// então borda de chunk/mundo se comporta igual ao caminho normal:
+/// face visível nunca é escondida pelo skip.
+fn shell_all_opaque<F: Fn([i32; 3]) -> BlockId>(get: &F, y_min: i32, y_max: i32) -> bool {
+    let table = class_table();
+    let opaque = |c: [i32; 3]| classify(table, get(c)).opaque;
+    for y in y_min..y_max {
+        for t in 0..CHUNK_SIZE {
+            if !opaque([-1, y, t])
+                || !opaque([CHUNK_SIZE, y, t])
+                || !opaque([t, y, -1])
+                || !opaque([t, y, CHUNK_SIZE])
+            {
+                return false;
+            }
+        }
+    }
+    for z in 0..CHUNK_SIZE {
+        for x in 0..CHUNK_SIZE {
+            if !opaque([x, y_min - 1, z]) || !opaque([x, y_max, z]) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// A seção pode ser pulada inteira? Vazia sempre (sem bloco, sem
+/// face — a borda não gera face nesta seção). Toda de cubo opaco
+/// cheio, sem bloco com modelo bakeado e cercada de opaco: toda
+/// face estaria oculta e não há forma especial para desenhar.
+/// (Bloco opaco que não é cubo cheio — laje, terra arada — tem
+/// face interna desenhada mesmo cercado, por isso o resumo conta
+/// `opaque_full_cube` separado de `opaque`.)
+fn section_skippable<F: Fn([i32; 3]) -> BlockId>(
+    summary: &SectionSummary,
+    models: Option<&ModelBake>,
+    get: &F,
+    y_min: i32,
+    y_max: i32,
+) -> bool {
+    if summary.is_empty() {
+        return true;
+    }
+    summary.opaque_full_cube as usize == SECTION_VOLUME
+        && !models
+            .map(|m| summary.any_id(|id| m.has_model(id)))
+            .unwrap_or(false)
+        && shell_all_opaque(get, y_min, y_max)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
+    pos: ChunkPos,
+    registry: &BlockRegistry,
+    get: &F,
+    light_at: &G,
+    y_min: i32,
+    y_max: i32,
+    tint: &TintCache,
+    models: Option<&ModelBake>,
+    summaries: Option<&[SectionSummary; SECTIONS_PER_CHUNK]>,
+) -> Mesh {
+    // Skip de seção inteira (o caminho quente é por seção): céu
+    // vazio e subsolo selado retornam antes até do tint de bioma.
+    let single_section = y_max - y_min == SECTION_HEIGHT
+        && y_min % SECTION_HEIGHT == 0
+        && (0..WORLD_HEIGHT).contains(&y_min);
+    if single_section {
+        if let Some(summary) = summaries.map(|all| &all[(y_min / SECTION_HEIGHT) as usize]) {
+            if section_skippable(summary, models, get, y_min, y_max) {
+                return Mesh::default();
+            }
+        }
+    }
+    let (ox, oz) = pos.origin();
+    let tint_grid = tint.get();
+    let table = class_table();
+    let occludes = |c: [i32; 3]| classify(table, get(c)).opaque;
+
+    let mut mesh = Mesh::default();
+    // Máscara greedy reusada entre fatias/eixos: o greedy consome
+    // (limpa) toda célula marcada, então ela volta vazia a cada
+    // fatia. Antes era um Vec novo por fatia. Índice compacto
+    // (relativo ao início dos intervalos): por seção são só 256
+    // entradas, não 4.096 com buracos.
+    let mut mask: Vec<Option<FaceKey>> =
+        vec![None; (CHUNK_SIZE * (y_max - y_min).max(1)) as usize];
+
+    for axis in 0..3 {
+        let u = (axis + 1) % 3;
+        let v = (axis + 2) % 3;
+        let (du, dv) = (DIMS[u] as usize, DIMS[v] as usize);
+
+        for sign in [-1i32, 1] {
+            let slice_range = if axis == 1 { y_min..y_max } else { 0..DIMS[axis] };
+            for slice in slice_range {
+                // Fatia horizontal em seção vazia não tem face.
+                if axis == 1 {
+                    if let Some(all) = summaries {
+                        if all[(slice / SECTION_HEIGHT) as usize].is_empty() {
+                            continue;
+                        }
+                    }
+                }
+                // Máscara de faces visíveis nesta fatia (reusada).
+                let i_range = if u == 1 { y_min as usize..y_max as usize } else { 0..du };
+                let j_range = if v == 1 { y_min as usize..y_max as usize } else { 0..dv };
+                let i_len = i_range.end - i_range.start;
+                let mask_idx = |i: usize, j: usize| (j - j_range.start) * i_len + (i - i_range.start);
+                for j in j_range.clone() {
+                    for i in i_range.clone() {
+                        let mut c = [0i32; 3];
+                        c[axis] = slice;
+                        c[u] = i as i32;
+                        c[v] = j as i32;
+                        let id = get(c);
+                        if id.is_air()
+                            || models.map(|m| m.has_model(id)).unwrap_or(false)
+                            || !is_full_cube(id)
+                        {
+                            // Forma especial (porta, laje, escada, fio...)
+                            // é desenhada depois do greedy: quads do
+                            // modelo real, se bakeou, senão caixa a caixa.
+                            // Estação de cubo cheio com modelo (bancada,
+                            // fornalha...) também sai do greedy — são
+                            // raras; o cubo comum não muda de caminho.
+                            continue;
+                        }
+                        let mut n = c;
+                        n[axis] += sign;
+                        let nid = get(n);
+                        let ndef = classify(table, nid);
+                        // Oculta se o vizinho é opaco, ou se é o mesmo bloco
+                        // translúcido (vidro com vidro, folhas com folhas,
+                        // água com água).
+                        if ndef.opaque || (nid == id && !classify(table, id).opaque) {
+                            continue;
+                        }
+                        // AO por canto: olha os 3 blocos ao redor de cada
+                        // canto no plano da face (lado u, lado v, diagonal).
+                        let mut ao = [3u8; 4];
+                        for (corner, &(cu, cv)) in
+                            [(0, 0), (1, 0), (1, 1), (0, 1)].iter().enumerate()
+                        {
+                            let du_sign = if cu == 0 { -1 } else { 1 };
+                            let dv_sign = if cv == 0 { -1 } else { 1 };
+                            let mut side_u = n;
+                            side_u[u] += du_sign;
+                            let mut side_v = n;
+                            side_v[v] += dv_sign;
+                            let mut diag = n;
+                            diag[u] += du_sign;
+                            diag[v] += dv_sign;
+                            let (su, sv, dg) =
+                                (occludes(side_u), occludes(side_v), occludes(diag));
+                            ao[corner] = if su && sv {
+                                0
+                            } else {
+                                3 - (su as u8 + sv as u8 + dg as u8)
+                            };
+                        }
+                        // Luz da célula em frente à face (é ela que a
+                        // face "enxerga"). Emissivo brilha pela própria
+                        // emissão mesmo se o vizinho ainda não propagou.
+                        let (sky, mut block) = light_at(n);
+                        block = block.max(classify(table, id).emission);
+                        let tint = match tint_grid {
+                            Some(grid) => grid.tint(id, axis, sign, ox + c[0], c[1], oz + c[2]),
+                            None => [32, 32, 32],
+                        };
+                        mask[mask_idx(i, j)] = Some(FaceKey { id, ao, sky, block, tint });
+                    }
+                }
+
+                // Greedy: estica retângulos de mesma chave na máscara.
+                for j in j_range.clone() {
+                    let mut i = i_range.start;
+                    while i < i_range.end {
+                        let Some(key) = mask[mask_idx(i, j)] else {
+                            i += 1;
+                            continue;
+                        };
+                        let mut w = 1;
+                        while i + w < i_range.end && mask[mask_idx(i + w, j)] == Some(key) {
+                            w += 1;
+                        }
+                        let mut h = 1;
+                        'grow: while j + h < j_range.end {
+                            for k in 0..w {
+                                if mask[mask_idx(i + k, j + h)] != Some(key) {
+                                    break 'grow;
+                                }
+                            }
+                            h += 1;
+                        }
+                        for jj in j..j + h {
+                            for ii in i..i + w {
+                                mask[mask_idx(ii, jj)] = None;
+                            }
+                        }
+                        push_quad(
+                            &mut mesh, registry, key, axis, sign, slice,
+                            i as i32, j as i32, w as i32, h as i32, ox, oz,
+                        );
+                        i += w;
+                    }
+                }
+            }
+        }
+    }
+
+    // Formas especiais: modelo real bakeado, se o bloco converteu
+    // (quads prontos, só transladar/tingir); senão cada caixa da
+    // forma própria vira 6 faces (sem AO, com a luz da própria
+    // célula). São poucos blocos por chunk; o custo é trivial perto
+    // do greedy e a forma fica certa (porta fina, degrau, fio).
+    for band_start in (y_min..y_max).step_by(SECTION_HEIGHT as usize) {
+        // Banda sem forma especial: vazia, ou só cubo cheio sem
+        // modelo bakeado (o greedy já desenhou tudo dela).
+        if band_start % SECTION_HEIGHT == 0 {
+            if let Some(summary) =
+                summaries.map(|all| &all[(band_start / SECTION_HEIGHT) as usize])
+            {
+                let no_special = summary.is_empty()
+                    || (summary.full_cube as usize == SECTION_VOLUME
+                        && !models
+                            .map(|m| summary.any_id(|id| m.has_model(id)))
+                            .unwrap_or(false));
+                if no_special {
+                    continue;
+                }
+            }
+        }
+        for y in band_start..(band_start + SECTION_HEIGHT).min(y_max) {
+        for z in 0..CHUNK_SIZE {
+            for x in 0..CHUNK_SIZE {
+                let id = get([x, y, z]);
+                if id.is_air() {
+                    continue;
+                }
+                if let Some(quads) = models.and_then(|m| m.quads(id)) {
+                    let shape_tint = match tint_grid {
+                        Some(grid) => grid.tint(id, 1, 1, ox + x, y, oz + z),
+                        None => [32, 32, 32],
+                    };
+                    // Trilho: a forma (reta/curva) vem dos vizinhos;
+                    // o modelo base é o norte-sul.
+                    let rail_quads;
+                    let quads = if id == RAIL {
+                        let neighbors = rail_neighbors(get, x, y, z);
+                        rail_quads = models
+                            .and_then(|m| m.rail_shapes.as_ref())
+                            .and_then(|shapes| shapes.for_shape(rail_shape(neighbors)));
+                        rail_quads.unwrap_or(quads)
+                    } else {
+                        quads
+                    };
+                    push_model_quads(
+                        &mut mesh, registry, id, [ox + x, y, oz + z], [x, y, z], quads,
+                        shape_tint, get, light_at,
+                    );
+                    // Cerca/muro: braços do multipart por vizinho
+                    // conectado (o modelo base é só o poste).
+                    if id == OAK_FENCE || id == COBBLESTONE_WALL {
+                        if let Some(arms) = models.and_then(|m| m.connector_arms.as_ref()) {
+                            let set = if id == OAK_FENCE { &arms.fence } else { &arms.wall };
+                            for facing in 0..4u8 {
+                                let (dx, dz) = facing_offset(facing);
+                                let neighbor = get([x + dx, y, z + dz]);
+                                let opaque_full = registry.get(neighbor).opaque
+                                    && is_full_cube(neighbor);
+                                if connector_connects(neighbor, opaque_full) {
+                                    push_model_quads(
+                                        &mut mesh,
+                                        registry,
+                                        id,
+                                        [ox + x, y, oz + z],
+                                        [x, y, z],
+                                        &set[facing as usize],
+                                        shape_tint,
+                                        get,
+                                        light_at,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    // Fio de redstone: braços até os vizinhos
+                    // conectados (multipart do vanilla por vizinho).
+                    if wire_power(id).is_some() {
+                        if let Some(arms) = models.and_then(|m| m.wire_arms.as_ref()) {
+                            for (index, (dx, dz)) in
+                                [(0, -1), (0, 1), (1, 0), (-1, 0)].into_iter().enumerate()
+                            {
+                                let neighbor = get([x + dx, y, z + dz]);
+                                if wire_connects(neighbor) {
+                                    push_model_quads(
+                                        &mut mesh,
+                                        registry,
+                                        id,
+                                        [ox + x, y, oz + z],
+                                        [x, y, z],
+                                        &arms.arms[index],
+                                        shape_tint,
+                                        get,
+                                        light_at,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    continue;
+                }
+                if is_full_cube(id) {
+                    continue;
+                }
+                // Objetos-entidade (v7): cama/baú/crânio/cristal são
+                // modelo de caixa com folha de entidade, como no
+                // vanilla — não caixa de bloco com tile plano
+                // (lateral da cama de terra, baú liso: fotos do
+                // David, 2026-12-12). Colisão/raycast seguem
+                // `shape_boxes`.
+                if is_bed(id) || id == CHEST || id == WITHER_SKULL || id == END_CRYSTAL {
+                    let def = registry.get(id);
+                    let (sky, block) = light_at([x, y, z]);
+                    let light = [
+                        light_curve(sky),
+                        light_curve(block.max(def.emission)),
+                    ];
+                    let (parts, yaw) = if is_bed(id) {
+                        // Frente do modelo (-Z) = cabeceira; facing é
+                        // a direção pé->cabeça. +PI porque o colchão
+                        // deitado (pitch 90°) põe o travesseiro atrás.
+                        let yaw = match bed_facing(id) {
+                            0 => 0.0,
+                            1 => std::f32::consts::PI,
+                            2 => -std::f32::consts::FRAC_PI_2,
+                            _ => std::f32::consts::FRAC_PI_2,
+                        } + std::f32::consts::PI;
+                        (crate::mob_model::bed_parts(is_bed_head(id)), yaw)
+                    } else if id == CHEST {
+                        (crate::mob_model::chest_parts(), 0.0)
+                    } else if id == WITHER_SKULL {
+                        (crate::mob_model::skull_parts(), 0.0)
+                    } else {
+                        (crate::mob_model::crystal_parts(), 0.0)
+                    };
+                    push_entity_parts(&mut mesh, [ox + x, y, oz + z], &parts, yaw, light);
+                    continue;
+                }
+                let def = registry.get(id);
+                let (sky, block) = light_at([x, y, z]);
+                let light = [
+                    light_curve(sky),
+                    light_curve(block.max(def.emission)),
+                ];
+                // Cabo/conduíte ganham braços visuais até os vizinhos
+                // conectados (só desenho; colisão segue o núcleo).
+                let boxes = if cable_tier(id).is_some() || conduit_tier(id).is_some() {
+                    let mut neighbors = [crate::block::AIR; 6];
+                    for (i, dir) in NEIGHBOR_DIRS.iter().enumerate() {
+                        neighbors[i] = get([x + dir[0], y + dir[1], z + dir[2]]);
+                    }
+                    conductor_boxes(id, neighbors)
+                } else if id == OAK_FENCE || id == COBBLESTONE_WALL {
+                    // Poste + braços até os vizinhos conectados.
+                    let mut neighbors = [crate::block::AIR; 4];
+                    let mut opaque_full = [false; 4];
+                    for facing in 0..4u8 {
+                        let (dx, dz) = facing_offset(facing);
+                        let neighbor = get([x + dx, y, z + dz]);
+                        neighbors[facing as usize] = neighbor;
+                        opaque_full[facing as usize] =
+                            registry.get(neighbor).opaque && is_full_cube(neighbor);
+                    }
+                    connector_boxes(id, neighbors, opaque_full)
+                } else {
+                    shape_boxes(id)
+                };
+                let shape_tint = match tint_grid {
+                    Some(grid) => grid.tint(id, 1, 1, ox + x, y, oz + z),
+                    None => [32, 32, 32],
+                };
+                if is_cross_plant(id) {
+                    // Planta/cultura: dois planos diagonais cruzados
+                    // (silhueta de qualquer ângulo), nunca a caixa de
+                    // colisão — caixa com sprite nas 6 faces virava
+                    // "painel oco quadriculado" nas fotos do David.
+                    let (min, max) = boxes[0];
+                    push_cross_plant(
+                        &mut mesh, registry, id, [ox + x, y, oz + z], min, max, light,
+                        shape_tint,
+                    );
+                    continue;
+                }
+                if id == RAIL {
+                    // Lâmina plana com UV girado pela forma (reta
+                    // norte-sul/leste-oeste ou curva), recorte pelo
+                    // alpha da textura — caixa desenharia o tile
+                    // esticado nas laterais.
+                    let neighbors = rail_neighbors(get, x, y, z);
+                    push_rail(&mut mesh, [ox + x, y, oz + z], rail_shape(neighbors), light);
+                    continue;
+                }
+                for (min, max) in boxes {
+                    push_shape_box(
+                        &mut mesh, registry, id, [ox + x, y, oz + z], min, max, light,
+                        shape_tint, get,
+                    );
+                }
+            }
+        }
+        }
+    }
+    mesh
+}
+
+/// O vizinho conta como conexão do fio de redstone para o braço
+/// visual? Fio, tocha/alavanca/botão/lâmpada/pistão — componentes
+/// que o fio alimenta ou de quem recebe sinal.
+fn wire_connects(id: BlockId) -> bool {
+    wire_power(id).is_some()
+        || matches!(
+            id,
+            crate::block::REDSTONE_TORCH_ON
+                | crate::block::REDSTONE_TORCH_OFF
+                | crate::block::LEVER_OFF
+                | crate::block::LEVER_ON
+                | crate::block::BUTTON_OFF
+                | crate::block::BUTTON_ON
+                | crate::block::REDSTONE_LAMP_OFF
+                | crate::block::REDSTONE_LAMP_ON
+        )
+        || piston_info(id).is_some()
+}
+
+/// Emite os quads bakeados do modelo real de um bloco: translação
+/// para a célula, cullface contra vizinho cubo opaco cheio, luz da
+/// própria célula (bloco opaco usa a célula vizinha na direção da
+/// face, como o greedy — a célula dele tem luz 0), tint de bioma só
+/// onde o modelo pede (`tintindex`), potência no fio. Sem AO, igual
+/// às caixas de forma própria; sombreamento direcional já bakeado.
+#[allow(clippy::too_many_arguments)]
+fn push_model_quads<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
+    mesh: &mut Mesh,
+    registry: &BlockRegistry,
+    id: BlockId,
+    cell: [i32; 3],
+    local: [i32; 3],
+    quads: &[BakedQuad],
+    biome_tint: [u8; 3],
+    get_local: &F,
+    light_at: &G,
+) {
+    let def = registry.get(id);
+    let (own_sky, own_block) = light_at(local);
+    for quad in quads {
+        if let Some((axis, sign)) = quad.cull {
+            let mut neighbor = local;
+            neighbor[axis] += sign;
+            let nid = get_local(neighbor);
+            // Só descarta contra cubo opaco cheio: contra forma
+            // parcial a face pode estar parcialmente visível, e
+            // desenhar a mais nunca abre buraco.
+            if registry.get(nid).opaque && is_full_cube(nid) {
+                continue;
+            }
+        }
+        let (sky, block) = if def.opaque {
+            // Direção dominante da normal: célula que a face enxerga.
+            let axis = (0..3)
+                .max_by(|&a, &b| {
+                    quad.normal[a]
+                        .abs()
+                        .partial_cmp(&quad.normal[b].abs())
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+                .unwrap_or(1);
+            let mut neighbor = local;
+            neighbor[axis] += if quad.normal[axis] >= 0.0 { 1 } else { -1 };
+            light_at(neighbor)
+        } else {
+            (own_sky, own_block)
+        };
+        let light = [
+            light_curve(sky),
+            light_curve(block.max(def.emission)),
+        ];
+        let shade = quad.shade;
+        let tint = match wire_power(id) {
+            Some(power) if quad.tinted => {
+                let f = 0.30 + 0.70 * power as f32 / 15.0;
+                [shade * f, shade * f * 0.32, shade * f * 0.28]
+            }
+            _ if quad.tinted => [
+                shade * biome_tint[0] as f32 / 32.0,
+                shade * biome_tint[1] as f32 / 32.0,
+                shade * biome_tint[2] as f32 / 32.0,
+            ],
+            _ => [shade, shade, shade],
+        };
+        // Farol: só a casca de vidro é translúcida; base/núcleo vão
+        // no passe opaco (ordenação transparente sem artefato).
+        let alpha = if id == crate::block::BEACON && quad.tile != crate::texture::TILE_GLASS {
+            1.0
+        } else {
+            def.alpha
+        };
+        let (vertices, indices) = if alpha < 1.0 {
+            (&mut mesh.transparent_vertices, &mut mesh.transparent_indices)
+        } else {
+            (&mut mesh.vertices, &mut mesh.indices)
+        };
+        let base = vertices.len() as u32;
+        for (corner, uv) in quad.corners.iter().zip(quad.uv.iter()) {
+            vertices.push(Vertex {
+                position: [
+                    cell[0] as f32 + corner[0],
+                    cell[1] as f32 + corner[1],
+                    cell[2] as f32 + corner[2],
+                ],
+                normal: quad.normal,
+                color: [tint[0], tint[1], tint[2], alpha],
+                uv: *uv,
+                tile: quad.tile as u32,
+                light,
+            });
+        }
+        indices.extend([0, 1, 2, 0, 2, 3].iter().map(|i| base + i));
+    }
+}
+
+/// Emite as caixas de um objeto-entidade (cama/baú/crânio/cristal)
+/// na célula: gira `yaw` em torno do centro, sombreamento por face
+/// do modelo, luz da própria célula, alfa 1 (o descarte de alfa da
+/// textura no shader recorta vidro do cristal e afins).
+fn push_entity_parts(
+    mesh: &mut Mesh,
+    cell: [i32; 3],
+    parts: &[crate::mob_model::MobPart],
+    yaw: f32,
+    light: [f32; 2],
+) {
+    let (sy, cy) = yaw.sin_cos();
+    let rot = |p: crate::math::Vec3| -> [f32; 3] {
+        [
+            cell[0] as f32 + 0.5 + p.x * cy + p.z * sy,
+            cell[1] as f32 + p.y,
+            cell[2] as f32 + 0.5 - p.x * sy + p.z * cy,
+        ]
+    };
+    for part in parts {
+        for face in crate::mob_model::part_faces(part) {
+            let n = face.normal;
+            let normal = [n.x * cy + n.z * sy, n.y, -n.x * sy + n.z * cy];
+            let base = mesh.vertices.len() as u32;
+            for (corner, uv) in face.corners.iter().zip(face.uvs.iter()) {
+                mesh.vertices.push(Vertex {
+                    position: rot(*corner),
+                    normal,
+                    color: [face.shade, face.shade, face.shade, 1.0],
+                    uv: *uv,
+                    tile: face.tile as u32,
+                    light,
+                });
+            }
+            mesh.indices.extend([0, 1, 2, 0, 2, 3].iter().map(|i| base + i));
+        }
+    }
+}
+
+/// Desenha uma caixa de forma especial (coordenadas locais 0..1 dentro
+/// da célula `cell` em mundo). Face encostada em vizinho opaco some;
+/// fio de redstone tinge o vermelho pela potência.
+#[allow(clippy::too_many_arguments)]
+fn push_shape_box<F: Fn([i32; 3]) -> BlockId>(
+    mesh: &mut Mesh,
+    registry: &BlockRegistry,
+    id: BlockId,
+    cell: [i32; 3],
+    min: [f32; 3],
+    max: [f32; 3],
+    light: [f32; 2],
+    biome_tint: [u8; 3],
+    get_local: &F,
+) {
+    let def = registry.get(id);
+    // (normal, cantos locais em ordem, eixo, sinal). A ordem dos
+    // cantos é anti-horária vista de FORA da caixa (front-face CCW do
+    // pipeline opaco, que descarta as costas): o produto vetorial
+    // (c1-c0)×(c2-c0) aponta na direção da normal. As 4 laterais
+    // estavam invertidas — a face da frente era descartada e via-se o
+    // interior da caixa (cacto oco nas fotos de 2026-12-12). Há teste
+    // de regressão conferindo o winding de todas as faces.
+    let faces: [([f32; 3], [[f32; 3]; 4], usize, i32); 6] = [
+        ([0.0, 1.0, 0.0], [[min[0], max[1], min[2]], [min[0], max[1], max[2]], [max[0], max[1], max[2]], [max[0], max[1], min[2]]], 1, 1),
+        ([0.0, -1.0, 0.0], [[min[0], min[1], max[2]], [min[0], min[1], min[2]], [max[0], min[1], min[2]], [max[0], min[1], max[2]]], 1, -1),
+        ([0.0, 0.0, -1.0], [[max[0], min[1], min[2]], [min[0], min[1], min[2]], [min[0], max[1], min[2]], [max[0], max[1], min[2]]], 2, -1),
+        ([0.0, 0.0, 1.0], [[min[0], min[1], max[2]], [max[0], min[1], max[2]], [max[0], max[1], max[2]], [min[0], max[1], max[2]]], 2, 1),
+        ([-1.0, 0.0, 0.0], [[min[0], min[1], min[2]], [min[0], min[1], max[2]], [min[0], max[1], max[2]], [min[0], max[1], min[2]]], 0, -1),
+        ([1.0, 0.0, 0.0], [[max[0], min[1], max[2]], [max[0], min[1], min[2]], [max[0], max[1], min[2]], [max[0], max[1], max[2]]], 0, 1),
+    ];
+    // Posição local no chunk para consultar vizinho opaco.
+    let (ox, oz) = (cell[0].div_euclid(CHUNK_SIZE) * CHUNK_SIZE, cell[2].div_euclid(CHUNK_SIZE) * CHUNK_SIZE);
+    let local = [cell[0] - ox, cell[1], cell[2] - oz];
+    for (normal, corners, axis, sign) in faces {
+        // Face na borda da célula contra vizinho opaco: oculta. Contra
+        // o MESMO bloco também: a forma vizinha é idêntica e cobre a
+        // face inteira (cacto empilhado sem "prateleira" interna entre
+        // segmentos, laje sobre laje, fio encostado em fio) — igual à
+        // regra do greedy para vidro com vidro.
+        let at_boundary = if sign > 0 { max[axis] >= 1.0 } else { min[axis] <= 0.0 };
+        if at_boundary {
+            let mut n = local;
+            n[axis] += sign;
+            let nid = get_local(n);
+            if nid == id || registry.get(nid).opaque {
+                continue;
+            }
+        }
+        let mut tile = def.face_tile(if axis == 1 { sign } else { 0 }) as u32;
+        // Frente do pistão/cabeça usa o tile próprio.
+        if let Some((_, facing)) = piston_info(id) {
+            let (dx, dz) = crate::block::facing_offset(facing);
+            if (axis == 0 && sign == dx && dx != 0) || (axis == 2 && sign == dz && dz != 0) {
+                tile = crate::texture::TILE_PISTON_FRONT as u32;
+            }
+        }
+        let s = shade(axis, sign);
+        let tint = match wire_power(id) {
+            Some(power) => {
+                let f = 0.30 + 0.70 * power as f32 / 15.0;
+                [s * f, s * f * 0.32, s * f * 0.28]
+            }
+            None => [
+                s * biome_tint[0] as f32 / 32.0,
+                s * biome_tint[1] as f32 / 32.0,
+                s * biome_tint[2] as f32 / 32.0,
+            ],
+        };
+        let transparent = def.alpha < 1.0;
+        let (vertices, indices) = if transparent {
+            (&mut mesh.transparent_vertices, &mut mesh.transparent_indices)
+        } else {
+            (&mut mesh.vertices, &mut mesh.indices)
+        };
+        let base = vertices.len() as u32;
+        for corner in corners {
+            // UV = coordenada local nos eixos da face (textura recortada
+            // na proporção da forma, sem esticar).
+            let uv = match axis {
+                1 => [corner[0], corner[2]],
+                0 => [corner[2], 1.0 - corner[1]],
+                _ => [corner[0], 1.0 - corner[1]],
+            };
+            vertices.push(Vertex {
+                position: [
+                    cell[0] as f32 + corner[0],
+                    cell[1] as f32 + corner[1],
+                    cell[2] as f32 + corner[2],
+                ],
+                normal,
+                color: [tint[0], tint[1], tint[2], def.alpha],
+                uv,
+                tile,
+                light,
+            });
+        }
+        indices.extend([0, 1, 2, 0, 2, 3].iter().map(|i| base + i));
+    }
+}
+
+/// Planta cruzada: dois planos diagonais em X dentro da caixa da
+/// forma, cada um desenhado dos dois lados (o passe opaco descarta
+/// costas, então o verso é um segundo quad com winding invertido).
+/// Normal para cima nos dois planos: a planta recebe a luz do topo,
+/// sem um lado preto, e o segundo plano leva um tom levemente mais
+/// escuro para a silhueta ter volume em vez de parecer um adesivo.
+/// UV cheio do sprite (0..1): base do desenho na base da célula.
+/// Alpha do bloco é 1 (cutout): quem recorta é o `discard` do shader
+/// pelo alpha da textura, com escrita de profundidade — nada de
+/// blend sem depth, que sobrepunha os planos quadriculando a planta.
+#[allow(clippy::too_many_arguments)]
+fn push_cross_plant(
+    mesh: &mut Mesh,
+    registry: &BlockRegistry,
+    id: BlockId,
+    cell: [i32; 3],
+    min: [f32; 3],
+    max: [f32; 3],
+    light: [f32; 2],
+    biome_tint: [u8; 3],
+) {
+    let def = registry.get(id);
+    let tile = def.face_tile(0) as u32;
+    // Altura da forma, com teto de 0,97: o vento do vertex shader pesa
+    // por fract(y) e um topo exatamente em y inteiro (cana de 1,0)
+    // ficaria ancorado como se fosse a base.
+    let top = max[1].min(0.97);
+    let (x0, x1, z0, z1) = (min[0], max[0], min[2], max[2]);
+    // (cantos do plano, tom) — diagonais opostas da caixa.
+    let planes: [([[f32; 3]; 4], f32); 2] = [
+        (
+            [
+                [x0, 0.0, z0],
+                [x1, 0.0, z1],
+                [x1, top, z1],
+                [x0, top, z0],
+            ],
+            1.0,
+        ),
+        (
+            [
+                [x1, 0.0, z0],
+                [x0, 0.0, z1],
+                [x0, top, z1],
+                [x1, top, z0],
+            ],
+            0.86,
+        ),
+    ];
+    let uvs: [[f32; 2]; 4] = [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]];
+    for (corners, tone) in planes {
+        // Frente e verso: mesmo quad, índices invertidos no verso.
+        for reversed in [false, true] {
+            let base = mesh.vertices.len() as u32;
+            for (corner, uv) in corners.iter().zip(uvs.iter()) {
+                mesh.vertices.push(Vertex {
+                    position: [
+                        cell[0] as f32 + corner[0],
+                        cell[1] as f32 + corner[1],
+                        cell[2] as f32 + corner[2],
+                    ],
+                    normal: [0.0, 1.0, 0.0],
+                    color: [
+                        tone * biome_tint[0] as f32 / 32.0,
+                        tone * biome_tint[1] as f32 / 32.0,
+                        tone * biome_tint[2] as f32 / 32.0,
+                        1.0,
+                    ],
+                    uv: *uv,
+                    tile,
+                    light,
+                });
+            }
+            if reversed {
+                mesh.indices.extend([0, 2, 1, 0, 3, 2].iter().map(|i| base + i));
+            } else {
+                mesh.indices.extend([0, 1, 2, 0, 2, 3].iter().map(|i| base + i));
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_quad(
+    mesh: &mut Mesh,
+    registry: &BlockRegistry,
+    key: FaceKey,
+    axis: usize,
+    sign: i32,
+    slice: i32,
+    i: i32,
+    j: i32,
+    w: i32,
+    h: i32,
+    ox: i32,
+    oz: i32,
+) {
+    let u = (axis + 1) % 3;
+    let v = (axis + 2) % 3;
+    let plane = slice + if sign > 0 { 1 } else { 0 };
+
+    let point = |uu: i32, vv: i32| -> [f32; 3] {
+        let mut c = [0i32; 3];
+        c[axis] = plane;
+        c[u] = uu;
+        c[v] = vv;
+        [
+            (c[0] + ox) as f32,
+            c[1] as f32,
+            (c[2] + oz) as f32,
+        ]
+    };
+
+    let mut normal = [0f32; 3];
+    normal[axis] = sign as f32;
+
+    let def = registry.get(key.id);
+    let tile = def.face_tile(if axis == 1 { sign } else { 0 }) as u32;
+    let s = shade(axis, sign);
+    let light = [light_curve(key.sky), light_curve(key.block)];
+
+    // (u,v) cíclico em relação ao eixo: A,B,C,D já sai com normal +eixo.
+    let corners = [
+        point(i, j),
+        point(i + w, j),
+        point(i + w, j + h),
+        point(i, j + h),
+    ];
+    let transparent = def.alpha < 1.0;
+    let (vertices, indices) = if transparent {
+        (&mut mesh.transparent_vertices, &mut mesh.transparent_indices)
+    } else {
+        (&mut mesh.vertices, &mut mesh.indices)
+    };
+    // UV em unidades de bloco, orientado para a textura ficar em pé nas
+    // laterais (topo da textura = topo do bloco) e repetir por bloco.
+    let (fi, fj, fw, fh) = (i as f32, j as f32, w as f32, h as f32);
+    let uvs: [[f32; 2]; 4] = match axis {
+        // Topo/fundo: u=x, v=z.
+        1 => [[fi, fj], [fi + fw, fj], [fi + fw, fj + fh], [fi, fj + fh]],
+        // Leste/oeste: u=y, v=z -> textura horizontal é z, vertical é y.
+        0 => [[fj, -fi], [fj, -(fi + fw)], [fj + fh, -(fi + fw)], [fj + fh, -fi]],
+        // Norte/sul: u=x, v=y.
+        _ => [[fi, -fj], [fi + fw, -fj], [fi + fw, -(fj + fh)], [fi, -(fj + fh)]],
+    };
+    let base = vertices.len() as u32;
+    for (corner, position) in corners.into_iter().enumerate() {
+        let b = s * AO_BRIGHTNESS[key.ao[corner] as usize];
+        vertices.push(Vertex {
+            position,
+            normal,
+            color: [
+                b * key.tint[0] as f32 / 32.0,
+                b * key.tint[1] as f32 / 32.0,
+                b * key.tint[2] as f32 / 32.0,
+                def.alpha,
+            ],
+            uv: uvs[corner],
+            tile,
+            light,
+        });
+    }
+    // Vira a diagonal do quad quando o AO pede: sem isso a interpolação
+    // cria um vinco visível no canto mais escuro.
+    let flip = (key.ao[0] as i32 + key.ao[2] as i32) < (key.ao[1] as i32 + key.ao[3] as i32);
+    let tris: [u32; 6] = match (sign > 0, flip) {
+        (true, false) => [0, 1, 2, 0, 2, 3],
+        (true, true) => [1, 2, 3, 1, 3, 0],
+        (false, false) => [0, 3, 2, 0, 2, 1],
+        (false, true) => [3, 2, 1, 3, 1, 0],
+    };
+    indices.extend(tris.iter().map(|t| base + t));
+}
+
+/// Vizinhos horizontais do trilho na ordem das direções
+/// (norte, sul, leste, oeste).
+fn rail_neighbors<F: Fn([i32; 3]) -> BlockId>(get: &F, x: i32, y: i32, z: i32) -> [BlockId; 4] {
+    let mut neighbors = [crate::block::AIR; 4];
+    for facing in 0..4u8 {
+        let (dx, dz) = facing_offset(facing);
+        neighbors[facing as usize] = get([x + dx, y, z + dz]);
+    }
+    neighbors
+}
+
+/// Trilho procedural: quad plano em y=1/16 (frente e verso), tile
+/// reto ou de curva com o UV girado para casar com os vizinhos.
+/// O tile reto corre norte-sul; o de curva dobra do norte para o
+/// leste (canto nordeste) e gira daí.
+fn push_rail(mesh: &mut Mesh, cell: [i32; 3], shape: RailShape, light: [f32; 2]) {
+    let (tile, turns) = match shape {
+        RailShape::NorthSouth => (crate::texture::TILE_RAIL, 0),
+        RailShape::EastWest => (crate::texture::TILE_RAIL, 1),
+        // Curva NE é o desenho base; SE/SW/NW giram 90° por vez
+        // no sentido horário visto de cima.
+        RailShape::Curve(corner) => (crate::texture::TILE_RAIL_CORNER, corner as i32),
+    };
+    // Cantos do quad vistos de cima, UV base casando com o tile
+    // (u = x, v = z; v cresce para o sul como no desenho).
+    let corners: [[f32; 3]; 4] = [
+        [0.0, 0.0625, 0.0],
+        [0.0, 0.0625, 1.0],
+        [1.0, 0.0625, 1.0],
+        [1.0, 0.0625, 0.0],
+    ];
+    let mut uvs: [[f32; 2]; 4] = [[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]];
+    for _ in 0..turns.rem_euclid(4) {
+        for uv in uvs.iter_mut() {
+            *uv = [uv[1], 1.0 - uv[0]];
+        }
+    }
+    for reversed in [false, true] {
+        let base = mesh.vertices.len() as u32;
+        for (corner, uv) in corners.iter().zip(uvs.iter()) {
+            mesh.vertices.push(Vertex {
+                position: [
+                    cell[0] as f32 + corner[0],
+                    cell[1] as f32 + corner[1],
+                    cell[2] as f32 + corner[2],
+                ],
+                normal: [0.0, 1.0, 0.0],
+                color: [1.0, 1.0, 1.0, 1.0],
+                uv: *uv,
+                tile: tile as u32,
+                light,
+            });
+        }
+        if reversed {
+            mesh.indices.extend([0, 2, 1, 0, 3, 2].iter().map(|i| base + i));
+        } else {
+            mesh.indices.extend([0, 1, 2, 0, 2, 3].iter().map(|i| base + i));
+        }
+    }
+}

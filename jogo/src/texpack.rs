@@ -1,0 +1,2339 @@
+//! Pacote de texturas externo local (decisão do David, 2026-12-12).
+//!
+//! Regra dura: nenhum asset de terceiros é embutido nem distribuído
+//! com o jogo. Este módulo só lê, em tempo de execução, um arquivo
+//! que o próprio David colocou ao lado do executável (a cópia do
+//! `.jar` da instalação dele, renomeada para `texturas-minecraft.jar`,
+//! um `.zip` de resource pack, o `textures.zip` extraído da pasta de
+//! texturas dele, ou uma pasta equivalente). Sem esse
+//! arquivo, tudo continua com as texturas procedurais próprias de
+//! `texture.rs`/`hud.rs` — o jogo funciona igual.
+//!
+//! Os layouts aceitos são `assets/minecraft/textures/…`,
+//! `minecraft/textures/…` e `textures/…`, na raiz ou com uma pasta
+//! extra por cima, tanto em ZIP/JAR quanto em pasta. O que é
+//! aproveitado do pacote:
+//! - `block/…`, `item/…` e alguns `entity/…` (recorte do rosto) viram
+//!   tiles do atlas 64×64 (ver `TILE_SPECS`), substituindo também as
+//!   camadas de variante do tile;
+//! - `item/…`/`block/…` viram ícones de slot do HUD (ver
+//!   `ITEM_ICON_SPECS`, chaveado pelo nome PT do item);
+//! - `gui/sprites/hud/…` (corações, fome, ar, barra de XP) viram os
+//!   ícones de status do HUD, com fallback para o atlas antigo
+//!   `gui/icons.png`.
+//! O que faltar no pacote (máquinas tech/cinética/armazenamento e
+//! qualquer nome não mapeado) mantém o desenho procedural.
+//!
+//! Texturas que no vanilla são cinzas e tingidas pelo jogo (topo da
+//! grama, folhas, água, fio de redstone, líquido de poção…) recebem
+//! aqui um tingimento fixo equivalente, senão ficariam cinzentas.
+//! Texturas animadas (tira vertical, ex. água/lava 16×512) usam o
+//! primeiro quadro. Alpha é respeitado (folhas/plantas/vidro).
+//!
+//! Sem dependências novas: o leitor ZIP (stored + deflate), o
+//! inflate (RFC 1951) e o decodificador PNG (tipos de cor 0/2/3/4/6,
+//! profundidades 1/2/4/8/16, filtros e entrelaçamento Adam7) são
+//! código próprio, para compilar igual no cross Windows/mingw e não
+//! depender de baixar crate nova.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+use crate::texture as tex;
+
+/// Imagem RGBA decodificada (linha de cima primeiro, como no PNG).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Image {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+impl Image {
+    pub fn pixel(&self, x: u32, y: u32) -> [u8; 4] {
+        let i = ((y.min(self.height - 1) * self.width + x.min(self.width - 1)) * 4) as usize;
+        [self.rgba[i], self.rgba[i + 1], self.rgba[i + 2], self.rgba[i + 3]]
+    }
+
+    /// Primeiro quadro de uma textura animada em tira vertical
+    /// (16×512 → 16×16). Imagem comum volta como está.
+    pub fn first_frame(&self) -> Image {
+        if self.height > self.width && self.width > 0 && self.height % self.width == 0 {
+            let bytes = (self.width * self.width * 4) as usize;
+            Image { width: self.width, height: self.width, rgba: self.rgba[..bytes].to_vec() }
+        } else {
+            self.clone()
+        }
+    }
+
+    /// Recorte por frações (0..1) — usado nos rostos de entidades,
+    /// cuja folha pode vir em 64×64 ou maior num resource pack.
+    pub fn crop_frac(&self, frac: [f32; 4]) -> Image {
+        let x0 = (frac[0] * self.width as f32).floor() as u32;
+        let y0 = (frac[1] * self.height as f32).floor() as u32;
+        let w = ((frac[2] * self.width as f32).round() as u32).max(1).min(self.width - x0.min(self.width - 1));
+        let h = ((frac[3] * self.height as f32).round() as u32).max(1).min(self.height - y0.min(self.height - 1));
+        let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+        for y in y0..y0 + h {
+            let start = ((y * self.width + x0) * 4) as usize;
+            rgba.extend_from_slice(&self.rgba[start..start + (w * 4) as usize]);
+        }
+        Image { width: w, height: h, rgba }
+    }
+
+    /// Multiplica o RGB por uma cor (texturas cinzas do vanilla).
+    pub fn tinted(&self, tint: [u8; 3]) -> Image {
+        let mut out = self.clone();
+        for px in out.rgba.chunks_exact_mut(4) {
+            for c in 0..3 {
+                px[c] = (px[c] as u32 * tint[c] as u32 / 255) as u8;
+            }
+        }
+        out
+    }
+
+    /// Compõe `overlay` (já no mesmo tamanho) sobre esta imagem,
+    /// alpha-over padrão. É o par base+overlay do vanilla
+    /// (lateral da grama, líquido da poção).
+    pub fn composite(&self, overlay: &Image) -> Image {
+        let mut out = self.clone();
+        if overlay.width != self.width || overlay.height != self.height {
+            return out;
+        }
+        for (dst, src) in out.rgba.chunks_exact_mut(4).zip(overlay.rgba.chunks_exact(4)) {
+            let a = src[3] as u32;
+            if a == 0 {
+                continue;
+            }
+            if a == 255 {
+                dst.copy_from_slice(src);
+                continue;
+            }
+            let inv = 255 - a;
+            for c in 0..3 {
+                dst[c] = ((src[c] as u32 * a + dst[c] as u32 * inv) / 255) as u8;
+            }
+            dst[3] = (a + dst[3] as u32 * inv / 255) as u8;
+        }
+        out
+    }
+
+    /// Redimensiona só por vizinho mais próximo (sem média): folha
+    /// de entidade reduzida por média (golem 128→64, dragão
+    /// 256→64) lavava olhos/vinhas/detalhe fino — golem pálido na
+    /// foto do David (2026-12-12). Pixel art pede nearest.
+    pub fn scaled_nearest(&self, w: u32, h: u32) -> Image {
+        if self.width == w && self.height == h {
+            return self.clone();
+        }
+        let mut rgba = vec![0u8; (w * h * 4) as usize];
+        for dy in 0..h {
+            for dx in 0..w {
+                let sx = (((dx as f32 + 0.5) * self.width as f32 / w as f32) as u32)
+                    .min(self.width - 1);
+                let sy = (((dy as f32 + 0.5) * self.height as f32 / h as f32) as u32)
+                    .min(self.height - 1);
+                let o = ((dy * w + dx) * 4) as usize;
+                rgba[o..o + 4].copy_from_slice(&self.pixel(sx, sy));
+            }
+        }
+        Image { width: w, height: h, rgba }
+    }
+
+    /// Redimensiona para `w`×`h`: ampliação por vizinho mais próximo
+    /// (16→64 vira blocos exatos de 4×4, sem borrar) e redução por
+    /// média de caixa pré-multiplicada quando o fator é inteiro
+    /// (resource pack 128/256 → 64/16 sem franja escura).
+    pub fn scaled(&self, w: u32, h: u32) -> Image {
+        if self.width == w && self.height == h {
+            return self.clone();
+        }
+        let mut rgba = vec![0u8; (w * h * 4) as usize];
+        let box_x = if self.width > w && self.width % w == 0 { self.width / w } else { 1 };
+        let box_y = if self.height > h && self.height % h == 0 { self.height / h } else { 1 };
+        for dy in 0..h {
+            for dx in 0..w {
+                let o = ((dy * w + dx) * 4) as usize;
+                if box_x > 1 || box_y > 1 {
+                    // Média pré-multiplicada da caixa-fonte.
+                    let (mut sr, mut sg, mut sb, mut sa, mut n) = (0u64, 0u64, 0u64, 0u64, 0u64);
+                    for by in 0..box_y {
+                        for bx in 0..box_x {
+                            let p = self.pixel(dx * box_x + bx, dy * box_y + by);
+                            let a = p[3] as u64;
+                            sr += p[0] as u64 * a;
+                            sg += p[1] as u64 * a;
+                            sb += p[2] as u64 * a;
+                            sa += a;
+                            n += 1;
+                        }
+                    }
+                    if sa > 0 {
+                        rgba[o] = (sr / sa) as u8;
+                        rgba[o + 1] = (sg / sa) as u8;
+                        rgba[o + 2] = (sb / sa) as u8;
+                    }
+                    rgba[o + 3] = (sa / n.max(1)) as u8;
+                } else {
+                    let sx = (((dx as f32 + 0.5) * self.width as f32 / w as f32) as u32)
+                        .min(self.width - 1);
+                    let sy = (((dy as f32 + 0.5) * self.height as f32 / h as f32) as u32)
+                        .min(self.height - 1);
+                    rgba[o..o + 4].copy_from_slice(&self.pixel(sx, sy));
+                }
+            }
+        }
+        Image { width: w, height: h, rgba }
+    }
+}
+
+// ---- inflate (RFC 1951) + zlib (RFC 1950), código próprio ----
+
+struct BitReader<'a> {
+    data: &'a [u8],
+    pos: usize,
+    bit: u32,
+}
+
+impl BitReader<'_> {
+    fn bits(&mut self, count: u32) -> Result<u32, String> {
+        let mut value = 0u32;
+        for i in 0..count {
+            let byte = *self.data.get(self.pos).ok_or("deflate truncado")?;
+            value |= (((byte >> self.bit) & 1) as u32) << i;
+            self.bit += 1;
+            if self.bit == 8 {
+                self.bit = 0;
+                self.pos += 1;
+            }
+        }
+        Ok(value)
+    }
+
+    fn align_byte(&mut self) {
+        if self.bit > 0 {
+            self.bit = 0;
+            self.pos += 1;
+        }
+    }
+}
+
+/// Tabela de Huffman canônica (decodificação estilo puff).
+struct Huffman {
+    counts: [u16; 16],
+    symbols: Vec<u16>,
+}
+
+impl Huffman {
+    fn new(lengths: &[u8]) -> Result<Huffman, String> {
+        let mut counts = [0u16; 16];
+        for &len in lengths {
+            if len > 15 {
+                return Err("comprimento Huffman inválido".into());
+            }
+            counts[len as usize] += 1;
+        }
+        counts[0] = 0;
+        // Código incompleto/oversubscrito é erro (exceto o caso de um
+        // único símbolo, que o deflate usa para distâncias).
+        let mut left = 1i32;
+        for len in 1..16 {
+            left <<= 1;
+            left -= counts[len] as i32;
+            if left < 0 {
+                return Err("código Huffman oversubscrito".into());
+            }
+        }
+        let mut offsets = [0u16; 16];
+        for len in 1..15 {
+            offsets[len + 1] = offsets[len] + counts[len];
+        }
+        let total: usize = counts[1..].iter().map(|c| *c as usize).sum();
+        let mut symbols = vec![0u16; total];
+        for (symbol, &len) in lengths.iter().enumerate() {
+            if len > 0 {
+                symbols[offsets[len as usize] as usize] = symbol as u16;
+                offsets[len as usize] += 1;
+            }
+        }
+        Ok(Huffman { counts, symbols })
+    }
+
+    fn decode(&self, reader: &mut BitReader) -> Result<u16, String> {
+        let (mut code, mut first, mut index) = (0i32, 0i32, 0i32);
+        for len in 1..16 {
+            code |= reader.bits(1)? as i32;
+            let count = self.counts[len] as i32;
+            if code - count < first {
+                return Ok(self.symbols[(index + (code - first)) as usize]);
+            }
+            index += count;
+            first = (first + count) << 1;
+            code <<= 1;
+        }
+        Err("símbolo Huffman inválido".into())
+    }
+}
+
+const LENGTH_BASE: [u16; 29] = [
+    3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115,
+    131, 163, 195, 227, 258,
+];
+const LENGTH_EXTRA: [u32; 29] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0,
+];
+const DIST_BASE: [u16; 30] = [
+    1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537,
+    2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577,
+];
+const DIST_EXTRA: [u32; 30] = [
+    0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13,
+    13,
+];
+
+/// Teto de segurança contra pacote malformado/bomba de descompressão.
+const MAX_INFLATE_BYTES: usize = 256 * 1024 * 1024;
+
+/// Descomprime um fluxo deflate cru (o do ZIP e o miolo do zlib).
+pub fn inflate(data: &[u8]) -> Result<Vec<u8>, String> {
+    let mut reader = BitReader { data, pos: 0, bit: 0 };
+    let mut out: Vec<u8> = Vec::new();
+    loop {
+        let last = reader.bits(1)?;
+        match reader.bits(2)? {
+            0 => {
+                // Bloco stored: alinha e copia LEN bytes.
+                reader.align_byte();
+                let len = u16::from_le_bytes([
+                    *data.get(reader.pos).ok_or("deflate truncado")?,
+                    *data.get(reader.pos + 1).ok_or("deflate truncado")?,
+                ]) as usize;
+                let start = reader.pos + 4; // LEN + NLEN
+                let end = start.checked_add(len).ok_or("deflate truncado")?;
+                out.extend_from_slice(data.get(start..end).ok_or("deflate truncado")?);
+                reader.pos = end;
+            }
+            kind @ (1 | 2) => {
+                let (lit, dist) = if kind == 1 {
+                    let mut lit_lengths = [0u8; 288];
+                    lit_lengths[0..144].fill(8);
+                    lit_lengths[144..256].fill(9);
+                    lit_lengths[256..280].fill(7);
+                    lit_lengths[280..288].fill(8);
+                    (Huffman::new(&lit_lengths)?, Huffman::new(&[5u8; 30])?)
+                } else {
+                    let hlit = reader.bits(5)? as usize + 257;
+                    let hdist = reader.bits(5)? as usize + 1;
+                    let hclen = reader.bits(4)? as usize + 4;
+                    const ORDER: [usize; 19] = [
+                        16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,
+                    ];
+                    let mut code_lengths = [0u8; 19];
+                    for &index in ORDER.iter().take(hclen) {
+                        code_lengths[index] = reader.bits(3)? as u8;
+                    }
+                    let code_huff = Huffman::new(&code_lengths)?;
+                    let mut lengths = vec![0u8; hlit + hdist];
+                    let mut i = 0;
+                    while i < lengths.len() {
+                        let symbol = code_huff.decode(&mut reader)?;
+                        match symbol {
+                            0..=15 => {
+                                lengths[i] = symbol as u8;
+                                i += 1;
+                            }
+                            16 => {
+                                if i == 0 {
+                                    return Err("repetição Huffman sem anterior".into());
+                                }
+                                let previous = lengths[i - 1];
+                                let repeat = 3 + reader.bits(2)? as usize;
+                                if i + repeat > lengths.len() {
+                                    return Err("comprimentos Huffman excedem".into());
+                                }
+                                lengths[i..i + repeat].fill(previous);
+                                i += repeat;
+                            }
+                            17 => {
+                                let repeat = 3 + reader.bits(3)? as usize;
+                                if i + repeat > lengths.len() {
+                                    return Err("comprimentos Huffman excedem".into());
+                                }
+                                i += repeat;
+                            }
+                            18 => {
+                                let repeat = 11 + reader.bits(7)? as usize;
+                                if i + repeat > lengths.len() {
+                                    return Err("comprimentos Huffman excedem".into());
+                                }
+                                i += repeat;
+                            }
+                            _ => return Err("símbolo de comprimento inválido".into()),
+                        }
+                    }
+                    if lengths[256] == 0 {
+                        return Err("deflate sem símbolo de fim de bloco".into());
+                    }
+                    (
+                        Huffman::new(&lengths[..hlit])?,
+                        Huffman::new(&lengths[hlit..])?,
+                    )
+                };
+                loop {
+                    let symbol = lit.decode(&mut reader)?;
+                    match symbol {
+                        0..=255 => out.push(symbol as u8),
+                        256 => break,
+                        257..=285 => {
+                            let index = (symbol - 257) as usize;
+                            let length = LENGTH_BASE[index] as usize
+                                + reader.bits(LENGTH_EXTRA[index])? as usize;
+                            let dist_symbol = dist.decode(&mut reader)? as usize;
+                            if dist_symbol >= 30 {
+                                return Err("distância deflate inválida".into());
+                            }
+                            let distance = DIST_BASE[dist_symbol] as usize
+                                + reader.bits(DIST_EXTRA[dist_symbol])? as usize;
+                            if distance > out.len() {
+                                return Err("distância deflate além do início".into());
+                            }
+                            let start = out.len() - distance;
+                            for offset in 0..length {
+                                let byte = out[start + offset];
+                                out.push(byte);
+                            }
+                        }
+                        _ => return Err("símbolo literal inválido".into()),
+                    }
+                    if out.len() > MAX_INFLATE_BYTES {
+                        return Err("descompressão grande demais".into());
+                    }
+                }
+            }
+            _ => return Err("tipo de bloco deflate reservado".into()),
+        }
+        if out.len() > MAX_INFLATE_BYTES {
+            return Err("descompressão grande demais".into());
+        }
+        if last == 1 {
+            return Ok(out);
+        }
+    }
+}
+
+/// Fluxo zlib (cabeçalho de 2 bytes + deflate + Adler-32, que não
+/// conferimos: PNG/ZIP já têm CRC próprio e um Adler errado não
+/// muda os pixels).
+fn zlib_decompress(data: &[u8]) -> Result<Vec<u8>, String> {
+    if data.len() < 2 {
+        return Err("zlib truncado".into());
+    }
+    if data[0] & 0x0f != 8 {
+        return Err("zlib com método desconhecido".into());
+    }
+    inflate(&data[2..])
+}
+
+/// CRC-32 (IEEE) do ZIP/PNG.
+pub fn crc32(data: &[u8]) -> u32 {
+    let mut crc = 0xffff_ffffu32;
+    for &byte in data {
+        crc ^= byte as u32;
+        for _ in 0..8 {
+            crc = (crc >> 1) ^ (0xedb8_8320 & (0u32.wrapping_sub(crc & 1)));
+        }
+    }
+    !crc
+}
+
+// ---- decodificador PNG, código próprio ----
+
+/// Decodifica um PNG para RGBA 8 bits/canal. Suporta tipos de cor
+/// 0 (cinza), 2 (RGB), 3 (paleta, com tRNS), 4 (cinza+alpha) e 6
+/// (RGBA), profundidades 1/2/4/8/16 (16 usa o byte alto), todos os
+/// filtros e entrelaçamento Adam7. Gama/perfil de cor são ignorados
+/// (as texturas do vanilla não dependem disso).
+pub fn decode_png(data: &[u8]) -> Result<Image, String> {
+    const SIGNATURE: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
+    if data.len() < 8 || data[..8] != SIGNATURE {
+        return Err("não é PNG (assinatura)".into());
+    }
+    let (mut width, mut height, mut bit_depth, mut color_type, mut interlace) = (0u32, 0u32, 0u8, 0u8, 0u8);
+    let mut palette: Vec<[u8; 3]> = Vec::new();
+    let mut trns: Vec<u8> = Vec::new();
+    let mut idat: Vec<u8> = Vec::new();
+    let mut pos = 8usize;
+    while pos + 8 <= data.len() {
+        let len = u32::from_be_bytes([data[pos], data[pos + 1], data[pos + 2], data[pos + 3]]) as usize;
+        let kind = &data[pos + 4..pos + 8];
+        let start = pos + 8;
+        let end = start.checked_add(len).filter(|e| *e + 4 <= data.len()).ok_or("chunk PNG truncado")?;
+        let chunk = &data[start..end];
+        match kind {
+            b"IHDR" => {
+                if len < 13 {
+                    return Err("IHDR curto".into());
+                }
+                width = u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+                height = u32::from_be_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]);
+                bit_depth = chunk[8];
+                color_type = chunk[9];
+                interlace = chunk[12];
+                if width == 0 || height == 0 || width > 8192 || height > 8192 {
+                    return Err(format!("dimensões PNG absurdas: {width}x{height}"));
+                }
+            }
+            b"PLTE" => {
+                palette = chunk.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();
+            }
+            b"tRNS" => trns = chunk.to_vec(),
+            b"IDAT" => idat.extend_from_slice(chunk),
+            b"IEND" => break,
+            _ => {}
+        }
+        pos = end + 4; // pula o CRC (não conferimos: pixel errado é visível, não fatal)
+    }
+    if width == 0 || idat.is_empty() {
+        return Err("PNG sem IHDR/IDAT".into());
+    }
+    let channels: u32 = match color_type {
+        0 | 3 => 1,
+        2 => 3,
+        4 => 2,
+        6 => 4,
+        other => return Err(format!("tipo de cor PNG não suportado: {other}")),
+    };
+    if !matches!(bit_depth, 1 | 2 | 4 | 8 | 16) || (bit_depth < 8 && !matches!(color_type, 0 | 3)) {
+        return Err(format!("profundidade PNG não suportada: {bit_depth}"));
+    }
+    let raw = zlib_decompress(&idat)?;
+    let mut image = Image { width, height, rgba: vec![0u8; (width * height * 4) as usize] };
+
+    // Passadas: 1 sem entrelaçamento, 7 no Adam7 (x0, y0, dx, dy).
+    let passes: &[(u32, u32, u32, u32)] = if interlace == 1 {
+        &[(0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4), (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2)]
+    } else if interlace == 0 {
+        &[(0, 0, 1, 1)]
+    } else {
+        return Err(format!("entrelaçamento PNG desconhecido: {interlace}"));
+    };
+
+    let bits_per_pixel = channels * bit_depth as u32;
+    let filter_bpp = (bits_per_pixel.div_ceil(8)).max(1) as usize;
+    let mut cursor = 0usize;
+    for &(x0, y0, dx, dy) in passes {
+        if width <= x0 || height <= y0 {
+            continue;
+        }
+        let pass_w = (width - x0).div_ceil(dx);
+        let pass_h = (height - y0).div_ceil(dy);
+        let row_bytes = (pass_w * bits_per_pixel).div_ceil(8) as usize;
+        let mut previous = vec![0u8; row_bytes];
+        for row in 0..pass_h {
+            let filter = *raw.get(cursor).ok_or("dados PNG truncados")?;
+            cursor += 1;
+            let line = raw.get(cursor..cursor + row_bytes).ok_or("dados PNG truncados")?;
+            cursor += row_bytes;
+            let mut current = line.to_vec();
+            unfilter(filter, &mut current, &previous, filter_bpp)?;
+            for col in 0..pass_w {
+                let rgba = png_pixel(&current, col, channels, bit_depth, color_type, &palette, &trns);
+                let x = x0 + col * dx;
+                let y = y0 + row * dy;
+                let o = ((y * width + x) * 4) as usize;
+                image.rgba[o..o + 4].copy_from_slice(&rgba);
+            }
+            previous = current;
+        }
+    }
+    Ok(image)
+}
+
+fn unfilter(filter: u8, current: &mut [u8], previous: &[u8], bpp: usize) -> Result<(), String> {
+    match filter {
+        0 => {}
+        1 => {
+            for i in bpp..current.len() {
+                current[i] = current[i].wrapping_add(current[i - bpp]);
+            }
+        }
+        2 => {
+            for i in 0..current.len() {
+                current[i] = current[i].wrapping_add(previous[i]);
+            }
+        }
+        3 => {
+            for i in 0..current.len() {
+                let left = if i >= bpp { current[i - bpp] as u16 } else { 0 };
+                let up = previous[i] as u16;
+                current[i] = current[i].wrapping_add(((left + up) / 2) as u8);
+            }
+        }
+        4 => {
+            for i in 0..current.len() {
+                let a = if i >= bpp { current[i - bpp] as i32 } else { 0 };
+                let b = previous[i] as i32;
+                let c = if i >= bpp { previous[i - bpp] as i32 } else { 0 };
+                let p = a + b - c;
+                let (pa, pb, pc) = ((p - a).abs(), (p - b).abs(), (p - c).abs());
+                let predictor = if pa <= pb && pa <= pc {
+                    a
+                } else if pb <= pc {
+                    b
+                } else {
+                    c
+                };
+                current[i] = current[i].wrapping_add(predictor as u8);
+            }
+        }
+        other => return Err(format!("filtro PNG desconhecido: {other}")),
+    }
+    Ok(())
+}
+
+/// Amostra bruta (valor na profundidade original) do canal `channel`
+/// do pixel `col` numa linha já desfiltrada.
+fn png_sample(row: &[u8], col: u32, channel: u32, channels: u32, bit_depth: u8) -> u32 {
+    match bit_depth {
+        16 => {
+            let i = ((col * channels + channel) * 2) as usize;
+            ((row[i] as u32) << 8) | row[i + 1] as u32
+        }
+        8 => row[(col * channels + channel) as usize] as u32,
+        depth => {
+            // 1/2/4 bits: só cinza/paleta (1 canal), empacotado MSB primeiro.
+            let bit = col * depth as u32;
+            let byte = row[(bit / 8) as usize];
+            let shift = 8 - depth as u32 - (bit % 8);
+            ((byte >> shift) & ((1u16 << depth) - 1) as u8) as u32
+        }
+    }
+}
+
+fn sample_to_u8(value: u32, bit_depth: u8) -> u8 {
+    match bit_depth {
+        16 => (value >> 8) as u8,
+        8 => value as u8,
+        depth => (value * 255 / ((1u32 << depth) - 1)) as u8,
+    }
+}
+
+fn png_pixel(
+    row: &[u8],
+    col: u32,
+    channels: u32,
+    bit_depth: u8,
+    color_type: u8,
+    palette: &[[u8; 3]],
+    trns: &[u8],
+) -> [u8; 4] {
+    let sample = |channel: u32| png_sample(row, col, channel, channels, bit_depth);
+    match color_type {
+        0 => {
+            let gray = sample(0);
+            let alpha = if trns.len() >= 2
+                && gray == ((trns[0] as u32) << 8 | trns[1] as u32)
+            {
+                0
+            } else {
+                255
+            };
+            let v = sample_to_u8(gray, bit_depth);
+            [v, v, v, alpha]
+        }
+        2 => {
+            let (r, g, b) = (sample(0), sample(1), sample(2));
+            let alpha = if trns.len() >= 6
+                && r == ((trns[0] as u32) << 8 | trns[1] as u32)
+                && g == ((trns[2] as u32) << 8 | trns[3] as u32)
+                && b == ((trns[4] as u32) << 8 | trns[5] as u32)
+            {
+                0
+            } else {
+                255
+            };
+            [
+                sample_to_u8(r, bit_depth),
+                sample_to_u8(g, bit_depth),
+                sample_to_u8(b, bit_depth),
+                alpha,
+            ]
+        }
+        3 => {
+            let index = sample(0) as usize;
+            let rgb = palette.get(index).copied().unwrap_or([255, 0, 255]);
+            let alpha = trns.get(index).copied().unwrap_or(255);
+            [rgb[0], rgb[1], rgb[2], alpha]
+        }
+        4 => {
+            let v = sample_to_u8(sample(0), bit_depth);
+            [v, v, v, sample_to_u8(sample(1), bit_depth)]
+        }
+        _ => [
+            sample_to_u8(sample(0), bit_depth),
+            sample_to_u8(sample(1), bit_depth),
+            sample_to_u8(sample(2), bit_depth),
+            sample_to_u8(sample(3), bit_depth),
+        ],
+    }
+}
+
+// ---- fonte do pacote: .jar/.zip (ZIP) ou pasta ----
+
+#[derive(Clone)]
+struct ZipEntry {
+    method: u16,
+    crc: u32,
+    compressed: std::ops::Range<usize>,
+    uncompressed_size: u64,
+}
+
+enum Source {
+    Zip { bytes: Vec<u8>, entries: HashMap<String, (u8, ZipEntry)> },
+    Folder(Vec<PathBuf>),
+}
+
+impl Source {
+    /// Lê um caminho canônico relativo à raiz do pacote
+    /// (ex. `assets/minecraft/textures/block/stone.png`). Em pasta,
+    /// tenta também `minecraft/textures/…`, `textures/…` e o sufixo
+    /// direto (quando a própria pasta apontada já é `textures/`),
+    /// em qualquer raiz candidata — layout mais canônico primeiro.
+    /// Em ZIP, os aliases equivalentes já foram indexados.
+    fn read(&self, rel: &str) -> Option<Vec<u8>> {
+        match self {
+            Source::Folder(roots) => {
+                let suffix = rel.strip_prefix("assets/minecraft/textures/").unwrap_or(rel);
+                let candidates = [
+                    rel.to_string(),
+                    format!("minecraft/textures/{suffix}"),
+                    format!("textures/{suffix}"),
+                    suffix.to_string(),
+                ];
+                for candidate in &candidates {
+                    for root in roots {
+                        if let Ok(bytes) = std::fs::read(root.join(candidate)) {
+                            return Some(bytes);
+                        }
+                    }
+                }
+                None
+            }
+            Source::Zip { bytes, entries } => {
+                let (_, entry) = entries.get(rel)?;
+                extract_zip_entry(bytes, entry).ok()
+            }
+        }
+    }
+
+    fn read_image(&self, rel: &str) -> Result<Image, String> {
+        let bytes = self.read(rel).ok_or_else(|| format!("ausente: {rel}"))?;
+        decode_png(&bytes).map_err(|e| format!("{rel}: {e}"))
+    }
+}
+
+fn extract_zip_entry(bytes: &[u8], entry: &ZipEntry) -> Result<Vec<u8>, String> {
+    if entry.uncompressed_size > 64 * 1024 * 1024 {
+        return Err("entrada ZIP grande demais".into());
+    }
+    let compressed = bytes.get(entry.compressed.clone()).ok_or("entrada ZIP truncada")?;
+    let out = match entry.method {
+        0 => compressed.to_vec(),
+        8 => inflate(compressed)?,
+        other => return Err(format!("método ZIP não suportado: {other}")),
+    };
+    if crc32(&out) != entry.crc {
+        return Err("CRC da entrada ZIP não confere".into());
+    }
+    Ok(out)
+}
+
+fn read_u16(bytes: &[u8], pos: usize) -> Option<u16> {
+    Some(u16::from_le_bytes([*bytes.get(pos)?, *bytes.get(pos + 1)?]))
+}
+
+fn read_u32(bytes: &[u8], pos: usize) -> Option<u32> {
+    Some(u32::from_le_bytes([
+        *bytes.get(pos)?,
+        *bytes.get(pos + 1)?,
+        *bytes.get(pos + 2)?,
+        *bytes.get(pos + 3)?,
+    ]))
+}
+
+/// Acha `segment` como trecho de caminho (início ou depois de `/`),
+/// para `mytextures/` não virar alias de `textures/`.
+fn find_path_segment(path: &str, segment: &str) -> Option<usize> {
+    path.match_indices(segment)
+        .find(|(index, _)| *index == 0 || path.as_bytes()[index - 1] == b'/')
+        .map(|(index, _)| index)
+}
+
+fn folder_has_layout(dir: &Path) -> bool {
+    ["assets/minecraft/textures", "minecraft/textures", "textures"]
+        .iter()
+        .any(|layout| dir.join(layout).is_dir())
+}
+
+/// Raízes candidatas de uma pasta de pacote: a própria pasta, o pai
+/// dela quando ela já é `assets/`/`minecraft/`/`textures/`, e
+/// subpastas até 4 níveis que contenham um layout conhecido (pasta
+/// extra por cima, ex. `MeuPack/textures/…`). Busca limitada e sem
+/// seguir symlink, para apontar a env para uma pasta grande não
+/// virar varredura infinita.
+fn folder_roots(path: &Path) -> Vec<PathBuf> {
+    let mut roots: Vec<PathBuf> = Vec::new();
+    let push = |roots: &mut Vec<PathBuf>, candidate: PathBuf| {
+        if !roots.contains(&candidate) {
+            roots.push(candidate);
+        }
+    };
+    let base_name = path.file_name().and_then(|name| name.to_str()).unwrap_or("");
+    if matches!(base_name, "assets" | "minecraft" | "textures") {
+        if let Some(parent) = path.parent() {
+            push(&mut roots, parent.to_path_buf());
+        }
+    }
+    push(&mut roots, path.to_path_buf());
+
+    let mut queue: Vec<(PathBuf, usize)> = vec![(path.to_path_buf(), 0)];
+    let mut visited = 0usize;
+    while let Some((dir, depth)) = queue.first().cloned() {
+        queue.remove(0);
+        if depth >= 4 || visited >= 4096 {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        let mut children: Vec<PathBuf> = entries
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false))
+            .map(|entry| entry.path())
+            .collect();
+        children.sort();
+        for child in children {
+            visited += 1;
+            if visited > 4096 {
+                break;
+            }
+            if folder_has_layout(&child) {
+                push(&mut roots, child.clone());
+            }
+            let child_name = child.file_name().and_then(|name| name.to_str()).unwrap_or("");
+            if matches!(child_name, "assets" | "minecraft" | "textures") {
+                if let Some(parent) = child.parent() {
+                    push(&mut roots, parent.to_path_buf());
+                }
+            }
+            queue.push((child, depth + 1));
+        }
+    }
+    roots
+}
+
+/// Indexa o diretório central do ZIP (não extrai nada ainda: o .jar
+/// inteiro fica em memória e só os PNGs mapeados são descomprimidos).
+fn index_zip(bytes: Vec<u8>) -> Result<Source, String> {
+    // End Of Central Directory: procura a assinatura de trás p/ frente.
+    let tail = bytes.len().min(65_557);
+    let mut eocd = None;
+    for pos in (bytes.len() - tail..=bytes.len().saturating_sub(22)).rev() {
+        if read_u32(&bytes, pos) == Some(0x0605_4b50) {
+            eocd = Some(pos);
+            break;
+        }
+    }
+    let eocd = eocd.ok_or("não é ZIP/JAR (sem diretório central)")?;
+    let count = read_u16(&bytes, eocd + 10).ok_or("ZIP truncado")? as usize;
+    let mut pos = read_u32(&bytes, eocd + 16).ok_or("ZIP truncado")? as usize;
+    let mut entries: HashMap<String, (u8, ZipEntry)> = HashMap::new();
+    for _ in 0..count {
+        if read_u32(&bytes, pos) != Some(0x0201_4b50) {
+            break;
+        }
+        let method = read_u16(&bytes, pos + 10).ok_or("ZIP truncado")?;
+        let crc = read_u32(&bytes, pos + 16).ok_or("ZIP truncado")?;
+        let mut compressed_size = read_u32(&bytes, pos + 20).ok_or("ZIP truncado")? as u64;
+        let mut uncompressed_size = read_u32(&bytes, pos + 24).ok_or("ZIP truncado")? as u64;
+        let name_len = read_u16(&bytes, pos + 28).ok_or("ZIP truncado")? as usize;
+        let extra_len = read_u16(&bytes, pos + 30).ok_or("ZIP truncado")? as usize;
+        let comment_len = read_u16(&bytes, pos + 32).ok_or("ZIP truncado")? as usize;
+        let mut local_offset = read_u32(&bytes, pos + 42).ok_or("ZIP truncado")? as u64;
+        let name_start = pos + 46;
+        let name = String::from_utf8_lossy(
+            bytes.get(name_start..name_start + name_len).ok_or("ZIP truncado")?,
+        )
+        .replace('\\', "/");
+        // ZIP64: tamanhos/offset reais moram no extra field 0x0001.
+        if compressed_size == 0xffff_ffff
+            || uncompressed_size == 0xffff_ffff
+            || local_offset == 0xffff_ffff
+        {
+            let mut extra = name_start + name_len;
+            let extra_end = extra + extra_len;
+            while extra + 4 <= extra_end {
+                let tag = read_u16(&bytes, extra).unwrap_or(0);
+                let size = read_u16(&bytes, extra + 2).unwrap_or(0) as usize;
+                if tag == 0x0001 {
+                    let mut field = extra + 4;
+                    let mut take64 = |current: u64| -> u64 {
+                        if current == 0xffff_ffff {
+                            let value = bytes
+                                .get(field..field + 8)
+                                .map(|b| u64::from_le_bytes(b.try_into().unwrap()))
+                                .unwrap_or(0);
+                            field += 8;
+                            value
+                        } else {
+                            current
+                        }
+                    };
+                    uncompressed_size = take64(uncompressed_size);
+                    compressed_size = take64(compressed_size);
+                    local_offset = take64(local_offset);
+                }
+                extra += 4 + size;
+            }
+        }
+        pos = name_start + name_len + extra_len + comment_len;
+        if name.ends_with('/') || !name.to_ascii_lowercase().ends_with(".png") {
+            continue; // só PNG interessa; o resto do .jar é ignorado
+        }
+        // Cabeçalho local: o dado começa depois de nome+extra locais
+        // (que podem diferir dos do diretório central).
+        let local = local_offset as usize;
+        if read_u32(&bytes, local) != Some(0x0403_4b50) {
+            continue;
+        }
+        let local_name_len = read_u16(&bytes, local + 26).unwrap_or(0) as usize;
+        let local_extra_len = read_u16(&bytes, local + 28).unwrap_or(0) as usize;
+        let data_start = local + 30 + local_name_len + local_extra_len;
+        let data_end = data_start + compressed_size as usize;
+        if data_end > bytes.len() {
+            continue;
+        }
+        let entry = ZipEntry {
+            method,
+            crc,
+            compressed: data_start..data_end,
+            uncompressed_size,
+        };
+        // Chave normalizada + alias canônico
+        // `assets/minecraft/textures/…` para os layouts
+        // `minecraft/textures/…` e `textures/…`, na raiz ou com
+        // pasta extra por cima. Se o mesmo arquivo aparecer em mais
+        // de um layout, vence o mais canônico (prioridade maior);
+        // empate mantém a primeira entrada do ZIP.
+        let normalized = name
+            .trim_start_matches("./")
+            .trim_start_matches('/')
+            .to_string();
+        let mut insert = |key: String, priority: u8, entry: ZipEntry| {
+            match entries.get(&key) {
+                Some((current, _)) if *current >= priority => {}
+                _ => {
+                    entries.insert(key, (priority, entry));
+                }
+            }
+        };
+        insert(normalized.clone(), 0, entry.clone());
+        if let Some(index) = find_path_segment(&normalized, "assets/minecraft/textures/") {
+            insert(normalized[index..].to_string(), if index == 0 { 5 } else { 4 }, entry);
+        } else if let Some(index) = find_path_segment(&normalized, "minecraft/textures/") {
+            insert(
+                format!("assets/{}", &normalized[index..]),
+                if index == 0 { 3 } else { 2 },
+                entry,
+            );
+        } else if let Some(index) = find_path_segment(&normalized, "textures/") {
+            insert(
+                format!("assets/minecraft/{}", &normalized[index..]),
+                if index == 0 { 1 } else { 0 },
+                entry,
+            );
+        }
+    }
+    if entries.is_empty() {
+        return Err("ZIP/JAR sem nenhum PNG".into());
+    }
+    Ok(Source::Zip { bytes, entries })
+}
+
+/// Nomes procurados, nesta ordem, ao lado do executável e na pasta
+/// atual. Os nomes novos (`textures.zip`, pasta `textures`) vêm
+/// depois dos que já existiam, para não mudar a prioridade de quem
+/// já tinha um pacote ao lado do executável.
+pub const PACK_NAMES: [&str; 7] = [
+    "texturas-minecraft.jar",
+    "texturas-minecraft.zip",
+    // assets.zip extraído do jar (o que o David enviou): traz
+    // textures/ + models/ + blockstates/ juntos, então texturas e
+    // modelos de bloco vêm do mesmo arquivo.
+    "assets.zip",
+    "texturas-minecraft",
+    "assets",
+    "textures.zip",
+    "textures",
+];
+
+/// Primeiro pacote encontrado nos diretórios dados (versão testável
+/// da descoberta, sem depender de exe/cwd).
+pub fn discover_in(dirs: &[PathBuf]) -> Option<PathBuf> {
+    for dir in dirs {
+        for name in PACK_NAMES {
+            let candidate = dir.join(name);
+            if candidate.exists() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+/// Descobre o pacote: a variável de ambiente `TEXTURAS_MINECRAFT`
+/// (arquivo ou pasta) tem prioridade — útil para testar sem
+/// renomear nada — e `nenhum`/`off` desliga mesmo com arquivo ao
+/// lado do executável.
+pub fn discover() -> Option<PathBuf> {
+    if let Ok(path) = std::env::var("TEXTURAS_MINECRAFT") {
+        // "nenhum"/"off"/"" desliga o pacote mesmo com arquivo ao
+        // lado do executável (voltar às procedurais sem apagar).
+        if matches!(path.trim().to_ascii_lowercase().as_str(), "" | "nenhum" | "off") {
+            return None;
+        }
+        let path = PathBuf::from(path);
+        if path.exists() {
+            return Some(path);
+        }
+    }
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if let Some(dir) = crate::diag::exe_dir() {
+        dirs.push(dir);
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        if !dirs.contains(&cwd) {
+            dirs.push(cwd);
+        }
+    }
+    discover_in(&dirs)
+}
+
+// ---- mapeamento vanilla → nossos tiles/ícones ----
+
+// Tingimentos fixos equivalentes aos do vanilla (bioma planície).
+const TINT_GRASS: [u8; 3] = [0x91, 0xbd, 0x59];
+const TINT_FOLIAGE: [u8; 3] = [0x77, 0xab, 0x2f];
+const TINT_SPRUCE: [u8; 3] = [0x61, 0x99, 0x61];
+const TINT_WATER: [u8; 3] = [0x3f, 0x76, 0xe4];
+const TINT_REDSTONE: [u8; 3] = [0xff, 0x33, 0x1a];
+
+/// Como um tile nosso é montado a partir do pacote. `paths` são
+/// candidatos em ordem (nome moderno primeiro, legado depois),
+/// relativos a `assets/minecraft/textures/` e sem `.png`.
+/// `tint` tinge a base — ou o `overlay`, quando há um (é assim que
+/// o vanilla compõe lateral da grama e líquido de poção).
+/// `crop` recorta uma fração da folha (rostos de entidade).
+#[derive(Clone, Copy, Debug)]
+pub struct TileSpec {
+    pub tile: u16,
+    pub paths: &'static [&'static str],
+    pub tint: Option<[u8; 3]>,
+    pub overlay: Option<&'static str>,
+    pub crop: Option<[f32; 4]>,
+}
+
+// Macros (não funções): o slice `&[...]` precisa nascer no local
+// da chamada para ser promovido a 'static na tabela const.
+macro_rules! t {
+    ($tile:expr, $path:expr) => {
+        TileSpec { tile: $tile, paths: &[$path], tint: None, overlay: None, crop: None }
+    };
+}
+macro_rules! t2 {
+    ($tile:expr, $a:expr, $b:expr) => {
+        TileSpec { tile: $tile, paths: &[$a, $b], tint: None, overlay: None, crop: None }
+    };
+}
+macro_rules! tt {
+    ($tile:expr, $path:expr, $tint:expr) => {
+        TileSpec { tile: $tile, paths: &[$path], tint: Some($tint), overlay: None, crop: None }
+    };
+}
+macro_rules! to {
+    ($tile:expr, $path:expr, $overlay:expr, $tint:expr) => {
+        TileSpec { tile: $tile, paths: &[$path], tint: Some($tint), overlay: Some($overlay), crop: None }
+    };
+}
+macro_rules! tc {
+    ($tile:expr, $path:expr, $crop:expr) => {
+        TileSpec { tile: $tile, paths: &[$path], tint: None, overlay: None, crop: Some($crop) }
+    };
+}
+macro_rules! tco {
+    ($tile:expr, $path:expr, $overlay:expr, $crop:expr) => {
+        TileSpec { tile: $tile, paths: &[$path], tint: None, overlay: Some($overlay), crop: Some($crop) }
+    };
+}
+
+/// Recorte do rosto (frente da cabeça) numa folha de entidade 64×64.
+const FACE_64: [f32; 4] = [8.0 / 64.0, 8.0 / 64.0, 8.0 / 64.0, 8.0 / 64.0];
+/// Idem numa folha 64×32 (porco, ovelha, blaze).
+const FACE_64X32: [f32; 4] = [8.0 / 64.0, 8.0 / 32.0, 8.0 / 64.0, 8.0 / 32.0];
+/// Frente do torso / da perna numa folha 64×64 (roupa do mob).
+const TORSO_64: [f32; 4] = [20.0 / 64.0, 20.0 / 64.0, 8.0 / 64.0, 12.0 / 64.0];
+const LEG_64: [f32; 4] = [4.0 / 64.0, 20.0 / 64.0, 4.0 / 64.0, 12.0 / 64.0];
+// Recortes de mob (x, y, largura, altura em px da folha vanilla;
+// frações para a folha poder vir maior num resource pack).
+// Quadrúpedes 64×32 (porco/ovelha): lateral do corpo e perna.
+const QUAD_BODY_SIDE: [f32; 4] = [46.0 / 64.0, 16.0 / 32.0, 8.0 / 64.0, 14.0 / 32.0];
+const SHEEP_LEG_FRONT: [f32; 4] = [4.0 / 64.0, 24.0 / 32.0, 4.0 / 64.0, 8.0 / 32.0];
+// Humanoides 64×64: lateral da cabeça, frente do braço.
+const HEAD_SIDE_64: [f32; 4] = [0.0, 8.0 / 64.0, 8.0 / 64.0, 8.0 / 64.0];
+const ARM_FRONT_64: [f32; 4] = [44.0 / 64.0, 20.0 / 64.0, 4.0 / 64.0, 12.0 / 64.0];
+// Aldeão 64×64: cabeça tem 10px de altura; túnica é caixa 8×12×6
+// em (16,20), perna em (0,22) e a saia/avental em (0,38) — a
+// profissão só pinta chapéu e avental, o resto é overlay do tipo.
+const VILLAGER_HEAD_SIDE: [f32; 4] = [0.0, 8.0 / 64.0, 8.0 / 64.0, 10.0 / 64.0];
+const VILLAGER_ROBE_FRONT: [f32; 4] = [22.0 / 64.0, 26.0 / 64.0, 8.0 / 64.0, 12.0 / 64.0];
+const VILLAGER_LEG_FRONT: [f32; 4] = [4.0 / 64.0, 26.0 / 64.0, 4.0 / 64.0, 12.0 / 64.0];
+const VILLAGER_APRON: [f32; 4] = [4.0 / 64.0, 47.0 / 64.0, 8.0 / 64.0, 15.0 / 64.0];
+// Golem 128×128: frente do torso (caixa 18×12×11 em (0,40)).
+const GOLEM_TORSO_FRONT: [f32; 4] = [11.0 / 128.0, 51.0 / 128.0, 18.0 / 128.0, 12.0 / 128.0];
+// Enderman/blaze/wither skeleton 64×32: frente do torso do
+// enderman, lateral da cabeça do blaze e braço do wither skeleton
+// (a frente do torso dele é costela com alpha — tile furado).
+const ENDERMAN_TORSO_FRONT: [f32; 4] = [36.0 / 64.0, 20.0 / 32.0, 8.0 / 64.0, 12.0 / 32.0];
+const HEAD_SIDE_64X32: [f32; 4] = [0.0, 8.0 / 32.0, 8.0 / 64.0, 8.0 / 32.0];
+const WITHER_ARM: [f32; 4] = [40.0 / 64.0, 18.0 / 32.0, 8.0 / 64.0, 12.0 / 32.0];
+// Aranha 64×32: topo do abdômen e frente da cabeça (caixa em
+// (32,4)); os olhos vermelhos moram na folha spider_eyes.
+const SPIDER_BODY_TOP: [f32; 4] = [12.0 / 64.0, 12.0 / 32.0, 10.0 / 64.0, 12.0 / 32.0];
+const SPIDER_FACE: [f32; 4] = [40.0 / 64.0, 12.0 / 32.0, 8.0 / 64.0, 8.0 / 32.0];
+// Coelho 64×32: lateral do corpo e frente da cabeça (7×4 em
+// (36,5), olhos escuros; o nariz rosa é caixa separada na folha).
+const RABBIT_BODY_SIDE: [f32; 4] = [0.0, 18.0 / 32.0, 14.0 / 64.0, 6.0 / 32.0];
+const RABBIT_FACE: [f32; 4] = [36.0 / 64.0, 5.0 / 32.0, 7.0 / 64.0, 4.0 / 32.0];
+// Cabeça de ovelha/enderman tem 6px de altura na folha 64×32:
+// recortar 8 deixava faixa transparente embaixo do rosto.
+const FACE_64X32_H6: [f32; 4] = [8.0 / 64.0, 8.0 / 32.0, 8.0 / 64.0, 6.0 / 32.0];
+// Ghast 64×32: cubo 16×16×16 — lateral e frente (rosto).
+const GHAST_SIDE: [f32; 4] = [0.0, 16.0 / 32.0, 16.0 / 64.0, 16.0 / 32.0];
+const GHAST_FACE: [f32; 4] = [16.0 / 64.0, 16.0 / 32.0, 16.0 / 64.0, 16.0 / 32.0];
+
+/// Tiles com equivalente no pacote. Fora daqui (e portanto sempre
+/// procedurais): máquinas tech/cinética/armazenamento digital,
+/// baú/cama (folha de entidade sem face simples), corpo do dragão e
+/// do wither-chefe e o que mais não tiver equivalente direto. Os
+/// mobs recortam corpo/cabeça/membros das folhas `entity/…` (com
+/// overlay de olhos/avental/lã quando a folha é em camadas).
+pub const TILE_SPECS: &[TileSpec] = &[
+    tt!(tex::TILE_GRASS_TOP, "block/grass_block_top", TINT_GRASS),
+    to!(tex::TILE_GRASS_SIDE, "block/grass_block_side", "block/grass_block_side_overlay", TINT_GRASS),
+    t!(tex::TILE_DIRT, "block/dirt"),
+    t!(tex::TILE_STONE, "block/stone"),
+    t!(tex::TILE_SAND, "block/sand"),
+    t!(tex::TILE_LOG_SIDE, "block/oak_log"),
+    t!(tex::TILE_LOG_TOP, "block/oak_log_top"),
+    tt!(tex::TILE_LEAVES, "block/oak_leaves", TINT_FOLIAGE),
+    t!(tex::TILE_PLANKS, "block/oak_planks"),
+    t!(tex::TILE_GLASS, "block/glass"),
+    t!(tex::TILE_BEDROCK, "block/bedrock"),
+    tt!(tex::TILE_WATER, "block/water_still", TINT_WATER),
+    t!(tex::TILE_COBBLESTONE, "block/cobblestone"),
+    t!(tex::TILE_DEEPSLATE, "block/deepslate"),
+    t!(tex::TILE_GRAVEL, "block/gravel"),
+    t!(tex::TILE_COAL_ORE, "block/coal_ore"),
+    t!(tex::TILE_COPPER_ORE, "block/copper_ore"),
+    t!(tex::TILE_IRON_ORE, "block/iron_ore"),
+    t!(tex::TILE_GOLD_ORE, "block/gold_ore"),
+    t!(tex::TILE_LAPIS_ORE, "block/lapis_ore"),
+    t!(tex::TILE_REDSTONE_ORE, "block/redstone_ore"),
+    t!(tex::TILE_DIAMOND_ORE, "block/diamond_ore"),
+    t!(tex::TILE_TORCH, "block/torch"),
+    t!(tex::TILE_LAVA, "block/lava_still"),
+    t!(tex::TILE_CRAFTING_TABLE, "block/crafting_table_side"),
+    t!(tex::TILE_CRAFTING_TABLE_TOP, "block/crafting_table_top"),
+    t!(tex::TILE_FURNACE, "block/furnace_front"),
+    t!(tex::TILE_FURNACE_TOP, "block/furnace_top"),
+    t!(tex::TILE_SMOOTH_STONE, "block/smooth_stone"),
+    t!(tex::TILE_FARMLAND_TOP, "block/farmland_moist"),
+    t!(tex::TILE_FARMLAND_SIDE, "block/dirt"),
+    t!(tex::TILE_WHEAT_0, "block/wheat_stage0"),
+    t!(tex::TILE_WHEAT_1, "block/wheat_stage2"),
+    t!(tex::TILE_WHEAT_2, "block/wheat_stage5"),
+    t!(tex::TILE_WHEAT_3, "block/wheat_stage7"),
+    t!(tex::TILE_SAPLING, "block/oak_sapling"),
+    tc!(tex::TILE_PIG, "entity/pig/pig", QUAD_BODY_SIDE),
+    tc!(tex::TILE_PIG_FACE, "entity/pig/pig", FACE_64X32),
+    tc!(tex::TILE_ZOMBIE_SKIN, "entity/zombie/zombie", HEAD_SIDE_64),
+    tc!(tex::TILE_ZOMBIE_FACE, "entity/zombie/zombie", FACE_64),
+    tc!(tex::TILE_ZOMBIE_SHIRT, "entity/zombie/zombie", TORSO_64),
+    tc!(tex::TILE_ZOMBIE_PANTS, "entity/zombie/zombie", LEG_64),
+    // Orbe de XP: folha 4×4 de quadros cinzas tingidos de verde.
+    TileSpec {
+        tile: tex::TILE_XP_ORB,
+        paths: &["entity/experience_orb"],
+        tint: Some([0x8c, 0xff, 0x4d]),
+        overlay: None,
+        crop: Some([0.0, 0.0, 0.25, 0.25]),
+    },
+    t!(tex::TILE_WOOL, "block/white_wool"),
+    t!(tex::TILE_DOOR_LOWER, "block/oak_door_bottom"),
+    t!(tex::TILE_DOOR_UPPER, "block/oak_door_top"),
+    tt!(tex::TILE_REDSTONE_WIRE, "block/redstone_dust_dot", TINT_REDSTONE),
+    t!(tex::TILE_REDSTONE_TORCH, "block/redstone_torch"),
+    t!(tex::TILE_LEVER, "block/lever"),
+    t!(tex::TILE_LAMP_OFF, "block/redstone_lamp"),
+    t!(tex::TILE_LAMP_ON, "block/redstone_lamp_on"),
+    t!(tex::TILE_PISTON_SIDE, "block/piston_side"),
+    t!(tex::TILE_PISTON_FRONT, "block/piston_top"),
+    t!(tex::TILE_PISTON_HEAD, "block/piston_top"),
+    t!(tex::TILE_BUTTON, "block/stone"),
+    tc!(tex::TILE_SHEEP_FACE, "entity/sheep/sheep", FACE_64X32_H6),
+    // Lateral da cabeça da ovelha (caixa 6x6x8 em (0,0): lateral em
+    // (0,6), 8x6) — pele, não lã.
+    tc!(tex::TILE_SHEEP_SKIN, "entity/sheep/sheep", [0.0, 6.0 / 32.0, 8.0 / 64.0, 6.0 / 32.0]),
+    tco!(tex::TILE_SHEEP_BODY, "entity/sheep/sheep", "entity/sheep/sheep_fur", QUAD_BODY_SIDE),
+    tc!(tex::TILE_SHEEP_LEG, "entity/sheep/sheep", SHEEP_LEG_FRONT),
+    t!(tex::TILE_BOOKSHELF, "block/bookshelf"),
+    t!(tex::TILE_ENCHANTING_TABLE, "block/enchanting_table_side"),
+    t!(tex::TILE_ENCHANTING_TABLE_TOP, "block/enchanting_table_top"),
+    t!(tex::TILE_ANVIL, "block/anvil"),
+    t!(tex::TILE_ANVIL_TOP, "block/anvil_top"),
+    t!(tex::TILE_OBSIDIAN, "block/obsidian"),
+    t!(tex::TILE_SUGAR_CANE, "block/sugar_cane"),
+    t!(tex::TILE_IRON_BLOCK, "block/iron_block"),
+    t!(tex::TILE_NETHERRACK, "block/netherrack"),
+    t!(tex::TILE_QUARTZ_ORE, "block/nether_quartz_ore"),
+    t!(tex::TILE_GLOWSTONE, "block/glowstone"),
+    t!(tex::TILE_SOUL_SAND, "block/soul_sand"),
+    t!(tex::TILE_MAGMA, "block/magma"),
+    t!(tex::TILE_CRIMSON_STEM, "block/crimson_stem"),
+    t!(tex::TILE_CRIMSON_STEM_TOP, "block/crimson_stem_top"),
+    t!(tex::TILE_CRIMSON_LEAVES, "block/nether_wart_block"),
+    t!(tex::TILE_INFERNAL_FUNGUS, "block/crimson_fungus"),
+    t!(tex::TILE_PORTAL, "block/nether_portal"),
+    t!(tex::TILE_QUARTZ_BLOCK, "block/quartz_block_side"),
+    tc!(tex::TILE_PIG_ZOMBIE, "entity/piglin/zombified_piglin", ARM_FRONT_64),
+    tc!(tex::TILE_PIG_ZOMBIE_FACE, "entity/piglin/zombified_piglin", FACE_64),
+    tc!(tex::TILE_PIG_ZOMBIE_TORSO, "entity/piglin/zombified_piglin", TORSO_64),
+    tc!(tex::TILE_PIG_ZOMBIE_LEGS, "entity/piglin/zombified_piglin", LEG_64),
+    t!(tex::TILE_HOPPER, "block/hopper_outside"),
+    t!(tex::TILE_COMPOSTER, "block/composter_side"),
+    t!(tex::TILE_COMPOSTER_TOP, "block/composter_top"),
+    t!(tex::TILE_STRAW, "block/hay_block_side"),
+    t!(tex::TILE_GRINDSTONE, "block/grindstone_side"),
+    t2!(tex::TILE_LECTERN, "block/lectern_sides", "block/lectern_front"),
+    t!(tex::TILE_BREWING_STAND, "block/brewing_stand_base"),
+    t!(tex::TILE_DIRT_PATH, "block/dirt_path_top"),
+    t!(tex::TILE_EMERALD, "item/emerald"),
+    t!(tex::TILE_GOLDEN_APPLE, "item/golden_apple"),
+    tc!(tex::TILE_VILLAGER_FACE, "entity/villager/villager", [8.0 / 64.0, 8.0 / 64.0, 8.0 / 64.0, 10.0 / 64.0]),
+    // A folha de profissão é só overlay (chapéu + avental): sem a
+    // base do tipo por baixo, o recorte do torso saía transparente.
+    tco!(tex::TILE_VILLAGER_FARMER, "entity/villager/type/plains", "entity/villager/profession/farmer", VILLAGER_APRON),
+    tco!(tex::TILE_VILLAGER_SMITH, "entity/villager/type/plains", "entity/villager/profession/toolsmith", VILLAGER_APRON),
+    tco!(tex::TILE_VILLAGER_LIBRARIAN, "entity/villager/type/plains", "entity/villager/profession/librarian", VILLAGER_APRON),
+    tco!(tex::TILE_VILLAGER_CLERIC, "entity/villager/type/plains", "entity/villager/profession/cleric", VILLAGER_APRON),
+    tco!(tex::TILE_VILLAGER_ROBE, "entity/villager/villager", "entity/villager/type/plains", VILLAGER_ROBE_FRONT),
+    tc!(tex::TILE_VILLAGER_SKIN, "entity/villager/villager", VILLAGER_HEAD_SIDE),
+    tco!(tex::TILE_VILLAGER_LEGS, "entity/villager/villager", "entity/villager/type/plains", VILLAGER_LEG_FRONT),
+    // Golem: folha 128×128, frente da cabeça no canto superior.
+    tc!(tex::TILE_GOLEM, "entity/iron_golem/iron_golem", GOLEM_TORSO_FRONT),
+    tc!(tex::TILE_GOLEM_FACE, "entity/iron_golem/iron_golem", [8.0 / 128.0, 8.0 / 128.0, 8.0 / 128.0, 10.0 / 128.0]),
+    t!(tex::TILE_STONE_BRICKS, "block/stone_bricks"),
+    t!(tex::TILE_VOID_STONE, "block/end_stone"),
+    t!(tex::TILE_FINAL_FRAME, "block/end_portal_frame_side"),
+    t2!(tex::TILE_FINAL_FRAME_EYE, "block/end_portal_frame_eye", "block/end_portal_frame_top"),
+    t2!(tex::TILE_FINAL_PORTAL, "entity/end_portal", "block/end_portal"),
+    t!(tex::TILE_CRYSTAL, "item/end_crystal"),
+    t!(tex::TILE_CHORUS_STEM, "block/chorus_plant"),
+    t!(tex::TILE_CHORUS_FLOWER, "block/chorus_flower"),
+    t!(tex::TILE_INFERNAL_BRICKS, "block/nether_bricks"),
+    t!(tex::TILE_DRAGON_EGG, "block/dragon_egg"),
+    t2!(tex::TILE_BLAZE_SPAWNER, "block/spawner", "block/mob_spawner"),
+    t!(tex::TILE_ENDER_PEARL, "item/ender_pearl"),
+    t!(tex::TILE_BLAZE_ROD, "item/blaze_rod"),
+    t!(tex::TILE_BLAZE_POWDER, "item/blaze_powder"),
+    t!(tex::TILE_EYE_OF_ENDER, "item/ender_eye"),
+    t!(tex::TILE_CHORUS_FRUIT, "item/chorus_fruit"),
+    tc!(tex::TILE_ENDERMAN, "entity/enderman/enderman", ENDERMAN_TORSO_FRONT),
+    // Os olhos roxos moram na folha emissiva separada.
+    tco!(tex::TILE_ENDERMAN_FACE, "entity/enderman/enderman", "entity/enderman/enderman_eyes", FACE_64X32_H6),
+    tc!(tex::TILE_BLAZE, "entity/blaze", HEAD_SIDE_64X32),
+    tc!(tex::TILE_BLAZE_FACE, "entity/blaze", FACE_64X32),
+    tc!(tex::TILE_SPIDER, "entity/spider/spider", SPIDER_BODY_TOP),
+    tco!(tex::TILE_SPIDER_FACE, "entity/spider/spider", "entity/spider_eyes", SPIDER_FACE),
+    tc!(tex::TILE_RABBIT, "entity/rabbit/brown", RABBIT_BODY_SIDE),
+    tc!(tex::TILE_RABBIT_FACE, "entity/rabbit/brown", RABBIT_FACE),
+    tc!(tex::TILE_GHAST, "entity/ghast/ghast", GHAST_SIDE),
+    tc!(tex::TILE_GHAST_FACE, "entity/ghast/ghast", GHAST_FACE),
+    t!(tex::TILE_STAR, "item/nether_star"),
+    t!(tex::TILE_SNOW, "block/snow"),
+    t!(tex::TILE_ICE, "block/ice"),
+    t!(tex::TILE_CACTUS_SIDE, "block/cactus_side"),
+    t!(tex::TILE_CACTUS_TOP, "block/cactus_top"),
+    t!(tex::TILE_DEAD_BUSH, "block/dead_bush"),
+    t!(tex::TILE_SPRUCE_LOG_SIDE, "block/spruce_log"),
+    t!(tex::TILE_SPRUCE_LOG_TOP, "block/spruce_log_top"),
+    tt!(tex::TILE_SPRUCE_LEAVES, "block/spruce_leaves", TINT_SPRUCE),
+    t!(tex::TILE_JUNGLE_LOG_SIDE, "block/jungle_log"),
+    tt!(tex::TILE_JUNGLE_LEAVES, "block/jungle_leaves", TINT_FOLIAGE),
+    t!(tex::TILE_ACACIA_LOG_SIDE, "block/acacia_log"),
+    tt!(tex::TILE_ACACIA_LEAVES, "block/acacia_leaves", TINT_FOLIAGE),
+    t!(tex::TILE_SANDSTONE_SIDE, "block/sandstone"),
+    t!(tex::TILE_SANDSTONE_TOP, "block/sandstone_top"),
+    t!(tex::TILE_TNT_SIDE, "block/tnt_side"),
+    t!(tex::TILE_TNT_TOP, "block/tnt_top"),
+    t2!(tex::TILE_PRESSURE_PLATE, "block/stone_pressure_plate", "block/stone"),
+    t!(tex::TILE_CAULDRON_SIDE, "block/cauldron_side"),
+    t!(tex::TILE_CAULDRON_TOP, "block/cauldron_top"),
+    t!(tex::TILE_MOSSY_COBBLESTONE, "block/mossy_cobblestone"),
+    t!(tex::TILE_SPRUCE_PLANKS, "block/spruce_planks"),
+    TileSpec {
+        tile: tex::TILE_TALL_GRASS,
+        paths: &["block/short_grass", "block/grass", "block/tall_grass_top"],
+        tint: Some(TINT_GRASS),
+        overlay: None,
+        crop: None,
+    },
+    t2!(tex::TILE_FLOWER, "block/poppy", "block/red_flower"),
+    t!(tex::TILE_NETHER_WART_0, "block/nether_wart_stage0"),
+    t!(tex::TILE_NETHER_WART_1, "block/nether_wart_stage1"),
+    t!(tex::TILE_NETHER_WART_2, "block/nether_wart_stage2"),
+    t!(tex::TILE_NETHER_WART_3, "block/nether_wart_stage2"),
+    t!(tex::TILE_CARROT_0, "block/carrots_stage0"),
+    t!(tex::TILE_CARROT_1, "block/carrots_stage1"),
+    t!(tex::TILE_CARROT_2, "block/carrots_stage2"),
+    t!(tex::TILE_CARROT_3, "block/carrots_stage3"),
+    tt!(tex::TILE_MELON_STEM_0, "block/melon_stem", TINT_FOLIAGE),
+    tt!(tex::TILE_MELON_STEM_1, "block/melon_stem", TINT_FOLIAGE),
+    tt!(tex::TILE_MELON_STEM_2, "block/melon_stem", TINT_FOLIAGE),
+    tt!(tex::TILE_MELON_STEM_3, "block/attached_melon_stem", TINT_FOLIAGE),
+    t!(tex::TILE_MELON_SIDE, "block/melon_side"),
+    t!(tex::TILE_MELON_TOP, "block/melon_top"),
+    t!(tex::TILE_GLASS_BOTTLE, "item/glass_bottle"),
+    to!(tex::TILE_WATER_BOTTLE, "item/potion", "item/potion_overlay", [0x38, 0x5d, 0xc6]),
+    t!(tex::TILE_NETHER_WART_ITEM, "item/nether_wart"),
+    t!(tex::TILE_SPIDER_EYE, "item/spider_eye"),
+    t!(tex::TILE_FERMENTED_SPIDER_EYE, "item/fermented_spider_eye"),
+    t!(tex::TILE_GHAST_TEAR, "item/ghast_tear"),
+    t!(tex::TILE_GLISTENING_MELON, "item/glistering_melon_slice"),
+    t!(tex::TILE_GOLDEN_CARROT, "item/golden_carrot"),
+    t!(tex::TILE_RABBIT_FOOT, "item/rabbit_foot"),
+    t!(tex::TILE_CARROT_ITEM, "item/carrot"),
+    t!(tex::TILE_MELON_SLICE, "item/melon_slice"),
+    t!(tex::TILE_MELON_SEEDS, "item/melon_seeds"),
+    t!(tex::TILE_MAGMA_CREAM, "item/magma_cream"),
+    t!(tex::TILE_PUFFERFISH, "item/pufferfish"),
+    t!(tex::TILE_RAW_RABBIT, "item/rabbit"),
+    t!(tex::TILE_COOKED_RABBIT, "item/cooked_rabbit"),
+    t!(tex::TILE_STRING, "item/string"),
+    tc!(tex::TILE_WITHER_SKULL, "entity/skeleton/wither_skeleton", FACE_64X32),
+    t!(tex::TILE_BEACON_SIDE, "block/beacon"),
+    t!(tex::TILE_BEACON_TOP, "block/beacon"),
+    t!(tex::TILE_NETHER_STAR, "item/nether_star"),
+    t!(tex::TILE_ELYTRA, "item/elytra"),
+    t!(tex::TILE_FIREWORK, "item/firework_rocket"),
+    t!(tex::TILE_BONE, "item/bone"),
+    t!(tex::TILE_GOLD_BLOCK, "block/gold_block"),
+    t!(tex::TILE_DIAMOND_BLOCK, "block/diamond_block"),
+    t!(tex::TILE_EMERALD_BLOCK, "block/emerald_block"),
+    tc!(tex::TILE_WITHER_SKELETON, "entity/skeleton/wither_skeleton", WITHER_ARM),
+    tc!(tex::TILE_WITHER_SKELETON_FACE, "entity/skeleton/wither_skeleton", FACE_64X32),
+    tc!(tex::TILE_WITHER_BOSS_FACE, "entity/wither/wither", FACE_64),
+    t!(tex::TILE_CRACK_0, "block/destroy_stage_0"),
+    t!(tex::TILE_CRACK_1, "block/destroy_stage_3"),
+    t!(tex::TILE_CRACK_2, "block/destroy_stage_6"),
+    t!(tex::TILE_CRACK_3, "block/destroy_stage_9"),
+    // Faces de modelo de bloco (v-modelos-bloco).
+    t!(tex::TILE_FURNACE_SIDE, "block/furnace_side"),
+    t!(tex::TILE_CRAFTING_TABLE_FRONT, "block/crafting_table_front"),
+    t!(tex::TILE_PISTON_BOTTOM, "block/piston_bottom"),
+    t!(tex::TILE_PISTON_INNER, "block/piston_inner"),
+    t!(tex::TILE_COMPOSTER_BOTTOM, "block/composter_bottom"),
+    t!(tex::TILE_COMPOSTER_COMPOST, "block/composter_compost"),
+    t!(tex::TILE_HOPPER_TOP, "block/hopper_top"),
+    t!(tex::TILE_HOPPER_INSIDE, "block/hopper_inside"),
+    t!(tex::TILE_CAULDRON_INNER, "block/cauldron_inner"),
+    t!(tex::TILE_CAULDRON_BOTTOM, "block/cauldron_bottom"),
+    t!(tex::TILE_LECTERN_FRONT, "block/lectern_front"),
+    t!(tex::TILE_LECTERN_TOP, "block/lectern_top"),
+    t!(tex::TILE_LECTERN_BASE, "block/lectern_base"),
+    t!(tex::TILE_GRINDSTONE_PIVOT, "block/grindstone_pivot"),
+    t!(tex::TILE_GRINDSTONE_ROUND, "block/grindstone_round"),
+    t!(tex::TILE_BREWING_STAND_SIDE, "block/brewing_stand"),
+    t!(tex::TILE_ENCHANTING_TABLE_BOTTOM, "block/enchanting_table_bottom"),
+    t!(tex::TILE_CACTUS_BOTTOM, "block/cactus_bottom"),
+    t!(tex::TILE_DIRT_PATH_SIDE, "block/dirt_path_side"),
+    t!(tex::TILE_FARMLAND_DRY, "block/farmland"),
+    t!(tex::TILE_REDSTONE_TORCH_OFF, "block/redstone_torch_off"),
+    t!(tex::TILE_CHIPPED_ANVIL_TOP, "block/chipped_anvil_top"),
+    t!(tex::TILE_DAMAGED_ANVIL_TOP, "block/damaged_anvil_top"),
+    t!(tex::TILE_END_PORTAL_FRAME_TOP, "block/end_portal_frame_top"),
+    tt!(tex::TILE_REDSTONE_DUST_LINE, "block/redstone_dust_line0", TINT_REDSTONE),
+    t!(tex::TILE_REDSTONE_DUST_OVERLAY, "block/redstone_dust_overlay"),
+    t!(tex::TILE_DARK_OAK_LOG_SIDE, "block/dark_oak_log"),
+    // Novos minérios: esmeralda e variantes de ardósia.
+    t!(tex::TILE_EMERALD_ORE, "block/emerald_ore"),
+    t!(tex::TILE_DEEPSLATE_COAL_ORE, "block/deepslate_coal_ore"),
+    t!(tex::TILE_DEEPSLATE_COPPER_ORE, "block/deepslate_copper_ore"),
+    t!(tex::TILE_DEEPSLATE_IRON_ORE, "block/deepslate_iron_ore"),
+    t!(tex::TILE_DEEPSLATE_GOLD_ORE, "block/deepslate_gold_ore"),
+    t!(tex::TILE_DEEPSLATE_LAPIS_ORE, "block/deepslate_lapis_ore"),
+    t!(tex::TILE_DEEPSLATE_REDSTONE_ORE, "block/deepslate_redstone_ore"),
+    t!(tex::TILE_DEEPSLATE_DIAMOND_ORE, "block/deepslate_diamond_ore"),
+    t!(tex::TILE_DEEPSLATE_EMERALD_ORE, "block/deepslate_emerald_ore"),
+    // Blocos faltantes (v12): alçapão, lanterna e trilho reto/curva.
+    t!(tex::TILE_OAK_TRAPDOOR, "block/oak_trapdoor"),
+    t!(tex::TILE_LANTERN, "block/lantern"),
+    t!(tex::TILE_RAIL, "block/rail"),
+    t!(tex::TILE_RAIL_CORNER, "block/rail_corner"),
+];
+
+/// Tile nosso para um caminho de textura referenciado por um model
+/// JSON (`block/oak_planks`, sem namespace nem `.png`), para o bake
+/// de modelos de bloco (`vanilla_model.rs`). Primeiro o casamento
+/// exato com `TILE_SPECS` (a primeira spec que lista o caminho —
+/// `block/dirt` é o tile de terra, não o lado da terra arada);
+/// depois apelidos de texturas próximas que não têm tile próprio.
+/// `None` = sem equivalente: o bloco inteiro cai no fallback de
+/// geometria própria (nunca textura errada silenciosa).
+pub fn tile_for_texture_path(path: &str) -> Option<u16> {
+    for spec in TILE_SPECS {
+        if spec.paths.contains(&path) {
+            return Some(spec.tile);
+        }
+    }
+    let alias = match path {
+        // Estágios intermediários de cultura: o tile do estágio
+        // nosso mais próximo (a idade exata já é escolhida no mapa
+        // de estados; isto cobre pacote/modelo de outra versão).
+        "block/wheat_stage1" => tex::TILE_WHEAT_0,
+        "block/wheat_stage3" | "block/wheat_stage4" => tex::TILE_WHEAT_1,
+        "block/wheat_stage6" => tex::TILE_WHEAT_2,
+        "block/nether_wart_stage2" => tex::TILE_NETHER_WART_3,
+        "block/melon_stem" => tex::TILE_MELON_STEM_3,
+        "block/attached_melon_stem" => tex::TILE_MELON_STEM_3,
+        "block/redstone_dust_line1" => tex::TILE_REDSTONE_DUST_LINE,
+        "block/furnace_front_on" => tex::TILE_FURNACE,
+        "block/end_stone" => tex::TILE_VOID_STONE,
+        "block/smooth_stone_slab_side" => tex::TILE_SMOOTH_STONE,
+        "block/stone_pressure_plate" => tex::TILE_PRESSURE_PLATE,
+        "block/grass" => tex::TILE_TALL_GRASS,
+        _ => return None,
+    };
+    Some(alias)
+}
+
+/// Cores de líquido das poções, na ordem de `alchemy::POTION_KINDS`
+/// (água, estranha, cura, dano, regeneração, força, velocidade,
+/// resistência ao fogo, visão noturna, respiração aquática,
+/// fraqueza, veneno, lentidão, salto) — tiles
+/// `TILE_POTION_BASE..+14` e `TILE_SPLASH_POTION_BASE..+14`.
+const POTION_TINTS: [[u8; 3]; 14] = [
+    [0x38, 0x5d, 0xc6],
+    [0x00, 0x00, 0xff],
+    [0xf8, 0x24, 0x23],
+    [0x43, 0x0a, 0x09],
+    [0xcd, 0x5c, 0xab],
+    [0x93, 0x24, 0x23],
+    [0x7c, 0xaf, 0xc6],
+    [0xe4, 0x9a, 0x3a],
+    [0x1f, 0x1f, 0xa1],
+    [0x2e, 0x52, 0x99],
+    [0x48, 0x4d, 0x48],
+    [0x4e, 0x93, 0x31],
+    [0x5a, 0x6c, 0x81],
+    [0x22, 0xff, 0x4c],
+];
+
+/// Ícone de slot a partir do pacote, chaveado pelo nome PT interno
+/// do item (`ItemDef::name`). Item sem entrada aqui (tech/cinética/
+/// armazenamento) mantém o ícone procedural redesenhado. Bloco com
+/// `iso_top` vira miniatura isométrica de cubo (topo + duas faces,
+/// como no vanilla) composta na abertura a partir dos tiles reais
+/// — antes era a face lateral plana, e a diferença de qualidade
+/// para os itens vanilla na mesma grade era gritante (foto do
+/// David, 2026-12-12).
+#[derive(Clone, Copy, Debug)]
+pub struct ItemIconSpec {
+    pub name: &'static str,
+    pub paths: &'static [&'static str],
+    pub tint: Option<[u8; 3]>,
+    pub overlay: Option<&'static str>,
+    pub crop: Option<[f32; 4]>,
+    /// Textura do topo para ícone isométrico de bloco (a base do
+    /// spec é a lateral). `None` = ícone plano (item de verdade).
+    pub iso_top: Option<&'static str>,
+    /// Forma do ícone iso: 1,0 cubo, 0,5 laje, -1 escada.
+    pub iso_height: f32,
+}
+
+macro_rules! i {
+    ($name:expr, $path:expr) => {
+        ItemIconSpec { name: $name, paths: &[$path], tint: None, overlay: None, crop: None, iso_top: None, iso_height: 1.0 }
+    };
+}
+macro_rules! it {
+    ($name:expr, $path:expr, $tint:expr) => {
+        ItemIconSpec { name: $name, paths: &[$path], tint: Some($tint), overlay: None, crop: None, iso_top: None, iso_height: 1.0 }
+    };
+}
+macro_rules! io {
+    ($name:expr, $path:expr, $overlay:expr, $tint:expr) => {
+        ItemIconSpec { name: $name, paths: &[$path], tint: Some($tint), overlay: Some($overlay), crop: None, iso_top: None, iso_height: 1.0 }
+    };
+}
+/// Bloco isométrico: lateral + topo.
+macro_rules! ib {
+    ($name:expr, $side:expr, $top:expr) => {
+        ItemIconSpec { name: $name, paths: &[$side], tint: None, overlay: None, crop: None, iso_top: Some($top), iso_height: 1.0 }
+    };
+}
+/// Bloco isométrico com tingimento (folhas/grama).
+macro_rules! ibt {
+    ($name:expr, $side:expr, $top:expr, $tint:expr) => {
+        ItemIconSpec { name: $name, paths: &[$side], tint: Some($tint), overlay: None, crop: None, iso_top: Some($top), iso_height: 1.0 }
+    };
+}
+/// Laje/escada isométrica (altura 0,5 ou -1 = escada).
+macro_rules! ibh {
+    ($name:expr, $side:expr, $top:expr, $height:expr) => {
+        ItemIconSpec { name: $name, paths: &[$side], tint: None, overlay: None, crop: None, iso_top: Some($top), iso_height: $height }
+    };
+}
+
+pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
+    // Ferramentas e armadura.
+    i!("picareta de madeira", "item/wooden_pickaxe"),
+    i!("machado de madeira", "item/wooden_axe"),
+    i!("pa de madeira", "item/wooden_shovel"),
+    i!("espada de madeira", "item/wooden_sword"),
+    i!("enxada de madeira", "item/wooden_hoe"),
+    i!("picareta de pedra", "item/stone_pickaxe"),
+    i!("machado de pedra", "item/stone_axe"),
+    i!("pa de pedra", "item/stone_shovel"),
+    i!("espada de pedra", "item/stone_sword"),
+    i!("enxada de pedra", "item/stone_hoe"),
+    i!("picareta de ferro", "item/iron_pickaxe"),
+    i!("machado de ferro", "item/iron_axe"),
+    i!("pa de ferro", "item/iron_shovel"),
+    i!("espada de ferro", "item/iron_sword"),
+    i!("enxada de ferro", "item/iron_hoe"),
+    i!("picareta de diamante", "item/diamond_pickaxe"),
+    i!("machado de diamante", "item/diamond_axe"),
+    i!("pa de diamante", "item/diamond_shovel"),
+    i!("espada de diamante", "item/diamond_sword"),
+    i!("enxada de diamante", "item/diamond_hoe"),
+    i!("capacete de ferro", "item/iron_helmet"),
+    i!("peitoral de ferro", "item/iron_chestplate"),
+    i!("calca de ferro", "item/iron_leggings"),
+    i!("botas de ferro", "item/iron_boots"),
+    // Comidas.
+    i!("maca", "item/apple"),
+    i!("maca dourada", "item/golden_apple"),
+    i!("pao", "item/bread"),
+    i!("porco cru", "item/porkchop"),
+    i!("porco assado", "item/cooked_porkchop"),
+    i!("carne podre", "item/rotten_flesh"),
+    i!("carneiro cru", "item/mutton"),
+    i!("carneiro assado", "item/cooked_mutton"),
+    i!("cenoura", "item/carrot"),
+    i!("cenoura dourada", "item/golden_carrot"),
+    i!("fatia de melancia", "item/melon_slice"),
+    i!("fatia de melancia reluzente", "item/glistering_melon_slice"),
+    i!("coelho cru", "item/rabbit"),
+    i!("coelho assado", "item/cooked_rabbit"),
+    i!("baiacu", "item/pufferfish"),
+    i!("fruta do coro", "item/chorus_fruit"),
+    // Materiais e ingredientes.
+    i!("graveto", "item/stick"),
+    i!("carvao", "item/coal"),
+    i!("carvao vegetal", "item/charcoal"),
+    i!("cobre bruto", "item/raw_copper"),
+    i!("ferro bruto", "item/raw_iron"),
+    i!("ouro bruto", "item/raw_gold"),
+    i!("barra de cobre", "item/copper_ingot"),
+    i!("barra de ferro", "item/iron_ingot"),
+    i!("barra de ouro", "item/gold_ingot"),
+    i!("pepita de ouro", "item/gold_nugget"),
+    i!("diamante", "item/diamond"),
+    i!("esmeralda", "item/emerald"),
+    i!("po de redstone", "item/redstone"),
+    i!("lapis-lazuli", "item/lapis_lazuli"),
+    i!("silex", "item/flint"),
+    i!("trigo", "item/wheat"),
+    i!("sementes", "item/wheat_seeds"),
+    i!("sementes de melancia", "item/melon_seeds"),
+    i!("couro", "item/leather"),
+    i!("papel", "item/paper"),
+    i!("livro", "item/book"),
+    i!("acucar", "item/sugar"),
+    i!("polvora", "item/gunpowder"),
+    i!("linha", "item/string"),
+    i!("osso", "item/bone"),
+    i!("quartzo", "item/quartz"),
+    i!("po luminoso", "item/glowstone_dust"),
+    i!("vara de blaze", "item/blaze_rod"),
+    i!("po de blaze", "item/blaze_powder"),
+    i!("perola do vazio", "item/ender_pearl"),
+    i!("olho do vazio", "item/ender_eye"),
+    i!("lagrima de ghast", "item/ghast_tear"),
+    i!("olho de aranha", "item/spider_eye"),
+    i!("olho de aranha fermentado", "item/fermented_spider_eye"),
+    i!("creme de magma", "item/magma_cream"),
+    i!("pe de coelho", "item/rabbit_foot"),
+    i!("verruga infernal", "item/nether_wart"),
+    i!("isqueiro", "item/flint_and_steel"),
+    i!("balde", "item/bucket"),
+    i!("balde de agua", "item/water_bucket"),
+    i!("balde de lava", "item/lava_bucket"),
+    i!("garrafa de vidro", "item/glass_bottle"),
+    io!("garrafa com agua", "item/potion", "item/potion_overlay", [0x38, 0x5d, 0xc6]),
+    io!("garrafa arremessavel com agua", "item/splash_potion", "item/potion_overlay", [0x38, 0x5d, 0xc6]),
+    i!("bola de neve", "item/snowball"),
+    i!("elitros", "item/elytra"),
+    i!("foguete de papel", "item/firework_rocket"),
+    i!("estrela do vazio", "item/nether_star"),
+    ItemIconSpec {
+        name: "cranio de wither",
+        paths: &["entity/skeleton/wither_skeleton"],
+        tint: None,
+        overlay: None,
+        crop: Some(FACE_64X32),
+        iso_top: None,
+        iso_height: 1.0,
+    },
+    i!("cristal do vazio", "item/end_crystal"),
+    // Poções (base + overlay tingido, como no vanilla).
+    io!("pocao estranha", "item/potion", "item/potion_overlay", [0x00, 0x00, 0xff]),
+    io!("pocao de cura", "item/potion", "item/potion_overlay", [0xf8, 0x24, 0x23]),
+    io!("pocao de dano", "item/potion", "item/potion_overlay", [0x43, 0x0a, 0x09]),
+    io!("pocao de regeneracao", "item/potion", "item/potion_overlay", [0xcd, 0x5c, 0xab]),
+    io!("pocao de forca", "item/potion", "item/potion_overlay", [0x93, 0x24, 0x23]),
+    io!("pocao de velocidade", "item/potion", "item/potion_overlay", [0x7c, 0xaf, 0xc6]),
+    io!("pocao de resistencia ao fogo", "item/potion", "item/potion_overlay", [0xe4, 0x9a, 0x3a]),
+    io!("pocao de visao noturna", "item/potion", "item/potion_overlay", [0x1f, 0x1f, 0xa1]),
+    io!("pocao de respiracao aquatica", "item/potion", "item/potion_overlay", [0x2e, 0x52, 0x99]),
+    io!("pocao de fraqueza", "item/potion", "item/potion_overlay", [0x48, 0x4d, 0x48]),
+    io!("pocao de veneno", "item/potion", "item/potion_overlay", [0x4e, 0x93, 0x31]),
+    io!("pocao de lentidao", "item/potion", "item/potion_overlay", [0x5a, 0x6c, 0x81]),
+    io!("pocao de salto", "item/potion", "item/potion_overlay", [0x22, 0xff, 0x4c]),
+    io!("pocao arremessavel estranha", "item/splash_potion", "item/potion_overlay", [0x00, 0x00, 0xff]),
+    io!("pocao arremessavel de cura", "item/splash_potion", "item/potion_overlay", [0xf8, 0x24, 0x23]),
+    io!("pocao arremessavel de dano", "item/splash_potion", "item/potion_overlay", [0x43, 0x0a, 0x09]),
+    io!("pocao arremessavel de regeneracao", "item/splash_potion", "item/potion_overlay", [0xcd, 0x5c, 0xab]),
+    io!("pocao arremessavel de forca", "item/splash_potion", "item/potion_overlay", [0x93, 0x24, 0x23]),
+    io!("pocao arremessavel de velocidade", "item/splash_potion", "item/potion_overlay", [0x7c, 0xaf, 0xc6]),
+    io!("pocao arremessavel de resistencia ao fogo", "item/splash_potion", "item/potion_overlay", [0xe4, 0x9a, 0x3a]),
+    io!("pocao arremessavel de visao noturna", "item/splash_potion", "item/potion_overlay", [0x1f, 0x1f, 0xa1]),
+    io!("pocao arremessavel de respiracao aquatica", "item/splash_potion", "item/potion_overlay", [0x2e, 0x52, 0x99]),
+    io!("pocao arremessavel de fraqueza", "item/splash_potion", "item/potion_overlay", [0x48, 0x4d, 0x48]),
+    io!("pocao arremessavel de veneno", "item/splash_potion", "item/potion_overlay", [0x4e, 0x93, 0x31]),
+    io!("pocao arremessavel de lentidao", "item/splash_potion", "item/potion_overlay", [0x5a, 0x6c, 0x81]),
+    io!("pocao arremessavel de salto", "item/splash_potion", "item/potion_overlay", [0x22, 0xff, 0x4c]),
+    // Itens de bloco (textura plana da face representativa).
+    ItemIconSpec { name: "bloco de grama", paths: &["block/grass_block_side"], tint: Some(TINT_GRASS), overlay: Some("block/grass_block_side_overlay"), crop: None, iso_top: Some("block/grass_block_top"), iso_height: 1.0 },
+    ib!("terra", "block/dirt", "block/dirt"),
+    ib!("pedra", "block/stone", "block/stone"),
+    ib!("areia", "block/sand", "block/sand"),
+    ib!("tronco", "block/oak_log", "block/oak_log_top"),
+    ibt!("folhas", "block/oak_leaves", "block/oak_leaves", TINT_FOLIAGE),
+    ib!("tabuas", "block/oak_planks", "block/oak_planks"),
+    ib!("vidro", "block/glass", "block/glass"),
+    ib!("pedregulho", "block/cobblestone", "block/cobblestone"),
+    ib!("pedregulho musgoso", "block/mossy_cobblestone", "block/mossy_cobblestone"),
+    ib!("ardosia profunda", "block/deepslate", "block/deepslate_top"),
+    ib!("cascalho", "block/gravel", "block/gravel"),
+    i!("tocha", "block/torch"),
+    ib!("bancada de trabalho", "block/crafting_table_front", "block/crafting_table_top"),
+    ib!("fornalha", "block/furnace_front", "block/furnace_top"),
+    ib!("pedra lisa", "block/smooth_stone", "block/smooth_stone"),
+    ib!("la", "block/white_wool", "block/white_wool"),
+    i!("cama", "item/red_bed"),
+    i!("porta de madeira", "item/oak_door"),
+    ibh!("laje de madeira", "block/oak_planks", "block/oak_planks", 0.5),
+    ibh!("laje de pedra", "block/smooth_stone", "block/smooth_stone", 0.5),
+    ibh!("escada de madeira", "block/oak_planks", "block/oak_planks", 0.5),
+    ibh!("escada de pedra", "block/cobblestone", "block/cobblestone", 0.5),
+    ib!("minerio de carvao", "block/coal_ore", "block/coal_ore"),
+    ib!("minerio de cobre", "block/copper_ore", "block/copper_ore"),
+    ib!("minerio de ferro", "block/iron_ore", "block/iron_ore"),
+    ib!("minerio de ouro", "block/gold_ore", "block/gold_ore"),
+    ib!("minerio de lapis", "block/lapis_ore", "block/lapis_ore"),
+    ib!("minerio de redstone", "block/redstone_ore", "block/redstone_ore"),
+    ib!("minerio de diamante", "block/diamond_ore", "block/diamond_ore"),
+    ib!("minerio de quartzo", "block/nether_quartz_ore", "block/nether_quartz_ore"),
+    ib!("rocha infernal", "block/netherrack", "block/netherrack"),
+    ib!("pedra luminosa", "block/glowstone", "block/glowstone"),
+    ib!("areia de almas", "block/soul_sand", "block/soul_sand"),
+    ib!("magma", "block/magma", "block/magma"),
+    ib!("tronco carmesim", "block/crimson_stem", "block/crimson_stem_top"),
+    ib!("folhas carmesim", "block/nether_wart_block", "block/nether_wart_block"),
+    i!("fungo infernal", "block/crimson_fungus"),
+    ib!("bloco de quartzo", "block/quartz_block_side", "block/quartz_block_top"),
+    ib!("estante de livros", "block/bookshelf", "block/oak_planks"),
+    ib!("mesa de encantamento", "block/enchanting_table_side", "block/enchanting_table_top"),
+    i!("bigorna", "block/anvil"),
+    ib!("obsidiana", "block/obsidian", "block/obsidian"),
+    i!("cana-de-acucar", "block/sugar_cane"),
+    ib!("bloco de ferro", "block/iron_block", "block/iron_block"),
+    ib!("bloco de ouro", "block/gold_block", "block/gold_block"),
+    ib!("bloco de diamante", "block/diamond_block", "block/diamond_block"),
+    ib!("bloco de esmeralda", "block/emerald_block", "block/emerald_block"),
+    ib!("tijolos de pedra", "block/stone_bricks", "block/stone_bricks"),
+    ib!("pedra do vazio", "block/end_stone", "block/end_stone"),
+    ib!("tijolos infernais", "block/nether_bricks", "block/nether_bricks"),
+    ib!("caule do coro", "block/chorus_plant", "block/chorus_plant"),
+    i!("ovo do dragao do vazio", "block/dragon_egg"),
+    ib!("gerador de blaze", "block/spawner", "block/spawner"),
+    ib!("moldura do portal final", "block/end_portal_frame_side", "block/end_portal_frame_top"),
+    ib!("bloco de neve", "block/snow", "block/snow"),
+    ib!("gelo", "block/ice", "block/ice"),
+    ib!("cacto", "block/cactus_side", "block/cactus_top"),
+    i!("arbusto seco", "block/dead_bush"),
+    ib!("tronco de pinheiro", "block/spruce_log", "block/spruce_log_top"),
+    ibt!("folhas de pinheiro", "block/spruce_leaves", "block/spruce_leaves", TINT_SPRUCE),
+    ib!("tronco de selva", "block/jungle_log", "block/jungle_log_top"),
+    ibt!("folhas de selva", "block/jungle_leaves", "block/jungle_leaves", TINT_FOLIAGE),
+    ib!("tronco de acacia", "block/acacia_log", "block/acacia_log_top"),
+    ibt!("folhas de acacia", "block/acacia_leaves", "block/acacia_leaves", TINT_FOLIAGE),
+    ib!("arenito", "block/sandstone", "block/sandstone_top"),
+    ib!("tnt", "block/tnt_side", "block/tnt_top"),
+    i!("placa de pressao de pedra", "block/stone"),
+    i!("caldeirao", "block/cauldron_side"),
+    ib!("tabuas de pinheiro", "block/spruce_planks", "block/spruce_planks"),
+    it!("grama alta", "block/short_grass", TINT_GRASS),
+    i!("flor", "block/poppy"),
+    ib!("melancia", "block/melon_side", "block/melon_top"),
+    ib!("farol", "block/beacon", "block/beacon"),
+    ib!("composteira", "block/composter_side", "block/composter_top"),
+    i!("rebolo", "block/grindstone_side"),
+    i!("atril", "block/lectern_sides"),
+    i!("suporte de pocoes", "block/brewing_stand_base"),
+    ibh!("caminho de terra", "block/dirt_path_side", "block/dirt_path_top", 0.94),
+    i!("funil", "block/hopper_outside"),
+    ib!("lampada de redstone", "block/redstone_lamp", "block/redstone_lamp"),
+    ib!("pistao", "block/piston_side", "block/piston_top"),
+    i!("alavanca", "block/lever"),
+    i!("botao de pedra", "block/stone"),
+    i!("tocha de redstone", "block/redstone_torch"),
+    i!("muda", "block/oak_sapling"),
+    // Novos minérios: cubo isométrico como os demais minérios.
+    ib!("minerio de esmeralda", "block/emerald_ore", "block/emerald_ore"),
+    ib!("minerio de carvao de ardosia", "block/deepslate_coal_ore", "block/deepslate_coal_ore"),
+    ib!("minerio de cobre de ardosia", "block/deepslate_copper_ore", "block/deepslate_copper_ore"),
+    ib!("minerio de ferro de ardosia", "block/deepslate_iron_ore", "block/deepslate_iron_ore"),
+    ib!("minerio de ouro de ardosia", "block/deepslate_gold_ore", "block/deepslate_gold_ore"),
+    ib!("minerio de lapis de ardosia", "block/deepslate_lapis_ore", "block/deepslate_lapis_ore"),
+    ib!("minerio de redstone de ardosia", "block/deepslate_redstone_ore", "block/deepslate_redstone_ore"),
+    ib!("minerio de diamante de ardosia", "block/deepslate_diamond_ore", "block/deepslate_diamond_ore"),
+    ib!("minerio de esmeralda de ardosia", "block/deepslate_emerald_ore", "block/deepslate_emerald_ore"),
+    // Blocos faltantes (v12): ícone do item no pacote do David;
+    // cerca/portão/muro/alçapão usam o sprite plano do item,
+    // lanterna/trilho idem, pepita de ferro é material.
+    i!("cerca de carvalho", "item/oak_fence"),
+    i!("muro de pedregulho", "item/cobblestone_wall"),
+    i!("portao de carvalho", "item/oak_fence_gate"),
+    i!("alcapao de carvalho", "item/oak_trapdoor"),
+    i!("lanterna", "item/lantern"),
+    i!("trilho", "item/rail"),
+    i!("pepita de ferro", "item/iron_nugget"),
+];
+
+/// Sprites de status do HUD vindos do pacote (tamanhos nativos;
+/// o HUD rasteriza como quads, igual aos ícones procedurais).
+#[derive(Clone, Debug, Default)]
+pub struct HudSprites {
+    pub heart_container: Option<Image>,
+    pub heart_full: Option<Image>,
+    pub heart_half: Option<Image>,
+    pub food_container: Option<Image>,
+    pub food_full: Option<Image>,
+    pub food_half: Option<Image>,
+    pub air: Option<Image>,
+    pub air_bursting: Option<Image>,
+    pub xp_background: Option<Image>,
+    pub xp_progress: Option<Image>,
+}
+
+impl HudSprites {
+    fn loaded_names(&self) -> Vec<&'static str> {
+        let all: [(&str, &Option<Image>); 10] = [
+            ("coracao-fundo", &self.heart_container),
+            ("coracao-cheio", &self.heart_full),
+            ("coracao-metade", &self.heart_half),
+            ("fome-fundo", &self.food_container),
+            ("fome-cheia", &self.food_full),
+            ("fome-metade", &self.food_half),
+            ("ar", &self.air),
+            ("ar-estourando", &self.air_bursting),
+            ("xp-fundo", &self.xp_background),
+            ("xp-progresso", &self.xp_progress),
+        ];
+        all.iter().filter(|(_, img)| img.is_some()).map(|(name, _)| *name).collect()
+    }
+}
+
+/// Resumo do carregamento (vai para o `jogo.log`, sem spam: uma
+/// linha de totais + no máximo uma linha de faltantes).
+#[derive(Clone, Debug, Default)]
+pub struct PackReport {
+    pub source: String,
+    pub tiles_loaded: usize,
+    pub tiles_mapped: usize,
+    pub tiles_missing: Vec<String>,
+    pub items_loaded: usize,
+    pub items_mapped: usize,
+    pub hud_loaded: Vec<&'static str>,
+    pub sheets_loaded: usize,
+    pub sheets_mapped: usize,
+    pub warnings: Vec<String>,
+}
+
+/// Pacote já decodificado e pronto para uso (tiles 64×64, ícones
+/// 16×16, sprites no tamanho nativo). Carregado uma vez, na
+/// primeira utilização; o HUD só consulta os mapas.
+pub struct TexturePack {
+    pub report: PackReport,
+    tiles: HashMap<u16, Image>,
+    item_icons: HashMap<&'static str, Image>,
+    hud: HudSprites,
+    sheets: HashMap<crate::mob_model::EntitySheet, Image>,
+}
+
+impl TexturePack {
+    pub fn tile(&self, tile: u16) -> Option<&Image> {
+        self.tiles.get(&tile)
+    }
+
+    pub fn item_icon(&self, name: &str) -> Option<&Image> {
+        self.item_icons.get(name)
+    }
+
+    pub fn hud(&self) -> &HudSprites {
+        &self.hud
+    }
+
+    /// Folha de entidade 64×64 (camada do atlas), se o pacote tem.
+    pub fn sheet(&self, sheet: crate::mob_model::EntitySheet) -> Option<&Image> {
+        self.sheets.get(&sheet)
+    }
+}
+
+fn texture_rel(path: &str) -> String {
+    format!("assets/minecraft/textures/{path}.png")
+}
+
+/// Monta a imagem de um spec: primeiro candidato que existir,
+/// recorte/quadro animado, overlay tingido composto ou tingimento
+/// da base. `None` = pacote não tem (fallback procedural).
+/// Candidatos de um overlay, em ordem. Os olhos da aranha moram
+/// em `entity/spider_eyes.png` no pacote real (fora da pasta
+/// `entity/spider/`); o caminho antigo fica como fallback para
+/// pacotes que o organizem dentro da pasta da aranha.
+fn overlay_candidates(path: &str) -> [&str; 2] {
+    match path {
+        "entity/spider_eyes" | "entity/spider/spider_eyes" => {
+            ["entity/spider_eyes", "entity/spider/spider_eyes"]
+        }
+        other => [other, other],
+    }
+}
+
+fn build_spec_image(
+    source: &Source,
+    paths: &[&str],
+    tint: Option<[u8; 3]>,
+    overlay: Option<&str>,
+    crop: Option<[f32; 4]>,
+    warnings: &mut Vec<String>,
+) -> Option<Image> {
+    let mut base = None;
+    for path in paths {
+        match source.read_image(&texture_rel(path)) {
+            Ok(image) => {
+                base = Some(image);
+                break;
+            }
+            Err(error) => {
+                if !error.starts_with("ausente") {
+                    warnings.push(error);
+                }
+            }
+        }
+    }
+    let base = base?;
+    let base = match crop {
+        Some(frac) => base.crop_frac(frac),
+        None => base.first_frame(),
+    };
+    if let Some(overlay_path) = overlay {
+        let overlay_loaded = overlay_candidates(overlay_path)
+            .iter()
+            .find_map(|candidate| source.read_image(&texture_rel(candidate)).ok());
+        if let Some(overlay_image) = overlay_loaded {
+            // Overlay de folha de entidade (olhos, avental, lã) usa
+            // o mesmo recorte da base; overlay de bloco/item é a
+            // textura inteira (primeiro quadro se animada).
+            let overlay_image = match crop {
+                Some(frac) => overlay_image.crop_frac(frac),
+                None => overlay_image.first_frame(),
+            };
+            let overlay_image = match tint {
+                Some(tint) => overlay_image.tinted(tint),
+                None => overlay_image,
+            };
+            let overlay_image = overlay_image.scaled(base.width, base.height);
+            return Some(base.composite(&overlay_image));
+        }
+        // Sem overlay não tinge a base: lateral da grama ficaria
+        // terra verde e a poção, vidro colorido.
+        return Some(base);
+    }
+    Some(match tint {
+        Some(tint) => base.tinted(tint),
+        None => base,
+    })
+}
+
+fn load_hud_sprites(source: &Source, warnings: &mut Vec<String>) -> HudSprites {
+    let sprite = |path: &str, warnings: &mut Vec<String>| -> Option<Image> {
+        match source.read_image(&texture_rel(path)) {
+            Ok(image) => Some(image.first_frame()),
+            Err(error) => {
+                if !error.starts_with("ausente") {
+                    warnings.push(error);
+                }
+                None
+            }
+        }
+    };
+    let mut hud = HudSprites {
+        heart_container: sprite("gui/sprites/hud/heart/container", warnings),
+        heart_full: sprite("gui/sprites/hud/heart/full", warnings),
+        heart_half: sprite("gui/sprites/hud/heart/half", warnings),
+        food_container: sprite("gui/sprites/hud/food_empty", warnings),
+        food_full: sprite("gui/sprites/hud/food_full", warnings),
+        food_half: sprite("gui/sprites/hud/food_half", warnings),
+        air: sprite("gui/sprites/hud/air", warnings),
+        air_bursting: sprite("gui/sprites/hud/air_bursting", warnings),
+        xp_background: sprite("gui/sprites/hud/experience_bar_background", warnings),
+        xp_progress: sprite("gui/sprites/hud/experience_bar_progress", warnings),
+    };
+    // Fallback p/ pacote antigo (pré-1.20.2): atlas gui/icons.png.
+    if hud.heart_full.is_none() || hud.xp_background.is_none() {
+        if let Ok(icons) = source.read_image(&texture_rel("gui/icons")) {
+            let crop = |x: u32, y: u32, w: u32, h: u32| -> Option<Image> {
+                if icons.width >= x + w && icons.height >= y + h {
+                    Some(icons.crop_frac([
+                        x as f32 / icons.width as f32,
+                        y as f32 / icons.height as f32,
+                        w as f32 / icons.width as f32,
+                        h as f32 / icons.height as f32,
+                    ]))
+                } else {
+                    None
+                }
+            };
+            hud.heart_container = hud.heart_container.or_else(|| crop(16, 0, 9, 9));
+            hud.heart_full = hud.heart_full.or_else(|| crop(52, 0, 9, 9));
+            hud.heart_half = hud.heart_half.or_else(|| crop(61, 0, 9, 9));
+            hud.food_container = hud.food_container.or_else(|| crop(16, 27, 9, 9));
+            hud.food_full = hud.food_full.or_else(|| crop(52, 27, 9, 9));
+            hud.food_half = hud.food_half.or_else(|| crop(61, 27, 9, 9));
+            hud.air = hud.air.or_else(|| crop(16, 18, 9, 9));
+            hud.air_bursting = hud.air_bursting.or_else(|| crop(25, 18, 9, 9));
+            hud.xp_background = hud.xp_background.or_else(|| crop(0, 64, 182, 5));
+            hud.xp_progress = hud.xp_progress.or_else(|| crop(0, 69, 182, 5));
+        }
+    }
+    hud
+}
+
+/// Folhas de entidade: base + overlays compostos na ordem (lã,
+/// tipo/profissão do aldeão, olhos emissivos). O modelo de caixas
+/// (mob_model.rs) amostra retângulos UV destas folhas; sem pacote,
+/// vale a folha procedural no mesmo layout.
+fn sheet_specs() -> Vec<(crate::mob_model::EntitySheet, &'static str, &'static [&'static str])> {
+    use crate::mob_model::EntitySheet as S;
+    vec![
+        (S::Pig, "entity/pig/pig", &[]),
+        (S::Sheep, "entity/sheep/sheep", &[]),
+        (S::SheepFur, "entity/sheep/sheep_fur", &[]),
+        (S::Rabbit, "entity/rabbit/brown", &[]),
+        (S::Zombie, "entity/zombie/zombie", &[]),
+        (S::PigZombie, "entity/piglin/zombified_piglin", &[]),
+        (S::VillagerNone, "entity/villager/villager", &["entity/villager/type/plains"]),
+        (S::VillagerFarmer, "entity/villager/villager", &["entity/villager/type/plains", "entity/villager/profession/farmer"]),
+        (S::VillagerSmith, "entity/villager/villager", &["entity/villager/type/plains", "entity/villager/profession/toolsmith"]),
+        (S::VillagerLibrarian, "entity/villager/villager", &["entity/villager/type/plains", "entity/villager/profession/librarian"]),
+        (S::VillagerCleric, "entity/villager/villager", &["entity/villager/type/plains", "entity/villager/profession/cleric"]),
+        (S::Golem, "entity/iron_golem/iron_golem", &[]),
+        (S::Enderman, "entity/enderman/enderman", &["entity/enderman/enderman_eyes"]),
+        (S::Spider, "entity/spider/spider", &["entity/spider_eyes"]),
+        (S::Blaze, "entity/blaze", &[]),
+        (S::Ghast, "entity/ghast/ghast", &[]),
+        (S::WitherSkeleton, "entity/skeleton/wither_skeleton", &[]),
+        // Chefes: dragão com a folha de olhos composta por cima;
+        // wither nas três variantes clássicas (mesmo layout).
+        (S::Dragon, "entity/enderdragon/dragon", &["entity/enderdragon/dragon_eyes"]),
+        (S::WitherBoss, "entity/wither/wither", &[]),
+        (S::WitherArmor, "entity/wither/wither", &["entity/wither/wither_armor"]),
+        (S::WitherInvulnerable, "entity/wither/wither_invulnerable", &[]),
+        // Objetos-entidade (v7): cama/baú/cristal amostram a folha
+        // de entidade, como no vanilla.
+        (S::Bed, "entity/bed/red", &[]),
+        (S::Chest, "entity/chest/normal", &[]),
+        (S::EndCrystal, "entity/end_crystal/end_crystal", &[]),
+    ]
+}
+
+fn load_sheets(
+    source: &Source,
+    warnings: &mut Vec<String>,
+) -> HashMap<crate::mob_model::EntitySheet, Image> {
+    let mut sheets = HashMap::new();
+    for (sheet, base_path, overlays) in sheet_specs() {
+        let base = match source.read_image(&texture_rel(base_path)) {
+            Ok(image) => image.first_frame(),
+            Err(error) => {
+                if !error.starts_with("ausente") {
+                    warnings.push(error);
+                }
+                continue;
+            }
+        };
+        let mut image = base;
+        for overlay_path in overlays {
+            let overlay_loaded = overlay_candidates(overlay_path)
+                .iter()
+                .find_map(|candidate| source.read_image(&texture_rel(candidate)).ok());
+            if let Some(overlay) = overlay_loaded {
+                let overlay = overlay.first_frame().scaled(image.width, image.height);
+                image = image.composite(&overlay);
+            }
+        }
+        sheets.insert(sheet, image.scaled_nearest(tex::TILE_SIZE, tex::TILE_SIZE));
+    }
+    sheets
+}
+
+/// Ícone isométrico de bloco 16×16 a partir dos tiles reais
+/// (lateral + topo), projeção clássica de inventário: topo em
+/// losango, face esquerda clara (0,82), direita escura (0,62),
+/// contorno escuro de 1px na silhueta. `height`: 1,0 cubo, 0,5
+/// laje, -1 escada (degrau). Amostragem nearest: pixel art nítida
+/// igual aos itens vanilla ao lado na grade.
+fn iso_block_icon(side: &Image, top: &Image, height: f32) -> Image {
+    let side = side.first_frame();
+    let top = top.first_frame();
+    let mut rgba = vec![0u8; 16 * 16 * 4];
+    // Geometria do cubo em px do ícone (proporção vanilla):
+    // losango do topo 14×7 centrado em (8, 4,5), faces de 7px de
+    // altura, base em y=15 — sem cortar embaixo nem virar bolha.
+    let h = if height < 0.0 { 1.0 } else { height.clamp(0.1, 1.0) };
+    let face_h = 7.0 * h;
+    let sample = |img: &Image, u: f32, v: f32, shade: f32| -> [u8; 4] {
+        let x = ((u.clamp(0.0, 0.999)) * img.width as f32) as u32;
+        let y = ((v.clamp(0.0, 0.999)) * img.height as f32) as u32;
+        let p = img.pixel(x, y);
+        [
+            (p[0] as f32 * shade).min(255.0) as u8,
+            (p[1] as f32 * shade).min(255.0) as u8,
+            (p[2] as f32 * shade).min(255.0) as u8,
+            p[3],
+        ]
+    };
+    for py in 0..16i32 {
+        for px in 0..16i32 {
+            let (fx, fy) = (px as f32 + 0.5, py as f32 + 0.5);
+            // Coordenadas do topo: u ao longo do eixo direito,
+            // v ao longo do esquerdo (losango 14×7 centrado 8,4,5).
+            let tu = (fx - 8.0) / 14.0 + (fy - 4.5) / 7.0 + 0.5;
+            let tv = (8.0 - fx) / 14.0 + (fy - 4.5) / 7.0 + 0.5;
+            let in_top = (0.0..=1.0).contains(&tu) && (0.0..=1.0).contains(&tv);
+            // Escada: metade direita do topo rebaixada (degrau) —
+            // o losango da metade da frente desce 3,5px.
+            let stair_top = height < 0.0 && fx >= 8.0 && {
+                let su = (fx - 8.0) / 14.0 + (fy - 8.0) / 7.0 + 0.5;
+                let sv = (8.0 - fx) / 14.0 + (fy - 8.0) / 7.0 + 0.5;
+                (0.0..=1.0).contains(&su) && (0.0..=1.0).contains(&sv) && su > 0.5
+            };
+            let px_color = if in_top && !(height < 0.0 && fx >= 8.0 && tu > 0.5) {
+                Some(sample(&top, tu, tv, 1.0))
+            } else if stair_top {
+                let su = (fx - 8.0) / 14.0 + (fy - 8.0) / 7.0 + 0.5;
+                let sv = (8.0 - fx) / 14.0 + (fy - 8.0) / 7.0 + 0.5;
+                Some(sample(&top, su, sv, 0.92))
+            } else if (1.0..8.0).contains(&fx) {
+                // Face esquerda: topo inclinado de (1,4,5) a (8,8).
+                let top_y = 4.5 + (fx - 1.0) * 0.5;
+                let v = (fy - top_y) / face_h;
+                if (0.0..1.0).contains(&v) {
+                    Some(sample(&side, (fx - 1.0) / 7.0, v * h + (1.0 - h), 0.78))
+                } else {
+                    None
+                }
+            } else if (8.0..15.0).contains(&fx) {
+                // Escada: metade direita rebaixada (face começa
+                // 3,5px abaixo, sob o degrau).
+                let top_y = 8.0 - (fx - 8.0) * 0.5
+                    + if height < 0.0 { 3.5 } else { 0.0 };
+                let v = (fy - top_y) / face_h;
+                if (0.0..1.0).contains(&v) {
+                    Some(sample(&side, (fx - 8.0) / 7.0, v * h + (1.0 - h), 0.54))
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            if let Some(color) = px_color {
+                if color[3] > 0 {
+                    let o = ((py * 16 + px) * 4) as usize;
+                    rgba[o..o + 4].copy_from_slice(&color);
+                }
+            }
+        }
+    }
+    // Sem contorno: em 16px ele arredondava o cubo (virando
+    // bolha); o sombreamento das faces define a silhueta, igual
+    // ao ícone de bloco do vanilla.
+    Image { width: 16, height: 16, rgba }
+}
+
+/// Ícone do baú composto da folha de entidade: frente da tampa
+/// (14×5) sobre frente do corpo (14×10), fecho no centro.
+fn chest_icon(sheet: &Image) -> Image {
+    let lid = sheet.crop_frac([14.0 / 64.0, 14.0 / 64.0, 14.0 / 64.0, 5.0 / 64.0]);
+    let body = sheet.crop_frac([14.0 / 64.0, 33.0 / 64.0, 14.0 / 64.0, 10.0 / 64.0]);
+    let latch = sheet.crop_frac([1.0 / 64.0, 1.0 / 64.0, 2.0 / 64.0, 4.0 / 64.0]);
+    let mut rgba = vec![0u8; 16 * 16 * 4];
+    let mut blit = |img: &Image, dx: i32, dy: i32, w: i32, h: i32| {
+        for y in 0..h {
+            for x in 0..w {
+                let sx = (x as u32 * img.width / w as u32).min(img.width - 1);
+                let sy = (y as u32 * img.height / h as u32).min(img.height - 1);
+                let p = img.pixel(sx, sy);
+                if p[3] == 0 {
+                    continue;
+                }
+                let (tx, ty) = (dx + x, dy + y);
+                if (0..16).contains(&tx) && (0..16).contains(&ty) {
+                    let o = ((ty * 16 + tx) * 4) as usize;
+                    rgba[o..o + 4].copy_from_slice(&p);
+                }
+            }
+        }
+    };
+    blit(&lid, 1, 1, 14, 5);
+    blit(&body, 1, 6, 14, 9);
+    blit(&latch, 7, 4, 2, 4);
+    Image { width: 16, height: 16, rgba }
+}
+
+/// Carrega e decodifica o pacote de `path` (.jar/.zip ou pasta).
+/// Erro só se a fonte nem abrir; textura faltante vira fallback
+/// procedural e entra no relatório, nunca derruba o jogo.
+pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
+    let source = if path.is_dir() {
+        Source::Folder(folder_roots(path))
+    } else {
+        let bytes = std::fs::read(path).map_err(|e| format!("ler {}: {e}", path.display()))?;
+        index_zip(bytes)?
+    };
+    let mut report = PackReport {
+        source: path.display().to_string(),
+        tiles_mapped: TILE_SPECS.len() + POTION_TINTS.len() * 2,
+        items_mapped: ITEM_ICON_SPECS.len(),
+        ..Default::default()
+    };
+    let mut tiles: HashMap<u16, Image> = HashMap::new();
+    for spec in TILE_SPECS {
+        match build_spec_image(&source, spec.paths, spec.tint, spec.overlay, spec.crop, &mut report.warnings) {
+            Some(image) => {
+                tiles.insert(spec.tile, image.scaled(tex::TILE_SIZE, tex::TILE_SIZE));
+            }
+            None => report.tiles_missing.push(spec.paths[0].to_string()),
+        }
+    }
+    // Poções: garrafa + overlay tingido por tipo (beber/arremessável).
+    for (index, tint) in POTION_TINTS.iter().enumerate() {
+        for (base_tile, bottle, overlay) in [
+            (tex::TILE_POTION_BASE, "item/potion", "item/potion_overlay"),
+            (tex::TILE_SPLASH_POTION_BASE, "item/splash_potion", "item/potion_overlay"),
+        ] {
+            let tile = base_tile + index as u16;
+            match build_spec_image(&source, &[bottle], Some(*tint), Some(overlay), None, &mut report.warnings) {
+                Some(image) => {
+                    tiles.insert(tile, image.scaled(tex::TILE_SIZE, tex::TILE_SIZE));
+                }
+                None => report.tiles_missing.push(bottle.to_string()),
+            }
+        }
+    }
+    report.tiles_loaded = tiles.len();
+
+    let mut item_icons: HashMap<&'static str, Image> = HashMap::new();
+    for spec in ITEM_ICON_SPECS {
+        if let Some(image) =
+            build_spec_image(&source, spec.paths, spec.tint, spec.overlay, spec.crop, &mut report.warnings)
+        {
+            // 16×16 fixo: teto de vértices do HUD sob controle mesmo
+            // com resource pack de alta resolução. Bloco com topo
+            // vira cubo isométrico (topo + 2 faces sombreadas).
+            let icon = match spec.iso_top {
+                Some(top_path) => {
+                    let top = build_spec_image(
+                        &source,
+                        &[top_path],
+                        spec.tint,
+                        None,
+                        None,
+                        &mut report.warnings,
+                    )
+                    .unwrap_or_else(|| image.clone());
+                    iso_block_icon(&image, &top, spec.iso_height)
+                }
+                None => image.scaled(16, 16),
+            };
+            item_icons.insert(spec.name, icon);
+        }
+    }
+    // Baú e cama não têm item/ no pacote dele (cama é entidade;
+    // `item/red_bed` não existe no textures.zip): compõe o ícone
+    // da folha de entidade — frente do baú com tampa+fecho, topo
+    // da cabeceira com travesseiro+cobertor.
+    if !item_icons.contains_key("bau") {
+        if let Ok(sheet) = source.read_image(&texture_rel("entity/chest/normal")) {
+            item_icons.insert("bau", chest_icon(&sheet.first_frame()));
+        }
+    }
+    if !item_icons.contains_key("cama") {
+        if let Ok(sheet) = source.read_image(&texture_rel("entity/bed/red")) {
+            let sheet = sheet.first_frame();
+            let head_top = sheet.crop_frac([6.0 / 64.0, 6.0 / 64.0, 16.0 / 64.0, 16.0 / 64.0]);
+            item_icons.insert("cama", head_top.scaled(16, 16));
+        }
+    }
+    report.items_mapped = ITEM_ICON_SPECS.len() + 1; // + baú composto
+    report.items_loaded = item_icons.len();
+
+    let hud = load_hud_sprites(&source, &mut report.warnings);
+    report.hud_loaded = hud.loaded_names();
+    let sheets = load_sheets(&source, &mut report.warnings);
+    report.sheets_loaded = sheets.len();
+    report.sheets_mapped = crate::mob_model::ENTITY_SHEET_COUNT as usize;
+    // Avisos repetidos (mesmo arquivo p/ vários specs) viram um só.
+    report.warnings.sort();
+    report.warnings.dedup();
+    report.warnings.truncate(8);
+
+    Ok(TexturePack { report, tiles, item_icons, hud, sheets })
+}
+
+static GLOBAL: OnceLock<Option<TexturePack>> = OnceLock::new();
+
+/// Pacote global, descoberto e carregado na primeira chamada
+/// (atlas ou HUD). Registra o resumo no `jogo.log` uma única vez.
+pub fn global() -> Option<&'static TexturePack> {
+    GLOBAL
+        .get_or_init(|| {
+            let Some(path) = discover() else {
+                crate::diag::info(
+                    "texturas externas: nenhum texturas-minecraft.jar/.zip, textures.zip \
+                     ou pasta assets/textures ao lado do executavel; usando procedurais",
+                );
+                return None;
+            };
+            match load_from_path(&path) {
+                Ok(pack) => {
+                    let report = &pack.report;
+                    crate::diag::info(&format!(
+                        "texturas externas: {} carregado: {}/{} tiles, {}/{} icones de item, \
+                         HUD [{}], {}/{} folhas de entidade; resto procedural",
+                        report.source,
+                        report.tiles_loaded,
+                        report.tiles_mapped,
+                        report.items_loaded,
+                        report.items_mapped,
+                        report.hud_loaded.join(", "),
+                        report.sheets_loaded,
+                        report.sheets_mapped,
+                    ));
+                    if !report.tiles_missing.is_empty() {
+                        let shown: Vec<&str> =
+                            report.tiles_missing.iter().take(12).map(|s| s.as_str()).collect();
+                        crate::diag::info(&format!(
+                            "texturas externas: {} tiles sem equivalente no pacote (procedural): {}{}",
+                            report.tiles_missing.len(),
+                            shown.join(", "),
+                            if report.tiles_missing.len() > shown.len() { ", ..." } else { "" },
+                        ));
+                    }
+                    for warning in &report.warnings {
+                        crate::diag::warn(&format!("texturas externas: {warning}"));
+                    }
+                    Some(pack)
+                }
+                Err(error) => {
+                    crate::diag::warn(&format!(
+                        "texturas externas: nao consegui usar {} ({error}); usando procedurais",
+                        path.display()
+                    ));
+                    None
+                }
+            }
+        })
+        .as_ref()
+}
+
+/// Ícone de item do pacote global, pelo nome PT (HUD).
+pub fn item_icon(name: &str) -> Option<&'static Image> {
+    global()?.item_icon(name)
+}
+
+/// Sprites de HUD do pacote global, se houver pacote.
+pub fn hud_sprites() -> Option<&'static HudSprites> {
+    global().map(|pack| pack.hud())
+}
+
+/// Substitui no atlas procedural os tiles que o pacote tem,
+/// incluindo as camadas de variante (a variante procedural perde
+/// para a textura externa: mesmo desenho em toda posição, como no
+/// vanilla). Devolve quantos tiles-base foram substituídos.
+/// Sem pacote, não toca em nada e devolve 0.
+pub fn apply_to_atlas(atlas: &mut [u8]) -> usize {
+    let Some(pack) = global() else { return 0 };
+    apply_pack_to_atlas(pack, atlas)
+}
+
+/// Versão testável de `apply_to_atlas`, com pacote explícito.
+pub fn apply_pack_to_atlas(pack: &TexturePack, atlas: &mut [u8]) -> usize {
+    let tile_bytes = (tex::TILE_SIZE * tex::TILE_SIZE * 4) as usize;
+    let mut applied = 0;
+    for (&tile, image) in &pack.tiles {
+        let mut layers = vec![tile as u32];
+        if let Some(index) = tex::VARIANT_TILES.iter().position(|t| *t == tile) {
+            for variant in 0..3 {
+                layers.push(tex::VARIANT_BASE + index as u32 * 3 + variant);
+            }
+        }
+        for layer in layers {
+            let start = layer as usize * tile_bytes;
+            if start + tile_bytes <= atlas.len() {
+                atlas[start..start + tile_bytes].copy_from_slice(&image.rgba);
+            }
+        }
+        applied += 1;
+    }
+    for (&sheet, image) in &pack.sheets {
+        let start = sheet.layer() as usize * tile_bytes;
+        if start + tile_bytes <= atlas.len() {
+            atlas[start..start + tile_bytes].copy_from_slice(&image.rgba);
+        }
+    }
+    applied
+}

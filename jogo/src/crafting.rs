@@ -1,0 +1,931 @@
+//! Crafting orientado a dados: receitas com forma (grade) e sem forma,
+//! busca por grade 2x2 (inventário) ou 3x3 (bancada), tudo lógica pura.
+//!
+//! Receita com forma casa em qualquer posição da grade (bordas vazias são
+//! aparadas) e espelhada na horizontal, como no modelo clássico — machado
+//! virado para o outro lado também funciona.
+
+use crate::item::{
+    ItemId, ItemRegistry, ItemStack, ITEM_ANVIL, ITEM_BED, ITEM_BOOK, ITEM_BOOKSHELF,
+    ITEM_BREAD, ITEM_BUCKET, ITEM_CHARCOAL, ITEM_CHEST, ITEM_COAL, ITEM_COBBLESTONE,
+    ITEM_CRAFTING_TABLE, ITEM_DIAMOND, ITEM_DIAMOND_AXE, ITEM_DIAMOND_HOE,
+    ITEM_DIAMOND_PICKAXE, ITEM_DIAMOND_SHOVEL, ITEM_DIAMOND_SWORD, ITEM_ENCHANTING_TABLE,
+    ITEM_FLINT, ITEM_FLINT_AND_STEEL, ITEM_FURNACE, ITEM_GLASS, ITEM_GLOWSTONE, ITEM_GLOWSTONE_DUST, ITEM_GOLD_NUGGET, ITEM_IRON_AXE, ITEM_IRON_BLOCK, ITEM_IRON_BOOTS,
+    ITEM_IRON_CHESTPLATE, ITEM_IRON_HELMET, ITEM_IRON_HOE, ITEM_IRON_INGOT, ITEM_IRON_LEGGINGS,
+    ITEM_IRON_PICKAXE, ITEM_IRON_SHOVEL, ITEM_IRON_SWORD, ITEM_LEATHER, ITEM_LEVER, ITEM_LOG,
+    ITEM_OBSIDIAN, ITEM_PAPER, ITEM_QUARTZ, ITEM_QUARTZ_BLOCK, ITEM_PISTON, ITEM_PLANKS, ITEM_REDSTONE, ITEM_REDSTONE_LAMP,
+    ITEM_REDSTONE_TORCH, ITEM_STICK, ITEM_STONE, ITEM_STONE_AXE, ITEM_STONE_BUTTON,
+    ITEM_STONE_PICKAXE, ITEM_STONE_HOE, ITEM_STONE_SHOVEL, ITEM_STONE_SLAB, ITEM_STONE_STAIRS,
+    ITEM_STONE_SWORD, ITEM_SUGAR, ITEM_SUGAR_CANE, ITEM_TORCH, ITEM_WHEAT, ITEM_WOODEN_AXE,
+    ITEM_WOODEN_DOOR, ITEM_WOODEN_HOE, ITEM_WOODEN_PICKAXE, ITEM_WOODEN_SHOVEL,
+    ITEM_WOODEN_SWORD, ITEM_WOOD_SLAB, ITEM_WOOD_STAIRS, ITEM_WOOL,
+    ITEM_BASIC_CIRCUIT, ITEM_BATTERY, ITEM_BATTERY_MV, ITEM_CABLE_HV, ITEM_CABLE_LV,
+    ITEM_CABLE_MV, ITEM_COMPRESSOR, ITEM_COMPRESSOR_MV, ITEM_CONDUIT_ADVANCED,
+    ITEM_CONDUIT_BASIC, ITEM_CONDUIT_ELITE, ITEM_COPPER_INGOT, ITEM_COPPER_PLATE,
+    ITEM_COPPER_WIRE, ITEM_CRUSHER, ITEM_CRUSHER_MV, ITEM_ELECTRIC_FURNACE,
+    ITEM_CRAFTING_CPU, ITEM_ELECTRIC_FURNACE_MV, ITEM_GENERATOR, ITEM_GENERATOR_MV,
+    ITEM_GOLD_INGOT, ITEM_GOLD_PLATE, ITEM_IRON_PLATE, ITEM_STORAGE_CELL_16K,
+    ITEM_STORAGE_CELL_1K, ITEM_STORAGE_CELL_4K, ITEM_STORAGE_CONTROLLER,
+    ITEM_STORAGE_CONTROLLER_MV, ITEM_STORAGE_DRIVE, ITEM_STORAGE_INTERFACE,
+    ITEM_STORAGE_TERMINAL, ITEM_BELT, ITEM_BREWING_STAND, ITEM_COMPOSTER, ITEM_ELECTRIC_MOTOR, ITEM_GEAR, ITEM_GEARBOX,
+    ITEM_HAND_CRANK, ITEM_HOPPER, ITEM_LARGE_GEAR, ITEM_MILLSTONE, ITEM_MIXER, ITEM_PRESS,
+    ITEM_SAW, ITEM_SHAFT, ITEM_WATERWHEEL, ITEM_APPLE, ITEM_GOLDEN_APPLE,
+    ITEM_GRINDSTONE, ITEM_LECTERN, ITEM_SMOOTH_STONE, ITEM_BLAZE_POWDER,
+    ITEM_BLAZE_ROD, ITEM_ENDER_PEARL, ITEM_EYE_OF_ENDER, ITEM_INFERNAL_BRICKS,
+    ITEM_NETHERRACK, ITEM_STONE_BRICKS,
+    ITEM_ACACIA_LOG, ITEM_CAULDRON, ITEM_GUNPOWDER, ITEM_JUNGLE_LOG, ITEM_PRESSURE_PLATE,
+    ITEM_SAND, ITEM_SANDSTONE, ITEM_SNOW_BLOCK, ITEM_SNOWBALL, ITEM_SPRUCE_LOG,
+    ITEM_SPRUCE_PLANKS, ITEM_TNT,
+    ITEM_CARROT, ITEM_FERMENTED_SPIDER_EYE, ITEM_GLASS_BOTTLE, ITEM_GLISTENING_MELON,
+    ITEM_GOLDEN_CARROT, ITEM_INFERNAL_FUNGUS, ITEM_MAGMA, ITEM_MAGMA_CREAM, ITEM_MELON_BLOCK,
+    ITEM_MELON_SEEDS, ITEM_MELON_SLICE, ITEM_SPIDER_EYE,
+    ITEM_BEACON, ITEM_DIAMOND_BLOCK, ITEM_EMERALD, ITEM_EMERALD_BLOCK,
+    ITEM_FIREWORK_ROCKET, ITEM_GOLD_BLOCK, ITEM_NETHER_STAR,
+    ITEM_COBBLESTONE_WALL, ITEM_LANTERN, ITEM_OAK_FENCE, ITEM_OAK_FENCE_GATE,
+    ITEM_OAK_TRAPDOOR, ITEM_RAIL, ITEM_IRON_NUGGET,
+};
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Recipe {
+    pub name: &'static str,
+    /// Grade da receita, linha a linha (None = célula vazia).
+    /// Vazio = receita sem forma, usando `ingredients`.
+    pub pattern: Vec<Option<ItemId>>,
+    pub width: usize,
+    pub height: usize,
+    /// Ingredientes de receita sem forma (com repetição).
+    pub ingredients: Vec<ItemId>,
+    pub output: ItemId,
+    pub output_count: u8,
+}
+
+impl Recipe {
+    fn shaped(name: &'static str, rows: &[&[Option<ItemId>]], output: ItemId, count: u8) -> Self {
+        let height = rows.len();
+        let width = rows.iter().map(|r| r.len()).max().unwrap_or(0);
+        let mut pattern = Vec::with_capacity(width * height);
+        for row in rows {
+            for x in 0..width {
+                pattern.push(row.get(x).copied().flatten());
+            }
+        }
+        Self { name, pattern, width, height, ingredients: Vec::new(), output, output_count: count }
+    }
+
+    fn shapeless(name: &'static str, ingredients: Vec<ItemId>, output: ItemId, count: u8) -> Self {
+        Self {
+            name,
+            pattern: Vec::new(),
+            width: 0,
+            height: 0,
+            ingredients,
+            output,
+            output_count: count,
+        }
+    }
+
+    pub fn is_shapeless(&self) -> bool {
+        self.pattern.is_empty()
+    }
+}
+
+/// Tabela de receitas básicas (progressão inicial clássica).
+pub fn recipes() -> Vec<Recipe> {
+    let p = Some(ITEM_PLANKS);
+    let c = Some(ITEM_COBBLESTONE);
+    let i = Some(ITEM_IRON_INGOT);
+    let s = Some(ITEM_STICK);
+    let w = Some(ITEM_WOOL);
+    let r = Some(ITEM_REDSTONE);
+    let st = Some(ITEM_STONE);
+    let d = Some(ITEM_DIAMOND);
+    let o = Some(ITEM_OBSIDIAN);
+    let bk = Some(ITEM_BOOK);
+    let ib = Some(ITEM_IRON_BLOCK);
+    let n: Option<ItemId> = None;
+    vec![
+        Recipe::shapeless("tabuas", vec![ITEM_LOG], ITEM_PLANKS, 4),
+        // Madeiras de bioma: pinheiro tem tábua própria (navio/templo);
+        // selva/acácia viram tábuas comuns nesta etapa.
+        Recipe::shapeless("tabuas de pinheiro", vec![ITEM_SPRUCE_LOG], ITEM_SPRUCE_PLANKS, 4),
+        Recipe::shapeless("tabuas (selva)", vec![ITEM_JUNGLE_LOG], ITEM_PLANKS, 4),
+        Recipe::shapeless("tabuas (acacia)", vec![ITEM_ACACIA_LOG], ITEM_PLANKS, 4),
+        // Arenito 2x2 de areia, bloco de neve 2x2 de bolas (clássico).
+        Recipe::shaped(
+            "arenito",
+            &[&[Some(ITEM_SAND), Some(ITEM_SAND)], &[Some(ITEM_SAND), Some(ITEM_SAND)]],
+            ITEM_SANDSTONE,
+            1,
+        ),
+        Recipe::shaped(
+            "bloco de neve",
+            &[&[Some(ITEM_SNOWBALL), Some(ITEM_SNOWBALL)], &[Some(ITEM_SNOWBALL), Some(ITEM_SNOWBALL)]],
+            ITEM_SNOW_BLOCK,
+            1,
+        ),
+        // TNT: pólvora e areia alternadas (clássico); placa: 2 pedras;
+        // caldeirão: 7 ferros em U.
+        Recipe::shaped(
+            "tnt",
+            &[
+                &[Some(ITEM_GUNPOWDER), Some(ITEM_SAND), Some(ITEM_GUNPOWDER)],
+                &[Some(ITEM_SAND), Some(ITEM_GUNPOWDER), Some(ITEM_SAND)],
+                &[Some(ITEM_GUNPOWDER), Some(ITEM_SAND), Some(ITEM_GUNPOWDER)],
+            ],
+            ITEM_TNT,
+            1,
+        ),
+        Recipe::shaped("placa de pressao", &[&[st, st]], ITEM_PRESSURE_PLATE, 1),
+        Recipe::shaped(
+            "caldeirao",
+            &[&[i, n, i], &[i, n, i], &[i, i, i]],
+            ITEM_CAULDRON,
+            1,
+        ),
+        Recipe::shaped("gravetos", &[&[p], &[p]], ITEM_STICK, 4),
+        Recipe::shaped("bancada de trabalho", &[&[p, p], &[p, p]], ITEM_CRAFTING_TABLE, 1),
+        Recipe::shaped("tochas", &[&[Some(ITEM_COAL)], &[s]], ITEM_TORCH, 4),
+        Recipe::shaped("tochas (carvao vegetal)", &[&[Some(ITEM_CHARCOAL)], &[s]], ITEM_TORCH, 4),
+        Recipe::shaped("pao", &[&[Some(ITEM_WHEAT), Some(ITEM_WHEAT), Some(ITEM_WHEAT)]], ITEM_BREAD, 1),
+        Recipe::shaped(
+            "fornalha",
+            &[&[c, c, c], &[c, n, c], &[c, c, c]],
+            ITEM_FURNACE,
+            1,
+        ),
+        // Construção/armazenamento (modelo clássico).
+        Recipe::shaped("bau", &[&[p, p, p], &[p, n, p], &[p, p, p]], ITEM_CHEST, 1),
+        Recipe::shaped("cama", &[&[w, w, w], &[p, p, p]], ITEM_BED, 1),
+        Recipe::shaped(
+            "porta de madeira",
+            &[&[p, p], &[p, p], &[p, p]],
+            ITEM_WOODEN_DOOR,
+            3,
+        ),
+        Recipe::shaped("laje de madeira", &[&[p, p, p]], ITEM_WOOD_SLAB, 6),
+        Recipe::shaped("laje de pedra", &[&[st, st, st]], ITEM_STONE_SLAB, 6),
+        Recipe::shaped(
+            "escada de madeira",
+            &[&[p, n, n], &[p, p, n], &[p, p, p]],
+            ITEM_WOOD_STAIRS,
+            4,
+        ),
+        Recipe::shaped(
+            "escada de pedra",
+            &[&[c, n, n], &[c, c, n], &[c, c, c]],
+            ITEM_STONE_STAIRS,
+            4,
+        ),
+        // Redstone básico.
+        Recipe::shaped("tocha de redstone", &[&[r], &[s]], ITEM_REDSTONE_TORCH, 1),
+        Recipe::shaped("alavanca", &[&[s], &[c]], ITEM_LEVER, 1),
+        Recipe::shapeless("botao de pedra", vec![ITEM_STONE], ITEM_STONE_BUTTON, 1),
+        // Sem glowstone ainda: vidro cercado de redstone (substituto
+        // documentado; a receita clássica volta com o Nether).
+        Recipe::shaped(
+            "lampada de redstone",
+            &[&[n, r, n], &[r, Some(ITEM_GLASS), r], &[n, r, n]],
+            ITEM_REDSTONE_LAMP,
+            1,
+        ),
+        Recipe::shaped(
+            "pistao",
+            &[&[p, p, p], &[c, i, c], &[c, r, c]],
+            ITEM_PISTON,
+            1,
+        ),
+        // Encantamento/preparo: cadeia cana -> papel/acucar -> livro ->
+        // estante/mesa; balde; bloco de ferro e bigorna.
+        Recipe::shaped(
+            "papel",
+            &[&[Some(ITEM_SUGAR_CANE), Some(ITEM_SUGAR_CANE), Some(ITEM_SUGAR_CANE)]],
+            ITEM_PAPER,
+            3,
+        ),
+        Recipe::shapeless("acucar", vec![ITEM_SUGAR_CANE], ITEM_SUGAR, 1),
+        Recipe::shapeless(
+            "livro",
+            vec![ITEM_PAPER, ITEM_PAPER, ITEM_PAPER, ITEM_LEATHER],
+            ITEM_BOOK,
+            1,
+        ),
+        Recipe::shaped(
+            "estante de livros",
+            &[&[p, p, p], &[bk, bk, bk], &[p, p, p]],
+            ITEM_BOOKSHELF,
+            1,
+        ),
+        Recipe::shaped(
+            "mesa de encantamento",
+            &[&[n, bk, n], &[d, o, d], &[o, o, o]],
+            ITEM_ENCHANTING_TABLE,
+            1,
+        ),
+        Recipe::shaped(
+            "bloco de ferro",
+            &[&[i, i, i], &[i, i, i], &[i, i, i]],
+            ITEM_IRON_BLOCK,
+            1,
+        ),
+        Recipe::shapeless("barras de ferro", vec![ITEM_IRON_BLOCK], ITEM_IRON_INGOT, 9),
+        Recipe::shaped(
+            "bigorna",
+            &[&[ib, ib, ib], &[n, i, n], &[i, i, i]],
+            ITEM_ANVIL,
+            1,
+        ),
+        Recipe::shaped("balde", &[&[i, n, i], &[n, i, n]], ITEM_BUCKET, 1),
+        // Portal/infernal: isqueiro clássico (ferro + sílex, sem forma),
+        // pedra luminosa e bloco de quartzo em 2x2, pepitas de ouro e a
+        // receita clássica da lâmpada (agora que há pedra luminosa).
+        Recipe::shapeless(
+            "isqueiro",
+            vec![ITEM_IRON_INGOT, ITEM_FLINT],
+            ITEM_FLINT_AND_STEEL,
+            1,
+        ),
+        Recipe::shaped(
+            "pedra luminosa",
+            &[
+                &[Some(ITEM_GLOWSTONE_DUST), Some(ITEM_GLOWSTONE_DUST)],
+                &[Some(ITEM_GLOWSTONE_DUST), Some(ITEM_GLOWSTONE_DUST)],
+            ],
+            ITEM_GLOWSTONE,
+            1,
+        ),
+        Recipe::shaped(
+            "bloco de quartzo",
+            &[
+                &[Some(ITEM_QUARTZ), Some(ITEM_QUARTZ)],
+                &[Some(ITEM_QUARTZ), Some(ITEM_QUARTZ)],
+            ],
+            ITEM_QUARTZ_BLOCK,
+            1,
+        ),
+        Recipe::shaped(
+            "lampada de redstone (pedra luminosa)",
+            &[&[n, r, n], &[r, Some(ITEM_GLOWSTONE), r], &[n, r, n]],
+            ITEM_REDSTONE_LAMP,
+            1,
+        ),
+        Recipe::shaped(
+            "barra de ouro (pepitas)",
+            &[
+                &[Some(ITEM_GOLD_NUGGET), Some(ITEM_GOLD_NUGGET), Some(ITEM_GOLD_NUGGET)],
+                &[Some(ITEM_GOLD_NUGGET), Some(ITEM_GOLD_NUGGET), Some(ITEM_GOLD_NUGGET)],
+                &[Some(ITEM_GOLD_NUGGET), Some(ITEM_GOLD_NUGGET), Some(ITEM_GOLD_NUGGET)],
+            ],
+            crate::item::ITEM_GOLD_INGOT,
+            1,
+        ),
+        Recipe::shapeless(
+            "pepitas de ouro",
+            vec![crate::item::ITEM_GOLD_INGOT],
+            ITEM_GOLD_NUGGET,
+            9,
+        ),
+        // Armadura de ferro (formas clássicas).
+        Recipe::shaped("capacete de ferro", &[&[i, i, i], &[i, n, i]], ITEM_IRON_HELMET, 1),
+        Recipe::shaped(
+            "peitoral de ferro",
+            &[&[i, n, i], &[i, i, i], &[i, i, i]],
+            ITEM_IRON_CHESTPLATE,
+            1,
+        ),
+        Recipe::shaped(
+            "calca de ferro",
+            &[&[i, i, i], &[i, n, i], &[i, n, i]],
+            ITEM_IRON_LEGGINGS,
+            1,
+        ),
+        Recipe::shaped("botas de ferro", &[&[i, n, i], &[i, n, i]], ITEM_IRON_BOOTS, 1),
+        // ---- tech unificada: materiais e primeira linha ----
+        // Placa manual (2 barras -> 1 placa, com perda) destrava o fio
+        // antes do compressor; com compressor, 1 barra -> 1 placa.
+        Recipe::shapeless("placa de ferro (manual)", vec![ITEM_IRON_INGOT, ITEM_IRON_INGOT], ITEM_IRON_PLATE, 1),
+        Recipe::shapeless("placa de cobre (manual)", vec![ITEM_COPPER_INGOT, ITEM_COPPER_INGOT], ITEM_COPPER_PLATE, 1),
+        Recipe::shapeless("placa de ouro (manual)", vec![ITEM_GOLD_INGOT, ITEM_GOLD_INGOT], ITEM_GOLD_PLATE, 1),
+        Recipe::shapeless("fios de cobre", vec![ITEM_COPPER_PLATE], ITEM_COPPER_WIRE, 2),
+        // Circuito básico: placa de ferro + fio + redstone (placeholder
+        // de progressão, sem árvore GTCEu completa ainda).
+        Recipe::shaped(
+            "circuito basico",
+            &[
+                &[r, Some(ITEM_COPPER_WIRE), r],
+                &[Some(ITEM_COPPER_WIRE), Some(ITEM_IRON_PLATE), Some(ITEM_COPPER_WIRE)],
+                &[r, Some(ITEM_COPPER_WIRE), r],
+            ],
+            ITEM_BASIC_CIRCUIT,
+            1,
+        ),
+        // Cabo por tier: fio vira cabo de baixa; média/alta sobem o tier
+        // com placa do metal do tier.
+        Recipe::shaped(
+            "cabos de baixa voltagem",
+            &[&[Some(ITEM_COPPER_WIRE), Some(ITEM_COPPER_WIRE), Some(ITEM_COPPER_WIRE)]],
+            ITEM_CABLE_LV,
+            3,
+        ),
+        Recipe::shapeless(
+            "cabo de media voltagem",
+            vec![ITEM_CABLE_LV, ITEM_IRON_PLATE],
+            ITEM_CABLE_MV,
+            1,
+        ),
+        Recipe::shapeless(
+            "cabo de alta voltagem",
+            vec![ITEM_CABLE_MV, ITEM_GOLD_PLATE],
+            ITEM_CABLE_HV,
+            1,
+        ),
+        // Conduíte único: básico de placa+vidro+redstone; avançado e
+        // elite sobem com circuito/placa de ouro.
+        Recipe::shaped(
+            "conduites basicos",
+            &[
+                &[Some(ITEM_IRON_PLATE), Some(ITEM_GLASS), Some(ITEM_IRON_PLATE)],
+                &[Some(ITEM_GLASS), r, Some(ITEM_GLASS)],
+                &[Some(ITEM_IRON_PLATE), Some(ITEM_GLASS), Some(ITEM_IRON_PLATE)],
+            ],
+            ITEM_CONDUIT_BASIC,
+            4,
+        ),
+        Recipe::shapeless(
+            "conduite avancado",
+            vec![ITEM_CONDUIT_BASIC, ITEM_BASIC_CIRCUIT],
+            ITEM_CONDUIT_ADVANCED,
+            1,
+        ),
+        Recipe::shapeless(
+            "conduite elite",
+            vec![ITEM_CONDUIT_ADVANCED, ITEM_GOLD_PLATE],
+            ITEM_CONDUIT_ELITE,
+            1,
+        ),
+        // Máquinas base (baixa voltagem). Gerador/bateria/compressor não
+        // pedem circuito (bootstrap); triturador/fornalha elétrica pedem.
+        Recipe::shaped(
+            "gerador a carvao",
+            &[
+                &[Some(ITEM_IRON_PLATE), Some(ITEM_COPPER_WIRE), Some(ITEM_IRON_PLATE)],
+                &[Some(ITEM_COPPER_WIRE), Some(ITEM_FURNACE), Some(ITEM_COPPER_WIRE)],
+                &[Some(ITEM_IRON_PLATE), Some(ITEM_COPPER_WIRE), Some(ITEM_IRON_PLATE)],
+            ],
+            ITEM_GENERATOR,
+            1,
+        ),
+        Recipe::shaped(
+            "bateria",
+            &[
+                &[Some(ITEM_IRON_PLATE), r, Some(ITEM_IRON_PLATE)],
+                &[Some(ITEM_COPPER_WIRE), r, Some(ITEM_COPPER_WIRE)],
+                &[Some(ITEM_IRON_PLATE), r, Some(ITEM_IRON_PLATE)],
+            ],
+            ITEM_BATTERY,
+            1,
+        ),
+        Recipe::shaped(
+            "compressor",
+            &[
+                &[Some(ITEM_IRON_PLATE), c, Some(ITEM_IRON_PLATE)],
+                &[c, Some(ITEM_PISTON), c],
+                &[Some(ITEM_IRON_PLATE), c, Some(ITEM_IRON_PLATE)],
+            ],
+            ITEM_COMPRESSOR,
+            1,
+        ),
+        Recipe::shaped(
+            "triturador eletrico",
+            &[
+                &[Some(ITEM_IRON_PLATE), Some(ITEM_FLINT), Some(ITEM_IRON_PLATE)],
+                &[Some(ITEM_COPPER_WIRE), Some(ITEM_BASIC_CIRCUIT), Some(ITEM_COPPER_WIRE)],
+                &[c, Some(ITEM_IRON_PLATE), c],
+            ],
+            ITEM_CRUSHER,
+            1,
+        ),
+        Recipe::shaped(
+            "fornalha eletrica",
+            &[
+                &[Some(ITEM_IRON_PLATE), Some(ITEM_COPPER_WIRE), Some(ITEM_IRON_PLATE)],
+                &[Some(ITEM_COPPER_WIRE), Some(ITEM_FURNACE), Some(ITEM_COPPER_WIRE)],
+                &[Some(ITEM_IRON_PLATE), Some(ITEM_BASIC_CIRCUIT), Some(ITEM_IRON_PLATE)],
+            ],
+            ITEM_ELECTRIC_FURNACE,
+            1,
+        ),
+        // Variantes de média voltagem: máquina comum + circuito + placa
+        // de ouro (mais rápidas, consomem na voltagem média).
+        Recipe::shapeless("gerador (media voltagem)", vec![ITEM_GENERATOR, ITEM_BASIC_CIRCUIT, ITEM_GOLD_PLATE], ITEM_GENERATOR_MV, 1),
+        Recipe::shapeless("bateria (media voltagem)", vec![ITEM_BATTERY, ITEM_BASIC_CIRCUIT, ITEM_GOLD_PLATE], ITEM_BATTERY_MV, 1),
+        Recipe::shapeless("compressor (media voltagem)", vec![ITEM_COMPRESSOR, ITEM_BASIC_CIRCUIT, ITEM_GOLD_PLATE], ITEM_COMPRESSOR_MV, 1),
+        Recipe::shapeless("triturador (media voltagem)", vec![ITEM_CRUSHER, ITEM_BASIC_CIRCUIT, ITEM_GOLD_PLATE], ITEM_CRUSHER_MV, 1),
+        Recipe::shapeless("fornalha eletrica (media voltagem)", vec![ITEM_ELECTRIC_FURNACE, ITEM_BASIC_CIRCUIT, ITEM_GOLD_PLATE], ITEM_ELECTRIC_FURNACE_MV, 1),
+        // ---- armazenamento digital unificado ----
+        // Tudo depois do circuito básico + conduíte, sem depender do
+        // infernal: controlador/drive/terminal/interface/CPU e células.
+        Recipe::shaped(
+            "controlador de armazenamento",
+            &[
+                &[Some(ITEM_IRON_PLATE), Some(ITEM_BASIC_CIRCUIT), Some(ITEM_IRON_PLATE)],
+                &[Some(ITEM_COPPER_WIRE), r, Some(ITEM_COPPER_WIRE)],
+                &[Some(ITEM_IRON_PLATE), Some(ITEM_BASIC_CIRCUIT), Some(ITEM_IRON_PLATE)],
+            ],
+            ITEM_STORAGE_CONTROLLER,
+            1,
+        ),
+        Recipe::shapeless("controlador (media voltagem)", vec![ITEM_STORAGE_CONTROLLER, ITEM_BASIC_CIRCUIT, ITEM_GOLD_PLATE], ITEM_STORAGE_CONTROLLER_MV, 1),
+        Recipe::shaped(
+            "drive de celulas",
+            &[
+                &[Some(ITEM_IRON_PLATE), Some(ITEM_GLASS), Some(ITEM_IRON_PLATE)],
+                &[Some(ITEM_BASIC_CIRCUIT), Some(ITEM_CHEST), Some(ITEM_BASIC_CIRCUIT)],
+                &[Some(ITEM_IRON_PLATE), Some(ITEM_GLASS), Some(ITEM_IRON_PLATE)],
+            ],
+            ITEM_STORAGE_DRIVE,
+            1,
+        ),
+        Recipe::shaped(
+            "terminal de armazenamento",
+            &[
+                &[Some(ITEM_GLASS), Some(ITEM_GLASS), Some(ITEM_GLASS)],
+                &[Some(ITEM_BASIC_CIRCUIT), Some(ITEM_IRON_PLATE), Some(ITEM_BASIC_CIRCUIT)],
+                &[Some(ITEM_IRON_PLATE), Some(ITEM_COPPER_WIRE), Some(ITEM_IRON_PLATE)],
+            ],
+            ITEM_STORAGE_TERMINAL,
+            1,
+        ),
+        Recipe::shaped(
+            "interface de armazenamento",
+            &[
+                &[Some(ITEM_IRON_PLATE), Some(ITEM_COPPER_WIRE), Some(ITEM_IRON_PLATE)],
+                &[Some(ITEM_BASIC_CIRCUIT), Some(ITEM_CONDUIT_BASIC), Some(ITEM_BASIC_CIRCUIT)],
+                &[Some(ITEM_IRON_PLATE), Some(ITEM_COPPER_WIRE), Some(ITEM_IRON_PLATE)],
+            ],
+            ITEM_STORAGE_INTERFACE,
+            1,
+        ),
+        Recipe::shaped(
+            "cpu de crafting",
+            &[
+                &[Some(ITEM_BASIC_CIRCUIT), Some(ITEM_GLASS), Some(ITEM_BASIC_CIRCUIT)],
+                &[Some(ITEM_GOLD_PLATE), Some(ITEM_BASIC_CIRCUIT), Some(ITEM_GOLD_PLATE)],
+                &[Some(ITEM_BASIC_CIRCUIT), Some(ITEM_IRON_PLATE), Some(ITEM_BASIC_CIRCUIT)],
+            ],
+            ITEM_CRAFTING_CPU,
+            1,
+        ),
+        Recipe::shaped(
+            "celula de armazenamento 1k",
+            &[
+                &[r, Some(ITEM_GLASS), r],
+                &[Some(ITEM_COPPER_WIRE), Some(ITEM_BASIC_CIRCUIT), Some(ITEM_COPPER_WIRE)],
+                &[r, Some(ITEM_GLASS), r],
+            ],
+            ITEM_STORAGE_CELL_1K,
+            1,
+        ),
+        Recipe::shapeless("celula de armazenamento 4k", vec![ITEM_STORAGE_CELL_1K, ITEM_BASIC_CIRCUIT, ITEM_GOLD_PLATE], ITEM_STORAGE_CELL_4K, 1),
+        Recipe::shapeless("celula de armazenamento 16k", vec![ITEM_STORAGE_CELL_4K, ITEM_BASIC_CIRCUIT, ITEM_DIAMOND], ITEM_STORAGE_CELL_16K, 1),
+        // ---- cinética própria: madeira/pedra primeiro, motor depois ----
+        // Eixo e engrenagem são de madeira (linha barata sem eletricidade);
+        // correia usa lã como lona placeholder; funil é o clássico de ferro.
+        Recipe::shaped("eixos", &[&[s], &[p], &[s]], ITEM_SHAFT, 2),
+        Recipe::shaped(
+            "engrenagem",
+            &[&[n, p, n], &[p, s, p], &[n, p, n]],
+            ITEM_GEAR,
+            1,
+        ),
+        Recipe::shapeless(
+            "engrenagem grande",
+            vec![ITEM_GEAR, ITEM_PLANKS, ITEM_PLANKS, ITEM_PLANKS, ITEM_PLANKS],
+            ITEM_LARGE_GEAR,
+            1,
+        ),
+        Recipe::shaped(
+            "caixa de transmissao",
+            &[&[p, Some(ITEM_GEAR), p], &[Some(ITEM_GEAR), Some(ITEM_SHAFT), Some(ITEM_GEAR)], &[p, Some(ITEM_GEAR), p]],
+            ITEM_GEARBOX,
+            1,
+        ),
+        Recipe::shaped(
+            "roda dagua",
+            &[&[p, p, p], &[p, Some(ITEM_SHAFT), p], &[p, p, p]],
+            ITEM_WATERWHEEL,
+            1,
+        ),
+        Recipe::shapeless("manivela", vec![ITEM_SHAFT, ITEM_STICK], ITEM_HAND_CRANK, 1),
+        Recipe::shaped(
+            "motor eletrico",
+            &[
+                &[Some(ITEM_IRON_PLATE), Some(ITEM_COPPER_WIRE), Some(ITEM_IRON_PLATE)],
+                &[Some(ITEM_COPPER_WIRE), Some(ITEM_BASIC_CIRCUIT), Some(ITEM_SHAFT)],
+                &[Some(ITEM_IRON_PLATE), Some(ITEM_COPPER_WIRE), Some(ITEM_IRON_PLATE)],
+            ],
+            ITEM_ELECTRIC_MOTOR,
+            1,
+        ),
+        Recipe::shaped(
+            "moedor cinetico",
+            &[&[c, c, c], &[c, Some(ITEM_SHAFT), c], &[c, c, c]],
+            ITEM_MILLSTONE,
+            1,
+        ),
+        Recipe::shaped(
+            "prensa mecanica",
+            &[&[i, Some(ITEM_SHAFT), i], &[i, n, i], &[Some(ITEM_IRON_PLATE), c, Some(ITEM_IRON_PLATE)]],
+            ITEM_PRESS,
+            1,
+        ),
+        Recipe::shaped(
+            "misturador cinetico",
+            &[&[p, Some(ITEM_SHAFT), p], &[p, Some(ITEM_BUCKET), p], &[p, p, p]],
+            ITEM_MIXER,
+            1,
+        ),
+        Recipe::shaped(
+            "serraria cinetica",
+            &[&[i, i, i], &[p, Some(ITEM_SHAFT), p], &[p, p, p]],
+            ITEM_SAW,
+            1,
+        ),
+        Recipe::shaped(
+            "correias transportadoras",
+            &[&[w, w, w], &[Some(ITEM_SHAFT), n, Some(ITEM_SHAFT)]],
+            ITEM_BELT,
+            3,
+        ),
+        Recipe::shaped(
+            "funil",
+            &[&[i, n, i], &[i, Some(ITEM_CHEST), i], &[n, i, n]],
+            ITEM_HOPPER,
+            1,
+        ),
+        // Ferramentas de madeira.
+        Recipe::shaped("picareta de madeira", &[&[p, p, p], &[n, s, n], &[n, s, n]], ITEM_WOODEN_PICKAXE, 1),
+        Recipe::shaped("machado de madeira", &[&[p, p], &[p, s], &[n, s]], ITEM_WOODEN_AXE, 1),
+        Recipe::shaped("pa de madeira", &[&[p], &[s], &[s]], ITEM_WOODEN_SHOVEL, 1),
+        Recipe::shaped("espada de madeira", &[&[p], &[p], &[s]], ITEM_WOODEN_SWORD, 1),
+        Recipe::shaped("enxada de madeira", &[&[p, p], &[n, s], &[n, s]], ITEM_WOODEN_HOE, 1),
+        // Ferramentas de pedra.
+        Recipe::shaped("picareta de pedra", &[&[c, c, c], &[n, s, n], &[n, s, n]], ITEM_STONE_PICKAXE, 1),
+        Recipe::shaped("machado de pedra", &[&[c, c], &[c, s], &[n, s]], ITEM_STONE_AXE, 1),
+        Recipe::shaped("pa de pedra", &[&[c], &[s], &[s]], ITEM_STONE_SHOVEL, 1),
+        Recipe::shaped("espada de pedra", &[&[c], &[c], &[s]], ITEM_STONE_SWORD, 1),
+        Recipe::shaped("enxada de pedra", &[&[c, c], &[n, s], &[n, s]], ITEM_STONE_HOE, 1),
+        // Ferramentas de ferro (a barra vem da fornalha, fase seguinte).
+        Recipe::shaped("picareta de ferro", &[&[i, i, i], &[n, s, n], &[n, s, n]], ITEM_IRON_PICKAXE, 1),
+        Recipe::shaped("machado de ferro", &[&[i, i], &[i, s], &[n, s]], ITEM_IRON_AXE, 1),
+        Recipe::shaped("pa de ferro", &[&[i], &[s], &[s]], ITEM_IRON_SHOVEL, 1),
+        Recipe::shaped("espada de ferro", &[&[i], &[i], &[s]], ITEM_IRON_SWORD, 1),
+        Recipe::shaped("enxada de ferro", &[&[i, i], &[n, s], &[n, s]], ITEM_IRON_HOE, 1),
+        // Ferramentas de diamante (obsidiana exige picareta de diamante).
+        Recipe::shaped("picareta de diamante", &[&[d, d, d], &[n, s, n], &[n, s, n]], ITEM_DIAMOND_PICKAXE, 1),
+        Recipe::shaped("machado de diamante", &[&[d, d], &[d, s], &[n, s]], ITEM_DIAMOND_AXE, 1),
+        Recipe::shaped("pa de diamante", &[&[d], &[s], &[s]], ITEM_DIAMOND_SHOVEL, 1),
+        Recipe::shaped("espada de diamante", &[&[d], &[d], &[s]], ITEM_DIAMOND_SWORD, 1),
+        Recipe::shaped("enxada de diamante", &[&[d, d], &[n, s], &[n, s]], ITEM_DIAMOND_HOE, 1),
+        // ---- vila/aldeões: estações de trabalho e maçã dourada ----
+        // Formas clássicas onde existem.
+        Recipe::shaped(
+            "composteira",
+            &[&[Some(ITEM_WOOD_SLAB), n, Some(ITEM_WOOD_SLAB)], &[Some(ITEM_WOOD_SLAB), n, Some(ITEM_WOOD_SLAB)], &[Some(ITEM_WOOD_SLAB), Some(ITEM_WOOD_SLAB), Some(ITEM_WOOD_SLAB)]],
+            ITEM_COMPOSTER,
+            1,
+        ),
+        Recipe::shaped(
+            "rebolo",
+            &[&[s, Some(ITEM_SMOOTH_STONE), s], &[p, n, p]],
+            ITEM_GRINDSTONE,
+            1,
+        ),
+        Recipe::shaped(
+            "atril",
+            &[&[Some(ITEM_WOOD_SLAB), Some(ITEM_WOOD_SLAB), Some(ITEM_WOOD_SLAB)], &[n, Some(ITEM_BOOKSHELF), n], &[Some(ITEM_WOOD_SLAB), n, Some(ITEM_WOOD_SLAB)]],
+            ITEM_LECTERN,
+            1,
+        ),
+        // Suporte de poções clássico: vara de blaze sobre pedregulho.
+        Recipe::shaped(
+            "suporte de pocoes",
+            &[&[n, Some(ITEM_BLAZE_ROD), n], &[c, c, c]],
+            ITEM_BREWING_STAND,
+            1,
+        ),
+        Recipe::shaped(
+            "maca dourada",
+            &[
+                &[Some(ITEM_GOLD_NUGGET), Some(ITEM_GOLD_NUGGET), Some(ITEM_GOLD_NUGGET)],
+                &[Some(ITEM_GOLD_NUGGET), Some(ITEM_APPLE), Some(ITEM_GOLD_NUGGET)],
+                &[Some(ITEM_GOLD_NUGGET), Some(ITEM_GOLD_NUGGET), Some(ITEM_GOLD_NUGGET)],
+            ],
+            ITEM_GOLDEN_APPLE,
+            1,
+        ),
+        // Progressão final: tijolos da fortaleza, tijolos infernais,
+        // pó de blaze e olho do vazio (pérola + pó, sem forma).
+        Recipe::shaped("tijolos de pedra", &[&[st, st], &[st, st]], ITEM_STONE_BRICKS, 4),
+        Recipe::shaped(
+            "tijolos infernais",
+            &[&[Some(ITEM_NETHERRACK), Some(ITEM_NETHERRACK)], &[Some(ITEM_NETHERRACK), Some(ITEM_NETHERRACK)]],
+            ITEM_INFERNAL_BRICKS,
+            4,
+        ),
+        Recipe::shapeless("po de blaze", vec![ITEM_BLAZE_ROD], ITEM_BLAZE_POWDER, 2),
+        Recipe::shapeless(
+            "olho do vazio",
+            vec![ITEM_ENDER_PEARL, ITEM_BLAZE_POWDER],
+            ITEM_EYE_OF_ENDER,
+            1,
+        ),
+        // ---- alquimia: garrafa e ingredientes preparados ----
+        // Garrafa de vidro em V (clássico: 3 garrafas).
+        Recipe::shaped(
+            "garrafas de vidro",
+            &[&[Some(ITEM_GLASS), n, Some(ITEM_GLASS)], &[n, Some(ITEM_GLASS), n]],
+            ITEM_GLASS_BOTTLE,
+            3,
+        ),
+        // Melancia reluzente e cenoura dourada: 8 pepitas ao redor.
+        Recipe::shaped(
+            "fatia de melancia reluzente",
+            &[
+                &[Some(ITEM_GOLD_NUGGET), Some(ITEM_GOLD_NUGGET), Some(ITEM_GOLD_NUGGET)],
+                &[Some(ITEM_GOLD_NUGGET), Some(ITEM_MELON_SLICE), Some(ITEM_GOLD_NUGGET)],
+                &[Some(ITEM_GOLD_NUGGET), Some(ITEM_GOLD_NUGGET), Some(ITEM_GOLD_NUGGET)],
+            ],
+            ITEM_GLISTENING_MELON,
+            1,
+        ),
+        Recipe::shaped(
+            "cenoura dourada",
+            &[
+                &[Some(ITEM_GOLD_NUGGET), Some(ITEM_GOLD_NUGGET), Some(ITEM_GOLD_NUGGET)],
+                &[Some(ITEM_GOLD_NUGGET), Some(ITEM_CARROT), Some(ITEM_GOLD_NUGGET)],
+                &[Some(ITEM_GOLD_NUGGET), Some(ITEM_GOLD_NUGGET), Some(ITEM_GOLD_NUGGET)],
+            ],
+            ITEM_GOLDEN_CARROT,
+            1,
+        ),
+        // Olho fermentado: olho + açúcar + fungo infernal (substituto
+        // contido do cogumelo marrom, que não existe ainda).
+        Recipe::shapeless(
+            "olho de aranha fermentado",
+            vec![ITEM_SPIDER_EYE, ITEM_SUGAR, ITEM_INFERNAL_FUNGUS],
+            ITEM_FERMENTED_SPIDER_EYE,
+            1,
+        ),
+        // Creme de magma: bloco de magma + pó de blaze (substituto
+        // contido da bola de slime, que não existe ainda).
+        Recipe::shapeless(
+            "creme de magma",
+            vec![ITEM_MAGMA, ITEM_BLAZE_POWDER],
+            ITEM_MAGMA_CREAM,
+            1,
+        ),
+        Recipe::shapeless("sementes de melancia", vec![ITEM_MELON_SLICE], ITEM_MELON_SEEDS, 1),
+        Recipe::shaped(
+            "melancia",
+            &[
+                &[Some(ITEM_MELON_SLICE), Some(ITEM_MELON_SLICE), Some(ITEM_MELON_SLICE)],
+                &[Some(ITEM_MELON_SLICE), Some(ITEM_MELON_SLICE), Some(ITEM_MELON_SLICE)],
+                &[Some(ITEM_MELON_SLICE), Some(ITEM_MELON_SLICE), Some(ITEM_MELON_SLICE)],
+            ],
+            ITEM_MELON_BLOCK,
+            1,
+        ),
+        // Farol clássico: vidro ao redor, estrela do vazio no meio,
+        // obsidiana embaixo.
+        Recipe::shaped(
+            "farol",
+            &[
+                &[Some(ITEM_GLASS), Some(ITEM_GLASS), Some(ITEM_GLASS)],
+                &[Some(ITEM_GLASS), Some(ITEM_NETHER_STAR), Some(ITEM_GLASS)],
+                &[o, o, o],
+            ],
+            ITEM_BEACON,
+            1,
+        ),
+        // Blocos minerais da pirâmide do farol (9 = 1 bloco, desfaz).
+        Recipe::shaped(
+            "bloco de ouro",
+            &[
+                &[Some(ITEM_GOLD_INGOT), Some(ITEM_GOLD_INGOT), Some(ITEM_GOLD_INGOT)],
+                &[Some(ITEM_GOLD_INGOT), Some(ITEM_GOLD_INGOT), Some(ITEM_GOLD_INGOT)],
+                &[Some(ITEM_GOLD_INGOT), Some(ITEM_GOLD_INGOT), Some(ITEM_GOLD_INGOT)],
+            ],
+            ITEM_GOLD_BLOCK,
+            1,
+        ),
+        Recipe::shapeless("barras de ouro", vec![ITEM_GOLD_BLOCK], ITEM_GOLD_INGOT, 9),
+        Recipe::shaped(
+            "bloco de diamante",
+            &[&[d, d, d], &[d, d, d], &[d, d, d]],
+            ITEM_DIAMOND_BLOCK,
+            1,
+        ),
+        Recipe::shapeless("diamantes", vec![ITEM_DIAMOND_BLOCK], ITEM_DIAMOND, 9),
+        Recipe::shaped(
+            "bloco de esmeralda",
+            &[
+                &[Some(ITEM_EMERALD), Some(ITEM_EMERALD), Some(ITEM_EMERALD)],
+                &[Some(ITEM_EMERALD), Some(ITEM_EMERALD), Some(ITEM_EMERALD)],
+                &[Some(ITEM_EMERALD), Some(ITEM_EMERALD), Some(ITEM_EMERALD)],
+            ],
+            ITEM_EMERALD_BLOCK,
+            1,
+        ),
+        Recipe::shapeless("esmeraldas", vec![ITEM_EMERALD_BLOCK], ITEM_EMERALD, 9),
+        // Blocos faltantes (v12), receitas clássicas: cerca
+        // tábua/graveto/tábua ×2 = 3; portão invertido = 1;
+        // alçapão 6 tábuas = 2; muro 6 pedregulhos = 6; lanterna
+        // pepitas de ferro ao redor da tocha; trilho ferro/
+        // graveto/ferro em colunas = 16.
+        Recipe::shaped(
+            "cerca de carvalho",
+            &[&[p, s, p], &[p, s, p]],
+            ITEM_OAK_FENCE,
+            3,
+        ),
+        Recipe::shaped(
+            "portao de carvalho",
+            &[&[s, p, s], &[s, p, s]],
+            ITEM_OAK_FENCE_GATE,
+            1,
+        ),
+        Recipe::shaped(
+            "alcapao de carvalho",
+            &[&[p, p, p], &[p, p, p]],
+            ITEM_OAK_TRAPDOOR,
+            2,
+        ),
+        Recipe::shaped(
+            "muro de pedregulho",
+            &[&[c, c, c], &[c, c, c]],
+            ITEM_COBBLESTONE_WALL,
+            6,
+        ),
+        Recipe::shaped(
+            "lanterna",
+            &[
+                &[Some(ITEM_IRON_NUGGET), Some(ITEM_IRON_NUGGET), Some(ITEM_IRON_NUGGET)],
+                &[Some(ITEM_IRON_NUGGET), Some(ITEM_TORCH), Some(ITEM_IRON_NUGGET)],
+                &[Some(ITEM_IRON_NUGGET), Some(ITEM_IRON_NUGGET), Some(ITEM_IRON_NUGGET)],
+            ],
+            ITEM_LANTERN,
+            1,
+        ),
+        // Pepita de ferro: barra desfaz em 9, 9 refazem a barra.
+        Recipe::shapeless("pepitas de ferro", vec![ITEM_IRON_INGOT], ITEM_IRON_NUGGET, 9),
+        Recipe::shaped(
+            "barra de ferro (pepitas)",
+            &[
+                &[Some(ITEM_IRON_NUGGET), Some(ITEM_IRON_NUGGET), Some(ITEM_IRON_NUGGET)],
+                &[Some(ITEM_IRON_NUGGET), Some(ITEM_IRON_NUGGET), Some(ITEM_IRON_NUGGET)],
+                &[Some(ITEM_IRON_NUGGET), Some(ITEM_IRON_NUGGET), Some(ITEM_IRON_NUGGET)],
+            ],
+            ITEM_IRON_INGOT,
+            1,
+        ),
+        Recipe::shaped(
+            "trilho",
+            &[&[i, n, i], &[i, s, i], &[i, n, i]],
+            ITEM_RAIL,
+            16,
+        ),
+        // Foguete de papel dos élitros: papel + pólvora = 3.
+        Recipe::shapeless(
+            "foguete de papel",
+            vec![ITEM_PAPER, ITEM_GUNPOWDER],
+            ITEM_FIREWORK_ROCKET,
+            3,
+        ),
+    ]
+}
+
+/// Apara bordas vazias de uma grade e devolve (células, largura, altura).
+fn trim(grid: &[Option<ItemId>], width: usize, height: usize) -> (Vec<Option<ItemId>>, usize, usize) {
+    let mut min_x = width;
+    let mut max_x = 0usize;
+    let mut min_y = height;
+    let mut max_y = 0usize;
+    let mut any = false;
+    for y in 0..height {
+        for x in 0..width {
+            if grid.get(y * width + x).copied().flatten().is_some() {
+                any = true;
+                min_x = min_x.min(x);
+                max_x = max_x.max(x);
+                min_y = min_y.min(y);
+                max_y = max_y.max(y);
+            }
+        }
+    }
+    if !any {
+        return (Vec::new(), 0, 0);
+    }
+    let w = max_x - min_x + 1;
+    let h = max_y - min_y + 1;
+    let mut out = Vec::with_capacity(w * h);
+    for y in min_y..=max_y {
+        for x in min_x..=max_x {
+            out.push(grid[y * width + x]);
+        }
+    }
+    (out, w, h)
+}
+
+fn pattern_matches(recipe: &Recipe, grid: &[Option<ItemId>], width: usize, height: usize) -> bool {
+    let (cells, w, h) = trim(grid, width, height);
+    if w != recipe.width || h != recipe.height {
+        return false;
+    }
+    let direct = cells == recipe.pattern;
+    if direct {
+        return true;
+    }
+    // Espelhado na horizontal.
+    for y in 0..h {
+        for x in 0..w {
+            if cells[y * w + x] != recipe.pattern[y * w + (w - 1 - x)] {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn shapeless_matches(recipe: &Recipe, grid: &[Option<ItemId>]) -> bool {
+    let mut present: Vec<ItemId> = grid.iter().flatten().copied().collect();
+    let mut needed = recipe.ingredients.clone();
+    present.sort();
+    needed.sort();
+    present == needed
+}
+
+/// Procura a receita que casa com a grade (células linha a linha).
+/// Grade 2x2 só enxerga receitas que cabem em 2x2 — picareta pede bancada.
+pub fn find_recipe<'a>(
+    recipes: &'a [Recipe],
+    grid: &[Option<ItemId>],
+    width: usize,
+    height: usize,
+) -> Option<&'a Recipe> {
+    recipes.iter().find(|r| {
+        if r.is_shapeless() {
+            shapeless_matches(r, grid)
+        } else {
+            r.width <= width && r.height <= height && pattern_matches(r, grid, width, height)
+        }
+    })
+}
+
+/// Grade de crafting com pilhas de verdade (a UI mexe aqui; a lógica de
+/// consumir/produzir fica testável sem janela).
+#[derive(Clone, Debug, PartialEq)]
+pub struct CraftingGrid {
+    pub width: usize,
+    pub height: usize,
+    pub cells: Vec<Option<ItemStack>>,
+}
+
+impl CraftingGrid {
+    pub fn new(width: usize, height: usize) -> Self {
+        Self { width, height, cells: vec![None; width * height] }
+    }
+
+    fn item_grid(&self) -> Vec<Option<ItemId>> {
+        self.cells.iter().map(|c| c.map(|s| s.item)).collect()
+    }
+
+    /// O que sairia agora, sem consumir nada.
+    pub fn preview(&self, recipes: &[Recipe], registry: &ItemRegistry) -> Option<ItemStack> {
+        let recipe = find_recipe(recipes, &self.item_grid(), self.width, self.height)?;
+        Some(ItemStack::new(registry, recipe.output, recipe.output_count))
+    }
+
+    /// Produz uma vez: consome 1 de cada célula ocupada e devolve a saída.
+    /// None se a grade não casa com receita nenhuma (nada é consumido).
+    pub fn craft_once(
+        &mut self,
+        recipes: &[Recipe],
+        registry: &ItemRegistry,
+    ) -> Option<ItemStack> {
+        let output = self.preview(recipes, registry)?;
+        for cell in self.cells.iter_mut() {
+            if let Some(stack) = cell {
+                stack.count -= 1;
+                if stack.count == 0 {
+                    *cell = None;
+                }
+            }
+        }
+        Some(output)
+    }
+
+    /// Devolve tudo que está na grade (fechar a UI sem perder item).
+    pub fn take_all(&mut self) -> Vec<ItemStack> {
+        self.cells.iter_mut().filter_map(|c| c.take()).collect()
+    }
+}

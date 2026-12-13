@@ -1,0 +1,602 @@
+//! Encantamentos orientados a dados + mesa de encantamento + bigorna.
+//!
+//! Modelo clássico contido: estantes ao redor da mesa sobem o poder
+//! (teto 15), três opções com requisito de nível crescente, custo de
+//! níveis + lápis igual à posição da opção (1/2/3), aleatoriedade
+//! determinística pela semente de encantamento do jogador (muda a cada
+//! uso, como o "xp seed" clássico) combinada com a posição da mesa e o
+//! item — recarregar o save não rerola a opção.
+//!
+//! Efeitos são de verdade e moram onde são usados: Eficiência em
+//! `survival::break_time`, Inquebrável em `damage_held_tool`/armadura,
+//! Fortuna/Toque Suave em `block_drop_id`, Afiação em
+//! `item::attack_damage`, Proteção na redução de dano da armadura.
+
+use crate::block::{BlockId, ToolKind, BOOKSHELF};
+use crate::experience::Experience;
+use crate::item::{ArmorSlot, ItemId, ItemRegistry, ItemStack, ITEM_LAPIS};
+use crate::math::IVec3;
+use crate::world::World;
+
+/// Encantamentos desta fase. O índice é o slot no `EnchantSet` e faz
+/// parte do save — não reordenar, só acrescentar no fim.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Enchantment {
+    Efficiency = 0,
+    Unbreaking = 1,
+    Fortune = 2,
+    SilkTouch = 3,
+    Sharpness = 4,
+    Protection = 5,
+}
+
+pub const ENCHANT_COUNT: usize = 6;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EnchantTarget {
+    /// Picareta/machado/pá/enxada.
+    Tool,
+    /// Espada/machado.
+    Weapon,
+    Armor,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct EnchantDef {
+    pub enchant: Enchantment,
+    pub name: &'static str,
+    /// Nome curto para a UI (fonte bitmap só tem maiúsculas sem acento).
+    pub short: &'static str,
+    pub max_level: u8,
+    pub target: EnchantTarget,
+    /// Peso no sorteio da mesa (clássico aproximado).
+    pub weight: u32,
+    /// Nível modificado mínimo para o encantamento aparecer.
+    pub min_power: u32,
+}
+
+pub const ENCHANT_DEFS: [EnchantDef; ENCHANT_COUNT] = [
+    EnchantDef { enchant: Enchantment::Efficiency, name: "Eficiência", short: "EFIC", max_level: 5, target: EnchantTarget::Tool, weight: 10, min_power: 1 },
+    EnchantDef { enchant: Enchantment::Unbreaking, name: "Inquebrável", short: "INQUEB", max_level: 3, target: EnchantTarget::Tool, weight: 5, min_power: 5 },
+    EnchantDef { enchant: Enchantment::Fortune, name: "Fortuna", short: "FORT", max_level: 3, target: EnchantTarget::Tool, weight: 2, min_power: 15 },
+    EnchantDef { enchant: Enchantment::SilkTouch, name: "Toque Suave", short: "TOQUE", max_level: 1, target: EnchantTarget::Tool, weight: 1, min_power: 15 },
+    EnchantDef { enchant: Enchantment::Sharpness, name: "Afiação", short: "AFIA", max_level: 5, target: EnchantTarget::Weapon, weight: 10, min_power: 1 },
+    EnchantDef { enchant: Enchantment::Protection, name: "Proteção", short: "PROT", max_level: 4, target: EnchantTarget::Armor, weight: 10, min_power: 1 },
+];
+
+impl Enchantment {
+    pub fn def(self) -> &'static EnchantDef {
+        &ENCHANT_DEFS[self as usize]
+    }
+    pub fn from_index(i: usize) -> Option<Self> {
+        ENCHANT_DEFS.get(i).map(|d| d.enchant)
+    }
+    /// Fortuna e Toque Suave se excluem (clássico).
+    pub fn conflicts(self, other: Self) -> bool {
+        matches!(
+            (self, other),
+            (Self::Fortune, Self::SilkTouch) | (Self::SilkTouch, Self::Fortune)
+        )
+    }
+}
+
+/// Níveis por encantamento numa pilha (0 = não tem). Copy e pequeno:
+/// mora dentro do `ItemStack` sem alocação.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct EnchantSet {
+    levels: [u8; ENCHANT_COUNT],
+}
+
+impl EnchantSet {
+    pub fn new() -> Self {
+        Self::default()
+    }
+    pub fn level(&self, enchant: Enchantment) -> u8 {
+        self.levels[enchant as usize]
+    }
+    pub fn set(&mut self, enchant: Enchantment, level: u8) {
+        self.levels[enchant as usize] = level.min(enchant.def().max_level);
+    }
+    pub fn is_empty(&self) -> bool {
+        self.levels.iter().all(|&l| l == 0)
+    }
+    pub fn iter(&self) -> impl Iterator<Item = (Enchantment, u8)> + '_ {
+        self.levels
+            .iter()
+            .enumerate()
+            .filter(|(_, &l)| l > 0)
+            .map(|(i, &l)| (Enchantment::from_index(i).unwrap(), l))
+    }
+    pub fn total_levels(&self) -> u32 {
+        self.levels.iter().map(|&l| l as u32).sum()
+    }
+    /// Empacota para o save: 4 bits por encantamento num u32.
+    pub fn pack(&self) -> u32 {
+        let mut out = 0u32;
+        for (i, &l) in self.levels.iter().enumerate() {
+            out |= (l as u32 & 0xF) << (i * 4);
+        }
+        out
+    }
+    pub fn unpack(packed: u32) -> Self {
+        let mut set = Self::new();
+        for i in 0..ENCHANT_COUNT {
+            if let Some(enchant) = Enchantment::from_index(i) {
+                set.set(enchant, ((packed >> (i * 4)) & 0xF) as u8);
+            }
+        }
+        set
+    }
+    /// Funde outro conjunto (bigorna): nível igual sobe 1 (teto do
+    /// máximo), diferente fica o maior, conflito é ignorado.
+    /// Devolve quantos encantamentos mudaram (para o custo).
+    pub fn merge(&mut self, other: &EnchantSet) -> u32 {
+        let mut changed = 0;
+        for (enchant, level) in other.iter() {
+            if self.iter().any(|(e, _)| e.conflicts(enchant)) {
+                continue;
+            }
+            let current = self.level(enchant);
+            let merged = if current == level {
+                (level + 1).min(enchant.def().max_level)
+            } else {
+                current.max(level)
+            };
+            if merged != current {
+                self.set(enchant, merged);
+                changed += 1;
+            }
+        }
+        changed
+    }
+}
+
+/// O item pode receber este encantamento na mesa/bigorna?
+pub fn can_enchant(stack: ItemStack, enchant: Enchantment, registry: &ItemRegistry) -> bool {
+    let Some(def) = registry.get(stack.item) else { return false };
+    match enchant.def().target {
+        EnchantTarget::Tool => matches!(
+            def.tool.map(|t| t.kind),
+            Some(ToolKind::Pickaxe | ToolKind::Axe | ToolKind::Shovel | ToolKind::Hoe)
+        ),
+        EnchantTarget::Weapon => matches!(
+            def.tool.map(|t| t.kind),
+            Some(ToolKind::Sword | ToolKind::Axe)
+        ),
+        EnchantTarget::Armor => def.armor.is_some(),
+    }
+}
+
+/// Item encantável na mesa (ferramenta, arma ou armadura sem
+/// encantamento ainda — reencantar é trabalho da bigorna).
+pub fn is_enchantable(stack: ItemStack, registry: &ItemRegistry) -> bool {
+    stack.enchants.is_empty()
+        && ENCHANT_DEFS.iter().any(|d| can_enchant(stack, d.enchant, registry))
+}
+
+/// "Encantabilidade" do material (clássico aproximado): entra no nível
+/// modificado e decide quão bons os encantamentos podem ser.
+pub fn enchantability(stack: ItemStack, registry: &ItemRegistry) -> u32 {
+    let Some(def) = registry.get(stack.item) else { return 0 };
+    if let Some(armor) = def.armor {
+        return match armor.slot {
+            ArmorSlot::Helmet | ArmorSlot::Boots => 12,
+            _ => 9,
+        };
+    }
+    match def.tool.map(|t| t.tier) {
+        Some(1) => 15, // madeira
+        Some(2) => 5,  // pedra
+        Some(3) => 14, // ferro
+        Some(4) => 10, // diamante
+        _ => 1,
+    }
+}
+
+/// Poder das estantes ao redor da mesa: anel a 2 blocos de distância
+/// (5x5 sem o miolo 3x3), na altura da mesa e uma acima, com ar entre a
+/// mesa e a estante. Teto clássico de 15.
+pub fn bookshelf_power(world: &World, table: IVec3) -> u32 {
+    let mut power = 0u32;
+    for dy in 0..=1 {
+        for dx in -2i32..=2 {
+            for dz in -2i32..=2 {
+                if dx.abs() != 2 && dz.abs() != 2 {
+                    continue; // só o anel externo
+                }
+                let pos = IVec3::new(table.x + dx, table.y + dy, table.z + dz);
+                if world.get_block(pos) != BOOKSHELF {
+                    continue;
+                }
+                // Precisa de ar entre a mesa e a estante (clássico).
+                let gap = IVec3::new(
+                    table.x + dx.signum() * (dx.abs() - 1),
+                    table.y + dy,
+                    table.z + dz.signum() * (dz.abs() - 1),
+                );
+                if world.get_block(gap).is_air() {
+                    power += 1;
+                }
+            }
+        }
+    }
+    power.min(15)
+}
+
+fn hash64(mut h: u64) -> u64 {
+    h ^= h >> 30;
+    h = h.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    h ^= h >> 27;
+    h = h.wrapping_mul(0x94D0_49BB_1331_11EB);
+    h ^ (h >> 31)
+}
+
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> u64 {
+        let mut x = self.0 | 1;
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        self.0 = x;
+        x.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+    fn below(&mut self, n: u32) -> u32 {
+        if n == 0 { 0 } else { (self.next() % n as u64) as u32 }
+    }
+}
+
+/// Uma opção da mesa: requisito de nível para desbloquear, custo em
+/// níveis e lápis, e o encantamento principal que a UI mostra.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EnchantOption {
+    pub slot: usize,
+    pub requirement: u32,
+    pub level_cost: u32,
+    pub lapis_cost: u32,
+    pub primary: Enchantment,
+    pub primary_level: u8,
+    /// Conjunto completo que será aplicado (principal + extras sorteados).
+    pub result: EnchantSet,
+}
+
+/// Nível de um encantamento pelo nível modificado da opção: faixas
+/// aproximadas do clássico, orientadas a dados pela tabela.
+fn level_for(enchant: Enchantment, modified: u32) -> u8 {
+    let max = enchant.def().max_level;
+    if max == 1 {
+        return 1;
+    }
+    // Cada nível extra pede ~8 de nível modificado a mais.
+    let step = match enchant {
+        Enchantment::Efficiency | Enchantment::Sharpness => 8,
+        Enchantment::Protection => 10,
+        Enchantment::Unbreaking => 12,
+        Enchantment::Fortune => 14,
+        Enchantment::SilkTouch => 99,
+    };
+    let base = enchant.def().min_power;
+    if modified < base {
+        return 1;
+    }
+    (1 + (modified - base) / step).min(max as u32) as u8
+}
+
+/// As três opções da mesa para este item, determinísticas por
+/// (semente do jogador, posição da mesa, item, poder). Sem item
+/// encantável, devolve vazio.
+pub fn enchant_options(
+    seed: u64,
+    table: IVec3,
+    stack: ItemStack,
+    power: u32,
+    registry: &ItemRegistry,
+) -> Vec<EnchantOption> {
+    if !is_enchantable(stack, registry) {
+        return Vec::new();
+    }
+    let power = power.min(15);
+    let mut options = Vec::with_capacity(3);
+    for slot in 0..3usize {
+        let mut rng = Rng(hash64(
+            seed ^ (table.x as i64 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                ^ (table.y as i64 as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
+                ^ (table.z as i64 as u64).wrapping_mul(0x1656_6679_19E3_779D)
+                ^ (stack.item.0 as u64).wrapping_mul(0x85EB_CA6B)
+                ^ (slot as u64).wrapping_mul(0x27D4_EB2F)
+                ^ (power as u64).wrapping_mul(0x9FB2_1C65),
+        ));
+        // Requisito clássico aproximado: base cresce com as estantes;
+        // opção 3 com 15 estantes pede 30.
+        let base = 1 + rng.below(8) + power / 2 + rng.below(power + 1);
+        let requirement = match slot {
+            0 => (base / 3).max(1),
+            1 => base * 2 / 3 + 1,
+            _ => base.max(power * 2),
+        }
+        .max(1);
+        let modified = requirement + enchantability(stack, registry) / 2 + rng.below(6);
+        // Candidatos aplicáveis que cabem no nível modificado.
+        let candidates: Vec<&EnchantDef> = ENCHANT_DEFS
+            .iter()
+            .filter(|d| can_enchant(stack, d.enchant, registry) && modified >= d.min_power)
+            .collect();
+        let candidates = if candidates.is_empty() {
+            ENCHANT_DEFS
+                .iter()
+                .filter(|d| can_enchant(stack, d.enchant, registry))
+                .collect()
+        } else {
+            candidates
+        };
+        if candidates.is_empty() {
+            continue;
+        }
+        let pick = |rng: &mut Rng, pool: &[&EnchantDef]| -> Enchantment {
+            let total: u32 = pool.iter().map(|d| d.weight).sum();
+            let mut roll = rng.below(total.max(1));
+            for d in pool {
+                if roll < d.weight {
+                    return d.enchant;
+                }
+                roll -= d.weight;
+            }
+            pool[pool.len() - 1].enchant
+        };
+        let primary = pick(&mut rng, &candidates);
+        let mut result = EnchantSet::new();
+        result.set(primary, level_for(primary, modified));
+        // Extras: chance clássica de vir mais um (e outro) encantamento,
+        // maior nas opções caras. Conflito nunca entra.
+        let mut extra_chance = modified / 2;
+        while rng.below(50) < extra_chance {
+            let pool: Vec<&EnchantDef> = candidates
+                .iter()
+                .copied()
+                .filter(|d| result.level(d.enchant) == 0 && !d.enchant.conflicts(primary))
+                .filter(|d| result.iter().all(|(e, _)| !e.conflicts(d.enchant)))
+                .collect();
+            if pool.is_empty() {
+                break;
+            }
+            let extra = pick(&mut rng, &pool);
+            result.set(extra, level_for(extra, modified));
+            extra_chance /= 2;
+        }
+        options.push(EnchantOption {
+            slot,
+            requirement,
+            level_cost: slot as u32 + 1,
+            lapis_cost: slot as u32 + 1,
+            primary,
+            primary_level: result.level(primary),
+            result,
+        });
+    }
+    options
+}
+
+/// Estado da tela da mesa: item + lápis colocados nela.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct EnchantingState {
+    pub item: Option<ItemStack>,
+    pub lapis: Option<ItemStack>,
+}
+
+impl EnchantingState {
+    pub fn new() -> Self {
+        Self::default()
+    }
+    pub fn take_contents(&mut self) -> Vec<ItemStack> {
+        [self.item.take(), self.lapis.take()].into_iter().flatten().collect()
+    }
+}
+
+/// Aplica a opção escolhida: confere nível/lápis, gasta os dois, encanta
+/// o item e gira a semente do jogador. Criativo não gasta nada.
+/// Devolve a opção aplicada, ou None se faltou requisito/recurso.
+pub fn apply_enchant_option(
+    state: &mut EnchantingState,
+    option: &EnchantOption,
+    experience: &mut Experience,
+    enchant_seed: &mut u64,
+    creative: bool,
+) -> Option<EnchantOption> {
+    let mut stack = state.item?;
+    if !creative {
+        if experience.level < option.requirement {
+            return None;
+        }
+        let lapis = state.lapis.filter(|s| s.item == ITEM_LAPIS)?;
+        if (lapis.count as u32) < option.lapis_cost {
+            return None;
+        }
+        if !experience.spend_levels(option.level_cost) {
+            return None;
+        }
+        let left = lapis.count - option.lapis_cost as u8;
+        state.lapis = if left == 0 { None } else { Some(ItemStack { count: left, ..lapis }) };
+    }
+    stack.enchants = option.result;
+    state.item = Some(stack);
+    *enchant_seed = hash64(*enchant_seed ^ 0xE7C4_2026_1212);
+    Some(*option)
+}
+
+// ---- bigorna ----
+
+/// Material de reparo do item (clássico): tábua/pedregulho/ferro/
+/// diamante/couro conforme o material da ferramenta/armadura.
+pub fn repair_material(stack: ItemStack, registry: &ItemRegistry) -> Option<ItemId> {
+    use crate::item::*;
+    let def = registry.get(stack.item)?;
+    if def.armor.is_some() {
+        return Some(ITEM_IRON_INGOT);
+    }
+    match def.tool.map(|t| t.tier) {
+        Some(1) => Some(ITEM_PLANKS),
+        Some(2) => Some(ITEM_COBBLESTONE),
+        Some(3) => Some(ITEM_IRON_INGOT),
+        Some(4) => Some(ITEM_DIAMOND),
+        _ => None,
+    }
+}
+
+fn max_durability(stack: ItemStack, registry: &ItemRegistry) -> Option<u16> {
+    let def = registry.get(stack.item)?;
+    def.tool
+        .map(|t| t.max_durability)
+        .or_else(|| def.armor.map(|a| a.max_durability))
+}
+
+/// Resultado previsto da bigorna (o que a UI mostra na saída).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AnvilPreview {
+    pub output: ItemStack,
+    pub level_cost: u32,
+    /// Quantos itens do slot direito serão consumidos.
+    pub right_consumed: u8,
+}
+
+/// Teto clássico de custo: acima disso a bigorna recusa ("caro demais"),
+/// exceto no criativo.
+pub const ANVIL_MAX_COST: u32 = 39;
+
+/// Prevê reparar/combinar/renomear. `rename` vazio = sem renomear.
+/// Regras contidas do clássico:
+/// - direita = material: cada um restaura 25% da durabilidade, 1 nível
+///   por material consumido (só consome o necessário);
+/// - direita = mesmo item: durabilidades somam + 12% de bônus, os
+///   encantamentos fundem (igual sobe 1, conflito fica fora), custo
+///   pelos encantamentos envolvidos;
+/// - renomear custa 1 nível a mais (ou 1 sozinho).
+pub fn anvil_preview(
+    left: ItemStack,
+    right: Option<ItemStack>,
+    rename: &str,
+    registry: &ItemRegistry,
+) -> Option<AnvilPreview> {
+    let max_dur = max_durability(left, registry)?;
+    let mut output = left;
+    let mut cost = 0u32;
+    let mut right_consumed = 0u8;
+    let mut did_something = false;
+
+    if let Some(right) = right {
+        if Some(right.item) == repair_material(left, registry) && right.item != left.item {
+            let current = left.durability.unwrap_or(max_dur);
+            if current >= max_dur {
+                return None; // já está inteiro: material não faz nada
+            }
+            let per = (max_dur as u32 / 4).max(1);
+            let missing = (max_dur - current) as u32;
+            let needed = missing.div_ceil(per);
+            let used = needed.min(right.count as u32);
+            if used == 0 {
+                return None;
+            }
+            output.durability = Some((current as u32 + per * used).min(max_dur as u32) as u16);
+            cost += used;
+            right_consumed = used as u8;
+            did_something = true;
+        } else if right.item == left.item {
+            // Combinar dois iguais: durabilidade soma + bônus de 12%.
+            let left_dur = left.durability.unwrap_or(max_dur) as u32;
+            let right_dur = right.durability.unwrap_or(max_dur) as u32;
+            let bonus = max_dur as u32 * 12 / 100;
+            let combined = (left_dur + right_dur + bonus).min(max_dur as u32);
+            let changed_enchants = output.enchants.merge(&right.enchants);
+            if combined == left_dur && changed_enchants == 0 && rename.is_empty() {
+                return None;
+            }
+            output.durability = Some(combined as u16);
+            cost += 2 + changed_enchants * 2 + right.enchants.total_levels();
+            right_consumed = 1;
+            did_something = true;
+        } else {
+            return None;
+        }
+    }
+
+    let rename = rename.trim();
+    if !rename.is_empty() {
+        output.name = crate::item::ItemName::new(rename);
+        cost += 1;
+        did_something = true;
+    }
+    if !did_something {
+        return None;
+    }
+    Some(AnvilPreview { output, level_cost: cost.max(1), right_consumed })
+}
+
+/// Estado da tela da bigorna: esquerda, direita e o nome digitado.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AnvilState {
+    pub left: Option<ItemStack>,
+    pub right: Option<ItemStack>,
+    pub rename: String,
+}
+
+impl AnvilState {
+    pub fn new() -> Self {
+        Self::default()
+    }
+    pub fn preview(&self, registry: &ItemRegistry) -> Option<AnvilPreview> {
+        anvil_preview(self.left?, self.right, &self.rename, registry)
+    }
+    /// Confirma o trabalho: gasta níveis (criativo não), consome a
+    /// direita e devolve o item pronto (a UI põe no cursor). None se
+    /// não há trabalho válido ou faltou nível/custo estourou o teto.
+    pub fn apply(
+        &mut self,
+        experience: &mut Experience,
+        creative: bool,
+        registry: &ItemRegistry,
+    ) -> Option<ItemStack> {
+        let preview = self.preview(registry)?;
+        if !creative {
+            if preview.level_cost > ANVIL_MAX_COST {
+                return None;
+            }
+            if !experience.spend_levels(preview.level_cost) {
+                return None;
+            }
+        }
+        if let Some(right) = self.right {
+            let left_count = right.count.saturating_sub(preview.right_consumed);
+            self.right = if left_count == 0 {
+                None
+            } else {
+                Some(ItemStack { count: left_count, ..right })
+            };
+        }
+        self.left = None;
+        self.rename.clear();
+        Some(preview.output)
+    }
+    pub fn take_contents(&mut self) -> Vec<ItemStack> {
+        self.rename.clear();
+        [self.left.take(), self.right.take()].into_iter().flatten().collect()
+    }
+}
+
+/// Desgaste da bigorna ao usar: 12% de chance de lascar um estágio
+/// (clássico); no último estágio, quebra e some. `roll` 0..1 vem da
+/// casca. Devolve true se a bigorna quebrou.
+pub fn wear_anvil(world: &mut World, pos: IVec3, roll: f32) -> bool {
+    let id = world.get_block(pos);
+    let Some(damage) = crate::block::anvil_damage(id) else {
+        return false;
+    };
+    if roll >= 0.12 {
+        return false;
+    }
+    if damage >= 2 {
+        world.set_block(pos, BlockId::AIR);
+        true
+    } else {
+        world.set_block(pos, BlockId(crate::block::ANVIL.0 + damage as u16 + 1));
+        false
+    }
+}

@@ -1,0 +1,18 @@
+# Build
+jogo/target/
+*.exe
+dist/
+
+# Arquivos locais do David — NUNCA publicar (texturas/sons/dados dele,
+# mundos e config ficam ao lado do exe, fora do repositório)
+textures.zip
+assets/
+texturas-minecraft.jar
+texturas-minecraft.zip
+sons-minecraft.zip
+sounds/
+mundos/
+*.dvxl
+*.dvxl.bak
+jogo.log
+techcraft-backup.exe

@@ -1,0 +1,316 @@
+//! Construção: cama (2 blocos, dormir, spawn), porta de madeira
+//! (2 de altura, abre/fecha), laje e escada (forma e colocação).
+//!
+//! Lógica pura sobre o `World`: quem lê o mouse/teclado e desenha é a
+//! casca em `render`. Estados moram nas variantes de bloco (ver
+//! `block.rs`), então tudo persiste no chunk/save sem mapa extra.
+
+use crate::block::{
+    bed_block, bed_facing, door_block, door_info, facing_offset, gate_block, gate_info,
+    is_bed, is_bed_head, slab_block, slab_info, stairs_block, trapdoor_block, trapdoor_info,
+    BlockId, AIR, LANTERN, LANTERN_HANGING, RAIL, WATER,
+};
+use crate::math::{IVec3, Vec3};
+use crate::sky::DayCycle;
+use crate::world::World;
+
+fn replaceable(world: &World, pos: IVec3) -> bool {
+    let id = world.get_block(pos);
+    id.is_air() || id == WATER
+}
+
+fn supported(world: &World, pos: IVec3) -> bool {
+    world.is_solid(IVec3::new(pos.x, pos.y - 1, pos.z))
+}
+
+// ---- cama ----
+
+/// Coloca a cama com o pé em `foot` e a cabeça na direção `facing`.
+/// Exige as duas células livres e com apoio embaixo.
+pub fn place_bed(world: &mut World, foot: IVec3, facing: u8) -> bool {
+    let (dx, dz) = facing_offset(facing);
+    let head = IVec3::new(foot.x + dx, foot.y, foot.z + dz);
+    if !replaceable(world, foot) || !replaceable(world, head) {
+        return false;
+    }
+    if !supported(world, foot) || !supported(world, head) {
+        return false;
+    }
+    world.set_block(foot, bed_block(false, facing));
+    world.set_block(head, bed_block(true, facing));
+    true
+}
+
+/// A outra metade da cama nesta posição, se o bloco for cama e a outra
+/// metade ainda estiver lá.
+pub fn bed_other_half(world: &World, pos: IVec3) -> Option<IVec3> {
+    let id = world.get_block(pos);
+    if !is_bed(id) {
+        return None;
+    }
+    let (dx, dz) = facing_offset(bed_facing(id));
+    let other = if is_bed_head(id) {
+        IVec3::new(pos.x - dx, pos.y, pos.z - dz)
+    } else {
+        IVec3::new(pos.x + dx, pos.y, pos.z + dz)
+    };
+    if is_bed(world.get_block(other)) {
+        Some(other)
+    } else {
+        None
+    }
+}
+
+/// Posição de spawn ao dormir nesta cama: centro do pé, em cima dela.
+pub fn bed_spawn(world: &World, pos: IVec3) -> Option<Vec3> {
+    let id = world.get_block(pos);
+    if !is_bed(id) {
+        return None;
+    }
+    let foot = if is_bed_head(id) {
+        bed_other_half(world, pos).unwrap_or(pos)
+    } else {
+        pos
+    };
+    Some(Vec3::new(foot.x as f32 + 0.5, foot.y as f32 + 0.6, foot.z as f32 + 0.5))
+}
+
+/// Há uma cama perto deste ponto? (respawn confere se ela ainda existe)
+pub fn bed_exists_near(world: &World, point: Vec3) -> bool {
+    let center = point.block_pos();
+    for dy in -2..=2 {
+        for dz in -2..=2 {
+            for dx in -2..=2 {
+                if is_bed(world.get_block(IVec3::new(center.x + dx, center.y + dy, center.z + dz)))
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SleepResult {
+    Slept,
+    /// Ainda é dia: "só dá para dormir à noite".
+    Daytime,
+    /// Monstro hostil perto demais.
+    MonstersNearby,
+}
+
+/// Raio clássico de monstro que impede dormir.
+pub const SLEEP_MONSTER_RADIUS: f32 = 8.0;
+/// Hora de acordar (manhã, logo depois do nascer do sol).
+pub const WAKE_TIME: f32 = 0.02;
+
+/// Tenta dormir: só à noite e sem monstro hostil por perto. Dormir pula
+/// direto para a manhã (sem animação nesta fase) — quem define o spawn
+/// é a casca, com `bed_spawn`.
+pub fn try_sleep(day: &mut DayCycle, hostile_near: bool) -> SleepResult {
+    if day.is_day() {
+        return SleepResult::Daytime;
+    }
+    if hostile_near {
+        return SleepResult::MonstersNearby;
+    }
+    day.time_of_day = WAKE_TIME;
+    SleepResult::Slept
+}
+
+// ---- porta ----
+
+/// Coloca a porta com a metade de baixo em `lower` (2 de altura).
+/// Exige as duas células livres e apoio embaixo.
+pub fn place_door(world: &mut World, lower: IVec3, facing: u8) -> bool {
+    let upper = IVec3::new(lower.x, lower.y + 1, lower.z);
+    if !replaceable(world, lower) || !replaceable(world, upper) {
+        return false;
+    }
+    if !supported(world, lower) {
+        return false;
+    }
+    world.set_block(lower, door_block(false, false, facing));
+    world.set_block(upper, door_block(true, false, facing));
+    true
+}
+
+/// A outra metade da porta nesta posição.
+pub fn door_other_half(world: &World, pos: IVec3) -> Option<IVec3> {
+    let (upper, _, _) = door_info(world.get_block(pos))?;
+    let other = IVec3::new(pos.x, pos.y + if upper { -1 } else { 1 }, pos.z);
+    if door_info(world.get_block(other)).is_some() {
+        Some(other)
+    } else {
+        None
+    }
+}
+
+/// Abre/fecha a porta (as duas metades juntas). Devolve o novo estado
+/// (true = aberta), ou None se não há porta aí.
+pub fn toggle_door(world: &mut World, pos: IVec3) -> Option<bool> {
+    let (upper, open, facing) = door_info(world.get_block(pos))?;
+    let lower = if upper {
+        IVec3::new(pos.x, pos.y - 1, pos.z)
+    } else {
+        pos
+    };
+    let upper_pos = IVec3::new(lower.x, lower.y + 1, lower.z);
+    world.set_block(lower, door_block(false, !open, facing));
+    if door_info(world.get_block(upper_pos)).is_some() {
+        world.set_block(upper_pos, door_block(true, !open, facing));
+    }
+    Some(!open)
+}
+
+// ---- laje e escada ----
+
+/// Qual laje colocar ao clicar: mirando o topo de um bloco vai a de
+/// baixo; mirando a parte de baixo de um bloco vai a de cima; na lateral,
+/// a metade do bloco onde o raio bateu decide. `hit_normal_y` é a normal
+/// da face acertada e `hit_frac_y` a altura fracionária do impacto.
+pub fn slab_placement(hit_normal_y: i32, hit_frac_y: f32) -> u8 {
+    if hit_normal_y > 0 {
+        0 // clicou no topo: laje embaixo da célula nova
+    } else if hit_normal_y < 0 {
+        1 // clicou embaixo: laje em cima
+    } else if hit_frac_y >= 0.5 {
+        1
+    } else {
+        0
+    }
+}
+
+/// Clicar com laje numa laje simples do mesmo material, pelo lado que
+/// completa o bloco, funde em laje dupla. Devolve a posição fundida.
+pub fn try_merge_slab(
+    world: &mut World,
+    hit_pos: IVec3,
+    stone: bool,
+    hit_normal_y: i32,
+    hit_frac_y: f32,
+) -> bool {
+    let Some((hit_stone, position)) = slab_info(world.get_block(hit_pos)) else {
+        return false;
+    };
+    if hit_stone != stone || position == 2 {
+        return false;
+    }
+    let completes = (position == 0 && (hit_normal_y > 0 || (hit_normal_y == 0 && hit_frac_y >= 0.5)))
+        || (position == 1 && (hit_normal_y < 0 || (hit_normal_y == 0 && hit_frac_y < 0.5)));
+    if !completes {
+        return false;
+    }
+    world.set_block(hit_pos, slab_block(stone, 2));
+    true
+}
+
+/// Coloca laje/escada já resolvidas na célula (a casca decide a variante).
+pub fn place_shaped(world: &mut World, pos: IVec3, block: BlockId) -> bool {
+    if !replaceable(world, pos) {
+        return false;
+    }
+    world.set_block(pos, block);
+    true
+}
+
+pub fn stairs_placement(stone: bool, facing: u8) -> BlockId {
+    stairs_block(stone, facing)
+}
+
+// ---- portão, alçapão, lanterna, trilho (v12) ----
+
+/// Abre/fecha o portão de cerca. Devolve o novo estado
+/// (true = aberto), ou None se não há portão aí.
+pub fn toggle_gate(world: &mut World, pos: IVec3) -> Option<bool> {
+    let (open, facing) = gate_info(world.get_block(pos))?;
+    world.set_block(pos, gate_block(!open, facing));
+    Some(!open)
+}
+
+/// Abre/fecha o alçapão (metade e dobradiça ficam). Devolve o novo
+/// estado (true = aberto), ou None se não há alçapão aí.
+pub fn toggle_trapdoor(world: &mut World, pos: IVec3) -> Option<bool> {
+    let (top, open, facing) = trapdoor_info(world.get_block(pos))?;
+    world.set_block(pos, trapdoor_block(top, !open, facing));
+    Some(!open)
+}
+
+/// Variante do alçapão ao colocar: clicando no topo de um bloco vai
+/// a metade de baixo com a dobradiça longe do jogador; clicando
+/// embaixo vai a metade de cima; na lateral, a metade segue a
+/// altura do clique e a dobradiça encosta no bloco clicado.
+/// `hit_normal` é a normal da face, `hit_frac_y` a altura
+/// fracionária do impacto e `look_facing` a direção do olhar.
+pub fn trapdoor_placement(
+    hit_normal: IVec3,
+    hit_frac_y: f32,
+    look_facing: u8,
+) -> BlockId {
+    if hit_normal.y > 0 {
+        trapdoor_block(false, false, look_facing ^ 1)
+    } else if hit_normal.y < 0 {
+        trapdoor_block(true, false, look_facing ^ 1)
+    } else {
+        // Dobradiça no bloco clicado: direção oposta à normal.
+        let hinge = match (hit_normal.x, hit_normal.z) {
+            (0, 1) => 0,
+            (0, -1) => 1,
+            (1, 0) => 3,
+            _ => 2,
+        };
+        trapdoor_block(hit_frac_y >= 0.5, false, hinge)
+    }
+}
+
+/// Lanterna ao colocar: clicando na parte de baixo de um bloco ela
+/// pendura; em qualquer outra face fica em pé.
+pub fn lantern_placement(hit_normal_y: i32) -> BlockId {
+    if hit_normal_y < 0 {
+        LANTERN_HANGING
+    } else {
+        LANTERN
+    }
+}
+
+/// A lanterna nesta posição está apoiada? Em pé pede sólido (ou
+/// cerca/muro, o poste clássico) embaixo; pendurada pede sólido
+/// em cima.
+pub fn lantern_supported(world: &World, pos: IVec3) -> bool {
+    let id = world.get_block(pos);
+    if id == LANTERN {
+        let below = IVec3::new(pos.x, pos.y - 1, pos.z);
+        world.is_solid(below)
+    } else if id == LANTERN_HANGING {
+        let above = IVec3::new(pos.x, pos.y + 1, pos.z);
+        world.is_solid(above)
+    } else {
+        true
+    }
+}
+
+/// Bloco que precisa de apoio embaixo e cai se perder (fio, tochas,
+/// alavanca, botão, planta). Porta/cama tratam a outra metade à parte.
+pub fn needs_floor_support(id: BlockId) -> bool {
+    crate::block::is_wire(id)
+        || id == crate::block::TORCH
+        || id == crate::block::REDSTONE_TORCH_ON
+        || id == crate::block::REDSTONE_TORCH_OFF
+        || id == crate::block::LEVER_OFF
+        || id == crate::block::LEVER_ON
+        || id == crate::block::BUTTON_OFF
+        || id == crate::block::BUTTON_ON
+        || id == crate::block::PRESSURE_PLATE
+        || id == RAIL
+        || id == LANTERN
+}
+
+/// Remove o bloco e devolve o que ele era (limpeza de metade órfã).
+pub fn clear_block(world: &mut World, pos: IVec3) -> BlockId {
+    let old = world.get_block(pos);
+    if !old.is_air() {
+        world.set_block(pos, AIR);
+    }
+    old
+}

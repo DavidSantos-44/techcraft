@@ -1,0 +1,1748 @@
+//! Modelos de mob por caixas com UV de folha, estilo vanilla.
+//!
+//! Princípio do David (2026-12-12): "pega oq dá e adapta oq não dá".
+//! Modelo de entidade do Java NÃO é arquivo no .jar (bloco/item são
+//! JSON; entidade é código: caixas com dimensões, pivôs e offsets UV
+//! numa folha `entity/...`). Então o caminho é este: sistema nosso de
+//! caixas estilo vanilla — cada parte é uma caixa (dimensões em px,
+//! 16px = 1 bloco) com pivô/rotação e offset UV na folha do pacote
+//! dele, desdobramento UV padrão de caixa — e cada mob definido com
+//! as dimensões/pivôs/offsets clássicos. Resultado igual ao modelo
+//! "pronto do Java", código nosso, textura lida em runtime do arquivo
+//! dele (nada embutido; sem pacote, folha procedural nossa no mesmo
+//! layout, gerada em `procedural_sheet`).
+//!
+//! Por que a rodada anterior ainda saiu bugada nas fotos dele: cada
+//! face amostava um TILE inteiro recortado da folha (rosto esticado
+//! na caixa inteira, olhos baixos, corpo e cabeça fundidos). Agora
+//! cada face amostra o retângulo exato dela na folha.
+//!
+//! Convenções: frente = -Z local, origem no chão sob o centro.
+//! Folha de entidade mora numa camada extra do atlas (64×64; folha
+//! 64×32/128×128 é esticada/reduzida para a camada e o UV normaliza
+//! pelo tamanho da folha, então o retângulo continua exato).
+
+use crate::anim::MobPose;
+use crate::math::Vec3;
+use crate::mobs::{MobKind, MobState};
+use crate::texture as tex;
+use crate::village::Profession;
+
+/// Folhas de entidade (uma camada do atlas cada, depois das
+/// variantes de tile). A ordem é o índice da camada.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum EntitySheet {
+    Pig,
+    Sheep,
+    SheepFur,
+    Rabbit,
+    Zombie,
+    PigZombie,
+    VillagerNone,
+    VillagerFarmer,
+    VillagerSmith,
+    VillagerLibrarian,
+    VillagerCleric,
+    Golem,
+    Enderman,
+    Spider,
+    Blaze,
+    Ghast,
+    WitherSkeleton,
+    /// Dragão do vazio (folha 256×256 do pacote dele, com a folha
+    /// de olhos composta por cima; sem pacote, procedural).
+    Dragon,
+    /// Chefe wither (64×64) e variantes clássicas: armadura
+    /// (abaixo de meia vida) e invulnerável (carregando ao nascer).
+    WitherBoss,
+    WitherArmor,
+    WitherInvulnerable,
+    /// Cama (entity/bed/red, 64×64): colchão com travesseiro/
+    /// cobertor e pés, modelo de caixa estilo vanilla.
+    Bed,
+    /// Baú (entity/chest/normal, 64×64): tampa, corpo e fecho.
+    Chest,
+    /// Cristal do fim (entity/end_crystal/end_crystal, 128×64):
+    /// vidro externo, núcleo interno e base.
+    EndCrystal,
+}
+
+pub const ENTITY_SHEET_COUNT: u32 = 24;
+
+impl EntitySheet {
+    pub const ALL: [EntitySheet; ENTITY_SHEET_COUNT as usize] = [
+        EntitySheet::Pig,
+        EntitySheet::Sheep,
+        EntitySheet::SheepFur,
+        EntitySheet::Rabbit,
+        EntitySheet::Zombie,
+        EntitySheet::PigZombie,
+        EntitySheet::VillagerNone,
+        EntitySheet::VillagerFarmer,
+        EntitySheet::VillagerSmith,
+        EntitySheet::VillagerLibrarian,
+        EntitySheet::VillagerCleric,
+        EntitySheet::Golem,
+        EntitySheet::Enderman,
+        EntitySheet::Spider,
+        EntitySheet::Blaze,
+        EntitySheet::Ghast,
+        EntitySheet::WitherSkeleton,
+        EntitySheet::Dragon,
+        EntitySheet::WitherBoss,
+        EntitySheet::WitherArmor,
+        EntitySheet::WitherInvulnerable,
+        EntitySheet::Bed,
+        EntitySheet::Chest,
+        EntitySheet::EndCrystal,
+    ];
+
+    /// Tamanho clássico da folha em px (UV normaliza por ele; pacote
+    /// em resolução maior mantém o mesmo layout proporcional).
+    pub fn size(self) -> (f32, f32) {
+        use EntitySheet::*;
+        match self {
+            Pig | Sheep | SheepFur | Rabbit | Enderman | Spider | Blaze | Ghast
+            | WitherSkeleton => (64.0, 32.0),
+            Golem => (128.0, 128.0),
+            EndCrystal => (128.0, 64.0),
+            Dragon => (256.0, 256.0),
+            _ => (64.0, 64.0),
+        }
+    }
+
+    /// Camada do atlas onde a folha mora.
+    pub fn layer(self) -> u16 {
+        (tex::TILE_COUNT + self as u32) as u16
+    }
+}
+
+/// Como uma parte é texturizada: tile inteiro (espada, chapéu de
+/// palha) ou caixa UV numa folha de entidade.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PartTex {
+    Tile { side: u16, front: u16 },
+    Sheet {
+        sheet: EntitySheet,
+        /// Offset UV em px da folha.
+        uv: [f32; 2],
+        /// Dimensões da caixa em px para o desdobramento (podem
+        /// diferir da geometria quando há inflate, ex. lã).
+        size: [f32; 3],
+        /// Espelha o UV (membro esquerdo reusando o direito).
+        mirror: bool,
+    },
+    /// Plano fino (membrana da asa do dragão): topo e fundo amostram
+    /// o mesmo retângulo da folha (a forma vem do alfa do retângulo),
+    /// para a membrana ler dos dois lados sem caixa grossa.
+    Flat {
+        sheet: EntitySheet,
+        /// Retângulo [x, y, largura, altura] em px da folha.
+        rect: [f32; 4],
+        /// Espelha o U (asa esquerda reusando o retângulo da direita).
+        mirror: bool,
+    },
+}
+
+/// Detalhe desenhado na folha procedural (sem pacote).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Feature {
+    None,
+    /// Olhos na face da frente.
+    Eyes,
+    /// Olhos + boca/focinho simples.
+    Face,
+    /// Narinas de focinho.
+    Snout,
+    /// Ruído forte (lã).
+    Wool,
+    /// Camada (chapéu): na folha procedural só pinta o topo e uma
+    /// faixa superior, para não tapar o rosto.
+    Layer,
+    /// Olhos + boca brilhantes na cor dada (chefes na folha
+    /// procedural: roxo do dragão, branco do wither).
+    GlowFace([u8; 3]),
+}
+
+/// Uma caixa do modelo, em coordenadas locais do mob (frente = -Z).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MobPart {
+    pub min: Vec3,
+    pub max: Vec3,
+    /// Tile legado (identificação/fallback de partes Tile).
+    pub tile: u16,
+    pub front_tile: u16,
+    pub tex: PartTex,
+    /// Cor base da folha procedural.
+    pub paint: [u8; 3],
+    pub feature: Feature,
+    pub pivot: Vec3,
+    /// Rotação X: positivo joga o que está abaixo do pivô para a
+    /// frente (-Z) e levanta a frente da caixa.
+    pub pitch: f32,
+    pub yaw: f32,
+    pub roll: f32,
+}
+
+const PX: f32 = 1.0 / 16.0;
+
+impl MobPart {
+    fn new(min: Vec3, max: Vec3, tile: u16, front_tile: u16) -> Self {
+        MobPart {
+            min,
+            max,
+            tile,
+            front_tile,
+            tex: PartTex::Tile { side: tile, front: front_tile },
+            paint: [160, 160, 160],
+            feature: Feature::None,
+            pivot: (min + max) * 0.5,
+            pitch: 0.0,
+            yaw: 0.0,
+            roll: 0.0,
+        }
+    }
+
+    /// Caixa por centro em X/Z, base em Y e dimensões, tudo em px.
+    fn bx(cx: f32, y0: f32, cz: f32, w: f32, h: f32, d: f32, tile: u16, front: u16) -> Self {
+        MobPart::new(
+            Vec3::new((cx - w / 2.0) * PX, y0 * PX, (cz - d / 2.0) * PX),
+            Vec3::new((cx + w / 2.0) * PX, (y0 + h) * PX, (cz + d / 2.0) * PX),
+            tile,
+            front,
+        )
+    }
+
+    /// Textura de folha: offset UV + dimensões da caixa em px
+    /// (iguais às da geometria, salvo inflate declarado à parte).
+    fn sheet(
+        mut self,
+        sheet: EntitySheet,
+        uv: [f32; 2],
+        size: [f32; 3],
+        mirror: bool,
+        paint: [u8; 3],
+        feature: Feature,
+    ) -> Self {
+        self.tex = PartTex::Sheet { sheet, uv, size, mirror };
+        self.paint = paint;
+        self.feature = feature;
+        self
+    }
+
+    /// Membrana plana: retângulo da folha nos dois lados.
+    fn flat(
+        mut self,
+        sheet: EntitySheet,
+        rect: [f32; 4],
+        mirror: bool,
+        paint: [u8; 3],
+    ) -> Self {
+        self.tex = PartTex::Flat { sheet, rect, mirror };
+        self.paint = paint;
+        self.feature = Feature::None;
+        self
+    }
+
+    /// Membro: pivô no topo-centro; swing positivo = para a frente.
+    /// (A convenção anterior jogava o braço levantado para TRÁS — era
+    /// o zumbi de braços abertos da foto do David.)
+    fn limb(mut self, swing: f32) -> Self {
+        self.pivot = Vec3::new(
+            (self.min.x + self.max.x) / 2.0,
+            self.max.y,
+            (self.min.z + self.max.z) / 2.0,
+        );
+        self.pitch = swing;
+        self
+    }
+
+    fn rotated(mut self, pivot: Vec3, pitch: f32, yaw: f32, roll: f32) -> Self {
+        self.pivot = pivot;
+        self.pitch = pitch;
+        self.yaw = yaw;
+        self.roll = roll;
+        self
+    }
+
+    pub fn width(&self) -> f32 {
+        self.max.x - self.min.x
+    }
+    pub fn height(&self) -> f32 {
+        self.max.y - self.min.y
+    }
+    pub fn depth(&self) -> f32 {
+        self.max.z - self.min.z
+    }
+
+    pub fn corners(&self) -> [Vec3; 8] {
+        let mut out = [Vec3::ZERO; 8];
+        for i in 0..8 {
+            let p = Vec3::new(
+                if i & 1 == 0 { self.min.x } else { self.max.x },
+                if i & 2 == 0 { self.min.y } else { self.max.y },
+                if i & 4 == 0 { self.min.z } else { self.max.z },
+            );
+            out[i] = self.pivot + rotate(p - self.pivot, self.pitch, self.yaw, self.roll);
+        }
+        out
+    }
+}
+
+/// Rotação roll (Z) -> pitch (X) -> yaw (Y), frente = -Z.
+pub fn rotate(v: Vec3, pitch: f32, yaw: f32, roll: f32) -> Vec3 {
+    let (sr, cr) = roll.sin_cos();
+    let v = Vec3::new(v.x * cr - v.y * sr, v.x * sr + v.y * cr, v.z);
+    let (sp, cp) = pitch.sin_cos();
+    let v = Vec3::new(v.x, v.y * cp - v.z * sp, v.y * sp + v.z * cp);
+    let (sy, cy) = yaw.sin_cos();
+    Vec3::new(v.x * cy + v.z * sy, v.y, -v.x * sy + v.z * cy)
+}
+
+/// Retângulo UV de uma face no desdobramento padrão de caixa:
+/// ```text
+///         [topo][fundo]
+///  [oeste][norte][leste][sul]
+/// ```
+/// `face`: 0 topo, 1 fundo, 2 norte/frente, 3 sul/trás, 4 oeste, 5 leste.
+/// Devolve (x, y, largura, altura, espelhar_u) em px da folha.
+pub fn box_uv_rect(
+    uv: [f32; 2],
+    size: [f32; 3],
+    mirror: bool,
+    face: usize,
+) -> (f32, f32, f32, f32, bool) {
+    let (u, v) = (uv[0], uv[1]);
+    let (w, h, d) = (size[0], size[1], size[2]);
+    let (x, y, rw, rh) = match face {
+        0 => (u + d, v, w, d),
+        1 => (u + d + w, v, w, d),
+        4 => (u, v + d, d, h),
+        2 => (u + d, v + d, w, h),
+        5 => (u + d + w, v + d, d, h),
+        _ => (u + d + w + d, v + d, w, h),
+    };
+    if mirror {
+        // Oeste/leste trocam de retângulo e toda face espelha o U.
+        let x = match face {
+            4 => u + d + w,
+            5 => u,
+            _ => x,
+        };
+        (x, y, rw, rh, true)
+    } else {
+        (x, y, rw, rh, false)
+    }
+}
+
+/// Uma face da caixa já girada: normal, cantos, camada do atlas,
+/// UVs por canto e sombreamento clássico por face.
+pub struct MobFace {
+    pub normal: Vec3,
+    pub corners: [Vec3; 4],
+    /// Camada do atlas (tile ou folha de entidade).
+    pub tile: u16,
+    pub uvs: [[f32; 2]; 4],
+    pub shade: f32,
+}
+
+pub fn part_faces(part: &MobPart) -> [MobFace; 6] {
+    let c = part.corners();
+    // Ordem: topo, fundo, frente (-Z), trás (+Z), oeste (-X), leste (+X).
+    // Winding CCW visto de fora em TODAS as faces (pipeline do mundo
+    // é FrontFace::Ccw + cull de costas): a normal geométrica dos
+    // cantos tem que alinhar com a normal declarada. O fundo era
+    // [4, 5, 1, 0] (cross +Y, invertido) e sumia na GPU — no corpo
+    // deitado do quadrúpede (pitch 90°) ele vira a frente do corpo,
+    // por isso porco/ovelha/coelho tinham face invisível na foto do
+    // David (2026-12-12). Travado por teste de winding em
+    // tests/modelos_mobs.rs e tests/telas_chefes.rs.
+    let defs: [(Vec3, [usize; 4], f32); 6] = [
+        // Contraste direcional estilo vanilla (topo cheio, laterais
+        // ~0,62-0,68): o sombreamento anterior (0,74-0,88) lavava
+        // as faces e achatava o volume — golem pálido na foto do
+        // David (2026-12-12). Frente/trás 0,80, oeste 0,68, leste
+        // 0,62, fundo 0,50.
+        (Vec3::new(0.0, 1.0, 0.0), [2, 6, 7, 3], 1.0),
+        (Vec3::new(0.0, -1.0, 0.0), [0, 1, 5, 4], 0.50),
+        (Vec3::new(0.0, 0.0, -1.0), [0, 2, 3, 1], 0.80),
+        (Vec3::new(0.0, 0.0, 1.0), [5, 7, 6, 4], 0.80),
+        (Vec3::new(-1.0, 0.0, 0.0), [4, 6, 2, 0], 0.68),
+        (Vec3::new(1.0, 0.0, 0.0), [1, 3, 7, 5], 0.62),
+    ];
+    let mut faces = Vec::with_capacity(6);
+    for (face_idx, (normal, idx, shade)) in defs.into_iter().enumerate() {
+        // UV base por canto; o fundo tem eixo trocado no desdobramento.
+        // Cantos do fundo [4, 5, 1, 0] com o mesmo UV por canto de
+        // antes da correção de winding (só a ordem mudou).
+        let base: [[f32; 2]; 4] = if face_idx == 1 {
+            [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]]
+        } else {
+            [[0.0, 1.0], [0.0, 0.0], [1.0, 0.0], [1.0, 1.0]]
+        };
+        let (tile, uvs) = match part.tex {
+            PartTex::Tile { side, front } => {
+                (if face_idx == 2 { front } else { side }, base)
+            }
+            PartTex::Flat { sheet, rect, mirror } => {
+                let (sw, sh) = sheet.size();
+                if face_idx > 1 {
+                    // Laterais da membrana: degeneradas (área zero),
+                    // só topo/fundo desenham.
+                    let uv = [rect[0] / sw, rect[1] / sh];
+                    (sheet.layer(), [uv; 4])
+                } else {
+                    let inset_u = 0.5 / 64.0 * sw / rect[2].max(1.0);
+                    let inset_v = 0.5 / 64.0 * sh / rect[3].max(1.0);
+                    let uvs = base.map(|[bu, bv]| {
+                        let bu = if mirror { 1.0 - bu } else { bu };
+                        let bu = bu.clamp(inset_u, 1.0 - inset_u);
+                        let bv = bv.clamp(inset_v, 1.0 - inset_v);
+                        [
+                            (rect[0] + bu * rect[2]) / sw,
+                            (rect[1] + bv * rect[3]) / sh,
+                        ]
+                    });
+                    (sheet.layer(), uvs)
+                }
+            }
+            PartTex::Sheet { sheet, uv, size, mirror } => {
+                let (x, y, rw, rh, flip) = box_uv_rect(uv, size, mirror, face_idx);
+                let (sw, sh) = sheet.size();
+                // Margem de meio texel da camada: mip não vaza do
+                // retângulo vizinho da folha.
+                let inset_u = 0.5 / 64.0 * sw / rw.max(1.0);
+                let inset_v = 0.5 / 64.0 * sh / rh.max(1.0);
+                let uvs = base.map(|[bu, bv]| {
+                    let bu = if flip { 1.0 - bu } else { bu };
+                    let bu = bu.clamp(inset_u, 1.0 - inset_u);
+                    let bv = bv.clamp(inset_v, 1.0 - inset_v);
+                    [(x + bu * rw) / sw, (y + bv * rh) / sh]
+                });
+                (sheet.layer(), uvs)
+            }
+        };
+        let corners = if matches!(part.tex, PartTex::Flat { .. }) && face_idx > 1 {
+            [c[0]; 4]
+        } else {
+            [c[idx[0]], c[idx[1]], c[idx[2]], c[idx[3]]]
+        };
+        faces.push(MobFace {
+            normal: rotate(normal, part.pitch, part.yaw, part.roll),
+            corners,
+            tile,
+            uvs,
+            shade,
+        });
+    }
+    faces.try_into().unwrap_or_else(|_| unreachable!())
+}
+
+pub fn model_bounds(parts: &[MobPart]) -> (Vec3, Vec3) {
+    let mut min = Vec3::new(f32::INFINITY, f32::INFINITY, f32::INFINITY);
+    let mut max = Vec3::new(f32::NEG_INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
+    for part in parts {
+        for c in part.corners() {
+            min = Vec3::new(min.x.min(c.x), min.y.min(c.y), min.z.min(c.z));
+            max = Vec3::new(max.x.max(c.x), max.y.max(c.y), max.z.max(c.z));
+        }
+    }
+    (min, max)
+}
+
+#[derive(Clone, Copy)]
+pub struct MobModelParams {
+    pub pose: MobPose,
+    pub swing: f32,
+    pub state: MobState,
+    pub profession: Option<Profession>,
+    pub age: f32,
+    pub aggro: bool,
+}
+
+impl MobModelParams {
+    pub fn idle() -> Self {
+        MobModelParams {
+            pose: MobPose {
+                leg_l: 0.0,
+                leg_r: 0.0,
+                arm_l: 0.0,
+                arm_r: 0.0,
+                head_pitch: 0.0,
+                head_yaw: 0.0,
+                body_y: 0.0,
+                body_pitch: 0.0,
+                ear_l: 0.0,
+                ear_r: 0.0,
+            },
+            swing: 0.0,
+            state: MobState::Idle,
+            profession: None,
+            age: 0.0,
+            aggro: false,
+        }
+    }
+}
+
+/// Cabeça e apêndices girando no pescoço (px): pastar abaixa.
+fn head_parts(
+    parts: Vec<MobPart>,
+    neck_px: [f32; 3],
+    params: &MobModelParams,
+    graze_pitch: f32,
+) -> Vec<MobPart> {
+    let grazing = params.state == MobState::Graze;
+    let pitch = if grazing { graze_pitch } else { -params.pose.head_pitch };
+    let yaw = if grazing { 0.0 } else { params.pose.head_yaw };
+    let neck = Vec3::new(neck_px[0] * PX, neck_px[1] * PX, neck_px[2] * PX);
+    parts
+        .into_iter()
+        .map(|p| {
+            let roll = p.roll;
+            p.rotated(neck, pitch, yaw, roll)
+        })
+        .collect()
+}
+
+// ---- cores da folha procedural (desenho nosso, sem pacote) ----
+const C_PIG: [u8; 3] = [238, 160, 160];
+const C_SHEEP_SKIN: [u8; 3] = [155, 128, 108];
+const C_WOOL: [u8; 3] = [236, 236, 236];
+const C_RABBIT: [u8; 3] = [145, 112, 82];
+const C_ZOMBIE: [u8; 3] = [78, 128, 72];
+const C_SHIRT: [u8; 3] = [0, 148, 148];
+const C_PANTS: [u8; 3] = [62, 62, 172];
+const C_PIGLIN: [u8; 3] = [222, 142, 142];
+const C_VILLAGER: [u8; 3] = [192, 142, 106];
+const C_ROBE: [u8; 3] = [112, 82, 56];
+const C_GOLEM: [u8; 3] = [196, 190, 178];
+const C_DARK: [u8; 3] = [28, 28, 30];
+const C_SPIDER: [u8; 3] = [62, 52, 46];
+const C_BLAZE: [u8; 3] = [242, 182, 62];
+const C_GHAST: [u8; 3] = [242, 242, 242];
+const C_WITHER: [u8; 3] = [48, 48, 50];
+
+/// Pernas de quadrúpede com UV de folha, diagonal sincronizada.
+#[allow(clippy::too_many_arguments)]
+fn quad_legs(
+    sheet: EntitySheet,
+    uv: [f32; 2],
+    size: [f32; 3],
+    x: f32,
+    z_front: f32,
+    z_back: f32,
+    paint: [u8; 3],
+    tile: u16,
+    params: &MobModelParams,
+) -> Vec<MobPart> {
+    let (w, h, d) = (size[0], size[1], size[2]);
+    [
+        (-x, z_front, params.pose.leg_l, false),
+        (x, z_front, params.pose.leg_r, true),
+        (-x, z_back, params.pose.leg_r, false),
+        (x, z_back, params.pose.leg_l, true),
+    ]
+    .into_iter()
+    .map(|(cx, cz, swing, mirror)| {
+        MobPart::bx(cx, 0.0, cz, w, h, d, tile, tile)
+            .sheet(sheet, uv, size, mirror, paint, Feature::None)
+            .limb(swing)
+    })
+    .collect()
+}
+
+/// Corpo de quadrúpede: caixa alta deitada (pitch 90°), como no
+/// modelo clássico — a face norte da folha vira o topo das costas,
+/// as laterais viram os flancos compridos.
+#[allow(clippy::too_many_arguments)]
+fn quad_body(
+    sheet: EntitySheet,
+    uv: [f32; 2],
+    uv_size: [f32; 3],
+    geo: [f32; 3], // largura, comprimento, espessura (px)
+    center_y: f32,
+    cz: f32,
+    paint: [u8; 3],
+    feature: Feature,
+    tile: u16,
+) -> MobPart {
+    let (w, len, thick) = (geo[0], geo[1], geo[2]);
+    MobPart::bx(0.0, center_y - len / 2.0, cz, w, len, thick, tile, tile)
+        .sheet(sheet, uv, uv_size, false, paint, feature)
+        .rotated(
+            Vec3::new(0.0, center_y * PX, cz * PX),
+            std::f32::consts::FRAC_PI_2,
+            0.0,
+            0.0,
+        )
+}
+
+/// Humanoide de folha 64×64 (zumbi): cabeça 8, torso 8×12×4,
+/// braços/pernas 4×12×4, membro esquerdo espelhado.
+fn humanoid(
+    sheet: EntitySheet,
+    skin: [u8; 3],
+    torso_paint: [u8; 3],
+    leg_paint: [u8; 3],
+    tiles: (u16, u16, u16, u16),
+    params: &MobModelParams,
+) -> Vec<MobPart> {
+    let (leg_tile, torso_tile, arm_tile, face_tile) = tiles;
+    let mut parts = Vec::new();
+    for (cx, swing, mirror) in [
+        (-2.0, params.pose.leg_l, false),
+        (2.0, params.pose.leg_r, true),
+    ] {
+        parts.push(
+            MobPart::bx(cx, 0.0, 0.0, 4.0, 12.0, 4.0, leg_tile, leg_tile)
+                .sheet(sheet, [4.0, 16.0], [4.0, 12.0, 4.0], mirror, leg_paint, Feature::None)
+                .limb(swing),
+        );
+    }
+    parts.push(
+        MobPart::bx(0.0, 12.0, 0.0, 8.0, 12.0, 4.0, torso_tile, torso_tile)
+            .sheet(sheet, [16.0, 16.0], [8.0, 12.0, 4.0], false, torso_paint, Feature::None),
+    );
+    for (cx, swing, mirror) in [
+        (-6.0, params.pose.arm_l, false),
+        (6.0, params.pose.arm_r, true),
+    ] {
+        let mut arm = MobPart::bx(cx, 12.0, 0.0, 4.0, 12.0, 4.0, arm_tile, arm_tile)
+            .sheet(sheet, [40.0, 16.0], [4.0, 12.0, 4.0], mirror, skin, Feature::None)
+            .limb(swing);
+        arm.pivot.y = 22.0 * PX; // ombro 2px abaixo do topo
+        parts.push(arm);
+    }
+    parts.extend(head_parts(
+        vec![MobPart::bx(0.0, 24.0, 0.0, 8.0, 8.0, 8.0, arm_tile, face_tile)
+            .sheet(sheet, [0.0, 0.0], [8.0, 8.0, 8.0], false, skin, Feature::Face)],
+        [0.0, 24.0, 0.0],
+        params,
+        0.0,
+    ));
+    parts
+}
+
+/// O modelo completo de um mob, em coordenadas locais.
+pub fn mob_parts(kind: MobKind, params: &MobModelParams) -> Vec<MobPart> {
+    use MobKind::*;
+    match kind {
+        Pig => {
+            // Corpo 10×8×16 (caixa alta 10×16×8 deitada), cabeça
+            // 8×8×8 separada, focinho 4×3×1 saliente, pernas 4×6×4.
+            let mut parts = vec![quad_body(
+                EntitySheet::Pig,
+                [28.0, 8.0],
+                [10.0, 16.0, 8.0],
+                [10.0, 16.0, 8.0],
+                10.0,
+                0.0,
+                C_PIG,
+                Feature::None,
+                tex::TILE_PIG,
+            )];
+            parts.extend(head_parts(
+                vec![
+                    MobPart::bx(0.0, 6.0, -10.0, 8.0, 8.0, 8.0, tex::TILE_PIG, tex::TILE_PIG_FACE)
+                        .sheet(EntitySheet::Pig, [0.0, 0.0], [8.0, 8.0, 8.0], false, C_PIG, Feature::Eyes),
+                    MobPart::bx(0.0, 8.0, -14.5, 4.0, 3.0, 1.0, tex::TILE_PIG_FACE, tex::TILE_PIG_FACE)
+                        .sheet(EntitySheet::Pig, [16.0, 16.0], [4.0, 3.0, 1.0], false, [244, 170, 170], Feature::Snout),
+                ],
+                [0.0, 10.0, -6.0],
+                params,
+                -0.85,
+            ));
+            parts.extend(quad_legs(
+                EntitySheet::Pig,
+                [0.0, 16.0],
+                [4.0, 6.0, 4.0],
+                3.0,
+                -5.0,
+                5.0,
+                C_PIG,
+                tex::TILE_PIG,
+                params,
+            ));
+            parts
+        }
+        Sheep => {
+            // Pele 8×6×16 sob a lã (camada inflada), cabeça estreita
+            // 6×6×8 projetada, capuz de lã 6×6×6, pernas 4×12×4 com
+            // lã só na metade de cima. Altura ~1,22 (hitbox 1,3).
+            let mut parts = vec![
+                quad_body(
+                    EntitySheet::Sheep,
+                    [28.0, 8.0],
+                    [8.0, 16.0, 6.0],
+                    [8.0, 16.0, 6.0],
+                    15.0,
+                    0.0,
+                    C_SHEEP_SKIN,
+                    Feature::None,
+                    tex::TILE_SHEEP_SKIN,
+                ),
+                quad_body(
+                    EntitySheet::SheepFur,
+                    [28.0, 8.0],
+                    [8.0, 16.0, 6.0],
+                    [11.0, 17.0, 9.0],
+                    15.0,
+                    0.0,
+                    C_WOOL,
+                    Feature::Wool,
+                    tex::TILE_SHEEP_BODY,
+                ),
+            ];
+            let mut head = vec![
+                MobPart::bx(0.0, 12.0, -11.0, 6.0, 6.0, 8.0, tex::TILE_SHEEP_SKIN, tex::TILE_SHEEP_FACE)
+                    .sheet(EntitySheet::Sheep, [0.0, 0.0], [6.0, 6.0, 8.0], false, C_SHEEP_SKIN, Feature::Eyes),
+                MobPart::bx(0.0, 13.5, -10.0, 7.0, 7.0, 7.0, tex::TILE_SHEEP_BODY, tex::TILE_SHEEP_BODY)
+                    .sheet(EntitySheet::SheepFur, [0.0, 0.0], [6.0, 6.0, 6.0], false, C_WOOL, Feature::Wool),
+            ];
+            for side in [-1.0f32, 1.0] {
+                let twitch = if side < 0.0 { params.pose.ear_l } else { params.pose.ear_r };
+                // Orelha fora do capuz de lã (meia-largura 3,5px):
+                // em ±4 a caixa entrava no capuz e clipava na foto.
+                let mut ear = MobPart::bx(
+                    side * 4.6, 14.0, -10.0, 2.0, 2.0, 1.0,
+                    tex::TILE_SHEEP_LEG, tex::TILE_SHEEP_LEG,
+                );
+                ear.roll = -side * (0.25 + twitch * 0.5);
+                head.push(ear);
+            }
+            parts.extend(head_parts(head, [0.0, 15.0, -7.0], params, -0.95));
+            // Pernas de pele + lã na metade superior, mesmo balanço.
+            for (cx, cz, swing, mirror) in [
+                (-2.5, -5.0, params.pose.leg_l, false),
+                (2.5, -5.0, params.pose.leg_r, true),
+                (-2.5, 5.0, params.pose.leg_r, false),
+                (2.5, 5.0, params.pose.leg_l, true),
+            ] {
+                parts.push(
+                    MobPart::bx(cx, 0.0, cz, 4.0, 12.0, 4.0, tex::TILE_SHEEP_LEG, tex::TILE_SHEEP_LEG)
+                        .sheet(EntitySheet::Sheep, [0.0, 16.0], [4.0, 12.0, 4.0], mirror, C_SHEEP_SKIN, Feature::None)
+                        .limb(swing),
+                );
+                let mut fur = MobPart::bx(cx, 6.0, cz, 5.0, 6.5, 5.0, tex::TILE_SHEEP_BODY, tex::TILE_SHEEP_BODY)
+                    .sheet(EntitySheet::SheepFur, [0.0, 16.0], [4.0, 6.0, 4.0], mirror, C_WOOL, Feature::Wool)
+                    .limb(swing);
+                fur.pivot.y = 12.0 * PX;
+                parts.push(fur);
+            }
+            parts
+        }
+        Rabbit => {
+            // Corpo 6×5×7, cabeça 5×4×5, nariz 1px, orelhas 2×7×1,
+            // patas dianteiras curtas, pés traseiros compridos.
+            let mut parts = vec![MobPart::bx(0.0, 2.0, 1.0, 6.0, 5.0, 7.0, tex::TILE_RABBIT, tex::TILE_RABBIT)
+                .sheet(EntitySheet::Rabbit, [0.0, 10.0], [6.0, 5.0, 7.0], false, C_RABBIT, Feature::None)];
+            let mut head = vec![
+                MobPart::bx(0.0, 5.0, -5.0, 5.0, 4.0, 5.0, tex::TILE_RABBIT, tex::TILE_RABBIT_FACE)
+                    .sheet(EntitySheet::Rabbit, [32.0, 0.0], [5.0, 4.0, 5.0], false, C_RABBIT, Feature::Eyes),
+                MobPart::bx(0.0, 5.5, -8.0, 1.0, 1.0, 1.0, tex::TILE_RABBIT, tex::TILE_RABBIT_FACE)
+                    // Nariz: os 6 px rosados pintados em (32..35, 9..10)
+                    // da folha; em (43,9) era 100% transparente.
+                    .sheet(EntitySheet::Rabbit, [32.0, 9.0], [1.0, 1.0, 1.0], false, [240, 170, 180], Feature::Snout),
+            ];
+            for (side, uv) in [(-1.0f32, [52.0, 0.0]), (1.0, [58.0, 0.0])] {
+                let twitch = if side < 0.0 { params.pose.ear_l } else { params.pose.ear_r };
+                let mut ear = MobPart::bx(side * 1.5, 9.0, -5.0, 2.0, 6.0, 1.0, tex::TILE_RABBIT, tex::TILE_RABBIT)
+                    .sheet(EntitySheet::Rabbit, uv, [2.0, 7.0, 1.0], false, C_RABBIT, Feature::None);
+                ear.roll = -side * (0.10 + twitch * 0.6);
+                head.push(ear);
+            }
+            parts.extend(head_parts(head, [0.0, 7.0, -3.0], params, -0.5));
+            for side in [-1.0f32, 1.0] {
+                parts.push(
+                    MobPart::bx(side * 1.5, 0.0, -2.5, 2.0, 4.0, 2.0, tex::TILE_RABBIT, tex::TILE_RABBIT)
+                        .sheet(EntitySheet::Rabbit, [8.0, 15.0], [2.0, 4.0, 2.0], side > 0.0, C_RABBIT, Feature::None),
+                );
+                parts.push(
+                    MobPart::bx(side * 2.0, 0.0, 2.5, 2.0, 3.0, 6.0, tex::TILE_RABBIT, tex::TILE_RABBIT)
+                        .sheet(EntitySheet::Rabbit, [28.0, 15.0], [2.0, 3.0, 6.0], side > 0.0, C_RABBIT, Feature::None),
+                );
+            }
+            parts.push(
+                MobPart::bx(0.0, 4.0, 5.5, 2.0, 2.0, 2.0, tex::TILE_SNOW, tex::TILE_SNOW)
+                    // Rabo: a folha não pinta retângulo de rabo em
+                    // (52,14) (100% transparente); amostra o pelo do
+                    // topo do corpo, opaco, no mesmo tom.
+                    .sheet(EntitySheet::Rabbit, [0.0, 10.0], [2.0, 2.0, 2.0], false, C_WOOL, Feature::Wool),
+            );
+            // Escala do coelho: modelo clássico em px, corpo pequeno.
+            for part in &mut parts {
+                part.min = part.min * 0.88;
+                part.max = part.max * 0.88;
+                part.pivot = part.pivot * 0.88;
+            }
+            parts
+        }
+        Zombie => {
+            let mut parts = humanoid(
+                EntitySheet::Zombie,
+                C_ZOMBIE,
+                C_SHIRT,
+                C_PANTS,
+                (tex::TILE_ZOMBIE_PANTS, tex::TILE_ZOMBIE_SHIRT, tex::TILE_ZOMBIE_SKIN, tex::TILE_ZOMBIE_FACE),
+                params,
+            );
+            // 32px = 2,00 blocos passava da hitbox (1,95) e lia
+            // grande demais ao lado do jogador; 0,96 -> 1,92.
+            scale_parts(&mut parts, 0.96);
+            parts
+        }
+        PigZombie => {
+            // Piglin zumbificado: cabeça larga 10×8×8, focinho
+            // 4×4×1, orelhas planas, corpo humanoide.
+            let mut parts = humanoid(
+                EntitySheet::PigZombie,
+                C_PIGLIN,
+                C_PIGLIN,
+                [120, 90, 70],
+                (tex::TILE_PIG_ZOMBIE_LEGS, tex::TILE_PIG_ZOMBIE_TORSO, tex::TILE_PIG_ZOMBIE, tex::TILE_PIG_ZOMBIE_FACE),
+                params,
+            );
+            // Troca a cabeça 8px do humanoide pela de piglin.
+            parts.retain(|p| p.front_tile != tex::TILE_PIG_ZOMBIE_FACE);
+            let mut head = vec![
+                MobPart::bx(0.0, 24.0, 0.0, 10.0, 8.0, 8.0, tex::TILE_PIG_ZOMBIE, tex::TILE_PIG_ZOMBIE_FACE)
+                    .sheet(EntitySheet::PigZombie, [0.0, 0.0], [10.0, 8.0, 8.0], false, C_PIGLIN, Feature::Eyes),
+                MobPart::bx(0.0, 25.0, -4.5, 4.0, 4.0, 1.0, tex::TILE_PIG_ZOMBIE_FACE, tex::TILE_PIG_ZOMBIE_FACE)
+                    .sheet(EntitySheet::PigZombie, [31.0, 1.0], [4.0, 4.0, 1.0], false, [232, 160, 160], Feature::Snout),
+            ];
+            for side in [-1.0f32, 1.0] {
+                let mut ear = MobPart::bx(side * 5.5, 27.0, 0.0, 1.0, 5.0, 3.0, tex::TILE_PIG_ZOMBIE, tex::TILE_PIG_ZOMBIE)
+                    .sheet(EntitySheet::PigZombie, [51.0, 6.0], [1.0, 5.0, 3.0], side > 0.0, C_PIGLIN, Feature::None);
+                ear.roll = -side * 0.15;
+                head.push(ear);
+            }
+            parts.extend(head_parts(head, [0.0, 24.0, 0.0], params, 0.0));
+            scale_parts(&mut parts, 0.96);
+            parts
+        }
+        Villager => {
+            // Cabeça 8×10×8 + nariz 2×4×2, túnica 8×12×6 com
+            // avental/saia como camada, braços cruzados, pernas
+            // 4×12×4, chapéu da profissão como camada da cabeça.
+            let (sheet, robe, clothes_tile) = match params.profession {
+                Some(Profession::Farmer) => (EntitySheet::VillagerFarmer, [150, 118, 66], tex::TILE_VILLAGER_FARMER),
+                Some(Profession::Smith) => (EntitySheet::VillagerSmith, [70, 66, 70], tex::TILE_VILLAGER_SMITH),
+                Some(Profession::Librarian) => (EntitySheet::VillagerLibrarian, [96, 84, 110], tex::TILE_VILLAGER_LIBRARIAN),
+                Some(Profession::Cleric) => (EntitySheet::VillagerCleric, [104, 62, 96], tex::TILE_VILLAGER_CLERIC),
+                None => (EntitySheet::VillagerNone, C_ROBE, tex::TILE_VILLAGER_ROBE),
+            };
+            let drop: f32 = if params.state == MobState::Sleep { -9.0 } else { 0.0 };
+            let mut parts = Vec::new();
+            for (cx, swing, mirror) in [
+                (-2.0, params.pose.leg_l, false),
+                (2.0, params.pose.leg_r, true),
+            ] {
+                let leg = MobPart::bx(cx, drop.max(-3.0), 0.0, 4.0, 12.0, 4.0, tex::TILE_VILLAGER_LEGS, tex::TILE_VILLAGER_LEGS)
+                    .sheet(sheet, [0.0, 22.0], [4.0, 12.0, 4.0], mirror, [96, 74, 54], Feature::None);
+                parts.push(if params.state == MobState::Sleep { leg } else { leg.limb(swing) });
+            }
+            parts.push(
+                MobPart::bx(0.0, 12.0 + drop, 0.0, 8.0, 12.0, 6.0, clothes_tile, clothes_tile)
+                    .sheet(sheet, [16.0, 20.0], [8.0, 12.0, 6.0], false, robe, Feature::None),
+            );
+            // Avental/saia: camada inflada da túnica até perto do chão.
+            parts.push(
+                MobPart::bx(0.0, 4.0 + drop, 0.0, 9.0, 18.0, 7.0, clothes_tile, clothes_tile)
+                    .sheet(sheet, [0.0, 38.0], [8.0, 18.0, 6.0], false, robe, Feature::None),
+            );
+            // Braços cruzados na frente do peito.
+            parts.push(
+                MobPart::bx(0.0, 16.0 + drop, -3.6, 8.0, 4.0, 4.0, clothes_tile, clothes_tile)
+                    .sheet(sheet, [40.0, 24.0], [8.0, 4.0, 4.0], false, robe, Feature::None),
+            );
+            let mut head = vec![
+                MobPart::bx(0.0, 24.0 + drop, 0.0, 8.0, 10.0, 8.0, tex::TILE_VILLAGER_SKIN, tex::TILE_VILLAGER_FACE)
+                    .sheet(sheet, [0.0, 0.0], [8.0, 10.0, 8.0], false, C_VILLAGER, Feature::Face),
+                MobPart::bx(0.0, 25.0 + drop, -5.0, 2.0, 4.0, 2.0, tex::TILE_VILLAGER_SKIN, tex::TILE_VILLAGER_SKIN)
+                    .sheet(sheet, [24.0, 0.0], [2.0, 4.0, 2.0], false, C_VILLAGER, Feature::None),
+            ];
+            // Camada de chapéu só onde a folha da profissão pinta
+            // (fazendeiro/bibliotecário/clérigo): a do ferreiro é
+            // transparente na cabeça e a caixa inflada só deformava
+            // a silhueta (aldeão "completamente estranho", David
+            // 2026-12-12). Sem pacote, a camada procedural idem.
+            if matches!(
+                params.profession,
+                Some(Profession::Farmer | Profession::Librarian | Profession::Cleric)
+            ) {
+                head.push(
+                    MobPart::bx(0.0, 23.5 + drop, 0.0, 9.0, 11.0, 9.0, clothes_tile, clothes_tile)
+                        .sheet(sheet, [32.0, 0.0], [8.0, 10.0, 8.0], false, robe, Feature::Layer),
+                );
+            }
+            if params.profession == Some(Profession::Farmer) {
+                head.push(MobPart::bx(0.0, 33.0 + drop, 0.0, 15.0, 1.0, 15.0, tex::TILE_STRAW, tex::TILE_STRAW));
+            }
+            parts.extend(head_parts(head, [0.0, 24.0 + drop, 0.0], params, 0.0));
+            // 34px = 2,13 blocos (hitbox 1,95): cabeça/túnica liam
+            // grandes demais. 0,92 -> ~1,96 com chapéu de palha.
+            // Dormindo (drop) escala junto, sem quebrar a pose.
+            scale_parts(&mut parts, 0.92);
+            parts
+        }
+        Golem => {
+            // Pernas 6×16×5, torso 18×12×11, braços longos 4×30×6
+            // ENCOSTADOS no torso (antes cx ±11,5 com torso de
+            // meia-largura 9 deixava 0,5px de vão: mãos flutuando
+            // destacadas na foto do David), cabeça 8×10×8 com
+            // nariz. Folha 128×128. Escala 1,10 no fim: altura
+            // 38px -> ~2,61 blocos (hitbox 2,70), braços até o chão.
+            let mut parts = Vec::new();
+            for (cx, swing, mirror) in [
+                (-4.0, params.pose.leg_l * 0.8, false),
+                (4.0, params.pose.leg_r * 0.8, true),
+            ] {
+                parts.push(
+                    MobPart::bx(cx, 0.0, 0.0, 6.0, 16.0, 5.0, tex::TILE_GOLEM, tex::TILE_GOLEM)
+                        .sheet(EntitySheet::Golem, [37.0, 0.0], [6.0, 16.0, 5.0], mirror, C_GOLEM, Feature::None)
+                        .limb(swing),
+                );
+            }
+            parts.push(
+                MobPart::bx(0.0, 16.0, 0.0, 18.0, 12.0, 11.0, tex::TILE_GOLEM, tex::TILE_GOLEM)
+                    .sheet(EntitySheet::Golem, [0.0, 40.0], [18.0, 12.0, 11.0], false, C_GOLEM, Feature::None),
+            );
+            for (cx, swing, mirror) in [
+                (-11.0, params.pose.arm_l, false),
+                (11.0, params.pose.arm_r, true),
+            ] {
+                let mut arm = MobPart::bx(cx, 0.0, 0.0, 4.0, 30.0, 6.0, tex::TILE_GOLEM, tex::TILE_GOLEM)
+                    .sheet(EntitySheet::Golem, [60.0, 0.0], [4.0, 30.0, 6.0], mirror, C_GOLEM, Feature::None)
+                    .limb(swing);
+                arm.pivot.y = 28.0 * PX;
+                parts.push(arm);
+            }
+            parts.extend(head_parts(
+                vec![
+                    MobPart::bx(0.0, 28.0, 0.0, 8.0, 10.0, 8.0, tex::TILE_GOLEM, tex::TILE_GOLEM_FACE)
+                        .sheet(EntitySheet::Golem, [0.0, 0.0], [8.0, 10.0, 8.0], false, C_GOLEM, Feature::Eyes),
+                    MobPart::bx(0.0, 29.0, -5.0, 2.0, 4.0, 2.0, tex::TILE_GOLEM, tex::TILE_GOLEM)
+                        .sheet(EntitySheet::Golem, [24.0, 0.0], [2.0, 4.0, 2.0], false, C_GOLEM, Feature::None),
+                ],
+                [0.0, 28.0, 0.0],
+                params,
+                0.0,
+            ));
+            scale_parts(&mut parts, 1.10);
+            parts
+        }
+        Enderman => {
+            // Alto e fino: pernas/braços 2×28×2, torso 8×11×4,
+            // cabeça 8×8×8 com olhos da folha emissiva composta.
+            let shake = if params.aggro { (params.age * 22.0).sin() * 0.8 } else { 0.0 };
+            let mut parts = Vec::new();
+            for (cx, swing, mirror) in [
+                (-2.0, params.pose.leg_l, false),
+                (2.0, params.pose.leg_r, true),
+            ] {
+                parts.push(
+                    MobPart::bx(cx, 0.0, 0.0, 2.0, 28.0, 2.0, tex::TILE_ENDERMAN, tex::TILE_ENDERMAN)
+                        .sheet(EntitySheet::Enderman, [56.0, 0.0], [2.0, 30.0, 2.0], mirror, C_DARK, Feature::None)
+                        .limb(swing),
+                );
+            }
+            parts.push(
+                MobPart::bx(0.0, 28.0, 0.0, 8.0, 11.0, 4.0, tex::TILE_ENDERMAN, tex::TILE_ENDERMAN)
+                    .sheet(EntitySheet::Enderman, [32.0, 16.0], [8.0, 12.0, 4.0], false, C_DARK, Feature::None),
+            );
+            for (cx, swing, mirror) in [
+                (-5.0 + shake, params.pose.arm_l, false),
+                (5.0 + shake, params.pose.arm_r, true),
+            ] {
+                let mut arm = MobPart::bx(cx, 11.0, 0.0, 2.0, 28.0, 2.0, tex::TILE_ENDERMAN, tex::TILE_ENDERMAN)
+                    .sheet(EntitySheet::Enderman, [56.0, 0.0], [2.0, 30.0, 2.0], mirror, C_DARK, Feature::None)
+                    .limb(swing);
+                arm.pivot.y = 37.0 * PX;
+                parts.push(arm);
+            }
+            parts.extend(head_parts(
+                vec![MobPart::bx(0.0, 39.0, 0.0, 8.0, 8.0, 8.0, tex::TILE_ENDERMAN, tex::TILE_ENDERMAN_FACE)
+                    .sheet(EntitySheet::Enderman, [0.0, 0.0], [8.0, 8.0, 8.0], false, C_DARK, Feature::Eyes)],
+                [0.0, 39.0, 0.0],
+                params,
+                0.0,
+            ));
+            scale_parts(&mut parts, 0.98);
+            parts
+        }
+        Spider => {
+            // Abdômen e cefalotórax em caixa direta (na folha o
+            // abdômen é 10×8×12 em (0,12), não caixa alta deitada:
+            // deitado, topo/flanco caíam em área transparente e
+            // abriam buraco atrás e do lado). Mesmos limites de
+            // antes; cabeça 8×8×8 com olhos, 8 pernas inclinadas.
+            let mut parts = vec![
+                MobPart::bx(0.0, 6.0, 6.0, 10.0, 8.0, 12.0, tex::TILE_SPIDER, tex::TILE_SPIDER)
+                    .sheet(EntitySheet::Spider, [0.0, 12.0], [10.0, 8.0, 12.0], false, C_SPIDER, Feature::None),
+                MobPart::bx(0.0, 6.0, -3.0, 10.0, 8.0, 8.0, tex::TILE_SPIDER, tex::TILE_SPIDER)
+                    .sheet(EntitySheet::Spider, [0.0, 0.0], [10.0, 8.0, 8.0], false, C_SPIDER, Feature::None),
+            ];
+            parts.extend(head_parts(
+                vec![MobPart::bx(0.0, 6.0, -10.0, 8.0, 8.0, 8.0, tex::TILE_SPIDER, tex::TILE_SPIDER_FACE)
+                    .sheet(EntitySheet::Spider, [32.0, 4.0], [8.0, 8.0, 8.0], false, C_SPIDER, Feature::Eyes)],
+                [0.0, 10.0, -6.0],
+                params,
+                0.0,
+            ));
+            for side in [-1.0f32, 1.0] {
+                for i in 0..4 {
+                    let z = -6.0 + i as f32 * 4.0;
+                    let phase = if i % 2 == 0 { params.swing } else { -params.swing } * 2.0;
+                    let yaw = side * (0.55 - i as f32 * 0.36);
+                    // Perna 12px (antes 16: envergadura 2,12 blocos
+                    // para hitbox 1,40, lia como caranguejo gigante).
+                    let leg = MobPart::bx(
+                        side * 8.5, 7.0, z + phase, 12.0, 2.0, 2.0,
+                        tex::TILE_SPIDER, tex::TILE_SPIDER,
+                    )
+                    .sheet(EntitySheet::Spider, [18.0, 0.0], [16.0, 2.0, 2.0], side > 0.0, C_SPIDER, Feature::None)
+                    .rotated(
+                        Vec3::new(side * 4.0 * PX, 8.0 * PX, (z + phase) * PX),
+                        0.0,
+                        yaw,
+                        -side * 0.65,
+                    );
+                    parts.push(leg);
+                }
+            }
+            parts
+        }
+        Blaze => {
+            // Cabeça 8×8×8 flutuando + 12 hastes 2×8×2 em anéis.
+            let bob = (params.age * 3.0).sin() * 1.6;
+            let mut parts = vec![MobPart::bx(0.0, 20.0 + bob, 0.0, 8.0, 8.0, 8.0, tex::TILE_BLAZE, tex::TILE_BLAZE_FACE)
+                .sheet(EntitySheet::Blaze, [0.0, 0.0], [8.0, 8.0, 8.0], false, C_BLAZE, Feature::Eyes)];
+            for ring in 0..3 {
+                let (radius, y) = match ring {
+                    0 => (5.0, 15.0),
+                    1 => (6.0, 10.0),
+                    _ => (5.0, 5.0),
+                };
+                for i in 0..4 {
+                    let angle = params.age * 2.6 + ring as f32 * 0.7
+                        + i as f32 * std::f32::consts::TAU / 4.0;
+                    parts.push(
+                        MobPart::bx(angle.cos() * radius, y + bob, angle.sin() * radius, 2.0, 8.0, 2.0, tex::TILE_BLAZE, tex::TILE_BLAZE)
+                            .sheet(EntitySheet::Blaze, [0.0, 16.0], [2.0, 8.0, 2.0], false, C_BLAZE, Feature::None),
+                    );
+                }
+            }
+            parts
+        }
+        Ghast => {
+            // Cubo 16×16×16 (geometria ampliada) + 9 tentáculos.
+            let bob = (params.age * 1.6).sin() * 1.9;
+            let mut parts = vec![MobPart::bx(0.0, 12.0 + bob, 0.0, 40.0, 40.0, 40.0, tex::TILE_GHAST, tex::TILE_GHAST_FACE)
+                .sheet(EntitySheet::Ghast, [0.0, 0.0], [16.0, 16.0, 16.0], false, C_GHAST, Feature::Face)];
+            for ix in 0..3 {
+                for iz in 0..3 {
+                    let x = -13.0 + ix as f32 * 13.0;
+                    let z = -13.0 + iz as f32 * 13.0;
+                    let sway = (params.age * 2.0 + (ix * 3 + iz) as f32).sin() * 1.3;
+                    let len = 10.0 + ((ix + iz) % 2) as f32 * 4.0;
+                    parts.push(
+                        MobPart::bx(x + sway, 12.0 + bob - len, z, 4.0, len, 4.0, tex::TILE_GHAST, tex::TILE_GHAST)
+                            .sheet(EntitySheet::Ghast, [0.0, 0.0], [2.0, 12.0, 2.0], false, C_GHAST, Feature::None),
+                    );
+                }
+            }
+            parts
+        }
+        WitherSkeleton => {
+            // Alto e fino: membros 2px, torso de costelas, crânio
+            // grande, espada de pedra girando com o braço.
+            let mut parts = Vec::new();
+            for (cx, swing, mirror) in [
+                (-2.0, params.pose.leg_l, false),
+                (2.0, params.pose.leg_r, true),
+            ] {
+                parts.push(
+                    MobPart::bx(cx, 0.0, 0.0, 2.0, 15.0, 2.0, tex::TILE_WITHER_SKELETON, tex::TILE_WITHER_SKELETON)
+                        .sheet(EntitySheet::WitherSkeleton, [0.0, 16.0], [2.0, 14.0, 2.0], mirror, C_WITHER, Feature::None)
+                        .limb(swing),
+                );
+            }
+            parts.push(
+                MobPart::bx(0.0, 15.0, 0.0, 8.0, 12.0, 4.0, tex::TILE_WITHER_SKELETON, tex::TILE_WITHER_SKELETON)
+                    .sheet(EntitySheet::WitherSkeleton, [16.0, 16.0], [8.0, 12.0, 4.0], false, C_WITHER, Feature::None),
+            );
+            for (cx, swing, mirror) in [
+                (-5.0, params.pose.arm_l, false),
+                (5.0, params.pose.arm_r, true),
+            ] {
+                let mut arm = MobPart::bx(cx, 15.0, 0.0, 2.0, 14.0, 2.0, tex::TILE_WITHER_SKELETON, tex::TILE_WITHER_SKELETON)
+                    .sheet(EntitySheet::WitherSkeleton, [40.0, 16.0], [2.0, 14.0, 2.0], mirror, C_WITHER, Feature::None)
+                    .limb(swing);
+                arm.pivot.y = 27.0 * PX;
+                parts.push(arm);
+            }
+            parts.extend(head_parts(
+                vec![MobPart::bx(0.0, 27.0, 0.0, 9.0, 9.0, 9.0, tex::TILE_WITHER_SKELETON, tex::TILE_WITHER_SKELETON_FACE)
+                    .sheet(EntitySheet::WitherSkeleton, [0.0, 0.0], [8.0, 8.0, 8.0], false, C_WITHER, Feature::Face)],
+                [0.0, 27.0, 0.0],
+                params,
+                0.0,
+            ));
+            let shoulder = Vec3::new(5.0 * PX, 27.0 * PX, 0.0);
+            let pitch = params.pose.arm_r;
+            parts.push(
+                MobPart::bx(5.0, 5.0, 0.0, 2.0, 9.0, 1.0, tex::TILE_STONE, tex::TILE_STONE)
+                    .rotated(shoulder, pitch, 0.0, 0.0),
+            );
+            parts.push(
+                MobPart::bx(5.0, 14.0, 0.0, 4.0, 1.0, 2.0, tex::TILE_STONE, tex::TILE_STONE)
+                    .rotated(shoulder, pitch, 0.0, 0.0),
+            );
+            parts
+        }
+    }
+}
+
+
+// ---- objetos-entidade: cama, baú, crânio, cristal (v7) ----
+//
+// No vanilla cama/baú/crânio/cristal NÃO são modelo de bloco: são
+// entidade com folha própria (entity/bed, entity/chest...). Antes
+// o TechCraft desenhava caixa de bloco com tile plano — lateral da
+// cama de terra, travesseiro de terra, baú liso com fecho deslocado
+// (fotos do David, 2026-12-12). Agora são caixas estilo vanilla
+// amostrando a folha do pacote dele; sem pacote, folha procedural
+// no mesmo layout. Origem no centro do bloco, chão em y=0, frente
+// = -Z (cabeceira da cama / frente do baú / rosto do crânio).
+// Quem desenha (meshing) gira pelo facing do bloco.
+
+const C_BED: [u8; 3] = [176, 46, 38];
+const C_BED_WOOD: [u8; 3] = [140, 108, 66];
+const C_CHEST: [u8; 3] = [150, 108, 54];
+const C_CHEST_DARK: [u8; 3] = [110, 78, 38];
+const C_CRYSTAL: [u8; 3] = [196, 120, 220];
+const C_CRYSTAL_BASE: [u8; 3] = [70, 66, 78];
+
+/// Metade da cama (`head` = cabeceira com travesseiro). Colchão
+/// 16×6×16 deitado: a caixa da folha é 16×16×6 em pé (UV em
+/// (0,0) cabeceira, (0,22) pés) e gira 90°, igual ao corpo de
+/// quadrúpede — a face norte da folha (travesseiro + cobertor)
+/// vira o topo. Pés 3×3×3 nos cantos (UV em (50,0)).
+pub fn bed_parts(head: bool) -> Vec<MobPart> {
+    let uv = if head { [0.0, 0.0] } else { [0.0, 22.0] };
+    let mut parts = vec![MobPart::bx(0.0, -2.0, 0.0, 16.0, 16.0, 6.0, tex::TILE_BED_TOP, tex::TILE_BED_TOP)
+        .sheet(EntitySheet::Bed, uv, [16.0, 16.0, 6.0], false, C_BED, Feature::None)
+        .rotated(
+            Vec3::new(0.0, 6.0 * PX, 0.0),
+            std::f32::consts::FRAC_PI_2,
+            0.0,
+            0.0,
+        )];
+    for (cx, cz) in [(-6.5, -6.5), (6.5, -6.5), (-6.5, 6.5), (6.5, 6.5)] {
+        parts.push(
+            MobPart::bx(cx, 0.0, cz, 3.0, 3.0, 3.0, tex::TILE_PLANKS, tex::TILE_PLANKS)
+                .sheet(EntitySheet::Bed, [50.0, 0.0], [3.0, 3.0, 3.0], false, C_BED_WOOD, Feature::None),
+        );
+    }
+    parts
+}
+
+/// Baú: corpo 14×10×14 (UV (0,19)), tampa 14×5×14 (UV (0,0)) e
+/// fecho 2×4×1 na frente (UV (0,0), o cantinho cinza da folha),
+/// pendurado sobre a junção tampa/corpo.
+pub fn chest_parts() -> Vec<MobPart> {
+    vec![
+        MobPart::bx(0.0, 0.0, 0.0, 14.0, 10.0, 14.0, tex::TILE_CHEST_SIDE, tex::TILE_CHEST_SIDE)
+            .sheet(EntitySheet::Chest, [0.0, 19.0], [14.0, 10.0, 14.0], false, C_CHEST, Feature::None),
+        MobPart::bx(0.0, 10.0, 0.0, 14.0, 5.0, 14.0, tex::TILE_CHEST_TOP, tex::TILE_CHEST_SIDE)
+            .sheet(EntitySheet::Chest, [0.0, 0.0], [14.0, 5.0, 14.0], false, C_CHEST, Feature::None),
+        MobPart::bx(0.0, 7.0, -7.5, 2.0, 4.0, 1.0, tex::TILE_CHEST_SIDE, tex::TILE_CHEST_SIDE)
+            .sheet(EntitySheet::Chest, [0.0, 0.0], [2.0, 4.0, 1.0], false, [168, 168, 172], Feature::None),
+    ]
+}
+
+/// Crânio de wither: caixa 8³ amostrando a cabeça da folha do
+/// esqueleto wither (rosto na frente), em vez de tile plano.
+pub fn skull_parts() -> Vec<MobPart> {
+    vec![MobPart::bx(0.0, 0.0, 0.0, 8.0, 8.0, 8.0, tex::TILE_WITHER_SKELETON, tex::TILE_WITHER_SKELETON_FACE)
+        .sheet(EntitySheet::WitherSkeleton, [0.0, 0.0], [8.0, 8.0, 8.0], false, C_WITHER, Feature::Face)]
+}
+
+/// Cristal do fim: base 14×3×14 (UV (0,32) tamanho 24×8×24),
+/// vidro externo 12³ (UV (0,0) tamanho 16³, forma vem do alfa),
+/// núcleo 8³ girado 45° e miolo 4³ (UV (64,0) tamanho 16³).
+pub fn crystal_parts() -> Vec<MobPart> {
+    vec![
+        MobPart::bx(0.0, 0.0, 0.0, 14.0, 3.0, 14.0, tex::TILE_OBSIDIAN, tex::TILE_OBSIDIAN)
+            .sheet(EntitySheet::EndCrystal, [0.0, 32.0], [24.0, 8.0, 24.0], false, C_CRYSTAL_BASE, Feature::None),
+        MobPart::bx(0.0, 3.0, 0.0, 12.0, 12.0, 12.0, tex::TILE_CRYSTAL, tex::TILE_CRYSTAL)
+            .sheet(EntitySheet::EndCrystal, [0.0, 0.0], [16.0, 16.0, 16.0], false, [220, 200, 235], Feature::None),
+        MobPart::bx(0.0, 5.0, 0.0, 8.0, 8.0, 8.0, tex::TILE_CRYSTAL, tex::TILE_CRYSTAL)
+            .sheet(EntitySheet::EndCrystal, [64.0, 0.0], [16.0, 16.0, 16.0], false, C_CRYSTAL, Feature::None)
+            .rotated(Vec3::new(0.0, 9.0 * PX, 0.0), 0.0, std::f32::consts::FRAC_PI_4, 0.0),
+        MobPart::bx(0.0, 7.0, 0.0, 4.0, 4.0, 4.0, tex::TILE_CRYSTAL, tex::TILE_CRYSTAL)
+            .sheet(EntitySheet::EndCrystal, [64.0, 0.0], [16.0, 16.0, 16.0], false, [232, 170, 245], Feature::None),
+    ]
+}
+
+pub const ALL_MOBS: [MobKind; 12] = [
+    MobKind::Pig,
+    MobKind::Sheep,
+    MobKind::Rabbit,
+    MobKind::Zombie,
+    MobKind::PigZombie,
+    MobKind::Villager,
+    MobKind::Golem,
+    MobKind::Enderman,
+    MobKind::Spider,
+    MobKind::Blaze,
+    MobKind::Ghast,
+    MobKind::WitherSkeleton,
+];
+
+
+// ---- chefes: dragão do vazio e wither (caixas estilo vanilla) ----
+//
+// Mesma convenção dos mobs, com origem no CENTRO do corpo (é onde
+// `DragonBoss::pos`/`WitherBoss::pos` apontam) e frente = -Z.
+// Dimensões/offsets clássicos das folhas `entity/enderdragon/dragon`
+// (256×256) e `entity/wither/wither` (64×64) do pacote do David,
+// lidas em runtime; sem pacote, folha procedural no mesmo layout.
+// Hitboxes não mudam (AABB existentes em endgame.rs/wither.rs).
+
+const C_DRAGON: [u8; 3] = [56, 50, 68];
+const C_DRAGON_WING: [u8; 3] = [44, 40, 56];
+const C_WITHER_BOSS: [u8; 3] = [52, 52, 56];
+
+fn scale_parts(parts: &mut [MobPart], scale: f32) {
+    for part in parts.iter_mut() {
+        part.min = part.min * scale;
+        part.max = part.max * scale;
+        part.pivot = part.pivot * scale;
+    }
+}
+
+/// Segmento de pescoço/cauda do dragão (caixa clássica da folha).
+/// UV (196,0): em (180,0) topo e oeste caíam em área transparente
+/// da folha (auditoria de alfa com o pacote, 2026-12-12).
+fn dragon_segment(cx: f32, cy: f32, cz: f32, size: f32, yaw: f32, pitch: f32) -> MobPart {
+    MobPart::bx(cx, cy - size / 2.0, cz, size, size, size, tex::TILE_DRAGON, tex::TILE_DRAGON)
+        .sheet(
+            EntitySheet::Dragon,
+            [196.0, 0.0],
+            [12.0, 12.0, 12.0],
+            false,
+            C_DRAGON,
+            Feature::None,
+        )
+        .rotated(Vec3::new(cx * PX, cy * PX, cz * PX), pitch, yaw, 0.0)
+}
+
+/// Modelo do dragão do vazio: corpo segmentado (pescoço de 5
+/// segmentos, cauda de 8 afinando e ondulando), cabeça com
+/// mandíbula que abre, asas membranosas de dois segmentos batendo
+/// no pivô do ombro e pernas recolhidas. `time` em segundos (o
+/// mesmo relógio do bater de asas anterior, 5,2 rad/s).
+/// Escala 0,75 das medidas clássicas: envergadura ~11 blocos e
+/// comprimento ~10, como o modelo anterior (a hitbox ±3/±1,6
+/// continua cobrindo corpo e base do pescoço).
+pub fn dragon_parts(time: f32) -> Vec<MobPart> {
+    let t = if time.is_finite() { time } else { 0.0 };
+    let mut parts = Vec::with_capacity(40);
+    // Corpo 24×24×64.
+    parts.push(
+        MobPart::bx(0.0, -12.0, 0.0, 24.0, 24.0, 64.0, tex::TILE_DRAGON, tex::TILE_DRAGON)
+            .sheet(EntitySheet::Dragon, [0.0, 0.0], [24.0, 24.0, 64.0], false, C_DRAGON, Feature::None),
+    );
+    // Pescoço: 5 segmentos subindo até a cabeça, balanço suave.
+    let neck_bob = (t * 2.6).sin() * 0.05;
+    for i in 0..5 {
+        let f = i as f32;
+        let cz = -37.0 - f * 9.5;
+        let cy = 3.0 + f * 2.6 + (t * 2.6 - f * 0.5).sin() * 0.8;
+        parts.push(dragon_segment(0.0, cy, cz, 12.0 - f * 0.4, 0.0, neck_bob));
+    }
+    // Cabeça 12×5×16 + mandíbula 12×4×16 abrindo no pivô traseiro,
+    // chifres e narinas. Grupo gira junto no fim do pescoço.
+    let head_pitch = (t * 2.6).sin() * 0.08;
+    let head_pivot = Vec3::new(0.0, 13.0 * PX, -78.0 * PX);
+    let jaw_open = -(0.10 + 0.10 * (t * 1.7).sin().max(0.0));
+    let mut head = vec![
+        MobPart::bx(0.0, 11.0, -86.0, 12.0, 5.0, 16.0, tex::TILE_DRAGON, tex::TILE_DRAGON_FACE)
+            .sheet(
+                EntitySheet::Dragon,
+                [176.0, 44.0],
+                [12.0, 5.0, 16.0],
+                false,
+                C_DRAGON,
+                Feature::GlowFace([216, 84, 255]),
+            ),
+        MobPart::bx(0.0, 7.0, -86.0, 12.0, 4.0, 16.0, tex::TILE_DRAGON, tex::TILE_DRAGON_FACE)
+            .sheet(
+                EntitySheet::Dragon,
+                [176.0, 65.0],
+                [12.0, 4.0, 16.0],
+                false,
+                C_DRAGON,
+                Feature::None,
+            )
+            .rotated(head_pivot, jaw_open, 0.0, 0.0),
+    ];
+    for side in [-1.0f32, 1.0] {
+        // Chifre inclinado para trás e narina saliente.
+        head.push(
+            MobPart::bx(side * 4.0, 15.0, -80.0, 2.0, 7.0, 2.0, tex::TILE_DRAGON, tex::TILE_DRAGON)
+                .sheet(EntitySheet::Dragon, [196.0, 0.0], [12.0, 12.0, 12.0], false, C_DRAGON, Feature::None)
+                .rotated(Vec3::new(side * 4.0 * PX, 15.0 * PX, -80.0 * PX), 0.45, 0.0, -side * 0.18),
+        );
+        head.push(
+            MobPart::bx(side * 3.0, 14.0, -93.0, 2.0, 2.0, 4.0, tex::TILE_DRAGON, tex::TILE_DRAGON)
+                .sheet(EntitySheet::Dragon, [196.0, 0.0], [12.0, 12.0, 12.0], false, C_DRAGON, Feature::None),
+        );
+    }
+    for part in head {
+        let (pitch, yaw, roll) = (part.pitch, part.yaw, part.roll);
+        // Mandíbula/chifres já têm rotação própria: soma o balanço
+        // da cabeça só nas peças sem rotação (crânio/narinas).
+        if pitch == 0.0 && yaw == 0.0 && roll == 0.0 {
+            parts.push(part.rotated(head_pivot, head_pitch, 0.0, 0.0));
+        } else {
+            parts.push(part);
+        }
+    }
+    // Cauda: 8 segmentos afinando, onda lateral crescente.
+    for i in 0..8 {
+        let f = i as f32;
+        let size = 12.0 - f * 0.85;
+        let cz = 36.0 + f * 7.5;
+        let cy = -1.0 - f * 0.7 + (t * 2.2 - f * 0.65).sin() * (0.5 + f * 0.22);
+        let cx = (t * 2.2 - f * 0.65).cos() * f * 0.55;
+        let yaw = (t * 2.2 - f * 0.65).cos() * 0.05 * (1.0 + f * 0.35);
+        parts.push(dragon_segment(cx, cy, cz, size, yaw, 0.0));
+    }
+    // Asas: osso + membrana por segmento (interno/externo), batendo
+    // no ombro; o segmento externo dobra um pouco mais (ponta atrás).
+    let flap = (t * 5.2).sin() * 0.40 + 0.08;
+    for side in [-1.0f32, 1.0] {
+        let root = Vec3::new(side * 11.0 * PX, 9.0 * PX, -10.0 * PX);
+        for (seg, rect_y) in [(0usize, 88.0f32), (1, 144.0)] {
+            let cx = side * (40.0 + seg as f32 * 56.0);
+            let roll = side * (flap + seg as f32 * 0.10);
+            // Osso da borda de ataque: caixa 56×8×8 em (112,88) da
+            // folha (antes reusava o segmento e o topo sumia).
+            parts.push(
+                MobPart::bx(cx, 7.0, -10.0, 56.0, 7.0, 8.0, tex::TILE_DRAGON, tex::TILE_DRAGON)
+                    .sheet(
+                        EntitySheet::Dragon,
+                        [112.0, 88.0],
+                        [56.0, 8.0, 8.0],
+                        side < 0.0,
+                        C_DRAGON,
+                        Feature::None,
+                    )
+                    .rotated(root, 0.0, 0.0, roll),
+            );
+            // Membrana plana atrás do osso (forma vem do alfa).
+            parts.push(
+                MobPart::bx(cx, 7.0, 11.0, 56.0, 1.0, 42.0, tex::TILE_DRAGON, tex::TILE_DRAGON)
+                    .flat(
+                        EntitySheet::Dragon,
+                        [0.0, rect_y, 56.0, 56.0],
+                        side < 0.0,
+                        C_DRAGON_WING,
+                    )
+                    .rotated(root, 0.0, 0.0, roll),
+            );
+        }
+    }
+    // Pernas recolhidas: coxa, canela e pé com garras.
+    for side in [-1.0f32, 1.0] {
+        for (cz, front) in [(-20.0f32, true), (20.0, false)] {
+            let swing = (t * 5.2 + if front { 0.0 } else { 1.4 }).sin() * 0.06;
+            let hip = Vec3::new(side * 10.0 * PX, -10.0 * PX, cz * PX);
+            parts.push(
+                MobPart::bx(side * 10.0, -25.0, cz, 10.0, 16.0, 11.0, tex::TILE_DRAGON, tex::TILE_DRAGON)
+                    .sheet(EntitySheet::Dragon, [112.0, 104.0], [8.0, 24.0, 8.0], side < 0.0, C_DRAGON, Feature::None)
+                    .rotated(hip, swing, 0.0, 0.0),
+            );
+            // Canela: a folha só pinta metade do retângulo em
+            // (160,104) (trás/leste 17% opacos); reusa o da coxa,
+            // todo opaco e no mesmo tom, para não abrir buraco.
+            parts.push(
+                MobPart::bx(side * 10.0, -38.0, cz + 2.0, 8.0, 14.0, 9.0, tex::TILE_DRAGON, tex::TILE_DRAGON)
+                    .sheet(EntitySheet::Dragon, [112.0, 104.0], [8.0, 24.0, 8.0], side < 0.0, C_DRAGON, Feature::None)
+                    .rotated(hip, swing, 0.0, 0.0),
+            );
+            // Pé: caixa 10×6×10 pintada em (192,104) da folha.
+            parts.push(
+                MobPart::bx(side * 10.0, -40.0, cz - 2.0, 10.0, 5.0, 17.0, tex::TILE_DRAGON, tex::TILE_DRAGON)
+                    .sheet(EntitySheet::Dragon, [192.0, 104.0], [10.0, 6.0, 10.0], side < 0.0, C_DRAGON, Feature::None)
+                    .rotated(hip, swing, 0.0, 0.0),
+            );
+        }
+    }
+    scale_parts(&mut parts, 0.75);
+    parts
+}
+
+/// Modelo do chefe wither: cabeça central 8³, laterais 6³ nos
+/// ombros (olhando para lados alternados), caixa torácica de
+/// costelas 20×10×6, coluna/cauda segmentada afinando e balançando.
+/// `sheet` escolhe normal/armadura/invulnerável (mesmo layout).
+/// Origem no centro do corpo; altura total ~3,4 blocos (hitbox
+/// ±1,7 existente).
+pub fn wither_parts(time: f32, sheet: EntitySheet) -> Vec<MobPart> {
+    let t = if time.is_finite() { time } else { 0.0 };
+    let sheet = match sheet {
+        EntitySheet::WitherArmor | EntitySheet::WitherInvulnerable => sheet,
+        _ => EntitySheet::WitherBoss,
+    };
+    let mut parts = Vec::with_capacity(16);
+    // Caixa torácica (costelas).
+    parts.push(
+        MobPart::bx(0.0, 4.0, 0.0, 18.0, 10.0, 6.0, tex::TILE_WITHER_BOSS, tex::TILE_WITHER_BOSS)
+            .sheet(sheet, [0.0, 16.0], [20.0, 10.0, 6.0], false, C_WITHER_BOSS, Feature::None)
+            .rotated(Vec3::new(0.0, 9.0 * PX, 0.0), (t * 1.8).sin() * 0.04, 0.0, 0.0),
+    );
+    // Coluna/cauda: segmentos afinando para baixo e para trás,
+    // balanço lateral crescente (flutuar). UV da caixa sólida em
+    // (0,36) da folha; reusar o retângulo das costelas deixava os
+    // lados 60% transparentes (segmentos flutuando de lado).
+    for i in 0..4 {
+        let f = i as f32;
+        let (w, h, d) = (10.0 - f * 1.8, 8.0 - f * 0.7, 5.0 - f * 0.5);
+        let cy = 0.0 - f * 6.2;
+        let cz = 0.5 + f * 1.0;
+        let cx = (t * 1.8 - f * 0.7).sin() * f * 0.8;
+        parts.push(
+            MobPart::bx(cx, cy - h / 2.0, cz, w, h, d, tex::TILE_WITHER_BOSS, tex::TILE_WITHER_BOSS)
+                .sheet(sheet, [0.0, 36.0], [8.0, 8.0, 8.0], false, C_WITHER_BOSS, Feature::None)
+                .rotated(
+                    Vec3::new(cx * PX, cy * PX, cz * PX),
+                    0.04 + f * 0.02,
+                    (t * 1.8 - f * 0.7).cos() * 0.06 * f,
+                    0.0,
+                ),
+        );
+    }
+    // Cabeça central 8³, olhando ao redor devagar.
+    parts.push(
+        MobPart::bx(0.0, 14.0, 0.0, 8.0, 8.0, 8.0, tex::TILE_WITHER_BOSS, tex::TILE_WITHER_BOSS_FACE)
+            .sheet(
+                sheet,
+                [0.0, 0.0],
+                [8.0, 8.0, 8.0],
+                false,
+                C_WITHER_BOSS,
+                Feature::GlowFace([240, 244, 248]),
+            )
+            .rotated(
+                Vec3::new(0.0, 14.0 * PX, 0.0),
+                (t * 1.3).sin() * 0.07,
+                (t * 0.7).sin() * 0.28,
+                0.0,
+            ),
+    );
+    // Cabeças laterais 6³ nos ombros, fases opostas, com pescoço.
+    for side in [-1.0f32, 1.0] {
+        parts.push(
+            MobPart::bx(side * 9.5, 10.5, 0.0, 5.0, 4.0, 4.0, tex::TILE_WITHER_BOSS, tex::TILE_WITHER_BOSS)
+                .sheet(sheet, [0.0, 16.0], [20.0, 10.0, 6.0], side < 0.0, C_WITHER_BOSS, Feature::None),
+        );
+        let phase = if side < 0.0 { 0.0 } else { std::f32::consts::PI };
+        parts.push(
+            MobPart::bx(side * 12.5, 11.5, 0.0, 6.0, 6.0, 6.0, tex::TILE_WITHER_BOSS, tex::TILE_WITHER_BOSS_FACE)
+                .sheet(
+                    sheet,
+                    [32.0, 0.0],
+                    [6.0, 6.0, 6.0],
+                    side < 0.0,
+                    C_WITHER_BOSS,
+                    Feature::GlowFace([240, 244, 248]),
+                )
+                .rotated(
+                    Vec3::new(side * 12.5 * PX, 11.5 * PX, 0.0),
+                    (t * 1.9 + phase).sin() * 0.10,
+                    side * 0.22 + (t * 1.1 + phase).sin() * 0.30,
+                    0.0,
+                ),
+        );
+    }
+    parts
+}
+
+/// Folha procedural (sem pacote): pinta os retângulos UV de cada
+/// parte com a cor dela + detalhe simples, no mesmo layout da folha
+/// clássica. Devolve RGBA 64×64 (camada do atlas).
+pub fn procedural_sheet(sheet: EntitySheet) -> Vec<u8> {
+    // Peças que usam esta folha (mobs e chefes): a folha procedural
+    // pinta exatamente os retângulos que o modelo amostra.
+    let parts: Vec<MobPart> = match sheet {
+        EntitySheet::Bed => {
+            let mut v = bed_parts(true);
+            v.extend(bed_parts(false));
+            v
+        }
+        EntitySheet::Chest => chest_parts(),
+        EntitySheet::EndCrystal => crystal_parts(),
+        EntitySheet::Dragon => dragon_parts(0.4),
+        EntitySheet::WitherBoss | EntitySheet::WitherArmor | EntitySheet::WitherInvulnerable => {
+            wither_parts(0.4, sheet)
+        }
+        _ => {
+            let (kind, profession) = match sheet {
+                EntitySheet::Pig => (MobKind::Pig, None),
+                EntitySheet::Sheep | EntitySheet::SheepFur => (MobKind::Sheep, None),
+                EntitySheet::Rabbit => (MobKind::Rabbit, None),
+                EntitySheet::Zombie => (MobKind::Zombie, None),
+                EntitySheet::PigZombie => (MobKind::PigZombie, None),
+                EntitySheet::VillagerNone => (MobKind::Villager, None),
+                EntitySheet::VillagerFarmer => (MobKind::Villager, Some(Profession::Farmer)),
+                EntitySheet::VillagerSmith => (MobKind::Villager, Some(Profession::Smith)),
+                EntitySheet::VillagerLibrarian => {
+                    (MobKind::Villager, Some(Profession::Librarian))
+                }
+                EntitySheet::VillagerCleric => (MobKind::Villager, Some(Profession::Cleric)),
+                EntitySheet::Golem => (MobKind::Golem, None),
+                EntitySheet::Enderman => (MobKind::Enderman, None),
+                EntitySheet::Spider => (MobKind::Spider, None),
+                EntitySheet::Blaze => (MobKind::Blaze, None),
+                EntitySheet::Ghast => (MobKind::Ghast, None),
+                _ => (MobKind::WitherSkeleton, None),
+            };
+            let mut params = MobModelParams::idle();
+            params.profession = profession;
+            params.age = 0.4;
+            mob_parts(kind, &params)
+        }
+    };
+    let (sw, sh) = sheet.size();
+    let mut canvas = vec![0u8; 64 * 64 * 4];
+    let mut put = |canvas: &mut Vec<u8>, x: i32, y: i32, color: [u8; 4]| {
+        if (0..64).contains(&x) && (0..64).contains(&y) {
+            let i = ((y * 64 + x) * 4) as usize;
+            canvas[i..i + 4].copy_from_slice(&color);
+        }
+    };
+    for part in &parts {
+        if let PartTex::Flat { sheet: part_sheet, rect, .. } = part.tex {
+            if part_sheet != sheet {
+                continue;
+            }
+            // Membrana procedural: triângulo com a diagonal da folha
+            // clássica (borda de ataque cheia, recorte atrás) e uma
+            // nervura clara na diagonal. Alfa 0 fora da forma.
+            let x0 = (rect[0] * 64.0 / sw).round() as i32;
+            let x1 = ((rect[0] + rect[2]) * 64.0 / sw).round() as i32;
+            let y0 = (rect[1] * 64.0 / sh).round() as i32;
+            let y1 = ((rect[1] + rect[3]) * 64.0 / sh).round() as i32;
+            let outer = rect[1] > 100.0;
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let u = (x - x0) as f32 / (x1 - x0).max(1) as f32;
+                    let v = (y - y0) as f32 / (y1 - y0).max(1) as f32;
+                    // v=0 é a borda de trás do retângulo na folha;
+                    // a forma clássica abre em direção à frente.
+                    let limit = if outer {
+                        0.25 + 0.75 * v
+                    } else {
+                        v
+                    };
+                    if u > limit {
+                        continue;
+                    }
+                    let rib = (u - limit).abs() < 0.07;
+                    let base = if rib {
+                        [120, 116, 130]
+                    } else {
+                        part.paint
+                    };
+                    put(&mut canvas, x, y, [base[0], base[1], base[2], 255]);
+                }
+            }
+            continue;
+        }
+        let PartTex::Sheet { sheet: part_sheet, uv, size, mirror } = part.tex else {
+            continue;
+        };
+        if part_sheet != sheet {
+            continue;
+        }
+        for face in 0..6 {
+            let (rx, ry, rw, rh, flip) = box_uv_rect(uv, size, mirror, face);
+            // Retângulo em px da folha -> px da camada 64×64.
+            let x0 = (rx * 64.0 / sw).round() as i32;
+            let x1 = ((rx + rw) * 64.0 / sw).round() as i32;
+            let y0 = (ry * 64.0 / sh).round() as i32;
+            let y1 = ((ry + rh) * 64.0 / sh).round() as i32;
+            let shade = match face {
+                0 => 1.06,
+                1 => 0.72,
+                2 => 1.0,
+                3 => 0.88,
+                4 => 0.94,
+                _ => 0.82,
+            };
+            let y_limit = if part.feature == Feature::Layer && face != 0 {
+                if face == 1 { y0 } else { y0 + ((y1 - y0) / 4).max(1) }
+            } else {
+                y1
+            };
+            for y in y0..y_limit {
+                for x in x0..x1 {
+                    // Ruído determinístico leve (lã, mais forte).
+                    let mut h = (x as u32).wrapping_mul(0x9E37_79B9)
+                        ^ (y as u32).wrapping_mul(0x85EB_CA6B)
+                        ^ (sheet as u32).wrapping_mul(0x27D4_EB2F);
+                    h ^= h >> 13;
+                    h = h.wrapping_mul(0x5BD1_E995);
+                    h ^= h >> 15;
+                    let amp = if part.feature == Feature::Wool { 0.16 } else { 0.06 };
+                    let n = 1.0 - amp / 2.0 + (h % 1000) as f32 / 1000.0 * amp;
+                    let f = shade * n;
+                    put(
+                        &mut canvas,
+                        x,
+                        y,
+                        [
+                            (part.paint[0] as f32 * f).clamp(0.0, 255.0) as u8,
+                            (part.paint[1] as f32 * f).clamp(0.0, 255.0) as u8,
+                            (part.paint[2] as f32 * f).clamp(0.0, 255.0) as u8,
+                            255,
+                        ],
+                    );
+                }
+            }
+            // Detalhe só na face da frente.
+            if face == 2 && part.feature != Feature::None && part.feature != Feature::Wool {
+                let w = (x1 - x0).max(1);
+                let hgt = (y1 - y0).max(1);
+                let dark = [30u8, 26, 26, 255];
+                let eye_y = y0 + hgt * 2 / 5;
+                let eye = |canvas: &mut Vec<u8>, put: &mut dyn FnMut(&mut Vec<u8>, i32, i32, [u8; 4]), ex: i32| {
+                    let ex = if flip { x1 - 1 - (ex - x0) } else { ex };
+                    // Olho 2px de altura + branco ao lado + sobrancelha
+                    // acima: rosto legível de longe, estilo vanilla
+                    // (antes 1px solto, sumia na foto).
+                    put(canvas, ex, eye_y, dark);
+                    put(canvas, ex, eye_y + 1, dark);
+                    if w >= 8 {
+                        let wx = ex + if flip { -1 } else { 1 };
+                        put(canvas, wx, eye_y, [245, 245, 245, 255]);
+                        put(canvas, wx, eye_y + 1, [245, 245, 245, 255]);
+                        let brow = [52u8, 38, 28, 255];
+                        put(canvas, ex, eye_y - 1, brow);
+                        put(canvas, wx, eye_y - 1, brow);
+                    }
+                };
+                match part.feature {
+                    Feature::GlowFace(glow) => {
+                        // Olhos grandes brilhantes + boca na mesma cor.
+                        let gy = y0 + hgt / 3;
+                        for ex in [x0 + w / 5, x0 + w * 3 / 5] {
+                            for dy in 0..(hgt / 4).max(1) {
+                                for dx in 0..(w / 5).max(1) {
+                                    let px = if flip { x1 - 1 - (ex + dx - x0) } else { ex + dx };
+                                    put(&mut canvas, px, gy + dy, [glow[0], glow[1], glow[2], 255]);
+                                }
+                            }
+                        }
+                        let my = y0 + hgt * 3 / 4;
+                        for x in (x0 + w / 3)..(x0 + w * 2 / 3) {
+                            put(&mut canvas, x, my, [glow[0], glow[1], glow[2], 255]);
+                        }
+                    }
+                    Feature::Eyes | Feature::Face => {
+                        if w <= 5 {
+                            eye(&mut canvas, &mut put, x0);
+                            eye(&mut canvas, &mut put, x1 - 1);
+                        } else {
+                            eye(&mut canvas, &mut put, x0 + w / 4);
+                            eye(&mut canvas, &mut put, x0 + w * 3 / 4 - 1);
+                        }
+                        if part.feature == Feature::Face {
+                            let my = y0 + hgt * 3 / 4;
+                            for x in (x0 + w / 3)..(x0 + w * 2 / 3) {
+                                put(&mut canvas, x, my, dark);
+                            }
+                        }
+                    }
+                    Feature::Snout => {
+                        put(&mut canvas, x0 + w / 4, y0 + hgt / 2, dark);
+                        put(&mut canvas, x0 + w * 3 / 4 - 1, y0 + hgt / 2, dark);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    // Objetos-entidade sem pacote, no mesmo layout da folha:
+    // cama ganha travesseiro branco na cabeceira (retângulo norte
+    // da caixa (0,0): x 6..22, faixa superior) e moldura de madeira
+    // nas laterais; baú ganha faixa escura na junção tampa/corpo;
+    // cristal: vidro externo vazado (só moldura), núcleo cheio.
+    match sheet {
+        EntitySheet::Bed => {
+            for y in 6..13 {
+                for x in 7..21 {
+                    put(&mut canvas, x, y, [238, 236, 230, 255]);
+                }
+            }
+            for y in 13..15 {
+                for x in 6..22 {
+                    put(&mut canvas, x, y, [120, 32, 26, 255]);
+                }
+            }
+        }
+        EntitySheet::Chest => {
+            // Junção tampa/corpo e borda da tampa em madeira escura.
+            for x in 0..56 {
+                put(&mut canvas, x, 14, [C_CHEST_DARK[0], C_CHEST_DARK[1], C_CHEST_DARK[2], 255]);
+                put(&mut canvas, x, 33, [C_CHEST_DARK[0], C_CHEST_DARK[1], C_CHEST_DARK[2], 255]);
+            }
+        }
+        EntitySheet::EndCrystal => {
+            // Vidro (metade esquerda da folha 128×64 -> x 0..32 na
+            // camada): apaga o miolo, deixa moldura clara.
+            for y in 0..32 {
+                for x in 0..32 {
+                    let border = x < 2 || x >= 30 || y < 2 || y >= 30;
+                    if !border {
+                        let i = ((y * 64 + x) * 4) as usize;
+                        canvas[i + 3] = 0;
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    // Variantes do wither sem pacote: armadura ganha faíscas
+    // douradas sobre o desenho; invulnerável clareia (carregando).
+    match sheet {
+        EntitySheet::WitherArmor => {
+            for y in 0..64usize {
+                for x in 0..64usize {
+                    let i = (y * 64 + x) * 4;
+                    let mut h = (x as u32).wrapping_mul(0x9E37_79B9)
+                        ^ (y as u32).wrapping_mul(0x85EB_CA6B);
+                    h ^= h >> 13;
+                    if canvas[i + 3] > 0 && h % 23 == 0 {
+                        canvas[i..i + 4].copy_from_slice(&[232, 204, 110, 255]);
+                    }
+                }
+            }
+        }
+        EntitySheet::WitherInvulnerable => {
+            for px in canvas.chunks_exact_mut(4) {
+                if px[3] > 0 {
+                    for c in px.iter_mut().take(3) {
+                        *c = ((*c as u16 * 3 + 255) / 4) as u8;
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+
+    canvas
+}

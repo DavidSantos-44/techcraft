@@ -1,0 +1,9578 @@
+//! Janela + GPU (winit + wgpu). Casca fina sobre o núcleo: câmera em
+//! primeira pessoa, movimento, survival (inventário, crafting, vida/fome,
+//! drops no mundo, modo criativo por tecla), streaming de chunks
+//! ao redor do jogador com geração **e meshing** em threads de trabalho
+//! (snapshot com borda, cancelamento por sequência, orçamento de upload
+//! por frame), buffers por seção de 16³ com frustum + occlusion culling
+//! conservador, presets gráficos Leve/Bonito/Ultra (tecla P; Bonito é o
+//! padrão para a GTX 1650, com shadow map do sol de 1024), tela de debug
+//! F3, texturas procedurais próprias em texture array, luz por bloco
+//! combinada com a hora do dia e a sombra no shader, céu com ciclo
+//! dia/noite, névoa casando com o céu e água/vidro translúcidos.
+//!
+//! Só compila com `--features render`. No Windows, wgpu usa Vulkan ou
+//! DirectX 12 — os dois funcionam na GTX 1650. Orçamento pensado para ela:
+//! buffers por seção (sem buffer gigante refeito a cada edição), teto de
+//! trabalhos em voo nas threads, orçamento de upload por frame e sombra
+//! modesta com PCF 4 taps — o resto do visual Bedrock/Dungeons vem do AO
+//! embutido no vértice, da cor vibrante e do céu, que custam quase nada.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Instant;
+
+use bytemuck::{Pod, Zeroable};
+use wgpu::util::DeviceExt;
+use winit::application::ApplicationHandler;
+use winit::dpi::LogicalSize;
+use winit::event::{
+    DeviceEvent, DeviceId, ElementState, MouseButton, MouseScrollDelta, WindowEvent,
+};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::keyboard::{KeyCode, PhysicalKey};
+use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
+
+use crate::block::{
+    belt_block, cable_tier, conduit_tier, door_info, facing_from_look, fluid_info, gear_block,
+    gearbox_block, is_anvil, is_bed, is_digital_device, is_fluid, is_kinetic_block, is_machine,
+    large_gear_block, piston_info, shaft_block, waterwheel_block, CRAFTING_CPU,
+    ELECTRIC_MOTOR, HAND_CRANK, HOPPER, MILLSTONE, MIXER, PRESS, SAW, STORAGE_CONTROLLER,
+    STORAGE_DRIVE, STORAGE_INTERFACE, STORAGE_TERMINAL,
+    shape_boxes, wheat_stage, BlockId, BED_FOOT, BUTTON_OFF, BUTTON_ON, CHEST,
+    CRAFTING_TABLE, DIRT, DOOR_LOWER_CLOSED, ENCHANTING_TABLE, FARMLAND, FURNACE, GLASS,
+    GRASS, LEVER_OFF, LEVER_ON, PLANKS, REDSTONE_WIRE,
+    SAPLING, STONE, STONE_SLAB_BOTTOM, STONE_STAIRS, SUGAR_CANE, TORCH,
+    WOOD_SLAB_BOTTOM, WOOD_STAIRS,
+};
+use crate::enchant::{
+    apply_enchant_option, bookshelf_power, enchant_options, is_enchantable, wear_anvil,
+    AnvilState, EnchantingState, ANVIL_MAX_COST,
+};
+use crate::fluid::{empty_bucket, fill_bucket, FluidSystem};
+use crate::building::{
+    bed_exists_near, bed_other_half, bed_spawn, door_other_half, lantern_placement,
+    lantern_supported, needs_floor_support, place_bed, place_door, slab_placement,
+    stairs_placement, toggle_door, toggle_gate, toggle_trapdoor, trapdoor_placement,
+    try_merge_slab, try_sleep, SleepResult, SLEEP_MONSTER_RADIUS,
+};
+use crate::audio::{material_for_block, AudioEngine, MobVoice, Sound};
+use crate::redstone::Redstone;
+use crate::storage::{shift_transfer, ChestState};
+use crate::crafting::{recipes, CraftingGrid, Recipe};
+use crate::dimension::{
+    create_portal, extinguish_broken_portals, find_existing_portal, ignite_portal,
+    player_in_portal, travel_target, Dimension, DimensionState, PortalTravel,
+};
+use crate::drops::{split_xp_orbs, update_drops, update_xp_orbs, DroppedItem, XpOrb};
+use crate::alchemy::{
+    apply_potion_to_mob, apply_potion_to_player, is_bottle, is_brewing_ingredient, potion_spec,
+    splash_factor, splash_targets, BrewingStandState, EffectKind, PotionKind,
+    DRINK_SECS, SPLASH_RADIUS,
+};
+use crate::farming::{
+    can_plant_cane, cane_supported, needs_support, plant_crop, plant_seeds, random_tick,
+    till, FarmRng,
+};
+use crate::furnace::{is_fuel, smelt_recipe, FurnaceState};
+use crate::endgame::{
+    build_exit_portal, chorus_teleport_target, crystal_explosion_damage, crystal_index_at,
+    crystal_positions, eye_throw_velocity, infernal_fortress_center, insert_eye, locator_hint,
+    activate_outer_island_chests, nearest_stronghold, player_in_final_portal, ray_hit_aabb,
+    step_projectile, update_dragon,
+    EndgameState, Projectile, ProjectileEvent, ProjectileKind, DRAGON_XP, FINAL_ARRIVAL,
+};
+use crate::mobs::{
+    aggro_endermen_by_look, apply_mob_hits, nearest_mob_hit, update_mobs_weather, Mob, MobKind,
+    Spawner,
+};
+use crate::ecossistema::{Ambiente, Cause as EcoCause, ClienteEco, Projecao};
+use crate::beacon::{
+    beacon_amplifier, beacon_covers, beacon_duration, beacon_effect_min_level, beacon_level,
+    beacon_range, is_beacon_payment, BeaconState, BEACON_EFFECTS,
+};
+use crate::flight::{elytra_usable, ROCKET_BOOST_SECS};
+use crate::structures::{activate_structures, nearest_structure, StructureState};
+use crate::wither::{
+    detect_summon, pick_target, update_wither, wither_blast_radius, WitherBoss, WitherTarget,
+    WITHER_EFFECT_SECS, WITHER_XP,
+};
+use crate::weather::{exposed_to_sky, precipitation_at, rain_fill_cauldron, Precipitation, Weather, WeatherKind};
+use crate::village::{
+    activate_villages, effective_cost, execute_trade, level_name, nearest_village, trade_offers,
+    VillageState,
+};
+use crate::item::{
+    attack_damage, Inventory, ItemRegistry, ItemStack, ITEM_BUCKET, ITEM_CHORUS_FRUIT,
+    ITEM_BLAZE_POWDER, ITEM_CARROT, ITEM_COPPER_WIRE, ITEM_ENDER_PEARL, ITEM_EYE_OF_ENDER,
+    ITEM_ELYTRA, ITEM_FIREWORK_ROCKET, ITEM_FLINT_AND_STEEL, ITEM_GLASS_BOTTLE, ITEM_LAPIS,
+    ITEM_LAVA_BUCKET, ITEM_MELON_SEEDS, ITEM_NETHER_STAR,
+    ITEM_NETHER_WART, ITEM_SEEDS, ITEM_WATER_BOTTLE, ITEM_WATER_BUCKET,
+};
+use crate::tech::{
+    cable_def, face_index, insert_into_slot, machine_accepts_input, placed_tier_for_item,
+    MachineKind,
+    TechState,
+};
+use crate::survival::{
+    block_drops, block_xp_drop, damage_held_tool, fall_damage, Breaking, GameMode,
+    SurvivalState,
+};
+use crate::jobs::{GenerationPool, MeshJobResult, MeshPool};
+use crate::math::light_space_matrix;
+use crate::meshing::ChunkSnapshot;
+use crate::occlusion::{
+    visible_sections, Connectivity, SectionPos, VisibleCache, SECTIONS_PER_CHUNK,
+};
+use crate::perf::{
+    CpuStages, DebugInfo, FpsMeter, GraphicsPreset, GraphicsSettings, SamplerConfig,
+    SamplerFilter, ShadowCache,
+};
+use crate::shaders::{HUD_SHADER, SHADER, SHADOW_SHADER, SKY_SHADER};
+use crate::anim::{crack_stage, drop_pose, mob_pose_phase, ParticleSystem, ViewmodelAnim};
+use crate::math::{mat_mul, perspective, view_matrix, Frustum};
+use crate::chunk::ChunkPos;
+use crate::digital::{cell_tier_for_item, is_storable, Pattern};
+use crate::kinetic::{belt_item_local, kinetic_recipe, visual_boxes, KineticKind};
+use crate::hud::{
+    anvil_hit_test, anvil_layout, build_anvil_ui, build_chest_ui, build_cpu_ui,
+    build_creative_ui, build_debug_overlay, build_enchant_ui, build_furnace_ui,
+    build_inventory_ui,
+    brewing_hit_test, brewing_layout, build_boss_bar, build_brewing_ui, build_effect_hud,
+    build_air_hud, build_machine_ui, build_survival_hud_timed, build_terminal_ui,
+    build_trade_ui, chest_hit_test, classify_icon,
+    chest_layout, creative_catalog, creative_clamp_page, creative_filter, creative_hit_test,
+    creative_layout, creative_page_range, creative_pages,
+    cpu_hit_test, cpu_layout, enchant_hit_test, enchant_layout, furnace_hit_test,
+    furnace_layout, inventory_hit_test, inventory_layout, terminal_hit_test, terminal_layout,
+    trade_hit_test, trade_layout,
+    AnvilHit, ArmorKindHint, BrewingHit, ChestHit, CpuHit, CpuPatternView, CreativeHit,
+    EffectView,
+    EnchantHit, IconHints, IconKind, ToolKindHint,
+    EnchantOptionView, FurnaceHit, HudVertex, SlotView, TerminalEntryView, TerminalHit,
+    TerminalScroll, TradeHit,
+    TradeOfferView, UiHit,
+};
+use crate::math::{Aabb, IVec3, Vec3};
+use crate::meshing::{affected_chunks, Mesh};
+use crate::physics::Player;
+use crate::raycast::raycast;
+use crate::save;
+use crate::sky::DayCycle;
+use crate::streaming::{ChunkStreamer, StreamConfig};
+use crate::world::World;
+use crate::keys::{
+    drop_stack_pressed, should_capture_pointer, sneak_pressed, sprint_pressed, ui_shift_pressed,
+    DoubleTap, ModKey,
+};
+use crate::shell::{MenuNav, Settings, WorldEntry, GAME_TITLE};
+
+mod shell_ui;
+use shell_ui::{LoadingState, PendingAction, ShellScreen};
+
+const SEED: u64 = 20261212;
+const SAVE_PATH: &str = "mundo.dvxl";
+/// Paleta do criativo: slot vazio da hotbar coloca este bloco sem consumir.
+/// Páginas da paleta do criativo (tecla V alterna): página 0 é a de
+/// construção de sempre; página 1 é a tech unificada, para testar a
+/// linha sem craftar tudo no survival. Máquina colocada pela paleta
+/// entra em baixa voltagem (o tier médio vem do item craftado).
+const CREATIVE_PALETTES: [[BlockId; 9]; 9] = [
+    [
+        PLANKS,
+        STONE,
+        GLASS,
+        TORCH,
+        CHEST,
+        BED_FOOT,
+        DOOR_LOWER_CLOSED,
+        REDSTONE_WIRE,
+        crate::block::OBSIDIAN,
+    ],
+    [
+        crate::block::GENERATOR,
+        crate::block::BATTERY,
+        crate::block::CRUSHER,
+        crate::block::ELECTRIC_FURNACE,
+        crate::block::COMPRESSOR,
+        crate::block::CABLE,
+        crate::block::CONDUIT,
+        crate::block::cable_block(1),
+        crate::block::conduit_block(1),
+    ],
+    // Página 2: armazenamento digital (célula é item, não bloco:
+    // crafta ou pega do inventário; o resto da rede está aqui).
+    [
+        STORAGE_CONTROLLER,
+        STORAGE_DRIVE,
+        STORAGE_TERMINAL,
+        STORAGE_INTERFACE,
+        CRAFTING_CPU,
+        crate::block::CONDUIT,
+        crate::block::GENERATOR,
+        crate::block::BATTERY,
+        crate::block::CABLE,
+    ],
+    // Página 3: cinética — fontes e transmissão. Eixo/engrenagem/caixa
+    // pegam o eixo da face clicada; roda d'água idem (horizontal).
+    [
+        crate::block::WATERWHEEL,
+        HAND_CRANK,
+        ELECTRIC_MOTOR,
+        crate::block::SHAFT,
+        crate::block::GEAR,
+        crate::block::LARGE_GEAR,
+        crate::block::GEARBOX,
+        crate::block::BATTERY,
+        crate::block::GENERATOR,
+    ],
+    // Página 4: cinética — máquinas, correia (anda para onde você
+    // olha) e funil.
+    [
+        MILLSTONE,
+        PRESS,
+        MIXER,
+        SAW,
+        crate::block::BELT,
+        HOPPER,
+        CHEST,
+        crate::block::SHAFT,
+        HAND_CRANK,
+    ],
+    // Página 5: vila — estações de trabalho dos aldeões e caminho.
+    [
+        crate::block::COMPOSTER,
+        crate::block::GRINDSTONE,
+        crate::block::LECTERN,
+        crate::block::BREWING_STAND,
+        crate::block::DIRT_PATH,
+        CHEST,
+        BED_FOOT,
+        DOOR_LOWER_CLOSED,
+        TORCH,
+    ],
+    // Página 6: dimensão final/progressão (moldura vazia para montar
+    // portal de teste; olho/pérola são itens craftados).
+    [
+        crate::block::STONE_BRICKS,
+        crate::block::VOID_STONE,
+        crate::block::FINAL_FRAME,
+        crate::block::END_CRYSTAL,
+        crate::block::INFERNAL_BRICKS,
+        crate::block::BLAZE_SPAWNER,
+        crate::block::CHORUS_STEM,
+        crate::block::DRAGON_EGG,
+        crate::block::OBSIDIAN,
+    ],
+    // Página 7: biomas/clima/estruturas (neve, cacto, madeiras de
+    // bioma, arenito, TNT, placa, caldeirão, musgo).
+    [
+        crate::block::SNOW_BLOCK,
+        crate::block::CACTUS,
+        crate::block::SPRUCE_LOG,
+        crate::block::JUNGLE_LOG,
+        crate::block::ACACIA_LOG,
+        crate::block::SANDSTONE,
+        crate::block::TNT,
+        crate::block::PRESSURE_PLATE,
+        crate::block::CAULDRON,
+    ],
+    // Página 8: chefe wither/farol (montar T e pirâmide sem farmar;
+    // estrela/élitros/foguete são itens craftados/encontrados).
+    [
+        crate::block::SOUL_SAND,
+        crate::block::WITHER_SKULL,
+        crate::block::BEACON,
+        crate::block::IRON_BLOCK,
+        crate::block::GOLD_BLOCK,
+        crate::block::DIAMOND_BLOCK,
+        crate::block::EMERALD_BLOCK,
+        CHEST,
+        crate::block::OBSIDIAN,
+    ],
+];
+
+/// Configuração do jogo: preset gráfico (P alterna Leve/Bonito/Ultra,
+/// +/- ajusta o raio por cima do preset) + orçamentos de streaming.
+#[derive(Clone, Copy)]
+struct Config {
+    preset: GraphicsPreset,
+    /// Raio de chunks ativos (vem do preset; +/- sobrescreve).
+    radius: i32,
+    /// Teto de chunks gerando ao mesmo tempo nas threads de trabalho.
+    load_budget: usize,
+    /// Chunks prontos inseridos no mundo por frame (relight + fila de mesh).
+    insert_budget: usize,
+    /// Duração do dia completo, em segundos.
+    day_length_secs: f32,
+}
+
+impl Config {
+    fn settings(&self) -> GraphicsSettings {
+        self.preset.settings()
+    }
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        let preset = GraphicsPreset::default(); // Bonito, alvo da GTX 1650
+        Self {
+            preset,
+            radius: preset.settings().radius,
+            load_budget: 8,
+            insert_budget: 4,
+            day_length_secs: 600.0,
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct GpuVertex {
+    position: [f32; 3],
+    normal: [f32; 3],
+    color: [f32; 4],
+    uv: [f32; 2],
+    tile: u32,
+    light: [f32; 2],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct GpuHudVertex {
+    position: [f32; 2],
+    color: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct Uniforms {
+    mvp: [[f32; 4]; 4],
+    /// View-projection da luz do sol (shadow map).
+    light_mvp: [[f32; 4]; 4],
+    /// xyz = câmera, w = início da névoa (blocos).
+    camera_pos: [f32; 4],
+    /// rgb = cor da névoa (= cor do céu), w = fim da névoa (blocos).
+    fog_color: [f32; 4],
+    /// rgb = multiplicador de luz do ciclo dia/noite, w = saturação.
+    light_color: [f32; 4],
+    /// xyz = direção para o sol, w = tempo em segundos (anima o portal).
+    sun_dir: [f32; 4],
+    /// x = sombra ligada (0/1), y = tamanho do texel (UV), z = força,
+    /// w = bias de profundidade.
+    shadow_params: [f32; 4],
+    /// x = amplitude do vento (preset), y = exposição, z/w reservados.
+    anim_params: [f32; 4],
+}
+
+/// Uniforms do céu (SKY_SHADER): gradiente, sol/lua/estrelas/nuvens.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct SkyUniforms {
+    cam_right: [f32; 4],
+    cam_up: [f32; 4],
+    cam_forward: [f32; 4],
+    sun_dir: [f32; 4],
+    horizon_color: [f32; 4],
+    zenith_color: [f32; 4],
+    sun_color: [f32; 4],
+    cloud_color: [f32; 4],
+    /// x = fase da lua, y = neblina de vale, zw = vento do campo (v11).
+    ambience: [f32; 4],
+}
+
+type BufferPair = (wgpu::Buffer, wgpu::Buffer, u32);
+
+#[derive(Default)]
+struct SectionBuffers {
+    opaque: Option<BufferPair>,
+    transparent: Option<BufferPair>,
+    quads: usize,
+}
+
+/// Buffers de um chunk divididos por seção de 16³, com a conectividade
+/// do occlusion culling calculada junto com a mesh na thread.
+struct ChunkBuffers {
+    sections: Vec<SectionBuffers>,
+    connectivity: [Connectivity; SECTIONS_PER_CHUNK],
+}
+
+/// Contadores do último desenho, para a tela de debug F3.
+#[derive(Clone, Copy, Debug, Default)]
+struct DrawStats {
+    chunks_drawn: usize,
+    sections_drawn: usize,
+    sections_total: usize,
+    quads_drawn: usize,
+    shadow_sections: usize,
+    shadow_quads: usize,
+    hud_vertices: usize,
+    entity_vertices: usize,
+}
+
+struct Gfx {
+    window: Arc<Window>,
+    surface: wgpu::Surface<'static>,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    config: wgpu::SurfaceConfiguration,
+    pipeline: wgpu::RenderPipeline,
+    transparent_pipeline: wgpu::RenderPipeline,
+    hud_pipeline: wgpu::RenderPipeline,
+    shadow_pipeline: wgpu::RenderPipeline,
+    sky_pipeline: wgpu::RenderPipeline,
+    sky_uniform_buffer: wgpu::Buffer,
+    sky_bind_group: wgpu::BindGroup,
+    /// Mão/item em primeira pessoa (viewmodel), refeito por frame.
+    viewmodel_buffer: wgpu::Buffer,
+    uniform_buffer: wgpu::Buffer,
+    shadow_uniform_buffer: wgpu::Buffer,
+    /// Uniforms próprios da mão/item. NUNCA reutilizar o
+    /// `uniform_buffer` do mundo para o viewmodel: `queue.write_buffer`
+    /// não entra no encoder, ele é executado antes do próximo
+    /// `submit` — escrever os uniforms da mão no buffer do mundo
+    /// depois de gravar o passe do mundo faz o mundo inteiro ser
+    /// desenhado com a projeção da mão (câmera na origem, far 10):
+    /// o terreno some e só aparece uma faixa de geometria perto da
+    /// origem no topo da tela (bug real de 2026-12-12).
+    viewmodel_uniform_buffer: wgpu::Buffer,
+    bind_group: wgpu::BindGroup,
+    viewmodel_bind_group: wgpu::BindGroup,
+    shadow_bind_group: wgpu::BindGroup,
+    bind_layout: wgpu::BindGroupLayout,
+    #[allow(dead_code)] // guardado para recriar o bind group se precisar
+    shadow_bind_layout: wgpu::BindGroupLayout,
+    atlas_view: wgpu::TextureView,
+    shadow_view: wgpu::TextureView,
+    shadow_resolution: u32,
+    depth_view: wgpu::TextureView,
+    chunks: HashMap<ChunkPos, ChunkBuffers>,
+    /// Sobe a cada upload/remoção/limpeza de chunk: invalida o cache
+    /// de occlusion e o shadow map (casters/conectividade mudaram).
+    chunk_version: u64,
+    /// Cache do shadow map (ver perf::ShadowCache).
+    shadow_cache: ShadowCache,
+    /// Scratch reusado p/ converter vértices de HUD sem alocar/frame.
+    hud_scratch: Vec<GpuHudVertex>,
+    hud_buffer: wgpu::Buffer,
+    /// Cubos dos itens dropados, refeitos por frame (poucos, baratos).
+    entity_buffer: wgpu::Buffer,
+    /// Frames apresentados; o primeiro vai para o jogo.log (prova de
+    /// que a GPU desenhou, nao so inicializou).
+    frames_presented: u64,
+}
+
+const ENTITY_CAPACITY: usize = 65536; // drops + orbes + mobs + partículas (600x36 vértices no Bonito)
+
+// HUD + texto F3. Com pacote externo, cada ícone 16×16 vira até
+// 256 quads (1536 vértices): baú cheio (63 slots) passa de 98 mil,
+// então o teto antigo de 65536 truncava a tela. 262144 vértices
+// são ~6 MB de buffer, folga de sobra na GTX 1650.
+const HUD_CAPACITY: usize = 262144;
+
+impl Gfx {
+    /// Tenta os backends em ordem segura, registrando cada tentativa no
+    /// jogo.log: DX12, depois Vulkan, depois OpenGL/GL. Antes era
+    /// `Backends::all()` + `expect`: o wgpu escolhia sozinho e qualquer
+    /// falha (adapter, device, shader/pipeline no backend escolhido)
+    /// derrubava o processo com a janela branca, sem chance de tentar
+    /// o próximo backend nem de deixar rastro.
+    fn new(window: Arc<Window>) -> Result<Self, String> {
+        let attempts: [(&str, wgpu::Backends); 3] = [
+            ("DX12", wgpu::Backends::DX12),
+            ("Vulkan", wgpu::Backends::VULKAN),
+            ("OpenGL/GL", wgpu::Backends::GL),
+        ];
+        let mut errors: Vec<String> = Vec::new();
+        for (name, backends) in attempts {
+            crate::diag::set_stage(&format!("gpu: tentando backend {name}"));
+            let window_clone = window.clone();
+            // Panic de driver/wgpu num backend nao pode impedir tentar
+            // o proximo: captura, registra (o panic hook ja gravou) e segue.
+            let attempt = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                Self::try_new(window_clone, name, backends)
+            }));
+            match attempt {
+                Ok(Ok(gfx)) => {
+                    crate::diag::info(&format!("gpu: backend {name} funcionou"));
+                    return Ok(gfx);
+                }
+                Ok(Err(e)) => {
+                    crate::diag::warn(&format!("gpu: backend {name} falhou: {e}"));
+                    errors.push(format!("{name}: {e}"));
+                }
+                Err(payload) => {
+                    let msg = if let Some(s) = payload.downcast_ref::<&str>() {
+                        s.to_string()
+                    } else if let Some(s) = payload.downcast_ref::<String>() {
+                        s.clone()
+                    } else {
+                        "panic sem mensagem".to_string()
+                    };
+                    crate::diag::warn(&format!(
+                        "gpu: backend {name} deu panic ({msg}); tentando o proximo"
+                    ));
+                    errors.push(format!("{name}: panic: {msg}"));
+                }
+            }
+        }
+        Err(format!(
+            "nenhum backend grafico funcionou neste PC. Tentativas:\n{}",
+            errors.join("\n")
+        ))
+    }
+
+    fn try_new(
+        window: Arc<Window>,
+        backend_name: &str,
+        backends: wgpu::Backends,
+    ) -> Result<Self, String> {
+        let size = window.inner_size();
+        crate::diag::info(&format!(
+            "gpu[{backend_name}]: janela {}x{}, criando instancia",
+            size.width, size.height
+        ));
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends,
+            ..Default::default()
+        });
+        let surface = instance
+            .create_surface(window.clone())
+            .map_err(|e| format!("criar surface: {e}"))?;
+        crate::diag::info(&format!("gpu[{backend_name}]: surface criada, pedindo adapter"));
+
+        // GPU dedicada primeiro; se nao vier, integrada; por ultimo o
+        // adapter de software, so para o jogo abrir e diagnosticar.
+        let mut adapter = None;
+        for (label, power, fallback) in [
+            ("alta performance", wgpu::PowerPreference::HighPerformance, false),
+            ("baixo consumo", wgpu::PowerPreference::LowPower, false),
+            ("software (fallback)", wgpu::PowerPreference::LowPower, true),
+        ] {
+            let found = pollster::block_on(instance.request_adapter(
+                &wgpu::RequestAdapterOptions {
+                    power_preference: power,
+                    compatible_surface: Some(&surface),
+                    force_fallback_adapter: fallback,
+                },
+            ));
+            match found {
+                Some(a) => {
+                    crate::diag::info(&format!(
+                        "gpu[{backend_name}]: adapter obtido ({label})"
+                    ));
+                    adapter = Some(a);
+                    break;
+                }
+                None => crate::diag::warn(&format!(
+                    "gpu[{backend_name}]: nenhum adapter de {label}"
+                )),
+            }
+        }
+        let adapter = adapter.ok_or_else(|| "nenhuma GPU compativel encontrada".to_string())?;
+        let info = adapter.get_info();
+        crate::diag::info(&format!(
+            "gpu[{backend_name}]: adapter nome={:?} backend={:?} tipo={:?} vendor=0x{:04x} device=0x{:04x} driver={:?} driver_info={:?}",
+            info.name, info.backend, info.device_type, info.vendor, info.device,
+            info.driver, info.driver_info
+        ));
+        let adapter_limits = adapter.limits();
+        crate::diag::info(&format!(
+            "gpu[{backend_name}]: limites max_texture_array_layers={} max_texture_dimension_2d={} max_buffer_size={} max_bind_groups={}",
+            adapter_limits.max_texture_array_layers,
+            adapter_limits.max_texture_dimension_2d,
+            adapter_limits.max_buffer_size,
+            adapter_limits.max_bind_groups
+        ));
+        if adapter_limits.max_texture_array_layers < crate::texture::ATLAS_LAYERS + 256 {
+            return Err(format!(
+                "adapter suporta so {} camadas de texture array; o atlas precisa de {}",
+                adapter_limits.max_texture_array_layers,
+                crate::texture::ATLAS_LAYERS
+            ));
+        }
+
+        // Limites do proprio adapter, nao os padroes do wgpu: pedir
+        // limite acima do que um backend (ex.: GL) suporta faz o
+        // request_device falhar mesmo com GPU boa no outro backend.
+        let (device, queue) = pollster::block_on(adapter.request_device(
+            &wgpu::DeviceDescriptor {
+                label: Some("jogo-voxel"),
+                required_features: wgpu::Features::empty(),
+                required_limits: adapter_limits,
+                memory_hints: wgpu::MemoryHints::default(),
+            },
+            None,
+        ))
+        .map_err(|e| format!("criar device wgpu: {e}"))?;
+        crate::diag::info(&format!("gpu[{backend_name}]: device criado"));
+
+        // Erro de validacao do wgpu nao pode virar panic silencioso:
+        // registra no jogo.log e o jogo tenta seguir / o proximo backend.
+        device.on_uncaptured_error(Box::new(|error| {
+            crate::diag::error(&format!("gpu: erro nao capturado do wgpu: {error}"));
+        }));
+        device.set_device_lost_callback(|reason, message| {
+            crate::diag::error(&format!(
+                "gpu: device perdido ({reason:?}): {message}"
+            ));
+        });
+        // Escopos de erro cobrem shaders/pipelines/texturas abaixo: se
+        // este backend rejeitar algo, a tentativa falha com o motivo
+        // registrado e o proximo backend entra, em vez de fechar tudo.
+        device.push_error_scope(wgpu::ErrorFilter::Validation);
+        device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+
+        let caps = surface.get_capabilities(&adapter);
+        crate::diag::info(&format!(
+            "gpu[{backend_name}]: surface formatos={:?} alpha={:?} present={:?}",
+            caps.formats, caps.alpha_modes, caps.present_modes
+        ));
+        let format = caps
+            .formats
+            .iter()
+            .copied()
+            .find(|f| f.is_srgb())
+            .or_else(|| caps.formats.first().copied())
+            .ok_or_else(|| "surface sem nenhum formato compativel".to_string())?;
+        let alpha_mode = caps
+            .alpha_modes
+            .first()
+            .copied()
+            .unwrap_or(wgpu::CompositeAlphaMode::Auto);
+        let present_mode = if caps.present_modes.contains(&wgpu::PresentMode::AutoVsync) {
+            wgpu::PresentMode::AutoVsync
+        } else if caps.present_modes.contains(&wgpu::PresentMode::Fifo) {
+            wgpu::PresentMode::Fifo
+        } else {
+            caps.present_modes
+                .first()
+                .copied()
+                .unwrap_or(wgpu::PresentMode::AutoVsync)
+        };
+        let config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format,
+            width: size.width.max(1),
+            height: size.height.max(1),
+            present_mode,
+            alpha_mode,
+            view_formats: vec![],
+            desired_maximum_frame_latency: 2,
+        };
+        crate::diag::info(&format!(
+            "gpu[{backend_name}]: configurando surface {}x{} formato={format:?} alpha={alpha_mode:?} present={present_mode:?}",
+            config.width, config.height
+        ));
+        surface.configure(&device, &config);
+        crate::diag::set_stage(&format!(
+            "gpu[{backend_name}]: criando shaders, atlas e pipelines"
+        ));
+
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("voxel"),
+            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+        });
+        let hud_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("hud"),
+            source: wgpu::ShaderSource::Wgsl(HUD_SHADER.into()),
+        });
+        let shadow_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("sombra-sol"),
+            source: wgpu::ShaderSource::Wgsl(SHADOW_SHADER.into()),
+        });
+        let sky_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("ceu"),
+            source: wgpu::ShaderSource::Wgsl(SKY_SHADER.into()),
+        });
+        let sky_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("uniforms-ceu"),
+            size: std::mem::size_of::<SkyUniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let sky_bind_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("ceu-layout"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        let sky_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("ceu-bind"),
+            layout: &sky_bind_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: sky_uniform_buffer.as_entire_binding(),
+            }],
+        });
+        let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("uniforms"),
+            size: std::mem::size_of::<Uniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let shadow_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("uniforms-sombra"),
+            size: std::mem::size_of::<Uniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        // Buffer separado para os uniforms da mão/item (ver o campo
+        // `viewmodel_uniform_buffer`): compartilhar o do mundo quebra
+        // o passe do mundo inteiro por causa da ordem do write_buffer.
+        let viewmodel_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("uniforms-viewmodel"),
+            size: std::mem::size_of::<Uniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        // Atlas procedural próprio: texture array 16x16, um tile por
+        // camada, mipmaps gerados em CPU (texture.rs). Amostragem com
+        // repetição para o UV em unidades de bloco do greedy meshing.
+        // Atlas procedural + pacote de texturas externo local, se o
+        // David colocou um ao lado do executável (texpack.rs: nada
+        // de asset de terceiros embutido; sem pacote, procedural).
+        // Dados/modelos vanilla do arquivo do David: bake uma vez na
+        // abertura, antes do primeiro frame (log de cobertura no
+        // jogo.log). Sem arquivo, tudo próprio.
+        let _ = crate::vanilla_data::global();
+        let mut atlas_data = crate::texture::generate_atlas();
+        let pack_tiles = crate::texpack::apply_to_atlas(&mut atlas_data);
+        if pack_tiles > 0 {
+            crate::diag::info(&format!(
+                "atlas: {pack_tiles} tiles do pacote externo (resto procedural)"
+            ));
+        }
+        // Camadas extras de sprite dos itens (viewmodel extrudado):
+        // construídas uma vez aqui, com o atlas já montado (pacote
+        // do David aplicado), e anexadas depois das camadas normais.
+        let sprite_atlas = crate::viewmodel::inicializar_sprite_atlas(&atlas_data);
+        let total_layers = sprite_atlas.total_camadas();
+        atlas_data.extend_from_slice(&sprite_atlas.camadas);
+        crate::diag::info(&format!(
+            "viewmodel: {} sprites extrudados em cache ({} camadas de atlas)",
+            sprite_atlas.itens.len(),
+            total_layers
+        ));
+        let atlas_texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("atlas-procedural"),
+            size: wgpu::Extent3d {
+                width: crate::texture::TILE_SIZE,
+                height: crate::texture::TILE_SIZE,
+                depth_or_array_layers: total_layers,
+            },
+            mip_level_count: crate::texture::MIP_LEVELS,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        for tile in 0..total_layers as u16 {
+            for level in 0..crate::texture::MIP_LEVELS {
+                let (side, data) = crate::texture::tile_mip(&atlas_data, tile, level);
+                queue.write_texture(
+                    wgpu::ImageCopyTexture {
+                        texture: &atlas_texture,
+                        mip_level: level,
+                        origin: wgpu::Origin3d { x: 0, y: 0, z: tile as u32 },
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    &data,
+                    wgpu::ImageDataLayout {
+                        offset: 0,
+                        bytes_per_row: Some(side * 4),
+                        rows_per_image: Some(side),
+                    },
+                    wgpu::Extent3d { width: side, height: side, depth_or_array_layers: 1 },
+                );
+            }
+        }
+        let atlas_view = atlas_texture.create_view(&wgpu::TextureViewDescriptor {
+            label: Some("atlas-procedural"),
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..Default::default()
+        });
+        // ATENCAO (causa da janela branca de 2026-12-12): anisotropia
+        // maior que 1 com filtro Nearest e invalido no wgpu e derruba
+        // o processo. A configuracao vem de perf.rs, testada sem GPU.
+        let atlas_sampler =
+            Self::make_atlas_sampler(&device, GraphicsPreset::default().settings());
+
+        // Shadow map do sol (preset Bonito = 1024; Leve desliga no
+        // uniform, Ultra sobe para 2048 via apply_graphics_settings).
+        let shadow_resolution = GraphicsPreset::default().settings().shadow_resolution;
+        let shadow_view = Self::make_shadow_view(&device, shadow_resolution.max(256));
+        let shadow_sampler =
+            Self::make_shadow_sampler(&device, GraphicsPreset::default().settings());
+
+        let bind_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: None,
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+                    count: None,
+                },
+            ],
+        });
+        let shadow_bind_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("sombra-layout"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &bind_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&atlas_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&atlas_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&shadow_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::Sampler(&shadow_sampler),
+                },
+            ],
+        });
+        // Mesmo layout/atlas/sombra do mundo, só troca o buffer de
+        // uniforms: é isso que isola a projeção da mão da do mundo.
+        let viewmodel_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("viewmodel-bind"),
+            layout: &bind_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: viewmodel_uniform_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&atlas_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&atlas_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&shadow_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::Sampler(&shadow_sampler),
+                },
+            ],
+        });
+        let shadow_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("sombra-bind"),
+            layout: &shadow_bind_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: shadow_uniform_buffer.as_entire_binding(),
+            }],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: None,
+            bind_group_layouts: &[&bind_layout],
+            push_constant_ranges: &[],
+        });
+
+        let vertex_layout = wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<GpuVertex>() as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &wgpu::vertex_attr_array![
+                0 => Float32x3, 1 => Float32x3, 2 => Float32x4,
+                3 => Float32x2, 4 => Uint32, 5 => Float32x2
+            ],
+        };
+        let make_world_pipeline = |label: &str,
+                                   blend: wgpu::BlendState,
+                                   depth_write: bool,
+                                   cull: Option<wgpu::Face>| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: "vs_main",
+                    compilation_options: Default::default(),
+                    buffers: &[vertex_layout.clone()],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: "fs_main",
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: Some(blend),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    front_face: wgpu::FrontFace::Ccw,
+                    cull_mode: cull,
+                    ..Default::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: wgpu::TextureFormat::Depth32Float,
+                    depth_write_enabled: depth_write,
+                    depth_compare: wgpu::CompareFunction::Less,
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: Default::default(),
+                multiview: None,
+                cache: None,
+            })
+        };
+        let pipeline =
+            make_world_pipeline("voxel-opaco", wgpu::BlendState::REPLACE, true, Some(wgpu::Face::Back));
+        // Translúcido: blend, sem escrever profundidade (senão a água esconde
+        // o que está atrás dela), sem cull (ver a superfície de baixo também).
+        let transparent_pipeline =
+            make_world_pipeline("voxel-translucido", wgpu::BlendState::ALPHA_BLENDING, false, None);
+
+        let hud_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("hud"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &hud_shader,
+                entry_point: "vs_hud",
+                compilation_options: Default::default(),
+                buffers: &[wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<GpuHudVertex>() as u64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x4],
+                }],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &hud_shader,
+                entry_point: "fs_hud",
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: false,
+                depth_compare: wgpu::CompareFunction::Always,
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            multiview: None,
+            cache: None,
+        });
+
+        // Céu: triângulo fullscreen sem buffer, DEPOIS dos opacos, sem
+        // escrever profundidade (z=1, LessEqual): só passa onde a
+        // profundidade continua no fundo (1.0), ou seja, só nos pixels
+        // de céu visível. Antes era Always desenhado primeiro e o fbm
+        // das nuvens rodava na tela inteira, inclusive atrás do mundo
+        // — custo fullscreen à toa que pesou no FPS do Bonito.
+        let sky_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("ceu-layout-pipeline"),
+            bind_group_layouts: &[&sky_bind_layout],
+            push_constant_ranges: &[],
+        });
+        let sky_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("ceu"),
+            layout: Some(&sky_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &sky_shader,
+                entry_point: "vs_sky",
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &sky_shader,
+                entry_point: "fs_sky",
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState::REPLACE),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: false,
+                depth_compare: wgpu::CompareFunction::LessEqual,
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            multiview: None,
+            cache: None,
+        });
+
+        // Pipeline só de profundidade para o shadow map: mesmo buffer de
+        // vértices das seções (só a posição é lida), sem fragmento.
+        let shadow_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("sombra-layout-pipeline"),
+                bind_group_layouts: &[&shadow_bind_layout],
+                push_constant_ranges: &[],
+            });
+        let shadow_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("sombra-sol"),
+            layout: Some(&shadow_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shadow_shader,
+                entry_point: "vs_shadow",
+                compilation_options: Default::default(),
+                buffers: &[wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<GpuVertex>() as u64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    // Posição + tile (offset 48 no GpuVertex): a sombra
+                    // das folhas balança com o mesmo vento do mundo.
+                    attributes: &[
+                        wgpu::VertexAttribute {
+                            format: wgpu::VertexFormat::Float32x3,
+                            offset: 0,
+                            shader_location: 0,
+                        },
+                        wgpu::VertexAttribute {
+                            format: wgpu::VertexFormat::Uint32,
+                            offset: 48,
+                            shader_location: 4,
+                        },
+                    ],
+                }],
+            },
+            fragment: None,
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                front_face: wgpu::FrontFace::Ccw,
+                // Sem cull: folha/vidro fino também projeta, e face de
+                // costas fechando o volume evita vazamento de luz.
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: true,
+                depth_compare: wgpu::CompareFunction::Less,
+                stencil: Default::default(),
+                bias: wgpu::DepthBiasState {
+                    constant: 2,
+                    slope_scale: 2.0,
+                    clamp: 0.0,
+                },
+            }),
+            multisample: Default::default(),
+            multiview: None,
+            cache: None,
+        });
+
+        let hud_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("hud-vertices"),
+            size: (HUD_CAPACITY * std::mem::size_of::<GpuHudVertex>()) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let entity_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("drops-vertices"),
+            size: (ENTITY_CAPACITY * std::mem::size_of::<GpuVertex>()) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let viewmodel_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("viewmodel-vertices"),
+            size: (4096 * std::mem::size_of::<GpuVertex>()) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let depth_view = Self::make_depth(&device, config.width, config.height);
+        let gfx = Self {
+            window,
+            surface,
+            device,
+            queue,
+            config,
+            pipeline,
+            transparent_pipeline,
+            hud_pipeline,
+            shadow_pipeline,
+            sky_pipeline,
+            sky_uniform_buffer,
+            sky_bind_group,
+            viewmodel_buffer,
+            uniform_buffer,
+            shadow_uniform_buffer,
+            viewmodel_uniform_buffer,
+            bind_group,
+            viewmodel_bind_group,
+            shadow_bind_group,
+            bind_layout,
+            shadow_bind_layout,
+            atlas_view,
+            shadow_view,
+            shadow_resolution,
+            depth_view,
+            chunks: HashMap::new(),
+            chunk_version: 0,
+            shadow_cache: ShadowCache::default(),
+            hud_scratch: Vec::new(),
+            hud_buffer,
+            entity_buffer,
+            frames_presented: 0,
+        };
+        // Fecha os escopos de erro abertos apos o device: shader ou
+        // pipeline rejeitado neste backend vira erro tratavel (e o
+        // proximo backend e tentado), nao janela branca que fecha.
+        let _ = gfx.device.poll(wgpu::Maintain::Wait);
+        let oom_error = pollster::block_on(gfx.device.pop_error_scope());
+        let validation_error = pollster::block_on(gfx.device.pop_error_scope());
+        if let Some(error) = validation_error {
+            return Err(format!("validacao wgpu na inicializacao: {error}"));
+        }
+        if let Some(error) = oom_error {
+            return Err(format!("sem memoria de GPU na inicializacao: {error}"));
+        }
+        crate::diag::info(&format!(
+            "gpu[{backend_name}]: shaders, atlas e pipelines criados sem erro de validacao"
+        ));
+        Ok(gfx)
+    }
+
+    fn make_shadow_view(device: &wgpu::Device, resolution: u32) -> wgpu::TextureView {
+        device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("shadow-map-sol"),
+                size: wgpu::Extent3d {
+                    width: resolution.max(1),
+                    height: resolution.max(1),
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Depth32Float,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&Default::default())
+    }
+
+    fn wgpu_filter(filter: SamplerFilter) -> wgpu::FilterMode {
+        match filter {
+            SamplerFilter::Nearest => wgpu::FilterMode::Nearest,
+            SamplerFilter::Linear => wgpu::FilterMode::Linear,
+        }
+    }
+
+    /// Unico lugar que cria sampler do atlas. A configuracao pura vem
+    /// de `GraphicsSettings::atlas_sampler` (Nearest + anisotropia 1);
+    /// se um dia alguem montar combinacao invalida, o log avisa e a
+    /// anisotropia e forcada para 1 em vez de derrubar o jogo.
+    fn make_atlas_sampler(device: &wgpu::Device, settings: GraphicsSettings) -> wgpu::Sampler {
+        let mut config: SamplerConfig = settings.atlas_sampler();
+        if !config.is_valid_wgpu() {
+            crate::diag::warn(&format!(
+                "sampler do atlas invalido {config:?}; forcando anisotropy_clamp=1"
+            ));
+            config.anisotropy_clamp = 1;
+        }
+        device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("atlas-sampler"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            mag_filter: Self::wgpu_filter(config.mag_filter),
+            min_filter: Self::wgpu_filter(config.min_filter),
+            mipmap_filter: Self::wgpu_filter(config.mipmap_filter),
+            anisotropy_clamp: config.anisotropy_clamp,
+            ..Default::default()
+        })
+    }
+
+    /// Unico lugar que cria sampler do shadow map (Linear, comparacao).
+    fn make_shadow_sampler(device: &wgpu::Device, settings: GraphicsSettings) -> wgpu::Sampler {
+        let mut config: SamplerConfig = settings.shadow_sampler();
+        if !config.is_valid_wgpu() {
+            crate::diag::warn(&format!(
+                "sampler da sombra invalido {config:?}; forcando anisotropy_clamp=1"
+            ));
+            config.anisotropy_clamp = 1;
+        }
+        device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("sombra-sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            mag_filter: Self::wgpu_filter(config.mag_filter),
+            min_filter: Self::wgpu_filter(config.min_filter),
+            mipmap_filter: Self::wgpu_filter(config.mipmap_filter),
+            anisotropy_clamp: config.anisotropy_clamp,
+            compare: Some(wgpu::CompareFunction::LessEqual),
+            ..Default::default()
+        })
+    }
+
+    /// Aplica o preset gráfico na GPU: recria o shadow map na resolução
+    /// nova (Leve = desligado, mantém uma textura mínima para o bind
+    /// group continuar válido) e recria os samplers validados.
+    fn apply_graphics_settings(&mut self, settings: GraphicsSettings) {
+        // Preset novo: shadow map (resolução/distância) pode ter
+        // mudado; força redesenho no próximo frame.
+        self.shadow_cache.invalidate();
+        if settings.shadow_resolution != self.shadow_resolution {
+            self.shadow_resolution = settings.shadow_resolution;
+            self.shadow_view =
+                Self::make_shadow_view(&self.device, settings.shadow_resolution.max(256));
+        }
+        let atlas_sampler = Self::make_atlas_sampler(&self.device, settings);
+        let shadow_sampler = Self::make_shadow_sampler(&self.device, settings);
+        self.bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &self.bind_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.uniform_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&self.atlas_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&atlas_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&self.shadow_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::Sampler(&shadow_sampler),
+                },
+            ],
+        });
+        // O bind group da mão acompanha samplers/shadow novos, mas
+        // continua apontando para o buffer de uniforms dela.
+        self.viewmodel_bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("viewmodel-bind"),
+            layout: &self.bind_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.viewmodel_uniform_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&self.atlas_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&atlas_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&self.shadow_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::Sampler(&shadow_sampler),
+                },
+            ],
+        });
+    }
+
+    fn make_depth(device: &wgpu::Device, width: u32, height: u32) -> wgpu::TextureView {
+        device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("depth"),
+                size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Depth32Float,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            })
+            .create_view(&Default::default())
+    }
+
+    fn resize(&mut self, width: u32, height: u32) {
+        if width == 0 || height == 0 {
+            return;
+        }
+        self.config.width = width;
+        self.config.height = height;
+        self.surface.configure(&self.device, &self.config);
+        self.depth_view = Self::make_depth(&self.device, width, height);
+    }
+
+    fn upload_pair(
+        &self,
+        vertices: &[crate::meshing::Vertex],
+        indices: &[u32],
+    ) -> Option<BufferPair> {
+        if indices.is_empty() {
+            return None;
+        }
+        let gpu_vertices: Vec<GpuVertex> = vertices
+            .iter()
+            .map(|v| GpuVertex {
+                position: v.position,
+                normal: v.normal,
+                color: v.color,
+                uv: v.uv,
+                tile: v.tile,
+                light: v.light,
+            })
+            .collect();
+        let vb = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("chunk-vertices"),
+            contents: bytemuck::cast_slice(&gpu_vertices),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        let ib = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("chunk-indices"),
+            contents: bytemuck::cast_slice(indices),
+            usage: wgpu::BufferUsages::INDEX,
+        });
+        Some((vb, ib, indices.len() as u32))
+    }
+
+    /// Sobe (ou substitui) as seções de um chunk só — o resto fica
+    /// intacto na GPU. Chamado com orçamento por frame (upload_budget).
+    fn upload_chunk(
+        &mut self,
+        pos: ChunkPos,
+        sections: &[Mesh],
+        connectivity: [Connectivity; SECTIONS_PER_CHUNK],
+    ) {
+        let sections = sections
+            .iter()
+            .map(|mesh| SectionBuffers {
+                opaque: self.upload_pair(&mesh.vertices, &mesh.indices),
+                transparent: self
+                    .upload_pair(&mesh.transparent_vertices, &mesh.transparent_indices),
+                quads: mesh.quad_count(),
+            })
+            .collect();
+        self.chunks.insert(pos, ChunkBuffers { sections, connectivity });
+        self.chunk_version = self.chunk_version.wrapping_add(1);
+        self.shadow_cache.invalidate();
+    }
+
+    /// Conectividade conhecida para o occlusion culling (só chunks já
+    /// com mesh na GPU; o resto entra como totalmente conectado).
+    fn connectivity_map(&self) -> HashMap<SectionPos, Connectivity> {
+        let mut map = HashMap::with_capacity(self.chunks.len() * SECTIONS_PER_CHUNK);
+        for (pos, buffers) in &self.chunks {
+            for (section, conn) in buffers.connectivity.iter().enumerate() {
+                map.insert(SectionPos::new(*pos, section), *conn);
+            }
+        }
+        map
+    }
+
+    fn remove_chunk(&mut self, pos: ChunkPos) {
+        if self.chunks.remove(&pos).is_some() {
+            self.chunk_version = self.chunk_version.wrapping_add(1);
+            self.shadow_cache.invalidate();
+        }
+    }
+
+    fn clear_chunks(&mut self) {
+        self.chunks.clear();
+        self.chunk_version = self.chunk_version.wrapping_add(1);
+        self.shadow_cache.invalidate();
+    }
+
+    /// Desenha um frame: passe de sombra do sol (se ligado), opacos e
+    /// translúcidos por seção com frustum + occlusion culling, entidades
+    /// e HUD. Devolve os contadores para a tela F3.
+    #[allow(clippy::too_many_arguments)]
+    fn draw(
+        &mut self,
+        uniforms: &Uniforms,
+        shadow_enabled: bool,
+        shadow_redraw: bool,
+        visible: Option<&HashSet<SectionPos>>,
+        sky_color: [f32; 3],
+        camera: Vec3,
+        hud: &[HudVertex],
+        entities: &[GpuVertex],
+        sky_uniforms: Option<&SkyUniforms>,
+        viewmodel: &[GpuVertex],
+        viewmodel_uniforms: &Uniforms,
+    ) -> DrawStats {
+        let mut stats = DrawStats {
+            sections_total: self.chunks.len() * SECTIONS_PER_CHUNK,
+            ..Default::default()
+        };
+        self.queue.write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(uniforms));
+        if shadow_enabled && shadow_redraw {
+            self.queue.write_buffer(
+                &self.shadow_uniform_buffer,
+                0,
+                bytemuck::bytes_of(uniforms),
+            );
+        }
+        let hud_count = hud.len().min(HUD_CAPACITY);
+        stats.hud_vertices = hud_count;
+        if hud_count > 0 {
+            // Scratch reusado: converter HUD alocava um Vec novo/frame.
+            self.hud_scratch.clear();
+            self.hud_scratch.extend(
+                hud[..hud_count]
+                    .iter()
+                    .map(|v| GpuHudVertex { position: v.position, color: v.color }),
+            );
+            self.queue
+                .write_buffer(&self.hud_buffer, 0, bytemuck::cast_slice(&self.hud_scratch));
+        }
+        let entity_count = entities.len().min(ENTITY_CAPACITY);
+        stats.entity_vertices = entity_count;
+        if entity_count > 0 {
+            self.queue.write_buffer(
+                &self.entity_buffer,
+                0,
+                bytemuck::cast_slice(&entities[..entity_count]),
+            );
+        }
+        if let Some(sky) = sky_uniforms {
+            self.queue
+                .write_buffer(&self.sky_uniform_buffer, 0, bytemuck::bytes_of(sky));
+        }
+        let viewmodel_count = viewmodel.len().min(4096);
+        if viewmodel_count > 0 {
+            self.queue.write_buffer(
+                &self.viewmodel_buffer,
+                0,
+                bytemuck::cast_slice(&viewmodel[..viewmodel_count]),
+            );
+            // Uniforms da mão no buffer DELA, escritos junto dos
+            // outros (antes do submit). Escrever isto no
+            // uniform_buffer do mundo — mesmo "depois" de gravar o
+            // passe do mundo no encoder — sobrescreve os uniforms do
+            // mundo inteiro, porque write_buffer só executa no submit.
+            self.queue.write_buffer(
+                &self.viewmodel_uniform_buffer,
+                0,
+                bytemuck::bytes_of(viewmodel_uniforms),
+            );
+        }
+        let frame = match self.surface.get_current_texture() {
+            Ok(f) => f,
+            Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
+                self.surface.configure(&self.device, &self.config);
+                return stats;
+            }
+            Err(e) => {
+                crate::diag::warn(&format!("erro de surface ao pegar o frame: {e}"));
+                return stats;
+            }
+        };
+        let view = frame.texture.create_view(&Default::default());
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+
+        let frustum = Frustum::from_view_proj(uniforms.mvp);
+        let section_visible = |pos: ChunkPos, section: usize| -> bool {
+            let sp = SectionPos::new(pos, section);
+            if let Some(visible) = visible {
+                if !visible.contains(&sp) {
+                    return false;
+                }
+            }
+            let (min, max) = sp.bounds();
+            frustum.intersects_aabb(Aabb { min, max })
+        };
+
+        // 0) Shadow map do sol: só profundidade dos opacos dentro do
+        // frustum da luz (quem projeta pode estar fora da tela). Só
+        // redesenha quando o ShadowCache pede — nos outros frames o
+        // mapa anterior continua válido e é amostrado com a mesma
+        // matriz (uniforms.light_mvp já vem do cache).
+        if shadow_enabled && shadow_redraw && self.shadow_resolution > 0 {
+            let light_frustum = Frustum::from_view_proj(uniforms.light_mvp);
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("sombra-sol"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.shadow_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+            pass.set_pipeline(&self.shadow_pipeline);
+            pass.set_bind_group(0, &self.shadow_bind_group, &[]);
+            // Casters do mais perto do sol para o mais longe: o depth
+            // test descarta cedo o que está atrás (copa de floresta
+            // vista do sol tem overdraw enorme em ordem qualquer).
+            let sun = Vec3::new(uniforms.sun_dir[0], uniforms.sun_dir[1], uniforms.sun_dir[2]);
+            let mut casters: Vec<(f32, &BufferPair)> = Vec::new();
+            for (pos, buffers) in self.chunks.iter() {
+                for (section, sec) in buffers.sections.iter().enumerate() {
+                    let Some(pair) = &sec.opaque else { continue };
+                    let (min, max) = SectionPos::new(*pos, section).bounds();
+                    if !light_frustum.intersects_aabb(Aabb { min, max }) {
+                        continue;
+                    }
+                    let center = Vec3::new(
+                        (min.x + max.x) / 2.0,
+                        (min.y + max.y) / 2.0,
+                        (min.z + max.z) / 2.0,
+                    );
+                    casters.push((center.dot(sun), pair));
+                }
+            }
+            casters.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+            for (_, (vb, ib, count)) in casters {
+                pass.set_vertex_buffer(0, vb.slice(..));
+                pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..*count, 0, 0..1);
+                stats.shadow_sections += 1;
+                stats.shadow_quads += (*count / 6) as usize;
+            }
+        }
+
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: None,
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color {
+                            r: sky_color[0] as f64,
+                            g: sky_color[1] as f64,
+                            b: sky_color[2] as f64,
+                            a: 1.0,
+                        }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.depth_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+            pass.set_bind_group(0, &self.bind_group, &[]);
+
+            // 1) Opacos por seção, do mais perto para o mais longe da
+            // câmera: em ordem qualquer (HashMap) a copa distante
+            // desenhava primeiro e a perto redesenhava por cima —
+            // overdraw cheio de fragmento com PCF/textura. Perto
+            // primeiro, o depth test descarta o escondido cedo.
+            pass.set_pipeline(&self.pipeline);
+            let mut opaque: Vec<(f32, ChunkPos, &BufferPair)> = Vec::new();
+            for (pos, buffers) in self.chunks.iter() {
+                for (section, sec) in buffers.sections.iter().enumerate() {
+                    if sec.quads == 0 || !section_visible(*pos, section) {
+                        continue;
+                    }
+                    if let Some(pair) = &sec.opaque {
+                        let (min, max) = SectionPos::new(*pos, section).bounds();
+                        let center = Vec3::new(
+                            (min.x + max.x) / 2.0,
+                            (min.y + max.y) / 2.0,
+                            (min.z + max.z) / 2.0,
+                        );
+                        let d = center - camera;
+                        opaque.push((d.dot(d), *pos, pair));
+                    }
+                }
+            }
+            opaque.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+            let mut drawn_chunks: HashSet<ChunkPos> = HashSet::new();
+            for (_, pos, (vb, ib, count)) in opaque {
+                pass.set_vertex_buffer(0, vb.slice(..));
+                pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..*count, 0, 0..1);
+                stats.sections_drawn += 1;
+                stats.quads_drawn += (*count / 6) as usize;
+                drawn_chunks.insert(pos);
+            }
+            stats.chunks_drawn = drawn_chunks.len();
+
+            // 1b) Itens dropados: cubinhos com o mesmo pipeline do mundo.
+            if entity_count > 0 {
+                pass.set_vertex_buffer(0, self.entity_buffer.slice(..));
+                pass.draw(0..entity_count as u32, 0..1);
+            }
+
+            // 1c) Céu depois dos opacos (LessEqual em z=1: só onde não
+            // há mundo) e antes dos translúcidos, para a água/vidro
+            // misturarem por cima do céu. O fbm das nuvens só roda nos
+            // pixels de céu visível, não na tela inteira.
+            if sky_uniforms.is_some() {
+                pass.set_pipeline(&self.sky_pipeline);
+                pass.set_bind_group(0, &self.sky_bind_group, &[]);
+                pass.draw(0..3, 0..1);
+                pass.set_bind_group(0, &self.bind_group, &[]);
+            }
+
+            // 2) Translúcidos por seção, do mais longe para o mais perto
+            //    (ordenação por seção; dentro dela ainda não ordena).
+            let mut transparent: Vec<(f32, &BufferPair)> = Vec::new();
+            for (pos, buffers) in self.chunks.iter() {
+                for (section, sec) in buffers.sections.iter().enumerate() {
+                    if !section_visible(*pos, section) {
+                        continue;
+                    }
+                    if let Some(pair) = &sec.transparent {
+                        let (min, max) = SectionPos::new(*pos, section).bounds();
+                        let center = Vec3::new(
+                            (min.x + max.x) / 2.0,
+                            (min.y + max.y) / 2.0,
+                            (min.z + max.z) / 2.0,
+                        );
+                        let d = center - camera;
+                        transparent.push((d.dot(d), pair));
+                    }
+                }
+            }
+            transparent.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+            pass.set_pipeline(&self.transparent_pipeline);
+            for (_, (vb, ib, count)) in transparent {
+                pass.set_vertex_buffer(0, vb.slice(..));
+                pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..*count, 0, 0..1);
+                stats.quads_drawn += (*count / 6) as usize;
+            }
+
+        }
+        // 3) Mão/item em primeira pessoa: passe próprio com depth
+        // limpo (não entra na parede) e uniforms próprios (câmera na
+        // origem), no buffer/bind group dela — nunca no do mundo.
+        if viewmodel_count > 0 {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("viewmodel"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.depth_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, &self.viewmodel_bind_group, &[]);
+            pass.set_vertex_buffer(0, self.viewmodel_buffer.slice(..));
+            pass.draw(0..viewmodel_count as u32, 0..1);
+        }
+        // 4) HUD por cima de tudo.
+        if hud_count > 0 {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("hud"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.depth_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+            pass.set_pipeline(&self.hud_pipeline);
+            pass.set_bind_group(0, &self.bind_group, &[]);
+            pass.set_vertex_buffer(0, self.hud_buffer.slice(..));
+            pass.draw(0..hud_count as u32, 0..1);
+        }
+        self.queue.submit([encoder.finish()]);
+        frame.present();
+        self.frames_presented += 1;
+        if self.frames_presented == 1 {
+            crate::diag::info(
+                "gpu: primeiro frame apresentado (a janela desenhou de verdade)",
+            );
+            crate::diag::set_stage("jogando: tela inicial desenhada");
+        }
+        stats
+    }
+}
+
+// ---- aplicação ----
+
+struct App {
+    gfx: Option<Gfx>,
+    /// Erro fatal de inicializacao (janela/GPU) para o main mostrar de
+    /// forma amigavel em vez de a janela fechar calada.
+    startup_error: Option<String>,
+    config: Config,
+    world: World,
+    /// Seed base do save (a de cada dimensão é derivada dela).
+    base_seed: u64,
+    /// Dimensões inativas inteiras (mundo + entidades de cada uma),
+    /// trocadas com a ativa ao viajar (portal de obsidiana, portal
+    /// final, portal de saída ou morte fora do principal).
+    inactive: Vec<DimensionState>,
+    portal_travel: PortalTravel,
+    streamer: ChunkStreamer,
+    player: Player,
+    /// Survival completo: modo, vida/fome e inventário (hotbar = slots 0..9).
+    survival: SurvivalState,
+    items: ItemRegistry,
+    recipes: Vec<Recipe>,
+    breaking: Breaking,
+    drops: Vec<DroppedItem>,
+    orbs: Vec<XpOrb>,
+    mobs: Vec<Mob>,
+    spawner: Spawner,
+    /// Ecossistema (chave de desenvolvimento TECHCRAFT_ECOSSISTEMA=1):
+    /// cliente do trabalhador ecológico; None = desligado (v9).
+    eco: Option<ClienteEco>,
+    /// Projeção visível dos registros ecológicos (materialização).
+    eco_projecao: Projecao,
+    /// Snapshot ecológico guardado mesmo com a chave desligada, para
+    /// salvar sem apagar o estado de um mundo v17.
+    eco_texto: Option<String>,
+    /// Versão do save carregado (backup antes da 1ª gravação v17).
+    eco_versao_carregada: u32,
+    eco_timer: f32,
+    eco_hora_anterior: f32,
+    furnaces: HashMap<IVec3, FurnaceState>,
+    chests: HashMap<IVec3, ChestState>,
+    enchanting: HashMap<IVec3, EnchantingState>,
+    anvils: HashMap<IVec3, AnvilState>,
+    /// Suportes de poções da dimensão ativa (preparam com a tela fechada).
+    brewing: HashMap<IVec3, BrewingStandState>,
+    fluids: FluidSystem,
+    redstone: Redstone,
+    /// Tech unificada da dimensão ativa (máquinas/conduítes).
+    tech: TechState,
+    /// Vilas já materializadas na dimensão ativa (sem duplicar aldeão).
+    village: VillageState,
+    /// Progressão final da dimensão ativa (chefe/cristais/projéteis).
+    endgame: EndgameState,
+    /// Baús de estrutura já entregues na dimensão ativa.
+    structures: StructureState,
+    /// Chefe wither vivo na dimensão ativa (um por dimensão).
+    wither: Option<WitherBoss>,
+    /// Faróis colocados na dimensão ativa e efeito escolhido.
+    beacons: HashMap<IVec3, BeaconState>,
+    beacon_timer: f32,
+    elytra_wear_timer: f32,
+    jump_was_down: bool,
+    /// Toque duplo de espaço: alterna o voo no criativo (keys.rs).
+    jump_double_tap: DoubleTap,
+    /// Clima global da dimensão principal (chuva/tempestade/neve).
+    weather: Weather,
+    /// Campo ambiental v11: ambiente suavizado no jogador, relógio do
+    /// mundo (ms), superfícies molhadas/neve e mistura de abrigo.
+    amb_env: crate::ambience::Ambiente,
+    amb_suavizado: crate::ambience::Suavizado,
+    amb_ms: u64,
+    amb_timer: f32,
+    amb_superficies: crate::ambience::Superficies,
+    amb_mistura: crate::ambience::MisturaAbrigo,
+    /// Relógio da varredura de caldeirões na chuva.
+    cauldron_timer: f32,
+    /// Posição do último raio (para desenhar o clarão/bolt).
+    lightning_pos: Option<Vec3>,
+    /// Contador para teleporte da fruta do coro (seed determinística).
+    chorus_counter: u64,
+    /// Relógio da ativação de vila (não é por frame).
+    village_timer: f32,
+    farm_rng: FarmRng,
+    farm_timer: f32,
+    attack_cooldown: f32,
+    /// Animação da mão/item em primeira pessoa (balanço, golpe, pouso).
+    viewmodel: ViewmodelAnim,
+    /// Partículas (quebrar/colocar/pousar/correr/golpe), teto do preset.
+    particles: ParticleSystem,
+    particle_step_timer: f32,
+    prev_selected_slot: usize,
+    mouse_left: bool,
+    mouse_right: bool,
+    place_timer: f32,
+    break_cooldown: f32,
+    /// Tela aberta: inventário (2x2), bancada (3x3) ou fornalha.
+    ui_open: bool,
+    /// Posição da fornalha aberta, se a tela atual for dela.
+    furnace_open: Option<IVec3>,
+    /// Posição do baú aberto, se a tela atual for dele.
+    chest_open: Option<IVec3>,
+    enchant_open: Option<IVec3>,
+    anvil_open: Option<IVec3>,
+    brewing_open: Option<IVec3>,
+    /// Bebendo uma poção: (slot, item, segundos restantes).
+    drink: Option<(usize, crate::item::ItemId, f32)>,
+    /// Posição da máquina tech aberta, se a tela atual for dela.
+    machine_open: Option<IVec3>,
+    /// Terminal digital aberto + texto de busca digitado nele.
+    terminal_open: Option<IVec3>,
+    terminal_search: String,
+    /// Rolagem da lista do terminal (roda do mouse/setas).
+    terminal_scroll: TerminalScroll,
+    /// CPU de crafting aberta + grade de padrão da sessão.
+    cpu_open: Option<IVec3>,
+    cpu_grid: [Option<ItemStack>; 9],
+    /// Aldeão com a tela de comércio aberta (id estável), se houver.
+    trade_open: Option<u64>,
+    /// Busca/página do inventário criativo (grade de todos os itens).
+    creative_search: String,
+    creative_search_focused: bool,
+    creative_page: usize,
+    craft_grid: CraftingGrid,
+    cursor_stack: Option<ItemStack>,
+    mouse_ndc: (f32, f32),
+    spawn: Vec3,
+    /// Spawn original do mundo (respawn volta para cá se a cama sumir).
+    world_spawn: Vec3,
+    /// O spawn atual veio de dormir numa cama.
+    spawn_is_bed: bool,
+    /// Maior Y desde que saiu do chão (dano de queda ao pousar).
+    fall_peak_y: f32,
+    was_on_ground: bool,
+    day: DayCycle,
+    keys: HashSet<KeyCode>,
+    grabbed: bool,
+    mesh_queue: VecDeque<ChunkPos>,
+    mesh_queued: HashSet<ChunkPos>,
+    /// Versão desejada da mesh de cada chunk: edição nova sobe a versão
+    /// e resultado de thread com versão velha é descartado.
+    mesh_version: HashMap<ChunkPos, u64>,
+    /// Época do streaming: sobe em toda troca de dimensão/load para
+    /// descartar geração/mesh em voo da dimensão anterior.
+    stream_epoch: u64,
+    /// Resultados de meshing prontos esperando orçamento de upload.
+    mesh_ready: VecDeque<MeshJobResult>,
+    /// Threads de geração e de meshing de chunks.
+    generation: GenerationPool,
+    meshing: MeshPool,
+    /// Tela de debug F3 aberta.
+    debug_open: bool,
+    /// Página atual da paleta do criativo (0 construção, 1 tech; tecla V).
+    palette_page: usize,
+    fps_meter: FpsMeter,
+    /// Cache da BFS de occlusion (ver occlusion::VisibleCache).
+    visible_cache: VisibleCache,
+    /// Tempos de CPU por etapa do frame, para o F3.
+    cpu_stages: CpuStages,
+    /// Áudio procedural (silencioso sem feature/dispositivo).
+    audio: AudioEngine,
+    /// Vida do frame anterior: queda de vida vira som de dano.
+    audio_prev_health: f32,
+    audio_step_acc: f32,
+    audio_ambient_timer: f32,
+    audio_mob_timer: f32,
+    audio_machine_timer: f32,
+    audio_boss_timer: f32,
+    audio_dig_timer: f32,
+    last_draw: DrawStats,
+    last_frame: Instant,
+    start: Instant,
+    // --- casca do jogo (título/mundos/pausa/configurações) ---
+    screen: ShellScreen,
+    settings: Settings,
+    worlds: Vec<WorldEntry>,
+    world_selected: usize,
+    worlds_scroll: usize,
+    current_world: Option<WorldEntry>,
+    menu_nav: MenuNav,
+    create_name: String,
+    create_seed: String,
+    create_mode: GameMode,
+    create_focus: usize,
+    settings_selected: usize,
+    settings_from_pause: bool,
+    /// Estado de tela cheia já aplicado na janela (`None` = janela
+    /// ainda não existe). Evita reaplicar a cada ajuste de
+    /// configuração; F11/linha TELA CHEIA mudam `settings` e a
+    /// aplicação só chama o winit quando o estado difere.
+    fullscreen_applied: Option<bool>,
+    confirm_delete: bool,
+    error_title: String,
+    error_message: String,
+    error_return: ShellScreen,
+    death_message: String,
+    loading: Option<LoadingState>,
+    /// Atualizador automático: caixa de entrada coletada TODO frame
+    /// no RedrawRequested, em qualquer tela (na tela inicial também —
+    /// coletar só jogando foi o bug do botão invisível, 2026-12-12).
+    updater: crate::updater::UpdateInbox,
+}
+
+impl App {
+    fn new() -> Self {
+        crate::diag::set_stage("app: gerando mundo do panorama e estado inicial");
+        let config = Config::default();
+        let mut world = World::new(SEED);
+        let mut streamer = ChunkStreamer::new(StreamConfig {
+            radius: config.radius,
+            unload_margin: 1,
+            load_budget: config.load_budget,
+        });
+        // Spawn seguro da geografia (terra firme, fora de rio/mar);
+        // área dele de uma vez, resto do raio pelo streaming.
+        let (spawn_x, spawn_z) = crate::geography::find_spawn(SEED);
+        let primed = streamer.prime(
+            &mut world,
+            ChunkPos::from_world(spawn_x, spawn_z),
+            2,
+        );
+        let spawn_y =
+            crate::generation::terrain_height(SEED, spawn_x, spawn_z) as f32 + 1.0;
+        let spawn = Vec3::new(spawn_x as f32 + 0.5, spawn_y, spawn_z as f32 + 0.5);
+        let mut app = Self {
+            gfx: None,
+            startup_error: None,
+            config,
+            world,
+            base_seed: SEED,
+            inactive: vec![
+                DimensionState::new(SEED, Dimension::Infernal),
+                DimensionState::new(SEED, Dimension::Final),
+            ],
+            portal_travel: PortalTravel::default(),
+            streamer,
+            player: Player::new(spawn),
+            survival: SurvivalState::new(),
+            items: ItemRegistry::new(),
+            // Bake dos dados vanilla na abertura (antes do 1º
+            // frame): receitas mescladas próprias + vanilla; sem
+            // arquivo, só as próprias. Loot/tags idem via global().
+            recipes: match crate::vanilla_data::global() {
+                Some(data) => data.merged_recipes(),
+                None => recipes(),
+            },
+            breaking: Breaking::default(),
+            drops: Vec::new(),
+            orbs: Vec::new(),
+            mobs: Vec::new(),
+            spawner: Spawner::new(SEED),
+            eco: None,
+            eco_projecao: Projecao::new(),
+            eco_texto: None,
+            eco_versao_carregada: 0,
+            eco_timer: 0.0,
+            eco_hora_anterior: 0.08,
+            furnaces: HashMap::new(),
+            chests: HashMap::new(),
+            enchanting: HashMap::new(),
+            anvils: HashMap::new(),
+            brewing: HashMap::new(),
+            fluids: FluidSystem::new(),
+            redstone: Redstone::new(),
+            tech: TechState::new(),
+            village: VillageState::default(),
+            endgame: EndgameState::default(),
+            structures: StructureState::default(),
+            wither: None,
+            beacons: HashMap::new(),
+            beacon_timer: 0.0,
+            elytra_wear_timer: 0.0,
+            jump_was_down: false,
+            jump_double_tap: DoubleTap::new(),
+            weather: Weather::new(SEED),
+            amb_env: crate::ambience::Ambiente::default(),
+            amb_suavizado: crate::ambience::Suavizado::default(),
+            amb_ms: 0,
+            amb_timer: 0.0,
+            amb_superficies: crate::ambience::Superficies::novo(),
+            amb_mistura: crate::ambience::MisturaAbrigo::default(),
+            cauldron_timer: 0.0,
+            lightning_pos: None,
+            chorus_counter: 0,
+            village_timer: 0.0,
+            farm_rng: FarmRng::new(SEED),
+            farm_timer: 0.0,
+            attack_cooldown: 0.0,
+            viewmodel: ViewmodelAnim::new(),
+            particles: ParticleSystem::new(
+                GraphicsPreset::default().settings().particle_cap,
+                0xDA71_D202_6121_2001,
+            ),
+            particle_step_timer: 0.0,
+            prev_selected_slot: 0,
+            mouse_left: false,
+            mouse_right: false,
+            place_timer: 0.0,
+            break_cooldown: 0.0,
+            ui_open: false,
+            furnace_open: None,
+            chest_open: None,
+            enchant_open: None,
+            anvil_open: None,
+            brewing_open: None,
+            drink: None,
+            machine_open: None,
+            terminal_open: None,
+            terminal_search: String::new(),
+            terminal_scroll: TerminalScroll::new(),
+            cpu_open: None,
+            cpu_grid: [None; 9],
+            trade_open: None,
+            creative_search: String::new(),
+            creative_search_focused: false,
+            creative_page: 0,
+            craft_grid: CraftingGrid::new(2, 2),
+            cursor_stack: None,
+            mouse_ndc: (0.0, 0.0),
+            spawn,
+            world_spawn: spawn,
+            spawn_is_bed: false,
+            fall_peak_y: spawn_y,
+            was_on_ground: false,
+            day: DayCycle { day_length_secs: config.day_length_secs, ..DayCycle::default() },
+            keys: HashSet::new(),
+            grabbed: false,
+            mesh_queue: VecDeque::new(),
+            mesh_queued: HashSet::new(),
+            mesh_version: HashMap::new(),
+            stream_epoch: 0,
+            mesh_ready: VecDeque::new(),
+            // 3 + 3 threads no Ryzen 5600H (6 núcleos/12 threads):
+            // sobra folga para a thread principal e o SO.
+            generation: GenerationPool::new(3),
+            meshing: MeshPool::new(3),
+            debug_open: false,
+            palette_page: 0,
+            fps_meter: FpsMeter::default(),
+            visible_cache: VisibleCache::default(),
+            cpu_stages: CpuStages::default(),
+            audio: AudioEngine::new(std::path::PathBuf::from("audio.cfg")),
+            audio_prev_health: 20.0,
+            audio_step_acc: 0.0,
+            audio_ambient_timer: 6.0,
+            audio_mob_timer: 4.0,
+            audio_machine_timer: 1.0,
+            audio_boss_timer: 8.0,
+            audio_dig_timer: 0.0,
+            last_draw: DrawStats::default(),
+            last_frame: Instant::now(),
+            start: Instant::now(),
+            screen: ShellScreen::Title,
+            settings: Settings::default(),
+            worlds: Vec::new(),
+            world_selected: 0,
+            worlds_scroll: 0,
+            current_world: None,
+            menu_nav: MenuNav::new(4),
+            create_name: String::new(),
+            create_seed: String::new(),
+            create_mode: GameMode::Survival,
+            create_focus: 0,
+            settings_selected: 0,
+            settings_from_pause: false,
+            fullscreen_applied: None,
+            confirm_delete: false,
+            error_title: String::new(),
+            error_message: String::new(),
+            error_return: ShellScreen::Title,
+            death_message: String::new(),
+            loading: None,
+            updater: crate::updater::UpdateInbox::default(),
+        };
+        for pos in primed {
+            app.queue_mesh(pos);
+        }
+        // Título primeiro: migra save antigo, carrega configurações e
+        // lista mundos. O mundo gerado acima vira o panorama de fundo.
+        app.init_shell();
+        app
+    }
+
+    /// Pede remesh de um chunk: sobe a versão desejada (invalidando
+    /// qualquer trabalho em voo dele) e entra na fila se ainda não está.
+    /// O snapshot só é copiado na hora de enviar para a thread, então
+    /// edições seguidas no mesmo frame viram um trabalho só.
+    fn queue_mesh(&mut self, pos: ChunkPos) {
+        if !self.streamer.is_active(pos) {
+            return;
+        }
+        *self.mesh_version.entry(pos).or_insert(0) += 1;
+        if self.mesh_queued.insert(pos) {
+            self.mesh_queue.push_back(pos);
+        }
+    }
+
+    /// Remesh localizado: chunk editado + vizinhos. Os vizinhos entram
+    /// sempre (não só na borda) porque a luz da edição atravessa a
+    /// fronteira e muda o brilho das faces do outro lado.
+    fn queue_affected(&mut self, block: crate::math::IVec3) {
+        for pos in affected_chunks(block) {
+            self.queue_chunk_and_neighbors(pos);
+        }
+    }
+
+    fn process_streaming(&mut self) {
+        let center = ChunkPos::from_world(
+            self.player.pos.x.floor() as i32,
+            self.player.pos.z.floor() as i32,
+        );
+        // Pede geração às threads até o teto de trabalhos em voo; a
+        // thread principal nunca gera chunk (só o prime do spawn/save).
+        let room = self.config.load_budget.saturating_sub(self.generation.in_flight());
+        let plan = self.streamer.plan(&mut self.world, center, room);
+        for pos in plan.unloaded {
+            if let Some(gfx) = &mut self.gfx {
+                gfx.remove_chunk(pos);
+            }
+            self.mesh_queued.remove(&pos);
+            self.mesh_version.remove(&pos);
+        }
+        for pos in plan.load_requests {
+            self.generation.submit_dimension(self.world.dimension, self.world.seed, pos);
+        }
+        for pos in plan.loaded {
+            self.queue_chunk_and_neighbors(pos);
+        }
+        // Insere chunks prontos com orçamento: inserir recalcula a luz da
+        // área, então não é de graça — dilui entre frames.
+        let mut budget = self.config.insert_budget;
+        while budget > 0 {
+            let Some((dimension, seed, chunk)) = self.generation.try_recv() else { break };
+            if dimension != self.world.dimension || seed != self.world.seed {
+                continue; // gerado para a dimensão anterior: descarta
+            }
+            let pos = chunk.pos;
+            if self.streamer.complete_load(pos) {
+                self.world.insert_chunk(chunk);
+                self.queue_chunk_and_neighbors(pos);
+                budget -= 1;
+            }
+            // Pedido cancelado (jogador foi embora): descarta o chunk.
+        }
+    }
+
+    fn queue_chunk_and_neighbors(&mut self, pos: ChunkPos) {
+        // O chunk e os vizinhos: face, AO e luz da borda deles mudam
+        // quando um vizinho aparece.
+        self.queue_mesh(pos);
+        for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            self.queue_mesh(pos.offset(dx, dz));
+        }
+    }
+
+    /// Meshing assíncrono em três tempos, todos com orçamento:
+    /// 1. coleta resultados prontos (descarta versão obsoleta/inativo);
+    /// 2. sobe para a GPU até `upload_budget` chunks neste frame;
+    /// 3. envia trabalhos novos às threads até o teto em voo do preset,
+    ///    copiando o snapshot (com borda) na thread principal.
+    fn process_mesh_queue(&mut self) {
+        while let Some(result) = self.meshing.try_recv() {
+            let current = self.mesh_version.get(&result.pos).copied().unwrap_or(0);
+            if result.epoch == self.stream_epoch
+                && result.seq == current
+                && self.streamer.is_active(result.pos)
+            {
+                self.mesh_ready.push_back(result);
+            }
+            // Obsoleto (editado de novo ou descarregado): descarta; a
+            // versão nova já está na fila e gera um trabalho fresco.
+        }
+        let mut upload_budget = self.config.settings().upload_budget;
+        while upload_budget > 0 {
+            let Some(result) = self.mesh_ready.pop_front() else { break };
+            let current = self.mesh_version.get(&result.pos).copied().unwrap_or(0);
+            if result.epoch != self.stream_epoch
+                || result.seq != current
+                || !self.streamer.is_active(result.pos)
+            {
+                continue; // ficou obsoleto esperando o upload
+            }
+            if let Some(gfx) = &mut self.gfx {
+                gfx.upload_chunk(result.pos, &result.sections, result.connectivity);
+            }
+            upload_budget -= 1;
+        }
+        let in_flight_cap = self.config.settings().mesh_in_flight;
+        while self.meshing.in_flight() < in_flight_cap {
+            let Some(pos) = self.mesh_queue.pop_front() else { break };
+            self.mesh_queued.remove(&pos);
+            if !self.streamer.is_active(pos) {
+                continue;
+            }
+            let Some(chunk) = self.world.chunk(pos) else { continue };
+            // Tint de bioma só na dimensão principal (seed base).
+            let tint_seed = if self.world.dimension == Dimension::Overworld {
+                Some(self.base_seed)
+            } else {
+                None
+            };
+            let snapshot = ChunkSnapshot::capture_tinted(
+                chunk,
+                |p| self.world.get_block(p),
+                |p| self.world.get_light(p),
+                tint_seed,
+            );
+            let seq = self.mesh_version.get(&pos).copied().unwrap_or(0);
+            self.meshing
+                .submit(self.stream_epoch, seq, snapshot, self.world.registry.clone());
+        }
+    }
+
+    /// Alterna o preset gráfico (tecla P): raio, sombra, névoa e
+    /// orçamentos mudam na hora, sem remesh.
+    fn right_vec(&self) -> Vec3 {
+        let (sy, cy) = self.player.yaw.sin_cos();
+        Vec3::new(cy, 0.0, -sy)
+    }
+
+    /// Voz da espécie do mob (sons externos por espécie; antes
+    /// era porco p/ todo passivo e zumbi p/ todo hostil).
+    fn mob_voice(kind: MobKind) -> Sound {
+        Sound::MobAmbient(match kind {
+            MobKind::Pig => MobVoice::Pig,
+            MobKind::Sheep => MobVoice::Sheep,
+            MobKind::Rabbit => MobVoice::Rabbit,
+            MobKind::Zombie => MobVoice::Zombie,
+            MobKind::Spider => MobVoice::Spider,
+            MobKind::Enderman => MobVoice::Enderman,
+            MobKind::Villager => MobVoice::Villager,
+            MobKind::Golem => MobVoice::IronGolem,
+            MobKind::Blaze => MobVoice::Blaze,
+            MobKind::Ghast => MobVoice::Ghast,
+            MobKind::WitherSkeleton => MobVoice::WitherSkeleton,
+            MobKind::PigZombie => MobVoice::ZombifiedPiglin,
+        })
+    }
+
+    fn play_at_block(&mut self, sound: Sound, block: IVec3) {
+        let pos = Vec3::new(block.x as f32 + 0.5, block.y as f32 + 0.5, block.z as f32 + 0.5);
+        let (listener, right) = (self.player.eye(), self.right_vec());
+        self.audio.play_at(sound, listener, right, pos);
+    }
+
+    fn cycle_preset(&mut self) {
+        self.config.preset = self.config.preset.next();
+        let settings = self.config.settings();
+        self.config.radius = settings.radius;
+        self.streamer.set_radius(settings.radius);
+        if let Some(gfx) = &mut self.gfx {
+            gfx.apply_graphics_settings(settings);
+        }
+        self.sync_settings_from_game();
+        println!(
+            "Preset gráfico: {} (raio {}, sombra {})",
+            self.config.preset.name(),
+            settings.radius,
+            if settings.shadow_resolution == 0 {
+                "desligada".to_string()
+            } else {
+                settings.shadow_resolution.to_string()
+            }
+        );
+    }
+
+    /// Teclas modificadoras apertadas, traduzidas para o mapeamento
+    /// puro de `crate::keys` (Shift = correr/shift-clique de tela;
+    /// Control = agachar/modificador de mundo).
+    fn mod_keys(&self) -> Vec<ModKey> {
+        self.keys
+            .iter()
+            .filter_map(|code| match code {
+                KeyCode::ShiftLeft => Some(ModKey::ShiftLeft),
+                KeyCode::ShiftRight => Some(ModKey::ShiftRight),
+                KeyCode::ControlLeft => Some(ModKey::ControlLeft),
+                KeyCode::ControlRight => Some(ModKey::ControlRight),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn set_grab(&mut self, grab: bool) {
+        if let Some(gfx) = &self.gfx {
+            if grab {
+                let _ = gfx
+                    .window
+                    .set_cursor_grab(CursorGrabMode::Locked)
+                    .or_else(|_| gfx.window.set_cursor_grab(CursorGrabMode::Confined));
+                gfx.window.set_cursor_visible(false);
+            } else {
+                let _ = gfx.window.set_cursor_grab(CursorGrabMode::None);
+                gfx.window.set_cursor_visible(true);
+            }
+        }
+        self.grabbed = grab;
+    }
+
+    fn held_stack(&self) -> Option<ItemStack> {
+        self.survival.inventory.held()
+    }
+
+    /// Quebra contínua segurando o botão esquerdo. No criativo é instantânea
+    /// (com um respiro entre blocos); no survival respeita dureza/ferramenta,
+    /// dropa o item no mundo e gasta durabilidade.
+    /// Loot de um mob morto (drop + orbes de XP) na posição dele.
+    fn mob_loot(
+        &mut self,
+        kind: MobKind,
+        pos: Vec3,
+        mut mob: Option<Mob>,
+        killed_by_player: bool,
+    ) {
+        // Projeção do ecossistema que morreu: o registro regional
+        // perde o indivíduo no ledger (jogador ou ambiente).
+        if let Some(eco_id) = mob.as_ref().and_then(|m| m.eco_id) {
+            if let Some(eco) = &self.eco {
+                eco.remover_animal(
+                    eco_id,
+                    if killed_by_player {
+                        EcoCause::Player
+                    } else {
+                        EcoCause::Ambiente
+                    },
+                );
+            }
+            self.eco_projecao.esquecer(eco_id);
+        }
+        let data = crate::vanilla_data::global();
+        let (stacks, xp) = match mob.as_mut() {
+            Some(m) => m.death_loot_with(data, &self.items, killed_by_player),
+            None => {
+                // Morte sem o mob na mão (queimado no sol): sorteia
+                // igual, pegando fogo para o `furnace_smelt`.
+                let mut ghost = Mob::new(kind, pos, (pos.x as i64 as u64) ^ 0xD1E5);
+                ghost.burn_timer = 0.5;
+                ghost.death_loot_with(data, &self.items, killed_by_player)
+            }
+        };
+        for stack in stacks {
+            self.drops.push(DroppedItem::new(stack, pos + Vec3::new(0.0, 0.5, 0.0), Vec3::new(0.0, 2.0, 0.0)));
+        }
+        self.orbs.extend(split_xp_orbs(xp, pos + Vec3::new(0.0, 0.5, 0.0)));
+    }
+
+    /// Distância do raio do olhar até o chefe, se ele estiver na mira
+    /// e na dimensão final.
+    fn dragon_ray_hit(&self) -> Option<f32> {
+        if self.world.dimension != Dimension::Final {
+            return None;
+        }
+        let boss = self.endgame.boss.as_ref()?;
+        ray_hit_aabb(boss.aabb(), self.player.eye(), self.player.look_dir(), 6.0)
+    }
+
+    /// Morte do chefe: chuva de XP, portal de saída + ovo no centro da
+    /// ilha e estado persistido (não renasce nesta fase).
+    fn on_dragon_death(&mut self, death_pos: Vec3) {
+        self.audio.play(Sound::Boss, 1.0);
+        self.audio.play(Sound::Explosion, 0.7);
+        self.endgame.boss = None;
+        self.endgame.boss_defeated = true;
+        // Chuva de XP em orbes ao redor do centro da ilha/saída.
+        for i in 0..24 {
+            let angle = i as f32 * std::f32::consts::TAU / 24.0;
+            let pos = Vec3::new(angle.cos() * 6.0, 70.0, angle.sin() * 6.0);
+            self.orbs.extend(split_xp_orbs(DRAGON_XP / 24, pos));
+        }
+        let _ = death_pos;
+        if !self.endgame.exit_portal_built {
+            self.endgame.exit_portal_built = true;
+            for cell in build_exit_portal(&mut self.world) {
+                self.queue_affected(cell);
+            }
+        }
+        println!("O dragao do vazio caiu! Chuva de XP, ovo no centro da ilha e portal de saida aberto.");
+    }
+
+
+    fn wither_ray_hit(&self) -> Option<f32> {
+        let boss = self.wither.as_ref()?;
+        ray_hit_aabb(boss.aabb(), self.player.eye(), self.player.look_dir(), 6.0)
+    }
+
+    fn on_wither_death(&mut self, death_pos: Vec3) {
+        self.audio.play(Sound::Boss, 1.0);
+        self.audio.play(Sound::Explosion, 0.7);
+        self.wither = None;
+        let star = ItemStack::new(&self.items, ITEM_NETHER_STAR, 1);
+        self.drops.push(DroppedItem::new(star, death_pos, Vec3::new(0.0, 2.0, 0.0)));
+        self.orbs.extend(split_xp_orbs(WITHER_XP, death_pos));
+        println!("O chefe wither caiu! Ele dropou a estrela do vazio (farol: vidro + estrela + obsidiana).");
+    }
+
+    /// Explosão contida do chefe (inicial ou crânio): quebra bloco só
+    /// com raio > 0 (fora do pacífico), machuca jogador/mobs por
+    /// distância e aplica murcha. `hurt_player` falso quando o crânio
+    /// já aplicou o dano direto no jogador.
+    fn wither_explosion(&mut self, center: Vec3, radius: i32, hurt_player: bool) {
+        if radius <= 0 {
+            return;
+        }
+        self.audio.play(Sound::Explosion, 0.8);
+        let cell = center.block_pos();
+        let (changed, destroyed) =
+            crate::structures::explode_destroyed(&mut self.world, cell, radius);
+        self.explosion_drops(&destroyed, radius);
+        for pos in changed {
+            self.queue_affected(pos);
+            self.redstone.notify(pos);
+            self.fluids.notify(pos);
+            if self.world.get_block(pos).is_air() {
+                self.beacons.remove(&pos);
+            }
+        }
+        let reach = radius as f32 + 4.0;
+        if hurt_player && self.survival.mode == GameMode::Survival && !self.survival.is_dead() {
+            let player_center = self.player.pos + Vec3::new(0.0, 0.9, 0.0);
+            let dist = (player_center - center).length();
+            if dist < reach {
+                let damage = self.hostile_damage(12.0 * (1.0 - dist / reach));
+                let (applied, _) = self.survival.damage_reduced(damage, &self.items);
+                let dir = Vec3::new(player_center.x - center.x, 0.0, player_center.z - center.z).normalized();
+                self.player.knockback = self.player.knockback + dir * 7.0 + Vec3::new(0.0, 3.0, 0.0);
+                self.survival.effects.apply(EffectKind::Wither, 0, WITHER_EFFECT_SECS);
+                println!("Explosao do wither: -{applied:.0} de vida e murcha ({:.0}/20)", self.survival.health);
+            }
+        }
+        for index in (0..self.mobs.len()).rev() {
+            let mob_center = self.mobs[index].pos + Vec3::new(0.0, self.mobs[index].def().height * 0.5, 0.0);
+            let dist = (mob_center - center).length();
+            if dist >= reach {
+                continue;
+            }
+            let damage = 12.0 * (1.0 - dist / reach);
+            self.mobs[index].effects.apply(EffectKind::Wither, 0, WITHER_EFFECT_SECS);
+            let dir = Vec3::new(mob_center.x - center.x, 0.0, mob_center.z - center.z);
+            if self.mobs[index].hurt(damage, dir) {
+                let mob = self.mobs.remove(index);
+                let (kind, pos) = (mob.kind, mob.pos);
+                self.mob_loot(kind, pos, Some(mob), false);
+            }
+        }
+    }
+
+    /// Colocou um crânio: se completou o T de areia de almas, invoca
+    /// o chefe (um por dimensão; com chefe vivo o T fica intacto).
+    fn try_summon_wither(&mut self, placed: IVec3) {
+        let Some((spawn, cells)) = detect_summon(&self.world, placed) else { return };
+        if self.wither.is_some() {
+            println!("Ja existe um chefe wither vivo nesta dimensao; o T ficou intacto.");
+            return;
+        }
+        for cell in cells {
+            self.world.set_block(cell, crate::block::AIR);
+            self.queue_affected(cell);
+            self.redstone.notify(cell);
+            self.fluids.notify(cell);
+        }
+        self.wither = Some(WitherBoss::new(spawn));
+        self.audio.play(Sound::Boss, 1.0);
+        println!("O chefe wither despertou! Afaste-se: ele carrega invencivel e explode ao terminar.");
+    }
+
+    /// Botão direito no farol: sem pagamento mostra estado/instrução;
+    /// com item de pagamento na mão, consome 1 e gira para a próxima
+    /// escolha liberada pela pirâmide (no nível 4 inclui as opções
+    /// com regeneração secundária). Control força colocar bloco.
+    fn use_beacon(&mut self, pos: IVec3) {
+        let level = beacon_level(&self.world, pos);
+        let state = *self.beacons.entry(pos).or_default();
+        if level == 0 {
+            println!("Farol apagado: precisa de piramide de blocos minerais embaixo (3x3, 5x5, 7x7, 9x9 de ferro/ouro/diamante/esmeralda) e ceu livre acima.");
+            return;
+        }
+        let held = self.held_stack().map(|st| st.item);
+        if !held.map(is_beacon_payment).unwrap_or(false) {
+            let current = state.effect.map(|e| e.name()).unwrap_or("nenhum");
+            println!(
+                "Farol nivel {level} (alcance {:.0}): efeito atual {current}{}. Segure barra de ferro/ouro, diamante ou esmeralda e clique para pagar e girar a escolha.",
+                beacon_range(level),
+                if state.secondary_regen { " + regeneracao" } else { "" }
+            );
+            return;
+        }
+        let mut choices: Vec<(EffectKind, bool)> = BEACON_EFFECTS
+            .into_iter()
+            .filter(|effect| beacon_effect_min_level(*effect) <= level)
+            .map(|effect| (effect, false))
+            .collect();
+        if level >= 4 {
+            for effect in BEACON_EFFECTS {
+                if effect != EffectKind::Regeneration {
+                    choices.push((effect, true));
+                }
+            }
+        }
+        let current = state.effect.map(|effect| (effect, state.secondary_regen));
+        let next = match current.and_then(|c| choices.iter().position(|choice| *choice == c)) {
+            Some(index) => choices[(index + 1) % choices.len()],
+            None => choices[0],
+        };
+        if self.survival.mode == GameMode::Survival {
+            let slot = self.survival.inventory.selected;
+            self.survival.inventory.consume_from(slot, 1);
+        }
+        self.beacons.insert(pos, BeaconState { effect: Some(next.0), secondary_regen: next.1 });
+        self.audio.play(Sound::UiClick, 0.8);
+        println!(
+            "Farol nivel {level}: efeito {} {}{} no alcance {:.0}. Clique de novo com pagamento para girar.",
+            next.0.name(),
+            if level >= 4 && !next.1 { "II" } else { "I" },
+            if next.1 { " + regeneracao I" } else { "" },
+            beacon_range(level)
+        );
+        self.beacon_timer = 0.0;
+    }
+
+    /// Pulso dos faróis (1x/s): reaplica o efeito escolhido em quem
+    /// está no alcance da pirâmide completa.
+    fn beacon_tick(&mut self, dt: f32) {
+        self.beacon_timer -= dt;
+        if self.beacon_timer > 0.0 {
+            return;
+        }
+        self.beacon_timer = 1.0;
+        if self.beacons.is_empty() || self.survival.is_dead() {
+            return;
+        }
+        let positions: Vec<IVec3> = self.beacons.keys().copied().collect();
+        for pos in positions {
+            if self.world.get_block(pos) != crate::block::BEACON {
+                self.beacons.remove(&pos);
+                continue;
+            }
+            let Some(state) = self.beacons.get(&pos).copied() else { continue };
+            let Some(effect) = state.effect else { continue };
+            let level = beacon_level(&self.world, pos);
+            if level < beacon_effect_min_level(effect) {
+                continue;
+            }
+            if beacon_covers(level, pos, self.player.pos) {
+                let amplifier = beacon_amplifier(level, state.secondary_regen);
+                self.survival.effects.apply(effect, amplifier, beacon_duration(level));
+                if state.secondary_regen && level >= 4 {
+                    self.survival.effects.apply(EffectKind::Regeneration, 0, beacon_duration(level));
+                }
+            }
+        }
+    }
+
+    fn elytra_equipped_usable(&self) -> bool {
+        self.survival.armor[1]
+            .filter(|stack| stack.item == ITEM_ELYTRA)
+            .map(|stack| elytra_usable(stack.durability))
+            .unwrap_or(false)
+    }
+
+    /// Golpe corpo a corpo: se há mob na mira mais perto que o bloco,
+    /// bate nele em vez de quebrar. Devolve true se acertou.
+    fn attack_tick(&mut self) -> bool {
+        if self.attack_cooldown > 0.0 {
+            return false;
+        }
+        let eye = self.player.eye();
+        let dir = self.player.look_dir();
+        // Chefe wither na mira (qualquer dimensão).
+        if let Some(wither_dist) = self.wither_ray_hit().filter(|d| *d <= 4.5) {
+            let block_closer = raycast(&self.world, eye, dir, 6.0)
+                .map(|hit| hit.distance < wither_dist)
+                .unwrap_or(false);
+            let mob_closer = nearest_mob_hit(&self.mobs, eye, dir, 3.8)
+                .map(|(_, dist)| dist < wither_dist)
+                .unwrap_or(false);
+            if !block_closer && !mob_closer {
+                self.attack_cooldown = 0.4;
+                self.breaking.reset();
+                let damage = if self.survival.mode.is_creative() {
+                    100.0
+                } else {
+                    (attack_damage(self.held_stack(), &self.items)
+                        + self.survival.effects.attack_bonus())
+                    .max(0.0)
+                };
+                let (died, pos) = match self.wither.as_mut() {
+                    Some(boss) => (boss.hurt(damage, false), boss.pos),
+                    None => (false, Vec3::ZERO),
+                };
+                if self.survival.mode == GameMode::Survival {
+                    damage_held_tool(&mut self.survival, &self.items);
+                    self.survival.add_exhaustion(0.1);
+                }
+                if died {
+                    self.on_wither_death(pos);
+                }
+                return true;
+            }
+        }
+        // Chefe na mira (alcance corpo a corpo até a caixa dele).
+        if let Some(dragon_dist) = self.dragon_ray_hit().filter(|d| *d <= 4.5) {
+            let block_closer = raycast(&self.world, eye, dir, 6.0)
+                .map(|hit| hit.distance < dragon_dist)
+                .unwrap_or(false);
+            let mob_closer = nearest_mob_hit(&self.mobs, eye, dir, 3.8)
+                .map(|(_, dist)| dist < dragon_dist)
+                .unwrap_or(false);
+            if !block_closer && !mob_closer {
+                self.attack_cooldown = 0.4;
+                self.breaking.reset();
+                let damage = if self.survival.mode.is_creative() {
+                    100.0
+                } else {
+                    (attack_damage(self.held_stack(), &self.items)
+                        + self.survival.effects.attack_bonus())
+                    .max(0.0)
+                };
+                let (died, pos) = match self.endgame.boss.as_mut() {
+                    Some(boss) => (boss.hurt(damage), boss.pos),
+                    None => (false, Vec3::ZERO),
+                };
+                if self.survival.mode == GameMode::Survival {
+                    damage_held_tool(&mut self.survival, &self.items);
+                    self.survival.add_exhaustion(0.1);
+                }
+                if died {
+                    self.on_dragon_death(pos);
+                }
+                return true;
+            }
+        }
+        let Some((index, dist)) = nearest_mob_hit(&self.mobs, eye, dir, 3.8) else {
+            return false;
+        };
+        if let Some(hit) = raycast(&self.world, eye, dir, 6.0) {
+            if hit.distance < dist {
+                return false; // bloco na frente do mob
+            }
+        }
+        self.attack_cooldown = 0.4;
+        self.breaking.reset();
+        let damage = if self.survival.mode.is_creative() {
+            100.0
+        } else {
+            (attack_damage(self.held_stack(), &self.items) + self.survival.effects.attack_bonus())
+                .max(0.0)
+        };
+        let hit_pos = self.mobs[index].pos + Vec3::new(0.0, 0.9, 0.0);
+        self.particles
+            .burst_hit(hit_pos, crate::texture::TILE_WOOL);
+        let mob = &mut self.mobs[index];
+        let died = mob.hurt(damage, dir);
+        let (kind, pos) = (mob.kind, mob.pos);
+        let (listener, right) = (self.player.eye(), self.right_vec());
+        self.audio.play_at(Self::mob_voice(kind), listener, right, pos);
+        if self.survival.mode == GameMode::Survival {
+            damage_held_tool(&mut self.survival, &self.items);
+            self.survival.add_exhaustion(0.1);
+        }
+        if died {
+            let mob = self.mobs.remove(index);
+            self.mob_loot(kind, pos, Some(mob), true);
+        }
+        true
+    }
+
+    /// Planta/tocha que perdeu o apoio cai como item.
+    fn pop_unsupported(&mut self, below: IVec3) {
+        // Lanterna pendurada no bloco que quebrou: cai junto.
+        let hanging = IVec3::new(below.x, below.y - 1, below.z);
+        if self.world.get_block(hanging) == crate::block::LANTERN_HANGING
+            && !lantern_supported(&self.world, hanging)
+        {
+            self.world.set_block(hanging, crate::block::AIR);
+            self.queue_affected(hanging);
+            if self.survival.mode == GameMode::Survival {
+                let def = *self.world.registry.get(crate::block::LANTERN_HANGING);
+                for stack in block_drops(
+                    crate::block::LANTERN_HANGING,
+                    &def,
+                    hanging,
+                    None,
+                    &self.items,
+                    None,
+                    false,
+                ) {
+                    self.drops.push(DroppedItem::from_block(stack, hanging));
+                }
+            }
+        }
+        let above = IVec3::new(below.x, below.y + 1, below.z);
+        let id = self.world.get_block(above);
+        if !needs_support(id) && !needs_floor_support(id) {
+            return;
+        }
+        let support = self.world.get_block(below);
+        let supported = if let Some((base, _)) = crate::block::crop_stage(id) {
+            if base == crate::block::NETHER_WART_0 {
+                support == crate::block::SOUL_SAND
+            } else {
+                support == FARMLAND
+            }
+        } else if wheat_stage(id).is_some() {
+            support == FARMLAND
+        } else if id == SAPLING {
+            support == GRASS || support == DIRT || support == FARMLAND
+        } else if id == SUGAR_CANE {
+            cane_supported(&self.world, above)
+        } else {
+            self.world.is_solid(below)
+        };
+        if supported {
+            return;
+        }
+        self.world.set_block(above, crate::block::AIR);
+        self.queue_affected(above);
+        self.redstone.notify(above);
+        if self.survival.mode == GameMode::Survival {
+            let def = *self.world.registry.get(id);
+            for stack in block_drops(id, &def, above, None, &self.items, None, false) {
+                self.drops.push(DroppedItem::from_block(stack, above));
+            }
+        }
+        // Cana empilhada: a de cima perdeu o apoio junto.
+        self.pop_unsupported(above);
+    }
+
+    fn break_tick(&mut self, dt: f32) {
+        self.break_cooldown = (self.break_cooldown - dt).max(0.0);
+        self.attack_cooldown = (self.attack_cooldown - dt).max(0.0);
+        if !self.mouse_left || !self.grabbed || self.ui_open {
+            self.breaking.reset();
+            return;
+        }
+        // Mob na mira tem prioridade sobre quebrar bloco (inclusive
+        // durante o cooldown do golpe: segurar o clique num zumbi não
+        // quebra o bloco atrás dele entre um golpe e outro).
+        let eye = self.player.eye();
+        let dir = self.player.look_dir();
+        if let Some(wither_dist) = self.wither_ray_hit().filter(|d| *d <= 4.5) {
+            let block_closer = raycast(&self.world, eye, dir, 6.0)
+                .map(|hit| hit.distance < wither_dist)
+                .unwrap_or(false);
+            if !block_closer {
+                self.attack_tick();
+                return;
+            }
+        }
+        if let Some((_, mob_dist)) = nearest_mob_hit(&self.mobs, eye, dir, 3.8) {
+            let block_closer = raycast(&self.world, eye, dir, 6.0)
+                .map(|hit| hit.distance < mob_dist)
+                .unwrap_or(false);
+            if !block_closer {
+                self.attack_tick();
+                return;
+            }
+        }
+        if let Some(dragon_dist) = self.dragon_ray_hit().filter(|d| *d <= 4.5) {
+            let block_closer = raycast(&self.world, eye, dir, 6.0)
+                .map(|hit| hit.distance < dragon_dist)
+                .unwrap_or(false);
+            if !block_closer {
+                self.attack_tick();
+                return;
+            }
+        }
+        if self.break_cooldown > 0.0 {
+            self.breaking.reset();
+            return;
+        }
+        let Some(hit) = raycast(&self.world, self.player.eye(), self.player.look_dir(), 6.0)
+        else {
+            self.breaking.reset();
+            return;
+        };
+        let def = *self.world.registry.get(hit.id);
+        let held = self.held_stack();
+        if !self.breaking.advance_haste(
+            hit.block,
+            hit.id,
+            &def,
+            held,
+            &self.items,
+            self.survival.mode,
+            dt,
+            self.survival.effects.mining_multiplier(),
+        ) {
+            // Batida repetida enquanto quebra (espaçada, baixa).
+            self.audio_dig_timer -= dt;
+            if self.audio_dig_timer <= 0.0 && self.breaking.progress > 0.0 {
+                self.audio_dig_timer = 0.28;
+                self.play_at_block(Sound::BlockHit(material_for_block(hit.id)), hit.block);
+            }
+            return;
+        }
+        self.play_at_block(Sound::BlockBreak(material_for_block(hit.id)), hit.block);
+        self.particles.burst_break(hit.block, def.face_tile(0));
+        // Baú quebrado dropa o conteúdo inteiro.
+        if hit.id == CHEST {
+            if let Some(mut chest) = self.chests.remove(&hit.block) {
+                let center = Vec3::new(hit.block.x as f32 + 0.5, hit.block.y as f32 + 0.5, hit.block.z as f32 + 0.5);
+                for stack in chest.take_contents() {
+                    self.drops.push(DroppedItem::new(stack, center, Vec3::new(0.0, 2.0, 0.0)));
+                }
+            }
+            if self.chest_open == Some(hit.block) {
+                self.close_ui();
+            }
+        }
+        // Cama/porta: a outra metade some junto (drop é um só, do bloco
+        // quebrado). Pistão estendido leva a cabeça; cabeça quebrada
+        // recolhe a base.
+        if is_bed(hit.id) {
+            if let Some(other) = bed_other_half(&self.world, hit.block) {
+                self.world.set_block(other, crate::block::AIR);
+                self.queue_affected(other);
+            }
+        }
+        if door_info(hit.id).is_some() {
+            if let Some(other) = door_other_half(&self.world, hit.block) {
+                self.world.set_block(other, crate::block::AIR);
+                self.queue_affected(other);
+            }
+        }
+        if let Some((state, facing)) = piston_info(hit.id) {
+            let (dx, dz) = crate::block::facing_offset(facing);
+            if state == 1 {
+                let head = IVec3::new(hit.block.x + dx, hit.block.y, hit.block.z + dz);
+                if piston_info(self.world.get_block(head)) == Some((2, facing)) {
+                    self.world.set_block(head, crate::block::AIR);
+                    self.queue_affected(head);
+                }
+            } else if state == 2 {
+                let base = IVec3::new(hit.block.x - dx, hit.block.y, hit.block.z - dz);
+                if piston_info(self.world.get_block(base)) == Some((1, facing)) {
+                    self.world.set_block(base, crate::block::piston_block(0, facing));
+                    self.queue_affected(base);
+                }
+            }
+        }
+        // Fornalha quebrada dropa o conteúdo e o XP guardado.
+        if hit.id == FURNACE {
+            if let Some(mut furnace) = self.furnaces.remove(&hit.block) {
+                let center = Vec3::new(hit.block.x as f32 + 0.5, hit.block.y as f32 + 0.5, hit.block.z as f32 + 0.5);
+                for stack in furnace.take_contents() {
+                    self.drops.push(DroppedItem::new(stack, center, Vec3::new(0.0, 2.0, 0.0)));
+                }
+                let xp = furnace.xp_pending.floor() as u32;
+                self.orbs.extend(split_xp_orbs(xp, center));
+            }
+            if self.furnace_open == Some(hit.block) {
+                self.close_ui();
+            }
+        }
+        // Mesa de encantamento/bigorna quebradas dropam o conteúdo.
+        if hit.id == ENCHANTING_TABLE {
+            if let Some(mut state) = self.enchanting.remove(&hit.block) {
+                let center = Vec3::new(hit.block.x as f32 + 0.5, hit.block.y as f32 + 0.5, hit.block.z as f32 + 0.5);
+                for stack in state.take_contents() {
+                    self.drops.push(DroppedItem::new(stack, center, Vec3::new(0.0, 2.0, 0.0)));
+                }
+            }
+            if self.enchant_open == Some(hit.block) {
+                self.close_ui();
+            }
+        }
+        if is_anvil(hit.id) {
+            if let Some(mut state) = self.anvils.remove(&hit.block) {
+                let center = Vec3::new(hit.block.x as f32 + 0.5, hit.block.y as f32 + 0.5, hit.block.z as f32 + 0.5);
+                for stack in state.take_contents() {
+                    self.drops.push(DroppedItem::new(stack, center, Vec3::new(0.0, 2.0, 0.0)));
+                }
+            }
+            if self.anvil_open == Some(hit.block) {
+                self.close_ui();
+            }
+        }
+        // Suporte de poções quebrado dropa ingrediente, combustível e
+        // garrafas (carga restante se perde, como no clássico).
+        if hit.id == crate::block::BREWING_STAND {
+            if let Some(mut state) = self.brewing.remove(&hit.block) {
+                let center = Vec3::new(hit.block.x as f32 + 0.5, hit.block.y as f32 + 0.5, hit.block.z as f32 + 0.5);
+                for stack in state.take_contents() {
+                    self.drops.push(DroppedItem::new(stack, center, Vec3::new(0.0, 2.0, 0.0)));
+                }
+            }
+            if self.brewing_open == Some(hit.block) {
+                self.close_ui();
+            }
+        }
+        if hit.id == crate::block::BEACON {
+            self.beacons.remove(&hit.block);
+        }
+        // Máquina/conduíte quebrados dropam o conteúdo; máquina de
+        // média voltagem dropa o item dela (não o comum do bloco).
+        let mut machine_drop_item = None;
+        if is_machine(hit.id) {
+            if let Some(mut machine) = self.tech.machines.remove(&hit.block) {
+                machine_drop_item = Some(machine.kind.item(machine.tier));
+                let center = Vec3::new(hit.block.x as f32 + 0.5, hit.block.y as f32 + 0.5, hit.block.z as f32 + 0.5);
+                for stack in machine.take_contents() {
+                    self.drops.push(DroppedItem::new(stack, center, Vec3::new(0.0, 2.0, 0.0)));
+                }
+            }
+            if self.machine_open == Some(hit.block) {
+                self.close_ui();
+            }
+        }
+        if conduit_tier(hit.id).is_some() {
+            if let Some(mut conduit) = self.tech.conduits.remove(&hit.block) {
+                let center = Vec3::new(hit.block.x as f32 + 0.5, hit.block.y as f32 + 0.5, hit.block.z as f32 + 0.5);
+                for stack in conduit.take_contents() {
+                    self.drops.push(DroppedItem::new(stack, center, Vec3::new(0.0, 2.0, 0.0)));
+                }
+            }
+        }
+        // Dispositivo digital quebrado dropa o conteúdo (drive: itens
+        // + células; CPU: reservado do trabalho; interface: buffer).
+        if is_digital_device(hit.id) {
+            let center = Vec3::new(hit.block.x as f32 + 0.5, hit.block.y as f32 + 0.5, hit.block.z as f32 + 0.5);
+            for stack in self.tech.digital.remove_block(hit.block, &self.items) {
+                self.drops.push(DroppedItem::new(stack, center, Vec3::new(0.0, 2.0, 0.0)));
+            }
+            if self.terminal_open == Some(hit.block) || self.cpu_open == Some(hit.block) {
+                self.close_ui();
+            }
+        }
+        // Peça cinética quebrada dropa o conteúdo (entrada/saída da
+        // máquina, itens da correia, buffer do funil).
+        if is_kinetic_block(hit.id) {
+            let center = Vec3::new(hit.block.x as f32 + 0.5, hit.block.y as f32 + 0.5, hit.block.z as f32 + 0.5);
+            for stack in self.tech.kinetic.remove_block(hit.block) {
+                self.drops.push(DroppedItem::new(stack, center, Vec3::new(0.0, 2.0, 0.0)));
+            }
+        }
+        self.world.set_block(hit.block, crate::block::AIR);
+        // Cristal do vazio quebrado: para de curar o chefe e explode
+        // (dano em quem estiver perto, inclusive o dragão).
+        if hit.id == crate::block::END_CRYSTAL {
+            if let Some(index) = crystal_index_at(hit.block) {
+                self.endgame.break_crystal(index);
+            }
+            let center = Vec3::new(
+                hit.block.x as f32 + 0.5,
+                hit.block.y as f32 + 0.5,
+                hit.block.z as f32 + 0.5,
+            );
+            let player_dist = (self.player.pos + Vec3::new(0.0, 0.9, 0.0) - center).length();
+            let player_damage = crystal_explosion_damage(player_dist);
+            if player_damage > 0.0 {
+                let (applied, _) =
+                    self.survival.damage_reduced(player_damage, &self.items);
+                if applied > 0.0 {
+                    println!("Cristal explodiu: -{applied:.0} de vida");
+                }
+            }
+            let dragon_hit = match self.endgame.boss.as_mut() {
+                Some(boss) => {
+                    let dist = (boss.pos - center).length();
+                    let damage = crystal_explosion_damage(dist) * 2.0;
+                    if damage > 0.0 {
+                        Some((boss.hurt(damage), boss.pos))
+                    } else {
+                        None
+                    }
+                }
+                None => None,
+            };
+            if let Some((true, pos)) = dragon_hit {
+                self.on_dragon_death(pos);
+            }
+            println!(
+                "Cristal quebrado. Restam {} curando o chefe.",
+                self.endgame.crystals_alive()
+            );
+        }
+        // Quebrar a moldura apaga o portal.
+        for cell in extinguish_broken_portals(&mut self.world, hit.block) {
+            self.queue_affected(cell);
+        }
+        self.queue_affected(hit.block);
+        self.redstone.notify(hit.block);
+        self.fluids.notify(hit.block);
+        if self.survival.mode.is_creative() {
+            self.break_cooldown = 0.2; // respiro entre blocos no criativo
+        }
+        if self.survival.mode == GameMode::Survival {
+            // Máquina tech/cinética/digital: item próprio sempre.
+            // Resto: loot table vanilla convertida ou tabela
+            // própria completa (cultura/folhas/grama inclusos).
+            if let Some(item) = machine_drop_item {
+                self.drops.push(DroppedItem::from_block(
+                    ItemStack::new(&self.items, item, 1),
+                    hit.block,
+                ));
+            } else {
+                for stack in
+                    block_drops(hit.id, &def, hit.block, held, &self.items, None, true)
+                {
+                    self.drops.push(DroppedItem::from_block(stack, hit.block));
+                }
+            }
+            let silk = held
+                .map(|s| s.enchants.level(crate::enchant::Enchantment::SilkTouch))
+                .unwrap_or(0)
+                > 0;
+            // XP direto de minério de gema sai em orbes (Toque Suave não dá).
+            let xp = if silk { 0 } else { block_xp_drop(&def, hit.block, held, &self.items) };
+            if xp > 0 {
+                let center = Vec3::new(hit.block.x as f32 + 0.5, hit.block.y as f32 + 0.5, hit.block.z as f32 + 0.5);
+                self.orbs.extend(split_xp_orbs(xp, center));
+            }
+            damage_held_tool(&mut self.survival, &self.items);
+            self.survival.add_exhaustion(0.005);
+        }
+        self.pop_unsupported(hit.block);
+    }
+
+    /// Primeira fonte de fluido na mira (balde): varre a linha do olhar
+    /// até o bloco sólido mirado ou 5 blocos, o que vier primeiro.
+    fn fluid_source_in_sight(&self) -> Option<IVec3> {
+        let eye = self.player.eye();
+        let dir = self.player.look_dir();
+        let block_dist = raycast(&self.world, eye, dir, 6.0)
+            .map(|h| h.distance)
+            .unwrap_or(5.0);
+        let mut t = 0.0;
+        while t <= block_dist.min(5.0) {
+            let cell = (eye + dir * t).block_pos();
+            if let Some((_, level, _)) = fluid_info(self.world.get_block(cell)) {
+                if level == 0 {
+                    return Some(cell);
+                }
+            }
+            t += 0.1;
+        }
+        None
+    }
+
+    /// Balde na mão: vazio pega fonte mirando; cheio coloca a fonte na
+    /// posição de colocação do bloco mirado (ou na célula da fonte
+    /// mirando a superfície). Devolve true se usou.
+    fn use_bucket(&mut self, hit: Option<crate::raycast::RayHit>) -> bool {
+        let Some(held) = self.held_stack() else { return false };
+        let slot = self.survival.inventory.selected;
+        if held.item == ITEM_BUCKET {
+            // Caldeirão com água mirado tem prioridade sobre a fonte.
+            let pos = match hit {
+                Some(hit) if hit.id == crate::block::CAULDRON_WATER => hit.block,
+                _ => match self.fluid_source_in_sight() {
+                    Some(pos) => pos,
+                    None => return false,
+                },
+            };
+            if let Some(filled) = fill_bucket(&mut self.world, pos) {
+                self.queue_affected(pos);
+                self.fluids.notify(pos);
+                if self.survival.mode == GameMode::Survival {
+                    if held.count > 1 {
+                        self.survival.inventory.consume_from(slot, 1);
+                        if let Some(leftover) =
+                            self.survival.inventory.add(crate::item::ItemStack::new(&self.items, filled, 1), &self.items)
+                        {
+                            self.drop_stack(leftover, 0.0);
+                        }
+                    } else {
+                        self.survival.inventory.slots[slot] =
+                            Some(crate::item::ItemStack::new(&self.items, filled, 1));
+                    }
+                }
+                return true;
+            }
+            return false;
+        }
+        if held.item == ITEM_WATER_BUCKET || held.item == ITEM_LAVA_BUCKET {
+            let pos = match hit {
+                // Balde de água mirando caldeirão vazio enche ele.
+                Some(hit)
+                    if held.item == ITEM_WATER_BUCKET
+                        && hit.id == crate::block::CAULDRON =>
+                {
+                    hit.block
+                }
+                Some(hit) => hit.place_pos(),
+                None => match self.fluid_source_in_sight() {
+                    Some(cell) => cell,
+                    None => return false,
+                },
+            };
+            if held.item == ITEM_WATER_BUCKET && self.world.dimension.water_evaporates() {
+                println!("A agua evapora na dimensao infernal.");
+                return true;
+            }
+            if let Some(empty) = empty_bucket(&mut self.world, pos, held.item) {
+                self.queue_affected(pos);
+                self.fluids.notify(pos);
+                self.redstone.notify(pos);
+                if self.survival.mode == GameMode::Survival {
+                    self.survival.inventory.slots[slot] =
+                        Some(crate::item::ItemStack::new(&self.items, empty, 1));
+                }
+                return true;
+            }
+        }
+        false
+    }
+
+
+    /// Garrafa de vidro na mão mirando água: enche sem consumir a
+    /// fonte; no caldeirão com água, o caldeirão esvazia (contido:
+    /// sem níveis parciais nesta fase).
+    fn fill_bottle(&mut self, hit: Option<crate::raycast::RayHit>) -> bool {
+        if self.held_stack().map(|st| st.item) != Some(ITEM_GLASS_BOTTLE) {
+            return false;
+        }
+        let cauldron = match hit {
+            Some(hit) if hit.id == crate::block::CAULDRON_WATER => Some(hit.block),
+            _ => None,
+        };
+        if cauldron.is_none() && self.fluid_source_in_sight().is_none() {
+            return false;
+        }
+        if let Some(pos) = cauldron {
+            self.world.set_block(pos, crate::block::CAULDRON);
+            self.queue_affected(pos);
+        }
+        if self.survival.mode == GameMode::Survival {
+            let slot = self.survival.inventory.selected;
+            let count = self.held_stack().map(|st| st.count).unwrap_or(0);
+            if count > 1 {
+                self.survival.inventory.consume_from(slot, 1);
+                let filled = ItemStack::new(&self.items, ITEM_WATER_BOTTLE, 1);
+                if let Some(leftover) = self.survival.inventory.add(filled, &self.items) {
+                    self.drop_stack(leftover, 0.0);
+                }
+            } else {
+                self.survival.inventory.slots[slot] =
+                    Some(ItemStack::new(&self.items, ITEM_WATER_BOTTLE, 1));
+            }
+        } else {
+            // Criativo: entrega a garrafa com água sem consumir a vazia.
+            let filled = ItemStack::new(&self.items, ITEM_WATER_BOTTLE, 1);
+            if let Some(leftover) = self.survival.inventory.add(filled, &self.items) {
+                self.drop_stack(leftover, 0.0);
+            }
+        }
+        self.audio.play(Sound::UiClick, 0.6);
+        true
+    }
+
+    /// Poção na mão: arremessável voa como projétil; de beber começa
+    /// o gole cronometrado (conclui em `drink_tick`).
+    fn use_potion(&mut self) -> bool {
+        let Some(held) = self.held_stack() else { return false };
+        let Some(spec) = potion_spec(held.item) else { return false };
+        if spec.splash {
+            let eye = self.player.eye();
+            let dir = self.player.look_dir();
+            self.endgame.projectiles.push(Projectile::splash(
+                eye + dir * 0.6,
+                dir * 18.0 + Vec3::new(0.0, 2.0, 0.0),
+                held.item,
+            ));
+            if self.survival.mode == GameMode::Survival {
+                let slot = self.survival.inventory.selected;
+                self.survival.inventory.consume_from(slot, 1);
+            }
+            return true;
+        }
+        if self.drink.is_none() {
+            let slot = self.survival.inventory.selected;
+            self.drink = Some((slot, held.item, DRINK_SECS));
+            println!("Bebendo {}...", spec.name());
+        }
+        true
+    }
+
+    /// Avança o gole: soltar o botão, trocar de slot/item ou abrir
+    /// tela cancela sem consumir; concluir aplica o efeito e devolve
+    /// a garrafa vazia (criativo não consome nem duplica garrafa).
+    fn drink_tick(&mut self, dt: f32) {
+        let Some((slot, item, remaining)) = self.drink else { return };
+        let still_holding = self.mouse_right
+            && self.grabbed
+            && !self.ui_open
+            && self.survival.inventory.selected == slot
+            && self.survival.inventory.slots[slot].map(|st| st.item) == Some(item);
+        if !still_holding {
+            self.drink = None;
+            return;
+        }
+        let remaining = remaining - dt;
+        if remaining > 0.0 {
+            self.drink = Some((slot, item, remaining));
+            return;
+        }
+        self.drink = None;
+        let Some(spec) = potion_spec(item) else { return };
+        apply_potion_to_player(&mut self.survival, spec, 1.0);
+        self.audio.play(Sound::Eat, 0.8);
+        if self.survival.mode == GameMode::Survival {
+            self.survival.inventory.consume_from(slot, 1);
+            let empty = ItemStack::new(&self.items, ITEM_GLASS_BOTTLE, 1);
+            if self.survival.inventory.slots[slot].is_none() {
+                self.survival.inventory.slots[slot] = Some(empty);
+            } else if let Some(leftover) = self.survival.inventory.add(empty, &self.items) {
+                self.drop_stack(leftover, 0.0);
+            }
+        }
+        match spec.kind {
+            PotionKind::Water => println!("Bebeu agua."),
+            PotionKind::Awkward => println!("Pocao estranha: sem efeito (e base para alquimia)."),
+            PotionKind::Effect(kind) => {
+                println!("Efeito ativo: {} ({}).", kind.name(), spec.name())
+            }
+        }
+    }
+
+    /// Arremessável quebrou em `center`: aplica no jogador e nos mobs
+    /// dentro do raio, com força caindo pela distância. Mob que morre
+    /// do efeito instantâneo dropa o loot normalmente.
+    fn splash_impact(&mut self, center: Vec3, item: crate::item::ItemId) {
+        let Some(spec) = potion_spec(item) else { return };
+        self.audio.play(Sound::UiClick, 0.9);
+        if self.survival.mode == GameMode::Survival && !self.survival.is_dead() {
+            let player_center = self.player.pos + Vec3::new(0.0, 0.9, 0.0);
+            let dist = (player_center - center).length();
+            if dist <= SPLASH_RADIUS {
+                apply_potion_to_player(&mut self.survival, spec, splash_factor(dist));
+            }
+        }
+        // Dano instantâneo arremessável também atinge o chefe wither
+        // como projétil (abaixo de meia vida ele ignora, clássico).
+        if spec.kind == PotionKind::Effect(EffectKind::Harming) {
+            let boss_hit = match self.wither.as_mut() {
+                Some(boss) if (boss.pos - center).length() <= SPLASH_RADIUS + 1.5 => {
+                    let base = if spec.variant == crate::alchemy::PotionVariant::Strong { 12.0 } else { 6.0 };
+                    let dist = (boss.pos - center).length();
+                    Some((boss.hurt(base * splash_factor(dist), true), boss.pos))
+                }
+                _ => None,
+            };
+            if let Some((true, pos)) = boss_hit {
+                self.on_wither_death(pos);
+            }
+        }
+        // Índices de trás para frente: remover morto não desloca os
+        // que ainda faltam aplicar.
+        let mut targets = splash_targets(center, &self.mobs);
+        targets.sort_by_key(|(index, _)| std::cmp::Reverse(*index));
+        for (index, factor) in targets {
+            if index >= self.mobs.len() {
+                continue;
+            }
+            let died = apply_potion_to_mob(&mut self.mobs[index], spec, factor);
+            if died {
+                let mob = self.mobs.remove(index);
+                let (kind, pos) = (mob.kind, mob.pos);
+                self.mob_loot(kind, pos, Some(mob), true);
+            }
+        }
+        println!("Pocao arremessavel quebrou: {}.", spec.name());
+    }
+
+    /// Botão direito: bancada/fornalha/baú abrem a tela; cama dorme;
+    /// porta/alavanca/botão alternam; item de bloco coloca (consome no
+    /// survival); comida mirando o ar come. Control força colocar bloco
+    /// encostado num bloco interativo.
+    fn use_right(&mut self, initial_click: bool) {
+        let eye = self.player.eye();
+        let dir = self.player.look_dir();
+        let hit = raycast(&self.world, eye, dir, 6.0);
+        // Control = agachar e modificador de mundo (forcar bloco,
+        // filtro, tirar celula); sem Control o clique abre
+        // comercio/tela. Ver crate::keys.
+        let sneaking = sneak_pressed(self.mod_keys());
+        // Foguete de papel: só gasta planando com élitros (empurrão na
+        // direção do olhar); fora do planar, avisa sem consumir.
+        if initial_click && self.held_stack().map(|st| st.item) == Some(ITEM_FIREWORK_ROCKET) {
+            if self.player.gliding {
+                self.player.rocket_timer = ROCKET_BOOST_SECS;
+                if self.survival.mode == GameMode::Survival {
+                    let slot = self.survival.inventory.selected;
+                    self.survival.inventory.consume_from(slot, 1);
+                }
+                self.audio.play(Sound::Explosion, 0.35);
+                println!("Foguete de papel: empurrao!");
+            } else {
+                println!("Foguete de papel so funciona planando com elitros no peito (pule no ar e aperte pulo de novo para abrir as asas).");
+            }
+            return;
+        }
+        // Olho do vazio: mirando moldura vazia encaixa (abaixo); em
+        // qualquer outro lugar do principal, joga o olho e ele voa na
+        // direção da fortaleza mais perto e cai como item de volta.
+        if initial_click && self.held_stack().map(|st| st.item) == Some(ITEM_EYE_OF_ENDER) {
+            let aiming_frame = hit.map(|h| h.id) == Some(crate::block::FINAL_FRAME);
+            if !aiming_frame {
+                if self.world.dimension != Dimension::Overworld {
+                    println!("O olho do vazio so localiza a fortaleza no mundo principal (F3 mostra a dica da dimensao atual).");
+                    return;
+                }
+                let (target, _) = nearest_stronghold(self.base_seed, self.player.pos);
+                let vel = eye_throw_velocity(self.player.pos, target);
+                self.endgame.projectiles.push(Projectile::new(
+                    ProjectileKind::Eye,
+                    eye + dir * 0.6,
+                    vel,
+                    0.0,
+                ));
+                if self.survival.mode == GameMode::Survival {
+                    let slot = self.survival.inventory.selected;
+                    self.survival.inventory.consume_from(slot, 1);
+                }
+                println!("Olho jogado: siga o voo dele. Fortaleza: {}", locator_hint(self.player.pos, target));
+                return;
+            }
+        }
+        // Pérola do vazio jogada: teleporta ao bater (dano de queda do
+        // teleporte contido: 2 de vida no survival).
+        if initial_click && self.held_stack().map(|st| st.item) == Some(ITEM_ENDER_PEARL) {
+            self.endgame.projectiles.push(Projectile::new(
+                ProjectileKind::Pearl,
+                eye + dir * 0.6,
+                dir * 18.0 + Vec3::new(0.0, 2.0, 0.0),
+                0.0,
+            ));
+            if self.survival.mode == GameMode::Survival {
+                let slot = self.survival.inventory.selected;
+                self.survival.inventory.consume_from(slot, 1);
+            }
+            return;
+        }
+        // Aldeão na mira abre o comércio (clique inicial, sem Control;
+        // Control força colocar bloco). Parede na frente bloqueia, como
+        // no golpe corpo a corpo.
+        if initial_click && !sneaking {
+            if let Some((index, dist)) = nearest_mob_hit(&self.mobs, eye, dir, 4.0) {
+                let block_closer = hit.map(|h| h.distance < dist).unwrap_or(false);
+                if !block_closer && self.mobs[index].kind == MobKind::Villager {
+                    let id = self.mobs[index].id;
+                    self.open_trade(id);
+                    return;
+                }
+            }
+        }
+        if let Some(hit) = hit {
+            // Olho na moldura vazia do portal final: encaixa; com 12 o
+            // portal ativa. Control força colocar bloco encostado.
+            if initial_click
+                && !sneaking
+                && hit.id == crate::block::FINAL_FRAME
+                && self.held_stack().map(|st| st.item) == Some(ITEM_EYE_OF_ENDER)
+            {
+                if let Some(outcome) = insert_eye(&mut self.world, hit.block) {
+                    self.queue_affected(hit.block);
+                    for dz in -2..=2 {
+                        for dx in -2..=2 {
+                            self.queue_affected(IVec3::new(
+                                hit.block.x + dx,
+                                hit.block.y,
+                                hit.block.z + dz,
+                            ));
+                        }
+                    }
+                    if self.survival.mode == GameMode::Survival {
+                        let slot = self.survival.inventory.selected;
+                        self.survival.inventory.consume_from(slot, 1);
+                    }
+                    if outcome.activated {
+                        println!("Portal final ativado! Pule dentro dele para viajar.");
+                    } else {
+                        println!("Olho encaixado: {}/12.", outcome.eyes);
+                    }
+                } else {
+                    println!("Esta moldura nao faz parte de um anel de portal final valido.");
+                }
+                return;
+            }
+            // Conduíte: botão direito gira o modo da face clicada;
+            // Control+botão direito define o filtro da face como o item
+            // da mão (mão vazia limpa o filtro).
+            if initial_click && conduit_tier(hit.id).is_some() {
+                let Some(face) = face_index(hit.normal) else { return };
+                self.tech.ensure_conduit(hit.block);
+                let held_item = self.held_stack().map(|stack| stack.item);
+                if let Some(conduit) = self.tech.conduits.get_mut(&hit.block) {
+                    if sneaking {
+                        conduit.faces[face].filter = held_item;
+                        match conduit.faces[face].filter {
+                            Some(item) => println!(
+                                "Conduite: filtro da face = {}",
+                                self.items
+                                    .get(item)
+                                    .map(|d| nome_exibido(d.name))
+                                    .unwrap_or("item")
+                            ),
+                            None => println!("Conduite: filtro da face limpo"),
+                        }
+                    } else {
+                        conduit.faces[face].mode = conduit.faces[face].mode.next();
+                        println!(
+                            "Conduite: face {} (Control+botao direito = filtro)",
+                            conduit.faces[face].mode.name()
+                        );
+                    }
+                }
+                return;
+            }
+            // Dispositivos digitais: terminal/CPU abrem tela; drive
+            // encaixa célula da mão (Control tira célula vazia); interface
+            // gira modo (Control define filtro); controlador mostra a
+            // rede (e troca fusível com fio, como máquina). Control em
+            // terminal/CPU/controlador força colocar bloco encostado.
+            if initial_click && is_digital_device(hit.id) {
+                let force_place = sneaking
+                    && matches!(hit.id, STORAGE_TERMINAL | CRAFTING_CPU | STORAGE_CONTROLLER);
+                if !force_place {
+                    self.tech.ensure_digital_device(hit.block, hit.id);
+                    match hit.id {
+                        STORAGE_TERMINAL => self.open_terminal(hit.block),
+                        CRAFTING_CPU => self.open_cpu(hit.block),
+                        STORAGE_DRIVE => {
+                            let held = self.held_stack();
+                            if let Some(stack) = held.filter(|st| {
+                                cell_tier_for_item(st.item).is_some()
+                            }) {
+                                let inserted = self
+                                    .tech
+                                    .digital
+                                    .drives
+                                    .get_mut(&hit.block)
+                                    .map(|d| d.insert_cell_item(stack.item))
+                                    .unwrap_or(false);
+                                if inserted {
+                                    if self.survival.mode == GameMode::Survival {
+                                        let slot = self.survival.inventory.selected;
+                                        self.survival.inventory.consume_from(slot, 1);
+                                    }
+                                    println!("Celula encaixada no drive.");
+                                } else {
+                                    println!("Drive cheio de celulas (maximo 8).");
+                                }
+                            } else if sneaking {
+                                let taken = self
+                                    .tech
+                                    .digital
+                                    .drives
+                                    .get_mut(&hit.block)
+                                    .and_then(|d| d.take_empty_cell());
+                                match taken {
+                                    Some(item) => {
+                                        let stack = ItemStack::new(&self.items, item, 1);
+                                        if let Some(leftover) =
+                                            self.survival.inventory.add(stack, &self.items)
+                                        {
+                                            self.drop_stack(leftover, 0.0);
+                                        }
+                                        println!("Celula vazia retirada do drive.");
+                                    }
+                                    None => println!(
+                                        "Nenhuma celula vazia: esvazie pelo terminal antes de tirar."
+                                    ),
+                                }
+                            } else {
+                                let (cells, used, capacity) = self
+                                    .tech
+                                    .digital
+                                    .drives
+                                    .get(&hit.block)
+                                    .map(|d| (d.cells.len(), d.stored_items(), d.capacity()))
+                                    .unwrap_or((0, 0, 0));
+                                println!(
+                                    "Drive: {cells}/8 celulas, {used}/{capacity} itens. {}",
+                                    self.digital_status_text(hit.block)
+                                );
+                            }
+                        }
+                        STORAGE_INTERFACE => {
+                            let held_item = self.held_stack().map(|st| st.item);
+                            if let Some(interface) =
+                                self.tech.digital.interfaces.get_mut(&hit.block)
+                            {
+                                if sneaking {
+                                    interface.filter = held_item;
+                                } else {
+                                    interface.mode = interface.mode.next();
+                                }
+                                let filter_name = interface
+                                    .filter
+                                    .and_then(|f| self.items.get(f))
+                                    .map(|d| nome_exibido(d.name))
+                                    .unwrap_or("nenhum");
+                                println!(
+                                    "Interface: {} (filtro: {filter_name}). {}",
+                                    interface.mode.name(),
+                                    self.digital_status_text(hit.block)
+                                );
+                            }
+                        }
+                        _ => {
+                            // Controlador: fusível + fio troca; senão status.
+                            if let Some(kind) = MachineKind::from_block(hit.id) {
+                                self.tech.ensure_machine(
+                                    hit.block,
+                                    kind,
+                                    crate::tech::VoltageTier::Low,
+                                );
+                            }
+                            let fuse_burned = self
+                                .tech
+                                .machines
+                                .get(&hit.block)
+                                .map(|m| m.fuse_burned)
+                                .unwrap_or(false);
+                            if fuse_burned
+                                && self.held_stack().map(|st| st.item)
+                                    == Some(ITEM_COPPER_WIRE)
+                            {
+                                if let Some(machine) =
+                                    self.tech.machines.get_mut(&hit.block)
+                                {
+                                    machine.repair_fuse();
+                                }
+                                if self.survival.mode == GameMode::Survival {
+                                    let slot = self.survival.inventory.selected;
+                                    self.survival.inventory.consume_from(slot, 1);
+                                }
+                                println!("Fusivel trocado. Confira a voltagem antes de religar.");
+                            } else {
+                                let (energy, capacity) = self
+                                    .tech
+                                    .machines
+                                    .get(&hit.block)
+                                    .map(|m| (m.energy, m.energy_capacity()))
+                                    .unwrap_or((0, 0));
+                                println!(
+                                    "Controlador: energia {energy}/{capacity}. {}",
+                                    self.digital_status_text(hit.block)
+                                );
+                            }
+                        }
+                    }
+                    return;
+                }
+            }
+            // Cinética: manivela gira 5 s; máquina aceita o item da mão
+            // (se for receita dela) ou entrega a saída com a mão vazia;
+            // correia recebe a pilha da mão; o resto mostra o estado da
+            // rede. Control força colocar bloco encostado.
+            if initial_click && !sneaking && is_kinetic_block(hit.id) {
+                self.tech.ensure_kinetic(hit.block);
+                let kind = KineticKind::from_block(hit.id);
+                let held = self.held_stack();
+                let mut acted = false;
+                if hit.id == HAND_CRANK {
+                    self.tech.kinetic.crank(&self.world, hit.block);
+                    println!("Manivela girando por 5 s (32 RPM, stress 96).");
+                    acted = true;
+                } else if let Some(kind) = kind.filter(|k| k.is_machine()) {
+                    if let Some(stack) = held.filter(|st| kinetic_recipe(kind, st.item).is_some()) {
+                        let consumed = self
+                            .tech
+                            .kinetic
+                            .nodes
+                            .get_mut(&hit.block)
+                            .map(|node| insert_into_slot(&mut node.input, stack, &self.items))
+                            .unwrap_or(0);
+                        if consumed > 0 && self.survival.mode == GameMode::Survival {
+                            let slot = self.survival.inventory.selected;
+                            self.survival.inventory.consume_from(slot, consumed);
+                        }
+                        if consumed > 0 {
+                            println!("Entrada da maquina cinetica: +{consumed}.");
+                            acted = true;
+                        }
+                    }
+                    if !acted && held.is_none() {
+                        let output = self
+                            .tech
+                            .kinetic
+                            .nodes
+                            .get_mut(&hit.block)
+                            .and_then(|node| node.output.take());
+                        if let Some(stack) = output {
+                            if let Some(leftover) =
+                                self.survival.inventory.add(stack, &self.items)
+                            {
+                                self.drop_stack(leftover, 0.0);
+                            }
+                            println!("Saida da maquina cinetica retirada.");
+                            acted = true;
+                        }
+                    }
+                } else if kind == Some(KineticKind::Belt) {
+                    if let Some(stack) = held {
+                        if self.tech.kinetic.belt_insert(hit.block, stack) {
+                            if self.survival.mode == GameMode::Survival {
+                                let slot = self.survival.inventory.selected;
+                                self.survival.inventory.consume_from(slot, stack.count);
+                            }
+                            println!("Item colocado na correia.");
+                            acted = true;
+                        } else {
+                            println!("Correia cheia ou entrada ocupada.");
+                            acted = true;
+                        }
+                    }
+                }
+                if !acted {
+                    let name = self.world.registry.get(hit.id).name;
+                    if let Some(node) = self.tech.kinetic.nodes.get(&hit.block) {
+                        let state = if node.jammed {
+                            "TRAVADA (fontes/engrenagens incompativeis)"
+                        } else if node.overstressed {
+                            "SOBRECARREGADA (stress insuficiente, rede parada)"
+                        } else if node.speed_rpm != 0.0 {
+                            "rodando"
+                        } else {
+                            "parada (sem fonte)"
+                        };
+                        println!(
+                            "{name}: {:.0} RPM, stress {}/{} da rede, {state}. Control+botao direito coloca bloco encostado.",
+                            node.speed_rpm, node.stress_used, node.stress_capacity
+                        );
+                    }
+                }
+                return;
+            }
+            if initial_click && !sneaking {
+                if is_machine(hit.id) {
+                    if let Some(kind) = MachineKind::from_block(hit.id) {
+                        self.tech.ensure_machine(
+                            hit.block,
+                            kind,
+                            crate::tech::VoltageTier::Low,
+                        );
+                    }
+                    let fuse_burned = self
+                        .tech
+                        .machines
+                        .get(&hit.block)
+                        .map(|m| m.fuse_burned)
+                        .unwrap_or(false);
+                    // Fusível queimado + fio de cobre na mão: troca o
+                    // fusível em vez de abrir a tela.
+                    if fuse_burned
+                        && self.held_stack().map(|stack| stack.item)
+                            == Some(ITEM_COPPER_WIRE)
+                    {
+                        if let Some(machine) = self.tech.machines.get_mut(&hit.block) {
+                            machine.repair_fuse();
+                        }
+                        if self.survival.mode == GameMode::Survival {
+                            let slot = self.survival.inventory.selected;
+                            self.survival.inventory.consume_from(slot, 1);
+                        }
+                        println!("Fusivel trocado. Confira a voltagem antes de religar.");
+                        return;
+                    }
+                    self.open_machine(hit.block);
+                    return;
+                }
+                if let Some(tier) = cable_tier(hit.id) {
+                    let def = cable_def(tier);
+                    println!(
+                        "Cabo {}: {}V, ate {}A, perde {}V/bloco",
+                        def.tier.name(),
+                        def.tier.volts(),
+                        def.max_amps,
+                        def.loss_volts_per_block
+                    );
+                    return;
+                }
+                if hit.id == CRAFTING_TABLE {
+                    self.open_ui(3, 3);
+                    return;
+                }
+                if hit.id == FURNACE {
+                    self.open_furnace(hit.block);
+                    return;
+                }
+                if hit.id == CHEST {
+                    self.open_chest(hit.block);
+                    return;
+                }
+                if hit.id == crate::block::BEACON {
+                    self.use_beacon(hit.block);
+                    return;
+                }
+                if hit.id == ENCHANTING_TABLE {
+                    self.open_enchant(hit.block);
+                    return;
+                }
+                if is_anvil(hit.id) {
+                    self.open_anvil(hit.block);
+                    return;
+                }
+                if hit.id == crate::block::BREWING_STAND {
+                    self.open_brewing(hit.block);
+                    return;
+                }
+                if is_bed(hit.id) {
+                    self.try_sleep_in_bed(hit.block);
+                    return;
+                }
+                if door_info(hit.id).is_some() {
+                    if toggle_door(&mut self.world, hit.block).is_some() {
+                        self.play_at_block(Sound::Door, hit.block);
+                        self.queue_affected(hit.block);
+                        if let Some(other) = door_other_half(&self.world, hit.block) {
+                            self.queue_affected(other);
+                        }
+                    }
+                    return;
+                }
+                // Portão de cerca e alçapão abrem/fecham no clique
+                // direito, igual à porta (agachado coloca encostado).
+                if crate::block::gate_info(hit.id).is_some() {
+                    if toggle_gate(&mut self.world, hit.block).is_some() {
+                        self.play_at_block(Sound::Door, hit.block);
+                        self.queue_affected(hit.block);
+                    }
+                    return;
+                }
+                if crate::block::trapdoor_info(hit.id).is_some() {
+                    if toggle_trapdoor(&mut self.world, hit.block).is_some() {
+                        self.play_at_block(Sound::Door, hit.block);
+                        self.queue_affected(hit.block);
+                    }
+                    return;
+                }
+                if hit.id == LEVER_OFF || hit.id == LEVER_ON {
+                    let mut redstone = std::mem::replace(&mut self.redstone, Redstone::new());
+                    redstone.toggle_lever(&mut self.world, hit.block);
+                    self.redstone = redstone;
+                    self.queue_affected(hit.block);
+                    return;
+                }
+                if hit.id == BUTTON_OFF || hit.id == BUTTON_ON {
+                    let mut redstone = std::mem::replace(&mut self.redstone, Redstone::new());
+                    redstone.press_button(&mut self.world, hit.block);
+                    self.redstone = redstone;
+                    self.queue_affected(hit.block);
+                    return;
+                }
+            }
+            // Enxada na mão ara grama/terra (só no clique, não segurando).
+            let held_tool = self
+                .held_stack()
+                .and_then(|stack| self.items.get(stack.item))
+                .and_then(|def| def.tool);
+            if initial_click
+                && held_tool.map(|t| t.kind) == Some(crate::block::ToolKind::Hoe)
+                && (hit.id == GRASS || hit.id == DIRT)
+            {
+                if till(&mut self.world, hit.block) {
+                    self.queue_affected(hit.block);
+                    if self.survival.mode == GameMode::Survival {
+                        damage_held_tool(&mut self.survival, &self.items);
+                    }
+                }
+                return;
+            }
+            // Sementes/cenoura/melancia plantam na terra arada;
+            // verruga infernal planta na areia de almas.
+            let held_item = self.held_stack().map(|stack| stack.item);
+            let planting = match held_item {
+                Some(ITEM_SEEDS) | Some(ITEM_CARROT) | Some(ITEM_MELON_SEEDS) => {
+                    hit.id == FARMLAND
+                }
+                Some(ITEM_NETHER_WART) => hit.id == crate::block::SOUL_SAND,
+                _ => false,
+            };
+            if planting {
+                let pos = IVec3::new(hit.block.x, hit.block.y + 1, hit.block.z);
+                let planted = if held_item == Some(ITEM_SEEDS) {
+                    plant_seeds(&mut self.world, pos)
+                } else {
+                    plant_crop(&mut self.world, pos, held_item.expect("conferido acima"))
+                };
+                if planted {
+                    self.queue_affected(pos);
+                    if self.survival.mode == GameMode::Survival {
+                        let slot = self.survival.inventory.selected;
+                        self.survival.inventory.consume_from(slot, 1);
+                    }
+                }
+                return;
+            }
+            // Isqueiro acende portal mirando a moldura de obsidiana.
+            if initial_click && self.use_flint_and_steel(hit) {
+                return;
+            }
+            // Garrafa vazia enche na água/calderão mirado.
+            if initial_click && self.fill_bottle(Some(hit)) {
+                return;
+            }
+            // Balde e armadura têm prioridade sobre colocar bloco.
+            if initial_click && self.use_bucket(Some(hit)) {
+                return;
+            }
+            if initial_click && self.survival.equip_held_armor(&self.items) {
+                println!("Armadura vestida ({} pontos).", self.survival.armor_points(&self.items));
+                return;
+            }
+            // Bloco canônico a colocar (item da mão ou paleta do criativo).
+            let block_to_place = if self.survival.mode.is_creative()
+                && self.held_stack().is_none()
+            {
+                Some(CREATIVE_PALETTES[self.palette_page][self.survival.inventory.selected])
+            } else {
+                self.held_stack()
+                    .and_then(|stack| self.items.get(stack.item))
+                    .and_then(|def| def.places)
+            };
+            if let Some(block) = block_to_place {
+                let facing = facing_from_look(dir);
+                let hit_point = eye + dir * hit.distance;
+                let hit_frac_y = hit_point.y - hit_point.y.floor();
+                let pos = hit.place_pos();
+                let consume = |app: &mut Self| {
+                    if app.survival.mode == GameMode::Survival {
+                        let slot = app.survival.inventory.selected;
+                        app.survival.inventory.consume_from(slot, 1);
+                    }
+                };
+                // Laje fundindo na laje mirado vira dupla.
+                if block == WOOD_SLAB_BOTTOM || block == STONE_SLAB_BOTTOM {
+                    let stone = block == STONE_SLAB_BOTTOM;
+                    if try_merge_slab(&mut self.world, hit.block, stone, hit.normal.y, hit_frac_y)
+                    {
+                        self.queue_affected(hit.block);
+                        self.redstone.notify(hit.block);
+                        self.play_at_block(
+                            Sound::BlockPlace(material_for_block(block)),
+                            hit.block,
+                        );
+                        consume(self);
+                        return;
+                    }
+                }
+                // Não colocar bloco sólido dentro do próprio jogador.
+                let solid_at = |app: &Self, at: IVec3, id: BlockId| -> bool {
+                    app.world.registry.get(id).solid
+                        && shape_boxes(id).iter().any(|(min, max)| {
+                            app.player.aabb().intersects(Aabb {
+                                min: Vec3::new(
+                                    at.x as f32 + min[0],
+                                    at.y as f32 + min[1],
+                                    at.z as f32 + min[2],
+                                ),
+                                max: Vec3::new(
+                                    at.x as f32 + max[0],
+                                    at.y as f32 + max[1],
+                                    at.z as f32 + max[2],
+                                ),
+                            })
+                        })
+                };
+                // Cama e porta ocupam 2 células.
+                if block == BED_FOOT {
+                    let (dx, dz) = crate::block::facing_offset(facing);
+                    let head = IVec3::new(pos.x + dx, pos.y, pos.z + dz);
+                    if solid_at(self, pos, block) || solid_at(self, head, block) {
+                        return;
+                    }
+                    if place_bed(&mut self.world, pos, facing) {
+                        self.queue_affected(pos);
+                        self.queue_affected(head);
+                        self.redstone.notify(pos);
+                        consume(self);
+                    }
+                    return;
+                }
+                if block == DOOR_LOWER_CLOSED {
+                    let upper = IVec3::new(pos.x, pos.y + 1, pos.z);
+                    if solid_at(self, pos, block) || solid_at(self, upper, block) {
+                        return;
+                    }
+                    if place_door(&mut self.world, pos, facing) {
+                        self.queue_affected(pos);
+                        self.queue_affected(upper);
+                        self.redstone.notify(pos);
+                        consume(self);
+                    }
+                    return;
+                }
+                // Variante final por tipo: laje pela face/altura, escada
+                // pela direção do olhar, resto é o próprio bloco.
+                // Cinética: eixo/engrenagem/caixa pegam o eixo da face
+                // clicada; roda d'água fica horizontal; correia anda
+                // para onde o jogador olha.
+                let kinetic_placed = KineticKind::from_block(block).map(|kind| {
+                    let axis = if hit.normal.x != 0 {
+                        0
+                    } else if hit.normal.y != 0 {
+                        1
+                    } else {
+                        2
+                    };
+                    match kind {
+                        KineticKind::Shaft => shaft_block(axis),
+                        KineticKind::Gear => gear_block(axis),
+                        KineticKind::LargeGear => large_gear_block(axis),
+                        KineticKind::Gearbox => gearbox_block(axis),
+                        KineticKind::Waterwheel => waterwheel_block(if axis == 1 {
+                            if facing % 2 == 0 { 0 } else { 2 }
+                        } else {
+                            axis
+                        }),
+                        KineticKind::Belt => belt_block(facing),
+                        _ => block,
+                    }
+                });
+                let placed = if let Some(placed) = kinetic_placed {
+                    placed
+                } else if block == WOOD_SLAB_BOTTOM {
+                    crate::block::slab_block(false, slab_placement(hit.normal.y, hit_frac_y))
+                } else if block == STONE_SLAB_BOTTOM {
+                    crate::block::slab_block(true, slab_placement(hit.normal.y, hit_frac_y))
+                } else if block == WOOD_STAIRS {
+                    stairs_placement(false, facing)
+                } else if block == STONE_STAIRS {
+                    stairs_placement(true, facing)
+                } else if block == crate::block::FENCE_GATE_CLOSED {
+                    crate::block::gate_block(false, facing)
+                } else if block == crate::block::TRAPDOOR_BOTTOM_CLOSED {
+                    trapdoor_placement(hit.normal, hit_frac_y, facing)
+                } else if block == crate::block::LANTERN {
+                    lantern_placement(hit.normal.y)
+                } else {
+                    block
+                };
+                if solid_at(self, pos, placed) {
+                    return;
+                }
+                let current = self.world.get_block(pos);
+                if current.is_air() || is_fluid(current) {
+                    // Tocha, fio, alavanca e botão precisam de apoio embaixo.
+                    if needs_floor_support(placed) || placed == TORCH {
+                        let below = IVec3::new(pos.x, pos.y - 1, pos.z);
+                        if !self.world.is_solid(below) {
+                            return;
+                        }
+                    }
+                    if placed == SAPLING {
+                        let below = IVec3::new(pos.x, pos.y - 1, pos.z);
+                        let support = self.world.get_block(below);
+                        if support != GRASS && support != DIRT && support != FARMLAND {
+                            return;
+                        }
+                    }
+                    // Lanterna pendurada pede sólido em cima; em pé
+                    // e trilho já passam pelo apoio embaixo acima.
+                    if placed == crate::block::LANTERN_HANGING {
+                        let above = IVec3::new(pos.x, pos.y + 1, pos.z);
+                        if !self.world.is_solid(above) {
+                            return;
+                        }
+                    }
+                    if placed == SUGAR_CANE && !can_plant_cane(&self.world, pos) {
+                        println!("Cana precisa de areia/terra/grama com água ao lado.");
+                        return;
+                    }
+                    // Planta/cacto/camada de neve precisam de apoio sólido.
+                    if crate::block::is_plant(placed)
+                        || placed == crate::block::CACTUS
+                        || placed == crate::block::SNOW_LAYER
+                    {
+                        let below = IVec3::new(pos.x, pos.y - 1, pos.z);
+                        if !self.world.is_solid(below) {
+                            return;
+                        }
+                    }
+                    let held_item = self.held_stack().map(|stack| stack.item);
+                    self.world.set_block(pos, placed);
+                    self.play_at_block(
+                        Sound::BlockPlace(material_for_block(placed)),
+                        pos,
+                    );
+                    self.particles.burst_place(
+                        pos,
+                        self.world.registry.get(placed).face_tile(0),
+                    );
+                    if !self.viewmodel.is_swinging() {
+                        self.viewmodel.trigger_swing();
+                    }
+                    if is_machine(placed) {
+                        let tier = held_item
+                            .map(placed_tier_for_item)
+                            .unwrap_or(crate::tech::VoltageTier::Low);
+                        if let Some(kind) = MachineKind::from_block(placed) {
+                            self.tech.ensure_machine(pos, kind, tier);
+                        }
+                    }
+                    if conduit_tier(placed).is_some() {
+                        self.tech.ensure_conduit(pos);
+                    }
+                    if is_digital_device(placed) {
+                        self.tech.ensure_digital_device(pos, placed);
+                    }
+                    if is_kinetic_block(placed) {
+                        self.tech.ensure_kinetic(pos);
+                    }
+                    for cell in extinguish_broken_portals(&mut self.world, pos) {
+                        self.queue_affected(cell);
+                    }
+                    self.queue_affected(pos);
+                    self.redstone.notify(pos);
+                    self.fluids.notify(pos);
+                    consume(self);
+                    if placed == crate::block::BEACON {
+                        self.beacons.entry(pos).or_default();
+                        println!("Farol colocado: monte a piramide mineral embaixo, pague com barra/diamante/esmeralda clicando nele.");
+                    }
+                    if placed == crate::block::WITHER_SKULL {
+                        self.try_summon_wither(pos);
+                    }
+                    return;
+                }
+            }
+        }
+        // Mirando o ar/superfície de fluido: garrafa, balde e armadura.
+        if initial_click && self.fill_bottle(None) {
+            return;
+        }
+        if initial_click && self.use_bucket(None) {
+            return;
+        }
+        if initial_click && self.survival.equip_held_armor(&self.items) {
+            println!("Armadura vestida ({} pontos).", self.survival.armor_points(&self.items));
+            return;
+        }
+        // Poção arremessável joga; poção de beber começa o gole
+        // (1,6 s segurando o botão direito, barra no HUD).
+        if initial_click && self.use_potion() {
+            return;
+        }
+        // Fruta do coro: comer teleporta para um lugar válido perto
+        // (clássico contido; no criativo teleporta sem consumir).
+        if initial_click && self.held_stack().map(|st| st.item) == Some(ITEM_CHORUS_FRUIT) {
+            let ate = self.survival.mode.is_creative() || self.survival.eat_selected(&self.items);
+            if ate {
+                self.chorus_counter += 1;
+                let seed = self.base_seed ^ self.chorus_counter.wrapping_mul(0xC040_5001);
+                match chorus_teleport_target(&self.world, self.player.pos, seed) {
+                    Some(dest) => {
+                        self.player.pos = dest;
+                        self.player.vel = Vec3::ZERO;
+                        self.fall_peak_y = dest.y;
+                        println!("Fruta do coro: teleportou.");
+                    }
+                    None => println!("Fruta do coro: nenhum lugar seguro perto para teleportar."),
+                }
+            } else {
+                println!("Barriga cheia: a fruta do coro so teleporta ao comer.");
+            }
+            return;
+        }
+        // Sem bloco para colocar: tenta comer o item da mão (só no
+        // clique inicial, para não devorar a pilha segurando o botão).
+        if initial_click && self.survival.eat_selected(&self.items) {
+            self.audio.play(Sound::Eat, 0.9);
+            println!("Comeu. Fome: {:.0}/20", self.survival.hunger);
+        }
+    }
+
+    /// Dormir na cama mirado: só à noite, sem monstro perto; define o
+    /// spawn e pula para a manhã.
+    fn try_sleep_in_bed(&mut self, bed_pos: IVec3) {
+        if self.world.dimension != Dimension::Overworld {
+            // Contido: sem explosão de cama nesta fase, só recusa.
+            println!("Nao da para dormir fora do mundo principal.");
+            return;
+        }
+        let hostile_near = self.mobs.iter().any(|m| {
+            m.def().hostile && (m.pos - self.player.pos).length() <= SLEEP_MONSTER_RADIUS
+        });
+        match try_sleep(&mut self.day, hostile_near) {
+            SleepResult::Slept => {
+                if let Some(spawn) = bed_spawn(&self.world, bed_pos) {
+                    self.spawn = spawn;
+                    self.spawn_is_bed = true;
+                }
+                // Dormir limpa o tempo, como no clássico.
+                if self.weather.kind.is_precipitating() {
+                    self.weather = Weather::from_save(
+                        WeatherKind::Clear,
+                        300.0,
+                        self.weather.rng_state(),
+                    );
+                }
+                println!("Você dormiu. Bom dia! Spawn definido na cama.");
+            }
+            SleepResult::Daytime => println!("Só dá para dormir à noite."),
+            SleepResult::MonstersNearby => {
+                println!("Não dá para dormir: há monstros por perto.")
+            }
+        }
+    }
+
+    fn open_ui(&mut self, craft_width: usize, craft_height: usize) {
+        self.close_ui();
+        self.craft_grid = CraftingGrid::new(craft_width, craft_height);
+        self.furnace_open = None;
+        self.chest_open = None;
+        self.enchant_open = None;
+        self.anvil_open = None;
+        self.brewing_open = None;
+        self.machine_open = None;
+        self.terminal_open = None;
+        self.cpu_open = None;
+        self.trade_open = None;
+        self.creative_search_focused = false;
+        self.ui_open = true;
+        self.mouse_left = false;
+        self.mouse_right = false;
+        self.breaking.reset();
+        self.set_grab(false);
+    }
+
+    fn open_furnace(&mut self, pos: IVec3) {
+        self.play_at_block(Sound::UiClick, pos);
+        self.close_ui();
+        self.furnaces.entry(pos).or_insert_with(FurnaceState::new);
+        self.furnace_open = Some(pos);
+        self.chest_open = None;
+        self.enchant_open = None;
+        self.anvil_open = None;
+        self.brewing_open = None;
+        self.machine_open = None;
+        self.terminal_open = None;
+        self.cpu_open = None;
+        self.ui_open = true;
+        self.mouse_left = false;
+        self.mouse_right = false;
+        self.breaking.reset();
+        self.set_grab(false);
+    }
+
+    fn open_chest(&mut self, pos: IVec3) {
+        self.play_at_block(Sound::Chest, pos);
+        self.close_ui();
+        self.chests.entry(pos).or_insert_with(ChestState::new);
+        self.chest_open = Some(pos);
+        self.furnace_open = None;
+        self.enchant_open = None;
+        self.anvil_open = None;
+        self.brewing_open = None;
+        self.machine_open = None;
+        self.terminal_open = None;
+        self.cpu_open = None;
+        self.ui_open = true;
+        self.mouse_left = false;
+        self.mouse_right = false;
+        self.breaking.reset();
+        self.set_grab(false);
+    }
+
+    fn open_enchant(&mut self, pos: IVec3) {
+        self.close_ui();
+        self.enchanting.entry(pos).or_default();
+        self.enchant_open = Some(pos);
+        self.furnace_open = None;
+        self.chest_open = None;
+        self.anvil_open = None;
+        self.brewing_open = None;
+        self.ui_open = true;
+        self.mouse_left = false;
+        self.mouse_right = false;
+        self.breaking.reset();
+        self.set_grab(false);
+    }
+
+    fn open_anvil(&mut self, pos: IVec3) {
+        self.close_ui();
+        self.anvils.entry(pos).or_default();
+        self.anvil_open = Some(pos);
+        self.furnace_open = None;
+        self.chest_open = None;
+        self.enchant_open = None;
+        self.brewing_open = None;
+        self.ui_open = true;
+        self.mouse_left = false;
+        self.mouse_right = false;
+        self.breaking.reset();
+        self.set_grab(false);
+    }
+
+    fn open_brewing(&mut self, pos: IVec3) {
+        self.play_at_block(Sound::UiClick, pos);
+        self.close_ui();
+        self.brewing.entry(pos).or_default();
+        self.brewing_open = Some(pos);
+        self.furnace_open = None;
+        self.chest_open = None;
+        self.enchant_open = None;
+        self.anvil_open = None;
+        self.machine_open = None;
+        self.terminal_open = None;
+        self.cpu_open = None;
+        self.trade_open = None;
+        self.ui_open = true;
+        self.mouse_left = false;
+        self.mouse_right = false;
+        self.breaking.reset();
+        self.set_grab(false);
+    }
+
+    fn open_machine(&mut self, pos: IVec3) {
+        self.close_ui();
+        self.machine_open = Some(pos);
+        self.terminal_open = None;
+        self.cpu_open = None;
+        self.furnace_open = None;
+        self.chest_open = None;
+        self.enchant_open = None;
+        self.anvil_open = None;
+        self.brewing_open = None;
+        self.ui_open = true;
+        self.mouse_left = false;
+        self.mouse_right = false;
+        self.breaking.reset();
+        self.set_grab(false);
+    }
+
+    fn open_terminal(&mut self, pos: IVec3) {
+        self.close_ui();
+        self.tech.ensure_digital_device(pos, STORAGE_TERMINAL);
+        self.terminal_open = Some(pos);
+        self.terminal_search.clear();
+        self.terminal_scroll = TerminalScroll::new();
+        self.furnace_open = None;
+        self.chest_open = None;
+        self.enchant_open = None;
+        self.anvil_open = None;
+        self.brewing_open = None;
+        self.machine_open = None;
+        self.cpu_open = None;
+        self.ui_open = true;
+        self.mouse_left = false;
+        self.mouse_right = false;
+        self.breaking.reset();
+        self.set_grab(false);
+    }
+
+    fn open_cpu(&mut self, pos: IVec3) {
+        self.close_ui();
+        self.tech.ensure_digital_device(pos, CRAFTING_CPU);
+        self.cpu_open = Some(pos);
+        self.furnace_open = None;
+        self.chest_open = None;
+        self.enchant_open = None;
+        self.anvil_open = None;
+        self.brewing_open = None;
+        self.machine_open = None;
+        self.terminal_open = None;
+        self.ui_open = true;
+        self.mouse_left = false;
+        self.mouse_right = false;
+        self.breaking.reset();
+        self.set_grab(false);
+    }
+
+    /// Resumo da rede deste dispositivo para terminal/F3/terminal do SO.
+    fn digital_status_text(&self, pos: IVec3) -> String {
+        match self.tech.digital.status_for(&self.world, &self.tech.machines, pos) {
+            Some(status) => status.summary(),
+            None => "SEM CONTROLADOR - LIGUE COM CONDUITE".to_string(),
+        }
+    }
+
+    /// Total da lista filtrada do terminal aberto (para prender a
+    /// rolagem sem desenhar nada).
+    fn terminal_total(&self, pos: IVec3) -> usize {
+        self.tech
+            .digital
+            .entries(&self.world, &self.tech.machines, pos, &self.terminal_search, &self.items)
+            .len()
+    }
+
+    /// Clique no terminal: linha retira (direito = 1, shift = craftar),
+    /// clique com pilha no cursor deposita, shift no inventário deposita.
+    fn terminal_click(&mut self, pos: IVec3, right: bool) {
+        let layout = terminal_layout(self.aspect());
+        let Some(hit) = terminal_hit_test(&layout, self.mouse_ndc) else {
+            return;
+        };
+        let shift = ui_shift_pressed(self.mod_keys());
+        match hit {
+            TerminalHit::Inventory(i) => {
+                if shift {
+                    if let Some(stack) = self.survival.inventory.slots[i].take() {
+                        let leftover = self.tech.digital.deposit(
+                            &self.world,
+                            &self.tech.machines,
+                            pos,
+                            stack,
+                        );
+                        if let Some(leftover) = leftover {
+                            if leftover.count == stack.count {
+                                println!(
+                                    "Nao depositou: {}",
+                                    if is_storable(&stack) {
+                                        "rede sem energia ou celulas cheias"
+                                    } else {
+                                        "item com durabilidade/encantamento/nome nao entra na rede"
+                                    }
+                                );
+                            }
+                            self.survival.inventory.slots[i] = Some(leftover);
+                        }
+                    }
+                } else {
+                    let cursor = self.cursor_stack.take();
+                    self.cursor_stack =
+                        self.survival.inventory.click_slot(i, cursor, right, &self.items);
+                }
+            }
+            TerminalHit::List => {
+                if let Some(stack) = self.cursor_stack.take() {
+                    self.cursor_stack = self.tech.digital.deposit(
+                        &self.world,
+                        &self.tech.machines,
+                        pos,
+                        stack,
+                    );
+                }
+            }
+            TerminalHit::Row(row) => {
+                if let Some(stack) = self.cursor_stack.take() {
+                    self.cursor_stack = self.tech.digital.deposit(
+                        &self.world,
+                        &self.tech.machines,
+                        pos,
+                        stack,
+                    );
+                    return;
+                }
+                let entries = self.tech.digital.entries(
+                    &self.world,
+                    &self.tech.machines,
+                    pos,
+                    &self.terminal_search,
+                    &self.items,
+                );
+                self.terminal_scroll.clamp(entries.len());
+                let Some(index) = self.terminal_scroll.entry_index(row, entries.len()) else {
+                    return;
+                };
+                let entry = entries[index];
+                if shift {
+                    match self.tech.digital.request_craft(
+                        &self.world,
+                        &self.tech.machines,
+                        pos,
+                        entry.item,
+                        1,
+                    ) {
+                        Ok(missing) if missing.is_empty() => {
+                            println!("Autocrafting pedido: 1 lote.");
+                        }
+                        Ok(missing) => {
+                            let names: Vec<String> = missing
+                                .iter()
+                                .map(|(item, n)| {
+                                    format!(
+                                        "{} x{}",
+                                        self.items.get(*item).map(|d| nome_exibido(d.name)).unwrap_or("item"),
+                                        n
+                                    )
+                                })
+                                .collect();
+                            println!("Autocrafting esperando: falta {}", names.join(", "));
+                        }
+                        Err(e) => println!("Autocrafting: {}", e.message()),
+                    }
+                    return;
+                }
+                let max = if right { 1 } else { 64 };
+                if let Some(stack) = self.tech.digital.withdraw(
+                    &self.world,
+                    &self.tech.machines,
+                    pos,
+                    entry.item,
+                    max,
+                    &self.items,
+                ) {
+                    self.cursor_stack = Some(stack);
+                } else {
+                    println!("Nada para retirar (estoque zero ou rede sem energia).");
+                }
+            }
+        }
+    }
+
+    /// Clique na CPU: grade monta o padrão, GRAVAR registra, clique no
+    /// padrão pede lote (shift = 8), PARAR cancela devolvendo tudo.
+    fn cpu_click(&mut self, pos: IVec3, right: bool) {
+        let layout = cpu_layout(self.aspect());
+        let Some(hit) = cpu_hit_test(&layout, self.mouse_ndc) else {
+            return;
+        };
+        let shift = ui_shift_pressed(self.mod_keys());
+        match hit {
+            CpuHit::Inventory(i) => {
+                let cursor = self.cursor_stack.take();
+                self.cursor_stack =
+                    self.survival.inventory.click_slot(i, cursor, right, &self.items);
+            }
+            CpuHit::Grid(cell) => {
+                let mut holder = Inventory::new();
+                holder.slots[0] = self.cpu_grid[cell];
+                let cursor = self.cursor_stack.take();
+                self.cursor_stack = holder.click_slot(0, cursor, right, &self.items);
+                self.cpu_grid[cell] = holder.slots[0];
+            }
+            CpuHit::Encode => {
+                let cells: Vec<Option<ItemStack>> = self.cpu_grid.to_vec();
+                match Pattern::from_grid(&cells, &self.recipes, &self.items) {
+                    Some(pattern) => {
+                        let name = self
+                            .items
+                            .get(pattern.output)
+                            .map(|d| nome_exibido(d.name))
+                            .unwrap_or("item")
+                            .to_string();
+                        self.tech.ensure_digital_device(pos, CRAFTING_CPU);
+                        let ok = self
+                            .tech
+                            .digital
+                            .cpus
+                            .get_mut(&pos)
+                            .map(|cpu| cpu.add_pattern(pattern))
+                            .unwrap_or(false);
+                        if ok {
+                            println!("Padrao gravado: {name}. Clique nele para craftar.");
+                        } else {
+                            println!("CPU cheia de padroes (maximo 9).");
+                        }
+                    }
+                    None => println!(
+                        "Grade nao casa com receita (ou usa ferramenta/armadura)."
+                    ),
+                }
+            }
+            CpuHit::Pattern(index) => {
+                let output = self
+                    .tech
+                    .digital
+                    .cpus
+                    .get(&pos)
+                    .and_then(|cpu| cpu.patterns.get(index))
+                    .map(|p| p.output);
+                if let Some(output) = output {
+                    let batches = if shift { 8 } else { 1 };
+                    match self.tech.digital.request_craft(
+                        &self.world,
+                        &self.tech.machines,
+                        pos,
+                        output,
+                        batches,
+                    ) {
+                        Ok(missing) if missing.is_empty() => {
+                            println!("Autocrafting pedido: {batches} lote(s).");
+                        }
+                        Ok(missing) => {
+                            let names: Vec<String> = missing
+                                .iter()
+                                .map(|(item, n)| {
+                                    format!(
+                                        "{} x{}",
+                                        self.items.get(*item).map(|d| nome_exibido(d.name)).unwrap_or("item"),
+                                        n
+                                    )
+                                })
+                                .collect();
+                            println!("Autocrafting esperando: falta {}", names.join(", "));
+                        }
+                        Err(e) => println!("Autocrafting: {}", e.message()),
+                    }
+                }
+            }
+            CpuHit::Cancel => {
+                let leftovers = self.tech.digital.cancel_job(
+                    &self.world,
+                    &self.tech.machines,
+                    pos,
+                    &self.items,
+                );
+                for stack in leftovers {
+                    if let Some(leftover) = self.survival.inventory.add(stack, &self.items) {
+                        self.drop_stack(leftover, 0.0);
+                    }
+                }
+                println!("Trabalho cancelado; ingredientes devolvidos.");
+            }
+        }
+    }
+
+    /// Clique na tela da máquina: mesmos gestos da fornalha. Entrada só
+    /// aceita item com receita da máquina, combustível só no gerador,
+    /// saída não aceita inserção (só retirar/mesclar igual).
+    fn machine_click(&mut self, pos: IVec3, right: bool, shift: bool) {
+        let layout = furnace_layout(self.aspect());
+        let Some(hit) = furnace_hit_test(&layout, self.mouse_ndc) else {
+            return;
+        };
+        let Some(mut machine) = self.tech.machines.get(&pos).copied() else {
+            return;
+        };
+        match hit {
+            FurnaceHit::Inventory(i) => {
+                if shift {
+                    if let Some(stack) = self.survival.inventory.slots[i] {
+                        let target = if machine.kind == MachineKind::Generator
+                            && crate::furnace::is_fuel(stack.item)
+                        {
+                            &mut machine.fuel
+                        } else if machine_accepts_input(machine.kind, stack.item) {
+                            &mut machine.input
+                        } else {
+                            return;
+                        };
+                        let moved = insert_into_slot(target, stack, &self.items);
+                        self.survival.inventory.slots[i] = if moved >= stack.count {
+                            None
+                        } else {
+                            Some(ItemStack { count: stack.count - moved, ..stack })
+                        };
+                    }
+                } else {
+                    let cursor = self.cursor_stack.take();
+                    self.cursor_stack =
+                        self.survival.inventory.click_slot(i, cursor, right, &self.items);
+                }
+            }
+            FurnaceHit::Input => {
+                let kind = machine.kind;
+                self.loose_slot_click(&mut machine.input, right, |stack| {
+                    machine_accepts_input(kind, stack.item)
+                });
+            }
+            FurnaceHit::Fuel => {
+                let is_generator = machine.kind == MachineKind::Generator;
+                self.loose_slot_click(&mut machine.fuel, right, |stack| {
+                    is_generator && crate::furnace::is_fuel(stack.item)
+                });
+            }
+            FurnaceHit::Output => {
+                if shift {
+                    if let Some(stack) = machine.output {
+                        machine.output = self.survival.inventory.add(stack, &self.items);
+                    }
+                } else {
+                    // Saída não aceita inserção (só retirar/mesclar igual,
+                    // que o loose_slot_click já permite).
+                    self.loose_slot_click(&mut machine.output, right, |_| false);
+                }
+            }
+        }
+        self.tech.machines.insert(pos, machine);
+    }
+
+    /// Abre o comércio com um aldeão (botão direito nele).
+    fn open_trade(&mut self, villager_id: u64) {
+        self.close_ui();
+        self.trade_open = Some(villager_id);
+        self.furnace_open = None;
+        self.chest_open = None;
+        self.enchant_open = None;
+        self.anvil_open = None;
+        self.brewing_open = None;
+        self.machine_open = None;
+        self.terminal_open = None;
+        self.cpu_open = None;
+        self.ui_open = true;
+        self.mouse_left = false;
+        self.mouse_right = false;
+        self.breaking.reset();
+        self.set_grab(false);
+        if let Some(mob) = self.mobs.iter().find(|m| m.id == villager_id) {
+            if let Some(data) = mob.villager {
+                match data.profession {
+                    Some(profession) => println!(
+                        "Comercio: {} nivel {} ({}). Clique numa oferta para trocar.",
+                        profession.name(),
+                        data.level,
+                        level_name(data.level)
+                    ),
+                    None => println!(
+                        "Aldeao sem profissao: coloque uma estacao de trabalho perto dele (composteira, rebolo, atril ou suporte de pocoes)."
+                    ),
+                }
+            }
+        }
+    }
+
+    /// Clique na tela de comércio: oferta executa a troca atômica do
+    /// núcleo; slot do inventário move item como nas outras telas.
+    fn trade_click(&mut self, villager_id: u64, right_button: bool) {
+        let aspect = self
+            .gfx
+            .as_ref()
+            .map(|g| g.config.width as f32 / g.config.height as f32)
+            .unwrap_or(16.0 / 9.0);
+        let layout = trade_layout(aspect);
+        let Some(hit) = trade_hit_test(&layout, self.mouse_ndc) else {
+            return;
+        };
+        match hit {
+            TradeHit::Inventory(slot) => {
+                let cursor = self.cursor_stack.take();
+                self.cursor_stack =
+                    self.survival.inventory.click_slot(slot, cursor, right_button, &self.items);
+            }
+            TradeHit::Offer(index) => {
+                if self.cursor_stack.is_some() {
+                    println!("Solte o item do cursor antes de comerciar.");
+                    return;
+                }
+                let Some(mob_index) = self.mobs.iter().position(|m| m.id == villager_id)
+                else {
+                    self.close_ui();
+                    return;
+                };
+                let mut mob = self.mobs[mob_index];
+                let Some(mut data) = mob.villager else { return };
+                match execute_trade(
+                    &mut data,
+                    index,
+                    &mut self.survival.inventory,
+                    &self.items,
+                ) {
+                    Ok(receipt) => {
+                        mob.villager = Some(data);
+                        self.mobs[mob_index] = mob;
+                        let cost_name = self
+                            .items
+                            .get(receipt.cost_item)
+                            .map(|d| nome_exibido(d.name))
+                            .unwrap_or("item");
+                        let result_name = self
+                            .items
+                            .get(receipt.result_item)
+                            .map(|d| nome_exibido(d.name))
+                            .unwrap_or("item");
+                        println!(
+                            "Troca feita: {}x {} -> {}x {}.",
+                            receipt.cost_count, cost_name, receipt.result_count, result_name
+                        );
+                        if receipt.leveled_up {
+                            println!(
+                                "Aldeao subiu para o nivel {} ({})! Ofertas novas destravadas.",
+                                data.level,
+                                level_name(data.level)
+                            );
+                        }
+                        if receipt.xp > 0 {
+                            self.orbs.extend(split_xp_orbs(
+                                receipt.xp,
+                                mob.pos + Vec3::new(0.0, 1.2, 0.0),
+                            ));
+                        }
+                    }
+                    Err(error) => println!("Troca recusada: {}.", error.message()),
+                }
+            }
+        }
+    }
+
+    /// Fecha a tela devolvendo grade e cursor ao inventário (o que não
+    /// couber cai no chão, para nunca sumir item) e RECAPTURA o
+    /// ponteiro se a volta é para o jogo: fechar inventário/baú/
+    /// fornalha/comércio/painel (E, Esc ou fechamento automático)
+    /// não pode deixar o mouse solto esperando clique para olhar em
+    /// volta (bug do David, 2026-12-12). Quem abre outra tela em
+    /// seguida (open_*) solta de novo logo depois; pausa/morte/
+    /// título/configurações chamam set_grab(false) por cima, e fora
+    /// do Playing nem recaptura (mouse livre nos menus).
+    fn close_ui(&mut self) {
+        if !self.ui_open {
+            return;
+        }
+        self.ui_open = false;
+        self.creative_search_focused = false;
+        self.jump_double_tap.reset();
+        self.furnace_open = None;
+        self.chest_open = None;
+        self.enchant_open = None;
+        self.anvil_open = None;
+        self.brewing_open = None;
+        self.machine_open = None;
+        self.terminal_open = None;
+        self.cpu_open = None;
+        self.trade_open = None;
+        let mut returned = self.craft_grid.take_all();
+        for cell in self.cpu_grid.iter_mut() {
+            if let Some(stack) = cell.take() {
+                returned.push(stack);
+            }
+        }
+        if let Some(stack) = self.cursor_stack.take() {
+            returned.push(stack);
+        }
+        for stack in returned {
+            if let Some(leftover) = self.survival.inventory.add(stack, &self.items) {
+                self.drop_stack(leftover, 0.0);
+            }
+        }
+        if should_capture_pointer(self.screen == ShellScreen::Playing, self.ui_open) {
+            self.set_grab(true);
+        }
+    }
+
+    /// A tela aberta é o inventário criativo? (E no criativo, sem
+    /// outra tela por cima e sem bancada 3x3 — bancada continua a
+    /// tela de crafting comum, e sobrevivência nunca vê o catálogo.)
+    fn creative_inventory_open(&self) -> bool {
+        self.ui_open
+            && self.survival.mode.is_creative()
+            && self.craft_grid.width == 2
+            && self.craft_grid.height == 2
+            && self.furnace_open.is_none()
+            && self.chest_open.is_none()
+            && self.enchant_open.is_none()
+            && self.anvil_open.is_none()
+            && self.brewing_open.is_none()
+            && self.machine_open.is_none()
+            && self.terminal_open.is_none()
+            && self.cpu_open.is_none()
+            && self.trade_open.is_none()
+    }
+
+    /// Catálogo criativo já filtrado pela busca (nome oficial do
+    /// lang quando houver, ou o nosso), na ordem do registro.
+    fn creative_filtered(&self) -> Vec<crate::item::ItemId> {
+        creative_filter(
+            &creative_catalog(&self.items),
+            &self.items,
+            &self.creative_search,
+            &nome_exibido,
+        )
+    }
+
+    /// Clique no inventário criativo: grade pega pilha cheia (direito
+    /// pega 1; shift-clique manda direto ao inventário), inventário
+    /// move como sempre (shift troca hotbar<->principal), busca foca
+    /// e os botões trocam a página. Pegar com outra pilha no cursor
+    /// substitui a do cursor, como no menu criativo clássico.
+    fn creative_click(&mut self, right_button: bool) {
+        let layout = creative_layout(self.aspect());
+        let Some(hit) = creative_hit_test(&layout, self.mouse_ndc) else {
+            self.creative_search_focused = false;
+            return;
+        };
+        let shift = ui_shift_pressed(self.mod_keys());
+        match hit {
+            CreativeHit::Search => self.creative_search_focused = true,
+            CreativeHit::PrevPage => {
+                self.creative_search_focused = false;
+                self.creative_page = self.creative_page.saturating_sub(1);
+            }
+            CreativeHit::NextPage => {
+                self.creative_search_focused = false;
+                let total = self.creative_filtered().len();
+                self.creative_page =
+                    creative_clamp_page(self.creative_page + 1, total);
+            }
+            CreativeHit::Catalog(cell) => {
+                self.creative_search_focused = false;
+                let filtered = self.creative_filtered();
+                self.creative_page = creative_clamp_page(self.creative_page, filtered.len());
+                let range = creative_page_range(self.creative_page, filtered.len());
+                let Some(item) = filtered.get(range.start + cell).copied() else {
+                    return;
+                };
+                let max = self.items.max_stack(item);
+                if shift && !right_button {
+                    let stack = ItemStack::new(&self.items, item, max);
+                    if let Some(leftover) =
+                        self.survival.inventory.add(stack, &self.items)
+                    {
+                        // Inventário cheio: o resto vai para o cursor
+                        // se estiver livre (nunca some sem aviso).
+                        if self.cursor_stack.is_none() {
+                            self.cursor_stack = Some(leftover);
+                        }
+                    }
+                } else {
+                    self.cursor_stack = crate::hud::creative_pick(
+                        self.cursor_stack,
+                        &self.items,
+                        item,
+                        right_button,
+                    );
+                }
+            }
+            CreativeHit::Inventory(slot) => {
+                self.creative_search_focused = false;
+                if shift && !right_button {
+                    // Shift-clique no inventário: hotbar <-> principal.
+                    if let Some(stack) = self.survival.inventory.slots[slot].take() {
+                        let target: &mut [Option<ItemStack>] = if slot < 9 {
+                            &mut self.survival.inventory.slots[9..36]
+                        } else {
+                            &mut self.survival.inventory.slots[0..9]
+                        };
+                        let leftover =
+                            crate::item::add_to_slots(target, stack, &self.items);
+                        if let Some(leftover) = leftover {
+                            self.survival.inventory.slots[slot] = Some(leftover);
+                        }
+                    }
+                } else {
+                    let cursor = self.cursor_stack.take();
+                    self.cursor_stack = self.survival.inventory.click_slot(
+                        slot,
+                        cursor,
+                        right_button,
+                        &self.items,
+                    );
+                }
+            }
+        }
+    }
+
+    fn drop_stack(&mut self, stack: ItemStack, forward_speed: f32) {
+        let dir = self.player.look_dir();
+        let pos = self.player.eye() + dir * 0.5;
+        let vel = Vec3::new(dir.x * forward_speed, 1.5, dir.z * forward_speed);
+        let mut drop = DroppedItem::new(stack, pos, vel);
+        drop.pickup_delay = 1.0;
+        self.drops.push(drop);
+    }
+
+    fn drop_selected(&mut self, all: bool) {
+        let slot = self.survival.inventory.selected;
+        let Some(stack) = self.survival.inventory.slots[slot] else { return };
+        let count = if all { stack.count } else { 1 };
+        if self.survival.inventory.consume_from(slot, count) {
+            self.drop_stack(ItemStack { count, ..stack }, 4.0);
+        }
+    }
+
+    /// Clique na tela do suporte de poções. Garrafa é sempre 1 por
+    /// slot (conservação: o núcleo transforma a garrafa inteira);
+    /// shift-clique manda ingrediente/combustível/garrafa ao slot
+    /// certo e devolve do suporte ao inventário.
+    fn brewing_click(&mut self, pos: IVec3, right_button: bool) {
+        let layout = brewing_layout(self.aspect());
+        let Some(hit) = brewing_hit_test(&layout, self.mouse_ndc) else {
+            return;
+        };
+        let shift = ui_shift_pressed(self.mod_keys());
+        match hit {
+            BrewingHit::Inventory(slot) => {
+                if shift {
+                    let Some(stack) = self.survival.inventory.slots[slot] else {
+                        return;
+                    };
+                    let mut state = self.brewing.remove(&pos).unwrap_or_default();
+                    let moved = if stack.item == ITEM_BLAZE_POWDER {
+                        insert_into_slot(&mut state.fuel, stack, &self.items)
+                    } else if is_brewing_ingredient(stack.item) {
+                        insert_into_slot(&mut state.ingredient, stack, &self.items)
+                    } else if is_bottle(stack.item) {
+                        let mut moved = 0;
+                        for bottle in state.bottles.iter_mut() {
+                            if bottle.is_none() {
+                                *bottle = Some(ItemStack { count: 1, ..stack });
+                                moved = 1;
+                                break;
+                            }
+                        }
+                        moved
+                    } else {
+                        0
+                    };
+                    self.brewing.insert(pos, state);
+                    if moved > 0 {
+                        self.survival.inventory.consume_from(slot, moved);
+                    }
+                } else {
+                    let cursor = self.cursor_stack.take();
+                    self.cursor_stack =
+                        self.survival.inventory.click_slot(slot, cursor, right_button, &self.items);
+                }
+            }
+            BrewingHit::Ingredient => {
+                if shift {
+                    let mut state = self.brewing.remove(&pos).unwrap_or_default();
+                    if let Some(stack) = state.ingredient.take() {
+                        if let Some(leftover) = self.survival.inventory.add(stack, &self.items) {
+                            state.ingredient = Some(leftover);
+                        }
+                    }
+                    self.brewing.insert(pos, state);
+                } else {
+                    let mut state = self.brewing.remove(&pos).unwrap_or_default();
+                    self.loose_slot_click(&mut state.ingredient, right_button, |stack| {
+                        is_brewing_ingredient(stack.item)
+                    });
+                    self.brewing.insert(pos, state);
+                }
+            }
+            BrewingHit::Fuel => {
+                if shift {
+                    let mut state = self.brewing.remove(&pos).unwrap_or_default();
+                    if let Some(stack) = state.fuel.take() {
+                        if let Some(leftover) = self.survival.inventory.add(stack, &self.items) {
+                            state.fuel = Some(leftover);
+                        }
+                    }
+                    self.brewing.insert(pos, state);
+                } else {
+                    let mut state = self.brewing.remove(&pos).unwrap_or_default();
+                    self.loose_slot_click(&mut state.fuel, right_button, |stack| {
+                        stack.item == ITEM_BLAZE_POWDER
+                    });
+                    self.brewing.insert(pos, state);
+                }
+            }
+            BrewingHit::Bottle(index) => {
+                let mut state = self.brewing.remove(&pos).unwrap_or_default();
+                if shift {
+                    if let Some(stack) = state.bottles[index].take() {
+                        if let Some(leftover) = self.survival.inventory.add(stack, &self.items) {
+                            state.bottles[index] = Some(leftover);
+                        }
+                    }
+                } else {
+                    match (self.cursor_stack, state.bottles[index]) {
+                        (None, _) => {
+                            self.cursor_stack = state.bottles[index].take();
+                        }
+                        (Some(cursor), None) if is_bottle(cursor.item) => {
+                            // Sempre 1 garrafa no slot, mesmo com pilha
+                            // de garrafas vazias no cursor.
+                            state.bottles[index] = Some(ItemStack { count: 1, ..cursor });
+                            if cursor.count > 1 {
+                                self.cursor_stack =
+                                    Some(ItemStack { count: cursor.count - 1, ..cursor });
+                            } else {
+                                self.cursor_stack = None;
+                            }
+                        }
+                        (Some(cursor), Some(_))
+                            if is_bottle(cursor.item) && cursor.count == 1 =>
+                        {
+                            self.cursor_stack = state.bottles[index].replace(cursor);
+                        }
+                        _ => {}
+                    }
+                }
+                self.brewing.insert(pos, state);
+            }
+        }
+    }
+
+    /// Clique na tela da fornalha, com regra de entrada/combustível/saída.
+    fn furnace_click(&mut self, pos: IVec3, right_button: bool) {
+        let aspect = self
+            .gfx
+            .as_ref()
+            .map(|g| g.config.width as f32 / g.config.height as f32)
+            .unwrap_or(16.0 / 9.0);
+        let layout = furnace_layout(aspect);
+        let Some(hit) = furnace_hit_test(&layout, self.mouse_ndc) else {
+            return;
+        };
+        match hit {
+            FurnaceHit::Inventory(slot) => {
+                let cursor = self.cursor_stack.take();
+                self.cursor_stack =
+                    self.survival.inventory.click_slot(slot, cursor, right_button, &self.items);
+            }
+            FurnaceHit::Input | FurnaceHit::Fuel | FurnaceHit::Output => {
+                // Regra clássica: entrada só aceita fundível, combustível
+                // só aceita combustível, saída não aceita inserção.
+                if let Some(cursor) = self.cursor_stack {
+                    let furnace = self.furnaces.entry(pos).or_insert_with(FurnaceState::new);
+                    let current = match hit {
+                        FurnaceHit::Input => furnace.input,
+                        FurnaceHit::Fuel => furnace.fuel,
+                        _ => furnace.output,
+                    };
+                    let merging = current.map(|c| c.item) == Some(cursor.item);
+                    let allowed = match hit {
+                        FurnaceHit::Input => smelt_recipe(cursor.item).is_some(),
+                        FurnaceHit::Fuel => is_fuel(cursor.item),
+                        _ => merging,
+                    };
+                    if !allowed {
+                        return;
+                    }
+                }
+                let before = self
+                    .furnaces
+                    .get(&pos)
+                    .and_then(|f| f.output)
+                    .map(|o| o.count)
+                    .unwrap_or(0);
+                let before_item = self.furnaces.get(&pos).and_then(|f| f.output).map(|o| o.item);
+                {
+                    let furnace = self.furnaces.entry(pos).or_insert_with(FurnaceState::new);
+                    let slot = match hit {
+                        FurnaceHit::Input => &mut furnace.input,
+                        FurnaceHit::Fuel => &mut furnace.fuel,
+                        _ => &mut furnace.output,
+                    };
+                    // click_loose_slot precisa de &mut self: troca temporária.
+                    let mut taken_slot = *slot;
+                    // (o slot de verdade é atualizado logo abaixo)
+                    let mut holder = Inventory::new();
+                    holder.slots[0] = taken_slot.take();
+                    let cursor = self.cursor_stack.take();
+                    self.cursor_stack =
+                        holder.click_slot(0, cursor, right_button, &self.items);
+                    taken_slot = holder.slots[0];
+                    let furnace = self.furnaces.entry(pos).or_insert_with(FurnaceState::new);
+                    match hit {
+                        FurnaceHit::Input => furnace.input = taken_slot,
+                        FurnaceHit::Fuel => furnace.fuel = taken_slot,
+                        _ => furnace.output = taken_slot,
+                    }
+                }
+                // Retirou resultado: o XP guardado sai em orbes.
+                if hit == FurnaceHit::Output && before > 0 {
+                    let after = self
+                        .furnaces
+                        .get(&pos)
+                        .and_then(|f| f.output)
+                        .filter(|o| Some(o.item) == before_item)
+                        .map(|o| o.count)
+                        .unwrap_or(0);
+                    if after < before {
+                        let xp = self
+                            .furnaces
+                            .entry(pos)
+                            .or_insert_with(FurnaceState::new)
+                            .take_xp_for(before - after, before);
+                        if xp > 0 {
+                            let at = self.player.pos + Vec3::new(0.0, 0.5, 0.0);
+                            self.orbs.extend(split_xp_orbs(xp, at));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Clique na tela do baú, com shift-clique movendo a pilha inteira
+    /// entre baú e inventário.
+    fn chest_click(&mut self, pos: IVec3, right_button: bool) {
+        let aspect = self
+            .gfx
+            .as_ref()
+            .map(|g| g.config.width as f32 / g.config.height as f32)
+            .unwrap_or(16.0 / 9.0);
+        let layout = chest_layout(aspect);
+        let Some(hit) = chest_hit_test(&layout, self.mouse_ndc) else {
+            return;
+        };
+        let shift = ui_shift_pressed(self.mod_keys());
+        match hit {
+            ChestHit::Chest(slot) => {
+                if shift {
+                    let mut chest = self.chests.remove(&pos).unwrap_or_default();
+                    shift_transfer(
+                        &mut chest.slots,
+                        slot,
+                        &mut self.survival.inventory.slots,
+                        &self.items,
+                    );
+                    self.chests.insert(pos, chest);
+                } else {
+                    let cursor = self.cursor_stack.take();
+                    let chest = self.chests.entry(pos).or_insert_with(ChestState::new);
+                    self.cursor_stack = chest.click_slot(slot, cursor, right_button, &self.items);
+                }
+            }
+            ChestHit::Inventory(slot) => {
+                if shift {
+                    let mut chest = self.chests.remove(&pos).unwrap_or_default();
+                    shift_transfer(
+                        &mut self.survival.inventory.slots,
+                        slot,
+                        &mut chest.slots,
+                        &self.items,
+                    );
+                    self.chests.insert(pos, chest);
+                } else {
+                    let cursor = self.cursor_stack.take();
+                    self.cursor_stack = self
+                        .survival
+                        .inventory
+                        .click_slot(slot, cursor, right_button, &self.items);
+                }
+            }
+        }
+    }
+
+    fn aspect(&self) -> f32 {
+        self.gfx
+            .as_ref()
+            .map(|g| g.config.width as f32 / g.config.height as f32)
+            .unwrap_or(16.0 / 9.0)
+    }
+
+    /// Clique genérico num slot solto (mesa/bigorna), com regra de
+    /// aceitação do cursor.
+    fn loose_slot_click(
+        &mut self,
+        slot: &mut Option<ItemStack>,
+        right_button: bool,
+        accept: impl Fn(ItemStack) -> bool,
+    ) {
+        if let Some(cursor) = self.cursor_stack {
+            let merging = slot.map(|c| c.item) == Some(cursor.item);
+            if !merging && !accept(cursor) {
+                return;
+            }
+        }
+        let mut holder = Inventory::new();
+        holder.slots[0] = *slot;
+        let cursor = self.cursor_stack.take();
+        self.cursor_stack = holder.click_slot(0, cursor, right_button, &self.items);
+        *slot = holder.slots[0];
+    }
+
+    /// Clique na mesa: item só encantável, lápis só lápis, opção aplica.
+    fn enchant_click(&mut self, pos: IVec3, right_button: bool) {
+        let layout = enchant_layout(self.aspect());
+        let Some(hit) = enchant_hit_test(&layout, self.mouse_ndc) else { return };
+        match hit {
+            EnchantHit::Inventory(slot) => {
+                let cursor = self.cursor_stack.take();
+                self.cursor_stack =
+                    self.survival.inventory.click_slot(slot, cursor, right_button, &self.items);
+            }
+            EnchantHit::Item => {
+                if let Some(cursor) = self.cursor_stack {
+                    if !is_enchantable(cursor, &self.items) {
+                        return;
+                    }
+                }
+                let mut state = self.enchanting.remove(&pos).unwrap_or_default();
+                self.loose_slot_click(&mut state.item, right_button, |_| true);
+                self.enchanting.insert(pos, state);
+            }
+            EnchantHit::Lapis => {
+                let mut state = self.enchanting.remove(&pos).unwrap_or_default();
+                self.loose_slot_click(&mut state.lapis, right_button, |stack| {
+                    stack.item == ITEM_LAPIS
+                });
+                self.enchanting.insert(pos, state);
+            }
+            EnchantHit::Option(index) => {
+                let power = bookshelf_power(&self.world, pos);
+                let Some(state) = self.enchanting.get(&pos).copied() else { return };
+                let Some(item) = state.item else { return };
+                let options = enchant_options(
+                    self.survival.enchant_seed,
+                    pos,
+                    item,
+                    power,
+                    &self.items,
+                );
+                let Some(option) = options.get(index).copied() else { return };
+                let mut state = state;
+                let creative = self.survival.mode.is_creative();
+                if apply_enchant_option(
+                    &mut state,
+                    &option,
+                    &mut self.survival.experience,
+                    &mut self.survival.enchant_seed,
+                    creative,
+                )
+                .is_some()
+                {
+                    println!(
+                        "Encantou: {} (custo {} niveis + {} lapis)",
+                        option
+                            .result
+                            .iter()
+                            .map(|(e, l)| format!("{} {}", e.def().name, l))
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                        option.level_cost,
+                        option.lapis_cost
+                    );
+                    self.enchanting.insert(pos, state);
+                } else {
+                    println!(
+                        "Sem nivel/lapis: precisa nivel {} e {} lapis (voce: nivel {}).",
+                        option.requirement,
+                        option.lapis_cost,
+                        self.survival.experience.level
+                    );
+                }
+            }
+        }
+    }
+
+    /// Clique na bigorna: esquerda/direita livres, saída aplica o
+    /// trabalho (reparo/combinação/renomear) e pode desgastar a bigorna.
+    fn anvil_click(&mut self, pos: IVec3, right_button: bool) {
+        let layout = anvil_layout(self.aspect());
+        let Some(hit) = anvil_hit_test(&layout, self.mouse_ndc) else { return };
+        match hit {
+            AnvilHit::Inventory(slot) => {
+                let cursor = self.cursor_stack.take();
+                self.cursor_stack =
+                    self.survival.inventory.click_slot(slot, cursor, right_button, &self.items);
+            }
+            AnvilHit::Left => {
+                let mut state = self.anvils.remove(&pos).unwrap_or_default();
+                self.loose_slot_click(&mut state.left, right_button, |_| true);
+                self.anvils.insert(pos, state);
+            }
+            AnvilHit::Right => {
+                let mut state = self.anvils.remove(&pos).unwrap_or_default();
+                self.loose_slot_click(&mut state.right, right_button, |_| true);
+                self.anvils.insert(pos, state);
+            }
+            AnvilHit::Output => {
+                if self.cursor_stack.is_some() {
+                    return;
+                }
+                let creative = self.survival.mode.is_creative();
+                let mut state = self.anvils.remove(&pos).unwrap_or_default();
+                match state.apply(&mut self.survival.experience, creative, &self.items) {
+                    Some(output) => {
+                        self.cursor_stack = Some(output);
+                        // Desgaste clássico: 12% por uso.
+                        let roll = (self.survival.use_counter.wrapping_mul(0x9E37_79B9) % 1000) as f32 / 1000.0;
+                        self.survival.use_counter += 1;
+                        let broke = wear_anvil(&mut self.world, pos, roll);
+                        self.queue_affected(pos);
+                        if broke {
+                            println!("A bigorna quebrou de tanto uso.");
+                            for stack in state.take_contents() {
+                                let center = Vec3::new(pos.x as f32 + 0.5, pos.y as f32 + 0.5, pos.z as f32 + 0.5);
+                                self.drops.push(DroppedItem::new(stack, center, Vec3::new(0.0, 2.0, 0.0)));
+                            }
+                            self.close_ui();
+                            return;
+                        }
+                    }
+                    None => {
+                        if let Some(preview) = state.preview(&self.items) {
+                            if preview.level_cost > ANVIL_MAX_COST && !creative {
+                                println!("Caro demais: {} niveis (teto {}).", preview.level_cost, ANVIL_MAX_COST);
+                            } else {
+                                println!(
+                                    "Sem nivel: custa {} (voce: {}).",
+                                    preview.level_cost, self.survival.experience.level
+                                );
+                            }
+                        }
+                    }
+                }
+                self.anvils.insert(pos, state);
+            }
+        }
+    }
+
+    /// Clique na tela de inventário/crafting.
+    fn ui_click(&mut self, right_button: bool) {
+        self.audio.play(Sound::UiClick, 0.7);
+        if let Some(villager_id) = self.trade_open {
+            self.trade_click(villager_id, right_button);
+            return;
+        }
+        if let Some(pos) = self.terminal_open {
+            self.terminal_click(pos, right_button);
+            return;
+        }
+        if let Some(pos) = self.cpu_open {
+            self.cpu_click(pos, right_button);
+            return;
+        }
+        if let Some(pos) = self.enchant_open {
+            self.enchant_click(pos, right_button);
+            return;
+        }
+        if let Some(pos) = self.anvil_open {
+            self.anvil_click(pos, right_button);
+            return;
+        }
+        if let Some(pos) = self.machine_open {
+            let shift = ui_shift_pressed(self.mod_keys());
+            self.machine_click(pos, right_button, shift);
+            return;
+        }
+        if let Some(pos) = self.chest_open {
+            self.chest_click(pos, right_button);
+            return;
+        }
+        if let Some(pos) = self.brewing_open {
+            self.brewing_click(pos, right_button);
+            return;
+        }
+        if let Some(pos) = self.furnace_open {
+            self.furnace_click(pos, right_button);
+            return;
+        }
+        if self.creative_inventory_open() {
+            self.creative_click(right_button);
+            return;
+        }
+        let aspect = self
+            .gfx
+            .as_ref()
+            .map(|g| g.config.width as f32 / g.config.height as f32)
+            .unwrap_or(16.0 / 9.0);
+        let layout = inventory_layout(aspect, self.craft_grid.width, self.craft_grid.height);
+        let Some(hit) = inventory_hit_test(&layout, self.mouse_ndc) else {
+            return;
+        };
+        match hit {
+            UiHit::Inventory(slot) => {
+                let cursor = self.cursor_stack.take();
+                self.cursor_stack =
+                    self.survival.inventory.click_slot(slot, cursor, right_button, &self.items);
+            }
+            UiHit::Craft(cell) => {
+                // Mesma lógica de pilha do inventário, numa grade solta.
+                let mut holder = Inventory::new();
+                holder.slots[0] = self.craft_grid.cells[cell];
+                let cursor = self.cursor_stack.take();
+                self.cursor_stack = holder.click_slot(0, cursor, right_button, &self.items);
+                self.craft_grid.cells[cell] = holder.slots[0];
+            }
+            UiHit::Output => {
+                // Produz para o cursor (fundindo se for o mesmo item) ou
+                // direto para o inventário com botão direito.
+                let Some(preview) = self.craft_grid.preview(&self.recipes, &self.items) else {
+                    return;
+                };
+                if right_button {
+                    if self.survival.inventory.room_for(&preview, &self.items) >= preview.count {
+                        if let Some(output) = self.craft_grid.craft_once(&self.recipes, &self.items)
+                        {
+                            let _ = self.survival.inventory.add(output, &self.items);
+                        }
+                    }
+                } else {
+                    let fits_cursor = match self.cursor_stack {
+                        None => true,
+                        Some(cursor) => {
+                            cursor.item == preview.item
+                                && cursor.count + preview.count
+                                    <= self.items.max_stack(preview.item)
+                        }
+                    };
+                    if fits_cursor {
+                        if let Some(output) = self.craft_grid.craft_once(&self.recipes, &self.items)
+                        {
+                            match self.cursor_stack.as_mut() {
+                                Some(cursor) => cursor.count += output.count,
+                                None => self.cursor_stack = Some(output),
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn toggle_mode(&mut self) {
+        self.survival.mode = self.survival.mode.toggle();
+        self.jump_double_tap.reset();
+        self.creative_search_focused = false;
+        if self.survival.mode == GameMode::Survival {
+            self.player.flying = false;
+        }
+        self.fall_peak_y = self.player.pos.y;
+        println!("Modo: {}", self.survival.mode.name());
+    }
+
+
+    /// Limpa streaming/mesh/GPU e carrega a área ao redor do jogador
+    /// (troca de dimensão e carregar save).
+    fn reset_streaming_around_player(&mut self) {
+        // Nova época: geração/mesh ainda em voo da dimensão anterior
+        // (ou do save anterior) são descartadas ao chegar.
+        self.stream_epoch = self.stream_epoch.wrapping_add(1);
+        self.streamer = ChunkStreamer::new(StreamConfig {
+            radius: self.config.radius,
+            unload_margin: 1,
+            load_budget: self.config.load_budget,
+        });
+        if let Some(gfx) = &mut self.gfx {
+            gfx.clear_chunks();
+        }
+        self.mesh_queue.clear();
+        self.mesh_queued.clear();
+        self.mesh_version.clear();
+        self.mesh_ready.clear();
+        let center = ChunkPos::from_world(
+            self.player.pos.x.floor() as i32,
+            self.player.pos.z.floor() as i32,
+        );
+        for pos in self.streamer.prime(&mut self.world, center, 2) {
+            self.queue_mesh(pos);
+        }
+    }
+
+    /// Estado inativo de uma dimensão (cria novo se faltar, ex.: save
+    /// antigo sem a dimensão final).
+    fn inactive_mut(&mut self, dimension: Dimension) -> &mut DimensionState {
+        if !self.inactive.iter().any(|state| state.dimension == dimension) {
+            self.inactive.push(DimensionState::new(self.base_seed, dimension));
+        }
+        self.inactive
+            .iter_mut()
+            .find(|state| state.dimension == dimension)
+            .expect("dimensão inativa garantida acima")
+    }
+
+    /// Troca a dimensão ativa com a inativa pedida (mundo, fornalhas,
+    /// baús, mobs, drops, fluidos, redstone, tech, vila, endgame...).
+    /// Jogador e inventário ficam.
+    fn swap_to_dimension(&mut self, target: Dimension) {
+        if self.world.dimension == target {
+            return;
+        }
+        let from = self.world.dimension;
+        // Garante o destino e guarda o estado atual como inativo dele:
+        // troca campo a campo com o estado do destino e renomeia esse
+        // estado para a dimensão de onde viemos.
+        self.inactive_mut(target);
+        let index = self
+            .inactive
+            .iter()
+            .position(|state| state.dimension == target)
+            .expect("destino garantido");
+        let inactive = &mut self.inactive[index];
+        std::mem::swap(&mut self.world, &mut inactive.world);
+        std::mem::swap(&mut self.furnaces, &mut inactive.furnaces);
+        std::mem::swap(&mut self.chests, &mut inactive.chests);
+        std::mem::swap(&mut self.enchanting, &mut inactive.enchanting);
+        std::mem::swap(&mut self.anvils, &mut inactive.anvils);
+        std::mem::swap(&mut self.brewing, &mut inactive.brewing);
+        std::mem::swap(&mut self.mobs, &mut inactive.mobs);
+        std::mem::swap(&mut self.drops, &mut inactive.drops);
+        std::mem::swap(&mut self.orbs, &mut inactive.orbs);
+        std::mem::swap(&mut self.fluids, &mut inactive.fluids);
+        std::mem::swap(&mut self.redstone, &mut inactive.redstone);
+        std::mem::swap(&mut self.tech, &mut inactive.tech);
+        std::mem::swap(&mut self.village, &mut inactive.village);
+        std::mem::swap(&mut self.endgame, &mut inactive.endgame);
+        std::mem::swap(&mut self.structures, &mut inactive.structures);
+        std::mem::swap(&mut self.wither, &mut inactive.wither);
+        std::mem::swap(&mut self.beacons, &mut inactive.beacons);
+        std::mem::swap(&mut self.spawner, &mut inactive.spawner);
+        inactive.dimension = from;
+        self.breaking.reset();
+        self.close_ui();
+    }
+
+    /// Viagem pelo portal de obsidiana: destino na escala 8:1, acha o
+    /// portal correspondente do outro lado ou constrói um 4x5 novo lá.
+    fn travel_through_portal(&mut self) {
+        self.audio.play(Sound::Portal, 1.0);
+        let from = self.world.dimension;
+        let target_dimension = from.other();
+        let target = travel_target(from, self.player.pos);
+        let frame = {
+            let inactive = self.inactive_mut(target_dimension);
+            match find_existing_portal(&inactive.world, target, 32) {
+                Some(frame) => frame,
+                None => create_portal(&mut inactive.world, target),
+            }
+        };
+        let arrival = frame.center();
+        self.swap_to_dimension(target_dimension);
+        self.player.pos = arrival;
+        self.player.vel = Vec3::ZERO;
+        self.fall_peak_y = arrival.y;
+        self.reset_streaming_around_player();
+        println!(
+            "Portal: {} -> {} em ({:.0}, {:.0}, {:.0})",
+            from.name(),
+            self.world.dimension.name(),
+            arrival.x,
+            arrival.y,
+            arrival.z
+        );
+    }
+
+    /// Viagem pelo portal final: principal -> ilha final (plataforma de
+    /// chegada); portal de saída da final -> spawn do principal.
+    fn travel_through_final_portal(&mut self) {
+        self.audio.play(Sound::Portal, 1.0);
+        let from = self.world.dimension;
+        match from {
+            Dimension::Overworld => {
+                self.swap_to_dimension(Dimension::Final);
+                self.player.pos = FINAL_ARRIVAL;
+                self.player.vel = Vec3::ZERO;
+                self.fall_peak_y = FINAL_ARRIVAL.y;
+                self.reset_streaming_around_player();
+                if self.endgame.ensure_boss() {
+                    println!("Dimensao final: o dragao do vazio despertou. Quebre os cristais dos pilares para ele parar de curar.");
+                } else if self.endgame.boss_defeated {
+                    println!("Dimensao final: chefe ja derrotado; o portal de saida fica no centro da ilha.");
+                } else {
+                    println!("Dimensao final: o dragao do vazio continua vivo.");
+                }
+            }
+            Dimension::Final => {
+                self.swap_to_dimension(Dimension::Overworld);
+                self.player.pos = self.spawn;
+                self.player.vel = Vec3::ZERO;
+                self.fall_peak_y = self.spawn.y;
+                self.reset_streaming_around_player();
+                println!("Portal de saida: de volta ao mundo principal, no spawn.");
+            }
+            Dimension::Infernal => {}
+        }
+    }
+
+    /// Isqueiro na mão mirando a moldura: acende o portal se houver
+    /// moldura de obsidiana válida encostada no clique.
+    fn use_flint_and_steel(&mut self, hit: crate::raycast::RayHit) -> bool {
+        let creative_empty_hand =
+            self.survival.mode.is_creative() && self.held_stack().is_none();
+        if self.held_stack().map(|stack| stack.item) != Some(ITEM_FLINT_AND_STEEL)
+            && !creative_empty_hand
+        {
+            return false;
+        }
+        // Isqueiro direto na TNT detona (armadilha/teste contido).
+        if hit.id == crate::block::TNT {
+            if self.survival.mode == GameMode::Survival {
+                damage_held_tool(&mut self.survival, &self.items);
+            }
+            self.detonate(hit.block);
+            return true;
+        }
+        // Células candidatas: onde o bloco iria e os vizinhos do bloco
+        // mirado (clicar na obsidiana por dentro da moldura).
+        let mut candidates = vec![hit.place_pos()];
+        for d in [
+            IVec3::new(1, 0, 0),
+            IVec3::new(-1, 0, 0),
+            IVec3::new(0, 1, 0),
+            IVec3::new(0, -1, 0),
+            IVec3::new(0, 0, 1),
+            IVec3::new(0, 0, -1),
+        ] {
+            candidates.push(hit.block + d);
+        }
+        for cell in candidates {
+            if !self.world.get_block(cell).is_air() {
+                continue;
+            }
+            if let Some(frame) = ignite_portal(&mut self.world, cell) {
+                for portal_cell in frame.interior_cells() {
+                    self.queue_affected(portal_cell);
+                }
+                if self.survival.mode == GameMode::Survival {
+                    damage_held_tool(&mut self.survival, &self.items);
+                }
+                println!("Portal aceso! Entre e fique dentro para viajar.");
+                return true;
+            }
+        }
+        if creative_empty_hand {
+            return false; // deixa colocar o bloco da paleta
+        }
+        println!("Isqueiro: nenhuma moldura de obsidiana valida aqui (minimo 4x5).");
+        true
+    }
+
+    /// Drops de blocos destruídos por explosão: só com loot table
+    /// vanilla convertida (`survives_explosion`/`explosion_decay`
+    /// decidem); sem arquivo, explosão continua sem drop.
+    fn explosion_drops(&mut self, destroyed: &[(IVec3, crate::block::BlockId)], radius: i32) {
+        if self.survival.mode != GameMode::Survival {
+            return;
+        }
+        for (pos, id) in destroyed {
+            let def = *self.world.registry.get(*id);
+            for stack in block_drops(
+                *id,
+                &def,
+                *pos,
+                None,
+                &self.items,
+                Some(radius as f32),
+                false,
+            ) {
+                self.drops.push(DroppedItem::from_block(stack, *pos));
+            }
+        }
+    }
+
+    /// Explosão contida de TNT (armadilha do templo ou isqueiro):
+    /// remove blocos quebráveis em raio pequeno (baú/bedrock ficam),
+    /// remesha, avisa redstone/fluido e machuca por distância.
+    fn detonate(&mut self, center: IVec3) {
+        self.play_at_block(Sound::Explosion, center);
+        let (changed, destroyed) =
+            crate::structures::explode_destroyed(&mut self.world, center, 3);
+        self.explosion_drops(&destroyed, 3);
+        for pos in &changed {
+            self.queue_affected(*pos);
+            self.redstone.notify(*pos);
+            self.fluids.notify(*pos);
+        }
+        let center_pos = Vec3::new(
+            center.x as f32 + 0.5,
+            center.y as f32 + 0.5,
+            center.z as f32 + 0.5,
+        );
+        let dist = (self.player.pos - center_pos).length();
+        if dist < 7.0 && self.survival.mode == GameMode::Survival {
+            let damage = (14.0 * (1.0 - dist / 7.0)).max(1.0);
+            let (applied, _) = self.survival.damage_reduced(damage, &self.items);
+            println!("Explosao! -{applied:.0} de vida ({:.0}/20)", self.survival.health);
+        } else {
+            println!("Explosao!");
+        }
+    }
+
+    /// Salva no arquivo do mundo atual (`mundos/<slug>/mundo.dvxl`);
+    /// sem mundo aberto (não deveria acontecer jogando) cai no
+    /// `mundo.dvxl` antigo. Atualiza o meta (seed/modo) e a lista.
+
+    /// Liga o cliente do ecossistema para o mundo que acabou de abrir/
+    /// nascer, se a chave de desenvolvimento estiver ligada. Com a
+    /// chave desligada só guarda o snapshot (para não apagar o estado
+    /// ao salvar) e o jogo se comporta como a v9.
+    fn eco_iniciar(&mut self, texto: Option<String>, versao_carregada: u32) {
+        self.eco_texto = texto;
+        self.eco_versao_carregada = versao_carregada;
+        self.eco_projecao = Projecao::new();
+        self.eco_timer = 0.0;
+        self.eco_hora_anterior = self.day.time_of_day;
+        if crate::ecossistema::chave_ligada() {
+            let cliente = ClienteEco::novo(self.base_seed, self.eco_texto.as_deref());
+            if let Some(erro) = &cliente.erro_carga {
+                eprintln!(
+                    "ecossistema: snapshot do save invalido ({erro}); comecando do zero neste mundo"
+                );
+            }
+            if let Some(texto) = cliente.texto_save() {
+                self.eco_texto = Some(texto.to_string());
+            }
+            println!(
+                "ecossistema LIGADO (chave de desenvolvimento): populacao regional persistente, passo 1x/dia no trabalhador"
+            );
+            self.eco = Some(cliente);
+            if let Some(eco) = &mut self.eco {
+                eco.garantir_ao_redor(self.player.pos.x, self.player.pos.z);
+            }
+        } else {
+            self.eco = None;
+        }
+    }
+
+    /// Tick do ecossistema na thread principal: detecta a virada do
+    /// dia (inclui dormir na cama), publica o passo para o trabalhador
+    /// e, ~4x/s, consome instantâneos/eventos em lote e sincroniza a
+    /// projeção visível. O passo em si nunca roda aqui.
+    fn eco_tick(&mut self, dt: f32) {
+        if self.eco.is_none() {
+            self.eco_hora_anterior = self.day.time_of_day;
+            return;
+        }
+        let hora = self.day.time_of_day;
+        if hora < self.eco_hora_anterior - 0.5 {
+            // Novo dia de jogo = um passo ecológico. Chuva/tempestade
+            // acelera crescimento e repõe água (ambiente global).
+            let ambiente = match self.weather.kind {
+                WeatherKind::Clear => Ambiente::default(),
+                WeatherKind::Rain => Ambiente {
+                    growth: 1.06,
+                    water: 1.10,
+                },
+                WeatherKind::Thunder => Ambiente {
+                    growth: 1.08,
+                    water: 1.12,
+                },
+            };
+            if let Some(eco) = &self.eco {
+                eco.passo_dia(ambiente);
+            }
+        }
+        self.eco_hora_anterior = hora;
+        self.eco_timer -= dt;
+        if self.eco_timer > 0.0 {
+            return;
+        }
+        self.eco_timer = 0.25;
+        let (eventos, logs) = match &mut self.eco {
+            Some(eco) => {
+                eco.garantir_ao_redor(self.player.pos.x, self.player.pos.z);
+                eco.poll()
+            }
+            None => return,
+        };
+        for log in logs {
+            println!("{log}");
+        }
+        let snap = match self.eco.as_ref().and_then(|eco| eco.atual().cloned()) {
+            Some(snap) => snap,
+            None => return,
+        };
+        if let Some(eco) = &self.eco {
+            if let Some(texto) = eco.texto_save() {
+                self.eco_texto = Some(texto.to_string());
+            }
+        }
+        self.eco_projecao.sincronizar(
+            &snap,
+            self.base_seed,
+            &self.world,
+            &mut self.mobs,
+            self.player.pos,
+            &eventos,
+        );
+    }
+
+
+    /// Terreno do campo ambiental numa sonda: altitude/slope/cristas
+    /// do worldgen (kernel macro), bioma 1:1, vale/água/dossel
+    /// derivados. Barato: roda a 4 Hz no jogador e 1 Hz em 8 chunks.
+    fn amb_terreno(&self, x: i32, z: i32, exposicao: crate::ambience::Exposicao) -> crate::ambience::Terreno {
+        use crate::ambience::BiomaClima;
+        use crate::biome::Biome;
+        let seed = self.base_seed;
+        let h = crate::generation::terrain_height(seed, x, z);
+        let hx = crate::generation::terrain_height(seed, x + 64, z) - crate::generation::terrain_height(seed, x - 64, z);
+        let hz = crate::generation::terrain_height(seed, x, z + 64) - crate::generation::terrain_height(seed, x, z - 64);
+        let crista = |dx: i32, dz: i32| {
+            (32..=128).step_by(32)
+                .map(|d| crate::generation::terrain_height(seed, x + dx * d, z + dz * d) - h)
+                .max().unwrap_or(0).max(0) as f32
+        };
+        let redor = (crate::generation::terrain_height(seed, x + 96, z)
+            + crate::generation::terrain_height(seed, x - 96, z)
+            + crate::generation::terrain_height(seed, x, z + 96)
+            + crate::generation::terrain_height(seed, x, z - 96)) as f32 / 4.0;
+        let biome = crate::biome::biome_at(seed, x, z);
+        let bioma = match biome {
+            Biome::Plains => BiomaClima::Plains,
+            Biome::Forest => BiomaClima::Forest,
+            Biome::Desert => BiomaClima::Desert,
+            Biome::SnowyTaiga => BiomaClima::SnowyTaiga,
+            Biome::Jungle => BiomaClima::Jungle,
+            Biome::Savanna => BiomaClima::Savanna,
+            Biome::Ocean => BiomaClima::Ocean,
+            Biome::DeepOcean => BiomaClima::DeepOcean,
+            Biome::Beach => BiomaClima::Beach,
+            Biome::River => BiomaClima::River,
+            Biome::Lake => BiomaClima::Lake,
+            Biome::Mountains => BiomaClima::Mountains,
+        };
+        crate::ambience::Terreno {
+            altitude: h as f32,
+            bioma,
+            inclinacao: [hx as f32 / 128.0, hz as f32 / 128.0],
+            cristas: [crista(-1, 0), crista(1, 0), crista(0, -1), crista(0, 1)],
+            dossel: match biome { Biome::Forest => 0.7, Biome::Jungle => 0.95, Biome::SnowyTaiga => 0.6, _ => 0.1 },
+            agua: match biome { Biome::Ocean | Biome::DeepOcean => 1.0, Biome::River | Biome::Lake => 0.85, Biome::Beach => 0.5, _ => 0.05 },
+            vale: ((redor - h as f32) / 28.0).clamp(0.0, 1.0),
+            exposicao,
+        }
+    }
+
+    /// Tick do campo ambiental (v11): relógio do mundo avança com o
+    /// dia; a 4 Hz amostra o campo no jogador (frentes regionais
+    /// determinísticas substituem o sorteio global), deriva o estado
+    /// de clima que o resto do jogo consome, mede o abrigo por sondas
+    /// e avança superfícies molhadas/neve dos chunks próximos.
+    fn amb_tick(&mut self, dt: f32) {
+        if self.world.dimension != Dimension::Overworld {
+            return;
+        }
+        self.amb_ms = self.amb_ms.saturating_add((dt.min(0.1) * 1000.0) as u64);
+        self.amb_timer -= dt;
+        if self.amb_timer > 0.0 {
+            return;
+        }
+        self.amb_timer = 0.25;
+        let eye = self.player.eye();
+        let (px, pz) = (eye.x.floor() as i32, eye.z.floor() as i32);
+        // Sondas de abrigo: céu aberto acima e em 8 direções laterais
+        // (luz do céu da célula, sem varrer coluna).
+        let aberto = |x: i32, y: i32, z: i32| {
+            (self.world.get_light(IVec3::new(x, y, z)).0 as f32 / 15.0).clamp(0.0, 1.0)
+        };
+        let ey = eye.y.floor() as i32;
+        let acima = aberto(px, ey + 1, pz);
+        let mut redor = [0.0f32; 8];
+        for (i, (dx, dz)) in [(4,0),(-4,0),(0,4),(0,-4),(3,3),(3,-3),(-3,3),(-3,-3)].iter().enumerate() {
+            redor[i] = aberto(px + dx, ey + 1, pz + dz);
+        }
+        self.amb_mistura = crate::ambience::mistura_abrigo(crate::ambience::SondasAbrigo { acima, redor: &redor });
+        let exposicao = crate::ambience::Exposicao { ceu: acima, chuva: acima, vento: self.amb_mistura.vento };
+        let campo = crate::ambience::Campo::novo(self.base_seed);
+        let preparado = campo.preparar(eye.x, eye.z, self.amb_ms);
+        let alvo = preparado.amostrar(eye.x, eye.z, self.amb_terreno(px, pz, exposicao));
+        if let Some(env) = self.amb_suavizado.atualizar(self.amb_ms, alvo) {
+            self.amb_env = env;
+        }
+        // Estado de clima derivado do campo (compatível com save e
+        // com quem consome Weather: fogo, caldeirão, hostil, céu).
+        let env = self.amb_env;
+        let novo_kind = if env.tempestade > 0.42 && env.precipitacao > 0.18 {
+            WeatherKind::Thunder
+        } else if env.precipitacao > 0.16 {
+            WeatherKind::Rain
+        } else {
+            WeatherKind::Clear
+        };
+        if novo_kind != self.weather.kind {
+            self.weather.kind = novo_kind;
+            match novo_kind {
+                WeatherKind::Clear => println!("O tempo abriu."),
+                WeatherKind::Rain => println!("Comecou a chover (frente regional; neve onde faz frio, deserto seco)."),
+                WeatherKind::Thunder => println!("Tempestade com raios! Hostis podem aparecer de dia."),
+            }
+        }
+        self.weather.intensity = (env.precipitacao * 1.6).clamp(0.0, 1.0);
+        self.weather.remaining = 60.0;
+        // Superfícies: 3x3 chunks ao redor, passo de 1 s ativo.
+        let (cx, cz) = (px.div_euclid(16), pz.div_euclid(16));
+        for dz in -1..=1 {
+            for dx in -1..=1 {
+                let chave = crate::ambience::ChaveChunk { x: cx + dx, z: cz + dz };
+                let mut terrenos = [crate::ambience::Terreno::default(); crate::ambience::CELULAS];
+                for (i, t) in terrenos.iter_mut().enumerate() {
+                    if let Some([x, z]) = chave.centro_celula(i) {
+                        let exp = crate::ambience::Exposicao {
+                            ceu: aberto(x, self.world.surface_height(x, z) + 1, z),
+                            chuva: aberto(x, self.world.surface_height(x, z) + 1, z),
+                            vento: 1.0,
+                        };
+                        *t = self.amb_terreno(x, z, exp);
+                    }
+                }
+                self.amb_superficies.atualizar(&preparado, chave, &terrenos, 1000);
+            }
+        }
+    }
+
+    fn save_game(&mut self) {
+        let save_path = self
+            .current_world
+            .as_ref()
+            .map(|entry| entry.save_path.clone())
+            .unwrap_or_else(|| Path::new(SAVE_PATH).to_path_buf());
+        let player = save::PlayerSave::new(
+            self.player.pos,
+            self.player.yaw,
+            self.player.pitch,
+            self.spawn,
+            self.survival.clone(),
+        );
+        let extras = save::SaveExtras {
+            furnaces: &self.furnaces,
+            chests: &self.chests,
+            button_timers: self.redstone.button_timers(),
+            enchanting: &self.enchanting,
+            anvils: &self.anvils,
+            brewing: Some(&self.brewing),
+            tech: Some(&self.tech),
+            village: Some(save::VillageSave { state: &self.village, mobs: &self.mobs }),
+            endgame: Some(&self.endgame),
+            structures: Some(&self.structures),
+            wither: self.wither.as_ref(),
+            beacons: Some(&self.beacons),
+        };
+        let other_extras: Vec<save::SaveExtras> = self
+            .inactive
+            .iter()
+            .map(|state| save::SaveExtras {
+                furnaces: &state.furnaces,
+                chests: &state.chests,
+                button_timers: state.redstone.button_timers(),
+                enchanting: &state.enchanting,
+                anvils: &state.anvils,
+                brewing: Some(&state.brewing),
+                tech: Some(&state.tech),
+                village: Some(save::VillageSave { state: &state.village, mobs: &state.mobs }),
+                endgame: Some(&state.endgame),
+                structures: Some(&state.structures),
+                wither: state.wither.as_ref(),
+                beacons: Some(&state.beacons),
+            })
+            .collect();
+        let others: Vec<(&World, &save::SaveExtras)> = self
+            .inactive
+            .iter()
+            .zip(other_extras.iter())
+            .map(|(state, extras)| (&state.world, extras))
+            .collect();
+        // Ecossistema: texto mais recente do trabalhador (ou o
+        // guardado do load, com a chave desligada — nunca apaga).
+        if let Some(eco) = &mut self.eco {
+            let _ = eco.poll();
+            if let Some(texto) = eco.texto_save() {
+                self.eco_texto = Some(texto.to_string());
+            }
+            // Primeira gravação v17 num mundo v16: backup do arquivo
+            // anterior ao lado, como nas migrações anteriores.
+            if self.eco_versao_carregada < save::SAVE_VERSION_ECO {
+                match save::ensure_backup(&save_path) {
+                    Ok(true) => println!(
+                        "ecossistema: backup do save anterior em {}",
+                        save::backup_path(&save_path).display()
+                    ),
+                    Ok(false) => {}
+                    Err(e) => eprintln!("ecossistema: falha no backup do save: {e}"),
+                }
+                self.eco_versao_carregada = save::SAVE_VERSION_ECO;
+            }
+        }
+        match save::save_game_dimensions_weather_ecossistema(
+            self.base_seed,
+            &self.world,
+            &player,
+            &extras,
+            &others,
+            &self.weather,
+            self.eco_texto.as_deref(),
+            &save_path,
+        ) {
+            Ok(()) => {
+                println!("Mundo e jogador salvos em {}", save_path.display());
+                if let Some(entry) = &mut self.current_world {
+                    entry.seed = Some(self.base_seed);
+                    entry.mode = Some(self.survival.mode.name().to_string());
+                    let _ = crate::shell::write_world_meta(entry);
+                }
+                self.refresh_worlds();
+            }
+            Err(e) => eprintln!("falha ao salvar: {e}"),
+        }
+    }
+
+    /// F9: recarrega o mundo atual do disco. Erro vira tela amigável
+    /// e o arquivo fica intacto (nada é apagado nem sobrescrito).
+    fn load_save(&mut self) {
+        let path = self
+            .current_world
+            .as_ref()
+            .map(|entry| entry.save_path.clone())
+            .unwrap_or_else(|| Path::new(SAVE_PATH).to_path_buf());
+        if let Err(message) = self.load_save_from(&path) {
+            self.show_error(
+                "NÃO DEU PARA CARREGAR",
+                format!("{message} - o arquivo ficou intacto"),
+                ShellScreen::Paused,
+            );
+            self.settings_from_pause = true;
+        }
+    }
+
+    fn load_save_from(&mut self, path: &Path) -> Result<(), String> {
+        match save::load_game(path) {
+            Ok(loaded) => {
+                self.base_seed = loaded.base_seed;
+                self.world = loaded.world;
+                // Inativas do save + as que faltarem nascem novas da
+                // seed derivada (save antigo sem a dimensão final).
+                self.inactive = loaded
+                    .others
+                    .into_iter()
+                    .map(|other| {
+                        let mut state =
+                            DimensionState::new(loaded.base_seed, other.dimension);
+                        state.world = other.world;
+                        state.furnaces = other.furnaces;
+                        state.chests = other.chests;
+                        state.enchanting = other.enchanting;
+                        state.anvils = other.anvils;
+                        state.brewing = other.brewing;
+                        state.tech = other.tech;
+                        state.village = other.village_state;
+                        state.mobs = other.village_mobs;
+                        state.endgame = other.endgame;
+                        state.structures = other.structures;
+                        state.wither = other.wither;
+                        state.beacons = other.beacons;
+                        state.redstone.restore_button_timers(other.button_timers);
+                        state
+                    })
+                    .collect();
+                for dimension in Dimension::ALL {
+                    if dimension != loaded.dimension
+                        && !self.inactive.iter().any(|state| state.dimension == dimension)
+                    {
+                        self.inactive
+                            .push(DimensionState::new(loaded.base_seed, dimension));
+                    }
+                }
+                self.furnaces = loaded.furnaces;
+                self.chests = loaded.chests;
+                self.enchanting = loaded.enchanting;
+                self.anvils = loaded.anvils;
+                self.brewing = loaded.brewing;
+                self.drink = None;
+                self.tech = loaded.tech;
+                self.village = loaded.village_state;
+                self.endgame = loaded.endgame;
+                self.structures = loaded.structures;
+                self.wither = loaded.wither;
+                self.beacons = loaded.beacons;
+                self.player.gliding = false;
+                self.player.rocket_timer = 0.0;
+                self.weather = loaded.weather;
+                self.lightning_pos = None;
+                self.fluids = FluidSystem::new();
+                self.redstone = Redstone::new();
+                self.redstone.restore_button_timers(loaded.button_timers);
+                // Aldeões/golem voltam do save; mob comum não persiste.
+                self.mobs = loaded.village_mobs;
+                self.orbs.clear();
+                if let Some(player) = loaded.player {
+                    self.player.pos = player.pos;
+                    self.player.yaw = player.yaw;
+                    self.player.pitch = player.pitch;
+                    self.player.vel = Vec3::ZERO;
+                    self.spawn = player.spawn;
+                    self.spawn_is_bed = self.world.dimension == Dimension::Overworld
+                        && bed_exists_near(&self.world, player.spawn);
+                    self.survival = player.survival;
+                    if self.survival.mode == GameMode::Survival {
+                        self.player.flying = false;
+                    }
+                }
+                self.drops.clear();
+                self.breaking.reset();
+                self.close_ui();
+                self.eco_iniciar(loaded.ecossistema.clone(), loaded.versao);
+                // Chunks editados do save já estão no mundo; o prime ativa a
+                // área do jogador sem regenerar por cima deles.
+                self.reset_streaming_around_player();
+                println!("Mundo carregado de {}", path.display());
+                Ok(())
+            }
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    fn update(&mut self, dt: f32) {
+        let (sy, cy) = self.player.yaw.sin_cos();
+        let forward = Vec3::new(-sy, 0.0, -cy);
+        let right = Vec3::new(cy, 0.0, -sy);
+        let mut wish = Vec3::ZERO;
+        if !self.ui_open {
+            if self.keys.contains(&KeyCode::KeyW) {
+                wish = wish + forward;
+            }
+            if self.keys.contains(&KeyCode::KeyS) {
+                wish = wish - forward;
+            }
+            if self.keys.contains(&KeyCode::KeyD) {
+                wish = wish + right;
+            }
+            if self.keys.contains(&KeyCode::KeyA) {
+                wish = wish - right;
+            }
+        }
+        let jump = !self.ui_open && self.keys.contains(&KeyCode::Space);
+        // Shift = correr; Control = agachar (no chao anda devagar,
+        // voando/nadando desce). Agachado nao corre junto.
+        let sneak_key = !self.ui_open && sneak_pressed(self.mod_keys());
+        let down = sneak_key;
+        self.player.sneaking = sneak_key;
+        self.player.sprinting = !self.ui_open
+            && !sneak_key
+            && sprint_pressed(self.mod_keys())
+            && wish != Vec3::ZERO
+            && self.survival.can_sprint();
+        // Élitros: pulo (aperto novo) no ar abre as asas; tirar os
+        // élitros ou eles quebrarem fecha. Criativo voando não plana.
+        let jump_pressed = jump && !self.jump_was_down;
+        self.jump_was_down = jump;
+        // Voo criativo estilo vanilla: toque duplo de espaço alterna
+        // (janela generosa em keys.rs). O primeiro toque pula normal,
+        // o segundo no ar liga o voo; dois toques novos desligam.
+        // Só no criativo — sobrevivência/élitros intactos. A tecla F
+        // continua como atalho alternativo.
+        let mut toggled_flight = false;
+        if jump_pressed && self.survival.mode.is_creative() {
+            let now = self.start.elapsed().as_secs_f32();
+            if self.jump_double_tap.press(now) {
+                self.player.flying = !self.player.flying;
+                self.player.vel.y = 0.0;
+                self.player.gliding = false;
+                self.player.rocket_timer = 0.0;
+                self.fall_peak_y = self.player.pos.y;
+                toggled_flight = true;
+                println!(
+                    "Voo {} (toque duplo de espaço alterna; espaço sobe, Control desce)",
+                    if self.player.flying { "ligado" } else { "desligado" }
+                );
+            }
+        }
+        if self.player.gliding && !self.elytra_equipped_usable() {
+            self.player.gliding = false;
+            self.player.rocket_timer = 0.0;
+        }
+        if jump_pressed
+            && !toggled_flight
+            && !self.player.on_ground
+            && !self.player.flying
+            && !self.player.in_water
+            && !self.player.gliding
+            && self.player.vel.y <= 0.5
+            && self.elytra_equipped_usable()
+        {
+            self.player.gliding = true;
+            self.fall_peak_y = self.player.pos.y;
+            println!("Elitros abertos: olhe para onde quer planar; foguete de papel no botao direito da empurrao.");
+        }
+        let before = self.player.pos;
+        let was_flying = self.player.flying;
+        let was_gliding = self.player.gliding;
+        let pre_vel_y = self.player.vel.y;
+        // Efeitos de poção no corpo: velocidade/lentidão e salto.
+        self.player.speed_multiplier = self.survival.effects.speed_multiplier();
+        self.player.jump_bonus = self.survival.effects.jump_bonus();
+        self.player.update(&self.world, wish, jump, down, dt);
+        let moved = self.player.pos - before;
+        let horizontal = (moved.x * moved.x + moved.z * moved.z).sqrt();
+        // Animação da mão/item + partículas (tetos do preset).
+        let settings_now = self.config.settings();
+        if self.particles.cap() != settings_now.particle_cap {
+            self.particles.set_cap(settings_now.particle_cap);
+            self.particles.set_density(match self.config.preset {
+                GraphicsPreset::Leve => 0.5,
+                GraphicsPreset::Bonito => 1.0,
+                GraphicsPreset::Ultra => 1.5,
+            });
+        }
+        let speed_h = if dt > 0.0 { horizontal / dt } else { 0.0 };
+        self.viewmodel.update(dt, speed_h, self.player.on_ground);
+        if self.survival.inventory.selected != self.prev_selected_slot {
+            self.prev_selected_slot = self.survival.inventory.selected;
+            self.viewmodel.trigger_equip();
+        }
+        if self.mouse_left && self.grabbed && !self.ui_open && !self.viewmodel.is_swinging() {
+            self.viewmodel.trigger_swing();
+        }
+        // Poeira correndo/andando rápido no chão.
+        self.particle_step_timer -= dt;
+        if self.player.on_ground && speed_h > 3.2 && self.particle_step_timer <= 0.0 {
+            self.particle_step_timer = 0.22;
+            let below = IVec3::new(
+                self.player.pos.x.floor() as i32,
+                (self.player.pos.y - 0.5).floor() as i32,
+                self.player.pos.z.floor() as i32,
+            );
+            let tile = self
+                .world
+                .registry
+                .get(self.world.get_block(below))
+                .face_tile(1);
+            let dir = Vec3::new(moved.x, 0.0, moved.z).normalized();
+            self.particles.burst_step(self.player.pos, tile, dir);
+        }
+        {
+            let world = &self.world;
+            self.particles.update_with_ground(dt, |pos| {
+                let cell = IVec3::new(
+                    pos.x.floor() as i32,
+                    pos.y.floor() as i32,
+                    pos.z.floor() as i32,
+                );
+                if world.is_solid(cell) {
+                    Some(cell.y as f32 + 1.0)
+                } else {
+                    None
+                }
+            });
+        }
+
+        // Exaustão por atividade (andar/correr/pular), modelo clássico.
+        if horizontal > 0.0 && !was_flying {
+            let per_block = if self.player.sprinting { 0.1 } else { 0.01 };
+            self.survival.add_exhaustion(horizontal * per_block);
+        }
+        if jump && !was_flying && self.was_on_ground && self.player.vel.y > 0.0 {
+            self.survival.add_exhaustion(0.05);
+        }
+
+        // Dano de queda: acompanha o pico desde que saiu do chão.
+        // Cair na água não machuca (e reseta o pico).
+        if self.player.in_water {
+            self.fall_peak_y = self.player.pos.y;
+        }
+        if self.player.on_ground {
+            if !self.was_on_ground && !was_flying {
+                let distance = self.fall_peak_y - self.player.pos.y;
+                if distance > 0.8 {
+                    self.viewmodel
+                        .trigger_land((distance / 6.0).clamp(0.15, 1.0));
+                    let below = IVec3::new(
+                        self.player.pos.x.floor() as i32,
+                        (self.player.pos.y - 0.5).floor() as i32,
+                        self.player.pos.z.floor() as i32,
+                    );
+                    let tile = self
+                        .world
+                        .registry
+                        .get(self.world.get_block(below))
+                        .face_tile(1);
+                    self.particles.burst_land(
+                        self.player.pos,
+                        tile,
+                        (distance / 5.0).clamp(0.2, 1.0),
+                    );
+                }
+                // Salto amortece a queda: -1 bloco efetivo por nível.
+                let cushion = self
+                    .survival
+                    .effects
+                    .amplifier(EffectKind::Leaping)
+                    .map(|amp| amp as f32 + 1.0)
+                    .unwrap_or(0.0);
+                // Pouso planando é seguro; só mergulho rápido demais
+                // machuca (pelo impacto, não pela altura do voo).
+                let damage = if was_gliding {
+                    if pre_vel_y < -12.0 { (-pre_vel_y - 12.0) * 0.5 } else { 0.0 }
+                } else {
+                    fall_damage((distance - cushion).max(0.0))
+                };
+                if damage > 0.0 {
+                    println!("Queda de {distance:.1} blocos: -{damage:.0} de vida");
+                    self.survival.damage(damage);
+                }
+            }
+            self.fall_peak_y = self.player.pos.y;
+        } else {
+            self.fall_peak_y = self.fall_peak_y.max(self.player.pos.y);
+        }
+        self.was_on_ground = self.player.on_ground;
+        // Durabilidade dos élitros: 1 por segundo planando (survival).
+        if self.player.gliding && self.survival.mode == GameMode::Survival {
+            self.elytra_wear_timer += dt;
+            while self.elytra_wear_timer >= 1.0 {
+                self.elytra_wear_timer -= 1.0;
+                if let Some(stack) = self.survival.armor[1].as_mut().filter(|st| st.item == ITEM_ELYTRA) {
+                    if let Some(durability) = stack.durability.as_mut() {
+                        *durability = durability.saturating_sub(1);
+                        if *durability <= 1 {
+                            self.player.gliding = false;
+                            self.player.rocket_timer = 0.0;
+                            println!("Elitros gastos demais para planar (durabilidade 1).");
+                        }
+                    }
+                }
+            }
+        } else {
+            self.elytra_wear_timer = 0.0;
+        }
+        self.beacon_tick(dt);
+
+        // Mobs: spawn por distância/luz e IA leve (orçamento em mobs.rs).
+        // Fora do principal não há sol nem ciclo: elevação 0 sempre.
+        let sun = if self.world.dimension != Dimension::Overworld {
+            0.0
+        } else {
+            self.day.sun_elevation()
+        };
+        // Clima regional do campo ambiental (v11): frentes móveis
+        // determinísticas; raio quando o núcleo de tempestade passa.
+        self.amb_tick(dt);
+        self.weather.flash = (self.weather.flash - dt * 3.5).max(0.0);
+        if self.world.dimension == Dimension::Overworld
+            && self.weather.kind == WeatherKind::Thunder
+        {
+            let t = self.start.elapsed().as_secs_f32();
+            if (t * 0.37).fract() < dt * 0.12 * self.amb_env.tempestade {
+                let angle = t * 2.39996;
+                let dist = 24.0 + (t * 7.0).fract() * 36.0;
+                self.lightning_pos = Some(Vec3::new(
+                    self.player.pos.x + angle.cos() * dist,
+                    self.player.pos.y,
+                    self.player.pos.z + angle.sin() * dist,
+                ));
+                self.weather.flash = 1.0;
+                // Trovão com atraso pela distância (v11): ~343 m/s
+                // comprimido para caber no jogo; volume/pan idem.
+                let gain = (1.2 - dist / 60.0).clamp(0.35, 1.0);
+                self.audio.play_panned(Sound::Thunder, gain, angle.sin() * 0.7);
+            }
+        }
+        // Tempestade escurece o dia: hostil nasce como se fosse noite.
+        let spawn_sun = if self.weather.kind == WeatherKind::Thunder
+            && self.world.dimension == Dimension::Overworld
+        {
+            sun * (1.0 - self.weather.intensity * 0.9)
+        } else {
+            sun
+        };
+        if let Some(mob) = self.spawner.tick_difficulty_passivos(&self.world, &self.mobs, self.player.pos, spawn_sun, dt, self.settings.difficulty.hostile_cap(), self.eco.is_none()) {
+            self.mobs.push(mob);
+        }
+        // Vila: materializa aldeões/golem/saque perto do jogador, uma
+        // vez só por casa/baú (estado persiste no save). ~1x por segundo.
+        self.village_timer -= dt;
+        if self.village_timer <= 0.0 {
+            self.village_timer = 1.0;
+            let report = activate_villages(
+                self.base_seed,
+                &self.world,
+                &mut self.village,
+                &mut self.mobs,
+                &mut self.chests,
+                self.player.pos,
+                &self.items,
+            );
+            // Estruturas de bioma: saque do templo/navio entra uma vez.
+            if self.world.dimension == Dimension::Overworld {
+                activate_structures(
+                    self.base_seed,
+                    &self.world,
+                    &mut self.chests,
+                    &mut self.structures,
+                    &self.items,
+                    self.player.pos.x,
+                    self.player.pos.z,
+                );
+            }
+            // Baús de ilha externa (élitros): saque único perto do jogador.
+            if self.world.dimension == Dimension::Final {
+                let delivered = activate_outer_island_chests(
+                    Dimension::Final.seed_for(self.base_seed),
+                    &self.world,
+                    &mut self.chests,
+                    &mut self.structures.delivered,
+                    &self.items,
+                    self.player.pos,
+                );
+                if delivered > 0 {
+                    println!("Bau de ilha externa por perto: dentro tem elitros e foguetes de papel.");
+                }
+            }
+            if report.villagers_spawned > 0 || report.golems_spawned > 0 {
+                println!(
+                    "Vila por perto: {} aldeao(oes) e {} golem. Botao direito num aldeao abre o comercio (esmeralda e a moeda).",
+                    report.villagers_spawned, report.golems_spawned
+                );
+            }
+        }
+        // Comércio aberto com aldeão que morreu/sumiu/foi longe: fecha.
+        if let Some(villager_id) = self.trade_open {
+            let valid = self
+                .mobs
+                .iter()
+                .find(|m| m.id == villager_id)
+                .map(|m| (m.pos - self.player.pos).length() < 8.0)
+                .unwrap_or(false);
+            if !valid {
+                self.close_ui();
+            }
+        }
+        let targetable = self.survival.mode == GameMode::Survival && !self.survival.is_dead();
+        // Olhar nos olhos do enderman agride (antes da IA andar).
+        if targetable
+            && aggro_endermen_by_look(
+                &mut self.mobs,
+                &self.world,
+                self.player.eye(),
+                self.player.look_dir(),
+            ) > 0
+        {
+            println!("Enderman irritado: voce olhou nos olhos dele.");
+        }
+        let precipitating = self.world.dimension == Dimension::Overworld
+            && self.weather.kind.is_precipitating()
+            && self.weather.intensity > 0.35;
+        let outcome = update_mobs_weather(
+            &mut self.mobs,
+            &self.world,
+            self.player.pos,
+            targetable,
+            sun,
+            dt,
+            precipitating,
+        );
+        if outcome.player_damage > 0.0 {
+            let (applied, _) = self
+                .survival
+                .damage_reduced(self.hostile_damage(outcome.player_damage), &self.items);
+            self.player.knockback = self.player.knockback + outcome.player_knockback;
+            println!(
+                "Zumbi bateu: -{applied:.0} de vida ({:.0}/20)",
+                self.survival.health
+            );
+        }
+        if outcome.player_wither_secs > 0.0 && targetable && self.hostile_damage(1.0) > 0.0 {
+            self.survival.effects.apply(EffectKind::Wither, 0, outcome.player_wither_secs);
+            println!("Esqueleto wither: murcha aplicada!");
+        }
+        for morte in outcome.deaths {
+            if let Some(eco_id) = morte.eco_id {
+                if let Some(eco) = &self.eco {
+                    eco.remover_animal(eco_id, EcoCause::Ambiente);
+                }
+                self.eco_projecao.esquecer(eco_id);
+            }
+            self.mob_loot(morte.kind, morte.pos, None, false);
+        }
+        // Bolas de fogo do blaze entram na lista de projéteis da dimensão.
+        self.endgame.projectiles.extend(outcome.projectiles);
+        // Golpes mob→mob (golem em hostil, zumbi em aldeão) e portas
+        // que aldeão/golem pediu para abrir no caminho.
+        for (eco_id, _kind, pos, stacks, xp) in
+            apply_mob_hits(&mut self.mobs, &outcome.mob_hits, &self.items)
+        {
+            if let Some(eco_id) = eco_id {
+                if let Some(eco) = &self.eco {
+                    eco.remover_animal(eco_id, EcoCause::Ambiente);
+                }
+                self.eco_projecao.esquecer(eco_id);
+            }
+            for stack in stacks {
+                self.drops.push(DroppedItem::new(
+                    stack,
+                    pos + Vec3::new(0.0, 0.5, 0.0),
+                    Vec3::new(0.0, 2.0, 0.0),
+                ));
+            }
+            self.orbs.extend(split_xp_orbs(xp, pos + Vec3::new(0.0, 0.5, 0.0)));
+        }
+        for door in outcome.door_toggles {
+            let id = self.world.get_block(door);
+            if crate::block::door_info(id).map(|(_, open, _)| !open).unwrap_or(false)
+                && toggle_door(&mut self.world, door).is_some()
+            {
+                self.queue_affected(door);
+                self.queue_affected(IVec3::new(door.x, door.y + 1, door.z));
+            }
+        }
+
+        // Chefe wither: voa atrás do alvo mais próximo entre jogador,
+        // aldeão e golem; no pacífico paira sem atacar nem quebrar.
+        if let Some(mut boss) = self.wither.take() {
+            let peaceful = self.hostile_damage(1.0) <= 0.0;
+            let mut candidates: Vec<WitherTarget> = Vec::new();
+            if targetable && !peaceful {
+                candidates.push(WitherTarget { pos: self.player.pos + Vec3::new(0.0, 0.9, 0.0), is_player: true });
+            }
+            if !peaceful {
+                for mob in &self.mobs {
+                    if matches!(mob.kind, MobKind::Villager | MobKind::Golem) {
+                        candidates.push(WitherTarget {
+                            pos: mob.pos + Vec3::new(0.0, mob.def().height * 0.5, 0.0),
+                            is_player: false,
+                        });
+                    }
+                }
+            }
+            let target = pick_target(boss.pos, &candidates);
+            let outcome = update_wither(&mut boss, target, self.settings.difficulty, dt);
+            let boss_pos = boss.pos;
+            self.wither = Some(boss);
+            if let Some(radius) = outcome.initial_blast_radius {
+                if radius > 0 {
+                    println!("O chefe wither terminou de carregar e explodiu!");
+                }
+                self.wither_explosion(boss_pos, radius, true);
+            }
+            if outcome.player_damage > 0.0 && targetable {
+                let (applied, _) = self.survival.damage_reduced(
+                    self.hostile_damage(outcome.player_damage),
+                    &self.items,
+                );
+                self.player.knockback = self.player.knockback + outcome.player_knockback;
+                if outcome.player_wither_secs > 0.0 {
+                    self.survival.effects.apply(EffectKind::Wither, 0, outcome.player_wither_secs);
+                }
+                println!("Chefe wither bateu: -{applied:.0} de vida e murcha ({:.0}/20)", self.survival.health);
+            }
+            if let Some(projectile) = outcome.projectile {
+                self.endgame.projectiles.push(projectile);
+            }
+        }
+        // Chefe da dimensão final: voo/cura/contato/tiro em lógica pura.
+        if self.world.dimension == Dimension::Final {
+            self.endgame.ensure_boss();
+            if let Some(mut boss) = self.endgame.boss.take() {
+                let crystals = self.endgame.crystals_alive();
+                let outcome = update_dragon(&mut boss, crystals, self.player.pos, targetable, dt);
+                if outcome.player_damage > 0.0 {
+                    let (applied, _) = self.survival.damage_reduced(
+                        self.hostile_damage(outcome.player_damage),
+                        &self.items,
+                    );
+                    self.player.knockback = self.player.knockback + outcome.player_knockback;
+                    println!("Dragao bateu: -{applied:.0} de vida ({:.0}/20)", self.survival.health);
+                }
+                if let Some(projectile) = outcome.projectile {
+                    self.endgame.projectiles.push(projectile);
+                }
+                self.endgame.boss = Some(boss);
+            }
+        }
+        // Projéteis da dimensão (blaze/dragão/olho/pérola).
+        if !self.endgame.projectiles.is_empty() {
+            let mut projectiles = std::mem::take(&mut self.endgame.projectiles);
+            if projectiles.len() > 64 {
+                projectiles.drain(..projectiles.len() - 64);
+            }
+            for mut projectile in projectiles {
+                // Arremessável também quebra ao bater num mob.
+                if projectile.kind == ProjectileKind::SplashPotion && projectile.age > 0.15 {
+                    let hit_mob = self.mobs.iter().any(|mob| {
+                        let center = mob.pos + Vec3::new(0.0, mob.def().height * 0.5, 0.0);
+                        (center - projectile.pos).length() < 0.9 + mob.def().half_width
+                    });
+                    if hit_mob {
+                        if let Some(item) = projectile.item {
+                            self.splash_impact(projectile.pos, item);
+                        }
+                        continue;
+                    }
+                }
+                // Crânio do wither também acerta aldeão/golem (alvos dele).
+                if projectile.kind == ProjectileKind::WitherSkull && projectile.age > 0.15 {
+                    let hit_index = self.mobs.iter().position(|mob| {
+                        matches!(mob.kind, MobKind::Villager | MobKind::Golem) && {
+                            let center = mob.pos + Vec3::new(0.0, mob.def().height * 0.5, 0.0);
+                            (center - projectile.pos).length() < 0.9 + mob.def().half_width
+                        }
+                    });
+                    if let Some(index) = hit_index {
+                        let dir = Vec3::new(projectile.vel.x, 0.0, projectile.vel.z);
+                        self.mobs[index].effects.apply(EffectKind::Wither, 0, WITHER_EFFECT_SECS);
+                        if self.mobs[index].hurt(projectile.damage, dir) {
+                            let mob = self.mobs.remove(index);
+                            let (kind, pos) = (mob.kind, mob.pos);
+                            self.mob_loot(kind, pos, Some(mob), false);
+                        }
+                        let radius = wither_blast_radius(self.settings.difficulty, false);
+                        self.wither_explosion(projectile.pos, radius, true);
+                        continue;
+                    }
+                }
+                let event = step_projectile(
+                    &mut projectile,
+                    &self.world,
+                    self.player.pos,
+                    targetable,
+                    dt,
+                );
+                match (projectile.kind, event) {
+                    (_, ProjectileEvent::Flying) => self.endgame.projectiles.push(projectile),
+                    (ProjectileKind::WitherSkull, ProjectileEvent::HitPlayer) => {
+                        let (applied, _) = self.survival.damage_reduced(
+                            self.hostile_damage(projectile.damage),
+                            &self.items,
+                        );
+                        let dir = Vec3::new(projectile.vel.x, 0.0, projectile.vel.z).normalized();
+                        self.player.knockback =
+                            self.player.knockback + dir * 6.0 + Vec3::new(0.0, 2.5, 0.0);
+                        if self.hostile_damage(1.0) > 0.0 {
+                            self.survival.effects.apply(EffectKind::Wither, 0, WITHER_EFFECT_SECS);
+                        }
+                        println!("Cranio do wither: -{applied:.0} de vida e murcha ({:.0}/20)", self.survival.health);
+                        let radius = wither_blast_radius(self.settings.difficulty, false);
+                        self.wither_explosion(projectile.pos, radius, false);
+                    }
+                    (ProjectileKind::WitherSkull, ProjectileEvent::HitBlock) => {
+                        let radius = wither_blast_radius(self.settings.difficulty, false);
+                        self.wither_explosion(projectile.pos, radius, true);
+                    }
+                    (ProjectileKind::BlazeFireball | ProjectileKind::DragonFireball | ProjectileKind::GhastFireball, ProjectileEvent::HitPlayer) => {
+                        let (applied, _) = self.survival.damage_reduced(
+                            self.hostile_damage(projectile.damage),
+                            &self.items,
+                        );
+                        let dir = Vec3::new(projectile.vel.x, 0.0, projectile.vel.z).normalized();
+                        self.player.knockback =
+                            self.player.knockback + dir * 6.0 + Vec3::new(0.0, 2.5, 0.0);
+                        println!("Bola de fogo: -{applied:.0} de vida ({:.0}/20)", self.survival.health);
+                    }
+                    (ProjectileKind::SplashPotion, _) => {
+                        if let Some(item) = projectile.item {
+                            self.splash_impact(projectile.pos, item);
+                        }
+                    }
+                    (ProjectileKind::Eye, _) => {
+                        // Olho cai como item de volta (sem quebrar nesta
+                        // fase contida: localizar não consome o olho).
+                        let stack = ItemStack::new(&self.items, ITEM_EYE_OF_ENDER, 1);
+                        self.drops.push(DroppedItem::new(
+                            stack,
+                            projectile.pos,
+                            Vec3::new(0.0, 1.0, 0.0),
+                        ));
+                    }
+                    (ProjectileKind::Pearl, _) => {
+                        if projectile.pos.y > 1.0 {
+                            self.player.pos = projectile.pos;
+                            self.player.vel = Vec3::ZERO;
+                            self.fall_peak_y = projectile.pos.y;
+                            if self.survival.mode == GameMode::Survival {
+                                self.survival.damage(2.0);
+                            }
+                            println!("Perola do vazio: teleportou.");
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        // Vazio abaixo da ilha final (e de qualquer mundo): dano contínuo
+        // no survival; criativo volta para a chegada/spawn.
+        if self.player.pos.y < -8.0 {
+            if self.survival.mode.is_creative() {
+                self.player.pos = if self.world.dimension == Dimension::Final {
+                    FINAL_ARRIVAL
+                } else {
+                    self.spawn
+                };
+                self.player.vel = Vec3::ZERO;
+                self.fall_peak_y = self.player.pos.y;
+            } else {
+                self.survival.damage(8.0 * dt.min(0.1));
+            }
+        }
+
+        // Ambiente: lava/fogo queimam, água e chuva apagam, submerso
+        // gasta ar, cacto espeta.
+        let player_block = self.player.pos.block_pos();
+        let player_biome = crate::biome::biome_at(
+            self.base_seed,
+            player_block.x,
+            player_block.z,
+        );
+        let raining_on_player = self.world.dimension == Dimension::Overworld
+            && self.weather.raining_at(player_biome)
+            && exposed_to_sky(&self.world, self.player.eye().block_pos());
+        let touching_cactus = [player_block, self.player.eye().block_pos()]
+            .iter()
+            .any(|pos| self.world.get_block(*pos) == crate::block::CACTUS);
+        self.survival.tick_environment_rain(
+            dt.min(0.1),
+            self.player.in_water,
+            self.player.head_in_water,
+            self.player.in_lava,
+            raining_on_player,
+            touching_cactus,
+            &self.items,
+        );
+        // Placa de pressão pisada: detona a TNT logo abaixo (armadilha
+        // do templo) com explosão contida e dano por distância.
+        if self.world.get_block(player_block) == crate::block::PRESSURE_PLATE {
+            let below = IVec3::new(player_block.x, player_block.y - 1, player_block.z);
+            let under = IVec3::new(player_block.x, player_block.y - 2, player_block.z);
+            let tnt = if self.world.get_block(below) == crate::block::TNT {
+                Some(below)
+            } else if self.world.get_block(under) == crate::block::TNT {
+                Some(under)
+            } else {
+                None
+            };
+            if let Some(center) = tnt {
+                self.detonate(center);
+            }
+        }
+        // Chuva enche caldeirão exposto perto do jogador (varredura
+        // pequena 1x por segundo, orçamento fixo).
+        self.cauldron_timer -= dt;
+        if self.cauldron_timer <= 0.0 {
+            self.cauldron_timer = 1.0;
+            if self.world.dimension == Dimension::Overworld
+                && self.weather.kind.is_precipitating()
+            {
+                let center = player_block;
+                for dz in -8..=8 {
+                    for dx in -8..=8 {
+                        for dy in -4..=4 {
+                            let pos = IVec3::new(center.x + dx, center.y + dy, center.z + dz);
+                            let biome = crate::biome::biome_at(self.base_seed, pos.x, pos.z);
+                            if self.weather.raining_at(biome)
+                                && rain_fill_cauldron(&mut self.world, pos, true)
+                            {
+                                self.queue_affected(pos);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        self.survival.tick(dt);
+        if self.survival.is_dead() {
+            // Tela de morte: drops/XP caem, mundo para, ele decide
+            // renascer ou salvar e sair (shell_ui::on_player_death).
+            self.on_player_death();
+            return;
+        }
+
+        self.break_tick(dt);
+        // Colocar repetindo enquanto segura o botão direito.
+        if self.mouse_right && self.grabbed && !self.ui_open {
+            self.place_timer -= dt;
+            if self.place_timer <= 0.0 {
+                self.place_timer = 0.25;
+                self.use_right(false);
+            }
+        } else {
+            self.place_timer = 0.0;
+        }
+
+        update_drops(
+            &mut self.drops,
+            &self.world,
+            self.player.pos,
+            &mut self.survival.inventory,
+            &self.items,
+            dt,
+        );
+        // Orbes de XP coletados somam pontos (e nível).
+        let xp_gained = update_xp_orbs(&mut self.orbs, &self.world, self.player.pos, dt);
+        if xp_gained > 0 {
+            self.audio.play(Sound::Xp, 0.65);
+            let levels = self.survival.experience.add(xp_gained);
+            if levels > 0 {
+                self.audio.play(Sound::LevelUp, 0.9);
+                println!("Nível {}!", self.survival.experience.level);
+            }
+        }
+        // Fornalhas fundem mesmo com a tela fechada.
+        for furnace in self.furnaces.values_mut() {
+            furnace.tick(dt.min(0.1), &self.items);
+        }
+        // Suportes preparam mesmo com a tela fechada (20 s por passo).
+        let mut brewed = 0;
+        for state in self.brewing.values_mut() {
+            if state.tick(dt.min(0.1)) {
+                brewed += 1;
+            }
+        }
+        if brewed > 0 {
+            self.audio.play(Sound::UiClick, 0.8);
+            println!("Suporte de pocoes: preparo pronto ({brewed}).");
+        }
+        self.drink_tick(dt.min(0.1));
+        // Tech unificada: rede localizada com orçamento por tick;
+        // fluido que o conduíte colocou/tirou pede remesh e aviso.
+        {
+            let mut tech = std::mem::replace(&mut self.tech, TechState::new());
+            let report = tech.tick(
+                &mut self.world,
+                &mut self.chests,
+                &mut self.furnaces,
+                dt.min(0.1),
+                &self.items,
+            );
+            self.tech = tech;
+            for pos in report.changed_blocks {
+                self.queue_affected(pos);
+                self.redstone.notify(pos);
+                self.fluids.notify(pos);
+            }
+            if report.fuses_burned > 0 {
+                println!(
+                    "Sobrecarga: {} fusivel(is) queimado(s). Maquina de tier baixo em voltagem alta recusa energia (sem explosao); troque com fio de cobre.",
+                    report.fuses_burned
+                );
+            }
+        }
+        // Redstone: fila localizada com orçamento; bloco que mudou
+        // (fio, lâmpada, pistão) pede remesh do chunk afetado.
+        {
+            let mut redstone = std::mem::replace(&mut self.redstone, Redstone::new());
+            let changed = redstone.tick(&mut self.world, dt.min(0.1));
+            self.redstone = redstone;
+            for pos in changed {
+                self.queue_affected(pos);
+            }
+        }
+        // Fluidos: fila com orçamento; célula que mudou pede remesh,
+        // avisa redstone e pode derrubar planta sem apoio.
+        {
+            let mut fluids = std::mem::replace(&mut self.fluids, FluidSystem::new());
+            let changed = fluids.tick(&mut self.world, dt.min(0.1));
+            self.fluids = fluids;
+            for pos in changed {
+                self.queue_affected(pos);
+                self.redstone.notify(pos);
+                self.pop_unsupported(pos);
+            }
+        }
+        // Agricultura: random tick ao redor do jogador (principal e infernal,
+        // onde a verruga cresce na areia de almas).
+        self.farm_timer += dt;
+        if self.farm_timer >= 0.2 && self.world.dimension != Dimension::Final {
+            self.farm_timer = 0.0;
+            let center = self.player.pos.block_pos();
+            let changed = random_tick(&mut self.world, center, 128, &mut self.farm_rng);
+            for pos in changed {
+                self.queue_affected(pos);
+            }
+        }
+        if self.world.dimension == Dimension::Overworld {
+            self.day.advance(dt.min(0.1));
+            self.eco_tick(dt);
+        }
+
+        // --- Áudio procedural: passos, chuva, ambiente, mobs,
+        // máquinas, chefe e dano. Tudo espaçado e com teto de vozes
+        // no mixer; sem dispositivo é silêncio sem custo relevante.
+        self.audio.update(dt);
+        if self.survival.health < self.audio_prev_health - 0.01
+            && !self.survival.is_dead()
+        {
+            self.audio.play(Sound::Hurt, 0.9);
+        }
+        self.audio_prev_health = self.survival.health;
+        if self.player.on_ground && !was_flying && !self.player.in_water {
+            self.audio_step_acc += horizontal;
+            if self.audio_step_acc >= 2.2 {
+                self.audio_step_acc = 0.0;
+                let below = IVec3::new(
+                    self.player.pos.x.floor() as i32,
+                    self.player.pos.y.floor() as i32 - 1,
+                    self.player.pos.z.floor() as i32,
+                );
+                let material = material_for_block(self.world.get_block(below));
+                self.audio.play(Sound::Step(material), 0.55);
+            }
+        } else {
+            self.audio_step_acc = 0.0;
+        }
+        // Chuva contínua só onde ela cai de verdade (bioma), abafada
+        // sob teto; fora do principal, silêncio.
+        let rain_level = if self.world.dimension == Dimension::Overworld {
+            self.amb_env.chuva
+        } else {
+            0.0
+        };
+        // Abrigo contínuo (v11): direta/teto/vento da mistura.
+        let mistura = self.amb_mistura;
+        let vento_nivel = (self.amb_env.vento[0].hypot(self.amb_env.vento[1]) / 9.0).clamp(0.0, 1.0)
+            * mistura.vento;
+        if self.world.dimension == Dimension::Overworld {
+            self.audio.set_ambience(
+                rain_level * mistura.chuva_direta + rain_level * mistura.exterior_abafado * 0.25,
+                rain_level * mistura.chuva_teto,
+                vento_nivel * 0.7,
+            );
+        } else {
+            self.audio.set_ambience(0.0, 0.0, 0.0);
+        }
+        // Ambiente diurno/noturno espaçado, só no principal e sem chuva.
+        self.audio_ambient_timer -= dt;
+        if self.audio_ambient_timer <= 0.0 {
+            let t = self.start.elapsed().as_secs_f32();
+            self.audio_ambient_timer = 9.0 + (t * 0.37).fract() * 11.0;
+            if self.world.dimension == Dimension::Overworld && rain_level <= 0.0 {
+                let sound = if self.day.is_day() {
+                    Sound::AmbientDay
+                } else {
+                    Sound::AmbientNight
+                };
+                self.audio.play_panned(sound, 0.5, (t * 1.3).sin() * 0.6);
+            }
+        }
+        // Mob mais perto resmunga de vez em quando (passivo/hostil).
+        self.audio_mob_timer -= dt;
+        if self.audio_mob_timer <= 0.0 {
+            self.audio_mob_timer = 3.5;
+            let nearest = self
+                .mobs
+                .iter()
+                .map(|m| (m, (m.pos - self.player.pos).length()))
+                .filter(|(_, d)| *d < 24.0)
+                .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
+            if let Some((mob, _)) = nearest {
+                let sound = Self::mob_voice(mob.kind);
+                let (listener, right) = (self.player.eye(), self.right_vec());
+                self.audio.play_at(sound, listener, right, mob.pos);
+            }
+        }
+        // Fornalha acesa/máquina trabalhando por perto: zumbido discreto.
+        self.audio_machine_timer -= dt;
+        if self.audio_machine_timer <= 0.0 {
+            self.audio_machine_timer = 1.2;
+            let near_furnace = self
+                .furnaces
+                .iter()
+                .filter(|(_, f)| f.is_burning())
+                .map(|(pos, _)| *pos)
+                .find(|pos| {
+                    (Vec3::new(pos.x as f32, pos.y as f32, pos.z as f32)
+                        - self.player.pos)
+                        .length()
+                        < 12.0
+                });
+            let near_machine = self
+                .tech
+                .machines
+                .iter()
+                .filter(|(_, m)| m.progress_ticks > 0)
+                .map(|(pos, _)| *pos)
+                .find(|pos| {
+                    (Vec3::new(pos.x as f32, pos.y as f32, pos.z as f32)
+                        - self.player.pos)
+                        .length()
+                        < 12.0
+                });
+            if let Some(pos) = near_furnace.or(near_machine) {
+                self.play_at_block(Sound::MachineHum, pos);
+            }
+        }
+        // Chefe vivo na dimensão final: rugido espaçado.
+        self.audio_boss_timer -= dt;
+        if self.audio_boss_timer <= 0.0 {
+            self.audio_boss_timer = 14.0;
+            if self.world.dimension == Dimension::Final {
+                if let Some(boss) = &self.endgame.boss {
+                    let (listener, right) = (self.player.eye(), self.right_vec());
+                    self.audio.play_at(Sound::Boss, listener, right, boss.pos);
+                }
+            }
+        }
+
+        // Portal: ficar dentro do interior viaja (4 s survival,
+        // instantâneo criativo); só rearma depois de sair dele. O
+        // portal final (fortaleza/saída) usa o mesmo temporizador.
+        let inside_final = player_in_final_portal(&self.world, self.player.pos);
+        let inside = inside_final || player_in_portal(&self.world, self.player.pos);
+        if self.portal_travel.tick(
+            inside,
+            self.survival.mode.is_creative(),
+            dt.min(0.1),
+        ) {
+            if inside_final && self.world.dimension != Dimension::Infernal {
+                self.travel_through_final_portal();
+            } else {
+                self.travel_through_portal();
+            }
+            // Tela de carregamento simples da troca de dimensão: o
+            // mundo para por alguns frames enquanto os chunks da
+            // chegada entram pelo streaming.
+            let dimension_name = self.world.dimension.name().to_uppercase();
+            self.start_loading(
+                &format!("VIAJANDO PARA {dimension_name}"),
+                PendingAction::Dimension,
+            );
+        }
+    }
+
+    /// Números da tela de debug F3 a partir do estado atual.
+    fn debug_info(&self) -> DebugInfo {
+        let pos = self.player.pos;
+        let chunk = ChunkPos::from_world(pos.x.floor() as i32, pos.z.floor() as i32);
+        // Bioma real por temperatura/umidade/altura (biome.rs); fora
+        // do principal, o nome da dimensão. Subsolo continua avisado.
+        let (bx, bz) = (pos.x.floor() as i32, pos.z.floor() as i32);
+        let surface_y = self.world.surface_height(bx, bz);
+        let (sky_light, _) = self.world.get_light(self.player.eye().block_pos());
+        let biome = if self.world.dimension == Dimension::Infernal {
+            "DIMENSAO INFERNAL".to_string()
+        } else if self.world.dimension == Dimension::Final {
+            "DIMENSAO FINAL".to_string()
+        } else {
+            let climate = crate::biome::climate_at(self.base_seed, bx, bz);
+            let name = crate::biome::biome_at(self.base_seed, bx, bz).name();
+            if pos.y < surface_y as f32 - 3.0 && sky_light < 8 {
+                format!("{name} (SUBSOLO)")
+            } else {
+                format!(
+                    "{name} T{:.2} U{:.2}",
+                    climate.temperature, climate.humidity
+                )
+            }
+        };
+        DebugInfo {
+            fps: self.fps_meter.fps(),
+            frame_ms: self.fps_meter.frame_ms(),
+            worst_frame_ms: self.fps_meter.worst_frame_ms(),
+            chunks_loaded: self.streamer.active_count(),
+            chunks_pending: self.streamer.pending_count(),
+            chunks_drawn: self.last_draw.chunks_drawn,
+            sections_drawn: self.last_draw.sections_drawn,
+            sections_total: self.last_draw.sections_total,
+            quads_drawn: self.last_draw.quads_drawn,
+            mesh_queue: self.mesh_queue.len() + self.mesh_ready.len(),
+            mesh_in_flight: self.meshing.in_flight(),
+            position: [pos.x, pos.y, pos.z],
+            chunk: [chunk.x, chunk.z],
+            biome,
+            seed: self.base_seed,
+            preset: self.config.preset,
+            radius: self.config.radius,
+            shadow_resolution: self.config.settings().shadow_resolution,
+            time_of_day: self.day.time_of_day,
+            shadow_sections: self.last_draw.shadow_sections,
+            shadow_quads: self.last_draw.shadow_quads,
+            hud_vertices: self.last_draw.hud_vertices,
+            entity_vertices: self.last_draw.entity_vertices,
+            cpu_update_ms: self.cpu_stages.update_ms,
+            cpu_stream_ms: self.cpu_stages.stream_ms,
+            cpu_hud_ms: self.cpu_stages.hud_ms,
+            cpu_draw_ms: self.cpu_stages.draw_ms,
+            digital: {
+                let mut statuses: Vec<_> =
+                    self.tech.digital.statuses.values().collect();
+                statuses.sort_by_key(|st| (st.controller.x, st.controller.y, st.controller.z));
+                if let Some(first) = statuses.first() {
+                    first.summary()
+                } else if !self.tech.digital.drives.is_empty()
+                    || !self.tech.digital.terminals.is_empty()
+                    || !self.tech.digital.cpus.is_empty()
+                    || !self.tech.digital.interfaces.is_empty()
+                {
+                    "DIGITAL SEM CONTROLADOR".to_string()
+                } else {
+                    String::new()
+                }
+            },
+            village: if self.world.dimension != Dimension::Overworld {
+                String::new()
+            } else {
+                match nearest_village(
+                    self.base_seed,
+                    pos.x.floor() as i32,
+                    pos.z.floor() as i32,
+                ) {
+                    Some((center, dist)) => format!(
+                        "VILA X {} Z {} DIST {:.0}",
+                        center.x, center.z, dist
+                    ),
+                    None => "VILA NENHUMA NO RAIO".to_string(),
+                }
+            },
+            endgame: match self.world.dimension {
+                Dimension::Overworld => {
+                    let (target, _) = nearest_stronghold(self.base_seed, pos);
+                    format!("FORTALEZA {}", locator_hint(pos, target))
+                }
+                Dimension::Infernal => {
+                    let center =
+                        infernal_fortress_center(Dimension::Infernal.seed_for(self.base_seed));
+                    format!("FORTALEZA INFERNAL {}", locator_hint(pos, center))
+                }
+                Dimension::Final => {
+                    if self.endgame.boss_defeated {
+                        "DRAGAO DERROTADO - SAIDA NO CENTRO DA ILHA".to_string()
+                    } else if let Some(boss) = &self.endgame.boss {
+                        format!(
+                            "DRAGAO VIDA {:.0}/200 CRISTAIS {}",
+                            boss.health.max(0.0),
+                            self.endgame.crystals_alive()
+                        )
+                    } else {
+                        "DRAGAO DO VAZIO".to_string()
+                    }
+                }
+            },
+            weather: if self.world.dimension != Dimension::Overworld {
+                String::new()
+            } else {
+                let biome = crate::biome::biome_at(
+                    self.base_seed,
+                    pos.x.floor() as i32,
+                    pos.z.floor() as i32,
+                );
+                let precip = match precipitation_at(self.weather.kind, biome) {
+                    Precipitation::Rain => "CHOVENDO AQUI",
+                    Precipitation::Snow => "NEVANDO AQUI",
+                    Precipitation::None => {
+                        if self.weather.kind.is_precipitating() {
+                            "SECO AQUI (DESERTO)"
+                        } else {
+                            ""
+                        }
+                    }
+                };
+                format!(
+                    "CLIMA {} {} {:.0}C VENTO {:.1} NEBLINA {:.2}",
+                    self.weather.kind.name(),
+                    precip,
+                    self.amb_env.temperatura_c,
+                    self.amb_env.vento[0].hypot(self.amb_env.vento[1]),
+                    self.amb_env.neblina
+                )
+            },
+            ecossistema: if self.world.dimension != Dimension::Overworld {
+                String::new()
+            } else if let Some(eco) = &self.eco {
+                eco.linha_f3(pos.x, pos.z, self.eco_projecao.ativos())
+            } else {
+                "ECO OFF (TECHCRAFT_ECOSSISTEMA=1 LIGA)".to_string()
+            },
+            structure: if self.world.dimension != Dimension::Overworld {
+                String::new()
+            } else {
+                match nearest_structure(
+                    self.base_seed,
+                    pos.x.floor() as i32,
+                    pos.z.floor() as i32,
+                ) {
+                    Some((kind, center, dist)) => format!(
+                        "{} X {} Z {} DIST {:.0}",
+                        kind.name(),
+                        center.x,
+                        center.z,
+                        dist
+                    ),
+                    None => "ESTRUTURA NENHUMA NO RAIO".to_string(),
+                }
+            },
+        }
+    }
+
+    fn slot_view(&self, stack: Option<ItemStack>) -> SlotView {
+        match stack {
+            None => SlotView::default(),
+            Some(stack) => {
+                let def = self.items.get(stack.item);
+                SlotView {
+                    color: def.map(|d| [d.color[0], d.color[1], d.color[2], 1.0]),
+                    icon: def
+                        .map(|d| {
+                            classify_icon(IconHints {
+                                name: d.name,
+                                places_block: d.places.is_some(),
+                                tool: d.tool.map(|t| match t.kind {
+                                    crate::block::ToolKind::Pickaxe => {
+                                        ToolKindHint::Pickaxe
+                                    }
+                                    crate::block::ToolKind::Axe => ToolKindHint::Axe,
+                                    crate::block::ToolKind::Sword => {
+                                        ToolKindHint::Sword
+                                    }
+                                    crate::block::ToolKind::Shovel => {
+                                        ToolKindHint::Shovel
+                                    }
+                                    crate::block::ToolKind::Hoe => ToolKindHint::Hoe,
+                                    crate::block::ToolKind::Igniter => {
+                                        ToolKindHint::Other
+                                    }
+                                }),
+                                armor: d.armor.map(|a| match a.slot {
+                                    crate::item::ArmorSlot::Helmet => {
+                                        ArmorKindHint::Helmet
+                                    }
+                                    crate::item::ArmorSlot::Chestplate => {
+                                        ArmorKindHint::Chestplate
+                                    }
+                                    crate::item::ArmorSlot::Leggings => {
+                                        ArmorKindHint::Leggings
+                                    }
+                                    crate::item::ArmorSlot::Boots => {
+                                        ArmorKindHint::Boots
+                                    }
+                                }),
+                                is_food: d.food.is_some(),
+                                tile: d.tile,
+                            })
+                        })
+                        .unwrap_or(IconKind::Generic),
+                    // Topo do bloco como cor secundária do ícone
+                    // isométrico (grama verde em cima, terra do lado).
+                    accent: def.and_then(|d| d.places).map(|block| {
+                        let c = self.world.registry.get(block).face_color(1);
+                        [c[0], c[1], c[2], 1.0]
+                    }),
+                    tile: def.map(|d| d.tile).unwrap_or(0),
+                    count: stack.count,
+                    durability_frac: match stack.durability {
+                        Some(d) => def
+                            .and_then(|def| {
+                                def.tool
+                                    .map(|t| t.max_durability)
+                                    .or_else(|| def.armor.map(|a| a.max_durability))
+                            })
+                            .map(|max| d as f32 / max as f32),
+                        None => None,
+                    },
+                    enchanted: !stack.enchants.is_empty(),
+                    // Chave do ícone do pacote externo (texpack).
+                    // Nome INTERNO: é a chave do ícone do pacote
+                    // (texpack) — nome exibido aqui fazia o ícone
+                    // cair no procedural quando o lang diferia.
+                    name: def.map(|d| d.name),
+                }
+            }
+        }
+    }
+
+    /// Luz (céu, bloco) normalizada num ponto, para entidades.
+    fn light_at(&self, pos: Vec3) -> [f32; 2] {
+        let (sky, block) = self.world.get_light(pos.block_pos());
+        [sky as f32 / 15.0, block as f32 / 15.0]
+    }
+
+    /// Entidades para a GPU: drops (cubinhos girando), orbes de XP e
+    /// mobs (modelos de caixas desenhados por código, textura procedural).
+    /// Mão + item em primeira pessoa, no espaço da câmera (origem no
+    /// olho, -Z para a frente). Uniforms próprios: projeção com near
+    /// curto e sem névoa/sombra; luz cheia (a mão não some no escuro,
+    /// só escurece um pouco com a luz do lugar).
+    fn viewmodel_vertices(&self, aspect: f32, time: f32) -> (Vec<GpuVertex>, Uniforms) {
+        use crate::viewmodel::{categoria, luz_da_mao, pose, sprite_atlas, Categoria};
+        let (offset, rot) = self.viewmodel.transform();
+        let base = Vec3::new(0.52 + offset[0], -0.52 + offset[1], -0.85 + offset[2]);
+        let light_raw = self.light_at(self.player.eye());
+        let light = luz_da_mao(light_raw[0], light_raw[1]);
+        let mut out = Vec::with_capacity(1024);
+        // Braço/mão: caixa alongada vindo do canto inferior direito,
+        // girada pelo golpe (pitch) e pelo balanço de andar.
+        let skin = [0.82, 0.60, 0.44];
+        push_box_rot(
+            &mut out,
+            base + Vec3::new(0.10, -0.28, 0.22),
+            Vec3::new(-0.09, -0.09, -0.30),
+            Vec3::new(0.09, 0.09, 0.30),
+            rot[1] - 0.35,
+            rot[0] + 0.55,
+            rot[2],
+            crate::texture::TILE_WOOL,
+            crate::texture::TILE_WOOL,
+            skin,
+            light,
+        );
+        // Item segurado nas três categorias (viewmodel.rs): bloco
+        // cúbico/objeto-entidade como modelo 3D, ferramenta e item
+        // plano extrudados pela máscara alfa do sprite (malha em
+        // cache do carregamento, nunca regenerada por frame).
+        if let Some(stack) = self.held_stack() {
+            if let Some(def) = self.items.get(stack.item) {
+                let cat = categoria(def);
+                let entity_parts = def.places.and_then(|block| {
+                    if crate::block::is_bed(block) {
+                        Some(crate::mob_model::bed_parts(true))
+                    } else if block == crate::block::CHEST {
+                        Some(crate::mob_model::chest_parts())
+                    } else if block == crate::block::WITHER_SKULL {
+                        Some(crate::mob_model::skull_parts())
+                    } else if block == crate::block::END_CRYSTAL {
+                        Some(crate::mob_model::crystal_parts())
+                    } else {
+                        None
+                    }
+                });
+                if let Some(parts) = entity_parts {
+                    let origin = base + Vec3::new(-0.05, -0.02, -0.05);
+                    for part in &parts {
+                        for face in crate::mob_model::part_faces(part) {
+                            let n = crate::mob_model::rotate(
+                                face.normal, rot[0] - 0.25, rot[1] + 0.45, rot[2],
+                            );
+                            for &i in &[0usize, 1, 2, 0, 2, 3] {
+                                let local = face.corners[i] * 0.34;
+                                let p = origin
+                                    + crate::mob_model::rotate(
+                                        local, rot[0] - 0.25, rot[1] + 0.45, rot[2],
+                                    );
+                                out.push(GpuVertex {
+                                    position: [p.x, p.y, p.z],
+                                    normal: [n.x, n.y, n.z],
+                                    color: [face.shade, face.shade, face.shade, 1.0],
+                                    uv: face.uvs[i],
+                                    tile: face.tile as u32,
+                                    light,
+                                });
+                            }
+                        }
+                    }
+                } else if cat == Categoria::Bloco {
+                    // Miniatura do bloco: cubo com tile por face
+                    // (topo/lateral certos, frente da máquina com o
+                    // glifo do mecanismo).
+                    let p = pose(cat);
+                    let half = Vec3::new(0.17, 0.17, 0.17);
+                    let block_def = def.places.map(|b| self.world.registry.get(b));
+                    let tiles = match block_def {
+                        Some(bd) => [
+                            bd.face_tile(1),
+                            bd.face_tile(-1),
+                            bd.face_tile(0),
+                            bd.face_tile(0),
+                            bd.face_tile(0),
+                            bd.face_tile(0),
+                        ],
+                        None => [def.tile; 6],
+                    };
+                    push_box_rot_tiles(
+                        &mut out,
+                        Vec3::new(p.pos[0] + offset[0], p.pos[1] + offset[1], p.pos[2] + offset[2]),
+                        Vec3::new(-half.x, -half.y, -half.z),
+                        half,
+                        rot[1] + p.rot[1],
+                        rot[0] + p.rot[0],
+                        rot[2] + p.rot[2],
+                        tiles,
+                        [1.0, 1.0, 1.0],
+                        light,
+                    );
+                } else {
+                    // Plano/ferramenta: malha extrudada em cache +
+                    // camada de sprite do item (pacote do David ou
+                    // desenho próprio). UV_DEBUG troca o sprite pela
+                    // textura diagnóstica assimétrica.
+                    let atlas = sprite_atlas();
+                    let (camada, malha) = if crate::viewmodel::uv_debug_ligado() {
+                        (atlas.uv_debug_camada, &atlas.uv_debug_malha)
+                    } else {
+                        match atlas.itens.get(&def.id) {
+                            Some(sprite) => (sprite.camada, &sprite.malha),
+                            None => (atlas.uv_debug_camada, &atlas.uv_debug_malha),
+                        }
+                    };
+                    let p = pose(cat);
+                    let origin = Vec3::new(
+                        p.pos[0] + offset[0],
+                        p.pos[1] + offset[1],
+                        p.pos[2] + offset[2],
+                    );
+                    let (pitch, yaw, roll) =
+                        (rot[0] + p.rot[0], rot[1] + p.rot[1], rot[2] + p.rot[2]);
+                    let (sy, cy) = yaw.sin_cos();
+                    let (sp, cp) = pitch.sin_cos();
+                    let (sr, cr) = roll.sin_cos();
+                    // Roll (Z) -> pitch (X) -> yaw (Y), frente = +Z
+                    // local do sprite virado para a câmera.
+                    let rotate = |v: Vec3| {
+                        let v = Vec3::new(v.x * cr - v.y * sr, v.x * sr + v.y * cr, v.z);
+                        let v = Vec3::new(v.x, v.y * cp - v.z * sp, v.y * sp + v.z * cp);
+                        Vec3::new(v.x * cy + v.z * sy, v.y, -v.x * sy + v.z * cy)
+                    };
+                    for quad in malha {
+                        let n = rotate(Vec3::new(quad.normal[0], quad.normal[1], quad.normal[2]));
+                        for &i in &[0usize, 1, 2, 0, 2, 3] {
+                            let c = quad.corners[i];
+                            let pos = origin + rotate(Vec3::new(c[0], c[1], c[2]));
+                            out.push(GpuVertex {
+                                position: [pos.x, pos.y, pos.z],
+                                normal: [n.x, n.y, n.z],
+                                color: [quad.shade, quad.shade, quad.shade, 1.0],
+                                uv: quad.uv[i],
+                                tile: camada,
+                                light,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        let _ = time;
+        let uniforms = Uniforms {
+            mvp: perspective(70f32.to_radians(), aspect, 0.05, 10.0),
+            light_mvp: [[0.0; 4]; 4],
+            camera_pos: [0.0, 0.0, 0.0, 100.0],
+            fog_color: [0.0, 0.0, 0.0, 200.0],
+            light_color: [1.0, 1.0, 1.0, 1.0],
+            sun_dir: [0.0, 1.0, 0.0, time],
+            shadow_params: [0.0, 0.0, 0.0, 0.0],
+            anim_params: [0.0, 1.0, 0.0, 0.0],
+        };
+        (out, uniforms)
+    }
+
+    fn entity_vertices(&self, time: f32) -> Vec<GpuVertex> {
+        let mut out = Vec::with_capacity(self.drops.len() * 36 + self.mobs.len() * 360);
+        for drop in &self.drops {
+            let def = self.items.get(drop.stack.item);
+            let tile = def.map(|d| d.tile).unwrap_or(0);
+            let seed = (drop.pos.x * 73856093.0) as i64 as u64
+                ^ (drop.pos.z * 19349663.0) as i64 as u64;
+            let (bob, angle) = drop_pose(drop.age, seed);
+            let center = drop.pos + Vec3::new(0.0, bob, 0.0);
+            push_box(
+                &mut out,
+                center,
+                Vec3::new(-0.14, -0.14, -0.14),
+                Vec3::new(0.14, 0.14, 0.14),
+                angle,
+                tile,
+                tile,
+                [1.0, 1.0, 1.0],
+                self.light_at(drop.pos),
+            );
+        }
+        for orb in &self.orbs {
+            let bob = (time * 3.0 + orb.age * 2.0).sin() * 0.06;
+            let center = orb.pos + Vec3::new(0.0, bob, 0.0);
+            push_box(
+                &mut out,
+                center,
+                Vec3::new(-0.11, -0.11, -0.11),
+                Vec3::new(0.11, 0.11, 0.11),
+                time * 2.5 + orb.age,
+                crate::texture::TILE_XP_ORB,
+                crate::texture::TILE_XP_ORB,
+                [1.0, 1.0, 1.0],
+                [0.55, 1.0], // brilha mesmo de noite
+            );
+        }
+        for mob in &self.mobs {
+            // Aldeão/golem longe congela e não desenha (orçamento).
+            if mob.kind.is_village_mob()
+                && (mob.pos - self.player.pos).length() > 80.0
+            {
+                continue;
+            }
+            self.mob_vertices(&mut out, mob);
+        }
+        // Projéteis em voo (bola de fogo, olho, pérola): cubinhos com
+        // o tile do item/núcleo, brilhando no escuro.
+        for projectile in &self.endgame.projectiles {
+            let tile = match projectile.kind {
+                ProjectileKind::Eye => crate::texture::TILE_EYE_OF_ENDER,
+                ProjectileKind::Pearl => crate::texture::TILE_ENDER_PEARL,
+                ProjectileKind::WitherSkull => crate::texture::TILE_WITHER_SKULL,
+                ProjectileKind::SplashPotion => projectile
+                    .item
+                    .and_then(|item| self.items.get(item))
+                    .map(|def| def.tile)
+                    .unwrap_or(crate::texture::TILE_GLOWSTONE),
+                _ => crate::texture::TILE_GLOWSTONE,
+            };
+            let half = if projectile.kind == ProjectileKind::GhastFireball {
+                0.30
+            } else if projectile.kind == ProjectileKind::WitherSkull {
+                0.28
+            } else {
+                0.16
+            };
+            push_box(
+                &mut out,
+                projectile.pos,
+                Vec3::new(-half, -half, -half),
+                Vec3::new(half, half, half),
+                time * 4.0,
+                tile,
+                tile,
+                [1.0, 1.0, 1.0],
+                [0.6, 1.0],
+            );
+        }
+        // Dimensão final: estrelas fixas ao redor da câmera, chefe e
+        // feixes de cura dos cristais vivos até ele.
+        if self.world.dimension == Dimension::Final {
+            let eye = self.player.eye();
+            for i in 0..180u64 {
+                let h = i.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0x57A2_2026;
+                let yaw = (h % 6283) as f32 / 1000.0;
+                let pitch = ((h >> 16) % 2000) as f32 / 1000.0 - 0.35;
+                let dir = Vec3::new(
+                    yaw.cos() * pitch.cos(),
+                    pitch.sin(),
+                    yaw.sin() * pitch.cos(),
+                );
+                let center = eye + dir * 120.0;
+                let size = if i % 7 == 0 { 0.55 } else { 0.32 };
+                push_box(
+                    &mut out,
+                    center,
+                    Vec3::new(-size, -size, -size),
+                    Vec3::new(size, size, size),
+                    0.0,
+                    crate::texture::TILE_STAR,
+                    crate::texture::TILE_STAR,
+                    [1.0, 1.0, 1.0],
+                    [1.0, 1.0],
+                );
+            }
+            if let Some(boss) = &self.endgame.boss {
+                self.dragon_vertices(&mut out, boss, time);
+                // Feixe de cura: pontinhos brilhantes do cristal ao chefe.
+                for (index, crystal) in crystal_positions().into_iter().enumerate() {
+                    if self.endgame.crystal_mask & (1u16 << index) == 0 {
+                        continue;
+                    }
+                    let from = Vec3::new(
+                        crystal.x as f32 + 0.5,
+                        crystal.y as f32 + 0.5,
+                        crystal.z as f32 + 0.5,
+                    );
+                    let dist = (boss.pos - from).length();
+                    let steps = ((dist / 2.5) as usize).clamp(1, 28);
+                    for step in 1..steps {
+                        let t = step as f32 / steps as f32;
+                        let center = from + (boss.pos - from) * t;
+                        push_box(
+                            &mut out,
+                            center,
+                            Vec3::new(-0.09, -0.09, -0.09),
+                            Vec3::new(0.09, 0.09, 0.09),
+                            time * 3.0 + step as f32,
+                            crate::texture::TILE_CRYSTAL,
+                            crate::texture::TILE_CRYSTAL,
+                            [1.0, 1.0, 1.0],
+                            [0.6, 1.0],
+                        );
+                    }
+                }
+            }
+        }
+        // Chefe wither e feixes dos faróis ativos (visíveis de longe
+        // dentro dos chunks carregados; feixe fino até o teto do mundo).
+        if let Some(boss) = &self.wither {
+            self.wither_vertices(&mut out, boss, time);
+        }
+        // Teto de feixes desenhados: os 16 faróis mais próximos.
+        let mut beam_positions: Vec<(f32, IVec3)> = self
+            .beacons
+            .keys()
+            .filter(|pos| self.world.get_block(**pos) == crate::block::BEACON)
+            .map(|pos| {
+                let center = Vec3::new(pos.x as f32 + 0.5, pos.y as f32 + 0.5, pos.z as f32 + 0.5);
+                ((center - self.player.pos).length(), *pos)
+            })
+            .filter(|(dist, _)| *dist <= 176.0)
+            .collect();
+        beam_positions.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (_, pos) in beam_positions.into_iter().take(16) {
+            let pos = &pos;
+            let center = Vec3::new(pos.x as f32 + 0.5, pos.y as f32 + 0.5, pos.z as f32 + 0.5);
+            if beacon_level(&self.world, *pos) == 0 {
+                continue;
+            }
+            let top = crate::chunk::WORLD_HEIGHT as f32;
+            let bottom = pos.y as f32 + 1.0;
+            let height = (top - bottom).max(1.0);
+            push_box(
+                &mut out,
+                Vec3::new(center.x, bottom + height * 0.5, center.z),
+                Vec3::new(-0.16, -height * 0.5, -0.16),
+                Vec3::new(0.16, height * 0.5, 0.16),
+                time * 0.35,
+                crate::texture::TILE_BEACON_TOP,
+                crate::texture::TILE_BEACON_TOP,
+                [1.45, 1.45, 1.20],
+                [1.0, 1.0],
+            );
+        }
+        // Precipitação: gotas/flocos finos ao redor do jogador, teto
+        // fixo por preset (orçamento da GTX 1650). Posição pseudo-
+        // aleatória por índice+tempo, caindo em ciclo; só onde o céu
+        // está aberto (luz do céu cheia) e no bioma certo.
+        if self.world.dimension == Dimension::Overworld
+            && self.weather.kind.is_precipitating()
+            && self.weather.intensity > 0.2
+        {
+            let eye = self.player.eye();
+            let biome = crate::biome::biome_at(
+                self.base_seed,
+                eye.x.floor() as i32,
+                eye.z.floor() as i32,
+            );
+            let precip = precipitation_at(self.weather.kind, biome);
+            if precip != Precipitation::None {
+                let base_count = match self.config.preset {
+                    GraphicsPreset::Leve => 140,
+                    GraphicsPreset::Bonito => 260,
+                    GraphicsPreset::Ultra => 420,
+                };
+                // Dose pela intensidade real da frente (v11).
+                let count = (base_count as f32
+                    * (0.25 + 0.75 * self.amb_env.precipitacao))
+                    as usize;
+                let (tile, fall_speed, half, tint) = match precip {
+                    Precipitation::Snow => (
+                        crate::texture::TILE_SNOW,
+                        2.2,
+                        Vec3::new(0.05, 0.05, 0.05),
+                        [0.95, 0.97, 1.0],
+                    ),
+                    _ => (
+                        crate::texture::TILE_WATER,
+                        13.0,
+                        Vec3::new(0.016, 0.34, 0.016),
+                        [0.62, 0.74, 0.95],
+                    ),
+                };
+                for i in 0..count {
+                    let h = (i as u64)
+                        .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                        ^ 0xCA11_2026;
+                    let dx = ((h % 2000) as f32 / 2000.0 - 0.5) * 36.0;
+                    let dz = (((h >> 16) % 2000) as f32 / 2000.0 - 0.5) * 36.0;
+                    let phase = ((h >> 32) % 1000) as f32 / 1000.0;
+                    let cycle = (time * fall_speed / 18.0 + phase).fract();
+                    let x = eye.x + dx;
+                    let z = eye.z + dz;
+                    let y = eye.y + 14.0 - cycle * 20.0;
+                    let cell = Vec3::new(x, y, z).block_pos();
+                    // Oclusão por heightmap (v11): gota só existe
+                    // acima da superfície da coluna e com céu aberto
+                    // (beiral/caverna/folha cortam sem colisão por gota).
+                    if y < self.world.surface_height(cell.x, cell.z) as f32 + 0.5
+                        || !exposed_to_sky(&self.world, cell)
+                    {
+                        continue;
+                    }
+                    // Mistura chuva/neve perto de 0 °C (v11): a fração
+                    // do campo decide por índice, sem trocar o bioma.
+                    let eh_neve = phase < self.amb_env.fracao_neve;
+                    let (tile_i, half_i, tint_i) = if eh_neve {
+                        (crate::texture::TILE_SNOW, Vec3::new(0.05, 0.05, 0.05), [0.95, 0.97, 1.0])
+                    } else {
+                        (tile, half, tint)
+                    };
+                    let drift = if eh_neve {
+                        (time * 1.7 + phase * 6.28).sin() * 0.35
+                    } else {
+                        0.0
+                    };
+                    // Vento do campo inclina a precipitação (v11).
+                    let vento_x = self.amb_env.vento[0] * 0.06;
+                    let vento_z = self.amb_env.vento[1] * 0.06;
+                    push_box(
+                        &mut out,
+                        Vec3::new(x + drift + vento_x, y, z + vento_z),
+                        Vec3::new(-half_i.x, -half_i.y, -half_i.z),
+                        half_i,
+                        0.0,
+                        tile_i,
+                        tile_i,
+                        tint_i,
+                        [0.85, 0.25],
+                    );
+                }
+            }
+            // Raio: coluna fina brilhante enquanto o clarão dura.
+            if self.weather.flash > 0.05 {
+                if let Some(pos) = self.lightning_pos {
+                    let ground = self
+                        .world
+                        .surface_height(pos.x.floor() as i32, pos.z.floor() as i32)
+                        as f32;
+                    for step in 0..14 {
+                        let y = ground + 2.0 + step as f32 * 2.2;
+                        let wiggle = ((step * 37 % 5) as f32 - 2.0) * 0.22;
+                        push_box(
+                            &mut out,
+                            Vec3::new(pos.x + wiggle, y, pos.z),
+                            Vec3::new(-0.14, -1.1, -0.14),
+                            Vec3::new(0.14, 1.1, 0.14),
+                            0.0,
+                            crate::texture::TILE_GLOWSTONE,
+                            crate::texture::TILE_GLOWSTONE,
+                            [1.6, 1.6, 1.9],
+                            [1.0, 1.0],
+                        );
+                    }
+                }
+            }
+        }
+        // Cinética: peças girando e itens da correia, só perto do
+        // jogador e com teto de nós (orçamento da GTX 1650; a rotação
+        // não remesha chunk nenhum).
+        let eye = self.player.eye();
+        let mut kinetic_nodes: Vec<(f32, IVec3)> = self
+            .tech
+            .kinetic
+            .nodes
+            .keys()
+            .map(|pos| {
+                let center = Vec3::new(pos.x as f32 + 0.5, pos.y as f32 + 0.5, pos.z as f32 + 0.5);
+                { let d = center - eye; (d.dot(d), *pos) }
+            })
+            .filter(|(dist_sq, _)| *dist_sq < 48.0 * 48.0)
+            .collect();
+        kinetic_nodes.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (_, pos) in kinetic_nodes.into_iter().take(192) {
+            let block = self.world.get_block(pos);
+            let Some(node) = self.tech.kinetic.nodes.get(&pos) else {
+                continue;
+            };
+            let base = Vec3::new(pos.x as f32, pos.y as f32, pos.z as f32);
+            let light = self.light_at(base + Vec3::new(0.5, 0.5, 0.5));
+            for part in visual_boxes(block, node, time) {
+                push_box_axis(
+                    &mut out,
+                    base + Vec3::new(part.center[0], part.center[1], part.center[2]),
+                    Vec3::new(part.half[0], part.half[1], part.half[2]),
+                    match part.axis {
+                        0 => Vec3::new(1.0, 0.0, 0.0),
+                        1 => Vec3::new(0.0, 1.0, 0.0),
+                        _ => Vec3::new(0.0, 0.0, 1.0),
+                    },
+                    part.angle,
+                    part.tile,
+                    light,
+                );
+            }
+            for item in &node.belt_items {
+                let tile = self.items.get(item.stack.item).map(|d| d.tile).unwrap_or(0);
+                push_box(
+                    &mut out,
+                    base + {
+                        let local = belt_item_local(block, item.progress);
+                        Vec3::new(local[0], local[1], local[2])
+                    },
+                    Vec3::new(-0.14, -0.14, -0.14),
+                    Vec3::new(0.14, 0.14, 0.14),
+                    time * 0.5,
+                    tile,
+                    tile,
+                    [1.0, 1.0, 1.0],
+                    light,
+                );
+            }
+        }
+        // Partículas (fragmentos/poeira): cubinhos com o tile do bloco,
+        // encolhendo no fim da vida (fade sem blend no passe opaco).
+        for particle in self.particles.particles() {
+            let half = (particle.size * particle.alpha()).max(0.004);
+            push_box(
+                &mut out,
+                particle.pos,
+                Vec3::new(-half, -half, -half),
+                Vec3::new(half, half, half),
+                particle.age * 3.0,
+                particle.tile,
+                particle.tile,
+                particle.tint,
+                self.light_at(particle.pos),
+            );
+        }
+        // Partículas ambientes (v11): pool puro com teto por tipo
+        // (folha, vaga-lume, spray, pólen, poeira, respingo),
+        // posições analíticas ancoradas no mundo.
+        if self.world.dimension == Dimension::Overworld {
+            let eye_p = self.player.eye();
+            let biome_p = crate::biome::biome_at(self.base_seed, eye_p.x.floor() as i32, eye_p.z.floor() as i32);
+            let ctx = crate::ambience::ContextoParticulas {
+                vento: self.amb_env.vento,
+                chuva: self.amb_env.chuva,
+                solar: self.amb_env.solar,
+                umidade: self.amb_env.umidade,
+                vegetacao: match biome_p {
+                    crate::biome::Biome::Forest | crate::biome::Biome::Jungle => 0.9,
+                    crate::biome::Biome::SnowyTaiga | crate::biome::Biome::Plains => 0.55,
+                    _ => 0.15,
+                },
+                spray: 0.0,
+                spray_ancora: None,
+                altura_solo: self.world.surface_height(eye_p.x.floor() as i32, eye_p.z.floor() as i32) as f32 + 1.0,
+            };
+            let mut buffer = vec![crate::ambience::Particula::default(); crate::ambience::MAX_PARTICULAS];
+            let n = crate::ambience::particulas(
+                self.base_seed,
+                self.amb_ms,
+                [eye_p.x, eye_p.y, eye_p.z],
+                &ctx,
+                &mut buffer,
+            );
+            for particula in &buffer[..n] {
+                if particula.alfa <= 0.02 {
+                    continue;
+                }
+                let (tile_p, tint_p) = match particula.tipo {
+                    crate::ambience::TipoParticula::Folha => (crate::texture::TILE_LEAVES, [0.55, 0.8, 0.4]),
+                    crate::ambience::TipoParticula::VagaLume => (crate::texture::TILE_GLOWSTONE, [1.3, 1.25, 0.55]),
+                    crate::ambience::TipoParticula::Spray => (crate::texture::TILE_WATER, [0.85, 0.92, 1.0]),
+                    crate::ambience::TipoParticula::Polen => (crate::texture::TILE_SNOW, [1.05, 0.95, 0.6]),
+                    crate::ambience::TipoParticula::Poeira => (crate::texture::TILE_SAND, [0.85, 0.72, 0.5]),
+                    crate::ambience::TipoParticula::Respingo => (crate::texture::TILE_WATER, [0.7, 0.82, 1.0]),
+                };
+                let half_p = (particula.tamanho * particula.alfa).max(0.008);
+                push_box(
+                    &mut out,
+                    Vec3::new(particula.pos[0], particula.pos[1], particula.pos[2]),
+                    Vec3::new(-half_p, -half_p, -half_p),
+                    Vec3::new(half_p, half_p, half_p),
+                    particula.fase * 3.0,
+                    tile_p,
+                    tile_p,
+                    tint_p,
+                    [0.9, 0.35],
+                );
+            }
+        }
+        // Rachadura progressiva no bloco sendo quebrado: caixa um
+        // fio maior que o bloco com o tile de rachadura do estágio
+        // (pixels transparentes somem no shader).
+        if let Some(target) = self.breaking.target {
+            if let Some(stage) = crack_stage(self.breaking.progress) {
+                let tile = crate::texture::TILE_CRACK_0 + (stage * 4 / 6) as u16;
+                let center = Vec3::new(
+                    target.x as f32 + 0.5,
+                    target.y as f32 + 0.5,
+                    target.z as f32 + 0.5,
+                );
+                push_box(
+                    &mut out,
+                    center,
+                    Vec3::new(-0.505, -0.505, -0.505),
+                    Vec3::new(0.505, 0.505, 0.505),
+                    0.0,
+                    tile,
+                    tile,
+                    [1.0, 1.0, 1.0],
+                    [1.0, 1.0],
+                );
+            }
+        }
+        out
+    }
+
+    /// Chefes nas caixas estilo vanilla de `mob_model`
+    /// (`dragon_parts`/`wither_parts`: UV de folha do pacote dele ou
+    /// procedural no mesmo layout). Aqui só viramos as faces para
+    /// vértices de GPU, como nos mobs — custo de um mob grande, sem
+    /// passe novo (a sombra continua a do shadow map do mundo).
+    fn boss_vertices(
+        &self,
+        out: &mut Vec<GpuVertex>,
+        parts: &[crate::mob_model::MobPart],
+        base: Vec3,
+        yaw: f32,
+        tint: [f32; 3],
+        light: [f32; 2],
+    ) {
+        let (sin, cos) = yaw.sin_cos();
+        let rotate_yaw = |v: Vec3| Vec3::new(v.x * cos + v.z * sin, v.y, -v.x * sin + v.z * cos);
+        for part in parts {
+            for face in crate::mob_model::part_faces(part) {
+                let n = rotate_yaw(face.normal);
+                for &i in &[0usize, 1, 2, 0, 2, 3] {
+                    let p = base + rotate_yaw(face.corners[i]);
+                    out.push(GpuVertex {
+                        position: [p.x, p.y, p.z],
+                        normal: [n.x, n.y, n.z],
+                        color: [
+                            tint[0] * face.shade,
+                            tint[1] * face.shade,
+                            tint[2] * face.shade,
+                            1.0,
+                        ],
+                        uv: face.uvs[i],
+                        tile: face.tile as u32,
+                        light,
+                    });
+                }
+            }
+        }
+    }
+
+    fn dragon_vertices(
+        &self,
+        out: &mut Vec<GpuVertex>,
+        boss: &crate::endgame::DragonBoss,
+        time: f32,
+    ) {
+        let tint = if boss.hurt_timer > 0.0 {
+            [1.0, 0.35, 0.35]
+        } else {
+            [1.0, 1.0, 1.0]
+        };
+        // Flutua de leve com o bater de asas (mesmo relógio).
+        let base = boss.pos + Vec3::new(0.0, (time * 5.2).sin() * 0.10, 0.0);
+        let parts = crate::mob_model::dragon_parts(time);
+        self.boss_vertices(out, &parts, base, boss.yaw, tint, [0.62, 0.45]);
+    }
+
+    fn wither_vertices(&self, out: &mut Vec<GpuVertex>, boss: &WitherBoss, time: f32) {
+        use crate::mob_model::EntitySheet;
+        let tint = if boss.hurt_timer > 0.0 {
+            [1.0, 0.35, 0.35]
+        } else if boss.charging() {
+            let pulse = 0.85 + (time * 9.0).sin() * 0.25;
+            [pulse, pulse, pulse]
+        } else {
+            [1.0, 1.0, 1.0]
+        };
+        // Folha clássica por estado: invulnerável carregando,
+        // armadura abaixo de meia vida, normal no resto.
+        let sheet = if boss.charging() {
+            EntitySheet::WitherInvulnerable
+        } else if boss.projectile_immune() {
+            EntitySheet::WitherArmor
+        } else {
+            EntitySheet::WitherBoss
+        };
+        let base = boss.pos + Vec3::new(0.0, (boss.age * 1.8).sin() * 0.09, 0.0);
+        let parts = crate::mob_model::wither_parts(boss.age, sheet);
+        let light = self.light_at(boss.pos);
+        self.boss_vertices(out, &parts, base, boss.yaw, tint, light);
+    }
+
+    /// Modelo de caixas de um mob, virado para o yaw dele. A
+    /// geometria mora em `mob_model.rs` (proporções clássicas,
+    /// prévia headless e testes usam as mesmas caixas); aqui só
+    /// viramos as faces para vértices de GPU. Apanhou, pisca vermelho.
+    fn mob_vertices(&self, out: &mut Vec<GpuVertex>, mob: &Mob) {
+        let light = self.light_at(mob.pos + Vec3::new(0.0, 0.5, 0.0));
+        let tint = if mob.hurt_timer > 0.0 {
+            [1.0, 0.35, 0.35]
+        } else {
+            [1.0, 1.0, 1.0]
+        };
+        // Pose animada (anim.rs): pernas/braços girando no pivô,
+        // cabeça olhando ao redor no idle, golpe quando o cooldown
+        // de ataque acabou de disparar.
+        let speed = (mob.vel.x * mob.vel.x + mob.vel.z * mob.vel.z).sqrt();
+        let arm_raise = match mob.kind {
+            MobKind::Zombie | MobKind::PigZombie => 1.0,
+            MobKind::WitherSkeleton => 0.4,
+            _ => 0.0,
+        };
+        let attack = if mob.attack_cooldown > 0.55 {
+            Some((1.0 - (mob.attack_cooldown - 0.55) / 0.45).clamp(0.0, 1.0))
+        } else {
+            None
+        };
+        let pose = mob_pose_phase(
+            self.start.elapsed().as_secs_f32(),
+            mob.walk_phase,
+            speed,
+            mob.id,
+            arm_raise,
+            attack,
+        );
+        let params = crate::mob_model::MobModelParams {
+            pose,
+            swing: mob.walk_phase.sin() * 0.14,
+            state: mob.state,
+            profession: mob.villager.and_then(|v| v.profession),
+            age: mob.age,
+            aggro: mob.aggro_timer > 0.0,
+        };
+        let base = mob.pos + Vec3::new(0.0, pose.body_y, 0.0);
+        let (sin, cos) = mob.yaw.sin_cos();
+        let rotate_yaw = |v: Vec3| Vec3::new(v.x * cos + v.z * sin, v.y, -v.x * sin + v.z * cos);
+        for part in crate::mob_model::mob_parts(mob.kind, &params) {
+            for face in crate::mob_model::part_faces(&part) {
+                let n = rotate_yaw(face.normal);
+                // UV de folha da face (retângulo exato na folha de
+                // entidade) ou tile inteiro p/ partes sem folha.
+                let uvs = face.uvs;
+                for &i in &[0usize, 1, 2, 0, 2, 3] {
+                    let p = base + rotate_yaw(face.corners[i]);
+                    out.push(GpuVertex {
+                        position: [p.x, p.y, p.z],
+                        normal: [n.x, n.y, n.z],
+                        color: [
+                            tint[0] * face.shade,
+                            tint[1] * face.shade,
+                            tint[2] * face.shade,
+                            1.0,
+                        ],
+                        uv: uvs[i],
+                        tile: face.tile as u32,
+                        light,
+                    });
+                }
+            }
+        }
+    }
+}
+
+/// Caixa girada no eixo Y ao redor de `origin`, com tile próprio na face
+/// da frente (-Z local). 36 vértices, mesmo pipeline do mundo.
+#[allow(clippy::too_many_arguments)]
+/// Nome exibido do item/bloco: oficial do lang (pt_br) do arquivo
+/// do David quando houver (vanilla_data), senão o nosso. O nome
+/// interno continua sendo a chave (ícone/save/classificação).
+fn nome_exibido(name: &str) -> &str {
+    crate::vanilla_data::display_name_or(name)
+}
+
+fn push_box(
+    out: &mut Vec<GpuVertex>,
+    origin: Vec3,
+    min: Vec3,
+    max: Vec3,
+    yaw: f32,
+    tile: u16,
+    front_tile: u16,
+    tint: [f32; 3],
+    light: [f32; 2],
+) {
+    let (sin, cos) = yaw.sin_cos();
+    let rotate = |v: Vec3| Vec3::new(v.x * cos + v.z * sin, v.y, -v.x * sin + v.z * cos);
+    // Faces: topo, fundo, frente (-Z), trás (+Z), esquerda (-X), direita (+X).
+    let faces: [(Vec3, [Vec3; 4], f32, u16); 6] = [
+        (Vec3::new(0.0, 1.0, 0.0), [Vec3::new(min.x, max.y, min.z), Vec3::new(min.x, max.y, max.z), Vec3::new(max.x, max.y, max.z), Vec3::new(max.x, max.y, min.z)], 1.0, tile),
+        (Vec3::new(0.0, -1.0, 0.0), [Vec3::new(min.x, min.y, max.z), Vec3::new(min.x, min.y, min.z), Vec3::new(max.x, min.y, min.z), Vec3::new(max.x, min.y, max.z)], 0.50, tile),
+        (Vec3::new(0.0, 0.0, -1.0), [Vec3::new(min.x, min.y, min.z), Vec3::new(min.x, max.y, min.z), Vec3::new(max.x, max.y, min.z), Vec3::new(max.x, min.y, min.z)], 0.80, front_tile),
+        (Vec3::new(0.0, 0.0, 1.0), [Vec3::new(max.x, min.y, max.z), Vec3::new(max.x, max.y, max.z), Vec3::new(min.x, max.y, max.z), Vec3::new(min.x, min.y, max.z)], 0.80, tile),
+        (Vec3::new(-1.0, 0.0, 0.0), [Vec3::new(min.x, min.y, max.z), Vec3::new(min.x, max.y, max.z), Vec3::new(min.x, max.y, min.z), Vec3::new(min.x, min.y, min.z)], 0.68, tile),
+        (Vec3::new(1.0, 0.0, 0.0), [Vec3::new(max.x, min.y, min.z), Vec3::new(max.x, max.y, min.z), Vec3::new(max.x, max.y, max.z), Vec3::new(max.x, min.y, max.z)], 0.62, tile),
+    ];
+    for (normal, corners, shade, face_tile) in faces {
+        let n = rotate(normal);
+        let idx = [0usize, 1, 2, 0, 2, 3];
+        let uvs = [[0.0, 1.0], [0.0, 0.0], [1.0, 0.0], [1.0, 1.0]];
+        for &i in &idx {
+            let p = origin + rotate(corners[i]);
+            out.push(GpuVertex {
+                position: [p.x, p.y, p.z],
+                normal: [n.x, n.y, n.z],
+                color: [tint[0] * shade, tint[1] * shade, tint[2] * shade, 1.0],
+                uv: uvs[i],
+                tile: face_tile as u32,
+                light,
+            });
+        }
+    }
+}
+
+/// Caixa com rotação completa (yaw/pitch/roll) em torno da origem:
+/// membros de mob girando no pivô e mão/item do viewmodel. `origin` é
+/// o pivô no mundo; min/max são locais ao pivô (frente = -Z).
+#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
+fn push_box_rot(
+    out: &mut Vec<GpuVertex>,
+    origin: Vec3,
+    min: Vec3,
+    max: Vec3,
+    yaw: f32,
+    pitch: f32,
+    roll: f32,
+    tile: u16,
+    front_tile: u16,
+    tint: [f32; 3],
+    light: [f32; 2],
+) {
+    push_box_rot_tiles(
+        out, origin, min, max, yaw, pitch, roll,
+        [tile, tile, front_tile, tile, tile, tile], tint, light,
+    );
+}
+
+/// Caixa girada com tile por face [topo, fundo, frente, trás,
+/// esquerda, direita] — bloco na mão com topo/lateral certos
+/// (grama com topo verde, tronco com anéis), como no vanilla.
+#[allow(clippy::too_many_arguments)]
+fn push_box_rot_tiles(
+    out: &mut Vec<GpuVertex>,
+    origin: Vec3,
+    min: Vec3,
+    max: Vec3,
+    yaw: f32,
+    pitch: f32,
+    roll: f32,
+    tiles: [u16; 6],
+    tint: [f32; 3],
+    light: [f32; 2],
+) {
+    let (sy, cy) = yaw.sin_cos();
+    let (sp, cp) = pitch.sin_cos();
+    let (sr, cr) = roll.sin_cos();
+    // Roll (Z) -> pitch (X) -> yaw (Y), convenção frente = -Z.
+    let rotate = |v: Vec3| {
+        let v = Vec3::new(v.x * cr - v.y * sr, v.x * sr + v.y * cr, v.z);
+        let v = Vec3::new(v.x, v.y * cp - v.z * sp, v.y * sp + v.z * cp);
+        Vec3::new(v.x * cy + v.z * sy, v.y, -v.x * sy + v.z * cy)
+    };
+    let faces: [(Vec3, [Vec3; 4], f32, u16); 6] = [
+        (Vec3::new(0.0, 1.0, 0.0), [Vec3::new(min.x, max.y, min.z), Vec3::new(min.x, max.y, max.z), Vec3::new(max.x, max.y, max.z), Vec3::new(max.x, max.y, min.z)], 1.0, tiles[0]),
+        (Vec3::new(0.0, -1.0, 0.0), [Vec3::new(min.x, min.y, max.z), Vec3::new(min.x, min.y, min.z), Vec3::new(max.x, min.y, min.z), Vec3::new(max.x, min.y, max.z)], 0.55, tiles[1]),
+        (Vec3::new(0.0, 0.0, -1.0), [Vec3::new(min.x, min.y, min.z), Vec3::new(min.x, max.y, min.z), Vec3::new(max.x, max.y, min.z), Vec3::new(max.x, min.y, min.z)], 0.88, tiles[2]),
+        (Vec3::new(0.0, 0.0, 1.0), [Vec3::new(max.x, min.y, max.z), Vec3::new(max.x, max.y, max.z), Vec3::new(min.x, max.y, max.z), Vec3::new(min.x, min.y, max.z)], 0.70, tiles[3]),
+        (Vec3::new(-1.0, 0.0, 0.0), [Vec3::new(min.x, min.y, max.z), Vec3::new(min.x, max.y, max.z), Vec3::new(min.x, max.y, min.z), Vec3::new(min.x, min.y, min.z)], 0.76, tiles[4]),
+        (Vec3::new(1.0, 0.0, 0.0), [Vec3::new(max.x, min.y, min.z), Vec3::new(max.x, max.y, min.z), Vec3::new(max.x, max.y, max.z), Vec3::new(max.x, min.y, max.z)], 0.58, tiles[5]),
+    ];
+    for (normal, corners, shade, face_tile) in faces {
+        let n = rotate(normal);
+        let idx = [0usize, 1, 2, 0, 2, 3];
+        let uvs = [[0.0, 1.0], [0.0, 0.0], [1.0, 0.0], [1.0, 1.0]];
+        for &i in &idx {
+            let p = origin + rotate(corners[i]);
+            out.push(GpuVertex {
+                position: [p.x, p.y, p.z],
+                normal: [n.x, n.y, n.z],
+                color: [tint[0] * shade, tint[1] * shade, tint[2] * shade, 1.0],
+                uv: uvs[i],
+                tile: face_tile as u32,
+                light,
+            });
+        }
+    }
+}
+
+/// Caixa girada ao redor de um eixo qualquer (peças cinéticas):
+/// centro + meia-extensão, rotação de Rodrigues, mesmo pipeline.
+fn push_box_axis(
+    out: &mut Vec<GpuVertex>,
+    center: Vec3,
+    half: Vec3,
+    axis: Vec3,
+    angle: f32,
+    tile: u16,
+    light: [f32; 2],
+) {
+    let (sin, cos) = angle.sin_cos();
+    let rotate = |v: Vec3| {
+        v * cos + axis.cross(v) * sin + axis * (axis.dot(v) * (1.0 - cos))
+    };
+    let min = Vec3::new(-half.x, -half.y, -half.z);
+    let max = half;
+    let faces: [(Vec3, [Vec3; 4], f32); 6] = [
+        (Vec3::new(0.0, 1.0, 0.0), [Vec3::new(min.x, max.y, min.z), Vec3::new(min.x, max.y, max.z), Vec3::new(max.x, max.y, max.z), Vec3::new(max.x, max.y, min.z)], 1.0),
+        (Vec3::new(0.0, -1.0, 0.0), [Vec3::new(min.x, min.y, max.z), Vec3::new(min.x, min.y, min.z), Vec3::new(max.x, min.y, min.z), Vec3::new(max.x, min.y, max.z)], 0.55),
+        (Vec3::new(0.0, 0.0, -1.0), [Vec3::new(min.x, min.y, min.z), Vec3::new(min.x, max.y, min.z), Vec3::new(max.x, max.y, min.z), Vec3::new(max.x, min.y, min.z)], 0.88),
+        (Vec3::new(0.0, 0.0, 1.0), [Vec3::new(max.x, min.y, max.z), Vec3::new(max.x, max.y, max.z), Vec3::new(min.x, max.y, max.z), Vec3::new(min.x, min.y, max.z)], 0.70),
+        (Vec3::new(-1.0, 0.0, 0.0), [Vec3::new(min.x, min.y, max.z), Vec3::new(min.x, max.y, max.z), Vec3::new(min.x, max.y, min.z), Vec3::new(min.x, min.y, min.z)], 0.76),
+        (Vec3::new(1.0, 0.0, 0.0), [Vec3::new(max.x, min.y, min.z), Vec3::new(max.x, max.y, min.z), Vec3::new(max.x, max.y, max.z), Vec3::new(max.x, min.y, max.z)], 0.58),
+    ];
+    for (normal, corners, shade) in faces {
+        let n = rotate(normal);
+        let idx = [0usize, 1, 2, 0, 2, 3];
+        let uvs = [[0.0, 1.0], [0.0, 0.0], [1.0, 0.0], [1.0, 1.0]];
+        for &i in &idx {
+            let p = center + rotate(corners[i]);
+            out.push(GpuVertex {
+                position: [p.x, p.y, p.z],
+                normal: [n.x, n.y, n.z],
+                color: [shade, shade, shade, 1.0],
+                uv: uvs[i],
+                tile: tile as u32,
+                light,
+            });
+        }
+    }
+}
+
+impl ApplicationHandler for App {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.gfx.is_some() || self.startup_error.is_some() {
+            return;
+        }
+        crate::diag::set_stage("janela: criando janela 1280x720");
+        // Tela cheia persistida ja nasce aplicada (borderless no
+        // monitor atual); F11/linha TELA CHEIA alternam depois.
+        let mut attributes = Window::default_attributes()
+            .with_title(GAME_TITLE)
+            .with_inner_size(LogicalSize::new(1280, 720));
+        if self.settings.fullscreen {
+            attributes = attributes.with_fullscreen(Some(Fullscreen::Borderless(None)));
+        }
+        let window = match event_loop.create_window(attributes) {
+            Ok(window) => Arc::new(window),
+            Err(e) => {
+                let message = format!("nao consegui criar a janela do jogo: {e}");
+                crate::diag::error(&message);
+                self.startup_error = Some(message);
+                event_loop.exit();
+                return;
+            }
+        };
+        crate::diag::info(&format!(
+            "janela criada: tamanho interno {:?}, escala {}",
+            window.inner_size(),
+            window.scale_factor()
+        ));
+        crate::diag::set_stage("gpu: inicializando (DX12, Vulkan, OpenGL/GL)");
+        let mut gfx = match Gfx::new(window) {
+            Ok(gfx) => gfx,
+            Err(message) => {
+                crate::diag::error(&message);
+                self.startup_error = Some(message);
+                event_loop.exit();
+                return;
+            }
+        };
+        crate::diag::set_stage("gpu: aplicando preset grafico inicial");
+        gfx.apply_graphics_settings(self.config.settings());
+        crate::diag::info(&format!(
+            "{GAME_TITLE}: tela inicial (Jogar, Novo mundo, Configuracoes, Sair)."
+        ));
+        self.gfx = Some(gfx);
+        // A janela nasceu no estado das configuracoes: nada a
+        // reaplicar ate o jogador alternar (F11 ou configuracoes).
+        self.fullscreen_applied = Some(self.settings.fullscreen);
+        if let Some(gfx) = &self.gfx {
+            gfx.window.request_redraw();
+        }
+    }
+
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        match event {
+            WindowEvent::CloseRequested => {
+                // Fechar no meio do jogo salva o mundo atual antes.
+                if matches!(
+                    self.screen,
+                    ShellScreen::Playing | ShellScreen::Paused | ShellScreen::Death
+                ) && self.current_world.is_some()
+                {
+                    self.save_game();
+                }
+                event_loop.exit();
+            }
+            WindowEvent::Focused(focused) => {
+                // Alt-tab: perder o foco solta o ponteiro (cursor
+                // visível fora do jogo); recuperar o foco jogando sem
+                // tela aberta recaptura sozinho, sem esperar clique.
+                // Em menu/pausa/morte/configurações o mouse fica livre.
+                if focused {
+                    if should_capture_pointer(
+                        self.screen == ShellScreen::Playing,
+                        self.ui_open,
+                    ) {
+                        self.set_grab(true);
+                    }
+                } else if self.grabbed {
+                    self.set_grab(false);
+                }
+            }
+            WindowEvent::Resized(size) => {
+                if let Some(gfx) = &mut self.gfx {
+                    gfx.resize(size.width, size.height);
+                }
+            }
+            WindowEvent::KeyboardInput { event, .. } => {
+                if let PhysicalKey::Code(code) = event.physical_key {
+                    // F11 alterna a tela cheia em qualquer tela
+                    // (menu, jogo, digitando no terminal/bigorna) e
+                    // persiste nas configuracoes.
+                    if code == KeyCode::F11 {
+                        if event.state == ElementState::Pressed && !event.repeat {
+                            self.toggle_fullscreen();
+                        }
+                        if event.state == ElementState::Released {
+                            self.keys.remove(&code);
+                        }
+                        return;
+                    }
+                    // Telas da casca (título/mundos/criar/configurações/
+                    // pausa/morte/erro): teclado é do menu, não do jogo.
+                    if self.screen != ShellScreen::Playing {
+                        if event.state == ElementState::Pressed && self.shell_key(code) {
+                            event_loop.exit();
+                        }
+                        if event.state == ElementState::Released {
+                            self.keys.remove(&code);
+                        }
+                        return;
+                    }
+                    match event.state {
+                        ElementState::Pressed => {
+                            self.keys.insert(code);
+                            // Inventário criativo: busca focada captura a
+                            // digitação (E vira letra; Esc fecha, Enter
+                            // sai do foco). Sem foco, / foca e
+                            // PageUp/PageDown/setas trocam a página.
+                            if self.creative_inventory_open() {
+                                if self.creative_search_focused {
+                                    match code {
+                                        KeyCode::Escape => self.close_ui(),
+                                        KeyCode::Enter => {
+                                            self.creative_search_focused = false
+                                        }
+                                        KeyCode::Backspace => {
+                                            self.creative_search.pop();
+                                            self.creative_page = 0;
+                                        }
+                                        KeyCode::Space => {
+                                            if self.creative_search.len() < 24
+                                                && !self.creative_search.is_empty()
+                                            {
+                                                self.creative_search.push(' ');
+                                                self.creative_page = 0;
+                                            }
+                                        }
+                                        _ => {
+                                            if let Some(ch) = key_char(code) {
+                                                if self.creative_search.len() < 24 {
+                                                    self.creative_search.push(ch);
+                                                    self.creative_page = 0;
+                                                }
+                                            }
+                                        }
+                                    }
+                                    return;
+                                }
+                                match code {
+                                    KeyCode::Slash => {
+                                        self.creative_search_focused = true;
+                                        return;
+                                    }
+                                    KeyCode::PageDown | KeyCode::ArrowDown => {
+                                        let total = self.creative_filtered().len();
+                                        self.creative_page = creative_clamp_page(
+                                            self.creative_page + 1,
+                                            total,
+                                        );
+                                        return;
+                                    }
+                                    KeyCode::PageUp | KeyCode::ArrowUp => {
+                                        self.creative_page =
+                                            self.creative_page.saturating_sub(1);
+                                        return;
+                                    }
+                                    _ => {}
+                                }
+                            }
+                            // Terminal aberto: digitar busca (E é letra da
+                            // busca; Esc fecha).
+                            if self.terminal_open.is_some()
+                                && !matches!(code, KeyCode::Escape)
+                            {
+                                // Navegação da lista (não são letras da busca).
+                                if matches!(
+                                    code,
+                                    KeyCode::ArrowUp
+                                        | KeyCode::ArrowDown
+                                        | KeyCode::PageUp
+                                        | KeyCode::PageDown
+                                        | KeyCode::Home
+                                        | KeyCode::End
+                                ) {
+                                    if let Some(pos) = self.terminal_open {
+                                        let total = self.terminal_total(pos);
+                                        match code {
+                                            KeyCode::ArrowUp => {
+                                                self.terminal_scroll.scroll_by(-1, total)
+                                            }
+                                            KeyCode::ArrowDown => {
+                                                self.terminal_scroll.scroll_by(1, total)
+                                            }
+                                            KeyCode::PageUp => {
+                                                self.terminal_scroll.page(false, total)
+                                            }
+                                            KeyCode::PageDown => {
+                                                self.terminal_scroll.page(true, total)
+                                            }
+                                            KeyCode::Home => self.terminal_scroll.to_top(),
+                                            _ => self.terminal_scroll.to_bottom(total),
+                                        }
+                                    }
+                                    return;
+                                }
+                                match code {
+                                    KeyCode::Backspace => {
+                                        self.terminal_search.pop();
+                                        self.terminal_scroll = TerminalScroll::new();
+                                    }
+                                    KeyCode::Space => {
+                                        if self.terminal_search.len() < 24
+                                            && !self.terminal_search.is_empty()
+                                        {
+                                            self.terminal_search.push(' ');
+                                        }
+                                    }
+                                    _ => {
+                                        if let Some(ch) = key_char(code) {
+                                            if self.terminal_search.len() < 24 {
+                                                self.terminal_search.push(ch);
+                                                self.terminal_scroll = TerminalScroll::new();
+                                            }
+                                        }
+                                    }
+                                }
+                                return;
+                            }
+                            // Bigorna aberta: digitar renomeia o item.
+                            // Esc/E continuam fechando; o resto vira texto.
+                            if self.anvil_open.is_some()
+                                && !matches!(code, KeyCode::Escape | KeyCode::KeyE)
+                            {
+                                if let Some(pos) = self.anvil_open {
+                                    let state = self.anvils.entry(pos).or_default();
+                                    match code {
+                                        KeyCode::Backspace => {
+                                            state.rename.pop();
+                                        }
+                                        KeyCode::Space => {
+                                            if state.rename.len() < 24
+                                                && !state.rename.is_empty()
+                                            {
+                                                state.rename.push(' ');
+                                            }
+                                        }
+                                        _ => {
+                                            if let Some(ch) = key_char(code) {
+                                                if state.rename.len() < 24 {
+                                                    state.rename.push(ch);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                return;
+                            }
+                            match code {
+                                KeyCode::Escape => {
+                                    if self.ui_open {
+                                        self.close_ui();
+                                    } else {
+                                        // Pausa de verdade: update para,
+                                        // mundo/mobs/clima congelam.
+                                        self.set_grab(false);
+                                        self.goto(ShellScreen::Paused);
+                                    }
+                                }
+                                KeyCode::KeyE => {
+                                    if self.ui_open {
+                                        self.close_ui();
+                                    } else {
+                                        self.open_ui(2, 2);
+                                    }
+                                }
+                                KeyCode::KeyG => self.toggle_mode(),
+                                KeyCode::KeyQ => {
+                                    let all = drop_stack_pressed(self.mod_keys());
+                                    self.drop_selected(all);
+                                }
+                                KeyCode::KeyR => {
+                                    if self.survival.eat_selected(&self.items) {
+                                        self.audio.play(Sound::Eat, 0.9);
+                                        println!("Comeu. Fome: {:.0}/20", self.survival.hunger);
+                                    }
+                                }
+                                KeyCode::KeyF => {
+                                    if self.survival.mode.is_creative() {
+                                        self.player.flying = !self.player.flying;
+                                        self.player.vel.y = 0.0;
+                                        self.fall_peak_y = self.player.pos.y;
+                                    } else {
+                                        println!("Voo só no criativo: toque duplo de espaço (ou F); tecla G alterna o modo");
+                                    }
+                                }
+                                KeyCode::KeyT => {
+                                    self.day.paused = !self.day.paused;
+                                    println!(
+                                        "Ciclo dia/noite {}",
+                                        if self.day.paused { "pausado" } else { "rodando" }
+                                    );
+                                }
+                                KeyCode::Equal => {
+                                    self.config.radius = (self.config.radius + 1).min(10);
+                                    self.streamer.set_radius(self.config.radius);
+                                    self.sync_settings_from_game();
+                                    println!("Raio de chunks: {}", self.config.radius);
+                                }
+                                KeyCode::Minus => {
+                                    self.config.radius = (self.config.radius - 1).max(2);
+                                    self.streamer.set_radius(self.config.radius);
+                                    self.sync_settings_from_game();
+                                    println!("Raio de chunks: {}", self.config.radius);
+                                }
+                                KeyCode::KeyP => self.cycle_preset(),
+                                KeyCode::KeyM => {
+                                    self.audio.toggle_muted();
+                                    self.sync_settings_from_game();
+                                }
+                                KeyCode::KeyN => {
+                                    self.audio.toggle_music();
+                                    self.sync_settings_from_game();
+                                }
+                                KeyCode::BracketLeft => {
+                                    self.audio.adjust_volume(-0.1);
+                                    self.sync_settings_from_game();
+                                }
+                                KeyCode::BracketRight => {
+                                    self.audio.adjust_volume(0.1);
+                                    self.sync_settings_from_game();
+                                }
+                                KeyCode::KeyV => {
+                                    self.palette_page =
+                                        (self.palette_page + 1) % CREATIVE_PALETTES.len();
+                                    println!(
+                                        "Paleta do criativo: {} (V alterna; slot vazio coloca).",
+                                        match self.palette_page {
+                                            1 => "tech (gerador, bateria, triturador, fornalha eletrica, compressor, cabo, conduite, cabo medio, conduite avancado)",
+                                            2 => "digital (controlador, drive, terminal, interface, cpu, conduite, gerador, bateria, cabo; celula e item craftado)",
+                                            3 => "cinetica fontes (roda dagua, manivela, motor eletrico, eixo, engrenagem, engrenagem grande, caixa de transmissao, bateria, gerador)",
+                                            4 => "cinetica maquinas (moedor, prensa, misturador, serraria, correia, funil, bau, eixo, manivela)",
+                                            5 => "vila (composteira, rebolo, atril, suporte de pocoes, caminho, bau, cama, porta, tocha)",
+                                            6 => "dimensao final (tijolos de pedra, pedra do vazio, moldura do portal, cristal, tijolos infernais, gerador de blaze, coro, ovo, obsidiana)",
+                                            7 => "biomas (neve, cacto, pinheiro, selva, acacia, arenito, tnt, placa de pressao, caldeirao)",
+                                            8 => "chefe wither/farol (areia de almas, cranio wither, farol, blocos de ferro/ouro/diamante/esmeralda, bau, obsidiana)",
+                                            _ => "construcao",
+                                        }
+                                    );
+                                }
+                                KeyCode::F3 => self.debug_open = !self.debug_open,
+                                KeyCode::F5 => self.save_game(),
+                                KeyCode::F9 => self.load_save(),
+                                KeyCode::Digit1 => self.survival.inventory.set_selected(0),
+                                KeyCode::Digit2 => self.survival.inventory.set_selected(1),
+                                KeyCode::Digit3 => self.survival.inventory.set_selected(2),
+                                KeyCode::Digit4 => self.survival.inventory.set_selected(3),
+                                KeyCode::Digit5 => self.survival.inventory.set_selected(4),
+                                KeyCode::Digit6 => self.survival.inventory.set_selected(5),
+                                KeyCode::Digit7 => self.survival.inventory.set_selected(6),
+                                KeyCode::Digit8 => self.survival.inventory.set_selected(7),
+                                KeyCode::Digit9 => self.survival.inventory.set_selected(8),
+                                _ => {}
+                            }
+                        }
+                        ElementState::Released => {
+                            self.keys.remove(&code);
+                        }
+                    }
+                }
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                if let Some(gfx) = &self.gfx {
+                    let w = gfx.config.width.max(1) as f32;
+                    let h = gfx.config.height.max(1) as f32;
+                    self.mouse_ndc = (
+                        position.x as f32 / w * 2.0 - 1.0,
+                        1.0 - position.y as f32 / h * 2.0,
+                    );
+                }
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                if self.screen != ShellScreen::Playing {
+                    let lines = match delta {
+                        MouseScrollDelta::LineDelta(_, y) => -y.round() as i32,
+                        MouseScrollDelta::PixelDelta(p) => -(p.y / 40.0).round() as i32,
+                    };
+                    if lines != 0 {
+                        self.shell_wheel(lines);
+                    }
+                } else if self.creative_inventory_open() {
+                    let lines = match delta {
+                        MouseScrollDelta::LineDelta(_, y) => -y.round() as i32,
+                        MouseScrollDelta::PixelDelta(p) => -(p.y / 40.0).round() as i32,
+                    };
+                    if lines != 0 {
+                        let total = self.creative_filtered().len();
+                        let page = self.creative_page as i32 + lines.signum();
+                        self.creative_page =
+                            creative_clamp_page(page.max(0) as usize, total);
+                    }
+                } else if let Some(pos) = self.terminal_open {
+                    let lines = match delta {
+                        MouseScrollDelta::LineDelta(_, y) => -y.round() as i32,
+                        MouseScrollDelta::PixelDelta(p) => -(p.y / 40.0).round() as i32,
+                    };
+                    if lines != 0 {
+                        let total = self.terminal_total(pos);
+                        self.terminal_scroll.scroll_by(lines * 3, total);
+                    }
+                }
+            }
+            WindowEvent::MouseInput { state, button, .. } => match state {
+                ElementState::Pressed => {
+                    if self.screen != ShellScreen::Playing {
+                        if button == MouseButton::Left && self.shell_click() {
+                            event_loop.exit();
+                        }
+                    } else if self.ui_open {
+                        match button {
+                            MouseButton::Left => self.ui_click(false),
+                            MouseButton::Right => self.ui_click(true),
+                            _ => {}
+                        }
+                    } else if !self.grabbed {
+                        self.set_grab(true);
+                    } else {
+                        match button {
+                            MouseButton::Left => self.mouse_left = true,
+                            MouseButton::Right => {
+                                self.mouse_right = true;
+                                self.place_timer = 0.25;
+                                self.viewmodel.trigger_swing();
+                                self.use_right(true);
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                ElementState::Released => match button {
+                    MouseButton::Left => {
+                        self.mouse_left = false;
+                        self.breaking.reset();
+                    }
+                    MouseButton::Right => self.mouse_right = false,
+                    _ => {}
+                },
+            },
+            WindowEvent::RedrawRequested => {
+                // Atualizador: coletar todo frame, independente da
+                // tela. (Antes o poll morava dentro de update(), que
+                // só roda jogando: na tela inicial o manifesto nunca
+                // era coletado e o botão ATUALIZAR nunca nascia.)
+                self.poll_updater();
+                let now = Instant::now();
+                let dt = (now - self.last_frame).as_secs_f32();
+                self.last_frame = now;
+                self.fps_meter.update(dt);
+                // Pausa/morte/configurações do pause: o mundo para de
+                // verdade (sem update, sem streaming). Título: só o
+                // panorama anda (relógio devagar + streaming do fundo).
+                let frozen = matches!(self.screen, ShellScreen::Paused | ShellScreen::Death)
+                    || (matches!(self.screen, ShellScreen::Settings | ShellScreen::Error)
+                        && self.settings_from_pause);
+                // Tempos de CPU por etapa (F3): é o que separa gargalo
+                // de CPU de gargalo de GPU numa foto do David.
+                let t_update = Instant::now();
+                if self.screen == ShellScreen::Playing {
+                    self.update(dt);
+                } else if self.in_title_background() {
+                    self.day.advance(dt.min(0.1) * 0.25);
+                    self.audio.set_rain(0.0);
+                    self.audio.update(dt);
+                } else {
+                    self.audio.update(dt);
+                }
+                let cpu_update_ms = t_update.elapsed().as_secs_f32() * 1000.0;
+                let t_stream = Instant::now();
+                if !frozen {
+                    self.process_streaming();
+                    self.process_mesh_queue();
+                }
+                let cpu_stream_ms = t_stream.elapsed().as_secs_f32() * 1000.0;
+                let t_hud = Instant::now();
+                if self.gfx.is_some() {
+                    let aspect = self
+                        .gfx
+                        .as_ref()
+                        .map(|g| g.config.width as f32 / g.config.height as f32)
+                        .unwrap_or(16.0 / 9.0);
+                    let (eye, look_dir) = if self.in_title_background() {
+                        self.panorama_camera()
+                    } else {
+                        (self.player.eye(), self.player.look_dir())
+                    };
+                    // Fora do principal: névoa/luz fixas da dimensão,
+                    // sem ciclo dia/noite e sem sombra de sol.
+                    let infernal = self.world.dimension != Dimension::Overworld;
+                    let mut sky = self
+                        .world
+                        .dimension
+                        .fixed_sky_color()
+                        .unwrap_or_else(|| self.day.sky_color());
+                    let mut light = self
+                        .world
+                        .dimension
+                        .fixed_light_color()
+                        .unwrap_or_else(|| self.day.light_color());
+                    // Bioma + clima tingem céu/névoa/luz no principal:
+                    // névoa puxa para a cor do bioma, chuva escurece e
+                    // acinzenta, raio dá clarão. Tudo mistura suave pela
+                    // intensidade (sem corte seco).
+                    let mut weather_fog = 1.0f32;
+                    if self.world.dimension == Dimension::Overworld {
+                        let biome = crate::biome::biome_at(
+                            self.base_seed,
+                            eye.x.floor() as i32,
+                            eye.z.floor() as i32,
+                        );
+                        let fog_tint = biome.fog_tint();
+                        // Tint de bioma contido (0.16, era 0.28): com
+                        // 0.28 a névoa de floresta esverdeava/acinzentava
+                        // troncos distantes nas fotos reais.
+                        for i in 0..3 {
+                            sky[i] = sky[i] * 0.84 + fog_tint[i] * sky[i].max(0.25) * 0.16;
+                        }
+                        let darkness = self.weather.darkness();
+                        if darkness > 0.0 {
+                            let gray = (sky[0] + sky[1] + sky[2]) / 3.0;
+                            for i in 0..3 {
+                                sky[i] = (sky[i] * 0.45 + gray * 0.55) * (1.0 - darkness * 0.75);
+                                light[i] *= 1.0 - darkness * 0.55;
+                            }
+                            weather_fog = 1.0 - darkness * 0.45;
+                        }
+                        if self.weather.flash > 0.0 {
+                            let f = self.weather.flash;
+                            for i in 0..3 {
+                                sky[i] = (sky[i] + f * 0.55).min(1.0);
+                                light[i] = (light[i] + f * 0.5).min(1.3);
+                            }
+                        }
+                    }
+                    // Visao noturna: clareia ceu/névoa/luz so no desenho
+                    // (a luz do mundo nao muda); pisca suave no fim.
+                    if let Some(effect) =
+                        self.survival.effects.get(EffectKind::NightVision)
+                    {
+                        let fade = if effect.remaining < 10.0 {
+                            0.75 + 0.25 * (self.start.elapsed().as_secs_f32() * 6.0).sin()
+                        } else {
+                            1.0
+                        };
+                        for i in 0..3 {
+                            sky[i] = (sky[i] + (0.55 - sky[i]).max(0.0) * fade).min(1.0);
+                            light[i] = (light[i] + (1.05 - light[i]).max(0.0) * fade).min(1.3);
+                        }
+                    }
+                    let settings = self.config.settings();
+                    // Névoa do preset, terminando antes da borda do raio
+                    // ativo para chunk aparecendo não dar "pop".
+                    let (fog_start_frac, fog_end_frac) =
+                        if self.world.dimension == Dimension::Final {
+                            // Névoa própria da final: fecha mais cedo,
+                            // céu escuro atrás da ilha.
+                            (settings.fog_start_frac * 0.45, settings.fog_end_frac * 0.82)
+                        } else {
+                            (settings.fog_start_frac, settings.fog_end_frac)
+                        };
+                    let fog_end = self.config.radius as f32 * 16.0 * fog_end_frac * weather_fog;
+                    let fog_start =
+                        self.config.radius as f32 * 16.0 * fog_start_frac * weather_fog;
+                    // Sombra do sol: só de dia e se o preset liga. O mapa
+                    // cobre shadow_distance ao redor do jogador, com o
+                    // centro encaixado na grade de texels (sem tremer).
+                    let sun_dir = self.day.sun_direction();
+                    let shadow_enabled = settings.shadow_resolution > 0
+                        && !infernal
+                        && self.day.sun_elevation() > 0.03
+                        && self.weather.darkness() < 0.25;
+                    let texel_world = if settings.shadow_resolution > 0 {
+                        settings.shadow_distance * 2.0 / settings.shadow_resolution as f32
+                    } else {
+                        0.0
+                    };
+                    let light_mvp_current = light_space_matrix(
+                        self.player.pos,
+                        sun_dir,
+                        settings.shadow_distance.max(1.0),
+                        texel_world,
+                    );
+                    // Cache do shadow map: na maioria dos frames o mapa
+                    // anterior serve e o passe nem roda. A matriz dos
+                    // uniforms é a do mapa (cache), não a atual.
+                    let (light_mvp, shadow_redraw) = match &mut self.gfx {
+                        Some(gfx) => gfx.shadow_cache.decide(
+                            shadow_enabled,
+                            settings.shadow_resolution,
+                            light_mvp_current,
+                            self.start.elapsed().as_secs_f32(),
+                        ),
+                        None => (light_mvp_current, false),
+                    };
+                    let uniforms = Uniforms {
+                        mvp: mat_mul(
+                            perspective(self.settings.fov_deg.to_radians(), aspect, 0.1, fog_end + 160.0),
+                            view_matrix(eye, look_dir),
+                        ),
+                        light_mvp,
+                        camera_pos: [eye.x, eye.y, eye.z, fog_start],
+                        fog_color: [sky[0], sky[1], sky[2], fog_end],
+                        light_color: [light[0], light[1], light[2], settings.saturation],
+                        sun_dir: [sun_dir.x, sun_dir.y, sun_dir.z, self.start.elapsed().as_secs_f32()],
+                        shadow_params: [
+                            if shadow_enabled { 1.0 } else { 0.0 },
+                            if settings.shadow_resolution > 0 {
+                                1.0 / settings.shadow_resolution as f32
+                            } else {
+                                0.0
+                            },
+                            settings.shadow_strength,
+                            0.0008,
+                        ],
+                        anim_params: [settings.wind_sway * (0.35 + (self.amb_env.vento[0].hypot(self.amb_env.vento[1]) / 7.0).min(1.4)), 1.0, self.amb_env.neblina, crate::ambience::NEBLINA_Y_MEIO],
+                    };
+                    // Occlusion culling conservador por seção (preset pode
+                    // desligar; aí vale só o frustum por seção). Cacheado:
+                    // a BFS só recalcula quando a seção da câmera, os
+                    // chunks na GPU, o conjunto ativo ou o raio mudam —
+                    // parado olhando a floresta, custo zero por frame.
+                    let visible = if settings.occlusion_culling {
+                        let version = self.gfx.as_ref().map(|g| g.chunk_version).unwrap_or(0);
+                        let active_count = self.streamer.active_count();
+                        let radius = self.config.radius;
+                        let gfx_ref = &self.gfx;
+                        let streamer_ref = &self.streamer;
+                        Some(self.visible_cache.get_or_compute(
+                            eye,
+                            version,
+                            active_count,
+                            radius,
+                            || {
+                                let connectivity = gfx_ref
+                                    .as_ref()
+                                    .map(|g| g.connectivity_map())
+                                    .unwrap_or_default();
+                                visible_sections(
+                                    eye,
+                                    &connectivity,
+                                    &streamer_ref.active_positions(),
+                                )
+                            },
+                        ))
+                    } else {
+                        None
+                    };
+                    let mut hud = if self.screen != ShellScreen::Playing {
+                        self.shell_hud(aspect)
+                    } else if self.ui_open && self.trade_open.is_some() {
+                        let villager_id = self.trade_open.expect("conferido acima");
+                        let layout = trade_layout(aspect);
+                        let inventory_views: [SlotView; 36] =
+                            self.survival.inventory.slots.map(|s| self.slot_view(s));
+                        let data = self
+                            .mobs
+                            .iter()
+                            .find(|m| m.id == villager_id)
+                            .and_then(|m| m.villager);
+                        let (title, subtitle, views) = match data {
+                            Some(data) => match data.profession {
+                                Some(profession) => {
+                                    let offers = trade_offers(profession);
+                                    let views: Vec<TradeOfferView> = offers
+                                        .iter()
+                                        .enumerate()
+                                        .map(|(i, offer)| {
+                                            let cost = effective_cost(&data, i, offer);
+                                            let cost_name = self
+                                                .items
+                                                .get(offer.cost_item)
+                                                .map(|d| nome_exibido(d.name))
+                                                .unwrap_or("item");
+                                            let result_name = self
+                                                .items
+                                                .get(offer.result_item)
+                                                .map(|d| nome_exibido(d.name))
+                                                .unwrap_or("item");
+                                            TradeOfferView {
+                                                cost: self.slot_view(Some(ItemStack::new(
+                                                    &self.items,
+                                                    offer.cost_item,
+                                                    cost,
+                                                ))),
+                                                result: self.slot_view(Some(ItemStack::new(
+                                                    &self.items,
+                                                    offer.result_item,
+                                                    offer.result_count,
+                                                ))),
+                                                label: format!(
+                                                    "{} {} = {} {}",
+                                                    cost,
+                                                    cost_name.to_uppercase(),
+                                                    offer.result_count,
+                                                    result_name.to_uppercase()
+                                                ),
+                                                uses: data.uses[i],
+                                                max_uses: offer.max_uses,
+                                                locked: data.level < offer.level,
+                                                affordable: self
+                                                    .survival
+                                                    .inventory
+                                                    .count_plain_item(offer.cost_item)
+                                                    >= cost as u32,
+                                            }
+                                        })
+                                        .collect();
+                                    (
+                                        format!(
+                                            "{} - NÍVEL {} {}",
+                                            profession.name().to_uppercase(),
+                                            data.level,
+                                            level_name(data.level).to_uppercase()
+                                        ),
+                                        format!(
+                                            "XP de comércio {} - preço sobe com uso, descansa de dia na estação",
+                                            data.xp
+                                        ),
+                                        views,
+                                    )
+                                }
+                                None => (
+                                    "ALDEÃO SEM PROFISSÃO".to_string(),
+                                    "Coloque uma estação de trabalho perto dele".to_string(),
+                                    Vec::new(),
+                                ),
+                            },
+                            None => ("ALDEAO".to_string(), String::new(), Vec::new()),
+                        };
+                        build_trade_ui(
+                            aspect,
+                            &layout,
+                            &title,
+                            &subtitle,
+                            &views,
+                            &inventory_views,
+                            self.cursor_stack.map(|s| self.slot_view(Some(s))),
+                            self.mouse_ndc,
+                        )
+                    } else if self.ui_open && self.enchant_open.is_some() {
+                        let pos = self.enchant_open.expect("conferido acima");
+                        let layout = enchant_layout(aspect);
+                        let inventory_views: [SlotView; 36] =
+                            self.survival.inventory.slots.map(|s| self.slot_view(s));
+                        let state = self.enchanting.get(&pos).copied().unwrap_or_default();
+                        let power = bookshelf_power(&self.world, pos);
+                        let mut option_views: [Option<EnchantOptionView>; 3] =
+                            [None, None, None];
+                        if let Some(item) = state.item {
+                            let options = enchant_options(
+                                self.survival.enchant_seed,
+                                pos,
+                                item,
+                                power,
+                                &self.items,
+                            );
+                            for (i, option) in options.iter().enumerate() {
+                                let lapis_have =
+                                    state.lapis.map(|l| l.count).unwrap_or(0);
+                                option_views[i] = Some(EnchantOptionView {
+                                    label: format!(
+                                        "{} {}",
+                                        option.primary.def().short,
+                                        option.primary_level
+                                    ),
+                                    requirement: option.requirement,
+                                    cost: option.level_cost,
+                                    affordable: self.survival.mode.is_creative()
+                                        || (self.survival.experience.level
+                                            >= option.requirement
+                                            && lapis_have as u32 >= option.lapis_cost),
+                                });
+                            }
+                        }
+                        build_enchant_ui(
+                            aspect,
+                            &layout,
+                            &inventory_views,
+                            self.slot_view(state.item),
+                            self.slot_view(state.lapis),
+                            &option_views,
+                            power,
+                            self.cursor_stack.map(|s| self.slot_view(Some(s))),
+                            self.mouse_ndc,
+                        )
+                    } else if self.ui_open && self.anvil_open.is_some() {
+                        let pos = self.anvil_open.expect("conferido acima");
+                        let layout = anvil_layout(aspect);
+                        let inventory_views: [SlotView; 36] =
+                            self.survival.inventory.slots.map(|s| self.slot_view(s));
+                        let state = self.anvils.get(&pos).cloned().unwrap_or_default();
+                        let preview = state.preview(&self.items);
+                        build_anvil_ui(
+                            aspect,
+                            &layout,
+                            &inventory_views,
+                            self.slot_view(state.left),
+                            self.slot_view(state.right),
+                            self.slot_view(preview.map(|p| p.output)),
+                            &state.rename,
+                            preview.map(|p| p.level_cost),
+                            preview
+                                .map(|p| {
+                                    p.level_cost > ANVIL_MAX_COST
+                                        && !self.survival.mode.is_creative()
+                                })
+                                .unwrap_or(false),
+                            self.cursor_stack.map(|s| self.slot_view(Some(s))),
+                            self.mouse_ndc,
+                        )
+                    } else if self.ui_open && self.terminal_open.is_some() {
+                        let pos = self.terminal_open.expect("conferido acima");
+                        let layout = terminal_layout(aspect);
+                        let inventory_views: [SlotView; 36] =
+                            self.survival.inventory.slots.map(|s| self.slot_view(s));
+                        let entries = self.tech.digital.entries(
+                            &self.world,
+                            &self.tech.machines,
+                            pos,
+                            &self.terminal_search,
+                            &self.items,
+                        );
+                        self.terminal_scroll.clamp(entries.len());
+                        let range = self.terminal_scroll.visible_range(entries.len());
+                        let views: Vec<TerminalEntryView> = entries[range]
+                            .iter()
+                            .map(|entry| {
+                                let def = self.items.get(entry.item);
+                                TerminalEntryView {
+                                    name: def.map(|d| d.name.to_string()).unwrap_or_default(),
+                                    count: entry.count,
+                                    craftable: entry.craftable,
+                                    color: def
+                                        .map(|d| [d.color[0], d.color[1], d.color[2], 1.0])
+                                        .unwrap_or([0.5, 0.5, 0.5, 1.0]),
+                                }
+                            })
+                            .collect();
+                        let status = self.digital_status_text(pos);
+                        build_terminal_ui(
+                            aspect,
+                            &layout,
+                            &views,
+                            self.terminal_scroll,
+                            entries.len(),
+                            &self.terminal_search,
+                            &status,
+                            &inventory_views,
+                            self.cursor_stack.map(|s| self.slot_view(Some(s))),
+                            self.mouse_ndc,
+                        )
+                    } else if self.ui_open && self.cpu_open.is_some() {
+                        let pos = self.cpu_open.expect("conferido acima");
+                        let layout = cpu_layout(aspect);
+                        let inventory_views: [SlotView; 36] =
+                            self.survival.inventory.slots.map(|s| self.slot_view(s));
+                        let grid_views: [SlotView; 9] =
+                            self.cpu_grid.map(|s| self.slot_view(s));
+                        let cells: Vec<Option<ItemStack>> = self.cpu_grid.to_vec();
+                        let preview = Pattern::from_grid(&cells, &self.recipes, &self.items)
+                            .map(|pattern| {
+                                ItemStack::new(&self.items, pattern.output, pattern.output_count)
+                            });
+                        let cpu = self.tech.digital.cpus.get(&pos).cloned().unwrap_or_default();
+                        let pattern_views: Vec<CpuPatternView> = cpu
+                            .patterns
+                            .iter()
+                            .map(|pattern| {
+                                let def = self.items.get(pattern.output);
+                                CpuPatternView {
+                                    name: def.map(|d| d.name.to_string()).unwrap_or_default(),
+                                    output_count: pattern.output_count,
+                                    color: def
+                                        .map(|d| [d.color[0], d.color[1], d.color[2], 1.0])
+                                        .unwrap_or([0.5, 0.5, 0.5, 1.0]),
+                                }
+                            })
+                            .collect();
+                        let status = self.digital_status_text(pos);
+                        let detail = match &cpu.job {
+                            None => "SEM TRABALHO".to_string(),
+                            Some(job) if !job.missing.is_empty() && job.reserved.is_empty() => {
+                                let names: Vec<String> = job
+                                    .missing
+                                    .iter()
+                                    .map(|(item, n)| {
+                                        format!(
+                                            "{} X{}",
+                                            self.items.get(*item).map(|d| nome_exibido(d.name)).unwrap_or("item"),
+                                            n
+                                        )
+                                    })
+                                    .collect();
+                                format!("FALTA: {}", names.join(", "))
+                            }
+                            Some(job) => format!(
+                                "CRAFTANDO {} - LOTES RESTANTES {}",
+                                self.items.get(job.output).map(|d| nome_exibido(d.name)).unwrap_or("item"),
+                                job.batches_left
+                            ),
+                        };
+                        build_cpu_ui(
+                            aspect,
+                            &layout,
+                            &grid_views,
+                            self.slot_view(preview),
+                            &pattern_views,
+                            &status,
+                            &detail,
+                            &inventory_views,
+                            self.cursor_stack.map(|s| self.slot_view(Some(s))),
+                            self.mouse_ndc,
+                        )
+                    } else if self.ui_open && self.chest_open.is_some() {
+                        let pos = self.chest_open.expect("conferido acima");
+                        let layout = chest_layout(aspect);
+                        let inventory_views: [SlotView; 36] =
+                            self.survival.inventory.slots.map(|s| self.slot_view(s));
+                        let chest = self.chests.get(&pos).cloned().unwrap_or_default();
+                        let chest_views: [SlotView; 27] =
+                            chest.slots.map(|s| self.slot_view(s));
+                        build_chest_ui(
+                            aspect,
+                            &layout,
+                            &chest_views,
+                            &inventory_views,
+                            self.cursor_stack.map(|s| self.slot_view(Some(s))),
+                            self.mouse_ndc,
+                        )
+                    } else if self.ui_open && self.machine_open.is_some() {
+                        let pos = self.machine_open.expect("conferido acima");
+                        let layout = furnace_layout(aspect);
+                        let inventory_views: [SlotView; 36] =
+                            self.survival.inventory.slots.map(|s| self.slot_view(s));
+                        let machine = self.tech.machines.get(&pos).copied();
+                        let (input, fuel, output) = match machine {
+                            Some(m) => (m.input, m.fuel, m.output),
+                            None => (None, None, None),
+                        };
+                        let title = match machine {
+                            Some(m) => format!(
+                                "{} {} {}V",
+                                m.kind.name().to_uppercase(),
+                                m.tier.name().to_uppercase(),
+                                m.tier.volts()
+                            ),
+                            None => "MAQUINA".to_string(),
+                        };
+                        build_machine_ui(
+                            aspect,
+                            &layout,
+                            &inventory_views,
+                            self.slot_view(input),
+                            self.slot_view(fuel),
+                            self.slot_view(output),
+                            machine.map(|m| m.energy_fraction()).unwrap_or(0.0),
+                            machine.map(|m| m.progress_fraction()).unwrap_or(0.0),
+                            &title,
+                            machine.map(|m| m.fuse_burned).unwrap_or(false),
+                            self.cursor_stack.map(|s| self.slot_view(Some(s))),
+                            self.mouse_ndc,
+                        )
+                    } else if self.ui_open && self.brewing_open.is_some() {
+                        let pos = self.brewing_open.expect("conferido acima");
+                        let layout = brewing_layout(aspect);
+                        let inventory_views: [SlotView; 36] =
+                            self.survival.inventory.slots.map(|s| self.slot_view(s));
+                        let state = self.brewing.get(&pos).copied().unwrap_or_default();
+                        let status = if state.brew_remaining > 0.0 {
+                            format!("PREPARANDO... {:.0}S", state.brew_remaining.ceil())
+                        } else if state.can_brew() {
+                            "Preparando...".to_string()
+                        } else if state.bottles.iter().all(|b| b.is_none()) {
+                            "Coloque garrafas com água".to_string()
+                        } else if state.ingredient.is_none() {
+                            "Falta ingrediente (verruga primeiro)".to_string()
+                        } else if state.fuel_charges == 0
+                            && state.fuel.map(|f| f.item) != Some(ITEM_BLAZE_POWDER)
+                        {
+                            "Falta pó de blaze".to_string()
+                        } else {
+                            "Ingrediente não combina".to_string()
+                        };
+                        build_brewing_ui(
+                            aspect,
+                            &layout,
+                            &inventory_views,
+                            self.slot_view(state.ingredient),
+                            self.slot_view(state.fuel),
+                            state.bottles.map(|b| self.slot_view(b)),
+                            state.progress(),
+                            state.fuel_charges,
+                            &status,
+                            self.cursor_stack.map(|s| self.slot_view(Some(s))),
+                            self.mouse_ndc,
+                        )
+                    } else if self.ui_open && self.furnace_open.is_some() {
+                        let pos = self.furnace_open.expect("conferido acima");
+                        let layout = furnace_layout(aspect);
+                        let inventory_views: [SlotView; 36] =
+                            self.survival.inventory.slots.map(|s| self.slot_view(s));
+                        let furnace = self.furnaces.get(&pos).copied().unwrap_or_default();
+                        build_furnace_ui(
+                            aspect,
+                            &layout,
+                            &inventory_views,
+                            self.slot_view(furnace.input),
+                            self.slot_view(furnace.fuel),
+                            self.slot_view(furnace.output),
+                            furnace.burn_fraction(),
+                            furnace.cook_fraction(),
+                            self.cursor_stack.map(|s| self.slot_view(Some(s))),
+                            self.mouse_ndc,
+                        )
+                    } else if self.creative_inventory_open() {
+                        let layout = creative_layout(aspect);
+                        let filtered = self.creative_filtered();
+                        self.creative_page =
+                            creative_clamp_page(self.creative_page, filtered.len());
+                        let range =
+                            creative_page_range(self.creative_page, filtered.len());
+                        let catalog_views: Vec<SlotView> = filtered[range.clone()]
+                            .iter()
+                            .map(|item| {
+                                self.slot_view(Some(ItemStack::new(
+                                    &self.items,
+                                    *item,
+                                    self.items.max_stack(*item),
+                                )))
+                            })
+                            .collect();
+                        let inventory_views: [SlotView; 36] =
+                            self.survival.inventory.slots.map(|s| self.slot_view(s));
+                        // Nome oficial do item sob o mouse na grade.
+                        let hover_name = match creative_hit_test(&layout, self.mouse_ndc) {
+                            Some(CreativeHit::Catalog(cell)) => filtered
+                                .get(range.start + cell)
+                                .and_then(|item| self.items.get(*item))
+                                .map(|def| nome_exibido(def.name).to_string()),
+                            Some(CreativeHit::Inventory(slot)) => self
+                                .survival
+                                .inventory
+                                .slots
+                                .get(slot)
+                                .copied()
+                                .flatten()
+                                .and_then(|stack| self.items.get(stack.item))
+                                .map(|def| nome_exibido(def.name).to_string()),
+                            _ => None,
+                        };
+                        build_creative_ui(
+                            aspect,
+                            &layout,
+                            &catalog_views,
+                            &inventory_views,
+                            self.cursor_stack.map(|s| self.slot_view(Some(s))),
+                            self.mouse_ndc,
+                            &self.creative_search,
+                            self.creative_search_focused,
+                            self.creative_page,
+                            creative_pages(filtered.len()),
+                            hover_name.as_deref(),
+                        )
+                    } else if self.ui_open {
+                        let layout = inventory_layout(
+                            aspect,
+                            self.craft_grid.width,
+                            self.craft_grid.height,
+                        );
+                        let inventory_views: [SlotView; 36] =
+                            self.survival.inventory.slots.map(|s| self.slot_view(s));
+                        let craft_views: Vec<SlotView> =
+                            self.craft_grid.cells.iter().map(|s| self.slot_view(*s)).collect();
+                        let output = self.slot_view(
+                            self.craft_grid.preview(&self.recipes, &self.items),
+                        );
+                        build_inventory_ui(
+                            aspect,
+                            &layout,
+                            &inventory_views,
+                            &craft_views,
+                            output,
+                            self.cursor_stack.map(|s| self.slot_view(Some(s))),
+                            self.mouse_ndc,
+                        )
+                    } else {
+                        let mut hotbar: [SlotView; 9] = [SlotView::default(); 9];
+                        for (i, slot) in hotbar.iter_mut().enumerate() {
+                            *slot = self.slot_view(self.survival.inventory.slots[i]);
+                            // Criativo com slot vazio mostra a paleta.
+                            if slot.color.is_none() && self.survival.mode.is_creative() {
+                                let c = self
+                                    .world
+                                    .registry
+                                    .get(CREATIVE_PALETTES[self.palette_page][i])
+                                    .face_color(1);
+                                slot.color = Some([c[0], c[1], c[2], 0.55]);
+                                slot.icon = IconKind::Block;
+                                slot.accent = Some([c[0], c[1], c[2], 1.0]);
+                            }
+                        }
+                        let mut hud = build_survival_hud_timed(
+                            aspect,
+                            self.survival.inventory.selected,
+                            hotbar,
+                            self.survival.health,
+                            self.survival.hunger,
+                            if self.breaking.target.is_some() {
+                                Some(self.breaking.progress)
+                            } else {
+                                None
+                            },
+                            self.survival.mode.is_creative(),
+                            self.survival.experience.fraction(),
+                            self.survival.experience.level,
+                            self.start.elapsed().as_secs_f32(),
+                        );
+                        // Bolhas de ar quando a cabeça está submersa.
+                        if self.player.in_water
+                            && !self.survival.mode.is_creative()
+                        {
+                            let air_points =
+                                (self.survival.air_timer / 15.0 * 20.0).clamp(0.0, 20.0);
+                            if air_points < 20.0 {
+                                hud.extend(build_air_hud(aspect, air_points));
+                            }
+                        }
+                        hud
+                    };
+                    if self.debug_open && self.screen == ShellScreen::Playing {
+                        let info = self.debug_info();
+                        hud.extend(build_debug_overlay(aspect, &info.lines()));
+                    }
+                    // Barra do chefe (wither em qualquer dimensão;
+                    // dragão na final).
+                    if self.screen == ShellScreen::Playing && !self.ui_open {
+                        if let Some(boss) = &self.wither {
+                            hud.extend(build_boss_bar(
+                                aspect,
+                                "CHEFE WITHER",
+                                boss.health_fraction(),
+                            ));
+                        } else if self.world.dimension == Dimension::Final {
+                            if let Some(boss) = &self.endgame.boss {
+                                hud.extend(build_boss_bar(
+                                    aspect,
+                                    "DRAGAO DO VAZIO",
+                                    boss.health_fraction(),
+                                ));
+                            }
+                        }
+                    }
+                    // Efeitos de pocao ativos (icone, nome, tempo) e
+                    // barra do gole em andamento.
+                    if self.screen == ShellScreen::Playing && !self.ui_open {
+                        let views: Vec<EffectView> = self
+                            .survival
+                            .effects
+                            .iter()
+                            .map(|effect| EffectView {
+                                color: effect.kind.color(),
+                                amplifier: effect.amplifier,
+                                remaining_secs: effect.remaining,
+                                name: effect.kind.name(),
+                            })
+                            .collect();
+                        if !views.is_empty() {
+                            let blink_on =
+                                (self.start.elapsed().as_secs_f32() * 2.0) as i64 % 2 == 0;
+                            hud.extend(build_effect_hud(aspect, &views, blink_on));
+                        }
+                        if let Some((_, _, remaining)) = self.drink {
+                            let frac = (1.0 - remaining / DRINK_SECS).clamp(0.0, 1.0);
+                            let w = 0.22 / aspect;
+                            crate::hud::push_rect(
+                                &mut hud,
+                                -w,
+                                -0.62,
+                                w,
+                                -0.585,
+                                [0.05, 0.05, 0.08, 0.85],
+                            );
+                            crate::hud::push_rect(
+                                &mut hud,
+                                -w,
+                                -0.62,
+                                -w + 2.0 * w * frac,
+                                -0.585,
+                                [0.72, 0.42, 0.98, 1.0],
+                            );
+                        }
+                    }
+                    let time = self.start.elapsed().as_secs_f32();
+                    let entities = if self.in_title_background() {
+                        Vec::new()
+                    } else {
+                        self.entity_vertices(time)
+                    };
+                    // Céu de verdade (gradiente/sol/lua/estrelas/nuvens)
+                    // só na dimensão principal; infernal/final mantêm a
+                    // cor fixa da dimensão como fundo.
+                    let sky_uniforms = if self.world.dimension == Dimension::Overworld {
+                        let forward = look_dir.normalized();
+                        let right = forward
+                            .cross(Vec3::new(0.0, 1.0, 0.0))
+                            .normalized();
+                        let up = right.cross(forward);
+                        let overcast = self.weather.darkness().clamp(0.0, 1.0);
+                        let coverage = (settings.cloud_amount
+                            + overcast * 0.45)
+                            .clamp(0.0, 1.0);
+                        let horizon = self.day.horizon_color();
+                        let zenith = self.day.zenith_color();
+                        let sun_c = self.day.sun_color();
+                        let cloud_c = self.day.cloud_color();
+                        let sun_vis =
+                            (self.day.sun_elevation() * 4.0 + 0.35).clamp(0.0, 1.0)
+                                * (1.0 - overcast * 0.85);
+                        Some(SkyUniforms {
+                            cam_right: [right.x, right.y, right.z, aspect],
+                            cam_up: [
+                                up.x,
+                                up.y,
+                                up.z,
+                                (self.settings.fov_deg.to_radians() / 2.0).tan(),
+                            ],
+                            cam_forward: [forward.x, forward.y, forward.z, time],
+                            sun_dir: [sun_dir.x, sun_dir.y, sun_dir.z, coverage],
+                            horizon_color: [sky[0], sky[1], sky[2], sun_vis],
+                            zenith_color: [
+                                zenith[0] * (sky[0] / horizon[0].max(0.05)).min(1.2),
+                                zenith[1] * (sky[1] / horizon[1].max(0.05)).min(1.2),
+                                zenith[2] * (sky[2] / horizon[2].max(0.05)).min(1.2),
+                                self.day.star_amount() * (1.0 - overcast),
+                            ],
+                            sun_color: [sun_c[0], sun_c[1], sun_c[2], 1.0],
+                            cloud_color: [
+                                cloud_c[0],
+                                cloud_c[1],
+                                cloud_c[2],
+                                self.day.cloud_alpha(overcast),
+                            ],
+                            ambience: [
+                                (self.amb_ms % crate::ambience::ANO_MS) as f32
+                                    / crate::ambience::ANO_MS as f32,
+                                self.amb_env.neblina,
+                                self.amb_env.vento[0] * 0.12,
+                                self.amb_env.vento[1] * 0.12,
+                            ],
+                        })
+                    } else {
+                        None
+                    };
+                    // Mão/item em primeira pessoa (só jogando, sem UI).
+                    let (viewmodel_verts, viewmodel_uniforms) =
+                        if self.screen == ShellScreen::Playing && !self.ui_open {
+                            self.viewmodel_vertices(aspect, time)
+                        } else {
+                            (Vec::new(), uniforms)
+                        };
+                    let cpu_hud_ms = t_hud.elapsed().as_secs_f32() * 1000.0;
+                    let t_draw = Instant::now();
+                    if let Some(gfx) = &mut self.gfx {
+                        self.last_draw = gfx.draw(
+                            &uniforms,
+                            shadow_enabled,
+                            shadow_redraw,
+                            visible.as_ref().map(|rc| &**rc),
+                            sky,
+                            eye,
+                            &hud,
+                            &entities,
+                            sky_uniforms.as_ref(),
+                            &viewmodel_verts,
+                            &viewmodel_uniforms,
+                        );
+                        gfx.window.request_redraw();
+                    }
+                    let cpu_draw_ms = t_draw.elapsed().as_secs_f32() * 1000.0;
+                    self.cpu_stages
+                        .record(cpu_update_ms, cpu_stream_ms, cpu_hud_ms, cpu_draw_ms);
+                    // Carregamento: a tela já desenhou; agora executa
+                    // abrir/criar mundo (ou volta da dimensão).
+                    self.shell_after_draw();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn device_event(&mut self, _event_loop: &ActiveEventLoop, _id: DeviceId, event: DeviceEvent) {
+        if let DeviceEvent::MouseMotion { delta: (dx, dy) } = event {
+            if self.grabbed && self.screen == ShellScreen::Playing {
+                let sens = 0.0025 * self.settings.sensitivity;
+                let dy = if self.settings.invert_y { -dy } else { dy };
+                self.player.yaw -= dx as f32 * sens;
+                self.player.pitch = (self.player.pitch - dy as f32 * sens).clamp(-1.54, 1.54);
+            }
+        }
+    }
+}
+
+/// Letra/dígito de uma tecla física, para o campo de nome da bigorna
+/// (fonte bitmap sem acento: só A-Z, 0-9 e espaço).
+fn key_char(code: KeyCode) -> Option<char> {
+    use KeyCode::*;
+    Some(match code {
+        KeyA => 'A', KeyB => 'B', KeyC => 'C', KeyD => 'D', KeyE => 'E',
+        KeyF => 'F', KeyG => 'G', KeyH => 'H', KeyI => 'I', KeyJ => 'J',
+        KeyK => 'K', KeyL => 'L', KeyM => 'M', KeyN => 'N', KeyO => 'O',
+        KeyP => 'P', KeyQ => 'Q', KeyR => 'R', KeyS => 'S', KeyT => 'T',
+        KeyU => 'U', KeyV => 'V', KeyW => 'W', KeyX => 'X', KeyY => 'Y',
+        KeyZ => 'Z',
+        Digit0 => '0', Digit1 => '1', Digit2 => '2', Digit3 => '3',
+        Digit4 => '4', Digit5 => '5', Digit6 => '6', Digit7 => '7',
+        Digit8 => '8', Digit9 => '9',
+        _ => return None,
+    })
+}
+
+pub fn run() -> Result<(), String> {
+    crate::diag::set_stage("event loop: criando");
+    let event_loop = EventLoop::new().map_err(|e| format!("criar event loop: {e}"))?;
+    event_loop.set_control_flow(ControlFlow::Poll);
+    crate::diag::set_stage("app: construindo estado inicial (mundo, audio, casca)");
+    let mut app = App::new();
+    crate::diag::set_stage("event loop: rodando (janela deve abrir agora)");
+    event_loop
+        .run_app(&mut app)
+        .map_err(|e| format!("rodar aplicacao: {e}"))?;
+    if let Some(message) = app.startup_error.take() {
+        return Err(message);
+    }
+    crate::diag::info("event loop encerrado sem erro de inicializacao");
+    Ok(())
+}

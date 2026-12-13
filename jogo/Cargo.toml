@@ -1,0 +1,61 @@
+[package]
+name = "jogo-voxel-david"
+version = "0.1.0"
+edition = "2021"
+description = "TechCraft: jogo voxel offline, singleplayer, em Rust, otimizado para o PC do David"
+license = "LicenseRef-Proprietary"
+default-run = "jogo-voxel-david"
+
+[lib]
+name = "jogo_voxel"
+path = "src/lib.rs"
+
+[[bin]]
+name = "jogo-voxel-david"
+path = "src/main.rs"
+
+[features]
+default = []
+# Janela + GPU. O núcleo (mundo, física, meshing, save) não depende disto,
+# então `cargo test` roda rápido e sem GPU em qualquer máquina.
+render = ["dep:winit", "dep:wgpu", "dep:bytemuck", "dep:pollster"]
+# Áudio procedural (síntese própria, sem arquivo de som). A saída de
+# verdade usa cpal/WASAPI e só existe no Windows: fora dele a feature
+# compila como silêncio, sem exigir ALSA/headers. O pacote Windows é
+# compilado com `--features render,audio`.
+audio = ["dep:cpal"]
+
+[dependencies]
+# Decodificador Vorbis (.ogg) puro em Rust, para os sons externos
+# locais (src/soundpack.rs). Dependência normal, fora da feature
+# `audio`, de propósito: é leve (ogg + byteorder + tinyvec), compila
+# e testa headless sem dispositivo, e cross-compila para
+# x86_64-pc-windows-gnu (verificado). A feature `audio` continua
+# sendo só a saída cpal/WASAPI no Windows.
+lewton = "0.10"
+# Atualizador automático (src/updater.rs): HTTPS via rustls com
+# raízes webpki embutidas, sem OpenSSL. default-features=false corta
+# gzip/charset/cookies/json (manifesto e exe vão crus; JSON e SHA-256
+# são próprios). Cross-compila para x86_64-pc-windows-gnu
+# (verificado 2026-12-12: ring compila com o mingw do ambiente).
+ureq = { version = "2", default-features = false, features = ["tls"] }
+winit = { version = "0.30", optional = true }
+wgpu = { version = "22", optional = true }
+bytemuck = { version = "1", features = ["derive"], optional = true }
+pollster = { version = "0.4", optional = true }
+
+[target.'cfg(windows)'.dependencies]
+# Só Windows: WASAPI via cpal, sem instalação extra para o David.
+cpal = { version = "0.15", optional = true }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "unwind" # unwind: main captura panic, grava no jogo.log e mostra erro amigavel em vez de fechar calado
+strip = false # simbolos ficam: backtrace legivel no jogo.log se der panic
+debug = 0 # sem tabelas de linha: .exe nao incha (59 MB com debug=1); panic ja grava arquivo:linha
+
+[dev-dependencies]
+# Só para o teste que valida os shaders WGSL sem GPU (mesma versão do wgpu).
+naga = { version = "22", features = ["wgsl-in"] }
