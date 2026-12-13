@@ -1006,9 +1006,11 @@ pub struct ContextoParticulas<'a> {
     pub spray_ancora: Option<[f32; 3]>,
     /// Y do solo sob o centro (respingo nasce nele).
     pub altura_solo: f32,
-    /// Âncoras de copa (centros de blocos de folhas reais ao redor).
-    /// Folha cai delas; pólen/vaga-lume rondam elas.
-    pub copas: &'a [[f32; 3]],
+    /// Âncoras de copa: voxel inteiro [x, y, z] de folhas reais com
+    /// ar imediatamente abaixo, só de chunks carregados (contrato
+    /// do PR #8). Folha nasce dentro da projeção X/Z do voxel e cai
+    /// dele; pólen/vaga-lume rondam o centro. Lista vazia = dose 0.
+    pub copas: &'a [[i32; 3]],
 }
 impl Default for ContextoParticulas<'_> {
     fn default() -> Self {
@@ -1079,7 +1081,11 @@ pub fn particulas(
 
     let mut escritas = 0;
     for (ti, tipo) in TipoParticula::TODOS.iter().enumerate() {
-        let quantidade = (tipo.teto() as f32 * doses[ti].clamp(0.0, 1.0)).round() as usize;
+        let mut quantidade = (tipo.teto() as f32 * doses[ti].clamp(0.0, 1.0)).round() as usize;
+        if *tipo == TipoParticula::Folha {
+            // Contrato PR #8: no máximo 4 folhas por âncora.
+            quantidade = quantidade.min(4 * ctx.copas.len());
+        }
         for i in 0..quantidade {
             if escritas >= saida.len() {
                 return escritas;
@@ -1138,7 +1144,7 @@ fn particula(
     let vento = ctx.vento;
 
     // Âncora de copa desta partícula/ciclo (folha, vaga-lume, pólen).
-    let copa = |tag: u64| -> Option<[f32; 3]> {
+    let copa = |tag: u64| -> Option<[i32; 3]> {
         if ctx.copas.is_empty() {
             None
         } else {
@@ -1146,37 +1152,52 @@ fn particula(
             Some(ctx.copas[i.min(ctx.copas.len() - 1)])
         }
     };
+    // Folha: rodízio por índice (girando a cada ciclo) garante o
+    // teto de 4 por âncora de verdade — sorteio livre aglomerava
+    // até 40 numa âncora só (revisão do dot na v14).
+    let copa_folha = |indice: usize, ciclo: f64| -> Option<[i32; 3]> {
+        if ctx.copas.is_empty() {
+            None
+        } else {
+            let giro = (ciclo as i64).rem_euclid(ctx.copas.len() as i64) as usize;
+            Some(ctx.copas[(indice + giro) % ctx.copas.len()])
+        }
+    };
+    let centro_copa = |v: [i32; 3]| [v[0] as f32 + 0.5, v[1] as f32 + 0.5, v[2] as f32 + 0.5];
 
     let (pos, vel, tamanho, alfa) = match tipo {
         TipoParticula::Folha => {
-            // Nasce NA copa (bloco de folhas real), solta da borda
-            // inferior e cai balançando até o chão — nunca no céu.
-            let ancora = copa(10)?;
-            let x0 = ancora[0] + (u(1) - 0.5) * 2.4;
-            let z0 = ancora[2] + (u(2) - 0.5) * 2.4;
-            let y0 = ancora[1] - 0.4 - u(3) * 1.2;
+            // Nasce DENTRO da projeção X/Z do voxel de folhas, logo
+            // abaixo da face inferior (ar garantido pelo contrato),
+            // e cai balançando — nunca no céu nem fora da copa ao
+            // nascer (98/112 fora na v14, revisão do dot).
+            let voxel = copa_folha(indice, ciclo)?;
+            let x0 = voxel[0] as f32 + 0.05 + u(1) * 0.9;
+            let z0 = voxel[2] as f32 + 0.05 + u(2) * 0.9;
+            let y0 = voxel[1] as f32 - 0.05 - u(3) * 0.25;
             let balanco = (idade * (1.6 + u(4)) + u(5) * tau).sin();
-            // Deriva total limitada: sem teto, vento forte (9+) por
-            // ~6 s de vida carregava a folha 6-8 blocos da copa, na
-            // altura da copa e caindo devagar — folha no céu longe
-            // de árvore (captura do David). Folha fica sob a copa:
-            // deslocamento horizontal ≤ 2,2 da âncora, sempre abaixo.
-            let dx = (x0 - ancora[0] + vento[0] * 0.12 * idade + balanco * 0.6)
-                .clamp(-2.2, 2.2);
-            let dz = (z0 - ancora[2] + vento[1] * 0.12 * idade
-                + (idade * 1.3 + u(7) * tau).cos() * 0.6)
-                .clamp(-2.2, 2.2);
+            // Deriva cresce com a idade e tem teto: folha recém-
+            // nascida fica sob o voxel; depois deriva no máximo
+            // ~1,6 bloco do centro da âncora, sempre abaixo dela.
+            let rampa = (idade / 2.5).min(1.0).powi(2);
+            let cx = voxel[0] as f32 + 0.5;
+            let cz = voxel[2] as f32 + 0.5;
+            let dx = (x0 - cx + (vento[0] * 0.10 * idade + balanco * 0.5) * rampa)
+                .clamp(-1.6, 1.6);
+            let dz = (z0 - cz + (vento[1] * 0.10 * idade
+                + (idade * 1.3 + u(7) * tau).cos() * 0.5) * rampa)
+                .clamp(-1.6, 1.6);
             let pos = [
-                ancora[0] + dx,
+                cx + dx,
                 y0 - idade * (0.35 + 0.35 * u(6)),
-                ancora[2] + dz,
+                cz + dz,
             ];
-            let vel = [vento[0] * 0.12 + balanco, -0.5, vento[1] * 0.12];
+            let vel = [vento[0] * 0.10 + balanco * rampa, -0.5, vento[1] * 0.10];
             (pos, vel, 0.10 + 0.06 * u(8), 0.9 * fade_vida)
         }
         TipoParticula::VagaLume => {
             // Voo errante baixo ao redor de uma copa + piscar próprio.
-            let ancora = copa(10)?;
+            let ancora = centro_copa(copa(10)?);
             let x0 = ancora[0] + (u(1) - 0.5) * 6.0;
             let z0 = ancora[2] + (u(2) - 0.5) * 6.0;
             let y0 = (ancora[1] - 2.5 - u(3) * 2.0).max(ctx.altura_solo + 0.5);
@@ -1210,7 +1231,7 @@ fn particula(
         TipoParticula::Polen => {
             // Flutua devagar na luz ao redor de uma copa (não na
             // altura do olho em céu aberto), deriva fraca com o vento.
-            let ancora = copa(10)?;
+            let ancora = centro_copa(copa(10)?);
             let x0 = ancora[0] + (u(1) - 0.5) * 5.0;
             let z0 = ancora[2] + (u(2) - 0.5) * 5.0;
             // Nunca acima da copa (antes subia até +1,5 dela: pólen
@@ -1620,8 +1641,8 @@ mod testes {
 
     /// Copas de teste ao redor da origem (folha/pólen/vaga-lume só
     /// nascem em copa real desde a correção pós-v12).
-    const COPAS_TESTE: [[f32; 3]; 4] =
-        [[2.0, 137.0, 1.0], [-4.0, 138.0, 3.0], [6.0, 136.0, -5.0], [-2.0, 137.0, -6.0]];
+    const COPAS_TESTE: [[i32; 3]; 4] =
+        [[2, 137, 1], [-4, 138, 3], [6, 136, -5], [-2, 137, -6]];
 
     #[test]
     fn particulas_teto_por_tipo_e_total() {
@@ -1755,14 +1776,54 @@ mod testes {
                 }
                 folhas += 1;
                 let sob_copa = COPAS_TESTE.iter().any(|c| {
-                    p.pos[1] < c[1]
-                        && (p.pos[0] - c[0]).abs() <= 2.21
-                        && (p.pos[2] - c[2]).abs() <= 2.21
+                    p.pos[1] < c[1] as f32
+                        && (p.pos[0] - (c[0] as f32 + 0.5)).abs() <= 1.61
+                        && (p.pos[2] - (c[2] as f32 + 0.5)).abs() <= 1.61
                 });
                 assert!(sob_copa, "folha fora de copa: pos={:?} ms={ms}", p.pos);
             }
         }
         assert!(folhas > 100, "teste precisa de folhas de verdade: {folhas}");
+    }
+
+
+    #[test]
+    fn folha_contrato_pr8_teto_e_nascimento_no_voxel() {
+        // Regressão da revisão do dot na v14: 1 âncora com dose
+        // máxima gerava até 40 folhas (contrato: 4) e 98/112
+        // recém-nascidas fora da projeção X/Z do voxel.
+        let uma = [[3, 140, -2]];
+        let ctx = ContextoParticulas {
+            vento: [10.0, 6.0], solar: 1.0, umidade: 0.2,
+            vegetacao: 1.0, altura_solo: 131.0, copas: &uma,
+            ..ContextoParticulas::default()
+        };
+        let mut buffer = vec![Particula::default(); MAX_PARTICULAS];
+        for passo in 0..60u64 {
+            let ms = 8_000_000 + passo * 733;
+            let n = particulas(7, ms, [3.0, 139.0, -2.0], &ctx, &mut buffer);
+            let folhas: Vec<_> = buffer[..n].iter()
+                .filter(|p| p.tipo == TipoParticula::Folha).collect();
+            assert!(folhas.len() <= 4, "teto por âncora: {} folhas", folhas.len());
+            for f in &folhas {
+                // Recém-nascida (fase < 0,15): dentro da projeção
+                // X/Z do voxel e logo abaixo dele.
+                if f.fase < 0.15 {
+                    assert!((3.0..4.0).contains(&f.pos[0])
+                        && (-2.0..-1.0).contains(&f.pos[2]),
+                        "nascimento fora do voxel: {:?} fase {}", f.pos, f.fase);
+                    assert!(f.pos[1] < 140.0 && f.pos[1] > 138.5,
+                        "nascimento longe da face inferior: {:?}", f.pos);
+                }
+            }
+        }
+        // 40 âncoras: teto global de folha continua 160 e nenhuma
+        // âncora passa de 4 (rodízio equilibrado).
+        let muitas: Vec<[i32; 3]> = (0..40).map(|i| [i * 3 - 60, 140, (i % 7) * 3 - 9]).collect();
+        let ctx2 = ContextoParticulas { copas: &muitas, ..ctx };
+        let n = particulas(7, 8_000_000, [0.0, 139.0, 0.0], &ctx2, &mut buffer);
+        let folhas = buffer[..n].iter().filter(|p| p.tipo == TipoParticula::Folha).count();
+        assert!(folhas <= 160, "teto global: {folhas}");
     }
 
     #[test]

@@ -201,7 +201,7 @@ fn main() {
                 umidade: 0.8,
                 vegetacao: 0.9,
                 altura_solo: 300.0,
-                copas: &[[2.0, 305.0, 1.0], [-6.0, 306.0, 3.0], [8.0, 304.0, -4.0]],
+                copas: &[[2, 305, 1], [-6, 306, 3], [8, 304, -4]],
                 ..Default::default()
             };
             let mut buf = vec![Particula::default(); MAX_PARTICULAS];

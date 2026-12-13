@@ -1878,7 +1878,7 @@ struct App {
     /// Âncoras de copa reais (blocos de folhas) ao redor do jogador,
     /// varridas a 4 Hz no amb_tick: folha/pólen/vaga-lume nascem
     /// nelas, nunca em céu aberto (correção pós-v12).
-    amb_copas: Vec<[f32; 3]>,
+    amb_copas: Vec<[i32; 3]>,
     /// Relógio da varredura de caldeirões na chuva.
     cauldron_timer: f32,
     /// Posição do último raio (para desenhar o clarão/bolt).
@@ -5909,21 +5909,26 @@ impl App {
             redor[i] = aberto(px + dx, ey + 1, pz + dz);
         }
         self.amb_mistura = crate::ambience::mistura_abrigo(crate::ambience::SondasAbrigo { acima, redor: &redor });
-        // Copas reais ao redor (grade de 3 blocos, raio 24, folha
-        // mais alta de cada coluna perto da altura do olho): é a
-        // âncora das partículas de folha/pólen/vaga-lume. Voando
-        // alto sem copa no alcance, a lista esvazia e elas somem.
+        // Âncoras de copa conforme o contrato do PR #8: voxel
+        // inteiro de folhas com AR imediatamente abaixo, só de
+        // chunk carregado, varrido a 4 Hz e substituído por
+        // inteiro a cada coleta — âncora removida ou descarregada
+        // não sobrevive até o tick seguinte. Grade de 3 blocos,
+        // raio 24, perto da altura do olho: voando alto sem copa
+        // no alcance, a lista esvazia e a folha some do céu.
         self.amb_copas.clear();
         for dz in (-24..=24).step_by(3) {
             for dx in (-24..=24).step_by(3) {
+                let (x, z) = (px + dx, pz + dz);
+                if !self.world.contains_chunk(ChunkPos::from_world(x, z)) {
+                    continue;
+                }
                 for y in (ey - 18..=ey + 18).rev() {
-                    let id = self.world.get_block(IVec3::new(px + dx, y, pz + dz));
-                    if crate::block::is_leaves(id) {
-                        self.amb_copas.push([
-                            (px + dx) as f32 + 0.5,
-                            y as f32 + 0.5,
-                            (pz + dz) as f32 + 0.5,
-                        ]);
+                    let id = self.world.get_block(IVec3::new(x, y, z));
+                    if crate::block::is_leaves(id)
+                        && self.world.get_block(IVec3::new(x, y - 1, z)).is_air()
+                    {
+                        self.amb_copas.push([x, y, z]);
                         break;
                     }
                 }

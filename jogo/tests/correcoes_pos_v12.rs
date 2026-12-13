@@ -141,7 +141,7 @@ fn folha_so_nasce_em_copa_e_cai() {
         "particula de vegetacao nasceu sem copa"
     );
     // Com copas: folha nasce junto de uma âncora e abaixo do topo.
-    let copas = [[2.0, 138.0, 1.0], [-5.0, 139.0, 4.0], [7.0, 137.0, -6.0]];
+    let copas = [[2, 138, 1], [-5, 139, 4], [7, 137, -6]];
     let ctx = ContextoParticulas { copas: &copas, ..base };
     let mut total_folhas = 0;
     for passo in 0..20u64 {
@@ -152,10 +152,10 @@ fn folha_so_nasce_em_copa_e_cai() {
             }
             total_folhas += 1;
             let perto = copas.iter().any(|c| {
-                (p.pos[0] - c[0]).abs() < 6.0
-                    && (p.pos[2] - c[2]).abs() < 6.0
-                    && p.pos[1] <= c[1] + 0.5
-                    && p.pos[1] > c[1] - 6.0
+                (p.pos[0] - (c[0] as f32 + 0.5)).abs() <= 1.61
+                    && (p.pos[2] - (c[2] as f32 + 0.5)).abs() <= 1.61
+                    && p.pos[1] < c[1] as f32
+                    && p.pos[1] > c[1] as f32 - 6.0
             });
             assert!(perto, "folha longe de qualquer copa: {:?}", p.pos);
             assert!(p.tamanho <= 0.17, "folha gigante: {}", p.tamanho);
