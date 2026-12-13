@@ -1041,7 +1041,57 @@ pub fn invalidar_copas(
     edicoes: &[[i32; 3]],
     descarregados: &[[i32; 2]],
 ) {
-    if edicoes.is_empty() && descarregados.is_empty() {
+    if copas.is_empty() || (edicoes.is_empty() && descarregados.is_empty()) {
+        return;
+    }
+    // Custo (revisão do dot na v14): copas <= 289 (grade 17x17 da
+    // coleta) e edições <= 16384 (teto do registro do mundo). A
+    // varredura copas x edições chegaria a ~4,7 milhões de
+    // comparações num lote de fluidos; acima do limiar, conjuntos
+    // hash tornam o custo linear em copas + edições. Abaixo dele,
+    // a varredura direta evita alocar.
+    if edicoes.len() + descarregados.len() > 32 {
+        use std::collections::HashSet;
+        // Conjunto pequeno do lado das copas (<= 289 âncoras +
+        // ar abaixo de cada uma) e varredura das edições contra
+        // ele: linear em copas + edições, sem montar conjunto
+        // das 16384 edições possíveis.
+        #[derive(Default)]
+        struct HashRapido(u64);
+        impl std::hash::Hasher for HashRapido {
+            fn finish(&self) -> u64 { self.0 }
+            fn write(&mut self, bytes: &[u8]) {
+                for &b in bytes { self.write_u64(b as u64); }
+            }
+            fn write_i32(&mut self, n: i32) { self.write_u64(n as u32 as u64); }
+            fn write_u64(&mut self, n: u64) {
+                self.0 = (self.0 ^ n).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+                self.0 ^= self.0 >> 29;
+            }
+        }
+        type Conjunto<T> = HashSet<T, std::hash::BuildHasherDefault<HashRapido>>;
+        // Posição sensível -> índice da âncora que ela mata.
+        let mut sensiveis: std::collections::HashMap<[i32; 3], usize,
+            std::hash::BuildHasherDefault<HashRapido>> =
+            std::collections::HashMap::with_capacity_and_hasher(copas.len() * 2, Default::default());
+        for (i, ancora) in copas.iter().enumerate() {
+            sensiveis.insert(*ancora, i);
+            sensiveis.insert([ancora[0], ancora[1] - 1, ancora[2]], i);
+        }
+        let chunks: Conjunto<[i32; 2]> = descarregados.iter().copied().collect();
+        let mut morta = vec![false; copas.len()];
+        for e in edicoes {
+            if let Some(&i) = sensiveis.get(e) {
+                morta[i] = true;
+            }
+        }
+        let mut i = 0;
+        copas.retain(|ancora| {
+            let viva = !morta[i]
+                && !chunks.contains(&[ancora[0].div_euclid(16), ancora[2].div_euclid(16)]);
+            i += 1;
+            viva
+        });
         return;
     }
     copas.retain(|ancora| {
@@ -1964,6 +2014,90 @@ mod testes {
         let mut neg = vec![[-1, 140, -1], [-17, 140, 0]];
         invalidar_copas(&mut neg, &[], &[[-1, -1]]);
         assert_eq!(neg, vec![[-17, 140, 0]]);
+    }
+
+    #[test]
+    fn edicao_entre_tick_e_desenho_e_troca_de_save() {
+        // Revalidação do dot em f1ad053: drenar só no amb_tick
+        // deixava edição feita durante o update (depois do tick,
+        // antes do desenho) emitindo neste frame; e trocar de
+        // save/mundo novo mantinha âncoras do mundo anterior.
+        // Sequência real com o World: coleta -> edição no update
+        // -> drenagem pré-partículas -> desenho sem folha morta;
+        // depois, troca de save limpa a lista e nada emite.
+        use crate::block::{AIR, LEAVES, STONE};
+        use crate::math::IVec3;
+        use crate::world::{MudancaMundo, World};
+        let mut world = World::new(7);
+        let quebrada = [0, 140, 0];
+        let tapada = [30, 140, 0];
+        let controle = [45, 140, 0];
+        for c in [quebrada, tapada, controle] {
+            world.set_block(IVec3::new(c[0], c[1], c[2]), LEAVES);
+        }
+        let _ = world.drenar_mudancas(); // coleta do tick
+        let mut copas = vec![quebrada, tapada, controle];
+        // Update, depois do amb_tick: quebra uma folha e tapa o
+        // ar abaixo da outra.
+        world.set_block(IVec3::new(quebrada[0], quebrada[1], quebrada[2]), AIR);
+        world.set_block(IVec3::new(tapada[0], tapada[1] - 1, tapada[2]), STONE);
+        // Drenagem após o update, antes das partículas.
+        let (mudancas, estourou) = world.drenar_mudancas();
+        assert!(!estourou && mudancas.len() == 2);
+        let edicoes: Vec<[i32; 3]> = mudancas.iter().filter_map(|m| match m {
+            MudancaMundo::Edicao(p) => Some([p.x, p.y, p.z]),
+            _ => None,
+        }).collect();
+        invalidar_copas(&mut copas, &edicoes, &[]);
+        assert_eq!(copas, vec![controle], "edição no update mata no mesmo frame");
+        // Troca de save / mundo novo: lista limpa, zero folha.
+        copas.clear();
+        let ctx = ContextoParticulas {
+            vento: [0.0, 0.0], solar: 1.0, umidade: 0.2,
+            vegetacao: 1.0, altura_solo: 131.0, copas: &copas,
+            ..ContextoParticulas::default()
+        };
+        let mut buffer = vec![Particula::default(); MAX_PARTICULAS];
+        for passo in 0..40u64 {
+            let n = particulas(7, 9_000_000 + passo * 397, [22.0, 139.0, 0.0], &ctx, &mut buffer);
+            assert!(buffer[..n].iter().all(|p| p.tipo != TipoParticula::Folha),
+                "save novo emitiu folha de âncora do mundo anterior");
+        }
+    }
+
+    #[test]
+    fn invalidar_copas_custo_linear_no_pior_caso() {
+        // Pior caso real: 289 copas (grade 17x17) x 16384 edições
+        // (teto do registro). O caminho hash tem de acertar o
+        // mesmo resultado da varredura e ficar muito abaixo do
+        // orçamento de frame mesmo repetido.
+        let mut copas: Vec<[i32; 3]> = Vec::new();
+        for dz in 0..17 {
+            for dx in 0..17 {
+                copas.push([dx * 3 - 24, 140, dz * 3 - 24]);
+            }
+        }
+        assert_eq!(copas.len(), 289);
+        // Edições longe de tudo, mais três fatais: na âncora, no
+        // ar abaixo e um chunk descarregado.
+        let mut edicoes: Vec<[i32; 3]> = (0..16381)
+            .map(|i| [1000 + (i % 128), 200, 1000 + (i / 128)])
+            .collect();
+        edicoes.push(copas[0]);
+        edicoes.push([copas[1][0], copas[1][1] - 1, copas[1][2]]);
+        let inicio = std::time::Instant::now();
+        let mut resultado = copas.clone();
+        for _ in 0..20 {
+            resultado = copas.clone();
+            invalidar_copas(&mut resultado, &edicoes, &[[8, 8]]);
+        }
+        let por_chamada = inicio.elapsed() / 20;
+        println!("invalidar_copas pior caso: {por_chamada:?}/chamada");
+        assert!(!resultado.contains(&copas[0]) && !resultado.contains(&copas[1]));
+        assert!(resultado.iter().all(|c| [c[0].div_euclid(16), c[2].div_euclid(16)] != [8, 8]));
+        assert!(resultado.len() < copas.len() && resultado.len() > 200);
+        assert!(por_chamada < std::time::Duration::from_millis(2),
+            "custo estourou: {por_chamada:?}");
     }
 
     #[test]

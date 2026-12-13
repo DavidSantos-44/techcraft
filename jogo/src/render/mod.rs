@@ -5492,7 +5492,9 @@ impl App {
     /// (troca de dimensão e carregar save).
     fn reset_streaming_around_player(&mut self) {
         // Nova época: geração/mesh ainda em voo da dimensão anterior
-        // (ou do save anterior) são descartadas ao chegar.
+        // (ou do save anterior) são descartadas ao chegar. Âncoras
+        // de copa idem: são coordenadas do mundo/dimensão anterior.
+        self.amb_copas.clear();
         self.stream_epoch = self.stream_epoch.wrapping_add(1);
         self.streamer = ChunkStreamer::new(StreamConfig {
             radius: self.config.radius,
@@ -5885,14 +5887,17 @@ impl App {
     /// determinísticas substituem o sorteio global), deriva o estado
     /// de clima que o resto do jogo consome, mede o abrigo por sondas
     /// e avança superfícies molhadas/neve dos chunks próximos.
-    fn amb_tick(&mut self, dt: f32) {
-        // Invalidação imediata das âncoras de copa (revisão do dot
-        // na v14): a coleta é a 4 Hz, mas folha quebrada, ar
-        // abaixo tapado ou chunk descarregado não pode emitir até
-        // o próximo tick. Drena as mudanças do mundo a cada frame
-        // e invalida só as entradas afetadas, sem segunda
-        // varredura. Estouro do registro descarta a lista inteira;
-        // a coleta do tick seguinte repovoa.
+    /// Invalidação imediata das âncoras de copa (revisões do dot
+    /// na v14): a coleta é a 4 Hz, mas folha quebrada, ar abaixo
+    /// tapado ou chunk descarregado não pode emitir até o próximo
+    /// tick. Drena as mudanças do mundo e invalida só as entradas
+    /// afetadas, sem segunda varredura. Estouro do registro
+    /// descarta a lista inteira; a coleta do tick seguinte repovoa.
+    /// Chamado no amb_tick E de novo após o update, antes de gerar
+    /// as partículas do desenho: edição feita durante o update
+    /// (quebrar/colocar bloco, fluido, mob) também mata a âncora
+    /// no mesmo frame, não só no seguinte.
+    fn amb_drenar_mudancas(&mut self) {
         let (mudancas, estourou) = self.world.drenar_mudancas();
         if estourou {
             self.amb_copas.clear();
@@ -5909,6 +5914,10 @@ impl App {
             }
             crate::ambience::invalidar_copas(&mut self.amb_copas, &edicoes, &descarregados);
         }
+    }
+
+    fn amb_tick(&mut self, dt: f32) {
+        self.amb_drenar_mudancas();
         if self.world.dimension != Dimension::Overworld {
             self.amb_copas.clear();
             return;
@@ -6125,6 +6134,10 @@ impl App {
             Ok(loaded) => {
                 self.base_seed = loaded.base_seed;
                 self.world = loaded.world;
+                // Âncoras de copa são do mundo anterior: fora, sem
+                // emitir uma folha sequer no save novo. A coleta a
+                // 4 Hz repovoa a partir do mundo carregado.
+                self.amb_copas.clear();
                 // Inativas do save + as que faltarem nascem novas da
                 // seed derivada (save antigo sem a dimensão final).
                 self.inactive = loaded
@@ -9493,6 +9506,9 @@ impl ApplicationHandler for App {
                         }
                     }
                     let time = self.start.elapsed().as_secs_f32();
+                    // Edição entre o amb_tick e o desenho morre aqui,
+                    // antes de qualquer partícula deste frame.
+                    self.amb_drenar_mudancas();
                     let entities = if self.in_title_background() {
                         Vec::new()
                     } else {

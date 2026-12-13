@@ -552,6 +552,8 @@ impl App {
     fn new_game(&mut self, seed: u64, mode: GameMode) {
         self.base_seed = seed;
         self.world = World::new(seed);
+        // Âncoras de copa do mundo anterior não emitem no novo.
+        self.amb_copas.clear();
         self.inactive = vec![
             DimensionState::new(seed, Dimension::Infernal),
             DimensionState::new(seed, Dimension::Final),
