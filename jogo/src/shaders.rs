@@ -300,24 +300,23 @@ fn sample_atlas(uv: vec2<f32>, layer: u32, grad_x: vec2<f32>, grad_y: vec2<f32>)
 
 @fragment
 fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
-    // Vidro/gelo/farol: so a face da frente. O passe translucido nao
-    // tem cull (a agua precisa do verso), entao sem isto o fundo do
-    // cubo de vidro desenhava por cima da frente, dobrando o alpha e
-    // virando a "faixa cinza" das fotos. Tiles: vidro 9, gelo 150,
-    // farol 232/233.
-    if (!front_facing && (in.tile == 9u || in.tile == 150u || in.tile == 232u || in.tile == 233u)) {
-        discard;
-    }
-    let time = u.sun_dir.w;
-    // Derivadas no fluxo uniforme, antes de qualquer branch/discard:
-    // translacao de UV (agua/portal) nao muda derivada.
     let tile_id = in.tile & 65535u;
     let current = (in.tile >> 16u) & 15u;
     // No topo da água, UV em X/Z mundo tanto no greedy quanto
     // nas caixas inclinadas; direção e fase não giram na costura.
     let base_uv = select(in.uv, in.world_pos.xz, tile_id == 11u && in.normal.y > 0.5);
+    // Derivadas no fluxo uniforme, antes de qualquer branch/discard.
     let grad_x = dpdx(base_uv);
     let grad_y = dpdy(base_uv);
+    // Vidro/gelo/farol: so a face da frente. O passe translucido nao
+    // tem cull (a agua precisa do verso), entao sem isto o fundo do
+    // cubo de vidro desenhava por cima da frente, dobrando o alpha e
+    // virando a "faixa cinza" das fotos. Tiles: vidro 9, gelo 150,
+    // farol 232/233.
+    if (!front_facing && (tile_id == 9u || tile_id == 150u || tile_id == 232u || tile_id == 233u)) {
+        discard;
+    }
+    let time = u.sun_dir.w;
     var sample_uv = base_uv;
     var water_pos = in.world_pos.xz;
     // Interior do portal (tiles 76/130): UV deslizando = redemoinho.
