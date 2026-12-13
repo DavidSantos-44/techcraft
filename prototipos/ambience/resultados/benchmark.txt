@@ -1,0 +1,9 @@
+    Finished `release` profile [optimized] target(s) in 0.00s
+     Running `target/release/examples/benchmark`
+prepare_macro: n=100x512; p50_ns=407.5; p95_ns=443.7; p99_ns=465.8; max_ns=484.9
+sample_pura: n=100x512; p50_ns=489.1; p95_ns=523.9; p99_ns=528.4; max_ns=1256.9
+sample_preparada: n=100x512; p50_ns=101.7; p95_ns=127.4; p99_ns=132.1; max_ns=132.3
+filtro: n=100x512; p50_ns=73.6; p95_ns=98.2; p99_ns=158.0; max_ns=170.5
+passo_16_celulas: n=100x256; p50_ns=2762.2; p95_ns=3236.6; p99_ns=3464.2; max_ns=3907.3
+lote_8_chunks_16_sondas: n=100x64; p50_ns=20355.0; p95_ns=24419.7; p99_ns=24791.8; max_ns=25018.3
+prepared_size_bytes=1328; listener_size_bytes=80; surface_size_bytes=136; save_8_chunks_bytes=1187; fronts_reference=6
