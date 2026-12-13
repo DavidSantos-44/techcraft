@@ -1,0 +1,8 @@
+{
+  "version": 5,
+  "label": "v-modelos-bloco",
+  "url": "https://github.com/DavidSantos-44/techcraft/releases/latest/download/techcraft.exe",
+  "sha256": "0fb47f91ecc0f64ca7a27968868584ed8f124f877d1046194f79c2efe82cdb7b",
+  "size": 18747636,
+  "notes": "Modelos/blockstates reais de blocos nao-cubo (111/111), telas no estilo novo, chefes em caixas, loot/tags/receitas vanilla."
+}
