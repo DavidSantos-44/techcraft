@@ -40,6 +40,19 @@ jobs:
       - name: Rust estável (MSVC)
         uses: dtolnay/rust-toolchain@stable
 
+      # Cache de dependências + target: sem isto cada release baixa e
+      # compila tudo do zero (>20 min na primeira). A chave é a mesma
+      # do workflow de testes (testes.yml), então todo push na main
+      # deixa o cache quente e a release reaproveita. A chave inclui
+      # SO, rustc e hash de Cargo.toml/Cargo.lock: mudou dependência,
+      # cache novo é gerado sozinho, sem risco de artefato velho.
+      - name: Cache Rust (dependências + target)
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          cache-on-failure: "true"
+
       - name: Ler versão/rótulo da fonte única (updater.rs)
         id: versao
         shell: pwsh
