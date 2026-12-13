@@ -1,0 +1,11 @@
+[package]
+name = "techcraft-navegacao"
+version = "0.1.0"
+edition = "2021"
+description = "Laboratório headless de navegação voxel do TechCraft"
+
+[dependencies]
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

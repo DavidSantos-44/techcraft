@@ -1,0 +1,104 @@
+   Compiling techcraft-navegacao v0.1.0 (prototipos/navegacao)
+    Finished `release` profile [optimized] target(s) in 9.89s
+     Running unittests src/lib.rs (target/release/deps/techcraft_navegacao-bf6d4c109fdd9a2e)
+
+running 10 tests
+test herd::tests::followers_request_only_after_losing_corridor_and_stop_spam ... ok
+test herd::tests::lane_serves_12_in_one_direction_without_duplicates ... ok
+test herd::tests::lane_two_groups_finishes_and_direction_changes_on_finite_batches ... ok
+test lod::tests::lod_hysteresis_and_interaction_do_not_mutate_actor_state ... ok
+test lod::tests::lod_respects_budget_and_prioritizes_emergency ... ok
+test lod::tests::visibility_promotes_even_outside_normal_full_radius ... ok
+test perception::tests::dda_distinguishes_partial_blocks_fence_extension_corner_and_budget ... ok
+test perception::tests::hash_bounds_floors_ties_capacity_and_removal ... ok
+test perception::tests::sound_and_scent_filter_radius_source_and_expire ... ok
+test perception::tests::vision_discards_rear_candidates_before_casting_and_caps_rays ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/adversarial.rs (target/release/deps/adversarial-536ebddda03770a2)
+
+running 8 tests
+test audit_edges_on_fixtures_and_procedural_profiles ... auditoria:arestas=47458,perfis=5,fixtures_e_seeds=5,ilegais=0
+ok
+test diagonal_and_jump_under_low_ceiling ... diagonal:path_nodes=7,corner_cut=0; teto:illegal_jump_edge=0
+ok
+test fence_predator_followed_180_ticks_without_crossing ... fence:chase_ticks=180,max_crossings=0,final_x=6.73500
+ok
+test one_hundred_edits_per_second_incremental_matches_full ... edicoes:edits=200,simulated_s=2,batches=20,geometry_chunks=40,edge_chunks=40,batch_p50_ns=11469733,batch_max_ns=12538536,mismatches=0
+ok
+test removed_support_falls_to_real_floor ... floor:fall_tick_start=1,landing_tick=31,max_y_delta=0.183333,final_y=1.000000
+ok
+test river_bridge_wade_swim_and_bad_exit ... rio:Bridge,profile=0,route_nodes=11,cost_s=3.1250
+rio:Bridge,profile=1,route_nodes=11,cost_s=2.3256
+rio:Shallow,profile=0,route_nodes=11,cost_s=4.2188
+rio:Shallow,profile=1,route_nodes=11,cost_s=3.4884
+rio:Deep,profile=0,unreachable_proven=true
+rio_deep_wolf:physics_ticks=220,illegal=0
+rio:Deep,profile=1,route_nodes=11,cost_s=3.4884
+rio_no_bank:exposed_nodes=0
+ok
+test stacked_cave_never_connects_to_roof_y_of_same_column ... caverna:nos=352,portais=88,caminho_inferior=17,conexoes_falsas=0
+ok
+test wall_on_active_route_obeys_physics_before_publication ... parede:path_nodes=17,blocked_tick=1,illegal=0,next_revision=23,old_revision=20
+ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.21s
+
+     Running tests/motion.rs (target/release/deps/motion-eaaa365399791c20)
+
+running 9 tests
+test ditch_graph_route_executes_end_to_end_without_teleport ... ditchnav,waypoints=8,expansions=8,ticks=130,seconds=2.167,max_xz=0.053333,max_y=0.500000,max_displacement=0.502836,illegal_overlap=0,teleports=0
+ok
+test fenced_trap_has_no_escape_in_7200_ticks_and_recovery_does_not_eject ... ok
+test floor_removed_gravity_lands_below_the_removed_block ... ok
+test jump_apex_respects_declared_profile_height ... ok
+test slab_steps_clear_and_a_low_roof_rejects_an_otherwise_executable_jump ... ok
+test steering_advances_waypoints_and_refuses_deep_water_without_an_exit ... ok
+test stepped_ditch_exits_by_physically_executing_every_waypoint ... ok
+test swept_body_rejects_squeezing_diagonal_between_two_corners ... ok
+test wall_inserted_between_ticks_uses_live_voxel_and_never_tunnels ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/search.rs (target/release/deps/search-f5078de32234e4aa)
+
+running 6 tests
+test bounded_safe_and_weighted_flee_choose_reachable_projections_and_cap_rays ... ok
+test budgets_partial_and_cache_version_do_not_prove_false_negatives ... ok
+test continued_critical_jobs_reserve_normal_progress ... ok
+test deterministic_geometry_and_search_alternative_orders ... ok
+test portal_index_is_interruptible_and_partial_does_not_poison_cache ... ok
+test seeded_world_properties_astar_cost_and_hierarchy_reachability ... comparações=768 entre_chunks=656 completos=752 inacessíveis=16 desvios_hpa=165 pior_custo_relativo=1.6720
+ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.97s
+
+     Running tests/social.rs (target/release/deps/social-7bf9c762581b7db0)
+
+running 4 tests
+test bench_social_only ... ignored, microbenchmark manual; execute em release sem outros testes concorrentes
+test cage_persists_through_all_lod_tiers_for_120_seconds ... cage-envelope,x=[3.1650,3.8350],z=[3.1650,3.8350]
+cage,ticks=7200,changes=40,full=2520,reduced=2340,abstract=2340,escapes=0
+ok
+test one_voxel_lane_passes_twelve_one_way ... lane=forward,arrived=12,ticks=4249,sim_s=70.817,intentional_queue_wait_ticks=26549,max_wait_ticks=3916,involuntary_stall_ticks=0,commanded_ticks=4215,illegal=0,overlaps=0
+ok
+test one_voxel_lane_passes_two_opposing_groups ... lane=opposed,arrived=12,ticks=5146,sim_s=85.767,intentional_queue_wait_ticks=28292,max_wait_ticks=4717,involuntary_stall_ticks=0,commanded_ticks=5112,illegal=0,overlaps=0
+ok
+
+test result: ok. 3 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests/trilhas_replay.rs (target/release/deps/trilhas_replay-5677dff5886636d6)
+
+running 1 test
+test replay_procedural_report ... replay_procedural:route_complete=192/192,involuntary_stalled_ticks=0,motion_ticks=23298,max_ticks=256,illegal=0,teleports=0
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.54s
+
+   Doc-tests techcraft_navegacao
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
