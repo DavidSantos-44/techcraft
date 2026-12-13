@@ -1,0 +1,14 @@
+13 ícones válidos; 7 materiais; SHA-256 contato 6a4d6f4353e50ac321704b1fad6c73047b050023d9cfe85cce838d4f2d7a86dc.
+test_catalogo_rampas_e_detalhes (test_laboratorio.Lab.test_catalogo_rampas_e_detalhes) ... ok
+test_cli_reproduz_os_artefatos_versionados (test_laboratorio.Lab.test_cli_reproduz_os_artefatos_versionados) ... ok
+test_folha_tem_nearest_sem_interpolar (test_laboratorio.Lab.test_folha_tem_nearest_sem_interpolar) ... ok
+test_geometria_da_familia_nao_so_cor (test_laboratorio.Lab.test_geometria_da_familia_nao_so_cor) ... ok
+test_png_16_exato_e_alpha (test_laboratorio.Lab.test_png_16_exato_e_alpha) ... ok
+test_testa_escala_negativa (test_laboratorio.Lab.test_testa_escala_negativa) ... ok
+test_testa_margem_negativa (test_laboratorio.Lab.test_testa_margem_negativa) ... ok
+test_testa_preto_puro_e_ordenacao (test_laboratorio.Lab.test_testa_preto_puro_e_ordenacao) ... ok
+
+----------------------------------------------------------------------
+Ran 8 tests in 0.147s
+
+OK
