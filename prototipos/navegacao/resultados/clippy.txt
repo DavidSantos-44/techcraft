@@ -1,0 +1,2 @@
+    Checking techcraft-navegacao v0.1.0 (prototipos/navegacao)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.12s

@@ -1,0 +1,11 @@
+    Finished `release` profile [optimized] target(s) in 0.00s
+     Running tests/social.rs (target/release/deps/social-7bf9c762581b7db0)
+
+running 1 test
+social,n=48,frames=3600,p50_ms=0.007501,p95_ms=0.009014,p99_ms=0.017306,scans=5760,rays=22320,index_lod_payload_bytes=3744
+social,n=96,frames=3600,p50_ms=0.012518,p95_ms=0.018617,p99_ms=0.028142,scans=8640,rays=34560,index_lod_payload_bytes=6816
+social,n=256,frames=3600,p50_ms=0.013540,p95_ms=0.033069,p99_ms=0.039279,scans=10560,rays=42240,index_lod_payload_bytes=14976
+test bench_social_only ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.13s
+

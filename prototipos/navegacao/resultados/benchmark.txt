@@ -1,0 +1,10 @@
+    Finished `release` profile [optimized] target(s) in 0.00s
+     Running `target/release/examples/laboratorio`
+memoria:chunks=12,nodes=3072,portals=1484,nav_snapshot_bytes=749176,snapshot_chunk_min_bytes=60360,snapshot_chunk_med_bytes=61728,snapshot_chunk_max_bytes=61728,navigator_payload_bytes=1633888,voxel_payload_bytes=792800,build_ns=23044951
+frame:agents=48,frames=1800,levels=48/0/0,mean_p50_p95_p99_max_ms=0.017275,0.000030,0.069983,0.131064,0.385901,rays=5760,checks=28800,illegal=0,teleports=0,stalled_ticks=0,motion_intent_ticks=28800,actor_route_payload_bytes=49248
+frame:agents=96,frames=1800,levels=48/48/0,mean_p50_p95_p99_max_ms=0.030366,0.000030,0.157884,0.237302,0.425019,rays=5760,checks=57600,illegal=0,teleports=0,stalled_ticks=0,motion_intent_ticks=57600,actor_route_payload_bytes=98496
+frame:agents=256,frames=1800,levels=48/80/128,mean_p50_p95_p99_max_ms=0.039640,0.000030,0.234307,0.328947,0.599888,rays=5760,checks=76800,illegal=0,teleports=0,stalled_ticks=0,motion_intent_ticks=76800,actor_route_payload_bytes=262656
+flee_selection:mean_p50_p95_p99_max_ms=0.036704,0.033419,0.038827,0.174408,0.174408,sum_ms=1.761781,early_decisions={"partial": 48}
+latencia_criticas:n=48,wall_mean_p50_p95_p99_max_ms=0.136507,0.118656,0.209460,0.211774,0.211774,cadence_180_mean_p50_p95_p99_max_ms=13.657407,11.111111,22.222222,22.222222,22.222222
+latencia_normais:n=48,wall_mean_p50_p95_p99_max_ms=1.881881,1.905511,2.012419,2.112858,2.112858,cadence_180_mean_p50_p95_p99_max_ms=219.560185,222.222222,227.777777,244.444444,244.444444
+scheduler:work_quota_max=96,ticks=44,mean_p50_p95_p99_max_ms=0.045511,0.041942,0.068802,0.081530,0.081530,results={("critical", "complete"): 48, ("normal", "complete"): 48}
