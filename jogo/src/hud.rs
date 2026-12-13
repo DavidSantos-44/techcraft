@@ -1744,18 +1744,26 @@ fn push_pixels16(verts: &mut Vec<HudVertex>, rect: Rect, pixels: &[[u8; 4]; 256]
 /// real do bloco (carcaça comum + glifo do mecanismo, os mesmos
 /// pixels da face no mundo), topo claro com respiro e lateral
 /// escura — não um desenho chapado que diverge do bloco.
-fn push_machine_icon(verts: &mut Vec<HudVertex>, rect: Rect, maquina: &crate::icones::Maquina) {
+fn push_machine_icon(
+    verts: &mut Vec<HudVertex>,
+    rect: Rect,
+    maquina: &crate::icones::Maquina,
+    tier: u8,
+) {
     let cx = (rect.0 + rect.2) / 2.0;
     let cy = (rect.1 + rect.3) / 2.0;
     let hw = (rect.2 - rect.0) / 2.0 * 0.94;
     let hh = (rect.3 - rect.1) / 2.0 * 0.94;
-    // Vista 3/4: frente larga (o glifo precisa ler no slot), topo e
-    // lateral estreitos — miniatura do cubo, não desenho chapado.
-    let tl = (cx - hw, cy + hh * 0.30);
-    let tr = (cx + hw * 0.38, cy + hh * 0.58);
-    let br = (cx + hw * 0.38, cy - hh * 0.70);
+    // Vista 3/4 com frente DOMINANTE (correção pós-v12: antes a
+    // frente ocupava ~2/3 da largura, inclinada, e topo/lateral de
+    // aço idênticos dominavam — todas as máquinas liam iguais no
+    // slot). Agora a frente é ~78% da largura, quase reta, e o
+    // topo/lateral levam a faixa de acento da família.
+    let tl = (cx - hw, cy + hh * 0.42);
+    let tr = (cx + hw * 0.55, cy + hh * 0.62);
+    let br = (cx + hw * 0.55, cy - hh * 0.78);
     let bl = (cx - hw, cy - hh * 0.98);
-    let d = (hw * 0.62, hh * 0.40); // vetor de profundidade
+    let d = (hw * 0.45, hh * 0.36); // vetor de profundidade
     let tl_d = (tl.0 + d.0, tl.1 + d.1);
     let tr_d = (tr.0 + d.0, tr.1 + d.1);
     let br_d = (br.0 + d.0, br.1 + d.1);
@@ -1785,6 +1793,12 @@ fn push_machine_icon(verts: &mut Vec<HudVertex>, rect: Rect, maquina: &crate::ic
         let b = (tl_d.0 + (tr_d.0 - tl_d.0) * t, tl_d.1 + (tr_d.1 - tl_d.1) * t);
         push_line(verts, a, b, hw * 0.05, rgba_f32(crate::icones::Material::Aco.tone(2), 1.0));
     }
+    // Faixa de acento da família atravessando o topo.
+    {
+        let a = (tl.0 + (tr.0 - tl.0) * 0.12, tl.1 + (tr.1 - tl.1) * 0.12);
+        let b = (tl_d.0 + (tr_d.0 - tl_d.0) * 0.12, tl_d.1 + (tr_d.1 - tl_d.1) * 0.12);
+        push_line(verts, a, b, hw * 0.16, rgba_f32(maquina.acento.tone(3), 1.0));
+    }
     // Lateral direita: aço escuro com respiro.
     push_poly(
         verts,
@@ -1795,6 +1809,27 @@ fn push_machine_icon(verts: &mut Vec<HudVertex>, rect: Rect, maquina: &crate::ic
         let a = (tr.0 + (tr_d.0 - tr.0) * t, tr.1 + (tr_d.1 - tr.1) * t);
         let b = (br.0 + (br_d.0 - br.0) * t, br.1 + (br_d.1 - br.1) * t);
         push_line(verts, a, b, hw * 0.05, rgba_f32(crate::icones::Material::Aco.tone(1), 1.0));
+    }
+    // Faixa de acento descendo a lateral (continua a do topo).
+    {
+        let a = (tr.0 + (tr_d.0 - tr.0) * 0.30, tr.1 + (tr_d.1 - tr.1) * 0.30);
+        let b = (br.0 + (br_d.0 - br.0) * 0.30, br.1 + (br_d.1 - br.1) * 0.30);
+        push_line(verts, a, b, hw * 0.14, rgba_f32(maquina.acento.tone(2), 1.0));
+    }
+    // Pips de tier no canto inferior da lateral: MV (tier 2) ganha
+    // duas marcas claras — antes LV e MV eram o MESMO ícone.
+    for i in 0..tier {
+        let t = 0.55 + i as f32 * 0.22;
+        let px = br.0 + (br_d.0 - br.0) * t;
+        let py = br.1 + (br_d.1 - br.1) * t + hh * 0.10;
+        push_quad(
+            verts,
+            px - hw * 0.07,
+            py - hh * 0.07,
+            px + hw * 0.07,
+            py + hh * 0.07,
+            rgba_f32(crate::icones::Material::Energia.tone(5), 1.0),
+        );
     }
     // Frente: pixels reais da frente do bloco, mapeados
     // bilinearmente no paralelogramo, runs por linha.
@@ -1836,7 +1871,9 @@ fn push_machine_icon(verts: &mut Vec<HudVertex>, rect: Rect, maquina: &crate::ic
 /// da máquina. `false` = item sem desenho próprio (vanilla).
 pub fn push_own_icon(verts: &mut Vec<HudVertex>, rect: Rect, name: &str) -> bool {
     if let Some(maquina) = crate::icones::maquina_do_nome(name) {
-        push_machine_icon(verts, rect, maquina);
+        // Tier pelo nome: "(media voltagem)" = MV (2 pips), resto LV.
+        let tier = if name.contains("media voltagem") { 2 } else { 1 };
+        push_machine_icon(verts, rect, maquina, tier);
         return true;
     }
     if let Some(icone) = crate::icones::icone_plano_do_nome(name) {

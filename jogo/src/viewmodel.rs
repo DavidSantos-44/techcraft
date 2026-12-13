@@ -79,13 +79,25 @@ pub struct Pose {
 }
 
 pub fn pose(categoria: Categoria) -> Pose {
+    // Correção pós-v12 (capturas do David, 2026-12-13): a pose antiga
+    // tinha roll NEGATIVO na ferramenta (-0,42 rad ≈ -24°), que deita
+    // a diagonal de 45° do sprite (cabo embaixo-esquerda, ponta
+    // em cima-direita) para ~21° — a espada apontava para o lado,
+    // quase horizontal. E os tamanhos ocupavam ~50% (ferramenta/
+    // plano) e ~27% (bloco) da altura da tela a FOV 70: metade da
+    // tela era item. Referência vanilla (handheld/generated): item
+    // no canto inferior direito, diagonal íngreme (~50°), ponta sem
+    // passar do meio da tela e sem encostar na borda direita.
+    // Tamanhos novos projetam ~36% (ferramenta), ~31% (plano) e
+    // ~22% (bloco) da altura — travado por teste de projeção.
     match categoria {
         // Sprite quase de frente, leve ângulo para a espessura ler.
-        Categoria::Plano => Pose { pos: [0.50, -0.44, -0.88], rot: [-0.08, -0.38, 0.10], tamanho: 0.56 },
-        // Handheld: diagonal, cabo embaixo na mão, ponta para cima.
-        Categoria::Ferramenta => Pose { pos: [0.52, -0.46, -0.88], rot: [-0.12, -0.30, -0.42], tamanho: 0.62 },
-        // Miniatura do bloco (meia-aresta 0,17 no render).
-        Categoria::Bloco => Pose { pos: [0.47, -0.42, -0.90], rot: [-0.25, 0.45, 0.0], tamanho: 0.34 },
+        Categoria::Plano => Pose { pos: [0.44, -0.40, -0.92], rot: [-0.04, -0.28, 0.05], tamanho: 0.40 },
+        // Handheld: roll POSITIVO pequeno levanta a diagonal do
+        // sprite de 45° para ~52° (ponta para cima, cabo na mão).
+        Categoria::Ferramenta => Pose { pos: [0.46, -0.42, -0.92], rot: [-0.05, -0.22, 0.12], tamanho: 0.46 },
+        // Miniatura do bloco (aresta = tamanho; meia-aresta no render).
+        Categoria::Bloco => Pose { pos: [0.42, -0.38, -0.95], rot: [-0.22, 0.42, 0.0], tamanho: 0.24 },
     }
 }
 

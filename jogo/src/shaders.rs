@@ -370,15 +370,22 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
     // Apaga na sombra (sky_factor) e com o sol baixo.
     if (in.tile == 11u && in.normal.y > 0.5) {
         let view_dir = normalize(u.camera_pos.xyz - in.world_pos);
+        // Ondas largas e incomensuraveis: as frequencias antigas
+        // (2.1/1.8 rad/bloco, periodo ~3) com pow 64 desenhavam uma
+        // grade regular de pontos brilhantes no lago -- o "xadrez de
+        // luz" da foto do David. Soma de ondas de escalas diferentes
+        // quebra a grade e o especular vira caminho de luz continuo.
         let wave = vec3<f32>(
-            sin(in.world_pos.x * 2.1 + time * 1.6) * 0.10,
+            sin(in.world_pos.x * 0.83 + in.world_pos.z * 0.37 + time * 1.1) * 0.055
+                + sin(in.world_pos.x * 0.31 - in.world_pos.z * 0.71 - time * 0.7) * 0.045,
             1.0,
-            cos(in.world_pos.z * 1.8 - time * 1.3) * 0.10,
+            cos(in.world_pos.z * 0.67 - in.world_pos.x * 0.43 - time * 0.9) * 0.055
+                + cos(in.world_pos.z * 0.29 + in.world_pos.x * 0.59 + time * 0.6) * 0.045,
         );
         let half_vec = normalize(view_dir + u.sun_dir.xyz);
-        let spec = pow(max(dot(normalize(wave), half_vec), 0.0), 64.0);
+        let spec = pow(max(dot(normalize(wave), half_vec), 0.0), 48.0);
         let sun_up = clamp(u.sun_dir.y * 2.5, 0.0, 1.0);
-        lit += vec3<f32>(1.0, 0.95, 0.85) * spec * 0.55 * sun_up * sky_factor;
+        lit += vec3<f32>(1.0, 0.95, 0.85) * spec * 0.38 * sun_up * sky_factor;
         // Fresnel simples: de raspao a agua reflete a cor do horizonte.
         let fresnel = pow(1.0 - max(view_dir.y, 0.0), 3.0);
         // Fresnel contido (0.18, era 0.35): com 0.35 a lagoa rasa da

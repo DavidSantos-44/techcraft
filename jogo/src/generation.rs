@@ -251,14 +251,20 @@ fn ore_at(
 ) -> Option<BlockId> {
     // (pedra, ardósia, y_min interno, y_max interno, pico interno,
     //  chance da célula ter veio)
+    // Chances calibradas por fracao final da rocha, nao por celula:
+    // com celula 2x2x2 e preenchimento 0.65, a chance antiga
+    // (0.05/0.034/0.042...) fazia ~7,7% de TODA a pedra+ardosia ser
+    // minerio (carvao/ferro/cobre >1% cada) -- parede de caverna
+    // salpicada de cobre/carvao/lapis como na foto do David. Os
+    // valores abaixo miram ~1,5% no total, na ordem do classico.
     const ORES: &[(BlockId, BlockId, i32, i32, i32, f32)] = &[
-        (COAL_ORE, DEEPSLATE_COAL_ORE, 20, 228, 200, 0.050),
-        (COPPER_ORE, DEEPSLATE_COPPER_ORE, 48, 176, 112, 0.034),
-        (IRON_ORE, DEEPSLATE_IRON_ORE, 0, 240, 80, 0.042),
-        (GOLD_ORE, DEEPSLATE_GOLD_ORE, 0, 96, 48, 0.020),
-        (LAPIS_ORE, DEEPSLATE_LAPIS_ORE, 0, 128, 64, 0.014),
-        (REDSTONE_ORE, DEEPSLATE_REDSTONE_ORE, 0, 79, 8, 0.034),
-        (DIAMOND_ORE, DEEPSLATE_DIAMOND_ORE, 0, 80, 4, 0.016),
+        (COAL_ORE, DEEPSLATE_COAL_ORE, 20, 228, 200, 0.011),
+        (COPPER_ORE, DEEPSLATE_COPPER_ORE, 48, 160, 112, 0.0075),
+        (IRON_ORE, DEEPSLATE_IRON_ORE, 0, 240, 80, 0.010),
+        (GOLD_ORE, DEEPSLATE_GOLD_ORE, 0, 96, 48, 0.0035),
+        (LAPIS_ORE, DEEPSLATE_LAPIS_ORE, 0, 96, 64, 0.0022),
+        (REDSTONE_ORE, DEEPSLATE_REDSTONE_ORE, 0, 79, 8, 0.006),
+        (DIAMOND_ORE, DEEPSLATE_DIAMOND_ORE, 0, 80, 4, 0.0025),
     ];
     let deepslate = y < DEEPSLATE_Y - 8
         || (y < DEEPSLATE_Y + 8
@@ -266,10 +272,13 @@ fn ore_at(
                 < (DEEPSLATE_Y + 8 - y) as f32 / 16.0);
     let (cx, cy, cz) = (wx.div_euclid(2), y.div_euclid(2), wz.div_euclid(2));
     // Esmeralda: veio de 1 bloco, só onde a montanha sobe de verdade.
+    // Chance por BLOCO (não por célula): 0,0016 fazia ~100 esmeraldas
+    // por chunk de montanha — o minério mais raro virando comum em
+    // parede exposta. 0,00008 mira poucos blocos por chunk.
     if weirdness > 0.45
         && surface >= SEA_LEVEL + 34
         && (48..=240).contains(&y)
-        && rand3(seed ^ 0xE9E2, wx, y, wz) < 0.0016
+        && rand3(seed ^ 0xE9E2, wx, y, wz) < 0.00008
     {
         return Some(if deepslate {
             DEEPSLATE_EMERALD_ORE
@@ -457,6 +466,61 @@ pub fn generate_chunk(seed: u64, pos: ChunkPos) -> Chunk {
             climates[lz as usize][lx as usize] = climate;
         }
     }
+    // Superficie (terreno ou nivel do canal) numa grade com margem
+    // de 4 colunas: e dela que sai o teto de contencao da agua do
+    // rio/lago, propagado da margem atraves do canal. So calcula se
+    // o chunk tem canal; chunk seco nao paga a grade.
+    let has_channel = rivers
+        .iter()
+        .flatten()
+        .any(|r| r.map(|info| info.in_channel()).unwrap_or(false));
+    let mut surface_ext = [[0i32; 24]; 24];
+    if has_channel {
+        for gz in 0..24 {
+            for gx in 0..24 {
+                let (wx, wz) = (ox + gx as i32 - 4, oz + gz as i32 - 4);
+                surface_ext[gz][gx] = match river_at(seed, wx, wz) {
+                    Some(info) if info.in_channel() => info.level.floor() as i32,
+                    _ => terrain_height(seed, wx, wz),
+                };
+            }
+        }
+        // Contenção propagada por relaxamento na grade inteira:
+        // nenhuma superfície fica mais de 1 acima da vizinha. O teto
+        // antigo só olhava distância ≤4 da coluna — margem baixa a
+        // 5+ colunas (canal largo cruzando depressão) voltava a
+        // nascer como parede de água-fonte escalonada, e fonte
+        // gerada nunca recebe tick de fluido para escorrer. Com o
+        // relaxamento a restrição da margem atravessa o canal todo
+        // e a descida vira degraus de 1, como água correndo.
+        for _ in 0..24 {
+            let mut mudou = false;
+            for gz in 0..24 {
+                for gx in 0..24 {
+                    let mut teto = surface_ext[gz][gx];
+                    if gx > 0 {
+                        teto = teto.min(surface_ext[gz][gx - 1] + 1);
+                    }
+                    if gx < 23 {
+                        teto = teto.min(surface_ext[gz][gx + 1] + 1);
+                    }
+                    if gz > 0 {
+                        teto = teto.min(surface_ext[gz - 1][gx] + 1);
+                    }
+                    if gz < 23 {
+                        teto = teto.min(surface_ext[gz + 1][gx] + 1);
+                    }
+                    if teto < surface_ext[gz][gx] {
+                        surface_ext[gz][gx] = teto;
+                        mudou = true;
+                    }
+                }
+            }
+            if !mudou {
+                break;
+            }
+        }
+    }
     for lz in 0..CHUNK_SIZE {
         for lx in 0..CHUNK_SIZE {
             let (wx, wz) = (ox + lx, oz + lz);
@@ -572,24 +636,38 @@ pub fn generate_chunk(seed: u64, pos: ChunkPos) -> Chunk {
                 chunk.set(lx, y, lz, id);
             }
             // Água do mar/lago/rio sobre o leito.
-            let water_top = match river {
+            let mut water_top = match river {
                 Some(info) if info.in_channel() => {
                     (info.level.floor() as i32).max(SEA_LEVEL.min(h))
                 }
                 _ => SEA_LEVEL,
             };
+            // Contenção: teto já propagado na grade estendida (ver
+            // relaxamento acima). Nunca abaixo do nível do mar:
+            // foz/delta em mar raso continua no nível do mar, senão
+            // abriria degrau contra as colunas de mar vizinhas.
+            if in_channel && water_top > h {
+                let teto = surface_ext[(lz + 4) as usize][(lx + 4) as usize];
+                water_top = water_top.min(teto.max(SEA_LEVEL));
+            }
             for y in (h + 1)..=water_top {
                 if y <= SEA_LEVEL || in_channel {
                     chunk.set(lx, y, lz, WATER);
                 }
             }
-            // Cachoeira: coluna de água caindo no degrau do curso.
+            // Cachoeira: o degrau do curso ganha textura de água
+            // caindo SEM elevar a superfície. Antes o topo era
+            // nível+4 (cubos translúcidos flutuando acima do rio,
+            // PR #9 do dot: seed 0, X=-436, Z=-272, água 143-147
+            // para nível 143) e, mesmo sem o +4, preencher até o
+            // nível ignorava o teto de contenção: parede de 2-3
+            // blocos ao lado da coluna vizinha já contida. Agora só
+            // converte a água já colocada até `water_top`.
             if let Some(info) = river {
-                if info.fall && info.distance <= info.width * 0.5 {
-                    let top = (info.level + 4.0).floor() as i32;
-                    for y in (h + 1)..=top {
+                if info.fall && info.distance <= info.width * 0.5 && water_top > h {
+                    for y in (water_top - 2).max(h + 1)..=water_top {
                         if Chunk::in_bounds(lx, y, lz)
-                            && chunk.get(lx, y, lz).is_air()
+                            && chunk.get(lx, y, lz) == WATER
                         {
                             chunk.set(lx, y, lz, WATER_FALLING);
                         }
@@ -1216,4 +1294,172 @@ pub fn generate_final_chunk(seed: u64, pos: ChunkPos) -> Chunk {
     chunk.dirty = true;
     chunk.edited = false;
     chunk
+}
+
+#[cfg(test)]
+mod testes_regressao_dot {
+    use super::*;
+    use crate::block::is_water;
+    use std::collections::HashMap;
+
+    fn blocos(seed: u64, ccx: i32, ccz: i32) -> HashMap<(i32, i32, i32), BlockId> {
+        let mut map = HashMap::new();
+        for cz in ccz - 1..=ccz + 1 {
+            for cx in ccx - 1..=ccx + 1 {
+                let chunk = generate_chunk(seed, ChunkPos::new(cx, cz));
+                for lz in 0..16 {
+                    for lx in 0..16 {
+                        for y in 0..256 {
+                            let id = chunk.get(lx, y, lz);
+                            if !id.is_air() {
+                                map.insert((cx * 16 + lx, y, cz * 16 + lz), id);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        map
+    }
+
+    /// Regressão foto do David (água em blocos flutuantes/
+    /// escalonados, rio sem fluxo) + PR #9 do dot (seed 0,
+    /// X=-436, Z=-272: água 143-147 para nível 143,87): água
+    /// gerada nunca tem ar embaixo e a superfície nunca salta
+    /// mais de 1 bloco entre colunas vizinhas — fonte gerada não
+    /// recebe tick de fluido, então ela já tem que nascer contida
+    /// em degraus de 1, como água correndo.
+    #[test]
+    fn agua_gerada_nunca_flutua_nem_sobe() {
+        // (seed, chunk centro): inclui o caso do PR #9.
+        for (seed, ccx, ccz) in [(0u64, -28, -17), (20261212, 0, 0), (42, 0, 0)] {
+            let map = blocos(seed, ccx, ccz);
+            let mut tops: HashMap<(i32, i32), i32> = HashMap::new();
+            for (&(wx, y, wz), &id) in &map {
+                if !is_water(id) {
+                    continue;
+                }
+                let below = map.get(&(wx, y - 1, wz)).copied().unwrap_or(crate::block::AIR);
+                assert!(
+                    !below.is_air(),
+                    "água flutuando seed{seed} em ({wx},{y},{wz})"
+                );
+                let above = map.get(&(wx, y + 1, wz)).copied().unwrap_or(crate::block::AIR);
+                if above.is_air() && y >= terrain_height(seed, wx, wz) {
+                    let e = tops.entry((wx, wz)).or_insert(y);
+                    *e = (*e).max(y);
+                }
+            }
+            assert!(!tops.is_empty(), "seed{seed} sem água superficial no teste");
+            for (&(wx, wz), &top) in &tops {
+                for (dx, dz) in [(1, 0), (0, 1)] {
+                    if let Some(&t2) = tops.get(&(wx + dx, wz + dz)) {
+                        assert!(
+                            (top - t2).abs() <= 1,
+                            "degrau de água seed{seed} ({wx},{top},{wz})->({},{t2},{})",
+                            wx + dx,
+                            wz + dz
+                        );
+                    }
+                }
+            }
+            if seed == 0 {
+                let top = tops.get(&(-436, -272)).copied().unwrap_or(-1);
+                assert!(top <= 143, "PR#9: topo {top} acima do nível 143");
+            }
+        }
+    }
+
+    fn eh_minerio(id: BlockId) -> bool {
+        [
+            COAL_ORE, COPPER_ORE, IRON_ORE, GOLD_ORE, LAPIS_ORE, REDSTONE_ORE,
+            DIAMOND_ORE, EMERALD_ORE, DEEPSLATE_COAL_ORE, DEEPSLATE_COPPER_ORE,
+            DEEPSLATE_IRON_ORE, DEEPSLATE_GOLD_ORE, DEEPSLATE_LAPIS_ORE,
+            DEEPSLATE_REDSTONE_ORE, DEEPSLATE_DIAMOND_ORE, DEEPSLATE_EMERALD_ORE,
+        ]
+        .contains(&id)
+    }
+
+    /// Regressão fotos do David (minério exposto em quantidade
+    /// absurda em caverna/parede) + medição do PR #10 do dot:
+    /// teto de faces expostas (ar ou água) de minério por faixa
+    /// de Y, e esmeralda rara de verdade.
+    #[test]
+    fn minerio_exposto_tem_teto_por_faixa() {
+        // faixa de 32 -> (faces expostas rocha+minério, faces minério)
+        let mut faixas: HashMap<i32, (usize, usize)> = HashMap::new();
+        let mut esmeraldas = 0usize;
+        for (seed, ccx, ccz) in [(0u64, -28, -17), (20261212, 0, 0), (42, 0, 0)] {
+            let map = blocos(seed, ccx, ccz);
+            for (&(wx, y, wz), &id) in &map {
+                if id == EMERALD_ORE || id == DEEPSLATE_EMERALD_ORE {
+                    esmeraldas += 1;
+                }
+                if id != STONE && id != DEEPSLATE && !eh_minerio(id) {
+                    continue;
+                }
+                for d in [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)] {
+                    let n = map
+                        .get(&(wx + d.0, y + d.1, wz + d.2))
+                        .copied()
+                        .unwrap_or(crate::block::AIR);
+                    if n.is_air() || is_water(n) {
+                        let e = faixas.entry(y / 32).or_default();
+                        e.0 += 1;
+                        if eh_minerio(id) {
+                            e.1 += 1;
+                        }
+                    }
+                }
+            }
+        }
+        for (faixa, (total, minerio)) in &faixas {
+            if *total < 1000 {
+                continue;
+            }
+            let fracao = *minerio as f64 / *total as f64;
+            assert!(
+                fracao <= 0.025,
+                "faixa y{}..{}: minério exposto {:.2}% > teto 2,5%",
+                faixa * 32,
+                faixa * 32 + 31,
+                fracao * 100.0
+            );
+        }
+        // 27 chunks: ~2 esmeraldas/chunk no teto (a chance antiga
+        // por bloco daria centenas aqui).
+        assert!(esmeraldas <= 60, "esmeraldas demais: {esmeraldas}");
+    }
+
+    /// Minério só dentro da faixa de Y dele (PR #10: zero fora das
+    /// faixas — manter assim) e fração total da rocha contida.
+    #[test]
+    fn minerio_so_na_faixa_e_fracao_contida() {
+        let mut rocha = 0usize;
+        let mut minerio = 0usize;
+        for y in (0..256).step_by(3) {
+            for wx in (-300..300).step_by(3) {
+                for wz in (-300..300).step_by(7) {
+                    // superfície alta e weirdness alta: libera até esmeralda
+                    if let Some(id) = ore_at(20261212, wx, y, wz, 220, 0.9) {
+                        minerio += 1;
+                        let faixa_ok = match id {
+                            COAL_ORE | DEEPSLATE_COAL_ORE => (20..=228).contains(&y),
+                            COPPER_ORE | DEEPSLATE_COPPER_ORE => (48..=160).contains(&y),
+                            GOLD_ORE | DEEPSLATE_GOLD_ORE => y <= 96,
+                            LAPIS_ORE | DEEPSLATE_LAPIS_ORE => y <= 96,
+                            REDSTONE_ORE | DEEPSLATE_REDSTONE_ORE => y <= 79,
+                            DIAMOND_ORE | DEEPSLATE_DIAMOND_ORE => y <= 80,
+                            EMERALD_ORE | DEEPSLATE_EMERALD_ORE => (48..=240).contains(&y),
+                            _ => true, // ferro: faixa inteira
+                        };
+                        assert!(faixa_ok, "minério {id:?} fora da faixa em y={y}");
+                    }
+                    rocha += 1;
+                }
+            }
+        }
+        let fracao = minerio as f64 / rocha as f64;
+        assert!(fracao <= 0.02, "minério é {:.2}% da rocha", fracao * 100.0);
+    }
 }

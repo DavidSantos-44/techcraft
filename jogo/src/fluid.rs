@@ -309,3 +309,85 @@ pub fn empty_bucket(world: &mut World, pos: IVec3, held: ItemId) -> Option<ItemI
     world.set_block(pos, fluid_block(kind, 0, false));
     Some(ITEM_BUCKET)
 }
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    use crate::block::WATER;
+
+    fn mundo_com_chao() -> World {
+        let mut world = World::new(1);
+        for x in -16..=16 {
+            for z in -16..=16 {
+                world.set_block_quiet(IVec3::new(x, 100, z), STONE);
+            }
+        }
+        world
+    }
+
+    fn aguas(world: &World) -> Vec<IVec3> {
+        let mut out = Vec::new();
+        for x in -8..=8 {
+            for y in 90..=120 {
+                for z in -8..=8 {
+                    if is_fluid(world.get_block(IVec3::new(x, y, z))) {
+                        out.push(IVec3::new(x, y, z));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Regressão (rio/água flutuante do David): fonte avisada escorre
+    /// para baixo até o chão e se espalha no nível do chão — nunca
+    /// sobe acima da fonte nem cria degrau ascendente. (Fonte
+    /// GERADA sem aviso nunca recebe tick: quem impede o cubo
+    /// flutuante é a contenção na geração, testada em generation.)
+    #[test]
+    fn agua_nunca_sobe_e_escorre_ate_o_chao() {
+        let mut world = mundo_com_chao();
+        let fonte = IVec3::new(0, 110, 0);
+        world.set_block_quiet(fonte, WATER);
+        let mut fluids = FluidSystem::new();
+        fluids.notify(fonte);
+        for _ in 0..200 {
+            fluids.tick(&mut world, 0.05);
+        }
+        let cells = aguas(&world);
+        assert!(!cells.is_empty());
+        assert!(
+            cells.iter().all(|p| p.y <= fonte.y),
+            "água subiu acima da fonte: {cells:?}"
+        );
+        // Chegou ao chão e espalhou nele (nível 101, sobre a pedra).
+        assert!(cells.iter().any(|p| p.y == 101 && p.x.abs() >= 3));
+        // Nenhuma célula correndo flutua: abaixo dela há sólido ou
+        // fluido (a fonte em si é o único bloco sem apoio, clássico).
+        for p in &cells {
+            let (_, level, _) = fluid_info(world.get_block(*p)).unwrap();
+            if level > 0 {
+                let below = IVec3::new(p.x, p.y - 1, p.z);
+                assert!(
+                    world.is_solid(below) || is_fluid(world.get_block(below)),
+                    "água correndo flutuando em {p:?}"
+                );
+            }
+        }
+    }
+
+    /// Fluido correndo sem sustento (o degrau escalonado gerado sem
+    /// fonte vizinha) seca ao ser avisado, em vez de ficar congelado.
+    #[test]
+    fn agua_correndo_sem_sustento_seca() {
+        let mut world = mundo_com_chao();
+        let pos = IVec3::new(0, 105, 0);
+        world.set_block_quiet(pos, fluid_block(FluidKind::Water, 3, false));
+        let mut fluids = FluidSystem::new();
+        fluids.notify(pos);
+        for _ in 0..100 {
+            fluids.tick(&mut world, 0.05);
+        }
+        assert!(aguas(&world).is_empty(), "restou água sem sustento");
+    }
+}

@@ -252,9 +252,17 @@ impl RiverInfo {
             (1.35 * self.flow.powf(0.35)).clamp(1.7, 4.2)
         }
     }
-    /// Está dentro do canal (água), não só na margem?
+    /// Está dentro do canal (água), não só na margem? No lago o
+    /// anel externo de 2 blocos é praia: o leito ali sobe até o
+    /// nível (ver carved_by), então a coluna nasce seca — chamar
+    /// isso de água fazia bioma LAGO sobre cascalho seco e quebrava
+    /// a garantia "canal tem água no nível do curso".
     pub fn in_channel(&self) -> bool {
-        self.distance <= self.width * 0.5
+        if self.lake {
+            self.distance <= self.width * 0.5 - 2.0
+        } else {
+            self.distance <= self.width * 0.5
+        }
     }
 }
 
@@ -622,15 +630,30 @@ pub fn tributary_count_near(seed: u64, x: i32, z: i32) -> usize {
 /// de delta na foz e guarda só os segmentos que tocam o tile.
 fn build_tile(seed: u64, tile_x: i32, tile_z: i32) -> RiverTile {
     let paths = regional_paths(seed, tile_x, tile_z);
+    // Margem 56: a encosta do vale influencia ate ~48 alem do eixo
+    // (ver terrain_height); segmento capaz de influenciar uma coluna
+    // do tile precisa estar guardado nele.
     let (min_x, min_z) = (
-        (tile_x * RIVER_TILE - 40) as f32,
-        (tile_z * RIVER_TILE - 40) as f32,
+        (tile_x * RIVER_TILE - 56) as f32,
+        (tile_z * RIVER_TILE - 56) as f32,
     );
     let (max_x, max_z) = (
-        ((tile_x + 1) * RIVER_TILE + 40) as f32,
-        ((tile_z + 1) * RIVER_TILE + 40) as f32,
+        ((tile_x + 1) * RIVER_TILE + 56) as f32,
+        ((tile_z + 1) * RIVER_TILE + 56) as f32,
     );
     let touches = |x: f32, z: f32| x >= min_x && x <= max_x && z >= min_z && z <= max_z;
+    // Retangulo do tile expandido pela influencia maxima de um
+    // segmento (~48: meia largura + encosta do vale). Segmento longo
+    // (emissario de lago, ate ~90) pode cruzar perto do tile com os
+    // dois extremos fora da margem de 56: testar so os extremos
+    // descartava o segmento neste tile e a escavacao sumia de um
+    // lado da fronteira do tile -- parede reta alinhada a grade.
+    let seg_touches = |ax: f32, az: f32, bx: f32, bz: f32| {
+        ax.min(bx) <= (tile_x + 1) as f32 * RIVER_TILE as f32 + 48.0
+            && ax.max(bx) >= tile_x as f32 * RIVER_TILE as f32 - 48.0
+            && az.min(bz) <= (tile_z + 1) as f32 * RIVER_TILE as f32 + 48.0
+            && az.max(bz) >= tile_z as f32 * RIVER_TILE as f32 - 48.0
+    };
 
     let (truncate_at, flow_bonus) = resolve_tributaries(&paths);
 
@@ -638,14 +661,23 @@ fn build_tile(seed: u64, tile_x: i32, tile_z: i32) -> RiverTile {
     for (i, path) in paths.iter().enumerate() {
         let end = truncate_at[i].unwrap_or(path.points.len());
         for (x, z, radius, level) in &path.lakes {
-            if touches(*x, *z) {
+            // Lago influencia ate raio+40 do centro (raio ate 30 =
+            // 70), mais que a margem fixa de 56: com a margem fixa, o
+            // tile vizinho nao guardava o lago e a margem escavada
+            // terminava em parede vertical na fronteira do tile.
+            let margin = radius + 40.0;
+            if *x >= tile_x as f32 * RIVER_TILE as f32 - margin
+                && *x <= (tile_x + 1) as f32 * RIVER_TILE as f32 + margin
+                && *z >= tile_z as f32 * RIVER_TILE as f32 - margin
+                && *z <= (tile_z + 1) as f32 * RIVER_TILE as f32 + margin
+            {
                 tile.lakes.push((*x, *z, *radius, *level));
             }
         }
         for w in 0..end.saturating_sub(1) {
             let a = path.points[w];
             let b = path.points[w + 1];
-            if !touches(a.x, a.z) && !touches(b.x, b.z) {
+            if !seg_touches(a.x, a.z, b.x, b.z) {
                 continue;
             }
             let flow = b.flow + flow_bonus[i][w + 1];
@@ -696,8 +728,8 @@ fn build_tile(seed: u64, tile_x: i32, tile_z: i32) -> RiverTile {
         }
     }
     for (i, seg) in tile.segments.iter().enumerate() {
-        let (x0, x1) = (seg.ax.min(seg.bx) - 20.0, seg.ax.max(seg.bx) + 20.0);
-        let (z0, z1) = (seg.az.min(seg.bz) - 20.0, seg.az.max(seg.bz) + 20.0);
+        let (x0, x1) = (seg.ax.min(seg.bx) - 52.0, seg.ax.max(seg.bx) + 52.0);
+        let (z0, z1) = (seg.az.min(seg.bz) - 52.0, seg.az.max(seg.bz) + 52.0);
         for cz in (z0.div_euclid(16.0) as i32)..=(z1.div_euclid(16.0) as i32) {
             for cx in (x0.div_euclid(16.0) as i32)..=(x1.div_euclid(16.0) as i32) {
                 tile.buckets.entry((cx, cz)).or_default().push(i as u32);
@@ -738,10 +770,11 @@ fn segment_distance(px: f32, pz: f32, seg: &Segment) -> (f32, f32) {
 }
 
 /// Rio/lago que influencia a coluna, se houver. Só o tile da coluna:
-/// os segmentos guardados tocam o tile com margem de 40 e a
-/// influência máxima é ~19, então segmento capaz de influenciar a
-/// coluna está sempre no tile dela. Índice espacial por célula de
-/// 16 evita varrer o tile inteiro por coluna.
+/// build_tile guarda todo segmento/lago cuja influência (segmento
+/// ~48 do eixo, lago raio+40 do centro) alcança o tile, então quem
+/// influencia a coluna está sempre no tile dela — sem parede na
+/// fronteira do tile. Índice espacial por célula de 16 evita varrer
+/// o tile inteiro por coluna.
 pub fn river_at(seed: u64, x: i32, z: i32) -> Option<RiverInfo> {
     let tile = river_tile(seed, x.div_euclid(RIVER_TILE), z.div_euclid(RIVER_TILE));
     let mut best: Option<(f32, RiverInfo)> = None;
@@ -756,7 +789,7 @@ pub fn river_at(seed: u64, x: i32, z: i32) -> Option<RiverInfo> {
             // W ~ 4,5·√Q (geometria hidráulica empírica; Q = vazão
             // acumulada de afluentes + precipitação ao longo do curso).
             let width = ((4.5 * seg.flow.sqrt()) * estuary).clamp(2.0, 15.0);
-            if distance > width * 0.5 + 11.0 {
+            if distance > width * 0.5 + 40.0 {
                 continue;
             }
             let score = distance - width * 0.5;
@@ -776,7 +809,7 @@ pub fn river_at(seed: u64, x: i32, z: i32) -> Option<RiverInfo> {
     }
     for (lx, lz, radius, level) in &tile.lakes {
         let distance = ((x as f32 - lx).powi(2) + (z as f32 - lz).powi(2)).sqrt();
-        if distance > radius + 8.0 {
+        if distance > radius + 40.0 {
             continue;
         }
         let score = distance - radius;
@@ -796,45 +829,115 @@ pub fn river_at(seed: u64, x: i32, z: i32) -> Option<RiverInfo> {
     best.map(|(_, info)| info)
 }
 
+/// Altura escavada por UM rio/lago sobre o relevo base. Funcao
+/// continua da posicao: canal, varzea e encosta do vale/margem do
+/// lago sobem de volta ao relevo base numa transicao proporcional
+/// ao desnivel (antes a varzea terminava em parede vertical de ate
+/// 15 blocos em 1 coluna -- o "buraco"/fenda das fotos do David).
+fn carved_by(base: f32, info: &RiverInfo) -> f32 {
+    let bed = info.level - info.depth();
+    if info.lake {
+        let radius = info.width * 0.5;
+        let t = (info.distance / radius).clamp(0.0, 1.0);
+        // Leito sobe ate o nivel na borda (praia), sem o degrau de
+        // ~2 blocos que a tampa antiga (level-1.7) criava entre a
+        // ultima coluna molhada e a margem. Perfil t^4 (era t^2):
+        // com t^2 o leito ja estava no nivel a 89% do raio e um anel
+        // largo do lago nascia seco (cascalho no nivel do curso,
+        // bioma LAGO sem agua); t^4 mantem fundo plano e a subida
+        // concentra no anel de praia de ~2 blocos.
+        let lake_bed =
+            info.level - info.depth() * (1.0 - t.powi(4)) - 0.6 * (1.0 - t);
+        if info.distance <= radius {
+            base.min(lake_bed)
+        } else {
+            let shore = base.min(info.level + 0.5);
+            let rise = (base - shore).max(0.0);
+            let blend_w = (rise * 1.6).clamp(8.0, 36.0);
+            let blend = smoothstep(radius, radius + blend_w, info.distance);
+            lerp(shore, base, blend)
+        }
+    } else if info.distance <= info.width * 0.5 {
+        base.min(bed)
+    } else {
+        let edge = info.width * 0.5;
+        let bank = edge + 5.0 + info.flow.sqrt() * 2.0;
+        let floodplain_end = info.level + 0.8 + (bank - edge) * 0.16;
+        if info.distance <= bank {
+            let t = smoothstep(edge, bank, info.distance);
+            let floodplain = info.level + 0.8 + (info.distance - edge) * 0.16;
+            base.min(lerp(bed + 0.6, floodplain.max(bed + 0.6), t))
+                .min(lerp(info.level + 0.4, base, t))
+        } else {
+            let valley_floor = base.min(floodplain_end);
+            let rise = (base - valley_floor).max(0.0);
+            // A transicao precisa terminar antes do corte de
+            // influencia (edge+40 em terrain_height/river_at): com
+            // blend de 36 num rio largo, a encosta ainda estava a
+            // ~7% do desnivel no corte e a coluna seguinte saltava
+            // de volta ao relevo base (ate ~3 blocos em garganta).
+            let blend_w = (rise * 1.6)
+                .clamp(8.0, 36.0)
+                .min((40.0 - (bank - edge)).max(8.0));
+            let t = smoothstep(bank, bank + blend_w, info.distance);
+            lerp(valley_floor, base, t)
+        }
+    }
+}
+
 /// Altura final da superfície sólida (topo do bloco) na coluna, já
 /// com o canal do rio/lago escavado e a várzea aplainada. É a altura
 /// que geração, árvores, vilas e estruturas enxergam — uma só verdade.
+///
+/// Toma o MINIMO da escavacao de todos os rios/lagos que influenciam
+/// a coluna, nao so o de menor score: onde dois trechos de niveis
+/// muito diferentes competiam (montante/jusante de cachoeira, rio x
+/// lago, dois rios), a troca do "vencedor" por score fazia a altura
+/// saltar ate 16 blocos em 1 coluna. Minimo de funcoes continuas e
+/// continuo, entao a parede some sem achatar o vale.
 pub fn terrain_height(seed: u64, x: i32, z: i32) -> i32 {
     let base = base_height(seed, x, z);
-    let carved = match river_at(seed, x, z) {
-        Some(info) => {
-            let bed = info.level - info.depth();
-            if info.lake {
-                let t = (info.distance / (info.width * 0.5)).clamp(0.0, 1.0);
-                let lake_bed = info.level - info.depth() * (1.0 - t * t);
-                if info.distance <= info.width * 0.5 {
-                    // Borda do lago também é molhada: leito sempre
-                    // abaixo do nível dentro do corpo d'água.
-                    base.min(lake_bed.min(info.level - 1.7))
-                } else {
-                    // Margem do lago: praia suave até o relevo.
-                    let blend = smoothstep(info.width * 0.5, info.width * 0.5 + 8.0, info.distance);
-                    lerp(base.min(info.level + 0.5), base, blend)
-                }
-            } else if info.distance <= info.width * 0.5 {
-                base.min(bed)
-            } else {
-                // Margem + várzea: perto do canal o terreno desce para
-                // perto do nível da água (planície de inundação com
-                // dique natural leve), longe volta ao relevo base.
-                let bank = info.width * 0.5 + 5.0 + info.flow.sqrt() * 2.0;
-                if info.distance <= bank {
-                    let t = smoothstep(info.width * 0.5, bank, info.distance);
-                    let floodplain = info.level + 0.8 + (info.distance - info.width * 0.5) * 0.16;
-                    base.min(lerp(bed + 0.6, floodplain.max(bed + 0.6), t))
-                        .min(lerp(info.level + 0.4, base, t))
-                } else {
-                    base
-                }
+    let tile = river_tile(seed, x.div_euclid(RIVER_TILE), z.div_euclid(RIVER_TILE));
+    let mut carved = base;
+    let cell = (x.div_euclid(16), z.div_euclid(16));
+    if let Some(indices) = tile.buckets.get(&cell) {
+        for &i in indices {
+            let seg = &tile.segments[i as usize];
+            let (distance, t) = segment_distance(x as f32, z as f32, seg);
+            let level = lerp(seg.level_a, seg.level_b, t);
+            let estuary = if level - (SEA_LEVEL as f32) < 2.5 { 1.55 } else { 1.0 };
+            let width = ((4.5 * seg.flow.sqrt()) * estuary).clamp(2.0, 15.0);
+            if distance > width * 0.5 + 40.0 {
+                continue;
             }
+            let info = RiverInfo {
+                distance,
+                width,
+                level,
+                flow: seg.flow,
+                fall: seg.fall,
+                lake: false,
+                delta: seg.delta,
+            };
+            carved = carved.min(carved_by(base, &info));
         }
-        None => base,
-    };
+    }
+    for (lx, lz, radius, level) in &tile.lakes {
+        let distance = ((x as f32 - lx).powi(2) + (z as f32 - lz).powi(2)).sqrt();
+        if distance > radius + 40.0 {
+            continue;
+        }
+        let info = RiverInfo {
+            distance,
+            width: radius * 2.0,
+            level: *level,
+            flow: 2.0,
+            fall: false,
+            lake: true,
+            delta: false,
+        };
+        carved = carved.min(carved_by(base, &info));
+    }
     (carved.round() as i32).clamp(8, 232)
 }
 

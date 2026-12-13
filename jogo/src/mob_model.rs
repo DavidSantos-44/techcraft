@@ -104,7 +104,9 @@ impl EntitySheet {
         match self {
             Pig | Sheep | SheepFur | Rabbit | Enderman | Spider | Blaze | Ghast
             | WitherSkeleton => (64.0, 32.0),
-            Golem => (128.0, 128.0),
+            // Golem: folha clássica 128x128 REEMPACOTADA em 64x64
+            // (ver GOLEM_REPACK) — UV normaliza pelo destino.
+            Golem => (64.0, 64.0),
             EndCrystal => (128.0, 64.0),
             Dragon => (256.0, 256.0),
             _ => (64.0, 64.0),
@@ -115,6 +117,50 @@ impl EntitySheet {
     pub fn layer(self) -> u16 {
         (tex::TILE_COUNT + self as u32) as u16
     }
+}
+
+/// Reempacotamento da folha do golem (correção pós-v12).
+///
+/// Causa raiz do golem deformado na captura do David: a folha
+/// clássica é 128×128, mas cada folha de entidade mora numa camada
+/// de atlas de 64×64 — a folha era reduzida por vizinho mais próximo
+/// (amostrando só os pixels ímpares) e ainda recortada pela margem
+/// de meio texel de cada face. A frente da cabeça (8×10 px) virava
+/// 4×5 texels esticados (olhos em blocos), a trepadeira fina de 1 px
+/// virava mancha verde/amarela sólida nas pernas/torso e o braço
+/// (4 px de largura) perdia metade da face.
+///
+/// Os retângulos realmente usados somam menos que 64×64, então em
+/// vez de reduzir a folha, copiamos cada retângulo 1:1 para uma
+/// posição empacotada na camada: nenhum texel se perde e o UV das
+/// partes aponta para o destino. `(origem na folha 128, destino na
+/// camada 64, largura, altura)` — largura = 2·profundidade +
+/// 2·largura da caixa, altura = profundidade + altura da caixa.
+pub const GOLEM_REPACK: [([usize; 2], [usize; 2], usize, usize); 5] = [
+    ([60, 0], [0, 0], 20, 36),   // braço 4×30×6
+    ([0, 0], [32, 0], 32, 18),   // cabeça 8×10×8
+    ([37, 0], [20, 18], 22, 21), // perna 6×16×5
+    ([24, 0], [44, 18], 8, 6),   // nariz 2×4×2
+    ([0, 40], [0, 41], 58, 23),  // torso 18×12×11
+];
+
+/// Copia os retângulos de [`GOLEM_REPACK`] de uma folha 128×128
+/// RGBA (arquivo do David, lido em runtime) para a camada 64×64 do
+/// atlas, pixel a pixel. Folha de outro tamanho devolve camada
+/// transparente (quem chama escala para 128 antes).
+pub fn repack_golem_sheet(folha128: &[u8]) -> Vec<u8> {
+    let mut out = vec![0u8; 64 * 64 * 4];
+    if folha128.len() < 128 * 128 * 4 {
+        return out;
+    }
+    for ([sx, sy], [dx, dy], w, h) in GOLEM_REPACK {
+        for y in 0..h {
+            let src = ((sy + y) * 128 + sx) * 4;
+            let dst = ((dy + y) * 64 + dx) * 4;
+            out[dst..dst + w * 4].copy_from_slice(&folha128[src..src + w * 4]);
+        }
+    }
+    out
 }
 
 /// Como uma parte é texturizada: tile inteiro (espada, chapéu de
@@ -899,20 +945,20 @@ pub fn mob_parts(kind: MobKind, params: &MobModelParams) -> Vec<MobPart> {
             ] {
                 parts.push(
                     MobPart::bx(cx, 0.0, 0.0, 6.0, 16.0, 5.0, tex::TILE_GOLEM, tex::TILE_GOLEM)
-                        .sheet(EntitySheet::Golem, [37.0, 0.0], [6.0, 16.0, 5.0], mirror, C_GOLEM, Feature::None)
+                        .sheet(EntitySheet::Golem, [20.0, 18.0], [6.0, 16.0, 5.0], mirror, C_GOLEM, Feature::None)
                         .limb(swing),
                 );
             }
             parts.push(
                 MobPart::bx(0.0, 16.0, 0.0, 18.0, 12.0, 11.0, tex::TILE_GOLEM, tex::TILE_GOLEM)
-                    .sheet(EntitySheet::Golem, [0.0, 40.0], [18.0, 12.0, 11.0], false, C_GOLEM, Feature::None),
+                    .sheet(EntitySheet::Golem, [0.0, 41.0], [18.0, 12.0, 11.0], false, C_GOLEM, Feature::None),
             );
             for (cx, swing, mirror) in [
                 (-11.0, params.pose.arm_l, false),
                 (11.0, params.pose.arm_r, true),
             ] {
                 let mut arm = MobPart::bx(cx, 0.0, 0.0, 4.0, 30.0, 6.0, tex::TILE_GOLEM, tex::TILE_GOLEM)
-                    .sheet(EntitySheet::Golem, [60.0, 0.0], [4.0, 30.0, 6.0], mirror, C_GOLEM, Feature::None)
+                    .sheet(EntitySheet::Golem, [0.0, 0.0], [4.0, 30.0, 6.0], mirror, C_GOLEM, Feature::None)
                     .limb(swing);
                 arm.pivot.y = 28.0 * PX;
                 parts.push(arm);
@@ -920,9 +966,9 @@ pub fn mob_parts(kind: MobKind, params: &MobModelParams) -> Vec<MobPart> {
             parts.extend(head_parts(
                 vec![
                     MobPart::bx(0.0, 28.0, 0.0, 8.0, 10.0, 8.0, tex::TILE_GOLEM, tex::TILE_GOLEM_FACE)
-                        .sheet(EntitySheet::Golem, [0.0, 0.0], [8.0, 10.0, 8.0], false, C_GOLEM, Feature::Eyes),
+                        .sheet(EntitySheet::Golem, [32.0, 0.0], [8.0, 10.0, 8.0], false, C_GOLEM, Feature::Eyes),
                     MobPart::bx(0.0, 29.0, -5.0, 2.0, 4.0, 2.0, tex::TILE_GOLEM, tex::TILE_GOLEM)
-                        .sheet(EntitySheet::Golem, [24.0, 0.0], [2.0, 4.0, 2.0], false, C_GOLEM, Feature::None),
+                        .sheet(EntitySheet::Golem, [44.0, 18.0], [2.0, 4.0, 2.0], false, C_GOLEM, Feature::None),
                 ],
                 [0.0, 28.0, 0.0],
                 params,

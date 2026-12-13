@@ -984,8 +984,14 @@ pub struct Particula {
 }
 
 /// Condições locais que dosam cada tipo. Intensidades 0..1.
+///
+/// Correção pós-v12: folha/pólen/vaga-lume NÃO nascem mais numa
+/// caixa uniforme ao redor do olho (era folha no céu aberto voando,
+/// quadradinho bege flutuando na ravina — capturas do David). Elas
+/// nascem em `copas`: âncoras reais de bloco de folhas varridas do
+/// mundo pelo integrador. Sem copa por perto, dose zero.
 #[derive(Clone, Copy, Debug)]
-pub struct ContextoParticulas {
+pub struct ContextoParticulas<'a> {
     /// Vento atmosférico [x, z] em blocos/s (de `Ambiente::vento`).
     pub vento: [f32; 2],
     pub chuva: f32,
@@ -1000,8 +1006,11 @@ pub struct ContextoParticulas {
     pub spray_ancora: Option<[f32; 3]>,
     /// Y do solo sob o centro (respingo nasce nele).
     pub altura_solo: f32,
+    /// Âncoras de copa (centros de blocos de folhas reais ao redor).
+    /// Folha cai delas; pólen/vaga-lume rondam elas.
+    pub copas: &'a [[f32; 3]],
 }
-impl Default for ContextoParticulas {
+impl Default for ContextoParticulas<'_> {
     fn default() -> Self {
         Self {
             vento: [0.0, 0.0],
@@ -1012,6 +1021,7 @@ impl Default for ContextoParticulas {
             spray: 0.0,
             spray_ancora: None,
             altura_solo: ALTITUDE_MAR,
+            copas: &[],
         }
     }
 }
@@ -1030,7 +1040,7 @@ pub fn particulas(
     seed: u64,
     ms: Millis,
     centro: [f32; 3],
-    ctx: &ContextoParticulas,
+    ctx: &ContextoParticulas<'_>,
     saida: &mut [Particula],
 ) -> usize {
     let t = ms as f64 * 0.001;
@@ -1046,17 +1056,19 @@ pub fn particulas(
         centro[1],
         (centro[2] / 8.0).round() * 8.0,
     ];
-    // Dose de cada tipo a partir das condições.
+    // Dose de cada tipo a partir das condições. Sem copa real por
+    // perto não há folha/pólen/vaga-lume (céu aberto não tem dossel).
+    let tem_copa = if ctx.copas.is_empty() { 0.0 } else { 1.0 };
     let doses = [
         // Folha: dossel + vento arrancando, chuva derruba.
-        vegetacao * (0.25 + 0.75 * (vento_norma / 9.0).min(1.0)) * (1.0 - 0.6 * chuva),
+        tem_copa * vegetacao * (0.25 + 0.75 * (vento_norma / 9.0).min(1.0)) * (1.0 - 0.6 * chuva),
         // Vaga-lume: noite, úmido, vegetação, sem chuva forte.
-        vegetacao * (1.0 - smoothstep(0.03, 0.30, solar)) * smoothstep(0.35, 0.75, umidade)
+        tem_copa * vegetacao * (1.0 - smoothstep(0.03, 0.30, solar)) * smoothstep(0.35, 0.75, umidade)
             * (1.0 - smoothstep(0.25, 0.70, chuva)),
         // Spray: só com âncora (cachoeira/rebentação).
         if ctx.spray_ancora.is_some() { unitario(ctx.spray) } else { 0.0 },
         // Pólen: dia, vegetação, ar seco e calmo.
-        vegetacao * smoothstep(0.15, 0.60, solar) * (1.0 - umidade * 0.7)
+        tem_copa * vegetacao * smoothstep(0.15, 0.60, solar) * (1.0 - umidade * 0.7)
             * (1.0 - 0.7 * chuva),
         // Poeira: ar seco + vento (deserto, estrada, sotavento).
         (1.0 - smoothstep(0.25, 0.60, umidade)) * (0.2 + 0.8 * (vento_norma / 8.0).min(1.0))
@@ -1084,7 +1096,7 @@ pub fn particulas(
 /// Vida típica de cada tipo, em segundos.
 fn vida(tipo: TipoParticula) -> f64 {
     match tipo {
-        TipoParticula::Folha => 7.0,
+        TipoParticula::Folha => 4.5,
         TipoParticula::VagaLume => 9.0,
         TipoParticula::Spray => 1.6,
         TipoParticula::Polen => 11.0,
@@ -1100,7 +1112,7 @@ fn particula(
     t: f64,
     origem: [f32; 3],
     centro: [f32; 3],
-    ctx: &ContextoParticulas,
+    ctx: &ContextoParticulas<'_>,
 ) -> Option<Particula> {
     // Identidade estável: (seed, tipo, índice). O ciclo de vida troca
     // os sorteios a cada renascimento; a fase desenha o movimento.
@@ -1125,26 +1137,49 @@ fn particula(
     let fade_vida = smoothstep(0.0, 0.12, fase) * (1.0 - smoothstep(0.82, 1.0, fase));
     let vento = ctx.vento;
 
+    // Âncora de copa desta partícula/ciclo (folha, vaga-lume, pólen).
+    let copa = |tag: u64| -> Option<[f32; 3]> {
+        if ctx.copas.is_empty() {
+            None
+        } else {
+            let i = (u(tag) * ctx.copas.len() as f32) as usize;
+            Some(ctx.copas[i.min(ctx.copas.len() - 1)])
+        }
+    };
+
     let (pos, vel, tamanho, alfa) = match tipo {
         TipoParticula::Folha => {
-            // Nasce no dossel (acima do centro), cai balançando e deriva.
-            let x0 = origem[0] + (u(1) - 0.5) * 2.0 * RAIO_PARTICULAS;
-            let z0 = origem[2] + (u(2) - 0.5) * 2.0 * RAIO_PARTICULAS;
-            let y0 = centro[1] + 3.0 + u(3) * 7.0;
+            // Nasce NA copa (bloco de folhas real), solta da borda
+            // inferior e cai balançando até o chão — nunca no céu.
+            let ancora = copa(10)?;
+            let x0 = ancora[0] + (u(1) - 0.5) * 2.4;
+            let z0 = ancora[2] + (u(2) - 0.5) * 2.4;
+            let y0 = ancora[1] - 0.4 - u(3) * 1.2;
             let balanco = (idade * (1.6 + u(4)) + u(5) * tau).sin();
+            // Deriva total limitada: sem teto, vento forte (9+) por
+            // ~6 s de vida carregava a folha 6-8 blocos da copa, na
+            // altura da copa e caindo devagar — folha no céu longe
+            // de árvore (captura do David). Folha fica sob a copa:
+            // deslocamento horizontal ≤ 2,2 da âncora, sempre abaixo.
+            let dx = (x0 - ancora[0] + vento[0] * 0.12 * idade + balanco * 0.6)
+                .clamp(-2.2, 2.2);
+            let dz = (z0 - ancora[2] + vento[1] * 0.12 * idade
+                + (idade * 1.3 + u(7) * tau).cos() * 0.6)
+                .clamp(-2.2, 2.2);
             let pos = [
-                x0 + vento[0] * 0.55 * idade + balanco * 0.8,
-                y0 - idade * (0.55 + 0.5 * u(6)),
-                z0 + vento[1] * 0.55 * idade + (idade * 1.3 + u(7) * tau).cos() * 0.8,
+                ancora[0] + dx,
+                y0 - idade * (0.35 + 0.35 * u(6)),
+                ancora[2] + dz,
             ];
-            let vel = [vento[0] * 0.55 + balanco, -0.8, vento[1] * 0.55];
-            (pos, vel, 0.14 + 0.10 * u(8), 0.9 * fade_vida)
+            let vel = [vento[0] * 0.12 + balanco, -0.5, vento[1] * 0.12];
+            (pos, vel, 0.10 + 0.06 * u(8), 0.9 * fade_vida)
         }
         TipoParticula::VagaLume => {
-            // Voo errante baixo + piscar senoidal próprio.
-            let x0 = origem[0] + (u(1) - 0.5) * 2.0 * RAIO_PARTICULAS;
-            let z0 = origem[2] + (u(2) - 0.5) * 2.0 * RAIO_PARTICULAS;
-            let y0 = ctx.altura_solo + 0.6 + u(3) * 2.2;
+            // Voo errante baixo ao redor de uma copa + piscar próprio.
+            let ancora = copa(10)?;
+            let x0 = ancora[0] + (u(1) - 0.5) * 6.0;
+            let z0 = ancora[2] + (u(2) - 0.5) * 6.0;
+            let y0 = (ancora[1] - 2.5 - u(3) * 2.0).max(ctx.altura_solo + 0.5);
             let pos = [
                 x0 + (idade * 0.45 + u(4) * tau).sin() * 2.4,
                 y0 + (idade * 0.8 + u(5) * tau).sin() * 0.55,
@@ -1173,10 +1208,14 @@ fn particula(
             (pos, vel, 0.10 + 0.16 * u(6), 0.55 * fade_vida)
         }
         TipoParticula::Polen => {
-            // Flutua devagar na luz, deriva fraca com o vento.
-            let x0 = origem[0] + (u(1) - 0.5) * 2.0 * RAIO_PARTICULAS;
-            let z0 = origem[2] + (u(2) - 0.5) * 2.0 * RAIO_PARTICULAS;
-            let y0 = centro[1] - 1.0 + u(3) * 4.0;
+            // Flutua devagar na luz ao redor de uma copa (não na
+            // altura do olho em céu aberto), deriva fraca com o vento.
+            let ancora = copa(10)?;
+            let x0 = ancora[0] + (u(1) - 0.5) * 5.0;
+            let z0 = ancora[2] + (u(2) - 0.5) * 5.0;
+            // Nunca acima da copa (antes subia até +1,5 dela: pólen
+            // flutuando sobre a árvore, no céu aberto).
+            let y0 = ancora[1] - 2.0 + u(3) * 1.5;
             let pos = [
                 x0 + vento[0] * 0.30 * idade + (idade * 0.6 + u(4) * tau).sin() * 0.7,
                 y0 + (idade * 0.5 + u(5) * tau).sin() * 0.5,
@@ -1196,7 +1235,7 @@ fn particula(
                 z0 + vento[1] * deriva * idade,
             ];
             let vel = [vento[0] * deriva, 0.0, vento[1] * deriva];
-            (pos, vel, 0.16 + 0.22 * u(6), 0.4 * fade_vida)
+            (pos, vel, 0.06 + 0.06 * u(6), 0.25 * fade_vida)
         }
         TipoParticula::Respingo => {
             // Pingo que bate no solo e salta uma vez, vida curtíssima.
@@ -1579,6 +1618,11 @@ mod testes {
         assert_eq!(neblina_vale(132.0, 132.0, 0.0, 1.0), 0.0);
     }
 
+    /// Copas de teste ao redor da origem (folha/pólen/vaga-lume só
+    /// nascem em copa real desde a correção pós-v12).
+    const COPAS_TESTE: [[f32; 3]; 4] =
+        [[2.0, 137.0, 1.0], [-4.0, 138.0, 3.0], [6.0, 136.0, -5.0], [-2.0, 137.0, -6.0]];
+
     #[test]
     fn particulas_teto_por_tipo_e_total() {
         assert_eq!(
@@ -1597,6 +1641,7 @@ mod testes {
                 spray: 1.0,
                 spray_ancora: Some([4.0, 130.0, 4.0]),
                 altura_solo: 131.0,
+                copas: &COPAS_TESTE,
             },
             // Dia seco e ventoso: pólen/poeira/folha no máximo.
             ContextoParticulas {
@@ -1608,6 +1653,7 @@ mod testes {
                 spray: 1.0,
                 spray_ancora: Some([0.0, 130.0, 0.0]),
                 altura_solo: 131.0,
+                copas: &COPAS_TESTE,
             },
             // Chuva cheia: respingo no teto.
             ContextoParticulas {
@@ -1645,6 +1691,7 @@ mod testes {
             umidade: 0.9,
             vegetacao: 1.0,
             altura_solo: 131.0,
+            copas: &COPAS_TESTE,
             ..ContextoParticulas::default()
         };
         let mut a = vec![Particula::default(); MAX_PARTICULAS];
@@ -1668,6 +1715,54 @@ mod testes {
         let chuva = ContextoParticulas { chuva: 0.9, ..dia };
         let nch = particulas(7, 8_000_000, [10.0, 133.0, -3.0], &chuva, &mut b);
         assert!(b[..nch].iter().filter(|p| p.tipo == TipoParticula::Respingo).count() > 40);
+    }
+
+    #[test]
+    fn folha_so_sob_copa_e_sem_copa_nao_nasce() {
+        // Sem copa real: zero folha/pólen/vaga-lume mesmo com
+        // vegetação e vento no máximo (céu aberto não tem dossel).
+        let sem_copa = ContextoParticulas {
+            vento: [10.0, 6.0],
+            solar: 0.0,
+            umidade: 0.9,
+            vegetacao: 1.0,
+            altura_solo: 131.0,
+            copas: &[],
+            ..ContextoParticulas::default()
+        };
+        let mut buffer = vec![Particula::default(); MAX_PARTICULAS];
+        for ms in [0, 3_000_000, 8_000_000, 20_000_000] {
+            let n = particulas(7, ms, [0.0, 150.0, 0.0], &sem_copa, &mut buffer);
+            assert!(
+                !buffer[..n].iter().any(|p| matches!(
+                    p.tipo,
+                    TipoParticula::Folha | TipoParticula::Polen | TipoParticula::VagaLume
+                )),
+                "sem copa nasceu partícula de dossel em ms={ms}"
+            );
+        }
+        // Com copa e vento forte: toda folha nasce sob uma copa
+        // (y abaixo da âncora, deslocamento horizontal limitado),
+        // em qualquer instante do ciclo de vida.
+        let com_copa = ContextoParticulas { copas: &COPAS_TESTE, ..sem_copa };
+        let mut folhas = 0;
+        for passo in 0..40u64 {
+            let ms = 8_000_000 + passo * 733;
+            let n = particulas(7, ms, [0.0, 136.0, 0.0], &com_copa, &mut buffer);
+            for p in &buffer[..n] {
+                if p.tipo != TipoParticula::Folha {
+                    continue;
+                }
+                folhas += 1;
+                let sob_copa = COPAS_TESTE.iter().any(|c| {
+                    p.pos[1] < c[1]
+                        && (p.pos[0] - c[0]).abs() <= 2.21
+                        && (p.pos[2] - c[2]).abs() <= 2.21
+                });
+                assert!(sob_copa, "folha fora de copa: pos={:?} ms={ms}", p.pos);
+            }
+        }
+        assert!(folhas > 100, "teste precisa de folhas de verdade: {folhas}");
     }
 
     #[test]

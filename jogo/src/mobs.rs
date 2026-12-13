@@ -11,7 +11,7 @@
 use crate::alchemy::{EffectKind, EffectSet};
 use crate::block::{door_info, GRASS, VOID_STONE};
 use crate::endgame::{infernal_fortress_center, Projectile, ProjectileKind};
-use crate::village::{tick_restock, Profession, VillagerData};
+use crate::village::{tick_restock, Poi, PoiKind, Profession, VillagerData};
 use crate::dimension::Dimension;
 use crate::item::{
     ItemId, ItemRegistry, ItemStack, ITEM_GOLD_NUGGET, ITEM_RAW_MUTTON, ITEM_RAW_PORK,
@@ -841,6 +841,13 @@ pub fn update_mobs_weather(
         .filter(|v| v.profession.is_some())
         .map(|v| v.workstation)
         .collect();
+    // POIs já reservados neste passo (v13): (tipo, posição, dono).
+    // A decisão da rotina confere a capacidade antes de reservar —
+    // dois aldeões não disputam a mesma vaga de plantação/mercado.
+    let claimed_pois: Vec<(PoiKind, IVec3, u64)> = mobs
+        .iter()
+        .filter_map(|m| m.villager.and_then(|v| v.poi).map(|poi| (poi.kind, poi.pos, m.id)))
+        .collect();
 
     mobs.retain_mut(|mob| {
         let def = mob.def();
@@ -930,6 +937,13 @@ pub fn update_mobs_weather(
                 let near_ws =
                     (block_center(data.workstation) - mob.pos).length() < 4.5;
                 tick_restock(data, dt, near_ws, is_day);
+                // Reserva de POI expira (v13): vaga volta para outro.
+                if data.poi_timer > 0.0 {
+                    data.poi_timer -= dt;
+                    if data.poi_timer <= 0.0 {
+                        data.poi = None;
+                    }
+                }
             }
             let flee_from = if mob.aggro_timer > 0.0 {
                 Some(player_pos) // pânico de apanhar: foge do jogador
@@ -1016,8 +1030,52 @@ pub fn update_mobs_weather(
                     let wander_angle = mob.rand_f32() * std::f32::consts::TAU;
                     let wander_radius = 4.0 + mob.rand_f32() * 14.0;
                     let mob_y = mob.pos.y;
+                    // POI desejado pela rotina (v13): fazendeiro vai à
+                    // plantação, todo mundo se reúne na praça ao
+                    // entardecer (sol baixo mas ainda dia), mercado e
+                    // curral entram no passeio. Posições derivam do
+                    // centro da vila (mesmos deslocamentos do plano).
+                    let desired_poi = mob.villager.and_then(|data| {
+                        let c = data.village_center;
+                        let poi = |kind: PoiKind, dx: i32, dz: i32| Poi {
+                            kind,
+                            pos: IVec3::new(c.x + dx, c.y + 1, c.z + dz),
+                        };
+                        if sun_elevation < 0.22 {
+                            Some(poi(PoiKind::Meeting, 0, 0))
+                        } else if data.profession == Some(Profession::Farmer) && roll < 0.45 {
+                            Some(poi(PoiKind::Farm, 13, 13))
+                        } else if roll < 0.55 {
+                            Some(poi(PoiKind::Market, 12, -12))
+                        } else if roll < 0.65 {
+                            Some(poi(PoiKind::Pen, -13, 13))
+                        } else {
+                            None
+                        }
+                    });
+                    // Reserva: vaga livre (capacidade do tipo) ou já
+                    // era dele. Sem vaga, cai no passeio comum.
+                    let poi_granted = desired_poi.filter(|poi| {
+                        let taken = claimed_pois
+                            .iter()
+                            .filter(|(k, p, owner)| {
+                                *k == poi.kind && *p == poi.pos && *owner != mob.id
+                            })
+                            .count();
+                        taken < poi.kind.capacity()
+                    });
                     if let Some(data) = mob.villager.as_mut() {
-                        if roll < 0.40 {
+                        data.poi = poi_granted;
+                        data.poi_timer = if poi_granted.is_some() { 30.0 } else { 0.0 };
+                        if let Some(poi) = poi_granted {
+                            let center = block_center(poi.pos);
+                            data.target = Some(Vec3::new(
+                                center.x + wander_angle.cos() * 1.5,
+                                mob_y,
+                                center.z + wander_angle.sin() * 1.5,
+                            ));
+                            mob.state = MobState::Wander;
+                        } else if roll < 0.40 {
                             // Passeio ao redor do centro da vila.
                             let center = block_center(data.village_center);
                             data.target = Some(Vec3::new(

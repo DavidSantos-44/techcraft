@@ -1938,6 +1938,8 @@ if version >= 7 {
                     uses,
                     restock_timer,
                     target: None,
+                    poi: None,
+                    poi_timer: 0.0,
                 });
             }
             if mob.health > 0.0 {

@@ -2015,7 +2015,23 @@ fn load_sheets(
                 image = image.composite(&overlay);
             }
         }
-        sheets.insert(sheet, image.scaled_nearest(tex::TILE_SIZE, tex::TILE_SIZE));
+        if sheet == crate::mob_model::EntitySheet::Golem {
+            // Folha 128×128 NÃO é reduzida para 64×64 (isso deformava
+            // rosto/trepadeira — captura pós-v12): os retângulos
+            // usados são reempacotados 1:1 na camada (mob_model).
+            // Pacote em resolução maior/menor escala p/ 128 antes.
+            let folha128 = image.scaled_nearest(128, 128);
+            sheets.insert(
+                sheet,
+                Image {
+                    width: tex::TILE_SIZE,
+                    height: tex::TILE_SIZE,
+                    rgba: crate::mob_model::repack_golem_sheet(&folha128.rgba),
+                },
+            );
+        } else {
+            sheets.insert(sheet, image.scaled_nearest(tex::TILE_SIZE, tex::TILE_SIZE));
+        }
     }
     sheets
 }

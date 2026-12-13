@@ -98,6 +98,7 @@ fn particulas_respeitam_teto_por_tipo() {
         spray: 1.0,
         spray_ancora: Some([0.0, 132.0, 0.0]),
         altura_solo: 132.0,
+        copas: &[[2.0, 138.0, 1.0], [-4.0, 139.0, 3.0]],
     };
     let mut buf = vec![Particula::default(); MAX_PARTICULAS];
     let n = particulas(42, 123_456, [0.0, 134.0, 0.0], &ctx, &mut buf);

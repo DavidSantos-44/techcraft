@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use jogo_voxel::block::{
     door_info, is_bed, BlockId, CHEST, COMPOSTER, DIRT, DIRT_PATH, FARMLAND, GRASS,
-    REDSTONE_LAMP_ON, WATER,
+    WATER,
 };
 use jogo_voxel::chunk::{Chunk, ChunkPos};
 use jogo_voxel::generation::generate_chunk;
@@ -100,7 +100,7 @@ fn vila_deterministica_rara_e_achavel() {
         assert!(professions.contains(&profession), "falta {profession:?}");
     }
     assert!(blocks.contains(&DIRT_PATH), "caminhos");
-    assert!(blocks.contains(&REDSTONE_LAMP_ON), "postes de luz");
+    assert!(blocks.contains(&jogo_voxel::block::LANTERN), "postes de lanterna (v13)");
     assert!(blocks.contains(&FARMLAND), "plantação");
     assert!(blocks.contains(&WATER), "poço/canal");
     assert!(blocks.contains(&COMPOSTER));
@@ -161,7 +161,7 @@ fn ativacao_sem_duplicar_aldeao_nem_saque() {
     let first = activate_villages(SEED, &world, &mut state, &mut mobs, &mut chests, player, &reg);
     assert_eq!(first.villagers_spawned, 4);
     assert_eq!(first.golems_spawned, 1);
-    assert_eq!(first.chests_filled, 4);
+    assert_eq!(first.chests_filled, 6); // 4 casas + mercado + plantação (v13)
     assert_eq!(mobs.iter().filter(|m| m.kind == MobKind::Villager).count(), 4);
     for house in &plan.houses {
         let chest = chests.get(&house.chest).expect("saque entregue");
@@ -488,7 +488,7 @@ fn save_v11_preserva_aldeoes_e_v10_migra() {
     assert_eq!(loaded.world.get_block(marker), COMPOSTER, "construção preservada");
     assert_eq!(loaded.village_mobs.len(), 5);
     assert_eq!(loaded.village_state.spawned.len(), 5);
-    assert_eq!(loaded.village_state.claimed_chests.len(), 4);
+    assert_eq!(loaded.village_state.claimed_chests.len(), 6);
     let farmer = loaded
         .village_mobs
         .iter()
@@ -550,6 +550,11 @@ fn telhado_alinhado_apoiado_e_caminho_sem_fosso() {
     let plan = find_plan();
     let map: HashMap<IVec3, BlockId> = plan.placements.iter().copied().collect();
     for house in &plan.houses {
+        // Ferreiro (7×5) e bibliotecário (parede alta) têm telhado
+        // próprio na v13; o anel clássico é das casas 5×5 comuns.
+        if matches!(house.profession, Profession::Smith | Profession::Librarian) {
+            continue;
+        }
         let c = house.center;
         // Telhado em quadril concêntrico: anéis 7x7/5x5/3x3 de escadas
         // subindo para o centro + cumeeira, tudo centrado na casa.
@@ -639,8 +644,8 @@ fn telhado_alinhado_apoiado_e_caminho_sem_fosso() {
         let lamp = plan
             .placements
             .iter()
-            .filter(|(pos, b)| pos.x == center.x + dx && pos.z == center.z + dz && *b == REDSTONE_LAMP_ON)
+            .filter(|(pos, b)| pos.x == center.x + dx && pos.z == center.z + dz && *b == jogo_voxel::block::LANTERN)
             .count();
-        assert_eq!(lamp, 1, "poste de luz em ({dx},{dz})");
+        assert_eq!(lamp, 1, "poste de lanterna em ({dx},{dz})");
     }
 }

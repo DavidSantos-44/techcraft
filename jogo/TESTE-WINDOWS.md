@@ -1037,6 +1037,55 @@ confere, nesta ordem:
 Se algo sair estranho (braço de cerca faltando, portão virado,
 lanterna sem luz), foto do F3 + o `jogo.log`.
 
+## 37. TechCraft v-vilas (v13): vilas e estruturas mais ricas
+
+Abre o `techcraft-v-vilas.exe` (rodapé "TechCraft v-vilas") num
+mundo novo ou área nova (vila já gerada não muda) e confere, nesta
+ordem. O F3 mostra a vila mais perto (centro/distância) para achar:
+
+1. **Praça e poço**: poço com anel de muro, água dentro, lanterna
+   pendurada no telhadinho; bancos virados para o poço; postes de
+   lanterna nos cantos da praça e a meio caminho de cada rua.
+2. **Casas variadas**: ferreiro com casa larga, chaminé, fornalha e
+   bigorna fora; bibliotecário com casa alta e estantes; fazendeiro
+   com varanda e composteira; clérigo com caldeirão e jardim murado.
+   Lanterna ao lado de cada porta. No deserto a vila é de arenito
+   com telhado plano; na taiga nevada, pinheiro com neve no telhado;
+   savana/selva mudam o tronco.
+3. **Plantação cercada**: cerca em volta com um portão só (botão
+   direito abre), canal de irrigação no meio com passarelas de
+   alçapão, lanternas nos cantos, baú de colheita com saque.
+4. **Curral**: cerca com portão, cocho de água, abrigo de lajes com
+   lanterna pendurada. Animal dentro não pula a cerca.
+5. **Mercado**: barraca com toldo de lã, balcão de alçapões, baú
+   com saque e lanterna pendurada.
+6. **Rotina**: de dia o fazendeiro visita a plantação; ao
+   entardecer os aldeões se reúnem na praça; de noite voltam para
+   a cama. Comércio igual ao de antes.
+7. **FPS**: F3 no preset de sempre — 180 cravados na vila, inclusive
+   de noite com todas as lanternas acesas.
+
+Se algo sair estranho (vila em rio/montanha, cerca aberta, casa
+flutuando), foto do F3 + o `jogo.log`.
+
+## 38. TechCraft v-correcoes2 (v14): correções do seu teste da v12
+
+Atualiza pelo botão dourado (rodapé "TechCraft v-correcoes2") e
+confere, de preferência num mundo novo (chunk já gerado não muda):
+
+1. **Terreno**: sem buraco retangular nem parede vertical na borda
+   de rio/lago; vila em lugar plano, não em fenda.
+2. **Rio**: água contida no canal, descendo em degraus, sem cubo
+   flutuando; lago sem xadrez de luz.
+3. **Minério**: parede de caverna sem concentração absurda.
+4. **Mão**: espada íngreme no canto inferior direito, sem ocupar a
+   tela; bloco na mão menor, sem encostar na borda.
+5. **Golem**: rosto e corpo legíveis, sem deformação.
+6. **Folhas**: só caem sob copa de árvore; voando alto, nenhuma.
+7. **FPS**: foto do F3 no preset de sempre.
+
+Se algo continuar errado, foto do lugar + F3 e o `jogo.log`.
+
 ## Se der erro, travamento ou crash
 
 **Se o jogo fechar sozinho, me manda o arquivo `jogo.log`** — ele fica

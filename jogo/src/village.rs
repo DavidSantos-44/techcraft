@@ -30,10 +30,12 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::block::{
-    bed_block, door_block, stairs_block, BlockId, AIR, BREWING_STAND, CHEST, COBBLESTONE,
-    COMPOSTER, DIRT, DIRT_PATH, FARMLAND, GLASS, GRINDSTONE, LECTERN, LOG,
-    MOSSY_COBBLESTONE, PLANKS, CARROT_0, MELON_STEM_0, REDSTONE_LAMP_ON, SPRUCE_PLANKS,
-    TORCH, WATER, WHEAT_0, WOOD_SLAB_BOTTOM,
+    bed_block, door_block, gate_block, stairs_block, trapdoor_block, BlockId, ACACIA_LOG, AIR,
+    ANVIL, BOOKSHELF, BREWING_STAND, CAULDRON_WATER, CHEST, COBBLESTONE, COBBLESTONE_WALL,
+    COMPOSTER, DIRT, DIRT_PATH, FARMLAND, FURNACE, GLASS, GRINDSTONE, JUNGLE_LOG, LANTERN,
+    LANTERN_HANGING, LECTERN, LOG, MOSSY_COBBLESTONE, OAK_FENCE, PLANKS, CARROT_0,
+    MELON_STEM_0, SANDSTONE, SNOW_LAYER, SPRUCE_LOG, SPRUCE_PLANKS, STONE_SLAB_BOTTOM,
+    TORCH, WATER, WHEAT_0, WOOL, WOOD_SLAB_BOTTOM,
 };
 use crate::chunk::{Chunk, ChunkPos, CHUNK_SIZE};
 use crate::dimension::Dimension;
@@ -143,6 +145,205 @@ impl Profession {
     }
 }
 
+/// Estilo construtivo da vila pelo bioma do centro (v13): a mesma
+/// planta muda de material — arenito no deserto, pinheiro e neve na
+/// taiga, acácia na savana, tronco de selva na selva. Só blocos que
+/// já existem no registro; textura/modelo vêm dos arquivos do David
+/// em runtime, com fallback procedural, como todo o resto.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VillageStyle {
+    Carvalho,
+    Arenito,
+    Pinheiro,
+    Acacia,
+    Selva,
+}
+
+impl VillageStyle {
+    pub fn from_biome(biome: Biome) -> Self {
+        match biome {
+            Biome::Desert | Biome::Beach => VillageStyle::Arenito,
+            Biome::SnowyTaiga => VillageStyle::Pinheiro,
+            Biome::Savanna => VillageStyle::Acacia,
+            Biome::Jungle => VillageStyle::Selva,
+            _ => VillageStyle::Carvalho,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            VillageStyle::Carvalho => "carvalho",
+            VillageStyle::Arenito => "arenito",
+            VillageStyle::Pinheiro => "pinheiro",
+            VillageStyle::Acacia => "acacia",
+            VillageStyle::Selva => "selva",
+        }
+    }
+
+    fn wall(self) -> BlockId {
+        match self {
+            VillageStyle::Arenito => SANDSTONE,
+            VillageStyle::Pinheiro => SPRUCE_PLANKS,
+            _ => PLANKS,
+        }
+    }
+
+    fn log(self) -> BlockId {
+        match self {
+            VillageStyle::Arenito => SANDSTONE,
+            VillageStyle::Pinheiro => SPRUCE_LOG,
+            VillageStyle::Acacia => ACACIA_LOG,
+            VillageStyle::Selva => JUNGLE_LOG,
+            VillageStyle::Carvalho => LOG,
+        }
+    }
+
+    fn floor(self) -> BlockId {
+        match self {
+            VillageStyle::Arenito => SANDSTONE,
+            VillageStyle::Pinheiro => SPRUCE_PLANKS,
+            _ => PLANKS,
+        }
+    }
+
+    /// Escada do telhado: pedra no deserto, madeira no resto.
+    fn roof_stone(self) -> bool {
+        self == VillageStyle::Arenito
+    }
+
+    fn roof_slab(self) -> BlockId {
+        if self.roof_stone() {
+            STONE_SLAB_BOTTOM
+        } else {
+            WOOD_SLAB_BOTTOM
+        }
+    }
+
+    /// Forro sob o telhado (sustenta o anel seguinte).
+    fn ceiling(self) -> BlockId {
+        match self {
+            VillageStyle::Arenito => SANDSTONE,
+            _ => SPRUCE_PLANKS,
+        }
+    }
+
+    /// Telhado plano de lajes (deserto) em vez de quadril de escadas.
+    fn flat_roof(self) -> bool {
+        self == VillageStyle::Arenito
+    }
+
+    /// Neve sobre o telhado (taiga nevada).
+    fn snowy_roof(self) -> bool {
+        self == VillageStyle::Pinheiro
+    }
+}
+
+/// Ponto de interesse da vila (v13): cama, estação, praça de reunião,
+/// plantação, curral e mercado. A rotina reserva o POI antes de ir —
+/// capacidade por tipo, dono único por vaga, expira se o aldeão não
+/// chegar (ver [`PoiBook`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PoiKind {
+    Bed,
+    Workstation,
+    Meeting,
+    Farm,
+    Pen,
+    Market,
+}
+
+impl PoiKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            PoiKind::Bed => "cama",
+            PoiKind::Workstation => "estacao",
+            PoiKind::Meeting => "praca",
+            PoiKind::Farm => "plantacao",
+            PoiKind::Pen => "curral",
+            PoiKind::Market => "mercado",
+        }
+    }
+
+    /// Vagas simultâneas neste POI: cama/estação são de um só (a do
+    /// dono), praça recebe a vila, plantação/curral/mercado dividem.
+    pub fn capacity(self) -> usize {
+        match self {
+            PoiKind::Bed | PoiKind::Workstation => 1,
+            PoiKind::Meeting => 8,
+            PoiKind::Farm => 2,
+            PoiKind::Pen => 2,
+            PoiKind::Market => 3,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Poi {
+    pub kind: PoiKind,
+    pub pos: IVec3,
+}
+
+/// Livro de reservas de POI (lógica pura, testável sem mundo): quem
+/// reservou o quê, até quando. Reserva repetida do mesmo aldeão
+/// renova; vaga cheia recusa; expiração libera para outro. É o que
+/// impede dois aldeões disputando a mesma cama/estação e a praça
+/// virando enxame sem limite.
+#[derive(Clone, Debug, Default)]
+pub struct PoiBook {
+    claims: Vec<(PoiKind, IVec3, u64, f32)>, // tipo, posição, dono, expira em (s do relógio passado)
+}
+
+impl PoiBook {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Tenta reservar uma vaga do POI para `owner` até `now + ttl`.
+    /// Devolve true se conseguiu (ou já era dele e renovou).
+    pub fn claim(&mut self, poi: Poi, owner: u64, now: f32, ttl: f32) -> bool {
+        self.expire(now);
+        let mut taken = 0usize;
+        for claim in self.claims.iter_mut() {
+            if claim.0 == poi.kind && claim.1 == poi.pos {
+                if claim.2 == owner {
+                    claim.3 = now + ttl;
+                    return true;
+                }
+                taken += 1;
+            }
+        }
+        if taken >= poi.kind.capacity() {
+            return false;
+        }
+        self.claims.push((poi.kind, poi.pos, owner, now + ttl));
+        true
+    }
+
+    pub fn release(&mut self, owner: u64) {
+        self.claims.retain(|c| c.2 != owner);
+    }
+
+    pub fn expire(&mut self, now: f32) {
+        self.claims.retain(|c| c.3 > now);
+    }
+
+    pub fn owners(&self, poi: Poi, now: f32) -> Vec<u64> {
+        self.claims
+            .iter()
+            .filter(|c| c.0 == poi.kind && c.1 == poi.pos && c.3 > now)
+            .map(|c| c.2)
+            .collect()
+    }
+
+    pub fn len(&self) -> usize {
+        self.claims.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.claims.is_empty()
+    }
+}
+
 /// Nome do nível 1..5 (clássico: novato → mestre).
 pub fn level_name(level: u8) -> &'static str {
     match level {
@@ -185,6 +386,11 @@ pub struct VillagerData {
     pub restock_timer: f32,
     /// Alvo atual da rotina (passeio/estação/cama), se houver.
     pub target: Option<Vec3>,
+    /// POI reservado na rotina atual (v13, transitório — não entra no
+    /// save; ao carregar, a rotina reserva de novo).
+    pub poi: Option<Poi>,
+    /// Segundos restantes da reserva do POI.
+    pub poi_timer: f32,
 }
 
 impl VillagerData {
@@ -206,6 +412,8 @@ impl VillagerData {
             uses: [0; OFFERS_PER_PROFESSION],
             restock_timer: 0.0,
             target: None,
+            poi: None,
+            poi_timer: 0.0,
         }
     }
 }
@@ -430,7 +638,13 @@ pub struct VillagePlan {
     pub region: (i32, i32),
     /// Centro da praça (x, y do piso, z).
     pub center: IVec3,
+    /// Estilo construtivo pelo bioma do centro (v13).
+    pub style: VillageStyle,
     pub houses: Vec<HousePlan>,
+    /// Baús fora das casas (mercado, ferraria): mesmo saque único.
+    pub extra_chests: Vec<IVec3>,
+    /// Pontos de interesse reserváveis da rotina (v13).
+    pub pois: Vec<Poi>,
     /// Todos os blocos da vila em coordenadas de mundo (inclui ar para
     /// limpar árvore/planta de dentro das estruturas).
     pub placements: Vec<(IVec3, BlockId)>,
@@ -438,7 +652,15 @@ pub struct VillagePlan {
 
 impl VillagePlan {
     pub fn chests(&self) -> Vec<IVec3> {
-        self.houses.iter().map(|h| h.chest).collect()
+        self.houses
+            .iter()
+            .map(|h| h.chest)
+            .chain(self.extra_chests.iter().copied())
+            .collect()
+    }
+
+    pub fn poi(&self, kind: PoiKind) -> Option<Poi> {
+        self.pois.iter().copied().find(|p| p.kind == kind)
     }
 }
 
@@ -473,10 +695,18 @@ fn terrain_suitable(seed: u64, cx: i32, cz: i32) -> Option<i32> {
     {
         return None;
     }
+    // Amostra o raio inteiro da vila (34) de 4 em 4 e exige desnivel
+    // contido de verdade. Antes: +-24 de 6 em 6 aceitando 11 de
+    // desnivel -- o raio real chegava a 13, o achatamento so limpava
+    // 5-9 acima do piso e a vila nascia dentro de uma fenda de pedra
+    // com paredes verticais ao redor (foto do David).
     let mut min_h = i32::MAX;
     let mut max_h = i32::MIN;
-    for dz in (-24..=24).step_by(6) {
-        for dx in (-24..=24).step_by(6) {
+    for dz in (-VILLAGE_RADIUS..=VILLAGE_RADIUS).step_by(4) {
+        for dx in (-VILLAGE_RADIUS..=VILLAGE_RADIUS).step_by(4) {
+            if dx * dx + dz * dz > VILLAGE_RADIUS * VILLAGE_RADIUS {
+                continue;
+            }
             let h = terrain_height(seed, cx + dx, cz + dz);
             if water_body_at(seed, cx + dx, cz + dz).is_some() {
                 return None;
@@ -485,7 +715,7 @@ fn terrain_suitable(seed: u64, cx: i32, cz: i32) -> Option<i32> {
             max_h = max_h.max(h);
         }
     }
-    if min_h < SEA_LEVEL + 1 || max_h - min_h > 11 {
+    if min_h < SEA_LEVEL + 1 || max_h - min_h > 8 {
         return None;
     }
     Some(center_h)
@@ -527,11 +757,12 @@ fn village_center_uncached(seed: u64, region: (i32, i32)) -> Option<IVec3> {
         return None;
     }
     // A vila procura o lugar dentro da região (planície/várzea
-    // plana perto da água), não aceita o primeiro ponto cego: até 6
-    // candidatos determinísticos, o primeiro que o terreno aprova.
+    // plana perto da água), não aceita o primeiro ponto cego: até 12
+    // candidatos determinísticos, o primeiro que o terreno aprova
+    // (12 porque o teste de desnivel ficou mais rigoroso).
     // Com o relevo geográfico (rio, montanha, costa), um candidato
     // só fazia a vila quase sumir do mundo.
-    for attempt in 0..6u64 {
+    for attempt in 0..12u64 {
         let (cx, cz) = candidate_center(seed, region, attempt);
         if let Some(base_y) = terrain_suitable(seed, cx, cz) {
             return Some(IVec3::new(cx, base_y, cz));
@@ -623,6 +854,7 @@ pub fn village_near(seed: u64, x: i32, z: i32) -> bool {
 }
 
 struct PlanBuilder {
+    seed: u64,
     placements: Vec<(IVec3, BlockId)>,
 }
 
@@ -631,21 +863,95 @@ impl PlanBuilder {
         self.placements.push((IVec3::new(x, y, z), block));
     }
 
-    /// Coluna achatada: fundação de terra até `floor_y - 1`, piso em
-    /// `floor_y` e ar limpo acima (tira árvore/planta do caminho).
+    /// Coluna achatada: fundação de terra até o terreno real (sem
+    /// flutuar sobre encosta), piso em `floor_y` e ar limpo acima
+    /// até passar do terreno (sem enterrar a construção na encosta:
+    /// limpar so `clear_up` deixava parede de pedra dentro da vila
+    /// onde o terreno passava do piso + clear_up).
     fn flatten(&mut self, x: i32, z: i32, floor_y: i32, floor: BlockId, clear_up: i32) {
-        for y in (floor_y - 4)..floor_y {
+        let ground = terrain_height(self.seed, x, z);
+        let foundation_from = (floor_y - 4).min(ground - 1).max(floor_y - 20);
+        for y in foundation_from..floor_y {
             self.put(x, y, z, DIRT);
         }
         self.put(x, floor_y, z, floor);
-        for y in (floor_y + 1)..=(floor_y + clear_up) {
+        let clear_to = (floor_y + clear_up).max(ground + 1).min(floor_y + 24);
+        for y in (floor_y + 1)..=clear_to {
             self.put(x, y, z, AIR);
         }
     }
 }
 
+/// Poste de lanterna (v13): cerca como poste, lanterna em pé em cima
+/// (luz 15 da v12) — substitui a lamparina de redstone dos postes.
+fn lantern_post(b: &mut PlanBuilder, x: i32, ground_y: i32, z: i32) {
+    for fy in (ground_y - 3)..ground_y {
+        b.put(x, fy, z, DIRT);
+    }
+    b.put(x, ground_y, z, COBBLESTONE);
+    b.put(x, ground_y + 1, z, OAK_FENCE);
+    b.put(x, ground_y + 2, z, OAK_FENCE);
+    b.put(x, ground_y + 3, z, LANTERN);
+    b.put(x, ground_y + 4, z, AIR);
+}
+
+/// Cerca retangular com portão (v13) ao redor de uma área achatada:
+/// perímetro de cerca sobre o piso `floor_y`, portão fechado no lado
+/// voltado para a praça (`gate_side`: 0 norte, 1 sul, 2 leste,
+/// 3 oeste — o lado onde o portão fica), lanternas nos cantos sobre
+/// a cerca. Devolve a posição do portão.
+fn fenced_area(
+    b: &mut PlanBuilder,
+    cx: i32,
+    cz: i32,
+    floor_y: i32,
+    half_x: i32,
+    half_z: i32,
+    gate_side: u8,
+) -> IVec3 {
+    let mut gate = IVec3::new(cx, floor_y + 1, cz);
+    for dz in -half_z..=half_z {
+        for dx in -half_x..=half_x {
+            if dx.abs() != half_x && dz.abs() != half_z {
+                continue;
+            }
+            let (x, z) = (cx + dx, cz + dz);
+            let is_gate = match gate_side {
+                0 => dz == -half_z && dx == 0,
+                1 => dz == half_z && dx == 0,
+                2 => dx == half_x && dz == 0,
+                _ => dx == -half_x && dz == 0,
+            };
+            if is_gate {
+                // Portão fechado, painel no eixo de quem entra.
+                b.put(x, floor_y + 1, z, gate_block(false, gate_side));
+                gate = IVec3::new(x, floor_y + 1, z);
+            } else {
+                b.put(x, floor_y + 1, z, OAK_FENCE);
+            }
+            b.put(x, floor_y + 2, z, AIR);
+        }
+    }
+    // Lanternas nos quatro cantos, em pé sobre a cerca.
+    for (dx, dz) in [
+        (-half_x, -half_z),
+        (half_x, -half_z),
+        (-half_x, half_z),
+        (half_x, half_z),
+    ] {
+        b.put(cx + dx, floor_y + 2, cz + dz, LANTERN);
+    }
+    gate
+}
+
 fn build_plan(seed: u64, region: (i32, i32), cx: i32, base_y: i32, cz: i32) -> VillagePlan {
-    let mut b = PlanBuilder { placements: Vec::new() };
+    let mut b = PlanBuilder { seed, placements: Vec::new() };
+    let style = VillageStyle::from_biome(biome_at(seed, cx, cz));
+    let mut extra_chests: Vec<IVec3> = Vec::new();
+    let mut pois: Vec<Poi> = vec![Poi {
+        kind: PoiKind::Meeting,
+        pos: IVec3::new(cx, base_y + 1, cz),
+    }];
 
     // Caminhos em cruz (largura 2) ligando casas à praça, com altura
     // suavizada a partir da praça: a altura muda no máximo 1 por
@@ -653,12 +959,16 @@ fn build_plan(seed: u64, region: (i32, i32), cx: i32, base_y: i32, cz: i32) -> V
     // seguia o terreno cru — onde o terreno caía 2+, abria um fosso
     // no meio do caminho (foto do David) e o aldeão pulava/flutuava.
     let path_column = |b: &mut PlanBuilder, x: i32, z: i32, y: i32| {
-        for fy in (y - 3)..y {
+        let ground = terrain_height(seed, x, z);
+        for fy in (y - 3).min(ground - 1).max(y - 20)..y {
             b.put(x, fy, z, DIRT);
         }
         b.put(x, y, z, DIRT_PATH);
-        b.put(x, y + 1, z, AIR);
-        b.put(x, y + 2, z, AIR);
+        // Limpa ate passar do terreno: caminho cortando encosta sem
+        // limpar virava tunel/parede no meio da vila.
+        for fy in (y + 1)..=(y + 2).max(ground + 1).min(y + 24) {
+            b.put(x, fy, z, AIR);
+        }
     };
     for (axis_x, sign) in [(true, 1), (true, -1), (false, 1), (false, -1)] {
         let mut y = base_y;
@@ -677,6 +987,22 @@ fn build_plan(seed: u64, region: (i32, i32), cx: i32, base_y: i32, cz: i32) -> V
             } else {
                 path_column(&mut b, x + 1, z, y);
             }
+            // Poste de lanterna a meio caminho de cada braço (v13),
+            // fora da largura do caminho.
+            if d == 11 {
+                let (lx, lz) = if axis_x { (x, z - 1) } else { (x - 1, z) };
+                lantern_post(&mut b, lx, y, lz);
+            }
+        }
+    }
+    // Caminhos diagonais para plantação (SE), curral (SW) e mercado
+    // (NE), mesma suavização de altura.
+    for (sx, sz, upto) in [(1, 1, 9), (-1, 1, 9), (1, -1, 8)] {
+        let mut y = base_y;
+        for d in 5..=upto {
+            let (x, z) = (cx + sx * d, cz + sz * d);
+            y += (terrain_height(seed, x, z) - y).clamp(-1, 1);
+            path_column(&mut b, x, z, y);
         }
     }
 
@@ -696,55 +1022,46 @@ fn build_plan(seed: u64, region: (i32, i32), cx: i32, base_y: i32, cz: i32) -> V
             b.flatten(cx + dx, cz + dz, base_y, floor, 5);
         }
     }
-    // Poço: anel de pedregulho com musgo nos cantos, água visível no
-    // nível do anel, postes de tronco nos cantos apoiados no anel e
-    // telhadinho de lajes alinhado sobre os postes.
+    // Poço (v13): anel de muro de pedregulho com água visível dentro,
+    // postes de tronco do estilo nos cantos, telhadinho de lajes e
+    // lanterna pendurada no centro — o ponto de reunião da vila.
     for dz in -1i32..=1 {
         for dx in -1i32..=1 {
             if dx == 0 && dz == 0 {
                 b.put(cx, base_y, cz, COBBLESTONE);
                 b.put(cx, base_y + 1, cz, WATER);
             } else {
-                let corner = dx.abs() == 1 && dz.abs() == 1;
-                b.put(
-                    cx + dx,
-                    base_y + 1,
-                    cz + dz,
-                    if corner { MOSSY_COBBLESTONE } else { COBBLESTONE },
-                );
+                b.put(cx + dx, base_y + 1, cz + dz, COBBLESTONE_WALL);
             }
         }
     }
     for (dx, dz) in [(-1, -1), (1, -1), (-1, 1), (1, 1)] {
-        b.put(cx + dx, base_y + 2, cz + dz, LOG);
-        b.put(cx + dx, base_y + 3, cz + dz, LOG);
+        b.put(cx + dx, base_y + 2, cz + dz, style.log());
+        b.put(cx + dx, base_y + 3, cz + dz, style.log());
     }
     for dz in -1..=1 {
         for dx in -1..=1 {
-            b.put(cx + dx, base_y + 4, cz + dz, WOOD_SLAB_BOTTOM);
+            b.put(cx + dx, base_y + 4, cz + dz, style.roof_slab());
         }
     }
-    b.put(cx, base_y + 5, cz, WOOD_SLAB_BOTTOM);
+    b.put(cx, base_y + 3, cz, LANTERN_HANGING);
+    b.put(cx, base_y + 5, cz, style.roof_slab());
 
-    // Postes de luz nos cantos da praça, com fundação: base de
-    // pedregulho, tronco, lamparina e chapéu de laje.
+    // Postes de lanterna nos cantos da praça (v13).
     for (dx, dz) in [(-5, -5), (5, -5), (-5, 5), (5, 5)] {
         let (x, z) = (cx + dx, cz + dz);
         let h = terrain_height(seed, x, z).clamp(base_y - 1, base_y + 1);
-        for fy in (h - 3)..h {
-            b.put(x, fy, z, DIRT);
-        }
-        b.put(x, h, z, COBBLESTONE);
-        b.put(x, h + 1, z, LOG);
-        b.put(x, h + 2, z, LOG);
-        b.put(x, h + 3, z, REDSTONE_LAMP_ON);
-        b.put(x, h + 4, z, WOOD_SLAB_BOTTOM);
-        b.put(x, h + 5, z, AIR);
+        lantern_post(&mut b, x, h, z);
+    }
+    // Bancos da praça: escadas viradas para o poço nos quatro lados.
+    for (dx, dz, facing) in [(0, -3, 1u8), (0, 3, 0), (-3, 0, 2), (3, 0, 3)] {
+        b.put(cx + dx, base_y + 1, cz + dz, stairs_block(false, facing));
     }
 
-    // Plantação 9×7 no quadrante sudeste: terra arada, canal de água no
-    // meio, trigo na maioria das fileiras, uma de cenoura e uma de
-    // caule de melancia (fontes renováveis da alquimia).
+    // Plantação cercada 11×9 no quadrante sudeste (v13): terra arada,
+    // canal de irrigação no meio com alçapões de passarela, trigo na
+    // maioria das fileiras, cenoura e caule de melancia, cerca com
+    // portão virado para a praça e lanternas nos cantos.
     let (fx, fz) = (cx + 13, cz + 13);
     let farm_y = terrain_height(seed, fx, fz);
     for dz in -3..=3 {
@@ -753,6 +1070,10 @@ fn build_plan(seed: u64, region: (i32, i32), cx: i32, base_y: i32, cz: i32) -> V
             if dz == 0 {
                 b.flatten(x, z, farm_y - 1, DIRT, 3);
                 b.put(x, farm_y, z, WATER);
+                // Passarelas de alçapão sobre o canal.
+                if dx == -2 || dx == 2 {
+                    b.put(x, farm_y + 1, z, trapdoor_block(true, false, 0));
+                }
             } else {
                 b.flatten(x, z, farm_y, FARMLAND, 3);
                 let stage = (hash_pos(seed, IVec3::new(x, farm_y, z), 0xFA12) % 4) as u16;
@@ -765,22 +1086,86 @@ fn build_plan(seed: u64, region: (i32, i32), cx: i32, base_y: i32, cz: i32) -> V
             }
         }
     }
-    for (dx, dz) in [(-5, -4), (5, -4), (-5, 4), (5, 4)] {
-        let (x, z) = (fx + dx, fz + dz);
-        let h = terrain_height(seed, x, z);
-        b.put(x, h + 1, z, LOG);
-        b.put(x, h + 2, z, TORCH);
+    // Anel de terra batida entre a plantação e a cerca.
+    for dz in -4i32..=4 {
+        for dx in -5i32..=5 {
+            if dx.abs() == 5 || dz.abs() == 4 {
+                b.flatten(fx + dx, fz + dz, farm_y, DIRT_PATH, 3);
+            }
+        }
     }
-    // Caminho curto da praça até a plantação, mesma suavização.
-    let mut fy = base_y;
-    for d in 5..=9 {
-        let (x, z) = (cx + d, cz + d);
-        fy += (terrain_height(seed, x, z) - fy).clamp(-1, 1);
-        path_column(&mut b, x, z, fy);
+    fenced_area(&mut b, fx, fz, farm_y, 5, 4, 0);
+    // Composteira e baú de colheita dentro da cerca.
+    b.put(fx - 4, farm_y + 1, fz - 3, COMPOSTER);
+    b.put(fx + 4, farm_y + 1, fz - 3, CHEST);
+    extra_chests.push(IVec3::new(fx + 4, farm_y + 1, fz - 3));
+    pois.push(Poi { kind: PoiKind::Farm, pos: IVec3::new(fx, farm_y + 1, fz) });
+
+    // Curral cercado no quadrante sudoeste (v13): cerca com portão
+    // para a praça, cocho de água, feno de trigo maduro, abrigo de
+    // lajes sobre postes de cerca e lanterna pendurada.
+    let (px, pz) = (cx - 13, cz + 13);
+    let pen_y = terrain_height(seed, px, pz);
+    for dz in -3..=3 {
+        for dx in -4..=4 {
+            let floor = if (dx + dz) % 3 == 0 { DIRT_PATH } else { DIRT };
+            b.flatten(px + dx, pz + dz, pen_y, floor, 4);
+        }
     }
+    for dz in -4i32..=4 {
+        for dx in -5i32..=5 {
+            if dx.abs() == 5 || dz.abs() == 4 {
+                b.flatten(px + dx, pz + dz, pen_y, DIRT_PATH, 3);
+            }
+        }
+    }
+    fenced_area(&mut b, px, pz, pen_y, 5, 4, 0);
+    b.put(px - 3, pen_y + 1, pz - 2, CAULDRON_WATER);
+    b.put(px + 3, pen_y + 1, pz + 2, BlockId(WHEAT_0.0 + 3));
+    b.put(px + 2, pen_y + 1, pz + 2, BlockId(WHEAT_0.0 + 3));
+    // Abrigo: postes de cerca + lajes, lanterna pendurada embaixo.
+    for (dx, dz) in [(-2, -3), (0, -3), (-2, -1), (0, -1)] {
+        b.put(px + dx, pen_y + 1, pz + dz, OAK_FENCE);
+        b.put(px + dx, pen_y + 2, pz + dz, OAK_FENCE);
+    }
+    for dz in -3..=-1 {
+        for dx in -2..=0 {
+            b.put(px + dx, pen_y + 3, pz + dz, style.roof_slab());
+        }
+    }
+    b.put(px - 1, pen_y + 2, pz - 2, LANTERN_HANGING);
+    pois.push(Poi { kind: PoiKind::Pen, pos: IVec3::new(px, pen_y + 1, pz) });
+
+    // Barraca de mercado no quadrante nordeste (v13): postes de
+    // cerca, toldo de lã, balcão de alçapões, baú e lanterna
+    // pendurada. POI de mercado para a rotina do dia.
+    let (mx, mz) = (cx + 12, cz - 12);
+    let market_y = terrain_height(seed, mx, mz);
+    for dz in -2..=2 {
+        for dx in -3..=3 {
+            b.flatten(mx + dx, mz + dz, market_y, DIRT_PATH, 4);
+        }
+    }
+    for (dx, dz) in [(-2, -1), (2, -1), (-2, 1), (2, 1)] {
+        b.put(mx + dx, market_y + 1, mz + dz, OAK_FENCE);
+        b.put(mx + dx, market_y + 2, mz + dz, OAK_FENCE);
+    }
+    for dz in -1..=1 {
+        for dx in -2..=2 {
+            b.put(mx + dx, market_y + 3, mz + dz, WOOL);
+        }
+    }
+    for dx in -1..=1 {
+        b.put(mx + dx, market_y + 1, mz + 1, trapdoor_block(false, false, 0));
+    }
+    b.put(mx, market_y + 1, mz - 1, CHEST);
+    extra_chests.push(IVec3::new(mx, market_y + 1, mz - 1));
+    b.put(mx, market_y + 2, mz, LANTERN_HANGING);
+    pois.push(Poi { kind: PoiKind::Market, pos: IVec3::new(mx, market_y + 1, mz) });
 
     // Quatro casas nos pontos cardeais, porta virada para a praça, uma
-    // profissão em cada (ordem gira com a seed da região).
+    // profissão em cada (ordem gira com a seed da região). Tamanho e
+    // extras variam por profissão (v13, ver build_house).
     let rotation = (hash_region(seed, region, 0xA11A_6E02) % 4) as usize;
     let house_spots: [(i32, i32, u8); 4] = [
         (0, -16, 1),  // norte da praça, porta para o sul
@@ -794,7 +1179,10 @@ fn build_plan(seed: u64, region: (i32, i32), cx: i32, base_y: i32, cz: i32) -> V
         let hx = cx + ox;
         let hz = cz + oz;
         let hy = terrain_height(seed, hx, hz);
-        houses.push(build_house(&mut b, hx, hy, hz, facing, profession));
+        let house = build_house(&mut b, hx, hy, hz, facing, profession, style);
+        pois.push(Poi { kind: PoiKind::Bed, pos: house.bed });
+        pois.push(Poi { kind: PoiKind::Workstation, pos: house.workstation });
+        houses.push(house);
     }
 
     // Deduplica mantendo a última escrita por posição (casa sobre
@@ -812,15 +1200,22 @@ fn build_plan(seed: u64, region: (i32, i32), cx: i32, base_y: i32, cz: i32) -> V
     VillagePlan {
         region,
         center: IVec3::new(cx, base_y, cz),
+        style,
         houses,
+        extra_chests,
+        pois,
         placements,
     }
 }
 
-/// Casa simples 5×5: piso de tábuas, paredes com cantos de tronco,
-/// janelas de vidro, porta, cama, baú, estação de trabalho, tocha e
-/// telhado de escadas/lajes. Coordenadas locais: `a` = direita,
-/// `bb` = frente (direção da porta), ambos -2..2.
+/// Casa da vila (v13): tamanho e extras por profissão, material pelo
+/// estilo do bioma. Fazendeiro: 5×5 com varanda de cerca e lanterna.
+/// Ferreiro: 7×5 com chaminé de pedregulho, fornalha e bigorna fora.
+/// Bibliotecário: 5×5 alta (4 de parede) com estantes. Clérigo: 5×5
+/// com caldeirão de água e muro baixo no jardim. Coordenadas locais:
+/// `a` = direita (-half_w..half_w), `bb` = frente (-2..2, porta em
+/// bb=2). Telhado em quadril de escadas ou plano de lajes (deserto),
+/// neve por cima na taiga.
 fn build_house(
     b: &mut PlanBuilder,
     hx: i32,
@@ -828,31 +1223,34 @@ fn build_house(
     hz: i32,
     facing: u8,
     profession: Profession,
+    style: VillageStyle,
 ) -> HousePlan {
     let (fx, fz) = crate::block::facing_offset(facing);
     // Direita = frente girada 90° no sentido horário visto de cima.
     let (rx, rz) = (-fz, fx);
     let at = |a: i32, bb: i32| (hx + rx * a + fx * bb, hz + rz * a + fz * bb);
+    let half_w = if profession == Profession::Smith { 3 } else { 2 };
+    let wall_h = if profession == Profession::Librarian { 4 } else { 3 };
 
     // Piso + fundação + limpeza do interior. A borda do piso é de
-    // pedregulho (soleira/fundação visível) e o miolo de tábuas.
+    // pedregulho (soleira/fundação visível) e o miolo do estilo.
     for bb in -2i32..=2 {
-        for a in -2i32..=2 {
+        for a in -half_w..=half_w {
             let (x, z) = at(a, bb);
-            let floor = if a.abs() == 2 || bb.abs() == 2 {
+            let floor = if a.abs() == half_w || bb.abs() == 2 {
                 COBBLESTONE
             } else {
-                PLANKS
+                style.floor()
             };
-            b.flatten(x, z, hy, floor, 8);
+            b.flatten(x, z, hy, floor, 9);
         }
     }
-    // Calçada de terra batida ao redor da casa (anel r=3), no nível
-    // do piso e com fundação — a casa assenta no terreno em vez de
-    // flutuar sobre a areia/grama do lado mais baixo.
+    // Calçada de terra batida ao redor da casa, no nível do piso e
+    // com fundação — a casa assenta no terreno em vez de flutuar
+    // sobre a areia/grama do lado mais baixo.
     for bb in -3i32..=3 {
-        for a in -3i32..=3 {
-            if a.abs() != 3 && bb.abs() != 3 {
+        for a in -(half_w + 1)..=(half_w + 1) {
+            if a.abs() != half_w + 1 && bb.abs() != 3 {
                 continue;
             }
             if bb == 3 && a == 0 {
@@ -867,36 +1265,35 @@ fn build_house(
             b.put(x, hy + 2, z, AIR);
         }
     }
-    // Paredes (3 de altura): cantos de tronco, resto tábuas; porta na
-    // frente, janelas na frente e nas laterais.
-    for level in 1..=3 {
+    // Paredes: cantos de tronco do estilo, resto parede do estilo;
+    // porta na frente, janelas na frente e nas laterais.
+    for level in 1..=wall_h {
         for bb in -2i32..=2 {
-            for a in -2i32..=2 {
-                if a.abs() != 2 && bb.abs() != 2 {
+            for a in -half_w..=half_w {
+                if a.abs() != half_w && bb.abs() != 2 {
                     continue; // interior
                 }
                 let (x, z) = at(a, bb);
-                let corner = a.abs() == 2 && bb.abs() == 2;
+                let corner = a.abs() == half_w && bb.abs() == 2;
                 let block = if corner {
-                    LOG
+                    style.log()
                 } else if bb == 2 && a == 0 && level <= 2 {
-                    // Porta (metades colocadas abaixo).
-                    continue;
-                } else if level == 2 && ((bb == 2 && a.abs() == 1) || (a.abs() == 2 && bb == 0)) {
+                    continue; // porta, abaixo
+                } else if level == 2
+                    && ((bb == 2 && a.abs() == 1) || (a.abs() == half_w && bb == 0))
+                {
                     GLASS
                 } else {
-                    PLANKS
+                    style.wall()
                 };
                 b.put(x, hy + level, z, block);
             }
         }
     }
-    // Porta fechada virada para a praça.
+    // Porta fechada virada para a praça + degrau de pedregulho.
     let (dx, dz) = at(0, 2);
     b.put(dx, hy + 1, dz, door_block(false, false, facing));
     b.put(dx, hy + 2, dz, door_block(true, false, facing));
-    // Degrau de pedregulho na frente da porta, com fundação e
-    // lamparina de poste ao lado da entrada.
     let (sx, sz) = at(0, 3);
     for fy in (hy - 3)..hy {
         b.put(sx, fy, sz, DIRT);
@@ -904,46 +1301,83 @@ fn build_house(
     b.put(sx, hy, sz, COBBLESTONE);
     b.put(sx, hy + 1, sz, AIR);
     b.put(sx, hy + 2, sz, AIR);
+    // Lanterna ao lado da porta, em pé sobre cerca (v13).
+    let (lx, lz) = at(1, 3);
+    b.put(lx, hy + 1, lz, OAK_FENCE);
+    b.put(lx, hy + 2, lz, LANTERN);
 
-    // Telhado em quadril (hip) concêntrico e apoiado, em 3 níveis:
-    // beiral de escadas 7×7 sobre as paredes, anel 5×5, anel 3×3 e
-    // cumeeira de lajes. Cada anel assenta no forro de tábuas de
-    // pinheiro do nível de baixo — nada flutua nem sai do eixo da
-    // casa (antes: um anel só + lajes 3×3 soltas, que lia como
-    // pirâmide desalinhada na foto). Escada sempre sobe para dentro.
-    let stair_toward_center = |a: i32, bb: i32| -> u8 {
-        // Direção de subida = do bloco para o centro da casa.
-        if bb.abs() >= a.abs() {
-            if bb > 0 {
-                opposite_facing(facing)
-            } else {
-                facing
-            }
-        } else if a > 0 {
-            facing_of(-rx, -rz)
-        } else {
-            facing_of(rx, rz)
-        }
-    };
-    for (level, r) in [(4, 3), (5, 2), (6, 1)] {
-        for bb in -r..=r {
-            for a in -r..=r {
+    // Telhado. Plano de lajes no deserto; quadril concêntrico de
+    // escadas no resto, cada anel assentado no forro do nível de
+    // baixo — nada flutua nem sai do eixo da casa. Neve por cima na
+    // taiga nevada.
+    let roof_y = hy + wall_h + 1;
+    if style.flat_roof() {
+        for bb in -3i32..=3 {
+            for a in -(half_w + 1)..=(half_w + 1) {
                 let (x, z) = at(a, bb);
-                if a.abs() == r || bb.abs() == r {
-                    b.put(x, hy + level, z, stairs_block(false, stair_toward_center(a, bb)));
+                let edge = a.abs() == half_w + 1 || bb.abs() == 3;
+                b.put(
+                    x,
+                    roof_y,
+                    z,
+                    if edge { style.roof_slab() } else { style.ceiling() },
+                );
+            }
+        }
+        // Caixa d'água do deserto: caldeirão no telhado.
+        let (wx, wz) = at(-half_w, -1);
+        b.put(wx, roof_y + 1, wz, CAULDRON_WATER);
+    } else {
+        let stair_toward_center = |a: i32, bb: i32| -> u8 {
+            if bb.abs() >= a.abs() {
+                if bb > 0 {
+                    opposite_facing(facing)
                 } else {
-                    // Forro do nível: sustenta o anel seguinte.
-                    b.put(x, hy + level, z, SPRUCE_PLANKS);
+                    facing
+                }
+            } else if a > 0 {
+                facing_of(-rx, -rz)
+            } else {
+                facing_of(rx, rz)
+            }
+        };
+        // Anéis encolhendo até sobrar só a cumeeira.
+        let mut level = 0;
+        loop {
+            let ra = half_w + 1 - level;
+            let rb = 3 - level;
+            if ra < 0 || rb < 0 {
+                break;
+            }
+            for bb in -rb..=rb {
+                for a in -ra..=ra {
+                    let (x, z) = at(a, bb);
+                    if a.abs() == ra || bb.abs() == rb {
+                        b.put(
+                            x,
+                            roof_y + level,
+                            z,
+                            stairs_block(style.roof_stone(), stair_toward_center(a, bb)),
+                        );
+                        if style.snowy_roof() {
+                            b.put(x, roof_y + level + 1, z, SNOW_LAYER);
+                        }
+                    } else {
+                        b.put(x, roof_y + level, z, style.ceiling());
+                    }
                 }
             }
+            if ra <= 1 && rb <= 1 {
+                break;
+            }
+            level += 1;
         }
-    }
-    // Cumeeira: laje central sobre o forro do último anel.
-    b.put(hx, hy + 7, hz, WOOD_SLAB_BOTTOM);
-    // Vigas de tronco sob os cantos do beiral (apoio visual).
-    for (a, bb) in [(-2, -2), (2, -2), (-2, 2), (2, 2)] {
-        let (x, z) = at(a, bb);
-        b.put(x, hy + 4, z, LOG);
+        b.put(hx, roof_y + level + 1, hz, style.roof_slab());
+        // Vigas de tronco sob os cantos do beiral (apoio visual).
+        for (a, bb) in [(-half_w, -2), (half_w, -2), (-half_w, 2), (half_w, 2)] {
+            let (x, z) = at(a, bb);
+            b.put(x, roof_y, z, style.log());
+        }
     }
 
     // Interior: cama no fundo esquerdo, estação no fundo direito, baú
@@ -959,6 +1393,62 @@ fn build_house(
     b.put(chest_x, hy + 1, chest_z, CHEST);
     let (torch_x, torch_z) = at(1, 1);
     b.put(torch_x, hy + 1, torch_z, TORCH);
+
+    // Extras por profissão (v13).
+    match profession {
+        Profession::Farmer => {
+            // Varanda: cerca dos dois lados da porta + composteira.
+            for a in [-2, 2] {
+                let (x, z) = at(a, 3);
+                b.put(x, hy + 1, z, OAK_FENCE);
+            }
+            let (x, z) = at(-2, 3);
+            b.put(x, hy + 2, z, LANTERN);
+            let (x, z) = at(2, 1);
+            b.put(x, hy + 1, z, COMPOSTER);
+        }
+        Profession::Smith => {
+            // Chaminé de pedregulho subindo pelo fundo, fornalha e
+            // bigorna do lado de fora, sob o beiral.
+            let (x, z) = at(half_w, -2);
+            for y in (hy + 1)..=(roof_y + 2) {
+                b.put(x, y, z, COBBLESTONE);
+            }
+            b.put(x, roof_y + 3, z, COBBLESTONE_WALL);
+            let (x, z) = at(-half_w - 1, 1);
+            b.put(x, hy + 1, z, FURNACE);
+            let (x, z) = at(-half_w - 1, 0);
+            b.put(x, hy + 1, z, ANVIL);
+            let (x, z) = at(half_w, 1);
+            b.put(x, hy + 1, z, COBBLESTONE_WALL);
+            b.put(x, hy + 2, z, LANTERN);
+        }
+        Profession::Librarian => {
+            // Estantes no fundo e atril extra; lanterna pendurada do
+            // forro (parede alta pede luz no meio).
+            for a in [-1, 0] {
+                let (x, z) = at(a, -2);
+                // Não apaga a cabeceira da cama em (-1,-2): estante
+                // só onde não há cama.
+                if a == 0 {
+                    b.put(x, hy + 1, z, BOOKSHELF);
+                    b.put(x, hy + 2, z, BOOKSHELF);
+                }
+            }
+            let (x, z) = at(1, -2);
+            b.put(x, hy + 1, z, BOOKSHELF);
+            b.put(hx, hy + wall_h, hz, LANTERN_HANGING);
+        }
+        Profession::Cleric => {
+            // Caldeirão de água e jardim murado baixo na frente.
+            let (x, z) = at(2, 1);
+            b.put(x, hy + 1, z, CAULDRON_WATER);
+            for a in [-2, -1, 1, 2] {
+                let (x, z) = at(a, 3);
+                b.put(x, hy + 1, z, COBBLESTONE_WALL);
+            }
+        }
+    }
 
     HousePlan {
         profession,
@@ -1083,24 +1573,26 @@ pub fn activate_villages(
             if ddx * ddx + ddz * ddz > 96.0 * 96.0 {
                 continue;
             }
-            for (i, house) in plan.houses.iter().enumerate() {
-                // Saque do baú: uma vez só, e nunca por cima de baú que
-                // já tem estado (save/jogador).
-                if !state.claimed_chests.contains(&house.chest)
-                    && world.contains_chunk(ChunkPos::from_world(house.chest.x, house.chest.z))
+            // Saque dos baús (casas + mercado/plantação, v13): uma vez
+            // só, e nunca por cima de baú que já tem estado.
+            for chest_pos in plan.chests() {
+                if !state.claimed_chests.contains(&chest_pos)
+                    && world.contains_chunk(ChunkPos::from_world(chest_pos.x, chest_pos.z))
                 {
-                    state.claimed_chests.insert(house.chest);
-                    if !chests.contains_key(&house.chest)
-                        && world.get_block(house.chest) == CHEST
+                    state.claimed_chests.insert(chest_pos);
+                    if !chests.contains_key(&chest_pos)
+                        && world.get_block(chest_pos) == CHEST
                     {
                         let mut chest = ChestState::new();
-                        for stack in chest_loot(seed, house.chest, registry) {
+                        for stack in chest_loot(seed, chest_pos, registry) {
                             let _ = chest.add(stack, registry);
                         }
-                        chests.insert(house.chest, chest);
+                        chests.insert(chest_pos, chest);
                         report.chests_filled += 1;
                     }
                 }
+            }
+            for (i, house) in plan.houses.iter().enumerate() {
                 let key = (region.0, region.1, i as u8);
                 if state.spawned.contains(&key) {
                     continue;

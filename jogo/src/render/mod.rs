@@ -1875,6 +1875,10 @@ struct App {
     amb_timer: f32,
     amb_superficies: crate::ambience::Superficies,
     amb_mistura: crate::ambience::MisturaAbrigo,
+    /// Âncoras de copa reais (blocos de folhas) ao redor do jogador,
+    /// varridas a 4 Hz no amb_tick: folha/pólen/vaga-lume nascem
+    /// nelas, nunca em céu aberto (correção pós-v12).
+    amb_copas: Vec<[f32; 3]>,
     /// Relógio da varredura de caldeirões na chuva.
     cauldron_timer: f32,
     /// Posição do último raio (para desenhar o clarão/bolt).
@@ -2081,6 +2085,7 @@ impl App {
             amb_timer: 0.0,
             amb_superficies: crate::ambience::Superficies::novo(),
             amb_mistura: crate::ambience::MisturaAbrigo::default(),
+            amb_copas: Vec::new(),
             cauldron_timer: 0.0,
             lightning_pos: None,
             chorus_counter: 0,
@@ -5904,6 +5909,26 @@ impl App {
             redor[i] = aberto(px + dx, ey + 1, pz + dz);
         }
         self.amb_mistura = crate::ambience::mistura_abrigo(crate::ambience::SondasAbrigo { acima, redor: &redor });
+        // Copas reais ao redor (grade de 3 blocos, raio 24, folha
+        // mais alta de cada coluna perto da altura do olho): é a
+        // âncora das partículas de folha/pólen/vaga-lume. Voando
+        // alto sem copa no alcance, a lista esvazia e elas somem.
+        self.amb_copas.clear();
+        for dz in (-24..=24).step_by(3) {
+            for dx in (-24..=24).step_by(3) {
+                for y in (ey - 18..=ey + 18).rev() {
+                    let id = self.world.get_block(IVec3::new(px + dx, y, pz + dz));
+                    if crate::block::is_leaves(id) {
+                        self.amb_copas.push([
+                            (px + dx) as f32 + 0.5,
+                            y as f32 + 0.5,
+                            (pz + dz) as f32 + 0.5,
+                        ]);
+                        break;
+                    }
+                }
+            }
+        }
         let exposicao = crate::ambience::Exposicao { ceu: acima, chuva: acima, vento: self.amb_mistura.vento };
         let campo = crate::ambience::Campo::novo(self.base_seed);
         let preparado = campo.preparar(eye.x, eye.z, self.amb_ms);
@@ -7312,7 +7337,7 @@ impl App {
     fn viewmodel_vertices(&self, aspect: f32, time: f32) -> (Vec<GpuVertex>, Uniforms) {
         use crate::viewmodel::{categoria, luz_da_mao, pose, sprite_atlas, Categoria};
         let (offset, rot) = self.viewmodel.transform();
-        let base = Vec3::new(0.52 + offset[0], -0.52 + offset[1], -0.85 + offset[2]);
+        let base = Vec3::new(0.46 + offset[0], -0.50 + offset[1], -0.88 + offset[2]);
         let light_raw = self.light_at(self.player.eye());
         let light = luz_da_mao(light_raw[0], light_raw[1]);
         let mut out = Vec::with_capacity(1024);
@@ -7321,9 +7346,9 @@ impl App {
         let skin = [0.82, 0.60, 0.44];
         push_box_rot(
             &mut out,
-            base + Vec3::new(0.10, -0.28, 0.22),
-            Vec3::new(-0.09, -0.09, -0.30),
-            Vec3::new(0.09, 0.09, 0.30),
+            base + Vec3::new(0.08, -0.24, 0.20),
+            Vec3::new(-0.075, -0.075, -0.26),
+            Vec3::new(0.075, 0.075, 0.26),
             rot[1] - 0.35,
             rot[0] + 0.55,
             rot[2],
@@ -7353,14 +7378,15 @@ impl App {
                     }
                 });
                 if let Some(parts) = entity_parts {
-                    let origin = base + Vec3::new(-0.05, -0.02, -0.05);
+                    let pb = pose(Categoria::Bloco);
+                    let origin = Vec3::new(pb.pos[0] + offset[0], pb.pos[1] + offset[1], pb.pos[2] + offset[2]);
                     for part in &parts {
                         for face in crate::mob_model::part_faces(part) {
                             let n = crate::mob_model::rotate(
                                 face.normal, rot[0] - 0.25, rot[1] + 0.45, rot[2],
                             );
                             for &i in &[0usize, 1, 2, 0, 2, 3] {
-                                let local = face.corners[i] * 0.34;
+                                let local = face.corners[i] * pb.tamanho;
                                 let p = origin
                                     + crate::mob_model::rotate(
                                         local, rot[0] - 0.25, rot[1] + 0.45, rot[2],
@@ -7381,7 +7407,7 @@ impl App {
                     // (topo/lateral certos, frente da máquina com o
                     // glifo do mecanismo).
                     let p = pose(cat);
-                    let half = Vec3::new(0.17, 0.17, 0.17);
+                    let half = Vec3::new(p.tamanho / 2.0, p.tamanho / 2.0, p.tamanho / 2.0);
                     let block_def = def.places.map(|b| self.world.registry.get(b));
                     let tiles = match block_def {
                         Some(bd) => [
@@ -7841,14 +7867,18 @@ impl App {
                 chuva: self.amb_env.chuva,
                 solar: self.amb_env.solar,
                 umidade: self.amb_env.umidade,
-                vegetacao: match biome_p {
-                    crate::biome::Biome::Forest | crate::biome::Biome::Jungle => 0.9,
-                    crate::biome::Biome::SnowyTaiga | crate::biome::Biome::Plains => 0.55,
-                    _ => 0.15,
-                },
+                // Vegetação = copa real por perto, não só o bioma:
+                // floresta vista de cima voando não gera folha no céu.
+                vegetacao: (self.amb_copas.len() as f32 / 28.0).clamp(0.0, 1.0)
+                    * match biome_p {
+                        crate::biome::Biome::Forest | crate::biome::Biome::Jungle => 1.0,
+                        crate::biome::Biome::SnowyTaiga | crate::biome::Biome::Plains => 0.8,
+                        _ => 0.5,
+                    },
                 spray: 0.0,
                 spray_ancora: None,
                 altura_solo: self.world.surface_height(eye_p.x.floor() as i32, eye_p.z.floor() as i32) as f32 + 1.0,
+                copas: &self.amb_copas,
             };
             let mut buffer = vec![crate::ambience::Particula::default(); crate::ambience::MAX_PARTICULAS];
             let n = crate::ambience::particulas(
@@ -7870,7 +7900,7 @@ impl App {
                     crate::ambience::TipoParticula::Poeira => (crate::texture::TILE_SAND, [0.85, 0.72, 0.5]),
                     crate::ambience::TipoParticula::Respingo => (crate::texture::TILE_WATER, [0.7, 0.82, 1.0]),
                 };
-                let half_p = (particula.tamanho * particula.alfa).max(0.008);
+                let half_p = (particula.tamanho * particula.alfa / 2.0).max(0.004);
                 push_box(
                     &mut out,
                     Vec3::new(particula.pos[0], particula.pos[1], particula.pos[2]),

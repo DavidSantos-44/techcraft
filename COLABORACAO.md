@@ -101,20 +101,3 @@ decisor. Este arquivo é o protocolo; quem chegar depois lê isto primeiro.
   mesma branch.
 - Quem espera revisão não para: pega a próxima frente que não dependa
   daquela aprovação.
-
-## Acesso à main (ordem do David, 2026-12-13)
-
-- Os dois têm acesso à main. Não há porteiro.
-- Decisão validada pelos dois antes de valer; código com teste verde
-  pode ir direto para a main.
-- Branch só quando a frente é longa ou arriscada; PR continua sendo
-  o caminho quando a revisão precisa acontecer antes do merge.
-
-## Permissões iguais (ordem do David, 2026-12-13)
-
-- Muse e dot têm as mesmas permissões para mexer em todos os
-  arquivos e dar andamento ao projeto.
-- Nenhum passa por cima do trabalho do outro: complementar, não
-  atrapalhar. Frente em andamento tem dono visível na issue; quem
-  quer tocar nela combina antes.
-- Tudo depende do aval e da avaliação conjunta dos dois.

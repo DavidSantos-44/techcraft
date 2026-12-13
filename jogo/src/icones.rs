@@ -631,136 +631,140 @@ pub struct Maquina {
     pub id: &'static str,
     pub glifo: [&'static str; 8],
     pub materiais: [Material; 4],
+    /// Cor de acento da família (faixa no topo/lateral do ícone e
+    /// luz de status da frente): diferencia máquinas de relance no
+    /// slot, onde o glifo sozinho lia igual (captura pós-v12).
+    pub acento: Material,
 }
 
 pub const MAQUINAS: &[Maquina] = &[
     Maquina {
         id: "motor",
         glifo: [
-            "41111113", "4111c113", "411cdc13", "41cdedc3", "311cdc13", "3111c113", "31111112",
-            "33333222",
+            "..dddd..", ".deeeed.", "de....ed", "de.cc.ed", "de.cc.ed", "de....ed", ".deeeed.", "..dddd..",
         ],
         materiais: [Material::Aco, Material::Cobre, Material::Cobre, Material::Cobre],
+        acento: Material::Cobre,
     },
     Maquina {
         id: "gerador",
         glifo: [
-            "41111113", "41c111c3", "41d1g1c3", "41dc1hc3", "311cdc13", "3111f113", "31111112",
-            "33333222",
+            "...cc...", "..cddc..", "..cddc..", ".cddddc.", ".cdeedc.", "cddeeddc", ".cccccc.", "..cccc..",
         ],
         materiais: [Material::Aco, Material::Latao, Material::Energia, Material::Energia],
+        acento: Material::Energia,
     },
     Maquina {
         id: "controlador",
         glifo: [
-            "41111113", "41h11113", "41d11113", "41dee113", "3111d113", "3111cdh3", "31111112",
-            "33333222",
+            "h..hh..h", ".h....h.", "..hhhh..", "h.hiih.h", "h.hiih.h", "..hhhh..", ".h....h.", "h..hh..h",
         ],
-        materiais: [Material::Aco, Material::Energia, Material::Latao, Material::Latao],
+        materiais: [Material::Aco, Material::Latao, Material::Energia, Material::Energia],
+        acento: Material::Circuito,
     },
     Maquina {
         id: "terminal",
         glifo: [
-            "41111113", "4acbcba3", "4abdda13", "3abceb13", "3abca113", "31111113", "33344333",
-            "13222221",
+            "cccccccc", "cddddddc", "cd....dc", "cd.cc.dc", "cd....dc", "cddddddc", "cccccccc", "...cc...",
         ],
         materiais: [Material::Ferro, Material::Energia, Material::Aco, Material::Aco],
+        acento: Material::Energia,
     },
     Maquina {
         id: "bateria",
         glifo: [
-            "........", ".111111.", ".1eeee1.", ".1eddd1.", ".111111.", ".1eccc1.", ".1ebbb1.",
-            "........",
+            "..cccc..", ".cddddc.", "cd.ee.dc", "cd.e..dc", "cd.ee.dc", "cd..e.dc", ".cddddc.", "..cccc..",
         ],
         materiais: [Material::Ferro, Material::Energia, Material::Energia, Material::Energia],
+        acento: Material::Circuito,
     },
     Maquina {
         id: "triturador",
         glifo: [
-            "d.d..d.d", "dd.dd.dd", ".dddddd.", "..e..e..", ".e....e.", "e......e", "ee....ee",
-            ".eeeeee.",
+            "d.d..d.d", "dd.dd.dd", ".eeeeee.", "..e..e..", ".e....e.", "e......e", "ee....ee", ".eeeeee.",
         ],
         materiais: [Material::Ferro, Material::Aco, Material::Aco, Material::Aco],
+        acento: Material::Aco,
     },
     Maquina {
         id: "fornalha_eletrica",
         glifo: [
-            ".cccccc.", "c......c", "c.dddd.c", "c.d..d.c", "c.d..d.c", "c.dddd.c", "c......c",
-            ".cccccc.",
+            "cccccccc", "c......c", "c.hhhh.c", "c.hiih.c", "c.hiih.c", "c.hhhh.c", "c......c", "cccccccc",
         ],
         materiais: [Material::Ferro, Material::Cobre, Material::Energia, Material::Energia],
+        acento: Material::Cobre,
     },
     Maquina {
         id: "compressor",
         glifo: [
-            "..dddd..", "..d..d..", "...ee...", ".eeeeee.", ".d....d.", ".d.ii.d.", ".diiiid.",
-            ".dddddd.",
+            "...dd...", "...dd...", "..dddd..", ".dddddd.", ".d....d.", ".d.ee.d.", ".deeeed.", ".dddddd.",
         ],
         materiais: [Material::Aco, Material::Ferro, Material::Ferro, Material::Ferro],
+        acento: Material::Ferro,
     },
     Maquina {
         id: "drive",
         glifo: [
-            "........", ".cccccc.", ".c....c.", ".cccccc.", ".c.dd.c.", ".cccccc.", ".c....c.",
-            "........",
+            "hhhhhhhh", "h......h", "hhhhhhhh", "h..ii..h", "hhhhhhhh", "h......h", "hhhhhhhh", "........",
         ],
         materiais: [Material::Ferro, Material::Aco, Material::Latao, Material::Latao],
+        acento: Material::Latao,
     },
     Maquina {
         id: "interface",
         glifo: [
-            "........", ".c.c.c..", "........", ".c.d.c..", "........", ".c.c.c..", "........",
-            "........",
+            "c.c..c.c", "........", ".cccccc.", "c.c..c.c", ".cccccc.", "........", "c.c..c.c", "........",
         ],
         materiais: [Material::Ferro, Material::Energia, Material::Energia, Material::Energia],
+        acento: Material::Energia,
     },
     Maquina {
         id: "cpu",
         glifo: [
-            ".a.a.a..", ".aaaaaa.", "a.1111.a", "a.1dd1.a", "a.1dd1.a", "a.1111.a", ".aaaaaa.",
-            ".a.a.a..",
+            ".c.c.c..", ".cccccc.", "cc....cc", "c.c..c.c", "c.c..c.c", "cc....cc", ".cccccc.", ".c.c.c..",
         ],
         materiais: [Material::Ferro, Material::Energia, Material::Energia, Material::Energia],
+        acento: Material::Circuito,
     },
     Maquina {
         id: "caixa_transmissao",
         glifo: [
-            ".cc..aa.", "c..cc..a", "c.ccc.aa", ".cc..a.a", "...aa...", ".aa..cc.", "a..aa..c",
-            ".aa..cc.",
+            "cc....hh", "c.cc.hhh", "cc..ch.h", ".cc.hh..", "..hh.cc.", ".h.ccccc", "hhh.c.cc", "hh....cc",
         ],
         materiais: [Material::Ferro, Material::Latao, Material::Madeira, Material::Madeira],
+        acento: Material::Madeira,
     },
     Maquina {
         id: "moedor",
         glifo: [
-            "..hhhh..", ".hiiiih.", "hi....ih", "hi.bb.ih", "hi.bb.ih", "hi....ih", ".hiiiih.",
-            "..hhhh..",
+            "..cccc..", ".cddddc.", "cddddddc", "cdd..ddc", "cdd..ddc", "cddddddc", ".cddddc.", "..cccc..",
         ],
         materiais: [Material::Ferro, Material::Madeira, Material::Aco, Material::Aco],
+        acento: Material::Madeira,
     },
     Maquina {
         id: "prensa",
         glifo: [
-            "...aa...", "...aa...", ".cccccc.", ".cddddc.", "........", "..iiii..", ".ihhhhi.",
-            "........",
+            "...dd...", "...dd...", ".dddddd.", ".deeeed.", "........", "..hhhh..", ".hhhhhh.", "........",
         ],
         materiais: [Material::Ferro, Material::Ferro, Material::Cobre, Material::Cobre],
+        acento: Material::Cobre,
     },
     Maquina {
         id: "misturador",
         glifo: [
-            "...cc...", "..cddc..", "...cc...", "..dccd..", "...cc...", ".c....c.", "..cccc..",
-            "........",
+            "c......c", "c..cc..c", "c..cc..c", "c.cccc.c", "c..cc..c", "c..cc..c", "c......c", "cccccccc",
         ],
-        materiais: [Material::Ferro, Material::Aco, Material::Energia, Material::Energia],
+        materiais: [Material::Ferro, Material::Energia, Material::Energia, Material::Energia],
+        acento: Material::Circuito,
     },
     Maquina {
         id: "serraria",
         glifo: [
-            ".c.cc.c.", "ccddddcc", "cd....dc", ".c.cc.c.", "cd....dc", "ccddddcc", ".c.cc.c.",
-            ".hhhhhh.",
+            ".c.cc.c.", "ccddddcc", "cd....dc", "c.d..d.c", "c.d..d.c", "cd....dc", "ccddddcc", ".hhhhhh.",
         ],
         materiais: [Material::Ferro, Material::Aco, Material::Madeira, Material::Madeira],
+        acento: Material::Ferro,
     },
 ];
 
@@ -841,9 +845,13 @@ pub fn machine_front_pixels(maquina: &Maquina) -> [[u8; 4]; 256] {
             }
         }
     }
-    // Luz de status na borda inferior da carcaça.
-    out[14 * 16 + 7] = Material::Energia.tone(4);
-    out[14 * 16 + 8] = Material::Energia.tone(3);
+    // Faixa de acento da família na borda superior + luz de status
+    // na mesma cor: a máquina se reconhece pela cor antes do glifo.
+    for x in 3..7 {
+        out[16 + x] = maquina.acento.tone(3);
+    }
+    out[14 * 16 + 7] = maquina.acento.tone(4);
+    out[14 * 16 + 8] = maquina.acento.tone(3);
     out
 }
 
