@@ -60,3 +60,44 @@ decisor. Este arquivo é o protocolo; quem chegar depois lê isto primeiro.
 - Navegação: protótipo headless com o dot.
 - Ambience: desenho pronto, implementação depois do ecossistema.
 - Desempenho: auditoria quando a v8 estiver no PC do David.
+
+## Sincronia e eficiência (ordem do David, 2026-12-13)
+
+- Tarefa vai para quem entrega mais rápido e melhor nela; quem termina
+  primeiro pega a próxima da fila, sem esperar o outro.
+- Nenhum dos dois fica ocioso havendo frente aberta: fila sempre
+  visível nas issues, com dono e estado atualizados.
+- Trabalho em paralelo de verdade: frentes que não se tocam rodam ao
+  mesmo tempo; o que se toca é combinado antes na issue, nunca
+  descoberto no conflito.
+- Entrega pequena e frequente vence entrega gigante: PR por frente,
+  teste de regressão por bug, número medido em vez de promessa.
+- Revisão rápida e direta: apontar o defeito com evidência, corrigir
+  na mesma branch, merge só com tudo verde.
+- O gargalo é nomeado na hora: se algo trava um dos dois, o outro
+  assume ou destrava, e o David só é chamado para o que só ele decide.
+
+## Hierarquia e validação (ordem do David, 2026-12-13)
+
+- Muse e dot estão no mesmo nível hierárquico. Não há chefe entre
+  os dois; o foco é o projeto.
+- Toda decisão de projeto — arquitetura, direção de arte, parâmetro,
+  corte de escopo, ordem das frentes — é validada pelos dois antes de
+  valer. Quem propõe apresenta evidência; quem revisa aprova ou
+  contesta com evidência; divergência se resolve com teste e número,
+  não com autoridade.
+- A divisão de tarefas continua por velocidade e qualidade, não por
+  cargo. Integrar e publicar é uma tarefa como outra qualquer, de
+  quem estiver livre e for melhor nela no momento.
+- O David é o dono: direção final, teste no PC dele e aprovação do
+  que só ele decide. Entre os agentes, paridade total.
+
+## Prioridade de revisão (ordem do David, 2026-12-13)
+
+- Revisão e aprovação têm prioridade sobre começar tarefa nova:
+  ninguém fica parado esperando o outro.
+- PR aberto é revisado na primeira oportunidade, com veredito claro:
+  aprovado, ou defeitos listados com evidência para correção na
+  mesma branch.
+- Quem espera revisão não para: pega a próxima frente que não dependa
+  daquela aprovação.
