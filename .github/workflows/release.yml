@@ -73,6 +73,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          $ErrorActionPreference = 'Continue'
+          $PSNativeCommandUseErrorActionPreference = $false
           gh release view "v${{ steps.versao.outputs.version }}" --repo "${{ github.repository }}" 2>$null
           if ($LASTEXITCODE -eq 0) {
             Write-Host "Release v${{ steps.versao.outputs.version }} já existe — nada a fazer (sem duplicar)."
