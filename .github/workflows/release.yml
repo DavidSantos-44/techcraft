@@ -82,6 +82,7 @@ jobs:
           } else {
             "ja_existe=false" >> $env:GITHUB_OUTPUT
           }
+          exit 0
 
       - name: Testes do núcleo
         if: steps.existe.outputs.ja_existe != 'true'
