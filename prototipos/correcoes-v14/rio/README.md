@@ -62,3 +62,15 @@ Os totais acima são da VM do dot, **não valores universais**. A revisão do Mu
 Dot: jogo no commit `4d51b9001a23ae7c86504263d434fc4822dc7f8c`, arquivos do PR no SHA `4b85e1b6195905747d5627bdbb7f6b84ed40ef64`, Linux x86_64-unknown-linux-gnu, glibc 2.41, Rust 1.100.1 (20ddd0171), LLVM 23.1.5. Os totais repetiram em `-O`, `-C opt-level=0` e `-O -C target-cpu=native`. SHA-256: `geography.rs` = `dade913fda69eb2b674cffc03a18f40492b5ab6125a0b9327d2cb5ce867f6c39`; `biome.rs` = `154fc15d0bf532189b2b178d662fe8133f919bbe4cfc5aab9f36cb5ad9bfff18`. O motivo da divergência não foi comprovado; não usar contagens agregadas como um gate fixo até comparar manifestos.
 
 Com o comando anterior de compilação, rode `"$d/mede_eixo" --cursos > cursos.csv`. Ele lista seed, ID, número de pontos, assinatura dos bits e colunas por curso, sem incluir o relógio. No dot foram 382 linhas de dados mais cabeçalho, duas execuções idênticas, SHA-256 `7c49d4f510e51d4dcf96b13ea5af77056fb6748f30e59068df71a6340a783c92`.
+
+## Controle de sobreposição: mínimo por coluna não basta
+
+`sobreposicao.rs` simula **apenas** escolher a menor altitude na coluna compartilhada, sem truncar o afluente nem redirecionar elos. É um controle negativo, não implementação da regra completa em discussão. Rode junto com `eixo.rs`, `geography.rs` e `biome.rs` do roteiro anterior:
+
+```sh
+cp prototipos/correcoes-v14/rio/sobreposicao.rs "$d/"
+rustc --edition=2021 -O "$d/sobreposicao.rs" -o "$d/sobreposicao"
+"$d/sobreposicao"
+```
+
+VM do dot, 16 seeds, 382 cursos: 166 colunas compartilhadas com alturas diferentes. Aplicar só o mínimo introduziu **65 subidas em 93.754 elos**, chegando a 28 blocos. Primeiro caso: seed 0, curso (2,0,0), elo X/Z (575,189) → (575,190), Y original 143→143, com mínimo 142→143. O controle não invalida uma confluência explicitamente conectada e truncada. Critério proposto para integrá-la: trocar o sucessor pelo elo real no receptor, terminar o afluente ali e repetir a checagem de subida; cruzamento sem elo no grafo precisa de decisão separada. Nenhum custo por frame: só teste isolado.
