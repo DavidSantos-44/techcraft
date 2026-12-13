@@ -1,0 +1,125 @@
+--- a/jogo/src/ambience.rs
++++ b/jogo/src/ambience.rs
+@@ -1033,6 +1033,20 @@
+     ctx: &ContextoParticulas,
+     saida: &mut [Particula],
+ ) -> usize {
++    particulas_com_copas(seed, ms, centro, ctx, &[], saida)
++}
++
++/// Cada âncora é o voxel de folha com ar imediatamente abaixo.
++/// O integrador fornece só âncoras carregadas, únicas e ordenadas,
++/// numa vizinhança limitada e atualizadas a cada revisão de chunk.
++pub fn particulas_com_copas(
++    seed: u64,
++    ms: Millis,
++    centro: [f32; 3],
++    ctx: &ContextoParticulas,
++    copas: &[[i32; 3]],
++    saida: &mut [Particula],
++) -> usize {
+     let t = ms as f64 * 0.001;
+     let vento_norma = ctx.vento[0].hypot(ctx.vento[1]);
+     let chuva = unitario(ctx.chuva);
+@@ -1067,12 +1081,15 @@
+ 
+     let mut escritas = 0;
+     for (ti, tipo) in TipoParticula::TODOS.iter().enumerate() {
+-        let quantidade = (tipo.teto() as f32 * doses[ti].clamp(0.0, 1.0)).round() as usize;
++        let mut quantidade = (tipo.teto() as f32 * doses[ti].clamp(0.0, 1.0)).round() as usize;
++        if *tipo == TipoParticula::Folha {
++            quantidade = quantidade.min(copas.len().saturating_mul(4));
++        }
+         for i in 0..quantidade {
+             if escritas >= saida.len() {
+                 return escritas;
+             }
+-            if let Some(p) = particula(seed, *tipo, i, t, origem, centro, ctx) {
++            if let Some(p) = particula(seed, *tipo, i, t, origem, centro, ctx, copas) {
+                 saida[escritas] = p;
+                 escritas += 1;
+             }
+@@ -1101,6 +1118,7 @@
+     origem: [f32; 3],
+     centro: [f32; 3],
+     ctx: &ContextoParticulas,
++    copas: &[[i32; 3]],
+ ) -> Option<Particula> {
+     // Identidade estável: (seed, tipo, índice). O ciclo de vida troca
+     // os sorteios a cada renascimento; a fase desenha o movimento.
+@@ -1118,6 +1136,7 @@
+         ((origem[0] / 8.0) as i32 as u32 as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+             ^ ((origem[2] / 8.0) as i32 as u32 as u64).wrapping_mul(0xc2b2_ae3d_27d4_eb4f),
+     );
++    let celula = if tipo == TipoParticula::Folha { 0 } else { celula };
+     let sorteio = mistura(base ^ mistura(ciclo as u64 ^ 0x4349_434c) ^ celula);
+     let u = |tag: u64| unitario_hash(mistura(sorteio ^ tag));
+     let tau = std::f32::consts::TAU;
+@@ -1127,15 +1146,25 @@
+ 
+     let (pos, vel, tamanho, alfa) = match tipo {
+         TipoParticula::Folha => {
+-            // Nasce no dossel (acima do centro), cai balançando e deriva.
+-            let x0 = origem[0] + (u(1) - 0.5) * 2.0 * RAIO_PARTICULAS;
+-            let z0 = origem[2] + (u(2) - 0.5) * 2.0 * RAIO_PARTICULAS;
+-            let y0 = centro[1] + 3.0 + u(3) * 7.0;
+-            let balanco = (idade * (1.6 + u(4)) + u(5) * tau).sin();
++            // Nasce imediatamente abaixo da face inferior de um voxel real.
++            let [x, y, z] = *copas.get((sorteio % copas.len().max(1) as u64) as usize)?;
++            let x0 = x as f32 + 0.2 + u(1) * 0.6;
++            let y0 = y as f32 - 0.15;
++            let z0 = z as f32 + 0.2 + u(2) * 0.6;
++            // Fonte distante na vertical não emite para esta câmera.
++            if (x0 - centro[0]).powi(2) + (y0 - centro[1]).powi(2)
++                + (z0 - centro[2]).powi(2) > RAIO_PARTICULAS.powi(2)
++            {
++                return None;
++            }
++            let fase_x = u(5) * tau;
++            let fase_z = u(7) * tau;
++            let balanco = (idade * (1.6 + u(4)) + fase_x).sin() - fase_x.sin();
++            let balanco_z = (idade * 1.3 + fase_z).cos() - fase_z.cos();
+             let pos = [
+                 x0 + vento[0] * 0.55 * idade + balanco * 0.8,
+                 y0 - idade * (0.55 + 0.5 * u(6)),
+-                z0 + vento[1] * 0.55 * idade + (idade * 1.3 + u(7) * tau).cos() * 0.8,
++                z0 + vento[1] * 0.55 * idade + balanco_z * 0.8,
+             ];
+             let vel = [vento[0] * 0.55 + balanco, -0.8, vento[1] * 0.55];
+             (pos, vel, 0.14 + 0.10 * u(8), 0.9 * fade_vida)
+@@ -1639,6 +1668,35 @@
+     }
+ 
+     #[test]
++    fn folhas_dependem_de_copa_real_e_nao_da_altura_da_camera() {
++        let ctx = ContextoParticulas {
++            vegetacao: 1.0, vento: [0.0, 0.0],
++            ..ContextoParticulas::default()
++        };
++        let consultar = |y, copas: &[[i32; 3]], ms| {
++            let mut buffer = [Particula::default(); MAX_PARTICULAS];
++            let n = particulas_com_copas(7, ms, [0.0, y, 0.0], &ctx, copas, &mut buffer);
++            buffer[..n].iter().copied()
++                .filter(|p| p.tipo == TipoParticula::Folha).collect::<Vec<_>>()
++        };
++        let copas = [[0, 140, 0], [1, 141, 0]];
++        let mut total = 0;
++        for k in 0..64 {
++            let t = k * 997;
++            assert!(consultar(138.0, &[], t).is_empty());
++            assert!(consultar(192.0, &copas, t).is_empty());
++            let a = consultar(138.0, &copas, t);
++            let b = consultar(146.0, &copas, t);
++            assert_eq!(a, b);
++            assert!(a.len() <= 8);
++            assert!(a.iter().all(|p| p.pos[1] < 141.0));
++            total += a.len();
++        }
++        assert!(total > 0);
++        println!("64 amostras, folhas com duas copas: {total}; sem copa e câmera alta: 0");
++    }
++
++    #[test]
+     fn particulas_deterministicas_e_dosadas_pelo_clima() {
+         let noite = ContextoParticulas {
+             solar: 0.0,
