@@ -1,0 +1,125 @@
+# TechCraft — release automática.
+#
+# Fluxo: push de tag vN (ex.: v8) -> compila o exe Windows aqui no
+# GitHub, gera techcraft-manifest.json com SHA-256/tamanho reais e
+# cria a release com techcraft.exe + manifesto. O jogo do David
+# detecta pelo atualizador e se atualiza sozinho. Zero upload manual.
+#
+# Versão e rótulo vêm de UMA fonte só: jogo/src/updater.rs
+# (CURRENT_VERSION / CURRENT_LABEL). A tag precisa bater com a
+# versão do código, senão o workflow para antes de publicar qualquer
+# coisa — manifesto e exe nunca divergem. Release duplicada para a
+# mesma versão também é recusada (re-rodar o workflow é idempotente).
+#
+# NENHUM arquivo de terceiros entra aqui: só o código-fonte nosso em
+# jogo/. Texturas/sons/dados que o David coloca ao lado do exe dele
+# continuam locais e fora do repositório.
+
+name: Release TechCraft
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Rust estável (MSVC)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Ler versão/rótulo da fonte única (updater.rs)
+        id: versao
+        shell: pwsh
+        run: |
+          $src = Get-Content jogo/src/updater.rs -Raw
+          if ($src -notmatch 'pub const CURRENT_VERSION: u64 = (\d+);') {
+            throw "CURRENT_VERSION não encontrado em jogo/src/updater.rs"
+          }
+          $version = $Matches[1]
+          if ($src -notmatch 'pub const CURRENT_LABEL: &str = "([^"]+)";') {
+            throw "CURRENT_LABEL não encontrado em jogo/src/updater.rs"
+          }
+          $label = $Matches[1]
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "label=$label" >> $env:GITHUB_OUTPUT
+          Write-Host "Versão do código: v$version ($label)"
+
+      - name: Conferir tag x versão do código
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $esperada = "v${{ steps.versao.outputs.version }}"
+          if ($tag -ne $esperada) {
+            throw "Tag $tag não bate com a versão do código ($esperada). Suba CURRENT_VERSION/CURRENT_LABEL em jogo/src/updater.rs ou corrija a tag."
+          }
+
+      - name: Recusar release duplicada
+        id: existe
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "v${{ steps.versao.outputs.version }}" --repo "${{ github.repository }}" 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "Release v${{ steps.versao.outputs.version }} já existe — nada a fazer (sem duplicar)."
+            "ja_existe=true" >> $env:GITHUB_OUTPUT
+          } else {
+            "ja_existe=false" >> $env:GITHUB_OUTPUT
+          }
+
+      - name: Testes do núcleo
+        if: steps.existe.outputs.ja_existe != 'true'
+        working-directory: jogo
+        run: cargo test --release
+
+      - name: Compilar exe Windows (render + áudio)
+        if: steps.existe.outputs.ja_existe != 'true'
+        working-directory: jogo
+        run: cargo build --release --features render,audio
+
+      - name: Montar techcraft.exe + manifesto (hash/tamanho reais)
+        if: steps.existe.outputs.ja_existe != 'true'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item jogo/target/release/jogo-voxel-david.exe dist/techcraft.exe
+          $exe = Get-Item dist/techcraft.exe
+          $hash = (Get-FileHash dist/techcraft.exe -Algorithm SHA256).Hash.ToLower()
+          $version = [int]"${{ steps.versao.outputs.version }}"
+          $label = "${{ steps.versao.outputs.label }}"
+          $manifest = [ordered]@{
+            version = $version
+            label   = $label
+            url     = "https://github.com/${{ github.repository }}/releases/download/v$version/techcraft.exe"
+            sha256  = $hash
+            size    = $exe.Length
+            notes   = "TechCraft $label (v$version) - release automática via GitHub Actions."
+          }
+          $manifest | ConvertTo-Json | Set-Content -Encoding utf8 dist/techcraft-manifest.json
+          Get-Content dist/techcraft-manifest.json
+
+      - name: Publicar release
+        if: steps.existe.outputs.ja_existe != 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v${{ steps.versao.outputs.version }}" `
+            dist/techcraft.exe dist/techcraft-manifest.json `
+            --repo "${{ github.repository }}" `
+            --title "TechCraft ${{ steps.versao.outputs.label }} (v${{ steps.versao.outputs.version }})" `
+            --notes "Release automática (GitHub Actions) a partir do código em jogo/. O atualizador do jogo baixa, confere SHA-256/tamanho e troca só o exe; mundos e arquivos locais ficam intactos."
