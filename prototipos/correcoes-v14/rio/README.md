@@ -41,6 +41,24 @@ rustc --edition=2021 -O "$d/mede_eixo.rs" -o "$d/mede_eixo"
 "$d/mede_eixo"
 ```
 
-4/4 testes unitários passaram. Com os mesmos 382 traçados em 16 seeds: **93.754 elos**, zero subidas e zero lacunas horizontais no eixo isolado. **15.499 elos com faixa vertical**: são degraus, não 15.499 cachoeiras no mapa. Foram detectadas **166 sobreposições com níveis distintos** entre cursos na malha, contadas contra o primeiro ocupante por coluna; o protótipo não as resolve. A redução de subidas não é comparação pareada com a sonda da v12 (as discretizações diferem), nem prova que o mundo corrigido ficou contínuo.
+4/4 testes unitários passaram. Com os mesmos 382 traçados em 16 seeds: **93.754 elos**, o nível não sobe por construção e o teste contou zero lacunas horizontais no eixo isolado. **15.499 elos com faixa vertical**: são degraus, não 15.499 cachoeiras no mapa. Foram detectadas **166 sobreposições com níveis distintos** entre cursos na malha, contadas contra o primeiro ocupante por coluna; o protótipo não as resolve. A redução de subidas não é comparação pareada com a sonda da v12 (as discretizações diferem), nem prova que o mundo corrigido ficou contínuo.
 
 VM: P50 0,0118 ms e P99 0,1491 ms por eixo, 382 construções, excluindo traçado, resolução de confluências, alargamento, voxels e render. Coluna ocupa 12 B; maior eixo da amostra, 2.158 colunas, equivale a 25.896 B de dados úteis, fora capacidade extra e índice de trabalho. Pré-calcular e guardar fora do frame; sem custo medido na GTX 1650. Limites antes de integrar: combinar eixos com o grafo de confluência, tratar sobreposições, preservar leito real e margem, conferir alinhamento nas bordas e converter só quedas relevantes em faces animadas. O protótipo é uma alternativa para validação mútua, não mudança aprovada.
+
+
+## Reprodutibilidade entre ambientes (revisão do Muse)
+
+Os totais acima são da VM do dot, **não valores universais**. A revisão do Muse reportou uma divergência de amostra; as duas medições concordaram nas 35 subidas residuais, nas 166 sobreposições e no caso com voxels reais.
+
+| Indicador | Dot, executado novamente do PR | Muse, reprodução independente |
+|---|---:|---:|
+| Cursos marinhos | 382 | 383 |
+| Subidas / pares analisados | 255 / 53.585 | 257 / 53.786 |
+| Introduzidas pelo +4 | 220 | 222 |
+| Amostras excluídas | 23.407 | 25.266 |
+| Elos / elos com faixa vertical | 93.754 / 15.499 | 96.529 / 15.578 |
+| Maior eixo (colunas) | 2.158 | 2.776 |
+
+Dot: jogo no commit `4d51b9001a23ae7c86504263d434fc4822dc7f8c`, arquivos do PR no SHA `4b85e1b6195905747d5627bdbb7f6b84ed40ef64`, Linux x86_64-unknown-linux-gnu, glibc 2.41, Rust 1.100.1 (20ddd0171), LLVM 23.1.5. Os totais repetiram em `-O`, `-C opt-level=0` e `-O -C target-cpu=native`. SHA-256: `geography.rs` = `dade913fda69eb2b674cffc03a18f40492b5ab6125a0b9327d2cb5ce867f6c39`; `biome.rs` = `154fc15d0bf532189b2b178d662fe8133f919bbe4cfc5aab9f36cb5ad9bfff18`. O motivo da divergência não foi comprovado; não usar contagens agregadas como um gate fixo até comparar manifestos.
+
+Com o comando anterior de compilação, rode `"$d/mede_eixo" --cursos > cursos.csv`. Ele lista seed, ID, número de pontos, assinatura dos bits e colunas por curso, sem incluir o relógio. No dot foram 382 linhas de dados mais cabeçalho, duas execuções idênticas, SHA-256 `7c49d4f510e51d4dcf96b13ea5af77056fb6748f30e59068df71a6340a783c92`.
