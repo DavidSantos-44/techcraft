@@ -22,6 +22,51 @@
 //! a seed o recria idêntico quando o jogador voltar.
 
 use std::collections::{HashSet, VecDeque};
+use std::time::Instant;
+
+/// Orçamento de tempo da thread principal para streaming num frame.
+///
+/// Causa medida da queda de FPS voando (vídeo do David, v14): os tetos
+/// eram só por contagem — até 4 inserções (relight de 5 chunks × 2 fases
+/// cada) + até 12 snapshots de mesh no mesmo frame, sem limite de tempo.
+/// Na VM: inserção ×4 = 13,6 ms, snapshot ×12 = 15,5 ms; no PC dele o
+/// STR saltou a 6,90 ms exatamente no frame da queda. Agora cada etapa
+/// consulta o relógio: a primeira unidade sempre anda (progresso
+/// garantido, sem fome), as seguintes só se couberem no limite da etapa.
+pub struct FrameBudget {
+    start: Instant,
+    units: usize,
+}
+
+impl FrameBudget {
+    pub fn new() -> Self {
+        Self { start: Instant::now(), units: 0 }
+    }
+
+    /// `true` se mais uma unidade pode rodar sem passar de `limit_ms`
+    /// desde o início do frame. A primeira unidade do frame sempre pode.
+    pub fn allow(&self, limit_ms: f32) -> bool {
+        self.units == 0 || self.elapsed_ms() < limit_ms
+    }
+
+    pub fn spend(&mut self) {
+        self.units += 1;
+    }
+
+    pub fn elapsed_ms(&self) -> f32 {
+        self.start.elapsed().as_secs_f32() * 1000.0
+    }
+
+    pub fn units(&self) -> usize {
+        self.units
+    }
+}
+
+impl Default for FrameBudget {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 use crate::chunk::ChunkPos;
 use crate::world::World;
@@ -74,6 +119,9 @@ pub struct StreamPlan {
 pub struct ChunkStreamer {
     config: StreamConfig,
     center: Option<ChunkPos>,
+    /// Ponto à frente do jogador (posição + velocidade): a fila prioriza
+    /// o que ele vai ver, não só o que está embaixo dele.
+    focus: Option<ChunkPos>,
     active: HashSet<ChunkPos>,
     loading: HashSet<ChunkPos>,
     pending: VecDeque<ChunkPos>,
@@ -84,6 +132,7 @@ impl ChunkStreamer {
         Self {
             config,
             center: None,
+            focus: None,
             active: HashSet::new(),
             loading: HashSet::new(),
             pending: VecDeque::new(),
@@ -151,9 +200,11 @@ impl ChunkStreamer {
                 }
             }
         }
-        // Mais perto primeiro: o que está embaixo do jogador aparece antes
-        // do horizonte. Desempate por posição para a fila ser determinística.
-        wanted.sort_by_key(|p| (p.dist2(center), p.x, p.z));
+        // Mais perto primeiro, com viés para a frente: distância ao centro
+        // mais metade da distância ao foco (para onde o jogador voa).
+        // Desempate por posição para a fila ser determinística.
+        let focus = self.focus.unwrap_or(center);
+        wanted.sort_by_key(|p| (2 * p.dist2(center) + p.dist2(focus), p.x, p.z));
         self.pending = wanted.into();
     }
 
@@ -200,6 +251,19 @@ impl ChunkStreamer {
     /// Modo assíncrono: planeja um frame sem gerar nada na hora.
     /// `max_requests` é o teto de pedidos novos neste frame (quem chama
     /// combina com o teto de trabalhos em voo do pool de threads).
+    /// Define o foco à frente do jogador; se ele mudou de chunk, a fila
+    /// pendente é reordenada na hora (barato: dezenas de itens).
+    pub fn set_focus(&mut self, focus: ChunkPos) {
+        if self.focus != Some(focus) {
+            self.focus = Some(focus);
+            if let Some(center) = self.center {
+                let mut pending: Vec<ChunkPos> = self.pending.drain(..).collect();
+                pending.sort_by_key(|p| (2 * p.dist2(center) + p.dist2(focus), p.x, p.z));
+                self.pending = pending.into();
+            }
+        }
+    }
+
     pub fn plan(&mut self, world: &mut World, center: ChunkPos, max_requests: usize) -> StreamPlan {
         let (unloaded, cancelled) = self.housekeeping(world, center);
         let mut plan = StreamPlan { unloaded, cancelled, ..Default::default() };

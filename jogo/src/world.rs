@@ -74,6 +74,29 @@ impl World {
         self.relight_area(pos);
     }
 
+    /// Insere vários chunks de uma vez com um único relight da união das
+    /// áreas. Inserir um a um relightava os mesmos vizinhos repetidos
+    /// (4 chunks vizinhos = 20 relights de chunk; em lote, ~8).
+    pub fn insert_chunks_batch(&mut self, chunks: Vec<Chunk>) {
+        let mut positions: Vec<ChunkPos> = Vec::new();
+        for chunk in chunks {
+            let pos = chunk.pos;
+            self.chunks.insert(pos, chunk);
+            for p in [
+                pos,
+                pos.offset(1, 0),
+                pos.offset(-1, 0),
+                pos.offset(0, 1),
+                pos.offset(0, -1),
+            ] {
+                if !positions.contains(&p) {
+                    positions.push(p);
+                }
+            }
+        }
+        self.relight_positions(&positions);
+    }
+
     /// Recalcula a luz de um chunk (se existir), semeando das bordas dos
     /// vizinhos já carregados. Vizinho ausente não semeia nada.
     pub fn relight_chunk(&mut self, pos: ChunkPos) {

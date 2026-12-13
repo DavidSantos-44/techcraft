@@ -159,7 +159,7 @@ use crate::physics::Player;
 use crate::raycast::raycast;
 use crate::save;
 use crate::sky::DayCycle;
-use crate::streaming::{ChunkStreamer, StreamConfig};
+use crate::streaming::{ChunkStreamer, FrameBudget, StreamConfig};
 use crate::world::World;
 use crate::keys::{
     drop_stack_pressed, should_capture_pointer, sneak_pressed, sprint_pressed, ui_shift_pressed,
@@ -2211,11 +2211,21 @@ impl App {
         }
     }
 
-    fn process_streaming(&mut self) {
+    fn process_streaming(&mut self, budget: &mut FrameBudget) {
         let center = ChunkPos::from_world(
             self.player.pos.x.floor() as i32,
             self.player.pos.z.floor() as i32,
         );
+        // Foco à frente: ~2 s de voo na direção atual (teto de 4 chunks).
+        let ahead = Vec3::new(
+            self.player.pos.x + (self.player.vel.x * 2.0).clamp(-64.0, 64.0),
+            0.0,
+            self.player.pos.z + (self.player.vel.z * 2.0).clamp(-64.0, 64.0),
+        );
+        self.streamer.set_focus(ChunkPos::from_world(
+            ahead.x.floor() as i32,
+            ahead.z.floor() as i32,
+        ));
         // Pede geração às threads até o teto de trabalhos em voo; a
         // thread principal nunca gera chunk (só o prime do spawn/save).
         let room = self.config.load_budget.saturating_sub(self.generation.in_flight());
@@ -2233,10 +2243,12 @@ impl App {
         for pos in plan.loaded {
             self.queue_chunk_and_neighbors(pos);
         }
-        // Insere chunks prontos com orçamento: inserir recalcula a luz da
-        // área, então não é de graça — dilui entre frames.
-        let mut budget = self.config.insert_budget;
-        while budget > 0 {
+        // Insere chunks prontos com orçamento de tempo E de contagem,
+        // conferindo o relógio entre uma inserção e outra: inserir
+        // recalcula a luz da área (~3,5 ms/chunk na VM), então o teto
+        // antigo de 4/frame sozinho já estourava o frame.
+        let mut inserted = 0;
+        while inserted < self.config.insert_budget && budget.allow(0.9) {
             let Some((dimension, seed, chunk)) = self.generation.try_recv() else { break };
             if dimension != self.world.dimension || seed != self.world.seed {
                 continue; // gerado para a dimensão anterior: descarta
@@ -2245,7 +2257,8 @@ impl App {
             if self.streamer.complete_load(pos) {
                 self.world.insert_chunk(chunk);
                 self.queue_chunk_and_neighbors(pos);
-                budget -= 1;
+                inserted += 1;
+                budget.spend();
             }
             // Pedido cancelado (jogador foi embora): descarta o chunk.
         }
@@ -2265,7 +2278,7 @@ impl App {
     /// 2. sobe para a GPU até `upload_budget` chunks neste frame;
     /// 3. envia trabalhos novos às threads até o teto em voo do preset,
     ///    copiando o snapshot (com borda) na thread principal.
-    fn process_mesh_queue(&mut self) {
+    fn process_mesh_queue(&mut self, budget: &mut FrameBudget) {
         while let Some(result) = self.meshing.try_recv() {
             let current = self.mesh_version.get(&result.pos).copied().unwrap_or(0);
             if result.epoch == self.stream_epoch
@@ -2278,7 +2291,7 @@ impl App {
             // versão nova já está na fila e gera um trabalho fresco.
         }
         let mut upload_budget = self.config.settings().upload_budget;
-        while upload_budget > 0 {
+        while upload_budget > 0 && budget.allow(1.4) {
             let Some(result) = self.mesh_ready.pop_front() else { break };
             let current = self.mesh_version.get(&result.pos).copied().unwrap_or(0);
             if result.epoch != self.stream_epoch
@@ -2291,10 +2304,32 @@ impl App {
                 gfx.upload_chunk(result.pos, &result.sections, result.connectivity);
             }
             upload_budget -= 1;
+            budget.spend();
         }
         let in_flight_cap = self.config.settings().mesh_in_flight;
-        while self.meshing.in_flight() < in_flight_cap {
-            let Some(pos) = self.mesh_queue.pop_front() else { break };
+        // Snapshot é copiado na thread principal (~1 ms cada): orçamento
+        // de tempo total do frame manda, não só o teto em voo. E sai
+        // primeiro o chunk mais perto/à frente, não o mais antigo da fila.
+        let center = ChunkPos::from_world(
+            self.player.pos.x.floor() as i32,
+            self.player.pos.z.floor() as i32,
+        );
+        let focus = ChunkPos::from_world(
+            (self.player.pos.x + (self.player.vel.x * 2.0).clamp(-64.0, 64.0)).floor() as i32,
+            (self.player.pos.z + (self.player.vel.z * 2.0).clamp(-64.0, 64.0)).floor() as i32,
+        );
+        while self.meshing.in_flight() < in_flight_cap && budget.allow(1.8) {
+            if self.mesh_queue.is_empty() {
+                break;
+            }
+            let best = self
+                .mesh_queue
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, p)| 2 * p.dist2(center) + p.dist2(focus))
+                .map(|(i, _)| i)
+                .unwrap_or(0);
+            let Some(pos) = self.mesh_queue.remove(best) else { break };
             self.mesh_queued.remove(&pos);
             if !self.streamer.is_active(pos) {
                 continue;
@@ -2315,6 +2350,7 @@ impl App {
             let seq = self.mesh_version.get(&pos).copied().unwrap_or(0);
             self.meshing
                 .submit(self.stream_epoch, seq, snapshot, self.world.registry.clone());
+            budget.spend();
         }
     }
 
@@ -8783,8 +8819,12 @@ impl ApplicationHandler for App {
                 let cpu_update_ms = t_update.elapsed().as_secs_f32() * 1000.0;
                 let t_stream = Instant::now();
                 if !frozen {
-                    self.process_streaming();
-                    self.process_mesh_queue();
+                    // Um orçamento de tempo só para todo o streaming do
+                    // frame (inserir + upload + snapshot): é ele que
+                    // impede o STR de disputar com o desenho.
+                    let mut budget = FrameBudget::new();
+                    self.process_streaming(&mut budget);
+                    self.process_mesh_queue(&mut budget);
                 }
                 let cpu_stream_ms = t_stream.elapsed().as_secs_f32() * 1000.0;
                 let t_hud = Instant::now();

@@ -57,12 +57,12 @@ use std::time::Duration;
 /// release publicada incrementa). O manifesto da release N deve
 /// trazer `version: N`; o jogo só atualiza para
 /// `version > CURRENT_VERSION`.
-pub const CURRENT_VERSION: u64 = 14;
+pub const CURRENT_VERSION: u64 = 15;
 
 /// Rótulo desta build. FONTE ÚNICA da versão: o shell lê daqui e o
 /// workflow de release (GitHub Actions) extrai versão+rótulo deste
 /// arquivo para gerar o manifesto — exe e manifesto nunca divergem.
-pub const CURRENT_LABEL: &str = "v-correcoes2";
+pub const CURRENT_LABEL: &str = "v-performance";
 
 /// Manifesto da release mais recente no GitHub do David.
 pub const DEFAULT_MANIFEST_URL: &str =
