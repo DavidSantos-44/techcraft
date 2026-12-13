@@ -5886,7 +5886,31 @@ impl App {
     /// de clima que o resto do jogo consome, mede o abrigo por sondas
     /// e avança superfícies molhadas/neve dos chunks próximos.
     fn amb_tick(&mut self, dt: f32) {
+        // Invalidação imediata das âncoras de copa (revisão do dot
+        // na v14): a coleta é a 4 Hz, mas folha quebrada, ar
+        // abaixo tapado ou chunk descarregado não pode emitir até
+        // o próximo tick. Drena as mudanças do mundo a cada frame
+        // e invalida só as entradas afetadas, sem segunda
+        // varredura. Estouro do registro descarta a lista inteira;
+        // a coleta do tick seguinte repovoa.
+        let (mudancas, estourou) = self.world.drenar_mudancas();
+        if estourou {
+            self.amb_copas.clear();
+        } else if !mudancas.is_empty() && !self.amb_copas.is_empty() {
+            let mut edicoes: Vec<[i32; 3]> = Vec::new();
+            let mut descarregados: Vec<[i32; 2]> = Vec::new();
+            for mudanca in mudancas {
+                match mudanca {
+                    crate::world::MudancaMundo::Edicao(p) => edicoes.push([p.x, p.y, p.z]),
+                    crate::world::MudancaMundo::ChunkDescarregado(c) => {
+                        descarregados.push([c.x, c.z])
+                    }
+                }
+            }
+            crate::ambience::invalidar_copas(&mut self.amb_copas, &edicoes, &descarregados);
+        }
         if self.world.dimension != Dimension::Overworld {
+            self.amb_copas.clear();
             return;
         }
         self.amb_ms = self.amb_ms.saturating_add((dt.min(0.1) * 1000.0) as u64);
@@ -5912,8 +5936,9 @@ impl App {
         // Âncoras de copa conforme o contrato do PR #8: voxel
         // inteiro de folhas com AR imediatamente abaixo, só de
         // chunk carregado, varrido a 4 Hz e substituído por
-        // inteiro a cada coleta — âncora removida ou descarregada
-        // não sobrevive até o tick seguinte. Grade de 3 blocos,
+        // inteiro a cada coleta; entre coletas, a invalidação por
+        // edição/descarregamento no topo do amb_tick mata a âncora
+        // no frame seguinte. Grade de 3 blocos,
         // raio 24, perto da altura do olho: voando alto sem copa
         // no alcance, a lista esvazia e a folha some do céu.
         self.amb_copas.clear();

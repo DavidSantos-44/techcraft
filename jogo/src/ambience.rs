@@ -1028,6 +1028,33 @@ impl Default for ContextoParticulas<'_> {
     }
 }
 
+/// Invalida âncoras de copa afetadas por edição/descarregamento,
+/// sem varrer o mundo de novo: sai a âncora cujo voxel foi editado
+/// (folha quebrada), cujo ar imediatamente abaixo foi tapado
+/// (edição em `ancora - [0, 1, 0]`) ou cujo chunk descarregou.
+/// A coleta a 4 Hz continua sendo quem descobre âncoras novas;
+/// isto só impede a âncora morta de emitir folha até o próximo
+/// tick (~250 ms; revisão do dot na v14). Chunk = 16 blocos,
+/// `div_euclid` para coordenada negativa cair no chunk certo.
+pub fn invalidar_copas(
+    copas: &mut Vec<[i32; 3]>,
+    edicoes: &[[i32; 3]],
+    descarregados: &[[i32; 2]],
+) {
+    if edicoes.is_empty() && descarregados.is_empty() {
+        return;
+    }
+    copas.retain(|ancora| {
+        let editada = edicoes.iter().any(|e| {
+            *e == *ancora || *e == [ancora[0], ancora[1] - 1, ancora[2]]
+        });
+        let descarregada = descarregados
+            .iter()
+            .any(|c| *c == [ancora[0].div_euclid(16), ancora[2].div_euclid(16)]);
+        !editada && !descarregada
+    });
+}
+
 /// Raio da caixa de partículas ao redor do centro, em blocos.
 const RAIO_PARTICULAS: f32 = 26.0;
 
@@ -1861,6 +1888,82 @@ mod testes {
                 "teto por copa estourado em ms={ms}: {por_copa:?}");
         }
         assert!(total > 100, "teste precisa de folhas de verdade: {total}");
+    }
+
+
+    #[test]
+    fn folha_ancora_invalidada_antes_do_proximo_tick() {
+        // Regressão da revalidação final do dot na v14: a lista de
+        // âncoras só era refeita a 4 Hz, então quebrar a folha,
+        // tapar o ar abaixo ou descarregar o chunk deixava a
+        // âncora elegível por ~250 ms. Dois frames antes do tick:
+        // frame 1 emite das três copas; entre frames, uma folha é
+        // quebrada, outra tem o ar abaixo tapado e a terceira é o
+        // controle intacto — mais uma quarta cujo chunk descarrega.
+        // Frame 2 (16 ms depois, sem tick) só emite do controle.
+        let removida = [0, 140, 0];
+        let tapada = [30, 140, 0];
+        let controle = [45, 140, 0];
+        let descarregada = [63, 140, 0]; // chunk x = 3
+        let mut copas = vec![removida, tapada, controle, descarregada];
+        fn ctx(copas: &[[i32; 3]]) -> ContextoParticulas<'_> {
+            ContextoParticulas {
+                vento: [0.0, 0.0], solar: 1.0, umidade: 0.2,
+                vegetacao: 1.0, altura_solo: 131.0, copas,
+                ..ContextoParticulas::default()
+            }
+        }
+        let folhas_por_copa = |copas: &[[i32; 3]], ms: u64| {
+            let mut buffer = vec![Particula::default(); MAX_PARTICULAS];
+            let n = particulas(7, ms, [32.0, 139.0, 0.0], &ctx(copas), &mut buffer);
+            let donas = [removida, tapada, controle, descarregada];
+            let mut conta = [0usize; 4];
+            for p in &buffer[..n] {
+                if p.tipo != TipoParticula::Folha {
+                    continue;
+                }
+                // Copas separadas por >=15 blocos, deriva <=1,6 sem
+                // vento: a dona é inequívoca pela distância em X.
+                let dona = donas.iter().enumerate()
+                    .min_by_key(|(_, c)| ((p.pos[0] - (c[0] as f32 + 0.5)).abs() * 100.0) as i32)
+                    .map(|(i, _)| i).unwrap();
+                conta[dona] += 1;
+            }
+            conta
+        };
+        // Frame 1: todas emitem (dose cheia, teto 4 por copa).
+        let mut emitiu = [false; 4];
+        for passo in 0..40u64 {
+            let conta = folhas_por_copa(&copas, 8_000_000 + passo * 397);
+            for i in 0..4 {
+                emitiu[i] |= conta[i] > 0;
+                assert!(conta[i] <= 4, "teto por copa no frame 1: {conta:?}");
+            }
+        }
+        assert!(emitiu.iter().all(|e| *e), "frame 1 emite das quatro: {emitiu:?}");
+        // Entre frames: quebra a folha, tapa o ar abaixo da outra,
+        // descarrega o chunk da quarta. Sem tick de coleta.
+        invalidar_copas(
+            &mut copas,
+            &[removida, [tapada[0], tapada[1] - 1, tapada[2]]],
+            &[[3, 0]],
+        );
+        assert_eq!(copas, vec![controle], "só o controle sobrevive");
+        // Frame 2, 16 ms depois e ainda antes do tick de 250 ms:
+        // zero folha das mortas, controle continua emitindo.
+        let mut controle_emitiu = false;
+        for passo in 0..40u64 {
+            let conta = folhas_por_copa(&copas, 8_000_016 + passo * 397);
+            assert_eq!(conta[0], 0, "folha quebrada emitiu antes do tick");
+            assert_eq!(conta[1], 0, "ar tapado emitiu antes do tick");
+            assert_eq!(conta[3], 0, "chunk descarregado emitiu antes do tick");
+            controle_emitiu |= conta[2] > 0;
+        }
+        assert!(controle_emitiu, "controle intacto continua emitindo");
+        // Coordenada negativa: chunk certo via div_euclid.
+        let mut neg = vec![[-1, 140, -1], [-17, 140, 0]];
+        invalidar_copas(&mut neg, &[], &[[-1, -1]]);
+        assert_eq!(neg, vec![[-17, 140, 0]]);
     }
 
     #[test]

@@ -9,6 +9,23 @@ use crate::generation;
 use crate::light;
 use crate::math::IVec3;
 
+/// Mudança no mundo que invalida âncoras derivadas (copas de
+/// partículas ambientes): edição de bloco ou descarregamento de
+/// chunk. O render drena a cada frame e invalida só as entradas
+/// afetadas, sem segunda varredura — sem isso, âncora de folha
+/// quebrada/tapada/descarregada seguia elegível até o próximo
+/// tick de coleta a 4 Hz (~250 ms; revisão do dot na v14).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MudancaMundo {
+    Edicao(IVec3),
+    ChunkDescarregado(ChunkPos),
+}
+
+/// Teto do registro entre drenagens: estourou, quem drena recebe
+/// o sinal e descarta as âncoras inteiras (coleta refeita no
+/// próximo tick) em vez de crescer sem limite em lote de fluidos.
+const MAX_MUDANCAS: usize = 16384;
+
 pub struct World {
     /// Seed de geração **desta** dimensão (derivada da seed base).
     pub seed: u64,
@@ -16,6 +33,8 @@ pub struct World {
     pub dimension: Dimension,
     pub registry: BlockRegistry,
     chunks: HashMap<ChunkPos, Chunk>,
+    mudancas: Vec<MudancaMundo>,
+    mudancas_estouraram: bool,
 }
 
 impl World {
@@ -31,6 +50,8 @@ impl World {
             dimension,
             registry: BlockRegistry::new(),
             chunks: HashMap::new(),
+            mudancas: Vec::new(),
+            mudancas_estouraram: false,
         }
     }
 
@@ -153,7 +174,28 @@ impl World {
     }
 
     pub fn remove_chunk(&mut self, pos: ChunkPos) -> Option<Chunk> {
-        self.chunks.remove(&pos)
+        let removido = self.chunks.remove(&pos);
+        if removido.is_some() {
+            self.registrar(MudancaMundo::ChunkDescarregado(pos));
+        }
+        removido
+    }
+
+    fn registrar(&mut self, mudanca: MudancaMundo) {
+        if self.mudancas.len() >= MAX_MUDANCAS {
+            self.mudancas_estouraram = true;
+            return;
+        }
+        self.mudancas.push(mudanca);
+    }
+
+    /// Drena as mudanças desde a última drenagem. O `bool` avisa
+    /// estouro do registro: nesse caso as âncoras derivadas devem
+    /// ser descartadas inteiras, não invalidadas por entrada.
+    pub fn drenar_mudancas(&mut self) -> (Vec<MudancaMundo>, bool) {
+        let estourou = self.mudancas_estouraram;
+        self.mudancas_estouraram = false;
+        (std::mem::take(&mut self.mudancas), estourou)
     }
 
     pub fn contains_chunk(&self, pos: ChunkPos) -> bool {
@@ -211,6 +253,7 @@ impl World {
         let chunk = self.chunks.entry(cp).or_insert_with(|| Chunk::new(cp));
         chunk.set(p.x.rem_euclid(CHUNK_SIZE), p.y, p.z.rem_euclid(CHUNK_SIZE), id);
         chunk.edited = true;
+        self.registrar(MudancaMundo::Edicao(p));
         // Luz localizada: chunks afetados + vizinhos deles (a luz anda no
         // máximo 15 blocos, então nunca passa disso), em duas fases para
         // não deixar luz fantasma ao apagar uma fonte na borda.
@@ -240,6 +283,7 @@ impl World {
         let chunk = self.chunks.entry(cp).or_insert_with(|| Chunk::new(cp));
         chunk.set(p.x.rem_euclid(CHUNK_SIZE), p.y, p.z.rem_euclid(CHUNK_SIZE), id);
         chunk.edited = true;
+        self.registrar(MudancaMundo::Edicao(p));
         old
     }
 
