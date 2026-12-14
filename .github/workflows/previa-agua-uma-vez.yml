@@ -1,4 +1,4 @@
-name: Prévia TechCraft - água c1f4885
+name: Prévia TechCraft - água cf9611f
 on:
   push:
     branches: ['dot/roda-previa-agua']
@@ -8,7 +8,7 @@ permissions:
 jobs:
   previa:
     if: >-
-      github.repository == 'DavidSantos-44/techcraft' && github.event.head_commit.message == 'CI: gera uma previa da agua c1f4885'
+      github.repository == 'DavidSantos-44/techcraft' && github.event.head_commit.message == 'CI: gera uma previa da agua cf9611f'
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -16,7 +16,7 @@ jobs:
         id: alvo
         shell: pwsh
         env:
-          PREVIEW_INPUT: 'c1f488586c07e4eafce5ba7b8775ed21b4222666'
+          PREVIEW_INPUT: 'cf9611fc71fb6727fe99ecc686f42fab31d37ac5'
         run: |
           $sha = $env:PREVIEW_INPUT
           if ($sha -cnotmatch '\A[0-9a-f]{40}\z') {
