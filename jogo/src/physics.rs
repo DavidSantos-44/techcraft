@@ -120,9 +120,15 @@ impl Player {
         // mais o knockback de golpe decaindo por cima. Planando, quem
         // manda na velocidade é o olhar (ver `flight.rs`).
         let gliding = self.gliding && !self.flying && !swimming && !self.on_ground;
+        // Correnteza empurra na direção do fluxo (fonte parada, não).
+        let flow = if swimming && self.in_water {
+            crate::fluid::flow_push(world, self.pos)
+        } else {
+            Vec3::ZERO
+        };
         if !gliding {
-            self.vel.x = wish.x * speed + self.knockback.x;
-            self.vel.z = wish.z * speed + self.knockback.z;
+            self.vel.x = wish.x * speed + self.knockback.x + flow.x;
+            self.vel.z = wish.z * speed + self.knockback.z + flow.z;
         }
         let decay = (1.0 - dt * 7.0).max(0.0);
         self.knockback.x *= decay;
@@ -157,7 +163,7 @@ impl Player {
                 sink
             };
             let drag = if self.in_lava { 3.0 } else { 6.0 };
-            self.vel.y += (target - self.vel.y) * (dt * drag).min(1.0);
+            self.vel.y += (target + flow.y - self.vel.y) * (dt * drag).min(1.0);
         } else {
             self.vel.y += GRAVITY * dt;
             self.vel.y = self.vel.y.max(-55.0); // velocidade terminal

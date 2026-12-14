@@ -7031,7 +7031,17 @@ impl App {
         {
             let mut fluids = std::mem::replace(&mut self.fluids, FluidSystem::new());
             let changed = fluids.tick(&mut self.world, dt.min(0.1));
+            // Planta quebrada pela água dropa pelo loot existente.
+            let broken_plants = fluids.take_broken_plants();
             self.fluids = fluids;
+            if self.survival.mode == GameMode::Survival {
+                for (pos, id) in broken_plants {
+                    let def = *self.world.registry.get(id);
+                    for stack in block_drops(id, &def, pos, None, &self.items, None, false) {
+                        self.drops.push(DroppedItem::from_block(stack, pos));
+                    }
+                }
+            }
             for pos in changed {
                 self.queue_affected(pos);
                 self.redstone.notify(pos);

@@ -16,12 +16,12 @@
 use std::collections::{HashSet, VecDeque};
 
 use crate::block::{
-    fluid_block, fluid_info, fluid_max_level, is_fluid, FluidKind, BlockId, COBBLESTONE, LAVA,
-    OBSIDIAN, STONE, WATER,
+    fluid_block, fluid_info, fluid_max_level, is_fluid, water_breaks_plant, FluidKind, BlockId,
+    COBBLESTONE, LAVA, OBSIDIAN, STONE, WATER,
 };
 use crate::chunk::{Chunk, ChunkPos, CHUNK_SIZE, SECTION_HEIGHT, SECTIONS_PER_CHUNK, WORLD_HEIGHT};
 use crate::item::{ItemId, ITEM_BUCKET, ITEM_LAVA_BUCKET, ITEM_WATER_BUCKET};
-use crate::math::IVec3;
+use crate::math::{IVec3, Vec3};
 use crate::world::World;
 
 /// Teto de posições de fluido processadas por tick de jogo (0,05 s).
@@ -29,12 +29,24 @@ pub const FLUID_BUDGET_PER_TICK: usize = 256;
 const WATER_DELAY_TICKS: u64 = 5; // 0,25 s
 const LAVA_DELAY_TICKS: u64 = 30; // 1,5 s
 
+/// Atraso entre passos do fluido, em ticks de jogo (vanilla:
+/// água 5, lava 30 no mundo normal).
+fn delay_ticks(kind: FluidKind) -> u64 {
+    match kind {
+        FluidKind::Water => WATER_DELAY_TICKS,
+        FluidKind::Lava => LAVA_DELAY_TICKS,
+    }
+}
+
 #[derive(Default)]
 pub struct FluidSystem {
     queue: VecDeque<(IVec3, u64)>,
     queued: HashSet<IVec3>,
     tick_count: u64,
     accumulator: f32,
+    /// Plantas quebradas pela água desde o último `take`: a casca
+    /// transforma em drop com o loot existente (survival).
+    broken_plants: Vec<(IVec3, BlockId)>,
 }
 
 impl FluidSystem {
@@ -46,13 +58,21 @@ impl FluidSystem {
         self.queue.len()
     }
 
-    /// Avisa que a posição (e os vizinhos) podem precisar atualizar:
-    /// bloco colocado/quebrado, balde, pistão etc.
+    /// Plantas que a água quebrou ao se espalhar (posição + bloco
+    /// que estava lá), para a casca gerar o drop. Lava destrói sem
+    /// registrar: item na lava queima, como no vanilla.
+    pub fn take_broken_plants(&mut self) -> Vec<(IVec3, BlockId)> {
+        std::mem::take(&mut self.broken_plants)
+    }
+
+    /// Avisa que a posição pode precisar atualizar: bloco
+    /// colocado/quebrado, balde, pistão etc. Só a própria célula
+    /// entra na fila: se não for fluido, ela acorda os vizinhos de
+    /// fluido no atraso deles; enfileirar os vizinhos com atraso
+    /// zero fazia a célula recém-molhada espalhar no mesmo tick,
+    /// furando os 5 ticks do escoamento.
     pub fn notify(&mut self, pos: IVec3) {
         self.enqueue(pos, 0);
-        for d in DIRS6 {
-            self.enqueue(pos + d, 0);
-        }
     }
 
     /// Chunk acabou de carregar: fluido congelado na fronteira
@@ -262,10 +282,42 @@ impl FluidSystem {
     }
 
     fn set(&mut self, world: &mut World, pos: IVec3, id: BlockId, changed: &mut Vec<IVec3>) {
-        if world.is_resident(pos) && world.get_block(pos) != id {
-            world.set_block_quiet(pos, id);
-            changed.push(pos);
-            self.notify(pos);
+        if !world.is_resident(pos) {
+            return;
+        }
+        let old = world.get_block(pos);
+        if old == id {
+            return;
+        }
+        // Água entrando em planta quebra a planta (drop vai para a
+        // casca); lava destrói sem drop.
+        if water_breaks_plant(old)
+            && matches!(fluid_info(id), Some((FluidKind::Water, _, _)))
+        {
+            self.broken_plants.push((pos, old));
+        }
+        world.set_block_quiet(pos, id);
+        changed.push(pos);
+        // Reavaliação dos vizinhos espera o atraso do fluido
+        // (água 5 ticks, lava 30): notificar com atraso zero aqui
+        // anulava o `delay` do espalhamento e a água avançava uma
+        // célula por tick de jogo (20/s em vez dos 4/s do vanilla).
+        // Só célula de fluido entra na fila — célula comum só
+        // acordaria vizinho de fluido, atalho que também furava o
+        // atraso. Interação água×lava e evaporação seguem rápidas.
+        let delay = match (fluid_info(old), fluid_info(id)) {
+            (_, Some((kind, _, _))) => delay_ticks(kind),
+            (Some((kind, _, _)), None) if id.is_air() => delay_ticks(kind),
+            _ => 0,
+        };
+        if is_fluid(id) {
+            self.enqueue(pos, delay);
+        }
+        for d in DIRS6 {
+            let neighbor = pos + d;
+            if is_fluid(world.get_block(neighbor)) {
+                self.enqueue(neighbor, delay);
+            }
         }
     }
 
@@ -280,10 +332,14 @@ impl FluidSystem {
         let id = world.get_block(pos);
         let Some((kind, level, falling)) = fluid_info(id) else {
             // Não é fluido: se algum vizinho é, ele precisa reavaliar
-            // (ex.: bloco que segurava a água foi quebrado).
+            // (ex.: bloco que segurava a água foi quebrado) — no
+            // atraso do fluido, senão o atalho célula comum →
+            // fluido fura os 5 ticks do espalhamento.
             for d in DIRS6 {
-                if is_fluid(world.get_block(pos + d)) {
-                    self.enqueue(pos + d, 0);
+                if let Some((neighbor_kind, _, _)) =
+                    fluid_info(world.get_block(pos + d))
+                {
+                    self.enqueue(pos + d, delay_ticks(neighbor_kind));
                 }
             }
             return;
@@ -318,8 +374,19 @@ impl FluidSystem {
         // acima (caindo) ou vizinho correndo mais forte.
         if level > 0 {
             let above = world.get_block(IVec3::new(pos.x, pos.y + 1, pos.z));
-            let fed_from_above =
-                matches!(fluid_info(above), Some((k, _, _)) if k == kind);
+            // Só fonte ou coluna caindo alimenta de cima: fluxo
+            // comum acima não sustenta a queda para sempre depois
+            // que a fonte some (a coluna drena de cima para baixo).
+            let fed_from_above = matches!(
+                fluid_info(above),
+                Some((k, l, f)) if k == kind && (falling || l == 0 || f)
+            );
+            let below = IVec3::new(pos.x, pos.y - 1, pos.z);
+            // Vizinho caindo só sustenta quem está assentado (pé da
+            // queda): colunas lado a lado no ar não se sustentam
+            // mutuamente depois que a fonte some.
+            let supported_below = world.is_solid(below)
+                || matches!(fluid_info(world.get_block(below)), Some((k, 0, _)) if k == kind);
             let mut best_neighbor: Option<u8> = None;
             let mut source_neighbors = 0;
             let mut absent_neighbor = false;
@@ -333,6 +400,9 @@ impl FluidSystem {
                         if l == 0 {
                             source_neighbors += 1;
                         }
+                        if falling_n && !supported_below {
+                            continue;
+                        }
                         // Vizinho caindo sustenta como fonte: ao lado
                         // do pé da queda o nível é 1 estável (restart),
                         // sem oscilar 1↔2 a cada tick.
@@ -343,7 +413,6 @@ impl FluidSystem {
                 }
             }
             // Água infinita: 2+ fontes vizinhas sobre apoio viram fonte.
-            let below = IVec3::new(pos.x, pos.y - 1, pos.z);
             if kind == FluidKind::Water
                 && source_neighbors >= 2
                 && (world.is_solid(below)
@@ -364,11 +433,28 @@ impl FluidSystem {
                     }
                     Some(best) => {
                         let desired = best + 1;
-                        if desired > fluid_max_level(kind) {
-                            self.set(world, pos, BlockId::AIR, changed);
+                        if desired > level {
+                            // Sem sustento suficiente: enfraquece um
+                            // nível por atualização até secar, como
+                            // o vanilla. Pular direto ao nível
+                            // desejado fazia células vizinhas se
+                            // sustentarem em zigue-zague (2,3,2,3)
+                            // para sempre depois de tirar a fonte —
+                            // defeito que o tick rápido mascarava e
+                            // o atraso de 5 ticks expôs.
+                            if level >= fluid_max_level(kind) {
+                                self.set(world, pos, BlockId::AIR, changed);
+                            } else {
+                                self.set(
+                                    world,
+                                    pos,
+                                    fluid_block(kind, level + 1, false),
+                                    changed,
+                                );
+                            }
                             return;
                         }
-                        if desired != level || falling {
+                        if desired < level || falling {
                             self.set(world, pos, fluid_block(kind, desired, false), changed);
                             return;
                         }
@@ -382,13 +468,10 @@ impl FluidSystem {
         }
 
         // Espalha: primeiro para baixo (caindo), senão para os lados.
-        let delay = match kind {
-            FluidKind::Water => WATER_DELAY_TICKS,
-            FluidKind::Lava => LAVA_DELAY_TICKS,
-        };
+        let delay = delay_ticks(kind);
         let below = IVec3::new(pos.x, pos.y - 1, pos.z);
         let below_id = world.get_block(below);
-        if below_id.is_air() {
+        if below_id.is_air() || water_breaks_plant(below_id) {
             self.set(world, below, fluid_block(kind, 1, true), changed);
             self.enqueue(below, delay);
             return;
@@ -414,7 +497,7 @@ impl FluidSystem {
                 continue; // fronteira de carregamento: congela, não invade
             }
             let side_id = world.get_block(side);
-            if side_id.is_air() {
+            if side_id.is_air() || water_breaks_plant(side_id) {
                 self.set(world, side, fluid_block(kind, next_level, false), changed);
                 self.enqueue(side, delay);
             } else if let Some((k, l, _)) = fluid_info(side_id) {
@@ -464,7 +547,7 @@ fn fonte_estavel(
         return false;
     }
     let below = blocks[idx - (CHUNK_SIZE * CHUNK_SIZE) as usize];
-    if below.is_air() {
+    if below.is_air() || water_breaks_plant(below) {
         return false;
     }
     match fluid_info(below) {
@@ -479,7 +562,7 @@ fn fonte_estavel(
     }
     for off in [inward, along, -along] {
         let side = blocks[(idx as isize + off) as usize];
-        if side.is_air() {
+        if side.is_air() || water_breaks_plant(side) {
             return false;
         }
         if let Some((k, l, _)) = fluid_info(side) {
@@ -526,8 +609,14 @@ fn fronteira_ativa(
     }
     if level > 0 {
         let above = get(IVec3::new(pos.x, pos.y + 1, pos.z));
-        let fed_from_above =
-            matches!(above.and_then(fluid_info), Some((k, _, _)) if k == kind);
+        let fed_from_above = matches!(
+            above.and_then(fluid_info),
+            Some((k, l, f)) if k == kind && (falling || l == 0 || f)
+        );
+        let below = IVec3::new(pos.x, pos.y - 1, pos.z);
+        let below_id = get(below).unwrap_or(BlockId::AIR);
+        let supported_below = world.registry.get(below_id).solid
+            || matches!(fluid_info(below_id), Some((k, 0, _)) if k == kind);
         let mut best_neighbor: Option<u8> = None;
         let mut source_neighbors = 0;
         let mut absent_neighbor = false;
@@ -536,7 +625,7 @@ fn fronteira_ativa(
                 None => absent_neighbor = true,
                 Some(nid) => {
                     if let Some((k, l, falling_n)) = fluid_info(nid) {
-                        if k == kind {
+                        if k == kind && !(falling_n && !supported_below) {
                             if l == 0 {
                                 source_neighbors += 1;
                             }
@@ -548,8 +637,6 @@ fn fronteira_ativa(
                 }
             }
         }
-        let below = IVec3::new(pos.x, pos.y - 1, pos.z);
-        let below_id = get(below).unwrap_or(BlockId::AIR);
         if kind == FluidKind::Water
             && source_neighbors >= 2
             && (world.registry.get(below_id).solid
@@ -576,7 +663,7 @@ fn fronteira_ativa(
     // Espalhamento: para baixo, ou para os lados quando assentado.
     let below = IVec3::new(pos.x, pos.y - 1, pos.z);
     let below_id = get(below).unwrap_or(BlockId::AIR);
-    if below_id.is_air() {
+    if below_id.is_air() || water_breaks_plant(below_id) {
         return true;
     }
     if is_fluid(below_id) && fluid_info(below_id).map(|(k, _, _)| k) != Some(kind) {
@@ -592,6 +679,7 @@ fn fronteira_ativa(
         None => false, // alvo ausente: fronteira congelada
         Some(side_id) => {
             side_id.is_air()
+                || water_breaks_plant(side_id)
                 || matches!(fluid_info(side_id), Some((k, l, _))
                     if k != kind || (l > next_level && l > 0))
         }
@@ -616,6 +704,48 @@ const DIRS6: [IVec3; 6] = [
 /// Que fluido está nesta posição, se houver.
 pub fn fluid_at(world: &World, pos: IVec3) -> Option<FluidKind> {
     fluid_info(world.get_block(pos)).map(|(k, _, _)| k)
+}
+
+/// Empurrão da correnteza sobre uma entidade com os pés em `pos`
+/// (velocidade somada ao controle, blocos/s): direção do gradiente
+/// de nível — da fonte para o nível mais fraco, e para a borda
+/// onde a água cai — como o vetor de fluxo do vanilla. Fonte
+/// parada (lago/mar, vizinhos fonte ou sólido) não empurra;
+/// coluna caindo empurra para baixo e para o lado do restart.
+/// Magnitude contida: ~1,8 blocos/s no fluxo pleno, menor na
+/// ponta fraca, para nadar contra ainda ser possível.
+pub fn flow_push(world: &World, pos: Vec3) -> Vec3 {
+    let cell = Vec3::new(pos.x, pos.y + 0.4, pos.z).block_pos();
+    let Some((FluidKind::Water, level, falling)) = fluid_info(world.get_block(cell))
+    else {
+        return Vec3::ZERO;
+    };
+    // Quantidade de água da célula: fonte 8, nível n = 8-n,
+    // caindo conta como cheia.
+    let amount = |level: u8, falling: bool| -> f32 {
+        if falling { 8.0 } else { 8.0 - level as f32 }
+    };
+    let own = amount(level, falling);
+    let mut gradient = Vec3::ZERO;
+    for d in DIRS4 {
+        let neighbor = world.get_block(cell + d);
+        let diff = match fluid_info(neighbor) {
+            Some((FluidKind::Water, l, f)) => own - amount(l, f),
+            // Borda de queda/ar/planta: a água escorre para lá.
+            _ if neighbor.is_air() || water_breaks_plant(neighbor) => own,
+            _ => 0.0,
+        };
+        if diff > 0.0 {
+            gradient = gradient
+                + Vec3::new(d.x as f32, 0.0, d.z as f32) * diff;
+        }
+    }
+    let strength = (gradient.length() / 2.0).clamp(0.0, 1.0);
+    let mut push = gradient.normalized() * (1.8 * strength);
+    if falling {
+        push.y = -2.0;
+    }
+    push
 }
 
 /// Enche o balde mirando uma fonte: consome a fonte e devolve o item

@@ -5,11 +5,14 @@
 //! estável intocado pelo tick.
 
 use jogo_voxel::block::{
-    fluid_block, fluid_info, is_water, FluidKind, AIR, LAVA, OBSIDIAN, STONE, WATER,
+    fluid_block, fluid_info, is_water, FluidKind, AIR, CACTUS, DEAD_BUSH, FLOWER, LAVA, LEAVES,
+    OBSIDIAN, SAPLING, STONE, SUGAR_CANE, TALL_GRASS, WATER, WHEAT_3,
 };
 use jogo_voxel::chunk::{Chunk, ChunkPos};
-use jogo_voxel::fluid::FluidSystem;
-use jogo_voxel::math::IVec3;
+use jogo_voxel::fluid::{flow_push, FluidSystem};
+use jogo_voxel::math::{IVec3, Vec3};
+use jogo_voxel::mobs::{update_mobs, Mob, MobKind};
+use jogo_voxel::physics::Player;
 use jogo_voxel::meshing::{
     mask_is_resident, mesh_snapshot, mesh_snapshot_sections, resident_mask, ChunkSnapshot, Mesh,
 };
@@ -684,4 +687,129 @@ fn captura_com_mascara_u16_identica_a_consulta_por_celula() {
             );
         }
     }
+}
+
+#[test]
+fn agua_quebra_plantas_ao_espalhar_e_registra_drop() {
+    // Plantas no caminho lateral e abaixo da queda; folha e cacto
+    // (sólidos/waterloggable) ficam, como no vanilla.
+    let mut world = flat_world();
+    let source = IVec3::new(8, 41, 8);
+    world.set_block(source, WATER);
+    let plantas = [
+        (IVec3::new(9, 41, 8), DEAD_BUSH),
+        (IVec3::new(10, 41, 8), TALL_GRASS),
+        (IVec3::new(11, 41, 8), FLOWER),
+        (IVec3::new(12, 41, 8), WHEAT_3),
+        (IVec3::new(13, 41, 8), SAPLING),
+        (IVec3::new(14, 41, 8), SUGAR_CANE),
+        (IVec3::new(8, 41, 10), DEAD_BUSH), // abaixo de fonte alta
+    ];
+    for (pos, id) in plantas {
+        world.set_block_quiet(pos, id);
+    }
+    world.set_block_quiet(IVec3::new(8, 43, 10), WATER);
+    world.set_block_quiet(IVec3::new(7, 41, 8), LEAVES);
+    world.set_block_quiet(IVec3::new(8, 41, 7), CACTUS);
+    let mut fluids = FluidSystem::new();
+    fluids.notify(source);
+    fluids.notify(IVec3::new(8, 43, 10));
+    run(&mut world, &mut fluids, 160);
+    for (pos, id) in plantas {
+        assert!(is_water(world.get_block(pos)), "planta {id:?} em {pos:?} não quebrou");
+    }
+    assert_eq!(world.get_block(IVec3::new(7, 41, 8)), LEAVES, "folha fica");
+    assert_eq!(world.get_block(IVec3::new(8, 41, 7)), CACTUS, "cacto fica");
+    // Cada planta quebrada registrada uma vez para o drop da casca.
+    let mut broken = fluids.take_broken_plants();
+    broken.sort_by_key(|(pos, _)| (pos.x, pos.y, pos.z));
+    let mut esperado: Vec<_> = plantas.to_vec();
+    esperado.sort_by_key(|(pos, _)| (pos.x, pos.y, pos.z));
+    assert_eq!(broken, esperado);
+    assert!(fluids.take_broken_plants().is_empty(), "take esvazia");
+}
+
+#[test]
+fn correnteza_empurra_entidades_e_fonte_parada_nao() {
+    // Canal: fonte em x=8, fluxo 1..7 para +X cercado de pedra.
+    let mut world = flat_world();
+    for x in 4..20 {
+        for z in [7, 9] {
+            world.set_block_quiet(IVec3::new(x, 41, z), STONE);
+            world.set_block_quiet(IVec3::new(x, 42, z), STONE);
+        }
+    }
+    world.set_block_quiet(IVec3::new(7, 41, 8), STONE);
+    world.set_block_quiet(IVec3::new(7, 42, 8), STONE);
+    world.set_block_quiet(IVec3::new(8, 41, 8), WATER);
+    for d in 1..=7 {
+        world.set_block_quiet(
+            IVec3::new(8 + d, 41, 8),
+            fluid_block(FluidKind::Water, d as u8, false),
+        );
+    }
+    // Vetor: no fluxo aponta +X; na fonte cercada por fluxo/pedra
+    // empurra fraco para o fluxo; lago de fontes não empurra.
+    let push = flow_push(&world, Vec3::new(10.5, 41.0, 8.5));
+    assert!(push.x > 0.2 && push.z.abs() < 0.01, "push={push:?}");
+    let mut lake = flat_world();
+    for x in 6..12 {
+        for z in 6..12 {
+            lake.set_block_quiet(IVec3::new(x, 41, z), WATER);
+        }
+    }
+    assert_eq!(flow_push(&lake, Vec3::new(8.5, 41.0, 8.5)), Vec3::ZERO);
+
+    // Jogador parado no fluxo é levado para +X; no lago, não sai.
+    let mut player = Player::new(Vec3::new(10.5, 41.0, 8.5));
+    for _ in 0..60 {
+        player.update(&world, Vec3::ZERO, false, false, 1.0 / 60.0);
+    }
+    assert!(player.pos.x > 11.0, "jogador não foi empurrado: {:?}", player.pos);
+    let mut player = Player::new(Vec3::new(8.5, 41.0, 8.5));
+    for _ in 0..60 {
+        player.update(&lake, Vec3::ZERO, false, false, 1.0 / 60.0);
+    }
+    assert!((player.pos.x - 8.5).abs() < 0.01, "lago empurrou: {:?}", player.pos);
+
+    // Mob no fluxo também é levado para +X (mesmo vagando).
+    let mut mobs = vec![Mob::new(MobKind::Pig, Vec3::new(10.5, 41.0, 8.5), 42)];
+    for _ in 0..120 {
+        update_mobs(&mut mobs, &world, Vec3::new(10.5, 41.0, 12.5), true, 1.0, 1.0 / 60.0);
+    }
+    assert_eq!(mobs.len(), 1);
+    assert!(mobs[0].pos.x > 11.0, "mob não foi empurrado: {:?}", mobs[0].pos);
+}
+
+#[test]
+fn escoamento_avanca_uma_celula_a_cada_cinco_ticks() {
+    // Vanilla: água atualiza a cada 5 ticks de jogo. O primeiro
+    // passo sai ao avisar; daí em diante, uma célula a cada 5.
+    let mut world = flat_world();
+    let source = IVec3::new(8, 41, 8);
+    world.set_block(source, WATER);
+    let mut fluids = FluidSystem::new();
+    fluids.notify(source);
+    run(&mut world, &mut fluids, 1);
+    assert_eq!(level(&world, IVec3::new(9, 41, 8)), Some(1));
+    assert_eq!(level(&world, IVec3::new(10, 41, 8)), None, "cedo demais");
+    run(&mut world, &mut fluids, 4);
+    assert_eq!(level(&world, IVec3::new(10, 41, 8)), None, "antes dos 5 ticks");
+    run(&mut world, &mut fluids, 1);
+    assert_eq!(level(&world, IVec3::new(10, 41, 8)), Some(2));
+    assert_eq!(level(&world, IVec3::new(11, 41, 8)), None);
+    run(&mut world, &mut fluids, 5);
+    assert_eq!(level(&world, IVec3::new(11, 41, 8)), Some(3));
+    // Queda também respeita o atraso: uma célula a cada 5 ticks.
+    let mut world = flat_world();
+    let source = IVec3::new(8, 46, 8);
+    world.set_block(source, WATER);
+    let mut fluids = FluidSystem::new();
+    fluids.notify(source);
+    run(&mut world, &mut fluids, 1);
+    assert!(is_water(world.get_block(IVec3::new(8, 45, 8))));
+    run(&mut world, &mut fluids, 4);
+    assert!(!is_water(world.get_block(IVec3::new(8, 44, 8))), "queda rápida demais");
+    run(&mut world, &mut fluids, 1);
+    assert!(is_water(world.get_block(IVec3::new(8, 44, 8))));
 }

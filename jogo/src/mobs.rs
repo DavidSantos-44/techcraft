@@ -1276,11 +1276,19 @@ pub fn update_mobs_weather(
         // Física: gravidade, andar, pular bloco de 1 de altura se barrado.
         // Knockback decai em vez de ser apagado pelo controle direto.
         let speed = def.speed * speed_scale * mob.effects.speed_multiplier();
+        // Correnteza empurra mob também (fonte parada, não); quem
+        // voa não é empurrado. O knockback desconta o fluxo do
+        // passo anterior para não acumular empurrão sobre empurrão.
+        let flow = if matches!(mob.kind, MobKind::Blaze | MobKind::Ghast) {
+            Vec3::ZERO
+        } else {
+            crate::fluid::flow_push(world, mob.pos)
+        };
         let kb_decay = (1.0 - dt * 8.0).max(0.0);
-        let knock_x = (mob.vel.x - wish.x * speed) * kb_decay;
-        let knock_z = (mob.vel.z - wish.z * speed) * kb_decay;
-        mob.vel.x = wish.x * speed + knock_x;
-        mob.vel.z = wish.z * speed + knock_z;
+        let knock_x = (mob.vel.x - wish.x * speed - flow.x) * kb_decay;
+        let knock_z = (mob.vel.z - wish.z * speed - flow.z) * kb_decay;
+        mob.vel.x = wish.x * speed + knock_x + flow.x;
+        mob.vel.z = wish.z * speed + knock_z + flow.z;
         if matches!(mob.kind, MobKind::Blaze | MobKind::Ghast) {
             // Voo contido: paira acima dos pés do jogador quando
             // persegue; fora disso mantém a altura com balanço leve.
@@ -1293,7 +1301,7 @@ pub fn update_mobs_weather(
             let bob = (mob.age * 3.0).sin() * 0.35;
             mob.vel.y = ((hover_y + bob - mob.pos.y) * 2.2).clamp(-4.0, 4.0);
         } else {
-            mob.vel.y = (mob.vel.y - 32.0 * dt).max(-55.0);
+            mob.vel.y = (mob.vel.y - 32.0 * dt).max(-55.0) + flow.y * dt * 6.0;
         }
         let before = mob.pos;
         let step_height = if mob.kind.is_village_mob() { 1.02 } else { 0.6 };
