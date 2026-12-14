@@ -870,8 +870,12 @@ fn carved_by(base: f32, info: &RiverInfo) -> f32 {
         if info.distance <= bank {
             let t = smoothstep(edge, bank, info.distance);
             let floodplain = info.level + 0.8 + (info.distance - edge) * 0.16;
-            base.min(lerp(bed + 0.6, floodplain.max(bed + 0.6), t))
-                .min(lerp(info.level + 0.4, base, t))
+            // O leito não deve escavar uma vala seca fora da área
+            // molhada. A várzea começa na cota da margem, não no fundo.
+            // Base naturalmente mais baixa continua baixa; o modelo
+            // não inventa um dique nem altera o mar.
+            let shore = info.level + 0.4;
+            base.min(lerp(shore, floodplain.max(shore), t))
         } else {
             let valley_floor = base.min(floodplain_end);
             let rise = (base - valley_floor).max(0.0);
