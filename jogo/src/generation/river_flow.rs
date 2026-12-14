@@ -24,6 +24,48 @@ struct Profile {
     channel: bool,
     nominal_fall: bool,
 }
+// Cache direto e limitado por worker, sem locks. Só o teto, não
+// o estado dos fluidos; chave contém a seed para não vazar entre mundos.
+const CAP_TILES: usize = 64;
+struct CapTile {
+    seed: u64,
+    origin: Column,
+    values: [[i16; 16]; 16],
+}
+
+thread_local! {
+    static CAP_CACHE: RefCell<[Option<CapTile>; CAP_TILES]> =
+        const { RefCell::new([const { None }; CAP_TILES]) };
+}
+
+fn with_cap(
+    seed: u64,
+    origin: Column,
+    ix: usize,
+    iz: usize,
+    make: impl FnOnce() -> [[i16; 16]; 16],
+) -> i32 {
+    let index = (((origin.0 / 16) as u64).wrapping_mul(0x9E3779B97F4A7C15)
+        ^ ((origin.1 / 16) as u64).wrapping_mul(0xD6E8FEB86659FD93)
+        ^ seed) as usize
+        & (CAP_TILES - 1);
+    CAP_CACHE.with(|cell| {
+        let mut slots = cell.borrow_mut();
+        let tile = &mut slots[index];
+        if tile
+            .as_ref()
+            .is_none_or(|p| p.seed != seed || p.origin != origin)
+        {
+            *tile = Some(CapTile {
+                seed,
+                origin,
+                values: make(),
+            });
+        }
+        tile.as_ref().unwrap().values[iz][ix] as i32
+    })
+}
+
 #[derive(PartialEq, Eq)]
 enum Cell {
     Blocked,
@@ -79,42 +121,49 @@ fn build_square(seed: u64, ox: i32, oz: i32, width: i32) -> Flow {
     };
     // Mesmo teto do gerador antigo em cada chunk absoluto. A forma
     // separável calcula min(altura + distância Manhattan) em 4 passadas.
-    let caps = RefCell::new(HashMap::<Column, [[i32; 24]; 24]>::new());
     let profile = |x: i32, z: i32| {
         let mut p = raw_profile(x, z);
         if !p.channel || p.ceiling <= p.ground.max(SEA_LEVEL) {
             return p;
         }
         let origin = (x.div_euclid(16) * 16, z.div_euclid(16) * 16);
-        let mut cache = caps.borrow_mut();
-        let cap = cache.entry(origin).or_insert_with(|| {
-            let mut a = [[0; 24]; 24];
-            for (j, row) in a.iter_mut().enumerate() {
-                for (i, v) in row.iter_mut().enumerate() {
-                    *v = raw_profile(origin.0 + i as i32 - 4, origin.1 + j as i32 - 4).surface;
+        let cap = with_cap(
+            seed,
+            origin,
+            (x - origin.0) as usize,
+            (z - origin.1) as usize,
+            || {
+                let mut a = [[0; 24]; 24];
+                for (j, row) in a.iter_mut().enumerate() {
+                    for (i, v) in row.iter_mut().enumerate() {
+                        *v = raw_profile(origin.0 + i as i32 - 4, origin.1 + j as i32 - 4).surface;
+                    }
+                    for i in 1..24 {
+                        row[i] = row[i].min(row[i - 1] + 1);
+                    }
+                    for i in (0..23).rev() {
+                        row[i] = row[i].min(row[i + 1] + 1);
+                    }
                 }
-                for i in 1..24 {
-                    row[i] = row[i].min(row[i - 1] + 1);
+                for j in 1..24 {
+                    for i in 0..24 {
+                        a[j][i] = a[j][i].min(a[j - 1][i] + 1);
+                    }
                 }
-                for i in (0..23).rev() {
-                    row[i] = row[i].min(row[i + 1] + 1);
+                for j in (0..23).rev() {
+                    for i in 0..24 {
+                        a[j][i] = a[j][i].min(a[j + 1][i] + 1);
+                    }
                 }
-            }
-            for j in 1..24 {
-                for i in 0..24 {
-                    a[j][i] = a[j][i].min(a[j - 1][i] + 1);
-                }
-            }
-            for j in (0..23).rev() {
-                for i in 0..24 {
-                    a[j][i] = a[j][i].min(a[j + 1][i] + 1);
-                }
-            }
-            a
-        });
-        p.ceiling = p
-            .ceiling
-            .min(cap[(z - origin.1 + 4) as usize][(x - origin.0 + 4) as usize].max(SEA_LEVEL));
+                std::array::from_fn(|j| {
+                    std::array::from_fn(|i| {
+                        // Os níveis do mundo cabem no intervalo 0..WORLD_HEIGHT.
+                        a[j + 4][i + 4].clamp(0, crate::chunk::WORLD_HEIGHT - 1) as i16
+                    })
+                })
+            },
+        );
+        p.ceiling = p.ceiling.min(cap.max(SEA_LEVEL));
         p
     };
     let sample = |(y, z, x)| {
@@ -225,6 +274,7 @@ mod tests {
             (20261212, -1, -1),
         ];
         let mut durations = Vec::new();
+        let mut without_cache = Vec::new();
         let mut differences = 0;
         let mut worst = None;
         for (seed, tx, tz) in scenes {
@@ -240,6 +290,11 @@ mod tests {
                         })
                         .map(|(&p, &state)| (p, state))
                         .collect::<BTreeMap<_, _>>();
+                    CAP_CACHE.with(|c| c.borrow_mut().fill_with(|| None));
+                    let t = Instant::now();
+                    let cold = build(seed, x, z);
+                    without_cache.push(t.elapsed().as_secs_f64() * 1000.0);
+                    assert_eq!(cold.states, expected);
                     for _ in 0..5 {
                         let t = Instant::now();
                         let generated = build(seed, x, z);
@@ -270,6 +325,11 @@ mod tests {
             durations[durations.len() / 2],
             durations[durations.len() * 95 / 100]
         );
+        without_cache.sort_by(f64::total_cmp);
+        println!("cache de tetos: {} bytes fixos por worker, amostras frias={} p50={:.3} p95={:.3} max={:.3} ms",
+            std::mem::size_of::<[Option<CapTile>; CAP_TILES]>(), without_cache.len(),
+            without_cache[without_cache.len()/2], without_cache[without_cache.len()*95/100],
+            without_cache[without_cache.len()-1]);
         assert_eq!(differences, 0);
     }
 }
