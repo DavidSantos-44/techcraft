@@ -17,6 +17,10 @@
 //!   se a vila cruza vários chunks e só alguns foram editados, os chunks
 //!   vizinhos ainda não gerados carimbam a parte deles da vila ao lado da
 //!   construção — é o mesmo comportamento de qualquer estrutura gerada.
+//! - Save do layout antigo (4 casas cardinais): a migração é explícita
+//!   em [`migrate_legacy_village`] — morador, cama, estação e chave de
+//!   spawn vão para a casa da mesma profissão no layout novo, sem
+//!   remover construção editada nem duplicar ninguém.
 //! - Aldeão orientado a dados: profissão ligada a um bloco de trabalho,
 //!   nível 1..5 por XP de comércio, ofertas por nível com esmeralda como
 //!   moeda, preço que sobe com o uso (demanda) e descanso (restock) de
@@ -2034,34 +2038,284 @@ pub struct VillageState {
     pub claimed_chests: HashSet<IVec3>,
 }
 
-impl VillageState {
-    /// Migra chaves do formato antigo (4 casas: índices 0–3, golem =
-    /// 4) para o espaço novo (casas 16–19, golem = 255). O código
-    /// novo nunca grava índice < 16, então a migração é idempotente
-    /// e sem ambiguidade, sem precisar subir a versão do save: quem
-    /// já nasceu continua marcado e não duplica, e o golem antigo
-    /// não bloqueia a quinta casa nem renasce.
-    pub fn migrate_legacy_spawn_keys(&mut self) {
-        let legacy: Vec<(i32, i32, u8)> = self
-            .spawned
-            .iter()
-            .copied()
-            .filter(|(_, _, index)| *index < HOUSE_SPAWN_BASE)
-            .collect();
-        for (rx, rz, index) in legacy {
-            self.spawned.remove(&(rx, rz, index));
-            let migrated = if index == 4 {
-                GOLEM_SPAWN_INDEX
-            } else if index < 4 {
-                HOUSE_SPAWN_BASE + index
-            } else {
-                // Índice 5–15 nunca existiu no formato antigo nem no
-                // novo: descarta em vez de inventar dono.
-                continue;
-            };
-            self.spawned.insert((rx, rz, migrated));
+/// Resultado da migração de layout legado (ver
+/// [`migrate_legacy_village`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LegacyMigrationReport {
+    pub keys_migrated: usize,
+    pub villagers_rehomed: usize,
+    pub golems_rehomed: usize,
+}
+
+/// Profissão da casa legada `index` (0–3) da região: no layout
+/// antigo as 4 casas ficavam nos pontos cardeais e a profissão
+/// girava com a mesma rotação que o layout novo usa para ordenar os
+/// templates de profissão (`hash_region(..., 0xA11A_6E02) % 4`).
+fn legacy_profession(seed: u64, region: (i32, i32), index: u8) -> Option<Profession> {
+    if index >= 4 {
+        return None;
+    }
+    let rotation = (hash_region(seed, region, 0xA11A_6E02) % 4) as usize;
+    Some(Profession::ALL[(index as usize + rotation) % 4])
+}
+
+/// Baú da casa legada `index`: centro cardinal a 16 do centro da
+/// praça, baú no canto local (-1, +1) perto da porta. Só serve para
+/// reconhecer um saque já entregue no layout antigo e não reencher
+/// o baú da casa nova equivalente.
+fn legacy_house_chest(seed: u64, center: IVec3, index: u8) -> Option<IVec3> {
+    let (ox, oz, facing) = match index {
+        0 => (0, -16, 1u8),
+        1 => (0, 16, 0),
+        2 => (-16, 0, 2),
+        3 => (16, 0, 3),
+        _ => return None,
+    };
+    let (hx, hz) = (center.x + ox, center.z + oz);
+    let hy = terrain_height(seed, hx, hz);
+    let (fx, fz) = crate::block::facing_offset(facing);
+    let (rx, rz) = (-fz, fx);
+    Some(IVec3::new(hx - rx + fx, hy + 1, hz - rz + fz))
+}
+
+/// Há referência legada para migrar? Chave de spawn antiga (< 16) ou
+/// morador com ID do espaço antigo (índices 0–4). Barato de propósito:
+/// a ativação chama isto a cada segundo e só paga o plano da vila
+/// quando há legado de verdade. Save carregado passa pela migração
+/// completa em `save::game_from_bytes`, então em sessão referência
+/// velha só aparece se o estado foi montado fora do save.
+fn has_legacy_village_refs(seed: u64, state: &VillageState, mobs: &[Mob]) -> bool {
+    if state.spawned.iter().any(|(_, _, index)| *index < HOUSE_SPAWN_BASE) {
+        return true;
+    }
+    mobs.iter().any(|mob| {
+        let center = mob
+            .villager
+            .map(|data| data.village_center)
+            .or(mob.home_center);
+        match center {
+            Some(center) => {
+                let region = region_of(center.x, center.z);
+                (0..=4u8).any(|index| mob.id == entity_id(seed, region, index))
+            }
+            None => false,
+        }
+    })
+}
+
+/// Migra uma vila de save do layout antigo (4 casas cardinais,
+/// chaves 0–3, golem 4) para o layout atual (6–10 casas), sem
+/// remover construção nem duplicar morador.
+///
+/// Por que não conservar o layout antigo por região: o save não
+/// marca versão de layout por região e a geração de chunk é função
+/// pura de seed+posição — conservar exigiria persistir a versão e
+/// enfiar estado na geração/streaming. A migração explícita fecha o
+/// mesmo bloqueante com o que já persiste:
+///
+/// - Chave legada `i` vira a chave da casa **da mesma profissão** no
+///   plano novo (não `16 + i` cego: o índice novo é outra casa, em
+///   outro lugar). Golem 4 vira 255; índices 5–15 nunca existiram e
+///   são descartados.
+/// - Aldeão cuja cama/casa não existem no plano novo (referência do
+///   layout antigo — cama/casa nunca mudam depois do spawn, então
+///   referência fora do plano só pode ser legada) é realojado na
+///   casa da profissão dele: casa, cama, estação e centro passam a
+///   apontar para blocos que o chunk regenerado realmente tem, e o
+///   corpo vai para o spawn da casa nova (a posição antiga pode cair
+///   dentro de parede/terreno do layout novo). ID, profissão, nível,
+///   XP, usos e descanso são preservados — comércio não reseta.
+///   Se a cama da profissão já tem dono válido, realoja numa cama
+///   livre de casa genérica mantendo a estação da profissão.
+/// - Baú de casa legada já saqueado marca o baú da casa nova da
+///   mesma profissão como entregue: saque não duplica.
+/// - Chunk editado não é tocado aqui nem na regeneração: construção
+///   do jogador (e pedaço editado da vila antiga) continua onde
+///   está; só a ligação morador↔casa muda. Região parcialmente
+///   editada segue a mesma regra — as referências novas apontam
+///   para o plano novo, que carimba os chunks não editados.
+///
+/// Idempotente: depois de migrado, chaves são >= 16 e toda cama/casa
+/// está no plano, então rodar de novo não muda nada. Sem subir a
+/// versão do save: o estado migrado grava no mesmo formato v16.
+/// Limite honesto: save já migrado e regravado, aberto num binário
+/// antigo (layout de 4 casas), pode renascer aldeão — downgrade não
+/// é suportado.
+pub fn migrate_legacy_village(
+    seed: u64,
+    state: &mut VillageState,
+    mobs: &mut [Mob],
+) -> LegacyMigrationReport {
+    let mut report = LegacyMigrationReport::default();
+    // Regiões candidatas: chave legada ou morador (aldeão/golem)
+    // apontando para alguma vila. Ordenado para determinismo.
+    let mut regions: Vec<(i32, i32)> = state
+        .spawned
+        .iter()
+        .filter(|(_, _, index)| *index < HOUSE_SPAWN_BASE)
+        .map(|(rx, rz, _)| (*rx, *rz))
+        .collect();
+    for mob in mobs.iter() {
+        if let Some(center) = mob
+            .villager
+            .map(|data| data.village_center)
+            .or(mob.home_center)
+        {
+            regions.push(region_of(center.x, center.z));
         }
     }
+    regions.sort();
+    regions.dedup();
+
+    for region in regions {
+        let Some(plan) = village_plan(seed, region) else {
+            // Sem vila no plano atual não há casa para onde migrar:
+            // deixa o estado como está (centro/chance/terreno são os
+            // mesmos do layout antigo, então vila que existia continua
+            // existindo; isto é só guarda contra estado inconsistente).
+            continue;
+        };
+        let house_of_profession = |profession: Profession| {
+            plan.houses
+                .iter()
+                .position(|house| house.profession == Some(profession))
+        };
+
+        // Cama com dono válido (referência dentro do plano) não é
+        // tomada por realojado.
+        let mut claimed_beds: HashSet<IVec3> = HashSet::new();
+        for mob in mobs.iter() {
+            if let Some(data) = mob.villager {
+                if data.village_center == plan.center
+                    && plan.houses.iter().any(|house| house.beds.contains(&data.bed))
+                {
+                    claimed_beds.insert(data.bed);
+                }
+            }
+        }
+
+        // Realoja aldeão com referência fora do plano (legado). O
+        // centro da praça é o mesmo nos dois layouts, então exigir
+        // `village_center == plan.center` separa morador legado de
+        // aldeão sintético/estranho à vila, que não é tocado.
+        // Ordem por ID: determinístico mesmo com vários legados.
+        let mut stale: Vec<usize> = mobs
+            .iter()
+            .enumerate()
+            .filter(|(_, mob)| {
+                mob.villager.is_some_and(|data| {
+                    data.village_center == plan.center
+                        && !plan.houses.iter().any(|house| house.beds.contains(&data.bed))
+                        && !plan.houses.iter().any(|house| house.center == data.home)
+                })
+            })
+            .map(|(i, _)| i)
+            .collect();
+        stale.sort_by_key(|i| mobs[*i].id);
+        for i in stale {
+            let data = mobs[i].villager.expect("aldeão filtrado acima");
+            // Profissão atual; se perdeu a profissão (estação sumiu
+            // com XP 0), recupera a da casa legada pelo ID — sem
+            // restaurar a profissão à força, só para escolher a casa
+            // e a estação que a rotina pode reclamar de novo.
+            let profession = data.profession.or_else(|| {
+                (0..4u8)
+                    .find(|index| mobs[i].id == entity_id(seed, region, *index))
+                    .and_then(|index| legacy_profession(seed, region, index))
+            });
+            // Casa alvo: a da profissão com cama livre; senão casa
+            // genérica com cama livre; senão qualquer cama livre.
+            let pick = |want_profession: Option<Option<Profession>>| {
+                plan.houses.iter().enumerate().find_map(|(hi, house)| {
+                    if let Some(want) = want_profession {
+                        if house.profession != want {
+                            return None;
+                        }
+                    }
+                    house
+                        .beds
+                        .iter()
+                        .find(|bed| !claimed_beds.contains(bed))
+                        .map(|bed| (hi, *bed))
+                })
+            };
+            let target = profession
+                .and_then(|p| pick(Some(Some(p))))
+                .or_else(|| pick(Some(None)))
+                .or_else(|| pick(None));
+            let Some((house_index, bed)) = target else {
+                continue; // vila lotada: não inventa cama nem morador
+            };
+            let house = &plan.houses[house_index];
+            claimed_beds.insert(bed);
+            state
+                .spawned
+                .insert((region.0, region.1, HOUSE_SPAWN_BASE + house_index as u8));
+            let workstation = profession
+                .and_then(house_of_profession)
+                .and_then(|hi| plan.houses[hi].workstation)
+                .unwrap_or(house.center);
+            let mob = &mut mobs[i];
+            mob.pos = house.spawn;
+            mob.vel = Vec3::ZERO;
+            mob.home_center = Some(plan.center);
+            if let Some(data) = mob.villager.as_mut() {
+                data.home = house.center;
+                data.bed = bed;
+                data.workstation = workstation;
+                data.village_center = plan.center;
+                data.target = None;
+                data.poi = None;
+                data.poi_timer = 0.0;
+            }
+            report.villagers_rehomed += 1;
+        }
+
+        // Golem legado: centro da praça é o mesmo nos dois layouts,
+        // só garante a referência atualizada.
+        for mob in mobs.iter_mut() {
+            if mob.kind == MobKind::Golem
+                && mob.id == entity_id(seed, region, 4)
+                && mob.home_center != Some(plan.center)
+            {
+                mob.home_center = Some(plan.center);
+                report.golems_rehomed += 1;
+            }
+        }
+
+        // Chaves legadas -> casa da mesma profissão / golem.
+        let legacy: Vec<u8> = state
+            .spawned
+            .iter()
+            .filter(|(rx, rz, index)| (*rx, *rz) == region && *index < HOUSE_SPAWN_BASE)
+            .map(|(_, _, index)| *index)
+            .collect();
+        for index in legacy {
+            state.spawned.remove(&(region.0, region.1, index));
+            report.keys_migrated += 1;
+            if index == 4 {
+                state.spawned.insert((region.0, region.1, GOLEM_SPAWN_INDEX));
+            } else if let Some(profession) = legacy_profession(seed, region, index) {
+                if let Some(house_index) = house_of_profession(profession) {
+                    state.spawned.insert((
+                        region.0,
+                        region.1,
+                        HOUSE_SPAWN_BASE + house_index as u8,
+                    ));
+                    // Saque da casa antiga já entregue não reenche a nova.
+                    if let Some(old_chest) = legacy_house_chest(seed, plan.center, index) {
+                        if state.claimed_chests.contains(&old_chest) {
+                            state
+                                .claimed_chests
+                                .insert(plan.houses[house_index].chest);
+                        }
+                    }
+                }
+            }
+            // Índice 5–15: nunca existiu; descartado acima.
+        }
+    }
+    report
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -2089,7 +2343,11 @@ pub fn activate_villages(
     registry: &ItemRegistry,
 ) -> ActivationReport {
     let mut report = ActivationReport::default();
-    state.migrate_legacy_spawn_keys();
+    // Save antigo entra migrado na leitura; aqui só cobre estado
+    // montado fora do save com referência legada (gate barato).
+    if has_legacy_village_refs(seed, state, mobs) {
+        migrate_legacy_village(seed, state, mobs);
+    }
     if world.dimension != Dimension::Overworld {
         return report;
     }

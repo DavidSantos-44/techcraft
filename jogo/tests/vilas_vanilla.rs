@@ -8,18 +8,21 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use jogo_voxel::block::{
-    is_bed, BlockId, ANVIL, BOOKSHELF, BREWING_STAND, COMPOSTER, DIRT_PATH, FARMLAND,
-    FURNACE, GRINDSTONE, LECTERN, STONE_BRICKS, COBBLESTONE,
+    bed_block, is_bed, BlockId, AIR, ANVIL, BOOKSHELF, BREWING_STAND, COMPOSTER,
+    DIRT_PATH, FARMLAND, FURNACE, GRINDSTONE, LECTERN, STONE_BRICKS, COBBLESTONE,
 };
 use jogo_voxel::chunk::ChunkPos;
 use jogo_voxel::generation::generate_chunk;
-use jogo_voxel::item::ItemRegistry;
+use jogo_voxel::item::{
+    Inventory, ItemRegistry, ItemStack, ITEM_EMERALD, ITEM_ROTTEN_FLESH,
+};
 use jogo_voxel::math::{IVec3, Vec3};
 use jogo_voxel::mobs::{Mob, MobKind};
+use jogo_voxel::save::{game_from_bytes, game_to_bytes_extras, SaveExtras, VillageSave};
 use jogo_voxel::village::{
-    activate_villages, house_template_shape, village_plan, HouseTemplate, PoiKind,
-    Profession, VillagePlan, VillageState, VillageStyle, GOLEM_SPAWN_INDEX,
-    HOUSE_SPAWN_BASE,
+    activate_villages, execute_trade, house_template_shape, migrate_legacy_village,
+    village_plan, HouseTemplate, PoiKind, Profession, VillagePlan, VillageState,
+    VillageStyle, VillagerData, GOLEM_SPAWN_INDEX, HOUSE_SPAWN_BASE,
 };
 use jogo_voxel::world::World;
 
@@ -338,35 +341,47 @@ fn spawn_mais_de_4_casas_sem_colisao_com_golem() {
 }
 
 #[test]
-fn migracao_chave_antiga_sem_duplicar() {
-    // Save antigo: 4 casas (0–3) + golem (4) já nascidos numa região.
+fn migracao_chave_antiga_vai_para_casa_da_profissao() {
+    // Save antigo: 4 casas (0–3) + golem (4) já nascidos, moradores
+    // mortos (só as chaves). Cada chave migra para a casa da MESMA
+    // profissão no layout novo — não para 16+índice cego, que é
+    // outra casa em outro lugar.
+    let seed = 20261212u64;
+    let plan = village_plan(seed, (0, 0)).expect("vila da região (0,0) na seed padrão");
     let mut state = VillageState::default();
     for index in 0..=4u8 {
-        state.spawned.insert((2, -1, index));
+        state.spawned.insert((0, 0, index));
     }
-    state.migrate_legacy_spawn_keys();
-    for index in 0..4u8 {
-        assert!(state.spawned.contains(&(2, -1, HOUSE_SPAWN_BASE + index)));
+    let mut mobs: Vec<Mob> = Vec::new();
+    let report = migrate_legacy_village(seed, &mut state, &mut mobs);
+    assert_eq!(report.keys_migrated, 5);
+    assert_eq!(report.villagers_rehomed, 0);
+    // As 4 casas de profissão são as 4 primeiras do plano novo:
+    // chaves 16–19, uma por profissão, + golem em 255.
+    for house_index in 0..4u8 {
+        assert!(
+            state.spawned.contains(&(0, 0, HOUSE_SPAWN_BASE + house_index)),
+            "casa de profissão {house_index} marcada como nascida"
+        );
     }
-    assert!(state.spawned.contains(&(2, -1, GOLEM_SPAWN_INDEX)));
+    assert!(state.spawned.contains(&(0, 0, GOLEM_SPAWN_INDEX)));
     assert_eq!(state.spawned.len(), 5);
     // Idempotente: migrar de novo não muda nada (save novo grava
     // índices >= 16, que a migração não toca — inclusive a casa 4).
-    state.spawned.insert((2, -1, HOUSE_SPAWN_BASE + 4));
+    state.spawned.insert((0, 0, HOUSE_SPAWN_BASE + 4));
     let before = state.spawned.clone();
-    state.migrate_legacy_spawn_keys();
+    let again = migrate_legacy_village(seed, &mut state, &mut mobs);
+    assert_eq!(again.keys_migrated, 0);
     assert_eq!(state.spawned, before);
 
-    // Ativação com estado migrado: casas antigas e golem não
-    // renascem; só as casas novas do layout nascem.
-    let seed = 20261212u64;
-    let plan = plans(seed, 3).into_iter().next().expect("vila");
+    // Ativação com estado legado: casas de profissão e golem não
+    // renascem; só as casas genéricas novas nascem.
     let reg = ItemRegistry::new();
     let mut world = World::new(seed);
     world.generate_area(ChunkPos::from_world(plan.center.x, plan.center.z), 3);
     let mut legacy = VillageState::default();
     for index in 0..=4u8 {
-        legacy.spawned.insert((plan.region.0, plan.region.1, index));
+        legacy.spawned.insert((0, 0, index));
     }
     let mut mobs: Vec<Mob> = Vec::new();
     let mut chests = HashMap::new();
@@ -375,23 +390,239 @@ fn migracao_chave_antiga_sem_duplicar() {
         plan.center.y as f32 + 1.0,
         plan.center.z as f32,
     );
-    let report = activate_villages(
-        seed,
-        &world,
-        &mut legacy,
-        &mut mobs,
-        &mut chests,
-        player,
-        &reg,
-    );
+    let report = activate_villages(seed, &world, &mut legacy, &mut mobs, &mut chests, player, &reg);
     assert_eq!(report.golems_spawned, 0, "golem antigo não duplica");
     assert_eq!(
         report.villagers_spawned,
         plan.houses.len() - 4,
-        "só as casas novas nascem"
+        "só as casas genéricas novas nascem"
     );
-    assert_eq!(
-        mobs.iter().filter(|m| m.kind == MobKind::Golem).count(),
-        0
+    assert_eq!(mobs.iter().filter(|m| m.kind == MobKind::Golem).count(), 0);
+    // Nenhum aldeão novo nasce com profissão duplicada das legadas.
+    assert!(mobs.iter().all(|m| m
+        .villager
+        .map(|data| data.profession.is_none())
+        .unwrap_or(true)));
+}
+
+/// Fixture criada na base (layout antigo, 4 casas cardinais), seed
+/// 20261212, região (0,0): casa legada 0 é a do clérigo, ao norte da
+/// praça. Valores conferidos contra o código da base e a sonda do
+/// dot (cama legada (54,147,58) regenera AIR no layout novo; a casa
+/// nova do clérigo é o índice 0, cama (78,147,68)).
+struct LegacyFixture {
+    state: VillageState,
+    mobs: Vec<Mob>,
+}
+
+fn legacy_fixture(plan: &VillagePlan) -> LegacyFixture {
+    assert_eq!((plan.center.x, plan.center.z), (53, 75), "centro da fixture");
+    assert_eq!(plan.houses[0].profession, Some(Profession::Cleric));
+    assert_eq!(plan.houses[0].bed, IVec3::new(78, 147, 68), "cama nova do clérigo");
+    let mut state = VillageState::default();
+    state.spawned.insert((0, 0, 0)); // chave legada da casa 0
+    state.spawned.insert((0, 0, 4)); // chave legada do golem
+    // Baú da casa legada já saqueado: não pode reencher o novo.
+    state.claimed_chests.insert(IVec3::new(54, 147, 60));
+    let mut cleric = Mob::new(
+        MobKind::Villager,
+        Vec3::new(53.5, 147.0, 59.5),
+        3_474_350_214_627_357_683, // ID legado (seed+região+índice 0)
     );
+    let mut data = VillagerData::new(
+        Some(Profession::Cleric),
+        IVec3::new(53, 146, 59), // casa legada (centro do piso)
+        IVec3::new(54, 147, 58), // cama legada
+        IVec3::new(52, 147, 58), // estação legada (suporte de poções)
+        plan.center,
+    );
+    data.level = 3;
+    data.xp = 30;
+    data.uses[0] = 2;
+    cleric.villager = Some(data);
+    cleric.home_center = Some(plan.center);
+    let mut golem = Mob::new(
+        MobKind::Golem,
+        Vec3::new(plan.center.x as f32 + 2.5, plan.center.y as f32 + 1.0, plan.center.z as f32 + 0.5),
+        17_339_439_859_109_076_993, // ID legado do golem (índice 4)
+    );
+    golem.home_center = Some(plan.center);
+    LegacyFixture { state, mobs: vec![cleric, golem] }
+}
+
+fn save_bytes(world: &World, state: &VillageState, mobs: &[Mob]) -> Vec<u8> {
+    let furnaces = HashMap::new();
+    let chests = HashMap::new();
+    let buttons = HashMap::new();
+    let enchanting = HashMap::new();
+    let anvils = HashMap::new();
+    game_to_bytes_extras(
+        world,
+        None,
+        &SaveExtras {
+            furnaces: &furnaces,
+            chests: &chests,
+            button_timers: &buttons,
+            enchanting: &enchanting,
+            anvils: &anvils,
+            tech: None,
+            village: Some(VillageSave { state, mobs }),
+            endgame: None,
+            structures: None,
+            brewing: None,
+            wither: None,
+            beacons: None,
+        },
+    )
+}
+
+#[test]
+fn save_legado_migra_morador_cama_estacao_intacto_e_editado() {
+    // Round trip de save v16 do layout antigo, região (0,0) da seed
+    // padrão em duas variantes: sem nenhum chunk editado e com a
+    // região parcialmente editada (construção preservada). Depois de
+    // carregar e regenerar, toda referência aponta para bloco real,
+    // sem duplicar morador nem resetar o comércio.
+    let seed = 20261212u64;
+    let plan = village_plan(seed, (0, 0)).expect("vila (0,0)");
+    let reg = ItemRegistry::new();
+
+    for edited in [false, true] {
+        let fixture = legacy_fixture(&plan);
+        let mut world = World::new(seed);
+        let marker = IVec3::new(54, 150, 58);
+        if edited {
+            // Região parcialmente editada: chunk da casa legada com a
+            // cama antiga e construção do jogador por cima. Só este
+            // chunk entra no save; o resto da vila regenera novo.
+            world.generate_area(ChunkPos::from_world(54, 58), 0);
+            world.set_block(IVec3::new(54, 147, 58), bed_block(false, 0));
+            world.set_block(marker, COBBLESTONE);
+        }
+        let bytes = save_bytes(&world, &fixture.state, &fixture.mobs);
+        let mut loaded = game_from_bytes(&bytes).expect("save legado carrega");
+
+        // Migração na leitura: mesmo ID/comércio, referências novas.
+        assert_eq!(loaded.village_mobs.len(), 2, "ninguém duplicou nem sumiu");
+        let cleric = loaded
+            .village_mobs
+            .iter()
+            .find(|m| m.id == 3_474_350_214_627_357_683)
+            .expect("clérigo legado restaurado");
+        let data = cleric.villager.expect("dados do clérigo");
+        assert_eq!(data.profession, Some(Profession::Cleric));
+        assert_eq!((data.level, data.xp, data.uses[0]), (3, 30, 2), "comércio intacto");
+        assert_eq!(data.home, plan.houses[0].center, "casa nova do clérigo");
+        assert_eq!(data.bed, IVec3::new(78, 147, 68), "cama nova, não a legada");
+        assert_eq!(data.workstation, plan.houses[0].workstation.unwrap());
+        assert!(loaded.village_state.spawned.contains(&(0, 0, HOUSE_SPAWN_BASE)));
+        assert!(loaded.village_state.spawned.contains(&(0, 0, GOLEM_SPAWN_INDEX)));
+        assert!(
+            loaded.village_state.spawned.iter().all(|(_, _, i)| *i >= HOUSE_SPAWN_BASE),
+            "nenhuma chave legada sobrou"
+        );
+        assert!(
+            loaded.village_state.claimed_chests.contains(&plan.houses[0].chest),
+            "baú saqueado da casa antiga marca o da nova"
+        );
+
+        // Regenera a área: bloco real sob cada referência.
+        loaded
+            .world
+            .generate_area(ChunkPos::from_world(plan.center.x, plan.center.z), 3);
+        if edited {
+            // Construção editada não foi removida pela migração.
+            assert!(is_bed(loaded.world.get_block(IVec3::new(54, 147, 58))));
+            assert_eq!(loaded.world.get_block(marker), COBBLESTONE);
+        } else {
+            // O sintoma do bloqueante: cama legada regenera AIR —
+            // por isso a referência tinha que migrar junto.
+            assert_eq!(loaded.world.get_block(IVec3::new(54, 147, 58)), AIR);
+        }
+        assert!(is_bed(loaded.world.get_block(data.bed)), "cama real no mundo");
+        assert_eq!(loaded.world.get_block(data.workstation), BREWING_STAND);
+
+        // Ativação completa a vila sem duplicar clérigo/golem/saque.
+        let mut chests = HashMap::new();
+        let player = Vec3::new(
+            plan.center.x as f32,
+            plan.center.y as f32 + 1.0,
+            plan.center.z as f32,
+        );
+        let report = activate_villages(
+            seed,
+            &loaded.world,
+            &mut loaded.village_state,
+            &mut loaded.village_mobs,
+            &mut chests,
+            player,
+            &reg,
+        );
+        assert_eq!(report.villagers_spawned, plan.houses.len() - 1);
+        assert_eq!(report.golems_spawned, 0, "golem legado não duplica");
+        assert_eq!(report.chests_filled, plan.chests().len() - 1, "saque não duplica");
+        let villagers: Vec<&Mob> = loaded
+            .village_mobs
+            .iter()
+            .filter(|m| m.kind == MobKind::Villager)
+            .collect();
+        assert_eq!(villagers.len(), plan.houses.len());
+        let ids: HashSet<u64> = loaded.village_mobs.iter().map(|m| m.id).collect();
+        assert_eq!(ids.len(), loaded.village_mobs.len(), "IDs únicos");
+        assert_eq!(
+            villagers
+                .iter()
+                .filter(|m| m.villager.and_then(|d| d.profession) == Some(Profession::Cleric))
+                .count(),
+            1,
+            "um clérigo só"
+        );
+        // Toda cama/estação de todo morador é bloco real regenerado.
+        for mob in &villagers {
+            let data = mob.villager.unwrap();
+            assert!(is_bed(loaded.world.get_block(data.bed)), "cama de {:?}", data.profession);
+            if let Some(profession) = data.profession {
+                assert_eq!(loaded.world.get_block(data.workstation), profession.workstation());
+            }
+        }
+        // Comércio do migrado funciona na estação nova.
+        let cleric = loaded
+            .village_mobs
+            .iter_mut()
+            .find(|m| m.id == 3_474_350_214_627_357_683)
+            .unwrap();
+        let mut data = cleric.villager.unwrap();
+        let mut inv = Inventory::new();
+        inv.add(ItemStack::new(&reg, ITEM_ROTTEN_FLESH, 64), &reg);
+        let receipt = execute_trade(&mut data, 0, &mut inv, &reg).expect("troca do migrado");
+        assert_eq!(receipt.result_item, ITEM_EMERALD);
+        assert_eq!(data.uses[0], 3, "usos continuam de onde estavam");
+        cleric.villager = Some(data);
+
+        // Segundo round trip: já migrado, nada muda nem duplica.
+        let bytes = save_bytes(&loaded.world, &loaded.village_state, &loaded.village_mobs);
+        let mut reloaded = game_from_bytes(&bytes).expect("save migrado carrega");
+        let cleric = reloaded
+            .village_mobs
+            .iter()
+            .find(|m| m.id == 3_474_350_214_627_357_683)
+            .expect("clérigo no segundo round trip");
+        assert_eq!(cleric.villager.unwrap().bed, IVec3::new(78, 147, 68));
+        reloaded
+            .world
+            .generate_area(ChunkPos::from_world(plan.center.x, plan.center.z), 3);
+        let mut chests = HashMap::new();
+        let report = activate_villages(
+            seed,
+            &reloaded.world,
+            &mut reloaded.village_state,
+            &mut reloaded.village_mobs,
+            &mut chests,
+            player,
+            &reg,
+        );
+        assert_eq!(report.villagers_spawned, 0);
+        assert_eq!(report.golems_spawned, 0);
+        assert_eq!(report.chests_filled, 0);
+    }
 }
