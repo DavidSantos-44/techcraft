@@ -77,15 +77,18 @@ fn vila_deterministica_rara_e_achavel() {
     let plan = find_plan();
     // Mesmo plano, bloco a bloco, em chamadas repetidas.
     assert_eq!(plan, village_plan(SEED, plan.region).unwrap());
-    // Estrutura completa: 4 casas com porta/cama/estação/baú, praça com
-    // poço, caminhos, postes e plantação.
-    assert_eq!(plan.houses.len(), 4);
+    // Estrutura completa: 6–10 casas com porta/cama/baú (estação só
+    // nos templates de profissão), praça com poço e caminhos.
+    assert!((6..=10).contains(&plan.houses.len()), "casas: {}", plan.houses.len());
     let blocks: Vec<BlockId> = plan.placements.iter().map(|(_, b)| *b).collect();
     for house in &plan.houses {
         assert!(plan.placements.contains(&(house.chest, CHEST)));
-        assert!(plan
-            .placements
-            .contains(&(house.workstation, house.profession.workstation())));
+        if let (Some(ws), Some(profession)) = (house.workstation, house.profession) {
+            assert!(plan.placements.contains(&(ws, profession.workstation())));
+        } else {
+            assert!(house.workstation.is_none() && house.profession.is_none());
+            assert_eq!(house.beds.len(), 2, "casa genérica com 2 camas");
+        }
         assert!(plan
             .placements
             .iter()
@@ -95,7 +98,8 @@ fn vila_deterministica_rara_e_achavel() {
             .iter()
             .any(|(_, b)| door_info(*b).is_some()));
     }
-    let professions: Vec<Profession> = plan.houses.iter().map(|h| h.profession).collect();
+    let professions: Vec<Profession> =
+        plan.houses.iter().filter_map(|h| h.profession).collect();
     for profession in Profession::ALL {
         assert!(professions.contains(&profession), "falta {profession:?}");
     }
@@ -159,10 +163,13 @@ fn ativacao_sem_duplicar_aldeao_nem_saque() {
     let player = Vec3::new(plan.center.x as f32, plan.center.y as f32 + 1.0, plan.center.z as f32);
 
     let first = activate_villages(SEED, &world, &mut state, &mut mobs, &mut chests, player, &reg);
-    assert_eq!(first.villagers_spawned, 4);
+    assert_eq!(first.villagers_spawned, plan.houses.len());
     assert_eq!(first.golems_spawned, 1);
-    assert_eq!(first.chests_filled, 6); // 4 casas + mercado + plantação (v13)
-    assert_eq!(mobs.iter().filter(|m| m.kind == MobKind::Villager).count(), 4);
+    assert_eq!(first.chests_filled, plan.chests().len());
+    assert_eq!(
+        mobs.iter().filter(|m| m.kind == MobKind::Villager).count(),
+        plan.houses.len()
+    );
     for house in &plan.houses {
         let chest = chests.get(&house.chest).expect("saque entregue");
         assert!(!chest.is_empty(), "baú de saque modesto, mas não vazio");
@@ -176,7 +183,7 @@ fn ativacao_sem_duplicar_aldeao_nem_saque() {
     assert_eq!(second.villagers_spawned, 0);
     assert_eq!(second.golems_spawned, 0);
     assert_eq!(second.chests_filled, 0);
-    assert_eq!(mobs.len(), 5);
+    assert_eq!(mobs.len(), plan.houses.len() + 1); // aldeões + golem
     // Esvaziar um baú não faz o saque voltar.
     let chest_pos = plan.houses[0].chest;
     chests.get_mut(&chest_pos).unwrap().take_contents();
@@ -486,9 +493,9 @@ fn save_v11_preserva_aldeoes_e_v10_migra() {
     );
     let loaded = game_from_bytes(&bytes).expect("save v11 carrega");
     assert_eq!(loaded.world.get_block(marker), COMPOSTER, "construção preservada");
-    assert_eq!(loaded.village_mobs.len(), 5);
-    assert_eq!(loaded.village_state.spawned.len(), 5);
-    assert_eq!(loaded.village_state.claimed_chests.len(), 6);
+    assert_eq!(loaded.village_mobs.len(), plan.houses.len() + 1);
+    assert_eq!(loaded.village_state.spawned.len(), plan.houses.len() + 1);
+    assert_eq!(loaded.village_state.claimed_chests.len(), plan.chests().len());
     let farmer = loaded
         .village_mobs
         .iter()
@@ -550,9 +557,14 @@ fn telhado_alinhado_apoiado_e_caminho_sem_fosso() {
     let plan = find_plan();
     let map: HashMap<IVec3, BlockId> = plan.placements.iter().copied().collect();
     for house in &plan.houses {
-        // Ferreiro (7×5) e bibliotecário (parede alta) têm telhado
-        // próprio na v13; o anel clássico é das casas 5×5 comuns.
-        if matches!(house.profession, Profession::Smith | Profession::Librarian) {
+        // Só fazendeiro e casa pequena são 5×5 de parede 3 com o
+        // anel clássico; ferraria/biblioteca/igreja/dois andares/L
+        // têm telhado próprio do template.
+        if !matches!(
+            house.template,
+            jogo_voxel::village::HouseTemplate::Farmer
+                | jogo_voxel::village::HouseTemplate::Small
+        ) {
             continue;
         }
         let c = house.center;

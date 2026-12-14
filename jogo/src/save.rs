@@ -1886,6 +1886,9 @@ if version >= 7 {
             let index = r.u8()?;
             village_state.spawned.insert((rx, rz, index));
         }
+        // Chaves antigas de spawn (casas 0–3, golem 4) migram para o
+        // espaço novo (casas 16+, golem 255) sem duplicar ninguém.
+        village_state.migrate_legacy_spawn_keys();
         let count = r.u32()?;
         for _ in 0..count {
             village_state

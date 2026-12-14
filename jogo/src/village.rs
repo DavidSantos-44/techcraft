@@ -32,9 +32,11 @@ use std::collections::{HashMap, HashSet};
 use crate::block::{
     bed_block, door_block, gate_block, stairs_block, trapdoor_block, BlockId, ACACIA_LOG, AIR,
     ANVIL, BOOKSHELF, BREWING_STAND, CAULDRON_WATER, CHEST, COBBLESTONE, COBBLESTONE_WALL,
-    COMPOSTER, DIRT, DIRT_PATH, FARMLAND, FURNACE, GLASS, GRINDSTONE, JUNGLE_LOG, LANTERN,
+    COMPOSTER, CRAFTING_TABLE, DIRT, DIRT_PATH, FARMLAND, FURNACE, GLASS, GRINDSTONE,
+    JUNGLE_LOG, LANTERN,
     LANTERN_HANGING, LECTERN, LOG, MOSSY_COBBLESTONE, OAK_FENCE, PLANKS, CARROT_0,
-    MELON_STEM_0, SANDSTONE, SNOW_LAYER, SPRUCE_LOG, SPRUCE_PLANKS, STONE_SLAB_BOTTOM,
+    MELON_STEM_0, SANDSTONE, SNOW_LAYER, SPRUCE_LOG, SPRUCE_PLANKS, STONE_BRICKS,
+    STONE_SLAB_BOTTOM,
     TORCH, WATER, WHEAT_0, WOOL, WOOD_SLAB_BOTTOM,
 };
 use crate::chunk::{Chunk, ChunkPos, CHUNK_SIZE};
@@ -620,15 +622,93 @@ pub fn tick_restock(
 
 // ---- plano determinístico da vila ----
 
+/// Template construtivo da casa: quatro de profissão (com estação)
+/// e três genéricos sem estação, com 2 camas. A forma de cada um é
+/// função pura em [`house_template_shape`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum HouseTemplate {
+    Farmer,
+    Smith,
+    Library,
+    Church,
+    Small,
+    TwoStory,
+    LShape,
+}
+
+impl HouseTemplate {
+    pub const PROFESSION: [HouseTemplate; 4] = [
+        HouseTemplate::Farmer,
+        HouseTemplate::Smith,
+        HouseTemplate::Library,
+        HouseTemplate::Church,
+    ];
+    pub const GENERIC: [HouseTemplate; 3] = [
+        HouseTemplate::Small,
+        HouseTemplate::TwoStory,
+        HouseTemplate::LShape,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            HouseTemplate::Farmer => "casa do fazendeiro",
+            HouseTemplate::Smith => "ferraria",
+            HouseTemplate::Library => "biblioteca",
+            HouseTemplate::Church => "igreja",
+            HouseTemplate::Small => "casa pequena",
+            HouseTemplate::TwoStory => "casa de dois andares",
+            HouseTemplate::LShape => "casa em L",
+        }
+    }
+
+    pub fn profession(self) -> Option<Profession> {
+        match self {
+            HouseTemplate::Farmer => Some(Profession::Farmer),
+            HouseTemplate::Smith => Some(Profession::Smith),
+            HouseTemplate::Library => Some(Profession::Librarian),
+            HouseTemplate::Church => Some(Profession::Cleric),
+            _ => None,
+        }
+    }
+
+    /// Raio aproximado da pegada (para distância mínima no layout;
+    /// fazendeiro inclui a plantação anexa atrás da casa).
+    fn footprint_radius(self) -> i32 {
+        match self {
+            HouseTemplate::Farmer => 8,
+            HouseTemplate::Smith | HouseTemplate::Church => 6,
+            _ => 5,
+        }
+    }
+}
+
+/// Área comum da vila num quadrante diagonal (plantação/curral/
+/// mercado): centro e portão/entrada voltado para a praça, ligados
+/// por caminho.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AreaPlan {
+    pub kind: PoiKind,
+    pub center: IVec3,
+    /// Portão da cerca (ou entrada da barraca), no nível do piso+1.
+    pub gate: IVec3,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct HousePlan {
-    pub profession: Profession,
+    pub template: HouseTemplate,
+    /// Profissão do morador; `None` nas casas genéricas (sem estação).
+    pub profession: Option<Profession>,
     /// Centro do piso da casa.
     pub center: IVec3,
     /// Direção da porta (0 norte, 1 sul, 2 leste, 3 oeste).
     pub facing: u8,
+    /// Porta (metade de baixo), virada para o caminho do braço.
+    pub door: IVec3,
+    /// Primeira cama (compatibilidade); `beds` traz todas.
     pub bed: IVec3,
-    pub workstation: IVec3,
+    pub beds: Vec<IVec3>,
+    /// Estação de trabalho do template de profissão, se houver.
+    pub workstation: Option<IVec3>,
     pub chest: IVec3,
     pub spawn: Vec3,
 }
@@ -641,6 +721,9 @@ pub struct VillagePlan {
     /// Estilo construtivo pelo bioma do centro (v13).
     pub style: VillageStyle,
     pub houses: Vec<HousePlan>,
+    /// Áreas comuns dos quadrantes (0–2 plantações, curral e mercado
+    /// opcionais, rotacionadas pela seed).
+    pub areas: Vec<AreaPlan>,
     /// Baús fora das casas (mercado, ferraria): mesmo saque único.
     pub extra_chests: Vec<IVec3>,
     /// Pontos de interesse reserváveis da rotina (v13).
@@ -944,6 +1027,180 @@ fn fenced_area(
     gate
 }
 
+impl PlanBuilder {
+    /// Coluna de caminho com fundação e limpeza acima do terreno.
+    fn path_column(&mut self, x: i32, z: i32, y: i32) {
+        let ground = terrain_height(self.seed, x, z);
+        for fy in (y - 3).min(ground - 1).max(y - 20)..y {
+            self.put(x, fy, z, DIRT);
+        }
+        self.put(x, y, z, DIRT_PATH);
+        for fy in (y + 1)..=(y + 2).max(ground + 1).min(y + 24) {
+            self.put(x, fy, z, AIR);
+        }
+    }
+
+    /// Caminho em L de `from` até `to` (primeiro no eixo X, depois
+    /// no Z), altura suavizada a no máximo 1 por passo a partir de
+    /// `start_y` — sem fosso onde o terreno cai.
+    fn path_line(&mut self, from: (i32, i32), to: (i32, i32), start_y: i32) {
+        let mut y = start_y;
+        let mut x = from.0;
+        let mut z = from.1;
+        let step = |b: &mut PlanBuilder, x: i32, z: i32, y: &mut i32| {
+            *y += (terrain_height(b.seed, x, z) - *y).clamp(-1, 1);
+            b.path_column(x, z, *y);
+        };
+        step(self, x, z, &mut y);
+        while x != to.0 {
+            x += (to.0 - x).signum();
+            step(self, x, z, &mut y);
+        }
+        while z != to.1 {
+            z += (to.1 - z).signum();
+            step(self, x, z, &mut y);
+        }
+    }
+}
+
+/// Plantação cercada 11×9 num quadrante: terra arada, canal com
+/// passarelas, cerca com portão para a praça. Devolve (portão, baú).
+fn build_farm(
+    b: &mut PlanBuilder,
+    seed: u64,
+    fx: i32,
+    fz: i32,
+    gate_side: u8,
+) -> (IVec3, IVec3) {
+    let farm_y = terrain_height(seed, fx, fz);
+    for dz in -3..=3 {
+        for dx in -4..=4 {
+            let (x, z) = (fx + dx, fz + dz);
+            if dz == 0 {
+                b.flatten(x, z, farm_y - 1, DIRT, 3);
+                b.put(x, farm_y, z, WATER);
+                if dx == -2 || dx == 2 {
+                    b.put(x, farm_y + 1, z, trapdoor_block(true, false, 0));
+                }
+            } else {
+                b.flatten(x, z, farm_y, FARMLAND, 3);
+                let stage = (hash_pos(seed, IVec3::new(x, farm_y, z), 0xFA12) % 4) as u16;
+                let base = match dz {
+                    -1 => CARROT_0,
+                    1 => MELON_STEM_0,
+                    _ => WHEAT_0,
+                };
+                b.put(x, farm_y + 1, z, BlockId(base.0 + stage));
+            }
+        }
+    }
+    for dz in -4i32..=4 {
+        for dx in -5i32..=5 {
+            if dx.abs() == 5 || dz.abs() == 4 {
+                b.flatten(fx + dx, fz + dz, farm_y, DIRT_PATH, 3);
+            }
+        }
+    }
+    let gate = fenced_area(b, fx, fz, farm_y, 5, 4, gate_side);
+    b.put(fx - 4, farm_y + 1, fz - 3, COMPOSTER);
+    b.put(fx + 4, farm_y + 1, fz - 3, CHEST);
+    (gate, IVec3::new(fx + 4, farm_y + 1, fz - 3))
+}
+
+/// Curral cercado num quadrante: cocho, feno, abrigo de lajes.
+/// Devolve o portão.
+fn build_pen(
+    b: &mut PlanBuilder,
+    seed: u64,
+    px: i32,
+    pz: i32,
+    gate_side: u8,
+    style: VillageStyle,
+) -> IVec3 {
+    let pen_y = terrain_height(seed, px, pz);
+    for dz in -3..=3 {
+        for dx in -4..=4 {
+            let floor = if (dx + dz) % 3 == 0 { DIRT_PATH } else { DIRT };
+            b.flatten(px + dx, pz + dz, pen_y, floor, 4);
+        }
+    }
+    for dz in -4i32..=4 {
+        for dx in -5i32..=5 {
+            if dx.abs() == 5 || dz.abs() == 4 {
+                b.flatten(px + dx, pz + dz, pen_y, DIRT_PATH, 3);
+            }
+        }
+    }
+    let gate = fenced_area(b, px, pz, pen_y, 5, 4, gate_side);
+    b.put(px - 3, pen_y + 1, pz - 2, CAULDRON_WATER);
+    b.put(px + 3, pen_y + 1, pz + 2, BlockId(WHEAT_0.0 + 3));
+    b.put(px + 2, pen_y + 1, pz + 2, BlockId(WHEAT_0.0 + 3));
+    for (dx, dz) in [(-2, -3), (0, -3), (-2, -1), (0, -1)] {
+        b.put(px + dx, pen_y + 1, pz + dz, OAK_FENCE);
+        b.put(px + dx, pen_y + 2, pz + dz, OAK_FENCE);
+    }
+    for dz in -3..=-1 {
+        for dx in -2..=0 {
+            b.put(px + dx, pen_y + 3, pz + dz, style.roof_slab());
+        }
+    }
+    b.put(px - 1, pen_y + 2, pz - 2, LANTERN_HANGING);
+    gate
+}
+
+/// Barraca de mercado num quadrante: postes, toldo de lã, balcão,
+/// baú. Devolve (entrada voltada para a praça, baú).
+fn build_market(
+    b: &mut PlanBuilder,
+    seed: u64,
+    mx: i32,
+    mz: i32,
+    entrance_side: i32,
+) -> (IVec3, IVec3) {
+    let market_y = terrain_height(seed, mx, mz);
+    for dz in -2..=2 {
+        for dx in -3..=3 {
+            b.flatten(mx + dx, mz + dz, market_y, DIRT_PATH, 4);
+        }
+    }
+    for (dx, dz) in [(-2, -1), (2, -1), (-2, 1), (2, 1)] {
+        b.put(mx + dx, market_y + 1, mz + dz, OAK_FENCE);
+        b.put(mx + dx, market_y + 2, mz + dz, OAK_FENCE);
+    }
+    for dz in -1..=1 {
+        for dx in -2..=2 {
+            b.put(mx + dx, market_y + 3, mz + dz, WOOL);
+        }
+    }
+    for dx in -1..=1 {
+        b.put(mx + dx, market_y + 1, mz + 1, trapdoor_block(false, false, 0));
+    }
+    b.put(mx, market_y + 1, mz - 1, CHEST);
+    b.put(mx, market_y + 2, mz, LANTERN_HANGING);
+    (
+        IVec3::new(mx + entrance_side * 3, market_y + 1, mz),
+        IVec3::new(mx, market_y + 1, mz - 1),
+    )
+}
+
+/// Distância de um ponto ao segmento (para casa não nascer sobre o
+/// caminho de uma área).
+fn dist_to_segment(p: (i32, i32), a: (i32, i32), b: (i32, i32)) -> f32 {
+    let (px, pz) = (p.0 as f32, p.1 as f32);
+    let (ax, az) = (a.0 as f32, a.1 as f32);
+    let (bx, bz) = (b.0 as f32, b.1 as f32);
+    let (dx, dz) = (bx - ax, bz - az);
+    let len2 = dx * dx + dz * dz;
+    let t = if len2 == 0.0 {
+        0.0
+    } else {
+        ((px - ax) * dx + (pz - az) * dz) / len2
+    }
+    .clamp(0.0, 1.0);
+    let (qx, qz) = (ax + t * dx - px, az + t * dz - pz);
+    (qx * qx + qz * qz).sqrt()
+}
+
 fn build_plan(seed: u64, region: (i32, i32), cx: i32, base_y: i32, cz: i32) -> VillagePlan {
     let mut b = PlanBuilder { seed, placements: Vec::new() };
     let style = VillageStyle::from_biome(biome_at(seed, cx, cz));
@@ -952,63 +1209,186 @@ fn build_plan(seed: u64, region: (i32, i32), cx: i32, base_y: i32, cz: i32) -> V
         kind: PoiKind::Meeting,
         pos: IVec3::new(cx, base_y + 1, cz),
     }];
+    let region_hash = hash_region(seed, region, 0xA11A_6E02);
 
-    // Caminhos em cruz (largura 2) ligando casas à praça, com altura
-    // suavizada a partir da praça: a altura muda no máximo 1 por
-    // passo e cada coluna tem fundação de terra. Antes cada coluna
-    // seguia o terreno cru — onde o terreno caía 2+, abria um fosso
-    // no meio do caminho (foto do David) e o aldeão pulava/flutuava.
-    let path_column = |b: &mut PlanBuilder, x: i32, z: i32, y: i32| {
-        let ground = terrain_height(seed, x, z);
-        for fy in (y - 3).min(ground - 1).max(y - 20)..y {
-            b.put(x, fy, z, DIRT);
+    // ---- áreas dos quadrantes: rotacionadas e opcionais ----
+    // Ordem base girada pela seed; 0–2 plantações (a primeira pode
+    // faltar, a segunda é sorteio), curral e mercado opcionais.
+    #[derive(Clone, Copy, PartialEq)]
+    enum AreaKind {
+        Farm,
+        Pen,
+        Market,
+        SecondFarm,
+    }
+    let quadrants: [(i32, i32); 4] = [(1, 1), (-1, 1), (-1, -1), (1, -1)];
+    let rotation = (region_hash % 4) as usize;
+    let base_kinds = [
+        AreaKind::Farm,
+        AreaKind::Pen,
+        AreaKind::Market,
+        AreaKind::SecondFarm,
+    ];
+    struct AreaSpot {
+        kind: PoiKind,
+        qx: i32,
+        center: (i32, i32),
+        gate_front: (i32, i32),
+    }
+    let mut area_spots: Vec<AreaSpot> = Vec::new();
+    for (i, kind) in base_kinds.into_iter().enumerate() {
+        let present = match kind {
+            AreaKind::Farm => region_hash % 4 != 0,
+            AreaKind::SecondFarm => (region_hash >> 8) % 2 == 0,
+            AreaKind::Pen => (region_hash >> 16) % 5 != 0,
+            AreaKind::Market => (region_hash >> 24) % 5 != 2,
+        };
+        if !present {
+            continue;
         }
-        b.put(x, y, z, DIRT_PATH);
-        // Limpa ate passar do terreno: caminho cortando encosta sem
-        // limpar virava tunel/parede no meio da vila.
-        for fy in (y + 1)..=(y + 2).max(ground + 1).min(y + 24) {
-            b.put(x, fy, z, AIR);
+        let (qx, qz) = quadrants[(i + rotation) % 4];
+        let center = (cx + qx * 14, cz + qz * 14);
+        let poi_kind = match kind {
+            AreaKind::Farm | AreaKind::SecondFarm => PoiKind::Farm,
+            AreaKind::Pen => PoiKind::Pen,
+            AreaKind::Market => PoiKind::Market,
+        };
+        // Frente do portão/entrada: um passo fora da cerca/piso, no
+        // lado voltado para a praça (eixo X).
+        let front_dist = if poi_kind == PoiKind::Market { 4 } else { 6 };
+        let gate_front = (center.0 - qx * front_dist, center.1);
+        area_spots.push(AreaSpot {
+            kind: poi_kind,
+            qx,
+            center,
+            gate_front,
+        });
+    }
+
+    // ---- casas ao longo dos braços ----
+    // Candidatas: 4 braços × 2 lados × 4 distâncias, com jitter ao
+    // longo do braço; ordem embaralhada pela seed, seleção com
+    // distância mínima entre centros e longe das áreas/caminhos
+    // delas. Alvo 6–10 casas; as 4 primeiras são os templates de
+    // profissão (ordem girada), o resto genéricos em ciclo.
+    let target_houses = 6 + (region_hash >> 32) % 5;
+    let arms: [(i32, i32); 4] = [(0, -1), (0, 1), (-1, 0), (1, 0)];
+    let mut candidates: Vec<(u64, i32, i32, u8, (i32, i32))> = Vec::new();
+    for (arm_i, (ax, az)) in arms.into_iter().enumerate() {
+        let (px, pz) = (-az, ax); // perpendicular ao braço
+        for side in [-1i32, 1] {
+            for (slot, dist) in [11i32, 17, 23, 28].into_iter().enumerate() {
+                let h = hash_region(
+                    seed,
+                    region,
+                    0xCA5A_0000 + (arm_i as u64) * 64 + ((side + 1) as u64) * 8 + slot as u64,
+                );
+                let jitter = (h % 3) as i32 - 1;
+                let d = dist + jitter;
+                let hx = cx + ax * d + px * side * 7;
+                let hz = cz + az * d + pz * side * 7;
+                // Porta virada para o eixo do braço.
+                let facing = facing_of(-px * side, -pz * side);
+                // Ponto do braço em frente à porta (início do ramal).
+                let arm_point = (cx + ax * d, cz + az * d);
+                candidates.push((h, hx, hz, facing, arm_point));
+            }
         }
-    };
+    }
+    candidates.sort_by_key(|c| c.0);
+    let generic_rotation = (region_hash >> 40) as usize % 3;
+    let mut house_spots: Vec<(i32, i32, u8, HouseTemplate, (i32, i32))> = Vec::new();
+    // Dois passes: o primeiro respeita áreas e caminhos delas; se
+    // ele não fechar 6 casas (quadrantes cheios), o segundo relaxa
+    // só a folga das áreas — distância mínima entre casas nunca cai.
+    for pass in 0..2 {
+        for (_, hx, hz, facing, arm_point) in &candidates {
+            let (hx, hz, facing, arm_point) = (*hx, *hz, *facing, *arm_point);
+            let goal = if pass == 0 { target_houses } else { 6 };
+            if house_spots.len() as u64 >= goal {
+                break;
+            }
+            if house_spots
+                .iter()
+                .any(|(ox, oz, _, _, _)| *ox == hx && *oz == hz)
+            {
+                continue;
+            }
+            let template = if house_spots.len() < 4 {
+                HouseTemplate::PROFESSION[(house_spots.len() + rotation) % 4]
+            } else {
+                HouseTemplate::GENERIC
+                    [(house_spots.len() - 4 + generic_rotation) % 3]
+            };
+            let radius = template.footprint_radius();
+            // Distância mínima entre centros de casa.
+            if house_spots.iter().any(|(ox, oz, _, _, _)| {
+                let (dx, dz) = (hx - ox, hz - oz);
+                dx * dx + dz * dz < 100
+            }) {
+                continue;
+            }
+            // Longe das áreas e do caminho em L de cada uma (praça →
+            // frente do portão), para a casa não tampar a ligação.
+            let area_clear = if pass == 0 { radius + 6 } else { radius + 4 };
+            let path_clear = if template == HouseTemplate::Farmer {
+                6.0
+            } else {
+                5.0
+            };
+            let blocked = area_spots.iter().any(|area| {
+                let (dx, dz) = (hx - area.center.0, hz - area.center.1);
+                dx * dx + dz * dz < area_clear * area_clear
+                    || (pass == 0
+                        && (dist_to_segment(
+                            (hx, hz),
+                            (area.gate_front.0, cz),
+                            area.gate_front,
+                        ) < path_clear
+                            || dist_to_segment((hx, hz), (cx, cz), (area.gate_front.0, cz))
+                                < path_clear))
+            });
+            if blocked {
+                continue;
+            }
+            house_spots.push((hx, hz, facing, template, arm_point));
+        }
+    }
+
+    // ---- caminhos: braços em cruz (largura 2) ----
     for (axis_x, sign) in [(true, 1), (true, -1), (false, 1), (false, -1)] {
         let mut y = base_y;
-        for d in 5..=21 {
+        for d in 5..=30 {
             let (x, z) = if axis_x {
                 (cx + sign * d, cz)
             } else {
                 (cx, cz + sign * d)
             };
-            let target = terrain_height(seed, x, z);
-            y += (target - y).clamp(-1, 1);
-            // As duas colunas da largura compartilham a altura.
-            path_column(&mut b, x, z, y);
+            y += (terrain_height(seed, x, z) - y).clamp(-1, 1);
+            b.path_column(x, z, y);
             if axis_x {
-                path_column(&mut b, x, z + 1, y);
+                b.path_column(x, z + 1, y);
             } else {
-                path_column(&mut b, x + 1, z, y);
+                b.path_column(x + 1, z, y);
             }
-            // Poste de lanterna a meio caminho de cada braço (v13),
-            // fora da largura do caminho.
             if d == 11 {
                 let (lx, lz) = if axis_x { (x, z - 1) } else { (x - 1, z) };
                 lantern_post(&mut b, lx, y, lz);
             }
         }
     }
-    // Caminhos diagonais para plantação (SE), curral (SW) e mercado
-    // (NE), mesma suavização de altura.
-    for (sx, sz, upto) in [(1, 1, 9), (-1, 1, 9), (1, -1, 8)] {
-        let mut y = base_y;
-        for d in 5..=upto {
-            let (x, z) = (cx + sx * d, cz + sz * d);
-            y += (terrain_height(seed, x, z) - y).clamp(-1, 1);
-            path_column(&mut b, x, z, y);
-        }
+    // Ramal de cada casa: do eixo do braço até o degrau da porta.
+    for (hx, hz, facing, _, arm_point) in &house_spots {
+        let (fx, fz) = crate::block::facing_offset(*facing);
+        let step = (hx + fx * 3, hz + fz * 3);
+        b.path_line(*arm_point, step, terrain_height(seed, arm_point.0, arm_point.1));
+    }
+    // Caminho de cada área: praça → frente do portão/entrada.
+    for area in &area_spots {
+        b.path_line((cx, cz), area.gate_front, base_y);
     }
 
-    // Praça 9×9 achatada: miolo de terra batida, borda e anel do poço
-    // de pedregulho (antes xadrez caminho/pedregulho, que lia como
-    // grade crua na foto).
+    // ---- praça 9×9 com poço (como na v13) ----
     for dz in -4i32..=4 {
         for dx in -4i32..=4 {
             let ring = dx.abs().max(dz.abs());
@@ -1022,9 +1402,6 @@ fn build_plan(seed: u64, region: (i32, i32), cx: i32, base_y: i32, cz: i32) -> V
             b.flatten(cx + dx, cz + dz, base_y, floor, 5);
         }
     }
-    // Poço (v13): anel de muro de pedregulho com água visível dentro,
-    // postes de tronco do estilo nos cantos, telhadinho de lajes e
-    // lanterna pendurada no centro — o ponto de reunião da vila.
     for dz in -1i32..=1 {
         for dx in -1i32..=1 {
             if dx == 0 && dz == 0 {
@@ -1046,149 +1423,63 @@ fn build_plan(seed: u64, region: (i32, i32), cx: i32, base_y: i32, cz: i32) -> V
     }
     b.put(cx, base_y + 3, cz, LANTERN_HANGING);
     b.put(cx, base_y + 5, cz, style.roof_slab());
-
-    // Postes de lanterna nos cantos da praça (v13).
     for (dx, dz) in [(-5, -5), (5, -5), (-5, 5), (5, 5)] {
         let (x, z) = (cx + dx, cz + dz);
         let h = terrain_height(seed, x, z).clamp(base_y - 1, base_y + 1);
         lantern_post(&mut b, x, h, z);
     }
-    // Bancos da praça: escadas viradas para o poço nos quatro lados.
     for (dx, dz, facing) in [(0, -3, 1u8), (0, 3, 0), (-3, 0, 2), (3, 0, 3)] {
         b.put(cx + dx, base_y + 1, cz + dz, stairs_block(false, facing));
     }
 
-    // Plantação cercada 11×9 no quadrante sudeste (v13): terra arada,
-    // canal de irrigação no meio com alçapões de passarela, trigo na
-    // maioria das fileiras, cenoura e caule de melancia, cerca com
-    // portão virado para a praça e lanternas nos cantos.
-    let (fx, fz) = (cx + 13, cz + 13);
-    let farm_y = terrain_height(seed, fx, fz);
-    for dz in -3..=3 {
-        for dx in -4..=4 {
-            let (x, z) = (fx + dx, fz + dz);
-            if dz == 0 {
-                b.flatten(x, z, farm_y - 1, DIRT, 3);
-                b.put(x, farm_y, z, WATER);
-                // Passarelas de alçapão sobre o canal.
-                if dx == -2 || dx == 2 {
-                    b.put(x, farm_y + 1, z, trapdoor_block(true, false, 0));
-                }
-            } else {
-                b.flatten(x, z, farm_y, FARMLAND, 3);
-                let stage = (hash_pos(seed, IVec3::new(x, farm_y, z), 0xFA12) % 4) as u16;
-                let base = match dz {
-                    -1 => CARROT_0,
-                    1 => MELON_STEM_0,
-                    _ => WHEAT_0,
-                };
-                b.put(x, farm_y + 1, z, BlockId(base.0 + stage));
+    // ---- áreas dos quadrantes ----
+    let mut areas: Vec<AreaPlan> = Vec::new();
+    for area in &area_spots {
+        let (ax, az) = area.center;
+        // Portão no lado voltado para a praça (eixo X).
+        let gate_side = if area.qx > 0 { 3 } else { 2 };
+        let gate = match area.kind {
+            PoiKind::Farm => {
+                let (gate, chest) = build_farm(&mut b, seed, ax, az, gate_side);
+                extra_chests.push(chest);
+                gate
             }
-        }
-    }
-    // Anel de terra batida entre a plantação e a cerca.
-    for dz in -4i32..=4 {
-        for dx in -5i32..=5 {
-            if dx.abs() == 5 || dz.abs() == 4 {
-                b.flatten(fx + dx, fz + dz, farm_y, DIRT_PATH, 3);
+            PoiKind::Pen => build_pen(&mut b, seed, ax, az, gate_side, style),
+            _ => {
+                let (gate, chest) = build_market(&mut b, seed, ax, az, -area.qx);
+                extra_chests.push(chest);
+                gate
             }
-        }
+        };
+        let area_y = terrain_height(seed, ax, az);
+        pois.push(Poi {
+            kind: area.kind,
+            pos: IVec3::new(ax, area_y + 1, az),
+        });
+        areas.push(AreaPlan {
+            kind: area.kind,
+            center: IVec3::new(ax, area_y, az),
+            gate,
+        });
     }
-    fenced_area(&mut b, fx, fz, farm_y, 5, 4, 0);
-    // Composteira e baú de colheita dentro da cerca.
-    b.put(fx - 4, farm_y + 1, fz - 3, COMPOSTER);
-    b.put(fx + 4, farm_y + 1, fz - 3, CHEST);
-    extra_chests.push(IVec3::new(fx + 4, farm_y + 1, fz - 3));
-    pois.push(Poi { kind: PoiKind::Farm, pos: IVec3::new(fx, farm_y + 1, fz) });
 
-    // Curral cercado no quadrante sudoeste (v13): cerca com portão
-    // para a praça, cocho de água, feno de trigo maduro, abrigo de
-    // lajes sobre postes de cerca e lanterna pendurada.
-    let (px, pz) = (cx - 13, cz + 13);
-    let pen_y = terrain_height(seed, px, pz);
-    for dz in -3..=3 {
-        for dx in -4..=4 {
-            let floor = if (dx + dz) % 3 == 0 { DIRT_PATH } else { DIRT };
-            b.flatten(px + dx, pz + dz, pen_y, floor, 4);
-        }
-    }
-    for dz in -4i32..=4 {
-        for dx in -5i32..=5 {
-            if dx.abs() == 5 || dz.abs() == 4 {
-                b.flatten(px + dx, pz + dz, pen_y, DIRT_PATH, 3);
-            }
-        }
-    }
-    fenced_area(&mut b, px, pz, pen_y, 5, 4, 0);
-    b.put(px - 3, pen_y + 1, pz - 2, CAULDRON_WATER);
-    b.put(px + 3, pen_y + 1, pz + 2, BlockId(WHEAT_0.0 + 3));
-    b.put(px + 2, pen_y + 1, pz + 2, BlockId(WHEAT_0.0 + 3));
-    // Abrigo: postes de cerca + lajes, lanterna pendurada embaixo.
-    for (dx, dz) in [(-2, -3), (0, -3), (-2, -1), (0, -1)] {
-        b.put(px + dx, pen_y + 1, pz + dz, OAK_FENCE);
-        b.put(px + dx, pen_y + 2, pz + dz, OAK_FENCE);
-    }
-    for dz in -3..=-1 {
-        for dx in -2..=0 {
-            b.put(px + dx, pen_y + 3, pz + dz, style.roof_slab());
-        }
-    }
-    b.put(px - 1, pen_y + 2, pz - 2, LANTERN_HANGING);
-    pois.push(Poi { kind: PoiKind::Pen, pos: IVec3::new(px, pen_y + 1, pz) });
-
-    // Barraca de mercado no quadrante nordeste (v13): postes de
-    // cerca, toldo de lã, balcão de alçapões, baú e lanterna
-    // pendurada. POI de mercado para a rotina do dia.
-    let (mx, mz) = (cx + 12, cz - 12);
-    let market_y = terrain_height(seed, mx, mz);
-    for dz in -2..=2 {
-        for dx in -3..=3 {
-            b.flatten(mx + dx, mz + dz, market_y, DIRT_PATH, 4);
-        }
-    }
-    for (dx, dz) in [(-2, -1), (2, -1), (-2, 1), (2, 1)] {
-        b.put(mx + dx, market_y + 1, mz + dz, OAK_FENCE);
-        b.put(mx + dx, market_y + 2, mz + dz, OAK_FENCE);
-    }
-    for dz in -1..=1 {
-        for dx in -2..=2 {
-            b.put(mx + dx, market_y + 3, mz + dz, WOOL);
-        }
-    }
-    for dx in -1..=1 {
-        b.put(mx + dx, market_y + 1, mz + 1, trapdoor_block(false, false, 0));
-    }
-    b.put(mx, market_y + 1, mz - 1, CHEST);
-    extra_chests.push(IVec3::new(mx, market_y + 1, mz - 1));
-    b.put(mx, market_y + 2, mz, LANTERN_HANGING);
-    pois.push(Poi { kind: PoiKind::Market, pos: IVec3::new(mx, market_y + 1, mz) });
-
-    // Quatro casas nos pontos cardeais, porta virada para a praça, uma
-    // profissão em cada (ordem gira com a seed da região). Tamanho e
-    // extras variam por profissão (v13, ver build_house).
-    let rotation = (hash_region(seed, region, 0xA11A_6E02) % 4) as usize;
-    let house_spots: [(i32, i32, u8); 4] = [
-        (0, -16, 1),  // norte da praça, porta para o sul
-        (0, 16, 0),   // sul, porta para o norte
-        (-16, 0, 2),  // oeste, porta para o leste
-        (16, 0, 3),   // leste, porta para o oeste
-    ];
+    // ---- casas ----
     let mut houses = Vec::new();
-    for (i, (ox, oz, facing)) in house_spots.into_iter().enumerate() {
-        let profession = Profession::ALL[(i + rotation) % 4];
-        let hx = cx + ox;
-        let hz = cz + oz;
+    for (hx, hz, facing, template, _) in house_spots {
         let hy = terrain_height(seed, hx, hz);
-        let house = build_house(&mut b, hx, hy, hz, facing, profession, style);
-        pois.push(Poi { kind: PoiKind::Bed, pos: house.bed });
-        pois.push(Poi { kind: PoiKind::Workstation, pos: house.workstation });
+        let house = build_house(&mut b, hx, hy, hz, facing, template, style);
+        for bed in &house.beds {
+            pois.push(Poi { kind: PoiKind::Bed, pos: *bed });
+        }
+        if let Some(ws) = house.workstation {
+            pois.push(Poi { kind: PoiKind::Workstation, pos: ws });
+        }
         houses.push(house);
     }
 
-    // Deduplica mantendo a última escrita por posição (casa sobre
-    // caminho, praça sobre caminho etc.): plano final é o que o chunk
-    // carimba, sem trabalho repetido.
-    let mut seen = std::collections::HashSet::new();
+    // Deduplica mantendo a última escrita por posição: plano final é
+    // o que o chunk carimba, sem costura entre chunks.
+    let mut seen = HashSet::new();
     let mut placements: Vec<(IVec3, BlockId)> = Vec::new();
     for (pos, block) in b.placements.into_iter().rev() {
         if seen.insert(pos) {
@@ -1202,168 +1493,206 @@ fn build_plan(seed: u64, region: (i32, i32), cx: i32, base_y: i32, cz: i32) -> V
         center: IVec3::new(cx, base_y, cz),
         style,
         houses,
+        areas,
         extra_chests,
         pois,
         placements,
     }
 }
 
-/// Casa da vila (v13): tamanho e extras por profissão, material pelo
-/// estilo do bioma. Fazendeiro: 5×5 com varanda de cerca e lanterna.
-/// Ferreiro: 7×5 com chaminé de pedregulho, fornalha e bigorna fora.
-/// Bibliotecário: 5×5 alta (4 de parede) com estantes. Clérigo: 5×5
-/// com caldeirão de água e muro baixo no jardim. Coordenadas locais:
-/// `a` = direita (-half_w..half_w), `bb` = frente (-2..2, porta em
-/// bb=2). Telhado em quadril de escadas ou plano de lajes (deserto),
-/// neve por cima na taiga.
-fn build_house(
-    b: &mut PlanBuilder,
-    hx: i32,
-    hy: i32,
-    hz: i32,
-    facing: u8,
-    profession: Profession,
-    style: VillageStyle,
-) -> HousePlan {
-    let (fx, fz) = crate::block::facing_offset(facing);
-    // Direita = frente girada 90° no sentido horário visto de cima.
-    let (rx, rz) = (-fz, fx);
-    let at = |a: i32, bb: i32| (hx + rx * a + fx * bb, hz + rz * a + fz * bb);
-    let half_w = if profession == Profession::Smith { 3 } else { 2 };
-    let wall_h = if profession == Profession::Librarian { 4 } else { 3 };
+// ---- forma pura dos templates de casa ----
 
-    // Piso + fundação + limpeza do interior. A borda do piso é de
-    // pedregulho (soleira/fundação visível) e o miolo do estilo.
-    for bb in -2i32..=2 {
-        for a in -half_w..=half_w {
-            let (x, z) = at(a, bb);
-            let floor = if a.abs() == half_w || bb.abs() == 2 {
-                COBBLESTONE
-            } else {
-                style.floor()
-            };
-            b.flatten(x, z, hy, floor, 9);
-        }
+/// Forma local de um template: coordenadas (a = direita, y = altura
+/// sobre o piso, bb = frente, porta em bb = frente). Função pura —
+/// mesmo template/estilo/facing = mesma forma, sem seed nem terreno.
+/// O carimbo no mundo (rotação, fundação, achatamento) é do
+/// `build_house`; aqui só mora o desenho da construção.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HouseShape {
+    pub placements: Vec<(IVec3, BlockId)>,
+    pub beds: Vec<IVec3>,
+    pub workstation: Option<IVec3>,
+    pub chest: IVec3,
+    pub door: IVec3,
+}
+
+struct ShapeBuilder {
+    placements: Vec<(IVec3, BlockId)>,
+}
+
+impl ShapeBuilder {
+    fn put(&mut self, a: i32, y: i32, bb: i32, block: BlockId) {
+        self.placements.push((IVec3::new(a, y, bb), block));
     }
-    // Calçada de terra batida ao redor da casa, no nível do piso e
-    // com fundação — a casa assenta no terreno em vez de flutuar
-    // sobre a areia/grama do lado mais baixo.
-    for bb in -3i32..=3 {
+}
+
+/// Pegada retangular (meia-largura, fundo, frente) de cada template;
+/// a casa em L soma uma ala ao retângulo principal.
+fn template_rect(template: HouseTemplate) -> (i32, i32, i32, i32) {
+    // (half_w, back, front, wall_h)
+    match template {
+        HouseTemplate::Smith => (3, 2, 2, 3),
+        HouseTemplate::Library => (2, 2, 2, 4),
+        HouseTemplate::Church => (2, 3, 2, 4),
+        HouseTemplate::TwoStory => (2, 2, 2, 6),
+        _ => (2, 2, 2, 3),
+    }
+}
+
+fn in_footprint(template: HouseTemplate, a: i32, bb: i32) -> bool {
+    let (half_w, back, front, _) = template_rect(template);
+    if a.abs() <= half_w && (-back..=front).contains(&bb) {
+        return true;
+    }
+    // Ala da casa em L, à direita e recuada.
+    template == HouseTemplate::LShape && (3..=5).contains(&a) && (-2..=1).contains(&bb)
+}
+
+/// Forma pura do template no estilo da vila, porta virada para
+/// `facing`. Interior varia por template: estação e extras de
+/// profissão, 2 camas e móvel próprio nos genéricos.
+pub fn house_template_shape(
+    template: HouseTemplate,
+    style: VillageStyle,
+    facing: u8,
+) -> HouseShape {
+    let (half_w, back, front, wall_h) = template_rect(template);
+    let mut b = ShapeBuilder { placements: Vec::new() };
+
+    // Piso da pegada (borda de pedregulho, miolo do estilo) + calçada
+    // de terra batida ao redor, exceto onde há anexo (plantação do
+    // fazendeiro atrás, varanda da ferraria ao lado, ala do L).
+    for bb in -(back + 1)..=(front + 1) {
         for a in -(half_w + 1)..=(half_w + 1) {
-            if a.abs() != half_w + 1 && bb.abs() != 3 {
-                continue;
+            if in_footprint(template, a, bb) {
+                let edge = !in_footprint(template, a - 1, bb)
+                    || !in_footprint(template, a + 1, bb)
+                    || !in_footprint(template, a, bb - 1)
+                    || !in_footprint(template, a, bb + 1);
+                b.put(a, 0, bb, if edge { COBBLESTONE } else { style.floor() });
+            } else if template != HouseTemplate::Farmer || bb <= front {
+                // Calçada; atrás do fazendeiro entra a plantação anexa.
+                if !(bb == front + 1 && a == 0) {
+                    b.put(a, 0, bb, DIRT_PATH);
+                }
             }
-            if bb == 3 && a == 0 {
-                continue; // degrau da porta, abaixo
-            }
-            let (x, z) = at(a, bb);
-            for fy in (hy - 3)..hy {
-                b.put(x, fy, z, DIRT);
-            }
-            b.put(x, hy, z, DIRT_PATH);
-            b.put(x, hy + 1, z, AIR);
-            b.put(x, hy + 2, z, AIR);
         }
     }
-    // Paredes: cantos de tronco do estilo, resto parede do estilo;
-    // porta na frente, janelas na frente e nas laterais.
-    for level in 1..=wall_h {
-        for bb in -2i32..=2 {
-            for a in -half_w..=half_w {
-                if a.abs() != half_w && bb.abs() != 2 {
-                    continue; // interior
+    if template == HouseTemplate::LShape {
+        for bb in -3..=2 {
+            for a in 2..=6 {
+                if in_footprint(template, a, bb) {
+                    let edge = !in_footprint(template, a - 1, bb)
+                        || !in_footprint(template, a + 1, bb)
+                        || !in_footprint(template, a, bb - 1)
+                        || !in_footprint(template, a, bb + 1);
+                    b.put(a, 0, bb, if edge { COBBLESTONE } else { style.floor() });
+                } else if a >= 3 {
+                    b.put(a, 0, bb, DIRT_PATH);
                 }
-                let (x, z) = at(a, bb);
-                let corner = a.abs() == half_w && bb.abs() == 2;
+            }
+        }
+    }
+    // Degrau da porta + lanterna ao lado.
+    b.put(0, 0, front + 1, COBBLESTONE);
+    b.put(1, 1, front + 1, OAK_FENCE);
+    b.put(1, 2, front + 1, LANTERN);
+
+    // Paredes do perímetro da pegada (a ala do L se liga ao miolo
+    // porque a célula de junção tem vizinhos dentro dos dois lados).
+    let a_max = if template == HouseTemplate::LShape { 5 } else { half_w };
+    for level in 1..=wall_h {
+        for bb in -back..=front {
+            for a in -half_w..=a_max {
+                if !in_footprint(template, a, bb) {
+                    continue;
+                }
+                let perimeter = !in_footprint(template, a - 1, bb)
+                    || !in_footprint(template, a + 1, bb)
+                    || !in_footprint(template, a, bb - 1)
+                    || !in_footprint(template, a, bb + 1);
+                if !perimeter {
+                    continue;
+                }
+                if bb == front && a == 0 && level <= 2 {
+                    continue; // porta, abaixo
+                }
+                let corner = (a.abs() == half_w && bb.abs() == 2)
+                    || (template == HouseTemplate::LShape && a == 5 && (bb == -2 || bb == 1));
+                let window = (level == 2
+                    && ((bb == front && a.abs() == 1) || (a.abs() == half_w && bb == 0)))
+                    || (template == HouseTemplate::Church
+                        && level == 3
+                        && a.abs() == half_w
+                        && bb <= 0)
+                    || (template == HouseTemplate::Library
+                        && level == 3
+                        && bb == front
+                        && a.abs() == 1)
+                    || (template == HouseTemplate::TwoStory
+                        && level == 5
+                        && ((bb == front && a.abs() == 1) || (a.abs() == half_w && bb == 0)));
                 let block = if corner {
                     style.log()
-                } else if bb == 2 && a == 0 && level <= 2 {
-                    continue; // porta, abaixo
-                } else if level == 2
-                    && ((bb == 2 && a.abs() == 1) || (a.abs() == half_w && bb == 0))
-                {
+                } else if window {
                     GLASS
+                } else if template == HouseTemplate::Church && bb == -back {
+                    STONE_BRICKS
                 } else {
                     style.wall()
                 };
-                b.put(x, hy + level, z, block);
+                b.put(a, level, bb, block);
             }
         }
     }
-    // Porta fechada virada para a praça + degrau de pedregulho.
-    let (dx, dz) = at(0, 2);
-    b.put(dx, hy + 1, dz, door_block(false, false, facing));
-    b.put(dx, hy + 2, dz, door_block(true, false, facing));
-    let (sx, sz) = at(0, 3);
-    for fy in (hy - 3)..hy {
-        b.put(sx, fy, sz, DIRT);
-    }
-    b.put(sx, hy, sz, COBBLESTONE);
-    b.put(sx, hy + 1, sz, AIR);
-    b.put(sx, hy + 2, sz, AIR);
-    // Lanterna ao lado da porta, em pé sobre cerca (v13).
-    let (lx, lz) = at(1, 3);
-    b.put(lx, hy + 1, lz, OAK_FENCE);
-    b.put(lx, hy + 2, lz, LANTERN);
+    b.put(0, 1, front, door_block(false, false, facing));
+    b.put(0, 2, front, door_block(true, false, facing));
 
-    // Telhado. Plano de lajes no deserto; quadril concêntrico de
-    // escadas no resto, cada anel assentado no forro do nível de
-    // baixo — nada flutua nem sai do eixo da casa. Neve por cima na
-    // taiga nevada.
-    let roof_y = hy + wall_h + 1;
+    // Telhado: plano de lajes no deserto; quadril concêntrico de
+    // escadas no resto (anéis assentados no forro), neve na taiga.
+    let roof_y = wall_h + 1;
     if style.flat_roof() {
-        for bb in -3i32..=3 {
+        for bb in -(back + 1)..=(front + 1) {
             for a in -(half_w + 1)..=(half_w + 1) {
-                let (x, z) = at(a, bb);
-                let edge = a.abs() == half_w + 1 || bb.abs() == 3;
-                b.put(
-                    x,
-                    roof_y,
-                    z,
-                    if edge { style.roof_slab() } else { style.ceiling() },
-                );
+                let edge = a.abs() == half_w + 1 || bb.abs() == back + 1 || bb == front + 1;
+                b.put(a, roof_y, bb, if edge { style.roof_slab() } else { style.ceiling() });
             }
         }
-        // Caixa d'água do deserto: caldeirão no telhado.
-        let (wx, wz) = at(-half_w, -1);
-        b.put(wx, roof_y + 1, wz, CAULDRON_WATER);
+        b.put(-half_w, roof_y + 1, -1, CAULDRON_WATER);
     } else {
-        let stair_toward_center = |a: i32, bb: i32| -> u8 {
-            if bb.abs() >= a.abs() {
-                if bb > 0 {
-                    opposite_facing(facing)
-                } else {
-                    facing
-                }
-            } else if a > 0 {
-                facing_of(-rx, -rz)
-            } else {
-                facing_of(rx, rz)
-            }
+        // Escada do anel aponta para o centro da casa: direção local
+        // (da, dbb) convertida para facing do mundo pela rotação.
+        let (fx, fz) = crate::block::facing_offset(facing);
+        let (rx, rz) = (-fz, fx);
+        let stair_facing = |da: i32, dbb: i32| {
+            facing_of(rx * da + fx * dbb, rz * da + fz * dbb)
         };
-        // Anéis encolhendo até sobrar só a cumeeira.
         let mut level = 0;
         loop {
             let ra = half_w + 1 - level;
-            let rb = 3 - level;
+            let rb = back + 1 - level;
             if ra < 0 || rb < 0 {
                 break;
             }
-            for bb in -rb..=rb {
+            for bb in -rb..=(front + 1 - level) {
                 for a in -ra..=ra {
-                    let (x, z) = at(a, bb);
-                    if a.abs() == ra || bb.abs() == rb {
+                    if a.abs() == ra || bb == -rb || bb == front + 1 - level {
+                        let (da, dbb) = if bb.abs() >= a.abs() {
+                            (0, -bb.signum())
+                        } else {
+                            (-a.signum(), 0)
+                        };
                         b.put(
-                            x,
+                            a,
                             roof_y + level,
-                            z,
-                            stairs_block(style.roof_stone(), stair_toward_center(a, bb)),
+                            bb,
+                            stairs_block(style.roof_stone(), stair_facing(da, dbb)),
                         );
                         if style.snowy_roof() {
-                            b.put(x, roof_y + level + 1, z, SNOW_LAYER);
+                            b.put(a, roof_y + level + 1, bb, SNOW_LAYER);
                         }
                     } else {
-                        b.put(x, roof_y + level, z, style.ceiling());
+                        b.put(a, roof_y + level, bb, style.ceiling());
                     }
                 }
             }
@@ -1372,91 +1701,254 @@ fn build_house(
             }
             level += 1;
         }
-        b.put(hx, roof_y + level + 1, hz, style.roof_slab());
-        // Vigas de tronco sob os cantos do beiral (apoio visual).
-        for (a, bb) in [(-half_w, -2), (half_w, -2), (-half_w, 2), (half_w, 2)] {
-            let (x, z) = at(a, bb);
-            b.put(x, roof_y, z, style.log());
+        b.put(0, roof_y + level + 1, 0, style.roof_slab());
+        for (a, bb) in [(-half_w, -back), (half_w, -back), (-half_w, front), (half_w, front)] {
+            b.put(a, roof_y, bb, style.log());
+        }
+    }
+    if template == HouseTemplate::LShape {
+        // Telhado de lajes sobre a ala.
+        for bb in -3..=2 {
+            for a in 2..=6 {
+                b.put(a, roof_y, bb, style.roof_slab());
+            }
         }
     }
 
-    // Interior: cama no fundo esquerdo, estação no fundo direito, baú
-    // perto da porta, tocha no canto.
-    let (bed_x, bed_z) = at(-1, -1);
-    let (head_x, head_z) = at(-1, -2);
+    // Interior e anexos por template.
     let bed_facing = opposite_facing(facing);
-    b.put(bed_x, hy + 1, bed_z, bed_block(false, bed_facing));
-    b.put(head_x, hy + 1, head_z, bed_block(true, bed_facing));
-    let (ws_x, ws_z) = at(1, -1);
-    b.put(ws_x, hy + 1, ws_z, profession.workstation());
-    let (chest_x, chest_z) = at(-1, 1);
-    b.put(chest_x, hy + 1, chest_z, CHEST);
-    let (torch_x, torch_z) = at(1, 1);
-    b.put(torch_x, hy + 1, torch_z, TORCH);
-
-    // Extras por profissão (v13).
-    match profession {
-        Profession::Farmer => {
-            // Varanda: cerca dos dois lados da porta + composteira.
-            for a in [-2, 2] {
-                let (x, z) = at(a, 3);
-                b.put(x, hy + 1, z, OAK_FENCE);
-            }
-            let (x, z) = at(-2, 3);
-            b.put(x, hy + 2, z, LANTERN);
-            let (x, z) = at(2, 1);
-            b.put(x, hy + 1, z, COMPOSTER);
-        }
-        Profession::Smith => {
-            // Chaminé de pedregulho subindo pelo fundo, fornalha e
-            // bigorna do lado de fora, sob o beiral.
-            let (x, z) = at(half_w, -2);
-            for y in (hy + 1)..=(roof_y + 2) {
-                b.put(x, y, z, COBBLESTONE);
-            }
-            b.put(x, roof_y + 3, z, COBBLESTONE_WALL);
-            let (x, z) = at(-half_w - 1, 1);
-            b.put(x, hy + 1, z, FURNACE);
-            let (x, z) = at(-half_w - 1, 0);
-            b.put(x, hy + 1, z, ANVIL);
-            let (x, z) = at(half_w, 1);
-            b.put(x, hy + 1, z, COBBLESTONE_WALL);
-            b.put(x, hy + 2, z, LANTERN);
-        }
-        Profession::Librarian => {
-            // Estantes no fundo e atril extra; lanterna pendurada do
-            // forro (parede alta pede luz no meio).
-            for a in [-1, 0] {
-                let (x, z) = at(a, -2);
-                // Não apaga a cabeceira da cama em (-1,-2): estante
-                // só onde não há cama.
-                if a == 0 {
-                    b.put(x, hy + 1, z, BOOKSHELF);
-                    b.put(x, hy + 2, z, BOOKSHELF);
+    let mut beds = Vec::new();
+    let mut bed = |b: &mut ShapeBuilder, a: i32, y: i32, bb: i32| {
+        b.put(a, y, bb, bed_block(false, bed_facing));
+        b.put(a, y, bb - 1, bed_block(true, bed_facing));
+        beds.push(IVec3::new(a, y, bb));
+    };
+    let mut workstation = None;
+    let chest;
+    match template {
+        HouseTemplate::Farmer => {
+            bed(&mut b, -1, 1, 0);
+            b.put(-1, 1, 1, CHEST);
+            chest = IVec3::new(-1, 1, 1);
+            b.put(1, 1, 1, TORCH);
+            // Plantação anexa atrás da casa: cerca com portão para a
+            // casa, terra arada com canal e composteira (estação).
+            for bb in -7i32..=-4 {
+                for a in -2i32..=2 {
+                    if a.abs() == 2 || bb == -7 || bb == -4 {
+                        b.put(a, 0, bb, DIRT_PATH);
+                        if a == 0 && bb == -4 {
+                            b.put(a, 1, bb, gate_block(false, opposite_facing(facing)));
+                        } else {
+                            b.put(a, 1, bb, OAK_FENCE);
+                        }
+                    } else if a == 0 {
+                        b.put(a, 0, bb, WATER);
+                    } else {
+                        b.put(a, 0, bb, FARMLAND);
+                        let crop = if bb == -5 { CARROT_0 } else { WHEAT_0 };
+                        b.put(a, 1, bb, BlockId(crop.0 + 2));
+                    }
                 }
             }
-            let (x, z) = at(1, -2);
-            b.put(x, hy + 1, z, BOOKSHELF);
-            b.put(hx, hy + wall_h, hz, LANTERN_HANGING);
+            b.put(-1, 1, -6, COMPOSTER);
+            // A composteira ocupa a célula de plantio do canto.
+            workstation = Some(IVec3::new(-1, 1, -6));
+            b.put(2, 2, -7, LANTERN);
         }
-        Profession::Cleric => {
-            // Caldeirão de água e jardim murado baixo na frente.
-            let (x, z) = at(2, 1);
-            b.put(x, hy + 1, z, CAULDRON_WATER);
-            for a in [-2, -1, 1, 2] {
-                let (x, z) = at(a, 3);
-                b.put(x, hy + 1, z, COBBLESTONE_WALL);
+        HouseTemplate::Smith => {
+            bed(&mut b, -2, 1, 0);
+            b.put(2, 1, 1, CHEST);
+            chest = IVec3::new(2, 1, 1);
+            b.put(-2, 1, 1, TORCH);
+            // Ferraria aberta ao lado: piso, postes, telhado de lajes,
+            // forja, bigorna e rebolo (estação) sob a cobertura.
+            for bb in -2..=2 {
+                for a in 4..=6 {
+                    b.put(a, 0, bb, COBBLESTONE);
+                }
             }
+            for (a, bb) in [(4, -2), (6, -2), (4, 2), (6, 2)] {
+                b.put(a, 1, bb, OAK_FENCE);
+                b.put(a, 2, bb, OAK_FENCE);
+            }
+            for bb in -3..=3 {
+                for a in 3..=7 {
+                    b.put(a, 3, bb, style.roof_slab());
+                }
+            }
+            b.put(5, 1, -1, FURNACE);
+            b.put(5, 1, 0, ANVIL);
+            b.put(5, 1, 1, GRINDSTONE);
+            workstation = Some(IVec3::new(5, 1, 1));
+            b.put(6, 2, 0, LANTERN_HANGING);
+            // Chaminé de pedregulho no canto do fundo.
+            for y in 1..=(roof_y + 2) {
+                b.put(half_w, y, -back, COBBLESTONE);
+            }
+            b.put(half_w, roof_y + 3, -back, COBBLESTONE_WALL);
+        }
+        HouseTemplate::Library => {
+            bed(&mut b, -1, 1, 0);
+            b.put(1, 1, 0, LECTERN);
+            workstation = Some(IVec3::new(1, 1, 0));
+            b.put(-1, 1, 1, CHEST);
+            chest = IVec3::new(-1, 1, 1);
+            for a in [0, 1] {
+                b.put(a, 1, -2, BOOKSHELF);
+                b.put(a, 2, -2, BOOKSHELF);
+            }
+            b.put(-1, 2, -2, BOOKSHELF);
+            b.put(0, wall_h, 0, LANTERN_HANGING);
+        }
+        HouseTemplate::Church => {
+            bed(&mut b, -1, 1, 0);
+            b.put(1, 1, 0, BREWING_STAND);
+            workstation = Some(IVec3::new(1, 1, 0));
+            b.put(-1, 1, 1, CHEST);
+            chest = IVec3::new(-1, 1, 1);
+            // Bancos da nave e lanterna pendurada.
+            let pew_facing = opposite_facing(facing);
+            for bb in [-1] {
+                b.put(-1, 1, bb, stairs_block(false, pew_facing));
+                b.put(1, 1, bb, stairs_block(false, pew_facing));
+            }
+            b.put(0, wall_h, 0, LANTERN_HANGING);
+            // Torre atrás da nave: tijolos de pedra, janelas no alto,
+            // chapéu de lajes e lanterna no topo.
+            for bb in -6..=-4 {
+                for a in -1..=1 {
+                    b.put(a, 0, bb, COBBLESTONE);
+                }
+            }
+            for y in 1..=9 {
+                for bb in -6i32..=-4 {
+                    for a in -1i32..=1 {
+                        if a == 0 && bb == -5 {
+                            continue; // miolo oco da torre
+                        }
+                        let window = (6..=7).contains(&y)
+                            && ((a == 0 && (bb == -6 || bb == -4))
+                                || (bb == -5 && a.abs() == 1));
+                        b.put(a, y, bb, if window { GLASS } else { STONE_BRICKS });
+                    }
+                }
+            }
+            for bb in -7..=-3 {
+                for a in -2..=2 {
+                    b.put(a, 10, bb, style.roof_slab());
+                }
+            }
+            for bb in -6..=-4 {
+                for a in -1..=1 {
+                    b.put(a, 11, bb, style.roof_slab());
+                }
+            }
+            b.put(0, 12, -5, LANTERN);
+        }
+        HouseTemplate::Small => {
+            bed(&mut b, -1, 1, 0);
+            bed(&mut b, 1, 1, 0);
+            b.put(-1, 1, 1, CHEST);
+            chest = IVec3::new(-1, 1, 1);
+            // Mesinha de cerca + laje e tocha.
+            b.put(1, 1, 1, OAK_FENCE);
+            b.put(1, 2, 1, WOOD_SLAB_BOTTOM);
+            b.put(0, 1, 0, TORCH);
+        }
+        HouseTemplate::TwoStory => {
+            // Piso do andar de cima com vão de escada à direita.
+            for bb in -1..=1 {
+                for a in -1..=1 {
+                    if a == 1 {
+                        continue; // vão da escada
+                    }
+                    b.put(a, 4, bb, style.floor());
+                }
+            }
+            let (fx, fz) = crate::block::facing_offset(facing);
+            let (rx, rz) = (-fz, fx);
+            let up = facing_of(-fx, -fz); // sobe para o fundo
+            let _ = (rx, rz);
+            b.put(1, 1, 1, stairs_block(false, up));
+            b.put(1, 2, 0, stairs_block(false, up));
+            b.put(1, 3, -1, stairs_block(false, up));
+            bed(&mut b, -1, 5, 0);
+            bed(&mut b, 1, 5, 0);
+            b.put(-1, 1, 1, CHEST);
+            chest = IVec3::new(-1, 1, 1);
+            b.put(-1, 1, 0, CRAFTING_TABLE);
+            b.put(0, 1, 1, TORCH);
+            b.put(0, 5, 1, TORCH);
+        }
+        HouseTemplate::LShape => {
+            bed(&mut b, -1, 1, 0);
+            bed(&mut b, 4, 1, 0);
+            b.put(-1, 1, 1, CHEST);
+            chest = IVec3::new(-1, 1, 1);
+            b.put(5, 1, -1, BOOKSHELF);
+            b.put(1, 1, 1, TORCH);
         }
     }
 
+    // Deduplica mantendo a última escrita (anexo sobre calçada etc.).
+    let mut seen = HashSet::new();
+    let mut placements: Vec<(IVec3, BlockId)> = Vec::new();
+    for (pos, block) in b.placements.into_iter().rev() {
+        if seen.insert(pos) {
+            placements.push((pos, block));
+        }
+    }
+    placements.reverse();
+    HouseShape {
+        placements,
+        beds,
+        workstation,
+        chest,
+        door: IVec3::new(0, 1, front),
+    }
+}
+
+/// Carimba a forma do template no mundo: gira para `facing`, achata
+/// cada coluna do piso (fundação + limpeza acima) e devolve o plano
+/// da casa com posições de mundo.
+fn build_house(
+    b: &mut PlanBuilder,
+    hx: i32,
+    hy: i32,
+    hz: i32,
+    facing: u8,
+    template: HouseTemplate,
+    style: VillageStyle,
+) -> HousePlan {
+    let shape = house_template_shape(template, style, facing);
+    let (fx, fz) = crate::block::facing_offset(facing);
+    let (rx, rz) = (-fz, fx);
+    let world = |p: IVec3| IVec3::new(hx + rx * p.x + fx * p.z, hy + p.y, hz + rz * p.x + fz * p.z);
+    // Primeiro achata as colunas do piso; depois o resto por cima.
+    for (pos, block) in &shape.placements {
+        if pos.y == 0 {
+            let w = world(*pos);
+            b.flatten(w.x, w.z, hy, *block, 13);
+        }
+    }
+    for (pos, block) in &shape.placements {
+        if pos.y > 0 {
+            let w = world(*pos);
+            b.put(w.x, w.y, w.z, *block);
+        }
+    }
+    let beds: Vec<IVec3> = shape.beds.iter().map(|p| world(*p)).collect();
     HousePlan {
-        profession,
+        template,
+        profession: template.profession(),
         center: IVec3::new(hx, hy, hz),
         facing,
-        bed: IVec3::new(bed_x, hy + 1, bed_z),
-        workstation: IVec3::new(ws_x, hy + 1, ws_z),
-        chest: IVec3::new(chest_x, hy + 1, chest_z),
+        door: world(shape.door),
+        bed: beds[0],
+        beds,
+        workstation: shape.workstation.map(world),
+        chest: world(shape.chest),
         spawn: Vec3::new(hx as f32 + 0.5, hy as f32 + 1.0, hz as f32 + 0.5),
     }
 }
@@ -1523,14 +2015,53 @@ pub fn chest_loot(seed: u64, pos: IVec3, registry: &ItemRegistry) -> Vec<ItemSta
 
 // ---- estado persistente e ativação (spawn sem duplicar) ----
 
+/// Índice de spawn da primeira casa. Casas ocupam
+/// `HOUSE_SPAWN_BASE + índice` (6–10 casas: 16–25) e o golem mora em
+/// [`GOLEM_SPAWN_INDEX`], fora do espaço de índices de casa — com
+/// mais de 4 casas, a chave antiga do golem (4) colidiria com a
+/// quinta casa.
+pub const HOUSE_SPAWN_BASE: u8 = 16;
+/// Índice de spawn do golem (um por vila), fora das casas.
+pub const GOLEM_SPAWN_INDEX: u8 = 255;
+
 /// O que já foi materializado da vila: quais aldeões/golem já nasceram
-/// (chave = região + índice; 4 = golem) e quais baús já tiveram o saque
+/// (chave = região + índice de spawn) e quais baús já tiveram o saque
 /// entregue. Persiste no save v11 — é o que impede aldeão duplicado ao
 /// sair/voltar e baú de saque reenchendo depois de esvaziado/quebrado.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct VillageState {
     pub spawned: HashSet<(i32, i32, u8)>,
     pub claimed_chests: HashSet<IVec3>,
+}
+
+impl VillageState {
+    /// Migra chaves do formato antigo (4 casas: índices 0–3, golem =
+    /// 4) para o espaço novo (casas 16–19, golem = 255). O código
+    /// novo nunca grava índice < 16, então a migração é idempotente
+    /// e sem ambiguidade, sem precisar subir a versão do save: quem
+    /// já nasceu continua marcado e não duplica, e o golem antigo
+    /// não bloqueia a quinta casa nem renasce.
+    pub fn migrate_legacy_spawn_keys(&mut self) {
+        let legacy: Vec<(i32, i32, u8)> = self
+            .spawned
+            .iter()
+            .copied()
+            .filter(|(_, _, index)| *index < HOUSE_SPAWN_BASE)
+            .collect();
+        for (rx, rz, index) in legacy {
+            self.spawned.remove(&(rx, rz, index));
+            let migrated = if index == 4 {
+                GOLEM_SPAWN_INDEX
+            } else if index < 4 {
+                HOUSE_SPAWN_BASE + index
+            } else {
+                // Índice 5–15 nunca existiu no formato antigo nem no
+                // novo: descarta em vez de inventar dono.
+                continue;
+            };
+            self.spawned.insert((rx, rz, migrated));
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1558,6 +2089,7 @@ pub fn activate_villages(
     registry: &ItemRegistry,
 ) -> ActivationReport {
     let mut report = ActivationReport::default();
+    state.migrate_legacy_spawn_keys();
     if world.dimension != Dimension::Overworld {
         return report;
     }
@@ -1593,7 +2125,8 @@ pub fn activate_villages(
                 }
             }
             for (i, house) in plan.houses.iter().enumerate() {
-                let key = (region.0, region.1, i as u8);
+                let index = HOUSE_SPAWN_BASE + i as u8;
+                let key = (region.0, region.1, index);
                 if state.spawned.contains(&key) {
                     continue;
                 }
@@ -1601,17 +2134,17 @@ pub fn activate_villages(
                     continue;
                 }
                 state.spawned.insert(key);
-                let id = entity_id(seed, region, i as u8);
+                let id = entity_id(seed, region, index);
                 if mobs.iter().any(|m| m.id == id) {
                     continue; // já existe (save restaurado): não duplica
                 }
                 let mut mob = Mob::new(MobKind::Villager, house.spawn, id);
                 mob.id = id;
                 mob.villager = Some(VillagerData::new(
-                    Some(house.profession),
+                    house.profession,
                     house.center,
                     house.bed,
-                    house.workstation,
+                    house.workstation.unwrap_or(house.center),
                     plan.center,
                 ));
                 mob.home_center = Some(plan.center);
@@ -1619,12 +2152,12 @@ pub fn activate_villages(
                 report.villagers_spawned += 1;
             }
             // Um golem por vila, na praça.
-            let key = (region.0, region.1, 4u8);
+            let key = (region.0, region.1, GOLEM_SPAWN_INDEX);
             if !state.spawned.contains(&key)
                 && world.contains_chunk(ChunkPos::from_world(plan.center.x, plan.center.z))
             {
                 state.spawned.insert(key);
-                let id = entity_id(seed, region, 4);
+                let id = entity_id(seed, region, GOLEM_SPAWN_INDEX);
                 if !mobs.iter().any(|m| m.id == id) {
                     let pos = Vec3::new(
                         plan.center.x as f32 + 2.5,
