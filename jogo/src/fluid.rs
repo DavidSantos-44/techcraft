@@ -19,7 +19,7 @@ use crate::block::{
     fluid_block, fluid_info, fluid_max_level, is_fluid, BlockId, FluidKind, COBBLESTONE, OBSIDIAN,
     STONE,
 };
-use crate::chunk::{ChunkPos, WORLD_HEIGHT};
+use crate::chunk::{ChunkPos, CHUNK_SIZE, WORLD_HEIGHT};
 use crate::item::{ItemId, ITEM_BUCKET, ITEM_LAVA_BUCKET, ITEM_WATER_BUCKET};
 use crate::math::IVec3;
 use crate::world::World;
@@ -90,7 +90,10 @@ impl FluidSystem {
             let Some(edge @ (from, to)) = self.blocked_edges.pop_front() else {
                 break;
             };
-            if !is_fluid(world.get_block(from)) {
+            if !Self::in_loaded_chunk(world, from) {
+                // Ausência do chunk não é prova de que o bloco virou ar.
+                self.blocked_edges.push_back(edge);
+            } else if !is_fluid(world.get_block(from)) {
                 self.blocked_index.remove(&edge);
             } else if world.chunk(to).is_some() {
                 self.blocked_index.remove(&edge);
@@ -104,6 +107,11 @@ impl FluidSystem {
     /// Avança o relógio de fluidos. Devolve as posições que mudaram
     /// (para remesh/redstone/apoio na casca).
     pub fn tick(&mut self, world: &mut World, dt: f32) -> Vec<IVec3> {
+        if crate::generation::river_lab_enabled() && world.dimension == crate::dimension::Dimension::Overworld {
+            let changed = self.advance::<true>(world, dt);
+            Self::relight_changes(world, &changed.light_positions);
+            return changed.edits;
+        }
         let changed = self.advance::<false>(world, dt);
         Self::relight_changes(world, &changed.edits);
         changed.edits
@@ -295,6 +303,24 @@ impl FluidSystem {
         // Fluido correndo precisa de sustento: fonte vizinha, fluido
         // acima (caindo) ou vizinho correndo mais forte.
         if level > 0 {
+            let (local_x, local_z) = (pos.x.rem_euclid(CHUNK_SIZE), pos.z.rem_euclid(CHUNK_SIZE));
+            if local_x == 0 || local_x == CHUNK_SIZE - 1 || local_z == 0 || local_z == CHUNK_SIZE - 1 {
+                let owner = ChunkPos::from_world(pos.x, pos.z);
+                let mut unknown_neighbor = false;
+                for d in DIRS4 {
+                    let side = pos + d;
+                    let target = ChunkPos::from_world(side.x, side.z);
+                    if target != owner && !world.contains_chunk(target) {
+                        self.remember_border(pos, target);
+                        unknown_neighbor = true;
+                    }
+                }
+                // Não secar, promover a fonte ou aumentar a corrente só
+                // porque um possível aporte deixou de estar carregado.
+                if unknown_neighbor {
+                    return;
+                }
+            }
             let above = world.get_block(IVec3::new(pos.x, pos.y + 1, pos.z));
             let fed_from_above = matches!(fluid_info(above), Some((k, _, _)) if k == kind);
             let mut best_neighbor: Option<u8> = None;

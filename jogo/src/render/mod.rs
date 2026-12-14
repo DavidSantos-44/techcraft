@@ -172,6 +172,13 @@ use shell_ui::{LoadingState, PendingAction, ShellScreen};
 
 const SEED: u64 = 20261212;
 const SAVE_PATH: &str = "mundo.dvxl";
+fn fallback_save_path() -> &'static Path {
+    if crate::generation::river_lab_enabled() {
+        Path::new("mundo-rio-lab.dvxl")
+    } else {
+        Path::new(SAVE_PATH)
+    }
+}
 /// Paleta do criativo: slot vazio da hotbar coloca este bloco sem consumir.
 /// Páginas da paleta do criativo (tecla V alterna): página 0 é a de
 /// construção de sempre; página 1 é a tech unificada, para testar a
@@ -6021,7 +6028,7 @@ impl App {
             .current_world
             .as_ref()
             .map(|entry| entry.save_path.clone())
-            .unwrap_or_else(|| Path::new(SAVE_PATH).to_path_buf());
+            .unwrap_or_else(|| fallback_save_path().to_path_buf());
         let player = save::PlayerSave::new(
             self.player.pos,
             self.player.yaw,
@@ -6118,7 +6125,7 @@ impl App {
             .current_world
             .as_ref()
             .map(|entry| entry.save_path.clone())
-            .unwrap_or_else(|| Path::new(SAVE_PATH).to_path_buf());
+            .unwrap_or_else(|| fallback_save_path().to_path_buf());
         if let Err(message) = self.load_save_from(&path) {
             self.show_error(
                 "NÃO DEU PARA CARREGAR",

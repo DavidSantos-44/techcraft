@@ -992,8 +992,21 @@ fn put(chunk: &mut Chunk, ox: i32, oz: i32, wx: i32, y: i32, wz: i32, id: BlockI
 /// Gera um chunk da dimensão pedida. A seed já vem derivada da seed
 /// base (ver `Dimension::seed_for`); a função é pura em (dimensão,
 /// seed, posição), então as threads de geração usam sem sincronização.
+// A opção é fixa durante o processo: geração síncrona, workers,
+// iluminação dos fluidos e seleção de saves nunca divergem no modo.
+pub(crate) fn river_lab_enabled() -> bool {
+    #[cfg(feature = "river-lab")]
+    {
+        static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ENABLED.get_or_init(|| std::env::var("TECHCRAFT_RIO_LAB").as_deref() == Ok("1"))
+    }
+    #[cfg(not(feature = "river-lab"))]
+    false
+}
+
 pub fn generate_chunk_for(dimension: Dimension, seed: u64, pos: ChunkPos) -> Chunk {
     match dimension {
+        Dimension::Overworld if river_lab_enabled() => generate_chunk_with_river_flow(seed, pos),
         Dimension::Overworld => generate_chunk(seed, pos),
         Dimension::Infernal => generate_infernal_chunk(seed, pos),
         Dimension::Final => generate_final_chunk(seed, pos),

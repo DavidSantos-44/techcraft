@@ -24,7 +24,13 @@ use crate::shell::{
 
 /// Pasta dos mundos, ao lado de onde o jogo foi aberto. Cada mundo é
 /// uma subpasta com `mundo.dvxl` + `meta.cfg`.
-pub(super) const WORLDS_DIR: &str = "mundos";
+fn worlds_dir() -> &'static Path {
+    if crate::generation::river_lab_enabled() {
+        Path::new("mundos-rio-lab")
+    } else {
+        Path::new("mundos")
+    }
+}
 /// Configurações persistidas (preset, raio, áudio, mouse, FOV,
 /// dificuldade). O `audio.cfg` antigo continua sendo lido na primeira
 /// vez e mantido em sincronia.
@@ -70,14 +76,17 @@ impl App {
     /// aplica tudo e lista os mundos. Nunca trava sem save: a tela
     /// inicial abre com "Jogar" desabilitado e "Novo mundo" pronto.
     pub(super) fn init_shell(&mut self) {
-        match ensure_legacy_migrated(Path::new(WORLDS_DIR), Path::new(SAVE_PATH)) {
-            Ok(Some(entry)) => println!(
-                "Save antigo migrado (copiado, original preservado): {} em {}",
-                entry.name,
-                entry.save_path.display()
-            ),
-            Ok(None) => {}
-            Err(e) => eprintln!("Migracao do save antigo falhou (original intacto): {e}"),
+        let river_lab = crate::generation::river_lab_enabled();
+        if !river_lab {
+            match ensure_legacy_migrated(worlds_dir(), Path::new(SAVE_PATH)) {
+                Ok(Some(entry)) => println!(
+                    "Save antigo migrado (copiado, original preservado): {} em {}",
+                    entry.name,
+                    entry.save_path.display()
+                ),
+                Ok(None) => {}
+                Err(e) => eprintln!("Migracao do save antigo falhou (original intacto): {e}"),
+            }
         }
         if Path::new(SETTINGS_PATH).exists() {
             self.settings = Settings::load(Path::new(SETTINGS_PATH));
@@ -89,7 +98,9 @@ impl App {
         self.apply_settings(false);
         // Atualizador: consulta o manifesto em fundo (sem travar a
         // abertura); sem release/rede, o jogo segue na versão atual.
-        self.updater = crate::updater::UpdateInbox::new(crate::updater::check_in_background());
+        if !river_lab {
+            self.updater = crate::updater::UpdateInbox::new(crate::updater::check_in_background());
+        }
         // Dados vanilla (lang/receitas) assados em fundo uma vez.
         std::thread::spawn(|| {
             let _ = crate::vanilla_data::global();
@@ -100,7 +111,7 @@ impl App {
     }
 
     pub(super) fn refresh_worlds(&mut self) {
-        self.worlds = list_worlds(Path::new(WORLDS_DIR));
+        self.worlds = list_worlds(worlds_dir());
         if self.world_selected >= self.worlds.len() {
             self.world_selected = self.worlds.len().saturating_sub(1);
         }
@@ -633,7 +644,7 @@ impl App {
         };
         let seed = parse_seed(&self.create_seed, entropy_seed());
         match crate::shell::create_world_entry(
-            Path::new(WORLDS_DIR),
+            worlds_dir(),
             &name,
             seed,
             self.create_mode.name(),
@@ -768,7 +779,7 @@ impl App {
             }
             ButtonId::ConfirmDelete => {
                 if let Some(entry) = self.worlds.get(self.world_selected).cloned() {
-                    match delete_world(Path::new(WORLDS_DIR), &entry.slug) {
+                    match delete_world(worlds_dir(), &entry.slug) {
                         Ok(true) => println!("Mundo apagado: {}", entry.name),
                         Ok(false) => println!("Mundo nao apagado: {}", entry.name),
                         Err(e) => eprintln!("Falha ao apagar mundo: {e}"),
