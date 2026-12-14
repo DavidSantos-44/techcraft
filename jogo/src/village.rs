@@ -46,7 +46,7 @@ use crate::block::{
     STONE_SLAB_BOTTOM,
     TORCH, WATER, WHEAT_0, WOOL, WOOD_SLAB_BOTTOM,
 };
-use crate::chunk::{Chunk, ChunkPos, CHUNK_SIZE};
+use crate::chunk::{Chunk, ChunkPos, CHUNK_SIZE, WORLD_HEIGHT};
 use crate::dimension::Dimension;
 use crate::biome::{biome_at, Biome};
 use crate::generation::{terrain_height, water_body_at, SEA_LEVEL};
@@ -2116,7 +2116,11 @@ fn has_legacy_village_refs(seed: u64, state: &VillageState, mobs: &[Mob]) -> boo
 /// distinção que faltava quando o destino já estava editado: plano
 /// não garante bloco em chunk gravado.
 fn saved_block(world: &World, pos: IVec3) -> Option<BlockId> {
-    world.is_resident(pos).then(|| world.get_block(pos))
+    // Consulta local, sem depender de `World::is_resident` (água #20):
+    // esta frente compila isolada sobre a main.
+    ((0..WORLD_HEIGHT).contains(&pos.y)
+        && world.chunk(ChunkPos::from_world(pos.x, pos.z)).is_some())
+    .then(|| world.get_block(pos))
 }
 
 /// Cama de destino utilizável: chunk ausente regenera a cama do
