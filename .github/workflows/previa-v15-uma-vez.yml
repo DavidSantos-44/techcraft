@@ -1,0 +1,78 @@
+name: Prévia TechCraft - desempenho ea571c1
+on:
+  push:
+    branches: ['dot/roda-previa-v15']
+    paths: ['.github/workflows/previa-v15-uma-vez.yml']
+permissions:
+  contents: read
+jobs:
+  previa:
+    if: >-
+      github.repository == 'DavidSantos-44/techcraft' && github.event.head_commit.message == 'CI: gera uma previa isolada da v15 ea571c1'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Validar SHA antes de buscar código
+        id: alvo
+        shell: pwsh
+        env:
+          PREVIEW_INPUT: 'ea571c1b9918ffe9a9d9413aeefa7d990b93ed53'
+        run: |
+          $sha = $env:PREVIEW_INPUT
+          if ($sha -cnotmatch '\A[0-9a-f]{40}\z') {
+            throw 'Informe o SHA completo em hexadecimal minúsculo.'
+          }
+          "sha=$sha" >> $env:GITHUB_OUTPUT
+          "curto=$($sha.Substring(0, 7))" >> $env:GITHUB_OUTPUT
+
+      - name: Checkout no SHA explícito
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.alvo.outputs.sha }}
+          persist-credentials: false
+
+      - name: Conferir o commit e configurar Rust estável
+        shell: pwsh
+        env:
+          PREVIEW_SHA: ${{ steps.alvo.outputs.sha }}
+        run: |
+          $atual = (git rev-parse HEAD).Trim()
+          if ($atual -cne $env:PREVIEW_SHA) { throw "Checkout inesperado: $atual" }
+          rustup toolchain install stable --profile minimal
+
+      - name: Compilar prévia Windows (render + áudio)
+        working-directory: jogo
+        run: cargo +stable build --locked --release --features render,audio
+
+      - name: Preparar EXE, manifesto e configuração offline
+        shell: pwsh
+        env:
+          PREVIEW_SHA: ${{ steps.alvo.outputs.sha }}
+          PREVIEW_SHORT: ${{ steps.alvo.outputs.curto }}
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'techcraft-previa'
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          $nome = "techcraft-previa-$env:PREVIEW_SHORT.exe"
+          $caminho = Join-Path $dir $nome
+          Copy-Item -LiteralPath 'jogo/target/release/jogo-voxel-david.exe' -Destination $caminho
+          'off' | Set-Content -Encoding ascii (Join-Path $dir 'atualizador.txt')
+          $exe = Get-Item -LiteralPath $caminho
+          [ordered]@{
+            tipo = 'previa-manual'
+            commit = $env:PREVIEW_SHA
+            arquivo = $exe.Name
+            sha256 = (Get-FileHash -LiteralPath $caminho -Algorithm SHA256).Hash.ToLowerInvariant()
+            size = $exe.Length
+            instrucoes = 'Teste em pasta e mundo separados, sem rede. Não substitui o EXE principal.'
+          } | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $dir 'previa-manifesto.json')
+
+      - name: Guardar artefato por três dias (sem tag ou release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: techcraft-previa-${{ steps.alvo.outputs.sha }}
+          path: |
+            ${{ runner.temp }}/techcraft-previa/techcraft-previa-${{ steps.alvo.outputs.curto }}.exe
+            ${{ runner.temp }}/techcraft-previa/previa-manifesto.json
+            ${{ runner.temp }}/techcraft-previa/atualizador.txt
+          retention-days: 3
+          if-no-files-found: error
