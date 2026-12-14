@@ -16,6 +16,8 @@ path = "src/main.rs"
 
 [features]
 default = []
+# Candidato da #12: precisa também de TECHCRAFT_RIO_LAB=1 em runtime.
+river-lab = []
 # Janela + GPU. O núcleo (mundo, física, meshing, save) não depende disto,
 # então `cargo test` roda rápido e sem GPU em qualquer máquina.
 render = ["dep:winit", "dep:wgpu", "dep:bytemuck", "dep:pollster"]

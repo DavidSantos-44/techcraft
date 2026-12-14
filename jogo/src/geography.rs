@@ -966,6 +966,27 @@ pub fn water_body_at(seed: u64, x: i32, z: i32) -> Option<Biome> {
 
 /// Rios traçados que alcançam a região (prévia/teste): caminhos
 /// completos com nascente, curso e foz, para conferir a bacia.
+/// Marcos de curso no retângulo absoluto inclusivo. Consulta cada
+/// bacia uma vez e copia só os marcos na janela, não os traçados completos.
+pub(crate) fn river_points_in(
+    seed: u64,
+    (xmin, xmax, zmin, zmax): (i32, i32, i32, i32),
+) -> Vec<RiverPoint> {
+    let first = |v: i32| ((v.div_euclid(RIVER_TILE) * RIVER_TILE) + RIVER_TILE / 2).div_euclid(BASIN_CELL) - 3;
+    let last = |v: i32| first(v) + 6;
+    let mut out = Vec::new();
+    for bz in first(zmin)..=last(zmax) {
+        for bx in first(xmin)..=last(xmax) {
+            let paths = basin_paths(seed, bx, bz);
+            out.extend(paths.iter().flat_map(|r| &r.points).copied().filter(|p| {
+                (xmin..=xmax).contains(&(p.x.floor() as i32))
+                    && (zmin..=zmax).contains(&(p.z.floor() as i32))
+            }));
+        }
+    }
+    out
+}
+
 pub fn rivers_near(seed: u64, x: i32, z: i32) -> Vec<RiverPath> {
     regional_paths(
         seed,

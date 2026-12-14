@@ -19,13 +19,20 @@ use crate::block::{
     fluid_block, fluid_info, fluid_max_level, is_fluid, BlockId, FluidKind, COBBLESTONE, OBSIDIAN,
     STONE,
 };
-use crate::chunk::{ChunkPos, WORLD_HEIGHT};
+use crate::chunk::{ChunkPos, CHUNK_SIZE, WORLD_HEIGHT};
 use crate::item::{ItemId, ITEM_BUCKET, ITEM_LAVA_BUCKET, ITEM_WATER_BUCKET};
 use crate::math::IVec3;
 use crate::world::World;
 
 /// Teto de posições de fluido processadas por tick de jogo (0,05 s).
 pub const FLUID_BUDGET_PER_TICK: usize = 256;
+
+#[derive(Default)]
+struct TickChanges {
+    edits: Vec<IVec3>,
+    light_positions: Vec<IVec3>,
+}
+
 const WATER_DELAY_TICKS: u64 = 5; // 0,25 s
 const LAVA_DELAY_TICKS: u64 = 30; // 1,5 s
 const BLOCKED_EDGE_BUDGET: usize = 16;
@@ -83,7 +90,10 @@ impl FluidSystem {
             let Some(edge @ (from, to)) = self.blocked_edges.pop_front() else {
                 break;
             };
-            if !is_fluid(world.get_block(from)) {
+            if !Self::in_loaded_chunk(world, from) {
+                // Ausência do chunk não é prova de que o bloco virou ar.
+                self.blocked_edges.push_back(edge);
+            } else if !is_fluid(world.get_block(from)) {
                 self.blocked_index.remove(&edge);
             } else if world.chunk(to).is_some() {
                 self.blocked_index.remove(&edge);
@@ -97,8 +107,53 @@ impl FluidSystem {
     /// Avança o relógio de fluidos. Devolve as posições que mudaram
     /// (para remesh/redstone/apoio na casca).
     pub fn tick(&mut self, world: &mut World, dt: f32) -> Vec<IVec3> {
+        if crate::generation::river_lab_enabled() && world.dimension == crate::dimension::Dimension::Overworld {
+            let changed = self.advance::<true>(world, dt);
+            Self::relight_changes(world, &changed.light_positions);
+            return changed.edits;
+        }
+        let changed = self.advance::<false>(world, dt);
+        Self::relight_changes(world, &changed.edits);
+        changed.edits
+    }
+
+    /// Instrumentação A/B: mede as mesmas duas etapas do tick normal,
+    /// sem ligar temporizadores no jogo ou alterar a ordem do trabalho.
+    #[doc(hidden)]
+    pub fn tick_profiled(
+        &mut self,
+        world: &mut World,
+        dt: f32,
+        class_filter: bool,
+    ) -> (Vec<IVec3>, std::time::Duration, std::time::Duration, bool) {
+        self.tick_profiled_scoped(world, dt, class_filter, true)
+    }
+
+    #[doc(hidden)]
+    pub fn tick_profiled_scoped(
+        &mut self,
+        world: &mut World,
+        dt: f32,
+        class_filter: bool,
+        only_changed_light: bool,
+    ) -> (Vec<IVec3>, std::time::Duration, std::time::Duration, bool) {
+        let t = std::time::Instant::now();
+        let changed = if class_filter { self.advance::<true>(world, dt) } else { self.advance::<false>(world, dt) };
+        let simulation = t.elapsed();
+        let t = std::time::Instant::now();
+        let needs_light = if !class_filter { &changed.edits }
+        else if only_changed_light || changed.light_positions.is_empty() { &changed.light_positions }
+        else { &changed.edits };
+        let relit = !needs_light.is_empty();
+        if relit {
+            Self::relight_changes(world, needs_light);
+        }
+        (changed.edits, simulation, t.elapsed(), relit)
+    }
+
+    fn advance<const FILTER: bool>(&mut self, world: &mut World, dt: f32) -> TickChanges {
         self.accumulator += dt.min(0.25);
-        let mut changed = Vec::new();
+        let mut changed = TickChanges::default();
         while self.accumulator >= 0.05 {
             self.accumulator -= 0.05;
             self.tick_count += 1;
@@ -115,14 +170,18 @@ impl FluidSystem {
                     continue;
                 }
                 self.queued.remove(&pos);
-                self.update_cell(world, pos, &mut changed);
+                self.update_cell::<FILTER>(world, pos, &mut changed);
             }
         }
+        changed
+    }
+
+    fn relight_changes(world: &mut World, changed: &[IVec3]) {
         // Religa uma vez só os chunks que mudaram (+ vizinhos), em vez
         // de religar a cada célula espalhada.
         if !changed.is_empty() {
             let mut positions = Vec::new();
-            for pos in &changed {
+            for pos in changed {
                 let cp = crate::chunk::ChunkPos::from_world(pos.x, pos.z);
                 for p in [
                     cp,
@@ -138,10 +197,9 @@ impl FluidSystem {
             }
             world.relight_positions(&positions);
         }
-        changed
     }
 
-    fn set(&mut self, world: &mut World, pos: IVec3, id: BlockId, changed: &mut Vec<IVec3>) {
+    fn set<const FILTER: bool>(&mut self, world: &mut World, pos: IVec3, id: BlockId, changed: &mut TickChanges) {
         if !Self::in_loaded_chunk(world, pos) {
             return;
         }
@@ -150,7 +208,27 @@ impl FluidSystem {
             return;
         }
         world.set_block_quiet(pos, id);
-        changed.push(pos);
+        if FILTER {
+            // Mesmo critério canônico usado pelo iluminador, não regra
+            // baseada num nome/ID: ex. água 1 e 2 têm a mesma classe.
+            let table = crate::chunk::class_table();
+            let old = crate::chunk::classify(table, previous);
+            let new = crate::chunk::classify(table, id);
+            if old != new {
+                // Céu direto (15) não atenua, enquanto o destino fica
+                // não opaco. A luz de bloco só continuaria preta se
+                // nenhum vizinho conseguir vencer a menor atenuação.
+                let min_attenuation = old.light_attenuation.min(new.light_attenuation).max(1);
+                let stays_lit = !old.opaque
+                    && !new.opaque
+                    && old.emission == 0
+                    && new.emission == 0
+                    && world.get_light(pos) == (crate::light::MAX_LIGHT, 0)
+                    && DIRS6.into_iter().all(|d| world.get_light(pos + d).1 <= min_attenuation);
+                if !stays_lit { changed.light_positions.push(pos); }
+            }
+        }
+        changed.edits.push(pos);
 
         let new_fluid = fluid_info(id);
         let delay = match new_fluid.or_else(|| fluid_info(previous)) {
@@ -186,7 +264,7 @@ impl FluidSystem {
         (support && next <= fluid_max_level(kind)).then_some(next)
     }
 
-    fn update_cell(&mut self, world: &mut World, pos: IVec3, changed: &mut Vec<IVec3>) {
+    fn update_cell<const FILTER: bool>(&mut self, world: &mut World, pos: IVec3, changed: &mut TickChanges) {
         let id = world.get_block(pos);
         // notify() já acorda os vizinhos da edição. Não reenfileire os
         // mesmos vizinhos toda vez que uma posição seca é inspecionada.
@@ -196,7 +274,7 @@ impl FluidSystem {
 
         // Água na dimensão infernal evapora (clássico): some no tick.
         if kind == FluidKind::Water && world.dimension.water_evaporates() {
-            self.set(world, pos, BlockId::AIR, changed);
+            self.set::<FILTER>(world, pos, BlockId::AIR, changed);
             return;
         }
         // Interação água × lava (clássico).
@@ -217,7 +295,7 @@ impl FluidSystem {
                 } else {
                     COBBLESTONE
                 };
-                self.set(world, pos, result, changed);
+                self.set::<FILTER>(world, pos, result, changed);
                 return;
             }
         }
@@ -225,6 +303,24 @@ impl FluidSystem {
         // Fluido correndo precisa de sustento: fonte vizinha, fluido
         // acima (caindo) ou vizinho correndo mais forte.
         if level > 0 {
+            let (local_x, local_z) = (pos.x.rem_euclid(CHUNK_SIZE), pos.z.rem_euclid(CHUNK_SIZE));
+            if local_x == 0 || local_x == CHUNK_SIZE - 1 || local_z == 0 || local_z == CHUNK_SIZE - 1 {
+                let owner = ChunkPos::from_world(pos.x, pos.z);
+                let mut unknown_neighbor = false;
+                for d in DIRS4 {
+                    let side = pos + d;
+                    let target = ChunkPos::from_world(side.x, side.z);
+                    if target != owner && !world.contains_chunk(target) {
+                        self.remember_border(pos, target);
+                        unknown_neighbor = true;
+                    }
+                }
+                // Não secar, promover a fonte ou aumentar a corrente só
+                // porque um possível aporte deixou de estar carregado.
+                if unknown_neighbor {
+                    return;
+                }
+            }
             let above = world.get_block(IVec3::new(pos.x, pos.y + 1, pos.z));
             let fed_from_above = matches!(fluid_info(above), Some((k, _, _)) if k == kind);
             let mut best_neighbor: Option<u8> = None;
@@ -252,27 +348,27 @@ impl FluidSystem {
                         Some((FluidKind::Water, 0, _))
                     ))
             {
-                self.set(world, pos, fluid_block(kind, 0, false), changed);
+                self.set::<FILTER>(world, pos, fluid_block(kind, 0, false), changed);
                 return;
             }
             if !fed_from_above {
                 match best_neighbor {
                     None => {
                         // Sem sustento: seca.
-                        self.set(world, pos, BlockId::AIR, changed);
+                        self.set::<FILTER>(world, pos, BlockId::AIR, changed);
                         return;
                     }
                     Some(best) => {
                         let desired = best;
                         if desired != level || falling {
-                            self.set(world, pos, fluid_block(kind, desired, false), changed);
+                            self.set::<FILTER>(world, pos, fluid_block(kind, desired, false), changed);
                             return;
                         }
                     }
                 }
             } else if !falling {
                 // Alimentado de cima vira "caindo" forte.
-                self.set(world, pos, fluid_block(kind, 1, true), changed);
+                self.set::<FILTER>(world, pos, fluid_block(kind, 1, true), changed);
                 return;
             }
         }
@@ -281,7 +377,7 @@ impl FluidSystem {
         let below = IVec3::new(pos.x, pos.y - 1, pos.z);
         let below_id = world.get_block(below);
         if below_id.is_air() && Self::in_loaded_chunk(world, below) {
-            self.set(world, below, fluid_block(kind, 1, true), changed);
+            self.set::<FILTER>(world, below, fluid_block(kind, 1, true), changed);
             return;
         }
         // Água caindo sobre lava (e vice-versa) resolve na célula de
@@ -302,12 +398,12 @@ impl FluidSystem {
             }
             let side_id = world.get_block(side);
             if side_id.is_air() {
-                self.set(world, side, fluid_block(kind, next_level, false), changed);
+                self.set::<FILTER>(world, side, fluid_block(kind, next_level, false), changed);
             } else if let Some((k, l, _)) = fluid_info(side_id) {
                 if k != kind {
                     self.enqueue(side, 0); // interação resolve lá
                 } else if l > next_level && l > 0 {
-                    self.set(world, side, fluid_block(kind, next_level, false), changed);
+                    self.set::<FILTER>(world, side, fluid_block(kind, next_level, false), changed);
                 }
             }
         }
