@@ -2369,12 +2369,18 @@ impl App {
                 None
             };
             let t = Instant::now();
+            // Residência da borda por máscara local u16 (8 consultas
+            // de chunk vizinho), não uma consulta ao mapa por célula
+            // de borda — 17.408/snapshot custavam ~0,44 ms de P50 na
+            // captura (revisão do PR #20); a malha sai idêntica.
+            let resident_mask =
+                crate::meshing::resident_mask(pos, |p| self.world.chunk(p).is_some());
             let snapshot = ChunkSnapshot::capture_tinted_resident(
                 chunk,
                 |p| self.world.get_block(p),
                 |p| self.world.get_light(p),
                 tint_seed,
-                |p| self.world.is_resident(p),
+                |p| crate::meshing::mask_is_resident(resident_mask, pos, p),
             );
             let seq = self.mesh_version.get(&pos).copied().unwrap_or(0);
             self.meshing

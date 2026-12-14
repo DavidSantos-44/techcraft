@@ -32,16 +32,95 @@ use crate::chunk::{
     class_table, classify, Chunk, ChunkPos, SectionSummary, CHUNK_SIZE, SECTION_HEIGHT,
     SECTION_VOLUME, SECTIONS_PER_CHUNK, WORLD_HEIGHT,
 };
-use crate::block::{fluid_info, is_cross_plant, is_leaves, is_water, GRASS};
+use crate::block::{fluid_height, fluid_info, is_cross_plant, is_leaves, is_water, GRASS};
 
-/// Mesmo fluido (fonte, correndo ou caindo): a face entre eles é
-/// interna e nunca desenha — IDs diferentes faziam fonte×fluxo
-/// desenhar a face escura dentro da água.
+/// Mesmo fluido (fonte, correndo ou caindo): a parte da face entre
+/// eles que os dois compartilham é interna e nunca desenha — IDs
+/// diferentes faziam fonte×fluxo desenhar a face escura dentro da
+/// água. Só a faixa exposta do desnível entre topos de alturas
+/// diferentes desenha (ver `push_fluid_step_face`): suprimir a face
+/// inteira deixava uma fresta de 0,107 bloco entre nível 1 e 2.
 fn same_fluid(a: BlockId, b: BlockId) -> bool {
     match (fluid_info(a), fluid_info(b)) {
         (Some((ka, _, _)), Some((kb, _, _))) => ka == kb,
         _ => false,
     }
+}
+
+/// Topo visual do fluido dentro da célula, como a malha o desenha:
+/// correndo/caindo têm a caixa de forma em `fluid_height`; a fonte
+/// é cubo cheio no greedy, topo em 1,0.
+fn fluid_visual_top(id: BlockId) -> Option<f32> {
+    let (_, level, _) = fluid_info(id)?;
+    if level == 0 {
+        Some(1.0)
+    } else {
+        fluid_height(id)
+    }
+}
+
+/// Fecha só a faixa exposta do desnível entre dois voxels do mesmo
+/// fluido vizinhos na horizontal: face lateral parcial de
+/// `bottom` (topo do vizinho mais baixo) a `top` (topo próprio),
+/// na célula de mundo `cell`, sem desenhar a parte submersa/
+/// compartilhada. Níveis iguais não chamam isto (topos iguais).
+#[allow(clippy::too_many_arguments)]
+fn push_fluid_step_face(
+    mesh: &mut Mesh,
+    registry: &BlockRegistry,
+    id: BlockId,
+    cell: [i32; 3],
+    axis: usize,
+    sign: i32,
+    bottom: f32,
+    top: f32,
+    light: [f32; 2],
+    tint: [u8; 3],
+) {
+    // Mesmos cantos/winding das laterais de `push_shape_box`.
+    let corners: [[f32; 3]; 4] = match (axis, sign) {
+        (0, 1) => [[1.0, bottom, 1.0], [1.0, bottom, 0.0], [1.0, top, 0.0], [1.0, top, 1.0]],
+        (0, _) => [[0.0, bottom, 0.0], [0.0, bottom, 1.0], [0.0, top, 1.0], [0.0, top, 0.0]],
+        (2, 1) => [[0.0, bottom, 1.0], [1.0, bottom, 1.0], [1.0, top, 1.0], [0.0, top, 1.0]],
+        _ => [[1.0, bottom, 0.0], [0.0, bottom, 0.0], [0.0, top, 0.0], [1.0, top, 0.0]],
+    };
+    let def = registry.get(id);
+    let s = shade(axis, sign);
+    let (vertices, indices) = if def.alpha < 1.0 {
+        (&mut mesh.transparent_vertices, &mut mesh.transparent_indices)
+    } else {
+        (&mut mesh.vertices, &mut mesh.indices)
+    };
+    let base = vertices.len() as u32;
+    for corner in corners {
+        let uv = if axis == 0 {
+            [corner[2], 1.0 - corner[1]]
+        } else {
+            [corner[0], 1.0 - corner[1]]
+        };
+        vertices.push(Vertex {
+            position: [
+                cell[0] as f32 + corner[0],
+                cell[1] as f32 + corner[1],
+                cell[2] as f32 + corner[2],
+            ],
+            normal: {
+                let mut n = [0.0f32; 3];
+                n[axis] = sign as f32;
+                n
+            },
+            color: [
+                s * tint[0] as f32 / 32.0,
+                s * tint[1] as f32 / 32.0,
+                s * tint[2] as f32 / 32.0,
+                def.alpha,
+            ],
+            uv,
+            tile: def.face_tile(0) as u32,
+            light,
+        });
+    }
+    indices.extend([0, 1, 2, 0, 2, 3].iter().map(|i| base + i));
 }
 use crate::math::IVec3;
 use crate::vanilla_model::{BakedQuad, ModelBake};
@@ -350,6 +429,43 @@ pub fn mesh_chunk_sections<F: Fn(IVec3) -> BlockId, G: Fn(IVec3) -> (u8, u8)>(
             mesh_impl(chunk.pos, registry, &get, &light, y0, y0 + SECTION_HEIGHT, &tint, global_models(), Some(chunk.section_summaries()))
         })
         .collect()
+}
+
+/// Máscara de residência 3×3 ao redor de `pos` para a captura do
+/// snapshot: bit `(dz+1)*3 + (dx+1)` por chunk vizinho, centro
+/// sempre ligado (o chunk capturado existe). São só 8 consultas —
+/// uma por vizinho — em vez de uma por célula de borda (17.408 por
+/// snapshot, medido na revisão do PR #20: P50 da captura
+/// 0,64 → 1,08 ms com a consulta por célula; com a máscara volta a
+/// ~0,74 ms e a malha sai idêntica).
+pub fn resident_mask<F: Fn(ChunkPos) -> bool>(pos: ChunkPos, resident: F) -> u16 {
+    let mut mask = 1u16 << 4;
+    for dz in -1..=1 {
+        for dx in -1..=1 {
+            if (dx, dz) != (0, 0) && resident(pos.offset(dx, dz)) {
+                mask |= 1 << ((dz + 1) * 3 + (dx + 1));
+            }
+        }
+    }
+    mask
+}
+
+/// A posição de mundo `p` está num chunk residente segundo a
+/// máscara de `resident_mask` ao redor de `pos`? Mesmo resultado de
+/// `World::is_resident` para a borda do snapshot (y fora do mundo
+/// ou além dos 3×3 conta como ausente), lendo só o bit do quadrante
+/// X/Z — sem consultar o mapa de chunks por célula.
+pub fn mask_is_resident(mask: u16, pos: ChunkPos, p: IVec3) -> bool {
+    if !(0..WORLD_HEIGHT).contains(&p.y) {
+        return false;
+    }
+    let (ox, oz) = pos.origin();
+    let dx = (p.x - ox).div_euclid(CHUNK_SIZE);
+    let dz = (p.z - oz).div_euclid(CHUNK_SIZE);
+    if !(-1..=1).contains(&dx) || !(-1..=1).contains(&dz) {
+        return false;
+    }
+    mask & (1 << ((dz + 1) * 3 + (dx + 1))) != 0
 }
 
 /// Snapshot de um chunk com borda de 1 bloco ao redor (18×256×18 de
@@ -773,13 +889,52 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                         n[axis] += sign;
                         let nid = get(n);
                         let ndef = classify(table, nid);
+                        // Mesmo fluido: a parte compartilhada da face é
+                        // interna, mas a faixa exposta do desnível
+                        // (fonte de topo 1,0 contra fluxo mais baixo)
+                        // fecha com face parcial — sem ela sobra fresta
+                        // entre os topos. Topos iguais: nada desenha,
+                        // inclusive na borda espelhada de vizinho ausente
+                        // (mesmo ID, mesmo topo: sem parede de malha).
+                        if same_fluid(id, nid) {
+                            if axis != 1 {
+                                if let (Some(own_top), Some(neighbor_top)) =
+                                    (fluid_visual_top(id), fluid_visual_top(nid))
+                                {
+                                    if own_top > neighbor_top {
+                                        let (sky, mut block) = light_at(n);
+                                        block = block.max(classify(table, id).emission);
+                                        let tint = match tint_grid {
+                                            Some(grid) => grid.tint(
+                                                id,
+                                                axis,
+                                                sign,
+                                                ox + c[0],
+                                                c[1],
+                                                oz + c[2],
+                                            ),
+                                            None => [32, 32, 32],
+                                        };
+                                        push_fluid_step_face(
+                                            &mut mesh,
+                                            registry,
+                                            id,
+                                            [ox + c[0], c[1], oz + c[2]],
+                                            axis,
+                                            sign,
+                                            neighbor_top,
+                                            own_top,
+                                            [light_curve(sky), light_curve(block)],
+                                            tint,
+                                        );
+                                    }
+                                }
+                            }
+                            continue;
+                        }
                         // Oculta se o vizinho é opaco, ou se é o mesmo bloco
-                        // translúcido (vidro com vidro, folhas com folhas,
-                        // água com água).
-                        if ndef.opaque
-                            || (nid == id && !classify(table, id).opaque)
-                            || same_fluid(id, nid)
-                        {
+                        // translúcido (vidro com vidro, folhas com folhas).
+                        if ndef.opaque || (nid == id && !classify(table, id).opaque) {
                             continue;
                         }
                         // AO por canto: olha os 3 blocos ao redor de cada
@@ -1260,7 +1415,35 @@ fn push_shape_box<F: Fn([i32; 3]) -> BlockId>(
             let mut n = local;
             n[axis] += sign;
             let nid = get_local(n);
-            if nid == id || registry.get(nid).opaque || same_fluid(id, nid) {
+            // Mesmo fluido na horizontal: só a faixa exposta do
+            // desnível desenha (topo próprio acima do topo do
+            // vizinho); a parte compartilhada continua interna e
+            // níveis iguais não ganham face. Na vertical e contra
+            // topo igual/mais alto, nada — como antes.
+            if same_fluid(id, nid) {
+                if axis != 1 {
+                    if let (Some(own_top), Some(neighbor_top)) =
+                        (fluid_visual_top(id), fluid_visual_top(nid))
+                    {
+                        if own_top > neighbor_top {
+                            push_fluid_step_face(
+                                mesh,
+                                registry,
+                                id,
+                                cell,
+                                axis,
+                                sign,
+                                neighbor_top,
+                                own_top,
+                                light,
+                                biome_tint,
+                            );
+                        }
+                    }
+                }
+                continue;
+            }
+            if nid == id || registry.get(nid).opaque {
                 continue;
             }
         }

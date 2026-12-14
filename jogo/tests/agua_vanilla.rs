@@ -10,7 +10,9 @@ use jogo_voxel::block::{
 use jogo_voxel::chunk::{Chunk, ChunkPos};
 use jogo_voxel::fluid::FluidSystem;
 use jogo_voxel::math::IVec3;
-use jogo_voxel::meshing::{mesh_snapshot, ChunkSnapshot};
+use jogo_voxel::meshing::{
+    mask_is_resident, mesh_snapshot, mesh_snapshot_sections, resident_mask, ChunkSnapshot, Mesh,
+};
 use jogo_voxel::world::World;
 
 /// Chão de pedra em y=40 nos chunks -2..=2, ar acima.
@@ -456,4 +458,230 @@ fn fronteira_fonte_encostada_em_fonte_ativa_acorda() {
     run(&mut world, &mut fluids, 30);
     assert_eq!(world.get_block(IVec3::new(16, 41, 8)), OBSIDIAN);
     assert_eq!(world.get_block(IVec3::new(15, 41, 8)), LAVA);
+}
+
+/// Quads transparentes como (normal, min, max) dos vértices.
+fn quads_transparentes(mesh: &Mesh) -> Vec<([f32; 3], [f32; 3], [f32; 3])> {
+    mesh.transparent_indices
+        .chunks(6)
+        .map(|quad| {
+            let mut min = [f32::MAX; 3];
+            let mut max = [f32::MIN; 3];
+            for &idx in quad {
+                let p = mesh.transparent_vertices[idx as usize].position;
+                for a in 0..3 {
+                    min[a] = min[a].min(p[a]);
+                    max[a] = max[a].max(p[a]);
+                }
+            }
+            (mesh.transparent_vertices[quad[0] as usize].normal, min, max)
+        })
+        .collect()
+}
+
+/// Malha de um chunk (0,0) com chão de pedra em y=40 e os blocos
+/// dados, capturada pelo caminho residente de produção.
+fn malha_com(blocos: &[(i32, i32, i32, jogo_voxel::block::BlockId)]) -> Mesh {
+    let mut world = World::new(7);
+    let mut chunk = chunk_chao(ChunkPos::new(0, 0));
+    for &(x, y, z, id) in blocos {
+        chunk.set(x, y, z, id);
+    }
+    world.insert_chunk(chunk);
+    let chunk = world.chunk(ChunkPos::new(0, 0)).unwrap();
+    let snap = ChunkSnapshot::capture_resident(
+        chunk,
+        |p| world.get_block(p),
+        |p| world.get_light(p),
+        |p| world.is_resident(p),
+    );
+    mesh_snapshot(&snap, &world.registry)
+}
+
+#[test]
+fn malha_fecha_so_a_faixa_exposta_do_desnivel_entre_niveis() {
+    // Caso exato da revisão (PR #20, 1aaf75d): (6,41,8) nível 1 e
+    // (7,41,8) nível 2. Topos em 41,875 e 41,767857; sem face na
+    // junção X=7 sobrava uma fresta de 0,107143 bloco. A correção
+    // fecha SÓ a faixa exposta do desnível, do lado mais alto.
+    let nivel = |l: u8| fluid_block(FluidKind::Water, l, false);
+    let mesh = malha_com(&[(6, 41, 8, nivel(1)), (7, 41, 8, nivel(2))]);
+    let quads = quads_transparentes(&mesh);
+    let faixa: Vec<_> = quads
+        .iter()
+        .filter(|(n, min, max)| {
+            *n == [1.0, 0.0, 0.0]
+                && (min[0] - 7.0).abs() < 1e-4
+                && (max[0] - 7.0).abs() < 1e-4
+                && (min[2] - 8.0).abs() < 1e-4
+                && (max[2] - 9.0).abs() < 1e-4
+        })
+        .collect();
+    assert_eq!(faixa.len(), 1, "faixa do desnível em X=7: {faixa:?}");
+    let (_, min, max) = faixa[0];
+    assert!((min[1] - 41.767857).abs() < 1e-4, "base da faixa: {}", min[1]);
+    assert!((max[1] - 41.875).abs() < 1e-4, "topo da faixa: {}", max[1]);
+    // O lado mais baixo não emite face interna contra o mais alto.
+    assert!(
+        !quads.iter().any(|(n, min, _)| {
+            *n == [-1.0, 0.0, 0.0] && (min[0] - 7.0).abs() < 1e-4 && min[1] >= 41.0 && min[1] < 42.0
+        }),
+        "face interna do lado baixo"
+    );
+
+    // Níveis iguais: nenhuma face interna na junção, nos dois sentidos.
+    let mesh = malha_com(&[(6, 41, 8, nivel(1)), (7, 41, 8, nivel(1))]);
+    let quads = quads_transparentes(&mesh);
+    assert!(
+        !quads.iter().any(|(n, min, max)| {
+            n[1] == 0.0
+                && (min[0] - 7.0).abs() < 1e-4
+                && (max[0] - 7.0).abs() < 1e-4
+                && min[1] >= 41.0
+                && max[1] <= 42.0
+        }),
+        "face interna entre níveis iguais: {quads:?}"
+    );
+
+    // Fonte (cubo cheio no greedy, topo em 42,0) × nível 1 (topo
+    // 41,875): a mesma fresta existia no caminho greedy — fecha a
+    // faixa [41,875, 42,0] e nada abaixo dela.
+    let mesh = malha_com(&[(6, 41, 8, WATER), (7, 41, 8, nivel(1))]);
+    let quads = quads_transparentes(&mesh);
+    let faixa: Vec<_> = quads
+        .iter()
+        .filter(|(n, min, max)| {
+            *n == [1.0, 0.0, 0.0]
+                && (min[0] - 7.0).abs() < 1e-4
+                && (min[2] - 8.0).abs() < 1e-4
+                && (max[2] - 9.0).abs() < 1e-4
+        })
+        .collect();
+    assert_eq!(faixa.len(), 1, "faixa fonte×nível 1: {faixa:?}");
+    let (_, min, max) = faixa[0];
+    assert!((min[1] - 41.875).abs() < 1e-4, "base da faixa da fonte: {}", min[1]);
+    assert!((max[1] - 42.0).abs() < 1e-4, "topo da faixa da fonte: {}", max[1]);
+
+    // Eixo Z com o lado alto ao sul: faixa com normal -Z no plano
+    // da junção, mesma altura do caso do dot.
+    let mesh = malha_com(&[(8, 41, 6, nivel(2)), (8, 41, 7, nivel(1))]);
+    let quads = quads_transparentes(&mesh);
+    let faixa: Vec<_> = quads
+        .iter()
+        .filter(|(n, min, max)| {
+            *n == [0.0, 0.0, -1.0]
+                && (min[2] - 7.0).abs() < 1e-4
+                && (max[2] - 7.0).abs() < 1e-4
+                && (min[0] - 8.0).abs() < 1e-4
+                && (max[0] - 9.0).abs() < 1e-4
+        })
+        .collect();
+    assert_eq!(faixa.len(), 1, "faixa do desnível em Z=7: {faixa:?}");
+    let (_, min, max) = faixa[0];
+    assert!((min[1] - 41.767857).abs() < 1e-4 && (max[1] - 41.875).abs() < 1e-4);
+
+    // Lava segue a mesma regra (passo de nível maior): nível 1
+    // (topo 41,875) × nível 2 (topo 41,625) fecha 0,25 de faixa.
+    let lava = |l: u8| fluid_block(FluidKind::Lava, l, false);
+    let mesh = malha_com(&[(6, 41, 8, lava(1)), (7, 41, 8, lava(2))]);
+    let quads = quads_transparentes(&mesh);
+    let faixa: Vec<_> = quads
+        .iter()
+        .filter(|(n, min, max)| {
+            *n == [1.0, 0.0, 0.0]
+                && (min[0] - 7.0).abs() < 1e-4
+                && (min[2] - 8.0).abs() < 1e-4
+                && (max[2] - 9.0).abs() < 1e-4
+        })
+        .collect();
+    assert_eq!(faixa.len(), 1, "faixa do desnível da lava: {faixa:?}");
+    let (_, min, max) = faixa[0];
+    assert!((min[1] - 41.625).abs() < 1e-4 && (max[1] - 41.875).abs() < 1e-4);
+}
+
+#[test]
+fn captura_com_mascara_u16_identica_a_consulta_por_celula() {
+    // A máscara local u16 (8 consultas de vizinho) substitui a
+    // consulta de residência por célula de borda na captura de
+    // produção: snapshot (82.944 voxels com a borda) e malhas por
+    // seção têm de sair idênticos nos cenários completo, ausente e
+    // parcial, em terra e em oceano.
+    for oceano in [false, true] {
+        for presentes in [0u16, 0b111_101_111, 0b000_101_010, 0b101_000_101] {
+            let mut world = World::new(7);
+            for cx in -1..=1 {
+                for cz in -1..=1 {
+                    if presentes & (1 << ((cz + 1) * 3 + (cx + 1))) == 0 && (cx, cz) != (0, 0) {
+                        continue;
+                    }
+                    for x in cx * 16..cx * 16 + 16 {
+                        for z in cz * 16..cz * 16 + 16 {
+                            world.set_block_quiet(IVec3::new(x, 40, z), STONE);
+                            if oceano {
+                                for y in 41..=60 {
+                                    world.set_block_quiet(IVec3::new(x, y, z), WATER);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            // Fluxo encostado nas quatro bordas do chunk central:
+            // exercita o espelho de vizinho ausente e a faixa do
+            // desnível contra vizinho presente mais baixo.
+            let nivel = |l: u8| fluid_block(FluidKind::Water, l, false);
+            world.set_block_quiet(IVec3::new(15, 41, 8), nivel(1));
+            world.set_block_quiet(IVec3::new(0, 41, 8), nivel(2));
+            world.set_block_quiet(IVec3::new(8, 41, 15), nivel(1));
+            world.set_block_quiet(IVec3::new(8, 41, 0), nivel(3));
+            if !oceano {
+                // Só onde o vizinho existe (senão o set criaria o chunk).
+                if presentes & (1 << 5) != 0 {
+                    world.set_block_quiet(IVec3::new(16, 41, 8), nivel(2));
+                }
+                if presentes & (1 << 3) != 0 {
+                    world.set_block_quiet(IVec3::new(-1, 41, 8), nivel(1));
+                }
+                if presentes & (1 << 7) != 0 {
+                    world.set_block_quiet(IVec3::new(8, 41, 16), nivel(2));
+                }
+                if presentes & (1 << 1) != 0 {
+                    world.set_block_quiet(IVec3::new(8, 41, -1), nivel(1));
+                }
+            }
+            let pos = ChunkPos::new(0, 0);
+            let chunk = world.chunk(pos).unwrap();
+            let antiga = ChunkSnapshot::capture_tinted_resident(
+                chunk,
+                |p| world.get_block(p),
+                |p| world.get_light(p),
+                Some(7),
+                |p| world.is_resident(p),
+            );
+            let mascara = resident_mask(pos, |p| world.chunk(p).is_some());
+            let nova = ChunkSnapshot::capture_tinted_resident(
+                chunk,
+                |p| world.get_block(p),
+                |p| world.get_light(p),
+                Some(7),
+                |p| mask_is_resident(mascara, pos, p),
+            );
+            for y in 0..256 {
+                for z in -1..=16 {
+                    for x in -1..=16 {
+                        assert_eq!(
+                            antiga.block_local(x, y, z),
+                            nova.block_local(x, y, z),
+                            "snapshot difere em ({x},{y},{z}) oceano={oceano} presentes={presentes:09b}"
+                        );
+                    }
+                }
+            }
+            assert!(
+                mesh_snapshot_sections(&antiga, &world.registry)
+                    == mesh_snapshot_sections(&nova, &world.registry),
+                "malhas por seção diferem oceano={oceano} presentes={presentes:09b}"
+            );
+        }
+    }
 }
