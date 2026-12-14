@@ -405,7 +405,20 @@ fn canopy(
     }
 }
 
+mod river_flow;
+
 pub fn generate_chunk(seed: u64, pos: ChunkPos) -> Chunk {
+    generate_chunk_impl(seed, pos, false)
+}
+
+/// Entrada de comparação A/B: mesma geração, altera somente água de rio
+/// acima do mar. Não é chamada pelo jogo enquanto os testes não passarem.
+#[doc(hidden)]
+pub fn generate_chunk_with_river_flow(seed: u64, pos: ChunkPos) -> Chunk {
+    generate_chunk_impl(seed, pos, true)
+}
+
+fn generate_chunk_impl(seed: u64, pos: ChunkPos, test_river_flow: bool) -> Chunk {
     let mut chunk = Chunk::new(pos);
     let (ox, oz) = pos.origin();
     // Estruturas que alcançam este chunk, calculadas uma vez: servem
@@ -477,6 +490,9 @@ pub fn generate_chunk(seed: u64, pos: ChunkPos) -> Chunk {
     // Uma coluna seca só precisa de margem quando toca um canal.
     // Reusa o mapa de rio já consultado; não consulta a hidrologia
     // de novo em todo chunk seco.
+    let flow = (test_river_flow && rivers.iter().flatten().flatten().any(|r| {
+        r.in_channel() && !r.lake && !r.delta && r.level >= (SEA_LEVEL + 1) as f32
+    })).then(|| river_flow::build(seed, ox, oz));
     let near_channel = has_channel || (0..16).any(|i| {
         [rivers[0][i], rivers[15][i], rivers[i][0], rivers[i][15]]
             .into_iter()
@@ -695,7 +711,14 @@ pub fn generate_chunk(seed: u64, pos: ChunkPos) -> Chunk {
                 let teto = surface_ext[(lz + 4) as usize][(lx + 4) as usize];
                 water_top = water_top.min(teto.max(SEA_LEVEL));
             }
+            let course = flow.as_ref().filter(|_| river.is_some_and(|r| {
+                r.in_channel() && !r.lake && !r.delta
+            }));
             for y in (h + 1)..=water_top {
+                if let Some(flow) = course.filter(|_| y > SEA_LEVEL) {
+                    if let Some(id) = flow.block_at(wx, y, wz) { chunk.set(lx, y, lz, id); }
+                    continue;
+                }
                 if y <= SEA_LEVEL || in_channel {
                     chunk.set(lx, y, lz, WATER);
                 }
@@ -712,6 +735,7 @@ pub fn generate_chunk(seed: u64, pos: ChunkPos) -> Chunk {
                 if info.fall && info.distance <= info.width * 0.5 && water_top > h {
                     for y in (water_top - 2).max(h + 1)..=water_top {
                         if Chunk::in_bounds(lx, y, lz)
+                            && (course.is_none() || y <= SEA_LEVEL)
                             && chunk.get(lx, y, lz) == WATER
                         {
                             chunk.set(lx, y, lz, WATER_FALLING);
