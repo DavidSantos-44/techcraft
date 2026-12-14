@@ -4,7 +4,9 @@
 //! contra vizinho ausente nem face interna entre águas) e mar/lago
 //! estável intocado pelo tick.
 
-use jogo_voxel::block::{fluid_block, fluid_info, is_water, FluidKind, AIR, STONE, WATER};
+use jogo_voxel::block::{
+    fluid_block, fluid_info, is_water, FluidKind, AIR, LAVA, OBSIDIAN, STONE, WATER,
+};
 use jogo_voxel::chunk::{Chunk, ChunkPos};
 use jogo_voxel::fluid::FluidSystem;
 use jogo_voxel::math::IVec3;
@@ -233,3 +235,225 @@ fn malha_sem_parede_na_fronteira_nem_face_interna_entre_aguas() {
     assert!(wall >= 1, "face legítima da borda sumiu: {wall}");
 }
 
+
+/// Chunk com chão de pedra em y=40 (o recorte exato da revisão).
+fn chunk_chao(pos: ChunkPos) -> Chunk {
+    let mut chunk = Chunk::new(pos);
+    for x in 0..16 {
+        for z in 0..16 {
+            chunk.set(x, 40, z, STONE);
+        }
+    }
+    chunk
+}
+
+#[test]
+fn fronteira_fluxo_retoma_do_chunk_novo_para_o_vizinho_seco() {
+    // Sentido inverso ao de `fronteira_de_chunk_...`: chunk (0,0)
+    // já carregado e seco, chunk (1,0) chega com fonte na borda
+    // oeste (16,41,8). A notificação tem de acordar a célula de
+    // DENTRO do chunk novo, não só a coluna do vizinho antigo.
+    let mut world = World::new(7);
+    world.insert_chunk(chunk_chao(ChunkPos::new(0, 0)));
+    let mut east = chunk_chao(ChunkPos::new(1, 0));
+    east.set(0, 41, 8, WATER);
+    world.insert_chunk(east);
+    let mut fluids = FluidSystem::new();
+    fluids.notify_chunk_border(&world, ChunkPos::new(1, 0));
+    assert_eq!(fluids.pending(), 1, "só a fonte ativa entra na fila");
+    let mut changes = 0;
+    for _ in 0..120 {
+        changes += fluids.tick(&mut world, 0.05).len();
+    }
+    assert!(changes > 0, "fluxo não retomou");
+    // Atravessou para o vizinho seco decaindo 1..7, oitava seca.
+    for d in 1..=7 {
+        assert_eq!(
+            level(&world, IVec3::new(16 - d, 41, 8)),
+            Some(d as u8),
+            "nível a {d} da fonte, lado oeste"
+        );
+    }
+    assert_eq!(level(&world, IVec3::new(8, 41, 8)), None, "oitava seca");
+    // E também espalhou dentro do próprio chunk novo.
+    assert_eq!(level(&world, IVec3::new(17, 41, 8)), Some(1));
+}
+
+#[test]
+fn fronteira_sem_vizinho_segue_congelada() {
+    // Chunk novo sozinho (vizinho ausente): a fonte da borda não
+    // acorda nem invade o vazio — congela até o vizinho carregar.
+    let mut world = World::new(7);
+    let mut east = chunk_chao(ChunkPos::new(1, 0));
+    east.set(0, 41, 8, WATER);
+    world.insert_chunk(east);
+    let mut fluids = FluidSystem::new();
+    fluids.notify_chunk_border(&world, ChunkPos::new(1, 0));
+    assert_eq!(fluids.pending(), 0);
+    run(&mut world, &mut fluids, 120);
+    assert!(world.chunk(ChunkPos::new(0, 0)).is_none(), "invadiu ausente");
+    assert_eq!(level(&world, IVec3::new(17, 41, 8)), None, "acordou sem vizinho");
+}
+
+#[test]
+fn fronteira_reavalia_suspensas_sem_acordar_estavel() {
+    // Fluxo suspenso de dentro sem sustento: vizinho seco carrega,
+    // ele seca (antes congelava para sempre ou nem era visitado).
+    let mut world = World::new(7);
+    world.insert_chunk(chunk_chao(ChunkPos::new(0, 0)));
+    let mut east = chunk_chao(ChunkPos::new(1, 0));
+    east.set(0, 41, 8, fluid_block(FluidKind::Water, 3, false));
+    world.insert_chunk(east);
+    let mut fluids = FluidSystem::new();
+    fluids.notify_chunk_border(&world, ChunkPos::new(1, 0));
+    run(&mut world, &mut fluids, 30);
+    assert_eq!(level(&world, IVec3::new(16, 41, 8)), None, "fluxo sem sustento secou");
+
+    // Água infinita atravessando a borda: fluxo de dentro com fonte
+    // dos dois lados (uma no vizinho antigo) vira fonte.
+    let mut world = World::new(7);
+    let mut west = chunk_chao(ChunkPos::new(0, 0));
+    west.set(15, 41, 8, WATER);
+    world.insert_chunk(west);
+    let mut east = chunk_chao(ChunkPos::new(1, 0));
+    east.set(0, 41, 8, fluid_block(FluidKind::Water, 3, false));
+    east.set(1, 41, 8, WATER);
+    world.insert_chunk(east);
+    let mut fluids = FluidSystem::new();
+    fluids.notify_chunk_border(&world, ChunkPos::new(1, 0));
+    run(&mut world, &mut fluids, 30);
+    assert_eq!(level(&world, IVec3::new(16, 41, 8)), Some(0), "virou fonte");
+
+    // Interação água×lava encostada na borda resolve ao carregar.
+    let mut world = World::new(7);
+    let mut west = chunk_chao(ChunkPos::new(0, 0));
+    west.set(15, 41, 8, WATER);
+    world.insert_chunk(west);
+    let mut east = chunk_chao(ChunkPos::new(1, 0));
+    east.set(0, 41, 8, LAVA);
+    world.insert_chunk(east);
+    let mut fluids = FluidSystem::new();
+    fluids.notify_chunk_border(&world, ChunkPos::new(1, 0));
+    run(&mut world, &mut fluids, 30);
+    assert_eq!(
+        world.get_block(IVec3::new(16, 41, 8)),
+        OBSIDIAN,
+        "lava fonte + água na borda = obsidiana"
+    );
+}
+
+#[test]
+fn fronteira_mar_estavel_nao_enfileira_nada() {
+    // Equivalente contido do recorte de oceano da revisão (9 chunks
+    // de mar, notificação enfileirava 3.949 entradas): mar de
+    // fontes assentado dos dois lados de todas as bordas não
+    // enfileira célula nenhuma e o tick não muda nada.
+    let mut world = World::new(7);
+    for cx in -1..=1 {
+        for cz in -1..=1 {
+            for x in cx * 16..cx * 16 + 16 {
+                for z in cz * 16..cz * 16 + 16 {
+                    world.set_block_quiet(IVec3::new(x, 40, z), STONE);
+                    for y in 41..=90 {
+                        world.set_block_quiet(IVec3::new(x, y, z), WATER);
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(world.chunk_count(), 9);
+    let mut fluids = FluidSystem::new();
+    fluids.notify_chunk_border(&world, ChunkPos::new(0, 0));
+    assert_eq!(fluids.pending(), 0, "mar estável acordou");
+    let mut changes = 0;
+    for _ in 0..120 {
+        changes += fluids.tick(&mut world, 0.05).len();
+    }
+    assert_eq!(changes, 0);
+    assert_eq!(level(&world, IVec3::new(15, 90, 8)), Some(0));
+    assert_eq!(level(&world, IVec3::new(16, 41, 8)), Some(0));
+}
+
+#[test]
+fn malha_pedra_na_borda_conserva_face_contra_ausente_e_seco() {
+    // Pedra isolada (15,41,8) com vizinho leste ausente: a
+    // supressão de parede é só do fluido — a pedra conserva as 6
+    // faces do snapshot normal, inclusive a +X da borda.
+    let mut world = World::new(7);
+    let mut chunk = Chunk::new(ChunkPos::new(0, 0));
+    chunk.set(15, 41, 8, STONE);
+    world.insert_chunk(chunk);
+    let normais = |world: &World, resident: bool| {
+        let chunk = world.chunk(ChunkPos::new(0, 0)).unwrap();
+        let snap = if resident {
+            ChunkSnapshot::capture_resident(
+                chunk,
+                |p| world.get_block(p),
+                |p| world.get_light(p),
+                |p| world.is_resident(p),
+            )
+        } else {
+            ChunkSnapshot::capture(chunk, |p| world.get_block(p), |p| world.get_light(p))
+        };
+        let mesh = mesh_snapshot(&snap, &world.registry);
+        mesh.indices
+            .chunks(6)
+            .map(|quad| mesh.vertices[quad[0] as usize].normal)
+            .collect::<Vec<_>>()
+    };
+    let normal = normais(&world, false);
+    assert_eq!(normal.len(), 6, "snapshot normal: 6 faces");
+    let ausente = normais(&world, true);
+    assert_eq!(ausente.len(), 6, "vizinho ausente apagou face da pedra: {ausente:?}");
+    assert!(ausente.contains(&[1.0, 0.0, 0.0]), "face +X da borda sumiu");
+    // Vizinho presente e seco: continua 6, com a +X.
+    world.insert_chunk(Chunk::new(ChunkPos::new(1, 0)));
+    let seco = normais(&world, true);
+    assert_eq!(seco.len(), 6, "vizinho seco: {seco:?}");
+    assert!(seco.contains(&[1.0, 0.0, 0.0]), "face +X não voltou com vizinho seco");
+}
+
+#[test]
+fn fronteira_fonte_encostada_em_fonte_ativa_acorda() {
+    // Fonte×fonte na borda não é sinônimo de estável: com ar ao
+    // longo da borda, as duas acordam e espalham.
+    let mut world = World::new(7);
+    let mut west = chunk_chao(ChunkPos::new(0, 0));
+    west.set(15, 41, 8, WATER);
+    world.insert_chunk(west);
+    let mut east = chunk_chao(ChunkPos::new(1, 0));
+    east.set(0, 41, 8, WATER);
+    world.insert_chunk(east);
+    let mut fluids = FluidSystem::new();
+    fluids.notify_chunk_border(&world, ChunkPos::new(1, 0));
+    assert_eq!(fluids.pending(), 2, "as duas fontes ativas acordam");
+    run(&mut world, &mut fluids, 30);
+    assert_eq!(level(&world, IVec3::new(15, 41, 7)), Some(1));
+    assert_eq!(level(&world, IVec3::new(16, 41, 7)), Some(1));
+
+    // Lava fonte×fonte cercada de pedra, água só por cima da de
+    // dentro: a de dentro vira obsidiana, a de fora fica lava.
+    let mut world = World::new(7);
+    let mut west = chunk_chao(ChunkPos::new(0, 0));
+    west.set(15, 41, 8, LAVA);
+    west.set(14, 41, 8, STONE);
+    west.set(15, 41, 7, STONE);
+    west.set(15, 41, 9, STONE);
+    west.set(15, 42, 8, STONE);
+    world.insert_chunk(west);
+    let mut east = chunk_chao(ChunkPos::new(1, 0));
+    east.set(0, 41, 8, LAVA);
+    east.set(1, 41, 8, STONE);
+    east.set(0, 41, 7, STONE);
+    east.set(0, 41, 9, STONE);
+    east.set(0, 42, 8, WATER);
+    east.set(1, 42, 8, STONE);
+    east.set(0, 42, 7, STONE);
+    east.set(0, 42, 9, STONE);
+    world.insert_chunk(east);
+    let mut fluids = FluidSystem::new();
+    fluids.notify_chunk_border(&world, ChunkPos::new(1, 0));
+    run(&mut world, &mut fluids, 30);
+    assert_eq!(world.get_block(IVec3::new(16, 41, 8)), OBSIDIAN);
+    assert_eq!(world.get_block(IVec3::new(15, 41, 8)), LAVA);
+}

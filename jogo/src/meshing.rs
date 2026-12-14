@@ -402,10 +402,13 @@ impl ChunkSnapshot {
     }
 
     /// Como `capture`, mas `resident` diz se o chunk da posição está
-    /// carregado. Borda de vizinho ausente NÃO é ar: espelha a célula
-    /// interior adjacente, então nenhuma face nasce contra o vazio
-    /// (parede de malha na fronteira de carregamento). Quando o
-    /// vizinho carrega, o chunk é remeshado e a face real aparece.
+    /// carregado. Borda de vizinho ausente NÃO é ar para o fluido:
+    /// espelha a célula interior adjacente só quando ela é fluido,
+    /// então nenhuma face lateral de água/lava nasce contra o vazio
+    /// (parede de malha na fronteira de carregamento). Bloco não
+    /// fluido (pedra opaca inclusive) enxerga ar, como no snapshot
+    /// normal: a face da borda é legítima e fica. Quando o vizinho
+    /// carrega, o chunk é remeshado e a face real aparece.
     pub fn capture_resident<F: Fn(IVec3) -> BlockId, G: Fn(IVec3) -> (u8, u8), R: Fn(IVec3) -> bool>(
         chunk: &Chunk,
         neighbor: F,
@@ -473,15 +476,25 @@ impl ChunkSnapshot {
                 snap.block_light[i] = block;
             } else {
                 // Vizinho ausente: espelha a célula interior adjacente
-                // (bloco e luz) — face da borda oculta, sem parede.
+                // (bloco e luz) SÓ se ela é fluido — suprime a face
+                // lateral do fluido contra o vazio (parede de malha),
+                // sem apagar face legítima de bloco opaco/não fluido,
+                // que enxerga ar igual ao snapshot normal.
                 let j = Self::index(
                     x.clamp(0, CHUNK_SIZE - 1),
                     y,
                     z.clamp(0, CHUNK_SIZE - 1),
                 );
-                snap.blocks[i] = snap.blocks[j];
-                snap.sky_light[i] = snap.sky_light[j];
-                snap.block_light[i] = snap.block_light[j];
+                if fluid_info(snap.blocks[j]).is_some() {
+                    snap.blocks[i] = snap.blocks[j];
+                    snap.sky_light[i] = snap.sky_light[j];
+                    snap.block_light[i] = snap.block_light[j];
+                } else {
+                    snap.blocks[i] = crate::block::AIR;
+                    let (sky, block) = neighbor_light(p);
+                    snap.sky_light[i] = sky;
+                    snap.block_light[i] = block;
+                }
             }
         };
         for y in 0..WORLD_HEIGHT {
