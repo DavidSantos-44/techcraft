@@ -295,6 +295,23 @@ fn current_code([x, z]: [f32; 2]) -> u8 {
     }
 }
 
+/// Direção vertical para a face que de fato descarrega para água
+/// abaixo. Começa no lado exposto; um patamar sólido interrompe a
+/// busca. A borda de um lago plano não vira cachoeira. A queda
+/// marcada na simulação não depende de alcançar o destino no halo.
+fn connected_water_drop<F: Fn([i32; 3]) -> BlockId>(
+    get: &F, mut outside: [i32; 3], outside_id: BlockId,
+) -> bool {
+    if !outside_id.is_air() { return false; }
+    for _ in 0..4 {
+        outside[1] -= 1;
+        let id = get(outside);
+        if is_water(id) { return true; }
+        if !id.is_air() { break; }
+    }
+    false
+}
+
 /// Curva de brilho por nível de luz (0–15 → 0–1), mesma de `light.rs`.
 fn light_curve(level: u8) -> f32 {
     let t = level as f32 / crate::light::MAX_LIGHT as f32;
@@ -793,8 +810,12 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                         };
                         mask[mask_idx(i, j)] = Some(FaceKey {
                             id, ao, sky, block, tint,
-                            flow: if axis == 1 && sign > 0 && is_water(id) {
-                                water_current.current(c[0], c[1], c[2])
+                            flow: if is_water(id) {
+                                if axis == 1 && sign > 0 {
+                                    water_current.current(c[0], c[1], c[2])
+                                } else if axis != 1 && connected_water_drop(get, n, nid) {
+                                    9
+                                } else { 0 }
                             } else { 0 },
                         });
                     }
@@ -1362,8 +1383,12 @@ fn push_shape_box<F: Fn([i32; 3]) -> BlockId>(
             // da corrente do rio, sem acelerar lago plano nem criar UV
             // nova em vértice. A diagonal abre o leque de um fluxo.
             tile |= (current_code([normal[0], normal[2]]) as u32) << 16;
-        } else if water && axis != 1 && id == crate::block::WATER_FALLING {
-            tile |= 9 << 16;
+        } else if water && axis != 1 {
+            let mut outside = local;
+            outside[axis] += sign;
+            if id == crate::block::WATER_FALLING || connected_water_drop(get_local, outside, get_local(outside)) {
+                tile |= 9 << 16;
+            }
         }
         let s = shade(axis, sign);
         let tint = match wire_power(id) {

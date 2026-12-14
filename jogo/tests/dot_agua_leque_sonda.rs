@@ -108,7 +108,14 @@ fn sonda_cena_15519864123447623592() {
         "voltaram os painéis no recorte"
     );
     assert!(slopes >= 100);
-    assert!(sides_scene[9] > 0, "as quedas não podem sumir");
+    assert!(
+        sides_scene[9] >= 60,
+        "faces conectadas da cascata precisam escorrer"
+    );
+    assert!(
+        (1..=3).contains(&sides_scene[0]),
+        "conservar lados secos parados sem repetir os painéis parados da cascata"
+    );
 }
 #[test]
 fn sonda_leque_de_niveis() {
@@ -238,5 +245,47 @@ fn descida_unitaria_casa_na_fronteira_e_preserva_queda_alta() {
     assert!(
         riser(&c),
         "uma queda real de quatro blocos não deve virar rampa"
+    );
+}
+
+#[test]
+fn vertical_anima_queda_ligada_mas_nao_margem_ou_agua_atras_de_pedra() {
+    let reg = BlockRegistry::new();
+    let side_codes = |level: i32, blocked: bool| {
+        let mut ch = Chunk::new(ChunkPos::new(0, 0));
+        ch.set(4, 105, 5, WATER);
+        ch.set(4, 104, 5, STONE);
+        if level != 0 {
+            ch.set(5, level, 5, WATER);
+        }
+        if blocked {
+            ch.set(5, 104, 5, STONE);
+        }
+        let m = mesh_chunk(&ch, &reg, |_| AIR, |_| (15, 0));
+        m.transparent_vertices
+            .chunks_exact(4)
+            .filter(|q| {
+                q[0].tile & 65535 == TILE_WATER as u32
+                    && q[0].normal[0] > 0.99
+                    && q.iter()
+                        .all(|p| p.position[0] == 5.0 && p.position[1] >= 105.0)
+            })
+            .map(|q| q[0].tile >> 16)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        side_codes(0, false),
+        vec![0],
+        "margem seca de lago não deve escorrer"
+    );
+    assert_eq!(
+        side_codes(102, false),
+        vec![9],
+        "água realmente conectada abaixo"
+    );
+    assert_eq!(
+        side_codes(102, true),
+        vec![0],
+        "pedra corta a trajetória de descida"
     );
 }
