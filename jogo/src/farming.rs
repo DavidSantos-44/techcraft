@@ -10,6 +10,7 @@ use crate::block::{
     CARROT_0, DIRT, FARMLAND, GRASS, LEAVES, LOG, MELON_BLOCK, MELON_STEM_0, NETHER_WART_0,
     SAND, SAPLING, SOUL_SAND, SUGAR_CANE,
 };
+use crate::chunk::WORLD_HEIGHT;
 use crate::generation::{tree_shape, TreeSpecies};
 use crate::item::{
     ItemId, ItemRegistry, ItemStack, ITEM_CARROT, ITEM_MELON_SEEDS, ITEM_NETHER_WART, ITEM_SEEDS,
@@ -229,8 +230,20 @@ pub fn random_tick(
 /// (`generation::tree_shape` — tronco 4–6, copa [2, 2, 1, plus], sem
 /// galho lateral), semeada pela seed do mundo e pela coluna da muda.
 /// Só coloca em ar/folhas, nunca apaga construção do jogador.
+/// Se tronco+copa não couberem inteiros na altura do mundo, não
+/// cresce e a muda não é consumida (muda no teto virava 1 tronco).
 pub fn grow_tree(world: &mut World, pos: IVec3) -> bool {
     let shape = tree_shape(world.seed, TreeSpecies::Oak, pos.x, pos.z);
+    let top_dy = shape
+        .logs
+        .iter()
+        .chain(shape.leaves.iter())
+        .map(|&(_, dy, _)| dy)
+        .max()
+        .unwrap_or(0);
+    if pos.y + top_dy >= WORLD_HEIGHT {
+        return false;
+    }
     // Espaço do tronco precisa estar livre (a própria muda conta).
     for &(dx, dy, dz) in &shape.logs {
         let id = world.get_block(IVec3::new(pos.x + dx, pos.y + dy, pos.z + dz));

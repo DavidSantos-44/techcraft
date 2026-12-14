@@ -13,7 +13,7 @@
 //! dos chunks; árvore/copa cruza a borda igual dos dois lados.
 
 use crate::block::{
-    BlockId, BlockRegistry, BEDROCK, COAL_ORE, COPPER_ORE, CRIMSON_LEAVES, CRIMSON_STEM,
+    is_leaves, BlockId, BlockRegistry, BEDROCK, COAL_ORE, COPPER_ORE, CRIMSON_LEAVES, CRIMSON_STEM,
     DEEPSLATE, DIAMOND_ORE, DIRT, GLOWSTONE, GOLD_ORE, GRASS, GRAVEL, INFERNAL_FUNGUS,
     IRON_ORE, LAPIS_ORE, LAVA, LEAVES, LOG, MAGMA, NETHERRACK, QUARTZ_ORE, REDSTONE_ORE,
     SAND, SOUL_SAND, STONE, SUGAR_CANE, WATER, CHORUS_FLOWER, CHORUS_STEM, END_CRYSTAL,
@@ -421,8 +421,9 @@ fn same_biome(seed: u64, x: i32, z: i32, biome: Biome) -> bool {
     biome_from(climate_at_height(seed, x, z, h), h) == biome
 }
 
-/// Espécie com forma própria em `tree_shape` (acácia fica no caminho
-/// legado desta rodada: galho inclinado + copa chata).
+/// Espécie com forma própria em `tree_shape`. A acácia fica fora
+/// dele (galho inclinado legado), mas a copa dela já é quadrada
+/// como as demais — assumido e testado em `arvores_vanilla`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TreeSpecies {
     Oak,
@@ -600,8 +601,12 @@ pub fn tree_shape(seed: u64, species: TreeSpecies, x: i32, z: i32) -> TreeShape 
     }
 }
 
-/// Carimba a forma no chunk (só a parte que cai nele; `put` só
-/// escreve em ar, então terreno/construção nunca é apagado).
+/// Carimba a forma no chunk (só a parte que cai nele). Folha só
+/// escreve em ar; tronco escreve em ar ou sobre folha gerada
+/// (`put_log`) — as árvores são carimbadas uma a uma com margem, e
+/// sem essa prioridade a copa da vizinha carimbada antes ocupava
+/// célula do tronco (tronco com folha no meio, inclusive na
+/// costura entre chunks). Terreno nunca é apagado.
 fn stamp_tree(
     chunk: &mut Chunk,
     ox: i32,
@@ -614,15 +619,16 @@ fn stamp_tree(
     leaves: BlockId,
 ) {
     for &(dx, dy, dz) in &shape.logs {
-        put(chunk, ox, oz, wx + dx, base_y + dy, wz + dz, log);
+        put_log(chunk, ox, oz, wx + dx, base_y + dy, wz + dz, log);
     }
     for &(dx, dy, dz) in &shape.leaves {
         put(chunk, ox, oz, wx + dx, base_y + dy, wz + dz, leaves);
     }
 }
 
-/// Copa legada da acácia (camadas a partir de `base_y`), já no modelo
-/// quadrado/plus sem folha pendente.
+/// Copa da acácia (camadas a partir de `base_y`): modelo quadrado
+/// Square(2)+Square(1) sem folha pendente, como as outras espécies
+/// (não é mais o disco legado; assumido e testado).
 fn canopy(
     chunk: &mut Chunk,
     ox: i32,
@@ -993,20 +999,20 @@ pub fn generate_chunk(seed: u64, pos: ChunkPos) -> Chunk {
                     stamp_tree(&mut chunk, ox, oz, wx, ground + 1, wz, &shape, log, leaves);
                 }
                 // Acácia: tronco curto com galho inclinado e copa
-                // chata (fora do pacote mínimo desta rodada; só a
-                // copa já usa o modelo quadrado sem pendente).
+                // chata quadrada Square(2)+Square(1) sem pendente
+                // (assumido; só o galho segue o caminho legado).
                 Biome::Savanna => {
                     let trunk_top = ground + 4 + (roll % 2) as i32;
                     for y in (ground + 1)..=trunk_top {
-                        put(&mut chunk, ox, oz, wx, y, wz, log);
+                        put_log(&mut chunk, ox, oz, wx, y, wz, log);
                     }
                     let dir = [(1, 0), (-1, 0), (0, 1), (0, -1)][(roll % 4) as usize];
                     // Galho inclinado sem sair da savana (tronco de
                     // acácia em coluna de outro bioma, não).
                     if same_biome(seed, wx + dir.0, wz + dir.1, biome) {
-                        put(&mut chunk, ox, oz, wx + dir.0, trunk_top + 1, wz + dir.1, log);
+                        put_log(&mut chunk, ox, oz, wx + dir.0, trunk_top + 1, wz + dir.1, log);
                         if same_biome(seed, wx + dir.0 * 2, wz + dir.1 * 2, biome) {
-                            put(&mut chunk, ox, oz, wx + dir.0 * 2, trunk_top + 2, wz + dir.1 * 2, log);
+                            put_log(&mut chunk, ox, oz, wx + dir.0 * 2, trunk_top + 2, wz + dir.1 * 2, log);
                         }
                     }
                     canopy(
@@ -1139,6 +1145,21 @@ fn put(chunk: &mut Chunk, ox: i32, oz: i32, wx: i32, y: i32, wz: i32, id: BlockI
     let (lx, lz) = (wx - ox, wz - oz);
     if Chunk::in_bounds(lx, y, lz) && chunk.get(lx, y, lz).is_air() {
         chunk.set(lx, y, lz, id);
+    }
+}
+
+/// Tronco gerado tem prioridade sobre folha gerada: escreve em ar
+/// ou sobre folha (de qualquer espécie), nunca sobre terreno ou
+/// outro bloco. É o que impede a copa de uma árvore de ocupar a
+/// célula do tronco da vizinha, independente da ordem de carimbo
+/// e do lado da costura do chunk.
+fn put_log(chunk: &mut Chunk, ox: i32, oz: i32, wx: i32, y: i32, wz: i32, id: BlockId) {
+    let (lx, lz) = (wx - ox, wz - oz);
+    if Chunk::in_bounds(lx, y, lz) {
+        let current = chunk.get(lx, y, lz);
+        if current.is_air() || is_leaves(current) {
+            chunk.set(lx, y, lz, id);
+        }
     }
 }
 
