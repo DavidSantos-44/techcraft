@@ -24,47 +24,184 @@
 use std::collections::{HashSet, VecDeque};
 use std::time::Instant;
 
-/// Orçamento de tempo da thread principal para streaming num frame.
-///
-/// Causa medida da queda de FPS voando (vídeo do David, v14): os tetos
-/// eram só por contagem — até 4 inserções (relight de 5 chunks × 2 fases
-/// cada) + até 12 snapshots de mesh no mesmo frame, sem limite de tempo.
-/// Na VM: inserção ×4 = 13,6 ms, snapshot ×12 = 15,5 ms; no PC dele o
-/// STR saltou a 6,90 ms exatamente no frame da queda. Agora cada etapa
-/// consulta o relógio: a primeira unidade sempre anda (progresso
-/// garantido, sem fome), as seguintes só se couberem no limite da etapa.
-pub struct FrameBudget {
-    start: Instant,
-    units: usize,
+/// As três filas de streaming que disputam a thread principal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StreamQueue {
+    Insert = 0,
+    Upload = 1,
+    Snapshot = 2,
 }
 
+pub const STREAM_QUEUES: [StreamQueue; 3] = [
+    StreamQueue::Insert,
+    StreamQueue::Upload,
+    StreamQueue::Snapshot,
+];
+
+/// Orçamento total de streaming de um frame, com progresso explícito.
+///
+/// Bloqueio medido pelo dot na revisão da v15: a inserção (relight de
+/// 5 chunks × 2 fases, passo indivisível de ~3,5 ms na VM) rodava
+/// primeiro e furava o próprio limite, vetando upload e snapshot —
+/// em 48 frames só 8 admitiriam upload e 21 snapshot. Agora:
+/// - cada fila **elegível** tem a primeira unidade garantida no frame,
+///   rode ela antes ou depois das outras (ninguém veta ninguém);
+/// - unidade extra só entra se couber no orçamento total **sem furar
+///   a reserva** das filas elegíveis ainda não atendidas;
+/// - o custo estimado de cada fila é o pior passo indivisível já
+///   medido nela (piso nos valores medidos na VM), reportado via
+///   `worst_ms` — o relight não é subdividido, mas seu pior passo é
+///   conhecido e entra na conta em vez de estourar em silêncio.
+pub struct FrameBudget {
+    start: Instant,
+    total_ms: f32,
+    eligible: [bool; 3],
+    units: [usize; 3],
+    est_ms: [f32; 3],
+    worst_ms: [f32; 3],
+}
+
+/// Piso de custo por unidade (ms, medido na VM): inserção+relight,
+/// upload GPU, snapshot de mesh.
+pub const STREAM_EST_FLOOR_MS: [f32; 3] = [3.5, 0.4, 1.3];
+/// Orçamento total de streaming por frame (ms). A primeira unidade de
+/// cada fila elegível anda mesmo acima dele (progresso garantido); o
+/// teto barra as unidades extras.
+pub const STREAM_TOTAL_MS: f32 = 2.6;
+
 impl FrameBudget {
-    pub fn new() -> Self {
-        Self { start: Instant::now(), units: 0 }
-    }
-
-    /// `true` se mais uma unidade pode rodar sem passar de `limit_ms`
-    /// desde o início do frame. A primeira unidade do frame sempre pode.
-    pub fn allow(&self, limit_ms: f32) -> bool {
-        self.units == 0 || self.elapsed_ms() < limit_ms
-    }
-
-    pub fn spend(&mut self) {
-        self.units += 1;
+    pub fn new(eligible: [bool; 3], est_ms: [f32; 3]) -> Self {
+        Self {
+            start: Instant::now(),
+            total_ms: STREAM_TOTAL_MS,
+            eligible,
+            units: [0; 3],
+            est_ms,
+            worst_ms: [0.0; 3],
+        }
     }
 
     pub fn elapsed_ms(&self) -> f32 {
         self.start.elapsed().as_secs_f32() * 1000.0
     }
 
-    pub fn units(&self) -> usize {
-        self.units
+    /// Decisão pura (testável sem relógio): pode rodar mais uma unidade
+    /// de `queue` com `elapsed_ms` já gastos no frame?
+    pub fn allow_at(&self, queue: StreamQueue, elapsed_ms: f32) -> bool {
+        let q = queue as usize;
+        if !self.eligible[q] {
+            return false;
+        }
+        if self.units[q] == 0 {
+            return true; // progresso explícito da fila elegível
+        }
+        // Reserva das filas elegíveis ainda sem a unidade garantida:
+        // unidade extra de ninguém fura essa reserva.
+        let reserve: f32 = (0..3)
+            .filter(|&i| i != q && self.eligible[i] && self.units[i] == 0)
+            .map(|i| self.est_ms[i])
+            .sum();
+        elapsed_ms + self.est_ms[q] + reserve <= self.total_ms
+    }
+
+    pub fn allow(&self, queue: StreamQueue) -> bool {
+        self.allow_at(queue, self.elapsed_ms())
+    }
+
+    /// Registra uma unidade executada e seu custo real medido.
+    pub fn spend(&mut self, queue: StreamQueue, cost_ms: f32) {
+        let q = queue as usize;
+        self.units[q] += 1;
+        if cost_ms > self.worst_ms[q] {
+            self.worst_ms[q] = cost_ms;
+        }
+        if cost_ms > self.est_ms[q] {
+            self.est_ms[q] = cost_ms;
+        }
+    }
+
+    pub fn units(&self, queue: StreamQueue) -> usize {
+        self.units[queue as usize]
+    }
+
+    /// Pior passo indivisível medido neste frame, por fila (ms).
+    pub fn worst_ms(&self) -> [f32; 3] {
+        self.worst_ms
+    }
+
+    pub fn est_ms(&self) -> [f32; 3] {
+        self.est_ms
     }
 }
 
-impl Default for FrameBudget {
+/// Escalonador entre frames: a fila elegível que espera há mais frames
+/// roda primeiro (prioridade à mais antiga, alternando naturalmente);
+/// empate gira a cada frame para nenhuma fila ser sempre a primeira.
+/// Também carrega a estimativa adaptativa de custo entre frames.
+pub struct StreamScheduler {
+    frame: u64,
+    waiting_since: [Option<u64>; 3],
+    est_ms: [f32; 3],
+    worst_ms: [f32; 3],
+}
+
+impl Default for StreamScheduler {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+impl StreamScheduler {
+    pub fn new() -> Self {
+        Self {
+            frame: 0,
+            waiting_since: [None; 3],
+            est_ms: STREAM_EST_FLOOR_MS,
+            worst_ms: [0.0; 3],
+        }
+    }
+
+    /// Ordem de execução deste frame: mais antiga esperando primeiro.
+    pub fn begin_frame(&mut self, eligible: [bool; 3]) -> [StreamQueue; 3] {
+        self.frame += 1;
+        for i in 0..3 {
+            if eligible[i] && self.waiting_since[i].is_none() {
+                self.waiting_since[i] = Some(self.frame);
+            }
+        }
+        let frame = self.frame;
+        let waiting = self.waiting_since;
+        let mut order = STREAM_QUEUES;
+        order.sort_by_key(|q| {
+            let i = *q as usize;
+            let age = waiting[i].map(|since| frame - since).unwrap_or(0);
+            // Mais velha primeiro; empate gira com o frame.
+            (std::cmp::Reverse(age), (i + frame as usize) % 3)
+        });
+        order
+    }
+
+    /// Fecha o frame: fila atendida zera a espera; elegível não
+    /// atendida continua envelhecendo e ganha prioridade no próximo.
+    pub fn end_frame(&mut self, eligible: [bool; 3], served: [bool; 3], budget: &FrameBudget) {
+        for i in 0..3 {
+            if served[i] || !eligible[i] {
+                self.waiting_since[i] = None;
+            }
+            if budget.worst_ms[i] > self.worst_ms[i] {
+                self.worst_ms[i] = budget.worst_ms[i];
+            }
+        }
+        self.est_ms = budget.est_ms;
+    }
+
+    pub fn est_ms(&self) -> [f32; 3] {
+        self.est_ms
+    }
+
+    /// Pior passo indivisível já medido por fila (ms), desde o início.
+    pub fn worst_ms(&self) -> [f32; 3] {
+        self.worst_ms
     }
 }
 
