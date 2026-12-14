@@ -13,12 +13,13 @@
 //! - água atualiza a cada 0,25 s, lava a cada 1,5 s, com teto de
 //!   posições processadas por tick — lago grande não trava o frame.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::block::{
-    fluid_block, fluid_info, fluid_max_level, is_fluid, FluidKind, BlockId, COBBLESTONE,
-    OBSIDIAN, STONE,
+    fluid_block, fluid_info, fluid_max_level, is_fluid, BlockId, FluidKind, COBBLESTONE, OBSIDIAN,
+    STONE,
 };
+use crate::chunk::{ChunkPos, WORLD_HEIGHT};
 use crate::item::{ItemId, ITEM_BUCKET, ITEM_LAVA_BUCKET, ITEM_WATER_BUCKET};
 use crate::math::IVec3;
 use crate::world::World;
@@ -27,11 +28,15 @@ use crate::world::World;
 pub const FLUID_BUDGET_PER_TICK: usize = 256;
 const WATER_DELAY_TICKS: u64 = 5; // 0,25 s
 const LAVA_DELAY_TICKS: u64 = 30; // 1,5 s
+const BLOCKED_EDGE_BUDGET: usize = 16;
+const BLOCKED_EDGE_LIMIT: usize = 1024;
 
 #[derive(Default)]
 pub struct FluidSystem {
-    queue: VecDeque<(IVec3, u64)>,
-    queued: HashSet<IVec3>,
+    queue: VecDeque<IVec3>,
+    queued: HashMap<IVec3, u64>,
+    blocked_edges: VecDeque<(IVec3, ChunkPos)>,
+    blocked_index: HashSet<(IVec3, ChunkPos)>,
     tick_count: u64,
     accumulator: f32,
 }
@@ -55,8 +60,37 @@ impl FluidSystem {
     }
 
     fn enqueue(&mut self, pos: IVec3, delay: u64) {
-        if self.queued.insert(pos) {
-            self.queue.push_back((pos, self.tick_count + delay));
+        if let std::collections::hash_map::Entry::Vacant(e) = self.queued.entry(pos) {
+            e.insert(self.tick_count + delay);
+            self.queue.push_back(pos);
+        }
+    }
+
+    fn in_loaded_chunk(world: &World, pos: IVec3) -> bool {
+        (0..WORLD_HEIGHT).contains(&pos.y)
+            && world.chunk(ChunkPos::from_world(pos.x, pos.z)).is_some()
+    }
+
+    fn remember_border(&mut self, from: IVec3, to: ChunkPos) {
+        let key = (from, to);
+        if self.blocked_edges.len() < BLOCKED_EDGE_LIMIT && self.blocked_index.insert(key) {
+            self.blocked_edges.push_back(key);
+        }
+    }
+
+    fn retry_loaded_borders(&mut self, world: &World) {
+        for _ in 0..self.blocked_edges.len().min(BLOCKED_EDGE_BUDGET) {
+            let Some(edge @ (from, to)) = self.blocked_edges.pop_front() else {
+                break;
+            };
+            if !is_fluid(world.get_block(from)) {
+                self.blocked_index.remove(&edge);
+            } else if world.chunk(to).is_some() {
+                self.blocked_index.remove(&edge);
+                self.enqueue(from, 0);
+            } else {
+                self.blocked_edges.push_back(edge);
+            }
         }
     }
 
@@ -68,22 +102,20 @@ impl FluidSystem {
         while self.accumulator >= 0.05 {
             self.accumulator -= 0.05;
             self.tick_count += 1;
-            let mut budget = FLUID_BUDGET_PER_TICK;
-            // Só processa o que venceu; o resto volta para a fila.
-            let mut deferred = VecDeque::new();
-            while budget > 0 {
-                let Some((pos, due)) = self.queue.pop_front() else { break };
-                if due > self.tick_count {
-                    deferred.push_back((pos, due));
+            self.retry_loaded_borders(world);
+            // Limita inspeções, inclusive posições cujo prazo não venceu.
+            // Posições inseridas pelo próprio passo ficam para ticks futuros.
+            let scan = self.queue.len().min(FLUID_BUDGET_PER_TICK);
+            for _ in 0..scan {
+                let Some(pos) = self.queue.pop_front() else {
+                    break;
+                };
+                if self.queued[&pos] > self.tick_count {
+                    self.queue.push_back(pos);
                     continue;
                 }
                 self.queued.remove(&pos);
-                budget -= 1;
                 self.update_cell(world, pos, &mut changed);
-            }
-            // Devolvidos mantêm a ordem na frente da fila.
-            for item in deferred.into_iter().rev() {
-                self.queue.push_front(item);
             }
         }
         // Religa uma vez só os chunks que mudaram (+ vizinhos), em vez
@@ -92,7 +124,13 @@ impl FluidSystem {
             let mut positions = Vec::new();
             for pos in &changed {
                 let cp = crate::chunk::ChunkPos::from_world(pos.x, pos.z);
-                for p in [cp, cp.offset(1, 0), cp.offset(-1, 0), cp.offset(0, 1), cp.offset(0, -1)] {
+                for p in [
+                    cp,
+                    cp.offset(1, 0),
+                    cp.offset(-1, 0),
+                    cp.offset(0, 1),
+                    cp.offset(0, -1),
+                ] {
                     if !positions.contains(&p) {
                         positions.push(p);
                     }
@@ -104,23 +142,55 @@ impl FluidSystem {
     }
 
     fn set(&mut self, world: &mut World, pos: IVec3, id: BlockId, changed: &mut Vec<IVec3>) {
-        if world.get_block(pos) != id {
-            world.set_block_quiet(pos, id);
-            changed.push(pos);
-            self.notify(pos);
+        if !Self::in_loaded_chunk(world, pos) {
+            return;
         }
+        let previous = world.get_block(pos);
+        if previous == id {
+            return;
+        }
+        world.set_block_quiet(pos, id);
+        changed.push(pos);
+
+        let new_fluid = fluid_info(id);
+        let delay = match new_fluid.or_else(|| fluid_info(previous)) {
+            Some((FluidKind::Water, _, _)) => WATER_DELAY_TICKS,
+            Some((FluidKind::Lava, _, _)) => LAVA_DELAY_TICKS,
+            None => 1,
+        };
+        if new_fluid.is_some() {
+            self.enqueue(pos, delay);
+            // A edição pode ter enfileirado esta mesma posição antes de ela
+            // conter fluido. Não deixa a onda avançar toda no mesmo tick.
+            self.queued.insert(pos, self.tick_count + delay);
+        }
+        for d in DIRS6 {
+            let neighbor = pos + d;
+            if is_fluid(world.get_block(neighbor)) {
+                self.enqueue(neighbor, delay);
+            }
+        }
+    }
+
+    fn horizontal_level(
+        world: &World,
+        pos: IVec3,
+        kind: FluidKind,
+        level: u8,
+        falling: bool,
+    ) -> Option<u8> {
+        let below = IVec3::new(pos.x, pos.y - 1, pos.z);
+        let support = world.is_solid(below)
+            || matches!(fluid_info(world.get_block(below)), Some((k,0,_)) if k == kind);
+        let next = if falling { 1 } else { level + 1 };
+        (support && next <= fluid_max_level(kind)).then_some(next)
     }
 
     fn update_cell(&mut self, world: &mut World, pos: IVec3, changed: &mut Vec<IVec3>) {
         let id = world.get_block(pos);
+        // notify() já acorda os vizinhos da edição. Não reenfileire os
+        // mesmos vizinhos toda vez que uma posição seca é inspecionada.
         let Some((kind, level, falling)) = fluid_info(id) else {
-            // Não é fluido: se algum vizinho é, ele precisa reavaliar
-            // (ex.: bloco que segurava a água foi quebrado).
-            for d in DIRS6 {
-                if is_fluid(world.get_block(pos + d)) {
-                    self.enqueue(pos + d, 0);
-                }
-            }
             return;
         };
 
@@ -134,7 +204,10 @@ impl FluidSystem {
             let above = world.get_block(IVec3::new(pos.x, pos.y + 1, pos.z));
             let water_above = matches!(fluid_info(above), Some((FluidKind::Water, _, _)));
             let water_side = DIRS4.iter().any(|d| {
-                matches!(fluid_info(world.get_block(pos + *d)), Some((FluidKind::Water, _, _)))
+                matches!(
+                    fluid_info(world.get_block(pos + *d)),
+                    Some((FluidKind::Water, _, _))
+                )
             });
             if water_above || water_side {
                 let result = if level == 0 {
@@ -153,17 +226,19 @@ impl FluidSystem {
         // acima (caindo) ou vizinho correndo mais forte.
         if level > 0 {
             let above = world.get_block(IVec3::new(pos.x, pos.y + 1, pos.z));
-            let fed_from_above =
-                matches!(fluid_info(above), Some((k, _, _)) if k == kind);
+            let fed_from_above = matches!(fluid_info(above), Some((k, _, _)) if k == kind);
             let mut best_neighbor: Option<u8> = None;
             let mut source_neighbors = 0;
             for d in DIRS4 {
-                if let Some((k, l, _)) = fluid_info(world.get_block(pos + d)) {
+                if let Some((k, l, f)) = fluid_info(world.get_block(pos + d)) {
                     if k == kind {
                         if l == 0 {
                             source_neighbors += 1;
                         }
-                        best_neighbor = Some(best_neighbor.map_or(l, |b: u8| b.min(l)));
+                        if let Some(offered) = Self::horizontal_level(world, pos + d, k, l, f) {
+                            best_neighbor =
+                                Some(best_neighbor.map_or(offered, |b: u8| b.min(offered)));
+                        }
                     }
                 }
             }
@@ -172,7 +247,10 @@ impl FluidSystem {
             if kind == FluidKind::Water
                 && source_neighbors >= 2
                 && (world.is_solid(below)
-                    || matches!(fluid_info(world.get_block(below)), Some((FluidKind::Water, 0, _))))
+                    || matches!(
+                        fluid_info(world.get_block(below)),
+                        Some((FluidKind::Water, 0, _))
+                    ))
             {
                 self.set(world, pos, fluid_block(kind, 0, false), changed);
                 return;
@@ -185,18 +263,14 @@ impl FluidSystem {
                         return;
                     }
                     Some(best) => {
-                        let desired = best + 1;
-                        if desired > fluid_max_level(kind) {
-                            self.set(world, pos, BlockId::AIR, changed);
-                            return;
-                        }
+                        let desired = best;
                         if desired != level || falling {
                             self.set(world, pos, fluid_block(kind, desired, false), changed);
                             return;
                         }
                     }
                 }
-            } else if !falling && level > 1 {
+            } else if !falling {
                 // Alimentado de cima vira "caindo" forte.
                 self.set(world, pos, fluid_block(kind, 1, true), changed);
                 return;
@@ -204,15 +278,10 @@ impl FluidSystem {
         }
 
         // Espalha: primeiro para baixo (caindo), senão para os lados.
-        let delay = match kind {
-            FluidKind::Water => WATER_DELAY_TICKS,
-            FluidKind::Lava => LAVA_DELAY_TICKS,
-        };
         let below = IVec3::new(pos.x, pos.y - 1, pos.z);
         let below_id = world.get_block(below);
-        if below_id.is_air() {
+        if below_id.is_air() && Self::in_loaded_chunk(world, below) {
             self.set(world, below, fluid_block(kind, 1, true), changed);
-            self.enqueue(below, delay);
             return;
         }
         // Água caindo sobre lava (e vice-versa) resolve na célula de
@@ -221,25 +290,24 @@ impl FluidSystem {
             self.enqueue(below, 0);
             return;
         }
-        let can_spread_side = world.is_solid(below)
-            || matches!(fluid_info(below_id), Some((k, 0, _)) if k == kind)
-            || falling;
-        if !can_spread_side || level >= fluid_max_level(kind) {
+        let Some(next_level) = Self::horizontal_level(world, pos, kind, level, falling) else {
             return;
-        }
-        let next_level = if falling { 1 } else { level + 1 };
+        };
         for d in DIRS4 {
             let side = pos + d;
+            let target_chunk = ChunkPos::from_world(side.x, side.z);
+            if world.chunk(target_chunk).is_none() {
+                self.remember_border(pos, target_chunk);
+                continue;
+            }
             let side_id = world.get_block(side);
             if side_id.is_air() {
                 self.set(world, side, fluid_block(kind, next_level, false), changed);
-                self.enqueue(side, delay);
             } else if let Some((k, l, _)) = fluid_info(side_id) {
                 if k != kind {
                     self.enqueue(side, 0); // interação resolve lá
                 } else if l > next_level && l > 0 {
                     self.set(world, side, fluid_block(kind, next_level, false), changed);
-                    self.enqueue(side, delay);
                 }
             }
         }
@@ -303,7 +371,9 @@ pub fn empty_bucket(world: &mut World, pos: IVec3, held: ItemId) -> Option<ItemI
         return Some(ITEM_BUCKET);
     }
     let current = world.get_block(pos);
-    if !current.is_air() && !(is_fluid(current) && fluid_info(current).map(|(_, l, _)| l) != Some(0)) {
+    if !current.is_air()
+        && !(is_fluid(current) && fluid_info(current).map(|(_, l, _)| l) != Some(0))
+    {
         return None;
     }
     world.set_block(pos, fluid_block(kind, 0, false));
