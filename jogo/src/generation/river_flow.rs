@@ -3,7 +3,7 @@
 //! limitado pelo traçado hidrológico. Mar, lago e delta não são destinos.
 use crate::{
     block::{fluid_block, BlockId, FluidKind},
-    geography::{river_at, rivers_near, terrain_height, SEA_LEVEL},
+    geography::{river_at, river_points_in, terrain_height, SEA_LEVEL},
 };
 use std::{
     cell::RefCell,
@@ -11,7 +11,6 @@ use std::{
 };
 
 const HORIZON: i32 = 32;
-const TILE: i32 = 64;
 const SOURCE: u8 = 8;
 const FALL: u8 = 9;
 type Column = (i32, i32);
@@ -21,6 +20,7 @@ type Point = (i32, i32, i32); // y, z, x
 struct Profile {
     ground: i32,
     ceiling: i32,
+    surface: i32,
     channel: bool,
     nominal_fall: bool,
 }
@@ -46,12 +46,16 @@ impl Flow {
 }
 
 pub(super) fn build(seed: u64, ox: i32, oz: i32) -> Flow {
+    build_square(seed, ox, oz, 16)
+}
+
+fn build_square(seed: u64, ox: i32, oz: i32, width: i32) -> Flow {
     let inside = |x, z| {
-        (ox - HORIZON..ox + 16 + HORIZON).contains(&x)
-            && (oz - HORIZON..oz + 16 + HORIZON).contains(&z)
+        (ox - HORIZON..ox + width + HORIZON).contains(&x)
+            && (oz - HORIZON..oz + width + HORIZON).contains(&z)
     };
     let cache = RefCell::new(HashMap::<Column, Profile>::new());
-    let profile = |x, z| {
+    let raw_profile = |x, z| {
         let key = (x, z);
         if let Some(p) = cache.borrow().get(&key).copied() {
             return p;
@@ -66,10 +70,51 @@ pub(super) fn build(seed: u64, ox: i32, oz: i32) -> Flow {
         let p = Profile {
             ground,
             ceiling,
+            surface: info.map_or(ground, |r| r.level.floor() as i32),
             channel,
             nominal_fall,
         };
         cache.borrow_mut().insert(key, p);
+        p
+    };
+    // Mesmo teto do gerador antigo em cada chunk absoluto. A forma
+    // separável calcula min(altura + distância Manhattan) em 4 passadas.
+    let caps = RefCell::new(HashMap::<Column, [[i32; 24]; 24]>::new());
+    let profile = |x: i32, z: i32| {
+        let mut p = raw_profile(x, z);
+        if !p.channel || p.ceiling <= p.ground.max(SEA_LEVEL) {
+            return p;
+        }
+        let origin = (x.div_euclid(16) * 16, z.div_euclid(16) * 16);
+        let mut cache = caps.borrow_mut();
+        let cap = cache.entry(origin).or_insert_with(|| {
+            let mut a = [[0; 24]; 24];
+            for (j, row) in a.iter_mut().enumerate() {
+                for (i, v) in row.iter_mut().enumerate() {
+                    *v = raw_profile(origin.0 + i as i32 - 4, origin.1 + j as i32 - 4).surface;
+                }
+                for i in 1..24 {
+                    row[i] = row[i].min(row[i - 1] + 1);
+                }
+                for i in (0..23).rev() {
+                    row[i] = row[i].min(row[i + 1] + 1);
+                }
+            }
+            for j in 1..24 {
+                for i in 0..24 {
+                    a[j][i] = a[j][i].min(a[j - 1][i] + 1);
+                }
+            }
+            for j in (0..23).rev() {
+                for i in 0..24 {
+                    a[j][i] = a[j][i].min(a[j + 1][i] + 1);
+                }
+            }
+            a
+        });
+        p.ceiling = p
+            .ceiling
+            .min(cap[(z - origin.1 + 4) as usize][(x - origin.0 + 4) as usize].max(SEA_LEVEL));
         p
     };
     let sample = |(y, z, x)| {
@@ -87,18 +132,18 @@ pub(super) fn build(seed: u64, ox: i32, oz: i32) -> Flow {
     };
     // Marcos idênticos em janelas sobrepostas. O empate depende da
     // coordenada absoluta, nunca de hash/ordem de chegada do chunk.
-    let mut paths = BTreeMap::new();
-    for tz in (oz - HORIZON - 2).div_euclid(TILE)..=(oz + 15 + HORIZON + 2).div_euclid(TILE) {
-        for tx in (ox - HORIZON - 2).div_euclid(TILE)..=(ox + 15 + HORIZON + 2).div_euclid(TILE) {
-            for p in rivers_near(seed, tx * TILE, tz * TILE) {
-                paths.entry(p.id).or_insert(p);
-            }
-        }
-    }
     let mut seeds = BTreeSet::new();
-    for point in paths.values().flat_map(|r| &r.points) {
+    for point in river_points_in(
+        seed,
+        (
+            ox - HORIZON - 2,
+            ox + width + HORIZON + 1,
+            oz - HORIZON - 2,
+            oz + width + HORIZON + 1,
+        ),
+    ) {
         let (x, z) = (point.x.floor() as i32, point.z.floor() as i32);
-        if !inside(x, z) || point.level < SEA_LEVEL as f32 {
+        if point.level < SEA_LEVEL as f32 {
             continue;
         }
         let mut best: Option<(f32, Point)> = None;
@@ -162,6 +207,69 @@ pub(super) fn build(seed: u64, ox: i32, oz: i32) -> Flow {
         }
         std::mem::swap(&mut current, &mut next);
     }
-    states.retain(|&(_, z, x), _| (ox..ox + 16).contains(&x) && (oz..oz + 16).contains(&z));
+    states.retain(|&(_, z, x), _| (ox..ox + width).contains(&x) && (oz..oz + width).contains(&z));
     Flow { states }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    #[test]
+    fn fronteiras_e_custo_isolado() {
+        let scenes = [
+            (15519864123447623592, -23, -21),
+            (7, 0, 0),
+            (42, 3, 1),
+            (20261212, -1, -1),
+        ];
+        let mut durations = Vec::new();
+        let mut differences = 0;
+        let mut worst = None;
+        for (seed, tx, tz) in scenes {
+            let (ox, oz) = ((tx - 1) * 16, (tz - 1) * 16);
+            let reference = build_square(seed, ox, oz, 48).states;
+            for dz in (0..3).rev() {
+                for dx in (0..3).rev() {
+                    let (x, z) = (ox + dx * 16, oz + dz * 16);
+                    let expected = reference
+                        .iter()
+                        .filter(|&(&(.., wz, wx), _)| {
+                            (x..x + 16).contains(&wx) && (z..z + 16).contains(&wz)
+                        })
+                        .map(|(&p, &state)| (p, state))
+                        .collect::<BTreeMap<_, _>>();
+                    for _ in 0..5 {
+                        let t = Instant::now();
+                        let generated = build(seed, x, z);
+                        let elapsed = t.elapsed().as_secs_f64() * 1000.0;
+                        durations.push(elapsed);
+                        if worst.is_none_or(|(prev, _, _, _)| elapsed > prev) {
+                            worst = Some((elapsed, seed, x, z));
+                        }
+                        if generated.states != expected {
+                            differences += 1;
+                            if differences <= 8 {
+                                let examples = expected
+                                    .iter()
+                                    .filter(|&(p, state)| generated.states.get(p) != Some(state))
+                                    .take(3)
+                                    .collect::<Vec<_>>();
+                                println!("costura seed={seed} origem=({x},{z}) isolado={} conjunto={} exemplos={examples:?}",generated.states.len(),expected.len());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        durations.sort_by(f64::total_cmp);
+        println!(
+            "solver isolado VM n={} p50={:.3} p95={:.3} max={worst:?} ms; diferencas={differences}",
+            durations.len(),
+            durations[durations.len() / 2],
+            durations[durations.len() * 95 / 100]
+        );
+        assert_eq!(differences, 0);
+    }
 }

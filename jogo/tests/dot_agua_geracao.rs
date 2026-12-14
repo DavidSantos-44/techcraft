@@ -8,7 +8,7 @@ use std::time::Instant;
 
 #[test]
 fn compara_rio_gerado_sem_alterar_agua_fixa() {
-    let mut scenes = vec![(15519864123447623592, -359, -333)];
+    let mut scenes = vec![(15519864123447623592, -359i32, -333i32)];
     for seed in [7, 42, 20261212] {
         let all = rivers_near(seed, 0, 0);
         let p = all
@@ -86,4 +86,79 @@ fn compara_rio_gerado_sem_alterar_agua_fixa() {
         failures.is_empty(),
         "candidato não aprovado nas seeds {failures:?}"
     );
+}
+
+#[test]
+fn encadeamento_da_agua_depois_do_teto_do_gerador() {
+    use std::collections::BTreeMap;
+    for (seed, cx, cz) in [
+        (15519864123447623592, -359i32, -333i32),
+        (7, 10, 9),
+        (42, 61, 18),
+        (20261212, -4, -1),
+    ] {
+        let mut chunks = BTreeMap::new();
+        for iz in (cz - 13).div_euclid(16)..=(cz + 13).div_euclid(16) {
+            for ix in (cx - 13).div_euclid(16)..=(cx + 13).div_euclid(16) {
+                chunks.insert(
+                    (ix, iz),
+                    generate_chunk_with_river_flow(seed, ChunkPos::new(ix, iz)),
+                );
+            }
+        }
+        let fluid = |x: i32, y, z: i32| {
+            let c = chunks.get(&(x.div_euclid(16), z.div_euclid(16)))?;
+            fluid_info(c.get(x.rem_euclid(16), y, z.rem_euclid(16)))
+                .filter(|(kind, _, _)| *kind == FluidKind::Water)
+        };
+        let mut fed = 0;
+        let mut orphans = Vec::new();
+        for z in cz - 12..=cz + 12 {
+            for x in cx - 12..=cx + 12 {
+                if !river_at(seed, x, z)
+                    .is_some_and(|info| info.in_channel() && !info.lake && !info.delta)
+                {
+                    continue;
+                }
+                for y in SEA_LEVEL + 1..WORLD_HEIGHT - 1 {
+                    let Some((_, level, falling)) = fluid(x, y, z) else {
+                        continue;
+                    };
+                    if level == 0 {
+                        continue;
+                    }
+                    let has_input = if falling {
+                        fluid(x, y + 1, z).is_some()
+                    } else {
+                        [(-1, 0), (1, 0), (0, -1), (0, 1)]
+                            .into_iter()
+                            .any(|(dx, dz)| {
+                                fluid(x + dx, y, z + dz).is_some_and(|(_, n, f)| {
+                                    if f {
+                                        level == 1
+                                    } else {
+                                        n + 1 <= level
+                                    }
+                                })
+                            })
+                    };
+                    if has_input {
+                        fed += 1;
+                    } else {
+                        orphans.push((x, y, z, level, falling));
+                    }
+                }
+            }
+        }
+        println!(
+            "seed={seed} alimentados={fed} órfãos={} amostra={:?}",
+            orphans.len(),
+            &orphans[..orphans.len().min(8)]
+        );
+        assert!(fed > 0, "ensaio sem corrente na seed {seed}");
+        assert!(
+            orphans.is_empty(),
+            "corrente sem alimentação na seed {seed}"
+        );
+    }
 }
