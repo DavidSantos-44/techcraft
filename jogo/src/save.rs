@@ -97,7 +97,9 @@
 //!        não é versão de save: save do layout antigo (4 casas, chaves
 //!        0–3/golem 4) migra na leitura para o layout atual (casa da
 //!        mesma profissão, cama/estação/chave novas, comércio intacto;
-//!        ver village::migrate_legacy_village) e regrava no mesmo v16.
+//!        destino validado contra os chunks gravados — cama legada
+//!        válida é preservada se o destino foi editado; ver
+//!        village::migrate_legacy_village) e regrava no mesmo v16.
 //!   [v10] cinética própria por dimensão, depois do digital: nós
 //!        (posição, manivela restante, slots de máquina, progresso,
 //!        itens da correia com progresso, buffer/cooldown do funil,
@@ -1392,9 +1394,11 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
     // Vila do layout antigo (4 casas): morador/cama/estação/chave
     // migram para a casa da mesma profissão no layout novo, na
     // leitura — antes de qualquer chunk regenerar ou rotina rodar.
-    // Só no mundo principal: vila só existe nele.
+    // O mundo já traz os chunks gravados: destino editado é
+    // validado contra eles (cama legada válida é preservada em vez
+    // de apontar para obra do jogador). Só no mundo principal.
     if dimension == Dimension::Overworld {
-        migrate_legacy_village(base_seed, &mut village_state, &mut village_mobs);
+        migrate_legacy_village(base_seed, &world, &mut village_state, &mut village_mobs);
     }
     // Dimensões inativas: v12 traz contagem + seções; v6–v11 trazem
     // uma seção só; v5 ou menos nenhuma (nascem novas na casca).
@@ -1408,7 +1412,12 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
             let (furnaces, chests, button_timers, enchanting, anvils, tech, mut village_state, mut village_mobs, endgame, structures, brewing, wither, beacons) =
                 read_extras(&mut r, version)?;
             if other_dim == Dimension::Overworld {
-                migrate_legacy_village(base_seed, &mut village_state, &mut village_mobs);
+                migrate_legacy_village(
+                    base_seed,
+                    &other_world,
+                    &mut village_state,
+                    &mut village_mobs,
+                );
             }
             others.push(DimensionSave {
                 dimension: other_dim,
@@ -1435,7 +1444,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         let (furnaces, chests, button_timers, enchanting, anvils, tech, mut village_state, mut village_mobs, endgame, structures, brewing, wither, beacons) =
             read_extras(&mut r, version)?;
         if other_dim == Dimension::Overworld {
-            migrate_legacy_village(base_seed, &mut village_state, &mut village_mobs);
+            migrate_legacy_village(base_seed, &other_world, &mut village_state, &mut village_mobs);
         }
         others.push(DimensionSave {
             dimension: other_dim,

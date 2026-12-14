@@ -353,7 +353,9 @@ fn migracao_chave_antiga_vai_para_casa_da_profissao() {
         state.spawned.insert((0, 0, index));
     }
     let mut mobs: Vec<Mob> = Vec::new();
-    let report = migrate_legacy_village(seed, &mut state, &mut mobs);
+    // Mundo sem chunk gravado: destino regenera do plano.
+    let empty_world = World::new(seed);
+    let report = migrate_legacy_village(seed, &empty_world, &mut state, &mut mobs);
     assert_eq!(report.keys_migrated, 5);
     assert_eq!(report.villagers_rehomed, 0);
     // As 4 casas de profissão são as 4 primeiras do plano novo:
@@ -370,7 +372,7 @@ fn migracao_chave_antiga_vai_para_casa_da_profissao() {
     // índices >= 16, que a migração não toca — inclusive a casa 4).
     state.spawned.insert((0, 0, HOUSE_SPAWN_BASE + 4));
     let before = state.spawned.clone();
-    let again = migrate_legacy_village(seed, &mut state, &mut mobs);
+    let again = migrate_legacy_village(seed, &empty_world, &mut state, &mut mobs);
     assert_eq!(again.keys_migrated, 0);
     assert_eq!(state.spawned, before);
 
@@ -625,4 +627,310 @@ fn save_legado_migra_morador_cama_estacao_intacto_e_editado() {
         assert_eq!(report.golems_spawned, 0);
         assert_eq!(report.chests_filled, 0);
     }
+}
+
+#[test]
+fn save_legado_destino_editado_preserva_cama_legada_valida() {
+    // Caso exato do veto sobre 2d5d670: mesma seed/clérigo da
+    // fixture, cama legada (54,147,58) gravada no save e pedregulho
+    // de obra do jogador em (78,147,68), a cama pretendida pela casa
+    // nova. Realojar pelo plano apontava o clérigo para o
+    // pedregulho. O destino tem que ser validado contra o chunk
+    // gravado: cama de destino inválida + cama legada válida =
+    // preserva a referência legada, sem sobrescrever a obra.
+    let seed = 20261212u64;
+    let plan = village_plan(seed, (0, 0)).expect("vila (0,0)");
+    let reg = ItemRegistry::new();
+    let fixture = legacy_fixture(&plan);
+    let legacy_bed = IVec3::new(54, 147, 58);
+    let destination_bed = IVec3::new(78, 147, 68);
+    let mut world = World::new(seed);
+    world.generate_area(ChunkPos::from_world(legacy_bed.x, legacy_bed.z), 0);
+    world.generate_area(ChunkPos::from_world(destination_bed.x, destination_bed.z), 0);
+    world.set_block(legacy_bed, bed_block(false, 0));
+    world.set_block(destination_bed, COBBLESTONE);
+    let bytes = save_bytes(&world, &fixture.state, &fixture.mobs);
+    let mut loaded = game_from_bytes(&bytes).expect("save legado carrega");
+
+    assert_eq!(loaded.village_mobs.len(), 2, "ninguém duplicou nem sumiu");
+    let cleric = loaded
+        .village_mobs
+        .iter()
+        .find(|m| m.id == 3_474_350_214_627_357_683)
+        .expect("clérigo legado restaurado");
+    let data = cleric.villager.expect("dados do clérigo");
+    assert_eq!(data.profession, Some(Profession::Cleric));
+    assert_eq!((data.level, data.xp, data.uses[0]), (3, 30, 2), "comércio intacto");
+    assert_eq!(data.bed, legacy_bed, "cama legada válida preservada, não o pedregulho");
+    assert_eq!(data.home, IVec3::new(53, 146, 59), "casa legada preservada");
+    assert_eq!(
+        data.workstation,
+        plan.houses[0].workstation.unwrap(),
+        "estação nova é válida no chunk gravado/regenerado"
+    );
+    assert_eq!(cleric.pos, Vec3::new(53.5, 147.0, 59.5), "corpo não teleporta para o destino editado");
+    assert!(loaded.village_state.spawned.contains(&(0, 0, HOUSE_SPAWN_BASE)));
+    assert!(loaded.village_state.spawned.contains(&(0, 0, GOLEM_SPAWN_INDEX)));
+    assert!(loaded.village_state.spawned.iter().all(|(_, _, i)| *i >= HOUSE_SPAWN_BASE));
+
+    // Obra e cama legada intactas; bloco real sob cada referência.
+    loaded
+        .world
+        .generate_area(ChunkPos::from_world(plan.center.x, plan.center.z), 3);
+    assert_eq!(loaded.world.get_block(destination_bed), COBBLESTONE, "obra não sobrescrita");
+    assert!(is_bed(loaded.world.get_block(data.bed)), "cama real no mundo");
+    assert_eq!(loaded.world.get_block(data.workstation), BREWING_STAND);
+
+    // Ativação completa a vila sem duplicar o clérigo preservado.
+    let mut chests = HashMap::new();
+    let player = Vec3::new(
+        plan.center.x as f32,
+        plan.center.y as f32 + 1.0,
+        plan.center.z as f32,
+    );
+    let report = activate_villages(
+        seed,
+        &loaded.world,
+        &mut loaded.village_state,
+        &mut loaded.village_mobs,
+        &mut chests,
+        player,
+        &reg,
+    );
+    assert_eq!(report.villagers_spawned, plan.houses.len() - 1);
+    assert_eq!(report.golems_spawned, 0, "golem legado não duplica");
+    let villagers: Vec<&Mob> = loaded
+        .village_mobs
+        .iter()
+        .filter(|m| m.kind == MobKind::Villager)
+        .collect();
+    assert_eq!(villagers.len(), plan.houses.len());
+    assert_eq!(
+        villagers
+            .iter()
+            .filter(|m| m.villager.and_then(|d| d.profession) == Some(Profession::Cleric))
+            .count(),
+        1,
+        "um clérigo só"
+    );
+    for mob in &villagers {
+        let data = mob.villager.unwrap();
+        assert!(is_bed(loaded.world.get_block(data.bed)), "cama de {:?}", data.profession);
+        if let Some(profession) = data.profession {
+            assert_eq!(loaded.world.get_block(data.workstation), profession.workstation());
+        }
+    }
+
+    // Segundo round trip: destino continua editado, referência
+    // legada continua preservada, nada renasce.
+    let bytes = save_bytes(&loaded.world, &loaded.village_state, &loaded.village_mobs);
+    let mut reloaded = game_from_bytes(&bytes).expect("save migrado carrega");
+    let cleric = reloaded
+        .village_mobs
+        .iter()
+        .find(|m| m.id == 3_474_350_214_627_357_683)
+        .expect("clérigo no segundo round trip");
+    assert_eq!(cleric.villager.unwrap().bed, legacy_bed);
+    assert_eq!(reloaded.world.get_block(destination_bed), COBBLESTONE);
+    reloaded
+        .world
+        .generate_area(ChunkPos::from_world(plan.center.x, plan.center.z), 3);
+    let mut chests = HashMap::new();
+    let report = activate_villages(
+        seed,
+        &reloaded.world,
+        &mut reloaded.village_state,
+        &mut reloaded.village_mobs,
+        &mut chests,
+        player,
+        &reg,
+    );
+    assert_eq!(report.villagers_spawned, 0);
+    assert_eq!(report.golems_spawned, 0);
+}
+
+#[test]
+fn save_legado_destino_e_legado_invalidos_usa_cama_generica_valida() {
+    // Destino editado E cama legada já não existe no chunk gravado:
+    // realoja numa cama genérica realmente válida (chunk ausente
+    // regenera do plano), mantendo a estação da profissão e a obra.
+    let seed = 20261212u64;
+    let plan = village_plan(seed, (0, 0)).expect("vila (0,0)");
+    let reg = ItemRegistry::new();
+    let fixture = legacy_fixture(&plan);
+    let legacy_bed = IVec3::new(54, 147, 58);
+    let destination_bed = IVec3::new(78, 147, 68);
+    let mut world = World::new(seed);
+    world.generate_area(ChunkPos::from_world(legacy_bed.x, legacy_bed.z), 0);
+    world.generate_area(ChunkPos::from_world(destination_bed.x, destination_bed.z), 0);
+    world.set_block(legacy_bed, AIR);
+    world.set_block(destination_bed, COBBLESTONE);
+    let bytes = save_bytes(&world, &fixture.state, &fixture.mobs);
+    let mut loaded = game_from_bytes(&bytes).expect("save legado carrega");
+
+    let cleric = loaded
+        .village_mobs
+        .iter()
+        .find(|m| m.id == 3_474_350_214_627_357_683)
+        .expect("clérigo legado restaurado");
+    let data = cleric.villager.expect("dados do clérigo");
+    assert_eq!(data.profession, Some(Profession::Cleric));
+    assert_eq!((data.level, data.xp, data.uses[0]), (3, 30, 2), "comércio intacto");
+    assert_ne!(data.bed, destination_bed, "não aponta para o pedregulho");
+    assert_ne!(data.bed, legacy_bed, "não aponta para a cama legada sumida");
+    let house = plan
+        .houses
+        .iter()
+        .find(|house| house.beds.contains(&data.bed))
+        .expect("cama de destino está no plano");
+    assert!(house.profession.is_none(), "cama genérica, já que a da profissão foi editada");
+    assert_eq!(data.home, house.center);
+    assert_eq!(data.workstation, plan.houses[0].workstation.unwrap());
+
+    loaded
+        .world
+        .generate_area(ChunkPos::from_world(plan.center.x, plan.center.z), 3);
+    assert_eq!(loaded.world.get_block(destination_bed), COBBLESTONE, "obra não sobrescrita");
+    assert!(is_bed(loaded.world.get_block(data.bed)), "cama real no mundo");
+    assert_eq!(loaded.world.get_block(data.workstation), BREWING_STAND);
+
+    // Sem duplicar: casa da profissão e casa genérica ocupada já
+    // estão marcadas; o resto da vila nasce uma vez só.
+    let mut chests = HashMap::new();
+    let player = Vec3::new(
+        plan.center.x as f32,
+        plan.center.y as f32 + 1.0,
+        plan.center.z as f32,
+    );
+    let report = activate_villages(
+        seed,
+        &loaded.world,
+        &mut loaded.village_state,
+        &mut loaded.village_mobs,
+        &mut chests,
+        player,
+        &reg,
+    );
+    assert_eq!(report.villagers_spawned, plan.houses.len() - 2);
+    assert_eq!(report.golems_spawned, 0);
+    let villagers: Vec<&Mob> = loaded
+        .village_mobs
+        .iter()
+        .filter(|m| m.kind == MobKind::Villager)
+        .collect();
+    assert_eq!(villagers.len(), plan.houses.len() - 1);
+    assert_eq!(
+        villagers
+            .iter()
+            .filter(|m| m.villager.and_then(|d| d.profession) == Some(Profession::Cleric))
+            .count(),
+        1,
+        "um clérigo só"
+    );
+    let beds: HashSet<IVec3> = villagers.iter().map(|m| m.villager.unwrap().bed).collect();
+    assert_eq!(beds.len(), villagers.len(), "nenhuma cama com dois donos");
+    for mob in &villagers {
+        let data = mob.villager.unwrap();
+        assert!(is_bed(loaded.world.get_block(data.bed)), "cama de {:?}", data.profession);
+    }
+}
+
+#[test]
+fn save_legado_estacao_destino_editada_preserva_estacao_legada_valida() {
+    // Simétrico ao caso da cama: cama nova válida, mas a estação de
+    // destino virou pedregulho no chunk gravado e a estação legada
+    // ainda existe. Realoja a cama e preserva a estação legada real.
+    let seed = 20261212u64;
+    let plan = village_plan(seed, (0, 0)).expect("vila (0,0)");
+    let fixture = legacy_fixture(&plan);
+    let legacy_bed = IVec3::new(54, 147, 58);
+    let legacy_workstation = IVec3::new(52, 147, 58);
+    let destination_workstation = plan.houses[0].workstation.unwrap();
+    let mut world = World::new(seed);
+    world.generate_area(ChunkPos::from_world(plan.center.x, plan.center.z), 3);
+    world.set_block(legacy_bed, bed_block(false, 0));
+    world.set_block(legacy_workstation, BREWING_STAND);
+    world.set_block(destination_workstation, COBBLESTONE);
+    let bytes = save_bytes(&world, &fixture.state, &fixture.mobs);
+    let loaded = game_from_bytes(&bytes).expect("save legado carrega");
+
+    let cleric = loaded
+        .village_mobs
+        .iter()
+        .find(|m| m.id == 3_474_350_214_627_357_683)
+        .expect("clérigo legado restaurado");
+    let data = cleric.villager.expect("dados do clérigo");
+    assert_eq!(data.bed, IVec3::new(78, 147, 68), "cama nova válida é usada");
+    assert_eq!(data.home, plan.houses[0].center);
+    assert_eq!(data.workstation, legacy_workstation, "estação legada válida preservada");
+    assert_eq!((data.level, data.xp, data.uses[0]), (3, 30, 2), "comércio intacto");
+    assert_eq!(
+        loaded.world.get_block(destination_workstation),
+        COBBLESTONE,
+        "obra não sobrescrita"
+    );
+    assert!(is_bed(loaded.world.get_block(data.bed)), "cama real no mundo");
+    assert_eq!(loaded.world.get_block(data.workstation), BREWING_STAND);
+    assert!(is_bed(loaded.world.get_block(legacy_bed)), "cama legada não removida");
+}
+
+#[test]
+fn save_legado_sem_destino_valido_nao_inventa_cama_nem_sobrescreve() {
+    // Todas as camas do plano editadas e a legada sumida: não há
+    // cama compatível. A migração não inventa cama, não aponta para
+    // pedregulho e não sobrescreve obra — casa/cama/corpo legados
+    // ficam como estão (a estação do plano, válida, é adotada) e as
+    // chaves migram, sem duplicar ninguém.
+    let seed = 20261212u64;
+    let plan = village_plan(seed, (0, 0)).expect("vila (0,0)");
+    let fixture = legacy_fixture(&plan);
+    let legacy_bed = IVec3::new(54, 147, 58);
+    let legacy_workstation = IVec3::new(52, 147, 58);
+    let mut world = World::new(seed);
+    world.generate_area(ChunkPos::from_world(plan.center.x, plan.center.z), 3);
+    for house in &plan.houses {
+        for bed in &house.beds {
+            world.set_block(*bed, COBBLESTONE);
+        }
+    }
+    world.set_block(legacy_bed, AIR);
+    world.set_block(legacy_workstation, AIR);
+    let bytes = save_bytes(&world, &fixture.state, &fixture.mobs);
+    let loaded = game_from_bytes(&bytes).expect("save legado carrega");
+
+    assert_eq!(loaded.village_mobs.len(), 2, "ninguém duplicou nem sumiu");
+    let cleric = loaded
+        .village_mobs
+        .iter()
+        .find(|m| m.id == 3_474_350_214_627_357_683)
+        .expect("clérigo legado restaurado");
+    let data = cleric.villager.expect("dados do clérigo");
+    assert_eq!(data.bed, legacy_bed, "sem cama válida, referência legada fica");
+    assert_eq!(data.home, IVec3::new(53, 146, 59));
+    assert_eq!(
+        data.workstation,
+        plan.houses[0].workstation.unwrap(),
+        "estação válida do plano é adotada mesmo sem cama"
+    );
+    assert_eq!(loaded.world.get_block(data.workstation), BREWING_STAND);
+    assert_eq!(cleric.pos, Vec3::new(53.5, 147.0, 59.5), "corpo não teleporta");
+    assert_eq!((data.level, data.xp, data.uses[0]), (3, 30, 2), "comércio intacto");
+    assert!(loaded.village_state.spawned.contains(&(0, 0, HOUSE_SPAWN_BASE)));
+    assert!(loaded.village_state.spawned.iter().all(|(_, _, i)| *i >= HOUSE_SPAWN_BASE));
+    for house in &plan.houses {
+        for bed in &house.beds {
+            assert_eq!(loaded.world.get_block(*bed), COBBLESTONE, "obra em {bed:?} intacta");
+        }
+    }
+
+    // Segundo round trip estável: continua sem inventar destino.
+    let bytes = save_bytes(&loaded.world, &loaded.village_state, &loaded.village_mobs);
+    let reloaded = game_from_bytes(&bytes).expect("save carrega de novo");
+    let cleric = reloaded
+        .village_mobs
+        .iter()
+        .find(|m| m.id == 3_474_350_214_627_357_683)
+        .expect("clérigo no segundo round trip");
+    assert_eq!(cleric.villager.unwrap().bed, legacy_bed);
+    assert_eq!(reloaded.village_mobs.len(), 2);
 }

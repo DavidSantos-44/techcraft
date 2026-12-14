@@ -19,8 +19,10 @@
 //!   construção — é o mesmo comportamento de qualquer estrutura gerada.
 //! - Save do layout antigo (4 casas cardinais): a migração é explícita
 //!   em [`migrate_legacy_village`] — morador, cama, estação e chave de
-//!   spawn vão para a casa da mesma profissão no layout novo, sem
-//!   remover construção editada nem duplicar ninguém.
+//!   spawn vão para a casa da mesma profissão no layout novo, com o
+//!   destino validado contra os chunks gravados (destino editado
+//!   preserva a referência legada válida), sem remover construção
+//!   editada nem duplicar ninguém.
 //! - Aldeão orientado a dados: profissão ligada a um bloco de trabalho,
 //!   nível 1..5 por XP de comércio, ofertas por nível com esmeralda como
 //!   moeda, preço que sobe com o uso (demanda) e descanso (restock) de
@@ -34,7 +36,8 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::block::{
-    bed_block, door_block, gate_block, stairs_block, trapdoor_block, BlockId, ACACIA_LOG, AIR,
+    bed_block, door_block, gate_block, is_bed, stairs_block, trapdoor_block, BlockId, ACACIA_LOG,
+    AIR,
     ANVIL, BOOKSHELF, BREWING_STAND, CAULDRON_WATER, CHEST, COBBLESTONE, COBBLESTONE_WALL,
     COMPOSTER, CRAFTING_TABLE, DIRT, DIRT_PATH, FARMLAND, FURNACE, GLASS, GRINDSTONE,
     JUNGLE_LOG, LANTERN,
@@ -2044,6 +2047,10 @@ pub struct VillageState {
 pub struct LegacyMigrationReport {
     pub keys_migrated: usize,
     pub villagers_rehomed: usize,
+    /// Morador cuja cama de destino estava editada no chunk gravado
+    /// e cuja cama legada ainda existe: referência legada preservada
+    /// em vez de apontar para a obra do jogador.
+    pub villagers_preserved: usize,
     pub golems_rehomed: usize,
 }
 
@@ -2103,6 +2110,27 @@ fn has_legacy_village_refs(seed: u64, state: &VillageState, mobs: &[Mob]) -> boo
     })
 }
 
+/// Bloco realmente gravado numa posição, se o chunk dela está no
+/// save/residente. `None` = chunk ausente: ele ainda vai regenerar
+/// do plano novo, então posição do plano é destino garantido. É a
+/// distinção que faltava quando o destino já estava editado: plano
+/// não garante bloco em chunk gravado.
+fn saved_block(world: &World, pos: IVec3) -> Option<BlockId> {
+    world.is_resident(pos).then(|| world.get_block(pos))
+}
+
+/// Cama de destino utilizável: chunk ausente regenera a cama do
+/// plano; chunk gravado só serve se o bloco lá ainda é cama (obra
+/// do jogador por cima invalida o destino, nunca é sobrescrita).
+fn destination_bed_valid(world: &World, bed: IVec3) -> bool {
+    saved_block(world, bed).is_none_or(is_bed)
+}
+
+/// Estação de destino utilizável, mesma regra da cama.
+fn destination_workstation_valid(world: &World, pos: IVec3, profession: Profession) -> bool {
+    saved_block(world, pos).is_none_or(|block| block == profession.workstation())
+}
+
 /// Migra uma vila de save do layout antigo (4 casas cardinais,
 /// chaves 0–3, golem 4) para o layout atual (6–10 casas), sem
 /// remover construção nem duplicar morador.
@@ -2121,28 +2149,42 @@ fn has_legacy_village_refs(seed: u64, state: &VillageState, mobs: &[Mob]) -> boo
 ///   layout antigo — cama/casa nunca mudam depois do spawn, então
 ///   referência fora do plano só pode ser legada) é realojado na
 ///   casa da profissão dele: casa, cama, estação e centro passam a
-///   apontar para blocos que o chunk regenerado realmente tem, e o
-///   corpo vai para o spawn da casa nova (a posição antiga pode cair
-///   dentro de parede/terreno do layout novo). ID, profissão, nível,
-///   XP, usos e descanso são preservados — comércio não reseta.
-///   Se a cama da profissão já tem dono válido, realoja numa cama
-///   livre de casa genérica mantendo a estação da profissão.
+///   apontar para blocos reais, e o corpo vai para o spawn da casa
+///   nova se ele estiver livre (a posição antiga pode cair dentro
+///   de parede/terreno do layout novo). ID, profissão, nível, XP,
+///   usos e descanso são preservados — comércio não reseta.
+/// - Destino é validado contra os chunks gravados (`world`), não só
+///   contra o plano: chunk ausente regenera do plano e é destino
+///   garantido, mas chunk gravado só serve se o bloco de destino
+///   ainda é cama/estação de verdade. Se a cama da profissão foi
+///   editada (ex.: pedregulho de obra do jogador no lugar dela) e a
+///   cama legada ainda existe no chunk gravado, a referência legada
+///   válida é preservada — casa, cama e corpo ficam onde estão.
+///   Sem cama legada válida, realoja numa cama livre realmente
+///   válida de casa genérica (ou qualquer casa), mantendo a estação
+///   da profissão se ela for válida; estação de destino editada
+///   preserva a estação legada válida, e sem nenhuma estação válida
+///   a referência antiga fica como está. Sem cama válida em lugar
+///   nenhum, nada é inventado nem sobrescrito: a referência legada
+///   permanece e a casa da profissão é marcada como nascida para a
+///   ativação não duplicar o morador na casa editada.
 /// - Baú de casa legada já saqueado marca o baú da casa nova da
 ///   mesma profissão como entregue: saque não duplica.
 /// - Chunk editado não é tocado aqui nem na regeneração: construção
 ///   do jogador (e pedaço editado da vila antiga) continua onde
-///   está; só a ligação morador↔casa muda. Região parcialmente
-///   editada segue a mesma regra — as referências novas apontam
-///   para o plano novo, que carimba os chunks não editados.
+///   está; só a ligação morador↔casa muda quando há destino real.
 ///
 /// Idempotente: depois de migrado, chaves são >= 16 e toda cama/casa
-/// está no plano, então rodar de novo não muda nada. Sem subir a
-/// versão do save: o estado migrado grava no mesmo formato v16.
+/// está no plano ou preservada porque o destino segue editado —
+/// rodar de novo decide o mesmo e não muda nada (se o jogador
+/// restaurar a cama de destino, a próxima leitura realoja). Sem
+/// subir a versão do save: o estado migrado grava no mesmo v16.
 /// Limite honesto: save já migrado e regravado, aberto num binário
 /// antigo (layout de 4 casas), pode renascer aldeão — downgrade não
 /// é suportado.
 pub fn migrate_legacy_village(
     seed: u64,
+    world: &World,
     state: &mut VillageState,
     mobs: &mut [Mob],
 ) -> LegacyMigrationReport {
@@ -2181,19 +2223,6 @@ pub fn migrate_legacy_village(
                 .position(|house| house.profession == Some(profession))
         };
 
-        // Cama com dono válido (referência dentro do plano) não é
-        // tomada por realojado.
-        let mut claimed_beds: HashSet<IVec3> = HashSet::new();
-        for mob in mobs.iter() {
-            if let Some(data) = mob.villager {
-                if data.village_center == plan.center
-                    && plan.houses.iter().any(|house| house.beds.contains(&data.bed))
-                {
-                    claimed_beds.insert(data.bed);
-                }
-            }
-        }
-
         // Realoja aldeão com referência fora do plano (legado). O
         // centro da praça é o mesmo nos dois layouts, então exigir
         // `village_center == plan.center` separa morador legado de
@@ -2212,6 +2241,24 @@ pub fn migrate_legacy_village(
             .map(|(i, _)| i)
             .collect();
         stale.sort_by_key(|i| mobs[*i].id);
+
+        // Cama/estação com dono válido (morador fora da lista de
+        // legados) não é tomada por realojado nem por preservado.
+        let mut claimed_beds: HashSet<IVec3> = HashSet::new();
+        let mut claimed_workstations: HashSet<IVec3> = HashSet::new();
+        for (i, mob) in mobs.iter().enumerate() {
+            if stale.contains(&i) {
+                continue;
+            }
+            if let Some(data) = mob.villager {
+                if data.village_center == plan.center {
+                    claimed_beds.insert(data.bed);
+                    if data.profession.is_some() {
+                        claimed_workstations.insert(data.workstation);
+                    }
+                }
+            }
+        }
         for i in stale {
             let data = mobs[i].villager.expect("aldeão filtrado acima");
             // Profissão atual; se perdeu a profissão (estação sumiu
@@ -2223,8 +2270,46 @@ pub fn migrate_legacy_village(
                     .find(|index| mobs[i].id == entity_id(seed, region, *index))
                     .and_then(|index| legacy_profession(seed, region, index))
             });
-            // Casa alvo: a da profissão com cama livre; senão casa
-            // genérica com cama livre; senão qualquer cama livre.
+            // Estação resolvida contra o chunk gravado, independente
+            // da cama: a da profissão se o bloco de destino é (ou
+            // regenera como) a estação; senão a legada se ela ainda
+            // existe gravada; senão a referência antiga fica — nunca
+            // aponta para obra do jogador nem estação de outro dono.
+            let workstation = match profession {
+                Some(profession) => {
+                    let plan_workstation = house_of_profession(profession)
+                        .and_then(|hi| plan.houses[hi].workstation);
+                    match plan_workstation {
+                        Some(pos)
+                            if !claimed_workstations.contains(&pos)
+                                && destination_workstation_valid(world, pos, profession) =>
+                        {
+                            pos
+                        }
+                        // Destino editado/ocupado: fica a referência
+                        // legada — válida se o bloco gravado ainda é
+                        // a estação, e sem destino válido é o que há
+                        // sem inventar nem apontar para a obra.
+                        _ => data.workstation,
+                    }
+                }
+                None => data.workstation,
+            };
+            if profession.is_some() {
+                claimed_workstations.insert(workstation);
+            }
+            // Casa da profissão marcada como nascida em qualquer
+            // desfecho: a ativação não duplica o morador na casa de
+            // destino (editada ou não) nem na genérica ocupada.
+            if let Some(house_index) = profession.and_then(house_of_profession) {
+                state
+                    .spawned
+                    .insert((region.0, region.1, HOUSE_SPAWN_BASE + house_index as u8));
+            }
+
+            // Cama alvo livre E realmente válida no chunk gravado
+            // (chunk ausente regenera do plano). Plano sozinho não
+            // basta: destino editado não é cama.
             let pick = |want_profession: Option<Option<Profession>>| {
                 plan.houses.iter().enumerate().find_map(|(hi, house)| {
                     if let Some(want) = want_profession {
@@ -2235,40 +2320,74 @@ pub fn migrate_legacy_village(
                     house
                         .beds
                         .iter()
-                        .find(|bed| !claimed_beds.contains(bed))
+                        .find(|bed| {
+                            !claimed_beds.contains(bed) && destination_bed_valid(world, **bed)
+                        })
                         .map(|bed| (hi, *bed))
                 })
             };
-            let target = profession
-                .and_then(|p| pick(Some(Some(p))))
-                .or_else(|| pick(Some(None)))
-                .or_else(|| pick(None));
-            let Some((house_index, bed)) = target else {
-                continue; // vila lotada: não inventa cama nem morador
+            // Ordem: casa da profissão válida; cama legada ainda
+            // existente no chunk gravado (preserva casa/cama/corpo);
+            // cama genérica/qualquer válida; sem destino válido,
+            // referência legada fica como está.
+            let profession_target = profession.and_then(|p| pick(Some(Some(p))));
+            let legacy_bed_valid = !claimed_beds.contains(&data.bed)
+                && saved_block(world, data.bed).is_some_and(is_bed);
+            let target = match profession_target {
+                Some(target) => Some(target),
+                None if legacy_bed_valid => None,
+                None => pick(Some(None)).or_else(|| pick(None)),
             };
-            let house = &plan.houses[house_index];
-            claimed_beds.insert(bed);
-            state
-                .spawned
-                .insert((region.0, region.1, HOUSE_SPAWN_BASE + house_index as u8));
-            let workstation = profession
-                .and_then(house_of_profession)
-                .and_then(|hi| plan.houses[hi].workstation)
-                .unwrap_or(house.center);
-            let mob = &mut mobs[i];
-            mob.pos = house.spawn;
-            mob.vel = Vec3::ZERO;
-            mob.home_center = Some(plan.center);
-            if let Some(data) = mob.villager.as_mut() {
-                data.home = house.center;
-                data.bed = bed;
-                data.workstation = workstation;
-                data.village_center = plan.center;
-                data.target = None;
-                data.poi = None;
-                data.poi_timer = 0.0;
+            match target {
+                Some((house_index, bed)) => {
+                    let house = &plan.houses[house_index];
+                    claimed_beds.insert(bed);
+                    state
+                        .spawned
+                        .insert((region.0, region.1, HOUSE_SPAWN_BASE + house_index as u8));
+                    // Corpo só teleporta para spawn livre no chunk
+                    // gravado; spawn editado/sólido mantém o corpo
+                    // onde está em vez de enterrar na obra.
+                    let feet = house.spawn.block_pos();
+                    let spawn_free = !world.is_solid(feet)
+                        && !world.is_solid(IVec3::new(feet.x, feet.y + 1, feet.z));
+                    let mob = &mut mobs[i];
+                    if spawn_free {
+                        mob.pos = house.spawn;
+                        mob.vel = Vec3::ZERO;
+                    }
+                    mob.home_center = Some(plan.center);
+                    if let Some(data) = mob.villager.as_mut() {
+                        data.home = house.center;
+                        data.bed = bed;
+                        data.workstation = workstation;
+                        data.village_center = plan.center;
+                        data.target = None;
+                        data.poi = None;
+                        data.poi_timer = 0.0;
+                    }
+                    report.villagers_rehomed += 1;
+                }
+                None => {
+                    // Preservado (cama legada válida) ou sem destino
+                    // válido: casa/cama/corpo não mudam, só a estação
+                    // já resolvida acima. Não inventa cama, não
+                    // sobrescreve obra, não duplica morador.
+                    claimed_beds.insert(data.bed);
+                    let mob = &mut mobs[i];
+                    mob.home_center = Some(plan.center);
+                    if let Some(data) = mob.villager.as_mut() {
+                        data.workstation = workstation;
+                        data.village_center = plan.center;
+                        data.target = None;
+                        data.poi = None;
+                        data.poi_timer = 0.0;
+                    }
+                    if legacy_bed_valid {
+                        report.villagers_preserved += 1;
+                    }
+                }
             }
-            report.villagers_rehomed += 1;
         }
 
         // Golem legado: centro da praça é o mesmo nos dois layouts,
@@ -2346,7 +2465,7 @@ pub fn activate_villages(
     // Save antigo entra migrado na leitura; aqui só cobre estado
     // montado fora do save com referência legada (gate barato).
     if has_legacy_village_refs(seed, state, mobs) {
-        migrate_legacy_village(seed, state, mobs);
+        migrate_legacy_village(seed, world, state, mobs);
     }
     if world.dimension != Dimension::Overworld {
         return report;
