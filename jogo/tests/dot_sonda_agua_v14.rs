@@ -56,7 +56,7 @@ fn caracteriza_v14() {
         let top: Vec<_> = mesh
             .transparent_vertices
             .iter()
-            .filter(|v| v.tile == TILE_WATER as u32 && v.normal[1] > 0.9)
+            .filter(|v| (v.tile & 65535) == TILE_WATER as u32 && v.normal[1] > 0.9)
             .map(|v| v.position[1])
             .collect();
         assert_eq!(top.len(), 4);
@@ -99,7 +99,7 @@ fn fronteira_negativa_sem_fenda_e_inclinacao_para_jusante() {
         let mut y: Vec<_> = m
             .transparent_vertices
             .iter()
-            .filter(|v| v.tile == TILE_WATER as u32 && v.position[0] == x && v.normal[1] > 0.5)
+            .filter(|v| (v.tile & 65535) == TILE_WATER as u32 && v.position[0] == x && v.normal[1] > 0.5)
             .map(|v| v.position[1].to_bits())
             .collect();
         y.sort_unstable();
@@ -119,11 +119,11 @@ fn fronteira_negativa_sem_fenda_e_inclinacao_para_jusante() {
         assert!(mesh
             .transparent_vertices
             .iter()
-            .any(|v| v.tile == TILE_WATER as u32 && v.normal[1] > 0.5 && v.normal[0] > 0.05));
+            .any(|v| (v.tile & 65535) == TILE_WATER as u32 && v.normal[1] > 0.5 && v.normal[0] > 0.05));
         assert!(!mesh
             .transparent_vertices
             .iter()
-            .any(|v| v.tile == TILE_WATER as u32
+            .any(|v| (v.tile & 65535) == TILE_WATER as u32
                 && v.position[0] == 0.0
                 && v.normal[0].abs() > 0.99));
     }
