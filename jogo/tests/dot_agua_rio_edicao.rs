@@ -14,10 +14,21 @@ fn rio_gerado_reage_a_bloqueio_e_reabertura_de_um_bloco() {
     let seed = 15519864123447623592;
     let obstruction = IVec3::new(-359, 131, -337);
     for sample in 0..5 {
-        for (mode, generate, filter) in [
-            ("base", generate_chunk as fn(u64, ChunkPos) -> _, false),
-            ("candidato", generate_chunk_with_river_flow, false),
-            ("filtro", generate_chunk_with_river_flow, true),
+        for (mode, generate, filter, scoped) in [
+            (
+                "base",
+                generate_chunk as fn(u64, ChunkPos) -> _,
+                false,
+                false,
+            ),
+            ("candidato", generate_chunk_with_river_flow, false, false),
+            (
+                "filtro_conjunto",
+                generate_chunk_with_river_flow,
+                true,
+                false,
+            ),
+            ("filtro_local", generate_chunk_with_river_flow, true, true),
         ] {
             let mut world = World::new(seed);
             let center = ChunkPos::from_world(obstruction.x, obstruction.z);
@@ -43,7 +54,8 @@ fn rio_gerado_reage_a_bloqueio_e_reabertura_de_um_bloco() {
                 let mut expanded = BTreeSet::new();
                 let mut ticks = 0;
                 for tick in 1..=400 {
-                    let (changes, sim, light, _) = system.tick_profiled(&mut world, 0.05, filter);
+                    let (changes, sim, light, _) =
+                        system.tick_profiled_scoped(&mut world, 0.05, filter, scoped);
                     let (sim, light) = (sim.as_secs_f64() * 1000.0, light.as_secs_f64() * 1000.0);
                     let total = sim + light;
                     max_sim = max_sim.max(sim);
@@ -112,8 +124,8 @@ fn mudanca_de_nivel_preserva_luz_e_estados() {
             let (new, _, _, relit) = candidate.tick_profiled(&mut filtered, 0.05, true);
             assert_eq!(old, new, "ordem das edições no tick {tick}");
             assert_eq!(reference.pending(), candidate.pending());
-            if !old.is_empty() && !relit {
-                skips += 1;
+            if !old.is_empty() {
+                skips += usize::from(!relit);
                 for dz in -1..=1 {
                     for dx in -1..=1 {
                         let p = center.offset(dx, dz);

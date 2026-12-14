@@ -30,7 +30,7 @@ pub const FLUID_BUDGET_PER_TICK: usize = 256;
 #[derive(Default)]
 struct TickChanges {
     edits: Vec<IVec3>,
-    light_changed: bool,
+    light_positions: Vec<IVec3>,
 }
 
 const WATER_DELAY_TICKS: u64 = 5; // 0,25 s
@@ -118,13 +118,27 @@ impl FluidSystem {
         dt: f32,
         class_filter: bool,
     ) -> (Vec<IVec3>, std::time::Duration, std::time::Duration, bool) {
+        self.tick_profiled_scoped(world, dt, class_filter, true)
+    }
+
+    #[doc(hidden)]
+    pub fn tick_profiled_scoped(
+        &mut self,
+        world: &mut World,
+        dt: f32,
+        class_filter: bool,
+        only_changed_light: bool,
+    ) -> (Vec<IVec3>, std::time::Duration, std::time::Duration, bool) {
         let t = std::time::Instant::now();
         let changed = if class_filter { self.advance::<true>(world, dt) } else { self.advance::<false>(world, dt) };
         let simulation = t.elapsed();
         let t = std::time::Instant::now();
-        let relit = !changed.edits.is_empty() && (!class_filter || changed.light_changed);
+        let needs_light = if !class_filter { &changed.edits }
+        else if only_changed_light || changed.light_positions.is_empty() { &changed.light_positions }
+        else { &changed.edits };
+        let relit = !needs_light.is_empty();
         if relit {
-            Self::relight_changes(world, &changed.edits);
+            Self::relight_changes(world, needs_light);
         }
         (changed.edits, simulation, t.elapsed(), relit)
     }
@@ -186,7 +200,7 @@ impl FluidSystem {
             return;
         }
         world.set_block_quiet(pos, id);
-        if FILTER && !changed.light_changed {
+        if FILTER {
             // Mesmo critério canônico usado pelo iluminador, não regra
             // baseada num nome/ID: ex. água 1 e 2 têm a mesma classe.
             let table = crate::chunk::class_table();
@@ -203,7 +217,7 @@ impl FluidSystem {
                     && new.emission == 0
                     && world.get_light(pos) == (crate::light::MAX_LIGHT, 0)
                     && DIRS6.into_iter().all(|d| world.get_light(pos + d).1 <= min_attenuation);
-                changed.light_changed = !stays_lit;
+                if !stays_lit { changed.light_positions.push(pos); }
             }
         }
         changed.edits.push(pos);
