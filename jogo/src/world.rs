@@ -63,6 +63,14 @@ impl World {
         self.chunks.get(&pos)
     }
 
+    /// O chunk desta posição está residente? `get_block` devolve AIR
+    /// para chunk ausente — quem não pode confundir ausência com ar
+    /// (fluido na fronteira, malha da borda) pergunta aqui antes.
+    pub fn is_resident(&self, p: IVec3) -> bool {
+        (0..WORLD_HEIGHT).contains(&p.y)
+            && self.chunks.contains_key(&ChunkPos::from_world(p.x, p.z))
+    }
+
     pub fn chunks(&self) -> impl Iterator<Item = &Chunk> {
         self.chunks.values()
     }

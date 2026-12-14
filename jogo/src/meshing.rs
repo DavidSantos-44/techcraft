@@ -32,7 +32,17 @@ use crate::chunk::{
     class_table, classify, Chunk, ChunkPos, SectionSummary, CHUNK_SIZE, SECTION_HEIGHT,
     SECTION_VOLUME, SECTIONS_PER_CHUNK, WORLD_HEIGHT,
 };
-use crate::block::{is_cross_plant, is_leaves, is_water, GRASS};
+use crate::block::{fluid_info, is_cross_plant, is_leaves, is_water, GRASS};
+
+/// Mesmo fluido (fonte, correndo ou caindo): a face entre eles é
+/// interna e nunca desenha — IDs diferentes faziam fonte×fluxo
+/// desenhar a face escura dentro da água.
+fn same_fluid(a: BlockId, b: BlockId) -> bool {
+    match (fluid_info(a), fluid_info(b)) {
+        (Some((ka, _, _)), Some((kb, _, _))) => ka == kb,
+        _ => false,
+    }
+}
 use crate::math::IVec3;
 use crate::vanilla_model::{BakedQuad, ModelBake};
 
@@ -388,6 +398,44 @@ impl ChunkSnapshot {
         neighbor_light: G,
         tint_seed: Option<u64>,
     ) -> Self {
+        Self::capture_inner(chunk, neighbor, neighbor_light, tint_seed, |_| true)
+    }
+
+    /// Como `capture`, mas `resident` diz se o chunk da posição está
+    /// carregado. Borda de vizinho ausente NÃO é ar: espelha a célula
+    /// interior adjacente, então nenhuma face nasce contra o vazio
+    /// (parede de malha na fronteira de carregamento). Quando o
+    /// vizinho carrega, o chunk é remeshado e a face real aparece.
+    pub fn capture_resident<F: Fn(IVec3) -> BlockId, G: Fn(IVec3) -> (u8, u8), R: Fn(IVec3) -> bool>(
+        chunk: &Chunk,
+        neighbor: F,
+        neighbor_light: G,
+        resident: R,
+    ) -> Self {
+        Self::capture_inner(chunk, neighbor, neighbor_light, None, resident)
+    }
+
+    pub fn capture_tinted_resident<
+        F: Fn(IVec3) -> BlockId,
+        G: Fn(IVec3) -> (u8, u8),
+        R: Fn(IVec3) -> bool,
+    >(
+        chunk: &Chunk,
+        neighbor: F,
+        neighbor_light: G,
+        tint_seed: Option<u64>,
+        resident: R,
+    ) -> Self {
+        Self::capture_inner(chunk, neighbor, neighbor_light, tint_seed, resident)
+    }
+
+    fn capture_inner<F: Fn(IVec3) -> BlockId, G: Fn(IVec3) -> (u8, u8), R: Fn(IVec3) -> bool>(
+        chunk: &Chunk,
+        neighbor: F,
+        neighbor_light: G,
+        tint_seed: Option<u64>,
+        resident: R,
+    ) -> Self {
         let (ox, oz) = chunk.pos.origin();
         let volume = (PAD * WORLD_HEIGHT * PAD) as usize;
         let mut snap = Self {
@@ -417,10 +465,24 @@ impl ChunkSnapshot {
         // linhas z=-1/16 inteiras (cantos incluídos uma vez só).
         let border_cell = |snap: &mut Self, x: i32, y: i32, z: i32| {
             let i = Self::index(x, y, z);
-            snap.blocks[i] = neighbor(IVec3::new(ox + x, y, oz + z));
-            let (sky, block) = neighbor_light(IVec3::new(ox + x, y, oz + z));
-            snap.sky_light[i] = sky;
-            snap.block_light[i] = block;
+            let p = IVec3::new(ox + x, y, oz + z);
+            if resident(p) {
+                snap.blocks[i] = neighbor(p);
+                let (sky, block) = neighbor_light(p);
+                snap.sky_light[i] = sky;
+                snap.block_light[i] = block;
+            } else {
+                // Vizinho ausente: espelha a célula interior adjacente
+                // (bloco e luz) — face da borda oculta, sem parede.
+                let j = Self::index(
+                    x.clamp(0, CHUNK_SIZE - 1),
+                    y,
+                    z.clamp(0, CHUNK_SIZE - 1),
+                );
+                snap.blocks[i] = snap.blocks[j];
+                snap.sky_light[i] = snap.sky_light[j];
+                snap.block_light[i] = snap.block_light[j];
+            }
         };
         for y in 0..WORLD_HEIGHT {
             for z in 0..CHUNK_SIZE {
@@ -701,7 +763,10 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                         // Oculta se o vizinho é opaco, ou se é o mesmo bloco
                         // translúcido (vidro com vidro, folhas com folhas,
                         // água com água).
-                        if ndef.opaque || (nid == id && !classify(table, id).opaque) {
+                        if ndef.opaque
+                            || (nid == id && !classify(table, id).opaque)
+                            || same_fluid(id, nid)
+                        {
                             continue;
                         }
                         // AO por canto: olha os 3 blocos ao redor de cada
@@ -1182,7 +1247,7 @@ fn push_shape_box<F: Fn([i32; 3]) -> BlockId>(
             let mut n = local;
             n[axis] += sign;
             let nid = get_local(n);
-            if nid == id || registry.get(nid).opaque {
+            if nid == id || registry.get(nid).opaque || same_fluid(id, nid) {
                 continue;
             }
         }

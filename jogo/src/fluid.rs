@@ -54,6 +54,32 @@ impl FluidSystem {
         }
     }
 
+    /// Chunk acabou de carregar: fluido congelado na fronteira dos
+    /// vizinhos (e o da borda do próprio chunk) reavalia e atravessa.
+    /// Varre só as colunas da borda do chunk novo e a coluna vizinha
+    /// de cada lado; enfileira apenas células de fluido.
+    pub fn notify_chunk_border(&mut self, world: &World, pos: crate::chunk::ChunkPos) {
+        let (ox, oz) = pos.origin();
+        let mut columns: Vec<(i32, i32)> = Vec::new();
+        for i in -1..=16 {
+            columns.push((ox + i, oz - 1));
+            columns.push((ox + i, oz + 16));
+            columns.push((ox - 1, oz + i));
+            columns.push((ox + 16, oz + i));
+        }
+        for (x, z) in columns {
+            if !world.is_resident(IVec3::new(x, 1, z)) {
+                continue;
+            }
+            for y in 0..crate::chunk::WORLD_HEIGHT {
+                let p = IVec3::new(x, y, z);
+                if is_fluid(world.get_block(p)) {
+                    self.enqueue(p, 0);
+                }
+            }
+        }
+    }
+
     fn enqueue(&mut self, pos: IVec3, delay: u64) {
         if self.queued.insert(pos) {
             self.queue.push_back((pos, self.tick_count + delay));
@@ -104,7 +130,7 @@ impl FluidSystem {
     }
 
     fn set(&mut self, world: &mut World, pos: IVec3, id: BlockId, changed: &mut Vec<IVec3>) {
-        if world.get_block(pos) != id {
+        if world.is_resident(pos) && world.get_block(pos) != id {
             world.set_block_quiet(pos, id);
             changed.push(pos);
             self.notify(pos);
@@ -112,6 +138,13 @@ impl FluidSystem {
     }
 
     fn update_cell(&mut self, world: &mut World, pos: IVec3, changed: &mut Vec<IVec3>) {
+        // Chunk ausente não é ar: fluido congela na fronteira de
+        // carregamento (nem escreve criando chunk vazio, nem seca
+        // por vizinho que ainda não existe). Ao carregar, o render
+        // chama `notify_chunk_border` e o fluxo retoma.
+        if !world.is_resident(pos) {
+            return;
+        }
         let id = world.get_block(pos);
         let Some((kind, level, falling)) = fluid_info(id) else {
             // Não é fluido: se algum vizinho é, ele precisa reavaliar
@@ -157,13 +190,23 @@ impl FluidSystem {
                 matches!(fluid_info(above), Some((k, _, _)) if k == kind);
             let mut best_neighbor: Option<u8> = None;
             let mut source_neighbors = 0;
+            let mut absent_neighbor = false;
             for d in DIRS4 {
-                if let Some((k, l, _)) = fluid_info(world.get_block(pos + d)) {
+                if !world.is_resident(pos + d) {
+                    absent_neighbor = true;
+                    continue;
+                }
+                if let Some((k, l, falling_n)) = fluid_info(world.get_block(pos + d)) {
                     if k == kind {
                         if l == 0 {
                             source_neighbors += 1;
                         }
-                        best_neighbor = Some(best_neighbor.map_or(l, |b: u8| b.min(l)));
+                        // Vizinho caindo sustenta como fonte: ao lado
+                        // do pé da queda o nível é 1 estável (restart),
+                        // sem oscilar 1↔2 a cada tick.
+                        let effective = if falling_n { l.saturating_sub(1) } else { l };
+                        best_neighbor =
+                            Some(best_neighbor.map_or(effective, |b: u8| b.min(effective)));
                     }
                 }
             }
@@ -180,8 +223,11 @@ impl FluidSystem {
             if !fed_from_above {
                 match best_neighbor {
                     None => {
-                        // Sem sustento: seca.
-                        self.set(world, pos, BlockId::AIR, changed);
+                        // Sem sustento: seca — exceto se o sustento
+                        // pode estar no chunk ainda ausente: congela.
+                        if !absent_neighbor {
+                            self.set(world, pos, BlockId::AIR, changed);
+                        }
                         return;
                     }
                     Some(best) => {
@@ -221,15 +267,20 @@ impl FluidSystem {
             self.enqueue(below, 0);
             return;
         }
+        // Caindo só espalha de lado quando assentado (sólido ou fonte
+        // embaixo): no ar a coluna cai reta, sem lençol lateral a cada
+        // altura — o restart de 7 níveis nasce no pé da queda.
         let can_spread_side = world.is_solid(below)
-            || matches!(fluid_info(below_id), Some((k, 0, _)) if k == kind)
-            || falling;
+            || matches!(fluid_info(below_id), Some((k, 0, _)) if k == kind);
         if !can_spread_side || level >= fluid_max_level(kind) {
             return;
         }
         let next_level = if falling { 1 } else { level + 1 };
         for d in DIRS4 {
             let side = pos + d;
+            if !world.is_resident(side) {
+                continue; // fronteira de carregamento: congela, não invade
+            }
             let side_id = world.get_block(side);
             if side_id.is_air() {
                 self.set(world, side, fluid_block(kind, next_level, false), changed);

@@ -2266,6 +2266,8 @@ impl App {
             if self.streamer.complete_load(pos) {
                 let t = Instant::now();
                 self.world.insert_chunk(chunk);
+                // Fluido congelado na fronteira retoma ao carregar.
+                self.fluids.notify_chunk_border(&self.world, pos);
                 budget.spend(StreamQueue::Insert, t.elapsed().as_secs_f32() * 1000.0);
                 self.queue_chunk_and_neighbors(pos);
                 inserted += 1;
@@ -2367,11 +2369,12 @@ impl App {
                 None
             };
             let t = Instant::now();
-            let snapshot = ChunkSnapshot::capture_tinted(
+            let snapshot = ChunkSnapshot::capture_tinted_resident(
                 chunk,
                 |p| self.world.get_block(p),
                 |p| self.world.get_light(p),
                 tint_seed,
+                |p| self.world.is_resident(p),
             );
             let seq = self.mesh_version.get(&pos).copied().unwrap_or(0);
             self.meshing
