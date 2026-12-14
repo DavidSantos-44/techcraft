@@ -322,7 +322,10 @@ fn tree_species(biome: Biome) -> Option<(BlockId, BlockId, u64)> {
     }
 }
 
-fn is_tree_at(seed: u64, x: i32, z: i32) -> Option<(Biome, BlockId, BlockId)> {
+/// Candidata a árvore nesta coluna (bioma, densidade, rio, inclinação
+/// e solo), **sem** o espaçamento entre troncos — quem aplica o
+/// espaçamento é `is_tree_at`, comparando candidatas vizinhas.
+fn tree_candidate(seed: u64, x: i32, z: i32) -> Option<(Biome, BlockId, BlockId)> {
     let h = terrain_height(seed, x, z);
     if h <= SEA_LEVEL + 1 {
         return None;
@@ -346,16 +349,67 @@ fn is_tree_at(seed: u64, x: i32, z: i32) -> Option<(Biome, BlockId, BlockId)> {
         return None;
     }
     // Árvore não nasce em encosta íngreme (solo fino escorrega).
-    if base_slope(seed, x, z) > 0.85 {
+    let slope = base_slope(seed, x, z);
+    if slope > 0.85 {
+        return None;
+    }
+    // Solo: nos biomas com árvore a superfície gerada é grama (terra
+    // logo abaixo), exceto dois casos do preenchimento do chunk —
+    // bloco de neve em pico frio (temperatura < 0,16 e bem acima do
+    // mar) e pedra em montanha com inclinação > 0,55. Neve não segura
+    // árvore nenhuma; pedra de montanha é a exceção consciente do
+    // pinheiro alpino (sem ela, montanha quase não teria pinheiro,
+    // porque a faixa de inclinação aceita acima de 0,55 já é pedra).
+    if climate.temperature < 0.16 && h > SEA_LEVEL + 18 {
         return None;
     }
     Some((biome, log, leaves))
 }
 
+/// Portões de densidade de `tree_species` ((densidade/2).max(18) de
+/// cada bioma com árvore): pré-filtro barato do espaçamento — vizinha
+/// cujo sorteio não passa em nenhum portão não pode ser candidata em
+/// bioma nenhum, então nem vale consultar terreno/clima dela. Se as
+/// densidades mudarem, esta lista muda junto.
+const TREE_ROLL_GATES: [u64; 6] = [18, 21, 26, 42, 55, 75];
+
+/// Há árvore nesta coluna? Candidata que também vence o espaçamento
+/// mínimo: nenhum outro tronco a distância de Chebyshev < 2 (troncos
+/// colados/diagonais fundiam as copas numa massa só). O desempate é
+/// por prioridade de hash da coluna — determinístico e independente
+/// da ordem dos chunks, então os dois lados de uma borda concordam
+/// sobre qual tronco fica.
+pub fn is_tree_at(seed: u64, x: i32, z: i32) -> Option<(Biome, BlockId, BlockId)> {
+    let candidate = tree_candidate(seed, x, z)?;
+    let priority = hash2(seed ^ 0x59AC, x, z);
+    for dz in -1..=1 {
+        for dx in -1..=1 {
+            if dx == 0 && dz == 0 {
+                continue;
+            }
+            let (nx, nz) = (x + dx, z + dz);
+            // Só vizinha de prioridade maior (hash menor; empate pelo
+            // par de coordenadas) pode derrubar esta candidata.
+            let n_priority = hash2(seed ^ 0x59AC, nx, nz);
+            if n_priority > priority || (n_priority == priority && (nx, nz) > (x, z)) {
+                continue;
+            }
+            let n_roll = hash2(seed ^ 0x7EEE, nx, nz);
+            if !TREE_ROLL_GATES.iter().any(|gate| n_roll % gate == 0) {
+                continue;
+            }
+            if tree_candidate(seed, nx, nz).is_some() {
+                return None;
+            }
+        }
+    }
+    Some(candidate)
+}
+
 /// A coluna vizinha é do mesmo bioma? Galho (tronco lateral de
-/// carvalho/acácia) só nasce dentro do bioma da árvore: copa pode
-/// cruzar a fronteira, tronco não — senão tronco de uma espécie
-/// aparece plantado no bioma vizinho (feedback 2026-12-12).
+/// acácia) só nasce dentro do bioma da árvore: copa pode cruzar a
+/// fronteira, tronco não — senão tronco de uma espécie aparece
+/// plantado no bioma vizinho (feedback 2026-12-12).
 fn same_biome(seed: u64, x: i32, z: i32, biome: Biome) -> bool {
     // Bioma de clima igual E fora do canal: a coluna do galho pode
     // ser rotulada RIO/LAGO (água) mesmo com clima de savana — tronco
@@ -367,8 +421,208 @@ fn same_biome(seed: u64, x: i32, z: i32, biome: Biome) -> bool {
     biome_from(climate_at_height(seed, x, z, h), h) == biome
 }
 
-/// Copa em camadas (raio por camada, de baixo para cima) centrada no
-/// tronco, cantos falhados por hash — forma muda por espécie.
+/// Espécie com forma própria em `tree_shape` (acácia fica no caminho
+/// legado desta rodada: galho inclinado + copa chata).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TreeSpecies {
+    Oak,
+    Spruce,
+    Jungle,
+}
+
+/// Camada de copa no modelo clássico: quadrado cheio de raio `r`
+/// (cantos falhados ~50% por hash) ou cruz ("plus", raio 1 sem
+/// cantos — o topo do carvalho).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CanopyLayer {
+    Square(i32),
+    Plus,
+}
+
+impl CanopyLayer {
+    pub fn radius(self) -> i32 {
+        match self {
+            CanopyLayer::Square(r) => r,
+            CanopyLayer::Plus => 1,
+        }
+    }
+}
+
+/// Forma pura de uma árvore: deslocamentos (dx, dy, dz) a partir da
+/// base do tronco (primeiro bloco de tronco, dy = 0). Mesma
+/// (seed, espécie, x, z) = mesma forma, sem depender de chunk — é o
+/// que garante a copa igual dos dois lados da borda e a muda da
+/// agricultura crescendo igual à árvore gerada.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TreeShape {
+    /// Altura do tronco em blocos (topo do tronco em dy = altura - 1).
+    pub trunk_height: i32,
+    /// Camadas de copa (dy, camada), de baixo para cima. A ponta do
+    /// pinheiro entra como `Square(0)` um bloco acima do tronco.
+    pub layers: Vec<(i32, CanopyLayer)>,
+    /// Blocos de tronco (só a coluna central: sem galho lateral).
+    pub logs: Vec<(i32, i32, i32)>,
+    /// Blocos de folha (centro ocupado pelo tronco não entra).
+    pub leaves: Vec<(i32, i32, i32)>,
+}
+
+/// Células de folha de uma pilha de camadas ancorada em `base_dy`
+/// (camada i em base_dy + i), com canto de quadrado falhado ~50% por
+/// hash da célula absoluta — a mesma célula decide igual em qualquer
+/// chunk. Sem folha pendente sob a camada inferior.
+fn canopy_cells(
+    seed: u64,
+    x: i32,
+    z: i32,
+    base_dy: i32,
+    layers: &[CanopyLayer],
+) -> Vec<(i32, i32, i32)> {
+    let mut cells = Vec::new();
+    for (i, &layer) in layers.iter().enumerate() {
+        let dy = base_dy + i as i32;
+        let r = layer.radius();
+        for dx in -r..=r {
+            for dz in -r..=r {
+                let corner = dx.abs() == r && dz.abs() == r && r > 0;
+                match layer {
+                    // Cruz: só centro e braços, nunca canto.
+                    CanopyLayer::Plus if corner => continue,
+                    // Quadrado clássico: cheio, canto com ~50% de
+                    // chance de faltar (hash da célula absoluta).
+                    CanopyLayer::Square(_)
+                        if corner
+                            && hash2(seed ^ 0xF01A ^ (dy as u64) << 8, x + dx, z + dz) % 2
+                                == 0 =>
+                    {
+                        continue;
+                    }
+                    _ => {}
+                }
+                cells.push((dx, dy, dz));
+            }
+        }
+    }
+    cells
+}
+
+/// Forma da árvore da espécie na coluna (x, z), nas proporções do
+/// modelo clássico auditadas na issue #12:
+/// - carvalho: tronco 4–6, copa [2, 2, 1, plus] com o plus um bloco
+///   acima do tronco, sem galho lateral;
+/// - pinheiro: tronco 6–9, copa ancorada no topo do tronco com
+///   ponta de folha um bloco acima, base da copa 2–3 blocos acima do
+///   chão e taper escalonado em andares (2, 2, entalhe 1, 2…,
+///   fechando 1 + plus) — cone com folhas até o topo;
+/// - selva (pequena): tronco 5–8, copa quadrada [2, 2, 2, 1].
+pub fn tree_shape(seed: u64, species: TreeSpecies, x: i32, z: i32) -> TreeShape {
+    let roll = hash2(seed ^ 0xBEEF, x, z);
+    let (trunk_height, layers): (i32, Vec<(i32, CanopyLayer)>) = match species {
+        TreeSpecies::Oak => {
+            let height = 4 + (roll % 3) as i32;
+            // dy a partir da base: topo do tronco em height - 1,
+            // plus em height.
+            let layers = [
+                CanopyLayer::Square(2),
+                CanopyLayer::Square(2),
+                CanopyLayer::Square(1),
+                CanopyLayer::Plus,
+            ]
+            .iter()
+            .enumerate()
+            .map(|(i, &layer)| (height - 3 + i as i32, layer))
+            .collect();
+            (height, layers)
+        }
+        TreeSpecies::Jungle => {
+            let height = 5 + (roll % 4) as i32;
+            let layers = [
+                CanopyLayer::Square(2),
+                CanopyLayer::Square(2),
+                CanopyLayer::Square(2),
+                CanopyLayer::Square(1),
+            ]
+            .iter()
+            .enumerate()
+            .map(|(i, &layer)| (height - 3 + i as i32, layer))
+            .collect();
+            (height, layers)
+        }
+        TreeSpecies::Spruce => {
+            let height = 6 + (roll % 4) as i32;
+            // Base da copa 2–3 acima do chão (chão em dy = -1, logo
+            // dy 1–2) e topo da copa no topo do tronco (dy height-1).
+            let base_dy = 1 + ((roll >> 4) % 2) as i32;
+            let count = height - base_dy;
+            // Andares de cima para baixo: plus no topo do tronco,
+            // quadrado 1 abaixo, depois andares de raio 2 com
+            // entalhe de raio 1 a cada três — taper escalonado, não
+            // cilindro. A camada de baixo é sempre raio 2 (base
+            // larga do cone).
+            let mut from_top = Vec::with_capacity(count as usize);
+            for d in 0..count {
+                from_top.push(match d {
+                    0 => CanopyLayer::Plus,
+                    1 => CanopyLayer::Square(1),
+                    _ if d % 3 == 1 => CanopyLayer::Square(1),
+                    _ => CanopyLayer::Square(2),
+                });
+            }
+            let mut layers: Vec<(i32, CanopyLayer)> = from_top
+                .into_iter()
+                .rev()
+                .enumerate()
+                .map(|(i, layer)| (base_dy + i as i32, layer))
+                .collect();
+            if let Some(first) = layers.first_mut() {
+                first.1 = CanopyLayer::Square(2);
+            }
+            // Ponta de folha um bloco acima do tronco.
+            layers.push((height, CanopyLayer::Square(0)));
+            (height, layers)
+        }
+    };
+    let logs = (0..trunk_height).map(|dy| (0, dy, 0)).collect();
+    let mut leaves = Vec::new();
+    for &(dy, layer) in &layers {
+        for cell in canopy_cells(seed, x, z, dy, &[layer]) {
+            // Centro dentro do tronco é tronco, não folha.
+            if cell.0 == 0 && cell.2 == 0 && dy < trunk_height {
+                continue;
+            }
+            leaves.push(cell);
+        }
+    }
+    TreeShape {
+        trunk_height,
+        layers,
+        logs,
+        leaves,
+    }
+}
+
+/// Carimba a forma no chunk (só a parte que cai nele; `put` só
+/// escreve em ar, então terreno/construção nunca é apagado).
+fn stamp_tree(
+    chunk: &mut Chunk,
+    ox: i32,
+    oz: i32,
+    wx: i32,
+    base_y: i32,
+    wz: i32,
+    shape: &TreeShape,
+    log: BlockId,
+    leaves: BlockId,
+) {
+    for &(dx, dy, dz) in &shape.logs {
+        put(chunk, ox, oz, wx + dx, base_y + dy, wz + dz, log);
+    }
+    for &(dx, dy, dz) in &shape.leaves {
+        put(chunk, ox, oz, wx + dx, base_y + dy, wz + dz, leaves);
+    }
+}
+
+/// Copa legada da acácia (camadas a partir de `base_y`), já no modelo
+/// quadrado/plus sem folha pendente.
 fn canopy(
     chunk: &mut Chunk,
     ox: i32,
@@ -377,31 +631,11 @@ fn canopy(
     wx: i32,
     wz: i32,
     base_y: i32,
-    layers: &[i32],
+    layers: &[CanopyLayer],
     leaves: BlockId,
 ) {
-    // Copa volumosa e arredondada (não placa quadrada): cada camada é
-    // um disco com borda irregular por hash da célula, cantos cortados
-    // e folhas pendentes sob a borda da camada inferior.
-    for (i, &r) in layers.iter().enumerate() {
-        for dx in -r..=r {
-            for dz in -r..=r {
-                let d2 = dx * dx + dz * dz;
-                let h = hash2(seed ^ 0xF01A ^ (i as u64) << 8, wx + dx, wz + dz);
-                // Disco: aceita dentro do raio, com ±1 de irregularidade
-                // na borda para a silhueta não ser um círculo perfeito.
-                let limit = r * r + (h % 3) as i32 - 1;
-                if d2 > limit.max(0) {
-                    continue;
-                }
-                put(chunk, ox, oz, wx + dx, base_y + i as i32, wz + dz, leaves);
-                // Folha pendente: sob a borda da primeira camada, alguns
-                // blocos descem um nível (copa com volume, não laje).
-                if i == 0 && r >= 2 && d2 >= r * r - 2 && h % 3 == 0 {
-                    put(chunk, ox, oz, wx + dx, base_y - 1, wz + dz, leaves);
-                }
-            }
-        }
+    for (dx, dy, dz) in canopy_cells(seed, wx, wz, 0, layers) {
+        put(chunk, ox, oz, wx + dx, base_y + dy, wz + dz, leaves);
     }
 }
 
@@ -747,25 +981,20 @@ pub fn generate_chunk(seed: u64, pos: ChunkPos) -> Chunk {
             let ground = terrain_height(seed, wx, wz);
             let roll = hash2(seed ^ 0xBEEF, wx, wz);
             match biome {
-                // Pinheiro: tronco alto, copa em cone.
+                // Pinheiro/carvalho/selva: forma pura de `tree_shape`
+                // (a mesma da muda na agricultura), base do tronco
+                // um bloco acima do chão.
                 Biome::SnowyTaiga | Biome::Mountains => {
-                    let trunk_top = ground + 6 + (roll % 3) as i32;
-                    for y in (ground + 1)..=trunk_top {
-                        put(&mut chunk, ox, oz, wx, y, wz, log);
-                    }
-                    canopy(&mut chunk, ox, oz, seed, wx, wz, ground + 3, &[2, 2, 1, 1, 1, 0], leaves);
+                    let shape = tree_shape(seed, TreeSpecies::Spruce, wx, wz);
+                    stamp_tree(&mut chunk, ox, oz, wx, ground + 1, wz, &shape, log, leaves);
                 }
-                // Selva: tronco bem alto, copa larga e cheia no topo
-                // (4 camadas; raio continua 2 para a margem de
-                // varredura cobrir a copa sem costura de chunk).
                 Biome::Jungle => {
-                    let trunk_top = ground + 8 + (roll % 4) as i32;
-                    for y in (ground + 1)..=trunk_top {
-                        put(&mut chunk, ox, oz, wx, y, wz, log);
-                    }
-                    canopy(&mut chunk, ox, oz, seed, wx, wz, trunk_top - 2, &[2, 2, 2, 1], leaves);
+                    let shape = tree_shape(seed, TreeSpecies::Jungle, wx, wz);
+                    stamp_tree(&mut chunk, ox, oz, wx, ground + 1, wz, &shape, log, leaves);
                 }
-                // Acácia: tronco curto com galho inclinado e copa chata.
+                // Acácia: tronco curto com galho inclinado e copa
+                // chata (fora do pacote mínimo desta rodada; só a
+                // copa já usa o modelo quadrado sem pendente).
                 Biome::Savanna => {
                     let trunk_top = ground + 4 + (roll % 2) as i32;
                     for y in (ground + 1)..=trunk_top {
@@ -780,29 +1009,22 @@ pub fn generate_chunk(seed: u64, pos: ChunkPos) -> Chunk {
                             put(&mut chunk, ox, oz, wx + dir.0 * 2, trunk_top + 2, wz + dir.1 * 2, log);
                         }
                     }
-                    canopy(&mut chunk, ox, oz, seed, wx, wz, trunk_top + 1, &[2, 1], leaves);
+                    canopy(
+                        &mut chunk,
+                        ox,
+                        oz,
+                        seed,
+                        wx,
+                        wz,
+                        trunk_top + 1,
+                        &[CanopyLayer::Square(2), CanopyLayer::Square(1)],
+                        leaves,
+                    );
                 }
-                // Carvalho (planície/floresta): tronco de 4-6, galhos
-                // curtos e copa alta e volumosa (4 camadas).
+                // Carvalho (planície/floresta): sem galho lateral.
                 _ => {
-                    let trunk_top = ground + 4 + (roll % 3) as i32;
-                    for y in (ground + 1)..=trunk_top {
-                        put(&mut chunk, ox, oz, wx, y, wz, log);
-                    }
-                    // Galhos: 1-2 troncos laterais sob a copa, sem
-                    // cruzar para coluna de outro bioma.
-                    let dirs = [(1, 0), (-1, 0), (0, 1), (0, -1)];
-                    let d1 = dirs[(roll % 4) as usize];
-                    if same_biome(seed, wx + d1.0, wz + d1.1, biome) {
-                        put(&mut chunk, ox, oz, wx + d1.0, trunk_top - 1, wz + d1.1, log);
-                    }
-                    if roll % 2 == 0 {
-                        let d2 = dirs[((roll >> 3) % 4) as usize];
-                        if same_biome(seed, wx + d2.0, wz + d2.1, biome) {
-                            put(&mut chunk, ox, oz, wx + d2.0, trunk_top, wz + d2.1, log);
-                        }
-                    }
-                    canopy(&mut chunk, ox, oz, seed, wx, wz, trunk_top - 1, &[2, 2, 2, 1], leaves);
+                    let shape = tree_shape(seed, TreeSpecies::Oak, wx, wz);
+                    stamp_tree(&mut chunk, ox, oz, wx, ground + 1, wz, &shape, log, leaves);
                 }
             }
         }
