@@ -78,7 +78,7 @@ use crate::furnace::{is_furnace_fuel, smelt_recipe, FurnaceClock, FurnaceState, 
 use crate::endgame::{
     build_exit_portal, chorus_teleport_target, crystal_explosion_damage, crystal_index_at,
     crystal_positions, eye_throw_velocity, infernal_fortress_center, insert_eye, locator_hint,
-    activate_outer_island_chests, nearest_stronghold, player_in_final_portal, ray_hit_aabb,
+    activate_outer_island_chests_with_chest_events, nearest_stronghold, player_in_final_portal, ray_hit_aabb,
     step_projectile, update_dragon,
     EndgameState, Projectile, ProjectileEvent, ProjectileKind, DRAGON_XP, FINAL_ARRIVAL,
 };
@@ -92,14 +92,14 @@ use crate::beacon::{
     beacon_range, is_beacon_payment, BeaconState, BEACON_EFFECTS,
 };
 use crate::flight::{elytra_usable, ROCKET_BOOST_SECS};
-use crate::structures::{activate_structures, StructureState};
+use crate::structures::{activate_structures_with_chest_events, StructureState};
 use crate::wither::{
     detect_summon, pick_target, update_wither, wither_blast_radius, WitherBoss, WitherTarget,
     WITHER_EFFECT_SECS, WITHER_XP,
 };
 use crate::weather::{exposed_to_sky, precipitation_at, rain_fill_cauldron, Precipitation, Weather, WeatherKind};
 use crate::village::{
-    activate_villages, effective_cost, execute_trade, level_name, trade_offers,
+    activate_villages_with_chest_events, effective_cost, execute_trade, level_name, trade_offers,
     VillageState,
 };
 use crate::item::{
@@ -3206,6 +3206,7 @@ impl App {
         self.particles.burst_break(hit.block, def.face_tile(0));
         // Só o lado quebrado dropa seu inventário; o parceiro vira simples.
         if crate::block::is_chest(hit.id) {
+            self.redstone.notify_chest_inventory(&self.world, hit.block);
             let other = crate::storage::detach_chest(&mut self.world, hit.block);
             if let Some(other) = other { self.queue_affected(other); }
             if let Some(mut chest) = self.chests.remove(&hit.block) {
@@ -4541,6 +4542,7 @@ impl App {
                         let Some((id,other)) = crate::storage::place_chest(
                             &mut self.world, pos, ChestFacing::from_look(dir), mode) else { return; };
                         placed = id;
+                        self.redstone.notify_chest_inventory(&self.world, pos);
                         if let Some(other) = other { self.queue_affected(other); }
                     } else {
                         self.world.set_block(pos, placed);
@@ -4767,6 +4769,7 @@ impl App {
         self.play_at_block(Sound::Chest, pos);
         self.close_ui();
         self.chests.entry(pos).or_insert_with(ChestState::new);
+        self.redstone.notify_chest_inventory(&self.world, pos);
         self.chest_open = Some(pos);
         self.furnace_open = None;
         self.enchant_open = None;
@@ -5692,13 +5695,21 @@ impl App {
         let shift = ui_shift_pressed(self.mod_keys());
         match hit {
             ChestHit::Chest(slot) if shift => {
-                view.shift_to_inventory(&mut self.chests,slot,&mut self.survival.inventory.slots,&self.items);
+                if view.shift_to_inventory(&mut self.chests,slot,&mut self.survival.inventory.slots,&self.items) {
+                    self.redstone.notify_chest_inventory(&self.world, pos);
+                }
             }
             ChestHit::Inventory(slot) if shift => {
-                view.shift_from_inventory(&mut self.chests,&mut self.survival.inventory.slots,slot,&self.items);
+                if view.shift_from_inventory(&mut self.chests,&mut self.survival.inventory.slots,slot,&self.items) {
+                    self.redstone.notify_chest_inventory(&self.world, pos);
+                }
             }
             ChestHit::Chest(slot) => {
-                self.cursor_stack=view.click(&mut self.chests,slot,self.cursor_stack.take(),right_button,&self.items);
+                let old_cursor = self.cursor_stack.take();
+                self.cursor_stack=view.click(&mut self.chests,slot,old_cursor,right_button,&self.items);
+                if self.cursor_stack != old_cursor {
+                    self.redstone.notify_chest_inventory(&self.world, pos);
+                }
             }
             ChestHit::Inventory(slot) => {
                 self.cursor_stack=self.survival.inventory.click_slot(slot,self.cursor_stack.take(),right_button,&self.items);
@@ -6106,7 +6117,7 @@ impl App {
         self.flush_cart_detectors();
         // A dimensão carregada do save pode trazer o circuito por hidratar.
         // Rode o primeiro lote antes do primeiro movimento.
-        let changed = self.redstone.tick_for_furnaces(&mut self.world,0.0,&self.furnaces,&self.items);
+        let changed = self.redstone.tick_for_containers(&mut self.world,0.0,&self.furnaces,&self.chests,&self.items);
         self.refresh_piston_edits();
         for &pos in &changed {
             if self.world.get_block(pos) == crate::block::POWERED_RAIL_ON {
@@ -6897,7 +6908,7 @@ impl App {
                 self.redstone.revalidate_loaded_powered_rails(&self.world);
                 // Drene o primeiro lote antes do primeiro movimento. O mapa
                 // e as malhas serão reconstruídos após a abertura do save.
-                for pos in self.redstone.tick_for_furnaces(&mut self.world,0.0,&self.furnaces,&self.items) {
+                for pos in self.redstone.tick_for_containers(&mut self.world,0.0,&self.furnaces,&self.chests,&self.items) {
                     if self.world.get_block(pos) == crate::block::POWERED_RAIL_ON {
                         self.carts.wake_powered_rail(pos);
                     }
@@ -7240,7 +7251,7 @@ impl App {
         self.village_timer -= dt;
         if self.village_timer <= 0.0 {
             self.village_timer = 1.0;
-            let report = activate_villages(
+            let report = activate_villages_with_chest_events(
                 self.base_seed,
                 &self.world,
                 &mut self.village,
@@ -7248,10 +7259,11 @@ impl App {
                 &mut self.chests,
                 self.player.pos,
                 &self.items,
+                |pos| self.redstone.notify_chest_inventory(&self.world, pos),
             );
             // Estruturas de bioma: saque do templo/navio entra uma vez.
             if self.world.dimension == Dimension::Overworld {
-                activate_structures(
+                activate_structures_with_chest_events(
                     self.base_seed,
                     &self.world,
                     &mut self.chests,
@@ -7259,17 +7271,19 @@ impl App {
                     &self.items,
                     self.player.pos.x,
                     self.player.pos.z,
+                    |pos| self.redstone.notify_chest_inventory(&self.world, pos),
                 );
             }
             // Baús de ilha externa (élitros): saque único perto do jogador.
             if self.world.dimension == Dimension::Final {
-                let delivered = activate_outer_island_chests(
+                let delivered = activate_outer_island_chests_with_chest_events(
                     Dimension::Final.seed_for(self.base_seed),
                     &self.world,
                     &mut self.chests,
                     &mut self.structures.delivered,
                     &self.items,
                     self.player.pos,
+                    |pos| self.redstone.notify_chest_inventory(&self.world, pos),
                 );
                 if delivered > 0 {
                     println!("Bau de ilha externa por perto: dentro tem elitros e foguetes de papel.");
@@ -7839,7 +7853,7 @@ impl App {
         // (fio, lâmpada, pistão) pede remesh do chunk afetado.
         {
             let mut redstone = std::mem::replace(&mut self.redstone, Redstone::new());
-            let changed = redstone.tick_for_furnaces(&mut self.world,dt.min(0.1),&self.furnaces,&self.items);
+            let changed = redstone.tick_for_containers(&mut self.world,dt.min(0.1),&self.furnaces,&self.chests,&self.items);
             self.redstone = redstone;
             self.refresh_piston_edits();
             for &pos in &changed {

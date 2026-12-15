@@ -1650,3 +1650,14 @@ impl Inventory {
         out
     }
 }
+
+
+/// Peso analógico de um slot: os limites atuais (1, 16, 64) dividem 64.
+pub(crate) fn analog_stack_weight(stack: ItemStack, items: &ItemRegistry) -> u32 {
+    let cap = u32::from(items.max_stack(stack.item)).max(1);
+    u32::from(stack.count).min(cap) * 64 / cap
+}
+
+pub(crate) fn inventory_analog_signal(weight: u32, slots: u32) -> u8 {
+    if weight == 0 { 0 } else { (1 + 14 * weight / (slots * 64)) as u8 }
+}

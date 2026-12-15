@@ -276,6 +276,22 @@ pub fn world_chest_view(world:&crate::world::World, pos:IVec3)->Option<ChestView
     })
 }
 
+/// Redstone lê o recipiente, não tenta abrir sua tampa. Uma metade sem
+/// vizinho residente não pode ser medida como se fosse um baú simples.
+pub fn chest_analog_signal(world: &crate::world::World, pos: IVec3,
+    states: &HashMap<IVec3, ChestState>, items: &ItemRegistry) -> u8
+{
+    let pose = |p| chest_pose(world.get_block(p));
+    let Some(Opened { view, own }) = resolve_pair(pos, &pose) else { return 0 };
+    if chest_mate_offset(own).is_some_and(|d| !world.is_resident(pos + d)) { return 0; }
+    let weight = std::iter::once(view.first).chain(view.second)
+        .filter_map(|p| states.get(&p))
+        .flat_map(|s| s.slots.iter().copied().flatten())
+        .map(|s| crate::item::analog_stack_weight(s, items))
+        .sum();
+    crate::item::inventory_analog_signal(weight, view.len() as u32)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChestJoinMode { Auto, Isolated, Against(IVec3) }
 

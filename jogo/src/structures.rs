@@ -496,6 +496,19 @@ pub fn activate_structures(
     player_x: f32,
     player_z: f32,
 ) -> usize {
+    activate_structures_with_chest_events(seed, world, chests, state, registry, player_x, player_z, |_| {})
+}
+
+pub fn activate_structures_with_chest_events(
+    seed: u64,
+    world: &World,
+    chests: &mut HashMap<IVec3, ChestState>,
+    state: &mut StructureState,
+    registry: &ItemRegistry,
+    player_x: f32,
+    player_z: f32,
+    mut chest_changed: impl FnMut(IVec3),
+) -> usize {
     let (rx, rz) = region_of(player_x as i32, player_z as i32);
     let mut delivered_now = 0;
     for dz in -1..=1 {
@@ -525,6 +538,7 @@ pub fn activate_structures(
                             *slot = Some(stack);
                         }
                         delivered_now += 1;
+                        chest_changed(pos);
                     }
                 }
             }
