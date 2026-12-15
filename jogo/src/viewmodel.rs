@@ -310,6 +310,7 @@ pub struct SpriteAtlas {
     /// Quantas malhas foram geradas na construção (prova do cache:
     /// consultar não gera malha nova).
     pub malhas_geradas: usize,
+    pub ponta_vara: [f32; 2],
 }
 
 fn camada_64(pixels16: &[[u8; 4]; 256]) -> Vec<u8> {
@@ -372,6 +373,7 @@ impl SpriteAtlas {
         let mut camadas = Vec::new();
         let mut itens = HashMap::new();
         let mut malhas_geradas = 0usize;
+        let mut ponta_vara = [0.40625, 0.40625];
         for def in registry.all() {
             let cat = categoria(def);
             if cat == Categoria::Bloco {
@@ -381,6 +383,13 @@ impl SpriteAtlas {
             let camada = primeira_camada + (camadas.len() / (64 * 64 * 4)) as u32;
             camadas.extend_from_slice(&camada_64(&pixels));
             let mascara = Mascara::de_pixels(&pixels, 16);
+            if def.id == crate::item::ITEM_FISHING_ROD {
+                if let Some(i) = (0..256).filter(|&i| mascara.opaco[i])
+                    .min_by_key(|i| (i/16, std::cmp::Reverse(i%16)))
+                {
+                    ponta_vara = [(i%16) as f32 / 16.0 - 0.46875, 0.46875 - (i/16) as f32 / 16.0];
+                }
+            }
             let malha = extrudar(&mascara, pose(cat).tamanho, ESPESSURA);
             malhas_geradas += 1;
             itens.insert(def.id, SpriteItem { camada, categoria: cat, malha });
@@ -394,7 +403,7 @@ impl SpriteAtlas {
             ESPESSURA,
         );
         malhas_geradas += 1;
-        Self { camadas, primeira_camada, itens, uv_debug_camada, uv_debug_malha, malhas_geradas }
+        Self { camadas, primeira_camada, itens, uv_debug_camada, uv_debug_malha, malhas_geradas, ponta_vara }
     }
 
     pub fn total_camadas(&self) -> u32 {
