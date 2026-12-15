@@ -415,3 +415,46 @@ pub fn sprite_atlas() -> &'static SpriteAtlas {
         SpriteAtlas::construir(&atlas)
     })
 }
+
+/// Transformação dos vértices de sprite no passe real da mão.
+/// Extrair mantém malha, ordem de rotações e luz independentes da GPU.
+pub fn sprite_transform(p: Pose, offset: [f32; 3], rotation: [f32; 3])
+    -> (crate::math::Vec3, impl Fn(crate::math::Vec3) -> crate::math::Vec3) {
+    use crate::math::Vec3;
+    let origin = Vec3::new(p.pos[0] + offset[0], p.pos[1] + offset[1], p.pos[2] + offset[2]);
+    let (sp, cp) = (rotation[0] + p.rot[0]).sin_cos();
+    let (sy, cy) = (rotation[1] + p.rot[1]).sin_cos();
+    let (sr, cr) = (rotation[2] + p.rot[2]).sin_cos();
+    let rotate = move |v: Vec3| {
+        let v = Vec3::new(v.x * cr - v.y * sr, v.x * sr + v.y * cr, v.z);
+        let v = Vec3::new(v.x, v.y * cp - v.z * sp, v.y * sp + v.z * cp);
+        Vec3::new(v.x * cy + v.z * sy, v.y, -v.x * sy + v.z * cy)
+    };
+    (origin, rotate)
+}
+
+/// Desloca mão e espada juntas quando a soma de golpe, bob e pouso
+/// recortaria a empunhadura abaixo da margem do passe first-person.
+pub fn preservar_empunhadura(mut offset: [f32; 3], rotation: [f32; 3]) -> [f32; 3] {
+    use crate::math::Vec3;
+    let p = pose(Categoria::Ferramenta);
+    let (origin, rotate) = sprite_transform(p, offset, rotation);
+    let a = p.tamanho * 0.5;
+    let b = ESPESSURA * 0.5;
+    // |y_ndc| = y * cot(FOV/2) / -z; guarda de 2% NDC
+    // é independente de aspect, como a projeção do renderer.
+    let slope = 0.98 * (VIEWMODEL_FOV_Y * 0.5).tan();
+    let mut lift = 0.0_f32;
+    for x in [-a, a] {
+        for y in [-a, a] {
+            for z in [-b, b] {
+                let q = origin + rotate(Vec3::new(x, y, z));
+                lift = lift.max(q.z * slope - q.y);
+            }
+        }
+    }
+    offset[1] += lift;
+    offset
+}
+
+pub const VIEWMODEL_FOV_Y: f32 = 70.0_f32.to_radians();

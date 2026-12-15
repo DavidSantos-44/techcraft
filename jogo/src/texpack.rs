@@ -2016,19 +2016,16 @@ fn load_sheets(
             }
         }
         if sheet == crate::mob_model::EntitySheet::Golem {
-            // Folha 128×128 NÃO é reduzida para 64×64 (isso deformava
-            // rosto/trepadeira — captura pós-v12): os retângulos
-            // usados são reempacotados 1:1 na camada (mob_model).
-            // Pacote em resolução maior/menor escala p/ 128 antes.
+            // Uma leitura do PNG local; duas camadas pequenas, cada
+            // ilha 1:1 em vez de misturar/espelhar membros distintos.
             let folha128 = image.scaled_nearest(128, 128);
-            sheets.insert(
-                sheet,
-                Image {
-                    width: tex::TILE_SIZE,
-                    height: tex::TILE_SIZE,
-                    rgba: crate::mob_model::repack_golem_sheet(&folha128.rgba),
-                },
-            );
+            for (dest, rgba) in [
+                (sheet, crate::mob_model::repack_golem_sheet(&folha128.rgba)),
+                (crate::mob_model::EntitySheet::GolemLimbs,
+                 crate::mob_model::repack_golem_limbs(&folha128.rgba)),
+            ] {
+                sheets.insert(dest, Image { width: tex::TILE_SIZE, height: tex::TILE_SIZE, rgba });
+            }
         } else {
             sheets.insert(sheet, image.scaled_nearest(tex::TILE_SIZE, tex::TILE_SIZE));
         }
