@@ -588,11 +588,81 @@ pub const ICONES_PLANOS: &[IconeProprio] = &[
     ICONE_PO_OURO,
 ];
 
+const ICONE_VARA_PESCA: IconeProprio = IconeProprio {
+    id: "vara_de_pesca",
+    grade: [
+        "................",
+        ".............ad.",
+        "............35c.",
+        "...........35.c.",
+        "..........35..c.",
+        ".........35...c.",
+        "........35....c.",
+        ".......35.....c.",
+        "......35.....fif",
+        ".....35.......g.",
+        "....35..........",
+        "...35...........",
+        "..1b............",
+        ".1da............",
+        "15a.............",
+        "................",
+    ],
+    materiais: [Material::Madeira, Material::Ferro, Material::Cobre, Material::Aco],
+};
+const ICONE_BACALHAU_CRU: IconeProprio = IconeProprio {
+    id: "bacalhau_cru",
+    grade: [
+        "................",
+        "................",
+        "........g.......",
+        ".......gh.......",
+        "......gghhg.....",
+        ".a..gghiiihg....",
+        ".abgghiiiiihg...",
+        "..bggiiiidiiga..",
+        "..bggiiiiiihga..",
+        ".abgghiiiihga...",
+        "..a..gghhg......",
+        ".......hg.......",
+        "........g.......",
+        "................",
+        "................",
+        "................",
+    ],
+    materiais: [Material::Madeira, Material::Ferro, Material::Aco, Material::Latao],
+};
+const ICONE_BACALHAU_ASSADO: IconeProprio = IconeProprio {
+    id: "bacalhau_assado",
+    grade: [
+        "................",
+        "................",
+        "........2.......",
+        ".......23.......",
+        "......22332.....",
+        ".a..22344432....",
+        ".ab2234444432...",
+        "..b224444d442a..",
+        "..b2244444432a..",
+        ".ab223444432a...",
+        "..a..22332......",
+        ".......32.......",
+        "........2.......",
+        "................",
+        "................",
+        "................",
+    ],
+    materiais: [Material::Latao, Material::Ferro, Material::Cobre, Material::Aco],
+};
+
 /// Ícone plano próprio pelo nome interno do item (`ItemDef::name`,
 /// minúsculo sem acento). `None` = item vanilla ou máquina colocável
 /// (máquina vai de miniatura 3D, ver [`maquina_do_nome`]).
 pub fn icone_plano_do_nome(name: &str) -> Option<IconeProprio> {
     Some(match name {
+        "vara de pesca" => ICONE_VARA_PESCA,
+        "bacalhau cru" => ICONE_BACALHAU_CRU,
+        "bacalhau assado" => ICONE_BACALHAU_ASSADO,
         "engrenagem" => ICONE_ENGRENAGEM,
         "engrenagem grande" => ICONE_ENGRENAGEM_GRANDE,
         "eixo" => ICONE_EIXO,
