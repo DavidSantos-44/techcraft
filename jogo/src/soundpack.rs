@@ -301,6 +301,7 @@ pub fn candidate_stems(sound: Sound) -> &'static [&'static str] {
         Sound::Thunder => &["ambient/weather/thunder"],
         Sound::Portal => &["portal/portal", "portal/travel"],
         Sound::Explosion => &["random/explode"],
+        Sound::CreeperFuse => &["random/fuse"],
         // Genéricos legados; a casca usa MobAmbient(espécie).
         Sound::MobPassive => &["mob/pig/say"],
         Sound::MobHostile => &["mob/zombie/say"],
@@ -331,6 +332,7 @@ fn mob_stems(voice: MobVoice) -> &'static [&'static str] {
         MobVoice::Blaze => &["mob/blaze/breathe"],
         MobVoice::Ghast => &["mob/ghast/moan"],
         MobVoice::Skeleton => &["mob/skeleton/say"],
+        MobVoice::Creeper => &["mob/creeper/say"],
         MobVoice::WitherSkeleton => {
             &["mob/wither_skeleton/idle", "mob/skeleton/say"]
         }
@@ -403,6 +405,7 @@ fn vanilla_events(sound: Sound) -> &'static [&'static str] {
         Sound::Thunder => &["entity.lightning_bolt.thunder", "ambient.weather.thunder"],
         Sound::Portal => &["block.portal.ambient", "block.portal.travel"],
         Sound::Explosion => &["entity.generic.explode"],
+        Sound::CreeperFuse => &["entity.creeper.primed", "entity.tnt.primed"],
         Sound::MobPassive => &["entity.pig.ambient"],
         Sound::MobHostile => &["entity.zombie.ambient"],
         Sound::MobAmbient(voice) => mob_events(voice),
@@ -430,6 +433,7 @@ fn mob_events(voice: MobVoice) -> &'static [&'static str] {
         MobVoice::Ghast => &["entity.ghast.ambient"],
         MobVoice::WitherSkeleton => &["entity.wither_skeleton.ambient"],
         MobVoice::Skeleton => &["entity.skeleton.ambient"],
+        MobVoice::Creeper => &["entity.creeper.hurt"],
         MobVoice::ZombifiedPiglin => {
             &["entity.zombified_piglin.ambient", "entity.zombie_pigman.ambient"]
         }
@@ -514,6 +518,7 @@ pub fn sound_label(sound: Sound) -> String {
         Sound::Portal => "portal".into(),
         Sound::Boss => "chefe".into(),
         Sound::Explosion => "explosao".into(),
+        Sound::CreeperFuse => "pavio do creeper".into(),
     }
 }
 
@@ -558,6 +563,7 @@ fn mappable_sounds() -> Vec<Sound> {
         Sound::Thunder,
         Sound::Portal,
         Sound::Explosion,
+        Sound::CreeperFuse,
         Sound::Boss,
     ]);
     sounds.extend(MobVoice::ALL.into_iter().map(Sound::MobAmbient));

@@ -140,7 +140,8 @@ fn sprite_proprio_anexado_sem_mover_flecha() {
     let layer_size = (TILE_SIZE * TILE_SIZE * 4) as usize;
     assert_eq!(atlas.len(), ATLAS_LAYERS as usize * layer_size);
     assert_eq!(TILE_BONE_MEAL, TILE_ARROW + 1);
-    let pixels = &atlas[TILE_BONE_MEAL as usize * layer_size..];
+    let start = TILE_BONE_MEAL as usize * layer_size;
+    let pixels = &atlas[start..start + layer_size];
     assert!(pixels.chunks_exact(4).any(|p| p[3] == 0));
     assert!(pixels.chunks_exact(4).any(|p| p[3] == 255));
 }

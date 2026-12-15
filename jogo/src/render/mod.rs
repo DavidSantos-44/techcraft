@@ -2446,6 +2446,7 @@ impl App {
             MobKind::Ghast => MobVoice::Ghast,
             MobKind::WitherSkeleton => MobVoice::WitherSkeleton,
             MobKind::Skeleton => MobVoice::Skeleton,
+            MobKind::Creeper => MobVoice::Creeper,
             MobKind::PigZombie => MobVoice::ZombifiedPiglin,
         })
     }
@@ -2609,23 +2610,49 @@ impl App {
     /// com raio > 0 (fora do pacífico), machuca jogador/mobs por
     /// distância e aplica murcha. `hurt_player` falso quando o crânio
     /// já aplicou o dano direto no jogador.
+    /// Efeito comum das explosões de blocos do jogo. A fonte decide
+    /// separadamente sobre dano/efeitos no jogador e nos mobs.
+    fn ground_blast(&mut self, center: Vec3, radius: i32) {
+        if radius <= 0 { return; }
+        let (changed, destroyed) = crate::structures::explode_destroyed(
+            &mut self.world, center.block_pos(), radius,
+        );
+        self.explosion_drops(&destroyed, radius);
+        self.queue_affected_many(&changed);
+        for pos in changed {
+            self.redstone.notify(pos);
+            self.fluids.notify(pos);
+            if self.world.get_block(pos).is_air() { self.beacons.remove(&pos); }
+        }
+    }
+
+    fn creeper_blast(&mut self, center: Vec3) {
+        let radius = crate::mobs::CREEPER_BLAST_RADIUS;
+        let exposure = crate::mobs::creeper_blast_exposure(&self.world, center, self.player.pos);
+        let distance = (self.player.pos + Vec3::new(0.0, 0.9, 0.0) - center).length();
+        let impact = exposure * (1.0 - distance / crate::mobs::CREEPER_DAMAGE_REACH).clamp(0.0, 1.0);
+        let (listener, right) = (self.player.eye(), self.right_vec());
+        self.audio.play_at(Sound::Explosion, listener, right, center);
+        if impact > 0.0 && self.survival.mode == GameMode::Survival && !self.survival.is_dead() {
+            let damage = self.hostile_damage(18.0 * impact);
+            let (applied, _) = self.survival.damage_reduced(damage, &self.items);
+            if applied > 0.0 {
+                let away = self.player.pos - center;
+                let dir = Vec3::new(away.x,0.0,away.z).normalized();
+                self.player.knockback = self.player.knockback
+                    + (dir * 5.0 + Vec3::new(0.0,2.0,0.0)) * impact;
+                self.audio.play(Sound::Hurt, 0.65);
+            }
+        }
+        self.ground_blast(center, radius);
+    }
+
     fn wither_explosion(&mut self, center: Vec3, radius: i32, hurt_player: bool) {
         if radius <= 0 {
             return;
         }
         self.audio.play(Sound::Explosion, 0.8);
-        let cell = center.block_pos();
-        let (changed, destroyed) =
-            crate::structures::explode_destroyed(&mut self.world, cell, radius);
-        self.explosion_drops(&destroyed, radius);
-        for pos in changed {
-            self.queue_affected(pos);
-            self.redstone.notify(pos);
-            self.fluids.notify(pos);
-            if self.world.get_block(pos).is_air() {
-                self.beacons.remove(&pos);
-            }
-        }
+        self.ground_blast(center, radius);
         let reach = radius as f32 + 4.0;
         if hurt_player && self.survival.mode == GameMode::Survival && !self.survival.is_dead() {
             let player_center = self.player.pos + Vec3::new(0.0, 0.9, 0.0);
@@ -6821,6 +6848,9 @@ impl App {
                 );
             }
         }
+        if self.settings.difficulty.hostile_cap() == 0 {
+            self.mobs.retain(|mob| mob.kind != MobKind::Creeper);
+        }
         let held_food = if self.survival.is_dead() {
             None
         } else {
@@ -6836,6 +6866,13 @@ impl App {
             precipitating,
             held_food,
         );
+        for center in outcome.creeper_ignited {
+            let (listener, right) = (self.player.eye(), self.right_vec());
+            self.audio.play_at(Sound::CreeperFuse, listener, right, center);
+        }
+        for center in outcome.creeper_explosions {
+            self.creeper_blast(center);
+        }
         if outcome.player_damage > 0.0 {
             let (applied, _) = self
                 .survival
@@ -8436,7 +8473,10 @@ impl App {
     /// viramos as faces para vértices de GPU. Apanhou, pisca vermelho.
     fn mob_vertices(&self, out: &mut Vec<GpuVertex>, mob: &Mob) {
         let light = self.light_at(mob.pos + Vec3::new(0.0, 0.5, 0.0));
-        let tint = if mob.hurt_timer > 0.0 {
+        let fuse = mob.creeper_fuse_progress();
+        let tint = if fuse > 0.0 && (fuse * 12.0) as u32 % 2 == 1 {
+            [1.70, 1.70, 1.70]
+        } else if mob.hurt_timer > 0.0 {
             [1.0, 0.35, 0.35]
         } else {
             [1.0, 1.0, 1.0]

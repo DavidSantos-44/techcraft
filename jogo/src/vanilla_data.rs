@@ -676,6 +676,7 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("coelho", &["entity.minecraft.rabbit"]),
     ("esqueleto wither", &["entity.minecraft.wither_skeleton"]),
     ("esqueleto", &["entity.minecraft.skeleton"]),
+    ("creeper", &["entity.minecraft.creeper"]),
     ("ghast", &["entity.minecraft.ghast"]),
 ];
 
