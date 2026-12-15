@@ -1,0 +1,178 @@
+name: Prévia TechCraft - espada-java bd89d70
+on:
+  push:
+    branches: ['dot/roda-previa-espada-java-bd89d70']
+    paths: ['.github/workflows/previa-espada-java-bd89d70-uma-vez.yml']
+permissions:
+  contents: read
+jobs:
+  gate:
+    if: >-
+      github.repository == 'DavidSantos-44/techcraft' && github.event.head_commit.message == 'CI: previa isolada espada-java bd89d70'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Validar SHA antes de buscar código
+        id: alvo
+        shell: pwsh
+        env:
+          PREVIEW_INPUT: 'bd89d70a89537ca2a945c45e9a9a9fcfb97ad43c'
+        run: |
+          $sha = $env:PREVIEW_INPUT
+          if ($sha -cnotmatch '\A[0-9a-f]{40}\z') {
+            throw 'Informe o SHA completo em hexadecimal minúsculo.'
+          }
+          "sha=$sha" >> $env:GITHUB_OUTPUT
+          "curto=$($sha.Substring(0, 7))" >> $env:GITHUB_OUTPUT
+
+      - name: Checkout no SHA explícito
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.alvo.outputs.sha }}
+          persist-credentials: false
+
+      - name: Conferir o commit e configurar Rust estável
+        shell: pwsh
+        env:
+          PREVIEW_SHA: ${{ steps.alvo.outputs.sha }}
+        run: |
+          $atual = (git rev-parse HEAD).Trim()
+          if ($atual -cne $env:PREVIEW_SHA) { throw "Checkout inesperado: $atual" }
+          rustup toolchain install stable --profile minimal
+
+      - name: Reaproveitar cache Windows do jogo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+
+      - name: Testar a mecanica e o isolamento no Windows
+        working-directory: jogo
+        run: |
+          cargo +stable test --locked --release --test dot_drop_zero --test dot_drops_save --test dot_orbes_save --test dot_espada_ancora --test dot_espada_diagonal --test visual_anim --test icones_viewmodel_v9 --test regressao_mundo_viewmodel -- --nocapture --test-threads=1
+
+      - name: Validar quadros do render de primeira pessoa
+        working-directory: jogo
+        env:
+          TECHCRAFT_UPDATE_URL: "off"
+        run: cargo +stable test --locked --release --features render,audio --lib dot_espada_java_render -- --nocapture --test-threads=1
+
+  previa:
+    if: >-
+      github.repository == 'DavidSantos-44/techcraft' && github.event.head_commit.message == 'CI: previa isolada espada-java bd89d70'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Validar SHA antes de buscar código
+        id: alvo
+        shell: pwsh
+        env:
+          PREVIEW_INPUT: 'bd89d70a89537ca2a945c45e9a9a9fcfb97ad43c'
+        run: |
+          $sha = $env:PREVIEW_INPUT
+          if ($sha -cnotmatch '\A[0-9a-f]{40}\z') {
+            throw 'Informe o SHA completo em hexadecimal minúsculo.'
+          }
+          "sha=$sha" >> $env:GITHUB_OUTPUT
+          "curto=$($sha.Substring(0, 7))" >> $env:GITHUB_OUTPUT
+
+      - name: Checkout no SHA explícito
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.alvo.outputs.sha }}
+          persist-credentials: false
+
+      - name: Conferir o commit e configurar Rust estável
+        shell: pwsh
+        env:
+          PREVIEW_SHA: ${{ steps.alvo.outputs.sha }}
+        run: |
+          $atual = (git rev-parse HEAD).Trim()
+          if ($atual -cne $env:PREVIEW_SHA) { throw "Checkout inesperado: $atual" }
+          rustup toolchain install stable --profile minimal
+
+      - name: Reaproveitar cache Windows do jogo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+
+      - name: Compilar prévia Windows (render + áudio)
+        working-directory: jogo
+        run: cargo +stable build --locked --release --features render,audio
+
+      - name: Gerar mundos inéditos com a entrada de QA
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $qa = Join-Path $env:RUNNER_TEMP "techcraft-qa-cenas"
+          $worlds = Join-Path $qa "mundos"
+          New-Item -ItemType Directory -Path $worlds -Force | Out-Null
+          foreach ($ex in @('dot_qa_espada')) {
+            $scene = Join-Path $env:RUNNER_TEMP ("techcraft-qa-" + $ex)
+            cargo +stable run --locked --release --features render,audio --example $ex -- $scene
+            if ($LASTEXITCODE -ne 0) { throw "Falha QA: $ex" }
+            $source = Join-Path $scene "mundos"
+            foreach ($world in Get-ChildItem -LiteralPath $source -Directory) {
+              $dest = Join-Path $worlds $world.Name
+              if (Test-Path -LiteralPath $dest) { throw "Nome de mundo duplicado: $dest" }
+              Copy-Item -LiteralPath $world.FullName -Destination $dest -Recurse
+            }
+          }
+          if ((Get-ChildItem -LiteralPath $worlds -Directory).Count -ne 1) { throw "Pacote de QA incompleto." }
+
+      - name: Preparar EXE, manifesto e configuração offline
+        shell: pwsh
+        env:
+          PREVIEW_SHA: ${{ steps.alvo.outputs.sha }}
+          PREVIEW_SHORT: ${{ steps.alvo.outputs.curto }}
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'techcraft-previa'
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          $nome = "techcraft-previa-$env:PREVIEW_SHORT.exe"
+          $caminho = Join-Path $dir $nome
+          Copy-Item -LiteralPath 'jogo/target/release/jogo-voxel-david.exe' -Destination $caminho
+          Copy-Item -LiteralPath (Join-Path $env:RUNNER_TEMP 'techcraft-qa-cenas') -Destination (Join-Path $dir 'CenasQA') -Recurse
+          Copy-Item -LiteralPath 'jogo/TESTE-ESPADA-JAVA.md' -Destination $dir
+          'off' | Set-Content -Encoding ascii (Join-Path $dir 'atualizador.txt')
+          @(
+            '@echo off'
+            'cd /d "%~dp0"'
+            'set "TECHCRAFT_UPDATE_URL=off"'
+            'if not exist "Teste-Espada-Java-bd89d70" mkdir "Teste-Espada-Java-bd89d70"'
+            ('copy /y "{0}" "Teste-Espada-Java-bd89d70\{0}" >nul || exit /b 1' -f $nome)
+            'copy /y "atualizador.txt" "Teste-Espada-Java-bd89d70\atualizador.txt" >nul || exit /b 1'
+            'if not exist "Teste-Espada-Java-bd89d70\mundos" (xcopy /e /i /q "CenasQA\mundos" "Teste-Espada-Java-bd89d70\mundos" >nul || exit /b 1)'
+            'cd /d "%~dp0Teste-Espada-Java-bd89d70"'
+            ('".\{0}"' -f $nome)
+            'if errorlevel 1 pause'
+          ) | Set-Content -Encoding ascii (Join-Path $dir 'Iniciar-teste-espada-java.cmd')
+          $exe = Get-Item -LiteralPath $caminho
+          [ordered]@{
+            tipo = 'previa-espada-java'
+            features = 'render,audio'
+            modo = 'QA original; uma cena da espada em primeira pessoa'
+            mundos = 'Teste-Espada-Java-bd89d70/mundos'
+            atualizador = 'off'
+            commit = $env:PREVIEW_SHA
+            arquivo = $exe.Name
+            sha256 = (Get-FileHash -LiteralPath $caminho -Algorithm SHA256).Hash.ToLowerInvariant()
+            size = $exe.Length
+            instrucoes = 'Extraia em pasta separada do jogo, sem copiar saves. Use Iniciar-teste-espada-java.cmd e siga a ordem no arquivo de teste.'
+          } | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $dir 'previa-manifesto.json')
+
+      - name: Guardar artefato por sete dias (sem tag ou release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: techcraft-previa-espada-java-${{ steps.alvo.outputs.sha }}
+          path: |
+            ${{ runner.temp }}/techcraft-previa/techcraft-previa-${{ steps.alvo.outputs.curto }}.exe
+            ${{ runner.temp }}/techcraft-previa/previa-manifesto.json
+            ${{ runner.temp }}/techcraft-previa/atualizador.txt
+            ${{ runner.temp }}/techcraft-previa/Iniciar-teste-espada-java.cmd
+            ${{ runner.temp }}/techcraft-previa/TESTE-ESPADA-JAVA.md
+            ${{ runner.temp }}/techcraft-previa/CenasQA/mundos/
+          retention-days: 7
+          if-no-files-found: error
