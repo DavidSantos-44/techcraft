@@ -242,7 +242,7 @@ pub fn block_mappings() -> Vec<BlockMapping> {
 
     // Porta: metade/aberta/direção nossos; dobradiça esquerda (a
     // nossa colisão simplificada não distingue dobradiça).
-    for id in 42..58u16 {
+    for id in (42..58u16).chain(crate::block::POWERED_DOOR_FIRST.0..=crate::block::POWERED_DOOR_LAST.0) {
         let block = BlockId(id);
         let (upper, open, facing) = door_info(block).expect("porta");
         // Nossa direção é a borda onde o painel fechado encosta
@@ -256,6 +256,7 @@ pub fn block_mappings() -> Vec<BlockMapping> {
                 ("half", if upper { "upper" } else { "lower" }),
                 ("hinge", "left"),
                 ("open", if open { "true" } else { "false" }),
+                ("powered", if crate::block::door_powered(block) { "true" } else { "false" }),
             ],
         );
     }
