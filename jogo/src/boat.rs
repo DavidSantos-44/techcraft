@@ -1,10 +1,10 @@
 //! Barco de carvalho, núcleo independente de janela e entrada.
 use crate::{
-    block::{fluid_height, is_lava, is_water},
+    block::{fluid_height, is_water},
     chunk::{ChunkPos, WORLD_HEIGHT},
     fluid::flow_push,
     math::{Aabb, IVec3, Vec3},
-    physics::{PLAYER_HALF_WIDTH, PLAYER_HEIGHT},
+    vehicle::{self, blocked, body, finite, player_box},
     world::World,
 };
 
@@ -174,24 +174,15 @@ impl BoatFleet {
 
     /// Primeiro casco atingido, sem mirar através de um bloco.
     pub fn target(&self, world: &World, eye: Vec3, dir: Vec3, reach: f32) -> Option<BoatId> {
-        if !finite(eye) || !finite(dir) || !reach.is_finite() || reach <= 0.0 || dir.length() < 1e-5
-        {
-            return None;
-        }
-        let dir = dir.normalized();
-        let reach = reach.min(6.0);
-        let wall = crate::raycast::raycast_collision(world, eye, dir, reach)
-            .map_or(reach, |hit| hit.distance);
-        self.boats
-            .iter()
-            .filter(|b| world.is_resident(b.record.pos.block_pos()))
-            .filter_map(|b| {
-                crate::endgame::ray_hit_aabb(hull(b.record.pos), eye, dir, wall)
-                    .filter(|d| *d < wall)
-                    .map(|distance| (distance, b.record.id))
-            })
-            .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
-            .map(|(_, id)| id)
+        vehicle::target(
+            world,
+            eye,
+            dir,
+            reach,
+            self.boats
+                .iter()
+                .map(|b| (b.record.id, b.record.pos, hull(b.record.pos))),
+        )
     }
 
     pub fn ridden(&self) -> Option<BoatId> {
@@ -211,20 +202,7 @@ impl BoatFleet {
             return false;
         };
         let pos = seat(boat.record.pos);
-        if self.ridden.is_some()
-            || !finite(player_pos)
-            || (player_pos - pos).length() > REACH
-            || blocked(world, player_box(pos), true)
-        {
-            return false;
-        }
-        let from = player_pos + Vec3::new(0.0, crate::physics::EYE_HEIGHT, 0.0);
-        let delta = pos - from;
-        let dist = delta.length();
-        if dist > 1e-5
-            && crate::raycast::raycast_collision(world, from, delta.normalized(), dist)
-                .is_some_and(|h| h.distance < dist - 1e-4)
-        {
+        if self.ridden.is_some() || !vehicle::can_board(world, pos, player_pos, REACH) {
             return false;
         }
         self.ridden = Some(id);
@@ -235,48 +213,11 @@ impl BoatFleet {
     /// destino, continua a bordo em vez de colocar o jogador num sólido.
     pub fn disembark(&mut self, world: &World) -> Option<Vec3> {
         let center = self.rider_position()?;
-        let mut water = None;
-        for dy in [0.0, -0.6, 0.6, 1.0] {
-            for (dx, dz) in [(1.2, 0.0), (-1.2, 0.0), (0.0, 1.2), (0.0, -1.2)] {
-                let test = center + Vec3::new(dx, dy, dz);
-                let aabb = player_box(test);
-                let path_from = center + Vec3::new(0.0, dy.max(0.0), 0.0);
-                let path_to = Vec3::new(test.x, path_from.y, test.z);
-                if blocked(world, aabb, true)
-                    || (1..=4).any(|i| {
-                        blocked(
-                            world,
-                            player_box(center + (path_from - center) * (i as f32 / 4.0)),
-                            true,
-                        )
-                    })
-                    || (1..=4).any(|i| {
-                        blocked(
-                            world,
-                            player_box(path_from + (path_to - path_from) * (i as f32 / 4.0)),
-                            true,
-                        )
-                    })
-                {
-                    continue;
-                }
-                let foot = Aabb {
-                    min: aabb.min + Vec3::new(0., -0.20, 0.),
-                    max: Vec3::new(aabb.max.x, aabb.min.y, aabb.max.z),
-                };
-                if blocked(world, foot, false) {
-                    self.ridden = None;
-                    return Some(test);
-                }
-                if water.is_none() && water_surface(world, test).is_some() {
-                    water = Some(test);
-                }
-            }
-        }
-        if water.is_some() {
-            self.ridden = None;
-        }
-        water
+        let dest = vehicle::dismount(world, center, &[0.0, -0.6, 0.6, 1.0], |p| {
+            water_surface(world, p).is_some()
+        })?;
+        self.ridden = None;
+        Some(dest)
     }
 
     pub fn detach(&mut self) {
@@ -329,9 +270,6 @@ impl BoatFleet {
     }
 }
 
-fn finite(p: Vec3) -> bool {
-    p.x.is_finite() && p.y.is_finite() && p.z.is_finite()
-}
 fn chunk_at(p: Vec3) -> ChunkPos {
     let cell = p.block_pos();
     ChunkPos::from_world(cell.x, cell.z)
@@ -341,37 +279,6 @@ fn seat(p: Vec3) -> Vec3 {
 }
 fn hull(pos: Vec3) -> Aabb {
     body(pos, HALF_WIDTH, HEIGHT)
-}
-fn player_box(pos: Vec3) -> Aabb {
-    body(pos, PLAYER_HALF_WIDTH, PLAYER_HEIGHT)
-}
-fn body(pos: Vec3, half: f32, height: f32) -> Aabb {
-    Aabb {
-        min: pos - Vec3::new(half, 0., half),
-        max: pos + Vec3::new(half, height, half),
-    }
-}
-
-fn blocked(world: &World, bounds: Aabb, lava: bool) -> bool {
-    let min = bounds.min.block_pos();
-    let max = (bounds.max - Vec3::new(1e-5, 1e-5, 1e-5)).block_pos();
-    for z in min.z..=max.z {
-        for x in min.x..=max.x {
-            for y in min.y..=max.y {
-                let pos = IVec3::new(x, y, z);
-                if !world.is_resident(pos)
-                    || (lava && is_lava(world.get_block(pos)))
-                    || world
-                        .collision_boxes(pos)
-                        .into_iter()
-                        .any(|b| b.intersects(bounds))
-                {
-                    return true;
-                }
-            }
-        }
-    }
-    false
 }
 
 fn water_surface(world: &World, pos: Vec3) -> Option<f32> {

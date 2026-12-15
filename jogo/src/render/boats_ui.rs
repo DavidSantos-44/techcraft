@@ -4,7 +4,7 @@ use crate::{audio::Material, item::ITEM_OAK_BOAT};
 
 impl App {
     pub(super) fn use_boat(&mut self, eye: Vec3, dir: Vec3) -> bool {
-        if self.boats.ridden().is_some() { return false; }
+        if self.boats.ridden().is_some() || self.carts.ridden().is_some() { return false; }
         let sneaking = sneak_pressed(self.mod_keys());
         if !self.boats.boats().is_empty() && !sneaking {
             if let Some(id) = self.boats.target(&self.world, eye, dir, 4.0) {
@@ -48,6 +48,12 @@ impl App {
     fn apply_boat_seat(&mut self) -> bool {
         self.player.seated = self.boats.ridden().is_some();
         let Some(pos) = self.boats.rider_position() else { return false };
+        self.apply_vehicle_seat(pos);
+        true
+    }
+
+    pub(super) fn apply_vehicle_seat(&mut self, pos: Vec3) {
+        self.player.seated = true;
         self.player.pos = pos;
         self.player.vel = Vec3::ZERO;
         self.player.knockback = Vec3::ZERO;
@@ -61,7 +67,6 @@ impl App {
         self.player.in_lava = crate::block::is_lava(body);
         self.player.head_in_water = crate::block::is_water(self.world.get_block(self.player.eye().block_pos()));
         self.fall_peak_y = pos.y;
-        true
     }
 
     pub(super) fn update_boats(&mut self, dt: f32) -> bool {
@@ -83,8 +88,9 @@ impl App {
         self.apply_boat_seat()
     }
 
-    pub(super) fn detach_boat(&mut self) {
+    pub(super) fn detach_vehicle(&mut self) {
         self.boats.detach();
+        self.carts.detach();
         self.player.seated = false;
     }
 

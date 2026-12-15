@@ -616,6 +616,7 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
     write_ground_archives(&mut out, DROP_ARCHIVES, world, others, World::drop_records, write_drop);
     write_ground_archives(&mut out, ORB_ARCHIVES, world, others, World::orb_records, write_orb);
     write_ground_archives(&mut out, BOAT_ARCHIVES, world, others, World::boat_records, write_boat);
+    write_ground_archives(&mut out, CART_ARCHIVES, world, others, World::cart_records, write_cart);
     if let Some(stack) = offhand {
         out.extend_from_slice(OFFHAND_ARCHIVE);
         let size_at = out.len();
@@ -680,8 +681,9 @@ fn read_farm_archives(r:&mut Reader<'_>, world:&mut World, others:&mut [Dimensio
 const DROP_ARCHIVES: &[u8; 4] = b"DRP1";
 const ORB_ARCHIVES: &[u8; 4] = b"XPO1";
 const BOAT_ARCHIVES: &[u8; 4] = b"BOT1";
+const CART_ARCHIVES: &[u8; 4] = b"CRT1";
 const OFFHAND_ARCHIVE: &[u8; 4] = b"OFF1";
-const BOAT_ROW_BYTES: usize = 5 * 4;
+const VEHICLE_ROW_BYTES: usize = 5 * 4;
 const GROUND_STATE_BYTES: usize = 8 * 4;
 const ORB_ROW_BYTES: usize = 4 + GROUND_STATE_BYTES;
 const SLOT_MIN_BYTES: usize = 10;
@@ -741,11 +743,23 @@ fn write_orb(out: &mut Vec<u8>, orb: &crate::drops::XpOrb) {
     write_ground_state(out, orb.pos, orb.vel, orb.age, orb.pickup_delay);
 }
 
-fn write_boat(out: &mut Vec<u8>, boat: &crate::boat::BoatRecord) {
-    out.extend_from_slice(&boat.id.to_le_bytes());
-    for value in [boat.pos.x, boat.pos.y, boat.pos.z, boat.yaw] {
+fn write_vehicle(out: &mut Vec<u8>, id: u32, pos: Vec3, yaw: f32) {
+    out.extend_from_slice(&id.to_le_bytes());
+    for value in [pos.x, pos.y, pos.z, yaw] {
         out.extend_from_slice(&value.to_le_bytes());
     }
+}
+
+fn read_vehicle(r: &mut Reader<'_>) -> Result<(u32, Vec3, f32), SaveError> {
+    Ok((r.u32()?, Vec3::new(r.f32()?, r.f32()?, r.f32()?), r.f32()?))
+}
+
+fn write_boat(out: &mut Vec<u8>, boat: &crate::boat::BoatRecord) {
+    write_vehicle(out, boat.id, boat.pos, boat.yaw);
+}
+
+fn write_cart(out: &mut Vec<u8>, cart: &crate::minecart::CartRecord) {
+    write_vehicle(out, cart.id, cart.pos, cart.yaw);
 }
 
 fn read_ground_archives(
@@ -880,17 +894,30 @@ fn read_boat_archives(
     others: &mut [DimensionSave],
 ) -> Result<(), SaveError> {
     use crate::boat::{BoatRecord, MAX_BOATS};
-    read_ground_archives(reader, world, others, MAX_BOATS, BOAT_ROW_BYTES, BOAT_ROW_BYTES,
+    read_ground_archives(reader, world, others, MAX_BOATS, VEHICLE_ROW_BYTES, VEHICLE_ROW_BYTES,
         |payload, rows, dest| {
             let mut boats = Vec::with_capacity(rows);
             for _ in 0..rows {
-                boats.push(BoatRecord {
-                    id: payload.u32()?,
-                    pos: Vec3::new(payload.f32()?, payload.f32()?, payload.f32()?),
-                    yaw: payload.f32()?,
-                });
+                let (id, pos, yaw) = read_vehicle(payload)?;
+                boats.push(BoatRecord { id, pos, yaw });
             }
             dest.set_boat_records(&boats).map_err(|_| SaveError::CorruptChunk)
+        },
+    )
+}
+
+fn read_cart_archives(
+    reader: &mut Reader<'_>, world: &mut World, others: &mut [DimensionSave],
+) -> Result<(), SaveError> {
+    use crate::minecart::{CartRecord, CAP};
+    read_ground_archives(reader, world, others, CAP, VEHICLE_ROW_BYTES, VEHICLE_ROW_BYTES,
+        |payload, rows, dest| {
+            let mut carts = Vec::with_capacity(rows);
+            for _ in 0..rows {
+                let (id, pos, yaw) = read_vehicle(payload)?;
+                carts.push(CartRecord { id, pos, yaw });
+            }
+            dest.set_cart_records(&carts).then_some(()).ok_or(SaveError::CorruptChunk)
         },
     )
 }
@@ -1755,7 +1782,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         read_farm_archives(&mut r, &mut world, &mut others)?;
     }
     if version >= SAVE_VERSION {
-        let (mut drops, mut orbs, mut boats, mut offhand) = (false, false, false, false);
+        let (mut drops, mut orbs, mut boats, mut carts, mut offhand) = (false, false, false, false, false);
         loop {
             let tail = &body[r.at..];
             if tail.is_empty() {
@@ -1770,6 +1797,9 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
             } else if tail.starts_with(BOAT_ARCHIVES) && !boats {
                 read_boat_archives(&mut r, &mut world, &mut others)?;
                 boats = true;
+            } else if tail.starts_with(CART_ARCHIVES) && !carts {
+                read_cart_archives(&mut r, &mut world, &mut others)?;
+                carts = true;
             } else if tail.starts_with(OFFHAND_ARCHIVE) {
                 if version != SAVE_VERSION_OFFHAND || offhand {
                     return Err(SaveError::CorruptChunk);
@@ -1777,9 +1807,10 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
                 read_offhand_archive(&mut r, player.as_mut().ok_or(SaveError::CorruptChunk)?)?;
                 offhand = true;
             } else if DROP_ARCHIVES.starts_with(tail) || ORB_ARCHIVES.starts_with(tail)
-                || BOAT_ARCHIVES.starts_with(tail) || OFFHAND_ARCHIVE.starts_with(tail) {
+                || BOAT_ARCHIVES.starts_with(tail) || CART_ARCHIVES.starts_with(tail)
+                || OFFHAND_ARCHIVE.starts_with(tail) {
                 return Err(SaveError::Truncated);
-            } else if drops || orbs || boats || version == SAVE_VERSION_OFFHAND {
+            } else if drops || orbs || boats || carts || version == SAVE_VERSION_OFFHAND {
                 return Err(SaveError::CorruptChunk);
             } else {
                 // Mantém tolerância de saves anteriores a caudas antigas

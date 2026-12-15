@@ -635,6 +635,7 @@ impl App {
     fn new_game(&mut self, seed: u64, mode: GameMode, (spawn_x, spawn_y, spawn_z): (i32, i32, i32)) {
         self.furnace_clock.reset();
         self.boats = crate::boat::BoatFleet::default();
+        self.carts = crate::minecart::CartFleet::default();
         self.base_seed = seed;
         self.world = World::new(seed);
         self.particles.clear();
@@ -764,7 +765,7 @@ impl App {
     /// morte espera a decisão (renascer ou salvar e sair). O mundo
     /// para enquanto a tela está aberta.
     pub(super) fn on_player_death(&mut self) {
-        self.detach_boat();
+        self.detach_vehicle();
         self.drink = None;
         println!("Você morreu.");
         let death_pos = self.player.pos;
