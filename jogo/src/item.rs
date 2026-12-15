@@ -284,6 +284,11 @@ pub const ITEM_RAIL: ItemId = ItemId(598);
 /// Pepita de ferro: ingrediente da lanterna (clássico).
 pub const ITEM_IRON_NUGGET: ItemId = ItemId(599);
 
+// 600/601 são das árvores. IDs novos da pesca não deslocam saves.
+pub const ITEM_FISHING_ROD: ItemId = ItemId(605);
+pub const ITEM_COD: ItemId = ItemId(606);
+pub const ITEM_COOKED_COD: ItemId = ItemId(607);
+
 // Ferramentas: tier 1 madeira, 2 pedra, 3 ferro (modelo clássico).
 pub const ITEM_WOODEN_PICKAXE: ItemId = ItemId(200);
 pub const ITEM_WOODEN_AXE: ItemId = ItemId(201);
@@ -371,6 +376,16 @@ pub struct ItemDef {
     pub color: [f32; 3],
     /// Tile procedural para desenhar o drop como cubo pequeno.
     pub tile: u16,
+}
+
+impl ItemDef {
+    pub fn max_durability(&self) -> Option<u16> {
+        if self.id == ITEM_FISHING_ROD {
+            Some(64)
+        } else {
+            self.tool.map(|t| t.max_durability).or_else(|| self.armor.map(|a| a.max_durability))
+        }
+    }
 }
 
 pub struct ItemRegistry {
@@ -921,7 +936,14 @@ impl ItemRegistry {
                 tile,
             });
         }
+        add(ItemDef {
+            id: ITEM_FISHING_ROD, name: "vara de pesca", max_stack: 1,
+            places: None, tool: None, armor: None, food: None,
+            color: [0.55, 0.37, 0.19], tile: tex::TILE_PLANKS,
+        });
         for (id, name, hunger, saturation, color, tile) in [
+            (ITEM_COD, "bacalhau cru", 2, 0.4, [0.62, 0.66, 0.7], tex::TILE_PUFFERFISH),
+            (ITEM_COOKED_COD, "bacalhau assado", 5, 6.0, [0.76, 0.57, 0.38], tex::TILE_COOKED_RABBIT),
             (ITEM_CARROT, "cenoura", 3, 3.6, [0.95, 0.52, 0.14], tex::TILE_CARROT_ITEM),
             (ITEM_GOLDEN_CARROT, "cenoura dourada", 6, 14.4, [0.98, 0.78, 0.20], tex::TILE_GOLDEN_CARROT),
             (ITEM_MELON_SLICE, "fatia de melancia", 2, 1.2, [0.92, 0.28, 0.32], tex::TILE_MELON_SLICE),
@@ -1171,11 +1193,7 @@ pub struct ItemStack {
 
 impl ItemStack {
     pub fn new(registry: &ItemRegistry, item: ItemId, count: u8) -> Self {
-        let durability = registry.get(item).and_then(|d| {
-            d.tool
-                .map(|t| t.max_durability)
-                .or_else(|| d.armor.map(|a| a.max_durability))
-        });
+        let durability = registry.get(item).and_then(ItemDef::max_durability);
         Self { item, count, durability, enchants: EnchantSet::new(), name: None }
     }
 

@@ -1812,6 +1812,8 @@ struct App {
     world: World,
     /// Seed base do save (a de cada dimensão é derivada dela).
     base_seed: u64,
+    fishing: crate::fishing::Fishing,
+    fish_acc: f32,
     /// Dimensões inativas inteiras (mundo + entidades de cada uma),
     /// trocadas com a ativa ao viajar (portal de obsidiana, portal
     /// final, portal de saída ou morte fora do principal).
@@ -2037,6 +2039,8 @@ impl App {
             config,
             world,
             base_seed: SEED,
+            fishing: crate::fishing::Fishing::new(SEED),
+            fish_acc: 0.0,
             inactive: vec![
                 DimensionState::new(SEED, Dimension::Infernal),
                 DimensionState::new(SEED, Dimension::Final),
@@ -3447,6 +3451,44 @@ impl App {
     /// porta/alavanca/botão alternam; item de bloco coloca (consome no
     /// survival); comida mirando o ar come. Control força colocar bloco
     /// encostado num bloco interativo.
+    fn fishing_context(&self) -> crate::fishing::Context {
+        crate::fishing::Context {
+            epoch: self.stream_epoch,
+            actor: self.player.pos,
+            rod_held: self.held_stack().is_some_and(|st| st.item == crate::item::ITEM_FISHING_ROD),
+        }
+    }
+
+    fn use_fishing_rod(&mut self, eye: Vec3, dir: Vec3) {
+        use crate::fishing::Reel;
+        let ctx = self.fishing_context();
+        if self.fishing.bobber().is_none() {
+            if self.fishing.cast(ctx, eye, dir).is_ok() { self.fish_acc = 0.0; }
+            return;
+        }
+        let result = self.fishing.reel(ctx, |p| crate::fishing::world_cell(&self.world,p));
+        let Reel::Caught(catch) = result else { return };
+        if let Some(left) = crate::fishing::award_catch(catch,&mut self.survival,&self.items) {
+            self.drops.push(crate::drops::DroppedItem::new(left, self.player.pos + Vec3::new(0.,0.6,0.), Vec3::ZERO));
+        }
+    }
+
+    fn tick_fishing(&mut self, dt: f32) {
+        if self.fishing.bobber().is_none() { return; }
+        let ctx = self.fishing_context();
+        if !ctx.rod_held {
+            self.fishing.cancel();
+            self.fish_acc = 0.0;
+            return;
+        }
+        self.fish_acc += dt.clamp(0.0,0.1);
+        for _ in 0..3 {
+            if self.fish_acc < crate::fishing::TICK_SECS { break; }
+            self.fish_acc -= crate::fishing::TICK_SECS;
+            self.fishing.tick(ctx, |p| crate::fishing::world_cell(&self.world,p));
+        }
+    }
+
     fn use_right(&mut self, initial_click: bool) {
         let eye = self.player.eye();
         let dir = self.player.look_dir();
@@ -3510,6 +3552,15 @@ impl App {
                 let slot = self.survival.inventory.selected;
                 self.survival.inventory.consume_from(slot, 1);
             }
+            return;
+        }
+        // Recolher a vara já lançada tem prioridade. Um lance novo,
+        // abaixo, ainda respeita as interações normais de bloco.
+        if initial_click
+            && self.held_stack().is_some_and(|st| st.item == crate::item::ITEM_FISHING_ROD)
+            && self.fishing.bobber().is_some()
+        {
+            self.use_fishing_rod(eye, dir);
             return;
         }
         // Aldeão na mira abre o comércio (clique inicial, sem Control;
@@ -4201,6 +4252,10 @@ impl App {
                     return;
                 }
             }
+        }
+        if self.held_stack().is_some_and(|st| st.item == crate::item::ITEM_FISHING_ROD) {
+            if initial_click { self.use_fishing_rod(eye, dir); }
+            return;
         }
         // Mirando o ar/superfície de fluido: garrafa, balde e armadura.
         if initial_click && self.fill_bottle(None) {
@@ -5570,6 +5625,8 @@ impl App {
         // (ou do save anterior) são descartadas ao chegar. Âncoras
         // de copa idem: são coordenadas do mundo/dimensão anterior.
         self.amb_copas.clear();
+        self.fishing = crate::fishing::Fishing::new(self.base_seed);
+        self.fish_acc = 0.0;
         self.stream_epoch = self.stream_epoch.wrapping_add(1);
         self.streamer = ChunkStreamer::new(StreamConfig {
             radius: self.config.radius,
@@ -6296,6 +6353,7 @@ impl App {
     }
 
     fn update(&mut self, dt: f32) {
+        self.tick_fishing(dt);
         let (sy, cy) = self.player.yaw.sin_cos();
         let forward = Vec3::new(-sy, 0.0, -cy);
         let right = Vec3::new(cy, 0.0, -sy);
@@ -7446,11 +7504,7 @@ impl App {
                     count: stack.count,
                     durability_frac: match stack.durability {
                         Some(d) => def
-                            .and_then(|def| {
-                                def.tool
-                                    .map(|t| t.max_durability)
-                                    .or_else(|| def.armor.map(|a| a.max_durability))
-                            })
+                            .and_then(crate::item::ItemDef::max_durability)
                             .map(|max| d as f32 / max as f32),
                         None => None,
                     },
@@ -7641,6 +7695,26 @@ impl App {
 
     fn entity_vertices(&self, time: f32) -> Vec<GpuVertex> {
         let mut out = Vec::with_capacity(self.drops.len() * 36 + self.mobs.len() * 360);
+        if let Some(mut bobber) = self.fishing.bobber() {
+            let phase = self.fishing.phase();
+            if matches!(phase, crate::fishing::Phase::Waiting | crate::fishing::Phase::Biting) {
+                let cell = bobber.block_pos();
+                let top = crate::block::fluid_height(self.world.get_block(cell)).unwrap_or(0.875);
+                let dip = if phase == crate::fishing::Phase::Biting { 0.21 } else { (time*5.).sin()*0.018 };
+                bobber.y = cell.y as f32 + top - dip;
+            }
+            let eye = self.player.eye();
+            let forward = self.player.look_dir();
+            let right = forward.cross(Vec3::new(0.,1.,0.)).normalized();
+            let tip = eye + forward * 0.68 + right * 0.36 + Vec3::new(0.,-0.25,0.);
+            let light = self.light_at(bobber);
+            let tile = crate::texture::TILE_WOOL;
+            push_box(&mut out,bobber,Vec3::new(-0.095,-0.075,-0.095),Vec3::new(0.095,0.025,0.095),
+                0.,tile,tile,[0.88,0.18,0.12],light);
+            push_box(&mut out,bobber,Vec3::new(-0.095,0.025,-0.095),Vec3::new(0.095,0.105,0.095),
+                0.,tile,tile,[0.95,0.95,0.9],light);
+            push_fishing_line(&mut out,tip,bobber + Vec3::new(0.,0.1,0.),right,light);
+        }
         for drop in &self.drops {
             let def = self.items.get(drop.stack.item);
             let tile = def.map(|d| d.tile).unwrap_or(0);
@@ -8244,6 +8318,18 @@ impl App {
 /// interno continua sendo a chave (ícone/save/classificação).
 fn nome_exibido(name: &str) -> &str {
     crate::vanilla_data::display_name_or(name)
+}
+
+fn push_fishing_line(out:&mut Vec<GpuVertex>, start:Vec3, end:Vec3, right:Vec3, light:[f32;2]) {
+    let d = (end-start).normalized();
+    let axis = d.cross(right).normalized() * 0.006;
+    let corners = [start-axis,start+axis,end+axis,end-axis];
+    for i in [0usize,1,2,0,2,3,2,1,0,3,2,0] {
+        let p=corners[i];
+        out.push(GpuVertex { position: [p.x,p.y,p.z], normal: [0.,1.,0.],
+            color: [0.32,0.30,0.27,1.], uv: [0.5,0.5],
+            tile: crate::texture::TILE_WOOL as u32, light });
+    }
 }
 
 fn push_box(

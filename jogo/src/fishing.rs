@@ -288,3 +288,40 @@ pub fn world_cell(world: &World, p: IVec3) -> WaterCell {
         WaterCell::Obstacle
     }
 }
+
+/// Recompensa com inventário real. Retorna a pilha que deve virar
+/// drop se não couber; o chamador só chama depois de Reel::Caught.
+pub fn award_catch(
+    catch: Catch,
+    state: &mut crate::survival::SurvivalState,
+    items: &crate::item::ItemRegistry,
+) -> Option<crate::item::ItemStack> {
+    use crate::item::{ItemStack, ITEM_BOOK, ITEM_COD, ITEM_FISHING_ROD, ITEM_LEATHER};
+    let slot = state.inventory.slots.get_mut(state.inventory.selected)?;
+    if !slot.is_some_and(|s| s.item == ITEM_FISHING_ROD) {
+        return None;
+    }
+    // Fallback próprio. Tabelas gameplay/fishing ainda não participam
+    // da conversão em runtime; não aparentar que o sorteio é o Java.
+    let id = match catch {
+        Catch::Fish => ITEM_COD,
+        Catch::Junk => ITEM_LEATHER,
+        Catch::Treasure => ITEM_BOOK,
+    };
+    let mut reward = ItemStack::new(items, id, 1);
+    if catch == Catch::Treasure {
+        reward
+            .enchants
+            .set(crate::enchant::Enchantment::Unbreaking, 1);
+    }
+    if !state.mode.is_creative() {
+        if let Some(left) = slot.as_mut().and_then(|s| s.durability.as_mut()) {
+            *left = left.saturating_sub(1);
+            if *left == 0 {
+                *slot = None;
+            }
+        }
+        state.experience.add(1);
+    }
+    state.inventory.add(reward, items)
+}
