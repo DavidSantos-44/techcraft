@@ -91,6 +91,10 @@ impl Recipe {
 
 /// Tabela de receitas básicas (progressão inicial clássica).
 pub fn recipes() -> Vec<Recipe> {
+    use crate::item::{ITEM_CAKE, ITEM_EGG, ITEM_MILK_BUCKET};
+    let milk = Some(ITEM_MILK_BUCKET);
+    let sugar = Some(ITEM_SUGAR);
+    let wheat = Some(ITEM_WHEAT);
     let p = Some(ITEM_PLANKS);
     let c = Some(ITEM_COBBLESTONE);
     let i = Some(ITEM_IRON_INGOT);
@@ -146,6 +150,12 @@ pub fn recipes() -> Vec<Recipe> {
         Recipe::shaped("bancada de trabalho", &[&[p, p], &[p, p]], ITEM_CRAFTING_TABLE, 1),
         Recipe::shaped("tochas", &[&[Some(ITEM_COAL)], &[s]], ITEM_TORCH, 4),
         Recipe::shaped("tochas (carvao vegetal)", &[&[Some(ITEM_CHARCOAL)], &[s]], ITEM_TORCH, 4),
+        Recipe::shaped(
+            "bolo",
+            &[&[milk, milk, milk], &[sugar, Some(ITEM_EGG), sugar], &[wheat, wheat, wheat]],
+            ITEM_CAKE,
+            1,
+        ),
         Recipe::shaped("pao", &[&[Some(ITEM_WHEAT), Some(ITEM_WHEAT), Some(ITEM_WHEAT)]], ITEM_BREAD, 1),
         Recipe::shaped(
             "fornalha",
@@ -890,6 +900,14 @@ pub struct CraftingGrid {
     pub cells: Vec<Option<ItemStack>>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CraftResult {
+    pub output: ItemStack,
+    /// Recipientes que não caberam na própria célula. O chamador
+    /// precisa encaminhar ao inventário e derrubar o restante.
+    pub overflow: Vec<ItemStack>,
+}
+
 impl CraftingGrid {
     pub fn new(width: usize, height: usize) -> Self {
         Self { width, height, cells: vec![None; width * height] }
@@ -901,27 +919,50 @@ impl CraftingGrid {
 
     /// O que sairia agora, sem consumir nada.
     pub fn preview(&self, recipes: &[Recipe], registry: &ItemRegistry) -> Option<ItemStack> {
+        if self.cells.iter().flatten().any(|stack| stack.count == 0) {
+            return None;
+        }
         let recipe = find_recipe(recipes, &self.item_grid(), self.width, self.height)?;
         Some(ItemStack::new(registry, recipe.output, recipe.output_count))
     }
 
-    /// Produz uma vez: consome 1 de cada célula ocupada e devolve a saída.
-    /// None se a grade não casa com receita nenhuma (nada é consumido).
+    /// Rota legada: nunca perde restos, recusa por completo se algum não
+    /// couber na própria célula. Use a rota explícita se puder devolver overflow.
     pub fn craft_once(
         &mut self,
         recipes: &[Recipe],
         registry: &ItemRegistry,
     ) -> Option<ItemStack> {
+        if self.cells.iter().flatten().any(|stack| {
+            stack.count > 1 && registry.crafting_remainder(stack.item).is_some()
+        }) {
+            return None;
+        }
+        self.craft_once_with_remainders(recipes, registry).map(|made| made.output)
+    }
+
+    /// Consome um ingrediente por célula e devolve a saída mais os restos
+    /// de recipientes que não cabem na grade. Nada muda se não há receita.
+    pub fn craft_once_with_remainders(
+        &mut self,
+        recipes: &[Recipe],
+        registry: &ItemRegistry,
+    ) -> Option<CraftResult> {
         let output = self.preview(recipes, registry)?;
-        for cell in self.cells.iter_mut() {
-            if let Some(stack) = cell {
-                stack.count -= 1;
-                if stack.count == 0 {
-                    *cell = None;
-                }
+        let mut overflow = Vec::new();
+        for cell in &mut self.cells {
+            let Some(stack) = cell.as_mut() else { continue };
+            let remainder = registry.crafting_remainder(stack.item).map(|id| {
+                ItemStack::new(registry, id, 1)
+            });
+            stack.count -= 1;
+            if stack.count == 0 {
+                *cell = remainder;
+            } else if let Some(remainder) = remainder {
+                overflow.push(remainder);
             }
         }
-        Some(output)
+        Some(CraftResult { output, overflow })
     }
 
     /// Devolve tudo que está na grade (fechar a UI sem perder item).

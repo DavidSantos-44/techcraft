@@ -327,6 +327,7 @@ pub const ITEM_RAW_CHICKEN: ItemId = ItemId(612);
 pub const ITEM_COOKED_CHICKEN: ItemId = ItemId(613);
 pub const ITEM_FEATHER: ItemId = ItemId(614);
 pub const ITEM_EGG: ItemId = ItemId(615);
+pub const ITEM_CAKE: ItemId = ItemId(616);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ToolDef {
@@ -391,6 +392,14 @@ impl Default for ItemRegistry {
 }
 
 impl ItemRegistry {
+    /// Container restante de um ingrediente, independente do tipo de receita.
+    pub fn crafting_remainder(&self, ingredient: ItemId) -> Option<ItemId> {
+        match ingredient {
+            ITEM_MILK_BUCKET => Some(ITEM_BUCKET),
+            _ => None,
+        }
+    }
+
     pub fn new() -> Self {
         use crate::texture as tex;
         let mut defs: Vec<ItemDef> = Vec::new();
@@ -790,6 +799,17 @@ impl ItemRegistry {
             food: None,
             color: [0.96, 0.91, 0.79],
             tile: tex::TILE_WOOL,
+        });
+        add(ItemDef {
+            id: ITEM_CAKE,
+            name: "bolo",
+            max_stack: 1,
+            places: Some(crate::block::CAKE),
+            tool: None,
+            armor: None,
+            food: None, // O bolo só é comido colocado no mundo.
+            color: [0.92, 0.78, 0.62],
+            tile: tex::TILE_CAKE_TOP,
         });
         add(food(ITEM_RAW_BEEF, "carne bovina crua", 3, 1.8, [0.84, 0.31, 0.30]));
         add(food(ITEM_COOKED_BEEF, "bife", 8, 12.8, [0.59, 0.32, 0.21]));

@@ -529,6 +529,10 @@ pub fn block_drop_id(
     held: Option<ItemStack>,
     registry: &ItemRegistry,
 ) -> Option<ItemStack> {
+    // Bolo não pode virar item novamente, nem com Toque Suave.
+    if crate::block::cake_bites(id).is_some() {
+        return None;
+    }
     if !can_harvest(def, held, registry) {
         return None;
     }
@@ -853,6 +857,9 @@ pub fn block_drops_with(
     explosion_radius: Option<f32>,
     has_entity: bool,
 ) -> Vec<ItemStack> {
+    if crate::block::cake_bites(block).is_some() {
+        return Vec::new();
+    }
     if let Some(table) = data.and_then(|d| d.block_loot(block)) {
         // Explosão ignora exigência de ferramenta (como no
         // clássico: a tabela decide com survives_explosion/decay);

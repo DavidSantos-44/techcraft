@@ -61,8 +61,8 @@ fn preview(reg: &ItemRegistry, cells: &[Option<ItemId>]) -> Option<ItemStack> {
 #[test]
 fn ids_registro_e_receitas_novas() {
     let blocks = BlockRegistry::new();
-    assert_eq!(blocks.len(), 272);
-    assert_eq!(TILE_COUNT, 390); // 306 base + variantes
+    assert_eq!(blocks.len(), 279); // 272 IDs legados + 7 estados de fatia.
+    assert_eq!(TILE_COUNT, 394); // 310 base + variantes
     let reg = ItemRegistry::new();
     // Item de bloco não colide com o número do bloco.
     for (item, block) in [

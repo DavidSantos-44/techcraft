@@ -621,6 +621,7 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("frango cru", &["item.minecraft.chicken"]),
     ("frango assado", &["item.minecraft.cooked_chicken"]),
     ("pena", &["item.minecraft.feather"]),
+    ("bolo", &["item.minecraft.cake"]),
     ("ovo", &["item.minecraft.egg"]),
     ("carne bovina crua", &["item.minecraft.beef"]),
     ("bife", &["item.minecraft.cooked_beef"]),

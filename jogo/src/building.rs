@@ -293,7 +293,8 @@ pub fn lantern_supported(world: &World, pos: IVec3) -> bool {
 /// Bloco que precisa de apoio embaixo e cai se perder (fio, tochas,
 /// alavanca, botão, planta). Porta/cama tratam a outra metade à parte.
 pub fn needs_floor_support(id: BlockId) -> bool {
-    crate::block::is_wire(id)
+    crate::block::cake_bites(id).is_some()
+        || crate::block::is_wire(id)
         || id == crate::block::TORCH
         || id == crate::block::REDSTONE_TORCH_ON
         || id == crate::block::REDSTONE_TORCH_OFF

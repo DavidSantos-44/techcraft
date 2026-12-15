@@ -2881,7 +2881,7 @@ impl App {
         }
         let above = IVec3::new(below.x, below.y + 1, below.z);
         let id = self.world.get_block(above);
-        if !needs_support(id) && !needs_floor_support(id) {
+        if !needs_support(id) && !needs_floor_support(id) && crate::block::cake_bites(id).is_none() {
             return;
         }
         let support = self.world.get_block(below);
@@ -3587,6 +3587,15 @@ impl App {
             }
         }
         if let Some(hit) = hit {
+            if !sneaking && crate::block::cake_bites(hit.id).is_some() {
+                if initial_click && crate::cake::eat(&mut self.world, &mut self.survival, hit.block) {
+                    self.queue_affected(hit.block);
+                    self.redstone.notify(hit.block);
+                    self.fluids.notify(hit.block);
+                    self.audio.play(Sound::Eat, 0.8);
+                }
+                return;
+            }
             // Olho na moldura vazia do portal final: encaixa; com 12 o
             // portal ativa. Control força colocar bloco encostado.
             if initial_click
@@ -4216,7 +4225,11 @@ impl App {
                         }
                     }
                     let held_item = self.held_stack().map(|stack| stack.item);
-                    self.world.set_block(pos, placed);
+                    if placed == crate::block::CAKE {
+                        if !crate::cake::place(&mut self.world, pos) { return; }
+                    } else {
+                        self.world.set_block(pos, placed);
+                    }
                     self.play_at_block(
                         Sound::BlockPlace(material_for_block(placed)),
                         pos,
@@ -5590,9 +5603,12 @@ impl App {
                 };
                 if right_button {
                     if self.survival.inventory.room_for(&preview, &self.items) >= preview.count {
-                        if let Some(output) = self.craft_grid.craft_once(&self.recipes, &self.items)
+                        if let Some(result) = self.craft_grid.craft_once_with_remainders(&self.recipes, &self.items)
                         {
-                            let _ = self.survival.inventory.add(output, &self.items);
+                            if let Some(left) = self.survival.inventory.add(result.output, &self.items) {
+                                self.drop_stack(left, 0.0);
+                            }
+                            self.return_craft_overflow(result.overflow);
                         }
                     }
                 } else {
@@ -5605,15 +5621,24 @@ impl App {
                         }
                     };
                     if fits_cursor {
-                        if let Some(output) = self.craft_grid.craft_once(&self.recipes, &self.items)
+                        if let Some(result) = self.craft_grid.craft_once_with_remainders(&self.recipes, &self.items)
                         {
                             match self.cursor_stack.as_mut() {
-                                Some(cursor) => cursor.count += output.count,
-                                None => self.cursor_stack = Some(output),
+                                Some(cursor) => cursor.count += result.output.count,
+                                None => self.cursor_stack = Some(result.output),
                             }
+                            self.return_craft_overflow(result.overflow);
                         }
                     }
                 }
+            }
+        }
+    }
+
+    fn return_craft_overflow(&mut self, overflow: Vec<ItemStack>) {
+        for stack in overflow {
+            if let Some(left) = self.survival.inventory.add(stack, &self.items) {
+                self.drop_stack(left, 0.0);
             }
         }
     }
