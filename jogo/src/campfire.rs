@@ -10,6 +10,34 @@ use crate::{
     world::World,
 };
 
+/// Altura da colisão compartilhada com as consultas de contato.
+pub const CONTACT_TOP: f32 = 7.0 / 16.0;
+
+/// Contato dos pés com a fogueira acesa. A física para na face
+/// superior da caixa, por isso aceita uma folga submilimétrica.
+/// Contém no máximo quatro colunas com o AABB normal do jogador.
+pub fn touches_lit_top(world: &World, body: crate::math::Aabb) -> bool {
+    touches_lit_top_with(body, |pos| world.get_block(pos))
+}
+
+fn touches_lit_top_with(body: crate::math::Aabb, block_at: impl Fn(IVec3) -> BlockId) -> bool {
+    const EPS: f32 = 0.001;
+    let y = body.min.y.floor();
+    if (body.min.y - y - CONTACT_TOP).abs() > EPS {
+        return false;
+    }
+    let x0 = (body.min.x + EPS).floor() as i32;
+    let x1 = (body.max.x - EPS).floor() as i32;
+    let z0 = (body.min.z + EPS).floor() as i32;
+    let z1 = (body.max.z - EPS).floor() as i32;
+    for z in z0..=z1 { for x in x0..=x1 {
+        if block_at(IVec3::new(x, y as i32, z)) == CAMPFIRE_LIT {
+            return true;
+        }
+    } }
+    false
+}
+
 pub const SLOTS: usize = 4;
 pub const MAX_FIRES: usize = 128;
 pub const COOK_TICKS: u16 = 600;
@@ -250,5 +278,31 @@ impl Campfires {
             slots.iter().any(Option::is_some)
         });
         drops
+    }
+}
+
+
+#[cfg(test)]
+mod contact_tests {
+    use super::*;
+    use crate::math::{Aabb, Vec3};
+    use std::cell::Cell;
+
+    #[test]
+    fn contato_de_topo_nao_consulta_piso_inteiro_nem_pe_dentro_do_bloco() {
+        let sample = |y| Aabb {
+            min: Vec3::new(-0.3,y,-0.3),
+            max: Vec3::new(0.3,y+1.8,0.3),
+        };
+        for y in [90.0, 90.2, 90.7, -1.0, 0.0] {
+            assert!(!touches_lit_top_with(sample(y), |_| panic!("pé fora da face consultou bloco em y={y}")));
+        }
+        let reads = Cell::new(0);
+        assert!(!touches_lit_top_with(sample(90.0 + CONTACT_TOP), |_| {
+            reads.set(reads.get()+1);
+            CAMPFIRE_UNLIT
+        }));
+        assert_eq!(reads.get(), 4);
+        assert!(touches_lit_top_with(sample(90.0 + CONTACT_TOP), |_| CAMPFIRE_LIT));
     }
 }
