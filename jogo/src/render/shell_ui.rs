@@ -787,15 +787,10 @@ impl App {
                 self.orbs.push(orb);
             }
         }
-        for stack in self.survival.die_and_respawn() {
-            let mut drop = DroppedItem::new(
-                stack,
-                death_pos + Vec3::new(0.0, 0.5, 0.0),
-                Vec3::new(0.0, 2.0, 0.0),
-            );
-            drop.pickup_delay = 1.0;
-            self.drops.push(drop);
-        }
+        self.drops.extend(crate::drops::player_death_drops(
+            &mut self.survival, &mut self.craft_grid, &mut self.cpu_grid,
+            &mut self.cursor_stack, death_pos,
+        ));
         self.death_message = format!(
             "Nível {} - seus itens ficaram onde você caiu",
             self.survival.experience.level

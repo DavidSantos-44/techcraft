@@ -1051,3 +1051,15 @@ impl CraftingGrid {
         self.cells.iter_mut().filter_map(|c| c.take()).collect()
     }
 }
+
+
+/// Pilhas apenas da interface: grade pessoal/bancada, grade da CPU e cursor.
+/// Entradas de fornalhas, baús e outros blocos ficam no armazenamento deles.
+pub fn take_menu_stacks(
+    grid: &mut CraftingGrid, scratch: &mut [Option<ItemStack>], cursor: &mut Option<ItemStack>,
+) -> Vec<ItemStack> {
+    let mut stacks = grid.take_all();
+    stacks.extend(scratch.iter_mut().filter_map(Option::take));
+    stacks.extend(cursor.take());
+    stacks
+}
