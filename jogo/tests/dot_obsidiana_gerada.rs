@@ -26,6 +26,15 @@ fn fundo_natural_ja_solidifica_so_onde_agua_toca_lava_por_cima() {
         }
     }
     assert!(contacts > 100 && lava > 100);
-    let nether = generate_chunk_for(Dimension::Infernal, 17, ChunkPos::new(0, 0));
-    assert!(nether.blocks().contains(&LAVA));
+    // Não suponha que um único chunk específico contenha uma lagoa.
+    let seed = Dimension::Infernal.seed_for(20261212);
+    let mut lava_infernal = 0;
+    for z in -3..=3 {
+        for x in -3..=3 {
+            let c = generate_chunk_for(Dimension::Infernal, seed, ChunkPos::new(x, z));
+            lava_infernal += c.blocks().iter().filter(|&&b| b == LAVA).count();
+            assert!(!c.blocks().iter().copied().any(is_water));
+        }
+    }
+    assert!(lava_infernal > 0);
 }
