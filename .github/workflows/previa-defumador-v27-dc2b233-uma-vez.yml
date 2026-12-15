@@ -1,0 +1,159 @@
+name: Prévia TechCraft - defumador-v27 dc2b233
+on:
+  push:
+    branches: ['dot/roda-previa-defumador-v27-dc2b233']
+    paths: ['.github/workflows/previa-defumador-v27-dc2b233-uma-vez.yml']
+permissions:
+  contents: read
+jobs:
+  gate:
+    if: >-
+      github.repository == 'DavidSantos-44/techcraft' && github.event.head_commit.message == 'CI: previa isolada defumador-v27 dc2b233'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Validar SHA antes de buscar código
+        id: alvo
+        shell: pwsh
+        env:
+          PREVIEW_INPUT: 'dc2b233c19dfb65aec5fc234b9ed5e2d7431db71'
+        run: |
+          $sha = $env:PREVIEW_INPUT
+          if ($sha -cnotmatch '\A[0-9a-f]{40}\z') {
+            throw 'Informe o SHA completo em hexadecimal minúsculo.'
+          }
+          "sha=$sha" >> $env:GITHUB_OUTPUT
+          "curto=$($sha.Substring(0, 7))" >> $env:GITHUB_OUTPUT
+
+      - name: Checkout no SHA explícito
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.alvo.outputs.sha }}
+          persist-credentials: false
+
+      - name: Conferir o commit e configurar Rust estável
+        shell: pwsh
+        env:
+          PREVIEW_SHA: ${{ steps.alvo.outputs.sha }}
+        run: |
+          $atual = (git rev-parse HEAD).Trim()
+          if ($atual -cne $env:PREVIEW_SHA) { throw "Checkout inesperado: $atual" }
+          rustup toolchain install stable --profile minimal
+
+      - name: Reaproveitar cache Windows do jogo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+
+      - name: Testar a mecanica e o isolamento no Windows
+        working-directory: jogo
+        run: cargo +stable test --locked --release --test dot_defumador --test dot_defumador_versao --test dot_comparador_item_versao --test dot_comparador_forno --test dot_comparador_bau --test dot_fornalha_lava --test dot_gravidade_save --test digital --test tech -- --nocapture --test-threads=1
+
+  previa:
+    if: >-
+      github.repository == 'DavidSantos-44/techcraft' && github.event.head_commit.message == 'CI: previa isolada defumador-v27 dc2b233'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Validar SHA antes de buscar código
+        id: alvo
+        shell: pwsh
+        env:
+          PREVIEW_INPUT: 'dc2b233c19dfb65aec5fc234b9ed5e2d7431db71'
+        run: |
+          $sha = $env:PREVIEW_INPUT
+          if ($sha -cnotmatch '\A[0-9a-f]{40}\z') {
+            throw 'Informe o SHA completo em hexadecimal minúsculo.'
+          }
+          "sha=$sha" >> $env:GITHUB_OUTPUT
+          "curto=$($sha.Substring(0, 7))" >> $env:GITHUB_OUTPUT
+
+      - name: Checkout no SHA explícito
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.alvo.outputs.sha }}
+          persist-credentials: false
+
+      - name: Conferir o commit e configurar Rust estável
+        shell: pwsh
+        env:
+          PREVIEW_SHA: ${{ steps.alvo.outputs.sha }}
+        run: |
+          $atual = (git rev-parse HEAD).Trim()
+          if ($atual -cne $env:PREVIEW_SHA) { throw "Checkout inesperado: $atual" }
+          rustup toolchain install stable --profile minimal
+
+      - name: Reaproveitar cache Windows do jogo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+
+      - name: Compilar prévia Windows (render + áudio)
+        working-directory: jogo
+        run: cargo +stable build --locked --release --features render,audio
+
+      - name: Gerar mundos inéditos com a entrada de QA
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $qa = Join-Path $env:RUNNER_TEMP "techcraft-qa-cenas"
+          cargo +stable run --locked --release --features render,audio --example dot_qa_defumador -- $qa
+          if ($LASTEXITCODE -ne 0) { throw "Falha ao gerar as cenas originais de QA." }
+
+      - name: Preparar EXE, manifesto e configuração offline
+        shell: pwsh
+        env:
+          PREVIEW_SHA: ${{ steps.alvo.outputs.sha }}
+          PREVIEW_SHORT: ${{ steps.alvo.outputs.curto }}
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'techcraft-previa'
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          $nome = "techcraft-previa-$env:PREVIEW_SHORT.exe"
+          $caminho = Join-Path $dir $nome
+          Copy-Item -LiteralPath 'jogo/target/release/jogo-voxel-david.exe' -Destination $caminho
+          Copy-Item -LiteralPath (Join-Path $env:RUNNER_TEMP 'techcraft-qa-cenas') -Destination (Join-Path $dir 'CenasQA') -Recurse
+          Copy-Item -LiteralPath 'jogo/TESTE-DEFUMADOR.md' -Destination $dir
+          'off' | Set-Content -Encoding ascii (Join-Path $dir 'atualizador.txt')
+          @(
+            '@echo off'
+            'cd /d "%~dp0"'
+            'set "TECHCRAFT_UPDATE_URL=off"'
+            'if not exist "Teste-Defumador-V27-dc2b233" mkdir "Teste-Defumador-V27-dc2b233"'
+            ('copy /y "{0}" "Teste-Defumador-V27-dc2b233\{0}" >nul || exit /b 1' -f $nome)
+            'copy /y "atualizador.txt" "Teste-Defumador-V27-dc2b233\atualizador.txt" >nul || exit /b 1'
+            'if not exist "Teste-Defumador-V27-dc2b233\mundos" (xcopy /e /i /q "CenasQA\mundos" "Teste-Defumador-V27-dc2b233\mundos" >nul || exit /b 1)'
+            'cd /d "%~dp0Teste-Defumador-V27-dc2b233"'
+            ('".\{0}"' -f $nome)
+            'if errorlevel 1 pause'
+          ) | Set-Content -Encoding ascii (Join-Path $dir 'Iniciar-teste-do-defumador.cmd')
+          $exe = Get-Item -LiteralPath $caminho
+          [ordered]@{
+            tipo = 'previa-defumador-v27'
+            features = 'render,audio'
+            modo = 'QA original; uma bancada de cozinha com progresso salvo v27'
+            mundos = 'Teste-Defumador-V27-dc2b233/mundos'
+            atualizador = 'off'
+            commit = $env:PREVIEW_SHA
+            arquivo = $exe.Name
+            sha256 = (Get-FileHash -LiteralPath $caminho -Algorithm SHA256).Hash.ToLowerInvariant()
+            size = $exe.Length
+            instrucoes = 'Extraia em pasta separada do jogo, sem copiar saves. Use Iniciar-teste-do-defumador.cmd e abra QA defumador e forno comum.'
+          } | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $dir 'previa-manifesto.json')
+
+      - name: Guardar artefato por sete dias (sem tag ou release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: techcraft-previa-defumador-v27-${{ steps.alvo.outputs.sha }}
+          path: |
+            ${{ runner.temp }}/techcraft-previa/techcraft-previa-${{ steps.alvo.outputs.curto }}.exe
+            ${{ runner.temp }}/techcraft-previa/previa-manifesto.json
+            ${{ runner.temp }}/techcraft-previa/atualizador.txt
+            ${{ runner.temp }}/techcraft-previa/Iniciar-teste-do-defumador.cmd
+            ${{ runner.temp }}/techcraft-previa/TESTE-DEFUMADOR.md
+            ${{ runner.temp }}/techcraft-previa/CenasQA/mundos/
+          retention-days: 7
+          if-no-files-found: error
