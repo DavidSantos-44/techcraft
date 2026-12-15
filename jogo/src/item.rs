@@ -283,6 +283,8 @@ pub const ITEM_LANTERN: ItemId = ItemId(597);
 pub const ITEM_RAIL: ItemId = ItemId(598);
 /// Pepita de ferro: ingrediente da lanterna (clássico).
 pub const ITEM_IRON_NUGGET: ItemId = ItemId(599);
+pub const ITEM_SHEARS: ItemId = ItemId(608);
+pub const SHEARS_DURABILITY: u16 = 238;
 
 // Ferramentas: tier 1 madeira, 2 pedra, 3 ferro (modelo clássico).
 pub const ITEM_WOODEN_PICKAXE: ItemId = ItemId(200);
@@ -638,6 +640,23 @@ impl ItemRegistry {
                 tier: 0,
                 speed: 1.0,
                 max_durability: 64,
+                attack_damage: 1.0,
+            }),
+            armor: None,
+            food: None,
+            color: [0.72, 0.73, 0.77],
+            tile: tex::TILE_IRON_BLOCK,
+        });
+        add(ItemDef {
+            id: ITEM_SHEARS,
+            name: "tesoura",
+            max_stack: 1,
+            places: None,
+            tool: Some(ToolDef {
+                kind: ToolKind::Shears,
+                tier: 0,
+                speed: 1.0,
+                max_durability: SHEARS_DURABILITY,
                 attack_damage: 1.0,
             }),
             armor: None,

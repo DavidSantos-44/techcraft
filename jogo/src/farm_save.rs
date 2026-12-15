@@ -7,6 +7,8 @@ use crate::{
 pub(crate) const CAP: usize = 4096;
 const ROW_BYTES: usize = 33;
 const MAGIC: &[u8; 4] = b"FAR1";
+const MAGIC_FUR: &[u8; 4] = b"FAR2";
+const SHORN: u8 = 0x80;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FarmRecord {
@@ -17,6 +19,7 @@ pub struct FarmRecord {
     pub health: f32,
     pub juvenile_ticks: u16,
     pub cooldown_ticks: u16,
+    pub sheared: bool,
 }
 
 fn encode_kind(kind: MobKind) -> Option<u8> {
@@ -44,6 +47,7 @@ fn valid(r: FarmRecord) -> bool {
         && r.yaw.is_finite()
         && (0.0..=mob_def(r.kind).max_health).contains(&r.health)
         && r.health > 0.0
+        && (!r.sheared || (r.kind == MobKind::Sheep && r.juvenile_ticks == 0))
         && !(r.juvenile_ticks > 0 && r.cooldown_ticks > 0)
         && u64::from(r.juvenile_ticks) <= crate::breeding::GROW_TICKS
         && u64::from(r.cooldown_ticks) <= crate::breeding::COOLDOWN_TICKS
@@ -71,13 +75,13 @@ pub fn encode(rows: &[FarmRecord]) -> Result<Vec<u8>, FarmCodecError> {
         return Err(FarmCodecError::Duplicate);
     }
     let mut out = Vec::with_capacity(6 + ordered.len() * ROW_BYTES);
-    out.extend_from_slice(MAGIC);
+    out.extend_from_slice(if ordered.iter().any(|r| r.sheared) { MAGIC_FUR } else { MAGIC });
     out.extend_from_slice(&(ordered.len() as u16).to_le_bytes());
     for r in ordered {
         if !valid(r) {
             return Err(FarmCodecError::InvalidRecord);
         }
-        out.push(encode_kind(r.kind).unwrap());
+        out.push(encode_kind(r.kind).unwrap() | if r.sheared { SHORN } else { 0 });
         out.extend_from_slice(&r.id.to_le_bytes());
         for v in [r.pos.x, r.pos.y, r.pos.z, r.yaw, r.health] {
             out.extend_from_slice(&v.to_le_bytes());
@@ -91,9 +95,11 @@ pub fn encode(rows: &[FarmRecord]) -> Result<Vec<u8>, FarmCodecError> {
 /// Devolve a quantidade consumida para o save continuar lendo seções
 /// irmãs, como os metadados de correnteza RIV1.
 pub fn decode(data: &[u8]) -> Result<(Vec<FarmRecord>, usize), FarmCodecError> {
-    if data.get(..4) != Some(MAGIC) {
-        return Err(FarmCodecError::BadMagic);
-    }
+    let fur_format = match data.get(..4) {
+        Some(magic) if magic == MAGIC => false,
+        Some(magic) if magic == MAGIC_FUR => true,
+        _ => return Err(FarmCodecError::BadMagic),
+    };
     let count = u16::from_le_bytes(
         data.get(4..6)
             .ok_or(FarmCodecError::Truncated)?
@@ -108,7 +114,8 @@ pub fn decode(data: &[u8]) -> Result<(Vec<FarmRecord>, usize), FarmCodecError> {
     let mut out = Vec::with_capacity(count);
     let mut prev = 0;
     for row in body.chunks_exact(ROW_BYTES) {
-        let kind = decode_kind(row[0]).ok_or(FarmCodecError::InvalidRecord)?;
+        let tag = if fur_format { row[0] & !SHORN } else { row[0] };
+        let kind = decode_kind(tag).ok_or(FarmCodecError::InvalidRecord)?;
         let id = u64::from_le_bytes(row[1..9].try_into().unwrap());
         let f32_at = |i: usize| f32::from_le_bytes(row[i..i + 4].try_into().unwrap());
         let u16_at = |i: usize| u16::from_le_bytes(row[i..i + 2].try_into().unwrap());
@@ -120,6 +127,7 @@ pub fn decode(data: &[u8]) -> Result<(Vec<FarmRecord>, usize), FarmCodecError> {
             health: f32_at(25),
             juvenile_ticks: u16_at(29),
             cooldown_ticks: u16_at(31),
+            sheared: fur_format && row[0] & SHORN != 0,
         };
         if !valid(r) {
             return Err(FarmCodecError::InvalidRecord);
@@ -155,6 +163,7 @@ pub fn snapshot(mobs: &[crate::mobs::Mob], now: u64) -> Vec<FarmRecord> {
                 health: mob.health,
                 juvenile_ticks,
                 cooldown_ticks,
+                sheared: mob.is_sheared(),
             })
         })
         .collect()
@@ -173,6 +182,7 @@ pub fn restore(mobs: &mut Vec<crate::mobs::Mob>, records: &[FarmRecord], now: u6
         let mut mob = crate::mobs::Mob::new(r.kind, r.pos, r.id);
         mob.id = r.id;
         mob.farm_kept = true;
+        mob.restore_sheared(r.sheared);
         mob.yaw = r.yaw;
         mob.health = r.health;
         mob.breeding = if r.juvenile_ticks > 0 {

@@ -1870,6 +1870,13 @@ fn push_machine_icon(
 /// componente plano do dot com sombra da silhueta, ou miniatura 3D
 /// da máquina. `false` = item sem desenho próprio (vanilla).
 pub fn push_own_icon(verts: &mut Vec<HudVertex>, rect: Rect, name: &str) -> bool {
+    // Para uma ferramenta vanilla, desenho próprio é só fallback.
+    if name == "tesoura" {
+        if let Some(texture) = crate::texpack::item_icon(name) {
+            push_pack_item_icon(verts, rect, texture);
+            return true;
+        }
+    }
     if let Some(maquina) = crate::icones::maquina_do_nome(name) {
         // Tier pelo nome: "(media voltagem)" = MV (2 pips), resto LV.
         let tier = if name.contains("media voltagem") { 2 } else { 1 };

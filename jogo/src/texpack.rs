@@ -1587,6 +1587,7 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
     i!("verruga infernal", "item/nether_wart"),
     i!("isqueiro", "item/flint_and_steel"),
     i!("balde", "item/bucket"),
+    i!("tesoura", "item/shears"),
     i!("balde de agua", "item/water_bucket"),
     i!("balde de lava", "item/lava_bucket"),
     i!("garrafa de vidro", "item/glass_bottle"),

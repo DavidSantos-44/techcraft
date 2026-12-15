@@ -30,6 +30,8 @@ pub enum ToolKind {
     Hoe,
     /// Isqueiro (ferro + sílex): acende portal, não quebra bloco rápido.
     Igniter,
+    /// Tesoura: tosquia e ferramentas de coleta; não é espada.
+    Shears,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

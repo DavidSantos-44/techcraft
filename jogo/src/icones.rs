@@ -588,11 +588,35 @@ pub const ICONES_PLANOS: &[IconeProprio] = &[
     ICONE_PO_OURO,
 ];
 
+const ICONE_TESOURA: IconeProprio = IconeProprio {
+    id: "tesoura",
+    grade: [
+        "................",
+        "............c...",
+        "...........cd...",
+        "..........cdd...",
+        ".........cdd....",
+        "........cdd.....",
+        "...c....ddd.....",
+        "..cdc..edd......",
+        "..d.dcebc.......",
+        "..cdcddca.......",
+        "...cddcce.......",
+        "....c..cdc......",
+        "......cd.dc.....",
+        "......cddc......",
+        ".......cc.......",
+        "................",
+    ],
+    materiais: [Material::Madeira, Material::Ferro, Material::Cobre, Material::Aco],
+};
+
 /// Ícone plano próprio pelo nome interno do item (`ItemDef::name`,
 /// minúsculo sem acento). `None` = item vanilla ou máquina colocável
 /// (máquina vai de miniatura 3D, ver [`maquina_do_nome`]).
 pub fn icone_plano_do_nome(name: &str) -> Option<IconeProprio> {
     Some(match name {
+        "tesoura" => ICONE_TESOURA,
         "engrenagem" => ICONE_ENGRENAGEM,
         "engrenagem grande" => ICONE_ENGRENAGEM_GRANDE,
         "eixo" => ICONE_EIXO,
