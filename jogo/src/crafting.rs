@@ -159,6 +159,13 @@ pub fn recipes() -> Vec<Recipe> {
         Recipe::shaped(
             "carrinho de mina", &[&[i, n, i], &[i, i, i]], crate::item::ITEM_MINECART, 1
         ),
+        Recipe::shaped(
+            "trilho energizado",
+            &[&[Some(ITEM_GOLD_INGOT), n, Some(ITEM_GOLD_INGOT)],
+              &[Some(ITEM_GOLD_INGOT), s, Some(ITEM_GOLD_INGOT)],
+              &[Some(ITEM_GOLD_INGOT), r, Some(ITEM_GOLD_INGOT)]],
+            crate::item::ITEM_POWERED_RAIL, 6
+        ),
         Recipe::shaped("tigelas", &[&[p, n, p], &[n, p, n]], crate::item::ITEM_BOWL, 4),
         Recipe::shapeless(
             "ensopado de cogumelos",

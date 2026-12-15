@@ -104,7 +104,7 @@ pub fn raycast_collision(world: &World, origin: Vec3, dir: Vec3, max_dist: f32) 
 /// Colocação sobre trilho: testa a lâmina real, inclusive os 1/16
 /// da rampa acima do voxel baixo. Não troca a mira geral de blocos.
 pub fn raycast_rail(world: &World, origin: Vec3, dir: Vec3, reach: f32) -> Option<RayHit> {
-    use crate::block::{facing_offset, rail_shape_at, RailShape, RAIL, RAIL_BASE_HEIGHT};
+    use crate::block::{facing_offset, is_rail, rail_shape_at, RailShape, RAIL_BASE_HEIGHT};
     if !crate::vehicle::finite(origin) || !crate::vehicle::finite(dir) || !reach.is_finite() || reach <= 0.0 {
         return None;
     }
@@ -116,7 +116,7 @@ pub fn raycast_rail(world: &World, origin: Vec3, dir: Vec3, reach: f32) -> Optio
         let mut nearest = None;
         for y in [cell.y, cell.y - 1] {
             let base = IVec3::new(cell.x, y, cell.z);
-            if world.get_block(base) != RAIL { continue; }
+            if !is_rail(world.get_block(base)) { continue; }
             let shape = rail_shape_at(|[x,y,z]| world.get_block(IVec3::new(x,y,z)), [base.x,base.y,base.z]);
             if y != cell.y && !matches!(shape, RailShape::Ascending(_)) { continue; }
             let lx = origin.x - base.x as f32;
@@ -140,7 +140,7 @@ pub fn raycast_rail(world: &World, origin: Vec3, dir: Vec3, reach: f32) -> Optio
         } else { None }
     })?;
     hit.block = chosen?;
-    hit.id = RAIL;
+    hit.id = world.get_block(hit.block);
     hit.normal = IVec3::new(0,1,0);
     Some(hit)
 }

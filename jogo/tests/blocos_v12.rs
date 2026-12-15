@@ -60,7 +60,7 @@ fn recipe_output(
 #[test]
 fn registro_ids_defs_e_itens() {
     let blocks = BlockRegistry::new();
-    assert_eq!(blocks.len(), 287); // 285 IDs anteriores + dois níveis de caldeirão.
+    assert_eq!(blocks.len(), 289); // 287 IDs anteriores + dois estados do trilho energizado.
     // IDs append-only a partir de 243, na ordem da entrega.
     assert_eq!(OAK_FENCE.0, 243);
     assert_eq!(COBBLESTONE_WALL.0, 244);
