@@ -7687,6 +7687,7 @@ impl App {
             touching_cactus,
             &self.items,
         );
+        self.survival.tick_campfire_contact(&self.world, self.player.aabb(), dt, &self.items);
         // Placa de pressão pisada: detona a TNT logo abaixo (armadilha
         // do templo) com explosão contida e dano por distância.
         if self.world.get_block(player_block) == crate::block::PRESSURE_PLATE {

@@ -1428,7 +1428,7 @@ pub fn shape_boxes(id: BlockId) -> Vec<([f32; 3], [f32; 3])> {
         return vec![ladder_bounds(facing)]; // seleção; não sólida
     }
     if crate::campfire::is_campfire(id) {
-        return vec![([0.,0.,0.],[1.,0.4375,1.])];
+        return vec![([0.,0.,0.],[1.,crate::campfire::CONTACT_TOP,1.])];
     }
     if is_rail(id) {
         // Lâmina no chão; sem colisão (solid=false no registro).
