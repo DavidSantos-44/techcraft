@@ -4,7 +4,7 @@ use crate::{audio::Material, item::ITEM_OAK_BOAT};
 
 impl App {
     pub(super) fn use_boat(&mut self, eye: Vec3, dir: Vec3) -> bool {
-        if self.boats.ridden().is_some() || self.carts.ridden().is_some() { return false; }
+        if self.boats.ridden().is_some() || self.carts.ridden().is_some() || self.horses.ridden().is_some() { return false; }
         let sneaking = sneak_pressed(self.mod_keys());
         if !self.boats.boats().is_empty() && !sneaking {
             if let Some(id) = self.boats.target(&self.world, eye, dir, 4.0) {
@@ -91,6 +91,7 @@ impl App {
     pub(super) fn detach_vehicle(&mut self) {
         self.boats.detach();
         self.carts.detach();
+        self.horses.detach();
         self.player.seated = false;
     }
 

@@ -175,6 +175,8 @@ pub const SAVE_VERSION_ECO: u32 = 17;
 /// Emitida apenas quando é necessário gravar uma mão secundária:
 /// executáveis antigos recusam o arquivo em vez de perder a pilha.
 pub const SAVE_VERSION_OFFHAND: u32 = 18;
+/// Cavalos presentes: builds antigos rejeitam em vez de perder o animal.
+pub const SAVE_VERSION_HORSE: u32 = 19;
 
 /// Altura do mundo até a v15 (y interno 0..127).
 pub const LEGACY_WORLD_HEIGHT: i32 = crate::chunk::LEGACY_WORLD_HEIGHT;
@@ -581,7 +583,10 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
     let mut out = Vec::new();
     out.extend_from_slice(MAGIC);
     let offhand = player.and_then(|player| player.survival.offhand());
-    let version = if offhand.is_some() {
+    let horses = !world.horse_records().is_empty() || others.iter().any(|(w,_)| !w.horse_records().is_empty());
+    let version = if horses {
+        SAVE_VERSION_HORSE
+    } else if offhand.is_some() {
         SAVE_VERSION_OFFHAND
     } else if ecossistema.is_some() {
         SAVE_VERSION_ECO
@@ -609,7 +614,7 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
         out.push(1);
         out.extend_from_slice(&(texto.len() as u32).to_le_bytes());
         out.extend_from_slice(texto.as_bytes());
-    } else if version == SAVE_VERSION_OFFHAND {
+    } else if version >= SAVE_VERSION_OFFHAND {
         out.push(0); // v18 mantém a flag ecológica do layout v17
     }
     write_farm_archives(&mut out, world, others);
@@ -617,6 +622,7 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
     write_ground_archives(&mut out, ORB_ARCHIVES, world, others, World::orb_records, write_orb);
     write_ground_archives(&mut out, BOAT_ARCHIVES, world, others, World::boat_records, write_boat);
     write_ground_archives(&mut out, CART_ARCHIVES, world, others, World::cart_records, write_cart);
+    write_ground_archives(&mut out, HORSE_ARCHIVES, world, others, World::horse_records, write_horse);
     if let Some(stack) = offhand {
         out.extend_from_slice(OFFHAND_ARCHIVE);
         let size_at = out.len();
@@ -681,6 +687,7 @@ fn read_farm_archives(r:&mut Reader<'_>, world:&mut World, others:&mut [Dimensio
 const DROP_ARCHIVES: &[u8; 4] = b"DRP1";
 const ORB_ARCHIVES: &[u8; 4] = b"XPO1";
 const BOAT_ARCHIVES: &[u8; 4] = b"BOT1";
+const HORSE_ARCHIVES: &[u8; 4] = b"HOR1";
 const CART_ARCHIVES: &[u8; 4] = b"CRT1";
 const OFFHAND_ARCHIVE: &[u8; 4] = b"OFF1";
 const VEHICLE_ROW_BYTES: usize = 5 * 4;
@@ -756,6 +763,13 @@ fn read_vehicle(r: &mut Reader<'_>) -> Result<(u32, Vec3, f32), SaveError> {
 
 fn write_boat(out: &mut Vec<u8>, boat: &crate::boat::BoatRecord) {
     write_vehicle(out, boat.id, boat.pos, boat.yaw);
+}
+
+fn write_horse(out: &mut Vec<u8>, h: &crate::horse::HorseRecord) {
+    write_vehicle(out, h.id, h.pos, h.yaw);
+    out.push(h.temper);
+    out.push(h.health);
+    out.push(u8::from(h.tamed) | (u8::from(h.saddled) << 1));
 }
 
 fn write_cart(out: &mut Vec<u8>, cart: &crate::minecart::CartRecord) {
@@ -902,6 +916,22 @@ fn read_boat_archives(
                 boats.push(BoatRecord { id, pos, yaw });
             }
             dest.set_boat_records(&boats).map_err(|_| SaveError::CorruptChunk)
+        },
+    )
+}
+
+fn read_horse_archives(reader: &mut Reader<'_>, world: &mut World, others: &mut [DimensionSave]) -> Result<(), SaveError> {
+    const LEN: usize = VEHICLE_ROW_BYTES + 3;
+    read_ground_archives(reader, world, others, crate::horse::CAP, LEN, LEN,
+        |payload, count, dest| {
+            let mut rows = Vec::with_capacity(count);
+            for _ in 0..count {
+                let (id,pos,yaw) = read_vehicle(payload)?;
+                let (temper, health, flags) = (payload.u8()?, payload.u8()?, payload.u8()?);
+                if flags & !3 != 0 { return Err(SaveError::CorruptChunk); }
+                rows.push(crate::horse::HorseRecord { id,pos,yaw,temper,health,tamed:flags&1!=0,saddled:flags&2!=0 });
+            }
+            dest.set_horse_records(&rows).then_some(()).ok_or(SaveError::CorruptChunk)
         },
     )
 }
@@ -1621,7 +1651,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         return Err(SaveError::BadMagic);
     }
     let version = r.u32()?;
-    if !(1..=SAVE_VERSION_OFFHAND).contains(&version) {
+    if !(1..=SAVE_VERSION_HORSE).contains(&version) {
         return Err(SaveError::UnsupportedVersion(version));
     }
     // Migração v16: save antigo tinha altura 128; chunks e toda
@@ -1762,7 +1792,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
     // (mundo antigo sem ecossistema abre normal, migração segura).
     let ecossistema = if version >= SAVE_VERSION_ECO {
         let flag = r.u8()?;
-        if version == SAVE_VERSION_OFFHAND && flag > 1 {
+        if version >= SAVE_VERSION_OFFHAND && flag > 1 {
             return Err(SaveError::CorruptChunk);
         }
         if flag == 1 {
@@ -1782,7 +1812,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         read_farm_archives(&mut r, &mut world, &mut others)?;
     }
     if version >= SAVE_VERSION {
-        let (mut drops, mut orbs, mut boats, mut carts, mut offhand) = (false, false, false, false, false);
+        let (mut drops, mut orbs, mut boats, mut carts, mut horses, mut offhand) = (false, false, false, false, false, false);
         loop {
             let tail = &body[r.at..];
             if tail.is_empty() {
@@ -1800,17 +1830,21 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
             } else if tail.starts_with(CART_ARCHIVES) && !carts {
                 read_cart_archives(&mut r, &mut world, &mut others)?;
                 carts = true;
+            } else if tail.starts_with(HORSE_ARCHIVES) {
+                if version != SAVE_VERSION_HORSE || horses { return Err(SaveError::CorruptChunk); }
+                read_horse_archives(&mut r, &mut world, &mut others)?;
+                horses = true;
             } else if tail.starts_with(OFFHAND_ARCHIVE) {
-                if version != SAVE_VERSION_OFFHAND || offhand {
+                if version < SAVE_VERSION_OFFHAND || offhand {
                     return Err(SaveError::CorruptChunk);
                 }
                 read_offhand_archive(&mut r, player.as_mut().ok_or(SaveError::CorruptChunk)?)?;
                 offhand = true;
             } else if DROP_ARCHIVES.starts_with(tail) || ORB_ARCHIVES.starts_with(tail)
                 || BOAT_ARCHIVES.starts_with(tail) || CART_ARCHIVES.starts_with(tail)
-                || OFFHAND_ARCHIVE.starts_with(tail) {
+                || HORSE_ARCHIVES.starts_with(tail) || OFFHAND_ARCHIVE.starts_with(tail) {
                 return Err(SaveError::Truncated);
-            } else if drops || orbs || boats || carts || version == SAVE_VERSION_OFFHAND {
+            } else if drops || orbs || boats || carts || horses || version >= SAVE_VERSION_OFFHAND {
                 return Err(SaveError::CorruptChunk);
             } else {
                 // Mantém tolerância de saves anteriores a caudas antigas
@@ -1818,7 +1852,8 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
                 break;
             }
         }
-        if version == SAVE_VERSION_OFFHAND && !offhand {
+        if (version == SAVE_VERSION_OFFHAND && !offhand)
+            || (version == SAVE_VERSION_HORSE && !horses) {
             return Err(SaveError::Truncated);
         }
     }

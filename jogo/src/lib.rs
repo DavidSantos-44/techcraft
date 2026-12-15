@@ -16,6 +16,7 @@ pub mod breeding;
 pub mod boat;
 mod vehicle;
 pub mod minecart;
+pub mod horse;
 pub mod cake;
 pub mod chunk;
 pub mod crafting;

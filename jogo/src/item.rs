@@ -346,6 +346,7 @@ pub const ITEM_ACTIVATOR_RAIL: ItemId = ItemId(632);
 pub const ITEM_BEETROOT_SEEDS: ItemId = ItemId(633);
 pub const ITEM_BEETROOT: ItemId = ItemId(634);
 pub const ITEM_BEETROOT_SOUP: ItemId = ItemId(635);
+pub const ITEM_SADDLE: ItemId = ItemId(636);
 pub const ITEM_COMPASS: ItemId = ItemId(626);
 pub const BOW_MAX_DURABILITY: u16 = 384;
 pub const SHIELD_MAX_DURABILITY: u16 = 336;
@@ -570,6 +571,7 @@ impl ItemRegistry {
             food: Some(FoodDef{hunger:6,saturation:7.2}),
             color: [0.68,0.20,0.25], tile: tex::TILE_BEETROOT_SOUP,
         });
+        add(ItemDef { max_stack: 1, ..material(ITEM_SADDLE,"sela",[0.58,0.33,0.16],tex::TILE_SADDLE) });
         add(material(ITEM_COMPASS, "bussola", [0.72, 0.72, 0.77], tex::TILE_COMPASS_FIRST));
         add(material(ITEM_BOWL, "tigela", [0.55, 0.34, 0.20], tex::TILE_BOWL));
         for (id, name, block, color, tile) in [

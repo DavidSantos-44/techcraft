@@ -170,6 +170,7 @@ use crate::shell::{MenuNav, Settings, WorldEntry, GAME_TITLE};
 mod shell_ui;
 mod boats_ui;
 mod minecarts_ui;
+mod horses_ui;
 use shell_ui::{LoadingState, PendingAction, ShellScreen};
 
 const SEED: u64 = 20261212;
@@ -1829,6 +1830,7 @@ struct App {
     drops: Vec<DroppedItem>,
     boats: crate::boat::BoatFleet,
     carts: crate::minecart::CartFleet,
+    horses: crate::horse::HorseFleet,
     orbs: Vec<XpOrb>,
     mobs: Vec<Mob>,
     farm_clock: u64,
@@ -2072,6 +2074,7 @@ impl App {
             drops: Vec::new(),
             boats: crate::boat::BoatFleet::default(),
             carts: crate::minecart::CartFleet::default(),
+            horses: crate::horse::HorseFleet::new(SEED),
             orbs: Vec::new(),
             mobs: Vec::new(),
             farm_clock: 0,
@@ -2326,6 +2329,7 @@ impl App {
             if self.streamer.complete_load(pos) {
                 let t = Instant::now();
                 self.world.insert_chunk(chunk);
+                self.horses.spawn_chunk(&self.world, pos);
                 // Fluido congelado na fronteira retoma ao carregar.
                 self.fluids.notify_chunk_border(&self.world, pos);
                 self.carts.refresh_detector_chunk(&self.world, pos);
@@ -3046,7 +3050,7 @@ impl App {
         // quebra o bloco atrás dele entre um golpe e outro).
         let eye = self.player.eye();
         let dir = self.player.look_dir();
-        if self.attack_cart(eye, dir) || self.attack_boat(eye, dir) {
+        if self.attack_cart(eye, dir) || self.attack_boat(eye, dir) || self.attack_horse(eye, dir) {
             return;
         }
         if let Some(wither_dist) = self.wither_ray_hit().filter(|d| *d <= 4.5) {
@@ -3518,7 +3522,7 @@ impl App {
     fn use_right(&mut self, initial_click: bool) {
         let eye = self.player.eye();
         let dir = self.player.look_dir();
-        if initial_click && (self.use_cart(eye, dir) || self.use_boat(eye, dir)) {
+        if initial_click && (self.use_horse(eye, dir) || self.use_cart(eye, dir) || self.use_boat(eye, dir)) {
             return;
         }
         let hit = raycast(&self.world, eye, dir, 6.0);
@@ -5808,6 +5812,7 @@ impl App {
             self.player.pos.z.floor() as i32,
         );
         for pos in self.streamer.prime(&mut self.world, center, 2) {
+            self.horses.spawn_chunk(&self.world, pos);
             self.queue_mesh(pos);
         }
     }
@@ -5859,6 +5864,7 @@ impl App {
         std::mem::swap(&mut self.drops, &mut inactive.drops);
         std::mem::swap(&mut self.boats, &mut inactive.boats);
         std::mem::swap(&mut self.carts, &mut inactive.carts);
+        std::mem::swap(&mut self.horses, &mut inactive.horses);
         std::mem::swap(&mut self.orbs, &mut inactive.orbs);
         std::mem::swap(&mut self.fluids, &mut inactive.fluids);
         std::mem::swap(&mut self.redstone, &mut inactive.redstone);
@@ -6353,17 +6359,19 @@ impl App {
         }
         let archive_vehicles = |world: &mut World,
                                 boats: &crate::boat::BoatFleet,
-                                carts: &crate::minecart::CartFleet| {
+                                carts: &crate::minecart::CartFleet,
+                                horses: &crate::horse::HorseFleet| {
             world.set_boat_records(&boats.records().collect::<Vec<_>>()).is_ok()
                 && world.set_cart_records(&carts.records().collect::<Vec<_>>())
+                && world.set_horse_records(horses.records())
         };
-        if !archive_vehicles(&mut self.world, &self.boats, &self.carts)
+        if !archive_vehicles(&mut self.world, &self.boats, &self.carts, &self.horses)
             || self.inactive.iter_mut().any(|dim|
-                !archive_vehicles(&mut dim.world, &dim.boats, &dim.carts))
+                !archive_vehicles(&mut dim.world, &dim.boats, &dim.carts, &dim.horses))
         {
             self.show_error(
                 "NÃO DEU PARA SALVAR",
-                "Não foi possível gravar os barcos e carrinhos. O arquivo anterior foi mantido.".into(),
+                "Não foi possível gravar os barcos, carrinhos e cavalos. O arquivo anterior foi mantido.".into(),
                 ShellScreen::Paused,
             );
             return false;
@@ -6526,6 +6534,9 @@ impl App {
                 debug_assert!(restored, "o leitor de save já validou BOT1");
                 let restored = self.carts.restore(&self.world.take_cart_records());
                 debug_assert!(restored, "o leitor de save já validou CRT1");
+                self.horses = crate::horse::HorseFleet::new(self.base_seed);
+                let restored = self.horses.restore(&self.world.take_horse_records());
+                debug_assert!(restored, "o leitor de save já validou HOR1");
                 self.player.seated = false;
                 self.particles.clear();
                 // Âncoras de copa são do mundo anterior: fora, sem
@@ -6546,6 +6557,8 @@ impl App {
                         debug_assert!(restored, "o leitor de save já validou BOT1");
                         let restored = state.carts.restore(&state.world.take_cart_records());
                         debug_assert!(restored, "o leitor de save já validou CRT1");
+                        let restored = state.horses.restore(&state.world.take_horse_records());
+                        debug_assert!(restored, "o leitor de save já validou HOR1");
                         state.orbs = state.world.take_orb_records();
                         state.furnaces = other.furnaces;
                         state.chests = other.chests;
@@ -6698,7 +6711,7 @@ impl App {
         // Só no criativo — sobrevivência/élitros intactos. A tecla F
         // continua como atalho alternativo.
         let mut toggled_flight = false;
-        if jump_pressed && self.survival.mode.is_creative() {
+        if jump_pressed && self.survival.mode.is_creative() && self.horses.ridden().is_none() {
             let now = self.start.elapsed().as_secs_f32();
             if self.jump_double_tap.press(now) {
                 self.player.flying = !self.player.flying;
@@ -6719,6 +6732,7 @@ impl App {
         }
         if jump_pressed
             && !toggled_flight
+            && self.horses.ridden().is_none()
             && !self.player.on_ground
             && !self.player.flying
             && !self.player.in_water
@@ -6741,7 +6755,8 @@ impl App {
         let in_boat = self.update_boats(dt);
         let in_cart = self.update_carts(dt);
         self.flush_cart_detectors();
-        if !in_boat && !in_cart {
+        let on_horse = self.update_horses(dt);
+        if !in_boat && !in_cart && !on_horse {
             self.player.update(&self.world, wish, jump, down, dt);
         }
         let moved = self.player.pos - before;
@@ -8196,6 +8211,7 @@ impl App {
         let mut out = Vec::with_capacity(self.drops.len() * 36 + self.mobs.len() * 360);
         self.boat_vertices(&mut out);
         self.cart_vertices(&mut out);
+        self.horse_vertices(&mut out);
         for drop in &self.drops {
             let def = self.items.get(drop.stack.item);
             let tile = def.map(|d| d.tile).unwrap_or(0);
