@@ -72,3 +72,5 @@ pub mod world;
 pub mod render;
 
 pub mod milk;
+
+pub mod eggs;

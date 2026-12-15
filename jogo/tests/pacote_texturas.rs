@@ -794,3 +794,24 @@ fn vaca_pacote_local_carrega_folha_antiga_ou_temperada_e_icones() {
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn galinha_importa_folha_temperada_e_sem_assets_nao_falha() {
+    use jogo_voxel::mob_model::EntitySheet;
+    let dir = temp_dir("folha_galinha");
+    let root = dir.join("assets/minecraft/textures");
+    let chicken = root.join("entity/chicken");
+    let items = root.join("item");
+    std::fs::create_dir_all(&chicken).unwrap();
+    std::fs::create_dir_all(&items).unwrap();
+    std::fs::write(items.join("egg.png"), solid_png(16, 16, [90, 130, 170, 255])).unwrap();
+    let pack = load_from_path(&dir).unwrap();
+    assert!(pack.sheet(EntitySheet::Chicken).is_none());
+    assert_eq!(pack.item_icon("ovo").unwrap().pixel(8, 8), [90, 130, 170, 255]);
+    for (name, rgb) in [("temperate_chicken", [22, 19, 36, 255]), ("chicken", [34, 56, 78, 255])] {
+        std::fs::write(chicken.join(format!("{name}.png")), solid_png(64, 32, rgb)).unwrap();
+        let pack = load_from_path(&dir).unwrap();
+        assert_eq!(pack.sheet(EntitySheet::Chicken).unwrap().pixel(12, 14), rgb);
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}

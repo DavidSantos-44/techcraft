@@ -67,9 +67,11 @@ pub enum EntitySheet {
     EndCrystal,
     /// Vaca (folha clássica 64×32).
     Cow,
+    /// Galinha, folha 64×32.
+    Chicken,
 }
 
-pub const ENTITY_SHEET_COUNT: u32 = 25;
+pub const ENTITY_SHEET_COUNT: u32 = 26;
 
 impl EntitySheet {
     pub const ALL: [EntitySheet; ENTITY_SHEET_COUNT as usize] = [
@@ -98,6 +100,7 @@ impl EntitySheet {
         EntitySheet::Chest,
         EntitySheet::EndCrystal,
         EntitySheet::Cow,
+        EntitySheet::Chicken,
     ];
 
     /// Tamanho clássico da folha em px (UV normaliza por ele; pacote
@@ -105,7 +108,7 @@ impl EntitySheet {
     pub fn size(self) -> (f32, f32) {
         use EntitySheet::*;
         match self {
-            Cow | Pig | Sheep | SheepFur | Rabbit | Enderman | Spider | Blaze | Ghast
+            Chicken | Cow | Pig | Sheep | SheepFur | Rabbit | Enderman | Spider | Blaze | Ghast
             | WitherSkeleton => (64.0, 32.0),
             // Golem: folha clássica 128x128 REEMPACOTADA em 64x64
             // (ver GOLEM_REPACK) — UV normaliza pelo destino.
@@ -716,6 +719,34 @@ pub fn mob_parts(kind: MobKind, params: &MobModelParams) -> Vec<MobPart> {
             ));
             parts
         }
+        Chicken => {
+            let s = EntitySheet::Chicken;
+            let t = tex::TILE_WOOL;
+            let white = [241, 236, 222];
+            let leg = [212, 158, 59];
+            let mut parts = Vec::with_capacity(8);
+            parts.push(quad_body(
+                s, [0.0, 9.0], [6.0, 8.0, 6.0], [6.0, 8.0, 6.0], 6.0, 0.5,
+                white, Feature::None, t,
+            ));
+            let head = vec![
+                MobPart::bx(0.0, 5.2, -4.5, 4.0, 6.0, 3.0, t, t)
+                    .sheet(s, [0.0, 0.0], [4.0, 6.0, 3.0], false, white, Feature::Eyes),
+                MobPart::bx(0.0, 6.0, -6.5, 4.0, 2.0, 2.0, t, t)
+                    .sheet(s, [14.0, 0.0], [4.0, 2.0, 2.0], false, [235, 185, 61], Feature::None),
+                MobPart::bx(0.0, 4.0, -6.0, 2.0, 2.0, 2.0, t, t)
+                    .sheet(s, [14.0, 4.0], [2.0, 2.0, 2.0], false, [176, 50, 44], Feature::None),
+            ];
+            parts.extend(head_parts(head, [0.0, 6.0, -3.0], params, -0.65));
+            for (side, step, mirror) in [(-1.0, params.pose.leg_l, false), (1.0, params.pose.leg_r, true)] {
+                parts.push(MobPart::bx(side * 1.35, 0.0, 0.8, 2.0, 3.7, 3.0, t, t)
+                    .sheet(s, [26.0, 0.0], [3.0, 5.0, 3.0], mirror, leg, Feature::None)
+                    .limb(step));
+                parts.push(MobPart::bx(side * 3.25, 4.0, 0.4, 1.0, 4.0, 6.0, t, t)
+                    .sheet(s, [24.0, 13.0], [1.0, 4.0, 6.0], mirror, [230, 224, 209], Feature::None));
+            }
+            parts
+        }
         Cow => {
             let sheet = EntitySheet::Cow;
             let tile = tex::TILE_DIRT;
@@ -1266,7 +1297,7 @@ pub fn crystal_parts() -> Vec<MobPart> {
     ]
 }
 
-pub const ALL_MOBS: [MobKind; 13] = [
+pub const ALL_MOBS: [MobKind; 14] = [
     MobKind::Pig,
     MobKind::Sheep,
     MobKind::Rabbit,
@@ -1280,6 +1311,7 @@ pub const ALL_MOBS: [MobKind; 13] = [
     MobKind::Ghast,
     MobKind::WitherSkeleton,
     MobKind::Cow,
+    MobKind::Chicken,
 ];
 
 
@@ -1575,6 +1607,7 @@ pub fn procedural_sheet(sheet: EntitySheet) -> Vec<u8> {
             let (kind, profession) = match sheet {
                 EntitySheet::Pig => (MobKind::Pig, None),
                 EntitySheet::Cow => (MobKind::Cow, None),
+                EntitySheet::Chicken => (MobKind::Chicken, None),
                 EntitySheet::Sheep | EntitySheet::SheepFur => (MobKind::Sheep, None),
                 EntitySheet::Rabbit => (MobKind::Rabbit, None),
                 EntitySheet::Zombie => (MobKind::Zombie, None),

@@ -565,6 +565,8 @@ pub enum ProjectileKind {
     Eye,
     /// Pérola jogada: teleporta o jogador ao bater.
     Pearl,
+    /// Ovo do jogador: arremesso sem dano.
+    Egg,
     /// Bola de fogo do ghast infernal (maior e mais lenta).
     GhastFireball,
     /// Poção arremessável: quebra e aplica efeito em área.
@@ -584,16 +586,17 @@ pub struct Projectile {
     pub lifetime: f32,
     /// Item da poção, só para `SplashPotion` (qual efeito aplicar).
     pub item: Option<crate::item::ItemId>,
+    pub egg_roll: u64,
 }
 
 impl Projectile {
     pub fn new(kind: ProjectileKind, pos: Vec3, vel: Vec3, damage: f32) -> Self {
         let lifetime = match kind {
             ProjectileKind::Eye => 3.5,
-            ProjectileKind::Pearl | ProjectileKind::SplashPotion => 5.0,
+            ProjectileKind::Pearl | ProjectileKind::SplashPotion | ProjectileKind::Egg => 5.0,
             _ => 6.0,
         };
-        Self { kind, pos, vel, damage, age: 0.0, lifetime, item: None }
+        Self { kind, pos, vel, damage, age: 0.0, lifetime, item: None, egg_roll: 0 }
     }
 
     /// Poção arremessável com o item que define o efeito.
@@ -606,7 +609,7 @@ impl Projectile {
     fn gravity(self) -> f32 {
         match self.kind {
             ProjectileKind::Eye => -4.0,
-            ProjectileKind::Pearl | ProjectileKind::SplashPotion => -18.0,
+            ProjectileKind::Pearl | ProjectileKind::SplashPotion | ProjectileKind::Egg => -18.0,
             _ => 0.0,
         }
     }
