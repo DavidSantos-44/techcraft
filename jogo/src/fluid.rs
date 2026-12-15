@@ -13,20 +13,52 @@
 //! - água atualiza a cada 0,25 s, lava a cada 1,5 s, com teto de
 //!   posições processadas por tick — lago grande não trava o frame.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::time::Instant;
 
 use crate::block::{
-    fluid_block, fluid_info, fluid_max_level, is_fluid, FluidKind, BlockId, COBBLESTONE,
-    OBSIDIAN, STONE,
+    fluid_block, fluid_info, fluid_max_level, is_fluid, water_breaks_plant, FluidKind, BlockId,
+    COBBLESTONE, LAVA, OBSIDIAN, STONE, WATER,
 };
+use crate::chunk::{Chunk, ChunkPos, CHUNK_SIZE, SECTION_HEIGHT, SECTIONS_PER_CHUNK, WORLD_HEIGHT};
 use crate::item::{ItemId, ITEM_BUCKET, ITEM_LAVA_BUCKET, ITEM_WATER_BUCKET};
-use crate::math::IVec3;
+use crate::math::{IVec3, Vec3};
 use crate::world::World;
 
 /// Teto de posições de fluido processadas por tick de jogo (0,05 s).
 pub const FLUID_BUDGET_PER_TICK: usize = 256;
+/// Orçamento de CPU do relight do fluido por frame (ms). O relight
+/// saiu do tick: religar todos os chunks alterados (+ vizinhos) de
+/// uma vez custava P95 de 24,33 ms no frame (veto do dot em
+/// c4de43d, 24,22 ms só de luz). Agora é fila em duas fases drenada
+/// neste orçamento — no mínimo um chunk-fase por chamada, para o
+/// backlog sempre andar — e a luz visível só muda na fase 2, sem
+/// escurecer a tela enquanto drena.
+pub const LIGHT_BUDGET_MS: f32 = 0.5;
 const WATER_DELAY_TICKS: u64 = 5; // 0,25 s
 const LAVA_DELAY_TICKS: u64 = 30; // 1,5 s
+
+/// Atraso entre passos do fluido, em ticks de jogo (vanilla:
+/// água 5, lava 30 no mundo normal).
+fn delay_ticks(kind: FluidKind) -> u64 {
+    match kind {
+        FluidKind::Water => WATER_DELAY_TICKS,
+        FluidKind::Lava => LAVA_DELAY_TICKS,
+    }
+}
+
+/// Grupo de chunks aguardando relight, em duas fases (ver
+/// `World::relight_chunk_phase1/phase2`): fase 1 calcula rascunho
+/// sem semear do próprio grupo (mata luz fantasma) sem tocar a luz
+/// visível; fase 2 grava o final semeando dos rascunhos.
+struct LightJob {
+    positions: Vec<ChunkPos>,
+    group: HashSet<ChunkPos>,
+    revisions: Vec<(ChunkPos, Option<u64>)>,
+    phase1: HashMap<ChunkPos, (Vec<u8>, Vec<u8>)>,
+    phase: u8,
+    next: usize,
+}
 
 #[derive(Default)]
 pub struct FluidSystem {
@@ -34,6 +66,14 @@ pub struct FluidSystem {
     queued: HashSet<IVec3>,
     tick_count: u64,
     accumulator: f32,
+    /// Plantas quebradas pela água desde o último `take`: a casca
+    /// transforma em drop com o loot existente (survival).
+    broken_plants: Vec<(IVec3, BlockId)>,
+    /// Chunks cuja luz o fluido invalidou e ainda não entraram num
+    /// grupo de relight (deduplicados por `light_queued`).
+    light_pending: VecDeque<ChunkPos>,
+    light_queued: HashSet<ChunkPos>,
+    light_active: Option<LightJob>,
 }
 
 impl FluidSystem {
@@ -45,12 +85,298 @@ impl FluidSystem {
         self.queue.len()
     }
 
-    /// Avisa que a posição (e os vizinhos) podem precisar atualizar:
-    /// bloco colocado/quebrado, balde, pistão etc.
+    /// Backlog do relight em unidades chunk-fase (2 por chunk:
+    /// rascunho + final), incluindo o grupo em andamento. É o
+    /// número que diz se a luz está atrasando: com o orçamento por frame ele
+    /// tem que voltar a zero entre um espalhamento e outro.
+    pub fn light_backlog(&self) -> usize {
+        let active = self.light_active.as_ref().map_or(0, |job| {
+            let done = (job.phase as usize - 1) * job.positions.len() + job.next;
+            job.positions.len() * 2 - done
+        });
+        self.light_pending.len() * 2 + active
+    }
+
+    /// Drena o relight dentro do orçamento de tempo do frame.
+    /// `center` ordena o grupo do chunk mais perto do jogador para
+    /// o mais longe. Devolve os chunks cujo relight **terminou**
+    /// nesta chamada (para a casca pedir remesh com a luz nova).
+    pub fn process_light(&mut self, world: &mut World, center: Option<ChunkPos>) -> Vec<ChunkPos> {
+        let start = Instant::now();
+        let mut done = Vec::new();
+        loop {
+            done.extend(self.process_light_units(world, center, 1));
+            if self.light_backlog() == 0
+                || start.elapsed().as_secs_f32() * 1000.0 >= LIGHT_BUDGET_MS
+            {
+                break;
+            }
+        }
+        done
+    }
+
+    /// Igual a `process_light`, mas com teto determinístico de
+    /// unidades chunk-fase (medição/teste, sem relógio).
+    pub fn process_light_units(
+        &mut self,
+        world: &mut World,
+        center: Option<ChunkPos>,
+        max_units: usize,
+    ) -> Vec<ChunkPos> {
+        let mut done = Vec::new();
+        let mut units = 0;
+        // Mudança externa (edição, luz síncrona, carregamento) invalida
+        // o lote e seu halo. Mudanças do próprio fluido já entram no
+        // próximo lote; não reiniciam um trabalho a cada onda de água.
+        if max_units > 0 && self.light_active.as_ref().is_some_and(|job| {
+            job.revisions.iter().any(|&(pos, rev)| world.external_light_revision(pos) != rev)
+        }) {
+            if let Some(job) = self.light_active.take() {
+                for pos in job.positions {
+                    if world.contains_chunk(pos) && self.light_queued.insert(pos) {
+                        self.light_pending.push_back(pos);
+                    }
+                }
+            }
+        }
+        while units < max_units {
+            if self.light_active.is_none() {
+                if self.light_pending.is_empty() {
+                    break;
+                }
+                let mut positions: Vec<ChunkPos> = self.light_pending.drain(..)
+                    .filter(|&pos| world.contains_chunk(pos)).collect();
+                if positions.is_empty() {
+                    self.light_queued.clear();
+                    break;
+                }
+                self.light_queued.clear();
+                if let Some(c) = center {
+                    positions.sort_by_key(|p| p.dist2(c));
+                }
+                let group: HashSet<ChunkPos> = positions.iter().copied().collect();
+                let deps: HashSet<ChunkPos> = positions.iter().flat_map(|&p| {
+                    [p, p.offset(1, 0), p.offset(-1, 0), p.offset(0, 1), p.offset(0, -1)]
+                }).collect();
+                let revisions = deps.into_iter().map(|p| (p, world.external_light_revision(p))).collect();
+                self.light_active = Some(LightJob {
+                    positions,
+                    group,
+                    revisions,
+                    phase1: HashMap::new(),
+                    phase: 1,
+                    next: 0,
+                });
+            }
+            let job = self.light_active.as_mut().expect("grupo ativo");
+            let pos = job.positions[job.next];
+            job.next += 1;
+            units += 1;
+            if job.phase == 1 {
+                if let Some(result) = world.relight_chunk_phase1(pos, &job.group) {
+                    job.phase1.insert(pos, result);
+                }
+            } else {
+                world.relight_chunk_phase2(pos, &job.phase1);
+            }
+            if job.next == job.positions.len() {
+                if job.phase == 1 {
+                    job.phase = 2;
+                    job.next = 0;
+                } else {
+                    // Entrega a invalidação da malha no frame em que
+                    // publica a última unidade, inclusive se esgotar o teto.
+                    done.extend(job.positions.iter().copied());
+                    self.light_active = None;
+                }
+            }
+        }
+        done
+    }
+
+    /// Marca chunk (+ vizinhos residentes) para relight orçado.
+    /// Vizinho ausente não entra: ao carregar, a inserção religa a
+    /// área de qualquer jeito.
+    fn queue_light(&mut self, world: &World, pos: IVec3) {
+        let cp = ChunkPos::from_world(pos.x, pos.z);
+        for p in [cp, cp.offset(1, 0), cp.offset(-1, 0), cp.offset(0, 1), cp.offset(0, -1)] {
+            if world.contains_chunk(p) && self.light_queued.insert(p) {
+                self.light_pending.push_back(p);
+            }
+        }
+    }
+
+    /// Plantas que a água quebrou ao se espalhar (posição + bloco
+    /// que estava lá), para a casca gerar o drop. Lava destrói sem
+    /// registrar: item na lava queima, como no vanilla.
+    pub fn take_broken_plants(&mut self) -> Vec<(IVec3, BlockId)> {
+        std::mem::take(&mut self.broken_plants)
+    }
+
+    /// Avisa que a posição pode precisar atualizar: bloco
+    /// colocado/quebrado, balde, pistão etc. Só a própria célula
+    /// entra na fila: se não for fluido, ela acorda os vizinhos de
+    /// fluido no atraso deles; enfileirar os vizinhos com atraso
+    /// zero fazia a célula recém-molhada espalhar no mesmo tick,
+    /// furando os 5 ticks do escoamento.
     pub fn notify(&mut self, pos: IVec3) {
         self.enqueue(pos, 0);
-        for d in DIRS6 {
-            self.enqueue(pos + d, 0);
+    }
+
+    /// Chunk acabou de carregar: fluido congelado na fronteira
+    /// reavalia e atravessa — nos dois sentidos. Para cada vizinho
+    /// residente, examina os pares de células encostadas na borda
+    /// (a de dentro do chunk novo e a de fora, no vizinho) e
+    /// enfileira só a célula de fluido cuja reavaliação mudaria
+    /// algo (`fronteira_ativa`): fonte que pode espalhar para o
+    /// outro lado, fluxo suspenso sem sustento ou com nível errado,
+    /// interação água×lava etc. Mar estável encostado em mar
+    /// estável não enfileira nada — acordar a coluna inteira de
+    /// cada borda custava milhares de entradas por chunk de oceano
+    /// (medido: 3.949 entradas / 94.776 B de fila num recorte de
+    /// oceano) para o tick não mudar célula nenhuma. Vizinho
+    /// ausente continua congelando o seu lado: sem par residente,
+    /// nada é enfileirado.
+    pub fn notify_chunk_border(&mut self, world: &World, pos: ChunkPos) {
+        let Some(center) = world.chunk(pos) else { return };
+        let (ox, oz) = pos.origin();
+        // Vizinhança 3×3 resolvida uma vez: a leitura de vizinhos da
+        // célula de borda (inclusive cantos, que enxergam o chunk
+        // diagonal) sai direto do chunk, sem hash por célula.
+        let mut near: [Option<&Chunk>; 9] = [None; 9];
+        for dz in -1..=1 {
+            for dx in -1..=1 {
+                near[((dz + 1) * 3 + (dx + 1)) as usize] = world.chunk(pos.offset(dx, dz));
+            }
+        }
+        // `None` = chunk ausente (ou fora da altura): ausência não é ar.
+        // Célula de borda e seus vizinhos moram sempre na vizinhança
+        // 3×3 (x em ox-2..=ox+17), então o chunk sai por comparação,
+        // sem div/rem por leitura.
+        let get = |p: IVec3| -> Option<BlockId> {
+            if !(0..WORLD_HEIGHT).contains(&p.y) {
+                return None;
+            }
+            let dx = if p.x < ox {
+                -1
+            } else if p.x >= ox + CHUNK_SIZE {
+                1
+            } else {
+                0
+            };
+            let dz = if p.z < oz {
+                -1
+            } else if p.z >= oz + CHUNK_SIZE {
+                1
+            } else {
+                0
+            };
+            near[((dz + 1) * 3 + (dx + 1)) as usize].map(|c| {
+                c.get(
+                    p.x - (ox + dx * CHUNK_SIZE),
+                    p.y,
+                    p.z - (oz + dz * CHUNK_SIZE),
+                )
+            })
+        };
+        let center_fluid: [bool; SECTIONS_PER_CHUNK] =
+            std::array::from_fn(|s| center.section_summary(s).any_id(is_fluid));
+        let center_blocks = center.blocks();
+        for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            let Some(neighbor) = world.chunk(pos.offset(dx, dz)) else {
+                continue; // lado ausente: fronteira segue congelada
+            };
+            let neighbor_blocks = neighbor.blocks();
+            // Geometria da borda no layout do chunk
+            // (`x + z*16 + y*256`): bases por coluna e deslocamentos
+            // para dentro do chunk e ao longo da borda, para ler
+            // direto da fatia sem reconstruir coordenada por célula.
+            let (in_base, out_base, in_inward, out_inward, along): (
+                [usize; 16],
+                [usize; 16],
+                isize,
+                isize,
+                isize,
+            ) = match (dx, dz) {
+                (1, 0) => (
+                    std::array::from_fn(|i| 15 + i * 16),
+                    std::array::from_fn(|i| i * 16),
+                    -1,
+                    1,
+                    16,
+                ),
+                (-1, 0) => (
+                    std::array::from_fn(|i| i * 16),
+                    std::array::from_fn(|i| 15 + i * 16),
+                    1,
+                    -1,
+                    16,
+                ),
+                (0, 1) => (
+                    std::array::from_fn(|i| i + 15 * 16),
+                    std::array::from_fn(|i| i),
+                    -16,
+                    16,
+                    1,
+                ),
+                _ => (
+                    std::array::from_fn(|i| i),
+                    std::array::from_fn(|i| i + 15 * 16),
+                    16,
+                    -16,
+                    1,
+                ),
+            };
+            for section in 0..SECTIONS_PER_CHUNK {
+                // Seção sem fluido dos dois lados não tem o que acordar
+                // (máscara de IDs é superconjunto: pular é seguro).
+                if !center_fluid[section]
+                    && !neighbor.section_summary(section).any_id(is_fluid)
+                {
+                    continue;
+                }
+                for y in section as i32 * SECTION_HEIGHT..(section as i32 + 1) * SECTION_HEIGHT {
+                    let row = (y * CHUNK_SIZE * CHUNK_SIZE) as usize;
+                    for i in 0..CHUNK_SIZE {
+                        // Par encostado na borda: dentro × fora.
+                        let (inside, outside) = match (dx, dz) {
+                            (1, 0) => (IVec3::new(ox + 15, y, oz + i), IVec3::new(ox + 16, y, oz + i)),
+                            (-1, 0) => (IVec3::new(ox, y, oz + i), IVec3::new(ox - 1, y, oz + i)),
+                            (0, 1) => (IVec3::new(ox + i, y, oz + 15), IVec3::new(ox + i, y, oz + 16)),
+                            _ => (IVec3::new(ox + i, y, oz), IVec3::new(ox + i, y, oz - 1)),
+                        };
+                        let in_idx = in_base[i as usize] + row;
+                        let out_idx = out_base[i as usize] + row;
+                        let inside_id = center_blocks[in_idx];
+                        let outside_id = neighbor_blocks[out_idx];
+                        // Caminho rápido do mar: fonte encostada em
+                        // fonte igual do outro lado decide só com
+                        // abaixo/dentro/ao-longo, lidos da fatia —
+                        // sem isso, decidir a estabilidade de cada
+                        // célula do oceano custava mais que a
+                        // notificação antiga inteira.
+                        if inside_id == outside_id
+                            && (inside_id == WATER || inside_id == LAVA)
+                            && (1..15).contains(&i)
+                            && y > 0
+                            && !(inside_id == WATER && world.dimension.water_evaporates())
+                        {
+                            if !fonte_estavel(world, center_blocks, in_idx, y, in_inward, along, inside_id) {
+                                self.enqueue(inside, 0);
+                            }
+                            if !fonte_estavel(world, neighbor_blocks, out_idx, y, out_inward, along, outside_id) {
+                                self.enqueue(outside, 0);
+                            }
+                            continue;
+                        }
+                        for (p, id) in [(inside, inside_id), (outside, outside_id)] {
+                            if is_fluid(id) && fronteira_ativa(world, &get, p, id) {
+                                self.enqueue(p, 0);
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -86,39 +412,79 @@ impl FluidSystem {
                 self.queue.push_front(item);
             }
         }
-        // Religa uma vez só os chunks que mudaram (+ vizinhos), em vez
-        // de religar a cada célula espalhada.
-        if !changed.is_empty() {
-            let mut positions = Vec::new();
-            for pos in &changed {
-                let cp = crate::chunk::ChunkPos::from_world(pos.x, pos.z);
-                for p in [cp, cp.offset(1, 0), cp.offset(-1, 0), cp.offset(0, 1), cp.offset(0, -1)] {
-                    if !positions.contains(&p) {
-                        positions.push(p);
-                    }
-                }
-            }
-            world.relight_positions(&positions);
-        }
+        // Sem relight aqui: `set` enfileirou os chunks invalidados
+        // e a casca drena com orçamento por frame (`process_light`).
         changed
     }
 
     fn set(&mut self, world: &mut World, pos: IVec3, id: BlockId, changed: &mut Vec<IVec3>) {
-        if world.get_block(pos) != id {
-            world.set_block_quiet(pos, id);
-            changed.push(pos);
-            self.notify(pos);
+        if !world.is_resident(pos) {
+            return;
+        }
+        let old = world.get_block(pos);
+        if old == id {
+            return;
+        }
+        // Água entrando em planta quebra a planta (drop vai para a
+        // casca); lava destrói sem drop.
+        if water_breaks_plant(old)
+            && matches!(fluid_info(id), Some((FluidKind::Water, _, _)))
+        {
+            self.broken_plants.push((pos, old));
+        }
+        // Só invalida luz quem muda a classe luminosa (opaco,
+        // emissão, atenuação): nível de água 1→2 é a mesma classe e
+        // religar por isso era a maior parte do custo síncrono.
+        let (old_def, new_def) = (world.registry.get(old), world.registry.get(id));
+        if (old_def.opaque, old_def.emission, old_def.light_attenuation)
+            != (new_def.opaque, new_def.emission, new_def.light_attenuation)
+        {
+            self.queue_light(world, pos);
+        }
+        world.set_block_quiet(pos, id);
+        changed.push(pos);
+        // Reavaliação dos vizinhos espera o atraso do fluido
+        // (água 5 ticks, lava 30): notificar com atraso zero aqui
+        // anulava o `delay` do espalhamento e a água avançava uma
+        // célula por tick de jogo (20/s em vez dos 4/s do vanilla).
+        // Só célula de fluido entra na fila — célula comum só
+        // acordaria vizinho de fluido, atalho que também furava o
+        // atraso. Interação água×lava e evaporação seguem rápidas.
+        let delay = match (fluid_info(old), fluid_info(id)) {
+            (_, Some((kind, _, _))) => delay_ticks(kind),
+            (Some((kind, _, _)), None) if id.is_air() => delay_ticks(kind),
+            _ => 0,
+        };
+        if is_fluid(id) {
+            self.enqueue(pos, delay);
+        }
+        for d in DIRS6 {
+            let neighbor = pos + d;
+            if is_fluid(world.get_block(neighbor)) {
+                self.enqueue(neighbor, delay);
+            }
         }
     }
 
     fn update_cell(&mut self, world: &mut World, pos: IVec3, changed: &mut Vec<IVec3>) {
+        // Chunk ausente não é ar: fluido congela na fronteira de
+        // carregamento (nem escreve criando chunk vazio, nem seca
+        // por vizinho que ainda não existe). Ao carregar, o render
+        // chama `notify_chunk_border` e o fluxo retoma.
+        if !world.is_resident(pos) {
+            return;
+        }
         let id = world.get_block(pos);
         let Some((kind, level, falling)) = fluid_info(id) else {
             // Não é fluido: se algum vizinho é, ele precisa reavaliar
-            // (ex.: bloco que segurava a água foi quebrado).
+            // (ex.: bloco que segurava a água foi quebrado) — no
+            // atraso do fluido, senão o atalho célula comum →
+            // fluido fura os 5 ticks do espalhamento.
             for d in DIRS6 {
-                if is_fluid(world.get_block(pos + d)) {
-                    self.enqueue(pos + d, 0);
+                if let Some((neighbor_kind, _, _)) =
+                    fluid_info(world.get_block(pos + d))
+                {
+                    self.enqueue(pos + d, delay_ticks(neighbor_kind));
                 }
             }
             return;
@@ -153,22 +519,55 @@ impl FluidSystem {
         // acima (caindo) ou vizinho correndo mais forte.
         if level > 0 {
             let above = world.get_block(IVec3::new(pos.x, pos.y + 1, pos.z));
-            let fed_from_above =
-                matches!(fluid_info(above), Some((k, _, _)) if k == kind);
+            // Só fonte ou coluna caindo alimenta de cima: fluxo
+            // comum acima não sustenta a queda para sempre depois
+            // que a fonte some (a coluna drena de cima para baixo).
+            let fed_from_above = matches!(
+                fluid_info(above),
+                Some((k, l, f)) if k == kind && (falling || l == 0 || f)
+            );
+            let below = IVec3::new(pos.x, pos.y - 1, pos.z);
             let mut best_neighbor: Option<u8> = None;
             let mut source_neighbors = 0;
+            let mut absent_neighbor = false;
             for d in DIRS4 {
-                if let Some((k, l, _)) = fluid_info(world.get_block(pos + d)) {
+                if !world.is_resident(pos + d) {
+                    absent_neighbor = true;
+                    continue;
+                }
+                if let Some((k, l, falling_n)) = fluid_info(world.get_block(pos + d)) {
                     if k == kind {
                         if l == 0 {
                             source_neighbors += 1;
                         }
-                        best_neighbor = Some(best_neighbor.map_or(l, |b: u8| b.min(l)));
+                        // Vizinho caindo só sustenta se ele próprio
+                        // pode espalhar de lado (assentado sobre
+                        // sólido ou fonte) — o mesmo predicado do
+                        // espalhamento, avaliado no DOADOR. Antes o
+                        // sustento olhava o apoio do alvo: na encosta
+                        // o alvo tinha queda/fluxo embaixo, ignorava
+                        // o doador caindo assentado e enfraquecia
+                        // 1→2, e o doador reescrevia 2→1 no mesmo
+                        // tick — oscilação 1↔2 eterna (11.406
+                        // escritas em 91 coordenadas na seed do
+                        // David), fila e remesh sem convergir. E o
+                        // inverso (doador caindo no ar sustentando
+                        // alvo assentado) criava nível 1 fantasma ao
+                        // lado da coluna, que o espalhamento nunca
+                        // escreveria.
+                        if falling_n && !donor_can_spread_side(world, pos + d, kind) {
+                            continue;
+                        }
+                        // Vizinho caindo sustenta como fonte: ao lado
+                        // do pé da queda o nível é 1 estável (restart),
+                        // sem oscilar 1↔2 a cada tick.
+                        let effective = if falling_n { l.saturating_sub(1) } else { l };
+                        best_neighbor =
+                            Some(best_neighbor.map_or(effective, |b: u8| b.min(effective)));
                     }
                 }
             }
             // Água infinita: 2+ fontes vizinhas sobre apoio viram fonte.
-            let below = IVec3::new(pos.x, pos.y - 1, pos.z);
             if kind == FluidKind::Water
                 && source_neighbors >= 2
                 && (world.is_solid(below)
@@ -180,8 +579,11 @@ impl FluidSystem {
             if !fed_from_above {
                 match best_neighbor {
                     None => {
-                        // Sem sustento: seca.
-                        self.set(world, pos, BlockId::AIR, changed);
+                        // Sem sustento: seca — exceto se o sustento
+                        // pode estar no chunk ainda ausente: congela.
+                        if !absent_neighbor {
+                            self.set(world, pos, BlockId::AIR, changed);
+                        }
                         return;
                     }
                     Some(best) => {
@@ -191,6 +593,25 @@ impl FluidSystem {
                             return;
                         }
                         if desired != level || falling {
+                            // Nível vai direto ao desejado, nos dois
+                            // sentidos (vanilla recalcula a
+                            // quantidade pelo melhor vizinho).
+                            // Enfraquecer um nível por atualização
+                            // fazia a onda de secagem andar muito
+                            // mais devagar que a frente (cada célula
+                            // levava ~7 atualizações para secar) e a
+                            // água em trânsito na encosta — cada
+                            // queda reinicia o nível 1 — mantinha
+                            // milhares de voxels e a fila vivos por
+                            // minutos depois de recolher a fonte. O
+                            // zigue-zague 2,3,2,3 que o degrau
+                            // tentava evitar não se sustenta com o
+                            // salto: cada salto enfraquece o melhor
+                            // vizinho do vizinho, e o espalhamento
+                            // só reescreve alvo mais fraco que o
+                            // nível que o doador escreveria — que é
+                            // exatamente o desejado por esse doador,
+                            // com o predicado do doador acima.
                             self.set(world, pos, fluid_block(kind, desired, false), changed);
                             return;
                         }
@@ -204,13 +625,10 @@ impl FluidSystem {
         }
 
         // Espalha: primeiro para baixo (caindo), senão para os lados.
-        let delay = match kind {
-            FluidKind::Water => WATER_DELAY_TICKS,
-            FluidKind::Lava => LAVA_DELAY_TICKS,
-        };
+        let delay = delay_ticks(kind);
         let below = IVec3::new(pos.x, pos.y - 1, pos.z);
         let below_id = world.get_block(below);
-        if below_id.is_air() {
+        if below_id.is_air() || water_breaks_plant(below_id) {
             self.set(world, below, fluid_block(kind, 1, true), changed);
             self.enqueue(below, delay);
             return;
@@ -221,17 +639,21 @@ impl FluidSystem {
             self.enqueue(below, 0);
             return;
         }
-        let can_spread_side = world.is_solid(below)
-            || matches!(fluid_info(below_id), Some((k, 0, _)) if k == kind)
-            || falling;
+        // Caindo só espalha de lado quando assentado (sólido ou fonte
+        // embaixo): no ar a coluna cai reta, sem lençol lateral a cada
+        // altura — o restart de 7 níveis nasce no pé da queda.
+        let can_spread_side = donor_can_spread_side(world, pos, kind);
         if !can_spread_side || level >= fluid_max_level(kind) {
             return;
         }
         let next_level = if falling { 1 } else { level + 1 };
         for d in DIRS4 {
             let side = pos + d;
+            if !world.is_resident(side) {
+                continue; // fronteira de carregamento: congela, não invade
+            }
             let side_id = world.get_block(side);
-            if side_id.is_air() {
+            if side_id.is_air() || water_breaks_plant(side_id) {
                 self.set(world, side, fluid_block(kind, next_level, false), changed);
                 self.enqueue(side, delay);
             } else if let Some((k, l, _)) = fluid_info(side_id) {
@@ -244,6 +666,196 @@ impl FluidSystem {
             }
         }
     }
+}
+
+/// O doador nesta posição pode espalhar de lado? Assentado sobre
+/// sólido ou fonte do mesmo fluido. É o predicado único de
+/// espalhamento lateral e de sustento por vizinho caindo: os dois
+/// lados da regra precisam concordar sobre quem alimenta quem,
+/// senão sustento e espalhamento se reescrevem em oscilação.
+fn donor_can_spread_side(world: &World, pos: IVec3, kind: FluidKind) -> bool {
+    let below = IVec3::new(pos.x, pos.y - 1, pos.z);
+    world.is_solid(below)
+        || matches!(fluid_info(world.get_block(below)), Some((k, 0, _)) if k == kind)
+}
+
+/// Fonte cuja célula do outro lado da borda é fonte igual: está
+/// estável (reavaliação não mudaria nada)? Lê abaixo, para dentro
+/// do chunk e ao longo da borda direto da fatia de blocos — o lado
+/// que atravessa a borda já se sabe fonte igual. Só vale fora dos
+/// cantos da borda (`i` em 1..15, onde ao-longo não sai do chunk)
+/// e com `y > 0`; o chamador garante. Espelha o ramo de fonte de
+/// `update_cell`: abaixo ar/outro fluido acorda; abaixo fluido
+/// igual não-fonte assenta sem espalhar; assentada sobre sólido ou
+/// fonte, só acorda se algum lado é alvo (ar, outro fluido ou
+/// fluxo igual mais fraco que o nível 1 que ela escreveria).
+/// Lava ainda acorda com água por cima (interação).
+fn fonte_estavel(
+    world: &World,
+    blocks: &[BlockId],
+    idx: usize,
+    y: i32,
+    inward: isize,
+    along: isize,
+    source: BlockId,
+) -> bool {
+    let kind = if source == WATER {
+        FluidKind::Water
+    } else {
+        FluidKind::Lava
+    };
+    if kind == FluidKind::Lava
+        && y + 1 < WORLD_HEIGHT
+        && matches!(
+            fluid_info(blocks[idx + (CHUNK_SIZE * CHUNK_SIZE) as usize]),
+            Some((FluidKind::Water, _, _))
+        )
+    {
+        return false;
+    }
+    let below = blocks[idx - (CHUNK_SIZE * CHUNK_SIZE) as usize];
+    if below.is_air() || water_breaks_plant(below) {
+        return false;
+    }
+    match fluid_info(below) {
+        Some((k, 0, _)) if k == kind => {}
+        Some((k, _, _)) if k == kind => return true,
+        Some(_) => return false,
+        None => {
+            if !world.registry.get(below).solid {
+                return true; // não assentada: não espalha de lado
+            }
+        }
+    }
+    for off in [inward, along, -along] {
+        let side = blocks[(idx as isize + off) as usize];
+        if side.is_air() || water_breaks_plant(side) {
+            return false;
+        }
+        if let Some((k, l, _)) = fluid_info(side) {
+            if k != kind || l > 1 {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// A reavaliação desta célula de fluido de borda mudaria algo?
+/// Espelha as decisões de `update_cell` sem escrever nada: só
+/// acorda quem espalharia, secaria, corrigiria o nível, viraria
+/// fonte (água infinita) ou resolveria interação água×lava.
+/// Fluido estável (mar/lago assentado, fluxo com sustento e nível
+/// certos e sem para onde espalhar) não entra na fila — é o que
+/// limita custo e memória da notificação de borda às fronteiras
+/// suspensas/ativas, em vez da coluna inteira de fluido.
+/// `get` devolve `None` para chunk ausente: ausência não é ar,
+/// então fluxo sem sustento mas com vizinho ausente segue
+/// congelado e alvo de espalhamento ausente não acorda ninguém.
+fn fronteira_ativa(
+    world: &World,
+    get: &impl Fn(IVec3) -> Option<BlockId>,
+    pos: IVec3,
+    id: BlockId,
+) -> bool {
+    let Some((kind, level, falling)) = fluid_info(id) else {
+        return false;
+    };
+    if kind == FluidKind::Water && world.dimension.water_evaporates() {
+        return true;
+    }
+    if kind == FluidKind::Lava {
+        let water = |p: IVec3| {
+            matches!(get(p).and_then(fluid_info), Some((FluidKind::Water, _, _)))
+        };
+        if water(IVec3::new(pos.x, pos.y + 1, pos.z))
+            || DIRS4.iter().any(|d| water(pos + *d))
+        {
+            return true;
+        }
+    }
+    if level > 0 {
+        let above = get(IVec3::new(pos.x, pos.y + 1, pos.z));
+        let fed_from_above = matches!(
+            above.and_then(fluid_info),
+            Some((k, l, f)) if k == kind && (falling || l == 0 || f)
+        );
+        let below = IVec3::new(pos.x, pos.y - 1, pos.z);
+        let below_id = get(below).unwrap_or(BlockId::AIR);
+        let mut best_neighbor: Option<u8> = None;
+        let mut source_neighbors = 0;
+        let mut absent_neighbor = false;
+        for d in DIRS4 {
+            match get(pos + d) {
+                None => absent_neighbor = true,
+                Some(nid) => {
+                    if let Some((k, l, falling_n)) = fluid_info(nid) {
+                        // Mesmo predicado do doador de `update_cell`:
+                        // caindo só sustenta se assentado sobre
+                        // sólido ou fonte embaixo DELE.
+                        let donor_below = get(IVec3::new(pos.x + d.x, pos.y - 1, pos.z + d.z))
+                            .unwrap_or(BlockId::AIR);
+                        let donor_assentado = world.registry.get(donor_below).solid
+                            || matches!(fluid_info(donor_below), Some((k2, 0, _)) if k2 == kind);
+                        if k == kind && !(falling_n && !donor_assentado) {
+                            if l == 0 {
+                                source_neighbors += 1;
+                            }
+                            let effective = if falling_n { l.saturating_sub(1) } else { l };
+                            best_neighbor =
+                                Some(best_neighbor.map_or(effective, |b: u8| b.min(effective)));
+                        }
+                    }
+                }
+            }
+        }
+        if kind == FluidKind::Water
+            && source_neighbors >= 2
+            && (world.registry.get(below_id).solid
+                || matches!(fluid_info(below_id), Some((FluidKind::Water, 0, _))))
+        {
+            return true; // água infinita: vira fonte
+        }
+        if !fed_from_above {
+            match best_neighbor {
+                // Sem sustento: seca, salvo se o sustento pode estar
+                // no chunk ausente (congela, não acorda).
+                None => return !absent_neighbor,
+                Some(best) => {
+                    let desired = best + 1;
+                    if desired > fluid_max_level(kind) || desired != level || falling {
+                        return true;
+                    }
+                }
+            }
+        } else if !falling && level > 1 {
+            return true; // alimentado de cima vira "caindo"
+        }
+    }
+    // Espalhamento: para baixo, ou para os lados quando assentado.
+    let below = IVec3::new(pos.x, pos.y - 1, pos.z);
+    let below_id = get(below).unwrap_or(BlockId::AIR);
+    if below_id.is_air() || water_breaks_plant(below_id) {
+        return true;
+    }
+    if is_fluid(below_id) && fluid_info(below_id).map(|(k, _, _)| k) != Some(kind) {
+        return true;
+    }
+    let can_spread_side = world.registry.get(below_id).solid
+        || matches!(fluid_info(below_id), Some((k, 0, _)) if k == kind);
+    if !can_spread_side || level >= fluid_max_level(kind) {
+        return false;
+    }
+    let next_level = if falling { 1 } else { level + 1 };
+    DIRS4.iter().any(|d| match get(pos + *d) {
+        None => false, // alvo ausente: fronteira congelada
+        Some(side_id) => {
+            side_id.is_air()
+                || water_breaks_plant(side_id)
+                || matches!(fluid_info(side_id), Some((k, l, _))
+                    if k != kind || (l > next_level && l > 0))
+        }
+    })
 }
 
 const DIRS4: [IVec3; 4] = [
@@ -264,6 +876,54 @@ const DIRS6: [IVec3; 6] = [
 /// Que fluido está nesta posição, se houver.
 pub fn fluid_at(world: &World, pos: IVec3) -> Option<FluidKind> {
     fluid_info(world.get_block(pos)).map(|(k, _, _)| k)
+}
+
+/// Empurrão da correnteza sobre uma entidade com os pés em `pos`
+/// (velocidade somada ao controle, blocos/s): direção do gradiente
+/// de nível — da fonte para o nível mais fraco, e para a borda
+/// onde a água cai — como o vetor de fluxo do vanilla. Fonte
+/// parada (lago/mar, vizinhos fonte ou sólido) não empurra;
+/// coluna caindo empurra para baixo e para o lado do restart.
+/// Magnitude contida: ~1,8 blocos/s no fluxo pleno, menor na
+/// ponta fraca, para nadar contra ainda ser possível.
+pub fn flow_push(world: &World, pos: Vec3) -> Vec3 {
+    let cell = Vec3::new(pos.x, pos.y + 0.4, pos.z).block_pos();
+    let Some((FluidKind::Water, level, falling)) = fluid_info(world.get_block(cell))
+    else {
+        return Vec3::ZERO;
+    };
+    // Quantidade de água da célula: fonte 8, nível n = 8-n,
+    // caindo conta como cheia.
+    let amount = |level: u8, falling: bool| -> f32 {
+        if falling { 8.0 } else { 8.0 - level as f32 }
+    };
+    let own = amount(level, falling);
+    let mut gradient = Vec3::ZERO;
+    for d in DIRS4 {
+        // Vizinho não residente lê como ar em `get_block`, mas ausência
+        // não é borda de queda: descarregar chunk não cria corrente
+        // num lago parado. Ignora o lado ausente no gradiente.
+        if !world.is_resident(cell + d) {
+            continue;
+        }
+        let neighbor = world.get_block(cell + d);
+        let diff = match fluid_info(neighbor) {
+            Some((FluidKind::Water, l, f)) => own - amount(l, f),
+            // Borda de queda/ar/planta: a água escorre para lá.
+            _ if neighbor.is_air() || water_breaks_plant(neighbor) => own,
+            _ => 0.0,
+        };
+        if diff > 0.0 {
+            gradient = gradient
+                + Vec3::new(d.x as f32, 0.0, d.z as f32) * diff;
+        }
+    }
+    let strength = (gradient.length() / 2.0).clamp(0.0, 1.0);
+    let mut push = gradient.normalized() * (1.8 * strength);
+    if falling {
+        push.y = -2.0;
+    }
+    push
 }
 
 /// Enche o balde mirando uma fonte: consome a fonte e devolve o item

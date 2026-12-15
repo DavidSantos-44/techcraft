@@ -4105,15 +4105,16 @@ fn push_glyph_rows(
         // Linha 2 é o topo das maiúsculas (`top_y`); linhas acima
         // (acento) sobem, abaixo descem.
         let y1 = top_y - (row as f32 - 2.0) * fp_h;
-        let chars: Vec<char> = line.chars().collect();
+        // As linhas do glifo são máscaras ASCII, não o texto do jogador.
+        let chars = line.as_bytes();
         let mut col = 0;
         while col < chars.len() {
-            if chars[col] != '#' {
+            if chars[col] != b'#' {
                 col += 1;
                 continue;
             }
             let start = col;
-            while col < chars.len() && chars[col] == '#' {
+            while col < chars.len() && chars[col] == b'#' {
                 col += 1;
             }
             let x0 = x + start as f32 * fp_w;

@@ -41,6 +41,50 @@ impl DroppedItem {
     }
 }
 
+/// A caixa do item/orbe (centro `pos`, meia-extensão `half`) encosta
+/// em algum bloco sólido? Usado para a correnteza não atravessar parede.
+fn overlaps_solid(world: &World, pos: Vec3, half: f32) -> bool {
+    let min = Vec3::new(pos.x - half, pos.y - half, pos.z - half).block_pos();
+    let max = Vec3::new(pos.x + half, pos.y + half, pos.z + half).block_pos();
+    for y in min.y..=max.y {
+        for z in min.z..=max.z {
+            for x in min.x..=max.x {
+                for b in world.collision_boxes(crate::math::IVec3::new(x, y, z)) {
+                    if pos.x + half > b.min.x
+                        && pos.x - half < b.max.x
+                        && pos.y + half > b.min.y
+                        && pos.y - half < b.max.y
+                        && pos.z + half > b.min.z
+                        && pos.z - half < b.max.z
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Move horizontalmente eixo a eixo sem atravessar parede; eixo
+/// bloqueado fica parado (e zera a velocidade dele).
+fn move_horizontal(world: &World, pos: Vec3, vel: &mut Vec3, dt: f32, half: f32) -> Vec3 {
+    let mut next = pos;
+    let cand = Vec3::new(pos.x + vel.x * dt, pos.y, pos.z);
+    if overlaps_solid(world, cand, half) {
+        vel.x = 0.0;
+    } else {
+        next.x = cand.x;
+    }
+    let cand = Vec3::new(next.x, pos.y, pos.z + vel.z * dt);
+    if overlaps_solid(world, cand, half) {
+        vel.z = 0.0;
+    } else {
+        next.z = cand.z;
+    }
+    next
+}
+
 /// Atualiza todos os drops e coleta os que encostaram no jogador.
 /// Devolve quantos itens (unidades) foram coletados neste passo.
 pub fn update_drops(
@@ -59,24 +103,56 @@ pub fn update_drops(
         if drop.age > DROP_LIFETIME_SECS {
             return false;
         }
+        // Correnteza transporta o item (inclusive pousado no piso);
+        // água parada não empurra. Sem fluxo, comportamento de sempre.
+        let flow = crate::fluid::flow_push(
+            world,
+            Vec3::new(drop.pos.x, drop.pos.y - 0.15, drop.pos.z),
+        );
+        let in_flow = flow.x != 0.0 || flow.z != 0.0;
+        if in_flow {
+            drop.vel.x = flow.x;
+            drop.vel.z = flow.z;
+        }
         // Gravidade + pouso no topo do bloco sólido abaixo do centro.
         drop.vel.y = (drop.vel.y - 18.0 * dt).max(-30.0);
-        let next = drop.pos + drop.vel * dt;
+        if flow.y < 0.0 {
+            drop.vel.y = flow.y;
+        }
+        let mut next = drop.pos + Vec3::new(0.0, drop.vel.y, 0.0) * dt;
+        if in_flow {
+            // Horizontal eixo a eixo: parede segura, não atravessa.
+            let moved = move_horizontal(world, drop.pos, &mut drop.vel, dt, 0.15);
+            next.x = moved.x;
+            next.z = moved.z;
+        } else {
+            next.x = drop.pos.x + drop.vel.x * dt;
+            next.z = drop.pos.z + drop.vel.z * dt;
+        }
         let below = Vec3::new(next.x, next.y - 0.15, next.z).block_pos();
         if drop.vel.y <= 0.0 {
             if let Some(top) = world.collision_top(below) {
                 drop.pos = Vec3::new(next.x, top + 0.15, next.z);
-                drop.vel = Vec3::ZERO;
+                if in_flow {
+                    // Pousado na corrente: mantém o transporte horizontal.
+                    drop.vel.y = 0.0;
+                } else {
+                    drop.vel = Vec3::ZERO;
+                }
             } else {
                 drop.pos = next;
-                drop.vel.x *= 0.92;
-                drop.vel.z *= 0.92;
+                if !in_flow {
+                    drop.vel.x *= 0.92;
+                    drop.vel.z *= 0.92;
+                }
             }
         } else {
             drop.pos = next;
-            // Atrito do ar horizontal, para o drop não deslizar para sempre.
-            drop.vel.x *= 0.92;
-            drop.vel.z *= 0.92;
+            if !in_flow {
+                // Atrito do ar horizontal, para o drop não deslizar para sempre.
+                drop.vel.x *= 0.92;
+                drop.vel.z *= 0.92;
+            }
         }
 
         // Coleta ao encostar (distância ao centro do jogador).
@@ -145,21 +221,49 @@ pub fn update_xp_orbs(
             collected += orb.amount;
             return false;
         }
+        // Correnteza transporta o orbe também; perto do jogador, a
+        // atração manda e o fluxo só soma.
+        let flow = crate::fluid::flow_push(
+            world,
+            Vec3::new(orb.pos.x, orb.pos.y - 0.12, orb.pos.z),
+        );
+        let in_flow = flow.x != 0.0 || flow.z != 0.0;
         if dist <= 8.0 && orb.pickup_delay <= 0.0 {
             // Acelera na direção do jogador (mais forte quanto mais perto).
             let pull = to_player.normalized() * (14.0 / dist.max(1.0));
             orb.vel = orb.vel + pull * dt * 4.0;
             orb.vel = orb.vel * 0.92;
+            if in_flow {
+                orb.vel.x += flow.x * dt;
+                orb.vel.z += flow.z * dt;
+            }
         } else {
             orb.vel.y = (orb.vel.y - 10.0 * dt).max(-20.0);
-            orb.vel.x *= 0.95;
-            orb.vel.z *= 0.95;
+            if in_flow {
+                orb.vel.x = flow.x;
+                orb.vel.z = flow.z;
+            } else {
+                orb.vel.x *= 0.95;
+                orb.vel.z *= 0.95;
+            }
         }
-        let next = orb.pos + orb.vel * dt;
+        let mut next = orb.pos + Vec3::new(0.0, orb.vel.y, 0.0) * dt;
+        if in_flow && dist > 8.0 {
+            let moved = move_horizontal(world, orb.pos, &mut orb.vel, dt, 0.12);
+            next.x = moved.x;
+            next.z = moved.z;
+        } else {
+            next.x = orb.pos.x + orb.vel.x * dt;
+            next.z = orb.pos.z + orb.vel.z * dt;
+        }
         let below = Vec3::new(next.x, next.y - 0.12, next.z).block_pos();
         if orb.vel.y <= 0.0 && dist > 8.0 && world.is_solid(below) {
             orb.pos = Vec3::new(next.x, below.y as f32 + 1.12, next.z);
-            orb.vel = Vec3::ZERO;
+            if in_flow {
+                orb.vel.y = 0.0;
+            } else {
+                orb.vel = Vec3::ZERO;
+            }
         } else {
             orb.pos = next;
         }
