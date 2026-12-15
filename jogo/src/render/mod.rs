@@ -10987,3 +10987,34 @@ mod tests_agachar_uso_vanilla {
     }
 
 }
+
+#[cfg(test)]
+mod tests_tocha_redstone {
+    use super::*;
+    use crate::block::{AIR,REDSTONE_LAMP_OFF,REDSTONE_LAMP_ON,REDSTONE_TORCH_ON,STONE};
+
+    #[test]
+    fn apoio_removido_dropa_uma_tocha_e_desliga_circuito_real() {
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.world=World::new(23);
+        app.survival=SurvivalState::new();
+        let floor=IVec3::new(8,100,8);
+        let torch=floor+IVec3::new(0,1,0);
+        let lamp=torch+IVec3::new(1,0,0);
+        app.world.set_block(floor,STONE);
+        app.world.set_block(torch,REDSTONE_TORCH_ON);
+        app.world.set_block(lamp,REDSTONE_LAMP_OFF);
+        app.redstone.notify(torch);
+        app.redstone.tick(&mut app.world,0.05);
+        assert_eq!(app.world.get_block(lamp),REDSTONE_LAMP_ON);
+        app.world.set_block(floor,AIR);
+        app.pop_unsupported(floor);
+        app.pop_unsupported(floor);
+        app.redstone.tick(&mut app.world,0.05);
+        assert_eq!(app.world.get_block(torch),AIR);
+        assert_eq!(app.world.get_block(lamp),REDSTONE_LAMP_OFF);
+        let drops:Vec<_>=app.drops.iter().filter(|d|d.stack.item==crate::item::ITEM_REDSTONE_TORCH).collect();
+        assert_eq!(drops.len(),1);
+        assert_eq!(drops[0].stack.count,1);
+    }
+}

@@ -8,7 +8,8 @@
 //!   inclusive fio um degrau acima/abaixo na diagonal (escadinha);
 //! - lâmpada/pistão ligam se algum vizinho emite > 0;
 //! - condução por um cubo opaco: repetidor é forte, pó é fraco;
-//! - sem face de fixação para alavanca/tocha nem porta NOT nesta fase.
+//! - tocha de chão inverte o apoio em dois ticks de jogo, sem emitir nele;
+//!   tocha de parede e burnout ainda não simulados.
 //!
 //! Atualização localizada por fila com orçamento por tick: editar um
 //! bloco enfileira ele e os vizinhos; cada posição recalcula a partir dos
@@ -23,7 +24,7 @@ use crate::block::{
     activator_rail_state, detector_rail_state, door_info, door_powered, door_block_with_power, facing_offset, is_wire, piston_block, piston_info,
     powered_rail_state, rail_connection, rail_shape_at, wire_block, wire_power, BlockId, AIR,
     BUTTON_OFF, BUTTON_ON, LEVER_OFF, LEVER_ON, POWERED_RAIL_OFF,
-    POWERED_RAIL_ON, repeater_block, repeater_state, RepeaterState, REPEATER_FIRST, REDSTONE_LAMP_OFF, REDSTONE_LAMP_ON, REDSTONE_TORCH_ON, WATER,
+    POWERED_RAIL_ON, repeater_block, repeater_state, RepeaterState, REPEATER_FIRST, REDSTONE_LAMP_OFF, REDSTONE_LAMP_ON, REDSTONE_TORCH_OFF, REDSTONE_TORCH_ON, WATER,
 };
 use crate::chunk::{ChunkPos, CHUNK_SIZE, SECTIONS_PER_CHUNK, SECTION_HEIGHT};
 use crate::math::IVec3;
@@ -58,6 +59,29 @@ pub fn is_source_on(id: BlockId) -> bool {
         || id == crate::block::STONE_PLATE_ON
         || id == REDSTONE_TORCH_ON
         || id == crate::block::DETECTOR_RAIL_ON
+}
+
+// A face da tocha de chão que toca o apoio não emite. Mantém
+// a regra atual das outras fontes, sem adicionar orientação a elas.
+fn source_output_to(id: BlockId, source: IVec3, target: IVec3) -> bool {
+    is_source_on(id) && (id != REDSTONE_TORCH_ON || target.y >= source.y)
+}
+
+fn torch_lit(id: BlockId) -> Option<bool> {
+    match id {REDSTONE_TORCH_ON => Some(true), REDSTONE_TORCH_OFF => Some(false), _ => None}
+}
+
+// `None`: não substituir ausência de chunk por falta de energia.
+// Apoio removido pertence ao caminho de queda/loot, não ao timer.
+fn torch_target(world: &World, pos: IVec3) -> Option<bool> {
+    let below = pos + IVec3::new(0,-1,0);
+    let support = world.get_block(below);
+    if !world.is_solid(below) { return None; }
+    if !conductor(world, support) { return Some(true); }
+    if solid_power(world, below, true) > 0 { return Some(false); }
+    let known_sides = NEIGHBORS.iter().filter(|(_,y,_)| *y == 0)
+        .all(|&(x,y,z)| world.is_resident(below + IVec3::new(x,y,z)));
+    known_sides.then_some(true)
 }
 
 use crate::storage::ChestState;
@@ -99,7 +123,7 @@ fn comparator_target(world:&World,pos:IVec3,state:ComparatorState,ctx:Comparator
     } else if crate::block::is_chest(id) {
         ctx.and_then(|c| Some(crate::storage::chest_analog_signal(world, rear, c.chests?, c.items)))
             .unwrap_or(0)
-    } else if is_source_on(id) {15} else if conductor(world,id) {solid_power(world,rear,true)}
+    } else if source_output_to(id,rear,pos) {15} else if conductor(world,id) {solid_power(world,rear,true)}
     else {wire_power(id).unwrap_or_else(||diode_output_to(id,rear,pos))};
     let lateral=|side| {
         let p=IVec3::new(pos.x+side*dz,pos.y,pos.z-side*dx);
@@ -113,7 +137,7 @@ fn repeater_input(world: &World, pos: IVec3, state: RepeaterState) -> bool {
     let (dx, dz) = facing_offset(state.facing);
     let source = IVec3::new(pos.x - dx, pos.y, pos.z - dz);
     let id = world.get_block(source);
-    is_source_on(id) || wire_power(id).unwrap_or(0) > 0 || diode_output_to(id, source, pos) > 0
+    source_output_to(id,source,pos) || wire_power(id).unwrap_or(0) > 0 || diode_output_to(id, source, pos) > 0
         || conductor(world, id) && solid_power(world, source, true) > 0
 }
 
@@ -167,6 +191,8 @@ fn wire_feeds_conductor(world: &World, source: IVec3, solid: IVec3) -> bool {
 }
 
 fn solid_power(world: &World, pos: IVec3, allow_weak: bool) -> u8 {
+    // A saída forte da tocha de chão alcança apenas o cubo acima.
+    if world.get_block(pos + IVec3::new(0,-1,0)) == REDSTONE_TORCH_ON { return 15; }
     // Placa fornece sinal forte somente ao suporte de baixo.
     if world.get_block(pos + IVec3::new(0,1,0)) == crate::block::STONE_PLATE_ON { return 15; }
     let mut best = 0;
@@ -190,7 +216,7 @@ fn solid_power(world: &World, pos: IVec3, allow_weak: bool) -> u8 {
 fn can_read_redstone(id: BlockId) -> bool {
     is_wire(id) || repeater_state(id).is_some() || comparator_state(id).is_some() || powered_rail_state(id).is_some()
         || activator_rail_state(id).is_some() || piston_info(id).is_some()
-        || door_info(id).is_some() || matches!(id, REDSTONE_LAMP_OFF | REDSTONE_LAMP_ON)
+        || door_info(id).is_some() || torch_lit(id).is_some() || matches!(id, REDSTONE_LAMP_OFF | REDSTONE_LAMP_ON)
 }
 
 /// Sinal que uma posição recebe dos vizinhos (0–15): maior fonte/fio
@@ -200,7 +226,7 @@ pub fn power_at(world: &World, pos: IVec3) -> u8 {
     for (dx, dy, dz) in NEIGHBORS {
         let n = IVec3::new(pos.x + dx, pos.y + dy, pos.z + dz);
         let id = world.get_block(n);
-        if is_source_on(id) {return 15;}
+        if source_output_to(id,n,pos) {return 15;}
         best=best.max(diode_output_to(id,n,pos));
         if best==15 {return 15;}
         if let Some(p) = wire_power(id) {
@@ -265,7 +291,7 @@ fn wire_target_power(world: &World, pos: IVec3) -> u8 {
     for (dx, dy, dz) in NEIGHBORS {
         let n = IVec3::new(pos.x + dx, pos.y + dy, pos.z + dz);
         let id = world.get_block(n);
-        if is_source_on(id) {return 15;}
+        if source_output_to(id,n,pos) {return 15;}
         best=best.max(diode_output_to(id,n,pos));
         if best==15 {return 15;}
         if let Some(p) = wire_power(id) {
@@ -487,7 +513,7 @@ impl Redstone {
             let comparator_present=summary.id_mask[5] & (!0u64 << (COMPARATOR_FIRST.0%64))!=0
                 || summary.id_mask[6]!=0
                 || summary.id_mask[7] & ((1u64<<((COMPARATOR_LAST.0%64)+1))-1)!=0;
-            let wires_and_devices = ((1u64 << 16) - 1) << (crate::block::REDSTONE_WIRE.0 % 64)
+            let wires_and_devices = ((1u64 << 18) - 1) << (crate::block::REDSTONE_WIRE.0 % 64)
                 | ((1u64 << 14) - 1) << (REDSTONE_LAMP_OFF.0 % 64);
             let has_doors = summary.id_mask[0] & (0xffffu64 << 42) != 0
                 || summary.id_mask[7] & (0xffffu64 << (crate::block::POWERED_DOOR_FIRST.0 % 64)) != 0;
@@ -707,6 +733,14 @@ impl Redstone {
             if !world.is_resident(pos) || id != expected || repeater_locked(world, pos) {
                 continue;
             }
+            if let Some(lit) = torch_lit(id) {
+                if let Some(next) = torch_target(world, pos).filter(|&next| next != lit) {
+                    world.set_block(pos, if next { REDSTONE_TORCH_ON } else { REDSTONE_TORCH_OFF });
+                    changed.push(pos);
+                    self.notify(pos);
+                }
+                continue;
+            }
             if let Some(state)=comparator_state(id) {
                 let target=comparator_target(world,pos,state,ctx);
                 if target!=state.output {
@@ -891,6 +925,15 @@ impl Redstone {
             }
             // Porta não emite sinal; reportar as duas posições já
             // invalida malha/colisão sem retroalimentar esta fila.
+            return false;
+        }
+        if let Some(lit) = torch_lit(id) {
+            if torch_target(world, pos).is_some_and(|next| next != lit) {
+                // Um tick de redstone = 2 ticks de jogo (100 ms).
+                self.queue_diode(pos, id, 1);
+            } else {
+                self.cancel_repeater(pos);
+            }
             return false;
         }
         if let Some(state) = repeater_state(id) {
