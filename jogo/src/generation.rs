@@ -870,11 +870,31 @@ fn river_seams(
 }
 
 pub fn generate_chunk(seed: u64, pos: ChunkPos) -> Chunk {
-    generate_chunk_river::<true>(seed, pos)
+    generate_chunk_river::<true, true>(seed, pos)
+}
+
+const DEEP_LAVA_CEILING: i32 = 9;
+
+// No Overworld, água de aquífero só começa acima deste teto. Uma fonte
+// de lava já tocada pela água por cima nasceria obsidiana ao primeiro
+// tick de fluido. Resolva apenas o contato vertical estático na geração;
+// não é espalhamento, não altera água ou lava sem contato, nem toca saves.
+fn cool_generated_vertical_contact(chunk: &mut Chunk) {
+    for z in 0..CHUNK_SIZE {
+        for x in 0..CHUNK_SIZE {
+            if chunk.get(x, DEEP_LAVA_CEILING, z) == LAVA
+                && crate::block::is_water(chunk.get(x, DEEP_LAVA_CEILING + 1, z))
+            {
+                chunk.set(x, DEEP_LAVA_CEILING, z, OBSIDIAN);
+            }
+        }
+    }
 }
 
 // CONTINUITY=false só é instanciado pela comparação automatizada.
-fn generate_chunk_river<const CONTINUITY: bool>(seed: u64, pos: ChunkPos) -> Chunk {
+fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool>(
+    seed: u64, pos: ChunkPos,
+) -> Chunk {
     let mut chunk = Chunk::new(pos);
     let (ox, oz) = pos.origin();
     // Estruturas que alcançam este chunk, calculadas uma vez: servem
@@ -1036,7 +1056,7 @@ fn generate_chunk_river<const CONTINUITY: bool>(seed: u64, pos: ChunkPos) -> Chu
                     && (is_cave(&caves, lx, y, lz, h)
                         || is_ravine(seed, wx, y, wz, h));
                 if cave && y < h {
-                    if y <= 9 {
+                    if y <= DEEP_LAVA_CEILING {
                         // Lago de lava no fundo do mundo.
                         chunk.set(lx, y, lz, LAVA);
                     } else if y <= water_table {
@@ -1408,6 +1428,10 @@ fn generate_chunk_river<const CONTINUITY: bool>(seed: u64, pos: ChunkPos) -> Chu
                 }
             }
         }
+    }
+
+    if NATURAL_COOL {
+        cool_generated_vertical_contact(&mut chunk);
     }
 
     // Luz inicial do chunk isolado; ao entrar no mundo, os vizinhos
@@ -2015,7 +2039,7 @@ mod rio_continuidade_ab {
         let (mut changed,mut protected,mut ice,mut sea,mut lake) = (0,0,0,0,0);
         let mut max_cut = 0;
         for (seed,p) in chunks() {
-            let before = generate_chunk_river::<false>(seed,p);
+            let before = generate_chunk_river::<false, true>(seed,p);
             let after = generate_chunk(seed,p);
             let (ox,oz) = p.origin();
             for z in 0..16 { for x in 0..16 {
@@ -2058,7 +2082,7 @@ mod rio_continuidade_ab {
         let clear = || RIVER_GRADE_CACHE.get_or_init(Default::default).lock().unwrap().clear();
         let percentile=|v:&[u128],q:usize|v[(v.len()-1)*q/100] as f64 / 1e6;
         let (a,b)=(
-            |s,p| { let t=Instant::now(); black_box(generate_chunk_river::<false>(s,p)); t.elapsed().as_nanos() },
+            |s,p| { let t=Instant::now(); black_box(generate_chunk_river::<false, true>(s,p)); t.elapsed().as_nanos() },
             |s,p| { let t=Instant::now(); black_box(generate_chunk(s,p)); t.elapsed().as_nanos() },
         );
         // Aquecer geografia (custo comum), separar cache de costura.
@@ -2123,4 +2147,61 @@ mod tree_profile_seams {
             }
         }
     }
+}
+
+#[cfg(test)]
+mod static_water_lava_generation {
+use super::*;
+use crate::{block::is_water, fluid::FluidSystem, math::IVec3, world::World};
+#[test]
+fn muda_so_a_lava_ja_tocada_pela_agua_e_igual_ao_solver() {
+    let mut cooled = 0;
+    let mut lava_restante = 0;
+    for seed in [0, 7, 17, 10972397103727567392] {
+        for dz in -1..=1 {
+            for dx in -1..=1 {
+                let p = ChunkPos::new(dx, dz);
+                let a = generate_chunk_river::<true, false>(seed, p);
+                let b = generate_chunk(seed, p);
+                assert!(!b.edited);
+                let (ox, oz) = p.origin();
+                let mut expected = Vec::new();
+                for z in 0..CHUNK_SIZE {
+                    for x in 0..CHUNK_SIZE {
+                        for y in 0..WORLD_HEIGHT {
+                            let va = a.get(x, y, z);
+                            let vb = b.get(x, y, z);
+                            assert_eq!(a.river_surface_current(x,y,z), b.river_surface_current(x,y,z));
+                            let contact = y == 9 && va == LAVA && is_water(a.get(x, y + 1, z));
+                            if contact {
+                                assert_eq!(vb, OBSIDIAN);
+                                expected.push(IVec3::new(ox + x, y, oz + z));
+                            } else {
+                                assert_eq!(va, vb);
+                                lava_restante += usize::from(vb == LAVA);
+                            }
+                        }
+                    }
+                }
+                if expected.is_empty() {
+                    continue;
+                }
+                cooled += expected.len();
+                let mut world = World::new(seed);
+                world.insert_chunk(a);
+                let mut fluid = FluidSystem::new();
+                for &cell in &expected {
+                    fluid.notify(cell);
+                }
+                fluid.tick(&mut world, 0.05);
+                assert!(expected
+                    .iter()
+                    .all(|&cell| world.get_block(cell) == OBSIDIAN));
+            }
+        }
+    }
+    println!("{cooled} contatos convertidos, {lava_restante} células de lava mantidas.");
+    assert!(cooled > 0 && lava_restante > 0);
+}
+
 }
