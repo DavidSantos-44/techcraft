@@ -915,3 +915,133 @@ fn lago_uniforme_na_borda_nao_gera_corrente_para_chunk_ausente() {
         "chunk ausente não pode virar corrente"
     );
 }
+
+#[test]
+fn encosta_doador_caindo_assentado_sustenta_sem_oscilar_e_seca_sem_fonte() {
+    // Reprodução sintética da oscilação da encosta (seed do David,
+    // alvo com vizinho caindo assentado a oeste, fluxo embaixo e
+    // nível 2 ao sul): o sustento ignorava o doador caindo porque
+    // o ALVO não estava assentado, o alvo enfraquecia 1→2 e o
+    // doador reescrevia 2→1 no mesmo tick, para sempre.
+    let mut world = flat_world();
+    // Abaixo do alvo: fluxo nível 1 sustentado por fonte a leste,
+    // em vez de sólido/fonte (alvo não assentado).
+    world.set_block_quiet(IVec3::new(1, 39, 0), STONE);
+    world.set_block_quiet(IVec3::new(2, 39, 0), STONE);
+    world.set_block_quiet(IVec3::new(1, 40, 0), fluid_block(FluidKind::Water, 1, false));
+    world.set_block_quiet(IVec3::new(2, 40, 0), WATER);
+    // Doador caindo assentado sobre o chão, fonte acima dele.
+    world.set_block_quiet(IVec3::new(0, 41, 0), fluid_block(FluidKind::Water, 1, true));
+    world.set_block_quiet(IVec3::new(0, 42, 0), WATER);
+    // Alvo nível 1 e vizinho nível 2 ao sul, como na encosta.
+    let alvo = IVec3::new(1, 41, 0);
+    world.set_block_quiet(alvo, fluid_block(FluidKind::Water, 1, false));
+    world.set_block_quiet(IVec3::new(1, 41, 1), fluid_block(FluidKind::Water, 2, false));
+    let mut fluids = FluidSystem::new();
+    for p in [
+        IVec3::new(0, 42, 0),
+        IVec3::new(0, 41, 0),
+        alvo,
+        IVec3::new(1, 41, 1),
+        IVec3::new(1, 40, 0),
+        IVec3::new(2, 40, 0),
+    ] {
+        fluids.notify(p);
+    }
+    let mut escritas = 0usize;
+    for _ in 0..200 {
+        escritas += fluids.tick(&mut world, 0.05).len();
+    }
+    assert_eq!(level(&world, alvo), Some(1), "alvo estável no nível 1");
+    assert_eq!(fluids.pending(), 0, "fila drenou, sem oscilação");
+    assert!(escritas < 600, "escritas limitadas, sem reescrita eterna: {escritas}");
+    // Recolher as fontes seca tudo, sem resíduo nem fila.
+    for p in [IVec3::new(0, 42, 0), IVec3::new(2, 40, 0)] {
+        world.set_block(p, AIR);
+        fluids.notify(p);
+    }
+    run(&mut world, &mut fluids, 200);
+    assert_eq!(fluids.pending(), 0, "fila zerada após secar");
+    for x in -4..6 {
+        for y in 40..=43 {
+            for z in -4..6 {
+                assert!(
+                    !is_water(world.get_block(IVec3::new(x, y, z))),
+                    "resíduo em ({x},{y},{z})"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn coluna_caindo_no_ar_nao_sustenta_nivel_fantasma_ao_lado() {
+    // Inverso do caso acima: doador caindo no meio da coluna (sem
+    // assentamento embaixo dele) não espalha de lado, então também
+    // não sustenta o nível 1 pré-existente na saliência ao lado.
+    let mut world = flat_world();
+    world.set_block_quiet(IVec3::new(0, 44, 0), WATER);
+    for y in 41..=43 {
+        world.set_block_quiet(IVec3::new(0, y, 0), fluid_block(FluidKind::Water, 1, true));
+    }
+    // Saliência de pedra com nível 1 ao lado do meio da coluna.
+    world.set_block_quiet(IVec3::new(1, 42, 0), STONE);
+    let fantasma = IVec3::new(1, 43, 0);
+    world.set_block_quiet(fantasma, fluid_block(FluidKind::Water, 1, false));
+    let mut fluids = FluidSystem::new();
+    for y in 41..=44 {
+        fluids.notify(IVec3::new(0, y, 0));
+    }
+    fluids.notify(fantasma);
+    run(&mut world, &mut fluids, 100);
+    assert!(!is_water(world.get_block(fantasma)), "nível fantasma secou");
+    // A coluna e o restart no pé continuam vivos.
+    assert!(is_water(world.get_block(IVec3::new(0, 41, 0))), "coluna viva");
+    assert_eq!(level(&world, IVec3::new(1, 41, 0)), Some(1), "restart no pé");
+    assert_eq!(fluids.pending(), 0, "fila drenou");
+}
+
+#[test]
+fn escada_de_encosta_converge_e_seca_sem_residuo() {
+    // Encosta em degraus: cada queda reinicia o nível 1 (vanilla),
+    // a frente desce a escada inteira, mas com a fonte presente o
+    // estado converge (fila drena) e, recolhida a fonte, seca tudo
+    // sem resíduo — sem oscilação nem fila persistente.
+    let mut world = World::new(7);
+    // Degraus descendo para +X: platô de 4 de largura, cai 1.
+    for x in -8..56 {
+        let top = 46 - (x.clamp(0, 24) / 4);
+        for z in -8..8 {
+            world.set_block_quiet(IVec3::new(x, 37, z), STONE);
+            for y in 38..=top {
+                world.set_block_quiet(IVec3::new(x, y, z), STONE);
+            }
+        }
+    }
+    let mut fluids = FluidSystem::new();
+    let source = IVec3::new(0, 47, 0);
+    world.set_block(source, WATER);
+    fluids.notify(source);
+    let mut escritas = 0usize;
+    for _ in 0..600 {
+        escritas += fluids.tick(&mut world, 0.05).len();
+    }
+    assert_eq!(fluids.pending(), 0, "convergiu com fonte na escada");
+    assert!(escritas < 5000, "escritas limitadas: {escritas}");
+    world.set_block(source, AIR);
+    fluids.notify(source);
+    for _ in 0..600 {
+        fluids.tick(&mut world, 0.05);
+    }
+    assert_eq!(fluids.pending(), 0, "fila zerada após recolher");
+    for x in -8..56 {
+        for y in 38..=48 {
+            for z in -8..8 {
+                assert!(
+                    !is_water(world.get_block(IVec3::new(x, y, z))),
+                    "resíduo em ({x},{y},{z})"
+                );
+            }
+        }
+    }
+}

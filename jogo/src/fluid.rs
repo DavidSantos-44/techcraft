@@ -382,11 +382,6 @@ impl FluidSystem {
                 Some((k, l, f)) if k == kind && (falling || l == 0 || f)
             );
             let below = IVec3::new(pos.x, pos.y - 1, pos.z);
-            // Vizinho caindo só sustenta quem está assentado (pé da
-            // queda): colunas lado a lado no ar não se sustentam
-            // mutuamente depois que a fonte some.
-            let supported_below = world.is_solid(below)
-                || matches!(fluid_info(world.get_block(below)), Some((k, 0, _)) if k == kind);
             let mut best_neighbor: Option<u8> = None;
             let mut source_neighbors = 0;
             let mut absent_neighbor = false;
@@ -400,7 +395,22 @@ impl FluidSystem {
                         if l == 0 {
                             source_neighbors += 1;
                         }
-                        if falling_n && !supported_below {
+                        // Vizinho caindo só sustenta se ele próprio
+                        // pode espalhar de lado (assentado sobre
+                        // sólido ou fonte) — o mesmo predicado do
+                        // espalhamento, avaliado no DOADOR. Antes o
+                        // sustento olhava o apoio do alvo: na encosta
+                        // o alvo tinha queda/fluxo embaixo, ignorava
+                        // o doador caindo assentado e enfraquecia
+                        // 1→2, e o doador reescrevia 2→1 no mesmo
+                        // tick — oscilação 1↔2 eterna (11.406
+                        // escritas em 91 coordenadas na seed do
+                        // David), fila e remesh sem convergir. E o
+                        // inverso (doador caindo no ar sustentando
+                        // alvo assentado) criava nível 1 fantasma ao
+                        // lado da coluna, que o espalhamento nunca
+                        // escreveria.
+                        if falling_n && !donor_can_spread_side(world, pos + d, kind) {
                             continue;
                         }
                         // Vizinho caindo sustenta como fonte: ao lado
@@ -433,28 +443,30 @@ impl FluidSystem {
                     }
                     Some(best) => {
                         let desired = best + 1;
-                        if desired > level {
-                            // Sem sustento suficiente: enfraquece um
-                            // nível por atualização até secar, como
-                            // o vanilla. Pular direto ao nível
-                            // desejado fazia células vizinhas se
-                            // sustentarem em zigue-zague (2,3,2,3)
-                            // para sempre depois de tirar a fonte —
-                            // defeito que o tick rápido mascarava e
-                            // o atraso de 5 ticks expôs.
-                            if level >= fluid_max_level(kind) {
-                                self.set(world, pos, BlockId::AIR, changed);
-                            } else {
-                                self.set(
-                                    world,
-                                    pos,
-                                    fluid_block(kind, level + 1, false),
-                                    changed,
-                                );
-                            }
+                        if desired > fluid_max_level(kind) {
+                            self.set(world, pos, BlockId::AIR, changed);
                             return;
                         }
-                        if desired < level || falling {
+                        if desired != level || falling {
+                            // Nível vai direto ao desejado, nos dois
+                            // sentidos (vanilla recalcula a
+                            // quantidade pelo melhor vizinho).
+                            // Enfraquecer um nível por atualização
+                            // fazia a onda de secagem andar muito
+                            // mais devagar que a frente (cada célula
+                            // levava ~7 atualizações para secar) e a
+                            // água em trânsito na encosta — cada
+                            // queda reinicia o nível 1 — mantinha
+                            // milhares de voxels e a fila vivos por
+                            // minutos depois de recolher a fonte. O
+                            // zigue-zague 2,3,2,3 que o degrau
+                            // tentava evitar não se sustenta com o
+                            // salto: cada salto enfraquece o melhor
+                            // vizinho do vizinho, e o espalhamento
+                            // só reescreve alvo mais fraco que o
+                            // nível que o doador escreveria — que é
+                            // exatamente o desejado por esse doador,
+                            // com o predicado do doador acima.
                             self.set(world, pos, fluid_block(kind, desired, false), changed);
                             return;
                         }
@@ -485,8 +497,7 @@ impl FluidSystem {
         // Caindo só espalha de lado quando assentado (sólido ou fonte
         // embaixo): no ar a coluna cai reta, sem lençol lateral a cada
         // altura — o restart de 7 níveis nasce no pé da queda.
-        let can_spread_side = world.is_solid(below)
-            || matches!(fluid_info(below_id), Some((k, 0, _)) if k == kind);
+        let can_spread_side = donor_can_spread_side(world, pos, kind);
         if !can_spread_side || level >= fluid_max_level(kind) {
             return;
         }
@@ -510,6 +521,17 @@ impl FluidSystem {
             }
         }
     }
+}
+
+/// O doador nesta posição pode espalhar de lado? Assentado sobre
+/// sólido ou fonte do mesmo fluido. É o predicado único de
+/// espalhamento lateral e de sustento por vizinho caindo: os dois
+/// lados da regra precisam concordar sobre quem alimenta quem,
+/// senão sustento e espalhamento se reescrevem em oscilação.
+fn donor_can_spread_side(world: &World, pos: IVec3, kind: FluidKind) -> bool {
+    let below = IVec3::new(pos.x, pos.y - 1, pos.z);
+    world.is_solid(below)
+        || matches!(fluid_info(world.get_block(below)), Some((k, 0, _)) if k == kind)
 }
 
 /// Fonte cuja célula do outro lado da borda é fonte igual: está
@@ -615,8 +637,6 @@ fn fronteira_ativa(
         );
         let below = IVec3::new(pos.x, pos.y - 1, pos.z);
         let below_id = get(below).unwrap_or(BlockId::AIR);
-        let supported_below = world.registry.get(below_id).solid
-            || matches!(fluid_info(below_id), Some((k, 0, _)) if k == kind);
         let mut best_neighbor: Option<u8> = None;
         let mut source_neighbors = 0;
         let mut absent_neighbor = false;
@@ -625,7 +645,14 @@ fn fronteira_ativa(
                 None => absent_neighbor = true,
                 Some(nid) => {
                     if let Some((k, l, falling_n)) = fluid_info(nid) {
-                        if k == kind && !(falling_n && !supported_below) {
+                        // Mesmo predicado do doador de `update_cell`:
+                        // caindo só sustenta se assentado sobre
+                        // sólido ou fonte embaixo DELE.
+                        let donor_below = get(IVec3::new(pos.x + d.x, pos.y - 1, pos.z + d.z))
+                            .unwrap_or(BlockId::AIR);
+                        let donor_assentado = world.registry.get(donor_below).solid
+                            || matches!(fluid_info(donor_below), Some((k2, 0, _)) if k2 == kind);
+                        if k == kind && !(falling_n && !donor_assentado) {
                             if l == 0 {
                                 source_neighbors += 1;
                             }
