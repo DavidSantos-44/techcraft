@@ -579,7 +579,7 @@ impl App {
                             }
                         }
                     }
-                    if entry.name == "QA escudo e ataque frontal"
+                    if matches!(entry.name.as_str(), "QA escudo e ataque frontal" | "QA secundária e escudo")
                         && self.base_seed == 20261215
                         && self.settings.difficulty.hostile_cap() > 0
                         && self.world.dimension == crate::dimension::Dimension::Overworld

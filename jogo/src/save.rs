@@ -172,6 +172,9 @@ pub const SAVE_VERSION: u32 = 16;
 /// Versão gravada quando o mundo tem estado de ecossistema (v10,
 /// chave de desenvolvimento). Leitura aceita até esta.
 pub const SAVE_VERSION_ECO: u32 = 17;
+/// Emitida apenas quando é necessário gravar uma mão secundária:
+/// executáveis antigos recusam o arquivo em vez de perder a pilha.
+pub const SAVE_VERSION_OFFHAND: u32 = 18;
 
 /// Altura do mundo até a v15 (y interno 0..127).
 pub const LEGACY_WORLD_HEIGHT: i32 = crate::chunk::LEGACY_WORLD_HEIGHT;
@@ -577,7 +580,10 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
 ) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend_from_slice(MAGIC);
-    let version = if ecossistema.is_some() {
+    let offhand = player.and_then(|player| player.survival.offhand());
+    let version = if offhand.is_some() {
+        SAVE_VERSION_OFFHAND
+    } else if ecossistema.is_some() {
         SAVE_VERSION_ECO
     } else {
         SAVE_VERSION
@@ -603,11 +609,21 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
         out.push(1);
         out.extend_from_slice(&(texto.len() as u32).to_le_bytes());
         out.extend_from_slice(texto.as_bytes());
+    } else if version == SAVE_VERSION_OFFHAND {
+        out.push(0); // v18 mantém a flag ecológica do layout v17
     }
     write_farm_archives(&mut out, world, others);
     write_ground_archives(&mut out, DROP_ARCHIVES, world, others, World::drop_records, write_drop);
     write_ground_archives(&mut out, ORB_ARCHIVES, world, others, World::orb_records, write_orb);
     write_ground_archives(&mut out, BOAT_ARCHIVES, world, others, World::boat_records, write_boat);
+    if let Some(stack) = offhand {
+        out.extend_from_slice(OFFHAND_ARCHIVE);
+        let size_at = out.len();
+        out.push(0);
+        let payload_at = out.len();
+        write_slot(&mut out, Some(stack));
+        out[size_at] = (out.len() - payload_at) as u8;
+    }
     let crc = crc32(&out);
     out.extend_from_slice(&crc.to_le_bytes());
     out
@@ -664,6 +680,7 @@ fn read_farm_archives(r:&mut Reader<'_>, world:&mut World, others:&mut [Dimensio
 const DROP_ARCHIVES: &[u8; 4] = b"DRP1";
 const ORB_ARCHIVES: &[u8; 4] = b"XPO1";
 const BOAT_ARCHIVES: &[u8; 4] = b"BOT1";
+const OFFHAND_ARCHIVE: &[u8; 4] = b"OFF1";
 const BOAT_ROW_BYTES: usize = 5 * 4;
 const GROUND_STATE_BYTES: usize = 8 * 4;
 const ORB_ROW_BYTES: usize = 4 + GROUND_STATE_BYTES;
@@ -837,6 +854,24 @@ fn read_orb_archives(
             dest.set_orb_records(&orbs).map_err(|_| SaveError::CorruptChunk)
         },
     )
+}
+
+fn read_offhand_archive(reader: &mut Reader<'_>, player: &mut PlayerSave) -> Result<(), SaveError> {
+    reader.take(4)?;
+    let size = reader.u8()? as usize;
+    if !(SLOT_MIN_BYTES..=SLOT_MAX_BYTES).contains(&size) {
+        return Err(SaveError::CorruptChunk);
+    }
+    let raw = reader.take(size)?;
+    let mut payload = Reader { data: raw, at: 0 };
+    let stack = payload.slot(SAVE_VERSION_OFFHAND)?.ok_or(SaveError::CorruptChunk)?;
+    let mut canonical = Vec::with_capacity(SLOT_MAX_BYTES);
+    write_slot(&mut canonical, Some(stack));
+    if canonical != raw || payload.at != raw.len() {
+        return Err(SaveError::CorruptChunk);
+    }
+    player.survival.set_offhand(Some(stack), &crate::item::ItemRegistry::new())
+        .map_err(|_| SaveError::CorruptChunk)
 }
 
 fn read_boat_archives(
@@ -1559,7 +1594,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         return Err(SaveError::BadMagic);
     }
     let version = r.u32()?;
-    if !(1..=SAVE_VERSION_ECO).contains(&version) {
+    if !(1..=SAVE_VERSION_OFFHAND).contains(&version) {
         return Err(SaveError::UnsupportedVersion(version));
     }
     // Migração v16: save antigo tinha altura 128; chunks e toda
@@ -1699,7 +1734,11 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
     // Ecossistema: só na v17; save antigo abre sem estado ecológico
     // (mundo antigo sem ecossistema abre normal, migração segura).
     let ecossistema = if version >= SAVE_VERSION_ECO {
-        if r.u8()? == 1 {
+        let flag = r.u8()?;
+        if version == SAVE_VERSION_OFFHAND && flag > 1 {
+            return Err(SaveError::CorruptChunk);
+        }
+        if flag == 1 {
             let len = r.u32()? as usize;
             if len > 48 * 1024 * 1024 {
                 return Err(SaveError::CorruptChunk);
@@ -1716,7 +1755,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         read_farm_archives(&mut r, &mut world, &mut others)?;
     }
     if version >= SAVE_VERSION {
-        let (mut drops, mut orbs, mut boats) = (false, false, false);
+        let (mut drops, mut orbs, mut boats, mut offhand) = (false, false, false, false);
         loop {
             let tail = &body[r.at..];
             if tail.is_empty() {
@@ -1731,16 +1770,25 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
             } else if tail.starts_with(BOAT_ARCHIVES) && !boats {
                 read_boat_archives(&mut r, &mut world, &mut others)?;
                 boats = true;
+            } else if tail.starts_with(OFFHAND_ARCHIVE) {
+                if version != SAVE_VERSION_OFFHAND || offhand {
+                    return Err(SaveError::CorruptChunk);
+                }
+                read_offhand_archive(&mut r, player.as_mut().ok_or(SaveError::CorruptChunk)?)?;
+                offhand = true;
             } else if DROP_ARCHIVES.starts_with(tail) || ORB_ARCHIVES.starts_with(tail)
-                || BOAT_ARCHIVES.starts_with(tail) {
+                || BOAT_ARCHIVES.starts_with(tail) || OFFHAND_ARCHIVE.starts_with(tail) {
                 return Err(SaveError::Truncated);
-            } else if drops || orbs || boats {
+            } else if drops || orbs || boats || version == SAVE_VERSION_OFFHAND {
                 return Err(SaveError::CorruptChunk);
             } else {
                 // Mantém tolerância de saves anteriores a caudas antigas
                 // desconhecidas, desde que não sejam as seções acima.
                 break;
             }
+        }
+        if version == SAVE_VERSION_OFFHAND && !offhand {
+            return Err(SaveError::Truncated);
         }
     }
     Ok(SaveGame {

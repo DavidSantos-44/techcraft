@@ -46,6 +46,9 @@ pub const REGEN_HUNGER: f32 = 18.0;
 /// Abaixo disso não dá para correr.
 pub const SPRINT_HUNGER: f32 = 6.0;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InvalidOffhandStack;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct SurvivalState {
     pub mode: GameMode,
@@ -56,6 +59,7 @@ pub struct SurvivalState {
     /// Exaustão acumulada por atividade; a cada 4,0 consome saturação/fome.
     pub exhaustion: f32,
     pub inventory: Inventory,
+    offhand: Option<ItemStack>,
     /// Armadura vestida: capacete, peitoral, calça, botas.
     pub armor: [Option<ItemStack>; 4],
     pub experience: Experience,
@@ -93,6 +97,7 @@ impl SurvivalState {
             saturation: 5.0,
             exhaustion: 0.0,
             inventory: Inventory::new(),
+            offhand: None,
             armor: [None; 4],
             experience: Experience::new(),
             enchant_seed: 0xE7C4_2026_1212,
@@ -393,10 +398,44 @@ impl SurvivalState {
         true
     }
 
+    pub fn offhand(&self) -> Option<ItemStack> {
+        self.offhand
+    }
+
+    pub fn set_offhand(
+        &mut self, stack: Option<ItemStack>, registry: &ItemRegistry,
+    ) -> Result<(), InvalidOffhandStack> {
+        if stack.is_some_and(|stack| !crate::item::persistable_stack(stack, registry)) {
+            return Err(InvalidOffhandStack);
+        }
+        self.offhand = stack;
+        Ok(())
+    }
+
+    /// O slot já existe: troca completa mesmo sem espaço na mochila.
+    pub fn swap_offhand(&mut self, registry: &ItemRegistry) -> bool {
+        let Some(main) = self.inventory.slots.get_mut(self.inventory.selected) else { return false; };
+        if main.is_some_and(|stack| !crate::item::persistable_stack(stack, registry))
+            || (main.is_none() && self.offhand.is_none())
+        {
+            return false;
+        }
+        std::mem::swap(main, &mut self.offhand);
+        true
+    }
+
+    /// Só a lógica de desgaste do escudo escreve por esta referência.
+    pub(crate) fn offhand_slot_mut(&mut self) -> &mut Option<ItemStack> {
+        &mut self.offhand
+    }
+
     /// Morte: devolve tudo que cai no chão e restaura vida/fome para o
     /// respawn (quem teleporta o jogador é a casca).
     pub fn die_and_respawn(&mut self) -> Vec<ItemStack> {
         let mut drops = self.inventory.take_all();
+        if let Some(stack) = self.offhand.take() {
+            drops.push(stack);
+        }
         for piece in self.armor.iter_mut() {
             if let Some(stack) = piece.take() {
                 drops.push(stack);

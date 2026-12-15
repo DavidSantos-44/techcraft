@@ -1,8 +1,8 @@
-//! Defesa da mão principal; sem assumir entrada, render ou dano ambiental.
+//! Defesa das mãos; sem assumir entrada, render ou dano ambiental.
 use crate::{
     item::{Inventory, ItemStack, ITEM_SHIELD, SHIELD_MAX_DURABILITY},
     math::Vec3,
-    survival::GameMode,
+    survival::{GameMode, SurvivalState},
 };
 
 pub const RAISE_SECS: f64 = 0.25;
@@ -13,9 +13,21 @@ pub enum ShieldBlock {
     Blocked { broke: bool },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShieldHand {
+    Main,
+    Off,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HandSlot {
+    Main(usize),
+    Off,
+}
+
 #[derive(Clone, Copy, Debug)]
 struct HeldShield {
-    slot: usize,
+    slot: HandSlot,
     stack: ItemStack,
     elapsed: f64,
 }
@@ -25,37 +37,85 @@ pub struct ShieldUse(Option<HeldShield>);
 
 impl ShieldUse {
     pub fn begin(&mut self, inventory: &Inventory) -> bool {
-        if self.is_active(inventory) {
+        self.begin_slot(
+            HandSlot::Main(inventory.selected),
+            inventory.slots.get(inventory.selected).copied().flatten(),
+        )
+    }
+
+    /// A casca chama Off somente se a interação na mão principal
+    /// não consumiu o clique. A escolha é fixa neste uso.
+    pub fn begin_in_hand(&mut self, state: &SurvivalState, hand: ShieldHand) -> bool {
+        match hand {
+            ShieldHand::Main => self.begin(&state.inventory),
+            ShieldHand::Off => self.begin_slot(HandSlot::Off, state.offhand()),
+        }
+    }
+
+    fn begin_slot(&mut self, slot: HandSlot, stack: Option<ItemStack>) -> bool {
+        if self.matches_slot(slot, stack) {
             return true;
         }
         self.cancel();
-        let Some(stack) = inventory.slots.get(inventory.selected).copied().flatten() else {
+        let Some(stack) = stack.filter(|&s| valid(s)) else {
             return false;
         };
-        if !valid(stack) {
-            return false;
-        }
         self.0 = Some(HeldShield {
-            slot: inventory.selected,
+            slot,
             stack,
             elapsed: 0.0,
         });
         true
     }
 
+    fn matches_slot(&self, slot: HandSlot, stack: Option<ItemStack>) -> bool {
+        self.0
+            .is_some_and(|held| held.slot == slot && stack == Some(held.stack))
+    }
+
     pub fn is_active(&self, inventory: &Inventory) -> bool {
-        self.0.is_some_and(|held| {
-            held.slot == inventory.selected
-                && inventory.slots.get(held.slot) == Some(&Some(held.stack))
+        self.matches_slot(
+            HandSlot::Main(inventory.selected),
+            inventory.slots.get(inventory.selected).copied().flatten(),
+        )
+    }
+
+    pub fn is_active_in_hands(&self, state: &SurvivalState) -> bool {
+        match self.hand() {
+            Some(ShieldHand::Off) => self.matches_slot(HandSlot::Off, state.offhand()),
+            _ => self.is_active(&state.inventory),
+        }
+    }
+
+    pub fn hand(&self) -> Option<ShieldHand> {
+        self.0.map(|held| match held.slot {
+            HandSlot::Main(_) => ShieldHand::Main,
+            HandSlot::Off => ShieldHand::Off,
         })
     }
 
+    fn raised(&self) -> bool {
+        self.0.is_some_and(|held| held.elapsed + 1e-7 >= RAISE_SECS)
+    }
+
     pub fn is_blocking(&self, inventory: &Inventory) -> bool {
-        self.is_active(inventory) && self.0.is_some_and(|held| held.elapsed + 1e-7 >= RAISE_SECS)
+        self.is_active(inventory) && self.raised()
+    }
+
+    pub fn is_blocking_in_hands(&self, state: &SurvivalState) -> bool {
+        self.is_active_in_hands(state) && self.raised()
     }
 
     pub fn advance(&mut self, inventory: &Inventory, dt: f32) {
-        if !self.is_active(inventory) {
+        self.advance_if(self.is_active(inventory), dt);
+    }
+
+    pub fn advance_hands(&mut self, state: &SurvivalState, dt: f32) {
+        self.advance_if(self.is_active_in_hands(state), dt);
+    }
+
+    fn advance_if(&mut self, active: bool, dt: f32) {
+        if !active {
             self.cancel();
         } else if dt.is_finite() && dt > 0.0 {
             if let Some(held) = &mut self.0 {
@@ -78,11 +138,39 @@ impl ShieldUse {
         incoming: Vec3,
         damage: f32,
     ) -> ShieldBlock {
-        if !self.is_blocking(inventory)
-            || !damage.is_finite()
-            || damage <= 0.0
-            || !is_frontal(look, incoming)
-        {
+        if !self.is_blocking(inventory) {
+            return ShieldBlock::Miss;
+        }
+        let slot = &mut inventory.slots[inventory.selected];
+        self.block_slot(slot, mode, look, incoming, damage)
+    }
+
+    pub fn block_hit_in_hands(
+        &mut self,
+        state: &mut SurvivalState,
+        look: Vec3,
+        incoming: Vec3,
+        damage: f32,
+    ) -> ShieldBlock {
+        if !self.is_blocking_in_hands(state) {
+            return ShieldBlock::Miss;
+        }
+        if self.hand() == Some(ShieldHand::Off) {
+            let mode = state.mode;
+            return self.block_slot(state.offhand_slot_mut(), mode, look, incoming, damage);
+        }
+        self.block_hit(&mut state.inventory, state.mode, look, incoming, damage)
+    }
+
+    fn block_slot(
+        &mut self,
+        slot: &mut Option<ItemStack>,
+        mode: GameMode,
+        look: Vec3,
+        incoming: Vec3,
+        damage: f32,
+    ) -> ShieldBlock {
+        if !damage.is_finite() || damage <= 0.0 || !is_frontal(look, incoming) {
             return ShieldBlock::Miss;
         }
         // Hits leves são bloqueados, mas só de 3 pontos em diante
@@ -97,11 +185,11 @@ impl ShieldUse {
         let remaining = held.stack.durability.unwrap_or(0).saturating_sub(wear);
         let broke = remaining == 0;
         if broke {
-            inventory.slots[held.slot] = None;
+            *slot = None;
             self.cancel();
         } else {
             held.stack.durability = Some(remaining);
-            inventory.slots[held.slot] = Some(held.stack);
+            *slot = Some(held.stack);
         }
         ShieldBlock::Blocked { broke }
     }
