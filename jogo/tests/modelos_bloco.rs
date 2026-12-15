@@ -395,7 +395,7 @@ fn fallback_inteiro_sem_equivalente() {
     // Baú/cama estão no fallback conhecido (entidade no vanilla).
     assert!(known_fallbacks().iter().any(|(id, _)| *id == CHEST));
     // Mapa tem cobertura ampla e determinística.
-    assert_eq!(block_mappings().len(), 144); // Placa funcional solta e pressionada.
+    assert_eq!(block_mappings().len(), 160); // Inclui 16 poses energizadas da porta.
 }
 
 #[test]

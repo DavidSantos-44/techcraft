@@ -411,6 +411,12 @@ pub const SMOKER: BlockId = BlockId(490);
 /// Placa funcional fabricada; nunca confundir com o gatilho legado 209.
 pub const STONE_PLATE_OFF: BlockId = BlockId(491);
 pub const STONE_PLATE_ON: BlockId = BlockId(492);
+pub const POWERED_DOOR_FIRST: BlockId = BlockId(493);
+pub const POWERED_DOOR_LAST: BlockId = BlockId(508);
+
+pub fn door_powered(id: BlockId) -> bool {
+    (POWERED_DOOR_FIRST.0..=POWERED_DOOR_LAST.0).contains(&id.0)
+}
 
 pub fn is_stone_plate(id: BlockId) -> bool { matches!(id, STONE_PLATE_OFF | STONE_PLATE_ON) }
 
@@ -1035,6 +1041,9 @@ pub fn bed_block(head: bool, facing: u8) -> BlockId {
 
 /// Porta: (metade de cima?, aberta?, direção).
 pub fn door_info(id: BlockId) -> Option<(bool, bool, u8)> {
+    let id = if door_powered(id) {
+        BlockId(DOOR_LOWER_CLOSED.0 + id.0 - POWERED_DOOR_FIRST.0)
+    } else { id };
     match id.0 {
         42..=45 => Some((false, false, (id.0 - 42) as u8)),
         46..=49 => Some((true, false, (id.0 - 46) as u8)),
@@ -1051,6 +1060,11 @@ pub fn door_block(upper: bool, open: bool, facing: u8) -> BlockId {
         (true, true) => DOOR_UPPER_OPEN.0,
     };
     BlockId(base + (facing % 4) as u16)
+}
+
+pub fn door_block_with_power(upper: bool, open: bool, facing: u8, powered: bool) -> BlockId {
+    let id = door_block(upper, open, facing);
+    if powered { BlockId(POWERED_DOOR_FIRST.0 + id.0 - DOOR_LOWER_CLOSED.0) } else { id }
 }
 
 /// Laje: (de pedra?, posição 0 baixo / 1 cima / 2 dupla).
@@ -1567,6 +1581,7 @@ pub fn is_full_cube(id: BlockId) -> bool {
         | 305..=316 // estados de baú
         | 317..=320 // caule de abóbora
         | 491..=492 // placa de pedra funcional
+        | 493..=508 // porta de madeira energizada
         | 330..=361 // repetidor
         | 362..=489 // comparador
         | 214..=227 // grama alta, flor, culturas
@@ -2774,6 +2789,12 @@ impl BlockRegistry {
         for _ in [STONE_PLATE_OFF, STONE_PLATE_ON] {
             add(custom("placa de pressao de pedra", [0.58, 0.58, 0.61], tex::TILE_PRESSURE_PLATE, false)
                 .hardness(0.5).drop(it::ITEM_PRESSURE_PLATE, 1, 1));
+        }
+
+        for i in 0..16 {
+            let tile = if (i / 4) % 2 == 1 { tex::TILE_DOOR_UPPER } else { tex::TILE_DOOR_LOWER };
+            add(custom("porta de madeira", [0.72, 0.58, 0.34], tile, true)
+                .hardness(3.0).tool(ToolKind::Axe, 0).drop(it::ITEM_WOODEN_DOOR, 1, 1));
         }
 
         r

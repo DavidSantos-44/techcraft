@@ -6,7 +6,7 @@
 //! `block.rs`), então tudo persiste no chunk/save sem mapa extra.
 
 use crate::block::{
-    bed_block, bed_facing, door_block, door_info, facing_offset, gate_block, gate_info,
+    bed_block, bed_facing, door_info, facing_offset, gate_block, gate_info,
     is_bed, is_bed_head, slab_block, slab_info, stairs_block, stairs_info, trapdoor_block, trapdoor_info,
     BlockId, AIR, LANTERN, LANTERN_HANGING, WATER,
 };
@@ -233,8 +233,10 @@ pub fn place_door(world: &mut World, lower: IVec3, facing: u8) -> bool {
     if !full_floor_face_supported(world, lower + IVec3::new(0, -1, 0)) {
         return false;
     }
-    world.set_block(lower, door_block(false, false, facing));
-    world.set_block(upper, door_block(true, false, facing));
+    let powered = crate::redstone::power_at(world, lower) > 0 || crate::redstone::power_at(world, upper) > 0;
+    use crate::block::door_block_with_power;
+    world.set_block(lower, door_block_with_power(false, powered, facing, powered));
+    world.set_block(upper, door_block_with_power(true, powered, facing, powered));
     true
 }
 
@@ -270,16 +272,19 @@ pub fn door_other_half(world: &World, pos: IVec3) -> Option<IVec3> {
 /// Abre/fecha a porta (as duas metades juntas). Devolve o novo estado
 /// (true = aberta), ou None se não há porta aí.
 pub fn toggle_door(world: &mut World, pos: IVec3) -> Option<bool> {
-    let (upper, open, facing) = door_info(world.get_block(pos))?;
+    let id = world.get_block(pos);
+    let (upper, open, facing) = door_info(id)?;
+    let powered = crate::block::door_powered(id);
+    use crate::block::door_block_with_power;
     let lower = if upper {
         IVec3::new(pos.x, pos.y - 1, pos.z)
     } else {
         pos
     };
     let upper_pos = IVec3::new(lower.x, lower.y + 1, lower.z);
-    world.set_block(lower, door_block(false, !open, facing));
+    world.set_block(lower, door_block_with_power(false, !open, facing, powered));
     if door_info(world.get_block(upper_pos)).is_some() {
-        world.set_block(upper_pos, door_block(true, !open, facing));
+        world.set_block(upper_pos, door_block_with_power(true, !open, facing, powered));
     }
     Some(!open)
 }

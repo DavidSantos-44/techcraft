@@ -20,7 +20,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 use crate::block::{
-    activator_rail_state, detector_rail_state, facing_offset, is_wire, piston_block, piston_info,
+    activator_rail_state, detector_rail_state, door_info, door_powered, door_block_with_power, facing_offset, is_wire, piston_block, piston_info,
     powered_rail_state, rail_connection, rail_shape_at, wire_block, wire_power, BlockId, AIR,
     BUTTON_OFF, BUTTON_ON, LEVER_OFF, LEVER_ON, POWERED_RAIL_OFF,
     POWERED_RAIL_ON, repeater_block, repeater_state, RepeaterState, REPEATER_FIRST, REDSTONE_LAMP_OFF, REDSTONE_LAMP_ON, REDSTONE_TORCH_ON, WATER,
@@ -190,7 +190,7 @@ fn solid_power(world: &World, pos: IVec3, allow_weak: bool) -> u8 {
 fn can_read_redstone(id: BlockId) -> bool {
     is_wire(id) || repeater_state(id).is_some() || comparator_state(id).is_some() || powered_rail_state(id).is_some()
         || activator_rail_state(id).is_some() || piston_info(id).is_some()
-        || matches!(id, REDSTONE_LAMP_OFF | REDSTONE_LAMP_ON)
+        || door_info(id).is_some() || matches!(id, REDSTONE_LAMP_OFF | REDSTONE_LAMP_ON)
 }
 
 /// Sinal que uma posição recebe dos vizinhos (0–15): maior fonte/fio
@@ -211,6 +211,19 @@ pub fn power_at(world: &World, pos: IVec3) -> u8 {
         }
     }
     best
+}
+
+/// Chunk frio não equivale a falta de sinal. Para apagar uma porta
+/// energizada é preciso conhecer seus vizinhos e as entradas possíveis
+/// dos condutores adjacentes, pela mesma pegada de `power_at`.
+fn door_inputs_resident(world: &World, pos: IVec3) -> bool {
+    let known = |p: IVec3| !(0..crate::chunk::WORLD_HEIGHT).contains(&p.y) || world.is_resident(p);
+    NEIGHBORS.iter().all(|&(dx, dy, dz)| {
+        let p = pos + IVec3::new(dx, dy, dz);
+        known(p) && (!conductor(world, world.get_block(p)) ||
+            NEIGHBORS.iter().filter(|(_, dy, _)| *dy >= 0)
+                .all(|&(x,y,z)| known(p + IVec3::new(x,y,z))))
+    })
 }
 
 /// Sinal direto ou até oito ligações reais entre trilhos energizáveis.
@@ -476,10 +489,12 @@ impl Redstone {
                 || summary.id_mask[7] & ((1u64<<((COMPARATOR_LAST.0%64)+1))-1)!=0;
             let wires_and_devices = ((1u64 << 16) - 1) << (crate::block::REDSTONE_WIRE.0 % 64)
                 | ((1u64 << 14) - 1) << (REDSTONE_LAMP_OFF.0 % 64);
+            let has_doors = summary.id_mask[0] & (0xffffu64 << 42) != 0
+                || summary.id_mask[7] & (0xffffu64 << (crate::block::POWERED_DOOR_FIRST.0 % 64)) != 0;
             if summary.id_mask[POWERED_RAIL_OFF.0 as usize / 64] & mask == 0
                 && summary.id_mask[REPEATER_FIRST.0 as usize / 64] & repeaters == 0
                 && summary.id_mask[crate::block::REDSTONE_WIRE.0 as usize / 64] & wires_and_devices == 0
-                && !comparator_present
+                && !comparator_present && !has_doors
             {
                 continue;
             }
@@ -857,6 +872,26 @@ impl Redstone {
         let id = world.get_block(pos);
         if !self.piston_blocked.is_empty() && piston_info(id).is_none() {
             self.clear_piston_watch(pos);
+        }
+        if let Some((upper, open, facing)) = door_info(id) {
+            let lower = if upper { pos + IVec3::new(0,-1,0) } else { pos };
+            let top = lower + IVec3::new(0,1,0);
+            let current = door_powered(id);
+            let other_pos = if upper { lower } else { top };
+            let other = world.get_block(other_pos);
+            if door_info(other) != Some((!upper, open, facing)) || door_powered(other) != current {
+                return false;
+            }
+            let powered = power_at(world, lower) != 0 || power_at(world, top) != 0;
+            if powered != current && (powered ||
+                (door_inputs_resident(world, lower) && door_inputs_resident(world, top))) {
+                world.set_block_quiet(lower, door_block_with_power(false, powered, facing, powered));
+                world.set_block_quiet(top, door_block_with_power(true, powered, facing, powered));
+                changed.extend([lower, top]);
+            }
+            // Porta não emite sinal; reportar as duas posições já
+            // invalida malha/colisão sem retroalimentar esta fila.
+            return false;
         }
         if let Some(state) = repeater_state(id) {
             if repeater_locked(world, pos) {
