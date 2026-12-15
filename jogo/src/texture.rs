@@ -411,7 +411,9 @@ pub const TILE_PUMPKIN_TOP: u16 = TILE_PUMPKIN_SIDE + 1;
 pub const TILE_CARVED_PUMPKIN_FACE: u16 = TILE_PUMPKIN_TOP + 1;
 pub const TILE_JACK_FACE: u16 = TILE_CARVED_PUMPKIN_FACE + 1;
 pub const TILE_PUMPKIN_SEEDS: u16 = TILE_JACK_FACE + 1;
-pub const ATLAS_LAYERS: u32 = TILE_PUMPKIN_SEEDS as u32 + 1;
+pub const TILE_SMOKER_SIDE: u16 = TILE_PUMPKIN_SEEDS + 1;
+pub const TILE_SMOKER_TOP: u16 = TILE_SMOKER_SIDE + 1;
+pub const ATLAS_LAYERS: u32 = TILE_SMOKER_TOP as u32 + 1;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -3671,6 +3673,24 @@ fn pixel32(tile_real: u16, seed: u16, x: i32, y: i32) -> [u8; 4] {
             if dx<=2 && dz<=4 {shade([0.30,0.33,0.14],0.85+rand(tile,x,y,715)*0.18)}
             else {shade([0.81,0.43,0.09],0.85+((dx+dz)%5) as f32*0.05)}
         }
+        TILE_SMOKER_SIDE => {
+            // Caixa refratária com boca escura e duas barras de ferro.
+            let (x, y) = (x / 2, y / 2);
+            let mut p = stone_pixel(tile, x, y, [0.46, 0.39, 0.32]);
+            if (3..13).contains(&x) && (7..14).contains(&y) {
+                p = if y == 8 || y == 12 { [96, 100, 101, 255] } else { [29, 25, 23, 255] };
+            }
+            p
+        }
+        TILE_SMOKER_TOP => {
+            let (x, y) = (x / 2, y / 2);
+            let c = if (2..14).contains(&x) && (2..14).contains(&y) {
+                [0.24, 0.23, 0.21]
+            } else {
+                [0.44, 0.37, 0.30]
+            };
+            stone_pixel(tile, x, y, c)
+        }
         TILE_PUMPKIN_SEEDS => {
             let (px,py)=(x/2,y/2);
             if [(4,5),(11,6),(7,10),(10,12)].into_iter().any(|(a,b)|(a-px).abs()+2*(b-py).abs()<=2) {
@@ -4182,7 +4202,7 @@ pub fn generate_atlas() -> Vec<u8> {
             out.extend_from_slice(&px);
         }
     }
-    for tile in TILE_DARK_OAK_LOG_TOP..=TILE_PUMPKIN_SEEDS {
+    for tile in TILE_DARK_OAK_LOG_TOP..=TILE_SMOKER_TOP {
         for y in 0..TILE_SIZE as i32 {
             for x in 0..TILE_SIZE as i32 {
                 let design = pixel32(tile, tile, x / 2, y / 2);

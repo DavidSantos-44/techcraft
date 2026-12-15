@@ -1120,6 +1120,7 @@ impl TechState {
                     }
                     // Endpoint de inventário (baú/fornalha/máquina).
                     let amount = insert_into_endpoint(
+                        world,
                         target,
                         buffer,
                         per_op,
@@ -1327,6 +1328,7 @@ impl std::ops::Neg for IVec3 {
 /// gerador. Devolve quantos entraram (0 = nada, sem perder item).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn insert_into_endpoint(
+    world: &World,
     target: IVec3,
     stack: ItemStack,
     max: u8,
@@ -1341,7 +1343,8 @@ pub(crate) fn insert_into_endpoint(
         return offer.count - leftover.map(|l| l.count).unwrap_or(0);
     }
     if let Some(furnace) = furnaces.get_mut(&target) {
-        let slot = if smelt_recipe(stack.item).is_some() {
+        let kind = crate::furnace::FurnaceKind::from_block(world.get_block(target)).unwrap_or_default();
+        let slot = if kind.recipe(stack.item).is_some() {
             &mut furnace.input
         } else if is_fuel(stack.item) {
             &mut furnace.fuel

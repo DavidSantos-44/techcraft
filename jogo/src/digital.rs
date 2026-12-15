@@ -1309,6 +1309,7 @@ impl DigitalState {
             }
             report.networks_powered += 1;
             self.tick_interfaces(
+                world,
                 network,
                 chests,
                 furnaces,
@@ -1324,6 +1325,7 @@ impl DigitalState {
 
     fn tick_interfaces(
         &mut self,
+        world: &World,
         network: &Network,
         chests: &mut HashMap<IVec3, ChestState>,
         furnaces: &mut HashMap<IVec3, FurnaceState>,
@@ -1391,7 +1393,7 @@ impl DigitalState {
                                     // Pilha com metadado (renomeada etc.):
                                     // devolve ao endpoint, nunca entra.
                                     let back = insert_into_endpoint(
-                                        source, stack, stack.count, chests, furnaces,
+                                        world, source, stack, stack.count, chests, furnaces,
                                         machines, registry,
                                     );
                                     if back < stack.count {
@@ -1432,7 +1434,7 @@ impl DigitalState {
                                 }
                                 let stack = ItemStack::new(registry, item, taken as u8);
                                 let inserted = insert_into_endpoint(
-                                    target, stack, amount, chests, furnaces, machines, registry,
+                                    world, target, stack, amount, chests, furnaces, machines, registry,
                                 );
                                 if (inserted as u32) < taken {
                                     let back = taken - inserted as u32;

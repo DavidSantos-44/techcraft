@@ -407,6 +407,7 @@ pub const REPEATER_FIRST: BlockId = BlockId(330);
 pub const REPEATER_LAST: BlockId = BlockId(361);
 pub const COMPARATOR_FIRST: BlockId = BlockId(362);
 pub const COMPARATOR_LAST: BlockId = BlockId(489);
+pub const SMOKER: BlockId = BlockId(490);
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub struct ComparatorState {
     pub facing:u8,
@@ -2748,6 +2749,14 @@ impl BlockRegistry {
             add(custom("comparador de redstone", [0.64,0.59,0.57], tex::TILE_STONE,true)
                 .hardness(0.0).drop(it::ITEM_COMPARATOR,1,1));
         }
+
+        add(Def {
+            tiles: [tex::TILE_SMOKER_TOP, tex::TILE_SMOKER_SIDE, tex::TILE_SMOKER_TOP],
+            ..base("defumador", [0.42, 0.36, 0.31], tex::TILE_SMOKER_SIDE)
+        }
+        .hardness(3.5)
+        .tool(ToolKind::Pickaxe, 1)
+        .drop(it::ITEM_SMOKER, 1, 1));
 
         r
     }

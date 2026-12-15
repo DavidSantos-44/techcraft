@@ -29,7 +29,7 @@ use crate::chunk::{ChunkPos, CHUNK_SIZE, SECTIONS_PER_CHUNK, SECTION_HEIGHT};
 use crate::math::IVec3;
 use crate::furnace::FurnaceState;
 use crate::item::ItemRegistry;
-use crate::block::{comparator_block,comparator_state,ComparatorState,COMPARATOR_FIRST,COMPARATOR_LAST,FURNACE};
+use crate::block::{comparator_block,comparator_state,ComparatorState,COMPARATOR_FIRST,COMPARATOR_LAST};
 use crate::minecart::DetectorContact;
 use crate::world::World;
 
@@ -93,7 +93,7 @@ fn comparator_target(world:&World,pos:IVec3,state:ComparatorState,ctx:Comparator
     let (dx,dz)=facing_offset(state.facing);
     let rear=IVec3::new(pos.x-dx,pos.y,pos.z-dz);
     let id=world.get_block(rear);
-    let rear_power=if id==FURNACE {
+    let rear_power=if crate::furnace::FurnaceKind::from_block(id).is_some() {
         ctx.and_then(|c| c.furnaces.get(&rear).map(|f| f.analog_signal(c.items))).unwrap_or(0)
     } else if crate::block::is_chest(id) {
         ctx.and_then(|c| Some(crate::storage::chest_analog_signal(world, rear, c.chests?, c.items)))

@@ -1352,6 +1352,8 @@ pub const TILE_SPECS: &[TileSpec] = &[
     t!(tex::TILE_CRACK_3, "block/destroy_stage_9"),
     // Faces de modelo de bloco (v-modelos-bloco).
     t!(tex::TILE_FURNACE_SIDE, "block/furnace_side"),
+    t!(tex::TILE_SMOKER_SIDE, "block/smoker_side"),
+    t!(tex::TILE_SMOKER_TOP, "block/smoker_top"),
     t!(tex::TILE_CRAFTING_TABLE_FRONT, "block/crafting_table_front"),
     t!(tex::TILE_PISTON_BOTTOM, "block/piston_bottom"),
     t!(tex::TILE_PISTON_INNER, "block/piston_inner"),
