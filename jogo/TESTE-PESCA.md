@@ -29,7 +29,10 @@ na prévia nem faça downgrade de uma cena que contém os itens novos.
 
 Núcleo de 20 Hz, estado 48 B, sem heap por tick. A boia usa dois
 cubos de 36 vértices cada e a linha usa 12 vértices, só enquanto
-há um lance. O teste da cena executa o arremesso, detecta a mordida,
+há um lance, com capacidade reservada junto das outras entidades.
+Os três sprites acrescentam 49.152 B em RGBA no nível base do atlas
+da mão (até 65.532 B se toda a cadeia de mipmaps estiver residente).
+O teste da cena executa o arremesso, detecta a mordida,
 recolhe uma única vez e verifica o inventário; a tela e o custo
 em FPS do Acer ainda não foram medidos.
 

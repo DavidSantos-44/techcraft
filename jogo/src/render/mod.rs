@@ -7694,8 +7694,10 @@ impl App {
     }
 
     fn entity_vertices(&self, time: f32) -> Vec<GpuVertex> {
-        let mut out = Vec::with_capacity(self.drops.len() * 36 + self.mobs.len() * 360);
-        if let Some(mut bobber) = self.fishing.bobber() {
+        let bobber = self.fishing.bobber();
+        let extra = if bobber.is_some() { 84 } else { 0 };
+        let mut out = Vec::with_capacity(self.drops.len() * 36 + self.mobs.len() * 360 + extra);
+        if let Some(mut bobber) = bobber {
             let phase = self.fishing.phase();
             if matches!(phase, crate::fishing::Phase::Waiting | crate::fishing::Phase::Biting) {
                 let cell = bobber.block_pos();
