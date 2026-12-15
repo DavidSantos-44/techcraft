@@ -3,7 +3,7 @@
 use crate::{
     drops::overlaps_solid,
     block::{is_water, END_CRYSTAL},
-    endgame::{ray_hit_aabb, Projectile, ProjectileKind},
+    endgame::{ray_hit_aabb, DragonBoss, DragonPhase, Projectile, ProjectileKind},
     item::{Inventory, ItemStack, BOW_MAX_DURABILITY, ITEM_ARROW, ITEM_BOW},
     math::{IVec3, Vec3},
     mobs::Mob,
@@ -112,6 +112,7 @@ pub enum ArrowEvent {
     HitBlock { recoverable: bool },
     HitCrystal { pos: IVec3 },
     HitMob { index: usize, damage: f32 },
+    HitDragon { damage: f32 },
     Expired,
 }
 
@@ -120,6 +121,18 @@ pub enum ArrowEvent {
 /// integra a lista de mobs e nunca recebe sua própria flecha.
 pub fn step_player_arrow(
     p: &mut Projectile, world: &World, mobs: &[Mob], dt: f32,
+) -> ArrowEvent {
+    step_player_arrow_with_dragon(p, world, mobs, None, dt)
+}
+
+/// Mesmo segmento da flecha comum, com o alvo do chefe se a casca do
+/// End o disponibiliza. Blocos e mobs mantêm precedência nos empates.
+pub fn step_player_arrow_with_dragon(
+    p: &mut Projectile,
+    world: &World,
+    mobs: &[Mob],
+    dragon: Option<&DragonBoss>,
+    dt: f32,
 ) -> ArrowEvent {
     if p.kind != ProjectileKind::PlayerArrow || p.age >= p.lifetime {
         return ArrowEvent::Expired;
@@ -151,6 +164,27 @@ pub fn step_player_arrow(
                 .map(|d| (index, d))
         })
         .min_by(|a, b| a.1.total_cmp(&b.1));
+    if let Some(dragon) = dragon.filter(|dragon| {
+        world.dimension == crate::dimension::Dimension::Final
+            && dragon.health > 0.0
+            && world.is_resident(dragon.pos.block_pos())
+    }) {
+        // As três fases atuais são aéreas; mergulho não é pouso.
+        let in_flight = match dragon.phase {
+            DragonPhase::Circle | DragonPhase::Dive | DragonPhase::Climb => true,
+        };
+        let limit = hit.map_or(max, |(_, distance)| distance);
+        let clear_end = block.is_none() && hit.is_none();
+        if let Some(distance) = in_flight
+            .then(|| ray_hit_aabb(dragon.aabb(), p.pos, dir, limit))
+            .flatten()
+            .filter(|&distance| clear_end || distance < limit)
+        {
+            p.pos = p.pos + dir * distance;
+            p.age = p.lifetime;
+            return ArrowEvent::HitDragon { damage: p.damage };
+        }
+    }
     if let Some((index, distance)) = hit {
         p.pos = p.pos + dir * distance;
         p.age = p.lifetime; // impacto terminal mesmo se chamado de novo

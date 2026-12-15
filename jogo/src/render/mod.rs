@@ -7591,7 +7591,9 @@ impl App {
             for mut projectile in projectiles {
                 if projectile.kind == ProjectileKind::PlayerArrow {
                     use crate::bow::ArrowEvent;
-                    match crate::bow::step_player_arrow(&mut projectile, &self.world, &self.mobs, dt) {
+                    match crate::bow::step_player_arrow_with_dragon(
+                        &mut projectile, &self.world, &self.mobs, self.endgame.boss.as_ref(), dt,
+                    ) {
                         ArrowEvent::Flying => self.endgame.projectiles.push(projectile),
                         ArrowEvent::HitBlock { recoverable } => {
                             if recoverable {
@@ -7625,6 +7627,14 @@ impl App {
                             if died {
                                 let mob = self.mobs.remove(index);
                                 self.mob_loot(kind, pos, Some(mob), true);
+                            }
+                        }
+                        ArrowEvent::HitDragon { damage } => {
+                            if let Some(boss) = self.endgame.boss.as_mut() {
+                                if boss.hurt(damage) {
+                                    let pos = boss.pos;
+                                    self.on_dragon_death(pos);
+                                }
                             }
                         }
                         ArrowEvent::Expired => {}
@@ -11910,6 +11920,34 @@ mod tests_cristal_flecha_real {
         app.endgame.projectiles.push(arrow);
     }
 
+    fn wait_clear_crystal_lane(app: &mut App, dir: Vec3) {
+        // O chefe pode interceptar legitimamente uma flecha que foi
+        // mirada no cristal. Só dispare no mesmo corredor após ele passar.
+        for _ in 0..61 {
+            let mut boss = app.endgame.boss.unwrap();
+            let mut p = app.player.eye();
+            let mut v = dir * 30.;
+            let hit = (0..120).find_map(|_| {
+                update_dragon(&mut boss, 0, app.player.pos, false, DT);
+                v.y -= 12. * DT;
+                let delta = v * DT;
+                let len = delta.length();
+                let direction = delta.normalized();
+                let block = crate::raycast::raycast_collision(&app.world, p, direction, len);
+                if ray_hit_aabb(boss.aabb(), p, direction, len)
+                    .is_some_and(|d| block.is_none_or(|b| d < b.distance))
+                {
+                    return Some(true);
+                }
+                p = p + delta;
+                block.map(|_| false)
+            });
+            if hit != Some(true) { return; }
+            app.update(DT);
+        }
+        panic!("o corredor para o cristal não ficou livre neste recorte");
+    }
+
     fn finish_shot(app: &mut App) {
         for _ in 0..120 {
             app.update(DT);
@@ -11961,6 +11999,7 @@ mod tests_cristal_flecha_real {
             app.update(DT);
         }
         assert!(app.endgame.boss.as_ref().unwrap().health > 80.0);
+        wait_clear_crystal_lane(&mut app, dir);
         fire(&mut app, dir);
         finish_shot(&mut app);
         let health = app.endgame.boss.as_ref().unwrap().health;
@@ -11984,6 +12023,7 @@ mod tests_cristal_flecha_real {
         assert_eq!(app.endgame.boss.as_ref().unwrap().health, health);
         assert!(!app.endgame.exit_portal_built);
 
+        wait_clear_crystal_lane(&mut app, dir);
         fire(&mut app, dir); // mesma mira, mas o cristal não está mais lá
         finish_shot(&mut app);
         assert_eq!(app.world.get_block(crystal), AIR);
@@ -12183,5 +12223,128 @@ mod tests_dragao_voo_real {
             assert_eq!(d.pos.y, expected);
             assert_eq!(d.phase, DragonPhase::Circle);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests_dragao_flecha_real {
+    use super::*;
+    use crate::endgame::{DragonPhase, DRAGON_MAX_HEALTH};
+    use crate::item::{ITEM_ARROW, ITEM_BOW};
+
+    const DT: f32 = 0.05;
+
+    fn shot_at_flying_boss(app: &App) -> (Vec3, usize) {
+        let player = app.player.pos;
+        let eye = app.player.eye();
+        let initial = app.endgame.boss.unwrap();
+        let mut target = initial;
+        // Calcula uma mira alcançável, sem tocar no chefe do App.
+        for step in 1..=60 {
+            update_dragon(&mut target, 0, player, false, DT);
+            let t = step as f32 * DT;
+            let estimate = (target.pos - eye) * t.recip() + Vec3::new(0., 6. * (t + DT), 0.);
+            if (estimate.length() - 30.).abs() > 4. {
+                continue;
+            }
+            let dir = estimate.normalized();
+            let (mut pos, mut vel, mut moving) = (eye, dir * 30., initial);
+            for frame in 1..=60 {
+                update_dragon(&mut moving, 0, player, false, DT);
+                vel.y -= 12. * DT;
+                let delta = vel * DT;
+                let len = delta.length();
+                let block = crate::raycast::raycast_collision(&app.world, pos, delta, len);
+                let hit = ray_hit_aabb(moving.aabb(), pos, delta.normalized(), len);
+                if let Some(distance) = hit.filter(|&d| block.is_none_or(|wall| d < wall.distance))
+                {
+                    assert!(distance <= len);
+                    assert_eq!(moving.phase, DragonPhase::Circle);
+                    return (dir, frame);
+                }
+                if block.is_some() {
+                    break;
+                }
+                pos = pos + delta;
+            }
+        }
+        panic!("nenhum tiro direto da plataforma cruza o chefe no voo circular");
+    }
+
+    fn fire_from_platform(app: &mut App) -> usize {
+        let (d, steps) = shot_at_flying_boss(app);
+        app.player.yaw = (-d.x).atan2(-d.z);
+        app.player.pitch = d.y.atan2((d.x * d.x + d.z * d.z).sqrt());
+        app.use_right(true);
+        assert!(app.bow_draw.is_drawing());
+        app.bow_draw
+            .advance(1., &app.survival.inventory, GameMode::Survival);
+        let arrow = app
+            .bow_draw
+            .release(
+                &mut app.survival.inventory,
+                GameMode::Survival,
+                app.player.eye(),
+                app.player.look_dir(),
+            )
+            .expect("soltura normal do arco");
+        assert_eq!(arrow.damage, 9.);
+        app.endgame.projectiles.push(arrow);
+        for _ in 0..steps {
+            app.update(DT);
+        }
+        steps
+    }
+
+    #[test]
+    fn arco_real_da_plataforma_acerta_dragao_em_voo_natural() {
+        let mut app = App::build(AudioEngine::silent_for_test);
+        app.base_seed = 91;
+        app.world = World::new_dimension(91, Dimension::Final);
+        app.world.generate_area(ChunkPos::new(1, 0), 3);
+        app.player = Player::new(FINAL_ARRIVAL);
+        app.fall_peak_y = FINAL_ARRIVAL.y;
+        app.screen = ShellScreen::Playing;
+        app.settings.difficulty = crate::shell::Difficulty::Peaceful;
+        app.survival = SurvivalState::new();
+        app.survival.inventory.slots[0] = Some(ItemStack::new(&app.items, ITEM_BOW, 1));
+        app.survival.inventory.slots[1] = Some(ItemStack::new(&app.items, ITEM_ARROW, 2));
+        app.update(DT); // nascimento e movimento normais do chefe
+        assert_eq!(app.endgame.boss.unwrap().phase, DragonPhase::Circle);
+        assert!(app.endgame.boss.unwrap().pos.y > 170.);
+        let frames = fire_from_platform(&mut app);
+        let boss = app.endgame.boss.unwrap();
+        eprintln!("tiro cruza caixa aérea no passo {frames}; chefe em {:?}, vida={}; flecha ainda ativa={}",
+            boss.pos,boss.health, app.endgame.projectiles.iter().any(|p|p.kind==ProjectileKind::PlayerArrow));
+        assert_eq!(boss.health, DRAGON_MAX_HEALTH - 9.);
+        assert!(!app
+            .endgame
+            .projectiles
+            .iter()
+            .any(|p| p.kind == ProjectileKind::PlayerArrow));
+        assert!(!app.drops.iter().any(|d| d.stack.item == ITEM_ARROW));
+        assert_eq!(app.survival.inventory.count_item(ITEM_ARROW), 1);
+
+        // Segundo disparo, num checkpoint letal sem a cura. Mantém a
+        // posição e o voo do chefe que se moveu na primeira rodada.
+        for (index, crystal) in crate::endgame::crystal_positions().into_iter().enumerate() {
+            app.world.set_block_quiet(crystal, crate::block::AIR);
+            app.endgame.break_crystal(index);
+        }
+        app.endgame.boss.as_mut().unwrap().health = 9.;
+        fire_from_platform(&mut app);
+        assert_eq!(app.survival.inventory.count_item(ITEM_ARROW), 0);
+        assert!(app.endgame.boss.is_none() && app.endgame.boss_defeated);
+        assert!(!app
+            .endgame
+            .projectiles
+            .iter()
+            .any(|p| p.kind == ProjectileKind::PlayerArrow));
+        assert!(!app.drops.iter().any(|d| d.stack.item == ITEM_ARROW));
+        assert!(app.endgame.exit_portal_built);
+        assert!(player_in_final_portal(
+            &app.world,
+            Vec3::new(1.5, 161., 0.5)
+        ));
     }
 }
