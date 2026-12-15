@@ -364,6 +364,7 @@ pub const ITEM_PUMPKIN: ItemId = ItemId(641);
 pub const ITEM_CARVED_PUMPKIN: ItemId = ItemId(642);
 pub const ITEM_JACK_O_LANTERN: ItemId = ItemId(643);
 pub const ITEM_REPEATER: ItemId = ItemId(644);
+pub const ITEM_COMPARATOR: ItemId = ItemId(645);
 pub const ITEM_COMPASS: ItemId = ItemId(626);
 pub const BOW_MAX_DURABILITY: u16 = 384;
 pub const SHIELD_MAX_DURABILITY: u16 = 336;
@@ -1133,6 +1134,7 @@ impl ItemRegistry {
             (ITEM_PUMPKIN,"abobora",crate::block::PUMPKIN,tex::TILE_PUMPKIN_SIDE),
             (ITEM_CARVED_PUMPKIN,"abobora esculpida",crate::block::CARVED_PUMPKIN_FIRST,tex::TILE_CARVED_PUMPKIN_FACE),
             (ITEM_REPEATER,"repetidor de redstone",crate::block::REPEATER_FIRST,tex::TILE_REDSTONE_TORCH),
+            (ITEM_COMPARATOR,"comparador de redstone",crate::block::COMPARATOR_FIRST,tex::TILE_REDSTONE_TORCH),
             (ITEM_JACK_O_LANTERN,"lanterna de abobora",crate::block::JACK_O_LANTERN_FIRST,tex::TILE_JACK_FACE),
         ] {
             add(ItemDef{id,name,max_stack:64,places:Some(block),tool:None,armor:None,food:None,

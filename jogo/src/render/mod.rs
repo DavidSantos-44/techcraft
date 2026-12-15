@@ -3107,7 +3107,7 @@ impl App {
             support == GRASS || support == DIRT || support == FARMLAND
         } else if id == SUGAR_CANE {
             cane_supported(&self.world, above)
-        } else if crate::block::repeater_state(id).is_some() {
+        } else if crate::block::repeater_state(id).is_some() || crate::block::comparator_state(id).is_some() {
             crate::building::repeater_floor_supported(&self.world, below)
         } else {
             self.world.is_solid(below)
@@ -4226,6 +4226,12 @@ impl App {
                     }
                     return;
                 }
+                if crate::block::comparator_state(hit.id).is_some() {
+                    if self.redstone.cycle_comparator(&mut self.world,hit.block) {
+                        self.queue_affected(hit.block);
+                    }
+                    return;
+                }
                 if crate::block::repeater_state(hit.id).is_some() {
                     if self.redstone.cycle_repeater(&mut self.world, hit.block) {
                         self.queue_affected(hit.block);
@@ -4462,6 +4468,8 @@ impl App {
                     crate::block::gate_block(false, facing)
                 } else if block == crate::block::TRAPDOOR_BOTTOM_CLOSED {
                     trapdoor_placement(hit.normal, hit_frac_y, facing)
+                } else if crate::block::comparator_state(block).is_some() {
+                    crate::block::comparator_block(facing,false,0)
                 } else if crate::block::repeater_state(block).is_some() {
                     crate::block::repeater_block(facing, 1, false)
                 } else if let Some((lit,_))=crate::pumpkin::face(block) {
@@ -4479,7 +4487,7 @@ impl App {
                     // Tocha, fio, alavanca e botão precisam de apoio embaixo.
                     if needs_floor_support(placed) || placed == TORCH {
                         let below = IVec3::new(pos.x, pos.y - 1, pos.z);
-                        let supported = if crate::block::repeater_state(placed).is_some() {
+                        let supported = if crate::block::repeater_state(placed).is_some() || crate::block::comparator_state(placed).is_some() {
                             crate::building::repeater_floor_supported(&self.world, below)
                         } else {
                             self.world.is_solid(below)
@@ -4738,6 +4746,7 @@ impl App {
         self.play_at_block(Sound::UiClick, pos);
         self.close_ui();
         self.furnaces.entry(pos).or_insert_with(FurnaceState::new);
+        self.redstone.notify_furnace_inventory(&self.world,pos);
         self.furnace_open = Some(pos);
         self.chest_open = None;
         self.enchant_open = None;
@@ -5585,6 +5594,7 @@ impl App {
         let Some(hit) = furnace_hit_test(&layout, self.mouse_ndc) else {
             return;
         };
+        let initial=self.furnaces.get(&pos).map(FurnaceState::inventory_slots).unwrap_or([None;3]);
         match hit {
             FurnaceHit::Inventory(slot) => {
                 let cursor = self.cursor_stack.take();
@@ -5663,6 +5673,10 @@ impl App {
                     }
                 }
             }
+        }
+        let final_slots=self.furnaces.get(&pos).map(FurnaceState::inventory_slots).unwrap_or([None;3]);
+        if initial!=final_slots {
+            self.redstone.notify_furnace_inventory(&self.world,pos);
         }
     }
 
@@ -6092,7 +6106,7 @@ impl App {
         self.flush_cart_detectors();
         // A dimensão carregada do save pode trazer o circuito por hidratar.
         // Rode o primeiro lote antes do primeiro movimento.
-        let changed = self.redstone.tick(&mut self.world, 0.0);
+        let changed = self.redstone.tick_for_furnaces(&mut self.world,0.0,&self.furnaces,&self.items);
         self.refresh_piston_edits();
         for &pos in &changed {
             if self.world.get_block(pos) == crate::block::POWERED_RAIL_ON {
@@ -6883,7 +6897,7 @@ impl App {
                 self.redstone.revalidate_loaded_powered_rails(&self.world);
                 // Drene o primeiro lote antes do primeiro movimento. O mapa
                 // e as malhas serão reconstruídos após a abertura do save.
-                for pos in self.redstone.tick(&mut self.world, 0.0) {
+                for pos in self.redstone.tick_for_furnaces(&mut self.world,0.0,&self.furnaces,&self.items) {
                     if self.world.get_block(pos) == crate::block::POWERED_RAIL_ON {
                         self.carts.wake_powered_rail(pos);
                     }
@@ -7777,8 +7791,12 @@ impl App {
         let furnace_ticks = self.furnace_clock.advance(dt);
         if furnace_ticks > 0 {
             let simulated = furnace_ticks as f32 * FURNACE_STEP_SECS;
-            for furnace in self.furnaces.values_mut() {
+            for (&pos,furnace) in &mut self.furnaces {
+                let initial=furnace.inventory_slots();
                 furnace.tick(simulated, &self.items);
+                if initial!=furnace.inventory_slots() {
+                    self.redstone.notify_furnace_inventory(&self.world,pos);
+                }
             }
         }
         // Suportes preparam mesmo com a tela fechada (20 s por passo).
@@ -7821,7 +7839,7 @@ impl App {
         // (fio, lâmpada, pistão) pede remesh do chunk afetado.
         {
             let mut redstone = std::mem::replace(&mut self.redstone, Redstone::new());
-            let changed = redstone.tick(&mut self.world, dt.min(0.1));
+            let changed = redstone.tick_for_furnaces(&mut self.world,dt.min(0.1),&self.furnaces,&self.items);
             self.redstone = redstone;
             self.refresh_piston_edits();
             for &pos in &changed {

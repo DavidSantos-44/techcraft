@@ -405,6 +405,21 @@ pub const CHEST_STATE_FIRST: BlockId = BlockId(305);
 pub const CHEST_STATE_LAST: BlockId = BlockId(316);
 pub const REPEATER_FIRST: BlockId = BlockId(330);
 pub const REPEATER_LAST: BlockId = BlockId(361);
+pub const COMPARATOR_FIRST: BlockId = BlockId(362);
+pub const COMPARATOR_LAST: BlockId = BlockId(489);
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub struct ComparatorState {
+    pub facing:u8,
+    pub subtract:bool,
+    pub output:u8,
+}
+pub fn comparator_state(id:BlockId)->Option<ComparatorState> {
+    let d=id.0.checked_sub(COMPARATOR_FIRST.0)?;
+    (d<128).then_some(ComparatorState{facing:(d/32) as u8,subtract:d&16!=0,output:(d%16) as u8})
+}
+pub fn comparator_block(facing:u8,subtract:bool,output:u8)->BlockId {
+    BlockId(COMPARATOR_FIRST.0+u16::from(facing%4)*32+u16::from(subtract)*16+u16::from(output.min(15)))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RepeaterState {
@@ -1091,7 +1106,7 @@ pub fn piston_block(state: u8, facing: u8) -> BlockId {
 /// a caixa unitária. É aqui que porta fina, laje, escada, cama e fio
 /// de redstone ganham corpo sem complicar o chunk (só o ID muda).
 pub fn shape_boxes(id: BlockId) -> Vec<([f32; 3], [f32; 3])> {
-    if repeater_state(id).is_some() {
+    if repeater_state(id).is_some() || comparator_state(id).is_some() {
         return vec![([0.; 3], [1., 0.125, 1.])];
     }
     if let Some(bites) = cake_bites(id) {
@@ -1541,6 +1556,7 @@ pub fn is_full_cube(id: BlockId) -> bool {
         | 305..=316 // estados de baú
         | 317..=320 // caule de abóbora
         | 330..=361 // repetidor
+        | 362..=489 // comparador
         | 214..=227 // grama alta, flor, culturas
         | 229       // crânio de wither
         | 243..=278 // cerca, muro, portão, alçapão, lanterna, trilho, bolo
@@ -2728,6 +2744,11 @@ impl BlockRegistry {
         for _ in REPEATER_FIRST.0..=REPEATER_LAST.0 {
             add(custom("repetidor de redstone", [0.64, 0.59, 0.57], tex::TILE_STONE, true)
                 .hardness(0.0).drop(it::ITEM_REPEATER, 1, 1));
+        }
+
+        for _ in COMPARATOR_FIRST.0..=COMPARATOR_LAST.0 {
+            add(custom("comparador de redstone", [0.64,0.59,0.57], tex::TILE_STONE,true)
+                .hardness(0.0).drop(it::ITEM_COMPARATOR,1,1));
         }
 
         r

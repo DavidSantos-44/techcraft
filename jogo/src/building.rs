@@ -347,6 +347,7 @@ pub fn needs_floor_support(id: BlockId) -> bool {
     crate::block::cake_bites(id).is_some()
         || crate::block::is_wire(id)
         || crate::block::repeater_state(id).is_some()
+        || crate::block::comparator_state(id).is_some()
         || id == crate::block::TORCH
         || id == crate::block::REDSTONE_TORCH_ON
         || id == crate::block::REDSTONE_TORCH_OFF

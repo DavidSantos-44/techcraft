@@ -155,6 +155,7 @@ pub fn block_vanilla_id(block: BlockId) -> Option<&'static str> {
         b::ACTIVATOR_RAIL_OFF | b::ACTIVATOR_RAIL_ON => "activator_rail",
         b::LADDER_NORTH | b::LADDER_SOUTH | b::LADDER_EAST | b::LADDER_WEST => "ladder",
         state if b::repeater_state(state).is_some() => "repeater",
+        state if b::comparator_state(state).is_some() => "comparator",
         b::CAMPFIRE_LIT | b::CAMPFIRE_UNLIT => "campfire",
         _ if (b::BEETROOT_0.0..=b::BEETROOT_LAST.0).contains(&block.0) => "beetroots",
         _ => {

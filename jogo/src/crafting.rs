@@ -252,6 +252,11 @@ pub fn recipes() -> Vec<Recipe> {
         // Redstone básico.
         Recipe::shaped("tocha de redstone", &[&[r], &[s]], ITEM_REDSTONE_TORCH, 1),
         Recipe::shaped("alavanca", &[&[s], &[c]], ITEM_LEVER, 1),
+        Recipe::shaped("comparador de redstone", &[
+            &[None, Some(ITEM_REDSTONE_TORCH), None],
+            &[Some(ITEM_REDSTONE_TORCH), Some(crate::item::ITEM_QUARTZ), Some(ITEM_REDSTONE_TORCH)],
+            &[Some(ITEM_STONE), Some(ITEM_STONE), Some(ITEM_STONE)],
+        ], crate::item::ITEM_COMPARATOR, 1),
         Recipe::shaped("repetidor de redstone", &[
             &[Some(ITEM_REDSTONE_TORCH), Some(ITEM_REDSTONE), Some(ITEM_REDSTONE_TORCH)],
             &[Some(ITEM_STONE), Some(ITEM_STONE), Some(ITEM_STONE)],
