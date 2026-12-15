@@ -6184,7 +6184,25 @@ impl App {
         }
     }
 
-    fn save_game(&mut self) {
+    fn save_game(&mut self) -> bool {
+        // A grade e o cursor viram inventário ou drop antes do snapshot;
+        // nenhum item é emprestado ao arquivo de um mundo carregado depois.
+        self.close_ui();
+        if let Err(error) = self.world.set_drop_records(&self.drops, &self.items)
+            .and_then(|()| {
+                for dim in &mut self.inactive {
+                    dim.world.set_drop_records(&dim.drops, &self.items)?;
+                }
+                Ok(())
+            })
+        {
+            self.show_error(
+                "NÃO DEU PARA SALVAR",
+                format!("Itens no chão: {error:?}. O arquivo anterior foi mantido."),
+                ShellScreen::Paused,
+            );
+            return false;
+        }
         let now = self.farm_clock;
         let archive = |world: &mut World, mobs: &[Mob]| {
             world.set_farm_records(&crate::farm_save::snapshot(mobs, now))
@@ -6192,8 +6210,12 @@ impl App {
         if archive(&mut self.world, &self.mobs).is_err()
             || self.inactive.iter_mut().any(|dim| archive(&mut dim.world, &dim.mobs).is_err())
         {
-            eprintln!("Não foi possível salvar o curral; o arquivo anterior não foi alterado.");
-            return;
+            self.show_error(
+                "NÃO DEU PARA SALVAR",
+                "Não foi possível gravar o curral. O arquivo anterior foi mantido.".into(),
+                ShellScreen::Paused,
+            );
+            return false;
         }
         let save_path = self
             .current_world
@@ -6284,8 +6306,12 @@ impl App {
                     let _ = crate::shell::write_world_meta(entry);
                 }
                 self.refresh_worlds();
+                true
             }
-            Err(e) => eprintln!("falha ao salvar: {e}"),
+            Err(e) => {
+                self.show_error("NÃO DEU PARA SALVAR", format!("{e}"), ShellScreen::Paused);
+                false
+            }
         }
     }
 
@@ -6310,6 +6336,9 @@ impl App {
     fn load_save_from(&mut self, path: &Path) -> Result<(), String> {
         match save::load_game(path) {
             Ok(loaded) => {
+                // A tela em aberto pertence à sessão anterior, não ao
+                // inventário do arquivo que acabou de ser validado.
+                self.close_ui();
                 self.farm_clock = 0;
                 self.farm_acc = 0.0;
                 self.base_seed = loaded.base_seed;
@@ -6327,6 +6356,7 @@ impl App {
                         let mut state =
                             DimensionState::new(loaded.base_seed, other.dimension);
                         state.world = other.world;
+                        state.drops = state.world.take_drop_records();
                         state.furnaces = other.furnaces;
                         state.chests = other.chests;
                         state.enchanting = other.enchanting;
@@ -6389,9 +6419,8 @@ impl App {
                         self.player.flying = false;
                     }
                 }
-                self.drops.clear();
+                self.drops = self.world.take_drop_records();
                 self.breaking.reset();
-                self.close_ui();
                 self.eco_iniciar(loaded.ecossistema.clone(), loaded.versao);
                 // Chunks editados do save já estão no mundo; o prime ativa a
                 // área do jogador sem regenerar por cima deles.
@@ -8613,7 +8642,7 @@ impl ApplicationHandler for App {
                     ShellScreen::Playing | ShellScreen::Paused | ShellScreen::Death
                 ) && self.current_world.is_some()
                 {
-                    self.save_game();
+                    if !self.save_game() { return; }
                 }
                 event_loop.exit();
             }
@@ -8902,7 +8931,7 @@ impl ApplicationHandler for App {
                                     );
                                 }
                                 KeyCode::F3 => self.debug_open = !self.debug_open,
-                                KeyCode::F5 => self.save_game(),
+                                KeyCode::F5 => { self.save_game(); },
                                 KeyCode::F9 => self.load_save(),
                                 KeyCode::Digit1 => self.survival.inventory.set_selected(0),
                                 KeyCode::Digit2 => self.survival.inventory.set_selected(1),

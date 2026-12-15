@@ -7,12 +7,61 @@ use crate::math::Vec3;
 use crate::world::World;
 
 pub const DROP_LIFETIME_SECS: f32 = 300.0;
+/// Guarda até 4096 pilhas por dimensão sem ampliar o teto do save antigo.
+pub const DROP_ARCHIVE_LIMIT: usize = 4096;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DropArchiveError {
+    TooMany,
+    InvalidRecord,
+}
+
+/// Inclui a faixa na qual um item pode cair no vazio por 300 s sem
+/// desaparecer no carregamento. Limites também impedem floats perigosos
+/// antes que física, colisão ou render façam conversões para voxel.
+pub(crate) fn validate_archive(
+    records: &[DroppedItem],
+    registry: &ItemRegistry,
+) -> Result<(), DropArchiveError> {
+    if records.len() > DROP_ARCHIVE_LIMIT {
+        return Err(DropArchiveError::TooMany);
+    }
+    for record in records {
+        let stack = record.stack;
+        let Some(def) = registry.get(stack.item) else {
+            return Err(DropArchiveError::InvalidRecord);
+        };
+        let max_durability = def.tool.map(|t| t.max_durability).or_else(|| def.armor.map(|a| a.max_durability));
+        let valid_durability = match stack.durability {
+            None => true, // compatível com pilhas sem desgaste explícito
+            Some(d) => stack.count == 1
+                && d > 0 && d < u16::MAX
+                && max_durability.is_some_and(|max| d <= max),
+        };
+        let pos = record.pos;
+        let vel = record.vel;
+        if stack.count == 0
+            || stack.count > def.max_stack
+            || stack.name.is_some_and(|name| name.is_empty())
+            || !valid_durability
+            || !(-30_000_000.0..=30_000_000.0).contains(&pos.x)
+            || !(-16_384.0..=16_384.0).contains(&pos.y)
+            || !(-30_000_000.0..=30_000_000.0).contains(&pos.z)
+            || ![vel.x, vel.y, vel.z].iter().all(|component| (-128.0..=128.0).contains(component))
+            || !(0.0..=DROP_LIFETIME_SECS).contains(&record.age)
+            || !(0.0..=2.0).contains(&record.pickup_delay)
+        {
+            return Err(DropArchiveError::InvalidRecord);
+        }
+    }
+    Ok(())
+}
 pub const PICKUP_RADIUS: f32 = 1.6;
 /// Tempo mínimo no chão antes de poder coletar (não pegar de volta o
 /// item que o próprio jogador acabou de largar com Q).
 pub const PICKUP_DELAY_SECS: f32 = 0.5;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DroppedItem {
     pub stack: ItemStack,
     pub pos: Vec3,

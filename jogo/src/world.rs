@@ -36,6 +36,8 @@ pub struct World {
     // Cópia validada, atualizada só ao salvar/carregar curral.
     // Vazio para saves antigos e para mundo sem animais persistentes.
     farm_archive: Vec<u8>,
+    // Instantâneo do chão por dimensão, separado da lista viva da casca.
+    drop_archive: Vec<crate::drops::DroppedItem>,
     // Revisões dos relights externos à fila de fluido. Uma ausência
     // tem None; reinserir nunca reutiliza a revisão do chunk anterior.
     external_light_revisions: HashMap<ChunkPos, u64>,
@@ -58,11 +60,33 @@ impl World {
             registry: BlockRegistry::new(),
             chunks: HashMap::new(),
             farm_archive: Vec::new(),
+            drop_archive: Vec::new(),
             external_light_revisions: HashMap::new(),
             next_light_revision: 0,
             mudancas: Vec::new(),
             mudancas_estouraram: false,
         }
+    }
+
+    /// Substitui o instantâneo inteiro (nunca parcialmente).
+    pub fn set_drop_records(
+        &mut self,
+        records: &[crate::drops::DroppedItem],
+        registry: &crate::item::ItemRegistry,
+    ) -> Result<(), crate::drops::DropArchiveError> {
+        crate::drops::validate_archive(records, registry)?;
+        self.drop_archive.clear();
+        self.drop_archive.extend_from_slice(records);
+        Ok(())
+    }
+
+    pub fn drop_records(&self) -> &[crate::drops::DroppedItem] {
+        &self.drop_archive
+    }
+
+    /// Transferência do save ao jogo vivo; chamar só uma vez no load.
+    pub fn take_drop_records(&mut self) -> Vec<crate::drops::DroppedItem> {
+        std::mem::take(&mut self.drop_archive)
     }
 
     pub fn set_farm_records(&mut self, records: &[crate::farm_save::FarmRecord])

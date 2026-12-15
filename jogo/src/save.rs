@@ -605,6 +605,7 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
         out.extend_from_slice(texto.as_bytes());
     }
     write_farm_archives(&mut out, world, others);
+    write_drop_archives(&mut out, world, others);
     let crc = crc32(&out);
     out.extend_from_slice(&crc.to_le_bytes());
     out
@@ -654,6 +655,107 @@ fn read_farm_archives(r:&mut Reader<'_>, world:&mut World, others:&mut [Dimensio
             &mut others.iter_mut().find(|s|s.dimension==dim).ok_or(SaveError::CorruptChunk)?.world
         };
         dest.set_farm_records(&records).map_err(|_|SaveError::CorruptChunk)?;
+    }
+    Ok(())
+}
+
+const DROP_ARCHIVES: &[u8; 4] = b"DRP1";
+const DROP_FIXED_BYTES: usize = 8 * 4;
+const SLOT_MIN_BYTES: usize = 10;
+const SLOT_MAX_BYTES: usize = SLOT_MIN_BYTES + 24; // ItemName no codec de slot
+
+fn write_drop_archives(out: &mut Vec<u8>, world: &World, others: &[(&World, &SaveExtras)]) {
+    let mut sections = [None; 3];
+    for w in std::iter::once(world).chain(others.iter().map(|(w, _)| *w)) {
+        if !w.drop_records().is_empty() {
+            sections[w.dimension.id() as usize] = Some(w.drop_records());
+        }
+    }
+    let count = sections.iter().flatten().count();
+    if count == 0 {
+        return;
+    }
+    out.extend_from_slice(DROP_ARCHIVES);
+    out.push(count as u8);
+    for (id, records) in sections.into_iter().enumerate() {
+        let Some(records) = records else { continue };
+        out.push(id as u8);
+        let len_at = out.len();
+        out.extend_from_slice(&[0; 4]);
+        let from = out.len();
+        out.extend_from_slice(&(records.len() as u16).to_le_bytes());
+        for d in records {
+            write_slot(out, Some(d.stack));
+            for value in [d.pos.x, d.pos.y, d.pos.z, d.vel.x, d.vel.y, d.vel.z, d.age, d.pickup_delay] {
+                out.extend_from_slice(&value.to_le_bytes());
+            }
+        }
+        let size = (out.len() - from) as u32;
+        out[len_at..from].copy_from_slice(&size.to_le_bytes());
+    }
+}
+
+fn read_drop_archives(
+    reader: &mut Reader<'_>,
+    world: &mut World,
+    others: &mut [DimensionSave],
+) -> Result<(), SaveError> {
+    use crate::drops::{DroppedItem, DROP_ARCHIVE_LIMIT};
+    use crate::item::ItemRegistry;
+    reader.take(4)?;
+    let count = reader.u8()?;
+    if !(1..=3).contains(&count) {
+        return Err(SaveError::CorruptChunk);
+    }
+    let registry = ItemRegistry::new();
+    let mut previous = None;
+    let mut canonical_slot = Vec::with_capacity(SLOT_MAX_BYTES);
+    for _ in 0..count {
+        let id = reader.u8()?;
+        if previous.is_some_and(|old| id <= old) {
+            return Err(SaveError::CorruptChunk);
+        }
+        previous = Some(id);
+        let dim = Dimension::from_id(id).ok_or(SaveError::CorruptChunk)?;
+        let size = reader.u32()? as usize;
+        if size > 2 + DROP_ARCHIVE_LIMIT * (DROP_FIXED_BYTES + SLOT_MAX_BYTES) {
+            return Err(SaveError::CorruptChunk);
+        }
+        let data = reader.take(size)?;
+        let mut payload = Reader { data, at: 0 };
+        let rows = payload.u16()? as usize;
+        if !(1..=DROP_ARCHIVE_LIMIT).contains(&rows) {
+            return Err(SaveError::CorruptChunk);
+        }
+        if size < 2 + rows * (DROP_FIXED_BYTES + SLOT_MIN_BYTES) {
+            return Err(SaveError::Truncated);
+        }
+        let mut drops = Vec::with_capacity(rows);
+        for _ in 0..rows {
+            let at = payload.at;
+            let stack = payload.slot(5)?.ok_or(SaveError::CorruptChunk)?;
+            // O leitor legado é tolerante a nomes e níveis inválidos.
+            // No DRP1 novo não aceite dados que seriam descartados/saturados.
+            canonical_slot.clear();
+            write_slot(&mut canonical_slot, Some(stack));
+            if canonical_slot.as_slice() != &data[at..payload.at] {
+                return Err(SaveError::CorruptChunk);
+            }
+            let pos = Vec3::new(payload.f32()?, payload.f32()?, payload.f32()?);
+            let vel = Vec3::new(payload.f32()?, payload.f32()?, payload.f32()?);
+            let age = payload.f32()?;
+            let pickup_delay = payload.f32()?;
+            drops.push(DroppedItem { stack, pos, vel, age, pickup_delay });
+        }
+        if payload.at != size {
+            return Err(SaveError::CorruptChunk);
+        }
+        let dest = if dim == world.dimension {
+            &mut *world
+        } else {
+            &mut others.iter_mut().find(|s| s.dimension == dim).ok_or(SaveError::CorruptChunk)?.world
+        };
+        dest.set_drop_records(&drops, &registry).map_err(|_| SaveError::CorruptChunk)?;
     }
     Ok(())
 }
@@ -1512,6 +1614,17 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
     };
     if version >= SAVE_VERSION && body.get(r.at..).is_some_and(|tail|tail.starts_with(FARM_ARCHIVES)) {
         read_farm_archives(&mut r, &mut world, &mut others)?;
+    }
+    if version >= SAVE_VERSION {
+        let tail = &body[r.at..];
+        if tail.starts_with(DROP_ARCHIVES) {
+            read_drop_archives(&mut r, &mut world, &mut others)?;
+            if r.at != body.len() {
+                return Err(SaveError::CorruptChunk);
+            }
+        } else if !tail.is_empty() && DROP_ARCHIVES.starts_with(tail) {
+            return Err(SaveError::Truncated);
+        }
     }
     Ok(SaveGame {
         base_seed,
