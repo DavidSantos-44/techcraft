@@ -893,8 +893,12 @@ pub fn block_drops_with(
         if let Some(apple) = leaf_apple_drop(pos, registry) {
             out.push(apple);
         }
-        if let Some(sapling) = crate::farming::leaf_sapling_drop(pos, registry) {
-            out.push(sapling);
+        // A muda de carvalho escuro ainda precisa de seu item e do
+        // agrupamento real 2×2; não gerar uma muda de carvalho comum.
+        if block != crate::block::DARK_OAK_LEAVES {
+            if let Some(sapling) = crate::farming::leaf_sapling_drop(pos, registry) {
+                out.push(sapling);
+            }
         }
     }
     if block == crate::block::GRASS && !silk {

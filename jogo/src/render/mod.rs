@@ -5922,7 +5922,7 @@ impl App {
         let biome = crate::biome::biome_at(seed, x, z);
         let bioma = match biome {
             Biome::Plains => BiomaClima::Plains,
-            Biome::Forest => BiomaClima::Forest,
+            Biome::Forest | Biome::DarkForest => BiomaClima::Forest,
             Biome::Desert => BiomaClima::Desert,
             Biome::SnowyTaiga => BiomaClima::SnowyTaiga,
             Biome::Jungle => BiomaClima::Jungle,
@@ -5939,7 +5939,7 @@ impl App {
             bioma,
             inclinacao: [hx as f32 / 128.0, hz as f32 / 128.0],
             cristas: [crista(-1, 0), crista(1, 0), crista(0, -1), crista(0, 1)],
-            dossel: match biome { Biome::Forest => 0.7, Biome::Jungle => 0.95, Biome::SnowyTaiga => 0.6, _ => 0.1 },
+            dossel: match biome { Biome::Forest | Biome::DarkForest => 0.7, Biome::Jungle => 0.95, Biome::SnowyTaiga => 0.6, _ => 0.1 },
             agua: match biome { Biome::Ocean | Biome::DeepOcean => 1.0, Biome::River | Biome::Lake => 0.85, Biome::Beach => 0.5, _ => 0.05 },
             vale: ((redor - h as f32) / 28.0).clamp(0.0, 1.0),
             exposicao,
@@ -7978,7 +7978,7 @@ impl App {
                 // floresta vista de cima voando não gera folha no céu.
                 vegetacao: (self.amb_copas.len() as f32 / 28.0).clamp(0.0, 1.0)
                     * match biome_p {
-                        crate::biome::Biome::Forest | crate::biome::Biome::Jungle => 1.0,
+                        crate::biome::Biome::Forest | crate::biome::Biome::DarkForest | crate::biome::Biome::Jungle => 1.0,
                         crate::biome::Biome::SnowyTaiga | crate::biome::Biome::Plains => 0.8,
                         _ => 0.5,
                     },

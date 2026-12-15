@@ -198,7 +198,7 @@ fn cor_terreno(x: i32, z: i32) -> [u8; 3] {
     let clima = climate_at_height(SEED, x, z, h);
     let base = match biome_from(clima, h) {
         Biome::Plains => [110, 175, 80],
-        Biome::Forest => [70, 140, 70],
+        Biome::Forest | Biome::DarkForest => [70, 140, 70],
         Biome::Jungle => [45, 130, 60],
         Biome::Savanna => [185, 175, 95],
         Biome::Desert => [225, 200, 140],

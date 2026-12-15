@@ -1374,6 +1374,8 @@ pub const TILE_SPECS: &[TileSpec] = &[
     tt!(tex::TILE_REDSTONE_DUST_LINE, "block/redstone_dust_line0", TINT_REDSTONE),
     t!(tex::TILE_REDSTONE_DUST_OVERLAY, "block/redstone_dust_overlay"),
     t!(tex::TILE_DARK_OAK_LOG_SIDE, "block/dark_oak_log"),
+    t!(tex::TILE_DARK_OAK_LOG_TOP, "block/dark_oak_log_top"),
+    tt!(tex::TILE_DARK_OAK_LEAVES, "block/dark_oak_leaves", TINT_FOLIAGE),
     // Novos minérios: esmeralda e variantes de ardósia.
     t!(tex::TILE_EMERALD_ORE, "block/emerald_ore"),
     t!(tex::TILE_DEEPSLATE_COAL_ORE, "block/deepslate_coal_ore"),
@@ -1696,6 +1698,8 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
     ib!("tronco de pinheiro", "block/spruce_log", "block/spruce_log_top"),
     ibt!("folhas de pinheiro", "block/spruce_leaves", "block/spruce_leaves", TINT_SPRUCE),
     ib!("tronco de selva", "block/jungle_log", "block/jungle_log_top"),
+    ib!("tronco de carvalho escuro", "block/dark_oak_log", "block/dark_oak_log_top"),
+    ibt!("folhas de carvalho escuro", "block/dark_oak_leaves", "block/dark_oak_leaves", TINT_FOLIAGE),
     ibt!("folhas de selva", "block/jungle_leaves", "block/jungle_leaves", TINT_FOLIAGE),
     ib!("tronco de acacia", "block/acacia_log", "block/acacia_log_top"),
     ibt!("folhas de acacia", "block/acacia_leaves", "block/acacia_leaves", TINT_FOLIAGE),

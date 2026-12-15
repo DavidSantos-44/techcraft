@@ -62,7 +62,7 @@ fn atlas_64x64_com_todos_os_tiles_e_rachaduras() {
     // Último tile-base: os 9 tiles dos novos minérios (esmeralda +
     // variantes de ardósia) entraram depois dos tiles de modelo de
     // bloco, antes das variantes.
-    assert_eq!(TILE_BASE_COUNT, tex::TILE_RAIL_CORNER as u32 + 1);
+    assert_eq!(TILE_BASE_COUNT, tex::TILE_DARK_OAK_LEAVES as u32 + 1);
     assert_eq!(VARIANT_BASE, TILE_BASE_COUNT);
     assert_eq!(TILE_COUNT, TILE_BASE_COUNT + VARIANT_TILES.len() as u32 * 3);
     let atlas = generate_atlas();

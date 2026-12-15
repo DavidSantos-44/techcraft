@@ -339,8 +339,10 @@ pub const TILE_OAK_TRAPDOOR: u16 = 302;
 pub const TILE_LANTERN: u16 = 303;
 pub const TILE_RAIL: u16 = 304;
 pub const TILE_RAIL_CORNER: u16 = 305;
+pub const TILE_DARK_OAK_LOG_TOP: u16 = 306;
+pub const TILE_DARK_OAK_LEAVES: u16 = 307;
 /// Tiles-base (índices TILE_* estáveis): 0..TILE_BASE_COUNT.
-pub const TILE_BASE_COUNT: u32 = 306;
+pub const TILE_BASE_COUNT: u32 = 308;
 
 /// Tiles naturais mais repetidos no mundo, com 4 variantes de desenho
 /// cada (mesma paleta, ruído diferente) para o mesmo bloco não repetir
@@ -3584,6 +3586,8 @@ fn pixel32(tile_real: u16, seed: u16, x: i32, y: i32) -> [u8; 4] {
             }
         }
         TILE_DARK_OAK_LOG_SIDE => rgba(bark_color(tile, x, y, rgb(0x2e, 0x20, 0x12), rgb(0x45, 0x32, 0x1e), rgb(0x5c, 0x44, 0x2a)), 255),
+        TILE_DARK_OAK_LOG_TOP => rgba(log_top_color(tile, x, y, rgb(0x59, 0x3c, 0x24), rgb(0x72, 0x50, 0x2e), rgb(0x85, 0x60, 0x3a), rgb(0x30, 0x22, 0x15)), 255),
+        TILE_DARK_OAK_LEAVES => leaves_pixel(tile, x, y, rgb(0x20, 0x35, 0x19), rgb(0x34, 0x4f, 0x24), rgb(0x4a, 0x64, 0x32), 0.48),
         _ => naturalize_legacy(tile_real, seed, x, y),
     }
 }
@@ -3612,7 +3616,7 @@ fn detail64(tile: u16, seed: u16, x: i32, y: i32, base: [u8; 4]) -> [u8; 4] {
         // Vegetação: fibras/lâminas verticais finas (varia rápido em x,
         // devagar em y), claras na crista e escuras entre lâminas.
         TILE_GRASS_TOP | TILE_GRASS_SIDE | TILE_LEAVES | TILE_SPRUCE_LEAVES
-        | TILE_JUNGLE_LEAVES | TILE_ACACIA_LEAVES | TILE_CRIMSON_LEAVES | TILE_TALL_GRASS
+        | TILE_JUNGLE_LEAVES | TILE_ACACIA_LEAVES | TILE_CRIMSON_LEAVES | TILE_DARK_OAK_LEAVES | TILE_TALL_GRASS
         | TILE_SAPLING | TILE_CACTUS_SIDE | TILE_MELON_SIDE => {
             let blade = vnoise_sized(seed, x, y, 64, 8, 6010, 64);
             if blade > 0.76 {

@@ -89,7 +89,7 @@ fn aerial_color(x: i32, z: i32) -> [u8; 3] {
         Biome::Beach => [232, 214, 160],
         Biome::SnowyTaiga => [225, 235, 240],
         Biome::Jungle => [34, 110, 52],
-        Biome::Forest => [58, 128, 66],
+        Biome::Forest | Biome::DarkForest => [58, 128, 66],
         Biome::Savanna => [176, 168, 92],
         Biome::Mountains => {
             if climate.temperature < 0.24 {

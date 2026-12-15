@@ -350,6 +350,8 @@ pub const TRAPDOOR_TOP_OPEN: BlockId = BlockId(265);
 pub const LANTERN: BlockId = BlockId(269);
 pub const LANTERN_HANGING: BlockId = BlockId(270);
 pub const RAIL: BlockId = BlockId(271);
+pub const DARK_OAK_LOG: BlockId = BlockId(272);
+pub const DARK_OAK_LEAVES: BlockId = BlockId(273);
 
 /// Bloco mineral que conta para a pirâmide do farol.
 pub fn is_beacon_mineral(id: BlockId) -> bool {
@@ -565,11 +567,11 @@ pub fn is_cross_plant(id: BlockId) -> bool {
 }
 /// Folha de qualquer árvore (drop de muda/maçã e tint de bioma).
 pub fn is_leaves(id: BlockId) -> bool {
-    id == LEAVES || id == SPRUCE_LEAVES || id == JUNGLE_LEAVES || id == ACACIA_LEAVES
+    id == LEAVES || id == SPRUCE_LEAVES || id == JUNGLE_LEAVES || id == ACACIA_LEAVES || id == DARK_OAK_LEAVES
 }
 /// Tronco de qualquer árvore (receita de tábuas aceita todos).
 pub fn is_log(id: BlockId) -> bool {
-    id == LOG || id == SPRUCE_LOG || id == JUNGLE_LOG || id == ACACIA_LOG
+    id == LOG || id == SPRUCE_LOG || id == JUNGLE_LOG || id == ACACIA_LOG || id == DARK_OAK_LOG
 }
 
 pub fn is_final_frame(id: BlockId) -> bool {
@@ -2319,6 +2321,19 @@ impl BlockRegistry {
             .hardness(0.7)
             .tool(ToolKind::Pickaxe, 0)
             .drop(it::ITEM_RAIL, 1, 1));
+        add(Def {
+            tiles: [tex::TILE_DARK_OAK_LOG_TOP, tex::TILE_DARK_OAK_LOG_SIDE, tex::TILE_DARK_OAK_LOG_TOP],
+            ..base("tronco de carvalho escuro", [0.27, 0.19, 0.11], tex::TILE_DARK_OAK_LOG_SIDE)
+        }
+        .hardness(2.0)
+        .tool(ToolKind::Axe, 0)
+        .drop(it::ITEM_DARK_OAK_LOG, 1, 1));
+        add(Def {
+            opaque: false,
+            light_attenuation: 2,
+            ..base("folhas de carvalho escuro", [0.19, 0.34, 0.14], tex::TILE_DARK_OAK_LEAVES)
+        }
+        .hardness(0.2));
 
         r
     }
