@@ -555,6 +555,7 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("po luminoso", &["item.minecraft.glowstone_dust"]),
     ("pepita de ouro", &["item.minecraft.gold_nugget"]),
     ("isqueiro", &["item.minecraft.flint_and_steel"]),
+    ("tesoura", &["item.minecraft.shears"]),
     ("vara de pesca", &["item.minecraft.fishing_rod"]),
     ("bacalhau cru", &["item.minecraft.cod"]),
     ("bacalhau assado", &["item.minecraft.cooked_cod"]),

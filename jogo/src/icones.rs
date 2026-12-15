@@ -658,8 +658,33 @@ const ICONE_BACALHAU_ASSADO: IconeProprio = IconeProprio {
 /// Ícone plano próprio pelo nome interno do item (`ItemDef::name`,
 /// minúsculo sem acento). `None` = item vanilla ou máquina colocável
 /// (máquina vai de miniatura 3D, ver [`maquina_do_nome`]).
+const ICONE_TESOURA: IconeProprio = IconeProprio {
+    id: "tesoura",
+    grade: [
+        "................",
+        "............c...",
+        "...........cd...",
+        "..........cdd...",
+        ".........cdd....",
+        "........cdd.....",
+        "...c....ddd.....",
+        "..cdc..edd......",
+        "..d.dcebc.......",
+        "..cdcddca.......",
+        "...cddcce.......",
+        "....c..cdc......",
+        "......cd.dc.....",
+        "......cddc......",
+        ".......cc.......",
+        "................",
+    ],
+    materiais: [Material::Madeira, Material::Ferro, Material::Cobre, Material::Aco],
+};
+
+
 pub fn icone_plano_do_nome(name: &str) -> Option<IconeProprio> {
     Some(match name {
+        "tesoura" => ICONE_TESOURA,
         "vara de pesca" => ICONE_VARA_PESCA,
         "bacalhau cru" => ICONE_BACALHAU_CRU,
         "bacalhau assado" => ICONE_BACALHAU_ASSADO,

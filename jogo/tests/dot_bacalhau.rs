@@ -117,7 +117,7 @@ fn nadador_respeita_superficie_paredes_e_sufoca_quando_molhado_acaba() {
 }
 
 #[test]
-fn save_cod1_preserva_hor1_cfi1_off1_e_retorna_um_peixe() {
+fn save_cod1_preserva_hor1_cfi1_off1_far2_e_retorna_um_peixe() {
     let reg = ItemRegistry::new();
     let mut w = tank();
     let mut f = CodFleet::default();
@@ -143,7 +143,17 @@ fn save_cod1_preserva_hor1_cfi1_off1_e_retorna_um_peixe() {
         saddled: true,
         health: 20
     }]));
+    let sheep = jogo_voxel::farm_save::FarmRecord {
+        id: 51,
+        kind: jogo_voxel::mobs::MobKind::Sheep,
+        pos: Vec3::new(9.5, 81., 10.5), yaw: 0., health: 8.,
+        juvenile_ticks: 0, cooldown_ticks: 0, egg_seconds_left: None, sheared: true,
+    };
+    w.set_farm_records(&[sheep]).unwrap();
     let mut player = SurvivalState::new();
+    let mut shears = ItemStack::new(&reg, ITEM_SHEARS, 1);
+    shears.durability = Some(237);
+    player.inventory.slots[0] = Some(shears);
     let shield = ItemStack::new(&reg, ITEM_SHIELD, 1);
     player.set_offhand(Some(shield), &reg).unwrap();
     let player = PlayerSave::new(EYE, 0., 0., EYE, player);
@@ -153,7 +163,13 @@ fn save_cod1_preserva_hor1_cfi1_off1_e_retorna_um_peixe() {
     assert_eq!(recovered.world.cod_records(), w.cod_records());
     assert_eq!(recovered.world.horse_records(), w.horse_records());
     assert_eq!(recovered.world.campfire_records(), w.campfire_records());
-    assert_eq!(recovered.player.unwrap().survival.offhand(), Some(shield));
+    assert_eq!(recovered.world.farm_records(), vec![sheep]);
+    assert!(bytes.windows(4).any(|x| x == b"FAR2"));
+    let again = game_to_bytes(&recovered.world, recovered.player.as_ref(), &recovered.furnaces);
+    assert_eq!(again,bytes);
+    let state = recovered.player.unwrap().survival;
+    assert_eq!(state.offhand(), Some(shield));
+    assert_eq!(state.inventory.held(), Some(shears));
     let mut restored = CodFleet::default();
     assert!(restored.restore(recovered.world.cod_records()));
     let mut i = inv(&reg, ITEM_WATER_BUCKET);

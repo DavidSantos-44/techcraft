@@ -146,6 +146,7 @@ pub fn recipes() -> Vec<Recipe> {
             ITEM_CAULDRON,
             1,
         ),
+        Recipe::shaped("tesoura", &[&[n, i], &[i, n]], crate::item::ITEM_SHEARS, 1),
         Recipe::shaped("gravetos", &[&[p], &[p]], ITEM_STICK, 4),
         Recipe::shaped(
             "vara de pesca",

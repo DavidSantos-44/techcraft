@@ -11,7 +11,7 @@ fn sheep(id: u64) -> FarmRecord {
         yaw: -1.,
         health: 4.,
         juvenile_ticks: 23999,
-        cooldown_ticks: 0, egg_seconds_left: None,
+        cooldown_ticks: 0, sheared: false, egg_seconds_left: None,
     }
 }
 #[test]
@@ -112,4 +112,21 @@ fn curral_reabre_em_dimensao_inativa_e_save_antigo_fica_igual() {
         world_to_bytes(&terra),
         "curral vazio não altera o save antigo"
     );
+}
+
+#[test]
+fn far2_aceita_apenas_flag_ovelha_adulta_e_far1_nao_carreia_flag() {
+    let adult = FarmRecord { juvenile_ticks:0, ..sheep(19) };
+    let shorn = FarmRecord { sheared:true, ..adult };
+    let far1=encode(&[adult]).unwrap();
+    let mut far2=encode(&[shorn]).unwrap();
+    assert_eq!(&far1[..4],b"FAR1");
+    assert_eq!(&far2[..4],b"FAR2");
+    assert_eq!(far1.len(),far2.len());
+    assert_eq!(&far1[7..],&far2[7..]);
+    assert_eq!(far1[6] ^ far2[6],0x80);
+    assert_eq!(encode(&[FarmRecord { juvenile_ticks:1, ..shorn }]),Err(FarmCodecError::InvalidRecord));
+    assert_eq!(encode(&[FarmRecord { kind:MobKind::Cow, ..shorn }]),Err(FarmCodecError::InvalidRecord));
+    far2[..4].copy_from_slice(b"FAR1");
+    assert_eq!(decode(&far2),Err(FarmCodecError::InvalidRecord));
 }
