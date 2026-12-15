@@ -74,7 +74,7 @@ use crate::farming::{
     can_plant_cane, cane_supported, needs_support, plant_crop, plant_seeds, random_tick,
     till, FarmRng,
 };
-use crate::furnace::{is_fuel, smelt_recipe, FurnaceState};
+use crate::furnace::{is_furnace_fuel, smelt_recipe, FurnaceClock, FurnaceState, FURNACE_STEP_SECS};
 use crate::endgame::{
     build_exit_portal, chorus_teleport_target, crystal_explosion_damage, crystal_index_at,
     crystal_positions, eye_throw_velocity, infernal_fortress_center, insert_eye, locator_hint,
@@ -1845,6 +1845,7 @@ struct App {
     eco_timer: f32,
     eco_hora_anterior: f32,
     furnaces: HashMap<IVec3, FurnaceState>,
+    furnace_clock: FurnaceClock,
     chests: HashMap<IVec3, ChestState>,
     enchanting: HashMap<IVec3, EnchantingState>,
     anvils: HashMap<IVec3, AnvilState>,
@@ -2075,6 +2076,7 @@ impl App {
             eco_timer: 0.0,
             eco_hora_anterior: 0.08,
             furnaces: HashMap::new(),
+            furnace_clock: FurnaceClock::default(),
             chests: HashMap::new(),
             enchanting: HashMap::new(),
             anvils: HashMap::new(),
@@ -5286,7 +5288,7 @@ impl App {
                     let merging = current.map(|c| c.item) == Some(cursor.item);
                     let allowed = match hit {
                         FurnaceHit::Input => smelt_recipe(cursor.item).is_some(),
-                        FurnaceHit::Fuel => is_fuel(cursor.item),
+                        FurnaceHit::Fuel => is_furnace_fuel(cursor.item),
                         _ => merging,
                     };
                     if !allowed {
@@ -5741,6 +5743,7 @@ impl App {
         if self.world.dimension == target {
             return;
         }
+        self.furnace_clock.reset();
         self.bow_draw.cancel();
         self.eating.cancel();
         let from = self.world.dimension;
@@ -6430,6 +6433,7 @@ impl App {
                     }
                 }
                 self.furnaces = loaded.furnaces;
+                self.furnace_clock.reset();
                 self.chests = loaded.chests;
                 self.enchanting = loaded.enchanting;
                 self.anvils = loaded.anvils;
@@ -7263,9 +7267,15 @@ impl App {
                 println!("Nível {}!", self.survival.experience.level);
             }
         }
-        // Fornalhas fundem mesmo com a tela fechada.
-        for furnace in self.furnaces.values_mut() {
-            furnace.tick(dt.min(0.1), &self.items);
+        // Um único relógio para todas as fornalhas comuns. Fatias
+        // exatas impedem que erros f32 acumulados com o FPS encurtem
+        // a carga e tiram a varredura de fornos da maioria dos frames.
+        let furnace_ticks = self.furnace_clock.advance(dt);
+        if furnace_ticks > 0 {
+            let simulated = furnace_ticks as f32 * FURNACE_STEP_SECS;
+            for furnace in self.furnaces.values_mut() {
+                furnace.tick(simulated, &self.items);
+            }
         }
         // Suportes preparam mesmo com a tela fechada (20 s por passo).
         let mut brewed = 0;

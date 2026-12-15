@@ -17,6 +17,35 @@ use crate::item::{
 /// Tempo para fundir um item, em segundos.
 pub const COOK_SECS: f32 = 10.0;
 
+/// Passo binário exato para o relógio das fornalhas normais. Diminui
+/// frequência de atualização e não arredonda energia a cada frame.
+pub const FURNACE_STEP_SECS: f32 = 0.125;
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FurnaceClock {
+    pending: f64,
+}
+
+impl FurnaceClock {
+    /// Retorna quantos passos fixos expiraram neste frame. Um relógio
+    /// basta por mundo ativo; a casca zera ao mudar/carregar mundo.
+    pub fn advance(&mut self, dt: f32) -> u32 {
+        if !dt.is_finite() || dt <= 0.0 {
+            return 0;
+        }
+        self.pending += f64::from(dt.min(0.1));
+        let step = f64::from(FURNACE_STEP_SECS);
+        let count = ((self.pending + 1e-8) / step).floor() as u32;
+        self.pending = (self.pending - f64::from(count) * step).max(0.0);
+        count
+    }
+
+    pub fn reset(&mut self) {
+        self.pending = 0.0;
+    }
+}
+
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SmeltRecipe {
     pub output: ItemId,
@@ -69,6 +98,22 @@ pub fn fuel_burn_secs(item: ItemId) -> f32 {
 
 pub fn is_fuel(item: ItemId) -> bool {
     fuel_burn_secs(item) > 0.0
+}
+
+/// Configuração do forno comum. Não é combustível automático para
+/// geradores, correias ou máquinas: o recipiente precisa ficar em slot.
+pub const LAVA_BUCKET_BURN_SECS: f32 = 100.0 * COOK_SECS;
+
+pub fn furnace_fuel_burn_secs(item: ItemId) -> f32 {
+    if item == crate::item::ITEM_LAVA_BUCKET {
+        LAVA_BUCKET_BURN_SECS
+    } else {
+        fuel_burn_secs(item)
+    }
+}
+
+pub fn is_furnace_fuel(item: ItemId) -> bool {
+    furnace_fuel_burn_secs(item) > 0.0
 }
 
 /// Estado de uma fornalha colocada no mundo.
@@ -153,10 +198,15 @@ impl FurnaceState {
             if self.burn_remaining <= 0.0 {
                 // Acende o próximo combustível, se houver.
                 match self.fuel {
-                    Some(fuel) if is_fuel(fuel.item) => {
-                        self.burn_total = fuel_burn_secs(fuel.item);
+                    Some(fuel)
+                        if is_furnace_fuel(fuel.item) && fuel.count > 0
+                            && (fuel.item != crate::item::ITEM_LAVA_BUCKET || fuel.count == 1) =>
+                    {
+                        self.burn_total = furnace_fuel_burn_secs(fuel.item);
                         self.burn_remaining = self.burn_total;
-                        self.fuel = if fuel.count > 1 {
+                        self.fuel = if fuel.item == crate::item::ITEM_LAVA_BUCKET {
+                            Some(ItemStack::new(registry, crate::item::ITEM_BUCKET, 1))
+                        } else if fuel.count > 1 {
                             Some(ItemStack { count: fuel.count - 1, ..fuel })
                         } else {
                             None
