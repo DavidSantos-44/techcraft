@@ -3308,14 +3308,14 @@ impl App {
         match held.item {
             ITEM_BUCKET => {
                 let pos = hit
-                    .filter(|h| h.id == crate::block::CAULDRON_WATER)
+                    .filter(|h| crate::block::cauldron_level(h.id).is_some())
                     .map(|h| h.block)
                     .or_else(|| self.bucket_aimed_source().map(|s| s.pos));
                 pos.is_some_and(|pos| self.apply_bucket_action(BucketAction::Collect(pos)))
             }
             ITEM_WATER_BUCKET | ITEM_LAVA_BUCKET => {
                 let pos = match hit {
-                    Some(h) if held.item == ITEM_WATER_BUCKET && h.id == crate::block::CAULDRON => Some(h.block),
+                    Some(h) if held.item == ITEM_WATER_BUCKET && crate::block::cauldron_level(h.id).is_some() => Some(h.block),
                     Some(h) => Some(h.place_pos()),
                     None => self.bucket_aimed_source().map(|s| s.pos),
                 };
@@ -3331,7 +3331,7 @@ impl App {
             return false;
         }
         let pos = hit
-            .filter(|h| h.id == crate::block::CAULDRON_WATER)
+            .filter(|h| crate::block::cauldron_level(h.id).is_some())
             .map(|h| h.block)
             .or_else(|| self.bucket_aimed_source().map(|s| s.pos));
         pos.is_some_and(|pos| self.apply_bucket_action(BucketAction::FillBottle(pos)))
@@ -4064,6 +4064,14 @@ impl App {
                 return;
             }
             // Garrafa vazia enche na água/calderão mirado.
+            if initial_click && crate::block::cauldron_level(hit.id).is_some()
+                && self.held_stack().is_some_and(|s| s.item == crate::item::ITEM_WATER_BOTTLE)
+            {
+                // Garrafa com água interage com qualquer caldeirão
+                // mirado; se já estiver cheio, não bebe por engano.
+                self.apply_bucket_action(crate::bucket::BucketAction::PourBottle(hit.block));
+                return;
+            }
             if initial_click && self.fill_bottle(Some(hit)) {
                 return;
             }
@@ -7218,6 +7226,11 @@ impl App {
                     for dx in -8..=8 {
                         for dy in -4..=4 {
                             let pos = IVec3::new(center.x + dx, center.y + dy, center.z + dz);
+                            if !crate::block::cauldron_level(self.world.get_block(pos))
+                                .is_some_and(|level| level < 3)
+                            {
+                                continue;
+                            }
                             let biome = crate::biome::biome_at(self.base_seed, pos.x, pos.z);
                             if self.weather.raining_at(biome)
                                 && rain_fill_cauldron(&mut self.world, pos, true)

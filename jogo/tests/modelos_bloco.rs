@@ -395,7 +395,7 @@ fn fallback_inteiro_sem_equivalente() {
     // Baú/cama estão no fallback conhecido (entidade no vanilla).
     assert!(known_fallbacks().iter().any(|(id, _)| *id == CHEST));
     // Mapa tem cobertura ampla e determinística.
-    assert_eq!(block_mappings().len(), 140); // +29 da v12 (cerca/muro/portão/alçapão/lanterna/trilho)
+    assert_eq!(block_mappings().len(), 142); // Dois níveis de caldeirão.
 }
 
 #[test]

@@ -358,6 +358,29 @@ pub const POTATO_0: BlockId = BlockId(279);
 pub const POTATO_LAST: BlockId = BlockId(282);
 pub const BROWN_MUSHROOM: BlockId = BlockId(283);
 pub const RED_MUSHROOM: BlockId = BlockId(284);
+pub const CAULDRON_WATER_1: BlockId = BlockId(285);
+pub const CAULDRON_WATER_2: BlockId = BlockId(286);
+
+/// Nível da água contida. Não é um bloco do solver de fluidos.
+pub const fn cauldron_level(id: BlockId) -> Option<u8> {
+    match id.0 {
+        210 => Some(0),
+        285 => Some(1),
+        286 => Some(2),
+        211 => Some(3),
+        _ => None,
+    }
+}
+
+pub const fn cauldron_block(level: u8) -> Option<BlockId> {
+    match level {
+        0 => Some(CAULDRON),
+        1 => Some(CAULDRON_WATER_1),
+        2 => Some(CAULDRON_WATER_2),
+        3 => Some(CAULDRON_WATER),
+        _ => None,
+    }
+}
 
 pub fn cake_bites(id: BlockId) -> Option<u8> {
     (CAKE.0..=CAKE_LAST.0).contains(&id.0).then(|| (id.0 - CAKE.0) as u8)
@@ -1051,7 +1074,7 @@ pub fn shape_boxes(id: BlockId) -> Vec<([f32; 3], [f32; 3])> {
     if id == PRESSURE_PLATE {
         return vec![([0.0625, 0.0, 0.0625], [0.9375, 0.0625, 0.9375])];
     }
-    if id == CAULDRON || id == CAULDRON_WATER {
+    if cauldron_level(id).is_some() {
         // Paredes finas, fundo e borda; a água é o topo da caixa interna
         // desenhada pelo tile de cima (forma simples, sem nível parcial).
         return vec![
@@ -1285,6 +1308,7 @@ pub fn is_full_cube(id: BlockId) -> bool {
         | 197       // camada de neve
         | 199..=200 // cacto, arbusto seco
         | 209..=211 // placa de pressão, caldeirão
+        | 285..=286 // caldeirão parcial
         | 214..=227 // grama alta, flor, culturas
         | 229       // crânio de wither
         | 243..=278 // cerca, muro, portão, alçapão, lanterna, trilho, bolo
@@ -2377,6 +2401,16 @@ impl BlockRegistry {
         add(Def { light_attenuation: 1, ..plant(
             "cogumelo vermelho", [0.69, 0.25, 0.18], tex::TILE_RED_MUSHROOM, it::ITEM_RED_MUSHROOM, 1
         )});
+
+        for _ in 0..2 {
+            add(Def {
+                tiles: [tex::TILE_WATER, tex::TILE_CAULDRON_SIDE, tex::TILE_CAULDRON_SIDE],
+                ..custom("caldeirao com agua", [0.36, 0.36, 0.39], tex::TILE_CAULDRON_SIDE, true)
+            }
+            .hardness(2.0)
+            .tool(ToolKind::Pickaxe, 0)
+            .drop(it::ITEM_CAULDRON, 1, 1));
+        }
 
         r
     }

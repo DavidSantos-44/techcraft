@@ -2,7 +2,7 @@
 //! no caldeirão, áudio, malhas, fila de fluido e drops de overflow.
 
 use crate::{
-    block::{fluid_info, FluidKind, CAULDRON, CAULDRON_WATER},
+    block::{cauldron_block, cauldron_level, fluid_info, FluidKind},
     fluid::{fill_bucket, pour_bucket, PourOutcome},
     item::{Inventory, ItemId, ItemRegistry, ItemStack, ITEM_BUCKET, ITEM_GLASS_BOTTLE,
            ITEM_LAVA_BUCKET, ITEM_WATER_BOTTLE, ITEM_WATER_BUCKET},
@@ -31,7 +31,8 @@ pub fn source_in_sight(world: &World, eye: Vec3, dir: Vec3) -> Option<FluidSourc
 
 pub fn can_fill_water_bottle(world: &World, pos: IVec3) -> bool {
     let id = world.get_block(pos);
-    id == CAULDRON_WATER || fluid_info(id) == Some((FluidKind::Water, 0, false))
+    cauldron_level(id).is_some_and(|n| n > 0)
+        || fluid_info(id) == Some((FluidKind::Water, 0, false))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,6 +40,7 @@ pub enum BucketAction {
     Collect(IVec3),
     Pour(IVec3),
     FillBottle(IVec3),
+    PourBottle(IVec3),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -89,12 +91,19 @@ pub fn use_selected(
                     return None;
                 }
             }
-            if world.get_block(pos) == CAULDRON_WATER {
-                // Ainda temos dois estados de caldeirão, sem níveis.
-                world.set_block(pos, CAULDRON);
+            if let Some(level) = cauldron_level(world.get_block(pos)) {
+                let next = cauldron_block(level.checked_sub(1)?)?;
+                world.set_block(pos, next);
                 changed = Some(pos);
             }
             ITEM_WATER_BOTTLE
+        }
+        BucketAction::PourBottle(pos) if held.item == ITEM_WATER_BOTTLE => {
+            let level = cauldron_level(world.get_block(pos))?;
+            let next = cauldron_block(level + 1)?;
+            world.set_block(pos, next);
+            changed = Some(pos);
+            ITEM_GLASS_BOTTLE
         }
         _ => return None,
     };
@@ -104,7 +113,7 @@ pub fn use_selected(
             debug_assert!(inventory.room_for(&output, registry) > 0);
             inventory.add(output, registry)
         } else {
-            None // não altera a pilha dos baldes no Criativo
+            None // não altera o recipiente selecionado no Criativo
         }
     } else if held.count == 1 {
         inventory.slots[slot] = Some(output);
