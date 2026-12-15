@@ -35,7 +35,7 @@ use crate::block::{
     COMPOSTER, DIRT, DIRT_PATH, FARMLAND, FURNACE, GLASS, GRINDSTONE, JUNGLE_LOG, LANTERN,
     LANTERN_HANGING, LECTERN, LOG, MOSSY_COBBLESTONE, OAK_FENCE, PLANKS, CARROT_0,
     MELON_STEM_0, SANDSTONE, SNOW_LAYER, SPRUCE_LOG, SPRUCE_PLANKS, STONE_SLAB_BOTTOM,
-    TORCH, WATER, WHEAT_0, WOOL, WOOD_SLAB_BOTTOM,
+    TORCH, WATER, WHEAT_0, WOOL, WOOD_SLAB_BOTTOM, BEETROOT_0,
 };
 use crate::chunk::{Chunk, ChunkPos, CHUNK_SIZE};
 use crate::dimension::Dimension;
@@ -1080,8 +1080,12 @@ fn build_plan(seed: u64, region: (i32, i32), cx: i32, base_y: i32, cz: i32) -> V
                 let base = match dz {
                     -1 => CARROT_0,
                     1 => MELON_STEM_0,
+                    2 => BEETROOT_0,
                     _ => WHEAT_0,
                 };
+                // Uma muda madura garantida para também haver
+                // colheita inicial em mundos novos (não altera casas).
+                let stage=if base==BEETROOT_0 && dx==0 {3}else{stage};
                 b.put(x, farm_y + 1, z, BlockId(base.0 + stage));
             }
         }

@@ -366,6 +366,8 @@ pub const DETECTOR_RAIL_OFF: BlockId = BlockId(289);
 pub const DETECTOR_RAIL_ON: BlockId = BlockId(290);
 pub const ACTIVATOR_RAIL_OFF: BlockId = BlockId(291);
 pub const ACTIVATOR_RAIL_ON: BlockId = BlockId(292);
+pub const BEETROOT_0: BlockId = BlockId(293);
+pub const BEETROOT_LAST: BlockId = BlockId(296);
 
 pub const fn activator_rail_state(id: BlockId) -> Option<bool> {
     match id.0 {
@@ -718,7 +720,7 @@ pub fn collision_shape_boxes(
 
 /// Estágio (0..3) de cultura nova, com a base do bloco.
 pub fn crop_stage(id: BlockId) -> Option<(BlockId, u8)> {
-    for base in [NETHER_WART_0, CARROT_0, MELON_STEM_0, POTATO_0] {
+    for base in [NETHER_WART_0, CARROT_0, MELON_STEM_0, POTATO_0, BEETROOT_0] {
         if (base.0..base.0 + 4).contains(&id.0) {
             return Some((base, (id.0 - base.0) as u8));
         }
@@ -1454,6 +1456,7 @@ pub fn is_full_cube(id: BlockId) -> bool {
         | 209..=211 // placa de pressão, caldeirão
         | 285..=286 // caldeirão parcial
         | 287..=292 // trilhos especiais
+        | 293..=296 // beterraba
         | 214..=227 // grama alta, flor, culturas
         | 229       // crânio de wither
         | 243..=278 // cerca, muro, portão, alçapão, lanterna, trilho, bolo
@@ -2576,6 +2579,11 @@ impl BlockRegistry {
                 .hardness(0.7)
                 .tool(ToolKind::Pickaxe, 0)
                 .drop(it::ITEM_ACTIVATOR_RAIL, 1, 1));
+        }
+
+        for stage in 0..4u16 {
+            let name=if stage==3{"beterraba madura"}else{"beterraba em crescimento"};
+            add(plant(name, [0.46,0.54,0.26], tex::TILE_BEETROOT_CROP_0+stage,it::ITEM_BEETROOT_SEEDS,1));
         }
 
         r
