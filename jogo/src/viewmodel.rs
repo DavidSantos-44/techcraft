@@ -327,23 +327,27 @@ fn camada_64(pixels16: &[[u8; 4]; 256]) -> Vec<u8> {
 /// (ícone do dot/máquina/padrão procedural do HUD), senão o tile do
 /// item recortado do atlas já montado.
 fn sprite_do_item(def: &ItemDef, atlas: &[u8]) -> [[u8; 4]; 256] {
-    if let Some(image) = crate::texpack::item_icon(def.name) {
-        // Ícone de bloco isométrico do pacote não serve de sprite
-        // plano; ele só existe para bloco cúbico (categoria Bloco,
-        // que nem pede sprite). Para o resto é o desenho do item.
-        let img = image.first_frame();
-        let mut out = [[0u8; 4]; 256];
-        for y in 0..16u32 {
-            for x in 0..16u32 {
-                let sx = x * img.width.max(1) / 16;
-                let sy = y * img.height.max(1) / 16;
-                out[(y * 16 + x) as usize] = img.pixel(sx.min(img.width - 1), sy.min(img.height - 1));
+    // A carcaça da bússola usa a máscara do mesmo atlas dos frames
+    // animados; a geometria não muda com a direção.
+    if def.id != crate::item::ITEM_COMPASS {
+        if let Some(image) = crate::texpack::item_icon(def.name) {
+            // Ícone de bloco isométrico do pacote não serve de sprite
+            // plano; ele só existe para bloco cúbico (categoria Bloco,
+            // que nem pede sprite). Para o resto é o desenho do item.
+            let img = image.first_frame();
+            let mut out = [[0u8; 4]; 256];
+            for y in 0..16u32 {
+                for x in 0..16u32 {
+                    let sx = x * img.width.max(1) / 16;
+                    let sy = y * img.height.max(1) / 16;
+                    out[(y * 16 + x) as usize] = img.pixel(sx.min(img.width - 1), sy.min(img.height - 1));
+                }
             }
+            return out;
         }
-        return out;
-    }
-    if let Some(pixels) = crate::hud::icon_sprite_pixels(def.name, def.color) {
-        return pixels;
+        if let Some(pixels) = crate::hud::icon_sprite_pixels(def.name, def.color) {
+            return pixels;
+        }
     }
     // Fallback: tile do item no atlas (64×64 → 16×16 nearest).
     let tile_bytes = 64 * 64 * 4;

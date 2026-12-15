@@ -159,6 +159,7 @@ pub enum IconKind {
     Boots,
     Bow,
     Arrow,
+    Compass,
     Egg,
     Bone,
     Paper,
@@ -1202,7 +1203,7 @@ const ICON_CRANK: [&str; 16] = [
 
 fn icon_pattern(kind: IconKind) -> Option<&'static [&'static str; 16]> {
     Some(match kind {
-        IconKind::Empty | IconKind::Block => return None,
+        IconKind::Empty | IconKind::Block | IconKind::Compass => return None,
         IconKind::Pickaxe => &ICON_PICKAXE,
         IconKind::Axe => &ICON_AXE,
         IconKind::Sword => &ICON_SWORD,
@@ -1665,6 +1666,7 @@ pub fn push_item_icon(
     }
     match icon {
         IconKind::Empty | IconKind::Block => push_block_icon(verts, rect, primary, accent, tile),
+        IconKind::Compass => push_compass_icon(verts, rect, tile.min(31) as u8),
         kind => {
             if let Some(pattern) = icon_pattern(kind) {
                 let accent = accent.unwrap_or_else(|| default_accent(kind, primary));
@@ -1681,6 +1683,28 @@ pub fn push_item_icon(
             }
         }
     }
+}
+
+/// Mostrador simples com agulha legível no slot. São polígonos
+/// pequenos, sem rasterizar sprites ou alocar imagem por quadro.
+fn push_compass_icon(verts: &mut Vec<HudVertex>, rect: Rect, frame: u8) {
+    let center = ((rect.0 + rect.2) * 0.5, (rect.1 + rect.3) * 0.5);
+    let half = ((rect.2 - rect.0) * 0.5, (rect.3 - rect.1) * 0.5);
+    let pt = |x: f32, y: f32| (center.0 + x * half.0, center.1 + y * half.1);
+    let edges = [[-0.90, -0.42], [-0.42, -0.90], [0.42, -0.90], [0.90, -0.42],
+                 [0.90, 0.42], [0.42, 0.90], [-0.42, 0.90], [-0.90, 0.42]];
+    push_poly(verts, &edges.map(|[x, y]| pt(x, y)), [0.15, 0.18, 0.21, 1.0]);
+    push_poly(verts, &edges.map(|[x, y]| pt(x * 0.89, y * 0.89)), [0.72, 0.79, 0.83, 1.0]);
+    push_poly(verts, &edges.map(|[x, y]| pt(x * 0.71, y * 0.71)), [0.23, 0.31, 0.37, 1.0]);
+    let theta = f32::from(frame) * std::f32::consts::TAU / 32.0;
+    let (sx, cy) = theta.sin_cos();
+    let rim_a = pt(cy * 0.16, -sx * 0.16);
+    let rim_b = pt(-cy * 0.16, sx * 0.16);
+    push_tri(verts, rim_b, rim_a, pt(sx * 0.68, cy * 0.68), [1.0, 0.26, 0.22, 1.0]);
+    push_tri(verts, rim_a, rim_b, pt(-sx * 0.55, -cy * 0.55), [0.81, 0.91, 0.95, 1.0]);
+    let (x0, y0) = pt(-0.08, -0.08);
+    let (x1, y1) = pt(0.08, 0.08);
+    push_quad(verts, x0, y0, x1, y1, [0.16, 0.21, 0.25, 1.0]);
 }
 
 /// Geometria só do ícone (testes/prévia): vértices dentro de `rect`

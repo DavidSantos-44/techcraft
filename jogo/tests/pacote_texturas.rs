@@ -909,3 +909,22 @@ fn cogumelo_e_ensopado_importam_textura_local_opcional() {
     assert_eq!(pack.item_icon("ensopado de cogumelos").unwrap().pixel(8, 8), stew);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn bussola_importa_serie_local_completa_e_rejeita_serie_parcial() {
+    use jogo_voxel::compass::{tile, FRAMES};
+    let dir = temp_dir("bussola_runtime");
+    let items = dir.join("assets/minecraft/textures/item");
+    std::fs::create_dir_all(&items).unwrap();
+    for i in 0..FRAMES {
+        std::fs::write(items.join(format!("compass_{i:02}.png")), solid_png(16, 16, [i, 42, 76, 255])).unwrap();
+    }
+    let pack = load_from_path(&dir).unwrap();
+    for i in 0..FRAMES {
+        assert_eq!(pack.tile(tile(i)).unwrap().pixel(8, 8), [(i+16)%32, 42, 76, 255]);
+    }
+    std::fs::remove_file(items.join("compass_31.png")).unwrap();
+    let pack = load_from_path(&dir).unwrap();
+    assert!((0..FRAMES).all(|i| pack.tile(tile(i)).is_none()));
+    std::fs::remove_dir_all(&dir).unwrap();
+}

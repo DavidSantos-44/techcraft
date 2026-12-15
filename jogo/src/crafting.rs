@@ -147,6 +147,9 @@ pub fn recipes() -> Vec<Recipe> {
             1,
         ),
         Recipe::shaped("gravetos", &[&[p], &[p]], ITEM_STICK, 4),
+        Recipe::shaped(
+            "bussola", &[&[n, i, n], &[i, r, i], &[n, i, n]], crate::item::ITEM_COMPASS, 1
+        ),
         Recipe::shaped("tigelas", &[&[p, n, p], &[n, p, n]], crate::item::ITEM_BOWL, 4),
         Recipe::shapeless(
             "ensopado de cogumelos",

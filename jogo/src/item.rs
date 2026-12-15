@@ -337,6 +337,7 @@ pub const ITEM_BROWN_MUSHROOM: ItemId = ItemId(622);
 pub const ITEM_RED_MUSHROOM: ItemId = ItemId(623);
 pub const ITEM_BOWL: ItemId = ItemId(624);
 pub const ITEM_MUSHROOM_STEW: ItemId = ItemId(625);
+pub const ITEM_COMPASS: ItemId = ItemId(626);
 pub const BOW_MAX_DURABILITY: u16 = 384;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -526,6 +527,7 @@ impl ItemRegistry {
             tile,
         };
         add(material(ITEM_STICK, "graveto", [0.55, 0.42, 0.25], tex::TILE_PLANKS));
+        add(material(ITEM_COMPASS, "bussola", [0.72, 0.72, 0.77], tex::TILE_COMPASS_FIRST));
         add(material(ITEM_BOWL, "tigela", [0.55, 0.34, 0.20], tex::TILE_BOWL));
         for (id, name, block, color, tile) in [
             (ITEM_BROWN_MUSHROOM, "cogumelo marrom", crate::block::BROWN_MUSHROOM, [0.54, 0.38, 0.24], tex::TILE_BROWN_MUSHROOM),

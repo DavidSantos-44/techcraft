@@ -1940,6 +1940,9 @@ struct App {
     spawn: Vec3,
     /// Spawn original do mundo (respawn volta para cá se a cama sumir).
     world_spawn: Vec3,
+    /// Calculada apenas quando alguma bússola está no HUD/mão.
+    compass_frame: std::cell::Cell<Option<u8>>,
+    compass_time: f64,
     /// O spawn atual veio de dormir numa cama.
     spawn_is_bed: bool,
     /// Maior Y desde que saiu do chão (dano de queda ao pousar).
@@ -2143,6 +2146,8 @@ impl App {
             mouse_ndc: (0.0, 0.0),
             spawn,
             world_spawn: spawn,
+            compass_frame: std::cell::Cell::new(None),
+            compass_time: 0.0,
             spawn_is_bed: false,
             fall_peak_y: spawn_y,
             was_on_ground: false,
@@ -6398,6 +6403,17 @@ impl App {
                 self.farm_clock = 0;
                 self.farm_acc = 0.0;
                 self.base_seed = loaded.base_seed;
+                // Um save guarda o ponto de renascer do jogador, que
+                // pode ser uma cama. Refaça o spawn original uma vez
+                // por abertura, com a mesma regra dos mundos novos.
+                let (x, y, z) = crate::generation::find_dry_spawn(self.base_seed)
+                    .unwrap_or_else(|| {
+                        let (x, z) = crate::geography::find_spawn(self.base_seed);
+                        (x, crate::generation::terrain_height(self.base_seed, x, z) + 1, z)
+                    });
+                self.world_spawn = Vec3::new(x as f32 + 0.5, y as f32, z as f32 + 0.5);
+                self.compass_frame.set(None);
+                self.compass_time = 0.0;
                 self.world = loaded.world;
                 self.particles.clear();
                 // Âncoras de copa são do mundo anterior: fora, sem
@@ -6492,6 +6508,7 @@ impl App {
     }
 
     fn update(&mut self, dt: f32) {
+        self.compass_time += f64::from(dt);
         if self.mouse_right && self.grabbed && !self.ui_open && !self.survival.is_dead() {
             self.bow_draw.advance(dt, &self.survival.inventory, self.survival.mode);
         } else {
@@ -7695,11 +7712,31 @@ impl App {
         }
     }
 
+    fn compass_display_frame(&self) -> u8 {
+        if let Some(frame) = self.compass_frame.get() { return frame; }
+        let (sy, cy) = self.player.yaw.sin_cos();
+        let frame = crate::compass::frame(
+            self.world.dimension, self.player.pos, Vec3::new(-sy, 0.0, -cy),
+            self.world_spawn, self.base_seed, (self.compass_time * 20.0) as u64,
+        );
+        self.compass_frame.set(Some(frame));
+        frame
+    }
+
     fn slot_view(&self, stack: Option<ItemStack>) -> SlotView {
         match stack {
             None => SlotView::default(),
             Some(stack) => {
                 let def = self.items.get(stack.item);
+                if stack.item == crate::item::ITEM_COMPASS {
+                    return SlotView {
+                        color: Some([0.82, 0.86, 0.88, 1.0]),
+                        count: stack.count,
+                        icon: IconKind::Compass,
+                        tile: u16::from(self.compass_display_frame()),
+                        ..SlotView::default()
+                    };
+                }
                 SlotView {
                     color: def.map(|d| [d.color[0], d.color[1], d.color[2], 1.0]),
                     icon: def
@@ -7902,6 +7939,13 @@ impl App {
                             Some(sprite) => (sprite.camada, &sprite.malha),
                             None => (atlas.uv_debug_camada, &atlas.uv_debug_malha),
                         }
+                    };
+                    let camada = if def.id == crate::item::ITEM_COMPASS
+                        && !crate::viewmodel::uv_debug_ligado()
+                    {
+                        u32::from(crate::compass::tile(self.compass_display_frame()))
+                    } else {
+                        camada
                     };
                     let p = pose(cat);
                     let origin = Vec3::new(
@@ -9226,6 +9270,7 @@ impl ApplicationHandler for App {
                 // só roda jogando: na tela inicial o manifesto nunca
                 // era coletado e o botão ATUALIZAR nunca nascia.)
                 self.poll_updater();
+                self.compass_frame.set(None);
                 let now = Instant::now();
                 let dt = (now - self.last_frame).as_secs_f32();
                 self.last_frame = now;
