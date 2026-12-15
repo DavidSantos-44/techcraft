@@ -3778,7 +3778,35 @@ impl App {
         // Control força colocar bloco). Parede na frente bloqueia, como
         // no golpe corpo a corpo.
         if initial_click && !sneaking {
-            if let Some((index, dist)) = nearest_mob_hit(&self.mobs, eye, dir, 4.0) {
+            let regular = nearest_mob_hit(&self.mobs, eye, dir, 4.0);
+            let obstruction = hit.map_or(4.0, |h| h.distance.min(4.0));
+            let target = if regular.is_some_and(|(_, d)| d <= obstruction)
+                || !self.held_stack().is_some_and(|st| {
+                    matches!(st.item, crate::item::ITEM_BUCKET | crate::item::ITEM_WHEAT)
+                })
+            {
+                regular
+            } else {
+                // Só quando não há entidade visível na seleção normal. Um
+                // topo de cabeça não rouba o clique de outra na frente.
+                let mut visible = None;
+                let time = self.start.elapsed().as_secs_f32();
+                for (index, mob) in self.mobs.iter().enumerate() {
+                    if mob.kind != MobKind::Cow || mob.is_juvenile()
+                        || mob.health <= 0.0 || mob.eco_id.is_some() {
+                        continue;
+                    }
+                    if let Some(dist) = crate::mob_model::ray_hit_cow_visible(
+                        mob, eye, dir, visible.map_or(obstruction, |(_, d)| d), time,
+                    ) {
+                        if hit.is_none_or(|h| dist < h.distance) {
+                            visible = Some((index, dist));
+                        }
+                    }
+                }
+                visible.or(regular)
+            };
+            if let Some((index, dist)) = target {
                 let block_closer = hit.map(|h| h.distance < dist).unwrap_or(false);
                 if !block_closer && self.eco.is_none() && self.mobs[index].kind == MobKind::Sheep
                     && self.held_stack().is_some_and(|item| item.item == crate::item::ITEM_SHEARS)
@@ -8528,19 +8556,26 @@ impl App {
         // Braço/mão: caixa alongada vindo do canto inferior direito,
         // girada pelo golpe (pitch) e pelo balanço de andar.
         let skin = [0.82, 0.60, 0.44];
-        push_box_rot(
-            &mut out,
-            base + Vec3::new(0.08, -0.24, 0.20),
-            Vec3::new(-0.075, -0.075, -0.26),
-            Vec3::new(0.075, 0.075, 0.26),
-            rot[1] - 0.35,
-            rot[0] + 0.55,
-            rot[2],
-            crate::texture::TILE_WOOL,
-            crate::texture::TILE_WOOL,
-            skin,
-            light,
-        );
+        let held = self.held_stack().and_then(|s| self.items.get(s.item));
+        let cabo = held.filter(|d| d.tool.is_some_and(|t| t.kind == crate::block::ToolKind::Sword))
+            .filter(|_| !crate::viewmodel::uv_debug_ligado())
+            .and_then(|d| sprite_atlas().itens.get(&d.id))
+            .and_then(|sprite| sprite.ponto_cabo);
+        if cabo.is_none() {
+            push_box_rot(
+                &mut out,
+                base + Vec3::new(0.08, -0.24, 0.20),
+                Vec3::new(-0.075, -0.075, -0.26),
+                Vec3::new(0.075, 0.075, 0.26),
+                rot[1] - 0.35,
+                rot[0] + 0.55,
+                rot[2],
+                crate::texture::TILE_WOOL,
+                crate::texture::TILE_WOOL,
+                skin,
+                light,
+            );
+        }
         // Item segurado nas três categorias (viewmodel.rs): bloco
         // cúbico/objeto-entidade como modelo 3D, ferramenta e item
         // plano extrudados pela máscara alfa do sprite (malha em
@@ -8655,6 +8690,19 @@ impl App {
                         let v = Vec3::new(v.x, v.y * cp - v.z * sp, v.y * sp + v.z * cp);
                         Vec3::new(v.x * cy + v.z * sy, v.y, -v.x * sy + v.z * cy)
                     };
+                    if let Some(cabo) = cabo {
+                        // O mesmo rotate/origin transforma tanto cabo quanto
+                        // os quads da espada; pouso/equip/golpe não descolam.
+                        let center = crate::viewmodel::centro_braco_espada(origin + rotate(cabo));
+                        push_box_rot(
+                            &mut out, center,
+                            Vec3::new(-0.075, -0.075, -0.26),
+                            Vec3::new(0.075, 0.075, 0.26),
+                            crate::viewmodel::BRACO_ESPADA_YAW,
+                            crate::viewmodel::BRACO_ESPADA_PITCH, 0.,
+                            crate::texture::TILE_WOOL, crate::texture::TILE_WOOL, skin, light,
+                        );
+                    }
                     for quad in malha {
                         let n = rotate(Vec3::new(quad.normal[0], quad.normal[1], quad.normal[2]));
                         for &i in &[0usize, 1, 2, 0, 2, 3] {
@@ -12412,4 +12460,130 @@ mod tests_pocao_ciclo {
         assert_eq!(app.brewing[&STAND].fuel_charges,BREWS_PER_BLAZE_POWDER-1);
     }
 
+}
+
+#[cfg(test)]
+mod dot_feedback_vaca {
+    use super::*;
+    use crate::item::{ITEM_BUCKET, ITEM_MILK_BUCKET, ITEM_WHEAT};
+    mod fixture {
+        use crate as jogo_voxel;
+        include!("../../examples/dot_qa_vaca_reteste.rs");
+    }
+    fn app_on_qa() -> (App,IVec3) {
+        let (world, saved, gate) = fixture::scene();
+        let path=std::env::temp_dir().join(format!("techcraft-cows-{}-{:?}.dvxl",std::process::id(),std::thread::current().id()));
+        save::save_game(&world,&saved,&HashMap::new(),&path).unwrap();
+        let mut app=App::build(AudioEngine::silent_for_test);
+        let result=app.load_save_from(&path);
+        std::fs::remove_file(path).unwrap();
+        result.unwrap();
+        app.eco=None;
+        app.grabbed=true;
+        app.screen=ShellScreen::Playing;
+        (app,gate)
+    }
+    fn aim(app:&mut App,p:Vec3) {
+        let v=p-app.player.eye();
+        app.player.yaw=(-v.x).atan2(-v.z);
+        app.player.pitch=v.y.atan2((v.x*v.x+v.z*v.z).sqrt());
+    }
+    fn click(app:&mut App) {
+        app.mouse_right=true;
+        app.place_timer=0.25;
+        app.viewmodel.trigger_swing();
+        app.use_right(true);
+        app.mouse_right=false;
+    }
+    #[test]
+    fn dot_vacas_ordenhar_duas_baias_apos_espera_e_abrir_para_o_bezerro() {
+        for wait in [20,60] {
+            let (mut app,gate)=app_on_qa();
+            for _ in 0..wait {app.update(0.05);}
+            let center=|app:&App,id| app.mobs.iter().find(|m|m.id==id).unwrap().pos+Vec3::new(0.,0.9,0.);
+            let left=center(&app,fixture::ADULT);
+            let right=center(&app,fixture::ADULT+2);
+            assert!(left.x<8.0&&right.x>9.0);
+            aim(&mut app,left);
+            click(&mut app);
+            assert_eq!(app.survival.inventory.held().unwrap().item,ITEM_MILK_BUCKET,"wait {wait}, ray {:?}",raycast(&app.world,app.player.eye(),app.player.look_dir(),6.).map(|h|h.block));
+            app.survival.inventory.selected=2;
+            aim(&mut app,right);
+            click(&mut app);
+            assert_eq!(app.survival.inventory.held().unwrap().count,2);
+            assert_eq!(app.survival.inventory.count_item(ITEM_MILK_BUCKET),2);
+            app.survival.inventory.selected=1;
+            aim(&mut app,left);
+            click(&mut app);
+            aim(&mut app,right);
+            click(&mut app);
+            assert_eq!(app.survival.inventory.count_item(ITEM_WHEAT),6);
+            assert!(app.mobs.iter().filter(|m|m.kind==MobKind::Cow).all(|m|matches!(m.breeding,crate::breeding::AnimalAge::InLove { .. })));
+            for _ in 0..60 {app.update(0.05);}
+            assert!(!app.mobs.iter().any(|m|m.kind==MobKind::Cow&&m.is_juvenile()));
+            app.survival.inventory.selected=3;
+            let target=Vec3::new(gate.x as f32+0.5,gate.y as f32+0.80,gate.z as f32+0.5);
+            aim(&mut app,target);
+            click(&mut app);
+            assert_eq!(crate::block::gate_info(app.world.get_block(gate)),Some((true,2)),
+                "mira do portão: {:?}",raycast(&app.world,app.player.eye(),app.player.look_dir(),6.).map(|h|h.block));
+            let mut found=None;
+            for tick in 1..=100 {
+                app.update(0.05);
+                if app.mobs.iter().any(|m|m.kind==MobKind::Cow&&m.is_juvenile()){
+                    found=Some(tick);break;
+                }
+            }
+            assert!(found.is_some(),"wait {wait}; posições {:?}",app.mobs.iter().filter(|m|m.kind==MobKind::Cow).map(|m|m.pos).collect::<Vec<_>>());
+            for _ in 0..40 {app.update(0.05);}
+            assert_eq!(app.mobs.iter().filter(|m|m.kind==MobKind::Cow&&m.is_juvenile()).count(),1);
+            let records=crate::farm_save::snapshot(&app.mobs,app.farm_clock);
+            assert_eq!(records.iter().filter(|r|r.kind==MobKind::Cow).count(),3);
+            app.world.set_farm_records(&records).unwrap();
+            let encoded=crate::save::game_to_bytes(&app.world,None,&HashMap::new());
+            let reloaded=crate::save::game_from_bytes(&encoded).unwrap();
+            let cows:Vec<_>=reloaded.world.farm_records().iter().copied()
+                .filter(|r|r.kind==MobKind::Cow).collect();
+            assert_eq!(cows.len(),3);
+            assert_eq!(cows.iter().filter(|r|r.juvenile_ticks>0).count(),1);
+            println!("espera {wait} ticks; 1+1 baldes de leite, 2 trigos, 0 cria atrás do portão fechado, 1 cria {} ticks após abrir",found.unwrap());
+        }
+    }
+
+    #[test]
+    fn dot_vacas_uso_da_cabeca_visivel_respeita_vidro_alcance_e_outra_entidade() {
+        let (mut app,_)=app_on_qa();
+        let seed=fixture::SEED;
+        app.world=World::new(seed);
+        app.world.insert_chunk(crate::chunk::Chunk::new(ChunkPos::from_world(8,8)));
+        let cow=Mob::new(MobKind::Cow,Vec3::new(8.5,120.,8.5),111);
+        app.mobs=vec![cow];
+        let target=Vec3::new(8.5,121.0,7.8);
+        app.player.pos=Vec3::new(10.2,120.,7.8);
+        aim(&mut app,target);
+        assert!(nearest_mob_hit(&app.mobs,app.player.eye(),app.player.look_dir(),4.).is_none());
+        assert!(crate::mob_model::ray_hit_cow_visible(&app.mobs[0],app.player.eye(),app.player.look_dir(),4.,app.start.elapsed().as_secs_f32()).is_some());
+        let block=IVec3::new(9,121,7);
+        app.world.set_block_quiet(block,crate::block::GLASS);
+        click(&mut app);
+        assert_eq!(app.survival.inventory.held().unwrap().item,ITEM_BUCKET);
+        app.world.set_block_quiet(block,crate::block::AIR);
+        app.mobs.push(Mob::new(MobKind::Sheep,Vec3::new(9.5,120.2,7.8),113));
+        assert_eq!(nearest_mob_hit(&app.mobs,app.player.eye(),app.player.look_dir(),4.).unwrap().0,1);
+        click(&mut app);
+        assert_eq!(app.survival.inventory.held().unwrap().item,ITEM_BUCKET);
+        app.mobs.pop();
+        app.player.pos.x=13.2;
+        aim(&mut app,target);
+        click(&mut app);
+        assert_eq!(app.survival.inventory.held().unwrap().item,ITEM_BUCKET);
+        app.player.pos.x=10.2;
+        aim(&mut app,target);
+        click(&mut app);
+        assert_eq!(app.survival.inventory.held().unwrap().item,ITEM_MILK_BUCKET);
+        app.survival.inventory.selected=1;
+        click(&mut app);
+        assert_eq!(app.survival.inventory.count_item(ITEM_WHEAT),7);
+        assert!(matches!(app.mobs[0].breeding,crate::breeding::AnimalAge::InLove {..}));
+    }
 }

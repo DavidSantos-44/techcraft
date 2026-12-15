@@ -293,6 +293,7 @@ pub struct SpriteItem {
     pub camada: u32,
     pub categoria: Categoria,
     pub malha: Vec<QuadExtrudido>,
+    pub ponto_cabo: Option<crate::math::Vec3>,
 }
 
 /// Atlas de sprites dos itens: camadas extras 64×64 (nearest a
@@ -383,7 +384,10 @@ impl SpriteAtlas {
             let mascara = Mascara::de_pixels(&pixels, 16);
             let malha = extrudar(&mascara, pose(cat).tamanho, ESPESSURA);
             malhas_geradas += 1;
-            itens.insert(def.id, SpriteItem { camada, categoria: cat, malha });
+            let ponto_cabo = if def.tool.is_some_and(|t| t.kind == crate::block::ToolKind::Sword) {
+                ponto_cabo_espada(&mascara, pose(cat).tamanho)
+            } else { None };
+            itens.insert(def.id, SpriteItem { camada, categoria: cat, malha, ponto_cabo });
         }
         let uv_pixels = crate::icones::uv_debug_pixels();
         let uv_debug_camada = primeira_camada + (camadas.len() / (64 * 64 * 4)) as u32;
@@ -418,4 +422,33 @@ pub fn sprite_atlas() -> &'static SpriteAtlas {
         crate::texpack::apply_to_atlas(&mut atlas);
         SpriteAtlas::construir(&atlas)
     })
+}
+
+/// Seleciona um texel opaco dentro da região da empunhadura; não usa a
+/// posição da lâmina nem exige uma cor específica do pacote de texturas.
+pub fn ponto_cabo_espada(mascara: &Mascara, tamanho: f32) -> Option<crate::math::Vec3> {
+    let x0 = mascara.largura / 2;
+    let y0 = mascara.altura / 2;
+    (y0..mascara.altura)
+        .flat_map(|y| (0..x0).map(move |x| (x,y)))
+        .filter(|&(x,y)| mascara.get(x as i32,y as i32))
+        .min_by_key(|&(x,y)| {
+            let dx = x.abs_diff(mascara.largura * 3 / 16);
+            let dy = y.abs_diff(mascara.altura * 13 / 16);
+            dx * dx + dy * dy
+        })
+        .map(|(x,y)| crate::math::Vec3::new(
+            ((x as f32 + 0.5) / mascara.largura as f32 - 0.5)*tamanho,
+            (0.5 - (y as f32 + 0.5) / mascara.altura as f32)*tamanho,
+            0.0,
+        ))
+}
+
+/// Orientação do antebraço para a borda inferior direita. O cabo entra
+/// 0,025 no volume da palma: a mão acompanha a espada sem mudar sua pose.
+pub const BRACO_ESPADA_YAW: f32 = 0.67;
+pub const BRACO_ESPADA_PITCH: f32 = 0.66;
+pub fn centro_braco_espada(cabo: crate::math::Vec3) -> crate::math::Vec3 {
+    cabo + crate::mob_model::rotate(crate::math::Vec3::new(0.,0.,0.235),
+        BRACO_ESPADA_PITCH, BRACO_ESPADA_YAW, 0.)
 }
