@@ -2536,9 +2536,22 @@ impl App {
         if index != self.survival.inventory.selected {
             self.bow_draw.cancel();
             self.eating.cancel();
-            self.shield.cancel();
+            if self.shield.hand() != Some(crate::shield::ShieldHand::Off) {
+                self.shield.cancel();
+            }
         }
         self.survival.inventory.set_selected(index);
+    }
+
+    fn swap_secondary(&mut self) {
+        if self.survival.swap_offhand(&self.items) {
+            self.bow_draw.cancel();
+            self.eating.cancel();
+            self.shield.cancel();
+            self.drink = None;
+            self.viewmodel.trigger_equip();
+            self.audio.play(Sound::UiClick, 0.35);
+        }
     }
 
     fn held_stack(&self) -> Option<ItemStack> {
@@ -4330,15 +4343,14 @@ impl App {
         }
         // Interações com blocos e entidades têm prioridade. Na ausência
         // delas, clique inicia a puxada; repetição nunca dispara.
-        if self.held_stack().is_some_and(|s| s.item == crate::item::ITEM_BOW) {
-            if initial_click {
-                self.bow_draw.begin(&self.survival.inventory, self.survival.mode);
-            }
+        if self.held_stack().is_some_and(|s| s.item == crate::item::ITEM_BOW)
+            && (!initial_click || self.bow_draw.begin(&self.survival.inventory, self.survival.mode))
+        {
             return;
         }
         if self.held_stack().is_some_and(|s| s.item == crate::item::ITEM_SHIELD) {
             if initial_click {
-                self.shield.begin(&self.survival.inventory);
+                self.shield.begin_in_hand(&self.survival, crate::shield::ShieldHand::Main);
             }
             return;
         }
@@ -4364,17 +4376,18 @@ impl App {
         if initial_click && self.use_potion() {
             return;
         }
-        if initial_click && self.drink.is_none() {
-            self.eating.begin(&self.survival, &self.items);
+        if initial_click && self.drink.is_none()
+            && !self.eating.begin(&self.survival, &self.items)
+        {
+            // A secundária só recebe a ação que a principal não usou.
+            self.shield.begin_in_hand(&self.survival, crate::shield::ShieldHand::Off);
         }
     }
 
     fn try_shield_block(&mut self, incoming: Vec3, damage: f32) -> bool {
         if self.survival.is_dead() { return false; }
         let look = self.player.look_dir();
-        match self.shield.block_hit(
-            &mut self.survival.inventory, self.survival.mode, look, incoming, damage,
-        ) {
+        match self.shield.block_hit_in_hands(&mut self.survival, look, incoming, damage) {
             crate::shield::ShieldBlock::Miss => false,
             crate::shield::ShieldBlock::Blocked { broke } => {
                 self.audio.play(if broke { Sound::ShieldBreak } else { Sound::ShieldBlock }, 0.65);
@@ -6573,12 +6586,12 @@ impl App {
         self.tick_eating(dt);
         let drawing_bow = self.bow_draw.is_drawing();
         if self.mouse_right && self.grabbed && !self.ui_open && !self.survival.is_dead() {
-            self.shield.advance(&self.survival.inventory, dt);
+            self.shield.advance_hands(&self.survival, dt);
         } else {
             self.shield.cancel();
         }
         let using_held = drawing_bow || self.eating.is_active()
-            || self.shield.is_active(&self.survival.inventory);
+            || self.shield.is_active_in_hands(&self.survival);
         let (sy, cy) = self.player.yaw.sin_cos();
         let forward = Vec3::new(-sy, 0.0, -cy);
         let right = Vec3::new(cy, 0.0, -sy);
@@ -6949,7 +6962,7 @@ impl App {
         for &center in &outcome.creeper_explosions {
             self.creeper_blast(center);
         }
-        if self.shield.is_blocking(&self.survival.inventory) && !self.survival.is_dead() {
+        if self.shield.is_blocking_in_hands(&self.survival) && !self.survival.is_dead() {
             outcome.filter_player_strikes(|hit| self.try_shield_block(
                 hit.source - self.player.pos,
                 self.hostile_damage(hit.damage),
@@ -7894,7 +7907,9 @@ impl App {
         let (offset, rot) = self.viewmodel.transform();
         let bow_raise = if self.bow_draw.is_drawing() {
             0.10 + self.bow_draw.progress() * 0.12
-        } else if self.shield.is_active(&self.survival.inventory) {
+        } else if self.shield.hand() == Some(crate::shield::ShieldHand::Main)
+            && self.shield.is_active_in_hands(&self.survival)
+        {
             0.28
         } else if self.eating.is_active() {
             let frac = self.eating.progress();
@@ -8058,6 +8073,9 @@ impl App {
                 }
             }
         }
+        if let Some(stack) = self.survival.offhand() {
+            self.push_secondary_viewmodel(&mut out, stack, light);
+        }
         let _ = time;
         let uniforms = Uniforms {
             mvp: perspective(70f32.to_radians(), aspect, 0.05, 10.0),
@@ -8070,6 +8088,36 @@ impl App {
             anim_params: [0.0, 1.0, 0.0, 0.0],
         };
         (out, uniforms)
+    }
+
+    fn push_secondary_viewmodel(&self, out: &mut Vec<GpuVertex>, stack: ItemStack, light: [f32; 2]) {
+        let Some(def) = self.items.get(stack.item) else { return; };
+        let raised = self.shield.hand() == Some(crate::shield::ShieldHand::Off)
+            && self.shield.is_active_in_hands(&self.survival);
+        let pos = if raised { Vec3::new(-0.25, -0.26, -0.75) }
+                  else { Vec3::new(-0.51, -0.55, -0.96) };
+        if let Some(sprite) = crate::viewmodel::sprite_atlas().itens.get(&def.id) {
+            let tile = if stack.item == crate::item::ITEM_COMPASS {
+                u32::from(crate::compass::tile(self.compass_display_frame()))
+            } else {
+                sprite.camada
+            };
+            for quad in &sprite.malha {
+                for &i in &[0usize, 1, 2, 0, 2, 3] {
+                    let p = quad.corners[i];
+                    out.push(GpuVertex {
+                        position: [pos.x + p[0], pos.y + p[1], pos.z + p[2]],
+                        normal: quad.normal,
+                        color: [quad.shade, quad.shade, quad.shade, 1.0],
+                        uv: quad.uv[i], tile, light,
+                    });
+                }
+            }
+        } else {
+            // Cubo usa os tiles do atlas já montado.
+            push_box(out, pos, Vec3::new(-0.12, -0.12, -0.12), Vec3::new(0.12, 0.12, 0.12),
+                -0.32, def.tile, def.tile, [1.0; 3], light);
+        }
     }
 
     fn entity_vertices(&self, time: f32) -> Vec<GpuVertex> {
@@ -9158,6 +9206,10 @@ impl ApplicationHandler for App {
                                         self.eating.begin(&self.survival, &self.items);
                                     }
                                 }
+                                KeyCode::KeyH if !self.ui_open => self.swap_secondary(),
+                                KeyCode::KeyF if !self.ui_open && !self.survival.mode.is_creative() => {
+                                    self.swap_secondary();
+                                }
                                 KeyCode::KeyF => {
                                     if self.survival.mode.is_creative() {
                                         self.player.flying = !self.player.flying;
@@ -10057,6 +10109,13 @@ impl ApplicationHandler for App {
                             self.survival.experience.level,
                             self.start.elapsed().as_secs_f32(),
                         );
+                        if let Some(stack) = self.survival.offhand() {
+                            crate::hud::push_offhand_slot(
+                                &mut hud, aspect, self.slot_view(Some(stack)),
+                                self.shield.hand() == Some(crate::shield::ShieldHand::Off)
+                                    && self.shield.is_blocking_in_hands(&self.survival),
+                            );
+                        }
                         // Bolhas de ar quando a cabeça está submersa.
                         if self.player.in_water
                             && !self.survival.mode.is_creative()

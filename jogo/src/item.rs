@@ -1301,6 +1301,19 @@ impl ItemStack {
 }
 
 
+/// Regra comum dos slots persistidos fora do inventário legado.
+pub(crate) fn persistable_stack(stack: ItemStack, registry: &ItemRegistry) -> bool {
+    let Some(def) = registry.get(stack.item) else { return false; };
+    let durable = match stack.durability {
+        None => true, // preserva pilhas legadas sem desgaste explícito
+        Some(d) => stack.count == 1 && d > 0 && d < u16::MAX
+            && def.max_durability().is_some_and(|max| d <= max),
+    };
+    (1..=def.max_stack).contains(&stack.count)
+        && !stack.name.is_some_and(|name| name.is_empty())
+        && durable
+}
+
 /// Clique num slot solto qualquer (inventário, baú, grade, fornalha):
 /// mesma lógica clássica de pegar/largar/metade/fundir/trocar.
 /// Devolve a nova pilha do cursor.

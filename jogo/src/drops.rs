@@ -35,21 +35,7 @@ pub(crate) fn validate_archive(
         return Err(DropArchiveError::TooMany);
     }
     for record in records {
-        let stack = record.stack;
-        let Some(def) = registry.get(stack.item) else {
-            return Err(DropArchiveError::InvalidRecord);
-        };
-        let max_durability = def.max_durability();
-        let valid_durability = match stack.durability {
-            None => true, // compatível com pilhas sem desgaste explícito
-            Some(d) => stack.count == 1
-                && d > 0 && d < u16::MAX
-                && max_durability.is_some_and(|max| d <= max),
-        };
-        if stack.count == 0
-            || stack.count > def.max_stack
-            || stack.name.is_some_and(|name| name.is_empty())
-            || !valid_durability
+        if !crate::item::persistable_stack(record.stack, registry)
             || !ground_state_valid(record.pos, record.vel, record.age, record.pickup_delay)
         {
             return Err(DropArchiveError::InvalidRecord);

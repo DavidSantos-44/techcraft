@@ -2224,6 +2224,20 @@ impl SlotView {
     }
 }
 
+/// Slot extra independente da seleção da barra. Vazio não desenha.
+pub fn push_offhand_slot(verts: &mut Vec<HudVertex>, aspect: f32, view: SlotView, blocking: bool) {
+    if view.color.is_none() { return; }
+    let aspect = aspect.max(0.1);
+    let (left, bottom, width, height, gap) = hotbar_geometry(aspect);
+    let x = left - width - gap * 4.0;
+    if x < -0.99 { return; } // não sobrepõe slots em janela estreita
+    let rect = (x, bottom, x + width, bottom + height);
+    let frame = if blocking { SlotFrame::Selected }
+        else if view.enchanted { SlotFrame::Enchanted } else { SlotFrame::Normal };
+    push_slot_frame(verts, rect, aspect, frame, true, 0.0);
+    push_slot_contents(verts, rect, view, aspect);
+}
+
 /// Quantidade da pilha no canto do slot (fonte 5x11, alinhada à
 /// direita; `bottom_y` é a base dos dígitos).
 fn push_number(
