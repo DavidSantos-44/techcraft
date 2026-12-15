@@ -383,6 +383,10 @@ fn chicken_egg_delay(seed: u64) -> f64 {
 pub const MAX_HOSTILE: usize = 12;
 /// Além disso o mob some (despawn), como no clássico.
 pub const DESPAWN_DIST: f32 = 64.0;
+/// Atração simples de curral, limitada à vizinhança carregada.
+pub const FOOD_FOLLOW_RANGE: f32 = 8.0;
+pub const FOOD_FOLLOW_MAX_DY: f32 = 2.0;
+pub const FOOD_FOLLOW_STOP_DISTANCE: f32 = 1.4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MobState {
@@ -398,6 +402,8 @@ pub enum MobState {
     Sleep,
     /// Aldeão fugindo de hostil (ou de quem bateu nele).
     Flee,
+    /// Animal comum atraído por alimento; não equivale a alimentação.
+    FollowFood,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -920,7 +926,32 @@ pub fn update_mobs_weather(
     dt: f32,
     precipitating: bool,
 ) -> MobOutcome {
+    update_mobs_weather_with_food(
+        mobs, world, player_pos, player_targetable, sun_elevation, dt, precipitating, None,
+    )
+}
+
+/// Movimento do jogador com atração passiva por alimento na mão. O item é
+/// só uma indicação de estímulo: não consulta/gasta inventário nem altera
+/// idade, cooldown ou reprodução. Criativo depende do contexto de comida,
+/// não da flag que controla se hostis podem atacar.
+#[allow(clippy::too_many_arguments)]
+pub fn update_mobs_weather_with_food(
+    mobs: &mut Vec<Mob>,
+    world: &World,
+    player_pos: Vec3,
+    player_targetable: bool,
+    sun_elevation: f32,
+    dt: f32,
+    precipitating: bool,
+    held_food: Option<ItemId>,
+) -> MobOutcome {
     let dt = dt.min(0.05);
+    let held_food = held_food.filter(|&item| {
+        crate::breeding::is_livestock_food(item)
+            && player_pos.x.is_finite() && player_pos.y.is_finite() && player_pos.z.is_finite()
+            && world.is_resident(player_pos.block_pos())
+    });
     let mut outcome = MobOutcome::default();
     let is_day = sun_elevation > 0.02;
     // Retrato do passo para IA que olha os outros (fuga, golem, zumbi):
@@ -984,6 +1015,26 @@ pub fn update_mobs_weather(
 
         let to_player = player_pos - mob.pos;
         let dist_player = to_player.length();
+        let follow_food = held_food.is_some_and(|item| {
+            mob.eco_id.is_none()
+                && mob.health.is_finite()
+                && mob.hurt_timer <= 0.0
+                && mob.aggro_timer <= 0.0
+                && dist_player <= FOOD_FOLLOW_RANGE
+                && to_player.y.abs() <= FOOD_FOLLOW_MAX_DY
+                && crate::breeding::accepts_food(mob.kind, item)
+                && world.is_resident(mob.pos.block_pos())
+        });
+        if mob.state == MobState::FollowFood && !follow_food {
+            mob.state = MobState::Idle;
+            mob.think_timer = 0.5;
+            // Momentum de seguir não vira perseguição residual. Dano
+            // recente conserva seu próprio impulso.
+            if mob.hurt_timer <= 0.0 {
+                mob.vel.x = 0.0;
+                mob.vel.z = 0.0;
+            }
+        }
         if mob.farm_kept && !world.is_resident(mob.pos.block_pos()) {
             return true; // o curral não some quando seu chunk sai do streaming
         }
@@ -1036,7 +1087,20 @@ pub fn update_mobs_weather(
         // Alvo de golpe mob→mob decidido neste passo.
         let mut strike: Option<(u64, Vec3)> = None;
 
-        if mob.kind == MobKind::Villager {
+        if follow_food {
+            mob.state = MobState::FollowFood;
+            let (dir, horizontal) = toward(mob.pos, player_pos);
+            if horizontal > 0.001 {
+                mob.yaw = (-dir.x).atan2(-dir.z);
+            }
+            if horizontal > FOOD_FOLLOW_STOP_DISTANCE {
+                wish = dir;
+                speed_scale = 0.9;
+            } else {
+                mob.vel.x = 0.0;
+                mob.vel.z = 0.0;
+            }
+        } else if mob.kind == MobKind::Villager {
             if let Some(data) = mob.villager.as_mut() {
                 // Descanso das trocas (relógio + condição dia/estação).
                 let near_ws =
@@ -1414,7 +1478,9 @@ pub fn update_mobs_weather(
             move_aabb(world, mob.pos, mob.vel, def.half_width, def.height, dt, step_height);
         mob.pos = pos;
         mob.vel = vel;
-        if hit_wall && on_ground && wish.length() > 0.0 {
+        // Durante a atração não pule uma barreira ao bater nela: use a
+        // física existente para degraus e aguarde passagem desobstruída.
+        if hit_wall && on_ground && wish.length() > 0.0 && !follow_food {
             // Aldeão/golem abre porta fechada no caminho em vez de pular
             // contra ela (a casca alterna o bloco).
             let front = (mob.pos + wish * 0.9).block_pos();

@@ -290,9 +290,14 @@ fn colisao_um_e_meio_e_trilho_livre() {
         assert!(boxes.iter().all(|(_, max)| max[1] == 1.5), "{id:?}");
         assert!(shape_boxes(id).iter().all(|(_, max)| max[1] <= 1.0));
     }
-    // Portão aberto não barra a passagem com 1,5.
-    let open = collision_shape_boxes(gate_block(true, 0), [AIR; 4], [false; 4]);
-    assert!(open.iter().all(|(_, max)| max[1] <= 1.0));
+    for facing in 0..4 {
+        let id = gate_block(true, facing);
+        assert!(!shape_boxes(id).is_empty(), "a aba continua no modelo visual");
+        assert!(collision_shape_boxes(id, [AIR; 4], [false; 4]).is_empty());
+        let closed = collision_shape_boxes(gate_block(false, facing), [AIR; 4], [false; 4]);
+        assert!(!closed.is_empty());
+        assert!(closed.iter().all(|(_, max)| max[1] == 1.5));
+    }
     // Alçapão fino e trilho sem colisão no mundo.
     let trap = shape_boxes(trapdoor_block(false, false, 0));
     assert_eq!(trap, vec![([0.0, 0.0, 0.0], [1.0, 0.1875, 1.0])]);

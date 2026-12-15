@@ -58,10 +58,20 @@ pub fn accepts_food(kind: MobKind, item: ItemId) -> bool {
     }
 }
 
+const LIVESTOCK_KINDS: [MobKind; 5] = [
+    MobKind::Pig, MobKind::Sheep, MobKind::Rabbit, MobKind::Cow, MobKind::Chicken,
+];
+
+/// Prefiltro único para não sondar o chunk do jogador nem a atração em
+/// cada mob quando ele só está segurando um bloco, espada etc.
+pub fn is_livestock_food(item: ItemId) -> bool {
+    LIVESTOCK_KINDS.into_iter().any(|kind| accepts_food(kind, item))
+}
+
 fn live_livestock(mob: &Mob) -> bool {
     mob.health > 0.0
         && mob.eco_id.is_none()
-        && matches!(mob.kind, MobKind::Pig | MobKind::Sheep | MobKind::Rabbit | MobKind::Cow | MobKind::Chicken)
+        && LIVESTOCK_KINDS.contains(&mob.kind)
         && mob.pos.x.is_finite()
         && mob.pos.y.is_finite()
         && mob.pos.z.is_finite()

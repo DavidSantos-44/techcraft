@@ -527,7 +527,12 @@ pub fn collision_shape_boxes(
             })
             .collect();
     }
-    if let Some((false, _)) = gate_info(id) {
+    if let Some((open, _)) = gate_info(id) {
+        // As abas visuais giradas não são sólidas quando abertas.
+        // Com elas, um vão de bloco deixava 13/16, menor que uma vaca.
+        if open {
+            return Vec::new();
+        }
         return shape_boxes(id)
             .into_iter()
             .map(|(min, mut max)| {
