@@ -13,7 +13,8 @@
 //! - água atualiza a cada 0,25 s, lava a cada 1,5 s, com teto de
 //!   posições processadas por tick — lago grande não trava o frame.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::time::Instant;
 
 use crate::block::{
     fluid_block, fluid_info, fluid_max_level, is_fluid, water_breaks_plant, FluidKind, BlockId,
@@ -26,6 +27,14 @@ use crate::world::World;
 
 /// Teto de posições de fluido processadas por tick de jogo (0,05 s).
 pub const FLUID_BUDGET_PER_TICK: usize = 256;
+/// Orçamento de CPU do relight do fluido por frame (ms). O relight
+/// saiu do tick: religar todos os chunks alterados (+ vizinhos) de
+/// uma vez custava P95 de 24,33 ms no frame (veto do dot em
+/// c4de43d, 24,22 ms só de luz). Agora é fila em duas fases drenada
+/// neste orçamento — no mínimo um chunk-fase por chamada, para o
+/// backlog sempre andar — e a luz visível só muda na fase 2, sem
+/// escurecer a tela enquanto drena.
+pub const LIGHT_BUDGET_MS: f32 = 0.5;
 const WATER_DELAY_TICKS: u64 = 5; // 0,25 s
 const LAVA_DELAY_TICKS: u64 = 30; // 1,5 s
 
@@ -38,6 +47,18 @@ fn delay_ticks(kind: FluidKind) -> u64 {
     }
 }
 
+/// Grupo de chunks aguardando relight, em duas fases (ver
+/// `World::relight_chunk_phase1/phase2`): fase 1 calcula rascunho
+/// sem semear do próprio grupo (mata luz fantasma) sem tocar a luz
+/// visível; fase 2 grava o final semeando dos rascunhos.
+struct LightJob {
+    positions: Vec<ChunkPos>,
+    group: HashSet<ChunkPos>,
+    phase1: HashMap<ChunkPos, (Vec<u8>, Vec<u8>)>,
+    phase: u8,
+    next: usize,
+}
+
 #[derive(Default)]
 pub struct FluidSystem {
     queue: VecDeque<(IVec3, u64)>,
@@ -47,6 +68,11 @@ pub struct FluidSystem {
     /// Plantas quebradas pela água desde o último `take`: a casca
     /// transforma em drop com o loot existente (survival).
     broken_plants: Vec<(IVec3, BlockId)>,
+    /// Chunks cuja luz o fluido invalidou e ainda não entraram num
+    /// grupo de relight (deduplicados por `light_queued`).
+    light_pending: VecDeque<ChunkPos>,
+    light_queued: HashSet<ChunkPos>,
+    light_active: Option<LightJob>,
 }
 
 impl FluidSystem {
@@ -56,6 +82,102 @@ impl FluidSystem {
 
     pub fn pending(&self) -> usize {
         self.queue.len()
+    }
+
+    /// Backlog do relight em unidades chunk-fase (2 por chunk:
+    /// rascunho + final), incluindo o grupo em andamento. É o
+    /// número que diz se a luz está atrasando: com o orçamento por frame ele
+    /// tem que voltar a zero entre um espalhamento e outro.
+    pub fn light_backlog(&self) -> usize {
+        let active = self.light_active.as_ref().map_or(0, |job| {
+            let done = (job.phase as usize - 1) * job.positions.len() + job.next;
+            job.positions.len() * 2 - done
+        });
+        self.light_pending.len() * 2 + active
+    }
+
+    /// Drena o relight dentro do orçamento de tempo do frame.
+    /// `center` ordena o grupo do chunk mais perto do jogador para
+    /// o mais longe. Devolve os chunks cujo relight **terminou**
+    /// nesta chamada (para a casca pedir remesh com a luz nova).
+    pub fn process_light(&mut self, world: &mut World, center: Option<ChunkPos>) -> Vec<ChunkPos> {
+        let start = Instant::now();
+        let mut done = Vec::new();
+        loop {
+            done.extend(self.process_light_units(world, center, 1));
+            if self.light_backlog() == 0
+                || start.elapsed().as_secs_f32() * 1000.0 >= LIGHT_BUDGET_MS
+            {
+                break;
+            }
+        }
+        done
+    }
+
+    /// Igual a `process_light`, mas com teto determinístico de
+    /// unidades chunk-fase (medição/teste, sem relógio).
+    pub fn process_light_units(
+        &mut self,
+        world: &mut World,
+        center: Option<ChunkPos>,
+        max_units: usize,
+    ) -> Vec<ChunkPos> {
+        let mut done = Vec::new();
+        let mut units = 0;
+        while units < max_units {
+            if self.light_active.is_none() {
+                if self.light_pending.is_empty() {
+                    break;
+                }
+                let mut positions: Vec<ChunkPos> = self.light_pending.drain(..).collect();
+                self.light_queued.clear();
+                if let Some(c) = center {
+                    positions.sort_by_key(|p| p.dist2(c));
+                }
+                let group: HashSet<ChunkPos> = positions.iter().copied().collect();
+                self.light_active = Some(LightJob {
+                    positions,
+                    group,
+                    phase1: HashMap::new(),
+                    phase: 1,
+                    next: 0,
+                });
+            }
+            let job = self.light_active.as_mut().expect("grupo ativo");
+            if job.next >= job.positions.len() {
+                if job.phase == 1 {
+                    job.phase = 2;
+                    job.next = 0;
+                    continue;
+                }
+                done.extend(job.positions.iter().copied());
+                self.light_active = None;
+                continue;
+            }
+            let pos = job.positions[job.next];
+            job.next += 1;
+            units += 1;
+            if job.phase == 1 {
+                if let Some(result) = world.relight_chunk_phase1(pos, &job.group) {
+                    job.phase1.insert(pos, result);
+                }
+            } else {
+                world.relight_chunk_phase2(pos, &job.phase1);
+            }
+        }
+        done
+    }
+
+    /// Marca chunk (+ vizinhos residentes) para relight orçado.
+    /// Vizinho ausente não entra: ao carregar, a inserção religa a
+    /// área de qualquer jeito.
+    fn queue_light(&mut self, world: &World, pos: IVec3) {
+        let cp = ChunkPos::from_world(pos.x, pos.z);
+        for p in [cp, cp.offset(1, 0), cp.offset(-1, 0), cp.offset(0, 1), cp.offset(0, -1)] {
+            if world.contains_chunk(p) && self.light_queued.insert(p) {
+                self.light_pending.push_back(p);
+            }
+        }
     }
 
     /// Plantas que a água quebrou ao se espalhar (posição + bloco
@@ -264,20 +386,8 @@ impl FluidSystem {
                 self.queue.push_front(item);
             }
         }
-        // Religa uma vez só os chunks que mudaram (+ vizinhos), em vez
-        // de religar a cada célula espalhada.
-        if !changed.is_empty() {
-            let mut positions = Vec::new();
-            for pos in &changed {
-                let cp = crate::chunk::ChunkPos::from_world(pos.x, pos.z);
-                for p in [cp, cp.offset(1, 0), cp.offset(-1, 0), cp.offset(0, 1), cp.offset(0, -1)] {
-                    if !positions.contains(&p) {
-                        positions.push(p);
-                    }
-                }
-            }
-            world.relight_positions(&positions);
-        }
+        // Sem relight aqui: `set` enfileirou os chunks invalidados
+        // e a casca drena com orçamento por frame (`process_light`).
         changed
     }
 
@@ -295,6 +405,15 @@ impl FluidSystem {
             && matches!(fluid_info(id), Some((FluidKind::Water, _, _)))
         {
             self.broken_plants.push((pos, old));
+        }
+        // Só invalida luz quem muda a classe luminosa (opaco,
+        // emissão, atenuação): nível de água 1→2 é a mesma classe e
+        // religar por isso era a maior parte do custo síncrono.
+        let (old_def, new_def) = (world.registry.get(old), world.registry.get(id));
+        if (old_def.opaque, old_def.emission, old_def.light_attenuation)
+            != (new_def.opaque, new_def.emission, new_def.light_attenuation)
+        {
+            self.queue_light(world, pos);
         }
         world.set_block_quiet(pos, id);
         changed.push(pos);

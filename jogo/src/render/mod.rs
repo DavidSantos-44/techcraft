@@ -7047,6 +7047,20 @@ impl App {
                 self.redstone.notify(pos);
                 self.pop_unsupported(pos);
             }
+            // Relight do fluido fora do tick, com orçamento por
+            // frame: chunk que terminou pede remesh com a luz nova.
+            // Roda todo frame (não só com mudança) para o backlog
+            // drenar entre um espalhamento e outro.
+            let center = ChunkPos::from_world(
+                self.player.pos.x.floor() as i32,
+                self.player.pos.z.floor() as i32,
+            );
+            let mut fluids = std::mem::replace(&mut self.fluids, FluidSystem::new());
+            let relit = fluids.process_light(&mut self.world, Some(center));
+            self.fluids = fluids;
+            for pos in relit {
+                self.queue_chunk_and_neighbors(pos);
+            }
         }
         // Agricultura: random tick ao redor do jogador (principal e infernal,
         // onde a verruga cresce na areia de almas).
@@ -7244,6 +7258,7 @@ impl App {
             sections_total: self.last_draw.sections_total,
             quads_drawn: self.last_draw.quads_drawn,
             mesh_queue: self.mesh_queue.len() + self.mesh_ready.len(),
+            fluid_light_backlog: self.fluids.light_backlog(),
             mesh_in_flight: self.meshing.in_flight(),
             position: [pos.x, pos.y, pos.z],
             chunk: [chunk.x, chunk.z],

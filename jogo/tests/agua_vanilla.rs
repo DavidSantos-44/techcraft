@@ -1045,3 +1045,120 @@ fn escada_de_encosta_converge_e_seca_sem_residuo() {
         }
     }
 }
+
+#[test]
+fn relight_orcado_fora_do_tick_sem_escurecer_e_igual_ao_sincrono() {
+    // Dois mundos idênticos: um drena o relight orçado unidade a
+    // unidade, o outro religa tudo de uma vez (caminho antigo).
+    // O resultado final tem que ser idêntico célula a célula, e a
+    // fase 1 (rascunho) não pode escurecer a luz visível.
+    let build = || {
+        let mut world = flat_world();
+        // flat_world escreve quiet: religa a base para os dois
+        // mundos partirem da luz correta em todo chunk.
+        let base: Vec<ChunkPos> = (-2..=2)
+            .flat_map(|x| (-2..=2).map(move |z| ChunkPos::new(x, z)))
+            .collect();
+        world.relight_positions(&base);
+        let mut fluids = FluidSystem::new();
+        let source = IVec3::new(15, 41, 8); // borda de chunk
+        world.set_block(source, WATER);
+        fluids.notify(source);
+        run(&mut world, &mut fluids, 120);
+        (world, fluids)
+    };
+    let (mut orcado, mut fluids) = build();
+    let (mut sincrono, _f) = build();
+    assert!(fluids.light_backlog() > 0, "tick não religou síncrono");
+    let antes: Vec<(u8, u8)> = (0..32)
+        .flat_map(|x| (38..45).map(move |y| (x, y)))
+        .map(|(x, y)| orcado.get_light(IVec3::new(x, y, 8)))
+        .collect();
+    // Uma unidade = fase 1 de um chunk: luz visível intacta.
+    fluids.process_light_units(&mut orcado, None, 1);
+    let depois_fase1: Vec<(u8, u8)> = (0..32)
+        .flat_map(|x| (38..45).map(move |y| (x, y)))
+        .map(|(x, y)| orcado.get_light(IVec3::new(x, y, 8)))
+        .collect();
+    assert_eq!(antes, depois_fase1, "fase 1 escureceu a tela");
+    // Drena o resto unidade a unidade: backlog só desce.
+    let mut anterior = fluids.light_backlog();
+    while fluids.light_backlog() > 0 {
+        fluids.process_light_units(&mut orcado, None, 1);
+        assert!(fluids.light_backlog() < anterior, "backlog não drenou");
+        anterior = fluids.light_backlog();
+    }
+    let positions: Vec<ChunkPos> = (-2..=2)
+        .flat_map(|x| (-2..=2).map(move |z| ChunkPos::new(x, z)))
+        .collect();
+    sincrono.relight_positions(&positions);
+    for x in -16..32 {
+        for y in 38..48 {
+            for z in -8..24 {
+                assert_eq!(
+                    orcado.get_light(IVec3::new(x, y, z)),
+                    sincrono.get_light(IVec3::new(x, y, z)),
+                    "luz diverge em ({x},{y},{z})"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn mudanca_so_de_nivel_nao_invalida_luz() {
+    // Nível 2 -> 1 é a mesma classe luminosa: nenhum relight.
+    let mut world = flat_world();
+    let mut fluids = FluidSystem::new();
+    world.set_block(IVec3::new(8, 41, 8), WATER);
+    let cell = IVec3::new(9, 41, 8);
+    world.set_block_quiet(cell, fluid_block(FluidKind::Water, 2, false));
+    fluids.notify(cell);
+    run(&mut world, &mut fluids, 2);
+    assert_eq!(level(&world, cell), Some(1));
+    assert_eq!(fluids.light_backlog(), 0, "nível não religa");
+}
+
+#[test]
+#[ignore = "medição manual: cargo test --release -- --ignored --nocapture"]
+fn medicao_backlog_relight_encosta() {
+    // Encosta da regressão anterior: mede backlog gerado, custo por
+    // chamada orçada (process_light) e frames para drenar.
+    let mut world = World::new(7);
+    for x in -8..56 {
+        let top = 46 - (x.clamp(0, 24) / 4);
+        for z in -8..8 {
+            world.set_block_quiet(IVec3::new(x, 37, z), STONE);
+            for y in 38..=top {
+                world.set_block_quiet(IVec3::new(x, y, z), STONE);
+            }
+        }
+    }
+    let mut fluids = FluidSystem::new();
+    let source = IVec3::new(0, 47, 0);
+    world.set_block(source, WATER);
+    fluids.notify(source);
+    let mut max_backlog = 0usize;
+    let mut frames = 0usize;
+    let mut worst_call_ms = 0.0f32;
+    let mut total_light_ms = 0.0f32;
+    for _ in 0..600 {
+        fluids.tick(&mut world, 0.05);
+        max_backlog = max_backlog.max(fluids.light_backlog());
+        // 3 frames por tick de jogo (60 fps): drena como a casca.
+        for _ in 0..3 {
+            let t = std::time::Instant::now();
+            fluids.process_light(&mut world, Some(ChunkPos::new(0, 0)));
+            let ms = t.elapsed().as_secs_f32() * 1000.0;
+            worst_call_ms = worst_call_ms.max(ms);
+            total_light_ms += ms;
+            frames += 1;
+        }
+    }
+    println!(
+        "encosta: backlog_max={max_backlog} unidades, pior chamada={worst_call_ms:.2} ms, \
+         luz total={total_light_ms:.1} ms em {frames} frames, backlog final={}",
+        fluids.light_backlog()
+    );
+    assert_eq!(fluids.light_backlog(), 0, "backlog drenou");
+}

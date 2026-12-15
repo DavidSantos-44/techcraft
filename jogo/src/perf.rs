@@ -471,6 +471,8 @@ pub struct DebugInfo {
     pub quads_drawn: usize,
     pub mesh_queue: usize,
     pub mesh_in_flight: usize,
+    /// Backlog do relight orçado do fluido (unidades chunk-fase).
+    pub fluid_light_backlog: usize,
     pub position: [f32; 3],
     pub chunk: [i32; 2],
     pub biome: String,
@@ -523,7 +525,10 @@ impl DebugInfo {
                 "SECOES {}/{}  QUADS {}",
                 self.sections_drawn, self.sections_total, self.quads_drawn
             ),
-            format!("MESH FILA {}  EM VOO {}", self.mesh_queue, self.mesh_in_flight),
+            format!(
+                "MESH FILA {}  EM VOO {}  LUZ FLUIDO FILA {}",
+                self.mesh_queue, self.mesh_in_flight, self.fluid_light_backlog
+            ),
             format!(
                 "SOMBRA {} SECOES {} QUADS  HUD {} ENT {}",
                 self.shadow_sections, self.shadow_quads, self.hud_vertices, self.entity_vertices

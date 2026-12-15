@@ -1,6 +1,6 @@
 //! Mundo: conjunto de chunks + acesso por coordenada de mundo.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::block::{BlockId, BlockRegistry, AIR};
 use crate::chunk::{Chunk, ChunkPos, CHUNK_SIZE, WORLD_HEIGHT};
@@ -108,23 +108,114 @@ impl World {
     /// Recalcula a luz de um chunk (se existir), semeando das bordas dos
     /// vizinhos já carregados. Vizinho ausente não semeia nada.
     pub fn relight_chunk(&mut self, pos: ChunkPos) {
+        self.relight_chunk_inner(pos, None, None);
+    }
+
+    /// Fase 1 do relight orçado de um grupo (fluido): recalcula o chunk
+    /// semeando só de fora do grupo e devolve o resultado em rascunho,
+    /// **sem tocar a luz visível** — a fase 1 é mais escura por
+    /// construção (vizinho do grupo não semeia), e expô-la por vários
+    /// frames escureceria a tela enquanto o orçamento drena. Quem
+    /// chama guarda o rascunho e aplica na fase 2.
+    pub fn relight_chunk_phase1(
+        &mut self,
+        pos: ChunkPos,
+        group: &HashSet<ChunkPos>,
+    ) -> Option<(Vec<u8>, Vec<u8>)> {
+        self.relight_chunk_phase1_inner(pos, group, true)
+    }
+
+    fn relight_chunk_phase1_inner(
+        &mut self,
+        pos: ChunkPos,
+        group: &HashSet<ChunkPos>,
+        restore_visible: bool,
+    ) -> Option<(Vec<u8>, Vec<u8>)> {
+        if !self.chunks.contains_key(&pos) {
+            return None;
+        }
+        let old = restore_visible.then(|| {
+            let chunk = &self.chunks[&pos];
+            (chunk.sky_light().to_vec(), chunk.block_light().to_vec())
+        });
+        self.relight_chunk_inner(pos, Some(group), None);
+        let chunk = self.chunks.get_mut(&pos)?;
+        let result = (chunk.sky_light().to_vec(), chunk.block_light().to_vec());
+        if let Some((old_sky, old_block)) = old {
+            chunk.sky_light_mut().copy_from_slice(&old_sky);
+            chunk.block_light_mut().copy_from_slice(&old_block);
+        }
+        Some(result)
+    }
+
+    /// Fase 2 do relight orçado: recalcula o chunk semeando das bordas
+    /// com os rascunhos da fase 1 dos vizinhos do grupo (e da luz atual
+    /// fora dele) e grava o resultado final na luz visível. Semear da
+    /// fase 1 basta: luz legítima de dentro do grupo já está no
+    /// rascunho do vizinho, e luz fantasma foi apagada lá.
+    pub fn relight_chunk_phase2(
+        &mut self,
+        pos: ChunkPos,
+        phase1: &HashMap<ChunkPos, (Vec<u8>, Vec<u8>)>,
+    ) {
+        self.relight_chunk_inner(pos, None, Some(phase1));
+    }
+
+    fn relight_chunk_inner(
+        &mut self,
+        pos: ChunkPos,
+        excluded: Option<&HashSet<ChunkPos>>,
+        phase1: Option<&HashMap<ChunkPos, (Vec<u8>, Vec<u8>)>>,
+    ) {
         let Some(mut chunk) = self.chunks.remove(&pos) else { return };
         let registry = &self.registry;
-        let chunks = &self.chunks;
+        // Vizinhos resolvidos uma vez: a borda chama a closure ~15 mil
+        // vezes por chunk e lookup de HashMap por chamada era a maior
+        // parte do custo do relight (unidade indivisível do orçamento).
+        // Direções: 0=+X, 1=-X, 2=+Z, 3=-Z.
+        let dirs = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+        let neighbors: [Option<&Chunk>; 4] =
+            dirs.map(|(dx, dz)| self.chunks.get(&pos.offset(dx, dz)));
+        let neighbor_excluded: [bool; 4] = dirs.map(|(dx, dz)| {
+            excluded.is_some_and(|g| g.contains(&pos.offset(dx, dz)))
+        });
+        let neighbor_phase1: [Option<&(Vec<u8>, Vec<u8>)>; 4] = dirs.map(|(dx, dz)| {
+            phase1.and_then(|m| m.get(&pos.offset(dx, dz)))
+        });
+        let ambient = self.dimension.ambient_sky_light();
         light::compute_chunk_light_ambient(&mut chunk, registry, |p| {
             if !(0..WORLD_HEIGHT).contains(&p.y) {
                 return (AIR, 0, 0);
             }
             let cp = ChunkPos::from_world(p.x, p.z);
-            match chunks.get(&cp) {
+            let dir = match (cp.x - pos.x, cp.z - pos.z) {
+                (1, 0) => 0,
+                (-1, 0) => 1,
+                (0, 1) => 2,
+                (0, -1) => 3,
+                // Próprio chunk (camadas extremas) ou diagonal: sem
+                // semente, como quando o chunk está fora do mapa.
+                _ => return (AIR, ambient.unwrap_or(0), 0),
+            };
+            if neighbor_excluded[dir] {
+                return (AIR, ambient.unwrap_or(0), 0);
+            }
+            match neighbors[dir] {
                 Some(c) => {
                     let (lx, lz) = (p.x.rem_euclid(CHUNK_SIZE), p.z.rem_euclid(CHUNK_SIZE));
-                    let (sky, block) = c.light(lx, p.y, lz);
+                    let (sky, block) = match neighbor_phase1[dir] {
+                        Some((sky_arr, block_arr)) => {
+                            let i = (p.y * CHUNK_SIZE * CHUNK_SIZE + lz * CHUNK_SIZE + lx)
+                                as usize;
+                            (sky_arr[i], block_arr[i])
+                        }
+                        None => c.light(lx, p.y, lz),
+                    };
                     (c.get(lx, p.y, lz), sky, block)
                 }
-                None => (AIR, self.dimension.ambient_sky_light().unwrap_or(0), 0),
+                None => (AIR, ambient.unwrap_or(0), 0),
             }
-        }, self.dimension.ambient_sky_light());
+        }, ambient);
         self.chunks.insert(pos, chunk);
     }
 
@@ -143,36 +234,15 @@ impl World {
                 set.push(pos);
             }
         }
-        // Fase 1: tira todos do mapa para a borda só enxergar o exterior.
-        let mut taken: Vec<Chunk> = set
-            .iter()
-            .filter_map(|pos| self.chunks.remove(pos))
-            .collect();
-        for chunk in &mut taken {
-            let registry = &self.registry;
-            let chunks = &self.chunks;
-            light::compute_chunk_light_ambient(chunk, registry, |p| {
-                if !(0..WORLD_HEIGHT).contains(&p.y) {
-                    return (AIR, 0, 0);
-                }
-                let cp = ChunkPos::from_world(p.x, p.z);
-                match chunks.get(&cp) {
-                    Some(c) => {
-                        let (lx, lz) =
-                            (p.x.rem_euclid(CHUNK_SIZE), p.z.rem_euclid(CHUNK_SIZE));
-                        let (sky, block) = c.light(lx, p.y, lz);
-                        (c.get(lx, p.y, lz), sky, block)
-                    }
-                    None => (AIR, self.dimension.ambient_sky_light().unwrap_or(0), 0),
-                }
-            }, self.dimension.ambient_sky_light());
+        let group: HashSet<ChunkPos> = set.iter().copied().collect();
+        let mut phase1 = HashMap::new();
+        for &pos in &set {
+            if let Some(result) = self.relight_chunk_phase1_inner(pos, &group, false) {
+                phase1.insert(pos, result);
+            }
         }
-        for chunk in taken {
-            self.chunks.insert(chunk.pos, chunk);
-        }
-        // Fase 2: agora a borda enxerga os vizinhos já recalculados.
         for pos in set {
-            self.relight_chunk(pos);
+            self.relight_chunk_phase2(pos, &phase1);
         }
     }
 
