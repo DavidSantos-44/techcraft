@@ -11,7 +11,7 @@
 use crate::alchemy::{EffectKind, EffectSet};
 use crate::block::{door_info, GRASS, VOID_STONE};
 use crate::endgame::{infernal_fortress_center, Projectile, ProjectileKind};
-use crate::village::{tick_restock, Poi, PoiKind, Profession, VillagerData};
+use crate::village::{tick_restock_when, Poi, PoiKind, Profession, VillagerData};
 use crate::dimension::Dimension;
 use crate::item::{
     ItemId, ItemRegistry, ItemStack, ITEM_GOLD_NUGGET, ITEM_RAW_MUTTON, ITEM_RAW_PORK,
@@ -1310,9 +1310,12 @@ pub fn update_mobs_weather_with_plate_probe(
         } else if mob.kind == MobKind::Villager {
             if let Some(data) = mob.villager.as_mut() {
                 // Descanso das trocas (relógio + condição dia/estação).
-                let near_ws =
-                    (block_center(data.workstation) - mob.pos).length() < 4.5;
-                tick_restock(data, dt, near_ws, is_day);
+                let pos = mob.pos;
+                tick_restock_when(data, dt, is_day, |work| {
+                    work.profession.is_some_and(|profession|
+                        (block_center(work.workstation) - pos).length() < 4.5
+                            && world.get_block(work.workstation) == profession.workstation())
+                });
                 // Reserva de POI expira (v13): vaga volta para outro.
                 if data.poi_timer > 0.0 {
                     data.poi_timer -= dt;

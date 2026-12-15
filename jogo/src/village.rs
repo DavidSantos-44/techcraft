@@ -602,10 +602,21 @@ pub fn tick_restock(
     near_workstation: bool,
     is_day: bool,
 ) -> bool {
+    tick_restock_when(data, dt, is_day, |_| near_workstation)
+}
+
+/// Só consulta o bloco de trabalho se existe estoque a repor.
+pub(crate) fn tick_restock_when(
+    data: &mut VillagerData,
+    dt: f32,
+    is_day: bool,
+    at_workstation: impl FnOnce(&VillagerData) -> bool,
+) -> bool {
     if data.uses.iter().all(|u| *u == 0) {
         data.restock_timer = 0.0;
         return false;
     }
+    let near_workstation = at_workstation(data);
     if data.restock_timer > 0.0 {
         let speed = if near_workstation { 1.5 } else { 1.0 };
         data.restock_timer = (data.restock_timer - dt.max(0.0) * speed).max(0.0);
