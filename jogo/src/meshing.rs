@@ -1302,10 +1302,26 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                     push_rail(&mut mesh, [ox + x, y, oz + z], shape, id, light);
                     continue;
                 }
-                for (min, max) in boxes {
-                    push_shape_box(
+                let seam_boxes = (crate::block::stairs_info(id).is_some() || crate::block::slab_info(id).is_some())
+                    .then_some(boxes.as_slice());
+                for &(mut min, mut max) in &boxes {
+                    // O tile recortado da lanterna não chega sozinho ao
+                    // poste. Modele o apoio opaco apenas no fallback:
+                    // modelos locais já saíram pelo caminho de quads.
+                    if matches!(id, crate::block::LANTERN | crate::block::LANTERN_HANGING) {
+                        let (a,b) = if id == crate::block::LANTERN {
+                            min[1] = 3.0 / 16.0;
+                            ([0.375,0.,0.375], [0.625,min[1],0.625])
+                        } else {
+                            max[1] = 13.0 / 16.0;
+                            ([0.4375,max[1],0.4375],[0.5625,1.,0.5625])
+                        };
+                        push_shape_box_with_tile(&mut mesh,registry,id,[ox+x,y,oz+z],a,b,
+                            light,shape_tint,get,Some(crate::texture::TILE_IRON_BLOCK),None);
+                    }
+                    push_shape_box_with_tile(
                         &mut mesh, registry, id, [ox + x, y, oz + z], min, max, light,
-                        shape_tint, get,
+                        shape_tint, get, None, seam_boxes,
                     );
                 }
             }
@@ -1584,6 +1600,15 @@ fn push_shape_box<F: Fn([i32; 3]) -> BlockId>(
     biome_tint: [u8; 3],
     get_local: &F,
 ) {
+    push_shape_box_with_tile(mesh,registry,id,cell,min,max,light,biome_tint,get_local,None,None);
+}
+
+fn push_shape_box_with_tile<F: Fn([i32; 3]) -> BlockId>(
+    mesh: &mut Mesh, registry: &BlockRegistry, id: BlockId, cell: [i32;3],
+    min: [f32;3], max: [f32;3], light: [f32;2], biome_tint: [u8;3],
+    get_local: &F, tile_override: Option<u16>,
+    seam_boxes: Option<&[([f32;3],[f32;3])]>,
+) {
     let def = registry.get(id);
     // (normal, cantos locais em ordem, eixo, sinal). A ordem dos
     // cantos é anti-horária vista de FORA da caixa (front-face CCW do
@@ -1677,11 +1702,19 @@ fn push_shape_box<F: Fn([i32; 3]) -> BlockId>(
                 }
                 continue;
             }
-            if nid == id || registry.get(nid).opaque {
+            // Mesmo ID tem as mesmas caixas. Reaproveite as que já
+            // lemos nesta célula: nenhuma alocação extra por face.
+            let same_shape_covers = nid == id && seam_boxes.map_or(true, |boxes| {
+                boxes.iter().any(|(a,b)| {
+                    (if sign > 0 { a[axis] == 0.0 } else { b[axis] == 1.0 })
+                        && (0..3).filter(|&i| i != axis).all(|i| a[i] <= min[i] && b[i] >= max[i])
+                })
+            });
+            if same_shape_covers || registry.get(nid).opaque {
                 continue;
             }
         }
-        let mut tile = def.face_tile(if axis == 1 { sign } else { 0 }) as u32;
+        let mut tile = tile_override.unwrap_or_else(|| def.face_tile(if axis == 1 { sign } else { 0 })) as u32;
         if axis == 0 && sign < 0 && crate::block::cake_bites(id).is_some_and(|n| n > 0) {
             tile = crate::texture::TILE_CAKE_INNER as u32;
         }
