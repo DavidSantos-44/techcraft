@@ -1059,6 +1059,11 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                 if id.is_air() {
                     continue;
                 }
+                if let Some(facing)=crate::block::ladder_facing(id) {
+                    let (sky,block)=light_at([x,y,z]);
+                    push_ladder(&mut mesh,[ox+x,y,oz+z],facing,[light_curve(sky),light_curve(block)]);
+                    continue;
+                }
                 let track_shape = is_rail(id).then(|| rail_shape_at(&get, [x, y, z]));
                 if let Some(shape @ RailShape::Ascending(_)) = track_shape {
                     // Rampa usa a textura do atlas, nunca a geometria plana importada.
@@ -1885,6 +1890,31 @@ fn push_quad(
 /// reto ou de curva com o UV girado para casar com os vizinhos.
 /// O tile reto corre norte-sul; o de curva dobra do norte para o
 /// leste (canto nordeste) e gira daí.
+fn push_ladder(mesh:&mut Mesh,cell:[i32;3],facing:u8,light:[f32;2]) {
+    let (a,b)=crate::block::ladder_bounds(facing);
+    let (dx,dz)=facing_offset(facing);
+    // Lâmina na face externa da caixa de seleção. Ambos os lados
+    // usam recorte alfa, sem cubo opaco e sem a face de apoio.
+    let corners=if dx!=0 {
+        let x=if dx>0{b[0]}else{a[0]};
+        [[x,0.,0.],[x,1.,0.],[x,1.,1.],[x,0.,1.]]
+    }else{
+        let z=if dz>0{b[2]}else{a[2]};
+        [[0.,0.,z],[0.,1.,z],[1.,1.,z],[1.,0.,z]]
+    };
+    let uv=[[0.,1.],[0.,0.],[1.,0.],[1.,1.]];
+    let base=mesh.vertices.len() as u32;
+    let origin=[cell[0] as f32,cell[1] as f32,cell[2] as f32];
+    for (p,uv) in corners.into_iter().zip(uv) {
+        mesh.vertices.push(Vertex{
+            position:[origin[0]+p[0],origin[1]+p[1],origin[2]+p[2]],
+            normal:[dx as f32,0.,dz as f32],color:[1.;4],uv,
+            tile:crate::texture::TILE_LADDER as u32,light,
+        });
+    }
+    mesh.indices.extend([0,1,2,0,2,3,0,2,1,0,3,2].into_iter().map(|idx|base+idx));
+}
+
 fn push_rail(mesh: &mut Mesh, cell: [i32; 3], shape: RailShape, id: BlockId, light: [f32; 2]) {
     let (tile, turns) = match shape {
         RailShape::NorthSouth => (crate::texture::TILE_RAIL, 0),

@@ -58,6 +58,7 @@ impl App {
         self.player.vel = Vec3::ZERO;
         self.player.knockback = Vec3::ZERO;
         self.player.on_ground = false;
+        self.player.on_ladder = false;
         self.player.sprinting = false;
         self.player.flying = false;
         self.player.gliding = false;

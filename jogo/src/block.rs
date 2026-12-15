@@ -368,6 +368,32 @@ pub const ACTIVATOR_RAIL_OFF: BlockId = BlockId(291);
 pub const ACTIVATOR_RAIL_ON: BlockId = BlockId(292);
 pub const BEETROOT_0: BlockId = BlockId(293);
 pub const BEETROOT_LAST: BlockId = BlockId(296);
+pub const LADDER_NORTH: BlockId = BlockId(297);
+pub const LADDER_SOUTH: BlockId = BlockId(298);
+pub const LADDER_EAST: BlockId = BlockId(299);
+pub const LADDER_WEST: BlockId = BlockId(300);
+
+/// Direção de frente da escada (para fora da parede).
+pub fn ladder_facing(id: BlockId) -> Option<u8> {
+    (LADDER_NORTH.0..=LADDER_WEST.0).contains(&id.0)
+        .then(|| (id.0-LADDER_NORTH.0) as u8)
+}
+
+pub fn ladder_block(facing: u8) -> Option<BlockId> {
+    (facing < 4).then(|| BlockId(LADDER_NORTH.0+u16::from(facing)))
+}
+
+pub fn ladder_bounds(facing: u8) -> ([f32;3],[f32;3]) {
+    let mut min=[0.,0.,0.];
+    let mut max=[1.,1.,1.];
+    match facing {
+        0 => min[2]=0.875,
+        1 => max[2]=0.125,
+        2 => max[0]=0.125,
+        _ => min[0]=0.875,
+    }
+    (min,max)
+}
 
 pub const fn activator_rail_state(id: BlockId) -> Option<bool> {
     match id.0 {
@@ -1351,6 +1377,9 @@ pub fn shape_boxes(id: BlockId) -> Vec<([f32; 3], [f32; 3])> {
     if id == LANTERN_HANGING {
         return vec![([0.3125, 0.375, 0.3125], [0.6875, 1.0, 0.6875])];
     }
+    if let Some(facing) = ladder_facing(id) {
+        return vec![ladder_bounds(facing)]; // seleção; não sólida
+    }
     if is_rail(id) {
         // Lâmina no chão; sem colisão (solid=false no registro).
         return vec![([0.0, 0.0, 0.0], [1.0, 0.0625, 1.0])];
@@ -1457,6 +1486,7 @@ pub fn is_full_cube(id: BlockId) -> bool {
         | 285..=286 // caldeirão parcial
         | 287..=292 // trilhos especiais
         | 293..=296 // beterraba
+        | 297..=300 // escada de mão
         | 214..=227 // grama alta, flor, culturas
         | 229       // crânio de wither
         | 243..=278 // cerca, muro, portão, alçapão, lanterna, trilho, bolo
@@ -2584,6 +2614,11 @@ impl BlockRegistry {
         for stage in 0..4u16 {
             let name=if stage==3{"beterraba madura"}else{"beterraba em crescimento"};
             add(plant(name, [0.46,0.54,0.26], tex::TILE_BEETROOT_CROP_0+stage,it::ITEM_BEETROOT_SEEDS,1));
+        }
+
+        for _ in 0..4 {
+            add(custom("escada de mao", [0.63, 0.45, 0.24], tex::TILE_LADDER, false)
+                .hardness(0.4).tool(ToolKind::Axe,0).drop(it::ITEM_LADDER,1,1));
         }
 
         r

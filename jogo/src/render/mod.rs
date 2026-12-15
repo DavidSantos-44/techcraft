@@ -2965,8 +2965,21 @@ impl App {
         true
     }
 
+    fn prune_ladder_support(&mut self, edited: IVec3) {
+        let removed = crate::building::prune_ladders_at_support(&mut self.world, edited);
+        for pos in removed {
+            self.queue_affected(pos);
+            self.fluids.notify(pos);
+            if self.survival.mode == GameMode::Survival {
+                let ladder = ItemStack::new(&self.items,crate::item::ITEM_LADDER,1);
+                self.drops.push(DroppedItem::from_block(ladder,pos));
+            }
+        }
+    }
+
     /// Planta/tocha que perdeu o apoio cai como item.
     fn pop_unsupported(&mut self, below: IVec3) {
+        self.prune_ladder_support(below);
         // Lanterna pendurada no bloco que quebrou: cai junto.
         let hanging = IVec3::new(below.x, below.y - 1, below.z);
         if self.world.get_block(hanging) == crate::block::LANTERN_HANGING
@@ -4099,6 +4112,17 @@ impl App {
                 Some(ITEM_NETHER_WART) => hit.id == crate::block::SOUL_SAND,
                 _ => false,
             };
+            if initial_click && held_item == Some(crate::item::ITEM_LADDER) {
+                if let Some(pos) = crate::building::place_ladder(&mut self.world,hit.block,hit.normal) {
+                    self.queue_affected(pos);
+                    self.fluids.notify(pos);
+                    self.play_at_block(Sound::BlockPlace(crate::audio::Material::Wood),pos);
+                    if self.survival.mode == GameMode::Survival {
+                        self.survival.inventory.consume_from(self.survival.inventory.selected,1);
+                    }
+                }
+                return;
+            }
             if planting {
                 let pos = IVec3::new(hit.block.x, hit.block.y + 1, hit.block.z);
                 let planted = if held_item == Some(ITEM_SEEDS) {
@@ -6034,6 +6058,7 @@ impl App {
             self.queue_affected(*pos);
             self.redstone.notify(*pos);
             self.fluids.notify(*pos);
+            self.prune_ladder_support(*pos);
         }
         let center_pos = Vec3::new(
             center.x as f32 + 0.5,
@@ -6808,8 +6833,8 @@ impl App {
         }
 
         // Dano de queda: acompanha o pico desde que saiu do chão.
-        // Cair na água não machuca (e reseta o pico).
-        if self.player.in_water {
+        // Água ou agarrar uma escada interrompe a queda.
+        if self.player.in_water || self.player.on_ladder {
             self.fall_peak_y = self.player.pos.y;
         }
         if self.player.on_ground {
@@ -7508,6 +7533,9 @@ impl App {
                 if self.world.get_block(pos) == crate::block::POWERED_RAIL_ON {
                     self.carts.wake_powered_rail(pos);
                 }
+            }
+            for &pos in &changed {
+                self.prune_ladder_support(pos);
             }
             self.queue_affected_many(&changed);
         }

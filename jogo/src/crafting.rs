@@ -181,6 +181,7 @@ pub fn recipes() -> Vec<Recipe> {
             vec![crate::item::ITEM_BEETROOT; 6].into_iter().chain([crate::item::ITEM_BOWL]).collect(),
             crate::item::ITEM_BEETROOT_SOUP, 1,
         ),
+        Recipe::shaped("escada de mao", &[&[s, n, s], &[s, s, s], &[s, n, s]], crate::item::ITEM_LADDER, 3),
         Recipe::shaped("tigelas", &[&[p, n, p], &[n, p, n]], crate::item::ITEM_BOWL, 4),
         Recipe::shapeless(
             "ensopado de cogumelos",
