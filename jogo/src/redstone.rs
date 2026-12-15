@@ -7,8 +7,8 @@
 //! - fio recebe o maior entre fonte vizinha (15) e fio vizinho − 1,
 //!   inclusive fio um degrau acima/abaixo na diagonal (escadinha);
 //! - lâmpada/pistão ligam se algum vizinho emite > 0;
-//! - sem potência forte/fraca em bloco opaco e sem a tocha desligar por
-//!   bloco energizado (porta NOT) nesta fase — a tocha é fonte constante.
+//! - condução por um cubo opaco: repetidor é forte, pó é fraco;
+//! - sem face de fixação para alavanca/tocha nem porta NOT nesta fase.
 //!
 //! Atualização localizada por fila com orçamento por tick: editar um
 //! bloco enfileira ele e os vizinhos; cada posição recalcula a partir dos
@@ -68,6 +68,7 @@ fn repeater_input(world: &World, pos: IVec3, state: RepeaterState) -> bool {
     let source = IVec3::new(pos.x - dx, pos.y, pos.z - dz);
     let id = world.get_block(source);
     is_source_on(id) || wire_power(id).unwrap_or(0) > 0 || repeater_outputs_to(id, source, pos)
+        || conductor(world, id) && solid_power(world, source, true) > 0
 }
 
 /// Mesmo teste de lock para mundo vivo e captura de malha.
@@ -85,6 +86,60 @@ pub fn repeater_locked(world: &World, pos: IVec3) -> bool {
     repeater_locked_at(|p| world.get_block(p), pos)
 }
 
+fn conductor(world: &World, id: BlockId) -> bool {
+    let def = world.registry.get(id);
+    def.solid && def.opaque && crate::block::is_full_cube(id) && !can_read_redstone(id)
+}
+
+fn connected_wire_side(world: &World, pos: IVec3, facing: u8) -> bool {
+    let (dx, dz) = facing_offset(facing);
+    let id = world.get_block(IVec3::new(pos.x + dx, pos.y, pos.z + dz));
+    if let Some(rep) = repeater_state(id) {
+        return rep.facing / 2 == facing / 2;
+    }
+    is_wire(id) || matches!(id, LEVER_OFF | LEVER_ON | BUTTON_OFF | BUTTON_ON |
+        REDSTONE_TORCH_ON | crate::block::REDSTONE_TORCH_OFF)
+        || detector_rail_state(id).is_some()
+}
+
+fn wire_feeds_conductor(world: &World, source: IVec3, solid: IVec3) -> bool {
+    if source.y != solid.y {
+        return source.y == solid.y + 1;
+    }
+    let side = match (solid.x - source.x, solid.z - source.z) {
+        (0,-1) => 0, (0,1) => 1, (1,0) => 2, (-1,0) => 3, _ => return false,
+    };
+    // O pó isolado usa a cruz padrão. A linha reta completa sua ponta
+    // oposta; se há ligação perpendicular, exige braço explícito aqui.
+    connected_wire_side(world, source, side)
+        || !(connected_wire_side(world, source, side ^ 2)
+            || connected_wire_side(world, source, side ^ 3))
+}
+
+fn solid_power(world: &World, pos: IVec3, allow_weak: bool) -> u8 {
+    let mut best = 0;
+    for (dx, dy, dz) in NEIGHBORS {
+        if dy != 0 && (!allow_weak || dy < 0) { continue; }
+        let n = IVec3::new(pos.x + dx, pos.y + dy, pos.z + dz);
+        let id = world.get_block(n);
+        if repeater_outputs_to(id, n, pos) { return 15; }
+        if allow_weak {
+            if let Some(power) = wire_power(id).filter(|&power| power > best) {
+                if wire_feeds_conductor(world, n, pos) {
+                    best = power;
+                }
+            }
+        }
+    }
+    best
+}
+
+fn can_read_redstone(id: BlockId) -> bool {
+    is_wire(id) || repeater_state(id).is_some() || powered_rail_state(id).is_some()
+        || activator_rail_state(id).is_some() || piston_info(id).is_some()
+        || matches!(id, REDSTONE_LAMP_OFF | REDSTONE_LAMP_ON)
+}
+
 /// Sinal que uma posição recebe dos vizinhos (0–15): maior fonte/fio
 /// adjacente. É o que lâmpada e pistão enxergam.
 pub fn power_at(world: &World, pos: IVec3) -> u8 {
@@ -97,6 +152,9 @@ pub fn power_at(world: &World, pos: IVec3) -> u8 {
         }
         if let Some(p) = wire_power(id) {
             best = best.max(p);
+        } else if conductor(world, id) {
+            best = best.max(solid_power(world, n, true));
+            if best == 15 { break; }
         }
     }
     best
@@ -146,6 +204,8 @@ fn wire_target_power(world: &World, pos: IVec3) -> u8 {
         }
         if let Some(p) = wire_power(id) {
             best = best.max(p.saturating_sub(1));
+        } else if conductor(world, id) && solid_power(world, n, false) > 0 {
+            return 15;
         }
     }
     // Degrau: fio um bloco acima/abaixo e um para o lado propaga igual,
@@ -261,6 +321,28 @@ impl Redstone {
         }
     }
 
+    fn notify_solid_receivers(&mut self, world: &World, conductor_pos: IVec3, weak_only: bool) {
+        for (dx, dy, dz) in NEIGHBORS {
+            let receiver = IVec3::new(conductor_pos.x+dx, conductor_pos.y+dy, conductor_pos.z+dz);
+            let id = world.get_block(receiver);
+            if can_read_redstone(id) && (!weak_only || !is_wire(id)) {
+                self.enqueue(receiver);
+            }
+        }
+    }
+
+    fn notify_weak_wire_receivers(&mut self, world: &World, wire: IVec3) {
+        // Reavalia saída física mesmo se outra edição só mudou a direção
+        // do pó, mantendo a intensidade numérica intacta.
+        for (dx,dy,dz) in NEIGHBORS {
+            if dy > 0 { continue; }
+            let pos = IVec3::new(wire.x+dx, wire.y+dy, wire.z+dz);
+            if conductor(world, world.get_block(pos)) {
+                self.notify_solid_receivers(world, pos, true);
+            }
+        }
+    }
+
     /// Revalida uma borda quando a residência de um chunk muda.
     pub fn revalidate_powered_rails(&mut self, world: &World, center: ChunkPos) {
         for dz in -1..=1 {
@@ -294,8 +376,11 @@ impl Redstone {
         for section in 0..SECTIONS_PER_CHUNK {
             let summary = chunk.section_summary(section);
             let repeaters = 0xffff_ffffu64 << (REPEATER_FIRST.0 % 64);
+            let wires_and_devices = ((1u64 << 16) - 1) << (crate::block::REDSTONE_WIRE.0 % 64)
+                | ((1u64 << 14) - 1) << (REDSTONE_LAMP_OFF.0 % 64);
             if summary.id_mask[POWERED_RAIL_OFF.0 as usize / 64] & mask == 0
                 && summary.id_mask[REPEATER_FIRST.0 as usize / 64] & repeaters == 0
+                && summary.id_mask[crate::block::REDSTONE_WIRE.0 as usize / 64] & wires_and_devices == 0
             {
                 continue;
             }
@@ -304,7 +389,7 @@ impl Redstone {
                 for z in window(dz) {
                     for x in window(dx) {
                         let id = chunk.get(x, y, z);
-                        if powered_rail_state(id).is_some() || activator_rail_state(id).is_some() || repeater_state(id).is_some() {
+                        if can_read_redstone(id) {
                             self.enqueue(IVec3::new(
                                 pos.x * CHUNK_SIZE + x,
                                 y,
@@ -568,6 +653,9 @@ impl Redstone {
         // Fio: potência derivada dos vizinhos.
         if let Some(current) = wire_power(id) {
             let target = wire_target_power(world, pos);
+            if current > 0 || target > 0 {
+                self.notify_weak_wire_receivers(world, pos);
+            }
             if target != current {
                 world.set_block(pos, wire_block(target));
                 changed.push(pos);
@@ -694,6 +782,11 @@ impl Redstone {
                 }
             }
             return false;
+        }
+        // O sólido já estava na fila por uma edição vizinha; não guardamos
+        // potência nele. Reconsulte só consumidores imediatos.
+        if conductor(world, id) {
+            self.notify_solid_receivers(world, pos, false);
         }
         false
     }
