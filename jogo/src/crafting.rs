@@ -57,6 +57,8 @@ pub struct Recipe {
     pub ingredients: Vec<ItemId>,
     pub output: ItemId,
     pub output_count: u8,
+    /// (comum, pinheiro), apenas nas três receitas próprias de arranque.
+    pub(crate) initial_planks: Option<(bool, bool)>,
 }
 
 impl Recipe {
@@ -69,7 +71,9 @@ impl Recipe {
                 pattern.push(row.get(x).copied().flatten());
             }
         }
-        Self { name, pattern, width, height, ingredients: Vec::new(), output, output_count: count }
+        let initial_planks = matches!(output, ITEM_CRAFTING_TABLE | ITEM_STICK | ITEM_WOODEN_PICKAXE)
+            .then_some((true, true));
+        Self { name, pattern, width, height, ingredients: Vec::new(), output, output_count: count, initial_planks }
     }
 
     fn shapeless(name: &'static str, ingredients: Vec<ItemId>, output: ItemId, count: u8) -> Self {
@@ -81,6 +85,7 @@ impl Recipe {
             ingredients,
             output,
             output_count: count,
+            initial_planks: None,
         }
     }
 
@@ -930,14 +935,46 @@ fn trim(grid: &[Option<ItemId>], width: usize, height: usize) -> (Vec<Option<Ite
     (out, w, h)
 }
 
+fn initial_plank_representative((common, spruce): (bool, bool)) -> ItemId {
+    if !common && spruce { ITEM_SPRUCE_PLANKS } else { ITEM_PLANKS }
+}
+
+/// Usa o mesmo representante do importador para deduplicar as três
+/// receitas, mas preserva todos os membros permitidos para o match.
+pub(crate) fn recipes_for_initial_planks(allowed: Option<(bool, bool)>) -> Vec<Recipe> {
+    let mut own = recipes();
+    if let Some(allowed) = allowed {
+        let rep = initial_plank_representative(allowed);
+        for recipe in &mut own {
+            if recipe.initial_planks.is_some() {
+                recipe.initial_planks = Some(allowed);
+                for cell in &mut recipe.pattern {
+                    if *cell == Some(ITEM_PLANKS) {
+                        *cell = Some(rep);
+                    }
+                }
+            }
+        }
+    }
+    own
+}
+
 fn pattern_matches(recipe: &Recipe, grid: &[Option<ItemId>], width: usize, height: usize) -> bool {
     let (cells, w, h) = trim(grid, width, height);
     if w != recipe.width || h != recipe.height {
         return false;
     }
-    // Tag de tábuas só onde a receita aceita mistura. Não faz um
-    // barco de carvalho aceitar tábuas de pinheiro nem altera as antigas.
+    let initial_planks = recipe.initial_planks.map(|allowed| {
+        (Some(initial_plank_representative(allowed)), allowed)
+    });
     let ingredient_matches = |expected, actual| {
+        if let Some((representative, (common, spruce))) = initial_planks {
+            if expected == representative {
+                return (common && actual == Some(ITEM_PLANKS))
+                    || (spruce && actual == Some(ITEM_SPRUCE_PLANKS));
+            }
+        }
+        // Receitas por espécie (barco de carvalho) continuam exatas.
         expected == actual || (matches!(recipe.output, crate::item::ITEM_BOWL | crate::item::ITEM_SHIELD)
             && expected == Some(ITEM_PLANKS) && actual == Some(ITEM_SPRUCE_PLANKS))
             || (recipe.output == crate::item::ITEM_CAMPFIRE
