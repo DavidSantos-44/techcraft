@@ -9,6 +9,8 @@ use jogo_voxel::block::{
     OBSIDIAN, SAPLING, STONE, SUGAR_CANE, TALL_GRASS, WATER, WHEAT_3,
 };
 use jogo_voxel::chunk::{Chunk, ChunkPos};
+use jogo_voxel::drops::{update_drops, update_xp_orbs, DroppedItem, XpOrb};
+use jogo_voxel::item::{Inventory, ItemRegistry, ItemStack, ITEM_STONE};
 use jogo_voxel::fluid::{flow_push, FluidSystem};
 use jogo_voxel::math::{IVec3, Vec3};
 use jogo_voxel::mobs::{update_mobs, Mob, MobKind};
@@ -812,4 +814,104 @@ fn escoamento_avanca_uma_celula_a_cada_cinco_ticks() {
     assert!(!is_water(world.get_block(IVec3::new(8, 44, 8))), "queda rápida demais");
     run(&mut world, &mut fluids, 1);
     assert!(is_water(world.get_block(IVec3::new(8, 44, 8))));
+}
+
+fn canal_correnteza() -> World {
+    let mut world = flat_world();
+    for x in 4..20 {
+        for z in [7, 9] {
+            world.set_block_quiet(IVec3::new(x, 41, z), STONE);
+            world.set_block_quiet(IVec3::new(x, 42, z), STONE);
+        }
+    }
+    world.set_block_quiet(IVec3::new(7, 41, 8), STONE);
+    world.set_block_quiet(IVec3::new(7, 42, 8), STONE);
+    world.set_block_quiet(IVec3::new(8, 41, 8), WATER);
+    for d in 1..=7 {
+        world.set_block_quiet(
+            IVec3::new(8 + d, 41, 8),
+            fluid_block(FluidKind::Water, d as u8, false),
+        );
+    }
+    world
+}
+
+#[test]
+fn correnteza_transporta_item_e_orbe_sem_atravessar_parede() {
+    let registry = ItemRegistry::new();
+    let mut inventory = Inventory::new();
+    let far = Vec3::new(40.0, 41.0, 40.0);
+
+    // Item em repouso no piso do canal é levado para +X; no lago, não.
+    let world = canal_correnteza();
+    let mut drops = vec![DroppedItem::new(
+        ItemStack::new(&registry, ITEM_STONE, 1),
+        Vec3::new(10.5, 41.15, 8.5),
+        Vec3::ZERO,
+    )];
+    for _ in 0..20 {
+        update_drops(&mut drops, &world, far, &mut inventory, &registry, 0.05);
+    }
+    assert!(drops[0].pos.x > 11.0, "item não transportado: {:?}", drops[0].pos);
+
+    let mut lake = flat_world();
+    for x in 6..12 {
+        for z in 6..12 {
+            lake.set_block_quiet(IVec3::new(x, 41, z), WATER);
+        }
+    }
+    let mut drops = vec![DroppedItem::new(
+        ItemStack::new(&registry, ITEM_STONE, 1),
+        Vec3::new(8.5, 41.15, 8.5),
+        Vec3::ZERO,
+    )];
+    for _ in 0..20 {
+        update_drops(&mut drops, &lake, far, &mut inventory, &registry, 0.05);
+    }
+    assert!((drops[0].pos.x - 8.5).abs() < 0.01, "lago moveu item: {:?}", drops[0].pos);
+
+    // Parede no fim do canal segura o item (não atravessa).
+    let mut walled = canal_correnteza();
+    walled.set_block_quiet(IVec3::new(16, 41, 8), STONE);
+    walled.set_block_quiet(IVec3::new(16, 42, 8), STONE);
+    let mut drops = vec![DroppedItem::new(
+        ItemStack::new(&registry, ITEM_STONE, 1),
+        Vec3::new(14.5, 41.15, 8.5),
+        Vec3::ZERO,
+    )];
+    for _ in 0..60 {
+        update_drops(&mut drops, &walled, far, &mut inventory, &registry, 0.05);
+    }
+    assert!(drops[0].pos.x > 14.5, "item não andou até a parede: {:?}", drops[0].pos);
+    assert!(drops[0].pos.x < 15.9, "item atravessou a parede: {:?}", drops[0].pos);
+
+    // Orbe de XP também é transportado; no lago, não.
+    let mut orbs = vec![XpOrb { vel: Vec3::ZERO, ..XpOrb::new(5, Vec3::new(10.5, 41.15, 8.5)) }];
+    for _ in 0..20 {
+        update_xp_orbs(&mut orbs, &world, far, 0.05);
+    }
+    assert!(orbs[0].pos.x > 11.0, "orbe não transportado: {:?}", orbs[0].pos);
+    let mut orbs = vec![XpOrb { vel: Vec3::ZERO, ..XpOrb::new(5, Vec3::new(8.5, 41.15, 8.5)) }];
+    for _ in 0..20 {
+        update_xp_orbs(&mut orbs, &lake, far, 0.05);
+    }
+    assert!((orbs[0].pos.x - 8.5).abs() < 0.01, "lago moveu orbe: {:?}", orbs[0].pos);
+}
+
+#[test]
+fn lago_uniforme_na_borda_nao_gera_corrente_para_chunk_ausente() {
+    // Só o chunk 0 residente: lago de fontes até x=15, vizinho +X ausente.
+    let mut world = World::new(7);
+    for x in 0..16 {
+        for z in 0..16 {
+            world.set_block_quiet(IVec3::new(x, 40, z), STONE);
+            world.set_block_quiet(IVec3::new(x, 41, z), WATER);
+        }
+    }
+    assert!(!world.is_resident(IVec3::new(16, 41, 8)), "chunk vizinho ausente");
+    assert_eq!(
+        flow_push(&world, Vec3::new(15.5, 41.1, 8.5)),
+        Vec3::ZERO,
+        "chunk ausente não pode virar corrente"
+    );
 }

@@ -728,6 +728,12 @@ pub fn flow_push(world: &World, pos: Vec3) -> Vec3 {
     let own = amount(level, falling);
     let mut gradient = Vec3::ZERO;
     for d in DIRS4 {
+        // Vizinho não residente lê como ar em `get_block`, mas ausência
+        // não é borda de queda: descarregar chunk não cria corrente
+        // num lago parado. Ignora o lado ausente no gradiente.
+        if !world.is_resident(cell + d) {
+            continue;
+        }
         let neighbor = world.get_block(cell + d);
         let diff = match fluid_info(neighbor) {
             Some((FluidKind::Water, l, f)) => own - amount(l, f),
