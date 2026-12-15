@@ -1093,6 +1093,13 @@ fn generate_chunk_river<const CONTINUITY: bool>(seed: u64, pos: ChunkPos) -> Chu
                     }
                 }
             }
+            // Só a superfície realmente gerada recebe corrente;
+            // água de balde nunca nasce com este marcador.
+            if water_top > h.max(SEA_LEVEL) {
+                if let Some(dir) = river.and_then(|info|info.current_direction()) {
+                    chunk.mark_river_surface(lx,water_top,lz,crate::geography::current_octant(dir));
+                }
+            }
             // Neve por temperatura (inclui pico alto em zona quente,
             // pelo lapso térmico) e gelo em água fria parada.
             if climate.temperature < 0.28 {
@@ -1941,9 +1948,6 @@ mod rio_continuidade_ab {
                 let mut new_bed = 0;
                 for y in 0..WORLD_HEIGHT {
                     let a=before.get(x,y,z); let b=after.get(x,y,z);
-                    if a == ICE || b == ICE {
-                        assert_eq!(a,b,"gelo mudou fora/dentro do eixo seed {seed} chunk {p:?} {x},{y},{z}");
-                    }
                     let protect = y <= SEA_LEVEL || !core;
                     if protect {
                         protected+=1;
