@@ -504,87 +504,60 @@ fn malha_com(blocos: &[(i32, i32, i32, jogo_voxel::block::BlockId)]) -> Mesh {
 }
 
 #[test]
-fn malha_fecha_so_a_faixa_exposta_do_desnivel_entre_niveis() {
-    // Caso exato da revisão (PR #20, 1aaf75d): (6,41,8) nível 1 e
-    // (7,41,8) nível 2. Topos em 41,875 e 41,767857; sem face na
-    // junção X=7 sobrava uma fresta de 0,107143 bloco. A correção
-    // fecha SÓ a faixa exposta do desnível, do lado mais alto.
-    let nivel = |l: u8| fluid_block(FluidKind::Water, l, false);
-    let mesh = malha_com(&[(6, 41, 8, nivel(1)), (7, 41, 8, nivel(2))]);
-    let quads = quads_transparentes(&mesh);
-    let faixa: Vec<_> = quads
-        .iter()
-        .filter(|(n, min, max)| {
-            *n == [1.0, 0.0, 0.0]
-                && (min[0] - 7.0).abs() < 1e-4
-                && (max[0] - 7.0).abs() < 1e-4
-                && (min[2] - 8.0).abs() < 1e-4
-                && (max[2] - 9.0).abs() < 1e-4
-        })
-        .collect();
-    assert_eq!(faixa.len(), 1, "faixa do desnível em X=7: {faixa:?}");
-    let (_, min, max) = faixa[0];
-    assert!((min[1] - 41.767857).abs() < 1e-4, "base da faixa: {}", min[1]);
-    assert!((max[1] - 41.875).abs() < 1e-4, "topo da faixa: {}", max[1]);
-    // O lado mais baixo não emite face interna contra o mais alto.
-    assert!(
-        !quads.iter().any(|(n, min, _)| {
-            *n == [-1.0, 0.0, 0.0] && (min[0] - 7.0).abs() < 1e-4 && min[1] >= 41.0 && min[1] < 42.0
-        }),
-        "face interna do lado baixo"
-    );
+fn agua_usa_aresta_continua_sem_parede_interna_entre_niveis() {
+    let n = |l| fluid_block(FluidKind::Water, l, false);
+    for high in [n(1), WATER] {
+        let m = malha_com(&[(6,41,8,high),(7,41,8,n(2))]);
+        let top = |bound: [f32; 3]| m.transparent_vertices.iter().filter(|v|
+            v.normal[1]>0.0 && v.position[0]==bound[0] && v.position[2]==bound[2]
+        ).map(|v| v.position[1]).collect::<Vec<_>>();
+        let y = if high==WATER {42.0} else {(41.875+41.767857)/2.0};
+        for z in [8.0,9.0] {
+            let edge = top([7.0,0.0,z]);
+            assert_eq!(edge.len(),2);
+            assert!(edge.iter().all(|&v| (v-y).abs()<1e-4), "{edge:?}");
+        }
+        assert!(m.transparent_vertices.iter().any(|v| v.normal[1]>0.0 && v.normal[0]>0.0));
+        assert!(!quads_transparentes(&m).iter().any(|(n,l,h)| n[0]!=0.0 && n[1]==0.0 && l[0]==7.0 && h[0]==7.0));
+    }
+}
 
-    // Níveis iguais: nenhuma face interna na junção, nos dois sentidos.
-    let mesh = malha_com(&[(6, 41, 8, nivel(1)), (7, 41, 8, nivel(1))]);
-    let quads = quads_transparentes(&mesh);
-    assert!(
-        !quads.iter().any(|(n, min, max)| {
-            n[1] == 0.0
-                && (min[0] - 7.0).abs() < 1e-4
-                && (max[0] - 7.0).abs() < 1e-4
-                && min[1] >= 41.0
-                && max[1] <= 42.0
-        }),
-        "face interna entre níveis iguais: {quads:?}"
-    );
-
-    // Fonte (cubo cheio no greedy, topo em 42,0) × nível 1 (topo
-    // 41,875): a mesma fresta existia no caminho greedy — fecha a
-    // faixa [41,875, 42,0] e nada abaixo dela.
-    let mesh = malha_com(&[(6, 41, 8, WATER), (7, 41, 8, nivel(1))]);
-    let quads = quads_transparentes(&mesh);
-    let faixa: Vec<_> = quads
-        .iter()
-        .filter(|(n, min, max)| {
-            *n == [1.0, 0.0, 0.0]
-                && (min[0] - 7.0).abs() < 1e-4
-                && (min[2] - 8.0).abs() < 1e-4
-                && (max[2] - 9.0).abs() < 1e-4
-        })
-        .collect();
-    assert_eq!(faixa.len(), 1, "faixa fonte×nível 1: {faixa:?}");
-    let (_, min, max) = faixa[0];
-    assert!((min[1] - 41.875).abs() < 1e-4, "base da faixa da fonte: {}", min[1]);
-    assert!((max[1] - 42.0).abs() < 1e-4, "topo da faixa da fonte: {}", max[1]);
-
-    // Eixo Z com o lado alto ao sul: faixa com normal -Z no plano
-    // da junção, mesma altura do caso do dot.
-    let mesh = malha_com(&[(8, 41, 6, nivel(2)), (8, 41, 7, nivel(1))]);
-    let quads = quads_transparentes(&mesh);
-    let faixa: Vec<_> = quads
-        .iter()
-        .filter(|(n, min, max)| {
-            *n == [0.0, 0.0, -1.0]
-                && (min[2] - 7.0).abs() < 1e-4
-                && (max[2] - 7.0).abs() < 1e-4
-                && (min[0] - 8.0).abs() < 1e-4
-                && (max[0] - 9.0).abs() < 1e-4
-        })
-        .collect();
-    assert_eq!(faixa.len(), 1, "faixa do desnível em Z=7: {faixa:?}");
-    let (_, min, max) = faixa[0];
-    assert!((min[1] - 41.767857).abs() < 1e-4 && (max[1] - 41.875).abs() < 1e-4);
-
+#[test]
+fn lamina_cruza_um_degrau_molhado_na_costura_sem_cruzar_rocha() {
+    let n = |l| fluid_block(FluidKind::Water, l, false);
+    for (y, high) in [(42, WATER), (42, n(1)), (48, WATER), (48, n(1))] {
+        for junction in [AIR,STONE] {
+            let mut w = World::new(7);
+            let mut west = chunk_chao(ChunkPos::new(0,0));
+            west.set(15,y-1,8,STONE);
+            west.set(15,y,8,high);
+            let mut east = chunk_chao(ChunkPos::new(1,0));
+            east.set(0,y-1,8,n(2));
+            east.set(0,y,8,junction);
+            w.insert_chunks_batch(vec![west,east]);
+            for side in [0,1] {
+                let chunk=w.chunk(ChunkPos::new(side,0)).unwrap();
+                let mask=resident_mask(chunk.pos,|p|w.contains_chunk(p));
+                let snap=ChunkSnapshot::capture_resident(chunk,|p|w.get_block(p),|p|w.get_light(p),|p|mask_is_resident(mask,chunk.pos,p));
+                let ms=mesh_snapshot_sections(&snap,&w.registry);
+                let mesh=&ms[(if side==0 {y} else {y-1}) as usize/16];
+                let edge:Vec<_>=mesh.transparent_vertices.iter().filter(|v|v.normal[1]>0.0 && v.position[0]==16.0 && (v.position[2]==8.0||v.position[2]==9.0)).collect();
+                assert_eq!(edge.len(),2);
+                if junction==AIR {
+                    assert!(edge.iter().all(|v|v.position[1]==y as f32), "{:?}",edge.iter().map(|v|v.position).collect::<Vec<_>>());
+                    if side==0 {
+                        assert!(edge.iter().all(|v|v.normal[0]>0.0));
+                        assert!(!quads_transparentes(mesh).iter().any(|(n,l,h)| *n==[1.0,0.0,0.0] && l[0]==16.0 && h[0]==16.0));
+                    }
+                } else {
+                    assert!(edge.iter().all(|v|if side==0 {v.position[1]>y as f32} else {v.position[1]<y as f32}));
+                }
+            }
+        }
+    }
+}
+#[test]
+fn lava_mantem_faixa_no_desnivel() {
     // Lava segue a mesma regra (passo de nível maior): nível 1
     // (topo 41,875) × nível 2 (topo 41,625) fecha 0,25 de faixa.
     let lava = |l: u8| fluid_block(FluidKind::Lava, l, false);
