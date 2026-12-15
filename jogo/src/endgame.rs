@@ -679,7 +679,7 @@ pub fn step_projectile(
     if projectile.kind == ProjectileKind::PlayerArrow {
         return match crate::bow::step_player_arrow(projectile, world, &[], dt) {
             crate::bow::ArrowEvent::Flying => ProjectileEvent::Flying,
-            crate::bow::ArrowEvent::HitBlock { .. } => ProjectileEvent::HitBlock,
+            crate::bow::ArrowEvent::HitBlock { .. } | crate::bow::ArrowEvent::HitCrystal { .. } => ProjectileEvent::HitBlock,
             _ => ProjectileEvent::Expired,
         };
     }
