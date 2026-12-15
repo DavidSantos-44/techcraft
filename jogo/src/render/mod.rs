@@ -83,7 +83,7 @@ use crate::endgame::{
     EndgameState, Projectile, ProjectileEvent, ProjectileKind, DRAGON_XP, FINAL_ARRIVAL,
 };
 use crate::mobs::{
-    aggro_endermen_by_look, apply_mob_hits, nearest_mob_hit, update_mobs_weather_with_food, Mob, MobKind,
+    aggro_endermen_by_look, apply_mob_hits, nearest_mob_hit, update_mobs_weather_with_plate_probe, Mob, MobKind,
     Spawner,
 };
 use crate::ecossistema::{Ambiente, Cause as EcoCause, ClienteEco, Projecao};
@@ -280,7 +280,7 @@ const CREATIVE_PALETTES: [[BlockId; 9]; 9] = [
         crate::block::ACACIA_LOG,
         crate::block::SANDSTONE,
         crate::block::TNT,
-        crate::block::PRESSURE_PLATE,
+        crate::block::STONE_PLATE_OFF,
         crate::block::CAULDRON,
     ],
     // Página 8: chefe wither/farol (montar T e pirâmide sem farmar;
@@ -1844,6 +1844,8 @@ struct App {
     relight_legacy_mesh: bool,
     snapshot_probe: Option<Box<snapshot_probe::Probe>>,
     orbs: Vec<XpOrb>,
+    stone_plates: crate::pressure_plate::StonePlates,
+    stone_plate_acc: f32,
     mobs: Vec<Mob>,
     farm_clock: u64,
     egg_nonce: u64,
@@ -2101,6 +2103,8 @@ impl App {
                 Box::new(snapshot_probe::Probe::new(light))
             }),
             orbs: Vec::new(),
+            stone_plates: crate::pressure_plate::StonePlates::default(),
+            stone_plate_acc: 0.0,
             mobs: Vec::new(),
             farm_clock: 0,
             egg_nonce: 0,
@@ -2318,6 +2322,11 @@ impl App {
         // thread principal nunca gera chunk (só o prime do spawn/save).
         let room = self.config.load_budget.saturating_sub(self.generation.in_flight());
         let plan = self.streamer.plan(&mut self.world, center, room);
+        if !plan.unloaded.is_empty() {
+            let changes = self.stone_plates.release_where(&mut self.world,&mut self.redstone,
+                |p,_| !self.streamer.is_active(ChunkPos::from_world(p.x,p.z)));
+            self.queue_affected_many(&changes);
+        }
         for pos in plan.unloaded {
             self.falling.unloaded(pos);
             self.fluids.cancel_reopened_chunk_interior(pos);
@@ -3128,7 +3137,8 @@ impl App {
             self.carts.refresh_detector_cell(&self.world, above);
         }
         self.queue_affected(above);
-        self.redstone.notify(above);
+        if crate::block::is_stone_plate(id) { self.redstone.notify_stone_plate(above); }
+        else { self.redstone.notify(above); }
         if self.survival.mode == GameMode::Survival {
             let def = *self.world.registry.get(id);
             for stack in block_drops(id, &def, above, None, &self.items, None, false) {
@@ -3441,6 +3451,7 @@ impl App {
             damage_held_tool(&mut self.survival, &self.items);
             self.survival.add_exhaustion(0.005);
         }
+        if crate::block::is_stone_plate(hit.id) { self.redstone.notify_stone_plate(hit.block); }
         self.pop_unsupported(hit.block);
     }
 
@@ -5618,20 +5629,11 @@ impl App {
                     self.survival.inventory.click_slot(slot, cursor, right_button, &self.items);
             }
             FurnaceHit::Input | FurnaceHit::Fuel | FurnaceHit::Output => {
-                // Regra clássica: entrada só aceita fundível, combustível
-                // só aceita combustível, saída não aceita inserção.
                 if let Some(cursor) = self.cursor_stack {
-                    let furnace = self.furnaces.entry(pos).or_insert_with(FurnaceState::new);
-                    let current = match hit {
-                        FurnaceHit::Input => furnace.input,
-                        FurnaceHit::Fuel => furnace.fuel,
-                        _ => furnace.output,
-                    };
-                    let merging = current.map(|c| c.item) == Some(cursor.item);
                     let allowed = match hit {
                         FurnaceHit::Input => kind.recipe(cursor.item).is_some(),
                         FurnaceHit::Fuel => is_furnace_fuel(cursor.item),
-                        _ => merging,
+                        _ => true, // saída tratada como somente extração abaixo
                     };
                     if !allowed {
                         return;
@@ -5651,21 +5653,12 @@ impl App {
                         FurnaceHit::Fuel => &mut furnace.fuel,
                         _ => &mut furnace.output,
                     };
-                    // click_loose_slot precisa de &mut self: troca temporária.
-                    let mut taken_slot = *slot;
-                    // (o slot de verdade é atualizado logo abaixo)
-                    let mut holder = Inventory::new();
-                    holder.slots[0] = taken_slot.take();
                     let cursor = self.cursor_stack.take();
-                    self.cursor_stack =
-                        holder.click_slot(0, cursor, right_button, &self.items);
-                    taken_slot = holder.slots[0];
-                    let furnace = self.furnaces.entry(pos).or_insert_with(FurnaceState::new);
-                    match hit {
-                        FurnaceHit::Input => furnace.input = taken_slot,
-                        FurnaceHit::Fuel => furnace.fuel = taken_slot,
-                        _ => furnace.output = taken_slot,
-                    }
+                    self.cursor_stack = if hit == FurnaceHit::Output {
+                        crate::item::take_result_slot(slot, cursor, right_button, &self.items)
+                    } else {
+                        crate::item::click_stack_slot(slot, cursor, right_button, &self.items)
+                    };
                 }
                 // Retirou resultado: o XP guardado sai em orbes.
                 if hit == FurnaceHit::Output && before > 0 {
@@ -6091,6 +6084,8 @@ impl App {
         self.eating.cancel();
         self.shield.cancel();
         self.detach_vehicle();
+        self.stone_plates.release_where(&mut self.world,&mut self.redstone,|_,_|true);
+        self.stone_plate_acc=0.0;
         let from = self.world.dimension;
         // Garante o destino e guarda o estado atual como inativo dele:
         // troca campo a campo com o estado do destino e renomeia esse
@@ -6914,6 +6909,8 @@ impl App {
                 self.lightning_pos = None;
                 self.fluids = FluidSystem::new();
                 self.redstone = Redstone::new();
+                self.stone_plates = crate::pressure_plate::StonePlates::default();
+                self.stone_plate_acc = 0.0;
                 self.redstone.restore_button_timers(loaded.button_timers);
                 self.carts.refresh_loaded_detectors(&self.world);
                 self.redstone.apply_detector_contacts(&mut self.world, self.carts.take_detector_events());
@@ -7356,7 +7353,12 @@ impl App {
         } else {
             self.held_stack().filter(|s| s.count > 0).map(|s| s.item)
         };
-        let mut outcome = update_mobs_weather_with_food(
+        self.stone_plate_acc += dt.min(0.1);
+        let plate_ticks = (self.stone_plate_acc / crate::pressure_plate::SAMPLE_SECS) as u64;
+        self.stone_plate_acc -= plate_ticks as f32 * crate::pressure_plate::SAMPLE_SECS;
+        let mut plate_contacts = HashSet::new();
+        let active = |p: IVec3| self.streamer.is_active(ChunkPos::from_world(p.x,p.z));
+        let mut outcome = update_mobs_weather_with_plate_probe(
             &mut self.mobs,
             &self.world,
             self.player.pos,
@@ -7365,6 +7367,11 @@ impl App {
             dt,
             precipitating,
             held_food,
+            |mob| if plate_ticks>0 && active(mob.pos.block_pos()) {
+                crate::pressure_plate::contacts(&self.world,mob.aabb(),|cell| {
+                    if active(cell) { plate_contacts.insert(cell); }
+                });
+            },
         );
         for &center in &outcome.creeper_ignited {
             let (listener, right) = (self.player.eye(), self.right_vec());
@@ -7732,6 +7739,17 @@ impl App {
             &self.items,
         );
         self.survival.tick_campfire_contact(&self.world, self.player.aabb(), dt, &self.items);
+        if plate_ticks > 0 {
+            let active = |p: IVec3| self.streamer.is_active(ChunkPos::from_world(p.x,p.z));
+            if !self.survival.is_dead() && active(self.player.pos.block_pos()) {
+                crate::pressure_plate::contacts(&self.world,self.player.aabb(),|cell| {
+                    if active(cell) { plate_contacts.insert(cell); }
+                });
+            }
+            let changed = self.stone_plates.step(&mut self.world,&mut self.redstone,
+                plate_contacts,active,plate_ticks);
+            self.queue_affected_many(&changed);
+        }
         // Placa de pressão pisada: detona a TNT logo abaixo (armadilha
         // do templo) com explosão contida e dano por distância.
         if self.world.get_block(player_block) == crate::block::PRESSURE_PLATE {

@@ -476,13 +476,24 @@ pub fn anvil_preview(
     rename: &str,
     registry: &ItemRegistry,
 ) -> Option<AnvilPreview> {
-    let max_dur = max_durability(left, registry)?;
+    let def = registry.get(left.item)?;
+    let new_name = crate::item::ItemName::new(rename).filter(|&name| {
+        if let Some(current) = left.name {
+            return name != current;
+        }
+        // O campo da bigorna recebe letras maiúsculas da UI. Compare
+        // também com a forma que ela consegue digitar do nome padrão.
+        // A mesma tabela usada na UI já é inicializada na abertura.
+        let display = crate::vanilla_data::display_name_or(def.name);
+        !name.as_str().eq_ignore_ascii_case(display)
+    });
     let mut output = left;
     let mut cost = 0u32;
     let mut right_consumed = 0u8;
     let mut did_something = false;
 
     if let Some(right) = right {
+        let max_dur = max_durability(left, registry)?;
         if Some(right.item) == repair_material(left, registry) && right.item != left.item {
             let current = left.durability.unwrap_or(max_dur);
             if current >= max_dur {
@@ -506,7 +517,7 @@ pub fn anvil_preview(
             let bonus = max_dur as u32 * 12 / 100;
             let combined = (left_dur + right_dur + bonus).min(max_dur as u32);
             let changed_enchants = output.enchants.merge(&right.enchants);
-            if combined == left_dur && changed_enchants == 0 && rename.is_empty() {
+            if combined == left_dur && changed_enchants == 0 && new_name.is_none() {
                 return None;
             }
             output.durability = Some(combined as u16);
@@ -518,9 +529,8 @@ pub fn anvil_preview(
         }
     }
 
-    let rename = rename.trim();
-    if !rename.is_empty() {
-        output.name = crate::item::ItemName::new(rename);
+    if let Some(new_name) = new_name {
+        output.name = Some(new_name);
         cost += 1;
         did_something = true;
     }

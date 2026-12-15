@@ -117,7 +117,7 @@ pub fn block_vanilla_id(block: BlockId) -> Option<&'static str> {
         b::ACACIA_LEAVES => "acacia_leaves",
         b::SANDSTONE => "sandstone",
         b::TNT => "tnt",
-        b::PRESSURE_PLATE => "stone_pressure_plate",
+        b::PRESSURE_PLATE | b::STONE_PLATE_OFF | b::STONE_PLATE_ON => "stone_pressure_plate",
         b::CAULDRON => "cauldron",
         b::CAULDRON_WATER | b::CAULDRON_WATER_1 | b::CAULDRON_WATER_2 => "water_cauldron",
         b::MOSSY_COBBLESTONE => "mossy_cobblestone",

@@ -55,6 +55,7 @@ const NEIGHBORS: [(i32, i32, i32); 6] = [
 pub fn is_source_on(id: BlockId) -> bool {
     id == LEVER_ON
         || id == BUTTON_ON
+        || id == crate::block::STONE_PLATE_ON
         || id == REDSTONE_TORCH_ON
         || id == crate::block::DETECTOR_RAIL_ON
 }
@@ -148,6 +149,7 @@ fn connected_wire_side(world: &World, pos: IVec3, facing: u8) -> bool {
     is_wire(id) || matches!(id, LEVER_OFF | LEVER_ON | BUTTON_OFF | BUTTON_ON |
         REDSTONE_TORCH_ON | crate::block::REDSTONE_TORCH_OFF)
         || detector_rail_state(id).is_some()
+        || crate::block::is_stone_plate(id)
 }
 
 fn wire_feeds_conductor(world: &World, source: IVec3, solid: IVec3) -> bool {
@@ -165,6 +167,8 @@ fn wire_feeds_conductor(world: &World, source: IVec3, solid: IVec3) -> bool {
 }
 
 fn solid_power(world: &World, pos: IVec3, allow_weak: bool) -> u8 {
+    // Placa fornece sinal forte somente ao suporte de baixo.
+    if world.get_block(pos + IVec3::new(0,1,0)) == crate::block::STONE_PLATE_ON { return 15; }
     let mut best = 0;
     for (dx, dy, dz) in NEIGHBORS {
         if dy != 0 && (!allow_weak || dy < 0) { continue; }
@@ -401,6 +405,11 @@ impl Redstone {
                 self.enqueue(IVec3::new(pos.x + dx, pos.y + dy, pos.z + dz));
             }
         }
+    }
+
+    pub fn notify_stone_plate(&mut self, pos: IVec3) {
+        self.notify(pos);
+        self.notify(pos + IVec3::new(0,-1,0));
     }
 
     fn notify_solid_receivers(&mut self, world: &World, conductor_pos: IVec3, weak_only: bool) {

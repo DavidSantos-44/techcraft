@@ -1388,7 +1388,7 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
 /// visual? Fio, tocha/alavanca/botão/lâmpada/pistão — componentes
 /// que o fio alimenta ou de quem recebe sinal.
 fn wire_connects(id: BlockId) -> bool {
-    wire_power(id).is_some() || crate::block::comparator_state(id).is_some()
+    wire_power(id).is_some() || crate::block::is_stone_plate(id) || crate::block::comparator_state(id).is_some()
         || matches!(
             id,
             crate::block::REDSTONE_TORCH_ON

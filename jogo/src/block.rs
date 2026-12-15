@@ -408,6 +408,12 @@ pub const REPEATER_LAST: BlockId = BlockId(361);
 pub const COMPARATOR_FIRST: BlockId = BlockId(362);
 pub const COMPARATOR_LAST: BlockId = BlockId(489);
 pub const SMOKER: BlockId = BlockId(490);
+/// Placa funcional fabricada; nunca confundir com o gatilho legado 209.
+pub const STONE_PLATE_OFF: BlockId = BlockId(491);
+pub const STONE_PLATE_ON: BlockId = BlockId(492);
+
+pub fn is_stone_plate(id: BlockId) -> bool { matches!(id, STONE_PLATE_OFF | STONE_PLATE_ON) }
+
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub struct ComparatorState {
     pub facing:u8,
@@ -1314,8 +1320,9 @@ pub fn shape_boxes(id: BlockId) -> Vec<([f32; 3], [f32; 3])> {
     if is_plant(id) {
         return vec![([0.15, 0.0, 0.15], [0.85, 0.9, 0.85])];
     }
-    if id == PRESSURE_PLATE {
-        return vec![([0.0625, 0.0, 0.0625], [0.9375, 0.0625, 0.9375])];
+    if id == PRESSURE_PLATE || is_stone_plate(id) {
+        let height = if id == STONE_PLATE_ON { 0.03125 } else { 0.0625 };
+        return vec![([0.0625, 0.0, 0.0625], [0.9375, height, 0.9375])];
     }
     if cauldron_level(id).is_some() {
         // Paredes finas, fundo e borda; a água é o topo da caixa interna
@@ -1559,6 +1566,7 @@ pub fn is_full_cube(id: BlockId) -> bool {
         | 301..=302 // fogueira
         | 305..=316 // estados de baú
         | 317..=320 // caule de abóbora
+        | 491..=492 // placa de pedra funcional
         | 330..=361 // repetidor
         | 362..=489 // comparador
         | 214..=227 // grama alta, flor, culturas
@@ -2762,6 +2770,11 @@ impl BlockRegistry {
         .hardness(3.5)
         .tool(ToolKind::Pickaxe, 1)
         .drop(it::ITEM_SMOKER, 1, 1));
+
+        for _ in [STONE_PLATE_OFF, STONE_PLATE_ON] {
+            add(custom("placa de pressao de pedra", [0.58, 0.58, 0.61], tex::TILE_PRESSURE_PLATE, false)
+                .hardness(0.5).drop(it::ITEM_PRESSURE_PLATE, 1, 1));
+        }
 
         r
     }
