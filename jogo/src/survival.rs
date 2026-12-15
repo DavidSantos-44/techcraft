@@ -145,6 +145,19 @@ impl SurvivalState {
         }
     }
 
+    /// Locomoção seca: andar/agachar não tem custo, corrida só
+    /// contabiliza distância no chão, e o pulo cobra no impulso.
+    pub fn record_land_movement(
+        &mut self, horizontal: f32, sprinting: bool, on_ground: bool, ground_jump: bool,
+    ) {
+        if ground_jump {
+            self.add_exhaustion(if sprinting { 0.2 } else { 0.05 });
+        }
+        if sprinting && on_ground && horizontal > 0.0 {
+            self.add_exhaustion(horizontal * 0.1);
+        }
+    }
+
     /// Avança vida/fome por `dt` segundos. Criativo não drena nem morre.
     pub fn tick(&mut self, dt: f32) {
         if !dt.is_finite() || dt <= 0.0 || self.is_dead() {

@@ -206,6 +206,15 @@ impl Player {
     /// Dentro de água/lava vira natação: afunda devagar, pulo nada para
     /// cima, andar é mais lento (lava bem mais).
     pub fn update(&mut self, world: &World, wish: Vec3, jump: bool, down: bool, dt: f32) {
+        self.update_with_jump_event(world, wish, jump, down, dt);
+    }
+
+    /// Retorna se a física aplicou o impulso de pulo a partir do chão.
+    /// Segurar Espaço no ar, em água ou na escada não é esse impulso.
+    pub fn update_with_jump_event(
+        &mut self, world: &World, wish: Vec3, jump: bool, down: bool, dt: f32,
+    ) -> bool {
+        let mut ground_jump = false;
         let dt = dt.min(0.05); // trava de segurança contra travada longa
         let body = self.fluid_at(world, 0.4);
         self.in_water = body == Some(FluidKind::Water);
@@ -321,6 +330,7 @@ impl Player {
             if jump && self.on_ground {
                 self.vel.y = JUMP_SPEED + self.jump_bonus;
                 self.on_ground = false;
+                ground_jump = true;
             }
         }
 
@@ -358,6 +368,7 @@ impl Player {
             self.gliding = false;
             self.rocket_timer = 0.0;
         }
+        ground_jump
     }
 
     fn move_axis(&mut self, world: &World, axis: usize, amount: f32) {
