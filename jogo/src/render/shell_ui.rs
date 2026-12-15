@@ -511,7 +511,7 @@ impl App {
                 };
                 self.new_game(seed, mode, spawn);
                 self.current_world = Some(entry);
-                self.save_game();
+                if !self.save_game() { return; }
                 self.refresh_worlds();
                 self.goto(ShellScreen::Playing);
                 self.set_grab(true);
@@ -556,7 +556,7 @@ impl App {
             };
             self.new_game(seed, mode, spawn);
             self.current_world = Some(entry);
-            self.save_game();
+            if !self.save_game() { return; }
             self.refresh_worlds();
             self.goto(ShellScreen::Playing);
             self.set_grab(true);
@@ -662,8 +662,7 @@ impl App {
             // Salva já renascido no spawn, não morto no lugar da morte.
             self.apply_respawn_position();
         }
-        self.close_ui();
-        self.save_game();
+        if !self.save_game() { return; }
         self.refresh_worlds();
         self.set_grab(false);
         self.goto(ShellScreen::Title);
