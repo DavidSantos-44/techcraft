@@ -7149,7 +7149,13 @@ impl App {
 
         // Dano de queda: acompanha o pico desde que saiu do chão.
         // Água ou agarrar uma escada interrompe a queda.
-        if self.player.in_water || self.player.on_ladder {
+        let water_cushions_fall = if !in_boat && !in_cart && !on_horse && !was_flying {
+            self.player
+                .water_cushions_fall(&self.world, self.fall_peak_y - self.player.pos.y)
+        } else {
+            self.player.in_water
+        };
+        if water_cushions_fall || self.player.on_ladder {
             self.fall_peak_y = self.player.pos.y;
         }
         if self.player.on_ground {
