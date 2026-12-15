@@ -410,12 +410,16 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
         let half_vec = normalize(view_dir + u.sun_dir.xyz);
         let spec = pow(max(dot(normalize(wave), half_vec), 0.0), 48.0);
         let sun_up = clamp(u.sun_dir.y * 2.5, 0.0, 1.0);
-        lit += vec3<f32>(1.0, 0.95, 0.85) * spec * 0.38 * sun_up * sky_factor;
+        // Acesso ao ceu no voxel: a sombra projetada nao representa o
+        // interior de cavernas. Remove o piso ambiente de light_curve
+        // somente do reflexo; o termo difuso mantem a luz de bloco.
+        let water_sun = sun_up * clamp((in.light.x - 0.06) / 0.94, 0.0, 1.0);
+        lit += vec3<f32>(1.0, 0.95, 0.85) * spec * 0.38 * water_sun * sky_factor;
         // Fresnel simples: de raspao a agua reflete a cor do horizonte.
         let fresnel = pow(1.0 - max(view_dir.y, 0.0), 3.0);
         // Fresnel contido (0.18, era 0.35): com 0.35 a lagoa rasa da
         // foto real virava espelho palido da cor do horizonte.
-        lit = mix(lit, u.fog_color.rgb * 0.85, fresnel * 0.18 * sun_up);
+        lit = mix(lit, u.fog_color.rgb * 0.85, fresnel * 0.18 * water_sun);
     }
     let dist = distance(in.world_pos, u.camera_pos.xyz);
     // Expoente 1.35 atrasa a lavagem no meio-termo (troncos a 70-80
