@@ -115,7 +115,7 @@ impl RailShapes {
     pub fn for_shape(&self, shape: crate::block::RailShape) -> Option<&[BakedQuad]> {
         use crate::block::RailShape;
         match shape {
-            RailShape::NorthSouth => None, // base do mapa
+            RailShape::NorthSouth | RailShape::Ascending(_) => None, // base ou rampa procedural
             RailShape::EastWest => Some(&self.east_west),
             RailShape::Curve(corner) => Some(&self.curves[(corner % 4) as usize]),
         }

@@ -24,7 +24,7 @@
 
 use crate::block::{
     bed_facing, cable_tier, conduit_tier, conductor_boxes, connector_boxes, connector_connects,
-    facing_offset, is_bed, is_bed_head, is_full_cube, piston_info, rail_shape, shape_boxes,
+    facing_offset, is_bed, is_bed_head, is_full_cube, piston_info, rail_shape_at, shape_boxes,
     wire_power, BlockId, BlockRegistry, CHEST, COBBLESTONE_WALL, END_CRYSTAL, NEIGHBOR_DIRS,
     OAK_FENCE, RAIL, RailShape, WITHER_SKULL,
 };
@@ -1059,6 +1059,14 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                 if id.is_air() {
                     continue;
                 }
+                let track_shape = (id == RAIL).then(|| rail_shape_at(&get, [x, y, z]));
+                if let Some(shape @ RailShape::Ascending(_)) = track_shape {
+                    // Rampa usa a textura do atlas, nunca a geometria plana importada.
+                    let (sky, block) = light_at([x, y, z]);
+                    let light = [light_curve(sky), light_curve(block.max(registry.get(id).emission))];
+                    push_rail(&mut mesh, [ox + x, y, oz + z], shape, light);
+                    continue;
+                }
                 if let Some(quads) = models.and_then(|m| m.quads(id)) {
                     let shape_tint = match tint_grid {
                         Some(grid) => grid.tint(id, 1, 1, ox + x, y, oz + z),
@@ -1067,11 +1075,10 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                     // Trilho: a forma (reta/curva) vem dos vizinhos;
                     // o modelo base é o norte-sul.
                     let rail_quads;
-                    let quads = if id == RAIL {
-                        let neighbors = rail_neighbors(get, x, y, z);
+                    let quads = if let Some(shape) = track_shape {
                         rail_quads = models
                             .and_then(|m| m.rail_shapes.as_ref())
-                            .and_then(|shapes| shapes.for_shape(rail_shape(neighbors)));
+                            .and_then(|shapes| shapes.for_shape(shape));
                         rail_quads.unwrap_or(quads)
                     } else {
                         quads
@@ -1235,13 +1242,8 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                     );
                     continue;
                 }
-                if id == RAIL {
-                    // Lâmina plana com UV girado pela forma (reta
-                    // norte-sul/leste-oeste ou curva), recorte pelo
-                    // alpha da textura — caixa desenharia o tile
-                    // esticado nas laterais.
-                    let neighbors = rail_neighbors(get, x, y, z);
-                    push_rail(&mut mesh, [ox + x, y, oz + z], rail_shape(neighbors), light);
+                if let Some(shape) = track_shape {
+                    push_rail(&mut mesh, [ox + x, y, oz + z], shape, light);
                     continue;
                 }
                 for (min, max) in boxes {
@@ -1879,25 +1881,15 @@ fn push_quad(
     indices.extend(tris.iter().map(|t| base + t));
 }
 
-/// Vizinhos horizontais do trilho na ordem das direções
-/// (norte, sul, leste, oeste).
-fn rail_neighbors<F: Fn([i32; 3]) -> BlockId>(get: &F, x: i32, y: i32, z: i32) -> [BlockId; 4] {
-    let mut neighbors = [crate::block::AIR; 4];
-    for facing in 0..4u8 {
-        let (dx, dz) = facing_offset(facing);
-        neighbors[facing as usize] = get([x + dx, y, z + dz]);
-    }
-    neighbors
-}
-
-/// Trilho procedural: quad plano em y=1/16 (frente e verso), tile
+/// Trilho procedural: quad nas alturas da topologia (frente e verso), tile
 /// reto ou de curva com o UV girado para casar com os vizinhos.
 /// O tile reto corre norte-sul; o de curva dobra do norte para o
 /// leste (canto nordeste) e gira daí.
 fn push_rail(mesh: &mut Mesh, cell: [i32; 3], shape: RailShape, light: [f32; 2]) {
     let (tile, turns) = match shape {
         RailShape::NorthSouth => (crate::texture::TILE_RAIL, 0),
-        RailShape::EastWest => (crate::texture::TILE_RAIL, 1),
+        RailShape::EastWest | RailShape::Ascending(2 | 3) => (crate::texture::TILE_RAIL, 1),
+        RailShape::Ascending(_) => (crate::texture::TILE_RAIL, 0),
         // Curva NE é o desenho base; SE/SW/NW giram 90° por vez
         // no sentido horário visto de cima.
         RailShape::Curve(corner) => (crate::texture::TILE_RAIL_CORNER, corner as i32),
@@ -1905,10 +1897,10 @@ fn push_rail(mesh: &mut Mesh, cell: [i32; 3], shape: RailShape, light: [f32; 2])
     // Cantos do quad vistos de cima, UV base casando com o tile
     // (u = x, v = z; v cresce para o sul como no desenho).
     let corners: [[f32; 3]; 4] = [
-        [0.0, 0.0625, 0.0],
-        [0.0, 0.0625, 1.0],
-        [1.0, 0.0625, 1.0],
-        [1.0, 0.0625, 0.0],
+        [0.0, crate::block::RAIL_BASE_HEIGHT, 0.0],
+        [0.0, crate::block::RAIL_BASE_HEIGHT, 1.0],
+        [1.0, crate::block::RAIL_BASE_HEIGHT, 1.0],
+        [1.0, crate::block::RAIL_BASE_HEIGHT, 0.0],
     ];
     let mut uvs: [[f32; 2]; 4] = [[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]];
     for _ in 0..turns.rem_euclid(4) {
@@ -1916,16 +1908,21 @@ fn push_rail(mesh: &mut Mesh, cell: [i32; 3], shape: RailShape, light: [f32; 2])
             *uv = [uv[1], 1.0 - uv[0]];
         }
     }
+    let normal = if let RailShape::Ascending(high) = shape {
+        let (dx, dz) = facing_offset(high);
+        let f = std::f32::consts::FRAC_1_SQRT_2;
+        [-(dx as f32) * f, f, -(dz as f32) * f]
+    } else { [0.0, 1.0, 0.0] };
     for reversed in [false, true] {
         let base = mesh.vertices.len() as u32;
         for (corner, uv) in corners.iter().zip(uvs.iter()) {
             mesh.vertices.push(Vertex {
                 position: [
                     cell[0] as f32 + corner[0],
-                    cell[1] as f32 + corner[1],
+                    cell[1] as f32 + corner[1] + shape.rise_at(corner[0], corner[2]),
                     cell[2] as f32 + corner[2],
                 ],
-                normal: [0.0, 1.0, 0.0],
+                normal,
                 color: [1.0, 1.0, 1.0, 1.0],
                 uv: *uv,
                 tile: tile as u32,

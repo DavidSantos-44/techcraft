@@ -515,6 +515,75 @@ pub enum RailShape {
     NorthSouth,
     EastWest,
     Curve(u8),
+    /// Direção da ponta que está um bloco acima (N,S,E,W).
+    Ascending(u8),
+}
+
+impl RailShape {
+    pub fn edge_height(self, side: u8) -> u8 {
+        u8::from(matches!(self, Self::Ascending(high) if high == side))
+    }
+
+    /// Altura adicional do quad em coordenadas locais da célula.
+    pub fn rise_at(self, x: f32, z: f32) -> f32 {
+        match self {
+            Self::Ascending(0) => 1.0 - z,
+            Self::Ascending(1) => z,
+            Self::Ascending(2) => x,
+            Self::Ascending(3) => 1.0 - x,
+            _ => 0.0,
+        }
+    }
+}
+
+/// Consulta única para malha, mira e simulação; o getter já é
+/// responsável pelo halo de chunks. Ligações horizontais existentes
+/// (inclusive T/curva) ganham da inferência de rampa.
+pub fn rail_shape_at<F: Fn([i32; 3]) -> BlockId>(get: F, cell: [i32; 3]) -> RailShape {
+    let same = rail_level_neighbors(&get, cell);
+    if let Some(high) = rising_side(&get, cell, same) {
+        return RailShape::Ascending(high);
+    }
+    let mut links = same;
+    if same.iter().filter(|&&b| b == RAIL).count() < 2 {
+        for side in 0..4u8 {
+            let below = rail_adjacent(cell, side, -1);
+            if links[side as usize] != RAIL && get(below) == RAIL
+                && rising_side(&get, below, rail_level_neighbors(&get, below)) == Some(side ^ 1)
+            {
+                links[side as usize] = RAIL;
+            }
+        }
+    }
+    rail_shape(links)
+}
+
+pub const RAIL_BASE_HEIGHT: f32 = 0.0625;
+
+fn rail_adjacent(cell: [i32; 3], side: u8, dy: i32) -> [i32; 3] {
+    let (dx, dz) = facing_offset(side);
+    [cell[0] + dx, cell[1] + dy, cell[2] + dz]
+}
+
+fn rail_level_neighbors<F: Fn([i32; 3]) -> BlockId>(get: &F, cell: [i32; 3]) -> [BlockId; 4] {
+    std::array::from_fn(|side| get(rail_adjacent(cell, side as u8, 0)))
+}
+
+fn rising_side<F: Fn([i32; 3]) -> BlockId>(
+    get: &F, cell: [i32; 3], same: [BlockId; 4],
+) -> Option<u8> {
+    let mut one = None;
+    for side in 0..4u8 {
+        if !is_full_cube(same[side as usize])
+            || get(rail_adjacent(cell, side, 1)) != RAIL
+            || (0..4u8).any(|i| i != side ^ 1 && same[i as usize] == RAIL)
+        {
+            continue;
+        }
+        if one.is_some() { return None; }
+        one = Some(side);
+    }
+    one
 }
 
 pub fn rail_shape(neighbors: [BlockId; 4]) -> RailShape {
