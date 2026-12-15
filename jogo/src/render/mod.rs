@@ -72,7 +72,7 @@ use crate::alchemy::{
 };
 use crate::farming::{
     can_plant_cane, cane_supported, needs_support, plant_crop, plant_seeds, random_tick,
-    till, FarmRng,
+    FarmRng,
 };
 use crate::furnace::{is_furnace_fuel, FurnaceClock, FurnaceKind, FurnaceState, FURNACE_STEP_SECS};
 use crate::endgame::{
@@ -4290,11 +4290,6 @@ impl App {
                     return;
                 }
             }
-            // Enxada na mão ara grama/terra (só no clique, não segurando).
-            let held_tool = self
-                .held_stack()
-                .and_then(|stack| self.items.get(stack.item))
-                .and_then(|def| def.tool);
             if initial_click && hit.id==crate::block::PUMPKIN
                 && self.held_stack().is_some_and(|stack|stack.item==crate::item::ITEM_SHEARS) {
                 if let Some(seeds)=crate::pumpkin::carve(&mut self.world,hit.block,hit.normal,dir,&mut self.survival,&self.items){
@@ -4308,15 +4303,9 @@ impl App {
                 return;
             }
             if initial_click
-                && held_tool.map(|t| t.kind) == Some(crate::block::ToolKind::Hoe)
-                && (hit.id == GRASS || hit.id == DIRT)
+                && crate::farming::use_ground_tool(&mut self.world, hit, &mut self.survival, &self.items)
             {
-                if till(&mut self.world, hit.block) {
-                    self.queue_affected(hit.block);
-                    if self.survival.mode == GameMode::Survival {
-                        damage_held_tool(&mut self.survival, &self.items);
-                    }
-                }
+                self.queue_affected(hit.block);
                 return;
             }
             // Sementes, cenoura, batata e melancia plantam na terra arada;

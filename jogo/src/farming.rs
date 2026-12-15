@@ -7,7 +7,7 @@
 
 use crate::block::{
     crop_block, crop_stage, is_crop, is_leaves, is_water, wheat_block, wheat_stage, BlockId,
-    PUMPKIN_STEM_0, PUMPKIN, CARROT_0, DIRT, FARMLAND, GRASS, LEAVES, LOG, MELON_BLOCK, MELON_STEM_0, NETHER_WART_0,
+    PUMPKIN_STEM_0, PUMPKIN, CARROT_0, DIRT, DIRT_PATH, FARMLAND, GRASS, LEAVES, LOG, MELON_BLOCK, MELON_STEM_0, NETHER_WART_0,
     POTATO_0, BEETROOT_0, SAND, SAPLING, SOUL_SAND, SUGAR_CANE,
 };
 use crate::chunk::{ChunkPos, WORLD_HEIGHT};
@@ -19,17 +19,48 @@ use crate::item::{
 use crate::math::IVec3;
 use crate::world::World;
 
-/// Arar: grama/terra viram terra arada (enxada na mão, botão direito).
+/// Arar solo existente, com espaço livre para a cultura.
 pub fn till(world: &mut World, pos: IVec3) -> bool {
-    let id = world.get_block(pos);
-    if id == GRASS || id == DIRT {
-        // Só ara se o bloco acima estiver livre, como no clássico.
-        if world.get_block(IVec3::new(pos.x, pos.y + 1, pos.z)).is_air() {
-            world.set_block(pos, FARMLAND);
-            return true;
-        }
+    matches!(world.get_block(pos), GRASS | DIRT | DIRT_PATH)
+        && prepare_if_clear_above(world, pos, FARMLAND)
+}
+
+fn prepare_if_clear_above(world: &mut World, pos: IVec3, result: BlockId) -> bool {
+    if !world.get_block(pos + IVec3::new(0, 1, 0)).is_air() {
+        return false;
     }
-    false
+    world.set_block(pos, result);
+    true
+}
+
+/// Clique de preparo com a ferramenta selecionada. A face de baixo
+/// não prepara solo; desgaste acontece somente após a mudança.
+pub fn use_ground_tool(
+    world: &mut World,
+    hit: crate::raycast::RayHit,
+    player: &mut crate::survival::SurvivalState,
+    registry: &ItemRegistry,
+) -> bool {
+    use crate::block::ToolKind;
+
+    if hit.normal.y < 0 {
+        return false;
+    }
+    let Some(tool) = player.inventory.held().and_then(|stack| registry.get(stack.item))
+        .and_then(|def| def.tool)
+    else {
+        return false;
+    };
+    let changed = match tool.kind {
+        ToolKind::Hoe => till(world, hit.block),
+        ToolKind::Shovel if matches!(world.get_block(hit.block), GRASS | DIRT) =>
+            prepare_if_clear_above(world, hit.block, DIRT_PATH),
+        _ => false,
+    };
+    if changed {
+        crate::survival::damage_held_tool(player, registry);
+    }
+    changed
 }
 
 /// Plantar sementes: precisa de terra arada embaixo e ar no lugar.
