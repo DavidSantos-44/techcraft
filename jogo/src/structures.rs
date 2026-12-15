@@ -467,6 +467,10 @@ pub fn chest_loot(
     if h % 4 == 0 {
         loot.push(stack(ITEM_LAPIS, 2 + ((h >> 16) % 4) as u8));
     }
+    // Templos do deserto são uma fonte clássica da sela (sem receita em Java 1.21.1).
+    if kind == StructureKind::DesertTemple && (h >> 28) % 5 == 0 {
+        loot.push(stack(crate::item::ITEM_SADDLE, 1));
+    }
     // Diamante é o prêmio raro do templo (1 em 8 baús).
     if kind == StructureKind::DesertTemple && h % 8 == 0 {
         loot.push(stack(ITEM_DIAMOND, 1));

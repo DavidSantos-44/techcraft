@@ -397,7 +397,8 @@ pub const TILE_BEETROOT_CROP_LAST: u16 = TILE_BEETROOT_CROP_0 + 3;
 pub const TILE_BEETROOT_SEEDS: u16 = TILE_BEETROOT_CROP_LAST + 1;
 pub const TILE_BEETROOT_ITEM: u16 = TILE_BEETROOT_SEEDS + 1;
 pub const TILE_BEETROOT_SOUP: u16 = TILE_BEETROOT_ITEM + 1;
-pub const ATLAS_LAYERS: u32 = TILE_BEETROOT_SOUP as u32 + 1;
+pub const TILE_SADDLE: u16 = TILE_BEETROOT_SOUP + 1;
+pub const ATLAS_LAYERS: u32 = TILE_SADDLE as u32 + 1;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -4086,6 +4087,18 @@ pub fn generate_atlas() -> Vec<u8> {
                 };
                 out.extend_from_slice(&px);
             }
+        }
+    }
+    for y in 0..TILE_SIZE {
+        for x in 0..TILE_SIZE {
+            let (x,y)=((x*16/TILE_SIZE) as i32,(y*16/TILE_SIZE) as i32);
+            let pixel = match (x,y) {
+                (3..=12,4..=8) => shade([0.61,0.34,0.18], if y==4 {1.3} else {1.}),
+                (4..=6|9..=11,9..=12) => [133,79,43,255],
+                (4..=6|9..=11,13) => [201,173,108,255],
+                _ => [0;4],
+            };
+            out.extend_from_slice(&pixel);
         }
     }
     out

@@ -636,6 +636,7 @@ impl App {
         self.furnace_clock.reset();
         self.boats = crate::boat::BoatFleet::default();
         self.carts = crate::minecart::CartFleet::default();
+        self.horses = crate::horse::HorseFleet::new(seed);
         self.base_seed = seed;
         self.world = World::new(seed);
         self.particles.clear();
@@ -711,6 +712,7 @@ impl App {
         self.mesh_version.clear();
         self.mesh_ready.clear();
         for pos in primed {
+            self.horses.spawn_chunk(&self.world, pos);
             self.queue_mesh(pos);
         }
     }

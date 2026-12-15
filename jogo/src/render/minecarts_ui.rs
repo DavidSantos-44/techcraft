@@ -4,7 +4,7 @@ use crate::{audio::Material, item::ITEM_MINECART};
 
 impl App {
     pub(super) fn use_cart(&mut self, eye: Vec3, dir: Vec3) -> bool {
-        if self.carts.ridden().is_some() || self.boats.ridden().is_some() { return false; }
+        if self.carts.ridden().is_some() || self.boats.ridden().is_some() || self.horses.ridden().is_some() { return false; }
         if !sneak_pressed(self.mod_keys()) && !self.carts.carts().is_empty() {
             if let Some(id) = self.carts.target(&self.world, eye, dir, 4.0) {
                 if self.carts.board(&self.world, id, self.player.pos) {

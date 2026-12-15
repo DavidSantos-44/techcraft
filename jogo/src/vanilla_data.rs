@@ -566,6 +566,7 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("fatia de melancia", &["item.minecraft.melon_slice"]),
     ("sementes de melancia", &["item.minecraft.melon_seeds"]),
     ("fatia de melancia reluzente", &["item.minecraft.glistering_melon_slice"]),
+    ("sela", &["item.minecraft.saddle"]),
     ("cenoura", &["item.minecraft.carrot", "block.minecraft.carrots"]),
     ("cenoura dourada", &["item.minecraft.golden_carrot"]),
     ("foguete de papel", &["item.minecraft.firework_rocket"]),
