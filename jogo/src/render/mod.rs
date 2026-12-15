@@ -8679,25 +8679,29 @@ impl App {
                         p.pos[2] + offset[2],
                     );
                     let rotation = [rot[0] + p.rot[0], rot[1] + p.rot[1], rot[2] + p.rot[2]];
-                    let (origin, [pitch, yaw, roll]) = if let Some(cabo) = cabo {
-                        crate::viewmodel::pivote_espada(origin, rotation, cabo)
-                    } else {
-                        (origin, rotation)
-                    };
+                    let espada = cabo.map(|_| {
+                        let (deslocamento, descanso) = self.viewmodel.transform_without_swing();
+                        crate::viewmodel::espada_na_mao(
+                            self.viewmodel.swing_progress().unwrap_or(0.0), deslocamento, descanso)
+                    });
+                    let origin = espada.map_or(origin, |e| e.centro);
+                    let [pitch, yaw, roll] = rotation;
                     let (sy, cy) = yaw.sin_cos();
                     let (sp, cp) = pitch.sin_cos();
                     let (sr, cr) = roll.sin_cos();
-                    // Roll (Z) -> pitch (X) -> yaw (Y), frente = +Z
-                    // local do sprite virado para a câmera.
                     let rotate = |v: Vec3| {
+                        if let Some(espada) = espada {
+                            return espada.vetor(v);
+                        }
                         let v = Vec3::new(v.x * cr - v.y * sr, v.x * sr + v.y * cr, v.z);
-                        let v = Vec3::new(v.x, v.y * cp - v.z * sp, v.y * sp + v.z * cp);
+                        let v = Vec3::new(v.x, v.y * cp - v.z * sp, v.z * cp + v.y * sp);
                         Vec3::new(v.x * cy + v.z * sy, v.y, -v.x * sy + v.z * cy)
                     };
+                    let escala = if espada.is_some() { 0.68 / p.tamanho } else { 1.0 };
                     if let Some(cabo) = cabo {
                         // O mesmo rotate/origin transforma tanto cabo quanto
                         // os quads da espada; pouso/equip/golpe não descolam.
-                        let center = crate::viewmodel::centro_braco_espada(origin + rotate(cabo));
+                        let center = crate::viewmodel::centro_braco_espada(origin + rotate(cabo * escala));
                         push_box_rot(
                             &mut out, center,
                             Vec3::new(-0.075, -0.075, -0.26),
@@ -8711,7 +8715,7 @@ impl App {
                         let n = rotate(Vec3::new(quad.normal[0], quad.normal[1], quad.normal[2]));
                         for &i in &[0usize, 1, 2, 0, 2, 3] {
                             let c = quad.corners[i];
-                            let pos = origin + rotate(Vec3::new(c[0], c[1], c[2]));
+                            let pos = origin + rotate(Vec3::new(c[0], c[1], c[2]) * escala);
                             out.push(GpuVertex {
                                 position: [pos.x, pos.y, pos.z],
                                 normal: [n.x, n.y, n.z],
@@ -12589,5 +12593,42 @@ mod dot_feedback_vaca {
         click(&mut app);
         assert_eq!(app.survival.inventory.count_item(ITEM_WHEAT),7);
         assert!(matches!(app.mobs[0].breeding,crate::breeding::AnimalAge::InLove {..}));
+    }
+}
+
+#[cfg(test)]
+mod dot_espada_java_render {
+    use super::*;
+    use crate::item::ITEM_IRON_SWORD;
+
+    #[test]
+    fn mao_direita_draw_usa_pose_java_ao_equipar_e_golpear() {
+        let mut app = App::build(AudioEngine::silent_for_test);
+        app.survival.inventory.slots[0] = Some(ItemStack::new(&app.items, ITEM_IRON_SWORD, 1));
+        app.survival.inventory.selected = 0;
+        let sprite = &crate::viewmodel::sprite_atlas().itens[&ITEM_IRON_SWORD];
+        assert!(sprite.ponto_cabo.is_some());
+        let mut segurou = false;
+        for i in 0..=23 {
+            if i == 4 { app.viewmodel.trigger_swing(); }
+            let (vertices, projection) = app.viewmodel_vertices(16.0 / 9.0, 0.0);
+            let blade: Vec<_> = vertices.iter().filter(|v| v.tile == sprite.camada).collect();
+            assert_eq!(blade.len(), 6 * sprite.malha.len());
+            assert_eq!(vertices.len(), blade.len() + 36, "mão ocupa um único cubo");
+            assert!(blade.iter().any(|v| {
+                let [x,y,z] = v.position;
+                let px = x * projection.mvp[0][0] / -z;
+                let py = y * projection.mvp[1][1] / -z;
+                z < -0.05 && px.abs() < 1. && py.abs() < 1.
+            }), "espada precisa permanecer parcialmente visível no golpe {i}");
+            if !app.viewmodel.is_swinging() {
+                // No Java, a face da lâmina gira em profundidade. A
+                // versão anterior olhava de frente (normal +Z).
+                assert!(blade.iter().any(|v| v.normal[0].abs() > 0.98 && v.normal[2].abs() < 0.035));
+                segurou = true;
+            }
+            app.viewmodel.update(1./60., 0., true);
+        }
+        assert!(segurou);
     }
 }

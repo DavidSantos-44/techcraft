@@ -453,17 +453,54 @@ pub fn centro_braco_espada(cabo: crate::math::Vec3) -> crate::math::Vec3 {
         BRACO_ESPADA_PITCH, BRACO_ESPADA_YAW, 0.)
 }
 
-/// A espada fica mais ereta sem mudar a pose das picaretas ou do arco.
-/// A diferença de rotação trabalha em torno do cabo, não do centro.
-pub const ROLL_ADICIONAL_ESPADA: f32 = 0.30;
-pub fn pivote_espada(
-    origin: crate::math::Vec3,
-    rotation: [f32; 3],
-    cabo: crate::math::Vec3,
-) -> (crate::math::Vec3, [f32; 3]) {
-    let [pitch, yaw, roll] = rotation;
-    let new_roll = roll + ROLL_ADICIONAL_ESPADA;
-    let old = crate::mob_model::rotate(cabo, pitch, yaw, roll);
-    let new = crate::mob_model::rotate(cabo, pitch, yaw, new_roll);
-    (origin + (old - new), [pitch, yaw, new_roll])
+/// Transformação da espada na mão direita em primeira pessoa, no espaço
+/// da câmera. Referência: cliente Java 1.21.1 (iron_sword -> handheld).
+/// O modelo já está centrado e a malha cacheada continua sendo a nossa.
+#[derive(Clone, Copy)]
+pub struct EspadaNaMao {
+    pub centro: crate::math::Vec3,
+    pub eixos: [crate::math::Vec3; 3],
+}
+
+impl EspadaNaMao {
+    pub fn vetor(self, p: crate::math::Vec3) -> crate::math::Vec3 {
+        self.eixos[0] * p.x + self.eixos[1] * p.y + self.eixos[2] * p.z
+    }
+}
+
+pub fn espada_na_mao(
+    progresso: f32,
+    offset: [f32; 3],
+    [pitch, yaw, roll]: [f32; 3],
+) -> EspadaNaMao {
+    use crate::math::Vec3;
+    use crate::mob_model::rotate;
+    use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
+    let t = progresso.clamp(0.0, 1.0);
+    let r = t.sqrt();
+    let swing = if t > 0.0 && t < 1.0 { (PI * r).sin() } else { 0.0 };
+    let arco = Vec3::new(-0.4 * swing, 0.2 * (TAU * r).sin(), -0.2 * (PI * t).sin());
+    let [y0,x,z] = [
+        FRAC_PI_4 + (-20.0_f32).to_radians() * (PI * t * t).sin(),
+        (-80.0_f32).to_radians() * swing,
+        (-20.0_f32).to_radians() * swing,
+    ];
+    let ai = |v| {
+        let v = rotate(v, 0.0, -FRAC_PI_4, 0.0);
+        rotate(rotate(v, x, 0.0, 0.0), 0.0, y0, z)
+    };
+    let pose_camera = |v| rotate(ai(v), pitch, yaw, roll);
+    let centro = Vec3::new(0.56 + offset[0], -0.52 + offset[1], -0.72 + offset[2])
+        + arco + pose_camera(Vec3::new(1.13 / 16.0, 3.2 / 16.0, 1.13 / 16.0));
+    let base = |v| {
+        if t == 0.0 || t == 1.0 {
+            rotate(rotate(v, 0.0, -FRAC_PI_2, 25_f32.to_radians()), pitch, yaw, roll)
+        } else {
+            pose_camera(rotate(v, 0.0, -FRAC_PI_2, 25_f32.to_radians()))
+        }
+    };
+    EspadaNaMao {
+        centro,
+        eixos: [base(Vec3::new(1.,0.,0.)), base(Vec3::new(0.,1.,0.)), base(Vec3::new(0.,0.,1.))],
+    }
 }

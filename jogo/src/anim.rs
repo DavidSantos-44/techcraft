@@ -189,6 +189,15 @@ impl ViewmodelAnim {
     /// `+z` para o olho); rot `[pitch, yaw, roll]` em radianos.
     /// Parado e sem swing sobra só o idle sway sutil (±4 mm).
     pub fn transform(&self) -> ([f32; 3], [f32; 3]) {
+        self.transform_impl(self.swing_progress())
+    }
+
+    /// Movimento de repouso/passo/pouso sem reaplicar o golpe genérico.
+    pub fn transform_without_swing(&self) -> ([f32; 3], [f32; 3]) {
+        self.transform_impl(None)
+    }
+
+    fn transform_impl(&self, swing: Option<f32>) -> ([f32; 3], [f32; 3]) {
         // Idle sway: respiração quase imperceptível, sempre presente.
         let mut ox = (self.time * 0.9).sin() * 0.004;
         let mut oy = (self.time * 1.3 + 1.7).sin() * 0.003;
@@ -207,7 +216,7 @@ impl ViewmodelAnim {
 
         // Swing: arco para baixo/esquerda/frente com envelope senoidal
         // (começa e termina exatamente na pose base).
-        if let Some(t) = self.swing_progress() {
+        if let Some(t) = swing {
             let e = swing_envelope(t);
             // Leve assimetria: o golpe "cai" rápido e volta mais devagar.
             let fall = ease_out_cubic((t * 2.0).min(1.0));
