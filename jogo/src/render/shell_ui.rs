@@ -740,7 +740,7 @@ impl App {
     fn save_and_title(&mut self) {
         if self.screen == ShellScreen::Death {
             // Salva já renascido no spawn, não morto no lugar da morte.
-            self.apply_respawn_position();
+            self.arrive_at_overworld_spawn();
         }
         if !self.save_game() { return; }
         self.refresh_worlds();
@@ -748,7 +748,9 @@ impl App {
         self.goto(ShellScreen::Title);
     }
 
-    fn apply_respawn_position(&mut self) {
+    /// Posiciona e carrega a área de chegada, tanto após morrer quanto
+    /// na saída do End. Não modifica inventário, vida, XP ou recompensas.
+    pub(super) fn arrive_at_overworld_spawn(&mut self) {
         if self.world.dimension != Dimension::Overworld {
             self.swap_to_dimension(Dimension::Overworld);
         }
@@ -767,16 +769,16 @@ impl App {
             BedRespawnProbe::NotBed => self.spawn,
             BedRespawnProbe::Ready(pos) => pos,
             BedRespawnProbe::Missing => {
-                println!("Sua cama não existe mais. Renasceu no spawn do mundo.");
+                println!("Sua cama não existe mais. Destino: ponto inicial do mundo.");
                 self.spawn = self.world_spawn;
                 self.world_spawn
             }
             BedRespawnProbe::Obstructed => {
-                println!("Sua cama está bloqueada. Renasceu no spawn do mundo.");
+                println!("Sua cama está bloqueada. Destino: ponto inicial do mundo.");
                 self.world_spawn
             }
             BedRespawnProbe::Unknown => {
-                println!("Não foi possível verificar a cama. Renasceu no spawn do mundo.");
+                println!("Não foi possível verificar a cama. Destino: ponto inicial do mundo.");
                 self.world_spawn
             }
         };
@@ -788,7 +790,7 @@ impl App {
     }
 
     pub(super) fn respawn_player(&mut self) {
-        self.apply_respawn_position();
+        self.arrive_at_overworld_spawn();
         self.goto(ShellScreen::Playing);
         self.set_grab(true);
     }
