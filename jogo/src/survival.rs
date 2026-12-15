@@ -83,6 +83,7 @@ pub struct SurvivalState {
     lava_timer: f32,
     burn_timer: f32,
     cactus_cooldown: f32,
+    suffocation_cooldown: f32,
     campfire_cooldown: f32,
 }
 
@@ -114,6 +115,7 @@ impl SurvivalState {
             lava_timer: 0.0,
             burn_timer: 0.0,
             cactus_cooldown: 0.0,
+            suffocation_cooldown: 0.0,
             campfire_cooldown: 0.0,
         }
     }
@@ -232,6 +234,10 @@ impl SurvivalState {
     /// soma EPF (teto 20) cortando até 80% do que sobrou.
     pub fn damage_factor(&self, registry: &ItemRegistry) -> f32 {
         let armor_red = (self.armor_points(registry) as f32 * 0.04).min(0.80);
+        (1.0 - armor_red) * self.protection_factor() * self.effects.resistance_factor()
+    }
+
+    fn protection_factor(&self) -> f32 {
         let epf: u32 = self
             .armor
             .iter()
@@ -239,7 +245,7 @@ impl SurvivalState {
             .map(|s| s.enchants.level(Enchantment::Protection) as u32)
             .sum::<u32>()
             .min(20);
-        (1.0 - armor_red) * (1.0 - epf as f32 * 0.04) * self.effects.resistance_factor()
+        1.0 - epf as f32 * 0.04
     }
 
     /// Dano que armadura/Proteção reduzem (mob, lava, fogo — queda não).
@@ -382,6 +388,24 @@ impl SurvivalState {
         applied
     }
 
+    /// Parede na altura dos olhos: um ponto no contato, no máximo a
+    /// cada 0,5 s. Ignora armadura base e não causa desgaste.
+    pub fn tick_suffocation(
+        &mut self, world: &crate::world::World, player: &crate::physics::Player, dt: f32,
+    ) -> f32 {
+        if self.mode.is_creative() || self.is_dead() || !dt.is_finite() || dt <= 0.0 {
+            return 0.0;
+        }
+        self.suffocation_cooldown = (self.suffocation_cooldown - dt.min(0.1)).max(0.0);
+        if self.suffocation_cooldown > 1e-6 || !player.eyes_inside_wall(world) {
+            return 0.0;
+        }
+        self.suffocation_cooldown = 0.5;
+        let applied = self.protection_factor() * self.effects.resistance_factor();
+        self.damage(applied);
+        applied
+    }
+
     /// Contato direto com a fogueira é um golpe próprio: passa pelas
     /// reduções de dano existentes, não inicia ou estende fogo no corpo.
     pub fn tick_campfire_contact(&mut self, world: &crate::world::World,
@@ -489,6 +513,7 @@ impl SurvivalState {
         self.exhaustion = 0.0;
         self.regen_timer = 0.0;
         self.starve_timer = 0.0;
+        self.suffocation_cooldown = 0.0;
         self.effects.clear();
         drops
     }

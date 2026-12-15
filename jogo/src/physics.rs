@@ -112,6 +112,28 @@ impl Player {
         }
     }
 
+    /// Interseção da região dos olhos com um cubo sólido e opaco.
+    /// Água, folhas e blocos parciais não sufocam como parede.
+    pub fn eyes_inside_wall(&self, world: &World) -> bool {
+        const HEAD_HALF_WIDTH: f32 = PLAYER_HALF_WIDTH * 0.8;
+        const EDGE_EPS: f32 = 1e-5;
+        let eye = self.eye();
+        let a = (eye - Vec3::new(HEAD_HALF_WIDTH - EDGE_EPS, 0.0, HEAD_HALF_WIDTH - EDGE_EPS)).block_pos();
+        let b = (eye + Vec3::new(HEAD_HALF_WIDTH - EDGE_EPS, 0.0, HEAD_HALF_WIDTH - EDGE_EPS)).block_pos();
+        // Até quatro células nesta altura; sem consultar vizinhos
+        // nem construir caixas. Contato exato da face não entra.
+        for z in a.z..=b.z {
+            for x in a.x..=b.x {
+                let id = world.get_block(IVec3::new(x, a.y, z));
+                let def = world.registry.get(id);
+                if def.solid && def.opaque && crate::block::is_full_cube(id) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
     /// O dano vem da entrada do corpo na célula, não do centro
     /// dos pés/olhos. Um contato só na face externa não basta.
     pub fn touches_cactus(&self, world: &World) -> bool {
