@@ -256,6 +256,24 @@ impl FluidSystem {
         }
     }
 
+    /// Lote externo de voxels já com a luz pendente. Revoga um
+    /// rascunho ativo que depende da geometria anterior e usa o mesmo
+    /// orçamento do relight de fluido; não muda a dinâmica da água.
+    pub fn notify_external_voxel_light(&mut self,world:&mut World,changed:&[IVec3]) {
+        if changed.is_empty() {return;}
+        let mut touched=std::collections::BTreeSet::new();
+        let mut affected=std::collections::BTreeSet::new();
+        for &p in changed {
+            touched.insert(ChunkPos::from_world(p.x,p.z));
+            affected.extend(crate::meshing::affected_chunks(p));
+        }
+        for cp in touched {world.bump_external_light_revision(cp);}
+        for cp in affected {
+            let (x,z)=cp.origin();
+            self.queue_light(world,IVec3::new(x,0,z));
+        }
+    }
+
     /// Plantas que a água quebrou ao se espalhar (posição + bloco
     /// que estava lá), para a casca gerar o drop. Lava destrói sem
     /// registrar: item na lava queima, como no vanilla.

@@ -44,6 +44,7 @@ pub struct World {
     cart_archive: Vec<crate::minecart::CartRecord>,
     cod_archive: Vec<crate::cod::CodRecord>,
     campfire_archive: Vec<crate::campfire::CampfireRecord>,
+    falling_archive: Vec<crate::falling_blocks::FallRecord>,
     // Revisões dos relights externos à fila de fluido. Uma ausência
     // tem None; reinserir nunca reutiliza a revisão do chunk anterior.
     external_light_revisions: HashMap<ChunkPos, u64>,
@@ -73,11 +74,31 @@ impl World {
             cart_archive: Vec::new(),
             cod_archive: Vec::new(),
             campfire_archive: Vec::new(),
+            falling_archive: Vec::new(),
             external_light_revisions: HashMap::new(),
             next_light_revision: 0,
             mudancas: Vec::new(),
             mudancas_estouraram: false,
         }
+    }
+
+    pub fn falling_records(&self)->&[crate::falling_blocks::FallRecord] {&self.falling_archive}
+
+    pub fn set_falling_records(&mut self,records:&[crate::falling_blocks::FallRecord])->bool {
+        use crate::falling_blocks::FallRecord;
+        if !crate::falling_blocks::validate_fall_records(records)
+            || records.iter().any(|r|matches!(r,FallRecord::Flying{..})
+                && self.chunk(r.chunk()).is_none_or(|c|!c.edited))
+        {
+            return false;
+        }
+        self.falling_archive.clear();
+        self.falling_archive.extend_from_slice(records);
+        true
+    }
+
+    pub fn take_falling_records(&mut self)->Vec<crate::falling_blocks::FallRecord> {
+        std::mem::take(&mut self.falling_archive)
     }
 
     /// Substitui o instantâneo inteiro (nunca parcialmente).
@@ -302,7 +323,7 @@ impl World {
         })
     }
 
-    fn bump_external_light_revision(&mut self, pos: ChunkPos) {
+    pub(crate) fn bump_external_light_revision(&mut self, pos: ChunkPos) {
         self.next_light_revision += 1;
         self.external_light_revisions.insert(pos, self.next_light_revision);
     }
