@@ -58,6 +58,10 @@ struct LightJob {
     phase1: HashMap<ChunkPos, (Vec<u8>, Vec<u8>)>,
     phase: u8,
     next: usize,
+    /// Só suprime quando nenhuma unidade publicou luz diferente e
+    /// não houve edições/carga/saída desde o grupo anterior.
+    can_skip_mesh: bool,
+    phase2_draft: (Vec<u8>, Vec<u8>),
 }
 
 #[derive(Default)]
@@ -74,6 +78,7 @@ pub struct FluidSystem {
     light_pending: VecDeque<ChunkPos>,
     light_queued: HashSet<ChunkPos>,
     light_active: Option<LightJob>,
+    last_mesh_epoch: Option<u64>,
 }
 
 impl FluidSystem {
@@ -99,13 +104,25 @@ impl FluidSystem {
 
     /// Drena o relight dentro do orçamento de tempo do frame.
     /// `center` ordena o grupo do chunk mais perto do jogador para
-    /// o mais longe. Devolve os chunks cujo relight **terminou**
-    /// nesta chamada (para a casca pedir remesh com a luz nova).
+    /// o mais longe. Devolve os chunks de grupos completos que
+    /// precisam notificar a casca (luz mudou ou outro evento pode
+    /// ter invalidado a malha).
     pub fn process_light(&mut self, world: &mut World, center: Option<ChunkPos>) -> Vec<ChunkPos> {
+        self.process_light_budgeted::<true>(world, center)
+    }
+
+    /// Comparação opt-in: mesma cadência, publica também os avisos redundantes.
+    pub fn process_light_legacy_mesh(&mut self, world: &mut World, center: Option<ChunkPos>) -> Vec<ChunkPos> {
+        self.process_light_budgeted::<false>(world, center)
+    }
+
+    fn process_light_budgeted<const SELECTIVE: bool>(
+        &mut self, world: &mut World, center: Option<ChunkPos>,
+    ) -> Vec<ChunkPos> {
         let start = Instant::now();
         let mut done = Vec::new();
         loop {
-            done.extend(self.process_light_units(world, center, 1));
+            done.extend(self.process_light_units_inner::<SELECTIVE>(world, center, 1));
             if self.light_backlog() == 0
                 || start.elapsed().as_secs_f32() * 1000.0 >= LIGHT_BUDGET_MS
             {
@@ -115,13 +132,28 @@ impl FluidSystem {
         done
     }
 
-    /// Igual a `process_light`, mas com teto determinístico de
-    /// unidades chunk-fase (medição/teste, sem relógio).
+    /// Versão determinística que notifica todo grupo publicado,
+    /// inclusive se a luz já era igual. Mantém o contrato dos
+    /// testes/consumidores antigos (não é a fila de malhas).
     pub fn process_light_units(
         &mut self,
         world: &mut World,
         center: Option<ChunkPos>,
         max_units: usize,
+    ) -> Vec<ChunkPos> {
+        self.process_light_units_inner::<false>(world, center, max_units)
+    }
+
+    /// Resultado seletivo para meshing; a simulação mantém exatamente
+    /// as mesmas unidades de trabalho e fronteiras processadas.
+    pub fn process_light_units_for_mesh(
+        &mut self, world: &mut World, center: Option<ChunkPos>, max_units: usize,
+    ) -> Vec<ChunkPos> {
+        self.process_light_units_inner::<true>(world, center, max_units)
+    }
+
+    fn process_light_units_inner<const FOR_MESH: bool>(
+        &mut self, world: &mut World, center: Option<ChunkPos>, max_units: usize,
     ) -> Vec<ChunkPos> {
         let mut done = Vec::new();
         let mut units = 0;
@@ -132,6 +164,7 @@ impl FluidSystem {
             job.revisions.iter().any(|&(pos, rev)| world.external_light_revision(pos) != rev)
         }) {
             if let Some(job) = self.light_active.take() {
+                self.last_mesh_epoch = None;
                 for pos in job.positions {
                     if world.contains_chunk(pos) && self.light_queued.insert(pos) {
                         self.light_pending.push_back(pos);
@@ -166,15 +199,24 @@ impl FluidSystem {
                     phase1: HashMap::new(),
                     phase: 1,
                     next: 0,
+                    can_skip_mesh: FOR_MESH && self.last_mesh_epoch == Some(world.external_light_epoch()),
+                    phase2_draft: (Vec::new(), Vec::new()),
                 });
             }
             let job = self.light_active.as_mut().expect("grupo ativo");
             let pos = job.positions[job.next];
+            if FOR_MESH && self.last_mesh_epoch != Some(world.external_light_epoch()) {
+                job.can_skip_mesh = false;
+            }
             job.next += 1;
             units += 1;
             if job.phase == 1 {
                 if let Some(result) = world.relight_chunk_phase1(pos, &job.group) {
                     job.phase1.insert(pos, result);
+                }
+            } else if FOR_MESH && job.can_skip_mesh {
+                if world.relight_chunk_phase2_compare(pos, &job.phase1, &mut job.phase2_draft) {
+                    job.can_skip_mesh = false;
                 }
             } else {
                 world.relight_chunk_phase2(pos, &job.phase1);
@@ -186,7 +228,11 @@ impl FluidSystem {
                 } else {
                     // Entrega a invalidação da malha no frame em que
                     // publica a última unidade, inclusive se esgotar o teto.
-                    done.extend(job.positions.iter().copied());
+                    let epoch = world.external_light_epoch();
+                    if !FOR_MESH || !job.can_skip_mesh || self.last_mesh_epoch != Some(epoch) {
+                        done.extend(job.positions.iter().copied());
+                    }
+                    self.last_mesh_epoch = Some(epoch);
                     self.light_active = None;
                 }
             }

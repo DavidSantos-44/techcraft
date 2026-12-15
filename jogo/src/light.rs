@@ -82,6 +82,22 @@ pub(crate) fn draft_chunk_light<F: Fn(IVec3) -> (BlockId, u8, u8)>(
     (sky, block)
 }
 
+/// Reusa dois canais já reservados no próprio lote de relight.
+pub(crate) fn recompute_draft<F: Fn(IVec3) -> (BlockId, u8, u8)>(
+    chunk: &Chunk, target: &mut (Vec<u8>, Vec<u8>), border: F, ambient_sky: Option<u8>,
+) {
+    let blocks = chunk.blocks();
+    let reset = !target.0.is_empty();
+    if !reset {
+        target.0.resize(blocks.len(), 0);
+        target.1.resize(blocks.len(), 0);
+    }
+    compute_light_into(
+        LightTarget { blocks, sky: &mut target.0, block: &mut target.1 },
+        chunk.section_summaries(), chunk.pos.origin(), border, ambient_sky, reset,
+    );
+}
+
 /// Entrada imutável de blocos e duas saídas de luz. A propagação é
 /// única para o chunk visível e o rascunho.
 struct LightTarget<'a> {

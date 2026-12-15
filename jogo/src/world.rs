@@ -325,6 +325,28 @@ impl World {
         self.relight_chunk_inner(pos, None, Some(phase1));
     }
 
+    /// Mesma fase 2 com comparação exata antes de publicar. Reusa
+    /// os canais descartados pelo chunk, ou o rascunho se nada mudou.
+    pub(crate) fn relight_chunk_phase2_compare(
+        &mut self,
+        pos: ChunkPos,
+        phase1: &HashMap<ChunkPos, (Vec<u8>, Vec<u8>)>,
+        draft: &mut (Vec<u8>, Vec<u8>),
+    ) -> bool {
+        let Some(chunk) = self.chunks.get(&pos) else { return true; };
+        let ambient = self.dimension.ambient_sky_light();
+        light::recompute_draft(chunk, draft, self.relight_border(pos, None, Some(phase1), ambient), ambient);
+        if chunk.sky_light() == draft.0 && chunk.block_light() == draft.1 {
+            return false;
+        }
+        self.chunks.get_mut(&pos).expect("chunk residente").exchange_light(draft);
+        true
+    }
+
+    pub(crate) fn external_light_epoch(&self) -> u64 {
+        self.next_light_revision
+    }
+
     fn relight_chunk_inner(
         &mut self,
         pos: ChunkPos,
@@ -455,6 +477,7 @@ impl World {
     pub fn remove_chunk(&mut self, pos: ChunkPos) -> Option<Chunk> {
         let removido = self.chunks.remove(&pos);
         if removido.is_some() {
+            self.next_light_revision += 1;
             self.external_light_revisions.remove(&pos);
             self.registrar(MudancaMundo::ChunkDescarregado(pos));
         }
