@@ -333,6 +333,10 @@ pub const ITEM_BONE_MEAL: ItemId = ItemId(618);
 pub const ITEM_BOW: ItemId = ItemId(619);
 pub const ITEM_POTATO: ItemId = ItemId(620);
 pub const ITEM_BAKED_POTATO: ItemId = ItemId(621);
+pub const ITEM_BROWN_MUSHROOM: ItemId = ItemId(622);
+pub const ITEM_RED_MUSHROOM: ItemId = ItemId(623);
+pub const ITEM_BOWL: ItemId = ItemId(624);
+pub const ITEM_MUSHROOM_STEW: ItemId = ItemId(625);
 pub const BOW_MAX_DURABILITY: u16 = 384;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -409,6 +413,14 @@ impl Default for ItemRegistry {
 }
 
 impl ItemRegistry {
+    /// Recipiente devolvido após ingerir uma comida de recipiente único.
+    pub fn food_remainder(&self, item: ItemId) -> Option<ItemId> {
+        match item {
+            ITEM_MUSHROOM_STEW => Some(ITEM_BOWL),
+            _ => None,
+        }
+    }
+
     /// Container restante de um ingrediente, independente do tipo de receita.
     pub fn crafting_remainder(&self, ingredient: ItemId) -> Option<ItemId> {
         match ingredient {
@@ -514,6 +526,21 @@ impl ItemRegistry {
             tile,
         };
         add(material(ITEM_STICK, "graveto", [0.55, 0.42, 0.25], tex::TILE_PLANKS));
+        add(material(ITEM_BOWL, "tigela", [0.55, 0.34, 0.20], tex::TILE_BOWL));
+        for (id, name, block, color, tile) in [
+            (ITEM_BROWN_MUSHROOM, "cogumelo marrom", crate::block::BROWN_MUSHROOM, [0.54, 0.38, 0.24], tex::TILE_BROWN_MUSHROOM),
+            (ITEM_RED_MUSHROOM, "cogumelo vermelho", crate::block::RED_MUSHROOM, [0.72, 0.25, 0.19], tex::TILE_RED_MUSHROOM),
+        ] {
+            add(ItemDef {
+                id, name, max_stack: 64, places: Some(block), tool: None, armor: None, food: None, color, tile,
+            });
+        }
+        add(ItemDef {
+            id: ITEM_MUSHROOM_STEW, name: "ensopado de cogumelos", max_stack: 1,
+            places: None, tool: None, armor: None,
+            food: Some(FoodDef { hunger: 6, saturation: 7.2 }),
+            color: [0.69, 0.42, 0.24], tile: tex::TILE_MUSHROOM_STEW,
+        });
         add(material(ITEM_COAL, "carvao", [0.16, 0.16, 0.18], tex::TILE_COAL_ORE));
         add(material(ITEM_RAW_COPPER, "cobre bruto", [0.85, 0.48, 0.30], tex::TILE_COPPER_ORE));
         add(material(ITEM_RAW_IRON, "ferro bruto", [0.82, 0.66, 0.52], tex::TILE_IRON_ORE));

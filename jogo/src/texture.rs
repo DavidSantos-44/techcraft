@@ -378,7 +378,11 @@ pub const TILE_POTATO_CROP_0: u16 = TILE_BOW + 1;
 pub const TILE_POTATO_CROP_LAST: u16 = TILE_POTATO_CROP_0 + 3;
 pub const TILE_POTATO_ITEM: u16 = TILE_POTATO_CROP_LAST + 1;
 pub const TILE_BAKED_POTATO: u16 = TILE_POTATO_ITEM + 1;
-pub const ATLAS_LAYERS: u32 = TILE_BAKED_POTATO as u32 + 1;
+pub const TILE_BROWN_MUSHROOM: u16 = TILE_BAKED_POTATO + 1;
+pub const TILE_RED_MUSHROOM: u16 = TILE_BROWN_MUSHROOM + 1;
+pub const TILE_BOWL: u16 = TILE_RED_MUSHROOM + 1;
+pub const TILE_MUSHROOM_STEW: u16 = TILE_BOWL + 1;
+pub const ATLAS_LAYERS: u32 = TILE_MUSHROOM_STEW as u32 + 1;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -3911,6 +3915,37 @@ pub fn generate_atlas() -> Vec<u8> {
                         let eye = if (x * 7 + y * 11) % 19 == 0 { 0.66 } else { 1.0 };
                         shade(color, eye * (0.81 + 0.23 * rand(tile, x, y, 447)))
                     }
+                };
+                out.extend_from_slice(&px);
+            }
+        }
+    }
+    for tile in TILE_BROWN_MUSHROOM..=TILE_MUSHROOM_STEW {
+        for y in 0..TILE_SIZE {
+            for x in 0..TILE_SIZE {
+                let (x, y) = ((x / 4) as i32, (y / 4) as i32);
+                let px = if matches!(tile, TILE_BROWN_MUSHROOM | TILE_RED_MUSHROOM) {
+                    let dx = (x - 7).abs();
+                    let cap = (5..=9).contains(&y) && dx <= (y - 2).min(6);
+                    let stalk = (6..=8).contains(&x) && (9..=14).contains(&y);
+                    if cap {
+                        if tile == TILE_RED_MUSHROOM && (x * 5 + y * 7) % 11 < 2 {
+                            shade([0.91, 0.82, 0.69], 1.0)
+                        } else {
+                            let base = if tile == TILE_RED_MUSHROOM { [0.68, 0.18, 0.13] } else { [0.51, 0.33, 0.21] };
+                            shade(base, 0.78 + rand(tile, x, y, 624) * 0.32)
+                        }
+                    } else if stalk {
+                        shade([0.76, 0.67, 0.50], if x == 6 { 0.86 } else { 1.0 })
+                    } else { [0, 0, 0, 0] }
+                } else {
+                    let dx = (x - 8).abs();
+                    let rim = y == 6 && dx <= 6 || y == 7 && dx <= 7;
+                    if rim && tile == TILE_MUSHROOM_STEW && dx < 6 {
+                        shade([0.84, 0.51, 0.25], if (x + y) % 4 == 0 { 0.78 } else { 1.0 })
+                    } else if rim || ((8..=12).contains(&y) && dx <= 7 - (y - 8) / 2) {
+                        shade([0.49, 0.29, 0.16], if y <= 8 { 1.23 } else { 0.77 + rand(tile, x, y, 625) * 0.2 })
+                    } else { [0, 0, 0, 0] }
                 };
                 out.extend_from_slice(&px);
             }

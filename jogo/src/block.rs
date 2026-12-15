@@ -356,6 +356,8 @@ pub const CAKE_LAST: BlockId = BlockId(278);
 /// Quatro estágios visuais no mesmo contrato das demais culturas.
 pub const POTATO_0: BlockId = BlockId(279);
 pub const POTATO_LAST: BlockId = BlockId(282);
+pub const BROWN_MUSHROOM: BlockId = BlockId(283);
+pub const RED_MUSHROOM: BlockId = BlockId(284);
 
 pub fn cake_bites(id: BlockId) -> Option<u8> {
     (CAKE.0..=CAKE_LAST.0).contains(&id.0).then(|| (id.0 - CAKE.0) as u8)
@@ -565,7 +567,11 @@ pub fn is_crop(id: BlockId) -> bool {
 
 /// Planta fina sem colisão (arbusto seco, grama alta, flor).
 pub fn is_plant(id: BlockId) -> bool {
-    id == DEAD_BUSH || id == TALL_GRASS || id == FLOWER
+    id == DEAD_BUSH || id == TALL_GRASS || id == FLOWER || is_small_mushroom(id)
+}
+
+pub fn is_small_mushroom(id: BlockId) -> bool {
+    matches!(id, BROWN_MUSHROOM | RED_MUSHROOM)
 }
 
 /// Bloco desenhado como dois planos diagonais cruzados com textura
@@ -1036,6 +1042,9 @@ pub fn shape_boxes(id: BlockId) -> Vec<([f32; 3], [f32; 3])> {
     if id == CACTUS {
         return vec![([0.0625, 0.0, 0.0625], [0.9375, 1.0, 0.9375])];
     }
+    if is_small_mushroom(id) {
+        return vec![([0.20, 0.0, 0.20], [0.80, 0.48, 0.80])];
+    }
     if is_plant(id) {
         return vec![([0.15, 0.0, 0.15], [0.85, 0.9, 0.85])];
     }
@@ -1279,7 +1288,7 @@ pub fn is_full_cube(id: BlockId) -> bool {
         | 214..=227 // grama alta, flor, culturas
         | 229       // crânio de wither
         | 243..=278 // cerca, muro, portão, alçapão, lanterna, trilho, bolo
-        | 279..=282 // batata, por estágio
+        | 279..=284 // batata, por estágio, e cogumelos pequenos
     )
 }
 
@@ -2362,6 +2371,12 @@ impl BlockRegistry {
             let name = if stage == 3 { "batateira madura" } else { "batateira" };
             add(plant(name, [0.31, 0.57, 0.22], tex::TILE_POTATO_CROP_0 + stage, it::ITEM_POTATO, 1));
         }
+        add(Def { emission: 1, ..plant(
+            "cogumelo marrom", [0.52, 0.36, 0.25], tex::TILE_BROWN_MUSHROOM, it::ITEM_BROWN_MUSHROOM, 1
+        )});
+        add(Def { light_attenuation: 1, ..plant(
+            "cogumelo vermelho", [0.69, 0.25, 0.18], tex::TILE_RED_MUSHROOM, it::ITEM_RED_MUSHROOM, 1
+        )});
 
         r
     }
