@@ -2318,6 +2318,7 @@ impl App {
         let room = self.config.load_budget.saturating_sub(self.generation.in_flight());
         let plan = self.streamer.plan(&mut self.world, center, room);
         for pos in plan.unloaded {
+            self.fluids.cancel_reopened_chunk_interior(pos);
             self.campfire_view.unload(pos);
             self.cod.unload_chunk(pos);
             self.carts.refresh_detector_chunk(&self.world, pos);
@@ -2333,6 +2334,11 @@ impl App {
             self.generation.submit_dimension(self.world.dimension, self.world.seed, pos);
         }
         for pos in plan.loaded {
+            if self.screen == ShellScreen::Playing
+                && self.fluids.notify_reopened_chunk_interior(&self.world, pos)
+            {
+                self.fluids.notify_primed_chunk_border(&self.world, pos);
+            }
             self.queue_chunk_and_neighbors(pos);
         }
     }
@@ -3060,6 +3066,8 @@ impl App {
             support == GRASS || support == DIRT || support == FARMLAND
         } else if id == SUGAR_CANE {
             cane_supported(&self.world, above)
+        } else if crate::block::repeater_state(id).is_some() {
+            crate::building::repeater_floor_supported(&self.world, below)
         } else {
             self.world.is_solid(below)
         };
@@ -4176,6 +4184,12 @@ impl App {
                     }
                     return;
                 }
+                if crate::block::repeater_state(hit.id).is_some() {
+                    if self.redstone.cycle_repeater(&mut self.world, hit.block) {
+                        self.queue_affected(hit.block);
+                    }
+                    return;
+                }
                 if hit.id == LEVER_OFF || hit.id == LEVER_ON {
                     let mut redstone = std::mem::replace(&mut self.redstone, Redstone::new());
                     redstone.toggle_lever(&mut self.world, hit.block);
@@ -4406,6 +4420,8 @@ impl App {
                     crate::block::gate_block(false, facing)
                 } else if block == crate::block::TRAPDOOR_BOTTOM_CLOSED {
                     trapdoor_placement(hit.normal, hit_frac_y, facing)
+                } else if crate::block::repeater_state(block).is_some() {
+                    crate::block::repeater_block(facing, 1, false)
                 } else if let Some((lit,_))=crate::pumpkin::face(block) {
                     crate::pumpkin::block_for_face(lit,crate::pumpkin::placement_face(dir))
                 } else if block == crate::block::LANTERN {
@@ -4421,7 +4437,12 @@ impl App {
                     // Tocha, fio, alavanca e botão precisam de apoio embaixo.
                     if needs_floor_support(placed) || placed == TORCH {
                         let below = IVec3::new(pos.x, pos.y - 1, pos.z);
-                        if !self.world.is_solid(below) {
+                        let supported = if crate::block::repeater_state(placed).is_some() {
+                            crate::building::repeater_floor_supported(&self.world, below)
+                        } else {
+                            self.world.is_solid(below)
+                        };
+                        if !supported {
                             return;
                         }
                     }
@@ -5943,12 +5964,14 @@ impl App {
         self.mesh_queued.clear();
         self.mesh_version.clear();
         self.mesh_ready.clear();
+        self.fluids.clear_reopened_chunk_interiors();
         let center = ChunkPos::from_world(
             self.player.pos.x.floor() as i32,
             self.player.pos.z.floor() as i32,
         );
         for pos in self.streamer.prime(&mut self.world, center, 2) {
             self.fluids.notify_primed_chunk_border(&self.world, pos);
+            self.fluids.notify_reopened_chunk_interior(&self.world, pos);
             self.horses.spawn_chunk(&self.world, pos);
             self.campfire_view.load(&self.world,pos);
             self.cod.spawn_chunk(&self.world,pos);

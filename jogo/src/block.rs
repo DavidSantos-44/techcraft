@@ -403,6 +403,28 @@ pub const DARK_OAK_LEAVES: BlockId = BlockId(304);
 /// Estados do mesmo baú, 4 orientações × simples/esquerda/direita.
 pub const CHEST_STATE_FIRST: BlockId = BlockId(305);
 pub const CHEST_STATE_LAST: BlockId = BlockId(316);
+pub const REPEATER_FIRST: BlockId = BlockId(330);
+pub const REPEATER_LAST: BlockId = BlockId(361);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RepeaterState {
+    /// Lado por onde o sinal sai (0 norte, 1 sul, 2 leste, 3 oeste).
+    pub facing: u8,
+    pub delay: u8,
+    pub powered: bool,
+}
+
+pub fn repeater_state(id: BlockId) -> Option<RepeaterState> {
+    let d = id.0.checked_sub(REPEATER_FIRST.0)?;
+    if d >= 32 { return None; }
+    Some(RepeaterState { facing: (d / 8) as u8, delay: ((d / 2) % 4 + 1) as u8, powered: d & 1 != 0 })
+}
+
+pub fn repeater_block(facing: u8, delay: u8, powered: bool) -> BlockId {
+    BlockId(REPEATER_FIRST.0 + u16::from(facing % 4) * 8
+        + u16::from(delay.clamp(1, 4) - 1) * 2 + u16::from(powered))
+}
+
 pub const PUMPKIN_STEM_0: BlockId = BlockId(317);
 pub const PUMPKIN_STEM_LAST: BlockId = BlockId(320);
 pub const PUMPKIN: BlockId = BlockId(321);
@@ -1069,6 +1091,9 @@ pub fn piston_block(state: u8, facing: u8) -> BlockId {
 /// a caixa unitária. É aqui que porta fina, laje, escada, cama e fio
 /// de redstone ganham corpo sem complicar o chunk (só o ID muda).
 pub fn shape_boxes(id: BlockId) -> Vec<([f32; 3], [f32; 3])> {
+    if repeater_state(id).is_some() {
+        return vec![([0.; 3], [1., 0.125, 1.])];
+    }
     if let Some(bites) = cake_bites(id) {
         // Margem de 1 texel em cada ponta e 2 texels por fatia.
         return vec![([(1 + 2 * bites) as f32 / 16.0, 0.0, 1.0 / 16.0],
@@ -1515,6 +1540,7 @@ pub fn is_full_cube(id: BlockId) -> bool {
         | 301..=302 // fogueira
         | 305..=316 // estados de baú
         | 317..=320 // caule de abóbora
+        | 330..=361 // repetidor
         | 214..=227 // grama alta, flor, culturas
         | 229       // crânio de wither
         | 243..=278 // cerca, muro, portão, alçapão, lanterna, trilho, bolo
@@ -2697,6 +2723,11 @@ impl BlockRegistry {
                     ..base(name,[0.85,0.48,0.15],tex::TILE_PUMPKIN_SIDE)}
                     .hardness(1.0).tool(ToolKind::Axe,0).drop(item,1,1));
             }
+        }
+
+        for _ in REPEATER_FIRST.0..=REPEATER_LAST.0 {
+            add(custom("repetidor de redstone", [0.64, 0.59, 0.57], tex::TILE_STONE, true)
+                .hardness(0.0).drop(it::ITEM_REPEATER, 1, 1));
         }
 
         r

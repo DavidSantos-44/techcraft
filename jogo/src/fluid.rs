@@ -79,6 +79,10 @@ pub struct FluidSystem {
     light_queued: HashSet<ChunkPos>,
     light_active: Option<LightJob>,
     last_mesh_epoch: Option<u64>,
+    /// Somente chunks do save já ativados pelo streamer. Um tick que
+    /// pode atualizar fluido também recupera até 784 voxels de um
+    /// interior e adiciona no máximo 64 candidatos à fila normal.
+    reopened_interior: VecDeque<ChunkPos>,
 }
 
 impl FluidSystem {
@@ -267,6 +271,72 @@ impl FluidSystem {
     /// furando os 5 ticks do escoamento.
     pub fn notify(&mut self, pos: IVec3) {
         self.enqueue(pos, 0);
+    }
+
+    /// Reabre somente derivados interiores dos chunks editados que
+    /// acabaram de se tornar ativos. As bordas mantêm a recuperação
+    /// própria, que sabe quando os vizinhos ficaram residentes.
+    pub fn notify_reopened_chunk_interior(&mut self, world: &World, pos: ChunkPos) -> bool {
+        if !world.chunk(pos).is_some_and(|chunk| chunk.edited && chunk.reopened_flow_mask != 0)
+            || self.reopened_interior.contains(&pos)
+        {
+            return false;
+        }
+        self.reopened_interior.push_back(pos);
+        true
+    }
+
+    /// Chunk ainda pode estar no World para salvar/renderizar halo,
+    /// mas pausamos esta leitura até que ele volte ao conjunto ativo.
+    pub fn cancel_reopened_chunk_interior(&mut self, pos: ChunkPos) {
+        self.reopened_interior.retain(|&queued| queued != pos);
+    }
+
+    pub fn clear_reopened_chunk_interiors(&mut self) {
+        self.reopened_interior.clear();
+    }
+
+    fn scan_reopened_interior(&mut self, world: &mut World) {
+        const WIDTH: u16 = (CHUNK_SIZE - 2) as u16;
+        const ROW: u16 = WIDTH * WIDTH;
+        const SECTION: u16 = ROW * SECTION_HEIGHT as u16;
+        const MAX_SCAN: u16 = ROW * 4;
+        const MAX_WAKE: usize = FLUID_BUDGET_PER_TICK / 4;
+        let Some(pos) = self.reopened_interior.pop_front() else { return; };
+        let Some(chunk) = world.chunk(pos) else { return; };
+        let mask = chunk.reopened_flow_mask;
+        if mask == 0 { return; }
+        let cursor = chunk.reopened_flow_cursor;
+        let y0 = mask.trailing_zeros() as i32 * SECTION_HEIGHT;
+        let (ox, oz) = pos.origin();
+        // Para células interiores, até os vizinhos ortogonais ainda
+        // pertencem ao chunk: leitura sem lookup de coord. mundial.
+        let get = |p: IVec3| {
+            (0..WORLD_HEIGHT).contains(&p.y)
+                .then(|| chunk.get(p.x - ox, p.y, p.z - oz))
+        };
+        let mut woke = 0;
+        let mut next = cursor;
+        for i in cursor..(cursor + MAX_SCAN).min(SECTION) {
+            next = i + 1;
+            let x = i32::from(i % WIDTH) + 1;
+            let y = y0 + i32::from(i / ROW);
+            let z = i32::from(i / WIDTH % WIDTH) + 1;
+            let id = chunk.get(x, y, z);
+            if fluid_info(id).is_some_and(|(_, level, _)| level > 0)
+                && chunk.river_surface_current(x, y, z) == 0
+            {
+                let cell = IVec3::new(ox + x, y, oz + z);
+                if !self.queued.contains(&cell) && fronteira_ativa(world, &get, cell, id) {
+                    self.enqueue(cell, 0);
+                    woke += 1;
+                    if woke >= MAX_WAKE { break; }
+                }
+            }
+        }
+        if world.advance_reopened_flow(pos, (next < SECTION).then_some(next)) {
+            self.reopened_interior.push_back(pos);
+        }
     }
 
     /// O prime síncrono da abertura também torna vizinhos residentes.
@@ -461,6 +531,9 @@ impl FluidSystem {
     /// (para remesh/redstone/apoio na casca).
     pub fn tick(&mut self, world: &mut World, dt: f32) -> Vec<IVec3> {
         self.accumulator += dt.min(0.25);
+        if self.accumulator >= 0.05 {
+            self.scan_reopened_interior(world);
+        }
         let mut changed = Vec::new();
         while self.accumulator >= 0.05 {
             self.accumulator -= 0.05;
@@ -970,7 +1043,8 @@ pub fn flow_push(world: &World, pos: Vec3) -> Vec3 {
     };
     let own = amount(level, falling);
     let mut gradient = Vec3::ZERO;
-    for d in DIRS4 {
+    let mut wet_sides = 0_u8;
+    for (index, d) in DIRS4.into_iter().enumerate() {
         // Vizinho não residente lê como ar em `get_block`, mas ausência
         // não é borda de queda: descarregar chunk não cria corrente
         // num lago parado. Ignora o lado ausente no gradiente.
@@ -979,7 +1053,10 @@ pub fn flow_push(world: &World, pos: Vec3) -> Vec3 {
         }
         let neighbor = world.get_block(cell + d);
         let diff = match fluid_info(neighbor) {
-            Some((FluidKind::Water, l, f)) => own - amount(l, f),
+            Some((FluidKind::Water, l, f)) => {
+                wet_sides |= 1 << index;
+                own - amount(l, f)
+            }
             // Borda de queda/ar/planta: a água escorre para lá.
             _ if neighbor.is_air() || water_breaks_plant(neighbor) => own,
             _ => 0.0,
@@ -993,6 +1070,30 @@ pub fn flow_push(world: &World, pos: Vec3) -> Vec3 {
     let mut push = gradient.normalized() * (1.8 * strength);
     if falling {
         push.y = -2.0;
+    } else if strength == 0.0 && wet_sides != 0 {
+        // No patamar de um rio gerado, os níveis podem ser iguais,
+        // embora aquele bloco superficial tenha corrente marcada.
+        // O gradiente real e a queda sempre têm precedência; só usa
+        // o rumo registrado onde a água é contínua na direção dele.
+        let chunk_pos = ChunkPos::from_world(cell.x, cell.z);
+        let code = world.chunk(chunk_pos).map_or(0, |c| {
+            c.river_surface_current(cell.x.rem_euclid(CHUNK_SIZE), cell.y, cell.z.rem_euclid(CHUNK_SIZE))
+        });
+        let direction = match code {
+            1 => (1, 0, 1),
+            2 => (1, 1, 1 | 4),
+            3 => (0, 1, 4),
+            4 => (-1, 1, 2 | 4),
+            5 => (-1, 0, 2),
+            6 => (-1, -1, 2 | 8),
+            7 => (0, -1, 8),
+            8 => (1, -1, 1 | 8),
+            _ => (0, 0, 0),
+        };
+        if direction.2 != 0 && wet_sides & direction.2 == direction.2 {
+            push = Vec3::new(direction.0 as f32, 0.0, direction.1 as f32).normalized()
+                * (1.8 * own / 8.0);
+        }
     }
     push
 }
