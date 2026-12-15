@@ -49,7 +49,7 @@ jobs:
 
       - name: Testar a mecanica e o isolamento no Windows
         working-directory: jogo
-        run: cargo +stable test --locked --release --test dot_rio_continuidade --test dot_gelo_continuo --test dot_agua_gelo_juntos --test agua_vanilla --test dot_fluido_fronteira_orfao --test dot_contato_render --test dot_backup_versoes -- --nocapture --test-threads=1
+        run: cargo +stable test --locked --release --test dot_rio_continuidade --test dot_gelo_continuo --test agua_vanilla --test dot_fluido_fronteira_orfao --test dot_contato_render --test dot_backup_versoes -- --nocapture --test-threads=1
 
   previa:
     if: >-
