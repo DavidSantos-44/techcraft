@@ -34,6 +34,23 @@ pub fn raycast(world: &World, origin: Vec3, dir: Vec3, max_dist: f32) -> Option<
     })
 }
 
+/// Trilha de recipiente: fluxo não é fonte e não tapa a fonte que
+/// vem a seguir. O primeiro sólido/mirável ainda encerra o raio.
+pub(crate) fn raycast_fluid_source(
+    world: &World, origin: Vec3, dir: Vec3, max_dist: f32,
+) -> Option<RayHit> {
+    let hit = trace(world, origin, dir, max_dist, |cell, id, _, entry, _| {
+        if !world.is_resident(cell) { return Some(entry); }
+        if let Some((_, level, falling)) = crate::block::fluid_info(id) {
+            return (level == 0 && !falling).then_some(entry);
+        }
+        (!id.is_air() && !crate::block::is_portal(id) && !crate::block::is_final_portal(id)).then_some(entry)
+    })?;
+    (world.is_resident(hit.block)
+        && crate::block::fluid_info(hit.id).is_some_and(|(_, level, falling)| level == 0 && !falling))
+        .then_some(hit)
+}
+
 /// Raio de projétil: ignora decoração sem colisão e não sai da região carregada.
 pub fn raycast_solid(world: &World, origin: Vec3, dir: Vec3, max_dist: f32) -> Option<RayHit> {
     trace(world, origin, dir, max_dist, |cell, _, _, entry, _| {

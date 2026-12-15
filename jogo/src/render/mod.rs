@@ -34,7 +34,7 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
 
 use crate::block::{
-    belt_block, cable_tier, conduit_tier, door_info, facing_from_look, fluid_info, gear_block,
+    belt_block, cable_tier, conduit_tier, door_info, facing_from_look, gear_block,
     gearbox_block, is_anvil, is_bed, is_digital_device, is_fluid, is_kinetic_block, is_machine,
     large_gear_block, piston_info, shaft_block, waterwheel_block, CRAFTING_CPU,
     ELECTRIC_MOTOR, HAND_CRANK, HOPPER, MILLSTONE, MIXER, PRESS, SAW, STORAGE_CONTROLLER,
@@ -49,7 +49,7 @@ use crate::enchant::{
     apply_enchant_option, bookshelf_power, enchant_options, is_enchantable, wear_anvil,
     AnvilState, EnchantingState, ANVIL_MAX_COST,
 };
-use crate::fluid::{empty_bucket, fill_bucket, FluidSystem};
+use crate::fluid::FluidSystem;
 use crate::building::{
     bed_exists_near, bed_other_half, bed_spawn, door_other_half, lantern_placement,
     lantern_supported, needs_floor_support, place_bed, place_door, slab_placement,
@@ -107,7 +107,7 @@ use crate::item::{
     ITEM_BLAZE_POWDER, ITEM_CARROT, ITEM_COPPER_WIRE, ITEM_ENDER_PEARL, ITEM_EYE_OF_ENDER,
     ITEM_ELYTRA, ITEM_FIREWORK_ROCKET, ITEM_FLINT_AND_STEEL, ITEM_GLASS_BOTTLE, ITEM_LAPIS,
     ITEM_LAVA_BUCKET, ITEM_MELON_SEEDS, ITEM_NETHER_STAR,
-    ITEM_NETHER_WART, ITEM_SEEDS, ITEM_WATER_BOTTLE, ITEM_WATER_BUCKET,
+    ITEM_NETHER_WART, ITEM_SEEDS, ITEM_WATER_BUCKET,
 };
 use crate::tech::{
     cable_def, face_index, insert_into_slot, machine_accepts_input, placed_tier_for_item,
@@ -3277,136 +3277,62 @@ impl App {
         self.pop_unsupported(hit.block);
     }
 
-    /// Primeira fonte de fluido na mira (balde): varre a linha do olhar
-    /// até o bloco sólido mirado ou 5 blocos, o que vier primeiro.
-    fn fluid_source_in_sight(&self) -> Option<IVec3> {
-        let eye = self.player.eye();
-        let dir = self.player.look_dir();
-        let block_dist = raycast(&self.world, eye, dir, 6.0)
-            .map(|h| h.distance)
-            .unwrap_or(5.0);
-        let mut t = 0.0;
-        while t <= block_dist.min(5.0) {
-            let cell = (eye + dir * t).block_pos();
-            if let Some((_, level, _)) = fluid_info(self.world.get_block(cell)) {
-                if level == 0 {
-                    return Some(cell);
-                }
-            }
-            t += 0.1;
-        }
-        None
+    fn bucket_aimed_source(&self) -> Option<crate::bucket::FluidSource> {
+        crate::bucket::source_in_sight(&self.world, self.player.eye(), self.player.look_dir())
     }
 
-    /// Balde na mão: vazio pega fonte mirando; cheio coloca a fonte na
-    /// posição de colocação do bloco mirado (ou na célula da fonte
-    /// mirando a superfície). Devolve true se usou.
+    fn apply_bucket_action(&mut self, action: crate::bucket::BucketAction) -> bool {
+        let Some(result) = crate::bucket::use_selected(
+            &mut self.world, &mut self.survival.inventory, &self.items,
+            self.survival.mode, action,
+        ) else { return false };
+        if let Some(pos) = result.changed {
+            self.queue_affected(pos);
+            self.fluids.notify(pos);
+            self.redstone.notify(pos);
+        }
+        if let Some(stack) = result.overflow {
+            self.drop_stack(stack, 0.0);
+        }
+        if result.evaporated {
+            println!("A água evaporou na dimensão infernal.");
+        }
+        true
+    }
+
     fn use_bucket(&mut self, hit: Option<crate::raycast::RayHit>) -> bool {
+        use crate::bucket::BucketAction;
         let Some(held) = self.held_stack() else { return false };
-        let slot = self.survival.inventory.selected;
-        if held.item == ITEM_BUCKET {
-            // Caldeirão com água mirado tem prioridade sobre a fonte.
-            let pos = match hit {
-                Some(hit) if hit.id == crate::block::CAULDRON_WATER => hit.block,
-                _ => match self.fluid_source_in_sight() {
-                    Some(pos) => pos,
-                    None => return false,
-                },
-            };
-            if let Some(filled) = fill_bucket(&mut self.world, pos) {
-                self.queue_affected(pos);
-                self.fluids.notify(pos);
-                if self.survival.mode == GameMode::Survival {
-                    if held.count > 1 {
-                        self.survival.inventory.consume_from(slot, 1);
-                        if let Some(leftover) =
-                            self.survival.inventory.add(crate::item::ItemStack::new(&self.items, filled, 1), &self.items)
-                        {
-                            self.drop_stack(leftover, 0.0);
-                        }
-                    } else {
-                        self.survival.inventory.slots[slot] =
-                            Some(crate::item::ItemStack::new(&self.items, filled, 1));
-                    }
-                }
-                return true;
+        match held.item {
+            ITEM_BUCKET => {
+                let pos = hit
+                    .filter(|h| h.id == crate::block::CAULDRON_WATER)
+                    .map(|h| h.block)
+                    .or_else(|| self.bucket_aimed_source().map(|s| s.pos));
+                pos.is_some_and(|pos| self.apply_bucket_action(BucketAction::Collect(pos)))
             }
-            return false;
+            ITEM_WATER_BUCKET | ITEM_LAVA_BUCKET => {
+                let pos = match hit {
+                    Some(h) if held.item == ITEM_WATER_BUCKET && h.id == crate::block::CAULDRON => Some(h.block),
+                    Some(h) => Some(h.place_pos()),
+                    None => self.bucket_aimed_source().map(|s| s.pos),
+                };
+                pos.is_some_and(|pos| self.apply_bucket_action(BucketAction::Pour(pos)))
+            }
+            _ => false,
         }
-        if held.item == ITEM_WATER_BUCKET || held.item == ITEM_LAVA_BUCKET {
-            let pos = match hit {
-                // Balde de água mirando caldeirão vazio enche ele.
-                Some(hit)
-                    if held.item == ITEM_WATER_BUCKET
-                        && hit.id == crate::block::CAULDRON =>
-                {
-                    hit.block
-                }
-                Some(hit) => hit.place_pos(),
-                None => match self.fluid_source_in_sight() {
-                    Some(cell) => cell,
-                    None => return false,
-                },
-            };
-            if held.item == ITEM_WATER_BUCKET && self.world.dimension.water_evaporates() {
-                println!("A agua evapora na dimensao infernal.");
-                return true;
-            }
-            if let Some(empty) = empty_bucket(&mut self.world, pos, held.item) {
-                self.queue_affected(pos);
-                self.fluids.notify(pos);
-                self.redstone.notify(pos);
-                if self.survival.mode == GameMode::Survival {
-                    self.survival.inventory.slots[slot] =
-                        Some(crate::item::ItemStack::new(&self.items, empty, 1));
-                }
-                return true;
-            }
-        }
-        false
     }
 
-
-    /// Garrafa de vidro na mão mirando água: enche sem consumir a
-    /// fonte; no caldeirão com água, o caldeirão esvazia (contido:
-    /// sem níveis parciais nesta fase).
     fn fill_bottle(&mut self, hit: Option<crate::raycast::RayHit>) -> bool {
+        use crate::bucket::BucketAction;
         if self.held_stack().map(|st| st.item) != Some(ITEM_GLASS_BOTTLE) {
             return false;
         }
-        let cauldron = match hit {
-            Some(hit) if hit.id == crate::block::CAULDRON_WATER => Some(hit.block),
-            _ => None,
-        };
-        if cauldron.is_none() && self.fluid_source_in_sight().is_none() {
-            return false;
-        }
-        if let Some(pos) = cauldron {
-            self.world.set_block(pos, crate::block::CAULDRON);
-            self.queue_affected(pos);
-        }
-        if self.survival.mode == GameMode::Survival {
-            let slot = self.survival.inventory.selected;
-            let count = self.held_stack().map(|st| st.count).unwrap_or(0);
-            if count > 1 {
-                self.survival.inventory.consume_from(slot, 1);
-                let filled = ItemStack::new(&self.items, ITEM_WATER_BOTTLE, 1);
-                if let Some(leftover) = self.survival.inventory.add(filled, &self.items) {
-                    self.drop_stack(leftover, 0.0);
-                }
-            } else {
-                self.survival.inventory.slots[slot] =
-                    Some(ItemStack::new(&self.items, ITEM_WATER_BOTTLE, 1));
-            }
-        } else {
-            // Criativo: entrega a garrafa com água sem consumir a vazia.
-            let filled = ItemStack::new(&self.items, ITEM_WATER_BOTTLE, 1);
-            if let Some(leftover) = self.survival.inventory.add(filled, &self.items) {
-                self.drop_stack(leftover, 0.0);
-            }
-        }
-        self.audio.play(Sound::UiClick, 0.6);
-        true
+        let pos = hit
+            .filter(|h| h.id == crate::block::CAULDRON_WATER)
+            .map(|h| h.block)
+            .or_else(|| self.bucket_aimed_source().map(|s| s.pos));
+        pos.is_some_and(|pos| self.apply_bucket_action(BucketAction::FillBottle(pos)))
     }
 
     /// Poção na mão: arremessável voa como projétil; de beber começa

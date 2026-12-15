@@ -945,29 +945,44 @@ pub fn fill_bucket(world: &mut World, pos: IVec3) -> Option<ItemId> {
     })
 }
 
-/// Esvazia o balde cheio na posição: coloca a fonte se o lugar aceita
-/// (ar ou fluido correndo). Devolve o balde vazio.
-pub fn empty_bucket(world: &mut World, pos: IVec3, held: ItemId) -> Option<ItemId> {
+/// Resultado ao despejar um balde cheio: evaporação gasta uma
+/// dose, mas não escreve água transitória no terreno.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PourOutcome {
+    Placed,
+    Evaporated,
+}
+
+pub fn pour_bucket(world: &mut World, pos: IVec3, held: ItemId) -> Option<PourOutcome> {
     let kind = match held {
         ITEM_WATER_BUCKET => FluidKind::Water,
         ITEM_LAVA_BUCKET => FluidKind::Lava,
         _ => return None,
     };
-    // Água evapora na dimensão infernal: o balde continua cheio.
-    if kind == FluidKind::Water && world.dimension.water_evaporates() {
+    if !world.is_resident(pos) {
         return None;
-    }
-    // Balde de água no caldeirão vazio enche o caldeirão.
-    if kind == FluidKind::Water && world.get_block(pos) == crate::block::CAULDRON {
-        world.set_block(pos, crate::block::CAULDRON_WATER);
-        return Some(ITEM_BUCKET);
     }
     let current = world.get_block(pos);
-    if !current.is_air() && !(is_fluid(current) && fluid_info(current).map(|(_, l, _)| l) != Some(0)) {
+    // Água contida no caldeirão é uma exceção à evaporação no chão.
+    if kind == FluidKind::Water && current == crate::block::CAULDRON {
+        world.set_block(pos, crate::block::CAULDRON_WATER);
+        return Some(PourOutcome::Placed);
+    }
+    if !current.is_air() && !fluid_info(current).is_some_and(|(_, level, _)| level != 0) {
         return None;
     }
+    if kind == FluidKind::Water && world.dimension.water_evaporates() {
+        return Some(PourOutcome::Evaporated);
+    }
     world.set_block(pos, fluid_block(kind, 0, false));
-    Some(ITEM_BUCKET)
+    Some(PourOutcome::Placed)
+}
+
+/// Compatibilidade de chamadores que observam apenas colocação no
+/// mundo. A casca do jogador deve usar `pour_bucket` para distinguir
+/// uma dose realmente evaporada de um destino inválido.
+pub fn empty_bucket(world: &mut World, pos: IVec3, held: ItemId) -> Option<ItemId> {
+    (pour_bucket(world, pos, held) == Some(PourOutcome::Placed)).then_some(ITEM_BUCKET)
 }
 
 #[cfg(test)]
