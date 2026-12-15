@@ -473,6 +473,7 @@ pub struct Mob {
     /// ID do registro ecológico quando este mob é projeção do
     /// ecossistema (chave de desenvolvimento); None = mob comum.
     pub eco_id: Option<u64>,
+    sheared: bool,
     rng: u64,
 }
 
@@ -505,6 +506,7 @@ impl Mob {
             creeper_fuse_secs: 0.0,
             effects: EffectSet::new(),
             eco_id: None,
+            sheared: false,
             rng: seed | 1,
         }
     }
@@ -556,6 +558,25 @@ impl Mob {
                 self.pos.z + def.half_width,
             ),
         }
+    }
+
+    pub fn is_sheared(&self) -> bool {
+        self.sheared
+    }
+
+    /// Reconstruct wool state from save or from a death event.
+    pub fn restore_sheared(&mut self, sheared: bool) {
+        self.sheared = sheared && self.kind == MobKind::Sheep && self.eco_id.is_none() && !self.is_juvenile();
+    }
+
+    pub(crate) fn take_wool(&mut self) -> Option<u8> {
+        if self.kind != MobKind::Sheep || self.sheared || self.is_juvenile()
+            || self.eco_id.is_some() || !self.health.is_finite() || self.health <= 0.0
+        {
+            return None;
+        }
+        self.sheared = true;
+        Some(1 + (self.next_rand() % 3) as u8)
     }
 
     fn next_rand(&mut self) -> u64 {
@@ -626,7 +647,10 @@ impl Mob {
             // Pegando fogo: queimando no sol (burn_timer correndo)
             // é o sinal que temos; `furnace_smelt` assa a carne.
             ctx.on_fire = self.burn_timer > 0.0;
-            let stacks = data.unwrap().roll_loot(table, &ctx, registry);
+            let mut stacks = data.unwrap().roll_loot(table, &ctx, registry);
+            if self.sheared {
+                stacks.retain(|stack| stack.item != ITEM_WOOL);
+            }
             let def = self.def();
             let xp = if def.xp.1 > def.xp.0 {
                 def.xp.0 + (self.next_rand() % (def.xp.1 - def.xp.0 + 1) as u64) as u32
@@ -644,6 +668,9 @@ impl Mob {
         let def = self.def();
         let mut stacks = Vec::new();
         for (item, min, max) in [Some(def.drop), def.extra_drop].into_iter().flatten() {
+            if self.sheared && item == ITEM_WOOL {
+                continue;
+            }
             // Pé de coelho é raro (10%), não metade das mortes.
             if self.kind == MobKind::Rabbit
                 && item == crate::item::ITEM_RABBIT_FOOT
@@ -684,6 +711,7 @@ impl Mob {
 /// Morte de mob num passo de IA (identidade + tipo + posição).
 #[derive(Clone, Copy, Debug)]
 pub struct MorteMob {
+    pub sheared: bool,
     pub juvenile: bool,
     pub id: u64,
     pub eco_id: Option<u64>,
@@ -726,6 +754,8 @@ pub struct MobOutcome {
     /// Mobs que morreram (queimados etc.), para drop/XP e para o
     /// ledger do ecossistema quando eram projeção dele.
     pub deaths: Vec<MorteMob>,
+    /// Ovelhas que resolveram pastar; casca aplica e invalida a malha.
+    pub wool_grazes: Vec<crate::shearing::GrazeRequest>,
     /// Ovo pronto para virar drop no mundo, não um item no inventário.
     pub eggs_laid: Vec<EggDrop>,
     /// Golpes mob→mob (golem em hostil, zumbi em aldeão):
@@ -1116,6 +1146,7 @@ pub fn update_mobs_weather_with_food(
         if mob.health <= 0.0 {
             outcome.deaths.push(MorteMob {
                 juvenile: mob.is_juvenile(),
+                sheared: mob.is_sheared(),
                 id: mob.id,
                 eco_id: mob.eco_id,
                 kind: mob.kind,
@@ -1209,6 +1240,7 @@ pub fn update_mobs_weather_with_food(
                     if mob.health <= 0.0 {
                         outcome.deaths.push(MorteMob {
                 juvenile: mob.is_juvenile(),
+                sheared: mob.is_sheared(),
                 id: mob.id,
                 eco_id: mob.eco_id,
                 kind: mob.kind,
@@ -1231,6 +1263,7 @@ pub fn update_mobs_weather_with_food(
         let mut speed_scale = 1.0f32;
         // Alvo de golpe mob→mob decidido neste passo.
         let mut strike: Option<(u64, Vec3)> = None;
+        let mut graze_probe = false;
 
         if let Some(target) = courtship {
             mob.state = MobState::Courtship;
@@ -1590,6 +1623,7 @@ pub fn update_mobs_weather_with_food(
                     wish = toward_player;
                 }
             } else {
+                let previous_think = mob.think_timer;
                 mob.think_timer -= dt;
                 if mob.think_timer <= 0.0 {
                     mob.think_timer = 1.5 + mob.rand_f32() * 2.5;
@@ -1608,10 +1642,14 @@ pub fn update_mobs_weather_with_food(
                         mob.wander_dir = Vec3::new(a.cos(), 0.0, a.sin());
                     } else if roll < 0.75 {
                         mob.state = MobState::Graze;
+                        graze_probe = mob.is_sheared();
                     } else {
                         mob.state = MobState::Idle;
                     }
                 }
+                // Reavalia após parar sobre o pasto, no máximo a cada 250 ms.
+                graze_probe |= mob.is_sheared() && mob.state == MobState::Graze
+                    && (previous_think * 4.0).floor() != (mob.think_timer * 4.0).floor();
                 wish = match mob.state {
                     MobState::Wander => mob.wander_dir,
                     _ => Vec3::ZERO,
@@ -1664,6 +1702,11 @@ pub fn update_mobs_weather_with_food(
             move_aabb(world, mob.pos, mob.vel, def.half_width, def.height, dt, step_height);
         mob.pos = pos;
         mob.vel = vel;
+        if graze_probe {
+            if let Some(request) = crate::shearing::graze_request(mob, world) {
+                outcome.wool_grazes.push(request);
+            }
+        }
         // Durante a atração não pule uma barreira ao bater nela: use a
         // física existente para degraus e aguarde passagem desobstruída.
         if hit_wall && on_ground && wish.length() > 0.0 && !follow_food && courtship.is_none() {

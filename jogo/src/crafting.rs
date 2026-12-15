@@ -112,6 +112,7 @@ pub fn recipes() -> Vec<Recipe> {
         // Madeiras de bioma: pinheiro tem tábua própria (navio/templo);
         // selva/acácia viram tábuas comuns nesta etapa.
         Recipe::shapeless("tabuas de pinheiro", vec![ITEM_SPRUCE_LOG], ITEM_SPRUCE_PLANKS, 4),
+        Recipe::shapeless("tabuas (carvalho escuro)", vec![crate::item::ITEM_DARK_OAK_LOG], ITEM_PLANKS, 4),
         Recipe::shapeless("tabuas (selva)", vec![ITEM_JUNGLE_LOG], ITEM_PLANKS, 4),
         Recipe::shapeless("tabuas (acacia)", vec![ITEM_ACACIA_LOG], ITEM_PLANKS, 4),
         // Arenito 2x2 de areia, bloco de neve 2x2 de bolas (clássico).
@@ -146,6 +147,7 @@ pub fn recipes() -> Vec<Recipe> {
             ITEM_CAULDRON,
             1,
         ),
+        Recipe::shaped("tesoura", &[&[n, i], &[i, n]], crate::item::ITEM_SHEARS, 1),
         Recipe::shaped("gravetos", &[&[p], &[p]], ITEM_STICK, 4),
         Recipe::shaped(
             "vara de pesca",
@@ -922,7 +924,7 @@ fn pattern_matches(recipe: &Recipe, grid: &[Option<ItemId>], width: usize, heigh
             && expected == Some(ITEM_PLANKS) && actual == Some(ITEM_SPRUCE_PLANKS))
             || (recipe.output==crate::item::ITEM_CAMPFIRE
                 && ((expected==Some(ITEM_COAL) && actual==Some(crate::item::ITEM_CHARCOAL))
-                    || (expected==Some(ITEM_LOG) && matches!(actual,Some(crate::item::ITEM_SPRUCE_LOG | crate::item::ITEM_JUNGLE_LOG | crate::item::ITEM_ACACIA_LOG)))))
+                    || (expected==Some(ITEM_LOG) && matches!(actual,Some(crate::item::ITEM_SPRUCE_LOG | crate::item::ITEM_JUNGLE_LOG | crate::item::ITEM_ACACIA_LOG | crate::item::ITEM_DARK_OAK_LOG)))))
     };
     let direct = cells.iter().zip(&recipe.pattern).all(|(&actual, &expected)| ingredient_matches(expected, actual));
     if direct {

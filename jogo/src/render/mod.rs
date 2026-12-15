@@ -3692,6 +3692,23 @@ impl App {
         if initial_click && !sneaking {
             if let Some((index, dist)) = nearest_mob_hit(&self.mobs, eye, dir, 4.0) {
                 let block_closer = hit.map(|h| h.distance < dist).unwrap_or(false);
+                if !block_closer && self.eco.is_none() && self.mobs[index].kind == MobKind::Sheep
+                    && self.held_stack().is_some_and(|item| item.item == crate::item::ITEM_SHEARS)
+                {
+                    let has_space = self.mobs[index].farm_kept
+                        || self.mobs.iter().filter(|m| m.farm_kept).count() < crate::farm_save::CAP;
+                    if has_space {
+                        let mob = &mut self.mobs[index];
+                        if let Some(cut) = crate::shearing::shear_held(mob, &mut self.survival, &self.items) {
+                            mob.farm_kept = true;
+                            self.drops.push(DroppedItem::new(
+                                cut.wool, mob.pos + Vec3::new(0.0, 0.6, 0.0),
+                                Vec3::new(0.0, 2.0, 0.0),
+                            ));
+                        }
+                    }
+                    return;
+                }
                 if !block_closer && self.mobs[index].kind == MobKind::Cow
                     && self.held_stack().is_some_and(|st| st.item == crate::item::ITEM_BUCKET)
                 {
@@ -6299,7 +6316,7 @@ impl App {
         let biome = crate::biome::biome_at(seed, x, z);
         let bioma = match biome {
             Biome::Plains => BiomaClima::Plains,
-            Biome::Forest => BiomaClima::Forest,
+            Biome::Forest | Biome::DarkForest => BiomaClima::Forest,
             Biome::Desert => BiomaClima::Desert,
             Biome::SnowyTaiga => BiomaClima::SnowyTaiga,
             Biome::Jungle => BiomaClima::Jungle,
@@ -6316,7 +6333,7 @@ impl App {
             bioma,
             inclinacao: [hx as f32 / 128.0, hz as f32 / 128.0],
             cristas: [crista(-1, 0), crista(1, 0), crista(0, -1), crista(0, 1)],
-            dossel: match biome { Biome::Forest => 0.7, Biome::Jungle => 0.95, Biome::SnowyTaiga => 0.6, _ => 0.1 },
+            dossel: match biome { Biome::Forest | Biome::DarkForest => 0.7, Biome::Jungle => 0.95, Biome::SnowyTaiga => 0.6, _ => 0.1 },
             agua: match biome { Biome::Ocean | Biome::DeepOcean => 1.0, Biome::River | Biome::Lake => 0.85, Biome::Beach => 0.5, _ => 0.05 },
             vale: ((redor - h as f32) / 28.0).clamp(0.0, 1.0),
             exposicao,
@@ -7220,7 +7237,22 @@ impl App {
                 }
                 self.eco_projecao.esquecer(eco_id);
             }
-            if !morte.juvenile { self.mob_loot(morte.kind, morte.pos, None, false); }
+            if !morte.juvenile {
+                let ghost = morte.sheared.then(|| {
+                    let mut mob = Mob::new(morte.kind, morte.pos, morte.id);
+                    mob.burn_timer = 0.5;
+                    mob.restore_sheared(true);
+                    mob
+                });
+                self.mob_loot(morte.kind, morte.pos, ghost, false);
+            }
+        }
+        if self.eco.is_none() {
+            for graze in outcome.wool_grazes {
+                if let Some(pos) = crate::shearing::apply_graze(&mut self.mobs, &mut self.world, graze) {
+                    self.queue_affected(pos);
+                }
+            }
         }
         // Bolas de fogo do blaze entram na lista de projéteis da dimensão.
         self.endgame.projectiles.extend(outcome.projectiles);
@@ -8079,7 +8111,7 @@ impl App {
                                         ToolKindHint::Shovel
                                     }
                                     crate::block::ToolKind::Hoe => ToolKindHint::Hoe,
-                                    crate::block::ToolKind::Igniter => {
+                                    crate::block::ToolKind::Igniter | crate::block::ToolKind::Shears => {
                                         ToolKindHint::Other
                                     }
                                 }),
@@ -8789,7 +8821,7 @@ impl App {
                 // floresta vista de cima voando não gera folha no céu.
                 vegetacao: (self.amb_copas.len() as f32 / 28.0).clamp(0.0, 1.0)
                     * match biome_p {
-                        crate::biome::Biome::Forest | crate::biome::Biome::Jungle => 1.0,
+                        crate::biome::Biome::Forest | crate::biome::Biome::DarkForest | crate::biome::Biome::Jungle => 1.0,
                         crate::biome::Biome::SnowyTaiga | crate::biome::Biome::Plains => 0.8,
                         _ => 0.5,
                     },
@@ -8988,7 +9020,7 @@ impl App {
         let base = mob.pos + Vec3::new(0.0, pose.body_y * scale, 0.0);
         let (sin, cos) = mob.yaw.sin_cos();
         let rotate_yaw = |v: Vec3| Vec3::new(v.x * cos + v.z * sin, v.y, -v.x * sin + v.z * cos);
-        for part in crate::mob_model::mob_parts(mob.kind, &params) {
+        for part in crate::mob_model::live_mob_parts(mob, &params) {
             for face in crate::mob_model::part_faces(&part) {
                 let n = rotate_yaw(face.normal);
                 // UV de folha da face (retângulo exato na folha de

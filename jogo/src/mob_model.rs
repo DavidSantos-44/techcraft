@@ -685,6 +685,15 @@ fn humanoid(
     parts
 }
 
+/// Malha do indivíduo: a pele permanece ao retirar a camada de lã.
+pub fn live_mob_parts(mob: &crate::mobs::Mob, params: &MobModelParams) -> Vec<MobPart> {
+    let mut parts = mob_parts(mob.kind, params);
+    if mob.is_sheared() {
+        parts.retain(|part| !matches!(part.tex, PartTex::Sheet { sheet: EntitySheet::SheepFur, .. }));
+    }
+    parts
+}
+
 /// O modelo completo de um mob, em coordenadas locais.
 pub fn mob_parts(kind: MobKind, params: &MobModelParams) -> Vec<MobPart> {
     use MobKind::*;

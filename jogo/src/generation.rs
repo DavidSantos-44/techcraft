@@ -373,6 +373,7 @@ fn tree_species(biome: Biome) -> Option<(BlockId, BlockId, u64)> {
     match biome {
         Biome::Plains => Some((LOG, LEAVES, 110)),
         Biome::Forest => Some((LOG, LEAVES, 42)),
+        Biome::DarkForest => Some((crate::block::DARK_OAK_LOG, crate::block::DARK_OAK_LEAVES, 42)),
         Biome::SnowyTaiga => Some((SPRUCE_LOG, SPRUCE_LEAVES, 52)),
         // Selva é a mata mais fechada do jogo (floresta: 42): com a
         // classificação restrita ao núcleo quente+úmido, densidade
@@ -493,6 +494,8 @@ pub enum TreeSpecies {
     Oak,
     Spruce,
     Jungle,
+    GiantJungle,
+    DarkOak,
 }
 
 /// Camada de copa no modelo clássico: quadrado cheio de raio `r`
@@ -522,10 +525,12 @@ impl CanopyLayer {
 pub struct TreeShape {
     /// Altura do tronco em blocos (topo do tronco em dy = altura - 1).
     pub trunk_height: i32,
+    /// Lado do tronco: 1 nos comuns, 2 nos gigantes/escuros.
+    pub trunk_width: i32,
     /// Camadas de copa (dy, camada), de baixo para cima. A ponta do
     /// pinheiro entra como `Square(0)` um bloco acima do tronco.
     pub layers: Vec<(i32, CanopyLayer)>,
-    /// Blocos de tronco (só a coluna central: sem galho lateral).
+    /// Blocos de tronco da pegada. Não inclui galhos laterais.
     pub logs: Vec<(i32, i32, i32)>,
     /// Blocos de folha (centro ocupado pelo tronco não entra).
     pub leaves: Vec<(i32, i32, i32)>,
@@ -574,13 +579,12 @@ fn canopy_cells(
 /// modelo clássico auditadas na issue #12:
 /// - carvalho: tronco 4–6, copa [2, 2, 1, plus] com o plus um bloco
 ///   acima do tronco, sem galho lateral;
-/// - pinheiro: tronco 6–9, copa ancorada no topo do tronco com
-///   ponta de folha um bloco acima, base da copa 2–3 blocos acima do
-///   chão e taper escalonado em andares (2, 2, entalhe 1, 2…,
-///   fechando 1 + plus) — cone com folhas até o topo;
-/// - selva (pequena): tronco 5–8, copa quadrada [2, 2, 2, 1].
+/// - pinheiro: tronco 11–15, fuste exposto 5–7 e copa cônica;
+/// - selva pequena: tronco 5–8; gigante: 2×2 com 16–28;
+/// - carvalho escuro: forma baixa 2×2 com 6–9 de tronco.
 pub fn tree_shape(seed: u64, species: TreeSpecies, x: i32, z: i32) -> TreeShape {
     let roll = hash2(seed ^ 0xBEEF, x, z);
+    let width = if matches!(species, TreeSpecies::GiantJungle | TreeSpecies::DarkOak) {2} else {1};
     let (trunk_height, layers): (i32, Vec<(i32, CanopyLayer)>) = match species {
         TreeSpecies::Oak => {
             let height = 4 + (roll % 3) as i32;
@@ -613,10 +617,9 @@ pub fn tree_shape(seed: u64, species: TreeSpecies, x: i32, z: i32) -> TreeShape 
             (height, layers)
         }
         TreeSpecies::Spruce => {
-            let height = 6 + (roll % 4) as i32;
-            // Base da copa 2–3 acima do chão (chão em dy = -1, logo
-            // dy 1–2) e topo da copa no topo do tronco (dy height-1).
-            let base_dy = 1 + ((roll >> 4) % 2) as i32;
+            let height = 11 + (roll % 5) as i32;
+            // Deixa 5–7 blocos de tronco exposto sob a copa.
+            let base_dy = 5 + ((roll >> 4) % 3) as i32;
             let count = height - base_dy;
             // Andares de cima para baixo: plus no topo do tronco,
             // quadrado 1 abaixo, depois andares de raio 2 com
@@ -645,20 +648,48 @@ pub fn tree_shape(seed: u64, species: TreeSpecies, x: i32, z: i32) -> TreeShape 
             layers.push((height, CanopyLayer::Square(0)));
             (height, layers)
         }
+        TreeSpecies::GiantJungle | TreeSpecies::DarkOak => {
+            let (height, radii, base) = if species == TreeSpecies::GiantJungle {
+                (16 + (roll % 13) as i32, [3,3,2,1], -3)
+            } else {
+                (6 + (roll % 3) as i32 + ((roll >> 10) % 2) as i32, [2,3,2,1], -2)
+            };
+            let layers = radii.into_iter().enumerate()
+                .map(|(i,r)| (height+base+i as i32,CanopyLayer::Square(r)))
+                .collect();
+            (height,layers)
+        }
     };
-    let logs = (0..trunk_height).map(|dy| (0, dy, 0)).collect();
+    let logs = (0..trunk_height).flat_map(|dy| (0..width).flat_map(move |dx|
+        (0..width).map(move |dz| (dx,dy,dz)))).collect();
     let mut leaves = Vec::new();
     for &(dy, layer) in &layers {
-        for cell in canopy_cells(seed, x, z, dy, &[layer]) {
-            // Centro dentro do tronco é tronco, não folha.
-            if cell.0 == 0 && cell.2 == 0 && dy < trunk_height {
-                continue;
+        if width == 1 {
+            for cell in canopy_cells(seed, x, z, dy, &[layer]) {
+                if cell.0 == 0 && cell.2 == 0 && dy < trunk_height {
+                    continue;
+                }
+                leaves.push(cell);
             }
-            leaves.push(cell);
+        } else {
+            let r = layer.radius();
+            for dx in -r..=1+r {
+                for dz in -r..=1+r {
+                    if dy < trunk_height && (0..2).contains(&dx) && (0..2).contains(&dz) {
+                        continue;
+                    }
+                    let corner = (dx == -r || dx == 1+r) && (dz == -r || dz == 1+r);
+                    if corner && hash2(seed ^ 0xF01A ^ (dy as u64) << 8, x+dx,z+dz) % 2 == 0 {
+                        continue;
+                    }
+                    leaves.push((dx,dy,dz));
+                }
+            }
         }
     }
     TreeShape {
         trunk_height,
+        trunk_width: width,
         layers,
         logs,
         leaves,
@@ -1165,15 +1196,24 @@ fn generate_chunk_river<const CONTINUITY: bool>(seed: u64, pos: ChunkPos) -> Chu
         }
     }
 
-    // Árvores por bioma: varre com margem de 2 para a copa cruzar a
-    // borda do chunk. Dentro de vila/estrutura não nasce árvore (copa
+    // Halo assimétrico: em tronco 2×2 a copa de raio 3 vai de
+    // -3 a +4 a partir da âncora (canto mínimo do tronco). Dentro de vila/estrutura não nasce árvore (copa
     // sobre telhado/caminho ficaria flutuando).
-    for wz in (oz - 2)..(oz + CHUNK_SIZE + 2) {
-        for wx in (ox - 2)..(ox + CHUNK_SIZE + 2) {
+    for wz in (oz - 4)..(oz + CHUNK_SIZE + 3) {
+        for wx in (ox - 4)..(ox + CHUNK_SIZE + 3) {
+            // Fora do halo legado só copas 2×2 podem alcançar o
+            // chunk. Não consulta clima/terreno para sorteios que
+            // não seriam candidatos em nenhum bioma.
+            let remote = wx < ox-2 || wz < oz-2 || wx >= ox+CHUNK_SIZE+2 || wz >= oz+CHUNK_SIZE+2;
+            let giant_roll = hash2(seed ^ 0x61A37, wx, wz) % 4 == 0;
+            if remote {
+                let gate = hash2(seed ^ 0x7EEE, wx, wz);
+                if !TREE_ROLL_GATES.iter().any(|&n| gate % n == 0) { continue; }
+            }
             let Some((biome, log, leaves)) = is_tree_at(seed, wx, wz) else {
                 continue;
             };
-            if near_village(wx, wz) || near_structure(wx, wz) {
+            if (remote && !matches!(biome,Biome::DarkForest|Biome::Jungle)) || near_village(wx, wz) || near_structure(wx, wz) {
                 continue;
             }
             let ground = terrain_height(seed, wx, wz);
@@ -1184,10 +1224,30 @@ fn generate_chunk_river<const CONTINUITY: bool>(seed: u64, pos: ChunkPos) -> Chu
                 // um bloco acima do chão.
                 Biome::SnowyTaiga | Biome::Mountains => {
                     let shape = tree_shape(seed, TreeSpecies::Spruce, wx, wz);
+                    if ground + 1 + shape.trunk_height >= WORLD_HEIGHT { continue; }
                     stamp_tree(&mut chunk, ox, oz, wx, ground + 1, wz, &shape, log, leaves);
                 }
                 Biome::Jungle => {
-                    let shape = tree_shape(seed, TreeSpecies::Jungle, wx, wz);
+                    let giant = giant_roll && ground + 29 < WORLD_HEIGHT &&
+                       [(1,0),(0,1),(1,1)].into_iter().all(|(dx,dz)| {
+                           let (x,z)=(wx+dx,wz+dz);
+                           terrain_height(seed,x,z)==ground &&
+                           same_biome(seed,x,z,Biome::Jungle) &&
+                           !near_village(x,z) && !near_structure(x,z)
+                       });
+                    if remote && !giant { continue; }
+                    let species=if giant {TreeSpecies::GiantJungle}else{TreeSpecies::Jungle};
+                    let shape = tree_shape(seed, species, wx, wz);
+                    stamp_tree(&mut chunk, ox, oz, wx, ground + 1, wz, &shape, log, leaves);
+                }
+                Biome::DarkForest => {
+                    if ground+11 >= WORLD_HEIGHT || ![(1,0),(0,1),(1,1)].into_iter().all(|(dx,dz)| {
+                        let (x,z)=(wx+dx,wz+dz);
+                        terrain_height(seed,x,z)==ground &&
+                        same_biome(seed,x,z,Biome::DarkForest) &&
+                        !near_village(x,z) && !near_structure(x,z)
+                    }) { continue; }
+                    let shape = tree_shape(seed,TreeSpecies::DarkOak,wx,wz);
                     stamp_tree(&mut chunk, ox, oz, wx, ground + 1, wz, &shape, log, leaves);
                 }
                 // Acácia: tronco curto com galho inclinado e copa
@@ -1263,12 +1323,12 @@ fn generate_chunk_river<const CONTINUITY: bool>(seed: u64, pos: ChunkPos) -> Chu
                         chunk.set(lx, h + 1, lz, DEAD_BUSH);
                     }
                 }
-                Biome::Plains | Biome::Forest | Biome::Jungle | Biome::Savanna | Biome::Mountains => {
+                Biome::Plains | Biome::Forest | Biome::DarkForest | Biome::Jungle | Biome::Savanna | Biome::Mountains => {
                     if chunk.get(lx, h, lz) != GRASS {
                         continue;
                     }
                     let grass_density = match biome {
-                        Biome::Forest => 9,
+                        Biome::Forest | Biome::DarkForest => 9,
                         Biome::Jungle => 7,
                         Biome::Savanna => 16,
                         Biome::Mountains => 30,
@@ -1278,7 +1338,7 @@ fn generate_chunk_river<const CONTINUITY: bool>(seed: u64, pos: ChunkPos) -> Chu
                         chunk.set(lx, h + 1, lz, FLOWER);
                     } else if roll % grass_density == 0 {
                         chunk.set(lx, h + 1, lz, TALL_GRASS);
-                    } else if matches!(biome, Biome::Forest | Biome::Jungle)
+                    } else if matches!(biome, Biome::Forest | Biome::DarkForest | Biome::Jungle)
                         && (roll / 73) % 21 == 0
                         && (2..=7).any(|dy| is_leaves(chunk.get(lx, h + dy, lz)))
                     {
@@ -2001,6 +2061,47 @@ mod rio_continuidade_ab {
             println!("cache_frio={cold} n={} BASE P50/P95={:.3}/{:.3} NOVO P50/P95={:.3}/{:.3} DELTA P50/P95={:.3}/{:.3} ms lookup/miss_tot={:?} max_por_chunk={read_max}/{miss_max}",va.len(),
                 percentile(&va,50),percentile(&va,95),percentile(&vb,50),percentile(&vb,95),
                 vd[(vd.len()-1)*50/100] as f64/1e6,vd[(vd.len()-1)*95/100] as f64/1e6,RIVER_GRADE_READS.with(|n|n.get()));
+        }
+    }
+}
+#[cfg(test)]
+mod tree_profile_seams {
+    use super::*;
+    use crate::block::AIR;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn tronco_largo_e_copa_recompoem_nos_quatro_chunks() {
+        for (x,z) in [(15,15),(-1,-1)] {
+            for species in [TreeSpecies::GiantJungle,TreeSpecies::DarkOak] {
+                let shape=tree_shape(21,species,x,z);
+                let y=128;
+                let cp=ChunkPos::from_world(x,z);
+                let near=[cp,cp.offset(1,0),cp.offset(0,1),cp.offset(1,1)];
+                let render=|order:[ChunkPos;4]| {
+                    let mut blocks=BTreeMap::new();
+                    for p in order {
+                        let mut c=Chunk::new(p);
+                        let (ox,oz)=p.origin();
+                        stamp_tree(&mut c,ox,oz,x,y,z,&shape,JUNGLE_LOG,JUNGLE_LEAVES);
+                        for (i,&b) in c.blocks().iter().enumerate() {
+                            if b==AIR {continue}
+                            let xx=ox+(i%16) as i32;
+                            let zz=oz+((i/16)%16) as i32;
+                            blocks.insert((xx,(i/256) as i32,zz),b);
+                        }
+                    }
+                    blocks
+                };
+                let expected:BTreeMap<_,_>=shape.logs.iter()
+                    .map(|&(dx,dy,dz)|((x+dx,y+dy,z+dz),JUNGLE_LOG))
+                    .chain(shape.leaves.iter().map(|&(dx,dy,dz)|((x+dx,y+dy,z+dz),JUNGLE_LEAVES)))
+                    .collect();
+                let normal=render(near);
+                assert_eq!(normal,expected);
+                let mut other=near;other.reverse();
+                assert_eq!(render(other),normal);
+            }
         }
     }
 }

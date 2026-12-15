@@ -26,6 +26,7 @@ pub enum Biome {
     River,
     Lake,
     Mountains,
+    DarkForest,
 }
 
 impl Biome {
@@ -34,6 +35,7 @@ impl Biome {
         match self {
             Biome::Plains => "PLANICIE",
             Biome::Forest => "FLORESTA",
+            Biome::DarkForest => "FLORESTA NEGRA",
             Biome::Desert => "DESERTO",
             Biome::SnowyTaiga => "TAIGA NEVADA",
             Biome::Jungle => "SELVA",
@@ -65,7 +67,7 @@ impl Biome {
             Biome::Savanna => [0.78, 0.76, 0.52],
             Biome::SnowyTaiga => [0.82, 0.88, 0.96],
             Biome::Jungle => [0.55, 0.78, 0.62],
-            Biome::Forest => [0.62, 0.78, 0.66],
+            Biome::Forest | Biome::DarkForest => [0.62, 0.78, 0.66],
             Biome::Ocean => [0.42, 0.62, 0.88],
             Biome::DeepOcean => [0.30, 0.48, 0.82],
             Biome::Beach => [0.78, 0.84, 0.86],
@@ -275,6 +277,10 @@ pub fn biome_from(climate: Climate, surface_height: i32) -> Biome {
         }
     } else if climate.temperature > 0.58 && climate.humidity < 0.48 {
         Biome::Savanna
+    } else if climate.humidity >= 0.73 && climate.temperature < 0.57 && climate.weirdness < 0.16 {
+        // Subconjunto úmido da floresta temperada. Não muda
+        // clima, hidrografia nem a espécie em toda floresta comum.
+        Biome::DarkForest
     } else if climate.humidity > 0.58 {
         Biome::Forest
     } else {
