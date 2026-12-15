@@ -82,7 +82,7 @@ fn receitas_e_registros_da_progressao_final() {
         .expect("tijolos infernais");
     assert_eq!((infernal.output, infernal.output_count), (ITEM_INFERNAL_BRICKS, 4));
 
-    assert_eq!(BlockRegistry::new().len(), 297); // 293 IDs anteriores + quatro estágios da beterraba.
+    assert_eq!(BlockRegistry::new().len(), 303); // IDs 301/302 fogueira (297–300 reservados à escada).
     let items = ItemRegistry::new();
     assert!(items.get(ITEM_EYE_OF_ENDER).is_some());
     assert_eq!(items.item_for_block(STONE_BRICKS), Some(ITEM_STONE_BRICKS));

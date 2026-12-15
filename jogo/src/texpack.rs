@@ -2269,7 +2269,10 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
         (tex::TILE_BEETROOT_SEEDS, "item/beetroot_seeds"),
         (tex::TILE_BEETROOT_ITEM, "item/beetroot"),
         (tex::TILE_BEETROOT_SOUP, "item/beetroot_soup"),
+        (tex::TILE_CAMPFIRE_LIT, "block/campfire_fire"),
+        (tex::TILE_CAMPFIRE_UNLIT, "block/campfire_log"),
         (tex::TILE_SADDLE, "item/saddle"),
+        (tex::TILE_LADDER, "block/ladder"),
     ] {
         if let Some(image) = build_spec_image(&source, &[path], None, None, None, &mut report.warnings) {
             tiles.insert(tile, image.scaled_nearest(tex::TILE_SIZE, tex::TILE_SIZE));

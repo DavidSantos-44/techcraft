@@ -398,7 +398,10 @@ pub const TILE_BEETROOT_SEEDS: u16 = TILE_BEETROOT_CROP_LAST + 1;
 pub const TILE_BEETROOT_ITEM: u16 = TILE_BEETROOT_SEEDS + 1;
 pub const TILE_BEETROOT_SOUP: u16 = TILE_BEETROOT_ITEM + 1;
 pub const TILE_SADDLE: u16 = TILE_BEETROOT_SOUP + 1;
-pub const ATLAS_LAYERS: u32 = TILE_SADDLE as u32 + 1;
+pub const TILE_LADDER: u16 = TILE_SADDLE + 1;
+pub const TILE_CAMPFIRE_LIT: u16 = TILE_LADDER + 1;
+pub const TILE_CAMPFIRE_UNLIT: u16 = TILE_CAMPFIRE_LIT + 1;
+pub const ATLAS_LAYERS: u32 = TILE_CAMPFIRE_UNLIT as u32 + 1;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -4099,6 +4102,32 @@ pub fn generate_atlas() -> Vec<u8> {
                 _ => [0;4],
             };
             out.extend_from_slice(&pixel);
+        }
+    }
+    for y in 0..TILE_SIZE {
+        for x in 0..TILE_SIZE {
+            let (x,y)=((x*16/TILE_SIZE) as i32,(y*16/TILE_SIZE) as i32);
+            let siderail=matches!(x,2|3|12|13);
+            let rung=(2..=13).contains(&x)&&matches!(y%5,1|2);
+            let rgba=if siderail||rung {
+                shade([0.64,0.45,0.24],if matches!(x,2|12)||y%5==1{1.13}else{0.80})
+            }else{[0;4]};
+            out.extend_from_slice(&rgba);
+        }
+    }
+    for on in [true,false] {
+        for y in 0..TILE_SIZE {
+            for x in 0..TILE_SIZE {
+                let (x,y)=((x*16/TILE_SIZE) as i32,(y*16/TILE_SIZE) as i32);
+                let dx=(x-8).abs();
+                let rgba=if on && dx<=((y+1)/2).min(6) && (2..=12).contains(&y) {
+                    shade(if dx<2 {[0.98,0.69,0.25]}else{[0.86,0.33,0.10]},0.83+rand(TILE_CAMPFIRE_LIT,x,y,632)*0.22)
+                }else if matches!(y,11..=15){
+                    grain(TILE_CAMPFIRE_UNLIT,x,y,[0.48,0.32,0.19],0.22)
+                }else if on {[0;4]}
+                else{grain(TILE_CAMPFIRE_UNLIT,x,y,[0.39,0.27,0.17],0.24)};
+                out.extend_from_slice(&rgba);
+            }
         }
     }
     out

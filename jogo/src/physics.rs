@@ -15,6 +15,8 @@ pub const SPRINT_SPEED: f32 = 5.6;
 /// Agachado no chão (Control): bem devagar, como o sneak do Minecraft.
 pub const SNEAK_SPEED: f32 = 1.3;
 pub const FLY_SPEED: f32 = 11.0;
+pub const LADDER_UP_SPEED: f32 = 4.0;
+pub const LADDER_DOWN_SPEED: f32 = 3.0;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Player {
@@ -24,6 +26,7 @@ pub struct Player {
     pub yaw: f32,   // radianos; 0 = olhando para -Z (norte)
     pub pitch: f32, // radianos; positivo = olhando para cima
     pub on_ground: bool,
+    pub on_ladder: bool,
     /// Câmera mais baixa quando sentado no barco.
     pub seated: bool,
     pub flying: bool,
@@ -51,9 +54,77 @@ pub struct Player {
     pub rocket_timer: f32,
 }
 
+/// Busca limitada ao corpo (ou à faixa varrida durante uma queda).
+/// A face superior mais próxima é a primeira que pode agarrar.
+fn ladder_contact(world: &World, mut bounds: Aabb) -> Option<(u8, f32)> {
+    use crate::block::{ladder_bounds, ladder_facing};
+    // Folga lateral pequena compensa o epsilon da colisão na parede.
+    let margin = Vec3::new(0.025, 0., 0.025);
+    bounds.min = bounds.min - margin;
+    bounds.max = bounds.max + margin;
+    let min = bounds.min.block_pos();
+    let max = (bounds.max - Vec3::new(1e-4, 1e-4, 1e-4)).block_pos();
+    use crate::chunk::{ChunkPos, SECTION_HEIGHT, WORLD_HEIGHT};
+    let first_chunk = ChunkPos::from_world(min.x, min.z);
+    if first_chunk == ChunkPos::from_world(max.x, max.z) {
+        let chunk = world.chunk(first_chunk)?;
+        if max.y < 0 || min.y >= WORLD_HEIGHT {
+            return None;
+        }
+        let min_section = min.y.max(0) / SECTION_HEIGHT;
+        let max_section = max.y.min(WORLD_HEIGHT - 1) / SECTION_HEIGHT;
+        let id = crate::block::LADDER_NORTH.0 as usize;
+        let mask = 0b1111u64 << (id % 64);
+        if (min_section..=max_section)
+            .all(|section| chunk.section_summary(section as usize).id_mask[id / 64] & mask == 0)
+        {
+            return None;
+        }
+    }
+    for y in (min.y..=max.y).rev() {
+        for z in min.z..=max.z {
+            for x in min.x..=max.x {
+                let p = IVec3::new(x, y, z);
+                let Some(facing) = ladder_facing(world.get_block(p)) else {
+                    continue;
+                };
+                let (a, b) = ladder_bounds(facing);
+                let offset = Vec3::new(x as f32, y as f32, z as f32);
+                let contact = Aabb {
+                    min: offset + Vec3::new(a[0], a[1], a[2]),
+                    max: offset + Vec3::new(b[0], b[1], b[2]),
+                };
+                if bounds.intersects(contact) && crate::building::ladder_supported(world, p) {
+                    return Some((facing, y as f32 + 1.));
+                }
+            }
+        }
+    }
+    None
+}
+
 impl Player {
     pub fn new(pos: Vec3) -> Self {
-        Self { pos, vel: Vec3::ZERO, yaw: 0.0, pitch: 0.0, on_ground: false, seated: false, flying: false, in_water: false, in_lava: false, head_in_water: false, sprinting: false, sneaking: false, knockback: Vec3::ZERO, speed_multiplier: 1.0, jump_bonus: 0.0, gliding: false, rocket_timer: 0.0 }
+        Self {
+            pos,
+            vel: Vec3::ZERO,
+            yaw: 0.0,
+            pitch: 0.0,
+            on_ground: false,
+            on_ladder: false,
+            seated: false,
+            flying: false,
+            in_water: false,
+            in_lava: false,
+            head_in_water: false,
+            sprinting: false,
+            sneaking: false,
+            knockback: Vec3::ZERO,
+            speed_multiplier: 1.0,
+            jump_bonus: 0.0,
+            gliding: false,
+            rocket_timer: 0.0,
+        }
     }
 
     pub fn eye(&self) -> Vec3 {
@@ -68,7 +139,11 @@ impl Player {
 
     pub fn aabb(&self) -> Aabb {
         Aabb {
-            min: Vec3::new(self.pos.x - PLAYER_HALF_WIDTH, self.pos.y, self.pos.z - PLAYER_HALF_WIDTH),
+            min: Vec3::new(
+                self.pos.x - PLAYER_HALF_WIDTH,
+                self.pos.y,
+                self.pos.z - PLAYER_HALF_WIDTH,
+            ),
             max: Vec3::new(
                 self.pos.x + PLAYER_HALF_WIDTH,
                 self.pos.y + PLAYER_HEIGHT,
@@ -99,7 +174,11 @@ impl Player {
         let swimming = !self.flying && (self.in_water || self.in_lava);
         let mut speed = if self.flying {
             // Voando, Shift (correr) acelera o voo como no clássico.
-            if self.sprinting { FLY_SPEED * 1.9 } else { FLY_SPEED }
+            if self.sprinting {
+                FLY_SPEED * 1.9
+            } else {
+                FLY_SPEED
+            }
         } else if self.sneaking && self.on_ground && !swimming {
             // Agachado no chão: devagar (e sem correr junto). No ar
             // não freia; na água quem manda é a natação + `down`.
@@ -110,18 +189,32 @@ impl Player {
             WALK_SPEED
         };
         if swimming {
-            speed *= if self.in_lava { 0.30 } else if self.sprinting { 0.85 } else { 0.55 };
+            speed *= if self.in_lava {
+                0.30
+            } else if self.sprinting {
+                0.85
+            } else {
+                0.55
+            };
         }
         if !self.flying {
             speed *= self.speed_multiplier;
         }
         let wish = Vec3::new(wish.x, 0.0, wish.z);
-        let wish = if wish.length() > 1.0 { wish.normalized() } else { wish };
+        let wish = if wish.length() > 1.0 {
+            wish.normalized()
+        } else {
+            wish
+        };
 
         // Controle horizontal direto (responsivo, estilo Minecraft),
         // mais o knockback de golpe decaindo por cima. Planando, quem
         // manda na velocidade é o olhar (ver `flight.rs`).
         let gliding = self.gliding && !self.flying && !swimming && !self.on_ground;
+        let can_climb = !self.flying && !swimming && !gliding && !self.seated;
+        let ladder = can_climb
+            .then(|| ladder_contact(world, self.aabb()))
+            .flatten();
         // Correnteza empurra na direção do fluxo (fonte parada, não).
         let flow = if swimming && self.in_water {
             crate::fluid::flow_push(world, self.pos)
@@ -147,6 +240,18 @@ impl Player {
             // (partida/parada e pouso suaves, sem tranco instantâneo).
             let target = (jump as i32 - down as i32) as f32 * FLY_SPEED * 0.8;
             self.vel.y += (target - self.vel.y) * (dt * 10.0).min(1.0);
+        } else if let Some((facing, _)) = ladder {
+            let (dx, dz) = crate::block::facing_offset(facing);
+            let pressing = wish.x * (dx as f32) + wish.z * (dz as f32) < -0.05;
+            self.vel.x = self.vel.x.clamp(-3.0, 3.0);
+            self.vel.z = self.vel.z.clamp(-3.0, 3.0);
+            self.vel.y = if down || self.sneaking {
+                0.0
+            } else if jump || pressing {
+                LADDER_UP_SPEED
+            } else {
+                (self.vel.y + GRAVITY * dt).clamp(-LADDER_DOWN_SPEED, LADDER_UP_SPEED)
+            };
         } else if gliding {
             self.vel = crate::flight::glide_velocity(
                 self.vel,
@@ -158,7 +263,11 @@ impl Player {
         } else if swimming {
             let sink = if self.in_lava { -1.2 } else { -2.2 };
             let target = if jump {
-                if self.in_lava { 2.2 } else { 3.6 }
+                if self.in_lava {
+                    2.2
+                } else {
+                    3.6
+                }
             } else if down {
                 sink * 1.8
             } else {
@@ -179,7 +288,24 @@ impl Player {
         self.on_ground = false;
         self.move_axis(world, 0, delta.x);
         self.move_axis(world, 2, delta.z);
-        self.move_axis(world, 1, delta.y);
+        let mut dy = delta.y;
+        let mut caught = false;
+        // A física pode cair mais de uma célula em um frame. Varra
+        // só a coluna local da queda rápida, usando a posição X/Z resolvida.
+        if can_climb && ladder.is_none() && dy < -LADDER_DOWN_SPEED * dt {
+            let mut swept = self.aabb();
+            swept.min.y += dy;
+            swept.max.y = self.pos.y;
+            if let Some((_, top)) = ladder_contact(world, swept) {
+                dy = (top - 0.005 - self.pos.y).clamp(dy, 0.0);
+                self.vel.y = -LADDER_DOWN_SPEED;
+                caught = true;
+            }
+        }
+        self.move_axis(world, 1, dy);
+        self.on_ladder = can_climb
+            && (ladder.is_some() || caught)
+            && ladder_contact(world, self.aabb()).is_some();
         if self.on_ground || swimming {
             // Pousou ou entrou na água: asas fecham.
             self.gliding = false;

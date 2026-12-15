@@ -181,6 +181,8 @@ pub fn recipes() -> Vec<Recipe> {
             vec![crate::item::ITEM_BEETROOT; 6].into_iter().chain([crate::item::ITEM_BOWL]).collect(),
             crate::item::ITEM_BEETROOT_SOUP, 1,
         ),
+        Recipe::shaped("escada de mao", &[&[s, n, s], &[s, s, s], &[s, n, s]], crate::item::ITEM_LADDER, 3),
+        Recipe::shaped("fogueira", &[&[n, s, n], &[s, Some(ITEM_COAL), s], &[Some(ITEM_LOG);3]], crate::item::ITEM_CAMPFIRE, 1),
         Recipe::shaped("tigelas", &[&[p, n, p], &[n, p, n]], crate::item::ITEM_BOWL, 4),
         Recipe::shapeless(
             "ensopado de cogumelos",
@@ -912,6 +914,9 @@ fn pattern_matches(recipe: &Recipe, grid: &[Option<ItemId>], width: usize, heigh
     let ingredient_matches = |expected, actual| {
         expected == actual || (matches!(recipe.output, crate::item::ITEM_BOWL | crate::item::ITEM_SHIELD)
             && expected == Some(ITEM_PLANKS) && actual == Some(ITEM_SPRUCE_PLANKS))
+            || (recipe.output==crate::item::ITEM_CAMPFIRE
+                && ((expected==Some(ITEM_COAL) && actual==Some(crate::item::ITEM_CHARCOAL))
+                    || (expected==Some(ITEM_LOG) && matches!(actual,Some(crate::item::ITEM_SPRUCE_LOG | crate::item::ITEM_JUNGLE_LOG | crate::item::ITEM_ACACIA_LOG)))))
     };
     let direct = cells.iter().zip(&recipe.pattern).all(|(&actual, &expected)| ingredient_matches(expected, actual));
     if direct {

@@ -292,6 +292,49 @@ pub fn lantern_supported(world: &World, pos: IVec3) -> bool {
 
 /// Bloco que precisa de apoio embaixo e cai se perder (fio, tochas,
 /// alavanca, botão, planta). Porta/cama tratam a outra metade à parte.
+pub fn ladder_supported(world:&World,pos:IVec3)->bool {
+    let Some(facing)=crate::block::ladder_facing(world.get_block(pos)) else {return false;};
+    let (dx,dz)=crate::block::facing_offset(facing);
+    solid_ladder_back(world,IVec3::new(pos.x-dx,pos.y,pos.z-dz))
+}
+
+fn solid_ladder_back(world:&World,support:IVec3)->bool {
+    let id=world.get_block(support);
+    world.is_resident(support) && crate::block::is_full_cube(id) && world.registry.get(id).solid
+}
+
+pub fn place_ladder(world:&mut World,support:IVec3,normal:IVec3)->Option<IVec3> {
+    let facing=match (normal.x,normal.y,normal.z) {
+        (0,0,-1)=>0,
+        (0,0,1)=>1,
+        (1,0,0)=>2,
+        (-1,0,0)=>3,
+        _=>return None,
+    };
+    let target=support+normal;
+    if !solid_ladder_back(world,support)||!world.is_resident(target)||!world.get_block(target).is_air() {
+        return None;
+    }
+    world.set_block(target,crate::block::ladder_block(facing)?);
+    Some(target)
+}
+
+/// Chamador emite um único item por posição removida. Não recursa
+/// verticalmente: cada peça tem apoio próprio.
+pub fn prune_ladders_at_support(world:&mut World,edited:IVec3)->Vec<IVec3>{
+    if solid_ladder_back(world,edited) {return Vec::new();}
+    let mut removed=Vec::new();
+    for facing in 0..4 {
+        let (dx,dz)=crate::block::facing_offset(facing);
+        let target=IVec3::new(edited.x+dx,edited.y,edited.z+dz);
+        if crate::block::ladder_facing(world.get_block(target))==Some(facing){
+            world.set_block(target,AIR);
+            removed.push(target);
+        }
+    }
+    removed
+}
+
 pub fn needs_floor_support(id: BlockId) -> bool {
     crate::block::cake_bites(id).is_some()
         || crate::block::is_wire(id)

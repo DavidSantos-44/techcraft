@@ -18,6 +18,7 @@ mod vehicle;
 pub mod minecart;
 pub mod horse;
 pub mod cake;
+pub mod campfire;
 pub mod chunk;
 pub mod crafting;
 pub mod compass;

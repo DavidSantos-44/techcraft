@@ -171,6 +171,7 @@ mod shell_ui;
 mod boats_ui;
 mod minecarts_ui;
 mod horses_ui;
+mod campfires_ui;
 use shell_ui::{LoadingState, PendingAction, ShellScreen};
 
 const SEED: u64 = 20261212;
@@ -1831,6 +1832,8 @@ struct App {
     boats: crate::boat::BoatFleet,
     carts: crate::minecart::CartFleet,
     horses: crate::horse::HorseFleet,
+    campfires: crate::campfire::Campfires,
+    campfire_view: campfires_ui::CampfireView,
     orbs: Vec<XpOrb>,
     mobs: Vec<Mob>,
     farm_clock: u64,
@@ -2075,6 +2078,8 @@ impl App {
             boats: crate::boat::BoatFleet::default(),
             carts: crate::minecart::CartFleet::default(),
             horses: crate::horse::HorseFleet::new(SEED),
+            campfires: crate::campfire::Campfires::default(),
+            campfire_view: campfires_ui::CampfireView::default(),
             orbs: Vec::new(),
             mobs: Vec::new(),
             farm_clock: 0,
@@ -2294,6 +2299,7 @@ impl App {
         let room = self.config.load_budget.saturating_sub(self.generation.in_flight());
         let plan = self.streamer.plan(&mut self.world, center, room);
         for pos in plan.unloaded {
+            self.campfire_view.unload(pos);
             self.carts.refresh_detector_chunk(&self.world, pos);
             self.flush_cart_detectors();
             self.redstone.revalidate_powered_rails(&self.world, pos);
@@ -2330,6 +2336,7 @@ impl App {
                 let t = Instant::now();
                 self.world.insert_chunk(chunk);
                 self.horses.spawn_chunk(&self.world, pos);
+                self.campfire_view.load(&self.world,pos);
                 // Fluido congelado na fronteira retoma ao carregar.
                 self.fluids.notify_chunk_border(&self.world, pos);
                 self.carts.refresh_detector_chunk(&self.world, pos);
@@ -2969,8 +2976,21 @@ impl App {
         true
     }
 
+    fn prune_ladder_support(&mut self, edited: IVec3) {
+        let removed = crate::building::prune_ladders_at_support(&mut self.world, edited);
+        for pos in removed {
+            self.queue_affected(pos);
+            self.fluids.notify(pos);
+            if self.survival.mode == GameMode::Survival {
+                let ladder = ItemStack::new(&self.items,crate::item::ITEM_LADDER,1);
+                self.drops.push(DroppedItem::from_block(ladder,pos));
+            }
+        }
+    }
+
     /// Planta/tocha que perdeu o apoio cai como item.
     fn pop_unsupported(&mut self, below: IVec3) {
+        self.prune_ladder_support(below);
         // Lanterna pendurada no bloco que quebrou: cai junto.
         let hanging = IVec3::new(below.x, below.y - 1, below.z);
         if self.world.get_block(hanging) == crate::block::LANTERN_HANGING
@@ -3296,6 +3316,9 @@ impl App {
         }
         if crate::block::detector_rail_state(hit.id).is_some() {
             self.carts.refresh_detector_cell(&self.world, hit.block);
+        }
+        if crate::campfire::is_campfire(hit.id) {
+            self.drop_campfire_contents(hit.block);
         }
         self.queue_affected(hit.block);
         self.redstone.notify(hit.block);
@@ -3644,6 +3667,8 @@ impl App {
             }
         }
         if let Some(hit) = hit {
+            if initial_click && !sneaking && crate::campfire::is_campfire(hit.id)
+                && self.use_campfire(hit.block) { return; }
             if initial_click && !sneaking
                 && self.held_stack().is_some_and(|item| item.item == crate::item::ITEM_BONE_MEAL)
             {
@@ -4103,6 +4128,17 @@ impl App {
                 Some(ITEM_NETHER_WART) => hit.id == crate::block::SOUL_SAND,
                 _ => false,
             };
+            if initial_click && held_item == Some(crate::item::ITEM_LADDER) {
+                if let Some(pos) = crate::building::place_ladder(&mut self.world,hit.block,hit.normal) {
+                    self.queue_affected(pos);
+                    self.fluids.notify(pos);
+                    self.play_at_block(Sound::BlockPlace(crate::audio::Material::Wood),pos);
+                    if self.survival.mode == GameMode::Survival {
+                        self.survival.inventory.consume_from(self.survival.inventory.selected,1);
+                    }
+                }
+                return;
+            }
             if planting {
                 let pos = IVec3::new(hit.block.x, hit.block.y + 1, hit.block.z);
                 let planted = if held_item == Some(ITEM_SEEDS) {
@@ -4357,6 +4393,9 @@ impl App {
                     }
                     if crate::block::detector_rail_state(placed).is_some() {
                         self.carts.refresh_detector_cell(&self.world, pos);
+                    }
+                    if crate::campfire::is_campfire(placed) {
+                        self.campfire_view.refresh(&self.world,pos);
                     }
                     self.queue_affected(pos);
                     self.redstone.notify(pos);
@@ -5794,6 +5833,7 @@ impl App {
         // (ou do save anterior) são descartadas ao chegar. Âncoras
         // de copa idem: são coordenadas do mundo/dimensão anterior.
         self.amb_copas.clear();
+        self.campfire_view.clear();
         self.stream_epoch = self.stream_epoch.wrapping_add(1);
         self.streamer = ChunkStreamer::new(StreamConfig {
             radius: self.config.radius,
@@ -5813,6 +5853,7 @@ impl App {
         );
         for pos in self.streamer.prime(&mut self.world, center, 2) {
             self.horses.spawn_chunk(&self.world, pos);
+            self.campfire_view.load(&self.world,pos);
             self.queue_mesh(pos);
         }
     }
@@ -5865,6 +5906,7 @@ impl App {
         std::mem::swap(&mut self.boats, &mut inactive.boats);
         std::mem::swap(&mut self.carts, &mut inactive.carts);
         std::mem::swap(&mut self.horses, &mut inactive.horses);
+        std::mem::swap(&mut self.campfires, &mut inactive.campfires);
         std::mem::swap(&mut self.orbs, &mut inactive.orbs);
         std::mem::swap(&mut self.fluids, &mut inactive.fluids);
         std::mem::swap(&mut self.redstone, &mut inactive.redstone);
@@ -6036,10 +6078,14 @@ impl App {
         let (changed, destroyed) =
             crate::structures::explode_destroyed(&mut self.world, center, 3);
         self.explosion_drops(&destroyed, 3);
+        for &(pos,id) in &destroyed {
+            if crate::campfire::is_campfire(id) { self.drop_campfire_contents(pos); }
+        }
         for pos in &changed {
             self.queue_affected(*pos);
             self.redstone.notify(*pos);
             self.fluids.notify(*pos);
+            self.prune_ladder_support(*pos);
         }
         let center_pos = Vec3::new(
             center.x as f32 + 0.5,
@@ -6376,6 +6422,15 @@ impl App {
             );
             return false;
         }
+        let archive_campfires = |world: &mut World, fires: &crate::campfire::Campfires| {
+            world.set_campfire_records(&fires.records().collect::<Vec<_>>(),&self.items)
+        };
+        if !archive_campfires(&mut self.world,&self.campfires)
+            || self.inactive.iter_mut().any(|dim| !archive_campfires(&mut dim.world,&dim.campfires))
+        {
+            self.show_error("NÃO DEU PARA SALVAR","Não foi possível gravar o conteúdo das fogueiras. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
+            return false;
+        }
         let now = self.farm_clock;
         let archive = |world: &mut World, mobs: &[Mob]| {
             world.set_farm_records(&crate::farm_save::snapshot(mobs, now))
@@ -6537,6 +6592,8 @@ impl App {
                 self.horses = crate::horse::HorseFleet::new(self.base_seed);
                 let restored = self.horses.restore(&self.world.take_horse_records());
                 debug_assert!(restored, "o leitor de save já validou HOR1");
+                let restored = self.campfires.restore(&self.world.take_campfire_records(),&self.items);
+                debug_assert!(restored, "o leitor de save já validou CFI1");
                 self.player.seated = false;
                 self.particles.clear();
                 // Âncoras de copa são do mundo anterior: fora, sem
@@ -6559,6 +6616,8 @@ impl App {
                         debug_assert!(restored, "o leitor de save já validou CRT1");
                         let restored = state.horses.restore(&state.world.take_horse_records());
                         debug_assert!(restored, "o leitor de save já validou HOR1");
+                        let restored = state.campfires.restore(&state.world.take_campfire_records(),&self.items);
+                        debug_assert!(restored, "o leitor de save já validou CFI1");
                         state.orbs = state.world.take_orb_records();
                         state.furnaces = other.furnaces;
                         state.chests = other.chests;
@@ -6663,6 +6722,7 @@ impl App {
             self.bow_draw.cancel();
         }
         self.tick_eating(dt);
+        self.update_campfires(dt);
         let drawing_bow = self.bow_draw.is_drawing();
         if self.mouse_right && self.grabbed && !self.ui_open && !self.survival.is_dead() {
             self.shield.advance_hands(&self.survival, dt);
@@ -6823,8 +6883,8 @@ impl App {
         }
 
         // Dano de queda: acompanha o pico desde que saiu do chão.
-        // Cair na água não machuca (e reseta o pico).
-        if self.player.in_water {
+        // Água ou agarrar uma escada interrompe a queda.
+        if self.player.in_water || self.player.on_ladder {
             self.fall_peak_y = self.player.pos.y;
         }
         if self.player.on_ground {
@@ -7524,6 +7584,9 @@ impl App {
                     self.carts.wake_powered_rail(pos);
                 }
             }
+            for &pos in &changed {
+                self.prune_ladder_support(pos);
+            }
             self.queue_affected_many(&changed);
         }
         // Fluidos: fila com orçamento; célula que mudou pede remesh,
@@ -8212,6 +8275,7 @@ impl App {
         self.boat_vertices(&mut out);
         self.cart_vertices(&mut out);
         self.horse_vertices(&mut out);
+        self.campfire_food_vertices(&mut out);
         for drop in &self.drops {
             let def = self.items.get(drop.stack.item);
             let tile = def.map(|d| d.tile).unwrap_or(0);

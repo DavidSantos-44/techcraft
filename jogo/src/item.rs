@@ -347,6 +347,8 @@ pub const ITEM_BEETROOT_SEEDS: ItemId = ItemId(633);
 pub const ITEM_BEETROOT: ItemId = ItemId(634);
 pub const ITEM_BEETROOT_SOUP: ItemId = ItemId(635);
 pub const ITEM_SADDLE: ItemId = ItemId(636);
+pub const ITEM_LADDER: ItemId = ItemId(637);
+pub const ITEM_CAMPFIRE: ItemId = ItemId(638);
 pub const ITEM_COMPASS: ItemId = ItemId(626);
 pub const BOW_MAX_DURABILITY: u16 = 384;
 pub const SHIELD_MAX_DURABILITY: u16 = 336;
@@ -572,6 +574,11 @@ impl ItemRegistry {
             color: [0.68,0.20,0.25], tile: tex::TILE_BEETROOT_SOUP,
         });
         add(ItemDef { max_stack: 1, ..material(ITEM_SADDLE,"sela",[0.58,0.33,0.16],tex::TILE_SADDLE) });
+        add(material(ITEM_LADDER,"escada de mao",[0.63,0.45,0.24],tex::TILE_LADDER));
+        add(ItemDef {
+            places: Some(crate::block::CAMPFIRE_LIT),
+            ..material(ITEM_CAMPFIRE,"fogueira",[0.71,0.41,0.23],tex::TILE_CAMPFIRE_LIT)
+        });
         add(material(ITEM_COMPASS, "bussola", [0.72, 0.72, 0.77], tex::TILE_COMPASS_FIRST));
         add(material(ITEM_BOWL, "tigela", [0.55, 0.34, 0.20], tex::TILE_BOWL));
         for (id, name, block, color, tile) in [
