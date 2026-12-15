@@ -18,6 +18,9 @@ const REACH: f32 = 4.0;
 const ACTIVE_RADIUS: f32 = 48.0;
 const MAX_COORD: f32 = 30_000_000.0;
 const MAX_STEP: f32 = 0.025;
+const DAMAGE_PER_HIT_POINT: f32 = 10.0;
+const BREAK_DAMAGE: f32 = 40.0;
+const DAMAGE_DECAY_PER_SECOND: f32 = 20.0;
 
 pub type BoatId = u32;
 
@@ -89,6 +92,15 @@ impl BoatRecord {
 pub struct Boat {
     pub record: BoatRecord,
     pub vel: Vec3,
+    damage: f32,
+}
+
+/// Um acerto só vira drop quando o casco realmente é removido.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum BoatHit {
+    Ignored,
+    Hit,
+    Broken(BoatRecord),
 }
 
 #[derive(Clone, Debug, Default)]
@@ -119,6 +131,7 @@ impl BoatFleet {
             .map(|record| Boat {
                 record,
                 vel: Vec3::ZERO,
+                damage: 0.0,
             })
             .collect();
         self.ridden = None;
@@ -168,6 +181,7 @@ impl BoatFleet {
         self.boats.push(Boat {
             record,
             vel: Vec3::ZERO,
+            damage: 0.0,
         });
         Some(id)
     }
@@ -233,6 +247,23 @@ impl BoatFleet {
         Some(self.boats.remove(index).record)
     }
 
+    /// Dano transitório do casco; não cria item nem muda BOT1.
+    pub fn hit(&mut self, id: BoatId, points: f32, creative: bool) -> BoatHit {
+        if self.ridden == Some(id) || (!creative && (!points.is_finite() || points <= 0.0)) {
+            return BoatHit::Ignored;
+        }
+        let Some(index) = self.boats.iter().position(|b| b.record.id == id) else {
+            return BoatHit::Ignored;
+        };
+        let damage = &mut self.boats[index].damage;
+        *damage += points * DAMAGE_PER_HIT_POINT;
+        if creative || *damage > BREAK_DAMAGE {
+            BoatHit::Broken(self.boats.remove(index).record)
+        } else {
+            BoatHit::Hit
+        }
+    }
+
     /// Entrada local: wish.z positivo rema para frente e wish.x
     /// positivo vira à direita. Só o barco ocupado obedece. Barcos distantes e chunks ausentes permanecem congelados.
     pub fn tick(&mut self, world: &World, near: Vec3, wish: Vec3, dt: f32) {
@@ -248,6 +279,10 @@ impl BoatFleet {
             Vec3::ZERO
         };
         for i in 0..self.boats.len() {
+            if self.boats[i].damage > 0.0 {
+                self.boats[i].damage =
+                    (self.boats[i].damage - DAMAGE_DECAY_PER_SECOND * dt).max(0.0);
+            }
             let boat = self.boats[i];
             let occupied = self.ridden == Some(boat.record.id);
             let delta = boat.record.pos - near;

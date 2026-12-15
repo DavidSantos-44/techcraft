@@ -180,3 +180,45 @@ fn receita_sete_sticks_em_h_produz_tres() {
     assert!(grid.cells.iter().all(Option::is_none));
     assert_eq!(ITEM_LADDER.0, 637);
 }
+
+#[test]
+fn queda_no_meio_do_bloco_da_escada_freia_e_control_segura() {
+    let w = wall(81, 81);
+    // Mesmo bloco da escada, mas a hitbox já não toca na lâmina.
+    let start = Vec3::new(8.58, 83.6, 8.5);
+    let mut p = Player::new(start);
+    p.vel.y = -50.;
+    p.update(&w, Vec3::ZERO, false, false, 0.05);
+    assert!(p.on_ladder, "{:?}", p.pos);
+    assert_eq!(p.vel.y, -LADDER_DOWN_SPEED);
+    assert!((81.98..82.).contains(&p.pos.y));
+    let caught = p.pos;
+    for _ in 0..20 {
+        p.update(&w, Vec3::ZERO, false, true, 0.05);
+    }
+    assert_eq!(p.pos, caught);
+    assert_eq!(p.vel.y, 0.);
+
+    let mut p = Player::new(Vec3::new(9.01, start.y, start.z));
+    p.vel.y = -50.;
+    p.update(&w, Vec3::ZERO, false, false, 0.05);
+    assert!(!p.on_ladder);
+    assert!(p.vel.y < -50.);
+}
+
+#[test]
+fn cabeca_na_escada_sem_os_pes_nao_ativa_subida_e_apoio_removido_libera() {
+    let mut w = wall(82, 83);
+    let mut p = Player::new(Vec3::new(8.31, 81., 8.5));
+    p.update(&w, Vec3::ZERO, true, false, 0.05);
+    assert!(!p.on_ladder);
+    assert!(p.vel.y < 0.);
+
+    let mut p = Player::new(Vec3::new(8.5, 82.7, 8.5));
+    p.update(&w, Vec3::ZERO, false, true, 0.05);
+    assert!(p.on_ladder);
+    w.set_block(IVec3::new(7, 82, 8), AIR);
+    p.update(&w, Vec3::ZERO, false, true, 0.05);
+    assert!(!p.on_ladder);
+    assert!(p.vel.y < 0.);
+}
