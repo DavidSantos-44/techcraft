@@ -11482,3 +11482,97 @@ mod tests_forno_shift {
     }
 
 }
+
+#[cfg(test)]
+mod tests_travessia_portal_real {
+    use super::*;
+
+    #[test]
+    fn sobrevivencia_atravessa_sai_e_volta_ao_portal_com_inventario() {
+        use crate::block::{AIR, STONE};
+        use crate::dimension::{create_portal, player_in_portal, portal_frame_at};
+        use crate::item::{ITEM_IRON_INGOT, ITEM_TORCH};
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.base_seed=91;
+        app.world=World::new(91);
+        app.inactive.clear();
+        let source=create_portal(&mut app.world,Vec3::new(8.5,152.,8.5));
+        for x in source.min.x-3..=source.min.x+5 {
+            for z in source.min.z-4..=source.min.z+4 {
+                if z == source.min.z { continue; }
+                app.world.set_block_quiet(IVec3::new(x,source.min.y-1,z),STONE);
+                for dy in 0..=3 {app.world.set_block_quiet(IVec3::new(x,source.min.y+dy,z),AIR);}
+            }
+        }
+        app.player=Player::new(source.center());
+        app.survival=SurvivalState::new();
+        app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_IRON_INGOT,7));
+        app.survival.set_offhand(Some(ItemStack::new(&app.items,ITEM_TORCH,4)),&app.items).unwrap();
+        let slots=app.survival.inventory.slots.clone();
+        let off=app.survival.offhand();
+        app.screen=ShellScreen::Playing;
+        for _ in 0..79 {
+            app.update(0.05);
+            assert_eq!(app.world.dimension,Dimension::Overworld);
+        }
+        app.update(0.05);
+        assert_eq!(app.world.dimension,Dimension::Infernal);
+        assert_eq!(app.screen,ShellScreen::Loading);
+        assert_eq!(app.player.vel,Vec3::ZERO);
+        assert_eq!(app.survival.inventory.slots,slots);
+        assert_eq!(app.survival.offhand(),off);
+        let landing=app.player.pos;
+        assert!(player_in_portal(&app.world,landing));
+        assert!(app.world.is_solid(landing.block_pos()+IVec3::new(0,-1,0)));
+        for _ in 0..5 { app.shell_after_draw(); }
+        assert_eq!(app.screen,ShellScreen::Playing);
+        for _ in 0..85 { app.update(0.05); }
+        assert!(app.portal_travel.needs_exit);
+        assert_eq!(app.world.dimension,Dimension::Infernal);
+        assert!(!app.player.in_lava);
+
+        // Escolha a saída por um dos lados conforme os blocos realmente vistos.
+        let can_exit=|dz| [2,3].into_iter().all(|step| {
+            let p=landing.block_pos()+IVec3::new(0,0,dz*step);
+            app.world.get_block(p).is_air()
+                && app.world.get_block(p+IVec3::new(0,1,0)).is_air()
+                && app.world.is_solid(p+IVec3::new(0,-1,0))
+                && (-1..=1).all(|dy| [(-1,0),(1,0),(0,-1),(0,1)].into_iter().all(|(dx,dz)| {
+                    !crate::block::is_lava(app.world.get_block(p+IVec3::new(dx,dy,dz)))
+                }))
+        });
+        let (out,back)=if can_exit(-1) {(KeyCode::KeyW, KeyCode::KeyS)}
+            else if can_exit(1) {(KeyCode::KeyS,KeyCode::KeyW)}
+            else {panic!("Nether seed 91 chegou em {landing:?}: os dois lados terminam no teto sólido após a plataforma");};
+        app.keys.insert(out);
+        let mut exited=false;
+        let mut walked=0;
+        for _ in 0..40 {
+            app.update(0.05);
+            assert!(!app.player.in_lava);
+            exited |= !app.portal_travel.needs_exit;
+            walked+=1;
+            if (app.player.pos.z-landing.z).abs()>=3.2 {break;}
+        }
+        app.keys.clear();
+        assert!(exited);
+        assert!((app.player.pos.z-landing.z).abs()>=3.2);
+        app.keys.insert(back);
+        for _ in 0..walked+4 {
+            app.update(0.05);
+            if player_in_portal(&app.world,app.player.pos) {break;}
+        }
+        app.keys.clear();
+        assert!(player_in_portal(&app.world,app.player.pos));
+        for _ in 0..80 {
+            if app.world.dimension==Dimension::Overworld {break;}
+            app.update(0.05);
+        }
+        assert_eq!(app.world.dimension,Dimension::Overworld);
+        assert_eq!(app.survival.inventory.slots,slots);
+        assert_eq!(app.survival.offhand(),off);
+        assert_eq!(app.player.pos,source.center());
+        assert!(portal_frame_at(&app.world,app.player.pos.block_pos()).is_some());
+        eprintln!("ida {:?}, retorno {:?}; inventário/mão secundária intactos",landing,app.player.pos);
+    }
+}
