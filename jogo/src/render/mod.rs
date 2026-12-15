@@ -3000,6 +3000,14 @@ impl App {
         true
     }
 
+    fn refresh_piston_edits(&mut self) {
+        let edits = self.redstone.piston_edits().to_vec();
+        for pos in edits {
+            self.fluids.notify(pos);
+            self.pop_unsupported(pos);
+        }
+    }
+
     fn prune_ladder_support(&mut self, edited: IVec3) {
         let removed = crate::building::prune_ladders_at_support(&mut self.world, edited);
         for pos in removed {
@@ -6036,6 +6044,7 @@ impl App {
         // A dimensão carregada do save pode trazer o circuito por hidratar.
         // Rode o primeiro lote antes do primeiro movimento.
         let changed = self.redstone.tick(&mut self.world, 0.0);
+        self.refresh_piston_edits();
         for &pos in &changed {
             if self.world.get_block(pos) == crate::block::POWERED_RAIL_ON {
                 self.carts.wake_powered_rail(pos);
@@ -6826,6 +6835,7 @@ impl App {
                     }
                 }
                 self.drops = self.world.take_drop_records();
+                self.refresh_piston_edits();
                 self.breaking.reset();
                 self.eco_iniciar(loaded.ecossistema.clone(), loaded.versao);
                 // Chunks editados do save já estão no mundo; o prime ativa a
@@ -7720,6 +7730,7 @@ impl App {
             let mut redstone = std::mem::replace(&mut self.redstone, Redstone::new());
             let changed = redstone.tick(&mut self.world, dt.min(0.1));
             self.redstone = redstone;
+            self.refresh_piston_edits();
             for &pos in &changed {
                 if self.world.get_block(pos) == crate::block::POWERED_RAIL_ON {
                     self.carts.wake_powered_rail(pos);
