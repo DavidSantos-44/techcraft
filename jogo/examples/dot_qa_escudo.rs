@@ -59,6 +59,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(shield.block_hit(&mut inv, mode, front, incoming, arrow.damage), ShieldBlock::Blocked { broke: false });
     let remain = inv.slots[0].unwrap().durability.unwrap();
     assert!(remain < SHIELD_MAX_DURABILITY);
-    println!("QA escudo: frente bloqueou no quinto tick; costas e quarto tick não bloquearam; integridade {SHIELD_MAX_DURABILITY}→{remain}.");
+    // Na versão antiga um continue descartava a flecha aqui. A
+    // versão nova reaproveita aquele mesmo contato, sem novo drop.
+    let contact = arrow.pos;
+    assert!(arrow.deflect_skeleton_arrow());
+    assert_eq!(arrow.pos,contact);
+    assert_eq!(step_projectile(&mut arrow,&back.world,start,true,0.05),ProjectileEvent::Flying);
+    assert!(arrow.pos.z < contact.z);
+    let landed = (0..40).find_map(|_| {
+        let event = jogo_voxel::bow::step_player_arrow(&mut arrow,&back.world,&[],0.05);
+        (event != jogo_voxel::bow::ArrowEvent::Flying).then_some(event)
+    });
+    assert_eq!(landed,Some(jogo_voxel::bow::ArrowEvent::HitBlock{recoverable:false}));
+    println!("QA escudo: frente bloqueou no quinto tick; costas e quarto tick não bloquearam; integridade {SHIELD_MAX_DURABILITY}→{remain}; ricocheteou e parou sem drop.");
     Ok(())
 }
