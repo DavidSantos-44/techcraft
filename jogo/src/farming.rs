@@ -6,10 +6,12 @@
 //! de crescer — custo fixo e minúsculo, sem varrer o mundo inteiro.
 
 use crate::block::{
-    crop_block, crop_stage, is_crop, is_water, wheat_block, wheat_stage, BlockId, CARROT_0, DIRT,
-    FARMLAND, GRASS, LEAVES, LOG, MELON_BLOCK, MELON_STEM_0, NETHER_WART_0, SAND, SAPLING,
-    SOUL_SAND, SUGAR_CANE,
+    crop_block, crop_stage, is_crop, is_leaves, is_water, wheat_block, wheat_stage, BlockId,
+    CARROT_0, DIRT, FARMLAND, GRASS, LEAVES, LOG, MELON_BLOCK, MELON_STEM_0, NETHER_WART_0,
+    SAND, SAPLING, SOUL_SAND, SUGAR_CANE,
 };
+use crate::chunk::WORLD_HEIGHT;
+use crate::generation::{tree_shape, TreeSpecies};
 use crate::item::{
     ItemId, ItemRegistry, ItemStack, ITEM_CARROT, ITEM_MELON_SEEDS, ITEM_NETHER_WART, ITEM_SEEDS,
     ITEM_SAPLING, ITEM_WHEAT,
@@ -224,35 +226,38 @@ pub fn random_tick(
     changed
 }
 
-/// Muda vira árvore (tronco de 4–5 + copa), se houver espaço livre.
+/// Muda vira árvore: a mesma forma pura do carvalho gerado no mundo
+/// (`generation::tree_shape` — tronco 4–6, copa [2, 2, 1, plus], sem
+/// galho lateral), semeada pela seed do mundo e pela coluna da muda.
 /// Só coloca em ar/folhas, nunca apaga construção do jogador.
+/// Se tronco+copa não couberem inteiros na altura do mundo, não
+/// cresce e a muda não é consumida (muda no teto virava 1 tronco).
 pub fn grow_tree(world: &mut World, pos: IVec3) -> bool {
-    let trunk_top = pos.y + 4 + (hash_pos(pos, 0x7EEE) % 2) as i32;
+    let shape = tree_shape(world.seed, TreeSpecies::Oak, pos.x, pos.z);
+    let top_dy = shape
+        .logs
+        .iter()
+        .chain(shape.leaves.iter())
+        .map(|&(_, dy, _)| dy)
+        .max()
+        .unwrap_or(0);
+    if pos.y + top_dy >= WORLD_HEIGHT {
+        return false;
+    }
     // Espaço do tronco precisa estar livre (a própria muda conta).
-    for y in pos.y..=trunk_top {
-        let id = world.get_block(IVec3::new(pos.x, y, pos.z));
-        if !id.is_air() && id != SAPLING && id != LEAVES {
+    for &(dx, dy, dz) in &shape.logs {
+        let id = world.get_block(IVec3::new(pos.x + dx, pos.y + dy, pos.z + dz));
+        if !id.is_air() && id != SAPLING && !is_leaves(id) {
             return false;
         }
     }
-    for y in pos.y..=trunk_top {
-        world.set_block(IVec3::new(pos.x, y, pos.z), LOG);
+    for &(dx, dy, dz) in &shape.logs {
+        world.set_block(IVec3::new(pos.x + dx, pos.y + dy, pos.z + dz), LOG);
     }
-    for dy in -2..=0 {
-        let r: i32 = if dy == 0 { 1 } else { 2 };
-        for dx in -r..=r {
-            for dz in -r..=r {
-                if dx == 0 && dz == 0 && dy < 0 {
-                    continue;
-                }
-                if dx.abs() == r && dz.abs() == r && hash_pos(IVec3::new(pos.x + dx, pos.y, pos.z + dz), 0xF01A) % 2 == 0 {
-                    continue;
-                }
-                let p = IVec3::new(pos.x + dx, trunk_top + dy + 1, pos.z + dz);
-                if world.get_block(p).is_air() {
-                    world.set_block(p, LEAVES);
-                }
-            }
+    for &(dx, dy, dz) in &shape.leaves {
+        let p = IVec3::new(pos.x + dx, pos.y + dy, pos.z + dz);
+        if world.get_block(p).is_air() {
+            world.set_block(p, LEAVES);
         }
     }
     true
