@@ -70,6 +70,7 @@ fn balde_no_inferno_gasta_dose_em_ar_sem_mudar_terreno_exceto_caldeirao() {
     let before = world_to_bytes(&w);
     let used = use_selected(&mut w, &mut inv, &r, SURV, BucketAction::Pour(SRC)).unwrap();
     assert!(used.evaporated && used.changed.is_none() && used.overflow.is_none());
+    assert_eq!(used.sound, Some((jogo_voxel::audio::Sound::WaterEvaporate, SRC)));
     assert_eq!(inv.held().unwrap().item, ITEM_BUCKET);
     assert_eq!(world_to_bytes(&w), before, "nenhuma edição de voxel");
     assert_eq!(empty_bucket(&mut w, SRC, ITEM_WATER_BUCKET), None);
@@ -79,6 +80,7 @@ fn balde_no_inferno_gasta_dose_em_ar_sem_mudar_terreno_exceto_caldeirao() {
     let result = use_selected(&mut w, &mut inv, &r, SURV, BucketAction::Pour(SRC)).unwrap();
     assert_eq!(result.changed, Some(SRC));
     assert!(!result.evaporated);
+    assert_eq!(result.sound, Some((jogo_voxel::audio::Sound::BucketEmpty(FluidKind::Water), SRC)));
     assert_eq!(w.get_block(SRC), CAULDRON_WATER);
     assert_eq!(inv.held().unwrap().item, ITEM_BUCKET);
     let mut f = FluidSystem::new();
@@ -99,6 +101,7 @@ fn fonte_lava_da_um_balde_so_e_fluxo_nao_entra_nem_com_inventario_cheio() {
     let used = use_selected(&mut w, &mut inv, &r, SURV, BucketAction::Collect(SRC)).unwrap();
     assert_eq!(used.changed, Some(SRC));
     assert_eq!(used.overflow, Some(ItemStack::new(&r, ITEM_LAVA_BUCKET, 1)));
+    assert_eq!(used.sound, Some((jogo_voxel::audio::Sound::BucketFill(FluidKind::Lava), SRC)));
     assert_eq!(inv.count_item(ITEM_BUCKET), 1);
     assert_eq!(inv.count_item(ITEM_LAVA_BUCKET), 0);
     assert_eq!(w.get_block(SRC), AIR);
@@ -159,4 +162,27 @@ fn bloco_e_item_existentes_reabrem_sem_schema_novo() {
     assert!(use_selected(&mut loaded, &mut i, &r, SURV, BucketAction::Collect(SRC)).is_some());
     assert_eq!(i.held().unwrap().item, ITEM_LAVA_BUCKET);
     assert_eq!(loaded.get_block(SRC), AIR);
+}
+
+#[test]
+fn balde_gera_um_evento_posicional_so_para_acao_real_da_mao() {
+    use jogo_voxel::audio::Sound;
+    let r = ItemRegistry::new();
+    let mut w = scene(Dimension::Overworld);
+    w.set_block_quiet(SRC, WATER);
+    let mut inv = pack(&r, ITEM_BUCKET, 1, false);
+    inv.slots[1] = Some(ItemStack::new(&r, ITEM_LAVA_BUCKET, 1));
+    inv.selected = 1;
+    assert!(use_selected(&mut w, &mut inv, &r, SURV, BucketAction::Collect(SRC)).is_none());
+    inv.selected = 0;
+    let collected = use_selected(&mut w, &mut inv, &r, SURV, BucketAction::Collect(SRC)).unwrap();
+    assert_eq!(collected.sound, Some((Sound::BucketFill(FluidKind::Water), SRC)));
+    assert_eq!(inv.held().unwrap().item, ITEM_WATER_BUCKET);
+    assert_eq!(inv.slots[1].unwrap().item, ITEM_LAVA_BUCKET);
+    let poured = use_selected(&mut w, &mut inv, &r, SURV, BucketAction::Pour(FAR)).unwrap();
+    assert_eq!(poured.sound, Some((Sound::BucketEmpty(FluidKind::Water), FAR)));
+    assert!(use_selected(&mut w, &mut inv, &r, SURV, BucketAction::Pour(FAR)).is_none());
+    inv.selected = 1;
+    let lava = use_selected(&mut w, &mut inv, &r, SURV, BucketAction::Pour(SRC)).unwrap();
+    assert_eq!(lava.sound, Some((Sound::BucketEmpty(FluidKind::Lava), SRC)));
 }

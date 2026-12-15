@@ -3409,6 +3409,7 @@ impl App {
         if let Some(stack) = result.overflow {
             self.drop_stack(stack, 0.0);
         }
+        if let Some((sound, pos)) = result.sound { self.play_at_block(sound, pos); }
         if result.evaporated {
             println!("A água evaporou na dimensão infernal.");
         }

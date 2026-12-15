@@ -281,8 +281,8 @@ fn layout_pasta_sounds_variantes_e_cobertura() {
     // Cobertura com os troncos alternativos: dig/stone cobre
     // quebrar/colocar pedra, vidro e metal (6); step/grass cobre
     // bater/pisar terra e folhas (4); mais o clique legado
-    // random/click = 11 dos 59 (36 de bloco + 11 únicos + 12 mobs).
-    assert_eq!(pack.events_total(), 59);
+    // random/click = 11 dos eventos totais, sem contar chuva.
+    assert_eq!(pack.events_total(), 72);
     assert_eq!(pack.events_covered(), 11);
     assert!(!pack.has_rain());
 
@@ -826,7 +826,7 @@ fn candidato_parcial_nao_cala_o_completo() {
 #[test]
 fn pacote_moderno_completo_cobre_todos_os_eventos() {
     // Um arquivo de cada tronco primário real do vanilla
-    // 1.21.1: cobertura tem que ser 59/59 (antes: clique UI
+    // 1.21.1: cobertura tem que ser 72/72 (antes: clique UI
     // caía no procedural por procurar random/click, e mob era
     // só porco/zumbi genéricos).
     let dir = TempDir::new("completo");
@@ -868,13 +868,58 @@ fn pacote_moderno_completo_cobre_todos_os_eventos() {
         "sons/sounds/mob/ghast/moan1.ogg",
         "sons/sounds/mob/wither_skeleton/idle1.ogg",
         "sons/sounds/mob/zombified_piglin/zpig1.ogg",
+        "sons/sounds/random/fuse.ogg",
+        "sons/sounds/random/bow.ogg",
+        "sons/sounds/item/shield/block.ogg",
+        "sons/sounds/item/shield/break.ogg",
+        "sons/sounds/mob/skeleton/say1.ogg",
+        "sons/sounds/mob/creeper/say1.ogg",
+        "sons/sounds/mob/cow/say1.ogg",
+        "sons/sounds/mob/chicken/say1.ogg",
+        "sons/sounds/item/bucket/fill1.ogg",
+        "sons/sounds/item/bucket/empty1.ogg",
+        "sons/sounds/item/bucket/fill_lava1.ogg",
+        "sons/sounds/item/bucket/empty_lava1.ogg",
+        "sons/sounds/random/fizz.ogg",
     ] {
         dir.write(rel, FIXTURE_OGG);
     }
     let pack = load_from_path(&dir.path().join("sons"), RATE).unwrap();
     assert_eq!(pack.events_covered(), pack.events_total());
-    assert_eq!(pack.events_total(), 59);
+    assert_eq!(pack.events_total(), 72);
     assert!(pack.has_rain());
     let report = pack.procedural_report().join("\n");
-    assert!(report.contains("todos os 59 eventos"), "{report}");
+    assert!(report.contains("todos os 72 eventos"), "{report}");
+}
+
+#[test]
+fn audio_balde_asset_cache_e_fallback_sem_terceiros() {
+    use jogo_voxel::block::FluidKind;
+    let dir = TempDir::new("balde-cache");
+    let root = dir.path().join("sons");
+    let events = [
+        (Sound::BucketFill(FluidKind::Water), "item/bucket/fill1"),
+        (Sound::BucketEmpty(FluidKind::Water), "item/bucket/empty1"),
+        (Sound::BucketFill(FluidKind::Lava), "item/bucket/fill_lava1"),
+        (Sound::BucketEmpty(FluidKind::Lava), "item/bucket/empty_lava1"),
+        (Sound::WaterEvaporate, "random/fizz"),
+    ];
+    for (_, stem) in events { dir.write(&format!("sons/sounds/{stem}.ogg"), FIXTURE_OGG); }
+    let mut pack = load_from_path(&root, RATE).unwrap();
+    for (event, stem) in events {
+        let chosen = pack.chosen_file(event, 17).unwrap();
+        assert!(chosen.ends_with(&format!("{stem}.ogg")), "{chosen}");
+        let a = pack.samples_for(event, 17).expect("decodifica mock próprio");
+        std::fs::remove_file(root.join(format!("sounds/{stem}.ogg"))).unwrap();
+        let b = pack.samples_for(event, 17).expect("toca após excluir arquivo já carregado");
+        assert_eq!(a,b);
+    }
+    assert!(pack.decode_failures().is_empty());
+    dir.write("parcial/sounds/random/click.ogg", FIXTURE_OGG);
+    let mut partial = load_from_path(&dir.path().join("parcial"), RATE).unwrap();
+    assert!(partial.samples_for(Sound::BucketFill(FluidKind::Water), 17).is_none());
+    let mut engine = AudioEngine::new(dir.path().join("audio.cfg"));
+    engine.attach_sound_pack(partial);
+    engine.play(Sound::BucketFill(FluidKind::Water), 1.0);
+    assert_eq!(engine.active_voices(), 1, "usa fallback procedural");
 }

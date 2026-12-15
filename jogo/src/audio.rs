@@ -21,7 +21,7 @@
 //! equivalente dele; o que faltar — e a música, sempre — continua
 //! procedural. Nada de terceiros é embutido nem distribuído.
 
-use crate::block::BlockId;
+use crate::block::{BlockId, FluidKind};
 use crate::math::Vec3;
 use std::sync::{Arc, Mutex};
 
@@ -290,6 +290,9 @@ pub enum Sound {
     /// Batida repetida enquanto quebra (mais curta e baixa que o fim).
     BlockHit(Material),
     Step(Material),
+    BucketFill(FluidKind),
+    BucketEmpty(FluidKind),
+    WaterEvaporate,
     Eat,
     Hurt,
     /// Orbe de XP coletado (plim curto que sobe).
@@ -485,6 +488,22 @@ pub fn synth(sound: Sound, sample_rate: u32, seed: u64) -> Vec<f32> {
             let (alpha, gain, _, _) = material_params(material);
             let mut out = s.buffer(0.13);
             s.noise_burst(&mut out, 0.0, 0.11, alpha * 0.8, gain * 0.30, 34.0);
+            out
+        }
+        Sound::BucketFill(kind) | Sound::BucketEmpty(kind) => {
+            let filling = matches!(sound, Sound::BucketFill(_));
+            let water = kind == FluidKind::Water;
+            let mut out = s.buffer(if filling { 0.23 } else { 0.32 });
+            let cutoff = if water { 0.31 } else { 0.16 };
+            s.noise_burst(&mut out, 0.0, 0.20, cutoff, 0.55, 17.0);
+            let (a, b) = if filling { (105.0, 235.0) } else { (230.0, 100.0) };
+            s.tone(&mut out, 0.02, 0.13, a, b, 0.18, 21.0);
+            if !filling { s.noise_burst(&mut out, 0.09, 0.19, cutoff * 0.8, 0.34, 15.0); }
+            out
+        }
+        Sound::WaterEvaporate => {
+            let mut out = s.buffer(0.28);
+            s.noise_burst(&mut out, 0.0, 0.26, 0.57, 0.75, 19.0);
             out
         }
         Sound::Eat => {
