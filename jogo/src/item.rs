@@ -359,6 +359,11 @@ pub const ITEM_SADDLE: ItemId = ItemId(636);
 pub const ITEM_LADDER: ItemId = ItemId(637);
 pub const ITEM_CAMPFIRE: ItemId = ItemId(638);
 pub const ITEM_COD_BUCKET: ItemId = ItemId(639);
+pub const ITEM_PUMPKIN_SEEDS: ItemId = ItemId(640);
+pub const ITEM_PUMPKIN: ItemId = ItemId(641);
+pub const ITEM_CARVED_PUMPKIN: ItemId = ItemId(642);
+pub const ITEM_JACK_O_LANTERN: ItemId = ItemId(643);
+pub const ITEM_REPEATER: ItemId = ItemId(644);
 pub const ITEM_COMPASS: ItemId = ItemId(626);
 pub const BOW_MAX_DURABILITY: u16 = 384;
 pub const SHIELD_MAX_DURABILITY: u16 = 336;
@@ -1077,6 +1082,7 @@ impl ItemRegistry {
             (ITEM_GHAST_TEAR, "lagrima de ghast", 64, [0.88, 0.94, 0.98], tex::TILE_GHAST_TEAR),
             (ITEM_GLISTENING_MELON, "fatia de melancia reluzente", 64, [0.92, 0.40, 0.30], tex::TILE_GLISTENING_MELON),
             (ITEM_RABBIT_FOOT, "pe de coelho", 64, [0.88, 0.82, 0.74], tex::TILE_RABBIT_FOOT),
+            (ITEM_PUMPKIN_SEEDS, "sementes de abobora", 64, [0.66, 0.60, 0.36], tex::TILE_PUMPKIN_SEEDS),
             (ITEM_MELON_SEEDS, "sementes de melancia", 64, [0.22, 0.18, 0.12], tex::TILE_MELON_SEEDS),
             (ITEM_MAGMA_CREAM, "creme de magma", 64, [0.92, 0.44, 0.14], tex::TILE_MAGMA_CREAM),
             (ITEM_PUFFERFISH, "baiacu", 64, [0.85, 0.68, 0.28], tex::TILE_PUFFERFISH),
@@ -1122,6 +1128,15 @@ impl ItemRegistry {
                 color,
                 tile,
             });
+        }
+        for (id, name, block, tile) in [
+            (ITEM_PUMPKIN,"abobora",crate::block::PUMPKIN,tex::TILE_PUMPKIN_SIDE),
+            (ITEM_CARVED_PUMPKIN,"abobora esculpida",crate::block::CARVED_PUMPKIN_FIRST,tex::TILE_CARVED_PUMPKIN_FACE),
+            (ITEM_REPEATER,"repetidor de redstone",crate::block::REPEATER_FIRST,tex::TILE_REDSTONE_TORCH),
+            (ITEM_JACK_O_LANTERN,"lanterna de abobora",crate::block::JACK_O_LANTERN_FIRST,tex::TILE_JACK_FACE),
+        ] {
+            add(ItemDef{id,name,max_stack:64,places:Some(block),tool:None,armor:None,food:None,
+                color:[0.85,0.48,0.15],tile});
         }
         add(ItemDef {
             id: ITEM_MELON_BLOCK,

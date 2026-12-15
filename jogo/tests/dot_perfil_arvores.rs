@@ -52,7 +52,7 @@ fn madeira_escura_preserva_atlas_ids_e_drops() {
     assert_eq!(items.item_for_block(DARK_OAK_LEAVES),Some(ITEM_DARK_OAK_LEAVES));
     assert_eq!(blocks.get(DARK_OAK_LOG).drop,Some((ITEM_DARK_OAK_LOG,1,1)));
     assert_eq!(blocks.get(DARK_OAK_LEAVES).drop,None);
-    assert_eq!(TILE_RAIL_CORNER,305); assert_eq!(TILE_DARK_OAK_LOG_TOP, TILE_COD_BUCKET + 1); assert_eq!(ATLAS_LAYERS, u32::from(TILE_DARK_OAK_LEAVES) + 1);
+    assert_eq!(TILE_RAIL_CORNER,305); assert_eq!(TILE_DARK_OAK_LOG_TOP, TILE_COD_BUCKET + 1); assert!(ATLAS_LAYERS > u32::from(TILE_DARK_OAK_LEAVES));
     let atlas=generate_atlas();
     let len=(TILE_SIZE*TILE_SIZE*4) as usize;
     let leaves=&atlas[TILE_DARK_OAK_LEAVES as usize*len..(TILE_DARK_OAK_LEAVES as usize+1)*len];

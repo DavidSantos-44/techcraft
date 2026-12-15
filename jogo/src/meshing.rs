@@ -1276,6 +1276,36 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                     }
                     continue;
                 }
+                if let Some(repeater) = crate::block::repeater_state(id) {
+                    let cell = [ox + x, y, oz + z];
+                    for (min,max) in boxes {
+                        push_shape_box(&mut mesh,registry,id,cell,min,max,light,[32;3],get);
+                    }
+                    let (dx,dz) = facing_offset(repeater.facing);
+                    // A tocha fixa aponta para a saída, a móvel indica o atraso.
+                    let locked = crate::redstone::repeater_locked_at(
+                        |p| get([p.x, p.y, p.z]), crate::math::IVec3::new(x, y, z),
+                    );
+                    for (offset, moveable) in [(0.30, false),
+                        (-f32::from(repeater.delay - 1) * 0.14, true)] {
+                        let px = 0.5 + dx as f32 * offset;
+                        let pz = 0.5 + dz as f32 * offset;
+                        if locked && moveable {
+                            let (hw, hd) = if dx == 0 { (0.40, 0.08) } else { (0.08, 0.40) };
+                            push_shape_box(&mut mesh,registry,crate::block::BEDROCK,cell,
+                                [px-hw,0.125,pz-hd],[px+hw,0.26,pz+hd],light,[32;3],get);
+                            continue;
+                        }
+                        let (torch,tint) = if repeater.powered {
+                            (crate::block::REDSTONE_TORCH_ON,[32;3])
+                        } else {
+                            (crate::block::REDSTONE_TORCH_OFF,[17,13,13])
+                        };
+                        push_shape_box(&mut mesh,registry,torch,cell,[px-0.055,0.125,pz-0.055],
+                            [px+0.055,0.38,pz+0.055],light,tint,get);
+                    }
+                    continue;
+                }
                 if crate::campfire::is_campfire(id) {
                     let cell = [ox + x, y, oz + z];
                     for (min,max) in [
@@ -1925,7 +1955,7 @@ fn push_quad(
     normal[axis] = sign as f32;
 
     let def = registry.get(key.id);
-    let tile = def.face_tile(if axis == 1 { sign } else { 0 }) as u32 | u32::from(key.current) << 16;
+    let tile = crate::pumpkin::front_tile(key.id,axis,sign).unwrap_or_else(|| def.face_tile(if axis == 1 { sign } else { 0 })) as u32 | u32::from(key.current) << 16;
     let s = shade(axis, sign);
     let light = [light_curve(key.sky), light_curve(key.block)];
 

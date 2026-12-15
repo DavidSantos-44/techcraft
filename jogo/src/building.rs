@@ -335,9 +335,18 @@ pub fn prune_ladders_at_support(world:&mut World,edited:IVec3)->Vec<IVec3>{
     removed
 }
 
+pub fn repeater_floor_supported(world: &World, below: IVec3) -> bool {
+    let id = world.get_block(below);
+    world.is_solid(below) && (crate::block::is_full_cube(id)
+        || crate::block::shape_boxes(id).into_iter().any(|(min,max)| {
+            min[0] == 0.0 && min[2] == 0.0 && max == [1.0;3]
+        }))
+}
+
 pub fn needs_floor_support(id: BlockId) -> bool {
     crate::block::cake_bites(id).is_some()
         || crate::block::is_wire(id)
+        || crate::block::repeater_state(id).is_some()
         || id == crate::block::TORCH
         || id == crate::block::REDSTONE_TORCH_ON
         || id == crate::block::REDSTONE_TORCH_OFF

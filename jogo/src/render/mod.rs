@@ -3066,6 +3066,8 @@ impl App {
             support == GRASS || support == DIRT || support == FARMLAND
         } else if id == SUGAR_CANE {
             cane_supported(&self.world, above)
+        } else if crate::block::repeater_state(id).is_some() {
+            crate::building::repeater_floor_supported(&self.world, below)
         } else {
             self.world.is_solid(below)
         };
@@ -4182,6 +4184,12 @@ impl App {
                     }
                     return;
                 }
+                if crate::block::repeater_state(hit.id).is_some() {
+                    if self.redstone.cycle_repeater(&mut self.world, hit.block) {
+                        self.queue_affected(hit.block);
+                    }
+                    return;
+                }
                 if hit.id == LEVER_OFF || hit.id == LEVER_ON {
                     let mut redstone = std::mem::replace(&mut self.redstone, Redstone::new());
                     redstone.toggle_lever(&mut self.world, hit.block);
@@ -4202,6 +4210,18 @@ impl App {
                 .held_stack()
                 .and_then(|stack| self.items.get(stack.item))
                 .and_then(|def| def.tool);
+            if initial_click && hit.id==crate::block::PUMPKIN
+                && self.held_stack().is_some_and(|stack|stack.item==crate::item::ITEM_SHEARS) {
+                if let Some(seeds)=crate::pumpkin::carve(&mut self.world,hit.block,hit.normal,dir,&mut self.survival,&self.items){
+                    let (dx,dz)=crate::block::facing_offset(crate::pumpkin::face(self.world.get_block(hit.block)).unwrap().1);
+                    let point=Vec3::new(hit.block.x as f32+0.5+dx as f32*0.68,
+                        hit.block.y as f32+0.7,hit.block.z as f32+0.5+dz as f32*0.68);
+                    self.drops.push(DroppedItem::new(seeds,point,Vec3::new(dx as f32*1.5,1.0,dz as f32*1.5)));
+                    self.queue_affected(hit.block);
+                    self.play_at_block(Sound::BlockHit(crate::audio::Material::Leaves),hit.block);
+                }
+                return;
+            }
             if initial_click
                 && held_tool.map(|t| t.kind) == Some(crate::block::ToolKind::Hoe)
                 && (hit.id == GRASS || hit.id == DIRT)
@@ -4220,7 +4240,7 @@ impl App {
             let planting = match held_item {
                 Some(ITEM_SEEDS) | Some(ITEM_CARROT) | Some(ITEM_MELON_SEEDS)
                 | Some(crate::item::ITEM_POTATO)
-                | Some(crate::item::ITEM_BEETROOT_SEEDS) => {
+                | Some(crate::item::ITEM_BEETROOT_SEEDS) | Some(crate::item::ITEM_PUMPKIN_SEEDS) => {
                     hit.id == FARMLAND
                 }
                 Some(ITEM_NETHER_WART) => hit.id == crate::block::SOUL_SAND,
@@ -4400,6 +4420,10 @@ impl App {
                     crate::block::gate_block(false, facing)
                 } else if block == crate::block::TRAPDOOR_BOTTOM_CLOSED {
                     trapdoor_placement(hit.normal, hit_frac_y, facing)
+                } else if crate::block::repeater_state(block).is_some() {
+                    crate::block::repeater_block(facing, 1, false)
+                } else if let Some((lit,_))=crate::pumpkin::face(block) {
+                    crate::pumpkin::block_for_face(lit,crate::pumpkin::placement_face(dir))
                 } else if block == crate::block::LANTERN {
                     lantern_placement(hit.normal.y)
                 } else {
@@ -4413,7 +4437,12 @@ impl App {
                     // Tocha, fio, alavanca e botão precisam de apoio embaixo.
                     if needs_floor_support(placed) || placed == TORCH {
                         let below = IVec3::new(pos.x, pos.y - 1, pos.z);
-                        if !self.world.is_solid(below) {
+                        let supported = if crate::block::repeater_state(placed).is_some() {
+                            crate::building::repeater_floor_supported(&self.world, below)
+                        } else {
+                            self.world.is_solid(below)
+                        };
+                        if !supported {
                             return;
                         }
                     }

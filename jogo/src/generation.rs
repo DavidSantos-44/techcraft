@@ -1377,6 +1377,9 @@ fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool>(
                         chunk.set(lx, h + 1, lz, FLOWER);
                     } else if roll % grass_density == 0 {
                         chunk.set(lx, h + 1, lz, TALL_GRASS);
+                    } else if matches!(biome,Biome::Plains|Biome::Savanna) && roll % 5039 == 0 {
+                        // Raro em terreno aberto, sem sobrepor flora nem água.
+                        chunk.set(lx,h+1,lz,crate::block::PUMPKIN);
                     } else if matches!(biome, Biome::Forest | Biome::DarkForest | Biome::Jungle)
                         && (roll / 73) % 21 == 0
                         && (2..=7).any(|dy| is_leaves(chunk.get(lx, h + dy, lz)))

@@ -1,6 +1,6 @@
 //! Redstone básico contido: pó que propaga 0–15 com queda por distância,
 //! fontes (tocha, alavanca, botão) e saídas (lâmpada e pistão que empurra
-//! 1 bloco). Sem repetidor/comparador/observador ainda.
+//! 1 bloco) e repetidores direcionais. Sem comparador/observador ainda.
 //!
 //! Modelo simplificado e documentado, no espírito do clássico:
 //! - fonte ligada emite 15 para os 6 vizinhos;
@@ -23,7 +23,7 @@ use crate::block::{
     activator_rail_state, detector_rail_state, facing_offset, is_wire, piston_block, piston_info,
     powered_rail_state, rail_connection, rail_shape_at, wire_block, wire_power, BlockId, AIR,
     BEDROCK, BUTTON_OFF, BUTTON_ON, FURNACE, LEVER_OFF, LEVER_ON, POWERED_RAIL_OFF,
-    POWERED_RAIL_ON, REDSTONE_LAMP_OFF, REDSTONE_LAMP_ON, REDSTONE_TORCH_ON, WATER,
+    POWERED_RAIL_ON, repeater_block, repeater_state, RepeaterState, REPEATER_FIRST, REDSTONE_LAMP_OFF, REDSTONE_LAMP_ON, REDSTONE_TORCH_ON, WATER,
 };
 use crate::chunk::{ChunkPos, CHUNK_SIZE, SECTIONS_PER_CHUNK, SECTION_HEIGHT};
 use crate::math::IVec3;
@@ -56,6 +56,35 @@ pub fn is_source_on(id: BlockId) -> bool {
         || id == crate::block::DETECTOR_RAIL_ON
 }
 
+// Não promova repetidor a fonte omnidirecional: ele só emite na saída.
+fn repeater_outputs_to(id: BlockId, source: IVec3, target: IVec3) -> bool {
+    let Some(state) = repeater_state(id) else { return false; };
+    let (dx, dz) = facing_offset(state.facing);
+    state.powered && source.y == target.y && source.x + dx == target.x && source.z + dz == target.z
+}
+
+fn repeater_input(world: &World, pos: IVec3, state: RepeaterState) -> bool {
+    let (dx, dz) = facing_offset(state.facing);
+    let source = IVec3::new(pos.x - dx, pos.y, pos.z - dz);
+    let id = world.get_block(source);
+    is_source_on(id) || wire_power(id).unwrap_or(0) > 0 || repeater_outputs_to(id, source, pos)
+}
+
+/// Mesmo teste de lock para mundo vivo e captura de malha.
+pub fn repeater_locked_at(get: impl Fn(IVec3) -> BlockId, pos: IVec3) -> bool {
+    let Some(state) = repeater_state(get(pos)) else { return false; };
+    let (dx, dz) = facing_offset(state.facing);
+    [-1, 1].into_iter().any(|side| {
+        let source = IVec3::new(pos.x + side * dz, pos.y, pos.z - side * dx);
+        // Pó/alavanca na lateral não são sinais de bloqueio.
+        repeater_outputs_to(get(source), source, pos)
+    })
+}
+
+pub fn repeater_locked(world: &World, pos: IVec3) -> bool {
+    repeater_locked_at(|p| world.get_block(p), pos)
+}
+
 /// Sinal que uma posição recebe dos vizinhos (0–15): maior fonte/fio
 /// adjacente. É o que lâmpada e pistão enxergam.
 pub fn power_at(world: &World, pos: IVec3) -> u8 {
@@ -63,7 +92,7 @@ pub fn power_at(world: &World, pos: IVec3) -> u8 {
     for (dx, dy, dz) in NEIGHBORS {
         let n = IVec3::new(pos.x + dx, pos.y + dy, pos.z + dz);
         let id = world.get_block(n);
-        if is_source_on(id) {
+        if is_source_on(id) || repeater_outputs_to(id, n, pos) {
             return 15;
         }
         if let Some(p) = wire_power(id) {
@@ -112,7 +141,7 @@ fn wire_target_power(world: &World, pos: IVec3) -> u8 {
     for (dx, dy, dz) in NEIGHBORS {
         let n = IVec3::new(pos.x + dx, pos.y + dy, pos.z + dz);
         let id = world.get_block(n);
-        if is_source_on(id) {
+        if is_source_on(id) || repeater_outputs_to(id, n, pos) {
             return 15;
         }
         if let Some(p) = wire_power(id) {
@@ -171,6 +200,9 @@ pub struct Redstone {
     detector_timers: HashMap<IVec3, u64>,
     detector_deadlines: BTreeSet<Deadline>,
     detector_clock: f64,
+    repeater_clock: f64,
+    repeater_deadlines: BTreeSet<Deadline>,
+    repeater_timers: HashMap<IVec3, (u64, BlockId)>,
 }
 
 impl Default for Redstone {
@@ -191,11 +223,14 @@ impl Redstone {
             detector_timers: HashMap::new(),
             detector_deadlines: BTreeSet::new(),
             detector_clock: 0.0,
+            repeater_clock: 0.0,
+            repeater_deadlines: BTreeSet::new(),
+            repeater_timers: HashMap::new(),
         }
     }
 
     pub fn pending(&self) -> usize {
-        self.queue.len()
+        self.queue.len() + self.repeater_deadlines.len()
     }
 
     pub fn button_timers(&self) -> &HashMap<IVec3, f32> {
@@ -258,7 +293,10 @@ impl Redstone {
         };
         for section in 0..SECTIONS_PER_CHUNK {
             let summary = chunk.section_summary(section);
-            if summary.id_mask[POWERED_RAIL_OFF.0 as usize / 64] & mask == 0 {
+            let repeaters = 0xffff_ffffu64 << (REPEATER_FIRST.0 % 64);
+            if summary.id_mask[POWERED_RAIL_OFF.0 as usize / 64] & mask == 0
+                && summary.id_mask[REPEATER_FIRST.0 as usize / 64] & repeaters == 0
+            {
                 continue;
             }
             let y0 = section as i32 * SECTION_HEIGHT;
@@ -266,7 +304,7 @@ impl Redstone {
                 for z in window(dz) {
                     for x in window(dx) {
                         let id = chunk.get(x, y, z);
-                        if powered_rail_state(id).is_some() || activator_rail_state(id).is_some() {
+                        if powered_rail_state(id).is_some() || activator_rail_state(id).is_some() || repeater_state(id).is_some() {
                             self.enqueue(IVec3::new(
                                 pos.x * CHUNK_SIZE + x,
                                 y,
@@ -385,6 +423,65 @@ impl Redstone {
         }
     }
 
+    fn cancel_repeater(&mut self, pos: IVec3) {
+        if let Some((at, _)) = self.repeater_timers.remove(&pos) {
+            self.repeater_deadlines.remove(&(at, pos.x, pos.y, pos.z));
+        }
+    }
+
+    fn queue_repeater(&mut self, pos: IVec3, id: BlockId, state: RepeaterState) {
+        if self.repeater_timers.get(&pos).is_some_and(|&(_, pending)| pending == id) {
+            return;
+        }
+        self.cancel_repeater(pos);
+        let at = (self.repeater_clock * 1_000_000.0).round() as u64 + u64::from(state.delay) * 100_000;
+        self.repeater_timers.insert(pos, (at, id));
+        self.repeater_deadlines.insert((at, pos.x, pos.y, pos.z));
+    }
+
+    pub fn cycle_repeater(&mut self, world: &mut World, pos: IVec3) -> bool {
+        let Some(state) = repeater_state(world.get_block(pos)) else { return false; };
+        self.cancel_repeater(pos);
+        world.set_block_quiet(pos, repeater_block(state.facing, state.delay % 4 + 1, state.powered));
+        self.notify(pos);
+        true
+    }
+
+    fn tick_repeaters(&mut self, world: &mut World, dt: f32, changed: &mut Vec<IVec3>) -> usize {
+        if self.repeater_deadlines.is_empty() {
+            self.repeater_clock = 0.0;
+            return 0;
+        }
+        if dt.is_finite() && dt > 0.0 {
+            self.repeater_clock += f64::from(dt);
+        }
+        let now = (self.repeater_clock * 1_000_000.0).round() as u64;
+        // Cada transição vencida é paga no orçamento; o resto aguarda.
+        let mut used = 0;
+        while used < self.budget_per_tick {
+            let Some(&(at, x, y, z)) = self.repeater_deadlines.first() else { break; };
+            if at > now { break; }
+            used += 1;
+            let pos = IVec3::new(x, y, z);
+            let expected = self.repeater_timers[&pos].1;
+            self.cancel_repeater(pos);
+            let id = world.get_block(pos);
+            if !world.is_resident(pos) || id != expected || repeater_locked(world, pos) {
+                continue;
+            }
+            let state = repeater_state(id).expect("timer armazena apenas repetidores");
+            // Uma borda de subida que já disparou o atraso produz um pulso
+            // mesmo se a entrada baixou; uma queda se cancela se a entrada
+            // voltou a subir antes de vencer.
+            if !state.powered || !repeater_input(world, pos, state) {
+                world.set_block_quiet(pos, repeater_block(state.facing, state.delay, !state.powered));
+                changed.push(pos);
+                self.notify(pos);
+            }
+        }
+        used
+    }
+
     /// Alterna a alavanca nesta posição. Devolve o novo estado.
     pub fn toggle_lever(&mut self, world: &mut World, pos: IVec3) -> Option<bool> {
         let next = match world.get_block(pos) {
@@ -416,6 +513,7 @@ impl Redstone {
     pub fn tick(&mut self, world: &mut World, dt: f32) -> Vec<IVec3> {
         let mut changed = Vec::new();
         self.tick_detector_timers(world, dt, &mut changed);
+        let repeater_work = self.tick_repeaters(world, dt, &mut changed);
         // Botões vencidos desligam.
         let expired: Vec<IVec3> = self
             .button_timers
@@ -438,7 +536,7 @@ impl Redstone {
             }
         }
 
-        let mut budget = self.budget_per_tick;
+        let mut budget = self.budget_per_tick - repeater_work;
         while budget > 0 {
             let Some(pos) = self.queue.pop_front() else {
                 break;
@@ -456,6 +554,17 @@ impl Redstone {
     /// Recalcula uma posição. True se algum bloco mudou.
     fn update_position(&mut self, world: &mut World, pos: IVec3, changed: &mut Vec<IVec3>) -> bool {
         let id = world.get_block(pos);
+        if let Some(state) = repeater_state(id) {
+            if repeater_locked(world, pos) {
+                self.cancel_repeater(pos);
+            } else if state.powered != repeater_input(world, pos, state) {
+                self.queue_repeater(pos, id, state);
+            }
+            return false;
+        }
+        if !self.repeater_timers.is_empty() {
+            self.cancel_repeater(pos);
+        }
         // Fio: potência derivada dos vizinhos.
         if let Some(current) = wire_power(id) {
             let target = wire_target_power(world, pos);

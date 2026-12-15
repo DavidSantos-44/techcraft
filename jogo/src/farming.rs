@@ -7,13 +7,13 @@
 
 use crate::block::{
     crop_block, crop_stage, is_crop, is_leaves, is_water, wheat_block, wheat_stage, BlockId,
-    CARROT_0, DIRT, FARMLAND, GRASS, LEAVES, LOG, MELON_BLOCK, MELON_STEM_0, NETHER_WART_0,
+    PUMPKIN_STEM_0, PUMPKIN, CARROT_0, DIRT, FARMLAND, GRASS, LEAVES, LOG, MELON_BLOCK, MELON_STEM_0, NETHER_WART_0,
     POTATO_0, BEETROOT_0, SAND, SAPLING, SOUL_SAND, SUGAR_CANE,
 };
 use crate::chunk::{ChunkPos, WORLD_HEIGHT};
 use crate::generation::{tree_shape, TreeSpecies};
 use crate::item::{
-    ItemId, ItemRegistry, ItemStack, ITEM_CARROT, ITEM_MELON_SEEDS, ITEM_NETHER_WART, ITEM_SEEDS,
+    ITEM_PUMPKIN_SEEDS, ItemId, ItemRegistry, ItemStack, ITEM_CARROT, ITEM_MELON_SEEDS, ITEM_NETHER_WART, ITEM_SEEDS,
     ITEM_POTATO, ITEM_SAPLING, ITEM_WHEAT, ITEM_BEETROOT, ITEM_BEETROOT_SEEDS,
 };
 use crate::math::IVec3;
@@ -54,6 +54,7 @@ pub fn plant_crop(world: &mut World, pos: IVec3, item: ItemId) -> bool {
         ITEM_POTATO if below == FARMLAND => POTATO_0,
         ITEM_BEETROOT_SEEDS if below == FARMLAND => BEETROOT_0,
         ITEM_MELON_SEEDS if below == FARMLAND => MELON_STEM_0,
+        ITEM_PUMPKIN_SEEDS if below == FARMLAND => PUMPKIN_STEM_0,
         ITEM_NETHER_WART if below == SOUL_SAND => NETHER_WART_0,
         _ => return false,
     };
@@ -72,6 +73,11 @@ pub fn crop_drops(id: BlockId, pos: IVec3, registry: &ItemRegistry) -> Vec<ItemS
         return Vec::new();
     };
     if base == BEETROOT_0 { return beetroot_drops(stage,pos,0,registry); }
+    if base == PUMPKIN_STEM_0 {
+        let age = [0,2,4,7][stage as usize];
+        let count=(0..3).filter(|roll| hash_pos(pos,0xA80B+roll)%15<=age).count() as u8;
+        return if count==0 {Vec::new()} else {vec![ItemStack::new(registry,ITEM_PUMPKIN_SEEDS,count)]};
+    }
     let item = match base {
         NETHER_WART_0 => ITEM_NETHER_WART,
         CARROT_0 => ITEM_CARROT,
@@ -200,13 +206,18 @@ pub fn random_tick(
             // melancia no bloco vizinho livre sobre terra/grama.
             let (sky, block) = world.get_light(pos);
             let lit = base == NETHER_WART_0 || sky.max(block) >= 9;
-            if matches!(base,POTATO_0 | BEETROOT_0) && world.get_block(IVec3::new(pos.x, pos.y - 1, pos.z)) != FARMLAND {
+            if matches!(base,POTATO_0 | BEETROOT_0 | PUMPKIN_STEM_0) && world.get_block(IVec3::new(pos.x, pos.y - 1, pos.z)) != FARMLAND {
                 continue;
             }
             if stage < 3 {
                 if lit && rng.next() % 3 == 0 {
                     world.set_block(pos, crop_block(base, stage + 1));
                     changed.push(pos);
+                }
+            } else if base == PUMPKIN_STEM_0 && lit && rng.next() % 4 == 0 {
+                if let Some(target)=pumpkin_fruit_target(world,pos,(rng.next()%4) as usize) {
+                    world.set_block(target,PUMPKIN);
+                    changed.push(target);
                 }
             } else if base == MELON_STEM_0 && lit && rng.next() % 4 == 0 {
                 let (dx, dz) = [(1, 0), (-1, 0), (0, 1), (0, -1)]
@@ -303,7 +314,7 @@ pub fn apply_bone_meal(world: &mut World, pos: IVec3, rng: &mut FarmRng) -> Bone
         if rng.next() % 4 == 0 { return ConsumedNoGrowth; }
         crop_block(BEETROOT_0, stage+1)
     } else if let Some((base, stage)) =
-        crop_stage(id).filter(|&(base, stage)| matches!(base, CARROT_0 | POTATO_0 | MELON_STEM_0) && stage < 3)
+        crop_stage(id).filter(|&(base, stage)| matches!(base, CARROT_0 | POTATO_0 | MELON_STEM_0 | PUMPKIN_STEM_0) && stage < 3)
     {
         crop_block(base, stage + rng.range(1, 3) as u8)
     } else {
@@ -312,6 +323,20 @@ pub fn apply_bone_meal(world: &mut World, pos: IVec3, rng: &mut FarmRng) -> Bone
     // Os estágios têm a mesma emissão e o mesmo bloqueio de luz.
     world.set_block_quiet(pos, next);
     Grew(vec![pos])
+}
+
+/// Tentativa do caule de abóbora maduro: uma face sorteada, depois
+/// apenas se não há fruto já ligado a outro lado deste mesmo caule.
+pub fn pumpkin_fruit_target(world:&World,pos:IVec3,direction:usize)->Option<IVec3> {
+    if !world.is_resident(pos) || crop_stage(world.get_block(pos))!=Some((PUMPKIN_STEM_0,3))
+        || world.get_block(pos+IVec3::new(0,-1,0))!=FARMLAND {
+        return None;
+    }
+    let offsets=[IVec3::new(1,0,0),IVec3::new(-1,0,0),IVec3::new(0,0,1),IVec3::new(0,0,-1)];
+    if offsets.iter().any(|&d|!world.is_resident(pos+d)||world.get_block(pos+d)==PUMPKIN) {return None;}
+    let target=pos+*offsets.get(direction)?;
+    let floor=world.get_block(target+IVec3::new(0,-1,0));
+    (world.get_block(target).is_air()&&matches!(floor,FARMLAND|DIRT|GRASS)).then_some(target)
 }
 
 /// Muda vira árvore usando a mesma forma pura do carvalho gerado no mundo.
