@@ -7,7 +7,7 @@
 
 use crate::block::{
     bed_block, bed_facing, door_block, door_info, facing_offset, gate_block, gate_info,
-    is_bed, is_bed_head, slab_block, slab_info, stairs_block, trapdoor_block, trapdoor_info,
+    is_bed, is_bed_head, slab_block, slab_info, stairs_block, stairs_info, trapdoor_block, trapdoor_info,
     BlockId, AIR, LANTERN, LANTERN_HANGING, WATER,
 };
 use crate::math::{IVec3, Vec3};
@@ -415,12 +415,15 @@ pub fn lantern_supported(world: &World, pos: IVec3) -> bool {
 pub fn ladder_supported(world:&World,pos:IVec3)->bool {
     let Some(facing)=crate::block::ladder_facing(world.get_block(pos)) else {return false;};
     let (dx,dz)=crate::block::facing_offset(facing);
-    solid_ladder_back(world,IVec3::new(pos.x-dx,pos.y,pos.z-dz))
+    solid_ladder_back(world,IVec3::new(pos.x-dx,pos.y,pos.z-dz),facing)
 }
 
-fn solid_ladder_back(world:&World,support:IVec3)->bool {
+fn solid_ladder_back(world:&World,support:IVec3,face:u8)->bool {
     let id=world.get_block(support);
-    world.is_resident(support) && crate::block::is_full_cube(id) && world.registry.get(id).solid
+    // Num degrau reto, as duas meias-caixas cobrem juntas a face alta
+    // inteira. A face baixa e as laterais não têm a mesma sustentação.
+    world.is_resident(support) && world.registry.get(id).solid
+        && (crate::block::is_full_cube(id) || stairs_info(id).is_some_and(|(_,high)|high==face))
 }
 
 pub fn place_ladder(world:&mut World,support:IVec3,normal:IVec3)->Option<IVec3> {
@@ -432,7 +435,7 @@ pub fn place_ladder(world:&mut World,support:IVec3,normal:IVec3)->Option<IVec3> 
         _=>return None,
     };
     let target=support+normal;
-    if !solid_ladder_back(world,support)||!world.is_resident(target)||!world.get_block(target).is_air() {
+    if !solid_ladder_back(world,support,facing)||!world.is_resident(target)||!world.get_block(target).is_air() {
         return None;
     }
     world.set_block(target,crate::block::ladder_block(facing)?);
@@ -442,12 +445,16 @@ pub fn place_ladder(world:&mut World,support:IVec3,normal:IVec3)->Option<IVec3> 
 /// Chamador emite um único item por posição removida. Não recursa
 /// verticalmente: cada peça tem apoio próprio.
 pub fn prune_ladders_at_support(world:&mut World,edited:IVec3)->Vec<IVec3>{
-    if solid_ladder_back(world,edited) {return Vec::new();}
+    if crate::block::is_full_cube(world.get_block(edited)) && world.is_solid(edited) {
+        return Vec::new();
+    }
     let mut removed=Vec::new();
     for facing in 0..4 {
         let (dx,dz)=crate::block::facing_offset(facing);
         let target=IVec3::new(edited.x+dx,edited.y,edited.z+dz);
-        if crate::block::ladder_facing(world.get_block(target))==Some(facing){
+        if crate::block::ladder_facing(world.get_block(target))==Some(facing)
+            && !solid_ladder_back(world,edited,facing)
+        {
             world.set_block(target,AIR);
             removed.push(target);
         }
