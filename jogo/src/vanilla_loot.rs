@@ -148,6 +148,7 @@ pub fn block_vanilla_id(block: BlockId) -> Option<&'static str> {
         b::POWERED_RAIL_OFF | b::POWERED_RAIL_ON => "powered_rail",
         b::DETECTOR_RAIL_OFF | b::DETECTOR_RAIL_ON => "detector_rail",
         b::ACTIVATOR_RAIL_OFF | b::ACTIVATOR_RAIL_ON => "activator_rail",
+        _ if (b::BEETROOT_0.0..=b::BEETROOT_LAST.0).contains(&block.0) => "beetroots",
         _ => {
             return match block.0 {
                 // Trigo/cenoura/verruga: estágios nossos.
@@ -206,6 +207,10 @@ pub fn block_state_props(block: BlockId) -> Vec<(&'static str, &'static str)> {
         218 => vec![("age", "2")],
         219 => vec![("age", "3")],
         220..=222 => vec![("age", "0")],
+        293 => vec![("age", "0")],
+        294 => vec![("age", "1")],
+        295 => vec![("age", "2")],
+        296 => vec![("age", "3")],
         223 => vec![("age", "7")],
         34..=37 => vec![("part", "foot")],
         38..=41 => vec![("part", "head")],

@@ -176,6 +176,11 @@ pub fn recipes() -> Vec<Recipe> {
             &[&[i, s, i], &[i, Some(ITEM_REDSTONE_TORCH), i], &[i, s, i]],
             crate::item::ITEM_ACTIVATOR_RAIL, 6
         ),
+        Recipe::shapeless(
+            "sopa de beterraba",
+            vec![crate::item::ITEM_BEETROOT; 6].into_iter().chain([crate::item::ITEM_BOWL]).collect(),
+            crate::item::ITEM_BEETROOT_SOUP, 1,
+        ),
         Recipe::shaped("tigelas", &[&[p, n, p], &[n, p, n]], crate::item::ITEM_BOWL, 4),
         Recipe::shapeless(
             "ensopado de cogumelos",

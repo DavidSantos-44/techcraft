@@ -8,13 +8,13 @@
 use crate::block::{
     crop_block, crop_stage, is_crop, is_leaves, is_water, wheat_block, wheat_stage, BlockId,
     CARROT_0, DIRT, FARMLAND, GRASS, LEAVES, LOG, MELON_BLOCK, MELON_STEM_0, NETHER_WART_0,
-    POTATO_0, SAND, SAPLING, SOUL_SAND, SUGAR_CANE,
+    POTATO_0, BEETROOT_0, SAND, SAPLING, SOUL_SAND, SUGAR_CANE,
 };
 use crate::chunk::{ChunkPos, WORLD_HEIGHT};
 use crate::generation::{tree_shape, TreeSpecies};
 use crate::item::{
     ItemId, ItemRegistry, ItemStack, ITEM_CARROT, ITEM_MELON_SEEDS, ITEM_NETHER_WART, ITEM_SEEDS,
-    ITEM_POTATO, ITEM_SAPLING, ITEM_WHEAT,
+    ITEM_POTATO, ITEM_SAPLING, ITEM_WHEAT, ITEM_BEETROOT, ITEM_BEETROOT_SEEDS,
 };
 use crate::math::IVec3;
 use crate::world::World;
@@ -52,6 +52,7 @@ pub fn plant_crop(world: &mut World, pos: IVec3, item: ItemId) -> bool {
     let base = match item {
         ITEM_CARROT if below == FARMLAND => CARROT_0,
         ITEM_POTATO if below == FARMLAND => POTATO_0,
+        ITEM_BEETROOT_SEEDS if below == FARMLAND => BEETROOT_0,
         ITEM_MELON_SEEDS if below == FARMLAND => MELON_STEM_0,
         ITEM_NETHER_WART if below == SOUL_SAND => NETHER_WART_0,
         _ => return false,
@@ -70,6 +71,7 @@ pub fn crop_drops(id: BlockId, pos: IVec3, registry: &ItemRegistry) -> Vec<ItemS
     let Some((base, stage)) = crop_stage(id) else {
         return Vec::new();
     };
+    if base == BEETROOT_0 { return beetroot_drops(stage,pos,0,registry); }
     let item = match base {
         NETHER_WART_0 => ITEM_NETHER_WART,
         CARROT_0 => ITEM_CARROT,
@@ -85,6 +87,21 @@ pub fn crop_drops(id: BlockId, pos: IVec3, registry: &ItemRegistry) -> Vec<ItemS
         1
     };
     vec![ItemStack::new(registry, item, count)]
+}
+
+/// Imatura devolve só a semente; madura dá uma raiz e sementes.
+pub fn beetroot_drops(stage:u8, pos:IVec3, fortune:u8, registry:&ItemRegistry)->Vec<ItemStack>{
+    let mut count=1;
+    if stage>=3 {
+        for roll in 0..3+u64::from(fortune.min(3)) {
+            if hash_pos(pos,0xBE37_0A17u64.wrapping_add(roll.wrapping_mul(0x9E37_79B9)))%7<4 {
+                count+=1;
+            }
+        }
+        vec![ItemStack::new(registry,ITEM_BEETROOT,1),ItemStack::new(registry,ITEM_BEETROOT_SEEDS,count)]
+    } else {
+        vec![ItemStack::new(registry,ITEM_BEETROOT_SEEDS,1)]
+    }
 }
 
 /// Drops ao quebrar trigo: maduro (estágio 3) dá 1 trigo + 1–3 sementes;
@@ -183,7 +200,7 @@ pub fn random_tick(
             // melancia no bloco vizinho livre sobre terra/grama.
             let (sky, block) = world.get_light(pos);
             let lit = base == NETHER_WART_0 || sky.max(block) >= 9;
-            if base == POTATO_0 && world.get_block(IVec3::new(pos.x, pos.y - 1, pos.z)) != FARMLAND {
+            if matches!(base,POTATO_0 | BEETROOT_0) && world.get_block(IVec3::new(pos.x, pos.y - 1, pos.z)) != FARMLAND {
                 continue;
             }
             if stage < 3 {
@@ -282,6 +299,9 @@ pub fn apply_bone_meal(world: &mut World, pos: IVec3, rng: &mut FarmRng) -> Bone
     }
     let next = if let Some(stage) = wheat_stage(id).filter(|&stage| stage < 3) {
         wheat_block((stage + rng.range(1, 3) as u8).min(3))
+    } else if let Some((BEETROOT_0, stage)) = crop_stage(id).filter(|&(base,stage)| base==BEETROOT_0 && stage<3) {
+        if rng.next() % 4 == 0 { return ConsumedNoGrowth; }
+        crop_block(BEETROOT_0, stage+1)
     } else if let Some((base, stage)) =
         crop_stage(id).filter(|&(base, stage)| matches!(base, CARROT_0 | POTATO_0 | MELON_STEM_0) && stage < 3)
     {

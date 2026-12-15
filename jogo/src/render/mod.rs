@@ -4092,7 +4092,8 @@ impl App {
             let held_item = self.held_stack().map(|stack| stack.item);
             let planting = match held_item {
                 Some(ITEM_SEEDS) | Some(ITEM_CARROT) | Some(ITEM_MELON_SEEDS)
-                | Some(crate::item::ITEM_POTATO) => {
+                | Some(crate::item::ITEM_POTATO)
+                | Some(crate::item::ITEM_BEETROOT_SEEDS) => {
                     hit.id == FARMLAND
                 }
                 Some(ITEM_NETHER_WART) => hit.id == crate::block::SOUL_SAND,

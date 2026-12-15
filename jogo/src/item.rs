@@ -343,6 +343,9 @@ pub const ITEM_MINECART: ItemId = ItemId(629);
 pub const ITEM_POWERED_RAIL: ItemId = ItemId(630);
 pub const ITEM_DETECTOR_RAIL: ItemId = ItemId(631);
 pub const ITEM_ACTIVATOR_RAIL: ItemId = ItemId(632);
+pub const ITEM_BEETROOT_SEEDS: ItemId = ItemId(633);
+pub const ITEM_BEETROOT: ItemId = ItemId(634);
+pub const ITEM_BEETROOT_SOUP: ItemId = ItemId(635);
 pub const ITEM_COMPASS: ItemId = ItemId(626);
 pub const BOW_MAX_DURABILITY: u16 = 384;
 pub const SHIELD_MAX_DURABILITY: u16 = 336;
@@ -426,7 +429,7 @@ impl ItemRegistry {
     /// Recipiente devolvido após ingerir uma comida de recipiente único.
     pub fn food_remainder(&self, item: ItemId) -> Option<ItemId> {
         match item {
-            ITEM_MUSHROOM_STEW => Some(ITEM_BOWL),
+            ITEM_MUSHROOM_STEW | ITEM_BEETROOT_SOUP => Some(ITEM_BOWL),
             _ => None,
         }
     }
@@ -559,6 +562,13 @@ impl ItemRegistry {
         add(ItemDef {
             places: Some(crate::block::ACTIVATOR_RAIL_OFF),
             ..material(ITEM_ACTIVATOR_RAIL, "trilho ativador", [0.58,0.46,0.42], tex::TILE_ACTIVATOR_RAIL_OFF)
+        });
+        add(material(ITEM_BEETROOT_SEEDS,"sementes de beterraba",[0.53,0.35,0.22],tex::TILE_BEETROOT_SEEDS));
+        add(ItemDef {
+            id: ITEM_BEETROOT_SOUP, name: "sopa de beterraba", max_stack: 1,
+            places: None, tool: None, armor: None,
+            food: Some(FoodDef{hunger:6,saturation:7.2}),
+            color: [0.68,0.20,0.25], tile: tex::TILE_BEETROOT_SOUP,
         });
         add(material(ITEM_COMPASS, "bussola", [0.72, 0.72, 0.77], tex::TILE_COMPASS_FIRST));
         add(material(ITEM_BOWL, "tigela", [0.55, 0.34, 0.20], tex::TILE_BOWL));
@@ -1046,6 +1056,7 @@ impl ItemRegistry {
         }
         for (id, name, hunger, saturation, color, tile) in [
             (ITEM_CARROT, "cenoura", 3, 3.6, [0.95, 0.52, 0.14], tex::TILE_CARROT_ITEM),
+            (ITEM_BEETROOT, "beterraba", 1, 1.2, [0.58,0.17,0.25], tex::TILE_BEETROOT_ITEM),
             (ITEM_POTATO, "batata", 1, 0.6, [0.82, 0.63, 0.37], tex::TILE_POTATO_ITEM),
             (ITEM_BAKED_POTATO, "batata assada", 5, 6.0, [0.80, 0.50, 0.22], tex::TILE_BAKED_POTATO),
             (ITEM_GOLDEN_CARROT, "cenoura dourada", 6, 14.4, [0.98, 0.78, 0.20], tex::TILE_GOLDEN_CARROT),

@@ -392,7 +392,12 @@ pub const TILE_DETECTOR_RAIL_OFF: u16 = TILE_POWERED_RAIL_ON + 1;
 pub const TILE_DETECTOR_RAIL_ON: u16 = TILE_DETECTOR_RAIL_OFF + 1;
 pub const TILE_ACTIVATOR_RAIL_OFF: u16 = TILE_DETECTOR_RAIL_ON + 1;
 pub const TILE_ACTIVATOR_RAIL_ON: u16 = TILE_ACTIVATOR_RAIL_OFF + 1;
-pub const ATLAS_LAYERS: u32 = TILE_ACTIVATOR_RAIL_ON as u32 + 1;
+pub const TILE_BEETROOT_CROP_0: u16 = TILE_ACTIVATOR_RAIL_ON + 1;
+pub const TILE_BEETROOT_CROP_LAST: u16 = TILE_BEETROOT_CROP_0 + 3;
+pub const TILE_BEETROOT_SEEDS: u16 = TILE_BEETROOT_CROP_LAST + 1;
+pub const TILE_BEETROOT_ITEM: u16 = TILE_BEETROOT_SEEDS + 1;
+pub const TILE_BEETROOT_SOUP: u16 = TILE_BEETROOT_ITEM + 1;
+pub const ATLAS_LAYERS: u32 = TILE_BEETROOT_SOUP as u32 + 1;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -4059,6 +4064,26 @@ pub fn generate_atlas() -> Vec<u8> {
                     else if matches!(x,5|10) || ((6..=9).contains(&x)&&y%4==2){red}
                     else if (2..=13).contains(&x)&&matches!(y%4,1|2){[107,77,54,255]}
                     else {[0;4]};
+                out.extend_from_slice(&px);
+            }
+        }
+    }
+    for tile in TILE_BEETROOT_CROP_0..=TILE_BEETROOT_SOUP {
+        for y in 0..TILE_SIZE {
+            for x in 0..TILE_SIZE {
+                let (x,y)=((x*16/TILE_SIZE) as i32,(y*16/TILE_SIZE) as i32);
+                let d=(x-7).abs();
+                let px=match tile {
+                    TILE_BEETROOT_SEEDS if (x*7+y*11)%23<5 && (3..=12).contains(&x) && (4..=13).contains(&y)
+                        => shade([0.62,0.46,0.32],1.0),
+                    TILE_BEETROOT_ITEM if ((4..=6).contains(&y)&&d<=1+y-4) || ((7..=12).contains(&y)&&d<=4-(y-8).abs()/2)
+                        => shade(if y<7 {[0.31,0.51,0.22]}else{[0.58,0.17,0.28]},if x<7{1.15}else{0.85}),
+                    TILE_BEETROOT_SOUP if (5..=12).contains(&y)&&d<=(15-y).min(6)
+                        => shade(if y<8{[0.72,0.19,0.27]}else{[0.53,0.31,0.19]},if y==5{1.2}else{0.92}),
+                    _ if tile<=TILE_BEETROOT_CROP_LAST =>
+                        crop_pixel(tile,x,y,(tile-TILE_BEETROOT_CROP_0) as i32,[0.38,0.52,0.23],[0.66,0.23,0.35]),
+                    _ => [0;4],
+                };
                 out.extend_from_slice(&px);
             }
         }

@@ -2262,6 +2262,13 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
         (tex::TILE_DETECTOR_RAIL_ON, "block/detector_rail_on"),
         (tex::TILE_ACTIVATOR_RAIL_OFF, "block/activator_rail"),
         (tex::TILE_ACTIVATOR_RAIL_ON, "block/activator_rail_on"),
+        (tex::TILE_BEETROOT_CROP_0, "block/beetroots_stage0"),
+        (tex::TILE_BEETROOT_CROP_0 + 1, "block/beetroots_stage1"),
+        (tex::TILE_BEETROOT_CROP_0 + 2, "block/beetroots_stage2"),
+        (tex::TILE_BEETROOT_CROP_LAST, "block/beetroots_stage3"),
+        (tex::TILE_BEETROOT_SEEDS, "item/beetroot_seeds"),
+        (tex::TILE_BEETROOT_ITEM, "item/beetroot"),
+        (tex::TILE_BEETROOT_SOUP, "item/beetroot_soup"),
     ] {
         if let Some(image) = build_spec_image(&source, &[path], None, None, None, &mut report.warnings) {
             tiles.insert(tile, image.scaled_nearest(tex::TILE_SIZE, tex::TILE_SIZE));

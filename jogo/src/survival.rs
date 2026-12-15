@@ -936,6 +936,10 @@ pub fn block_drops_with(
     }
     // Fallback próprio completo (comportamento anterior à v-dados).
     let mut out = Vec::new();
+    if let Some((crate::block::BEETROOT_0,stage))=crate::block::crop_stage(block) {
+        let fortune=held.map(|s|s.enchants.level(Enchantment::Fortune)).unwrap_or(0);
+        return crate::farming::beetroot_drops(stage,pos,fortune,registry);
+    }
     if crate::block::crop_stage(block).is_some() {
         out.extend(crate::farming::crop_drops(block, pos, registry));
         return out;
