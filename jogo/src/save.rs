@@ -604,9 +604,58 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
         out.extend_from_slice(&(texto.len() as u32).to_le_bytes());
         out.extend_from_slice(texto.as_bytes());
     }
+    write_farm_archives(&mut out, world, others);
     let crc = crc32(&out);
     out.extend_from_slice(&crc.to_le_bytes());
     out
+}
+
+const FARM_ARCHIVES: &[u8;4] = b"FAC1";
+
+fn write_farm_archives(out:&mut Vec<u8>, world:&World, others:&[(&World,&SaveExtras)]) {
+    // No máximo três dimensões válidas; sem heap se não há currais.
+    let mut sections = [None;3];
+    for w in std::iter::once(world).chain(others.iter().map(|(w,_)|*w)) {
+        if !w.farm_archive().is_empty() {
+            if let Some(slot)=sections.get_mut(w.dimension.id() as usize) {
+                *slot=Some(w.farm_archive());
+            }
+        }
+    }
+    let n=sections.iter().flatten().count();
+    if n==0 { return; }
+    out.extend_from_slice(FARM_ARCHIVES);
+    out.push(n as u8);
+    for (id,slot) in sections.into_iter().enumerate() {
+        if let Some(payload)=slot {
+            out.push(id as u8);
+            out.extend_from_slice(payload);
+        }
+    }
+}
+
+fn read_farm_archives(r:&mut Reader<'_>, world:&mut World, others:&mut [DimensionSave]) -> Result<(),SaveError> {
+    r.take(4)?;
+    let count=r.u8()?;
+    if !(1..=3).contains(&count) { return Err(SaveError::CorruptChunk); }
+    let mut previous=None;
+    for _ in 0..count {
+        let id=r.u8()?;
+        if previous.is_some_and(|old|id<=old) { return Err(SaveError::CorruptChunk); }
+        previous=Some(id);
+        let dim=Dimension::from_id(id).ok_or(SaveError::CorruptChunk)?;
+        let (records,size)=crate::farm_save::decode(&r.data[r.at..])
+            .map_err(|_|SaveError::CorruptChunk)?;
+        if records.is_empty() { return Err(SaveError::CorruptChunk); }
+        r.take(size)?;
+        let dest=if dim==world.dimension {
+            &mut *world
+        } else {
+            &mut others.iter_mut().find(|s|s.dimension==dim).ok_or(SaveError::CorruptChunk)?.world
+        };
+        dest.set_farm_records(&records).map_err(|_|SaveError::CorruptChunk)?;
+    }
+    Ok(())
 }
 
 fn write_chunks(out: &mut Vec<u8>, world: &World) {
@@ -1461,6 +1510,9 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
     } else {
         None
     };
+    if version >= SAVE_VERSION && body.get(r.at..).is_some_and(|tail|tail.starts_with(FARM_ARCHIVES)) {
+        read_farm_archives(&mut r, &mut world, &mut others)?;
+    }
     Ok(SaveGame {
         base_seed,
         dimension,

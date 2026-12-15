@@ -1827,6 +1827,9 @@ struct App {
     drops: Vec<DroppedItem>,
     orbs: Vec<XpOrb>,
     mobs: Vec<Mob>,
+    farm_clock: u64,
+    farm_acc: f32,
+    farm_active: bool,
     spawner: Spawner,
     /// Ecossistema (chave de desenvolvimento TECHCRAFT_ECOSSISTEMA=1):
     /// cliente do trabalhador ecológico; None = desligado (v9).
@@ -2057,6 +2060,9 @@ impl App {
             drops: Vec::new(),
             orbs: Vec::new(),
             mobs: Vec::new(),
+            farm_clock: 0,
+            farm_acc: 0.0,
+            farm_active: false,
             spawner: Spawner::new(SEED),
             eco: None,
             eco_projecao: Projecao::new(),
@@ -3518,6 +3524,26 @@ impl App {
         if initial_click && !sneaking {
             if let Some((index, dist)) = nearest_mob_hit(&self.mobs, eye, dir, 4.0) {
                 let block_closer = hit.map(|h| h.distance < dist).unwrap_or(false);
+                if !block_closer && self.eco.is_none() {
+                    if let Some(stack) = self.held_stack() {
+                        let mob = &self.mobs[index];
+                        if crate::breeding::accepts_food(mob.kind, stack.item) {
+                            let has_space = mob.farm_kept
+                                || self.mobs.iter().filter(|m| m.farm_kept).count()
+                                    < crate::farm_save::CAP;
+                            if has_space && crate::breeding::feed(
+                                &mut self.mobs[index], stack.item, self.farm_clock
+                            ) {
+                                self.farm_active = true;
+                                if self.survival.mode == GameMode::Survival {
+                                    let slot = self.survival.inventory.selected;
+                                    self.survival.inventory.consume_from(slot, 1);
+                                }
+                            }
+                            return;
+                        }
+                    }
+                }
                 if !block_closer && self.mobs[index].kind == MobKind::Villager {
                     let id = self.mobs[index].id;
                     self.open_trade(id);
@@ -5629,6 +5655,7 @@ impl App {
         std::mem::swap(&mut self.anvils, &mut inactive.anvils);
         std::mem::swap(&mut self.brewing, &mut inactive.brewing);
         std::mem::swap(&mut self.mobs, &mut inactive.mobs);
+        self.farm_active = self.mobs.iter().any(|m| m.breeding != crate::breeding::AnimalAge::Adult);
         std::mem::swap(&mut self.drops, &mut inactive.drops);
         std::mem::swap(&mut self.orbs, &mut inactive.orbs);
         std::mem::swap(&mut self.fluids, &mut inactive.fluids);
@@ -6092,6 +6119,16 @@ impl App {
     }
 
     fn save_game(&mut self) {
+        let now = self.farm_clock;
+        let archive = |world: &mut World, mobs: &[Mob]| {
+            world.set_farm_records(&crate::farm_save::snapshot(mobs, now))
+        };
+        if archive(&mut self.world, &self.mobs).is_err()
+            || self.inactive.iter_mut().any(|dim| archive(&mut dim.world, &dim.mobs).is_err())
+        {
+            eprintln!("Não foi possível salvar o curral; o arquivo anterior não foi alterado.");
+            return;
+        }
         let save_path = self
             .current_world
             .as_ref()
@@ -6207,6 +6244,8 @@ impl App {
     fn load_save_from(&mut self, path: &Path) -> Result<(), String> {
         match save::load_game(path) {
             Ok(loaded) => {
+                self.farm_clock = 0;
+                self.farm_acc = 0.0;
                 self.base_seed = loaded.base_seed;
                 self.world = loaded.world;
                 // Âncoras de copa são do mundo anterior: fora, sem
@@ -6230,6 +6269,7 @@ impl App {
                         state.tech = other.tech;
                         state.village = other.village_state;
                         state.mobs = other.village_mobs;
+                        crate::farm_save::restore(&mut state.mobs, &state.world.farm_records(), 0);
                         state.endgame = other.endgame;
                         state.structures = other.structures;
                         state.wither = other.wither;
@@ -6267,6 +6307,8 @@ impl App {
                 self.redstone.restore_button_timers(loaded.button_timers);
                 // Aldeões/golem voltam do save; mob comum não persiste.
                 self.mobs = loaded.village_mobs;
+                crate::farm_save::restore(&mut self.mobs, &self.world.farm_records(), 0);
+                self.farm_active = self.mobs.iter().any(|m| m.breeding != crate::breeding::AnimalAge::Adult);
                 self.orbs.clear();
                 if let Some(player) = loaded.player {
                     self.player.pos = player.pos;
@@ -6625,6 +6667,16 @@ impl App {
         let precipitating = self.world.dimension == Dimension::Overworld
             && self.weather.kind.is_precipitating()
             && self.weather.intensity > 0.35;
+        self.farm_acc += dt.min(0.1);
+        while self.farm_acc >= 0.05 {
+            self.farm_acc -= 0.05;
+            self.farm_clock = self.farm_clock.saturating_add(1);
+            if self.farm_active {
+                self.farm_active = crate::breeding::advance(
+                    &mut self.mobs, &self.world, self.farm_clock, self.eco.is_none()
+                );
+            }
+        }
         let outcome = update_mobs_weather(
             &mut self.mobs,
             &self.world,
@@ -6655,7 +6707,7 @@ impl App {
                 }
                 self.eco_projecao.esquecer(eco_id);
             }
-            self.mob_loot(morte.kind, morte.pos, None, false);
+            if !morte.juvenile { self.mob_loot(morte.kind, morte.pos, None, false); }
         }
         // Bolas de fogo do blaze entram na lista de projéteis da dimensão.
         self.endgame.projectiles.extend(outcome.projectiles);
@@ -8206,7 +8258,8 @@ impl App {
             age: mob.age,
             aggro: mob.aggro_timer > 0.0,
         };
-        let base = mob.pos + Vec3::new(0.0, pose.body_y, 0.0);
+        let scale = mob.visual_scale();
+        let base = mob.pos + Vec3::new(0.0, pose.body_y * scale, 0.0);
         let (sin, cos) = mob.yaw.sin_cos();
         let rotate_yaw = |v: Vec3| Vec3::new(v.x * cos + v.z * sin, v.y, -v.x * sin + v.z * cos);
         for part in crate::mob_model::mob_parts(mob.kind, &params) {
@@ -8216,7 +8269,7 @@ impl App {
                 // entidade) ou tile inteiro p/ partes sem folha.
                 let uvs = face.uvs;
                 for &i in &[0usize, 1, 2, 0, 2, 3] {
-                    let p = base + rotate_yaw(face.corners[i]);
+                    let p = base + rotate_yaw(face.corners[i] * scale);
                     out.push(GpuVertex {
                         position: [p.x, p.y, p.z],
                         normal: [n.x, n.y, n.z],
