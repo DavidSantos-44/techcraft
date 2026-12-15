@@ -17,15 +17,17 @@
 //! tick. Estado (potência, alavanca, lâmpada, pistão) mora nas variantes
 //! de bloco e persiste no chunk; só o timer do botão é runtime (save v4).
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 use crate::block::{
-    facing_offset, is_wire, piston_block, piston_info, powered_rail_state, rail_connection, rail_shape_at, wire_block, wire_power, BlockId, AIR,
-    BEDROCK, BUTTON_OFF, BUTTON_ON, CHEST, FURNACE, LEVER_OFF, LEVER_ON, REDSTONE_LAMP_OFF,
-    REDSTONE_LAMP_ON, REDSTONE_TORCH_ON, WATER, POWERED_RAIL_OFF, POWERED_RAIL_ON,
+    detector_rail_state, facing_offset, is_wire, piston_block, piston_info, powered_rail_state,
+    rail_connection, rail_shape_at, wire_block, wire_power, BlockId, AIR, BEDROCK, BUTTON_OFF,
+    BUTTON_ON, CHEST, FURNACE, LEVER_OFF, LEVER_ON, POWERED_RAIL_OFF, POWERED_RAIL_ON,
+    REDSTONE_LAMP_OFF, REDSTONE_LAMP_ON, REDSTONE_TORCH_ON, WATER,
 };
+use crate::chunk::{ChunkPos, CHUNK_SIZE, SECTIONS_PER_CHUNK, SECTION_HEIGHT};
 use crate::math::IVec3;
-use crate::chunk::{ChunkPos,CHUNK_SIZE,SECTIONS_PER_CHUNK,SECTION_HEIGHT};
+use crate::minecart::DetectorContact;
 use crate::world::World;
 
 /// Atualizações processadas por tick (orçamento anti-engasgo).
@@ -33,6 +35,9 @@ pub const DEFAULT_BUDGET: usize = 1024;
 /// Botão de pedra fica apertado por 1 s, como no clássico.
 pub const BUTTON_SECS: f32 = 1.0;
 pub const POWERED_RAIL_REACH: usize = 8;
+pub const DETECTOR_RELEASE_TICKS: u32 = 20;
+const DETECTOR_RELEASE_SECONDS: f64 = DETECTOR_RELEASE_TICKS as f64 / 20.0;
+type Deadline = (u64, i32, i32, i32);
 
 const NEIGHBORS: [(i32, i32, i32); 6] = [
     (1, 0, 0),
@@ -45,7 +50,10 @@ const NEIGHBORS: [(i32, i32, i32); 6] = [
 
 /// Este bloco é fonte ligada? Emite 15.
 pub fn is_source_on(id: BlockId) -> bool {
-    id == LEVER_ON || id == BUTTON_ON || id == REDSTONE_TORCH_ON
+    id == LEVER_ON
+        || id == BUTTON_ON
+        || id == REDSTONE_TORCH_ON
+        || id == crate::block::DETECTOR_RAIL_ON
 }
 
 /// Sinal que uma posição recebe dos vizinhos (0–15): maior fonte/fio
@@ -67,19 +75,27 @@ pub fn power_at(world: &World, pos: IVec3) -> u8 {
 
 /// Sinal direto ou até oito ligações reais entre trilhos energizáveis.
 fn powered_rail_target(world: &World, position: IVec3) -> bool {
-    if power_at(world, position) > 0 { return true; }
-    let get = |[x,y,z]: [i32; 3]| world.get_block(IVec3::new(x,y,z));
-    let start = [position.x,position.y,position.z];
+    if power_at(world, position) > 0 {
+        return true;
+    }
+    let get = |[x, y, z]: [i32; 3]| world.get_block(IVec3::new(x, y, z));
+    let start = [position.x, position.y, position.z];
     let shape = rail_shape_at(get, start);
     for first in shape.sides() {
         let (mut pos, mut lane, mut side) = (start, shape, first);
         for _ in 0..POWERED_RAIL_REACH {
-            let Some((next, target)) = rail_connection(get,pos,lane,side) else { break; };
-            let [x,y,z] = next;
-            if powered_rail_state(get(next)).is_none() { break; }
-            if power_at(world, IVec3::new(x,y,z)) > 0 { return true; }
+            let Some((next, target)) = rail_connection(get, pos, lane, side) else {
+                break;
+            };
+            let [x, y, z] = next;
+            if powered_rail_state(get(next)).is_none() {
+                break;
+            }
+            if power_at(world, IVec3::new(x, y, z)) > 0 {
+                return true;
+            }
             let back = side ^ 1;
-            let [a,b] = target.sides();
+            let [a, b] = target.sides();
             side = if a == back { b } else { a };
             pos = next;
             lane = target;
@@ -150,6 +166,11 @@ pub struct Redstone {
     /// Botões apertados: posição → segundos restantes.
     button_timers: HashMap<IVec3, f32>,
     pub budget_per_tick: usize,
+    detector_by_cart: HashMap<u32, IVec3>,
+    detector_occupied: HashMap<IVec3, usize>,
+    detector_timers: HashMap<IVec3, u64>,
+    detector_deadlines: BTreeSet<Deadline>,
+    detector_clock: f64,
 }
 
 impl Default for Redstone {
@@ -165,6 +186,11 @@ impl Redstone {
             queued: HashSet::new(),
             button_timers: HashMap::new(),
             budget_per_tick: DEFAULT_BUDGET,
+            detector_by_cart: HashMap::new(),
+            detector_occupied: HashMap::new(),
+            detector_timers: HashMap::new(),
+            detector_deadlines: BTreeSet::new(),
+            detector_clock: 0.0,
         }
     }
 
@@ -217,7 +243,9 @@ impl Redstone {
     }
 
     fn revalidate_powered_rail_chunk(&mut self, world: &World, pos: ChunkPos, dx: i32, dz: i32) {
-        let Some(chunk) = world.chunk(pos) else { return; };
+        let Some(chunk) = world.chunk(pos) else {
+            return;
+        };
         let mask = (1u64 << (POWERED_RAIL_OFF.0 % 64)) | (1u64 << (POWERED_RAIL_ON.0 % 64));
         let span = POWERED_RAIL_REACH as i32 + 1; // Inclua a fonte adjacente.
         let window = |d| match d {
@@ -235,10 +263,120 @@ impl Redstone {
                 for z in window(dz) {
                     for x in window(dx) {
                         if powered_rail_state(chunk.get(x, y, z)).is_some() {
-                            self.enqueue(IVec3::new(pos.x * CHUNK_SIZE + x, y, pos.z * CHUNK_SIZE + z));
+                            self.enqueue(IVec3::new(
+                                pos.x * CHUNK_SIZE + x,
+                                y,
+                                pos.z * CHUNK_SIZE + z,
+                            ));
                         }
                     }
                 }
+            }
+        }
+    }
+
+    fn cancel_detector_release(&mut self, pos: IVec3) {
+        if let Some(at) = self.detector_timers.remove(&pos) {
+            self.detector_deadlines.remove(&(at, pos.x, pos.y, pos.z));
+        }
+    }
+
+    fn arm_detector_release(&mut self, pos: IVec3) {
+        self.cancel_detector_release(pos);
+        let at = ((self.detector_clock + DETECTOR_RELEASE_SECONDS) * 1_000_000.0).round() as u64;
+        self.detector_timers.insert(pos, at);
+        self.detector_deadlines.insert((at, pos.x, pos.y, pos.z));
+    }
+
+    pub fn apply_detector_contacts(
+        &mut self,
+        world: &mut World,
+        events: impl IntoIterator<Item = DetectorContact>,
+    ) -> Vec<IVec3> {
+        let mut changed = Vec::new();
+        for event in events {
+            let desired = event.cell.filter(|&p| {
+                world.is_resident(p) && detector_rail_state(world.get_block(p)).is_some()
+            });
+            let old = self.detector_by_cart.get(&event.cart_id).copied();
+            if old == desired {
+                continue;
+            }
+            if let Some(old) = old {
+                self.detector_by_cart.remove(&event.cart_id);
+                if let Some(count) = self.detector_occupied.get_mut(&old) {
+                    *count -= 1;
+                    if *count == 0 {
+                        self.detector_occupied.remove(&old);
+                        if world.get_block(old) == crate::block::DETECTOR_RAIL_ON {
+                            self.arm_detector_release(old);
+                        }
+                    }
+                }
+            }
+            if let Some(pos) = desired {
+                self.detector_by_cart.insert(event.cart_id, pos);
+                *self.detector_occupied.entry(pos).or_insert(0) += 1;
+                self.cancel_detector_release(pos);
+                if world.get_block(pos) == crate::block::DETECTOR_RAIL_OFF {
+                    world.set_block_quiet(pos, crate::block::DETECTOR_RAIL_ON);
+                    changed.push(pos);
+                    self.notify(pos);
+                }
+            }
+        }
+        changed
+    }
+
+    /// Chame depois de reconciliar contatos quando a coluna chegou:
+    /// ON persistido sem nenhum carrinho é cache, não fonte válida.
+    pub fn revalidate_detector_chunk(&mut self, world: &World, pos: ChunkPos) {
+        let Some(chunk) = world.chunk(pos) else {
+            return;
+        };
+        let id = crate::block::DETECTOR_RAIL_ON.0 as usize;
+        for section in 0..SECTIONS_PER_CHUNK {
+            if chunk.section_summary(section).id_mask[id / 64] & (1u64 << (id % 64)) == 0 {
+                continue;
+            }
+            let y0 = section as i32 * SECTION_HEIGHT;
+            for y in y0..y0 + SECTION_HEIGHT {
+                for z in 0..CHUNK_SIZE {
+                    for x in 0..CHUNK_SIZE {
+                        if chunk.get(x, y, z) == crate::block::DETECTOR_RAIL_ON {
+                            let pos = IVec3::new(pos.x * CHUNK_SIZE + x, y, pos.z * CHUNK_SIZE + z);
+                            if !self.detector_occupied.contains_key(&pos) {
+                                self.cancel_detector_release(pos);
+                                self.enqueue(pos);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn tick_detector_timers(&mut self, world: &mut World, dt: f32, changed: &mut Vec<IVec3>) {
+        if self.detector_deadlines.is_empty() {
+            self.detector_clock = 0.0;
+            return;
+        }
+        if dt.is_finite() && dt > 0.0 {
+            self.detector_clock += f64::from(dt);
+        }
+        let now = (self.detector_clock * 1_000_000.0).round() as u64;
+        while let Some(&(at, x, y, z)) = self.detector_deadlines.first() {
+            if at > now {
+                break;
+            }
+            let pos = IVec3::new(x, y, z);
+            self.cancel_detector_release(pos);
+            if world.get_block(pos) == crate::block::DETECTOR_RAIL_ON
+                && !self.detector_occupied.contains_key(&pos)
+            {
+                world.set_block_quiet(pos, crate::block::DETECTOR_RAIL_OFF);
+                changed.push(pos);
+                self.notify(pos);
             }
         }
     }
@@ -273,6 +411,7 @@ impl Redstone {
     /// (para a casca pedir remesh localizado).
     pub fn tick(&mut self, world: &mut World, dt: f32) -> Vec<IVec3> {
         let mut changed = Vec::new();
+        self.tick_detector_timers(world, dt, &mut changed);
         // Botões vencidos desligam.
         let expired: Vec<IVec3> = self
             .button_timers
@@ -297,7 +436,9 @@ impl Redstone {
 
         let mut budget = self.budget_per_tick;
         while budget > 0 {
-            let Some(pos) = self.queue.pop_front() else { break };
+            let Some(pos) = self.queue.pop_front() else {
+                break;
+            };
             self.queued.remove(&pos);
             budget -= 1;
             if self.update_position(world, pos, &mut changed) {
@@ -322,11 +463,30 @@ impl Redstone {
             return false;
         }
         if let Some(current) = powered_rail_state(id) {
-            let target = powered_rail_target(world,pos);
+            let target = powered_rail_target(world, pos);
             if current != target {
-                let id = if target { POWERED_RAIL_ON } else { POWERED_RAIL_OFF };
+                let id = if target {
+                    POWERED_RAIL_ON
+                } else {
+                    POWERED_RAIL_OFF
+                };
                 // Mesma opacidade/emissão: nenhuma repropagação de luz.
-                world.set_block_quiet(pos,id);
+                world.set_block_quiet(pos, id);
+                changed.push(pos);
+                return true;
+            }
+            return false;
+        }
+        if let Some(current) = detector_rail_state(id) {
+            let target = self.detector_occupied.contains_key(&pos)
+                || self.detector_timers.contains_key(&pos);
+            if current != target {
+                let id = if target {
+                    crate::block::DETECTOR_RAIL_ON
+                } else {
+                    crate::block::DETECTOR_RAIL_OFF
+                };
+                world.set_block_quiet(pos, id);
                 changed.push(pos);
                 return true;
             }
@@ -335,7 +495,11 @@ impl Redstone {
         // Lâmpada: acende com qualquer sinal vizinho.
         if id == REDSTONE_LAMP_OFF || id == REDSTONE_LAMP_ON {
             let on = power_at(world, pos) > 0;
-            let target = if on { REDSTONE_LAMP_ON } else { REDSTONE_LAMP_OFF };
+            let target = if on {
+                REDSTONE_LAMP_ON
+            } else {
+                REDSTONE_LAMP_OFF
+            };
             if target != id {
                 world.set_block(pos, target);
                 changed.push(pos);
@@ -368,8 +532,7 @@ impl Redstone {
                     true
                 } else {
                     pushable(world, front)
-                        && (world.get_block(beyond).is_air()
-                            || world.get_block(beyond) == WATER)
+                        && (world.get_block(beyond).is_air() || world.get_block(beyond) == WATER)
                 };
                 if can_extend {
                     if !front_id.is_air() && front_id != WATER {

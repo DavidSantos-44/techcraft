@@ -388,7 +388,9 @@ pub const TILE_SHIELD: u16 = TILE_OAK_BOAT + 1;
 pub const TILE_MINECART: u16 = TILE_SHIELD + 1;
 pub const TILE_POWERED_RAIL_OFF: u16 = TILE_MINECART + 1;
 pub const TILE_POWERED_RAIL_ON: u16 = TILE_POWERED_RAIL_OFF + 1;
-pub const ATLAS_LAYERS: u32 = TILE_POWERED_RAIL_ON as u32 + 1;
+pub const TILE_DETECTOR_RAIL_OFF: u16 = TILE_POWERED_RAIL_ON + 1;
+pub const TILE_DETECTOR_RAIL_ON: u16 = TILE_DETECTOR_RAIL_OFF + 1;
+pub const ATLAS_LAYERS: u32 = TILE_DETECTOR_RAIL_ON as u32 + 1;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -4023,6 +4025,21 @@ pub fn generate_atlas() -> Vec<u8> {
                     else if matches!(x,4|12) { shade([0.63,0.46,0.18],1.0) }
                     else if (6..=9).contains(&x) && y%4<=1 {
                         if on {[227,69,41,255]} else {[104,40,31,255]}
+                    } else if (2..=13).contains(&x) && matches!(y%4,1|2) {
+                        shade([0.42,0.30,0.17],1.0)
+                    } else {[0;4]};
+                out.extend_from_slice(&px);
+            }
+        }
+    }
+    for on in [false,true] {
+        for y in 0..TILE_SIZE {
+            for x in 0..TILE_SIZE {
+                let (x,y)=((x*16/TILE_SIZE) as i32,(y*16/TILE_SIZE) as i32);
+                let px = if matches!(x,3|11) { [154,157,163,255] }
+                    else if matches!(x,4|12) { [96,98,105,255] }
+                    else if (5..=10).contains(&x) && (5..=10).contains(&y) {
+                        if on {[228,58,44,255]} else {[118,91,88,255]}
                     } else if (2..=13).contains(&x) && matches!(y%4,1|2) {
                         shade([0.42,0.30,0.17],1.0)
                     } else {[0;4]};

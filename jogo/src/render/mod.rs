@@ -2263,6 +2263,14 @@ impl App {
         }
     }
 
+    /// Alteração de contato vai antes da fila de redstone deste frame.
+    fn flush_cart_detectors(&mut self) {
+        let events = self.carts.take_detector_events();
+        if events.is_empty() { return; }
+        let changed = self.redstone.apply_detector_contacts(&mut self.world, events);
+        self.queue_affected_many(&changed);
+    }
+
     fn plan_streaming(&mut self) {
         let center = ChunkPos::from_world(
             self.player.pos.x.floor() as i32,
@@ -2283,6 +2291,8 @@ impl App {
         let room = self.config.load_budget.saturating_sub(self.generation.in_flight());
         let plan = self.streamer.plan(&mut self.world, center, room);
         for pos in plan.unloaded {
+            self.carts.refresh_detector_chunk(&self.world, pos);
+            self.flush_cart_detectors();
             self.redstone.revalidate_powered_rails(&self.world, pos);
             if let Some(gfx) = &mut self.gfx {
                 gfx.remove_chunk(pos);
@@ -2318,6 +2328,9 @@ impl App {
                 self.world.insert_chunk(chunk);
                 // Fluido congelado na fronteira retoma ao carregar.
                 self.fluids.notify_chunk_border(&self.world, pos);
+                self.carts.refresh_detector_chunk(&self.world, pos);
+                self.flush_cart_detectors();
+                self.redstone.revalidate_detector_chunk(&self.world, pos);
                 self.redstone.revalidate_powered_rails(&self.world, pos);
                 budget.spend(StreamQueue::Insert, t.elapsed().as_secs_f32() * 1000.0);
                 self.queue_chunk_and_neighbors(pos);
@@ -3006,6 +3019,9 @@ impl App {
             return;
         }
         self.world.set_block(above, crate::block::AIR);
+        if crate::block::detector_rail_state(id).is_some() {
+            self.carts.refresh_detector_cell(&self.world, above);
+        }
         self.queue_affected(above);
         self.redstone.notify(above);
         if self.survival.mode == GameMode::Survival {
@@ -3273,6 +3289,9 @@ impl App {
         // Quebrar a moldura apaga o portal.
         for cell in extinguish_broken_portals(&mut self.world, hit.block) {
             self.queue_affected(cell);
+        }
+        if crate::block::detector_rail_state(hit.id).is_some() {
+            self.carts.refresh_detector_cell(&self.world, hit.block);
         }
         self.queue_affected(hit.block);
         self.redstone.notify(hit.block);
@@ -4330,6 +4349,9 @@ impl App {
                     }
                     for cell in extinguish_broken_portals(&mut self.world, pos) {
                         self.queue_affected(cell);
+                    }
+                    if crate::block::detector_rail_state(placed).is_some() {
+                        self.carts.refresh_detector_cell(&self.world, pos);
                     }
                     self.queue_affected(pos);
                     self.redstone.notify(pos);
@@ -5847,6 +5869,16 @@ impl App {
         std::mem::swap(&mut self.beacons, &mut inactive.beacons);
         std::mem::swap(&mut self.spawner, &mut inactive.spawner);
         inactive.dimension = from;
+        self.flush_cart_detectors();
+        // A dimensão carregada do save pode trazer o circuito por hidratar.
+        // Rode o primeiro lote antes do primeiro movimento.
+        let changed = self.redstone.tick(&mut self.world, 0.0);
+        for &pos in &changed {
+            if self.world.get_block(pos) == crate::block::POWERED_RAIL_ON {
+                self.carts.wake_powered_rail(pos);
+            }
+        }
+        self.queue_affected_many(&changed);
         self.breaking.reset();
         self.close_ui();
     }
@@ -6528,6 +6560,11 @@ impl App {
                         state.wither = other.wither;
                         state.beacons = other.beacons;
                         state.redstone.restore_button_timers(other.button_timers);
+                        state.carts.refresh_loaded_detectors(&state.world);
+                        state.redstone.apply_detector_contacts(&mut state.world, state.carts.take_detector_events());
+                        for chunk in state.world.chunks() {
+                            state.redstone.revalidate_detector_chunk(&state.world, chunk.pos);
+                        }
                         state.redstone.revalidate_loaded_powered_rails(&state.world);
                         state
                     })
@@ -6560,6 +6597,11 @@ impl App {
                 self.fluids = FluidSystem::new();
                 self.redstone = Redstone::new();
                 self.redstone.restore_button_timers(loaded.button_timers);
+                self.carts.refresh_loaded_detectors(&self.world);
+                self.redstone.apply_detector_contacts(&mut self.world, self.carts.take_detector_events());
+                for chunk in self.world.chunks() {
+                    self.redstone.revalidate_detector_chunk(&self.world, chunk.pos);
+                }
                 self.redstone.revalidate_loaded_powered_rails(&self.world);
                 // Drene o primeiro lote antes do primeiro movimento. O mapa
                 // e as malhas serão reconstruídos após a abertura do save.
@@ -6697,6 +6739,7 @@ impl App {
         self.player.jump_bonus = self.survival.effects.jump_bonus();
         let in_boat = self.update_boats(dt);
         let in_cart = self.update_carts(dt);
+        self.flush_cart_detectors();
         if !in_boat && !in_cart {
             self.player.update(&self.world, wish, jump, down, dt);
         }

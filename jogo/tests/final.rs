@@ -82,7 +82,7 @@ fn receitas_e_registros_da_progressao_final() {
         .expect("tijolos infernais");
     assert_eq!((infernal.output, infernal.output_count), (ITEM_INFERNAL_BRICKS, 4));
 
-    assert_eq!(BlockRegistry::new().len(), 289); // 287 IDs anteriores + dois estados do trilho energizado.
+    assert_eq!(BlockRegistry::new().len(), 291); // 289 IDs anteriores + dois estados do trilho detector.
     let items = ItemRegistry::new();
     assert!(items.get(ITEM_EYE_OF_ENDER).is_some());
     assert_eq!(items.item_for_block(STONE_BRICKS), Some(ITEM_STONE_BRICKS));
