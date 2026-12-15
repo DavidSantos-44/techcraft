@@ -133,6 +133,42 @@ impl Player {
         false
     }
 
+    /// A natação usa uma amostra antes do movimento. Para amortecer a
+    /// queda, também confira a caixa já resolvida: os pés podem entrar
+    /// na água no mesmo frame em que colidem com o fundo.
+    pub fn water_cushions_fall(&self, world: &World, fallen: f32) -> bool {
+        // Sem novas consultas enquanto anda ou faz um degrau curto.
+        if fallen <= 0.8 {
+            return false;
+        }
+        let body = self.aabb();
+        // Exclui contatos tangenciais, inclusive nos limites de chunk.
+        let inset = Vec3::new(0.001, 0.001, 0.001);
+        let feet = body.min + inset;
+        let lo = feet.block_pos();
+        let hi = (body.max - inset).block_pos();
+        for y in lo.y..=hi.y {
+            for z in lo.z..=hi.z {
+                for x in lo.x..=hi.x {
+                    let cell = IVec3::new(x, y, z);
+                    let id = world.get_block(cell);
+                    if !crate::block::is_water(id) {
+                        continue;
+                    }
+                    // Um bloco de água coberto por outro não tem
+                    // superfície livre no interior dessa coluna.
+                    let surface = crate::block::fluid_height(id).unwrap_or(0.0);
+                    if feet.y < y as f32 + surface
+                        || crate::block::is_water(world.get_block(cell + IVec3::new(0, 1, 0)))
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
     fn fluid_at(&self, world: &World, y_offset: f32) -> Option<FluidKind> {
         let cell = IVec3::new(
             self.pos.x.floor() as i32,
