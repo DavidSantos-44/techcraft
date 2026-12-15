@@ -61,10 +61,55 @@ pub fn compute_chunk_light_ambient<F: Fn(IVec3) -> (BlockId, u8, u8)>(
     ambient_sky: Option<u8>,
 ) {
     let _ = registry; // classificação vem da tabela estática (ver chunk.rs)
-    let (ox, oz) = chunk.pos.origin();
+    let pos = chunk.pos.origin();
     let summaries = *chunk.section_summaries();
-    chunk.sky_light_mut().fill(0);
-    chunk.block_light_mut().fill(0);
+    let (blocks, sky, block) = chunk.light_parts_mut();
+    compute_light_into(LightTarget { blocks, sky, block }, &summaries, pos, border, ambient_sky, true);
+}
+
+/// Rascunho não altera os vetores visíveis, nem durante o cálculo.
+/// A fase futura recebe o mesmo par de canais do caminho síncrono.
+pub(crate) fn draft_chunk_light<F: Fn(IVec3) -> (BlockId, u8, u8)>(
+    chunk: &Chunk, border: F, ambient_sky: Option<u8>,
+) -> (Vec<u8>, Vec<u8>) {
+    let blocks = chunk.blocks();
+    let mut sky = vec![0; blocks.len()];
+    let mut block = vec![0; blocks.len()];
+    compute_light_into(
+        LightTarget { blocks, sky: &mut sky, block: &mut block },
+        chunk.section_summaries(), chunk.pos.origin(), border, ambient_sky, false,
+    );
+    (sky, block)
+}
+
+/// Entrada imutável de blocos e duas saídas de luz. A propagação é
+/// única para o chunk visível e o rascunho.
+struct LightTarget<'a> {
+    blocks: &'a [BlockId],
+    sky: &'a mut [u8],
+    block: &'a mut [u8],
+}
+
+impl LightTarget<'_> {
+    fn blocks_and_light_mut(&mut self, sky: bool) -> (&[BlockId], &mut [u8]) {
+        (self.blocks, if sky { self.sky } else { self.block })
+    }
+    fn sky_light_mut(&mut self) -> &mut [u8] { self.sky }
+    fn block_light_mut(&mut self) -> &mut [u8] { self.block }
+}
+
+fn compute_light_into<F: Fn(IVec3) -> (BlockId, u8, u8)>(
+    mut chunk: LightTarget<'_>,
+    summaries: &[SectionSummary; SECTIONS_PER_CHUNK],
+    (ox, oz): (i32, i32),
+    border: F,
+    ambient_sky: Option<u8>,
+    reset: bool,
+) {
+    if reset {
+        chunk.sky_light_mut().fill(0);
+        chunk.block_light_mut().fill(0);
+    }
 
     // --- sementes ---
     // Pilha em vez de fila: o ponto fixo da propagação não depende
@@ -73,16 +118,16 @@ pub fn compute_chunk_light_ambient<F: Fn(IVec3) -> (BlockId, u8, u8)>(
     let mut block_queue: Vec<(i32, i32, i32)> = Vec::new();
 
     if let Some(ambient) = ambient_sky {
-        seed_ambient(chunk, &summaries, ambient);
+        seed_ambient(&mut chunk, summaries, ambient);
     } else {
-        seed_sky(chunk, &summaries, &mut sky_queue);
+        seed_sky(&mut chunk, summaries, &mut sky_queue);
     }
 
-    seed_emissives(chunk, &summaries, &mut block_queue);
-    seed_border(chunk, &summaries, ox, oz, &border, &mut sky_queue, &mut block_queue);
+    seed_emissives(&mut chunk, summaries, &mut block_queue);
+    seed_border(&mut chunk, summaries, ox, oz, &border, &mut sky_queue, &mut block_queue);
 
-    propagate(chunk, &mut sky_queue, true);
-    propagate(chunk, &mut block_queue, false);
+    propagate(&mut chunk, &mut sky_queue, true);
+    propagate(&mut chunk, &mut block_queue, false);
 }
 
 /// Fatia de luz de uma seção: as 16 camadas da seção são contíguas
@@ -94,7 +139,7 @@ fn section_range(section: usize) -> std::ops::Range<usize> {
 /// Luz ambiente: seção toda opaca fica 0, seção sem opaco preenche
 /// de uma vez, seção mista varre célula a célula.
 fn seed_ambient(
-    chunk: &mut Chunk,
+    chunk: &mut LightTarget<'_>,
     summaries: &[SectionSummary; SECTIONS_PER_CHUNK],
     ambient: u8,
 ) {
@@ -124,7 +169,7 @@ fn seed_ambient(
 /// célula aberta mais funda de cada coluna, como no cálculo
 /// célula a célula.
 fn seed_sky(
-    chunk: &mut Chunk,
+    chunk: &mut LightTarget<'_>,
     summaries: &[SectionSummary; SECTIONS_PER_CHUNK],
     queue: &mut Vec<(i32, i32, i32)>,
 ) {
@@ -211,7 +256,7 @@ fn seed_sky(
 /// Emissivos: só varre seção que tem algum (resumo exato). Num
 /// chunk típico é 0 ou 1 seção, não as 16.
 fn seed_emissives(
-    chunk: &mut Chunk,
+    chunk: &mut LightTarget<'_>,
     summaries: &[SectionSummary; SECTIONS_PER_CHUNK],
     queue: &mut Vec<(i32, i32, i32)>,
 ) {
@@ -240,7 +285,7 @@ fn seed_emissives(
 /// célula a célula, incluindo y fora da faixa nas camadas extremas.
 #[allow(clippy::too_many_arguments)]
 fn seed_border<F: Fn(IVec3) -> (BlockId, u8, u8)>(
-    chunk: &mut Chunk,
+    chunk: &mut LightTarget<'_>,
     summaries: &[SectionSummary; SECTIONS_PER_CHUNK],
     ox: i32,
     oz: i32,
@@ -278,7 +323,7 @@ fn seed_border<F: Fn(IVec3) -> (BlockId, u8, u8)>(
 /// Uma célula de perímetro recebendo luz de fora do chunk.
 #[allow(clippy::too_many_arguments)]
 fn seed_border_cell<F: Fn(IVec3) -> (BlockId, u8, u8)>(
-    chunk: &mut Chunk,
+    chunk: &mut LightTarget<'_>,
     table: &[crate::chunk::BlockClass],
     ox: i32,
     oz: i32,
@@ -289,7 +334,7 @@ fn seed_border_cell<F: Fn(IVec3) -> (BlockId, u8, u8)>(
     y: i32,
     lz: i32,
 ) {
-    let class = classify(table, chunk.get(lx, y, lz));
+    let class = classify(table, chunk.blocks[Chunk::cell_index(lx, y, lz)]);
     if class.opaque {
         return;
     }
@@ -339,7 +384,7 @@ fn seed_border_cell<F: Fn(IVec3) -> (BlockId, u8, u8)>(
     }
 }
 
-fn propagate(chunk: &mut Chunk, queue: &mut Vec<(i32, i32, i32)>, sky: bool) {
+fn propagate(chunk: &mut LightTarget<'_>, queue: &mut Vec<(i32, i32, i32)>, sky: bool) {
     let table = class_table();
     let (blocks, light) = chunk.blocks_and_light_mut(sky);
     while let Some((x, y, z)) = queue.pop() {
