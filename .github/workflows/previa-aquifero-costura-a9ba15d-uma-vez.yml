@@ -1,0 +1,183 @@
+name: Prévia TechCraft - aquifero-costura a9ba15d
+on:
+  push:
+    branches: ['dot/roda-previa-aquifero-costura-a9ba15d']
+    paths: ['.github/workflows/previa-aquifero-costura-a9ba15d-uma-vez.yml']
+permissions:
+  contents: read
+jobs:
+  gate:
+    if: >-
+      github.repository == 'DavidSantos-44/techcraft' && github.event.head_commit.message == 'CI: previa isolada aquifero-costura a9ba15d'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Validar SHA antes de buscar código
+        id: alvo
+        shell: pwsh
+        env:
+          PREVIEW_INPUT: 'a9ba15d68bea58d2c46dec8abbc5293589104777'
+        run: |
+          $sha = $env:PREVIEW_INPUT
+          if ($sha -cnotmatch '\A[0-9a-f]{40}\z') {
+            throw 'Informe o SHA completo em hexadecimal minúsculo.'
+          }
+          "sha=$sha" >> $env:GITHUB_OUTPUT
+          "curto=$($sha.Substring(0, 7))" >> $env:GITHUB_OUTPUT
+
+      - name: Checkout no SHA explícito
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.alvo.outputs.sha }}
+          persist-credentials: false
+
+      - name: Conferir o commit e configurar Rust estável
+        shell: pwsh
+        env:
+          PREVIEW_SHA: ${{ steps.alvo.outputs.sha }}
+        run: |
+          $atual = (git rev-parse HEAD).Trim()
+          if ($atual -cne $env:PREVIEW_SHA) { throw "Checkout inesperado: $atual" }
+          rustup toolchain install stable --profile minimal
+
+      - name: Reaproveitar cache Windows do jogo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+
+      - name: Testar a mecanica e o isolamento no Windows
+        working-directory: jogo
+        run: |
+          cargo +stable test --locked --release --test agua_vanilla --test dot_aquiferos_profundos --test dot_reflexo_aquifero --test dot_fluido_fronteira_orfao --test dot_fluido_reabertura_interior --test dot_rio_continuidade --test dot_rio_proveniencia --test dot_contato_render -- --nocapture --test-threads=1
+
+      - name: Ensaiar costuras naturais e preservar a cascata
+        working-directory: jogo
+        env:
+          AQUIFERO_VERIFY: "1"
+          TECHCRAFT_UPDATE_URL: "off"
+        run: |
+          cargo +stable test --locked --release --lib dot_aquifero -- --nocapture
+          if ($LASTEXITCODE -ne 0) { throw "Falhou a prova de edicao adiada." }
+          cargo +stable run --locked --release --example dot_aquifero_stream_gate
+
+  previa:
+    if: >-
+      github.repository == 'DavidSantos-44/techcraft' && github.event.head_commit.message == 'CI: previa isolada aquifero-costura a9ba15d'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Validar SHA antes de buscar código
+        id: alvo
+        shell: pwsh
+        env:
+          PREVIEW_INPUT: 'a9ba15d68bea58d2c46dec8abbc5293589104777'
+        run: |
+          $sha = $env:PREVIEW_INPUT
+          if ($sha -cnotmatch '\A[0-9a-f]{40}\z') {
+            throw 'Informe o SHA completo em hexadecimal minúsculo.'
+          }
+          "sha=$sha" >> $env:GITHUB_OUTPUT
+          "curto=$($sha.Substring(0, 7))" >> $env:GITHUB_OUTPUT
+
+      - name: Checkout no SHA explícito
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.alvo.outputs.sha }}
+          persist-credentials: false
+
+      - name: Conferir o commit e configurar Rust estável
+        shell: pwsh
+        env:
+          PREVIEW_SHA: ${{ steps.alvo.outputs.sha }}
+        run: |
+          $atual = (git rev-parse HEAD).Trim()
+          if ($atual -cne $env:PREVIEW_SHA) { throw "Checkout inesperado: $atual" }
+          rustup toolchain install stable --profile minimal
+
+      - name: Reaproveitar cache Windows do jogo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+
+      - name: Compilar prévia Windows (render + áudio)
+        working-directory: jogo
+        run: cargo +stable build --locked --release --features render,audio
+
+      - name: Gerar mundos inéditos com a entrada de QA
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $qa = Join-Path $env:RUNNER_TEMP "techcraft-qa-cenas"
+          $worlds = Join-Path $qa "mundos"
+          New-Item -ItemType Directory -Path $worlds -Force | Out-Null
+          foreach ($ex in @('dot_qa_aquiferos')) {
+            $scene = Join-Path $env:RUNNER_TEMP ("techcraft-qa-" + $ex)
+            cargo +stable run --locked --release --features render,audio --example $ex -- $scene
+            if ($LASTEXITCODE -ne 0) { throw "Falha QA: $ex" }
+            $source = Join-Path $scene "mundos"
+            foreach ($world in Get-ChildItem -LiteralPath $source -Directory) {
+              if ($world.Name -notin @("qa-agua-subterranea", "qa-caverna-com-ar")) { continue }
+              $dest = Join-Path $worlds $world.Name
+              if (Test-Path -LiteralPath $dest) { throw "Nome de mundo duplicado: $dest" }
+              Copy-Item -LiteralPath $world.FullName -Destination $dest -Recurse
+            }
+          }
+          if ((Get-ChildItem -LiteralPath $worlds -Directory).Count -ne 2) { throw "Pacote de QA incompleto." }
+
+      - name: Preparar EXE, manifesto e configuração offline
+        shell: pwsh
+        env:
+          PREVIEW_SHA: ${{ steps.alvo.outputs.sha }}
+          PREVIEW_SHORT: ${{ steps.alvo.outputs.curto }}
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'techcraft-previa'
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          $nome = "techcraft-previa-$env:PREVIEW_SHORT.exe"
+          $caminho = Join-Path $dir $nome
+          Copy-Item -LiteralPath 'jogo/target/release/jogo-voxel-david.exe' -Destination $caminho
+          Copy-Item -LiteralPath (Join-Path $env:RUNNER_TEMP 'techcraft-qa-cenas') -Destination (Join-Path $dir 'CenasQA') -Recurse
+          Copy-Item -LiteralPath 'jogo/TESTE-AQUIFERO-COSTURA.md' -Destination $dir
+          'off' | Set-Content -Encoding ascii (Join-Path $dir 'atualizador.txt')
+          @(
+            '@echo off'
+            'cd /d "%~dp0"'
+            'set "TECHCRAFT_UPDATE_URL=off"'
+            'if not exist "Teste-Aquifero-Costura-a9ba15d" mkdir "Teste-Aquifero-Costura-a9ba15d"'
+            ('copy /y "{0}" "Teste-Aquifero-Costura-a9ba15d\{0}" >nul || exit /b 1' -f $nome)
+            'copy /y "atualizador.txt" "Teste-Aquifero-Costura-a9ba15d\atualizador.txt" >nul || exit /b 1'
+            'if not exist "Teste-Aquifero-Costura-a9ba15d\mundos" (xcopy /e /i /q "CenasQA\mundos" "Teste-Aquifero-Costura-a9ba15d\mundos" >nul || exit /b 1)'
+            'cd /d "%~dp0Teste-Aquifero-Costura-a9ba15d"'
+            ('".\{0}"' -f $nome)
+            'if errorlevel 1 pause'
+          ) | Set-Content -Encoding ascii (Join-Path $dir 'Iniciar-teste-aquifero-costura.cmd')
+          $exe = Get-Item -LiteralPath $caminho
+          [ordered]@{
+            tipo = 'previa-aquifero-costura'
+            features = 'render,audio'
+            modo = 'QA original; duas cenas de agua subterranea'
+            mundos = 'Teste-Aquifero-Costura-a9ba15d/mundos'
+            atualizador = 'off'
+            commit = $env:PREVIEW_SHA
+            arquivo = $exe.Name
+            sha256 = (Get-FileHash -LiteralPath $caminho -Algorithm SHA256).Hash.ToLowerInvariant()
+            size = $exe.Length
+            instrucoes = 'Extraia em pasta separada do jogo, sem copiar saves. Use Iniciar-teste-aquifero-costura.cmd e siga a ordem no arquivo de teste.'
+          } | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $dir 'previa-manifesto.json')
+
+      - name: Guardar artefato por sete dias (sem tag ou release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: techcraft-previa-aquifero-costura-${{ steps.alvo.outputs.sha }}
+          path: |
+            ${{ runner.temp }}/techcraft-previa/techcraft-previa-${{ steps.alvo.outputs.curto }}.exe
+            ${{ runner.temp }}/techcraft-previa/previa-manifesto.json
+            ${{ runner.temp }}/techcraft-previa/atualizador.txt
+            ${{ runner.temp }}/techcraft-previa/Iniciar-teste-aquifero-costura.cmd
+            ${{ runner.temp }}/techcraft-previa/TESTE-AQUIFERO-COSTURA.md
+            ${{ runner.temp }}/techcraft-previa/CenasQA/mundos/
+          retention-days: 7
+          if-no-files-found: error
