@@ -2769,8 +2769,31 @@ pub fn load_from_paths(paths: &[PathBuf]) -> Option<VanillaData> {
         Some(data)
     }
 }
-/// Carga completa pela descoberta (env + ao lado do executável).
-/// Não registra log; quem chama (`global`) registra uma vez.
+/// A instalação Java padrão só complementa os pacotes explícitos e
+/// os arquivos locais. Usa a versão de referência, não escolhe um
+/// snapshot ou modpack pelo nome/data nem varre outras instalações.
+#[cfg(any(windows, test))]
+fn append_padrao_java(candidates: &mut Vec<PathBuf>, appdata: Option<&Path>) {
+    let Some(root) = appdata.filter(|p| p.is_absolute()) else {
+        return;
+    };
+    let java = root.join(".minecraft");
+    let jar = java.join("versions").join("1.21.1").join("1.21.1.jar");
+    let assets = java.join("assets");
+    for candidate in [
+        jar.is_file().then_some(jar),
+        (assets.join("indexes").is_dir() && assets.join("objects").is_dir())
+            .then_some(assets),
+    ].into_iter().flatten() {
+        if !candidates.contains(&candidate) {
+            candidates.push(candidate);
+        }
+    }
+}
+
+/// Carga completa pela descoberta (env, ao lado do executável e
+/// instalação Java padrão no Windows). Não registra log; quem
+/// chama (`global`) registra uma vez.
 pub fn load() -> Option<VanillaData> {
     match parse_env_value(std::env::var("DADOS_MINECRAFT").ok().as_deref()) {
         EnvChoice::Disabled => None,
@@ -2785,7 +2808,15 @@ pub fn load() -> Option<VanillaData> {
                     dirs.push(cwd);
                 }
             }
-            load_from_paths(&discover_in(&dirs))
+            let candidates = discover_in(&dirs);
+            #[cfg(windows)]
+            let candidates = {
+                let mut candidates = candidates;
+                let appdata = std::env::var_os("APPDATA").map(PathBuf::from);
+                append_padrao_java(&mut candidates, appdata.as_deref());
+                candidates
+            };
+            load_from_paths(&candidates)
         }
     }
 }
@@ -3326,4 +3357,54 @@ pub fn audit_assets(path: &Path) -> Result<AssetsAudit, String> {
         }
     }
     Ok(audit)
+}
+
+
+#[cfg(test)]
+mod java_install_data_tests {
+    use super::*;
+
+    #[test]
+    fn descoberta_e_bake_na_instalacao_mock_sem_jar_modificado() {
+        let root = std::env::temp_dir().join(format!(
+            "techcraft-dados-appdata-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos(),
+        ));
+        let java = root.join(".minecraft");
+        let assets = java.join("assets");
+        let jar = java.join("versions/1.21.1/1.21.1.jar");
+        let custom = java.join("versions/modpack/modpack.jar");
+        std::fs::create_dir_all(custom.parent().unwrap()).unwrap();
+        std::fs::write(&custom, b"nao ler").unwrap();
+        std::fs::create_dir_all(jar.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(assets.join("indexes")).unwrap();
+        let mut candidates = Vec::new();
+        append_padrao_java(&mut candidates, Some(&root));
+        assert!(candidates.is_empty());
+
+        let lang_json = br#"{ "item.minecraft.stick": "Graveto Mock" }"#;
+        let mock_hash = "0123456789abcdef0123456789abcdef01234567";
+        std::fs::create_dir_all(assets.join("objects/01")).unwrap();
+        std::fs::write(assets.join("objects/01").join(mock_hash), lang_json).unwrap();
+        let index = format!(
+            r#"{{"objects":{{"minecraft/lang/pt_br.json":{{"hash":"{mock_hash}","size":{}}}}}}}"#,
+            lang_json.len(),
+        );
+        std::fs::write(assets.join("indexes/17.json"), index).unwrap();
+        // Jar corrupto não cala o idioma dos assets; modpack não é lido.
+        std::fs::write(&jar, "sintetico, incompatível com ZIP".as_bytes()).unwrap();
+        append_padrao_java(&mut candidates, Some(&root));
+        append_padrao_java(&mut candidates, Some(&root));
+        assert_eq!(candidates, [jar.clone(), assets.clone()]);
+        let data = load_from_paths(&candidates).expect("idioma local aproveitável");
+        assert_eq!(data.names_resolved(), 1);
+        assert!(data.source.contains("assets"));
+        assert_eq!(std::fs::read(&custom).unwrap(), b"nao ler");
+        assert_eq!(std::fs::read(&jar).unwrap(), "sintetico, incompatível com ZIP".as_bytes());
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

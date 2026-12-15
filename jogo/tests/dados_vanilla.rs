@@ -617,3 +617,71 @@ fn receita_campfire_opcional_nao_mistura_fornalha_nem_produz_em_lote(){
     assert!(data.smelt_recipe(ITEM_RAW_BEEF).is_none());
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+const FILHO_DADOS_JAVA: &str = "TECHCRAFT_TESTE_FILHO_DADOS_JAVA";
+
+#[test]
+fn dados_do_ambiente_isolado() {
+    let Ok(modo) = std::env::var(FILHO_DADOS_JAVA) else {
+        return;
+    };
+    let dados = jogo_voxel::vanilla_data::load();
+    if modo == "off" || (modo == "padrao" && !cfg!(windows)) {
+        assert!(dados.is_none(), "não carregar instalação não autorizada");
+        return;
+    }
+    let dados = dados.expect("dados da fixture");
+    if modo == "explicito" {
+        assert_eq!(dados.display_name("graveto"), Some("Graveto explícito"));
+        assert!(dados.recipes.is_empty(), "env explícita não mescla com a instalação");
+    } else {
+        assert_eq!(dados.display_name("graveto"), Some("Graveto de Teste"));
+        assert_eq!(dados.recipes.len(), 1);
+        assert_eq!(dados.recipes[0].output, ITEM_STICK);
+    }
+}
+
+#[test]
+fn dados_do_windows_usam_jar_de_referencia_e_preservam_opcoes() {
+    let root = temp_dir("processo-appdata");
+    let install = root.join(".minecraft");
+    let jar = install.join("versions/1.21.1/1.21.1.jar");
+    let assets = install.join("assets");
+    let explicit = root.join("exp").join("pt_br.json");
+    std::fs::create_dir_all(jar.parent().unwrap()).unwrap();
+    std::fs::write(&jar, build_zip(&[
+        ("data/minecraft/recipe/stick.json", RECEITA_GRAVETO.as_bytes(), true),
+    ])).unwrap();
+    let hash = "89abcdef0123456789abcdef0123456789abcdef";
+    write(
+        &assets.join("indexes/17.json"),
+        &format!(
+            r#"{{"objects":{{"minecraft/lang/pt_br.json":{{"hash":"{hash}","size":{}}}}}}}"#,
+            LANG_TESTE.len()
+        ),
+    );
+    write(&assets.join("objects/89").join(hash), LANG_TESTE);
+    write(&explicit, r#"{"item.minecraft.stick":"Graveto explícito"}"#);
+    let exe = std::env::current_exe().unwrap();
+    for modo in ["padrao", "explicito", "off"] {
+        let mut cmd = std::process::Command::new(&exe);
+        cmd.args(["--exact", "dados_do_ambiente_isolado", "--nocapture"])
+            .current_dir(&root)
+            .env(FILHO_DADOS_JAVA, modo)
+            .env("APPDATA", &root)
+            .env_remove("DADOS_MINECRAFT");
+        if modo == "off" {
+            cmd.env("DADOS_MINECRAFT", "off");
+        } else if modo == "explicito" {
+            cmd.env("DADOS_MINECRAFT", &explicit);
+        }
+        let output = cmd.output().unwrap();
+        assert!(
+            output.status.success(),
+            "cenário {modo}: {}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        );
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
