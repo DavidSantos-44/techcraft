@@ -42,7 +42,7 @@ use crate::item::{
     ITEM_BEACON, ITEM_DIAMOND_BLOCK, ITEM_EMERALD, ITEM_EMERALD_BLOCK,
     ITEM_FIREWORK_ROCKET, ITEM_GOLD_BLOCK, ITEM_NETHER_STAR,
     ITEM_COBBLESTONE_WALL, ITEM_LANTERN, ITEM_OAK_FENCE, ITEM_OAK_FENCE_GATE,
-    ITEM_OAK_TRAPDOOR, ITEM_RAIL, ITEM_IRON_NUGGET,
+    ITEM_OAK_TRAPDOOR, ITEM_RAIL, ITEM_IRON_NUGGET, ITEM_FISHING_ROD, ITEM_STRING,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -143,6 +143,12 @@ pub fn recipes() -> Vec<Recipe> {
             1,
         ),
         Recipe::shaped("gravetos", &[&[p], &[p]], ITEM_STICK, 4),
+        Recipe::shaped(
+            "vara de pesca",
+            &[&[n,n,s], &[n,s,Some(ITEM_STRING)], &[s,n,Some(ITEM_STRING)]],
+            ITEM_FISHING_ROD,
+            1,
+        ),
         Recipe::shaped("bancada de trabalho", &[&[p, p], &[p, p]], ITEM_CRAFTING_TABLE, 1),
         Recipe::shaped("tochas", &[&[Some(ITEM_COAL)], &[s]], ITEM_TORCH, 4),
         Recipe::shaped("tochas (carvao vegetal)", &[&[Some(ITEM_CHARCOAL)], &[s]], ITEM_TORCH, 4),
