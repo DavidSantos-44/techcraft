@@ -6207,7 +6207,7 @@ impl App {
     }
 
     /// Viagem pelo portal final: principal -> ilha final (plataforma de
-    /// chegada); portal de saída da final -> spawn do principal.
+    /// chegada); saída -> ponto de retorno válido no mundo principal.
     fn travel_through_final_portal(&mut self) {
         self.audio.play(Sound::Portal, 1.0);
         let from = self.world.dimension;
@@ -6228,13 +6228,8 @@ impl App {
                 }
             }
             Dimension::Final => {
-                self.swap_to_dimension(Dimension::Overworld);
-                self.swim_audio.reset();
-                self.player.pos = self.spawn;
-                self.player.vel = Vec3::ZERO;
-                self.fall_peak_y = self.spawn.y;
-                self.reset_streaming_around_player();
-                println!("Portal de saida: de volta ao mundo principal, no spawn.");
+                self.arrive_at_overworld_spawn();
+                println!("Portal de saida: de volta ao mundo principal.");
             }
             Dimension::Infernal => {}
         }
@@ -12348,3 +12343,6 @@ mod tests_dragao_flecha_real {
         ));
     }
 }
+
+#[cfg(test)]
+mod end_return_tests;
