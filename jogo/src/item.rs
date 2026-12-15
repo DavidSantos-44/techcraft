@@ -283,6 +283,8 @@ pub const ITEM_LANTERN: ItemId = ItemId(597);
 pub const ITEM_RAIL: ItemId = ItemId(598);
 /// Pepita de ferro: ingrediente da lanterna (clássico).
 pub const ITEM_IRON_NUGGET: ItemId = ItemId(599);
+pub const ITEM_DARK_OAK_LOG: ItemId = ItemId(600);
+pub const ITEM_DARK_OAK_LEAVES: ItemId = ItemId(601);
 
 // Ferramentas: tier 1 madeira, 2 pedra, 3 ferro (modelo clássico).
 pub const ITEM_WOODEN_PICKAXE: ItemId = ItemId(200);
@@ -1050,6 +1052,8 @@ impl ItemRegistry {
             (ITEM_OAK_TRAPDOOR, "alcapao de carvalho", crate::block::TRAPDOOR_BOTTOM_CLOSED, [0.66, 0.50, 0.28], tex::TILE_OAK_TRAPDOOR),
             (ITEM_LANTERN, "lanterna", crate::block::LANTERN, [0.95, 0.72, 0.35], tex::TILE_LANTERN),
             (ITEM_RAIL, "trilho", crate::block::RAIL, [0.55, 0.52, 0.50], tex::TILE_RAIL),
+            (ITEM_DARK_OAK_LOG, "tronco de carvalho escuro", crate::block::DARK_OAK_LOG, [0.27, 0.19, 0.11], tex::TILE_DARK_OAK_LOG_SIDE),
+            (ITEM_DARK_OAK_LEAVES, "folhas de carvalho escuro", crate::block::DARK_OAK_LEAVES, [0.19, 0.34, 0.14], tex::TILE_DARK_OAK_LEAVES),
         ] {
             add(ItemDef {
                 id,

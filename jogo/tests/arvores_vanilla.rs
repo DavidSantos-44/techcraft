@@ -88,12 +88,12 @@ fn pinheiro_cone_ancorado_no_topo_com_ponta() {
         for z in 0..64 {
             let shape = tree_shape(SEED, TreeSpecies::Spruce, x, z);
             heights.insert(shape.trunk_height);
-            assert!((6..=9).contains(&shape.trunk_height), "tronco {}", shape.trunk_height);
+            assert!((11..=15).contains(&shape.trunk_height), "tronco {}", shape.trunk_height);
             // Base da copa 2-3 acima do chão: chão em dy=-1, logo
             // primeira camada em dy 1 ou 2.
             let base_dy = shape.layers.first().unwrap().0;
             bases.insert(base_dy);
-            assert!((1..=2).contains(&base_dy), "base da copa dy {base_dy}");
+            assert!((5..=7).contains(&base_dy), "base da copa dy {base_dy}");
             // Copa ancorada no topo do tronco: última camada cheia
             // (plus) em dy = altura-1 e ponta Square(0) em dy = altura.
             let (tip_dy, tip) = *shape.layers.last().unwrap();
@@ -122,8 +122,8 @@ fn pinheiro_cone_ancorado_no_topo_com_ponta() {
             assert!(shape.logs.iter().all(|&(dx, _, dz)| dx == 0 && dz == 0));
         }
     }
-    assert_eq!(heights, HashSet::from([6, 7, 8, 9]), "alturas 6-9 todas presentes");
-    assert_eq!(bases, HashSet::from([1, 2]), "base a 2 e a 3 do chão");
+    assert_eq!(heights, HashSet::from([11, 12, 13, 14, 15]), "alturas 11-15 todas presentes");
+    assert_eq!(bases, HashSet::from([5, 6, 7]), "fuste exposto de 5 a 7 blocos");
 }
 
 #[test]

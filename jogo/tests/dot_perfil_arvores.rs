@@ -1,0 +1,61 @@
+use std::collections::HashSet;
+use jogo_voxel::generation::{tree_shape,TreeSpecies};
+#[test]
+fn selva_e_carvalho_escuro_tem_quatro_logs_por_camada_alturas_distintas() {
+    for seed in [0,21,10972397103727567392] {
+      for x in -32..32 {for z in -32..32 {
+        for (species,min,max) in [(TreeSpecies::GiantJungle,16,28),(TreeSpecies::DarkOak,6,9)]{
+          let shape=tree_shape(seed,species,x,z);
+          assert_eq!(shape.trunk_width,2);
+          assert!((min..=max).contains(&shape.trunk_height));
+          let logs:HashSet<_>=shape.logs.iter().copied().collect();
+          assert_eq!(logs.len(),4*shape.trunk_height as usize);
+          assert!((0..shape.trunk_height).all(|y|[(0,y,0),(0,y,1),(1,y,0),(1,y,1)].into_iter().all(|p|logs.contains(&p))));
+          let leaves:HashSet<_>=shape.leaves.iter().copied().collect();
+          assert_eq!(shape.leaves.len(),leaves.len());assert!(leaves.is_disjoint(&logs));
+          assert!(leaves.iter().any(|&(xx,_,zz)|xx==4||zz==4));
+          assert!(leaves.iter().any(|&(xx,_,zz)|xx==-3||zz==-3));
+
+        }
+      }}
+    }
+}
+
+#[test]
+fn formas_por_bioma_existem_no_mundo_gerado() {
+    use jogo_voxel::{biome::{biome_at,Biome},block::{DARK_OAK_LOG,JUNGLE_LOG,SPRUCE_LOG},chunk::ChunkPos,generation::generate_chunk};
+    for (biome,log,x,y,z,h,width) in [
+        (Biome::DarkForest,DARK_OAK_LOG,2262,131,-1911,7,2),
+        (Biome::Jungle,JUNGLE_LOG,966,132,-814,27,2),
+        (Biome::SnowyTaiga,SPRUCE_LOG,-90,139,-2301,12,1),
+    ] {
+        assert_eq!(biome_at(0,x,z),biome);
+        let c=generate_chunk(0,ChunkPos::from_world(x,z));
+        for dx in 0..width {for dz in 0..width {
+            for yy in y..y+h {
+                assert_eq!(c.get((x+dx).rem_euclid(16),yy,(z+dz).rem_euclid(16)),log);
+            }
+            assert_ne!(c.get((x+dx).rem_euclid(16),y+h,(z+dz).rem_euclid(16)),log);
+        }}
+    }
+}
+
+#[test]
+fn madeira_escura_preserva_atlas_ids_e_drops() {
+    use jogo_voxel::{block::{self,BlockRegistry,DARK_OAK_LOG,DARK_OAK_LEAVES,RAIL},item::{ItemRegistry,ITEM_DARK_OAK_LOG,ITEM_DARK_OAK_LEAVES},texture::*};
+    let blocks=BlockRegistry::new();
+    let items=ItemRegistry::new();
+    assert_eq!((RAIL.0,DARK_OAK_LOG.0,DARK_OAK_LEAVES.0),(271,272,273));
+    assert!(block::is_log(DARK_OAK_LOG)&&block::is_full_cube(DARK_OAK_LOG));
+    assert!(block::is_leaves(DARK_OAK_LEAVES)&&block::is_full_cube(DARK_OAK_LEAVES));
+    assert_eq!(items.item_for_block(DARK_OAK_LOG),Some(ITEM_DARK_OAK_LOG));
+    assert_eq!(items.item_for_block(DARK_OAK_LEAVES),Some(ITEM_DARK_OAK_LEAVES));
+    assert_eq!(blocks.get(DARK_OAK_LOG).drop,Some((ITEM_DARK_OAK_LOG,1,1)));
+    assert_eq!(blocks.get(DARK_OAK_LEAVES).drop,None);
+    assert_eq!((TILE_RAIL_CORNER,VARIANT_BASE,TILE_COUNT),(305,308,392));
+    let atlas=generate_atlas();
+    let len=(TILE_SIZE*TILE_SIZE*4) as usize;
+    let leaves=&atlas[TILE_DARK_OAK_LEAVES as usize*len..(TILE_DARK_OAK_LEAVES as usize+1)*len];
+    assert!(leaves.chunks_exact(4).any(|p|p[3]==0));
+    assert!(leaves.chunks_exact(4).any(|p|p[3]==255));
+}

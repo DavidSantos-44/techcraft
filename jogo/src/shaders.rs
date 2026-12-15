@@ -86,7 +86,7 @@ struct Uniforms {
 // caule de melancia 180-183.
 fn wind_amplitude(tile: u32) -> f32 {
     switch tile {
-        case 7u, 74u, 156u, 158u, 160u: { return 0.032; }
+        case 7u, 74u, 156u, 158u, 160u, 307u: { return 0.032; }
         case 31u, 32u, 33u, 34u, 35u, 65u, 75u, 153u, 170u, 171u,
              172u, 173u, 174u, 175u, 176u, 177u, 178u, 179u,
              180u, 181u, 182u, 183u: { return 0.085; }
@@ -207,7 +207,7 @@ fn sun_shadow(shadow_pos: vec4<f32>, normal: vec3<f32>) -> f32 {
 
 
 // Variante de textura por posição do bloco: 28 tiles naturais têm 3
-// desenhos extras no atlas (camadas 306..390, ver texture.rs
+// desenhos extras no atlas (camadas 308..392, ver texture.rs
 // VARIANT_TILES/VARIANT_BASE). A escolha é aqui, pela célula do bloco
 // derivada da posição de mundo, para o greedy meshing continuar
 // fundindo faces (no meshing os quads explodiam). Só vale em face de
@@ -264,7 +264,7 @@ fn variant_layer(tile: u32, world_pos: vec3<f32>, normal: vec3<f32>) -> u32 {
         ^ u32(i32(cell.z)) * 1274126177u;
     h = (h ^ (h >> 13u)) * 1274126177u;
     let variant = (h ^ (h >> 16u)) & 3u;
-    let layer = 306u + u32(max(idx, 0)) * 3u + (variant - 1u);
+    let layer = 308u + u32(max(idx, 0)) * 3u + (variant - 1u);
     let use_variant = idx >= 0 && variant > 0u && plane_dist < 0.06;
     return select(tile, layer, use_variant);
 }
@@ -455,7 +455,7 @@ struct Uniforms {
 // caule de melancia 180-183.
 fn wind_amplitude(tile: u32) -> f32 {
     switch tile {
-        case 7u, 74u, 156u, 158u, 160u: { return 0.032; }
+        case 7u, 74u, 156u, 158u, 160u, 307u: { return 0.032; }
         case 31u, 32u, 33u, 34u, 35u, 65u, 75u, 153u, 170u, 171u,
              172u, 173u, 174u, 175u, 176u, 177u, 178u, 179u,
              180u, 181u, 182u, 183u: { return 0.085; }
