@@ -301,34 +301,15 @@ impl World {
     /// frames escureceria a tela enquanto o orçamento drena. Quem
     /// chama guarda o rascunho e aplica na fase 2.
     pub fn relight_chunk_phase1(
-        &mut self,
+        &self,
         pos: ChunkPos,
         group: &HashSet<ChunkPos>,
     ) -> Option<(Vec<u8>, Vec<u8>)> {
-        self.relight_chunk_phase1_inner(pos, group, true)
-    }
-
-    fn relight_chunk_phase1_inner(
-        &mut self,
-        pos: ChunkPos,
-        group: &HashSet<ChunkPos>,
-        restore_visible: bool,
-    ) -> Option<(Vec<u8>, Vec<u8>)> {
-        if !self.chunks.contains_key(&pos) {
-            return None;
-        }
-        let old = restore_visible.then(|| {
-            let chunk = &self.chunks[&pos];
-            (chunk.sky_light().to_vec(), chunk.block_light().to_vec())
-        });
-        self.relight_chunk_inner(pos, Some(group), None);
-        let chunk = self.chunks.get_mut(&pos)?;
-        let result = (chunk.sky_light().to_vec(), chunk.block_light().to_vec());
-        if let Some((old_sky, old_block)) = old {
-            chunk.sky_light_mut().copy_from_slice(&old_sky);
-            chunk.block_light_mut().copy_from_slice(&old_block);
-        }
-        Some(result)
+        let chunk = self.chunks.get(&pos)?;
+        let ambient = self.dimension.ambient_sky_light();
+        Some(light::draft_chunk_light(
+            chunk, self.relight_border(pos, Some(group), None, ambient), ambient,
+        ))
     }
 
     /// Fase 2 do relight orçado: recalcula o chunk semeando das bordas
@@ -351,7 +332,21 @@ impl World {
         phase1: Option<&HashMap<ChunkPos, (Vec<u8>, Vec<u8>)>>,
     ) {
         let Some(mut chunk) = self.chunks.remove(&pos) else { return };
-        let registry = &self.registry;
+        let ambient = self.dimension.ambient_sky_light();
+        light::compute_chunk_light_ambient(
+            &mut chunk, &self.registry,
+            self.relight_border(pos, excluded, phase1, ambient), ambient,
+        );
+        self.chunks.insert(pos, chunk);
+    }
+
+    fn relight_border<'a>(
+        &'a self,
+        pos: ChunkPos,
+        excluded: Option<&HashSet<ChunkPos>>,
+        phase1: Option<&'a HashMap<ChunkPos, (Vec<u8>, Vec<u8>)>>,
+        ambient: Option<u8>,
+    ) -> impl Fn(IVec3) -> (BlockId, u8, u8) + 'a {
         // Vizinhos resolvidos uma vez: a borda chama a closure ~15 mil
         // vezes por chunk e lookup de HashMap por chamada era a maior
         // parte do custo do relight (unidade indivisível do orçamento).
@@ -365,8 +360,7 @@ impl World {
         let neighbor_phase1: [Option<&(Vec<u8>, Vec<u8>)>; 4] = dirs.map(|(dx, dz)| {
             phase1.and_then(|m| m.get(&pos.offset(dx, dz)))
         });
-        let ambient = self.dimension.ambient_sky_light();
-        light::compute_chunk_light_ambient(&mut chunk, registry, |p| {
+        move |p| {
             if !(0..WORLD_HEIGHT).contains(&p.y) {
                 return (AIR, 0, 0);
             }
@@ -398,8 +392,7 @@ impl World {
                 }
                 None => (AIR, ambient.unwrap_or(0), 0),
             }
-        }, ambient);
-        self.chunks.insert(pos, chunk);
+        }
     }
 
     /// Recalcula a luz de um conjunto de chunks em duas fases.
@@ -421,8 +414,9 @@ impl World {
         let mut phase1 = HashMap::new();
         for &pos in &set {
             self.bump_external_light_revision(pos);
-            if let Some(result) = self.relight_chunk_phase1_inner(pos, &group, false) {
-                phase1.insert(pos, result);
+            self.relight_chunk_inner(pos, Some(&group), None);
+            if let Some(chunk) = self.chunks.get(&pos) {
+                phase1.insert(pos, (chunk.sky_light().to_vec(), chunk.block_light().to_vec()));
             }
         }
         for pos in set {

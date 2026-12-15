@@ -351,14 +351,8 @@ impl Chunk {
     pub(crate) fn block_light(&self) -> &[u8] {
         &self.block_light
     }
-    /// Blocos (leitura) + um canal de luz (escrita) ao mesmo tempo,
-    /// para a propagação de luz não brigar com o borrow checker.
-    pub(crate) fn blocks_and_light_mut(&mut self, sky: bool) -> (&[BlockId], &mut [u8]) {
-        if sky {
-            (&self.blocks, &mut self.sky_light)
-        } else {
-            (&self.blocks, &mut self.block_light)
-        }
+    pub(crate) fn light_parts_mut(&mut self) -> (&[BlockId], &mut [u8], &mut [u8]) {
+        (&self.blocks, &mut self.sky_light, &mut self.block_light)
     }
     /// Índice linear de uma célula local (mesma ordem de `blocks`).
     pub fn cell_index(x: i32, y: i32, z: i32) -> usize {
