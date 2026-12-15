@@ -195,10 +195,13 @@ pub const SAVE_VERSION_COMPARATOR_ITEM: u32 = 26;
 /// Defumador no chunk ou em estoque vanilla. Usa o FUR existente;
 /// o marcador impede leitor antigo de tratar o bloco como ar.
 pub const SAVE_VERSION_SMOKER: u32 = 27;
-const MAX_SAVE_VERSION: u32 = SAVE_VERSION_SMOKER;
+/// Placa de pressão nova em chunk editado; o contato não é persistido.
+pub const SAVE_VERSION_STONE_PLATE: u32 = 28;
+const MAX_SAVE_VERSION: u32 = SAVE_VERSION_STONE_PLATE;
 const SAVE_FEATURE_CHEST_POSE: u8 = 1;
 const SAVE_FEATURE_COMPARATOR: u8 = 2;
 const SAVE_FEATURE_SMOKER: u8 = 4;
+const SAVE_FEATURE_STONE_PLATE: u8 = 8;
 
 /// Altura do mundo até a v15 (y interno 0..127).
 pub const LEGACY_WORLD_HEIGHT: i32 = crate::chunk::LEGACY_WORLD_HEIGHT;
@@ -686,7 +689,10 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
     let has_vanilla_item = |item| player_save_has_item(player, item)
         || VanillaSavedSlots::from(extras).has_item(world, item)
         || others.iter().any(|(w, extra)| VanillaSavedSlots::from(*extra).has_item(w, item));
-    if chunk_features & SAVE_FEATURE_SMOKER != 0 || has_vanilla_item(crate::item::ITEM_SMOKER) {
+    if chunk_features & SAVE_FEATURE_STONE_PLATE != 0 {
+        version = SAVE_VERSION_STONE_PLATE;
+        out[4..8].copy_from_slice(&version.to_le_bytes());
+    } else if chunk_features & SAVE_FEATURE_SMOKER != 0 || has_vanilla_item(crate::item::ITEM_SMOKER) {
         version = SAVE_VERSION_SMOKER;
         out[4..8].copy_from_slice(&version.to_le_bytes());
     } else if has_vanilla_item(crate::item::ITEM_COMPARATOR) {
@@ -1225,6 +1231,7 @@ for chunk in chunks {
     // RLE
     let mut runs: Vec<(u32, u16)> = Vec::new();
     for &b in chunk.blocks() {
+        let b = if b == crate::block::STONE_PLATE_ON { crate::block::STONE_PLATE_OFF } else { b };
         match runs.last_mut() {
             Some((count, id)) if *id == b.0 => *count += 1,
             _ => runs.push((1, b.0)),
@@ -1248,6 +1255,7 @@ fn save_feature_bits(id:u16)->u8 {
     if (CHEST_STATE_FIRST.0..=CHEST_STATE_LAST.0).contains(&id) {SAVE_FEATURE_CHEST_POSE}
     else if (COMPARATOR_FIRST.0..=COMPARATOR_LAST.0).contains(&id) {SAVE_FEATURE_COMPARATOR}
     else if id == crate::block::SMOKER.0 {SAVE_FEATURE_SMOKER}
+    else if crate::block::is_stone_plate(BlockId(id)) {SAVE_FEATURE_STONE_PLATE}
     else {0}
 }
 
@@ -2157,6 +2165,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
     // v23 sem ao menos um desses IDs, porém, não é canônica.
     if version == SAVE_VERSION_CHEST_POSE && chunk_features & SAVE_FEATURE_CHEST_POSE == 0
         || version == SAVE_VERSION_COMPARATOR && chunk_features & SAVE_FEATURE_COMPARATOR == 0
+        || version == SAVE_VERSION_STONE_PLATE && chunk_features & SAVE_FEATURE_STONE_PLATE == 0
     {
         return Err(SaveError::CorruptChunk);
     }
@@ -2219,6 +2228,7 @@ fn read_chunks_into(r: &mut Reader, world: &mut World, version: u32) -> Result<u
         for _ in 0..run_count {
             let count = r.u32()? as usize;
             let id = BlockId(r.u16()?);
+            let id = if id == crate::block::STONE_PLATE_ON { crate::block::STONE_PLATE_OFF } else { id };
             if count != 0 {chunk_features |= save_feature_bits(id.0);}
             if blocks.len() + count > expected_volume {
                 return Err(SaveError::CorruptChunk);

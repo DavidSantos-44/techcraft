@@ -480,6 +480,7 @@ pub fn needs_floor_support(id: BlockId) -> bool {
         || id == crate::block::BUTTON_OFF
         || id == crate::block::BUTTON_ON
         || id == crate::block::PRESSURE_PLATE
+        || crate::block::is_stone_plate(id)
         || crate::block::is_rail(id)
         || id == LANTERN
 }
