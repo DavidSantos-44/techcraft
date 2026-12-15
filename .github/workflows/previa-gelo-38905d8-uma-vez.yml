@@ -1,0 +1,105 @@
+name: Prévia TechCraft - gelo 38905d8
+on:
+  push:
+    branches: ['dot/roda-previa-gelo-38905d8']
+    paths: ['.github/workflows/previa-gelo-38905d8-uma-vez.yml']
+permissions:
+  contents: read
+jobs:
+  previa:
+    if: >-
+      github.repository == 'DavidSantos-44/techcraft' && github.event.head_commit.message == 'CI: previa isolada do gelo 38905d8'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Validar SHA antes de buscar código
+        id: alvo
+        shell: pwsh
+        env:
+          PREVIEW_INPUT: '38905d8055f64658a966fd36746c8f2d92175d05'
+        run: |
+          $sha = $env:PREVIEW_INPUT
+          if ($sha -cnotmatch '\A[0-9a-f]{40}\z') {
+            throw 'Informe o SHA completo em hexadecimal minúsculo.'
+          }
+          "sha=$sha" >> $env:GITHUB_OUTPUT
+          "curto=$($sha.Substring(0, 7))" >> $env:GITHUB_OUTPUT
+
+      - name: Checkout no SHA explícito
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.alvo.outputs.sha }}
+          persist-credentials: false
+
+      - name: Conferir o commit e configurar Rust estável
+        shell: pwsh
+        env:
+          PREVIEW_SHA: ${{ steps.alvo.outputs.sha }}
+        run: |
+          $atual = (git rev-parse HEAD).Trim()
+          if ($atual -cne $env:PREVIEW_SHA) { throw "Checkout inesperado: $atual" }
+          rustup toolchain install stable --profile minimal
+
+      - name: Reaproveitar cache Windows sem gravar no cache da main
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+
+      - name: Testar a mecanica e o isolamento no Windows
+        working-directory: jogo
+        run: cargo +stable test --locked --release --test dot_gelo_continuo --test geografia_v8 -- --nocapture --test-threads=1
+
+      - name: Compilar prévia Windows (render + áudio)
+        working-directory: jogo
+        run: cargo +stable build --locked --release --features render,audio
+
+      - name: Preparar EXE, manifesto e configuração offline
+        shell: pwsh
+        env:
+          PREVIEW_SHA: ${{ steps.alvo.outputs.sha }}
+          PREVIEW_SHORT: ${{ steps.alvo.outputs.curto }}
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'techcraft-previa'
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          $nome = "techcraft-previa-$env:PREVIEW_SHORT.exe"
+          $caminho = Join-Path $dir $nome
+          Copy-Item -LiteralPath 'jogo/target/release/jogo-voxel-david.exe' -Destination $caminho
+          'off' | Set-Content -Encoding ascii (Join-Path $dir 'atualizador.txt')
+          @(
+            '@echo off'
+            'cd /d "%~dp0"'
+            'set "TECHCRAFT_UPDATE_URL=off"'
+            'if not exist "Teste-Gelo-38905d8" mkdir "Teste-Gelo-38905d8"'
+            ('copy /y "{0}" "Teste-Gelo-38905d8\{0}" >nul || exit /b 1' -f $nome)
+            'copy /y "atualizador.txt" "Teste-Gelo-38905d8\atualizador.txt" >nul || exit /b 1'
+            'cd /d "%~dp0Teste-Gelo-38905d8"'
+            ('".\{0}"' -f $nome)
+            'if errorlevel 1 pause'
+          ) | Set-Content -Encoding ascii (Join-Path $dir 'Iniciar-teste-do-gelo.cmd')
+          $exe = Get-Item -LiteralPath $caminho
+          [ordered]@{
+            tipo = 'previa-gelo'
+            features = 'render,audio'
+            modo = 'gelo continuo em chunks novos; rios e saves preservados'
+            mundos = 'Teste-Gelo-38905d8/mundos'
+            atualizador = 'off'
+            commit = $env:PREVIEW_SHA
+            arquivo = $exe.Name
+            sha256 = (Get-FileHash -LiteralPath $caminho -Algorithm SHA256).Hash.ToLowerInvariant()
+            size = $exe.Length
+            instrucoes = 'Extraia em pasta separada do jogo, sem copiar saves. Use Iniciar-teste-do-gelo.cmd e crie um mundo descartavel.'
+          } | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $dir 'previa-manifesto.json')
+
+      - name: Guardar artefato por sete dias (sem tag ou release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: techcraft-previa-gelo-${{ steps.alvo.outputs.sha }}
+          path: |
+            ${{ runner.temp }}/techcraft-previa/techcraft-previa-${{ steps.alvo.outputs.curto }}.exe
+            ${{ runner.temp }}/techcraft-previa/previa-manifesto.json
+            ${{ runner.temp }}/techcraft-previa/atualizador.txt
+            ${{ runner.temp }}/techcraft-previa/Iniciar-teste-do-gelo.cmd
+          retention-days: 7
+          if-no-files-found: error
