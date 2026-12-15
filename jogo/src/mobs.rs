@@ -404,6 +404,8 @@ pub enum MobState {
     Flee,
     /// Animal comum atraído por alimento; não equivale a alimentação.
     FollowFood,
+    /// Segue o par escolhido no último passo fixo de reprodução.
+    Courtship,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -432,6 +434,8 @@ pub struct Mob {
     /// Estado de reprodução do curral, separado da fauna experimental.
     pub(crate) breeding: crate::breeding::AnimalAge,
     pub(crate) farm_kept: bool,
+    /// Destino transitório publicado pelo scheduler, não escrito no save.
+    pub(crate) courtship_target: Option<Vec3>,
     /// Segundos ativos até o próximo ovo; não avança em mobs congelados.
     egg_left_secs: f64,
     /// Fase da animação de andar (pernas), avança com o movimento.
@@ -471,6 +475,7 @@ impl Mob {
             age: 0.0,
             breeding: crate::breeding::AnimalAge::Adult,
             farm_kept: false,
+            courtship_target: None,
             egg_left_secs: if kind == MobKind::Chicken { chicken_egg_delay(seed) } else { 0.0 },
             walk_phase: 0.0,
             villager: None,
@@ -1015,7 +1020,19 @@ pub fn update_mobs_weather_with_food(
 
         let to_player = player_pos - mob.pos;
         let dist_player = to_player.length();
-        let follow_food = held_food.is_some_and(|item| {
+        let courtship = mob.courtship_target.filter(|&target| {
+            let delta = target - mob.pos;
+            matches!(mob.breeding, crate::breeding::AnimalAge::InLove { .. })
+                && mob.eco_id.is_none()
+                && mob.health.is_finite()
+                && mob.hurt_timer <= 0.0
+                && dist_player <= 80.0
+                && delta.y.abs() <= crate::breeding::COURT_APPROACH_MAX_DY
+                && delta.dot(delta) <= crate::breeding::COURT_APPROACH_RANGE.powi(2)
+                && world.is_resident(mob.pos.block_pos())
+                && world.is_resident(target.block_pos())
+        });
+        let follow_food = courtship.is_none() && held_food.is_some_and(|item| {
             mob.eco_id.is_none()
                 && mob.health.is_finite()
                 && mob.hurt_timer <= 0.0
@@ -1025,7 +1042,9 @@ pub fn update_mobs_weather_with_food(
                 && crate::breeding::accepts_food(mob.kind, item)
                 && world.is_resident(mob.pos.block_pos())
         });
-        if mob.state == MobState::FollowFood && !follow_food {
+        if (mob.state == MobState::FollowFood && !follow_food)
+            || (mob.state == MobState::Courtship && courtship.is_none())
+        {
             mob.state = MobState::Idle;
             mob.think_timer = 0.5;
             // Momentum de seguir não vira perseguição residual. Dano
@@ -1087,7 +1106,20 @@ pub fn update_mobs_weather_with_food(
         // Alvo de golpe mob→mob decidido neste passo.
         let mut strike: Option<(u64, Vec3)> = None;
 
-        if follow_food {
+        if let Some(target) = courtship {
+            mob.state = MobState::Courtship;
+            let (dir, horizontal) = toward(mob.pos, target);
+            if horizontal > 0.001 {
+                mob.yaw = (-dir.x).atan2(-dir.z);
+            }
+            if horizontal > crate::breeding::COURT_STOP_DISTANCE {
+                wish = dir;
+                speed_scale = 0.85;
+            } else {
+                mob.vel.x = 0.0;
+                mob.vel.z = 0.0;
+            }
+        } else if follow_food {
             mob.state = MobState::FollowFood;
             let (dir, horizontal) = toward(mob.pos, player_pos);
             if horizontal > 0.001 {
@@ -1480,7 +1512,7 @@ pub fn update_mobs_weather_with_food(
         mob.vel = vel;
         // Durante a atração não pule uma barreira ao bater nela: use a
         // física existente para degraus e aguarde passagem desobstruída.
-        if hit_wall && on_ground && wish.length() > 0.0 && !follow_food {
+        if hit_wall && on_ground && wish.length() > 0.0 && !follow_food && courtship.is_none() {
             // Aldeão/golem abre porta fechada no caminho em vez de pular
             // contra ela (a casca alterna o bloco).
             let front = (mob.pos + wish * 0.9).block_pos();
