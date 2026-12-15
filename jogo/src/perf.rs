@@ -471,6 +471,8 @@ pub struct DebugInfo {
     pub quads_drawn: usize,
     pub mesh_queue: usize,
     pub mesh_in_flight: usize,
+    /// Backlog do relight orçado do fluido (unidades chunk-fase).
+    pub fluid_light_backlog: usize,
     pub position: [f32; 3],
     pub chunk: [i32; 2],
     pub biome: String,
@@ -510,6 +512,101 @@ pub struct DebugInfo {
     pub ecossistema: String,
 }
 
+/// Parâmetros visuais ao submergir. Reusa o passe de névoa do
+/// mundo: sem textura, sobreposição, geometria ou buffer adicional.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WaterViewFog {
+    pub color: [f32; 3],
+    pub start: f32,
+    pub end: f32,
+}
+
+impl WaterViewFog {
+    pub fn from_light(sky: u8, block: u8, daylight: f32, night_vision: bool) -> Self {
+        let sun = (sky.min(15) as f32 / 15.0) * daylight.clamp(0.0, 1.0);
+        let lamp = (block.min(15) as f32 / 15.0) * 0.55;
+        let mut visibility = sun.max(lamp);
+        if night_vision {
+            visibility = visibility.max(0.8);
+        }
+        let brightness = 0.32 + visibility * 0.68;
+        Self {
+            color: [0.035 * brightness, 0.18 * brightness, 0.34 * brightness],
+            start: 0.25,
+            end: 13.0 + 17.0 * visibility,
+        }
+    }
+}
+
+/// A lista de candidatos é determinística por seed e região, enquanto
+/// a distância continua sendo recalculada em cada bloco da câmera.
+#[derive(Default)]
+pub struct F3SpatialCache {
+    structures_key: Option<(u64, (i32, i32))>,
+    structures: Vec<(crate::structures::StructureKind, crate::math::IVec3)>,
+    villages_key: Option<(u64, (i32, i32))>,
+    villages: Vec<crate::math::IVec3>,
+}
+
+impl F3SpatialCache {
+    pub fn structure(&mut self, seed: u64, x: i32, z: i32)
+        -> Option<(crate::structures::StructureKind, crate::math::IVec3, f32)> {
+        use crate::structures::{region_of, structure_center, StructureKind};
+        let (rx, rz) = region_of(x, z);
+        let key = Some((seed, (rx, rz)));
+        if self.structures_key != key {
+            self.structures_key = key;
+            self.structures.clear();
+            for dz in -3..=3 {
+                for dx in -3..=3 {
+                    for kind in [StructureKind::DesertTemple, StructureKind::Shipwreck] {
+                        if let Some(center) = structure_center(seed, (rx + dx, rz + dz), kind) {
+                            self.structures.push((kind, center));
+                        }
+                    }
+                }
+            }
+        }
+        let mut best = None;
+        for &(kind, center) in &self.structures {
+            let dx = (center.x - x) as f32;
+            let dz = (center.z - z) as f32;
+            let dist = (dx * dx + dz * dz).sqrt();
+            if best.is_none_or(|(_, _, d)| dist < d) {
+                best = Some((kind, center, dist));
+            }
+        }
+        best
+    }
+
+    pub fn village(&mut self, seed: u64, x: i32, z: i32) -> Option<(crate::math::IVec3, f32)> {
+        use crate::village::{region_of, village_center};
+        let (rx, rz) = region_of(x, z);
+        let key = Some((seed, (rx, rz)));
+        if self.villages_key != key {
+            self.villages_key = key;
+            self.villages.clear();
+            for dz in -4..=4 {
+                for dx in -4..=4 {
+                    if let Some(center) = village_center(seed, (rx + dx, rz + dz)) {
+                        self.villages.push(center);
+                    }
+                }
+            }
+        }
+        let mut best = None;
+        for &center in &self.villages {
+            let dx = (center.x - x) as f32;
+            let dz = (center.z - z) as f32;
+            let dist = (dx * dx + dz * dz).sqrt();
+            if best.is_none_or(|(_, d)| dist < d) {
+                best = Some((center, dist));
+            }
+        }
+        best
+    }
+}
+
 impl DebugInfo {
     /// Linhas de texto da tela F3 (maiúsculas, fonte bitmap 3x5 do HUD).
     pub fn lines(&self) -> Vec<String> {
@@ -523,7 +620,10 @@ impl DebugInfo {
                 "SECOES {}/{}  QUADS {}",
                 self.sections_drawn, self.sections_total, self.quads_drawn
             ),
-            format!("MESH FILA {}  EM VOO {}", self.mesh_queue, self.mesh_in_flight),
+            format!(
+                "MESH FILA {}  EM VOO {}  LUZ FLUIDO FILA {}",
+                self.mesh_queue, self.mesh_in_flight, self.fluid_light_backlog
+            ),
             format!(
                 "SOMBRA {} SECOES {} QUADS  HUD {} ENT {}",
                 self.shadow_sections, self.shadow_quads, self.hud_vertices, self.entity_vertices

@@ -987,7 +987,13 @@ pub fn generate_chunk(seed: u64, pos: ChunkPos) -> Chunk {
                     && hash2(seed ^ 0x54A0, wx, wz) % 5 != 0
                 {
                     chunk.set(lx, h + 1, lz, SNOW_LAYER);
-                } else if h < SEA_LEVEL && hash2(seed ^ 0x1CE0, wx, wz) % 4 != 0 {
+                } else if h < SEA_LEVEL
+                    && chunk.get(lx, SEA_LEVEL, lz) == WATER
+                    && chunk.get(lx, SEA_LEVEL + 1, lz).is_air()
+                {
+                    // O campo climático já é contínuo. Sortear gelo por
+                    // voxel furava a placa fria; só congela a superfície
+                    // existente, nunca coloca gelo no ar ou sob a água.
                     chunk.set(lx, SEA_LEVEL, lz, ICE);
                 }
             }

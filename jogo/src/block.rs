@@ -563,6 +563,14 @@ pub fn is_cross_plant(id: BlockId) -> bool {
         || id == SUGAR_CANE
         || id == INFERNAL_FUNGUS
 }
+
+/// Planta que a água corrente quebra ao entrar na célula, como no
+/// vanilla (não é waterloggable): arbusto seco, grama alta, flor,
+/// trigo/cenoura/caule de melancia/verruga, muda, cana e fungo.
+/// Folha/tronco/cacto/melancia são sólidos ou waterloggables: ficam.
+pub fn water_breaks_plant(id: BlockId) -> bool {
+    is_cross_plant(id)
+}
 /// Folha de qualquer árvore (drop de muda/maçã e tint de bioma).
 pub fn is_leaves(id: BlockId) -> bool {
     id == LEAVES || id == SPRUCE_LEAVES || id == JUNGLE_LEAVES || id == ACACIA_LEAVES
