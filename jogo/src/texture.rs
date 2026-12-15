@@ -366,9 +366,12 @@ pub const VARIANT_TILES: &[u16] = &[
 pub const VARIANT_BASE: u32 = TILE_BASE_COUNT;
 /// Total de camadas do atlas (tiles-base + 3 variantes por tile da lista).
 pub const TILE_COUNT: u32 = TILE_BASE_COUNT + VARIANT_TILES.len() as u32 * 3;
-/// Total de camadas do atlas: tiles/variantes + folhas de entidade
-/// (mob_model::EntitySheet, uma camada 64×64 por folha).
-pub const ATLAS_LAYERS: u32 = TILE_COUNT + crate::mob_model::ENTITY_SHEET_COUNT;
+/// Sprite de efeito após os tiles e todas as folhas de entidade.
+/// Não desloca índices nem variantes anteriores.
+pub const TILE_HEART_PARTICLE: u16 =
+    (TILE_COUNT + crate::mob_model::ENTITY_SHEET_COUNT) as u16;
+/// Atlas: tiles/variantes, folhas de entidade e sprite de efeito.
+pub const ATLAS_LAYERS: u32 = TILE_HEART_PARTICLE as u32 + 1;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -3824,7 +3827,42 @@ pub fn generate_atlas() -> Vec<u8> {
     for sheet in crate::mob_model::EntitySheet::ALL {
         out.extend_from_slice(&crate::mob_model::procedural_sheet(sheet));
     }
+    append_procedural_heart(&mut out);
     out
+}
+
+/// Textura própria de 16x16, ampliada com nearest em coordenadas inteiras.
+fn append_procedural_heart(out: &mut Vec<u8>) {
+    const ART: [&[u8; 16]; 16] = [
+        b"................",
+        b"..####....####..",
+        b".#++++#..#RRRR#.",
+        b"#++RRRR##RRRRRr#",
+        b"#+RRRRRRRRRRRrr#",
+        b"#RRRRRRRRRRRRrr#",
+        b".#RRRRRRRRRRrr#.",
+        b"..#RRRRRRRRrr#..",
+        b"...#RRRRRRrr#...",
+        b"....#RRRRrr#....",
+        b".....#RRrr#.....",
+        b"......#rr#......",
+        b".......##.......",
+        b"................",
+        b"................",
+        b"................",
+    ];
+    for y in 0..TILE_SIZE as usize {
+        for x in 0..TILE_SIZE as usize {
+            let px = match ART[y * 16 / TILE_SIZE as usize][x * 16 / TILE_SIZE as usize] {
+                b'#' => [96, 17, 44, 255],
+                b'+' => [255, 164, 168, 255],
+                b'R' => [233, 48, 77, 255],
+                b'r' => [182, 30, 62, 255],
+                _ => [0, 0, 0, 0],
+            };
+            out.extend_from_slice(&px);
+        }
+    }
 }
 
 /// Um nível de mipmap de um tile (média 2×2 do nível anterior).

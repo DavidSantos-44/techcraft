@@ -97,6 +97,21 @@ pub fn feed(mob: &mut Mob, item: ItemId, now: u64) -> bool {
     true
 }
 
+/// Mesmo feed de jogo; esta rota acrescenta feedback só após o aceite.
+pub fn feed_with_hearts(
+    mob: &mut Mob,
+    item: ItemId,
+    now: u64,
+    particles: &mut crate::anim::ParticleSystem,
+) -> bool {
+    if !feed(mob, item, now) {
+        return false;
+    }
+    let center = mob.pos + Vec3::new(0.0, mob.def().height + 0.16, 0.0);
+    particles.burst_hearts(center, crate::anim::HeartBurst::Fed);
+    true
+}
+
 fn center(mob: &Mob) -> Vec3 {
     mob.pos + Vec3::new(0.0, mob.def().height * 0.5, 0.0)
 }
@@ -214,7 +229,7 @@ pub fn tick(mobs: &mut Vec<Mob>, world: &World, now: u64) -> usize {
             grid.push(i, mob.pos);
         }
     }
-    birth_at_contact(mobs, world, now, &grid, kept)
+    birth_at_contact(mobs, world, now, &grid, kept, &mut |_| {})
 }
 
 fn birth_at_contact(
@@ -223,6 +238,7 @@ fn birth_at_contact(
     now: u64,
     grid: &LoveGrid,
     kept: usize,
+    on_birth: &mut impl FnMut(Vec3),
 ) -> usize {
     let mut births = 0;
     let capacity = crate::farm_save::CAP.saturating_sub(kept);
@@ -270,8 +286,10 @@ fn birth_at_contact(
         mobs[j].breeding = cooldown;
         mobs[i].courtship_target = None;
         mobs[j].courtship_target = None;
+        let event_pos = baby.pos + Vec3::new(0.0, baby.def().height + 0.18, 0.0);
         mobs.push(baby);
         births += 1;
+        on_birth(event_pos);
     }
     births
 }
@@ -316,6 +334,18 @@ fn steer_courtship(mobs: &mut [Mob], grid: &LoveGrid) {
 /// Active-dimension scheduler. No index lookup/allocations if no animal
 /// is in love. Takes no renderer context and never steers ordinary fauna.
 pub fn advance(mobs: &mut Vec<Mob>, world: &World, now: u64, pairing_enabled: bool) -> bool {
+    advance_with_births(mobs, world, now, pairing_enabled, |_| {})
+}
+
+/// Emite uma posição acima de cada cria efetivamente anexada. A chamada
+/// é síncrona, sem fila especial/adicional e após travar os pais.
+pub fn advance_with_births(
+    mobs: &mut Vec<Mob>,
+    world: &World,
+    now: u64,
+    pairing_enabled: bool,
+    mut on_birth: impl FnMut(Vec3),
+) -> bool {
     let mut active = false;
     let mut grid = LoveGrid::default();
     let mut kept = 0;
@@ -329,7 +359,7 @@ pub fn advance(mobs: &mut Vec<Mob>, world: &World, now: u64, pairing_enabled: bo
         }
     }
     if grid.indices.len() >= 2 && kept < crate::farm_save::CAP {
-        let births = birth_at_contact(mobs, world, now, &grid, kept);
+        let births = birth_at_contact(mobs, world, now, &grid, kept, &mut on_birth);
         if kept + births < crate::farm_save::CAP {
             steer_courtship(mobs, &grid);
         }

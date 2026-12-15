@@ -569,6 +569,7 @@ impl App {
     fn new_game(&mut self, seed: u64, mode: GameMode, (spawn_x, spawn_y, spawn_z): (i32, i32, i32)) {
         self.base_seed = seed;
         self.world = World::new(seed);
+        self.particles.clear();
         // Âncoras de copa do mundo anterior não emitem no novo.
         self.amb_copas.clear();
         self.inactive = vec![
