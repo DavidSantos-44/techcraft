@@ -565,6 +565,30 @@ pub fn is_trapdoor(id: BlockId) -> bool {
     trapdoor_info(id).is_some()
 }
 
+/// Caixa local da folha, compartilhada pela colisão e seleção.
+pub fn trapdoor_bounds(id: BlockId) -> Option<([f32; 3], [f32; 3])> {
+    let (top, open, facing) = trapdoor_info(id)?;
+    let t = 3.0 / 16.0;
+    if !open {
+        return Some(if top {
+            ([0.0, 1.0 - t, 0.0], [1.0, 1.0, 1.0])
+        } else {
+            ([0.0, 0.0, 0.0], [1.0, t, 1.0])
+        });
+    }
+    let (dx, dz) = facing_offset(facing);
+    Some(if dz < 0 {
+        ([0.0, 0.0, 0.0], [1.0, 1.0, t])
+    } else if dz > 0 {
+        ([0.0, 0.0, 1.0 - t], [1.0, 1.0, 1.0])
+    } else if dx > 0 {
+        ([1.0 - t, 0.0, 0.0], [1.0, 1.0, 1.0])
+    } else {
+        ([0.0, 0.0, 0.0], [t, 1.0, 1.0])
+    })
+}
+
+
 pub fn is_lantern(id: BlockId) -> bool {
     id == LANTERN || id == LANTERN_HANGING
 }
@@ -1435,28 +1459,8 @@ pub fn shape_boxes(id: BlockId) -> Vec<([f32; 3], [f32; 3])> {
         }
         return boxes;
     }
-    if let Some((top, open, facing)) = trapdoor_info(id) {
-        // Alçapão fino (3/16): fechado deita na metade dele;
-        // aberto fica em pé na borda da dobradiça.
-        if !open {
-            return if top {
-                vec![([0.0, 0.8125, 0.0], [1.0, 1.0, 1.0])]
-            } else {
-                vec![([0.0, 0.0, 0.0], [1.0, 0.1875, 1.0])]
-            };
-        }
-        let t = 0.1875;
-        let (dx, dz) = facing_offset(facing);
-        let (min, max) = if dz < 0 {
-            ([0.0, 0.0, 0.0], [1.0, 1.0, t])
-        } else if dz > 0 {
-            ([0.0, 0.0, 1.0 - t], [1.0, 1.0, 1.0])
-        } else if dx > 0 {
-            ([1.0 - t, 0.0, 0.0], [1.0, 1.0, 1.0])
-        } else {
-            ([0.0, 0.0, 0.0], [t, 1.0, 1.0])
-        };
-        return vec![(min, max)];
+    if let Some(bounds) = trapdoor_bounds(id) {
+        return vec![bounds];
     }
     if id == LANTERN {
         return vec![([0.3125, 0.0, 0.3125], [0.6875, 0.625, 0.6875])];

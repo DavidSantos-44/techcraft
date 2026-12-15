@@ -17,6 +17,7 @@ pub const SNEAK_SPEED: f32 = 1.3;
 pub const FLY_SPEED: f32 = 11.0;
 pub const LADDER_UP_SPEED: f32 = 4.0;
 pub const LADDER_DOWN_SPEED: f32 = 3.0;
+const STEP_HEIGHT: f32 = 0.6;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Player {
@@ -301,7 +302,12 @@ impl Player {
             }
         }
 
-        let delta = self.vel * dt;
+        let mut delta = self.vel * dt;
+        if self.sneaking && self.on_ground && can_climb && ladder.is_none()
+            && delta.y <= 0.0 && (delta.x != 0.0 || delta.z != 0.0)
+        {
+            keep_sneaking_on_support(world, self.aabb(), &mut delta);
+        }
         self.on_ground = false;
         self.move_axis(world, 0, delta.x);
         self.move_axis(world, 2, delta.z);
@@ -361,7 +367,7 @@ impl Player {
                         // (pés a ~1,0, topo a 0,5) subia na cerca.
                         if axis != 1
                             && shape.max.y - shape.min.y <= 1.0 + 1e-4
-                            && shape.max.y - self.pos.y <= 0.6 + 1e-4
+                            && shape.max.y - self.pos.y <= STEP_HEIGHT + 1e-4
                         {
                             let lifted = Aabb {
                                 min: Vec3::new(bb.min.x, shape.max.y, bb.min.z),
@@ -397,6 +403,70 @@ impl Player {
             }
         }
     }
+}
+
+/// Reduz só o avanço sem apoio: o eixo paralelo à borda continua
+/// deslizando. A diagonal também precisa de apoio, não só os dois eixos.
+fn keep_sneaking_on_support(world: &World, player: Aabb, delta: &mut Vec3) {
+    fn trim(amount: f32) -> f32 {
+        const INCREMENT: f32 = 0.05;
+        amount.signum() * (amount.abs() - INCREMENT).max(0.0)
+    }
+
+    while delta.x != 0.0 && !has_sneak_support(world, player, delta.x, 0.0) {
+        delta.x = trim(delta.x);
+    }
+    while delta.z != 0.0 && !has_sneak_support(world, player, 0.0, delta.z) {
+        delta.z = trim(delta.z);
+    }
+    while delta.x != 0.0 && delta.z != 0.0
+        && !has_sneak_support(world, player, delta.x, delta.z)
+    {
+        delta.x = trim(delta.x);
+        delta.z = trim(delta.z);
+    }
+}
+
+/// A descida de um degrau baixo continua possível. Só interessa o
+/// apoio sob os pés, não um sólido encostando no corpo pela lateral.
+fn has_sneak_support(world: &World, player: Aabb, dx: f32, dz: f32) -> bool {
+    use crate::block::{is_fence_gate, is_full_cube, COBBLESTONE_WALL, OAK_FENCE};
+
+    const EPS: f32 = 1e-4;
+    let feet = player.min.y;
+    let footprint = Aabb {
+        min: player.min + Vec3::new(dx, -STEP_HEIGHT - EPS, dz),
+        max: Vec3::new(player.max.x + dx, feet + EPS, player.max.z + dz),
+    };
+    let lo = footprint.min.block_pos();
+    let hi = (footprint.max - Vec3::new(EPS, EPS, EPS)).block_pos();
+    let supports = |shape: Aabb| shape.max.y <= feet + EPS && footprint.intersects(shape);
+    for y in lo.y..=hi.y {
+        for z in lo.z..=hi.z {
+            for x in lo.x..=hi.x {
+                let cell = IVec3::new(x, y, z);
+                let id = world.get_block(cell);
+                if world.registry.get(id).solid && is_full_cube(id) {
+                    if supports(Aabb::block(cell)) {
+                        return true;
+                    }
+                    continue;
+                }
+                // A extensão alta de cerca/muro/portão pode entrar
+                // na menor camada que amostramos sem ser vista abaixo.
+                let extends_from_below = y == lo.y && {
+                    let below = world.get_block(cell + IVec3::new(0, -1, 0));
+                    below == OAK_FENCE || below == COBBLESTONE_WALL || is_fence_gate(below)
+                };
+                if (world.registry.get(id).solid || extends_from_below)
+                    && world.collision_boxes(cell).into_iter().any(supports)
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }
 
 /// A caixa intersecta alguma forma sólida do mundo?

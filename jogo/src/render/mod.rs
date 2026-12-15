@@ -156,7 +156,7 @@ use crate::hud::{
 use crate::math::{Aabb, IVec3, Vec3};
 use crate::meshing::{affected_chunks, Mesh};
 use crate::physics::Player;
-use crate::raycast::raycast;
+use crate::raycast::{raycast, raycast_selection};
 use crate::save;
 use crate::sky::DayCycle;
 use crate::streaming::{ChunkStreamer, FrameBudget, StreamConfig, StreamQueue, StreamScheduler};
@@ -3202,7 +3202,7 @@ impl App {
             self.breaking.reset();
             return;
         }
-        let Some(hit) = raycast(&self.world, self.player.eye(), self.player.look_dir(), 6.0)
+        let Some(hit) = raycast_selection(&self.world, self.player.eye(), self.player.look_dir(), 6.0)
         else {
             self.breaking.reset();
             return;
@@ -3837,6 +3837,15 @@ impl App {
                 }
             }
         }
+        // Entidades acima e recipientes abaixo conservam a mira
+        // anterior. Só refina o raio de seleção se ele terminou na
+        // célula do alçapão; o caso normal não faz um segundo DDA.
+        let hit = if hit.is_some_and(|h| crate::block::is_trapdoor(h.id))
+            && !matches!(self.held_stack().map(|s| s.item),
+                Some(ITEM_BUCKET | ITEM_WATER_BUCKET | ITEM_LAVA_BUCKET | crate::item::ITEM_COD_BUCKET
+                    | ITEM_GLASS_BOTTLE | crate::item::ITEM_WATER_BOTTLE)) {
+            raycast_selection(&self.world, eye, dir, 6.0)
+        } else { hit };
         if let Some(hit) = hit {
             if initial_click && !sneaking && crate::campfire::is_campfire(hit.id)
                 && self.use_campfire(hit.block) { return; }
@@ -11112,5 +11121,78 @@ mod tests_comparador_clique {
         step(&mut app,1);
         assert_eq!(comparator_state(app.world.get_block(COMP)).unwrap().output,10,"vence no prazo original");
         assert!(out(&app));
+    }
+}
+
+#[cfg(test)]
+mod tests_mira_alcapao {
+    use super::*;
+    use crate::block::{trapdoor_block,trapdoor_info,AIR,STONE,WATER};
+    const PANEL:IVec3=IVec3::new(8,81,8);
+    const BEHIND:IVec3=IVec3::new(8,81,7);
+    fn focus(app:&mut App,top:bool,open:bool,x:f32,y:f32,back:BlockId) {
+        app.close_ui();
+        app.world=World::new(67);
+        app.survival=SurvivalState::new();
+        app.keys.clear();
+        app.world.set_block_quiet(PANEL+IVec3::new(0,-1,0),STONE);
+        app.world.set_block_quiet(PANEL,trapdoor_block(top,open,3));
+        app.world.set_block_quiet(BEHIND,back);
+        app.player=Player::new(Vec3::new(x,y,11.5));
+    }
+    #[test]
+    fn clique_real_no_vao_alcanca_bau_sem_mexer_no_alcapao() {
+        let mut app=App::build(AudioEngine::silent_for_test);
+        for (top,open) in [(false,false),(true,false),(false,true),(true,true)] {
+            focus(&mut app,top,open,8.5,80.0,CHEST); // y do olho 81,62.
+            app.use_right(true);
+            assert_eq!(app.chest_open,Some(BEHIND));
+            assert_eq!(trapdoor_info(app.world.get_block(PANEL)),Some((top,open,3)));
+        }
+    }
+    #[test]
+    fn clique_real_na_placa_material_aciona_so_alcapao() {
+        let mut app=App::build(AudioEngine::silent_for_test);
+        for (top,open,x,y) in [(false,false,8.5,79.5),(true,false,8.5,80.3),(false,true,8.1,80.0)] {
+            focus(&mut app,top,open,x,y,CHEST);
+            app.use_right(true);
+            assert_eq!(app.chest_open,None);
+            assert_eq!(trapdoor_info(app.world.get_block(PANEL)),Some((top,!open,3)));
+        }
+        focus(&mut app,false,false,8.5,80.0,AIR);
+        app.use_right(true);
+        assert_eq!(trapdoor_info(app.world.get_block(PANEL)),Some((false,false,3)));
+    }
+
+    #[test]
+    fn normal_da_face_interna_coloca_no_voxel_certo_um_item() {
+        let mut app=App::build(AudioEngine::silent_for_test);
+        focus(&mut app,false,false,8.5,80.1,AIR);
+        app.player.pos.z=8.5;
+        app.player.pitch=-std::f32::consts::FRAC_PI_2;
+        app.keys.insert(KeyCode::ControlLeft);
+        app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,crate::item::ITEM_STONE,2));
+        app.use_right(true);
+        assert_eq!(app.world.get_block(PANEL+IVec3::new(0,1,0)),STONE);
+        assert_eq!(app.held_stack().unwrap().count,1);
+        assert_eq!(trapdoor_info(app.world.get_block(PANEL)),Some((false,false,3)));
+    }
+    #[test]
+    fn alvo_de_rachadura_usa_mesma_selecao_e_balde_mantem_mira_legada() {
+        let mut app=App::build(AudioEngine::silent_for_test);
+        focus(&mut app,false,false,8.5,80.0,CHEST);
+        app.grabbed=true;
+        app.mouse_left=true;
+        app.break_tick(0.05);
+        assert_eq!(app.breaking.target,Some(BEHIND));
+        assert!(app.breaking.progress>0.);
+        app.mouse_left=false;
+
+        focus(&mut app,false,false,8.5,80.0,STONE);
+        app.keys.insert(KeyCode::ControlLeft);
+        app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_WATER_BUCKET,1));
+        app.use_right(true);
+        assert_eq!(app.world.get_block(PANEL+IVec3::new(0,0,1)),WATER);
+        assert_eq!(trapdoor_info(app.world.get_block(PANEL)),Some((false,false,3)));
     }
 }
