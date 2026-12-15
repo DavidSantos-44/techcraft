@@ -813,6 +813,14 @@ impl App {
             &mut self.survival, &mut self.craft_grid, &mut self.cpu_grid,
             &mut self.cursor_stack, death_pos,
         ));
+        let enchanting_stacks = self.take_enchant_menu_stacks();
+        self.drops.extend(enchanting_stacks.into_iter().flatten().map(|stack| {
+            let mut drop = DroppedItem::new(
+                stack, death_pos + Vec3::new(0.0, 0.5, 0.0), Vec3::new(0.0, 2.0, 0.0),
+            );
+            drop.pickup_delay = 1.0;
+            drop
+        }));
         self.death_message = format!(
             "Nível {} - seus itens ficaram onde você caiu",
             self.survival.experience.level

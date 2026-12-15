@@ -5336,7 +5336,24 @@ impl App {
         }
     }
 
-    /// Fecha a tela devolvendo grade e cursor ao inventário (o que não
+    fn take_enchant_menu_stacks(&mut self) -> [Option<ItemStack>; 2] {
+        // Só a sessão ativa: estados de mesas legadas ainda não
+        // abertas continuam disponíveis no mundo original.
+        let state = self.enchant_open.take()
+            .and_then(|pos| self.enchanting.remove(&pos))
+            .unwrap_or_default();
+        [state.item, state.lapis]
+    }
+
+    fn close_ui_key(&mut self, key: KeyCode) -> bool {
+        if !self.ui_open || !matches!(key, KeyCode::KeyE | KeyCode::Escape) {
+            return false;
+        }
+        self.close_ui();
+        true
+    }
+
+    /// Fecha a tela devolvendo grade, cursor e os slots temporários da mesa ao inventário (o que não
     /// couber cai no chão, para nunca sumir item) e RECAPTURA o
     /// ponteiro se a volta é para o jogo: fechar inventário/baú/
     /// fornalha/comércio/painel (E, Esc ou fechamento automático)
@@ -5354,7 +5371,7 @@ impl App {
         self.jump_double_tap.reset();
         self.furnace_open = None;
         self.chest_open = None;
-        self.enchant_open = None;
+        let enchanting_stacks = self.take_enchant_menu_stacks();
         self.anvil_open = None;
         self.brewing_open = None;
         self.machine_open = None;
@@ -5364,7 +5381,7 @@ impl App {
         let returned = crate::crafting::take_menu_stacks(
             &mut self.craft_grid, &mut self.cpu_grid, &mut self.cursor_stack,
         );
-        for stack in returned {
+        for stack in returned.into_iter().chain(enchanting_stacks.into_iter().flatten()) {
             if let Some(leftover) = self.survival.inventory.add(stack, &self.items) {
                 self.drop_stack(leftover, 0.0);
             }
@@ -6167,6 +6184,11 @@ impl App {
     fn swap_to_dimension(&mut self, target: Dimension) {
         if self.world.dimension == target {
             return;
+        }
+        // O endereço da sessão pertence à dimensão de origem, não
+        // a uma eventual mesa legada nas mesmas coordenadas no destino.
+        if self.enchant_open.is_some() {
+            self.close_ui();
         }
         self.furnace_clock.reset();
         self.bow_draw.cancel();
@@ -9797,23 +9819,14 @@ impl ApplicationHandler for App {
                                 return;
                             }
                             match code {
+                                KeyCode::Escape | KeyCode::KeyE if self.close_ui_key(code) => {}
                                 KeyCode::Escape => {
-                                    if self.ui_open {
-                                        self.close_ui();
-                                    } else {
-                                        // Pausa de verdade: update para,
-                                        // mundo/mobs/clima congelam.
-                                        self.set_grab(false);
-                                        self.goto(ShellScreen::Paused);
-                                    }
+                                    // Pausa de verdade: update para,
+                                    // mundo/mobs/clima congelam.
+                                    self.set_grab(false);
+                                    self.goto(ShellScreen::Paused);
                                 }
-                                KeyCode::KeyE => {
-                                    if self.ui_open {
-                                        self.close_ui();
-                                    } else {
-                                        self.open_ui(2, 2);
-                                    }
-                                }
+                                KeyCode::KeyE => self.open_ui(2, 2),
                                 KeyCode::KeyG => self.toggle_mode(),
                                 KeyCode::KeyQ => self.drop_key(),
                                 KeyCode::KeyR => {
@@ -11632,6 +11645,251 @@ mod tests_q_estoque {
         assert!(app.survival.inventory.slots[0].is_none());
         assert_eq!(app.drops.len(),2);
         assert_eq!(app.drops[1].stack,log);
+    }
+
+}
+
+#[cfg(test)]
+mod tests_mesa_encanto {
+    use super::*;
+    use crate::item::{ItemId, ITEM_IRON_PICKAXE};
+    use crate::save::{PlayerSave, SaveExtras};
+
+    const TABLE: IVec3 = IVec3::new(8,81,8);
+    fn click(app: &mut App,(x0,y0,x1,y1): (f32,f32,f32,f32)) {
+        app.mouse_ndc=((x0+x1)*0.5,(y0+y1)*0.5);
+        app.ui_click(false);
+    }
+    fn new_app() -> App {
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.world=World::new(42);
+        app.survival=SurvivalState::new();
+        app
+    }
+    fn stack(app: &App,id: ItemId,n: u8) -> ItemStack { ItemStack::new(&app.items,id,n) }
+    fn face_station(app: &mut App) {
+        app.player=Player::new(Vec3::new(8.5,80.0,11.5));
+        app.use_right(true);
+        assert_eq!(app.enchant_open,Some(TABLE));
+    }
+    fn load_station(app: &mut App) {
+        let layout=enchant_layout(app.aspect());
+        click(app,layout.inventory[0]);
+        click(app,layout.item);
+        click(app,layout.inventory[1]);
+        click(app,layout.lapis);
+        assert!(app.cursor_stack.is_none());
+    }
+
+    #[test]
+    fn primeiro_encanto_por_clique_e_fechar_devolve_ferramenta_e_lapis() {
+        let mut app=new_app();
+        app.world.set_block_quiet(TABLE,ENCHANTING_TABLE);
+        app.survival.inventory.slots[0]=Some(stack(&app,ITEM_IRON_PICKAXE,1));
+        app.survival.inventory.slots[1]=Some(stack(&app,ITEM_LAPIS,5));
+        app.survival.experience.add(128);
+        face_station(&mut app);
+        load_station(&mut app);
+        let xp=app.survival.experience.level;
+        let layout=enchant_layout(app.aspect());
+        click(&mut app,layout.options[0]);
+        let state=app.enchanting[&TABLE];
+        let output=state.item.unwrap();
+        assert!(!output.enchants.is_empty(),"clique válido antes de fechar");
+        assert_eq!(state.lapis.unwrap().count,4);
+        assert_eq!(app.survival.experience.level,xp-1);
+        assert!(app.close_ui_key(KeyCode::KeyE));
+        assert!(app.survival.inventory.slots.contains(&Some(output)),
+            "sair pelo gesto normal não pode prender a ferramenta na mesa");
+        assert_eq!(app.survival.inventory.count_item(ITEM_LAPIS),4);
+        assert!(app.drops.is_empty());
+        face_station(&mut app);
+        assert_eq!(app.enchanting[&TABLE],EnchantingState::new());
+    }
+
+    #[test]
+    fn fechar_com_inventario_cheio_dropa_uma_vez_e_reabre_save_sem_duplicar() {
+        use crate::item::ITEM_STONE;
+        let mut app=new_app();
+        app.world.set_block(TABLE,ENCHANTING_TABLE);
+        app.survival.inventory.slots[0]=Some(stack(&app,ITEM_IRON_PICKAXE,1));
+        app.survival.inventory.slots[1]=Some(stack(&app,ITEM_LAPIS,5));
+        face_station(&mut app);
+        load_station(&mut app);
+        let filler=Some(stack(&app,ITEM_STONE,64));
+        app.survival.inventory.slots.fill(filler);
+        assert!(app.close_ui_key(KeyCode::Escape));
+        assert!(!app.close_ui_key(KeyCode::Escape));
+        assert_eq!(app.drops.len(),2);
+        assert!(!app.enchanting.contains_key(&TABLE));
+        app.world.set_drop_records(&app.drops,&app.items).unwrap();
+        let player=PlayerSave::new(app.player.pos,app.player.yaw,app.player.pitch,app.player.pos,
+            app.survival.clone());
+        let empty=std::collections::HashMap::new();
+        let furnaces=std::collections::HashMap::new();
+        let timers=std::collections::HashMap::new();
+        let anvils=std::collections::HashMap::new();
+        let extras=SaveExtras{furnaces:&furnaces,chests:&empty,button_timers:&timers,
+            enchanting:&app.enchanting,anvils:&anvils,tech:None,village:None,endgame:None,
+            structures:None,brewing:None,wither:None,beacons:None};
+        let bytes=crate::save::game_to_bytes_extras(&app.world,Some(&player),&extras);
+        let mut reopened=crate::save::game_from_bytes(&bytes).unwrap();
+        assert!(reopened.enchanting.is_empty());
+        let recovered=reopened.world.take_drop_records();
+        assert_eq!(recovered.len(),2);
+        assert_eq!(recovered.iter().map(|d|d.stack).collect::<Vec<_>>(),
+            app.drops.iter().map(|d|d.stack).collect::<Vec<_>>());
+        assert!(reopened.world.take_drop_records().is_empty());
+        assert!(reopened.player.unwrap().survival.inventory.slots.iter()
+            .flatten().all(|held| held.item==ITEM_STONE && held.count==64));
+    }
+
+    #[test]
+    fn abrir_outra_mesa_limpa_apenas_a_sessao_anterior() {
+        let mut app=new_app();
+        app.world.set_block(TABLE,ENCHANTING_TABLE);
+        app.survival.inventory.slots[0]=Some(stack(&app,ITEM_IRON_PICKAXE,1));
+        app.survival.inventory.slots[1]=Some(stack(&app,ITEM_LAPIS,5));
+        let other=TABLE+IVec3::new(1,0,0);
+        app.world.set_block(other,ENCHANTING_TABLE);
+        let legacy=EnchantingState{item:None,lapis:Some(stack(&app,ITEM_LAPIS,3))};
+        app.enchanting.insert(other,legacy);
+        face_station(&mut app);
+        load_station(&mut app);
+        app.open_enchant(other);
+        assert_eq!(app.enchant_open,Some(other));
+        assert_eq!(app.enchanting[&other],legacy);
+        assert!(!app.enchanting.contains_key(&TABLE));
+        assert_eq!(app.survival.inventory.count_item(ITEM_IRON_PICKAXE),1);
+        assert_eq!(app.survival.inventory.count_item(ITEM_LAPIS),5);
+        app.close_ui();
+        assert_eq!(app.survival.inventory.count_item(ITEM_LAPIS),8);
+        assert!(app.enchanting.is_empty());
+        assert!(app.drops.is_empty());
+    }
+
+
+    #[test]
+    fn sobrevive_mina_crafta_instala_e_encanta_sem_xp_injetado() {
+        use crate::block::{DIAMOND_ORE,LAPIS_ORE,OBSIDIAN};
+        use crate::item::{ITEM_BOOK,ITEM_DIAMOND,ITEM_DIAMOND_PICKAXE,ITEM_ENCHANTING_TABLE,
+            ITEM_LEATHER,ITEM_OBSIDIAN,ITEM_PAPER,ITEM_SUGAR_CANE};
+        let mut app=new_app();
+        let mine=|app:&mut App,id,slot|{
+            for x in 7..=9 {for z in 7..=12 {
+                app.world.set_block_quiet(IVec3::new(x,79,z),STONE);
+            }}
+            app.world.set_block_quiet(TABLE,id);
+            app.player=Player::new(Vec3::new(8.5,80.0,11.5));
+            app.survival.inventory.selected=slot;
+            app.grabbed=true;
+            app.mouse_left=true;
+            for _ in 0..700 {
+                if app.world.get_block(TABLE).is_air() {break;}
+                app.break_tick(0.05);
+            }
+            assert!(app.world.get_block(TABLE).is_air(),"quebrou {id:?}");
+            app.mouse_left=false;
+            app.player.pos=Vec3::new(8.5,80.0,8.5);
+            for _ in 0..100 {
+                update_drops(&mut app.drops,&app.world,app.player.pos,
+                    &mut app.survival.inventory,&app.items,0.05);
+                let xp=update_xp_orbs(&mut app.orbs,&app.world,app.player.pos,0.05);
+                app.survival.experience.add(xp);
+            }
+            assert!(app.drops.is_empty() && app.orbs.is_empty(),"coletou {id:?}");
+        };
+        let find=|app:&App,id| app.survival.inventory.slots.iter()
+            .position(|s|s.is_some_and(|s|s.item==id)).unwrap();
+        let craft=|app:&mut App,inputs:&[(usize,ItemId)],out,n|{
+            app.open_ui(3,3);
+            let layout=inventory_layout(app.aspect(),3,3);
+            for &(cell,id) in inputs {
+                let slot=find(app,id);
+                click(app,layout.inventory[slot]);
+                let (x0,y0,x1,y1)=layout.craft[cell];
+                app.mouse_ndc=((x0+x1)*0.5,(y0+y1)*0.5);
+                app.ui_click(true);
+                if app.cursor_stack.is_some() { click(app,layout.inventory[slot]); }
+                assert!(app.cursor_stack.is_none());
+            }
+            click(app,layout.output);
+            assert_eq!(app.cursor_stack.map(|s|(s.item,s.count)),Some((out,n)));
+            app.close_ui(); // devolve o produto no cursor ao inventário
+        };
+
+        app.survival.inventory.slots[0]=Some(stack(&app,ITEM_IRON_PICKAXE,1));
+        // Cana e couro já obtidos: o recorte começa na primeira mineração.
+        app.survival.inventory.slots[1]=Some(stack(&app,ITEM_SUGAR_CANE,3));
+        app.survival.inventory.slots[2]=Some(stack(&app,ITEM_LEATHER,1));
+        for _ in 0..5 {mine(&mut app,DIAMOND_ORE,0);}
+        app.survival.inventory.slots[8]=Some(stack(&app,crate::item::ITEM_STICK,2));
+        craft(&mut app,&[(0,ITEM_DIAMOND),(1,ITEM_DIAMOND),(2,ITEM_DIAMOND),
+            (4,crate::item::ITEM_STICK),(7,crate::item::ITEM_STICK)],ITEM_DIAMOND_PICKAXE,1);
+        for _ in 0..4 {let pick=find(&app,ITEM_DIAMOND_PICKAXE); mine(&mut app,OBSIDIAN,pick);}
+        for _ in 0..4 {mine(&mut app,LAPIS_ORE,0);}
+        assert!(app.survival.experience.level >= 2);
+        craft(&mut app,&[(0,ITEM_SUGAR_CANE),(1,ITEM_SUGAR_CANE),(2,ITEM_SUGAR_CANE)],ITEM_PAPER,3);
+        craft(&mut app,&[(0,ITEM_LEATHER),(1,ITEM_PAPER),(2,ITEM_PAPER),(3,ITEM_PAPER)],ITEM_BOOK,1);
+        craft(&mut app,&[(1,ITEM_BOOK),(3,ITEM_DIAMOND),(4,ITEM_OBSIDIAN),(5,ITEM_DIAMOND),
+            (6,ITEM_OBSIDIAN),(7,ITEM_OBSIDIAN),(8,ITEM_OBSIDIAN)],ITEM_ENCHANTING_TABLE,1);
+        let table_slot=find(&app,ITEM_ENCHANTING_TABLE);
+        app.survival.inventory.selected=table_slot;
+        app.world.set_block_quiet(TABLE+IVec3::new(0,0,-1),STONE);
+        app.player=Player::new(Vec3::new(8.5,80.0,11.5));
+        app.use_right(true);
+        assert_eq!(app.world.get_block(TABLE),ENCHANTING_TABLE);
+        assert_eq!(app.survival.inventory.count_item(ITEM_ENCHANTING_TABLE),0);
+        face_station(&mut app);
+        let layout=enchant_layout(app.aspect());
+        let pick=find(&app,ITEM_IRON_PICKAXE);
+        let lapis=find(&app,ITEM_LAPIS);
+        let before=app.survival.inventory.count_item(ITEM_LAPIS);
+        click(&mut app,layout.inventory[pick]);
+        click(&mut app,layout.item);
+        click(&mut app,layout.inventory[lapis]);
+        click(&mut app,layout.lapis);
+        click(&mut app,layout.options[0]);
+        let result=app.enchanting[&TABLE].item.unwrap();
+        assert!(!result.enchants.is_empty());
+        app.close_ui();
+        assert!(app.survival.inventory.slots.contains(&Some(result)));
+        assert_eq!(app.survival.inventory.count_item(ITEM_LAPIS),before-1);
+    }
+
+
+    #[test]
+    fn morte_com_mesa_aberta_larga_os_dois_slots_sem_conservar_na_mochila() {
+        let mut app=new_app();
+        app.world.set_block(TABLE,ENCHANTING_TABLE);
+        let pick=stack(&app,ITEM_IRON_PICKAXE,1);
+        let lapis=stack(&app,ITEM_LAPIS,5);
+        app.survival.inventory.slots[0]=Some(pick);
+        app.survival.inventory.slots[1]=Some(lapis);
+        face_station(&mut app);
+        load_station(&mut app);
+        app.on_player_death();
+        assert!(app.survival.inventory.slots.iter().all(Option::is_none));
+        assert!(!app.enchanting.contains_key(&TABLE));
+        assert_eq!(app.drops.iter().map(|d|d.stack).collect::<Vec<_>>(),vec![pick,lapis]);
+    }
+
+    #[test]
+    fn troca_dimensao_devolve_fluxo_de_origem_sem_tocar_mesa_legada_do_destino() {
+        let mut app=new_app();
+        app.world.set_block(TABLE,ENCHANTING_TABLE);
+        app.survival.inventory.slots[0]=Some(stack(&app,ITEM_IRON_PICKAXE,1));
+        app.survival.inventory.slots[1]=Some(stack(&app,ITEM_LAPIS,5));
+        let legacy=EnchantingState{item:None,lapis:Some(stack(&app,ITEM_LAPIS,3))};
+        app.inactive_mut(Dimension::Infernal).enchanting.insert(TABLE,legacy);
+        face_station(&mut app);
+        load_station(&mut app);
+        app.swap_to_dimension(Dimension::Infernal);
+        assert_eq!(app.world.dimension,Dimension::Infernal);
+        assert_eq!(app.enchanting[&TABLE],legacy);
+        assert_eq!(app.survival.inventory.count_item(ITEM_LAPIS),5);
+        assert_eq!(app.survival.inventory.count_item(ITEM_IRON_PICKAXE),1);
+        assert!(app.inactive_mut(Dimension::Overworld).enchanting.is_empty());
     }
 
 }
