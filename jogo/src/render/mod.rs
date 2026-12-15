@@ -3060,6 +3060,8 @@ impl App {
             support == GRASS || support == DIRT || support == FARMLAND
         } else if id == SUGAR_CANE {
             cane_supported(&self.world, above)
+        } else if crate::block::repeater_state(id).is_some() {
+            crate::building::repeater_floor_supported(&self.world, below)
         } else {
             self.world.is_solid(below)
         };
@@ -4176,6 +4178,12 @@ impl App {
                     }
                     return;
                 }
+                if crate::block::repeater_state(hit.id).is_some() {
+                    if self.redstone.cycle_repeater(&mut self.world, hit.block) {
+                        self.queue_affected(hit.block);
+                    }
+                    return;
+                }
                 if hit.id == LEVER_OFF || hit.id == LEVER_ON {
                     let mut redstone = std::mem::replace(&mut self.redstone, Redstone::new());
                     redstone.toggle_lever(&mut self.world, hit.block);
@@ -4406,6 +4414,8 @@ impl App {
                     crate::block::gate_block(false, facing)
                 } else if block == crate::block::TRAPDOOR_BOTTOM_CLOSED {
                     trapdoor_placement(hit.normal, hit_frac_y, facing)
+                } else if crate::block::repeater_state(block).is_some() {
+                    crate::block::repeater_block(facing, 1, false)
                 } else if let Some((lit,_))=crate::pumpkin::face(block) {
                     crate::pumpkin::block_for_face(lit,crate::pumpkin::placement_face(dir))
                 } else if block == crate::block::LANTERN {
@@ -4421,7 +4431,12 @@ impl App {
                     // Tocha, fio, alavanca e botão precisam de apoio embaixo.
                     if needs_floor_support(placed) || placed == TORCH {
                         let below = IVec3::new(pos.x, pos.y - 1, pos.z);
-                        if !self.world.is_solid(below) {
+                        let supported = if crate::block::repeater_state(placed).is_some() {
+                            crate::building::repeater_floor_supported(&self.world, below)
+                        } else {
+                            self.world.is_solid(below)
+                        };
+                        if !supported {
                             return;
                         }
                     }
