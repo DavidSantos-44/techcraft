@@ -223,6 +223,22 @@ impl FluidSystem {
         self.enqueue(pos, 0);
     }
 
+    /// O prime síncrono da abertura também torna vizinhos residentes.
+    /// Acorde só bordas com fluxo derivado, sem varrer o mar de fontes.
+    pub fn notify_primed_chunk_border(&mut self, world: &World, pos: ChunkPos) {
+        let has_flow = |p| world.chunk(p).is_some_and(|chunk| {
+            chunk.edited && (0..SECTIONS_PER_CHUNK).any(|section| {
+                chunk.section_summary(section).any_id(|id| {
+                    fluid_info(id).is_some_and(|(_,level,_)| level > 0)
+                })
+            })
+        });
+        if has_flow(pos) || [(1,0),(-1,0),(0,1),(0,-1)].into_iter()
+            .any(|(dx,dz)| has_flow(pos.offset(dx,dz))) {
+            self.notify_chunk_border_inner(world, pos, true);
+        }
+    }
+
     /// Chunk acabou de carregar: fluido congelado na fronteira
     /// reavalia e atravessa — nos dois sentidos. Para cada vizinho
     /// residente, examina os pares de células encostadas na borda
@@ -238,6 +254,15 @@ impl FluidSystem {
     /// ausente continua congelando o seu lado: sem par residente,
     /// nada é enfileirado.
     pub fn notify_chunk_border(&mut self, world: &World, pos: ChunkPos) {
+        self.notify_chunk_border_inner(world,pos,false);
+    }
+
+    fn notify_chunk_border_inner(&mut self, world: &World, pos: ChunkPos, derived_only: bool) {
+        let eligible = |id| {
+            if derived_only {
+                fluid_info(id).is_some_and(|(_,level,_)| level > 0)
+            } else { is_fluid(id) }
+        };
         let Some(center) = world.chunk(pos) else { return };
         let (ox, oz) = pos.origin();
         // Vizinhança 3×3 resolvida uma vez: a leitura de vizinhos da
@@ -280,7 +305,7 @@ impl FluidSystem {
             })
         };
         let center_fluid: [bool; SECTIONS_PER_CHUNK] =
-            std::array::from_fn(|s| center.section_summary(s).any_id(is_fluid));
+            std::array::from_fn(|s| center.section_summary(s).any_id(eligible));
         let center_blocks = center.blocks();
         for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
             let Some(neighbor) = world.chunk(pos.offset(dx, dz)) else {
@@ -331,7 +356,7 @@ impl FluidSystem {
                 // Seção sem fluido dos dois lados não tem o que acordar
                 // (máscara de IDs é superconjunto: pular é seguro).
                 if !center_fluid[section]
-                    && !neighbor.section_summary(section).any_id(is_fluid)
+                    && !neighbor.section_summary(section).any_id(eligible)
                 {
                     continue;
                 }
@@ -355,7 +380,7 @@ impl FluidSystem {
                         // sem isso, decidir a estabilidade de cada
                         // célula do oceano custava mais que a
                         // notificação antiga inteira.
-                        if inside_id == outside_id
+                        if !derived_only && inside_id == outside_id
                             && (inside_id == WATER || inside_id == LAVA)
                             && (1..15).contains(&i)
                             && y > 0
@@ -370,7 +395,7 @@ impl FluidSystem {
                             continue;
                         }
                         for (p, id) in [(inside, inside_id), (outside, outside_id)] {
-                            if is_fluid(id) && fronteira_ativa(world, &get, p, id) {
+                            if eligible(id) && fronteira_ativa(world, &get, p, id) {
                                 self.enqueue(p, 0);
                             }
                         }
