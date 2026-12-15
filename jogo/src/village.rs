@@ -863,6 +863,14 @@ impl PlanBuilder {
         self.placements.push((IVec3::new(x, y, z), block));
     }
 
+    fn support_column(&mut self, x:i32, z:i32, floor_y:i32) {
+        let ground = terrain_height(self.seed,x,z);
+        // Não altere as colunas vizinhas nem escave terreno.
+        for y in (floor_y-3).min(ground).max(0)..floor_y {
+            self.put(x,y,z,DIRT);
+        }
+    }
+
     /// Coluna achatada: fundação de terra até o terreno real (sem
     /// flutuar sobre encosta), piso em `floor_y` e ar limpo acima
     /// até passar do terreno (sem enterrar a construção na encosta:
@@ -885,9 +893,7 @@ impl PlanBuilder {
 /// Poste de lanterna (v13): cerca como poste, lanterna em pé em cima
 /// (luz 15 da v12) — substitui a lamparina de redstone dos postes.
 fn lantern_post(b: &mut PlanBuilder, x: i32, ground_y: i32, z: i32) {
-    for fy in (ground_y - 3)..ground_y {
-        b.put(x, fy, z, DIRT);
-    }
+    b.support_column(x,z,ground_y);
     b.put(x, ground_y, z, COBBLESTONE);
     b.put(x, ground_y + 1, z, OAK_FENCE);
     b.put(x, ground_y + 2, z, OAK_FENCE);
@@ -1041,7 +1047,12 @@ fn build_plan(seed: u64, region: (i32, i32), cx: i32, base_y: i32, cz: i32) -> V
     }
     for dz in -1..=1 {
         for dx in -1..=1 {
-            b.put(cx + dx, base_y + 4, cz + dz, style.roof_slab());
+            let roof = if dx == 0 && dz == 0 {
+                // A base da cumeeira de uma laje acima toca agora o
+                // teto; a lanterna continua tocando a face inferior.
+                crate::block::slab_block(style.roof_stone(), 2)
+            } else { style.roof_slab() };
+            b.put(cx + dx, base_y + 4, cz + dz, roof);
         }
     }
     b.put(cx, base_y + 3, cz, LANTERN_HANGING);
@@ -1261,9 +1272,7 @@ fn build_house(
                 continue; // degrau da porta, abaixo
             }
             let (x, z) = at(a, bb);
-            for fy in (hy - 3)..hy {
-                b.put(x, fy, z, DIRT);
-            }
+            b.support_column(x,z,hy);
             b.put(x, hy, z, DIRT_PATH);
             b.put(x, hy + 1, z, AIR);
             b.put(x, hy + 2, z, AIR);
@@ -1299,9 +1308,7 @@ fn build_house(
     b.put(dx, hy + 1, dz, door_block(false, false, facing));
     b.put(dx, hy + 2, dz, door_block(true, false, facing));
     let (sx, sz) = at(0, 3);
-    for fy in (hy - 3)..hy {
-        b.put(sx, fy, sz, DIRT);
-    }
+    b.support_column(sx,sz,hy);
     b.put(sx, hy, sz, COBBLESTONE);
     b.put(sx, hy + 1, sz, AIR);
     b.put(sx, hy + 2, sz, AIR);
