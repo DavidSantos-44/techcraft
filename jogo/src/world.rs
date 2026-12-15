@@ -39,6 +39,7 @@ pub struct World {
     // Instantâneo do chão por dimensão, separado da lista viva da casca.
     drop_archive: Vec<crate::drops::DroppedItem>,
     orb_archive: Vec<crate::drops::XpOrb>,
+    boat_archive: Vec<crate::boat::BoatRecord>,
     // Revisões dos relights externos à fila de fluido. Uma ausência
     // tem None; reinserir nunca reutiliza a revisão do chunk anterior.
     external_light_revisions: HashMap<ChunkPos, u64>,
@@ -63,6 +64,7 @@ impl World {
             farm_archive: Vec::new(),
             drop_archive: Vec::new(),
             orb_archive: Vec::new(),
+            boat_archive: Vec::new(),
             external_light_revisions: HashMap::new(),
             next_light_revision: 0,
             mudancas: Vec::new(),
@@ -109,6 +111,23 @@ impl World {
     /// Transferência dos orbes reconstruídos para a simulação viva.
     pub fn take_orb_records(&mut self) -> Vec<crate::drops::XpOrb> {
         std::mem::take(&mut self.orb_archive)
+    }
+
+    pub fn set_boat_records(
+        &mut self, records: &[crate::boat::BoatRecord],
+    ) -> Result<(), crate::boat::BoatArchiveError> {
+        crate::boat::validate_records(records)?;
+        self.boat_archive.clear();
+        self.boat_archive.extend_from_slice(records);
+        Ok(())
+    }
+
+    pub fn boat_records(&self) -> &[crate::boat::BoatRecord] {
+        &self.boat_archive
+    }
+
+    pub fn take_boat_records(&mut self) -> Vec<crate::boat::BoatRecord> {
+        std::mem::take(&mut self.boat_archive)
     }
 
     pub fn set_farm_records(&mut self, records: &[crate::farm_save::FarmRecord])

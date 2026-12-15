@@ -607,6 +607,7 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
     write_farm_archives(&mut out, world, others);
     write_ground_archives(&mut out, DROP_ARCHIVES, world, others, World::drop_records, write_drop);
     write_ground_archives(&mut out, ORB_ARCHIVES, world, others, World::orb_records, write_orb);
+    write_ground_archives(&mut out, BOAT_ARCHIVES, world, others, World::boat_records, write_boat);
     let crc = crc32(&out);
     out.extend_from_slice(&crc.to_le_bytes());
     out
@@ -662,6 +663,8 @@ fn read_farm_archives(r:&mut Reader<'_>, world:&mut World, others:&mut [Dimensio
 
 const DROP_ARCHIVES: &[u8; 4] = b"DRP1";
 const ORB_ARCHIVES: &[u8; 4] = b"XPO1";
+const BOAT_ARCHIVES: &[u8; 4] = b"BOT1";
+const BOAT_ROW_BYTES: usize = 5 * 4;
 const GROUND_STATE_BYTES: usize = 8 * 4;
 const ORB_ROW_BYTES: usize = 4 + GROUND_STATE_BYTES;
 const SLOT_MIN_BYTES: usize = 10;
@@ -719,6 +722,13 @@ fn write_drop(out: &mut Vec<u8>, drop: &crate::drops::DroppedItem) {
 fn write_orb(out: &mut Vec<u8>, orb: &crate::drops::XpOrb) {
     out.extend_from_slice(&orb.amount.to_le_bytes());
     write_ground_state(out, orb.pos, orb.vel, orb.age, orb.pickup_delay);
+}
+
+fn write_boat(out: &mut Vec<u8>, boat: &crate::boat::BoatRecord) {
+    out.extend_from_slice(&boat.id.to_le_bytes());
+    for value in [boat.pos.x, boat.pos.y, boat.pos.z, boat.yaw] {
+        out.extend_from_slice(&value.to_le_bytes());
+    }
 }
 
 fn read_ground_archives(
@@ -825,6 +835,27 @@ fn read_orb_archives(
                 orbs.push(XpOrb { amount, pos, vel, age, pickup_delay });
             }
             dest.set_orb_records(&orbs).map_err(|_| SaveError::CorruptChunk)
+        },
+    )
+}
+
+fn read_boat_archives(
+    reader: &mut Reader<'_>,
+    world: &mut World,
+    others: &mut [DimensionSave],
+) -> Result<(), SaveError> {
+    use crate::boat::{BoatRecord, MAX_BOATS};
+    read_ground_archives(reader, world, others, MAX_BOATS, BOAT_ROW_BYTES, BOAT_ROW_BYTES,
+        |payload, rows, dest| {
+            let mut boats = Vec::with_capacity(rows);
+            for _ in 0..rows {
+                boats.push(BoatRecord {
+                    id: payload.u32()?,
+                    pos: Vec3::new(payload.f32()?, payload.f32()?, payload.f32()?),
+                    yaw: payload.f32()?,
+                });
+            }
+            dest.set_boat_records(&boats).map_err(|_| SaveError::CorruptChunk)
         },
     )
 }
@@ -1685,7 +1716,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         read_farm_archives(&mut r, &mut world, &mut others)?;
     }
     if version >= SAVE_VERSION {
-        let (mut drops, mut orbs) = (false, false);
+        let (mut drops, mut orbs, mut boats) = (false, false, false);
         loop {
             let tail = &body[r.at..];
             if tail.is_empty() {
@@ -1697,9 +1728,13 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
             } else if tail.starts_with(ORB_ARCHIVES) && !orbs {
                 read_orb_archives(&mut r, &mut world, &mut others)?;
                 orbs = true;
-            } else if DROP_ARCHIVES.starts_with(tail) || ORB_ARCHIVES.starts_with(tail) {
+            } else if tail.starts_with(BOAT_ARCHIVES) && !boats {
+                read_boat_archives(&mut r, &mut world, &mut others)?;
+                boats = true;
+            } else if DROP_ARCHIVES.starts_with(tail) || ORB_ARCHIVES.starts_with(tail)
+                || BOAT_ARCHIVES.starts_with(tail) {
                 return Err(SaveError::Truncated);
-            } else if drops || orbs {
+            } else if drops || orbs || boats {
                 return Err(SaveError::CorruptChunk);
             } else {
                 // Mantém tolerância de saves anteriores a caudas antigas
