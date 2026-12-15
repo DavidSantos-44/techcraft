@@ -53,6 +53,8 @@ pub mod mob_model;
 pub mod mobs;
 pub mod occlusion;
 pub mod perf;
+#[cfg(any(test, feature = "render"))]
+pub mod frame_probe;
 pub mod physics;
 pub mod pumpkin;
 pub mod raycast;

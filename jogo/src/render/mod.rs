@@ -1843,6 +1843,7 @@ struct App {
     snapshot_legacy: bool,
     relight_legacy_mesh: bool,
     snapshot_probe: Option<Box<snapshot_probe::Probe>>,
+    frame_probe: Option<Box<crate::frame_probe::FrameProbe>>,
     orbs: Vec<XpOrb>,
     mobs: Vec<Mob>,
     farm_clock: u64,
@@ -2102,6 +2103,11 @@ impl App {
                 };
                 Box::new(snapshot_probe::Probe::new(light))
             }),
+            frame_probe: if std::env::var_os("TECHCRAFT_MEDIR_QUADROS").as_deref()
+                == Some(std::ffi::OsStr::new("1"))
+            {
+                crate::frame_probe::FrameProbe::start().map(Box::new)
+            } else { None },
             orbs: Vec::new(),
             mobs: Vec::new(),
             farm_clock: 0,
@@ -9852,6 +9858,19 @@ impl ApplicationHandler for App {
                 let dt = (now - self.last_frame).as_secs_f32();
                 self.last_frame = now;
                 self.fps_meter.update(dt);
+                let mut profile_mode = None;
+                if let Some(probe) = &mut self.frame_probe {
+                    if self.screen == ShellScreen::Playing && self.grabbed && !self.ui_open {
+                        profile_mode = self.gfx.as_ref().map(|g| crate::frame_probe::FrameMode {
+                            preset: self.config.preset.name(),
+                            hud: self.debug_open,
+                            width: g.config.width,
+                            height: g.config.height,
+                            stream_epoch: self.stream_epoch,
+                        });
+                    }
+                    probe.frame(profile_mode, dt * 1000.0);
+                }
                 if self.screen == ShellScreen::Playing && self.grabbed && !self.ui_open {
                     if let Some(probe) = &mut self.snapshot_probe {
                         probe.frame(dt * 1000.0,self.snapshot_legacy);
@@ -10740,6 +10759,12 @@ impl ApplicationHandler for App {
                     let cpu_draw_ms = t_draw.elapsed().as_secs_f32() * 1000.0;
                     self.cpu_stages
                         .record(cpu_update_ms, cpu_stream_ms, cpu_hud_ms, cpu_draw_ms);
+                    if let (Some(probe), Some(mode)) = (&mut self.frame_probe, profile_mode) {
+                        probe.complete(mode, crate::frame_probe::StageSample {
+                            update: cpu_update_ms, streaming: cpu_stream_ms,
+                            hud: cpu_hud_ms, draw: cpu_draw_ms,
+                        });
+                    }
                     // Carregamento: a tela já desenhou; agora executa
                     // abrir/criar mundo (ou volta da dimensão).
                     self.shell_after_draw();
