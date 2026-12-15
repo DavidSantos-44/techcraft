@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 
 use jogo_voxel::block::{
-    BlockRegistry, BLAZE_SPAWNER, BOOKSHELF, CHEST, CHORUS_FLOWER, CHORUS_STEM, DRAGON_EGG,
+    BlockRegistry, AIR, BLAZE_SPAWNER, BOOKSHELF, CHEST, CHORUS_FLOWER, CHORUS_STEM, DRAGON_EGG,
     END_CRYSTAL, FINAL_FRAME, FINAL_FRAME_EYE, FINAL_PORTAL, INFERNAL_BRICKS, LAVA, OBSIDIAN,
     STONE, STONE_BRICKS, VOID_STONE,
 };
@@ -82,7 +82,12 @@ fn receitas_e_registros_da_progressao_final() {
         .expect("tijolos infernais");
     assert_eq!((infernal.output, infernal.output_count), (ITEM_INFERNAL_BRICKS, 4));
 
-    assert_eq!(BlockRegistry::new().len(), 303); // IDs 301/302 fogueira (297–300 reservados à escada).
+    // Valida os blocos da progressão, sem congelar o tamanho do registro.
+    let blocks = BlockRegistry::new();
+    for id in [STONE_BRICKS, INFERNAL_BRICKS, FINAL_PORTAL] {
+        assert!(usize::from(id.0) < blocks.len());
+        assert_ne!(blocks.get(id).name, blocks.get(AIR).name);
+    }
     let items = ItemRegistry::new();
     assert!(items.get(ITEM_EYE_OF_ENDER).is_some());
     assert_eq!(items.item_for_block(STONE_BRICKS), Some(ITEM_STONE_BRICKS));
