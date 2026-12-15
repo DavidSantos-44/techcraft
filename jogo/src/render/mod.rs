@@ -92,14 +92,14 @@ use crate::beacon::{
     beacon_range, is_beacon_payment, BeaconState, BEACON_EFFECTS,
 };
 use crate::flight::{elytra_usable, ROCKET_BOOST_SECS};
-use crate::structures::{activate_structures, nearest_structure, StructureState};
+use crate::structures::{activate_structures, StructureState};
 use crate::wither::{
     detect_summon, pick_target, update_wither, wither_blast_radius, WitherBoss, WitherTarget,
     WITHER_EFFECT_SECS, WITHER_XP,
 };
 use crate::weather::{exposed_to_sky, precipitation_at, rain_fill_cauldron, Precipitation, Weather, WeatherKind};
 use crate::village::{
-    activate_villages_with_plan, effective_cost, execute_trade, level_name, nearest_village, trade_offers,
+    activate_villages_with_plan, effective_cost, execute_trade, level_name, trade_offers,
     VillageState,
 };
 use crate::item::{
@@ -1966,6 +1966,7 @@ struct App {
     visible_cache: VisibleCache,
     /// Tempos de CPU por etapa do frame, para o F3.
     cpu_stages: CpuStages,
+    f3_locations: std::cell::RefCell<crate::perf::F3SpatialCache>,
     /// Áudio procedural (silencioso sem feature/dispositivo).
     audio: AudioEngine,
     /// Vida do frame anterior: queda de vida vira som de dano.
@@ -2151,6 +2152,7 @@ impl App {
             fps_meter: FpsMeter::default(),
             visible_cache: VisibleCache::default(),
             cpu_stages: CpuStages::default(),
+            f3_locations: Default::default(),
             audio: AudioEngine::new(std::path::PathBuf::from("audio.cfg")),
             audio_prev_health: 20.0,
             audio_step_acc: 0.0,
@@ -2268,6 +2270,8 @@ impl App {
             if self.streamer.complete_load(pos) {
                 let t = Instant::now();
                 self.world.insert_chunk(chunk);
+                // Fluido congelado na fronteira retoma ao carregar.
+                self.fluids.notify_chunk_border(&self.world, pos);
                 budget.spend(StreamQueue::Insert, t.elapsed().as_secs_f32() * 1000.0);
                 self.queue_chunk_and_neighbors(pos);
                 inserted += 1;
@@ -2369,11 +2373,18 @@ impl App {
                 None
             };
             let t = Instant::now();
-            let snapshot = ChunkSnapshot::capture_tinted(
+            // Residência da borda por máscara local u16 (8 consultas
+            // de chunk vizinho), não uma consulta ao mapa por célula
+            // de borda — 17.408/snapshot custavam ~0,44 ms de P50 na
+            // captura (revisão do PR #20); a malha sai idêntica.
+            let resident_mask =
+                crate::meshing::resident_mask(pos, |p| self.world.chunk(p).is_some());
+            let snapshot = ChunkSnapshot::capture_tinted_resident(
                 chunk,
                 |p| self.world.get_block(p),
                 |p| self.world.get_light(p),
                 tint_seed,
+                |p| crate::meshing::mask_is_resident(resident_mask, pos, p),
             );
             let seq = self.mesh_version.get(&pos).copied().unwrap_or(0);
             self.meshing
@@ -7030,11 +7041,35 @@ impl App {
         {
             let mut fluids = std::mem::replace(&mut self.fluids, FluidSystem::new());
             let changed = fluids.tick(&mut self.world, dt.min(0.1));
+            // Planta quebrada pela água dropa pelo loot existente.
+            let broken_plants = fluids.take_broken_plants();
             self.fluids = fluids;
+            if self.survival.mode == GameMode::Survival {
+                for (pos, id) in broken_plants {
+                    let def = *self.world.registry.get(id);
+                    for stack in block_drops(id, &def, pos, None, &self.items, None, false) {
+                        self.drops.push(DroppedItem::from_block(stack, pos));
+                    }
+                }
+            }
             for pos in changed {
                 self.queue_affected(pos);
                 self.redstone.notify(pos);
                 self.pop_unsupported(pos);
+            }
+            // Relight do fluido fora do tick, com orçamento por
+            // frame: chunk que terminou pede remesh com a luz nova.
+            // Roda todo frame (não só com mudança) para o backlog
+            // drenar entre um espalhamento e outro.
+            let center = ChunkPos::from_world(
+                self.player.pos.x.floor() as i32,
+                self.player.pos.z.floor() as i32,
+            );
+            let mut fluids = std::mem::replace(&mut self.fluids, FluidSystem::new());
+            let relit = fluids.process_light(&mut self.world, Some(center));
+            self.fluids = fluids;
+            for pos in relit {
+                self.queue_chunk_and_neighbors(pos);
             }
         }
         // Agricultura: random tick ao redor do jogador (principal e infernal,
@@ -7233,6 +7268,7 @@ impl App {
             sections_total: self.last_draw.sections_total,
             quads_drawn: self.last_draw.quads_drawn,
             mesh_queue: self.mesh_queue.len() + self.mesh_ready.len(),
+            fluid_light_backlog: self.fluids.light_backlog(),
             mesh_in_flight: self.meshing.in_flight(),
             position: [pos.x, pos.y, pos.z],
             chunk: [chunk.x, chunk.z],
@@ -7269,7 +7305,7 @@ impl App {
             village: if self.world.dimension != Dimension::Overworld {
                 String::new()
             } else {
-                match nearest_village(
+                match self.f3_locations.borrow_mut().village(
                     self.base_seed,
                     pos.x.floor() as i32,
                     pos.z.floor() as i32,
@@ -7343,7 +7379,7 @@ impl App {
             structure: if self.world.dimension != Dimension::Overworld {
                 String::new()
             } else {
-                match nearest_structure(
+                match self.f3_locations.borrow_mut().structure(
                     self.base_seed,
                     pos.x.floor() as i32,
                     pos.z.floor() as i32,
@@ -8966,9 +9002,25 @@ impl ApplicationHandler for App {
                         } else {
                             (settings.fog_start_frac, settings.fog_end_frac)
                         };
-                    let fog_end = self.config.radius as f32 * 16.0 * fog_end_frac * weather_fog;
-                    let fog_start =
+                    let mut fog_end = self.config.radius as f32 * 16.0 * fog_end_frac * weather_fog;
+                    let mut fog_start =
                         self.config.radius as f32 * 16.0 * fog_start_frac * weather_fog;
+                    let camera_far = fog_end + 160.0;
+                    let underwater = self.screen == ShellScreen::Playing
+                        && crate::meshing::camera_underwater(
+                            |[x,y,z]| self.world.get_block(IVec3::new(x,y,z)), eye,
+                        );
+                    if underwater {
+                        let at = IVec3::new(eye.x.floor() as i32, eye.y.floor() as i32, eye.z.floor() as i32);
+                        let (sky_light, block_light) = self.world.get_light(at);
+                        let local = crate::perf::WaterViewFog::from_light(
+                            sky_light, block_light, light[0],
+                            self.survival.effects.get(EffectKind::NightVision).is_some(),
+                        );
+                        sky = local.color;
+                        fog_start = local.start;
+                        fog_end = fog_end.min(local.end);
+                    }
                     // Sombra do sol: só de dia e se o preset liga. O mapa
                     // cobre shadow_distance ao redor do jogador, com o
                     // centro encaixado na grade de texels (sem tremer).
@@ -9002,7 +9054,7 @@ impl ApplicationHandler for App {
                     };
                     let uniforms = Uniforms {
                         mvp: mat_mul(
-                            perspective(self.settings.fov_deg.to_radians(), aspect, 0.1, fog_end + 160.0),
+                            perspective(self.settings.fov_deg.to_radians(), aspect, 0.1, camera_far),
                             view_matrix(eye, look_dir),
                         ),
                         light_mvp,
@@ -9020,7 +9072,7 @@ impl ApplicationHandler for App {
                             settings.shadow_strength,
                             0.0008,
                         ],
-                        anim_params: [settings.wind_sway * (0.35 + (self.amb_env.vento[0].hypot(self.amb_env.vento[1]) / 7.0).min(1.4)), 1.0, self.amb_env.neblina, crate::ambience::NEBLINA_Y_MEIO],
+                        anim_params: [settings.wind_sway * (0.35 + (self.amb_env.vento[0].hypot(self.amb_env.vento[1]) / 7.0).min(1.4)), 1.0, if underwater { 0.0 } else { self.amb_env.neblina }, crate::ambience::NEBLINA_Y_MEIO],
                     };
                     // Occlusion culling conservador por seção (preset pode
                     // desligar; aí vale só o frustum por seção). Cacheado:
@@ -9610,7 +9662,7 @@ impl ApplicationHandler for App {
                     // Céu de verdade (gradiente/sol/lua/estrelas/nuvens)
                     // só na dimensão principal; infernal/final mantêm a
                     // cor fixa da dimensão como fundo.
-                    let sky_uniforms = if self.world.dimension == Dimension::Overworld {
+                    let sky_uniforms = if self.world.dimension == Dimension::Overworld && !underwater {
                         let forward = look_dir.normalized();
                         let right = forward
                             .cross(Vec3::new(0.0, 1.0, 0.0))
