@@ -1,46 +1,50 @@
-use jogo_voxel::{anim::ViewmodelAnim,item::{ITEM_IRON_SWORD,ITEM_IRON_PICKAXE},math::Vec3,
-    mob_model::rotate,viewmodel::{pivote_espada,pose,sprite_atlas}};
+use jogo_voxel::{
+    anim::ViewmodelAnim, item::{ITEM_IRON_PICKAXE, ITEM_IRON_SWORD},
+    math::Vec3, mob_model::rotate, viewmodel::{
+        centro_braco_espada, espada_na_mao, pose, sprite_atlas, BRACO_ESPADA_PITCH, BRACO_ESPADA_YAW,
+    },
+};
 
-fn project(v:Vec3, aspect:f32) -> (f32,f32) {
-    let f=1.0/(35_f32.to_radians().tan()*-v.z);
-    (v.x*f/aspect,v.y*f)
+fn perto(a: Vec3, b: Vec3) {
+    assert!((a - b).length() < 0.000_02, "{a:?} != {b:?}");
 }
+
 #[test]
-fn espada_em_posicao_neutra_sobe_sem_descolar_do_cabo() {
-    let atlas=sprite_atlas();
-    let sprite=&atlas.itens[&ITEM_IRON_SWORD];
-    let p=pose(sprite.categoria);
-    let cabo=sprite.ponto_cabo.unwrap();
+fn repouso_e_golpe_seguem_pose_3d_da_referencia_java() {
+    // Amostras independentes: cadeia de matrizes da mão direita Java 1.21.1,
+    // sem bob, equip ou inclinação da câmera. Dados geométricos, não assets.
+    let cases = [
+        (0.0, [0.630625,-0.32,-0.649375], [0.630625,0.07761467,-0.50465509]),
+        (0.125, [0.12635958,-0.21083393,-0.94421055], [-0.13445964,0.03199372,-1.17235381]),
+        (0.25, [0.07623101,-0.39493529,-1.02670099], [-0.19818484,-0.20035428,-1.28336312]),
+        (0.50, [0.21448671,-0.5413531,-1.06087805], [0.0336568,-0.25541831,-1.31501014]),
+        (0.75, [0.41484673,-0.44915709,-0.89659778], [0.31827432,-0.0486583,-0.99311599]),
+        (1.0, [0.630625,-0.32,-0.649375], [0.630625,0.07761467,-0.50465509]),
+    ];
+    for (t,[x,y,z],[a,b,c]) in cases {
+        let model = espada_na_mao(t,[0.;3],[0.;3]);
+        perto(model.centro,Vec3::new(x,y,z));
+        perto(model.centro+model.vetor(Vec3::new(0.44,0.44,0.)*0.68),Vec3::new(a,b,c));
+    }
+    perto(espada_na_mao(0.,[0.;3],[0.;3]).eixos[2],Vec3::new(-1.,0.,0.));
+}
+
+#[test]
+fn espada_e_palma_compartilham_a_mesma_pose_sem_mudar_picareta() {
+    let atlas = sprite_atlas();
+    let sprite = &atlas.itens[&ITEM_IRON_SWORD];
+    let grip = sprite.ponto_cabo.unwrap() * (0.68 / pose(sprite.categoria).tamanho);
     assert!(atlas.itens[&ITEM_IRON_PICKAXE].ponto_cabo.is_none());
-    let ponta=sprite.malha.iter().flat_map(|q| q.corners.iter())
-        .max_by(|a,b| a[1].total_cmp(&b[1]).then(a[0].total_cmp(&b[0])))
-        .map(|x| Vec3::new(x[0],x[1],0.)).unwrap();
-    let mut anim=ViewmodelAnim::new();
-    for t in 0..120 {
-        if t==30 {anim.trigger_equip();}
-        if t==60 {anim.trigger_swing();anim.trigger_land(1.);}
-        let (offset,rotation)=anim.transform();
-        let o=Vec3::new(p.pos[0]+offset[0],p.pos[1]+offset[1],p.pos[2]+offset[2]);
-        let [x,y,z]=[p.rot[0]+rotation[0],p.rot[1]+rotation[1],p.rot[2]+rotation[2]];
-        let (n,[a,b,c])=pivote_espada(o,[x,y,z],cabo);
-        let grip=o+rotate(cabo,x,y,z);
-        let grip_new=n+rotate(cabo,a,b,c);
-        assert!((grip-grip_new).length()<1e-6);
-        for aspect in [4./3.,16./9.,21./9.] {
-            let (gx,gy)=project(grip,aspect);
-            let slope=|tip:Vec3| {
-                let(tx,ty)=project(tip,aspect);
-                ((ty-gy).atan2((tx-gx)*aspect).to_degrees(),tx,ty)
-            };
-            let old=slope(o+rotate(ponta,x,y,z));
-            let new=slope(n+rotate(ponta,a,b,c));
-            if t==0 {
-                println!("aspect={aspect:.3} ponta: anterior {:.2}°, nova {:.2}° NDC {:.3}/{:.3}",old.0,new.0,new.1,new.2);
-                assert!((60.0..=83.0).contains(&new.0));
-                assert!(new.0 > old.0+12.);
-                assert!(new.1>0.03&&new.1<0.98&&new.2<0.0&&new.2>-0.8);
-            }
-        }
-        anim.update(1./60.,if t<45 {0.} else {4.3},true);
+    let mut anim = ViewmodelAnim::new();
+    for frame in 0..120 {
+        if frame == 24 { anim.trigger_equip(); }
+        if frame == 56 { anim.trigger_swing(); anim.trigger_land(1.); }
+        let (offset,rest) = anim.transform_without_swing();
+        let m = espada_na_mao(anim.swing_progress().unwrap_or_default(),offset,rest);
+        let target = m.centro + m.vetor(grip);
+        let palm = centro_braco_espada(target);
+        perto(palm+rotate(Vec3::new(0.,0.,-0.235),BRACO_ESPADA_PITCH,BRACO_ESPADA_YAW,0.),target);
+        assert!(m.eixos.iter().all(|v| (v.length() - 1.).abs() < 0.00001));
+        anim.update(1./60., if frame > 26 { 4.3 } else { 0. },true);
     }
 }
