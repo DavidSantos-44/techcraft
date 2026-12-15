@@ -128,12 +128,30 @@ pub fn place_door(world: &mut World, lower: IVec3, facing: u8) -> bool {
     if !replaceable(world, lower) || !replaceable(world, upper) {
         return false;
     }
-    if !supported(world, lower) {
+    if !full_floor_face_supported(world, lower + IVec3::new(0, -1, 0)) {
         return false;
     }
     world.set_block(lower, door_block(false, false, facing));
     world.set_block(upper, door_block(true, false, facing));
     true
+}
+
+/// Editar o piso de uma porta faz cair o par uma vez. Um vizinho
+/// vertical incompatível não é parte desta porta e não será removido.
+pub struct DoorSupportLoss {
+    pub lower: IVec3,
+    pub upper: Option<IVec3>,
+}
+
+pub fn prune_door_at_support(world: &mut World, floor: IVec3) -> Option<DoorSupportLoss> {
+    let lower = floor + IVec3::new(0, 1, 0);
+    let (false, open, facing) = door_info(world.get_block(lower))? else { return None };
+    if full_floor_face_supported(world, floor) { return None; }
+    let upper = lower + IVec3::new(0, 1, 0);
+    let matching = door_info(world.get_block(upper)) == Some((true, open, facing));
+    world.set_block(lower, AIR);
+    if matching { world.set_block(upper, AIR); }
+    Some(DoorSupportLoss { lower, upper: matching.then_some(upper) })
 }
 
 /// A outra metade da porta nesta posição.
@@ -336,6 +354,10 @@ pub fn prune_ladders_at_support(world:&mut World,edited:IVec3)->Vec<IVec3>{
 }
 
 pub fn repeater_floor_supported(world: &World, below: IVec3) -> bool {
+    full_floor_face_supported(world, below)
+}
+
+fn full_floor_face_supported(world: &World, below: IVec3) -> bool {
     let id = world.get_block(below);
     world.is_solid(below) && (crate::block::is_full_cube(id)
         || crate::block::shape_boxes(id).into_iter().any(|(min,max)| {
