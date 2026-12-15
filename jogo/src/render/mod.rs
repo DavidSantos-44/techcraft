@@ -92,14 +92,14 @@ use crate::beacon::{
     beacon_range, is_beacon_payment, BeaconState, BEACON_EFFECTS,
 };
 use crate::flight::{elytra_usable, ROCKET_BOOST_SECS};
-use crate::structures::{activate_structures, nearest_structure, StructureState};
+use crate::structures::{activate_structures, StructureState};
 use crate::wither::{
     detect_summon, pick_target, update_wither, wither_blast_radius, WitherBoss, WitherTarget,
     WITHER_EFFECT_SECS, WITHER_XP,
 };
 use crate::weather::{exposed_to_sky, precipitation_at, rain_fill_cauldron, Precipitation, Weather, WeatherKind};
 use crate::village::{
-    activate_villages, effective_cost, execute_trade, level_name, nearest_village, trade_offers,
+    activate_villages, effective_cost, execute_trade, level_name, trade_offers,
     VillageState,
 };
 use crate::item::{
@@ -1965,6 +1965,7 @@ struct App {
     visible_cache: VisibleCache,
     /// Tempos de CPU por etapa do frame, para o F3.
     cpu_stages: CpuStages,
+    f3_locations: std::cell::RefCell<crate::perf::F3SpatialCache>,
     /// Áudio procedural (silencioso sem feature/dispositivo).
     audio: AudioEngine,
     /// Vida do frame anterior: queda de vida vira som de dano.
@@ -2149,6 +2150,7 @@ impl App {
             fps_meter: FpsMeter::default(),
             visible_cache: VisibleCache::default(),
             cpu_stages: CpuStages::default(),
+            f3_locations: Default::default(),
             audio: AudioEngine::new(std::path::PathBuf::from("audio.cfg")),
             audio_prev_health: 20.0,
             audio_step_acc: 0.0,
@@ -7295,7 +7297,7 @@ impl App {
             village: if self.world.dimension != Dimension::Overworld {
                 String::new()
             } else {
-                match nearest_village(
+                match self.f3_locations.borrow_mut().village(
                     self.base_seed,
                     pos.x.floor() as i32,
                     pos.z.floor() as i32,
@@ -7369,7 +7371,7 @@ impl App {
             structure: if self.world.dimension != Dimension::Overworld {
                 String::new()
             } else {
-                match nearest_structure(
+                match self.f3_locations.borrow_mut().structure(
                     self.base_seed,
                     pos.x.floor() as i32,
                     pos.z.floor() as i32,
