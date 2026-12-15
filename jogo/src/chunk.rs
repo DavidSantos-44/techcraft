@@ -231,6 +231,10 @@ pub struct Chunk {
     /// no mundo mesmo fora do raio ativo, e é o único tipo gravado no save
     /// (o resto a geração determinística recria igual).
     pub edited: bool,
+    // Estado volátil de reabertura: só o decodificador de chunks
+    // persistidos o popula. Não entra no arquivo nem no snapshot.
+    pub(crate) reopened_flow_mask: u16,
+    pub(crate) reopened_flow_cursor: u16,
 }
 
 impl Chunk {
@@ -249,6 +253,8 @@ impl Chunk {
             class_table: class_table(),
             dirty: true,
             edited: false,
+            reopened_flow_mask: 0,
+            reopened_flow_cursor: 0,
         }
     }
 
@@ -367,9 +373,15 @@ impl Chunk {
         if blocks.len() == VOLUME {
             let table = class_table();
             let mut sections = [SectionSummary::default(); SECTIONS_PER_CHUNK];
+            let mut reopened_flow_mask = 0u16;
             for (i, &id) in blocks.iter().enumerate() {
                 let section = i / SECTION_VOLUME;
                 sections[section].add(table, id, 1);
+                if reopened_flow_mask & (1 << section) == 0
+                    && crate::block::fluid_info(id).is_some_and(|(_, level, _)| level > 0)
+                {
+                    reopened_flow_mask |= 1 << section;
+                }
             }
             Some(Self {
                 pos,
@@ -381,6 +393,8 @@ impl Chunk {
                 class_table: table,
                 dirty: true,
                 edited: true,
+                reopened_flow_mask,
+                reopened_flow_cursor: 0,
             })
         } else {
             None
