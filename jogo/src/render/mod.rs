@@ -173,6 +173,7 @@ mod minecarts_ui;
 mod horses_ui;
 mod campfires_ui;
 mod cod_ui;
+mod snapshot_probe;
 use shell_ui::{LoadingState, PendingAction, ShellScreen};
 
 const SEED: u64 = 20261212;
@@ -1838,6 +1839,8 @@ struct App {
     campfires: crate::campfire::Campfires,
     campfire_view: campfires_ui::CampfireView,
     cod: crate::cod::CodFleet,
+    snapshot_legacy: bool,
+    snapshot_probe: Option<Box<snapshot_probe::Probe>>,
     orbs: Vec<XpOrb>,
     mobs: Vec<Mob>,
     farm_clock: u64,
@@ -2087,6 +2090,8 @@ impl App {
             campfires: crate::campfire::Campfires::default(),
             campfire_view: campfires_ui::CampfireView::default(),
             cod: crate::cod::CodFleet::default(),
+            snapshot_legacy: std::env::var("TECHCRAFT_SNAPSHOT_ANTIGO").as_deref() == Ok("1"),
+            snapshot_probe: (std::env::var("TECHCRAFT_MEDIR_SNAPSHOT").as_deref() == Ok("1")).then(|| Box::new(snapshot_probe::Probe::new())),
             orbs: Vec::new(),
             mobs: Vec::new(),
             farm_clock: 0,
@@ -2453,23 +2458,26 @@ impl App {
                 None
             };
             let t = Instant::now();
-            // Residência da borda por máscara local u16 (8 consultas
-            // de chunk vizinho), não uma consulta ao mapa por célula
-            // de borda — 17.408/snapshot custavam ~0,44 ms de P50 na
-            // captura (revisão do PR #20); a malha sai idêntica.
-            let resident_mask =
-                crate::meshing::resident_mask(pos, |p| self.world.chunk(p).is_some());
-            let snapshot = ChunkSnapshot::capture_tinted_resident(
-                chunk,
-                |p| self.world.get_block(p),
-                |p| self.world.get_light(p),
-                tint_seed,
-                |p| crate::meshing::mask_is_resident(resident_mask, pos, p),
-            );
+            let snapshot = if self.snapshot_legacy {
+                let mask = crate::meshing::resident_mask(pos, |p| self.world.chunk(p).is_some());
+                ChunkSnapshot::capture_tinted_resident(
+                    chunk,
+                    |p| self.world.get_block(p),
+                    |p| self.world.get_light(p),
+                    tint_seed,
+                    |p| crate::meshing::mask_is_resident(mask,pos,p),
+                )
+            } else {
+                ChunkSnapshot::capture_world(chunk, &self.world, tint_seed)
+            };
+            let measured = self.snapshot_probe.as_ref().map(|_|t.elapsed().as_secs_f32()*1000.0);
             let seq = self.mesh_version.get(&pos).copied().unwrap_or(0);
             self.meshing
                 .submit(self.stream_epoch, seq, snapshot, self.world.registry.clone());
             budget.spend(StreamQueue::Snapshot, t.elapsed().as_secs_f32() * 1000.0);
+            if let (Some(probe),Some(ms)) = (&mut self.snapshot_probe,measured) {
+                probe.record(ms,self.snapshot_legacy);
+            }
             submitted += 1;
         }
         submitted
@@ -9670,6 +9678,11 @@ impl ApplicationHandler for App {
                 let dt = (now - self.last_frame).as_secs_f32();
                 self.last_frame = now;
                 self.fps_meter.update(dt);
+                if self.screen == ShellScreen::Playing && self.grabbed && !self.ui_open {
+                    if let Some(probe) = &mut self.snapshot_probe {
+                        probe.frame(dt * 1000.0,self.snapshot_legacy);
+                    }
+                }
                 // Pausa/morte/configurações do pause: o mundo para de
                 // verdade (sem update, sem streaming). Título: só o
                 // panorama anda (relógio devagar + streaming do fundo).

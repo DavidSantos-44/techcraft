@@ -493,6 +493,7 @@ pub fn mask_is_resident(mask: u16, pos: ChunkPos, p: IVec3) -> bool {
 /// do mesmo estado — há teste disso. Edição durante o trabalho
 /// invalida o pedido por número de sequência (ver `jobs::MeshPool`
 /// e a fila no render).
+#[derive(PartialEq)]
 pub struct ChunkSnapshot {
     pub pos: ChunkPos,
     /// Seed para o tint de bioma (None = sem tint, outras dimensões).
@@ -571,6 +572,41 @@ impl ChunkSnapshot {
         resident: R,
     ) -> Self {
         let (ox, oz) = chunk.pos.origin();
+        Self::capture_sampled(chunk, tint_seed, |x, y, z| {
+            let p = IVec3::new(ox + x, y, oz + z);
+            if !resident(p) { return None; }
+            let id = neighbor(p);
+            let (sky, block) = neighbor_light(p);
+            Some((id, sky, block))
+        }, |x, y, z| neighbor_light(IVec3::new(ox + x, y, oz + z)))
+    }
+
+    /// Caminho do renderer: resolve oito vizinhos uma vez, depois lê
+    /// bloco e ambos os canais no mesmo índice durante a cópia do halo.
+    pub fn capture_world(chunk: &Chunk, world: &crate::world::World, tint_seed: Option<u64>) -> Self {
+        let neighbors: [Option<&Chunk>; 9] = std::array::from_fn(|i| {
+            if i == 4 { return None; }
+            world.chunk(chunk.pos.offset(i as i32 % 3 - 1, i as i32 / 3 - 1))
+        });
+        let empty_sky = world.dimension.ambient_sky_light().unwrap_or(15);
+        Self::capture_sampled(chunk, tint_seed, |x, y, z| {
+            let ix = if x < 0 { 0 } else if x >= CHUNK_SIZE { 2 } else { 1 };
+            let iz = if z < 0 { 0 } else if z >= CHUNK_SIZE { 2 } else { 1 };
+            let neighbor = neighbors[ix + 3 * iz]?;
+            let i = Chunk::cell_index(x.rem_euclid(CHUNK_SIZE), y, z.rem_euclid(CHUNK_SIZE));
+            Some((neighbor.blocks()[i], neighbor.sky_light()[i], neighbor.block_light()[i]))
+        }, |_, _, _| (empty_sky, 0))
+    }
+
+    fn capture_sampled<
+        S: Fn(i32, i32, i32) -> Option<(BlockId, u8, u8)>,
+        M: Fn(i32, i32, i32) -> (u8, u8),
+    >(
+        chunk: &Chunk,
+        tint_seed: Option<u64>,
+        sample: S,
+        missing_light: M,
+    ) -> Self {
         let volume = (PAD * WORLD_HEIGHT * PAD) as usize;
         let mut snap = Self {
             pos: chunk.pos,
@@ -599,10 +635,8 @@ impl ChunkSnapshot {
         // linhas z=-1/16 inteiras (cantos incluídos uma vez só).
         let border_cell = |snap: &mut Self, x: i32, y: i32, z: i32| {
             let i = Self::index(x, y, z);
-            let p = IVec3::new(ox + x, y, oz + z);
-            if resident(p) {
-                snap.blocks[i] = neighbor(p);
-                let (sky, block) = neighbor_light(p);
+            if let Some((id, sky, block)) = sample(x, y, z) {
+                snap.blocks[i] = id;
                 snap.sky_light[i] = sky;
                 snap.block_light[i] = block;
             } else {
@@ -622,7 +656,7 @@ impl ChunkSnapshot {
                     snap.block_light[i] = snap.block_light[j];
                 } else {
                     snap.blocks[i] = crate::block::AIR;
-                    let (sky, block) = neighbor_light(p);
+                    let (sky, block) = missing_light(x, y, z);
                     snap.sky_light[i] = sky;
                     snap.block_light[i] = block;
                 }
