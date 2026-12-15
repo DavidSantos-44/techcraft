@@ -2547,13 +2547,74 @@ if version >= 7 {
     ))
 }
 
-pub fn save_world(world: &World, path: &Path) -> Result<(), SaveError> {
-    // Grava em arquivo temporário e renomeia: queda de energia no meio
-    // não destrói o save anterior.
+/// Preserva a primeira cópia útil de cada formato anterior, sem sobrescrever.
+pub fn version_backup_path(path: &Path, version: u32) -> std::path::PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(format!(".v{version}.bak"));
+    name.into()
+}
+
+fn checked_save_write(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
+    use std::fs::{File, OpenOptions};
+    use std::io::{self, ErrorKind, Read, Seek, SeekFrom};
+
+    let next = save_version_of(bytes).ok_or(SaveError::BadMagic)?;
+    match File::open(path) {
+        Ok(mut old) => {
+            let mut header = [0u8; 8];
+            old.read_exact(&mut header)?;
+            let previous = save_version_of(&header).ok_or(SaveError::BadMagic)?;
+            if !(1..=SAVE_VERSION_COD).contains(&previous) {
+                return Err(SaveError::UnsupportedVersion(previous));
+            }
+            if previous != next {
+                let backup = version_backup_path(path, previous);
+                match OpenOptions::new().create_new(true).write(true).open(&backup) {
+                    Ok(mut copy) => {
+                        let copy_result = (|| {
+                            let expected = old.metadata()?.len();
+                            old.seek(SeekFrom::Start(0))?;
+                            if io::copy(&mut old, &mut copy)? != expected {
+                                return Err(io::Error::new(ErrorKind::UnexpectedEof, "save anterior mudou ao copiar"));
+                            }
+                            copy.sync_all()
+                        })();
+                        if let Err(error) = copy_result {
+                            drop(copy);
+                            let _ = std::fs::remove_file(&backup);
+                            return Err(error.into());
+                        }
+                    }
+                    Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+                        // Não troque o original contando com uma cópia antiga
+                        // que seja ilegível (ex.: interrupção durante backup).
+                        let data = std::fs::read(&backup)?;
+                        if save_version_of(&data) != Some(previous) {
+                            return Err(SaveError::BadMagic);
+                        }
+                        if data.len() < 12 { return Err(SaveError::Truncated); }
+                        let (body, crc) = data.split_at(data.len() - 4);
+                        if crc32(body) != u32::from_le_bytes(crc.try_into().unwrap()) {
+                            return Err(SaveError::ChecksumMismatch);
+                        }
+                    }
+                    Err(e) => return Err(e.into()),
+                }
+            }
+        }
+        Err(e) if e.kind() == ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+    // Mantém o padrão temporário+rename. Só uma troca de formato faz
+    // cópia e sync adicionais; saves repetidos não gravam novos backups.
     let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, world_to_bytes(world))?;
+    std::fs::write(&tmp, bytes)?;
     std::fs::rename(&tmp, path)?;
     Ok(())
+}
+
+pub fn save_world(world: &World, path: &Path) -> Result<(), SaveError> {
+    checked_save_write(path, &world_to_bytes(world))
 }
 
 pub fn load_world(path: &Path) -> Result<World, SaveError> {
@@ -2566,10 +2627,7 @@ pub fn save_game(
     furnaces: &HashMap<IVec3, FurnaceState>,
     path: &Path,
 ) -> Result<(), SaveError> {
-    let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, game_to_bytes(world, Some(player), furnaces))?;
-    std::fs::rename(&tmp, path)?;
-    Ok(())
+    checked_save_write(path, &game_to_bytes(world, Some(player), furnaces))
 }
 
 pub fn save_game_extras(
@@ -2578,10 +2636,7 @@ pub fn save_game_extras(
     extras: &SaveExtras,
     path: &Path,
 ) -> Result<(), SaveError> {
-    let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, game_to_bytes_extras(world, Some(player), extras))?;
-    std::fs::rename(&tmp, path)?;
-    Ok(())
+    checked_save_write(path, &game_to_bytes_extras(world, Some(player), extras))
 }
 
 /// Grava o save com as três dimensões (arquivo temporário + rename).
@@ -2615,20 +2670,9 @@ pub fn save_game_dimensions_weather(
     weather: &Weather,
     path: &Path,
 ) -> Result<(), SaveError> {
-    let tmp = path.with_extension("tmp");
-    std::fs::write(
-        &tmp,
-        game_to_bytes_dimensions_weather(
-            base_seed,
-            world,
-            Some(player),
-            extras,
-            others,
-            weather,
-        ),
-    )?;
-    std::fs::rename(&tmp, path)?;
-    Ok(())
+    checked_save_write(path, &game_to_bytes_dimensions_weather(
+        base_seed, world, Some(player), extras, others, weather,
+    ))
 }
 
 /// Grava o save com clima e ecossistema (v17 se houver estado,
@@ -2644,21 +2688,9 @@ pub fn save_game_dimensions_weather_ecossistema(
     ecossistema: Option<&str>,
     path: &Path,
 ) -> Result<(), SaveError> {
-    let tmp = path.with_extension("tmp");
-    std::fs::write(
-        &tmp,
-        game_to_bytes_dimensions_weather_ecossistema(
-            base_seed,
-            world,
-            Some(player),
-            extras,
-            others,
-            weather,
-            ecossistema,
-        ),
-    )?;
-    std::fs::rename(&tmp, path)?;
-    Ok(())
+    checked_save_write(path, &game_to_bytes_dimensions_weather_ecossistema(
+        base_seed, world, Some(player), extras, others, weather, ecossistema,
+    ))
 }
 
 /// Copia o save atual para `<arquivo>.bak` se ainda não existir
