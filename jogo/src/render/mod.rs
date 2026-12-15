@@ -11893,3 +11893,181 @@ mod tests_mesa_encanto {
     }
 
 }
+
+#[cfg(test)]
+mod tests_pocao_ciclo {
+    use super::*;
+    use crate::alchemy::{brew_step,BREW_SECS,BREWS_PER_BLAZE_POWDER};
+    use crate::block::{BREWING_STAND,WATER};
+    use crate::item::{ItemId,ITEM_SUGAR,ITEM_NETHER_WART,ITEM_WATER_BOTTLE};
+    use crate::save::{PlayerSave,SaveExtras};
+
+    const STAND: IVec3=IVec3::new(8,81,8);
+    fn click(app:&mut App,(x0,y0,x1,y1):(f32,f32,f32,f32)) {
+        app.mouse_ndc=((x0+x1)*0.5,(y0+y1)*0.5);
+        app.ui_click(false);
+    }
+    fn player_world()->App {
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.world=World::new(42);
+        app.survival=SurvivalState::new();
+        app.player=Player::new(Vec3::new(8.5,80.,11.5));
+        app
+    }
+    fn stock(app:&mut App,slot:usize,id:ItemId,n:u8) {
+        app.survival.inventory.slots[slot]=Some(ItemStack::new(&app.items,id,n));
+    }
+    fn open_stand(app:&mut App) -> crate::hud::BrewingLayout {
+        app.use_right(true);
+        assert_eq!(app.brewing_open,Some(STAND));
+        brewing_layout(app.aspect())
+    }
+    fn step(app:&mut App,secs:f32) {
+        // Mesma cadência discreta que a casca envia ao suporte.
+        for _ in 0..(secs*20.0).round() as usize {
+            app.brewing.get_mut(&STAND).unwrap().tick(0.05);
+        }
+    }
+    fn save_and_reopen(app:&App)->crate::save::SaveGame {
+        let player=PlayerSave::new(app.player.pos,app.player.yaw,app.player.pitch,app.player.pos,
+            app.survival.clone());
+        let chest=std::collections::HashMap::new();
+        let furnaces=std::collections::HashMap::new();
+        let timers=std::collections::HashMap::new();
+        let enchant=std::collections::HashMap::new();
+        let anvils=std::collections::HashMap::new();
+        let extras=SaveExtras{furnaces:&furnaces,chests:&chest,button_timers:&timers,
+            enchanting:&enchant,anvils:&anvils,tech:None,village:None,endgame:None,
+            structures:None,brewing:Some(&app.brewing),wither:None,beacons:None};
+        crate::save::game_from_bytes(&crate::save::game_to_bytes_extras(
+            &app.world,Some(&player),&extras)).unwrap()
+    }
+
+    #[test]
+    fn rota_normal_frasco_combustivel_ingrediente_coleta_bebe_e_reabre() {
+        let mut app=player_world();
+        stock(&mut app,0,ITEM_GLASS_BOTTLE,1);
+        stock(&mut app,1,ITEM_BLAZE_POWDER,1);
+        stock(&mut app,2,ITEM_NETHER_WART,1);
+        stock(&mut app,3,ITEM_SUGAR,1);
+        app.world.set_block_quiet(STAND,WATER);
+        app.player.pitch=-0.15;
+        app.use_right(true);
+        assert_eq!(app.survival.inventory.count_item(ITEM_WATER_BOTTLE),1);
+        let bottle=app.survival.inventory.slots.iter()
+            .position(|s|s.is_some_and(|s|s.item==ITEM_WATER_BOTTLE)).unwrap();
+        app.world.set_block(STAND,BREWING_STAND);
+        app.player.pitch=-0.15;
+        let layout=open_stand(&mut app);
+        for (slot,target) in [(bottle,layout.bottles[0]),(1,layout.fuel),(2,layout.ingredient)] {
+            click(&mut app,layout.inventory[slot]);
+            click(&mut app,target);
+            assert!(app.cursor_stack.is_none());
+        }
+        step(&mut app,BREW_SECS-0.1);
+        assert_eq!(app.brewing[&STAND].bottles[0].unwrap().item,ITEM_WATER_BOTTLE);
+        step(&mut app,0.2);
+        let base=brew_step(ITEM_WATER_BOTTLE,ITEM_NETHER_WART).unwrap();
+        assert_eq!(app.brewing[&STAND].bottles[0].unwrap().item,base);
+        click(&mut app,layout.inventory[3]);
+        click(&mut app,layout.ingredient);
+        app.close_ui();
+        step(&mut app,BREW_SECS+0.2);
+        let speed=brew_step(base,ITEM_SUGAR).unwrap();
+        assert_eq!(app.brewing[&STAND].bottles[0].unwrap().item,speed);
+        assert_eq!(app.brewing[&STAND].fuel_charges,BREWS_PER_BLAZE_POWDER-2);
+        let layout=open_stand(&mut app);
+        click(&mut app,layout.bottles[0]);
+        click(&mut app,layout.inventory[0]);
+        app.close_ui();
+        app.grabbed=true;
+        app.player.yaw=std::f32::consts::FRAC_PI_2; // não mirar o suporte
+        app.mouse_right=true;
+        app.use_right(true);
+        assert!(app.drink.is_some());
+        for _ in 0..30 {app.drink_tick(0.05);}
+        assert_eq!(app.survival.inventory.count_item(speed),1);
+        assert!(!app.survival.effects.has(EffectKind::Speed));
+        for _ in 0..4 {app.drink_tick(0.05);}
+        assert_eq!(app.survival.inventory.count_item(speed),0);
+        assert_eq!(app.survival.inventory.count_item(ITEM_GLASS_BOTTLE),1);
+        assert!(app.brewing[&STAND].bottles.iter().all(Option::is_none));
+        let remaining=app.survival.effects.get(EffectKind::Speed).unwrap().remaining;
+        assert_eq!(remaining,180.0);
+        let opened=save_and_reopen(&app);
+        let surv=opened.player.unwrap().survival;
+        assert_eq!(surv.effects.get(EffectKind::Speed).unwrap().remaining,remaining);
+        assert_eq!(surv.inventory.count_item(ITEM_GLASS_BOTTLE),1);
+        assert_eq!(surv.inventory.count_item(speed),0);
+        assert!(opened.brewing[&STAND].bottles.iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn trocar_ingrediente_valido_por_clique_nao_herda_preparo() {
+        let mut app=player_world();
+        app.world.set_block(STAND,BREWING_STAND);
+        app.player.pitch=-0.15;
+        let base=brew_step(ITEM_WATER_BOTTLE,ITEM_NETHER_WART).unwrap();
+        for (slot,id) in [(0,base),(1,ITEM_BLAZE_POWDER),(2,ITEM_SUGAR),(3,ITEM_BLAZE_POWDER)] {
+            stock(&mut app,slot,id,1);
+        }
+        let layout=open_stand(&mut app);
+        for (slot,target) in [(0,layout.bottles[0]),(1,layout.fuel),(2,layout.ingredient)] {
+            click(&mut app,layout.inventory[slot]);
+            click(&mut app,target);
+        }
+        step(&mut app,19.5);
+        assert!(app.brewing[&STAND].brew_remaining < 0.6);
+        click(&mut app,layout.inventory[3]);
+        click(&mut app,layout.ingredient); // troca atômica: açúcar fica no cursor
+        assert_eq!(app.cursor_stack.unwrap().item,ITEM_SUGAR);
+        assert_eq!(app.brewing[&STAND].ingredient.unwrap().item,ITEM_BLAZE_POWDER);
+        let mut reopened=save_and_reopen(&app);
+        let loaded=reopened.brewing.get_mut(&STAND).unwrap();
+        assert_eq!(loaded.brew_remaining,0.0,"save antes do próximo tick não herda tempo");
+        assert!(!loaded.tick(0.8));
+        assert_eq!(loaded.bottles[0].unwrap().item,base);
+        step(&mut app,0.8);
+        assert_eq!(app.brewing[&STAND].bottles[0].unwrap().item,base,
+            "pó de blaze não pode aproveitar os 19,5 segundos do açúcar");
+        assert!(app.brewing[&STAND].brew_remaining > 19.0);
+        step(&mut app,19.5);
+        let strength=brew_step(base,ITEM_BLAZE_POWDER).unwrap();
+        assert_eq!(app.brewing[&STAND].bottles[0].unwrap().item,strength);
+        assert!(app.brewing[&STAND].ingredient.is_none());
+    }
+
+    #[test]
+    fn mesmo_ingrediente_entre_passos_e_reabertura_mantem_prazo() {
+        let mut app=player_world();
+        app.world.set_block(STAND,BREWING_STAND);
+        app.player.pitch=-0.15;
+        let base=brew_step(ITEM_WATER_BOTTLE,ITEM_NETHER_WART).unwrap();
+        for (slot,id) in [(0,base),(1,ITEM_BLAZE_POWDER),(2,ITEM_SUGAR)] {
+            stock(&mut app,slot,id,1);
+        }
+        let layout=open_stand(&mut app);
+        for (slot,target) in [(0,layout.bottles[0]),(1,layout.fuel),(2,layout.ingredient)] {
+            click(&mut app,layout.inventory[slot]);
+            click(&mut app,target);
+        }
+        step(&mut app,12.0);
+        let remaining=app.brewing[&STAND].brew_remaining;
+        let reopened=save_and_reopen(&app);
+        let mut loaded=reopened.brewing[&STAND];
+        assert_eq!(loaded.brew_remaining.to_bits(),remaining.to_bits());
+        click(&mut app,layout.ingredient);
+        click(&mut app,layout.ingredient);
+        assert!(app.cursor_stack.is_none());
+        step(&mut app,0.2);
+        assert!(app.brewing[&STAND].brew_remaining < remaining);
+        assert!(app.brewing[&STAND].brew_remaining > remaining-0.3);
+        let speed=brew_step(base,ITEM_SUGAR).unwrap();
+        assert!(loaded.tick(remaining+0.01));
+        assert_eq!(loaded.bottles[0].unwrap().item,speed);
+        step(&mut app,remaining);
+        assert_eq!(app.brewing[&STAND].bottles[0].unwrap().item,speed);
+        assert_eq!(app.brewing[&STAND].fuel_charges,BREWS_PER_BLAZE_POWDER-1);
+    }
+
+}

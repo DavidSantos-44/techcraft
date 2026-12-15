@@ -682,6 +682,9 @@ pub struct BrewingStandState {
     pub fuel_charges: u8,
     /// Segundos restantes do preparo em andamento (0 = parado).
     pub brew_remaining: f32,
+    /// Tipo que iniciou o preparo. Reconstruído ao abrir um save;
+    /// não ocupa bytes porque o escritor invalida um preparo trocado.
+    pub(crate) brewing_ingredient: Option<ItemId>,
 }
 
 impl Default for BrewingStandState {
@@ -698,6 +701,7 @@ impl BrewingStandState {
             bottles: [None; 3],
             fuel_charges: 0,
             brew_remaining: 0.0,
+            brewing_ingredient: None,
         }
     }
 
@@ -714,6 +718,15 @@ impl BrewingStandState {
             .iter()
             .flatten()
             .any(|b| b.count == 1 && brew_step(b.item, ingredient.item).is_some())
+    }
+
+    fn ingredient_changed(&self) -> bool {
+        self.brewing_ingredient.is_some()
+            && self.ingredient.map(|stack| stack.item) != self.brewing_ingredient
+    }
+
+    pub(crate) fn remaining_for_save(&self) -> f32 {
+        if self.ingredient_changed() { 0.0 } else { self.brew_remaining }
     }
 
     /// Fração do preparo concluída (0..1) para a barra da tela.
@@ -733,8 +746,9 @@ impl BrewingStandState {
         if dt <= 0.0 {
             return false;
         }
-        if !self.can_brew() {
+        if self.ingredient_changed() || !self.can_brew() {
             self.brew_remaining = 0.0;
+            self.brewing_ingredient = None;
             return false;
         }
         if self.brew_remaining <= 0.0 {
@@ -750,12 +764,14 @@ impl BrewingStandState {
                 self.fuel_charges = BREWS_PER_BLAZE_POWDER;
             }
             self.brew_remaining = BREW_SECS;
+            self.brewing_ingredient = self.ingredient.map(|stack| stack.item);
         }
         self.brew_remaining -= dt;
         if self.brew_remaining > 0.0 {
             return false;
         }
         self.brew_remaining = 0.0;
+        self.brewing_ingredient = None;
         let Some(ingredient) = self.ingredient else { return false };
         let mut transformed = false;
         for bottle in self.bottles.iter_mut() {
@@ -800,6 +816,7 @@ impl BrewingStandState {
         }
         self.fuel_charges = 0;
         self.brew_remaining = 0.0;
+        self.brewing_ingredient = None;
         out
     }
 }

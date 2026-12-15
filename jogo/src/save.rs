@@ -1688,7 +1688,7 @@ for (pos, conduit) in conduit_list {
             write_slot(out, bottle);
         }
         out.push(stand.fuel_charges);
-        out.extend_from_slice(&stand.brew_remaining.to_le_bytes());
+        out.extend_from_slice(&stand.remaining_for_save().to_le_bytes());
     }
     // Chefe wither vivo (v15): flag + estado para retomar a luta.
     match extras.wither {
@@ -2740,6 +2740,11 @@ if version >= 7 {
                     bottles,
                     fuel_charges,
                     brew_remaining: brew_remaining.clamp(0.0, crate::alchemy::BREW_SECS),
+                    brewing_ingredient: if brew_remaining > 0.0 {
+                        ingredient.map(|stack| stack.item)
+                    } else {
+                        None
+                    },
                 },
             );
         }
