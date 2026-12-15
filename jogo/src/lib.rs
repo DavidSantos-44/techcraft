@@ -25,6 +25,7 @@ pub mod experience;
 pub mod farming;
 pub mod flight;
 pub mod fluid;
+pub mod fishing;
 pub mod furnace;
 pub mod generation;
 pub mod geography;
