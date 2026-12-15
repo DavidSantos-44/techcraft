@@ -51,7 +51,7 @@ use crate::enchant::{
 };
 use crate::fluid::FluidSystem;
 use crate::building::{
-    bed_exists_near, bed_other_half, door_other_half, lantern_placement,
+    bed_other_half, door_other_half, lantern_placement, probe_bed_respawn, BedRespawnProbe,
     lantern_supported, needs_floor_support, place_bed, place_door, slab_placement,
     stairs_placement, toggle_door, toggle_gate, toggle_trapdoor, trapdoor_placement,
     try_merge_slab, use_bed_for_sleep, SleepResult, SLEEP_MONSTER_RADIUS,
@@ -1962,8 +1962,6 @@ struct App {
     /// Calculada apenas quando alguma bússola está no HUD/mão.
     compass_frame: std::cell::Cell<Option<u8>>,
     compass_time: f64,
-    /// O spawn atual veio de dormir numa cama.
-    spawn_is_bed: bool,
     /// Maior Y desde que saiu do chão (dano de queda ao pousar).
     fall_peak_y: f32,
     was_on_ground: bool,
@@ -2186,7 +2184,6 @@ impl App {
             world_spawn: spawn,
             compass_frame: std::cell::Cell::new(None),
             compass_time: 0.0,
-            spawn_is_bed: false,
             fall_peak_y: spawn_y,
             was_on_ground: false,
             day: DayCycle { day_length_secs: config.day_length_secs, ..DayCycle::default() },
@@ -4696,7 +4693,6 @@ impl App {
         ) else { return; };
         if let Some(spawn) = registered {
             self.spawn = spawn;
-            self.spawn_is_bed = true;
         }
         match outcome {
             SleepResult::Slept => {
@@ -6906,8 +6902,6 @@ impl App {
                     self.player.pitch = player.pitch;
                     self.player.vel = Vec3::ZERO;
                     self.spawn = player.spawn;
-                    self.spawn_is_bed = self.world.dimension == Dimension::Overworld
-                        && bed_exists_near(&self.world, player.spawn);
                     self.survival = player.survival;
                     if self.survival.mode == GameMode::Survival {
                         self.player.flying = false;
