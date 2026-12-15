@@ -709,7 +709,141 @@ fn canopy(
     }
 }
 
+// Mesma janela de contenção legada, inclusive para determinar a cota
+// do outro lado de uma emenda sem exigir o chunk vizinho materializado.
+const RIVER_GRID: usize = 24;
+const RIVER_HALO: i32 = 4;
+const RIVER_CORE_WIDTH: f32 = 1.0;
+const RIVER_MAX_INCISION: i32 = 8;
+const RIVER_MAX_SEAM_INCISION: i32 = 12;
+const RIVER_DEPTH: i32 = 3;
+type RiverGrade = [[i32; RIVER_GRID]; RIVER_GRID];
+// Ordem: -X, +X, -Z, +Z.
+type RiverGradeEdges = [[u8; 16]; 4];
+
+fn river_core(info: Option<RiverInfo>) -> bool {
+    info.is_some_and(|r| r.in_channel() && !r.lake && !r.delta
+        && r.distance <= RIVER_CORE_WIDTH && r.level >= (SEA_LEVEL + 4) as f32)
+}
+
+fn grade_river(seed: u64, ox: i32, oz: i32, mut core: Option<&mut [[bool; RIVER_GRID]; RIVER_GRID]>) -> RiverGrade {
+    let mut grade = [[0; RIVER_GRID]; RIVER_GRID];
+    for (gz, line) in grade.iter_mut().enumerate() {
+        for (gx, surface) in line.iter_mut().enumerate() {
+            let (x, z) = (ox + gx as i32 - RIVER_HALO, oz + gz as i32 - RIVER_HALO);
+            let river = river_at(seed, x, z);
+            if let Some(flags) = core.as_deref_mut() { flags[gz][gx] = river_core(river); }
+            *surface = match river {
+                Some(r) if r.in_channel() => r.level.floor() as i32,
+                _ => terrain_height(seed, x, z),
+            };
+        }
+    }
+    for _ in 0..RIVER_GRID {
+        let mut changed = false;
+        for gz in 0..RIVER_GRID {
+            for gx in 0..RIVER_GRID {
+                let mut value = grade[gz][gx];
+                if gx > 0 { value = value.min(grade[gz][gx - 1] + 1); }
+                if gx + 1 < RIVER_GRID { value = value.min(grade[gz][gx + 1] + 1); }
+                if gz > 0 { value = value.min(grade[gz - 1][gx] + 1); }
+                if gz + 1 < RIVER_GRID { value = value.min(grade[gz + 1][gx] + 1); }
+                if value < grade[gz][gx] {
+                    grade[gz][gx] = value;
+                    changed = true;
+                }
+            }
+        }
+        if !changed { break; }
+    }
+    grade
+}
+
+fn river_grade_edges(grade: &RiverGrade) -> RiverGradeEdges {
+    std::array::from_fn(|edge| std::array::from_fn(|i| {
+        let i = i + 4;
+        let h = match edge {
+            0 => grade[i][4],
+            1 => grade[i][19],
+            2 => grade[4][i],
+            _ => grade[19][i],
+        };
+        h.clamp(SEA_LEVEL, WORLD_HEIGHT - 1) as u8
+    }))
+}
+
+#[cfg(test)]
+thread_local! {
+    static RIVER_GRADE_READS: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+type RiverGradeCache = std::collections::HashMap<(u64, ChunkPos), RiverGradeEdges>;
+static RIVER_GRADE_CACHE: std::sync::OnceLock<std::sync::Mutex<RiverGradeCache>> = std::sync::OnceLock::new();
+
+fn cache_river_grade(seed: u64, pos: ChunkPos, grade: RiverGradeEdges) {
+    let mut cache = RIVER_GRADE_CACHE.get_or_init(Default::default).lock().unwrap();
+    if cache.len() >= 256 && !cache.contains_key(&(seed, pos)) { cache.clear(); }
+    cache.insert((seed, pos), grade);
+}
+
+fn adjacent_grade(seed: u64, pos: ChunkPos) -> RiverGradeEdges {
+    #[cfg(test)]
+    RIVER_GRADE_READS.with(|n| { let (reads, misses) = n.get(); n.set((reads + 1, misses)); });
+    let cache = RIVER_GRADE_CACHE.get_or_init(Default::default);
+    if let Some(edges) = cache.lock().unwrap().get(&(seed, pos)).copied() { return edges; }
+    #[cfg(test)]
+    RIVER_GRADE_READS.with(|n| { let (reads, misses) = n.get(); n.set((reads, misses + 1)); });
+    let (ox, oz) = pos.origin();
+    let edges = river_grade_edges(&grade_river(seed, ox, oz, None));
+    cache_river_grade(seed, pos, edges);
+    edges
+}
+
+/// limita só o eixo alto ao continuar a grade do vizinho. Piso de
+/// lago/mar e margem continuam lendo exclusivamente a grade original.
+fn river_seams(
+    seed: u64, pos: ChunkPos, grade: &RiverGrade,
+    core: &[[bool; RIVER_GRID]; RIVER_GRID],
+) -> [[i16; 16]; 16] {
+    let mut out = [[i16::MAX; 16]; 16];
+    let edges = river_grade_edges(grade);
+    cache_river_grade(seed, pos, edges);
+    for (side, (dx, dz)) in [(-1, 0), (1, 0), (0, -1), (0, 1)].into_iter().enumerate() {
+        let point = |i: usize| match side {
+            0 => (0, i), 1 => (15, i), 2 => (i, 0), _ => (i, 15),
+        };
+        let eligible = |i: usize| {
+            let (x, z) = point(i);
+            core[z + 4][x + 4]
+                && core[(z as i32 + 4 + dz) as usize][(x as i32 + 4 + dx) as usize]
+                && edges[side][i] as i32 > SEA_LEVEL + RIVER_DEPTH
+        };
+        if !(0..16).any(eligible) { continue; }
+        let adjacent = adjacent_grade(seed, pos.offset(dx, dz));
+        for i in (0..16).filter(|&i| eligible(i)) {
+            let ceiling = adjacent[side ^ 1][i] as i16 + 1;
+            if ceiling as i32 <= SEA_LEVEL + RIVER_DEPTH || ceiling >= edges[side][i] as i16 { continue; }
+            let (x, z) = point(i);
+            // Propaga como a grade legada (1 de desnível/voxel) mas
+            // deixa intactas as colunas cujo teto já é mais baixo.
+            for (j, line) in out.iter_mut().enumerate() {
+                for (k, cell) in line.iter_mut().enumerate() {
+                    if core[j + 4][k + 4] {
+                        *cell = (*cell).min(ceiling + (j.abs_diff(z) + k.abs_diff(x)) as i16);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
 pub fn generate_chunk(seed: u64, pos: ChunkPos) -> Chunk {
+    generate_chunk_river::<true>(seed, pos)
+}
+
+// CONTINUITY=false só é instanciado pela comparação automatizada.
+fn generate_chunk_river<const CONTINUITY: bool>(seed: u64, pos: ChunkPos) -> Chunk {
     let mut chunk = Chunk::new(pos);
     let (ox, oz) = pos.origin();
     // Estruturas que alcançam este chunk, calculadas uma vez: servem
@@ -778,53 +912,9 @@ pub fn generate_chunk(seed: u64, pos: ChunkPos) -> Chunk {
         .iter()
         .flatten()
         .any(|r| r.map(|info| info.in_channel()).unwrap_or(false));
-    let mut surface_ext = [[0i32; 24]; 24];
-    if has_channel {
-        for gz in 0..24 {
-            for gx in 0..24 {
-                let (wx, wz) = (ox + gx as i32 - 4, oz + gz as i32 - 4);
-                surface_ext[gz][gx] = match river_at(seed, wx, wz) {
-                    Some(info) if info.in_channel() => info.level.floor() as i32,
-                    _ => terrain_height(seed, wx, wz),
-                };
-            }
-        }
-        // Contenção propagada por relaxamento na grade inteira:
-        // nenhuma superfície fica mais de 1 acima da vizinha. O teto
-        // antigo só olhava distância ≤4 da coluna — margem baixa a
-        // 5+ colunas (canal largo cruzando depressão) voltava a
-        // nascer como parede de água-fonte escalonada, e fonte
-        // gerada nunca recebe tick de fluido para escorrer. Com o
-        // relaxamento a restrição da margem atravessa o canal todo
-        // e a descida vira degraus de 1, como água correndo.
-        for _ in 0..24 {
-            let mut mudou = false;
-            for gz in 0..24 {
-                for gx in 0..24 {
-                    let mut teto = surface_ext[gz][gx];
-                    if gx > 0 {
-                        teto = teto.min(surface_ext[gz][gx - 1] + 1);
-                    }
-                    if gx < 23 {
-                        teto = teto.min(surface_ext[gz][gx + 1] + 1);
-                    }
-                    if gz > 0 {
-                        teto = teto.min(surface_ext[gz - 1][gx] + 1);
-                    }
-                    if gz < 23 {
-                        teto = teto.min(surface_ext[gz + 1][gx] + 1);
-                    }
-                    if teto < surface_ext[gz][gx] {
-                        surface_ext[gz][gx] = teto;
-                        mudou = true;
-                    }
-                }
-            }
-            if !mudou {
-                break;
-            }
-        }
-    }
+    let mut core = [[false; RIVER_GRID]; RIVER_GRID];
+    let surface_ext = has_channel.then(|| grade_river(seed, ox, oz, CONTINUITY.then_some(&mut core)));
+    let river_seam = surface_ext.as_ref().filter(|_| CONTINUITY).map(|grade| river_seams(seed, pos, grade, &core));
     for lz in 0..CHUNK_SIZE {
         for lx in 0..CHUNK_SIZE {
             let (wx, wz) = (ox + lx, oz + lz);
@@ -950,10 +1040,35 @@ pub fn generate_chunk(seed: u64, pos: ChunkPos) -> Chunk {
             // relaxamento acima). Nunca abaixo do nível do mar:
             // foz/delta em mar raso continua no nível do mar, senão
             // abriria degrau contra as colunas de mar vizinhas.
-            if in_channel && water_top > h {
-                let teto = surface_ext[(lz + 4) as usize][(lx + 4) as usize];
-                water_top = water_top.min(teto.max(SEA_LEVEL));
+            if let Some(grade) = surface_ext.as_ref().filter(|_| in_channel && (CONTINUITY || water_top > h)) {
+                water_top = water_top.min(grade[(lz + RIVER_HALO) as usize][(lx + RIVER_HALO) as usize].max(SEA_LEVEL));
             }
+            // Incisão estreita: dá à água real profundidade suficiente
+            // para tocar lateralmente a próxima coluna sem elevar o
+            // teto, engrossar a margem nem cortar geologia submersa.
+            let can_incise = CONTINUITY && river_core(river) && water_top - RIVER_DEPTH > SEA_LEVEL;
+            let old_cut = h - (water_top - RIVER_DEPTH);
+            let mut bed = h;
+            if can_incise && old_cut <= RIVER_MAX_INCISION {
+                let seam_top = river_seam.as_ref().map_or(water_top, |seam| {
+                    water_top.min(seam[lz as usize][lx as usize] as i32)
+                });
+                // Não perder a água já presente se a correção exigiria
+                // abrir uma garganta exagerada. Manter a cota original.
+                if seam_top - RIVER_DEPTH > SEA_LEVEL && h - (seam_top - RIVER_DEPTH) <= RIVER_MAX_SEAM_INCISION {
+                    water_top = seam_top;
+                }
+                bed = bed.min(water_top - RIVER_DEPTH);
+            }
+            let h = if bed < h {
+                for y in (water_top + 1)..=h {
+                    chunk.set(lx, y, lz, crate::block::AIR);
+                }
+                chunk.set(lx, bed, lz, surface);
+                bed
+            } else {
+                h
+            };
             for y in (h + 1)..=water_top {
                 if y <= SEA_LEVEL || in_channel {
                     chunk.set(lx, y, lz, WATER);
@@ -1782,5 +1897,106 @@ mod testes_regressao_dot {
         }
         let fracao = minerio as f64 / rocha as f64;
         assert!(fracao <= 0.02, "minério é {:.2}% da rocha", fracao * 100.0);
+    }
+}
+
+#[cfg(test)]
+mod rio_continuidade_ab {
+    use super::*;
+    use crate::block::{is_water, ICE};
+    use crate::geography::rivers_near;
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    const PREVIA: u64 = 10972397103727567392;
+
+    fn chunks() -> Vec<(u64, ChunkPos)> {
+        let mut out = [(PREVIA, 23, -15), (PREVIA, 24, -15), (PREVIA, 22, -14), (PREVIA, 23, -14),
+            (7, -9, 6), (7, -8, 6), (7, -9, 7), (7, -8, 7), (0, -28, -17), (0, -27, -17),
+            (PREVIA, -16, -24), (0, -64, -64)]
+            .into_iter().map(|(s,x,z)| (s,ChunkPos::new(x,z))).collect::<Vec<_>>();
+        let (seed,lake) = [PREVIA,7,0,42].into_iter().find_map(|seed|
+            rivers_near(seed, 0,0).into_iter().flat_map(|p| p.lakes).next().map(|l|(seed,l)))
+            .expect("fixture de lago");
+        let p=ChunkPos::from_world(lake.0 as i32, lake.1 as i32);
+        out.push((seed,p));
+        out.push((seed,p.offset(1,0)));
+        out
+    }
+
+    #[test]
+    fn rios_alteram_so_eixo_e_preservam_mar_lago_gelo() {
+        let (mut changed,mut protected,mut ice,mut sea,mut lake) = (0,0,0,0,0);
+        let mut max_cut = 0;
+        for (seed,p) in chunks() {
+            let before = generate_chunk_river::<false>(seed,p);
+            let after = generate_chunk(seed,p);
+            let (ox,oz) = p.origin();
+            for z in 0..16 { for x in 0..16 {
+                let c = river_at(seed,ox+x,oz+z);
+                let core = river_core(c);
+                let mut before_water = false;
+                let mut after_water = false;
+                let mut old_bed = 0;
+                let mut new_bed = 0;
+                for y in 0..WORLD_HEIGHT {
+                    let a=before.get(x,y,z); let b=after.get(x,y,z);
+                    if a == ICE || b == ICE {
+                        assert_eq!(a,b,"gelo mudou fora/dentro do eixo seed {seed} chunk {p:?} {x},{y},{z}");
+                    }
+                    let protect = y <= SEA_LEVEL || !core;
+                    if protect {
+                        protected+=1;
+                        ice+=usize::from(a==ICE);
+                        sea+=usize::from(y<=SEA_LEVEL && is_water(a));
+                        lake+=usize::from(c.is_some_and(|r| r.lake) && y>SEA_LEVEL && is_water(a));
+                        assert_eq!(a,b,"voxel protegido foi alterado: seed {seed}, chunk {p:?}, {x},{y},{z}");
+                    } else if a!=b {
+                        changed+=1;
+                    }
+                    if y>SEA_LEVEL {
+                        before_water|=is_water(a); after_water|=is_water(b);
+                        if !a.is_air() && !is_water(a) { old_bed=y; }
+                        if !b.is_air() && !is_water(b) { new_bed=y; }
+                    }
+                }
+                if core { assert!(!before_water || after_water, "coluna molhada secou"); }
+                max_cut=max_cut.max(old_bed-new_bed);
+            }}
+        }
+        println!("protegidos={protected} mar={sea} gelo={ice} lago={lake} alterados={changed} corte_max={max_cut}");
+        assert!(changed>0 && ice>0 && sea>0 && lake>0);
+    }
+
+    #[test]
+    #[ignore = "bench CPU headless; executar isoladamente"]
+    fn rio_grade_custo_pareado() {
+        let cases=chunks();
+        let clear = || RIVER_GRADE_CACHE.get_or_init(Default::default).lock().unwrap().clear();
+        let percentile=|v:&[u128],q:usize|v[(v.len()-1)*q/100] as f64 / 1e6;
+        let (a,b)=(
+            |s,p| { let t=Instant::now(); black_box(generate_chunk_river::<false>(s,p)); t.elapsed().as_nanos() },
+            |s,p| { let t=Instant::now(); black_box(generate_chunk(s,p)); t.elapsed().as_nanos() },
+        );
+        // Aquecer geografia (custo comum), separar cache de costura.
+        for &(s,p) in &cases { a(s,p); b(s,p); }
+        for cold in [true,false] {
+            let mut va=Vec::new(); let mut vb=Vec::new();let mut vd=Vec::new();
+            let (mut read_max,mut miss_max)=(0,0);
+            RIVER_GRADE_READS.with(|n| n.set((0,0)));
+            for i in 0..8 { for &(s,p) in &cases {
+                if cold { clear(); }
+                let r0=RIVER_GRADE_READS.with(|n| n.get());
+                let (ta,tb)=if i%2==0 { (a(s,p),b(s,p)) } else { let tb=b(s,p);(a(s,p),tb) };
+                let r1=RIVER_GRADE_READS.with(|n| n.get());
+                read_max=read_max.max(r1.0-r0.0);
+                miss_max=miss_max.max(r1.1-r0.1);
+                va.push(ta); vb.push(tb); vd.push(tb as i128-ta as i128);
+            }}
+            va.sort();vb.sort();vd.sort();
+            println!("cache_frio={cold} n={} BASE P50/P95={:.3}/{:.3} NOVO P50/P95={:.3}/{:.3} DELTA P50/P95={:.3}/{:.3} ms lookup/miss_tot={:?} max_por_chunk={read_max}/{miss_max}",va.len(),
+                percentile(&va,50),percentile(&va,95),percentile(&vb,50),percentile(&vb,95),
+                vd[(vd.len()-1)*50/100] as f64/1e6,vd[(vd.len()-1)*95/100] as f64/1e6,RIVER_GRADE_READS.with(|n|n.get()));
+        }
     }
 }
