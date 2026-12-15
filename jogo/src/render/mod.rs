@@ -4256,9 +4256,9 @@ impl App {
                 }
                 if hit.id == BUTTON_OFF || hit.id == BUTTON_ON {
                     let mut redstone = std::mem::replace(&mut self.redstone, Redstone::new());
-                    redstone.press_button(&mut self.world, hit.block);
+                    let changed = redstone.press_button(&mut self.world, hit.block);
                     self.redstone = redstone;
-                    self.queue_affected(hit.block);
+                    if changed { self.queue_affected(hit.block); }
                     return;
                 }
             }

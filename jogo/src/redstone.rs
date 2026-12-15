@@ -717,10 +717,11 @@ impl Redstone {
         Some(next == LEVER_ON)
     }
 
-    /// Aperta o botão: liga e agenda desligar em `BUTTON_SECS`.
+    /// Inicia um pulso somente se estiver solto; cliques durante o
+    /// pulso não alteram o prazo ou notificam o circuito.
     pub fn press_button(&mut self, world: &mut World, pos: IVec3) -> bool {
         match world.get_block(pos) {
-            BUTTON_OFF | BUTTON_ON => {
+            BUTTON_OFF => {
                 world.set_block(pos, BUTTON_ON);
                 self.button_timers.insert(pos, BUTTON_SECS);
                 self.notify(pos);
