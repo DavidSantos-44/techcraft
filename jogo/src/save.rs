@@ -184,6 +184,9 @@ pub const SAVE_VERSION_RIVER_SURFACE: u32 = 22;
 /// Só quando blocos de baú com pose já usam IDs que o leitor v22
 /// não sabe renderizar/interagir. Corpo continua nos chunks RLE.
 pub const SAVE_VERSION_CHEST_POSE: u32 = 23;
+/// Não permita ao leitor antigo abrir um save cujo voxel já foi
+/// transferido para uma entidade em queda ou ficou pendente.
+pub const SAVE_VERSION_FALLING: u32 = 24;
 
 /// Altura do mundo até a v15 (y interno 0..127).
 pub const LEGACY_WORLD_HEIGHT: i32 = crate::chunk::LEGACY_WORLD_HEIGHT;
@@ -625,7 +628,10 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
         chest_poses |= write_chunks(&mut out, other_world);
         write_extras(&mut out, other_extras);
     }
-    if chest_poses {
+    if !world.falling_records().is_empty() || others.iter().any(|(w,_)|!w.falling_records().is_empty()) {
+        version = SAVE_VERSION_FALLING;
+        out[4..8].copy_from_slice(&version.to_le_bytes());
+    } else if chest_poses {
         version = SAVE_VERSION_CHEST_POSE;
         out[4..8].copy_from_slice(&version.to_le_bytes());
     }
@@ -649,6 +655,7 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
     write_ground_archives(&mut out, HORSE_ARCHIVES, world, others, World::horse_records, write_horse);
     write_ground_archives(&mut out, CAMPFIRE_ARCHIVES, world, others, World::campfire_records, write_campfire);
     write_ground_archives(&mut out, COD_ARCHIVES, world, others, World::cod_records, write_cod);
+    write_ground_archives(&mut out, FALL_ARCHIVES, world, others, World::falling_records, write_fall);
     if let Some(w) = river_world { write_river_surface(&mut out,w); }
     if let Some(stack) = offhand {
         out.extend_from_slice(OFFHAND_ARCHIVE);
@@ -665,6 +672,7 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
 
 const FARM_ARCHIVES: &[u8;4] = b"FAC1";
 const COD_ARCHIVES: &[u8;4] = b"COD1";
+const FALL_ARCHIVES: &[u8;4] = b"FAL1";
 const CAMPFIRE_ARCHIVES: &[u8;4] = b"CFI1";
 const CAMPFIRE_MIN:usize = 13 + 6 + SLOT_MIN_BYTES;
 const CAMPFIRE_MAX:usize = 13 + crate::campfire::SLOTS * (6 + SLOT_MAX_BYTES);
@@ -999,6 +1007,47 @@ fn read_cod_archives(reader:&mut Reader<'_>,world:&mut World,others:&mut [Dimens
         }
         dest.set_cod_records(&rows).then_some(()).ok_or(SaveError::CorruptChunk)
       })
+}
+
+fn write_fall(out:&mut Vec<u8>,row:&crate::falling_blocks::FallRecord) {
+    use crate::falling_blocks::FallRecord::*;
+    match *row {
+        Flying{piece,paused} => {
+            out.push(u8::from(paused));
+            out.extend_from_slice(&piece.serial.to_le_bytes());
+            out.extend_from_slice(&piece.block.0.to_le_bytes());
+            out.extend_from_slice(&piece.column.0.to_le_bytes());
+            out.extend_from_slice(&piece.column.1.to_le_bytes());
+            out.extend_from_slice(&piece.y.to_le_bytes());
+            out.extend_from_slice(&piece.vy.to_le_bytes());
+        }
+        Pending{pos,ticks_left,paused} => {
+            out.push(2+u8::from(paused));
+            for c in [pos.x,pos.y,pos.z] {out.extend_from_slice(&c.to_le_bytes());}
+            out.push(ticks_left);
+        }
+    }
+}
+
+fn read_fall_archives(reader:&mut Reader<'_>,world:&mut World,others:&mut [DimensionSave])->Result<(),SaveError> {
+    use crate::falling_blocks::{FallRecord,FallingBlock,FALL_ARCHIVE_CAP};
+    read_ground_archives(reader,world,others,FALL_ARCHIVE_CAP,14,27,
+        |payload,count,dest| {
+            let mut rows=Vec::with_capacity(count);
+            for _ in 0..count {
+                let tag=payload.u8()?;
+                rows.push(match tag {
+                    0|1=>FallRecord::Flying{paused:tag==1,piece:FallingBlock{
+                        serial:payload.u64()?,block:BlockId(payload.u16()?),
+                        column:(payload.i32()?,payload.i32()?),y:payload.f32()?,vy:payload.f32()?,
+                    }},
+                    2|3=>FallRecord::Pending{paused:tag==3,pos:IVec3::new(payload.i32()?,payload.i32()?,payload.i32()?),
+                        ticks_left:payload.u8()?},
+                    _=>return Err(SaveError::CorruptChunk),
+                });
+            }
+            dest.set_falling_records(&rows).then_some(()).ok_or(SaveError::CorruptChunk)
+        })
 }
 
 fn write_campfire(out:&mut Vec<u8>, fire:&crate::campfire::CampfireRecord){
@@ -1800,7 +1849,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         return Err(SaveError::BadMagic);
     }
     let version = r.u32()?;
-    if !(1..=SAVE_VERSION_CHEST_POSE).contains(&version) {
+    if !(1..=SAVE_VERSION_FALLING).contains(&version) {
         return Err(SaveError::UnsupportedVersion(version));
     }
     // Migração v16: save antigo tinha altura 128; chunks e toda
@@ -1962,6 +2011,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
     }
     if version >= SAVE_VERSION {
         let (mut drops, mut orbs, mut boats, mut carts, mut horses, mut offhand, mut fires, mut cod, mut river_surface) = (false, false, false, false, false, false, false, false, false);
+        let mut falling=false;
         loop {
             let tail = &body[r.at..];
             if tail.is_empty() {
@@ -1991,6 +2041,10 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
                 if version < SAVE_VERSION_COD || cod { return Err(SaveError::CorruptChunk); }
                 read_cod_archives(&mut r, &mut world, &mut others)?;
                 cod = true;
+            } else if tail.starts_with(FALL_ARCHIVES) {
+                if version != SAVE_VERSION_FALLING || falling { return Err(SaveError::CorruptChunk); }
+                read_fall_archives(&mut r,&mut world,&mut others)?;
+                falling=true;
             } else if tail.starts_with(RIVER_SURFACE_TAG) {
                 if version < SAVE_VERSION_RIVER_SURFACE || river_surface { return Err(SaveError::CorruptChunk); }
                 let dest=if world.dimension == Dimension::Overworld {&mut world} else {
@@ -2008,7 +2062,8 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
             } else if DROP_ARCHIVES.starts_with(tail) || ORB_ARCHIVES.starts_with(tail)
                 || BOAT_ARCHIVES.starts_with(tail) || CART_ARCHIVES.starts_with(tail)
                 || HORSE_ARCHIVES.starts_with(tail) || OFFHAND_ARCHIVE.starts_with(tail)
-                || CAMPFIRE_ARCHIVES.starts_with(tail) || COD_ARCHIVES.starts_with(tail) || RIVER_SURFACE_TAG.starts_with(tail) {
+                || CAMPFIRE_ARCHIVES.starts_with(tail) || COD_ARCHIVES.starts_with(tail)
+                || RIVER_SURFACE_TAG.starts_with(tail) || FALL_ARCHIVES.starts_with(tail) {
                 return Err(SaveError::Truncated);
             } else if drops || orbs || boats || carts || horses || version >= SAVE_VERSION_OFFHAND {
                 return Err(SaveError::CorruptChunk);
@@ -2021,7 +2076,8 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         if (version == SAVE_VERSION_OFFHAND && !offhand)
             || (version == SAVE_VERSION_HORSE && !horses) || (version == SAVE_VERSION_CAMPFIRE && !fires)
             || (version == SAVE_VERSION_COD && !cod)
-            || (version == SAVE_VERSION_RIVER_SURFACE && !river_surface) {
+            || (version == SAVE_VERSION_RIVER_SURFACE && !river_surface)
+            || (version == SAVE_VERSION_FALLING && !falling) {
             return Err(SaveError::Truncated);
         }
     }
@@ -2655,7 +2711,7 @@ fn checked_save_write(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
             let mut header = [0u8; 8];
             old.read_exact(&mut header)?;
             let previous = save_version_of(&header).ok_or(SaveError::BadMagic)?;
-            if !(1..=SAVE_VERSION_CHEST_POSE).contains(&previous) {
+            if !(1..=SAVE_VERSION_FALLING).contains(&previous) {
                 return Err(SaveError::UnsupportedVersion(previous));
             }
             if previous != next {
