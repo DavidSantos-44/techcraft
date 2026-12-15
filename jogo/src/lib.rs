@@ -50,6 +50,7 @@ pub mod save;
 pub mod shaders;
 pub mod shell;
 pub mod sky;
+pub mod shearing;
 pub mod soundpack;
 pub mod storage;
 pub mod structures;

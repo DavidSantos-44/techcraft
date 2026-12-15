@@ -554,6 +554,7 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("quartzo", &["item.minecraft.quartz"]),
     ("po luminoso", &["item.minecraft.glowstone_dust"]),
     ("pepita de ouro", &["item.minecraft.gold_nugget"]),
+    ("tesoura", &["item.minecraft.shears"]),
     ("isqueiro", &["item.minecraft.flint_and_steel"]),
     ("balde", &["item.minecraft.bucket"]),
     ("balde de agua", &["item.minecraft.water_bucket"]),

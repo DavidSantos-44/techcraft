@@ -12,6 +12,7 @@ fn sheep(id: u64) -> FarmRecord {
         health: 4.,
         juvenile_ticks: 23999,
         cooldown_ticks: 0,
+        sheared: false,
     }
 }
 #[test]
