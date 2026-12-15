@@ -4189,6 +4189,18 @@ impl App {
                 .held_stack()
                 .and_then(|stack| self.items.get(stack.item))
                 .and_then(|def| def.tool);
+            if initial_click && hit.id==crate::block::PUMPKIN
+                && self.held_stack().is_some_and(|stack|stack.item==crate::item::ITEM_SHEARS) {
+                if let Some(seeds)=crate::pumpkin::carve(&mut self.world,hit.block,hit.normal,dir,&mut self.survival,&self.items){
+                    let (dx,dz)=crate::block::facing_offset(crate::pumpkin::face(self.world.get_block(hit.block)).unwrap().1);
+                    let point=Vec3::new(hit.block.x as f32+0.5+dx as f32*0.68,
+                        hit.block.y as f32+0.7,hit.block.z as f32+0.5+dz as f32*0.68);
+                    self.drops.push(DroppedItem::new(seeds,point,Vec3::new(dx as f32*1.5,1.0,dz as f32*1.5)));
+                    self.queue_affected(hit.block);
+                    self.play_at_block(Sound::BlockHit(crate::audio::Material::Leaves),hit.block);
+                }
+                return;
+            }
             if initial_click
                 && held_tool.map(|t| t.kind) == Some(crate::block::ToolKind::Hoe)
                 && (hit.id == GRASS || hit.id == DIRT)
@@ -4207,7 +4219,7 @@ impl App {
             let planting = match held_item {
                 Some(ITEM_SEEDS) | Some(ITEM_CARROT) | Some(ITEM_MELON_SEEDS)
                 | Some(crate::item::ITEM_POTATO)
-                | Some(crate::item::ITEM_BEETROOT_SEEDS) => {
+                | Some(crate::item::ITEM_BEETROOT_SEEDS) | Some(crate::item::ITEM_PUMPKIN_SEEDS) => {
                     hit.id == FARMLAND
                 }
                 Some(ITEM_NETHER_WART) => hit.id == crate::block::SOUL_SAND,
@@ -4387,6 +4399,8 @@ impl App {
                     crate::block::gate_block(false, facing)
                 } else if block == crate::block::TRAPDOOR_BOTTOM_CLOSED {
                     trapdoor_placement(hit.normal, hit_frac_y, facing)
+                } else if let Some((lit,_))=crate::pumpkin::face(block) {
+                    crate::pumpkin::block_for_face(lit,crate::pumpkin::placement_face(dir))
                 } else if block == crate::block::LANTERN {
                     lantern_placement(hit.normal.y)
                 } else {

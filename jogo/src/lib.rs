@@ -53,6 +53,7 @@ pub mod mobs;
 pub mod occlusion;
 pub mod perf;
 pub mod physics;
+pub mod pumpkin;
 pub mod raycast;
 pub mod redstone;
 pub mod save;
