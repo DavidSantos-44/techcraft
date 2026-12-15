@@ -4264,7 +4264,7 @@ impl App {
                     return;
                 }
                 if crate::block::comparator_state(hit.id).is_some() {
-                    if self.redstone.cycle_comparator(&mut self.world,hit.block) {
+                    if self.redstone.cycle_comparator(&mut self.world,hit.block,&self.furnaces,&self.chests,&self.items) {
                         self.queue_affected(hit.block);
                     }
                     return;
@@ -11016,5 +11016,101 @@ mod tests_tocha_redstone {
         let drops:Vec<_>=app.drops.iter().filter(|d|d.stack.item==crate::item::ITEM_REDSTONE_TORCH).collect();
         assert_eq!(drops.len(),1);
         assert_eq!(drops[0].stack.count,1);
+    }
+}
+
+#[cfg(test)]
+mod tests_comparador_clique {
+    use super::*;
+    use crate::block::{comparator_block,comparator_state,repeater_block,repeater_state,STONE,FURNACE};
+    const COMP: IVec3=IVec3::new(8,81,8);
+    const REAR: IVec3=IVec3::new(7,81,8);
+    const SIDE: IVec3=IVec3::new(8,81,7);
+    const SIDE_REAR: IVec3=IVec3::new(8,81,6);
+    const OUTPUT: IVec3=IVec3::new(9,81,8);
+    fn focus(app:&mut App, rear_is_chest:bool) {
+        app.world=World::new(67);
+        app.redstone=Redstone::new();
+        app.furnaces.clear();
+        app.chests.clear();
+        app.survival=SurvivalState::new();
+        for (p,id) in [(COMP,comparator_block(2,false,0)),(REAR,if rear_is_chest{CHEST}else{FURNACE}),
+            (SIDE,comparator_block(1,false,0)),(SIDE_REAR,FURNACE),(OUTPUT,repeater_block(2,2,false))]{
+            app.world.set_block_quiet(p+IVec3::new(0,-1,0),STONE);
+            app.world.set_block_quiet(p,id);
+        }
+        let mut furnace=FurnaceState::new();
+        furnace.input=Some(ItemStack::new(&app.items,crate::item::ITEM_RAW_IRON,64));
+        app.furnaces.insert(SIDE_REAR,furnace.clone());
+        if rear_is_chest {
+            let mut chest=ChestState::new();
+            for slot in chest.slots.iter_mut().take(8) {
+                *slot=Some(ItemStack::new(&app.items,crate::item::ITEM_STONE,64));
+            }
+            app.chests.insert(REAR,chest);
+            app.redstone.notify_chest_inventory(&app.world,REAR);
+        } else {
+            app.furnaces.insert(REAR,furnace);
+            app.redstone.notify_furnace_inventory(&app.world,REAR);
+        }
+        app.redstone.notify_furnace_inventory(&app.world,SIDE_REAR);
+        step(app,12);
+        app.player=Player::new(Vec3::new(8.5,80.,11.5));
+        let hit=raycast(&app.world,app.player.eye(),app.player.look_dir(),6.).unwrap();
+        assert_eq!(hit.block,COMP);
+        assert_eq!(comparator_state(app.world.get_block(COMP)).unwrap().output,5);
+        assert!(out(app));
+    }
+    fn step(app:&mut App,n:usize){
+        for _ in 0..n {
+            app.redstone.tick_for_containers(&mut app.world,0.05,&app.furnaces,&app.chests,&app.items);
+        }
+    }
+    fn out(app:&App)->bool { repeater_state(app.world.get_block(OUTPUT)).unwrap().powered }
+
+    #[test]
+    fn clique_real_muda_sinal_proprio_agora_e_repetidor_so_no_prazo() {
+        let mut app=App::build(AudioEngine::silent_for_test);
+        for rear_is_chest in [false,true] {
+            focus(&mut app,rear_is_chest);
+            app.use_right(true);
+            let state=comparator_state(app.world.get_block(COMP)).unwrap();
+            assert!(state.subtract);
+            assert_eq!(state.output,0,"sinal próprio muda no clique");
+            assert!(out(&app),"vizinho não pode ser instantâneo");
+            app.redstone.tick_for_containers(&mut app.world,0.,&app.furnaces,&app.chests,&app.items);
+            step(&mut app,3); assert!(out(&app));
+            step(&mut app,1); assert!(!out(&app));
+            app.use_right(true);
+            let state=comparator_state(app.world.get_block(COMP)).unwrap();
+            assert!(!state.subtract);
+            assert_eq!(state.output,5);
+            assert!(!out(&app));
+        }
+    }
+
+    #[test]
+    fn clique_preserva_sinal_igual_e_prazo_ja_agendado() {
+        let mut app=App::build(AudioEngine::silent_for_test);
+        focus(&mut app,false);
+        let coal=ItemStack::new(&app.items,crate::item::ITEM_COAL,64);
+        app.furnaces.get_mut(&REAR).unwrap().fuel=Some(coal);
+        app.redstone.notify_furnace_inventory(&app.world,REAR);
+        app.redstone.tick_for_containers(&mut app.world,0.,&app.furnaces,&app.chests,&app.items);
+        step(&mut app,1);
+        assert_eq!(app.redstone.pending(),1);
+        app.use_right(true); // 10–5 continua 5: não precisa avisar vizinhos.
+        let current=comparator_state(app.world.get_block(COMP)).unwrap();
+        assert!(current.subtract);
+        assert_eq!(current.output,5);
+        assert_eq!(app.redstone.pending(),1,"prazo continua, sem aviso redundante");
+        let iron=ItemStack::new(&app.items,crate::item::ITEM_IRON_INGOT,64);
+        app.furnaces.get_mut(&REAR).unwrap().output=Some(iron);
+        app.redstone.notify_furnace_inventory(&app.world,REAR);
+        app.redstone.tick_for_containers(&mut app.world,0.,&app.furnaces,&app.chests,&app.items);
+        assert_eq!(comparator_state(app.world.get_block(COMP)).unwrap().output,5);
+        step(&mut app,1);
+        assert_eq!(comparator_state(app.world.get_block(COMP)).unwrap().output,10,"vence no prazo original");
+        assert!(out(&app));
     }
 }

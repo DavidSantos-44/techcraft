@@ -118,7 +118,7 @@ fn compara_iguais_subtrai_e_lado_direcionado_em_circuito(){
     for h in [hot,side]{r.notify_furnace_inventory(&w,h);}
     settle(&mut w,&mut r,&stock,&reg);
     assert_eq!(signal(&w),5);
-    assert!(r.cycle_comparator(&mut w,p(16,8)));
+    assert!(r.cycle_comparator(&mut w,p(16,8),&stock,&std::collections::HashMap::new(),&reg));
     settle(&mut w,&mut r,&stock,&reg);
     assert_eq!(signal(&w),0);
     stock.get_mut(&side).unwrap().input=Some(ItemStack::new(&reg,ITEM_RAW_IRON,28));
