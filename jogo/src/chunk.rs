@@ -204,10 +204,15 @@ impl ChunkPos {
     }
 }
 
+pub(crate) type RiverColumns = [u16; (CHUNK_SIZE * CHUNK_SIZE) as usize];
+
 #[derive(Clone)]
 pub struct Chunk {
     pub pos: ChunkPos,
     blocks: Vec<BlockId>,
+    /// Proveniência de topo gerado: (Y << 4) | código, 0 = sem marca.
+    /// Só ocupa 512 B no heap em chunks com canal corrente.
+    river_columns: Option<Box<RiverColumns>>,
     /// Luz do céu e luz de bloco por célula (0–15), calculadas em
     /// `light.rs`. Não vão para o save: são derivadas dos blocos.
     sky_light: Vec<u8>,
@@ -237,6 +242,7 @@ impl Chunk {
         Self {
             pos,
             blocks: vec![AIR; VOLUME],
+            river_columns: None,
             sky_light: vec![0; VOLUME],
             block_light: vec![0; VOLUME],
             sections: [empty; SECTIONS_PER_CHUNK],
@@ -275,10 +281,33 @@ impl Chunk {
                 let table = self.class_table;
                 self.sections[section].add(table, old, -1);
                 self.sections[section].add(table, id, 1);
+                if let Some(cols) = self.river_columns.as_mut() {
+                    let column = &mut cols[(x + z * CHUNK_SIZE) as usize];
+                    if (*column >> 4) as i32 == y {
+                        *column = 0;
+                    }
+                }
                 self.blocks[i] = id;
                 self.dirty = true;
             }
         }
+    }
+
+    pub(crate) fn mark_river_surface(&mut self, x: i32, y: i32, z: i32, code: u8) {
+        if (1..=8).contains(&code)
+            && crate::block::is_water(self.get(x, y, z))
+        {
+            let cols = self.river_columns.get_or_insert_with(|| Box::new([0; 256]));
+            cols[(x + z * CHUNK_SIZE) as usize] = (y as u16) << 4 | code as u16;
+        }
+    }
+
+    pub(crate) fn river_columns(&self) -> Option<&RiverColumns> {
+        self.river_columns.as_deref()
+    }
+
+    pub fn river_surface_current(&self, x: i32, y: i32, z: i32) -> u8 {
+        if Self::in_bounds(x, y, z) { river_code(self.river_columns(), [x, y, z]) } else { 0 }
     }
 
     pub fn blocks(&self) -> &[BlockId] {
@@ -344,6 +373,7 @@ impl Chunk {
             Some(Self {
                 pos,
                 blocks,
+                river_columns: None,
                 sky_light: vec![0; VOLUME],
                 block_light: vec![0; VOLUME],
                 sections,
@@ -359,4 +389,13 @@ impl Chunk {
     pub fn volume() -> usize {
         VOLUME
     }
+}
+
+
+#[inline]
+pub(crate) fn river_code(cols: Option<&RiverColumns>, [x,y,z]: [i32; 3]) -> u8 {
+    cols.map_or(0, |cols| {
+        let packed = cols[(x + z * CHUNK_SIZE) as usize];
+        if (packed >> 4) as i32 == y { (packed & 15) as u8 } else { 0 }
+    })
 }
