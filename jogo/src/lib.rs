@@ -68,3 +68,6 @@ pub mod world;
 
 #[cfg(feature = "render")]
 pub mod render;
+
+// Rotas locais do aldeão, separadas da atualização.
+pub mod village_navigation;

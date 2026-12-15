@@ -19,14 +19,23 @@ use jogo_voxel::world::World;
 const SEED: u64 = 20261212;
 
 fn find_plan() -> VillagePlan {
-    for rz in -3..=3 {
-        for rx in -3..=3 {
-            if let Some(plan) = village_plan(SEED, (rx, rz)) {
-                return plan;
+    // Áreas de quadrante são opcionais no layout novo: procura uma
+    // vila com plantação, curral e mercado para os testes da v13.
+    for seed in [SEED, 1, 7, 42, 999, 12345] {
+        for rz in -6..=6 {
+            for rx in -6..=6 {
+                if let Some(plan) = village_plan(seed, (rx, rz)) {
+                    if plan.poi(PoiKind::Farm).is_some()
+                        && plan.poi(PoiKind::Pen).is_some()
+                        && plan.poi(PoiKind::Market).is_some()
+                    {
+                        return plan;
+                    }
+                }
             }
         }
     }
-    panic!("nenhuma vila perto do spawn");
+    panic!("nenhuma vila completa perto do spawn");
 }
 
 fn block_map(plan: &VillagePlan) -> HashMap<IVec3, BlockId> {
@@ -85,8 +94,8 @@ fn curral_plantacao_cercados_com_portao_e_lanternas() {
         }
     }
 
-    // Baús: 4 casas + plantação + mercado, todos no plano.
-    assert_eq!(plan.chests().len(), 6);
+    // Baús: casas + áreas com baú (plantação/mercado), todos no plano.
+    assert!(plan.chests().len() >= plan.houses.len() + 2);
     for chest in plan.chests() {
         assert_eq!(map.get(&chest).copied(), Some(CHEST));
     }
@@ -96,7 +105,8 @@ fn curral_plantacao_cercados_com_portao_e_lanternas() {
 fn casas_variadas_por_profissao() {
     let plan = find_plan();
     let map = block_map(&plan);
-    let house = |p: Profession| plan.houses.iter().find(|h| h.profession == p).unwrap();
+    let house =
+        |p: Profession| plan.houses.iter().find(|h| h.profession == Some(p)).unwrap();
 
     // Ferreiro: casa larga (7) com chaminé de pedregulho acima do
     // telhado e bigorna fora.
@@ -212,7 +222,7 @@ fn pois_da_vila_completos() {
     }
     assert_eq!(
         plan.pois.iter().filter(|p| p.kind == PoiKind::Bed).count(),
-        4
+        plan.houses.iter().map(|h| h.beds.len()).sum::<usize>()
     );
     assert_eq!(
         plan.pois
@@ -225,10 +235,9 @@ fn pois_da_vila_completos() {
     let map = block_map(&plan);
     for house in &plan.houses {
         assert!(plan.pois.contains(&Poi { kind: PoiKind::Bed, pos: house.bed }));
-        assert_eq!(
-            map.get(&house.workstation).copied(),
-            Some(house.profession.workstation())
-        );
+        if let (Some(ws), Some(profession)) = (house.workstation, house.profession) {
+            assert_eq!(map.get(&ws).copied(), Some(profession.workstation()));
+        }
     }
 }
 
