@@ -69,6 +69,22 @@ impl World {
         self.chunks.get(&pos)
     }
 
+    pub(crate) fn restore_river_surface(&mut self, pos: ChunkPos, column: u8, code: u16) -> bool {
+        let x = i32::from(column % 16);
+        let z = i32::from(column / 16);
+        let y = i32::from(code >> 4);
+        let direction = (code & 15) as u8;
+        let Some(chunk) = self.chunks.get_mut(&pos) else { return false };
+        if y <= crate::geography::SEA_LEVEL
+            || !(1..=8).contains(&direction)
+            || !crate::block::is_water(chunk.get(x,y,z))
+            || chunk.river_surface_current(x,y,z) != 0 {
+            return false;
+        }
+        chunk.mark_river_surface(x,y,z,direction);
+        true
+    }
+
     /// O chunk desta posição está residente? `get_block` devolve AIR
     /// para chunk ausente — quem não pode confundir ausência com ar
     /// (fluido na fronteira, malha da borda) pergunta aqui antes.

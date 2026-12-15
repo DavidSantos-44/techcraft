@@ -155,7 +155,7 @@ fn vs_main(
     @location(5) light: vec2<f32>,
 ) -> VsOut {
     var out: VsOut;
-    let pos = apply_wind(position, tile, uv.y);
+    let pos = apply_wind(position, tile & 65535u, uv.y);
     out.clip = u.mvp * vec4<f32>(pos, 1.0);
     // Difuso simples do sol por cima do sombreamento + AO do meshing.
     let diffuse = 0.88 + 0.12 * max(dot(normal, u.sun_dir.xyz), 0.0);
@@ -298,14 +298,31 @@ fn sample_atlas(uv: vec2<f32>, layer: u32, grad_x: vec2<f32>, grad_y: vec2<f32>)
     return textureSampleGrad(atlas, atlas_sampler, uv, i32(layer), gx * 0.82, gy * 0.82);
 }
 
+fn river_direction(current: u32) -> vec2<f32> {
+    let d = 0.70710678;
+    switch current {
+        case 1u: { return vec2<f32>(1.0, 0.0); }
+        case 2u: { return vec2<f32>(d, d); }
+        case 3u: { return vec2<f32>(0.0, 1.0); }
+        case 4u: { return vec2<f32>(-d, d); }
+        case 5u: { return vec2<f32>(-1.0, 0.0); }
+        case 6u: { return vec2<f32>(-d, -d); }
+        case 7u: { return vec2<f32>(0.0, -1.0); }
+        case 8u: { return vec2<f32>(d, -d); }
+        default: { return vec2<f32>(0.0, 0.0); }
+    }
+}
+
 @fragment
 fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
+    let tile = in.tile & 65535u;
+    let current = (in.tile >> 16u) & 15u;
     // Vidro/gelo/farol: so a face da frente. O passe translucido nao
     // tem cull (a agua precisa do verso), entao sem isto o fundo do
     // cubo de vidro desenhava por cima da frente, dobrando o alpha e
     // virando a "faixa cinza" das fotos. Tiles: vidro 9, gelo 150,
     // farol 232/233.
-    if (!front_facing && (in.tile == 9u || in.tile == 150u || in.tile == 232u || in.tile == 233u)) {
+    if (!front_facing && (tile == 9u || tile == 150u || tile == 232u || tile == 233u)) {
         discard;
     }
     let time = u.sun_dir.w;
@@ -315,26 +332,34 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
     let grad_y = dpdy(in.uv);
     var sample_uv = in.uv;
     // Interior do portal (tiles 76/130): UV deslizando = redemoinho.
-    if (in.tile == 76u || in.tile == 130u) {
+    if (tile == 76u || tile == 130u) {
         sample_uv = fract(in.uv + vec2<f32>(time * 0.03, -time * 0.055));
     }
     // Agua (tile 11): correnteza lenta + ondulacao da UV por posicao
     // de mundo, para a superficie parecer viva sem trocar a textura.
-    if (in.tile == 11u) {
+    if (tile == 11u) {
         let ripple = vec2<f32>(
             sin(in.world_pos.x * 1.9 + time * 1.35) + sin(in.world_pos.z * 2.6 - time * 1.05),
             cos(in.world_pos.z * 1.7 - time * 1.20) + cos(in.world_pos.x * 2.3 + time * 0.90),
         ) * 0.012;
-        sample_uv = in.uv + vec2<f32>(time * 0.014, time * 0.009) + ripple;
+        if (current == 0u) {
+            sample_uv = in.uv + vec2<f32>(time * 0.014, time * 0.009) + ripple;
+        } else if (current == 9u) {
+            sample_uv = in.uv - vec2<f32>(0.0, time * 0.42) + ripple;
+        } else {
+            // Fase em coordenada de mundo: a mesma direção não reinicia
+            // quando o greedy troca de quad ou o streamer troca de chunk.
+            sample_uv = in.world_pos.xz - river_direction(current) * (time * 0.18) + ripple;
+        }
     }
     // Lava (tile 23): desliza bem devagar, como massa grossa.
-    if (in.tile == 23u) {
+    if (tile == 23u) {
         sample_uv = in.uv + vec2<f32>(time * 0.004, -time * 0.003);
     }
-    let layer = variant_layer(in.tile, in.world_pos, in.normal);
+    let layer = variant_layer(tile, in.world_pos, in.normal);
     let tex = sample_atlas(sample_uv, layer, grad_x, grad_y);
     // Estrela do ceu final (tile 148): sem luz nem nevoa, so o ponto.
-    if (in.tile == 148u) {
+    if (tile == 148u) {
         return vec4<f32>(tex.rgb * in.color.rgb, 1.0);
     }
     // Pixel transparente de textura recortada (planta cruzada, folhas,
@@ -359,16 +384,16 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
     // Emissivos: lava pulsa devagar (respira), lampada acesa e pedra
     // luminosa brilham constantes. O max() garante que nao apagam na
     // sombra nem de noite, sem custo para o resto dos tiles.
-    if (in.tile == 23u) {
+    if (tile == 23u) {
         let pulse = 0.88 + 0.20 * sin(time * 1.25 + in.world_pos.x * 0.6 + in.world_pos.z * 0.8);
         lit = max(lit, tex.rgb * pulse);
-    } else if (in.tile == 53u || in.tile == 69u) {
+    } else if (tile == 53u || tile == 69u) {
         lit = max(lit, tex.rgb * 0.92);
     }
     // Brilho do sol na agua: especular barato so na face de cima, com
     // normal perturbada por duas ondas -- o caminho de luz na agua.
     // Apaga na sombra (sky_factor) e com o sol baixo.
-    if (in.tile == 11u && in.normal.y > 0.5) {
+    if (tile == 11u && in.normal.y > 0.5) {
         let view_dir = normalize(u.camera_pos.xyz - in.world_pos);
         // Ondas largas e incomensuraveis: as frequencias antigas
         // (2.1/1.8 rad/bloco, periodo ~3) com pow 64 desenhavam uma
@@ -420,7 +445,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
     // textura); de raspao, o fresnel acende um veu claro, como vidro
     // de verdade pegando o ceu. Sem isto a janela some de lado e o
     // jogador bate numa parede invisivel.
-    if (in.tile == 9u) {
+    if (tile == 9u) {
         let view_dir = normalize(u.camera_pos.xyz - in.world_pos);
         let fresnel = pow(1.0 - abs(dot(view_dir, in.normal)), 3.0);
         alpha_out = max(alpha_out, fresnel * 0.42);

@@ -219,6 +219,7 @@ struct FaceKey {
     /// Tint de bioma quantizado (32 = neutro). Entra na chave para o
     /// greedy não fundir faces de tons diferentes na fronteira.
     tint: [u8; 3],
+    current: u8,
     // Variante de textura por posição NÃO entra na chave: quem escolhe
     // é o fragment shader pela célula do bloco (ver shaders.rs
     // variant_layer). No meshing ela explodia os quads (plataforma 4x4
@@ -382,7 +383,7 @@ pub fn mesh_chunk<F: Fn(IVec3) -> BlockId, G: Fn(IVec3) -> (u8, u8)>(
             neighbor_light(IVec3::new(ox + c[0], c[1], oz + c[2]))
         }
     };
-    mesh_impl(chunk.pos, registry, &get, &light, 0, WORLD_HEIGHT, &TintCache::new(None, chunk.pos), global_models(), Some(chunk.section_summaries()))
+    mesh_impl(chunk.pos, registry, &get, &light, 0, WORLD_HEIGHT, &TintCache::new(None, chunk.pos), global_models(), Some(chunk.section_summaries()), chunk.river_columns())
 }
 
 /// Como `mesh_chunk`, com tint de bioma da seed (dimensão principal).
@@ -408,7 +409,7 @@ pub fn mesh_chunk_tinted<F: Fn(IVec3) -> BlockId, G: Fn(IVec3) -> (u8, u8)>(
             neighbor_light(IVec3::new(ox + c[0], c[1], oz + c[2]))
         }
     };
-    mesh_impl(chunk.pos, registry, &get, &light, 0, WORLD_HEIGHT, &TintCache::new(Some(seed), chunk.pos), global_models(), Some(chunk.section_summaries()))
+    mesh_impl(chunk.pos, registry, &get, &light, 0, WORLD_HEIGHT, &TintCache::new(Some(seed), chunk.pos), global_models(), Some(chunk.section_summaries()), chunk.river_columns())
 }
 
 /// Mesh dividida nas 16 seções de 16 de altura do chunk, para o
@@ -441,7 +442,7 @@ pub fn mesh_chunk_sections<F: Fn(IVec3) -> BlockId, G: Fn(IVec3) -> (u8, u8)>(
     (0..SECTIONS_PER_CHUNK)
         .map(|section| {
             let y0 = section as i32 * SECTION_HEIGHT;
-            mesh_impl(chunk.pos, registry, &get, &light, y0, y0 + SECTION_HEIGHT, &tint, global_models(), Some(chunk.section_summaries()))
+            mesh_impl(chunk.pos, registry, &get, &light, y0, y0 + SECTION_HEIGHT, &tint, global_models(), Some(chunk.section_summaries()), chunk.river_columns())
         })
         .collect()
 }
@@ -501,6 +502,7 @@ pub struct ChunkSnapshot {
     sky_light: Vec<u8>,
     block_light: Vec<u8>,
     summaries: [SectionSummary; SECTIONS_PER_CHUNK],
+    river_columns: Option<Box<crate::chunk::RiverColumns>>,
 }
 
 const PAD: i32 = CHUNK_SIZE + 2;
@@ -579,6 +581,7 @@ impl ChunkSnapshot {
             sky_light: vec![0; volume],
             block_light: vec![0; volume],
             summaries: *chunk.section_summaries(),
+            river_columns: chunk.river_columns().map(|c| Box::new(*c)),
         };
         // Interior: cada linha (y, z) do chunk é contígua nos dois
         // layouts, então copia com memcpy em vez de célula a célula.
@@ -683,6 +686,7 @@ pub fn mesh_snapshot(snapshot: &ChunkSnapshot, registry: &BlockRegistry) -> Mesh
         &TintCache::new(snapshot.tint_seed, snapshot.pos),
         global_models(),
         Some(&snapshot.summaries),
+        snapshot.river_columns.as_deref(),
     )
 }
 
@@ -702,6 +706,7 @@ pub fn mesh_snapshot_sections(snapshot: &ChunkSnapshot, registry: &BlockRegistry
                 &tint,
                 global_models(),
                 Some(&snapshot.summaries),
+                snapshot.river_columns.as_deref(),
             )
         })
         .collect()
@@ -740,7 +745,7 @@ pub fn mesh_chunk_with_models<F: Fn(IVec3) -> BlockId, G: Fn(IVec3) -> (u8, u8)>
             neighbor_light(IVec3::new(ox + c[0], c[1], oz + c[2]))
         }
     };
-    mesh_impl(chunk.pos, registry, &get, &light, 0, WORLD_HEIGHT, &TintCache::new(None, chunk.pos), models, Some(chunk.section_summaries()))
+    mesh_impl(chunk.pos, registry, &get, &light, 0, WORLD_HEIGHT, &TintCache::new(None, chunk.pos), models, Some(chunk.section_summaries()), chunk.river_columns())
 }
 
 /// Como `mesh_snapshot_sections`, com modelos explícitos (bench
@@ -764,6 +769,7 @@ pub fn mesh_snapshot_sections_with_models(
                 &tint,
                 models,
                 Some(&snapshot.summaries),
+                snapshot.river_columns.as_deref(),
             )
         })
         .collect()
@@ -833,6 +839,7 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
     tint: &TintCache,
     models: Option<&ModelBake>,
     summaries: Option<&[SectionSummary; SECTIONS_PER_CHUNK]>,
+    river_columns: Option<&crate::chunk::RiverColumns>,
 ) -> Mesh {
     // Skip de seção inteira (o caminho quente é por seção): céu
     // vazio e subsolo selado retornam antes até do tint de bioma.
@@ -989,7 +996,10 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                             Some(grid) => grid.tint(id, axis, sign, ox + c[0], c[1], oz + c[2]),
                             None => [32, 32, 32],
                         };
-                        mask[mask_idx(i, j)] = Some(FaceKey { id, ao, sky, block, tint });
+                        let current = if axis == 1 && sign > 0 && id == crate::block::WATER {
+                            crate::chunk::river_code(river_columns, c)
+                        } else { 0 };
+                        mask[mask_idx(i, j)] = Some(FaceKey { id, ao, sky, block, tint, current });
                     }
                 }
 
@@ -1230,6 +1240,7 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                     push_shape_box(
                         &mut mesh, registry, id, [ox + x, y, oz + z], min, max, light,
                         shape_tint, get,
+                        if is_water(id) { crate::chunk::river_code(river_columns, [x,y,z]) } else { 0 },
                     );
                 }
             }
@@ -1501,6 +1512,7 @@ fn push_shape_box<F: Fn([i32; 3]) -> BlockId>(
     light: [f32; 2],
     biome_tint: [u8; 3],
     get_local: &F,
+    current: u8,
 ) {
     let def = registry.get(id);
     // (normal, cantos locais em ordem, eixo, sinal). A ordem dos
@@ -1605,6 +1617,13 @@ fn push_shape_box<F: Fn([i32; 3]) -> BlockId>(
             let (dx, dz) = crate::block::facing_offset(facing);
             if (axis == 0 && sign == dx && dx != 0) || (axis == 2 && sign == dz && dz != 0) {
                 tile = crate::texture::TILE_PISTON_FRONT as u32;
+            }
+        }
+        if current != 0 {
+            if axis == 1 && sign > 0 {
+                tile |= (current as u32) << 16;
+            } else if axis != 1 && id == crate::block::WATER_FALLING {
+                tile |= 9 << 16; // queda gerada, nunca altera a água de balde
             }
         }
         let s = shade(axis, sign);
@@ -1768,7 +1787,7 @@ fn push_quad(
     normal[axis] = sign as f32;
 
     let def = registry.get(key.id);
-    let tile = def.face_tile(if axis == 1 { sign } else { 0 }) as u32;
+    let tile = def.face_tile(if axis == 1 { sign } else { 0 }) as u32 | (key.current as u32) << 16;
     let s = shade(axis, sign);
     let light = [light_curve(key.sky), light_curve(key.block)];
 

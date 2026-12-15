@@ -239,9 +239,22 @@ pub struct RiverInfo {
     pub fall: bool,
     pub lake: bool,
     pub delta: bool,
+    /// Trecho vencedor, da nascente para a foz. Lago não tem corrente.
+    downstream: [f32; 2],
 }
 
 impl RiverInfo {
+    /// Direção do escoamento no canal (X, Z). Margens e trechos no
+    /// nível do mar não recebem corrente visual de rio.
+    pub fn current_direction(&self) -> Option<[f32; 2]> {
+        let [dx, dz] = self.downstream;
+        (!self.lake
+            && self.level.floor() > SEA_LEVEL as f32
+            && self.in_channel()
+            && (dx != 0.0 || dz != 0.0))
+            .then_some([dx, dz])
+    }
+
     /// Profundidade do canal abaixo do nível da água.
     pub fn depth(&self) -> f32 {
         if self.lake {
@@ -801,6 +814,7 @@ pub fn river_at(seed: u64, x: i32, z: i32) -> Option<RiverInfo> {
                 fall: seg.fall,
                 lake: false,
                 delta: seg.delta,
+                downstream: [seg.bx - seg.ax, seg.bz - seg.az],
             };
             if best.map(|(s, _)| score < s).unwrap_or(true) {
                 best = Some((score, info));
@@ -821,12 +835,28 @@ pub fn river_at(seed: u64, x: i32, z: i32) -> Option<RiverInfo> {
             fall: false,
             lake: true,
             delta: false,
+            downstream: [0.0; 2],
         };
         if best.map(|(s, _)| score < s).unwrap_or(true) {
             best = Some((score, info));
         }
     }
     best.map(|(_, info)| info)
+}
+
+/// Oito rumos no plano X/Z, no sentido +X,+Z,-X,-Z.
+/// Código 0 significa água parada. Não usa atan2.
+pub(crate) fn current_octant([x, z]: [f32; 2]) -> u8 {
+    let (a, b) = (x.abs(), z.abs());
+    if a.max(b) < 0.001 { return 0; }
+    if b <= a * 0.414_213_56 { return if x >= 0.0 { 1 } else { 5 }; }
+    if a <= b * 0.414_213_56 { return if z >= 0.0 { 3 } else { 7 }; }
+    match (x >= 0.0, z >= 0.0) {
+        (true, true) => 2,
+        (false, true) => 4,
+        (false, false) => 6,
+        (true, false) => 8,
+    }
 }
 
 /// Altura escavada por UM rio/lago sobre o relevo base. Funcao
@@ -918,6 +948,7 @@ pub fn terrain_height(seed: u64, x: i32, z: i32) -> i32 {
                 fall: seg.fall,
                 lake: false,
                 delta: seg.delta,
+                downstream: [0.0; 2],
             };
             carved = carved.min(carved_by(base, &info));
         }
@@ -935,6 +966,7 @@ pub fn terrain_height(seed: u64, x: i32, z: i32) -> i32 {
             fall: false,
             lake: true,
             delta: false,
+            downstream: [0.0; 2],
         };
         carved = carved.min(carved_by(base, &info));
     }
@@ -1006,4 +1038,49 @@ pub fn find_spawn(seed: u64) -> (i32, i32) {
         }
     }
     best.map(|(_, x, z)| (x, z)).unwrap_or((8, 8))
+}
+
+#[cfg(test)]
+mod current_direction_tests {
+    use super::*;
+
+    #[test]
+    fn real_river_has_a_downstream_direction_but_its_banks_do_not() {
+        let (mut current, mut banks) = (0, 0);
+        for z in -288..-256 {
+            for x in -448..-416 {
+                let Some(info) = river_at(0, x, z) else { continue };
+                if let Some([dx, dz]) = info.current_direction() {
+                    current += 1;
+                    assert!(info.in_channel() && !info.lake && info.level.floor() > SEA_LEVEL as f32);
+                    let tile = river_tile(0, x.div_euclid(RIVER_TILE), z.div_euclid(RIVER_TILE));
+                    assert!(tile.segments.iter().any(|seg| {
+                        let (distance, t) = segment_distance(x as f32, z as f32, seg);
+                        distance == info.distance
+                            && lerp(seg.level_a, seg.level_b, t) == info.level
+                            && dx == seg.bx - seg.ax && dz == seg.bz - seg.az
+                            && seg.level_b <= seg.level_a
+                    }));
+                } else if !info.in_channel() {
+                    banks += 1;
+                }
+            }
+        }
+        eprintln!("corrente em {} colunas de canal; {} colunas de margem sem corrente", current, banks);
+        assert!(current > 0 && banks > 0);
+    }
+
+    #[test]
+    fn standing_water_cannot_emit_river_current() {
+        let mut info = RiverInfo {
+            distance: 0.0, width: 8.0, level: (SEA_LEVEL + 3) as f32, flow: 2.0,
+            fall: false, lake: false, delta: false, downstream: [6.0, -9.0],
+        };
+        assert_eq!(info.current_direction(), Some([6.0, -9.0]));
+        info.lake = true;
+        assert_eq!(info.current_direction(), None);
+        info.lake = false;
+        info.level = SEA_LEVEL as f32 + 0.8;
+        assert_eq!(info.current_direction(), None);
+    }
 }

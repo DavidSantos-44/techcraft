@@ -604,9 +604,66 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
         out.extend_from_slice(&(texto.len() as u32).to_le_bytes());
         out.extend_from_slice(texto.as_bytes());
     }
+    // Extensão opcional ao payload v16/v17 (antes do CRC). Leitores
+    // antigos já ignoram bytes após suas seções conhecidas: a física
+    // e os blocos continuam iguais se a prévia for revertida.
+    if let Some(overworld) = std::iter::once(world)
+        .chain(others.iter().map(|(world, _)| *world))
+        .find(|w| w.dimension == Dimension::Overworld) {
+        write_river_surface(&mut out, overworld);
+    }
     let crc = crc32(&out);
     out.extend_from_slice(&crc.to_le_bytes());
     out
+}
+
+const RIVER_SURFACE_TAG: &[u8; 4] = b"RIV1";
+
+fn write_river_surface(out: &mut Vec<u8>, world: &World) {
+    let mut relevant: Vec<_> = world.chunks().filter_map(|chunk| {
+        let columns = chunk.river_columns()?;
+        let count = columns.iter().filter(|&&c| c != 0).count();
+        (chunk.edited && count != 0).then_some((chunk.pos, columns, count as u16))
+    }).collect();
+    if relevant.is_empty() { return; }
+    relevant.sort_unstable_by_key(|(pos,_,_)| (pos.x,pos.z));
+    out.extend_from_slice(RIVER_SURFACE_TAG);
+    out.extend_from_slice(&(relevant.len() as u32).to_le_bytes());
+    for (pos, columns, count) in relevant {
+        out.extend_from_slice(&pos.x.to_le_bytes());
+        out.extend_from_slice(&pos.z.to_le_bytes());
+        out.extend_from_slice(&count.to_le_bytes());
+        for (column, &code) in columns.iter().enumerate().filter(|(_,c)| **c != 0) {
+            out.push(column as u8);
+            out.extend_from_slice(&code.to_le_bytes());
+        }
+    }
+}
+
+fn read_river_surface(r: &mut Reader<'_>, world: &mut World) -> Result<(), SaveError> {
+    r.take(RIVER_SURFACE_TAG.len())?;
+    let sections = r.u32()? as usize;
+    if sections > world.chunk_count() { return Err(SaveError::CorruptChunk); }
+    let mut last_pos = None;
+    for _ in 0..sections {
+        let pos = ChunkPos::new(r.i32()?, r.i32()?);
+        let key = (pos.x,pos.z);
+        if last_pos.is_some_and(|last| key <= last) { return Err(SaveError::CorruptChunk); }
+        last_pos = Some(key);
+        let count = r.u16()?;
+        if count == 0 || count > 256 { return Err(SaveError::CorruptChunk); }
+        let mut last_column = None;
+        for _ in 0..count {
+            let column = r.u8()?;
+            let code = r.u16()?;
+            if last_column.is_some_and(|last| column <= last)
+                || !world.restore_river_surface(pos,column,code) {
+                return Err(SaveError::CorruptChunk);
+            }
+            last_column = Some(column);
+        }
+    }
+    Ok(())
 }
 
 fn write_chunks(out: &mut Vec<u8>, world: &World) {
@@ -1461,6 +1518,15 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
     } else {
         None
     };
+    if version >= SAVE_VERSION && body.get(r.at..).is_some_and(|tail| tail.starts_with(RIVER_SURFACE_TAG)) {
+        let target = if world.dimension == Dimension::Overworld {
+            &mut world
+        } else {
+            &mut others.iter_mut().find(|save| save.dimension == Dimension::Overworld)
+                .ok_or(SaveError::CorruptChunk)?.world
+        };
+        read_river_surface(&mut r, target)?;
+    }
     Ok(SaveGame {
         base_seed,
         dimension,
