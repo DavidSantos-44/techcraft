@@ -443,6 +443,7 @@ impl App {
     pub(super) fn goto(&mut self, screen: ShellScreen) {
         self.bow_draw.cancel();
         self.eating.cancel();
+        self.shield.cancel();
         self.screen = screen;
         self.confirm_delete = false;
         let aspect = self
@@ -576,6 +577,21 @@ impl App {
                                     crate::mobs::MobKind::Sheep, target, id,
                                 ));
                             }
+                        }
+                    }
+                    if entry.name == "QA escudo e ataque frontal"
+                        && self.base_seed == 20261215
+                        && self.settings.difficulty.hostile_cap() > 0
+                        && self.world.dimension == crate::dimension::Dimension::Overworld
+                        && std::env::var_os("TECHCRAFT_QA_ESCUDO").as_deref()
+                            == Some(std::ffi::OsStr::new("1"))
+                    {
+                        let origin = crate::math::Vec3::new(8.5, 141.0, 4.5);
+                        let cell = origin.block_pos();
+                        if self.world.is_resident(cell) && !self.world.is_solid(cell) {
+                            self.mobs.push(crate::mobs::Mob::new(
+                                crate::mobs::MobKind::Skeleton, origin, 18251,
+                            ));
                         }
                     }
                     self.current_world = Some(entry);

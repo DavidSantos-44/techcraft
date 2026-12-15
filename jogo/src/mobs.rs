@@ -706,11 +706,21 @@ impl EggDrop {
     }
 }
 
+/// Contato individual para a casca filtrar defesa com direção.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlayerStrike {
+    pub source: Vec3,
+    pub damage: f32,
+    pub knockback: Vec3,
+    pub wither_secs: f32,
+}
+
 /// O que aconteceu num passo de IA que a casca precisa aplicar.
 #[derive(Clone, Debug, Default)]
 pub struct MobOutcome {
     /// Dano total ao jogador neste passo.
     pub player_damage: f32,
+    pub player_strikes: Vec<PlayerStrike>,
     /// Empurrão do golpe (direção horizontal, já com força).
     pub player_knockback: Vec3,
     /// Mobs que morreram (queimados etc.), para drop/XP e para o
@@ -735,6 +745,35 @@ pub struct MobOutcome {
     /// O mob já foi removido, sem evento de morte nem drop.
     pub creeper_explosions: Vec<Vec3>,
 }
+
+impl MobOutcome {
+    pub fn add_player_strike(&mut self, strike: PlayerStrike) {
+        self.player_strikes.push(strike);
+        self.player_damage += strike.damage;
+        self.player_knockback = self.player_knockback + strike.knockback;
+        self.player_wither_secs = self.player_wither_secs.max(strike.wither_secs);
+    }
+
+    /// `blocked` só recebe os contatos de mob desta batida; dano de
+    /// outros sistemas fica fora desta função.
+    pub fn filter_player_strikes(&mut self, mut blocked: impl FnMut(&PlayerStrike) -> bool) {
+        if self.player_strikes.is_empty() { return; }
+        let mut damage = 0.0;
+        let mut knockback = Vec3::ZERO;
+        let mut wither_secs = 0.0_f32;
+        self.player_strikes.retain(|hit| {
+            if blocked(hit) { return false; }
+            damage += hit.damage;
+            knockback = knockback + hit.knockback;
+            wither_secs = wither_secs.max(hit.wither_secs);
+            true
+        });
+        self.player_damage = damage;
+        self.player_knockback = knockback;
+        self.player_wither_secs = wither_secs;
+    }
+}
+
 
 pub const CREEPER_FUSE_SECS: f32 = 1.5;
 pub const CREEPER_BLAST_RADIUS: i32 = 3;
@@ -1671,13 +1710,16 @@ pub fn update_mobs_weather_with_food(
             && mob.attack_cooldown <= 0.0
         {
             mob.attack_cooldown = def.attack_cooldown_secs;
-            outcome.player_damage += (def.damage + mob.effects.attack_bonus()).max(0.0);
+            let damage = (def.damage + mob.effects.attack_bonus()).max(0.0);
             let dir = Vec3::new(to_player.x, 0.0, to_player.z).normalized();
-            outcome.player_knockback =
-                outcome.player_knockback + dir * 7.0 + Vec3::new(0.0, 3.0, 0.0);
-            if mob.kind == MobKind::WitherSkeleton {
-                outcome.player_wither_secs = crate::wither::WITHER_EFFECT_SECS;
-            }
+            outcome.add_player_strike(PlayerStrike {
+                source: mob.pos,
+                damage,
+                knockback: dir * 7.0 + Vec3::new(0.0, 3.0, 0.0),
+                wither_secs: if mob.kind == MobKind::WitherSkeleton {
+                    crate::wither::WITHER_EFFECT_SECS
+                } else { 0.0 },
+            });
         }
         if mob.kind == MobKind::Chicken && !mob.is_juvenile() && mob.eco_id.is_none()
             && mob.health.is_finite() && mob.health > 0.0 && dt > 0.0

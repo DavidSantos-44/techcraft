@@ -384,7 +384,8 @@ pub const TILE_BOWL: u16 = TILE_RED_MUSHROOM + 1;
 pub const TILE_MUSHROOM_STEW: u16 = TILE_BOWL + 1;
 pub const TILE_COMPASS_FIRST: u16 = TILE_MUSHROOM_STEW + 1;
 pub const TILE_OAK_BOAT: u16 = TILE_COMPASS_FIRST + crate::compass::FRAMES as u16;
-pub const ATLAS_LAYERS: u32 = TILE_OAK_BOAT as u32 + 1;
+pub const TILE_SHIELD: u16 = TILE_OAK_BOAT + 1;
+pub const ATLAS_LAYERS: u32 = TILE_SHIELD as u32 + 1;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -3985,6 +3986,18 @@ pub fn generate_atlas() -> Vec<u8> {
                 let bright = if y == 4 || x == 3 || y == 10 { 1.23 } else if y < 8 { 0.67 } else { 0.94 };
                 shade([0.61,0.40,0.23], bright)
             } else { [0,0,0,0] };
+            out.extend_from_slice(&px);
+        }
+    }
+    for y in 0..TILE_SIZE {
+        for x in 0..TILE_SIZE {
+            let (x, y) = ((x * 16 / TILE_SIZE) as i32, (y * 16 / TILE_SIZE) as i32);
+            let half = if y < 9 { 5 } else { (15 - y).min(5) };
+            let d = (x - 7).abs();
+            let px = if y < 2 || y > 14 || d > half { [0,0,0,0] }
+                else if y == 2 || d == half { shade([0.62,0.65,0.71], if x < 7 {1.12} else {0.83}) }
+                else if d <= 1 && (6..=8).contains(&y) { shade([0.71,0.73,0.77],1.0) }
+                else { shade([0.55,0.37,0.22], if x % 3 == 0 {0.79} else {1.0}) };
             out.extend_from_slice(&px);
         }
     }

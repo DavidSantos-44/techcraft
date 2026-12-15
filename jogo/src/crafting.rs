@@ -153,6 +153,9 @@ pub fn recipes() -> Vec<Recipe> {
         Recipe::shaped(
             "barco de carvalho", &[&[p, n, p], &[p, p, p]], crate::item::ITEM_OAK_BOAT, 1
         ),
+        Recipe::shaped(
+            "escudo", &[&[p, i, p], &[p, p, p], &[n, p, n]], crate::item::ITEM_SHIELD, 1
+        ),
         Recipe::shaped("tigelas", &[&[p, n, p], &[n, p, n]], crate::item::ITEM_BOWL, 4),
         Recipe::shapeless(
             "ensopado de cogumelos",
@@ -879,10 +882,10 @@ fn pattern_matches(recipe: &Recipe, grid: &[Option<ItemId>], width: usize, heigh
     if w != recipe.width || h != recipe.height {
         return false;
     }
-    // A tigela é a única receita nova com tag de tábuas; não
-    // duplica receita no catálogo nem muda o matching das antigas.
+    // Tag de tábuas só onde a receita aceita mistura. Não faz um
+    // barco de carvalho aceitar tábuas de pinheiro nem altera as antigas.
     let ingredient_matches = |expected, actual| {
-        expected == actual || (recipe.output == crate::item::ITEM_BOWL
+        expected == actual || (matches!(recipe.output, crate::item::ITEM_BOWL | crate::item::ITEM_SHIELD)
             && expected == Some(ITEM_PLANKS) && actual == Some(ITEM_SPRUCE_PLANKS))
     };
     let direct = cells.iter().zip(&recipe.pattern).all(|(&actual, &expected)| ingredient_matches(expected, actual));
