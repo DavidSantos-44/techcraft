@@ -2152,7 +2152,10 @@ impl Spawner {
 /// Raio contra a AABB do mob (método das lajes). Devolve a distância do
 /// impacto, se houver, até `max_dist`.
 pub fn ray_hit_mob(mob: &Mob, origin: Vec3, dir: Vec3, max_dist: f32) -> Option<f32> {
-    let bb = mob.aabb();
+    ray_hit_box(mob.aabb(), origin, dir, max_dist)
+}
+
+pub(crate) fn ray_hit_box(bb: Aabb, origin: Vec3, dir: Vec3, max_dist: f32) -> Option<f32> {
     let mut t_min = 0.0f32;
     let mut t_max = max_dist;
     for (o, d, lo, hi) in [

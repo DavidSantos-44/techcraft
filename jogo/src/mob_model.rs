@@ -361,6 +361,52 @@ pub fn rotate(v: Vec3, pitch: f32, yaw: f32, roll: f32) -> Vec3 {
     Vec3::new(v.x * cy + v.z * sy, v.y, -v.x * sy + v.z * cy)
 }
 
+/// Fallback de uso da vaca: a AABB física é curta e o modelo mostra
+/// cabeça/focinho para fora dela. Usa as caixas animadas do desenhador,
+/// sem ampliar colisão, dano ou alcance. Só roda no clique de uso.
+#[cfg(feature = "render")]
+pub(crate) fn ray_hit_cow_visible(
+    mob: &crate::mobs::Mob,
+    eye: Vec3,
+    dir: Vec3,
+    reach: f32,
+    time: f32,
+) -> Option<f32> {
+    let distance = mob.pos - eye;
+    if distance.dot(distance) > (reach + 2.0) * (reach + 2.0) {
+        return None;
+    }
+    let speed = (mob.vel.x * mob.vel.x + mob.vel.z * mob.vel.z).sqrt();
+    let mut params = MobModelParams::idle();
+    params.pose = crate::anim::mob_pose_phase(time, mob.walk_phase, speed, mob.id, 0.0, None);
+    params.state = mob.state;
+    let scale = mob.visual_scale();
+    let base = mob.pos + Vec3::new(0.0, params.pose.body_y * scale, 0.0);
+    let (sin, cos) = mob.yaw.sin_cos();
+    let unyaw = |v: Vec3| Vec3::new(v.x * cos - v.z * sin, v.y, v.x * sin + v.z * cos);
+    let local_eye = unyaw(eye - base) * scale.recip();
+    let local_dir = unyaw(dir) * scale.recip();
+    let mut nearest = None;
+    for part in mob_parts(MobKind::Cow, &params) {
+        if !matches!(part.feature, Feature::CowHide | Feature::Face) { continue; }
+        // Projeção nos eixos girados da caixa = rotação inversa.
+        let axes = [
+            rotate(Vec3::new(1.0, 0.0, 0.0), part.pitch, part.yaw, part.roll),
+            rotate(Vec3::new(0.0, 1.0, 0.0), part.pitch, part.yaw, part.roll),
+            rotate(Vec3::new(0.0, 0.0, 1.0), part.pitch, part.yaw, part.roll),
+        ];
+        let project = |v: Vec3| Vec3::new(v.dot(axes[0]), v.dot(axes[1]), v.dot(axes[2]));
+        let box_origin = part.pivot + project(local_eye - part.pivot);
+        if let Some(dist) = crate::mobs::ray_hit_box(
+            crate::math::Aabb { min: part.min, max: part.max },
+            box_origin, project(local_dir), nearest.unwrap_or(reach),
+        ) {
+            nearest = Some(dist);
+        }
+    }
+    nearest
+}
+
 /// Retângulo UV de uma face no desdobramento padrão de caixa:
 /// ```text
 ///         [topo][fundo]
