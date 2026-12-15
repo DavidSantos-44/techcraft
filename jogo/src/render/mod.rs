@@ -3692,6 +3692,23 @@ impl App {
         if initial_click && !sneaking {
             if let Some((index, dist)) = nearest_mob_hit(&self.mobs, eye, dir, 4.0) {
                 let block_closer = hit.map(|h| h.distance < dist).unwrap_or(false);
+                if !block_closer && self.eco.is_none() && self.mobs[index].kind == MobKind::Sheep
+                    && self.held_stack().is_some_and(|item| item.item == crate::item::ITEM_SHEARS)
+                {
+                    let has_space = self.mobs[index].farm_kept
+                        || self.mobs.iter().filter(|m| m.farm_kept).count() < crate::farm_save::CAP;
+                    if has_space {
+                        let mob = &mut self.mobs[index];
+                        if let Some(cut) = crate::shearing::shear_held(mob, &mut self.survival, &self.items) {
+                            mob.farm_kept = true;
+                            self.drops.push(DroppedItem::new(
+                                cut.wool, mob.pos + Vec3::new(0.0, 0.6, 0.0),
+                                Vec3::new(0.0, 2.0, 0.0),
+                            ));
+                        }
+                    }
+                    return;
+                }
                 if !block_closer && self.mobs[index].kind == MobKind::Cow
                     && self.held_stack().is_some_and(|st| st.item == crate::item::ITEM_BUCKET)
                 {
@@ -7219,7 +7236,22 @@ impl App {
                 }
                 self.eco_projecao.esquecer(eco_id);
             }
-            if !morte.juvenile { self.mob_loot(morte.kind, morte.pos, None, false); }
+            if !morte.juvenile {
+                let ghost = morte.sheared.then(|| {
+                    let mut mob = Mob::new(morte.kind, morte.pos, morte.id);
+                    mob.burn_timer = 0.5;
+                    mob.restore_sheared(true);
+                    mob
+                });
+                self.mob_loot(morte.kind, morte.pos, ghost, false);
+            }
+        }
+        if self.eco.is_none() {
+            for graze in outcome.wool_grazes {
+                if let Some(pos) = crate::shearing::apply_graze(&mut self.mobs, &mut self.world, graze) {
+                    self.queue_affected(pos);
+                }
+            }
         }
         // Bolas de fogo do blaze entram na lista de projéteis da dimensão.
         self.endgame.projectiles.extend(outcome.projectiles);
@@ -8078,7 +8110,7 @@ impl App {
                                         ToolKindHint::Shovel
                                     }
                                     crate::block::ToolKind::Hoe => ToolKindHint::Hoe,
-                                    crate::block::ToolKind::Igniter => {
+                                    crate::block::ToolKind::Igniter | crate::block::ToolKind::Shears => {
                                         ToolKindHint::Other
                                     }
                                 }),
@@ -8987,7 +9019,7 @@ impl App {
         let base = mob.pos + Vec3::new(0.0, pose.body_y * scale, 0.0);
         let (sin, cos) = mob.yaw.sin_cos();
         let rotate_yaw = |v: Vec3| Vec3::new(v.x * cos + v.z * sin, v.y, -v.x * sin + v.z * cos);
-        for part in crate::mob_model::mob_parts(mob.kind, &params) {
+        for part in crate::mob_model::live_mob_parts(mob, &params) {
             for face in crate::mob_model::part_faces(&part) {
                 let n = rotate_yaw(face.normal);
                 // UV de folha da face (retângulo exato na folha de

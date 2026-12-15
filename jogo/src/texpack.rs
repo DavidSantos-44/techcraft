@@ -1593,6 +1593,7 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
     i!("acucar", "item/sugar"),
     i!("polvora", "item/gunpowder"),
     i!("linha", "item/string"),
+    i!("tesoura", "item/shears"),
     i!("vara de pesca", "item/fishing_rod"),
     i!("bacalhau cru", "item/cod"),
     i!("bacalhau assado", "item/cooked_cod"),

@@ -288,6 +288,8 @@ pub const ITEM_IRON_NUGGET: ItemId = ItemId(599);
 pub const ITEM_FISHING_ROD: ItemId = ItemId(605);
 pub const ITEM_COD: ItemId = ItemId(606);
 pub const ITEM_COOKED_COD: ItemId = ItemId(607);
+pub const ITEM_SHEARS: ItemId = ItemId(608);
+pub const SHEARS_DURABILITY: u16 = 238;
 
 // Ferramentas: tier 1 madeira, 2 pedra, 3 ferro (modelo clássico).
 pub const ITEM_WOODEN_PICKAXE: ItemId = ItemId(200);
@@ -760,6 +762,23 @@ impl ItemRegistry {
                 tier: 0,
                 speed: 1.0,
                 max_durability: 64,
+                attack_damage: 1.0,
+            }),
+            armor: None,
+            food: None,
+            color: [0.72, 0.73, 0.77],
+            tile: tex::TILE_IRON_BLOCK,
+        });
+        add(ItemDef {
+            id: ITEM_SHEARS,
+            name: "tesoura",
+            max_stack: 1,
+            places: None,
+            tool: Some(ToolDef {
+                kind: ToolKind::Shears,
+                tier: 0,
+                speed: 1.0,
+                max_durability: SHEARS_DURABILITY,
                 attack_damage: 1.0,
             }),
             armor: None,

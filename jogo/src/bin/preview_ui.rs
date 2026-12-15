@@ -517,7 +517,7 @@ fn main() {
                     jogo_voxel::block::ToolKind::Sword => ToolKindHint::Sword,
                     jogo_voxel::block::ToolKind::Shovel => ToolKindHint::Shovel,
                     jogo_voxel::block::ToolKind::Hoe => ToolKindHint::Hoe,
-                    jogo_voxel::block::ToolKind::Igniter => ToolKindHint::Other,
+                    jogo_voxel::block::ToolKind::Igniter | jogo_voxel::block::ToolKind::Shears => ToolKindHint::Other,
                 }),
                 armor: def.armor.map(|a| match a.slot {
                     jogo_voxel::item::ArmorSlot::Helmet => ArmorKindHint::Helmet,
