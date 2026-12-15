@@ -402,7 +402,9 @@ pub const TILE_LADDER: u16 = TILE_SADDLE + 1;
 pub const TILE_CAMPFIRE_LIT: u16 = TILE_LADDER + 1;
 pub const TILE_CAMPFIRE_UNLIT: u16 = TILE_CAMPFIRE_LIT + 1;
 pub const TILE_COD_BUCKET: u16 = TILE_CAMPFIRE_UNLIT + 1;
-pub const ATLAS_LAYERS: u32 = TILE_COD_BUCKET as u32 + 1;
+pub const TILE_DARK_OAK_LOG_TOP: u16 = TILE_COD_BUCKET + 1;
+pub const TILE_DARK_OAK_LEAVES: u16 = TILE_DARK_OAK_LOG_TOP + 1;
+pub const ATLAS_LAYERS: u32 = TILE_DARK_OAK_LEAVES as u32 + 1;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -3641,6 +3643,8 @@ fn pixel32(tile_real: u16, seed: u16, x: i32, y: i32) -> [u8; 4] {
                 [0, 0, 0, 0]
             }
         }
+        TILE_DARK_OAK_LOG_TOP => rgba(log_top_color(tile, x, y, rgb(0x59, 0x3c, 0x24), rgb(0x72, 0x50, 0x2e), rgb(0x85, 0x60, 0x3a), rgb(0x30, 0x22, 0x15)), 255),
+        TILE_DARK_OAK_LEAVES => leaves_pixel(tile, x, y, rgb(0x20, 0x35, 0x19), rgb(0x34, 0x4f, 0x24), rgb(0x4a, 0x64, 0x32), 0.48),
         TILE_DARK_OAK_LOG_SIDE => rgba(bark_color(tile, x, y, rgb(0x2e, 0x20, 0x12), rgb(0x45, 0x32, 0x1e), rgb(0x5c, 0x44, 0x2a)), 255),
         _ => naturalize_legacy(tile_real, seed, x, y),
     }
@@ -3670,7 +3674,7 @@ fn detail64(tile: u16, seed: u16, x: i32, y: i32, base: [u8; 4]) -> [u8; 4] {
         // Vegetação: fibras/lâminas verticais finas (varia rápido em x,
         // devagar em y), claras na crista e escuras entre lâminas.
         TILE_GRASS_TOP | TILE_GRASS_SIDE | TILE_LEAVES | TILE_SPRUCE_LEAVES
-        | TILE_JUNGLE_LEAVES | TILE_ACACIA_LEAVES | TILE_CRIMSON_LEAVES | TILE_TALL_GRASS
+        | TILE_JUNGLE_LEAVES | TILE_ACACIA_LEAVES | TILE_CRIMSON_LEAVES | TILE_DARK_OAK_LEAVES | TILE_TALL_GRASS
         | TILE_SAPLING | TILE_CACTUS_SIDE | TILE_MELON_SIDE => {
             let blade = vnoise_sized(seed, x, y, 64, 8, 6010, 64);
             if blade > 0.76 {
@@ -4142,6 +4146,14 @@ pub fn generate_atlas() -> Vec<u8> {
                 _ => [0;4],
             };
             out.extend_from_slice(&px);
+        }
+    }
+    for tile in [TILE_DARK_OAK_LOG_TOP, TILE_DARK_OAK_LEAVES] {
+        for y in 0..TILE_SIZE as i32 {
+            for x in 0..TILE_SIZE as i32 {
+                let design = pixel32(tile, tile, x / 2, y / 2);
+                out.extend_from_slice(&detail64(tile, tile, x, y, design));
+            }
         }
     }
     out

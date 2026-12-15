@@ -109,6 +109,8 @@ pub fn block_vanilla_id(block: BlockId) -> Option<&'static str> {
         b::DEAD_BUSH => "dead_bush",
         b::SPRUCE_LOG => "spruce_log",
         b::SPRUCE_LEAVES => "spruce_leaves",
+        b::DARK_OAK_LOG => "dark_oak_log",
+        b::DARK_OAK_LEAVES => "dark_oak_leaves",
         b::JUNGLE_LOG => "jungle_log",
         b::JUNGLE_LEAVES => "jungle_leaves",
         b::ACACIA_LOG => "acacia_log",

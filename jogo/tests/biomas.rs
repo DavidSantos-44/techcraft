@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use jogo_voxel::biome::{biome_at, biome_from, climate_at, vegetation_tint, Biome};
 use jogo_voxel::block::{
     BlockId, BlockRegistry, ACACIA_LEAVES, ACACIA_LOG, AIR, BEDROCK, CACTUS, CAULDRON,
-    CAULDRON_WATER, CHEST, DEAD_BUSH, FLOWER, GRASS, ICE, JUNGLE_LEAVES, JUNGLE_LOG, LEAVES,
+    CAULDRON_WATER, CHEST, DARK_OAK_LOG, DARK_OAK_LEAVES, DEAD_BUSH, FLOWER, GRASS, ICE, JUNGLE_LEAVES, JUNGLE_LOG, LEAVES,
     LOG, PRESSURE_PLATE, SAND, SANDSTONE, SNOW_LAYER, SPRUCE_LEAVES, SPRUCE_LOG, TALL_GRASS,
     TNT, WATER,
 };
@@ -670,8 +670,9 @@ fn selva_so_nucleo_quente_umido_e_distribuicao() {
     // Quente e meio-seco: savana. Quente e seco: deserto (inalterado).
     assert_eq!(biome_from(clima(0.85, 0.48), terra), Biome::Savanna);
     assert_eq!(biome_from(clima(0.85, 0.30), terra), Biome::Desert);
-    // Temperado/frio/praia inalterados.
-    assert_eq!(biome_from(clima(0.50, 0.75), terra), Biome::Forest);
+    // O cenário temperado úmido com weirdness baixo é floresta negra.
+    assert_eq!(biome_from(clima(0.50, 0.75), terra), Biome::DarkForest);
+    assert_eq!(biome_from(clima(0.50, 0.70), terra), Biome::Forest);
     assert_eq!(biome_from(clima(0.50, 0.40), terra), Biome::Plains);
     assert_eq!(biome_from(clima(0.20, 0.75), terra), Biome::SnowyTaiga);
     assert_eq!(biome_from(clima(0.85, 0.75), SEA_LEVEL + 1), Biome::Beach);
@@ -691,7 +692,7 @@ fn selva_so_nucleo_quente_umido_e_distribuicao() {
                 land += 1;
                 match biome_at(seed, x, z) {
                     Biome::Jungle => jungle += 1,
-                    Biome::Forest => forest += 1,
+                    Biome::Forest | Biome::DarkForest => forest += 1,
                     Biome::Desert => desert += 1,
                     Biome::Savanna => savanna += 1,
                     Biome::SnowyTaiga => taiga += 1,
@@ -716,7 +717,8 @@ fn selva_so_nucleo_quente_umido_e_distribuicao() {
 fn especie_estrita_tronco_so_no_bioma_da_arvore() {
     // Varredura de chunks/seeds: tronco de selva/pinheiro/acácia só
     // em coluna do próprio bioma (galho incluso); copa pode cruzar a
-    // fronteira, mas só até o raio 2 da copa. Única exceção: o
+    // fronteira, mas só até o raio da espécie: 3 para fuste 2×2 e
+    // 2 para pinheiro/acácia. Única exceção: o
     // pinheiro do navio naufragado (estrutura, no oceano).
     let mut biome_cache: HashMap<(u64, i32, i32), Biome> = HashMap::new();
     let biome_of = |seed: u64, x: i32, z: i32, cache: &mut HashMap<(u64, i32, i32), Biome>| {
@@ -758,6 +760,8 @@ fn especie_estrita_tronco_so_no_bioma_da_arvore() {
                                     spruce_logs += 1;
                                     (Some(Biome::SnowyTaiga), None)
                                 }
+                                DARK_OAK_LOG => (Some(Biome::DarkForest), None),
+                                DARK_OAK_LEAVES => (None, Some(Biome::DarkForest)),
                                 JUNGLE_LEAVES => (None, Some(Biome::Jungle)),
                                 ACACIA_LEAVES => (None, Some(Biome::Savanna)),
                                 SPRUCE_LEAVES => (None, Some(Biome::SnowyTaiga)),
@@ -783,8 +787,9 @@ fn especie_estrita_tronco_so_no_bioma_da_arvore() {
                                 }
                             }
                             if let Some(want) = leaf_biome {
-                                let near = (-2..=2).any(|dx| {
-                                    (-2..=2).any(|dz| {
+                                let radius = if matches!(want, Biome::Jungle | Biome::DarkForest) { 3 } else { 2 };
+                                let near = (-radius..=radius).any(|dx| {
+                                    (-radius..=radius).any(|dz| {
                                         let b = biome_of(seed, wx + dx, wz + dz, &mut biome_cache);
                                         b == want
                                             || (want == Biome::SnowyTaiga
