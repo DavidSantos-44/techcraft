@@ -51,7 +51,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let a = FarmRecord {
         id: (1 << 63) | 1, kind: MobKind::Sheep,
         pos: Vec3::new(8.5,(y+1) as f32,6.25), yaw: 0.0,
-        health: 8.0, juvenile_ticks: 0, cooldown_ticks: 0,
+        health: 8.0, juvenile_ticks: 0, cooldown_ticks: 0, egg_seconds_left: None,
     };
     let b = FarmRecord { id:a.id+2, pos: Vec3::new(8.5,a.pos.y,7.65), ..a };
     // Focinho do animal da frente visível acima da cerca.

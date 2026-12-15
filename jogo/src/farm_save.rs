@@ -7,6 +7,8 @@ use crate::{
 pub(crate) const CAP: usize = 4096;
 const ROW_BYTES: usize = 33;
 const MAGIC: &[u8; 4] = b"FAR1";
+const LAYING: &[u8; 4] = b"LAY1";
+const LAYING_ROW_BYTES: usize = 10;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FarmRecord {
@@ -17,6 +19,8 @@ pub struct FarmRecord {
     pub health: f32,
     pub juvenile_ticks: u16,
     pub cooldown_ticks: u16,
+    /// Segundos de mundo ativo até a próxima postura, ou o fallback legado.
+    pub egg_seconds_left: Option<f64>,
 }
 
 fn encode_kind(kind: MobKind) -> Option<u8> {
@@ -48,6 +52,8 @@ fn valid(r: FarmRecord) -> bool {
         && r.yaw.is_finite()
         && (0.0..=mob_def(r.kind).max_health).contains(&r.health)
         && r.health > 0.0
+        && r.egg_seconds_left.is_none_or(|s| r.kind == MobKind::Chicken
+            && s > 0.0 && s <= crate::mobs::CHICKEN_EGG_MAX_SECS)
         && !(r.juvenile_ticks > 0 && r.cooldown_ticks > 0)
         && u64::from(r.juvenile_ticks) <= crate::breeding::GROW_TICKS
         && u64::from(r.cooldown_ticks) <= crate::breeding::COOLDOWN_TICKS
@@ -77,7 +83,7 @@ pub fn encode(rows: &[FarmRecord]) -> Result<Vec<u8>, FarmCodecError> {
     let mut out = Vec::with_capacity(6 + ordered.len() * ROW_BYTES);
     out.extend_from_slice(MAGIC);
     out.extend_from_slice(&(ordered.len() as u16).to_le_bytes());
-    for r in ordered {
+    for &r in &ordered {
         if !valid(r) {
             return Err(FarmCodecError::InvalidRecord);
         }
@@ -88,6 +94,19 @@ pub fn encode(rows: &[FarmRecord]) -> Result<Vec<u8>, FarmCodecError> {
         }
         out.extend_from_slice(&r.juvenile_ticks.to_le_bytes());
         out.extend_from_slice(&r.cooldown_ticks.to_le_bytes());
+    }
+    // Sufixo opcional: 6 B de cabeçalho + 10 B só por galinha gravada.
+    // Registros sem relógio mantêm os bytes antigos.
+    let timers = ordered.iter().filter(|r| r.egg_seconds_left.is_some()).count();
+    if timers > 0 {
+        out.extend_from_slice(LAYING);
+        out.extend_from_slice(&(timers as u16).to_le_bytes());
+        for (index, r) in ordered.iter().enumerate() {
+            if let Some(left) = r.egg_seconds_left {
+                out.extend_from_slice(&(index as u16).to_le_bytes());
+                out.extend_from_slice(&left.to_le_bytes());
+            }
+        }
     }
     Ok(out)
 }
@@ -124,6 +143,7 @@ pub fn decode(data: &[u8]) -> Result<(Vec<FarmRecord>, usize), FarmCodecError> {
             health: f32_at(25),
             juvenile_ticks: u16_at(29),
             cooldown_ticks: u16_at(31),
+            egg_seconds_left: None,
         };
         if !valid(r) {
             return Err(FarmCodecError::InvalidRecord);
@@ -134,7 +154,32 @@ pub fn decode(data: &[u8]) -> Result<(Vec<FarmRecord>, usize), FarmCodecError> {
         prev = id;
         out.push(r);
     }
-    Ok((out, len))
+    let suffix = &data[len..];
+    if !suffix.starts_with(LAYING) {
+        return Ok((out, len));
+    }
+    let timers = u16::from_le_bytes(
+        suffix.get(4..6).ok_or(FarmCodecError::Truncated)?.try_into().unwrap()
+    ) as usize;
+    if timers == 0 || timers > out.len() {
+        return Err(FarmCodecError::InvalidRecord);
+    }
+    let suffix_len = 6 + timers * LAYING_ROW_BYTES;
+    let body = suffix.get(6..suffix_len).ok_or(FarmCodecError::Truncated)?;
+    let mut previous = None;
+    for row in body.chunks_exact(LAYING_ROW_BYTES) {
+        let index = u16::from_le_bytes(row[..2].try_into().unwrap()) as usize;
+        if previous.is_some_and(|p| p >= index) {
+            return Err(FarmCodecError::Duplicate);
+        }
+        previous = Some(index);
+        let record = out.get_mut(index).ok_or(FarmCodecError::InvalidRecord)?;
+        record.egg_seconds_left = Some(f64::from_le_bytes(row[2..].try_into().unwrap()));
+        if !valid(*record) {
+            return Err(FarmCodecError::InvalidRecord);
+        }
+    }
+    Ok((out, len + suffix_len))
 }
 
 pub fn snapshot(mobs: &[crate::mobs::Mob], now: u64) -> Vec<FarmRecord> {
@@ -159,6 +204,7 @@ pub fn snapshot(mobs: &[crate::mobs::Mob], now: u64) -> Vec<FarmRecord> {
                 health: mob.health,
                 juvenile_ticks,
                 cooldown_ticks,
+                egg_seconds_left: mob.egg_remaining_secs(),
             })
         })
         .collect()
@@ -179,6 +225,7 @@ pub fn restore(mobs: &mut Vec<crate::mobs::Mob>, records: &[FarmRecord], now: u6
         mob.farm_kept = true;
         mob.yaw = r.yaw;
         mob.health = r.health;
+        if let Some(left) = r.egg_seconds_left { mob.restore_egg_remaining(left); }
         mob.breeding = if r.juvenile_ticks > 0 {
             AnimalAge::Juvenile {
                 until: now.saturating_add(r.juvenile_ticks as u64),

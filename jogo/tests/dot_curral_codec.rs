@@ -11,7 +11,7 @@ fn sheep(id: u64) -> FarmRecord {
         yaw: -1.,
         health: 4.,
         juvenile_ticks: 23999,
-        cooldown_ticks: 0,
+        cooldown_ticks: 0, egg_seconds_left: None,
     }
 }
 #[test]
