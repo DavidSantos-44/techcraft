@@ -630,6 +630,7 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("cogumelo marrom", &["block.minecraft.brown_mushroom"]),
     ("cogumelo vermelho", &["block.minecraft.red_mushroom"]),
     ("tigela", &["item.minecraft.bowl"]),
+    ("escudo", &["item.minecraft.shield"]),
     ("barco de carvalho", &["item.minecraft.oak_boat"]),
     ("bussola", &["item.minecraft.compass"]),
     ("ensopado de cogumelos", &["item.minecraft.mushroom_stew"]),

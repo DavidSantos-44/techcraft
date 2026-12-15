@@ -160,6 +160,7 @@ pub enum IconKind {
     Bow,
     Arrow,
     Compass,
+    Shield,
     Egg,
     Bone,
     Paper,
@@ -268,6 +269,7 @@ pub fn classify_icon(hints: IconHints) -> IconKind {
     }
     let name = hints.name;
     let has = |needle: &str| name.contains(needle);
+    if name == "escudo" { return IconKind::Shield; }
     // Item de bloco de minério é cubo (isométrico com o tile do
     // minério), não a gema/material que ele dropa — sem isto,
     // "minerio de diamante/esmeralda/lapis" caía no ícone de gema e
@@ -1201,6 +1203,25 @@ const ICON_CRANK: [&str; 16] = [
     "................",
 ];
 
+const ICON_SHIELD: [&str; 16] = [
+    "................",
+    "...KKKKKKKKKK...",
+    "..KLLLLLLLLLLK..",
+    "..KLPPPPPPPPHK..",
+    "..KLPPPPPPPPHK..",
+    "..KLPPPPPPPPHK..",
+    "..KLPPKKKKPPHK..",
+    "..KLPPKHHKPPHK..",
+    "..KLPPKHHKPPHK..",
+    "..KLPPKKKKPPHK..",
+    "...KLPPPPPPHK...",
+    "...KLPPPPPPHK...",
+    "....KLPPPPHK....",
+    ".....KLLLLK.....",
+    "......KKKK......",
+    "................",
+];
+
 fn icon_pattern(kind: IconKind) -> Option<&'static [&'static str; 16]> {
     Some(match kind {
         IconKind::Empty | IconKind::Block | IconKind::Compass => return None,
@@ -1228,6 +1249,7 @@ fn icon_pattern(kind: IconKind) -> Option<&'static [&'static str; 16]> {
         IconKind::Leggings => &ICON_LEGGINGS,
         IconKind::Boots => &ICON_BOOTS,
         IconKind::Bow => &ICON_BOW,
+        IconKind::Shield => &ICON_SHIELD,
         IconKind::Arrow => &ICON_ARROW,
         IconKind::Egg => &ICON_EGG,
         IconKind::Bone => &ICON_BONE,

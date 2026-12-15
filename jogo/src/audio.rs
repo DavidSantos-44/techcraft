@@ -312,6 +312,8 @@ pub enum Sound {
     Explosion,
     CreeperFuse,
     BowShoot,
+    ShieldBlock,
+    ShieldBreak,
 }
 
 // ---------------------------------------------------------------------
@@ -613,6 +615,13 @@ pub fn synth(sound: Sound, sample_rate: u32, seed: u64) -> Vec<f32> {
             s.tone(&mut out, 0.0, 1.7, 82.0, 55.0, 0.60, 2.4);
             s.tone(&mut out, 0.0, 1.7, 123.0, 82.0, 0.30, 2.8);
             s.noise_burst(&mut out, 0.0, 1.6, 0.05, 0.42, 2.6);
+            out
+        }
+        Sound::ShieldBlock | Sound::ShieldBreak => {
+            let broke = sound == Sound::ShieldBreak;
+            let mut out = s.buffer(if broke { 0.28 } else { 0.14 });
+            s.tone(&mut out, 0.0, 0.09, 260.0, 135.0, 0.38, 5.0);
+            s.noise_burst(&mut out, 0.004, if broke { 0.23 } else { 0.10 }, 0.40, 0.62, 4.2);
             out
         }
         Sound::BowShoot => {

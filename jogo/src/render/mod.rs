@@ -1907,6 +1907,7 @@ struct App {
     mouse_right: bool,
     bow_draw: crate::bow::BowDraw,
     eating: crate::eating::EatingUse,
+    shield: crate::shield::ShieldUse,
     place_timer: f32,
     break_cooldown: f32,
     /// Tela aberta: inventário (2x2), bancada (3x3) ou fornalha.
@@ -2125,6 +2126,7 @@ impl App {
             mouse_right: false,
             bow_draw: crate::bow::BowDraw::default(),
             eating: crate::eating::EatingUse::default(),
+            shield: crate::shield::ShieldUse::default(),
             place_timer: 0.0,
             break_cooldown: 0.0,
             ui_open: false,
@@ -2512,6 +2514,7 @@ impl App {
         if !grab {
             self.bow_draw.cancel();
             self.eating.cancel();
+            self.shield.cancel();
             self.mouse_right = false;
         }
         if let Some(gfx) = &self.gfx {
@@ -2533,6 +2536,7 @@ impl App {
         if index != self.survival.inventory.selected {
             self.bow_draw.cancel();
             self.eating.cancel();
+            self.shield.cancel();
         }
         self.survival.inventory.set_selected(index);
     }
@@ -4332,6 +4336,12 @@ impl App {
             }
             return;
         }
+        if self.held_stack().is_some_and(|s| s.item == crate::item::ITEM_SHIELD) {
+            if initial_click {
+                self.shield.begin(&self.survival.inventory);
+            }
+            return;
+        }
         // Mirando o ar/superfície de fluido: garrafa, balde e armadura.
         if initial_click && self.fill_bottle(None) {
             return;
@@ -4356,6 +4366,20 @@ impl App {
         }
         if initial_click && self.drink.is_none() {
             self.eating.begin(&self.survival, &self.items);
+        }
+    }
+
+    fn try_shield_block(&mut self, incoming: Vec3, damage: f32) -> bool {
+        if self.survival.is_dead() { return false; }
+        let look = self.player.look_dir();
+        match self.shield.block_hit(
+            &mut self.survival.inventory, self.survival.mode, look, incoming, damage,
+        ) {
+            crate::shield::ShieldBlock::Miss => false,
+            crate::shield::ShieldBlock::Blocked { broke } => {
+                self.audio.play(if broke { Sound::ShieldBreak } else { Sound::ShieldBlock }, 0.65);
+                true
+            }
         }
     }
 
@@ -5705,6 +5729,7 @@ impl App {
 
     fn toggle_mode(&mut self) {
         self.eating.cancel();
+        self.shield.cancel();
         self.bow_draw.cancel();
         self.survival.mode = self.survival.mode.toggle();
         self.jump_double_tap.reset();
@@ -5768,6 +5793,7 @@ impl App {
         self.furnace_clock.reset();
         self.bow_draw.cancel();
         self.eating.cancel();
+        self.shield.cancel();
         self.detach_boat();
         let from = self.world.dimension;
         // Garante o destino e guarda o estado atual como inativo dele:
@@ -6419,6 +6445,7 @@ impl App {
     fn load_save_from(&mut self, path: &Path) -> Result<(), String> {
         self.bow_draw.cancel();
         self.eating.cancel();
+        self.shield.cancel();
         match save::load_game(path) {
             Ok(loaded) => {
                 // A tela em aberto pertence à sessão anterior, não ao
@@ -6545,7 +6572,13 @@ impl App {
         }
         self.tick_eating(dt);
         let drawing_bow = self.bow_draw.is_drawing();
-        let using_held = drawing_bow || self.eating.is_active();
+        if self.mouse_right && self.grabbed && !self.ui_open && !self.survival.is_dead() {
+            self.shield.advance(&self.survival.inventory, dt);
+        } else {
+            self.shield.cancel();
+        }
+        let using_held = drawing_bow || self.eating.is_active()
+            || self.shield.is_active(&self.survival.inventory);
         let (sy, cy) = self.player.yaw.sin_cos();
         let forward = Vec3::new(-sy, 0.0, -cy);
         let right = Vec3::new(cy, 0.0, -sy);
@@ -6899,7 +6932,7 @@ impl App {
         } else {
             self.held_stack().filter(|s| s.count > 0).map(|s| s.item)
         };
-        let outcome = update_mobs_weather_with_food(
+        let mut outcome = update_mobs_weather_with_food(
             &mut self.mobs,
             &self.world,
             self.player.pos,
@@ -6909,12 +6942,18 @@ impl App {
             precipitating,
             held_food,
         );
-        for center in outcome.creeper_ignited {
+        for &center in &outcome.creeper_ignited {
             let (listener, right) = (self.player.eye(), self.right_vec());
             self.audio.play_at(Sound::CreeperFuse, listener, right, center);
         }
-        for center in outcome.creeper_explosions {
+        for &center in &outcome.creeper_explosions {
             self.creeper_blast(center);
+        }
+        if self.shield.is_blocking(&self.survival.inventory) && !self.survival.is_dead() {
+            outcome.filter_player_strikes(|hit| self.try_shield_block(
+                hit.source - self.player.pos,
+                self.hostile_damage(hit.damage),
+            ));
         }
         if outcome.player_damage > 0.0 {
             let (applied, _) = self
@@ -7167,6 +7206,9 @@ impl App {
                         println!("Bola de fogo: -{applied:.0} de vida ({:.0}/20)", self.survival.health);
                     }
                     (ProjectileKind::SkeletonArrow, ProjectileEvent::HitPlayer) => {
+                        if self.try_shield_block(projectile.vel * -1.0, self.hostile_damage(projectile.damage)) {
+                            continue;
+                        }
                         let (applied, _) = self.survival.damage_reduced(
                             self.hostile_damage(projectile.damage), &self.items,
                         );
@@ -7852,6 +7894,8 @@ impl App {
         let (offset, rot) = self.viewmodel.transform();
         let bow_raise = if self.bow_draw.is_drawing() {
             0.10 + self.bow_draw.progress() * 0.12
+        } else if self.shield.is_active(&self.survival.inventory) {
+            0.28
         } else if self.eating.is_active() {
             let frac = self.eating.progress();
             0.10 + 0.13 * (frac * 8.0).sin().abs()
@@ -9276,6 +9320,7 @@ impl ApplicationHandler for App {
                     }
                     MouseButton::Right => {
                         let was_held = std::mem::replace(&mut self.mouse_right, false);
+                        self.shield.cancel();
                         if !self.keys.contains(&KeyCode::KeyR) {
                             self.eating.cancel();
                         }

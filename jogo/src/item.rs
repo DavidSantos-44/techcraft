@@ -338,8 +338,10 @@ pub const ITEM_RED_MUSHROOM: ItemId = ItemId(623);
 pub const ITEM_BOWL: ItemId = ItemId(624);
 pub const ITEM_MUSHROOM_STEW: ItemId = ItemId(625);
 pub const ITEM_OAK_BOAT: ItemId = ItemId(627);
+pub const ITEM_SHIELD: ItemId = ItemId(628);
 pub const ITEM_COMPASS: ItemId = ItemId(626);
 pub const BOW_MAX_DURABILITY: u16 = 384;
+pub const SHIELD_MAX_DURABILITY: u16 = 336;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ToolDef {
@@ -397,8 +399,10 @@ impl ItemDef {
     /// Capacidade de desgaste compartilhada entre pilhas, save de
     /// drops e HUD. Arco não vira ferramenta de mineração.
     pub fn max_durability(&self) -> Option<u16> {
-        if self.id == ITEM_BOW {
-            return Some(BOW_MAX_DURABILITY);
+        match self.id {
+            ITEM_BOW => return Some(BOW_MAX_DURABILITY),
+            ITEM_SHIELD => return Some(SHIELD_MAX_DURABILITY),
+            _ => {}
         }
         self.tool.map(|t| t.max_durability).or_else(|| self.armor.map(|a| a.max_durability))
     }
@@ -531,6 +535,10 @@ impl ItemRegistry {
         add(ItemDef {
             max_stack: 1,
             ..material(ITEM_OAK_BOAT, "barco de carvalho", [0.63, 0.43, 0.24], tex::TILE_OAK_BOAT)
+        });
+        add(ItemDef {
+            max_stack: 1,
+            ..material(ITEM_SHIELD, "escudo", [0.66, 0.55, 0.43], tex::TILE_SHIELD)
         });
         add(material(ITEM_COMPASS, "bussola", [0.72, 0.72, 0.77], tex::TILE_COMPASS_FIRST));
         add(material(ITEM_BOWL, "tigela", [0.55, 0.34, 0.20], tex::TILE_BOWL));
