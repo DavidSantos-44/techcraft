@@ -83,7 +83,7 @@ use crate::endgame::{
     EndgameState, Projectile, ProjectileEvent, ProjectileKind, DRAGON_XP, FINAL_ARRIVAL,
 };
 use crate::mobs::{
-    aggro_endermen_by_look, apply_mob_hits, nearest_mob_hit, update_mobs_weather_with_plate_probe, Mob, MobKind,
+    aggro_endermen_by_look, apply_mob_hits, nearest_mob_hit, update_mobs_weather_with_customer, Mob, MobKind,
     Spawner,
 };
 use crate::ecossistema::{Ambiente, Cause as EcoCause, ClienteEco, Projecao};
@@ -7486,7 +7486,7 @@ impl App {
         self.stone_plate_acc -= plate_ticks as f32 * crate::pressure_plate::SAMPLE_SECS;
         let mut plate_contacts = HashSet::new();
         let active = |p: IVec3| self.streamer.is_active(ChunkPos::from_world(p.x,p.z));
-        let mut outcome = update_mobs_weather_with_plate_probe(
+        let mut outcome = update_mobs_weather_with_customer(
             &mut self.mobs,
             &self.world,
             self.player.pos,
@@ -7495,6 +7495,7 @@ impl App {
             dt,
             precipitating,
             held_food,
+            self.trade_open,
             |mob| if plate_ticks>0 && active(mob.pos.block_pos()) {
                 crate::pressure_plate::contacts(&self.world,mob.aabb(),|cell| {
                     if active(cell) { plate_contacts.insert(cell); }
@@ -12410,6 +12411,181 @@ mod tests_pocao_ciclo {
         step(&mut app,remaining);
         assert_eq!(app.brewing[&STAND].bottles[0].unwrap().item,speed);
         assert_eq!(app.brewing[&STAND].fuel_charges,BREWS_PER_BLAZE_POWDER-1);
+    }
+
+}
+
+#[cfg(test)]
+mod tests_comercio_natural {
+    use super::*;
+    use crate::item::{ItemId, ITEM_WHEAT,ITEM_EMERALD,ITEM_BREAD};
+    use crate::village::{nearest_village,Profession};
+
+    fn spot_for(app:&App,idx:usize)->Option<Player>{
+        let mob=&app.mobs[idx];
+        let at=mob.pos.block_pos();
+        for &radius in &[2i32,3,1] {
+            for dx in -radius..=radius { for dz in -radius..=radius {
+                if dx.abs().max(dz.abs()) != radius { continue; }
+                for y in [at.y,at.y+1,at.y-1] {
+                    let pos=IVec3::new(at.x+dx,y,at.z+dz);
+                    if !app.world.get_block(pos).is_air()
+                        || !app.world.get_block(pos+IVec3::new(0,1,0)).is_air()
+                        || !crate::block::is_full_cube(app.world.get_block(pos+IVec3::new(0,-1,0))) {
+                        continue;
+                    }
+                    let mut player=Player::new(Vec3::new(pos.x as f32+0.5,pos.y as f32,pos.z as f32+0.5));
+                    let dir=(mob.pos+Vec3::new(0.,1.3,0.)-player.eye()).normalized();
+                    player.yaw=(-dir.x).atan2(-dir.z);
+                    player.pitch=dir.y.asin();
+                    let Some((hit,dist))=nearest_mob_hit(&app.mobs,player.eye(),player.look_dir(),4.) else { continue };
+                    if hit==idx && raycast_selection(&app.world,player.eye(),player.look_dir(),6.)
+                        .is_none_or(|h| h.distance>=dist) { return Some(player); }
+                }
+            }}
+        }
+        None
+    }
+    fn scene()->(App,u64) {
+        let mut app=App::build(AudioEngine::silent_for_test);
+        let seed=20261212;
+        let (center,_)=nearest_village(seed,8,8).unwrap();
+        app.base_seed=seed;
+        app.world=World::new(seed);
+        app.world.generate_area(ChunkPos::from_world(center.x,center.z),3);
+        app.day.time_of_day=0.22;
+        app.day.paused=true;
+        app.screen=ShellScreen::Playing;
+        app.survival=SurvivalState::new();
+        app.player=Player::new(Vec3::new(center.x as f32+0.5,center.y as f32+1.,center.z as f32+0.5));
+        let activation=activate_villages_with_chest_events(seed,&app.world,&mut app.village,
+            &mut app.mobs,&mut app.chests,app.player.pos,&app.items,|_|{});
+        assert!(activation.villagers_spawned>=4);
+        for _ in 0..120 {
+            if let Some((idx,player))=app.mobs.iter().enumerate()
+                .filter(|(_,m)|m.villager.is_some_and(|d| d.profession==Some(Profession::Farmer)))
+                .find_map(|(idx,_)|spot_for(&app,idx).map(|p|(idx,p))) {
+                app.player=player;
+                app.fall_peak_y=app.player.pos.y;
+                let id=app.mobs[idx].id; return (app,id);
+            }
+            crate::mobs::update_mobs_weather_with_plate_probe(&mut app.mobs,&app.world,app.player.pos,
+                true,0.9,0.05,false,None,|_|{});
+        }
+        panic!("fazendeiro natural não alcançável");
+    }
+    fn click(app:&mut App,(x0,y0,x1,y1):(f32,f32,f32,f32)) {
+        app.mouse_ndc=((x0+x1)*0.5,(y0+y1)*0.5);
+        app.ui_click(false);
+    }
+    fn stock(app:&mut App,slot:usize,item:ItemId,count:u8) {
+        app.survival.inventory.slots[slot]=Some(ItemStack::new(&app.items,item,count));
+    }
+    fn merchant(app:&App,id:u64)->Mob { app.mobs.iter().find(|m|m.id==id).copied().unwrap() }
+
+    #[test]
+    fn caminha_ate_fazendeiro_real_negocia_recolhe_xp_e_volta() {
+        let (mut app,id)=scene();
+        stock(&mut app,0,ITEM_WHEAT,64);
+        app.use_right(true);
+        assert_eq!(app.trade_open,Some(id));
+        let layout=trade_layout(app.aspect());
+        click(&mut app,layout.rows[0]);
+        assert_eq!(app.survival.inventory.count_item(ITEM_WHEAT),44);
+        assert_eq!(app.survival.inventory.count_item(ITEM_EMERALD),1);
+        assert_eq!(merchant(&app,id).villager.unwrap().xp,2);
+        let xp:u32=app.orbs.iter().map(|o|o.amount).sum();
+        assert!(xp>0);
+        click(&mut app,layout.rows[1]);
+        assert_eq!(app.survival.inventory.count_item(ITEM_EMERALD),0);
+        assert_eq!(app.survival.inventory.count_item(ITEM_BREAD),6);
+        assert_eq!(merchant(&app,id).villager.unwrap().xp,3);
+        assert!(app.close_ui_key(KeyCode::KeyE));
+        for _ in 0..35 { app.update(0.05); }
+        assert!(app.survival.experience.total>=xp);
+        let idx=app.mobs.iter().position(|m|m.id==id).unwrap();
+        app.player=spot_for(&app,idx).unwrap();
+        app.use_right(true);
+        assert_eq!(app.trade_open,Some(id));
+        assert_eq!(merchant(&app,id).villager.unwrap().xp,3);
+    }
+
+    #[test]
+    fn fazendeiro_natural_nao_abandona_menu_enquanto_jogador_le_ofertas() {
+        let (mut app,id)=scene();
+        app.use_right(true);
+        assert_eq!(app.trade_open,Some(id));
+        let initial=merchant(&app,id).pos;
+        let others: Vec<_>=app.mobs.iter().filter(|m|m.kind==MobKind::Villager && m.id!=id)
+            .map(|m|(m.id,m.pos)).collect();
+        for _ in 0..250 {
+            app.update(0.05);
+            if app.trade_open!=Some(id) { break; }
+        }
+        let after=merchant(&app,id).pos;
+        eprintln!("vila natural: jogador {:?}, vendedor {:?} -> {:?}, menu {:?}",
+            app.player.pos,initial,after,app.trade_open);
+        assert_eq!(app.trade_open,Some(id));
+        assert!(Vec3::new(after.x-initial.x,0.0,after.z-initial.z).length()<0.75,
+            "cliente parado: vendedor não pode seguir rumo a outro POI durante comércio");
+        let customer=app.player.pos-after;
+        let expected=(-customer.x).atan2(-customer.z);
+        assert!((merchant(&app,id).yaw-expected).cos()>0.99);
+        assert!(others.iter().any(|&(other,pos)|(merchant(&app,other).pos-pos).length()>0.75),
+            "outros aldeões continuam sua rotina");
+        assert!(app.close_ui_key(KeyCode::Escape));
+        for _ in 0..250 { app.update(0.05); }
+        let returned=merchant(&app,id);
+        assert!((returned.pos-after).length()>0.75,"fechar devolve a rotina do vendedor");
+        assert!(returned.villager.unwrap().target.is_some(),"voltou a escolher destino");
+    }
+
+    #[test]
+    fn ameaca_real_prioriza_fuga_mesmo_com_comercio_aberto() {
+        let (mut app,id)=scene();
+        app.use_right(true);
+        assert_eq!(app.trade_open,Some(id));
+        let pos=merchant(&app,id).pos;
+        app.mobs.push(Mob::new(MobKind::Zombie,pos+Vec3::new(0.,0.,3.),222));
+        app.update(0.05);
+        assert_eq!(merchant(&app,id).state,crate::mobs::MobState::Flee);
+    }
+
+
+    #[test]
+    fn vendedor_aproxima_sem_empurrar_cliente_e_limite_de_fechamento_continua() {
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.world=World::new(42);
+        app.survival=SurvivalState::new();
+        app.day.time_of_day=0.22;
+        app.day.paused=true;
+        app.village_timer=f32::INFINITY;
+        app.screen=ShellScreen::Playing;
+        for x in 5..=20 { for z in 5..=14 {
+            app.world.set_block_quiet(IVec3::new(x,80,z),STONE);
+        }}
+        let at=Vec3::new(8.5,81.0,8.5);
+        let home=at.block_pos();
+        let mut mob=Mob::new(MobKind::Villager,at,262);
+        let id=mob.id;
+        mob.villager=Some(crate::village::VillagerData::new(Some(Profession::Farmer),home,home,home,home));
+        app.mobs.push(mob);
+        app.player=Player::new(Vec3::new(8.5,81.0,11.8));
+        let feet=app.player.pos;
+        app.fall_peak_y=feet.y;
+        app.use_right(true);
+        assert_eq!(app.trade_open,Some(id));
+        for _ in 0..100 {app.update(0.05);}
+        let after=merchant(&app,id).pos;
+        let delta=app.player.pos-after;
+        assert!(after.z>at.z+0.7);
+        assert!((1.65..=2.10).contains(&delta.length()),"distância {delta:?}");
+        assert!((app.player.pos-feet).length()<0.1,"cliente não foi empurrado");
+        assert_eq!(app.trade_open,Some(id));
+        app.player.pos=Vec3::new(18.5,81.0,11.8);
+        app.update(0.05);
+        assert!(app.trade_open.is_none());
+        assert!(!app.ui_open);
     }
 
 }

@@ -1101,6 +1101,25 @@ pub fn update_mobs_weather_with_plate_probe(
     dt: f32,
     precipitating: bool,
     held_food: Option<ItemId>,
+    plate_contact: impl FnMut(&Mob),
+) -> MobOutcome {
+    update_mobs_weather_with_customer(mobs, world, player_pos, player_targetable,
+        sun_elevation, dt, precipitating, held_food, None, plate_contact)
+}
+
+/// A sessão pertence ao jogador; só seu comerciante troca a rotina
+/// pelo alvo temporário. Não guarda novo estado no aldeão/save.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn update_mobs_weather_with_customer(
+    mobs: &mut Vec<Mob>,
+    world: &World,
+    player_pos: Vec3,
+    player_targetable: bool,
+    sun_elevation: f32,
+    dt: f32,
+    precipitating: bool,
+    held_food: Option<ItemId>,
+    trading_with: Option<u64>,
     mut plate_contact: impl FnMut(&Mob),
 ) -> MobOutcome {
     let dt = dt.min(0.05);
@@ -1346,6 +1365,16 @@ pub fn update_mobs_weather_with_plate_probe(
                     away
                 };
                 speed_scale = 1.45;
+            } else if trading_with == Some(mob.id) {
+                let (face, distance) = toward(mob.pos, player_pos);
+                if distance > 0.001 {
+                    mob.yaw = (-face.x).atan2(-face.z);
+                }
+                // Chegue perto, não em cima do cliente. O mesmo
+                // wish de andar usa colisões, gravidade e corrente.
+                if distance > 2.0 {
+                    wish = face;
+                }
             } else if !is_day {
                 // Noite: volta para a cama e dorme perto dela.
                 let bed = mob
