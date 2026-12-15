@@ -65,9 +65,11 @@ pub enum EntitySheet {
     /// Cristal do fim (entity/end_crystal/end_crystal, 128×64):
     /// vidro externo, núcleo interno e base.
     EndCrystal,
+    /// Vaca (folha clássica 64×32).
+    Cow,
 }
 
-pub const ENTITY_SHEET_COUNT: u32 = 24;
+pub const ENTITY_SHEET_COUNT: u32 = 25;
 
 impl EntitySheet {
     pub const ALL: [EntitySheet; ENTITY_SHEET_COUNT as usize] = [
@@ -95,6 +97,7 @@ impl EntitySheet {
         EntitySheet::Bed,
         EntitySheet::Chest,
         EntitySheet::EndCrystal,
+        EntitySheet::Cow,
     ];
 
     /// Tamanho clássico da folha em px (UV normaliza por ele; pacote
@@ -102,7 +105,7 @@ impl EntitySheet {
     pub fn size(self) -> (f32, f32) {
         use EntitySheet::*;
         match self {
-            Pig | Sheep | SheepFur | Rabbit | Enderman | Spider | Blaze | Ghast
+            Cow | Pig | Sheep | SheepFur | Rabbit | Enderman | Spider | Blaze | Ghast
             | WitherSkeleton => (64.0, 32.0),
             // Golem: folha clássica 128x128 REEMPACOTADA em 64x64
             // (ver GOLEM_REPACK) — UV normaliza pelo destino.
@@ -202,6 +205,8 @@ pub enum Feature {
     Snout,
     /// Ruído forte (lã).
     Wool,
+    /// Malhas de manchas na pelagem procedural bovina.
+    CowHide,
     /// Camada (chapéu): na folha procedural só pinta o topo e uma
     /// faixa superior, para não tapar o rosto.
     Layer,
@@ -709,6 +714,36 @@ pub fn mob_parts(kind: MobKind, params: &MobModelParams) -> Vec<MobPart> {
                 tex::TILE_PIG,
                 params,
             ));
+            parts
+        }
+        Cow => {
+            let sheet = EntitySheet::Cow;
+            let tile = tex::TILE_DIRT;
+            let coat = [87, 61, 50];
+            // Volume horizontal e quatro pernas em fase diagonal. As caixas
+            // e a paleta procedural são próprias; UV segue a folha 64×32.
+            let mut parts = vec![quad_body(
+                sheet, [18.0, 4.0], [12.0, 18.0, 10.0], [12.0, 18.0, 10.0],
+                14.0, 0.0, coat, Feature::CowHide, tile,
+            )];
+            parts.extend(quad_legs(
+                sheet, [0.0, 16.0], [4.0, 11.0, 4.0], 4.0, -6.0, 6.0,
+                coat, tile, params,
+            ));
+            parts.extend(head_parts(
+                vec![
+                    MobPart::bx(0.0, 12.0, -10.0, 8.0, 8.0, 6.0, tile, tile)
+                        .sheet(sheet, [0.0, 0.0], [8.0, 8.0, 6.0], false, coat, Feature::Face),
+                    MobPart::bx(-3.5, 19.0, -8.5, 1.0, 3.0, 1.0, tile, tile)
+                        .sheet(sheet, [22.0, 0.0], [1.0, 3.0, 1.0], false, [216, 206, 182], Feature::None),
+                    MobPart::bx(3.5, 19.0, -8.5, 1.0, 3.0, 1.0, tile, tile)
+                        .sheet(sheet, [22.0, 0.0], [1.0, 3.0, 1.0], true, [216, 206, 182], Feature::None),
+                ],
+                [0.0, 16.0, -7.0], params, -0.45,
+            ));
+            let udder = MobPart::bx(0.0, 8.0, 4.0, 4.0, 2.0, 5.0, tile, tile)
+                .sheet(sheet, [52.0, 0.0], [4.0, 6.0, 1.0], false, [191, 139, 133], Feature::None);
+            parts.push(udder);
             parts
         }
         Sheep => {
@@ -1231,7 +1266,7 @@ pub fn crystal_parts() -> Vec<MobPart> {
     ]
 }
 
-pub const ALL_MOBS: [MobKind; 12] = [
+pub const ALL_MOBS: [MobKind; 13] = [
     MobKind::Pig,
     MobKind::Sheep,
     MobKind::Rabbit,
@@ -1244,6 +1279,7 @@ pub const ALL_MOBS: [MobKind; 12] = [
     MobKind::Blaze,
     MobKind::Ghast,
     MobKind::WitherSkeleton,
+    MobKind::Cow,
 ];
 
 
@@ -1538,6 +1574,7 @@ pub fn procedural_sheet(sheet: EntitySheet) -> Vec<u8> {
         _ => {
             let (kind, profession) = match sheet {
                 EntitySheet::Pig => (MobKind::Pig, None),
+                EntitySheet::Cow => (MobKind::Cow, None),
                 EntitySheet::Sheep | EntitySheet::SheepFur => (MobKind::Sheep, None),
                 EntitySheet::Rabbit => (MobKind::Rabbit, None),
                 EntitySheet::Zombie => (MobKind::Zombie, None),
@@ -1646,14 +1683,20 @@ pub fn procedural_sheet(sheet: EntitySheet) -> Vec<u8> {
                     let amp = if part.feature == Feature::Wool { 0.16 } else { 0.06 };
                     let n = 1.0 - amp / 2.0 + (h % 1000) as f32 / 1000.0 * amp;
                     let f = shade * n;
+                    let spot = ((x - x0) / 3 + face as i32 * 2 + ((y - y0) / 3) * 5) % 13;
+                    let paint = if part.feature == Feature::CowHide && matches!(spot, 2..=5 | 10) {
+                        [225, 213, 196]
+                    } else {
+                        part.paint
+                    };
                     put(
                         &mut canvas,
                         x,
                         y,
                         [
-                            (part.paint[0] as f32 * f).clamp(0.0, 255.0) as u8,
-                            (part.paint[1] as f32 * f).clamp(0.0, 255.0) as u8,
-                            (part.paint[2] as f32 * f).clamp(0.0, 255.0) as u8,
+                            (paint[0] as f32 * f).clamp(0.0, 255.0) as u8,
+                            (paint[1] as f32 * f).clamp(0.0, 255.0) as u8,
+                            (paint[2] as f32 * f).clamp(0.0, 255.0) as u8,
                             255,
                         ],
                     );

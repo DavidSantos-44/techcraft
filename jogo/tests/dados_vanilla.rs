@@ -168,6 +168,7 @@ fn mapa_de_nomes_so_tem_nome_que_existe() {
     }
     for kind in [
         MobKind::Pig,
+        MobKind::Cow,
         MobKind::Sheep,
         MobKind::Zombie,
         MobKind::PigZombie,

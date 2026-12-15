@@ -319,6 +319,7 @@ pub fn candidate_stems(sound: Sound) -> &'static [&'static str] {
 fn mob_stems(voice: MobVoice) -> &'static [&'static str] {
     match voice {
         MobVoice::Pig => &["mob/pig/say"],
+        MobVoice::Cow => &["mob/cow/say"],
         MobVoice::Sheep => &["mob/sheep/say"],
         MobVoice::Rabbit => &["mob/rabbit/idle"],
         MobVoice::Zombie => &["mob/zombie/say"],
@@ -414,6 +415,7 @@ fn vanilla_events(sound: Sound) -> &'static [&'static str] {
 fn mob_events(voice: MobVoice) -> &'static [&'static str] {
     match voice {
         MobVoice::Pig => &["entity.pig.ambient"],
+        MobVoice::Cow => &["entity.cow.ambient"],
         MobVoice::Sheep => &["entity.sheep.ambient"],
         MobVoice::Rabbit => &["entity.rabbit.ambient"],
         MobVoice::Zombie => &["entity.zombie.ambient"],

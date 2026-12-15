@@ -2411,6 +2411,7 @@ impl App {
     fn mob_voice(kind: MobKind) -> Sound {
         Sound::MobAmbient(match kind {
             MobKind::Pig => MobVoice::Pig,
+            MobKind::Cow => MobVoice::Cow,
             MobKind::Sheep => MobVoice::Sheep,
             MobKind::Rabbit => MobVoice::Rabbit,
             MobKind::Zombie => MobVoice::Zombie,
@@ -3382,6 +3383,14 @@ impl App {
             return;
         }
         self.drink = None;
+        if item == crate::item::ITEM_MILK_BUCKET {
+            if crate::milk::finish_drinking(&mut self.survival, &self.items)
+                == crate::milk::BucketUse::Applied
+            {
+                self.audio.play(Sound::Eat, 0.8);
+            }
+            return;
+        }
         let Some(spec) = potion_spec(item) else { return };
         apply_potion_to_player(&mut self.survival, spec, 1.0);
         self.audio.play(Sound::Eat, 0.8);
@@ -3524,6 +3533,19 @@ impl App {
         if initial_click && !sneaking {
             if let Some((index, dist)) = nearest_mob_hit(&self.mobs, eye, dir, 4.0) {
                 let block_closer = hit.map(|h| h.distance < dist).unwrap_or(false);
+                if !block_closer && self.mobs[index].kind == MobKind::Cow
+                    && self.held_stack().is_some_and(|st| st.item == crate::item::ITEM_BUCKET)
+                {
+                    let cow = &self.mobs[index];
+                    if cow.health > 0.0 && !cow.is_juvenile() && cow.eco_id.is_none() {
+                        match crate::milk::collect(&mut self.survival, &self.items) {
+                            crate::milk::BucketUse::Drop(item) => self.drop_stack(item, 0.0),
+                            crate::milk::BucketUse::Applied => self.audio.play(Sound::UiClick, 0.6),
+                            crate::milk::BucketUse::Rejected => {},
+                        }
+                    }
+                    return;
+                }
                 if !block_closer && self.eco.is_none() {
                     if let Some(stack) = self.held_stack() {
                         let mob = &self.mobs[index];
@@ -4241,6 +4263,12 @@ impl App {
         }
         // Poção arremessável joga; poção de beber começa o gole
         // (1,6 s segurando o botão direito, barra no HUD).
+        if initial_click && self.held_stack().is_some_and(|s| s.item == crate::item::ITEM_MILK_BUCKET) {
+            if self.drink.is_none() {
+                self.drink = Some((self.survival.inventory.selected, crate::item::ITEM_MILK_BUCKET, DRINK_SECS));
+            }
+            return;
+        }
         if initial_click && self.use_potion() {
             return;
         }

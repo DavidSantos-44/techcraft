@@ -766,3 +766,31 @@ fn mobs_recortes_entity_e_overlays() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn vaca_pacote_local_carrega_folha_antiga_ou_temperada_e_icones() {
+    use jogo_voxel::mob_model::EntitySheet;
+    let dir = temp_dir("folha_vaca");
+    let textures = dir.join("assets/minecraft/textures");
+    let cow = textures.join("entity/cow");
+    let items = textures.join("item");
+    std::fs::create_dir_all(&cow).unwrap();
+    std::fs::create_dir_all(&items).unwrap();
+    let classic = cow.join("cow.png");
+    let modern = cow.join("temperate_cow.png");
+    for (path, tint) in [(&modern, [13, 45, 61, 255]), (&classic, [37, 48, 59, 255])] {
+        std::fs::write(path, solid_png(64, 32, tint)).unwrap();
+        let pack = load_from_path(&dir).unwrap();
+        assert_eq!(pack.sheet(EntitySheet::Cow).unwrap().pixel(11, 22), tint);
+    }
+    for (path, label) in [
+        ("beef.png", "carne bovina crua"),
+        ("cooked_beef.png", "bife"),
+        ("milk_bucket.png", "balde de leite"),
+    ] {
+        std::fs::write(items.join(path), solid_png(16, 16, [3, 13, 31, 255])).unwrap();
+        let pack = load_from_path(&dir).unwrap();
+        assert_eq!(pack.item_icon(label).unwrap().pixel(7, 7), [3, 13, 31, 255]);
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}

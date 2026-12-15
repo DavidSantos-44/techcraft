@@ -24,6 +24,7 @@ fn encode_kind(kind: MobKind) -> Option<u8> {
         MobKind::Sheep => 1,
         MobKind::Pig => 2,
         MobKind::Rabbit => 3,
+        MobKind::Cow => 4,
         _ => return None,
     })
 }
@@ -32,6 +33,7 @@ fn decode_kind(tag: u8) -> Option<MobKind> {
         1 => MobKind::Sheep,
         2 => MobKind::Pig,
         3 => MobKind::Rabbit,
+        4 => MobKind::Cow,
         _ => return None,
     })
 }

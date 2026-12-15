@@ -49,7 +49,7 @@ pub fn age(mob: &Mob, now: u64) -> AnimalAge {
 
 pub fn accepts_food(kind: MobKind, item: ItemId) -> bool {
     match kind {
-        MobKind::Sheep => item == ITEM_WHEAT,
+        MobKind::Sheep | MobKind::Cow => item == ITEM_WHEAT,
         MobKind::Pig => item == ITEM_CARROT,
         // No distinct dandelion item exists; generic ITEM_FLOWER is not one.
         MobKind::Rabbit => matches!(item, ITEM_CARROT | ITEM_GOLDEN_CARROT),
@@ -60,7 +60,7 @@ pub fn accepts_food(kind: MobKind, item: ItemId) -> bool {
 fn live_livestock(mob: &Mob) -> bool {
     mob.health > 0.0
         && mob.eco_id.is_none()
-        && matches!(mob.kind, MobKind::Pig | MobKind::Sheep | MobKind::Rabbit)
+        && matches!(mob.kind, MobKind::Pig | MobKind::Sheep | MobKind::Rabbit | MobKind::Cow)
         && mob.pos.x.is_finite()
         && mob.pos.y.is_finite()
         && mob.pos.z.is_finite()
