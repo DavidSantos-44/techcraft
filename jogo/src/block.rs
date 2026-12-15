@@ -350,6 +350,17 @@ pub const TRAPDOOR_TOP_OPEN: BlockId = BlockId(265);
 pub const LANTERN: BlockId = BlockId(269);
 pub const LANTERN_HANGING: BlockId = BlockId(270);
 pub const RAIL: BlockId = BlockId(271);
+/// Bolo inteiro e seis geometrias de consumo. Sete fatias removem o bloco.
+pub const CAKE: BlockId = BlockId(272);
+pub const CAKE_LAST: BlockId = BlockId(278);
+
+pub fn cake_bites(id: BlockId) -> Option<u8> {
+    (CAKE.0..=CAKE_LAST.0).contains(&id.0).then(|| (id.0 - CAKE.0) as u8)
+}
+
+pub fn cake_block(bites: u8) -> Option<BlockId> {
+    (bites < crate::cake::SLICES).then(|| BlockId(CAKE.0 + u16::from(bites)))
+}
 
 /// Bloco mineral que conta para a pirâmide do farol.
 pub fn is_beacon_mineral(id: BlockId) -> bool {
@@ -831,6 +842,11 @@ pub fn piston_block(state: u8, facing: u8) -> BlockId {
 /// a caixa unitária. É aqui que porta fina, laje, escada, cama e fio
 /// de redstone ganham corpo sem complicar o chunk (só o ID muda).
 pub fn shape_boxes(id: BlockId) -> Vec<([f32; 3], [f32; 3])> {
+    if let Some(bites) = cake_bites(id) {
+        // Margem de 1 texel em cada ponta e 2 texels por fatia.
+        return vec![([(1 + 2 * bites) as f32 / 16.0, 0.0, 1.0 / 16.0],
+                     [15.0 / 16.0, 0.5, 15.0 / 16.0])];
+    }
     let full = vec![([0.0, 0.0, 0.0], [1.0, 1.0, 1.0])];
     if id == WITHER_SKULL {
         // Crânio menor que o bloco, apoiado na base.
@@ -1254,7 +1270,7 @@ pub fn is_full_cube(id: BlockId) -> bool {
         | 209..=211 // placa de pressão, caldeirão
         | 214..=227 // grama alta, flor, culturas
         | 229       // crânio de wither
-        | 243..=271 // cerca, muro, portão, alçapão, lanterna, trilho
+        | 243..=278 // cerca, muro, portão, alçapão, lanterna, trilho, bolo
     )
 }
 
@@ -2327,6 +2343,12 @@ impl BlockRegistry {
             .hardness(0.7)
             .tool(ToolKind::Pickaxe, 0)
             .drop(it::ITEM_RAIL, 1, 1));
+        for _ in CAKE.0..=CAKE_LAST.0 {
+            add(Def {
+                tiles: [tex::TILE_CAKE_TOP, tex::TILE_CAKE_SIDE, tex::TILE_CAKE_BOTTOM],
+                ..custom("bolo", [0.89, 0.76, 0.56], tex::TILE_CAKE_SIDE, true)
+            }.hardness(0.5));
+        }
 
         r
     }

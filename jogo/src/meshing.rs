@@ -1600,6 +1600,9 @@ fn push_shape_box<F: Fn([i32; 3]) -> BlockId>(
             }
         }
         let mut tile = def.face_tile(if axis == 1 { sign } else { 0 }) as u32;
+        if axis == 0 && sign < 0 && crate::block::cake_bites(id).is_some_and(|n| n > 0) {
+            tile = crate::texture::TILE_CAKE_INNER as u32;
+        }
         // Frente do pistão/cabeça usa o tile próprio.
         if let Some((_, facing)) = piston_info(id) {
             let (dx, dz) = crate::block::facing_offset(facing);

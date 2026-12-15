@@ -339,8 +339,13 @@ pub const TILE_OAK_TRAPDOOR: u16 = 302;
 pub const TILE_LANTERN: u16 = 303;
 pub const TILE_RAIL: u16 = 304;
 pub const TILE_RAIL_CORNER: u16 = 305;
+// Quatro faces próprias do bolo (incluindo o miolo exposto).
+pub const TILE_CAKE_TOP: u16 = 306;
+pub const TILE_CAKE_SIDE: u16 = 307;
+pub const TILE_CAKE_BOTTOM: u16 = 308;
+pub const TILE_CAKE_INNER: u16 = 309;
 /// Tiles-base (índices TILE_* estáveis): 0..TILE_BASE_COUNT.
-pub const TILE_BASE_COUNT: u32 = 306;
+pub const TILE_BASE_COUNT: u32 = 310;
 
 /// Tiles naturais mais repetidos no mundo, com 4 variantes de desenho
 /// cada (mesma paleta, ruído diferente) para o mesmo bloco não repetir
@@ -2803,6 +2808,25 @@ fn blades_pixel(
 fn pixel32(tile_real: u16, seed: u16, x: i32, y: i32) -> [u8; 4] {
     let tile = seed;
     match tile_real {
+        TILE_CAKE_TOP | TILE_CAKE_SIDE | TILE_CAKE_BOTTOM | TILE_CAKE_INNER => {
+            let cream = rgb(245, 226, 202);
+            let crust = rgb(145, 86, 47);
+            let crumb = rgb(198, 129, 71);
+            let flip = (x - 2).rem_euclid(7);
+            let color = match tile_real {
+                TILE_CAKE_TOP if (flip - 2).abs() + (y.rem_euclid(10) - 5).abs() <= 2 =>
+                    rgb(179, 49, 44),
+                TILE_CAKE_TOP => cream,
+                TILE_CAKE_BOTTOM => crust,
+                TILE_CAKE_SIDE if y < 19 + (x / 4) % 3 => cream,
+                TILE_CAKE_INNER if y < 19 => cream,
+                TILE_CAKE_INNER if (23..26).contains(&y) => rgb(170, 68, 54),
+                TILE_CAKE_INNER => crumb,
+                _ => crust,
+            };
+            let noise = rand(seed, x, y, 5017) * 0.10;
+            rgba(mix(color, rgb(65, 34, 22), noise), 255)
+        }
         TILE_GRASS_TOP => rgba(grass_color(tile, x, y), 255),
         TILE_GRASS_SIDE => {
             // Faixa de grama irregular descendo pela lateral, com raízes

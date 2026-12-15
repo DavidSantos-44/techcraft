@@ -13,6 +13,7 @@ pub mod biome;
 pub mod block;
 pub mod building;
 pub mod breeding;
+pub mod cake;
 pub mod chunk;
 pub mod crafting;
 pub mod diag;
