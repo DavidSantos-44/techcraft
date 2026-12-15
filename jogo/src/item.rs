@@ -331,6 +331,8 @@ pub const ITEM_CAKE: ItemId = ItemId(616);
 pub const ITEM_ARROW: ItemId = ItemId(617);
 pub const ITEM_BONE_MEAL: ItemId = ItemId(618);
 pub const ITEM_BOW: ItemId = ItemId(619);
+pub const ITEM_POTATO: ItemId = ItemId(620);
+pub const ITEM_BAKED_POTATO: ItemId = ItemId(621);
 pub const BOW_MAX_DURABILITY: u16 = 384;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -982,6 +984,8 @@ impl ItemRegistry {
         }
         for (id, name, hunger, saturation, color, tile) in [
             (ITEM_CARROT, "cenoura", 3, 3.6, [0.95, 0.52, 0.14], tex::TILE_CARROT_ITEM),
+            (ITEM_POTATO, "batata", 1, 0.6, [0.82, 0.63, 0.37], tex::TILE_POTATO_ITEM),
+            (ITEM_BAKED_POTATO, "batata assada", 5, 6.0, [0.80, 0.50, 0.22], tex::TILE_BAKED_POTATO),
             (ITEM_GOLDEN_CARROT, "cenoura dourada", 6, 14.4, [0.98, 0.78, 0.20], tex::TILE_GOLDEN_CARROT),
             (ITEM_MELON_SLICE, "fatia de melancia", 2, 1.2, [0.92, 0.28, 0.32], tex::TILE_MELON_SLICE),
             (ITEM_RAW_RABBIT, "coelho cru", 3, 1.8, [0.88, 0.58, 0.52], tex::TILE_RAW_RABBIT),

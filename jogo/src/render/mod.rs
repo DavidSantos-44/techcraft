@@ -4095,11 +4095,12 @@ impl App {
                 }
                 return;
             }
-            // Sementes/cenoura/melancia plantam na terra arada;
+            // Sementes, cenoura, batata e melancia plantam na terra arada;
             // verruga infernal planta na areia de almas.
             let held_item = self.held_stack().map(|stack| stack.item);
             let planting = match held_item {
-                Some(ITEM_SEEDS) | Some(ITEM_CARROT) | Some(ITEM_MELON_SEEDS) => {
+                Some(ITEM_SEEDS) | Some(ITEM_CARROT) | Some(ITEM_MELON_SEEDS)
+                | Some(crate::item::ITEM_POTATO) => {
                     hit.id == FARMLAND
                 }
                 Some(ITEM_NETHER_WART) => hit.id == crate::block::SOUL_SAND,

@@ -8,13 +8,13 @@
 use crate::block::{
     crop_block, crop_stage, is_crop, is_leaves, is_water, wheat_block, wheat_stage, BlockId,
     CARROT_0, DIRT, FARMLAND, GRASS, LEAVES, LOG, MELON_BLOCK, MELON_STEM_0, NETHER_WART_0,
-    SAND, SAPLING, SOUL_SAND, SUGAR_CANE,
+    POTATO_0, SAND, SAPLING, SOUL_SAND, SUGAR_CANE,
 };
 use crate::chunk::{ChunkPos, WORLD_HEIGHT};
 use crate::generation::{tree_shape, TreeSpecies};
 use crate::item::{
     ItemId, ItemRegistry, ItemStack, ITEM_CARROT, ITEM_MELON_SEEDS, ITEM_NETHER_WART, ITEM_SEEDS,
-    ITEM_SAPLING, ITEM_WHEAT,
+    ITEM_POTATO, ITEM_SAPLING, ITEM_WHEAT,
 };
 use crate::math::IVec3;
 use crate::world::World;
@@ -45,9 +45,13 @@ pub fn plant_seeds(world: &mut World, pos: IVec3) -> bool {
 /// Plantar cultura da alquimia: cenoura/semente de melancia em terra
 /// arada, verruga infernal em areia de almas. Devolve true se plantou.
 pub fn plant_crop(world: &mut World, pos: IVec3, item: ItemId) -> bool {
+    if !world.is_resident(pos) || pos.y == 0 {
+        return false;
+    }
     let below = world.get_block(IVec3::new(pos.x, pos.y - 1, pos.z));
     let base = match item {
         ITEM_CARROT if below == FARMLAND => CARROT_0,
+        ITEM_POTATO if below == FARMLAND => POTATO_0,
         ITEM_MELON_SEEDS if below == FARMLAND => MELON_STEM_0,
         ITEM_NETHER_WART if below == SOUL_SAND => NETHER_WART_0,
         _ => return false,
@@ -69,9 +73,13 @@ pub fn crop_drops(id: BlockId, pos: IVec3, registry: &ItemRegistry) -> Vec<ItemS
     let item = match base {
         NETHER_WART_0 => ITEM_NETHER_WART,
         CARROT_0 => ITEM_CARROT,
+        POTATO_0 => ITEM_POTATO,
         _ => ITEM_MELON_SEEDS,
     };
-    let count = if stage >= 3 && base != MELON_STEM_0 {
+    let count = if stage >= 3 && base == POTATO_0 {
+        // Mesmo RNG determinístico de colheita das outras culturas.
+        1 + (hash_pos(pos, 0xB474) % 4) as u8
+    } else if stage >= 3 && base != MELON_STEM_0 {
         2 + (hash_pos(pos, 0xC209) % 3) as u8
     } else {
         1
@@ -175,6 +183,9 @@ pub fn random_tick(
             // melancia no bloco vizinho livre sobre terra/grama.
             let (sky, block) = world.get_light(pos);
             let lit = base == NETHER_WART_0 || sky.max(block) >= 9;
+            if base == POTATO_0 && world.get_block(IVec3::new(pos.x, pos.y - 1, pos.z)) != FARMLAND {
+                continue;
+            }
             if stage < 3 {
                 if lit && rng.next() % 3 == 0 {
                     world.set_block(pos, crop_block(base, stage + 1));
@@ -272,7 +283,7 @@ pub fn apply_bone_meal(world: &mut World, pos: IVec3, rng: &mut FarmRng) -> Bone
     let next = if let Some(stage) = wheat_stage(id).filter(|&stage| stage < 3) {
         wheat_block((stage + rng.range(1, 3) as u8).min(3))
     } else if let Some((base, stage)) =
-        crop_stage(id).filter(|&(base, stage)| matches!(base, CARROT_0 | MELON_STEM_0) && stage < 3)
+        crop_stage(id).filter(|&(base, stage)| matches!(base, CARROT_0 | POTATO_0 | MELON_STEM_0) && stage < 3)
     {
         crop_block(base, stage + rng.range(1, 3) as u8)
     } else {

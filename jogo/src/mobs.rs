@@ -635,12 +635,12 @@ impl Mob {
             };
             return (stacks, xp);
         }
-        self.death_loot_own(registry)
+        self.death_loot_own(registry, killed_by_player)
     }
 
     /// Tabela própria de drops (fallback sem arquivo vanilla e
     /// para as exceções preservadas, ex.: lã da ovelha).
-    fn death_loot_own(&mut self, registry: &ItemRegistry) -> (Vec<ItemStack>, u32) {
+    fn death_loot_own(&mut self, registry: &ItemRegistry, killed_by_player: bool) -> (Vec<ItemStack>, u32) {
         let def = self.def();
         let mut stacks = Vec::new();
         for (item, min, max) in [Some(def.drop), def.extra_drop].into_iter().flatten() {
@@ -659,6 +659,14 @@ impl Mob {
             if count > 0 {
                 stacks.push(ItemStack::new(registry, item, count));
             }
+        }
+        // Pool vanilla de zumbi: 2,5% sem Saque, uma das três
+        // entradas equiprováveis. Só neste fallback, nunca soma
+        // com a tabela importada da instalação do jogador.
+        if self.kind == MobKind::Zombie && killed_by_player && self.next_rand() % 1000 < 25 {
+            let item = [crate::item::ITEM_IRON_INGOT, crate::item::ITEM_CARROT, crate::item::ITEM_POTATO]
+                [(self.next_rand() % 3) as usize];
+            stacks.push(ItemStack::new(registry, item, 1));
         }
         // Crânio de wither: raro (2,5%), é a porta do chefe.
         if self.kind == MobKind::WitherSkeleton && self.next_rand() % 1000 < 25 {

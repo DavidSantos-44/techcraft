@@ -1549,6 +1549,8 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
     i!("flecha", "item/arrow"),
     i!("farinha de osso", "item/bone_meal"),
     i!("arco", "item/bow"),
+    i!("batata", "item/potato"),
+    i!("batata assada", "item/baked_potato"),
     i!("carne bovina crua", "item/beef"),
     i!("bife", "item/cooked_beef"),
     i!("balde de leite", "item/milk_bucket"),
@@ -2238,6 +2240,18 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
         &source, &["item/bow"], None, None, None, &mut report.warnings,
     ) {
         tiles.insert(tex::TILE_BOW, bow.scaled_nearest(tex::TILE_SIZE, tex::TILE_SIZE));
+    }
+    for (tile, path) in [
+        (tex::TILE_POTATO_CROP_0, "block/potatoes_stage0"),
+        (tex::TILE_POTATO_CROP_0 + 1, "block/potatoes_stage1"),
+        (tex::TILE_POTATO_CROP_0 + 2, "block/potatoes_stage2"),
+        (tex::TILE_POTATO_CROP_LAST, "block/potatoes_stage3"),
+        (tex::TILE_POTATO_ITEM, "item/potato"),
+        (tex::TILE_BAKED_POTATO, "item/baked_potato"),
+    ] {
+        if let Some(image) = build_spec_image(&source, &[path], None, None, None, &mut report.warnings) {
+            tiles.insert(tile, image.scaled_nearest(tex::TILE_SIZE, tex::TILE_SIZE));
+        }
     }
     report.tiles_loaded = tiles.len();
 

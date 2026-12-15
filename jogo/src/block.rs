@@ -353,6 +353,9 @@ pub const RAIL: BlockId = BlockId(271);
 /// Bolo inteiro e seis geometrias de consumo. Sete fatias removem o bloco.
 pub const CAKE: BlockId = BlockId(272);
 pub const CAKE_LAST: BlockId = BlockId(278);
+/// Quatro estágios visuais no mesmo contrato das demais culturas.
+pub const POTATO_0: BlockId = BlockId(279);
+pub const POTATO_LAST: BlockId = BlockId(282);
 
 pub fn cake_bites(id: BlockId) -> Option<u8> {
     (CAKE.0..=CAKE_LAST.0).contains(&id.0).then(|| (id.0 - CAKE.0) as u8)
@@ -546,7 +549,7 @@ pub fn collision_shape_boxes(
 
 /// Estágio (0..3) de cultura nova, com a base do bloco.
 pub fn crop_stage(id: BlockId) -> Option<(BlockId, u8)> {
-    for base in [NETHER_WART_0, CARROT_0, MELON_STEM_0] {
+    for base in [NETHER_WART_0, CARROT_0, MELON_STEM_0, POTATO_0] {
         if (base.0..base.0 + 4).contains(&id.0) {
             return Some((base, (id.0 - base.0) as u8));
         }
@@ -1276,6 +1279,7 @@ pub fn is_full_cube(id: BlockId) -> bool {
         | 214..=227 // grama alta, flor, culturas
         | 229       // crânio de wither
         | 243..=278 // cerca, muro, portão, alçapão, lanterna, trilho, bolo
+        | 279..=282 // batata, por estágio
     )
 }
 
@@ -2353,6 +2357,10 @@ impl BlockRegistry {
                 tiles: [tex::TILE_CAKE_TOP, tex::TILE_CAKE_SIDE, tex::TILE_CAKE_BOTTOM],
                 ..custom("bolo", [0.89, 0.76, 0.56], tex::TILE_CAKE_SIDE, true)
             }.hardness(0.5));
+        }
+        for stage in 0..4u16 {
+            let name = if stage == 3 { "batateira madura" } else { "batateira" };
+            add(plant(name, [0.31, 0.57, 0.22], tex::TILE_POTATO_CROP_0 + stage, it::ITEM_POTATO, 1));
         }
 
         r

@@ -869,3 +869,23 @@ fn arco_le_icone_e_sprite_somente_da_instalacao_disponivel() {
     assert_eq!(pack.item_icon("arco").unwrap().pixel(8, 8), color);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn batata_local_le_estagio_e_icone_sem_reindexar_atlas() {
+    use jogo_voxel::texture::{TILE_BAKED_POTATO, TILE_POTATO_CROP_LAST};
+    let dir = temp_dir("batata_runtime");
+    let textures = dir.join("assets/minecraft/textures");
+    let blocks = textures.join("block");
+    let items = textures.join("item");
+    std::fs::create_dir_all(&blocks).unwrap();
+    std::fs::create_dir_all(&items).unwrap();
+    let crop = [22, 147, 12, 255];
+    let item = [192, 104, 51, 255];
+    std::fs::write(blocks.join("potatoes_stage3.png"), solid_png(16, 16, crop)).unwrap();
+    std::fs::write(items.join("baked_potato.png"), solid_png(16, 16, item)).unwrap();
+    let pack = load_from_path(&dir).unwrap();
+    assert_eq!(pack.tile(TILE_POTATO_CROP_LAST).unwrap().pixel(8, 8), crop);
+    assert_eq!(pack.tile(TILE_BAKED_POTATO).unwrap().pixel(8, 8), item);
+    assert_eq!(pack.item_icon("batata assada").unwrap().pixel(8, 8), item);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
