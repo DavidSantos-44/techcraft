@@ -135,6 +135,39 @@ use crate::block::BlockRegistry;
 use crate::meshing::{mesh_snapshot_sections, ChunkSnapshot, Mesh};
 use crate::occlusion::{connectivity_with_summaries, Connectivity, SECTIONS_PER_CHUNK};
 
+/// Revisão desejada de cada malha ativa. A sequência não é por
+/// posição: recarregar o mesmo chunk na mesma época não pode dar a
+/// uma malha já em voo a mesma revisão que a nova captura.
+#[derive(Default)]
+pub struct MeshRevisions {
+    serial: u64,
+    desired: std::collections::HashMap<ChunkPos, u64>,
+}
+
+impl MeshRevisions {
+    pub fn invalidate(&mut self, pos: ChunkPos) -> u64 {
+        self.serial = self.serial.wrapping_add(1);
+        self.desired.insert(pos, self.serial);
+        self.serial
+    }
+
+    pub fn current(&self, pos: ChunkPos) -> Option<u64> {
+        self.desired.get(&pos).copied()
+    }
+
+    pub fn accepts(&self, pos: ChunkPos, seq: u64) -> bool {
+        self.current(pos) == Some(seq)
+    }
+
+    pub fn forget(&mut self, pos: ChunkPos) {
+        self.desired.remove(&pos);
+    }
+
+    pub fn clear(&mut self) {
+        self.desired.clear();
+    }
+}
+
 /// Resultado de um trabalho de meshing: mesh por seção + conectividade
 /// para o occlusion culling, tudo calculado do mesmo snapshot.
 pub struct MeshJobResult {

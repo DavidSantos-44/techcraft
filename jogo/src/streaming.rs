@@ -253,6 +253,16 @@ pub struct StreamPlan {
     pub pending: usize,
 }
 
+/// Vizinhos cuja malha pode ler este chunk no halo de um bloco.
+pub fn topology_mesh_neighbors(pos: ChunkPos) -> [ChunkPos; 8] {
+    [
+        pos.offset(-1, 0), pos.offset(1, 0),
+        pos.offset(0, -1), pos.offset(0, 1),
+        pos.offset(-1, -1), pos.offset(-1, 1),
+        pos.offset(1, -1), pos.offset(1, 1),
+    ]
+}
+
 pub struct ChunkStreamer {
     config: StreamConfig,
     center: Option<ChunkPos>,
@@ -287,6 +297,13 @@ impl ChunkStreamer {
 
     pub fn is_active(&self, pos: ChunkPos) -> bool {
         self.active.contains(&pos)
+    }
+
+    /// Um chunk editado guardado no save pode constar no mundo sem
+    /// pertencer ao terreno ativo. Não deve ocultar a face da borda
+    /// como se sua própria malha ainda estivesse na GPU.
+    pub fn mesh_neighbor_resident(&self, world: &World, pos: ChunkPos) -> bool {
+        self.is_active(pos) && world.contains_chunk(pos)
     }
 
     pub fn is_loading(&self, pos: ChunkPos) -> bool {
