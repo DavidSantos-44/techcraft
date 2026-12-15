@@ -68,6 +68,11 @@ struct LightJob {
 pub struct FluidSystem {
     queue: VecDeque<(IVec3, u64)>,
     queued: HashSet<IVec3>,
+    /// Alterações explícitas da casca (não movimentos do solver)
+    /// nas faces. Se o outro lado está frio, reavalia aquele voxel
+    /// quando esse vizinho entra; não acorda o lençol inteiro.
+    explicit_edge_edits: HashSet<IVec3>,
+    awaiting_edge_edits: HashMap<ChunkPos, std::collections::BTreeSet<(i32,i32,i32)>>,
     tick_count: u64,
     accumulator: f32,
     /// Plantas quebradas pela água desde o último `take`: a casca
@@ -288,7 +293,36 @@ impl FluidSystem {
     /// zero fazia a célula recém-molhada espalhar no mesmo tick,
     /// furando os 5 ticks do escoamento.
     pub fn notify(&mut self, pos: IVec3) {
+        let x = pos.x.rem_euclid(CHUNK_SIZE);
+        let z = pos.z.rem_euclid(CHUNK_SIZE);
+        if (0..WORLD_HEIGHT).contains(&pos.y)
+            && (x == 0 || x == CHUNK_SIZE-1 || z == 0 || z == CHUNK_SIZE-1)
+        {
+            self.explicit_edge_edits.insert(pos);
+        }
         self.enqueue(pos, 0);
+    }
+
+    fn remember_cold_edge_edit(&mut self, world: &World, pos: IVec3) {
+        for side in DIRS4 {
+            let q = pos + side;
+            let here = ChunkPos::from_world(pos.x,pos.z);
+            let there = ChunkPos::from_world(q.x,q.z);
+            if there != here && !world.contains_chunk(there) {
+                self.awaiting_edge_edits.entry(there).or_default().insert((pos.x,pos.y,pos.z));
+            }
+        }
+    }
+
+    fn replay_edge_edits(&mut self, world: &World, ready: ChunkPos) {
+        if !world.contains_chunk(ready) { return; }
+        if let Some(edits) = self.awaiting_edge_edits.remove(&ready) {
+            for (x,y,z) in edits {
+                // enqueue e não notify: a outra face do canto tem seu
+                // próprio registro; não realimenta este conjunto.
+                self.enqueue(IVec3::new(x,y,z),0);
+            }
+        }
     }
 
     /// Reabre somente derivados interiores dos chunks editados que
@@ -371,6 +405,7 @@ impl FluidSystem {
             .any(|(dx,dz)| has_flow(pos.offset(dx,dz))) {
             self.notify_chunk_border_inner(world, pos, true);
         }
+        self.replay_edge_edits(world, pos);
     }
 
     /// Chunk acabou de carregar: fluido congelado na fronteira
@@ -389,6 +424,7 @@ impl FluidSystem {
     /// nada é enfileirado.
     pub fn notify_chunk_border(&mut self, world: &World, pos: ChunkPos) {
         self.notify_chunk_border_inner(world,pos,false);
+        self.replay_edge_edits(world, pos);
     }
 
     fn notify_chunk_border_inner(&mut self, world: &World, pos: ChunkPos, derived_only: bool) {
@@ -446,6 +482,8 @@ impl FluidSystem {
                 continue; // lado ausente: fronteira segue congelada
             };
             let neighbor_blocks = neighbor.blocks();
+            let natural_pair = !derived_only;
+            let (nx,nz) = neighbor.pos.origin();
             // Geometria da borda no layout do chunk
             // (`x + z*16 + y*256`): bases por coluna e deslocamentos
             // para dentro do chunk e ao longo da borda, para ler
@@ -508,6 +546,14 @@ impl FluidSystem {
                         let out_idx = out_base[i as usize] + row;
                         let inside_id = center_blocks[in_idx];
                         let outside_id = neighbor_blocks[out_idx];
+                        // Streaming puro não cria uma fonte ativa no
+                        // aquífero gerado. Pause só este aviso inicial:
+                        // balde, escavação, fluxo derivado e edição
+                        // próxima continuam passando pelo solver.
+                        let skip_inside = natural_pair && inside_id == WATER
+                            && center.generated_aquifer_border(inside.x-ox,y,inside.z-oz);
+                        let skip_outside = natural_pair && outside_id == WATER
+                            && neighbor.generated_aquifer_border(outside.x-nx,y,outside.z-nz);
                         // Caminho rápido do mar: fonte encostada em
                         // fonte igual do outro lado decide só com
                         // abaixo/dentro/ao-longo, lidos da fatia —
@@ -520,16 +566,16 @@ impl FluidSystem {
                             && y > 0
                             && !(inside_id == WATER && world.dimension.water_evaporates())
                         {
-                            if !fonte_estavel(world, center_blocks, in_idx, y, in_inward, along, inside_id) {
+                            if !skip_inside && !fonte_estavel(world, center_blocks, in_idx, y, in_inward, along, inside_id) {
                                 self.enqueue(inside, 0);
                             }
-                            if !fonte_estavel(world, neighbor_blocks, out_idx, y, out_inward, along, outside_id) {
+                            if !skip_outside && !fonte_estavel(world, neighbor_blocks, out_idx, y, out_inward, along, outside_id) {
                                 self.enqueue(outside, 0);
                             }
                             continue;
                         }
-                        for (p, id) in [(inside, inside_id), (outside, outside_id)] {
-                            if eligible(id) && fronteira_ativa(world, &get, p, id) {
+                        for (p, id, skip) in [(inside,inside_id,skip_inside),(outside,outside_id,skip_outside)] {
+                            if !skip && eligible(id) && fronteira_ativa(world, &get, p, id) {
                                 self.enqueue(p, 0);
                             }
                         }
@@ -566,6 +612,9 @@ impl FluidSystem {
                     continue;
                 }
                 self.queued.remove(&pos);
+                if !self.explicit_edge_edits.is_empty() && self.explicit_edge_edits.remove(&pos) {
+                    self.remember_cold_edge_edit(world, pos);
+                }
                 budget -= 1;
                 self.update_cell(world, pos, &mut changed);
             }
@@ -1256,5 +1305,61 @@ mod testes {
             fluids.tick(&mut world, 0.05);
         }
         assert!(aguas(&world).is_empty(), "restou água sem sustento");
+    }
+}
+
+#[cfg(test)]
+mod dot_aquifero_edicao {
+    use super::*;
+    use crate::block::STONE;
+    use crate::chunk::ChunkPos;
+
+    fn seam(edited: bool) -> (World,FluidSystem,IVec3) {
+        let mut w=World::new(7);
+        let p=IVec3::new(15,24,7);
+        let q=IVec3::new(16,24,7);
+        let mut a=Chunk::new(ChunkPos::new(0,0));
+        let mut b=Chunk::new(ChunkPos::new(1,0));
+        for x in 12..16 {for z in 5..10 { a.set(x,23,z,STONE); }}
+        for x in 0..4 {for z in 5..10 { b.set(x,23,z,STONE); }}
+        for z in 6..=8 {for x in 13..16 {
+            if x != p.x || z != p.z { a.set(x,24,z,STONE); }
+        }}
+        a.set(15,24,7,WATER);
+        a.mark_generated_aquifer(15,24,7);
+        b.set(0,24,7,STONE);
+        let mut fluids=FluidSystem::new();
+        w.insert_chunk(b);
+        if edited {
+            // O jogador quebra a parede antes de o aquífero vizinho
+            // estar residente. O aviso normal não pode alcançar a fonte.
+            assert_eq!(w.set_block_quiet(q,BlockId::AIR),STONE);
+            fluids.notify(q);
+            for _ in 0..10 { assert!(fluids.tick(&mut w,0.05).is_empty()); }
+            assert_eq!(fluids.awaiting_edge_edits.len(),1);
+        } else {
+            // Não é uma edição real: simula bloco de ar inicial neste lado.
+            let mut natural=w.chunk(ChunkPos::new(1,0)).unwrap().clone();
+            natural.set(0,24,7,BlockId::AIR);
+            w.insert_chunk(natural);
+        }
+        w.insert_chunk(a);
+        fluids.notify_chunk_border(&w,ChunkPos::new(0,0));
+        assert!(fluids.awaiting_edge_edits.is_empty());
+        (w,fluids,q)
+    }
+
+    #[test]
+    fn fonte_natural_estavel_reage_a_edicao_explicita_adiada() {
+        let (mut dry,mut passiva,q)=seam(false);
+        let (mut wet,mut ativa,_)=seam(true);
+        for _ in 0..5 {
+            assert!(passiva.tick(&mut dry,0.05).is_empty());
+            assert!(!ativa.tick(&mut wet,0.05).contains(&q),"água furou cinco ticks");
+        }
+        assert_eq!(dry.get_block(q),BlockId::AIR);
+        assert_eq!(wet.get_block(q),BlockId::AIR);
+        assert!(ativa.tick(&mut wet,0.05).contains(&q));
+        assert!(crate::block::is_water(wet.get_block(q)));
     }
 }

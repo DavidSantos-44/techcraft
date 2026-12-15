@@ -1062,6 +1062,7 @@ fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool>(
                     } else if y <= water_table {
                         // Aquífero: caverna alagada abaixo do lençol.
                         chunk.set(lx, y, lz, WATER);
+                        chunk.mark_generated_aquifer(lx, y, lz);
                     }
                     continue;
                 }

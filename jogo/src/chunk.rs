@@ -213,6 +213,10 @@ pub struct Chunk {
     /// Proveniência de topo gerado: (Y << 4) | código, 0 = sem marca.
     /// Só ocupa 512 B no heap em chunks com canal corrente.
     river_columns: Option<Box<RiverColumns>>,
+    /// Proveniência apenas de fontes criadas ao escavar o lençol na
+    /// geração. Um bit por Y das 60 colunas do perímetro. Estado
+    /// volátil para o aviso de vizinho; não entra no save nem malha.
+    aquifer_perimeter: Option<Box<[u128; 60]>>,
     /// Luz do céu e luz de bloco por célula (0–15), calculadas em
     /// `light.rs`. Não vão para o save: são derivadas dos blocos.
     sky_light: Vec<u8>,
@@ -247,6 +251,7 @@ impl Chunk {
             pos,
             blocks: vec![AIR; VOLUME],
             river_columns: None,
+            aquifer_perimeter: None,
             sky_light: vec![0; VOLUME],
             block_light: vec![0; VOLUME],
             sections: [empty; SECTIONS_PER_CHUNK],
@@ -296,10 +301,44 @@ impl Chunk {
                         }
                     }
                 }
+                if old == crate::block::WATER && y < 128 {
+                    if let Some(edge) = self.aquifer_perimeter.as_mut() {
+                        if let Some(column) = Self::perimeter_index(x,z) {
+                            edge[column] &= !(1 << y);
+                        }
+                    }
+                }
                 self.blocks[i] = id;
                 self.dirty = true;
             }
         }
+    }
+
+    fn perimeter_index(x: i32, z: i32) -> Option<usize> {
+        let index = match (x,z) {
+            (x,0) => x,
+            (x,15) => 16 + x,
+            (0,z) => 31 + z,
+            (15,z) => 45 + z,
+            _ => return None,
+        };
+        Some(index as usize)
+    }
+
+    #[inline]
+    pub(crate) fn mark_generated_aquifer(&mut self, x: i32, y: i32, z: i32) {
+        // O lençol do Overworld fica abaixo de 128 (SEA_LEVEL=127).
+        debug_assert!((0..128).contains(&y));
+        if let Some(idx) = Self::perimeter_index(x,z) {
+            self.aquifer_perimeter.get_or_insert_with(|| Box::new([0;60]))[idx] |= 1 << y;
+        }
+    }
+
+    #[inline]
+    pub(crate) fn generated_aquifer_border(&self, x: i32, y: i32, z: i32) -> bool {
+        (0..128).contains(&y) && self.aquifer_perimeter.as_ref().is_some_and(|edge| {
+            Self::perimeter_index(x,z).is_some_and(|idx| (edge[idx] & (1 << y)) != 0)
+        })
     }
 
     pub(crate) fn mark_river_surface(&mut self, x: i32, y: i32, z: i32, code: u8) {
@@ -387,6 +426,7 @@ impl Chunk {
                 pos,
                 blocks,
                 river_columns: None,
+                aquifer_perimeter: None,
                 sky_light: vec![0; VOLUME],
                 block_light: vec![0; VOLUME],
                 sections,
@@ -413,4 +453,37 @@ pub(crate) fn river_code(cols: Option<&RiverColumns>, [x,y,z]: [i32; 3]) -> u8 {
         let packed = cols[(x + z * CHUNK_SIZE) as usize];
         if (packed >> 4) as i32 == y { (packed & 15) as u8 } else { 0 }
     })
+}
+
+#[cfg(test)]
+mod dot_aquifero_perimetro {
+    use super::*;
+    use crate::block::{AIR, STONE, WATER};
+
+    #[test]
+    fn marca_apenas_fonte_gerada_na_costura_e_perde_ao_trocar_voxel() {
+        let mut c = Chunk::new(ChunkPos::new(0,0));
+        let mut count = 0;
+        for z in 0..16 {for x in 0..16 {
+            if let Some(i) = Chunk::perimeter_index(x,z) {
+                assert!(i < 60);
+                c.set(x,23,z,WATER);
+                c.mark_generated_aquifer(x,23,z);
+                count += 1;
+            }
+        }}
+        assert_eq!(count,60);
+        assert!(c.generated_aquifer_border(0,23,1));
+        assert!(c.generated_aquifer_border(15,23,14));
+        assert!(!c.generated_aquifer_border(5,23,7));
+        c.set(7,245,7,STONE);
+        c.edited = true;
+        assert!(c.generated_aquifer_border(15,23,14));
+        c.set(15,23,14,AIR);
+        c.set(15,23,14,WATER);
+        assert!(!c.generated_aquifer_border(15,23,14));
+        assert!(c.generated_aquifer_border(0,23,1));
+        assert!(!Chunk::from_blocks(c.pos,c.blocks().to_vec()).unwrap()
+            .generated_aquifer_border(0,23,1));
+    }
 }
