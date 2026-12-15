@@ -775,6 +775,16 @@ pub fn unbreaking_spares(level: u8, use_counter: u64) -> bool {
 /// Ferramenta que chega a 0 quebra e some. Devolve true se quebrou.
 /// Inquebrável pode poupar o gasto.
 pub fn damage_held_tool(state: &mut SurvivalState, registry: &ItemRegistry) -> bool {
+    wear_held_tool(state, registry, false)
+}
+
+/// Desgaste causado por um golpe corpo a corpo que acertou. Picaretas
+/// gastam dois pontos por golpe, não um como na mineração.
+pub fn damage_held_on_melee_hit(state: &mut SurvivalState, registry: &ItemRegistry) -> bool {
+    wear_held_tool(state, registry, true)
+}
+
+fn wear_held_tool(state: &mut SurvivalState, registry: &ItemRegistry, melee: bool) -> bool {
     if state.mode.is_creative() {
         return false;
     }
@@ -782,21 +792,22 @@ pub fn damage_held_tool(state: &mut SurvivalState, registry: &ItemRegistry) -> b
     let Some(stack) = state.inventory.slots[slot] else {
         return false;
     };
-    if registry.get(stack.item).and_then(|d| d.tool).is_none() {
-        return false;
-    }
-    let level = stack.enchants.level(Enchantment::Unbreaking);
-    let spares = unbreaking_spares(level, state.use_counter);
-    state.use_counter += 1;
-    if spares {
-        return false;
-    }
-    let Some(stack) = state.inventory.slots[slot].as_mut() else {
+    let Some(tool) = registry.get(stack.item).and_then(|d| d.tool) else {
         return false;
     };
+    let points = if melee && tool.kind == ToolKind::Pickaxe { 2 } else { 1 };
+    let level = stack.enchants.level(Enchantment::Unbreaking);
+    let wear = (0..points).filter(|_| {
+        let spares = unbreaking_spares(level, state.use_counter);
+        state.use_counter += 1;
+        !spares
+    }).count() as u16;
+    if wear == 0 {
+        return false;
+    }
     match stack.durability {
-        Some(d) if d > 1 => {
-            stack.durability = Some(d - 1);
+        Some(d) if d > wear => {
+            state.inventory.slots[slot] = Some(ItemStack { durability: Some(d - wear), ..stack });
             false
         }
         _ => {

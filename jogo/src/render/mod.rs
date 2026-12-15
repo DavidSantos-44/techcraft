@@ -2934,7 +2934,7 @@ impl App {
                     None => (false, Vec3::ZERO),
                 };
                 if self.survival.mode == GameMode::Survival {
-                    damage_held_tool(&mut self.survival, &self.items);
+                    crate::survival::damage_held_on_melee_hit(&mut self.survival, &self.items);
                     self.survival.add_exhaustion(0.1);
                 }
                 if died {
@@ -2966,7 +2966,7 @@ impl App {
                     None => (false, Vec3::ZERO),
                 };
                 if self.survival.mode == GameMode::Survival {
-                    damage_held_tool(&mut self.survival, &self.items);
+                    crate::survival::damage_held_on_melee_hit(&mut self.survival, &self.items);
                     self.survival.add_exhaustion(0.1);
                 }
                 if died {
@@ -3000,7 +3000,7 @@ impl App {
         let (listener, right) = (self.player.eye(), self.right_vec());
         self.audio.play_at(Self::mob_voice(kind), listener, right, pos);
         if self.survival.mode == GameMode::Survival {
-            damage_held_tool(&mut self.survival, &self.items);
+            crate::survival::damage_held_on_melee_hit(&mut self.survival, &self.items);
             self.survival.add_exhaustion(0.1);
         }
         if died {
