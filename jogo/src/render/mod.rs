@@ -2318,6 +2318,7 @@ impl App {
         let room = self.config.load_budget.saturating_sub(self.generation.in_flight());
         let plan = self.streamer.plan(&mut self.world, center, room);
         for pos in plan.unloaded {
+            self.fluids.cancel_reopened_chunk_interior(pos);
             self.campfire_view.unload(pos);
             self.cod.unload_chunk(pos);
             self.carts.refresh_detector_chunk(&self.world, pos);
@@ -2333,6 +2334,11 @@ impl App {
             self.generation.submit_dimension(self.world.dimension, self.world.seed, pos);
         }
         for pos in plan.loaded {
+            if self.screen == ShellScreen::Playing
+                && self.fluids.notify_reopened_chunk_interior(&self.world, pos)
+            {
+                self.fluids.notify_primed_chunk_border(&self.world, pos);
+            }
             self.queue_chunk_and_neighbors(pos);
         }
     }
@@ -5929,12 +5935,14 @@ impl App {
         self.mesh_queued.clear();
         self.mesh_version.clear();
         self.mesh_ready.clear();
+        self.fluids.clear_reopened_chunk_interiors();
         let center = ChunkPos::from_world(
             self.player.pos.x.floor() as i32,
             self.player.pos.z.floor() as i32,
         );
         for pos in self.streamer.prime(&mut self.world, center, 2) {
             self.fluids.notify_primed_chunk_border(&self.world, pos);
+            self.fluids.notify_reopened_chunk_interior(&self.world, pos);
             self.horses.spawn_chunk(&self.world, pos);
             self.campfire_view.load(&self.world,pos);
             self.cod.spawn_chunk(&self.world,pos);

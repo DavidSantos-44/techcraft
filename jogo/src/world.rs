@@ -216,6 +216,19 @@ impl World {
         self.chunks.get(&pos)
     }
 
+    /// Progresso volátil de reabertura; não invalida luz, geometria
+    /// ou o estado editado do chunk.
+    pub(crate) fn advance_reopened_flow(&mut self, pos: ChunkPos, cursor: Option<u16>) -> bool {
+        let Some(c) = self.chunks.get_mut(&pos) else { return false; };
+        if let Some(cursor) = cursor {
+            c.reopened_flow_cursor = cursor;
+        } else {
+            c.reopened_flow_mask &= c.reopened_flow_mask.wrapping_sub(1);
+            c.reopened_flow_cursor = 0;
+        }
+        c.reopened_flow_mask != 0
+    }
+
     pub(crate) fn restore_river_surface(&mut self, pos: ChunkPos, column: u8, code: u16) -> bool {
         let x = i32::from(column % 16);
         let z = i32::from(column / 16);
