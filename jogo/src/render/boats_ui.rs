@@ -29,13 +29,18 @@ impl App {
     }
 
     pub(super) fn attack_boat(&mut self, eye: Vec3, dir: Vec3) -> bool {
-        if self.boats.boats().is_empty() || self.boats.ridden().is_some() || self.break_cooldown > 0.0 {
+        if self.boats.boats().is_empty() || self.boats.ridden().is_some() {
             return false;
         }
         let Some(id) = self.boats.target(&self.world, eye, dir, 3.8) else { return false };
-        let Some(removed) = self.boats.remove(id) else { return true };
-        self.break_cooldown = 0.25;
+        // Não atingir o bloco atrás do barco durante o intervalo entre golpes.
         self.breaking.reset();
+        if self.break_cooldown > 0.0 { return true; }
+        let damage = attack_damage(self.held_stack(), &self.items)
+            + self.survival.effects.attack_bonus();
+        let hit = self.boats.hit(id, damage, self.survival.mode.is_creative());
+        self.break_cooldown = 0.25;
+        let crate::boat::BoatHit::Broken(removed) = hit else { return true };
         let pos = removed.pos + Vec3::new(0.0, 0.45, 0.0);
         let (listener, right) = (self.player.eye(), self.right_vec());
         self.audio.play_at(Sound::BlockBreak(Material::Wood), listener, right, pos);

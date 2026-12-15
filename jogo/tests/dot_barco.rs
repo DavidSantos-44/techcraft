@@ -215,3 +215,53 @@ fn mira_de_colocacao_pega_fluxo_e_respeita_teto() {
     w.set_block_quiet(IVec3::new(8, 83, 8), STONE);
     assert!(jogo_voxel::boat::water_target(&w, eye, down, 5.).is_none());
 }
+
+#[test]
+fn casco_so_cede_apos_golpes_validos_e_recolhe_uma_vez() {
+    use jogo_voxel::boat::BoatHit;
+    let w = pool();
+    let mut f = BoatFleet::default();
+    let id = f.place(&w, ORIGIN, 0.).unwrap();
+    assert_eq!(f.hit(id, f32::NAN, false), BoatHit::Ignored);
+    assert_eq!(f.hit(id, 0., false), BoatHit::Ignored);
+    for _ in 0..4 {
+        assert_eq!(f.hit(id, 1., false), BoatHit::Hit);
+        assert_eq!(f.boats().len(), 1);
+    }
+    assert!(matches!(f.hit(id, 1., false), BoatHit::Broken(b) if b.id == id));
+    assert_eq!(f.hit(id, 1., false), BoatHit::Ignored);
+    assert!(f.boats().is_empty());
+
+    let id = f.place(&w, ORIGIN, 0.).unwrap();
+    assert!(f.board(&w, id, ORIGIN));
+    assert_eq!(f.hit(id, 5., false), BoatHit::Ignored);
+    f.detach();
+    assert!(matches!(f.hit(id, 1., true), BoatHit::Broken(b) if b.id == id));
+}
+
+#[test]
+fn dano_do_casco_dissipa_e_nao_altera_bot1() {
+    use jogo_voxel::boat::BoatHit;
+    let mut w = pool();
+    let mut f = BoatFleet::default();
+    let id = f.place(&w, ORIGIN, 0.).unwrap();
+    let rows: Vec<_> = f.records().collect();
+    w.set_boat_records(&rows).unwrap();
+    let bytes = world_to_bytes(&w);
+    assert_eq!(f.hit(id, 4., false), BoatHit::Hit);
+    assert_eq!(f.records().collect::<Vec<_>>(), rows);
+    w.set_boat_records(&f.records().collect::<Vec<_>>()).unwrap();
+    assert_eq!(world_to_bytes(&w), bytes);
+    let reopened = jogo_voxel::save::world_from_bytes(&bytes).unwrap();
+    let mut reload = BoatFleet::default();
+    assert!(reload.restore(reopened.boat_records()));
+    assert_eq!(reload.hit(id, 1., false), BoatHit::Hit);
+    for _ in 0..3 {
+        assert_eq!(f.hit(id, 0., false), BoatHit::Ignored);
+    }
+    for _ in 0..20 {
+        f.tick(&w, ORIGIN, Vec3::ZERO, 0.1);
+    }
+    assert_eq!(f.hit(id, 4., false), BoatHit::Hit);
+    assert!(matches!(f.hit(id, 1., false), BoatHit::Broken(_)));
+}
