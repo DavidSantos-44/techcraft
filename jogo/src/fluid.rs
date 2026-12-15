@@ -964,7 +964,9 @@ pub fn pour_bucket(world: &mut World, pos: IVec3, held: ItemId) -> Option<PourOu
     }
     let current = world.get_block(pos);
     // Água contida no caldeirão é uma exceção à evaporação no chão.
-    if kind == FluidKind::Water && current == crate::block::CAULDRON {
+    if kind == FluidKind::Water
+        && crate::block::cauldron_level(current).is_some_and(|n| n < 3)
+    {
         world.set_block(pos, crate::block::CAULDRON_WATER);
         return Some(PourOutcome::Placed);
     }

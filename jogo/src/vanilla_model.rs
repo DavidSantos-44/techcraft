@@ -40,7 +40,7 @@ use std::collections::HashMap;
 use crate::block::{
     anvil_damage, bed_block, door_info, gate_info, piston_info, stairs_info, trapdoor_info,
     BlockId, ANVIL, BEACON, BOOKSHELF, BREWING_STAND, BUTTON_OFF, BUTTON_ON, CACTUS, CARROT_0,
-    CAULDRON, CAULDRON_WATER, CHEST, CHORUS_FLOWER, CHORUS_STEM, COBBLESTONE_WALL, COMPOSTER,
+    CAULDRON, CAULDRON_WATER, CAULDRON_WATER_1, CAULDRON_WATER_2, CHEST, CHORUS_FLOWER, CHORUS_STEM, COBBLESTONE_WALL, COMPOSTER,
     CRAFTING_TABLE, DEAD_BUSH, DIRT_PATH, DRAGON_EGG, END_CRYSTAL, ENCHANTING_TABLE, FARMLAND,
     FINAL_FRAME, FINAL_FRAME_EYE, FINAL_PORTAL, FLOWER, FURNACE, GRINDSTONE, HOPPER,
     INFERNAL_FUNGUS, LANTERN, LANTERN_HANGING, LECTERN, LEVER_OFF, LEVER_ON, MELON_STEM_0,
@@ -351,6 +351,8 @@ pub fn block_mappings() -> Vec<BlockMapping> {
     push(HOPPER, "hopper", vec![("facing", "down"), ("enabled", "true")]);
     push(CAULDRON, "cauldron", vec![]);
     push(CAULDRON_WATER, "water_cauldron", vec![("level", "3")]);
+    push(CAULDRON_WATER_1, "water_cauldron", vec![("level", "1")]);
+    push(CAULDRON_WATER_2, "water_cauldron", vec![("level", "2")]);
     push(BEACON, "beacon", vec![]);
     push(FARMLAND, "farmland", vec![("moisture", "7")]);
     push(DIRT_PATH, "dirt_path", vec![]);

@@ -381,8 +381,11 @@ fn chuva_apaga_fogo_encha_caldeirao_e_hostil_nao_queima() {
         world.set_block(IVec3::new(8, y, 8), AIR);
     }
     world.set_block(pos, CAULDRON);
-    assert!(rain_fill_cauldron(&mut world, pos, true));
-    assert_eq!(world.get_block(pos), CAULDRON_WATER);
+    for level in 1..=3 {
+        assert!(rain_fill_cauldron(&mut world, pos, true));
+        assert_eq!(jogo_voxel::block::cauldron_level(world.get_block(pos)), Some(level));
+    }
+    assert!(!rain_fill_cauldron(&mut world, pos, true));
     assert_eq!(fill_bucket(&mut world, pos), Some(ITEM_WATER_BUCKET));
     assert_eq!(world.get_block(pos), CAULDRON);
     assert_eq!(

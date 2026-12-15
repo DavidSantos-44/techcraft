@@ -117,7 +117,7 @@ pub fn block_vanilla_id(block: BlockId) -> Option<&'static str> {
         b::TNT => "tnt",
         b::PRESSURE_PLATE => "stone_pressure_plate",
         b::CAULDRON => "cauldron",
-        b::CAULDRON_WATER => "water_cauldron",
+        b::CAULDRON_WATER | b::CAULDRON_WATER_1 | b::CAULDRON_WATER_2 => "water_cauldron",
         b::MOSSY_COBBLESTONE => "mossy_cobblestone",
         b::SPRUCE_PLANKS => "spruce_planks",
         b::TALL_GRASS => "tall_grass",
@@ -214,6 +214,9 @@ pub fn block_state_props(block: BlockId) -> Vec<(&'static str, &'static str)> {
         _ if block == b::TNT => vec![("unstable", "false")],
         _ if block == b::SNOW_LAYER => vec![("layers", "1")],
         _ if block == b::COMPOSTER => vec![("level", "0")],
+        _ if block == b::CAULDRON_WATER_1 => vec![("level", "1")],
+        _ if block == b::CAULDRON_WATER_2 => vec![("level", "2")],
+        _ if block == b::CAULDRON_WATER => vec![("level", "3")],
         _ => Vec::new(),
     }
 }

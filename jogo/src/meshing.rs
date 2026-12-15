@@ -1205,6 +1205,24 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                     Some(grid) => grid.tint(id, 1, 1, ox + x, y, oz + z),
                     None => [32, 32, 32],
                 };
+                if let Some(level) = crate::block::cauldron_level(id) {
+                    let cell = [ox + x, y, oz + z];
+                    // Toda a caixa continua de ferro. Só o plano
+                    // interno muda de nível; não é um bloco de fluido.
+                    for (min, max) in boxes {
+                        push_shape_box(
+                            &mut mesh, registry, crate::block::CAULDRON, cell,
+                            min, max, light, shape_tint, get,
+                        );
+                    }
+                    if level > 0 {
+                        let tint = tint_grid.map_or([32; 3], |grid| {
+                            grid.tint(crate::block::WATER, 1, 1, cell[0], cell[1], cell[2])
+                        });
+                        push_cauldron_water(&mut mesh, registry, cell, level, light, tint);
+                    }
+                    continue;
+                }
                 if is_cross_plant(id) {
                     // Planta/cultura: dois planos diagonais cruzados
                     // (silhueta de qualquer ângulo), nunca a caixa de
@@ -1327,6 +1345,12 @@ fn push_model_quads<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
         // no passe opaco (ordenação transparente sem artefato).
         let alpha = if id == crate::block::BEACON && quad.tile != crate::texture::TILE_GLASS {
             1.0
+        } else if quad.tile == crate::texture::TILE_WATER
+            && crate::block::cauldron_level(id).is_some_and(|level| level > 0)
+        {
+            // No modelo escolhido da instalação, só a lâmina d'água
+            // entra no passe translúcido; o ferro escreve profundidade.
+            registry.get(crate::block::WATER).alpha
         } else {
             def.alpha
         };
@@ -1652,6 +1676,33 @@ fn push_shape_box<F: Fn([i32; 3]) -> BlockId>(
         }
         indices.extend([0, 1, 2, 0, 2, 3].iter().map(|i| base + i));
     }
+}
+
+/// Plano translúcido limitado à abertura da caixa, sem faces
+/// laterais e sem colisão. Uma única face por caldeirão no fallback.
+fn push_cauldron_water(
+    mesh: &mut Mesh,
+    registry: &BlockRegistry,
+    cell: [i32; 3],
+    level: u8,
+    light: [f32; 2],
+    tint: [u8; 3],
+) {
+    let def = registry.get(crate::block::WATER);
+    let height = [0.0, 6.0 / 16.0, 9.0 / 16.0, 12.0 / 16.0][usize::from(level)];
+    let base = mesh.transparent_vertices.len() as u32;
+    let color = [tint[0] as f32 / 32.0, tint[1] as f32 / 32.0, tint[2] as f32 / 32.0, def.alpha];
+    for [x, z] in [[0.125, 0.125], [0.125, 0.875], [0.875, 0.875], [0.875, 0.125]] {
+        mesh.transparent_vertices.push(Vertex {
+            position: [cell[0] as f32 + x, cell[1] as f32 + height, cell[2] as f32 + z],
+            normal: [0.0, 1.0, 0.0],
+            color,
+            uv: [x, z],
+            tile: def.face_tile(1) as u32,
+            light,
+        });
+    }
+    mesh.transparent_indices.extend([0, 1, 2, 0, 2, 3].map(|i| base + i));
 }
 
 /// Planta cruzada: dois planos diagonais em X dentro da caixa da
