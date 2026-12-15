@@ -1840,6 +1840,7 @@ struct App {
     campfire_view: campfires_ui::CampfireView,
     cod: crate::cod::CodFleet,
     snapshot_legacy: bool,
+    relight_legacy_mesh: bool,
     snapshot_probe: Option<Box<snapshot_probe::Probe>>,
     orbs: Vec<XpOrb>,
     mobs: Vec<Mob>,
@@ -2091,7 +2092,13 @@ impl App {
             campfire_view: campfires_ui::CampfireView::default(),
             cod: crate::cod::CodFleet::default(),
             snapshot_legacy: std::env::var("TECHCRAFT_SNAPSHOT_ANTIGO").as_deref() == Ok("1"),
-            snapshot_probe: (std::env::var("TECHCRAFT_MEDIR_SNAPSHOT").as_deref() == Ok("1")).then(|| Box::new(snapshot_probe::Probe::new())),
+            relight_legacy_mesh: std::env::var("TECHCRAFT_MALHA_LUZ_ANTIGA").as_deref() == Ok("1"),
+            snapshot_probe: (std::env::var("TECHCRAFT_MEDIR_SNAPSHOT").as_deref() == Ok("1")).then(|| {
+                let light = match std::env::var("TECHCRAFT_MALHA_LUZ_ANTIGA").as_deref() {
+                    Ok("1") => Some(true), Ok("0") => Some(false), _ => None,
+                };
+                Box::new(snapshot_probe::Probe::new(light))
+            }),
             orbs: Vec::new(),
             mobs: Vec::new(),
             farm_clock: 0,
@@ -2476,7 +2483,7 @@ impl App {
                 .submit(self.stream_epoch, seq, snapshot, self.world.registry.clone());
             budget.spend(StreamQueue::Snapshot, t.elapsed().as_secs_f32() * 1000.0);
             if let (Some(probe),Some(ms)) = (&mut self.snapshot_probe,measured) {
-                probe.record(ms,self.snapshot_legacy);
+                probe.record(ms,self.snapshot_legacy); // uma captura enviada ao pool
             }
             submitted += 1;
         }
@@ -7724,8 +7731,15 @@ impl App {
                 self.player.pos.z.floor() as i32,
             );
             let mut fluids = std::mem::replace(&mut self.fluids, FluidSystem::new());
-            let relit = fluids.process_light(&mut self.world, Some(center));
+            let relit = if self.relight_legacy_mesh {
+                fluids.process_light_legacy_mesh(&mut self.world, Some(center))
+            } else {
+                fluids.process_light(&mut self.world, Some(center))
+            };
             self.fluids = fluids;
+            if let Some(probe) = &mut self.snapshot_probe {
+                probe.records_relight(relit.len());
+            }
             for pos in relit {
                 self.queue_chunk_and_neighbors(pos);
             }
