@@ -657,7 +657,16 @@ impl Redstone {
                 self.notify_weak_wire_receivers(world, pos);
             }
             if target != current {
-                world.set_block(pos, wire_block(target));
+                let next = wire_block(target);
+                let old_def = world.registry.get(id);
+                let new_def = world.registry.get(next);
+                if (old_def.opaque, old_def.emission, old_def.light_attenuation)
+                    == (new_def.opaque, new_def.emission, new_def.light_attenuation)
+                {
+                    world.set_block_quiet(pos, next);
+                } else {
+                    world.set_block(pos, next);
+                }
                 changed.push(pos);
                 return true;
             }
