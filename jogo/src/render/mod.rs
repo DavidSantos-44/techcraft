@@ -136,7 +136,7 @@ use crate::digital::{cell_tier_for_item, is_storable, Pattern};
 use crate::kinetic::{belt_item_local, kinetic_recipe, visual_boxes, KineticKind};
 use crate::hud::{
     anvil_hit_test, anvil_layout, build_anvil_ui, build_chest_ui, build_cpu_ui,
-    build_creative_ui, build_debug_overlay, build_enchant_ui, build_furnace_ui,
+    append_debug_overlay, build_creative_ui, build_enchant_ui, build_furnace_ui,
     build_inventory_ui,
     brewing_hit_test, brewing_layout, build_boss_bar, build_brewing_ui, build_effect_hud,
     build_air_hud, build_machine_ui, build_survival_hud_timed, build_terminal_ui,
@@ -10475,7 +10475,7 @@ impl ApplicationHandler for App {
                     };
                     if self.debug_open && self.screen == ShellScreen::Playing {
                         let info = self.debug_info();
-                        hud.extend(build_debug_overlay(aspect, &info.lines()));
+                        append_debug_overlay(&mut hud, aspect, &info.lines());
                     }
                     // Barra do chefe (wither em qualquer dimensão;
                     // dragão na final).

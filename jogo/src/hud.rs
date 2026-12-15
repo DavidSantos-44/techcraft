@@ -4306,8 +4306,14 @@ pub fn build_boss_bar(aspect: f32, name: &str, health_fraction: f32) -> Vec<HudV
 /// Painel da tela de debug (F3): fundo escuro translúcido no canto
 /// superior esquerdo + linhas de texto por cima. Geometria pura.
 pub fn build_debug_overlay(aspect: f32, lines: &[String]) -> Vec<HudVertex> {
-    let aspect = aspect.max(0.1);
     let mut v = Vec::with_capacity(8192);
+    append_debug_overlay(&mut v, aspect, lines);
+    v
+}
+
+/// Acrescenta o F3 no fim da malha de HUD sem criar outro buffer de vértices.
+pub fn append_debug_overlay(v: &mut Vec<HudVertex>, aspect: f32, lines: &[String]) {
+    let aspect = aspect.max(0.1);
     let px_h = 0.011;
     let px_w = px_h / aspect;
     let line_h = px_h * 8.5;
@@ -4316,10 +4322,10 @@ pub fn build_debug_overlay(aspect: f32, lines: &[String]) -> Vec<HudVertex> {
     let panel_h = lines.len() as f32 * line_h + 0.03;
     let x0 = -0.99;
     let y1 = 0.99;
-    push_quad(&mut v, x0, y1 - panel_h, x0 + panel_w, y1, [0.02, 0.02, 0.04, 0.72]);
+    push_quad(v, x0, y1 - panel_h, x0 + panel_w, y1, [0.02, 0.02, 0.04, 0.72]);
     for (i, line) in lines.iter().enumerate() {
         push_text(
-            &mut v,
+            v,
             line,
             x0 + 0.015 / aspect,
             y1 - 0.015 - i as f32 * line_h,
@@ -4328,7 +4334,6 @@ pub fn build_debug_overlay(aspect: f32, lines: &[String]) -> Vec<HudVertex> {
             [0.92, 0.96, 1.0, 0.95],
         );
     }
-    v
 }
 
 // ---- telas da mesa de encantamento e da bigorna (geometria pura) ----
