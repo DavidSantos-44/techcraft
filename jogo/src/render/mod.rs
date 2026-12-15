@@ -2042,7 +2042,7 @@ struct App {
 
 impl App {
     fn new() -> Self {
-        let mut app = Self::build();
+        let mut app = Self::build(|| AudioEngine::new(std::path::PathBuf::from("audio.cfg")));
         // Título primeiro: migra save antigo, carrega configurações e
         // lista mundos. O mundo gerado vira o panorama de fundo.
         app.init_shell();
@@ -2051,7 +2051,7 @@ impl App {
 
     // A construção de estado pode ser exercitada sem ler saves,
     // inicializar serviço de atualização ou criar janela nos testes.
-    fn build() -> Self {
+    fn build(make_audio: impl FnOnce() -> AudioEngine) -> Self {
         crate::diag::set_stage("app: gerando mundo do panorama e estado inicial");
         let config = Config::default();
         let mut world = World::new(SEED);
@@ -2219,7 +2219,7 @@ impl App {
             visible_cache: VisibleCache::default(),
             cpu_stages: CpuStages::default(),
             f3_locations: Default::default(),
-            audio: AudioEngine::new(std::path::PathBuf::from("audio.cfg")),
+            audio: make_audio(),
             audio_prev_health: 20.0,
             audio_step_acc: 0.0,
             swim_audio: crate::swim_audio::SwimAudio::default(),
@@ -10906,7 +10906,7 @@ mod tests_agachar_uso_vanilla {
 
     #[test]
     fn agachado_com_maos_vazias_usa_bau_forno_e_porta_no_clique_real() {
-        let mut app=App::build();
+        let mut app=App::build(AudioEngine::silent_for_test);
         for id in [CHEST,FURNACE,door_block(false,false,1)] {
             focus(&mut app,id);
             app.keys.insert(KeyCode::ControlLeft);
@@ -10923,7 +10923,7 @@ mod tests_agachar_uso_vanilla {
 
     #[test]
     fn control_com_bloco_e_mao_secundaria_preserva_gesto_de_construir() {
-        let mut app=App::build();
+        let mut app=App::build(AudioEngine::silent_for_test);
         for id in [CHEST,FURNACE,door_block(false,false,1)] {
             focus(&mut app,id);
             app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,crate::item::ITEM_STONE,3));
@@ -10952,7 +10952,7 @@ mod tests_agachar_uso_vanilla {
 
     #[test]
     fn shift_nao_agacha_e_control_com_vazias_aciona_botao_uma_vez() {
-        let mut app=App::build();
+        let mut app=App::build(AudioEngine::silent_for_test);
         focus(&mut app,CHEST);
         app.keys.insert(KeyCode::ShiftLeft);
         let stone=ItemStack::new(&app.items,crate::item::ITEM_STONE,3);
@@ -10979,7 +10979,7 @@ mod tests_agachar_uso_vanilla {
 
     #[test]
     fn gesto_da_manivela_tech_nao_entra_na_excecao_vanilla() {
-        let mut app=App::build();
+        let mut app=App::build(AudioEngine::silent_for_test);
         focus(&mut app,HAND_CRANK);
         app.keys.insert(KeyCode::ControlRight);
         app.use_right(true);

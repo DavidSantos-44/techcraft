@@ -1050,18 +1050,7 @@ impl AudioEngine {
     pub fn new(config_path: std::path::PathBuf) -> Self {
         crate::diag::set_stage("audio: abrindo saida (falha vira silencio)");
         let config = AudioConfig::load(&config_path);
-        let mixer = Arc::new(Mutex::new(Mixer::new(DEFAULT_SAMPLE_RATE)));
-        let mut engine = Self {
-            config,
-            mixer,
-            sample_rate: DEFAULT_SAMPLE_RATE,
-            counter: 0,
-            config_path,
-            #[cfg(all(feature = "audio", windows))]
-            _stream: None,
-            output_active: false,
-            sound_pack: None,
-        };
+        let mut engine = Self::with_config(config_path, config);
         // Audio NUNCA derruba o jogo: nem erro de dispositivo/stream,
         // nem panic vindo do backend (WASAPI/cpal). Qualquer falha
         // vira log e o jogo segue sem som.
@@ -1095,6 +1084,27 @@ impl AudioEngine {
             engine.output_active, engine.sample_rate
         ));
         engine
+    }
+
+    fn with_config(config_path: std::path::PathBuf, config: AudioConfig) -> Self {
+        Self {
+            config,
+            mixer: Arc::new(Mutex::new(Mixer::new(DEFAULT_SAMPLE_RATE))),
+            sample_rate: DEFAULT_SAMPLE_RATE,
+            counter: 0,
+            config_path,
+            #[cfg(all(feature = "audio", windows))]
+            _stream: None,
+            output_active: false,
+            sound_pack: None,
+        }
+    }
+
+    // Testes de input usam o mixer, nunca inicializam o dispositivo
+    // do host ou procuram/configuram arquivos de áudio.
+    #[cfg(all(test, feature = "render"))]
+    pub(crate) fn silent_for_test() -> Self {
+        Self::with_config(std::path::PathBuf::new(), AudioConfig::default())
     }
 
     #[cfg(all(feature = "audio", windows))]
