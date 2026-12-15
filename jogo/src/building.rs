@@ -119,6 +119,40 @@ pub fn try_sleep(day: &mut DayCycle, hostile_near: bool) -> SleepResult {
     SleepResult::Slept
 }
 
+/// Sono e registro de ponto são resultados distintos. No Overworld,
+/// uma cama segura também pode registrar o ponto de dia, sem mexer no relógio.
+pub fn use_bed_for_sleep(
+    world: &World, bed: IVec3, day: &mut DayCycle, hostile_near: bool,
+) -> Option<(SleepResult, Option<Vec3>)> {
+    if world.dimension != crate::dimension::Dimension::Overworld || !is_bed(world.get_block(bed)) {
+        return None;
+    }
+    let outcome = try_sleep(day, hostile_near);
+    let spawn = match outcome {
+        SleepResult::Slept => bed_spawn(world, bed),
+        SleepResult::Daytime if !hostile_near => {
+            let spawn = bed_spawn(world, bed)?;
+            // Não cria pelo clique diurno um ponto em cama incompleta
+            // ou dentro de um teto. A casca antiga não busca posição lateral.
+            let other = bed_other_half(world, bed);
+            let paired = other.is_some_and(|other| {
+                let a = world.get_block(bed);
+                let b = world.get_block(other);
+                bed_facing(a) == bed_facing(b) && is_bed_head(a) != is_bed_head(b)
+            });
+            let body = crate::physics::Player::new(spawn).aabb();
+            let center = spawn.block_pos();
+            let clear = (center.y..=body.max.y.floor() as i32).all(|y| {
+                !world.collision_boxes(IVec3::new(center.x,y,center.z))
+                    .iter().any(|&shape| body.intersects(shape))
+            });
+            (paired && clear).then_some(spawn)
+        }
+        _ => None,
+    };
+    Some((outcome, spawn))
+}
+
 // ---- porta ----
 
 /// Coloca a porta com a metade de baixo em `lower` (2 de altura).

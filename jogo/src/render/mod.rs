@@ -51,10 +51,10 @@ use crate::enchant::{
 };
 use crate::fluid::FluidSystem;
 use crate::building::{
-    bed_exists_near, bed_other_half, bed_spawn, door_other_half, lantern_placement,
+    bed_exists_near, bed_other_half, door_other_half, lantern_placement,
     lantern_supported, needs_floor_support, place_bed, place_door, slab_placement,
     stairs_placement, toggle_door, toggle_gate, toggle_trapdoor, trapdoor_placement,
-    try_merge_slab, try_sleep, SleepResult, SLEEP_MONSTER_RADIUS,
+    try_merge_slab, use_bed_for_sleep, SleepResult, SLEEP_MONSTER_RADIUS,
 };
 use crate::audio::{material_for_block, AudioEngine, MobVoice, Sound};
 use crate::redstone::Redstone;
@@ -4691,12 +4691,15 @@ impl App {
         let hostile_near = self.mobs.iter().any(|m| {
             m.def().hostile && (m.pos - self.player.pos).length() <= SLEEP_MONSTER_RADIUS
         });
-        match try_sleep(&mut self.day, hostile_near) {
+        let Some((outcome, registered)) = use_bed_for_sleep(
+            &self.world, bed_pos, &mut self.day, hostile_near
+        ) else { return; };
+        if let Some(spawn) = registered {
+            self.spawn = spawn;
+            self.spawn_is_bed = true;
+        }
+        match outcome {
             SleepResult::Slept => {
-                if let Some(spawn) = bed_spawn(&self.world, bed_pos) {
-                    self.spawn = spawn;
-                    self.spawn_is_bed = true;
-                }
                 // Dormir limpa o tempo, como no clássico.
                 if self.weather.kind.is_precipitating() {
                     self.weather = Weather::from_save(
@@ -4706,6 +4709,9 @@ impl App {
                     );
                 }
                 println!("Você dormiu. Bom dia! Spawn definido na cama.");
+            }
+            SleepResult::Daytime if registered.is_some() => {
+                println!("Ponto de renascimento definido na cama. Só dá para dormir à noite.");
             }
             SleepResult::Daytime => println!("Só dá para dormir à noite."),
             SleepResult::MonstersNearby => {
