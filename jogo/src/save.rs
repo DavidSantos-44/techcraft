@@ -181,6 +181,9 @@ pub const SAVE_VERSION_CAMPFIRE: u32 = 20;
 pub const SAVE_VERSION_COD: u32 = 21;
 // Proveniência que não pode ser reconstruída depois de encher a célula com balde.
 pub const SAVE_VERSION_RIVER_SURFACE: u32 = 22;
+/// Só quando blocos de baú com pose já usam IDs que o leitor v22
+/// não sabe renderizar/interagir. Corpo continua nos chunks RLE.
+pub const SAVE_VERSION_CHEST_POSE: u32 = 23;
 
 /// Altura do mundo até a v15 (y interno 0..127).
 pub const LEGACY_WORLD_HEIGHT: i32 = crate::chunk::LEGACY_WORLD_HEIGHT;
@@ -595,7 +598,7 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
         .find(|w| w.dimension == Dimension::Overworld && w.chunks().any(|chunk| {
             chunk.edited && chunk.river_columns().is_some_and(|c|c.iter().any(|&code|code!=0))
         }));
-    let version = if river_world.is_some() {
+    let mut version = if river_world.is_some() {
         SAVE_VERSION_RIVER_SURFACE
     } else if cod {
         SAVE_VERSION_COD
@@ -613,14 +616,18 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
     out.extend_from_slice(&version.to_le_bytes());
     out.extend_from_slice(&base_seed.to_le_bytes());
     out.push(world.dimension.id());
-    write_chunks(&mut out, world);
+    let mut chest_poses = write_chunks(&mut out, world);
     write_player(&mut out, player);
     write_extras(&mut out, extras);
     out.push(others.len().min(255) as u8);
     for (other_world, other_extras) in others {
         out.push(other_world.dimension.id());
-        write_chunks(&mut out, other_world);
+        chest_poses |= write_chunks(&mut out, other_world);
         write_extras(&mut out, other_extras);
+    }
+    if chest_poses {
+        version = SAVE_VERSION_CHEST_POSE;
+        out[4..8].copy_from_slice(&version.to_le_bytes());
     }
     // Clima global (v13): tipo, segundos restantes e estado do RNG.
     out.push(weather.kind.id());
@@ -1085,7 +1092,8 @@ fn read_river_surface(r: &mut Reader<'_>, world: &mut World) -> Result<(), SaveE
     Ok(())
 }
 
-fn write_chunks(out: &mut Vec<u8>, world: &World) {
+fn write_chunks(out: &mut Vec<u8>, world: &World) -> bool {
+let mut chest_poses = false;
 // Só chunks editados vão para o save: o terreno gerado a seed recria
 // igual na volta (streaming), então gravar tudo só inchava o arquivo
 // conforme o jogador explorava. Saves antigos (v1, Fase 1) trazem todos
@@ -1108,11 +1116,19 @@ for chunk in chunks {
     }
     out.extend_from_slice(&(runs.len() as u32).to_le_bytes());
     for (count, id) in runs {
+        // O escritor já visita cada run para gravar; não varre os
+        // voxels de novo e não toca no caminho de render/simulação.
+        chest_poses |= is_chest_pose_id(id);
         out.extend_from_slice(&count.to_le_bytes());
         out.extend_from_slice(&id.to_le_bytes());
     }
 }
 
+chest_poses
+}
+
+fn is_chest_pose_id(id: u16) -> bool {
+    (crate::block::CHEST_STATE_FIRST.0..=crate::block::CHEST_STATE_LAST.0).contains(&id)
 }
 
 fn write_player(out: &mut Vec<u8>, player: Option<&PlayerSave>) {
@@ -1784,7 +1800,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         return Err(SaveError::BadMagic);
     }
     let version = r.u32()?;
-    if !(1..=SAVE_VERSION_RIVER_SURFACE).contains(&version) {
+    if !(1..=SAVE_VERSION_CHEST_POSE).contains(&version) {
         return Err(SaveError::UnsupportedVersion(version));
     }
     // Migração v16: save antigo tinha altura 128; chunks e toda
@@ -1800,7 +1816,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         (seed, Dimension::Overworld)
     };
     let mut world = World::new_dimension(base_seed, dimension);
-    read_chunks_into(&mut r, &mut world, version)?;
+    let mut chest_poses = read_chunks_into(&mut r, &mut world, version)?;
     // Jogador: só existe na v2 com a flag ligada; v1 volta padrão.
     let mut player = None;
     if version >= 2 && r.u8()? == 1 {
@@ -1867,7 +1883,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         for _ in 0..count {
             let other_dim = Dimension::from_id(r.u8()?).ok_or(SaveError::CorruptChunk)?;
             let mut other_world = World::new_dimension(base_seed, other_dim);
-            read_chunks_into(&mut r, &mut other_world, version)?;
+            chest_poses |= read_chunks_into(&mut r, &mut other_world, version)?;
             let (furnaces, chests, button_timers, enchanting, anvils, tech, village_state, village_mobs, endgame, structures, brewing, wither, beacons) =
                 read_extras(&mut r, version)?;
             others.push(DimensionSave {
@@ -1891,7 +1907,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
     } else if version >= 6 {
         let other_dim = Dimension::from_id(r.u8()?).ok_or(SaveError::CorruptChunk)?;
         let mut other_world = World::new_dimension(base_seed, other_dim);
-        read_chunks_into(&mut r, &mut other_world, version)?;
+        chest_poses |= read_chunks_into(&mut r, &mut other_world, version)?;
         let (furnaces, chests, button_timers, enchanting, anvils, tech, village_state, village_mobs, endgame, structures, brewing, wither, beacons) =
             read_extras(&mut r, version)?;
         others.push(DimensionSave {
@@ -1976,7 +1992,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
                 read_cod_archives(&mut r, &mut world, &mut others)?;
                 cod = true;
             } else if tail.starts_with(RIVER_SURFACE_TAG) {
-                if version != SAVE_VERSION_RIVER_SURFACE || river_surface { return Err(SaveError::CorruptChunk); }
+                if version < SAVE_VERSION_RIVER_SURFACE || river_surface { return Err(SaveError::CorruptChunk); }
                 let dest=if world.dimension == Dimension::Overworld {&mut world} else {
                     &mut others.iter_mut().find(|d|d.world.dimension == Dimension::Overworld)
                         .ok_or(SaveError::CorruptChunk)?.world
@@ -2009,6 +2025,12 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
             return Err(SaveError::Truncated);
         }
     }
+    // A prévia #78 anterior ao marcador já encodava os IDs brutos:
+    // permita seu v16–22, que será protegido no próximo save. Uma
+    // v23 sem ao menos um desses IDs, porém, não é canônica.
+    if version == SAVE_VERSION_CHEST_POSE && !chest_poses {
+        return Err(SaveError::CorruptChunk);
+    }
     Ok(SaveGame {
         base_seed,
         dimension,
@@ -2034,7 +2056,8 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
     })
 }
 
-fn read_chunks_into(r: &mut Reader, world: &mut World, version: u32) -> Result<(), SaveError> {
+fn read_chunks_into(r: &mut Reader, world: &mut World, version: u32) -> Result<bool, SaveError> {
+    let mut chest_poses = false;
     let chunk_count = r.u32()?;
     // Volume esperado do RLE conforme a versão: v16 já guarda o
     // chunk alto (65536); v15 ou menos guardava o baixo (32768) e
@@ -2052,6 +2075,7 @@ fn read_chunks_into(r: &mut Reader, world: &mut World, version: u32) -> Result<(
         for _ in 0..run_count {
             let count = r.u32()? as usize;
             let id = BlockId(r.u16()?);
+            chest_poses |= count != 0 && is_chest_pose_id(id.0);
             if blocks.len() + count > expected_volume {
                 return Err(SaveError::CorruptChunk);
             }
@@ -2105,7 +2129,7 @@ fn read_chunks_into(r: &mut Reader, world: &mut World, version: u32) -> Result<(
         world.insert_chunk(chunk);
     }
 
-    Ok(())
+    Ok(chest_poses)
 }
 
 #[allow(clippy::type_complexity)]
@@ -2631,7 +2655,7 @@ fn checked_save_write(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
             let mut header = [0u8; 8];
             old.read_exact(&mut header)?;
             let previous = save_version_of(&header).ok_or(SaveError::BadMagic)?;
-            if !(1..=SAVE_VERSION_RIVER_SURFACE).contains(&previous) {
+            if !(1..=SAVE_VERSION_CHEST_POSE).contains(&previous) {
                 return Err(SaveError::UnsupportedVersion(previous));
             }
             if previous != next {
