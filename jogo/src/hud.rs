@@ -3817,7 +3817,8 @@ pub fn build_effect_hud(aspect: f32, effects: &[EffectView], blink_on: bool) -> 
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChestLayout {
-    pub chest: [Rect; 27],
+    pub chest: [Rect; 54],
+    pub chest_len: usize,
     pub inventory: [Rect; 36],
     pub panel: Rect,
 }
@@ -3831,20 +3832,25 @@ pub enum ChestHit {
 /// Layout do baú: 9x3 do baú em cima, inventário embaixo igual às
 /// outras telas.
 pub fn chest_layout(aspect: f32) -> ChestLayout {
+    chest_layout_sized(aspect,false)
+}
+
+pub fn chest_layout_sized(aspect: f32, double: bool) -> ChestLayout {
     let aspect = aspect.max(0.1);
-    let slot_h = 0.105;
+    let slot_h = if double { 0.090 } else { 0.105 };
+    let rows=if double {6}else{3};
     let slot_w = slot_h / aspect;
     let gap_x = 0.008 / aspect;
     let gap_y = 0.008;
     let grid_w = 9.0 * slot_w + 8.0 * gap_x;
     let x_start = -grid_w / 2.0;
-    let chest_h = 3.0 * slot_h + 2.0 * gap_y;
+    let chest_h = rows as f32 * slot_h + (rows-1) as f32 * gap_y;
     let inv_h = 4.0 * slot_h + 4.0 * gap_y;
     let total_h = chest_h + 0.05 + inv_h;
     let top = total_h / 2.0;
 
-    let mut chest = [(0.0, 0.0, 0.0, 0.0); 27];
-    for row in 0..3 {
+    let mut chest = [(0.0, 0.0, 0.0, 0.0); 54];
+    for row in 0..rows {
         for col in 0..9 {
             let x0 = x_start + col as f32 * (slot_w + gap_x);
             let y1 = top - row as f32 * (slot_h + gap_y);
@@ -3864,14 +3870,14 @@ pub fn chest_layout(aspect: f32) -> ChestLayout {
     }
     let pad_x = 0.03 / aspect;
     let panel = (x_start - pad_x, -top - 0.03, x_start + grid_w + pad_x, top + 0.03);
-    ChestLayout { chest, inventory, panel }
+    ChestLayout { chest, chest_len: rows*9, inventory, panel }
 }
 
 pub fn chest_hit_test(layout: &ChestLayout, mouse_ndc: (f32, f32)) -> Option<ChestHit> {
     let inside = |r: &Rect| {
         mouse_ndc.0 >= r.0 && mouse_ndc.0 <= r.2 && mouse_ndc.1 >= r.1 && mouse_ndc.1 <= r.3
     };
-    for (i, rect) in layout.chest.iter().enumerate() {
+    for (i, rect) in layout.chest[..layout.chest_len].iter().enumerate() {
         if inside(rect) {
             return Some(ChestHit::Chest(i));
         }
@@ -3888,7 +3894,7 @@ pub fn chest_hit_test(layout: &ChestLayout, mouse_ndc: (f32, f32)) -> Option<Che
 pub fn build_chest_ui(
     aspect: f32,
     layout: &ChestLayout,
-    chest: &[SlotView; 27],
+    chest: &[SlotView],
     inventory: &[SlotView; 36],
     cursor: Option<SlotView>,
     mouse_ndc: (f32, f32),
@@ -3898,7 +3904,7 @@ pub fn build_chest_ui(
     push_screen_veil(&mut v);
     let p = layout.panel;
     push_panel(&mut v, p, aspect);
-    for (i, rect) in layout.chest.iter().enumerate() {
+    for (i, rect) in layout.chest[..layout.chest_len].iter().enumerate() {
         push_slot(&mut v, *rect, chest[i], aspect, false);
     }
     for (i, rect) in layout.inventory.iter().enumerate() {

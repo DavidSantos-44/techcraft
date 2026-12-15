@@ -1340,6 +1340,23 @@ pub fn chest_parts() -> Vec<MobPart> {
     ]
 }
 
+/// Modelo do mesmo baú com tampa e corpo estendidos até a costura.
+pub fn chest_parts_for_pose(half:crate::storage::ChestHalf)->Vec<MobPart> {
+    use crate::storage::ChestHalf;
+    let mut parts=chest_parts();
+    if half!=ChestHalf::Single {
+        let positive=half==ChestHalf::Left;
+        for p in &mut parts[..2] {
+            if positive {p.max.x=0.5;} else {p.min.x=-0.5;}
+        }
+        // Fecho único no meio, renderizado em duas partes no mesmo plano.
+        let clasp=&mut parts[2];
+        if positive {clasp.min.x=7.*PX;clasp.max.x=8.*PX;}
+        else {clasp.min.x=-8.*PX;clasp.max.x=-7.*PX;}
+    }
+    parts
+}
+
 /// Crânio de wither: caixa 8³ amostrando a cabeça da folha do
 /// esqueleto wither (rosto na frente), em vez de tile plano.
 pub fn skull_parts() -> Vec<MobPart> {

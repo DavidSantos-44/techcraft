@@ -489,7 +489,7 @@ pub fn activate_outer_island_chests(
             continue;
         }
         delivered.insert(pos);
-        if world.get_block(pos) == CHEST {
+        if crate::block::is_chest(world.get_block(pos)) {
             let entry = chests.entry(pos).or_default();
             for (slot, stack) in entry.slots.iter_mut().zip(outer_island_chest_loot(registry)) {
                 *slot = Some(stack);

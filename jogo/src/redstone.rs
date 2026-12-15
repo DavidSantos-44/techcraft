@@ -22,7 +22,7 @@ use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use crate::block::{
     activator_rail_state, detector_rail_state, facing_offset, is_wire, piston_block, piston_info,
     powered_rail_state, rail_connection, rail_shape_at, wire_block, wire_power, BlockId, AIR,
-    BEDROCK, BUTTON_OFF, BUTTON_ON, CHEST, FURNACE, LEVER_OFF, LEVER_ON, POWERED_RAIL_OFF,
+    BEDROCK, BUTTON_OFF, BUTTON_ON, FURNACE, LEVER_OFF, LEVER_ON, POWERED_RAIL_OFF,
     POWERED_RAIL_ON, REDSTONE_LAMP_OFF, REDSTONE_LAMP_ON, REDSTONE_TORCH_ON, WATER,
 };
 use crate::chunk::{ChunkPos, CHUNK_SIZE, SECTIONS_PER_CHUNK, SECTION_HEIGHT};
@@ -147,7 +147,7 @@ fn pushable(world: &World, pos: IVec3) -> bool {
     if id.is_air() || id == WATER {
         return true; // nada para empurrar
     }
-    if id == BEDROCK || id == CHEST || id == FURNACE || crate::block::is_machine(id) {
+    if id == BEDROCK || crate::block::is_chest(id) || id == FURNACE || crate::block::is_machine(id) {
         return false;
     }
     if piston_info(id).is_some() || is_wire(id) || crate::block::is_bed(id) {

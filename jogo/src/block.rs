@@ -400,6 +400,12 @@ pub const CAMPFIRE_LIT: BlockId = BlockId(301);
 pub const CAMPFIRE_UNLIT: BlockId = BlockId(302);
 pub const DARK_OAK_LOG: BlockId = BlockId(303);
 pub const DARK_OAK_LEAVES: BlockId = BlockId(304);
+/// Estados do mesmo baú, 4 orientações × simples/esquerda/direita.
+pub const CHEST_STATE_FIRST: BlockId = BlockId(305);
+pub const CHEST_STATE_LAST: BlockId = BlockId(316);
+pub fn is_chest(id: BlockId) -> bool {
+    id == CHEST || (CHEST_STATE_FIRST.0..=CHEST_STATE_LAST.0).contains(&id.0)
+}
 
 pub const fn activator_rail_state(id: BlockId) -> Option<bool> {
     match id.0 {
@@ -1067,9 +1073,13 @@ pub fn shape_boxes(id: BlockId) -> Vec<([f32; 3], [f32; 3])> {
         // Crânio menor que o bloco, apoiado na base.
         return vec![([0.25, 0.0, 0.25], [0.75, 0.5, 0.75])];
     }
-    if id == CHEST {
-        // Baú um pouco menor que o bloco, como no clássico.
-        return vec![([0.0625, 0.0, 0.0625], [0.9375, 0.875, 0.9375])];
+    if let Some(pose) = crate::storage::chest_pose(id) {
+        let (mut min,mut max)=([0.0625,0.0,0.0625],[0.9375,0.875,0.9375]);
+        if let Some(d)=crate::storage::chest_mate_offset(pose) {
+            if d.x>0 {max[0]=1.;} else if d.x<0 {min[0]=0.;}
+            if d.z>0 {max[2]=1.;} else if d.z<0 {min[2]=0.;}
+        }
+        return vec![(min,max)];
     }
     if is_bed(id) {
         return vec![([0.0, 0.0, 0.0], [1.0, 0.5625, 1.0])];
@@ -1422,7 +1432,7 @@ pub fn conductor_connects(id: BlockId, neighbor: BlockId) -> bool {
             || cable_tier(neighbor).is_some()
             || is_machine(neighbor)
             || is_digital_device(neighbor)
-            || neighbor == CHEST
+            || is_chest(neighbor)
             || neighbor == FURNACE
     } else {
         false
@@ -1497,6 +1507,7 @@ pub fn is_full_cube(id: BlockId) -> bool {
         | 293..=296 // beterraba
         | 297..=300 // escada de mão
         | 301..=302 // fogueira
+        | 305..=316 // estados de baú
         | 214..=227 // grama alta, flor, culturas
         | 229       // crânio de wither
         | 243..=278 // cerca, muro, portão, alçapão, lanterna, trilho, bolo
@@ -2654,6 +2665,16 @@ impl BlockRegistry {
             ..base("folhas de carvalho escuro", [0.19, 0.34, 0.14], tex::TILE_DARK_OAK_LEAVES)
         }
         .hardness(0.2));
+
+        for _ in CHEST_STATE_FIRST.0..=CHEST_STATE_LAST.0 {
+        add(Def {
+            tiles: [tex::TILE_CHEST_TOP, tex::TILE_CHEST_SIDE, tex::TILE_CHEST_TOP],
+            ..custom("bau", [0.62, 0.44, 0.24], tex::TILE_CHEST_SIDE, true)
+        }
+        .hardness(2.5)
+        .tool(ToolKind::Axe, 0)
+        .drop_self(CHEST));
+        }
 
         r
     }

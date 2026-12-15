@@ -25,7 +25,7 @@
 use crate::block::{
     bed_facing, cable_tier, conduit_tier, conductor_boxes, connector_boxes, connector_connects,
     facing_offset, is_bed, is_bed_head, is_full_cube, piston_info, rail_shape_at, shape_boxes,
-    wire_power, BlockId, BlockRegistry, CHEST, COBBLESTONE_WALL, END_CRYSTAL, NEIGHBOR_DIRS,
+    wire_power, BlockId, BlockRegistry, COBBLESTONE_WALL, END_CRYSTAL, NEIGHBOR_DIRS,
     OAK_FENCE, RailShape, WITHER_SKULL, is_rail, powered_rail_state,
 };
 use crate::chunk::{
@@ -1195,7 +1195,7 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                 // (lateral da cama de terra, baú liso: fotos do
                 // David, 2026-12-12). Colisão/raycast seguem
                 // `shape_boxes`.
-                if is_bed(id) || id == CHEST || id == WITHER_SKULL || id == END_CRYSTAL {
+                if is_bed(id) || crate::block::is_chest(id) || id == WITHER_SKULL || id == END_CRYSTAL {
                     let def = registry.get(id);
                     let (sky, block) = light_at([x, y, z]);
                     let light = [
@@ -1213,8 +1213,8 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                             _ => std::f32::consts::FRAC_PI_2,
                         } + std::f32::consts::PI;
                         (crate::mob_model::bed_parts(is_bed_head(id)), yaw)
-                    } else if id == CHEST {
-                        (crate::mob_model::chest_parts(), 0.0)
+                    } else if let Some(pose) = crate::storage::chest_pose(id) {
+                        (crate::mob_model::chest_parts_for_pose(pose.half), pose.facing.model_yaw())
                     } else if id == WITHER_SKULL {
                         (crate::mob_model::skull_parts(), 0.0)
                     } else {

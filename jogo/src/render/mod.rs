@@ -58,7 +58,7 @@ use crate::building::{
 };
 use crate::audio::{material_for_block, AudioEngine, MobVoice, Sound};
 use crate::redstone::Redstone;
-use crate::storage::{shift_transfer, ChestState};
+use crate::storage::{world_chest_view, ChestFacing, ChestJoinMode, ChestState};
 use crate::crafting::{recipes, CraftingGrid, Recipe};
 use crate::dimension::{
     create_portal, extinguish_broken_portals, find_existing_portal, ignite_portal,
@@ -140,8 +140,8 @@ use crate::hud::{
     build_inventory_ui,
     brewing_hit_test, brewing_layout, build_boss_bar, build_brewing_ui, build_effect_hud,
     build_air_hud, build_machine_ui, build_survival_hud_timed, build_terminal_ui,
-    build_trade_ui, chest_hit_test, classify_icon,
-    chest_layout, creative_catalog, creative_clamp_page, creative_filter, creative_hit_test,
+    build_trade_ui, chest_hit_test, chest_layout_sized, classify_icon,
+     creative_catalog, creative_clamp_page, creative_filter, creative_hit_test,
     creative_layout, creative_page_range, creative_pages,
     cpu_hit_test, cpu_layout, enchant_hit_test, enchant_layout, furnace_hit_test,
     furnace_layout, inventory_hit_test, inventory_layout, terminal_hit_test, terminal_layout,
@@ -3148,15 +3148,17 @@ impl App {
         }
         self.play_at_block(Sound::BlockBreak(material_for_block(hit.id)), hit.block);
         self.particles.burst_break(hit.block, def.face_tile(0));
-        // Baú quebrado dropa o conteúdo inteiro.
-        if hit.id == CHEST {
+        // Só o lado quebrado dropa seu inventário; o parceiro vira simples.
+        if crate::block::is_chest(hit.id) {
+            let other = crate::storage::detach_chest(&mut self.world, hit.block);
+            if let Some(other) = other { self.queue_affected(other); }
             if let Some(mut chest) = self.chests.remove(&hit.block) {
                 let center = Vec3::new(hit.block.x as f32 + 0.5, hit.block.y as f32 + 0.5, hit.block.z as f32 + 0.5);
                 for stack in chest.take_contents() {
                     self.drops.push(DroppedItem::new(stack, center, Vec3::new(0.0, 2.0, 0.0)));
                 }
             }
-            if self.chest_open == Some(hit.block) {
+            if self.chest_open == Some(hit.block) || self.chest_open.is_some() && self.chest_open == other {
                 self.close_ui();
             }
         }
@@ -4117,7 +4119,7 @@ impl App {
                     self.open_furnace(hit.block);
                     return;
                 }
-                if hit.id == CHEST {
+                if crate::block::is_chest(hit.id) {
                     self.open_chest(hit.block);
                     return;
                 }
@@ -4371,7 +4373,7 @@ impl App {
                         _ => block,
                     }
                 });
-                let placed = if let Some(placed) = kinetic_placed {
+                let mut placed = if let Some(placed) = kinetic_placed {
                     placed
                 } else if block == WOOD_SLAB_BOTTOM {
                     crate::block::slab_block(false, slab_placement(hit.normal.y, hit_frac_y))
@@ -4440,6 +4442,14 @@ impl App {
                     let held_item = self.held_stack().map(|stack| stack.item);
                     if placed == crate::block::CAKE {
                         if !crate::cake::place(&mut self.world, pos) { return; }
+                    } else if placed == CHEST {
+                        let mode = if !sneaking { ChestJoinMode::Auto }
+                            else if crate::block::is_chest(hit.id) { ChestJoinMode::Against(hit.block) }
+                            else { ChestJoinMode::Isolated };
+                        let Some((id,other)) = crate::storage::place_chest(
+                            &mut self.world, pos, ChestFacing::from_look(dir), mode) else { return; };
+                        placed = id;
+                        if let Some(other) = other { self.queue_affected(other); }
                     } else {
                         self.world.set_block(pos, placed);
                     }
@@ -4656,6 +4666,7 @@ impl App {
     }
 
     fn open_chest(&mut self, pos: IVec3) {
+        if world_chest_view(&self.world,pos).is_none() { return; }
         self.play_at_block(Sound::Chest, pos);
         self.close_ui();
         self.chests.entry(pos).or_insert_with(ChestState::new);
@@ -5570,50 +5581,25 @@ impl App {
     /// Clique na tela do baú, com shift-clique movendo a pilha inteira
     /// entre baú e inventário.
     fn chest_click(&mut self, pos: IVec3, right_button: bool) {
-        let aspect = self
-            .gfx
-            .as_ref()
-            .map(|g| g.config.width as f32 / g.config.height as f32)
-            .unwrap_or(16.0 / 9.0);
-        let layout = chest_layout(aspect);
-        let Some(hit) = chest_hit_test(&layout, self.mouse_ndc) else {
+        let Some(view) = world_chest_view(&self.world,pos) else {
+            self.close_ui();
             return;
         };
+        let layout = chest_layout_sized(self.aspect(),view.len()>27);
+        let Some(hit) = chest_hit_test(&layout,self.mouse_ndc) else { return; };
         let shift = ui_shift_pressed(self.mod_keys());
         match hit {
+            ChestHit::Chest(slot) if shift => {
+                view.shift_to_inventory(&mut self.chests,slot,&mut self.survival.inventory.slots,&self.items);
+            }
+            ChestHit::Inventory(slot) if shift => {
+                view.shift_from_inventory(&mut self.chests,&mut self.survival.inventory.slots,slot,&self.items);
+            }
             ChestHit::Chest(slot) => {
-                if shift {
-                    let mut chest = self.chests.remove(&pos).unwrap_or_default();
-                    shift_transfer(
-                        &mut chest.slots,
-                        slot,
-                        &mut self.survival.inventory.slots,
-                        &self.items,
-                    );
-                    self.chests.insert(pos, chest);
-                } else {
-                    let cursor = self.cursor_stack.take();
-                    let chest = self.chests.entry(pos).or_insert_with(ChestState::new);
-                    self.cursor_stack = chest.click_slot(slot, cursor, right_button, &self.items);
-                }
+                self.cursor_stack=view.click(&mut self.chests,slot,self.cursor_stack.take(),right_button,&self.items);
             }
             ChestHit::Inventory(slot) => {
-                if shift {
-                    let mut chest = self.chests.remove(&pos).unwrap_or_default();
-                    shift_transfer(
-                        &mut self.survival.inventory.slots,
-                        slot,
-                        &mut chest.slots,
-                        &self.items,
-                    );
-                    self.chests.insert(pos, chest);
-                } else {
-                    let cursor = self.cursor_stack.take();
-                    self.cursor_stack = self
-                        .survival
-                        .inventory
-                        .click_slot(slot, cursor, right_button, &self.items);
-                }
+                self.cursor_stack=self.survival.inventory.click_slot(slot,self.cursor_stack.take(),right_button,&self.items);
             }
         }
     }
@@ -10219,20 +10205,16 @@ impl ApplicationHandler for App {
                         )
                     } else if self.ui_open && self.chest_open.is_some() {
                         let pos = self.chest_open.expect("conferido acima");
-                        let layout = chest_layout(aspect);
-                        let inventory_views: [SlotView; 36] =
-                            self.survival.inventory.slots.map(|s| self.slot_view(s));
-                        let chest = self.chests.get(&pos).cloned().unwrap_or_default();
-                        let chest_views: [SlotView; 27] =
-                            chest.slots.map(|s| self.slot_view(s));
-                        build_chest_ui(
-                            aspect,
-                            &layout,
-                            &chest_views,
-                            &inventory_views,
-                            self.cursor_stack.map(|s| self.slot_view(Some(s))),
-                            self.mouse_ndc,
-                        )
+                        if let Some(view) = world_chest_view(&self.world,pos) {
+                            let layout = chest_layout_sized(aspect,view.len()>27);
+                            let mut chest_views=[SlotView::default();54];
+                            for (out,stack) in chest_views.iter_mut().zip(view.slots(&self.chests)) {
+                                *out=self.slot_view(stack);
+                            }
+                            let inventory_views=self.survival.inventory.slots.map(|s|self.slot_view(s));
+                            build_chest_ui(aspect,&layout,&chest_views,&inventory_views,
+                                self.cursor_stack.map(|s|self.slot_view(Some(s))),self.mouse_ndc)
+                        } else { Vec::new() }
                     } else if self.ui_open && self.machine_open.is_some() {
                         let pos = self.machine_open.expect("conferido acima");
                         let layout = furnace_layout(aspect);

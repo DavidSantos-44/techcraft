@@ -517,7 +517,7 @@ pub fn activate_structures(
                         continue;
                     }
                     state.delivered.insert(pos);
-                    if world.get_block(pos) == CHEST {
+                    if crate::block::is_chest(world.get_block(pos)) {
                         let entry = chests.entry(pos).or_default();
                         for (slot, stack) in
                             entry.slots.iter_mut().zip(chest_loot(seed, kind, pos, registry))
@@ -566,7 +566,7 @@ pub fn explode_destroyed(
                     }
                     let pos = IVec3::new(c.x + dx, c.y + dy, c.z + dz);
                     let id = world.get_block(pos);
-                    if id.is_air() || id == BEDROCK || id == CHEST {
+                    if id.is_air() || id == BEDROCK || crate::block::is_chest(id) {
                         continue;
                     }
                     if id == TNT && pos != c {

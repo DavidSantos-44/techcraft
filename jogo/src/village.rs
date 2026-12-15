@@ -1592,7 +1592,7 @@ pub fn activate_villages(
                 {
                     state.claimed_chests.insert(chest_pos);
                     if !chests.contains_key(&chest_pos)
-                        && world.get_block(chest_pos) == CHEST
+                        && crate::block::is_chest(world.get_block(chest_pos))
                     {
                         let mut chest = ChestState::new();
                         for stack in chest_loot(seed, chest_pos, registry) {

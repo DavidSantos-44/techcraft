@@ -166,6 +166,7 @@ pub enum Material {
 }
 
 pub fn material_for_block(id: BlockId) -> Material {
+    if crate::block::is_chest(id) { return Material::Wood; }
     match id.0 {
         // Grama, terra, terra arada, caminho, areia de almas.
         1 | 2 | 26 | 132 | 184 => Material::Earth,
@@ -173,7 +174,7 @@ pub fn material_for_block(id: BlockId) -> Material {
         4 | 13 => Material::Sand,
         // Troncos, tábuas, bancada, baú, cama, porta, laje/escada de
         // madeira, estante, composteira, atril, troncos de bioma.
-        5 | 7 | 23 | 32 | 34..=67 | 108 | 133 | 180 | 182 | 201 | 203
+        5 | 7 | 23 | 34..=67 | 108 | 133 | 180 | 182 | 201 | 203
         | 205 | 213 | 243 | 245..=268 => Material::Wood,
         // Folhas, trigo, muda, cana, fungo, plantas, cacto, coro.
         6 | 27..=31 | 114 | 134 | 135 | 191 | 192 | 199 | 200 | 202
