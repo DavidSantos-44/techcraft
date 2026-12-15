@@ -4,12 +4,18 @@ use crate::item::{ItemId, ITEM_CARROT, ITEM_GOLDEN_CARROT, ITEM_WHEAT};
 use crate::math::{Aabb, IVec3, Vec3};
 use crate::mobs::{Mob, MobKind};
 use crate::world::World;
+use std::collections::HashMap;
 
 pub const LOVE_TICKS: u64 = 600;
 pub const COURTSHIP_TICKS: u64 = 60;
 pub const COOLDOWN_TICKS: u64 = 6_000;
 pub const GROW_TICKS: u64 = 24_000;
 pub const PAIR_RANGE: f32 = 2.0;
+pub const COURT_APPROACH_RANGE: f32 = 8.0;
+pub const COURT_APPROACH_MAX_DY: f32 = 2.0;
+pub const COURT_STOP_DISTANCE: f32 = 1.3;
+const COURT_CELL_SIZE: i32 = 8;
+const CANDIDATES_PER_CELL: usize = 64;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum AnimalAge {
@@ -69,7 +75,7 @@ pub fn is_livestock_food(item: ItemId) -> bool {
 }
 
 fn live_livestock(mob: &Mob) -> bool {
-    mob.health > 0.0
+    mob.health.is_finite() && mob.health > 0.0
         && mob.eco_id.is_none()
         && LIVESTOCK_KINDS.contains(&mob.kind)
         && mob.pos.x.is_finite()
@@ -159,24 +165,78 @@ fn accessible(world: &World, a: &Mob, b: &Mob) -> bool {
     true
 }
 
-/// Pair player-fed animals once per simulation tick, not per render frame.
-/// Nearby unlike/juvenile/cooling animals never pair. Locks are committed before
-/// appending, so three fed animals cannot reuse a parent in the same tick.
-/// Parents already occupy valid spawn space; spawn at the first parent's feet.
+/// Spatial index reused by contact and approach; stores only living,
+/// resident animals currently in love, never the surrounding livestock.
+#[derive(Default)]
+struct LoveGrid {
+    cells: HashMap<(i32, i32), Vec<usize>>,
+    indices: Vec<usize>,
+}
+
+impl LoveGrid {
+    fn key(pos: Vec3) -> (i32, i32) {
+        let p = pos.block_pos();
+        (p.x.div_euclid(COURT_CELL_SIZE), p.z.div_euclid(COURT_CELL_SIZE))
+    }
+
+    fn push(&mut self, i: usize, pos: Vec3) {
+        self.indices.push(i);
+        self.cells.entry(Self::key(pos)).or_default().push(i);
+    }
+
+    fn nearby(&self, pos: Vec3) -> impl Iterator<Item = usize> + '_ {
+        let (cx, cz) = Self::key(pos);
+        (-1..=1).flat_map(move |dz| {
+            (-1..=1).flat_map(move |dx| {
+                self.cells
+                    .get(&(cx + dx, cz + dz))
+                    .into_iter()
+                    .flat_map(|cell| cell.iter().take(CANDIDATES_PER_CELL).copied())
+            })
+        })
+    }
+}
+
+fn resident_love(mob: &Mob, world: &World, now: u64) -> bool {
+    matches!(age(mob, now), AnimalAge::InLove { .. })
+        && live_livestock(mob)
+        && world.is_resident(mob.pos.block_pos())
+}
+
+/// Pair player-fed animals on contact, sharing the same local index as
+/// the active scheduler. This standalone entry does not set destinations.
 pub fn tick(mobs: &mut Vec<Mob>, world: &World, now: u64) -> usize {
-    let adults = mobs.len();
+    let mut grid = LoveGrid::default();
+    let mut kept = 0;
+    for (i, mob) in mobs.iter().enumerate() {
+        kept += usize::from(mob.farm_kept);
+        if mob.breeding.ready(now) && resident_love(mob, world, now) {
+            grid.push(i, mob.pos);
+        }
+    }
+    birth_at_contact(mobs, world, now, &grid, kept)
+}
+
+fn birth_at_contact(
+    mobs: &mut Vec<Mob>,
+    world: &World,
+    now: u64,
+    grid: &LoveGrid,
+    kept: usize,
+) -> usize {
     let mut births = 0;
-    let capacity = crate::farm_save::CAP.saturating_sub(mobs.iter().filter(|m| m.farm_kept).count());
-    for i in 0..adults {
+    let capacity = crate::farm_save::CAP.saturating_sub(kept);
+    for &i in &grid.indices {
         if births == capacity { break; }
         let a = &mobs[i];
-        if !a.breeding.ready(now) || !live_livestock(a) || !world.is_resident(a.pos.block_pos()) {
+        if !a.breeding.ready(now) {
             continue;
         }
         let mut partner = None;
         let mut nearest = PAIR_RANGE * PAIR_RANGE;
-        for (j, b) in mobs.iter().enumerate().take(adults).skip(i + 1) {
-            if a.id == b.id || b.kind != a.kind || !b.breeding.ready(now) || !live_livestock(b) {
+        for j in grid.nearby(a.pos).filter(|&j| j > i) {
+            let b = &mobs[j];
+            if a.id == b.id || b.kind != a.kind || !b.breeding.ready(now) {
                 continue;
             }
             let delta = b.pos - a.pos;
@@ -208,6 +268,8 @@ pub fn tick(mobs: &mut Vec<Mob>, world: &World, now: u64) -> usize {
         };
         mobs[i].breeding = cooldown;
         mobs[j].breeding = cooldown;
+        mobs[i].courtship_target = None;
+        mobs[j].courtship_target = None;
         mobs.push(baby);
         births += 1;
     }
@@ -215,16 +277,62 @@ pub fn tick(mobs: &mut Vec<Mob>, world: &World, now: u64) -> usize {
 }
 
 
-/// Active dimension scheduler: no pairing scan unless a fed adult finished courtship.
-pub fn advance(mobs: &mut Vec<Mob>, world: &World, now: u64, pairing_enabled: bool) -> bool {
-    let (mut active, mut pair) = (false, false);
-    for mob in mobs.iter_mut() {
-        mob.breeding = mob.breeding.at(now);
-        active |= mob.breeding != AnimalAge::Adult;
-        pair |= mob.breeding.ready(now);
+/// Choose a reciprocal nearby partner and publish positions for the physics
+/// update. No path search: collision prevents passage through obstacles.
+fn steer_courtship(mobs: &mut [Mob], grid: &LoveGrid) {
+    for &i in &grid.indices {
+        let a = &mobs[i];
+        if !matches!(a.breeding, AnimalAge::InLove { .. })
+            || a.courtship_target.is_some() || a.hurt_timer > 0.0
+        {
+            continue;
+        }
+        let mut partner = None;
+        let mut nearest = COURT_APPROACH_RANGE * COURT_APPROACH_RANGE;
+        for j in grid.nearby(a.pos) {
+            let b = &mobs[j];
+            if a.id == b.id || a.kind != b.kind || !matches!(b.breeding, AnimalAge::InLove { .. })
+                || b.courtship_target.is_some() || b.hurt_timer > 0.0
+            {
+                continue;
+            }
+            let delta = b.pos - a.pos;
+            let dsq = delta.dot(delta);
+            if delta.y.abs() <= COURT_APPROACH_MAX_DY
+                && (dsq < nearest || (partner.is_none() && dsq == nearest))
+            {
+                nearest = dsq;
+                partner = Some(j);
+            }
+        }
+        if let Some(j) = partner {
+            let (a, b) = (mobs[i].pos, mobs[j].pos);
+            mobs[i].courtship_target = Some(b);
+            mobs[j].courtship_target = Some(a);
+        }
     }
-    if pairing_enabled && pair {
-        tick(mobs, world, now);
+}
+
+/// Active-dimension scheduler. No index lookup/allocations if no animal
+/// is in love. Takes no renderer context and never steers ordinary fauna.
+pub fn advance(mobs: &mut Vec<Mob>, world: &World, now: u64, pairing_enabled: bool) -> bool {
+    let mut active = false;
+    let mut grid = LoveGrid::default();
+    let mut kept = 0;
+    for (i, mob) in mobs.iter_mut().enumerate() {
+        mob.breeding = mob.breeding.at(now);
+        mob.courtship_target = None;
+        active |= mob.breeding != AnimalAge::Adult;
+        kept += usize::from(mob.farm_kept);
+        if pairing_enabled && resident_love(mob, world, now) {
+            grid.push(i, mob.pos);
+        }
+    }
+    if grid.indices.len() >= 2 && kept < crate::farm_save::CAP {
+        let births = birth_at_contact(mobs, world, now, &grid, kept);
+        if kept + births < crate::farm_save::CAP {
+            steer_courtship(mobs, &grid);
+        }
     }
     active
 }
