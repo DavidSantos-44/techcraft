@@ -2,10 +2,10 @@
 
 use crate::{
     drops::overlaps_solid,
-    block::is_water,
+    block::{is_water, END_CRYSTAL},
     endgame::{ray_hit_aabb, Projectile, ProjectileKind},
     item::{Inventory, ItemStack, BOW_MAX_DURABILITY, ITEM_ARROW, ITEM_BOW},
-    math::Vec3,
+    math::{IVec3, Vec3},
     mobs::Mob,
     raycast::raycast_collision,
     survival::GameMode,
@@ -110,6 +110,7 @@ fn ammo_slot(inventory: &Inventory) -> Option<usize> {
 pub enum ArrowEvent {
     Flying,
     HitBlock { recoverable: bool },
+    HitCrystal { pos: IVec3 },
     HitMob { index: usize, damage: f32 },
     Expired,
 }
@@ -157,6 +158,13 @@ pub fn step_player_arrow(
     }
     if let Some(block) = block {
         let contact = p.pos + dir * block.distance;
+        if block.id == END_CRYSTAL && world.is_resident(block.block) {
+            // Foi o primeiro impacto na caixa do cristal. A flecha
+            // desaparece; não se aplica a recuperação de bloco comum.
+            p.pos = contact;
+            p.age = p.lifetime;
+            return ArrowEvent::HitCrystal { pos: block.block };
+        }
         let normal = Vec3::new(block.normal.x as f32, block.normal.y as f32, block.normal.z as f32);
         let drop = if p.recoverable && world.is_resident(block.block) {
             [contact + normal * 0.15, contact - dir * 0.18, contact - dir * 0.36]
