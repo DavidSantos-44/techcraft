@@ -37,7 +37,7 @@ fn main() -> Result<(),Box<dyn std::error::Error>> {
         world.set_block_quiet(IVec3::new(x,y+3,z),AIR);
     }}
     world.relight_positions(&[cp]);
-    let hen=FarmRecord{id:(1<<63)|9,kind:MobKind::Chicken,pos:Vec3::new(7.5,(y+1) as f32,6.45),yaw:3.14,health:4.,juvenile_ticks:0,cooldown_ticks:0};
+    let hen=FarmRecord{id:(1<<63)|9,kind:MobKind::Chicken,pos:Vec3::new(7.5,(y+1) as f32,6.45),yaw:3.14,health:4.,juvenile_ticks:0,cooldown_ticks:0, egg_seconds_left: None};
     let hen_b=FarmRecord{id:hen.id+2,pos:Vec3::new(8.3,hen.pos.y,7.20),..hen};
     world.set_farm_records(&[hen,hen_b]).map_err(|e|format!("{e:?}"))?;
     let mut player=Player::new(Vec3::new(5.05,hen.pos.y,10.5));

@@ -482,6 +482,13 @@ impl Mob {
         (self.kind == MobKind::Chicken).then_some(self.egg_left_secs)
     }
 
+    /// Só usado ao reconstruir uma galinha a partir de um registro validado.
+    pub(crate) fn restore_egg_remaining(&mut self, seconds: f64) {
+        if self.kind == MobKind::Chicken && seconds > 0.0 && seconds <= CHICKEN_EGG_MAX_SECS {
+            self.egg_left_secs = seconds;
+        }
+    }
+
     pub fn is_juvenile(&self) -> bool {
         matches!(self.breeding, crate::breeding::AnimalAge::Juvenile { .. })
     }

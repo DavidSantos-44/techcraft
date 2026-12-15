@@ -101,7 +101,7 @@ fn ativo_inativo_pilha_nome_encanto_e_captura_unica() {
         yaw: 1.0,
         health: 4.0,
         juvenile_ticks: 0,
-        cooldown_ticks: 7,
+        cooldown_ticks: 7, egg_seconds_left: None,
     };
     inactive.set_farm_records(&[farm]).unwrap();
     for eco in [None, Some("fixture ecologia")] {
