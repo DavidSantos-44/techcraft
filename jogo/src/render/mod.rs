@@ -1820,6 +1820,8 @@ struct App {
     base_seed: u64,
     fishing: crate::fishing::Fishing,
     fish_acc: f32,
+    fish_draw_previous: Option<Vec3>,
+    fish_gesture_left: f32,
     /// Dimensões inativas inteiras (mundo + entidades de cada uma),
     /// trocadas com a ativa ao viajar (portal de obsidiana, portal
     /// final, portal de saída ou morte fora do principal).
@@ -2079,6 +2081,8 @@ impl App {
             base_seed: SEED,
             fishing: crate::fishing::Fishing::new(SEED),
             fish_acc: 0.0,
+            fish_draw_previous: None,
+            fish_gesture_left: 0.0,
             inactive: vec![
                 DimensionState::new(SEED, Dimension::Infernal),
                 DimensionState::new(SEED, Dimension::Final),
@@ -3661,7 +3665,11 @@ impl App {
         use crate::fishing::Reel;
         let ctx = self.fishing_context();
         if self.fishing.bobber().is_none() {
-            if self.fishing.cast(ctx, eye, dir).is_ok() { self.fish_acc = 0.0; }
+            if self.fishing.cast(ctx, eye, dir).is_ok() {
+                self.fish_acc = 0.0;
+                self.fish_draw_previous = None;
+                self.fish_gesture_left = crate::fishing_visual::CAST_TIME;
+            }
             return;
         }
         let result = self.fishing.reel(ctx, |p| crate::fishing::world_cell(&self.world,p));
@@ -3672,17 +3680,21 @@ impl App {
     }
 
     fn tick_fishing(&mut self, dt: f32) {
+        self.fish_gesture_left = (self.fish_gesture_left - dt.clamp(0., 0.1)).max(0.);
         if self.fishing.bobber().is_none() { return; }
         let ctx = self.fishing_context();
         if !ctx.rod_held {
             self.fishing.cancel();
             self.fish_acc = 0.0;
+            self.fish_draw_previous = None;
+            self.fish_gesture_left = 0.0;
             return;
         }
         self.fish_acc += dt.clamp(0.0,0.1);
         for _ in 0..3 {
             if self.fish_acc < crate::fishing::TICK_SECS { break; }
             self.fish_acc -= crate::fishing::TICK_SECS;
+            self.fish_draw_previous = self.fishing.bobber();
             self.fishing.tick(ctx, |p| crate::fishing::world_cell(&self.world,p));
         }
     }
@@ -6134,6 +6146,8 @@ impl App {
         // de copa idem: são coordenadas do mundo/dimensão anterior.
         self.amb_copas.clear();
         self.fishing = crate::fishing::Fishing::new(self.base_seed);
+        self.fish_draw_previous = None;
+        self.fish_gesture_left = 0.;
         self.fish_acc = 0.0;
         self.campfire_view.clear();
         self.falling.suspend_all();
@@ -8504,7 +8518,7 @@ impl App {
     /// só escurece um pouco com a luz do lugar).
     fn viewmodel_vertices(&self, aspect: f32, time: f32) -> (Vec<GpuVertex>, Uniforms) {
         use crate::viewmodel::{categoria, luz_da_mao, pose, sprite_atlas, Categoria};
-        let (offset, rot) = self.viewmodel.transform();
+        let (offset, rot) = self.fishing_viewmodel_pose();
         let bow_raise = if self.bow_draw.is_drawing() {
             0.10 + self.bow_draw.progress() * 0.12
         } else if self.shield.hand() == Some(crate::shield::ShieldHand::Main)
@@ -8720,9 +8734,32 @@ impl App {
         }
     }
 
+    fn fishing_viewmodel_pose(&self) -> ([f32; 3], [f32; 3]) {
+        let (offset, rotation) = self.viewmodel.transform();
+        if self.fish_gesture_left > 0.0 && self.fishing_context().rod_held {
+            crate::fishing_visual::cast_pose(offset, rotation, self.fish_gesture_left)
+        } else {
+            (offset, rotation)
+        }
+    }
+
+    fn fishing_rod_tip(&self, eye: Vec3, forward: Vec3, right: Vec3) -> Vec3 {
+        use crate::viewmodel::{pose, sprite_atlas, Categoria};
+        let p = pose(Categoria::Plano);
+        let (o, r) = self.fishing_viewmodel_pose();
+        let [x,y] = sprite_atlas().ponta_vara;
+        let point = crate::mob_model::rotate(
+            Vec3::new(x*p.tamanho,y*p.tamanho,crate::viewmodel::ESPESSURA/2.),
+            r[0]+p.rot[0],r[1]+p.rot[1],r[2]+p.rot[2],
+        ) + Vec3::new(p.pos[0]+o[0],p.pos[1]+o[1],p.pos[2]+o[2]);
+        // Casa a projeção fixa de 70° do viewmodel com o FOV do mundo.
+        let ratio = (self.settings.fov_deg.to_radians()*0.5).tan()/35_f32.to_radians().tan();
+        eye + forward*(-point.z) + right*(ratio*point.x) + right.cross(forward)*(ratio*point.y)
+    }
+
     fn entity_vertices(&self, time: f32) -> Vec<GpuVertex> {
         let bobber = self.fishing.bobber();
-        let extra = if bobber.is_some() { 84 } else { 0 };
+        let extra = if bobber.is_some() { 72 + 12 * crate::fishing_visual::LINE_SEGMENTS } else { 0 };
         let mut out = Vec::with_capacity(self.drops.len() * 36 + self.mobs.len() * 360 + extra);
         if let Some(mut bobber) = bobber {
             let phase = self.fishing.phase();
@@ -8732,17 +8769,26 @@ impl App {
                 let dip = if phase == crate::fishing::Phase::Biting { 0.21 } else { (time*5.).sin()*0.018 };
                 bobber.y = cell.y as f32 + top - dip;
             }
+            if phase == crate::fishing::Phase::Cast {
+                bobber = crate::fishing_visual::display_position(self.fish_draw_previous,bobber,
+                    self.fish_acc/crate::fishing::TICK_SECS);
+            }
             let eye = self.player.eye();
             let forward = self.player.look_dir();
             let right = forward.cross(Vec3::new(0.,1.,0.)).normalized();
-            let tip = eye + forward * 0.68 + right * 0.36 + Vec3::new(0.,-0.25,0.);
+            let tip = self.fishing_rod_tip(eye,forward,right);
             let light = self.light_at(bobber);
             let tile = crate::texture::TILE_WOOL;
             push_box(&mut out,bobber,Vec3::new(-0.095,-0.075,-0.095),Vec3::new(0.095,0.025,0.095),
                 0.,tile,tile,[0.88,0.18,0.12],light);
             push_box(&mut out,bobber,Vec3::new(-0.095,0.025,-0.095),Vec3::new(0.095,0.105,0.095),
                 0.,tile,tile,[0.95,0.95,0.9],light);
-            push_fishing_line(&mut out,tip,bobber + Vec3::new(0.,0.1,0.),right,light);
+            let line = crate::fishing_visual::line_points(tip,bobber+Vec3::new(0.,0.1,0.));
+            let cross = (line[crate::fishing_visual::LINE_SEGMENTS]-tip).cross(eye-tip);
+            let axis = if cross.length() > 0.0001 { cross.normalized() } else { right } * 0.006;
+            for span in line.windows(2) {
+                push_fishing_line(&mut out,span[0],span[1],axis,light);
+            }
         }
         self.boat_vertices(&mut out);
         self.cart_vertices(&mut out);
@@ -9395,9 +9441,7 @@ fn nome_exibido(name: &str) -> &str {
     crate::vanilla_data::display_name_or(name)
 }
 
-fn push_fishing_line(out:&mut Vec<GpuVertex>, start:Vec3, end:Vec3, right:Vec3, light:[f32;2]) {
-    let d = (end-start).normalized();
-    let axis = d.cross(right).normalized() * 0.006;
+fn push_fishing_line(out:&mut Vec<GpuVertex>, start:Vec3, end:Vec3, axis:Vec3, light:[f32;2]) {
     let corners = [start-axis,start+axis,end+axis,end-axis];
     for i in [0usize,1,2,0,2,3,2,1,0,3,2,0] {
         let p=corners[i];
