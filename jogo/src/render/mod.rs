@@ -5971,6 +5971,14 @@ impl App {
                 self.craft_grid.cells[cell] = holder.slots[0];
             }
             UiHit::Output => {
+                if !right_button && ui_shift_pressed(self.mod_keys()) {
+                    for left in self.craft_grid.quick_move_output(
+                        &mut self.survival.inventory, &self.recipes, &self.items,
+                    ) {
+                        self.drop_stack(left, 0.0);
+                    }
+                    return;
+                }
                 // Produz para o cursor (fundindo se for o mesmo item) ou
                 // direto para o inventário com botão direito.
                 let Some(preview) = self.craft_grid.preview(&self.recipes, &self.items) else {
@@ -7757,6 +7765,7 @@ impl App {
             touching_cactus,
             &self.items,
         );
+        self.survival.tick_suffocation(&self.world, &self.player, dt);
         self.survival.tick_campfire_contact(&self.world, self.player.aabb(), dt, &self.items);
         if plate_ticks > 0 {
             let active = |p: IVec3| self.streamer.is_active(ChunkPos::from_world(p.x,p.z));
@@ -11195,4 +11204,102 @@ mod tests_mira_alcapao {
         assert_eq!(app.world.get_block(PANEL+IVec3::new(0,0,1)),WATER);
         assert_eq!(trapdoor_info(app.world.get_block(PANEL)),Some((false,false,3)));
     }
+}
+
+#[cfg(test)]
+mod tests_craft_shift {
+    use super::*;
+    use crate::item::{ItemId,ITEM_CAKE,ITEM_EGG,ITEM_LOG,ITEM_MILK_BUCKET,ITEM_PLANKS,ITEM_STONE,ITEM_SUGAR,ITEM_WHEAT};
+
+    fn slot(app:&App,item:ItemId,n:u8)->Option<ItemStack> {Some(ItemStack::new(&app.items,item,n))}
+    fn drops(app:&App,item:ItemId)->u32 {
+        app.drops.iter().filter(|d|d.stack.item==item).map(|d|u32::from(d.stack.count)).sum()
+    }
+    fn crafting(app:&mut App,width:usize,shift:bool) {
+        app.open_ui(width,width);
+        app.survival=SurvivalState::new();
+        app.drops.clear();
+        app.keys.clear();
+        if shift {app.keys.insert(KeyCode::ShiftLeft);}
+        let (x0,y0,x1,y1)=inventory_layout(16./9.,width,width).output;
+        app.mouse_ndc=((x0+x1)/2.,(y0+y1)/2.);
+    }
+    #[test]
+    fn shift_esquerdo_lote_e_sobra_parcial_sem_repetir_na_bancada_ou_grade_pessoal(){
+        let mut app=App::build(AudioEngine::silent_for_test);
+        for width in [2,3] {
+            crafting(&mut app,width,true);
+            let filler=slot(&app,ITEM_STONE,64); app.survival.inventory.slots.fill(filler);
+            app.survival.inventory.slots[0]=slot(&app,ITEM_PLANKS,59);
+            app.cursor_stack=slot(&app,ITEM_STONE,1);
+            app.craft_grid.cells[0]=slot(&app,ITEM_LOG,3);
+            app.ui_click(false);
+            assert_eq!(app.survival.inventory.count_item(ITEM_PLANKS),64);
+            assert_eq!(drops(&app,ITEM_PLANKS),3,"dois lotes de 4: 5 no inventário e 3 no chão");
+            assert_eq!(app.craft_grid.cells[0],slot(&app,ITEM_LOG,1));
+            assert_eq!(app.cursor_stack,slot(&app,ITEM_STONE,1));
+            app.ui_click(false);
+            assert_eq!(drops(&app,ITEM_PLANKS),3);
+            assert_eq!(app.craft_grid.cells[0],slot(&app,ITEM_LOG,1));
+        }
+    }
+
+    #[test]
+    fn shift_esquerdo_bolo_preserva_tres_baldes_com_um_slot_e_nao_consume_cheio(){
+        let mut app=App::build(AudioEngine::silent_for_test);
+        crafting(&mut app,3,true);
+        let filler=slot(&app,ITEM_STONE,64); app.survival.inventory.slots.fill(filler);
+        for (i,id) in [ITEM_MILK_BUCKET,ITEM_MILK_BUCKET,ITEM_MILK_BUCKET,
+            ITEM_SUGAR,ITEM_EGG,ITEM_SUGAR,ITEM_WHEAT,ITEM_WHEAT,ITEM_WHEAT].into_iter().enumerate() {
+            app.craft_grid.cells[i]=slot(&app,id,1);
+        }
+        let before=app.craft_grid.clone();
+        app.ui_click(false);
+        assert_eq!(app.craft_grid,before);
+        assert!(app.cursor_stack.is_none());
+        assert!(app.drops.is_empty());
+        app.survival.inventory.slots[35]=None;
+        app.ui_click(false);
+        assert_eq!(app.survival.inventory.count_item(ITEM_CAKE),1);
+        assert_eq!(app.craft_grid.cells[..3],[slot(&app,ITEM_BUCKET,1);3]);
+        assert!(app.craft_grid.cells[3..].iter().all(Option::is_none));
+        assert!(app.cursor_stack.is_none());
+        app.close_ui();
+        app.close_ui();
+        assert_eq!(drops(&app,ITEM_BUCKET),3);
+        assert_eq!(drops(&app,ITEM_CAKE),0);
+        assert_eq!(app.survival.inventory.count_item(ITEM_CAKE),1);
+    }
+
+    #[test]
+    fn um_espaco_parcial_so_um_lote_e_cliques_sem_shift_inalterados(){
+        let mut app=App::build(AudioEngine::silent_for_test);
+        crafting(&mut app,2,true);
+        let filler=slot(&app,ITEM_STONE,64); app.survival.inventory.slots.fill(filler);
+        app.survival.inventory.slots[0]=slot(&app,ITEM_PLANKS,63);
+        app.craft_grid.cells[0]=slot(&app,ITEM_LOG,3);
+        app.ui_click(false);
+        assert_eq!(app.survival.inventory.count_item(ITEM_PLANKS),64);
+        assert_eq!(drops(&app,ITEM_PLANKS),3);
+        assert_eq!(app.craft_grid.cells[0],slot(&app,ITEM_LOG,2));
+
+        app.keys.clear();
+        app.survival.inventory.slots[0]=slot(&app,ITEM_PLANKS,63);
+        app.ui_click(true); // legado: direito só fabrica se cabe lote inteiro.
+        assert_eq!(app.survival.inventory.count_item(ITEM_PLANKS),63);
+        assert_eq!(drops(&app,ITEM_PLANKS),3);
+        assert_eq!(app.craft_grid.cells[0],slot(&app,ITEM_LOG,2));
+        app.ui_click(false); // esquerdo comum continua enviando para o cursor.
+        assert_eq!(app.cursor_stack,slot(&app,ITEM_PLANKS,4));
+        assert_eq!(app.craft_grid.cells[0],slot(&app,ITEM_LOG,1));
+
+        crafting(&mut app,2,true);
+        app.craft_grid.cells[0]=slot(&app,ITEM_LOG,5);
+        app.ui_click(false);
+        assert_eq!(app.survival.inventory.count_item(ITEM_PLANKS),20);
+        assert!(app.craft_grid.cells.iter().all(Option::is_none));
+        assert!(app.cursor_stack.is_none());
+        assert!(app.drops.is_empty());
+    }
+
 }

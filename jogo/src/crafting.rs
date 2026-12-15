@@ -6,7 +6,7 @@
 //! virado para o outro lado também funciona.
 
 use crate::item::{
-    ItemId, ItemRegistry, ItemStack, ITEM_ANVIL, ITEM_BED, ITEM_BOOK, ITEM_BOOKSHELF,
+    Inventory, ItemId, ItemRegistry, ItemStack, ITEM_ANVIL, ITEM_BED, ITEM_BOOK, ITEM_BOOKSHELF,
     ITEM_BREAD, ITEM_BUCKET, ITEM_CHARCOAL, ITEM_CHEST, ITEM_COAL, ITEM_COBBLESTONE,
     ITEM_CRAFTING_TABLE, ITEM_DIAMOND, ITEM_DIAMOND_AXE, ITEM_DIAMOND_HOE,
     ITEM_DIAMOND_PICKAXE, ITEM_DIAMOND_SHOVEL, ITEM_DIAMOND_SWORD, ITEM_ENCHANTING_TABLE,
@@ -1045,6 +1045,10 @@ impl CraftingGrid {
         registry: &ItemRegistry,
     ) -> Option<CraftResult> {
         let output = self.preview(recipes, registry)?;
+        Some(self.consume_preview(output, registry))
+    }
+
+    fn consume_preview(&mut self, output: ItemStack, registry: &ItemRegistry) -> CraftResult {
         let mut overflow = Vec::new();
         for cell in &mut self.cells {
             let Some(stack) = cell.as_mut() else { continue };
@@ -1058,7 +1062,41 @@ impl CraftingGrid {
                 overflow.push(remainder);
             }
         }
-        Some(CraftResult { output, overflow })
+        CraftResult { output, overflow }
+    }
+
+    /// Shift + clique na saída: repete a mesma saída enquanto ao
+    /// menos um item couber. Se o último lote couber só em parte,
+    /// consome uma receita e devolve a sobra daquele lote para o chão.
+    /// Sem espaço, não consome nem toca no cursor. Restos de recipientes
+    /// que não voltam à grade seguem inventário → chão, na mesma operação.
+    pub fn quick_move_output(
+        &mut self,
+        inventory: &mut Inventory,
+        recipes: &[Recipe],
+        registry: &ItemRegistry,
+    ) -> Vec<ItemStack> {
+        let mut drops = Vec::new();
+        let mut first = None;
+        while let Some(preview) = self.preview(recipes, registry) {
+            if *first.get_or_insert(preview.item) != preview.item
+                || inventory.room_for(&preview, registry) == 0
+            {
+                break;
+            }
+            let result = self.consume_preview(preview, registry);
+            let partial = inventory.add(result.output, registry);
+            for remainder in result.overflow {
+                if let Some(left) = inventory.add(remainder, registry) {
+                    drops.push(left);
+                }
+            }
+            if let Some(left) = partial {
+                drops.push(left);
+                break;
+            }
+        }
+        drops
     }
 
     /// Devolve tudo que está na grade (fechar a UI sem perder item).
