@@ -38,6 +38,7 @@ pub fn own_smelt_recipe(input: ItemId) -> Option<SmeltRecipe> {
         ITEM_RAW_PORK => (ITEM_COOKED_PORK, 0.35),
         ITEM_RAW_CHICKEN => (ITEM_COOKED_CHICKEN, 0.35),
         ITEM_RAW_BEEF => (ITEM_COOKED_BEEF, 0.35),
+        crate::item::ITEM_POTATO => (crate::item::ITEM_BAKED_POTATO, 0.35),
         ITEM_RAW_MUTTON => (ITEM_COOKED_MUTTON, 0.35),
         ITEM_RAW_RABBIT => (ITEM_COOKED_RABBIT, 0.35),
         _ => return None,

@@ -374,7 +374,11 @@ pub const TILE_HEART_PARTICLE: u16 =
 pub const TILE_ARROW: u16 = TILE_HEART_PARTICLE + 2;
 pub const TILE_BONE_MEAL: u16 = TILE_ARROW + 1;
 pub const TILE_BOW: u16 = TILE_BONE_MEAL + 2;
-pub const ATLAS_LAYERS: u32 = TILE_BOW as u32 + 1;
+pub const TILE_POTATO_CROP_0: u16 = TILE_BOW + 1;
+pub const TILE_POTATO_CROP_LAST: u16 = TILE_POTATO_CROP_0 + 3;
+pub const TILE_POTATO_ITEM: u16 = TILE_POTATO_CROP_LAST + 1;
+pub const TILE_BAKED_POTATO: u16 = TILE_POTATO_ITEM + 1;
+pub const ATLAS_LAYERS: u32 = TILE_BAKED_POTATO as u32 + 1;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -3884,6 +3888,32 @@ pub fn generate_atlas() -> Vec<u8> {
                 [0, 0, 0, 0]
             };
             out.extend_from_slice(&rgba);
+        }
+    }
+    for tile in TILE_POTATO_CROP_0..=TILE_BAKED_POTATO {
+        for y in 0..TILE_SIZE {
+            for x in 0..TILE_SIZE {
+                let (x, y) = ((x / 4) as i32, (y / 4) as i32);
+                let px = if tile <= TILE_POTATO_CROP_LAST {
+                    crop_pixel(tile, x, y, (tile - TILE_POTATO_CROP_0) as i32, [0.28, 0.55, 0.18], [0.42, 0.62, 0.24])
+                } else {
+                    // Ilustração original, crua com pequenos olhos;
+                    // assada com pele tostada e miolo claro no talho.
+                    let dx = x as f32 - 7.5;
+                    let dy = y as f32 - 7.5;
+                    let inside = (dx + 0.30 * dy).powi(2) / 38.0 + dy.powi(2) / 26.0 <= 1.0;
+                    if !inside {
+                        [0, 0, 0, 0]
+                    } else if tile == TILE_BAKED_POTATO && (x - 8).abs() + (y - 6).abs() < 4 {
+                        shade([0.96, 0.77, 0.41], 1.0 - (x.rem_euclid(3) as f32) * 0.03)
+                    } else {
+                        let color = if tile == TILE_BAKED_POTATO { [0.73, 0.43, 0.21] } else { [0.82, 0.63, 0.37] };
+                        let eye = if (x * 7 + y * 11) % 19 == 0 { 0.66 } else { 1.0 };
+                        shade(color, eye * (0.81 + 0.23 * rand(tile, x, y, 447)))
+                    }
+                };
+                out.extend_from_slice(&px);
+            }
         }
     }
     out
