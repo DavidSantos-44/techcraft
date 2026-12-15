@@ -1387,17 +1387,20 @@ impl ItemStack {
         Self { item, count, durability, enchants: EnchantSet::new(), name: None }
     }
 
-    /// Pilha pode receber mais do mesmo item? (Ferramenta nunca funde.)
-    pub fn can_merge(&self, other: &ItemStack, registry: &ItemRegistry) -> bool {
+    /// Mesmos dados do item, sem comparar quantidade ou espaço disponível.
+    fn stackable_with(&self, other: &Self) -> bool {
         self.item == other.item
             && self.durability.is_none()
             && other.durability.is_none()
-            && self.enchants.is_empty()
-            && other.enchants.is_empty()
-            && self.name.is_none()
-            && other.name.is_none()
-            && self.count < registry.max_stack(self.item)
+            && self.enchants == other.enchants
+            && self.name == other.name
     }
+
+    /// Pilha com dados idênticos e espaço para mais (ferramenta não funde).
+    pub fn can_merge(&self, other: &ItemStack, registry: &ItemRegistry) -> bool {
+        self.stackable_with(other) && self.count < registry.max_stack(self.item)
+    }
+
 }
 
 
@@ -1446,12 +1449,10 @@ pub fn click_stack_slot(
             }
         }
         (Some(mut existing), Some(mut held)) => {
-            if existing.can_merge(&held, registry)
-                || existing.item == held.item && existing.durability.is_none()
-            {
+            if existing.stackable_with(&held) {
                 let max = registry.max_stack(existing.item);
                 let want = if right_button { 1 } else { held.count };
-                let moved = (max - existing.count).min(want);
+                let moved = max.saturating_sub(existing.count).min(want);
                 existing.count += moved;
                 held.count -= moved;
                 *slot = Some(existing);
@@ -1462,6 +1463,30 @@ pub fn click_stack_slot(
             }
         }
     }
+}
+
+/// Slot de resultado só permite retirar. Cursor ocupado pode juntar a
+/// saída se os componentes coincidirem e couber mais; nunca deposita.
+pub fn take_result_slot(
+    slot: &mut Option<ItemStack>,
+    cursor: Option<ItemStack>,
+    right_button: bool,
+    registry: &ItemRegistry,
+) -> Option<ItemStack> {
+    let Some(mut held) = cursor else {
+        return click_stack_slot(slot, None, right_button, registry);
+    };
+    if let Some(out) = slot.as_mut() {
+        if held.can_merge(out, registry) {
+            let moved = (registry.max_stack(held.item) - held.count).min(out.count);
+            held.count += moved;
+            out.count -= moved;
+            if out.count == 0 {
+                *slot = None;
+            }
+        }
+    }
+    Some(held)
 }
 
 /// Adiciona a pilha a um conjunto de slots (inventário ou baú): funde com
@@ -1628,8 +1653,8 @@ impl Inventory {
     /// Clique num slot com a pilha do cursor (modelo clássico):
     /// - cursor vazio: pega a pilha do slot (botão direito pega metade);
     /// - cursor cheio e slot vazio: larga (direito larga 1);
-    /// - mesmo item: funde até o limite (direito move 1);
-    /// - item diferente: troca as pilhas.
+    /// - mesmos componentes: funde até o limite (direito move 1);
+    /// - pilha diferente: troca as pilhas.
     /// Devolve a nova pilha do cursor.
     pub fn click_slot(
         &mut self,

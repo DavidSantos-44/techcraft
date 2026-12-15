@@ -5618,20 +5618,11 @@ impl App {
                     self.survival.inventory.click_slot(slot, cursor, right_button, &self.items);
             }
             FurnaceHit::Input | FurnaceHit::Fuel | FurnaceHit::Output => {
-                // Regra clássica: entrada só aceita fundível, combustível
-                // só aceita combustível, saída não aceita inserção.
                 if let Some(cursor) = self.cursor_stack {
-                    let furnace = self.furnaces.entry(pos).or_insert_with(FurnaceState::new);
-                    let current = match hit {
-                        FurnaceHit::Input => furnace.input,
-                        FurnaceHit::Fuel => furnace.fuel,
-                        _ => furnace.output,
-                    };
-                    let merging = current.map(|c| c.item) == Some(cursor.item);
                     let allowed = match hit {
                         FurnaceHit::Input => kind.recipe(cursor.item).is_some(),
                         FurnaceHit::Fuel => is_furnace_fuel(cursor.item),
-                        _ => merging,
+                        _ => true, // saída tratada como somente extração abaixo
                     };
                     if !allowed {
                         return;
@@ -5651,21 +5642,12 @@ impl App {
                         FurnaceHit::Fuel => &mut furnace.fuel,
                         _ => &mut furnace.output,
                     };
-                    // click_loose_slot precisa de &mut self: troca temporária.
-                    let mut taken_slot = *slot;
-                    // (o slot de verdade é atualizado logo abaixo)
-                    let mut holder = Inventory::new();
-                    holder.slots[0] = taken_slot.take();
                     let cursor = self.cursor_stack.take();
-                    self.cursor_stack =
-                        holder.click_slot(0, cursor, right_button, &self.items);
-                    taken_slot = holder.slots[0];
-                    let furnace = self.furnaces.entry(pos).or_insert_with(FurnaceState::new);
-                    match hit {
-                        FurnaceHit::Input => furnace.input = taken_slot,
-                        FurnaceHit::Fuel => furnace.fuel = taken_slot,
-                        _ => furnace.output = taken_slot,
-                    }
+                    self.cursor_stack = if hit == FurnaceHit::Output {
+                        crate::item::take_result_slot(slot, cursor, right_button, &self.items)
+                    } else {
+                        crate::item::click_stack_slot(slot, cursor, right_button, &self.items)
+                    };
                 }
                 // Retirou resultado: o XP guardado sai em orbes.
                 if hit == FurnaceHit::Output && before > 0 {
