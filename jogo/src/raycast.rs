@@ -25,25 +25,53 @@ impl RayHit {
 /// normalizada). Ignora ar, água e lava; tocha (não sólida) é mirável,
 /// para poder quebrar/recuperar. Retorna `None` se passar de `max_dist`.
 pub fn raycast(world: &World, origin: Vec3, dir: Vec3, max_dist: f32) -> Option<RayHit> {
-    trace(world, origin, dir, max_dist, |_, id| {
-        !id.is_air()
+    trace(world, origin, dir, max_dist, |_, id, _, entry, _| {
+        (!id.is_air()
             && id != crate::block::WATER
             && id != crate::block::LAVA
             && !crate::block::is_portal(id)
-            && !crate::block::is_final_portal(id)
+            && !crate::block::is_final_portal(id)).then_some(entry)
     })
 }
 
 /// Raio de projétil: ignora decoração sem colisão e não sai da região carregada.
 pub fn raycast_solid(world: &World, origin: Vec3, dir: Vec3, max_dist: f32) -> Option<RayHit> {
-    trace(world, origin, dir, max_dist, |cell, _| {
-        !world.is_resident(cell) || world.is_solid(cell)
+    trace(world, origin, dir, max_dist, |cell, _, _, entry, _| {
+        (!world.is_resident(cell) || world.is_solid(cell)).then_some(entry)
     })
+}
+
+/// O mesmo DDA na geometria de colisão: portas, cercas e lajes só
+/// bloqueiam a parte ocupada. Chunk ausente termina a trajetória.
+pub fn raycast_collision(world: &World, origin: Vec3, dir: Vec3, max_dist: f32) -> Option<RayHit> {
+    let mut surface_normal = None;
+    let mut hit = trace(world, origin, dir, max_dist, |cell, _, dir, entry, exit| {
+        if !world.is_resident(cell) {
+            return Some(entry);
+        }
+        let (distance, shape) = world.collision_boxes(cell).into_iter()
+            .filter_map(|shape| crate::endgame::ray_hit_aabb(shape, origin, dir, max_dist).map(|d| (d, shape)))
+            .filter(|&(distance, _)| distance >= entry - 1e-5 && distance <= exit + 1e-5)
+            .min_by(|a, b| a.0.total_cmp(&b.0))?;
+        let p = origin + dir * distance;
+        surface_normal = [
+            (dir.x, p.x - shape.min.x, IVec3::new(-1, 0, 0)),
+            (-dir.x, p.x - shape.max.x, IVec3::new(1, 0, 0)),
+            (dir.y, p.y - shape.min.y, IVec3::new(0, -1, 0)),
+            (-dir.y, p.y - shape.max.y, IVec3::new(0, 1, 0)),
+            (dir.z, p.z - shape.min.z, IVec3::new(0, 0, -1)),
+            (-dir.z, p.z - shape.max.z, IVec3::new(0, 0, 1)),
+        ].into_iter().filter(|&(approach, error, _)| approach > 0.0 && error.abs() < 1e-4)
+            .max_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, _, normal)| normal);
+        Some(distance)
+    })?;
+    hit.normal = surface_normal.unwrap_or(hit.normal);
+    Some(hit)
 }
 
 fn trace(
     world: &World, origin: Vec3, dir: Vec3, max_dist: f32,
-    mut blocks: impl FnMut(IVec3, BlockId) -> bool,
+    mut hit_distance: impl FnMut(IVec3, BlockId, Vec3, f32, f32) -> Option<f32>,
 ) -> Option<RayHit> {
     let dir = dir.normalized();
     if dir == Vec3::ZERO {
@@ -75,8 +103,9 @@ fn trace(
     let mut t = 0.0f32;
     loop {
         let id = world.get_block(cell);
-        if blocks(cell, id) {
-            return Some(RayHit { block: cell, normal, id, distance: t });
+        let exit = t_max.x.min(t_max.y).min(t_max.z).min(max_dist);
+        if let Some(distance) = hit_distance(cell, id, dir, t, exit) {
+            return Some(RayHit { block: cell, normal, id, distance });
         }
         if t_max.x < t_max.y && t_max.x < t_max.z {
             cell.x += step.x;

@@ -147,6 +147,19 @@ pub fn recipes() -> Vec<Recipe> {
             1,
         ),
         Recipe::shaped("gravetos", &[&[p], &[p]], ITEM_STICK, 4),
+        Recipe::shaped(
+            "arco",
+            &[
+                &[n, s, Some(crate::item::ITEM_STRING)],
+                &[s, n, Some(crate::item::ITEM_STRING)],
+                &[n, s, Some(crate::item::ITEM_STRING)],
+            ],
+            crate::item::ITEM_BOW, 1,
+        ),
+        Recipe::shaped(
+            "flechas", &[&[Some(ITEM_FLINT)], &[s], &[Some(crate::item::ITEM_FEATHER)]],
+            crate::item::ITEM_ARROW, 4,
+        ),
         Recipe::shaped("bancada de trabalho", &[&[p, p], &[p, p]], ITEM_CRAFTING_TABLE, 1),
         Recipe::shaped("tochas", &[&[Some(ITEM_COAL)], &[s]], ITEM_TORCH, 4),
         Recipe::shaped("tochas (carvao vegetal)", &[&[Some(ITEM_CHARCOAL)], &[s]], ITEM_TORCH, 4),

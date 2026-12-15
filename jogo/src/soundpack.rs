@@ -302,6 +302,7 @@ pub fn candidate_stems(sound: Sound) -> &'static [&'static str] {
         Sound::Portal => &["portal/portal", "portal/travel"],
         Sound::Explosion => &["random/explode"],
         Sound::CreeperFuse => &["random/fuse"],
+        Sound::BowShoot => &["random/bow"],
         // Genéricos legados; a casca usa MobAmbient(espécie).
         Sound::MobPassive => &["mob/pig/say"],
         Sound::MobHostile => &["mob/zombie/say"],
@@ -406,6 +407,7 @@ fn vanilla_events(sound: Sound) -> &'static [&'static str] {
         Sound::Portal => &["block.portal.ambient", "block.portal.travel"],
         Sound::Explosion => &["entity.generic.explode"],
         Sound::CreeperFuse => &["entity.creeper.primed", "entity.tnt.primed"],
+        Sound::BowShoot => &["entity.arrow.shoot"],
         Sound::MobPassive => &["entity.pig.ambient"],
         Sound::MobHostile => &["entity.zombie.ambient"],
         Sound::MobAmbient(voice) => mob_events(voice),
@@ -519,6 +521,7 @@ pub fn sound_label(sound: Sound) -> String {
         Sound::Boss => "chefe".into(),
         Sound::Explosion => "explosao".into(),
         Sound::CreeperFuse => "pavio do creeper".into(),
+        Sound::BowShoot => "arco solto".into(),
     }
 }
 
@@ -564,6 +567,7 @@ fn mappable_sounds() -> Vec<Sound> {
         Sound::Portal,
         Sound::Explosion,
         Sound::CreeperFuse,
+        Sound::BowShoot,
         Sound::Boss,
     ]);
     sounds.extend(MobVoice::ALL.into_iter().map(Sound::MobAmbient));

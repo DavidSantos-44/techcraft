@@ -441,6 +441,7 @@ impl App {
 
 impl App {
     pub(super) fn goto(&mut self, screen: ShellScreen) {
+        self.bow_draw.cancel();
         self.screen = screen;
         self.confirm_delete = false;
         let aspect = self
@@ -558,6 +559,22 @@ impl App {
                             self.mobs.push(crate::mobs::Mob::new(
                                 crate::mobs::MobKind::Creeper, origin, 18247,
                             ));
+                        }
+                    }
+                    if entry.name == "QA arco e cobertura"
+                        && self.base_seed == 20261215
+                        && self.world.dimension == crate::dimension::Dimension::Overworld
+                        && std::env::var_os("TECHCRAFT_QA_ARCO").as_deref()
+                            == Some(std::ffi::OsStr::new("1"))
+                    {
+                        for (x, id) in [(4.5, 173), (10.5, 174)] {
+                            let target = crate::math::Vec3::new(x, 141.0, 4.5);
+                            let cell = target.block_pos();
+                            if self.world.is_resident(cell) && !self.world.is_solid(cell) {
+                                self.mobs.push(crate::mobs::Mob::new(
+                                    crate::mobs::MobKind::Sheep, target, id,
+                                ));
+                            }
                         }
                     }
                     self.current_world = Some(entry);

@@ -147,7 +147,8 @@ fn modelo_e_aviso_originais_sem_instalacao() {
     let len = (TILE_SIZE * TILE_SIZE * 4) as usize;
     let atlas = generate_atlas();
     assert_eq!(atlas.len(), ATLAS_LAYERS as usize * len);
-    assert_eq!(&atlas[EntitySheet::Creeper.layer() as usize * len..], &procedural_sheet(EntitySheet::Creeper));
+    let start = EntitySheet::Creeper.layer() as usize * len;
+    assert_eq!(&atlas[start..start + len], &procedural_sheet(EntitySheet::Creeper));
     let alarm = synth(Sound::CreeperFuse, 8_000, 9);
     assert_eq!(alarm.len(), 5600);
     assert!(alarm.iter().any(|v| v.abs() > 0.1));

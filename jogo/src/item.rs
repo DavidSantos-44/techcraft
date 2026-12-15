@@ -330,6 +330,8 @@ pub const ITEM_EGG: ItemId = ItemId(615);
 pub const ITEM_CAKE: ItemId = ItemId(616);
 pub const ITEM_ARROW: ItemId = ItemId(617);
 pub const ITEM_BONE_MEAL: ItemId = ItemId(618);
+pub const ITEM_BOW: ItemId = ItemId(619);
+pub const BOW_MAX_DURABILITY: u16 = 384;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ToolDef {
@@ -381,6 +383,17 @@ pub struct ItemDef {
     pub color: [f32; 3],
     /// Tile procedural para desenhar o drop como cubo pequeno.
     pub tile: u16,
+}
+
+impl ItemDef {
+    /// Capacidade de desgaste compartilhada entre pilhas, save de
+    /// drops e HUD. Arco não vira ferramenta de mineração.
+    pub fn max_durability(&self) -> Option<u16> {
+        if self.id == ITEM_BOW {
+            return Some(BOW_MAX_DURABILITY);
+        }
+        self.tool.map(|t| t.max_durability).or_else(|| self.armor.map(|a| a.max_durability))
+    }
 }
 
 pub struct ItemRegistry {
@@ -1012,6 +1025,11 @@ impl ItemRegistry {
         add(material(ITEM_BONE, "osso", [0.92, 0.90, 0.82], tex::TILE_BONE));
         add(material(ITEM_ARROW, "flecha", [0.76, 0.64, 0.47], tex::TILE_ARROW));
         add(material(ITEM_BONE_MEAL, "farinha de osso", [0.89, 0.87, 0.82], tex::TILE_BONE_MEAL));
+        add(ItemDef {
+            id: ITEM_BOW, name: "arco", max_stack: 1, places: None,
+            tool: None, armor: None, food: None,
+            color: [0.55, 0.35, 0.21], tile: tex::TILE_BOW,
+        });
         // Élitros: peça de peito sem pontos de armadura, durabilidade
         // clássica aproximada; o desgaste é por segundo planando.
         add(ItemDef {
@@ -1219,11 +1237,7 @@ pub struct ItemStack {
 
 impl ItemStack {
     pub fn new(registry: &ItemRegistry, item: ItemId, count: u8) -> Self {
-        let durability = registry.get(item).and_then(|d| {
-            d.tool
-                .map(|t| t.max_durability)
-                .or_else(|| d.armor.map(|a| a.max_durability))
-        });
+        let durability = registry.get(item).and_then(ItemDef::max_durability);
         Self { item, count, durability, enchants: EnchantSet::new(), name: None }
     }
 

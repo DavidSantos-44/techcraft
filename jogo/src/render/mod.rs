@@ -1902,6 +1902,7 @@ struct App {
     prev_selected_slot: usize,
     mouse_left: bool,
     mouse_right: bool,
+    bow_draw: crate::bow::BowDraw,
     place_timer: f32,
     break_cooldown: f32,
     /// Tela aberta: inventário (2x2), bancada (3x3) ou fornalha.
@@ -2113,6 +2114,7 @@ impl App {
             prev_selected_slot: 0,
             mouse_left: false,
             mouse_right: false,
+            bow_draw: crate::bow::BowDraw::default(),
             place_timer: 0.0,
             break_cooldown: 0.0,
             ui_open: false,
@@ -2495,6 +2497,10 @@ impl App {
     }
 
     fn set_grab(&mut self, grab: bool) {
+        if !grab {
+            self.bow_draw.cancel();
+            self.mouse_right = false;
+        }
         if let Some(gfx) = &self.gfx {
             if grab {
                 let _ = gfx
@@ -2508,6 +2514,13 @@ impl App {
             }
         }
         self.grabbed = grab;
+    }
+
+    fn select_hotbar(&mut self, index: usize) {
+        if index != self.survival.inventory.selected {
+            self.bow_draw.cancel();
+        }
+        self.survival.inventory.set_selected(index);
     }
 
     fn held_stack(&self) -> Option<ItemStack> {
@@ -4345,6 +4358,14 @@ impl App {
                 }
             }
         }
+        // Interações com blocos e entidades têm prioridade. Na ausência
+        // delas, clique inicia a puxada; repetição nunca dispara.
+        if self.held_stack().is_some_and(|s| s.item == crate::item::ITEM_BOW) {
+            if initial_click {
+                self.bow_draw.begin(&self.survival.inventory, self.survival.mode);
+            }
+            return;
+        }
         // Mirando o ar/superfície de fluido: garrafa, balde e armadura.
         if initial_click && self.fill_bottle(None) {
             return;
@@ -5772,6 +5793,7 @@ impl App {
         if self.world.dimension == target {
             return;
         }
+        self.bow_draw.cancel();
         let from = self.world.dimension;
         // Garante o destino e guarda o estado atual como inativo dele:
         // troca campo a campo com o estado do destino e renomeia esse
@@ -6406,6 +6428,7 @@ impl App {
     }
 
     fn load_save_from(&mut self, path: &Path) -> Result<(), String> {
+        self.bow_draw.cancel();
         match save::load_game(path) {
             Ok(loaded) => {
                 // A tela em aberto pertence à sessão anterior, não ao
@@ -6507,6 +6530,12 @@ impl App {
     }
 
     fn update(&mut self, dt: f32) {
+        if self.mouse_right && self.grabbed && !self.ui_open && !self.survival.is_dead() {
+            self.bow_draw.advance(dt, &self.survival.inventory, self.survival.mode);
+        } else {
+            self.bow_draw.cancel();
+        }
+        let drawing_bow = self.bow_draw.is_drawing();
         let (sy, cy) = self.player.yaw.sin_cos();
         let forward = Vec3::new(-sy, 0.0, -cy);
         let right = Vec3::new(cy, 0.0, -sy);
@@ -6532,6 +6561,7 @@ impl App {
         let down = sneak_key;
         self.player.sneaking = sneak_key;
         self.player.sprinting = !self.ui_open
+            && !drawing_bow
             && !sneak_key
             && sprint_pressed(self.mod_keys())
             && wish != Vec3::ZERO
@@ -6583,7 +6613,8 @@ impl App {
         let was_gliding = self.player.gliding;
         let pre_vel_y = self.player.vel.y;
         // Efeitos de poção no corpo: velocidade/lentidão e salto.
-        self.player.speed_multiplier = self.survival.effects.speed_multiplier();
+        self.player.speed_multiplier = self.survival.effects.speed_multiplier()
+            * if drawing_bow && !self.player.flying && !self.player.gliding { crate::bow::DRAW_MOVE_FACTOR } else { 1.0 };
         self.player.jump_bonus = self.survival.effects.jump_bonus();
         self.player.update(&self.world, wish, jump, down, dt);
         let moved = self.player.pos - before;
@@ -7008,6 +7039,34 @@ impl App {
                 projectiles.drain(..projectiles.len() - 64);
             }
             for mut projectile in projectiles {
+                if projectile.kind == ProjectileKind::PlayerArrow {
+                    use crate::bow::ArrowEvent;
+                    match crate::bow::step_player_arrow(&mut projectile, &self.world, &self.mobs, dt) {
+                        ArrowEvent::Flying => self.endgame.projectiles.push(projectile),
+                        ArrowEvent::HitBlock { recoverable } => {
+                            if recoverable {
+                                self.drops.push(DroppedItem::new(
+                                    ItemStack::new(&self.items, crate::item::ITEM_ARROW, 1),
+                                    projectile.pos, Vec3::ZERO,
+                                ));
+                            }
+                        }
+                        ArrowEvent::HitMob { index, damage } => {
+                            let mob = &mut self.mobs[index];
+                            let died = mob.hurt(damage, projectile.vel);
+                            let (kind, pos) = (mob.kind, mob.pos);
+                            let (listener, right) = (self.player.eye(), self.right_vec());
+                            self.audio.play_at(Self::mob_voice(kind), listener, right, pos);
+                            self.particles.burst_hit(projectile.pos, crate::texture::TILE_WOOL);
+                            if died {
+                                let mob = self.mobs.remove(index);
+                                self.mob_loot(kind, pos, Some(mob), true);
+                            }
+                        }
+                        ArrowEvent::Expired => {}
+                    }
+                    continue;
+                }
                 // Arremessável também quebra ao bater num mob.
                 if projectile.kind == ProjectileKind::SplashPotion && projectile.age > 0.15 {
                     let hit_mob = self.mobs.iter().any(|mob| {
@@ -7224,7 +7283,7 @@ impl App {
 
         self.break_tick(dt);
         // Colocar repetindo enquanto segura o botão direito.
-        if self.mouse_right && self.grabbed && !self.ui_open {
+        if self.mouse_right && self.grabbed && !self.ui_open && !drawing_bow {
             self.place_timer -= dt;
             if self.place_timer <= 0.0 {
                 self.place_timer = 0.25;
@@ -7718,11 +7777,7 @@ impl App {
                     count: stack.count,
                     durability_frac: match stack.durability {
                         Some(d) => def
-                            .and_then(|def| {
-                                def.tool
-                                    .map(|t| t.max_durability)
-                                    .or_else(|| def.armor.map(|a| a.max_durability))
-                            })
+                            .and_then(|def| def.max_durability())
                             .map(|max| d as f32 / max as f32),
                         None => None,
                     },
@@ -7752,7 +7807,16 @@ impl App {
     fn viewmodel_vertices(&self, aspect: f32, time: f32) -> (Vec<GpuVertex>, Uniforms) {
         use crate::viewmodel::{categoria, luz_da_mao, pose, sprite_atlas, Categoria};
         let (offset, rot) = self.viewmodel.transform();
-        let base = Vec3::new(0.46 + offset[0], -0.50 + offset[1], -0.88 + offset[2]);
+        let bow_raise = if self.bow_draw.is_drawing() {
+            0.10 + self.bow_draw.progress() * 0.12
+        } else {
+            0.0
+        };
+        let base = Vec3::new(
+            0.46 + offset[0] - bow_raise,
+            -0.50 + offset[1] + bow_raise * 0.60,
+            -0.88 + offset[2] - bow_raise * 0.28,
+        );
         let light_raw = self.light_at(self.player.eye());
         let light = luz_da_mao(light_raw[0], light_raw[1]);
         let mut out = Vec::with_capacity(1024);
@@ -7963,7 +8027,7 @@ impl App {
                 ProjectileKind::Eye => crate::texture::TILE_EYE_OF_ENDER,
                 ProjectileKind::Pearl => crate::texture::TILE_ENDER_PEARL,
                 ProjectileKind::Egg => self.items.get(crate::item::ITEM_EGG).map_or(crate::texture::TILE_SAND,|def|def.tile),
-                ProjectileKind::SkeletonArrow => crate::texture::TILE_ARROW,
+                ProjectileKind::SkeletonArrow | ProjectileKind::PlayerArrow => crate::texture::TILE_ARROW,
                 ProjectileKind::WitherSkull => crate::texture::TILE_WITHER_SKULL,
                 ProjectileKind::SplashPotion => projectile
                     .item
@@ -7972,7 +8036,7 @@ impl App {
                     .unwrap_or(crate::texture::TILE_GLOWSTONE),
                 _ => crate::texture::TILE_GLOWSTONE,
             };
-            if projectile.kind == ProjectileKind::SkeletonArrow {
+            if matches!(projectile.kind, ProjectileKind::SkeletonArrow | ProjectileKind::PlayerArrow) {
                 let dir = projectile.vel.normalized();
                 let yaw = (-dir.x).atan2(-dir.z);
                 push_box(
@@ -9063,15 +9127,15 @@ impl ApplicationHandler for App {
                                 KeyCode::F3 => self.debug_open = !self.debug_open,
                                 KeyCode::F5 => { self.save_game(); },
                                 KeyCode::F9 => self.load_save(),
-                                KeyCode::Digit1 => self.survival.inventory.set_selected(0),
-                                KeyCode::Digit2 => self.survival.inventory.set_selected(1),
-                                KeyCode::Digit3 => self.survival.inventory.set_selected(2),
-                                KeyCode::Digit4 => self.survival.inventory.set_selected(3),
-                                KeyCode::Digit5 => self.survival.inventory.set_selected(4),
-                                KeyCode::Digit6 => self.survival.inventory.set_selected(5),
-                                KeyCode::Digit7 => self.survival.inventory.set_selected(6),
-                                KeyCode::Digit8 => self.survival.inventory.set_selected(7),
-                                KeyCode::Digit9 => self.survival.inventory.set_selected(8),
+                                KeyCode::Digit1 => self.select_hotbar(0),
+                                KeyCode::Digit2 => self.select_hotbar(1),
+                                KeyCode::Digit3 => self.select_hotbar(2),
+                                KeyCode::Digit4 => self.select_hotbar(3),
+                                KeyCode::Digit5 => self.select_hotbar(4),
+                                KeyCode::Digit6 => self.select_hotbar(5),
+                                KeyCode::Digit7 => self.select_hotbar(6),
+                                KeyCode::Digit8 => self.select_hotbar(7),
+                                KeyCode::Digit9 => self.select_hotbar(8),
                                 _ => {}
                             }
                         }
@@ -9154,7 +9218,22 @@ impl ApplicationHandler for App {
                         self.mouse_left = false;
                         self.breaking.reset();
                     }
-                    MouseButton::Right => self.mouse_right = false,
+                    MouseButton::Right => {
+                        let was_held = std::mem::replace(&mut self.mouse_right, false);
+                        if was_held && self.screen == ShellScreen::Playing && self.grabbed
+                            && !self.ui_open && !self.survival.is_dead()
+                        {
+                            if let Some(arrow) = self.bow_draw.release(
+                                &mut self.survival.inventory, self.survival.mode,
+                                self.player.eye(), self.player.look_dir(),
+                            ) {
+                                self.endgame.projectiles.push(arrow);
+                                self.audio.play(Sound::BowShoot, 0.65);
+                            }
+                        } else {
+                            self.bow_draw.cancel();
+                        }
+                    }
                     _ => {}
                 },
             },
@@ -9927,8 +10006,14 @@ impl ApplicationHandler for App {
                                 (self.start.elapsed().as_secs_f32() * 2.0) as i64 % 2 == 0;
                             hud.extend(build_effect_hud(aspect, &views, blink_on));
                         }
-                        if let Some((_, _, remaining)) = self.drink {
-                            let frac = (1.0 - remaining / DRINK_SECS).clamp(0.0, 1.0);
+                        let use_progress = if self.bow_draw.is_drawing() {
+                            Some((self.bow_draw.progress(), [0.98, 0.75, 0.42, 1.0]))
+                        } else {
+                            self.drink.map(|(_, _, remaining)| {
+                                ((1.0 - remaining / DRINK_SECS).clamp(0.0, 1.0), [0.72, 0.42, 0.98, 1.0])
+                            })
+                        };
+                        if let Some((frac, color)) = use_progress {
                             let w = 0.22 / aspect;
                             crate::hud::push_rect(
                                 &mut hud,
@@ -9944,7 +10029,7 @@ impl ApplicationHandler for App {
                                 -0.62,
                                 -w + 2.0 * w * frac,
                                 -0.585,
-                                [0.72, 0.42, 0.98, 1.0],
+                                color,
                             );
                         }
                     }
