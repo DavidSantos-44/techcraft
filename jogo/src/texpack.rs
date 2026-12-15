@@ -1547,6 +1547,7 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
     i!("bolo", "item/cake"),
     i!("ovo", "item/egg"),
     i!("flecha", "item/arrow"),
+    i!("farinha de osso", "item/bone_meal"),
     i!("carne bovina crua", "item/beef"),
     i!("bife", "item/cooked_beef"),
     i!("balde de leite", "item/milk_bucket"),
@@ -2225,6 +2226,11 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
         &source, &["item/arrow"], None, None, None, &mut report.warnings,
     ) {
         tiles.insert(tex::TILE_ARROW, arrow.scaled_nearest(tex::TILE_SIZE, tex::TILE_SIZE));
+    }
+    if let Some(meal) = build_spec_image(
+        &source, &["item/bone_meal"], None, None, None, &mut report.warnings,
+    ) {
+        tiles.insert(tex::TILE_BONE_MEAL, meal.scaled_nearest(tex::TILE_SIZE, tex::TILE_SIZE));
     }
     report.tiles_loaded = tiles.len();
 

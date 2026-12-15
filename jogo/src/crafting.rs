@@ -214,6 +214,9 @@ pub fn recipes() -> Vec<Recipe> {
         ),
         Recipe::shapeless("acucar", vec![ITEM_SUGAR_CANE], ITEM_SUGAR, 1),
         Recipe::shapeless(
+            "farinha de osso", vec![crate::item::ITEM_BONE], crate::item::ITEM_BONE_MEAL, 3,
+        ),
+        Recipe::shapeless(
             "livro",
             vec![ITEM_PAPER, ITEM_PAPER, ITEM_PAPER, ITEM_LEATHER],
             ITEM_BOOK,

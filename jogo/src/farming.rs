@@ -10,7 +10,7 @@ use crate::block::{
     CARROT_0, DIRT, FARMLAND, GRASS, LEAVES, LOG, MELON_BLOCK, MELON_STEM_0, NETHER_WART_0,
     SAND, SAPLING, SOUL_SAND, SUGAR_CANE,
 };
-use crate::chunk::WORLD_HEIGHT;
+use crate::chunk::{ChunkPos, WORLD_HEIGHT};
 use crate::generation::{tree_shape, TreeSpecies};
 use crate::item::{
     ItemId, ItemRegistry, ItemStack, ITEM_CARROT, ITEM_MELON_SEEDS, ITEM_NETHER_WART, ITEM_SEEDS,
@@ -193,8 +193,10 @@ pub fn random_tick(
                 }
             }
         } else if id == SAPLING {
-            if rng.next() % 6 == 0 && grow_tree(world, pos) {
-                changed.push(pos);
+            if rng.next() % 6 == 0 {
+                if let Some(edits) = tree_edits(world, pos, false) {
+                    changed.extend(commit_tree(world, edits));
+                }
             }
         } else if id == SUGAR_CANE {
             // Cana cresce para cima até 3 de altura, com luz.
@@ -226,41 +228,122 @@ pub fn random_tick(
     changed
 }
 
-/// Muda vira árvore: a mesma forma pura do carvalho gerado no mundo
-/// (`generation::tree_shape` — tronco 4–6, copa [2, 2, 1, plus], sem
-/// galho lateral), semeada pela seed do mundo e pela coluna da muda.
-/// Só coloca em ar/folhas, nunca apaga construção do jogador.
-/// Se tronco+copa não couberem inteiros na altura do mundo, não
-/// cresce e a muda não é consumida (muda no teto virava 1 tronco).
+/// Resultado de um uso; apenas aplicação em alvo válido gasta farinha.
+#[derive(Debug, PartialEq, Eq)]
+pub enum BoneMealResult {
+    Invalid,
+    /// Muda válida que falhou no sorteio ou não teve espaço para crescer.
+    ConsumedNoGrowth,
+    /// Registro exato dos voxels editados, para remesh localizado.
+    Grew(Vec<IVec3>),
+}
+
+impl BoneMealResult {
+    pub fn consumes(&self) -> bool {
+        !matches!(self, Self::Invalid)
+    }
+}
+
+/// Aduba um único alvo. Trigo/cenoura/caule jovem ganham 1–2 dos
+/// estágios discretos de TechCraft; cana e verruga não são adubáveis.
+/// Mudas válidas tentam crescer sem exigir luz e gastam mesmo na falha.
+/// A chance local não implica paridade de estágios/ticks com Java.
+pub fn apply_bone_meal(world: &mut World, pos: IVec3, rng: &mut FarmRng) -> BoneMealResult {
+    use BoneMealResult::*;
+    if !world.is_resident(pos) || pos.y <= 0 {
+        return Invalid;
+    }
+    let id = world.get_block(pos);
+    let below = world.get_block(IVec3::new(pos.x, pos.y - 1, pos.z));
+    if id == SAPLING {
+        if !matches!(below, DIRT | GRASS) {
+            return Invalid;
+        }
+        if rng.next() % 100 < 45 {
+            if let Some(edits) = tree_edits(world, pos, true) {
+                return Grew(commit_tree(world, edits));
+            }
+        }
+        return ConsumedNoGrowth;
+    }
+    if below != FARMLAND {
+        return Invalid;
+    }
+    let next = if let Some(stage) = wheat_stage(id).filter(|&stage| stage < 3) {
+        wheat_block((stage + rng.range(1, 3) as u8).min(3))
+    } else if let Some((base, stage)) =
+        crop_stage(id).filter(|&(base, stage)| matches!(base, CARROT_0 | MELON_STEM_0) && stage < 3)
+    {
+        crop_block(base, stage + rng.range(1, 3) as u8)
+    } else {
+        return Invalid;
+    };
+    // Os estágios têm a mesma emissão e o mesmo bloqueio de luz.
+    world.set_block_quiet(pos, next);
+    Grew(vec![pos])
+}
+
+/// Muda vira árvore usando a mesma forma pura do carvalho gerado no mundo.
 pub fn grow_tree(world: &mut World, pos: IVec3) -> bool {
+    let Some(edits) = tree_edits(world, pos, false) else { return false };
+    !commit_tree(world, edits).is_empty()
+}
+
+fn tree_edits(world: &World, pos: IVec3, resident_only: bool) -> Option<Vec<(IVec3, BlockId)>> {
     let shape = tree_shape(world.seed, TreeSpecies::Oak, pos.x, pos.z);
-    let top_dy = shape
-        .logs
-        .iter()
-        .chain(shape.leaves.iter())
-        .map(|&(_, dy, _)| dy)
-        .max()
-        .unwrap_or(0);
-    if pos.y + top_dy >= WORLD_HEIGHT {
-        return false;
-    }
-    // Espaço do tronco precisa estar livre (a própria muda conta).
-    for &(dx, dy, dz) in &shape.logs {
-        let id = world.get_block(IVec3::new(pos.x + dx, pos.y + dy, pos.z + dz));
-        if !id.is_air() && id != SAPLING && !is_leaves(id) {
-            return false;
+    let absolute = |(dx, dy, dz)| IVec3::new(pos.x + dx, pos.y + dy, pos.z + dz);
+    // Pré-validação sem editar: nada parcial no teto ou em chunk ausente
+    // durante o uso do item. A via natural conserva seu contrato anterior.
+    for &xyz in shape.logs.iter().chain(&shape.leaves) {
+        let at = absolute(xyz);
+        if !(0..WORLD_HEIGHT).contains(&at.y) || resident_only && !world.is_resident(at) {
+            return None;
         }
     }
-    for &(dx, dy, dz) in &shape.logs {
-        world.set_block(IVec3::new(pos.x + dx, pos.y + dy, pos.z + dz), LOG);
+    let mut edits = Vec::with_capacity(shape.logs.len() + shape.leaves.len());
+    for &xyz in &shape.logs {
+        let at = absolute(xyz);
+        let id = world.get_block(at);
+        if !(id.is_air() || (at == pos && id == SAPLING) || is_leaves(id)) {
+            return None;
+        }
+        edits.push((at, LOG));
     }
-    for &(dx, dy, dz) in &shape.leaves {
-        let p = IVec3::new(pos.x + dx, pos.y + dy, pos.z + dz);
-        if world.get_block(p).is_air() {
-            world.set_block(p, LEAVES);
+    for &xyz in &shape.leaves {
+        let at = absolute(xyz);
+        if !shape.logs.contains(&xyz) && world.get_block(at).is_air() {
+            edits.push((at, LEAVES));
         }
     }
-    true
+    Some(edits)
+}
+
+fn commit_tree(world: &mut World, edits: Vec<(IVec3, BlockId)>) -> Vec<IVec3> {
+    let mut changed = Vec::with_capacity(edits.len());
+    let mut chunks = Vec::<ChunkPos>::new();
+    for (pos, id) in edits {
+        if world.set_block_quiet(pos, id) == id {
+            continue;
+        }
+        changed.push(pos);
+        for chunk in crate::meshing::affected_chunks(pos) {
+            if !chunks.contains(&chunk) {
+                chunks.push(chunk);
+            }
+        }
+    }
+    // Mesmo halo de luz de set_block, apenas uma vez por árvore.
+    let mut relight = chunks.clone();
+    for chunk in chunks {
+        for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            let adjacent = chunk.offset(dx, dz);
+            if !relight.contains(&adjacent) {
+                relight.push(adjacent);
+            }
+        }
+    }
+    world.relight_positions(&relight);
+    changed
 }
 
 /// O bloco é planta que precisa de apoio (some se o apoio sair)?

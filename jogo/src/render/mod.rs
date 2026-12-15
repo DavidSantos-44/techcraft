@@ -2224,6 +2224,26 @@ impl App {
         }
     }
 
+    /// Uma copa afeta muitos voxels mas invalida cada malha uma só vez.
+    fn queue_affected_many(&mut self, changed: &[IVec3]) {
+        match changed {
+            [] => return,
+            [only] => return self.queue_affected(*only),
+            _ => {}
+        }
+        let mut queued = HashSet::new();
+        for &pos in changed {
+            for chunk in affected_chunks(pos) {
+                for (dx, dz) in [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)] {
+                    let target = chunk.offset(dx, dz);
+                    if queued.insert(target) {
+                        self.queue_mesh(target);
+                    }
+                }
+            }
+        }
+    }
+
     fn plan_streaming(&mut self) {
         let center = ChunkPos::from_world(
             self.player.pos.x.floor() as i32,
@@ -3588,6 +3608,27 @@ impl App {
             }
         }
         if let Some(hit) = hit {
+            if initial_click && !sneaking
+                && self.held_stack().is_some_and(|item| item.item == crate::item::ITEM_BONE_MEAL)
+            {
+                use crate::farming::{apply_bone_meal, BoneMealResult};
+                let growth = apply_bone_meal(&mut self.world, hit.block, &mut self.farm_rng);
+                if growth.consumes() {
+                    if self.survival.mode == GameMode::Survival {
+                        self.survival.inventory.consume_from(self.survival.inventory.selected, 1);
+                    }
+                    self.particles.burst_place(hit.block, crate::texture::TILE_LEAVES);
+                    self.viewmodel.trigger_swing();
+                    if let BoneMealResult::Grew(changed) = growth {
+                        self.queue_affected_many(&changed);
+                        for pos in changed {
+                            self.redstone.notify(pos);
+                            self.fluids.notify(pos);
+                        }
+                    }
+                }
+                return;
+            }
             if !sneaking && crate::block::cake_bites(hit.id).is_some() {
                 if initial_click && crate::cake::eat(&mut self.world, &mut self.survival, hit.block) {
                     self.queue_affected(hit.block);
@@ -7267,9 +7308,7 @@ impl App {
             self.farm_timer = 0.0;
             let center = self.player.pos.block_pos();
             let changed = random_tick(&mut self.world, center, 128, &mut self.farm_rng);
-            for pos in changed {
-                self.queue_affected(pos);
-            }
+            self.queue_affected_many(&changed);
         }
         if self.world.dimension == Dimension::Overworld {
             self.day.advance(dt.min(0.1));
