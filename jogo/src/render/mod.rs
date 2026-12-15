@@ -51,10 +51,10 @@ use crate::enchant::{
 };
 use crate::fluid::FluidSystem;
 use crate::building::{
-    bed_exists_near, bed_other_half, bed_spawn, door_other_half, lantern_placement,
+    bed_other_half, door_other_half, lantern_placement, probe_bed_respawn, BedRespawnProbe,
     lantern_supported, needs_floor_support, place_bed, place_door, slab_placement,
     stairs_placement, toggle_door, toggle_gate, toggle_trapdoor, trapdoor_placement,
-    try_merge_slab, try_sleep, SleepResult, SLEEP_MONSTER_RADIUS,
+    try_merge_slab, use_bed_for_sleep, SleepResult, SLEEP_MONSTER_RADIUS,
 };
 use crate::audio::{material_for_block, AudioEngine, MobVoice, Sound};
 use crate::redstone::Redstone;
@@ -1962,8 +1962,6 @@ struct App {
     /// Calculada apenas quando alguma bússola está no HUD/mão.
     compass_frame: std::cell::Cell<Option<u8>>,
     compass_time: f64,
-    /// O spawn atual veio de dormir numa cama.
-    spawn_is_bed: bool,
     /// Maior Y desde que saiu do chão (dano de queda ao pousar).
     fall_peak_y: f32,
     was_on_ground: bool,
@@ -2186,7 +2184,6 @@ impl App {
             world_spawn: spawn,
             compass_frame: std::cell::Cell::new(None),
             compass_time: 0.0,
-            spawn_is_bed: false,
             fall_peak_y: spawn_y,
             was_on_ground: false,
             day: DayCycle { day_length_secs: config.day_length_secs, ..DayCycle::default() },
@@ -3062,6 +3059,17 @@ impl App {
     fn pop_unsupported(&mut self, below: IVec3) {
         self.notify_falling(below);
         self.prune_ladder_support(below);
+        if let Some(door) = crate::building::prune_door_at_support(&mut self.world, below) {
+            for removed in std::iter::once(door.lower).chain(door.upper) {
+                self.queue_affected(removed);
+                self.redstone.notify(removed);
+                self.fluids.notify(removed);
+            }
+            if self.survival.mode == GameMode::Survival {
+                let stack = ItemStack::new(&self.items, crate::item::ITEM_WOODEN_DOOR, 1);
+                self.drops.push(DroppedItem::from_block(stack, door.lower));
+            }
+        }
         // Lanterna pendurada no bloco que quebrou: cai junto.
         let hanging = IVec3::new(below.x, below.y - 1, below.z);
         if self.world.get_block(hanging) == crate::block::LANTERN_HANGING
@@ -4701,12 +4709,14 @@ impl App {
         let hostile_near = self.mobs.iter().any(|m| {
             m.def().hostile && (m.pos - self.player.pos).length() <= SLEEP_MONSTER_RADIUS
         });
-        match try_sleep(&mut self.day, hostile_near) {
+        let Some((outcome, registered)) = use_bed_for_sleep(
+            &self.world, bed_pos, &mut self.day, hostile_near
+        ) else { return; };
+        if let Some(spawn) = registered {
+            self.spawn = spawn;
+        }
+        match outcome {
             SleepResult::Slept => {
-                if let Some(spawn) = bed_spawn(&self.world, bed_pos) {
-                    self.spawn = spawn;
-                    self.spawn_is_bed = true;
-                }
                 // Dormir limpa o tempo, como no clássico.
                 if self.weather.kind.is_precipitating() {
                     self.weather = Weather::from_save(
@@ -4716,6 +4726,9 @@ impl App {
                     );
                 }
                 println!("Você dormiu. Bom dia! Spawn definido na cama.");
+            }
+            SleepResult::Daytime if registered.is_some() => {
+                println!("Ponto de renascimento definido na cama. Só dá para dormir à noite.");
             }
             SleepResult::Daytime => println!("Só dá para dormir à noite."),
             SleepResult::MonstersNearby => {
@@ -5322,15 +5335,9 @@ impl App {
         self.terminal_open = None;
         self.cpu_open = None;
         self.trade_open = None;
-        let mut returned = self.craft_grid.take_all();
-        for cell in self.cpu_grid.iter_mut() {
-            if let Some(stack) = cell.take() {
-                returned.push(stack);
-            }
-        }
-        if let Some(stack) = self.cursor_stack.take() {
-            returned.push(stack);
-        }
+        let returned = crate::crafting::take_menu_stacks(
+            &mut self.craft_grid, &mut self.cpu_grid, &mut self.cursor_stack,
+        );
         for stack in returned {
             if let Some(leftover) = self.survival.inventory.add(stack, &self.items) {
                 self.drop_stack(leftover, 0.0);
@@ -6925,8 +6932,6 @@ impl App {
                     self.player.pitch = player.pitch;
                     self.player.vel = Vec3::ZERO;
                     self.spawn = player.spawn;
-                    self.spawn_is_bed = self.world.dimension == Dimension::Overworld
-                        && bed_exists_near(&self.world, player.spawn);
                     self.survival = player.survival;
                     if self.survival.mode == GameMode::Survival {
                         self.player.flying = false;
@@ -7633,6 +7638,9 @@ impl App {
                     }
                     (ProjectileKind::SkeletonArrow, ProjectileEvent::HitPlayer) => {
                         if self.try_shield_block(projectile.vel * -1.0, self.hostile_damage(projectile.damage)) {
+                            if projectile.deflect_skeleton_arrow() {
+                                self.endgame.projectiles.push(projectile);
+                            }
                             continue;
                         }
                         let (applied, _) = self.survival.damage_reduced(

@@ -666,7 +666,6 @@ impl App {
         self.world_spawn = spawn;
         self.compass_frame.set(None);
         self.compass_time = 0.0;
-        self.spawn_is_bed = false;
         self.swim_audio.reset();
         self.player = Player::new(spawn);
         self.survival = SurvivalState::new();
@@ -753,16 +752,39 @@ impl App {
         if self.world.dimension != Dimension::Overworld {
             self.swap_to_dimension(Dimension::Overworld);
         }
-        if self.spawn_is_bed && !bed_exists_near(&self.world, self.spawn) {
-            println!("Sua cama não existe mais. Renasceu no spawn do mundo.");
-            self.spawn = self.world_spawn;
-            self.spawn_is_bed = false;
-        }
+        let mut probe = probe_bed_respawn(&self.world, self.spawn);
+        let primed_bed = probe == BedRespawnProbe::Unknown;
         self.swim_audio.reset();
-        self.player.pos = self.spawn;
         self.player.vel = Vec3::ZERO;
-        self.fall_peak_y = self.spawn.y;
-        self.reset_streaming_around_player();
+        if primed_bed {
+            // Cama gerada e não editada não vem no save. Use só o
+            // prime normal de chegada, antes de liberar a câmera.
+            self.player.pos = self.spawn;
+            self.reset_streaming_around_player();
+            probe = probe_bed_respawn(&self.world, self.spawn);
+        }
+        let landing = match probe {
+            BedRespawnProbe::NotBed => self.spawn,
+            BedRespawnProbe::Ready(pos) => pos,
+            BedRespawnProbe::Missing => {
+                println!("Sua cama não existe mais. Renasceu no spawn do mundo.");
+                self.spawn = self.world_spawn;
+                self.world_spawn
+            }
+            BedRespawnProbe::Obstructed => {
+                println!("Sua cama está bloqueada. Renasceu no spawn do mundo.");
+                self.world_spawn
+            }
+            BedRespawnProbe::Unknown => {
+                println!("Não foi possível verificar a cama. Renasceu no spawn do mundo.");
+                self.world_spawn
+            }
+        };
+        self.player.pos = landing;
+        self.fall_peak_y = landing.y;
+        if !primed_bed || !matches!(probe, BedRespawnProbe::Ready(_)) {
+            self.reset_streaming_around_player();
+        }
     }
 
     pub(super) fn respawn_player(&mut self) {
@@ -787,15 +809,10 @@ impl App {
                 self.orbs.push(orb);
             }
         }
-        for stack in self.survival.die_and_respawn() {
-            let mut drop = DroppedItem::new(
-                stack,
-                death_pos + Vec3::new(0.0, 0.5, 0.0),
-                Vec3::new(0.0, 2.0, 0.0),
-            );
-            drop.pickup_delay = 1.0;
-            self.drops.push(drop);
-        }
+        self.drops.extend(crate::drops::player_death_drops(
+            &mut self.survival, &mut self.craft_grid, &mut self.cpu_grid,
+            &mut self.cursor_stack, death_pos,
+        ));
         self.death_message = format!(
             "Nível {} - seus itens ficaram onde você caiu",
             self.survival.experience.level

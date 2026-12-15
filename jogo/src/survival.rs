@@ -75,7 +75,7 @@ pub struct SurvivalState {
     /// Efeitos de poção ativos (persistem no save v14 com o tempo restante).
     pub effects: EffectSet,
     /// Temporizadores internos de regeneração/fome (segundos).
-    regen_timer: f32,
+    regen_timer: f64,
     starve_timer: f32,
     lava_timer: f32,
     burn_timer: f32,
@@ -142,7 +142,7 @@ impl SurvivalState {
 
     /// Avança vida/fome por `dt` segundos. Criativo não drena nem morre.
     pub fn tick(&mut self, dt: f32) {
-        if dt <= 0.0 || self.is_dead() {
+        if !dt.is_finite() || dt <= 0.0 || self.is_dead() {
             return;
         }
         // Efeitos de poção: temporizador corre também no criativo,
@@ -169,15 +169,27 @@ impl SurvivalState {
         if self.mode.is_creative() || self.is_dead() {
             return;
         }
-        // Regeneração: fome alta cura 1 a cada 4 s, custando exaustão.
-        if self.hunger >= REGEN_HUNGER && self.health < MAX_HEALTH {
-            self.regen_timer += dt;
-            if self.regen_timer >= 4.0 {
-                self.regen_timer = 0.0;
-                self.health = (self.health + 1.0).min(MAX_HEALTH);
-                self.add_exhaustion(6.0);
+        // Cura natural da Java: com fome cheia e saturação resta
+        // um pulso rápido a cada 10 ticks (0,5 s); com pelo menos 18
+        // pontos de fome, o ramo lento continua a cada 80 ticks.
+        // Trocar de lento para rápido pode disparar um pulso já
+        // vencido, não transformar todo o tempo lento em vários pulsos.
+        if self.hunger >= MAX_HUNGER && self.saturation > 0.0 {
+            self.regen_timer = self.regen_timer.min(0.5);
+        }
+        self.regen_timer += f64::from(dt.min(4.0));
+        while self.hunger >= REGEN_HUNGER && self.health < MAX_HEALTH {
+            let fast = self.hunger >= MAX_HUNGER && self.saturation > 0.0;
+            let interval = if fast { 0.5 } else { 4.0 };
+            if self.regen_timer + 1e-6 < interval {
+                break;
             }
-        } else {
+            self.regen_timer = (self.regen_timer - interval).max(0.0);
+            let exhaustion = if fast { self.saturation.min(6.0) } else { 6.0 };
+            self.health = (self.health + exhaustion / 6.0).min(MAX_HEALTH);
+            self.add_exhaustion(exhaustion);
+        }
+        if self.hunger < REGEN_HUNGER || self.health >= MAX_HEALTH {
             self.regen_timer = 0.0;
         }
         // Fome zero: perde 1 de vida a cada 4 s, mas para em 1 (não mata

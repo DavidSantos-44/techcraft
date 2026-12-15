@@ -305,9 +305,10 @@ fn vida_fome_comer_queda_e_morte() {
     state.hunger = 20.0;
     assert!(!state.eat_selected(&reg));
 
-    // Regeneração com fome alta; sem fome, para em 1 de vida.
+    // Regeneração lenta com fome alta sem saturação; sem fome, para em 1.
     state.health = 10.0;
     state.hunger = 20.0;
+    state.saturation = 0.0;
     state.tick(4.0);
     assert_eq!(state.health, 11.0);
     state.hunger = 0.0;

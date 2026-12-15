@@ -119,6 +119,108 @@ pub fn try_sleep(day: &mut DayCycle, hostile_near: bool) -> SleepResult {
     SleepResult::Slept
 }
 
+/// Sono e registro de ponto são resultados distintos. No Overworld,
+/// uma cama segura também pode registrar o ponto de dia, sem mexer no relógio.
+pub fn use_bed_for_sleep(
+    world: &World, bed: IVec3, day: &mut DayCycle, hostile_near: bool,
+) -> Option<(SleepResult, Option<Vec3>)> {
+    if world.dimension != crate::dimension::Dimension::Overworld || !is_bed(world.get_block(bed)) {
+        return None;
+    }
+    let outcome = try_sleep(day, hostile_near);
+    let spawn = match outcome {
+        SleepResult::Slept => bed_spawn(world, bed),
+        SleepResult::Daytime if !hostile_near => {
+            let spawn = bed_spawn(world, bed)?;
+            // Não cria pelo clique diurno um ponto em cama incompleta
+            // ou dentro de um teto. A casca antiga não busca posição lateral.
+            let other = bed_other_half(world, bed);
+            let paired = other.is_some_and(|other| {
+                let a = world.get_block(bed);
+                let b = world.get_block(other);
+                bed_facing(a) == bed_facing(b) && is_bed_head(a) != is_bed_head(b)
+            });
+            let body = crate::physics::Player::new(spawn).aabb();
+            let center = spawn.block_pos();
+            let clear = (center.y..=body.max.y.floor() as i32).all(|y| {
+                !world.collision_boxes(IVec3::new(center.x,y,center.z))
+                    .iter().any(|&shape| body.intersects(shape))
+            });
+            (paired && clear).then_some(spawn)
+        }
+        _ => None,
+    };
+    Some((outcome, spawn))
+}
+
+/// O spawn legado grava a cama pelo centro do pé e Y bloco+0,6.
+/// Não infere pelo conteúdo do chunk: a cama original pode já ter sumido.
+pub fn registered_bed_foot(spawn: Vec3) -> Option<IVec3> {
+    if ![spawn.x,spawn.y,spawn.z].into_iter().all(f32::is_finite) {
+        return None;
+    }
+    let cell = spawn.block_pos();
+    if !(0..crate::chunk::WORLD_HEIGHT).contains(&cell.y) {
+        return None;
+    }
+    let marker = Vec3::new(cell.x as f32+0.5,cell.y as f32+0.6,cell.z as f32+0.5);
+    (marker == spawn).then_some(cell)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum BedRespawnProbe {
+    NotBed,
+    /// Não residente não significa removida. A sonda não gera chunk.
+    Unknown,
+    Missing,
+    Obstructed,
+    Ready(Vec3),
+}
+
+fn respawn_body_clear(world:&World, p:Vec3)->bool {
+    let body=crate::physics::Player::new(p).aabb();
+    let pos=p.block_pos();
+    let end=body.max.y.floor() as i32;
+    if end >= crate::chunk::WORLD_HEIGHT || !world.is_resident(pos) {return false;}
+    (pos.y..=end).all(|y| {
+        let cell=IVec3::new(pos.x,y,pos.z);
+        !crate::block::is_fluid(world.get_block(cell))
+            && !world.collision_boxes(cell).iter().any(|&shape| body.intersects(shape))
+    })
+}
+
+/// Valida apenas o pé registrado e sua outra metade. Não procura
+/// camas substitutas nem faz I/O. A posição alternativa, se possível,
+/// continua ao redor da cama válida e em piso residente.
+pub fn probe_bed_respawn(world:&World, spawn:Vec3)->BedRespawnProbe {
+    let Some(foot)=registered_bed_foot(spawn) else {return BedRespawnProbe::NotBed;};
+    if !world.is_resident(foot) {return BedRespawnProbe::Unknown;}
+    let id=world.get_block(foot);
+    if !is_bed(id) || is_bed_head(id) {return BedRespawnProbe::Missing;}
+    let facing=bed_facing(id);
+    let (dx,dz)=facing_offset(facing);
+    let head=IVec3::new(foot.x+dx,foot.y,foot.z+dz);
+    if !world.is_resident(head) {return BedRespawnProbe::Unknown;}
+    if world.get_block(head)!=bed_block(true,facing) {return BedRespawnProbe::Missing;}
+    if respawn_body_clear(world,spawn) {return BedRespawnProbe::Ready(spawn);}
+    let mut pending_neighbors = false;
+    for origin in [foot,head] {
+        for (x,z) in [(-dz,dx),(dz,-dx),(-dx,-dz),(dx,dz),(-dx-dz,-dz+dx),(-dx+dz,-dz-dx),(dx-dz,dz+dx),(dx+dz,dz-dx)] {
+            let spot=IVec3::new(origin.x+x,origin.y,origin.z+z);
+            if spot==foot || spot==head {continue;}
+            if !world.is_resident(spot) {pending_neighbors = true; continue;}
+            let floor=IVec3::new(spot.x,spot.y-1,spot.z);
+            let support=world.get_block(floor);
+            // Não vira outra cama ou um bloco perigoso na coluna.
+            if !crate::block::is_full_cube(support) || !world.is_solid(floor)
+                || matches!(support,crate::block::CACTUS) {continue;}
+            let landing=Vec3::new(spot.x as f32+0.5,spot.y as f32,spot.z as f32+0.5);
+            if respawn_body_clear(world,landing) {return BedRespawnProbe::Ready(landing);}
+        }
+    }
+    if pending_neighbors {BedRespawnProbe::Unknown} else {BedRespawnProbe::Obstructed}
+}
+
 // ---- porta ----
 
 /// Coloca a porta com a metade de baixo em `lower` (2 de altura).
@@ -128,12 +230,30 @@ pub fn place_door(world: &mut World, lower: IVec3, facing: u8) -> bool {
     if !replaceable(world, lower) || !replaceable(world, upper) {
         return false;
     }
-    if !supported(world, lower) {
+    if !full_floor_face_supported(world, lower + IVec3::new(0, -1, 0)) {
         return false;
     }
     world.set_block(lower, door_block(false, false, facing));
     world.set_block(upper, door_block(true, false, facing));
     true
+}
+
+/// Editar o piso de uma porta faz cair o par uma vez. Um vizinho
+/// vertical incompatível não é parte desta porta e não será removido.
+pub struct DoorSupportLoss {
+    pub lower: IVec3,
+    pub upper: Option<IVec3>,
+}
+
+pub fn prune_door_at_support(world: &mut World, floor: IVec3) -> Option<DoorSupportLoss> {
+    let lower = floor + IVec3::new(0, 1, 0);
+    let (false, open, facing) = door_info(world.get_block(lower))? else { return None };
+    if full_floor_face_supported(world, floor) { return None; }
+    let upper = lower + IVec3::new(0, 1, 0);
+    let matching = door_info(world.get_block(upper)) == Some((true, open, facing));
+    world.set_block(lower, AIR);
+    if matching { world.set_block(upper, AIR); }
+    Some(DoorSupportLoss { lower, upper: matching.then_some(upper) })
 }
 
 /// A outra metade da porta nesta posição.
@@ -336,6 +456,10 @@ pub fn prune_ladders_at_support(world:&mut World,edited:IVec3)->Vec<IVec3>{
 }
 
 pub fn repeater_floor_supported(world: &World, below: IVec3) -> bool {
+    full_floor_face_supported(world, below)
+}
+
+fn full_floor_face_supported(world: &World, below: IVec3) -> bool {
     let id = world.get_block(below);
     world.is_solid(below) && (crate::block::is_full_cube(id)
         || crate::block::shape_boxes(id).into_iter().any(|(min,max)| {

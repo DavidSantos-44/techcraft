@@ -631,6 +631,24 @@ impl Projectile {
         Self::new(ProjectileKind::SkeletonArrow, from, vel, 4.0)
     }
 
+    /// Um escudo que já aceitou o impacto devolve a mesma flecha,
+    /// fraca e não recuperável. A trajetória usa o sweep do jogador
+    /// pois a vítima agora é dona do ricochete e não deve se acertar.
+    pub fn deflect_skeleton_arrow(&mut self) -> bool {
+        if self.kind != ProjectileKind::SkeletonArrow
+            || ![self.vel.x, self.vel.y, self.vel.z].iter().all(|v| v.is_finite())
+            || self.vel.dot(self.vel) <= 1e-8 {
+            return false;
+        }
+        self.kind = ProjectileKind::PlayerArrow;
+        self.vel = self.vel * -0.10;
+        self.damage = 1.0;
+        self.recoverable = false;
+        self.age = 0.0;
+        self.lifetime = 1.0;
+        true
+    }
+
     pub(crate) fn gravity(self) -> f32 {
         match self.kind {
             ProjectileKind::Eye => -4.0,
