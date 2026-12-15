@@ -1733,6 +1733,10 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
     ib!("tabuas de pinheiro", "block/spruce_planks", "block/spruce_planks"),
     it!("grama alta", "block/short_grass", TINT_GRASS),
     i!("flor", "block/poppy"),
+    i!("sementes de abobora", "item/pumpkin_seeds"),
+    ib!("abobora", "block/pumpkin_side", "block/pumpkin_top"),
+    ib!("abobora esculpida", "block/carved_pumpkin", "block/pumpkin_top"),
+    ib!("lanterna de abobora", "block/jack_o_lantern", "block/pumpkin_top"),
     ib!("melancia", "block/melon_side", "block/melon_top"),
     ib!("farol", "block/beacon", "block/beacon"),
     ib!("composteira", "block/composter_side", "block/composter_top"),
@@ -2281,6 +2285,11 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
         (tex::TILE_LADDER, "block/ladder"),
         (tex::TILE_COD_BUCKET, "item/cod_bucket"),
         (tex::TILE_DARK_OAK_LOG_TOP, "block/dark_oak_log_top"),
+        (tex::TILE_PUMPKIN_SIDE, "block/pumpkin_side"),
+        (tex::TILE_PUMPKIN_TOP, "block/pumpkin_top"),
+        (tex::TILE_CARVED_PUMPKIN_FACE, "block/carved_pumpkin"),
+        (tex::TILE_JACK_FACE, "block/jack_o_lantern"),
+        (tex::TILE_PUMPKIN_SEEDS, "item/pumpkin_seeds"),
     ] {
         if let Some(image) = build_spec_image(&source, &[path], None, None, None, &mut report.warnings) {
             tiles.insert(tile, image.scaled_nearest(tex::TILE_SIZE, tex::TILE_SIZE));
@@ -2290,6 +2299,12 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
         Some(TINT_FOLIAGE), None, None, &mut report.warnings)
     {
         tiles.insert(tex::TILE_DARK_OAK_LEAVES, image.scaled_nearest(tex::TILE_SIZE, tex::TILE_SIZE));
+    }
+    if let Some(image) = build_spec_image(&source,&["block/pumpkin_stem"],Some(TINT_FOLIAGE),None,None,&mut report.warnings) {
+        let image=image.scaled_nearest(tex::TILE_SIZE,tex::TILE_SIZE);
+        for tile in tex::TILE_PUMPKIN_STEM_0..=tex::TILE_PUMPKIN_STEM_LAST {
+            tiles.insert(tile,image.clone());
+        }
     }
     // As folhas Java começam com a agulha para baixo; a nossa
     // começa para cima. Carregue a série inteira ou preserve o

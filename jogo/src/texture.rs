@@ -404,7 +404,14 @@ pub const TILE_CAMPFIRE_UNLIT: u16 = TILE_CAMPFIRE_LIT + 1;
 pub const TILE_COD_BUCKET: u16 = TILE_CAMPFIRE_UNLIT + 1;
 pub const TILE_DARK_OAK_LOG_TOP: u16 = TILE_COD_BUCKET + 1;
 pub const TILE_DARK_OAK_LEAVES: u16 = TILE_DARK_OAK_LOG_TOP + 1;
-pub const ATLAS_LAYERS: u32 = TILE_DARK_OAK_LEAVES as u32 + 1;
+pub const TILE_PUMPKIN_STEM_0: u16 = TILE_DARK_OAK_LEAVES + 1;
+pub const TILE_PUMPKIN_STEM_LAST: u16 = TILE_PUMPKIN_STEM_0 + 3;
+pub const TILE_PUMPKIN_SIDE: u16 = TILE_PUMPKIN_STEM_LAST + 1;
+pub const TILE_PUMPKIN_TOP: u16 = TILE_PUMPKIN_SIDE + 1;
+pub const TILE_CARVED_PUMPKIN_FACE: u16 = TILE_PUMPKIN_TOP + 1;
+pub const TILE_JACK_FACE: u16 = TILE_CARVED_PUMPKIN_FACE + 1;
+pub const TILE_PUMPKIN_SEEDS: u16 = TILE_JACK_FACE + 1;
+pub const ATLAS_LAYERS: u32 = TILE_PUMPKIN_SEEDS as u32 + 1;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -3643,6 +3650,33 @@ fn pixel32(tile_real: u16, seed: u16, x: i32, y: i32) -> [u8; 4] {
                 [0, 0, 0, 0]
             }
         }
+        TILE_PUMPKIN_STEM_0..=TILE_PUMPKIN_STEM_LAST => crop_pixel(tile,x,y,
+            (tile_real-TILE_PUMPKIN_STEM_0) as i32,[0.41,0.60,0.23],[0.56,0.68,0.30]),
+        TILE_PUMPKIN_SIDE | TILE_CARVED_PUMPKIN_FACE | TILE_JACK_FACE => {
+            let (px,py)=(x/2,y/2);
+            let eye = (4..=7).contains(&py) && matches!(px, 3..=5 | 10..=12)
+                && (py>=6 || px==4 || px==11);
+            let teeth = (10..=12).contains(&py) && (3..=12).contains(&px)
+                && (py==11 || (px!=5 && px!=10));
+            let nose=(8..=9).contains(&py)&&(7..=8).contains(&px);
+            if tile_real!=TILE_PUMPKIN_SIDE && (eye||teeth||nose) {
+                if tile_real==TILE_JACK_FACE {[255,221,120,255]}else{[49,22,9,255]}
+            } else {
+                let ridge=if matches!(px,0|3|7|11|15){0.72}else{0.97};
+                shade([0.86,0.46,0.11],ridge+rand(tile,x,y,714)*0.11)
+            }
+        }
+        TILE_PUMPKIN_TOP => {
+            let (dx,dz)=((x-15).abs(),(y-15).abs());
+            if dx<=2 && dz<=4 {shade([0.30,0.33,0.14],0.85+rand(tile,x,y,715)*0.18)}
+            else {shade([0.81,0.43,0.09],0.85+((dx+dz)%5) as f32*0.05)}
+        }
+        TILE_PUMPKIN_SEEDS => {
+            let (px,py)=(x/2,y/2);
+            if [(4,5),(11,6),(7,10),(10,12)].into_iter().any(|(a,b)|(a-px).abs()+2*(b-py).abs()<=2) {
+                shade([0.73,0.66,0.38],0.86+rand(tile,x,y,716)*0.19)
+            }else{[0;4]}
+        }
         TILE_DARK_OAK_LOG_TOP => rgba(log_top_color(tile, x, y, rgb(0x59, 0x3c, 0x24), rgb(0x72, 0x50, 0x2e), rgb(0x85, 0x60, 0x3a), rgb(0x30, 0x22, 0x15)), 255),
         TILE_DARK_OAK_LEAVES => leaves_pixel(tile, x, y, rgb(0x20, 0x35, 0x19), rgb(0x34, 0x4f, 0x24), rgb(0x4a, 0x64, 0x32), 0.48),
         TILE_DARK_OAK_LOG_SIDE => rgba(bark_color(tile, x, y, rgb(0x2e, 0x20, 0x12), rgb(0x45, 0x32, 0x1e), rgb(0x5c, 0x44, 0x2a)), 255),
@@ -4148,7 +4182,7 @@ pub fn generate_atlas() -> Vec<u8> {
             out.extend_from_slice(&px);
         }
     }
-    for tile in [TILE_DARK_OAK_LOG_TOP, TILE_DARK_OAK_LEAVES] {
+    for tile in TILE_DARK_OAK_LOG_TOP..=TILE_PUMPKIN_SEEDS {
         for y in 0..TILE_SIZE as i32 {
             for x in 0..TILE_SIZE as i32 {
                 let design = pixel32(tile, tile, x / 2, y / 2);
