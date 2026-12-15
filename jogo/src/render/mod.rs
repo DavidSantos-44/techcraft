@@ -5495,6 +5495,62 @@ impl App {
         self.drops.push(drop);
     }
 
+    fn drop_key(&mut self) {
+        if !self.ui_open {
+            let all = drop_stack_pressed(self.mod_keys());
+            self.drop_selected(all);
+            return;
+        }
+        // Com pilha no cursor, Q não atua em outro slot. Nunca recai
+        // no slot selecionado da hotbar enquanto um menu está aberto.
+        if self.cursor_stack.is_some() {
+            return;
+        }
+        let all = sneak_pressed(self.mod_keys());
+        let stack = if let Some(pos) = self.chest_open {
+            let Some(view) = world_chest_view(&self.world, pos) else { return };
+            let layout = chest_layout_sized(self.aspect(), view.len() > 27);
+            match chest_hit_test(&layout, self.mouse_ndc) {
+                Some(ChestHit::Chest(slot)) => {
+                    let Some((half, local_slot)) = view.locate(slot) else { return };
+                    let stack = self.chests.get_mut(&half)
+                        .and_then(|chest| take_for_drop(&mut chest.slots[local_slot], all));
+                    if stack.is_some() {
+                        self.redstone.notify_chest_inventory(&self.world, half);
+                    }
+                    stack
+                }
+                Some(ChestHit::Inventory(slot)) => take_for_drop(
+                    &mut self.survival.inventory.slots[slot], all,
+                ),
+                None => None,
+            }
+        } else {
+            if self.creative_inventory_open()
+                || self.trade_open.is_some() || self.terminal_open.is_some()
+                || self.cpu_open.is_some() || self.enchant_open.is_some()
+                || self.anvil_open.is_some() || self.machine_open.is_some()
+                || self.brewing_open.is_some() || self.furnace_open.is_some()
+            {
+                return;
+            }
+            let layout = inventory_layout(
+                self.aspect(), self.craft_grid.width, self.craft_grid.height,
+            );
+            match inventory_hit_test(&layout, self.mouse_ndc) {
+                Some(UiHit::Inventory(slot)) => take_for_drop(
+                    &mut self.survival.inventory.slots[slot], all,
+                ),
+                Some(UiHit::Craft(cell)) => take_for_drop(&mut self.craft_grid.cells[cell], all),
+                // Resultado virtual não pode ser descartado sem efetuar receita.
+                Some(UiHit::Output) | None => None,
+            }
+        };
+        if let Some(stack) = stack {
+            self.drop_stack(stack, 4.0);
+        }
+    }
+
     fn drop_selected(&mut self, all: bool) {
         let slot = self.survival.inventory.selected;
         let Some(stack) = self.survival.inventory.slots[slot] else { return };
@@ -9759,10 +9815,7 @@ impl ApplicationHandler for App {
                                     }
                                 }
                                 KeyCode::KeyG => self.toggle_mode(),
-                                KeyCode::KeyQ => {
-                                    let all = drop_stack_pressed(self.mod_keys());
-                                    self.drop_selected(all);
-                                }
+                                KeyCode::KeyQ => self.drop_key(),
                                 KeyCode::KeyR => {
                                     if self.grabbed && !self.ui_open && !self.bow_draw.is_drawing() && self.drink.is_none() {
                                         self.eating.begin(&self.survival, &self.items);
@@ -11479,6 +11532,106 @@ mod tests_forno_shift {
         assert_eq!(app.cursor_stack,slot(&app,ITEM_COAL,4));
         assert!(app.furnaces[&POS].fuel.is_none());
         assert_eq!(xp(&app),3);
+    }
+
+}
+
+fn take_for_drop(slot: &mut Option<ItemStack>, all: bool) -> Option<ItemStack> {
+    let stack = (*slot)?;
+    if all || stack.count == 1 {
+        return slot.take();
+    }
+    *slot = Some(ItemStack { count: stack.count - 1, ..stack });
+    Some(ItemStack { count: 1, ..stack })
+}
+
+#[cfg(test)]
+mod tests_q_estoque {
+    use super::*;
+    use crate::item::{ITEM_LOG, ITEM_STONE};
+    fn mouse_in((x0,y0,x1,y1): (f32,f32,f32,f32)) -> (f32,f32) {
+        ((x0+x1)*0.5,(y0+y1)*0.5)
+    }
+
+    #[test]
+    fn q_inventario_larga_item_apontado_em_vez_do_selecionado() {
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.survival=SurvivalState::new();
+        app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items, ITEM_LOG, 5));
+        app.survival.inventory.slots[10]=Some(ItemStack::new(&app.items, ITEM_STONE, 4));
+        app.open_ui(2,2);
+        app.mouse_ndc=mouse_in(inventory_layout(app.aspect(),2,2).inventory[10]);
+        app.drop_key();
+        assert_eq!(app.survival.inventory.slots[0].unwrap().count,5);
+        assert_eq!(app.survival.inventory.slots[10].unwrap().count,3);
+        assert_eq!(app.drops.len(),1);
+        assert_eq!(app.drops[0].stack.item,ITEM_STONE);
+        assert_eq!(app.drops[0].stack.count,1);
+    }
+    #[test]
+    fn q_bau_duplo_atua_na_metade_correspondente_e_ctrl_larga_pilha() {
+        use crate::storage::{chest_block, ChestHalf, ChestPose};
+        use crate::item::ItemName;
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.survival=SurvivalState::new();
+        app.world=World::new(42);
+        let a=IVec3::new(15,81,8);
+        let b=IVec3::new(16,81,8);
+        let facing=ChestFacing::North;
+        app.world.set_block_quiet(a,chest_block(ChestPose{facing,half:ChestHalf::Left}));
+        app.world.set_block_quiet(b,chest_block(ChestPose{facing,half:ChestHalf::Right}));
+        app.player=Player::new(Vec3::new(16.5,80.0,11.5));
+        let hot=ItemStack::new(&app.items,ITEM_LOG,5);
+        let stored=ItemStack { name:ItemName::new("Amostra"), ..ItemStack::new(&app.items,ITEM_STONE,4) };
+        app.survival.inventory.slots[0]=Some(hot);
+        app.chests.entry(a).or_default().slots[0]=Some(hot);
+        app.chests.entry(b).or_default().slots[0]=Some(stored);
+        app.use_right(true);
+        assert_eq!(app.chest_open,Some(b));
+        assert!(app.ui_open);
+        let layout=chest_layout_sized(app.aspect(),true);
+        app.mouse_ndc=mouse_in(layout.chest[27]);
+        app.keys.insert(KeyCode::ControlLeft);
+        app.drop_key();
+        app.drop_key();
+        assert!(app.chests[&b].slots[0].is_none());
+        assert_eq!(app.chests[&a].slots[0],Some(hot));
+        assert_eq!(app.survival.inventory.slots[0],Some(hot));
+        assert_eq!(app.drops.len(),1);
+        assert_eq!(app.drops[0].stack,stored);
+    }
+
+    #[test]
+    fn q_respeita_cursor_slot_vazio_grade_e_mantem_shift_q_fora_da_ui() {
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.survival=SurvivalState::new();
+        let log=ItemStack::new(&app.items,ITEM_LOG,5);
+        let stone=ItemStack::new(&app.items,ITEM_STONE,4);
+        app.survival.inventory.slots[0]=Some(log);
+        app.open_ui(3,3);
+        app.craft_grid.cells[0]=Some(stone);
+        let layout=inventory_layout(app.aspect(),3,3);
+        app.mouse_ndc=mouse_in(layout.craft[0]);
+        app.cursor_stack=Some(log);
+        app.drop_key();
+        assert_eq!(app.craft_grid.cells[0],Some(stone));
+        assert_eq!(app.cursor_stack,Some(log));
+        app.cursor_stack=None;
+        for ndc in [mouse_in(layout.inventory[10]),mouse_in(layout.output),(2.0,2.0)] {
+            app.mouse_ndc=ndc;
+            app.drop_key();
+        }
+        assert!(app.drops.is_empty());
+        app.mouse_ndc=mouse_in(layout.craft[0]);
+        app.drop_key();
+        assert_eq!(app.craft_grid.cells[0],Some(ItemStack{count:3,..stone}));
+        assert_eq!(app.drops[0].stack,ItemStack{count:1,..stone});
+        app.close_ui();
+        app.keys.insert(KeyCode::ShiftLeft);
+        app.drop_key();
+        assert!(app.survival.inventory.slots[0].is_none());
+        assert_eq!(app.drops.len(),2);
+        assert_eq!(app.drops[1].stack,log);
     }
 
 }
