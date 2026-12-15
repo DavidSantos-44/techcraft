@@ -354,27 +354,31 @@ impl SurvivalState {
         applied
     }
 
-    /// Come a comida do slot selecionado, se houver e a fome não estiver
-    /// cheia. Devolve true se comeu.
+    /// Elegibilidade do consumo normal no Survival. A maçã dourada
+    /// e a fruta do coro preservam o uso com fome cheia.
+    pub fn can_eat_selected(&self, registry: &ItemRegistry) -> bool {
+        if self.mode.is_creative() || self.is_dead() {
+            return false;
+        }
+        let Some(stack) = self.inventory.slots.get(self.inventory.selected).copied().flatten() else {
+            return false;
+        };
+        stack.count > 0 && registry.get(stack.item).is_some_and(|d| d.food.is_some())
+            && (self.hunger < MAX_HUNGER || matches!(stack.item, crate::item::ITEM_GOLDEN_APPLE | crate::item::ITEM_CHORUS_FRUIT))
+            && (registry.food_remainder(stack.item).is_none() || stack.count == 1)
+    }
+
+    /// Aplica o consumo já confirmado. A cadência e a interrupção
+    /// pelo botão são responsabilidade de `eating::EatingUse`.
     pub fn eat_selected(&mut self, registry: &ItemRegistry) -> bool {
-        if self.mode.is_creative() {
+        if !self.can_eat_selected(registry) {
             return false;
         }
         let Some(stack) = self.inventory.held() else { return false };
-        let Some(food) = registry.get(stack.item).and_then(|d| d.food) else {
-            return false;
-        };
-        if self.hunger >= MAX_HUNGER {
-            return false;
-        }
+        let Some(food) = registry.get(stack.item).and_then(|d| d.food) else { return false };
         let slot = self.inventory.selected;
         if let Some(container) = registry.food_remainder(stack.item) {
             // Encaixa na mesma vaga do ensopado, até com 36 slots cheios.
-            // Pilha de recipiente único empilhada em save inválido não
-            // é consumida/sobrescrita silenciosamente.
-            if stack.count != 1 {
-                return false;
-            }
             self.inventory.slots[slot] = Some(ItemStack::new(registry, container, 1));
         } else if !self.inventory.consume_from(slot, 1) {
             return false;

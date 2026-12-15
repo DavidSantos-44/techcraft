@@ -442,6 +442,7 @@ impl App {
 impl App {
     pub(super) fn goto(&mut self, screen: ShellScreen) {
         self.bow_draw.cancel();
+        self.eating.cancel();
         self.screen = screen;
         self.confirm_delete = false;
         let aspect = self

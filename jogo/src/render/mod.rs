@@ -1903,6 +1903,7 @@ struct App {
     mouse_left: bool,
     mouse_right: bool,
     bow_draw: crate::bow::BowDraw,
+    eating: crate::eating::EatingUse,
     place_timer: f32,
     break_cooldown: f32,
     /// Tela aberta: inventário (2x2), bancada (3x3) ou fornalha.
@@ -2115,6 +2116,7 @@ impl App {
             mouse_left: false,
             mouse_right: false,
             bow_draw: crate::bow::BowDraw::default(),
+            eating: crate::eating::EatingUse::default(),
             place_timer: 0.0,
             break_cooldown: 0.0,
             ui_open: false,
@@ -2499,6 +2501,7 @@ impl App {
     fn set_grab(&mut self, grab: bool) {
         if !grab {
             self.bow_draw.cancel();
+            self.eating.cancel();
             self.mouse_right = false;
         }
         if let Some(gfx) = &self.gfx {
@@ -2519,6 +2522,7 @@ impl App {
     fn select_hotbar(&mut self, index: usize) {
         if index != self.survival.inventory.selected {
             self.bow_draw.cancel();
+            self.eating.cancel();
         }
         self.survival.inventory.set_selected(index);
     }
@@ -4400,32 +4404,36 @@ impl App {
         if initial_click && self.use_potion() {
             return;
         }
-        // Fruta do coro: comer teleporta para um lugar válido perto
-        // (clássico contido; no criativo teleporta sem consumir).
-        if initial_click && self.held_stack().map(|st| st.item) == Some(ITEM_CHORUS_FRUIT) {
-            let ate = self.survival.mode.is_creative() || self.survival.eat_selected(&self.items);
-            if ate {
+        if initial_click && self.drink.is_none() {
+            self.eating.begin(&self.survival, &self.items);
+        }
+    }
+
+    fn tick_eating(&mut self, dt: f32) {
+        let held = (self.mouse_right || self.keys.contains(&KeyCode::KeyR))
+            && self.grabbed && !self.ui_open && self.drink.is_none();
+        let before = self.eating.progress();
+        let completion = self.eating.advance(dt, held, &mut self.survival, &self.items);
+        if let Some(completion) = completion {
+            self.audio.play(Sound::Eat, 0.8);
+            if completion.item == ITEM_CHORUS_FRUIT {
                 self.chorus_counter += 1;
                 let seed = self.base_seed ^ self.chorus_counter.wrapping_mul(0xC040_5001);
-                match chorus_teleport_target(&self.world, self.player.pos, seed) {
-                    Some(dest) => {
-                        self.player.pos = dest;
-                        self.player.vel = Vec3::ZERO;
-                        self.fall_peak_y = dest.y;
-                        println!("Fruta do coro: teleportou.");
-                    }
-                    None => println!("Fruta do coro: nenhum lugar seguro perto para teleportar."),
+                if let Some(dest) = chorus_teleport_target(&self.world, self.player.pos, seed) {
+                    self.player.pos = dest;
+                    self.player.vel = Vec3::ZERO;
+                    self.fall_peak_y = dest.y;
                 }
-            } else {
-                println!("Barriga cheia: a fruta do coro so teleporta ao comer.");
+            } else if completion.consumed && self.held_stack().is_some_and(|s| s.item == completion.item) {
+                // Manter o botão repete só o mesmo alimento que ainda
+                // estiver na mão; a tigela devolvida não vira comida.
+                self.eating.begin(&self.survival, &self.items);
             }
-            return;
-        }
-        // Sem bloco para colocar: tenta comer o item da mão (só no
-        // clique inicial, para não devorar a pilha segurando o botão).
-        if initial_click && self.survival.eat_selected(&self.items) {
-            self.audio.play(Sound::Eat, 0.9);
-            println!("Comeu. Fome: {:.0}/20", self.survival.hunger);
+        } else {
+            let after = self.eating.progress();
+            if (before < 0.35 && after >= 0.35) || (before < 0.67 && after >= 0.67) {
+                self.audio.play(Sound::Eat, 0.45);
+            }
         }
     }
 
@@ -5746,6 +5754,8 @@ impl App {
     }
 
     fn toggle_mode(&mut self) {
+        self.eating.cancel();
+        self.bow_draw.cancel();
         self.survival.mode = self.survival.mode.toggle();
         self.jump_double_tap.reset();
         self.creative_search_focused = false;
@@ -5806,6 +5816,7 @@ impl App {
             return;
         }
         self.bow_draw.cancel();
+        self.eating.cancel();
         let from = self.world.dimension;
         // Garante o destino e guarda o estado atual como inativo dele:
         // troca campo a campo com o estado do destino e renomeia esse
@@ -6441,6 +6452,7 @@ impl App {
 
     fn load_save_from(&mut self, path: &Path) -> Result<(), String> {
         self.bow_draw.cancel();
+        self.eating.cancel();
         match save::load_game(path) {
             Ok(loaded) => {
                 // A tela em aberto pertence à sessão anterior, não ao
@@ -6547,7 +6559,9 @@ impl App {
         } else {
             self.bow_draw.cancel();
         }
+        self.tick_eating(dt);
         let drawing_bow = self.bow_draw.is_drawing();
+        let using_held = drawing_bow || self.eating.is_active();
         let (sy, cy) = self.player.yaw.sin_cos();
         let forward = Vec3::new(-sy, 0.0, -cy);
         let right = Vec3::new(cy, 0.0, -sy);
@@ -6573,7 +6587,7 @@ impl App {
         let down = sneak_key;
         self.player.sneaking = sneak_key;
         self.player.sprinting = !self.ui_open
-            && !drawing_bow
+            && !using_held
             && !sneak_key
             && sprint_pressed(self.mod_keys())
             && wish != Vec3::ZERO
@@ -6626,7 +6640,7 @@ impl App {
         let pre_vel_y = self.player.vel.y;
         // Efeitos de poção no corpo: velocidade/lentidão e salto.
         self.player.speed_multiplier = self.survival.effects.speed_multiplier()
-            * if drawing_bow && !self.player.flying && !self.player.gliding { crate::bow::DRAW_MOVE_FACTOR } else { 1.0 };
+            * if using_held && !self.player.flying && !self.player.gliding { crate::bow::DRAW_MOVE_FACTOR } else { 1.0 };
         self.player.jump_bonus = self.survival.effects.jump_bonus();
         self.player.update(&self.world, wish, jump, down, dt);
         let moved = self.player.pos - before;
@@ -7295,7 +7309,7 @@ impl App {
 
         self.break_tick(dt);
         // Colocar repetindo enquanto segura o botão direito.
-        if self.mouse_right && self.grabbed && !self.ui_open && !drawing_bow {
+        if self.mouse_right && self.grabbed && !self.ui_open && !using_held {
             self.place_timer -= dt;
             if self.place_timer <= 0.0 {
                 self.place_timer = 0.25;
@@ -7821,6 +7835,9 @@ impl App {
         let (offset, rot) = self.viewmodel.transform();
         let bow_raise = if self.bow_draw.is_drawing() {
             0.10 + self.bow_draw.progress() * 0.12
+        } else if self.eating.is_active() {
+            let frac = self.eating.progress();
+            0.10 + 0.13 * (frac * 8.0).sin().abs()
         } else {
             0.0
         };
@@ -9068,9 +9085,8 @@ impl ApplicationHandler for App {
                                     self.drop_selected(all);
                                 }
                                 KeyCode::KeyR => {
-                                    if self.survival.eat_selected(&self.items) {
-                                        self.audio.play(Sound::Eat, 0.9);
-                                        println!("Comeu. Fome: {:.0}/20", self.survival.hunger);
+                                    if self.grabbed && !self.ui_open && !self.bow_draw.is_drawing() && self.drink.is_none() {
+                                        self.eating.begin(&self.survival, &self.items);
                                     }
                                 }
                                 KeyCode::KeyF => {
@@ -9153,6 +9169,9 @@ impl ApplicationHandler for App {
                         }
                         ElementState::Released => {
                             self.keys.remove(&code);
+                            if code == KeyCode::KeyR && !self.mouse_right {
+                                self.eating.cancel();
+                            }
                         }
                     }
                 }
@@ -9232,6 +9251,9 @@ impl ApplicationHandler for App {
                     }
                     MouseButton::Right => {
                         let was_held = std::mem::replace(&mut self.mouse_right, false);
+                        if !self.keys.contains(&KeyCode::KeyR) {
+                            self.eating.cancel();
+                        }
                         if was_held && self.screen == ShellScreen::Playing && self.grabbed
                             && !self.ui_open && !self.survival.is_dead()
                         {
@@ -10020,6 +10042,8 @@ impl ApplicationHandler for App {
                         }
                         let use_progress = if self.bow_draw.is_drawing() {
                             Some((self.bow_draw.progress(), [0.98, 0.75, 0.42, 1.0]))
+                        } else if self.eating.is_active() {
+                            Some((self.eating.progress(), [0.90, 0.61, 0.27, 1.0]))
                         } else {
                             self.drink.map(|(_, _, remaining)| {
                                 ((1.0 - remaining / DRINK_SECS).clamp(0.0, 1.0), [0.72, 0.42, 0.98, 1.0])
