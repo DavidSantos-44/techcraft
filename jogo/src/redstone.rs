@@ -1,14 +1,14 @@
 //! Redstone básico contido: pó que propaga 0–15 com queda por distância,
 //! fontes (tocha, alavanca, botão) e saídas (lâmpada e pistão que empurra
-//! 1 bloco) e repetidores direcionais. Sem comparador/observador ainda.
+//! até 12 blocos em linha) e repetidores direcionais. Sem comparador/observador ainda.
 //!
 //! Modelo simplificado e documentado, no espírito do clássico:
 //! - fonte ligada emite 15 para os 6 vizinhos;
 //! - fio recebe o maior entre fonte vizinha (15) e fio vizinho − 1,
 //!   inclusive fio um degrau acima/abaixo na diagonal (escadinha);
 //! - lâmpada/pistão ligam se algum vizinho emite > 0;
-//! - sem potência forte/fraca em bloco opaco e sem a tocha desligar por
-//!   bloco energizado (porta NOT) nesta fase — a tocha é fonte constante.
+//! - condução por um cubo opaco: repetidor é forte, pó é fraco;
+//! - sem face de fixação para alavanca/tocha nem porta NOT nesta fase.
 //!
 //! Atualização localizada por fila com orçamento por tick: editar um
 //! bloco enfileira ele e os vizinhos; cada posição recalcula a partir dos
@@ -22,7 +22,7 @@ use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use crate::block::{
     activator_rail_state, detector_rail_state, facing_offset, is_wire, piston_block, piston_info,
     powered_rail_state, rail_connection, rail_shape_at, wire_block, wire_power, BlockId, AIR,
-    BEDROCK, BUTTON_OFF, BUTTON_ON, FURNACE, LEVER_OFF, LEVER_ON, POWERED_RAIL_OFF,
+    BUTTON_OFF, BUTTON_ON, LEVER_OFF, LEVER_ON, POWERED_RAIL_OFF,
     POWERED_RAIL_ON, repeater_block, repeater_state, RepeaterState, REPEATER_FIRST, REDSTONE_LAMP_OFF, REDSTONE_LAMP_ON, REDSTONE_TORCH_ON, WATER,
 };
 use crate::chunk::{ChunkPos, CHUNK_SIZE, SECTIONS_PER_CHUNK, SECTION_HEIGHT};
@@ -68,6 +68,7 @@ fn repeater_input(world: &World, pos: IVec3, state: RepeaterState) -> bool {
     let source = IVec3::new(pos.x - dx, pos.y, pos.z - dz);
     let id = world.get_block(source);
     is_source_on(id) || wire_power(id).unwrap_or(0) > 0 || repeater_outputs_to(id, source, pos)
+        || conductor(world, id) && solid_power(world, source, true) > 0
 }
 
 /// Mesmo teste de lock para mundo vivo e captura de malha.
@@ -85,6 +86,60 @@ pub fn repeater_locked(world: &World, pos: IVec3) -> bool {
     repeater_locked_at(|p| world.get_block(p), pos)
 }
 
+fn conductor(world: &World, id: BlockId) -> bool {
+    let def = world.registry.get(id);
+    def.solid && def.opaque && crate::block::is_full_cube(id) && !can_read_redstone(id)
+}
+
+fn connected_wire_side(world: &World, pos: IVec3, facing: u8) -> bool {
+    let (dx, dz) = facing_offset(facing);
+    let id = world.get_block(IVec3::new(pos.x + dx, pos.y, pos.z + dz));
+    if let Some(rep) = repeater_state(id) {
+        return rep.facing / 2 == facing / 2;
+    }
+    is_wire(id) || matches!(id, LEVER_OFF | LEVER_ON | BUTTON_OFF | BUTTON_ON |
+        REDSTONE_TORCH_ON | crate::block::REDSTONE_TORCH_OFF)
+        || detector_rail_state(id).is_some()
+}
+
+fn wire_feeds_conductor(world: &World, source: IVec3, solid: IVec3) -> bool {
+    if source.y != solid.y {
+        return source.y == solid.y + 1;
+    }
+    let side = match (solid.x - source.x, solid.z - source.z) {
+        (0,-1) => 0, (0,1) => 1, (1,0) => 2, (-1,0) => 3, _ => return false,
+    };
+    // O pó isolado usa a cruz padrão. A linha reta completa sua ponta
+    // oposta; se há ligação perpendicular, exige braço explícito aqui.
+    connected_wire_side(world, source, side)
+        || !(connected_wire_side(world, source, side ^ 2)
+            || connected_wire_side(world, source, side ^ 3))
+}
+
+fn solid_power(world: &World, pos: IVec3, allow_weak: bool) -> u8 {
+    let mut best = 0;
+    for (dx, dy, dz) in NEIGHBORS {
+        if dy != 0 && (!allow_weak || dy < 0) { continue; }
+        let n = IVec3::new(pos.x + dx, pos.y + dy, pos.z + dz);
+        let id = world.get_block(n);
+        if repeater_outputs_to(id, n, pos) { return 15; }
+        if allow_weak {
+            if let Some(power) = wire_power(id).filter(|&power| power > best) {
+                if wire_feeds_conductor(world, n, pos) {
+                    best = power;
+                }
+            }
+        }
+    }
+    best
+}
+
+fn can_read_redstone(id: BlockId) -> bool {
+    is_wire(id) || repeater_state(id).is_some() || powered_rail_state(id).is_some()
+        || activator_rail_state(id).is_some() || piston_info(id).is_some()
+        || matches!(id, REDSTONE_LAMP_OFF | REDSTONE_LAMP_ON)
+}
+
 /// Sinal que uma posição recebe dos vizinhos (0–15): maior fonte/fio
 /// adjacente. É o que lâmpada e pistão enxergam.
 pub fn power_at(world: &World, pos: IVec3) -> u8 {
@@ -97,6 +152,9 @@ pub fn power_at(world: &World, pos: IVec3) -> u8 {
         }
         if let Some(p) = wire_power(id) {
             best = best.max(p);
+        } else if conductor(world, id) {
+            best = best.max(solid_power(world, n, true));
+            if best == 15 { break; }
         }
     }
     best
@@ -146,6 +204,8 @@ fn wire_target_power(world: &World, pos: IVec3) -> u8 {
         }
         if let Some(p) = wire_power(id) {
             best = best.max(p.saturating_sub(1));
+        } else if conductor(world, id) && solid_power(world, n, false) > 0 {
+            return 15;
         }
     }
     // Degrau: fio um bloco acima/abaixo e um para o lado propaga igual,
@@ -168,24 +228,47 @@ fn wire_target_power(world: &World, pos: IVec3) -> u8 {
     best
 }
 
-/// Bloco que o pistão consegue empurrar: cubo cheio comum. Bedrock,
-/// baú/fornalha/máquina tech (têm conteúdo/estado), cama/porta/fio e
-/// o próprio pistão não são empurrados nesta fase.
-fn pushable(world: &World, pos: IVec3) -> bool {
-    let id = world.get_block(pos);
-    if id.is_air() || id == WATER {
-        return true; // nada para empurrar
+pub const PISTON_PUSH_LIMIT: usize = 12;
+
+/// Somente estado íntegro no BlockId. Ausência da lista bloqueia,
+/// incluindo qualquer inventário/tile entity, bloco composto ou tech.
+fn piston_movable(id: BlockId) -> bool {
+    use crate::block as b;
+    b::is_log(id) || b::is_leaves(id)
+        || (b::COAL_ORE.0..=b::DIAMOND_ORE.0).contains(&id.0)
+        || (b::EMERALD_ORE.0..=b::DEEPSLATE_EMERALD_ORE.0).contains(&id.0)
+        || matches!(id, b::GRASS | b::DIRT | b::STONE | b::SAND | b::GRAVEL
+            | b::PLANKS | b::GLASS | b::COBBLESTONE | b::DEEPSLATE | b::SMOOTH_STONE
+            | b::WOOL | b::WOOD_SLAB_DOUBLE | b::STONE_SLAB_DOUBLE
+            | b::NETHERRACK | b::QUARTZ_ORE | b::GLOWSTONE | b::SOUL_SAND | b::MAGMA
+            | b::CRIMSON_STEM | b::CRIMSON_LEAVES | b::QUARTZ_BLOCK
+            | b::STONE_BRICKS | b::VOID_STONE | b::INFERNAL_BRICKS | b::SNOW_BLOCK
+            | b::ICE | b::SANDSTONE | b::MOSSY_COBBLESTONE | b::SPRUCE_PLANKS
+            | b::GOLD_BLOCK | b::DIAMOND_BLOCK | b::EMERALD_BLOCK | b::PUMPKIN
+            | b::MELON_BLOCK | b::CRAFTING_TABLE)
+}
+
+fn piston_cell(base: IVec3, facing: u8, distance: usize) -> IVec3 {
+    let (dx,dz) = facing_offset(facing);
+    IVec3::new(base.x + dx * distance as i32, base.y, base.z + dz * distance as i32)
+}
+
+// Erro carrega o comprimento já examinado, incluindo o obstáculo.
+fn piston_plan(world: &World, base: IVec3, facing: u8)
+    -> Result<([BlockId; PISTON_PUSH_LIMIT], usize), usize>
+{
+    let mut blocks = [AIR; PISTON_PUSH_LIMIT];
+    for distance in 1..=PISTON_PUSH_LIMIT+1 {
+        let pos = piston_cell(base, facing, distance);
+        if !world.is_resident(pos) { return Err(distance); }
+        let id = world.get_block(pos);
+        // Mesma água-fonte substituível do pistão anterior. Não movemos
+        // armazenamento, lava, nem células de corrente como se fossem cubos.
+        if id == AIR || id == WATER { return Ok((blocks, distance-1)); }
+        if distance > PISTON_PUSH_LIMIT || !piston_movable(id) { return Err(distance); }
+        blocks[distance-1] = id;
     }
-    if id == BEDROCK || crate::block::is_chest(id) || id == FURNACE || crate::block::is_machine(id) {
-        return false;
-    }
-    if piston_info(id).is_some() || is_wire(id) || crate::block::is_bed(id) {
-        return false;
-    }
-    if crate::block::door_info(id).is_some() {
-        return false;
-    }
-    crate::block::is_full_cube(id) && world.registry.get(id).solid
+    unreachable!()
 }
 
 #[derive(Debug)]
@@ -203,6 +286,9 @@ pub struct Redstone {
     repeater_clock: f64,
     repeater_deadlines: BTreeSet<Deadline>,
     repeater_timers: HashMap<IVec3, (u64, BlockId)>,
+    piston_blocked: HashMap<IVec3, (u8, usize)>,
+    piston_waiting_on: HashMap<IVec3, Vec<IVec3>>,
+    piston_edits: Vec<IVec3>,
 }
 
 impl Default for Redstone {
@@ -226,6 +312,9 @@ impl Redstone {
             repeater_clock: 0.0,
             repeater_deadlines: BTreeSet::new(),
             repeater_timers: HashMap::new(),
+            piston_blocked: HashMap::new(),
+            piston_waiting_on: HashMap::new(),
+            piston_edits: Vec::new(),
         }
     }
 
@@ -250,6 +339,9 @@ impl Redstone {
     /// Avisa que algo mudou aqui: enfileira a posição, os vizinhos e as
     /// diagonais de degrau (fio em escadinha enxerga o outro lado).
     pub fn notify(&mut self, pos: IVec3) {
+        if let Some(waiting) = self.piston_waiting_on.get(&pos).cloned() {
+            for piston in waiting { self.enqueue(piston); }
+        }
         self.enqueue(pos);
         for (dx, dy, dz) in NEIGHBORS {
             self.enqueue(IVec3::new(pos.x + dx, pos.y + dy, pos.z + dz));
@@ -261,8 +353,35 @@ impl Redstone {
         }
     }
 
+    fn notify_solid_receivers(&mut self, world: &World, conductor_pos: IVec3, weak_only: bool) {
+        for (dx, dy, dz) in NEIGHBORS {
+            let receiver = IVec3::new(conductor_pos.x+dx, conductor_pos.y+dy, conductor_pos.z+dz);
+            let id = world.get_block(receiver);
+            if can_read_redstone(id) && (!weak_only || !is_wire(id)) {
+                self.enqueue(receiver);
+            }
+        }
+    }
+
+    fn notify_weak_wire_receivers(&mut self, world: &World, wire: IVec3) {
+        // Reavalia saída física mesmo se outra edição só mudou a direção
+        // do pó, mantendo a intensidade numérica intacta.
+        for (dx,dy,dz) in NEIGHBORS {
+            if dy > 0 { continue; }
+            let pos = IVec3::new(wire.x+dx, wire.y+dy, wire.z+dz);
+            if conductor(world, world.get_block(pos)) {
+                self.notify_solid_receivers(world, pos, true);
+            }
+        }
+    }
+
     /// Revalida uma borda quando a residência de um chunk muda.
     pub fn revalidate_powered_rails(&mut self, world: &World, center: ChunkPos) {
+        if world.chunk(center).is_none() && !self.piston_blocked.is_empty() {
+            let unloaded: Vec<_> = self.piston_blocked.keys().copied()
+                .filter(|p| ChunkPos::from_world(p.x,p.z)==center).collect();
+            for p in unloaded { self.clear_piston_watch(p); }
+        }
         for dz in -1..=1 {
             for dx in -1..=1 {
                 self.revalidate_powered_rail_chunk(world, center.offset(dx, dz), dx, dz);
@@ -285,8 +404,7 @@ impl Redstone {
             | (1u64 << (POWERED_RAIL_ON.0 % 64))
             | (1u64 << (crate::block::ACTIVATOR_RAIL_OFF.0 % 64))
             | (1u64 << (crate::block::ACTIVATOR_RAIL_ON.0 % 64));
-        let span = POWERED_RAIL_REACH as i32 + 1; // Inclua a fonte adjacente.
-        let window = |d| match d {
+        let window = |d,span| match d {
             -1 => (CHUNK_SIZE - span)..CHUNK_SIZE,
             1 => 0..span,
             _ => 0..CHUNK_SIZE,
@@ -294,17 +412,27 @@ impl Redstone {
         for section in 0..SECTIONS_PER_CHUNK {
             let summary = chunk.section_summary(section);
             let repeaters = 0xffff_ffffu64 << (REPEATER_FIRST.0 % 64);
+            let wires_and_devices = ((1u64 << 16) - 1) << (crate::block::REDSTONE_WIRE.0 % 64)
+                | ((1u64 << 14) - 1) << (REDSTONE_LAMP_OFF.0 % 64);
             if summary.id_mask[POWERED_RAIL_OFF.0 as usize / 64] & mask == 0
                 && summary.id_mask[REPEATER_FIRST.0 as usize / 64] & repeaters == 0
+                && summary.id_mask[crate::block::REDSTONE_WIRE.0 as usize / 64] & wires_and_devices == 0
             {
                 continue;
             }
+            let devices = summary.id_mask[crate::block::PISTON.0 as usize / 64]
+                & (((1u64 << 12) - 1) << (crate::block::PISTON.0 % 64));
+            let normal_span = POWERED_RAIL_REACH as i32 + 1;
+            let span = if devices != 0 { (PISTON_PUSH_LIMIT+1) as i32 } else { normal_span };
+            let narrow_x = window(dx,normal_span);
+            let narrow_z = window(dz,normal_span);
             let y0 = section as i32 * SECTION_HEIGHT;
             for y in y0..y0 + SECTION_HEIGHT {
-                for z in window(dz) {
-                    for x in window(dx) {
+                for z in window(dz,span) {
+                    for x in window(dx,span) {
                         let id = chunk.get(x, y, z);
-                        if powered_rail_state(id).is_some() || activator_rail_state(id).is_some() || repeater_state(id).is_some() {
+                        if can_read_redstone(id) && (piston_info(id).is_some()
+                            || narrow_x.contains(&x) && narrow_z.contains(&z)) {
                             self.enqueue(IVec3::new(
                                 pos.x * CHUNK_SIZE + x,
                                 y,
@@ -512,6 +640,7 @@ impl Redstone {
     /// (para a casca pedir remesh localizado).
     pub fn tick(&mut self, world: &mut World, dt: f32) -> Vec<IVec3> {
         let mut changed = Vec::new();
+        self.piston_edits.clear();
         self.tick_detector_timers(world, dt, &mut changed);
         let repeater_work = self.tick_repeaters(world, dt, &mut changed);
         // Botões vencidos desligam.
@@ -551,9 +680,64 @@ impl Redstone {
         changed
     }
 
+    /// Apenas eventos do pistão deste tick, para reavaliar fluido e apoio
+    /// sem avisar a cada estágio de intensidade de um fio.
+    pub fn piston_edits(&self) -> &[IVec3] { &self.piston_edits }
+
+    fn clear_piston_watch(&mut self, base: IVec3) {
+        if let Some((facing,len)) = self.piston_blocked.remove(&base) {
+            for distance in 1..=len {
+                let pos = piston_cell(base,facing,distance);
+                if let Some(watches) = self.piston_waiting_on.get_mut(&pos) {
+                    watches.retain(|&other| other != base);
+                    if watches.is_empty() { self.piston_waiting_on.remove(&pos); }
+                }
+            }
+        }
+    }
+
+    fn watch_piston(&mut self, base: IVec3, facing: u8, len: usize) {
+        if self.piston_blocked.get(&base)==Some(&(facing,len)) { return; }
+        self.clear_piston_watch(base);
+        self.piston_blocked.insert(base,(facing,len));
+        for distance in 1..=len {
+            self.piston_waiting_on.entry(piston_cell(base,facing,distance)).or_default().push(base);
+        }
+    }
+
+    fn apply_piston_edits(&mut self, world: &mut World, edits: &[(IVec3,BlockId)], changed: &mut Vec<IVec3>) {
+        let mut light_chunks = BTreeSet::new();
+        let start = changed.len();
+        for &(pos,id) in edits {
+            let old = world.set_block_quiet(pos,id);
+            if old==id { continue; }
+            changed.push(pos);
+            self.piston_edits.push(pos);
+            let before=world.registry.get(old);
+            let after=world.registry.get(id);
+            if (before.opaque,before.emission,before.light_attenuation)
+                != (after.opaque,after.emission,after.light_attenuation)
+            {
+                for cp in crate::meshing::affected_chunks(pos) {
+                    light_chunks.insert(cp);
+                    for (dx,dz) in [(1,0),(-1,0),(0,1),(0,-1)] {
+                        light_chunks.insert(cp.offset(dx,dz));
+                    }
+                }
+            }
+        }
+        if !light_chunks.is_empty() {
+            world.relight_positions(&light_chunks.into_iter().collect::<Vec<_>>());
+        }
+        for &pos in &changed[start..] { self.notify(pos); }
+    }
+
     /// Recalcula uma posição. True se algum bloco mudou.
     fn update_position(&mut self, world: &mut World, pos: IVec3, changed: &mut Vec<IVec3>) -> bool {
         let id = world.get_block(pos);
+        if !self.piston_blocked.is_empty() && piston_info(id).is_none() {
+            self.clear_piston_watch(pos);
+        }
         if let Some(state) = repeater_state(id) {
             if repeater_locked(world, pos) {
                 self.cancel_repeater(pos);
@@ -568,8 +752,20 @@ impl Redstone {
         // Fio: potência derivada dos vizinhos.
         if let Some(current) = wire_power(id) {
             let target = wire_target_power(world, pos);
+            if current > 0 || target > 0 {
+                self.notify_weak_wire_receivers(world, pos);
+            }
             if target != current {
-                world.set_block(pos, wire_block(target));
+                let next = wire_block(target);
+                let old_def = world.registry.get(id);
+                let new_def = world.registry.get(next);
+                if (old_def.opaque, old_def.emission, old_def.light_attenuation)
+                    == (new_def.opaque, new_def.emission, new_def.light_attenuation)
+                {
+                    world.set_block_quiet(pos, next);
+                } else {
+                    world.set_block(pos, next);
+                }
                 changed.push(pos);
                 return true;
             }
@@ -636,64 +832,50 @@ impl Redstone {
             }
             return false;
         }
-        // Pistão (base): estende empurrando 1 bloco, recolhe sem sinal.
+        // Pistão comum: linha atômica limitada, sem puxar ao recolher.
         if let Some((state, facing)) = piston_info(id) {
             if state == 2 {
-                // Cabeça órfã (base sumiu): some junto.
-                let (dx, dz) = facing_offset(facing);
-                let base = IVec3::new(pos.x - dx, pos.y, pos.z - dz);
-                match piston_info(world.get_block(base)) {
-                    Some((1, f)) if f == facing => return false,
-                    _ => {
-                        world.set_block(pos, AIR);
-                        changed.push(pos);
-                        return true;
-                    }
-                }
-            }
-            let powered = power_at(world, pos) > 0;
-            let (dx, dz) = facing_offset(facing);
-            let front = IVec3::new(pos.x + dx, pos.y, pos.z + dz);
-            if powered && state == 0 {
-                let beyond = IVec3::new(front.x + dx, front.y, front.z + dz);
-                let front_id = world.get_block(front);
-                let can_extend = if front_id.is_air() || front_id == WATER {
-                    true
-                } else {
-                    pushable(world, front)
-                        && (world.get_block(beyond).is_air() || world.get_block(beyond) == WATER)
-                };
-                if can_extend {
-                    if !front_id.is_air() && front_id != WATER {
-                        world.set_block(beyond, front_id);
-                        changed.push(beyond);
-                    }
-                    world.set_block(front, piston_block(2, facing));
-                    world.set_block(pos, piston_block(1, facing));
-                    changed.push(front);
-                    changed.push(pos);
-                    return true;
+                let (dx,dz)=facing_offset(facing);
+                let base=IVec3::new(pos.x-dx,pos.y,pos.z-dz);
+                if world.is_resident(base) && piston_info(world.get_block(base)) != Some((1,facing)) {
+                    self.apply_piston_edits(world,&[(pos,AIR)],changed);
                 }
                 return false;
             }
-            if !powered && state == 1 {
-                if piston_info(world.get_block(front)) == Some((2, facing)) {
-                    world.set_block(front, AIR);
-                    changed.push(front);
+            let powered = power_at(world,pos)>0;
+            let front=piston_cell(pos,facing,1);
+            if powered && state==0 {
+                match piston_plan(world,pos,facing) {
+                    Ok((blocks,len)) => {
+                        self.clear_piston_watch(pos);
+                        let mut edits=[(pos,AIR);PISTON_PUSH_LIMIT+2];
+                        let mut n=0;
+                        for distance in (1..=len).rev() {
+                            edits[n]=(piston_cell(pos,facing,distance+1),blocks[distance-1]);
+                            n+=1;
+                        }
+                        edits[n]=(front,piston_block(2,facing));
+                        edits[n+1]=(pos,piston_block(1,facing));
+                        self.apply_piston_edits(world,&edits[..n+2],changed);
+                    }
+                    Err(len)=>self.watch_piston(pos,facing,len),
                 }
-                world.set_block(pos, piston_block(0, facing));
-                changed.push(pos);
-                return true;
-            }
-            if powered && state == 1 {
-                // Cabeça quebrada com sinal presente: estende de novo.
-                if world.get_block(front).is_air() {
-                    world.set_block(front, piston_block(2, facing));
-                    changed.push(front);
-                    return true;
+            } else if !powered {
+                self.clear_piston_watch(pos);
+                if state==1 {
+                    let edits=[(pos,piston_block(0,facing)),(front,AIR)];
+                    let n=if piston_info(world.get_block(front))==Some((2,facing)) {2} else {1};
+                    self.apply_piston_edits(world,&edits[..n],changed);
                 }
+            } else if state==1 && world.is_resident(front) && world.get_block(front)==AIR {
+                self.apply_piston_edits(world,&[(front,piston_block(2,facing))],changed);
             }
             return false;
+        }
+        // O sólido já estava na fila por uma edição vizinha; não guardamos
+        // potência nele. Reconsulte só consumidores imediatos.
+        if conductor(world, id) {
+            self.notify_solid_receivers(world, pos, false);
         }
         false
     }

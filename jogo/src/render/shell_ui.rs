@@ -667,6 +667,7 @@ impl App {
         self.compass_frame.set(None);
         self.compass_time = 0.0;
         self.spawn_is_bed = false;
+        self.swim_audio.reset();
         self.player = Player::new(spawn);
         self.survival = SurvivalState::new();
         self.survival.mode = mode;
@@ -756,6 +757,7 @@ impl App {
             self.spawn = self.world_spawn;
             self.spawn_is_bed = false;
         }
+        self.swim_audio.reset();
         self.player.pos = self.spawn;
         self.player.vel = Vec3::ZERO;
         self.fall_peak_y = self.spawn.y;

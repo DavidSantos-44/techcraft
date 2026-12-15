@@ -136,7 +136,7 @@ use crate::digital::{cell_tier_for_item, is_storable, Pattern};
 use crate::kinetic::{belt_item_local, kinetic_recipe, visual_boxes, KineticKind};
 use crate::hud::{
     anvil_hit_test, anvil_layout, build_anvil_ui, build_chest_ui, build_cpu_ui,
-    build_creative_ui, build_debug_overlay, build_enchant_ui, build_furnace_ui,
+    append_debug_overlay, build_creative_ui, build_enchant_ui, build_furnace_ui,
     build_inventory_ui,
     brewing_hit_test, brewing_layout, build_boss_bar, build_brewing_ui, build_effect_hud,
     build_air_hud, build_machine_ui, build_survival_hud_timed, build_terminal_ui,
@@ -1999,6 +1999,7 @@ struct App {
     /// Vida do frame anterior: queda de vida vira som de dano.
     audio_prev_health: f32,
     audio_step_acc: f32,
+    swim_audio: crate::swim_audio::SwimAudio,
     audio_ambient_timer: f32,
     audio_mob_timer: f32,
     audio_machine_timer: f32,
@@ -2208,6 +2209,7 @@ impl App {
             audio: AudioEngine::new(std::path::PathBuf::from("audio.cfg")),
             audio_prev_health: 20.0,
             audio_step_acc: 0.0,
+            swim_audio: crate::swim_audio::SwimAudio::default(),
             audio_ambient_timer: 6.0,
             audio_mob_timer: 4.0,
             audio_machine_timer: 1.0,
@@ -3004,6 +3006,14 @@ impl App {
             self.mob_loot(kind, pos, Some(mob), true);
         }
         true
+    }
+
+    fn refresh_piston_edits(&mut self) {
+        let edits = self.redstone.piston_edits().to_vec();
+        for pos in edits {
+            self.fluids.notify(pos);
+            self.pop_unsupported(pos);
+        }
     }
 
     fn prune_ladder_support(&mut self, edited: IVec3) {
@@ -4618,6 +4628,7 @@ impl App {
                 self.chorus_counter += 1;
                 let seed = self.base_seed ^ self.chorus_counter.wrapping_mul(0xC040_5001);
                 if let Some(dest) = chorus_teleport_target(&self.world, self.player.pos, seed) {
+                    self.swim_audio.reset();
                     self.player.pos = dest;
                     self.player.vel = Vec3::ZERO;
                     self.fall_peak_y = dest.y;
@@ -6045,6 +6056,7 @@ impl App {
         // A dimensão carregada do save pode trazer o circuito por hidratar.
         // Rode o primeiro lote antes do primeiro movimento.
         let changed = self.redstone.tick(&mut self.world, 0.0);
+        self.refresh_piston_edits();
         for &pos in &changed {
             if self.world.get_block(pos) == crate::block::POWERED_RAIL_ON {
                 self.carts.wake_powered_rail(pos);
@@ -6071,6 +6083,7 @@ impl App {
         };
         let arrival = frame.center();
         self.swap_to_dimension(target_dimension);
+        self.swim_audio.reset();
         self.player.pos = arrival;
         self.player.vel = Vec3::ZERO;
         self.fall_peak_y = arrival.y;
@@ -6093,6 +6106,7 @@ impl App {
         match from {
             Dimension::Overworld => {
                 self.swap_to_dimension(Dimension::Final);
+                self.swim_audio.reset();
                 self.player.pos = FINAL_ARRIVAL;
                 self.player.vel = Vec3::ZERO;
                 self.fall_peak_y = FINAL_ARRIVAL.y;
@@ -6107,6 +6121,7 @@ impl App {
             }
             Dimension::Final => {
                 self.swap_to_dimension(Dimension::Overworld);
+                self.swim_audio.reset();
                 self.player.pos = self.spawn;
                 self.player.vel = Vec3::ZERO;
                 self.fall_peak_y = self.spawn.y;
@@ -6822,6 +6837,7 @@ impl App {
                 self.farm_active = self.mobs.iter().any(|m| m.breeding != crate::breeding::AnimalAge::Adult);
                 self.orbs = self.world.take_orb_records();
                 if let Some(player) = loaded.player {
+                    self.swim_audio.reset();
                     self.player.pos = player.pos;
                     self.player.yaw = player.yaw;
                     self.player.pitch = player.pitch;
@@ -6835,6 +6851,7 @@ impl App {
                     }
                 }
                 self.drops = self.world.take_drop_records();
+                self.refresh_piston_edits();
                 self.breaking.reset();
                 self.eco_iniciar(loaded.ecossistema.clone(), loaded.versao);
                 // Chunks editados do save já estão no mundo; o prime ativa a
@@ -6955,6 +6972,23 @@ impl App {
             self.player.update(&self.world, wish, jump, down, dt);
         }
         let moved = self.player.pos - before;
+        if !in_boat && !in_cart && !on_horse && !self.player.seated && !self.player.flying
+            && !self.survival.is_dead() {
+            let paddling = !self.ui_open && (wish != Vec3::ZERO || jump || down);
+            for event in self.swim_audio.advance(
+                &self.world, self.player.pos, self.player.eye(), moved, paddling, dt
+            ).into_iter().flatten() {
+                let gain = match event {
+                    Sound::WaterSplash => 0.52,
+                    Sound::SwimStroke => 0.35,
+                    _ => 0.42,
+                };
+                self.audio.play(event, gain);
+            }
+        } else {
+            self.swim_audio.reset();
+        }
+
         let horizontal = (moved.x * moved.x + moved.z * moved.z).sqrt();
         // Animação da mão/item + partículas (tetos do preset).
         let settings_now = self.config.settings();
@@ -7542,6 +7576,7 @@ impl App {
                     }
                     (ProjectileKind::Pearl, _) => {
                         if projectile.pos.y > 1.0 {
+                            self.swim_audio.reset();
                             self.player.pos = projectile.pos;
                             self.player.vel = Vec3::ZERO;
                             self.fall_peak_y = projectile.pos.y;
@@ -7559,6 +7594,7 @@ impl App {
         // no survival; criativo volta para a chegada/spawn.
         if self.player.pos.y < -8.0 {
             if self.survival.mode.is_creative() {
+                self.swim_audio.reset();
                 self.player.pos = if self.world.dimension == Dimension::Final {
                     FINAL_ARRIVAL
                 } else {
@@ -7729,6 +7765,7 @@ impl App {
             let mut redstone = std::mem::replace(&mut self.redstone, Redstone::new());
             let changed = redstone.tick(&mut self.world, dt.min(0.1));
             self.redstone = redstone;
+            self.refresh_piston_edits();
             for &pos in &changed {
                 if self.world.get_block(pos) == crate::block::POWERED_RAIL_ON {
                     self.carts.wake_powered_rail(pos);
@@ -10476,7 +10513,7 @@ impl ApplicationHandler for App {
                     };
                     if self.debug_open && self.screen == ShellScreen::Playing {
                         let info = self.debug_info();
-                        hud.extend(build_debug_overlay(aspect, &info.lines()));
+                        append_debug_overlay(&mut hud, aspect, &info.lines());
                     }
                     // Barra do chefe (wither em qualquer dimensão;
                     // dragão na final).

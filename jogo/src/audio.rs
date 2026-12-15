@@ -293,6 +293,10 @@ pub enum Sound {
     BucketFill(FluidKind),
     BucketEmpty(FluidKind),
     WaterEvaporate,
+    WaterSplash,
+    SwimStroke,
+    UnderwaterEnter,
+    UnderwaterExit,
     Eat,
     Hurt,
     /// Orbe de XP coletado (plim curto que sobe).
@@ -504,6 +508,21 @@ pub fn synth(sound: Sound, sample_rate: u32, seed: u64) -> Vec<f32> {
         Sound::WaterEvaporate => {
             let mut out = s.buffer(0.28);
             s.noise_burst(&mut out, 0.0, 0.26, 0.57, 0.75, 19.0);
+            out
+        }
+        Sound::WaterSplash | Sound::SwimStroke => {
+            let splash = sound == Sound::WaterSplash;
+            let mut out = s.buffer(if splash { 0.23 } else { 0.15 });
+            s.noise_burst(&mut out, 0.0, 0.14, if splash { 0.48 } else { 0.28 }, 0.52, 29.0);
+            s.tone(&mut out, 0.02, 0.10, 180.0, if splash { 390.0 } else { 290.0 }, 0.11, 28.0);
+            out
+        }
+        Sound::UnderwaterEnter | Sound::UnderwaterExit => {
+            let enter = sound == Sound::UnderwaterEnter;
+            let mut out = s.buffer(0.34);
+            s.noise_burst(&mut out, 0.0, 0.31, if enter { 0.13 } else { 0.26 }, 0.47, 16.0);
+            let (a,b) = if enter { (210.0,85.0) } else { (100.0,200.0) };
+            s.tone(&mut out, 0.01, 0.26, a, b, 0.20, 15.0);
             out
         }
         Sound::Eat => {
