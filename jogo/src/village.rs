@@ -36,7 +36,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::block::{
-    bed_block, door_block, gate_block, is_bed, stairs_block, trapdoor_block, BlockId, ACACIA_LOG,
+    bed_block, door_block, gate_block, is_bed, slab_block, stairs_block, trapdoor_block, BlockId, ACACIA_LOG,
     AIR,
     ANVIL, BOOKSHELF, BREWING_STAND, CAULDRON_WATER, CHEST, COBBLESTONE, COBBLESTONE_WALL,
     COMPOSTER, CRAFTING_TABLE, DIRT, DIRT_PATH, FARMLAND, FURNACE, GLASS, GRINDSTONE,
@@ -1425,7 +1425,12 @@ fn build_plan(seed: u64, region: (i32, i32), cx: i32, base_y: i32, cz: i32) -> V
     }
     for dz in -1..=1 {
         for dx in -1..=1 {
-            b.put(cx + dx, base_y + 4, cz + dz, style.roof_slab());
+            // O ornamento de cima precisa tocar o miolo da cobertura,
+            // mas o restante do telhado conserva o beiral de meia-laje.
+            let center = dx == 0 && dz == 0;
+            b.put(cx + dx, base_y + 4, cz + dz,
+                slab_block(style.roof_stone(), if center { 2 } else { 0 }));
+
         }
     }
     b.put(cx, base_y + 3, cz, LANTERN_HANGING);
@@ -1842,13 +1847,19 @@ pub fn house_template_shape(
                 }
             }
             for bb in -7..=-3 {
-                for a in -2..=2 {
-                    b.put(a, 10, bb, style.roof_slab());
+                for a in -2i32..=2 {
+                    // Núcleo que sustenta o topo; só o beiral fica
+                    // com meia-laje para manter a silhueta.
+                    let core = a.abs() <= 1 && (-6..=-4).contains(&bb);
+                    b.put(a, 10, bb, slab_block(style.roof_stone(), if core { 2 } else { 0 }));
                 }
             }
             for bb in -6..=-4 {
                 for a in -1..=1 {
-                    b.put(a, 11, bb, style.roof_slab());
+                    // A lanterna de pé precisa de laje inteira sob
+                    // a base; as outras oito preservam o recorte.
+                    let lantern_base = a == 0 && bb == -5;
+                    b.put(a, 11, bb, slab_block(style.roof_stone(), if lantern_base { 2 } else { 0 }));
                 }
             }
             b.put(0, 12, -5, LANTERN);
@@ -1881,7 +1892,7 @@ pub fn house_template_shape(
             b.put(1, 2, 0, stairs_block(false, up));
             b.put(1, 3, -1, stairs_block(false, up));
             bed(&mut b, -1, 5, 0);
-            bed(&mut b, 1, 5, 0);
+            bed(&mut b, 0, 5, 0); // sobre piso, não no vão da escada
             b.put(-1, 1, 1, CHEST);
             chest = IVec3::new(-1, 1, 1);
             b.put(-1, 1, 0, CRAFTING_TABLE);
