@@ -1082,7 +1082,16 @@ pub fn generate_chunk(seed: u64, pos: ChunkPos) -> Chunk {
                     if same_biome(seed, wx + dir.0, wz + dir.1, biome) {
                         put_log(&mut chunk, ox, oz, wx + dir.0, trunk_top + 1, wz + dir.1, log);
                         if same_biome(seed, wx + dir.0 * 2, wz + dir.1 * 2, biome) {
-                            put_log(&mut chunk, ox, oz, wx + dir.0 * 2, trunk_top + 2, wz + dir.1 * 2, log);
+                            let (tip_x, tip_y, tip_z) =
+                                (wx + dir.0 * 2, trunk_top + 2, wz + dir.1 * 2);
+                            put_log(&mut chunk, ox, oz, tip_x, tip_y, tip_z, log);
+                            // A ponta longa está além do raio da camada superior
+                            // (Square(1)). Uma folha logo acima cobre o corte
+                            // sem mudar a pegada nem os degraus da copa.
+                            let (lx, lz) = (tip_x - ox, tip_z - oz);
+                            if Chunk::in_bounds(lx, tip_y, lz) && chunk.get(lx, tip_y, lz) == log {
+                                put(&mut chunk, ox, oz, tip_x, tip_y + 1, tip_z, leaves);
+                            }
                         }
                     }
                     canopy(
