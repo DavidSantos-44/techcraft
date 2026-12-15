@@ -538,13 +538,29 @@ pub fn generate_chunk(seed: u64, pos: ChunkPos) -> Chunk {
         .iter()
         .flatten()
         .any(|r| r.map(|info| info.in_channel()).unwrap_or(false));
+    // Uma coluna seca só precisa de margem quando toca um canal.
+    // Reusa o mapa de rio já consultado; não consulta a hidrologia
+    // de novo em todo chunk seco.
+    let near_channel = has_channel || (0..16).any(|i| {
+        [rivers[0][i], rivers[15][i], rivers[i][0], rivers[i][15]]
+            .into_iter()
+            .flatten()
+            .any(|r| r.distance - r.width * 0.5 <= 1.0)
+    });
     let mut surface_ext = [[0i32; 24]; 24];
-    if has_channel {
+    let mut channel_ext = [[false; 24]; 24];
+    if near_channel {
         for gz in 0..24 {
             for gx in 0..24 {
                 let (wx, wz) = (ox + gx as i32 - 4, oz + gz as i32 - 4);
-                surface_ext[gz][gx] = match river_at(seed, wx, wz) {
-                    Some(info) if info.in_channel() => info.level.floor() as i32,
+                let internal = (4..20).contains(&gx) && (4..20).contains(&gz);
+                let info = if internal { rivers[gz - 4][gx - 4] } else { river_at(seed, wx, wz) };
+                surface_ext[gz][gx] = match info {
+                    Some(info) if info.in_channel() => {
+                        channel_ext[gz][gx] = true;
+                        info.level.floor() as i32
+                    }
+                    _ if internal => heights[gz - 4][gx - 4],
                     _ => terrain_height(seed, wx, wz),
                 };
             }
@@ -582,6 +598,35 @@ pub fn generate_chunk(seed: u64, pos: ChunkPos) -> Chunk {
             }
             if !mudou {
                 break;
+            }
+        }
+    }
+    // A escavação da várzea pode deixar a primeira coluna seca um
+    // bloco abaixo da lâmina adjacente. Restaura somente esse voxel
+    // removido pelo próprio gerador e só fora do canal, desde que a
+    // cota original sustente a margem. Não inventa aterro no terreno
+    // cru, não baixa o lago e não sela um trecho entre colunas úmidas.
+    if near_channel {
+        for lz in 0..16usize {
+            for lx in 0..16usize {
+                let h = heights[lz][lx];
+                if h < SEA_LEVEL || channel_ext[lz + 4][lx + 4] { continue; }
+                for (dx, dz) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+                    let x = lx as i32 + dx;
+                    let z = lz as i32 + dz;
+                    let (gx, gz) = ((x + 4) as usize, (z + 4) as usize);
+                    if !channel_ext[gz][gx] || surface_ext[gz][gx] != h + 1 { continue; }
+                    let adjacent_floor = if (0..16).contains(&x) && (0..16).contains(&z) {
+                        heights[z as usize][x as usize]
+                    } else {
+                        terrain_height(seed, ox + x, oz + z)
+                    };
+                    if adjacent_floor > h { continue; }
+                    if crate::geography::base_height(seed, ox + lx as i32, oz + lz as i32).floor() as i32 > h {
+                        heights[lz][lx] = h + 1;
+                        break;
+                    }
+                }
             }
         }
     }

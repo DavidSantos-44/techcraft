@@ -111,7 +111,14 @@ fn shader_anisotropia_manual_pcf_barato_e_nevoa_tardia() {
     // explícito (sampler Nearest proíbe anisotropia de hardware).
     assert!(SHADER.contains("textureSampleGrad"), "sem gradiente explicito");
     assert!(SHADER.contains("let cap = lo * 4.0"), "sem teto de anisotropia 4:1");
-    assert!(SHADER.contains("dpdx(in.uv)"), "derivadas fora do fluxo uniforme");
+    let (_, fragmento) = SHADER.split_once("fn fs_main(").expect("fragmento principal");
+    let primeira_branch = fragmento.find("\n    if ").expect("primeira branch do fragmento");
+    let pre_branch = &fragmento[..primeira_branch];
+    assert!(pre_branch.contains("select(in.uv, in.world_pos.xz,"));
+    assert!(pre_branch.contains("dpdx(base_uv)") && pre_branch.contains("dpdy(base_uv)"),
+        "derivadas da UV escolhida precisam preceder branch/discard");
+    assert!(fragmento.contains("sample_atlas(sample_uv, layer, grad_x, grad_y)"),
+        "gradientes não usados pela amostra do atlas");
     // PCF de 4 taps (era 9 em todo pixel do mundo).
     assert_eq!(SHADER.matches("textureSampleCompare").count(), 4);
     // Névoa com expoente que atrasa a lavagem (espelho em perf.rs).

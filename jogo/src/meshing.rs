@@ -131,6 +131,7 @@ struct FaceKey {
     /// Tint de bioma quantizado (32 = neutro). Entra na chave para o
     /// greedy não fundir faces de tons diferentes na fronteira.
     tint: [u8; 3],
+    flow: u8,
     // Variante de textura por posição NÃO entra na chave: quem escolhe
     // é o fragment shader pela célula do bloco (ver shaders.rs
     // variant_layer). No meshing ela explodia os quads (plataforma 4x4
@@ -235,16 +236,80 @@ struct TintCache {
     seed: Option<u64>,
     pos: ChunkPos,
     grid: std::cell::OnceCell<TintGrid>,
+    // 255 = ainda não sondada. Reuso entre seções, custo só em topo
+    // visível de água; sem alocação e sem consulta no render por frame.
+    currents: std::cell::RefCell<[[u8; CHUNK_SIZE as usize]; CHUNK_SIZE as usize]>,
+    // Último topo consultado por coluna: bits y+1 e 1 flag. Só
+    // vale para este snapshot; reusa decisão entre greedy e formas.
+    ramps: std::cell::RefCell<[[u16; CHUNK_SIZE as usize]; CHUNK_SIZE as usize]>,
 }
 
 impl TintCache {
     fn new(seed: Option<u64>, pos: ChunkPos) -> Self {
-        Self { seed, pos, grid: std::cell::OnceCell::new() }
+        Self { seed, pos, grid: std::cell::OnceCell::new(), currents: std::cell::RefCell::new([[255; CHUNK_SIZE as usize]; CHUNK_SIZE as usize]), ramps: std::cell::RefCell::new([[0; CHUNK_SIZE as usize]; CHUNK_SIZE as usize]) }
     }
+    fn ramp<F: Fn([i32; 3]) -> BlockId>(&self, get: &F, c: [i32;3]) -> bool {
+        let [x,y,z] = c;
+        let key = ((y + 1) as u16) << 1;
+        let mut ramps = self.ramps.borrow_mut();
+        let slot = &mut ramps[z as usize][x as usize];
+        if *slot & !1 != key {
+            *slot = key | u16::from(water_sloping_top(get, c));
+        }
+        *slot & 1 != 0
+    }
+
     fn get(&self) -> Option<&TintGrid> {
         self.seed
             .map(|seed| self.grid.get_or_init(|| TintGrid::new(seed, self.pos)))
     }
+    fn current(&self, x: i32, y: i32, z: i32) -> u8 {
+        let Some(seed) = self.seed else { return 0 };
+        // Evita consultar hidrografia para lago subterrâneo.
+        if y < crate::generation::SEA_LEVEL { return 0; }
+        let mut currents = self.currents.borrow_mut();
+        let c = &mut currents[z as usize][x as usize];
+        if *c == 255 {
+            let (ox, oz) = self.pos.origin();
+            *c = crate::geography::river_at(seed, ox + x, oz + z)
+                .filter(|r| r.in_channel() && !r.lake)
+                .map_or(0, |r| current_code(r.downstream));
+        }
+        *c
+    }
+
+}
+
+// 1..8: +X, +X+Z, +Z, -X+Z, -X, -X-Z, -Z, +X-Z.
+// O código ocupa bits 16–19 do tile somente neste material.
+fn current_code([x, z]: [f32; 2]) -> u8 {
+    let (a, b) = (x.abs(), z.abs());
+    if a.max(b) < 0.001 { return 0; }
+    if b <= a * 0.414_213_56 { return if x >= 0.0 { 1 } else { 5 }; }
+    if a <= b * 0.414_213_56 { return if z >= 0.0 { 3 } else { 7 }; }
+    match (x >= 0.0, z >= 0.0) {
+        (true, true) => 2,
+        (false, true) => 4,
+        (false, false) => 6,
+        (true, false) => 8,
+    }
+}
+
+/// Direção vertical para a face que de fato descarrega para água
+/// abaixo. Começa no lado exposto; um patamar sólido interrompe a
+/// busca. A borda de um lago plano não vira cachoeira. A queda
+/// marcada na simulação não depende de alcançar o destino no halo.
+fn connected_water_drop<F: Fn([i32; 3]) -> BlockId>(
+    get: &F, mut outside: [i32; 3], outside_id: BlockId,
+) -> bool {
+    if !outside_id.is_air() { return false; }
+    for _ in 0..4 {
+        outside[1] -= 1;
+        let id = get(outside);
+        if is_water(id) { return true; }
+        if !id.is_air() { break; }
+    }
+    false
 }
 
 /// Curva de brilho por nível de luz (0–15 → 0–1), mesma de `light.rs`.
@@ -641,6 +706,7 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
         }
     }
     let (ox, oz) = pos.origin();
+    let water_current = tint;
     let tint_grid = tint.get();
     let table = class_table();
     let occludes = |c: [i32; 3]| classify(table, get(c)).opaque;
@@ -701,7 +767,13 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                         // Oculta se o vizinho é opaco, ou se é o mesmo bloco
                         // translúcido (vidro com vidro, folhas com folhas,
                         // água com água).
-                        if ndef.opaque || (nid == id && !classify(table, id).opaque) {
+                        if ndef.opaque
+                            || (nid == id && !classify(table, id).opaque)
+                            || (is_water(id) && is_water(nid))
+                        {
+                            continue;
+                        }
+                        if id == crate::block::WATER && tint.ramp(get, c) {
                             continue;
                         }
                         // AO por canto: olha os 3 blocos ao redor de cada
@@ -736,7 +808,16 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                             Some(grid) => grid.tint(id, axis, sign, ox + c[0], c[1], oz + c[2]),
                             None => [32, 32, 32],
                         };
-                        mask[mask_idx(i, j)] = Some(FaceKey { id, ao, sky, block, tint });
+                        mask[mask_idx(i, j)] = Some(FaceKey {
+                            id, ao, sky, block, tint,
+                            flow: if is_water(id) {
+                                if axis == 1 && sign > 0 {
+                                    water_current.current(c[0], c[1], c[2])
+                                } else if axis != 1 && connected_water_drop(get, n, nid) {
+                                    9
+                                } else { 0 }
+                            } else { 0 },
+                        });
                     }
                 }
 
@@ -879,7 +960,8 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                     }
                     continue;
                 }
-                if is_full_cube(id) {
+                let water_ramp = id == crate::block::WATER && tint.ramp(get, [x,y,z]);
+                if is_full_cube(id) && !water_ramp {
                     continue;
                 }
                 // Objetos-entidade (v7): cama/baú/crânio/cristal são
@@ -924,7 +1006,9 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                 ];
                 // Cabo/conduíte ganham braços visuais até os vizinhos
                 // conectados (só desenho; colisão segue o núcleo).
-                let boxes = if cable_tier(id).is_some() || conduit_tier(id).is_some() {
+                let boxes = if water_ramp {
+                    vec![([0.0; 3], [1.0; 3])]
+                } else if cable_tier(id).is_some() || conduit_tier(id).is_some() {
                     let mut neighbors = [crate::block::AIR; 6];
                     for (i, dir) in NEIGHBOR_DIRS.iter().enumerate() {
                         neighbors[i] = get([x + dir[0], y + dir[1], z + dir[2]]);
@@ -1137,6 +1221,70 @@ fn push_entity_parts(
     }
 }
 
+const WATER_CORNER_EDGES: [(usize, usize); 4] = [(0, 1), (0, 2), (1, 3), (2, 3)];
+
+/// Borda de um degrau molhado unitário, computada pelos mesmos
+/// quatro voxels nas duas células (e nos dois chunks), não só por
+/// uma direção da UV. Não inclina a superfície em direção a ar/solo.
+fn water_wet_step_at<F: Fn([i32; 3]) -> BlockId>(get: &F, x: i32, y: i32, z: i32) -> bool {
+    let coords = [(x - 1, z - 1), (x, z - 1), (x - 1, z), (x, z)];
+    let mut high = 0u8;
+    let mut low = 0u8;
+    for (i, (nx, nz)) in coords.into_iter().enumerate() {
+        // Com uma terceira lâmina mais alta no canto, não force uma
+        // única rampa sobre duas saídas de alturas incompatíveis.
+        if is_water(get([nx, y + 1, nz])) { return false; }
+        if is_water(get([nx, y, nz])) {
+            high |= 1 << i;
+        } else if is_water(get([nx, y - 1, nz])) {
+            low |= 1 << i;
+        }
+    }
+    if high == 0 || low == 0 { return false; }
+    WATER_CORNER_EDGES.iter().any(|&(a, b)| {
+        (high & (1 << a) != 0 && low & (1 << b) != 0)
+            || (high & (1 << b) != 0 && low & (1 << a) != 0)
+    })
+}
+
+fn water_sloping_top<F: Fn([i32; 3]) -> BlockId>(get: &F, [x, y, z]: [i32; 3]) -> bool {
+    !is_water(get([x, y + 1, z])) &&
+        (water_wet_step_at(get, x, y, z) || water_wet_step_at(get, x+1, y, z)
+         || water_wet_step_at(get, x, y, z+1) || water_wet_step_at(get, x+1, y, z+1))
+}
+
+/// Vizinhança ordenada por coordenada absoluta do canto. Um canto
+/// tocado por fonte tem altura 1 para casar com a malha greedy.
+/// Água empilhada preenche a coluna até a próxima célula.
+fn water_corner<F: Fn([i32; 3]) -> BlockId>(
+    get: &F, cell: [i32; 3], dx: i32, dz: i32,
+) -> f32 {
+    let [cx, y, cz] = cell;
+    let x = cx + dx;
+    let z = cz + dz;
+    if water_wet_step_at(get, x, y + 1, z) {
+        return 1.0; // soma y+1 no lado baixo, mesmo canto no lado alto
+    }
+    if water_wet_step_at(get, x, y, z) {
+        return 0.0;
+    }
+    let mut sum = 0.0;
+    let mut count = 0;
+    for nz in z - 1..=z {
+        for nx in x - 1..=x {
+            let id = get([nx, y, nz]);
+            if let Some((crate::block::FluidKind::Water, level, _)) = crate::block::fluid_info(id) {
+                if level == 0 || is_water(get([nx, y + 1, nz])) {
+                    return 1.0;
+                }
+                sum += crate::block::fluid_height(id).unwrap_or(0.875);
+                count += 1;
+            }
+        }
+    }
+    if count == 0 { 0.875 } else { sum / count as f32 }
+}
+
 /// Desenha uma caixa de forma especial (coordenadas locais 0..1 dentro
 /// da célula `cell` em mundo). Face encostada em vizinho opaco some;
 /// fio de redstone tinge o vermelho pela potência.
@@ -1171,7 +1319,42 @@ fn push_shape_box<F: Fn([i32; 3]) -> BlockId>(
     // Posição local no chunk para consultar vizinho opaco.
     let (ox, oz) = (cell[0].div_euclid(CHUNK_SIZE) * CHUNK_SIZE, cell[2].div_euclid(CHUNK_SIZE) * CHUNK_SIZE);
     let local = [cell[0] - ox, cell[1], cell[2] - oz];
-    for (normal, corners, axis, sign) in faces {
+    // Fonte continua no greedy. Água corrente compartilha a altura
+    // do canto com os outros três voxels, inclusive pelo halo do chunk.
+    let water = is_water(id);
+    let heights = water.then(|| {
+        let mut h = [0.0; 4];
+        for dz in 0..=1 {
+            for dx in 0..=1 {
+                h[dx + 2 * dz] = water_corner(get_local, local, dx as i32, dz as i32);
+            }
+        }
+        h
+    });
+    for (mut normal, mut corners, axis, sign) in faces {
+        if let Some(h) = heights {
+            let mut n = local;
+            n[axis] += sign;
+            // Uma interface água↔água não tem face renderizável.
+            // Quatro cantos compartilhados garantem a mesma borda.
+            if is_water(get_local(n)) {
+                continue;
+            }
+            for c in &mut corners {
+                if c[1] == max[1] {
+                    c[1] = h[c[0] as usize + 2 * c[2] as usize];
+                }
+            }
+            if axis != 1 && corners.iter().all(|c| c[1] == min[1]) {
+                continue; // aresta de descida casou com a superfície baixa
+            }
+            if axis == 1 && sign == 1 {
+                let dx = (h[1] + h[3] - h[0] - h[2]) * 0.5;
+                let dz = (h[2] + h[3] - h[0] - h[1]) * 0.5;
+                let inv = (1.0 + dx * dx + dz * dz).sqrt().recip();
+                normal = [-dx * inv, inv, -dz * inv];
+            }
+        }
         // Face na borda da célula contra vizinho opaco: oculta. Contra
         // o MESMO bloco também: a forma vizinha é idêntica e cobre a
         // face inteira (cacto empilhado sem "prateleira" interna entre
@@ -1192,6 +1375,19 @@ fn push_shape_box<F: Fn([i32; 3]) -> BlockId>(
             let (dx, dz) = crate::block::facing_offset(facing);
             if (axis == 0 && sign == dx && dx != 0) || (axis == 2 && sign == dz && dz != 0) {
                 tile = crate::texture::TILE_PISTON_FRONT as u32;
+            }
+        }
+        if water && axis == 1 && sign == 1 {
+            // A normal vem dos níveis de água de verdade. Nos trechos
+            // inclinados, dá à corrente local a mesma velocidade visual
+            // da corrente do rio, sem acelerar lago plano nem criar UV
+            // nova em vértice. A diagonal abre o leque de um fluxo.
+            tile |= (current_code([normal[0], normal[2]]) as u32) << 16;
+        } else if water && axis != 1 {
+            let mut outside = local;
+            outside[axis] += sign;
+            if id == crate::block::WATER_FALLING || connected_water_drop(get_local, outside, get_local(outside)) {
+                tile |= 9 << 16;
             }
         }
         let s = shade(axis, sign);
@@ -1355,7 +1551,7 @@ fn push_quad(
     normal[axis] = sign as f32;
 
     let def = registry.get(key.id);
-    let tile = def.face_tile(if axis == 1 { sign } else { 0 }) as u32;
+    let tile = def.face_tile(if axis == 1 { sign } else { 0 }) as u32 | ((key.flow as u32) << 16);
     let s = shade(axis, sign);
     let light = [light_curve(key.sky), light_curve(key.block)];
 
