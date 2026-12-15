@@ -302,6 +302,8 @@ pub fn block_mappings() -> Vec<BlockMapping> {
     push(BUTTON_OFF, "stone_button", vec![("face", "floor"), ("facing", "north"), ("powered", "false")]);
     push(BUTTON_ON, "stone_button", vec![("face", "floor"), ("facing", "north"), ("powered", "true")]);
     push(PRESSURE_PLATE, "stone_pressure_plate", vec![("powered", "false")]);
+    push(crate::block::STONE_PLATE_OFF, "stone_pressure_plate", vec![("powered", "false")]);
+    push(crate::block::STONE_PLATE_ON, "stone_pressure_plate", vec![("powered", "true")]);
 
     // Pistão: recolhido/estendido/cabeça × direção. O nosso só gira
     // na horizontal; a cabeça é sempre a curta (encostada na base).

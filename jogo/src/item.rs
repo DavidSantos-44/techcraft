@@ -1035,7 +1035,7 @@ impl ItemRegistry {
             (ITEM_ACACIA_LEAVES, "folhas de acacia", crate::block::ACACIA_LEAVES, [0.42, 0.56, 0.20], tex::TILE_ACACIA_LEAVES),
             (ITEM_SANDSTONE, "arenito", crate::block::SANDSTONE, [0.86, 0.78, 0.56], tex::TILE_SANDSTONE_SIDE),
             (ITEM_TNT, "tnt", crate::block::TNT, [0.86, 0.24, 0.14], tex::TILE_TNT_SIDE),
-            (ITEM_PRESSURE_PLATE, "placa de pressao de pedra", crate::block::PRESSURE_PLATE, [0.58, 0.58, 0.61], tex::TILE_PRESSURE_PLATE),
+            (ITEM_PRESSURE_PLATE, "placa de pressao de pedra", crate::block::STONE_PLATE_OFF, [0.58, 0.58, 0.61], tex::TILE_PRESSURE_PLATE),
             (ITEM_CAULDRON, "caldeirao", crate::block::CAULDRON, [0.36, 0.36, 0.39], tex::TILE_CAULDRON_SIDE),
             (ITEM_MOSSY_COBBLESTONE, "pedregulho musgoso", crate::block::MOSSY_COBBLESTONE, [0.40, 0.48, 0.38], tex::TILE_MOSSY_COBBLESTONE),
             (ITEM_SPRUCE_PLANKS, "tabuas de pinheiro", crate::block::SPRUCE_PLANKS, [0.54, 0.40, 0.24], tex::TILE_SPRUCE_PLANKS),

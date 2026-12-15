@@ -1087,6 +1087,22 @@ pub fn update_mobs_weather_with_food(
     precipitating: bool,
     held_food: Option<ItemId>,
 ) -> MobOutcome {
+    update_mobs_weather_with_plate_probe(mobs,world,player_pos,player_targetable,
+        sun_elevation,dt,precipitating,held_food,|_|{})
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn update_mobs_weather_with_plate_probe(
+    mobs: &mut Vec<Mob>,
+    world: &World,
+    player_pos: Vec3,
+    player_targetable: bool,
+    sun_elevation: f32,
+    dt: f32,
+    precipitating: bool,
+    held_food: Option<ItemId>,
+    mut plate_contact: impl FnMut(&Mob),
+) -> MobOutcome {
     let dt = dt.min(0.05);
     let held_food = held_food.filter(|&item| {
         crate::breeding::is_livestock_food(item)
@@ -1763,6 +1779,9 @@ pub fn update_mobs_weather_with_food(
                     crate::wither::WITHER_EFFECT_SECS
                 } else { 0.0 },
             });
+        }
+        if mob.eco_id.is_none() && mob.health.is_finite() && mob.health > 0.0 {
+            plate_contact(mob);
         }
         if mob.kind == MobKind::Chicken && !mob.is_juvenile() && mob.eco_id.is_none()
             && mob.health.is_finite() && mob.health > 0.0 && dt > 0.0
