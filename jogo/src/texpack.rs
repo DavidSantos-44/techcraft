@@ -1546,6 +1546,7 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
     i!("pena", "item/feather"),
     i!("bolo", "item/cake"),
     i!("ovo", "item/egg"),
+    i!("flecha", "item/arrow"),
     i!("carne bovina crua", "item/beef"),
     i!("bife", "item/cooked_beef"),
     i!("balde de leite", "item/milk_bucket"),
@@ -1990,6 +1991,7 @@ fn sheet_specs() -> Vec<(crate::mob_model::EntitySheet, &'static str, &'static [
         (S::Blaze, "entity/blaze", &[]),
         (S::Ghast, "entity/ghast/ghast", &[]),
         (S::WitherSkeleton, "entity/skeleton/wither_skeleton", &[]),
+        (S::Skeleton, "entity/skeleton/skeleton", &[]),
         // Chefes: dragão com a folha de olhos composta por cima;
         // wither nas três variantes clássicas (mesmo layout).
         (S::Dragon, "entity/enderdragon/dragon", &["entity/enderdragon/dragon_eyes"]),
@@ -2218,6 +2220,11 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
         &source, &["particle/heart"], None, None, None, &mut report.warnings,
     ) {
         tiles.insert(tex::TILE_HEART_PARTICLE, heart.scaled_nearest(tex::TILE_SIZE, tex::TILE_SIZE));
+    }
+    if let Some(arrow) = build_spec_image(
+        &source, &["item/arrow"], None, None, None, &mut report.warnings,
+    ) {
+        tiles.insert(tex::TILE_ARROW, arrow.scaled_nearest(tex::TILE_SIZE, tex::TILE_SIZE));
     }
     report.tiles_loaded = tiles.len();
 

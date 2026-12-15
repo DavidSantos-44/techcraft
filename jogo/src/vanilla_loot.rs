@@ -234,6 +234,7 @@ pub fn mob_vanilla_id(kind: MobKind) -> &'static str {
         MobKind::Spider => "spider",
         MobKind::Rabbit => "rabbit",
         MobKind::WitherSkeleton => "wither_skeleton",
+        MobKind::Skeleton => "skeleton",
         MobKind::Ghast => "ghast",
     }
 }
@@ -254,12 +255,13 @@ pub fn mob_for_vanilla_id(id: &str) -> Option<MobKind> {
         "spider" => MobKind::Spider,
         "rabbit" => MobKind::Rabbit,
         "wither_skeleton" => MobKind::WitherSkeleton,
+        "skeleton" => MobKind::Skeleton,
         "ghast" => MobKind::Ghast,
         _ => return None,
     })
 }
 
-pub const ALL_MOBS: [MobKind; 14] = [
+pub const ALL_MOBS: [MobKind; 15] = [
     MobKind::Pig,
     MobKind::Sheep,
     MobKind::Zombie,
@@ -274,6 +276,7 @@ pub const ALL_MOBS: [MobKind; 14] = [
     MobKind::Ghast,
     MobKind::Cow,
     MobKind::Chicken,
+    MobKind::Skeleton,
 ];
 
 /// Baús de estrutura nossos e a tabela vanilla correspondente.

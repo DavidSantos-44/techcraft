@@ -210,6 +210,7 @@ pub enum MobVoice {
     Blaze,
     Ghast,
     WitherSkeleton,
+    Skeleton,
     /// Porco-zumbi do jogo = piglin zumbificado do vanilla.
     ZombifiedPiglin,
     Cow,
@@ -218,7 +219,7 @@ pub enum MobVoice {
 
 impl MobVoice {
     /// Todas as espécies com voz própria (cobertura/log/teste).
-    pub const ALL: [MobVoice; 14] = [
+    pub const ALL: [MobVoice; 15] = [
         MobVoice::Pig,
         MobVoice::Sheep,
         MobVoice::Rabbit,
@@ -230,6 +231,7 @@ impl MobVoice {
         MobVoice::Blaze,
         MobVoice::Ghast,
         MobVoice::WitherSkeleton,
+        MobVoice::Skeleton,
         MobVoice::ZombifiedPiglin,
         MobVoice::Cow,
         MobVoice::Chicken,
@@ -250,6 +252,7 @@ impl MobVoice {
             MobVoice::Blaze => "blaze",
             MobVoice::Ghast => "ghast",
             MobVoice::WitherSkeleton => "esqueleto wither",
+            MobVoice::Skeleton => "esqueleto",
             MobVoice::ZombifiedPiglin => "piglin zumbificado",
         }
     }
@@ -264,6 +267,7 @@ impl MobVoice {
                 | MobVoice::Blaze
                 | MobVoice::Ghast
                 | MobVoice::WitherSkeleton
+                | MobVoice::Skeleton
                 | MobVoice::ZombifiedPiglin
         )
     }
@@ -580,6 +584,7 @@ pub fn synth(sound: Sound, sample_rate: u32, seed: u64) -> Vec<f32> {
                 MobVoice::Blaze => (420.0, 300.0, 0.50),
                 MobVoice::Ghast => (620.0, 380.0, 0.80),
                 MobVoice::WitherSkeleton => (260.0, 190.0, 0.40),
+                MobVoice::Skeleton => (480.0, 360.0, 0.26),
                 MobVoice::ZombifiedPiglin => (200.0, 140.0, 0.45),
             };
             let mut out = s.buffer(secs);

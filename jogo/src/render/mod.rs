@@ -2425,6 +2425,7 @@ impl App {
             MobKind::Blaze => MobVoice::Blaze,
             MobKind::Ghast => MobVoice::Ghast,
             MobKind::WitherSkeleton => MobVoice::WitherSkeleton,
+            MobKind::Skeleton => MobVoice::Skeleton,
             MobKind::PigZombie => MobVoice::ZombifiedPiglin,
         })
     }
@@ -7016,6 +7017,16 @@ impl App {
                             self.player.knockback + dir * 6.0 + Vec3::new(0.0, 2.5, 0.0);
                         println!("Bola de fogo: -{applied:.0} de vida ({:.0}/20)", self.survival.health);
                     }
+                    (ProjectileKind::SkeletonArrow, ProjectileEvent::HitPlayer) => {
+                        let (applied, _) = self.survival.damage_reduced(
+                            self.hostile_damage(projectile.damage), &self.items,
+                        );
+                        if applied > 0.0 {
+                            let dir = Vec3::new(projectile.vel.x,0.0,projectile.vel.z).normalized();
+                            self.player.knockback = self.player.knockback + dir * 1.8;
+                            self.audio.play(Sound::Hurt, 0.55);
+                        }
+                    }
                     (ProjectileKind::SplashPotion, _) => {
                         if let Some(item) = projectile.item {
                             self.splash_impact(projectile.pos, item);
@@ -7876,6 +7887,7 @@ impl App {
                 ProjectileKind::Eye => crate::texture::TILE_EYE_OF_ENDER,
                 ProjectileKind::Pearl => crate::texture::TILE_ENDER_PEARL,
                 ProjectileKind::Egg => self.items.get(crate::item::ITEM_EGG).map_or(crate::texture::TILE_SAND,|def|def.tile),
+                ProjectileKind::SkeletonArrow => crate::texture::TILE_ARROW,
                 ProjectileKind::WitherSkull => crate::texture::TILE_WITHER_SKULL,
                 ProjectileKind::SplashPotion => projectile
                     .item
@@ -7884,6 +7896,16 @@ impl App {
                     .unwrap_or(crate::texture::TILE_GLOWSTONE),
                 _ => crate::texture::TILE_GLOWSTONE,
             };
+            if projectile.kind == ProjectileKind::SkeletonArrow {
+                let dir = projectile.vel.normalized();
+                let yaw = (-dir.x).atan2(-dir.z);
+                push_box(
+                    &mut out, projectile.pos, Vec3::new(-0.024,-0.024,-0.24),
+                    Vec3::new(0.024,0.024,0.20), yaw, tile, tile, [1.0,1.0,1.0],
+                    self.light_at(projectile.pos),
+                );
+                continue;
+            }
             let half = if projectile.kind == ProjectileKind::Egg {
                 0.085
             } else if projectile.kind == ProjectileKind::GhastFireball {

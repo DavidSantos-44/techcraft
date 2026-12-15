@@ -574,6 +574,8 @@ pub enum ProjectileKind {
     /// Crânio explosivo do chefe wither (dano + murcha + explosão
     /// contida por dificuldade, aplicada pela casca).
     WitherSkull,
+    /// Flecha virtual disparada pelo esqueleto; não é recuperável.
+    SkeletonArrow,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -606,9 +608,17 @@ impl Projectile {
         p
     }
 
+    pub fn skeleton_arrow(from: Vec3, target: Vec3) -> Self {
+        let delta = target - from;
+        let t = (delta.length() / 24.0).max(0.01);
+        let vel = delta * (1.0 / t) + Vec3::new(0.0, 6.0 * t, 0.0);
+        Self::new(ProjectileKind::SkeletonArrow, from, vel, 4.0)
+    }
+
     fn gravity(self) -> f32 {
         match self.kind {
             ProjectileKind::Eye => -4.0,
+            ProjectileKind::SkeletonArrow => -12.0,
             ProjectileKind::Pearl | ProjectileKind::SplashPotion | ProjectileKind::Egg => -18.0,
             _ => 0.0,
         }
@@ -638,6 +648,33 @@ pub fn step_projectile(
         return ProjectileEvent::Expired;
     }
     projectile.vel.y += projectile.gravity() * dt;
+    if projectile.kind == ProjectileKind::SkeletonArrow {
+        let delta = projectile.vel * dt;
+        let dist = delta.length();
+        if dist <= 1e-6 {
+            return ProjectileEvent::Flying;
+        }
+        let dir = delta * (1.0 / dist);
+        let block = crate::raycast::raycast_solid(world, projectile.pos, dir, dist);
+        if player_targetable {
+            let target = Aabb {
+                min: player_pos + Vec3::new(-0.30, 0.0, -0.30),
+                max: player_pos + Vec3::new(0.30, 1.8, 0.30),
+            };
+            if let Some(hit) = ray_hit_aabb(target, projectile.pos, dir, dist) {
+                if block.is_none_or(|b| hit < b.distance) {
+                    projectile.pos = projectile.pos + dir * hit;
+                    return ProjectileEvent::HitPlayer;
+                }
+            }
+        }
+        if let Some(block) = block {
+            projectile.pos = projectile.pos + dir * block.distance;
+            return ProjectileEvent::HitBlock;
+        }
+        projectile.pos = projectile.pos + delta;
+        return ProjectileEvent::Flying;
+    }
     // Subpassos para projétil rápido não atravessar parede fina.
     let steps = 4;
     for _ in 0..steps {

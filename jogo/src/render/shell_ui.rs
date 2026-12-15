@@ -528,6 +528,23 @@ impl App {
                     entry.seed = Some(self.base_seed);
                     entry.mode = Some(self.survival.mode.name().to_string());
                     let _ = write_world_meta(&entry);
+                    // Lançador de QA opt-in, restrito ao mundo sintético.
+                    // A cadência e a IA usam exatamente o caminho normal.
+                    if entry.name == "QA esqueleto e parede"
+                        && self.base_seed == 20261215
+                        && self.settings.difficulty.hostile_cap() > 0
+                        && self.world.dimension == crate::dimension::Dimension::Overworld
+                        && std::env::var_os("TECHCRAFT_QA_ESQUELETO").as_deref()
+                            == Some(std::ffi::OsStr::new("1"))
+                    {
+                        let cell=crate::math::IVec3::new(8,141,4);
+                        if self.world.is_resident(cell) && !self.world.is_solid(cell) {
+                            self.mobs.push(crate::mobs::Mob::new(
+                                crate::mobs::MobKind::Skeleton,
+                                crate::math::Vec3::new(8.5,141.0,4.5), 18239,
+                            ));
+                        }
+                    }
                     self.current_world = Some(entry);
                     self.goto(ShellScreen::Playing);
                     self.set_grab(true);

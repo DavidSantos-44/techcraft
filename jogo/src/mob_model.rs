@@ -69,9 +69,10 @@ pub enum EntitySheet {
     Cow,
     /// Galinha, folha 64×32.
     Chicken,
+    Skeleton,
 }
 
-pub const ENTITY_SHEET_COUNT: u32 = 26;
+pub const ENTITY_SHEET_COUNT: u32 = 27;
 
 impl EntitySheet {
     pub const ALL: [EntitySheet; ENTITY_SHEET_COUNT as usize] = [
@@ -101,6 +102,7 @@ impl EntitySheet {
         EntitySheet::EndCrystal,
         EntitySheet::Cow,
         EntitySheet::Chicken,
+        EntitySheet::Skeleton,
     ];
 
     /// Tamanho clássico da folha em px (UV normaliza por ele; pacote
@@ -109,7 +111,7 @@ impl EntitySheet {
         use EntitySheet::*;
         match self {
             Chicken | Cow | Pig | Sheep | SheepFur | Rabbit | Enderman | Spider | Blaze | Ghast
-            | WitherSkeleton => (64.0, 32.0),
+            | WitherSkeleton | Skeleton => (64.0, 32.0),
             // Golem: folha clássica 128x128 REEMPACOTADA em 64x64
             // (ver GOLEM_REPACK) — UV normaliza pelo destino.
             Golem => (64.0, 64.0),
@@ -121,7 +123,7 @@ impl EntitySheet {
 
     /// Camada do atlas onde a folha mora.
     pub fn layer(self) -> u16 {
-        (tex::TILE_COUNT + self as u32) as u16
+        (tex::TILE_COUNT + self as u32) as u16 + u16::from(self == Self::Skeleton)
     }
 }
 
@@ -1165,6 +1167,32 @@ pub fn mob_parts(kind: MobKind, params: &MobModelParams) -> Vec<MobPart> {
             }
             parts
         }
+        Skeleton => {
+            let sheet = EntitySheet::Skeleton;
+            let bone = [202, 200, 181];
+            let tile = tex::TILE_BONE;
+            let mut parts = Vec::with_capacity(6);
+            for (x, swing, mirror) in [(-2.0, params.pose.leg_l, false), (2.0, params.pose.leg_r, true)] {
+                parts.push(MobPart::bx(x, 0.0, 0.0, 2.0, 12.0, 2.0, tile, tile)
+                    .sheet(sheet, [0.0, 16.0], [2.0, 12.0, 2.0], mirror, bone, Feature::None)
+                    .limb(swing));
+            }
+            parts.push(MobPart::bx(0.0, 12.0, 0.0, 8.0, 12.0, 4.0, tile, tile)
+                .sheet(sheet, [16.0, 16.0], [8.0, 12.0, 4.0], false, bone, Feature::None));
+            for (x, swing, mirror) in [(-5.0, params.pose.arm_l, false), (5.0, params.pose.arm_r, true)] {
+                let mut arm = MobPart::bx(x, 12.0, 0.0, 2.0, 12.0, 2.0, tile, tile)
+                    .sheet(sheet, [40.0, 16.0], [2.0, 12.0, 2.0], mirror, bone, Feature::None)
+                    .limb(swing);
+                arm.pivot.y = 24.0 * PX;
+                parts.push(arm);
+            }
+            parts.extend(head_parts(
+                vec![MobPart::bx(0.0, 24.0, 0.0, 8.0, 8.0, 8.0, tile, tile)
+                    .sheet(sheet, [0.0, 0.0], [8.0, 8.0, 8.0], false, bone, Feature::Face)],
+                [0.0, 24.0, 0.0], params, 0.0,
+            ));
+            parts
+        }
         WitherSkeleton => {
             // Alto e fino: membros 2px, torso de costelas, crânio
             // grande, espada de pedra girando com o braço.
@@ -1297,7 +1325,7 @@ pub fn crystal_parts() -> Vec<MobPart> {
     ]
 }
 
-pub const ALL_MOBS: [MobKind; 14] = [
+pub const ALL_MOBS: [MobKind; 15] = [
     MobKind::Pig,
     MobKind::Sheep,
     MobKind::Rabbit,
@@ -1312,6 +1340,7 @@ pub const ALL_MOBS: [MobKind; 14] = [
     MobKind::WitherSkeleton,
     MobKind::Cow,
     MobKind::Chicken,
+    MobKind::Skeleton,
 ];
 
 
@@ -1608,6 +1637,7 @@ pub fn procedural_sheet(sheet: EntitySheet) -> Vec<u8> {
                 EntitySheet::Pig => (MobKind::Pig, None),
                 EntitySheet::Cow => (MobKind::Cow, None),
                 EntitySheet::Chicken => (MobKind::Chicken, None),
+                EntitySheet::Skeleton => (MobKind::Skeleton, None),
                 EntitySheet::Sheep | EntitySheet::SheepFur => (MobKind::Sheep, None),
                 EntitySheet::Rabbit => (MobKind::Rabbit, None),
                 EntitySheet::Zombie => (MobKind::Zombie, None),
@@ -1833,6 +1863,15 @@ pub fn procedural_sheet(sheet: EntitySheet) -> Vec<u8> {
                         let i = ((y * 64 + x) * 4) as usize;
                         canvas[i + 3] = 0;
                     }
+                }
+            }
+        }
+        EntitySheet::Skeleton => {
+            // Costelas do fallback próprio: vazios horizontais no
+            // torso (frente e costas), sem tocar cabeça e membros.
+            for y in [41, 45, 49, 53, 57] {
+                for x in [21, 22, 23, 26, 27, 28, 33, 34, 35, 38, 39] {
+                    put(&mut canvas, x, y, [72, 66, 57, 255]);
                 }
             }
         }

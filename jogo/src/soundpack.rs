@@ -330,6 +330,7 @@ fn mob_stems(voice: MobVoice) -> &'static [&'static str] {
         MobVoice::IronGolem => &["mob/irongolem/walk", "mob/irongolem/hit"],
         MobVoice::Blaze => &["mob/blaze/breathe"],
         MobVoice::Ghast => &["mob/ghast/moan"],
+        MobVoice::Skeleton => &["mob/skeleton/say"],
         MobVoice::WitherSkeleton => {
             &["mob/wither_skeleton/idle", "mob/skeleton/say"]
         }
@@ -428,6 +429,7 @@ fn mob_events(voice: MobVoice) -> &'static [&'static str] {
         MobVoice::Blaze => &["entity.blaze.ambient"],
         MobVoice::Ghast => &["entity.ghast.ambient"],
         MobVoice::WitherSkeleton => &["entity.wither_skeleton.ambient"],
+        MobVoice::Skeleton => &["entity.skeleton.ambient"],
         MobVoice::ZombifiedPiglin => {
             &["entity.zombified_piglin.ambient", "entity.zombie_pigman.ambient"]
         }

@@ -25,6 +25,26 @@ impl RayHit {
 /// normalizada). Ignora ar, água e lava; tocha (não sólida) é mirável,
 /// para poder quebrar/recuperar. Retorna `None` se passar de `max_dist`.
 pub fn raycast(world: &World, origin: Vec3, dir: Vec3, max_dist: f32) -> Option<RayHit> {
+    trace(world, origin, dir, max_dist, |_, id| {
+        !id.is_air()
+            && id != crate::block::WATER
+            && id != crate::block::LAVA
+            && !crate::block::is_portal(id)
+            && !crate::block::is_final_portal(id)
+    })
+}
+
+/// Raio de projétil: ignora decoração sem colisão e não sai da região carregada.
+pub fn raycast_solid(world: &World, origin: Vec3, dir: Vec3, max_dist: f32) -> Option<RayHit> {
+    trace(world, origin, dir, max_dist, |cell, _| {
+        !world.is_resident(cell) || world.is_solid(cell)
+    })
+}
+
+fn trace(
+    world: &World, origin: Vec3, dir: Vec3, max_dist: f32,
+    mut blocks: impl FnMut(IVec3, BlockId) -> bool,
+) -> Option<RayHit> {
     let dir = dir.normalized();
     if dir == Vec3::ZERO {
         return None;
@@ -46,21 +66,16 @@ pub fn raycast(world: &World, origin: Vec3, dir: Vec3, max_dist: f32) -> Option<
         origin.z - cell.z as f32,
     );
     let mut t_max = Vec3::new(
-        if dir.x > 0.0 { (1.0 - frac.x) * delta.x } else { frac.x * delta.x },
-        if dir.y > 0.0 { (1.0 - frac.y) * delta.y } else { frac.y * delta.y },
-        if dir.z > 0.0 { (1.0 - frac.z) * delta.z } else { frac.z * delta.z },
+        if dir.x == 0.0 { f32::INFINITY } else if dir.x > 0.0 { (1.0 - frac.x) * delta.x } else { frac.x * delta.x },
+        if dir.y == 0.0 { f32::INFINITY } else if dir.y > 0.0 { (1.0 - frac.y) * delta.y } else { frac.y * delta.y },
+        if dir.z == 0.0 { f32::INFINITY } else if dir.z > 0.0 { (1.0 - frac.z) * delta.z } else { frac.z * delta.z },
     );
 
     let mut normal = IVec3::new(0, 0, 0);
     let mut t = 0.0f32;
     loop {
         let id = world.get_block(cell);
-        if !id.is_air()
-            && id != crate::block::WATER
-            && id != crate::block::LAVA
-            && !crate::block::is_portal(id)
-            && !crate::block::is_final_portal(id)
-        {
+        if blocks(cell, id) {
             return Some(RayHit { block: cell, normal, id, distance: t });
         }
         if t_max.x < t_max.y && t_max.x < t_max.z {
