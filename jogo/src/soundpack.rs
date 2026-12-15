@@ -307,6 +307,10 @@ pub fn discover_and_load(sample_rate: u32) -> Option<SoundPack> {
 /// arquivo é `mob/pig/say`, `mob/zombie/say`, `damage/hit`.
 pub fn candidate_stems(sound: Sound) -> &'static [&'static str] {
     match sound {
+        Sound::WaterSplash => &["liquid/splash"],
+        Sound::SwimStroke => &["liquid/swim"],
+        Sound::UnderwaterEnter => &["ambient/underwater/enter"],
+        Sound::UnderwaterExit => &["ambient/underwater/exit"],
         Sound::BucketFill(crate::block::FluidKind::Water) => &["item/bucket/fill"],
         Sound::BucketFill(crate::block::FluidKind::Lava) => &["item/bucket/fill_lava"],
         Sound::BucketEmpty(crate::block::FluidKind::Water) => &["item/bucket/empty"],
@@ -425,6 +429,10 @@ fn step_stems(material: Material) -> &'static [&'static str] {
 /// fixos acima — por isso eles precisam estar certos.
 fn vanilla_events(sound: Sound) -> &'static [&'static str] {
     match sound {
+        Sound::WaterSplash => &["entity.player.splash"],
+        Sound::SwimStroke => &["entity.player.swim"],
+        Sound::UnderwaterEnter => &["ambient.underwater.enter"],
+        Sound::UnderwaterExit => &["ambient.underwater.exit"],
         Sound::BucketFill(crate::block::FluidKind::Water) => &["item.bucket.fill"],
         Sound::BucketFill(crate::block::FluidKind::Lava) => &["item.bucket.fill_lava"],
         Sound::BucketEmpty(crate::block::FluidKind::Water) => &["item.bucket.empty"],
@@ -539,6 +547,10 @@ pub fn sound_label(sound: Sound) -> String {
         }
     }
     match sound {
+        Sound::WaterSplash => "entrada do corpo na agua".into(),
+        Sound::SwimStroke => "bracada".into(),
+        Sound::UnderwaterEnter => "submergir".into(),
+        Sound::UnderwaterExit => "emergir".into(),
         Sound::BucketFill(crate::block::FluidKind::Water) => "encher balde com agua".into(),
         Sound::BucketFill(crate::block::FluidKind::Lava) => "encher balde com lava".into(),
         Sound::BucketEmpty(crate::block::FluidKind::Water) => "esvaziar balde de agua".into(),
@@ -602,6 +614,10 @@ fn mappable_sounds() -> Vec<Sound> {
         sounds.push(Sound::Step(material));
     }
     sounds.extend([
+        Sound::WaterSplash,
+        Sound::SwimStroke,
+        Sound::UnderwaterEnter,
+        Sound::UnderwaterExit,
         Sound::BucketFill(crate::block::FluidKind::Water),
         Sound::BucketFill(crate::block::FluidKind::Lava),
         Sound::BucketEmpty(crate::block::FluidKind::Water),
