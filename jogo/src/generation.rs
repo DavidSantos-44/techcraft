@@ -965,13 +965,32 @@ fn generate_chunk_river<const CONTINUITY: bool>(seed: u64, pos: ChunkPos) -> Chu
                     _ => (GRASS, DIRT),
                 }
             };
-            // Lençol freático: caverna abaixo dele alaga (aquífero);
-            // perto de rio/lago o lençol acompanha o nível da água.
+            // Oceano e canal conservam o lençol antigo. Em terra firme,
+            // distância horizontal da margem e altura acima do mar
+            // interpolam para aquíferos profundos, sem mudar o carste.
+            let nivel_regional = || {
+                (fbm(seed ^ 0xA901, wx as f32 / 160.0, wz as f32 / 160.0) * 18.0)
+                    as i32
+            };
             let water_table = match river {
-                Some(info) => (info.level as i32 - 5).min(SEA_LEVEL - 6),
-                None => SEA_LEVEL - 36
-                    + (fbm(seed ^ 0xA901, wx as f32 / 160.0, wz as f32 / 160.0) * 18.0)
-                        as i32,
+                Some(info) => {
+                    let original = (info.level as i32 - 5).min(SEA_LEVEL - 6);
+                    if h <= SEA_LEVEL || in_channel {
+                        original
+                    } else {
+                        let outro = 11 + nivel_regional();
+                        let t_mar = (h - SEA_LEVEL) as f32 / 24.0;
+                        let t_rio = (info.distance - info.width * 0.5) / 32.0;
+                        let transicao = t_mar.min(t_rio).clamp(0.0, 1.0);
+                        original + ((outro - original) as f32 * transicao).round() as i32
+                    }
+                }
+                None => {
+                    let a = nivel_regional();
+                    let original = SEA_LEVEL - 36 + a;
+                    let t_mar = ((h - SEA_LEVEL) as f32 / 24.0).clamp(0.0, 1.0);
+                    original + ((11 + a - original) as f32 * t_mar).round() as i32
+                }
             };
             for y in 0..=h {
                 // Bedrock irregular nas 5 camadas do fundo (Y -64..-60).
