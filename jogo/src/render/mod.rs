@@ -1966,6 +1966,7 @@ struct App {
     /// Tempos de CPU por etapa do frame, para o F3.
     cpu_stages: CpuStages,
     f3_locations: std::cell::RefCell<crate::perf::F3SpatialCache>,
+    view_biome_cache: std::cell::RefCell<crate::perf::ViewBiomeCache>,
     /// Áudio procedural (silencioso sem feature/dispositivo).
     audio: AudioEngine,
     /// Vida do frame anterior: queda de vida vira som de dano.
@@ -1978,6 +1979,7 @@ struct App {
     audio_dig_timer: f32,
     last_draw: DrawStats,
     last_frame: Instant,
+    frame_trace: Option<Box<crate::frame_trace::FrameTrace>>,
     start: Instant,
     // --- casca do jogo (título/mundos/pausa/configurações) ---
     screen: ShellScreen,
@@ -2151,6 +2153,7 @@ impl App {
             visible_cache: VisibleCache::default(),
             cpu_stages: CpuStages::default(),
             f3_locations: Default::default(),
+            view_biome_cache: Default::default(),
             audio: AudioEngine::new(std::path::PathBuf::from("audio.cfg")),
             audio_prev_health: 20.0,
             audio_step_acc: 0.0,
@@ -2161,6 +2164,8 @@ impl App {
             audio_dig_timer: 0.0,
             last_draw: DrawStats::default(),
             last_frame: Instant::now(),
+            frame_trace: (std::env::var_os("TECHCRAFT_FRAME_TRACE").as_deref() == Some(std::ffi::OsStr::new("1")))
+                .then(|| Box::new(crate::frame_trace::FrameTrace::new(crate::frame_trace::TRACE_FRAMES))),
             start: Instant::now(),
             screen: ShellScreen::Title,
             settings: Settings::default(),
@@ -6880,11 +6885,7 @@ impl App {
         // Ambiente: lava/fogo queimam, água e chuva apagam, submerso
         // gasta ar, cacto espeta.
         let player_block = self.player.pos.block_pos();
-        let player_biome = crate::biome::biome_at(
-            self.base_seed,
-            player_block.x,
-            player_block.z,
-        );
+        let player_biome = self.view_biome(player_block.x, player_block.z);
         let raining_on_player = self.world.dimension == Dimension::Overworld
             && self.weather.raining_at(player_biome)
             && exposed_to_sky(&self.world, self.player.eye().block_pos());
@@ -7224,6 +7225,10 @@ impl App {
         }
     }
 
+    fn view_biome(&self,x:i32,z:i32) -> crate::biome::Biome {
+        self.view_biome_cache.borrow_mut().query(self.base_seed,x,z)
+    }
+
     /// Números da tela de debug F3 a partir do estado atual.
     fn debug_info(&self) -> DebugInfo {
         let pos = self.player.pos;
@@ -7239,7 +7244,7 @@ impl App {
             "DIMENSAO FINAL".to_string()
         } else {
             let climate = crate::biome::climate_at(self.base_seed, bx, bz);
-            let name = crate::biome::biome_at(self.base_seed, bx, bz).name();
+            let name = self.view_biome(bx, bz).name();
             if pos.y < surface_y as f32 - 3.0 && sky_light < 8 {
                 format!("{name} (SUBSOLO)")
             } else {
@@ -7336,11 +7341,7 @@ impl App {
             weather: if self.world.dimension != Dimension::Overworld {
                 String::new()
             } else {
-                let biome = crate::biome::biome_at(
-                    self.base_seed,
-                    pos.x.floor() as i32,
-                    pos.z.floor() as i32,
-                );
+                let biome = self.view_biome(pos.x.floor() as i32, pos.z.floor() as i32);
                 let precip = match precipitation_at(self.weather.kind, biome) {
                     Precipitation::Rain => "CHOVENDO AQUI",
                     Precipitation::Snow => "NEVANDO AQUI",
@@ -7823,11 +7824,7 @@ impl App {
             && self.weather.intensity > 0.2
         {
             let eye = self.player.eye();
-            let biome = crate::biome::biome_at(
-                self.base_seed,
-                eye.x.floor() as i32,
-                eye.z.floor() as i32,
-            );
+            let biome = self.view_biome(eye.x.floor() as i32, eye.z.floor() as i32);
             let precip = precipitation_at(self.weather.kind, biome);
             if precip != Precipitation::None {
                 let base_count = match self.config.preset {
@@ -8004,7 +8001,7 @@ impl App {
         // posições analíticas ancoradas no mundo.
         if self.world.dimension == Dimension::Overworld {
             let eye_p = self.player.eye();
-            let biome_p = crate::biome::biome_at(self.base_seed, eye_p.x.floor() as i32, eye_p.z.floor() as i32);
+            let biome_p = self.view_biome(eye_p.x.floor() as i32, eye_p.z.floor() as i32);
             let ctx = crate::ambience::ContextoParticulas {
                 vento: self.amb_env.vento,
                 chuva: self.amb_env.chuva,
@@ -8939,11 +8936,7 @@ impl ApplicationHandler for App {
                     // intensidade (sem corte seco).
                     let mut weather_fog = 1.0f32;
                     if self.world.dimension == Dimension::Overworld {
-                        let biome = crate::biome::biome_at(
-                            self.base_seed,
-                            eye.x.floor() as i32,
-                            eye.z.floor() as i32,
-                        );
+                        let biome = self.view_biome(eye.x.floor() as i32, eye.z.floor() as i32);
                         let fog_tint = biome.fog_tint();
                         // Tint de bioma contido (0.16, era 0.28): com
                         // 0.28 a névoa de floresta esverdeava/acinzentava
@@ -9642,6 +9635,9 @@ impl ApplicationHandler for App {
                             );
                         }
                     }
+                    let trace_active = self.frame_trace.as_ref().is_some_and(|trace| !trace.is_full())
+                        && self.screen == ShellScreen::Playing && self.grabbed && !self.ui_open;
+                    let entity_start = trace_active.then(Instant::now);
                     let time = self.start.elapsed().as_secs_f32();
                     // Edição entre o amb_tick e o desenho morre aqui,
                     // antes de qualquer partícula deste frame.
@@ -9651,6 +9647,7 @@ impl ApplicationHandler for App {
                     } else {
                         self.entity_vertices(time)
                     };
+                    let cpu_entities_ms = entity_start.map_or(0.0, |t| t.elapsed().as_secs_f32()*1000.0);
                     // Céu de verdade (gradiente/sol/lua/estrelas/nuvens)
                     // só na dimensão principal; infernal/final mantêm a
                     // cor fixa da dimensão como fundo.
@@ -9707,12 +9704,14 @@ impl ApplicationHandler for App {
                         None
                     };
                     // Mão/item em primeira pessoa (só jogando, sem UI).
+                    let viewmodel_start = trace_active.then(Instant::now);
                     let (viewmodel_verts, viewmodel_uniforms) =
                         if self.screen == ShellScreen::Playing && !self.ui_open {
                             self.viewmodel_vertices(aspect, time)
                         } else {
                             (Vec::new(), uniforms)
                         };
+                    let cpu_viewmodel_ms = viewmodel_start.map_or(0.0, |t| t.elapsed().as_secs_f32()*1000.0);
                     let cpu_hud_ms = t_hud.elapsed().as_secs_f32() * 1000.0;
                     let t_draw = Instant::now();
                     if let Some(gfx) = &mut self.gfx {
@@ -9734,6 +9733,21 @@ impl ApplicationHandler for App {
                     let cpu_draw_ms = t_draw.elapsed().as_secs_f32() * 1000.0;
                     self.cpu_stages
                         .record(cpu_update_ms, cpu_stream_ms, cpu_hud_ms, cpu_draw_ms);
+                    if let Some(trace) = &mut self.frame_trace {
+                        use crate::frame_trace::FrameStages;
+                        trace.observe(dt * 1000.0, trace_active.then(|| FrameStages {
+                            update: cpu_update_ms, stream: cpu_stream_ms, hud_all: cpu_hud_ms,
+                            entities: cpu_entities_ms, viewmodel: cpu_viewmodel_ms, draw: cpu_draw_ms,
+                            world_epoch: self.stream_epoch,
+                            preset: match self.config.preset { GraphicsPreset::Leve => 0, GraphicsPreset::Bonito => 1, GraphicsPreset::Ultra => 2 },
+                            debug: self.debug_open, shadows_redrawn: shadow_redraw,
+                            pending: (self.mesh_queue.len() + self.mesh_ready.len() + self.meshing.in_flight()) as u32,
+                            drawn_quads: self.last_draw.quads_drawn as u32,
+                            hud_vertices: self.last_draw.hud_vertices as u32,
+                            entity_vertices: self.last_draw.entity_vertices as u32,
+                            xyz: [eye.x,eye.y,eye.z],
+                        }));
+                    }
                     // Carregamento: a tela já desenhou; agora executa
                     // abrir/criar mundo (ou volta da dimensão).
                     self.shell_after_draw();
@@ -9785,6 +9799,13 @@ pub fn run() -> Result<(), String> {
         .map_err(|e| format!("rodar aplicacao: {e}"))?;
     if let Some(message) = app.startup_error.take() {
         return Err(message);
+    }
+    if let Some(trace) = app.frame_trace.take().filter(|trace| !trace.rows().is_empty()) {
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default().as_millis();
+        if let Err(e) = trace.write_csv(std::path::Path::new("."), stamp) {
+            crate::diag::error(&format!("nao consegui gravar captura de frames: {e}"));
+        }
     }
     crate::diag::info("event loop encerrado sem erro de inicializacao");
     Ok(())

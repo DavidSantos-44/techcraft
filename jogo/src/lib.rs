@@ -41,6 +41,7 @@ pub mod mob_model;
 pub mod mobs;
 pub mod occlusion;
 pub mod perf;
+pub mod frame_trace;
 pub mod physics;
 pub mod raycast;
 pub mod redstone;
