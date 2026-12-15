@@ -2042,6 +2042,16 @@ struct App {
 
 impl App {
     fn new() -> Self {
+        let mut app = Self::build(|| AudioEngine::new(std::path::PathBuf::from("audio.cfg")));
+        // Título primeiro: migra save antigo, carrega configurações e
+        // lista mundos. O mundo gerado vira o panorama de fundo.
+        app.init_shell();
+        app
+    }
+
+    // A construção de estado pode ser exercitada sem ler saves,
+    // inicializar serviço de atualização ou criar janela nos testes.
+    fn build(make_audio: impl FnOnce() -> AudioEngine) -> Self {
         crate::diag::set_stage("app: gerando mundo do panorama e estado inicial");
         let config = Config::default();
         let mut world = World::new(SEED);
@@ -2209,7 +2219,7 @@ impl App {
             visible_cache: VisibleCache::default(),
             cpu_stages: CpuStages::default(),
             f3_locations: Default::default(),
-            audio: AudioEngine::new(std::path::PathBuf::from("audio.cfg")),
+            audio: make_audio(),
             audio_prev_health: 20.0,
             audio_step_acc: 0.0,
             swim_audio: crate::swim_audio::SwimAudio::default(),
@@ -2246,9 +2256,6 @@ impl App {
         for pos in primed {
             app.queue_mesh(pos);
         }
-        // Título primeiro: migra save antigo, carrega configurações e
-        // lista mundos. O mundo gerado acima vira o panorama de fundo.
-        app.init_shell();
         app
     }
 
@@ -4190,6 +4197,14 @@ impl App {
                     );
                     return;
                 }
+            }
+            // Java: o uso secundário só desvia o clique do bloco
+            // quando existe item em alguma mão. A peça implícita
+            // da paleta criativa também conta como mão ocupada aqui;
+            // ela é usada pela rotina de colocação logo abaixo.
+            let use_block = !sneaking || (self.survival.mode != GameMode::Creative
+                && self.held_stack().is_none() && self.survival.offhand().is_none());
+            if initial_click && use_block {
                 if hit.id == CRAFTING_TABLE {
                     self.open_ui(3, 3);
                     return;
@@ -10861,4 +10876,119 @@ pub fn run() -> Result<(), String> {
     }
     crate::diag::info("event loop encerrado sem erro de inicializacao");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests_agachar_uso_vanilla {
+    use super::*;
+    use crate::block::{door_block,AIR,FURNACE,STONE};
+
+    const HIT: IVec3 = IVec3::new(8,81,8);
+    const MOUNT: IVec3 = IVec3::new(8,81,9);
+    fn focus(app:&mut App,id:BlockId) {
+        app.close_ui();
+        app.world=World::new(42);
+        app.survival=SurvivalState::new();
+        app.world.set_block_quiet(HIT+IVec3::new(0,-1,0),STONE);
+        app.world.set_block_quiet(HIT,id);
+        if door_info(id).is_some() {
+            app.world.set_block_quiet(HIT+IVec3::new(0,1,0),door_block(true,false,1));
+        }
+        app.player=Player::new(Vec3::new(8.5,80.,11.5));
+        let target=raycast(&app.world,app.player.eye(),app.player.look_dir(),6.).unwrap();
+        assert_eq!((target.block,target.place_pos()),(HIT,MOUNT));
+    }
+    fn did_use(app:&App,id:BlockId)->bool {
+        if id==CHEST {app.chest_open==Some(HIT)}
+        else if id==FURNACE {app.furnace_open==Some(HIT)}
+        else { door_info(app.world.get_block(HIT)).is_some_and(|(_,open,_)|open) }
+    }
+
+    #[test]
+    fn agachado_com_maos_vazias_usa_bau_forno_e_porta_no_clique_real() {
+        let mut app=App::build(AudioEngine::silent_for_test);
+        for id in [CHEST,FURNACE,door_block(false,false,1)] {
+            focus(&mut app,id);
+            app.keys.insert(KeyCode::ControlLeft);
+            app.use_right(false);
+            assert!(!did_use(&app,id),"segurar não reusa o bloco");
+            app.use_right(true);
+            assert!(did_use(&app,id),"mãos vazias não usaram {id:?} ao agachar");
+            assert!(app.world.get_block(MOUNT).is_air(),"mãos vazias não colocam em Survival");
+            if door_info(id).is_some() {
+                assert_eq!(door_info(app.world.get_block(HIT+IVec3::new(0,1,0))),Some((true,true,1)));
+            }
+        }
+    }
+
+    #[test]
+    fn control_com_bloco_e_mao_secundaria_preserva_gesto_de_construir() {
+        let mut app=App::build(AudioEngine::silent_for_test);
+        for id in [CHEST,FURNACE,door_block(false,false,1)] {
+            focus(&mut app,id);
+            app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,crate::item::ITEM_STONE,3));
+            app.keys.insert(KeyCode::ControlRight);
+            app.use_right(true);
+            assert_eq!(app.world.get_block(MOUNT),STONE);
+            assert_eq!(app.held_stack().unwrap().count,2);
+            assert!(!did_use(&app,id));
+            assert_eq!(app.world.get_block(HIT),id);
+
+            focus(&mut app,id);
+            let offhand=ItemStack::new(&app.items,crate::item::ITEM_STONE,2);
+            app.survival.set_offhand(Some(offhand),&app.items).unwrap();
+            app.use_right(true);
+            assert_eq!(app.world.get_block(MOUNT),AIR);
+            assert!(!did_use(&app,id));
+            assert_eq!(app.survival.offhand(),Some(offhand));
+
+            focus(&mut app,id);
+            app.survival.mode=GameMode::Creative;
+            app.use_right(true);
+            assert_eq!(app.world.get_block(MOUNT),CREATIVE_PALETTES[app.palette_page][0]);
+            assert!(!did_use(&app,id));
+        }
+    }
+
+    #[test]
+    fn shift_nao_agacha_e_control_com_vazias_aciona_botao_uma_vez() {
+        let mut app=App::build(AudioEngine::silent_for_test);
+        focus(&mut app,CHEST);
+        app.keys.insert(KeyCode::ShiftLeft);
+        let stone=ItemStack::new(&app.items,crate::item::ITEM_STONE,3);
+        app.survival.inventory.slots[0]=Some(stone);
+        app.use_right(true);
+        assert_eq!(app.chest_open,Some(HIT));
+        assert_eq!(app.held_stack(),Some(stone));
+        assert_eq!(app.world.get_block(MOUNT),AIR);
+
+        focus(&mut app,BUTTON_OFF);
+        app.keys.clear();
+        app.keys.insert(KeyCode::ControlLeft);
+        app.use_right(true);
+        assert_eq!(app.world.get_block(HIT),BUTTON_ON);
+        app.redstone.tick(&mut app.world,0.25);
+        app.use_right(false);
+        app.use_right(true);
+        assert_eq!(app.redstone.button_timers().get(&HIT),Some(&0.75));
+        assert_eq!(app.world.get_block(MOUNT),AIR);
+        app.redstone.tick(&mut app.world,0.75);
+        assert_eq!(app.world.get_block(HIT),BUTTON_OFF);
+    }
+
+
+    #[test]
+    fn gesto_da_manivela_tech_nao_entra_na_excecao_vanilla() {
+        let mut app=App::build(AudioEngine::silent_for_test);
+        focus(&mut app,HAND_CRANK);
+        app.keys.insert(KeyCode::ControlRight);
+        app.use_right(true);
+        assert!(!app.tech.kinetic.nodes.contains_key(&HIT));
+        assert_eq!(app.world.get_block(MOUNT),AIR);
+        app.keys.clear();
+        app.use_right(true);
+        assert!(app.tech.kinetic.nodes.contains_key(&HIT));
+        assert_eq!(app.world.get_block(MOUNT),AIR);
+    }
+
 }

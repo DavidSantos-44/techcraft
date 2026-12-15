@@ -362,6 +362,9 @@ pub const ALL_CHESTS: [ChestLootKind; 5] = [
 pub struct LootContext {
     pub seed: u64,
     pub fortune: u8,
+    /// Um resultado de colheita que recebe as tentativas base de
+    /// Fortuna binomial mesmo com nível zero; padrão não muda outras tabelas.
+    pub(crate) zero_fortune_binomial_item: Option<ItemId>,
     pub silk_touch: bool,
     /// Saque (looting). Não temos o encantamento: sempre 0 hoje,
     /// mas a semântica está pronta se ele entrar.
@@ -384,6 +387,7 @@ impl LootContext {
         LootContext {
             seed,
             fortune: 0,
+            zero_fortune_binomial_item: None,
             silk_touch: false,
             looting: 0,
             killed_by_player: false,
@@ -817,10 +821,20 @@ fn apply_functions(
             }
             LootFunction::ApplyBonus { enchantment, formula } => {
                 let level = enchant_level(ctx, *enchantment) as i64;
-                if level <= 0 {
+                let allow_base = if *enchantment == EnchantKind::Fortune
+                    && matches!(formula, BonusFormula::BinomialWithBonusCount { .. })
+                {
+                    ctx.zero_fortune_binomial_item
+                } else {
+                    None
+                };
+                if level == 0 && allow_base.is_none() {
                     continue;
                 }
                 for stack in stacks.iter_mut() {
+                    if level == 0 && allow_base != Some(stack.0) {
+                        continue;
+                    }
                     stack.1 = match formula {
                         BonusFormula::OreDrops => {
                             // Vanilla: multiplicador 1 com p=2/(L+2),
