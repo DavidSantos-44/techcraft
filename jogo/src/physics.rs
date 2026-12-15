@@ -111,6 +111,28 @@ impl Player {
         }
     }
 
+    /// O dano vem da entrada do corpo na célula, não do centro
+    /// dos pés/olhos. Um contato só na face externa não basta.
+    pub fn touches_cactus(&self, world: &World) -> bool {
+        let body = self.aabb();
+        let lo = body.min.block_pos();
+        let hi = body.max.block_pos();
+        for y in lo.y..=hi.y {
+            if body.max.y <= y as f32 { continue; }
+            for z in lo.z..=hi.z {
+                if body.max.z <= z as f32 { continue; }
+                for x in lo.x..=hi.x {
+                    if body.max.x > x as f32
+                        && world.get_block(IVec3::new(x, y, z)) == crate::block::CACTUS
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
     fn fluid_at(&self, world: &World, y_offset: f32) -> Option<FluidKind> {
         let cell = IVec3::new(
             self.pos.x.floor() as i32,
