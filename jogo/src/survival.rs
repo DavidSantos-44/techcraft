@@ -367,7 +367,16 @@ impl SurvivalState {
         if self.hunger >= MAX_HUNGER {
             return false;
         }
-        if !self.inventory.consume_from(self.inventory.selected, 1) {
+        let slot = self.inventory.selected;
+        if let Some(container) = registry.food_remainder(stack.item) {
+            // Encaixa na mesma vaga do ensopado, até com 36 slots cheios.
+            // Pilha de recipiente único empilhada em save inválido não
+            // é consumida/sobrescrita silenciosamente.
+            if stack.count != 1 {
+                return false;
+            }
+            self.inventory.slots[slot] = Some(ItemStack::new(registry, container, 1));
+        } else if !self.inventory.consume_from(slot, 1) {
             return false;
         }
         self.hunger = (self.hunger + food.hunger as f32).min(MAX_HUNGER);

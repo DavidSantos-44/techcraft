@@ -1551,6 +1551,10 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
     i!("arco", "item/bow"),
     i!("batata", "item/potato"),
     i!("batata assada", "item/baked_potato"),
+    i!("cogumelo marrom", "block/brown_mushroom"),
+    i!("cogumelo vermelho", "block/red_mushroom"),
+    i!("tigela", "item/bowl"),
+    i!("ensopado de cogumelos", "item/mushroom_stew"),
     i!("carne bovina crua", "item/beef"),
     i!("bife", "item/cooked_beef"),
     i!("balde de leite", "item/milk_bucket"),
@@ -2248,6 +2252,10 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
         (tex::TILE_POTATO_CROP_LAST, "block/potatoes_stage3"),
         (tex::TILE_POTATO_ITEM, "item/potato"),
         (tex::TILE_BAKED_POTATO, "item/baked_potato"),
+        (tex::TILE_BROWN_MUSHROOM, "block/brown_mushroom"),
+        (tex::TILE_RED_MUSHROOM, "block/red_mushroom"),
+        (tex::TILE_BOWL, "item/bowl"),
+        (tex::TILE_MUSHROOM_STEW, "item/mushroom_stew"),
     ] {
         if let Some(image) = build_spec_image(&source, &[path], None, None, None, &mut report.warnings) {
             tiles.insert(tile, image.scaled_nearest(tex::TILE_SIZE, tex::TILE_SIZE));

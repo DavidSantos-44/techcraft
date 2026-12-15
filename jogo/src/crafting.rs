@@ -147,6 +147,12 @@ pub fn recipes() -> Vec<Recipe> {
             1,
         ),
         Recipe::shaped("gravetos", &[&[p], &[p]], ITEM_STICK, 4),
+        Recipe::shaped("tigelas", &[&[p, n, p], &[n, p, n]], crate::item::ITEM_BOWL, 4),
+        Recipe::shapeless(
+            "ensopado de cogumelos",
+            vec![crate::item::ITEM_BROWN_MUSHROOM, crate::item::ITEM_RED_MUSHROOM, crate::item::ITEM_BOWL],
+            crate::item::ITEM_MUSHROOM_STEW, 1,
+        ),
         Recipe::shaped(
             "arco",
             &[
@@ -867,14 +873,20 @@ fn pattern_matches(recipe: &Recipe, grid: &[Option<ItemId>], width: usize, heigh
     if w != recipe.width || h != recipe.height {
         return false;
     }
-    let direct = cells == recipe.pattern;
+    // A tigela é a única receita nova com tag de tábuas; não
+    // duplica receita no catálogo nem muda o matching das antigas.
+    let ingredient_matches = |expected, actual| {
+        expected == actual || (recipe.output == crate::item::ITEM_BOWL
+            && expected == Some(ITEM_PLANKS) && actual == Some(ITEM_SPRUCE_PLANKS))
+    };
+    let direct = cells.iter().zip(&recipe.pattern).all(|(&actual, &expected)| ingredient_matches(expected, actual));
     if direct {
         return true;
     }
     // Espelhado na horizontal.
     for y in 0..h {
         for x in 0..w {
-            if cells[y * w + x] != recipe.pattern[y * w + (w - 1 - x)] {
+            if !ingredient_matches(recipe.pattern[y * w + (w - 1 - x)], cells[y * w + x]) {
                 return false;
             }
         }

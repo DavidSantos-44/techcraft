@@ -2942,11 +2942,16 @@ impl App {
         }
         let above = IVec3::new(below.x, below.y + 1, below.z);
         let id = self.world.get_block(above);
-        if !needs_support(id) && !needs_floor_support(id) && crate::block::cake_bites(id).is_none() {
+        let mushroom = crate::block::is_small_mushroom(id);
+        if !mushroom && !needs_support(id) && !needs_floor_support(id)
+            && crate::block::cake_bites(id).is_none()
+        {
             return;
         }
         let support = self.world.get_block(below);
-        let supported = if let Some((base, _)) = crate::block::crop_stage(id) {
+        let supported = if mushroom {
+            crate::farming::mushroom_has_support(&self.world, above)
+        } else if let Some((base, _)) = crate::block::crop_stage(id) {
             if base == crate::block::NETHER_WART_0 {
                 support == crate::block::SOUL_SAND
             } else {
@@ -4295,6 +4300,12 @@ impl App {
                     }
                     if placed == SUGAR_CANE && !can_plant_cane(&self.world, pos) {
                         println!("Cana precisa de areia/terra/grama com água ao lado.");
+                        return;
+                    }
+                    if crate::block::is_small_mushroom(placed)
+                        && !crate::farming::can_plant_small_mushroom(&self.world, pos)
+                    {
+                        println!("Cogumelo precisa de um apoio firme em local escuro.");
                         return;
                     }
                     // Planta/cacto/camada de neve precisam de apoio sólido.

@@ -889,3 +889,23 @@ fn batata_local_le_estagio_e_icone_sem_reindexar_atlas() {
     assert_eq!(pack.item_icon("batata assada").unwrap().pixel(8, 8), item);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn cogumelo_e_ensopado_importam_textura_local_opcional() {
+    use jogo_voxel::texture::{TILE_MUSHROOM_STEW, TILE_RED_MUSHROOM};
+    let dir = temp_dir("cogumelos_runtime");
+    let textures = dir.join("assets/minecraft/textures");
+    let blocks = textures.join("block");
+    let items = textures.join("item");
+    std::fs::create_dir_all(&blocks).unwrap();
+    std::fs::create_dir_all(&items).unwrap();
+    let crop = [150, 36, 19, 255];
+    let stew = [194, 142, 61, 255];
+    std::fs::write(blocks.join("red_mushroom.png"), solid_png(16, 16, crop)).unwrap();
+    std::fs::write(items.join("mushroom_stew.png"), solid_png(16, 16, stew)).unwrap();
+    let pack = load_from_path(&dir).unwrap();
+    assert_eq!(pack.tile(TILE_RED_MUSHROOM).unwrap().pixel(8, 8), crop);
+    assert_eq!(pack.tile(TILE_MUSHROOM_STEW).unwrap().pixel(8, 8), stew);
+    assert_eq!(pack.item_icon("ensopado de cogumelos").unwrap().pixel(8, 8), stew);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

@@ -20,7 +20,7 @@ use crate::block::{
     CHEST, OBSIDIAN, VOID_STONE,
     ACACIA_LEAVES, ACACIA_LOG, CACTUS, DEAD_BUSH, FLOWER, ICE, JUNGLE_LEAVES,
     JUNGLE_LOG, MOSSY_COBBLESTONE, SANDSTONE, SNOW_BLOCK, SNOW_LAYER, SPRUCE_LEAVES,
-    SPRUCE_LOG, TALL_GRASS, WATER_FALLING, NETHER_WART_3,
+    SPRUCE_LOG, TALL_GRASS, WATER_FALLING, NETHER_WART_3, BROWN_MUSHROOM, RED_MUSHROOM,
     DEEPSLATE_COAL_ORE, DEEPSLATE_COPPER_ORE, DEEPSLATE_DIAMOND_ORE,
     DEEPSLATE_EMERALD_ORE, DEEPSLATE_GOLD_ORE, DEEPSLATE_IRON_ORE,
     DEEPSLATE_LAPIS_ORE, DEEPSLATE_REDSTONE_ORE, EMERALD_ORE,
@@ -1156,6 +1156,14 @@ pub fn generate_chunk(seed: u64, pos: ChunkPos) -> Chunk {
                         chunk.set(lx, h + 1, lz, FLOWER);
                     } else if roll % grass_density == 0 {
                         chunk.set(lx, h + 1, lz, TALL_GRASS);
+                    } else if matches!(biome, Biome::Forest | Biome::Jungle)
+                        && (roll / 73) % 21 == 0
+                        && (2..=7).any(|dy| is_leaves(chunk.get(lx, h + dy, lz)))
+                    {
+                        // Amostra de sombra por copa na geração: o
+                        // carimbo não remove grama, flor, árvore ou rio.
+                        let id = if (roll / (73 * 21)) % 2 == 0 { BROWN_MUSHROOM } else { RED_MUSHROOM };
+                        chunk.set(lx, h + 1, lz, id);
                     }
                 }
                 _ => {}

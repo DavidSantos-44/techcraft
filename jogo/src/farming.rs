@@ -357,6 +357,25 @@ fn commit_tree(world: &mut World, edits: Vec<(IVec3, BlockId)>) -> Vec<IVec3> {
     changed
 }
 
+/// Cogumelos pequenos precisam de uma face de chão firme. Os
+/// substratos especiais de cultivo em luz alta ainda não existem.
+pub fn mushroom_has_support(world: &World, pos: IVec3) -> bool {
+    if !world.is_resident(pos) || pos.y <= 0 {
+        return false;
+    }
+    let support = world.get_block(IVec3::new(pos.x, pos.y - 1, pos.z));
+    let def = world.registry.get(support);
+    def.solid && def.opaque && crate::block::is_full_cube(support)
+}
+
+pub fn can_plant_small_mushroom(world: &World, pos: IVec3) -> bool {
+    if !world.get_block(pos).is_air() || !mushroom_has_support(world, pos) {
+        return false;
+    }
+    let (sky, block) = world.get_light(pos);
+    sky.max(block) < 13
+}
+
 /// O bloco é planta que precisa de apoio (some se o apoio sair)?
 pub fn needs_support(id: BlockId) -> bool {
     wheat_stage(id).is_some()
