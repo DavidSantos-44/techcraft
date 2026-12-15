@@ -76,8 +76,15 @@ impl App {
         }
         let held = self.held_stack();
         let saddle = held.is_some_and(|stack| stack.item == crate::item::ITEM_SADDLE);
-        if held.is_some() && !saddle { return false; }
+        let food = held.filter(|stack| crate::horse::HorseFleet::accepts_food(stack.item));
+        if held.is_some() && !saddle && food.is_none() { return false; }
         let Some(id) = self.horses.target(&self.world, eye, dir, 4.0) else { return false; };
+        if let Some(food) = food {
+            if self.horses.feed(id, food.item) && self.survival.mode == GameMode::Survival {
+                self.survival.inventory.consume_from(self.survival.inventory.selected, 1);
+            }
+            return true;
+        }
         if saddle {
             if self.horses.equip_saddle(id) && self.survival.mode == GameMode::Survival {
                 self.survival.inventory.consume_from(self.survival.inventory.selected, 1);
@@ -116,6 +123,7 @@ impl App {
 
     pub(super) fn update_horses(&mut self, dt: f32) -> bool {
         use crate::horse::{RidingEvent, RidingInput};
+        self.horses.wander_near(&self.world, self.player.pos, dt);
         if self.horses.ridden().is_none() { return false; }
         let steer = self.grabbed && !self.ui_open;
         if steer && sneak_pressed(self.mod_keys()) {
