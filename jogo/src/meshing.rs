@@ -1143,7 +1143,7 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                                 let neighbor = get([x + dx, y, z + dz]);
                                 let opaque_full = registry.get(neighbor).opaque
                                     && is_full_cube(neighbor);
-                                if connector_connects(neighbor, opaque_full) {
+                                if connector_connects(neighbor, opaque_full, facing) {
                                     push_model_quads(
                                         &mut mesh,
                                         registry,

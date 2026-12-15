@@ -558,14 +558,17 @@ pub fn is_lantern(id: BlockId) -> bool {
 
 /// O vizinho recebe braço de cerca/muro? Cerca, muro e portão
 /// ligam entre si; bloco opaco de cubo cheio também recebe braço
-/// (a cerca encosta na parede, como no clássico). Quem chama passa
-/// `neighbor_opaque_full` do registro (opaco && cubo cheio).
-pub fn connector_connects(neighbor: BlockId, neighbor_opaque_full: bool) -> bool {
-    neighbor == OAK_FENCE
-        || neighbor == COBBLESTONE_WALL
-        || is_fence_gate(neighbor)
-        || neighbor_opaque_full
+/// (a cerca encosta na parede, como no clássico). Portões só recebem
+/// os braços nas pontas, não na frente/trás, inclusive quando abertos.
+pub fn connector_connects(neighbor: BlockId, neighbor_opaque_full: bool, direction: u8) -> bool {
+    if let Some((_, facing)) = gate_info(neighbor) {
+        return gate_axis_is_x(facing) == (direction >= 2);
+    }
+    neighbor == OAK_FENCE || neighbor == COBBLESTONE_WALL || neighbor_opaque_full
 }
+
+/// Eixo do painel (perpendicular ao eixo de passagem).
+fn gate_axis_is_x(facing: u8) -> bool { facing < 2 }
 
 /// Caixas visuais de cerca/muro: poste central + braços até a borda
 /// para cada vizinho conectado. `neighbors`/`opaque_full` na ordem
@@ -581,7 +584,7 @@ pub fn connector_boxes(
     if id == OAK_FENCE {
         boxes.push(([0.375, 0.0, 0.375], [0.625, 1.0, 0.625]));
         for (facing, neighbor) in neighbors.iter().enumerate() {
-            if !connector_connects(*neighbor, opaque_full[facing]) {
+            if !connector_connects(*neighbor, opaque_full[facing], facing as u8) {
                 continue;
             }
             let (dx, dz) = facing_offset(facing as u8);
@@ -603,7 +606,7 @@ pub fn connector_boxes(
     } else if id == COBBLESTONE_WALL {
         boxes.push(([0.25, 0.0, 0.25], [0.75, 1.0, 0.75]));
         for (facing, neighbor) in neighbors.iter().enumerate() {
-            if !connector_connects(*neighbor, opaque_full[facing]) {
+            if !connector_connects(*neighbor, opaque_full[facing], facing as u8) {
                 continue;
             }
             let (dx, dz) = facing_offset(facing as u8);
@@ -1382,33 +1385,28 @@ pub fn shape_boxes(id: BlockId) -> Vec<([f32; 3], [f32; 3])> {
         return vec![([0.25, 0.0, 0.25], [0.75, 1.0, 0.75])];
     }
     if let Some((open, facing)) = gate_info(id) {
-        // Portão: dois postes nas pontas + duas travessas. Fechado,
-        // o painel é fino no eixo da direção e ocupa a passagem;
-        // aberto, gira 90° e encosta na lateral (dobradiça
-        // simplificada, igual à porta).
-        let (dx, _) = facing_offset(facing);
-        // Fechado corre perpendicular à direção; aberto gira 90°.
-        let along_z = (dx != 0) != open;
-        // Eixo fino: z quando o painel corre ao longo de x.
-        let panel = |span0: f32, span1: f32, y0: f32, y1: f32| {
-            if along_z {
-                let x0 = if open { 0.0 } else { span0 };
-                let x1 = if open { 0.1875 } else { span1 };
-                let (z0, z1) = if open { (span0, span1) } else { (0.40625, 0.59375) };
-                ([x0, y0, z0], [x1, y1, z1])
-            } else {
-                let z0 = if open { 0.0 } else { span0 };
-                let z1 = if open { 0.1875 } else { span1 };
-                let (x0, x1) = if open { (span0, span1) } else { (0.40625, 0.59375) };
-                ([x0, y0, z0], [x1, y1, z1])
-            }
+        // Poste nas duas pontas, tanto fechado quanto aberto. A travessa
+        // fecha perpendicular à passagem. No fallback aberto as folhas
+        // giram junto aos postes e continuam sem colisão.
+        let panel_x = gate_axis_is_x(facing);
+        let box_at = |s0: f32, s1: f32, t0: f32, t1: f32, y0: f32, y1: f32| {
+            if panel_x { ([s0,y0,t0], [s1,y1,t1]) }
+            else { ([t0,y0,s0], [t1,y1,s1]) }
         };
-        return vec![
-            panel(0.0, 0.125, 0.0, 1.0),
-            panel(0.875, 1.0, 0.0, 1.0),
-            panel(0.125, 0.875, 0.3125, 0.5),
-            panel(0.125, 0.875, 0.6875, 0.875),
+        let mut boxes = vec![
+            box_at(0.,0.125,0.40625,0.59375,0.,1.),
+            box_at(0.875,1.,0.40625,0.59375,0.,1.),
         ];
+        for (lo,hi) in [(0.3125,0.5),(0.6875,0.875)] {
+            if open {
+                let (start,end) = if matches!(facing, 0 | 3) { (0.,0.5) } else { (0.5,1.) };
+                boxes.push(box_at(0.0625,0.1875,start,end,lo,hi));
+                boxes.push(box_at(0.8125,0.9375,start,end,lo,hi));
+            } else {
+                boxes.push(box_at(0.125,0.875,0.40625,0.59375,lo,hi));
+            }
+        }
+        return boxes;
     }
     if let Some((top, open, facing)) = trapdoor_info(id) {
         // Alçapão fino (3/16): fechado deita na metade dele;
