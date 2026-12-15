@@ -595,6 +595,8 @@ impl App {
         self.redstone = Redstone::new();
         self.tech = TechState::new();
         self.village = VillageState::default();
+        self.village_runtime.clear();
+        self.village_timer=0.0;
         self.endgame = EndgameState::default();
         self.structures = StructureState::default();
         self.weather = Weather::new(seed);

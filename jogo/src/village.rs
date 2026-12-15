@@ -1804,19 +1804,28 @@ fn house_shape_with_roof(
             b.put(-1, 1, 1, CHEST);
             chest = IVec3::new(-1, 1, 1);
             b.put(1, 1, 1, TORCH);
-            // Plantação anexa atrás da casa: cerca com portão para a
-            // casa, terra arada com canal e composteira (estação).
+            // Passagem real de trabalho: porta da casa e um vão
+            // voltado à casa (aldeões não abrem portões de cerca).
+            let back_door=opposite_facing(facing);
+            b.put(0,1,-2,door_block(false,false,back_door));
+            b.put(0,2,-2,door_block(true,false,back_door));
+            b.put(0,0,-3,DIRT_PATH);
+            // Plantação anexa atrás da casa com composteira no
+            // mesmo endereço do template anterior.
             for bb in -7i32..=-4 {
                 for a in -2i32..=2 {
                     if a.abs() == 2 || bb == -7 || bb == -4 {
                         b.put(a, 0, bb, DIRT_PATH);
                         if a == 0 && bb == -4 {
-                            b.put(a, 1, bb, gate_block(false, opposite_facing(facing)));
+                            b.put(a, 1, bb, AIR);
                         } else {
                             b.put(a, 1, bb, OAK_FENCE);
                         }
                     } else if a == 0 {
-                        b.put(a, 0, bb, WATER);
+                        // Uma travessia seca conecta a abertura à
+                        // lateral da composteira. A segunda célula do
+                        // canal continua irrigando as duas fileiras.
+                        b.put(a, 0, bb, if bb == -5 { DIRT_PATH } else { WATER });
                     } else {
                         b.put(a, 0, bb, FARMLAND);
                         let crop = if bb == -5 { CARROT_0 } else { WHEAT_0 };
@@ -2538,6 +2547,14 @@ pub fn activate_villages(
     player_pos: Vec3,
     registry: &ItemRegistry,
 ) -> ActivationReport {
+    activate_villages_with_plan(seed,world,state,mobs,chests,player_pos,registry,|_|{})
+}
+
+pub fn activate_villages_with_plan(
+    seed: u64, world: &World, state: &mut VillageState,
+    mobs: &mut Vec<Mob>, chests: &mut HashMap<IVec3, ChestState>,
+    player_pos: Vec3, registry: &ItemRegistry, mut on_plan: impl FnMut(&VillagePlan),
+) -> ActivationReport {
     let mut report = ActivationReport::default();
     // Save antigo entra migrado na leitura; aqui só cobre estado
     // montado fora do save com referência legada (gate barato).
@@ -2559,6 +2576,7 @@ pub fn activate_villages(
             if ddx * ddx + ddz * ddz > 96.0 * 96.0 {
                 continue;
             }
+            on_plan(&plan);
             // Saque dos baús (casas + mercado/plantação, v13): uma vez
             // só, e nunca por cima de baú que já tem estado.
             for chest_pos in plan.chests() {
