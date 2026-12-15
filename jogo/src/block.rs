@@ -777,6 +777,11 @@ pub fn collision_shape_boxes(
     neighbors: [BlockId; 4],
     opaque_full: [bool; 4],
 ) -> Vec<([f32; 3], [f32; 3])> {
+    // A seleção e a arte preservam 1 bloco de altura; a colisão do
+    // cacto termina 1/16 abaixo do topo, dentro da célula de contato.
+    if id == CACTUS {
+        return vec![([0.0625, 0.0, 0.0625], [0.9375, 0.9375, 0.9375])];
+    }
     if id == OAK_FENCE || id == COBBLESTONE_WALL {
         return connector_boxes(id, neighbors, opaque_full)
             .into_iter()

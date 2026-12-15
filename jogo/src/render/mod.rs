@@ -7719,9 +7719,9 @@ impl App {
         let raining_on_player = self.world.dimension == Dimension::Overworld
             && self.weather.raining_at(player_biome)
             && exposed_to_sky(&self.world, self.player.eye().block_pos());
-        let touching_cactus = [player_block, self.player.eye().block_pos()]
-            .iter()
-            .any(|pos| self.world.get_block(*pos) == crate::block::CACTUS);
+        let touching_cactus = !self.survival.mode.is_creative()
+            && !self.survival.is_dead()
+            && self.player.touches_cactus(&self.world);
         self.survival.tick_environment_rain(
             dt.min(0.1),
             self.player.in_water,

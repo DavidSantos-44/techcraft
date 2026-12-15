@@ -79,7 +79,7 @@ pub struct SurvivalState {
     starve_timer: f32,
     lava_timer: f32,
     burn_timer: f32,
-    cactus_timer: f32,
+    cactus_cooldown: f32,
     campfire_cooldown: f32,
 }
 
@@ -110,7 +110,7 @@ impl SurvivalState {
             starve_timer: 0.0,
             lava_timer: 0.0,
             burn_timer: 0.0,
-            cactus_timer: 0.0,
+            cactus_cooldown: 0.0,
             campfire_cooldown: 0.0,
         }
     }
@@ -350,15 +350,12 @@ impl SurvivalState {
                 self.burn_timer = 0.0;
             }
         }
-        // Cacto espetando: 1 de dano a cada 0,5 s de contato.
-        if touching_cactus {
-            self.cactus_timer += dt;
-            while self.cactus_timer >= 0.5 {
-                self.cactus_timer -= 0.5;
-                applied += self.damage_reduced(1.0, registry).0;
-            }
-        } else {
-            self.cactus_timer = 0.0;
+        // Primeiro contato fere na hora; afastar e reencostar não
+        // cancela a janela local entre danos.
+        self.cactus_cooldown = (self.cactus_cooldown - dt).max(0.0);
+        if touching_cactus && self.cactus_cooldown <= 0.000_001 {
+            self.cactus_cooldown = 0.5;
+            applied += self.damage_reduced(1.0, registry).0;
         }
         if head_in_water && !in_lava && !self.effects.has(EffectKind::WaterBreathing) {
             self.air_timer -= dt;
