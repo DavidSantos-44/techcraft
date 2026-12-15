@@ -3062,6 +3062,17 @@ impl App {
     fn pop_unsupported(&mut self, below: IVec3) {
         self.notify_falling(below);
         self.prune_ladder_support(below);
+        if let Some(door) = crate::building::prune_door_at_support(&mut self.world, below) {
+            for removed in std::iter::once(door.lower).chain(door.upper) {
+                self.queue_affected(removed);
+                self.redstone.notify(removed);
+                self.fluids.notify(removed);
+            }
+            if self.survival.mode == GameMode::Survival {
+                let stack = ItemStack::new(&self.items, crate::item::ITEM_WOODEN_DOOR, 1);
+                self.drops.push(DroppedItem::from_block(stack, door.lower));
+            }
+        }
         // Lanterna pendurada no bloco que quebrou: cai junto.
         let hanging = IVec3::new(below.x, below.y - 1, below.z);
         if self.world.get_block(hanging) == crate::block::LANTERN_HANGING
