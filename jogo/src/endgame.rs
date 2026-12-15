@@ -938,8 +938,9 @@ pub fn update_dragon(
     let steer = (desired - boss.vel) * (dt * 1.8).min(1.0);
     boss.vel = boss.vel + steer;
     boss.pos = boss.pos + boss.vel * dt;
-    // Nunca afunda na ilha nem foge para o vazio.
-    boss.pos.y = boss.pos.y.clamp(66.0, 104.0);
+    // Mesma faixa de voo (+2 a +40), referida ao topo da ilha do End.
+    let island_top = FINAL_ISLAND_TOP_Y as f32;
+    boss.pos.y = boss.pos.y.clamp(island_top + 2.0, island_top + 40.0);
     let horizontal = (boss.pos.x * boss.pos.x + boss.pos.z * boss.pos.z).sqrt();
     if horizontal > 72.0 {
         let scale = 72.0 / horizontal;

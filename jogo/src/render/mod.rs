@@ -12061,3 +12061,127 @@ mod tests_cristal_flecha_real {
         ));
     }
 }
+
+
+#[cfg(test)]
+mod tests_dragao_voo_real {
+    use super::*;
+    use crate::endgame::{
+        final_frame_positions, stronghold_centers, DragonBoss, DragonPhase, FINAL_ISLAND_TOP_Y,
+    };
+
+    #[test]
+    fn enxerga_dragao_apos_portal_natural_e_ciclo_nao_cruza_a_pedra_da_ilha() {
+        let mut app = App::build(AudioEngine::silent_for_test);
+        app.base_seed = 91;
+        app.world = World::new(91);
+        app.inactive.clear();
+        app.screen = ShellScreen::Playing;
+        app.survival = SurvivalState::new();
+        let c = stronghold_centers(91)[0];
+        app.world.generate_area(ChunkPos::from_world(c.x, c.z), 1);
+        for frame in final_frame_positions(c) {
+            if app.world.get_block(frame) == crate::block::FINAL_FRAME {
+                assert!(insert_eye(&mut app.world, frame).is_some());
+            }
+        }
+        let rim = Vec3::new(c.x as f32 + 0.5, c.y as f32 + 2.8125, c.z as f32 - 1.5);
+        app.player = Player::new(rim);
+        app.player.yaw = std::f32::consts::PI;
+        app.fall_peak_y = rim.y;
+        app.keys.insert(KeyCode::KeyW);
+        for _ in 0..20 {
+            app.update(0.05);
+            if app.world.dimension == Dimension::Final {
+                break;
+            }
+        }
+        assert_eq!(app.world.dimension, Dimension::Final);
+        assert_eq!(app.player.pos, FINAL_ARRIVAL);
+        app.keys.clear();
+        for _ in 0..5 {
+            app.shell_after_draw();
+        }
+        assert_eq!(app.screen, ShellScreen::Playing);
+        let before = app.endgame.boss.unwrap();
+        app.update(0.05);
+        let after = app.endgame.boss.unwrap();
+        let b = after.pos.block_pos();
+        let ground = app.world.surface_height(b.x, b.z);
+        let delta = after.pos - app.player.eye();
+        let d = delta.length();
+        let direction = delta.normalized();
+        let obstruction =
+            crate::raycast::raycast_collision(&app.world, app.player.eye(), direction, d);
+        let shape = ray_hit_aabb(after.aabb(), app.player.eye(), direction, d).unwrap();
+        eprintln!("voo da seed 91: y={}→{}; superfície Y{ground}; caixa a {shape:.2} blocos, primeiro bloco: {obstruction:?}",
+            before.pos.y,after.pos.y);
+        assert!(
+            after.pos.y > ground as f32,
+            "dragão voou para baixo da ilha"
+        );
+        assert!(obstruction.is_none_or(|h| h.distance >= shape));
+
+        // Observação estacionária do primeiro ciclo, sem interferência
+        // de empurrão hostil na posição de referência do jogador.
+        app.survival.mode = GameMode::Creative;
+        app.world.generate_area(ChunkPos::new(0, 0), 4);
+        let mut samples = [0u16; 3];
+        let mut ymin = [f32::INFINITY; 3];
+        let mut ymax = [f32::NEG_INFINITY; 3];
+        let mut island_body_contacts = [0; 3];
+        let mut pillar_center_contacts = [0; 3];
+        let mut pillar_body_contacts = [0; 3];
+        let mut saw_climb = false;
+        for _ in 0..360 {
+            let boss = app.endgame.boss.unwrap();
+            let k = boss.phase.id() as usize;
+            if boss.phase == DragonPhase::Climb {
+                saw_climb = true;
+            }
+            if saw_climb && boss.phase == DragonPhase::Circle {
+                break;
+            }
+            samples[k] += 1;
+            ymin[k] = ymin[k].min(boss.pos.y);
+            ymax[k] = ymax[k].max(boss.pos.y);
+            pillar_center_contacts[k] +=
+                usize::from(app.world.get_block(boss.pos.block_pos()) == crate::block::OBSIDIAN);
+            let bb = boss.aabb();
+            let lo = bb.min.block_pos();
+            let hi = (bb.max - Vec3::new(0.0001, 0.0001, 0.0001)).block_pos();
+            let (mut stone, mut pillar) = (false, false);
+            for y in lo.y..=hi.y {
+                for x in lo.x..=hi.x {
+                    for z in lo.z..=hi.z {
+                        match app.world.get_block(IVec3::new(x, y, z)) {
+                            crate::block::VOID_STONE => stone = true,
+                            crate::block::OBSIDIAN => pillar = true,
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            island_body_contacts[k] += usize::from(stone);
+            pillar_body_contacts[k] += usize::from(pillar);
+            app.update(0.05);
+        }
+        eprintln!("círculo/mergulho/subida: amostras {samples:?}, y mínimos {ymin:?}, máximos {ymax:?}; AABB pedra da ilha {island_body_contacts:?}, obsidiana centro {pillar_center_contacts:?}, AABB {pillar_body_contacts:?}");
+        assert!(samples.iter().all(|&n| n > 0));
+        assert!(saw_climb && app.endgame.boss.unwrap().phase == DragonPhase::Circle);
+        assert!(ymin.iter().all(|&y| y >= FINAL_ISLAND_TOP_Y as f32 + 2.0));
+        assert!(ymax.iter().all(|&y| y <= FINAL_ISLAND_TOP_Y as f32 + 40.0));
+        assert_eq!(island_body_contacts, [0, 0, 0]);
+    }
+
+    #[test]
+    fn limites_extremos_sao_deslocados_sem_trocar_fase() {
+        for (input, expected) in [(-100.0, 162.0), (400.0, 200.0)] {
+            let mut d = DragonBoss::new();
+            d.pos.y = input;
+            update_dragon(&mut d, 0, FINAL_ARRIVAL, false, 0.05);
+            assert_eq!(d.pos.y, expected);
+            assert_eq!(d.phase, DragonPhase::Circle);
+        }
+    }
+}

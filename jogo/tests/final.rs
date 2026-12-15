@@ -359,6 +359,7 @@ fn ilha_final_geracao_cristais_e_coro() {
 
 #[test]
 fn chefe_dragao_logica_pura() {
+    let island_y = jogo_voxel::endgame::FINAL_ISLAND_TOP_Y as f32;
     let mut state = EndgameState::default();
     assert_eq!(state.crystals_alive(), CRYSTAL_COUNT);
     assert!(state.ensure_boss());
@@ -370,11 +371,11 @@ fn chefe_dragao_logica_pura() {
     // Cristais curam até o teto; sem cristal, não cura.
     let mut boss = DragonBoss::new();
     boss.health = DRAGON_MAX_HEALTH - 0.01;
-    let outcome = update_dragon(&mut boss, 10, Vec3::new(0.0, 65.0, 0.0), false, 0.05);
+    let outcome = update_dragon(&mut boss, 10, Vec3::new(0.0, island_y + 1.0, 0.0), false, 0.05);
     assert!(outcome.healed > 0.0);
     assert_eq!(boss.health, DRAGON_MAX_HEALTH);
     boss.health = 100.0;
-    let outcome = update_dragon(&mut boss, 0, Vec3::new(0.0, 65.0, 0.0), false, 0.05);
+    let outcome = update_dragon(&mut boss, 0, Vec3::new(0.0, island_y + 1.0, 0.0), false, 0.05);
     assert_eq!(outcome.healed, 0.0);
     assert_eq!(boss.health, 100.0);
 
@@ -391,8 +392,8 @@ fn chefe_dragao_logica_pura() {
     assert_eq!(boss.phase, DragonPhase::Circle);
 
     // Contato machuca e empurra; de longe atira bola de fogo.
-    let player = Vec3::new(0.5, 65.0, 0.5);
-    boss.pos = player + Vec3::new(1.0, 0.9, 0.0);
+    let player = Vec3::new(0.5, island_y + 1.0, 0.5);
+    boss.pos = player + Vec3::new(1.0, 1.0, 0.0);
     boss.vel = Vec3::ZERO;
     boss.attack_cooldown = 0.0;
     boss.shoot_cooldown = 99.0;
@@ -400,7 +401,7 @@ fn chefe_dragao_logica_pura() {
     assert_eq!(outcome.player_damage, 8.0);
     assert!(outcome.player_knockback.length() > 1.0);
 
-    boss.pos = Vec3::new(34.0, 88.0, 0.0);
+    boss.pos = Vec3::new(34.0, island_y + 24.0, 0.0);
     boss.shoot_cooldown = 0.0;
     let outcome = update_dragon(&mut boss, 0, player, true, 0.05);
     let projectile = outcome.projectile.expect("dragão atira de longe");
