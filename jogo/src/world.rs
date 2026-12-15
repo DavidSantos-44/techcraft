@@ -38,6 +38,7 @@ pub struct World {
     farm_archive: Vec<u8>,
     // Instantâneo do chão por dimensão, separado da lista viva da casca.
     drop_archive: Vec<crate::drops::DroppedItem>,
+    orb_archive: Vec<crate::drops::XpOrb>,
     // Revisões dos relights externos à fila de fluido. Uma ausência
     // tem None; reinserir nunca reutiliza a revisão do chunk anterior.
     external_light_revisions: HashMap<ChunkPos, u64>,
@@ -61,6 +62,7 @@ impl World {
             chunks: HashMap::new(),
             farm_archive: Vec::new(),
             drop_archive: Vec::new(),
+            orb_archive: Vec::new(),
             external_light_revisions: HashMap::new(),
             next_light_revision: 0,
             mudancas: Vec::new(),
@@ -87,6 +89,26 @@ impl World {
     /// Transferência do save ao jogo vivo; chamar só uma vez no load.
     pub fn take_drop_records(&mut self) -> Vec<crate::drops::DroppedItem> {
         std::mem::take(&mut self.drop_archive)
+    }
+
+    /// Substitui o instantâneo dos orbes somente após toda a validação.
+    pub fn set_orb_records(
+        &mut self,
+        records: &[crate::drops::XpOrb],
+    ) -> Result<(), crate::drops::DropArchiveError> {
+        crate::drops::validate_orb_archive(records)?;
+        self.orb_archive.clear();
+        self.orb_archive.extend_from_slice(records);
+        Ok(())
+    }
+
+    pub fn orb_records(&self) -> &[crate::drops::XpOrb] {
+        &self.orb_archive
+    }
+
+    /// Transferência dos orbes reconstruídos para a simulação viva.
+    pub fn take_orb_records(&mut self) -> Vec<crate::drops::XpOrb> {
+        std::mem::take(&mut self.orb_archive)
     }
 
     pub fn set_farm_records(&mut self, records: &[crate::farm_save::FarmRecord])
