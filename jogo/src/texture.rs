@@ -390,7 +390,9 @@ pub const TILE_POWERED_RAIL_OFF: u16 = TILE_MINECART + 1;
 pub const TILE_POWERED_RAIL_ON: u16 = TILE_POWERED_RAIL_OFF + 1;
 pub const TILE_DETECTOR_RAIL_OFF: u16 = TILE_POWERED_RAIL_ON + 1;
 pub const TILE_DETECTOR_RAIL_ON: u16 = TILE_DETECTOR_RAIL_OFF + 1;
-pub const ATLAS_LAYERS: u32 = TILE_DETECTOR_RAIL_ON as u32 + 1;
+pub const TILE_ACTIVATOR_RAIL_OFF: u16 = TILE_DETECTOR_RAIL_ON + 1;
+pub const TILE_ACTIVATOR_RAIL_ON: u16 = TILE_ACTIVATOR_RAIL_OFF + 1;
+pub const ATLAS_LAYERS: u32 = TILE_ACTIVATOR_RAIL_ON as u32 + 1;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -4043,6 +4045,20 @@ pub fn generate_atlas() -> Vec<u8> {
                     } else if (2..=13).contains(&x) && matches!(y%4,1|2) {
                         shade([0.42,0.30,0.17],1.0)
                     } else {[0;4]};
+                out.extend_from_slice(&px);
+            }
+        }
+    }
+    for on in [false,true] {
+        for y in 0..TILE_SIZE {
+            for x in 0..TILE_SIZE {
+                let (x,y)=((x*16/TILE_SIZE) as i32,(y*16/TILE_SIZE) as i32);
+                let red = if on {[225,69,38,255]} else {[113,60,46,255]};
+                let px=if matches!(x,3|11){[153,155,161,255]}
+                    else if matches!(x,4|12){[97,99,105,255]}
+                    else if matches!(x,5|10) || ((6..=9).contains(&x)&&y%4==2){red}
+                    else if (2..=13).contains(&x)&&matches!(y%4,1|2){[107,77,54,255]}
+                    else {[0;4]};
                 out.extend_from_slice(&px);
             }
         }

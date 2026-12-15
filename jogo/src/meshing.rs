@@ -1900,7 +1900,11 @@ fn push_rail(mesh: &mut Mesh, cell: [i32; 3], shape: RailShape, id: BlockId, lig
         None => match crate::block::detector_rail_state(id) {
             Some(false) => crate::texture::TILE_DETECTOR_RAIL_OFF,
             Some(true) => crate::texture::TILE_DETECTOR_RAIL_ON,
-            None => tile,
+            None => match crate::block::activator_rail_state(id) {
+                Some(false) => crate::texture::TILE_ACTIVATOR_RAIL_OFF,
+                Some(true) => crate::texture::TILE_ACTIVATOR_RAIL_ON,
+                None => tile,
+            },
         },
     };
     // Cantos do quad vistos de cima, UV base casando com o tile

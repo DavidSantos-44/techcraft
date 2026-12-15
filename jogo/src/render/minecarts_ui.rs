@@ -63,6 +63,14 @@ impl App {
                 - i8::from(self.keys.contains(&KeyCode::KeyS)) as f32
         } else { 0.0 };
         self.carts.tick(&self.world, self.player.pos, input, dt);
+        if let Some(pos) = self.carts.take_safe_ejection() {
+            self.player.pos = pos;
+            self.player.vel = Vec3::ZERO;
+            self.fall_peak_y = pos.y;
+            self.player.seated = false;
+            // Não reaproveita o input que estava dirigido ao carrinho.
+            return true;
+        }
         if let Some(pos) = self.carts.rider_position() {
             self.apply_vehicle_seat(pos);
             true

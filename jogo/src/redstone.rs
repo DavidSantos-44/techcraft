@@ -20,10 +20,10 @@
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 use crate::block::{
-    detector_rail_state, facing_offset, is_wire, piston_block, piston_info, powered_rail_state,
-    rail_connection, rail_shape_at, wire_block, wire_power, BlockId, AIR, BEDROCK, BUTTON_OFF,
-    BUTTON_ON, CHEST, FURNACE, LEVER_OFF, LEVER_ON, POWERED_RAIL_OFF, POWERED_RAIL_ON,
-    REDSTONE_LAMP_OFF, REDSTONE_LAMP_ON, REDSTONE_TORCH_ON, WATER,
+    activator_rail_state, detector_rail_state, facing_offset, is_wire, piston_block, piston_info,
+    powered_rail_state, rail_connection, rail_shape_at, wire_block, wire_power, BlockId, AIR,
+    BEDROCK, BUTTON_OFF, BUTTON_ON, CHEST, FURNACE, LEVER_OFF, LEVER_ON, POWERED_RAIL_OFF,
+    POWERED_RAIL_ON, REDSTONE_LAMP_OFF, REDSTONE_LAMP_ON, REDSTONE_TORCH_ON, WATER,
 };
 use crate::chunk::{ChunkPos, CHUNK_SIZE, SECTIONS_PER_CHUNK, SECTION_HEIGHT};
 use crate::math::IVec3;
@@ -246,7 +246,10 @@ impl Redstone {
         let Some(chunk) = world.chunk(pos) else {
             return;
         };
-        let mask = (1u64 << (POWERED_RAIL_OFF.0 % 64)) | (1u64 << (POWERED_RAIL_ON.0 % 64));
+        let mask = (1u64 << (POWERED_RAIL_OFF.0 % 64))
+            | (1u64 << (POWERED_RAIL_ON.0 % 64))
+            | (1u64 << (crate::block::ACTIVATOR_RAIL_OFF.0 % 64))
+            | (1u64 << (crate::block::ACTIVATOR_RAIL_ON.0 % 64));
         let span = POWERED_RAIL_REACH as i32 + 1; // Inclua a fonte adjacente.
         let window = |d| match d {
             -1 => (CHUNK_SIZE - span)..CHUNK_SIZE,
@@ -262,7 +265,8 @@ impl Redstone {
             for y in y0..y0 + SECTION_HEIGHT {
                 for z in window(dz) {
                     for x in window(dx) {
-                        if powered_rail_state(chunk.get(x, y, z)).is_some() {
+                        let id = chunk.get(x, y, z);
+                        if powered_rail_state(id).is_some() || activator_rail_state(id).is_some() {
                             self.enqueue(IVec3::new(
                                 pos.x * CHUNK_SIZE + x,
                                 y,
@@ -471,6 +475,22 @@ impl Redstone {
                     POWERED_RAIL_OFF
                 };
                 // Mesma opacidade/emissão: nenhuma repropagação de luz.
+                world.set_block_quiet(pos, id);
+                changed.push(pos);
+                return true;
+            }
+            return false;
+        }
+        if let Some(current) = activator_rail_state(id) {
+            // Diferente do energizado: contato com fonte/fio da
+            // redstone existente, sem repetição pelo trilho vizinho.
+            let target = power_at(world, pos) > 0;
+            if current != target {
+                let id = if target {
+                    crate::block::ACTIVATOR_RAIL_ON
+                } else {
+                    crate::block::ACTIVATOR_RAIL_OFF
+                };
                 world.set_block_quiet(pos, id);
                 changed.push(pos);
                 return true;
