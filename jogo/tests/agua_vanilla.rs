@@ -1162,3 +1162,48 @@ fn medicao_backlog_relight_encosta() {
     );
     assert_eq!(fluids.light_backlog(), 0, "backlog drenou");
 }
+
+#[test]
+fn fila_de_luz_nao_reaplica_rascunho_apos_edicao_ou_reentrada() {
+    use jogo_voxel::block::GLOWSTONE;
+
+    for recarregar in [false, true] {
+        let mut world = World::new(7);
+        for x in 0..32 {
+            for z in 0..16 {
+                world.set_block_quiet(IVec3::new(x, 40, z), STONE);
+            }
+        }
+        let emissor = IVec3::new(15, 41, 8);
+        let vizinho = IVec3::new(16, 41, 8);
+        let fonte = IVec3::new(4, 41, 8);
+        world.set_block(emissor, GLOWSTONE);
+        world.set_block(fonte, WATER);
+        let mut fluids = FluidSystem::new();
+        fluids.notify(fonte);
+        run(&mut world, &mut fluids, 1);
+        let chunk = ChunkPos::new(0, 0);
+        assert_eq!(fluids.light_backlog(), 4);
+        assert!(fluids.process_light_units(&mut world, Some(chunk), 2).is_empty());
+        assert_eq!(world.get_light(vizinho).1, 14);
+        if recarregar {
+            let mut anterior = world.remove_chunk(chunk).unwrap();
+            anterior.set(15, 41, 8, AIR);
+            world.insert_chunk(anterior);
+        } else {
+            world.set_block(emissor, AIR);
+        }
+        assert_eq!(world.get_light(vizinho).1, 0);
+        let mut notificacoes = Vec::new();
+        for _ in 0..8 {
+            notificacoes.extend(fluids.process_light_units(&mut world, Some(chunk), 1));
+            assert_eq!(world.get_light(vizinho).1, 0, "rascunho voltou a acender");
+            if fluids.light_backlog() == 0 {
+                break;
+            }
+        }
+        assert_eq!(fluids.light_backlog(), 0);
+        assert_eq!(notificacoes.len(), 2);
+        assert!(notificacoes.contains(&chunk) && notificacoes.contains(&chunk.offset(1, 0)));
+    }
+}

@@ -54,6 +54,7 @@ fn delay_ticks(kind: FluidKind) -> u64 {
 struct LightJob {
     positions: Vec<ChunkPos>,
     group: HashSet<ChunkPos>,
+    revisions: Vec<(ChunkPos, Option<u64>)>,
     phase1: HashMap<ChunkPos, (Vec<u8>, Vec<u8>)>,
     phase: u8,
     next: usize,
@@ -124,36 +125,50 @@ impl FluidSystem {
     ) -> Vec<ChunkPos> {
         let mut done = Vec::new();
         let mut units = 0;
+        // Mudança externa (edição, luz síncrona, carregamento) invalida
+        // o lote e seu halo. Mudanças do próprio fluido já entram no
+        // próximo lote; não reiniciam um trabalho a cada onda de água.
+        if max_units > 0 && self.light_active.as_ref().is_some_and(|job| {
+            job.revisions.iter().any(|&(pos, rev)| world.external_light_revision(pos) != rev)
+        }) {
+            if let Some(job) = self.light_active.take() {
+                for pos in job.positions {
+                    if world.contains_chunk(pos) && self.light_queued.insert(pos) {
+                        self.light_pending.push_back(pos);
+                    }
+                }
+            }
+        }
         while units < max_units {
             if self.light_active.is_none() {
                 if self.light_pending.is_empty() {
                     break;
                 }
-                let mut positions: Vec<ChunkPos> = self.light_pending.drain(..).collect();
+                let mut positions: Vec<ChunkPos> = self.light_pending.drain(..)
+                    .filter(|&pos| world.contains_chunk(pos)).collect();
+                if positions.is_empty() {
+                    self.light_queued.clear();
+                    break;
+                }
                 self.light_queued.clear();
                 if let Some(c) = center {
                     positions.sort_by_key(|p| p.dist2(c));
                 }
                 let group: HashSet<ChunkPos> = positions.iter().copied().collect();
+                let deps: HashSet<ChunkPos> = positions.iter().flat_map(|&p| {
+                    [p, p.offset(1, 0), p.offset(-1, 0), p.offset(0, 1), p.offset(0, -1)]
+                }).collect();
+                let revisions = deps.into_iter().map(|p| (p, world.external_light_revision(p))).collect();
                 self.light_active = Some(LightJob {
                     positions,
                     group,
+                    revisions,
                     phase1: HashMap::new(),
                     phase: 1,
                     next: 0,
                 });
             }
             let job = self.light_active.as_mut().expect("grupo ativo");
-            if job.next >= job.positions.len() {
-                if job.phase == 1 {
-                    job.phase = 2;
-                    job.next = 0;
-                    continue;
-                }
-                done.extend(job.positions.iter().copied());
-                self.light_active = None;
-                continue;
-            }
             let pos = job.positions[job.next];
             job.next += 1;
             units += 1;
@@ -163,6 +178,17 @@ impl FluidSystem {
                 }
             } else {
                 world.relight_chunk_phase2(pos, &job.phase1);
+            }
+            if job.next == job.positions.len() {
+                if job.phase == 1 {
+                    job.phase = 2;
+                    job.next = 0;
+                } else {
+                    // Entrega a invalidação da malha no frame em que
+                    // publica a última unidade, inclusive se esgotar o teto.
+                    done.extend(job.positions.iter().copied());
+                    self.light_active = None;
+                }
             }
         }
         done

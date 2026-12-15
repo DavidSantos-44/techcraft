@@ -33,6 +33,10 @@ pub struct World {
     pub dimension: Dimension,
     pub registry: BlockRegistry,
     chunks: HashMap<ChunkPos, Chunk>,
+    // Revisões dos relights externos à fila de fluido. Uma ausência
+    // tem None; reinserir nunca reutiliza a revisão do chunk anterior.
+    external_light_revisions: HashMap<ChunkPos, u64>,
+    next_light_revision: u64,
     mudancas: Vec<MudancaMundo>,
     mudancas_estouraram: bool,
 }
@@ -50,6 +54,8 @@ impl World {
             dimension,
             registry: BlockRegistry::new(),
             chunks: HashMap::new(),
+            external_light_revisions: HashMap::new(),
+            next_light_revision: 0,
             mudancas: Vec::new(),
             mudancas_estouraram: false,
         }
@@ -108,7 +114,21 @@ impl World {
     /// Recalcula a luz de um chunk (se existir), semeando das bordas dos
     /// vizinhos já carregados. Vizinho ausente não semeia nada.
     pub fn relight_chunk(&mut self, pos: ChunkPos) {
-        self.relight_chunk_inner(pos, None, None);
+        if self.chunks.contains_key(&pos) {
+            self.bump_external_light_revision(pos);
+            self.relight_chunk_inner(pos, None, None);
+        }
+    }
+
+    pub(crate) fn external_light_revision(&self, pos: ChunkPos) -> Option<u64> {
+        self.chunks.contains_key(&pos).then(|| {
+            self.external_light_revisions.get(&pos).copied().unwrap_or(0)
+        })
+    }
+
+    fn bump_external_light_revision(&mut self, pos: ChunkPos) {
+        self.next_light_revision += 1;
+        self.external_light_revisions.insert(pos, self.next_light_revision);
     }
 
     /// Fase 1 do relight orçado de um grupo (fluido): recalcula o chunk
@@ -237,6 +257,7 @@ impl World {
         let group: HashSet<ChunkPos> = set.iter().copied().collect();
         let mut phase1 = HashMap::new();
         for &pos in &set {
+            self.bump_external_light_revision(pos);
             if let Some(result) = self.relight_chunk_phase1_inner(pos, &group, false) {
                 phase1.insert(pos, result);
             }
@@ -277,6 +298,7 @@ impl World {
     pub fn remove_chunk(&mut self, pos: ChunkPos) -> Option<Chunk> {
         let removido = self.chunks.remove(&pos);
         if removido.is_some() {
+            self.external_light_revisions.remove(&pos);
             self.registrar(MudancaMundo::ChunkDescarregado(pos));
         }
         removido
