@@ -291,7 +291,9 @@ pub fn update_xp_orbs(
         }
         let to_player = center - orb.pos;
         let dist = to_player.length();
-        if dist <= 1.2 && orb.pickup_delay <= 0.0 {
+        let can_pick_up = orb.pickup_delay <= 0.0;
+        let attracted = can_pick_up && dist <= 8.0;
+        if can_pick_up && dist <= 1.2 {
             collected += orb.amount;
             return false;
         }
@@ -302,7 +304,7 @@ pub fn update_xp_orbs(
             Vec3::new(orb.pos.x, orb.pos.y - 0.12, orb.pos.z),
         );
         let in_flow = flow.x != 0.0 || flow.z != 0.0;
-        if dist <= 8.0 && orb.pickup_delay <= 0.0 {
+        if attracted {
             // Acelera na direção do jogador (mais forte quanto mais perto).
             let pull = to_player.normalized() * (14.0 / dist.max(1.0));
             orb.vel = orb.vel + pull * dt * 4.0;
@@ -322,7 +324,7 @@ pub fn update_xp_orbs(
             }
         }
         let mut next = orb.pos + Vec3::new(0.0, orb.vel.y, 0.0) * dt;
-        if in_flow && dist > 8.0 {
+        if in_flow && !attracted {
             let moved = move_horizontal(world, orb.pos, &mut orb.vel, dt, 0.12);
             next.x = moved.x;
             next.z = moved.z;
@@ -331,7 +333,9 @@ pub fn update_xp_orbs(
             next.z = orb.pos.z + orb.vel.z * dt;
         }
         let below = Vec3::new(next.x, next.y - 0.12, next.z).block_pos();
-        if orb.vel.y <= 0.0 && dist > 8.0 && world.is_solid(below) {
+        // Se não está em atração, o chão continua sólido mesmo
+        // quando o jogador está perto durante o atraso de coleta.
+        if orb.vel.y <= 0.0 && !attracted && world.is_solid(below) {
             orb.pos = Vec3::new(next.x, below.y as f32 + 1.12, next.z);
             if in_flow {
                 orb.vel.y = 0.0;

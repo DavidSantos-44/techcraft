@@ -130,8 +130,8 @@ fn experiencia_curva_orbes_e_morte() {
     assert_eq!((xp.level, xp.points), (1, 0));
     assert_eq!(xp.add(100), 6);
     assert!(xp.fraction() >= 0.0 && xp.fraction() < 1.0);
-    let total = xp.total;
-    assert_eq!(xp.die(), total.min(100));
+    assert_eq!((xp.total, xp.level), (107, 7));
+    assert_eq!(xp.die(), 49);
     assert_eq!(xp.level, 0);
 
     // Orbe voa até o jogador e coleta; longe, pousa e fica.
