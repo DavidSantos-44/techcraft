@@ -39,7 +39,7 @@ pub(crate) fn validate_archive(
         let Some(def) = registry.get(stack.item) else {
             return Err(DropArchiveError::InvalidRecord);
         };
-        let max_durability = def.tool.map(|t| t.max_durability).or_else(|| def.armor.map(|a| a.max_durability));
+        let max_durability = def.max_durability();
         let valid_durability = match stack.durability {
             None => true, // compatível com pilhas sem desgaste explícito
             Some(d) => stack.count == 1
@@ -93,7 +93,7 @@ impl DroppedItem {
 
 /// A caixa do item/orbe (centro `pos`, meia-extensão `half`) encosta
 /// em algum bloco sólido? Usado para a correnteza não atravessar parede.
-fn overlaps_solid(world: &World, pos: Vec3, half: f32) -> bool {
+pub(crate) fn overlaps_solid(world: &World, pos: Vec3, half: f32) -> bool {
     let min = Vec3::new(pos.x - half, pos.y - half, pos.z - half).block_pos();
     let max = Vec3::new(pos.x + half, pos.y + half, pos.z + half).block_pos();
     for y in min.y..=max.y {

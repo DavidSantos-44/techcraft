@@ -854,3 +854,18 @@ fn creeper_le_apenas_folha_local_opcional() {
     assert_eq!(load_from_path(&dir).unwrap().sheet(EntitySheet::Creeper).unwrap().pixel(12, 14), color);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+
+#[test]
+fn arco_le_icone_e_sprite_somente_da_instalacao_disponivel() {
+    use jogo_voxel::texture::TILE_BOW;
+    let dir = temp_dir("arco_runtime");
+    let items = dir.join("assets/minecraft/textures/item");
+    std::fs::create_dir_all(&items).unwrap();
+    let color = [135, 83, 41, 255];
+    std::fs::write(items.join("bow.png"), solid_png(16, 16, color)).unwrap();
+    let pack = load_from_path(&dir).unwrap();
+    assert_eq!(pack.tile(TILE_BOW).unwrap().pixel(8, 8), color);
+    assert_eq!(pack.item_icon("arco").unwrap().pixel(8, 8), color);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

@@ -576,6 +576,8 @@ pub enum ProjectileKind {
     WitherSkull,
     /// Flecha virtual disparada pelo esqueleto; não é recuperável.
     SkeletonArrow,
+    /// Flecha do jogador deste mundo singleplayer; nunca colide com o dono.
+    PlayerArrow,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -589,6 +591,7 @@ pub struct Projectile {
     /// Item da poção, só para `SplashPotion` (qual efeito aplicar).
     pub item: Option<crate::item::ItemId>,
     pub egg_roll: u64,
+    pub recoverable: bool,
 }
 
 impl Projectile {
@@ -598,7 +601,7 @@ impl Projectile {
             ProjectileKind::Pearl | ProjectileKind::SplashPotion | ProjectileKind::Egg => 5.0,
             _ => 6.0,
         };
-        Self { kind, pos, vel, damage, age: 0.0, lifetime, item: None, egg_roll: 0 }
+        Self { kind, pos, vel, damage, age: 0.0, lifetime, item: None, egg_roll: 0, recoverable: false }
     }
 
     /// Poção arremessável com o item que define o efeito.
@@ -615,10 +618,10 @@ impl Projectile {
         Self::new(ProjectileKind::SkeletonArrow, from, vel, 4.0)
     }
 
-    fn gravity(self) -> f32 {
+    pub(crate) fn gravity(self) -> f32 {
         match self.kind {
             ProjectileKind::Eye => -4.0,
-            ProjectileKind::SkeletonArrow => -12.0,
+            ProjectileKind::SkeletonArrow | ProjectileKind::PlayerArrow => -12.0,
             ProjectileKind::Pearl | ProjectileKind::SplashPotion | ProjectileKind::Egg => -18.0,
             _ => 0.0,
         }
@@ -642,6 +645,13 @@ pub fn step_projectile(
     player_targetable: bool,
     dt: f32,
 ) -> ProjectileEvent {
+    if projectile.kind == ProjectileKind::PlayerArrow {
+        return match crate::bow::step_player_arrow(projectile, world, &[], dt) {
+            crate::bow::ArrowEvent::Flying => ProjectileEvent::Flying,
+            crate::bow::ArrowEvent::HitBlock { .. } => ProjectileEvent::HitBlock,
+            _ => ProjectileEvent::Expired,
+        };
+    }
     let dt = dt.min(0.05);
     projectile.age += dt;
     if projectile.age >= projectile.lifetime {

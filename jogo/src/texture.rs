@@ -373,7 +373,8 @@ pub const TILE_HEART_PARTICLE: u16 =
 /// Atlas: tiles/variantes, folhas de entidade e sprite de efeito.
 pub const TILE_ARROW: u16 = TILE_HEART_PARTICLE + 2;
 pub const TILE_BONE_MEAL: u16 = TILE_ARROW + 1;
-pub const ATLAS_LAYERS: u32 = TILE_BONE_MEAL as u32 + 2;
+pub const TILE_BOW: u16 = TILE_BONE_MEAL + 2;
+pub const ATLAS_LAYERS: u32 = TILE_BOW as u32 + 1;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -3871,6 +3872,20 @@ pub fn generate_atlas() -> Vec<u8> {
         }
     }
     out.extend_from_slice(&crate::mob_model::procedural_sheet(crate::mob_model::EntitySheet::Creeper));
+    for y in 0..TILE_SIZE {
+        for x in 0..TILE_SIZE {
+            let (x, y) = ((x / 4) as i32, (y / 4) as i32);
+            let side = 12 - ((y - 7).abs() * (y - 7).abs() / 13);
+            let rgba = if (2..=13).contains(&y) && (x - side).abs() <= 1 {
+                if x == side { [169, 114, 64, 255] } else { [114, 69, 36, 255] }
+            } else if (2..=13).contains(&y) && x == 9 {
+                [218, 205, 174, 255]
+            } else {
+                [0, 0, 0, 0]
+            };
+            out.extend_from_slice(&rgba);
+        }
+    }
     out
 }
 

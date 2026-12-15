@@ -311,6 +311,7 @@ pub enum Sound {
     Boss,
     Explosion,
     CreeperFuse,
+    BowShoot,
 }
 
 // ---------------------------------------------------------------------
@@ -612,6 +613,12 @@ pub fn synth(sound: Sound, sample_rate: u32, seed: u64) -> Vec<f32> {
             s.tone(&mut out, 0.0, 1.7, 82.0, 55.0, 0.60, 2.4);
             s.tone(&mut out, 0.0, 1.7, 123.0, 82.0, 0.30, 2.8);
             s.noise_burst(&mut out, 0.0, 1.6, 0.05, 0.42, 2.6);
+            out
+        }
+        Sound::BowShoot => {
+            let mut out = s.buffer(0.17);
+            s.tone(&mut out, 0.0, 0.14, 515.0, 180.0, 0.20, 2.4);
+            s.noise_burst(&mut out, 0.0, 0.12, 0.55, 0.34, 2.2);
             out
         }
         Sound::CreeperFuse => {

@@ -1,0 +1,178 @@
+//! Arco, munição e flecha do jogador no mundo voxel; sem dependência da UI.
+
+use crate::{
+    drops::overlaps_solid,
+    block::is_water,
+    endgame::{ray_hit_aabb, Projectile, ProjectileKind},
+    item::{Inventory, ItemStack, BOW_MAX_DURABILITY, ITEM_ARROW, ITEM_BOW},
+    math::Vec3,
+    mobs::Mob,
+    raycast::raycast_collision,
+    survival::GameMode,
+    world::World,
+};
+
+pub const MIN_DRAW_SECS: f32 = 0.15;
+pub const FULL_DRAW_SECS: f32 = 1.0;
+pub const DRAW_MOVE_FACTOR: f32 = 0.2;
+
+#[derive(Clone, Copy, Debug)]
+struct Draw {
+    slot: usize,
+    stack: ItemStack,
+    mode: GameMode,
+    elapsed: f32,
+}
+
+#[derive(Default)]
+pub struct BowDraw(Option<Draw>);
+
+impl BowDraw {
+    pub fn begin(&mut self, inventory: &Inventory, mode: GameMode) -> bool {
+        if self.0.is_some() {
+            return false;
+        }
+        let slot = inventory.selected;
+        let Some(stack) = inventory.slots.get(slot).copied().flatten() else { return false };
+        if stack.item != ITEM_BOW || stack.count != 1
+            || stack.durability.is_some_and(|d| d == 0 || d > BOW_MAX_DURABILITY)
+            || (!mode.is_creative() && ammo_slot(inventory).is_none())
+        {
+            return false;
+        }
+        self.0 = Some(Draw { slot, stack, mode, elapsed: 0.0 });
+        true
+    }
+
+    pub fn is_drawing(&self) -> bool {
+        self.0.is_some()
+    }
+
+    pub fn advance(&mut self, dt: f32, inventory: &Inventory, mode: GameMode) {
+        if let Some(draw) = &mut self.0 {
+            if !still_equipped(draw, inventory, mode) {
+                self.cancel();
+            } else if dt.is_finite() && dt > 0.0 {
+                draw.elapsed = (draw.elapsed + dt).min(FULL_DRAW_SECS);
+            }
+        }
+    }
+
+    pub fn progress(&self) -> f32 {
+        self.0.map_or(0.0, |d| d.elapsed / FULL_DRAW_SECS)
+    }
+
+    pub fn cancel(&mut self) {
+        self.0 = None;
+    }
+
+    /// Valida todo o disparo antes de gastar. Criativo não gasta nem
+    /// permite recuperar uma flecha gratuita no mundo.
+    pub fn release(
+        &mut self, inventory: &mut Inventory, mode: GameMode, eye: Vec3, look: Vec3,
+    ) -> Option<Projectile> {
+        let draw = self.0.take()?;
+        if !still_equipped(&draw, inventory, mode) || draw.elapsed + 1e-5 < MIN_DRAW_SECS {
+            return None;
+        }
+        let len = look.length();
+        if !len.is_finite() || len <= 1e-5 || ![eye.x, eye.y, eye.z].iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        let charge = draw.elapsed / FULL_DRAW_SECS;
+        let power = (charge * charge + 2.0 * charge) / 3.0;
+        let mut arrow = Projectile::new(ProjectileKind::PlayerArrow, eye, look * (30.0 * power / len), 1.0 + 8.0 * power);
+        if !mode.is_creative() {
+            let slot = ammo_slot(inventory)?;
+            if !inventory.consume_from(slot, 1) {
+                return None;
+            }
+            let left = draw.stack.durability.unwrap_or(BOW_MAX_DURABILITY);
+            inventory.slots[draw.slot] = if left <= 1 { None } else {
+                Some(ItemStack { durability: Some(left - 1), ..draw.stack })
+            };
+            arrow.recoverable = true;
+        }
+        Some(arrow)
+    }
+}
+
+fn still_equipped(draw: &Draw, inventory: &Inventory, mode: GameMode) -> bool {
+    draw.mode == mode && draw.slot == inventory.selected
+        && inventory.slots.get(draw.slot).copied().flatten() == Some(draw.stack)
+}
+
+fn ammo_slot(inventory: &Inventory) -> Option<usize> {
+    inventory.slots.iter().position(|slot| slot.is_some_and(|s| s.item == ITEM_ARROW && s.count > 0))
+}
+
+#[derive(Debug, PartialEq)]
+pub enum ArrowEvent {
+    Flying,
+    HitBlock { recoverable: bool },
+    HitMob { index: usize, damage: f32 },
+    Expired,
+}
+
+/// Resolve o primeiro contato dentro do segmento: bloco tem precedência
+/// em empate, alvo morto ou fora de chunk não participa. O jogador não
+/// integra a lista de mobs e nunca recebe sua própria flecha.
+pub fn step_player_arrow(
+    p: &mut Projectile, world: &World, mobs: &[Mob], dt: f32,
+) -> ArrowEvent {
+    if p.kind != ProjectileKind::PlayerArrow || p.age >= p.lifetime {
+        return ArrowEvent::Expired;
+    }
+    if !dt.is_finite() || dt <= 0.0 {
+        return ArrowEvent::Flying;
+    }
+    let dt = dt.min(0.05);
+    p.age += dt;
+    if p.age >= p.lifetime {
+        return ArrowEvent::Expired;
+    }
+    if is_water(world.get_block(p.pos.block_pos())) {
+        p.vel = p.vel * 0.6_f32.powf(dt * 20.0);
+    }
+    p.vel.y += p.gravity() * dt;
+    let delta = p.vel * dt;
+    let len = delta.length();
+    if !len.is_finite() || len <= 1e-6 {
+        return ArrowEvent::Flying;
+    }
+    let dir = delta * len.recip();
+    let block = raycast_collision(world, p.pos, dir, len);
+    let max = block.map_or(len, |b| b.distance);
+    let hit = mobs.iter().enumerate().filter(|(_, m)| m.health > 0.0 && world.is_resident(m.pos.block_pos()))
+        .filter_map(|(index, m)| {
+            ray_hit_aabb(m.aabb(), p.pos, dir, max)
+                .filter(|&distance| block.is_none() || distance < max)
+                .map(|d| (index, d))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1));
+    if let Some((index, distance)) = hit {
+        p.pos = p.pos + dir * distance;
+        p.age = p.lifetime; // impacto terminal mesmo se chamado de novo
+        return ArrowEvent::HitMob { index, damage: p.damage };
+    }
+    if let Some(block) = block {
+        let contact = p.pos + dir * block.distance;
+        let normal = Vec3::new(block.normal.x as f32, block.normal.y as f32, block.normal.z as f32);
+        let drop = if p.recoverable && world.is_resident(block.block) {
+            [contact + normal * 0.15, contact - dir * 0.18, contact - dir * 0.36]
+                .into_iter()
+                .find(|spot| {
+                    world.is_resident(spot.block_pos()) && !overlaps_solid(world, *spot, 0.12)
+                        && raycast_collision(world, *spot, contact - *spot, (contact - *spot).length())
+                            .is_none_or(|h| h.distance + 1e-4 >= (contact - *spot).length())
+                })
+        } else {
+            None
+        };
+        p.pos = drop.unwrap_or(contact);
+        p.age = p.lifetime;
+        return ArrowEvent::HitBlock { recoverable: drop.is_some() };
+    }
+    p.pos = p.pos + delta;
+    ArrowEvent::Flying
+}
