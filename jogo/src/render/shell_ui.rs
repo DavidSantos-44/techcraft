@@ -674,6 +674,7 @@ impl App {
         self.survival.enchant_seed = seed ^ 0xE7C4_2026_1212;
         self.breaking = Breaking::default();
         self.drops.clear();
+        self.falling=crate::falling_blocks::FallingRuntime::default();
         self.orbs.clear();
         self.mobs.clear();
         self.farm_clock = 0;

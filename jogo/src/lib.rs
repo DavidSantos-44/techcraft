@@ -90,3 +90,5 @@ pub mod eggs;
 pub mod bow;
 pub mod eating;
 pub mod bucket;
+
+pub mod falling_blocks;

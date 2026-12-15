@@ -80,6 +80,7 @@ pub struct SurvivalState {
     lava_timer: f32,
     burn_timer: f32,
     cactus_timer: f32,
+    campfire_cooldown: f32,
 }
 
 impl Default for SurvivalState {
@@ -110,6 +111,7 @@ impl SurvivalState {
             lava_timer: 0.0,
             burn_timer: 0.0,
             cactus_timer: 0.0,
+            campfire_cooldown: 0.0,
         }
     }
 
@@ -357,6 +359,23 @@ impl SurvivalState {
             self.air_timer = 15.0;
         }
         applied
+    }
+
+    /// Contato direto com a fogueira é um golpe próprio: passa pelas
+    /// reduções de dano existentes, não inicia ou estende fogo no corpo.
+    pub fn tick_campfire_contact(&mut self, world: &crate::world::World,
+                                 body: crate::math::Aabb, dt: f32, registry: &ItemRegistry) -> f32 {
+        if self.mode.is_creative() || self.is_dead() || !dt.is_finite() || dt <= 0.0 {
+            return 0.0;
+        }
+        self.campfire_cooldown = (self.campfire_cooldown - dt.min(0.1)).max(0.0);
+        if self.campfire_cooldown > 0.000_001
+            || self.effects.has(EffectKind::FireResistance)
+            || !crate::campfire::touches_lit_top(world, body) {
+            return 0.0;
+        }
+        self.campfire_cooldown = 0.5;
+        self.damage_reduced(1.0, registry).0
     }
 
     /// Elegibilidade do consumo normal no Survival. A maçã dourada

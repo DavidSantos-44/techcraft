@@ -1833,6 +1833,7 @@ struct App {
     recipes: Vec<Recipe>,
     breaking: Breaking,
     drops: Vec<DroppedItem>,
+    falling: crate::falling_blocks::FallingRuntime,
     boats: crate::boat::BoatFleet,
     carts: crate::minecart::CartFleet,
     horses: crate::horse::HorseFleet,
@@ -2086,6 +2087,7 @@ impl App {
             },
             breaking: Breaking::default(),
             drops: Vec::new(),
+            falling: crate::falling_blocks::FallingRuntime::default(),
             boats: crate::boat::BoatFleet::default(),
             carts: crate::minecart::CartFleet::default(),
             horses: crate::horse::HorseFleet::new(SEED),
@@ -2320,6 +2322,7 @@ impl App {
         let room = self.config.load_budget.saturating_sub(self.generation.in_flight());
         let plan = self.streamer.plan(&mut self.world, center, room);
         for pos in plan.unloaded {
+            self.falling.unloaded(pos);
             self.fluids.cancel_reopened_chunk_interior(pos);
             self.campfire_view.unload(pos);
             self.cod.unload_chunk(pos);
@@ -2336,6 +2339,7 @@ impl App {
             self.generation.submit_dimension(self.world.dimension, self.world.seed, pos);
         }
         for pos in plan.loaded {
+            self.falling.loaded(&self.world, pos);
             if self.screen == ShellScreen::Playing
                 && self.fluids.notify_reopened_chunk_interior(&self.world, pos)
             {
@@ -2363,6 +2367,7 @@ impl App {
             if self.streamer.complete_load(pos) {
                 let t = Instant::now();
                 self.world.insert_chunk(chunk);
+                self.falling.loaded(&self.world,pos);
                 self.horses.spawn_chunk(&self.world, pos);
                 self.campfire_view.load(&self.world,pos);
                 self.cod.spawn_chunk(&self.world,pos);
@@ -3029,7 +3034,33 @@ impl App {
     }
 
     /// Planta/tocha que perdeu o apoio cai como item.
+    fn notify_falling(&mut self,pos:IVec3) {
+        self.falling.notice(&self.world,pos,self.streamer.is_active(ChunkPos::from_world(pos.x,pos.z)));
+    }
+
+    fn tick_falling(&mut self,dt:f32) {
+        let streamer=&self.streamer;
+        let mut outcome=self.falling.advance(&mut self.world,dt,|cp|streamer.is_active(cp));
+        if !outcome.changed.is_empty() {
+            outcome.changed.sort_unstable_by_key(|p|(p.x,p.z,p.y));
+            outcome.changed.dedup();
+            self.fluids.notify_external_voxel_light(&mut self.world,&outcome.changed);
+            self.queue_affected_many(&outcome.changed);
+            for &pos in &outcome.changed {
+                self.fluids.notify(pos);
+                self.redstone.notify(pos);
+                self.pop_unsupported(pos);
+            }
+        }
+        for record in outcome.drops {
+            let item=if record.block==crate::block::SAND {crate::item::ITEM_SAND}else{crate::item::ITEM_GRAVEL};
+            let stack=ItemStack::new(&self.items,item,1);
+            self.drops.push(DroppedItem::from_block(stack,record.pos));
+        }
+    }
+
     fn pop_unsupported(&mut self, below: IVec3) {
+        self.notify_falling(below);
         self.prune_ladder_support(below);
         // Lanterna pendurada no bloco que quebrou: cai junto.
         let hanging = IVec3::new(below.x, below.y - 1, below.z);
@@ -4506,6 +4537,9 @@ impl App {
                     } else {
                         self.world.set_block(pos, placed);
                     }
+                    if matches!(placed,crate::block::SAND|crate::block::GRAVEL) {
+                        self.notify_falling(pos);
+                    }
                     self.play_at_block(
                         Sound::BlockPlace(material_for_block(placed)),
                         pos,
@@ -5963,6 +5997,7 @@ impl App {
         self.fishing = crate::fishing::Fishing::new(self.base_seed);
         self.fish_acc = 0.0;
         self.campfire_view.clear();
+        self.falling.suspend_all();
         self.stream_epoch = self.stream_epoch.wrapping_add(1);
         self.streamer = ChunkStreamer::new(StreamConfig {
             radius: self.config.radius,
@@ -5982,6 +6017,7 @@ impl App {
             self.player.pos.z.floor() as i32,
         );
         for pos in self.streamer.prime(&mut self.world, center, 2) {
+            self.falling.loaded(&self.world, pos);
             self.fluids.notify_primed_chunk_border(&self.world, pos);
             self.fluids.notify_reopened_chunk_interior(&self.world, pos);
             self.horses.spawn_chunk(&self.world, pos);
@@ -6036,6 +6072,7 @@ impl App {
         std::mem::swap(&mut self.mobs, &mut inactive.mobs);
         self.farm_active = self.mobs.iter().any(|m| m.breeding != crate::breeding::AnimalAge::Adult);
         std::mem::swap(&mut self.drops, &mut inactive.drops);
+        std::mem::swap(&mut self.falling,&mut inactive.falling);
         std::mem::swap(&mut self.boats, &mut inactive.boats);
         std::mem::swap(&mut self.carts, &mut inactive.carts);
         std::mem::swap(&mut self.horses, &mut inactive.horses);
@@ -6524,6 +6561,17 @@ impl App {
         // A grade e o cursor viram inventário ou drop antes do snapshot;
         // nenhum item é emprestado ao arquivo de um mundo carregado depois.
         self.close_ui();
+        let archive_falling=|world:&mut World,state:&crate::falling_blocks::FallingRuntime| {
+            state.saved_records(world).is_some_and(|rows|world.set_falling_records(&rows))
+        };
+        if !archive_falling(&mut self.world,&self.falling)
+            || self.inactive.iter_mut().any(|dim|!archive_falling(&mut dim.world,&dim.falling))
+        {
+            self.show_error("NÃO DEU PARA SALVAR",
+                "Ainda não foi possível embalar a queda de areia/cascalho. O save anterior foi mantido.".into(),
+                ShellScreen::Paused);
+            return false;
+        }
         if let Err(error) = self.world.set_drop_records(&self.drops, &self.items)
             .and_then(|()| self.world.set_orb_records(&self.orbs))
             .and_then(|()| {
@@ -6710,7 +6758,14 @@ impl App {
         self.eating.cancel();
         self.shield.cancel();
         match save::load_game(path) {
-            Ok(loaded) => {
+            Ok(mut loaded) => {
+                let mut archived_falling=HashMap::new();
+                for world in std::iter::once(&mut loaded.world).chain(loaded.others.iter_mut().map(|d|&mut d.world)) {
+                    let records=world.take_falling_records();
+                    let recovered=crate::falling_blocks::FallingRuntime::restore(&records)
+                        .ok_or("Registros de queda inválidos; sessão anterior foi mantida")?;
+                    archived_falling.insert(world.dimension,recovered);
+                }
                 // A tela em aberto pertence à sessão anterior, não ao
                 // inventário do arquivo que acabou de ser validado.
                 self.close_ui();
@@ -6729,6 +6784,7 @@ impl App {
                 self.compass_frame.set(None);
                 self.compass_time = 0.0;
                 self.world = loaded.world;
+                self.falling=archived_falling.remove(&self.world.dimension).unwrap_or_default();
                 let restored = self.boats.restore(&self.world.take_boat_records());
                 debug_assert!(restored, "o leitor de save já validou BOT1");
                 let restored = self.carts.restore(&self.world.take_cart_records());
@@ -6755,6 +6811,7 @@ impl App {
                         let mut state =
                             DimensionState::new(loaded.base_seed, other.dimension);
                         state.world = other.world;
+                        state.falling=archived_falling.remove(&state.world.dimension).unwrap_or_default();
                         state.drops = state.world.take_drop_records();
                         let restored = state.boats.restore(&state.world.take_boat_records());
                         debug_assert!(restored, "o leitor de save já validou BOT1");
@@ -7630,6 +7687,7 @@ impl App {
             touching_cactus,
             &self.items,
         );
+        self.survival.tick_campfire_contact(&self.world, self.player.aabb(), dt, &self.items);
         // Placa de pressão pisada: detona a TNT logo abaixo (armadilha
         // do templo) com explosão contida e dano por distância.
         if self.world.get_block(player_block) == crate::block::PRESSURE_PLATE {
@@ -7776,6 +7834,7 @@ impl App {
             }
             self.queue_affected_many(&changed);
         }
+        self.tick_falling(dt);
         // Fluidos: fila com orçamento; célula que mudou pede remesh,
         // avisa redstone e pode derrubar planta sem apoio.
         {
@@ -8493,6 +8552,13 @@ impl App {
         self.horse_vertices(&mut out);
         self.campfire_food_vertices(&mut out);
         self.cod_vertices(&mut out,time);
+        for piece in self.falling.active() {
+            if !self.streamer.is_active(piece.chunk()) {continue;}
+            let center=Vec3::new(piece.column.0 as f32+0.5,piece.y,piece.column.1 as f32+0.5);
+            let tile=self.world.registry.get(piece.block).tiles[1];
+            push_box(&mut out,center,Vec3::new(-0.5,0.,-0.5),Vec3::new(0.5,1.,0.5),
+                0.,tile,tile,[1.;3],self.light_at(center+Vec3::new(0.,0.5,0.)));
+        }
         for drop in &self.drops {
             let def = self.items.get(drop.stack.item);
             let tile = def.map(|d| d.tile).unwrap_or(0);
