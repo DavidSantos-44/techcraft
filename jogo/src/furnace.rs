@@ -87,6 +87,35 @@ pub fn smelt_recipe(input: ItemId) -> Option<SmeltRecipe> {
     }
 }
 
+/// Tipo derivado diretamente do bloco que contém o inventário.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FurnaceKind {
+    #[default]
+    Furnace,
+    Smoker,
+}
+
+impl FurnaceKind {
+    pub fn from_block(block: crate::block::BlockId) -> Option<Self> {
+        match block {
+            crate::block::FURNACE => Some(Self::Furnace),
+            crate::block::SMOKER => Some(Self::Smoker),
+            _ => None,
+        }
+    }
+
+    pub fn recipe(self, input: ItemId) -> Option<SmeltRecipe> {
+        match self {
+            Self::Furnace => smelt_recipe(input),
+            Self::Smoker => match input {
+                ITEM_RAW_PORK | ITEM_RAW_CHICKEN | ITEM_RAW_BEEF | ITEM_RAW_MUTTON
+                | ITEM_COD | ITEM_RAW_RABBIT | crate::item::ITEM_POTATO => own_smelt_recipe(input),
+                _ => None,
+            },
+        }
+    }
+}
+
 /// Tempo de queima do combustível, em segundos (0 = não é combustível).
 pub fn fuel_burn_secs(item: ItemId) -> f32 {
     match item {
@@ -170,9 +199,9 @@ impl FurnaceState {
     }
 
     /// Dá para fundir agora? (entrada com receita e saída com espaço)
-    fn can_smelt(&self, registry: &ItemRegistry) -> Option<SmeltRecipe> {
+    fn can_smelt(&self, registry: &ItemRegistry, kind: FurnaceKind) -> Option<SmeltRecipe> {
         let input = self.input?;
-        let recipe = smelt_recipe(input.item)?;
+        let recipe = kind.recipe(input.item)?;
         match self.output {
             None => Some(recipe),
             Some(out) => {
@@ -188,7 +217,18 @@ impl FurnaceState {
     /// Avança a fornalha por `dt` segundos. Devolve quantos itens
     /// terminaram de fundir neste passo.
     pub fn tick(&mut self, dt: f32, registry: &ItemRegistry) -> u32 {
-        if dt <= 0.0 {
+        self.tick_for(FurnaceKind::Furnace, dt, registry)
+    }
+
+    /// A UI e o codec mantêm as mesmas unidades. No defumador passam
+    /// duas unidades simuladas por segundo real, tanto para cozinhar
+    /// quanto para consumir combustível: não ganha autonomia por porção.
+    pub fn tick_for(&mut self, kind: FurnaceKind, dt: f32, registry: &ItemRegistry) -> u32 {
+        if !dt.is_finite() || dt <= 0.0 {
+            return 0;
+        }
+        let dt = if kind == FurnaceKind::Smoker { dt * 2.0 } else { dt };
+        if !dt.is_finite() {
             return 0;
         }
         let mut finished = 0;
@@ -196,7 +236,7 @@ impl FurnaceState {
         // Laço em fatias: um dt grande (voltar de longe) pode consumir
         // vários combustíveis/itens sem perder nem inventar tempo.
         while remaining > 0.0 {
-            let recipe = self.can_smelt(registry);
+            let recipe = self.can_smelt(registry, kind);
             if recipe.is_none() {
                 // Sem o que fundir: a queima continua até acabar (como no
                 // clássico) e o progresso regride ao dobro da velocidade.

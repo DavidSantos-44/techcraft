@@ -365,6 +365,7 @@ pub const ITEM_CARVED_PUMPKIN: ItemId = ItemId(642);
 pub const ITEM_JACK_O_LANTERN: ItemId = ItemId(643);
 pub const ITEM_REPEATER: ItemId = ItemId(644);
 pub const ITEM_COMPARATOR: ItemId = ItemId(645);
+pub const ITEM_SMOKER: ItemId = ItemId(646);
 pub const ITEM_COMPASS: ItemId = ItemId(626);
 pub const BOW_MAX_DURABILITY: u16 = 384;
 pub const SHIELD_MAX_DURABILITY: u16 = 336;
@@ -499,6 +500,10 @@ impl ItemRegistry {
             tex::TILE_CRAFTING_TABLE,
         ));
         add(block_item(ITEM_FURNACE, "fornalha", [0.42, 0.42, 0.45], tex::TILE_FURNACE));
+        add(ItemDef {
+            places: Some(crate::block::SMOKER),
+            ..block_item(ITEM_SMOKER, "defumador", [0.42, 0.36, 0.31], tex::TILE_SMOKER_SIDE)
+        });
         add(block_item(ITEM_SMOOTH_STONE, "pedra lisa", [0.58, 0.58, 0.61], tex::TILE_SMOOTH_STONE));
         add(block_item(ITEM_CHEST, "bau", [0.62, 0.44, 0.24], tex::TILE_CHEST_SIDE));
         add(block_item(ITEM_WOOL, "la", [0.92, 0.92, 0.90], tex::TILE_WOOL));

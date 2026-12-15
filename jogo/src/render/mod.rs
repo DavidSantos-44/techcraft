@@ -40,7 +40,7 @@ use crate::block::{
     ELECTRIC_MOTOR, HAND_CRANK, HOPPER, MILLSTONE, MIXER, PRESS, SAW, STORAGE_CONTROLLER,
     STORAGE_DRIVE, STORAGE_INTERFACE, STORAGE_TERMINAL,
     shape_boxes, wheat_stage, BlockId, BED_FOOT, BUTTON_OFF, BUTTON_ON, CHEST,
-    CRAFTING_TABLE, DIRT, DOOR_LOWER_CLOSED, ENCHANTING_TABLE, FARMLAND, FURNACE, GLASS,
+    CRAFTING_TABLE, DIRT, DOOR_LOWER_CLOSED, ENCHANTING_TABLE, FARMLAND, GLASS,
     GRASS, LEVER_OFF, LEVER_ON, PLANKS, REDSTONE_WIRE,
     SAPLING, STONE, STONE_SLAB_BOTTOM, STONE_STAIRS, SUGAR_CANE, TORCH,
     WOOD_SLAB_BOTTOM, WOOD_STAIRS,
@@ -74,7 +74,7 @@ use crate::farming::{
     can_plant_cane, cane_supported, needs_support, plant_crop, plant_seeds, random_tick,
     till, FarmRng,
 };
-use crate::furnace::{is_furnace_fuel, smelt_recipe, FurnaceClock, FurnaceState, FURNACE_STEP_SECS};
+use crate::furnace::{is_furnace_fuel, FurnaceClock, FurnaceKind, FurnaceState, FURNACE_STEP_SECS};
 use crate::endgame::{
     build_exit_portal, chorus_teleport_target, crystal_explosion_damage, crystal_index_at,
     crystal_positions, eye_throw_velocity, infernal_fortress_center, insert_eye, locator_hint,
@@ -3259,7 +3259,7 @@ impl App {
             }
         }
         // Fornalha quebrada dropa o conteúdo e o XP guardado.
-        if hit.id == FURNACE {
+        if FurnaceKind::from_block(hit.id).is_some() {
             if let Some(mut furnace) = self.furnaces.remove(&hit.block) {
                 let center = Vec3::new(hit.block.x as f32 + 0.5, hit.block.y as f32 + 0.5, hit.block.z as f32 + 0.5);
                 for stack in furnace.take_contents() {
@@ -4181,7 +4181,7 @@ impl App {
                     self.open_ui(3, 3);
                     return;
                 }
-                if hit.id == FURNACE {
+                if FurnaceKind::from_block(hit.id).is_some() {
                     self.open_furnace(hit.block);
                     return;
                 }
@@ -5595,6 +5595,10 @@ impl App {
 
     /// Clique na tela da fornalha, com regra de entrada/combustível/saída.
     fn furnace_click(&mut self, pos: IVec3, right_button: bool) {
+        let Some(kind) = FurnaceKind::from_block(self.world.get_block(pos)) else {
+            self.close_ui();
+            return;
+        };
         let aspect = self
             .gfx
             .as_ref()
@@ -5623,7 +5627,7 @@ impl App {
                     };
                     let merging = current.map(|c| c.item) == Some(cursor.item);
                     let allowed = match hit {
-                        FurnaceHit::Input => smelt_recipe(cursor.item).is_some(),
+                        FurnaceHit::Input => kind.recipe(cursor.item).is_some(),
                         FurnaceHit::Fuel => is_furnace_fuel(cursor.item),
                         _ => merging,
                     };
@@ -7815,7 +7819,8 @@ impl App {
             let simulated = furnace_ticks as f32 * FURNACE_STEP_SECS;
             for (&pos,furnace) in &mut self.furnaces {
                 let initial=furnace.inventory_slots();
-                furnace.tick(simulated, &self.items);
+                let kind = FurnaceKind::from_block(self.world.get_block(pos)).unwrap_or_default();
+                furnace.tick_for(kind, simulated, &self.items);
                 if initial!=furnace.inventory_slots() {
                     self.redstone.notify_furnace_inventory(&self.world,pos);
                 }

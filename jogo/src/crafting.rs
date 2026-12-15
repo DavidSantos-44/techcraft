@@ -108,6 +108,13 @@ pub fn recipes() -> Vec<Recipe> {
     let ib = Some(ITEM_IRON_BLOCK);
     let n: Option<ItemId> = None;
     vec![
+        Recipe::shaped(
+            "defumador",
+            &[&[n, Some(ITEM_LOG), n],
+              &[Some(ITEM_LOG), Some(ITEM_FURNACE), Some(ITEM_LOG)],
+              &[n, Some(ITEM_LOG), n]],
+            crate::item::ITEM_SMOKER, 1,
+        ),
         Recipe::shapeless("tabuas", vec![ITEM_LOG], ITEM_PLANKS, 4),
         // Madeiras de bioma: pinheiro tem tábua própria (navio/templo);
         // selva/acácia viram tábuas comuns nesta etapa.
@@ -933,9 +940,12 @@ fn pattern_matches(recipe: &Recipe, grid: &[Option<ItemId>], width: usize, heigh
     let ingredient_matches = |expected, actual| {
         expected == actual || (matches!(recipe.output, crate::item::ITEM_BOWL | crate::item::ITEM_SHIELD)
             && expected == Some(ITEM_PLANKS) && actual == Some(ITEM_SPRUCE_PLANKS))
-            || (recipe.output==crate::item::ITEM_CAMPFIRE
-                && ((expected==Some(ITEM_COAL) && actual==Some(crate::item::ITEM_CHARCOAL))
-                    || (expected==Some(ITEM_LOG) && matches!(actual,Some(crate::item::ITEM_SPRUCE_LOG | crate::item::ITEM_JUNGLE_LOG | crate::item::ITEM_ACACIA_LOG | crate::item::ITEM_DARK_OAK_LOG)))))
+            || (recipe.output == crate::item::ITEM_CAMPFIRE
+                && expected == Some(ITEM_COAL) && actual == Some(crate::item::ITEM_CHARCOAL))
+            || (matches!(recipe.output, crate::item::ITEM_CAMPFIRE | crate::item::ITEM_SMOKER)
+                && expected == Some(ITEM_LOG)
+                && matches!(actual, Some(crate::item::ITEM_SPRUCE_LOG | crate::item::ITEM_JUNGLE_LOG
+                    | crate::item::ITEM_ACACIA_LOG | crate::item::ITEM_DARK_OAK_LOG)))
     };
     let direct = cells.iter().zip(&recipe.pattern).all(|(&actual, &expected)| ingredient_matches(expected, actual));
     if direct {

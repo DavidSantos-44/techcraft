@@ -431,6 +431,7 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("tocha", &["block.minecraft.torch"]),
     ("bancada de trabalho", &["block.minecraft.crafting_table"]),
     ("fornalha", &["block.minecraft.furnace"]),
+    ("defumador", &["block.minecraft.smoker"]),
     ("pedra lisa", &["block.minecraft.smooth_stone"]),
     ("bau", &["block.minecraft.chest"]),
     ("la", &["block.minecraft.white_wool"]),

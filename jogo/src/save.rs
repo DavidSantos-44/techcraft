@@ -192,9 +192,13 @@ pub const SAVE_VERSION_COMPARATOR: u32 = 25;
 /// Item de comparador em armazenamento vanilla. O escritor v25
 /// antigo aceitava sobrescrever um arquivo marcado como v25.
 pub const SAVE_VERSION_COMPARATOR_ITEM: u32 = 26;
-const MAX_SAVE_VERSION: u32 = SAVE_VERSION_COMPARATOR_ITEM;
+/// Defumador no chunk ou em estoque vanilla. Usa o FUR existente;
+/// o marcador impede leitor antigo de tratar o bloco como ar.
+pub const SAVE_VERSION_SMOKER: u32 = 27;
+const MAX_SAVE_VERSION: u32 = SAVE_VERSION_SMOKER;
 const SAVE_FEATURE_CHEST_POSE: u8 = 1;
 const SAVE_FEATURE_COMPARATOR: u8 = 2;
+const SAVE_FEATURE_SMOKER: u8 = 4;
 
 /// Altura do mundo até a v15 (y interno 0..127).
 pub const LEGACY_WORLD_HEIGHT: i32 = crate::chunk::LEGACY_WORLD_HEIGHT;
@@ -679,11 +683,13 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
         chunk_features |= write_chunks(&mut out, other_world);
         write_extras(&mut out, other_extras);
     }
-    let comparator_item = crate::item::ITEM_COMPARATOR;
-    if player_save_has_item(player, comparator_item)
-        || VanillaSavedSlots::from(extras).has_item(world, comparator_item)
-        || others.iter().any(|(w, extra)| VanillaSavedSlots::from(*extra).has_item(w, comparator_item))
-    {
+    let has_vanilla_item = |item| player_save_has_item(player, item)
+        || VanillaSavedSlots::from(extras).has_item(world, item)
+        || others.iter().any(|(w, extra)| VanillaSavedSlots::from(*extra).has_item(w, item));
+    if chunk_features & SAVE_FEATURE_SMOKER != 0 || has_vanilla_item(crate::item::ITEM_SMOKER) {
+        version = SAVE_VERSION_SMOKER;
+        out[4..8].copy_from_slice(&version.to_le_bytes());
+    } else if has_vanilla_item(crate::item::ITEM_COMPARATOR) {
         version = SAVE_VERSION_COMPARATOR_ITEM;
         out[4..8].copy_from_slice(&version.to_le_bytes());
     } else if chunk_features & SAVE_FEATURE_COMPARATOR != 0 {
@@ -1241,6 +1247,7 @@ fn save_feature_bits(id:u16)->u8 {
     use crate::block::{CHEST_STATE_FIRST,CHEST_STATE_LAST,COMPARATOR_FIRST,COMPARATOR_LAST};
     if (CHEST_STATE_FIRST.0..=CHEST_STATE_LAST.0).contains(&id) {SAVE_FEATURE_CHEST_POSE}
     else if (COMPARATOR_FIRST.0..=COMPARATOR_LAST.0).contains(&id) {SAVE_FEATURE_COMPARATOR}
+    else if id == crate::block::SMOKER.0 {SAVE_FEATURE_SMOKER}
     else {0}
 }
 
@@ -2153,8 +2160,13 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
     {
         return Err(SaveError::CorruptChunk);
     }
-    if version == SAVE_VERSION_COMPARATOR_ITEM {
-        let item = crate::item::ITEM_COMPARATOR;
+    let mandatory_item = match version {
+        SAVE_VERSION_COMPARATOR_ITEM => Some(crate::item::ITEM_COMPARATOR),
+        SAVE_VERSION_SMOKER if chunk_features & SAVE_FEATURE_SMOKER == 0 =>
+            Some(crate::item::ITEM_SMOKER),
+        _ => None,
+    };
+    if let Some(item) = mandatory_item {
         let active = VanillaSavedSlots { furnaces: &furnaces, chests: &chests, enchanting: &enchanting,
             anvils: &anvils, brewing: Some(&brewing) };
         let present = player_save_has_item(player.as_ref(), item) || active.has_item(&world, item)
