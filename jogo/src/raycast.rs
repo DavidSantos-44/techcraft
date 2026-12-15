@@ -51,6 +51,21 @@ pub(crate) fn raycast_fluid_source(
         .then_some(hit)
 }
 
+/// Primeiro fluido atingido na altura real do seu bloco. A
+/// casca do barco usa isto também para água corrente.
+pub(crate) fn raycast_fluid_surface(
+    world: &World, origin: Vec3, dir: Vec3, max_dist: f32,
+) -> Option<RayHit> {
+    trace(world, origin, dir, max_dist, |cell, id, dir, entry, exit| {
+        if !world.is_resident(cell) { return Some(entry); }
+        let h = crate::block::fluid_height(id)?;
+        let mut shape = crate::math::Aabb::block(cell);
+        shape.max.y = shape.min.y + h;
+        crate::endgame::ray_hit_aabb(shape, origin, dir, max_dist)
+            .filter(|distance| *distance >= entry - 1e-5 && *distance <= exit + 1e-5)
+    })
+}
+
 /// Raio de projétil: ignora decoração sem colisão e não sai da região carregada.
 pub fn raycast_solid(world: &World, origin: Vec3, dir: Vec3, max_dist: f32) -> Option<RayHit> {
     trace(world, origin, dir, max_dist, |cell, _, _, entry, _| {

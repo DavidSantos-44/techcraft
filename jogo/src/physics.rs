@@ -24,6 +24,8 @@ pub struct Player {
     pub yaw: f32,   // radianos; 0 = olhando para -Z (norte)
     pub pitch: f32, // radianos; positivo = olhando para cima
     pub on_ground: bool,
+    /// Câmera mais baixa quando sentado no barco.
+    pub seated: bool,
     pub flying: bool,
     /// Corpo dentro de água/lava neste frame (natação/queima).
     pub in_water: bool,
@@ -51,11 +53,11 @@ pub struct Player {
 
 impl Player {
     pub fn new(pos: Vec3) -> Self {
-        Self { pos, vel: Vec3::ZERO, yaw: 0.0, pitch: 0.0, on_ground: false, flying: false, in_water: false, in_lava: false, head_in_water: false, sprinting: false, sneaking: false, knockback: Vec3::ZERO, speed_multiplier: 1.0, jump_bonus: 0.0, gliding: false, rocket_timer: 0.0 }
+        Self { pos, vel: Vec3::ZERO, yaw: 0.0, pitch: 0.0, on_ground: false, seated: false, flying: false, in_water: false, in_lava: false, head_in_water: false, sprinting: false, sneaking: false, knockback: Vec3::ZERO, speed_multiplier: 1.0, jump_bonus: 0.0, gliding: false, rocket_timer: 0.0 }
     }
 
     pub fn eye(&self) -> Vec3 {
-        self.pos + Vec3::new(0.0, EYE_HEIGHT, 0.0)
+        self.pos + Vec3::new(0.0, if self.seated { 1.05 } else { EYE_HEIGHT }, 0.0)
     }
 
     pub fn look_dir(&self) -> Vec3 {
