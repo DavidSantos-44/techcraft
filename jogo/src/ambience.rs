@@ -1028,6 +1028,24 @@ impl Default for ContextoParticulas<'_> {
     }
 }
 
+/// Mesma janela discreta da coleta de copas, reaplicada ao olho do
+/// frame para não emitir de uma âncora antiga durante voo/deslocamento.
+pub const MAX_COPAS: usize = 17 * 17;
+
+pub fn copas_visiveis<'a>(
+    copas: &[[i32; 3]], olho: [f32; 3], saida: &'a mut [[i32; 3]; MAX_COPAS],
+) -> &'a [[i32; 3]] {
+    let [x, y, z] = olho.map(|v| v.floor() as i32);
+    let mut n = 0;
+    for &[cx, cy, cz] in copas.iter().take(MAX_COPAS) {
+        if cx.abs_diff(x) <= 24 && cy.abs_diff(y) <= 18 && cz.abs_diff(z) <= 24 {
+            saida[n] = [cx, cy, cz];
+            n += 1;
+        }
+    }
+    &saida[..n]
+}
+
 /// Invalida âncoras de copa afetadas por edição/descarregamento,
 /// sem varrer o mundo de novo: sai a âncora cujo voxel foi editado
 /// (folha quebrada), cujo ar imediatamente abaixo foi tapado
@@ -2063,6 +2081,20 @@ mod testes {
             assert!(buffer[..n].iter().all(|p| p.tipo != TipoParticula::Folha),
                 "save novo emitiu folha de âncora do mundo anterior");
         }
+    }
+
+    #[test]
+    fn copa_fora_da_janela_entre_coleta_e_desenho() {
+        let mut copas = vec![[0, 140, 0], [24, 158, -24], [0, 159, 0], [-25, 140, 0]];
+        let mut saida = [[0; 3]; MAX_COPAS];
+        let perto = [0.2, 140.8, 0.4];
+        let acima = [0.2, 190.0, 0.4];
+        assert_eq!(copas_visiveis(&copas, perto, &mut saida), [[0, 140, 0], [24, 158, -24]]);
+        assert!(copas_visiveis(&copas, acima, &mut saida).is_empty());
+        assert_eq!(copas_visiveis(&copas, perto, &mut saida), [[0, 140, 0], [24, 158, -24]]);
+
+        invalidar_copas(&mut copas, &[[0, 139, 0]], &[[1, -2]]);
+        assert!(copas_visiveis(&copas, perto, &mut saida).is_empty());
     }
 
     #[test]

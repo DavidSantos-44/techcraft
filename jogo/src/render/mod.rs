@@ -1945,7 +1945,7 @@ struct App {
     mesh_queued: HashSet<ChunkPos>,
     /// Versão desejada da mesh de cada chunk: edição nova sobe a versão
     /// e resultado de thread com versão velha é descartado.
-    mesh_version: HashMap<ChunkPos, u64>,
+    mesh_version: crate::jobs::MeshRevisions,
     /// Época do streaming: sobe em toda troca de dimensão/load para
     /// descartar geração/mesh em voo da dimensão anterior.
     stream_epoch: u64,
@@ -2137,7 +2137,7 @@ impl App {
             grabbed: false,
             mesh_queue: VecDeque::new(),
             mesh_queued: HashSet::new(),
-            mesh_version: HashMap::new(),
+            mesh_version: crate::jobs::MeshRevisions::default(),
             stream_epoch: 0,
             mesh_ready: VecDeque::new(),
             // 3 + 3 threads no Ryzen 5600H (6 núcleos/12 threads):
@@ -2201,7 +2201,7 @@ impl App {
         if !self.streamer.is_active(pos) {
             return;
         }
-        *self.mesh_version.entry(pos).or_insert(0) += 1;
+        self.mesh_version.invalidate(pos);
         if self.mesh_queued.insert(pos) {
             self.mesh_queue.push_back(pos);
         }
@@ -2235,18 +2235,28 @@ impl App {
         // thread principal nunca gera chunk (só o prime do spawn/save).
         let room = self.config.load_budget.saturating_sub(self.generation.in_flight());
         let plan = self.streamer.plan(&mut self.world, center, room);
+        let retired_some = !plan.unloaded.is_empty();
         for pos in plan.unloaded {
             if let Some(gfx) = &mut self.gfx {
                 gfx.remove_chunk(pos);
             }
             self.mesh_queued.remove(&pos);
-            self.mesh_version.remove(&pos);
+            self.mesh_version.forget(pos);
+            // Faces e AO do vizinho ativo dependiam deste halo.
+            for neighbor in crate::streaming::topology_mesh_neighbors(pos) {
+                self.queue_mesh(neighbor);
+            }
+        }
+        if retired_some {
+            // Não deixar uma entrada antiga coexistir na deque com a
+            // solicitação nova quando a posição voltar a entrar no raio.
+            self.mesh_queue.retain(|p| self.mesh_queued.contains(p));
         }
         for pos in plan.load_requests {
             self.generation.submit_dimension(self.world.dimension, self.world.seed, pos);
         }
         for pos in plan.loaded {
-            self.queue_chunk_and_neighbors(pos);
+            self.queue_topology_mesh(pos);
         }
     }
 
@@ -2271,7 +2281,7 @@ impl App {
                 // Fluido congelado na fronteira retoma ao carregar.
                 self.fluids.notify_chunk_border(&self.world, pos);
                 budget.spend(StreamQueue::Insert, t.elapsed().as_secs_f32() * 1000.0);
-                self.queue_chunk_and_neighbors(pos);
+                self.queue_topology_mesh(pos);
                 inserted += 1;
             } else {
                 discarded += 1;
@@ -2280,6 +2290,15 @@ impl App {
             // Pedido cancelado (jogador foi embora): descarta o chunk.
         }
         inserted
+    }
+
+    /// Entrada/saída de um chunk também muda o halo diagonal do AO.
+    /// Edições de bloco continuam usando os vizinhos efetivamente afetados.
+    fn queue_topology_mesh(&mut self, pos: ChunkPos) {
+        self.queue_mesh(pos);
+        for neighbor in crate::streaming::topology_mesh_neighbors(pos) {
+            self.queue_mesh(neighbor);
+        }
     }
 
     fn queue_chunk_and_neighbors(&mut self, pos: ChunkPos) {
@@ -2298,9 +2317,8 @@ impl App {
     ///    copiando o snapshot (com borda) na thread principal.
     fn collect_mesh_results(&mut self) {
         while let Some(result) = self.meshing.try_recv() {
-            let current = self.mesh_version.get(&result.pos).copied().unwrap_or(0);
             if result.epoch == self.stream_epoch
-                && result.seq == current
+                && self.mesh_version.accepts(result.pos, result.seq)
                 && self.streamer.is_active(result.pos)
             {
                 self.mesh_ready.push_back(result);
@@ -2315,9 +2333,8 @@ impl App {
         let mut upload_budget = self.config.settings().upload_budget;
         while upload_budget > 0 && budget.allow(StreamQueue::Upload) {
             let Some(result) = self.mesh_ready.pop_front() else { break };
-            let current = self.mesh_version.get(&result.pos).copied().unwrap_or(0);
             if result.epoch != self.stream_epoch
-                || result.seq != current
+                || !self.mesh_version.accepts(result.pos, result.seq)
                 || !self.streamer.is_active(result.pos)
             {
                 continue; // ficou obsoleto esperando o upload
@@ -2364,6 +2381,7 @@ impl App {
                 continue;
             }
             let Some(chunk) = self.world.chunk(pos) else { continue };
+            let Some(seq) = self.mesh_version.current(pos) else { continue };
             // Tint de bioma só na dimensão principal (seed base).
             let tint_seed = if self.world.dimension == Dimension::Overworld {
                 Some(self.base_seed)
@@ -2376,7 +2394,7 @@ impl App {
             // de borda — 17.408/snapshot custavam ~0,44 ms de P50 na
             // captura (revisão do PR #20); a malha sai idêntica.
             let resident_mask =
-                crate::meshing::resident_mask(pos, |p| self.world.chunk(p).is_some());
+                crate::meshing::resident_mask(pos, |p| self.streamer.mesh_neighbor_resident(&self.world, p));
             let snapshot = ChunkSnapshot::capture_tinted_resident(
                 chunk,
                 |p| self.world.get_block(p),
@@ -2384,7 +2402,6 @@ impl App {
                 tint_seed,
                 |p| crate::meshing::mask_is_resident(resident_mask, pos, p),
             );
-            let seq = self.mesh_version.get(&pos).copied().unwrap_or(0);
             self.meshing
                 .submit(self.stream_epoch, seq, snapshot, self.world.registry.clone());
             budget.spend(StreamQueue::Snapshot, t.elapsed().as_secs_f32() * 1000.0);
@@ -8005,6 +8022,12 @@ impl App {
         if self.world.dimension == Dimension::Overworld {
             let eye_p = self.player.eye();
             let biome_p = crate::biome::biome_at(self.base_seed, eye_p.x.floor() as i32, eye_p.z.floor() as i32);
+            // A coleta roda a 4 Hz. Projeta a janela do olho atual
+            // sem apagar âncoras válidas ao sair e voltar entre ticks.
+            let mut janela = [[0; 3]; crate::ambience::MAX_COPAS];
+            let copas = crate::ambience::copas_visiveis(
+                &self.amb_copas, [eye_p.x, eye_p.y, eye_p.z], &mut janela,
+            );
             let ctx = crate::ambience::ContextoParticulas {
                 vento: self.amb_env.vento,
                 chuva: self.amb_env.chuva,
@@ -8012,7 +8035,7 @@ impl App {
                 umidade: self.amb_env.umidade,
                 // Vegetação = copa real por perto, não só o bioma:
                 // floresta vista de cima voando não gera folha no céu.
-                vegetacao: (self.amb_copas.len() as f32 / 28.0).clamp(0.0, 1.0)
+                vegetacao: (copas.len() as f32 / 28.0).clamp(0.0, 1.0)
                     * match biome_p {
                         crate::biome::Biome::Forest | crate::biome::Biome::Jungle => 1.0,
                         crate::biome::Biome::SnowyTaiga | crate::biome::Biome::Plains => 0.8,
@@ -8021,7 +8044,7 @@ impl App {
                 spray: 0.0,
                 spray_ancora: None,
                 altura_solo: self.world.surface_height(eye_p.x.floor() as i32, eye_p.z.floor() as i32) as f32 + 1.0,
-                copas: &self.amb_copas,
+                copas,
             };
             let mut buffer = vec![crate::ambience::Particula::default(); crate::ambience::MAX_PARTICULAS];
             let n = crate::ambience::particulas(
