@@ -93,7 +93,7 @@ fn regras_de_ligacao_e_razao_de_engrenagem() {
     // Registro de blocos na ordem dos IDs (conduíte 147, digital 150,
     // cinética 155..180, vila 180..185): nome e drop batem com a constante.
     let registry = BlockRegistry::new();
-    assert_eq!(registry.len(), 287); // 285 IDs anteriores + dois níveis de caldeirão.
+    assert_eq!(registry.len(), 289); // 287 IDs anteriores + dois estados do trilho energizado.
     assert_eq!(registry.get(CONDUIT).name, "conduite basico");
     assert_eq!(registry.get(STORAGE_CONTROLLER).name, "controlador de armazenamento");
     assert_eq!(registry.get(STORAGE_TERMINAL).name, "terminal de armazenamento");

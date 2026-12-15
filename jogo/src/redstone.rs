@@ -20,17 +20,19 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::block::{
-    facing_offset, is_wire, piston_block, piston_info, wire_block, wire_power, BlockId, AIR,
+    facing_offset, is_wire, piston_block, piston_info, powered_rail_state, rail_connection, rail_shape_at, wire_block, wire_power, BlockId, AIR,
     BEDROCK, BUTTON_OFF, BUTTON_ON, CHEST, FURNACE, LEVER_OFF, LEVER_ON, REDSTONE_LAMP_OFF,
-    REDSTONE_LAMP_ON, REDSTONE_TORCH_ON, WATER,
+    REDSTONE_LAMP_ON, REDSTONE_TORCH_ON, WATER, POWERED_RAIL_OFF, POWERED_RAIL_ON,
 };
 use crate::math::IVec3;
+use crate::chunk::{ChunkPos,CHUNK_SIZE,SECTIONS_PER_CHUNK,SECTION_HEIGHT};
 use crate::world::World;
 
 /// Atualizações processadas por tick (orçamento anti-engasgo).
 pub const DEFAULT_BUDGET: usize = 1024;
 /// Botão de pedra fica apertado por 1 s, como no clássico.
 pub const BUTTON_SECS: f32 = 1.0;
+pub const POWERED_RAIL_REACH: usize = 8;
 
 const NEIGHBORS: [(i32, i32, i32); 6] = [
     (1, 0, 0),
@@ -61,6 +63,29 @@ pub fn power_at(world: &World, pos: IVec3) -> u8 {
         }
     }
     best
+}
+
+/// Sinal direto ou até oito ligações reais entre trilhos energizáveis.
+fn powered_rail_target(world: &World, position: IVec3) -> bool {
+    if power_at(world, position) > 0 { return true; }
+    let get = |[x,y,z]: [i32; 3]| world.get_block(IVec3::new(x,y,z));
+    let start = [position.x,position.y,position.z];
+    let shape = rail_shape_at(get, start);
+    for first in shape.sides() {
+        let (mut pos, mut lane, mut side) = (start, shape, first);
+        for _ in 0..POWERED_RAIL_REACH {
+            let Some((next, target)) = rail_connection(get,pos,lane,side) else { break; };
+            let [x,y,z] = next;
+            if powered_rail_state(get(next)).is_none() { break; }
+            if power_at(world, IVec3::new(x,y,z)) > 0 { return true; }
+            let back = side ^ 1;
+            let [a,b] = target.sides();
+            side = if a == back { b } else { a };
+            pos = next;
+            lane = target;
+        }
+    }
+    false
 }
 
 /// Potência que o fio nesta posição deveria ter, olhando os vizinhos:
@@ -175,6 +200,49 @@ impl Redstone {
         }
     }
 
+    /// Revalida uma borda quando a residência de um chunk muda.
+    pub fn revalidate_powered_rails(&mut self, world: &World, center: ChunkPos) {
+        for dz in -1..=1 {
+            for dx in -1..=1 {
+                self.revalidate_powered_rail_chunk(world, center.offset(dx, dz), dx, dz);
+            }
+        }
+    }
+
+    /// Na abertura, cada seção residente é examinada só uma vez.
+    pub fn revalidate_loaded_powered_rails(&mut self, world: &World) {
+        for chunk in world.chunks() {
+            self.revalidate_powered_rail_chunk(world, chunk.pos, 0, 0);
+        }
+    }
+
+    fn revalidate_powered_rail_chunk(&mut self, world: &World, pos: ChunkPos, dx: i32, dz: i32) {
+        let Some(chunk) = world.chunk(pos) else { return; };
+        let mask = (1u64 << (POWERED_RAIL_OFF.0 % 64)) | (1u64 << (POWERED_RAIL_ON.0 % 64));
+        let span = POWERED_RAIL_REACH as i32 + 1; // Inclua a fonte adjacente.
+        let window = |d| match d {
+            -1 => (CHUNK_SIZE - span)..CHUNK_SIZE,
+            1 => 0..span,
+            _ => 0..CHUNK_SIZE,
+        };
+        for section in 0..SECTIONS_PER_CHUNK {
+            let summary = chunk.section_summary(section);
+            if summary.id_mask[POWERED_RAIL_OFF.0 as usize / 64] & mask == 0 {
+                continue;
+            }
+            let y0 = section as i32 * SECTION_HEIGHT;
+            for y in y0..y0 + SECTION_HEIGHT {
+                for z in window(dz) {
+                    for x in window(dx) {
+                        if powered_rail_state(chunk.get(x, y, z)).is_some() {
+                            self.enqueue(IVec3::new(pos.x * CHUNK_SIZE + x, y, pos.z * CHUNK_SIZE + z));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /// Alterna a alavanca nesta posição. Devolve o novo estado.
     pub fn toggle_lever(&mut self, world: &mut World, pos: IVec3) -> Option<bool> {
         let next = match world.get_block(pos) {
@@ -248,6 +316,17 @@ impl Redstone {
             let target = wire_target_power(world, pos);
             if target != current {
                 world.set_block(pos, wire_block(target));
+                changed.push(pos);
+                return true;
+            }
+            return false;
+        }
+        if let Some(current) = powered_rail_state(id) {
+            let target = powered_rail_target(world,pos);
+            if current != target {
+                let id = if target { POWERED_RAIL_ON } else { POWERED_RAIL_OFF };
+                // Mesma opacidade/emissão: nenhuma repropagação de luz.
+                world.set_block_quiet(pos,id);
                 changed.push(pos);
                 return true;
             }

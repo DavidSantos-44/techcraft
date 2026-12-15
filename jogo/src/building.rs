@@ -8,7 +8,7 @@
 use crate::block::{
     bed_block, bed_facing, door_block, door_info, facing_offset, gate_block, gate_info,
     is_bed, is_bed_head, slab_block, slab_info, stairs_block, trapdoor_block, trapdoor_info,
-    BlockId, AIR, LANTERN, LANTERN_HANGING, RAIL, WATER,
+    BlockId, AIR, LANTERN, LANTERN_HANGING, WATER,
 };
 use crate::math::{IVec3, Vec3};
 use crate::sky::DayCycle;
@@ -303,7 +303,7 @@ pub fn needs_floor_support(id: BlockId) -> bool {
         || id == crate::block::BUTTON_OFF
         || id == crate::block::BUTTON_ON
         || id == crate::block::PRESSURE_PLATE
-        || id == RAIL
+        || crate::block::is_rail(id)
         || id == LANTERN
 }
 

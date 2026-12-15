@@ -360,6 +360,20 @@ pub const BROWN_MUSHROOM: BlockId = BlockId(283);
 pub const RED_MUSHROOM: BlockId = BlockId(284);
 pub const CAULDRON_WATER_1: BlockId = BlockId(285);
 pub const CAULDRON_WATER_2: BlockId = BlockId(286);
+pub const POWERED_RAIL_OFF: BlockId = BlockId(287);
+pub const POWERED_RAIL_ON: BlockId = BlockId(288);
+
+pub const fn powered_rail_state(id: BlockId) -> Option<bool> {
+    match id.0 {
+        287 => Some(false),
+        288 => Some(true),
+        _ => None,
+    }
+}
+
+pub const fn is_rail(id: BlockId) -> bool {
+    id.0 == RAIL.0 || powered_rail_state(id).is_some()
+}
 
 /// Nível da água contida. Não é um bloco do solver de fluidos.
 pub const fn cauldron_level(id: BlockId) -> Option<u8> {
@@ -520,6 +534,18 @@ pub enum RailShape {
 }
 
 impl RailShape {
+    pub fn sides(self) -> [u8; 2] {
+        match self {
+            Self::NorthSouth | Self::Ascending(0 | 1) => [0,1],
+            Self::EastWest | Self::Ascending(2 | 3) => [2,3],
+            Self::Curve(0) => [0,2],
+            Self::Curve(1) => [1,2],
+            Self::Curve(2) => [1,3],
+            Self::Curve(_) => [0,3],
+            Self::Ascending(_) => [0,1],
+        }
+    }
+
     pub fn edge_height(self, side: u8) -> u8 {
         u8::from(matches!(self, Self::Ascending(high) if high == side))
     }
@@ -545,17 +571,44 @@ pub fn rail_shape_at<F: Fn([i32; 3]) -> BlockId>(get: F, cell: [i32; 3]) -> Rail
         return RailShape::Ascending(high);
     }
     let mut links = same;
-    if same.iter().filter(|&&b| b == RAIL).count() < 2 {
+    if same.iter().filter(|&&b| is_rail(b)).count() < 2 {
         for side in 0..4u8 {
             let below = rail_adjacent(cell, side, -1);
-            if links[side as usize] != RAIL && get(below) == RAIL
+            if !is_rail(links[side as usize]) && is_rail(get(below))
                 && rising_side(&get, below, rail_level_neighbors(&get, below)) == Some(side ^ 1)
             {
                 links[side as usize] = RAIL;
             }
         }
     }
-    rail_shape(links)
+    let planar = rail_shape(links);
+    if powered_rail_state(get(cell)).is_none() || !matches!(planar, RailShape::Curve(_)) {
+        return planar;
+    }
+    // Num canto não cabe trilho energizado: prioriza o eixo com
+    // apoio nas duas direções, e N/S no empate (sem junção/curva).
+    let ns = usize::from(is_rail(links[0])) + usize::from(is_rail(links[1]));
+    let ew = usize::from(is_rail(links[2])) + usize::from(is_rail(links[3]));
+    if ew > ns { RailShape::EastWest } else { RailShape::NorthSouth }
+}
+
+/// Consulta a célula ligada pela borda, na altura correspondente
+/// e com a direção inversa de volta. O getter também limita residência.
+pub fn rail_connection<F: Fn([i32; 3]) -> BlockId>(
+    get: F, cell: [i32; 3], shape: RailShape, side: u8,
+) -> Option<([i32; 3], RailShape)> {
+    let edge = cell[1] + i32::from(shape.edge_height(side));
+    let [x, _, z] = rail_adjacent(cell, side, 0);
+    for y in [edge, edge - 1] {
+        let next = [x,y,z];
+        if !is_rail(get(next)) { continue; }
+        let target = rail_shape_at(&get,next);
+        let back = side ^ 1;
+        if target.sides().contains(&back) && y+i32::from(target.edge_height(back)) == edge {
+            return Some((next,target));
+        }
+    }
+    None
 }
 
 pub const RAIL_BASE_HEIGHT: f32 = 0.0625;
@@ -574,9 +627,10 @@ fn rising_side<F: Fn([i32; 3]) -> BlockId>(
 ) -> Option<u8> {
     let mut one = None;
     for side in 0..4u8 {
-        if !is_full_cube(same[side as usize])
-            || get(rail_adjacent(cell, side, 1)) != RAIL
-            || (0..4u8).any(|i| i != side ^ 1 && same[i as usize] == RAIL)
+        let support = same[side as usize];
+        if support.is_air() || is_fluid(support) || !is_full_cube(support)
+            || !is_rail(get(rail_adjacent(cell, side, 1)))
+            || (0..4u8).any(|i| i != side ^ 1 && is_rail(same[i as usize]))
         {
             continue;
         }
@@ -588,10 +642,10 @@ fn rising_side<F: Fn([i32; 3]) -> BlockId>(
 
 pub fn rail_shape(neighbors: [BlockId; 4]) -> RailShape {
     let (n, s, e, w) = (
-        neighbors[0] == RAIL,
-        neighbors[1] == RAIL,
-        neighbors[2] == RAIL,
-        neighbors[3] == RAIL,
+        is_rail(neighbors[0]),
+        is_rail(neighbors[1]),
+        is_rail(neighbors[2]),
+        is_rail(neighbors[3]),
     );
     match (n, s, e, w) {
         (true, true, _, _) => RailShape::NorthSouth,
@@ -1274,7 +1328,7 @@ pub fn shape_boxes(id: BlockId) -> Vec<([f32; 3], [f32; 3])> {
     if id == LANTERN_HANGING {
         return vec![([0.3125, 0.375, 0.3125], [0.6875, 1.0, 0.6875])];
     }
-    if id == RAIL {
+    if is_rail(id) {
         // Lâmina no chão; sem colisão (solid=false no registro).
         return vec![([0.0, 0.0, 0.0], [1.0, 0.0625, 1.0])];
     }
@@ -1378,6 +1432,7 @@ pub fn is_full_cube(id: BlockId) -> bool {
         | 199..=200 // cacto, arbusto seco
         | 209..=211 // placa de pressão, caldeirão
         | 285..=286 // caldeirão parcial
+        | 287..=288 // trilho energizável
         | 214..=227 // grama alta, flor, culturas
         | 229       // crânio de wither
         | 243..=278 // cerca, muro, portão, alçapão, lanterna, trilho, bolo
@@ -2479,6 +2534,13 @@ impl BlockRegistry {
             .hardness(2.0)
             .tool(ToolKind::Pickaxe, 0)
             .drop(it::ITEM_CAULDRON, 1, 1));
+        }
+
+        for tile in [tex::TILE_POWERED_RAIL_OFF, tex::TILE_POWERED_RAIL_ON] {
+            add(custom("trilho energizado", [0.74, 0.52, 0.25], tile, false)
+                .hardness(0.7)
+                .tool(ToolKind::Pickaxe, 0)
+                .drop(it::ITEM_POWERED_RAIL, 1, 1));
         }
 
         r

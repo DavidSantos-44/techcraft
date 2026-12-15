@@ -19,7 +19,7 @@ impl App {
             return false;
         }
         let Some(hit) = crate::raycast::raycast_rail(&self.world, eye, dir, 5.0) else { return false; };
-        if hit.id != crate::block::RAIL || self.carts.place(&self.world, hit.block, self.player.yaw).is_none() {
+        if !crate::block::is_rail(hit.id) || self.carts.place(&self.world, hit.block, self.player.yaw).is_none() {
             return false;
         }
         if self.survival.mode == GameMode::Survival {

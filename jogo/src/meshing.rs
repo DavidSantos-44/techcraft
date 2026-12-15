@@ -26,7 +26,7 @@ use crate::block::{
     bed_facing, cable_tier, conduit_tier, conductor_boxes, connector_boxes, connector_connects,
     facing_offset, is_bed, is_bed_head, is_full_cube, piston_info, rail_shape_at, shape_boxes,
     wire_power, BlockId, BlockRegistry, CHEST, COBBLESTONE_WALL, END_CRYSTAL, NEIGHBOR_DIRS,
-    OAK_FENCE, RAIL, RailShape, WITHER_SKULL,
+    OAK_FENCE, RailShape, WITHER_SKULL, is_rail, powered_rail_state,
 };
 use crate::chunk::{
     class_table, classify, Chunk, ChunkPos, SectionSummary, CHUNK_SIZE, SECTION_HEIGHT,
@@ -1059,12 +1059,12 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                 if id.is_air() {
                     continue;
                 }
-                let track_shape = (id == RAIL).then(|| rail_shape_at(&get, [x, y, z]));
+                let track_shape = is_rail(id).then(|| rail_shape_at(&get, [x, y, z]));
                 if let Some(shape @ RailShape::Ascending(_)) = track_shape {
                     // Rampa usa a textura do atlas, nunca a geometria plana importada.
                     let (sky, block) = light_at([x, y, z]);
                     let light = [light_curve(sky), light_curve(block.max(registry.get(id).emission))];
-                    push_rail(&mut mesh, [ox + x, y, oz + z], shape, light);
+                    push_rail(&mut mesh, [ox + x, y, oz + z], shape, id, light);
                     continue;
                 }
                 if let Some(quads) = models.and_then(|m| m.quads(id)) {
@@ -1243,7 +1243,7 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                     continue;
                 }
                 if let Some(shape) = track_shape {
-                    push_rail(&mut mesh, [ox + x, y, oz + z], shape, light);
+                    push_rail(&mut mesh, [ox + x, y, oz + z], shape, id, light);
                     continue;
                 }
                 for (min, max) in boxes {
@@ -1885,7 +1885,7 @@ fn push_quad(
 /// reto ou de curva com o UV girado para casar com os vizinhos.
 /// O tile reto corre norte-sul; o de curva dobra do norte para o
 /// leste (canto nordeste) e gira daí.
-fn push_rail(mesh: &mut Mesh, cell: [i32; 3], shape: RailShape, light: [f32; 2]) {
+fn push_rail(mesh: &mut Mesh, cell: [i32; 3], shape: RailShape, id: BlockId, light: [f32; 2]) {
     let (tile, turns) = match shape {
         RailShape::NorthSouth => (crate::texture::TILE_RAIL, 0),
         RailShape::EastWest | RailShape::Ascending(2 | 3) => (crate::texture::TILE_RAIL, 1),
@@ -1893,6 +1893,11 @@ fn push_rail(mesh: &mut Mesh, cell: [i32; 3], shape: RailShape, light: [f32; 2])
         // Curva NE é o desenho base; SE/SW/NW giram 90° por vez
         // no sentido horário visto de cima.
         RailShape::Curve(corner) => (crate::texture::TILE_RAIL_CORNER, corner as i32),
+    };
+    let tile = match powered_rail_state(id) {
+        Some(false) => crate::texture::TILE_POWERED_RAIL_OFF,
+        Some(true) => crate::texture::TILE_POWERED_RAIL_ON,
+        None => tile,
     };
     // Cantos do quad vistos de cima, UV base casando com o tile
     // (u = x, v = z; v cresce para o sul como no desenho).

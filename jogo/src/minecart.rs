@@ -1,6 +1,9 @@
 //! Carrinho comum: segue trilhos horizontais com as mesmas curvas da malha.
 use crate::{
-    block::{facing_offset, rail_shape_at, RailShape, RAIL, RAIL_BASE_HEIGHT},
+    block::{
+        facing_offset, is_full_cube, is_rail, powered_rail_state, rail_connection, rail_shape_at,
+        RailShape, RAIL_BASE_HEIGHT,
+    },
     chunk::WORLD_HEIGHT,
     math::{Aabb, IVec3, Vec3},
     vehicle::{self, blocked, blocked_except_rail_support, body, finite, player_box},
@@ -53,23 +56,18 @@ struct RailLane {
 
 impl RailLane {
     fn load(world: &World, cell: IVec3) -> Option<Self> {
-        if !world.is_resident(cell) || world.get_block(cell) != RAIL {
+        if !world.is_resident(cell) || !is_rail(world.get_block(cell)) {
             return None;
         }
         let shape = rail_shape_at(
             |[x, y, z]| world.get_block(IVec3::new(x, y, z)),
             [cell.x, cell.y, cell.z],
         );
-        let sides = match shape {
-            RailShape::NorthSouth | RailShape::Ascending(0 | 1) => [0, 1],
-            RailShape::EastWest | RailShape::Ascending(2 | 3) => [2, 3],
-            RailShape::Curve(0) => [0, 2],
-            RailShape::Curve(1) => [1, 2],
-            RailShape::Curve(2) => [1, 3],
-            RailShape::Curve(_) => [0, 3],
-            RailShape::Ascending(_) => return None,
-        };
-        Some(Self { cell, sides, shape })
+        Some(Self {
+            cell,
+            sides: shape.sides(),
+            shape,
+        })
     }
     fn support(self) -> Option<IVec3> {
         if let RailShape::Ascending(side) = self.shape {
@@ -82,21 +80,24 @@ impl RailLane {
         self.cell.y + i32::from(self.shape.edge_height(side))
     }
     fn continues(self, world: &World, side: u8) -> Option<(Self, usize)> {
-        let adjacent = next_cell(self.cell, side);
-        let edge = self.y_edge(side);
-        for y in [edge, edge - 1] {
-            let Some(next) = Self::load(world, IVec3::new(adjacent.x, y, adjacent.z)) else {
-                continue;
-            };
-            let entering = next.sides.iter().position(|&s| s == opposite(side));
-            if let Some(entering) = entering {
-                if next.y_edge(next.sides[entering]) == edge {
-                    return Some((next, entering));
-                }
-            }
-        }
-        None
+        let ([x, y, z], shape) = rail_connection(
+            |[x, y, z]| world.get_block(IVec3::new(x, y, z)),
+            [self.cell.x, self.cell.y, self.cell.z],
+            self.shape,
+            side,
+        )?;
+        let sides = shape.sides();
+        let entering = if sides[0] == opposite(side) { 0 } else { 1 };
+        Some((
+            Self {
+                cell: IVec3::new(x, y, z),
+                sides,
+                shape,
+            },
+            entering,
+        ))
     }
+
     fn corners(self) -> (Vec3, Vec3, Vec3, bool) {
         let center = Vec3::new(
             self.cell.x as f32 + 0.5,
@@ -171,19 +172,23 @@ pub struct Cart {
     lane: Option<RailLane>,
     t: f32,
     facing_positive: bool,
+    wake_power: bool,
 }
 
 impl Cart {
     /// Orientação do casco apoiado na lâmina. Não consulta o mundo
     /// por frame e não faz parte do registro CRT1.
     pub fn visual_pitch(&self) -> f32 {
-        let Some(lane) = self.lane else { return 0.0; };
+        let Some(lane) = self.lane else {
+            return 0.0;
+        };
         let rise = lane.y_edge(lane.sides[1]) - lane.y_edge(lane.sides[0]);
-        rise as f32 * if self.facing_positive {
-            std::f32::consts::FRAC_PI_4
-        } else {
-            -std::f32::consts::FRAC_PI_4
-        }
+        rise as f32
+            * if self.facing_positive {
+                std::f32::consts::FRAC_PI_4
+            } else {
+                -std::f32::consts::FRAC_PI_4
+            }
     }
 }
 
@@ -214,6 +219,7 @@ impl CartFleet {
                 lane: None,
                 t: 0.5,
                 facing_positive: true,
+                wake_power: true,
             })
             .collect();
         self.last_id = rows.iter().map(|r| r.id).max().unwrap_or(0);
@@ -256,6 +262,7 @@ impl CartFleet {
             lane: Some(lane),
             t: 0.5,
             facing_positive,
+            wake_power: true,
         });
         self.last_id = id;
         Some(id)
@@ -311,6 +318,20 @@ impl CartFleet {
         let i = self.carts.iter().position(|c| c.record.id == id)?;
         Some(self.carts.remove(i).record)
     }
+    /// Mudança ON passa pela fila da redstone; acorda apenas carrinho
+    /// sobre a posição alterada, não faz varredura de trilhos no tick.
+    pub fn wake_powered_rail(&mut self, pos: IVec3) {
+        for cart in &mut self.carts {
+            if cart
+                .lane
+                .map_or_else(|| cart.record.pos.block_pos(), |lane| lane.cell)
+                == pos
+            {
+                cart.wake_power = true;
+            }
+        }
+    }
+
     /// input é avanço/recuo relativo ao carrinho; não vira livre.
     /// Só visita os carrinhos ativos, e cada passo só consulta o
     /// trilho ocupante e vizinhos locais.
@@ -337,7 +358,7 @@ impl CartFleet {
                 // de uma rampa tem Y fracionário diferente do piso.
                 let restored_between_heights = cart.lane.is_none()
                     && (cart.record.pos.y.fract() - RAIL_BASE_HEIGHT).abs() > 1e-4;
-                if !tilted && !restored_between_heights {
+                if !tilted && !restored_between_heights && !cart.wake_power {
                     continue; // carrinho vazio no plano não consulta trilho
                 }
             }
@@ -347,6 +368,7 @@ impl CartFleet {
             {
                 continue;
             }
+            cart.wake_power = false;
             let collides = |p| {
                 self.carts
                     .iter()
@@ -423,7 +445,39 @@ fn step(
         let slope = lane.y_edge(lane.sides[1]) - lane.y_edge(lane.sides[0]);
         drive -= slope as f32 * 2.8 * dt;
     }
-    let speed = (cart.speed + drive).clamp(-MAX_SPEED, MAX_SPEED) * (1. - dt * 0.7);
+    let mut speed = cart.speed + drive;
+    let mut limit = MAX_SPEED.max(cart.speed.abs());
+    match powered_rail_state(world.get_block(lane.cell)) {
+        Some(false) => {
+            // Trilho desligado não anda com o motor do jogador.
+            speed = cart.speed * (1. - dt * 21.).max(0.);
+            if speed.abs() < 0.18 {
+                speed = 0.;
+            }
+        }
+        Some(true) => {
+            limit = 8.0;
+            let direction = if speed.abs() > 0.015 {
+                speed.signum()
+            } else if !matches!(lane.shape, RailShape::Ascending(_)) {
+                let [back, front] = lane.sides;
+                let stop = |side| {
+                    let id = world.get_block(next_cell(lane.cell, side));
+                    !id.is_air() && !crate::block::is_fluid(id) && is_full_cube(id)
+                };
+                match (stop(back), stop(front)) {
+                    (true, false) => 1.,
+                    (false, true) => -1.,
+                    _ => 0.,
+                }
+            } else {
+                0.
+            };
+            speed += direction * 11.0 * dt;
+        }
+        None => {}
+    }
+    let speed = speed.clamp(-limit, limit) * (1. - dt * 0.7);
     if speed.abs() < 0.005 {
         cart.speed = 0.;
         return;

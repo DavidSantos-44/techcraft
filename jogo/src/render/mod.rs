@@ -2283,6 +2283,7 @@ impl App {
         let room = self.config.load_budget.saturating_sub(self.generation.in_flight());
         let plan = self.streamer.plan(&mut self.world, center, room);
         for pos in plan.unloaded {
+            self.redstone.revalidate_powered_rails(&self.world, pos);
             if let Some(gfx) = &mut self.gfx {
                 gfx.remove_chunk(pos);
             }
@@ -2317,6 +2318,7 @@ impl App {
                 self.world.insert_chunk(chunk);
                 // Fluido congelado na fronteira retoma ao carregar.
                 self.fluids.notify_chunk_border(&self.world, pos);
+                self.redstone.revalidate_powered_rails(&self.world, pos);
                 budget.spend(StreamQueue::Insert, t.elapsed().as_secs_f32() * 1000.0);
                 self.queue_chunk_and_neighbors(pos);
                 inserted += 1;
@@ -6526,6 +6528,7 @@ impl App {
                         state.wither = other.wither;
                         state.beacons = other.beacons;
                         state.redstone.restore_button_timers(other.button_timers);
+                        state.redstone.revalidate_loaded_powered_rails(&state.world);
                         state
                     })
                     .collect();
@@ -6557,6 +6560,14 @@ impl App {
                 self.fluids = FluidSystem::new();
                 self.redstone = Redstone::new();
                 self.redstone.restore_button_timers(loaded.button_timers);
+                self.redstone.revalidate_loaded_powered_rails(&self.world);
+                // Drene o primeiro lote antes do primeiro movimento. O mapa
+                // e as malhas serão reconstruídos após a abertura do save.
+                for pos in self.redstone.tick(&mut self.world, 0.0) {
+                    if self.world.get_block(pos) == crate::block::POWERED_RAIL_ON {
+                        self.carts.wake_powered_rail(pos);
+                    }
+                }
                 // Aldeões/golem voltam do save; mob comum não persiste.
                 self.mobs = loaded.village_mobs;
                 crate::farm_save::restore(&mut self.mobs, &self.world.farm_records(), 0);
@@ -7449,9 +7460,12 @@ impl App {
             let mut redstone = std::mem::replace(&mut self.redstone, Redstone::new());
             let changed = redstone.tick(&mut self.world, dt.min(0.1));
             self.redstone = redstone;
-            for pos in changed {
-                self.queue_affected(pos);
+            for &pos in &changed {
+                if self.world.get_block(pos) == crate::block::POWERED_RAIL_ON {
+                    self.carts.wake_powered_rail(pos);
+                }
             }
+            self.queue_affected_many(&changed);
         }
         // Fluidos: fila com orçamento; célula que mudou pede remesh,
         // avisa redstone e pode derrubar planta sem apoio.

@@ -2256,6 +2256,8 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
         (tex::TILE_RED_MUSHROOM, "block/red_mushroom"),
         (tex::TILE_BOWL, "item/bowl"),
         (tex::TILE_MUSHROOM_STEW, "item/mushroom_stew"),
+        (tex::TILE_POWERED_RAIL_OFF, "block/powered_rail"),
+        (tex::TILE_POWERED_RAIL_ON, "block/powered_rail_on"),
     ] {
         if let Some(image) = build_spec_image(&source, &[path], None, None, None, &mut report.warnings) {
             tiles.insert(tile, image.scaled_nearest(tex::TILE_SIZE, tex::TILE_SIZE));
