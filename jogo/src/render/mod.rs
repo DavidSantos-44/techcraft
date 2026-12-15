@@ -83,7 +83,7 @@ use crate::endgame::{
     EndgameState, Projectile, ProjectileEvent, ProjectileKind, DRAGON_XP, FINAL_ARRIVAL,
 };
 use crate::mobs::{
-    aggro_endermen_by_look, apply_mob_hits, nearest_mob_hit, update_mobs_weather, Mob, MobKind,
+    aggro_endermen_by_look, apply_mob_hits, nearest_mob_hit, update_mobs_weather_with_food, Mob, MobKind,
     Spawner,
 };
 use crate::ecossistema::{Ambiente, Cause as EcoCause, ClienteEco, Projecao};
@@ -6775,7 +6775,12 @@ impl App {
                 );
             }
         }
-        let outcome = update_mobs_weather(
+        let held_food = if self.survival.is_dead() {
+            None
+        } else {
+            self.held_stack().filter(|s| s.count > 0).map(|s| s.item)
+        };
+        let outcome = update_mobs_weather_with_food(
             &mut self.mobs,
             &self.world,
             self.player.pos,
@@ -6783,6 +6788,7 @@ impl App {
             sun,
             dt,
             precipitating,
+            held_food,
         );
         if outcome.player_damage > 0.0 {
             let (applied, _) = self
