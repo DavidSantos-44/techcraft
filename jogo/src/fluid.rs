@@ -888,10 +888,14 @@ pub fn fluid_at(world: &World, pos: IVec3) -> Option<FluidKind> {
 /// ponta fraca, para nadar contra ainda ser possível.
 pub fn flow_push(world: &World, pos: Vec3) -> Vec3 {
     let cell = Vec3::new(pos.x, pos.y + 0.4, pos.z).block_pos();
-    let Some((FluidKind::Water, level, falling)) = fluid_info(world.get_block(cell))
+    let (id, river) = world.flow_block(cell);
+    let Some((FluidKind::Water, level, falling)) = fluid_info(id)
     else {
         return Vec3::ZERO;
     };
+    if river != 0 {
+        return natural_flow(world, cell, river, falling);
+    }
     // Quantidade de água da célula: fonte 8, nível n = 8-n,
     // caindo conta como cheia.
     let amount = |level: u8, falling: bool| -> f32 {
@@ -923,6 +927,27 @@ pub fn flow_push(world: &World, pos: Vec3) -> Vec3 {
     if falling {
         push.y = -2.0;
     }
+    push
+}
+
+/// Decompõe os mesmos oito rumos da malha. Só empurra onde
+/// ainda há água conectada na mesma altura ou um bloco abaixo.
+fn natural_flow(world: &World, cell: IVec3, river: u8, falling: bool) -> Vec3 {
+    const STEPS: [(i32,i32);8] = [
+        (1,0),(1,1),(0,1),(-1,1),(-1,0),(-1,-1),(0,-1),(1,-1),
+    ];
+    const SPEED: f32 = 1.1;
+    let (dx,dz) = STEPS[usize::from(river - 1)];
+    let connects = |dir: IVec3| {
+        let side = cell + dir;
+        let id = world.get_block(side);
+        crate::block::is_water(id) || (id.is_air()
+            && crate::block::is_water(world.get_block(side + IVec3::new(0,-1,0))))
+    };
+    let x = if dx != 0 && connects(IVec3::new(dx,0,0)) { dx as f32 } else { 0.0 };
+    let z = if dz != 0 && connects(IVec3::new(0,0,dz)) { dz as f32 } else { 0.0 };
+    let mut push = Vec3::new(x,0.0,z).normalized() * SPEED;
+    if falling { push.y = -2.0; }
     push
 }
 

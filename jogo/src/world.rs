@@ -378,6 +378,22 @@ impl World {
         }
     }
 
+    /// Fluido e rumo do mesmo voxel, com uma busca de chunk. Bloco
+    /// de balde ou fonte parada não tem marca de rio.
+    pub(crate) fn flow_block(&self, p: IVec3) -> (BlockId, u8) {
+        if !(0..WORLD_HEIGHT).contains(&p.y) {
+            return (AIR, 0);
+        }
+        let Some(c) = self.chunks.get(&ChunkPos::from_world(p.x, p.z)) else {
+            return (AIR, 0);
+        };
+        let x = p.x.rem_euclid(CHUNK_SIZE);
+        let z = p.z.rem_euclid(CHUNK_SIZE);
+        let id = c.get(x,p.y,z);
+        let code = if crate::block::is_water(id) { c.river_surface_current(x,p.y,z) } else { 0 };
+        (id, code)
+    }
+
     /// Coloca bloco; cria o chunk (vazio, sem geração) se ainda não existir,
     /// para edição nunca falhar silenciosamente. Retorna o bloco anterior.
     pub fn set_block(&mut self, p: IVec3, id: BlockId) -> BlockId {
