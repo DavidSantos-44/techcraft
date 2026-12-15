@@ -107,11 +107,11 @@ pub(crate) fn dismount(
     )
 }
 
-pub(crate) fn dismount_toward(
+pub(crate) fn dismount_toward<const N: usize>(
     world: &World,
     center: Vec3,
     offsets: &[f32],
-    directions: [(f32, f32); 4],
+    directions: [(f32, f32); N],
     allow_water: impl Fn(Vec3) -> bool,
 ) -> Option<Vec3> {
     let mut water = None;

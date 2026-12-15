@@ -4,6 +4,7 @@ use crate::{
     chunk::{ChunkPos, WORLD_HEIGHT},
     fluid::flow_push,
     math::{Aabb, IVec3, Vec3},
+    physics::PLAYER_HALF_WIDTH,
     vehicle::{self, blocked, body, finite, player_box},
     world::World,
 };
@@ -226,9 +227,36 @@ impl BoatFleet {
     /// Tenta margens livres primeiro; depois água livre. Se não houver
     /// destino, continua a bordo em vez de colocar o jogador num sólido.
     pub fn disembark(&mut self, world: &World) -> Option<Vec3> {
+        let id = self.ridden?;
+        let yaw = self
+            .boats
+            .iter()
+            .find(|boat| boat.record.id == id)?
+            .record
+            .yaw;
+        self.disembark_facing(world, yaw)
+    }
+
+    pub fn disembark_facing(&mut self, world: &World, passenger_yaw: f32) -> Option<Vec3> {
+        const HEIGHTS: &[f32] = &[0.0, -0.6, 0.6, 1.0];
         let center = self.rider_position()?;
-        let dest = vehicle::dismount(world, center, &[0.0, -0.6, 0.6, 1.0], |p| {
-            water_surface(world, p).is_some()
+        let prefer_dry = if passenger_yaw.is_finite() {
+            let (sin, cos) = passenger_yaw.sin_cos();
+            // Primeiro saia do casco na direção do jogador. Ajuste
+            // pelo eixo dominante para livrar também o canto diagonal.
+            let reach = (HALF_WIDTH + PLAYER_HALF_WIDTH + 0.001) / sin.abs().max(cos.abs());
+            let (dx, dz) = (-sin * reach, -cos * reach);
+            HEIGHTS.iter().find_map(|dy| {
+                if !centered_dry_support(world, center + Vec3::new(dx, *dy, dz)) {
+                    return None;
+                }
+                vehicle::dismount_toward(world, center, std::slice::from_ref(dy), [(dx, dz)], |_| false)
+            })
+        } else {
+            None
+        };
+        let dest = prefer_dry.or_else(|| {
+            vehicle::dismount(world, center, HEIGHTS, |p| water_surface(world, p).is_some())
         })?;
         self.ridden = None;
         Some(dest)
@@ -314,6 +342,25 @@ fn seat(p: Vec3) -> Vec3 {
 }
 fn hull(pos: Vec3) -> Aabb {
     body(pos, HALF_WIDTH, HEIGHT)
+}
+
+/// A saída dirigida não usa um apoio que só toca a borda do corpo
+/// (por exemplo o topo de uma parede lateral junto de um vão).
+fn centered_dry_support(world: &World, pos: Vec3) -> bool {
+    if water_surface(world, pos).is_some_and(|surface| surface > pos.y) {
+        return false;
+    }
+    let cell = pos.block_pos();
+    [cell, cell + IVec3::new(0, -1, 0)]
+        .into_iter()
+        .any(|p| {
+            world.collision_boxes(p).into_iter().any(|shape| {
+                let gap = pos.y - shape.max.y;
+                (0.0..=0.20).contains(&gap)
+                    && (shape.min.x..shape.max.x).contains(&pos.x)
+                    && (shape.min.z..shape.max.z).contains(&pos.z)
+            })
+        })
 }
 
 fn water_surface(world: &World, pos: Vec3) -> Option<f32> {
