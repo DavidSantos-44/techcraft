@@ -1238,6 +1238,9 @@ fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool>(
     // Halo assimétrico: em tronco 2×2 a copa de raio 3 vai de
     // -3 a +4 a partir da âncora (canto mínimo do tronco). Dentro de vila/estrutura não nasce árvore (copa
     // sobre telhado/caminho ficaria flutuando).
+    // Envolve só pontas longas de acácia depois do carimbo normal.
+    // Assim essas folhas não ganham prioridade sobre árvores vizinhas.
+    let mut acacia_tips = Vec::new();
     for wz in (oz - 4)..(oz + CHUNK_SIZE + 3) {
         for wx in (ox - 4)..(ox + CHUNK_SIZE + 3) {
             // Fora do halo legado só copas 2×2 podem alcançar o
@@ -1252,7 +1255,7 @@ fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool>(
             let Some((biome, log, leaves)) = is_tree_at(seed, wx, wz) else {
                 continue;
             };
-            if (remote && !matches!(biome,Biome::DarkForest|Biome::Jungle)) || near_village(wx, wz) || near_structure(wx, wz) {
+            if (remote && !matches!(biome,Biome::DarkForest|Biome::Jungle|Biome::Savanna)) || near_village(wx, wz) || near_structure(wx, wz) {
                 continue;
             }
             let ground = terrain_height(seed, wx, wz);
@@ -1289,34 +1292,47 @@ fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool>(
                     let shape = tree_shape(seed,TreeSpecies::DarkOak,wx,wz);
                     stamp_tree(&mut chunk, ox, oz, wx, ground + 1, wz, &shape, log, leaves);
                 }
-                // Acácia: tronco curto com galho inclinado e copa
-                // chata quadrada Square(2)+Square(1) sem pendente
-                // (assumido; só o galho segue o caminho legado).
+                // Acácia: copa baixa e larga. A ponta longa sobe um
+                // tronco vertical e ganha uma segunda almofada de folhas,
+                // sem deslocar a copa principal nem seus galhos.
                 Biome::Savanna => {
                     let trunk_top = ground + 4 + (roll % 2) as i32;
-                    for y in (ground + 1)..=trunk_top {
-                        put_log(&mut chunk, ox, oz, wx, y, wz, log);
-                    }
                     let dir = [(1, 0), (-1, 0), (0, 1), (0, -1)][(roll % 4) as usize];
-                    // Galho inclinado sem sair da savana (tronco de
-                    // acácia em coluna de outro bioma, não).
-                    if same_biome(seed, wx + dir.0, wz + dir.1, biome) {
-                        put_log(&mut chunk, ox, oz, wx + dir.0, trunk_top + 1, wz + dir.1, log);
-                        if same_biome(seed, wx + dir.0 * 2, wz + dir.1 * 2, biome) {
-                            put_log(&mut chunk, ox, oz, wx + dir.0 * 2, trunk_top + 2, wz + dir.1 * 2, log);
+                    let (fx, fz) = (wx + dir.0, wz + dir.1);
+                    let (tx, ty, tz) = (wx + 2 * dir.0, trunk_top + 2, wz + 2 * dir.1);
+                    // A almofada nova só alcança um bloco ao redor da
+                    // ponta. Preserve o halo e o carimbo das outras espécies.
+                    let touches = (ox-1..=ox+CHUNK_SIZE).contains(&tx)
+                        && (oz-1..=oz+CHUNK_SIZE).contains(&tz);
+                    if remote && !touches { continue; }
+                    if !remote {
+                        for y in (ground + 1)..=trunk_top {
+                            put_log(&mut chunk, ox, oz, wx, y, wz, log);
                         }
                     }
-                    canopy(
-                        &mut chunk,
-                        ox,
-                        oz,
-                        seed,
-                        wx,
-                        wz,
-                        trunk_top + 1,
-                        &[CanopyLayer::Square(2), CanopyLayer::Square(1)],
-                        leaves,
-                    );
+                    if same_biome(seed, fx, fz, biome) {
+                        if !remote { put_log(&mut chunk, ox, oz, fx, trunk_top + 1, fz, log); }
+                        if same_biome(seed, tx, tz, biome) {
+                            if !remote { put_log(&mut chunk, ox, oz, tx, ty, tz, log); }
+                            if touches && ty+2 < WORLD_HEIGHT && terrain_height(seed, tx, tz) < ty
+                                && !near_village(tx, tz) && !near_structure(tx, tz) {
+                                acacia_tips.push((tx,ty,tz));
+                            }
+                        }
+                    }
+                    if !remote {
+                        canopy(
+                            &mut chunk,
+                            ox,
+                            oz,
+                            seed,
+                            wx,
+                            wz,
+                            trunk_top + 1,
+                            &[CanopyLayer::Square(2), CanopyLayer::Square(1)],
+                            leaves,
+                        );
+                    }
                 }
                 // Carvalho (planície/floresta): sem galho lateral.
                 _ => {
@@ -1428,6 +1444,30 @@ fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool>(
                 let (lx, lz) = (pos.x - ox, pos.z - oz);
                 if Chunk::in_bounds(lx, pos.y, lz) {
                     chunk.set(lx, pos.y, lz, id);
+                }
+            }
+        }
+    }
+
+    for (x, y, z) in acacia_tips {
+        let (lx, lz) = (x - ox, z - oz);
+        if Chunk::in_bounds(lx, y, lz) {
+            // Não substitui folha de outra espécie ou terreno. Uma
+            // versão anterior cobria a ponta com uma única folha.
+            if chunk.get(lx, y, lz) != ACACIA_LOG { continue; }
+            let above = chunk.get(lx, y + 1, lz);
+            if !above.is_air() && above != ACACIA_LEAVES && above != ACACIA_LOG { continue; }
+            if above != ACACIA_LOG { chunk.set(lx, y + 1, lz, ACACIA_LOG); }
+        }
+        // 3×3 embaixo (menos o tronco) e cruz 3×3 acima, unidos
+        // à copa principal: largura > altura, sem torre de folhas.
+        for dz in -1i32..=1 {
+            for dx in -1i32..=1 {
+                if dx != 0 || dz != 0 {
+                    put(&mut chunk, ox, oz, x + dx, y + 1, z + dz, ACACIA_LEAVES);
+                }
+                if dx.abs() + dz.abs() <= 1 {
+                    put(&mut chunk, ox, oz, x + dx, y + 2, z + dz, ACACIA_LEAVES);
                 }
             }
         }
