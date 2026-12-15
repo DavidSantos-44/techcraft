@@ -5634,6 +5634,7 @@ impl App {
         let Some(hit) = furnace_hit_test(&layout, self.mouse_ndc) else {
             return;
         };
+        let shift = ui_shift_pressed(self.mod_keys());
         let initial=self.furnaces.get(&pos).map(FurnaceState::inventory_slots).unwrap_or([None;3]);
         match hit {
             FurnaceHit::Inventory(slot) => {
@@ -5642,14 +5643,16 @@ impl App {
                     self.survival.inventory.click_slot(slot, cursor, right_button, &self.items);
             }
             FurnaceHit::Input | FurnaceHit::Fuel | FurnaceHit::Output => {
-                if let Some(cursor) = self.cursor_stack {
-                    let allowed = match hit {
-                        FurnaceHit::Input => kind.recipe(cursor.item).is_some(),
-                        FurnaceHit::Fuel => is_furnace_fuel(cursor.item),
-                        _ => true, // saída tratada como somente extração abaixo
-                    };
-                    if !allowed {
-                        return;
+                if !shift {
+                    if let Some(cursor) = self.cursor_stack {
+                        let allowed = match hit {
+                            FurnaceHit::Input => kind.recipe(cursor.item).is_some(),
+                            FurnaceHit::Fuel => is_furnace_fuel(cursor.item),
+                            _ => true, // saída tratada como somente extração abaixo
+                        };
+                        if !allowed {
+                            return;
+                        }
                     }
                 }
                 let before = self
@@ -5666,12 +5669,21 @@ impl App {
                         FurnaceHit::Fuel => &mut furnace.fuel,
                         _ => &mut furnace.output,
                     };
-                    let cursor = self.cursor_stack.take();
-                    self.cursor_stack = if hit == FurnaceHit::Output {
-                        crate::item::take_result_slot(slot, cursor, right_button, &self.items)
+                    if shift {
+                        // Produto já fabricado: transferência parcial
+                        // deixa o restante no slot, não no cursor/chão.
+                        crate::storage::shift_transfer(
+                            std::slice::from_mut(slot), 0,
+                            &mut self.survival.inventory.slots, &self.items,
+                        );
                     } else {
-                        crate::item::click_stack_slot(slot, cursor, right_button, &self.items)
-                    };
+                        let cursor = self.cursor_stack.take();
+                        self.cursor_stack = if hit == FurnaceHit::Output {
+                            crate::item::take_result_slot(slot, cursor, right_button, &self.items)
+                        } else {
+                            crate::item::click_stack_slot(slot, cursor, right_button, &self.items)
+                        };
+                    }
                 }
                 // Retirou resultado: o XP guardado sai em orbes.
                 if hit == FurnaceHit::Output && before > 0 {
@@ -7081,9 +7093,8 @@ impl App {
         let in_cart = self.update_carts(dt);
         self.flush_cart_detectors();
         let on_horse = self.update_horses(dt);
-        if !in_boat && !in_cart && !on_horse {
-            self.player.update(&self.world, wish, jump, down, dt);
-        }
+        let ground_jump = !in_boat && !in_cart && !on_horse
+            && self.player.update_with_jump_event(&self.world, wish, jump, down, dt);
         let moved = self.player.pos - before;
         if !in_boat && !in_cart && !on_horse && !self.player.seated && !self.player.flying
             && !self.survival.is_dead() {
@@ -7155,13 +7166,21 @@ impl App {
             });
         }
 
-        // Exaustão por atividade (andar/correr/pular), modelo clássico.
-        if horizontal > 0.0 && !was_flying && !self.player.seated {
-            let per_block = if self.player.sprinting { 0.1 } else { 0.01 };
-            self.survival.add_exhaustion(horizontal * per_block);
-        }
-        if jump && !was_flying && self.was_on_ground && self.player.vel.y > 0.0 {
-            self.survival.add_exhaustion(0.05);
+        if !was_flying && !self.player.seated {
+            if self.player.in_water || self.player.in_lava || self.player.on_ladder || was_gliding {
+                // Conserva o custo existente fora da locomoção seca.
+                if horizontal > 0.0 {
+                    let per_block = if self.player.sprinting { 0.1 } else { 0.01 };
+                    self.survival.add_exhaustion(horizontal * per_block);
+                }
+                if jump && self.was_on_ground && self.player.vel.y > 0.0 {
+                    self.survival.add_exhaustion(0.05);
+                }
+            } else {
+                self.survival.record_land_movement(
+                    horizontal, self.player.sprinting, self.player.on_ground, ground_jump,
+                );
+            }
         }
 
         // Dano de queda: acompanha o pico desde que saiu do chão.
@@ -11300,6 +11319,166 @@ mod tests_craft_shift {
         assert!(app.craft_grid.cells.iter().all(Option::is_none));
         assert!(app.cursor_stack.is_none());
         assert!(app.drops.is_empty());
+    }
+
+}
+
+#[cfg(test)]
+mod tests_forno_shift {
+    use super::*;
+    use crate::block::{FURNACE, SMOKER};
+    use crate::item::{ItemId,ITEM_COAL,ITEM_IRON_INGOT,ITEM_COOKED_PORK,ITEM_STONE};
+    const POS:IVec3=IVec3::new(8,81,8);
+    fn slot(app:&App,id:ItemId,count:u8)->Option<ItemStack> {Some(ItemStack::new(&app.items,id,count))}
+    fn click(app:&mut App,output:bool,right:bool) {
+        let layout=furnace_layout(16./9.);
+        let (x0,y0,x1,y1)=if output{layout.output}else{layout.fuel};
+        app.mouse_ndc=((x0+x1)/2.,(y0+y1)/2.);
+        app.ui_click(right);
+    }
+    fn focus(app:&mut App,block:BlockId,out:ItemId) {
+        app.close_ui();
+        app.world=World::new(11);
+        app.world.set_block_quiet(POS,block);
+        app.survival=SurvivalState::new();
+        app.furnaces.clear();
+        app.orbs.clear();
+        app.drops.clear();
+        let filler=slot(app,ITEM_STONE,64);
+        app.survival.inventory.slots.fill(filler);
+        let mut state=FurnaceState::new();
+        state.output=slot(app,out,5);
+        state.fuel=slot(app,ITEM_COAL,4);
+        state.xp_pending=3.;
+        state.burn_remaining=20.;
+        state.burn_total=80.;
+        app.furnaces.insert(POS,state);
+        app.open_furnace(POS);
+        app.keys.insert(KeyCode::ShiftLeft);
+    }
+    fn xp(app:&App)->u32 {app.orbs.iter().map(|o|o.amount).sum()}
+    #[test]
+    fn shift_saida_cheia_nao_claim_e_parcial_preserva_sobra_e_paga_uma_vez(){
+        let mut app=App::build(AudioEngine::silent_for_test);
+        for (block,out) in [(FURNACE,ITEM_IRON_INGOT),(SMOKER,ITEM_COOKED_PORK)] {
+            focus(&mut app,block,out);
+            click(&mut app,true,false);
+            assert_eq!(app.furnaces[&POS].output,slot(&app,out,5));
+            assert_eq!(app.furnaces[&POS].xp_pending,3.);
+            assert!(app.cursor_stack.is_none());
+            assert_eq!(xp(&app),0);
+            app.survival.inventory.slots[2]=slot(&app,out,63);
+            app.cursor_stack=slot(&app,ITEM_STONE,1);
+            click(&mut app,true,false);
+            assert_eq!(app.survival.inventory.slots[2],slot(&app,out,64));
+            assert_eq!(app.furnaces[&POS].output,slot(&app,out,4));
+            assert_eq!(app.cursor_stack,slot(&app,ITEM_STONE,1));
+            assert_eq!(xp(&app),3);
+            assert_eq!(app.furnaces[&POS].xp_pending,0.);
+            app.survival.inventory.slots[3]=None;
+            click(&mut app,true,false);
+            assert_eq!(app.survival.inventory.count_item(out),68);
+            assert!(app.furnaces[&POS].output.is_none());
+            assert_eq!(xp(&app),3);
+            assert!(app.drops.is_empty());
+        }
+    }
+    #[test]
+    fn shift_combustivel_move_so_o_que_cabe_sem_xp_e_preserva_queima(){
+        let mut app=App::build(AudioEngine::silent_for_test);
+        for (block,out) in [(FURNACE,ITEM_IRON_INGOT),(SMOKER,ITEM_COOKED_PORK)] {
+            focus(&mut app,block,out);
+            app.survival.inventory.slots[3]=slot(&app,ITEM_COAL,62);
+            click(&mut app,false,false);
+            assert_eq!(app.survival.inventory.slots[3],slot(&app,ITEM_COAL,64));
+            assert_eq!(app.furnaces[&POS].fuel,slot(&app,ITEM_COAL,2));
+            assert_eq!(app.furnaces[&POS].xp_pending,3.);
+            assert_eq!(app.furnaces[&POS].burn_remaining,20.);
+            assert_eq!(app.furnaces[&POS].burn_total,80.);
+            assert_eq!(xp(&app),0);
+            assert!(app.cursor_stack.is_none());
+            assert!(app.drops.is_empty());
+        }
+    }
+
+    #[test]
+    fn combustivel_balde_e_entrada_respeitam_pilha_sem_pagar_xp(){
+        let mut app=App::build(AudioEngine::silent_for_test);
+        for (block,out,raw) in [(FURNACE,ITEM_IRON_INGOT,crate::item::ITEM_RAW_IRON),
+            (SMOKER,ITEM_COOKED_PORK,crate::item::ITEM_RAW_PORK)] {
+            focus(&mut app,block,out);
+            let buckets=slot(&app,ITEM_BUCKET,1);
+            let ingredients=slot(&app,raw,3);
+            let state=app.furnaces.get_mut(&POS).unwrap();
+            state.fuel=buckets;
+            state.input=ingredients;
+            app.survival.inventory.slots[1]=None;
+            app.survival.inventory.slots[2]=slot(&app,raw,63);
+            app.cursor_stack=slot(&app,ITEM_STONE,1);
+            click(&mut app,false,true);
+            assert!(app.furnaces[&POS].fuel.is_none());
+            assert_eq!(app.survival.inventory.count_item(ITEM_BUCKET),1);
+            let (x0,y0,x1,y1)=furnace_layout(16./9.).input;
+            app.mouse_ndc=((x0+x1)/2.,(y0+y1)/2.);
+            app.ui_click(false);
+            assert_eq!(app.survival.inventory.slots[2],slot(&app,raw,64));
+            assert_eq!(app.furnaces[&POS].input,slot(&app,raw,2));
+            assert_eq!(app.cursor_stack,slot(&app,ITEM_STONE,1));
+            assert_eq!(app.furnaces[&POS].xp_pending,3.);
+            assert_eq!(xp(&app),0);
+            assert!(app.drops.is_empty());
+        }
+    }
+
+    #[test]
+    fn comparador_recebe_uma_mutacao_real_mas_nao_clique_bloqueado(){
+        use crate::block::{comparator_block,comparator_state};
+        let mut app=App::build(AudioEngine::silent_for_test);
+        for (block,out) in [(FURNACE,ITEM_IRON_INGOT),(SMOKER,ITEM_COOKED_PORK)] {
+            focus(&mut app,block,out);
+            app.redstone=Redstone::new();
+            let output=slot(&app,out,14);
+            let state=app.furnaces.get_mut(&POS).unwrap();
+            state.output=output;
+            state.fuel=None;
+            let meter=POS+IVec3::new(1,0,0);
+            app.world.set_block_quiet(meter,comparator_block(2,false,0));
+            app.redstone.notify_furnace_inventory(&app.world,POS);
+            fn step(app:&mut App,dt:f32) {
+                app.redstone.tick_for_containers(&mut app.world,dt,&app.furnaces,&app.chests,&app.items);
+            }
+            step(&mut app,0.);
+            step(&mut app,0.1);
+            assert_eq!(comparator_state(app.world.get_block(meter)).unwrap().output,2);
+            assert_eq!(app.redstone.pending(),0);
+            click(&mut app,true,false);
+            assert_eq!(app.redstone.pending(),0,"clique sem espaço não notifica");
+            app.survival.inventory.slots[2]=slot(&app,out,63);
+            click(&mut app,true,false);
+            assert_eq!(app.redstone.pending(),1);
+            step(&mut app,0.);
+            step(&mut app,0.05);
+            assert_eq!(comparator_state(app.world.get_block(meter)).unwrap().output,2);
+            step(&mut app,0.05);
+            assert_eq!(comparator_state(app.world.get_block(meter)).unwrap().output,1);
+            assert_eq!(app.redstone.pending(),0,"convergiu sem novo ciclo");
+        }
+    }
+
+    #[test]
+    fn sem_shift_saida_e_combustivel_continuam_no_cursor(){
+        let mut app=App::build(AudioEngine::silent_for_test);
+        focus(&mut app,FURNACE,ITEM_IRON_INGOT);
+        app.keys.clear();
+        click(&mut app,true,true);
+        assert_eq!(app.cursor_stack,slot(&app,ITEM_IRON_INGOT,3));
+        assert_eq!(app.furnaces[&POS].output,slot(&app,ITEM_IRON_INGOT,2));
+        assert_eq!(xp(&app),3);
+        app.cursor_stack=None;
+        click(&mut app,false,false);
+        assert_eq!(app.cursor_stack,slot(&app,ITEM_COAL,4));
+        assert!(app.furnaces[&POS].fuel.is_none());
+        assert_eq!(xp(&app),3);
     }
 
 }
