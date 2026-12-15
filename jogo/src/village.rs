@@ -1568,6 +1568,31 @@ pub fn house_template_shape(
     style: VillageStyle,
     facing: u8,
 ) -> HouseShape {
+    house_shape_with_roof(template, style, facing, HouseRoof::Hip)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HouseRoof { Hip, Gable, Flat }
+
+/// Varia a silhueta dentro da pegada e do envelope do template. O
+/// índice, as paredes, porta, camas, baú e estação são invariantes.
+fn house_roof(seed: u64, center: IVec3, template: HouseTemplate, style: VillageStyle) -> HouseRoof {
+    if style.flat_roof() || !matches!(template, HouseTemplate::Small | HouseTemplate::TwoStory) {
+        return HouseRoof::Hip;
+    }
+    match hash_pos(seed, center, 0xB536_2007) % 5 {
+        0 => HouseRoof::Flat,
+        1 | 2 => HouseRoof::Gable,
+        _ => HouseRoof::Hip,
+    }
+}
+
+fn house_shape_with_roof(
+    template: HouseTemplate,
+    style: VillageStyle,
+    facing: u8,
+    roof: HouseRoof,
+) -> HouseShape {
     let (half_w, back, front, wall_h) = template_rect(template);
     let mut b = ShapeBuilder { placements: Vec::new() };
 
@@ -1671,6 +1696,42 @@ pub fn house_template_shape(
             }
         }
         b.put(-half_w, roof_y + 1, -1, CAULDRON_WATER);
+    } else if roof == HouseRoof::Flat {
+        // Terraço contínuo, com o beiral ligado à área sólida. A
+        // moldura é baixa e mantém a mesma altura máxima da casa.
+        for bb in -(back+1)..=(front+1) {
+            for a in -(half_w+1)..=(half_w+1) {
+                let edge = a.abs() > half_w || !(-back..=front).contains(&bb);
+                b.put(a, roof_y, bb, if edge { style.roof_slab() } else { style.ceiling() });
+                if !edge && (a.abs()==half_w || bb == -back || bb==front) {
+                    b.put(a, roof_y+1, bb, if style.snowy_roof() { SNOW_LAYER } else { style.roof_slab() });
+                }
+            }
+        }
+    } else if roof == HouseRoof::Gable {
+        // Duas águas, com cumeeira inteira e fechamento das
+        // empenas. As escadas apoiam no forro/arremate anterior;
+        // o topo não tem uma laje de ornamento sem contato.
+        let (fx, fz) = crate::block::facing_offset(facing);
+        let (rx, rz) = (-fz, fx);
+        for bb in -(back+1)..=(front+1) {
+            for a in -(half_w+1)..=(half_w+1) {
+                b.put(a, roof_y, bb, style.ceiling());
+            }
+        }
+        for bb in -back..=front {
+            for a in -half_w..=half_w {
+                let row=1+half_w-a.abs();
+                for yy in 1..row {
+                    b.put(a, roof_y+yy, bb, style.wall());
+                }
+                b.put(a, roof_y+row, bb, if a==0 {
+                    style.roof_slab()
+                } else {
+                    stairs_block(false, facing_of(-a.signum()*rx,-a.signum()*rz))
+                });
+            }
+        }
     } else {
         // Escada do anel aponta para o centro da casa: direção local
         // (da, dbb) convertida para facing do mundo pela rotação.
@@ -1939,7 +2000,8 @@ fn build_house(
     template: HouseTemplate,
     style: VillageStyle,
 ) -> HousePlan {
-    let shape = house_template_shape(template, style, facing);
+    let roof = house_roof(b.seed, IVec3::new(hx,hy,hz), template, style);
+    let shape = house_shape_with_roof(template, style, facing, roof);
     let (fx, fz) = crate::block::facing_offset(facing);
     let (rx, rz) = (-fz, fx);
     let world = |p: IVec3| IVec3::new(hx + rx * p.x + fx * p.z, hy + p.y, hz + rz * p.x + fz * p.z);
@@ -2566,4 +2628,31 @@ pub fn activate_villages(
         }
     }
     report
+}
+
+#[cfg(test)]
+mod roof_variants {
+    use super::*;
+    #[test]
+    fn telhados_variam_sem_mover_porta_cama_estacao_ou_bau() {
+       for template in [HouseTemplate::Small,HouseTemplate::TwoStory] {
+        for style in [VillageStyle::Carvalho,VillageStyle::Pinheiro,VillageStyle::Acacia] {
+         for facing in 0..4 {
+          let old=house_shape_with_roof(template,style,facing,HouseRoof::Hip);
+          let gable=house_shape_with_roof(template,style,facing,HouseRoof::Gable);
+          let flat=house_shape_with_roof(template,style,facing,HouseRoof::Flat);
+          let wall=template_rect(template).3;
+          let prior:HashMap<_,_>=old.placements.iter().copied().filter(|(p,_)|p.y<=wall).collect();
+          for new in [&gable,&flat] {
+           assert_ne!(new.placements,old.placements);
+           assert_eq!((&new.beds,new.chest,new.workstation,new.door),(&old.beds,old.chest,old.workstation,old.door));
+           assert_eq!(new.placements.iter().copied().filter(|(p,_)|p.y<=wall).collect::<HashMap<_,_>>(),prior);
+          }
+          assert_ne!(flat.placements,gable.placements);
+          let max=|s:&HouseShape|s.placements.iter().map(|(p,_)|p.y).max().unwrap();
+          assert!(max(&flat)<max(&gable)&&max(&gable)<=max(&old)+1);
+         }
+        }
+       }
+    }
 }
