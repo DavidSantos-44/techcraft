@@ -277,7 +277,7 @@ fn mobs_ia_combate_e_spawn() {
         }
     }
     let pig = spawned.expect("passivo spawnou de dia");
-    assert!(matches!(pig.kind, MobKind::Pig | MobKind::Sheep | MobKind::Rabbit));
+    assert!(matches!(pig.kind, MobKind::Pig | MobKind::Sheep | MobKind::Rabbit | MobKind::Cow));
     let dist = (pig.pos - player).length();
     assert!(dist >= 16.0 && dist <= 40.0, "anel de spawn: {dist}");
 

@@ -16,7 +16,7 @@ use crate::dimension::Dimension;
 use crate::item::{
     ItemId, ItemRegistry, ItemStack, ITEM_GOLD_NUGGET, ITEM_RAW_MUTTON, ITEM_RAW_PORK,
     ITEM_BLAZE_ROD, ITEM_EMERALD, ITEM_ENDER_PEARL, ITEM_IRON_INGOT, ITEM_ROTTEN_FLESH,
-    ITEM_WOOL,
+    ITEM_WOOL, ITEM_LEATHER, ITEM_RAW_BEEF,
 };
 use crate::math::{Aabb, IVec3, Vec3};
 use crate::world::World;
@@ -50,6 +50,8 @@ pub enum MobKind {
     /// Esqueleto wither da fortaleza infernal: alto, escuro, espada
     /// de pedra; golpe aplica murcha e o crânio é drop raro.
     WitherSkeleton,
+    /// Vaca passiva do princípio, distinta do ecossistema experimental.
+    Cow,
 }
 
 impl MobKind {
@@ -107,6 +109,25 @@ pub fn mob_def(kind: MobKind) -> MobDef {
             xp: (1, 3),
             drop: (ITEM_RAW_PORK, 1, 3),
             extra_drop: None,
+        },
+        MobKind::Cow => MobDef {
+            kind,
+            name: "vaca",
+            max_health: 10.0,
+            speed: 1.5,
+            half_width: 0.45,
+            height: 1.4,
+            hostile: false,
+            neutral: false,
+            home: Dimension::Overworld,
+            damage: 0.0,
+            attack_range: 0.0,
+            attack_cooldown_secs: 0.0,
+            aggro_range: 0.0,
+            burns_in_day: false,
+            xp: (1, 3),
+            drop: (ITEM_RAW_BEEF, 1, 3),
+            extra_drop: Some((ITEM_LEATHER, 0, 2)),
         },
         MobKind::Sheep => MobDef {
             kind,
@@ -1633,7 +1654,7 @@ impl Spawner {
         if world.dimension == Dimension::Final {
             return self.tick_final(world, mobs, player_pos, hostile_cap);
         }
-        let passive = mobs.iter().filter(|m| matches!(m.kind, MobKind::Pig | MobKind::Sheep | MobKind::Rabbit)).count();
+        let passive = mobs.iter().filter(|m| matches!(m.kind, MobKind::Pig | MobKind::Sheep | MobKind::Rabbit | MobKind::Cow)).count();
         let hostile = mobs
             .iter()
             .filter(|m| m.def().hostile || m.kind == MobKind::Enderman)
@@ -1658,12 +1679,12 @@ impl Spawner {
                 MobKind::Zombie
             }
         } else if passivos && passive < MAX_PASSIVE && sun_elevation > -0.1 {
-            // Passivo de dia: porco, ovelha (lã para a cama) ou
-            // coelho (carne e pé raro da poção de salto).
-            match self.next_rand() % 3 {
+            // Mesmo teto para porco, ovelha, coelho e vaca.
+            match self.next_rand() % 4 {
                 0 => MobKind::Pig,
                 1 => MobKind::Sheep,
-                _ => MobKind::Rabbit,
+                2 => MobKind::Rabbit,
+                _ => MobKind::Cow,
             }
         } else {
             return None;
@@ -1696,7 +1717,7 @@ impl Spawner {
                 continue;
             }
             match kind {
-                MobKind::Pig | MobKind::Sheep | MobKind::Rabbit => {
+                MobKind::Pig | MobKind::Sheep | MobKind::Rabbit | MobKind::Cow => {
                     if world.get_block(below) != GRASS {
                         continue;
                     }

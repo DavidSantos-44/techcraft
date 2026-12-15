@@ -222,6 +222,7 @@ pub fn block_state_props(block: BlockId) -> Vec<(&'static str, &'static str)> {
 pub fn mob_vanilla_id(kind: MobKind) -> &'static str {
     match kind {
         MobKind::Pig => "pig",
+        MobKind::Cow => "cow",
         MobKind::Sheep => "sheep",
         MobKind::Zombie => "zombie",
         MobKind::Villager => "villager",
@@ -240,6 +241,7 @@ pub fn mob_vanilla_id(kind: MobKind) -> &'static str {
 pub fn mob_for_vanilla_id(id: &str) -> Option<MobKind> {
     Some(match id {
         "pig" => MobKind::Pig,
+        "cow" => MobKind::Cow,
         "sheep" => MobKind::Sheep,
         "zombie" => MobKind::Zombie,
         "villager" => MobKind::Villager,
@@ -255,7 +257,7 @@ pub fn mob_for_vanilla_id(id: &str) -> Option<MobKind> {
     })
 }
 
-pub const ALL_MOBS: [MobKind; 12] = [
+pub const ALL_MOBS: [MobKind; 13] = [
     MobKind::Pig,
     MobKind::Sheep,
     MobKind::Zombie,
@@ -268,6 +270,7 @@ pub const ALL_MOBS: [MobKind; 12] = [
     MobKind::Rabbit,
     MobKind::WitherSkeleton,
     MobKind::Ghast,
+    MobKind::Cow,
 ];
 
 /// Baús de estrutura nossos e a tabela vanilla correspondente.

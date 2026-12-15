@@ -320,6 +320,9 @@ pub const ITEM_COOKED_PORK: ItemId = ItemId(303);
 pub const ITEM_ROTTEN_FLESH: ItemId = ItemId(304);
 pub const ITEM_RAW_MUTTON: ItemId = ItemId(305);
 pub const ITEM_COOKED_MUTTON: ItemId = ItemId(306);
+pub const ITEM_RAW_BEEF: ItemId = ItemId(609);
+pub const ITEM_COOKED_BEEF: ItemId = ItemId(610);
+pub const ITEM_MILK_BUCKET: ItemId = ItemId(611);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ToolDef {
@@ -650,6 +653,7 @@ impl ItemRegistry {
         for (id, name, max_stack, color, tile) in [
             (ITEM_BUCKET, "balde", 16, [0.72, 0.73, 0.77], tex::TILE_IRON_BLOCK),
             (ITEM_WATER_BUCKET, "balde de agua", 1, [0.25, 0.45, 0.92], tex::TILE_WATER),
+            (ITEM_MILK_BUCKET, "balde de leite", 1, [0.90, 0.91, 0.92], tex::TILE_WOOL),
             (ITEM_LAVA_BUCKET, "balde de lava", 1, [0.95, 0.45, 0.12], tex::TILE_LAVA),
         ] {
             add(ItemDef { id, name, max_stack, places: None, tool: None, armor: None, food: None, color, tile });
@@ -769,6 +773,8 @@ impl ItemRegistry {
         add(food(ITEM_RAW_PORK, "porco cru", 3, 1.8, [0.94, 0.62, 0.64]));
         add(food(ITEM_COOKED_PORK, "porco assado", 8, 12.8, [0.72, 0.42, 0.30]));
         add(food(ITEM_ROTTEN_FLESH, "carne podre", 4, 0.8, [0.45, 0.42, 0.28]));
+        add(food(ITEM_RAW_BEEF, "carne bovina crua", 3, 1.8, [0.84, 0.31, 0.30]));
+        add(food(ITEM_COOKED_BEEF, "bife", 8, 12.8, [0.59, 0.32, 0.21]));
         add(food(ITEM_RAW_MUTTON, "carneiro cru", 2, 1.2, [0.85, 0.55, 0.52]));
         add(food(ITEM_COOKED_MUTTON, "carneiro assado", 6, 9.6, [0.65, 0.40, 0.30]));
         // Progressão final: pilha de 16 para pérola/olho (clássico),

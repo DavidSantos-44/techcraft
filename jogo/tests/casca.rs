@@ -893,7 +893,7 @@ fn pacifico_nao_nasce_hostil_mas_passivo_continua() {
         }
     }
     let passive = spawned.expect("passivo nasce de dia mesmo no pacifico");
-    assert!(matches!(passive.kind, MobKind::Pig | MobKind::Sheep | MobKind::Rabbit));
+    assert!(matches!(passive.kind, MobKind::Pig | MobKind::Sheep | MobKind::Rabbit | MobKind::Cow));
 
     // Com teto normal, a noite volta a nascer hostil.
     let mut spawner = Spawner::new(777);
