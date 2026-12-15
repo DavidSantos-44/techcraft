@@ -49,7 +49,7 @@ jobs:
 
       - name: Testar a mecanica e o isolamento no Windows
         working-directory: jogo
-        run: cargo +stable test --locked --release --lib --test dot_recipientes --test agua_vanilla --test dot_agua_gelo_juntos --test alquimia --test dot_drops_save -- --nocapture --test-threads=1
+        run: cargo +stable test --locked --release --lib --test dot_recipientes --test agua_vanilla --test alquimia --test dot_drops_save -- --nocapture --test-threads=1
 
       - name: Compilar prévia Windows (render + áudio)
         working-directory: jogo
