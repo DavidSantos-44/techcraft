@@ -1043,7 +1043,8 @@ pub fn flow_push(world: &World, pos: Vec3) -> Vec3 {
     };
     let own = amount(level, falling);
     let mut gradient = Vec3::ZERO;
-    for d in DIRS4 {
+    let mut wet_sides = 0_u8;
+    for (index, d) in DIRS4.into_iter().enumerate() {
         // Vizinho não residente lê como ar em `get_block`, mas ausência
         // não é borda de queda: descarregar chunk não cria corrente
         // num lago parado. Ignora o lado ausente no gradiente.
@@ -1052,7 +1053,10 @@ pub fn flow_push(world: &World, pos: Vec3) -> Vec3 {
         }
         let neighbor = world.get_block(cell + d);
         let diff = match fluid_info(neighbor) {
-            Some((FluidKind::Water, l, f)) => own - amount(l, f),
+            Some((FluidKind::Water, l, f)) => {
+                wet_sides |= 1 << index;
+                own - amount(l, f)
+            }
             // Borda de queda/ar/planta: a água escorre para lá.
             _ if neighbor.is_air() || water_breaks_plant(neighbor) => own,
             _ => 0.0,
@@ -1066,6 +1070,30 @@ pub fn flow_push(world: &World, pos: Vec3) -> Vec3 {
     let mut push = gradient.normalized() * (1.8 * strength);
     if falling {
         push.y = -2.0;
+    } else if strength == 0.0 && wet_sides != 0 {
+        // No patamar de um rio gerado, os níveis podem ser iguais,
+        // embora aquele bloco superficial tenha corrente marcada.
+        // O gradiente real e a queda sempre têm precedência; só usa
+        // o rumo registrado onde a água é contínua na direção dele.
+        let chunk_pos = ChunkPos::from_world(cell.x, cell.z);
+        let code = world.chunk(chunk_pos).map_or(0, |c| {
+            c.river_surface_current(cell.x.rem_euclid(CHUNK_SIZE), cell.y, cell.z.rem_euclid(CHUNK_SIZE))
+        });
+        let direction = match code {
+            1 => (1, 0, 1),
+            2 => (1, 1, 1 | 4),
+            3 => (0, 1, 4),
+            4 => (-1, 1, 2 | 4),
+            5 => (-1, 0, 2),
+            6 => (-1, -1, 2 | 8),
+            7 => (0, -1, 8),
+            8 => (1, -1, 1 | 8),
+            _ => (0, 0, 0),
+        };
+        if direction.2 != 0 && wet_sides & direction.2 == direction.2 {
+            push = Vec3::new(direction.0 as f32, 0.0, direction.1 as f32).normalized()
+                * (1.8 * own / 8.0);
+        }
     }
     push
 }
