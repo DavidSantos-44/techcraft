@@ -3588,6 +3588,41 @@ impl App {
             }
         }
         if let Some(hit) = hit {
+            if initial_click && !sneaking
+                && self.held_stack().is_some_and(|item| item.item == crate::item::ITEM_BONE_MEAL)
+            {
+                use crate::farming::{apply_bone_meal, BoneMealResult};
+                let growth = apply_bone_meal(&mut self.world, hit.block, &mut self.farm_rng);
+                if growth.consumes() {
+                    if self.survival.mode == GameMode::Survival {
+                        self.survival.inventory.consume_from(self.survival.inventory.selected, 1);
+                    }
+                    self.particles.burst_place(hit.block, crate::texture::TILE_LEAVES);
+                    self.viewmodel.trigger_swing();
+                    if let BoneMealResult::Grew(changed) = growth {
+                        if changed.len() == 1 {
+                            self.queue_affected(changed[0]);
+                        } else {
+                            // Uma copa altera dezenas de voxels, mas sobe a
+                            // versão de cada malha somente uma vez.
+                            let mut queued = HashSet::new();
+                            for &pos in &changed {
+                                for chunk in affected_chunks(pos) {
+                                    for (dx,dz) in [(0,0),(1,0),(-1,0),(0,1),(0,-1)] {
+                                        let target = chunk.offset(dx,dz);
+                                        if queued.insert(target) { self.queue_mesh(target); }
+                                    }
+                                }
+                            }
+                        }
+                        for pos in changed {
+                            self.redstone.notify(pos);
+                            self.fluids.notify(pos);
+                        }
+                    }
+                }
+                return;
+            }
             if !sneaking && crate::block::cake_bites(hit.id).is_some() {
                 if initial_click && crate::cake::eat(&mut self.world, &mut self.survival, hit.block) {
                     self.queue_affected(hit.block);
