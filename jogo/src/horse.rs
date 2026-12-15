@@ -57,6 +57,11 @@ pub struct HorseFleet {
     seed: u64,
     phase: f32,
     stride: f32,
+    wander_clock: f32,
+    wander_epoch: u64,
+    wander_cursor: usize,
+    // Apenas os até oito cavalos que realmente andaram na rodada.
+    wander_moved: [HorseId; 8],
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -72,6 +77,25 @@ pub enum RidingEvent {
     None,
     Tamed,
     Bucked(Vec3),
+}
+
+/// Mojang documenta trigo, açúcar e maçã para cura e os dourados
+/// para reprodução: https://www.minecraft.net/en-us/article/mob-menagerie--horse
+/// Doses clássicas de referência; sem simulação comparativa no Java.
+fn food(item: crate::item::ItemId) -> Option<(u8, u8)> {
+    use crate::item::*;
+    match item {
+        ITEM_SUGAR => Some((1, 3)),
+        ITEM_WHEAT => Some((2, 3)),
+        ITEM_APPLE => Some((3, 3)),
+        ITEM_GOLDEN_CARROT => Some((4, 5)),
+        ITEM_GOLDEN_APPLE => Some((10, 10)),
+        _ => None,
+    }
+}
+
+fn health_limit(id: HorseId) -> u8 {
+    15 + (mix(u64::from(id) ^ 0x41) % 16) as u8
 }
 
 fn mix(mut n: u64) -> u64 {
@@ -141,12 +165,118 @@ impl HorseFleet {
             return false;
         }
         self.rows = rows.to_vec();
+        self.wander_clock = 0.;
+        self.wander_epoch = 0;
+        self.wander_cursor = 0;
+        self.wander_moved = [0; 8];
         self.detach();
         true
     }
+    pub fn accepts_food(item: crate::item::ItemId) -> bool {
+        food(item).is_some()
+    }
+
+    /// true apenas se um efeito foi aplicado; permite consumir uma unidade.
+    pub fn feed(&mut self, id: HorseId, item: crate::item::ItemId) -> bool {
+        let Some((heal, temper)) = food(item) else {
+            return false;
+        };
+        if self.ridden == Some(id) {
+            return false;
+        }
+        let Some(h) = self.rows.iter_mut().find(|h| h.id == id && h.health > 0) else {
+            return false;
+        };
+        let next_hp = h
+            .health
+            .saturating_add(heal)
+            .min(health_limit(id))
+            .max(h.health);
+        let next_temper = if h.tamed {
+            h.temper
+        } else {
+            h.temper.saturating_add(temper).min(100)
+        };
+        let changed = next_hp != h.health || next_temper != h.temper;
+        h.health = next_hp;
+        h.temper = next_temper;
+        changed
+    }
+
+    /// No máximo oito registros e uma rodada por frame, a 8 Hz.
+    /// Nada de terminar trabalho acumulado após pausa/queda de FPS.
+    pub fn wander_near(&mut self, world: &World, player: Vec3, dt: f32) -> usize {
+        if self.rows.is_empty() || !dt.is_finite() || dt <= 0. || !vehicle::finite(player) {
+            return 0;
+        }
+        self.wander_clock += dt.min(0.125);
+        if self.wander_clock < 0.125 {
+            return 0;
+        }
+        self.wander_clock -= 0.125;
+        self.wander_epoch = self.wander_epoch.wrapping_add(1);
+        self.wander_moved = [0; 8];
+        let mut moved = 0;
+        for _ in 0..self.rows.len().min(8) {
+            let i = self.wander_cursor % self.rows.len();
+            self.wander_cursor = (i + 1) % self.rows.len();
+            let h = &mut self.rows[i];
+            if h.health == 0
+                || self.ridden == Some(h.id)
+                || (h.pos - player).length() > 32.
+                || !world.is_resident(h.pos.block_pos())
+            {
+                continue;
+            }
+            let cycle = self.wander_epoch.wrapping_add(u64::from(h.id) % 48);
+            if cycle % 48 >= 14 {
+                continue;
+            }
+            let heading = mix(self.seed ^ u64::from(h.id) ^ cycle / 48);
+            let yaw = (heading % 16) as f32 * std::f32::consts::TAU / 16.;
+            let (sin, cos) = yaw.sin_cos();
+            let next = h.pos + Vec3::new(-sin * 0.12, 0., -cos * 0.12);
+            // Quatro apoios completos impedem sair pela borda ou entrar na água.
+            let stable = |p: Vec3| {
+                [-0.53, 0.53].into_iter().all(|x| {
+                    [-0.53, 0.53].into_iter().all(|z| {
+                        let foot = p + Vec3::new(x, -0.06, z);
+                        world.is_resident(foot.block_pos())
+                            && world
+                                .collision_boxes(foot.block_pos())
+                                .into_iter()
+                                .any(|a| {
+                                    foot.x >= a.min.x
+                                        && foot.x <= a.max.x
+                                        && foot.z >= a.min.z
+                                        && foot.z <= a.max.z
+                                        && a.max.y >= p.y - 0.05
+                                        && a.max.y <= p.y + 0.01
+                                })
+                    })
+                })
+            };
+            if !stable(h.pos)
+                || !stable(next)
+                || vehicle::blocked(world, vehicle::body(next, HALF, HEIGHT), true)
+            {
+                continue;
+            }
+            h.pos = next;
+            h.yaw = yaw;
+            self.wander_moved[moved] = h.id;
+            moved += 1;
+        }
+        moved
+    }
+
     pub fn visual_stride(&self, id: HorseId) -> (f32, f32) {
         if self.ridden == Some(id) {
             (self.phase, self.stride)
+        } else if id != 0 && self.wander_moved.contains(&id) {
+            let frame = ((self.wander_epoch + u64::from(id)) % 32) as f32;
+            let phase = (frame + self.wander_clock * 8.) * (std::f32::consts::TAU / 8.);
+            (phase, 0.19)
         } else {
             (0., 0.)
         }
@@ -202,7 +332,7 @@ impl HorseFleet {
                     temper: 0,
                     tamed: false,
                     saddled: false,
-                    health: 15 + (mix(u64::from(id) ^ 0x41) % 16) as u8,
+                    health: health_limit(id),
                 });
                 added += 1;
             }
