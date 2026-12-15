@@ -1457,6 +1457,36 @@ fn water_corner<F: Fn([i32; 3]) -> BlockId>(
     if count == 0 { 0.875 } else { sum / count as f32 }
 }
 
+/// Verifica o meio da câmera usando a mesma superfície triangulada da
+/// malha, não a água nos pés nem a flag física do tick anterior.
+/// O caso profundo lê dois blocos; vizinhos só perto da superfície.
+pub fn camera_underwater<F: Fn([i32; 3]) -> BlockId>(get: F, eye: crate::math::Vec3) -> bool {
+    let x = eye.x.floor();
+    let y = eye.y.floor();
+    let z = eye.z.floor();
+    let [bx, by, bz] = [x as i32, y as i32, z as i32];
+    let cell = [bx, by, bz];
+    if !is_water(get(cell)) {
+        return false;
+    }
+    if is_water(get([bx, by + 1, bz])) {
+        return true;
+    }
+    let h00 = water_corner(&get, cell, 0, 0);
+    let h01 = water_corner(&get, cell, 0, 1);
+    let h10 = water_corner(&get, cell, 1, 0);
+    let h11 = water_corner(&get, cell, 1, 1);
+    let u = eye.x - x;
+    let v = eye.z - z;
+    // A diagonal entre 00 e 11 é a mesma de [0,1,2, 0,2,3].
+    let height = if v >= u {
+        h00 + (h01-h00)*v + (h11-h01)*u
+    } else {
+        h00 + (h10-h00)*u + (h11-h10)*v
+    };
+    eye.y - y < height
+}
+
 /// Desenha uma caixa de forma especial (coordenadas locais 0..1 dentro
 /// da célula `cell` em mundo). Face encostada em vizinho opaco some;
 /// fio de redstone tinge o vermelho pela potência.

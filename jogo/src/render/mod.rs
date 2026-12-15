@@ -8994,9 +8994,25 @@ impl ApplicationHandler for App {
                         } else {
                             (settings.fog_start_frac, settings.fog_end_frac)
                         };
-                    let fog_end = self.config.radius as f32 * 16.0 * fog_end_frac * weather_fog;
-                    let fog_start =
+                    let mut fog_end = self.config.radius as f32 * 16.0 * fog_end_frac * weather_fog;
+                    let mut fog_start =
                         self.config.radius as f32 * 16.0 * fog_start_frac * weather_fog;
+                    let camera_far = fog_end + 160.0;
+                    let underwater = self.screen == ShellScreen::Playing
+                        && crate::meshing::camera_underwater(
+                            |[x,y,z]| self.world.get_block(IVec3::new(x,y,z)), eye,
+                        );
+                    if underwater {
+                        let at = IVec3::new(eye.x.floor() as i32, eye.y.floor() as i32, eye.z.floor() as i32);
+                        let (sky_light, block_light) = self.world.get_light(at);
+                        let local = crate::perf::WaterViewFog::from_light(
+                            sky_light, block_light, light[0],
+                            self.survival.effects.get(EffectKind::NightVision).is_some(),
+                        );
+                        sky = local.color;
+                        fog_start = local.start;
+                        fog_end = fog_end.min(local.end);
+                    }
                     // Sombra do sol: só de dia e se o preset liga. O mapa
                     // cobre shadow_distance ao redor do jogador, com o
                     // centro encaixado na grade de texels (sem tremer).
@@ -9030,7 +9046,7 @@ impl ApplicationHandler for App {
                     };
                     let uniforms = Uniforms {
                         mvp: mat_mul(
-                            perspective(self.settings.fov_deg.to_radians(), aspect, 0.1, fog_end + 160.0),
+                            perspective(self.settings.fov_deg.to_radians(), aspect, 0.1, camera_far),
                             view_matrix(eye, look_dir),
                         ),
                         light_mvp,
@@ -9048,7 +9064,7 @@ impl ApplicationHandler for App {
                             settings.shadow_strength,
                             0.0008,
                         ],
-                        anim_params: [settings.wind_sway * (0.35 + (self.amb_env.vento[0].hypot(self.amb_env.vento[1]) / 7.0).min(1.4)), 1.0, self.amb_env.neblina, crate::ambience::NEBLINA_Y_MEIO],
+                        anim_params: [settings.wind_sway * (0.35 + (self.amb_env.vento[0].hypot(self.amb_env.vento[1]) / 7.0).min(1.4)), 1.0, if underwater { 0.0 } else { self.amb_env.neblina }, crate::ambience::NEBLINA_Y_MEIO],
                     };
                     // Occlusion culling conservador por seção (preset pode
                     // desligar; aí vale só o frustum por seção). Cacheado:
@@ -9638,7 +9654,7 @@ impl ApplicationHandler for App {
                     // Céu de verdade (gradiente/sol/lua/estrelas/nuvens)
                     // só na dimensão principal; infernal/final mantêm a
                     // cor fixa da dimensão como fundo.
-                    let sky_uniforms = if self.world.dimension == Dimension::Overworld {
+                    let sky_uniforms = if self.world.dimension == Dimension::Overworld && !underwater {
                         let forward = look_dir.normalized();
                         let right = forward
                             .cross(Vec3::new(0.0, 1.0, 0.0))

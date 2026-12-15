@@ -512,6 +512,32 @@ pub struct DebugInfo {
     pub ecossistema: String,
 }
 
+/// Parâmetros visuais ao submergir. Reusa o passe de névoa do
+/// mundo: sem textura, sobreposição, geometria ou buffer adicional.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WaterViewFog {
+    pub color: [f32; 3],
+    pub start: f32,
+    pub end: f32,
+}
+
+impl WaterViewFog {
+    pub fn from_light(sky: u8, block: u8, daylight: f32, night_vision: bool) -> Self {
+        let sun = (sky.min(15) as f32 / 15.0) * daylight.clamp(0.0, 1.0);
+        let lamp = (block.min(15) as f32 / 15.0) * 0.55;
+        let mut visibility = sun.max(lamp);
+        if night_vision {
+            visibility = visibility.max(0.8);
+        }
+        let brightness = 0.32 + visibility * 0.68;
+        Self {
+            color: [0.035 * brightness, 0.18 * brightness, 0.34 * brightness],
+            start: 0.25,
+            end: 13.0 + 17.0 * visibility,
+        }
+    }
+}
+
 /// A lista de candidatos é determinística por seed e região, enquanto
 /// a distância continua sendo recalculada em cada bloco da câmera.
 #[derive(Default)]
