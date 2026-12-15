@@ -5924,6 +5924,7 @@ impl App {
             self.player.pos.z.floor() as i32,
         );
         for pos in self.streamer.prime(&mut self.world, center, 2) {
+            self.fluids.notify_primed_chunk_border(&self.world, pos);
             self.horses.spawn_chunk(&self.world, pos);
             self.campfire_view.load(&self.world,pos);
             self.cod.spawn_chunk(&self.world,pos);
