@@ -86,8 +86,12 @@ fn fornalha_receitas_combustivel_e_progresso() {
     assert_eq!(furnace.tick(25.0, &reg), 2);
     assert!(furnace.input.is_none());
     assert_eq!(furnace.output.unwrap().count, 3);
-    // Retirar a saída libera o XP proporcional (3 x 0,7 = 2,1 -> 2).
-    assert_eq!(furnace.take_xp_for(3, 3), 2);
+    // Retirar a saída consome o saldo e sorteia a parte fracionária.
+    let mut counter = 0;
+    assert!(matches!(furnace.claim_player_xp(17, IVec3::new(0, 0, 0), &mut counter), 2 | 3));
+    assert_eq!(counter, 1);
+    assert_eq!(furnace.xp_pending, 0.);
+    assert_eq!(furnace.claim_player_xp(17, IVec3::new(0, 0, 0), &mut counter), 0);
 
     // Sem combustível não funde e o progresso regride.
     let mut cold = FurnaceState::new();

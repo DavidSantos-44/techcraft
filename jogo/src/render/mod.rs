@@ -3265,7 +3265,9 @@ impl App {
                 for stack in furnace.take_contents() {
                     self.drops.push(DroppedItem::new(stack, center, Vec3::new(0.0, 2.0, 0.0)));
                 }
-                let xp = furnace.xp_pending.floor() as u32;
+                let xp = furnace.claim_player_xp(
+                    self.world.seed, hit.block, &mut self.survival.use_counter,
+                );
                 self.orbs.extend(split_xp_orbs(xp, center));
             }
             if self.furnace_open == Some(hit.block) {
@@ -5679,7 +5681,9 @@ impl App {
                             .furnaces
                             .entry(pos)
                             .or_insert_with(FurnaceState::new)
-                            .take_xp_for(before - after, before);
+                            .claim_player_xp(
+                                self.world.seed, pos, &mut self.survival.use_counter,
+                            );
                         if xp > 0 {
                             let at = self.player.pos + Vec3::new(0.0, 0.5, 0.0);
                             self.orbs.extend(split_xp_orbs(xp, at));

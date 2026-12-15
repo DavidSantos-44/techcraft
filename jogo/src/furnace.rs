@@ -14,6 +14,8 @@ use crate::item::{
     ITEM_SAND, ITEM_SAPLING, ITEM_SMOOTH_STONE, ITEM_STICK, ITEM_STONE,
 };
 
+use crate::math::IVec3;
+
 /// Tempo para fundir um item, em segundos.
 pub const COOK_SECS: f32 = 10.0;
 
@@ -303,19 +305,37 @@ impl FurnaceState {
         finished
     }
 
-    /// Retira o XP guardado proporcional ao que saiu da saída:
-    /// `taken` de `before` itens. Devolve os pontos inteiros para orbes
-    /// (a fração que sobrar continua guardada).
-    pub fn take_xp_for(&mut self, taken: u8, before: u8) -> u32 {
-        if before == 0 || taken == 0 || self.xp_pending <= 0.0 {
+    /// Retirada manual ou quebra libera todo o saldo, uma vez. A
+    /// parte fracionária tem sua chance de arredondar para cima,
+    /// em vez de perder XP a cada porção retirada separadamente.
+    ///
+    /// O save guarda o saldo agregado, não contagens por receita.
+    /// Assim receitas misturadas conservam a média, mas não todas as
+    /// probabilidades individuais do sorteio por receita do Java.
+    pub fn claim_player_xp(&mut self, seed: u64, pos: IVec3, use_counter: &mut u64) -> u32 {
+        let xp = f64::from(std::mem::take(&mut self.xp_pending));
+        if !xp.is_finite() || xp <= 0.0 {
             return 0;
         }
-        let share = self.xp_pending * taken as f32 / before as f32;
-        self.xp_pending -= share;
-        if self.xp_pending < 0.001 {
-            self.xp_pending = 0.0;
+        let whole = xp.floor();
+        let part = xp - whole;
+        if part == 0.0 {
+            return whole as u32;
         }
-        share.floor() as u32
+
+        // Contador já persistido pelo jogador, sem custo por tick
+        // nem sorteio ao abrir a UI ou retirar apenas combustível.
+        let nonce = *use_counter;
+        *use_counter = nonce.wrapping_add(1);
+        let mut h = seed ^ nonce.wrapping_mul(0x9E37_79B9_7F4A_7C15)
+            ^ (pos.x as u32 as u64).wrapping_mul(0xD1B5_4A32_D192_ED03)
+            ^ (pos.y as u32 as u64).wrapping_mul(0x94D0_49BB_1331_11EB)
+            ^ (pos.z as u32 as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        h = (h ^ (h >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        h = (h ^ (h >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        h ^= h >> 31;
+        let roll = (h >> 11) as f64 * (1.0 / (1u64 << 53) as f64);
+        (whole as u32).saturating_add(u32::from(roll < part))
     }
 
     /// Tudo que está dentro (quebrar a fornalha dropa o conteúdo).
