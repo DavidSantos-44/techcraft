@@ -16,9 +16,17 @@ pub enum DropArchiveError {
     InvalidRecord,
 }
 
-/// Inclui a faixa na qual um item pode cair no vazio por 300 s sem
-/// desaparecer no carregamento. Limites também impedem floats perigosos
-/// antes que física, colisão ou render façam conversões para voxel.
+/// Faixa comum para entidades de chão; incorpora a queda legítima no
+/// vazio e impede conversões perigosas de float em coordenada de voxel.
+pub(crate) fn ground_state_valid(pos: Vec3, vel: Vec3, age: f32, pickup_delay: f32) -> bool {
+    (-30_000_000.0..=30_000_000.0).contains(&pos.x)
+        && (-16_384.0..=16_384.0).contains(&pos.y)
+        && (-30_000_000.0..=30_000_000.0).contains(&pos.z)
+        && [vel.x, vel.y, vel.z].iter().all(|v| (-128.0..=128.0).contains(v))
+        && (0.0..=DROP_LIFETIME_SECS).contains(&age)
+        && (0.0..=2.0).contains(&pickup_delay)
+}
+
 pub(crate) fn validate_archive(
     records: &[DroppedItem],
     registry: &ItemRegistry,
@@ -38,18 +46,11 @@ pub(crate) fn validate_archive(
                 && d > 0 && d < u16::MAX
                 && max_durability.is_some_and(|max| d <= max),
         };
-        let pos = record.pos;
-        let vel = record.vel;
         if stack.count == 0
             || stack.count > def.max_stack
             || stack.name.is_some_and(|name| name.is_empty())
             || !valid_durability
-            || !(-30_000_000.0..=30_000_000.0).contains(&pos.x)
-            || !(-16_384.0..=16_384.0).contains(&pos.y)
-            || !(-30_000_000.0..=30_000_000.0).contains(&pos.z)
-            || ![vel.x, vel.y, vel.z].iter().all(|component| (-128.0..=128.0).contains(component))
-            || !(0.0..=DROP_LIFETIME_SECS).contains(&record.age)
-            || !(0.0..=2.0).contains(&record.pickup_delay)
+            || !ground_state_valid(record.pos, record.vel, record.age, record.pickup_delay)
         {
             return Err(DropArchiveError::InvalidRecord);
         }
@@ -231,7 +232,7 @@ pub fn update_drops(
 
 /// Orbe de experiência: voa até o jogador quando ele chega perto e
 /// soma os pontos ao encostar, como no clássico.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct XpOrb {
     pub amount: u32,
     pub pos: Vec3,
@@ -239,6 +240,24 @@ pub struct XpOrb {
     pub age: f32,
     /// Tempo até poder ser coletado (orbe da morte não volta na hora).
     pub pickup_delay: f32,
+}
+
+/// A decomposição clássica não emite orbes maiores que esta unidade.
+pub const XP_ORB_MAX_AMOUNT: u32 = 2477;
+pub const XP_ORB_ARCHIVE_LIMIT: usize = DROP_ARCHIVE_LIMIT;
+
+pub(crate) fn validate_orb_archive(records: &[XpOrb]) -> Result<(), DropArchiveError> {
+    if records.len() > XP_ORB_ARCHIVE_LIMIT {
+        return Err(DropArchiveError::TooMany);
+    }
+    for orb in records {
+        if !(1..=XP_ORB_MAX_AMOUNT).contains(&orb.amount)
+            || !ground_state_valid(orb.pos, orb.vel, orb.age, orb.pickup_delay)
+        {
+            return Err(DropArchiveError::InvalidRecord);
+        }
+    }
+    Ok(())
 }
 
 impl XpOrb {
@@ -324,7 +343,7 @@ pub fn update_xp_orbs(
 /// Quebra um total de XP em poucos orbes (morte/fundição), para não
 /// encher a tela de bolinha: valores clássicos de orbe.
 pub fn split_xp_orbs(total: u32, pos: Vec3) -> Vec<XpOrb> {
-    const SIZES: [u32; 8] = [2477, 1237, 617, 307, 149, 73, 37, 17];
+    const SIZES: [u32; 8] = [XP_ORB_MAX_AMOUNT, 1237, 617, 307, 149, 73, 37, 17];
     let mut out = Vec::new();
     let mut left = total;
     for size in SIZES {

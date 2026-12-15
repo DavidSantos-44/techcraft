@@ -6189,16 +6189,18 @@ impl App {
         // nenhum item é emprestado ao arquivo de um mundo carregado depois.
         self.close_ui();
         if let Err(error) = self.world.set_drop_records(&self.drops, &self.items)
+            .and_then(|()| self.world.set_orb_records(&self.orbs))
             .and_then(|()| {
                 for dim in &mut self.inactive {
                     dim.world.set_drop_records(&dim.drops, &self.items)?;
+                    dim.world.set_orb_records(&dim.orbs)?;
                 }
                 Ok(())
             })
         {
             self.show_error(
                 "NÃO DEU PARA SALVAR",
-                format!("Itens no chão: {error:?}. O arquivo anterior foi mantido."),
+                format!("Itens e XP no chão: {error:?}. O arquivo anterior foi mantido."),
                 ShellScreen::Paused,
             );
             return false;
@@ -6357,6 +6359,7 @@ impl App {
                             DimensionState::new(loaded.base_seed, other.dimension);
                         state.world = other.world;
                         state.drops = state.world.take_drop_records();
+                        state.orbs = state.world.take_orb_records();
                         state.furnaces = other.furnaces;
                         state.chests = other.chests;
                         state.enchanting = other.enchanting;
@@ -6405,7 +6408,7 @@ impl App {
                 self.mobs = loaded.village_mobs;
                 crate::farm_save::restore(&mut self.mobs, &self.world.farm_records(), 0);
                 self.farm_active = self.mobs.iter().any(|m| m.breeding != crate::breeding::AnimalAge::Adult);
-                self.orbs.clear();
+                self.orbs = self.world.take_orb_records();
                 if let Some(player) = loaded.player {
                     self.player.pos = player.pos;
                     self.player.yaw = player.yaw;
