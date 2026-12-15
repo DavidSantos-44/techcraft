@@ -7299,8 +7299,12 @@ impl App {
         } else {
             sun
         };
-        if let Some(mob) = self.spawner.tick_difficulty_passivos(&self.world, &self.mobs, self.player.pos, spawn_sun, dt, self.settings.difficulty.hostile_cap(), self.eco.is_none()) {
-            self.mobs.push(mob);
+        // A transição para a tela de morte acontece depois deste ponto
+        // do frame. No Nether, um corpo já morto não ativa o gerador.
+        if self.world.dimension != Dimension::Infernal || !self.survival.is_dead() {
+            if let Some(mob) = self.spawner.tick_difficulty_passivos(&self.world, &self.mobs, self.player.pos, spawn_sun, dt, self.settings.difficulty.hostile_cap(), self.eco.is_none()) {
+                self.mobs.push(mob);
+            }
         }
         // Vila: materializa aldeões/golem/saque perto do jogador, uma
         // vez só por casa/baú (estado persiste no save). ~1x por segundo.
@@ -11574,5 +11578,42 @@ mod tests_travessia_portal_real {
         assert_eq!(app.player.pos,source.center());
         assert!(portal_frame_at(&app.world,app.player.pos.block_pos()).is_some());
         eprintln!("ida {:?}, retorno {:?}; inventário/mão secundária intactos",landing,app.player.pos);
+    }
+}
+
+
+#[cfg(test)]
+mod tests_gerador_blaze_real {
+    use super::*;
+    use crate::endgame::blaze_spawner_positions;
+
+    #[test]
+    fn app_so_ativa_gerador_se_jogador_vivo_no_frame_da_morte() {
+        let mut app = App::build(AudioEngine::silent_for_test);
+        app.world = World::new_dimension(91, Dimension::Infernal);
+        let center = infernal_fortress_center(app.world.seed);
+        let spawner = blaze_spawner_positions(center)[1];
+        app.world.generate_area(ChunkPos::from_world(center.x, center.z), 1);
+        let feet = Vec3::new(spawner.x as f32 - 1.5, spawner.y as f32 - 1., spawner.z as f32 + 0.5);
+        app.settings.difficulty = crate::shell::Difficulty::Normal;
+        let cap = app.settings.difficulty.hostile_cap();
+        let rng = (1..128).find(|&seed| {
+            Spawner::new(seed).tick_difficulty(&app.world, &[], feet, 0., 1., cap)
+                .is_some_and(|m| m.kind == MobKind::Blaze)
+        }).expect("um caso determinístico em que a primeira tentativa gera");
+        for alive in [true, false] {
+            app.mobs.clear();
+            app.screen = ShellScreen::Playing;
+            app.survival = SurvivalState::new();
+            if !alive { app.survival.health = 0.; }
+            app.player = Player::new(feet);
+            app.spawner = Spawner::new(rng);
+            assert!(app.spawner.tick_difficulty(&app.world, &[], feet, 0., 0.95, cap).is_none());
+            app.update(0.06);
+            let blaze = app.mobs.iter().find(|m| m.kind == MobKind::Blaze);
+            assert_eq!(blaze.is_some(), alive);
+            if let Some(blaze) = blaze { assert_eq!(blaze.pos.block_pos().x, spawner.x); }
+            else { assert_eq!(app.screen, ShellScreen::Death); }
+        }
     }
 }
