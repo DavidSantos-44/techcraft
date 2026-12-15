@@ -1,0 +1,191 @@
+//! Codec opcional de curral. Não grava animais selvagens nem o modo amor.
+use crate::{
+    chunk::WORLD_HEIGHT,
+    math::Vec3,
+    mobs::{mob_def, MobKind},
+};
+pub(crate) const CAP: usize = 4096;
+const ROW_BYTES: usize = 33;
+const MAGIC: &[u8; 4] = b"FAR1";
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FarmRecord {
+    pub id: u64,
+    pub kind: MobKind,
+    pub pos: Vec3,
+    pub yaw: f32,
+    pub health: f32,
+    pub juvenile_ticks: u16,
+    pub cooldown_ticks: u16,
+}
+
+fn encode_kind(kind: MobKind) -> Option<u8> {
+    Some(match kind {
+        MobKind::Sheep => 1,
+        MobKind::Pig => 2,
+        MobKind::Rabbit => 3,
+        _ => return None,
+    })
+}
+fn decode_kind(tag: u8) -> Option<MobKind> {
+    Some(match tag {
+        1 => MobKind::Sheep,
+        2 => MobKind::Pig,
+        3 => MobKind::Rabbit,
+        _ => return None,
+    })
+}
+fn valid(r: FarmRecord) -> bool {
+    r.id != 0
+        && encode_kind(r.kind).is_some()
+        && r.pos.x.abs() < 30_000_000.0
+        && r.pos.z.abs() < 30_000_000.0
+        && (0.0..WORLD_HEIGHT as f32).contains(&r.pos.y)
+        && r.yaw.is_finite()
+        && (0.0..=mob_def(r.kind).max_health).contains(&r.health)
+        && r.health > 0.0
+        && !(r.juvenile_ticks > 0 && r.cooldown_ticks > 0)
+        && u64::from(r.juvenile_ticks) <= crate::breeding::GROW_TICKS
+        && u64::from(r.cooldown_ticks) <= crate::breeding::COOLDOWN_TICKS
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FarmCodecError {
+    BadMagic,
+    Truncated,
+    InvalidRecord,
+    TooMany,
+    Duplicate,
+}
+
+pub fn encode(rows: &[FarmRecord]) -> Result<Vec<u8>, FarmCodecError> {
+    if rows.len() > CAP {
+        return Err(FarmCodecError::TooMany);
+    }
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut ordered = rows.to_vec();
+    ordered.sort_unstable_by_key(|r| r.id);
+    if ordered.windows(2).any(|w| w[0].id == w[1].id) {
+        return Err(FarmCodecError::Duplicate);
+    }
+    let mut out = Vec::with_capacity(6 + ordered.len() * ROW_BYTES);
+    out.extend_from_slice(MAGIC);
+    out.extend_from_slice(&(ordered.len() as u16).to_le_bytes());
+    for r in ordered {
+        if !valid(r) {
+            return Err(FarmCodecError::InvalidRecord);
+        }
+        out.push(encode_kind(r.kind).unwrap());
+        out.extend_from_slice(&r.id.to_le_bytes());
+        for v in [r.pos.x, r.pos.y, r.pos.z, r.yaw, r.health] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        out.extend_from_slice(&r.juvenile_ticks.to_le_bytes());
+        out.extend_from_slice(&r.cooldown_ticks.to_le_bytes());
+    }
+    Ok(out)
+}
+
+/// Devolve a quantidade consumida para o save continuar lendo seções
+/// irmãs, como os metadados de correnteza RIV1.
+pub fn decode(data: &[u8]) -> Result<(Vec<FarmRecord>, usize), FarmCodecError> {
+    if data.get(..4) != Some(MAGIC) {
+        return Err(FarmCodecError::BadMagic);
+    }
+    let count = u16::from_le_bytes(
+        data.get(4..6)
+            .ok_or(FarmCodecError::Truncated)?
+            .try_into()
+            .unwrap(),
+    ) as usize;
+    if count > CAP {
+        return Err(FarmCodecError::TooMany);
+    }
+    let len = 6 + count * ROW_BYTES;
+    let body = data.get(6..len).ok_or(FarmCodecError::Truncated)?;
+    let mut out = Vec::with_capacity(count);
+    let mut prev = 0;
+    for row in body.chunks_exact(ROW_BYTES) {
+        let kind = decode_kind(row[0]).ok_or(FarmCodecError::InvalidRecord)?;
+        let id = u64::from_le_bytes(row[1..9].try_into().unwrap());
+        let f32_at = |i: usize| f32::from_le_bytes(row[i..i + 4].try_into().unwrap());
+        let u16_at = |i: usize| u16::from_le_bytes(row[i..i + 2].try_into().unwrap());
+        let r = FarmRecord {
+            id,
+            kind,
+            pos: Vec3::new(f32_at(9), f32_at(13), f32_at(17)),
+            yaw: f32_at(21),
+            health: f32_at(25),
+            juvenile_ticks: u16_at(29),
+            cooldown_ticks: u16_at(31),
+        };
+        if !valid(r) {
+            return Err(FarmCodecError::InvalidRecord);
+        }
+        if id <= prev {
+            return Err(FarmCodecError::Duplicate);
+        }
+        prev = id;
+        out.push(r);
+    }
+    Ok((out, len))
+}
+
+pub fn snapshot(mobs: &[crate::mobs::Mob], now: u64) -> Vec<FarmRecord> {
+    use crate::breeding::{age, AnimalAge};
+    mobs.iter()
+        .filter_map(|mob| {
+            if !mob.farm_kept || mob.health <= 0.0 || mob.eco_id.is_some() {
+                return None;
+            }
+            encode_kind(mob.kind)?;
+            let left = |until: u64| until.saturating_sub(now).min(u16::MAX as u64) as u16;
+            let (juvenile_ticks, cooldown_ticks) = match age(mob, now) {
+                AnimalAge::Juvenile { until } => (left(until), 0),
+                AnimalAge::Cooldown { until } => (0, left(until)),
+                _ => (0, 0), // amor não persiste
+            };
+            Some(FarmRecord {
+                id: mob.id,
+                kind: mob.kind,
+                pos: mob.pos,
+                yaw: mob.yaw,
+                health: mob.health,
+                juvenile_ticks,
+                cooldown_ticks,
+            })
+        })
+        .collect()
+}
+
+pub fn restore(mobs: &mut Vec<crate::mobs::Mob>, records: &[FarmRecord], now: u64) {
+    use crate::breeding::AnimalAge;
+    let mut used = mobs
+        .iter()
+        .map(|m| m.id)
+        .collect::<std::collections::HashSet<_>>();
+    for &r in records {
+        if !valid(r) || !used.insert(r.id) {
+            continue;
+        }
+        let mut mob = crate::mobs::Mob::new(r.kind, r.pos, r.id);
+        mob.id = r.id;
+        mob.farm_kept = true;
+        mob.yaw = r.yaw;
+        mob.health = r.health;
+        mob.breeding = if r.juvenile_ticks > 0 {
+            AnimalAge::Juvenile {
+                until: now.saturating_add(r.juvenile_ticks as u64),
+            }
+        } else if r.cooldown_ticks > 0 {
+            AnimalAge::Cooldown {
+                until: now.saturating_add(r.cooldown_ticks as u64),
+            }
+        } else {
+            AnimalAge::Adult
+        };
+        mobs.push(mob);
+    }
+}

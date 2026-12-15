@@ -374,6 +374,9 @@ pub struct Mob {
     pub hurt_timer: f32,
     pub burn_timer: f32,
     pub age: f32,
+    /// Estado de reprodução do curral, separado da fauna experimental.
+    pub(crate) breeding: crate::breeding::AnimalAge,
+    pub(crate) farm_kept: bool,
     /// Fase da animação de andar (pernas), avança com o movimento.
     pub walk_phase: f32,
     /// Dados de comércio/rotina, só para aldeão.
@@ -395,7 +398,7 @@ pub struct Mob {
 impl Mob {
     pub fn new(kind: MobKind, pos: Vec3, seed: u64) -> Self {
         Self {
-            id: seed | 1,
+            id: (seed & !(1 << 63)) | 1,
             kind,
             pos,
             vel: Vec3::ZERO,
@@ -409,6 +412,8 @@ impl Mob {
             hurt_timer: 0.0,
             burn_timer: 0.0,
             age: 0.0,
+            breeding: crate::breeding::AnimalAge::Adult,
+            farm_kept: false,
             walk_phase: 0.0,
             villager: None,
             home_center: None,
@@ -420,8 +425,20 @@ impl Mob {
         }
     }
 
+    pub fn is_juvenile(&self) -> bool {
+        matches!(self.breeding, crate::breeding::AnimalAge::Juvenile { .. })
+    }
+
+    pub fn visual_scale(&self) -> f32 {
+        if self.is_juvenile() { 0.55 } else { 1.0 }
+    }
+
     pub fn def(&self) -> MobDef {
-        mob_def(self.kind)
+        let mut def = mob_def(self.kind);
+        let scale = self.visual_scale();
+        def.half_width *= scale;
+        def.height *= scale;
+        def
     }
 
     pub fn aabb(&self) -> Aabb {
@@ -496,6 +513,7 @@ impl Mob {
         registry: &ItemRegistry,
         killed_by_player: bool,
     ) -> (Vec<ItemStack>, u32) {
+        if self.is_juvenile() { return (Vec::new(), 0); }
         if let Some(table) = data.and_then(|d| d.mob_loot(self.kind)) {
             let mut ctx = crate::vanilla_loot::LootContext::new(self.next_rand());
             ctx.killed_by_player = killed_by_player;
@@ -553,6 +571,7 @@ impl Mob {
 /// Morte de mob num passo de IA (identidade + tipo + posição).
 #[derive(Clone, Copy, Debug)]
 pub struct MorteMob {
+    pub juvenile: bool,
     pub id: u64,
     pub eco_id: Option<u64>,
     pub kind: MobKind,
@@ -873,6 +892,7 @@ pub fn update_mobs_weather(
         }
         if mob.health <= 0.0 {
             outcome.deaths.push(MorteMob {
+                juvenile: mob.is_juvenile(),
                 id: mob.id,
                 eco_id: mob.eco_id,
                 kind: mob.kind,
@@ -883,7 +903,10 @@ pub fn update_mobs_weather(
 
         let to_player = player_pos - mob.pos;
         let dist_player = to_player.length();
-        if mob.kind.is_village_mob() {
+        if mob.farm_kept && !world.is_resident(mob.pos.block_pos()) {
+            return true; // o curral não some quando seu chunk sai do streaming
+        }
+        if mob.kind.is_village_mob() || mob.farm_kept {
             if dist_player > 80.0 {
                 return true; // longe: congela, mas não some
             }
@@ -908,6 +931,7 @@ pub fn update_mobs_weather(
                     mob.hurt_timer = 0.35;
                     if mob.health <= 0.0 {
                         outcome.deaths.push(MorteMob {
+                juvenile: mob.is_juvenile(),
                 id: mob.id,
                 eco_id: mob.eco_id,
                 kind: mob.kind,

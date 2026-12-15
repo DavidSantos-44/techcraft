@@ -33,6 +33,9 @@ pub struct World {
     pub dimension: Dimension,
     pub registry: BlockRegistry,
     chunks: HashMap<ChunkPos, Chunk>,
+    // Cópia validada, atualizada só ao salvar/carregar curral.
+    // Vazio para saves antigos e para mundo sem animais persistentes.
+    farm_archive: Vec<u8>,
     // Revisões dos relights externos à fila de fluido. Uma ausência
     // tem None; reinserir nunca reutiliza a revisão do chunk anterior.
     external_light_revisions: HashMap<ChunkPos, u64>,
@@ -54,11 +57,28 @@ impl World {
             dimension,
             registry: BlockRegistry::new(),
             chunks: HashMap::new(),
+            farm_archive: Vec::new(),
             external_light_revisions: HashMap::new(),
             next_light_revision: 0,
             mudancas: Vec::new(),
             mudancas_estouraram: false,
         }
+    }
+
+    pub fn set_farm_records(&mut self, records: &[crate::farm_save::FarmRecord])
+        -> Result<(), crate::farm_save::FarmCodecError> {
+        self.farm_archive = crate::farm_save::encode(records)?;
+        Ok(())
+    }
+
+    pub fn farm_records(&self) -> Vec<crate::farm_save::FarmRecord> {
+        if self.farm_archive.is_empty() { return Vec::new(); }
+        crate::farm_save::decode(&self.farm_archive)
+            .expect("arquivo de curral previamente validado").0
+    }
+
+    pub(crate) fn farm_archive(&self) -> &[u8] {
+        &self.farm_archive
     }
 
     pub fn chunk_count(&self) -> usize {

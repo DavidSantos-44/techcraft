@@ -599,6 +599,9 @@ impl App {
         self.drops.clear();
         self.orbs.clear();
         self.mobs.clear();
+        self.farm_clock = 0;
+        self.farm_acc = 0.0;
+        self.farm_active = false;
         self.spawner = Spawner::new(seed);
         self.furnaces.clear();
         self.chests.clear();

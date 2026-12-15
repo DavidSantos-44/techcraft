@@ -1,0 +1,115 @@
+use jogo_voxel::{
+    farm_save::{decode, encode, FarmCodecError, FarmRecord},
+    math::Vec3,
+    mobs::MobKind,
+};
+fn sheep(id: u64) -> FarmRecord {
+    FarmRecord {
+        id,
+        kind: MobKind::Sheep,
+        pos: Vec3::new(-7.5, 146., 32.5),
+        yaw: -1.,
+        health: 4.,
+        juvenile_ticks: 23999,
+        cooldown_ticks: 0,
+    }
+}
+#[test]
+fn seção_determinística_e_delimitada() {
+    let a = sheep(10);
+    let b = FarmRecord {
+        kind: MobKind::Rabbit,
+        health: 2.,
+        id: 99,
+        ..a
+    };
+    let mut data = encode(&[b, a]).unwrap();
+    let n = data.len();
+    assert_eq!(data, encode(&[a, b]).unwrap());
+    assert_eq!(n, 72);
+    data.extend_from_slice(b"RIV1");
+    assert_eq!(decode(&data), Ok((vec![a, b], n)));
+    assert_eq!(encode(&[]).unwrap(), Vec::<u8>::new());
+}
+#[test]
+fn rejeita_entrada_invalida_sem_criar_animais() {
+    let a = sheep(2);
+    assert_eq!(encode(&[a, a]), Err(FarmCodecError::Duplicate));
+    assert_eq!(encode(&[FarmRecord { cooldown_ticks: 1, ..a }]), Err(FarmCodecError::InvalidRecord));
+    assert_eq!(
+        encode(&[FarmRecord {
+            kind: MobKind::Zombie,
+            ..a
+        }]),
+        Err(FarmCodecError::InvalidRecord)
+    );
+    assert_eq!(
+        encode(&[FarmRecord {
+            pos: Vec3::new(f32::INFINITY, 140., 0.),
+            ..a
+        }]),
+        Err(FarmCodecError::InvalidRecord)
+    );
+    let mut data = encode(&[a]).unwrap();
+    let n = data.len();
+    data[n - 2] = 4;
+    assert_eq!(
+        decode(&data[..data.len() - 1]),
+        Err(FarmCodecError::Truncated)
+    );
+    let mut bad = encode(&[a]).unwrap();
+    bad[6] = 33;
+    assert_eq!(decode(&bad), Err(FarmCodecError::InvalidRecord));
+    assert_eq!(decode(b"FAR1\xff\xff"), Err(FarmCodecError::TooMany));
+}
+
+#[test]
+fn curral_reabre_em_dimensao_inativa_e_save_antigo_fica_igual() {
+    use jogo_voxel::{
+        dimension::Dimension,
+        save::{game_from_bytes, game_to_bytes_dimensions, world_to_bytes, SaveExtras},
+        world::World,
+    };
+    use std::collections::HashMap;
+    let mut terra = World::new(13);
+    let old = world_to_bytes(&terra);
+    assert!(!old.windows(4).any(|w| w == b"FAC1"));
+    assert!(game_from_bytes(&old)
+        .unwrap()
+        .world
+        .farm_records()
+        .is_empty());
+    terra.set_farm_records(&[sheep(91)]).unwrap();
+    let linux = world_to_bytes(&terra);
+    assert_eq!(
+        game_from_bytes(&linux).unwrap().world.farm_records(),
+        [sheep(91)]
+    );
+    assert_eq!(linux, world_to_bytes(&terra));
+    let other = World::new_dimension(13, Dimension::Infernal);
+    let extras = SaveExtras {
+        furnaces: &HashMap::new(),
+        chests: &HashMap::new(),
+        button_timers: &HashMap::new(),
+        enchanting: &HashMap::new(),
+        anvils: &HashMap::new(),
+        tech: None,
+        village: None,
+        endgame: None,
+        structures: None,
+        brewing: None,
+        wither: None,
+        beacons: None,
+    };
+    let bytes = game_to_bytes_dimensions(13, &other, None, &extras, &[(&terra, &extras)]);
+    let read = game_from_bytes(&bytes).unwrap();
+    assert_eq!(read.world.dimension, Dimension::Infernal);
+    assert!(read.world.farm_records().is_empty());
+    assert_eq!(read.others[0].world.farm_records(), [sheep(91)]);
+    terra.set_farm_records(&[]).unwrap();
+    assert_eq!(
+        old,
+        world_to_bytes(&terra),
+        "curral vazio não altera o save antigo"
+    );
+}
