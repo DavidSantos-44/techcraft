@@ -679,11 +679,23 @@ impl Redstone {
         true
     }
 
-    pub fn cycle_comparator(&mut self,world:&mut World,pos:IVec3)->bool {
-        let Some(state)=comparator_state(world.get_block(pos)) else {return false;};
-        self.cancel_repeater(pos);
-        world.set_block_quiet(pos,comparator_block(state.facing,!state.subtract,state.output));
-        self.notify(pos);
+    pub fn cycle_comparator(&mut self, world: &mut World, pos: IVec3,
+        furnaces: &HashMap<IVec3, FurnaceState>, chests: &HashMap<IVec3, ChestState>,
+        items: &ItemRegistry,
+    ) -> bool {
+        let old = world.get_block(pos);
+        let Some(mut state) = comparator_state(old) else { return false; };
+        state.subtract = !state.subtract;
+        // O clique muda a saída própria no ato. Os vizinhos recebem um
+        // evento normal; não avançamos os relógios deles dentro do clique.
+        let context = Some(ComparatorInventories { furnaces, chests: Some(chests), items });
+        let target = comparator_target(world, pos, state, context);
+        let next = comparator_block(state.facing, state.subtract, target);
+        world.set_block_quiet(pos, next);
+        if let Some((_, expected)) = self.repeater_timers.get_mut(&pos) {
+            if *expected == old { *expected = next; }
+        }
+        if target != state.output { self.notify(pos); }
         true
     }
 
@@ -946,7 +958,8 @@ impl Redstone {
         }
         if let Some(state)=comparator_state(id) {
             if comparator_target(world,pos,state,ctx)!=state.output {self.queue_diode(pos,id,1);}
-            else {self.cancel_repeater(pos);}
+            // Se já agendado, compare de novo no prazo original: voltar
+            // temporariamente ao valor antigo não cancela este tick.
             return false;
         }
         if !self.repeater_timers.is_empty() {

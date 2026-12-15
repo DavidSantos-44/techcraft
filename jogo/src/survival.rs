@@ -41,6 +41,9 @@ impl GameMode {
 
 pub const MAX_HEALTH: f32 = 20.0;
 pub const MAX_HUNGER: f32 = 20.0;
+const MAX_AIR_SECONDS: f32 = 15.0;
+const AIR_RECOVERY_RATE: f32 = 4.0;
+const DROWN_INTERVAL_SECONDS: f32 = 1.0;
 /// Fome mínima para regenerar vida.
 pub const REGEN_HUNGER: f32 = 18.0;
 /// Abaixo disso não dá para correr.
@@ -67,7 +70,7 @@ pub struct SurvivalState {
     pub enchant_seed: u64,
     /// Segundos restantes pegando fogo (lava acende; água apaga).
     pub fire_timer: f32,
-    /// Ar restante debaixo d'água (segundos; clássico ~15).
+    /// Segundos de ar. Negativo: sem bolhas, contando para o próximo dano.
     pub air_timer: f32,
     /// Contador de usos de ferramenta/armadura: alimenta o sorteio
     /// determinístico do Inquebrável sem RNG global.
@@ -103,7 +106,7 @@ impl SurvivalState {
             experience: Experience::new(),
             enchant_seed: 0xE7C4_2026_1212,
             fire_timer: 0.0,
-            air_timer: 15.0,
+            air_timer: MAX_AIR_SECONDS,
             use_counter: 0,
             effects: EffectSet::new(),
             regen_timer: 0.0,
@@ -357,15 +360,24 @@ impl SurvivalState {
             self.cactus_cooldown = 0.5;
             applied += self.damage_reduced(1.0, registry).0;
         }
-        if head_in_water && !in_lava && !self.effects.has(EffectKind::WaterBreathing) {
-            self.air_timer -= dt;
-            if self.air_timer <= 0.0 {
-                self.air_timer = 1.0; // afoga 2 a cada segundo sem ar
-                applied += 2.0;
-                self.damage(2.0);
+        if head_in_water && !in_lava {
+            // A poção impede perder ar, mas não recupera bolhas sem emergir.
+            if !self.effects.has(EffectKind::WaterBreathing) {
+                self.air_timer -= dt;
+                // f32 persistido: tolera até 0,5 ms de erro acumulado,
+                // nunca um tick extra e nunca uma bolha criada pelo dano.
+                let epsilon = dt.min(0.005) * 0.1;
+                if self.air_timer.abs() <= epsilon {
+                    self.air_timer = 0.0;
+                }
+                while self.air_timer <= -DROWN_INTERVAL_SECONDS + epsilon && !self.is_dead() {
+                    self.air_timer = (self.air_timer + DROWN_INTERVAL_SECONDS).min(0.0);
+                    applied += 2.0;
+                    self.damage(2.0);
+                }
             }
-        } else {
-            self.air_timer = 15.0;
+        } else if self.air_timer < MAX_AIR_SECONDS {
+            self.air_timer = (self.air_timer + dt * AIR_RECOVERY_RATE).min(MAX_AIR_SECONDS);
         }
         applied
     }
@@ -470,7 +482,7 @@ impl SurvivalState {
             }
         }
         self.fire_timer = 0.0;
-        self.air_timer = 15.0;
+        self.air_timer = MAX_AIR_SECONDS;
         self.health = MAX_HEALTH;
         self.hunger = MAX_HUNGER;
         self.saturation = 5.0;
