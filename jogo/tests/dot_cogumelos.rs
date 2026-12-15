@@ -122,7 +122,7 @@ fn cross_drop_contiguo_save_e_atlas_sem_renomear_preexistentes() {
     let mut w = World::new(SEED);
     let reg = ItemRegistry::new();
     let blocks = BlockRegistry::new();
-    assert_eq!(blocks.len(), 297);
+    assert_eq!(blocks.len(), 303);
     assert_eq!((BROWN_MUSHROOM.0, RED_MUSHROOM.0), (283, 284));
     assert_eq!((ITEM_BROWN_MUSHROOM.0, ITEM_RED_MUSHROOM.0, ITEM_BOWL.0, ITEM_MUSHROOM_STEW.0), (622, 623, 624, 625));
     for (id, item, tile, x) in [

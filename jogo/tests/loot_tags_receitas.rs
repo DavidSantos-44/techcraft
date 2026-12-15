@@ -229,6 +229,12 @@ fn fixture(label: &str) -> (PathBuf, VanillaData) {
             {"type":"minecraft:item","name":"minecraft:saddle"}]}]}"#,
     );
 
+    write(
+        &data.join("loot_table/chests/shipwreck_treasure.json"),
+        r#"{"type":"minecraft:chest","pools":[{"rolls":1,"entries":[
+            {"type":"minecraft:item","name":"minecraft:tc_unknown_fixture_item"}]}]}"#,
+    );
+
     let loaded = load_from_path(&dir).expect("carregar fixture completa");
     (dir, loaded)
 }
@@ -520,9 +526,12 @@ fn bau_vanilla_quando_converte_fallback_quando_nao() {
         .expect("baú do templo converteu");
     assert!(!loot.is_empty());
     assert!(loot.iter().all(|s| matches!(s.item, ITEM_APPLE | jogo_voxel::item::ITEM_BREAD)));
-    // Sela sem equivalente: tabela inteira fora, fallback próprio.
-    assert!(data.chest_loot_roll(ChestLootKind::OuterIsland, 123, &items).is_none());
-    assert_eq!(data.loot.chests_converted, 1);
+    let saddle = data.chest_loot_roll(ChestLootKind::OuterIsland, 123, &items)
+        .expect("sela já tem equivalente");
+    assert_eq!(saddle, vec![ItemStack::new(&items, jogo_voxel::item::ITEM_SADDLE, 1)]);
+    // Um item realmente desconhecido deve preservar a tabela de fallback.
+    assert!(data.chest_loot_roll(ChestLootKind::ShipwreckTreasure, 123, &items).is_none());
+    assert_eq!(data.loot.chests_converted, 2);
     assert!(data.loot.chests_fallback >= 1);
     // Sementes não entram pelo baú sintético (sanidade do fixture).
     assert!(!loot.iter().any(|s| s.item == ITEM_SEEDS));

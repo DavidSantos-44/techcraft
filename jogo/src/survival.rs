@@ -934,6 +934,11 @@ pub fn block_drops_with(
     if explosion_radius.is_some() {
         return Vec::new();
     }
+    if crate::campfire::is_campfire(block) {
+        let silk=held.is_some_and(|stack|stack.enchants.level(Enchantment::SilkTouch)>0);
+        let (item,count)=if silk{(crate::item::ITEM_CAMPFIRE,1)}else{(crate::item::ITEM_CHARCOAL,2)};
+        return vec![ItemStack::new(registry,item,count)];
+    }
     // Fallback próprio completo (comportamento anterior à v-dados).
     let mut out = Vec::new();
     if let Some((crate::block::BEETROOT_0,stage))=crate::block::crop_stage(block) {

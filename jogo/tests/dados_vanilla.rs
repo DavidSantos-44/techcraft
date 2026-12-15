@@ -602,3 +602,18 @@ fn assets_reais_opcional() {
         assert!(data.bake_ms < 5_000, "bake na abertura: {} ms", data.bake_ms);
     }
 }
+
+#[test]
+fn receita_campfire_opcional_nao_mistura_fornalha_nem_produz_em_lote(){
+    use jogo_voxel::{campfire::CookRecipe,item::{ITEM_RAW_BEEF,ITEM_COOKED_BEEF,ITEM_POTATO}};
+    let dir=temp_dir("campfire-runtime");
+    let folder=dir.join("data/minecraft/recipe");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("carne.json"), r#"{"type":"minecraft:campfire_cooking","ingredient":"minecraft:beef","result":{"id":"minecraft:cooked_beef"},"cookingtime":41}"#).unwrap();
+    std::fs::write(folder.join("lote_recusado.json"), r#"{"type":"minecraft:campfire_cooking","ingredient":"minecraft:potato","result":{"id":"minecraft:baked_potato","count":2}}"#).unwrap();
+    let data=load_from_path(&dir).unwrap();
+    assert_eq!(data.campfire_recipe(ITEM_RAW_BEEF),Some(CookRecipe{output:ITEM_COOKED_BEEF,ticks:41}));
+    assert!(data.campfire_recipe(ITEM_POTATO).is_none());
+    assert!(data.smelt_recipe(ITEM_RAW_BEEF).is_none());
+    std::fs::remove_dir_all(dir).unwrap();
+}

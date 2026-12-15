@@ -177,6 +177,7 @@ pub const SAVE_VERSION_ECO: u32 = 17;
 pub const SAVE_VERSION_OFFHAND: u32 = 18;
 /// Cavalos presentes: builds antigos rejeitam em vez de perder o animal.
 pub const SAVE_VERSION_HORSE: u32 = 19;
+pub const SAVE_VERSION_CAMPFIRE: u32 = 20;
 
 /// Altura do mundo até a v15 (y interno 0..127).
 pub const LEGACY_WORLD_HEIGHT: i32 = crate::chunk::LEGACY_WORLD_HEIGHT;
@@ -584,7 +585,11 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
     out.extend_from_slice(MAGIC);
     let offhand = player.and_then(|player| player.survival.offhand());
     let horses = !world.horse_records().is_empty() || others.iter().any(|(w,_)| !w.horse_records().is_empty());
-    let version = if horses {
+    let cooking = !world.campfire_records().is_empty()
+        || others.iter().any(|(w,_)|!w.campfire_records().is_empty());
+    let version = if cooking {
+        SAVE_VERSION_CAMPFIRE
+    } else if horses {
         SAVE_VERSION_HORSE
     } else if offhand.is_some() {
         SAVE_VERSION_OFFHAND
@@ -623,6 +628,7 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
     write_ground_archives(&mut out, BOAT_ARCHIVES, world, others, World::boat_records, write_boat);
     write_ground_archives(&mut out, CART_ARCHIVES, world, others, World::cart_records, write_cart);
     write_ground_archives(&mut out, HORSE_ARCHIVES, world, others, World::horse_records, write_horse);
+    write_ground_archives(&mut out, CAMPFIRE_ARCHIVES, world, others, World::campfire_records, write_campfire);
     if let Some(stack) = offhand {
         out.extend_from_slice(OFFHAND_ARCHIVE);
         let size_at = out.len();
@@ -637,6 +643,9 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
 }
 
 const FARM_ARCHIVES: &[u8;4] = b"FAC1";
+const CAMPFIRE_ARCHIVES: &[u8;4] = b"CFI1";
+const CAMPFIRE_MIN:usize = 13 + 6 + SLOT_MIN_BYTES;
+const CAMPFIRE_MAX:usize = 13 + crate::campfire::SLOTS * (6 + SLOT_MAX_BYTES);
 
 fn write_farm_archives(out:&mut Vec<u8>, world:&World, others:&[(&World,&SaveExtras)]) {
     // No máximo três dimensões válidas; sem heap se não há currais.
@@ -949,6 +958,48 @@ fn read_cart_archives(
             }
             dest.set_cart_records(&carts).then_some(()).ok_or(SaveError::CorruptChunk)
         },
+    )
+}
+
+fn write_campfire(out:&mut Vec<u8>, fire:&crate::campfire::CampfireRecord){
+    for value in [fire.pos.x,fire.pos.y,fire.pos.z]{out.extend_from_slice(&value.to_le_bytes());}
+    let mask=fire.slots.iter().enumerate().fold(0u8,|mask,(i,slot)|mask|(u8::from(slot.is_some())<<i));
+    out.push(mask);
+    for slot in fire.slots.iter().flatten(){
+        write_slot(out,Some(slot.input));
+        for n in [slot.recipe.output.0,slot.recipe.ticks,slot.elapsed]{
+            out.extend_from_slice(&n.to_le_bytes());
+        }
+    }
+}
+
+fn read_campfire_archives(reader:&mut Reader<'_>,world:&mut World,others:&mut [DimensionSave])->Result<(),SaveError>{
+    use crate::campfire::{CampfireRecord,CookRecipe,FoodSlot,MAX_FIRES,SLOTS};
+    let registry=crate::item::ItemRegistry::new();
+    let mut canonical=Vec::with_capacity(SLOT_MAX_BYTES);
+    read_ground_archives(reader,world,others,MAX_FIRES,CAMPFIRE_MIN,CAMPFIRE_MAX,
+        |payload,rows,dest|{
+            let mut fires=Vec::with_capacity(rows);
+            for _ in 0..rows{
+                let pos=IVec3::new(payload.i32()?,payload.i32()?,payload.i32()?);
+                let mask=payload.u8()?;
+                if !((1u8)..(1u8<<SLOTS)).contains(&mask){return Err(SaveError::CorruptChunk);}
+                let mut slots=[None;SLOTS];
+                for (index,slot) in slots.iter_mut().enumerate(){
+                    if mask&(1<<index)==0{continue;}
+                    let at=payload.at;
+                    let input=payload.slot(SAVE_VERSION_CAMPFIRE)?.ok_or(SaveError::CorruptChunk)?;
+                    canonical.clear();
+                    write_slot(&mut canonical,Some(input));
+                    if canonical.as_slice()!=&payload.data[at..payload.at]{return Err(SaveError::CorruptChunk);}
+                    let recipe=CookRecipe{output:ItemId(payload.u16()?),ticks:payload.u16()?};
+                    let elapsed=payload.u16()?;
+                    *slot=Some(FoodSlot{input,recipe,elapsed});
+                }
+                fires.push(CampfireRecord{pos,slots});
+            }
+            dest.set_campfire_records(&fires,&registry).then_some(()).ok_or(SaveError::CorruptChunk)
+        }
     )
 }
 
@@ -1651,7 +1702,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         return Err(SaveError::BadMagic);
     }
     let version = r.u32()?;
-    if !(1..=SAVE_VERSION_HORSE).contains(&version) {
+    if !(1..=SAVE_VERSION_CAMPFIRE).contains(&version) {
         return Err(SaveError::UnsupportedVersion(version));
     }
     // Migração v16: save antigo tinha altura 128; chunks e toda
@@ -1812,7 +1863,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         read_farm_archives(&mut r, &mut world, &mut others)?;
     }
     if version >= SAVE_VERSION {
-        let (mut drops, mut orbs, mut boats, mut carts, mut horses, mut offhand) = (false, false, false, false, false, false);
+        let (mut drops, mut orbs, mut boats, mut carts, mut horses, mut offhand, mut fires) = (false, false, false, false, false, false, false);
         loop {
             let tail = &body[r.at..];
             if tail.is_empty() {
@@ -1831,9 +1882,13 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
                 read_cart_archives(&mut r, &mut world, &mut others)?;
                 carts = true;
             } else if tail.starts_with(HORSE_ARCHIVES) {
-                if version != SAVE_VERSION_HORSE || horses { return Err(SaveError::CorruptChunk); }
+                if version < SAVE_VERSION_HORSE || horses { return Err(SaveError::CorruptChunk); }
                 read_horse_archives(&mut r, &mut world, &mut others)?;
                 horses = true;
+            } else if tail.starts_with(CAMPFIRE_ARCHIVES) {
+                if version != SAVE_VERSION_CAMPFIRE || fires { return Err(SaveError::CorruptChunk); }
+                read_campfire_archives(&mut r, &mut world, &mut others)?;
+                fires = true;
             } else if tail.starts_with(OFFHAND_ARCHIVE) {
                 if version < SAVE_VERSION_OFFHAND || offhand {
                     return Err(SaveError::CorruptChunk);
@@ -1842,7 +1897,8 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
                 offhand = true;
             } else if DROP_ARCHIVES.starts_with(tail) || ORB_ARCHIVES.starts_with(tail)
                 || BOAT_ARCHIVES.starts_with(tail) || CART_ARCHIVES.starts_with(tail)
-                || HORSE_ARCHIVES.starts_with(tail) || OFFHAND_ARCHIVE.starts_with(tail) {
+                || HORSE_ARCHIVES.starts_with(tail) || OFFHAND_ARCHIVE.starts_with(tail)
+                || CAMPFIRE_ARCHIVES.starts_with(tail) {
                 return Err(SaveError::Truncated);
             } else if drops || orbs || boats || carts || horses || version >= SAVE_VERSION_OFFHAND {
                 return Err(SaveError::CorruptChunk);
@@ -1853,7 +1909,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
             }
         }
         if (version == SAVE_VERSION_OFFHAND && !offhand)
-            || (version == SAVE_VERSION_HORSE && !horses) {
+            || (version == SAVE_VERSION_HORSE && !horses) || (version == SAVE_VERSION_CAMPFIRE && !fires) {
             return Err(SaveError::Truncated);
         }
     }

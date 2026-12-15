@@ -637,6 +637,8 @@ impl App {
         self.boats = crate::boat::BoatFleet::default();
         self.carts = crate::minecart::CartFleet::default();
         self.horses = crate::horse::HorseFleet::new(seed);
+        self.campfires = crate::campfire::Campfires::default();
+        self.campfire_view.clear();
         self.base_seed = seed;
         self.world = World::new(seed);
         self.particles.clear();
@@ -713,6 +715,7 @@ impl App {
         self.mesh_ready.clear();
         for pos in primed {
             self.horses.spawn_chunk(&self.world, pos);
+            self.campfire_view.load(&self.world,pos);
             self.queue_mesh(pos);
         }
     }
@@ -768,6 +771,7 @@ impl App {
     /// para enquanto a tela está aberta.
     pub(super) fn on_player_death(&mut self) {
         self.detach_vehicle();
+        self.player.on_ladder = false;
         self.drink = None;
         println!("Você morreu.");
         let death_pos = self.player.pos;

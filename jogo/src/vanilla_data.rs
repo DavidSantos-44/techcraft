@@ -631,8 +631,10 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("cogumelo marrom", &["block.minecraft.brown_mushroom"]),
     ("cogumelo vermelho", &["block.minecraft.red_mushroom"]),
     ("tigela", &["item.minecraft.bowl"]),
+    ("escada de mao", &["block.minecraft.ladder"]),
     ("sementes de beterraba", &["item.minecraft.beetroot_seeds"]),
     ("beterraba", &["item.minecraft.beetroot"]),
+    ("fogueira", &["block.minecraft.campfire"]),
     ("sopa de beterraba", &["item.minecraft.beetroot_soup"]),
     ("trilho ativador", &["block.minecraft.activator_rail"]),
     ("trilho detector", &["block.minecraft.detector_rail"]),
@@ -930,6 +932,7 @@ pub struct VanillaData {
     pub recipes: Vec<Recipe>,
     /// Fundições convertidas: entrada -> saída/XP.
     pub smelting: Vec<(ItemId, SmeltRecipe)>,
+    pub campfire_cooking: Vec<(ItemId, crate::campfire::CookRecipe)>,
     /// Arquivos de receita vistos / pulados (sem equivalente nosso,
     /// tipo não suportado, JSON quebrado...).
     pub recipes_seen: usize,
@@ -966,6 +969,7 @@ impl VanillaData {
         self.names_by_our.is_empty()
             && self.recipes.is_empty()
             && self.smelting.is_empty()
+            && self.campfire_cooking.is_empty()
             && self.tags.by_key.is_empty()
             && self.loot.is_empty()
             && self.models.is_empty()
@@ -1000,6 +1004,10 @@ impl VanillaData {
             .iter()
             .find(|(id, _)| *id == input)
             .map(|(_, recipe)| *recipe)
+    }
+
+    pub fn campfire_recipe(&self, input:ItemId)->Option<crate::campfire::CookRecipe> {
+        self.campfire_cooking.iter().find(|(id,_)|*id==input).map(|(_,recipe)|*recipe)
     }
 
     /// Receitas de runtime: próprias primeiro (tech/cinética/
@@ -1325,6 +1333,7 @@ impl IdResolver {
 enum Converted {
     Crafting(Recipe),
     Smelting(ItemId, SmeltRecipe),
+    Campfire(ItemId, crate::campfire::CookRecipe),
 }
 
 /// Converte um arquivo de receita. `None` = tipo não suportado ou
@@ -1408,7 +1417,18 @@ fn convert_recipe(resolver: &IdResolver, json: &Json) -> Option<Converted> {
                 .unwrap_or(0.0);
             Some(Converted::Smelting(input, SmeltRecipe { output, xp }))
         }
-        // blasting/smoking/campfire/stonecutting/smithing/transmute:
+        "campfire_cooking" => {
+            let input=resolver.ingredient(json.get("ingredient")?)?;
+            let (output,count)=resolver.result(json.get("result")?)?;
+            let ticks=json.get("cookingtime").and_then(Json::as_f64)
+                .unwrap_or(f64::from(crate::campfire::COOK_TICKS));
+            if input==output || count!=1 || ticks.fract()!=0.
+                || !(1.0..=f64::from(crate::campfire::MAX_RECIPE_TICKS)).contains(&ticks) {
+                return None;
+            }
+            Some(Converted::Campfire(input,crate::campfire::CookRecipe{output,ticks:ticks as u16}))
+        }
+        // blasting/smoking/stonecutting/smithing/transmute:
         // sem sistema nosso equivalente nesta etapa.
         _ => None,
     }
@@ -1434,6 +1454,7 @@ fn recipe_signature(recipe: &Recipe) -> String {
 fn bake_recipes(data: &mut VanillaData, files: &[(String, Vec<u8>)], resolver: &IdResolver) {
     let mut seen_signatures: HashSet<String> = HashSet::new();
     let mut seen_smelting: HashSet<ItemId> = HashSet::new();
+    let mut seen_campfire = HashSet::new();
     for (_name, bytes) in files {
         data.recipes_seen += 1;
         let converted = parse_json(bytes)
@@ -1448,6 +1469,11 @@ fn bake_recipes(data: &mut VanillaData, files: &[(String, Vec<u8>)], resolver: &
             Some(Converted::Smelting(input, recipe)) => {
                 if seen_smelting.insert(input) {
                     data.smelting.push((input, recipe));
+                }
+            }
+            Some(Converted::Campfire(input,recipe)) => {
+                if seen_campfire.insert(input) {
+                    data.campfire_cooking.push((input,recipe));
                 }
             }
             None => data.recipes_skipped += 1,

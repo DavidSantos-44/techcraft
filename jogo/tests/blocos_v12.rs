@@ -60,7 +60,7 @@ fn recipe_output(
 #[test]
 fn registro_ids_defs_e_itens() {
     let blocks = BlockRegistry::new();
-    assert_eq!(blocks.len(), 297); // 293 IDs anteriores + quatro estágios da beterraba.
+    assert_eq!(blocks.len(), 303); // IDs 301/302 fogueira (297–300 reservados à escada).
     // IDs append-only a partir de 243, na ordem da entrega.
     assert_eq!(OAK_FENCE.0, 243);
     assert_eq!(COBBLESTONE_WALL.0, 244);
