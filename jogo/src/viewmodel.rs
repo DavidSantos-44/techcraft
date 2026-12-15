@@ -452,3 +452,18 @@ pub fn centro_braco_espada(cabo: crate::math::Vec3) -> crate::math::Vec3 {
     cabo + crate::mob_model::rotate(crate::math::Vec3::new(0.,0.,0.235),
         BRACO_ESPADA_PITCH, BRACO_ESPADA_YAW, 0.)
 }
+
+/// A espada fica mais ereta sem mudar a pose das picaretas ou do arco.
+/// A diferença de rotação trabalha em torno do cabo, não do centro.
+pub const ROLL_ADICIONAL_ESPADA: f32 = 0.30;
+pub fn pivote_espada(
+    origin: crate::math::Vec3,
+    rotation: [f32; 3],
+    cabo: crate::math::Vec3,
+) -> (crate::math::Vec3, [f32; 3]) {
+    let [pitch, yaw, roll] = rotation;
+    let new_roll = roll + ROLL_ADICIONAL_ESPADA;
+    let old = crate::mob_model::rotate(cabo, pitch, yaw, roll);
+    let new = crate::mob_model::rotate(cabo, pitch, yaw, new_roll);
+    (origin + (old - new), [pitch, yaw, new_roll])
+}
