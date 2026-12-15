@@ -103,7 +103,7 @@ jobs:
           $qa = Join-Path $env:RUNNER_TEMP "techcraft-qa-cenas"
           $worlds = Join-Path $qa "mundos"
           New-Item -ItemType Directory -Path $worlds -Force | Out-Null
-          foreach ($ex in @('unused', 'dot_qa_corrente_empurra', 'dot_qa_reabertura_interior', 'dot_qa_obsidiana_gerada', 'dot_qa_vila_contato', 'dot_qa_arvores_perfis', 'dot_qa_bau_duplo', 'dot_qa_repetidor', 'dot_qa_abobora')) {
+          foreach ($ex in @('dot_qa_rio_continuidade', 'dot_qa_corrente_empurra', 'dot_qa_reabertura_interior', 'dot_qa_obsidiana_gerada', 'dot_qa_vila_contato', 'dot_qa_arvores_perfis', 'dot_qa_bau_duplo', 'dot_qa_repetidor', 'dot_qa_abobora')) {
             $scene = Join-Path $env:RUNNER_TEMP ("techcraft-qa-" + $ex)
             cargo +stable run --locked --release --features render,audio --example $ex -- $scene
             if ($LASTEXITCODE -ne 0) { throw "Falha QA: $ex" }
