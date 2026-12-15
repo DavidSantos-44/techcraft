@@ -366,12 +366,13 @@ pub const VARIANT_TILES: &[u16] = &[
 pub const VARIANT_BASE: u32 = TILE_BASE_COUNT;
 /// Total de camadas do atlas (tiles-base + 3 variantes por tile da lista).
 pub const TILE_COUNT: u32 = TILE_BASE_COUNT + VARIANT_TILES.len() as u32 * 3;
-/// Sprite de efeito após os tiles e todas as folhas de entidade.
+/// Sprite de efeito após as folhas de entidade anteriores ao esqueleto.
 /// Não desloca índices nem variantes anteriores.
 pub const TILE_HEART_PARTICLE: u16 =
-    (TILE_COUNT + crate::mob_model::ENTITY_SHEET_COUNT) as u16;
+    (TILE_COUNT + crate::mob_model::EntitySheet::Skeleton as u32) as u16;
 /// Atlas: tiles/variantes, folhas de entidade e sprite de efeito.
-pub const ATLAS_LAYERS: u32 = TILE_HEART_PARTICLE as u32 + 1;
+pub const TILE_ARROW: u16 = TILE_HEART_PARTICLE + 2;
+pub const ATLAS_LAYERS: u32 = TILE_ARROW as u32 + 1;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -3825,9 +3826,28 @@ pub fn generate_atlas() -> Vec<u8> {
     // Folhas de entidade procedurais (layout clássico, desenho
     // nosso); o pacote externo sobrescreve em texpack::apply_to_atlas.
     for sheet in crate::mob_model::EntitySheet::ALL {
+        if sheet == crate::mob_model::EntitySheet::Skeleton {
+            append_procedural_heart(&mut out);
+        }
         out.extend_from_slice(&crate::mob_model::procedural_sheet(sheet));
     }
-    append_procedural_heart(&mut out);
+    for y in 0..TILE_SIZE {
+        for x in 0..TILE_SIZE {
+            let (x, y) = ((x / 4) as i32, (y / 4) as i32);
+            let along = x + 15 - y;
+            let across = (x + y - 15).abs();
+            let rgba = if (23..=29).contains(&along) && across <= (29 - along).min(3) {
+                [170, 174, 176, 255]
+            } else if (3..=9).contains(&along) && across <= 3 {
+                [219, 214, 189, 255]
+            } else if (8..24).contains(&along) && across <= 1 {
+                [127, 83, 45, 255]
+            } else {
+                [0, 0, 0, 0]
+            };
+            out.extend_from_slice(&rgba);
+        }
+    }
     out
 }
 

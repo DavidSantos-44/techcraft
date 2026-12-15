@@ -815,3 +815,25 @@ fn galinha_importa_folha_temperada_e_sem_assets_nao_falha() {
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn esqueleto_e_flecha_importam_apenas_quando_arquivos_locais_existem() {
+    use jogo_voxel::{mob_model::EntitySheet, texture::TILE_ARROW};
+    let dir = temp_dir("esqueleto_runtime");
+    let root = dir.join("assets/minecraft/textures");
+    let skeleton = root.join("entity/skeleton");
+    let items = root.join("item");
+    std::fs::create_dir_all(&skeleton).unwrap();
+    std::fs::create_dir_all(&items).unwrap();
+    let arrow_color = [19, 71, 83, 255];
+    std::fs::write(items.join("arrow.png"), solid_png(16, 16, arrow_color)).unwrap();
+    let pack = load_from_path(&dir).unwrap();
+    assert!(pack.sheet(EntitySheet::Skeleton).is_none());
+    assert_eq!(pack.tile(TILE_ARROW).unwrap().pixel(8, 8), arrow_color);
+    assert_eq!(pack.item_icon("flecha").unwrap().pixel(8, 8), arrow_color);
+    let skeleton_color = [197, 182, 173, 255];
+    std::fs::write(skeleton.join("skeleton.png"), solid_png(64, 32, skeleton_color)).unwrap();
+    let pack = load_from_path(&dir).unwrap();
+    assert_eq!(pack.sheet(EntitySheet::Skeleton).unwrap().pixel(12, 14), skeleton_color);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

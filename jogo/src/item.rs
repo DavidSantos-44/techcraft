@@ -328,6 +328,7 @@ pub const ITEM_COOKED_CHICKEN: ItemId = ItemId(613);
 pub const ITEM_FEATHER: ItemId = ItemId(614);
 pub const ITEM_EGG: ItemId = ItemId(615);
 pub const ITEM_CAKE: ItemId = ItemId(616);
+pub const ITEM_ARROW: ItemId = ItemId(617);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ToolDef {
@@ -1008,6 +1009,7 @@ impl ItemRegistry {
         add(material(ITEM_NETHER_STAR, "estrela do vazio", [0.72, 0.98, 1.0], tex::TILE_NETHER_STAR));
         add(material(ITEM_FIREWORK_ROCKET, "foguete de papel", [0.88, 0.30, 0.24], tex::TILE_FIREWORK));
         add(material(ITEM_BONE, "osso", [0.92, 0.90, 0.82], tex::TILE_BONE));
+        add(material(ITEM_ARROW, "flecha", [0.76, 0.64, 0.47], tex::TILE_ARROW));
         // Élitros: peça de peito sem pontos de armadura, durabilidade
         // clássica aproximada; o desgaste é por segundo planando.
         add(ItemDef {

@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use jogo_voxel::block::{BlockId, BlockRegistry};
 use jogo_voxel::item::{ItemRegistry, ITEM_CRAFTING_TABLE, ITEM_IRON_INGOT, ITEM_PLANKS, ITEM_RAW_IRON, ITEM_STICK};
-use jogo_voxel::mobs::{mob_def, MobKind};
+use jogo_voxel::mobs::mob_def;
 use jogo_voxel::texpack::crc32;
 use jogo_voxel::vanilla_data::{
     audit_assets, discover_in, load_from_path, load_from_paths, parse_env_value, parse_json,
@@ -166,22 +166,7 @@ fn mapa_de_nomes_so_tem_nome_que_existe() {
     for i in 0..blocks.len() {
         known.insert(blocks.get(BlockId(i as u16)).name);
     }
-    for kind in [
-        MobKind::Pig,
-        MobKind::Cow,
-        MobKind::Chicken,
-        MobKind::Sheep,
-        MobKind::Zombie,
-        MobKind::PigZombie,
-        MobKind::Villager,
-        MobKind::Golem,
-        MobKind::Enderman,
-        MobKind::Blaze,
-        MobKind::Spider,
-        MobKind::Rabbit,
-        MobKind::Ghast,
-        MobKind::WitherSkeleton,
-    ] {
+    for kind in jogo_voxel::mob_model::ALL_MOBS {
         known.insert(mob_def(kind).name);
     }
     assert!(NAME_MAP.len() > 150, "mapa deveria ser amplo: {}", NAME_MAP.len());

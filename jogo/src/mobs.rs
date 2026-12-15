@@ -50,6 +50,7 @@ pub enum MobKind {
     /// Esqueleto wither da fortaleza infernal: alto, escuro, espada
     /// de pedra; golpe aplica murcha e o crânio é drop raro.
     WitherSkeleton,
+    Skeleton,
     /// Vaca passiva do princípio, distinta do ecossistema experimental.
     Cow,
     /// Galinha do jogo-base (não derivada do ecossistema experimental).
@@ -328,6 +329,15 @@ pub fn mob_def(kind: MobKind) -> MobDef {
             drop: (crate::item::ITEM_RAW_RABBIT, 0, 1),
             // Pé raro: sorteio especial em death_loot_all (10%).
             extra_drop: Some((crate::item::ITEM_RABBIT_FOOT, 1, 1)),
+        },
+        MobKind::Skeleton => MobDef {
+            kind, name: "esqueleto", max_health: 20.0, speed: 2.5,
+            half_width: 0.30, height: 2.0, hostile: true, neutral: false,
+            home: Dimension::Overworld, damage: 0.0, attack_range: 0.0,
+            attack_cooldown_secs: 0.0, aggro_range: 18.0,
+            burns_in_day: true, xp: (5, 5),
+            drop: (crate::item::ITEM_BONE, 0, 2),
+            extra_drop: Some((crate::item::ITEM_ARROW, 0, 2)),
         },
         MobKind::WitherSkeleton => MobDef {
             kind,
@@ -1376,7 +1386,31 @@ pub fn update_mobs_weather_with_food(
             } else if chasing_player {
                 mob.state = MobState::Chase;
                 let toward_player = Vec3::new(to_player.x, 0.0, to_player.z).normalized();
-                if mob.kind == MobKind::Ghast {
+                if mob.kind == MobKind::Skeleton {
+                    let horizontal = Vec3::new(to_player.x, 0.0, to_player.z).length();
+                    wish = if horizontal < 5.0 {
+                        toward_player * -1.0
+                    } else if horizontal > 12.0 {
+                        toward_player
+                    } else if mob.id & 1 == 0 {
+                        Vec3::new(-toward_player.z, 0.0, toward_player.x)
+                    } else {
+                        Vec3::new(toward_player.z, 0.0, -toward_player.x)
+                    };
+                    if mob.shoot_cooldown <= 0.0 {
+                        let from = mob.pos + Vec3::new(0.0, 1.55, 0.0);
+                        let target = player_pos + Vec3::new(0.0, 0.9, 0.0);
+                        let sight = target - from;
+                        // Backoff curto evita raycast a cada frame atrás de uma parede.
+                        mob.shoot_cooldown = 0.25;
+                        if dist_player <= 16.0 && sight.length() > 0.1
+                            && crate::raycast::raycast_solid(world, from, sight, sight.length()).is_none()
+                        {
+                            mob.shoot_cooldown = 1.5;
+                            outcome.projectiles.push(Projectile::skeleton_arrow(from, target));
+                        }
+                    }
+                } else if mob.kind == MobKind::Ghast {
                     // Ghast mantém distância longa e atira bola de
                     // fogo lenta (dá para desviar/devolver no futuro).
                     let horizontal = (to_player.x * to_player.x + to_player.z * to_player.z).sqrt();
@@ -1470,7 +1504,9 @@ pub fn update_mobs_weather_with_food(
         if let Some((target_id, dir)) = strike {
             outcome.mob_hits.push((target_id, (def.damage + mob.effects.attack_bonus()).max(0.0), dir));
         }
-        if wish.length() > 0.0 {
+        if mob.kind == MobKind::Skeleton && mob.state == MobState::Chase {
+            mob.yaw = (-to_player.x).atan2(-to_player.z);
+        } else if wish.length() > 0.0 {
             mob.yaw = (-wish.x).atan2(-wish.z);
         }
 
@@ -1551,6 +1587,7 @@ pub fn update_mobs_weather_with_food(
         // Golpe no jogador com cooldown.
         if (def.hostile || mob.aggro_timer > 0.0)
             && player_targetable
+            && mob.kind != MobKind::Skeleton
             && dist_player <= def.attack_range
             && mob.attack_cooldown <= 0.0
         {
@@ -1836,13 +1873,15 @@ impl Spawner {
             hostile < hostile_cap
         };
         let kind = if want_hostile {
-            // Noite no principal: zumbi na maioria, enderman raro
-            // (pérola da progressão final sem precisar da ilha).
+            // Noite no principal: zumbi, aranha, esqueleto e enderman.
+            // Preserve a chance existente de pérola e de aranha.
             let roll = self.next_rand() % 100;
             if roll < 18 {
                 MobKind::Enderman
             } else if roll < 45 {
                 MobKind::Spider
+            } else if roll < 70 {
+                MobKind::Skeleton
             } else {
                 MobKind::Zombie
             }
@@ -1895,7 +1934,7 @@ impl Spawner {
                     // Não nasce pelo spawner comum (infernal/vila).
                     continue;
                 }
-                MobKind::Zombie | MobKind::Enderman | MobKind::Spider => {
+                MobKind::Zombie | MobKind::Enderman | MobKind::Spider | MobKind::Skeleton => {
                     // Hostil pede escuro: luz do céu efetiva baixa ou noite.
                     let (sky, block) = world.get_light(feet);
                     let effective_sky = sky as f32 * sun_elevation.max(0.0);

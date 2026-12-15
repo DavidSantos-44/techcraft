@@ -135,9 +135,10 @@ fn sprite_procedural_anexado_sem_mover_atlas_antigo() {
     assert_eq!(atlas.len(), ATLAS_LAYERS as usize * ATLAS_BYTES);
     assert_eq!(
         u32::from(TILE_HEART_PARTICLE),
-        jogo_voxel::texture::TILE_COUNT + jogo_voxel::mob_model::ENTITY_SHEET_COUNT
+        jogo_voxel::texture::TILE_COUNT + jogo_voxel::mob_model::EntitySheet::Skeleton as u32
     );
-    let sprite = &atlas[usize::from(TILE_HEART_PARTICLE) * ATLAS_BYTES..];
+    let start = usize::from(TILE_HEART_PARTICLE) * ATLAS_BYTES;
+    let sprite = &atlas[start..start + ATLAS_BYTES];
     assert_eq!(sprite.len(), ATLAS_BYTES);
     assert!(sprite.chunks_exact(4).all(|p| p[3] == 0 || p[3] == 255));
     assert!(sprite.chunks_exact(4).filter(|p| p[3] == 255).count() > 500);
