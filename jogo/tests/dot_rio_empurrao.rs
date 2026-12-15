@@ -64,9 +64,11 @@ fn rio_real_empurra_a_jusante_sem_empurrar_em_paredes() {
         item::{Inventory, ItemRegistry, ItemStack, ITEM_STONE},
     };
     let r = ItemRegistry::new();
+    // O corpo de um drop tem raio 0,15: não comece enterrado no leito.
+    let drop_start = pos + Vec3::new(0., 0.10, 0.);
     let mut drops = vec![DroppedItem::new(
         ItemStack::new(&r, ITEM_STONE, 1),
-        pos,
+        drop_start,
         Vec3::ZERO,
     )];
     update_drops(
@@ -77,7 +79,7 @@ fn rio_real_empurra_a_jusante_sem_empurrar_em_paredes() {
         &r,
         0.05,
     );
-    let move_drop = drops[0].pos - pos;
+    let move_drop = drops[0].pos - drop_start;
     assert!(move_drop.x * dx as f32 + move_drop.z * dz as f32 > 0.01);
     eprintln!(
         "um passo de 50 ms: jogador {:?}, item {:?}",
