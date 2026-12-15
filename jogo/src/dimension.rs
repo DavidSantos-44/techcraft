@@ -335,7 +335,7 @@ impl PortalFrame {
     }
 
     /// A moldura está íntegra neste mundo? Lados/topo/base de
-    /// obsidiana (cantos opcionais: obsidiana ou ar), interior livre
+    /// obsidiana (os quatro cantos não participam), interior livre
     /// (`allow_portal` aceita o interior já aceso, para revalidar um
     /// portal existente; sem ele, interior tem que ser ar).
     pub fn is_valid(self, world: &World, allow_portal: bool) -> bool {
@@ -371,13 +371,6 @@ impl PortalFrame {
             if world.get_block(self.interior_cell(along, -1)) != OBSIDIAN
                 || world.get_block(self.interior_cell(along, ih)) != OBSIDIAN
             {
-                return false;
-            }
-        }
-        // Cantos opcionais, mas se houver bloco tem que ser obsidiana.
-        for (along, up) in [(-1, -1), (iw, -1), (-1, ih), (iw, ih)] {
-            let id = world.get_block(self.interior_cell(along, up));
-            if !id.is_air() && id != OBSIDIAN {
                 return false;
             }
         }
