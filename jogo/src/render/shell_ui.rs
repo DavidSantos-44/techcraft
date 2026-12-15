@@ -766,6 +766,7 @@ impl App {
     /// para enquanto a tela está aberta.
     pub(super) fn on_player_death(&mut self) {
         self.detach_vehicle();
+        self.player.on_ladder = false;
         self.drink = None;
         println!("Você morreu.");
         let death_pos = self.player.pos;

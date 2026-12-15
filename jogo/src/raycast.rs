@@ -25,7 +25,14 @@ impl RayHit {
 /// normalizada). Ignora ar, água e lava; tocha (não sólida) é mirável,
 /// para poder quebrar/recuperar. Retorna `None` se passar de `max_dist`.
 pub fn raycast(world: &World, origin: Vec3, dir: Vec3, max_dist: f32) -> Option<RayHit> {
-    trace(world, origin, dir, max_dist, |_, id, _, entry, _| {
+    trace(world, origin, dir, max_dist, |cell, id, dir, entry, exit| {
+        if let Some(facing)=crate::block::ladder_facing(id) {
+            let (a,b)=crate::block::ladder_bounds(facing);
+            let off=Vec3::new(cell.x as f32,cell.y as f32,cell.z as f32);
+            let bounds=crate::math::Aabb{min:off+Vec3::new(a[0],a[1],a[2]),max:off+Vec3::new(b[0],b[1],b[2])};
+            return crate::endgame::ray_hit_aabb(bounds,origin,dir,max_dist)
+                .filter(|&d| d>=entry-1e-5 && d<=exit+1e-5);
+        }
         (!id.is_air()
             && id != crate::block::WATER
             && id != crate::block::LAVA
