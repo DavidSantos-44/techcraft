@@ -1,9 +1,9 @@
 //! Carrinho comum: segue trilhos horizontais com as mesmas curvas da malha.
 use crate::{
-    block::{facing_offset, rail_shape, RailShape, AIR, RAIL},
+    block::{facing_offset, rail_shape_at, RailShape, RAIL, RAIL_BASE_HEIGHT},
     chunk::WORLD_HEIGHT,
     math::{Aabb, IVec3, Vec3},
-    vehicle::{self, blocked, body, finite, player_box},
+    vehicle::{self, blocked, blocked_except_rail_support, body, finite, player_box},
     world::World,
 };
 
@@ -48,6 +48,7 @@ pub fn validate_records(rows: &[CartRecord]) -> bool {
 struct RailLane {
     cell: IVec3,
     sides: [u8; 2],
+    shape: RailShape,
 }
 
 impl RailLane {
@@ -55,31 +56,57 @@ impl RailLane {
         if !world.is_resident(cell) || world.get_block(cell) != RAIL {
             return None;
         }
-        let mut neighbors = [AIR; 4];
-        for side in 0..4 {
-            let adjacent = next_cell(cell, side);
-            if world.is_resident(adjacent) {
-                neighbors[side as usize] = world.get_block(adjacent);
-            }
-        }
-        let sides = match rail_shape(neighbors) {
-            RailShape::NorthSouth => [0, 1],
-            RailShape::EastWest => [2, 3],
+        let shape = rail_shape_at(
+            |[x, y, z]| world.get_block(IVec3::new(x, y, z)),
+            [cell.x, cell.y, cell.z],
+        );
+        let sides = match shape {
+            RailShape::NorthSouth | RailShape::Ascending(0 | 1) => [0, 1],
+            RailShape::EastWest | RailShape::Ascending(2 | 3) => [2, 3],
             RailShape::Curve(0) => [0, 2],
             RailShape::Curve(1) => [1, 2],
             RailShape::Curve(2) => [1, 3],
             RailShape::Curve(_) => [0, 3],
+            RailShape::Ascending(_) => return None,
         };
-        Some(Self { cell, sides })
+        Some(Self { cell, sides, shape })
+    }
+    fn support(self) -> Option<IVec3> {
+        if let RailShape::Ascending(side) = self.shape {
+            Some(next_cell(self.cell, side))
+        } else {
+            None
+        }
+    }
+    fn y_edge(self, side: u8) -> i32 {
+        self.cell.y + i32::from(self.shape.edge_height(side))
+    }
+    fn continues(self, world: &World, side: u8) -> Option<(Self, usize)> {
+        let adjacent = next_cell(self.cell, side);
+        let edge = self.y_edge(side);
+        for y in [edge, edge - 1] {
+            let Some(next) = Self::load(world, IVec3::new(adjacent.x, y, adjacent.z)) else {
+                continue;
+            };
+            let entering = next.sides.iter().position(|&s| s == opposite(side));
+            if let Some(entering) = entering {
+                if next.y_edge(next.sides[entering]) == edge {
+                    return Some((next, entering));
+                }
+            }
+        }
+        None
     }
     fn corners(self) -> (Vec3, Vec3, Vec3, bool) {
         let center = Vec3::new(
             self.cell.x as f32 + 0.5,
-            self.cell.y as f32 + 0.0625,
+            self.cell.y as f32 + RAIL_BASE_HEIGHT,
             self.cell.z as f32 + 0.5,
         );
-        let a = direction(self.sides[0]) * 0.5;
-        let b = direction(self.sides[1]) * 0.5;
+        let a = direction(self.sides[0]) * 0.5
+            + Vec3::new(0., f32::from(self.shape.edge_height(self.sides[0])), 0.);
+        let b = direction(self.sides[1]) * 0.5
+            + Vec3::new(0., f32::from(self.shape.edge_height(self.sides[1])), 0.);
         (center, a, b, opposite(self.sides[0]) != self.sides[1])
     }
     fn sample(self, t: f32) -> (Vec3, Vec3) {
@@ -92,7 +119,9 @@ impl RailLane {
         (corner - b * cos - a * sin, b * sin - a * cos)
     }
     fn length(self) -> f32 {
-        if opposite(self.sides[0]) == self.sides[1] {
+        if matches!(self.shape, RailShape::Ascending(_)) {
+            std::f32::consts::SQRT_2
+        } else if opposite(self.sides[0]) == self.sides[1] {
             1.0
         } else {
             LENGTH_CURVE
@@ -101,7 +130,8 @@ impl RailLane {
     fn project(self, pos: Vec3) -> f32 {
         let (center, a, b, curved) = self.corners();
         if !curved {
-            return (pos - center - a).dot(b - a).clamp(MARGIN, 1. - MARGIN);
+            let span = b - a;
+            return ((pos - center - a).dot(span) / span.dot(span)).clamp(MARGIN, 1. - MARGIN);
         }
         let delta = pos - (center + a + b);
         (delta.dot(a * -1.).atan2(delta.dot(b * -1.)) / std::f32::consts::FRAC_PI_2)
@@ -141,6 +171,20 @@ pub struct Cart {
     lane: Option<RailLane>,
     t: f32,
     facing_positive: bool,
+}
+
+impl Cart {
+    /// Orientação do casco apoiado na lâmina. Não consulta o mundo
+    /// por frame e não faz parte do registro CRT1.
+    pub fn visual_pitch(&self) -> f32 {
+        let Some(lane) = self.lane else { return 0.0; };
+        let rise = lane.y_edge(lane.sides[1]) - lane.y_edge(lane.sides[0]);
+        rise as f32 * if self.facing_positive {
+            std::f32::consts::FRAC_PI_4
+        } else {
+            -std::f32::consts::FRAC_PI_4
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -286,7 +330,16 @@ impl CartFleet {
             let mut cart = self.carts[i];
             let occupied = self.ridden == Some(cart.record.id);
             if !occupied && cart.speed == 0.0 {
-                continue; // carrinho parado não consulta trilhos por frame
+                let tilted = cart
+                    .lane
+                    .is_some_and(|lane| matches!(lane.shape, RailShape::Ascending(_)));
+                // CRT1 não grava a faixa atual: uma posição no miolo
+                // de uma rampa tem Y fracionário diferente do piso.
+                let restored_between_heights = cart.lane.is_none()
+                    && (cart.record.pos.y.fract() - RAIL_BASE_HEIGHT).abs() > 1e-4;
+                if !tilted && !restored_between_heights {
+                    continue; // carrinho vazio no plano não consulta trilho
+                }
             }
             let diff = cart.record.pos - near;
             if (!occupied && diff.dot(diff) > 48. * 48.)
@@ -323,8 +376,20 @@ fn step(
     dt: f32,
     collides: &impl Fn(Vec3) -> bool,
 ) {
-    let cell = cart.record.pos.block_pos();
-    let Some(lane) = RailLane::load(world, cell) else {
+    let floor = cart.record.pos.block_pos();
+    let lane = cart
+        .lane
+        .and_then(|stored| RailLane::load(world, stored.cell))
+        .or_else(|| {
+            [floor.y, floor.y - 1]
+                .into_iter()
+                .filter_map(|y| RailLane::load(world, IVec3::new(floor.x, y, floor.z)))
+                .find(|lane| {
+                    let (p, _) = lane.sample(lane.project(cart.record.pos));
+                    (p - cart.record.pos).length() < 0.101
+                })
+        });
+    let Some(lane) = lane else {
         cart.speed = 0.;
         cart.lane = None;
         return;
@@ -333,7 +398,16 @@ fn step(
         let t = lane.project(cart.record.pos);
         let (nearby, tangent) = lane.sample(t);
         let delta = nearby - cart.record.pos;
-        if delta.dot(delta) > 0.10 * 0.10 || blocked(world, hull(nearby), true) || collides(nearby)
+        if delta.dot(delta) > 0.10 * 0.10
+            || blocked_except_rail_support(world, hull(nearby), true, lane.support())
+            || (occupied
+                && blocked_except_rail_support(
+                    world,
+                    player_box(seat(nearby)),
+                    true,
+                    lane.support(),
+                ))
+            || collides(nearby)
         {
             cart.speed = 0.;
             return;
@@ -344,8 +418,12 @@ fn step(
         cart.speed = 0.;
     }
     let sign = if cart.facing_positive { 1. } else { -1. };
-    let speed =
-        (cart.speed + input * sign * 7.0 * dt).clamp(-MAX_SPEED, MAX_SPEED) * (1. - dt * 0.7);
+    let mut drive = input * sign * 7.0 * dt;
+    if matches!(lane.shape, RailShape::Ascending(_)) {
+        let slope = lane.y_edge(lane.sides[1]) - lane.y_edge(lane.sides[0]);
+        drive -= slope as f32 * 2.8 * dt;
+    }
+    let speed = (cart.speed + drive).clamp(-MAX_SPEED, MAX_SPEED) * (1. - dt * 0.7);
     if speed.abs() < 0.005 {
         cart.speed = 0.;
         return;
@@ -354,15 +432,7 @@ fn step(
     let (next_lane, next_t, next_sign, next_speed) = if !(MARGIN..=1. - MARGIN).contains(&t) {
         let exit = if speed > 0. { 1 } else { 0 };
         let side = lane.sides[exit];
-        let Some(next) = RailLane::load(world, next_cell(cell, side)) else {
-            cart.speed = 0.;
-            return;
-        };
-        let entering = if next.sides[0] == opposite(side) {
-            0
-        } else if next.sides[1] == opposite(side) {
-            1
-        } else {
+        let Some((next, entering)) = lane.continues(world, side) else {
             cart.speed = 0.;
             return;
         };
@@ -381,8 +451,9 @@ fn step(
         (lane, t, sign, speed)
     };
     let (pos, tangent) = next_lane.sample(next_t);
-    if blocked(world, hull(pos), true)
-        || (occupied && blocked(world, player_box(seat(pos)), true))
+    let support = next_lane.support().or(lane.support());
+    if blocked_except_rail_support(world, hull(pos), true, support)
+        || (occupied && blocked_except_rail_support(world, player_box(seat(pos)), true, support))
         || collides(pos)
     {
         cart.speed = 0.;

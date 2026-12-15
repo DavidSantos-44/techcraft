@@ -21,6 +21,15 @@ pub(crate) fn body(pos: Vec3, half: f32, height: f32) -> Aabb {
 }
 
 pub(crate) fn blocked(world: &World, bounds: Aabb, lava: bool) -> bool {
+    blocked_except_rail_support(world, bounds, lava, None)
+}
+
+pub(crate) fn blocked_except_rail_support(
+    world: &World,
+    bounds: Aabb,
+    lava: bool,
+    support: Option<IVec3>,
+) -> bool {
     let min = bounds.min.block_pos();
     let max = (bounds.max - Vec3::new(1e-5, 1e-5, 1e-5)).block_pos();
     for z in min.z..=max.z {
@@ -29,10 +38,12 @@ pub(crate) fn blocked(world: &World, bounds: Aabb, lava: bool) -> bool {
                 let pos = IVec3::new(x, y, z);
                 if !world.is_resident(pos)
                     || (lava && is_lava(world.get_block(pos)))
-                    || world
-                        .collision_boxes(pos)
-                        .into_iter()
-                        .any(|b| b.intersects(bounds))
+                    || world.collision_boxes(pos).into_iter().any(|b| {
+                        b.intersects(bounds)
+                            && !support
+                                .map(Aabb::block)
+                                .is_some_and(|s| s.min == b.min && s.max == b.max)
+                    })
                 {
                     return true;
                 }

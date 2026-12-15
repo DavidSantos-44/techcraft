@@ -18,7 +18,7 @@ impl App {
         if !self.held_stack().is_some_and(|s| s.item == ITEM_MINECART && s.count == 1) {
             return false;
         }
-        let Some(hit) = raycast(&self.world, eye, dir, 5.0) else { return false; };
+        let Some(hit) = crate::raycast::raycast_rail(&self.world, eye, dir, 5.0) else { return false; };
         if hit.id != crate::block::RAIL || self.carts.place(&self.world, hit.block, self.player.yaw).is_none() {
             return false;
         }
@@ -78,8 +78,15 @@ impl App {
             let delta = pos - self.player.pos;
             if delta.dot(delta) > 5120.0 || !self.world.is_resident(pos.block_pos()) { continue; }
             let light = self.light_at(pos + Vec3::new(0.0, 0.62, 0.0));
+            let pitch = cart.visual_pitch();
             let mut part = |min: [f32; 3], max: [f32; 3], tint: [f32; 3]| {
-                push_box(out, pos, Vec3::new(min[0], min[1], min[2]), Vec3::new(max[0], max[1], max[2]), cart.record.yaw, iron, iron, tint, light);
+                let min = Vec3::new(min[0], min[1], min[2]);
+                let max = Vec3::new(max[0], max[1], max[2]);
+                if pitch == 0.0 {
+                    push_box(out, pos, min, max, cart.record.yaw, iron, iron, tint, light);
+                } else {
+                    push_box_rot(out, pos, min, max, cart.record.yaw, pitch, 0.0, iron, iron, tint, light);
+                }
             };
             part([-0.45, 0.08, -0.45], [0.45, 0.19, 0.45], [0.72, 0.74, 0.77]);
             part([-0.48, 0.16, -0.48], [-0.36, 0.55, 0.48], [0.86, 0.87, 0.91]);

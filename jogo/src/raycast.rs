@@ -101,6 +101,50 @@ pub fn raycast_collision(world: &World, origin: Vec3, dir: Vec3, max_dist: f32) 
     Some(hit)
 }
 
+/// Colocação sobre trilho: testa a lâmina real, inclusive os 1/16
+/// da rampa acima do voxel baixo. Não troca a mira geral de blocos.
+pub fn raycast_rail(world: &World, origin: Vec3, dir: Vec3, reach: f32) -> Option<RayHit> {
+    use crate::block::{facing_offset, rail_shape_at, RailShape, RAIL, RAIL_BASE_HEIGHT};
+    if !crate::vehicle::finite(origin) || !crate::vehicle::finite(dir) || !reach.is_finite() || reach <= 0.0 {
+        return None;
+    }
+    let reach = reach.min(6.0);
+    let obstruction = raycast_collision(world, origin, dir, reach).map_or(reach + 1e-5, |wall| wall.distance);
+    let mut chosen = None;
+    let mut hit = trace(world, origin, dir, reach, |cell, _, dir, entry, exit| {
+        if entry >= obstruction { return None; }
+        let mut nearest = None;
+        for y in [cell.y, cell.y - 1] {
+            let base = IVec3::new(cell.x, y, cell.z);
+            if world.get_block(base) != RAIL { continue; }
+            let shape = rail_shape_at(|[x,y,z]| world.get_block(IVec3::new(x,y,z)), [base.x,base.y,base.z]);
+            if y != cell.y && !matches!(shape, RailShape::Ascending(_)) { continue; }
+            let lx = origin.x - base.x as f32;
+            let lz = origin.z - base.z as f32;
+            let (sx, sz) = match shape {
+                RailShape::Ascending(high) => facing_offset(high),
+                _ => (0, 0),
+            };
+            let denom = dir.y - sx as f32 * dir.x - sz as f32 * dir.z;
+            if denom.abs() < 1e-7 { continue; }
+            let d = (base.y as f32 + RAIL_BASE_HEIGHT + shape.rise_at(lx,lz) - origin.y) / denom;
+            if d >= entry - 1e-6 && d <= exit + 1e-6 && d >= 0.0 && d < obstruction
+                && nearest.is_none_or(|(old,_)| d < old)
+            {
+                nearest = Some((d,base));
+            }
+        }
+        if let Some((distance, base)) = nearest {
+            chosen = Some(base);
+            Some(distance)
+        } else { None }
+    })?;
+    hit.block = chosen?;
+    hit.id = RAIL;
+    hit.normal = IVec3::new(0,1,0);
+    Some(hit)
+}
+
 fn trace(
     world: &World, origin: Vec3, dir: Vec3, max_dist: f32,
     mut hit_distance: impl FnMut(IVec3, BlockId, Vec3, f32, f32) -> Option<f32>,

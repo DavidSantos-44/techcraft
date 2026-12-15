@@ -74,7 +74,7 @@ fn termina_curva_na_perna_sul_e_nao_passa_parede_ou_rampa_inexistente() {
         w.set_block_quiet(at(7, z), RAIL);
     }
     w.set_block_quiet(at(7, 11), STONE); // trilho um bloco acima não é ligação
-    w.set_block_quiet(IVec3::new(7, 82, 11), RAIL);
+    w.set_block_quiet(IVec3::new(7, 83, 11), RAIL);
     let mut f = CartFleet::default();
     let id = f.place(&w, at(3, 6), east()).unwrap();
     assert!(f.board(&w, id, f.carts()[0].record.pos));
@@ -88,7 +88,7 @@ fn termina_curva_na_perna_sul_e_nao_passa_parede_ou_rampa_inexistente() {
     let yaw = f.carts()[0].record.yaw;
     assert!((yaw - std::f32::consts::PI).abs() < 0.0001, "{yaw:?}");
     w.set_block_quiet(at(7, 11), RAIL);
-    w.set_block_quiet(IVec3::new(7, 82, 11), AIR);
+    w.set_block_quiet(IVec3::new(7, 83, 11), AIR);
     w.set_block_quiet(at(7, 12), RAIL);
     ticks(&mut f, &w, 1., 45);
     assert!(f.carts()[0].record.pos.z > 11.5);
