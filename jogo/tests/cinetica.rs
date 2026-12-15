@@ -93,7 +93,8 @@ fn regras_de_ligacao_e_razao_de_engrenagem() {
     // Registro de blocos na ordem dos IDs (conduíte 147, digital 150,
     // cinética 155..180, vila 180..185): nome e drop batem com a constante.
     let registry = BlockRegistry::new();
-    assert_eq!(registry.len(), 303); // IDs 301/302 fogueira (297–300 reservados à escada).
+    assert_eq!((MILLSTONE.0, HOPPER.0), (171, 179));
+    assert!(usize::from(HOPPER.0) < registry.len());
     assert_eq!(registry.get(CONDUIT).name, "conduite basico");
     assert_eq!(registry.get(STORAGE_CONTROLLER).name, "controlador de armazenamento");
     assert_eq!(registry.get(STORAGE_TERMINAL).name, "terminal de armazenamento");

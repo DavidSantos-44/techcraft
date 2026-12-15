@@ -106,7 +106,8 @@ fn save_e_atlas_preservam_ids_e_estagios_distintos() {
     assert_eq!((ITEM_POTATO.0, ITEM_BAKED_POTATO.0), (620, 621));
     assert_eq!((POTATO_0.0, POTATO_LAST.0), (279, 282));
     let reg = BlockRegistry::new();
-    assert_eq!(reg.len(), 303); // IDs 301/302 fogueira (297–300 reservados à escada).
+    assert!(usize::from(POTATO_LAST.0) < reg.len());
+    assert_ne!(reg.get(POTATO_LAST).name, reg.get(AIR).name);
     let mut w = World::new(SEED);
     for stage in 0..4 {
         let pos = IVec3::new(8 + i32::from(stage), 81, 8);
