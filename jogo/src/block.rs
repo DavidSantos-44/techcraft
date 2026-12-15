@@ -364,6 +364,16 @@ pub const POWERED_RAIL_OFF: BlockId = BlockId(287);
 pub const POWERED_RAIL_ON: BlockId = BlockId(288);
 pub const DETECTOR_RAIL_OFF: BlockId = BlockId(289);
 pub const DETECTOR_RAIL_ON: BlockId = BlockId(290);
+pub const ACTIVATOR_RAIL_OFF: BlockId = BlockId(291);
+pub const ACTIVATOR_RAIL_ON: BlockId = BlockId(292);
+
+pub const fn activator_rail_state(id: BlockId) -> Option<bool> {
+    match id.0 {
+        291 => Some(false),
+        292 => Some(true),
+        _ => None,
+    }
+}
 
 pub const fn detector_rail_state(id: BlockId) -> Option<bool> {
     match id.0 {
@@ -383,6 +393,7 @@ pub const fn powered_rail_state(id: BlockId) -> Option<bool> {
 
 pub const fn is_rail(id: BlockId) -> bool {
     id.0 == RAIL.0 || powered_rail_state(id).is_some() || detector_rail_state(id).is_some()
+        || activator_rail_state(id).is_some()
 }
 
 /// Nível da água contida. Não é um bloco do solver de fluidos.
@@ -1442,7 +1453,7 @@ pub fn is_full_cube(id: BlockId) -> bool {
         | 199..=200 // cacto, arbusto seco
         | 209..=211 // placa de pressão, caldeirão
         | 285..=286 // caldeirão parcial
-        | 287..=290 // trilhos especiais
+        | 287..=292 // trilhos especiais
         | 214..=227 // grama alta, flor, culturas
         | 229       // crânio de wither
         | 243..=278 // cerca, muro, portão, alçapão, lanterna, trilho, bolo
@@ -2558,6 +2569,13 @@ impl BlockRegistry {
                 .hardness(0.7)
                 .tool(ToolKind::Pickaxe, 0)
                 .drop(it::ITEM_DETECTOR_RAIL, 1, 1));
+        }
+
+        for tile in [tex::TILE_ACTIVATOR_RAIL_OFF, tex::TILE_ACTIVATOR_RAIL_ON] {
+            add(custom("trilho ativador", [0.58, 0.46, 0.42], tile, false)
+                .hardness(0.7)
+                .tool(ToolKind::Pickaxe, 0)
+                .drop(it::ITEM_ACTIVATOR_RAIL, 1, 1));
         }
 
         r

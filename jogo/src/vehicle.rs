@@ -98,9 +98,25 @@ pub(crate) fn dismount(
     offsets: &[f32],
     allow_water: impl Fn(Vec3) -> bool,
 ) -> Option<Vec3> {
+    dismount_toward(
+        world,
+        center,
+        offsets,
+        [(1.2, 0.), (-1.2, 0.), (0., 1.2), (0., -1.2)],
+        allow_water,
+    )
+}
+
+pub(crate) fn dismount_toward(
+    world: &World,
+    center: Vec3,
+    offsets: &[f32],
+    directions: [(f32, f32); 4],
+    allow_water: impl Fn(Vec3) -> bool,
+) -> Option<Vec3> {
     let mut water = None;
     for &dy in offsets {
-        for (dx, dz) in [(1.2, 0.), (-1.2, 0.), (0., 1.2), (0., -1.2)] {
+        for (dx, dz) in directions {
             let test = center + Vec3::new(dx, dy, dz);
             let aabb = player_box(test);
             let path_from = center + Vec3::new(0., dy.max(0.), 0.);

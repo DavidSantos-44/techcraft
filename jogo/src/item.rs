@@ -342,6 +342,7 @@ pub const ITEM_SHIELD: ItemId = ItemId(628);
 pub const ITEM_MINECART: ItemId = ItemId(629);
 pub const ITEM_POWERED_RAIL: ItemId = ItemId(630);
 pub const ITEM_DETECTOR_RAIL: ItemId = ItemId(631);
+pub const ITEM_ACTIVATOR_RAIL: ItemId = ItemId(632);
 pub const ITEM_COMPASS: ItemId = ItemId(626);
 pub const BOW_MAX_DURABILITY: u16 = 384;
 pub const SHIELD_MAX_DURABILITY: u16 = 336;
@@ -554,6 +555,10 @@ impl ItemRegistry {
         add(ItemDef {
             places: Some(crate::block::DETECTOR_RAIL_OFF),
             ..material(ITEM_DETECTOR_RAIL, "trilho detector", [0.59,0.51,0.47], tex::TILE_DETECTOR_RAIL_OFF)
+        });
+        add(ItemDef {
+            places: Some(crate::block::ACTIVATOR_RAIL_OFF),
+            ..material(ITEM_ACTIVATOR_RAIL, "trilho ativador", [0.58,0.46,0.42], tex::TILE_ACTIVATOR_RAIL_OFF)
         });
         add(material(ITEM_COMPASS, "bussola", [0.72, 0.72, 0.77], tex::TILE_COMPASS_FIRST));
         add(material(ITEM_BOWL, "tigela", [0.55, 0.34, 0.20], tex::TILE_BOWL));

@@ -1,8 +1,8 @@
 //! Carrinho comum: segue trilhos horizontais com as mesmas curvas da malha.
 use crate::{
     block::{
-        detector_rail_state, facing_offset, is_full_cube, is_rail, powered_rail_state,
-        rail_connection, rail_shape_at, RailShape, RAIL_BASE_HEIGHT,
+        activator_rail_state, detector_rail_state, facing_offset, is_full_cube, is_rail,
+        powered_rail_state, rail_connection, rail_shape_at, RailShape, RAIL_BASE_HEIGHT,
     },
     chunk::WORLD_HEIGHT,
     math::{Aabb, IVec3, Vec3},
@@ -27,6 +27,7 @@ const LENGTH_CURVE: f32 = std::f32::consts::FRAC_PI_4;
 const MAX_STEP: f32 = 0.020;
 const MAX_SPEED: f32 = 5.5;
 const MARGIN: f32 = 0.0005;
+const CART_DISMOUNT_OFFSETS: &[f32] = &[0., -0.20, 0.60, 0.85];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CartRecord {
@@ -61,6 +62,7 @@ struct RailLane {
     sides: [u8; 2],
     shape: RailShape,
     detector: bool,
+    activator: bool,
 }
 
 impl RailLane {
@@ -78,6 +80,7 @@ impl RailLane {
             sides: shape.sides(),
             shape,
             detector: detector_rail_state(block).is_some(),
+            activator: activator_rail_state(block).is_some(),
         })
     }
     fn support(self) -> Option<IVec3> {
@@ -99,12 +102,14 @@ impl RailLane {
         )?;
         let sides = shape.sides();
         let entering = if sides[0] == opposite(side) { 0 } else { 1 };
+        let id = world.get_block(IVec3::new(x, y, z));
         Some((
             Self {
                 cell: IVec3::new(x, y, z),
                 sides,
                 shape,
-                detector: detector_rail_state(world.get_block(IVec3::new(x, y, z))).is_some(),
+                detector: detector_rail_state(id).is_some(),
+                activator: activator_rail_state(id).is_some(),
             },
             entering,
         ))
@@ -211,6 +216,8 @@ pub struct CartFleet {
     ridden: Option<CartId>,
     last_id: CartId,
     detector_events: Vec<DetectorContact>,
+    activator_latch: Option<IVec3>,
+    safe_ejection: Option<Vec3>,
 }
 
 impl CartFleet {
@@ -249,7 +256,8 @@ impl CartFleet {
             })
             .collect();
         self.last_id = rows.iter().map(|r| r.id).max().unwrap_or(0);
-        self.ridden = None;
+        self.detach();
+        self.safe_ejection = None;
         true
     }
     pub fn place(&mut self, world: &World, cell: IVec3, yaw: f32) -> Option<CartId> {
@@ -325,20 +333,25 @@ impl CartFleet {
             return false;
         }
         self.ridden = Some(id);
+        self.activator_latch = None;
         true
     }
     pub fn disembark(&mut self, world: &World) -> Option<Vec3> {
-        let pos = vehicle::dismount(
-            world,
-            self.rider_position()?,
-            &[0., -0.20, 0.60, 0.85],
-            |_| false,
-        )?;
+        let pos = vehicle::dismount(world, self.rider_position()?, CART_DISMOUNT_OFFSETS, |_| {
+            false
+        })?;
         self.detach();
         Some(pos)
     }
     pub fn detach(&mut self) {
         self.ridden = None;
+        self.activator_latch = None;
+    }
+
+    /// Posição já validada pelo mesmo desembarque usado pelo Control.
+    /// A casca recolhe exatamente uma vez, antes de aplicar o assento.
+    pub fn take_safe_ejection(&mut self) -> Option<Vec3> {
+        self.safe_ejection.take()
     }
     pub fn remove(&mut self, id: CartId) -> Option<CartRecord> {
         if self.ridden == Some(id) {
@@ -418,7 +431,7 @@ impl CartFleet {
         };
         for i in 0..self.carts.len() {
             let mut cart = self.carts[i];
-            let occupied = self.ridden == Some(cart.record.id);
+            let mut occupied = self.ridden == Some(cart.record.id);
             if !occupied && cart.speed == 0.0 {
                 let tilted = cart
                     .lane
@@ -445,6 +458,17 @@ impl CartFleet {
                     .any(|(j, c)| i != j && hull(p).intersects(hull(c.record.pos)))
             };
             for _ in 0..steps {
+                if occupied
+                    && try_activate(
+                        world,
+                        &cart,
+                        &mut self.activator_latch,
+                        &mut self.safe_ejection,
+                    )
+                {
+                    self.ridden = None;
+                    occupied = false;
+                }
                 step(
                     world,
                     &mut cart,
@@ -455,10 +479,60 @@ impl CartFleet {
                 );
                 let next = cart.lane.filter(|lane| lane.detector).map(|lane| lane.cell);
                 change_detector(&mut cart, next, &mut self.detector_events);
+                if occupied
+                    && try_activate(
+                        world,
+                        &cart,
+                        &mut self.activator_latch,
+                        &mut self.safe_ejection,
+                    )
+                {
+                    self.ridden = None;
+                    occupied = false;
+                }
             }
             self.carts[i] = cart;
         }
     }
+}
+
+fn try_activate(
+    world: &World,
+    cart: &Cart,
+    latch: &mut Option<IVec3>,
+    out: &mut Option<Vec3>,
+) -> bool {
+    let active = cart
+        .lane
+        .filter(|rail| {
+            rail.activator && activator_rail_state(world.get_block(rail.cell)) == Some(true)
+        })
+        .map(|rail| rail.cell);
+    if active == *latch {
+        return false;
+    }
+    *latch = active;
+    if active.is_none() {
+        return false;
+    }
+    let x_first = [(1.2, 0.), (-1.2, 0.), (0., 1.2), (0., -1.2)];
+    let z_first = [(0., 1.2), (0., -1.2), (1.2, 0.), (-1.2, 0.)];
+    let dirs = if cart.lane.is_some_and(|l| l.sides[0] < 2) {
+        x_first
+    } else {
+        z_first
+    };
+    let Some(pos) = vehicle::dismount_toward(
+        world,
+        seat(cart.record.pos),
+        CART_DISMOUNT_OFFSETS,
+        dirs,
+        |_| false,
+    ) else {
+        return false;
+    };
+    *out = Some(pos);
+    true
 }
 
 fn locate_lane(world: &World, cart: &Cart) -> Option<RailLane> {
