@@ -7,7 +7,7 @@ pub struct Experience {
     pub level: u32,
     /// Pontos já dentro do nível atual.
     pub points: u32,
-    /// Total acumulado (para a morte dropar uma parte, como no clássico).
+    /// Total acumulado exibido/gravado; o XP da morte depende só do nível.
     pub total: u32,
 }
 
@@ -68,10 +68,10 @@ impl Experience {
         self.points as f32 / xp_to_next(self.level) as f32
     }
 
-    /// Morte: devolve os pontos que caem como orbes (teto clássico de
-    /// 100) e zera o progresso.
+    /// Morte em Survival: até sete pontos por nível, com teto de
+    /// 100. O progresso fracionário não aumenta os orbes e é zerado.
     pub fn die(&mut self) -> u32 {
-        let dropped = self.total.min(100);
+        let dropped = self.level.saturating_mul(7).min(100);
         *self = Self::default();
         dropped
     }
