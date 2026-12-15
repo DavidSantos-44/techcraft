@@ -1276,6 +1276,22 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                     }
                     continue;
                 }
+                if let Some(state)=crate::block::comparator_state(id) {
+                    let cell=[ox+x,y,oz+z];
+                    for (min,max) in boxes {
+                        push_shape_box(&mut mesh,registry,id,cell,min,max,light,[32;3],get);
+                    }
+                    let (dx,dz)=facing_offset(state.facing);
+                    for (along,cross,on) in [(0.29,0.,state.subtract),(-0.29,-0.22,state.output>0),(-0.29,0.22,state.output>0)] {
+                        let px=0.5+dx as f32*along+dz as f32*cross;
+                        let pz=0.5+dz as f32*along-dx as f32*cross;
+                        let (torch,tint)=if on {(crate::block::REDSTONE_TORCH_ON,[32;3])}
+                            else {(crate::block::REDSTONE_TORCH_OFF,[17,13,13])};
+                        push_shape_box(&mut mesh,registry,torch,cell,[px-0.055,0.125,pz-0.055],
+                            [px+0.055,0.36,pz+0.055],light,tint,get);
+                    }
+                    continue;
+                }
                 if let Some(repeater) = crate::block::repeater_state(id) {
                     let cell = [ox + x, y, oz + z];
                     for (min,max) in boxes {
@@ -1372,7 +1388,7 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
 /// visual? Fio, tocha/alavanca/botão/lâmpada/pistão — componentes
 /// que o fio alimenta ou de quem recebe sinal.
 fn wire_connects(id: BlockId) -> bool {
-    wire_power(id).is_some()
+    wire_power(id).is_some() || crate::block::comparator_state(id).is_some()
         || matches!(
             id,
             crate::block::REDSTONE_TORCH_ON

@@ -27,6 +27,9 @@ use crate::block::{
 };
 use crate::chunk::{ChunkPos, CHUNK_SIZE, SECTIONS_PER_CHUNK, SECTION_HEIGHT};
 use crate::math::IVec3;
+use crate::furnace::FurnaceState;
+use crate::item::ItemRegistry;
+use crate::block::{comparator_block,comparator_state,ComparatorState,COMPARATOR_FIRST,COMPARATOR_LAST,FURNACE};
 use crate::minecart::DetectorContact;
 use crate::world::World;
 
@@ -56,18 +59,49 @@ pub fn is_source_on(id: BlockId) -> bool {
         || id == crate::block::DETECTOR_RAIL_ON
 }
 
-// Não promova repetidor a fonte omnidirecional: ele só emite na saída.
-fn repeater_outputs_to(id: BlockId, source: IVec3, target: IVec3) -> bool {
-    let Some(state) = repeater_state(id) else { return false; };
-    let (dx, dz) = facing_offset(state.facing);
-    state.powered && source.y == target.y && source.x + dx == target.x && source.z + dz == target.z
+type ComparatorContext<'a> = Option<(&'a HashMap<IVec3,FurnaceState>, &'a ItemRegistry)>;
+
+// Diodos só emitem na frente. O analógico nunca é elevado para 15
+// pela abstração comum; reforçar potência é próprio do repetidor.
+fn diode_output_to(id: BlockId, source: IVec3, target: IVec3) -> u8 {
+    if source.y != target.y || !(COMPARATOR_FIRST.0..=COMPARATOR_LAST.0).contains(&id.0)
+        && !(REPEATER_FIRST.0..=crate::block::REPEATER_LAST.0).contains(&id.0)
+    { return 0; }
+    let (facing,signal)=if let Some(state)=repeater_state(id) {
+        (state.facing,if state.powered {15}else{0})
+    } else if let Some(state)=comparator_state(id) {
+        (state.facing,state.output)
+    } else {return 0;};
+    let (dx,dz)=facing_offset(facing);
+    if source.x+dx==target.x && source.z+dz==target.z {signal}else{0}
+}
+
+pub fn comparator_evaluate(rear:u8,left:u8,right:u8,subtract:bool)->u8 {
+    let side=left.max(right);
+    if subtract {rear.saturating_sub(side)} else if rear>=side {rear}else{0}
+}
+
+fn comparator_target(world:&World,pos:IVec3,state:ComparatorState,ctx:ComparatorContext<'_>)->u8 {
+    let (dx,dz)=facing_offset(state.facing);
+    let rear=IVec3::new(pos.x-dx,pos.y,pos.z-dz);
+    let id=world.get_block(rear);
+    let rear_power=if id==FURNACE {
+        ctx.and_then(|(furnaces,items)| furnaces.get(&rear).map(|f|f.analog_signal(items))).unwrap_or(0)
+    } else if is_source_on(id) {15} else if conductor(world,id) {solid_power(world,rear,true)}
+    else {wire_power(id).unwrap_or_else(||diode_output_to(id,rear,pos))};
+    let lateral=|side| {
+        let p=IVec3::new(pos.x+side*dz,pos.y,pos.z-side*dx);
+        let id=world.get_block(p);
+        wire_power(id).unwrap_or_else(||diode_output_to(id,p,pos))
+    };
+    comparator_evaluate(rear_power,lateral(-1),lateral(1),state.subtract)
 }
 
 fn repeater_input(world: &World, pos: IVec3, state: RepeaterState) -> bool {
     let (dx, dz) = facing_offset(state.facing);
     let source = IVec3::new(pos.x - dx, pos.y, pos.z - dz);
     let id = world.get_block(source);
-    is_source_on(id) || wire_power(id).unwrap_or(0) > 0 || repeater_outputs_to(id, source, pos)
+    is_source_on(id) || wire_power(id).unwrap_or(0) > 0 || diode_output_to(id, source, pos) > 0
         || conductor(world, id) && solid_power(world, source, true) > 0
 }
 
@@ -78,7 +112,7 @@ pub fn repeater_locked_at(get: impl Fn(IVec3) -> BlockId, pos: IVec3) -> bool {
     [-1, 1].into_iter().any(|side| {
         let source = IVec3::new(pos.x + side * dz, pos.y, pos.z - side * dx);
         // Pó/alavanca na lateral não são sinais de bloqueio.
-        repeater_outputs_to(get(source), source, pos)
+        diode_output_to(get(source), source, pos) > 0
     })
 }
 
@@ -96,6 +130,9 @@ fn connected_wire_side(world: &World, pos: IVec3, facing: u8) -> bool {
     let id = world.get_block(IVec3::new(pos.x + dx, pos.y, pos.z + dz));
     if let Some(rep) = repeater_state(id) {
         return rep.facing / 2 == facing / 2;
+    }
+    if let Some(comp)=comparator_state(id) {
+        return comp.facing / 2 == facing / 2;
     }
     is_wire(id) || matches!(id, LEVER_OFF | LEVER_ON | BUTTON_OFF | BUTTON_ON |
         REDSTONE_TORCH_ON | crate::block::REDSTONE_TORCH_OFF)
@@ -122,7 +159,8 @@ fn solid_power(world: &World, pos: IVec3, allow_weak: bool) -> u8 {
         if dy != 0 && (!allow_weak || dy < 0) { continue; }
         let n = IVec3::new(pos.x + dx, pos.y + dy, pos.z + dz);
         let id = world.get_block(n);
-        if repeater_outputs_to(id, n, pos) { return 15; }
+        best=best.max(diode_output_to(id,n,pos));
+        if best==15 {return 15;}
         if allow_weak {
             if let Some(power) = wire_power(id).filter(|&power| power > best) {
                 if wire_feeds_conductor(world, n, pos) {
@@ -135,7 +173,7 @@ fn solid_power(world: &World, pos: IVec3, allow_weak: bool) -> u8 {
 }
 
 fn can_read_redstone(id: BlockId) -> bool {
-    is_wire(id) || repeater_state(id).is_some() || powered_rail_state(id).is_some()
+    is_wire(id) || repeater_state(id).is_some() || comparator_state(id).is_some() || powered_rail_state(id).is_some()
         || activator_rail_state(id).is_some() || piston_info(id).is_some()
         || matches!(id, REDSTONE_LAMP_OFF | REDSTONE_LAMP_ON)
 }
@@ -147,9 +185,9 @@ pub fn power_at(world: &World, pos: IVec3) -> u8 {
     for (dx, dy, dz) in NEIGHBORS {
         let n = IVec3::new(pos.x + dx, pos.y + dy, pos.z + dz);
         let id = world.get_block(n);
-        if is_source_on(id) || repeater_outputs_to(id, n, pos) {
-            return 15;
-        }
+        if is_source_on(id) {return 15;}
+        best=best.max(diode_output_to(id,n,pos));
+        if best==15 {return 15;}
         if let Some(p) = wire_power(id) {
             best = best.max(p);
         } else if conductor(world, id) {
@@ -199,13 +237,14 @@ fn wire_target_power(world: &World, pos: IVec3) -> u8 {
     for (dx, dy, dz) in NEIGHBORS {
         let n = IVec3::new(pos.x + dx, pos.y + dy, pos.z + dz);
         let id = world.get_block(n);
-        if is_source_on(id) || repeater_outputs_to(id, n, pos) {
-            return 15;
-        }
+        if is_source_on(id) {return 15;}
+        best=best.max(diode_output_to(id,n,pos));
+        if best==15 {return 15;}
         if let Some(p) = wire_power(id) {
             best = best.max(p.saturating_sub(1));
-        } else if conductor(world, id) && solid_power(world, n, false) > 0 {
-            return 15;
+        } else if conductor(world,id) {
+            best=best.max(solid_power(world,n,false));
+            if best==15 {return 15;}
         }
     }
     // Degrau: fio um bloco acima/abaixo e um para o lado propaga igual,
@@ -412,11 +451,15 @@ impl Redstone {
         for section in 0..SECTIONS_PER_CHUNK {
             let summary = chunk.section_summary(section);
             let repeaters = 0xffff_ffffu64 << (REPEATER_FIRST.0 % 64);
+            let comparator_present=summary.id_mask[5] & (!0u64 << (COMPARATOR_FIRST.0%64))!=0
+                || summary.id_mask[6]!=0
+                || summary.id_mask[7] & ((1u64<<((COMPARATOR_LAST.0%64)+1))-1)!=0;
             let wires_and_devices = ((1u64 << 16) - 1) << (crate::block::REDSTONE_WIRE.0 % 64)
                 | ((1u64 << 14) - 1) << (REDSTONE_LAMP_OFF.0 % 64);
             if summary.id_mask[POWERED_RAIL_OFF.0 as usize / 64] & mask == 0
                 && summary.id_mask[REPEATER_FIRST.0 as usize / 64] & repeaters == 0
                 && summary.id_mask[crate::block::REDSTONE_WIRE.0 as usize / 64] & wires_and_devices == 0
+                && !comparator_present
             {
                 continue;
             }
@@ -557,12 +600,12 @@ impl Redstone {
         }
     }
 
-    fn queue_repeater(&mut self, pos: IVec3, id: BlockId, state: RepeaterState) {
+    fn queue_diode(&mut self, pos: IVec3, id: BlockId, delay: u8) {
         if self.repeater_timers.get(&pos).is_some_and(|&(_, pending)| pending == id) {
             return;
         }
         self.cancel_repeater(pos);
-        let at = (self.repeater_clock * 1_000_000.0).round() as u64 + u64::from(state.delay) * 100_000;
+        let at = (self.repeater_clock * 1_000_000.0).round() as u64 + u64::from(delay) * 100_000;
         self.repeater_timers.insert(pos, (at, id));
         self.repeater_deadlines.insert((at, pos.x, pos.y, pos.z));
     }
@@ -575,7 +618,28 @@ impl Redstone {
         true
     }
 
-    fn tick_repeaters(&mut self, world: &mut World, dt: f32, changed: &mut Vec<IVec3>) -> usize {
+    pub fn cycle_comparator(&mut self,world:&mut World,pos:IVec3)->bool {
+        let Some(state)=comparator_state(world.get_block(pos)) else {return false;};
+        self.cancel_repeater(pos);
+        world.set_block_quiet(pos,comparator_block(state.facing,!state.subtract,state.output));
+        self.notify(pos);
+        true
+    }
+
+    /// Evento pós-commit do forno. Só observa os quatro vizinhos que
+    /// realmente leem esta face; não enfileira os fios do entorno.
+    pub fn notify_furnace_inventory(&mut self,world:&World,source:IVec3) {
+        for facing in 0..4u8 {
+            let (dx,dz)=facing_offset(facing);
+            let p=IVec3::new(source.x+dx,source.y,source.z+dz);
+            if comparator_state(world.get_block(p)).is_some_and(|state|state.facing==facing) {
+                self.enqueue(p);
+            }
+        }
+    }
+
+    fn tick_repeaters(&mut self, world: &mut World, dt: f32, changed: &mut Vec<IVec3>,
+        ctx:ComparatorContext<'_>) -> usize {
         if self.repeater_deadlines.is_empty() {
             self.repeater_clock = 0.0;
             return 0;
@@ -597,7 +661,16 @@ impl Redstone {
             if !world.is_resident(pos) || id != expected || repeater_locked(world, pos) {
                 continue;
             }
-            let state = repeater_state(id).expect("timer armazena apenas repetidores");
+            if let Some(state)=comparator_state(id) {
+                let target=comparator_target(world,pos,state,ctx);
+                if target!=state.output {
+                    world.set_block_quiet(pos,comparator_block(state.facing,state.subtract,target));
+                    changed.push(pos);
+                    self.notify(pos);
+                }
+                continue;
+            }
+            let Some(state)=repeater_state(id) else {continue;};
             // Uma borda de subida que já disparou o atraso produz um pulso
             // mesmo se a entrada baixou; uma queda se cancela se a entrada
             // voltou a subir antes de vencer.
@@ -639,10 +712,18 @@ impl Redstone {
     /// atualizações da fila. Devolve as posições que mudaram de bloco
     /// (para a casca pedir remesh localizado).
     pub fn tick(&mut self, world: &mut World, dt: f32) -> Vec<IVec3> {
+        self.tick_inner(world,dt,None)
+    }
+    pub fn tick_for_furnaces(&mut self,world:&mut World,dt:f32,
+        furnaces:&HashMap<IVec3,FurnaceState>,items:&ItemRegistry)->Vec<IVec3>
+    {
+        self.tick_inner(world,dt,Some((furnaces,items)))
+    }
+    fn tick_inner(&mut self,world:&mut World,dt:f32,ctx:ComparatorContext<'_>)->Vec<IVec3> {
         let mut changed = Vec::new();
         self.piston_edits.clear();
         self.tick_detector_timers(world, dt, &mut changed);
-        let repeater_work = self.tick_repeaters(world, dt, &mut changed);
+        let repeater_work = self.tick_repeaters(world, dt, &mut changed,ctx);
         // Botões vencidos desligam.
         let expired: Vec<IVec3> = self
             .button_timers
@@ -672,7 +753,7 @@ impl Redstone {
             };
             self.queued.remove(&pos);
             budget -= 1;
-            if self.update_position(world, pos, &mut changed) {
+            if self.update_position(world, pos, &mut changed,ctx) {
                 // Mudou: os vizinhos precisam recalcular.
                 self.notify(pos);
             }
@@ -733,7 +814,8 @@ impl Redstone {
     }
 
     /// Recalcula uma posição. True se algum bloco mudou.
-    fn update_position(&mut self, world: &mut World, pos: IVec3, changed: &mut Vec<IVec3>) -> bool {
+    fn update_position(&mut self, world: &mut World, pos: IVec3, changed: &mut Vec<IVec3>,
+        ctx:ComparatorContext<'_>) -> bool {
         let id = world.get_block(pos);
         if !self.piston_blocked.is_empty() && piston_info(id).is_none() {
             self.clear_piston_watch(pos);
@@ -742,8 +824,13 @@ impl Redstone {
             if repeater_locked(world, pos) {
                 self.cancel_repeater(pos);
             } else if state.powered != repeater_input(world, pos, state) {
-                self.queue_repeater(pos, id, state);
+                self.queue_diode(pos,id,state.delay);
             }
+            return false;
+        }
+        if let Some(state)=comparator_state(id) {
+            if comparator_target(world,pos,state,ctx)!=state.output {self.queue_diode(pos,id,1);}
+            else {self.cancel_repeater(pos);}
             return false;
         }
         if !self.repeater_timers.is_empty() {
