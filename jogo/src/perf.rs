@@ -670,3 +670,21 @@ impl DebugInfo {
         lines
     }
 }
+
+/// A coluna de bioma do observador é consultada separadamente pelo
+/// clima, HUD, partículas e render. Memoriza a resposta exata até
+/// mover uma coluna; não altera clima, iluminação ou resolução.
+#[derive(Default)]
+pub struct ViewBiomeCache {
+    last: Option<(u64, i32, i32, crate::biome::Biome)>,
+}
+impl ViewBiomeCache {
+    pub fn query(&mut self, seed: u64, x: i32, z: i32) -> crate::biome::Biome {
+        if let Some((s,bx,bz,b))=self.last {
+            if (s,bx,bz)==(seed,x,z) {return b}
+        }
+        let b=crate::biome::biome_at(seed,x,z);
+        self.last=Some((seed,x,z,b));
+        b
+    }
+}
