@@ -1993,6 +1993,7 @@ fn sheet_specs() -> Vec<(crate::mob_model::EntitySheet, &'static str, &'static [
         (S::Ghast, "entity/ghast/ghast", &[]),
         (S::WitherSkeleton, "entity/skeleton/wither_skeleton", &[]),
         (S::Skeleton, "entity/skeleton/skeleton", &[]),
+        (S::Creeper, "entity/creeper/creeper", &[]),
         // Chefes: dragão com a folha de olhos composta por cima;
         // wither nas três variantes clássicas (mesmo layout).
         (S::Dragon, "entity/enderdragon/dragon", &["entity/enderdragon/dragon_eyes"]),

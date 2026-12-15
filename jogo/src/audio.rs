@@ -211,6 +211,7 @@ pub enum MobVoice {
     Ghast,
     WitherSkeleton,
     Skeleton,
+    Creeper,
     /// Porco-zumbi do jogo = piglin zumbificado do vanilla.
     ZombifiedPiglin,
     Cow,
@@ -219,7 +220,7 @@ pub enum MobVoice {
 
 impl MobVoice {
     /// Todas as espécies com voz própria (cobertura/log/teste).
-    pub const ALL: [MobVoice; 15] = [
+    pub const ALL: [MobVoice; 16] = [
         MobVoice::Pig,
         MobVoice::Sheep,
         MobVoice::Rabbit,
@@ -232,6 +233,7 @@ impl MobVoice {
         MobVoice::Ghast,
         MobVoice::WitherSkeleton,
         MobVoice::Skeleton,
+        MobVoice::Creeper,
         MobVoice::ZombifiedPiglin,
         MobVoice::Cow,
         MobVoice::Chicken,
@@ -253,6 +255,7 @@ impl MobVoice {
             MobVoice::Ghast => "ghast",
             MobVoice::WitherSkeleton => "esqueleto wither",
             MobVoice::Skeleton => "esqueleto",
+            MobVoice::Creeper => "creeper",
             MobVoice::ZombifiedPiglin => "piglin zumbificado",
         }
     }
@@ -268,6 +271,7 @@ impl MobVoice {
                 | MobVoice::Ghast
                 | MobVoice::WitherSkeleton
                 | MobVoice::Skeleton
+                | MobVoice::Creeper
                 | MobVoice::ZombifiedPiglin
         )
     }
@@ -306,6 +310,7 @@ pub enum Sound {
     /// Rugido do chefe / morte do chefe (grave e longo).
     Boss,
     Explosion,
+    CreeperFuse,
 }
 
 // ---------------------------------------------------------------------
@@ -585,6 +590,7 @@ pub fn synth(sound: Sound, sample_rate: u32, seed: u64) -> Vec<f32> {
                 MobVoice::Ghast => (620.0, 380.0, 0.80),
                 MobVoice::WitherSkeleton => (260.0, 190.0, 0.40),
                 MobVoice::Skeleton => (480.0, 360.0, 0.26),
+                MobVoice::Creeper => (175.0, 90.0, 0.30),
                 MobVoice::ZombifiedPiglin => (200.0, 140.0, 0.45),
             };
             let mut out = s.buffer(secs);
@@ -606,6 +612,12 @@ pub fn synth(sound: Sound, sample_rate: u32, seed: u64) -> Vec<f32> {
             s.tone(&mut out, 0.0, 1.7, 82.0, 55.0, 0.60, 2.4);
             s.tone(&mut out, 0.0, 1.7, 123.0, 82.0, 0.30, 2.8);
             s.noise_burst(&mut out, 0.0, 1.6, 0.05, 0.42, 2.6);
+            out
+        }
+        Sound::CreeperFuse => {
+            let mut out = s.buffer(0.7);
+            s.noise_burst(&mut out, 0.0, 0.67, 0.76, 0.39, 1.0);
+            s.tone(&mut out, 0.0, 0.13, 430.0, 320.0, 0.12, 2.0);
             out
         }
         Sound::Explosion => {

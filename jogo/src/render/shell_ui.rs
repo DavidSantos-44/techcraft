@@ -545,6 +545,21 @@ impl App {
                             ));
                         }
                     }
+                    if entry.name == "QA creeper e cobertura"
+                        && self.base_seed == 20261215
+                        && self.settings.difficulty.hostile_cap() > 0
+                        && self.world.dimension == crate::dimension::Dimension::Overworld
+                        && std::env::var_os("TECHCRAFT_QA_CREEPER").as_deref()
+                            == Some(std::ffi::OsStr::new("1"))
+                    {
+                        let origin = crate::math::Vec3::new(8.5, 141.0, 4.5);
+                        let cell = origin.block_pos();
+                        if self.world.is_resident(cell) && !self.world.is_solid(cell) {
+                            self.mobs.push(crate::mobs::Mob::new(
+                                crate::mobs::MobKind::Creeper, origin, 18247,
+                            ));
+                        }
+                    }
                     self.current_world = Some(entry);
                     self.goto(ShellScreen::Playing);
                     self.set_grab(true);

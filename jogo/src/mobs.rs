@@ -51,6 +51,7 @@ pub enum MobKind {
     /// de pedra; golpe aplica murcha e o crânio é drop raro.
     WitherSkeleton,
     Skeleton,
+    Creeper,
     /// Vaca passiva do princípio, distinta do ecossistema experimental.
     Cow,
     /// Galinha do jogo-base (não derivada do ecossistema experimental).
@@ -187,8 +188,7 @@ pub fn mob_def(kind: MobKind) -> MobDef {
             burns_in_day: true,
             xp: (5, 5),
             drop: (ITEM_ROTTEN_FLESH, 0, 2),
-            // Sem creeper ainda: pólvora rara do zumbi alimenta a TNT.
-            extra_drop: Some((crate::item::ITEM_GUNPOWDER, 0, 1)),
+            extra_drop: None,
         },
         MobKind::Villager => MobDef {
             kind,
@@ -330,6 +330,15 @@ pub fn mob_def(kind: MobKind) -> MobDef {
             // Pé raro: sorteio especial em death_loot_all (10%).
             extra_drop: Some((crate::item::ITEM_RABBIT_FOOT, 1, 1)),
         },
+        MobKind::Creeper => MobDef {
+            kind, name: "creeper", max_health: 20.0, speed: 2.45,
+            half_width: 0.30, height: 1.70, hostile: true, neutral: false,
+            home: Dimension::Overworld, damage: 0.0, attack_range: 0.0,
+            attack_cooldown_secs: 0.0, aggro_range: 16.0,
+            burns_in_day: false, xp: (5, 5),
+            drop: (crate::item::ITEM_GUNPOWDER, 0, 2),
+            extra_drop: None,
+        },
         MobKind::Skeleton => MobDef {
             kind, name: "esqueleto", max_health: 20.0, speed: 2.5,
             half_width: 0.30, height: 2.0, hostile: true, neutral: false,
@@ -458,6 +467,7 @@ pub struct Mob {
     pub teleport_cooldown: f32,
     /// Cooldown do tiro do blaze.
     pub shoot_cooldown: f32,
+    creeper_fuse_secs: f32,
     /// Efeitos de poção ativos (arremessável atinge mob também).
     pub effects: EffectSet,
     /// ID do registro ecológico quando este mob é projeção do
@@ -492,9 +502,19 @@ impl Mob {
             home_center: None,
             teleport_cooldown: 0.0,
             shoot_cooldown: 1.5,
+            creeper_fuse_secs: 0.0,
             effects: EffectSet::new(),
             eco_id: None,
             rng: seed | 1,
+        }
+    }
+
+    /// Sinal visual normalizado para a casca. Zero quando desarmado.
+    pub fn creeper_fuse_progress(&self) -> f32 {
+        if self.kind == MobKind::Creeper {
+            (self.creeper_fuse_secs / CREEPER_FUSE_SECS).clamp(0.0, 1.0)
+        } else {
+            0.0
         }
     }
 
@@ -701,6 +721,35 @@ pub struct MobOutcome {
     pub projectiles: Vec<Projectile>,
     /// Segundos de murcha para aplicar no jogador (esqueleto wither).
     pub player_wither_secs: f32,
+    /// Cada posição emite o som curto apenas ao acender.
+    pub creeper_ignited: Vec<Vec3>,
+    /// Centro da explosão voxel: a casca usa o sistema de blocos existente.
+    /// O mob já foi removido, sem evento de morte nem drop.
+    pub creeper_explosions: Vec<Vec3>,
+}
+
+pub const CREEPER_FUSE_SECS: f32 = 1.5;
+pub const CREEPER_BLAST_RADIUS: i32 = 3;
+pub const CREEPER_DAMAGE_REACH: f32 = 6.0;
+const CREEPER_START_RANGE: f32 = 3.0;
+const CREEPER_KEEP_RANGE: f32 = 5.0;
+
+fn voxel_los(world: &World, from: Vec3, to: Vec3) -> bool {
+    let ray = to - from;
+    crate::raycast::raycast_solid(world, from, ray, ray.length()).is_none()
+}
+
+/// Fração das amostras verticais do jogador atingidas. A casca mede em
+/// geometria intacta, antes de pedir a edição de blocos ao motor voxel.
+pub fn creeper_blast_exposure(world: &World, center: Vec3, feet: Vec3) -> f32 {
+    let mid = feet + Vec3::new(0.0, 0.9, 0.0);
+    if (mid - center).length() > CREEPER_DAMAGE_REACH {
+        return 0.0;
+    }
+    let count = [0.25, 0.90, 1.55].into_iter()
+        .filter(|&height| voxel_los(world, center, feet + Vec3::new(0.0, height, 0.0)))
+        .count();
+    count as f32 / 3.0
 }
 
 /// Olhar nos olhos do enderman agride (clássico contido): se o olhar do
@@ -1075,6 +1124,26 @@ pub fn update_mobs_weather_with_food(
             return false; // longe demais: despawn sem drop
         }
 
+        if mob.kind == MobKind::Creeper {
+            let primed = mob.creeper_fuse_secs > 0.0;
+            let reach = if primed { CREEPER_KEEP_RANGE } else { CREEPER_START_RANGE };
+            let center = mob.pos + Vec3::new(0.0, 0.85, 0.0);
+            let visible = player_targetable && dist_player <= reach
+                && voxel_los(world, center, player_pos + Vec3::new(0.0, 0.9, 0.0));
+            if !visible {
+                mob.creeper_fuse_secs = 0.0;
+            } else if dt > 0.0 {
+                if !primed {
+                    outcome.creeper_ignited.push(center);
+                }
+                mob.creeper_fuse_secs += dt.min(0.05);
+                if mob.creeper_fuse_secs + 1e-5 >= CREEPER_FUSE_SECS {
+                    outcome.creeper_explosions.push(center);
+                    return false;
+                }
+            }
+        }
+
         // Zumbi sob céu aberto de dia pega fogo (1 de dano por
         // segundo) — mas não sob chuva, como no clássico.
         let raining_here = precipitating
@@ -1386,7 +1455,9 @@ pub fn update_mobs_weather_with_food(
             } else if chasing_player {
                 mob.state = MobState::Chase;
                 let toward_player = Vec3::new(to_player.x, 0.0, to_player.z).normalized();
-                if mob.kind == MobKind::Skeleton {
+                if mob.kind == MobKind::Creeper {
+                    wish = if mob.creeper_fuse_secs > 0.0 { Vec3::ZERO } else { toward_player };
+                } else if mob.kind == MobKind::Skeleton {
                     let horizontal = Vec3::new(to_player.x, 0.0, to_player.z).length();
                     wish = if horizontal < 5.0 {
                         toward_player * -1.0
@@ -1587,7 +1658,7 @@ pub fn update_mobs_weather_with_food(
         // Golpe no jogador com cooldown.
         if (def.hostile || mob.aggro_timer > 0.0)
             && player_targetable
-            && mob.kind != MobKind::Skeleton
+            && !matches!(mob.kind, MobKind::Skeleton | MobKind::Creeper)
             && dist_player <= def.attack_range
             && mob.attack_cooldown <= 0.0
         {
@@ -1880,8 +1951,10 @@ impl Spawner {
                 MobKind::Enderman
             } else if roll < 45 {
                 MobKind::Spider
-            } else if roll < 70 {
+            } else if roll < 65 {
                 MobKind::Skeleton
+            } else if roll < 85 {
+                MobKind::Creeper
             } else {
                 MobKind::Zombie
             }
@@ -1934,7 +2007,7 @@ impl Spawner {
                     // Não nasce pelo spawner comum (infernal/vila).
                     continue;
                 }
-                MobKind::Zombie | MobKind::Enderman | MobKind::Spider | MobKind::Skeleton => {
+                MobKind::Zombie | MobKind::Enderman | MobKind::Spider | MobKind::Skeleton | MobKind::Creeper => {
                     // Hostil pede escuro: luz do céu efetiva baixa ou noite.
                     let (sky, block) = world.get_light(feet);
                     let effective_sky = sky as f32 * sun_elevation.max(0.0);

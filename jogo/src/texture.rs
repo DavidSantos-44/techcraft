@@ -373,7 +373,7 @@ pub const TILE_HEART_PARTICLE: u16 =
 /// Atlas: tiles/variantes, folhas de entidade e sprite de efeito.
 pub const TILE_ARROW: u16 = TILE_HEART_PARTICLE + 2;
 pub const TILE_BONE_MEAL: u16 = TILE_ARROW + 1;
-pub const ATLAS_LAYERS: u32 = TILE_BONE_MEAL as u32 + 1;
+pub const ATLAS_LAYERS: u32 = TILE_BONE_MEAL as u32 + 2;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -3827,6 +3827,9 @@ pub fn generate_atlas() -> Vec<u8> {
     // Folhas de entidade procedurais (layout clássico, desenho
     // nosso); o pacote externo sobrescreve em texpack::apply_to_atlas.
     for sheet in crate::mob_model::EntitySheet::ALL {
+        if sheet == crate::mob_model::EntitySheet::Creeper {
+            continue; // camada anexada depois dos sprites legados
+        }
         if sheet == crate::mob_model::EntitySheet::Skeleton {
             append_procedural_heart(&mut out);
         }
@@ -3867,6 +3870,7 @@ pub fn generate_atlas() -> Vec<u8> {
             out.extend_from_slice(&rgba);
         }
     }
+    out.extend_from_slice(&crate::mob_model::procedural_sheet(crate::mob_model::EntitySheet::Creeper));
     out
 }
 

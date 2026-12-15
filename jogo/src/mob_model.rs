@@ -70,9 +70,10 @@ pub enum EntitySheet {
     /// Galinha, folha 64×32.
     Chicken,
     Skeleton,
+    Creeper,
 }
 
-pub const ENTITY_SHEET_COUNT: u32 = 27;
+pub const ENTITY_SHEET_COUNT: u32 = 28;
 
 impl EntitySheet {
     pub const ALL: [EntitySheet; ENTITY_SHEET_COUNT as usize] = [
@@ -103,6 +104,7 @@ impl EntitySheet {
         EntitySheet::Cow,
         EntitySheet::Chicken,
         EntitySheet::Skeleton,
+        EntitySheet::Creeper,
     ];
 
     /// Tamanho clássico da folha em px (UV normaliza por ele; pacote
@@ -111,7 +113,7 @@ impl EntitySheet {
         use EntitySheet::*;
         match self {
             Chicken | Cow | Pig | Sheep | SheepFur | Rabbit | Enderman | Spider | Blaze | Ghast
-            | WitherSkeleton | Skeleton => (64.0, 32.0),
+            | WitherSkeleton | Skeleton | Creeper => (64.0, 32.0),
             // Golem: folha clássica 128x128 REEMPACOTADA em 64x64
             // (ver GOLEM_REPACK) — UV normaliza pelo destino.
             Golem => (64.0, 64.0),
@@ -123,7 +125,11 @@ impl EntitySheet {
 
     /// Camada do atlas onde a folha mora.
     pub fn layer(self) -> u16 {
-        (tex::TILE_COUNT + self as u32) as u16 + u16::from(self == Self::Skeleton)
+        if self == Self::Creeper {
+            tex::TILE_BONE_MEAL + 1
+        } else {
+            (tex::TILE_COUNT + self as u32) as u16 + u16::from(self == Self::Skeleton)
+        }
     }
 }
 
@@ -1167,6 +1173,30 @@ pub fn mob_parts(kind: MobKind, params: &MobModelParams) -> Vec<MobPart> {
             }
             parts
         }
+        Creeper => {
+            let sheet = EntitySheet::Creeper;
+            let green = [89, 158, 57];
+            let tile = tex::TILE_GRASS_SIDE;
+            let mut parts = Vec::with_capacity(6);
+            for (x, z, swing) in [
+                (-2.0, -3.5, params.pose.leg_l), (2.0, -3.5, params.pose.leg_r),
+                (-2.0, 3.5, params.pose.leg_r), (2.0, 3.5, params.pose.leg_l),
+            ] {
+                let mut foot = MobPart::bx(x, 0.0, z, 4.0, 6.0, 4.0, tile, tile)
+                    .sheet(sheet, [0.0, 16.0], [4.0, 6.0, 4.0], x > 0.0, green, Feature::None)
+                    .limb(swing);
+                foot.pivot.y = 6.0 * PX;
+                parts.push(foot);
+            }
+            parts.push(MobPart::bx(0.0, 6.0, 0.0, 8.0, 12.0, 4.0, tile, tile)
+                .sheet(sheet, [16.0, 16.0], [8.0, 12.0, 4.0], false, green, Feature::None));
+            parts.extend(head_parts(
+                vec![MobPart::bx(0.0, 18.0, 0.0, 8.0, 8.0, 8.0, tile, tile)
+                    .sheet(sheet, [0.0, 0.0], [8.0, 8.0, 8.0], false, green, Feature::Face)],
+                [0.0, 18.0, 0.0], params, 0.0,
+            ));
+            parts
+        }
         Skeleton => {
             let sheet = EntitySheet::Skeleton;
             let bone = [202, 200, 181];
@@ -1325,7 +1355,7 @@ pub fn crystal_parts() -> Vec<MobPart> {
     ]
 }
 
-pub const ALL_MOBS: [MobKind; 15] = [
+pub const ALL_MOBS: [MobKind; 16] = [
     MobKind::Pig,
     MobKind::Sheep,
     MobKind::Rabbit,
@@ -1341,6 +1371,7 @@ pub const ALL_MOBS: [MobKind; 15] = [
     MobKind::Cow,
     MobKind::Chicken,
     MobKind::Skeleton,
+    MobKind::Creeper,
 ];
 
 
@@ -1638,6 +1669,7 @@ pub fn procedural_sheet(sheet: EntitySheet) -> Vec<u8> {
                 EntitySheet::Cow => (MobKind::Cow, None),
                 EntitySheet::Chicken => (MobKind::Chicken, None),
                 EntitySheet::Skeleton => (MobKind::Skeleton, None),
+                EntitySheet::Creeper => (MobKind::Creeper, None),
                 EntitySheet::Sheep | EntitySheet::SheepFur => (MobKind::Sheep, None),
                 EntitySheet::Rabbit => (MobKind::Rabbit, None),
                 EntitySheet::Zombie => (MobKind::Zombie, None),
@@ -1802,6 +1834,20 @@ pub fn procedural_sheet(sheet: EntitySheet) -> Vec<u8> {
                         let my = y0 + hgt * 3 / 4;
                         for x in (x0 + w / 3)..(x0 + w * 2 / 3) {
                             put(&mut canvas, x, my, [glow[0], glow[1], glow[2], 255]);
+                        }
+                    }
+                    Feature::Face if sheet == EntitySheet::Creeper => {
+                        let mask = [0u8, 0, 0b01100110, 0b01100110,
+                            0b00011000, 0b00111100, 0b00100100, 0];
+                        for (py, row) in mask.into_iter().enumerate() {
+                            for px in 0..8 {
+                                if row & (1 << px) == 0 { continue; }
+                                for yy in py as i32 * hgt / 8..(py as i32 + 1) * hgt / 8 {
+                                    for xx in px * w / 8..(px + 1) * w / 8 {
+                                        put(&mut canvas, x0 + xx, y0 + yy, dark);
+                                    }
+                                }
+                            }
                         }
                     }
                     Feature::Eyes | Feature::Face => {

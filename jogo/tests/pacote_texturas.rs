@@ -837,3 +837,20 @@ fn esqueleto_e_flecha_importam_apenas_quando_arquivos_locais_existem() {
     assert_eq!(pack.sheet(EntitySheet::Skeleton).unwrap().pixel(12, 14), skeleton_color);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn creeper_le_apenas_folha_local_opcional() {
+    use jogo_voxel::mob_model::EntitySheet;
+    let dir = temp_dir("creeper_runtime");
+    let textures = dir.join("assets/minecraft/textures");
+    let creeper = textures.join("entity/creeper");
+    let items = textures.join("item");
+    std::fs::create_dir_all(&creeper).unwrap();
+    std::fs::create_dir_all(&items).unwrap();
+    std::fs::write(items.join("gunpowder.png"), solid_png(16, 16, [23, 22, 21, 255])).unwrap();
+    assert!(load_from_path(&dir).unwrap().sheet(EntitySheet::Creeper).is_none());
+    let color = [52, 113, 77, 255];
+    std::fs::write(creeper.join("creeper.png"), solid_png(64, 32, color)).unwrap();
+    assert_eq!(load_from_path(&dir).unwrap().sheet(EntitySheet::Creeper).unwrap().pixel(12, 14), color);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
