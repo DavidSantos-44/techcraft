@@ -179,6 +179,8 @@ pub const SAVE_VERSION_OFFHAND: u32 = 18;
 pub const SAVE_VERSION_HORSE: u32 = 19;
 pub const SAVE_VERSION_CAMPFIRE: u32 = 20;
 pub const SAVE_VERSION_COD: u32 = 21;
+// Proveniência que não pode ser reconstruída depois de encher a célula com balde.
+pub const SAVE_VERSION_RIVER_SURFACE: u32 = 22;
 
 /// Altura do mundo até a v15 (y interno 0..127).
 pub const LEGACY_WORLD_HEIGHT: i32 = crate::chunk::LEGACY_WORLD_HEIGHT;
@@ -589,7 +591,13 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
     let cooking = !world.campfire_records().is_empty()
         || others.iter().any(|(w,_)|!w.campfire_records().is_empty());
     let cod = !world.cod_records().is_empty() || others.iter().any(|(w,_)|!w.cod_records().is_empty());
-    let version = if cod {
+    let river_world = std::iter::once(world).chain(others.iter().map(|(w,_)|*w))
+        .find(|w| w.dimension == Dimension::Overworld && w.chunks().any(|chunk| {
+            chunk.edited && chunk.river_columns().is_some_and(|c|c.iter().any(|&code|code!=0))
+        }));
+    let version = if river_world.is_some() {
+        SAVE_VERSION_RIVER_SURFACE
+    } else if cod {
         SAVE_VERSION_COD
     } else if cooking {
         SAVE_VERSION_CAMPFIRE
@@ -634,6 +642,7 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
     write_ground_archives(&mut out, HORSE_ARCHIVES, world, others, World::horse_records, write_horse);
     write_ground_archives(&mut out, CAMPFIRE_ARCHIVES, world, others, World::campfire_records, write_campfire);
     write_ground_archives(&mut out, COD_ARCHIVES, world, others, World::cod_records, write_cod);
+    if let Some(w) = river_world { write_river_surface(&mut out,w); }
     if let Some(stack) = offhand {
         out.extend_from_slice(OFFHAND_ARCHIVE);
         let size_at = out.len();
@@ -1025,6 +1034,55 @@ fn read_campfire_archives(reader:&mut Reader<'_>,world:&mut World,others:&mut [D
             dest.set_campfire_records(&fires,&registry).then_some(()).ok_or(SaveError::CorruptChunk)
         }
     )
+}
+
+const RIVER_SURFACE_TAG: &[u8; 4] = b"RIV1";
+
+fn write_river_surface(out: &mut Vec<u8>, world: &World) {
+    let mut relevant: Vec<_> = world.chunks().filter_map(|chunk| {
+        let columns = chunk.river_columns()?;
+        let count = columns.iter().filter(|&&c| c != 0).count();
+        (chunk.edited && count != 0).then_some((chunk.pos, columns, count as u16))
+    }).collect();
+    if relevant.is_empty() { return; }
+    relevant.sort_unstable_by_key(|(pos,_,_)| (pos.x,pos.z));
+    out.extend_from_slice(RIVER_SURFACE_TAG);
+    out.extend_from_slice(&(relevant.len() as u32).to_le_bytes());
+    for (pos, columns, count) in relevant {
+        out.extend_from_slice(&pos.x.to_le_bytes());
+        out.extend_from_slice(&pos.z.to_le_bytes());
+        out.extend_from_slice(&count.to_le_bytes());
+        for (column, &code) in columns.iter().enumerate().filter(|(_,c)| **c != 0) {
+            out.push(column as u8);
+            out.extend_from_slice(&code.to_le_bytes());
+        }
+    }
+}
+
+fn read_river_surface(r: &mut Reader<'_>, world: &mut World) -> Result<(), SaveError> {
+    r.take(RIVER_SURFACE_TAG.len())?;
+    let sections = r.u32()? as usize;
+    if sections == 0 || sections > world.chunk_count() { return Err(SaveError::CorruptChunk); }
+    let mut last_pos = None;
+    for _ in 0..sections {
+        let pos = ChunkPos::new(r.i32()?, r.i32()?);
+        let key = (pos.x,pos.z);
+        if last_pos.is_some_and(|last| key <= last) { return Err(SaveError::CorruptChunk); }
+        last_pos = Some(key);
+        let count = r.u16()?;
+        if count == 0 || count > 256 { return Err(SaveError::CorruptChunk); }
+        let mut last_column = None;
+        for _ in 0..count {
+            let column = r.u8()?;
+            let code = r.u16()?;
+            if last_column.is_some_and(|last| column <= last)
+                || !world.restore_river_surface(pos,column,code) {
+                return Err(SaveError::CorruptChunk);
+            }
+            last_column = Some(column);
+        }
+    }
+    Ok(())
 }
 
 fn write_chunks(out: &mut Vec<u8>, world: &World) {
@@ -1726,7 +1784,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         return Err(SaveError::BadMagic);
     }
     let version = r.u32()?;
-    if !(1..=SAVE_VERSION_COD).contains(&version) {
+    if !(1..=SAVE_VERSION_RIVER_SURFACE).contains(&version) {
         return Err(SaveError::UnsupportedVersion(version));
     }
     // Migração v16: save antigo tinha altura 128; chunks e toda
@@ -1887,7 +1945,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         read_farm_archives(&mut r, &mut world, &mut others)?;
     }
     if version >= SAVE_VERSION {
-        let (mut drops, mut orbs, mut boats, mut carts, mut horses, mut offhand, mut fires, mut cod) = (false, false, false, false, false, false, false, false);
+        let (mut drops, mut orbs, mut boats, mut carts, mut horses, mut offhand, mut fires, mut cod, mut river_surface) = (false, false, false, false, false, false, false, false, false);
         loop {
             let tail = &body[r.at..];
             if tail.is_empty() {
@@ -1914,9 +1972,17 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
                 read_campfire_archives(&mut r, &mut world, &mut others)?;
                 fires = true;
             } else if tail.starts_with(COD_ARCHIVES) {
-                if version != SAVE_VERSION_COD || cod { return Err(SaveError::CorruptChunk); }
+                if version < SAVE_VERSION_COD || cod { return Err(SaveError::CorruptChunk); }
                 read_cod_archives(&mut r, &mut world, &mut others)?;
                 cod = true;
+            } else if tail.starts_with(RIVER_SURFACE_TAG) {
+                if version != SAVE_VERSION_RIVER_SURFACE || river_surface { return Err(SaveError::CorruptChunk); }
+                let dest=if world.dimension == Dimension::Overworld {&mut world} else {
+                    &mut others.iter_mut().find(|d|d.world.dimension == Dimension::Overworld)
+                        .ok_or(SaveError::CorruptChunk)?.world
+                };
+                read_river_surface(&mut r,dest)?;
+                river_surface = true;
             } else if tail.starts_with(OFFHAND_ARCHIVE) {
                 if version < SAVE_VERSION_OFFHAND || offhand {
                     return Err(SaveError::CorruptChunk);
@@ -1926,7 +1992,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
             } else if DROP_ARCHIVES.starts_with(tail) || ORB_ARCHIVES.starts_with(tail)
                 || BOAT_ARCHIVES.starts_with(tail) || CART_ARCHIVES.starts_with(tail)
                 || HORSE_ARCHIVES.starts_with(tail) || OFFHAND_ARCHIVE.starts_with(tail)
-                || CAMPFIRE_ARCHIVES.starts_with(tail) || COD_ARCHIVES.starts_with(tail) {
+                || CAMPFIRE_ARCHIVES.starts_with(tail) || COD_ARCHIVES.starts_with(tail) || RIVER_SURFACE_TAG.starts_with(tail) {
                 return Err(SaveError::Truncated);
             } else if drops || orbs || boats || carts || horses || version >= SAVE_VERSION_OFFHAND {
                 return Err(SaveError::CorruptChunk);
@@ -1938,7 +2004,8 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         }
         if (version == SAVE_VERSION_OFFHAND && !offhand)
             || (version == SAVE_VERSION_HORSE && !horses) || (version == SAVE_VERSION_CAMPFIRE && !fires)
-            || (version == SAVE_VERSION_COD && !cod) {
+            || (version == SAVE_VERSION_COD && !cod)
+            || (version == SAVE_VERSION_RIVER_SURFACE && !river_surface) {
             return Err(SaveError::Truncated);
         }
     }
@@ -2564,7 +2631,7 @@ fn checked_save_write(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
             let mut header = [0u8; 8];
             old.read_exact(&mut header)?;
             let previous = save_version_of(&header).ok_or(SaveError::BadMagic)?;
-            if !(1..=SAVE_VERSION_COD).contains(&previous) {
+            if !(1..=SAVE_VERSION_RIVER_SURFACE).contains(&previous) {
                 return Err(SaveError::UnsupportedVersion(previous));
             }
             if previous != next {
