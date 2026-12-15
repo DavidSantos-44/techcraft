@@ -77,6 +77,26 @@ impl DroppedItem {
     }
 }
 
+/// Transfere também as pilhas temporárias fora do inventário.
+/// A casca pode fechar a tela depois sem devolver itens ao inventário renascido.
+pub fn player_death_drops(
+    state: &mut crate::survival::SurvivalState,
+    grid: &mut crate::crafting::CraftingGrid,
+    scratch: &mut [Option<ItemStack>],
+    cursor: &mut Option<ItemStack>,
+    death_pos: Vec3,
+) -> Vec<DroppedItem> {
+    let mut stacks = state.die_and_respawn();
+    stacks.extend(crate::crafting::take_menu_stacks(grid, scratch, cursor));
+    stacks.into_iter().map(|stack| {
+        let mut drop = DroppedItem::new(
+            stack, death_pos + Vec3::new(0.0, 0.5, 0.0), Vec3::new(0.0, 2.0, 0.0),
+        );
+        drop.pickup_delay = 1.0;
+        drop
+    }).collect()
+}
+
 /// A caixa do item/orbe (centro `pos`, meia-extensão `half`) encosta
 /// em algum bloco sólido? Usado para a correnteza não atravessar parede.
 pub(crate) fn overlaps_solid(world: &World, pos: Vec3, half: f32) -> bool {

@@ -5310,15 +5310,9 @@ impl App {
         self.terminal_open = None;
         self.cpu_open = None;
         self.trade_open = None;
-        let mut returned = self.craft_grid.take_all();
-        for cell in self.cpu_grid.iter_mut() {
-            if let Some(stack) = cell.take() {
-                returned.push(stack);
-            }
-        }
-        if let Some(stack) = self.cursor_stack.take() {
-            returned.push(stack);
-        }
+        let returned = crate::crafting::take_menu_stacks(
+            &mut self.craft_grid, &mut self.cpu_grid, &mut self.cursor_stack,
+        );
         for stack in returned {
             if let Some(leftover) = self.survival.inventory.add(stack, &self.items) {
                 self.drop_stack(leftover, 0.0);
