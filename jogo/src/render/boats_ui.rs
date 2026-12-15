@@ -79,7 +79,7 @@ impl App {
         if self.boats.boats().is_empty() { return false; }
         let steer = self.boats.ridden().is_some() && self.grabbed && !self.ui_open;
         if steer && sneak_pressed(self.mod_keys()) {
-            if let Some(pos) = self.boats.disembark(&self.world) {
+            if let Some(pos) = self.boats.disembark_facing(&self.world, self.player.yaw) {
                 self.player.pos = pos;
                 self.player.vel = Vec3::ZERO;
                 self.fall_peak_y = pos.y;
