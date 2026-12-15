@@ -7605,6 +7605,9 @@ impl App {
                     }
                     (ProjectileKind::SkeletonArrow, ProjectileEvent::HitPlayer) => {
                         if self.try_shield_block(projectile.vel * -1.0, self.hostile_damage(projectile.damage)) {
+                            if projectile.deflect_skeleton_arrow() {
+                                self.endgame.projectiles.push(projectile);
+                            }
                             continue;
                         }
                         let (applied, _) = self.survival.damage_reduced(

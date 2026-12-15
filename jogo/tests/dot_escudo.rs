@@ -230,3 +230,47 @@ fn contato_de_zumbi_e_flecha_da_simulacao_passam_pela_mesma_defesa() {
         ShieldBlock::Blocked { .. }
     ));
 }
+
+#[test]
+fn bloqueio_de_flecha_ricocheteia_sem_dano_duplo_ou_drop() {
+    use jogo_voxel::{
+        block::STONE, bow::{step_player_arrow,ArrowEvent},
+        endgame::{step_projectile,Projectile,ProjectileEvent,ProjectileKind},
+        math::IVec3,
+    };
+    let mut w=World::new(19);
+    for x in 0..16 {for z in 0..16 {w.set_block_quiet(IVec3::new(x,80,z),STONE);}}
+    let pos=Vec3::new(8.5,81.0,8.5);
+    let mut shot=Projectile::skeleton_arrow(Vec3::new(8.5,82.0,5.5),Vec3::new(8.5,82.,8.5));
+    let mut hit=ProjectileEvent::Flying;
+    for _ in 0..40 {
+        hit=step_projectile(&mut shot,&w,pos,true,0.05);
+        if hit!=ProjectileEvent::Flying {break;}
+    }
+    assert_eq!(hit,ProjectileEvent::HitPlayer);
+    let r=ItemRegistry::new();
+    let mut inv=shield(&r,5);
+    let mut hand=ready(&inv);
+    let incoming=shot.vel * -1.;
+    assert_eq!(hand.block_hit(&mut inv,SURV,SOUTH,incoming,shot.damage),ShieldBlock::Miss);
+    assert_eq!(inv.held().unwrap().durability,Some(5));
+    assert_eq!(shot.kind,ProjectileKind::SkeletonArrow);
+    assert_eq!(hand.block_hit(&mut inv,SURV,NORTH,incoming,shot.damage),ShieldBlock::Blocked{broke:true});
+    assert!(inv.held().is_none());
+    let at=shot.pos;
+    assert!(shot.deflect_skeleton_arrow());
+    assert_eq!(shot.pos,at);
+    assert!(shot.vel.dot(NORTH)>0.);
+    assert!((shot.vel.length()-incoming.length()*0.1).abs()<1e-4);
+    assert_eq!(shot.kind,ProjectileKind::PlayerArrow);
+    assert!(!shot.deflect_skeleton_arrow(),"mesmo projétil não ricocheteia duas vezes");
+    // Mesmo com a vítima na posição inicial e ainda targetable,
+    // segue o caminho outbound de flecha do jogador.
+    assert_eq!(step_projectile(&mut shot,&w,pos,true,0.05),ProjectileEvent::Flying);
+    assert!(shot.pos.z<at.z);
+    let collision=(0..40).find_map(|_|{
+        let e=step_player_arrow(&mut shot,&w,&[],0.05);
+        (e!=ArrowEvent::Flying).then_some(e)
+    });
+    assert_eq!(collision,Some(ArrowEvent::HitBlock{recoverable:false}));
+}
