@@ -1719,6 +1719,8 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
     i!("arbusto seco", "block/dead_bush"),
     ib!("tronco de pinheiro", "block/spruce_log", "block/spruce_log_top"),
     ibt!("folhas de pinheiro", "block/spruce_leaves", "block/spruce_leaves", TINT_SPRUCE),
+    ib!("tronco de carvalho escuro", "block/dark_oak_log", "block/dark_oak_log_top"),
+    ibt!("folhas de carvalho escuro", "block/dark_oak_leaves", "block/dark_oak_leaves", TINT_FOLIAGE),
     ib!("tronco de selva", "block/jungle_log", "block/jungle_log_top"),
     ibt!("folhas de selva", "block/jungle_leaves", "block/jungle_leaves", TINT_FOLIAGE),
     ib!("tronco de acacia", "block/acacia_log", "block/acacia_log_top"),
@@ -2277,10 +2279,16 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
         (tex::TILE_SADDLE, "item/saddle"),
         (tex::TILE_LADDER, "block/ladder"),
         (tex::TILE_COD_BUCKET, "item/cod_bucket"),
+        (tex::TILE_DARK_OAK_LOG_TOP, "block/dark_oak_log_top"),
     ] {
         if let Some(image) = build_spec_image(&source, &[path], None, None, None, &mut report.warnings) {
             tiles.insert(tile, image.scaled_nearest(tex::TILE_SIZE, tex::TILE_SIZE));
         }
+    }
+    if let Some(image) = build_spec_image(&source, &["block/dark_oak_leaves"],
+        Some(TINT_FOLIAGE), None, None, &mut report.warnings)
+    {
+        tiles.insert(tex::TILE_DARK_OAK_LEAVES, image.scaled_nearest(tex::TILE_SIZE, tex::TILE_SIZE));
     }
     // As folhas Java começam com a agulha para baixo; a nossa
     // começa para cima. Carregue a série inteira ou preserve o

@@ -485,6 +485,8 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("grama alta", &["block.minecraft.tall_grass", "block.minecraft.short_grass"]),
     ("folhas de acacia", &["block.minecraft.acacia_leaves"]),
     ("folhas de pinheiro", &["block.minecraft.spruce_leaves"]),
+    ("tronco de carvalho escuro", &["block.minecraft.dark_oak_log"]),
+    ("folhas de carvalho escuro", &["block.minecraft.dark_oak_leaves"]),
     ("folhas de selva", &["block.minecraft.jungle_leaves"]),
     ("tabuas de pinheiro", &["block.minecraft.spruce_planks"]),
     ("tronco de acacia", &["block.minecraft.acacia_log"]),

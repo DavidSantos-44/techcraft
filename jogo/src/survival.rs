@@ -961,8 +961,11 @@ pub fn block_drops_with(
         if let Some(apple) = leaf_apple_drop(pos, registry) {
             out.push(apple);
         }
-        if let Some(sapling) = crate::farming::leaf_sapling_drop(pos, registry) {
-            out.push(sapling);
+        // A muda escura 2×2 ainda não existe; não troque por carvalho comum.
+        if block != crate::block::DARK_OAK_LEAVES {
+            if let Some(sapling) = crate::farming::leaf_sapling_drop(pos, registry) {
+                out.push(sapling);
+            }
         }
     }
     if block == crate::block::GRASS && !silk {

@@ -285,6 +285,8 @@ pub const ITEM_RAIL: ItemId = ItemId(598);
 pub const ITEM_IRON_NUGGET: ItemId = ItemId(599);
 
 // 600/601 são das árvores. IDs novos da pesca não deslocam saves.
+pub const ITEM_DARK_OAK_LOG: ItemId = ItemId(600);
+pub const ITEM_DARK_OAK_LEAVES: ItemId = ItemId(601);
 pub const ITEM_FISHING_ROD: ItemId = ItemId(605);
 pub const ITEM_COD: ItemId = ItemId(606);
 pub const ITEM_COOKED_COD: ItemId = ItemId(607);
@@ -995,6 +997,8 @@ impl ItemRegistry {
             (ITEM_DEAD_BUSH, "arbusto seco", crate::block::DEAD_BUSH, [0.52, 0.40, 0.24], tex::TILE_DEAD_BUSH),
             (ITEM_SPRUCE_LOG, "tronco de pinheiro", crate::block::SPRUCE_LOG, [0.30, 0.22, 0.14], tex::TILE_SPRUCE_LOG_SIDE),
             (ITEM_SPRUCE_LEAVES, "folhas de pinheiro", crate::block::SPRUCE_LEAVES, [0.14, 0.40, 0.22], tex::TILE_SPRUCE_LEAVES),
+            (ITEM_DARK_OAK_LOG, "tronco de carvalho escuro", crate::block::DARK_OAK_LOG, [0.27, 0.19, 0.11], tex::TILE_DARK_OAK_LOG_SIDE),
+            (ITEM_DARK_OAK_LEAVES, "folhas de carvalho escuro", crate::block::DARK_OAK_LEAVES, [0.19, 0.34, 0.14], tex::TILE_DARK_OAK_LEAVES),
             (ITEM_JUNGLE_LOG, "tronco de selva", crate::block::JUNGLE_LOG, [0.38, 0.28, 0.16], tex::TILE_JUNGLE_LOG_SIDE),
             (ITEM_JUNGLE_LEAVES, "folhas de selva", crate::block::JUNGLE_LEAVES, [0.18, 0.58, 0.18], tex::TILE_JUNGLE_LEAVES),
             (ITEM_ACACIA_LOG, "tronco de acacia", crate::block::ACACIA_LOG, [0.48, 0.38, 0.28], tex::TILE_ACACIA_LOG_SIDE),
