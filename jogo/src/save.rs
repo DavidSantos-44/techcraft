@@ -93,7 +93,13 @@
 //!        golem vivos (id, posição, vida, profissão, nível, XP, casa/
 //!        cama/estação, usos das trocas, descanso) + estado da vila
 //!        (quem já nasceu, baús de saque já entregues) para não duplicar
-//!        população nem reencher saque ao recarregar.
+//!        população nem reencher saque ao recarregar. Layout de vila
+//!        não é versão de save: save do layout antigo (4 casas, chaves
+//!        0–3/golem 4) migra na leitura para o layout atual (casa da
+//!        mesma profissão, cama/estação/chave novas, comércio intacto;
+//!        destino validado contra os chunks gravados — cama legada
+//!        válida é preservada se o destino foi editado; ver
+//!        village::migrate_legacy_village) e regrava no mesmo v16.
 //!   [v10] cinética própria por dimensão, depois do digital: nós
 //!        (posição, manivela restante, slots de máquina, progresso,
 //!        itens da correia com progresso, buffer/cooldown do funil,
@@ -162,7 +168,9 @@ use crate::math::Vec3;
 use crate::survival::{GameMode, SurvivalState};
 use crate::mobs::{Mob, MobKind};
 use crate::structures::StructureState;
-use crate::village::{Profession, VillagerData, VillageState, OFFERS_PER_PROFESSION};
+use crate::village::{
+    migrate_legacy_village, Profession, VillagerData, VillageState, OFFERS_PER_PROFESSION,
+};
 use crate::weather::{Weather, WeatherKind};
 use crate::world::World;
 
@@ -1381,8 +1389,17 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         player = Some(PlayerSave { pos, yaw, pitch, spawn, survival });
     }
 
-    let (furnaces, chests, button_timers, enchanting, anvils, tech, village_state, village_mobs, endgame, structures, brewing, wither, beacons) =
+    let (furnaces, chests, button_timers, enchanting, anvils, tech, mut village_state, mut village_mobs, endgame, structures, brewing, wither, beacons) =
         read_extras(&mut r, version)?;
+    // Vila do layout antigo (4 casas): morador/cama/estação/chave
+    // migram para a casa da mesma profissão no layout novo, na
+    // leitura — antes de qualquer chunk regenerar ou rotina rodar.
+    // O mundo já traz os chunks gravados: destino editado é
+    // validado contra eles (cama legada válida é preservada em vez
+    // de apontar para obra do jogador). Só no mundo principal.
+    if dimension == Dimension::Overworld {
+        migrate_legacy_village(base_seed, &world, &mut village_state, &mut village_mobs);
+    }
     // Dimensões inativas: v12 traz contagem + seções; v6–v11 trazem
     // uma seção só; v5 ou menos nenhuma (nascem novas na casca).
     let mut others: Vec<DimensionSave> = Vec::new();
@@ -1392,8 +1409,16 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
             let other_dim = Dimension::from_id(r.u8()?).ok_or(SaveError::CorruptChunk)?;
             let mut other_world = World::new_dimension(base_seed, other_dim);
             read_chunks_into(&mut r, &mut other_world, version)?;
-            let (furnaces, chests, button_timers, enchanting, anvils, tech, village_state, village_mobs, endgame, structures, brewing, wither, beacons) =
+            let (furnaces, chests, button_timers, enchanting, anvils, tech, mut village_state, mut village_mobs, endgame, structures, brewing, wither, beacons) =
                 read_extras(&mut r, version)?;
+            if other_dim == Dimension::Overworld {
+                migrate_legacy_village(
+                    base_seed,
+                    &other_world,
+                    &mut village_state,
+                    &mut village_mobs,
+                );
+            }
             others.push(DimensionSave {
                 dimension: other_dim,
                 world: other_world,
@@ -1416,8 +1441,11 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         let other_dim = Dimension::from_id(r.u8()?).ok_or(SaveError::CorruptChunk)?;
         let mut other_world = World::new_dimension(base_seed, other_dim);
         read_chunks_into(&mut r, &mut other_world, version)?;
-        let (furnaces, chests, button_timers, enchanting, anvils, tech, village_state, village_mobs, endgame, structures, brewing, wither, beacons) =
+        let (furnaces, chests, button_timers, enchanting, anvils, tech, mut village_state, mut village_mobs, endgame, structures, brewing, wither, beacons) =
             read_extras(&mut r, version)?;
+        if other_dim == Dimension::Overworld {
+            migrate_legacy_village(base_seed, &other_world, &mut village_state, &mut village_mobs);
+        }
         others.push(DimensionSave {
             dimension: other_dim,
             world: other_world,
@@ -1886,6 +1914,9 @@ if version >= 7 {
             let index = r.u8()?;
             village_state.spawned.insert((rx, rz, index));
         }
+        // Chave/morador do layout antigo de vila migram depois da
+        // leitura completa, em game_from_bytes (precisa da seed base
+        // e dos aldeões lidos; aqui só entra o estado cru).
         let count = r.u32()?;
         for _ in 0..count {
             village_state

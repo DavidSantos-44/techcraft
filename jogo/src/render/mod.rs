@@ -83,7 +83,7 @@ use crate::endgame::{
     EndgameState, Projectile, ProjectileEvent, ProjectileKind, DRAGON_XP, FINAL_ARRIVAL,
 };
 use crate::mobs::{
-    aggro_endermen_by_look, apply_mob_hits, nearest_mob_hit, update_mobs_weather, Mob, MobKind,
+    aggro_endermen_by_look, apply_mob_hits, nearest_mob_hit, update_mobs_weather_villages, Mob, MobKind,
     Spawner,
 };
 use crate::ecossistema::{Ambiente, Cause as EcoCause, ClienteEco, Projecao};
@@ -99,7 +99,7 @@ use crate::wither::{
 };
 use crate::weather::{exposed_to_sky, precipitation_at, rain_fill_cauldron, Precipitation, Weather, WeatherKind};
 use crate::village::{
-    activate_villages, effective_cost, execute_trade, level_name, trade_offers,
+    activate_villages_with_plan, effective_cost, execute_trade, level_name, trade_offers,
     VillageState,
 };
 use crate::item::{
@@ -1887,6 +1887,7 @@ struct App {
     chorus_counter: u64,
     /// Relógio da ativação de vila (não é por frame).
     village_timer: f32,
+    village_runtime: crate::village_navigation::VillageRuntime,
     farm_rng: FarmRng,
     farm_timer: f32,
     attack_cooldown: f32,
@@ -2093,6 +2094,7 @@ impl App {
             lightning_pos: None,
             chorus_counter: 0,
             village_timer: 0.0,
+            village_runtime: Default::default(),
             farm_rng: FarmRng::new(SEED),
             farm_timer: 0.0,
             attack_cooldown: 0.0,
@@ -6254,6 +6256,8 @@ impl App {
                 self.drink = None;
                 self.tech = loaded.tech;
                 self.village = loaded.village_state;
+                self.village_runtime.clear();
+                self.village_timer=0.0;
                 self.endgame = loaded.endgame;
                 self.structures = loaded.structures;
                 self.wither = loaded.wither;
@@ -6556,7 +6560,8 @@ impl App {
         self.village_timer -= dt;
         if self.village_timer <= 0.0 {
             self.village_timer = 1.0;
-            let report = activate_villages(
+            self.village_runtime.pois.clear();
+            let report = activate_villages_with_plan(
                 self.base_seed,
                 &self.world,
                 &mut self.village,
@@ -6564,7 +6569,9 @@ impl App {
                 &mut self.chests,
                 self.player.pos,
                 &self.items,
+                |plan|self.village_runtime.collect_plan(plan),
             );
+            self.village_runtime.prune(&self.mobs);
             // Estruturas de bioma: saque do templo/navio entra uma vez.
             if self.world.dimension == Dimension::Overworld {
                 activate_structures(
@@ -6625,7 +6632,7 @@ impl App {
         let precipitating = self.world.dimension == Dimension::Overworld
             && self.weather.kind.is_precipitating()
             && self.weather.intensity > 0.35;
-        let outcome = update_mobs_weather(
+        let outcome = update_mobs_weather_villages(
             &mut self.mobs,
             &self.world,
             self.player.pos,
@@ -6633,6 +6640,7 @@ impl App {
             sun,
             dt,
             precipitating,
+            Some(&mut self.village_runtime),
         );
         if outcome.player_damage > 0.0 {
             let (applied, _) = self

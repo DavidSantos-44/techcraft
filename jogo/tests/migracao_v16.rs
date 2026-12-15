@@ -534,7 +534,12 @@ fn save_v15_migra_chunk_jogador_e_extras() {
         assert!(map_has, "{nome} tinha que estar em {:?}", subiu(antigo_pos));
     }
     assert!(!loaded.furnaces.contains_key(&FORNALHA), "nada fica na altura antiga");
-    assert!(loaded.village_state.spawned.contains(&(0, 0, 0)), "spawned não tem Y");
+    // Chave legada (0,0,0) migra na leitura para a casa da mesma
+    // profissão no layout novo de vila (índice 16 nesta seed/região);
+    // o aldeão sintético da fixture não aponta para o centro real da
+    // vila, então as referências dele só sobem +96, sem realojar.
+    assert!(loaded.village_state.spawned.contains(&(0, 0, 16)), "chave de vila migrada");
+    assert!(!loaded.village_state.spawned.contains(&(0, 0, 0)), "chave legada não sobra");
 
     // Aldeão e golem: pos/home/bed/workstation/village_center/
     // home_center +96, velocidade intacta

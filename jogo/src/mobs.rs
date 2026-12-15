@@ -820,6 +820,15 @@ pub fn update_mobs_weather(
     dt: f32,
     precipitating: bool,
 ) -> MobOutcome {
+    update_mobs_weather_villages(mobs,world,player_pos,player_targetable,sun_elevation,dt,precipitating,None)
+}
+#[allow(clippy::too_many_arguments)]
+pub fn update_mobs_weather_villages(
+    mobs: &mut Vec<Mob>, world: &World, player_pos: Vec3, player_targetable: bool,
+    sun_elevation: f32, dt: f32, precipitating: bool,
+    mut village: Option<&mut crate::village_navigation::VillageRuntime>,
+) -> MobOutcome {
+    let mut work_budget=1;
     let dt = dt.min(0.05);
     let mut outcome = MobOutcome::default();
     let is_day = sun_elevation > 0.02;
@@ -934,8 +943,11 @@ pub fn update_mobs_weather(
         if mob.kind == MobKind::Villager {
             if let Some(data) = mob.villager.as_mut() {
                 // Descanso das trocas (relógio + condição dia/estação).
-                let near_ws =
-                    (block_center(data.workstation) - mob.pos).length() < 4.5;
+                let dist=(block_center(data.workstation) - mob.pos).length();
+                let near_ws=if village.is_some() {
+                    mob.state==MobState::Work && dist<=1.45 && data.profession.is_some_and(|prof|
+                      world.get_block(data.workstation)==prof.workstation())
+                } else {dist<4.5};
                 tick_restock(data, dt, near_ws, is_day);
                 // Reserva de POI expira (v13): vaga volta para outro.
                 if data.poi_timer > 0.0 {
@@ -980,6 +992,9 @@ pub fn update_mobs_weather(
                     mob.state = MobState::Home;
                     wish = dir;
                 }
+            } else if let Some(dir) = village.as_deref_mut().and_then(|v|
+                if sun_elevation>=0.22 {v.work_wish(mob,world,dt,&mut work_budget)} else {None}) {
+                wish=dir;
             } else {
                 // Dia: decisão por temporizador — passear pela vila,
                 // visitar a estação ou ficar parado.
@@ -992,6 +1007,7 @@ pub fn update_mobs_weather(
                     if let Some(data) = mob.villager.as_mut() {
                         if let Some(profession) = data.profession {
                             if data.xp == 0
+                                && world.contains_chunk(crate::chunk::ChunkPos::from_world(data.workstation.x,data.workstation.z))
                                 && world.get_block(data.workstation)
                                     != profession.workstation()
                             {
@@ -1041,6 +1057,14 @@ pub fn update_mobs_weather(
                             kind,
                             pos: IVec3::new(c.x + dx, c.y + 1, c.z + dz),
                         };
+                        if let Some(ref layout)=village {
+                            let kind=if sun_elevation<0.22 {PoiKind::Meeting}
+                                else if data.profession==Some(Profession::Farmer)&&roll<0.45{PoiKind::Farm}
+                                else if roll<0.55{PoiKind::Market}
+                                else if roll<0.65{PoiKind::Pen}
+                                else {return None;};
+                            return layout.poi_for(world,c,kind,mob.pos);
+                        }
                         if sun_elevation < 0.22 {
                             Some(poi(PoiKind::Meeting, 0, 0))
                         } else if data.profession == Some(Profession::Farmer) && roll < 0.45 {
@@ -1069,11 +1093,11 @@ pub fn update_mobs_weather(
                         data.poi_timer = if poi_granted.is_some() { 30.0 } else { 0.0 };
                         if let Some(poi) = poi_granted {
                             let center = block_center(poi.pos);
-                            data.target = Some(Vec3::new(
+                            data.target = Some(if village.is_some() {center} else {Vec3::new(
                                 center.x + wander_angle.cos() * 1.5,
                                 mob_y,
                                 center.z + wander_angle.sin() * 1.5,
-                            ));
+                            )});
                             mob.state = MobState::Wander;
                         } else if roll < 0.40 {
                             // Passeio ao redor do centro da vila.
@@ -1084,7 +1108,7 @@ pub fn update_mobs_weather(
                                 center.z + wander_angle.sin() * wander_radius,
                             ));
                             mob.state = MobState::Wander;
-                        } else if roll < 0.75 && data.profession.is_some() {
+                        } else if village.is_none() && roll < 0.75 && data.profession.is_some() {
                             data.target = Some(block_center(data.workstation));
                             mob.state = MobState::Work;
                         } else {
@@ -1312,20 +1336,13 @@ pub fn update_mobs_weather(
         if hit_wall && on_ground && wish.length() > 0.0 {
             // Aldeão/golem abre porta fechada no caminho em vez de pular
             // contra ela (a casca alterna o bloco).
-            let front = (mob.pos + wish * 0.9).block_pos();
-            let door_below = door_info(world.get_block(front))
-                .map(|(upper, open, _)| (upper, open));
-            let door_above = door_info(
-                world.get_block(IVec3::new(front.x, front.y + 1, front.z)),
-            )
-            .map(|(upper, open, _)| (upper, open));
-            let closed_door = match (door_below, door_above) {
-                (Some((false, false)), _) => Some(front),
-                (_, Some((false, false))) => {
-                    Some(IVec3::new(front.x, front.y + 1, front.z))
-                }
-                _ => None,
-            };
+            let closed_door = [def.half_width + 0.06, 0.60, 0.90].into_iter()
+                .find_map(|reach| {
+                    let front=(mob.pos + wish * reach).block_pos();
+                    [front,front+IVec3::new(0,1,0)].into_iter().find(|p| {
+                        door_info(world.get_block(*p)).is_some_and(|(upper,open,_)|!upper&&!open)
+                    })
+                });
             if mob.kind.is_village_mob() {
                 if let Some(door) = closed_door {
                     if !outcome.door_toggles.contains(&door) {

@@ -26,7 +26,7 @@ use crate::block::{
     bed_facing, cable_tier, conduit_tier, conductor_boxes, connector_boxes, connector_connects,
     facing_offset, is_bed, is_bed_head, is_full_cube, piston_info, rail_shape, shape_boxes,
     wire_power, BlockId, BlockRegistry, CHEST, COBBLESTONE_WALL, END_CRYSTAL, NEIGHBOR_DIRS,
-    OAK_FENCE, RAIL, RailShape, WITHER_SKULL,
+    LANTERN, LANTERN_HANGING, OAK_FENCE, RAIL, RailShape, WITHER_SKULL,
 };
 use crate::chunk::{
     class_table, classify, Chunk, ChunkPos, SectionSummary, CHUNK_SIZE, SECTION_HEIGHT,
@@ -1226,10 +1226,27 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                     push_rail(&mut mesh, [ox + x, y, oz + z], rail_shape(neighbors), light);
                     continue;
                 }
-                for (min, max) in boxes {
+                for (mut min, mut max) in boxes {
+                    if id == LANTERN || id == LANTERN_HANGING {
+                        // O UV antigo da caixa alcançava as duas linhas de
+                        // alpha zero no contato. O suporte metálico próprio
+                        // usa material opaco, inclusive em pacote só de
+                        // texturas quando o modelo de lanterna não existe.
+                        let (mount_min, mount_max) = if id == LANTERN {
+                            min[1] = 3.0 / 16.0;
+                            ([0.375, 0.0, 0.375], [0.625, min[1], 0.625])
+                        } else {
+                            max[1] = 13.0 / 16.0;
+                            ([0.4375, max[1], 0.4375], [0.5625, 1.0, 0.5625])
+                        };
+                        push_shape_box(
+                            &mut mesh, registry, id, [ox + x, y, oz + z], mount_min, mount_max,
+                            light, shape_tint, get, Some(crate::texture::TILE_IRON_BLOCK),
+                        );
+                    }
                     push_shape_box(
                         &mut mesh, registry, id, [ox + x, y, oz + z], min, max, light,
-                        shape_tint, get,
+                        shape_tint, get, None,
                     );
                 }
             }
@@ -1501,6 +1518,7 @@ fn push_shape_box<F: Fn([i32; 3]) -> BlockId>(
     light: [f32; 2],
     biome_tint: [u8; 3],
     get_local: &F,
+    tile_override: Option<u16>,
 ) {
     let def = registry.get(id);
     // (normal, cantos locais em ordem, eixo, sinal). A ordem dos
@@ -1595,11 +1613,20 @@ fn push_shape_box<F: Fn([i32; 3]) -> BlockId>(
                 }
                 continue;
             }
-            if nid == id || registry.get(nid).opaque {
+            let same_shape_covers = nid == id
+                && if crate::block::stairs_info(id).is_some() || crate::block::slab_info(id).is_some() {
+                    // A face alta de uma escada pode encarar a parte baixa
+                    // de outra com o mesmo ID. Oculte só se ela cobrir a face.
+                    shape_boxes(nid).iter().any(|(a, b)| {
+                        (if sign > 0 { a[axis] == 0.0 } else { b[axis] == 1.0 })
+                            && (0..3).filter(|&i| i != axis).all(|i| a[i] <= min[i] && b[i] >= max[i])
+                    })
+                } else { true };
+            if same_shape_covers || registry.get(nid).opaque {
                 continue;
             }
         }
-        let mut tile = def.face_tile(if axis == 1 { sign } else { 0 }) as u32;
+        let mut tile = tile_override.unwrap_or_else(|| def.face_tile(if axis == 1 { sign } else { 0 })) as u32;
         // Frente do pistão/cabeça usa o tile próprio.
         if let Some((_, facing)) = piston_info(id) {
             let (dx, dz) = crate::block::facing_offset(facing);
