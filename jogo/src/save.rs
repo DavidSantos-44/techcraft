@@ -189,6 +189,10 @@ pub const SAVE_VERSION_CHEST_POSE: u32 = 23;
 pub const SAVE_VERSION_FALLING: u32 = 24;
 /// Comparadores nos chunks editados; impede abrir os IDs como ar.
 pub const SAVE_VERSION_COMPARATOR: u32 = 25;
+/// Item de comparador em armazenamento vanilla. O escritor v25
+/// antigo aceitava sobrescrever um arquivo marcado como v25.
+pub const SAVE_VERSION_COMPARATOR_ITEM: u32 = 26;
+const MAX_SAVE_VERSION: u32 = SAVE_VERSION_COMPARATOR_ITEM;
 const SAVE_FEATURE_CHEST_POSE: u8 = 1;
 const SAVE_FEATURE_COMPARATOR: u8 = 2;
 
@@ -581,6 +585,49 @@ pub fn game_to_bytes_dimensions_weather(
     )
 }
 
+/// Somente estoques vanilla que já têm serialização. Não busca blocos,
+/// não percorre chunks e não consulta inventários da automação Tech.
+struct VanillaSavedSlots<'a> {
+    furnaces: &'a HashMap<IVec3, FurnaceState>,
+    chests: &'a HashMap<IVec3, ChestState>,
+    enchanting: &'a HashMap<IVec3, EnchantingState>,
+    anvils: &'a HashMap<IVec3, AnvilState>,
+    brewing: Option<&'a HashMap<IVec3, BrewingStandState>>,
+}
+
+impl<'a> From<&SaveExtras<'a>> for VanillaSavedSlots<'a> {
+    fn from(extras: &SaveExtras<'a>) -> Self {
+        Self { furnaces: extras.furnaces, chests: extras.chests, enchanting: extras.enchanting,
+            anvils: extras.anvils, brewing: extras.brewing }
+    }
+}
+
+fn saved_item_matches(slot: Option<ItemStack>, item: ItemId) -> bool {
+    slot.is_some_and(|stack| stack.item == item && stack.count > 0)
+}
+
+fn player_save_has_item(player: Option<&PlayerSave>, item: ItemId) -> bool {
+    player.is_some_and(|p| {
+        let s = &p.survival;
+        saved_item_matches(s.offhand(), item)
+            || s.inventory.slots.iter().chain(&s.armor).any(|&slot| saved_item_matches(slot, item))
+    })
+}
+
+impl VanillaSavedSlots<'_> {
+    fn has_item(&self, world: &World, item: ItemId) -> bool {
+        let matches = |slot| saved_item_matches(slot, item);
+        world.drop_records().iter().any(|drop| matches(Some(drop.stack)))
+            || self.chests.values().any(|chest| chest.slots.iter().copied().any(matches))
+            || self.anvils.values().any(|a| matches(a.left) || matches(a.right))
+            || self.furnaces.values().any(|f| f.inventory_slots().into_iter().any(matches))
+            || self.enchanting.values().any(|e| matches(e.item) || matches(e.lapis))
+            || self.brewing.is_some_and(|stands| stands.values().any(|s|
+                matches(s.ingredient) || matches(s.fuel) || s.bottles.into_iter().any(matches)))
+    }
+}
+
+
 /// Como a de cima, com o snapshot do ecossistema: com estado, grava
 /// v17 (seção depois do clima); sem estado, grava v16 idêntico ao da
 /// v9. É o que mantém a chave desligada sem efeito no formato.
@@ -632,7 +679,14 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
         chunk_features |= write_chunks(&mut out, other_world);
         write_extras(&mut out, other_extras);
     }
-    if chunk_features & SAVE_FEATURE_COMPARATOR != 0 {
+    let comparator_item = crate::item::ITEM_COMPARATOR;
+    if player_save_has_item(player, comparator_item)
+        || VanillaSavedSlots::from(extras).has_item(world, comparator_item)
+        || others.iter().any(|(w, extra)| VanillaSavedSlots::from(*extra).has_item(w, comparator_item))
+    {
+        version = SAVE_VERSION_COMPARATOR_ITEM;
+        out[4..8].copy_from_slice(&version.to_le_bytes());
+    } else if chunk_features & SAVE_FEATURE_COMPARATOR != 0 {
         version = SAVE_VERSION_COMPARATOR;
         out[4..8].copy_from_slice(&version.to_le_bytes());
     } else if !world.falling_records().is_empty() || others.iter().any(|(w,_)|!w.falling_records().is_empty()) {
@@ -1859,7 +1913,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         return Err(SaveError::BadMagic);
     }
     let version = r.u32()?;
-    if !(1..=SAVE_VERSION_COMPARATOR).contains(&version) {
+    if !(1..=MAX_SAVE_VERSION).contains(&version) {
         return Err(SaveError::UnsupportedVersion(version));
     }
     // Migração v16: save antigo tinha altura 128; chunks e toda
@@ -2098,6 +2152,16 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         || version == SAVE_VERSION_COMPARATOR && chunk_features & SAVE_FEATURE_COMPARATOR == 0
     {
         return Err(SaveError::CorruptChunk);
+    }
+    if version == SAVE_VERSION_COMPARATOR_ITEM {
+        let item = crate::item::ITEM_COMPARATOR;
+        let active = VanillaSavedSlots { furnaces: &furnaces, chests: &chests, enchanting: &enchanting,
+            anvils: &anvils, brewing: Some(&brewing) };
+        let present = player_save_has_item(player.as_ref(), item) || active.has_item(&world, item)
+            || others.iter().any(|d| VanillaSavedSlots { furnaces: &d.furnaces, chests: &d.chests,
+                enchanting: &d.enchanting, anvils: &d.anvils, brewing: Some(&d.brewing) }
+                .has_item(&d.world, item));
+        if !present { return Err(SaveError::CorruptChunk); }
     }
     Ok(SaveGame {
         base_seed,
@@ -2723,7 +2787,7 @@ fn checked_save_write(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
             let mut header = [0u8; 8];
             old.read_exact(&mut header)?;
             let previous = save_version_of(&header).ok_or(SaveError::BadMagic)?;
-            if !(1..=SAVE_VERSION_COMPARATOR).contains(&previous) {
+            if !(1..=MAX_SAVE_VERSION).contains(&previous) {
                 return Err(SaveError::UnsupportedVersion(previous));
             }
             if previous != next {
