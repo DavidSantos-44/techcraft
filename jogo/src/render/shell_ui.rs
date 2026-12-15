@@ -45,7 +45,7 @@ pub(super) enum ShellScreen {
 
 pub(super) enum PendingAction {
     Open(WorldEntry),
-    Create { entry: WorldEntry, seed: u64, mode: GameMode },
+    Create { name: String, seed: u64, mode: GameMode },
     /// Troca de dimensão já feita: só mostra o carregamento e volta.
     Dimension,
 }
@@ -495,8 +495,21 @@ impl App {
                 self.set_grab(true);
             }
             PendingAction::Open(entry) => self.open_world(entry),
-            PendingAction::Create { entry, seed, mode } => {
-                self.new_game(seed, mode);
+            PendingAction::Create { name, seed, mode } => {
+                let Some(spawn) = crate::generation::find_dry_spawn(seed) else {
+                    self.show_error("NÃO DEU PARA CRIAR O MUNDO", "SEM PONTO SEGURO NESTA SEED. TENTE OUTRA SEED.".into(), ShellScreen::Create);
+                    return;
+                };
+                let entry = match crate::shell::create_world_entry(
+                    Path::new(WORLDS_DIR), &name, seed, mode.name(),
+                ) {
+                    Ok(entry) => entry,
+                    Err(e) => {
+                        self.show_error("NÃO DEU PARA CRIAR O MUNDO", format!("ERRO DE ARQUIVO: {e}"), ShellScreen::Create);
+                        return;
+                    }
+                };
+                self.new_game(seed, mode, spawn);
                 self.current_world = Some(entry);
                 self.save_game();
                 self.refresh_worlds();
@@ -537,7 +550,11 @@ impl App {
             } else {
                 GameMode::Survival
             };
-            self.new_game(seed, mode);
+            let Some(spawn) = crate::generation::find_dry_spawn(seed) else {
+                self.show_error("NÃO DEU PARA ABRIR O MUNDO", "SEM PONTO SEGURO NESTA SEED. NENHUM SAVE FOI ALTERADO.".into(), ShellScreen::Worlds);
+                return;
+            };
+            self.new_game(seed, mode, spawn);
             self.current_world = Some(entry);
             self.save_game();
             self.refresh_worlds();
@@ -549,7 +566,7 @@ impl App {
     /// Mundo novo do zero com seed/modo escolhidos: reseta dimensões,
     /// jogador, survival, entidades e streaming. O panorama do título
     /// é substituído por este mundo.
-    fn new_game(&mut self, seed: u64, mode: GameMode) {
+    fn new_game(&mut self, seed: u64, mode: GameMode, (spawn_x, spawn_y, spawn_z): (i32, i32, i32)) {
         self.base_seed = seed;
         self.world = World::new(seed);
         // Âncoras de copa do mundo anterior não emitem no novo.
@@ -564,14 +581,12 @@ impl App {
             unload_margin: 1,
             load_budget: self.config.load_budget,
         });
-        let (spawn_x, spawn_z) = crate::geography::find_spawn(seed);
         let primed = self.streamer.prime(
             &mut self.world,
             ChunkPos::from_world(spawn_x, spawn_z),
             2,
         );
-        let spawn_y =
-            crate::generation::terrain_height(seed, spawn_x, spawn_z) as f32 + 1.0;
+        let spawn_y = spawn_y as f32;
         let spawn = Vec3::new(spawn_x as f32 + 0.5, spawn_y, spawn_z as f32 + 0.5);
         self.spawn = spawn;
         self.world_spawn = spawn;
@@ -632,25 +647,11 @@ impl App {
             self.create_name.trim().to_string()
         };
         let seed = parse_seed(&self.create_seed, entropy_seed());
-        match crate::shell::create_world_entry(
-            Path::new(WORLDS_DIR),
-            &name,
-            seed,
-            self.create_mode.name(),
-        ) {
-            Ok(entry) => {
-                let message = format!("Criando {}", entry.name);
-                self.start_loading(
-                    &message,
-                    PendingAction::Create { entry, seed, mode: self.create_mode },
-                );
-            }
-            Err(e) => self.show_error(
-                "NÃO DEU PARA CRIAR O MUNDO",
-                format!("ERRO DE ARQUIVO: {e}"),
-                ShellScreen::Create,
-            ),
-        }
+        let message = format!("Criando {name}");
+        self.start_loading(
+            &message,
+            PendingAction::Create { name, seed, mode: self.create_mode },
+        );
     }
 
     fn save_and_title(&mut self) {

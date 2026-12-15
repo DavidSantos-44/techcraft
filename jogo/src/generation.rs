@@ -33,6 +33,70 @@ use crate::light;
 
 pub use crate::geography::{find_spawn, terrain_height, water_body_at, SEA_LEVEL};
 
+/// Posição inicial para mundo novo no Overworld. O último recurso de
+/// find_spawn é uma coordenada de referência, não garantia de terra.
+/// Confere piso e folga no chunk real; nunca altera o terreno.
+pub fn find_dry_spawn(seed: u64) -> Option<(i32, i32, i32)> {
+    let registry = BlockRegistry::default();
+    let verify = |x, z, h| {
+        let pos = ChunkPos::from_world(x, z);
+        let chunk = generate_chunk_for(Dimension::Overworld, seed, pos);
+        let (lx, lz) = (x.rem_euclid(CHUNK_SIZE), z.rem_euclid(CHUNK_SIZE));
+        let safe = |id| !crate::block::is_fluid(id);
+        let floor = chunk.get(lx, h, lz);
+        if !safe(floor) || !registry.get(floor).solid || !crate::block::is_full_cube(floor) {
+            return None;
+        }
+        (h + 1..=h + 2)
+            .map(|y| chunk.get(lx, y, lz))
+            .all(|id| safe(id) && !registry.get(id).solid)
+            .then_some((x, h + 1, z))
+    };
+    let height = |x, z| {
+        let h = terrain_height(seed, x, z);
+        ((SEA_LEVEL + 2..WORLD_HEIGHT - 2).contains(&h)
+            && water_body_at(seed, x, z).is_none())
+            .then_some(h)
+    };
+    let (x, z) = find_spawn(seed);
+    if let Some(p) = height(x, z).and_then(|h| verify(x, z, h)) {
+        return Some(p);
+    }
+
+    // Busca esparsa limitada a 4.096 blocos por eixo. Reaproveita a
+    // área da busca preferencial sem exigir clima ameno nem teto baixo.
+    // Só gera chunks de candidatos secos; limita a 32 verificações.
+    let mut budget = 32;
+    for r in 1i32..=64 {
+        let mut candidates = Vec::new();
+        for i in -r..r {
+            for (gx, gz) in [(i, -r), (r, i), (-i, r), (-r, -i)] {
+                let (x, z) = (8 + gx * 64, 8 + gz * 64);
+                if crate::geography::base_height(seed, x, z) < (SEA_LEVEL + 1) as f32 {
+                    continue;
+                }
+                if let Some(h) = height(x, z) {
+                    let score = (gx * gx + gz * gz) as f32 + 8.0 * base_slope(seed, x, z);
+                    candidates.push((score, x, z, h));
+                }
+            }
+        }
+        candidates.sort_unstable_by(|a, b| {
+            a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2))
+        });
+        for (_, x, z, h) in candidates {
+            if budget == 0 {
+                return None;
+            }
+            budget -= 1;
+            if let Some(p) = verify(x, z, h) {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
 fn hash2(seed: u64, x: i32, z: i32) -> u64 {
     // SplitMix64 sobre (seed, x, z): rápido e bem distribuído.
     let mut h = seed
