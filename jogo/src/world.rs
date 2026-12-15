@@ -40,6 +40,7 @@ pub struct World {
     drop_archive: Vec<crate::drops::DroppedItem>,
     orb_archive: Vec<crate::drops::XpOrb>,
     boat_archive: Vec<crate::boat::BoatRecord>,
+    cart_archive: Vec<crate::minecart::CartRecord>,
     // Revisões dos relights externos à fila de fluido. Uma ausência
     // tem None; reinserir nunca reutiliza a revisão do chunk anterior.
     external_light_revisions: HashMap<ChunkPos, u64>,
@@ -65,6 +66,7 @@ impl World {
             drop_archive: Vec::new(),
             orb_archive: Vec::new(),
             boat_archive: Vec::new(),
+            cart_archive: Vec::new(),
             external_light_revisions: HashMap::new(),
             next_light_revision: 0,
             mudancas: Vec::new(),
@@ -128,6 +130,21 @@ impl World {
 
     pub fn take_boat_records(&mut self) -> Vec<crate::boat::BoatRecord> {
         std::mem::take(&mut self.boat_archive)
+    }
+
+    pub fn set_cart_records(&mut self, rows: &[crate::minecart::CartRecord]) -> bool {
+        if !crate::minecart::validate_records(rows) { return false; }
+        self.cart_archive.clear();
+        self.cart_archive.extend_from_slice(rows);
+        true
+    }
+
+    pub fn cart_records(&self) -> &[crate::minecart::CartRecord] {
+        &self.cart_archive
+    }
+
+    pub fn take_cart_records(&mut self) -> Vec<crate::minecart::CartRecord> {
+        std::mem::take(&mut self.cart_archive)
     }
 
     pub fn set_farm_records(&mut self, records: &[crate::farm_save::FarmRecord])

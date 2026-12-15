@@ -14,6 +14,8 @@ pub mod block;
 pub mod building;
 pub mod breeding;
 pub mod boat;
+mod vehicle;
+pub mod minecart;
 pub mod cake;
 pub mod chunk;
 pub mod crafting;
