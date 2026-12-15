@@ -54,53 +54,12 @@ pub struct Player {
     pub rocket_timer: f32,
 }
 
-/// Busca limitada ao corpo (ou à faixa varrida durante uma queda).
-/// A face superior mais próxima é a primeira que pode agarrar.
-fn ladder_contact(world: &World, mut bounds: Aabb) -> Option<(u8, f32)> {
-    use crate::block::{ladder_bounds, ladder_facing};
-    // Folga lateral pequena compensa o epsilon da colisão na parede.
-    let margin = Vec3::new(0.025, 0., 0.025);
-    bounds.min = bounds.min - margin;
-    bounds.max = bounds.max + margin;
-    let min = bounds.min.block_pos();
-    let max = (bounds.max - Vec3::new(1e-4, 1e-4, 1e-4)).block_pos();
-    use crate::chunk::{ChunkPos, SECTION_HEIGHT, WORLD_HEIGHT};
-    let first_chunk = ChunkPos::from_world(min.x, min.z);
-    if first_chunk == ChunkPos::from_world(max.x, max.z) {
-        let chunk = world.chunk(first_chunk)?;
-        if max.y < 0 || min.y >= WORLD_HEIGHT {
-            return None;
-        }
-        let min_section = min.y.max(0) / SECTION_HEIGHT;
-        let max_section = max.y.min(WORLD_HEIGHT - 1) / SECTION_HEIGHT;
-        let id = crate::block::LADDER_NORTH.0 as usize;
-        let mask = 0b1111u64 << (id % 64);
-        if (min_section..=max_section)
-            .all(|section| chunk.section_summary(section as usize).id_mask[id / 64] & mask == 0)
-        {
-            return None;
-        }
-    }
-    for y in (min.y..=max.y).rev() {
-        for z in min.z..=max.z {
-            for x in min.x..=max.x {
-                let p = IVec3::new(x, y, z);
-                let Some(facing) = ladder_facing(world.get_block(p)) else {
-                    continue;
-                };
-                let (a, b) = ladder_bounds(facing);
-                let offset = Vec3::new(x as f32, y as f32, z as f32);
-                let contact = Aabb {
-                    min: offset + Vec3::new(a[0], a[1], a[2]),
-                    max: offset + Vec3::new(b[0], b[1], b[2]),
-                };
-                if bounds.intersects(contact) && crate::building::ladder_supported(world, p) {
-                    return Some((facing, y as f32 + 1.));
-                }
-            }
-        }
-    }
-    None
+/// A escada ocupa a célula dos pés para efeitos de subir/frear;
+/// a lâmina fina serve à mira e não define onde o jogador pode agarrar.
+#[inline]
+fn ladder_at(world: &World, pos: IVec3) -> Option<u8> {
+    let facing = crate::block::ladder_facing(world.get_block(pos))?;
+    crate::building::ladder_supported(world, pos).then_some(facing)
 }
 
 impl Player {
@@ -213,7 +172,7 @@ impl Player {
         let gliding = self.gliding && !self.flying && !swimming && !self.on_ground;
         let can_climb = !self.flying && !swimming && !gliding && !self.seated;
         let ladder = can_climb
-            .then(|| ladder_contact(world, self.aabb()))
+            .then(|| ladder_at(world, self.pos.block_pos()))
             .flatten();
         // Correnteza empurra na direção do fluxo (fonte parada, não).
         let flow = if swimming && self.in_water {
@@ -240,7 +199,7 @@ impl Player {
             // (partida/parada e pouso suaves, sem tranco instantâneo).
             let target = (jump as i32 - down as i32) as f32 * FLY_SPEED * 0.8;
             self.vel.y += (target - self.vel.y) * (dt * 10.0).min(1.0);
-        } else if let Some((facing, _)) = ladder {
+        } else if let Some(facing) = ladder {
             let (dx, dz) = crate::block::facing_offset(facing);
             let pressing = wish.x * (dx as f32) + wish.z * (dz as f32) < -0.05;
             self.vel.x = self.vel.x.clamp(-3.0, 3.0);
@@ -293,19 +252,21 @@ impl Player {
         // A física pode cair mais de uma célula em um frame. Varra
         // só a coluna local da queda rápida, usando a posição X/Z resolvida.
         if can_climb && ladder.is_none() && dy < -LADDER_DOWN_SPEED * dt {
-            let mut swept = self.aabb();
-            swept.min.y += dy;
-            swept.max.y = self.pos.y;
-            if let Some((_, top)) = ladder_contact(world, swept) {
-                dy = (top - 0.005 - self.pos.y).clamp(dy, 0.0);
-                self.vel.y = -LADDER_DOWN_SPEED;
-                caught = true;
+            let feet = self.pos.block_pos();
+            let bottom = (self.pos.y + dy).floor() as i32;
+            for y in (bottom..=feet.y).rev() {
+                if ladder_at(world, IVec3::new(feet.x, y, feet.z)).is_some() {
+                    dy = (y as f32 + 1.0 - 0.005 - self.pos.y).clamp(dy, 0.0);
+                    self.vel.y = -LADDER_DOWN_SPEED;
+                    caught = true;
+                    break;
+                }
             }
         }
         self.move_axis(world, 1, dy);
         self.on_ladder = can_climb
             && (ladder.is_some() || caught)
-            && ladder_contact(world, self.aabb()).is_some();
+            && ladder_at(world, self.pos.block_pos()).is_some();
         if self.on_ground || swimming {
             // Pousou ou entrou na água: asas fecham.
             self.gliding = false;
