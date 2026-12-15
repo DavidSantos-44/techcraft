@@ -476,6 +476,18 @@ pub fn activate_outer_island_chests(
     registry: &ItemRegistry,
     player_pos: Vec3,
 ) -> usize {
+    activate_outer_island_chests_with_chest_events(final_seed, world, chests, delivered, registry, player_pos, |_| {})
+}
+
+pub fn activate_outer_island_chests_with_chest_events(
+    final_seed: u64,
+    world: &World,
+    chests: &mut HashMap<IVec3, ChestState>,
+    delivered: &mut HashSet<IVec3>,
+    registry: &ItemRegistry,
+    player_pos: Vec3,
+    mut chest_changed: impl FnMut(IVec3),
+) -> usize {
     let mut delivered_now = 0;
     for pos in outer_island_chest_positions(final_seed) {
         if delivered.contains(&pos) {
@@ -495,6 +507,7 @@ pub fn activate_outer_island_chests(
                 *slot = Some(stack);
             }
             delivered_now += 1;
+            chest_changed(pos);
         }
     }
     delivered_now

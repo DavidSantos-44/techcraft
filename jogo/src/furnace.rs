@@ -145,14 +145,10 @@ impl FurnaceState {
     /// Comparator: a chama/progresso/XP não são estoque. O denominador
     /// inclui os 3 slots físicos mesmo quando estão vazios.
     pub fn analog_signal(&self,items:&ItemRegistry)->u8 {
-        let mut weight=0u32;
-        for stack in self.inventory_slots().into_iter().flatten() {
-            let cap=u32::from(items.max_stack(stack.item)).max(1);
-            // As pilhas atuais têm limites divisores de 64 (1/16/64).
-            // Normaliza por slot em vez de somar números de itens.
-            weight+=u32::from(stack.count).min(cap)*64/cap;
-        }
-        if weight==0 {0}else{(1+14*weight/(3*64)) as u8}
+        let weight = self.inventory_slots().into_iter().flatten()
+            .map(|stack| crate::item::analog_stack_weight(stack, items))
+            .sum();
+        crate::item::inventory_analog_signal(weight, 3)
     }
 
     pub fn is_burning(&self) -> bool {

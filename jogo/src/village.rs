@@ -1568,6 +1568,19 @@ pub fn activate_villages(
     player_pos: Vec3,
     registry: &ItemRegistry,
 ) -> ActivationReport {
+    activate_villages_with_chest_events(seed, world, state, mobs, chests, player_pos, registry, |_| {})
+}
+
+pub fn activate_villages_with_chest_events(
+    seed: u64,
+    world: &World,
+    state: &mut VillageState,
+    mobs: &mut Vec<Mob>,
+    chests: &mut HashMap<IVec3, ChestState>,
+    player_pos: Vec3,
+    registry: &ItemRegistry,
+    mut chest_changed: impl FnMut(IVec3),
+) -> ActivationReport {
     let mut report = ActivationReport::default();
     if world.dimension != Dimension::Overworld {
         return report;
@@ -1599,6 +1612,7 @@ pub fn activate_villages(
                             let _ = chest.add(stack, registry);
                         }
                         chests.insert(chest_pos, chest);
+                        chest_changed(chest_pos);
                         report.chests_filled += 1;
                     }
                 }

@@ -59,7 +59,15 @@ pub fn is_source_on(id: BlockId) -> bool {
         || id == crate::block::DETECTOR_RAIL_ON
 }
 
-type ComparatorContext<'a> = Option<(&'a HashMap<IVec3,FurnaceState>, &'a ItemRegistry)>;
+use crate::storage::ChestState;
+
+#[derive(Clone, Copy)]
+struct ComparatorInventories<'a> {
+    furnaces: &'a HashMap<IVec3, FurnaceState>,
+    chests: Option<&'a HashMap<IVec3, ChestState>>,
+    items: &'a ItemRegistry,
+}
+type ComparatorContext<'a> = Option<ComparatorInventories<'a>>;
 
 // Diodos só emitem na frente. O analógico nunca é elevado para 15
 // pela abstração comum; reforçar potência é próprio do repetidor.
@@ -86,7 +94,10 @@ fn comparator_target(world:&World,pos:IVec3,state:ComparatorState,ctx:Comparator
     let rear=IVec3::new(pos.x-dx,pos.y,pos.z-dz);
     let id=world.get_block(rear);
     let rear_power=if id==FURNACE {
-        ctx.and_then(|(furnaces,items)| furnaces.get(&rear).map(|f|f.analog_signal(items))).unwrap_or(0)
+        ctx.and_then(|c| c.furnaces.get(&rear).map(|f| f.analog_signal(c.items))).unwrap_or(0)
+    } else if crate::block::is_chest(id) {
+        ctx.and_then(|c| Some(crate::storage::chest_analog_signal(world, rear, c.chests?, c.items)))
+            .unwrap_or(0)
     } else if is_source_on(id) {15} else if conductor(world,id) {solid_power(world,rear,true)}
     else {wire_power(id).unwrap_or_else(||diode_output_to(id,rear,pos))};
     let lateral=|side| {
@@ -638,6 +649,17 @@ impl Redstone {
         }
     }
 
+    /// Inventário alterado ou dupla formada/desfeita. Quem lê a outra
+    /// metade recebe o mesmo evento sem esperar abertura do recipiente.
+    pub fn notify_chest_inventory(&mut self, world: &World, pos: IVec3) {
+        self.notify_furnace_inventory(world, pos);
+        if let Some((mate, _)) = crate::storage::break_chest_survivor(pos, |p|
+            crate::storage::chest_pose(world.get_block(p)))
+        {
+            self.notify_furnace_inventory(world, mate);
+        }
+    }
+
     fn tick_repeaters(&mut self, world: &mut World, dt: f32, changed: &mut Vec<IVec3>,
         ctx:ComparatorContext<'_>) -> usize {
         if self.repeater_deadlines.is_empty() {
@@ -717,7 +739,13 @@ impl Redstone {
     pub fn tick_for_furnaces(&mut self,world:&mut World,dt:f32,
         furnaces:&HashMap<IVec3,FurnaceState>,items:&ItemRegistry)->Vec<IVec3>
     {
-        self.tick_inner(world,dt,Some((furnaces,items)))
+        self.tick_inner(world,dt,Some(ComparatorInventories { furnaces, chests: None, items }))
+    }
+    pub fn tick_for_containers(&mut self, world: &mut World, dt: f32,
+        furnaces: &HashMap<IVec3, FurnaceState>, chests: &HashMap<IVec3, ChestState>,
+        items: &ItemRegistry) -> Vec<IVec3>
+    {
+        self.tick_inner(world, dt, Some(ComparatorInventories { furnaces, chests: Some(chests), items }))
     }
     fn tick_inner(&mut self,world:&mut World,dt:f32,ctx:ComparatorContext<'_>)->Vec<IVec3> {
         let mut changed = Vec::new();

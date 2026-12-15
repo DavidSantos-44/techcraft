@@ -29,7 +29,7 @@ use jogo_voxel::save::{
     game_from_bytes, game_to_bytes_dimensions_weather, PlayerSave, SaveExtras, SAVE_VERSION,
 };
 use jogo_voxel::structures::{
-    activate_structures, chest_loot, explode, nearest_structure, plans_intersecting_chunk,
+    activate_structures_with_chest_events, chest_loot, explode, nearest_structure, plans_intersecting_chunk,
     structure_center, structure_plan, StructureKind, StructureState,
 };
 use jogo_voxel::survival::SurvivalState;
@@ -491,7 +491,8 @@ fn estruturas_deterministicas_bioma_certo_e_saque_uma_vez() {
     }
     let mut chests: HashMap<IVec3, jogo_voxel::storage::ChestState> = HashMap::new();
     let mut state = StructureState::default();
-    let delivered = activate_structures(
+    let mut events = Vec::new();
+    let delivered = activate_structures_with_chest_events(
         SEED,
         &world,
         &mut chests,
@@ -499,13 +500,16 @@ fn estruturas_deterministicas_bioma_certo_e_saque_uma_vez() {
         &items,
         temple.center.x as f32,
         temple.center.z as f32,
+        |pos| events.push(pos),
     );
     assert_eq!(delivered, 2);
+    assert_eq!(events.len(), 2);
+    assert!(temple.chests.iter().all(|p| events.contains(p)));
     assert!(chests[&temple.chests[0]].slots.iter().any(|s| s.is_some()));
     for chest in chests.values_mut() {
         chest.slots = [None; jogo_voxel::storage::CHEST_SLOTS];
     }
-    let again = activate_structures(
+    let again = activate_structures_with_chest_events(
         SEED,
         &world,
         &mut chests,
@@ -513,8 +517,10 @@ fn estruturas_deterministicas_bioma_certo_e_saque_uma_vez() {
         &items,
         temple.center.x as f32,
         temple.center.z as f32,
+        |pos| events.push(pos),
     );
     assert_eq!(again, 0, "saque não reenche");
+    assert_eq!(events.len(), 2, "saque já entregue não notifica de novo");
     assert!(chests.values().all(|c| c.slots.iter().all(|s| s.is_none())));
 }
 
