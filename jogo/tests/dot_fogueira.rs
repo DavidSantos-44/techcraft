@@ -253,7 +253,7 @@ fn v20_recusa_cfi1_ausente_truncado_e_entrada_invalida() {
 fn cfi1_coexiste_com_hor1_off1_e_esvaziar_retorna_bytes_v19() {
     use jogo_voxel::{
         horse::HorseRecord,
-        item::ITEM_SADDLE,
+        item::{ITEM_COD, ITEM_COOKED_COD, ITEM_FISHING_ROD, ITEM_SADDLE},
         math::Vec3,
         save::{game_to_bytes, PlayerSave, SAVE_VERSION_HORSE},
         survival::SurvivalState,
@@ -274,10 +274,19 @@ fn cfi1_coexiste_com_hor1_off1_e_esvaziar_retorna_bytes_v19() {
     let mut state = SurvivalState::new();
     let saddle = ItemStack::new(&r, ITEM_SADDLE, 1);
     state.set_offhand(Some(saddle), &r).unwrap();
+    let mut rod = ItemStack::new(&r, ITEM_FISHING_ROD, 1);
+    rod.durability = Some(63);
+    state.inventory.slots[0] = Some(rod);
     let player = PlayerSave::new(p, 0., 0., p, state);
     let empty = game_to_bytes(&w, Some(&player), &Default::default());
     assert_eq!(save_version_of(&empty), Some(SAVE_VERSION_HORSE));
-    assert!(w.set_campfire_records(&records(&r, 12), &r));
+    let mut fire = Campfires::default();
+    let mut fish = inv(&r, ITEM_COD, 1);
+    assert_eq!(fire.insert(&w, POS, &mut fish, SURV, &r), Some(0));
+    assert_eq!(fish.count_item(ITEM_COD), 0);
+    let mut record: Vec<_> = fire.records().collect();
+    record[0].slots[0].as_mut().unwrap().elapsed = COOK_TICKS - 1;
+    assert!(w.set_campfire_records(&record, &r));
     let mut loaded =
         game_from_bytes(&game_to_bytes(&w, Some(&player), &Default::default())).unwrap();
     assert_eq!(loaded.versao, SAVE_VERSION_CAMPFIRE);
@@ -286,7 +295,12 @@ fn cfi1_coexiste_com_hor1_off1_e_esvaziar_retorna_bytes_v19() {
         Some(saddle)
     );
     assert_eq!(loaded.world.horse_records(), &[horse]);
-    loaded.world.take_campfire_records();
+    assert_eq!(loaded.player.as_ref().unwrap().survival.inventory.slots[0], Some(rod));
+    assert!(fire.restore(&loaded.world.take_campfire_records(), &r));
+    let cooked = fire.tick(&loaded.world, 0.05, &r);
+    assert_eq!(cooked.len(), 1);
+    assert_eq!(cooked[0].stack, ItemStack::new(&r, ITEM_COOKED_COD, 1));
+    assert!(fire.tick(&loaded.world, 0.05, &r).is_empty());
     assert_eq!(
         game_to_bytes(&loaded.world, loaded.player.as_ref(), &loaded.furnaces),
         empty

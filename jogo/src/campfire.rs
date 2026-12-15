@@ -59,7 +59,7 @@ pub fn set_lit(world: &mut World, pos: IVec3, on: bool) -> bool {
 pub fn own_recipe(input: ItemId) -> Option<CookRecipe> {
     use crate::item::{
         ITEM_POTATO, ITEM_RAW_BEEF, ITEM_RAW_CHICKEN, ITEM_RAW_MUTTON, ITEM_RAW_PORK,
-        ITEM_RAW_RABBIT,
+        ITEM_RAW_RABBIT, ITEM_COD,
     };
     if !matches!(
         input,
@@ -69,6 +69,7 @@ pub fn own_recipe(input: ItemId) -> Option<CookRecipe> {
             | ITEM_RAW_MUTTON
             | ITEM_RAW_PORK
             | ITEM_RAW_RABBIT
+            | ITEM_COD
     ) {
         return None;
     }

@@ -1,0 +1,327 @@
+//! Núcleo headless de pesca. Um passo por tick fixo de 50 ms; sem GPU, save
+//! da boia, assets, acesso ao disco ou dependências novas.
+use crate::{
+    block,
+    math::{IVec3, Vec3},
+    world::World,
+};
+
+pub const TICK_SECS: f32 = 0.05;
+pub const MAX_REACH: f32 = 32.0;
+pub const MIN_WAIT: u16 = 100;
+pub const MAX_WAIT: u16 = 600;
+pub const BITE_TICKS: u16 = 20;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Catch {
+    Fish,
+    Junk,
+    Treasure,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WaterCell {
+    Unloaded,
+    Air,
+    Water,
+    Obstacle,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    Idle,
+    Cast,
+    Waiting,
+    Biting,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tick {
+    None,
+    Landed,
+    Bite,
+    MissedBite,
+    Cancelled,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reel {
+    Idle,
+    Empty,
+    Cancelled,
+    Caught(Catch),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CastError {
+    AlreadyActive,
+    InvalidAim,
+}
+
+/// O mesmo identificador de contexto deve permanecer durante um lance.
+/// A UI o troca a cada entrada/saída de dimensão ou abertura de save,
+/// mesmo quando a seed coincide.
+#[derive(Clone, Copy, Debug)]
+pub struct Context {
+    pub epoch: u64,
+    pub actor: Vec3,
+    pub rod_held: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum State {
+    Idle,
+    Flight { pos: Vec3, vel: Vec3, age: u8 },
+    Float { pos: Vec3, wait: u16, bite: bool },
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Fishing {
+    state: State,
+    epoch: u64,
+    rng: u64,
+}
+impl Fishing {
+    pub fn new(seed: u64) -> Self {
+        Self {
+            state: State::Idle,
+            epoch: 0,
+            rng: seed,
+        }
+    }
+
+    pub fn phase(&self) -> Phase {
+        match self.state {
+            State::Idle => Phase::Idle,
+            State::Flight { .. } => Phase::Cast,
+            State::Float { bite: false, .. } => Phase::Waiting,
+            State::Float { bite: true, .. } => Phase::Biting,
+        }
+    }
+    pub fn bobber(&self) -> Option<Vec3> {
+        match self.state {
+            State::Idle => None,
+            State::Flight { pos, .. } | State::Float { pos, .. } => Some(pos),
+        }
+    }
+    pub fn cancel(&mut self) {
+        self.state = State::Idle;
+    }
+    pub fn cast(&mut self, ctx: Context, eye: Vec3, aim: Vec3) -> Result<(), CastError> {
+        if self.bobber().is_some() {
+            return Err(CastError::AlreadyActive);
+        }
+        let length = aim.length();
+        if !ctx.rod_held || !at_reach(ctx.actor, eye) || !length.is_finite() || length < 0.01 {
+            return Err(CastError::InvalidAim);
+        }
+        self.epoch = ctx.epoch;
+        self.state = State::Flight {
+            pos: eye,
+            vel: aim.normalized() * 16.0,
+            age: 0,
+        };
+        Ok(())
+    }
+
+    fn roll(&mut self, max: u16) -> u16 {
+        // SplitMix64 local à sessão; sem RNG global nem dependência de relógio.
+        self.rng = self.rng.wrapping_add(0x9e3779b97f4a7c15);
+        let r = (self.rng ^ (self.rng >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+        let r = (r ^ (r >> 27)).wrapping_mul(0x94d049bb133111eb);
+        ((r ^ (r >> 31)) % u64::from(max)) as u16
+    }
+    fn waiting(&mut self) -> u16 {
+        MIN_WAIT + self.roll(MAX_WAIT - MIN_WAIT + 1)
+    }
+    fn valid(&self, ctx: Context, pos: Vec3) -> bool {
+        self.epoch == ctx.epoch && ctx.rod_held && at_reach(ctx.actor, pos)
+    }
+
+    pub fn tick(&mut self, ctx: Context, cell: impl Fn(IVec3) -> WaterCell) -> Tick {
+        let Some(pos) = self.bobber() else {
+            return Tick::None;
+        };
+        if !self.valid(ctx, pos) {
+            self.cancel();
+            return Tick::Cancelled;
+        }
+        match self.state {
+            State::Idle => Tick::None,
+            State::Flight { vel, age, .. } => {
+                if age >= 40 {
+                    self.cancel();
+                    return Tick::Cancelled;
+                }
+                // Limita intervalo de varredura a 25 cm para não saltar
+                // um bloco sólido ou superfície entre dois ticks.
+                let delta = vel * TICK_SECS;
+                let steps = (delta.length() / 0.25).ceil().max(1.0) as u8;
+                for i in 1..=steps {
+                    let next = pos + delta * (f32::from(i) / f32::from(steps));
+                    if !self.valid(ctx, next) {
+                        self.cancel();
+                        return Tick::Cancelled;
+                    }
+                    match cell(next.block_pos()) {
+                        WaterCell::Air => {}
+                        WaterCell::Water if afloat(next.block_pos(), &cell) => {
+                            let p = next.block_pos();
+                            self.state = State::Float {
+                                pos: Vec3::new(
+                                    p.x as f32 + 0.5,
+                                    p.y as f32 + 0.5,
+                                    p.z as f32 + 0.5,
+                                ),
+                                wait: self.waiting(),
+                                bite: false,
+                            };
+                            return Tick::Landed;
+                        }
+                        _ => {
+                            self.cancel();
+                            return Tick::Cancelled;
+                        }
+                    }
+                }
+                self.state = State::Flight {
+                    pos: pos + delta,
+                    vel: vel + Vec3::new(0.0, -12.0 * TICK_SECS, 0.0),
+                    age: age + 1,
+                };
+                Tick::None
+            }
+            State::Float { wait, bite, .. } => {
+                if !afloat(pos.block_pos(), &cell) {
+                    self.cancel();
+                    return Tick::Cancelled;
+                }
+                let (wait, bite, event) = match (wait, bite) {
+                    (1, false) => (BITE_TICKS, true, Tick::Bite),
+                    (1, true) => (self.waiting(), false, Tick::MissedBite),
+                    (n, b) => (n - 1, b, Tick::None),
+                };
+                self.state = State::Float { pos, wait, bite };
+                event
+            }
+        }
+    }
+
+    /// A recolha encerra a sessão UMA vez; só devolve resultado se ainda
+    /// estiver molhada, no mundo correto e dentro da janela de mordida.
+    pub fn reel(&mut self, ctx: Context, cell: impl Fn(IVec3) -> WaterCell) -> Reel {
+        let Some(pos) = self.bobber() else {
+            return Reel::Idle;
+        };
+        let old = self.state;
+        let valid = self.valid(ctx, pos);
+        self.cancel();
+        if !valid {
+            return Reel::Cancelled;
+        }
+        let State::Float { bite, .. } = old else {
+            return Reel::Empty;
+        };
+        if !afloat(pos.block_pos(), &cell) {
+            return Reel::Cancelled;
+        }
+        if !bite {
+            return Reel::Empty;
+        }
+        Reel::Caught(match self.roll(100) {
+            0..=9 => Catch::Junk,
+            10..=14 if open_water(pos.block_pos(), &cell) => Catch::Treasure,
+            _ => Catch::Fish,
+        })
+    }
+}
+
+fn at_reach(actor: Vec3, p: Vec3) -> bool {
+    // Antes de converter para voxel, evita saturação no i32 e mantém
+    // margem segura para as sondas em torno da célula.
+    if ![p.x, p.y, p.z]
+        .into_iter()
+        .all(|v| v.abs() < 1_000_000_000.0)
+    {
+        return false;
+    }
+    let distance = (actor - p).length();
+    distance.is_finite() && distance <= MAX_REACH
+}
+
+fn afloat(p: IVec3, cell: &impl Fn(IVec3) -> WaterCell) -> bool {
+    cell(p) == WaterCell::Water && cell(p + IVec3::new(0, 1, 0)) == WaterCell::Air
+}
+
+/// Aproximação conservadora inicial: volume 5×5×2 de água e duas
+/// camadas livres acima, apenas para tesouro. Água rasa continua
+/// pescável. Não equivale aos predicados de loot do Minecraft Java.
+pub fn open_water(p: IVec3, cell: &impl Fn(IVec3) -> WaterCell) -> bool {
+    if [p.x, p.y, p.z]
+        .into_iter()
+        .any(|v| v.unsigned_abs() > i32::MAX as u32 - 2)
+    {
+        return false;
+    }
+    for dz in -2..=2 {
+        for dx in -2..=2 {
+            for (dy, expected) in [
+                (-1, WaterCell::Water),
+                (0, WaterCell::Water),
+                (1, WaterCell::Air),
+                (2, WaterCell::Air),
+            ] {
+                if cell(p + IVec3::new(dx, dy, dz)) != expected {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
+pub fn world_cell(world: &World, p: IVec3) -> WaterCell {
+    if !world.is_resident(p) {
+        return WaterCell::Unloaded;
+    }
+    let b = world.get_block(p);
+    if b.is_air() {
+        WaterCell::Air
+    } else if block::is_water(b) {
+        WaterCell::Water
+    } else {
+        WaterCell::Obstacle
+    }
+}
+
+/// Recompensa com inventário real. Retorna a pilha que deve virar
+/// drop se não couber; o chamador só chama depois de Reel::Caught.
+pub fn award_catch(
+    catch: Catch,
+    state: &mut crate::survival::SurvivalState,
+    items: &crate::item::ItemRegistry,
+) -> Option<crate::item::ItemStack> {
+    use crate::item::{ItemStack, ITEM_BOOK, ITEM_COD, ITEM_FISHING_ROD, ITEM_LEATHER};
+    let slot = state.inventory.slots.get_mut(state.inventory.selected)?;
+    if !slot.is_some_and(|s| s.item == ITEM_FISHING_ROD) {
+        return None;
+    }
+    // Fallback próprio. Tabelas gameplay/fishing ainda não participam
+    // da conversão em runtime; não aparentar que o sorteio é o Java.
+    let id = match catch {
+        Catch::Fish => ITEM_COD,
+        Catch::Junk => ITEM_LEATHER,
+        Catch::Treasure => ITEM_BOOK,
+    };
+    let mut reward = ItemStack::new(items, id, 1);
+    if catch == Catch::Treasure {
+        reward
+            .enchants
+            .set(crate::enchant::Enchantment::Unbreaking, 1);
+    }
+    if !state.mode.is_creative() {
+        if let Some(left) = slot.as_mut().and_then(|s| s.durability.as_mut()) {
+            *left = left.saturating_sub(1);
+            if *left == 0 {
+                *slot = None;
+            }
+        }
+        state.experience.add(1);
+    }
+    state.inventory.add(reward, items)
+}

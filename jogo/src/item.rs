@@ -284,6 +284,11 @@ pub const ITEM_RAIL: ItemId = ItemId(598);
 /// Pepita de ferro: ingrediente da lanterna (clássico).
 pub const ITEM_IRON_NUGGET: ItemId = ItemId(599);
 
+// 600/601 são das árvores. IDs novos da pesca não deslocam saves.
+pub const ITEM_FISHING_ROD: ItemId = ItemId(605);
+pub const ITEM_COD: ItemId = ItemId(606);
+pub const ITEM_COOKED_COD: ItemId = ItemId(607);
+
 // Ferramentas: tier 1 madeira, 2 pedra, 3 ferro (modelo clássico).
 pub const ITEM_WOODEN_PICKAXE: ItemId = ItemId(200);
 pub const ITEM_WOODEN_AXE: ItemId = ItemId(201);
@@ -410,6 +415,7 @@ impl ItemDef {
     /// drops e HUD. Arco não vira ferramenta de mineração.
     pub fn max_durability(&self) -> Option<u16> {
         match self.id {
+            ITEM_FISHING_ROD => return Some(64),
             ITEM_BOW => return Some(BOW_MAX_DURABILITY),
             ITEM_SHIELD => return Some(SHIELD_MAX_DURABILITY),
             _ => {}
@@ -1063,7 +1069,14 @@ impl ItemRegistry {
                 tile,
             });
         }
+        add(ItemDef {
+            id: ITEM_FISHING_ROD, name: "vara de pesca", max_stack: 1,
+            places: None, tool: None, armor: None, food: None,
+            color: [0.55, 0.37, 0.19], tile: tex::TILE_PLANKS,
+        });
         for (id, name, hunger, saturation, color, tile) in [
+            (ITEM_COD, "bacalhau cru", 2, 0.4, [0.62, 0.66, 0.7], tex::TILE_PUFFERFISH),
+            (ITEM_COOKED_COD, "bacalhau assado", 5, 6.0, [0.76, 0.57, 0.38], tex::TILE_COOKED_RABBIT),
             (ITEM_CARROT, "cenoura", 3, 3.6, [0.95, 0.52, 0.14], tex::TILE_CARROT_ITEM),
             (ITEM_BEETROOT, "beterraba", 1, 1.2, [0.58,0.17,0.25], tex::TILE_BEETROOT_ITEM),
             (ITEM_POTATO, "batata", 1, 0.6, [0.82, 0.63, 0.37], tex::TILE_POTATO_ITEM),
