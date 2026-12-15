@@ -382,7 +382,8 @@ pub const TILE_BROWN_MUSHROOM: u16 = TILE_BAKED_POTATO + 1;
 pub const TILE_RED_MUSHROOM: u16 = TILE_BROWN_MUSHROOM + 1;
 pub const TILE_BOWL: u16 = TILE_RED_MUSHROOM + 1;
 pub const TILE_MUSHROOM_STEW: u16 = TILE_BOWL + 1;
-pub const ATLAS_LAYERS: u32 = TILE_MUSHROOM_STEW as u32 + 1;
+pub const TILE_COMPASS_FIRST: u16 = TILE_MUSHROOM_STEW + 1;
+pub const ATLAS_LAYERS: u32 = TILE_COMPASS_FIRST as u32 + crate::compass::FRAMES as u32;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -3946,6 +3947,31 @@ pub fn generate_atlas() -> Vec<u8> {
                     } else if rim || ((8..=12).contains(&y) && dx <= 7 - (y - 8) / 2) {
                         shade([0.49, 0.29, 0.16], if y <= 8 { 1.23 } else { 0.77 + rand(tile, x, y, 625) * 0.2 })
                     } else { [0, 0, 0, 0] }
+                };
+                out.extend_from_slice(&px);
+            }
+        }
+    }
+    for frame in 0..crate::compass::FRAMES {
+        let angle = f32::from(frame) * std::f32::consts::TAU / f32::from(crate::compass::FRAMES);
+        let (sin, cos) = angle.sin_cos();
+        for y in 0..TILE_SIZE {
+            for x in 0..TILE_SIZE {
+                let dx = (x * 16 / TILE_SIZE) as f32 - 7.5;
+                let dy = (y * 16 / TILE_SIZE) as f32 - 7.5;
+                let radial = dx * dx + dy * dy;
+                let along = dx * sin - dy * cos;
+                let across = dx * cos + dy * sin;
+                let px = if radial > 54.0 {
+                    [0, 0, 0, 0]
+                } else if radial > 40.0 {
+                    shade([0.29, 0.32, 0.38], 1.0)
+                } else if radial > 27.0 {
+                    shade([0.68, 0.70, 0.73], if dx + dy < 0.0 { 1.14 } else { 0.82 })
+                } else if across.abs() < 1.15 && along.abs() < 5.0 {
+                    if along > 0.0 { [221, 60, 45, 255] } else { [210, 215, 217, 255] }
+                } else {
+                    [40, 44, 51, 255]
                 };
                 out.extend_from_slice(&px);
             }

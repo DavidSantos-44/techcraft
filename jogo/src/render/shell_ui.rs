@@ -642,6 +642,8 @@ impl App {
         let spawn = Vec3::new(spawn_x as f32 + 0.5, spawn_y, spawn_z as f32 + 0.5);
         self.spawn = spawn;
         self.world_spawn = spawn;
+        self.compass_frame.set(None);
+        self.compass_time = 0.0;
         self.spawn_is_bed = false;
         self.player = Player::new(spawn);
         self.survival = SurvivalState::new();

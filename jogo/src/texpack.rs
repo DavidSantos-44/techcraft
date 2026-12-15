@@ -2261,6 +2261,18 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
             tiles.insert(tile, image.scaled_nearest(tex::TILE_SIZE, tex::TILE_SIZE));
         }
     }
+    // As folhas Java começam com a agulha para baixo; a nossa
+    // começa para cima. Carregue a série inteira ou preserve o
+    // fallback inteiro (um pack parcial não mistura dois estilos).
+    let imported_compass = (0..crate::compass::FRAMES).map(|frame| {
+        let index = (frame + crate::compass::FRAMES / 2) % crate::compass::FRAMES;
+        let path = format!("item/compass_{index:02}");
+        let image = build_spec_image(&source, &[&path], None, None, None, &mut report.warnings)?;
+        Some((crate::compass::tile(frame), image.scaled_nearest(tex::TILE_SIZE, tex::TILE_SIZE)))
+    }).collect::<Option<Vec<_>>>();
+    if let Some(series) = imported_compass {
+        tiles.extend(series);
+    }
     report.tiles_loaded = tiles.len();
 
     let mut item_icons: HashMap<&'static str, Image> = HashMap::new();

@@ -16,6 +16,7 @@ pub mod breeding;
 pub mod cake;
 pub mod chunk;
 pub mod crafting;
+pub mod compass;
 pub mod diag;
 pub mod digital;
 pub mod dimension;
