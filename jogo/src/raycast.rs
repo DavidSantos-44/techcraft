@@ -25,7 +25,37 @@ impl RayHit {
 /// normalizada). Ignora ar, água e lava; tocha (não sólida) é mirável,
 /// para poder quebrar/recuperar. Retorna `None` se passar de `max_dist`.
 pub fn raycast(world: &World, origin: Vec3, dir: Vec3, max_dist: f32) -> Option<RayHit> {
-    trace(world, origin, dir, max_dist, |cell, id, dir, entry, exit| {
+    let mut slab_normal = None;
+    let mut hit = trace(world, origin, dir, max_dist, |cell, id, dir, entry, exit| {
+        // Laje simples só ocupa meia célula. As caixas da forma de
+        // seleção cabem na pilha, sem criar uma lista por voxel.
+        if let Some((_, half @ 0..=1)) = crate::block::slab_info(id) {
+            let mut box_shape = crate::math::Aabb::block(cell);
+            if half == 0 { box_shape.max.y -= 0.5; }
+            else { box_shape.min.y += 0.5; }
+            let distance = crate::endgame::ray_hit_aabb(box_shape,origin,dir,max_dist)
+                .filter(|d| *d >= entry - 1e-5 && *d <= exit + 1e-5)?;
+            // A face real pode estar dentro da célula (topo/face de
+            // baixo em y+0,5), diferente da borda cruzada pelo DDA.
+            let o = [origin.x,origin.y,origin.z];
+            let d = [dir.x,dir.y,dir.z];
+            let lo = [box_shape.min.x,box_shape.min.y,box_shape.min.z];
+            let hi = [box_shape.max.x,box_shape.max.y,box_shape.max.z];
+            let mut best = 0.0;
+            for axis in 0..3 {
+                let approach = d[axis].abs();
+                if approach <= best || approach < 1e-8 { continue; }
+                let plane = if d[axis] > 0.0 { lo[axis] } else { hi[axis] };
+                if ((plane - o[axis]) * (1.0 / d[axis]) - distance).abs() <= 1e-5 {
+                    let sign=if d[axis] > 0.0 { -1 } else { 1 };
+                    slab_normal=Some(match axis {
+                        0=>IVec3::new(sign,0,0), 1=>IVec3::new(0,sign,0), _=>IVec3::new(0,0,sign)
+                    });
+                    best=approach;
+                }
+            }
+            return Some(distance);
+        }
         if let Some(facing)=crate::block::ladder_facing(id) {
             let (a,b)=crate::block::ladder_bounds(facing);
             let off=Vec3::new(cell.x as f32,cell.y as f32,cell.z as f32);
@@ -38,7 +68,9 @@ pub fn raycast(world: &World, origin: Vec3, dir: Vec3, max_dist: f32) -> Option<
             && id != crate::block::LAVA
             && !crate::block::is_portal(id)
             && !crate::block::is_final_portal(id)).then_some(entry)
-    })
+    })?;
+    hit.normal=slab_normal.unwrap_or(hit.normal);
+    Some(hit)
 }
 
 /// Trilha de recipiente: fluxo não é fonte e não tapa a fonte que
