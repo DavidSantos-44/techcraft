@@ -320,6 +320,7 @@ fn mob_stems(voice: MobVoice) -> &'static [&'static str] {
     match voice {
         MobVoice::Pig => &["mob/pig/say"],
         MobVoice::Cow => &["mob/cow/say"],
+        MobVoice::Chicken => &["mob/chicken/say"],
         MobVoice::Sheep => &["mob/sheep/say"],
         MobVoice::Rabbit => &["mob/rabbit/idle"],
         MobVoice::Zombie => &["mob/zombie/say"],
@@ -416,6 +417,7 @@ fn mob_events(voice: MobVoice) -> &'static [&'static str] {
     match voice {
         MobVoice::Pig => &["entity.pig.ambient"],
         MobVoice::Cow => &["entity.cow.ambient"],
+        MobVoice::Chicken => &["entity.chicken.ambient"],
         MobVoice::Sheep => &["entity.sheep.ambient"],
         MobVoice::Rabbit => &["entity.rabbit.ambient"],
         MobVoice::Zombie => &["entity.zombie.ambient"],

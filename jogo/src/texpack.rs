@@ -1537,6 +1537,10 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
     i!("porco cru", "item/porkchop"),
     i!("porco assado", "item/cooked_porkchop"),
     i!("carne podre", "item/rotten_flesh"),
+    i!("frango cru", "item/chicken"),
+    i!("frango assado", "item/cooked_chicken"),
+    i!("pena", "item/feather"),
+    i!("ovo", "item/egg"),
     i!("carne bovina crua", "item/beef"),
     i!("bife", "item/cooked_beef"),
     i!("balde de leite", "item/milk_bucket"),
@@ -1964,6 +1968,7 @@ fn sheet_specs() -> Vec<(crate::mob_model::EntitySheet, &'static str, &'static [
     vec![
         (S::Pig, "entity/pig/pig", &[]),
         (S::Cow, "entity/cow/cow", &[]),
+        (S::Chicken, "entity/chicken/chicken", &[]),
         (S::Sheep, "entity/sheep/sheep", &[]),
         (S::SheepFur, "entity/sheep/sheep_fur", &[]),
         (S::Rabbit, "entity/rabbit/brown", &[]),
@@ -2001,10 +2006,13 @@ fn load_sheets(
     let mut sheets = HashMap::new();
     for (sheet, base_path, overlays) in sheet_specs() {
         let base = match source.read_image(&texture_rel(base_path)).or_else(|error| {
-            if sheet == crate::mob_model::EntitySheet::Cow && error.starts_with("ausente") {
-                source.read_image(&texture_rel("entity/cow/temperate_cow"))
-            } else {
-                Err(error)
+            if !error.starts_with("ausente") {
+                return Err(error);
+            }
+            match sheet {
+                crate::mob_model::EntitySheet::Cow => source.read_image(&texture_rel("entity/cow/temperate_cow")),
+                crate::mob_model::EntitySheet::Chicken => source.read_image(&texture_rel("entity/chicken/temperate_chicken")),
+                _ => Err(error),
             }
         }) {
             Ok(image) => image.first_frame(),

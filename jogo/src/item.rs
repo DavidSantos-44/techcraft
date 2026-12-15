@@ -323,6 +323,10 @@ pub const ITEM_COOKED_MUTTON: ItemId = ItemId(306);
 pub const ITEM_RAW_BEEF: ItemId = ItemId(609);
 pub const ITEM_COOKED_BEEF: ItemId = ItemId(610);
 pub const ITEM_MILK_BUCKET: ItemId = ItemId(611);
+pub const ITEM_RAW_CHICKEN: ItemId = ItemId(612);
+pub const ITEM_COOKED_CHICKEN: ItemId = ItemId(613);
+pub const ITEM_FEATHER: ItemId = ItemId(614);
+pub const ITEM_EGG: ItemId = ItemId(615);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ToolDef {
@@ -773,6 +777,20 @@ impl ItemRegistry {
         add(food(ITEM_RAW_PORK, "porco cru", 3, 1.8, [0.94, 0.62, 0.64]));
         add(food(ITEM_COOKED_PORK, "porco assado", 8, 12.8, [0.72, 0.42, 0.30]));
         add(food(ITEM_ROTTEN_FLESH, "carne podre", 4, 0.8, [0.45, 0.42, 0.28]));
+        add(food(ITEM_RAW_CHICKEN, "frango cru", 2, 1.2, [0.91, 0.67, 0.61]));
+        add(food(ITEM_COOKED_CHICKEN, "frango assado", 6, 7.2, [0.67, 0.42, 0.25]));
+        add(material(ITEM_FEATHER, "pena", [0.92, 0.92, 0.88], tex::TILE_WOOL));
+        add(ItemDef {
+            id: ITEM_EGG,
+            name: "ovo",
+            max_stack: 16,
+            places: None,
+            tool: None,
+            armor: None,
+            food: None,
+            color: [0.96, 0.91, 0.79],
+            tile: tex::TILE_WOOL,
+        });
         add(food(ITEM_RAW_BEEF, "carne bovina crua", 3, 1.8, [0.84, 0.31, 0.30]));
         add(food(ITEM_COOKED_BEEF, "bife", 8, 12.8, [0.59, 0.32, 0.21]));
         add(food(ITEM_RAW_MUTTON, "carneiro cru", 2, 1.2, [0.85, 0.55, 0.52]));

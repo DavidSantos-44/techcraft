@@ -51,6 +51,7 @@ pub fn accepts_food(kind: MobKind, item: ItemId) -> bool {
     match kind {
         MobKind::Sheep | MobKind::Cow => item == ITEM_WHEAT,
         MobKind::Pig => item == ITEM_CARROT,
+        MobKind::Chicken => matches!(item, crate::item::ITEM_SEEDS | crate::item::ITEM_MELON_SEEDS),
         // No distinct dandelion item exists; generic ITEM_FLOWER is not one.
         MobKind::Rabbit => matches!(item, ITEM_CARROT | ITEM_GOLDEN_CARROT),
         _ => false,
@@ -60,7 +61,7 @@ pub fn accepts_food(kind: MobKind, item: ItemId) -> bool {
 fn live_livestock(mob: &Mob) -> bool {
     mob.health > 0.0
         && mob.eco_id.is_none()
-        && matches!(mob.kind, MobKind::Pig | MobKind::Sheep | MobKind::Rabbit | MobKind::Cow)
+        && matches!(mob.kind, MobKind::Pig | MobKind::Sheep | MobKind::Rabbit | MobKind::Cow | MobKind::Chicken)
         && mob.pos.x.is_finite()
         && mob.pos.y.is_finite()
         && mob.pos.z.is_finite()

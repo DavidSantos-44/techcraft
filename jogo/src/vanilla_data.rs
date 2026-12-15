@@ -618,6 +618,10 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("fruta do coro", &["item.minecraft.chorus_fruit"]),
     ("porco cru", &["item.minecraft.porkchop"]),
     ("porco assado", &["item.minecraft.cooked_porkchop"]),
+    ("frango cru", &["item.minecraft.chicken"]),
+    ("frango assado", &["item.minecraft.cooked_chicken"]),
+    ("pena", &["item.minecraft.feather"]),
+    ("ovo", &["item.minecraft.egg"]),
     ("carne bovina crua", &["item.minecraft.beef"]),
     ("bife", &["item.minecraft.cooked_beef"]),
     ("balde de leite", &["item.minecraft.milk_bucket"]),
@@ -656,6 +660,7 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("pocao arremessavel de visao noturna", &["item.minecraft.splash_potion.effect.night_vision"]),
     // Mobs.
     ("porco", &["entity.minecraft.pig"]),
+    ("galinha", &["entity.minecraft.chicken"]),
     ("vaca", &["entity.minecraft.cow"]),
     ("ovelha", &["entity.minecraft.sheep"]),
     ("zumbi", &["entity.minecraft.zombie"]),

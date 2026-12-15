@@ -1828,6 +1828,7 @@ struct App {
     orbs: Vec<XpOrb>,
     mobs: Vec<Mob>,
     farm_clock: u64,
+    egg_nonce: u64,
     farm_acc: f32,
     farm_active: bool,
     spawner: Spawner,
@@ -2061,6 +2062,7 @@ impl App {
             orbs: Vec::new(),
             mobs: Vec::new(),
             farm_clock: 0,
+            egg_nonce: 0,
             farm_acc: 0.0,
             farm_active: false,
             spawner: Spawner::new(SEED),
@@ -2412,6 +2414,7 @@ impl App {
         Sound::MobAmbient(match kind {
             MobKind::Pig => MobVoice::Pig,
             MobKind::Cow => MobVoice::Cow,
+            MobKind::Chicken => MobVoice::Chicken,
             MobKind::Sheep => MobVoice::Sheep,
             MobKind::Rabbit => MobVoice::Rabbit,
             MobKind::Zombie => MobVoice::Zombie,
@@ -3524,6 +3527,16 @@ impl App {
             if self.survival.mode == GameMode::Survival {
                 let slot = self.survival.inventory.selected;
                 self.survival.inventory.consume_from(slot, 1);
+            }
+            return;
+        }
+        if initial_click && self.held_stack().is_some_and(|held| held.item == crate::item::ITEM_EGG) {
+            let mut egg=Projectile::new(ProjectileKind::Egg,eye+dir*0.35,dir*18.0,0.0);
+            self.egg_nonce=self.egg_nonce.wrapping_add(1);
+            egg.egg_roll=crate::eggs::hatch_roll(self.base_seed,self.egg_nonce);
+            self.endgame.projectiles.push(egg);
+            if self.survival.mode == GameMode::Survival {
+                self.survival.inventory.consume_from(self.survival.inventory.selected,1);
             }
             return;
         }
@@ -6759,6 +6772,16 @@ impl App {
             }
             self.orbs.extend(split_xp_orbs(xp, pos + Vec3::new(0.0, 0.5, 0.0)));
         }
+        for egg in outcome.eggs_laid {
+            if egg.is_live(&self.mobs) && self.world.is_resident(egg.pos.block_pos()) {
+                let stack = ItemStack::new(&self.items, crate::item::ITEM_EGG, 1);
+                self.drops.push(DroppedItem::new(
+                    stack,
+                    egg.pos + Vec3::new(0.0, 0.18, 0.0),
+                    Vec3::new(0.0, 0.8, 0.0),
+                ));
+            }
+        }
         for door in outcome.door_toggles {
             let id = self.world.get_block(door);
             if crate::block::door_info(id).map(|(_, open, _)| !open).unwrap_or(false)
@@ -6873,6 +6896,7 @@ impl App {
                         continue;
                     }
                 }
+                let before=projectile.pos;
                 let event = step_projectile(
                     &mut projectile,
                     &self.world,
@@ -6880,6 +6904,20 @@ impl App {
                     targetable,
                     dt,
                 );
+                if projectile.kind==ProjectileKind::Egg && event!=ProjectileEvent::Expired {
+                    let target=crate::eggs::struck_mob(&self.mobs,&self.world,before,projectile.pos);
+                    if let Some(i)=target {
+                        self.mobs[i].vel=self.mobs[i].vel+(projectile.vel*0.08);
+                    }
+                    if target.is_some() || event==ProjectileEvent::HitBlock {
+                        if self.eco.is_none() {
+                            self.farm_active |= crate::eggs::hatch(
+                                &mut self.mobs,&self.world,projectile.pos,projectile.egg_roll,self.farm_clock
+                            )>0;
+                        }
+                        continue;
+                    }
+                }
                 match (projectile.kind, event) {
                     (_, ProjectileEvent::Flying) => self.endgame.projectiles.push(projectile),
                     (ProjectileKind::WitherSkull, ProjectileEvent::HitPlayer) => {
@@ -7770,6 +7808,7 @@ impl App {
             let tile = match projectile.kind {
                 ProjectileKind::Eye => crate::texture::TILE_EYE_OF_ENDER,
                 ProjectileKind::Pearl => crate::texture::TILE_ENDER_PEARL,
+                ProjectileKind::Egg => self.items.get(crate::item::ITEM_EGG).map_or(crate::texture::TILE_SAND,|def|def.tile),
                 ProjectileKind::WitherSkull => crate::texture::TILE_WITHER_SKULL,
                 ProjectileKind::SplashPotion => projectile
                     .item
@@ -7778,7 +7817,9 @@ impl App {
                     .unwrap_or(crate::texture::TILE_GLOWSTONE),
                 _ => crate::texture::TILE_GLOWSTONE,
             };
-            let half = if projectile.kind == ProjectileKind::GhastFireball {
+            let half = if projectile.kind == ProjectileKind::Egg {
+                0.085
+            } else if projectile.kind == ProjectileKind::GhastFireball {
                 0.30
             } else if projectile.kind == ProjectileKind::WitherSkull {
                 0.28

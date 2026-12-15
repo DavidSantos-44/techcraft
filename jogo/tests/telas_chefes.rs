@@ -339,7 +339,7 @@ fn wither_tres_cabecas_costelas_e_cauda() {
 
 #[test]
 fn folhas_procedurais_dos_chefes_tem_forma_e_olhos() {
-    assert_eq!(ENTITY_SHEET_COUNT, 25); // Vaca acrescentada ao fim, sem renumerar folhas.
+    assert_eq!(ENTITY_SHEET_COUNT, 26); // Novas espécies anexadas sem renumerar folhas.
     let dragon = procedural_sheet(EntitySheet::Dragon);
     assert_eq!(dragon.len(), 64 * 64 * 4);
     let opaque = dragon.chunks_exact(4).filter(|px| px[3] > 0).count();

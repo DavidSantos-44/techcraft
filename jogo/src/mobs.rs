@@ -16,7 +16,7 @@ use crate::dimension::Dimension;
 use crate::item::{
     ItemId, ItemRegistry, ItemStack, ITEM_GOLD_NUGGET, ITEM_RAW_MUTTON, ITEM_RAW_PORK,
     ITEM_BLAZE_ROD, ITEM_EMERALD, ITEM_ENDER_PEARL, ITEM_IRON_INGOT, ITEM_ROTTEN_FLESH,
-    ITEM_WOOL, ITEM_LEATHER, ITEM_RAW_BEEF,
+    ITEM_WOOL, ITEM_LEATHER, ITEM_RAW_BEEF, ITEM_RAW_CHICKEN, ITEM_FEATHER,
 };
 use crate::math::{Aabb, IVec3, Vec3};
 use crate::world::World;
@@ -52,6 +52,8 @@ pub enum MobKind {
     WitherSkeleton,
     /// Vaca passiva do princípio, distinta do ecossistema experimental.
     Cow,
+    /// Galinha do jogo-base (não derivada do ecossistema experimental).
+    Chicken,
 }
 
 impl MobKind {
@@ -109,6 +111,25 @@ pub fn mob_def(kind: MobKind) -> MobDef {
             xp: (1, 3),
             drop: (ITEM_RAW_PORK, 1, 3),
             extra_drop: None,
+        },
+        MobKind::Chicken => MobDef {
+            kind,
+            name: "galinha",
+            max_health: 4.0,
+            speed: 1.35,
+            half_width: 0.20,
+            height: 0.70,
+            hostile: false,
+            neutral: false,
+            home: Dimension::Overworld,
+            damage: 0.0,
+            attack_range: 0.0,
+            attack_cooldown_secs: 0.0,
+            aggro_range: 0.0,
+            burns_in_day: false,
+            xp: (1, 3),
+            drop: (ITEM_RAW_CHICKEN, 1, 1),
+            extra_drop: Some((ITEM_FEATHER, 0, 2)),
         },
         MobKind::Cow => MobDef {
             kind,
@@ -352,6 +373,13 @@ pub fn mob_def(kind: MobKind) -> MobDef {
 
 /// Tetos de entidades vivas (orçamento de CPU/GPU).
 pub const MAX_PASSIVE: usize = 8;
+pub const CHICKEN_EGG_MIN_SECS: f64 = 300.0;
+pub const CHICKEN_EGG_MAX_SECS: f64 = 600.0;
+
+fn chicken_egg_delay(seed: u64) -> f64 {
+    let mixed = (seed ^ (seed >> 29)).wrapping_mul(0x9e3779b97f4a7c15);
+    CHICKEN_EGG_MIN_SECS + ((mixed >> 32) % 301) as f64
+}
 pub const MAX_HOSTILE: usize = 12;
 /// Além disso o mob some (despawn), como no clássico.
 pub const DESPAWN_DIST: f32 = 64.0;
@@ -398,6 +426,8 @@ pub struct Mob {
     /// Estado de reprodução do curral, separado da fauna experimental.
     pub(crate) breeding: crate::breeding::AnimalAge,
     pub(crate) farm_kept: bool,
+    /// Segundos ativos até o próximo ovo; não avança em mobs congelados.
+    egg_left_secs: f64,
     /// Fase da animação de andar (pernas), avança com o movimento.
     pub walk_phase: f32,
     /// Dados de comércio/rotina, só para aldeão.
@@ -435,6 +465,7 @@ impl Mob {
             age: 0.0,
             breeding: crate::breeding::AnimalAge::Adult,
             farm_kept: false,
+            egg_left_secs: if kind == MobKind::Chicken { chicken_egg_delay(seed) } else { 0.0 },
             walk_phase: 0.0,
             villager: None,
             home_center: None,
@@ -444,6 +475,11 @@ impl Mob {
             eco_id: None,
             rng: seed | 1,
         }
+    }
+
+    /// Inspeção do relógio de postura; None para outras espécies.
+    pub fn egg_remaining_secs(&self) -> Option<f64> {
+        (self.kind == MobKind::Chicken).then_some(self.egg_left_secs)
     }
 
     pub fn is_juvenile(&self) -> bool {
@@ -599,6 +635,21 @@ pub struct MorteMob {
     pub pos: Vec3,
 }
 
+/// Postura ocorrida no mundo ativo durante o passo.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EggDrop {
+    pub chicken_id: u64,
+    pub pos: Vec3,
+}
+
+impl EggDrop {
+    /// Revalida na casca, caso outro sistema remova a galinha após a IA.
+    pub fn is_live(self, mobs: &[Mob]) -> bool {
+        mobs.iter().any(|mob| mob.id == self.chicken_id && mob.kind == MobKind::Chicken
+            && mob.health.is_finite() && mob.health > 0.0 && !mob.is_juvenile() && mob.eco_id.is_none())
+    }
+}
+
 /// O que aconteceu num passo de IA que a casca precisa aplicar.
 #[derive(Clone, Debug, Default)]
 pub struct MobOutcome {
@@ -609,6 +660,8 @@ pub struct MobOutcome {
     /// Mobs que morreram (queimados etc.), para drop/XP e para o
     /// ledger do ecossistema quando eram projeção dele.
     pub deaths: Vec<MorteMob>,
+    /// Ovo pronto para virar drop no mundo, não um item no inventário.
+    pub eggs_laid: Vec<EggDrop>,
     /// Golpes mob→mob (golem em hostil, zumbi em aldeão):
     /// (id do alvo, dano, direção do knockback). A casca aplica com
     /// `apply_mob_hits` depois do passo.
@@ -1405,6 +1458,16 @@ pub fn update_mobs_weather(
                 outcome.player_wither_secs = crate::wither::WITHER_EFFECT_SECS;
             }
         }
+        if mob.kind == MobKind::Chicken && !mob.is_juvenile() && mob.eco_id.is_none()
+            && mob.health.is_finite() && mob.health > 0.0 && dt > 0.0
+            && world.is_resident(mob.pos.block_pos())
+        {
+            mob.egg_left_secs -= f64::from(dt);
+            if mob.egg_left_secs <= 0.0 {
+                mob.egg_left_secs += chicken_egg_delay(mob.next_rand());
+                outcome.eggs_laid.push(EggDrop { chicken_id: mob.id, pos: mob.pos });
+            }
+        }
         true
     });
     outcome
@@ -1654,7 +1717,7 @@ impl Spawner {
         if world.dimension == Dimension::Final {
             return self.tick_final(world, mobs, player_pos, hostile_cap);
         }
-        let passive = mobs.iter().filter(|m| matches!(m.kind, MobKind::Pig | MobKind::Sheep | MobKind::Rabbit | MobKind::Cow)).count();
+        let passive = mobs.iter().filter(|m| matches!(m.kind, MobKind::Pig | MobKind::Sheep | MobKind::Rabbit | MobKind::Cow | MobKind::Chicken)).count();
         let hostile = mobs
             .iter()
             .filter(|m| m.def().hostile || m.kind == MobKind::Enderman)
@@ -1679,12 +1742,13 @@ impl Spawner {
                 MobKind::Zombie
             }
         } else if passivos && passive < MAX_PASSIVE && sun_elevation > -0.1 {
-            // Mesmo teto para porco, ovelha, coelho e vaca.
-            match self.next_rand() % 4 {
+            // Mesmo teto para os cinco passivos do jogo-base.
+            match self.next_rand() % 5 {
                 0 => MobKind::Pig,
                 1 => MobKind::Sheep,
                 2 => MobKind::Rabbit,
-                _ => MobKind::Cow,
+                3 => MobKind::Cow,
+                _ => MobKind::Chicken,
             }
         } else {
             return None;
@@ -1717,7 +1781,7 @@ impl Spawner {
                 continue;
             }
             match kind {
-                MobKind::Pig | MobKind::Sheep | MobKind::Rabbit | MobKind::Cow => {
+                MobKind::Pig | MobKind::Sheep | MobKind::Rabbit | MobKind::Cow | MobKind::Chicken => {
                     if world.get_block(below) != GRASS {
                         continue;
                     }
