@@ -28,7 +28,9 @@
 //!
 //! A variável de ambiente `SONS_MINECRAFT` pode apontar outro
 //! caminho (pasta ou zip), ou `nenhum`/`off` para desligar mesmo
-//! com arquivo ao lado do executável.
+//! com arquivo ao lado do executável. No Windows, a descoberta também
+//! tenta `%APPDATA%\.minecraft\assets` da instalação Java, direto no
+//! local original e somente se houver `indexes/` e `objects/`.
 //!
 //! Dentro de pasta/zip os layouts aceitos são
 //! `assets/minecraft/sounds/…`, `minecraft/sounds/…` e `sounds/…`,
@@ -122,8 +124,24 @@ pub fn candidate_paths(env: Option<&str>, dirs: &[PathBuf]) -> Vec<PathBuf> {
     candidates
 }
 
-/// Descoberta real: env `SONS_MINECRAFT`, pasta do executável e
-/// pasta atual (como nas texturas).
+/// Inclui os arquivos da instalação padrão como último candidato. O
+/// caminho explícito e os pacotes locais continuam ganhando no desempate.
+#[cfg(any(windows, test))]
+fn append_java_install(candidates: &mut Vec<PathBuf>, appdata: Option<&Path>) {
+    let Some(dir) = appdata.filter(|dir| dir.is_absolute()) else {
+        return;
+    };
+    let assets = dir.join(".minecraft").join("assets");
+    if assets.join("indexes").is_dir()
+        && assets.join("objects").is_dir()
+        && !candidates.contains(&assets)
+    {
+        candidates.push(assets);
+    }
+}
+
+/// Descoberta real: env `SONS_MINECRAFT`, pasta do executável,
+/// pasta atual e instalação Java padrão no Windows.
 pub fn discover_candidates() -> Vec<PathBuf> {
     let env = std::env::var("SONS_MINECRAFT").ok();
     if let Some(value) = &env {
@@ -143,7 +161,15 @@ pub fn discover_candidates() -> Vec<PathBuf> {
             dirs.push(cwd);
         }
     }
-    candidate_paths(env.as_deref(), &dirs)
+    let candidates = candidate_paths(env.as_deref(), &dirs);
+    #[cfg(windows)]
+    let candidates = {
+        let mut candidates = candidates;
+        let appdata = std::env::var_os("APPDATA").map(PathBuf::from);
+        append_java_install(&mut candidates, appdata.as_deref());
+        candidates
+    };
+    candidates
 }
 
 /// Avalia TODOS os candidatos e fica com o de maior cobertura
@@ -239,8 +265,8 @@ pub fn load_first(candidates: &[PathBuf], sample_rate: u32) -> Option<SoundPack>
     if candidates.is_empty() {
         crate::diag::info(
             "sons externos: nenhum sons-minecraft.zip, sounds.zip, pasta \
-             sons-minecraft/sounds ou assets da instalacao ao lado do \
-             executavel; usando audio procedural",
+             sons-minecraft/sounds ou assets da instalacao encontrados; \
+             usando audio procedural",
         );
     } else {
         crate::diag::info(
@@ -281,6 +307,11 @@ pub fn discover_and_load(sample_rate: u32) -> Option<SoundPack> {
 /// arquivo é `mob/pig/say`, `mob/zombie/say`, `damage/hit`.
 pub fn candidate_stems(sound: Sound) -> &'static [&'static str] {
     match sound {
+        Sound::BucketFill(crate::block::FluidKind::Water) => &["item/bucket/fill"],
+        Sound::BucketFill(crate::block::FluidKind::Lava) => &["item/bucket/fill_lava"],
+        Sound::BucketEmpty(crate::block::FluidKind::Water) => &["item/bucket/empty"],
+        Sound::BucketEmpty(crate::block::FluidKind::Lava) => &["item/bucket/empty_lava"],
+        Sound::WaterEvaporate => &["random/fizz"],
         Sound::BlockBreak(material) => break_stems(material),
         Sound::BlockPlace(material) => place_stems(material),
         Sound::BlockHit(material) | Sound::Step(material) => step_stems(material),
@@ -394,6 +425,11 @@ fn step_stems(material: Material) -> &'static [&'static str] {
 /// fixos acima — por isso eles precisam estar certos.
 fn vanilla_events(sound: Sound) -> &'static [&'static str] {
     match sound {
+        Sound::BucketFill(crate::block::FluidKind::Water) => &["item.bucket.fill"],
+        Sound::BucketFill(crate::block::FluidKind::Lava) => &["item.bucket.fill_lava"],
+        Sound::BucketEmpty(crate::block::FluidKind::Water) => &["item.bucket.empty"],
+        Sound::BucketEmpty(crate::block::FluidKind::Lava) => &["item.bucket.empty_lava"],
+        Sound::WaterEvaporate => &["block.fire.extinguish"],
         Sound::BlockBreak(m) => block_events(m, 0),
         Sound::BlockPlace(m) => block_events(m, 1),
         Sound::BlockHit(m) => block_events(m, 2),
@@ -503,6 +539,11 @@ pub fn sound_label(sound: Sound) -> String {
         }
     }
     match sound {
+        Sound::BucketFill(crate::block::FluidKind::Water) => "encher balde com agua".into(),
+        Sound::BucketFill(crate::block::FluidKind::Lava) => "encher balde com lava".into(),
+        Sound::BucketEmpty(crate::block::FluidKind::Water) => "esvaziar balde de agua".into(),
+        Sound::BucketEmpty(crate::block::FluidKind::Lava) => "esvaziar balde de lava".into(),
+        Sound::WaterEvaporate => "agua evaporando".into(),
         Sound::BlockBreak(m) => format!("quebrar {}", material(m)),
         Sound::BlockPlace(m) => format!("colocar {}", material(m)),
         Sound::BlockHit(m) => format!("bater {}", material(m)),
@@ -537,8 +578,7 @@ pub const RAIN_STEMS: &[&str] = &["ambient/weather/rain"];
 const RAIN_EVENTS: &[&str] = &["weather.rain", "ambient.weather.rain"];
 
 /// Todos os eventos mapeáveis (para o log "X/Y eventos
-/// cobertos"): 4 ações × 9 materiais + 11 eventos únicos + 12
-/// espécies de mob = 59. Ambiente dia/noite, máquina e música
+/// cobertos"): 4 ações por material, recipientes e sons de mobs. Ambiente dia/noite, máquina e música
 /// ficam fora: são sempre procedurais, por desenho. Os
 /// genéricos MobPassive/MobHostile também ficam fora (são
 /// apelidos de porco/zumbi, contariam dobrado).
@@ -562,6 +602,11 @@ fn mappable_sounds() -> Vec<Sound> {
         sounds.push(Sound::Step(material));
     }
     sounds.extend([
+        Sound::BucketFill(crate::block::FluidKind::Water),
+        Sound::BucketFill(crate::block::FluidKind::Lava),
+        Sound::BucketEmpty(crate::block::FluidKind::Water),
+        Sound::BucketEmpty(crate::block::FluidKind::Lava),
+        Sound::WaterEvaporate,
         Sound::Eat,
         Sound::Hurt,
         Sound::Xp,
@@ -2135,4 +2180,33 @@ fn make_loopable(samples: &[f32], sample_rate: u32) -> Vec<f32> {
         out[i] = samples[i] * f + samples[keep + i] * (1.0 - f);
     }
     out
+}
+
+
+#[cfg(test)]
+mod java_install_discovery_test {
+    use super::*;
+
+    #[test]
+    fn instala_so_quando_ha_indice_e_objetos_preservando_prioridade() {
+        let root = std::env::temp_dir().join(format!(
+            "techcraft-descoberta-sons-{}",
+            std::process::id(),
+        ));
+        let assets = root.join(".minecraft").join("assets");
+        let explicit = root.join("custom.zip");
+        let mut candidates = vec![explicit.clone()];
+
+        append_java_install(&mut candidates, None);
+        append_java_install(&mut candidates, Some(Path::new("relativo")));
+        assert_eq!(candidates, [explicit.clone()]);
+        std::fs::create_dir_all(assets.join("indexes")).unwrap();
+        append_java_install(&mut candidates, Some(&root));
+        assert_eq!(candidates, [explicit.clone()]);
+        std::fs::create_dir_all(assets.join("objects")).unwrap();
+        append_java_install(&mut candidates, Some(&root));
+        append_java_install(&mut candidates, Some(&root));
+        assert_eq!(candidates, [explicit, assets]);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

@@ -2,6 +2,7 @@
 //! no caldeirão, áudio, malhas, fila de fluido e drops de overflow.
 
 use crate::{
+    audio::Sound,
     block::{cauldron_block, cauldron_level, fluid_info, FluidKind},
     fluid::{fill_bucket, pour_bucket, PourOutcome},
     item::{Inventory, ItemId, ItemRegistry, ItemStack, ITEM_BUCKET, ITEM_GLASS_BOTTLE,
@@ -47,6 +48,8 @@ pub enum BucketAction {
 pub struct BucketUse {
     pub changed: Option<IVec3>,
     pub evaporated: bool,
+    /// Evento posicional único, produzido só após transação aceita.
+    pub sound: Option<(Sound, IVec3)>,
     /// No Survival, o recipiente resultante que não coube. A casca
     /// inclui um único drop (persistência DRP1 normal).
     pub overflow: Option<ItemStack>,
@@ -64,16 +67,26 @@ pub fn use_selected(
     }
     let mut changed = None;
     let mut evaporated = false;
+    let mut sound = None;
     let result: ItemId = match action {
         BucketAction::Collect(pos) if held.item == ITEM_BUCKET => {
             let item = fill_bucket(world, pos)?;
             changed = Some(pos);
+            let kind = if item == ITEM_LAVA_BUCKET { FluidKind::Lava } else { FluidKind::Water };
+            sound = Some((Sound::BucketFill(kind), pos));
             item
         }
         BucketAction::Pour(pos) if matches!(held.item, ITEM_WATER_BUCKET | ITEM_LAVA_BUCKET) => {
             match pour_bucket(world, pos, held.item)? {
-                PourOutcome::Placed => changed = Some(pos),
-                PourOutcome::Evaporated => evaporated = true,
+                PourOutcome::Placed => {
+                    changed = Some(pos);
+                    let kind = if held.item == ITEM_LAVA_BUCKET { FluidKind::Lava } else { FluidKind::Water };
+                    sound = Some((Sound::BucketEmpty(kind), pos));
+                }
+                PourOutcome::Evaporated => {
+                    evaporated = true;
+                    sound = Some((Sound::WaterEvaporate, pos));
+                }
             }
             ITEM_BUCKET
         }
@@ -123,5 +136,5 @@ pub fn use_selected(
         debug_assert!(consumed, "validado no começo da transação");
         inventory.add(output, registry)
     };
-    Some(BucketUse { changed, evaporated, overflow })
+    Some(BucketUse { changed, evaporated, sound, overflow })
 }
