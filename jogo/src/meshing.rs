@@ -1925,7 +1925,7 @@ fn push_quad(
     normal[axis] = sign as f32;
 
     let def = registry.get(key.id);
-    let tile = def.face_tile(if axis == 1 { sign } else { 0 }) as u32 | u32::from(key.current) << 16;
+    let tile = crate::pumpkin::front_tile(key.id,axis,sign).unwrap_or_else(|| def.face_tile(if axis == 1 { sign } else { 0 })) as u32 | u32::from(key.current) << 16;
     let s = shade(axis, sign);
     let light = [light_curve(key.sky), light_curve(key.block)];
 

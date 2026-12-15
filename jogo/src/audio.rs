@@ -167,6 +167,10 @@ pub enum Material {
 
 pub fn material_for_block(id: BlockId) -> Material {
     if crate::block::is_chest(id) { return Material::Wood; }
+    if id==crate::block::PUMPKIN || crate::pumpkin::face(id).is_some()
+        || crate::block::crop_stage(id).is_some_and(|(base,_)|base==crate::block::PUMPKIN_STEM_0) {
+        return Material::Leaves;
+    }
     match id.0 {
         // Grama, terra, terra arada, caminho, areia de almas.
         1 | 2 | 26 | 132 | 184 => Material::Earth,

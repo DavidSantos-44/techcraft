@@ -760,6 +760,8 @@ pub fn recipes() -> Vec<Recipe> {
             ITEM_MAGMA_CREAM,
             1,
         ),
+        Recipe::shapeless("sementes de abobora",vec![crate::item::ITEM_PUMPKIN],crate::item::ITEM_PUMPKIN_SEEDS,4),
+        Recipe::shaped("lanterna de abobora",&[&[Some(crate::item::ITEM_CARVED_PUMPKIN)],&[Some(ITEM_TORCH)]],crate::item::ITEM_JACK_O_LANTERN,1),
         Recipe::shapeless("sementes de melancia", vec![ITEM_MELON_SLICE], ITEM_MELON_SEEDS, 1),
         Recipe::shaped(
             "melancia",
