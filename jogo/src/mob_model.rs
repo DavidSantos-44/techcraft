@@ -65,9 +65,11 @@ pub enum EntitySheet {
     /// Cristal do fim (entity/end_crystal/end_crystal, 128×64):
     /// vidro externo, núcleo interno e base.
     EndCrystal,
+    /// Membros do golem, em camada própria (sem deslocar as folhas antigas).
+    GolemLimbs,
 }
 
-pub const ENTITY_SHEET_COUNT: u32 = 24;
+pub const ENTITY_SHEET_COUNT: u32 = 25;
 
 impl EntitySheet {
     pub const ALL: [EntitySheet; ENTITY_SHEET_COUNT as usize] = [
@@ -95,6 +97,7 @@ impl EntitySheet {
         EntitySheet::Bed,
         EntitySheet::Chest,
         EntitySheet::EndCrystal,
+        EntitySheet::GolemLimbs,
     ];
 
     /// Tamanho clássico da folha em px (UV normaliza por ele; pacote
@@ -106,7 +109,7 @@ impl EntitySheet {
             | WitherSkeleton => (64.0, 32.0),
             // Golem: folha clássica 128x128 REEMPACOTADA em 64x64
             // (ver GOLEM_REPACK) — UV normaliza pelo destino.
-            Golem => (64.0, 64.0),
+            Golem | GolemLimbs => (64.0, 64.0),
             EndCrystal => (128.0, 64.0),
             Dragon => (256.0, 256.0),
             _ => (64.0, 64.0),
@@ -119,41 +122,33 @@ impl EntitySheet {
     }
 }
 
-/// Reempacotamento da folha do golem (correção pós-v12).
-///
-/// Causa raiz do golem deformado na captura do David: a folha
-/// clássica é 128×128, mas cada folha de entidade mora numa camada
-/// de atlas de 64×64 — a folha era reduzida por vizinho mais próximo
-/// (amostrando só os pixels ímpares) e ainda recortada pela margem
-/// de meio texel de cada face. A frente da cabeça (8×10 px) virava
-/// 4×5 texels esticados (olhos em blocos), a trepadeira fina de 1 px
-/// virava mancha verde/amarela sólida nas pernas/torso e o braço
-/// (4 px de largura) perdia metade da face.
-///
-/// Os retângulos realmente usados somam menos que 64×64, então em
-/// vez de reduzir a folha, copiamos cada retângulo 1:1 para uma
-/// posição empacotada na camada: nenhum texel se perde e o UV das
-/// partes aponta para o destino. `(origem na folha 128, destino na
-/// camada 64, largura, altura)` — largura = 2·profundidade +
-/// 2·largura da caixa, altura = profundidade + altura da caixa.
-pub const GOLEM_REPACK: [([usize; 2], [usize; 2], usize, usize); 5] = [
-    ([60, 0], [0, 0], 20, 36),   // braço 4×30×6
+/// Retângulo: origem 128×128, destino 64×64, largura, altura.
+pub type GolemRepackRect = ([usize; 2], [usize; 2], usize, usize);
+
+/// Cabeça, nariz, peito e cintura preservam cada texel (sem assets no binário).
+pub const GOLEM_REPACK: [GolemRepackRect; 4] = [
     ([0, 0], [32, 0], 32, 18),   // cabeça 8×10×8
-    ([37, 0], [20, 18], 22, 21), // perna 6×16×5
     ([24, 0], [44, 18], 8, 6),   // nariz 2×4×2
-    ([0, 40], [0, 41], 58, 23),  // torso 18×12×11
+    ([0, 40], [0, 41], 58, 23),  // peito 18×12×11
+    ([0, 70], [0, 18], 30, 11),  // cintura 9×5×6
 ];
 
-/// Copia os retângulos de [`GOLEM_REPACK`] de uma folha 128×128
-/// RGBA (arquivo do David, lido em runtime) para a camada 64×64 do
-/// atlas, pixel a pixel. Folha de outro tamanho devolve camada
-/// transparente (quem chama escala para 128 antes).
-pub fn repack_golem_sheet(folha128: &[u8]) -> Vec<u8> {
+/// Braços e pernas têm ilhas independentes. [60,0] é a perna da
+/// direita local, não a faixa dos braços; espelhar aquela ilha nos
+/// braços transferia a textura e o musgo de membro.
+pub const GOLEM_REPACK_LIMBS: [GolemRepackRect; 4] = [
+    ([60, 21], [0, 0], 20, 36),  // braço -X
+    ([60, 58], [20, 0], 20, 36), // braço +X
+    ([37, 0], [40, 0], 22, 21),  // perna -X
+    ([60, 0], [40, 24], 22, 21), // perna +X
+];
+
+fn repack_golem_regions(folha128: &[u8], rects: &[GolemRepackRect]) -> Vec<u8> {
     let mut out = vec![0u8; 64 * 64 * 4];
-    if folha128.len() < 128 * 128 * 4 {
+    if folha128.len() != 128 * 128 * 4 {
         return out;
     }
-    for ([sx, sy], [dx, dy], w, h) in GOLEM_REPACK {
+    for &([sx, sy], [dx, dy], w, h) in rects {
         for y in 0..h {
             let src = ((sy + y) * 128 + sx) * 4;
             let dst = ((dy + y) * 64 + dx) * 4;
@@ -161,6 +156,16 @@ pub fn repack_golem_sheet(folha128: &[u8]) -> Vec<u8> {
         }
     }
     out
+}
+
+/// Reempacota cabeça e corpo de uma folha RGBA carregada em runtime.
+pub fn repack_golem_sheet(folha128: &[u8]) -> Vec<u8> {
+    repack_golem_regions(folha128, &GOLEM_REPACK)
+}
+
+/// Reempacota a folha de membros do mesmo PNG, sem reler o arquivo.
+pub fn repack_golem_limbs(folha128: &[u8]) -> Vec<u8> {
+    repack_golem_regions(folha128, &GOLEM_REPACK_LIMBS)
 }
 
 /// Como uma parte é texturizada: tile inteiro (espada, chapéu de
@@ -939,13 +944,13 @@ pub fn mob_parts(kind: MobKind, params: &MobModelParams) -> Vec<MobPart> {
             // nariz. Folha 128×128. Escala 1,10 no fim: altura
             // 38px -> ~2,61 blocos (hitbox 2,70), braços até o chão.
             let mut parts = Vec::new();
-            for (cx, swing, mirror) in [
-                (-4.0, params.pose.leg_l * 0.8, false),
-                (4.0, params.pose.leg_r * 0.8, true),
+            for (cx, swing, uv, mirror) in [
+                (-4.0, params.pose.leg_l * 0.8, [40.0, 0.0], false),
+                (4.0, params.pose.leg_r * 0.8, [40.0, 24.0], true),
             ] {
                 parts.push(
                     MobPart::bx(cx, 0.0, 0.0, 6.0, 16.0, 5.0, tex::TILE_GOLEM, tex::TILE_GOLEM)
-                        .sheet(EntitySheet::Golem, [20.0, 18.0], [6.0, 16.0, 5.0], mirror, C_GOLEM, Feature::None)
+                        .sheet(EntitySheet::GolemLimbs, uv, [6.0, 16.0, 5.0], mirror, C_GOLEM, Feature::None)
                         .limb(swing),
                 );
             }
@@ -953,12 +958,18 @@ pub fn mob_parts(kind: MobKind, params: &MobModelParams) -> Vec<MobPart> {
                 MobPart::bx(0.0, 16.0, 0.0, 18.0, 12.0, 11.0, tex::TILE_GOLEM, tex::TILE_GOLEM)
                     .sheet(EntitySheet::Golem, [0.0, 41.0], [18.0, 12.0, 11.0], false, C_GOLEM, Feature::None),
             );
-            for (cx, swing, mirror) in [
-                (-11.0, params.pose.arm_l, false),
-                (11.0, params.pose.arm_r, true),
+            parts.push(
+                // Cintura estreita, com folga de 0,5px junto ao peito.
+                // A geometria ligeiramente inflada ainda usa a ilha 9×5×6.
+                MobPart::bx(0.0, 10.5, 0.0, 10.0, 6.0, 7.0, tex::TILE_GOLEM, tex::TILE_GOLEM)
+                    .sheet(EntitySheet::Golem, [0.0, 18.0], [9.0, 5.0, 6.0], false, C_GOLEM, Feature::None),
+            );
+            for (cx, swing, uv) in [
+                (-11.0, params.pose.arm_l, [0.0, 0.0]),
+                (11.0, params.pose.arm_r, [20.0, 0.0]),
             ] {
                 let mut arm = MobPart::bx(cx, 0.0, 0.0, 4.0, 30.0, 6.0, tex::TILE_GOLEM, tex::TILE_GOLEM)
-                    .sheet(EntitySheet::Golem, [0.0, 0.0], [4.0, 30.0, 6.0], mirror, C_GOLEM, Feature::None)
+                    .sheet(EntitySheet::GolemLimbs, uv, [4.0, 30.0, 6.0], false, C_GOLEM, Feature::None)
                     .limb(swing);
                 arm.pivot.y = 28.0 * PX;
                 parts.push(arm);
@@ -1549,7 +1560,7 @@ pub fn procedural_sheet(sheet: EntitySheet) -> Vec<u8> {
                     (MobKind::Villager, Some(Profession::Librarian))
                 }
                 EntitySheet::VillagerCleric => (MobKind::Villager, Some(Profession::Cleric)),
-                EntitySheet::Golem => (MobKind::Golem, None),
+                EntitySheet::Golem | EntitySheet::GolemLimbs => (MobKind::Golem, None),
                 EntitySheet::Enderman => (MobKind::Enderman, None),
                 EntitySheet::Spider => (MobKind::Spider, None),
                 EntitySheet::Blaze => (MobKind::Blaze, None),
@@ -1728,6 +1739,24 @@ pub fn procedural_sheet(sheet: EntitySheet) -> Vec<u8> {
     // nas laterais; baú ganha faixa escura na junção tampa/corpo;
     // cristal: vidro externo vazado (só moldura), núcleo cheio.
     match sheet {
+        EntitySheet::Golem => {
+            // Trepadeira procedural própria no ombro/peito, sem tocar o rosto.
+            for (x, y, color) in [
+                (14, 52, [74, 107, 47]), (14, 53, [73, 104, 45]),
+                (15, 54, [69, 96, 40]), (15, 55, [89, 117, 50]),
+                (16, 55, [72, 100, 42]), (15, 56, [62, 90, 37]),
+                (15, 57, [73, 103, 43]), (16, 57, [94, 116, 56]),
+                (13, 53, [88, 118, 49]),
+            ] {
+                put(&mut canvas, x, y, [color[0], color[1], color[2], 255]);
+            }
+        }
+        EntitySheet::GolemLimbs => {
+            // Mesmo ombro (-X), nos primeiros pixels da frente do braço.
+            for (x, y) in [(8, 6), (8, 7), (7, 7), (7, 8), (7, 9), (8, 10)] {
+                put(&mut canvas, x, y, [78, 110, 46, 255]);
+            }
+        }
         EntitySheet::Bed => {
             for y in 6..13 {
                 for x in 7..21 {

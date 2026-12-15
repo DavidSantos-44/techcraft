@@ -6,8 +6,8 @@ use jogo_voxel::ambience::{particulas, ContextoParticulas, Particula, TipoPartic
 use jogo_voxel::hud::push_own_icon;
 use jogo_voxel::icones::{machine_front_pixels, MAQUINAS};
 use jogo_voxel::mob_model::{
-    box_uv_rect, mob_parts, part_faces, procedural_sheet, repack_golem_sheet, EntitySheet,
-    MobModelParams, PartTex, GOLEM_REPACK,
+    box_uv_rect, mob_parts, part_faces, procedural_sheet, repack_golem_limbs, repack_golem_sheet, EntitySheet,
+    MobModelParams, PartTex, GOLEM_REPACK, GOLEM_REPACK_LIMBS,
 };
 use jogo_voxel::mobs::MobKind;
 use jogo_voxel::viewmodel::{pose, Categoria};
@@ -74,21 +74,19 @@ fn golem_folha_reempacotada_sem_perder_texel() {
             folha[i + 3] = 255;
         }
     }
-    let camada = repack_golem_sheet(&folha);
-    assert_eq!(camada.len(), 64 * 64 * 4);
-    for ([sx, sy], [dx, dy], w, h) in GOLEM_REPACK {
-        // Retângulo de destino cabe na camada e não se sobrepõe é
-        // garantido pela tabela; aqui: pixel a pixel igual à origem.
-        assert!(dx + w <= 64 && dy + h <= 64, "retangulo fora da camada");
-        for y in 0..h {
-            for x in 0..w {
-                let src = ((sy + y) * 128 + sx + x) * 4;
-                let dst = ((dy + y) * 64 + dx + x) * 4;
-                assert_eq!(
-                    &camada[dst..dst + 4],
-                    &folha[src..src + 4],
-                    "texel perdido em ({sx}+{x},{sy}+{y})"
-                );
+    for (camada, rects) in [
+        (repack_golem_sheet(&folha), &GOLEM_REPACK),
+        (repack_golem_limbs(&folha), &GOLEM_REPACK_LIMBS),
+    ] {
+        assert_eq!(camada.len(), 64 * 64 * 4);
+        for &([sx, sy], [dx, dy], w, h) in rects {
+            assert!(dx + w <= 64 && dy + h <= 64);
+            for y in 0..h {
+                for x in 0..w {
+                    let src = ((sy + y) * 128 + sx + x) * 4;
+                    let dst = ((dy + y) * 64 + dx + x) * 4;
+                    assert_eq!(&camada[dst..dst + 4], &folha[src..src + 4]);
+                }
             }
         }
     }
@@ -310,56 +308,47 @@ fn viewmodel_projecao_real_na_tela() {
 /// olhos na frente da cabeça no destino reempacotado.
 #[test]
 fn golem_retangulos_sem_sobreposicao_e_mapeados() {
-    for (i, (_, [dx, dy], w, h)) in GOLEM_REPACK.iter().enumerate() {
-        for (_, [ex, ey], ew, eh) in &GOLEM_REPACK[i + 1..] {
-            let sobrepoe = dx < &(ex + ew) && ex < &(dx + w) && dy < &(ey + eh) && ey < &(dy + h);
-            assert!(!sobrepoe, "retangulos do golem se sobrepoem na camada");
+    for rects in [&GOLEM_REPACK, &GOLEM_REPACK_LIMBS] {
+        for (i, (_, [dx, dy], w, h)) in rects.iter().enumerate() {
+            for (_, [ex, ey], ew, eh) in &rects[i + 1..] {
+                let overlap = dx < &(ex + ew) && ex < &(dx + w) && dy < &(ey + eh) && ey < &(dy + h);
+                assert!(!overlap, "retângulos do golem se sobrepõem na camada");
+            }
         }
     }
-    // Frente (face 2) de cada parte -> retângulo na folha-fonte 128.
     let parts = mob_parts(MobKind::Golem, &MobModelParams::idle());
-    let mut frentes_fonte: Vec<(i32, i32, i32, i32)> = Vec::new();
+    let mut frentes_fonte = Vec::new();
     for part in &parts {
         let PartTex::Sheet { sheet, uv, size, mirror } = part.tex else {
             panic!("parte do golem sem folha");
         };
-        assert_eq!(sheet, EntitySheet::Golem);
+        let rects = match sheet {
+            EntitySheet::Golem => &GOLEM_REPACK,
+            EntitySheet::GolemLimbs => &GOLEM_REPACK_LIMBS,
+            _ => panic!("folha alheia"),
+        };
         for face in 0..6 {
             let (x, y, rw, rh, _) = box_uv_rect(uv, size, mirror, face);
-            let dentro = GOLEM_REPACK
-                .iter()
-                .filter(|(_, [dx, dy], w, h)| {
-                    x >= *dx as f32
-                        && y >= *dy as f32
-                        && x + rw <= (dx + w) as f32
-                        && y + rh <= (dy + h) as f32
-                })
-                .count();
-            assert_eq!(dentro, 1, "face {face} fora de retangulo unico: ({x},{y},{rw},{rh})");
+            let matching: Vec<_> = rects.iter().filter(|(_, [dx, dy], w, h)| {
+                x >= *dx as f32 && y >= *dy as f32
+                    && x + rw <= (dx + w) as f32 && y + rh <= (dy + h) as f32
+            }).collect();
+            assert_eq!(matching.len(), 1, "face {face} fora de ilha única");
             if face == 2 {
-                let ([sx, sy], [dx, dy], _, _) = GOLEM_REPACK
-                    .iter()
-                    .find(|(_, [dx, dy], w, h)| {
-                        x >= *dx as f32
-                            && y >= *dy as f32
-                            && x + rw <= (dx + w) as f32
-                            && y + rh <= (dy + h) as f32
-                    })
-                    .unwrap();
-                frentes_fonte.push((
-                    (*sx as f32 + x - *dx as f32) as i32,
-                    (*sy as f32 + y - *dy as f32) as i32,
-                    rw as i32,
-                    rh as i32,
-                ));
+                let ([sx, sy], [dx, dy], _, _) = *matching[0];
+                frentes_fonte.push((sx as i32 + x as i32 - dx as i32,
+                    sy as i32 + y as i32 - dy as i32, rw as i32, rh as i32));
             }
         }
     }
-    for esperado in [(8, 8, 8, 10), (11, 51, 18, 12), (66, 6, 4, 30), (42, 5, 6, 16), (26, 2, 2, 4)] {
-        assert!(
-            frentes_fonte.contains(&esperado),
-            "frente {esperado:?} nao mapeia para a folha classica: {frentes_fonte:?}"
-        );
+    for esperado in [
+        (8, 8, 8, 10), (26, 2, 2, 4),
+        (11, 51, 18, 12), (6, 76, 9, 5),
+        (66, 27, 4, 30), (66, 64, 4, 30),
+        (42, 5, 6, 16), (65, 5, 6, 16),
+    ] {
+        assert!(frentes_fonte.contains(&esperado),
+            "frente {esperado:?} não mapeia para a folha: {frentes_fonte:?}");
     }
     // Procedural (sem pacote): olhos escuros dentro da frente da
     // cabeça reempacotada (destino x 40..48, y 8..18) e torso

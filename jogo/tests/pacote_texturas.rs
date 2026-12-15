@@ -766,3 +766,88 @@ fn mobs_recortes_entity_e_overlays() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn golem_runtime_le_o_png_uma_vez_e_distingue_oito_ilhas_em_cinco_poses() {
+    use jogo_voxel::{
+        anim::mob_pose_phase,
+        mob_model::{mob_parts, part_faces, EntitySheet, MobModelParams},
+        mobs::MobKind,
+    };
+    let dir = temp_dir("golem-uv");
+    let png = dir.join("assets/minecraft/textures/entity/iron_golem/iron_golem.png");
+    std::fs::create_dir_all(png.parent().unwrap()).unwrap();
+    // Cores artificiais: posição e uma marca verde nos braços onde
+    // a textura antiga não chegava. Nada da folha do Minecraft.
+    let pixel = |x: u32, y: u32| {
+        let green = (66..70).contains(&x) && ((27..57).contains(&y) || (64..94).contains(&y));
+        [x as u8, y as u8, if green { 191 } else { 23 }, 255]
+    };
+    std::fs::write(&png, encode_png_rgba(128, 128, pixel, &[0])).unwrap();
+    let pack = load_from_path(&dir).unwrap();
+    assert_eq!(pack.report.sheets_loaded, 2);
+    let mut atlas = generate_atlas();
+    apply_pack_to_atlas(&pack, &mut atlas);
+
+    // Parte -> janela da folha tipificada, independente da tabela de
+    // reempacotamento: (u,v,w,h,d,espelhada). -Z é frente.
+    let parts_src: [(i32, i32, i32, i32, i32, bool); 8] = [
+        (37, 0, 6, 16, 5, false),
+        (60, 0, 6, 16, 5, true),
+        (0, 40, 18, 12, 11, false),
+        (0, 70, 9, 5, 6, false),
+        (60, 21, 4, 30, 6, false),
+        (60, 58, 4, 30, 6, false),
+        (0, 0, 8, 10, 8, false),
+        (24, 0, 2, 4, 2, false),
+    ];
+    let mut sampled = 0;
+    for (t, phase, speed, attack) in [
+        (0.0, 0.0, 0.0, None),
+        (1.1, 0.8, 1.1, None),
+        (1.7, 2.4, 2.4, None),
+        (2.0, 0.2, 0.0, Some(0.45)),
+        (2.2, 0.6, 0.8, Some(0.72)),
+    ] {
+        let mut params = MobModelParams::idle();
+        params.pose = mob_pose_phase(t, phase, speed, 19, 0.0, attack);
+        let parts = mob_parts(MobKind::Golem, &params);
+        assert_eq!(parts.len(), 8);
+        for (n, (part, &(u, v, w, h, d, mirror))) in parts.iter().zip(&parts_src).enumerate() {
+            let r = if mirror { u } else { u + d + w };
+            let l = if mirror { u + d + w } else { u };
+            let src = [
+                (u + d, v, w, d), (u + d + w, v, w, d),
+                (u + d, v + d, w, h), (u + 2*d + w, v + d, w, h),
+                (l, v + d, d, h), (r, v + d, d, h),
+            ];
+            for (f, face) in part_faces(part).into_iter().enumerate() {
+                let sheet = if [0, 1, 4, 5].contains(&n) {
+                    EntitySheet::GolemLimbs
+                } else {
+                    EntitySheet::Golem
+                };
+                assert_eq!(face.tile, sheet.layer());
+                let winding = (face.corners[1] - face.corners[0]).cross(face.corners[2] - face.corners[0]);
+                assert!(winding.dot(face.normal) > 0.0);
+                let (x, y, rw, rh) = src[f];
+                let expected = if f == 1 {
+                    [(0, rh-1), (rw-1, rh-1), (rw-1, 0), (0, 0)]
+                } else {
+                    [(0, rh-1), (0, 0), (rw-1, 0), (rw-1, rh-1)]
+                };
+                for ([fu, fv], (cx, cy)) in face.uvs.into_iter().zip(expected) {
+                    let px = (fu * 64.0).floor() as usize;
+                    let py = (fv * 64.0).floor() as usize;
+                    let sample = ((face.tile as usize * 64 + py) * 64 + px) * 4;
+                    let sx = x + if mirror {rw-1-cx} else {cx};
+                    assert_eq!(&atlas[sample..sample+4], &pixel(sx as u32, (y+cy) as u32),
+                        "pose {t}, parte {n}, face {f}");
+                    sampled += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(sampled, 960);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

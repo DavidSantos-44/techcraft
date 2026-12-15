@@ -7479,7 +7479,12 @@ impl App {
     /// só escurece um pouco com a luz do lugar).
     fn viewmodel_vertices(&self, aspect: f32, time: f32) -> (Vec<GpuVertex>, Uniforms) {
         use crate::viewmodel::{categoria, luz_da_mao, pose, sprite_atlas, Categoria};
-        let (offset, rot) = self.viewmodel.transform();
+        let (mut offset, rot) = self.viewmodel.transform();
+        let held_stack = self.held_stack();
+        let held = held_stack.and_then(|stack| self.items.get(stack.item));
+        if held.and_then(|def| def.tool).is_some_and(|tool| tool.kind == crate::block::ToolKind::Sword) {
+            offset = crate::viewmodel::preservar_empunhadura(offset, rot);
+        }
         let base = Vec3::new(0.46 + offset[0], -0.50 + offset[1], -0.88 + offset[2]);
         let light_raw = self.light_at(self.player.eye());
         let light = luz_da_mao(light_raw[0], light_raw[1]);
@@ -7504,8 +7509,8 @@ impl App {
         // cúbico/objeto-entidade como modelo 3D, ferramenta e item
         // plano extrudados pela máscara alfa do sprite (malha em
         // cache do carregamento, nunca regenerada por frame).
-        if let Some(stack) = self.held_stack() {
-            if let Some(def) = self.items.get(stack.item) {
+        if held_stack.is_some() {
+            if let Some(def) = held {
                 let cat = categoria(def);
                 let entity_parts = def.places.and_then(|block| {
                     if crate::block::is_bed(block) {
@@ -7590,23 +7595,7 @@ impl App {
                         }
                     };
                     let p = pose(cat);
-                    let origin = Vec3::new(
-                        p.pos[0] + offset[0],
-                        p.pos[1] + offset[1],
-                        p.pos[2] + offset[2],
-                    );
-                    let (pitch, yaw, roll) =
-                        (rot[0] + p.rot[0], rot[1] + p.rot[1], rot[2] + p.rot[2]);
-                    let (sy, cy) = yaw.sin_cos();
-                    let (sp, cp) = pitch.sin_cos();
-                    let (sr, cr) = roll.sin_cos();
-                    // Roll (Z) -> pitch (X) -> yaw (Y), frente = +Z
-                    // local do sprite virado para a câmera.
-                    let rotate = |v: Vec3| {
-                        let v = Vec3::new(v.x * cr - v.y * sr, v.x * sr + v.y * cr, v.z);
-                        let v = Vec3::new(v.x, v.y * cp - v.z * sp, v.y * sp + v.z * cp);
-                        Vec3::new(v.x * cy + v.z * sy, v.y, -v.x * sy + v.z * cy)
-                    };
+                    let (origin, rotate) = crate::viewmodel::sprite_transform(p, offset, rot);
                     for quad in malha {
                         let n = rotate(Vec3::new(quad.normal[0], quad.normal[1], quad.normal[2]));
                         for &i in &[0usize, 1, 2, 0, 2, 3] {
@@ -7627,7 +7616,7 @@ impl App {
         }
         let _ = time;
         let uniforms = Uniforms {
-            mvp: perspective(70f32.to_radians(), aspect, 0.05, 10.0),
+            mvp: perspective(crate::viewmodel::VIEWMODEL_FOV_Y, aspect, 0.05, 10.0),
             light_mvp: [[0.0; 4]; 4],
             camera_pos: [0.0, 0.0, 0.0, 100.0],
             fog_color: [0.0, 0.0, 0.0, 200.0],
