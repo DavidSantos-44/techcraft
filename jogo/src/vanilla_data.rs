@@ -1030,7 +1030,15 @@ impl VanillaData {
     /// sem duplicar grade nem sobrescrever conflito. Determinístico:
     /// mesma fonte, mesma lista, mesma ordem.
     pub fn merged_recipes(&self) -> Vec<Recipe> {
-        merge_recipes(crate::crafting::recipes(), &self.recipes).0
+        merge_recipes(self.own_recipes(), &self.recipes).0
+    }
+
+    fn own_recipes(&self) -> Vec<Recipe> {
+        use crate::item::{ITEM_PLANKS, ITEM_SPRUCE_PLANKS};
+        let allowed = self.tags.get("item", "planks").map(|tag| {
+            (tag.items.contains(&ITEM_PLANKS), tag.items.contains(&ITEM_SPRUCE_PLANKS))
+        });
+        crate::crafting::recipes_for_initial_planks(allowed)
     }
 
     /// Fundição de runtime: própria vence em conflito de entrada;
@@ -1400,6 +1408,7 @@ fn convert_recipe(resolver: &IdResolver, json: &Json) -> Option<Converted> {
                 ingredients: Vec::new(),
                 output,
                 output_count: count,
+                initial_planks: None,
             }))
         }
         "crafting_shapeless" => {
@@ -1420,6 +1429,7 @@ fn convert_recipe(resolver: &IdResolver, json: &Json) -> Option<Converted> {
                 ingredients: items,
                 output,
                 output_count: count,
+                initial_planks: None,
             }))
         }
         "smelting" => {
@@ -1582,7 +1592,7 @@ pub fn merge_recipes(
 /// Contadores da mescla de receitas/fundição para o log, calculados
 /// uma vez no bake (não por consulta).
 fn bake_merge_counters(data: &mut VanillaData) {
-    let own = crate::crafting::recipes();
+    let own = data.own_recipes();
     let own_len = own.len();
     let (merged, duplicates, conflicts) = merge_recipes(own, &data.recipes);
     data.recipes_merged_added = merged.len() - own_len;
