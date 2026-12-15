@@ -8128,17 +8128,18 @@ impl App {
             }
         }
 
-        // Portal: ficar dentro do interior viaja (4 s survival,
-        // instantâneo criativo); só rearma depois de sair dele. O
-        // portal final (fortaleza/saída) usa o mesmo temporizador.
+        // Obsidiana: quatro segundos em Sobrevivência. O portal do End
+        // viaja imediatamente, antes de atravessar a lâmina sem colisão.
+        // Ambos usam a mesma trava até sair do portal de chegada.
         let inside_final = player_in_final_portal(&self.world, self.player.pos);
+        let final_travel = inside_final && self.world.dimension != Dimension::Infernal;
         let inside = inside_final || player_in_portal(&self.world, self.player.pos);
         if self.portal_travel.tick(
             inside,
-            self.survival.mode.is_creative(),
+            final_travel || self.survival.mode.is_creative(),
             dt.min(0.1),
         ) {
-            if inside_final && self.world.dimension != Dimension::Infernal {
+            if final_travel {
                 self.travel_through_final_portal();
             } else {
                 self.travel_through_portal();
@@ -11615,5 +11616,211 @@ mod tests_gerador_blaze_real {
             if let Some(blaze) = blaze { assert_eq!(blaze.pos.block_pos().x, spawner.x); }
             else { assert_eq!(app.screen, ShellScreen::Death); }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests_entrada_end_real {
+    use super::*;
+    use crate::block::{FINAL_FRAME, FINAL_FRAME_EYE, FINAL_PORTAL, OBSIDIAN, VOID_STONE};
+    use crate::endgame::{
+        final_frame_positions, final_portal_cells, final_portal_eye_count, stronghold_centers,
+    };
+
+    const SEED: u64 = 91;
+
+    fn center_of(p: IVec3) -> Vec3 {
+        Vec3::new(p.x as f32 + 0.5, p.y as f32 + 0.5, p.z as f32 + 0.5)
+    }
+    fn aim(p: &mut Player, target: Vec3) {
+        let d = target - p.eye();
+        p.yaw = (-d.x).atan2(-d.z);
+        p.pitch = d.y.atan2((d.x * d.x + d.z * d.z).sqrt());
+    }
+
+    #[test]
+    fn clica_todos_os_olhos_na_fortaleza_natural_e_passa_sem_cair_na_lava() {
+        let mut app = App::build(AudioEngine::silent_for_test);
+        app.base_seed = SEED;
+        app.world = World::new(SEED);
+        app.inactive.clear();
+        app.survival = SurvivalState::new();
+        app.screen = ShellScreen::Playing;
+
+        let c = stronghold_centers(SEED)[0];
+        app.world.generate_area(ChunkPos::from_world(c.x, c.z), 1);
+        let rims = final_frame_positions(c);
+        let prefilled = final_portal_eye_count(&app.world, c);
+        assert!((1..=4).contains(&prefilled));
+        let eyes = (12 - prefilled) as u8;
+        app.survival.inventory.slots[0] = Some(ItemStack::new(&app.items, ITEM_EYE_OF_ENDER, eyes));
+        app.survival.inventory.slots[1] =
+            Some(ItemStack::new(&app.items, crate::item::ITEM_IRON_INGOT, 7));
+        let mut inserted = 0usize;
+        for p in rims {
+            if app.world.get_block(p) == FINAL_FRAME_EYE {
+                continue;
+            }
+            assert_eq!(app.world.get_block(p), FINAL_FRAME);
+            let far = if p.x.abs_diff(c.x) == 2 {
+                IVec3::new((p.x - c.x).signum(), 0, 0)
+            } else {
+                IVec3::new(0, 0, (p.z - c.z).signum())
+            };
+            app.player = Player::new(Vec3::new(
+                (p.x + far.x) as f32 + 0.5,
+                c.y as f32 + 1.,
+                (p.z + far.z) as f32 + 0.5,
+            ));
+            aim(&mut app.player, center_of(p));
+            assert_eq!(
+                raycast(&app.world, app.player.eye(), app.player.look_dir(), 6.)
+                    .unwrap()
+                    .block,
+                p
+            );
+            app.use_right(true);
+            inserted += 1;
+            assert_eq!(final_portal_eye_count(&app.world, c), prefilled + inserted);
+            assert_eq!(
+                app.survival.inventory.count_item(ITEM_EYE_OF_ENDER),
+                u32::from(eyes) - inserted as u32
+            );
+            assert!(!app
+                .endgame
+                .projectiles
+                .iter()
+                .any(|p| p.kind == ProjectileKind::Eye));
+            let active = final_portal_cells(c)
+                .into_iter()
+                .filter(|&p| app.world.get_block(p) == FINAL_PORTAL)
+                .count();
+            assert_eq!(active, if inserted == eyes as usize { 9 } else { 0 });
+        }
+        assert_eq!(inserted, eyes as usize);
+        let portal = Vec3::new(c.x as f32 + 0.5, c.y as f32 + 2.8125, c.z as f32 - 1.5);
+        app.player = Player::new(portal); // em cima da moldura norte, antes de entrar
+        app.fall_peak_y = portal.y; // como ao abrir normalmente a posição de teste
+        app.player.yaw = std::f32::consts::PI; // W em +Z para o interior
+        app.keys.insert(KeyCode::KeyW);
+        assert!(!player_in_final_portal(&app.world, app.player.pos));
+        let mut max_dwell = 0.0f32;
+        let mut contact_before_travel = 0;
+        let mut lava = false;
+        for frame in 0..120 {
+            app.update(0.05);
+            max_dwell = max_dwell.max(app.portal_travel.inside_secs);
+            lava |= app.player.in_lava;
+            if app.world.dimension == Dimension::Final {
+                assert!(frame < 20, "a mudança não deveria exigir quatro segundos");
+                assert_eq!(contact_before_travel, 0, "viaja no primeiro passo em contato");
+                assert_eq!(app.player.pos, FINAL_ARRIVAL);
+                assert_eq!(app.player.vel, Vec3::ZERO);
+                assert_eq!(
+                    app.world
+                        .get_block(FINAL_ARRIVAL.block_pos() + IVec3::new(0, -1, 0)),
+                    VOID_STONE
+                );
+                assert_eq!(
+                    app.world.get_block(IVec3::new(52, 160, 0)),
+                    OBSIDIAN
+                );
+                assert!(!app.world.is_solid(FINAL_ARRIVAL.block_pos()));
+                assert!(!app.world.is_solid(FINAL_ARRIVAL.block_pos() + IVec3::new(0, 1, 0)));
+                assert_eq!(
+                    app.survival
+                        .inventory
+                        .count_item(crate::item::ITEM_IRON_INGOT),
+                    7
+                );
+                assert_eq!(app.survival.health, 20.0);
+                assert!(!lava);
+                assert_eq!(app.screen, ShellScreen::Loading);
+                for _ in 0..5 {
+                    app.shell_after_draw();
+                }
+                assert_eq!(app.screen, ShellScreen::Playing);
+                eprintln!(
+                    "olhos naturais={prefilled}, encaixados={inserted}, trocou em {frame} passos"
+                );
+                return;
+            }
+            contact_before_travel +=
+                usize::from(player_in_final_portal(&app.world, app.player.pos));
+            if app.screen == ShellScreen::Death {
+                break;
+            }
+        }
+        panic!("12/12 olhos; lâmina 9/9; {contact_before_travel} passos tocando, espera máxima {max_dwell}s, lava={lava}, tela={:?}",app.screen);
+    }
+
+    #[test]
+    fn olho_jogado_do_spawn_natural_busca_fortaleza_e_sai_da_pilha() {
+        let mut app = App::build(AudioEngine::silent_for_test);
+        app.base_seed = SEED;
+        app.world = World::new(SEED);
+        let (x, y, z) = crate::generation::find_dry_spawn(SEED).unwrap();
+        app.world.generate_area(ChunkPos::from_world(x, z), 1);
+        let feet = Vec3::new(x as f32 + 0.5, y as f32, z as f32 + 0.5);
+        app.player = Player::new(feet);
+        app.fall_peak_y = feet.y;
+        app.player.pitch = 1.08;
+        app.survival = SurvivalState::new();
+        app.survival.inventory.slots[0] = Some(ItemStack::new(&app.items, ITEM_EYE_OF_ENDER, 2));
+        app.use_right(true);
+        assert_eq!(app.survival.inventory.count_item(ITEM_EYE_OF_ENDER), 1);
+        assert_eq!(app.endgame.projectiles.len(), 1);
+        let p = app.endgame.projectiles[0];
+        let (target, _) = nearest_stronghold(SEED, feet);
+        let toward = center_of(target) - feet;
+        let dxz = Vec3::new(toward.x, 0., toward.z).normalized();
+        let vxz = Vec3::new(p.vel.x, 0., p.vel.z).normalized();
+        assert_eq!(p.kind, ProjectileKind::Eye);
+        assert!(vxz.dot(dxz) > 0.999 && p.vel.y > 0.);
+        assert!(stronghold_centers(SEED).contains(&target));
+        eprintln!("spawn {feet:?} -> fortaleza gerada {target:?}, direção horizontal verificada");
+    }
+
+    #[test]
+    fn saida_end_espera_sair_so_para_rearmar_e_depois_viaja_no_contato() {
+        let mut app = App::build(AudioEngine::silent_for_test);
+        app.base_seed = SEED;
+        app.world = World::new_dimension(SEED, Dimension::Final);
+        app.world.generate_area(ChunkPos::new(0, 0), 1);
+        app.inactive.clear();
+        app.endgame.boss_defeated = true;
+        app.endgame.exit_portal_built = true;
+        assert!(!crate::endgame::build_exit_portal(&mut app.world).is_empty());
+        let (x, y, z) = crate::generation::find_dry_spawn(SEED).unwrap();
+        app.spawn = Vec3::new(x as f32 + 0.5, y as f32, z as f32 + 0.5);
+        app.player = Player::new(Vec3::new(1.5, 161., -1.08));
+        app.player.yaw = std::f32::consts::PI;
+        app.fall_peak_y = app.player.pos.y;
+        app.survival = SurvivalState::new();
+        app.screen = ShellScreen::Playing;
+        app.portal_travel.needs_exit = true;
+        assert!(!player_in_final_portal(&app.world, app.player.pos));
+        app.keys.insert(KeyCode::KeyW);
+        app.update(0.05);
+        assert!(player_in_final_portal(&app.world, app.player.pos));
+        assert_eq!(app.world.dimension, Dimension::Final, "trava de reentrada");
+        assert!(app.portal_travel.needs_exit);
+        app.keys.clear();
+        app.keys.insert(KeyCode::KeyS);
+        app.update(0.05);
+        assert!(!player_in_final_portal(&app.world, app.player.pos));
+        assert!(!app.portal_travel.needs_exit);
+        assert_eq!(app.world.dimension, Dimension::Final);
+        app.keys.clear();
+        app.keys.insert(KeyCode::KeyW);
+        app.update(0.05);
+        assert_eq!(
+            app.world.dimension,
+            Dimension::Overworld,
+            "saída imediata após rearmar"
+        );
+        assert_eq!(app.player.pos, app.spawn);
+        assert_eq!(app.player.vel, Vec3::ZERO);
+        assert_eq!(app.screen, ShellScreen::Loading);
     }
 }
