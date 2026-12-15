@@ -339,7 +339,7 @@ fn agricultura_arar_plantar_crescer_colher() {
     let drops = wheat_drops(3, above, &reg);
     assert_eq!(drops[0].item, ITEM_WHEAT);
     assert_eq!(drops[1].item, ITEM_SEEDS);
-    assert!((1..=3).contains(&drops[1].count));
+    assert!((1..=4).contains(&drops[1].count));
     let drops = wheat_drops(1, above, &reg);
     assert_eq!(drops.len(), 1);
     assert_eq!(drops[0].item, ITEM_SEEDS);

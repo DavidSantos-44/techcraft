@@ -110,18 +110,28 @@ pub fn beetroot_drops(stage:u8, pos:IVec3, fortune:u8, registry:&ItemRegistry)->
     }
 }
 
-/// Drops ao quebrar trigo: maduro (estágio 3) dá 1 trigo + 1–3 sementes;
-/// verde dá só 1 semente (devolve o que plantou, sem lucro).
+/// Trigo quebrado sem Fortuna.
 pub fn wheat_drops(stage: u8, pos: IVec3, registry: &ItemRegistry) -> Vec<ItemStack> {
-    if stage >= 3 {
-        let extra = (hash_pos(pos, 0x5EED) % 3) as u8; // 0..2 extras
-        vec![
-            ItemStack::new(registry, ITEM_WHEAT, 1),
-            ItemStack::new(registry, ITEM_SEEDS, 1 + extra),
-        ]
-    } else {
-        vec![ItemStack::new(registry, ITEM_SEEDS, 1)]
+    wheat_drops_with_fortune(stage, pos, 0, registry)
+}
+
+/// O grão do trigo maduro é fixo. A semente base recebe uma tentativa
+/// por ponto de Fortuna além das três normais. Verde só devolve semente.
+pub fn wheat_drops_with_fortune(
+    stage: u8, pos: IVec3, fortune: u8, registry: &ItemRegistry,
+) -> Vec<ItemStack> {
+    if stage < 3 {
+        return vec![ItemStack::new(registry, ITEM_SEEDS, 1)];
     }
+    let trials = 3 + u64::from(fortune.min(3));
+    let extra = (0..trials).filter(|roll| {
+        let h = hash_pos(pos, 0x5EEDu64.wrapping_add(roll.wrapping_mul(0x9E37_79B9)));
+        ((h >> 11) as f64 / (1u64 << 53) as f64) < 0.571_428_6
+    }).count() as u8;
+    vec![
+        ItemStack::new(registry, ITEM_WHEAT, 1),
+        ItemStack::new(registry, ITEM_SEEDS, 1 + extra),
+    ]
 }
 
 fn hash_pos(pos: IVec3, salt: u64) -> u64 {

@@ -962,6 +962,9 @@ pub fn block_drops_with(
         }
         let mut ctx = LootContext::new(loot_seed(pos, block));
         ctx.fortune = held.map(|s| s.enchants.level(Enchantment::Fortune)).unwrap_or(0);
+        if has_entity && explosion_radius.is_none() && crate::block::wheat_stage(block) == Some(3) {
+            ctx.zero_fortune_binomial_item = Some(crate::item::ITEM_SEEDS);
+        }
         ctx.silk_touch =
             held.map(|s| s.enchants.level(Enchantment::SilkTouch)).unwrap_or(0) > 0;
         ctx.tool = held.map(|s| s.item);
@@ -989,7 +992,8 @@ pub fn block_drops_with(
         return out;
     }
     if let Some(stage) = crate::block::wheat_stage(block) {
-        out.extend(crate::farming::wheat_drops(stage, pos, registry));
+        let fortune = held.map(|s| s.enchants.level(Enchantment::Fortune)).unwrap_or(0);
+        out.extend(crate::farming::wheat_drops_with_fortune(stage, pos, fortune, registry));
         return out;
     }
     if let Some(stack) = block_drop_id(block, def, pos, held, registry) {
