@@ -13,7 +13,7 @@
      fn save_game(&mut self) -> bool {
          // A grade e o cursor viram inventário ou drop antes do snapshot;
          // nenhum item é emprestado ao arquivo de um mundo carregado depois.
-@@ -9872,13 +9878,8 @@
+@@ -9876,13 +9882,8 @@
                                  return;
                              }
                              match code {
@@ -29,7 +29,7 @@
                                  KeyCode::KeyE => self.open_ui(2, 2),
                                  KeyCode::KeyG => self.toggle_mode(),
                                  KeyCode::KeyQ => self.drop_key(),
-@@ -12587,3 +12588,159 @@
+@@ -12591,3 +12592,197 @@
          assert!(matches!(app.mobs[0].breeding,crate::breeding::AnimalAge::InLove {..}));
      }
  }
@@ -71,6 +71,44 @@
 +        }
 +        eprintln!("tela após {}: {:?} / {}",if by_enter {"Enter"} else {"clique"}, app.screen,app.error_message);
 +        assert_eq!(app.screen,ShellScreen::Title,"salvar não chegou ao menu: {}",app.error_message);
++    }
++
++    #[test]
++    #[ignore = "exige fixture isolada"]
++    fn mundo_completo_salva_com_streaming_e_variacao_de_fps() {
++        assert_eq!(std::env::var("TECHCRAFT_UPDATE_URL").as_deref(), Ok("off"));
++        let mut app=App::build(AudioEngine::silent_for_test);
++        app.init_shell(); open_from_title(&mut app);
++        app.grabbed = true;
++        // Gera o mesmo entorno que a janela carrega, por anéis.
++        use crate::{chunk::ChunkPos, generation::generate_chunk};
++        let st=std::time::Instant::now();
++        for frame in 0..1600 {
++            if frame % 12==0 {
++                let idx=frame/12;
++                let x=idx%13-6; let z=idx/13-6;
++                if z<7 {
++                    let cp=ChunkPos::new(x,z);
++                    if !app.world.contains_chunk(cp) {
++                        app.world.insert_chunk(generate_chunk(app.base_seed,cp));
++                        app.fluids.notify_chunk_border(&app.world,cp);
++                    }
++                }
++            }
++            // A janela passa dt real, não 50 ms fixos.
++            let dt=[0.0055,0.0083,0.0076,0.0131,0.0333,0.0060][frame as usize%6];
++            app.update(dt);
++        }
++        // Grama sem drop já apareceu no quadro 627 na versão anterior.
++        // Mantém itens e XP válidos, inclusive longe da posição inicial.
++        assert!(app.drops.len() >= 2 && app.orbs.len() >= 3);
++        let valid_drops = app.drops.clone();
++        let valid_orbs = app.orbs.clone();
++        eprintln!("streaming depois de 1600 frames: chunks={} itens={} orbes={} em {:?}",app.world.chunk_count(),app.drops.len(),app.orbs.len(),st.elapsed());
++        save_then_title(&mut app,false);
++        open_from_title(&mut app);
++        assert_eq!(app.drops,valid_drops);
++        assert_eq!(app.orbs,valid_orbs);
 +    }
 +
 +    #[test]

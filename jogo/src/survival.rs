@@ -712,7 +712,9 @@ pub fn block_drop_id(
     } else {
         count
     };
-    Some(ItemStack::new(registry, item, count))
+    // A rolagem sem sementes não produz entidade no chão. Em particular,
+    // a água pode quebrar grama alta ao carregar chunks fora da tela.
+    (count > 0).then(|| ItemStack::new(registry, item, count))
 }
 
 /// Chance de maçã ao quebrar folhas (modelo clássico: 0,5% — aqui um

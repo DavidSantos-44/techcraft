@@ -8678,8 +8678,12 @@ impl App {
                         p.pos[1] + offset[1],
                         p.pos[2] + offset[2],
                     );
-                    let (pitch, yaw, roll) =
-                        (rot[0] + p.rot[0], rot[1] + p.rot[1], rot[2] + p.rot[2]);
+                    let rotation = [rot[0] + p.rot[0], rot[1] + p.rot[1], rot[2] + p.rot[2]];
+                    let (origin, [pitch, yaw, roll]) = if let Some(cabo) = cabo {
+                        crate::viewmodel::pivote_espada(origin, rotation, cabo)
+                    } else {
+                        (origin, rotation)
+                    };
                     let (sy, cy) = yaw.sin_cos();
                     let (sp, cp) = pitch.sin_cos();
                     let (sr, cr) = roll.sin_cos();
