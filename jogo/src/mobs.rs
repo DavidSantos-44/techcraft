@@ -1841,6 +1841,13 @@ impl Spawner {
         let blazes = mobs.iter().filter(|m| m.kind == MobKind::Blaze).count();
         if fortress_dist < 44.0 && blazes < 4.min(hostile_cap) && self.next_rand() % 2 == 0 {
             for spawner in crate::endgame::blaze_spawner_positions(fortress) {
+                // O alcance é tridimensional e centrado em cada gerador,
+                // não no centro da fortaleza. A torre distante não pode
+                // consumir a tentativa da que o jogador está visitando.
+                let delta = player_pos - (block_center(spawner) + Vec3::new(0.0, 0.5, 0.0));
+                if delta.dot(delta) >= 16.0 * 16.0 {
+                    continue;
+                }
                 if world.get_block(spawner) != crate::block::BLAZE_SPAWNER {
                     continue;
                 }

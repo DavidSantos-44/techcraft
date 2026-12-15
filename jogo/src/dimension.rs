@@ -581,55 +581,14 @@ pub fn create_portal(world: &mut World, target: Vec3) -> PortalFrame {
             world.ensure_chunk(center.offset(dx, dz));
         }
     }
-    // Procura o melhor lugar numa espiral curta: chão sólido com 5 de
-    // altura livre (ou escavável) e Y perto do destino, longe de lava.
     let want_y = (target.y.floor() as i32).clamp(6, WORLD_HEIGHT - 12);
-    let mut best: Option<(i64, IVec3)> = None; // (custo, base do interior)
-    for radius in 0..=8i32 {
-        for dz in -radius..=radius {
-            for dx in -radius..=radius {
-                if dx.abs() != radius && dz.abs() != radius {
-                    continue;
-                }
-                let (x, z) = (tx + dx, tz + dz);
-                // Altura de chão utilizável mais perto do Y desejado:
-                // varre a coluna por um vão de 5 com chão embaixo.
-                for base_y in (4..WORLD_HEIGHT - 7).rev() {
-                    let floor = world.get_block(IVec3::new(x, base_y - 1, z));
-                    if !world.registry.get(floor).solid {
-                        continue;
-                    }
-                    // Sem lava encostada na área do portal.
-                    let mut lava_near = false;
-                    for dy in -1..=5 {
-                        for ddx in -2..=3 {
-                            for ddz in -1..=1 {
-                                if crate::block::is_lava(
-                                    world.get_block(IVec3::new(x + ddx, base_y + dy, z + ddz)),
-                                ) {
-                                    lava_near = true;
-                                }
-                            }
-                        }
-                    }
-                    if lava_near {
-                        continue;
-                    }
-                    let cost = ((base_y - want_y) as i64).abs() * 4
-                        + (dx as i64).pow(2)
-                        + (dz as i64).pow(2);
-                    if best.map(|(bc, _)| cost < bc).unwrap_or(true) {
-                        best = Some((cost, IVec3::new(x, base_y, z)));
-                    }
-                    break; // um candidato por coluna basta
-                }
-            }
-        }
-        if best.is_some() && radius >= 2 {
-            break;
-        }
+    let base = if world.dimension == Dimension::Infernal {
+        accessible_infernal_portal_site(world, tx, want_y, tz)
+    } else {
+        None
     }
-    let base = best.map(|(_, b)| b).unwrap_or(IVec3::new(tx, want_y, tz));
+    .or_else(|| fallback_portal_site(world, tx, want_y, tz))
+    .unwrap_or(IVec3::new(tx, want_y, tz));
     // Interior 2×3 com base em `base` (canto inferior esquerdo do
     // interior), moldura 4×5 no eixo X, plataforma embaixo e respiro
     // dos dois lados do plano.
@@ -671,6 +630,128 @@ pub fn create_portal(world: &mut World, target: Vec3) -> PortalFrame {
         }
     }
     frame
+}
+
+// O gerador do Nether tem um teto grosso de rocha. Piso sólido, sem
+// verificar o ar à frente, escolheria a última camada desse teto e
+// cortaria só um cubículo. Prefira um piso com saída que já existia
+// antes da plataforma; o fallback continua para áreas sem essa opção.
+fn accessible_infernal_portal_site(world: &World, tx: i32, want_y: i32, tz: i32) -> Option<IVec3> {
+    let mut best: Option<(i64, IVec3)> = None;
+    for radius in 0..=8i32 {
+        for dz in -radius..=radius {
+            for dx in -radius..=radius {
+                if dx.abs() != radius && dz.abs() != radius {
+                    continue;
+                }
+                let (x, z) = (tx + dx, tz + dz);
+                let horizontal_cost = (dx as i64).pow(2) + (dz as i64).pow(2);
+                for y in 4..WORLD_HEIGHT - 7 {
+                    let cost = ((y - want_y) as i64).abs() * 4 + horizontal_cost;
+                    if best.is_some_and(|(old, _)| cost >= old) {
+                        continue;
+                    }
+                    // Pés da chegada e da plataforma estão no eixo X+1.
+                    let cx = x + 1;
+                    let open = |z| {
+                        world.get_block(IVec3::new(cx, y, z)).is_air()
+                            && world.get_block(IVec3::new(cx, y + 1, z)).is_air()
+                    };
+                    if !open(z) {
+                        continue;
+                    }
+                    let safe_floor = |p| {
+                        let id = world.get_block(p);
+                        crate::block::is_full_cube(id) && world.registry.get(id).solid && id != crate::block::MAGMA
+                    };
+                    if !safe_floor(IVec3::new(cx, y - 1, z)) {
+                        continue;
+                    }
+                    let access = [-1, 1].into_iter().any(|dir| {
+                        // A plataforma termina numa célula de distância.
+                        // Teste duas células naturais além, não um buraco
+                        // que só parecia caminho antes de colocar o portal.
+                        [2, 3].into_iter().all(|step| {
+                            let zz = z + dir * step;
+                            open(zz)
+                                && safe_floor(IVec3::new(cx, y - 1, zz))
+                                && dry_portal_exit_step(world, IVec3::new(cx, y, zz))
+                        })
+                    });
+                    if access && !lava_perto_do_portal(world, x, y, z) {
+                        best = Some((cost, IVec3::new(x, y, z)));
+                    }
+                }
+            }
+        }
+        if best.is_some() && radius >= 2 {
+            break;
+        }
+    }
+    best.map(|(_, pos)| pos)
+}
+
+// A margem da cavidade original só cobre |dz| ≤ 1. Os dois passos
+// naturais ficam além dela; lá, veja também a lava lateral junto aos
+// pés, à cabeça ou ao piso. Executado só ao escolher um novo destino.
+fn dry_portal_exit_step(world: &World, step: IVec3) -> bool {
+    for dy in -1..=1 {
+        for (dx, dz) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+            if crate::block::is_lava(world.get_block(step + IVec3::new(dx, dy, dz))) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn lava_perto_do_portal(world: &World, x: i32, y: i32, z: i32) -> bool {
+    for dy in -1..=5 {
+        for dx in -2..=3 {
+            for dz in -1..=1 {
+                if crate::block::is_lava(world.get_block(IVec3::new(x + dx, y + dy, z + dz))) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn fallback_portal_site(world: &World, tx: i32, want_y: i32, tz: i32) -> Option<IVec3> {
+    let mut best: Option<(i64, IVec3)> = None; // (custo, base do interior)
+    for radius in 0..=8i32 {
+        for dz in -radius..=radius {
+            for dx in -radius..=radius {
+                if dx.abs() != radius && dz.abs() != radius {
+                    continue;
+                }
+                let (x, z) = (tx + dx, tz + dz);
+                // Altura de chão utilizável mais perto do Y desejado:
+                // varre a coluna por um vão de 5 com chão embaixo.
+                for base_y in (4..WORLD_HEIGHT - 7).rev() {
+                    let floor = world.get_block(IVec3::new(x, base_y - 1, z));
+                    if !world.registry.get(floor).solid {
+                        continue;
+                    }
+                    if lava_perto_do_portal(world, x, base_y, z) {
+                        continue;
+                    }
+                    let cost = ((base_y - want_y) as i64).abs() * 4
+                        + (dx as i64).pow(2)
+                        + (dz as i64).pow(2);
+                    if best.map(|(bc, _)| cost < bc).unwrap_or(true) {
+                        best = Some((cost, IVec3::new(x, base_y, z)));
+                    }
+                    break; // um candidato por coluna basta
+                }
+            }
+        }
+        if best.is_some() && radius >= 2 {
+            break;
+        }
+    }
+    best.map(|(_, pos)| pos)
 }
 
 /// Temporizador de viagem pelo portal: ficar dentro do interior por
