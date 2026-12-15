@@ -2276,6 +2276,7 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
         (tex::TILE_CAMPFIRE_UNLIT, "block/campfire_log"),
         (tex::TILE_SADDLE, "item/saddle"),
         (tex::TILE_LADDER, "block/ladder"),
+        (tex::TILE_COD_BUCKET, "item/cod_bucket"),
     ] {
         if let Some(image) = build_spec_image(&source, &[path], None, None, None, &mut report.warnings) {
             tiles.insert(tile, image.scaled_nearest(tex::TILE_SIZE, tex::TILE_SIZE));

@@ -42,6 +42,7 @@ pub struct World {
     boat_archive: Vec<crate::boat::BoatRecord>,
     horse_archive: Vec<crate::horse::HorseRecord>,
     cart_archive: Vec<crate::minecart::CartRecord>,
+    cod_archive: Vec<crate::cod::CodRecord>,
     campfire_archive: Vec<crate::campfire::CampfireRecord>,
     // Revisões dos relights externos à fila de fluido. Uma ausência
     // tem None; reinserir nunca reutiliza a revisão do chunk anterior.
@@ -70,6 +71,7 @@ impl World {
             boat_archive: Vec::new(),
             horse_archive: Vec::new(),
             cart_archive: Vec::new(),
+            cod_archive: Vec::new(),
             campfire_archive: Vec::new(),
             external_light_revisions: HashMap::new(),
             next_light_revision: 0,
@@ -163,6 +165,15 @@ impl World {
     pub fn take_cart_records(&mut self) -> Vec<crate::minecart::CartRecord> {
         std::mem::take(&mut self.cart_archive)
     }
+
+    pub fn set_cod_records(&mut self, rows:&[crate::cod::CodRecord])->bool {
+        if !crate::cod::validate_records(rows) {return false;}
+        self.cod_archive.clear();
+        self.cod_archive.extend_from_slice(rows);
+        true
+    }
+    pub fn cod_records(&self)->&[crate::cod::CodRecord] {&self.cod_archive}
+    pub fn take_cod_records(&mut self)->Vec<crate::cod::CodRecord> {std::mem::take(&mut self.cod_archive)}
 
     pub fn set_campfire_records(
         &mut self, rows:&[crate::campfire::CampfireRecord], registry:&crate::item::ItemRegistry,

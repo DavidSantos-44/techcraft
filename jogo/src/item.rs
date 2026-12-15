@@ -354,6 +354,7 @@ pub const ITEM_BEETROOT_SOUP: ItemId = ItemId(635);
 pub const ITEM_SADDLE: ItemId = ItemId(636);
 pub const ITEM_LADDER: ItemId = ItemId(637);
 pub const ITEM_CAMPFIRE: ItemId = ItemId(638);
+pub const ITEM_COD_BUCKET: ItemId = ItemId(639);
 pub const ITEM_COMPASS: ItemId = ItemId(626);
 pub const BOW_MAX_DURABILITY: u16 = 384;
 pub const SHIELD_MAX_DURABILITY: u16 = 336;
@@ -580,6 +581,7 @@ impl ItemRegistry {
             color: [0.68,0.20,0.25], tile: tex::TILE_BEETROOT_SOUP,
         });
         add(ItemDef { max_stack: 1, ..material(ITEM_SADDLE,"sela",[0.58,0.33,0.16],tex::TILE_SADDLE) });
+        add(ItemDef { max_stack:1, ..material(ITEM_COD_BUCKET,"balde de bacalhau",[0.55,0.66,0.70],tex::TILE_COD_BUCKET) });
         add(material(ITEM_LADDER,"escada de mao",[0.63,0.45,0.24],tex::TILE_LADDER));
         add(ItemDef {
             places: Some(crate::block::CAMPFIRE_LIT),

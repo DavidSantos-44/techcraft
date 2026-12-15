@@ -401,7 +401,8 @@ pub const TILE_SADDLE: u16 = TILE_BEETROOT_SOUP + 1;
 pub const TILE_LADDER: u16 = TILE_SADDLE + 1;
 pub const TILE_CAMPFIRE_LIT: u16 = TILE_LADDER + 1;
 pub const TILE_CAMPFIRE_UNLIT: u16 = TILE_CAMPFIRE_LIT + 1;
-pub const ATLAS_LAYERS: u32 = TILE_CAMPFIRE_UNLIT as u32 + 1;
+pub const TILE_COD_BUCKET: u16 = TILE_CAMPFIRE_UNLIT + 1;
+pub const ATLAS_LAYERS: u32 = TILE_COD_BUCKET as u32 + 1;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -4128,6 +4129,19 @@ pub fn generate_atlas() -> Vec<u8> {
                 else{grain(TILE_CAMPFIRE_UNLIT,x,y,[0.39,0.27,0.17],0.24)};
                 out.extend_from_slice(&rgba);
             }
+        }
+    }
+    for y in 0..TILE_SIZE {
+        for x in 0..TILE_SIZE {
+            let (x,y)=((x*16/TILE_SIZE) as i32,(y*16/TILE_SIZE) as i32);
+            let px=match (x,y) {
+                (6..=11,7..=8)|(5..=6,6|9) => [214,155,93,255],
+                (3..=12,4) => [189,193,201,255],
+                (4|11,5..=12)|(5..=10,13) => [111,120,135,255],
+                (5..=10,5..=12) => [47,104,174,255],
+                _ => [0;4],
+            };
+            out.extend_from_slice(&px);
         }
     }
     out
