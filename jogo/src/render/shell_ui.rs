@@ -639,6 +639,7 @@ impl App {
         self.horses = crate::horse::HorseFleet::new(seed);
         self.campfires = crate::campfire::Campfires::default();
         self.campfire_view.clear();
+        self.cod = crate::cod::CodFleet::default();
         self.base_seed = seed;
         self.world = World::new(seed);
         self.particles.clear();
@@ -716,6 +717,7 @@ impl App {
         for pos in primed {
             self.horses.spawn_chunk(&self.world, pos);
             self.campfire_view.load(&self.world,pos);
+            self.cod.spawn_chunk(&self.world,pos);
             self.queue_mesh(pos);
         }
     }

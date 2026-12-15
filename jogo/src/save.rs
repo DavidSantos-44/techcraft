@@ -178,6 +178,7 @@ pub const SAVE_VERSION_OFFHAND: u32 = 18;
 /// Cavalos presentes: builds antigos rejeitam em vez de perder o animal.
 pub const SAVE_VERSION_HORSE: u32 = 19;
 pub const SAVE_VERSION_CAMPFIRE: u32 = 20;
+pub const SAVE_VERSION_COD: u32 = 21;
 
 /// Altura do mundo até a v15 (y interno 0..127).
 pub const LEGACY_WORLD_HEIGHT: i32 = crate::chunk::LEGACY_WORLD_HEIGHT;
@@ -587,7 +588,10 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
     let horses = !world.horse_records().is_empty() || others.iter().any(|(w,_)| !w.horse_records().is_empty());
     let cooking = !world.campfire_records().is_empty()
         || others.iter().any(|(w,_)|!w.campfire_records().is_empty());
-    let version = if cooking {
+    let cod = !world.cod_records().is_empty() || others.iter().any(|(w,_)|!w.cod_records().is_empty());
+    let version = if cod {
+        SAVE_VERSION_COD
+    } else if cooking {
         SAVE_VERSION_CAMPFIRE
     } else if horses {
         SAVE_VERSION_HORSE
@@ -629,6 +633,7 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
     write_ground_archives(&mut out, CART_ARCHIVES, world, others, World::cart_records, write_cart);
     write_ground_archives(&mut out, HORSE_ARCHIVES, world, others, World::horse_records, write_horse);
     write_ground_archives(&mut out, CAMPFIRE_ARCHIVES, world, others, World::campfire_records, write_campfire);
+    write_ground_archives(&mut out, COD_ARCHIVES, world, others, World::cod_records, write_cod);
     if let Some(stack) = offhand {
         out.extend_from_slice(OFFHAND_ARCHIVE);
         let size_at = out.len();
@@ -643,6 +648,7 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
 }
 
 const FARM_ARCHIVES: &[u8;4] = b"FAC1";
+const COD_ARCHIVES: &[u8;4] = b"COD1";
 const CAMPFIRE_ARCHIVES: &[u8;4] = b"CFI1";
 const CAMPFIRE_MIN:usize = 13 + 6 + SLOT_MIN_BYTES;
 const CAMPFIRE_MAX:usize = 13 + crate::campfire::SLOTS * (6 + SLOT_MAX_BYTES);
@@ -959,6 +965,24 @@ fn read_cart_archives(
             dest.set_cart_records(&carts).then_some(()).ok_or(SaveError::CorruptChunk)
         },
     )
+}
+
+fn write_cod(out:&mut Vec<u8>, r:&crate::cod::CodRecord) {
+    write_vehicle(out,r.id,r.pos,r.yaw);
+    out.push(r.health);
+}
+
+fn read_cod_archives(reader:&mut Reader<'_>,world:&mut World,others:&mut [DimensionSave])->Result<(),SaveError> {
+    const LEN:usize=VEHICLE_ROW_BYTES+1;
+    read_ground_archives(reader,world,others,crate::cod::ARCHIVE_CAP,LEN,LEN,
+      |payload,count,dest| {
+        let mut rows=Vec::with_capacity(count);
+        for _ in 0..count {
+            let (id,pos,yaw)=read_vehicle(payload)?;
+            rows.push(crate::cod::CodRecord{id,pos,yaw,health:payload.u8()?});
+        }
+        dest.set_cod_records(&rows).then_some(()).ok_or(SaveError::CorruptChunk)
+      })
 }
 
 fn write_campfire(out:&mut Vec<u8>, fire:&crate::campfire::CampfireRecord){
@@ -1702,7 +1726,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         return Err(SaveError::BadMagic);
     }
     let version = r.u32()?;
-    if !(1..=SAVE_VERSION_CAMPFIRE).contains(&version) {
+    if !(1..=SAVE_VERSION_COD).contains(&version) {
         return Err(SaveError::UnsupportedVersion(version));
     }
     // Migração v16: save antigo tinha altura 128; chunks e toda
@@ -1863,7 +1887,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         read_farm_archives(&mut r, &mut world, &mut others)?;
     }
     if version >= SAVE_VERSION {
-        let (mut drops, mut orbs, mut boats, mut carts, mut horses, mut offhand, mut fires) = (false, false, false, false, false, false, false);
+        let (mut drops, mut orbs, mut boats, mut carts, mut horses, mut offhand, mut fires, mut cod) = (false, false, false, false, false, false, false, false);
         loop {
             let tail = &body[r.at..];
             if tail.is_empty() {
@@ -1886,9 +1910,13 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
                 read_horse_archives(&mut r, &mut world, &mut others)?;
                 horses = true;
             } else if tail.starts_with(CAMPFIRE_ARCHIVES) {
-                if version != SAVE_VERSION_CAMPFIRE || fires { return Err(SaveError::CorruptChunk); }
+                if version < SAVE_VERSION_CAMPFIRE || fires { return Err(SaveError::CorruptChunk); }
                 read_campfire_archives(&mut r, &mut world, &mut others)?;
                 fires = true;
+            } else if tail.starts_with(COD_ARCHIVES) {
+                if version != SAVE_VERSION_COD || cod { return Err(SaveError::CorruptChunk); }
+                read_cod_archives(&mut r, &mut world, &mut others)?;
+                cod = true;
             } else if tail.starts_with(OFFHAND_ARCHIVE) {
                 if version < SAVE_VERSION_OFFHAND || offhand {
                     return Err(SaveError::CorruptChunk);
@@ -1898,7 +1926,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
             } else if DROP_ARCHIVES.starts_with(tail) || ORB_ARCHIVES.starts_with(tail)
                 || BOAT_ARCHIVES.starts_with(tail) || CART_ARCHIVES.starts_with(tail)
                 || HORSE_ARCHIVES.starts_with(tail) || OFFHAND_ARCHIVE.starts_with(tail)
-                || CAMPFIRE_ARCHIVES.starts_with(tail) {
+                || CAMPFIRE_ARCHIVES.starts_with(tail) || COD_ARCHIVES.starts_with(tail) {
                 return Err(SaveError::Truncated);
             } else if drops || orbs || boats || carts || horses || version >= SAVE_VERSION_OFFHAND {
                 return Err(SaveError::CorruptChunk);
@@ -1909,7 +1937,8 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
             }
         }
         if (version == SAVE_VERSION_OFFHAND && !offhand)
-            || (version == SAVE_VERSION_HORSE && !horses) || (version == SAVE_VERSION_CAMPFIRE && !fires) {
+            || (version == SAVE_VERSION_HORSE && !horses) || (version == SAVE_VERSION_CAMPFIRE && !fires)
+            || (version == SAVE_VERSION_COD && !cod) {
             return Err(SaveError::Truncated);
         }
     }
