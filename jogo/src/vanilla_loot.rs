@@ -146,6 +146,7 @@ pub fn block_vanilla_id(block: BlockId) -> Option<&'static str> {
         b::LANTERN_HANGING => "lantern",
         b::RAIL => "rail",
         b::POWERED_RAIL_OFF | b::POWERED_RAIL_ON => "powered_rail",
+        b::DETECTOR_RAIL_OFF | b::DETECTOR_RAIL_ON => "detector_rail",
         _ => {
             return match block.0 {
                 // Trigo/cenoura/verruga: estágios nossos.

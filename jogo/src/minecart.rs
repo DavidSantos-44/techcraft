@@ -1,8 +1,8 @@
 //! Carrinho comum: segue trilhos horizontais com as mesmas curvas da malha.
 use crate::{
     block::{
-        facing_offset, is_full_cube, is_rail, powered_rail_state, rail_connection, rail_shape_at,
-        RailShape, RAIL_BASE_HEIGHT,
+        detector_rail_state, facing_offset, is_full_cube, is_rail, powered_rail_state,
+        rail_connection, rail_shape_at, RailShape, RAIL_BASE_HEIGHT,
     },
     chunk::WORLD_HEIGHT,
     math::{Aabb, IVec3, Vec3},
@@ -11,6 +11,14 @@ use crate::{
 };
 
 pub type CartId = u32;
+
+/// Mudança de ocupação de um carrinho; None libera o contato anterior.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DetectorContact {
+    pub cart_id: CartId,
+    pub cell: Option<IVec3>,
+}
+
 pub const CAP: usize = 256;
 pub const HALF_WIDTH: f32 = 0.48;
 pub const HEIGHT: f32 = 0.55;
@@ -52,11 +60,13 @@ struct RailLane {
     cell: IVec3,
     sides: [u8; 2],
     shape: RailShape,
+    detector: bool,
 }
 
 impl RailLane {
     fn load(world: &World, cell: IVec3) -> Option<Self> {
-        if !world.is_resident(cell) || !is_rail(world.get_block(cell)) {
+        let block = world.get_block(cell);
+        if !world.is_resident(cell) || !is_rail(block) {
             return None;
         }
         let shape = rail_shape_at(
@@ -67,6 +77,7 @@ impl RailLane {
             cell,
             sides: shape.sides(),
             shape,
+            detector: detector_rail_state(block).is_some(),
         })
     }
     fn support(self) -> Option<IVec3> {
@@ -93,6 +104,7 @@ impl RailLane {
                 cell: IVec3::new(x, y, z),
                 sides,
                 shape,
+                detector: detector_rail_state(world.get_block(IVec3::new(x, y, z))).is_some(),
             },
             entering,
         ))
@@ -173,6 +185,7 @@ pub struct Cart {
     t: f32,
     facing_positive: bool,
     wake_power: bool,
+    detector: Option<IVec3>,
 }
 
 impl Cart {
@@ -197,6 +210,7 @@ pub struct CartFleet {
     carts: Vec<Cart>,
     ridden: Option<CartId>,
     last_id: CartId,
+    detector_events: Vec<DetectorContact>,
 }
 
 impl CartFleet {
@@ -210,6 +224,17 @@ impl CartFleet {
         if !validate_records(rows) {
             return false;
         }
+        self.detector_events.clear();
+        self.detector_events
+            .extend(
+                self.carts
+                    .iter()
+                    .filter(|c| c.detector.is_some())
+                    .map(|c| DetectorContact {
+                        cart_id: c.record.id,
+                        cell: None,
+                    }),
+            );
         self.carts = rows
             .iter()
             .copied()
@@ -220,6 +245,7 @@ impl CartFleet {
                 t: 0.5,
                 facing_positive: true,
                 wake_power: true,
+                detector: None,
             })
             .collect();
         self.last_id = rows.iter().map(|r| r.id).max().unwrap_or(0);
@@ -256,14 +282,17 @@ impl CartFleet {
         if !record.is_valid() {
             return None;
         }
-        self.carts.push(Cart {
+        let mut cart = Cart {
             record,
             speed: 0.,
             lane: Some(lane),
             t: 0.5,
             facing_positive,
             wake_power: true,
-        });
+            detector: None,
+        };
+        update_detector(world, &mut cart, &mut self.detector_events);
+        self.carts.push(cart);
         self.last_id = id;
         Some(id)
     }
@@ -316,8 +345,48 @@ impl CartFleet {
             return None;
         }
         let i = self.carts.iter().position(|c| c.record.id == id)?;
-        Some(self.carts.remove(i).record)
+        let cart = self.carts.remove(i);
+        if cart.detector.is_some() {
+            self.detector_events.push(DetectorContact {
+                cart_id: cart.record.id,
+                cell: None,
+            });
+        }
+        Some(cart.record)
     }
+
+    pub fn take_detector_events(&mut self) -> Vec<DetectorContact> {
+        std::mem::take(&mut self.detector_events)
+    }
+
+    /// Na abertura, cada carrinho é examinado uma vez, mesmo com muitos chunks.
+    pub fn refresh_loaded_detectors(&mut self, world: &World) {
+        for cart in &mut self.carts {
+            update_detector(world, cart, &mut self.detector_events);
+        }
+    }
+
+    /// No streaming, só reconcilia carrinhos que pertencem
+    /// à coluna do chunk que mudou (inclusive rampas).
+    pub fn refresh_detector_chunk(&mut self, world: &World, chunk: crate::chunk::ChunkPos) {
+        for cart in &mut self.carts {
+            let p = cart.record.pos.block_pos();
+            if crate::chunk::ChunkPos::from_world(p.x, p.z) == chunk {
+                update_detector(world, cart, &mut self.detector_events);
+            }
+        }
+    }
+
+    /// Uma edição de trilho debaixo de carrinho parado também é contato.
+    pub fn refresh_detector_cell(&mut self, world: &World, cell: IVec3) {
+        for cart in &mut self.carts {
+            let p = cart.record.pos.block_pos();
+            if p.x == cell.x && p.z == cell.z && (p.y - cell.y).abs() <= 1 {
+                update_detector(world, cart, &mut self.detector_events);
+            }
+        }
+    }
+
     /// Mudança ON passa pela fila da redstone; acorda apenas carrinho
     /// sobre a posição alterada, não faz varredura de trilhos no tick.
     pub fn wake_powered_rail(&mut self, pos: IVec3) {
@@ -384,9 +453,58 @@ impl CartFleet {
                     dt,
                     &collides,
                 );
+                let next = cart.lane.filter(|lane| lane.detector).map(|lane| lane.cell);
+                change_detector(&mut cart, next, &mut self.detector_events);
             }
             self.carts[i] = cart;
         }
+    }
+}
+
+fn locate_lane(world: &World, cart: &Cart) -> Option<RailLane> {
+    let floor = cart.record.pos.block_pos();
+    cart.lane
+        .and_then(|stored| RailLane::load(world, stored.cell))
+        .or_else(|| {
+            [floor.y, floor.y - 1]
+                .into_iter()
+                .filter_map(|y| RailLane::load(world, IVec3::new(floor.x, y, floor.z)))
+                .find(|lane| {
+                    let (p, _) = lane.sample(lane.project(cart.record.pos));
+                    (p - cart.record.pos).length() < 0.101
+                })
+        })
+}
+
+fn update_detector(world: &World, cart: &mut Cart, events: &mut Vec<DetectorContact>) {
+    let p = cart.record.pos.block_pos();
+    let grounded = world.is_resident(p);
+    // Caminho quente: com lane válida já temos a célula certa. Para
+    // edição/reativação a consulta de lane valida geometria e altura.
+    let next = if grounded {
+        if let Some(lane) = cart.lane.filter(|l| is_rail(world.get_block(l.cell))) {
+            detector_rail_state(world.get_block(lane.cell)).map(|_| lane.cell)
+        } else if detector_rail_state(world.get_block(p)).is_some()
+            || detector_rail_state(world.get_block(IVec3::new(p.x, p.y - 1, p.z))).is_some()
+        {
+            locate_lane(world, cart)
+                .and_then(|l| detector_rail_state(world.get_block(l.cell)).map(|_| l.cell))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    change_detector(cart, next, events);
+}
+
+fn change_detector(cart: &mut Cart, next: Option<IVec3>, events: &mut Vec<DetectorContact>) {
+    if cart.detector != next {
+        cart.detector = next;
+        events.push(DetectorContact {
+            cart_id: cart.record.id,
+            cell: next,
+        });
     }
 }
 
@@ -398,19 +516,7 @@ fn step(
     dt: f32,
     collides: &impl Fn(Vec3) -> bool,
 ) {
-    let floor = cart.record.pos.block_pos();
-    let lane = cart
-        .lane
-        .and_then(|stored| RailLane::load(world, stored.cell))
-        .or_else(|| {
-            [floor.y, floor.y - 1]
-                .into_iter()
-                .filter_map(|y| RailLane::load(world, IVec3::new(floor.x, y, floor.z)))
-                .find(|lane| {
-                    let (p, _) = lane.sample(lane.project(cart.record.pos));
-                    (p - cart.record.pos).length() < 0.101
-                })
-        });
+    let lane = locate_lane(world, cart);
     let Some(lane) = lane else {
         cart.speed = 0.;
         cart.lane = None;

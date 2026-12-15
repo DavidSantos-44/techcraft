@@ -1897,7 +1897,11 @@ fn push_rail(mesh: &mut Mesh, cell: [i32; 3], shape: RailShape, id: BlockId, lig
     let tile = match powered_rail_state(id) {
         Some(false) => crate::texture::TILE_POWERED_RAIL_OFF,
         Some(true) => crate::texture::TILE_POWERED_RAIL_ON,
-        None => tile,
+        None => match crate::block::detector_rail_state(id) {
+            Some(false) => crate::texture::TILE_DETECTOR_RAIL_OFF,
+            Some(true) => crate::texture::TILE_DETECTOR_RAIL_ON,
+            None => tile,
+        },
     };
     // Cantos do quad vistos de cima, UV base casando com o tile
     // (u = x, v = z; v cresce para o sul como no desenho).

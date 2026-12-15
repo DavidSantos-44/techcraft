@@ -61,7 +61,7 @@ fn preview(reg: &ItemRegistry, cells: &[Option<ItemId>]) -> Option<ItemStack> {
 #[test]
 fn ids_registro_e_receitas_novas() {
     let blocks = BlockRegistry::new();
-    assert_eq!(blocks.len(), 289); // 287 IDs anteriores + dois estados do trilho energizado.
+    assert_eq!(blocks.len(), 291); // 289 IDs anteriores + dois estados do trilho detector.
     assert_eq!(TILE_COUNT, 394); // 310 base + variantes
     let reg = ItemRegistry::new();
     // Item de bloco não colide com o número do bloco.

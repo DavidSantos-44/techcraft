@@ -166,6 +166,11 @@ pub fn recipes() -> Vec<Recipe> {
               &[Some(ITEM_GOLD_INGOT), r, Some(ITEM_GOLD_INGOT)]],
             crate::item::ITEM_POWERED_RAIL, 6
         ),
+        Recipe::shaped(
+            "trilho detector",
+            &[&[i, n, i], &[i, Some(ITEM_PRESSURE_PLATE), i], &[i, r, i]],
+            crate::item::ITEM_DETECTOR_RAIL, 6
+        ),
         Recipe::shaped("tigelas", &[&[p, n, p], &[n, p, n]], crate::item::ITEM_BOWL, 4),
         Recipe::shapeless(
             "ensopado de cogumelos",

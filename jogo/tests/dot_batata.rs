@@ -106,7 +106,7 @@ fn save_e_atlas_preservam_ids_e_estagios_distintos() {
     assert_eq!((ITEM_POTATO.0, ITEM_BAKED_POTATO.0), (620, 621));
     assert_eq!((POTATO_0.0, POTATO_LAST.0), (279, 282));
     let reg = BlockRegistry::new();
-    assert_eq!(reg.len(), 289); // 287 IDs anteriores + dois estados do trilho energizado.
+    assert_eq!(reg.len(), 291); // 289 IDs anteriores + dois estados do trilho detector.
     let mut w = World::new(SEED);
     for stage in 0..4 {
         let pos = IVec3::new(8 + i32::from(stage), 81, 8);
