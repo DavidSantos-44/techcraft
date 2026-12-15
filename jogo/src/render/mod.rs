@@ -3566,8 +3566,8 @@ impl App {
                             let has_space = mob.farm_kept
                                 || self.mobs.iter().filter(|m| m.farm_kept).count()
                                     < crate::farm_save::CAP;
-                            if has_space && crate::breeding::feed(
-                                &mut self.mobs[index], stack.item, self.farm_clock
+                            if has_space && crate::breeding::feed_with_hearts(
+                                &mut self.mobs[index], stack.item, self.farm_clock, &mut self.particles
                             ) {
                                 self.farm_active = true;
                                 if self.survival.mode == GameMode::Survival {
@@ -5715,6 +5715,7 @@ impl App {
             .expect("destino garantido");
         let inactive = &mut self.inactive[index];
         std::mem::swap(&mut self.world, &mut inactive.world);
+        self.particles.clear();
         std::mem::swap(&mut self.furnaces, &mut inactive.furnaces);
         std::mem::swap(&mut self.chests, &mut inactive.chests);
         std::mem::swap(&mut self.enchanting, &mut inactive.enchanting);
@@ -6345,6 +6346,7 @@ impl App {
                 self.farm_acc = 0.0;
                 self.base_seed = loaded.base_seed;
                 self.world = loaded.world;
+                self.particles.clear();
                 // Âncoras de copa são do mundo anterior: fora, sem
                 // emitir uma folha sequer no save novo. A coleta a
                 // 4 Hz repovoa a partir do mundo carregado.
@@ -6770,8 +6772,10 @@ impl App {
             self.farm_acc -= 0.05;
             self.farm_clock = self.farm_clock.saturating_add(1);
             if self.farm_active {
-                self.farm_active = crate::breeding::advance(
-                    &mut self.mobs, &self.world, self.farm_clock, self.eco.is_none()
+                let particles = &mut self.particles;
+                self.farm_active = crate::breeding::advance_with_births(
+                    &mut self.mobs, &self.world, self.farm_clock, self.eco.is_none(),
+                    |pos| { particles.burst_hearts(pos, crate::anim::HeartBurst::Birth); },
                 );
             }
         }
@@ -8169,8 +8173,24 @@ impl App {
         }
         // Partículas (fragmentos/poeira): cubinhos com o tile do bloco,
         // encolhendo no fim da vida (fade sem blend no passe opaco).
+        let particle_eye = self.player.eye();
         for particle in self.particles.particles() {
             let half = (particle.size * particle.alpha()).max(0.004);
+            if let Some(quad) = particle.heart_quad(particle_eye) {
+                for index in [0,1,2,0,2,3] {
+                    let p = quad.corners[index];
+                    let n = quad.normal;
+                    out.push(GpuVertex {
+                        position: [p.x,p.y,p.z],
+                        normal: [n.x,n.y,n.z],
+                        color: [1.0,1.0,1.0,1.0],
+                        uv: quad.uv[index],
+                        tile: u32::from(particle.tile),
+                        light: [1.0,1.0],
+                    });
+                }
+                continue;
+            }
             push_box(
                 &mut out,
                 particle.pos,

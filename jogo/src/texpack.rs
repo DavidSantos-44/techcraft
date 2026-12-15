@@ -2185,7 +2185,7 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
     };
     let mut report = PackReport {
         source: path.display().to_string(),
-        tiles_mapped: TILE_SPECS.len() + POTION_TINTS.len() * 2,
+        tiles_mapped: TILE_SPECS.len() + POTION_TINTS.len() * 2 + 1,
         items_mapped: ITEM_ICON_SPECS.len(),
         ..Default::default()
     };
@@ -2212,6 +2212,12 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
                 None => report.tiles_missing.push(bottle.to_string()),
             }
         }
+    }
+    // Sprite localizado, fora dos tiles de bloco e das variantes.
+    if let Some(heart) = build_spec_image(
+        &source, &["particle/heart"], None, None, None, &mut report.warnings,
+    ) {
+        tiles.insert(tex::TILE_HEART_PARTICLE, heart.scaled_nearest(tex::TILE_SIZE, tex::TILE_SIZE));
     }
     report.tiles_loaded = tiles.len();
 
