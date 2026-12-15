@@ -25,14 +25,31 @@ impl RayHit {
 /// normalizada). Ignora ar, água e lava; tocha (não sólida) é mirável,
 /// para poder quebrar/recuperar. Retorna `None` se passar de `max_dist`.
 pub fn raycast(world: &World, origin: Vec3, dir: Vec3, max_dist: f32) -> Option<RayHit> {
-    let mut slab_normal = None;
+    raycast_blocks(world, origin, dir, max_dist, false)
+}
+
+/// Seleção de bloco pelo jogador (uso/colocação/mineração).
+/// O alçapão fino só ocupa sua folha, sem alterar os raios legados.
+pub fn raycast_selection(world: &World, origin: Vec3, dir: Vec3, max_dist: f32) -> Option<RayHit> {
+    raycast_blocks(world, origin, dir, max_dist, true)
+}
+
+fn raycast_blocks(world: &World, origin: Vec3, dir: Vec3, max_dist: f32, trapdoor: bool) -> Option<RayHit> {
+    let mut shape_normal = None;
     let mut hit = trace(world, origin, dir, max_dist, |cell, id, dir, entry, exit| {
-        // Laje simples só ocupa meia célula. As caixas da forma de
-        // seleção cabem na pilha, sem criar uma lista por voxel.
-        if let Some((_, half @ 0..=1)) = crate::block::slab_info(id) {
-            let mut box_shape = crate::math::Aabb::block(cell);
-            if half == 0 { box_shape.max.y -= 0.5; }
-            else { box_shape.min.y += 0.5; }
+        // As caixas de lajes e alçapões cabem na pilha.
+        let shape = if let Some((_, half @ 0..=1)) = crate::block::slab_info(id) {
+            let mut shape = crate::math::Aabb::block(cell);
+            if half == 0 { shape.max.y -= 0.5; }
+            else { shape.min.y += 0.5; }
+            Some(shape)
+        } else if trapdoor {
+            crate::block::trapdoor_bounds(id).map(|(a,b)| {
+                let off = Vec3::new(cell.x as f32,cell.y as f32,cell.z as f32);
+                crate::math::Aabb { min: off + Vec3::new(a[0],a[1],a[2]), max: off + Vec3::new(b[0],b[1],b[2]) }
+            })
+        } else { None };
+        if let Some(box_shape) = shape {
             let distance = crate::endgame::ray_hit_aabb(box_shape,origin,dir,max_dist)
                 .filter(|d| *d >= entry - 1e-5 && *d <= exit + 1e-5)?;
             // A face real pode estar dentro da célula (topo/face de
@@ -48,7 +65,7 @@ pub fn raycast(world: &World, origin: Vec3, dir: Vec3, max_dist: f32) -> Option<
                 let plane = if d[axis] > 0.0 { lo[axis] } else { hi[axis] };
                 if ((plane - o[axis]) * (1.0 / d[axis]) - distance).abs() <= 1e-5 {
                     let sign=if d[axis] > 0.0 { -1 } else { 1 };
-                    slab_normal=Some(match axis {
+                    shape_normal=Some(match axis {
                         0=>IVec3::new(sign,0,0), 1=>IVec3::new(0,sign,0), _=>IVec3::new(0,0,sign)
                     });
                     best=approach;
@@ -69,7 +86,7 @@ pub fn raycast(world: &World, origin: Vec3, dir: Vec3, max_dist: f32) -> Option<
             && !crate::block::is_portal(id)
             && !crate::block::is_final_portal(id)).then_some(entry)
     })?;
-    hit.normal=slab_normal.unwrap_or(hit.normal);
+    hit.normal=shape_normal.unwrap_or(hit.normal);
     Some(hit)
 }
 
