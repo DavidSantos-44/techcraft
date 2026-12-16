@@ -10,6 +10,16 @@ fn main() {
     let mut blocks = 0;
     for (name, part) in &catalog {
         blocks += part.cells.len();
+        let mut rotated = part.clone();
+        for _ in 0..4 {
+            rotated = rotated.rotated_clockwise();
+            assert!(rotated.cells.iter().all(|c| c
+                .pos
+                .into_iter()
+                .zip(rotated.size)
+                .all(|(p, d)| (0..d).contains(&p))));
+        }
+        assert_eq!(&rotated, part);
         states.extend(part.palette.iter().map(|s| s.name.as_str()));
         let markers: Vec<_> = part
             .cells

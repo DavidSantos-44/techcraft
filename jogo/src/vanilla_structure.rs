@@ -200,6 +200,51 @@ fn named<'a>(fields: &Fields<'a>, key: &str) -> Option<&'a str> {
 }
 
 impl Template {
+    /// Gira a peça em torno de Y mantendo a menor coordenada local em
+    /// zero. Futuros encaixes usam as mesmas coordenadas para marcadores.
+    /// É operação de bake, não para fazer durante a geração de cada chunk.
+    pub fn rotated_clockwise(&self) -> Self {
+        let [x_len, y_len, z_len] = self.size;
+        let turn_pos = |[x, y, z]: [i32; 3]| [z_len - 1 - z, y, x];
+        let mut out = self.clone();
+        out.size = [z_len, y_len, x_len];
+        for state in &mut out.palette {
+            if let Some(value) = state.properties.get_mut("facing") {
+                let turned = match value.as_str() {
+                    "north" => Some("east"),
+                    "east" => Some("south"),
+                    "south" => Some("west"),
+                    "west" => Some("north"),
+                    _ => None, // vertical
+                };
+                if let Some(turned) = turned {
+                    *value = turned.into();
+                }
+            }
+            if let Some(value) = state.properties.get_mut("axis") {
+                match value.as_str() {
+                    "x" => *value = "z".into(),
+                    "z" => *value = "x".into(),
+                    _ => {}
+                }
+            }
+        }
+        for cell in &mut out.cells {
+            cell.pos = turn_pos(cell.pos);
+        }
+        for entity in &mut out.entities {
+            entity.block_pos = turn_pos(entity.block_pos);
+            entity.facing = entity.facing.map(|old| match old {
+                2 => 5, // norte -> leste
+                5 => 3,
+                3 => 4,
+                4 => 2,
+                other => other, // cima/baixo
+            });
+        }
+        out
+    }
+
     pub fn parse_nbt(data: &[u8]) -> Result<Self, String> {
         fn parse(data: &[u8]) -> Result<Template, &'static str> {
             if data.len() > MAX_RAW {
@@ -419,5 +464,50 @@ mod tests {
         let last = gzip.len() - 8;
         gzip[last] ^= 1;
         assert!(Template::parse_gzip(&gzip).is_err());
+    }
+}
+
+#[cfg(test)]
+mod tests_rotation {
+    use super::*;
+    #[test]
+    fn giro_alinha_porta_marcador_e_pilar_em_caixa_nao_quadrada() {
+        let piece = Template {
+            size: [3, 2, 8],
+            palette: vec![TemplateState {
+                name: "techcraft:pilar".into(),
+                properties: [
+                    ("axis".into(), "x".into()),
+                    ("facing".into(), "north".into()),
+                ]
+                .into(),
+            }],
+            cells: vec![TemplateCell {
+                pos: [2, 1, 7],
+                state: 0,
+                marker: Some("teste".into()),
+            }],
+            entities: vec![TemplateEntity {
+                block_pos: [1, 1, 6],
+                name: "techcraft:moldura".into(),
+                item: None,
+                facing: Some(5),
+            }],
+        };
+        let rotated = piece.rotated_clockwise();
+        assert_eq!(rotated.size, [8, 2, 3]);
+        assert_eq!(rotated.cells[0].pos, [0, 1, 2]);
+        assert_eq!(rotated.cells[0].marker.as_deref(), Some("teste"));
+        assert_eq!(rotated.palette[0].properties["axis"], "z");
+        assert_eq!(rotated.palette[0].properties["facing"], "east");
+        assert_eq!(rotated.entities[0].block_pos, [1, 1, 1]);
+        assert_eq!(rotated.entities[0].facing, Some(3));
+        assert_eq!(
+            rotated
+                .rotated_clockwise()
+                .rotated_clockwise()
+                .rotated_clockwise(),
+            piece
+        );
     }
 }
