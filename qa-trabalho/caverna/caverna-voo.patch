@@ -1,0 +1,152 @@
+--- a/examples/dot_caverna_rota_audit.rs
++++ b/examples/dot_caverna_rota_audit.rs
+@@ -4,7 +4,15 @@
+     block::{is_water,AIR,DEEPSLATE}, chunk::{self,Chunk,ChunkPos,WORLD_HEIGHT,WORLD_MIN_Y},
+     generation::{generate_chunk,terrain_height}, geography::find_spawn, math::IVec3,
+ };
+-use std::{collections::VecDeque, io::Write};
++use std::{collections::{HashMap,VecDeque}, io::Write, path::Path};
++use jogo_voxel::{
++    math::Vec3,
++    physics::{Player, FLY_SPEED},
++    world::World,
++    save::{load_game,save_game,PlayerSave},
++    shell::create_world_entry,
++    survival::{GameMode,SurvivalState},
++};
+ 
+ const W:usize=144;
+ const R:usize=W / chunk::CHUNK_SIZE as usize;
+@@ -20,7 +28,7 @@
+     IVec3::new(ox+x as i32,y as i32+WORLD_MIN_Y,oz+z as i32)
+ }
+ 
+-fn audit(seed:u64, cx:i32, cz:i32, wet:bool, mut dump:Option<&mut std::io::BufWriter<std::fs::File>>)->bool{
++fn audit(seed:u64, cx:i32, cz:i32, wet:bool, mut dump:Option<&mut std::io::BufWriter<std::fs::File>>, fly:bool, qa:Option<&Path>)->bool{
+     let passable=|id| id==AIR || (wet && is_water(id));
+     let top_left=ChunkPos::from_world(cx,cz).offset(-(R as i32)/2,-(R as i32)/2);
+     let (ox,oz)=top_left.origin();
+@@ -107,13 +115,92 @@
+         for (step,p) in path.iter().enumerate().filter(|(i,_)|i%12==0||*i+1==path.len()){
+             println!("  {step}: {:?}",record(*p,ox,oz));
+         }
++        if fly {
++            let route:Vec<_> = path.iter().map(|&p| record(p,ox,oz)).collect();
++            let mut world = World::new(seed);
++            world.insert_chunks_batch(chunks);
++            let frames=fly_roundtrip(&world,&route,180);
++            println!("voo real seed={seed}: {} blocos ida e volta, {frames} frames a 180 Hz",2*(route.len()-1));
++            if seed == 0 {
++                if let Some(dir)=qa { make_qa(&world,&route,dir).expect("criar e reabrir somente a bancada"); }
++            }
++        }
+         true
+     } else {false}
+ }
+ 
++fn feet(p:IVec3)->Vec3 {
++    Vec3::new(p.x as f32+0.5,(p.y-WORLD_MIN_Y) as f32+0.07,p.z as f32+0.5)
++}
++
++fn fly_roundtrip(world:&World, route:&[IVec3],hz:u32)->usize {
++    let dt=1.0/hz as f32;
++    let mut p=Player::new(feet(route[0]));
++    p.flying=true;
++    let mut frames=0;
++    for &step in route.iter().skip(1).chain(route.iter().rev().skip(1)) {
++        let target=feet(step);
++        let mut reached=false;
++        for _ in 0..4*hz {
++            let offset=target-p.pos;
++            if offset.x.abs()<0.01 && offset.z.abs()<0.01 && offset.y.abs()<0.03 && p.vel.y.abs()<0.5 {
++                reached=true;
++                break;
++            }
++            let wish=Vec3::new(offset.x,0.,offset.z)*(1.0/(FLY_SPEED*dt));
++            let v_goal=(offset.y*9.0).clamp(-4.,4.);
++            let deadband=0.20;
++            p.update(world,wish,p.vel.y<v_goal-deadband,p.vel.y>v_goal+deadband,dt);
++            frames+=1;
++            let bounds=p.aabb();
++            let lo=bounds.min.block_pos();
++            let hi=bounds.max.block_pos();
++            for y in lo.y..=hi.y { for z in lo.z..=hi.z { for x in lo.x..=hi.x {
++                let cell=IVec3::new(x,y,z);
++                assert!(world.is_resident(cell),"simulação saiu da região: {cell:?}");
++                assert!(!world.collision_boxes(cell).into_iter().any(|b|bounds.intersects(b)),
++                    "atravessou a rocha: {cell:?}, alvo {step:?}");
++                assert!(!is_water(world.get_block(cell)),"rota seca entrou na água");
++            }}}
++        }
++        assert!(reached,"voo não chegou a {target:?}, ficou em {:?}, vel {:?}",p.pos,p.vel);
++    }
++    frames
++}
++
++fn make_qa(world:&World,route:&[IVec3],dir:&Path)->Result<(),Box<dyn std::error::Error>> {
++    use std::fs;
++    fs::create_dir(dir)?;
++    let start=feet(route[0]);
++    let second=feet(route[1]);
++    let mut s=SurvivalState::new();
++    s.mode=GameMode::Creative;
++    let view=second-start;
++    let yaw=(-view.x).atan2(-view.z);
++    let save=PlayerSave::new(start,yaw,0.,start,s);
++    let entry=create_world_entry(&dir.join("mundos"),"QA caverna profunda natural",world.seed, GameMode::Creative.name())?;
++    // Grava somente seed e avatar, não blocos da rota.
++    save_game(&World::new(world.seed),&save,&HashMap::new(),&entry.save_path)?;
++    let reopened=load_game(&entry.save_path)?;
++    assert_eq!(reopened.player,Some(save));
++    assert_eq!(reopened.world.chunk_count(),0);
++    let mut csv=String::from("passo,x,y,z
++");
++    for (i,p) in route.iter().enumerate(){
++        csv.push_str(&format!("{i},{},{},{}
++",p.x,p.y,p.z));
++    }
++    fs::write(dir.join("rota-exibida.csv"),csv)?;
++    println!("QA caverna profunda natural: mundo sem chunks editados, seed {}, {} posições",world.seed,route.len());
++    Ok(())
++}
++
+ fn main(){
+     let args:Vec<_> = std::env::args().collect();
+     let wet = args.iter().any(|a| a=="--agua");
++    let qa=args.windows(2).find(|w|w[0]=="--qa").map(|w|Path::new(&w[1]));
++    let fly=args.iter().any(|a|a=="--voo") || qa.is_some();
++    assert!(!(wet && fly),"a prova por movimento exige rota seca");
+     let mut dump = args.windows(2).find(|w|w[0]=="--snapshot")
+         .map(|w| std::io::BufWriter::new(std::fs::OpenOptions::new()
+             .create_new(true).write(true).open(&w[1]).expect("caminho novo")));
+@@ -122,7 +209,7 @@
+     let seeds=[0,5,7,1,11,2,4,6,91,10972397103727567392];
+     for seed in seeds {
+         let (x,z)=find_spawn(seed);
+-        hit+=usize::from(audit(seed,x,z,wet,dump.as_mut()));
++        hit+=usize::from(audit(seed,x,z,wet,dump.as_mut(),fly,qa));
+     }
+     println!("Janelas naturais com rota ao fundo sem quebrar blocos (água permitida={wet}): {hit}/{}",seeds.len());
+ }
+--- /dev/null
++++ b/qa/caverna/VOO.md
+@@ -0,0 +1,19 @@
++# Prova de percurso, sem portal nem teleporte
++
++No candidato de bocas esparsas, abra uma pasta nova de teste com:
++    cargo run --locked --example dot_caverna_rota_audit -- --qa pasta-nova
++
++O exemplo reaproveita as rotas secas de 10 janelas e percorre cada rota
++positiva inteira e volta pelo mesmo caminho, com Player::update em voo
++Criativo, a 180 Hz. Não escreve bloco algum, não impõe posições no
++meio da rota e verifica colisão, água e presença de chunk a cada quadro.
++A assistência só escolhe direção horizontal e subir/descer.
++
++O save de QA, prévio a qualquer edição, contém seed e avatar, sem
++chunks persistidos. Foi salvo e reaberto pelo código do jogo. Para
++reproduzir na tela na mesma versão, abra QA caverna profunda natural,
++ative voo Criativo e use rota-exibida.csv (X, Y mostrado, Z). A rota da
++seed 0 começa perto de X230/Y86/Z3, desce pelo eixo X229/Z23 e termina
++em X234/Y−47/Z38. Não é trajeto de queda livre segura em Sobrevivência.
++Não colocar o save no TechCraft de uso normal nem em uma edição
++sem o gerador de bocas esparsas. Nenhuma alteração no executável.
