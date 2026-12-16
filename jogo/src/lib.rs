@@ -76,6 +76,7 @@ pub mod vanilla_data;
 pub mod viewmodel;
 pub mod vanilla_loot;
 pub mod vanilla_model;
+pub mod vanilla_structure;
 pub mod village;
 pub mod weather;
 pub mod wither;

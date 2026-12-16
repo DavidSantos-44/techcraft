@@ -2350,7 +2350,7 @@ fn extract_zip_entry(
     let compressed = read_exact_at(file, data_offset, entry.compressed_size as usize)?;
     let data = match entry.method {
         0 => compressed,
-        8 => crate::texpack::inflate(&compressed)?,
+        8 => crate::texpack::inflate_capped(&compressed, entry.uncompressed_size as usize)?,
         other => return Err(format!("método de compressão zip não suportado: {other}")),
     };
     if data.len() as u64 != entry.uncompressed_size {
@@ -3419,4 +3419,25 @@ mod java_install_data_tests {
         assert_eq!(std::fs::read(&jar).unwrap(), "sintetico, incompatível com ZIP".as_bytes());
         std::fs::remove_dir_all(root).unwrap();
     }
+}
+
+
+/// Lê somente as peças conhecidas, pelo índice ZIP existente.
+pub(crate) fn read_end_city_entries(path: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let (mut file, index) = zip_index(path)?;
+    let mut out = Vec::new();
+    for name in crate::vanilla_structure::END_CITY_PIECES {
+        let key = format!("data/minecraft/structure/end_city/{name}.nbt");
+        let mut matches = index.iter().filter(|(candidate, _)| *candidate == key);
+        let (_, entry) = matches.next().ok_or_else(|| format!("peça {name} não encontrada"))?;
+        if matches.next().is_some() {
+            return Err(format!("peça {name} duplicada"));
+        }
+        const CAP: u64 = 96 * 1024;
+        if entry.compressed_size > CAP {
+            return Err(format!("peça {name} excede o limite comprimido"));
+        }
+        out.push((name.to_owned(), extract_zip_entry(&mut file, entry, CAP)?));
+    }
+    Ok(out)
 }

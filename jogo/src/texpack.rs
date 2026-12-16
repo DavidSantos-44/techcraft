@@ -297,6 +297,10 @@ const MAX_INFLATE_BYTES: usize = 256 * 1024 * 1024;
 
 /// Descomprime um fluxo deflate cru (o do ZIP e o miolo do zlib).
 pub fn inflate(data: &[u8]) -> Result<Vec<u8>, String> {
+    inflate_capped(data, MAX_INFLATE_BYTES)
+}
+
+pub(crate) fn inflate_capped(data: &[u8], cap: usize) -> Result<Vec<u8>, String> {
     let mut reader = BitReader { data, pos: 0, bit: 0 };
     let mut out: Vec<u8> = Vec::new();
     loop {
@@ -406,14 +410,14 @@ pub fn inflate(data: &[u8]) -> Result<Vec<u8>, String> {
                         }
                         _ => return Err("símbolo literal inválido".into()),
                     }
-                    if out.len() > MAX_INFLATE_BYTES {
+                    if out.len() > cap {
                         return Err("descompressão grande demais".into());
                     }
                 }
             }
             _ => return Err("tipo de bloco deflate reservado".into()),
         }
-        if out.len() > MAX_INFLATE_BYTES {
+        if out.len() > cap {
             return Err("descompressão grande demais".into());
         }
         if last == 1 {
