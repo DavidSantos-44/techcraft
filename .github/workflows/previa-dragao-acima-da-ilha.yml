@@ -1,4 +1,4 @@
-name: TechCraft: dragão acima da ilha
+name: 'TechCraft: dragão acima da ilha'
 on:
   push:
     branches: ['dot/previa-dragao-acima-da-ilha']
