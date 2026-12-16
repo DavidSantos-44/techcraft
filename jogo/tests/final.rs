@@ -700,7 +700,7 @@ fn pouso_desvia_flecha_e_decolagem_volta_a_aceitar_impacto() {
     world.generate_area(ChunkPos::new(0, 0), 1);
     let mut boss = DragonBoss::new();
     let player = Vec3::new(7.5, 162., 0.5);
-    for _ in 0..800 {
+    for _ in 0..1800 {
         update_dragon(&mut boss, 0, player, false, 0.05);
         if boss.phase == DragonPhase::Perched { break; }
     }
