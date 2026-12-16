@@ -1544,68 +1544,162 @@ fn push_entity_parts(
     }
 }
 
-const WATER_CORNER_EDGES: [(usize, usize); 4] = [(0, 1), (0, 2), (1, 3), (2, 3)];
+/// Água Java 1.21.1: amount/9 em superfície livre; água do
+/// mesmo tipo acima preenche a célula. O estado falling chega com
+/// amount=8, enquanto um fluxo horizontal usa 8-level.
+const JAVA_WATER_SURFACE: f32 = 8.0 / 9.0;
 
-/// Borda de um degrau molhado unitário, computada pelos mesmos
-/// quatro voxels nas duas células (e nos dois chunks), não só por
-/// uma direção da UV. Não inclina a superfície em direção a ar/solo.
-fn water_wet_step_at<F: Fn([i32; 3]) -> BlockId>(get: &F, x: i32, y: i32, z: i32) -> bool {
-    let coords = [(x - 1, z - 1), (x, z - 1), (x - 1, z), (x, z)];
-    let mut high = 0u8;
-    let mut low = 0u8;
-    for (i, (nx, nz)) in coords.into_iter().enumerate() {
-        // Com uma terceira lâmina mais alta no canto, não force uma
-        // única rampa sobre duas saídas de alturas incompatíveis.
-        if is_water(get([nx, y + 1, nz])) { return false; }
-        if is_water(get([nx, y, nz])) {
-            high |= 1 << i;
-        } else if get([nx, y, nz]).is_air() && is_water(get([nx, y - 1, nz])) {
-            low |= 1 << i;
-        }
+fn java_water_height<F: Fn([i32; 3]) -> BlockId>(get: &F, p: [i32;3]) -> f32 {
+    let id = get(p);
+    if let Some((crate::block::FluidKind::Water, level, falling)) = fluid_info(id) {
+        let [x,y,z] = p;
+        if is_water(get([x, y + 1, z])) { return 1.0; }
+        if falling { JAVA_WATER_SURFACE } else { (8 - level) as f32 / 9.0 }
+    } else if is_full_cube(id) && !id.is_air() {
+        -1.0 // volume sólido não pesa na altura
+    } else {
+        0.0 // ar pesa, mas não cria uma rampa um bloco para baixo
     }
-    if high == 0 || low == 0 { return false; }
-    WATER_CORNER_EDGES.iter().any(|&(a, b)| {
-        (high & (1 << a) != 0 && low & (1 << b) != 0)
-            || (high & (1 << b) != 0 && low & (1 << a) != 0)
-    })
 }
 
+/// Interior plano de fonte continua no greedy. Só a borda ou uma
+/// mistura de níveis precisa dos quatro cantos no passe de formas.
 fn water_sloping_top<F: Fn([i32; 3]) -> BlockId>(get: &F, [x, y, z]: [i32; 3]) -> bool {
-    !is_water(get([x, y + 1, z])) &&
-        (water_wet_step_at(get, x, y, z) || water_wet_step_at(get, x+1, y, z)
-         || water_wet_step_at(get, x, y, z+1) || water_wet_step_at(get, x+1, y, z+1))
-}
-
-/// Vizinhança ordenada por coordenada absoluta do canto. Um canto
-/// tocado por fonte tem altura 1 para casar com a malha greedy.
-/// Água empilhada preenche a coluna até a próxima célula.
-fn water_corner<F: Fn([i32; 3]) -> BlockId>(
-    get: &F, cell: [i32; 3], dx: i32, dz: i32,
-) -> f32 {
-    let [cx, y, cz] = cell;
-    let x = cx + dx;
-    let z = cz + dz;
-    if water_wet_step_at(get, x, y + 1, z) {
-        return 1.0; // soma y+1 no lado baixo, mesmo canto no lado alto
-    }
-    if water_wet_step_at(get, x, y, z) {
-        return 0.0;
-    }
-    let mut sum = 0.0;
-    let mut count = 0;
-    for nz in z - 1..=z {
-        for nx in x - 1..=x {
-            let id = get([nx, y, nz]);
-            if let Some((crate::block::FluidKind::Water, level, _)) = crate::block::fluid_info(id) {
-                if level == 0 || is_water(get([nx, y + 1, nz])) {
-                    return 1.0;
-                }
-                sum += crate::block::fluid_height(id).unwrap_or(0.875);
-                count += 1;
-            }
+    if is_water(get([x, y + 1, z])) { return false; }
+    for dz in -1..=1 {
+        for dx in -1..=1 {
+            if dx == 0 && dz == 0 { continue; }
+            if get([x + dx, y, z + dz]) != crate::block::WATER
+                || is_water(get([x + dx, y + 1, z + dz]))
+            { return true; }
         }
     }
-    if count == 0 { 0.875 } else { sum / count as f32 }
+    false
+}
+
+fn water_corner<F: Fn([i32; 3]) -> BlockId>(
+    get: &F, [x,y,z]: [i32; 3], dx: i32, dz: i32,
+) -> f32 {
+    let center = java_water_height(get, [x,y,z]);
+    if center >= 1.0 { return 1.0; }
+    let sx = 2 * dx - 1;
+    let sz = 2 * dz - 1;
+    let x_edge = java_water_height(get, [x+sx,y,z]);
+    let z_edge = java_water_height(get, [x,y,z+sz]);
+    if x_edge >= 1.0 || z_edge >= 1.0 { return 1.0; }
+    let diagonal = if x_edge > 0.0 || z_edge > 0.0 {
+        java_water_height(get, [x+sx,y,z+sz])
+    } else { -1.0 };
+    if diagonal >= 1.0 { return 1.0; }
+    let (mut amount, mut weight) = (0.0, 0.0);
+    for h in [diagonal, center, z_edge, x_edge] {
+        if h < 0.0 { continue; }
+        let w = if h >= 0.8 { 10.0 } else { 1.0 };
+        amount += h * w;
+        weight += w;
+    }
+    amount / weight
+}
+
+#[cfg(test)]
+mod dot_altura_java {
+    use super::*;
+    use crate::block::{fluid_block, FluidKind, AIR, STONE, WATER};
+
+    #[test]
+    fn uv_usa_descida_com_agua_e_nao_avanca_para_ar_vazio() {
+        let reg = BlockRegistry::new();
+        let thin = fluid_block(FluidKind::Water, 4, false);
+        let ground = |[x,y,z]: [i32;3]| match (x,y,z) {
+            (0,12,0) => WATER, (1,11,0) => thin, _ => AIR
+        };
+        assert_eq!(water_uv_direction(&ground,&reg,[0,12,0],WATER),[12.0,0.0]);
+        let uv = water_uv_rotation([12.0,0.0]).unwrap();
+        assert_eq!(rotated_water_uv([0.0,0.0],uv),[0.75,0.25]);
+        assert_eq!(rotated_water_uv([1.0,1.0],uv),[0.25,0.75]);
+        let lonely = |p| if p==[0,12,0] {WATER} else {AIR};
+        assert_eq!(water_uv_rotation(water_uv_direction(&lonely,&reg,[0,12,0],WATER)),None);
+    }
+
+    #[test]
+    fn soma_visualmente_gradientes_fortes_e_fracos_com_sinal() {
+        let reg = BlockRegistry::new();
+        let thin = fluid_block(FluidKind::Water, 4, false);
+        let middle = fluid_block(FluidKind::Water, 2, false);
+        let terrain = |[x,y,z]: [i32;3]| match (x,y,z) {
+            (0,12,0) => middle, (1,12,0) => thin, (-1,12,0) => WATER, _ => AIR
+        };
+        assert_eq!(water_uv_direction(&terrain,&reg,[0,12,0],middle),[4.0,0.0]);
+    }
+
+    #[test]
+    fn cascata_nao_troca_a_altura_do_canto_por_zero_e_um_artificiais() {
+        let falling = fluid_block(FluidKind::Water, 1, true);
+        let boundary = |[x,y,z]: [i32;3]| match (x,y,z) {
+            (0,12,0) => WATER, (1,11,0) => falling, (_,10..=11,_) => STONE, _ => AIR
+        };
+        let upstream = water_corner(&boundary, [0,12,0], 1, 0);
+        let foot = water_corner(&boundary, [1,11,0], 0, 0);
+        assert!((upstream - (80.0/9.0)/12.0).abs() < 1e-6, "{upstream}");
+        // Nesta face a parede é sólida (não entra como uma amostra de ar).
+        assert!((foot - JAVA_WATER_SURFACE).abs() < 1e-6, "{foot}");
+    }
+
+    #[test]
+    fn canto_com_coluna_acima_e_mesmo_nivel_compartilhado() {
+        let thin = fluid_block(FluidKind::Water, 4, false);
+        for stacked in [false,true] {
+            let terrain = |[x,y,z]: [i32;3]| match (x,y,z) {
+                (0,12,0) => WATER, (1,12,0) => thin, (1,13,0) if stacked => WATER,
+                _ => AIR,
+            };
+            let left = water_corner(&terrain,[0,12,0],1,1);
+            let right = water_corner(&terrain,[1,12,0],0,1);
+            assert!((left - right).abs() < 1e-6);
+            let expected = if stacked {1.0} else { (80.0/9.0 + 4.0/9.0)/13.0 };
+            assert!((left - expected).abs() < 1e-6, "{left} esperava {expected}");
+        }
+    }
+}
+
+/// Vetor horizontal visual de água no Java. Ar ao lado só contribui
+/// se ali existir água um bloco abaixo. A quantidade não depende da
+/// altura suavizada da malha, e diferenças negativas também contam.
+fn water_uv_direction<F: Fn([i32; 3]) -> BlockId>(
+    get: &F, registry: &BlockRegistry, [x,y,z]: [i32;3], id: BlockId,
+) -> [f32; 2] {
+    let amount = |id| match fluid_info(id) {
+        Some((crate::block::FluidKind::Water,l,falling)) => if falling {8} else {8-l},
+        _ => 0,
+    };
+    let center = amount(id) as i32;
+    let [mut dx,mut dz] = [0,0];
+    for (sx,sz) in [(0,-1),(1,0),(0,1),(-1,0)] {
+        let next = [x+sx,y,z+sz];
+        let n = get(next);
+        let other = amount(n) as i32;
+        let difference = if other != 0 {
+            center-other
+        } else if !registry.get(n).solid && !crate::block::is_fluid(n) {
+            let below = amount(get([next[0],y-1,next[2]])) as i32;
+            if below == 0 {0} else {center-below+8}
+        } else {0};
+        dx += sx*difference;
+        dz += sz*difference;
+    }
+    [dx as f32, dz as f32]
+}
+
+/// Rotação do recorte central 1/2×1/2 do sprite water_flow.
+/// O sprite original é 32x32; cada face usa 16x16 antes de rotacionar.
+fn water_uv_rotation([dx,dz]: [f32; 2]) -> Option<[f32; 2]> {
+    let len = dx.hypot(dz);
+    (len > 0.0).then(|| [-dx/len*0.25, dz/len*0.25]) // sin/cos de atan2(dz,dx) - π/2
+}
+
+fn rotated_water_uv([x,z]: [f32;2], [s,c]: [f32;2]) -> [f32;2] {
+    let (u,v) = (2.0*x-1.0, 2.0*z-1.0);
+    [0.5 + c*u + s*v, 0.5 - s*u + c*v]
 }
 
 /// Verifica o meio da câmera usando a mesma superfície triangulada da
@@ -1694,6 +1788,10 @@ fn push_shape_box_with_tile<F: Fn([i32; 3]) -> BlockId>(
         }
         h
     });
+    // Não mede vetor para faces laterais/fundo, onde a rotação é fixa.
+    let top_rotation = if water && !is_water(get_local([local[0],local[1]+1,local[2]])) {
+        water_uv_rotation(water_uv_direction(get_local,registry,local,id))
+    } else { None };
     for (mut normal, mut corners, axis, sign) in faces {
         if let Some(h) = heights {
             let mut n = local;
@@ -1779,9 +1877,12 @@ fn push_shape_box_with_tile<F: Fn([i32; 3]) -> BlockId>(
                 tile = crate::texture::TILE_PISTON_FRONT as u32;
             }
         }
-        if current != 0 {
+        if water {
             if axis == 1 && sign > 0 { tile |= u32::from(current) << 16; }
-            else if axis != 1 && id == crate::block::WATER_FALLING { tile |= 9 << 16; }
+            else if current != 0 && axis != 1 && id == crate::block::WATER_FALLING { tile |= 9 << 16; }
+            if axis != 1 || (sign > 0 && top_rotation.is_some()) {
+                tile |= crate::texture::WATER_FLOW_FACE_FLAG;
+            }
         }
         let s = shade(axis, sign);
         let tint = match wire_power(id) {
@@ -1802,13 +1903,17 @@ fn push_shape_box_with_tile<F: Fn([i32; 3]) -> BlockId>(
             (&mut mesh.vertices, &mut mesh.indices)
         };
         let base = vertices.len() as u32;
-        for corner in corners {
-            // UV = coordenada local nos eixos da face (textura recortada
-            // na proporção da forma, sem esticar).
-            let uv = match axis {
-                1 => [corner[0], corner[2]],
-                0 => [corner[2], 1.0 - corner[1]],
-                _ => [corner[0], 1.0 - corner[1]],
+        for (corner_index, corner) in corners.into_iter().enumerate() {
+            let uv = if water && axis != 1 {
+                [if matches!(corner_index, 1|2) {0.5} else {0.0}, (1.0-corner[1])*0.5]
+            } else if water && sign > 0 && top_rotation.is_some() {
+                rotated_water_uv([corner[0],corner[2]], top_rotation.unwrap())
+            } else {
+                match axis {
+                    1 => [corner[0], corner[2]],
+                    0 => [corner[2], 1.0 - corner[1]],
+                    _ => [corner[0], 1.0 - corner[1]],
+                }
             };
             vertices.push(Vertex {
                 position: [
@@ -1954,6 +2059,9 @@ fn push_quad(
     let u = (axis + 1) % 3;
     let v = (axis + 2) % 3;
     let plane = slice + if sign > 0 { 1 } else { 0 };
+    let top_offset = if axis == 1 && sign > 0 && key.id == crate::block::WATER {
+        JAVA_WATER_SURFACE - 1.0
+    } else { 0.0 };
 
     let point = |uu: i32, vv: i32| -> [f32; 3] {
         let mut c = [0i32; 3];
@@ -1962,7 +2070,7 @@ fn push_quad(
         c[v] = vv;
         [
             (c[0] + ox) as f32,
-            c[1] as f32,
+            c[1] as f32 + top_offset,
             (c[2] + oz) as f32,
         ]
     };
@@ -1971,7 +2079,10 @@ fn push_quad(
     normal[axis] = sign as f32;
 
     let def = registry.get(key.id);
-    let tile = crate::pumpkin::front_tile(key.id,axis,sign).unwrap_or_else(|| def.face_tile(if axis == 1 { sign } else { 0 })) as u32 | u32::from(key.current) << 16;
+    let mut tile = crate::pumpkin::front_tile(key.id,axis,sign).unwrap_or_else(|| def.face_tile(if axis == 1 { sign } else { 0 })) as u32 | u32::from(key.current) << 16;
+    if axis != 1 && key.id == crate::block::WATER {
+        tile |= crate::texture::WATER_FLOW_FACE_FLAG | crate::texture::WATER_FLOW_REPEAT_FLAG;
+    }
     let s = shade(axis, sign);
     let light = [light_curve(key.sky), light_curve(key.block)];
 

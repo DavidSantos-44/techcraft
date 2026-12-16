@@ -267,7 +267,7 @@ fn shader_da_corrente_valida_e_fontes_oceanicas_nao_ganham_codigo() {
         assert!(meshes
             .iter()
             .flat_map(|m| m.transparent_vertices.iter())
-            .all(|v| v.tile >> 16 == 0));
+            .all(|v| (v.tile >> 16) & 15 == 0));
         assert!(
             meshes
                 .iter()

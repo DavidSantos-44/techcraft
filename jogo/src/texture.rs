@@ -413,7 +413,12 @@ pub const TILE_JACK_FACE: u16 = TILE_CARVED_PUMPKIN_FACE + 1;
 pub const TILE_PUMPKIN_SEEDS: u16 = TILE_JACK_FACE + 1;
 pub const TILE_SMOKER_SIDE: u16 = TILE_PUMPKIN_SEEDS + 1;
 pub const TILE_SMOKER_TOP: u16 = TILE_SMOKER_SIDE + 1;
-pub const ATLAS_LAYERS: u32 = TILE_SMOKER_TOP as u32 + 1;
+pub const WATER_ANIM_FRAMES: u16 = 32;
+pub const TILE_WATER_STILL_BASE: u16 = TILE_SMOKER_TOP + 1;
+pub const TILE_WATER_FLOW_BASE: u16 = TILE_WATER_STILL_BASE + WATER_ANIM_FRAMES;
+pub const WATER_FLOW_FACE_FLAG: u32 = 1 << 20;
+pub const WATER_FLOW_REPEAT_FLAG: u32 = 1 << 21;
+pub const ATLAS_LAYERS: u32 = (TILE_WATER_FLOW_BASE + WATER_ANIM_FRAMES) as u32;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -4207,6 +4212,21 @@ pub fn generate_atlas() -> Vec<u8> {
             for x in 0..TILE_SIZE as i32 {
                 let design = pixel32(tile, tile, x / 2, y / 2);
                 out.extend_from_slice(&detail64(tile, tile, x, y, design));
+            }
+        }
+    }
+    // Animação própria quando o jogador não tem sprites locais.
+    // A fase, inclusive nas laterais, é construída uma vez no atlas.
+    for flowing in [false, true] {
+        for frame in 0..WATER_ANIM_FRAMES as u32 {
+            for y in 0..TILE_SIZE {
+                for x in 0..TILE_SIZE {
+                    let yy = if flowing {
+                        (y + TILE_SIZE - frame * TILE_SIZE / 32) % TILE_SIZE
+                    } else { y };
+                    let index = ((TILE_WATER as u32 * TILE_SIZE + yy) * TILE_SIZE + x) as usize * 4;
+                    out.extend_from_within(index..index+4);
+                }
             }
         }
     }

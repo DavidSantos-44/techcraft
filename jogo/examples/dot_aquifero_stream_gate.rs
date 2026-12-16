@@ -109,6 +109,10 @@ fn execute(seed:u64,x:i32,z:i32,interval:usize,reverse:bool,tag:&str) {
     if std::env::var_os("AQUIFERO_HORIZON").is_some() {
         eprintln!("{tag} {interval} eventos a cada 500 {tail_bins:?} cpu_us={cpu} p95_ns={p95}");
     }
+    if std::env::var_os("JAVA_WATER_VERIFY").is_some() {
+        assert_eq!(sites.len(),0,"{tag}: alagamento profundo");
+        assert!(t_drain.is_some(),"fila sem estabilizar em {tag}");
+    }
     if std::env::var_os("AQUIFERO_VERIFY").is_some() {
         assert_eq!(sites.len(),0,"{tag}: alagamento espontâneo profundo");
         if tag=="cachoeira" {
