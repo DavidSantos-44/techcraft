@@ -169,17 +169,22 @@ pub fn step_player_arrow_with_dragon(
             && dragon.health > 0.0
             && world.is_resident(dragon.pos.block_pos())
     }) {
-        // As três fases atuais são aéreas; mergulho não é pouso.
-        let in_flight = match dragon.phase {
-            DragonPhase::Circle | DragonPhase::Dive | DragonPhase::Climb => true,
-        };
         let limit = hit.map_or(max, |(_, distance)| distance);
         let clear_end = block.is_none() && hit.is_none();
-        if let Some(distance) = in_flight
-            .then(|| ray_hit_aabb(dragon.aabb(), p.pos, dir, limit))
-            .flatten()
+        if let Some(distance) = ray_hit_aabb(dragon.aabb(), p.pos, dir, limit)
             .filter(|&distance| clear_end || distance < limit)
         {
+            if dragon.phase == DragonPhase::Perched {
+                // Recuar para fora da caixa evita reimpactar no próximo tick.
+                // Se a flecha nasceu dentro da caixa, deixe-a sair sem dano.
+                if distance > 0.0 {
+                    p.pos = p.pos + dir * (distance - 0.02);
+                    p.vel = p.vel * -0.25;
+                } else {
+                    p.pos = p.pos + delta;
+                }
+                return ArrowEvent::Flying;
+            }
             p.pos = p.pos + dir * distance;
             p.age = p.lifetime;
             return ArrowEvent::HitDragon { damage: p.damage };

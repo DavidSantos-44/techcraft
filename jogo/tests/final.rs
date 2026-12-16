@@ -667,7 +667,7 @@ fn geracao_em_voo_vem_etiquetada_por_dimensao() {
 }
 
 #[test]
-fn dragao_novo_e_antigo_voam_acima_da_ilha_nos_tres_estados() {
+fn dragao_novo_e_antigo_voam_e_pousam_acima_da_ilha() {
     let arrival = jogo_voxel::endgame::FINAL_ARRIVAL;
     for legado in [false, true] {
         let mut boss = DragonBoss::new();
@@ -687,8 +687,50 @@ fn dragao_novo_e_antigo_voam_acima_da_ilha_nos_tres_estados() {
             piso = piso.min(boss.aabb().min.y);
             assert!(boss.aabb().min.y >= arrival.y + 2.0, "legado={legado} tick={tick} y={}", boss.pos.y);
         }
-        assert_eq!(fases, 0b111);
+        assert_eq!(fases, 0b1_1111);
         assert_eq!(boss.health, hp, "corrigir altitude não pode reiniciar a luta");
         eprintln!("legado={legado}, menor Y da hitbox={piso:.2}, 800 passos");
+    }
+}
+
+#[test]
+fn pouso_desvia_flecha_e_decolagem_volta_a_aceitar_impacto() {
+    use jogo_voxel::bow::{step_player_arrow_with_dragon, ArrowEvent};
+    let mut world = World::new_dimension(91, Dimension::Final);
+    world.generate_area(ChunkPos::new(0, 0), 1);
+    let mut boss = DragonBoss::new();
+    let player = Vec3::new(7.5, 162., 0.5);
+    for _ in 0..800 {
+        update_dragon(&mut boss, 0, player, false, 0.05);
+        if boss.phase == DragonPhase::Perched { break; }
+    }
+    assert_eq!(boss.phase, DragonPhase::Perched);
+    assert!((boss.pos.x - 0.5).abs() < 0.01 && (boss.pos.z - 0.5).abs() < 0.01);
+
+    let make_arrow = |boss: &DragonBoss| Projectile::new(
+        ProjectileKind::PlayerArrow, boss.pos + Vec3::new(3.5, 0., 0.),
+        Vec3::new(-30., 0., 0.), 9.,
+    );
+    let mut arrow = make_arrow(&boss);
+    assert!(matches!(step_player_arrow_with_dragon(&mut arrow, &world, &[], Some(&boss), 0.05), ArrowEvent::Flying));
+    assert!(arrow.vel.x > 0.0 && arrow.pos.x > boss.aabb().max.x);
+    let p = arrow.pos.x;
+    step_player_arrow_with_dragon(&mut arrow, &world, &[], Some(&boss), 0.05);
+    assert!(arrow.pos.x > p);
+    let at = boss.pos;
+    for _ in 0..60 {
+        update_dragon(&mut boss, 0, player, false, 0.05);
+        assert_eq!(boss.phase, DragonPhase::Perched);
+        assert_eq!(boss.pos, at);
+    }
+    for _ in 0..80 {
+        update_dragon(&mut boss, 0, player, false, 0.05);
+        if boss.phase != DragonPhase::Perched { break; }
+    }
+    assert_eq!(boss.phase, DragonPhase::Circle);
+    let mut arrow = make_arrow(&boss);
+    assert!(matches!(step_player_arrow_with_dragon(&mut arrow, &world, &[], Some(&boss), 0.05), ArrowEvent::HitDragon { damage } if damage == 9.));
+    for id in 0..5 {
+        assert_eq!(DragonPhase::from_id(id).id(), id);
     }
 }

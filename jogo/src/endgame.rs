@@ -40,6 +40,7 @@ const DRAGON_MAX_FLIGHT_Y: f32 = FINAL_ISLAND_TOP_Y as f32 + 40.0;
 
 /// Vida do chefe (clássico: 200).
 pub const DRAGON_MAX_HEALTH: f32 = 200.0;
+const DRAGON_PERCH: Vec3 = Vec3::new(0.5, DRAGON_MIN_FLIGHT_Y, 0.5);
 /// XP total da primeira morte do chefe (chuva de orbes).
 pub const DRAGON_XP: u32 = 12_000;
 /// Número de pilares/cristais ao redor da ilha central.
@@ -778,6 +779,10 @@ pub enum DragonPhase {
     Dive,
     /// Subindo de volta ao círculo depois do mergulho.
     Climb,
+    /// Aproximando-se da saída central.
+    Approach,
+    /// Sobre a saída, vulnerável a ataques corpo a corpo.
+    Perched,
 }
 
 impl DragonPhase {
@@ -786,12 +791,16 @@ impl DragonPhase {
             DragonPhase::Circle => 0,
             DragonPhase::Dive => 1,
             DragonPhase::Climb => 2,
+            DragonPhase::Approach => 3,
+            DragonPhase::Perched => 4,
         }
     }
     pub fn from_id(id: u8) -> Self {
         match id {
             1 => DragonPhase::Dive,
             2 => DragonPhase::Climb,
+            3 => DragonPhase::Approach,
+            4 => DragonPhase::Perched,
             _ => DragonPhase::Circle,
         }
     }
@@ -934,11 +943,25 @@ pub fn update_dragon(
                 boss.phase = DragonPhase::Climb;
                 boss.phase_timer = 3.0;
             }
-            DragonPhase::Climb => {
+            DragonPhase::Climb if boss.age >= 15.0 => {
+                boss.phase = DragonPhase::Approach;
+                boss.phase_timer = 8.0;
+            }
+            DragonPhase::Climb | DragonPhase::Perched | DragonPhase::Approach => {
                 boss.phase = DragonPhase::Circle;
                 boss.phase_timer = 10.0;
             }
         }
+    }
+
+    if boss.phase == DragonPhase::Approach && (DRAGON_PERCH - boss.pos).length() <= 0.55 {
+        boss.phase = DragonPhase::Perched;
+        boss.phase_timer = 5.0;
+    }
+    if boss.phase == DragonPhase::Perched {
+        boss.pos = DRAGON_PERCH;
+        boss.vel = Vec3::ZERO;
+        return outcome;
     }
 
     boss.angle += dt * 0.28;
@@ -951,10 +974,13 @@ pub fn update_dragon(
         DragonPhase::Circle => (circle_target, 11.0),
         DragonPhase::Dive => (player_pos + Vec3::new(0.0, 2.0, 0.0), 15.0),
         DragonPhase::Climb => (circle_target, 13.0),
+        DragonPhase::Approach => (DRAGON_PERCH, ((DRAGON_PERCH - boss.pos).length() * 2.5).min(13.0)),
+        DragonPhase::Perched => unreachable!("tratado antes de calcular voo"),
     };
     let desired = (target - boss.pos).normalized() * speed;
     // Direção suave (sem pathfinding): acelera para a velocidade alvo.
-    let steer = (desired - boss.vel) * (dt * 1.8).min(1.0);
+    let response = if boss.phase == DragonPhase::Approach { 3.5 } else { 1.8 };
+    let steer = (desired - boss.vel) * (dt * response).min(1.0);
     boss.vel = boss.vel + steer;
     boss.pos = boss.pos + boss.vel * dt;
     // Corrige também chefes já salvos abaixo da ilha, sem recriá-los.

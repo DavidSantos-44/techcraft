@@ -9364,9 +9364,12 @@ impl App {
         } else {
             [1.0, 1.0, 1.0]
         };
-        // Flutua de leve com o bater de asas (mesmo relógio).
-        let base = boss.pos + Vec3::new(0.0, (time * 5.2).sin() * 0.10, 0.0);
-        let parts = crate::mob_model::dragon_parts(time);
+        let perched = boss.phase == crate::endgame::DragonPhase::Perched;
+        // Sem oscilar verticalmente no pouso; no ar o modelo mantém o mesmo relógio.
+        let base = if perched { boss.pos } else {
+            boss.pos + Vec3::new(0.0, (time * 5.2).sin() * 0.10, 0.0)
+        };
+        let parts = crate::mob_model::dragon_parts(if perched { 0.0 } else { time });
         self.boss_vertices(out, &parts, base, boss.yaw, tint, [0.62, 0.45]);
     }
 
@@ -13148,3 +13151,58 @@ mod tests_dragao_flecha_real {
     }
 }
 
+
+#[cfg(test)]
+#[test]
+fn dot_pouso_dragao_espada_passa_e_flecha_volta_sem_dano() {
+    use crate::endgame::{DragonBoss, DragonPhase};
+    use crate::item::{ITEM_ARROW, ITEM_BOW, ITEM_IRON_SWORD};
+    let mut app = App::build(AudioEngine::silent_for_test);
+    app.base_seed = 91;
+    app.inactive.clear();
+    app.world = World::new_dimension(91, Dimension::Final);
+    app.world.generate_area(ChunkPos::new(0, 0), 1);
+    let x = 0;
+    let z = 4;
+    let surface = (145..=165).rev()
+        .find(|&y| app.world.is_solid(IVec3::new(x, y, z))).unwrap();
+    app.player = Player::new(Vec3::new(0.5, (surface + 1) as f32, 4.5));
+    app.fall_peak_y = app.player.pos.y;
+    app.screen = ShellScreen::Playing;
+    app.settings.difficulty = crate::shell::Difficulty::Peaceful;
+    app.endgame.crystal_mask = 0;
+    app.survival = SurvivalState::new();
+    app.survival.inventory.slots[0] = Some(ItemStack::new(&app.items, ITEM_BOW, 1));
+    app.survival.inventory.slots[1] = Some(ItemStack::new(&app.items, ITEM_ARROW, 1));
+    app.survival.inventory.slots[2] = Some(ItemStack::new(&app.items, ITEM_IRON_SWORD, 1));
+    let mut boss = DragonBoss::new();
+    boss.health = 100.0;
+    app.endgame.boss = Some(boss);
+    for _ in 0..800 {
+        app.update(0.05);
+        if app.endgame.boss.unwrap().phase == DragonPhase::Perched { break; }
+    }
+    let boss = app.endgame.boss.unwrap();
+    assert_eq!(boss.phase, DragonPhase::Perched);
+    let aim = boss.pos - app.player.eye();
+    app.player.yaw = (-aim.x).atan2(-aim.z);
+    app.player.pitch = aim.y.atan2((aim.x * aim.x + aim.z * aim.z).sqrt());
+    app.use_right(true);
+    assert!(app.bow_draw.is_drawing());
+    app.bow_draw.advance(1., &app.survival.inventory, GameMode::Survival);
+    let arrow = app.bow_draw.release(&mut app.survival.inventory, GameMode::Survival,
+        app.player.eye(), app.player.look_dir()).expect("soltura real do arco");
+    app.endgame.projectiles.push(arrow);
+    let mut reverted = false;
+    for _ in 0..8 {
+        app.update(0.05);
+        reverted |= app.endgame.projectiles.iter()
+            .any(|p| p.kind == ProjectileKind::PlayerArrow && p.vel.z > 0.);
+    }
+    assert!(reverted, "a flecha tem que voltar ao encostar na caixa do dragão");
+    assert_eq!(app.endgame.boss.unwrap().health, 100.0);
+    app.survival.inventory.selected = 2;
+    assert!(app.attack_tick(), "espada deve acertar a partir do chão natural");
+    assert_eq!(app.endgame.boss.unwrap().health, 94.0);
+    eprintln!("Pouso natural; flecha em 0 dano, espada em 6 dano.");
+}
