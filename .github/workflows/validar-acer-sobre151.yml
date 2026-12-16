@@ -1,0 +1,59 @@
+name: Validar diagnóstico Acer sobre a água Java no Windows
+on:
+  push:
+    branches: ['dot/valida-acer-sobre151-win']
+    paths: ['.github/workflows/validar-acer-sobre151.yml']
+permissions:
+  contents: read
+jobs:
+  diagnostico:
+    if: github.repository == 'DavidSantos-44/techcraft'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Preservar LF do patch e do checkout
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          ref: 39796bc702c58f371fc0c24059259aa5ff2c0fa9
+          persist-credentials: false
+      - name: Aplicar patch verificado da bancada
+        run: |
+          $path = 'qa-trabalho/acer/acer-consolidado-reconstruido.patch'
+          $sha = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($sha -cne '885a51508c33e712193d29706a878895dc1bf4629cbec7c611fffd8919ded4f8') { throw "Patch inesperado: $sha" }
+          git apply --check --directory=jogo $path
+          if ($LASTEXITCODE -ne 0) { throw 'Diagnóstico não aplica na base exata.' }
+          git apply --directory=jogo $path
+          if ($LASTEXITCODE -ne 0) { throw 'Falha ao aplicar diagnóstico.' }
+          rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Testar render, rota e invalidação de copas
+        working-directory: jogo
+        run: cargo +stable test --locked --release --features render,audio --lib -- --test-threads=1
+      - name: Compilar caminho Windows real
+        working-directory: jogo
+        run: cargo +stable build --locked --release --features render,audio
+      - name: Reabrir modelos iguais e testar staging isolado
+        working-directory: jogo
+        env:
+          TECHCRAFT_UPDATE_URL: "off"
+        run: |
+          $modelos = Join-Path $env:RUNNER_TEMP 'modelos-acer'
+          $staging = Join-Path $env:RUNNER_TEMP 'staging-acer'
+          cargo +stable run --locked --release --example dot_qa_apresentacao_acer -- $modelos
+          if ($LASTEXITCODE -ne 0) { throw 'Falha em gerar/reabrir a rota.' }
+          & './qa/apresentacao/Preparar-Prev-Acer.ps1' -Exe ('target/release/jogo-voxel-david.exe') -Modelos $modelos -Saida $staging
+          $a = Join-Path $staging 'modelo-normal/mundos/qa-desempenho-acer/mundo.dvxl'
+          $b = Join-Path $staging 'modelo-alternativo/mundos/qa-desempenho-acer/mundo.dvxl'
+          $aHash = (Get-FileHash -LiteralPath $a -Algorithm SHA256).Hash.ToLowerInvariant()
+          $bHash = (Get-FileHash -LiteralPath $b -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($aHash -ne $bHash) { throw 'Mundos A/B divergentes.' }
+          Write-Host "Mundos A/B idênticos; sha256=$aHash; tamanho=$((Get-Item $a).Length)"
