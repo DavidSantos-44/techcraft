@@ -1,0 +1,72 @@
+diff --git a/src/fluid.rs b/src/fluid.rs
+--- a/src/fluid.rs
++++ b/src/fluid.rs
+@@ -1303,5 +1303,58 @@
+ }
+ 
++/// O jogador preserva o rumo resultante do contato, sem perder força
++/// só porque a caixa também toca água parada (por exemplo, sob o
++/// topo marcado de um rio). Outros atores conservam a média vetorial.
++pub(crate) fn player_water_contact(
++    world: &World, bb: crate::math::Aabb, apply_push: bool,
++) -> (bool, Vec3) {
++    let (wet, average) = water_contact(world, bb, apply_push);
++    let strength_sq = average.dot(average);
++    let flow = if strength_sq > 1.0e-8 {
++        average * (WATER_PUSH_SPEED / strength_sq.sqrt())
++    } else {
++        Vec3::ZERO
++    };
++    (wet, flow)
++}
++
++#[cfg(test)]
++mod dot_corrente_magnitude_jogador {
++    use super::*;
++    use crate::physics::Player;
++
++    #[test]
++    fn topo_marcado_com_agua_parada_abaixo_nao_perde_forca_no_jogador() {
++        let mut world = World::new(0);
++        let mut chunk = Chunk::new(ChunkPos::new(0, 0));
++        for x in 8..=9 {
++            for y in 41..=42 { chunk.set(x, y, 8, WATER); }
++        }
++        chunk.mark_river_surface(8, 42, 8, 1);
++        world.insert_chunk(chunk);
++        let start = Vec3::new(8.5, 41.25, 8.5);
++        let body_average = water_contact_body(&world, start, 0.3, 1.8);
++        assert!((body_average.x - 0.9).abs() < 1.0e-5, "media={body_average:?}");
++        let mut p = Player::new(start);
++        p.update(&world, Vec3::ZERO, false, false, 0.05);
++        let delta = p.pos.x - start.x;
++        println!("passo real: {delta:.6} bloco; media original: {:.6}", body_average.x * 0.05);
++        assert!(p.in_water && (delta - 0.09).abs() < 1.0e-5, "jogador: {delta:.6}");
++
++        let mut flying = Player::new(start);
++        flying.flying = true;
++        flying.update(&world, Vec3::ZERO, false, false, 0.05);
++        assert_eq!(flying.pos.x, start.x);
++
++        world.set_block_quiet(IVec3::new(8, 42, 8), crate::block::AIR);
++        world.set_block_quiet(IVec3::new(8, 42, 8), WATER);
++        let mut still = Player::new(start);
++        still.update(&world, Vec3::ZERO, false, false, 0.05);
++        assert!(still.in_water);
++        assert_eq!(still.pos.x, start.x);
++    }
++}
++
+ pub fn water_contact_body(world: &World, feet: Vec3, radius: f32, height: f32) -> Vec3 {
+     water_contact(world, crate::math::Aabb {
+         min: feet - Vec3::new(radius,0.0,radius),
+diff --git a/src/physics.rs b/src/physics.rs
+--- a/src/physics.rs
++++ b/src/physics.rs
+@@ -218,5 +218,5 @@
+         let dt = dt.min(0.05); // trava de segurança contra travada longa
+         let body = self.fluid_at(world, 0.4);
+-        let (in_water, flow) = crate::fluid::water_contact(world, self.aabb(), !self.flying);
++        let (in_water, flow) = crate::fluid::player_water_contact(world, self.aabb(), !self.flying);
+         self.in_water = in_water;
+         self.in_lava = body == Some(FluidKind::Lava);
