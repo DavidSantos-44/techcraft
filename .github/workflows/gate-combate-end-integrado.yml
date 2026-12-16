@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 env:
-  INPUT: '00051779c8ff05571d925feeb5224f8efcc065de'
+  INPUT: 'f3e1be6a2f5bf4682979f3c7bd9776e8716a81c7'
   TECHCRAFT_UPDATE_URL: "off"
 jobs:
   gate:
