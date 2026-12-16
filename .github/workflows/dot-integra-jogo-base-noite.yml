@@ -1,0 +1,91 @@
+name: TechCraft | Integração noturna Windows
+on:
+  push:
+    branches: [dot/valida-jogo-base-madrugada-151]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  integra:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+      - name: Validar os patches fixados e montar o candidato
+        run: |
+          git fetch --no-tags --depth=1 origin e1e05e9d2b72b982882403dc3c79a60508826210
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git archive FETCH_HEAD qa-trabalho/caverna/caverna-entrada-esparsa.patch qa-trabalho/caverna/caverna-voo.patch -o lote-0.tar
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          tar -xf lote-0.tar
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git fetch --no-tags --depth=1 origin fdedec65bf0458e94adacaaa504d2683d098e4b1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git archive FETCH_HEAD qa-trabalho/perf/ravinas-por-coluna.patch -o lote-1.tar
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          tar -xf lote-1.tar
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git fetch --no-tags --depth=1 origin 8dff1b9bbb607b02c7cc3335dd36ec15f982265b
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git archive FETCH_HEAD qa-trabalho/jogabilidade/ferramenta-java.patch -o lote-2.tar
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          tar -xf lote-2.tar
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git fetch --no-tags --depth=1 origin daa495234e495af005d8d7778ceb38c4bf7927a0
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git archive FETCH_HEAD qa-trabalho/jogabilidade/armadura-ferro-java.patch -o lote-3.tar
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          tar -xf lote-3.tar
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $patches = [ordered]@{
+            'qa-trabalho/agua/corrente-java.patch' = '4ccc74722bfff82a9914196c95aaec5fb9ec264271878f6a48e930c74b2aeb74'
+            'qa-trabalho/agua/lamina-java.patch' = '898d1f09eb058c214fdd94757285cc9a309ee7c5f7873a5bfc6d662dc4bd4378'
+            'qa-trabalho/perf/ravinas-por-coluna.patch' = 'ac0377802a6a22bfb1aa533ab87d8e42bc8d0d41814d49c1e16ec51e0b4d4b21'
+            'qa-trabalho/caverna/caverna-entrada-esparsa.patch' = 'a0a796d342673436aee4578304e76a6be2bf3ea97479e9bd59168cb4190387cf'
+            'qa-trabalho/caverna/caverna-voo.patch' = '60f4f606de27511891e2dd81ca9ea218cb2802f9a83f291f734f51cf4d4d95b6'
+            'qa-trabalho/jogabilidade/ferramenta-java.patch' = 'b89230eaecae99f95e8a1a9f2a5f9581536e4dc9d485152fa5adf4dd3afa369d'
+            'qa-trabalho/jogabilidade/armadura-ferro-java.patch' = '21883158a5fb3707be5a971f463a850a9fa6389a5f856f3c3a65183478b832e6'
+          }
+          foreach ($p in $patches.Keys) {
+            if ((Get-FileHash $p).Hash.ToLowerInvariant() -ne $patches[$p]) { throw "Hash inválido: $p" }
+            git apply --directory=jogo $p
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+      - name: Regressões de água, jogador, ferramentas e armadura
+        working-directory: jogo
+        run: cargo test --locked --test agua_vanilla --test dot_agua_java_referencia --test dot_agua_java_render --test dot_agua_laminar_java --test dot_agua_java_empurrao --test dot_corrente_entidades --test dot_queda_agua --test dot_aquiferos_profundos --test dot_armadura_java --test dot_desgaste_ferramenta_java --test dot_picareta_combate --test survival --test encantamento --test wither_farol_voo --test dot_contato_fogueira
+      - name: Regressões de geração
+        working-directory: jogo
+        run: cargo test --locked --lib generation:: -- --nocapture
+      - name: Repetir seis rotas reais e 30 replays sem inundação
+        working-directory: jogo
+        run: |
+          cargo build --locked --example dot_caverna_rota_audit --example dot_cascata_conexao --example dot_aquifero_stream_gate
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $log = @( & .\target\debug\examples\dot_caverna_rota_audit.exe --voo )
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $log | Write-Output
+          $voos = @($log | Select-String '^voo real seed=')
+          if ($voos.Count -ne 6 -or -not ($log -like '*: 6/10')) { throw 'Mudou a acessibilidade das cavernas amostradas.' }
+          $log = @( & .\target\debug\examples\dot_cascata_conexao.exe )
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $log | Write-Output
+          if (-not ($log -like 'inicial: 167 blocos, 59 colunas*') -or -not ($log -like '*vel: 167 blocos, 59 colunas*')) { throw 'A cachoeira mudou.' }
+          $log = @( & .\target\debug\examples\dot_aquifero_stream_gate.exe )
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $log | Write-Output
+          $replays = @($log | Select-String 'spread=0 ')
+          if ($replays.Count -ne 30) { throw 'A bateria dos aquíferos não fechou 30/30.' }
+      - name: Compilar com render e áudio
+        working-directory: jogo
+        run: cargo check --locked --features render,audio
