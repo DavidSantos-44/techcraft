@@ -1,0 +1,66 @@
+name: Validar acesso profundo sem regredir a água
+on:
+  push:
+    branches: [dot/valida-caverna-e-agua-win]
+permissions:
+  contents: read
+jobs:
+  compatibilidade:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_DEV_OPT_LEVEL: '2'
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Montar candidato em checkout de CI
+        shell: pwsh
+        run: |
+          git fetch --no-tags --depth=1 origin e1e05e9d2b72b982882403dc3c79a60508826210
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git archive FETCH_HEAD qa-trabalho/caverna/caverna-entrada-esparsa.patch qa-trabalho/caverna/caverna-voo.patch -o caverna.tar
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          tar -xf caverna.tar
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $patches = [ordered]@{
+            'qa-trabalho/agua/corrente-java.patch' = '4ccc74722bfff82a9914196c95aaec5fb9ec264271878f6a48e930c74b2aeb74'
+            'qa-trabalho/agua/lamina-java.patch' = '898d1f09eb058c214fdd94757285cc9a309ee7c5f7873a5bfc6d662dc4bd4378'
+            'qa-trabalho/caverna/caverna-entrada-esparsa.patch' = 'a0a796d342673436aee4578304e76a6be2bf3ea97479e9bd59168cb4190387cf'
+            'qa-trabalho/caverna/caverna-voo.patch' = '60f4f606de27511891e2dd81ca9ea218cb2802f9a83f291f734f51cf4d4d95b6'
+          }
+          foreach ($p in $patches.Keys) {
+            if ((Get-FileHash $p).Hash.ToLowerInvariant() -ne $patches[$p]) { throw "Hash inválido: $p" }
+            git apply --directory=jogo $p
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+      - name: Percorrer seis entradas naturais sem tocar em saves
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          cargo build --locked --example dot_caverna_rota_audit --example dot_cascata_conexao --example dot_aquifero_stream_gate
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $log = @( & .\target\debug\examples\dot_caverna_rota_audit.exe --voo )
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $log | Write-Output
+          $voos = @($log | Select-String '^voo real seed=')
+          if ($voos.Count -ne 6 -or -not ($log -like '*: 6/10')) { throw 'Mudou a acessibilidade das cavernas amostradas.' }
+      - name: Conferir cachoeira contínua e 30 replays sem inundação
+        working-directory: jogo
+        shell: pwsh
+        env:
+          JAVA_WATER_VERIFY: '1'
+        run: |
+          & .\target\debug\examples\dot_cascata_conexao.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $log = @( & .\target\debug\examples\dot_aquifero_stream_gate.exe )
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $log | Write-Output
+          $replays = @($log | Select-String 'spread=0 ')
+          if ($replays.Count -ne 30) { throw 'A bateria dos aquíferos não fechou 30/30.' }
