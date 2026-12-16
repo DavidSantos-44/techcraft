@@ -367,10 +367,10 @@ fn chefe_dragao_logica_pura() {
     assert!(!state.break_crystal(0));
     assert_eq!(state.crystals_alive(), CRYSTAL_COUNT - 1);
 
-    // Cristais curam até o teto; sem cristal, não cura.
+    // Um pulso do vínculo cura até o teto; sem pulso, não cura.
     let mut boss = DragonBoss::new();
     boss.health = DRAGON_MAX_HEALTH - 0.01;
-    let outcome = update_dragon(&mut boss, 10, Vec3::new(0.0, 65.0, 0.0), false, 0.05);
+    let outcome = update_dragon(&mut boss, 1, Vec3::new(0.0, 65.0, 0.0), false, 0.05);
     assert!(outcome.healed > 0.0);
     assert_eq!(boss.health, DRAGON_MAX_HEALTH);
     boss.health = 100.0;

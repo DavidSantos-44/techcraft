@@ -2697,9 +2697,10 @@ impl App {
     }
 
     fn on_end_crystal_destroyed(&mut self, pos: IVec3) {
-        if let Some(index) = crystal_index_at(pos) {
-            self.endgame.break_crystal(index);
-        }
+        let was_linked = crystal_index_at(pos).is_some_and(|index| {
+            let linked = self.endgame.crystal_link.linked() == Some(index);
+            self.endgame.break_crystal(index) && linked
+        });
         let center = Vec3::new(
             pos.x as f32 + 0.5,
             pos.y as f32 + 0.5,
@@ -2715,22 +2716,14 @@ impl App {
             }
         }
         let dragon_hit = match self.endgame.boss.as_mut() {
-            Some(boss) => {
-                let dist = (boss.pos - center).length();
-                let damage = crystal_explosion_damage(dist) * 2.0;
-                if damage > 0.0 {
-                    Some((boss.hurt(damage), boss.pos))
-                } else {
-                    None
-                }
-            }
-            None => None,
+            Some(boss) if was_linked => Some((boss.hurt(10.0), boss.pos)),
+            _ => None,
         };
         if let Some((true, pos)) = dragon_hit {
             self.on_dragon_death(pos);
         }
         println!(
-            "Cristal quebrado. Restam {} curando o chefe.",
+            "Cristal quebrado. Restam {} cristais.",
             self.endgame.crystals_alive()
         );
     }
@@ -7706,9 +7699,12 @@ impl App {
             }
             self.endgame.ensure_boss();
             if let Some(mut boss) = self.endgame.boss.take() {
-                let crystals = self.endgame.crystals_alive();
+                let healing_pulses = self.endgame.crystal_link.advance(
+                    &boss, self.endgame.crystal_mask, self.base_seed, dt,
+                    |pos| self.world.is_resident(pos) && self.world.get_block(pos) == crate::block::END_CRYSTAL,
+                );
                 let was_perched = boss.phase == crate::endgame::DragonPhase::Perched;
-                let outcome = update_dragon(&mut boss, crystals, self.player.pos, targetable, dt);
+                let outcome = update_dragon(&mut boss, healing_pulses, self.player.pos, targetable, dt);
                 if was_perched && boss.phase != crate::endgame::DragonPhase::Perched {
                     self.endgame.dragon_breath.stop_perched();
                 }
@@ -9017,11 +9013,9 @@ impl App {
             }
             if let Some(boss) = &self.endgame.boss {
                 self.dragon_vertices(&mut out, boss, time);
-                // Feixe de cura: pontinhos brilhantes do cristal ao chefe.
-                for (index, crystal) in crystal_positions().into_iter().enumerate() {
-                    if self.endgame.crystal_mask & (1u16 << index) == 0 {
-                        continue;
-                    }
+                // Só o cristal que está curando desenha feixe.
+                if let Some(crystal) = self.endgame.crystal_link.linked()
+                    .and_then(|index| crystal_positions().get(index).copied()) {
                     let from = Vec3::new(
                         crystal.x as f32 + 0.5,
                         crystal.y as f32 + 0.5,
@@ -12955,10 +12949,12 @@ mod tests_cristal_flecha_real {
         }
         app.endgame.ensure_boss();
         app.endgame.boss.as_mut().unwrap().health = 80.0;
-        for _ in 0..10 {
+        for _ in 0..120 {
             app.update(DT);
+            if app.endgame.boss.as_ref().unwrap().health > 80.0 { break; }
         }
-        assert!(app.endgame.boss.as_ref().unwrap().health > 80.0);
+        assert_eq!(app.endgame.crystal_link.linked(), Some(idx));
+        assert_eq!(app.endgame.boss.as_ref().unwrap().health, 81.0);
         wait_clear_crystal_lane(&mut app, dir);
         fire(&mut app, dir);
         finish_shot(&mut app);
@@ -13373,4 +13369,35 @@ mod tests_sopro_dragao {
         let clouds: Vec<_> = app.endgame.dragon_breath.clouds().map(|c| c.source).collect();
         assert_eq!(clouds, vec![BreathSource::Fireball]);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn dot_cristal_vinculado_perde_dez_hp_so_uma_vez() {
+    let mut app = App::build(AudioEngine::silent_for_test);
+    app.base_seed = 91;
+    app.world = World::new_dimension(91, Dimension::Final);
+    app.world.generate_area(ChunkPos::new(0,0), 3);
+    app.player = Player::new(FINAL_ARRIVAL);
+    let targets = crate::endgame::crystal_positions();
+    let p = targets[0];
+    let mut boss = crate::endgame::DragonBoss::new();
+    boss.pos = Vec3::new(p.x as f32 + 0.5, p.y as f32, p.z as f32 + 0.5);
+    boss.health = 80.0;
+    for _ in 0..120 {
+        app.endgame.crystal_link.advance(&boss, app.endgame.crystal_mask, 91, 0.05,
+            |pos| app.world.get_block(pos) == crate::block::END_CRYSTAL);
+        if app.endgame.crystal_link.linked().is_some() { break; }
+    }
+    assert_eq!(app.endgame.crystal_link.linked(), Some(0));
+    app.endgame.boss = Some(boss);
+    app.world.set_block_quiet(targets[1], crate::block::AIR);
+    app.on_end_crystal_destroyed(targets[1]);
+    assert_eq!(app.endgame.boss.unwrap().health, 80.0);
+    app.world.set_block_quiet(p, crate::block::AIR);
+    app.on_end_crystal_destroyed(p);
+    assert_eq!(app.endgame.boss.unwrap().health, 70.0);
+    app.on_end_crystal_destroyed(p);
+    assert_eq!(app.endgame.boss.unwrap().health, 70.0);
+    assert!(app.endgame.crystal_link.linked().is_none());
 }

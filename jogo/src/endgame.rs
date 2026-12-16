@@ -415,6 +415,76 @@ pub fn crystal_positions() -> [IVec3; CRYSTAL_COUNT] {
     crystal_pillars().map(|(x, z, top)| IVec3::new(x, top + 1, z))
 }
 
+/// Um vínculo ativo por dragão. A busca usa caixa expandida; a escolha,
+/// dentre os cristais elegíveis e carregados, usa distância ao quadrado.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CrystalLink {
+    linked: Option<usize>,
+    ticks: u64,
+    elapsed: f32,
+}
+
+impl CrystalLink {
+    pub fn linked(self) -> Option<usize> { self.linked }
+
+    fn alive(mask: u16, index: usize) -> bool {
+        index < CRYSTAL_COUNT && (mask & (1 << index)) != 0
+    }
+
+    fn one_tick(
+        &mut self, boss: &DragonBoss, mask: u16, rescan: bool,
+        mut resident_crystal: impl FnMut(IVec3) -> bool,
+    ) -> usize {
+        self.ticks = self.ticks.wrapping_add(1);
+        if let Some(index) = self.linked {
+            if !Self::alive(mask, index) {
+                self.linked = None;
+            }
+        }
+        // Um vínculo escolhido neste tick só começa a curar no próximo
+        // pulso: a aplicação vem antes da busca.
+        let heal = usize::from(self.linked.is_some() && self.ticks % 10 == 0);
+        if rescan {
+            let pad = Vec3::new(32.0, 32.0, 32.0);
+            let body = boss.aabb();
+            let range = Aabb { min: body.min - pad, max: body.max + pad };
+            let mut nearest = f32::INFINITY;
+            self.linked = None;
+            for (index, pos) in crystal_positions().into_iter().enumerate() {
+                if !Self::alive(mask, index) { continue; }
+                let center = Vec3::new(pos.x as f32 + 0.5, pos.y as f32, pos.z as f32 + 0.5);
+                let crystal = Aabb { min: center - Vec3::new(1.0, 0.0, 1.0),
+                    max: center + Vec3::new(1.0, 2.0, 1.0) };
+                let delta = center - boss.pos;
+                let distance = delta.dot(delta);
+                if distance < nearest && range.intersects(crystal) && resident_crystal(pos) {
+                    nearest = distance;
+                    self.linked = Some(index);
+                }
+            }
+        }
+        heal
+    }
+
+    pub fn advance(
+        &mut self, boss: &DragonBoss, mask: u16, seed: u64, dt: f32,
+        mut resident_crystal: impl FnMut(IVec3) -> bool,
+    ) -> usize {
+        self.elapsed += dt.clamp(0.0, 0.05);
+        if self.elapsed < 0.05 { return 0; }
+        self.elapsed -= 0.05;
+        // Uma chance em dez por tick; sequência estável pela semente do End.
+        let rescan = hash_seed(seed, 0xC7A5_7A1, self.ticks) % 10 == 0;
+        self.one_tick(boss, mask, rescan, &mut resident_crystal)
+    }
+
+    pub fn sever(&mut self, index: usize) -> bool {
+        if self.linked != Some(index) { return false; }
+        self.linked = None;
+        true
+    }
+}
+
 /// Índice do cristal nesta posição, se for um dos 10 da ilha.
 pub fn crystal_index_at(pos: IVec3) -> Option<usize> {
     crystal_positions().iter().position(|p| *p == pos)
@@ -913,7 +983,7 @@ pub struct DragonOutcome {
 /// tiro. `crystals_alive` vem do estado da dimensão (máscara).
 pub fn update_dragon(
     boss: &mut DragonBoss,
-    crystals_alive: usize,
+    healing_pulses: usize,
     player_pos: Vec3,
     player_targetable: bool,
     dt: f32,
@@ -925,10 +995,8 @@ pub fn update_dragon(
     boss.attack_cooldown = (boss.attack_cooldown - dt).max(0.0);
     boss.shoot_cooldown = (boss.shoot_cooldown - dt).max(0.0);
 
-    // Cristais curam: 1 HP/s por cristal vivo (quebrar os cristais é
-    // a progressão da luta, como no clássico).
-    if crystals_alive > 0 && boss.health > 0.0 && boss.health < DRAGON_MAX_HEALTH {
-        let heal = (crystals_alive as f32 * dt).min(DRAGON_MAX_HEALTH - boss.health);
+    if healing_pulses > 0 && boss.health > 0.0 && boss.health < DRAGON_MAX_HEALTH {
+        let heal = (healing_pulses as f32).min(DRAGON_MAX_HEALTH - boss.health);
         boss.health += heal;
         outcome.healed = heal;
     }
@@ -1051,6 +1119,7 @@ pub struct EndgameState {
     pub boss: Option<DragonBoss>,
     pub projectiles: Vec<Projectile>,
     pub dragon_breath: crate::breath::BreathField,
+    pub crystal_link: CrystalLink,
 }
 
 impl Default for EndgameState {
@@ -1062,6 +1131,7 @@ impl Default for EndgameState {
             boss: None,
             projectiles: Vec::new(),
             dragon_breath: crate::breath::BreathField::default(),
+            crystal_link: CrystalLink::default(),
         }
     }
 }
@@ -1088,6 +1158,7 @@ impl EndgameState {
             return false;
         }
         self.crystal_mask &= !(1u16 << index);
+        self.crystal_link.sever(index);
         true
     }
 }
@@ -1119,4 +1190,56 @@ pub fn chorus_teleport_target(world: &World, player_pos: Vec3, seed: u64) -> Opt
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests_vinculo_cristal {
+    use super::*;
+
+    #[test]
+    fn seleciona_um_vinculo_proximo_e_cura_em_pulsos_iguais_com_um_ou_dez() {
+        let mut boss = DragonBoss::new();
+        let p = crystal_positions()[0];
+        boss.pos = Vec3::new(p.x as f32 + 0.5, p.y as f32, p.z as f32 + 0.5);
+        for mask in [1, (1 << CRYSTAL_COUNT) - 1] {
+            let mut link = CrystalLink::default();
+            boss.health = 80.0;
+            assert_eq!(link.one_tick(&boss, mask, true, |_| true), 0);
+            assert_eq!(link.linked(), Some(0));
+            for tick in 2..=30 {
+                let heal = link.one_tick(&boss, mask, true, |_| true);
+                assert_eq!(heal, usize::from(tick % 10 == 0));
+                boss.health += heal as f32;
+            }
+            assert_eq!(boss.health, 83.0);
+        }
+    }
+
+    #[test]
+    fn sem_cristal_residente_ou_distante_nao_cura() {
+        for (x, loaded) in [(0.0, false), (100.0, true)] {
+            let mut boss = DragonBoss::new();
+            boss.pos.x = x;
+            let mut link = CrystalLink::default();
+            for _ in 0..20 {
+                assert_eq!(link.one_tick(&boss, 1, true, |_| loaded), 0);
+                assert!(link.linked().is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn ao_quebrar_so_o_vinculado_e_desligado() {
+        let mut s = EndgameState::default();
+        let mut boss = DragonBoss::new();
+        let pos = crystal_positions()[0];
+        boss.pos = Vec3::new(pos.x as f32 + 0.5, pos.y as f32, pos.z as f32 + 0.5);
+        s.crystal_link.one_tick(&boss, s.crystal_mask, true, |_| true);
+        assert_eq!(s.crystal_link.linked(), Some(0));
+        assert!(s.break_crystal(1));
+        assert_eq!(s.crystal_link.linked(), Some(0));
+        assert!(s.break_crystal(0));
+        assert_eq!(s.crystal_link.linked(), None);
+        assert!(!s.break_crystal(0));
+    }
 }

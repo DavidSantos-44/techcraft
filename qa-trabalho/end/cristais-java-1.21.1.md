@@ -1,0 +1,5 @@
+# Cura do dragão no Java 1.21.1
+
+No binário oficial do servidor (SHA-1 `59353fb40c36d304f2035d51e7d6e6baa98dc05c`, mapeamentos `03f8985492bda0afc0898465341eb0acef35f570`) confirmei os parâmetros de `checkCrystals` e `onCrystalDestroyed`. O dragão mantém um vínculo, aplica 1 HP a cada 10 ticks quando ferido, e em cada tick há 1/10 de chance de procurar novamente o cristal mais próximo na caixa do dragão ampliada em 32. Um cristal removido perde o vínculo; destruir o vinculado causa 10 de dano na cabeça. A explosão no jogador é outra regra. Isso é inspeção estática, não comparação de uma luta executada.
+
+Este candidato usa a geometria existente do TechCraft e uma sequência determinística por semente para a chance de busca, sem exigir a mesma sequência aleatória do Java. No save o vínculo é reconstruído após abrir; não somamos novos campos ao formato. Os cristais naturais continuam sendo os 10 do anel; cristais colocáveis/ressurreição e efeitos de fases da IA ainda são frentes próprias. Apenas o vínculo real emite feixe, sem varrer cristais desenhados por quadro. Não repete as prévias aprovadas.
