@@ -1,0 +1,98 @@
+name: 'TechCraft: recompensa e saída do End'
+on:
+  push:
+    branches: ['dot/previa-recompensa-retorno-end']
+    paths: ['.github/workflows/previa-recompensa-retorno-end.yml']
+permissions:
+  contents: read
+env:
+  INPUT: '1a97b10fdc36c68ace24ccf173c6d718495b24f7'
+  TECHCRAFT_UPDATE_URL: "off"
+jobs:
+  gate:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - name: Preservar LF
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.INPUT }}
+          persist-credentials: false
+      - name: Validar fonte
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD).Trim() -cne $env:INPUT) { throw 'Fonte diferente.' }
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Testar a recompensa e a viagem de volta
+        working-directory: jogo
+        env:
+          CARGO_PROFILE_TEST_DEBUG: "0"
+          CARGO_PROFILE_TEST_OPT_LEVEL: "1"
+        run: cargo +stable test --locked --features render,audio --lib dot_xp_do_dragao -- --nocapture --test-threads=1
+      - name: Testar portais, ilha e combate
+        working-directory: jogo
+        run: cargo +stable test --locked --release --test final -- --nocapture
+  previa:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.INPUT }}
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Compilar o jogo
+        working-directory: jogo
+        run: cargo +stable build --locked --release --features render,audio
+      - name: Gerar a cena e verificar o save
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD).Trim() -cne $env:INPUT) { throw 'Fonte diferente.' }
+          cargo +stable run --locked --release --example dot_qa_retorno_end -- (Join-Path $env:RUNNER_TEMP 'techcraft-qa-retorno-end')
+      - name: Preparar prévia offline
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'techcraft-previa'
+          $qa = Join-Path $env:RUNNER_TEMP 'techcraft-qa-retorno-end'
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          $exe = "techcraft-end-$($env:INPUT.Substring(0,7)).exe"
+          Copy-Item -LiteralPath 'jogo/target/release/jogo-voxel-david.exe' -Destination (Join-Path $dir $exe)
+          Copy-Item -LiteralPath (Join-Path $qa 'mundos') -Destination (Join-Path $dir 'mundos-qa') -Recurse
+          Copy-Item -LiteralPath (Join-Path $qa 'LEIA-TESTE.txt') -Destination $dir
+          'off' | Set-Content -Encoding ascii (Join-Path $dir 'atualizador.txt')
+          @(
+            '@echo off'
+            'cd /d "%~dp0"'
+            'set "TECHCRAFT_UPDATE_URL=off"'
+            'if not exist "Teste-Retorno-End-01" mkdir "Teste-Retorno-End-01"'
+            ('copy /y "{0}" "Teste-Retorno-End-01\{0}" >nul || exit /b 1' -f $exe)
+            'copy /y "atualizador.txt" "Teste-Retorno-End-01\atualizador.txt" >nul || exit /b 1'
+            'if not exist "Teste-Retorno-End-01\mundos" (xcopy /e /i /q "mundos-qa" "Teste-Retorno-End-01\mundos" >nul || exit /b 1)'
+            'cd /d "%~dp0Teste-Retorno-End-01"'
+            ('".\{0}"' -f $exe)
+            'if errorlevel 1 pause'
+          ) | Set-Content -Encoding ascii (Join-Path $dir 'Iniciar-retorno-End.cmd')
+          [ordered]@{
+            fonte = $env:INPUT
+            sha256 = (Get-FileHash -LiteralPath (Join-Path $dir $exe) -Algorithm SHA256).Hash.ToLowerInvariant()
+            atualizador = 'off'
+            mundo = 'QA Recompensa e saída do End'
+          } | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $dir 'previa-manifesto.json')
+      - uses: actions/upload-artifact@v4
+        with:
+          name: techcraft-previa-retorno-end-${{ env.INPUT }}
+          path: ${{ runner.temp }}/techcraft-previa/
+          retention-days: 7
+          if-no-files-found: error
