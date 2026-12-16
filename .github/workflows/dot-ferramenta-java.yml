@@ -1,0 +1,35 @@
+name: Validar desgaste de ferramentas como no Java 1.21.1
+on:
+  push:
+    branches: [dot/lab-desgaste-ferramenta-java]
+permissions:
+  contents: read
+jobs:
+  ferramentas:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+      - name: Aplicar candidato verificado
+        shell: pwsh
+        run: |
+          $patch='qa-trabalho/jogabilidade/ferramenta-java.patch'
+          if ((Get-FileHash $patch).Hash.ToLowerInvariant() -ne 'b89230eaecae99f95e8a1a9f2a5f9581536e4dc9d485152fa5adf4dd3afa369d') { throw 'Hash divergente' }
+          git apply --directory=jogo $patch
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Verificar ferramentas, Inquebrável e usos específicos
+        working-directory: jogo
+        run: cargo test --locked --test dot_desgaste_ferramenta_java --test dot_picareta_combate --test survival --test encantamento --test dot_portal_cantos --test dot_tesoura --test dot_trigo_fortuna --test dot_fogueira
+      - name: Compilar caminho que quebra blocos no jogo
+        working-directory: jogo
+        run: cargo check --locked --features render,audio
