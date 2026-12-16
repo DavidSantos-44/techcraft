@@ -511,7 +511,9 @@ fn agua_usa_aresta_continua_sem_parede_interna_entre_niveis() {
         let top = |bound: [f32; 3]| m.transparent_vertices.iter().filter(|v|
             v.normal[1]>0.0 && v.position[0]==bound[0] && v.position[2]==bound[2]
         ).map(|v| v.position[1]).collect::<Vec<_>>();
-        let y = if high==WATER {42.0} else {(41.875+41.767857)/2.0};
+        // Heights Java: fonte tem 8/9 e peso 10; fluxo usa amount/9.
+        // Os dois espaços de ar no canto têm peso 1 cada.
+        let y = 41.0 + if high == WATER { (80.0 + 6.0)/117.0 } else { 13.0/36.0 };
         for z in [8.0,9.0] {
             let edge = top([7.0,0.0,z]);
             assert_eq!(edge.len(),2);
@@ -523,7 +525,7 @@ fn agua_usa_aresta_continua_sem_parede_interna_entre_niveis() {
 }
 
 #[test]
-fn lamina_cruza_um_degrau_molhado_na_costura_sem_cruzar_rocha() {
+fn degrau_sem_coluna_na_costura_nao_ganha_rampa_artificial() {
     let n = |l| fluid_block(FluidKind::Water, l, false);
     for (y, high) in [(42, WATER), (42, n(1)), (48, WATER), (48, n(1))] {
         for junction in [AIR,STONE] {
@@ -543,14 +545,13 @@ fn lamina_cruza_um_degrau_molhado_na_costura_sem_cruzar_rocha() {
                 let mesh=&ms[(if side==0 {y} else {y-1}) as usize/16];
                 let edge:Vec<_>=mesh.transparent_vertices.iter().filter(|v|v.normal[1]>0.0 && v.position[0]==16.0 && (v.position[2]==8.0||v.position[2]==9.0)).collect();
                 assert_eq!(edge.len(),2);
-                if junction==AIR {
-                    assert!(edge.iter().all(|v|v.position[1]==y as f32), "{:?}",edge.iter().map(|v|v.position).collect::<Vec<_>>());
-                    if side==0 {
-                        assert!(edge.iter().all(|v|v.normal[0]>0.0));
-                        assert!(!quads_transparentes(mesh).iter().any(|(n,l,h)| *n==[1.0,0.0,0.0] && l[0]==16.0 && h[0]==16.0));
-                    }
-                } else {
-                    assert!(edge.iter().all(|v|if side==0 {v.position[1]>y as f32} else {v.position[1]<y as f32}));
+                // Mesmo com ar no desnível, não existe ligação vertical
+                // entre estes dois voxels: a renderização Java não fabrica água.
+                assert!(edge.iter().all(|v| if side==0 {v.position[1]>y as f32} else {v.position[1]<y as f32}));
+                if junction==AIR && side==0 {
+                    let h = if high == WATER {(80.0/9.0)/12.0} else {(7.0/9.0)/3.0};
+                    assert!(edge.iter().all(|v| (v.position[1]-y as f32-h).abs()<1e-5));
+                    assert!(quads_transparentes(mesh).iter().any(|(n,l,h)| *n==[1.0,0.0,0.0] && l[0]==16.0 && h[0]==16.0));
                 }
             }
         }

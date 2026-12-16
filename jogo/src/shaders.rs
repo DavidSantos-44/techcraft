@@ -7,7 +7,7 @@
 //! `SHADER`, `SHADOW_SHADER` e `HUD_SHADER` compartilham o mesmo
 //! `Uniforms` (um bind group só). **Mudança desta rodada:** entrou o
 //! campo `anim_params: vec4<f32>` no fim — o buffer passa de 208 para
-//! **224 bytes**. O `struct Uniforms` do render precisa ganhar
+//! **240 bytes** com `water_sprite_layers` (still, flow, tick, reserva). O `struct Uniforms` do render precisa ganhar
 //! `anim_params: [f32; 4]` como último campo e preencher
 //! `[settings.wind_sway, 1.0, 0.0, 0.0]` (vento, exposição, reservado,
 //! reservado). Exposição 0/negativa é tratada como 1.0 no shader, então
@@ -69,6 +69,7 @@ struct Uniforms {
     // neutro), z = forca da neblina de vale (v11), w = cota da
     // neblina (altura do fundo do vale).
     anim_params: vec4<f32>,
+    water_sprite_layers: vec4<u32>,
 };
 @group(0) @binding(0) var<uniform> u: Uniforms;
 
@@ -298,25 +299,9 @@ fn sample_atlas(uv: vec2<f32>, layer: u32, grad_x: vec2<f32>, grad_y: vec2<f32>)
     return textureSampleGrad(atlas, atlas_sampler, uv, i32(layer), gx * 0.82, gy * 0.82);
 }
 
-fn river_direction(current: u32) -> vec2<f32> {
-    let d = 0.70710678;
-    switch current {
-        case 1u: { return vec2<f32>(1.0, 0.0); }
-        case 2u: { return vec2<f32>(d, d); }
-        case 3u: { return vec2<f32>(0.0, 1.0); }
-        case 4u: { return vec2<f32>(-d, d); }
-        case 5u: { return vec2<f32>(-1.0, 0.0); }
-        case 6u: { return vec2<f32>(-d, -d); }
-        case 7u: { return vec2<f32>(0.0, -1.0); }
-        case 8u: { return vec2<f32>(d, -d); }
-        default: { return vec2<f32>(0.0, 0.0); }
-    }
-}
-
 @fragment
 fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
     let tile = in.tile & 65535u;
-    let current = (in.tile >> 16u) & 15u;
     // Vidro/gelo/farol: so a face da frente. O passe translucido nao
     // tem cull (a agua precisa do verso), entao sem isto o fundo do
     // cubo de vidro desenhava por cima da frente, dobrando o alpha e
@@ -328,35 +313,34 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
     let time = u.sun_dir.w;
     // Derivadas no fluxo uniforme, antes de qualquer branch/discard:
     // translacao de UV (agua/portal) nao muda derivada.
-    let grad_x = dpdx(in.uv);
-    let grad_y = dpdy(in.uv);
+    var grad_x = dpdx(in.uv);
+    var grad_y = dpdy(in.uv);
     var sample_uv = in.uv;
     // Interior do portal (tiles 76/130): UV deslizando = redemoinho.
     if (tile == 76u || tile == 130u) {
         sample_uv = fract(in.uv + vec2<f32>(time * 0.03, -time * 0.055));
     }
-    // Agua (tile 11): correnteza lenta + ondulacao da UV por posicao
-    // de mundo, para a superficie parecer viva sem trocar a textura.
-    if (tile == 11u) {
-        let ripple = vec2<f32>(
-            sin(in.world_pos.x * 1.9 + time * 1.35) + sin(in.world_pos.z * 2.6 - time * 1.05),
-            cos(in.world_pos.z * 1.7 - time * 1.20) + cos(in.world_pos.x * 2.3 + time * 0.90),
-        ) * 0.012;
-        if (current == 0u) {
-            sample_uv = in.uv + vec2<f32>(time * 0.014, time * 0.009) + ripple;
-        } else if (current == 9u) {
-            sample_uv = in.uv - vec2<f32>(0.0, time * 0.42) + ripple;
-        } else {
-            // Fase em coordenada de mundo: a mesma direção não reinicia
-            // quando o greedy troca de quad ou o streamer troca de chunk.
-            sample_uv = in.world_pos.xz - river_direction(current) * (time * 0.18) + ripple;
-        }
+    // Agua usa os quadros consecutivos dos sprites originais quando
+    // o jogador os disponibiliza, sem distorcao artificial de UV.
+    let flowing_water = (in.tile & 1048576u) != 0u;
+    // Laterais greedy repetem meia largura/altura do sprite por voxel.
+    if (tile == 11u && (in.tile & 2097152u) != 0u) {
+        sample_uv = fract(in.uv) * 0.5;
+        grad_x *= 0.5;
+        grad_y *= 0.5;
     }
     // Lava (tile 23): desliza bem devagar, como massa grossa.
     if (tile == 23u) {
         sample_uv = in.uv + vec2<f32>(time * 0.004, -time * 0.003);
     }
-    let layer = variant_layer(tile, in.world_pos, in.normal);
+    var layer = variant_layer(tile, in.world_pos, in.normal);
+    if (tile == 11u) {
+        let tick = u.water_sprite_layers.z;
+        let flowing = flowing_water;
+        let base = select(u.water_sprite_layers.x, u.water_sprite_layers.y, flowing);
+        let hold_ticks = select(2u, 1u, flowing);
+        layer = base + ((tick / hold_ticks) & 31u);
+    }
     let tex = sample_atlas(sample_uv, layer, grad_x, grad_y);
     // Estrela do ceu final (tile 148): sem luz nem nevoa, so o ponto.
     if (tile == 148u) {
@@ -472,6 +456,7 @@ struct Uniforms {
     // neutro), z = forca da neblina de vale (v11), w = cota da
     // neblina (altura do fundo do vale).
     anim_params: vec4<f32>,
+    water_sprite_layers: vec4<u32>,
 };
 @group(0) @binding(0) var<uniform> u: Uniforms;
 
@@ -556,6 +541,7 @@ struct Uniforms {
     // neutro), z = forca da neblina de vale (v11), w = cota da
     // neblina (altura do fundo do vale).
     anim_params: vec4<f32>,
+    water_sprite_layers: vec4<u32>,
 };
 @group(0) @binding(0) var<uniform> u: Uniforms;
 

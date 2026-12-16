@@ -1931,6 +1931,23 @@ fn build_spec_image(
     })
 }
 
+/// Tira de água Java: sprites quadrados, quadros consecutivos.
+fn water_frames(image: &Image) -> Option<Vec<Image>> {
+    let side = image.width;
+    if side == 0 || image.height < side || image.height % side != 0 { return None; }
+    let count = image.height / side;
+    // Suporta sprite estático de resource pack; os oficiais têm 32.
+    if count != 1 && count != u32::from(tex::WATER_ANIM_FRAMES) { return None; }
+    let stride = (side as usize).checked_mul(side as usize)?.checked_mul(4)?;
+    if image.rgba.len() != stride.checked_mul(count as usize)? { return None; }
+    Some((0..usize::from(tex::WATER_ANIM_FRAMES)).map(|i| {
+        let index = (i % count as usize) * stride;
+        Image { width: side, height: side, rgba: image.rgba[index..index+stride].to_vec() }
+            .tinted(TINT_WATER)
+            .scaled_nearest(tex::TILE_SIZE, tex::TILE_SIZE)
+    }).collect())
+}
+
 fn load_hud_sprites(source: &Source, warnings: &mut Vec<String>) -> HudSprites {
     let sprite = |path: &str, warnings: &mut Vec<String>| -> Option<Image> {
         match source.read_image(&texture_rel(path)) {
@@ -2219,6 +2236,18 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
                 tiles.insert(spec.tile, image.scaled(tex::TILE_SIZE, tex::TILE_SIZE));
             }
             None => report.tiles_missing.push(spec.paths[0].to_string()),
+        }
+    }
+    for (tile, path) in [
+        (tex::TILE_WATER_STILL_BASE, "block/water_still"),
+        (tex::TILE_WATER_FLOW_BASE, "block/water_flow"),
+    ] {
+        if let Ok(image) = source.read_image(&texture_rel(path)) {
+            if let Some(frames) = water_frames(&image) {
+                tiles.extend((tile..).zip(frames));
+            } else {
+                report.warnings.push(format!("formato de animação de água não reconhecido: {path}"));
+            }
         }
     }
     // Poções: garrafa + overlay tingido por tipo (beber/arremessável).

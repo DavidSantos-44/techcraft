@@ -369,6 +369,12 @@ struct Uniforms {
     shadow_params: [f32; 4],
     /// x = amplitude do vento (preset), y = exposição, z/w reservados.
     anim_params: [f32; 4],
+    water_sprite_layers: [u32; 4],
+}
+
+fn water_sprite_layers(tick: u32) -> [u32; 4] {
+    [u32::from(crate::texture::TILE_WATER_STILL_BASE),
+     u32::from(crate::texture::TILE_WATER_FLOW_BASE), tick, 0]
 }
 
 /// Uniforms do céu (SKY_SHADER): gradiente, sol/lua/estrelas/nuvens.
@@ -8742,6 +8748,7 @@ impl App {
             sun_dir: [0.0, 1.0, 0.0, time],
             shadow_params: [0.0, 0.0, 0.0, 0.0],
             anim_params: [0.0, 1.0, 0.0, 0.0],
+            water_sprite_layers: water_sprite_layers(0),
         };
         (out, uniforms)
     }
@@ -10301,6 +10308,7 @@ impl ApplicationHandler for App {
                             0.0008,
                         ],
                         anim_params: [settings.wind_sway * (0.35 + (self.amb_env.vento[0].hypot(self.amb_env.vento[1]) / 7.0).min(1.4)), 1.0, if underwater { 0.0 } else { self.amb_env.neblina }, crate::ambience::NEBLINA_Y_MEIO],
+                        water_sprite_layers: water_sprite_layers((self.start.elapsed().as_secs_f64() * 20.0) as u32),
                     };
                     // Occlusion culling conservador por seção (preset pode
                     // desligar; aí vale só o frustum por seção). Cacheado:

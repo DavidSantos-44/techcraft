@@ -870,7 +870,7 @@ fn river_seams(
 }
 
 pub fn generate_chunk(seed: u64, pos: ChunkPos) -> Chunk {
-    generate_chunk_river::<true, true>(seed, pos)
+    generate_chunk_river::<true, true, true>(seed, pos)
 }
 
 const DEEP_LAVA_CEILING: i32 = 9;
@@ -892,7 +892,7 @@ fn cool_generated_vertical_contact(chunk: &mut Chunk) {
 }
 
 // CONTINUITY=false só é instanciado pela comparação automatizada.
-fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool>(
+fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool, const CLEAN_FALL_MARGIN: bool>(
     seed: u64, pos: ChunkPos,
 ) -> Chunk {
     let mut chunk = Chunk::new(pos);
@@ -966,6 +966,7 @@ fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool>(
     let mut core = [[false; RIVER_GRID]; RIVER_GRID];
     let surface_ext = has_channel.then(|| grade_river(seed, ox, oz, CONTINUITY.then_some(&mut core)));
     let river_seam = surface_ext.as_ref().filter(|_| CONTINUITY).map(|grade| river_seams(seed, pos, grade, &core));
+    let mut solo_fall = Vec::new();
     for lz in 0..CHUNK_SIZE {
         for lx in 0..CHUNK_SIZE {
             let (wx, wz) = (ox + lx, oz + lz);
@@ -1160,6 +1161,9 @@ fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool>(
                             && chunk.get(lx, y, lz) == WATER
                         {
                             chunk.set(lx, y, lz, WATER_FALLING);
+                            if CLEAN_FALL_MARGIN && y == water_top && y == h + 1 && !river_core(river) {
+                                solo_fall.push((lx, y, lz));
+                            }
                         }
                     }
                 }
@@ -1190,6 +1194,32 @@ fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool>(
                     chunk.set(lx, SEA_LEVEL, lz, ICE);
                 }
             }
+        }
+    }
+
+    // O topo de uma coluna marginal de uma célula não vira um bloco
+    // «caindo» se não toca outra água em nenhuma face. Descartar só
+    // água solta da margem, sem tocar no eixo, no piso ou no mar.
+    for (x, y, z) in solo_fall {
+        if [y-1,y+1].into_iter().any(|ny| crate::block::is_water(chunk.get(x,ny,z))) {
+            continue;
+        }
+        let connected = [(-1,0),(1,0),(0,-1),(0,1)].into_iter().enumerate().any(|(side,(dx,dz))| {
+            let (nx,nz) = (x+dx,z+dz);
+            if Chunk::in_bounds(nx,y,nz) {
+                return crate::block::is_water(chunk.get(nx,y,nz));
+            }
+            // A borda deve decidir igual independentemente da carga.
+            // Teto do vizinho é o mesmo do gerador; inciso no eixo
+            // pode haver água abaixo da superfície original.
+            let Some(r) = river_at(seed,ox+nx,oz+nz).filter(|r|r.in_channel()) else { return false; };
+            let grade = adjacent_grade(seed,pos.offset(dx,dz));
+            let along = if dx != 0 {z} else {x} as usize;
+            let top = (r.level.floor() as i32).min(i32::from(grade[side^1][along]));
+            top >= y && (river_core(Some(r)) || terrain_height(seed,ox+nx,oz+nz) < y)
+        });
+        if !connected {
+            chunk.set(x,y,z,crate::block::AIR);
         }
     }
 
@@ -2043,8 +2073,10 @@ mod rio_continuidade_ab {
         let (mut changed,mut protected,mut ice,mut sea,mut lake) = (0,0,0,0,0);
         let mut max_cut = 0;
         for (seed,p) in chunks() {
-            let before = generate_chunk_river::<false, true>(seed,p);
-            let after = generate_chunk(seed,p);
+            let before = generate_chunk_river::<false, true, false>(seed,p);
+            // Isola apenas a incisão do eixo, sem a limpeza separada
+            // de células avulsas da cascata (gate em dot_agua_java_referencia).
+            let after = generate_chunk_river::<true, true, false>(seed,p);
             let (ox,oz) = p.origin();
             for z in 0..16 { for x in 0..16 {
                 let c = river_at(seed,ox+x,oz+z);
@@ -2086,7 +2118,7 @@ mod rio_continuidade_ab {
         let clear = || RIVER_GRADE_CACHE.get_or_init(Default::default).lock().unwrap().clear();
         let percentile=|v:&[u128],q:usize|v[(v.len()-1)*q/100] as f64 / 1e6;
         let (a,b)=(
-            |s,p| { let t=Instant::now(); black_box(generate_chunk_river::<false, true>(s,p)); t.elapsed().as_nanos() },
+            |s,p| { let t=Instant::now(); black_box(generate_chunk_river::<false, true, false>(s,p)); t.elapsed().as_nanos() },
             |s,p| { let t=Instant::now(); black_box(generate_chunk(s,p)); t.elapsed().as_nanos() },
         );
         // Aquecer geografia (custo comum), separar cache de costura.
@@ -2165,7 +2197,7 @@ fn muda_so_a_lava_ja_tocada_pela_agua_e_igual_ao_solver() {
         for dz in -1..=1 {
             for dx in -1..=1 {
                 let p = ChunkPos::new(dx, dz);
-                let a = generate_chunk_river::<true, false>(seed, p);
+                let a = generate_chunk_river::<true, false, true>(seed, p);
                 let b = generate_chunk(seed, p);
                 assert!(!b.edited);
                 let (ox, oz) = p.origin();

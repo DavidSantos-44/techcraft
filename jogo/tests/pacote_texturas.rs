@@ -928,3 +928,34 @@ fn bussola_importa_serie_local_completa_e_rejeita_serie_parcial() {
     assert!((0..FRAMES).all(|i| pack.tile(tile(i)).is_none()));
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn agua_local_preserva_32_quadros_e_nao_troca_atlas_legado() {
+    let dir = temp_dir("agua-anim");
+    let blocks = dir.join("assets/minecraft/textures/block");
+    std::fs::create_dir_all(&blocks).unwrap();
+    let strip = |flow| encode_png_rgba(4,128,|x,y| {
+        let frame=(y/4) as u8;
+        [50+frame*3,80+(y%4) as u8*7,if flow {195+x as u8} else {160+x as u8},170+frame]
+    },&[0]);
+    std::fs::write(blocks.join("water_flow.png"),strip(true)).unwrap();
+    std::fs::write(blocks.join("water_still.png"),strip(false)).unwrap();
+    let pack = jogo_voxel::texpack::load_from_path(&dir).unwrap();
+    let mut atlas = tex::generate_atlas();
+    assert_eq!(atlas.len(), (tex::ATLAS_LAYERS*tex::TILE_SIZE*tex::TILE_SIZE*4) as usize);
+    let before = atlas.clone();
+    jogo_voxel::texpack::apply_pack_to_atlas(&pack,&mut atlas);
+    let stride = (tex::TILE_SIZE*tex::TILE_SIZE*4) as usize;
+    assert_eq!(&before[..tex::TILE_WATER as usize*stride],&atlas[..tex::TILE_WATER as usize*stride]);
+    for base in [tex::TILE_WATER_FLOW_BASE,tex::TILE_WATER_STILL_BASE] {
+        for frame in 0..32 {
+            let a = (base+frame) as usize*stride;
+            assert_eq!(atlas[a+3],170+frame as u8);
+            assert_ne!(&atlas[a..a+stride],&before[a..a+stride]);
+        }
+    }
+    let flow = tex::TILE_WATER_FLOW_BASE as usize*stride;
+    let still = tex::TILE_WATER_STILL_BASE as usize*stride;
+    assert_ne!(&atlas[flow..flow+stride],&atlas[still..still+stride]);
+    std::fs::remove_dir_all(dir).unwrap();
+}

@@ -858,7 +858,9 @@ impl FluidSystem {
             return;
         }
         let next_level = if falling { 1 } else { level + 1 };
-        for d in DIRS4 {
+        let routes = if kind == FluidKind::Water { vanilla_water_routes(world, pos) } else { 15 };
+        for (i, d) in DIRS4.into_iter().enumerate() {
+            if routes & (1 << i) == 0 { continue; }
             let side = pos + d;
             if !world.is_resident(side) {
                 continue; // fronteira de carregamento: congela, não invade
@@ -877,6 +879,76 @@ impl FluidSystem {
             }
         }
     }
+}
+
+/// Preferência de descida da água Java 1.21.1 para os blocos já
+/// simulados (bloco inteiro, ar, plantas e água). Uma saída imediata
+/// custa zero; a busca testa até quatro passos adicionais no plano.
+/// Empates mantêm todas as saídas; sem queda, todos os lados livres.
+fn vanilla_water_routes(world: &World, center: IVec3) -> u8 {
+    const RADIUS: i32 = 5;
+    const SIZE: usize = 11;
+    const EMPTY: u8 = 255;
+    const NO_DROP: u8 = 254;
+    let passable = |p| {
+        if !world.is_resident(p) { return false; }
+        let b = world.get_block(p);
+        b.is_air() || water_breaks_plant(b)
+            || matches!(fluid_info(b), Some((FluidKind::Water, 1..=7, _)))
+    };
+    let mut initial = 0u8;
+    for (i, d) in DIRS4.into_iter().enumerate() {
+        let p = center + d;
+        if passable(p) || matches!(fluid_info(world.get_block(p)), Some((FluidKind::Lava, _, _))) {
+            initial |= 1 << i;
+        }
+    }
+    if initial.count_ones() <= 1 { return initial; }
+    let mut tiles = [EMPTY; SIZE * SIZE];
+    // Cache de três estados na pilha: parede, transitável, queda.
+    let mut tile = |p: IVec3| {
+        let i = ((p.z - center.z + RADIUS) as usize) * SIZE + (p.x - center.x + RADIUS) as usize;
+        if tiles[i] != EMPTY { return tiles[i]; }
+        let value = if passable(p) {
+            let below = IVec3::new(p.x, p.y - 1, p.z);
+            if world.is_resident(below) {
+                let b = world.get_block(below);
+                if b.is_air() || water_breaks_plant(b) || matches!(fluid_info(b), Some((FluidKind::Water, _, _))) {
+                    2
+                } else { 1 }
+            } else { 1 }
+        } else { 0 };
+        tiles[i] = value;
+        value
+    };
+    let mut direct = 0u8;
+    for (i, d) in DIRS4.into_iter().enumerate() {
+        if initial & (1 << i) != 0 && tile(center + d) == 2 { direct |= 1 << i; }
+    }
+    if direct != 0 { return direct; }
+
+    fn distance(p: IVec3, prev: IVec3, depth: u8, limit: u8, tile: &mut impl FnMut(IVec3) -> u8) -> u8 {
+        let mut best = NO_DROP;
+        for d in DIRS4 {
+            let next = p + d;
+            if next == prev { continue; }
+            match tile(next) {
+                2 => return depth,
+                1 if depth < limit => best = best.min(distance(next, p, depth + 1, limit, tile)),
+                _ => {}
+            }
+        }
+        best
+    }
+    let mut closest = NO_DROP;
+    let mut routes = 0;
+    for (i,d) in DIRS4.into_iter().enumerate() {
+        if initial & (1 << i) == 0 { continue; }
+        let cost = distance(center + d, center, 1, closest.min(4), &mut tile);
+        if cost < closest { closest = cost; routes = 0; }
+        if cost == closest { routes |= 1 << i; }
+    }
+    routes
 }
 
 /// O doador nesta posição pode espalhar de lado? Assentado sobre
