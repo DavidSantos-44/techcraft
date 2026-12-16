@@ -1,0 +1,54 @@
+name: Conferir geração de rios usando uma consulta por coluna
+on:
+  push:
+    branches: [dot/lab-consulta-rio-coluna]
+permissions:
+  contents: read
+jobs:
+  rios:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_DEV_OPT_LEVEL: '2'
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+      - name: Comparar quatro workers e verificar grade, cachoeira e aquíferos
+        shell: pwsh
+        run: |
+          $patch = 'qa-trabalho/perf/consulta-rio-coluna.patch'
+          if ((Get-FileHash $patch).Hash.ToLowerInvariant() -ne '557f97c62fe3beaf1a6dccc340bf592ebe04d1a3328e0f6331b591b68b645c7f') { throw 'Hash divergente' }
+          git apply --directory=jogo --include='jogo/examples/*' $patch
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Push-Location jogo
+          cargo build --locked --example dot_rio_parallel_ab
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item target/debug/examples/dot_rio_parallel_ab.exe baseline.exe
+          Pop-Location
+          git apply --directory=jogo --include='jogo/src/*' $patch
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Push-Location jogo
+          cargo build --locked --example dot_rio_parallel_ab --example dot_cascata_conexao --example dot_aquifero_stream_gate
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item target/debug/examples/dot_rio_parallel_ab.exe candidata.exe
+          foreach ($f in @('baseline','candidata','candidata','baseline','baseline','candidata','candidata','baseline')) {
+            Write-Output $f
+            & ".\$f.exe"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          cargo test --locked --lib generation:: -- --nocapture
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:JAVA_WATER_VERIFY='1'
+          & .\target\debug\examples\dot_cascata_conexao.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $log = @( & .\target\debug\examples\dot_aquifero_stream_gate.exe )
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $log | Write-Output
+          if (@($log | Select-String 'spread=0 ').Count -ne 30) { throw 'Bateria não fechou 30/30' }
