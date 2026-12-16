@@ -1,0 +1,50 @@
+--- a/src/perf.rs
++++ b/src/perf.rs
+@@ -531,9 +531,11 @@
+         }
+         let brightness = 0.32 + visibility * 0.68;
+         Self {
+-            color: [0.035 * brightness, 0.18 * brightness, 0.34 * brightness],
++            // A cor só é aplicada com os olhos sob a água. Mantém o
++            // primeiro plano legível, mas fecha rápido à distância.
++            color: [0.025 * brightness, 0.13 * brightness, 0.245 * brightness],
+             start: 0.25,
+-            end: 13.0 + 17.0 * visibility,
++            end: if night_vision { 12.0 + 7.0 * visibility } else { 6.5 + 6.5 * visibility },
+         }
+     }
+ }
+--- a/tests/dot_visao_submersa.rs
++++ b/tests/dot_visao_submersa.rs
+@@ -44,7 +44,7 @@
+     let meio=WaterViewFog::from_light(7,0,1.,false);
+     let claro=WaterViewFog::from_light(15,0,1.,false);
+     let visao=WaterViewFog::from_light(0,0,1.,true);
+-    assert_eq!((fundo.start,fundo.end),(0.25,13.));
++    assert_eq!((fundo.start,fundo.end),(0.25,6.5));
+     assert!(fundo.end<meio.end&&meio.end<claro.end&&visao.end>fundo.end);
+     assert!(fundo.color[2]>fundo.color[1]&&fundo.color[1]>fundo.color[0]);
+     assert!(claro.color[2]>fundo.color[2]);
+@@ -67,3 +67,22 @@
+     assert!(!camera_underwater(get, Vec3::new(-1.7,43.0,1.5)));
+     assert_eq!(read.get(),1);
+ }
++
++#[test]
++fn nevoa_preserva_os_blocos_proximos_e_opacifica_ao_longe() {
++    let escuro = WaterViewFog::from_light(0, 0, 1.0, false);
++    let lampada = WaterViewFog::from_light(0, 15, 1.0, false);
++    let aberto = WaterViewFog::from_light(15, 0, 1.0, false);
++    let pocao = WaterViewFog::from_light(0, 0, 1.0, true);
++    // Mesma curva da névoa no WGSL, sem exigir janela nem GPU.
++    let opacity = |fog: WaterViewFog, distance: f32| {
++        let t = ((distance - fog.start) / (fog.end - fog.start)).clamp(0.0, 1.0);
++        (t * t * (3.0 - 2.0 * t)).powf(1.35)
++    };
++    assert!(opacity(escuro, 2.0) < 0.15);
++    assert_eq!(opacity(escuro, 6.5), 1.0);
++    assert!(opacity(aberto, 10.0) > 0.80);
++    assert_eq!(opacity(aberto, 13.0), 1.0);
++    assert!(opacity(pocao, 10.0) < opacity(lampada, 10.0));
++    assert!(aberto.color[2] < 0.25 && aberto.color[1] < 0.135);
++}
