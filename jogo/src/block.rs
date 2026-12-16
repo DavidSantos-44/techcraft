@@ -414,6 +414,19 @@ pub const STONE_PLATE_ON: BlockId = BlockId(492);
 pub const POWERED_DOOR_FIRST: BlockId = BlockId(493);
 pub const POWERED_DOOR_LAST: BlockId = BlockId(508);
 pub const END_GATEWAY: BlockId = BlockId(509);
+pub const END_STONE_BRICKS: BlockId = BlockId(510);
+pub const PURPUR_BLOCK: BlockId = BlockId(511);
+pub const PURPUR_PILLAR_X: BlockId = BlockId(512);
+pub const PURPUR_PILLAR_Y: BlockId = BlockId(513);
+pub const PURPUR_PILLAR_Z: BlockId = BlockId(514);
+pub const PURPUR_SLAB: BlockId = BlockId(515);
+pub const PURPUR_SLAB_TOP: BlockId = BlockId(516);
+pub const PURPUR_SLAB_DOUBLE: BlockId = BlockId(517);
+pub const PURPUR_STAIRS: BlockId = BlockId(518);
+// 518..557: direção + metade + cinco formas.
+pub const END_ROD: BlockId = BlockId(558);
+// 558..563: seis direções (norte/sul/leste/oeste/cima/baixo).
+pub const MAGENTA_GLASS: BlockId = BlockId(564);
 
 pub fn door_powered(id: BlockId) -> bool {
     (POWERED_DOOR_FIRST.0..=POWERED_DOOR_LAST.0).contains(&id.0)
@@ -1109,6 +1122,16 @@ pub fn slab_block(stone: bool, position: u8) -> BlockId {
     BlockId(base + position.min(2) as u16)
 }
 
+/// Laje da estrutura para render/seleção; sem fundir com pedra ou madeira.
+pub fn slab_half(id: BlockId) -> Option<u8> {
+    match id {
+        PURPUR_SLAB => Some(0),
+        PURPUR_SLAB_TOP => Some(1),
+        PURPUR_SLAB_DOUBLE => Some(2),
+        _ => slab_info(id).map(|(_, half)| half),
+    }
+}
+
 /// Escada: (de pedra?, direção para onde sobe).
 pub fn stairs_info(id: BlockId) -> Option<(bool, u8)> {
     match id.0 {
@@ -1204,12 +1227,15 @@ pub fn shape_boxes(id: BlockId) -> Vec<([f32; 3], [f32; 3])> {
         };
         return vec![(min, max)];
     }
-    if let Some((_, position)) = slab_info(id) {
+    if let Some(position) = slab_half(id) {
         return match position {
             0 => vec![([0.0, 0.0, 0.0], [1.0, 0.5, 1.0])],
             1 => vec![([0.0, 0.5, 0.0], [1.0, 1.0, 1.0])],
             _ => full,
         };
+    }
+    if let Some(geometry) = crate::end_city::shape_boxes(id) {
+        return geometry;
     }
     if let Some((_, facing)) = stairs_info(id) {
         // Degrau de baixo inteiro + metade de cima do lado para onde sobe.
@@ -1587,6 +1613,8 @@ pub fn is_full_cube(id: BlockId) -> bool {
         | 317..=320 // caule de abóbora
         | 491..=492 // placa de pedra funcional
         | 493..=508 // porta de madeira energizada
+        | 515..=516 // lajes purpur
+        | 518..=563 // escadas purpur e varas do End
         | 330..=361 // repetidor
         | 362..=489 // comparador
         | 214..=227 // grama alta, flor, culturas
@@ -2818,7 +2846,35 @@ impl BlockRegistry {
             drop: None,
             xp_drop: (0, 0),
         });
-        debug_assert_eq!(r.defs.len(), END_GATEWAY.0 as usize + 1);
+        let pc = [0.67, 0.48, 0.67];
+        add(base("tijolos de pedra do End", [0.85, 0.83, 0.60], tex::TILE_END_STONE_BRICKS)
+            .hardness(3.0).tool(ToolKind::Pickaxe, 1).drop(it::ITEM_END_STONE_BRICKS, 1, 1));
+        add(base("bloco de purpur", pc, tex::TILE_PURPUR)
+            .hardness(1.5).tool(ToolKind::Pickaxe, 1).drop(it::ITEM_PURPUR_BLOCK, 1, 1));
+        for _ in [PURPUR_PILLAR_X, PURPUR_PILLAR_Y, PURPUR_PILLAR_Z] {
+            add(Def {
+                tiles: [tex::TILE_PURPUR_PILLAR_TOP, tex::TILE_PURPUR_PILLAR, tex::TILE_PURPUR_PILLAR_TOP],
+                ..base("pilar de purpur", pc, tex::TILE_PURPUR_PILLAR)
+            }.hardness(1.5).tool(ToolKind::Pickaxe, 1).drop(it::ITEM_PURPUR_PILLAR, 1, 1));
+        }
+        for (count, opaque) in [(1, false), (1, false), (2, true)] {
+            add(Def {
+                opaque, ..custom("laje de purpur", pc, tex::TILE_PURPUR, true)
+            }.hardness(2.0).tool(ToolKind::Pickaxe, 1).drop(it::ITEM_PURPUR_SLAB, count, count));
+        }
+        for _ in 0..40 {
+            add(custom("escadas de purpur", pc, tex::TILE_PURPUR, true)
+                .hardness(1.5).tool(ToolKind::Pickaxe, 1).drop(it::ITEM_PURPUR_STAIRS, 1, 1));
+        }
+        for _ in 0..6 {
+            add(Def {
+                emission: 14, ..custom("vara do End", [0.89, 0.83, 0.91], tex::TILE_END_ROD, true)
+            }.hardness(0.0).drop(it::ITEM_END_ROD, 1, 1));
+        }
+        add(Def {
+            alpha: 0.70, ..custom("vidro magenta", [0.70, 0.24, 0.61], tex::TILE_MAGENTA_GLASS, true)
+        }.hardness(0.3));
+        debug_assert_eq!(r.defs.len(), MAGENTA_GLASS.0 as usize + 1);
         r
     }
 

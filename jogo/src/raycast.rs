@@ -38,7 +38,7 @@ fn raycast_blocks(world: &World, origin: Vec3, dir: Vec3, max_dist: f32, trapdoo
     let mut shape_normal = None;
     let mut hit = trace(world, origin, dir, max_dist, |cell, id, dir, entry, exit| {
         // As caixas de lajes e alçapões cabem na pilha.
-        let shape = if let Some((_, half @ 0..=1)) = crate::block::slab_info(id) {
+        let shape = if let Some(half @ 0..=1) = crate::block::slab_half(id) {
             let mut shape = crate::math::Aabb::block(cell);
             if half == 0 { shape.max.y -= 0.5; }
             else { shape.min.y += 0.5; }

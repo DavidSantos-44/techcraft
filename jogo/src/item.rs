@@ -367,6 +367,13 @@ pub const ITEM_REPEATER: ItemId = ItemId(644);
 pub const ITEM_COMPARATOR: ItemId = ItemId(645);
 pub const ITEM_SMOKER: ItemId = ItemId(646);
 pub const ITEM_DRAGON_BREATH: ItemId = ItemId(647);
+pub const ITEM_END_STONE_BRICKS: ItemId = ItemId(648);
+pub const ITEM_PURPUR_BLOCK: ItemId = ItemId(649);
+pub const ITEM_PURPUR_PILLAR: ItemId = ItemId(650);
+pub const ITEM_PURPUR_SLAB: ItemId = ItemId(651);
+pub const ITEM_PURPUR_STAIRS: ItemId = ItemId(652);
+pub const ITEM_END_ROD: ItemId = ItemId(653);
+pub const ITEM_MAGENTA_GLASS: ItemId = ItemId(654);
 pub const ITEM_COMPASS: ItemId = ItemId(626);
 pub const BOW_MAX_DURABILITY: u16 = 384;
 pub const SHIELD_MAX_DURABILITY: u16 = 336;
@@ -482,6 +489,17 @@ impl ItemRegistry {
             color,
             tile,
         };
+        for (id, name, places, color, tile) in [
+            (ITEM_END_STONE_BRICKS, "tijolos de pedra do End", crate::block::END_STONE_BRICKS, [0.85, 0.83, 0.60], tex::TILE_END_STONE_BRICKS),
+            (ITEM_PURPUR_BLOCK, "bloco de purpur", crate::block::PURPUR_BLOCK, [0.67, 0.48, 0.67], tex::TILE_PURPUR),
+            (ITEM_PURPUR_PILLAR, "pilar de purpur", crate::block::PURPUR_PILLAR_Y, [0.67, 0.48, 0.67], tex::TILE_PURPUR_PILLAR),
+            (ITEM_PURPUR_SLAB, "laje de purpur", crate::block::PURPUR_SLAB, [0.67, 0.48, 0.67], tex::TILE_PURPUR),
+            (ITEM_PURPUR_STAIRS, "escadas de purpur", crate::block::PURPUR_STAIRS, [0.67, 0.48, 0.67], tex::TILE_PURPUR),
+            (ITEM_END_ROD, "vara do End", BlockId(crate::block::END_ROD.0 + 4), [0.89, 0.83, 0.91], tex::TILE_END_ROD),
+            (ITEM_MAGENTA_GLASS, "vidro magenta", crate::block::MAGENTA_GLASS, [0.70, 0.24, 0.61], tex::TILE_MAGENTA_GLASS),
+        ] {
+            add(ItemDef { places: Some(places), ..block_item(id, name, color, tile) });
+        }
         add(block_item(ITEM_GRASS, "bloco de grama", [0.36, 0.72, 0.25], tex::TILE_GRASS_SIDE));
         add(block_item(ITEM_DIRT, "terra", [0.55, 0.38, 0.22], tex::TILE_DIRT));
         add(block_item(ITEM_STONE, "pedra", [0.52, 0.52, 0.55], tex::TILE_STONE));

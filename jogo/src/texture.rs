@@ -346,7 +346,13 @@ pub const TILE_CAKE_BOTTOM: u16 = 308;
 pub const TILE_CAKE_INNER: u16 = 309;
 /// Tiles-base (índices TILE_* estáveis): 0..TILE_BASE_COUNT.
 pub const TILE_DRAGON_BREATH: u16 = 310;
-pub const TILE_BASE_COUNT: u32 = 311;
+pub const TILE_PURPUR: u16 = 311;
+pub const TILE_PURPUR_PILLAR: u16 = 312;
+pub const TILE_PURPUR_PILLAR_TOP: u16 = 313;
+pub const TILE_END_STONE_BRICKS: u16 = 314;
+pub const TILE_END_ROD: u16 = 315;
+pub const TILE_MAGENTA_GLASS: u16 = 316;
+pub const TILE_BASE_COUNT: u32 = 317;
 
 /// Tiles naturais mais repetidos no mundo, com 4 variantes de desenho
 /// cada (mesma paleta, ruído diferente) para o mesmo bloco não repetir
@@ -1545,6 +1551,21 @@ fn pixel_legado16(tile: u16, x: i32, y: i32) -> [u8; 4] {
             } else {
                 grain(tile, x, y, [0.86, 0.84, 0.62], 0.20)
             }
+        }
+        TILE_PURPUR | TILE_PURPUR_PILLAR | TILE_PURPUR_PILLAR_TOP => {
+            let edge = if tile == TILE_PURPUR_PILLAR { x % 4 == 0 }
+                else { x == 0 || y == 0 || x == 15 || y == 15 };
+            grain(tile, x, y, if edge { [0.50, 0.34, 0.50] } else { [0.67, 0.48, 0.67] }, 0.10)
+        }
+        TILE_END_STONE_BRICKS => {
+            let seam = y % 4 == 3 || (x + ((y / 4) % 2) * 4) % 8 == 7;
+            grain(tile, x, y, if seam { [0.71, 0.68, 0.49] } else { [0.85, 0.83, 0.60] }, 0.10)
+        }
+        TILE_END_ROD => grain(tile, x, y,
+            if y < 3 || y > 12 { [0.63, 0.53, 0.67] } else { [0.91, 0.87, 0.92] }, 0.04),
+        TILE_MAGENTA_GLASS => {
+            let border = x == 0 || x == 15 || y == 0 || y == 15;
+            [if border { 142 } else { 182 }, if border { 45 } else { 71 }, 161, if border { 230 } else { 110 }]
         }
         TILE_FINAL_FRAME | TILE_FINAL_FRAME_EYE => {
             // Moldura verde-azulada com cavidade central; com olho, a

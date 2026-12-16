@@ -415,6 +415,13 @@ fn utf8_len(first: u8) -> usize {
 // ------------------------------------------------------------------
 
 pub const NAME_MAP: &[(&str, &[&str])] = &[
+    ("tijolos de pedra do End", &["block.minecraft.end_stone_bricks"]),
+    ("bloco de purpur", &["block.minecraft.purpur_block"]),
+    ("pilar de purpur", &["block.minecraft.purpur_pillar"]),
+    ("laje de purpur", &["block.minecraft.purpur_slab"]),
+    ("escadas de purpur", &["block.minecraft.purpur_stairs"]),
+    ("vara do End", &["block.minecraft.end_rod"]),
+    ("vidro magenta", &["block.minecraft.magenta_stained_glass"]),
     // Blocos e itens de bloco.
     ("bloco de grama", &["block.minecraft.grass_block"]),
     ("grama", &["block.minecraft.grass_block"]),

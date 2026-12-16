@@ -29,6 +29,7 @@ pub mod digital;
 pub mod dimension;
 pub mod ecossistema;
 pub mod endgame;
+pub mod end_city;
 pub mod drops;
 pub mod enchant;
 pub mod experience;

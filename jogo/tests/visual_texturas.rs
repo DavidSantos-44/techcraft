@@ -59,10 +59,10 @@ fn atlas_64x64_com_todos_os_tiles_e_rachaduras() {
     assert_eq!(TILE_SIZE, 64);
     assert_eq!(MIP_LEVELS, 7, "64, 32, 16, 8, 4, 2, 1");
     assert_eq!(TILE_CRACK_3, TILE_CRACK_0 + 3);
-    // Último tile-base: os 9 tiles dos novos minérios (esmeralda +
-    // variantes de ardósia) entraram depois dos tiles de modelo de
-    // bloco, antes das variantes.
-    assert_eq!(TILE_BASE_COUNT, tex::TILE_CAKE_INNER as u32 + 1);
+    // IDs antigos continuam estáveis; o atlas inclui os novos materiais.
+    assert_eq!(tex::TILE_CAKE_INNER, 309);
+    assert_eq!(tex::TILE_DRAGON_BREATH, 310);
+    assert_eq!(TILE_BASE_COUNT, tex::TILE_MAGENTA_GLASS as u32 + 1);
     assert_eq!(VARIANT_BASE, TILE_BASE_COUNT);
     assert_eq!(TILE_COUNT, TILE_BASE_COUNT + VARIANT_TILES.len() as u32 * 3);
     let atlas = generate_atlas();

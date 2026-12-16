@@ -2096,7 +2096,7 @@ fn push_quad(
     normal[axis] = sign as f32;
 
     let def = registry.get(key.id);
-    let mut tile = crate::pumpkin::front_tile(key.id,axis,sign).unwrap_or_else(|| def.face_tile(if axis == 1 { sign } else { 0 })) as u32 | u32::from(key.current) << 16;
+    let mut tile = crate::pumpkin::front_tile(key.id,axis,sign).or_else(|| crate::end_city::pillar_tile(key.id, axis)).unwrap_or_else(|| def.face_tile(if axis == 1 { sign } else { 0 })) as u32 | u32::from(key.current) << 16;
     if axis != 1 && key.id == crate::block::WATER {
         tile |= crate::texture::WATER_FLOW_FACE_FLAG | crate::texture::WATER_FLOW_REPEAT_FLAG;
     }

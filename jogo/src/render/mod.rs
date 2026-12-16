@@ -4522,6 +4522,21 @@ impl App {
                         return;
                     }
                 }
+                if block == crate::block::PURPUR_SLAB {
+                    let completes = match self.world.get_block(hit.block) {
+                        crate::block::PURPUR_SLAB => hit.normal.y > 0 || (hit.normal.y == 0 && hit_frac_y >= 0.5),
+                        crate::block::PURPUR_SLAB_TOP => hit.normal.y < 0 || (hit.normal.y == 0 && hit_frac_y < 0.5),
+                        _ => false,
+                    };
+                    if completes && !self.player.aabb().intersects(Aabb::block(hit.block)) {
+                        self.world.set_block(hit.block, crate::block::PURPUR_SLAB_DOUBLE);
+                        self.queue_affected(hit.block);
+                        self.redstone.notify(hit.block);
+                        self.play_at_block(Sound::BlockPlace(material_for_block(block)), hit.block);
+                        consume(self);
+                        return;
+                    }
+                }
                 // Não colocar bloco sólido dentro do próprio jogador.
                 let solid_at = |app: &Self, at: IVec3, id: BlockId| -> bool {
                     app.world.registry.get(id).solid
@@ -4605,6 +4620,25 @@ impl App {
                     stairs_placement(false, facing)
                 } else if block == STONE_STAIRS {
                     stairs_placement(true, facing)
+                } else if block == crate::block::PURPUR_SLAB {
+                    if slab_placement(hit.normal.y, hit_frac_y) == 1 {
+                        crate::block::PURPUR_SLAB_TOP
+                    } else {
+                        crate::block::PURPUR_SLAB
+                    }
+                } else if block == crate::block::PURPUR_STAIRS {
+                    crate::end_city::purpur_stairs(facing, slab_placement(hit.normal.y, hit_frac_y) == 1,
+                        crate::end_city::StairShape::Straight).unwrap_or(block)
+                } else if block == crate::block::PURPUR_PILLAR_Y {
+                    if hit.normal.x != 0 { crate::block::PURPUR_PILLAR_X }
+                    else if hit.normal.z != 0 { crate::block::PURPUR_PILLAR_Z }
+                    else { crate::block::PURPUR_PILLAR_Y }
+                } else if block.0 == crate::block::END_ROD.0 + 4 {
+                    let normal = hit.normal;
+                    let direction = if normal.z < 0 { 0 } else if normal.z > 0 { 1 }
+                        else if normal.x > 0 { 2 } else if normal.x < 0 { 3 }
+                        else if normal.y > 0 { 4 } else { 5 };
+                    BlockId(crate::block::END_ROD.0 + direction)
                 } else if block == crate::block::FENCE_GATE_CLOSED {
                     crate::block::gate_block(false, facing)
                 } else if block == crate::block::TRAPDOOR_BOTTOM_CLOSED {

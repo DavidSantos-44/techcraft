@@ -63,7 +63,7 @@ fn ids_registro_e_receitas_novas() {
     let blocks = BlockRegistry::new();
     assert_eq!(BEACON.0, 230);
     assert!(usize::from(BEACON.0) < blocks.len());
-    assert_eq!(TILE_COUNT, 394); // 310 base + variantes
+    assert!(TILE_COUNT > u32::from(jogo_voxel::texture::TILE_WITHER_SKULL));
     let reg = ItemRegistry::new();
     // Item de bloco não colide com o número do bloco.
     for (item, block) in [
