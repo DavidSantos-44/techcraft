@@ -91,6 +91,6 @@ fn amostra_antiga_na_celula_molhada_nao_basta_acima_da_lamina() {
     );
     let mut p = Player::new(Vec3::new(8.5, 94.4, 8.5));
     p.update(&w, Vec3::ZERO, false, false, 0.);
-    assert!(p.in_water); // natação e câmera seguem o caminho anterior
+    assert!(!p.in_water); // a caixa está no ar, acima da superfície real
     assert!(!p.water_cushions_fall(&w, 5.));
 }

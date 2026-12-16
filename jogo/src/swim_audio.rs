@@ -1,5 +1,5 @@
 //! Gatilhos locais de áudio: não escrevem no jogador, fluidos ou saves.
-use crate::{audio::Sound, math::{IVec3, Vec3}, meshing::camera_underwater, world::World};
+use crate::{audio::Sound, math::{IVec3, Vec3}, meshing::water_surface_covers, world::World};
 
 const CONTACT_DELAY: f32 = 0.09;
 const MARGIN: f32 = 0.025;
@@ -12,7 +12,7 @@ struct Contact {
 }
 impl Contact {
     fn advance(&mut self, world: &World, pos: Vec3, dt: f32) -> Option<bool> {
-        let sample = |p: Vec3| camera_underwater(|[x,y,z]| world.get_block(IVec3::new(x,y,z)), p);
+        let sample = |p: Vec3| water_surface_covers(|[x,y,z]| world.get_block(IVec3::new(x,y,z)), p);
         let Some(previous) = self.wet else {
             self.wet = Some(sample(pos));
             return None;

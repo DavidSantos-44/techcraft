@@ -1694,7 +1694,7 @@ pub fn update_mobs_weather_with_plate_probe(
         let flow = if matches!(mob.kind, MobKind::Blaze | MobKind::Ghast) {
             Vec3::ZERO
         } else {
-            crate::fluid::flow_push(world, mob.pos)
+            crate::fluid::water_contact_body(world, mob.pos, def.half_width, def.height)
         };
         let kb_decay = (1.0 - dt * 8.0).max(0.0);
         let knock_x = (mob.vel.x - wish.x * speed - flow.x) * kb_decay;

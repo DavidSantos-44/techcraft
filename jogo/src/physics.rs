@@ -217,7 +217,8 @@ impl Player {
         let mut ground_jump = false;
         let dt = dt.min(0.05); // trava de segurança contra travada longa
         let body = self.fluid_at(world, 0.4);
-        self.in_water = body == Some(FluidKind::Water);
+        let (in_water, flow) = crate::fluid::water_contact(world, self.aabb(), !self.flying);
+        self.in_water = in_water;
         self.in_lava = body == Some(FluidKind::Lava);
         self.head_in_water = self.fluid_at(world, EYE_HEIGHT) == Some(FluidKind::Water);
         let swimming = !self.flying && (self.in_water || self.in_lava);
@@ -264,12 +265,6 @@ impl Player {
         let ladder = can_climb
             .then(|| ladder_at(world, self.pos.block_pos()))
             .flatten();
-        // Correnteza empurra na direção do fluxo (fonte parada, não).
-        let flow = if swimming && self.in_water {
-            crate::fluid::flow_push(world, self.pos)
-        } else {
-            Vec3::ZERO
-        };
         if !gliding {
             self.vel.x = wish.x * speed + self.knockback.x + flow.x;
             self.vel.z = wish.z * speed + self.knockback.z + flow.z;

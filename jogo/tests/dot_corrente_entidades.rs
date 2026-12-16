@@ -21,7 +21,7 @@ fn corrente_natural_nivel_uniforme_empurra_so_enquanto_proveniencia_existe() {
             .map(|p| generate_chunk(seed, p))
             .collect(),
     );
-    let mut compared = 0;
+    let (mut straight, mut bent) = (0, 0);
     let items = ItemRegistry::new();
     for cp in [c, c.offset(-1, 0), c.offset(0, -1)] {
         let (ox, oz) = cp.origin();
@@ -80,23 +80,40 @@ fn corrente_natural_nivel_uniforme_empurra_so_enquanto_proveniencia_existe() {
                         _ => unreachable!(),
                     };
                     let expected = Vec3::new(dx, 0., dz).normalized() * 1.8;
-                    assert!((marked - expected).length() < 0.0001);
+                    if (marked - expected).length() < 0.0001 {
+                        straight += 1;
+                    } else {
+                        // Quando o rumo cru encontra a margem, a direção
+                        // física só pode dobrar por uma face realmente
+                        // molhada com continuação a jusante.
+                        let d = marked.normalized();
+                        let face = IVec3::new(d.x.round() as i32,0,d.z.round() as i32);
+                        assert_eq!(face.x.abs()+face.z.abs(),1,"contorno não cardinal em {block:?}");
+                        assert!((marked.length()-1.8).abs()<0.0001);
+                        assert!(d.dot(expected)>=-0.0001,"contorno aponta a montante");
+                        let forward = IVec3::new(if face.x == 0 {dx as i32}else{0},0,
+                            if face.z == 0 {dz as i32}else{0});
+                        assert_ne!(forward,IVec3::new(0,0,0));
+                        assert_eq!(w.get_block(block+face),WATER);
+                        assert_eq!(w.get_block(block+face+forward),WATER);
+                        bent += 1;
+                    }
                     assert!(
                         actor_natural > 0.04 && drop_natural > 0.04,
                         "jogador e item devem andar com a corrente"
                     );
                     assert!(actor(&w).abs() < 0.0001 && dropped(&w).abs() < 0.0001);
                     assert_eq!(w.chunk(cp).unwrap().river_surface_current(x, y, z), 0);
-                    compared += 1;
+
                 }
             }
         }
     }
     assert!(
-        compared > 0,
+        straight > 0 && bent > 0,
         "recorte deve conter água uniforme com corrente real"
     );
     println!(
-        "{compared} blocos naturais antes parados receberam a direção marcada; balde não herdou."
+        "{straight} retas e {bent} curvas empurraram jogador e item; balde não herdou."
     );
 }

@@ -161,9 +161,8 @@ pub fn update_drops(
         }
         // Correnteza transporta o item (inclusive pousado no piso);
         // água parada não empurra. Sem fluxo, comportamento de sempre.
-        let flow = crate::fluid::flow_push(
-            world,
-            Vec3::new(drop.pos.x, drop.pos.y - 0.15, drop.pos.z),
+        let flow = crate::fluid::water_contact_body(
+            world, drop.pos - Vec3::new(0.0, 0.15, 0.0), 0.125, 0.25,
         );
         let in_flow = flow.x != 0.0 || flow.z != 0.0;
         if in_flow {
@@ -299,9 +298,8 @@ pub fn update_xp_orbs(
         }
         // Correnteza transporta o orbe também; perto do jogador, a
         // atração manda e o fluxo só soma.
-        let flow = crate::fluid::flow_push(
-            world,
-            Vec3::new(orb.pos.x, orb.pos.y - 0.12, orb.pos.z),
+        let flow = crate::fluid::water_contact_body(
+            world, orb.pos - Vec3::new(0.0, 0.12, 0.0), 0.125, 0.25,
         );
         let in_flow = flow.x != 0.0 || flow.z != 0.0;
         if attracted {

@@ -1702,10 +1702,25 @@ fn rotated_water_uv([x,z]: [f32;2], [s,c]: [f32;2]) -> [f32;2] {
     [0.5 + c*u + s*v, 0.5 - s*u + c*v]
 }
 
-/// Verifica o meio da câmera usando a mesma superfície triangulada da
-/// malha, não a água nos pés nem a flag física do tick anterior.
-/// O caso profundo lê dois blocos; vizinhos só perto da superfície.
+/// A neblina segue a água no voxel dos olhos, não a superfície interpolada
+/// da malha. Java 1.21.1 compara estritamente a altura dos olhos com y+altura.
 pub fn camera_underwater<F: Fn([i32; 3]) -> BlockId>(get: F, eye: crate::math::Vec3) -> bool {
+    let [x, y, z] = [eye.x.floor() as i32, eye.y.floor() as i32, eye.z.floor() as i32];
+    let Some((crate::block::FluidKind::Water, level, falling)) = fluid_info(get([x, y, z])) else {
+        return false;
+    };
+    let height = if is_water(get([x, y + 1, z])) {
+        1.0
+    } else if falling {
+        JAVA_WATER_SURFACE
+    } else {
+        (8 - level) as f32 / 9.0
+    };
+    eye.y < y as f32 + height
+}
+
+/// Preserva a superfície visível e a histerese usadas pelos sons de mergulho.
+pub(crate) fn water_surface_covers<F: Fn([i32; 3]) -> BlockId>(get: F, eye: crate::math::Vec3) -> bool {
     let x = eye.x.floor();
     let y = eye.y.floor();
     let z = eye.z.floor();
@@ -1905,7 +1920,9 @@ fn push_shape_box_with_tile<F: Fn([i32; 3]) -> BlockId>(
         let base = vertices.len() as u32;
         for (corner_index, corner) in corners.into_iter().enumerate() {
             let uv = if water && axis != 1 {
-                [if matches!(corner_index, 1|2) {0.5} else {0.0}, (1.0-corner[1])*0.5]
+                // O sprite visto de fora usa U=0 no segundo canto
+                // do nosso quad (Java 1.21.1, os quatro lados).
+                [if matches!(corner_index, 1|2) {0.0} else {0.5}, (1.0-corner[1])*0.5]
             } else if water && sign > 0 && top_rotation.is_some() {
                 rotated_water_uv([corner[0],corner[2]], top_rotation.unwrap())
             } else {

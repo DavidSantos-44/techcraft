@@ -1161,80 +1161,229 @@ pub fn fluid_at(world: &World, pos: IVec3) -> Option<FluidKind> {
     fluid_info(world.get_block(pos)).map(|(k, _, _)| k)
 }
 
-/// Empurrão da correnteza sobre uma entidade com os pés em `pos`
-/// (velocidade somada ao controle, blocos/s): direção do gradiente
-/// de nível — da fonte para o nível mais fraco, e para a borda
-/// onde a água cai — como o vetor de fluxo do vanilla. Fonte
-/// parada (lago/mar, vizinhos fonte ou sólido) não empurra;
-/// coluna caindo empurra para baixo e para o lado do restart.
-/// Magnitude contida: ~1,8 blocos/s no fluxo pleno, menor na
-/// ponta fraca, para nadar contra ainda ser possível.
-pub fn flow_push(world: &World, pos: Vec3) -> Vec3 {
-    let cell = Vec3::new(pos.x, pos.y + 0.4, pos.z).block_pos();
-    let Some((FluidKind::Water, level, falling)) = fluid_info(world.get_block(cell))
-    else {
+#[inline]
+fn water_level(id: BlockId) -> Option<(i32, bool)> {
+    match fluid_info(id) {
+        Some((FluidKind::Water, level, falling)) => Some((if falling { 8 } else { 8 - i32::from(level) }, falling)),
+        _ => None,
+    }
+}
+
+#[inline]
+fn water_height(world: &World, cell: IVec3, amount: i32) -> f32 {
+    if water_level(world.get_block(cell + IVec3::new(0, 1, 0))).is_some() {
+        1.0
+    } else {
+        amount as f32 / 9.0
+    }
+}
+
+#[inline]
+fn water_wall(world: &World, id: BlockId) -> bool {
+    id != crate::block::ICE && world.registry.get(id).solid && crate::block::is_full_cube(id)
+}
+
+/// Vetor unitário da célula, separado do acoplamento de movimento do jogo.
+/// Comparado com o Java 1.21.1 em cenários controlados de nível e queda.
+pub fn water_flow_direction(world: &World, cell: IVec3) -> Vec3 {
+    let Some((amount, falling)) = water_level(world.get_block(cell)) else {
         return Vec3::ZERO;
     };
-    // Quantidade de água da célula: fonte 8, nível n = 8-n,
-    // caindo conta como cheia.
-    let amount = |level: u8, falling: bool| -> f32 {
-        if falling { 8.0 } else { 8.0 - level as f32 }
-    };
-    let own = amount(level, falling);
-    let mut gradient = Vec3::ZERO;
+    water_flow_direction_known(world, cell, amount, falling)
+}
+
+fn water_flow_direction_known(world: &World, cell: IVec3, amount: i32, falling: bool) -> Vec3 {
+    let mut x = 0_i32;
+    let mut z = 0_i32;
     let mut wet_sides = 0_u8;
-    for (index, d) in DIRS4.into_iter().enumerate() {
-        // Vizinho não residente lê como ar em `get_block`, mas ausência
-        // não é borda de queda: descarregar chunk não cria corrente
-        // num lago parado. Ignora o lado ausente no gradiente.
-        if !world.is_resident(cell + d) {
+    let mut counts_as_wall = false;
+    for (i, d) in DIRS4.into_iter().enumerate() {
+        let q = cell + d;
+        if !world.is_resident(q) { continue; }
+        let id = world.get_block(q);
+        let diff = if let Some((other, _)) = water_level(id) {
+            wet_sides |= 1 << i;
+            amount - other
+        } else if !is_fluid(id) && !world.registry.get(id).solid {
+            // Ar por si só não puxa. Na borda, a água no nível
+            // inferior conta como saída, ainda que a célula ao lado
+            // neste mesmo nível continue seca.
+            water_level(world.get_block(q + IVec3::new(0, -1, 0)))
+                .map_or(0, |(below, _)| amount + 8 - below)
+        } else { 0 };
+        x += d.x * diff;
+        z += d.z * diff;
+        if falling && !counts_as_wall {
+            counts_as_wall = water_wall(world, id)
+                || water_wall(world, world.get_block(q + IVec3::new(0, 1, 0)));
+        }
+    }
+    let v = Vec3::new(x as f32, 0.0, z as f32).normalized();
+    if falling && counts_as_wall {
+        return (v + Vec3::new(0.0, -6.0, 0.0)).normalized();
+    }
+    if v != Vec3::ZERO || falling || wet_sides == 0 {
+        return v;
+    }
+    // Exceção de geografia do TechCraft: patamar de rio natural
+    // marcado, não lago nem fonte colocada. A direção não sobrevive
+    // a trocar o voxel e só vale se houver água do outro lado.
+    let cp = ChunkPos::from_world(cell.x, cell.z);
+    let code = world.chunk(cp).map_or(0, |c| {
+        c.river_surface_current(cell.x.rem_euclid(CHUNK_SIZE), cell.y, cell.z.rem_euclid(CHUNK_SIZE))
+    });
+    let (dx,dz,mask) = match code {
+        1 => (1, 0, 1), 2 => (1, 1, 5), 3 => (0, 1, 4), 4 => (-1, 1, 6),
+        5 => (-1, 0, 2), 6 => (-1, -1, 10), 7 => (0, -1, 8), 8 => (1, -1, 9),
+        _ => (0, 0, 0),
+    };
+    if mask == 0 {
+        return Vec3::ZERO;
+    }
+    let forward = Vec3::new(dx as f32, 0.0, dz as f32);
+    if wet_sides & mask == mask {
+        return forward.normalized();
+    }
+    // A direção cartográfica é mais grossa que os degraus e margens
+    // dos voxels. Se o rumo direto está seco, só contorne por uma face
+    // molhada que de fato dê acesso a outra célula a jusante.
+    // Não altera a água sem marca nem sobrepõe o gradiente real.
+    let mut bend = Vec3::ZERO;
+    for (i, side) in DIRS4.into_iter().enumerate() {
+        if wet_sides & (1 << i) == 0 || side.x * dx + side.z * dz < 0 {
             continue;
         }
-        let neighbor = world.get_block(cell + d);
-        let diff = match fluid_info(neighbor) {
-            Some((FluidKind::Water, l, f)) => {
-                wet_sides |= 1 << index;
-                own - amount(l, f)
+        let turn = IVec3::new(if side.x == 0 { dx } else { 0 }, 0, if side.z == 0 { dz } else { 0 });
+        if turn == IVec3::new(0, 0, 0) {
+            continue;
+        }
+        let q = cell + side + turn;
+        if world.is_resident(q) && water_level(world.get_block(q)).is_some() {
+            bend = bend + Vec3::new(side.x as f32, 0.0, side.z as f32);
+        }
+    }
+    bend.normalized()
+}
+
+#[cfg(test)]
+mod dot_canal_contorno_real {
+    use super::*;
+    use crate::{block::{AIR, STONE}, physics::Player};
+
+    fn scene() -> (World, IVec3) {
+        let mut world = World::new(0);
+        let mut chunk = Chunk::new(ChunkPos::new(0, 0));
+        for z in 8..=9 {
+            for x in 7..=8 { chunk.set(x, 41, z, STONE); }
+        }
+        for (x,z) in [(8,8),(8,9),(7,9)] { chunk.set(x,42,z,WATER); }
+        chunk.mark_river_surface(8,42,8,5);
+        world.insert_chunk(chunk);
+        (world, IVec3::new(8,42,8))
+    }
+    fn actor(world: &World) -> Vec3 {
+        let start = Vec3::new(8.5, 42., 8.5);
+        let mut p = Player::new(start);
+        p.update(world, Vec3::ZERO, false, false, 0.05);
+        assert!(p.in_water);
+        p.pos-start
+    }
+
+    #[test]
+    fn rio_marcado_contorna_por_face_molhada_sem_puxar_para_seco() {
+        let (mut world, c) = scene();
+        assert_eq!(water_flow_direction(&world, c), Vec3::new(0.,0.,1.));
+        let delta = actor(&world);
+        assert!(delta.x==0. && (delta.z-0.09).abs()<1.0e-5, "delta={delta:?}");
+        // Uma beirada molhada sem ligação a jusante não vira saída.
+        world.set_block_quiet(IVec3::new(7,42,9), AIR);
+        assert_eq!(water_flow_direction(&world, c), Vec3::ZERO);
+        assert_eq!(actor(&world), Vec3::ZERO);
+    }
+
+    #[test]
+    fn fonte_colocada_na_mesma_curva_permanece_parada() {
+        let (mut world, c) = scene();
+        world.set_block_quiet(c, AIR);
+        world.set_block_quiet(c, WATER);
+        assert_eq!(water_flow_direction(&world, c), Vec3::ZERO);
+        assert_eq!(actor(&world), Vec3::ZERO);
+    }
+}
+
+const WATER_PUSH_SPEED: f32 = 1.8;
+
+/// Acoplamento unidade/segundo usado pelo motor do TechCraft.
+/// Contato usa a caixa do corpo e a altura real de água, não um
+/// ponto fixo a 0,4 acima dos pés (que perde as lâminas rasas).
+pub fn water_contact(world: &World, bb: crate::math::Aabb, apply_push: bool) -> (bool, Vec3) {
+    let eps = Vec3::new(0.001, 0.001, 0.001);
+    let bottom = bb.min + eps;
+    let top = bb.max - eps;
+    let lo = bottom.block_pos();
+    let hi = top.block_pos();
+    let mut n = 0_u32;
+    let mut flow = Vec3::ZERO;
+    let lo_chunk = ChunkPos::from_world(lo.x, lo.z);
+    let hi_chunk = ChunkPos::from_world(hi.x, hi.z);
+    let min_y=lo.y.max(0);
+    let max_y=hi.y.min(WORLD_HEIGHT-1);
+    if min_y > max_y { return (false, Vec3::ZERO); }
+    const SOURCE_ID: usize = WATER.0 as usize;
+    const FIRST_FLOW: usize = crate::block::WATER_FLOWING.0 as usize;
+    const LAST_FLOW: usize = crate::block::WATER_FALLING.0 as usize;
+    const FLOW_MASK: u64 = ((1u64 << (LAST_FLOW - FIRST_FLOW + 1)) - 1) << (FIRST_FLOW % 64);
+    const _: () = assert!(FIRST_FLOW / 64 == LAST_FLOW / 64);
+    // Um lookup de chunk por caixa no caso comum. A máscara é um
+    // superconjunto dos IDs: bit velho só deixa de pular, nunca
+    // esconde a água nova. Em seções secas não percorre os voxels.
+    for cz in lo_chunk.z..=hi_chunk.z {
+        for cx in lo_chunk.x..=hi_chunk.x {
+            let cp = ChunkPos::new(cx,cz);
+            let Some(chunk) = world.chunk(cp) else { continue };
+            let (ox,oz) = cp.origin();
+            for sy in min_y / SECTION_HEIGHT..=max_y / SECTION_HEIGHT {
+                let mask = &chunk.section_summaries()[sy as usize].id_mask;
+                if mask[SOURCE_ID / 64] & (1 << (SOURCE_ID % 64)) == 0
+                    && mask[FIRST_FLOW / 64] & FLOW_MASK == 0 {
+                    continue;
+                }
+                let y0 = sy * SECTION_HEIGHT;
+                for y in min_y.max(y0)..=max_y.min(y0+SECTION_HEIGHT-1) {
+                    for z in (lo.z-oz).max(0)..=(hi.z-oz).min(CHUNK_SIZE-1) {
+                        for x in (lo.x-ox).max(0)..=(hi.x-ox).min(CHUNK_SIZE-1) {
+                            let Some((amount, falling)) = water_level(chunk.get(x,y,z)) else { continue };
+                            let cell = IVec3::new(ox+x,y,oz+z);
+                            let depth = y as f32 + water_height(world,cell,amount) - bottom.y;
+                            if depth <= 0.0 { continue; }
+                            if !apply_push { return (true, Vec3::ZERO); }
+                            n += 1;
+                            // Combina só células realmente tocadas. O motor
+                            // usa a velocidade resultante no passo de movimento.
+                            flow = flow + water_flow_direction_known(world,cell,amount,falling);
+                        }
+                    }
+                }
             }
-            // Borda de queda/ar/planta: a água escorre para lá.
-            _ if neighbor.is_air() || water_breaks_plant(neighbor) => own,
-            _ => 0.0,
-        };
-        if diff > 0.0 {
-            gradient = gradient
-                + Vec3::new(d.x as f32, 0.0, d.z as f32) * diff;
         }
     }
-    let strength = (gradient.length() / 2.0).clamp(0.0, 1.0);
-    let mut push = gradient.normalized() * (1.8 * strength);
-    if falling {
-        push.y = -2.0;
-    } else if strength == 0.0 && wet_sides != 0 {
-        // No patamar de um rio gerado, os níveis podem ser iguais,
-        // embora aquele bloco superficial tenha corrente marcada.
-        // O gradiente real e a queda sempre têm precedência; só usa
-        // o rumo registrado onde a água é contínua na direção dele.
-        let chunk_pos = ChunkPos::from_world(cell.x, cell.z);
-        let code = world.chunk(chunk_pos).map_or(0, |c| {
-            c.river_surface_current(cell.x.rem_euclid(CHUNK_SIZE), cell.y, cell.z.rem_euclid(CHUNK_SIZE))
-        });
-        let direction = match code {
-            1 => (1, 0, 1),
-            2 => (1, 1, 1 | 4),
-            3 => (0, 1, 4),
-            4 => (-1, 1, 2 | 4),
-            5 => (-1, 0, 2),
-            6 => (-1, -1, 2 | 8),
-            7 => (0, -1, 8),
-            8 => (1, -1, 1 | 8),
-            _ => (0, 0, 0),
-        };
-        if direction.2 != 0 && wet_sides & direction.2 == direction.2 {
-            push = Vec3::new(direction.0 as f32, 0.0, direction.1 as f32).normalized()
-                * (1.8 * own / 8.0);
-        }
-    }
-    push
+    if n == 0 { (false, Vec3::ZERO) }
+    else { (true, flow * (WATER_PUSH_SPEED / n as f32)) }
+}
+
+pub fn water_contact_body(world: &World, feet: Vec3, radius: f32, height: f32) -> Vec3 {
+    water_contact(world, crate::math::Aabb {
+        min: feet - Vec3::new(radius,0.0,radius),
+        max: feet + Vec3::new(radius,height,radius),
+    }, true).1
+}
+
+/// Sonda pontual usada pelo casco e pelas bancadas.
+pub fn flow_push(world: &World, pos: Vec3) -> Vec3 {
+    let cell = pos.block_pos();
+    let Some((amount, falling)) = water_level(world.get_block(cell)) else { return Vec3::ZERO };
+    if pos.y >= cell.y as f32 + water_height(world, cell, amount) { return Vec3::ZERO; }
+    water_flow_direction_known(world, cell, amount, falling) * WATER_PUSH_SPEED
 }
 
 /// Enche o balde mirando uma fonte: consome a fonte e devolve o item

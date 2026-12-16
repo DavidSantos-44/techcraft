@@ -531,9 +531,11 @@ impl WaterViewFog {
         }
         let brightness = 0.32 + visibility * 0.68;
         Self {
-            color: [0.035 * brightness, 0.18 * brightness, 0.34 * brightness],
+            // A cor só é aplicada com os olhos sob a água. Mantém o
+            // primeiro plano legível, mas fecha rápido à distância.
+            color: [0.025 * brightness, 0.13 * brightness, 0.245 * brightness],
             start: 0.25,
-            end: 13.0 + 17.0 * visibility,
+            end: if night_vision { 12.0 + 7.0 * visibility } else { 6.5 + 6.5 * visibility },
         }
     }
 }

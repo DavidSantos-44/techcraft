@@ -538,7 +538,11 @@ fn escala_nearest_para_cima_e_media_para_baixo() {
 fn tabelas_de_mapeamento_sao_consistentes() {
     let mut tiles = HashSet::new();
     for spec in TILE_SPECS {
-        assert!((spec.tile as u32) < TILE_BASE_COUNT, "tile fora da base: {}", spec.tile);
+        // Modelos acrescentados depois do layout original têm
+        // slots próprios após as variantes e folhas de entidades.
+        let appended_model = (tex::TILE_DARK_OAK_LOG_TOP..=tex::TILE_SMOKER_TOP).contains(&spec.tile);
+        assert!((spec.tile as u32) < TILE_BASE_COUNT || appended_model,
+            "tile não pertence a uma faixa importável: {}", spec.tile);
         assert!(tiles.insert(spec.tile), "tile duplicado no mapeamento: {}", spec.tile);
         assert!(!spec.paths.is_empty());
     }
@@ -957,5 +961,31 @@ fn agua_local_preserva_32_quadros_e_nao_troca_atlas_legado() {
     let flow = tex::TILE_WATER_FLOW_BASE as usize*stride;
     let still = tex::TILE_WATER_STILL_BASE as usize*stride;
     assert_ne!(&atlas[flow..flow+stride],&atlas[still..still+stride]);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn faces_estendidas_alteram_so_os_proprios_slots() {
+    let dir = temp_dir("atlas-faces-estendidas");
+    let blocks = dir.join("assets/minecraft/textures/block");
+    std::fs::create_dir_all(&blocks).unwrap();
+    let colors = [[23, 55, 98, 255], [32, 75, 17, 255]];
+    for (file,color) in [("smoker_side.png",colors[0]),("smoker_top.png",colors[1])] {
+        std::fs::write(blocks.join(file),solid_png(16,16,color)).unwrap();
+    }
+    let pack=load_from_path(&dir).unwrap();
+    let previous=generate_atlas();
+    let mut atlas=previous.clone();
+    assert_eq!(apply_pack_to_atlas(&pack,&mut atlas),2);
+    let size=(TILE_SIZE*TILE_SIZE*4) as usize;
+    let mut changed=0;
+    for (i,(now,old)) in atlas.chunks_exact(size).zip(previous.chunks_exact(size)).enumerate() {
+        match i as u16 {
+            tex::TILE_SMOKER_SIDE => { assert!(now.chunks_exact(4).all(|p|p==colors[0])); changed+=1; }
+            tex::TILE_SMOKER_TOP => { assert!(now.chunks_exact(4).all(|p|p==colors[1])); changed+=1; }
+            _ => assert_eq!(now,old,"reserva ou camada não relacionada alterada em {i}"),
+        }
+    }
+    assert_eq!(changed,2);
     std::fs::remove_dir_all(dir).unwrap();
 }

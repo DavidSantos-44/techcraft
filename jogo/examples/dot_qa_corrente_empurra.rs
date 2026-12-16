@@ -43,6 +43,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             for x in 0..16 {
                 for y in 64..200 {
                     let q = IVec3::new(ox + x, y, oz + z);
+                    // Mesmo trecho em que a prévia anterior perdia a
+                    // corrente após 0,809 bloco, não uma cena mais fácil.
+                    if (q.x, q.z) != (-3597, -755) { continue; }
                     let p = Vec3::new(q.x as f32 + 0.5, y as f32, q.z as f32 + 0.5);
                     if world.get_block(q) != WATER
                         || world.chunk(pos).unwrap().river_surface_current(x, y, z) == 0
@@ -74,11 +77,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut actor = Player::new(p);
         actor.update(&world, Vec3::ZERO, false, false, 0.05);
         let moved = (actor.pos - p).dot(direction);
-        if active {
-            assert!(moved > 0.04);
-        } else {
-            assert!(moved.abs() < 0.0001);
+        let mut half = Vec3::ZERO;
+        for tick in 2..=80 {
+            actor.update(&world, Vec3::ZERO, false, false, 0.05);
+            if tick == 40 { half = actor.pos - p; }
         }
+        let total = actor.pos - p;
+        if active {
+            assert!((moved - 0.09).abs() < 0.001, "impulso inicial: {moved:.6}");
+            assert!(total.dot(direction) > 1.8, "travou na curva em 4 s: {total:?}");
+            assert!((total - half).dot(direction) > 0.35,
+                "não prosseguiu a jusante depois de 2 s: {half:?} → {total:?}");
+        } else {
+            assert!(moved.abs() < 0.0001 && total.x.abs() < 0.0001 && total.z.abs() < 0.0001,
+                "fonte recolocada não herda a corrente: {total:?}");
+        }
+        println!("{name}: deslocamento sem comando t40={half:?}, t80={total:?}");
         let e = create_world_entry(&out.join("mundos"), name, seed, GameMode::Creative.name())?;
         save_game(&world, &player, &HashMap::new(), &e.save_path)?;
         assert_eq!(load_game(&e.save_path)?.player, Some(player.clone()));

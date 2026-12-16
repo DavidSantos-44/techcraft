@@ -4225,7 +4225,9 @@ pub fn generate_atlas() -> Vec<u8> {
                         (y + TILE_SIZE - frame * TILE_SIZE / 32) % TILE_SIZE
                     } else { y };
                     let index = ((TILE_WATER as u32 * TILE_SIZE + yy) * TILE_SIZE + x) as usize * 4;
-                    out.extend_from_within(index..index+4);
+                    let px: [u8; 4] = out[index..index+4].try_into().unwrap();
+                    let a = if flowing { (u16::from(px[3]) * 4 / 5) as u8 } else { px[3] };
+                    out.extend_from_slice(&[px[0],px[1],px[2],a]);
                 }
             }
         }

@@ -2490,16 +2490,19 @@ pub fn apply_pack_to_atlas(pack: &TexturePack, atlas: &mut [u8]) -> usize {
     let tile_bytes = (tex::TILE_SIZE * tex::TILE_SIZE * 4) as usize;
     let mut applied = 0;
     for (&tile, image) in &pack.tiles {
-        let mut layers = vec![tile as u32];
-        if let Some(index) = tex::VARIANT_TILES.iter().position(|t| *t == tile) {
-            for variant in 0..3 {
-                layers.push(tex::VARIANT_BASE + index as u32 * 3 + variant);
-            }
-        }
-        for layer in layers {
+        // O tile sempre toca a base; só os naturais enumerados
+        // recebem três cópias de variante. Nada a alocar por sprite.
+        let mut copy = |layer: u32| {
             let start = layer as usize * tile_bytes;
-            if start + tile_bytes <= atlas.len() {
-                atlas[start..start + tile_bytes].copy_from_slice(&image.rgba);
+            if let Some(dst) = atlas.get_mut(start..start + tile_bytes) {
+                dst.copy_from_slice(&image.rgba);
+            }
+        };
+        copy(tile as u32);
+        if let Some(index) = tex::VARIANT_TILES.iter().position(|t| *t == tile) {
+            let first = tex::VARIANT_BASE + index as u32 * 3;
+            for variant in 0..3 {
+                copy(first + variant);
             }
         }
         applied += 1;

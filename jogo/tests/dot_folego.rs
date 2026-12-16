@@ -40,7 +40,7 @@ fn tanque_fundo_da_primeira_pancada_em_16s_e_nova_em_17s() {
     let reg = ItemRegistry::new();
     for hz in [20u32, 60, 165, 180] {
         let dt = 1. / hz as f32;
-        let mut p = Player::new(Vec3::new(8.5, 81.0, 8.5));
+        let mut p = Player::new(Vec3::new(7.5, 81.0, 8.5));
         let mut s = SurvivalState::new();
         let mut hits = Vec::new();
         for frame in 1..=hz * 18 {
@@ -61,14 +61,16 @@ fn sair_so_com_os_olhos_e_voltar_nao_enche_de_uma_vez() {
     let w = pool();
     let r = ItemRegistry::new();
     let dt = 1. / 60.;
-    let mut p = Player::new(Vec3::new(8.5, 81., 8.5));
+    let mut p = Player::new(Vec3::new(7.5, 81., 8.5));
     let mut s = SurvivalState::new();
     for _ in 0..6 * 60 {
         advance(&w, &mut p, &mut s, &r, Vec3::ZERO, dt);
     }
     let air_drowned = s.air_timer;
+    // Começa no interior parado, não na beira que o Java puxa
+    // para o patamar inferior. O passo até a superfície é maior.
     let mut emerged = false;
-    for _ in 0..30 {
+    for _ in 0..45 {
         let before = s.air_timer;
         advance(&w, &mut p, &mut s, &r, Vec3::new(1., 0., 0.), dt);
         if !p.head_in_water {
@@ -109,7 +111,7 @@ fn ar_zerado_nao_reaparece_a_cada_dano_e_fase_survive_ao_save() {
 
     let w = pool();
     let r = ItemRegistry::new();
-    let pos = Vec3::new(8.5, 81., 8.5);
+    let pos = Vec3::new(7.5, 81., 8.5);
     let mut p = Player::new(pos);
     let mut s = SurvivalState::new();
     s.air_timer = 0.25;
@@ -171,7 +173,7 @@ fn respirar_na_superficie_enche_em_3_75s_e_pocao_nao_recarrega_no_fundo() {
     advance(&w, &mut p, &mut s, &r, Vec3::ZERO, 0.05);
     assert_eq!(s.air_timer, 15.);
     s.air_timer = 4.;
-    p.pos = Vec3::new(8.5, 81., 8.5);
+    p.pos = Vec3::new(7.5, 81., 8.5);
     s.effects.apply(EffectKind::WaterBreathing, 0, 30.);
     for _ in 0..100 {
         assert_eq!(advance(&w, &mut p, &mut s, &r, Vec3::ZERO, 0.05), 0.);

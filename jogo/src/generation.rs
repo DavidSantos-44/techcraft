@@ -749,6 +749,7 @@ const RIVER_MAX_INCISION: i32 = 8;
 const RIVER_MAX_SEAM_INCISION: i32 = 12;
 const RIVER_DEPTH: i32 = 3;
 type RiverGrade = [[i32; RIVER_GRID]; RIVER_GRID];
+type RiverSides = [[u8; RIVER_GRID]; RIVER_GRID];
 // Ordem: -X, +X, -Z, +Z.
 type RiverGradeEdges = [[u8; 16]; 4];
 
@@ -757,13 +758,19 @@ fn river_core(info: Option<RiverInfo>) -> bool {
         && r.distance <= RIVER_CORE_WIDTH && r.level >= (SEA_LEVEL + 4) as f32)
 }
 
-fn grade_river(seed: u64, ox: i32, oz: i32, mut core: Option<&mut [[bool; RIVER_GRID]; RIVER_GRID]>) -> RiverGrade {
+fn grade_river(seed: u64, ox: i32, oz: i32, mut core: Option<&mut [[bool; RIVER_GRID]; RIVER_GRID]>, old_grade: Option<&mut RiverGrade>, channels: Option<&mut RiverSides>) -> RiverGrade {
     let mut grade = [[0; RIVER_GRID]; RIVER_GRID];
+    let mut sides = [[0_u8; RIVER_GRID]; RIVER_GRID]; // 0: margem; 1: lago/foz; 2: rio
     for (gz, line) in grade.iter_mut().enumerate() {
         for (gx, surface) in line.iter_mut().enumerate() {
             let (x, z) = (ox + gx as i32 - RIVER_HALO, oz + gz as i32 - RIVER_HALO);
             let river = river_at(seed, x, z);
             if let Some(flags) = core.as_deref_mut() { flags[gz][gx] = river_core(river); }
+            sides[gz][gx] = match river {
+                Some(r) if r.in_channel() && (r.lake || r.delta) => 1,
+                Some(r) if r.in_channel() => 2,
+                _ => 0,
+            };
             *surface = match river {
                 Some(r) if r.in_channel() => r.level.floor() as i32,
                 _ => terrain_height(seed, x, z),
@@ -786,6 +793,47 @@ fn grade_river(seed: u64, ox: i32, oz: i32, mut core: Option<&mut [[bool; RIVER_
             }
         }
         if !changed { break; }
+    }
+    if let Some(old) = old_grade { *old = grade; }
+    if let Some(out) = channels { *out = sides; }
+    // Um degrau de uma célula serve para juntar duas colunas molhadas.
+    // Numa margem seca o mesmo +1 cria uma parede de água acima do chão.
+    // Limite só a interface lateral rio/margem; lago e foz continuam na
+    // cota original. A margem já foi amostrada no halo, inclusive na emenda.
+    let river_grade = grade;
+    // Cada célula pode baixar uma única vez. A fila fixa evita
+    // varrer a grade inteira outra vez a cada degrau de propagação.
+    let mut queue = [0_u16; RIVER_GRID * RIVER_GRID];
+    let mut head = 0;
+    let mut tail = 0;
+    for gz in 1..RIVER_GRID - 1 {
+        for gx in 1..RIVER_GRID - 1 {
+            if sides[gz][gx] != 2 { continue; }
+            for (nx, nz) in [(gx-1,gz),(gx+1,gz),(gx,gz-1),(gx,gz+1)] {
+                if sides[nz][nx] == 0 && river_grade[nz][nx] < river_grade[gz][gx] {
+                    grade[gz][gx] = river_grade[gz][gx] - 1;
+                    queue[tail] = (gz * RIVER_GRID + gx) as u16;
+                    tail += 1;
+                    break;
+                }
+            }
+        }
+    }
+    // Propaga até o eixo sem transformar um degrau de um bloco em dois.
+    while head < tail {
+        let i = usize::from(queue[head]);
+        head += 1;
+        let (gx, gz) = (i % RIVER_GRID, i / RIVER_GRID);
+        for (nx, nz) in [(gx-1,gz),(gx+1,gz),(gx,gz-1),(gx,gz+1)] {
+            if nx > 0 && nx < RIVER_GRID-1 && nz > 0 && nz < RIVER_GRID-1
+                && sides[nz][nx] == 2 && grade[nz][nx] == river_grade[nz][nx]
+                && grade[gz][gx] + 1 < grade[nz][nx]
+            {
+                grade[nz][nx] -= 1;
+                queue[tail] = (nz * RIVER_GRID + nx) as u16;
+                tail += 1;
+            }
+        }
     }
     grade
 }
@@ -825,7 +873,7 @@ fn adjacent_grade(seed: u64, pos: ChunkPos) -> RiverGradeEdges {
     #[cfg(test)]
     RIVER_GRADE_READS.with(|n| { let (reads, misses) = n.get(); n.set((reads, misses + 1)); });
     let (ox, oz) = pos.origin();
-    let edges = river_grade_edges(&grade_river(seed, ox, oz, None));
+    let edges = river_grade_edges(&grade_river(seed, ox, oz, None, None, None));
     cache_river_grade(seed, pos, edges);
     edges
 }
@@ -964,7 +1012,9 @@ fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool, const 
         .flatten()
         .any(|r| r.map(|info| info.in_channel()).unwrap_or(false));
     let mut core = [[false; RIVER_GRID]; RIVER_GRID];
-    let surface_ext = has_channel.then(|| grade_river(seed, ox, oz, CONTINUITY.then_some(&mut core)));
+    let mut old_grade = [[0; RIVER_GRID]; RIVER_GRID];
+    let mut river_sides = [[0; RIVER_GRID]; RIVER_GRID];
+    let surface_ext = has_channel.then(|| grade_river(seed, ox, oz, CONTINUITY.then_some(&mut core), Some(&mut old_grade), Some(&mut river_sides)));
     let river_seam = surface_ext.as_ref().filter(|_| CONTINUITY).map(|grade| river_seams(seed, pos, grade, &core));
     let mut solo_fall = Vec::new();
     for lz in 0..CHUNK_SIZE {
@@ -1112,15 +1162,43 @@ fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool, const 
             // relaxamento acima). Nunca abaixo do nível do mar:
             // foz/delta em mar raso continua no nível do mar, senão
             // abriria degrau contra as colunas de mar vizinhas.
+            let mut bank_cut = false;
             if let Some(grade) = surface_ext.as_ref().filter(|_| in_channel && (CONTINUITY || water_top > h)) {
-                water_top = water_top.min(grade[(lz + RIVER_HALO) as usize][(lx + RIVER_HALO) as usize].max(SEA_LEVEL));
+                let (gx,gz)=((lx + RIVER_HALO) as usize,(lz + RIVER_HALO) as usize);
+                let old_top = water_top.min(old_grade[gz][gx].max(SEA_LEVEL));
+                water_top = water_top.min(grade[gz][gx].max(SEA_LEVEL));
+                // Se só havia uma lâmina rasa, rebaixe também o leito:
+                // preserve a largura sem deixar a água sobre a margem.
+                // Uma curva junto à margem pode ter duas pontas baixas
+                // (lado e frente) separadas pelo ombro um bloco mais
+                // alto. Alinhe só esse ombro, se não criar um degrau 2.
+                if let Some([dx,dz])=river.and_then(|r|r.current_direction()).filter(|_|river_sides[gz][gx]==2
+                    && water_top > SEA_LEVEL+2 && h < water_top) {
+                    let (dx,dz)=if dx.abs() >= dz.abs() {(dx.signum() as i32,0)}else{(0,dz.signum() as i32)};
+                    let get = |x:i32,z:i32| (((gx as i32)+x) as usize,((gz as i32)+z) as usize);
+                    let (fx,fz)=get(dx,dz);
+                    let low = |x:usize,z:usize| river_sides[z][x]==2 && grade[z][x]==water_top-1;
+                    let other_high = [(-1,0),(1,0),(0,-1),(0,1)].into_iter().any(|(x,z)| {
+                        let (nx,nz)=get(x,z);
+                        river_sides[nz][nx]==2 && grade[nz][nx]>water_top
+                    });
+                    if !other_high && low(fx,fz) && [(-dz,-dx),(dz,dx)].into_iter().any(|(x,z)|{
+                        let (nx,nz)=get(x,z);
+                        let (cx,cz)=get(x+dx,z+dz);
+                        low(nx,nz) && river_sides[cz][cx]==0
+                    }) {
+                        water_top -= 1;
+                    }
+                }
+                bank_cut = water_top == h && water_top > SEA_LEVEL && old_top >= h + 1
+                    && matches!(chunk.get(lx,h-1,lz), STONE | GRAVEL | SAND | SANDSTONE | DIRT | GRASS);
             }
             // Incisão estreita: dá à água real profundidade suficiente
             // para tocar lateralmente a próxima coluna sem elevar o
             // teto, engrossar a margem nem cortar geologia submersa.
             let can_incise = CONTINUITY && river_core(river) && water_top - RIVER_DEPTH > SEA_LEVEL;
             let old_cut = h - (water_top - RIVER_DEPTH);
-            let mut bed = h;
+            let mut bed = h - i32::from(bank_cut);
             if can_incise && old_cut <= RIVER_MAX_INCISION {
                 let seam_top = river_seam.as_ref().map_or(water_top, |seam| {
                     water_top.min(seam[lz as usize][lx as usize] as i32)
@@ -1131,6 +1209,28 @@ fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool, const 
                     water_top = seam_top;
                 }
                 bed = bed.min(water_top - RIVER_DEPTH);
+            }
+            if let Some(grade) = surface_ext.as_ref().filter(|_| in_channel && water_top == bed + 1
+                && water_top > SEA_LEVEL + 1 && bed == h
+                && matches!(chunk.get(lx,bed-1,lz), STONE | GRAVEL | SAND | SANDSTONE | DIRT | GRASS)) {
+                let (gx,gz)=((lx + RIVER_HALO) as usize,(lz + RIVER_HALO) as usize);
+                // Duas lâminas rasas a um bloco de distância vertical
+                // não se tocam. A coluna alta pode descer mais uma
+                // célula dentro do próprio leito, sem subir seu topo.
+                if river_sides[gz][gx] == 2
+                    && [(-1,0),(1,0),(0,-1),(0,1)].into_iter().any(|(dx,dz)| {
+                        let (nx,nz)=((gx as i32+dx) as usize,(gz as i32+dz) as usize);
+                        let lower=grade[nz][nx];
+                        if river_sides[nz][nx] != 2 || lower != water_top - 1 { return false; }
+                        let (ax,az)=(lx+dx,lz+dz);
+                        let ground=if Chunk::in_bounds(ax,0,az) {
+                            heights[az as usize][ax as usize]
+                        } else { terrain_height(seed, wx+dx, wz+dz) };
+                        ground < lower || (ground == lower && old_grade[nz][nx] > lower)
+                    })
+                {
+                    bed -= 1;
+                }
             }
             let h = if bed < h {
                 for y in (water_top + 1)..=h {

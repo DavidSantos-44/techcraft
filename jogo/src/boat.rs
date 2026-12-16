@@ -364,6 +364,10 @@ fn centered_dry_support(world: &World, pos: Vec3) -> bool {
 }
 
 fn water_surface(world: &World, pos: Vec3) -> Option<f32> {
+    water_surface_cell(world, pos).map(|(_, height)| height)
+}
+
+fn water_surface_cell(world: &World, pos: Vec3) -> Option<(IVec3, f32)> {
     let mid = pos.block_pos();
     for dy in [1, 0, -1] {
         let p = IVec3::new(mid.x, mid.y + dy, mid.z);
@@ -373,7 +377,7 @@ fn water_surface(world: &World, pos: Vec3) -> Option<f32> {
         }
         let surface = p.y as f32 + fluid_height(block)?;
         if (surface - pos.y).abs() <= 1.05 {
-            return Some(surface);
+            return Some((p, surface));
         }
     }
     None
@@ -388,13 +392,12 @@ fn step_boat(
     entity_blocked: impl Fn(Vec3) -> bool,
 ) {
     let p = boat.record.pos;
-    let surface = water_surface(world, p);
-    let afloat = surface.is_some();
-    let current = if afloat {
-        flow_push(world, p - Vec3::new(0., 0.40, 0.))
-    } else {
-        Vec3::ZERO
-    };
+    let wet = water_surface_cell(world, p);
+    let surface = wet.map(|(_, height)| height);
+    let afloat = wet.is_some();
+    let current = wet.map_or(Vec3::ZERO, |(cell, _)| {
+        flow_push(world, Vec3::new(p.x, cell.y as f32, p.z))
+    });
     let speed = if afloat { 7.8 } else { 0.8 };
     let drag = if afloat { 3.0 } else { 11.0 };
     if wish.x != 0.0 {

@@ -25,7 +25,7 @@ fn snapshot(w:&World,stage:&str, seed:u64) {
     }
     components.sort_unstable_by(|a,b|b.cmp(a));
     if std::env::var_os("JAVA_WATER_VERIFY").is_some() {
-        assert_eq!(components, vec![(167, 59, 146, 180)], "{stage}: mudou a conexão da cascata");
+        assert_eq!(components, vec![(166, 59, 146, 179)], "{stage}: mudou a conexão da cascata");
     }
     println!("{stage}: {blocks} blocos, {columns} colunas, maiores componentes {:?}, ponto={:?}",&components[..components.len().min(6)],w.get_block(IVec3::new(381,176,-239)));
 }

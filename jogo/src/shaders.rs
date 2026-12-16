@@ -328,6 +328,13 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
         sample_uv = fract(in.uv) * 0.5;
         grad_x *= 0.5;
         grad_y *= 0.5;
+        // A coordenada global do greedy cresce para +Z ou +X;
+        // Oeste e Sul viram U para usar o mesmo recorte do tessellator.
+        if (in.normal.x < -0.5 || in.normal.z > 0.5) {
+            sample_uv.x = 0.5 - sample_uv.x;
+            grad_x.x = -grad_x.x;
+            grad_y.x = -grad_y.x;
+        }
     }
     // Lava (tile 23): desliza bem devagar, como massa grossa.
     if (tile == 23u) {
@@ -360,7 +367,11 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
     // Piso 0.22 (era 0.35): com a forca 0.85 do Bonito a sombra sob a
     // arvore cai para ~0.34 da luz do ceu -- visivel, mas com o azul do
     // ambiente ainda presente, sem virar buraco preto.
-    let shadow = sun_shadow(in.shadow_pos, in.normal);
+    // Java tesselate usa cara de cima constante mesmo em topos inclinados.
+    // Conserva a normal geometrica no mesh, nao nas sombras da lamina.
+    let flowing_top = tile == 11u && flowing_water && in.normal.y > 0.5;
+    let shadow_normal = select(in.normal, vec3<f32>(0.0, 1.0, 0.0), flowing_top);
+    let shadow = sun_shadow(in.shadow_pos, shadow_normal);
     let sky_factor = mix(1.0, 0.22 + 0.78 * shadow, u.shadow_params.z);
     let sky = in.light.x * u.light_color.rgb * sky_factor;
     let block = in.light.y * vec3<f32>(1.0, 0.82, 0.58);
@@ -377,7 +388,9 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
     // Brilho do sol na agua: especular barato so na face de cima, com
     // normal perturbada por duas ondas -- o caminho de luz na agua.
     // Apaga na sombra (sky_factor) e com o sol baixo.
-    if (tile == 11u && in.normal.y > 0.5) {
+    // Agua escoando segue o passe translucido do Java: difuso, sem
+    // sobrepor reflexo/Fresnel. Mantem o tratamento do lago parado.
+    if (tile == 11u && in.normal.y > 0.5 && !flowing_water) {
         let view_dir = normalize(u.camera_pos.xyz - in.world_pos);
         // Ondas largas e incomensuraveis: as frequencias antigas
         // (2.1/1.8 rad/bloco, periodo ~3) com pow 64 desenhavam uma
@@ -428,7 +441,9 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
     // Nevoa na cor do horizonte ANTES do tonemap, igual ao ceu.
     let fogged = mix(graded, u.fog_color.rgb, fog);
     let exposure = select(1.0, u.anim_params.y, u.anim_params.y > 0.01);
-    var alpha_out = tex.a * in.color.a;
+    // O tessellator do Java envia alpha de vertice 1 para o fluido.
+    // O fallback procedural ja grava alpha 0.8 nas camadas de fluxo.
+    var alpha_out = tex.a * select(in.color.a, 1.0, tile == 11u && flowing_water);
     // Vidro: de frente quase invisivel (so moldura e reflexo da
     // textura); de raspao, o fresnel acende um veu claro, como vidro
     // de verdade pegando o ceu. Sem isto a janela some de lado e o
