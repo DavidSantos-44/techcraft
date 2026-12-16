@@ -1,0 +1,109 @@
+diff --git a/src/texpack.rs b/src/texpack.rs
+--- a/src/texpack.rs
++++ b/src/texpack.rs
+@@ -2490,16 +2490,19 @@
+     let tile_bytes = (tex::TILE_SIZE * tex::TILE_SIZE * 4) as usize;
+     let mut applied = 0;
+     for (&tile, image) in &pack.tiles {
+-        let mut layers = vec![tile as u32];
++        // O tile sempre toca a base; só os naturais enumerados
++        // recebem três cópias de variante. Nada a alocar por sprite.
++        let mut copy = |layer: u32| {
++            let start = layer as usize * tile_bytes;
++            if let Some(dst) = atlas.get_mut(start..start + tile_bytes) {
++                dst.copy_from_slice(&image.rgba);
++            }
++        };
++        copy(tile as u32);
+         if let Some(index) = tex::VARIANT_TILES.iter().position(|t| *t == tile) {
++            let first = tex::VARIANT_BASE + index as u32 * 3;
+             for variant in 0..3 {
+-                layers.push(tex::VARIANT_BASE + index as u32 * 3 + variant);
+-            }
+-        }
+-        for layer in layers {
+-            let start = layer as usize * tile_bytes;
+-            if start + tile_bytes <= atlas.len() {
+-                atlas[start..start + tile_bytes].copy_from_slice(&image.rgba);
++                copy(first + variant);
+             }
+         }
+         applied += 1;
+diff --git a/tests/pacote_texturas.rs b/tests/pacote_texturas.rs
+--- a/tests/pacote_texturas.rs
++++ b/tests/pacote_texturas.rs
+@@ -538,7 +538,11 @@
+ fn tabelas_de_mapeamento_sao_consistentes() {
+     let mut tiles = HashSet::new();
+     for spec in TILE_SPECS {
+-        assert!((spec.tile as u32) < TILE_BASE_COUNT, "tile fora da base: {}", spec.tile);
++        // Modelos acrescentados depois do layout original têm
++        // slots próprios após as variantes e folhas de entidades.
++        let appended_model = (tex::TILE_DARK_OAK_LOG_TOP..=tex::TILE_SMOKER_TOP).contains(&spec.tile);
++        assert!((spec.tile as u32) < TILE_BASE_COUNT || appended_model,
++            "tile não pertence a uma faixa importável: {}", spec.tile);
+         assert!(tiles.insert(spec.tile), "tile duplicado no mapeamento: {}", spec.tile);
+         assert!(!spec.paths.is_empty());
+     }
+@@ -959,3 +963,29 @@
+     assert_ne!(&atlas[flow..flow+stride],&atlas[still..still+stride]);
+     std::fs::remove_dir_all(dir).unwrap();
+ }
++
++#[test]
++fn faces_estendidas_alteram_so_os_proprios_slots() {
++    let dir = temp_dir("atlas-faces-estendidas");
++    let blocks = dir.join("assets/minecraft/textures/block");
++    std::fs::create_dir_all(&blocks).unwrap();
++    let colors = [[23, 55, 98, 255], [32, 75, 17, 255]];
++    for (file,color) in [("smoker_side.png",colors[0]),("smoker_top.png",colors[1])] {
++        std::fs::write(blocks.join(file),solid_png(16,16,color)).unwrap();
++    }
++    let pack=load_from_path(&dir).unwrap();
++    let previous=generate_atlas();
++    let mut atlas=previous.clone();
++    assert_eq!(apply_pack_to_atlas(&pack,&mut atlas),2);
++    let size=(TILE_SIZE*TILE_SIZE*4) as usize;
++    let mut changed=0;
++    for (i,(now,old)) in atlas.chunks_exact(size).zip(previous.chunks_exact(size)).enumerate() {
++        match i as u16 {
++            tex::TILE_SMOKER_SIDE => { assert!(now.chunks_exact(4).all(|p|p==colors[0])); changed+=1; }
++            tex::TILE_SMOKER_TOP => { assert!(now.chunks_exact(4).all(|p|p==colors[1])); changed+=1; }
++            _ => assert_eq!(now,old,"reserva ou camada não relacionada alterada em {i}"),
++        }
++    }
++    assert_eq!(changed,2);
++    std::fs::remove_dir_all(dir).unwrap();
++}
+diff --git a/tests/geografia_v8.rs b/tests/geografia_v8.rs
+--- a/tests/geografia_v8.rs
++++ b/tests/geografia_v8.rs
+@@ -149,7 +149,8 @@
+ 
+ #[test]
+ fn rio_e_lago_tem_agua_no_canal() {
+-    // Onde o bioma diz RIO/LAGO, o chunk tem água no nível do curso.
++    // A cota da hidrografia é o teto nominal, não a altura exata
++    // depois da contenção no leito. Exija coluna molhada e contida.
+     let mut found = 0;
+     'outer: for cz in (-2400..=2400).step_by(400) {
+         for cx in (-2400..=2400).step_by(400) {
+@@ -161,11 +162,13 @@
+                         let chunk = generate_chunk(SEED, ChunkPos::from_world(x, z));
+                         let (lx, lz) = (x.rem_euclid(16), z.rem_euclid(16));
+                         let level = info.level.floor() as i32;
+-                        assert_eq!(
+-                            chunk.get(lx, level, lz),
+-                            WATER,
+-                            "canal sem água em ({x},{level},{z})"
+-                        );
++                        let ceiling = level.max(SEA_LEVEL);
++                        let top = (SEA_LEVEL..=ceiling).rev()
++                            .find(|&y| jogo_voxel::block::is_water(chunk.get(lx, y, lz)))
++                            .unwrap_or_else(|| panic!("canal sem água em ({x},{level},{z})"));
++                        assert!(!chunk.get(lx, top - 1, lz).is_air(), "água suspensa em ({x},{top},{z})");
++                        assert!((ceiling+1..jogo_voxel::chunk::WORLD_HEIGHT).all(|y| !jogo_voxel::block::is_water(chunk.get(lx,y,lz))),
++                            "água acima da cota em ({x},{ceiling},{z})");
+                         assert!(matches!(
+                             biome_at(SEED, x, z),
+                             Biome::River | Biome::Lake
