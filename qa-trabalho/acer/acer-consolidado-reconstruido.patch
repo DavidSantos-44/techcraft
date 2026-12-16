@@ -1,0 +1,835 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -94,3 +94,5 @@
+ pub mod falling_blocks;
+ 
+ pub mod pressure_plate;
++
++pub mod acer_qa;
+--- /dev/null
++++ b/src/acer_qa.rs
+@@ -0,0 +1,51 @@
++//! Fixture opt-in: mesma seed, tempo e coordenadas nos dois modos.
++pub const NAME: &str = "QA desempenho Acer";
++pub const SEED: u64 = 10972397103727567392;
++pub const START: [i32; 2] = [336, -247];
++pub const SPAN: f32 = 80.0;
++pub const WARM: f32 = 10.0;
++pub const STILL: f32 = 7.0;
++pub const ROUTE: f32 = 13.0;
++pub const END: f32 = WARM + STILL + ROUTE;
++#[derive(Clone, Copy, Debug, Eq, PartialEq)]
++pub enum Phase {
++    Warmup,
++    Stationary,
++    Traverse,
++    End,
++}
++pub fn phase(t: f32) -> Phase {
++    if t < WARM {
++        Phase::Warmup
++    } else if t < WARM + STILL {
++        Phase::Stationary
++    } else if t < END {
++        Phase::Traverse
++    } else {
++        Phase::End
++    }
++}
++pub fn route_x(t: f32) -> f32 {
++    START[0] as f32 + 0.5 + SPAN * ((t - WARM - STILL) / ROUTE).clamp(0.0, 1.0)
++}
++pub fn altitude() -> i32 {
++    (START[0] - 2..=START[0] + SPAN as i32 + 2)
++        .flat_map(|x| {
++            (START[1] - 2..=START[1] + 2)
++                .map(move |z| crate::generation::terrain_height(SEED, x, z))
++        })
++        .max()
++        .unwrap()
++        + 20
++}
++#[cfg(test)]
++#[test]
++fn phases_and_route_are_time_based() {
++    assert_eq!(phase(WARM - 0.01), Phase::Warmup);
++    assert_eq!(phase(WARM), Phase::Stationary);
++    assert_eq!(phase(WARM + STILL), Phase::Traverse);
++    assert_eq!(phase(END), Phase::End);
++    assert_eq!(route_x(0.0), route_x(WARM + STILL));
++    assert_eq!(route_x(END) - route_x(0.0), SPAN);
++    assert!(altitude() < crate::chunk::WORLD_HEIGHT - 2);
++}
+--- a/src/render/mod.rs
++++ b/src/render/mod.rs
+@@ -174,6 +174,7 @@
+ mod campfires_ui;
+ mod cod_ui;
+ mod snapshot_probe;
++mod present_probe;
+ use shell_ui::{LoadingState, PendingAction, ShellScreen};
+ 
+ const SEED: u64 = 20261212;
+@@ -414,6 +415,9 @@
+     shadow_quads: usize,
+     hud_vertices: usize,
+     entity_vertices: usize,
++    acquire_ms: f32,
++    submit_ms: f32,
++    submitted: bool,
+ }
+ 
+ struct Gfx {
+@@ -422,6 +426,7 @@
+     device: wgpu::Device,
+     queue: wgpu::Queue,
+     config: wgpu::SurfaceConfiguration,
++    present_test_label: Option<String>,
+     pipeline: wgpu::RenderPipeline,
+     transparent_pipeline: wgpu::RenderPipeline,
+     hud_pipeline: wgpu::RenderPipeline,
+@@ -646,7 +651,7 @@
+             .first()
+             .copied()
+             .unwrap_or(wgpu::CompositeAlphaMode::Auto);
+-        let present_mode = if caps.present_modes.contains(&wgpu::PresentMode::AutoVsync) {
++        let default_present_mode = if caps.present_modes.contains(&wgpu::PresentMode::AutoVsync) {
+             wgpu::PresentMode::AutoVsync
+         } else if caps.present_modes.contains(&wgpu::PresentMode::Fifo) {
+             wgpu::PresentMode::Fifo
+@@ -656,6 +661,11 @@
+                 .copied()
+                 .unwrap_or(wgpu::PresentMode::AutoVsync)
+         };
++        let requested = present_probe::Mode::requested();
++        let (present_mode, alternative) = present_probe::select(requested, default_present_mode, &caps.present_modes);
++        let present_test_label = requested.map(|_| format!(
++            "gpu={:?}; backend={:?}; driver={:?}; modo_wgpu={present_mode:?}; padrão_wgpu={default_present_mode:?}; modo_alternativo_disponível={alternative:?}; suportados={:?}",
++            info.name, info.backend, info.driver, caps.present_modes));
+         let config = wgpu::SurfaceConfiguration {
+             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+             format,
+@@ -1176,6 +1186,7 @@
+             device,
+             queue,
+             config,
++            present_test_label,
+             pipeline,
+             transparent_pipeline,
+             hud_pipeline,
+@@ -1486,6 +1497,7 @@
+         sky_uniforms: Option<&SkyUniforms>,
+         viewmodel: &[GpuVertex],
+         viewmodel_uniforms: &Uniforms,
++        measure_present: bool,
+     ) -> DrawStats {
+         let mut stats = DrawStats {
+             sections_total: self.chunks.len() * SECTIONS_PER_CHUNK,
+@@ -1543,7 +1555,10 @@
+                 bytemuck::bytes_of(viewmodel_uniforms),
+             );
+         }
+-        let frame = match self.surface.get_current_texture() {
++        let acquire = measure_present.then(Instant::now);
++        let frame = self.surface.get_current_texture();
++        stats.acquire_ms = acquire.map_or(0.0, |t| t.elapsed().as_secs_f32()*1000.0);
++        let frame = match frame {
+             Ok(f) => f,
+             Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
+                 self.surface.configure(&self.device, &self.config);
+@@ -1794,8 +1809,12 @@
+             pass.set_vertex_buffer(0, self.hud_buffer.slice(..));
+             pass.draw(0..hud_count as u32, 0..1);
+         }
+-        self.queue.submit([encoder.finish()]);
++        let commands = encoder.finish();
++        let t = measure_present.then(Instant::now);
++        self.queue.submit([commands]);
+         frame.present();
++        stats.submit_ms = t.map_or(0.0, |t| t.elapsed().as_secs_f32()*1000.0);
++        stats.submitted = true;
+         self.frames_presented += 1;
+         if self.frames_presented == 1 {
+             crate::diag::info(
+@@ -1843,6 +1862,7 @@
+     snapshot_legacy: bool,
+     relight_legacy_mesh: bool,
+     snapshot_probe: Option<Box<snapshot_probe::Probe>>,
++    present_probe: Option<present_probe::Probe>,
+     orbs: Vec<XpOrb>,
+     stone_plates: crate::pressure_plate::StonePlates,
+     stone_plate_acc: f32,
+@@ -2041,6 +2061,16 @@
+ }
+ 
+ impl App {
++    fn step_acer_route(&mut self, now: Instant) -> Option<crate::acer_qa::Phase> {
++        let probe = self.present_probe.as_mut()?;
++        let valid = self.screen == ShellScreen::Playing && self.grabbed && !self.ui_open
++            && self.survival.mode == GameMode::Creative
++            && self.current_world.as_ref().is_some_and(|w| w.seed == Some(crate::acer_qa::SEED)
++                && w.name == crate::acer_qa::NAME)
++            && self.settings.preset == GraphicsPreset::Bonito && self.settings.radius == 6
++            && self.config.settings().shadow_resolution == 1280;
++        probe.steer(now, &mut self.player, valid)
++    }
+     fn new() -> Self {
+         let mut app = Self::build(|| AudioEngine::new(std::path::PathBuf::from("audio.cfg")));
+         // Título primeiro: migra save antigo, carrega configurações e
+@@ -2106,6 +2136,7 @@
+             cod: crate::cod::CodFleet::default(),
+             snapshot_legacy: std::env::var("TECHCRAFT_SNAPSHOT_ANTIGO").as_deref() == Ok("1"),
+             relight_legacy_mesh: std::env::var("TECHCRAFT_MALHA_LUZ_ANTIGA").as_deref() == Ok("1"),
++            present_probe: present_probe::Mode::requested().map(present_probe::Probe::new),
+             snapshot_probe: (std::env::var("TECHCRAFT_MEDIR_SNAPSHOT").as_deref() == Ok("1")).then(|| {
+                 let light = match std::env::var("TECHCRAFT_MALHA_LUZ_ANTIGA").as_deref() {
+                     Ok("1") => Some(true), Ok("0") => Some(false), _ => None,
+@@ -9677,6 +9708,7 @@
+     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+         match event {
+             WindowEvent::CloseRequested => {
++                if let Some(probe)=self.present_probe.as_mut() { probe.abort(); }
+                 // Fechar no meio do jogo salva o mundo atual antes.
+                 if matches!(
+                     self.screen,
+@@ -9688,6 +9720,9 @@
+                 event_loop.exit();
+             }
+             WindowEvent::Focused(focused) => {
++                if !focused {
++                    if let Some(probe)=self.present_probe.as_mut() { probe.abort(); }
++                }
+                 // Alt-tab: perder o foco solta o ponteiro (cursor
+                 // visível fora do jogo); recuperar o foco jogando sem
+                 // tela aberta recaptura sozinho, sem esperar clique.
+@@ -9705,6 +9740,9 @@
+             }
+             WindowEvent::Resized(size) => {
+                 if let Some(gfx) = &mut self.gfx {
++                    if (size.width,size.height)!=(gfx.config.width,gfx.config.height) {
++                        if let Some(probe)=self.present_probe.as_mut() { probe.abort(); }
++                    }
+                     gfx.resize(size.width, size.height);
+                 }
+             }
+@@ -10116,6 +10154,7 @@
+                 } else {
+                     self.audio.update(dt);
+                 }
++                let qa_phase = self.step_acer_route(now);
+                 let cpu_update_ms = t_update.elapsed().as_secs_f32() * 1000.0;
+                 let t_stream = Instant::now();
+                 if !frozen {
+@@ -10975,12 +11014,25 @@
+                             sky_uniforms.as_ref(),
+                             &viewmodel_verts,
+                             &viewmodel_uniforms,
++                            qa_phase.is_some(),
+                         );
+                         gfx.window.request_redraw();
+                     }
+                     let cpu_draw_ms = t_draw.elapsed().as_secs_f32() * 1000.0;
+                     self.cpu_stages
+                         .record(cpu_update_ms, cpu_stream_ms, cpu_hud_ms, cpu_draw_ms);
++                    if let (Some(phase), Some(probe),Some(gfx)) = (qa_phase,self.present_probe.as_mut(),self.gfx.as_ref()) {
++                        let d=self.last_draw;
++                        probe.add(phase,dt*1000.0,present_probe::Sample {
++                            cpu_update:cpu_update_ms,cpu_stream:cpu_stream_ms,cpu_hud:cpu_hud_ms,cpu_draw:cpu_draw_ms,
++                            acquire:d.acquire_ms,submit_present:d.submit_ms,submitted:d.submitted,
++                            pending:self.generation.in_flight()>0||!self.mesh_ready.is_empty()||!self.mesh_queue.is_empty()||self.meshing.in_flight()>0,
++                        },|| present_probe::Context {
++                            label:format!("{}; fullscreen={}; Bonito=6/1280",gfx.present_test_label.as_deref().unwrap_or("gpu desconhecida"),gfx.window.fullscreen().is_some()),
++                            size_hz:(gfx.config.width,gfx.config.height,gfx.window.current_monitor().and_then(|m|m.refresh_rate_millihertz())),
++                        });
++                        if phase==crate::acer_qa::Phase::End { gfx.window.set_title("TechCraft · Medição concluída"); }
++                    }
+                     // Carregamento: a tela já desenhou; agora executa
+                     // abrir/criar mundo (ou volta da dimensão).
+                     self.shell_after_draw();
+--- /dev/null
++++ b/src/render/present_probe.rs
+@@ -0,0 +1,261 @@
++use crate::{
++    acer_qa::{self, Phase},
++    math::Vec3,
++    physics::Player,
++};
++use std::{
++    io::{self, Write},
++    time::Instant,
++};
++#[derive(Clone, Copy, Debug, Eq, PartialEq)]
++pub(super) enum Mode {
++    Normal,
++    Alternativo,
++}
++impl Mode {
++    pub fn requested() -> Option<Self> {
++        match std::env::var("TECHCRAFT_MEDIR_APRESENTACAO").ok()?.as_str() {
++            "normal" => Some(Self::Normal),
++            "alternativo" => Some(Self::Alternativo),
++            _ => None,
++        }
++    }
++}
++pub(super) fn select(
++    request: Option<Mode>,
++    standard: wgpu::PresentMode,
++    modes: &[wgpu::PresentMode],
++) -> (wgpu::PresentMode, Option<bool>) {
++    if request != Some(Mode::Alternativo) {
++        return (standard, None);
++    }
++    for alternate in [wgpu::PresentMode::Immediate, wgpu::PresentMode::Mailbox] {
++        if modes.contains(&alternate) {
++            return (alternate, Some(true));
++        }
++    }
++    (standard, Some(false))
++}
++const LIMIT: usize = 24_000;
++const TARGET: f32 = 1000.0 / 180.0;
++#[derive(Clone, Copy)]
++pub(super) struct Sample {
++    pub cpu_update: f32,
++    pub cpu_stream: f32,
++    pub cpu_hud: f32,
++    pub cpu_draw: f32,
++    pub acquire: f32,
++    pub submit_present: f32,
++    pub pending: bool,
++    pub submitted: bool,
++}
++pub(super) struct Context {
++    pub label: String,
++    pub size_hz: (u32, u32, Option<u32>),
++}
++pub(super) struct Probe {
++    mode: Mode,
++    start: Option<Instant>,
++    next: Option<(Phase, Sample)>,
++    samples: Vec<(Phase, f32, Sample)>,
++    attempted: bool,
++    capped: bool,
++    context: Option<Context>,
++    y: Option<f32>,
++}
++impl Probe {
++    pub fn new(mode: Mode) -> Self {
++        Self {
++            mode,
++            start: None,
++            next: None,
++            samples: Vec::with_capacity(LIMIT),
++            attempted: false,
++            capped: false,
++            context: None,
++            y: None,
++        }
++    }
++    pub fn steer(&mut self, now: Instant, p: &mut Player, valid: bool) -> Option<Phase> {
++        if self.attempted {
++            return None;
++        }
++        if !valid {
++            self.abort();
++            return None;
++        }
++        let start = *self.start.get_or_insert(now);
++        let y = *self.y.get_or_insert(p.pos.y);
++        let t = now.saturating_duration_since(start).as_secs_f32();
++        p.pos = Vec3::new(acer_qa::route_x(t), y, acer_qa::START[1] as f32 + 0.5);
++        p.vel = Vec3::ZERO;
++        p.yaw = -std::f32::consts::FRAC_PI_2;
++        p.pitch = -0.42;
++        p.flying = true;
++        Some(acer_qa::phase(t))
++    }
++    pub fn add(
++        &mut self,
++        phase: Phase,
++        dt: f32,
++        sample: Sample,
++        context: impl FnOnce() -> Context,
++    ) {
++        if self.context.is_none() {
++            self.context = Some(context());
++        }
++        if let Some((prior, prev)) = self.next.take() {
++            if prior == phase && dt.is_finite() && dt > 0.0 {
++                if self.samples.len() < LIMIT {
++                    self.samples.push((phase, dt, prev));
++                } else {
++                    self.capped = true;
++                }
++            }
++        }
++        match phase {
++            Phase::End => self.finish(true),
++            Phase::Warmup => (),
++            _ => self.next = Some((phase, sample)),
++        }
++    }
++    pub fn abort(&mut self) {
++        if self.start.is_some() && !self.attempted {
++            self.finish(false);
++        }
++    }
++    fn finish(&mut self, complete: bool) {
++        self.attempted = true;
++        let result = std::fs::OpenOptions::new()
++            .create_new(true)
++            .write(true)
++            .open("medicao-apresentacao.csv")
++            .and_then(|file| {
++                let mut w = io::BufWriter::new(file);
++                self.report(complete, &mut w)?;
++                w.flush()
++            });
++        if let Err(e) = result {
++            crate::diag::warn(&format!("QA Acer: CSV não gravado: {e}"));
++        }
++    }
++    fn report(&self, complete: bool, mut w: impl Write) -> io::Result<()> {
++        writeln!(
++            w,
++            "# QA Acer; modo={:?}; completo={complete}; interrompido={}; teto_amostras={}",
++            self.mode, !complete, self.capped
++        )?;
++        if let Some(ref m) = self.context {
++            writeln!(
++                w,
++                "# {}; largura={}; altura={}; refresh_mHz={:?}",
++                m.label, m.size_hz.0, m.size_hz.1, m.size_hz.2
++            )?;
++        }
++        let metrics: [(&str, fn(f32, &Sample) -> f32); 7] = [
++            ("redraw", |dt, _| dt),
++            ("update", |_, s| s.cpu_update),
++            ("stream", |_, s| s.cpu_stream),
++            ("hud", |_, s| s.cpu_hud),
++            ("draw", |_, s| s.cpu_draw),
++            ("adquire", |_, s| s.acquire),
++            ("submit_apresenta", |_, s| s.submit_present),
++        ];
++        for phase in [Phase::Stationary, Phase::Traverse] {
++            let rows = self.samples.iter().filter(|r| r.0 == phase);
++            writeln!(
++                w,
++                "# {phase:?}; quadros={}; nao_submetidos={}; trabalho_streaming={}",
++                rows.clone().count(),
++                rows.clone().filter(|r| !r.2.submitted).count(),
++                rows.clone().filter(|r| r.2.pending).count()
++            )?;
++            for (name, metric) in metrics {
++                let mut v: Vec<_> = rows
++                    .clone()
++                    .filter(|r| r.2.submitted)
++                    .map(|r| metric(r.1, &r.2))
++                    .filter(|t| t.is_finite())
++                    .collect();
++                if v.is_empty() {
++                    continue;
++                }
++                v.sort_unstable_by(f32::total_cmp);
++                let p = |k: usize| v[(k * v.len()).div_ceil(100) - 1];
++                writeln!(w,"# {phase:?}; {name}; n={}; p50={:.3}; p95={:.3}; p99={:.3}; max={:.3}; acima_5_56={}",
++                  v.len(),p(50),p(95),p(99),p(100),v.iter().filter(|&&t|t>TARGET).count())?;
++            }
++        }
++        writeln!(w,"fase,redraw_ms,update_ms,stream_ms,hud_ms,draw_ms,adquire_ms,submit_apresenta_ms,streaming,submetido")?;
++        for (p, dt, s) in &self.samples {
++            writeln!(
++                w,
++                "{p:?},{dt},{},{},{},{},{},{},{},{}",
++                s.cpu_update,
++                s.cpu_stream,
++                s.cpu_hud,
++                s.cpu_draw,
++                s.acquire,
++                s.submit_present,
++                s.pending,
++                s.submitted
++            )?;
++        }
++        Ok(())
++    }
++}
++#[cfg(test)]
++mod tests {
++    use super::*;
++    #[test]
++    fn modo_padrao_intacto_e_alternativa_segura() {
++        use wgpu::PresentMode::*;
++        assert_eq!(select(None, Fifo, &[Immediate, Fifo]), (Fifo, None));
++        assert_eq!(
++            select(Some(Mode::Normal), Fifo, &[Mailbox, Fifo]),
++            (Fifo, None)
++        );
++        assert_eq!(
++            select(Some(Mode::Alternativo), Fifo, &[Mailbox, Fifo]),
++            (Mailbox, Some(true))
++        );
++        assert_eq!(
++            select(Some(Mode::Alternativo), Fifo, &[Mailbox, Immediate, Fifo]),
++            (Immediate, Some(true))
++        );
++        assert_eq!(
++            select(Some(Mode::Alternativo), Fifo, &[Fifo]),
++            (Fifo, Some(false))
++        );
++    }
++    #[test]
++    fn amostra_anterior_e_descarta_mudanca_de_fase() {
++        let mut p = Probe::new(Mode::Normal);
++        let s = |acquire| Sample {
++            cpu_update: 1.0,
++            cpu_stream: 0.1,
++            cpu_hud: 1.0,
++            cpu_draw: 2.0,
++            acquire,
++            submit_present: 0.1,
++            pending: true,
++            submitted: true,
++        };
++        let ctx = || Context {
++            label: "teste".into(),
++            size_hz: (1280, 720, Some(144000)),
++        };
++        p.add(Phase::Stationary, 12.0, s(1.0), ctx);
++        p.add(Phase::Stationary, 5.55, s(1.3), ctx);
++        p.add(Phase::Traverse, 7.0, s(2.5), ctx);
++        p.add(Phase::Traverse, 5.56, s(2.6), ctx);
++        assert_eq!(p.samples.len(), 2);
++        assert_eq!((p.samples[0].1, p.samples[0].2.acquire), (5.55, 1.0));
++        assert_eq!((p.samples[1].1, p.samples[1].2.acquire), (5.56, 2.5));
++        let mut buf = vec![];
++        p.report(true, &mut buf).unwrap();
++        assert!(String::from_utf8(buf).unwrap().contains(
++            "# Traverse; redraw; n=1; p50=5.560; p95=5.560; p99=5.560; max=5.560; acima_5_56=1"
++        ));
++    }
++}
+--- a/src/render/shell_ui.rs
++++ b/src/render/shell_ui.rs
+@@ -1165,3 +1165,41 @@
+         }
+     }
+ }
++
++#[cfg(test)]
++mod qa_apresentacao_app {
++    use super::*;
++    use crate::acer_qa::{self, Phase};
++
++    #[test]
++    fn qa_abre_no_menu_e_percorre_mesma_rota_nos_dois_modos() {
++        let arena=std::env::temp_dir().join(format!("techcraft-qa-acer-{}",std::process::id()));
++        std::fs::create_dir(&arena).unwrap();
++        let entry=crate::shell::create_world_entry(&arena,acer_qa::NAME,acer_qa::SEED,GameMode::Creative.name()).unwrap();
++        let pos=Vec3::new(acer_qa::route_x(0.0),acer_qa::altitude() as f32,acer_qa::START[1] as f32+0.5);
++        let mut state=SurvivalState::new();
++        state.mode=GameMode::Creative;
++        let save=crate::save::PlayerSave::new(pos,-std::f32::consts::FRAC_PI_2,-0.42,pos,state);
++        crate::save::save_game(&World::new(acer_qa::SEED),&save,&HashMap::new(),&entry.save_path).unwrap();
++        let run=|mode| {
++            let mut app=App::build(AudioEngine::silent_for_test);
++            app.present_probe=Some(super::super::present_probe::Probe::new(mode));
++            let now=Instant::now();
++            assert_eq!(app.step_acer_route(now),None,"não move jogador no título");
++            app.open_world(entry.clone());
++            assert_eq!(app.screen,ShellScreen::Playing);
++            let mut out=vec![];
++            for (offset,phase) in [(0.0,Phase::Warmup),(10.0,Phase::Stationary),(17.5,Phase::Traverse),(29.5,Phase::Traverse),(30.0,Phase::End)] {
++                assert_eq!(app.step_acer_route(now+std::time::Duration::from_secs_f32(offset)),Some(phase));
++                assert_eq!(app.player.pos.x,acer_qa::route_x(offset));
++                assert_eq!(app.player.pos.z,pos.z);
++                assert!(app.player.flying);
++                out.push(app.player.pos);
++            }
++            out
++        };
++        use super::super::present_probe::Mode;
++        assert_eq!(run(Mode::Normal),run(Mode::Alternativo));
++        std::fs::remove_dir_all(arena).unwrap();
++    }
++}
+--- a/src/ambience.rs
++++ b/src/ambience.rs
+@@ -1070,33 +1070,50 @@
+             }
+         }
+         type Conjunto<T> = HashSet<T, std::hash::BuildHasherDefault<HashRapido>>;
+-        // Posição sensível -> índice da âncora que ela mata.
+-        let mut sensiveis: std::collections::HashMap<[i32; 3], usize,
+-            std::hash::BuildHasherDefault<HashRapido>> =
+-            std::collections::HashMap::with_capacity_and_hasher(copas.len() * 2, Default::default());
+-        for (i, ancora) in copas.iter().enumerate() {
+-            sensiveis.insert(*ancora, i);
+-            sensiveis.insert([ancora[0], ancora[1] - 1, ancora[2]], i);
++        // A maior parte das edições globais está fora deste volume.
++        // Marcar a chave, não um índice, invalida âncoras sobrepostas.
++        #[derive(PartialEq, Eq)]
++        struct Posicao([i32; 3]);
++        impl std::hash::Hash for Posicao {
++            fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
++                let [x, y, z] = self.0.map(|v| v as u32 as u64);
++                h.write_u64(x.wrapping_mul(0xD6E8_FEB8_6659_FD93)
++                    ^ y.wrapping_mul(0xA076_1D64_78BD_642F)
++                    ^ z.wrapping_mul(0xE703_7ED1_A0B4_28DB));
++            }
++        }
++        let mut sensiveis =
++            std::collections::HashMap::<Posicao, bool, std::hash::BuildHasherDefault<HashRapido>>
++                ::with_capacity_and_hasher(copas.len() * 2, Default::default());
++        let mut min = [i32::MAX; 3];
++        let mut max = [i32::MIN; 3];
++        for &[x, y, z] in copas.iter() {
++            let abaixo = y.saturating_sub(1);
++            sensiveis.insert(Posicao([x, y, z]), true);
++            sensiveis.insert(Posicao([x, abaixo, z]), true);
++            min = [min[0].min(x), min[1].min(abaixo), min[2].min(z)];
++            max = [max[0].max(x), max[1].max(y), max[2].max(z)];
++        }
++        let [x0, y0, z0] = min;
++        let [x1, y1, z1] = max;
++        for &[x, y, z] in edicoes {
++            if x >= x0 && x <= x1 && y >= y0 && y <= y1 && z >= z0 && z <= z1 {
++                if let Some(viva) = sensiveis.get_mut(&Posicao([x, y, z])) {
++                    *viva = false;
++                }
++            }
+         }
+         let chunks: Conjunto<[i32; 2]> = descarregados.iter().copied().collect();
+-        let mut morta = vec![false; copas.len()];
+-        for e in edicoes {
+-            if let Some(&i) = sensiveis.get(e) {
+-                morta[i] = true;
+-            }
+-        }
+-        let mut i = 0;
+-        copas.retain(|ancora| {
+-            let viva = !morta[i]
+-                && !chunks.contains(&[ancora[0].div_euclid(16), ancora[2].div_euclid(16)]);
+-            i += 1;
+-            viva
++        copas.retain(|&[x, y, z]| {
++            sensiveis.get(&Posicao([x, y, z])) == Some(&true)
++                && sensiveis.get(&Posicao([x, y.saturating_sub(1), z])) == Some(&true)
++                && (chunks.is_empty() || !chunks.contains(&[x.div_euclid(16), z.div_euclid(16)]))
+         });
+         return;
+     }
+     copas.retain(|ancora| {
+         let editada = edicoes.iter().any(|e| {
+-            *e == *ancora || *e == [ancora[0], ancora[1] - 1, ancora[2]]
++            *e == *ancora || *e == [ancora[0], ancora[1].saturating_sub(1), ancora[2]]
+         });
+         let descarregada = descarregados
+             .iter()
+@@ -2066,6 +2083,30 @@
+     }
+ 
+     #[test]
++    fn lote_grande_equivale_a_direto_com_ancoras_compartilhadas() {
++        for seed in 0..64 {
++            let mut estado = seed + 1u64;
++            let mut pick = |spread: i32| {
++                estado = estado.wrapping_mul(6364136223846793005).wrapping_add(1);
++                ((estado >> 32) % spread as u64) as i32 - spread / 2
++            };
++            let mut copas = vec![[-1, 120, -2], [-1, 121, -2], [-1, 120, -2]];
++            copas.extend((0..289).map(|_| [pick(64), 120 + pick(4), pick(64)]));
++            let mut edicoes = vec![[-1, 120, -2]];
++            edicoes.extend((0..128).map(|_| [pick(64), 120 + pick(5), pick(64)]));
++            let chunks = [[-2, 0], [1, -1]];
++            let mut esperado = copas.clone();
++            esperado.retain(|&[x, y, z]| {
++                !edicoes.contains(&[x, y, z])
++                    && !edicoes.contains(&[x, y - 1, z])
++                    && !chunks.contains(&[x.div_euclid(16), z.div_euclid(16)])
++            });
++            super::invalidar_copas(&mut copas, &edicoes, &chunks);
++            assert_eq!(copas, esperado, "seed {seed}");
++        }
++    }
++
++    #[test]
+     fn invalidar_copas_custo_linear_no_pior_caso() {
+         // Pior caso real: 289 copas (grade 17x17) x 16384 edições
+         // (teto do registro). O caminho hash tem de acertar o
+--- /dev/null
++++ b/examples/dot_qa_apresentacao_acer.rs
+@@ -0,0 +1,82 @@
++use jogo_voxel::{
++    acer_qa::{self, NAME, SEED, START},
++    block::AIR,
++    chunk::ChunkPos,
++    generation::generate_chunk,
++    math::Vec3,
++    save::{game_from_bytes, game_to_bytes, PlayerSave},
++    shell::{create_world_entry, list_worlds, Settings},
++    survival::{GameMode, SurvivalState},
++    world::World,
++};
++use std::{collections::HashMap, fs, path::PathBuf};
++fn main() -> Result<(), Box<dyn std::error::Error>> {
++    let mut args = std::env::args_os().skip(1);
++    let out = PathBuf::from(
++        args.next()
++            .ok_or("use dot_qa_apresentacao_acer <pasta-nova>")?,
++    );
++    if args.next().is_some() {
++        return Err("informe somente uma pasta nova".into());
++    }
++    fs::create_dir(&out)?;
++    let y = acer_qa::altitude();
++    let z = START[1];
++    let mut active = None;
++    let mut checked = 0;
++    for x in START[0]..=acer_qa::route_x(acer_qa::END) as i32 {
++        let p = ChunkPos::from_world(x, z);
++        if active.as_ref().is_none_or(|(q, _)| *q != p) {
++            active = Some((p, generate_chunk(SEED, p)));
++            checked += 1;
++        }
++        for yy in y - 1..=y + 2 {
++            assert_eq!(
++                active
++                    .as_ref()
++                    .unwrap()
++                    .1
++                    .get(x.rem_euclid(16), yy, z.rem_euclid(16)),
++                AIR,
++                "rota cruza um bloco em {x} {yy} {z}"
++            );
++        }
++    }
++    let w = World::new(SEED);
++    let mut state = SurvivalState::new();
++    state.mode = GameMode::Creative;
++    let pos = Vec3::new(acer_qa::route_x(0.0), y as f32, z as f32 + 0.5);
++    let player = PlayerSave::new(pos, -std::f32::consts::FRAC_PI_2, -0.42, pos, state);
++    let bytes = game_to_bytes(&w, Some(&player), &HashMap::new());
++    let mut models = Vec::new();
++    for mode in ["normal", "alternativo"] {
++        let root = out.join(format!("modelo-{mode}"));
++        fs::create_dir(&root)?;
++        let worlds = root.join("mundos");
++        let entry = create_world_entry(&worlds, NAME, SEED, GameMode::Creative.name())?;
++        let conf = root.join("configuracoes.cfg");
++        Settings {
++            fullscreen: false,
++            ..Settings::default()
++        }
++        .save(&conf);
++        fs::write(&entry.save_path, &bytes)?;
++        let list = list_worlds(&worlds);
++        assert_eq!(list.len(), 1);
++        assert_eq!(list[0].seed, Some(SEED));
++        assert_eq!(list[0].name, NAME);
++        let settings = Settings::load(&conf);
++        assert_eq!(settings.radius, 6);
++        assert_eq!(settings.preset.settings().shadow_resolution, 1280);
++        let file = fs::read(&entry.save_path)?;
++        let save = game_from_bytes(&file)?;
++        assert_eq!(save.base_seed, SEED);
++        let p = save.player.ok_or("falta jogador no save")?;
++        assert_eq!(p.pos, pos);
++        assert_eq!(p.survival.mode, GameMode::Creative);
++        models.push([file, fs::read(entry.dir.join("meta.cfg"))?, fs::read(conf)?]);
++    }
++    assert_eq!(models[0], models[1]);
++    println!("Modelos A/B idênticos e reabertos, {} B; {checked} chunks livres, X{}→{} Y{} Z{} (altura exibida), Bonito 6/1280.",bytes.len(),pos.x,acer_qa::route_x(acer_qa::END),y-64,pos.z);
++    Ok(())
++}
+--- /dev/null
++++ b/qa/apresentacao/Iniciar-1-modo-normal.cmd
+@@ -0,0 +1,3 @@
++@echo off
++call "%~dp0Medir-Acer.cmd" normal
++exit /b %errorlevel%
+--- /dev/null
++++ b/qa/apresentacao/Iniciar-2-modo-alternativo.cmd
+@@ -0,0 +1,3 @@
++@echo off
++call "%~dp0Medir-Acer.cmd" alternativo
++exit /b %errorlevel%
+--- /dev/null
++++ b/qa/apresentacao/Medir-Acer.cmd
+@@ -0,0 +1,35 @@
++@echo off
++setlocal EnableExtensions DisableDelayedExpansion
++if /I "%~1"=="normal" goto modo_ok
++if /I "%~1"=="alternativo" goto modo_ok
++exit /b 2
++:modo_ok
++set "kit=%~dp0"
++if not exist "%kit%bin\TechCraft.exe" goto incompleto
++if not exist "%kit%modelo-%~1\configuracoes.cfg" goto incompleto
++if not exist "%kit%resultados" mkdir "%kit%resultados" || exit /b 3
++set "execucao=%kit%resultados\%~1-%RANDOM%-%RANDOM%"
++mkdir "%execucao%" || exit /b 3
++xcopy "%kit%modelo-%~1\*" "%execucao%" /E /I /Q /Y >nul
++if errorlevel 1 goto incompleto
++pushd "%execucao%" || exit /b 3
++set "TECHCRAFT_UPDATE_URL=off"
++set "TECHCRAFT_MEDIR_SNAPSHOT="
++set "TECHCRAFT_SNAPSHOT_ANTIGO="
++set "TECHCRAFT_MALHA_LUZ_ANTIGA="
++set "TECHCRAFT_MEDIR_APRESENTACAO=%~1"
++echo Entre em QA desempenho Acer e aguarde 30 segundos sem trocar de janela.
++start "" /wait "%kit%bin\TechCraft.exe"
++set "jogo_status=%errorlevel%"
++if exist "medicao-apresentacao.csv" (
++    echo Resultado: "%execucao%\medicao-apresentacao.csv"
++) else (
++    echo Nenhuma captura: "%execucao%\jogo.log".
++)
++popd
++pause
++exit /b %jogo_status%
++:incompleto
++echo Kit de QA incompleto. Extraia a pasta inteira.
++pause
++exit /b 4
+--- /dev/null
++++ b/qa/apresentacao/Preparar-Prev-Acer.ps1
+@@ -0,0 +1,25 @@
++param([Parameter(Mandatory=$true)][string]$Exe,[Parameter(Mandatory=$true)][string]$Modelos,[Parameter(Mandatory=$true)][string]$Saida)
++Set-StrictMode -Version Latest
++$ErrorActionPreference = 'Stop'
++$origem=(Resolve-Path -LiteralPath $Modelos).Path
++$pe=(Resolve-Path -LiteralPath $Exe).Path
++if ([IO.Path]::GetExtension($pe) -ne '.exe' -or (Test-Path -LiteralPath $Saida)) {throw 'Use um executável Windows e um staging novo.'}
++$nomes=@('configuracoes.cfg','mundos/qa-desempenho-acer/meta.cfg','mundos/qa-desempenho-acer/mundo.dvxl')
++foreach ($p in $nomes) {
++  $a=Get-FileHash -LiteralPath (Join-Path (Join-Path $origem 'modelo-normal') $p)
++  $b=Get-FileHash -LiteralPath (Join-Path (Join-Path $origem 'modelo-alternativo') $p)
++  if ($a.Hash -ne $b.Hash) {throw "Modelos diferentes: $p"}
++}
++$saidaPath=(New-Item -ItemType Directory -Path $Saida).FullName
++$bin=(New-Item -ItemType Directory -Path (Join-Path $saidaPath 'bin')).FullName
++Copy-Item -LiteralPath $pe -Destination (Join-Path $bin 'TechCraft.exe')
++foreach ($modo in @('modelo-normal','modelo-alternativo')) {
++  foreach ($p in $nomes) {
++    $target=Join-Path (Join-Path $saidaPath $modo) $p
++    [void](New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force)
++    Copy-Item -LiteralPath (Join-Path (Join-Path $origem $modo) $p) -Destination $target
++  }
++}
++foreach ($p in @('Iniciar-1-modo-normal.cmd','Iniciar-2-modo-alternativo.cmd','Medir-Acer.cmd','Teste-Acer.md')) {
++  Copy-Item -LiteralPath (Join-Path $PSScriptRoot $p) -Destination $saidaPath
++}
+--- /dev/null
++++ b/qa/apresentacao/Teste-Acer.md
+@@ -0,0 +1,9 @@
++# Comparação da cadência no Acer
++Extraia o ZIP todo. Abra o modo normal, entre em QA desempenho Acer e espere
++30 s sem trocar de janela ou mexer no mouse/teclado. Feche o jogo ao concluir.
++Repita no modo alternativo. O launcher cria pastas próprias em resultados:
++guarde os dois CSVs medicao-apresentacao.csv. Atualizador desligado.
++Mantenha janela 1280×720, Bonito 6/1280 e o mesmo monitor/configuração.
++O modo alternativo usa Immediate ou Mailbox, quando suportado; fallback
++não é A/B. Os CSVs medem intervalos e esperas de CPU, não o FPS efetivamente
++exibido nem o tempo isolado da GPU.
