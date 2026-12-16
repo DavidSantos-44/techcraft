@@ -1,0 +1,55 @@
+name: Validar paredes de aquífero geradas e salvamento no Windows
+on:
+  push:
+    branches: ['dot/valida-save-gerado-151-win']
+    paths: ['.github/workflows/validar-save-gerado-151.yml']
+permissions:
+  contents: read
+jobs:
+  save-costura:
+    if: github.repository == 'DavidSantos-44/techcraft'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Preservar LF do patch e do checkout
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Conferir pai e aplicar patch isolado, sem alterar fonte da prévia
+        run: |
+          $parent = (git log -1 --format='%P').Trim()
+          if ($parent -cne '5448bf8c308a83098a6f96dc736e1658811c806c') { throw "Pai inesperado: $parent" }
+          $path = 'qa-trabalho/agua/salvar-costura-sobre151.patch'
+          $sha = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($sha -cne 'e1867514e770b37de9b3006a622496dd5d6aa7a5f868d19e2d8832610908c2b2') { throw "Patch inesperado: $sha" }
+          git apply --check --directory=jogo $path
+          if ($LASTEXITCODE -ne 0) { throw 'A correção não aplica sobre a #151.' }
+          git apply --directory=jogo $path
+          if ($LASTEXITCODE -ne 0) { throw 'Aplicação falhou.' }
+          rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Exercitar salvar e reabrir pelo jogo, inclusive edição ainda sem tick
+        working-directory: jogo
+        env:
+          TECHCRAFT_UPDATE_URL: "off"
+        run: cargo +stable test --locked --release --features render,audio --lib dot_aquifero_ -- --nocapture --test-threads=1
+      - name: Exercitar compatibilidade de portas, baús, comparador e fluidos
+        working-directory: jogo
+        run: cargo +stable test --locked --release --test agua_vanilla --test dot_fluido_reabertura_interior --test dot_fluido_fronteira_orfao --test casca --test dot_drops_save --test dot_bau_versao --test dot_comparador_versao --test dot_porta_redstone -- --test-threads=1
+      - name: Exercitar carga dos aquíferos e conexão da cascata
+        working-directory: jogo
+        env:
+          JAVA_WATER_VERIFY: "1"
+        run: |
+          cargo +stable run --locked --release --example dot_cascata_conexao
+          if ($LASTEXITCODE -ne 0) { throw 'Conexão da cascata não confere.' }
+          cargo +stable run --locked --release --example dot_aquifero_stream_gate
