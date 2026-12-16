@@ -1,0 +1,526 @@
+--- a/src/fluid.rs
++++ b/src/fluid.rs
+@@ -62,6 +62,28 @@
+     /// não houve edições/carga/saída desde o grupo anterior.
+     can_skip_mesh: bool,
+     phase2_draft: (Vec<u8>, Vec<u8>),
++}
++
++/// Edição explícita feita numa borda enquanto o outro lado estava frio.
++/// Não registra água gerada, malhas, nem notificações de carga.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub(crate) struct ColdEdgeEdit {
++    pub pos: IVec3,
++    pub target: ChunkPos,
++}
++pub(crate) const COLD_EDGE_LIMIT: usize = u16::MAX as usize;
++impl ColdEdgeEdit {
++    pub(crate) fn key(self) -> (i32,i32,i32,i32,i32) {
++        (self.target.x,self.target.z,self.pos.x,self.pos.y,self.pos.z)
++    }
++    pub(crate) fn valid(self) -> bool {
++        let p = self.pos;
++        let here = ChunkPos::from_world(p.x,p.z);
++        (0..WORLD_HEIGHT).contains(&p.y) && self.target != here && DIRS4.iter().any(|d| {
++            p.x.checked_add(d.x).zip(p.z.checked_add(d.z))
++                .is_some_and(|(x,z)| ChunkPos::from_world(x,z) == self.target)
++        })
++    }
+ }
+ 
+ #[derive(Default)]
+@@ -304,14 +326,48 @@
+     }
+ 
+     fn remember_cold_edge_edit(&mut self, world: &World, pos: IVec3) {
++        let here = ChunkPos::from_world(pos.x,pos.z);
++        if !world.chunk(here).is_some_and(|chunk|chunk.edited) { return; }
+         for side in DIRS4 {
+             let q = pos + side;
+-            let here = ChunkPos::from_world(pos.x,pos.z);
+             let there = ChunkPos::from_world(q.x,q.z);
+             if there != here && !world.contains_chunk(there) {
+                 self.awaiting_edge_edits.entry(there).or_default().insert((pos.x,pos.y,pos.z));
+             }
+         }
++    }
++
++    /// Copia só avisos ainda pendentes, inclusive a edição feita no
++    /// último frame que ainda não consumiu seu primeiro tick.
++    pub(crate) fn archive_cold_edits(&self, world: &mut World) -> bool {
++        let mut records: Vec<_> = self.awaiting_edge_edits.iter().flat_map(|(&target, cells)| {
++            cells.iter().map(move |&(x,y,z)| ColdEdgeEdit {target,pos:IVec3::new(x,y,z)})
++        }).collect();
++        for &p in &self.explicit_edge_edits {
++            let here=ChunkPos::from_world(p.x,p.z);
++            if !world.chunk(here).is_some_and(|chunk|chunk.edited) { continue; }
++            for d in DIRS4 {
++                if let Some((x,z)) = p.x.checked_add(d.x).zip(p.z.checked_add(d.z)) {
++                    let target=ChunkPos::from_world(x,z);
++                    if target!=here && !world.contains_chunk(target) {
++                        records.push(ColdEdgeEdit {pos:p,target});
++                    }
++                }
++            }
++        }
++        records.sort_unstable_by_key(|r|r.key());
++        records.dedup();
++        world.set_cold_edge_records(records)
++    }
++
++    pub(crate) fn restore_cold_edits(&mut self, world: &World) {
++        let mut ready=std::collections::BTreeSet::new();
++        for &row in world.cold_edge_records() {
++            let p=row.pos;
++            self.awaiting_edge_edits.entry(row.target).or_default().insert((p.x,p.y,p.z));
++            if world.contains_chunk(row.target) { ready.insert((row.target.x,row.target.z)); }
++        }
++        for (x,z) in ready { self.replay_edge_edits(world,ChunkPos::new(x,z)); }
+     }
+ 
+     fn replay_edge_edits(&mut self, world: &World, ready: ChunkPos) {
+@@ -1435,3 +1491,134 @@
+         assert!(crate::block::is_water(wet.get_block(q)));
+     }
+ }
++
++#[cfg(test)]
++mod dot_aquifero_reabre_costura_audit {
++    use super::*;
++    use crate::{block::STONE, chunk::Chunk, save::{world_to_bytes, world_from_bytes}};
++    #[test]
++    fn paredes_dos_aquiferos_gerados_mesmo_tick_ao_reabrir() {
++        use crate::generation::generate_chunk;
++        let cases = [(0_u64, 10, 3), (91, 16, 3)];
++        let mut witnessed = 0;
++        for (seed, cx, cz) in cases {
++            let center = ChunkPos::new(cx,cz);
++            let mut chunks = std::collections::HashMap::new();
++            for dz in -1..=1 {
++                for dx in -1..=1 {
++                    let p = center.offset(dx,dz);
++                    chunks.insert(p, generate_chunk(seed,p));
++                }
++            }
++            let mut verified = false;
++            'scene: for (dx,dz,side) in [(-1,0,0),(1,0,1),(0,-1,2),(0,1,3)] {
++                let ps = center;
++                let pt = ps.offset(dx,dz);
++                let source=&chunks[&ps];
++                let target=&chunks[&pt];
++                for t in 2..14 {
++                    let (sx,sz,tx,tz) = match side {
++                        0=>(0,t,15,t),1=>(15,t,0,t),2=>(t,0,t,15),_=>(t,15,t,0),
++                    };
++                    for y in 16..48 {
++                        if !source.generated_aquifer_border(sx,y,sz)
++                            || source.get(sx,y,sz)!=WATER
++                            || target.get(tx,y,tz)==BlockId::AIR
++                            || crate::block::is_fluid(target.get(tx,y,tz))
++                        { continue; }
++                        let (tx0,tz0)=pt.origin();
++                        let opened = IVec3::new(tx0+tx,y,tz0+tz);
++                        let replay = |edit:bool,reopen:bool| {
++                            let mut w = World::new(seed);
++                            w.insert_chunk(target.clone());
++                            let mut f = FluidSystem::new();
++                            if edit {
++                                w.set_block_quiet(opened,BlockId::AIR);
++                                f.notify(opened);
++                            }
++                            for _ in 0..10 { f.tick(&mut w,0.05); }
++                            if reopen {
++                                assert!(f.archive_cold_edits(&mut w));
++                                w=world_from_bytes(&world_to_bytes(&w)).unwrap();
++                                if !edit { w.insert_chunk(target.clone()); }
++                                f=FluidSystem::new();
++                                f.restore_cold_edits(&w);
++                            }
++                            w.insert_chunk(source.clone());
++                            f.notify_chunk_border(&w,ps);
++                            (1..=25).find(|_| {
++                                f.tick(&mut w,0.05);
++                                crate::block::is_water(w.get_block(opened))
++                            })
++                        };
++                        // Compara pontos onde a rota abre nesta versão no
++                        // mapa real. Outra descida pode ser a mais próxima.
++                        let continuous=replay(true,false);
++                        if continuous==Some(6) && replay(false,false).is_none() {
++                            assert_eq!(replay(true,true),continuous,"seed={seed}, {opened:?}");
++                            assert_eq!(replay(false,true),None);
++                            eprintln!("seed {seed}: abertura real {opened:?}, tick 6 antes/depois de salvar");
++                            verified=true;
++                            break 'scene;
++                        }
++                    }
++                }
++            }
++            if verified { witnessed+=1; }
++        }
++        assert_eq!(witnessed,cases.len(),"faltou uma parede causal em chunks reais");
++    }
++
++    #[test]
++    fn abrir_saida_e_salvar_antes_do_chunk_fonte_carregar() {
++        fn run(edit: bool, reopen: bool) -> (Option<usize>, bool) {
++            let source = IVec3::new(15,24,7);
++            let outlet = source + IVec3::new(1,0,0);
++            let mut w = World::new(7);
++            let mut dry_chunk = Chunk::new(ChunkPos::new(1,0));
++            let mut wet_chunk = Chunk::new(ChunkPos::new(0,0));
++            for z in 6..=8 {
++                for x in 13..=15 { wet_chunk.set(x,23,z,STONE); wet_chunk.set(x,24,z,STONE); }
++                for x in 0..=2 { dry_chunk.set(x,23,z,STONE); }
++            }
++            dry_chunk.set(0,24,7,if edit { STONE } else { BlockId::AIR });
++            wet_chunk.set(15,24,7,WATER);
++            wet_chunk.mark_generated_aquifer(15,24,7);
++            w.insert_chunk(dry_chunk.clone());
++            let mut f = FluidSystem::new();
++            if edit {
++                assert_eq!(w.set_block_quiet(outlet, BlockId::AIR), STONE);
++                f.notify(outlet);
++            }
++            for _ in 0..10 { assert!(f.tick(&mut w, 0.05).is_empty()); }
++            if reopen {
++                assert!(f.archive_cold_edits(&mut w));
++                let save = world_to_bytes(&w);
++                w = world_from_bytes(&save).expect("save válido");
++                if !edit { w.insert_chunk(dry_chunk); }
++                assert!(w.is_resident(outlet));
++                assert_eq!(w.get_block(outlet),BlockId::AIR);
++                f = FluidSystem::new();
++                f.restore_cold_edits(&w);
++                f.notify_reopened_chunk_interior(&w,ChunkPos::new(1,0));
++            }
++            w.insert_chunk(wet_chunk);
++            f.notify_chunk_border(&w,ChunkPos::new(0,0));
++            let mut first = None;
++            for tick in 1..=60 {
++                let changes = f.tick(&mut w,0.05);
++                if changes.contains(&outlet) && crate::block::is_water(w.get_block(outlet)) {
++                    first.get_or_insert(tick);
++                }
++            }
++            (first,w.get_block(source)==WATER)
++        }
++        assert_eq!(run(false,false),(None,true));
++        assert_eq!(run(false,true),(None,true));
++        let kept_open = run(true,false);
++        let reopened = run(true,true);
++        eprintln!("saída editada: sessão contínua={kept_open:?} depois de reabrir={reopened:?}");
++        assert_eq!(kept_open,(Some(6),true));
++        assert_eq!(reopened,kept_open,"o aviso de uma abertura real se perdeu ao reabrir o mundo");
++    }
++}
+--- a/src/world.rs
++++ b/src/world.rs
+@@ -45,6 +45,7 @@
+     cod_archive: Vec<crate::cod::CodRecord>,
+     campfire_archive: Vec<crate::campfire::CampfireRecord>,
+     falling_archive: Vec<crate::falling_blocks::FallRecord>,
++    cold_edge_records: Vec<crate::fluid::ColdEdgeEdit>,
+     // Revisões dos relights externos à fila de fluido. Uma ausência
+     // tem None; reinserir nunca reutiliza a revisão do chunk anterior.
+     external_light_revisions: HashMap<ChunkPos, u64>,
+@@ -75,11 +76,23 @@
+             cod_archive: Vec::new(),
+             campfire_archive: Vec::new(),
+             falling_archive: Vec::new(),
++            cold_edge_records: Vec::new(),
+             external_light_revisions: HashMap::new(),
+             next_light_revision: 0,
+             mudancas: Vec::new(),
+             mudancas_estouraram: false,
+         }
++    }
++
++    pub(crate) fn cold_edge_records(&self) -> &[crate::fluid::ColdEdgeEdit] { &self.cold_edge_records }
++
++    pub(crate) fn set_cold_edge_records(&mut self, records: Vec<crate::fluid::ColdEdgeEdit>) -> bool {
++        if records.len() > crate::fluid::COLD_EDGE_LIMIT
++            || records.windows(2).any(|w| w[0].key() >= w[1].key())
++            || records.iter().any(|r| !r.valid() || self.chunk(ChunkPos::from_world(r.pos.x,r.pos.z)).is_none_or(|c|!c.edited))
++        { return false; }
++        self.cold_edge_records = records;
++        true
+     }
+ 
+     pub fn falling_records(&self)->&[crate::falling_blocks::FallRecord] {&self.falling_archive}
+--- a/src/save.rs
++++ b/src/save.rs
+@@ -198,7 +198,9 @@
+ /// Placa de pressão nova em chunk editado; o contato não é persistido.
+ pub const SAVE_VERSION_STONE_PLATE: u32 = 28;
+ pub const SAVE_VERSION_POWERED_DOOR: u32 = 29;
+-const MAX_SAVE_VERSION: u32 = SAVE_VERSION_POWERED_DOOR;
++/// Avisos pendentes de edição numa costura de água.
++pub const SAVE_VERSION_COLD_EDGE: u32 = 30;
++const MAX_SAVE_VERSION: u32 = SAVE_VERSION_COLD_EDGE;
+ const SAVE_FEATURE_CHEST_POSE: u8 = 1;
+ const SAVE_FEATURE_COMPARATOR: u8 = 2;
+ const SAVE_FEATURE_SMOKER: u8 = 4;
+@@ -713,6 +715,10 @@
+         version = SAVE_VERSION_CHEST_POSE;
+         out[4..8].copy_from_slice(&version.to_le_bytes());
+     }
++    if !world.cold_edge_records().is_empty() || others.iter().any(|(w,_)| !w.cold_edge_records().is_empty()) {
++        version = SAVE_VERSION_COLD_EDGE;
++        out[4..8].copy_from_slice(&version.to_le_bytes());
++    }
+     // Clima global (v13): tipo, segundos restantes e estado do RNG.
+     out.push(weather.kind.id());
+     out.extend_from_slice(&weather.remaining.to_le_bytes());
+@@ -734,6 +740,9 @@
+     write_ground_archives(&mut out, CAMPFIRE_ARCHIVES, world, others, World::campfire_records, write_campfire);
+     write_ground_archives(&mut out, COD_ARCHIVES, world, others, World::cod_records, write_cod);
+     write_ground_archives(&mut out, FALL_ARCHIVES, world, others, World::falling_records, write_fall);
++    write_ground_archives(&mut out, COLD_EDGES, world, others, World::cold_edge_records, |out,row| {
++        for n in [row.pos.x,row.pos.y,row.pos.z,row.target.x,row.target.z] { out.extend_from_slice(&n.to_le_bytes()); }
++    });
+     if let Some(w) = river_world { write_river_surface(&mut out,w); }
+     if let Some(stack) = offhand {
+         out.extend_from_slice(OFFHAND_ARCHIVE);
+@@ -751,6 +760,7 @@
+ const FARM_ARCHIVES: &[u8;4] = b"FAC1";
+ const COD_ARCHIVES: &[u8;4] = b"COD1";
+ const FALL_ARCHIVES: &[u8;4] = b"FAL1";
++const COLD_EDGES: &[u8;4] = b"WED1";
+ const CAMPFIRE_ARCHIVES: &[u8;4] = b"CFI1";
+ const CAMPFIRE_MIN:usize = 13 + 6 + SLOT_MIN_BYTES;
+ const CAMPFIRE_MAX:usize = 13 + crate::campfire::SLOTS * (6 + SLOT_MAX_BYTES);
+@@ -2097,6 +2107,7 @@
+     if version >= SAVE_VERSION {
+         let (mut drops, mut orbs, mut boats, mut carts, mut horses, mut offhand, mut fires, mut cod, mut river_surface) = (false, false, false, false, false, false, false, false, false);
+         let mut falling=false;
++        let mut cold_edges=false;
+         loop {
+             let tail = &body[r.at..];
+             if tail.is_empty() {
+@@ -2130,6 +2141,19 @@
+                 if version < SAVE_VERSION_FALLING || falling { return Err(SaveError::CorruptChunk); }
+                 read_fall_archives(&mut r,&mut world,&mut others)?;
+                 falling=true;
++            } else if tail.starts_with(COLD_EDGES) {
++                if version < SAVE_VERSION_COLD_EDGE || cold_edges { return Err(SaveError::CorruptChunk); }
++                read_ground_archives(&mut r,&mut world,&mut others,crate::fluid::COLD_EDGE_LIMIT,20,20,|payload,n,dest| {
++                    let mut records=Vec::with_capacity(n);
++                    for _ in 0..n {
++                        records.push(crate::fluid::ColdEdgeEdit {
++                            pos:IVec3::new(payload.i32()?,payload.i32()?,payload.i32()?),
++                            target:ChunkPos::new(payload.i32()?,payload.i32()?),
++                        });
++                    }
++                    if dest.set_cold_edge_records(records) {Ok(())} else {Err(SaveError::CorruptChunk)}
++                })?;
++                cold_edges=true;
+             } else if tail.starts_with(RIVER_SURFACE_TAG) {
+                 if version < SAVE_VERSION_RIVER_SURFACE || river_surface { return Err(SaveError::CorruptChunk); }
+                 let dest=if world.dimension == Dimension::Overworld {&mut world} else {
+@@ -2148,7 +2172,7 @@
+                 || BOAT_ARCHIVES.starts_with(tail) || CART_ARCHIVES.starts_with(tail)
+                 || HORSE_ARCHIVES.starts_with(tail) || OFFHAND_ARCHIVE.starts_with(tail)
+                 || CAMPFIRE_ARCHIVES.starts_with(tail) || COD_ARCHIVES.starts_with(tail)
+-                || RIVER_SURFACE_TAG.starts_with(tail) || FALL_ARCHIVES.starts_with(tail) {
++                || RIVER_SURFACE_TAG.starts_with(tail) || FALL_ARCHIVES.starts_with(tail) || COLD_EDGES.starts_with(tail) {
+                 return Err(SaveError::Truncated);
+             } else if drops || orbs || boats || carts || horses || version >= SAVE_VERSION_OFFHAND {
+                 return Err(SaveError::CorruptChunk);
+@@ -2162,7 +2186,7 @@
+             || (version == SAVE_VERSION_HORSE && !horses) || (version == SAVE_VERSION_CAMPFIRE && !fires)
+             || (version == SAVE_VERSION_COD && !cod)
+             || (version == SAVE_VERSION_RIVER_SURFACE && !river_surface)
+-            || (version == SAVE_VERSION_FALLING && !falling) {
++            || (version == SAVE_VERSION_FALLING && !falling) || (version == SAVE_VERSION_COLD_EDGE && !cold_edges) {
+             return Err(SaveError::Truncated);
+         }
+     }
+@@ -2172,7 +2196,8 @@
+     if version == SAVE_VERSION_CHEST_POSE && chunk_features & SAVE_FEATURE_CHEST_POSE == 0
+         || version == SAVE_VERSION_COMPARATOR && chunk_features & SAVE_FEATURE_COMPARATOR == 0
+         || version == SAVE_VERSION_STONE_PLATE && chunk_features & SAVE_FEATURE_STONE_PLATE == 0
+-        || (version == SAVE_VERSION_POWERED_DOOR) != (chunk_features & SAVE_FEATURE_POWERED_DOOR != 0)
++        || (version == SAVE_VERSION_POWERED_DOOR && chunk_features & SAVE_FEATURE_POWERED_DOOR == 0)
++        || (version < SAVE_VERSION_POWERED_DOOR && chunk_features & SAVE_FEATURE_POWERED_DOOR != 0)
+     {
+         return Err(SaveError::CorruptChunk);
+     }
+@@ -3005,3 +3030,98 @@
+     }
+     Ok(game)
+ }
++
++#[cfg(test)]
++mod dot_aquifero_save_v30 {
++    use super::*;
++    use crate::{block::{AIR,STONE}, fluid::FluidSystem};
++
++    #[test]
++    fn edicao_no_mesmo_frame_e_save_antigo_sem_mudanca_de_bytes() {
++        let p = IVec3::new(16, 24, 7);
++        let mut w = World::new(1);
++        w.set_block_quiet(p,STONE);
++        w.set_block_quiet(p,AIR);
++        let old = world_to_bytes(&w);
++        let mut f = FluidSystem::new();
++        assert!(f.archive_cold_edits(&mut w));
++        assert_eq!(world_to_bytes(&w),old);
++        f.notify(p); // usuário sai antes do tick, mas abriu esta face de verdade
++        assert!(f.archive_cold_edits(&mut w));
++        let saved = world_to_bytes(&w);
++        assert_eq!(u32::from_le_bytes(saved[4..8].try_into().unwrap()), SAVE_VERSION_COLD_EDGE);
++        let reloaded = world_from_bytes(&saved).unwrap();
++        assert_eq!(reloaded.cold_edge_records().len(),1);
++        assert_eq!(reloaded.cold_edge_records()[0].target,ChunkPos::new(0,0));
++        assert_eq!(reloaded.cold_edge_records()[0].pos,p);
++        assert_eq!(world_to_bytes(&reloaded),saved);
++    }
++
++    #[test]
++    fn v30_mantem_porta_energizada_e_dimensao_da_edicao() {
++        let door = IVec3::new(2,54,7);
++        let edge = IVec3::new(16,24,7);
++        let mut normal = World::new(2);
++        normal.set_block_quiet(edge,STONE);
++        normal.set_block_quiet(edge,AIR);
++        let mut infernal = World::new_dimension(2,Dimension::Infernal);
++        let powered = crate::block::door_block_with_power(false,true,2,true);
++        infernal.set_block_quiet(door,powered);
++        let mut f = FluidSystem::new();
++        f.notify(edge);
++        assert!(f.archive_cold_edits(&mut normal));
++        let furnace=HashMap::new(); let chest=HashMap::new(); let buttons=HashMap::new();
++        let enchanting=HashMap::new(); let anvils=HashMap::new();
++        let extras=SaveExtras { furnaces:&furnace, chests:&chest, button_timers:&buttons,
++            enchanting:&enchanting, anvils:&anvils, tech:None, village:None, endgame:None,
++            structures:None, brewing:None, wither:None, beacons:None };
++        let data=game_to_bytes_dimensions(2,&infernal,None,&extras,&[(&normal,&extras)]);
++        assert_eq!(u32::from_le_bytes(data[4..8].try_into().unwrap()), SAVE_VERSION_COLD_EDGE);
++        let loaded=game_from_bytes(&data).unwrap();
++        assert_eq!(loaded.dimension,Dimension::Infernal);
++        assert_eq!(loaded.world.get_block(door),powered);
++        assert!(loaded.world.cold_edge_records().is_empty());
++        let other=loaded.others.iter().find(|x|x.dimension==Dimension::Overworld).unwrap();
++        assert_eq!(other.world.cold_edge_records().len(),1);
++        assert_eq!(other.world.cold_edge_records()[0].pos,edge);
++        if let Some(dir) = std::env::var_os("TECHCRAFT_QA_ARCHIVOS_TEMP") {
++            let dir=std::path::PathBuf::from(dir);
++            let no_journal=world_to_bytes(&infernal);
++            assert_eq!(u32::from_le_bytes(no_journal[4..8].try_into().unwrap()), SAVE_VERSION_POWERED_DOOR);
++            std::fs::write(dir.join("legado-v29.dvxl"),no_journal).unwrap();
++            std::fs::write(dir.join("costura-v30.dvxl"),data).unwrap();
++        }
++    }
++
++    #[test]
++    fn aviso_sem_edicao_de_terreno_nao_cria_arquivo_novo_nem_bloqueia_save() {
++        let mut w=World::new(0);
++        w.insert_chunk(Chunk::new(ChunkPos::new(1,0)));
++        let old=world_to_bytes(&w);
++        let p=IVec3::new(16,24,7);
++        let mut f=FluidSystem::new();
++        f.notify(p);
++        assert!(f.archive_cold_edits(&mut w));
++        f.tick(&mut w,0.05);
++        assert!(f.archive_cold_edits(&mut w));
++        assert_eq!(old,world_to_bytes(&w));
++    }
++
++    #[test]
++    fn rejeita_costura_falsa_antes_de_restaurar_estado() {
++        let mut w = World::new(2);
++        let p = IVec3::new(16, 24, 7);
++        w.set_block_quiet(p,STONE);
++        let mut f = FluidSystem::new();
++        f.notify(p);
++        assert!(f.archive_cold_edits(&mut w));
++        let mut saved = world_to_bytes(&w);
++        let at = saved.windows(4).position(|v| v == COLD_EDGES).unwrap();
++        let target_x = at + 4 + 1 + 1 + 4 + 2 + 12;
++        saved[target_x..target_x+4].copy_from_slice(&9_i32.to_le_bytes());
++        let end = saved.len() - 4;
++        let check = crc32(&saved[..end]);
++        saved[end..].copy_from_slice(&check.to_le_bytes());
++        assert!(matches!(world_from_bytes(&saved),Err(SaveError::CorruptChunk)));
++    }
++}
+--- a/src/render/mod.rs
++++ b/src/render/mod.rs
+@@ -6741,6 +6741,14 @@
+         // A grade e o cursor viram inventário ou drop antes do snapshot;
+         // nenhum item é emprestado ao arquivo de um mundo carregado depois.
+         self.close_ui();
++        if !self.fluids.archive_cold_edits(&mut self.world)
++            || self.inactive.iter_mut().any(|dim| !dim.fluids.archive_cold_edits(&mut dim.world))
++        {
++            self.show_error("NÃO DEU PARA SALVAR",
++                "Não foi possível gravar os avisos de água. O save anterior foi mantido.".into(),
++                ShellScreen::Paused);
++            return false;
++        }
+         let archive_falling=|world:&mut World,state:&crate::falling_blocks::FallingRuntime| {
+             state.saved_records(world).is_some_and(|rows|world.set_falling_records(&rows))
+         };
+@@ -7053,6 +7061,10 @@
+                 self.weather = loaded.weather;
+                 self.lightning_pos = None;
+                 self.fluids = FluidSystem::new();
++                self.fluids.restore_cold_edits(&self.world);
++                for dim in &mut self.inactive {
++                    dim.fluids.restore_cold_edits(&dim.world);
++                }
+                 self.redstone = Redstone::new();
+                 self.stone_plates = crate::pressure_plate::StonePlates::default();
+                 self.stone_plate_acc = 0.0;
+@@ -12640,3 +12652,50 @@
+         assert!(segurou);
+     }
+ }
++
++#[cfg(test)]
++mod dot_aquifero_app_save {
++    use super::*;
++    use crate::block::{AIR, STONE, WATER};
++    use crate::chunk::{Chunk, ChunkPos};
++
++    #[test]
++    fn abrir_a_costura_usar_salvar_do_jogo_e_reabrir() {
++        struct Remove(std::path::PathBuf);
++        impl Drop for Remove {
++            fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
++        }
++        let unique = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
++        let temp = Remove(std::env::temp_dir().join(format!("tc-aquifero-{}-{unique}",std::process::id())));
++        let mut app = App::build(AudioEngine::silent_for_test);
++        app.world = World::new(7);
++        app.base_seed=7;
++        let p=IVec3::new(16,24,7);
++        let source=IVec3::new(15,24,7);
++        let mut aquifer=Chunk::new(ChunkPos::new(0,0));
++        for z in 6..=8 {
++            for x in 13..16 {aquifer.set(x,23,z,STONE);aquifer.set(x,24,z,STONE);}
++            for x in 16..19 {app.world.set_block_quiet(IVec3::new(x,23,z),STONE);}
++        }
++        aquifer.set(15,24,7,WATER);
++        aquifer.mark_generated_aquifer(15,24,7);
++        app.world.set_block_quiet(p,STONE);
++        assert_eq!(app.world.set_block_quiet(p,AIR),STONE);
++        app.fluids.notify(p);
++        app.current_world = Some(crate::shell::create_world_entry(&temp.0,"Testar costura",7,GameMode::Creative.name()).unwrap());
++        let path=app.current_world.as_ref().unwrap().save_path.clone();
++        assert!(app.save_game());
++        assert_eq!(crate::save::load_game(&path).unwrap().world.cold_edge_records().len(),1);
++        app.load_save_from(&path).unwrap();
++        app.world.insert_chunk(aquifer);
++        app.fluids.notify_chunk_border(&app.world,ChunkPos::new(0,0));
++        for tick in 1..=6 {
++            let edits=app.fluids.tick(&mut app.world,0.05);
++            assert_eq!(edits.contains(&p),tick==6);
++        }
++        assert_eq!(app.world.get_block(source),WATER);
++        assert!(crate::block::is_water(app.world.get_block(p)));
++        assert!(app.save_game());
++        assert!(crate::save::load_game(&path).unwrap().world.cold_edge_records().is_empty());
++    }
++}
