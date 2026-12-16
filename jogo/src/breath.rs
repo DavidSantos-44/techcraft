@@ -240,3 +240,50 @@ mod tests {
         assert!(cloud.is_alive());
     }
 }
+
+#[derive(Clone, Debug, Default)]
+pub struct BreathField {
+    clouds: Vec<(DragonBreath, u16)>,
+    elapsed: f32,
+}
+
+impl BreathField {
+    pub fn clouds(&self) -> impl Iterator<Item = &DragonBreath> {
+        self.clouds.iter().map(|(cloud, _)| cloud)
+    }
+
+    pub fn emit(&mut self, source: BreathSource, pos: Vec3) {
+        // Limite contra acúmulo excepcional: o ciclo natural emite bem menos.
+        if self.clouds.len() == 16 { self.clouds.remove(0); }
+        self.clouds.push((DragonBreath::new(source, pos), 0));
+    }
+
+    pub fn stop_perched(&mut self) {
+        for (cloud, _) in &mut self.clouds { cloud.on_flame_phase_end(); }
+        self.clouds.retain(|(cloud, _)| cloud.is_alive());
+    }
+
+    pub fn bottle(&mut self, player: Aabb) -> bool {
+        self.clouds.iter_mut().any(|(cloud, _)| cloud.bottle(player))
+    }
+
+    pub fn tick_player(&mut self, dt: f32, player: Option<Aabb>) -> f32 {
+        if self.clouds.is_empty() {
+            self.elapsed = 0.0;
+            return 0.0;
+        }
+        let mut damage = 0.0;
+        self.elapsed += dt.clamp(0.0, 0.25);
+        while self.elapsed >= 0.05 {
+            self.elapsed -= 0.05;
+            for (cloud, cooldown) in &mut self.clouds {
+                cloud.tick();
+                if let Some(player) = player {
+                    damage += cloud.damage_at(player, cooldown).unwrap_or(0.0);
+                }
+            }
+            self.clouds.retain(|(cloud, _)| cloud.is_alive());
+        }
+        damage
+    }
+}

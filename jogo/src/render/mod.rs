@@ -2742,6 +2742,7 @@ impl App {
         self.audio.play(Sound::Explosion, 0.7);
         self.endgame.boss = None;
         self.endgame.boss_defeated = true;
+        self.endgame.dragon_breath.stop_perched();
         // Chuva de XP em orbes ao redor do centro da ilha/saída.
         self.orbs.extend(crate::endgame::dragon_victory_orbs());
         let _ = death_pos;
@@ -3515,6 +3516,29 @@ impl App {
         }
     }
 
+    fn bottle_dragon_breath(&mut self) -> bool {
+        use crate::item::ITEM_DRAGON_BREATH;
+        if self.world.dimension != Dimension::Final
+            || self.held_stack().map(|s| s.item) != Some(ITEM_GLASS_BOTTLE)
+            || !self.endgame.dragon_breath.bottle(self.player.aabb()) {
+            return false;
+        }
+        let full = ItemStack::new(&self.items, ITEM_DRAGON_BREATH, 1);
+        let slot = self.survival.inventory.selected;
+        if self.survival.mode == GameMode::Survival {
+            self.survival.inventory.consume_from(slot, 1);
+            if self.survival.inventory.slots[slot].is_none() {
+                self.survival.inventory.slots[slot] = Some(full);
+            } else if let Some(left) = self.survival.inventory.add(full, &self.items) {
+                self.drop_stack(left, 0.0);
+            }
+        } else if self.survival.inventory.count_item(ITEM_DRAGON_BREATH) == 0 {
+            let _ = self.survival.inventory.add(full, &self.items);
+        }
+        self.audio.play(Sound::UiClick, 0.75);
+        true
+    }
+
     fn fill_bottle(&mut self, hit: Option<crate::raycast::RayHit>) -> bool {
         use crate::bucket::BucketAction;
         if self.held_stack().map(|st| st.item) != Some(ITEM_GLASS_BOTTLE) {
@@ -3694,6 +3718,7 @@ impl App {
     fn use_right(&mut self, initial_click: bool) {
         let eye = self.player.eye();
         let dir = self.player.look_dir();
+        if initial_click && self.bottle_dragon_breath() { return; }
         if initial_click && (self.use_horse(eye, dir) || self.use_cart(eye, dir) || self.use_boat(eye, dir)) {
             return;
         }
@@ -7671,10 +7696,30 @@ impl App {
         }
         // Chefe da dimensão final: voo/cura/contato/tiro em lógica pura.
         if self.world.dimension == Dimension::Final {
+            // Avança nuvens existentes antes de criar as deste quadro.
+            let body = (targetable && self.settings.difficulty != crate::shell::Difficulty::Peaceful)
+                .then(|| self.player.aabb());
+            let magic = self.endgame.dragon_breath.tick_player(dt, body);
+            if magic > 0.0 {
+                self.survival.damage(magic);
+                self.audio.play(Sound::Hurt, 0.55);
+            }
             self.endgame.ensure_boss();
             if let Some(mut boss) = self.endgame.boss.take() {
                 let crystals = self.endgame.crystals_alive();
+                let was_perched = boss.phase == crate::endgame::DragonPhase::Perched;
                 let outcome = update_dragon(&mut boss, crystals, self.player.pos, targetable, dt);
+                if was_perched && boss.phase != crate::endgame::DragonPhase::Perched {
+                    self.endgame.dragon_breath.stop_perched();
+                }
+                if let Some(from) = outcome.perched_breath {
+                    let pos = from.block_pos();
+                    let y = ((pos.y - 16)..=pos.y).rev()
+                        .find(|&y| self.world.is_solid(IVec3::new(pos.x, y, pos.z)))
+                        .map_or(from.y, |y| y as f32 + 1.0);
+                    self.endgame.dragon_breath.emit(crate::breath::BreathSource::PerchedFlame,
+                        Vec3::new(from.x, y, from.z));
+                }
                 if outcome.player_damage > 0.0 {
                     let (applied, _) = self.survival.damage_reduced(
                         self.hostile_damage(outcome.player_damage),
@@ -7825,7 +7870,19 @@ impl App {
                         let radius = wither_blast_radius(self.settings.difficulty, false);
                         self.wither_explosion(projectile.pos, radius, true);
                     }
-                    (ProjectileKind::BlazeFireball | ProjectileKind::DragonFireball | ProjectileKind::GhastFireball, ProjectileEvent::HitPlayer) => {
+                    (ProjectileKind::DragonFireball, ProjectileEvent::HitPlayer | ProjectileEvent::HitBlock) => {
+                        if self.world.dimension == Dimension::Final {
+                            let delta = self.player.pos - projectile.pos;
+                            let pos = if targetable && delta.dot(delta) < 16.0 {
+                                self.player.pos
+                            } else {
+                                // A amostra de colisão já pode estar dentro da parede.
+                                projectile.pos - projectile.vel.normalized() * 0.26
+                            };
+                            self.endgame.dragon_breath.emit(crate::breath::BreathSource::Fireball, pos);
+                        }
+                    }
+                    (ProjectileKind::BlazeFireball | ProjectileKind::GhastFireball, ProjectileEvent::HitPlayer) => {
                         let (applied, _) = self.survival.damage_reduced(
                             self.hostile_damage(projectile.damage),
                             &self.items,
@@ -9200,6 +9257,24 @@ impl App {
         // Partículas (fragmentos/poeira): cubinhos com o tile do bloco,
         // encolhendo no fim da vida (fade sem blend no passe opaco).
         let particle_eye = self.player.eye();
+        if self.world.dimension == Dimension::Final {
+            for cloud in self.endgame.dragon_breath.clouds() {
+                if (cloud.pos - particle_eye).length() > 48.0 { continue; }
+                let count = if cloud.is_waiting() { 4 } else { 18 };
+                for sample in 0..count {
+                    let phase = (time * 0.55 + sample as f32 * 0.618_034).fract();
+                    let angle = sample as f32 * 2.399_963;
+                    let radius = cloud.radius() * phase.sqrt();
+                    let point = cloud.pos + Vec3::new(angle.cos() * radius, 0.12 + phase * 0.4,
+                        angle.sin() * radius);
+                    if self.world.is_solid(point.block_pos()) { continue; }
+                    let size = 0.055 + 0.045 * (1.0 - phase);
+                    push_box(&mut out, point, Vec3::new(-size, -size, -size),
+                        Vec3::new(size, size, size), angle, crate::texture::TILE_WOOL,
+                        crate::texture::TILE_WOOL, [0.85, 0.17, 0.78], [0.92, 0.35]);
+                }
+            }
+        }
         for particle in self.particles.particles() {
             let half = (particle.size * particle.alpha()).max(0.004);
             if let Some(quad) = particle.heart_quad(particle_eye) {
@@ -13205,4 +13280,97 @@ fn dot_pouso_dragao_espada_passa_e_flecha_volta_sem_dano() {
     assert!(app.attack_tick(), "espada deve acertar a partir do chão natural");
     assert_eq!(app.endgame.boss.unwrap().health, 94.0);
     eprintln!("Pouso natural; flecha em 0 dano, espada em 6 dano.");
+}
+
+#[cfg(test)]
+mod tests_sopro_dragao {
+    use super::*;
+    use crate::breath::BreathSource;
+    use crate::endgame::{DragonBoss, DragonPhase};
+    use crate::item::ITEM_DRAGON_BREATH;
+
+    fn arena() -> App {
+        let mut app = App::build(AudioEngine::silent_for_test);
+        app.base_seed = 91;
+        app.inactive.clear();
+        app.world = World::new_dimension(91, Dimension::Final);
+        app.world.generate_area(ChunkPos::new(3, 0), 3);
+        app.player = Player::new(FINAL_ARRIVAL);
+        app.fall_peak_y = FINAL_ARRIVAL.y;
+        app.screen = ShellScreen::Playing;
+        app.settings.difficulty = crate::shell::Difficulty::Normal;
+        app.survival = SurvivalState::new();
+        app.endgame.boss_defeated = true;
+        app
+    }
+
+    #[test]
+    fn impacto_aereo_sem_dano_imediato_e_frascos_empilhados() {
+        let mut app = arena();
+        let at = app.player.pos;
+        app.endgame.projectiles.push(Projectile::new(ProjectileKind::DragonFireball,
+            at + Vec3::new(-1., 0.9, 0.), Vec3::new(17., 0., 0.), 0.));
+        app.update(0.05);
+        assert!(app.survival.health == 20.0 && app.player.knockback == Vec3::ZERO);
+        let cloud = app.endgame.dragon_breath.clouds().next().expect("impacto cria área");
+        assert_eq!(cloud.source, BreathSource::Fireball);
+        assert_eq!(cloud.age(), 0);
+        assert_eq!(cloud.radius(), 3.0);
+        app.survival.inventory.slots[0] = Some(ItemStack::new(&app.items, ITEM_GLASS_BOTTLE, 2));
+        // Olha para longe: alcance é por caixa, não pela mira.
+        app.player.pitch = 1.45;
+        app.use_right(true);
+        assert_eq!(app.survival.inventory.count_item(ITEM_GLASS_BOTTLE), 1);
+        assert_eq!(app.survival.inventory.count_item(ITEM_DRAGON_BREATH), 1);
+        assert_eq!(app.endgame.dragon_breath.clouds().next().unwrap().radius(), 2.5);
+        app.use_right(true);
+        assert_eq!(app.survival.inventory.slots[0].unwrap().item, ITEM_DRAGON_BREATH);
+        assert_eq!(app.survival.inventory.count_item(ITEM_DRAGON_BREATH), 2);
+        for _ in 0..19 { app.update(0.05); }
+        assert_eq!(app.survival.health, 20.0);
+        app.update(0.05);
+        assert_eq!(app.survival.health, 14.0);
+        assert_eq!(app.player.knockback, Vec3::ZERO);
+    }
+
+    #[test]
+    fn parede_recebe_nuvem_do_dragao_mas_nao_do_blaze() {
+        let mut app = arena();
+        let solid = IVec3::new(60, 164, 5);
+        app.world.set_block_quiet(solid, crate::block::STONE);
+        for kind in [ProjectileKind::DragonFireball, ProjectileKind::BlazeFireball] {
+            app.endgame.projectiles.push(Projectile::new(kind, Vec3::new(59.5, 164.5, 5.5),
+                Vec3::new(18., 0., 0.), 0.));
+            app.update(0.05);
+        }
+        assert_eq!(app.endgame.dragon_breath.clouds().count(), 1);
+        assert_eq!(app.survival.health, 20.0);
+    }
+
+    #[test]
+    fn pouso_gera_sopro_ancorado_e_decolagem_limpa_so_essa_origem() {
+        let mut app = arena();
+        app.endgame.boss_defeated = false;
+        app.endgame.crystal_mask = 0;
+        let mut boss = DragonBoss::new();
+        boss.pos = Vec3::new(0.5, 165., 0.5);
+        boss.phase = DragonPhase::Perched;
+        boss.phase_timer = 10.0;
+        boss.yaw = 0.;
+        app.endgame.boss = Some(boss);
+        for _ in 0..9 { app.update(0.05); }
+        assert_eq!(app.endgame.dragon_breath.clouds().count(), 0);
+        for _ in 0..2 { app.update(0.05); }
+        let cloud = app.endgame.dragon_breath.clouds().next().expect("sopro após aquecer");
+        assert_eq!(cloud.source, BreathSource::PerchedFlame);
+        assert_eq!(cloud.radius(), 5.0);
+        let below = (cloud.pos - Vec3::new(0., 0.01, 0.)).block_pos();
+        assert!(app.world.is_solid(below));
+        app.endgame.dragon_breath.emit(BreathSource::Fireball, Vec3::new(53.,162.,0.));
+        app.endgame.boss.as_mut().unwrap().phase_timer = 0.01;
+        app.update(0.05);
+        assert_eq!(app.endgame.boss.unwrap().phase, DragonPhase::Circle);
+        let clouds: Vec<_> = app.endgame.dragon_breath.clouds().map(|c| c.source).collect();
+        assert_eq!(clouds, vec![BreathSource::Fireball]);
+    }
 }

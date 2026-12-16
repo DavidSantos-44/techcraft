@@ -905,6 +905,7 @@ pub struct DragonOutcome {
     pub player_damage: f32,
     pub player_knockback: Vec3,
     pub projectile: Option<Projectile>,
+    pub perched_breath: Option<Vec3>,
     pub healed: f32,
 }
 
@@ -932,6 +933,8 @@ pub fn update_dragon(
         outcome.healed = heal;
     }
 
+    let phase_before = boss.phase;
+    let timer_before = boss.phase_timer;
     boss.phase_timer -= dt;
     if boss.phase_timer <= 0.0 {
         match boss.phase {
@@ -956,11 +959,15 @@ pub fn update_dragon(
 
     if boss.phase == DragonPhase::Approach && (DRAGON_PERCH - boss.pos).length() <= 0.55 {
         boss.phase = DragonPhase::Perched;
-        boss.phase_timer = 5.0;
+        boss.phase_timer = 10.0;
     }
     if boss.phase == DragonPhase::Perched {
         boss.pos = DRAGON_PERCH;
         boss.vel = Vec3::ZERO;
+        if phase_before == DragonPhase::Perched && timer_before > 9.5 && boss.phase_timer <= 9.5 {
+            let (sin, cos) = boss.yaw.sin_cos();
+            outcome.perched_breath = Some(boss.pos + Vec3::new(-sin * 7.0, 0.0, -cos * 7.0));
+        }
         return outcome;
     }
 
@@ -1017,7 +1024,7 @@ pub fn update_dragon(
                 ProjectileKind::DragonFireball,
                 boss.pos + Vec3::new(0.0, -0.5, 0.0),
                 vel,
-                6.0,
+                0.0, // dano vem da nuvem, não do contato
             ));
         }
     }
@@ -1043,6 +1050,7 @@ pub struct EndgameState {
     pub crystal_mask: u16,
     pub boss: Option<DragonBoss>,
     pub projectiles: Vec<Projectile>,
+    pub dragon_breath: crate::breath::BreathField,
 }
 
 impl Default for EndgameState {
@@ -1053,6 +1061,7 @@ impl Default for EndgameState {
             crystal_mask: (1u16 << CRYSTAL_COUNT) - 1,
             boss: None,
             projectiles: Vec::new(),
+            dragon_breath: crate::breath::BreathField::default(),
         }
     }
 }

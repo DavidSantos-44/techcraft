@@ -405,7 +405,7 @@ fn chefe_dragao_logica_pura() {
     let outcome = update_dragon(&mut boss, 0, player, true, 0.05);
     let projectile = outcome.projectile.expect("dragão atira de longe");
     assert_eq!(projectile.kind, ProjectileKind::DragonFireball);
-    assert_eq!(projectile.damage, 6.0);
+    assert_eq!(projectile.damage, 0.0);
 
     assert!(boss.hurt(1000.0), "dano fatal mata");
     assert_eq!(crystal_explosion_damage(8.0), 0.0);

@@ -366,6 +366,7 @@ pub const ITEM_JACK_O_LANTERN: ItemId = ItemId(643);
 pub const ITEM_REPEATER: ItemId = ItemId(644);
 pub const ITEM_COMPARATOR: ItemId = ItemId(645);
 pub const ITEM_SMOKER: ItemId = ItemId(646);
+pub const ITEM_DRAGON_BREATH: ItemId = ItemId(647);
 pub const ITEM_COMPASS: ItemId = ItemId(626);
 pub const BOW_MAX_DURABILITY: u16 = 384;
 pub const SHIELD_MAX_DURABILITY: u16 = 336;
@@ -1081,6 +1082,7 @@ impl ItemRegistry {
         // e comidas da agricultura nova.
         for (id, name, max_stack, color, tile) in [
             (ITEM_GLASS_BOTTLE, "garrafa de vidro", 64, [0.80, 0.92, 0.95], tex::TILE_GLASS_BOTTLE),
+            (ITEM_DRAGON_BREATH, "bafo de dragão", 64, [0.72, 0.20, 0.88], tex::TILE_DRAGON_BREATH),
             (ITEM_WATER_BOTTLE, "garrafa com agua", 1, [0.25, 0.45, 0.92], tex::TILE_WATER_BOTTLE),
             (ITEM_NETHER_WART, "verruga infernal", 64, [0.74, 0.16, 0.18], tex::TILE_NETHER_WART_ITEM),
             (ITEM_SPIDER_EYE, "olho de aranha", 64, [0.78, 0.14, 0.16], tex::TILE_SPIDER_EYE),

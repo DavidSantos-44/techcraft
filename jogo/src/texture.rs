@@ -345,7 +345,8 @@ pub const TILE_CAKE_SIDE: u16 = 307;
 pub const TILE_CAKE_BOTTOM: u16 = 308;
 pub const TILE_CAKE_INNER: u16 = 309;
 /// Tiles-base (índices TILE_* estáveis): 0..TILE_BASE_COUNT.
-pub const TILE_BASE_COUNT: u32 = 310;
+pub const TILE_DRAGON_BREATH: u16 = 310;
+pub const TILE_BASE_COUNT: u32 = 311;
 
 /// Tiles naturais mais repetidos no mundo, com 4 variantes de desenho
 /// cada (mesma paleta, ruído diferente) para o mesmo bloco não repetir
@@ -1819,6 +1820,7 @@ fn pixel_legado16(tile: u16, x: i32, y: i32) -> [u8; 4] {
             grain(tile, x, y, if ring { [0.18, 0.46, 0.20] } else { [0.38, 0.70, 0.32] }, 0.18)
         }
         TILE_GLASS_BOTTLE => bottle_pixel(x, y, None, false),
+        TILE_DRAGON_BREATH => bottle_pixel(x, y, Some([0.70, 0.18, 0.88]), false),
         TILE_WATER_BOTTLE => bottle_pixel(x, y, Some([0.25, 0.45, 0.92]), false),
         t if (TILE_POTION_BASE..TILE_POTION_BASE + 28).contains(&t) => {
             // Cores na ordem dos tipos de poção (ver alchemy.rs).
