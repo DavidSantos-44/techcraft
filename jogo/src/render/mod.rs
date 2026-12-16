@@ -13060,6 +13060,9 @@ mod tests_dragao_flecha_real {
     fn arco_real_da_plataforma_derruba_dragao_coleta_xp_e_retorna() {
         let mut app = App::build(AudioEngine::silent_for_test);
         app.base_seed = 91;
+        // Instalar o End como ativo sem passar pelo portal não faz a
+        // troca automática do slot do End criada no menu inicial.
+        app.inactive.retain(|dimension| dimension.dimension != Dimension::Final);
         app.world = World::new_dimension(91, Dimension::Final);
         app.world.generate_area(ChunkPos::new(1, 0), 3);
         app.player = Player::new(FINAL_ARRIVAL);
@@ -13136,7 +13139,9 @@ mod tests_dragao_flecha_real {
         assert!(app.survival.experience.total >= xp);
         assert_eq!(app.survival.inventory.slots[0], Some(bow));
         assert_eq!(app.survival.inventory.count_item(ITEM_ARROW), 0);
-        let remaining = app.inactive_mut(Dimension::Final);
+        let mut states = app.inactive.iter().filter(|d| d.dimension == Dimension::Final);
+        let remaining = states.next().expect("o End foi arquivado na troca");
+        assert!(states.next().is_none(), "o End só deve ocupar um slot");
         assert!(remaining.endgame.boss_defeated && remaining.endgame.exit_portal_built);
         assert!(remaining.endgame.boss.is_none());
         eprintln!("Última flecha gerou {reward} XP; voltou com {} XP e o mesmo arco.", app.survival.experience.total);
