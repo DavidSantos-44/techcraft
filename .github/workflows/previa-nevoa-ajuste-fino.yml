@@ -1,0 +1,254 @@
+name: TechCraft ajuste fino da névoa
+on:
+  push:
+    branches: ['dot/previa-nevoa-ajuste-fino']
+    paths: ['.github/workflows/previa-nevoa-ajuste-fino.yml']
+permissions:
+  contents: read
+jobs:
+  gate:
+    if: >-
+      github.repository == 'DavidSantos-44/techcraft' && github.event.head_commit.message == 'CI: previa do ajuste fino da nevoa'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Validar SHA antes de buscar código
+        id: alvo
+        shell: pwsh
+        env:
+          PREVIEW_INPUT: '240af0273a829c9aaab4a5c162a3d6fe76e80e1c'
+        run: |
+          $sha = $env:PREVIEW_INPUT
+          if ($sha -cnotmatch '\A[0-9a-f]{40}\z') {
+            throw 'Informe o SHA completo em hexadecimal minúsculo.'
+          }
+          "sha=$sha" >> $env:GITHUB_OUTPUT
+          "curto=$($sha.Substring(0, 7))" >> $env:GITHUB_OUTPUT
+
+      - name: Preservar LF dos patches
+        shell: pwsh
+        run: git config --global core.autocrlf false
+
+      - name: Checkout no SHA explícito
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.alvo.outputs.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Conferir o commit e configurar Rust estável
+        shell: pwsh
+        env:
+          PREVIEW_SHA: ${{ steps.alvo.outputs.sha }}
+        run: |
+          $atual = (git rev-parse HEAD).Trim()
+          if ($atual -cne $env:PREVIEW_SHA) { throw "Checkout inesperado: $atual" }
+          rustup toolchain install stable --profile minimal
+
+
+      - name: Conferir base e aplicar correções por digest
+        shell: pwsh
+        run: |
+          $parent = (git log -1 --format='%P').Trim()
+          if ($parent -cne '7f4170388f04d3f0e84d3875e2fd55b38f7acb7b') { throw "Base inesperada: $parent" }
+          $patches = [ordered]@{
+            'qa-trabalho/agua/corrente-java.patch' = '4ccc74722bfff82a9914196c95aaec5fb9ec264271878f6a48e930c74b2aeb74'
+            'qa-trabalho/agua/lamina-java.patch' = '898d1f09eb058c214fdd94757285cc9a309ee7c5f7873a5bfc6d662dc4bd4378'
+            'qa-trabalho/agua/margem-rio.patch' = '76efdb35b839cff1fed54d88821c0a0883952e12df121dee8070c932e3df0558'
+            'qa-trabalho/agua/contato-leito.patch' = 'b6f1df68299abbc3311027a67fcee3d459f24583946e5c5f59d6bff5d53cfd85'
+            'qa-trabalho/agua/curva-molhada.patch' = '1cd92309b501ff6a122f92d4e13b39fe5a8196ebfb076e929fa4e5d97aff837b'
+            'qa-trabalho/agua/camera-java.patch' = '8241feca7f099a8085e2220a72c72e1c4c08a766711a101be1fd287b7374418f'
+            'qa-trabalho/integracao/nether-rota-contato.patch' = '1a10fd6eeb7789c4ca3127ab7526567547637efdc79558ef741e6d6ef5609245'
+          }
+          foreach ($file in $patches.Keys) {
+            $digest = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($digest -cne $patches[$file]) { throw "Patch inesperado: $file $digest" }
+            git apply --check --directory=jogo $file
+            if ($LASTEXITCODE -ne 0) { throw "Patch não aplica: $file" }
+            git apply --directory=jogo $file
+            if ($LASTEXITCODE -ne 0) { throw "Aplicação falhou: $file" }
+          }
+
+      - name: Aplicar ajuste fino validado
+        shell: pwsh
+        run: |
+          $patch = 'qa-trabalho/agua/nevoa-ajuste-fino.patch'
+          $blob = (git hash-object --no-filters $patch).Trim()
+          if ($blob -cne 'a232833eb69f383f64608e5f9b64a2fec37f4e1d') { throw "Patch inesperado: $blob" }
+          git apply --check --directory=jogo $patch
+          if ($LASTEXITCODE -ne 0) { throw "O ajuste não aplica." }
+          git apply --directory=jogo $patch
+          if ($LASTEXITCODE -ne 0) { throw "Falha ao aplicar o ajuste." }
+
+      - name: Reaproveitar cache Windows do jogo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+
+      - name: Testar visão, transição e regressões da água no Windows
+        working-directory: jogo
+        run: |
+          cargo +stable test --locked --release --test dot_visao_submersa --test dot_agua_gelo_juntos --test dot_agua_java_render --test dot_agua_java_empurrao --test dot_rio_margem_contida -- --nocapture --test-threads=1
+
+  previa:
+    if: >-
+      github.repository == 'DavidSantos-44/techcraft' && github.event.head_commit.message == 'CI: previa do ajuste fino da nevoa'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Validar SHA antes de buscar código
+        id: alvo
+        shell: pwsh
+        env:
+          PREVIEW_INPUT: '240af0273a829c9aaab4a5c162a3d6fe76e80e1c'
+        run: |
+          $sha = $env:PREVIEW_INPUT
+          if ($sha -cnotmatch '\A[0-9a-f]{40}\z') {
+            throw 'Informe o SHA completo em hexadecimal minúsculo.'
+          }
+          "sha=$sha" >> $env:GITHUB_OUTPUT
+          "curto=$($sha.Substring(0, 7))" >> $env:GITHUB_OUTPUT
+
+      - name: Preservar LF dos patches
+        shell: pwsh
+        run: git config --global core.autocrlf false
+
+      - name: Checkout no SHA explícito
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.alvo.outputs.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Conferir o commit e configurar Rust estável
+        shell: pwsh
+        env:
+          PREVIEW_SHA: ${{ steps.alvo.outputs.sha }}
+        run: |
+          $atual = (git rev-parse HEAD).Trim()
+          if ($atual -cne $env:PREVIEW_SHA) { throw "Checkout inesperado: $atual" }
+          rustup toolchain install stable --profile minimal
+
+
+      - name: Conferir base e aplicar correções por digest
+        shell: pwsh
+        run: |
+          $parent = (git log -1 --format='%P').Trim()
+          if ($parent -cne '7f4170388f04d3f0e84d3875e2fd55b38f7acb7b') { throw "Base inesperada: $parent" }
+          $patches = [ordered]@{
+            'qa-trabalho/agua/corrente-java.patch' = '4ccc74722bfff82a9914196c95aaec5fb9ec264271878f6a48e930c74b2aeb74'
+            'qa-trabalho/agua/lamina-java.patch' = '898d1f09eb058c214fdd94757285cc9a309ee7c5f7873a5bfc6d662dc4bd4378'
+            'qa-trabalho/agua/margem-rio.patch' = '76efdb35b839cff1fed54d88821c0a0883952e12df121dee8070c932e3df0558'
+            'qa-trabalho/agua/contato-leito.patch' = 'b6f1df68299abbc3311027a67fcee3d459f24583946e5c5f59d6bff5d53cfd85'
+            'qa-trabalho/agua/curva-molhada.patch' = '1cd92309b501ff6a122f92d4e13b39fe5a8196ebfb076e929fa4e5d97aff837b'
+            'qa-trabalho/agua/camera-java.patch' = '8241feca7f099a8085e2220a72c72e1c4c08a766711a101be1fd287b7374418f'
+            'qa-trabalho/integracao/nether-rota-contato.patch' = '1a10fd6eeb7789c4ca3127ab7526567547637efdc79558ef741e6d6ef5609245'
+          }
+          foreach ($file in $patches.Keys) {
+            $digest = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($digest -cne $patches[$file]) { throw "Patch inesperado: $file $digest" }
+            git apply --check --directory=jogo $file
+            if ($LASTEXITCODE -ne 0) { throw "Patch não aplica: $file" }
+            git apply --directory=jogo $file
+            if ($LASTEXITCODE -ne 0) { throw "Aplicação falhou: $file" }
+          }
+
+      - name: Aplicar ajuste fino validado
+        shell: pwsh
+        run: |
+          $patch = 'qa-trabalho/agua/nevoa-ajuste-fino.patch'
+          $blob = (git hash-object --no-filters $patch).Trim()
+          if ($blob -cne 'a232833eb69f383f64608e5f9b64a2fec37f4e1d') { throw "Patch inesperado: $blob" }
+          git apply --check --directory=jogo $patch
+          if ($LASTEXITCODE -ne 0) { throw "O ajuste não aplica." }
+          git apply --directory=jogo $patch
+          if ($LASTEXITCODE -ne 0) { throw "Falha ao aplicar o ajuste." }
+
+      - name: Reaproveitar cache Windows do jogo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+
+      - name: Compilar prévia Windows (render + áudio)
+        working-directory: jogo
+        run: cargo +stable build --locked --release --features render,audio
+
+      - name: Gerar mundos inéditos com a entrada de QA
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $qa = Join-Path $env:RUNNER_TEMP "techcraft-qa-cenas"
+          $worlds = Join-Path $qa "mundos"
+          New-Item -ItemType Directory -Path $worlds -Force | Out-Null
+          foreach ($ex in @('dot_qa_visao_submersa')) {
+            $scene = Join-Path $env:RUNNER_TEMP ("techcraft-qa-" + $ex)
+            cargo +stable run --locked --release --features render,audio --example $ex -- $scene
+            if ($LASTEXITCODE -ne 0) { throw "Falha QA: $ex" }
+            $source = Join-Path $scene "mundos"
+            foreach ($world in Get-ChildItem -LiteralPath $source -Directory) {
+              if ($world.Name -notin @("qa-visao-sob-o-gelo")) { continue }
+              $dest = Join-Path $worlds $world.Name
+              if (Test-Path -LiteralPath $dest) { throw "Nome de mundo duplicado: $dest" }
+              Copy-Item -LiteralPath $world.FullName -Destination $dest -Recurse
+            }
+          }
+          if ((Get-ChildItem -LiteralPath $worlds -Directory).Count -ne 1) { throw "Pacote de QA incompleto." }
+
+      - name: Preparar EXE, manifesto e configuração offline
+        shell: pwsh
+        env:
+          PREVIEW_SHA: ${{ steps.alvo.outputs.sha }}
+          PREVIEW_SHORT: ${{ steps.alvo.outputs.curto }}
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'techcraft-previa'
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          $nome = "techcraft-previa-$env:PREVIEW_SHORT.exe"
+          $caminho = Join-Path $dir $nome
+          Copy-Item -LiteralPath 'jogo/target/release/jogo-voxel-david.exe' -Destination $caminho
+          Copy-Item -LiteralPath (Join-Path $env:RUNNER_TEMP 'techcraft-qa-cenas') -Destination (Join-Path $dir 'CenasQA') -Recurse
+          @('Abra QA Visão sob o gelo. Nade para a abertura à frente e suba.','Confira alcance curto, água mais escura e detalhes próximos legíveis. A névoa deve sumir com os olhos fora da água.','Não copie seus mundos. O atualizador está desligado.') | Set-Content -Encoding utf8 (Join-Path $dir 'TESTE-VISAO-SUBMERSA.txt')
+          'off' | Set-Content -Encoding ascii (Join-Path $dir 'atualizador.txt')
+          @(
+            '@echo off'
+            'cd /d "%~dp0"'
+            'set "TECHCRAFT_UPDATE_URL=off"'
+            'if not exist "Teste-Nevoa-Ajuste-Fino-03" mkdir "Teste-Nevoa-Ajuste-Fino-03"'
+            ('copy /y "{0}" "Teste-Nevoa-Ajuste-Fino-03\{0}" >nul || exit /b 1' -f $nome)
+            'copy /y "atualizador.txt" "Teste-Nevoa-Ajuste-Fino-03\atualizador.txt" >nul || exit /b 1'
+            'if not exist "Teste-Nevoa-Ajuste-Fino-03\mundos" (xcopy /e /i /q "CenasQA\mundos" "Teste-Nevoa-Ajuste-Fino-03\mundos" >nul || exit /b 1)'
+            'cd /d "%~dp0Teste-Nevoa-Ajuste-Fino-03"'
+            ('".\{0}"' -f $nome)
+            'if errorlevel 1 pause'
+          ) | Set-Content -Encoding ascii (Join-Path $dir 'Iniciar-nevoa-ajuste-fino.cmd')
+          $exe = Get-Item -LiteralPath $caminho
+          [ordered]@{
+            tipo = 'previa-nevoa-ajuste-fino'
+            features = 'render,audio'
+            modo = 'QA isolada; visão sob o gelo'
+            mundos = 'Teste-Nevoa-Ajuste-Fino-03/mundos'
+            atualizador = 'off'
+            commit = $env:PREVIEW_SHA
+            arquivo = $exe.Name
+            sha256 = (Get-FileHash -LiteralPath $caminho -Algorithm SHA256).Hash.ToLowerInvariant()
+            size = $exe.Length
+            instrucoes = 'Extraia em pasta separada do jogo, sem copiar saves. Use Iniciar-nevoa-ajuste-fino.cmd e siga a ordem no arquivo de teste.'
+          } | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $dir 'previa-manifesto.json')
+
+      - name: Guardar artefato por sete dias (sem tag ou release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: techcraft-previa-nevoa-ajuste-fino-${{ steps.alvo.outputs.sha }}
+          path: |
+            ${{ runner.temp }}/techcraft-previa/techcraft-previa-${{ steps.alvo.outputs.curto }}.exe
+            ${{ runner.temp }}/techcraft-previa/previa-manifesto.json
+            ${{ runner.temp }}/techcraft-previa/atualizador.txt
+            ${{ runner.temp }}/techcraft-previa/Iniciar-nevoa-ajuste-fino.cmd
+            ${{ runner.temp }}/techcraft-previa/TESTE-VISAO-SUBMERSA.txt
+            ${{ runner.temp }}/techcraft-previa/CenasQA/mundos/
+          retention-days: 7
+          if-no-files-found: error
+
