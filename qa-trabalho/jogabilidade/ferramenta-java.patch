@@ -1,0 +1,179 @@
+--- a/src/survival.rs
++++ b/src/survival.rs
+@@ -820,20 +820,34 @@
+     (h % (level as u64 + 1)) != 0
+ }
+ 
+-/// Gasta 1 de durabilidade da ferramenta do slot selecionado, se houver.
+-/// Ferramenta que chega a 0 quebra e some. Devolve true se quebrou.
+-/// Inquebrável pode poupar o gasto.
++/// Gasta um ponto por um uso especial bem-sucedido (tosquiar, arar, acender).
++/// Devolve true se a ferramenta quebrou.
+ pub fn damage_held_tool(state: &mut SurvivalState, registry: &ItemRegistry) -> bool {
+-    wear_held_tool(state, registry, false)
++    wear_held_tool(state, registry, ToolUse::Utility)
+ }
+ 
+-/// Desgaste causado por um golpe corpo a corpo que acertou. Picaretas
+-/// gastam dois pontos por golpe, não um como na mineração.
++/// Desgaste após o jogo quebrar um bloco. Blocos de dureza zero não
++/// gastam ferramentas de mineração; a tesoura tem desgaste próprio.
++pub fn damage_held_on_block_break(
++    state: &mut SurvivalState,
++    registry: &ItemRegistry,
++    block: &BlockDef,
++) -> bool {
++    block.breakable && wear_held_tool(state, registry, ToolUse::Block(block.hardness != 0.0))
++}
++
++/// Desgaste após um golpe corpo a corpo que acertou.
+ pub fn damage_held_on_melee_hit(state: &mut SurvivalState, registry: &ItemRegistry) -> bool {
+-    wear_held_tool(state, registry, true)
++    wear_held_tool(state, registry, ToolUse::Melee)
+ }
+ 
+-fn wear_held_tool(state: &mut SurvivalState, registry: &ItemRegistry, melee: bool) -> bool {
++enum ToolUse {
++    Utility,
++    Block(bool),
++    Melee,
++}
++
++fn wear_held_tool(state: &mut SurvivalState, registry: &ItemRegistry, action: ToolUse) -> bool {
+     if state.mode.is_creative() {
+         return false;
+     }
+@@ -844,7 +858,16 @@
+     let Some(tool) = registry.get(stack.item).and_then(|d| d.tool) else {
+         return false;
+     };
+-    let points = if melee && tool.kind == ToolKind::Pickaxe { 2 } else { 1 };
++    use ToolKind::{Axe, Hoe, Igniter, Pickaxe, Shears, Shovel, Sword};
++    let points = match (action, tool.kind) {
++        (ToolUse::Utility, _) | (ToolUse::Block(_), Shears) => 1,
++        (ToolUse::Block(true), Sword) => 2,
++        (ToolUse::Block(true), Axe | Hoe | Pickaxe | Shovel) => 1,
++        (ToolUse::Melee, Sword) => 1,
++        (ToolUse::Melee, Axe | Hoe | Pickaxe | Shovel) => 2,
++        (ToolUse::Block(false), _) | (ToolUse::Block(true), Igniter)
++        | (ToolUse::Melee, Igniter | Shears) => 0,
++    };
+     let level = stack.enchants.level(Enchantment::Unbreaking);
+     let wear = (0..points).filter(|_| {
+         let spares = unbreaking_spares(level, state.use_counter);
+--- a/src/render/mod.rs
++++ b/src/render/mod.rs
+@@ -3461,7 +3461,12 @@
+                 let center = Vec3::new(hit.block.x as f32 + 0.5, hit.block.y as f32 + 0.5, hit.block.z as f32 + 0.5);
+                 self.orbs.extend(split_xp_orbs(xp, center));
+             }
+-            damage_held_tool(&mut self.survival, &self.items);
++            if hit.id == crate::block::END_CRYSTAL {
++                // Cristal é representado por um bloco, mas não é mineração.
++                damage_held_tool(&mut self.survival, &self.items);
++            } else {
++                crate::survival::damage_held_on_block_break(&mut self.survival, &self.items, &def);
++            }
+             self.survival.add_exhaustion(0.005);
+         }
+         if crate::block::is_stone_plate(hit.id) { self.redstone.notify_stone_plate(hit.block); }
+diff --git a/tests/dot_desgaste_ferramenta_java.rs b/tests/dot_desgaste_ferramenta_java.rs
+new file mode 100644
+--- /dev/null
++++ b/tests/dot_desgaste_ferramenta_java.rs
+@@ -0,0 +1,95 @@
++use jogo_voxel::{
++    block::{BlockRegistry, BEDROCK, STONE, TORCH},
++    enchant::Enchantment,
++    item::{ItemId, ItemRegistry, ItemStack, ITEM_FLINT_AND_STEEL, ITEM_IRON_AXE,
++        ITEM_IRON_HOE, ITEM_IRON_PICKAXE, ITEM_IRON_SHOVEL, ITEM_IRON_SWORD, ITEM_SHEARS},
++    survival::{damage_held_on_block_break, damage_held_on_melee_hit, damage_held_tool,
++        unbreaking_spares, GameMode, SurvivalState},
++};
++
++fn equipped(r: &ItemRegistry, item: ItemId, durability: u16) -> SurvivalState {
++    let mut player = SurvivalState::new();
++    player.inventory.selected = 4;
++    let mut stack = ItemStack::new(r, item, 1);
++    assert!(stack.durability.is_some(), "{item:?} must be damageable");
++    stack.durability = Some(durability);
++    player.inventory.slots[4] = Some(stack);
++    player
++}
++
++#[test]
++fn tool_matrix_matches_java_1_21_1() {
++    let r = ItemRegistry::new();
++    let b = BlockRegistry::new();
++    let cases = [
++        (ITEM_IRON_SWORD, 2, 0, 1),
++        (ITEM_IRON_AXE, 1, 0, 2), (ITEM_IRON_PICKAXE, 1, 0, 2),
++        (ITEM_IRON_SHOVEL, 1, 0, 2), (ITEM_IRON_HOE, 1, 0, 2),
++        (ITEM_SHEARS, 1, 1, 0), (ITEM_FLINT_AND_STEEL, 0, 0, 0),
++    ];
++    for (item, stone, torch, melee) in cases {
++        for (id, wear) in [(STONE, stone), (TORCH, torch), (BEDROCK, 0)] {
++            let mut state = equipped(&r, item, 12);
++            assert!(!damage_held_on_block_break(&mut state, &r, b.get(id)));
++            assert_eq!(state.inventory.held().unwrap().durability, Some(12 - wear), "{item:?} on {id:?}");
++            assert_eq!(state.use_counter, u64::from(wear));
++        }
++        let mut state = equipped(&r, item, 12);
++        assert!(!damage_held_on_melee_hit(&mut state, &r));
++        assert_eq!(state.inventory.held().unwrap().durability, Some(12 - melee), "{item:?} melee");
++        assert_eq!(state.use_counter, u64::from(melee));
++    }
++}
++
++#[test]
++fn removing_broken_tool_never_damages_another_slot_and_creative_never_wears() {
++    let r = ItemRegistry::new();
++    let b = BlockRegistry::new();
++    let mut state = equipped(&r, ITEM_IRON_SWORD, 2);
++    let reserve = ItemStack::new(&r, ITEM_IRON_SWORD, 1);
++    state.inventory.slots[3] = Some(reserve);
++    state.mode = GameMode::Creative;
++    assert!(!damage_held_on_block_break(&mut state, &r, b.get(STONE)));
++    assert_eq!(state.inventory.held().unwrap().durability, Some(2));
++    assert_eq!(state.use_counter, 0);
++    state.mode = GameMode::Survival;
++    assert!(damage_held_on_block_break(&mut state, &r, b.get(STONE)));
++    assert!(state.inventory.held().is_none());
++    assert_eq!(state.inventory.slots[3], Some(reserve));
++    assert!(!damage_held_on_melee_hit(&mut state, &r));
++    assert_eq!(state.use_counter, 2);
++}
++
++#[test]
++fn unbreaking_applies_to_each_point_but_zero_wear_does_not_use_rng() {
++    let r = ItemRegistry::new();
++    let b = BlockRegistry::new();
++    let mut state = equipped(&r, ITEM_IRON_SWORD, 12);
++    let mut sword = state.inventory.held().unwrap();
++    sword.enchants.set(Enchantment::Unbreaking, 3);
++    let mut seen = 0;
++    for counter in 0..256 {
++        state.use_counter = counter;
++        state.inventory.slots[4] = Some(sword);
++        assert!(!damage_held_on_block_break(&mut state, &r, b.get(TORCH)));
++        assert_eq!(state.use_counter, counter);
++        assert!(!damage_held_on_block_break(&mut state, &r, b.get(STONE)));
++        let paid = (counter..counter + 2).filter(|&i| !unbreaking_spares(3, i)).count() as u16;
++        seen |= 1 << paid;
++        assert_eq!(state.inventory.held().unwrap().durability, Some(12 - paid));
++        assert_eq!(state.use_counter, counter + 2);
++    }
++    assert_eq!(seen, 0b111);
++}
++
++#[test]
++fn special_use_keeps_one_point_for_shears_hoe_and_igniter() {
++    let r = ItemRegistry::new();
++    for item in [ITEM_SHEARS, ITEM_IRON_HOE, ITEM_FLINT_AND_STEEL] {
++        let mut state = equipped(&r, item, 2);
++        assert!(!damage_held_tool(&mut state, &r));
++        assert_eq!(state.inventory.held().unwrap().durability, Some(1));
++        assert!(damage_held_tool(&mut state, &r));
++        assert!(state.inventory.held().is_none());
++    }
++}
