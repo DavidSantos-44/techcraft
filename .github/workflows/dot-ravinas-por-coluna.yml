@@ -1,0 +1,55 @@
+name: Comparar custo de ravinas e bytes dos chunks
+on:
+  push:
+    branches: [dot/lab-ravinas-por-coluna]
+permissions:
+  contents: read
+jobs:
+  ravinas:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_DEV_OPT_LEVEL: '2'
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+      - name: Comparar terreno, luz e corrente com geração original
+        shell: pwsh
+        run: |
+          $patch = 'qa-trabalho/perf/ravinas-por-coluna.patch'
+          if ((Get-FileHash $patch).Hash.ToLowerInvariant() -ne 'ac0377802a6a22bfb1aa533ab87d8e42bc8d0d41814d49c1e16ec51e0b4d4b21') { throw 'Hash divergente' }
+          git apply --directory=jogo --include='jogo/examples/*' $patch
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Push-Location jogo
+          cargo build --locked --example dot_ravine_gen_ab
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item target/debug/examples/dot_ravine_gen_ab.exe baseline.exe
+          Pop-Location
+          git apply --directory=jogo --include='jogo/src/generation.rs' $patch
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Push-Location jogo
+          cargo build --locked --example dot_ravine_gen_ab
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item target/debug/examples/dot_ravine_gen_ab.exe candidata.exe
+          & .\baseline.exe baseline.bin
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & .\candidata.exe candidata.bin
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $old = Get-FileHash baseline.bin
+          $new = Get-FileHash candidata.bin
+          if ($old.Hash -ne $new.Hash -or (Get-Item candidata.bin).Length -ne 23592960) { throw 'Conteúdo dos chunks mudou' }
+          Write-Output "72 chunks, 23592960 bytes iguais: $($new.Hash)"
+          foreach ($f in @('baseline','candidata','candidata','baseline')) {
+            Write-Output $f
+            & ".\$f.exe"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          cargo test --locked --lib generation:: -- --nocapture
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
