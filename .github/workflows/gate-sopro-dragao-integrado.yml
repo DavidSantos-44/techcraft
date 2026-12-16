@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 env:
-  INPUT: 'aa092f6e785294bd87b1aa82645948b1c02ddcab'
+  INPUT: '195b20a2fbdea2618cfcd8a6e7d6d82f696db49a'
   TECHCRAFT_UPDATE_URL: "off"
   CARGO_PROFILE_TEST_DEBUG: "0"
   CARGO_PROFILE_TEST_OPT_LEVEL: "1"
