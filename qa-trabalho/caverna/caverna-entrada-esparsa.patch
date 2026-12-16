@@ -1,0 +1,237 @@
+diff --git a/src/generation.rs b/src/generation.rs
+--- a/src/generation.rs
++++ b/src/generation.rs
+@@ -13,7 +13,7 @@
+ //! dos chunks; árvore/copa cruza a borda igual dos dois lados.
+ 
+ use crate::block::{
+-    is_leaves, BlockId, BlockRegistry, BEDROCK, COAL_ORE, COPPER_ORE, CRIMSON_LEAVES, CRIMSON_STEM,
++    is_leaves, AIR, BlockId, BlockRegistry, BEDROCK, COAL_ORE, COPPER_ORE, CRIMSON_LEAVES, CRIMSON_STEM,
+     DEEPSLATE, DIAMOND_ORE, DIRT, GLOWSTONE, GOLD_ORE, GRASS, GRAVEL, INFERNAL_FUNGUS,
+     IRON_ORE, LAPIS_ORE, LAVA, LEAVES, LOG, MAGMA, NETHERRACK, QUARTZ_ORE, REDSTONE_ORE,
+     SAND, SOUL_SAND, STONE, SUGAR_CANE, WATER, CHORUS_FLOWER, CHORUS_STEM, END_CRYSTAL,
+@@ -1464,6 +1464,29 @@
+         }
+     }
+ 
++    // Deixe uma boca aflorar onde um túnel real já chega sob o
++    // teto. Faça depois da vegetação e das estruturas: nunca deixe
++    // planta/tronco flutuando, nem fure casa, caminho, rio ou neve.
++    for lz in 0..CHUNK_SIZE {
++        for lx in 0..CHUNK_SIZE {
++            let h = heights[lz as usize][lx as usize];
++            if h <= SEA_LEVEL + 6
++                || chunk.get(lx,h-1,lz) != AIR
++                || chunk.get(lx,h-2,lz) != AIR
++                || chunk.get(lx,h+1,lz) != AIR
++                || !matches!(chunk.get(lx,h,lz), GRASS | STONE | SAND | GRAVEL | SANDSTONE | DIRT)
++                || rivers[lz as usize][lx as usize].is_some_and(|r| r.in_channel()
++                    || r.distance <= r.width * 0.5 + 3.0)
++                || hash2(seed ^ 0xC4A3, ox+lx, oz+lz) % 5 != 0
++                || !is_cave(&caves, lx, h-1, lz, h)
++                || near_village(ox+lx,oz+lz) || near_structure(ox+lx,oz+lz)
++            {
++                continue;
++            }
++            chunk.set(lx,h,lz,AIR);
++        }
++    }
++
+     if NATURAL_COOL {
+         cool_generated_vertical_contact(&mut chunk);
+     }
+diff --git a/examples/dot_caverna_rota_audit.rs b/examples/dot_caverna_rota_audit.rs
+new file mode 100644
+--- /dev/null
++++ b/examples/dot_caverna_rota_audit.rs
+@@ -0,0 +1,128 @@
++//! Bancada offline: caminho em ar real, com dois blocos de altura, de
++//! céu aberto até piso de ardósia ≤ Y -40. Não muda mundo, save ou frame.
++use jogo_voxel::{
++    block::{is_water,AIR,DEEPSLATE}, chunk::{self,Chunk,ChunkPos,WORLD_HEIGHT,WORLD_MIN_Y},
++    generation::{generate_chunk,terrain_height}, geography::find_spawn, math::IVec3,
++};
++use std::{collections::VecDeque, io::Write};
++
++const W:usize=144;
++const R:usize=W / chunk::CHUNK_SIZE as usize;
++const H:usize=WORLD_HEIGHT as usize;
++const STEP:[(i32,i32,i32);6]=[(1,0,0),(-1,0,0),(0,0,1),(0,0,-1),(0,-1,0),(0,1,0)];
++const UNSEEN:u8=7;
++const SURFACE:u8=6;
++
++fn idx(x:usize,y:usize,z:usize)->usize {(y*W+z)*W+x}
++fn xyz(i:usize)->(usize,usize,usize){(i%W,i/(W*W),i/W%W)}
++fn record(i:usize,ox:i32,oz:i32)->IVec3{
++    let (x,y,z)=xyz(i);
++    IVec3::new(ox+x as i32,y as i32+WORLD_MIN_Y,oz+z as i32)
++}
++
++fn audit(seed:u64, cx:i32, cz:i32, wet:bool, mut dump:Option<&mut std::io::BufWriter<std::fs::File>>)->bool{
++    let passable=|id| id==AIR || (wet && is_water(id));
++    let top_left=ChunkPos::from_world(cx,cz).offset(-(R as i32)/2,-(R as i32)/2);
++    let (ox,oz)=top_left.origin();
++    let mut chunks=Vec::<Chunk>::with_capacity(R*R);
++    let start = std::time::Instant::now();
++    for z in 0..R { for x in 0..R {
++        chunks.push(generate_chunk(seed,top_left.offset(x as i32,z as i32)));
++    }}
++    println!("geração seed={seed} {:.3}ms",start.elapsed().as_secs_f64()*1000.0);
++    if let Some(w) = dump.as_mut() {
++        let mut buf = Vec::with_capacity(2*W*W*H);
++        for chunk in &chunks {
++            for b in chunk.blocks() { buf.extend_from_slice(&b.0.to_le_bytes()); }
++        }
++        w.write_all(&buf).expect("gravação do snapshot sintético");
++    }
++    let get=|x:usize,y:usize,z:usize| {
++        chunks[(z/16)*R+x/16].get((x%16) as i32,y as i32,(z%16) as i32)
++    };
++    let mut open=vec![false;W*W*H];
++    let mut roofs=vec![0;W*W];
++    let mut seen=vec![UNSEEN;W*W*H];
++    let mut q=VecDeque::new();
++    let mut deep=0;
++    let mut roof_holes=0;
++    for z in 0..W {for x in 0..W {
++        // A fila começa sobre o último bloco real de cada coluna,
++        // nunca em uma cavidade selada abaixo dele.
++        let roof=(0..H).rev().find(|&y|get(x,y,z)!=AIR).unwrap_or(0);
++        roofs[z*W+x]=roof;
++        let surface=terrain_height(seed,ox+x as i32,oz+z as i32) as usize;
++        if (2..H-1).contains(&surface) && get(x,surface,z)==AIR
++            && get(x,surface-1,z)==AIR && get(x,surface-2,z)==AIR { roof_holes+=1; }
++        // Inclui 1 m de espaço acima de cada superfície; a busca limita box.
++        for y in 1..=(roof+1).min(H-2) {
++            if passable(get(x,y,z)) && passable(get(x,y+1,z)) {
++                let i=idx(x,y,z);
++                open[i]=true;
++                if y<=24 && get(x,y-1,z)==DEEPSLATE
++                    && get(x,y,z)==AIR && get(x,y+1,z)==AIR { deep+=1; }
++                if y>roof {seen[i]=SURFACE;q.push_back(i);}
++            }
++        }
++    }}
++    let mut goal=None;
++    let mut visited=0;
++    let mut deep_reached=0;
++    let mut min_y=H;
++    while let Some(i)=q.pop_front() {
++        let (x,y,z)=xyz(i);
++        min_y=min_y.min(y);
++        visited+=1;
++        if y<=24 && y>0 && y+8<roofs[z*W+x] && get(x,y-1,z)==DEEPSLATE
++            && get(x,y,z)==AIR && get(x,y+1,z)==AIR {
++            deep_reached+=1;
++            if goal.is_none_or(|p| y<xyz(p).1) {goal=Some(i);}
++        }
++        for (dir,(dx,dy,dz)) in STEP.into_iter().enumerate() {
++            let (nx,ny,nz)=(x as i32+dx,y as i32+dy,z as i32+dz);
++            if nx<0 || nx>=W as i32 || ny<1 || ny>=H as i32-1 || nz<0 || nz>=W as i32 {continue;}
++            let j=idx(nx as usize,ny as usize,nz as usize);
++            if open[j] && seen[j]==UNSEEN { seen[j]=dir as u8;q.push_back(j); }
++        }
++    }
++    println!("seed={seed} janela centro=({cx},{cz}) {W}x{W}, aberturas no teto={roof_holes}, ar alcançável={visited}, pontos profundos={deep}, acessíveis={deep_reached}, minY={}",min_y as i32+WORLD_MIN_Y);
++    if let Some(mut j)=goal {
++        let mut path=vec![j];
++        while seen[j]!=SURFACE {
++            let (x,y,z)=xyz(j);
++            let (dx,dy,dz)=STEP[seen[j] as usize];
++            j=idx((x as i32-dx) as usize,(y as i32-dy) as usize,(z as i32-dz) as usize);
++            path.push(j);
++        }
++        path.reverse();
++        let mut swam = 0;
++        for &p in &path {
++            let (x,y,z)=xyz(p);
++            assert!(passable(get(x,y,z)) && passable(get(x,y+1,z)));
++            swam += usize::from(is_water(get(x,y,z)) || is_water(get(x,y+1,z)));
++        }
++        let (x,y,z)=xyz(path[0]);
++        assert!(y>roofs[z*W+x]);
++        println!("rota em modo {wet}, {} passos de um bloco ({swam} molhados): {:?} -> {:?}",path.len()-1,record(path[0],ox,oz),record(*path.last().unwrap(),ox,oz));
++        for (step,p) in path.iter().enumerate().filter(|(i,_)|i%12==0||*i+1==path.len()){
++            println!("  {step}: {:?}",record(*p,ox,oz));
++        }
++        true
++    } else {false}
++}
++
++fn main(){
++    let args:Vec<_> = std::env::args().collect();
++    let wet = args.iter().any(|a| a=="--agua");
++    let mut dump = args.windows(2).find(|w|w[0]=="--snapshot")
++        .map(|w| std::io::BufWriter::new(std::fs::OpenOptions::new()
++            .create_new(true).write(true).open(&w[1]).expect("caminho novo")));
++
++    let mut hit=0;
++    let seeds=[0,5,7,1,11,2,4,6,91,10972397103727567392];
++    for seed in seeds {
++        let (x,z)=find_spawn(seed);
++        hit+=usize::from(audit(seed,x,z,wet,dump.as_mut()));
++    }
++    println!("Janelas naturais com rota ao fundo sem quebrar blocos (água permitida={wet}): {hit}/{}",seeds.len());
++}
+diff --git a/qa/caverna/compara-voxels.py b/qa/caverna/compara-voxels.py
+new file mode 100644
+--- /dev/null
++++ b/qa/caverna/compara-voxels.py
+@@ -0,0 +1,30 @@
++"""Compara dois snapshots de dot_caverna_rota_audit, sem ler saves."""
++import array
++import collections
++import sys
++
++BLOCKS = 16 * 16 * 256
++AIR = 0
++NATURAL_GROUND = {1, 3, 4}  # grama, pedra e areia nestas cenas
++CHUNKS = 10 * 9 * 9
++
++counts = collections.Counter()
++with open(sys.argv[1], "rb") as base, open(sys.argv[2], "rb") as candidate:
++    for chunk in range(CHUNKS):
++        a = array.array("H")
++        b = array.array("H")
++        a.fromfile(base, BLOCKS)
++        b.fromfile(candidate, BLOCKS)
++        if sys.byteorder != "little":
++            a.byteswap()
++            b.byteswap()
++        for i, (old, new) in enumerate(zip(a, b)):
++            if old == new:
++                continue
++            assert new == AIR and old in NATURAL_GROUND, (chunk, i, old, new)
++            assert 2 <= i // 256 <= 254
++            assert all(a[i + 256 * dy] == b[i + 256 * dy] == AIR for dy in (-2, -1, 1))
++            counts[old] += 1
++    assert not base.read(1) and not candidate.read(1)
++assert counts, "comparação não encontrou abertura"
++print(f"{CHUNKS * BLOCKS} voxels: {sum(counts.values())} tetos naturais abertos, {dict(counts)}")
+diff --git a/qa/caverna/README.md b/qa/caverna/README.md
+new file mode 100644
+--- /dev/null
++++ b/qa/caverna/README.md
+@@ -0,0 +1,22 @@
++# Cavernas profundas: acesso natural perto do spawn
++
++Bancada isolada sobre #151. Gera 10 janelas de 144×144 blocos em torno
++de find_spawn e examina apenas chunks realmente gerados. A busca parte
++do céu aberto, só aceita ar com dois blocos de altura, passos de um
++bloco por vez e piso de ardósia em Y≤−40. A rota é para exploração em
++voo Criativo, não garantia de travessia a pé ou sobrevivência em queda.
++
++A base tem 1.750 pontos secos profundos, mas nenhum alcançado nessa
++bancada sem quebrar blocos (0/10 janelas). A variante esparsa aproveita
++túneis reais sob o teto e encontra rotas em 6/10, até Y−47. Só 504 das
++207.360 colunas amostradas mudam (0,243%): cada alteração é um único
++bloco natural removido, de 53.084.160 voxels comparados. Nenhuma água,
++rocha profunda, construção ou planta foi alterada nas amostras.
++Rios e cavernas já geradas em saves reais não foram editados.
++
++Com o código da bancada nas duas cópias, use:
++    cargo run --locked --example dot_caverna_rota_audit -- --snapshot arquivo-novo.bin
++O modo padrão não atravessa água. A opção --agua permite células aquáticas
++na rota, para diagnóstico geométrico, não prova fôlego suficiente.
++Use um diretório-alvo Cargo isolado para cada variante. Compare as saídas:
++    python3 qa/caverna/compara-voxels.py base.bin candidato.bin
