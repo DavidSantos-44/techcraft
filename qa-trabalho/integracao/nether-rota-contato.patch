@@ -1,28 +1,47 @@
 diff --git a/tests/dot_rota_nethernatural_percurso.rs b/tests/dot_rota_nethernatural_percurso.rs
 --- a/tests/dot_rota_nethernatural_percurso.rs
 +++ b/tests/dot_rota_nethernatural_percurso.rs
-@@ -156,6 +156,20 @@
+@@ -50,8 +50,17 @@
+     p: IVec3,
+     tool: Option<ItemId>,
+ ) -> u32 {
++    mine_from(w, state, r, p, tool, middle(p) + Vec3::new(0., 1.12, 2.))
++}
++fn mine_from(
++    w: &mut World,
++    state: &mut SurvivalState,
++    r: &ItemRegistry,
++    p: IVec3,
++    tool: Option<ItemId>,
++    eye: Vec3,
++) -> u32 {
+     let held = tool.map(|tool| select(state, tool).unwrap());
+-    let eye = middle(p) + Vec3::new(0., 1.12, 2.);
+     let hit = raycast_selection(w, eye, middle(p) - eye, 4.).unwrap();
+     assert_eq!(hit.block, p);
+     let mut cutting = Breaking::default();
+@@ -156,9 +165,20 @@
          w.set_block_quiet(pos(x, 81, 6), GRAVEL);
      }
      w.set_block_quiet(pos(16, 81, 10), WATER);
-+    // Lá embaixo, a vala retém lava de fonte; em cima, a parede
-+    // lateral fornece a face clicável para despejar e recolher água.
++    // O veio fica numa vala com margens: lava corrente na calha
++    // lateral poderia endurecer antes de a água chegar às fontes.
 +    for x in 24..=39 {
-+        for y in 81..=82 {
-+            for z in [9, 11] {
-+                w.set_block_quiet(pos(x, y, z), STONE);
-+            }
++        for z in [9, 11] {
++            w.set_block_quiet(pos(x, 81, z), STONE);
 +        }
 +    }
 +    for x in [24, 39] {
-+        for y in 81..=82 {
-+            w.set_block_quiet(pos(x, y, 10), STONE);
-+        }
++        w.set_block_quiet(pos(x, 81, 10), STONE);
 +    }
      for x in 25..39 {
          w.set_block_quiet(pos(x, 81, 10), LAVA);
      }
-@@ -365,38 +379,57 @@
++    w.set_block_quiet(pos(31, 82, 11), STONE);
+     let r = ItemRegistry::new();
+     let mut s = SurvivalState::new();
+     assert_eq!(s.mode, GameMode::Survival);
+@@ -365,25 +385,29 @@
      .unwrap();
      assert_eq!(s.inventory.held().unwrap().item, ITEM_WATER_BUCKET);
      let mut f = FluidSystem::new();
@@ -31,82 +50,56 @@ diff --git a/tests/dot_rota_nethernatural_percurso.rs b/tests/dot_rota_nethernat
 -        .unwrap()
 -        .place_pos();
 -    assert_eq!(target, poured);
--    use_selected(
--        &mut w,
--        &mut s.inventory,
--        &r,
--        GameMode::Survival,
++    // Despeje sobre a lava, mirando a lateral do apoio. A fonte de
++    // água fica um bloco acima da linha, não numa pista de lava.
++    let poured = pos(31, 82, 10);
++    let hit = raycast_selection(&w, Vec3::new(31.5, 82.62, 9.5), Vec3::new(0., 0., 1.), 4.)
++        .expect("apoio ao lado da vala");
++    assert_eq!((hit.block, hit.place_pos()), (pos(31, 82, 11), poured));
+     use_selected(
+         &mut w,
+         &mut s.inventory,
+         &r,
+         GameMode::Survival,
 -        BucketAction::Pour(target),
--    )
--    .unwrap();
--    f.notify(poured);
++        BucketAction::Pour(poured),
+     )
+     .unwrap();
+     f.notify(poured);
 -    // A água tem sete blocos de alcance a partir da coluna central.
--    for _ in 0..160 {
--        let _ = f.tick(&mut w, 0.05);
-+    // Um único balde na lateral não garante que a água toque as 14
-+    // fontes: entre dois fluidos a corrente de lava pode virar rocha
-+    // e bloquear a passagem. Use o mesmo balde por cima da parte
-+    // ainda líquida da vala; não exija inundar toda a fileira de uma vez.
-+    let mut pours = 0;
-+    for x in 25..39 {
-+        let lava = pos(x, 81, 10);
-+        if w.get_block(lava) == OBSIDIAN {
-+            continue; // a água do despejo anterior já alcançou esta fonte
-+        }
-+        assert_eq!(w.get_block(lava), LAVA, "veio perdeu uma fonte em {lava:?}");
-+        let poured = pos(x, 82, 10);
-+        let eye = Vec3::new(x as f32 + 0.5, 83.62, 10.5);
-+        let hit = raycast_selection(&w, eye, Vec3::new(0., -2., 1.), 4.)
-+            .expect("apoio acima da lava, na parede da vala");
-+        assert_eq!((hit.block, hit.place_pos()), (pos(x, 82, 11), poured));
-+        use_selected(
-+            &mut w,
-+            &mut s.inventory,
-+            &r,
-+            GameMode::Survival,
-+            BucketAction::Pour(hit.place_pos()),
-+        )
-+        .unwrap();
-+        f.notify(poured);
-+        for _ in 0..160 {
-+            let _ = f.tick(&mut w, 0.05);
-+        }
-+        assert_eq!(w.get_block(lava), OBSIDIAN, "água por cima não converteu a fonte {lava:?}");
-+        let source = source_in_sight(&w, eye, Vec3::new(0., -1., 0.))
-+            .expect("a água do balde ainda pode ser recolhida");
-+        assert_eq!(source.pos, poured);
-+        select(&mut s, ITEM_BUCKET).unwrap();
-+        use_selected(
-+            &mut w,
-+            &mut s.inventory,
-+            &r,
-+            GameMode::Survival,
-+            BucketAction::Collect(source.pos),
-+        )
-+        .unwrap();
-+        assert_eq!(s.inventory.held().unwrap().item, ITEM_WATER_BUCKET);
-+        f.notify(poured);
-+        for _ in 0..160 {
-+            let _ = f.tick(&mut w, 0.05);
-+        }
-+        pours += 1;
++    // Na mesma linha da água, a extremidade está a sete células.
+     for _ in 0..160 {
+         let _ = f.tick(&mut w, 0.05);
      }
-+    assert!((1..=14).contains(&pours));
-     assert!((25..39).all(|x| w.get_block(pos(x, 81, 10)) == OBSIDIAN));
--    select(&mut s, ITEM_BUCKET).unwrap();
--    use_selected(
--        &mut w,
--        &mut s.inventory,
--        &r,
--        GameMode::Survival,
--        BucketAction::Collect(poured),
--    )
--    .unwrap();
--    f.notify(poured);
--    for _ in 0..160 {
--        let _ = f.tick(&mut w, 0.05);
--    }
-+    println!("vala: 14 fontes convertidas com {pours} despejo(s) do mesmo balde");
-     // Mineração das obsidianas a partir da margem seca próxima.
+-    assert!((25..39).all(|x| w.get_block(pos(x, 81, 10)) == OBSIDIAN));
++    let remaining: Vec<_> = (25..39)
++        .filter(|&x| w.get_block(pos(x, 81, 10)) != OBSIDIAN)
++        .collect();
++    assert!(remaining.is_empty(), "fontes sem contato com água: {remaining:?}");
+     select(&mut s, ITEM_BUCKET).unwrap();
+     use_selected(
+         &mut w,
+@@ -397,19 +421,12 @@
+     for _ in 0..160 {
+         let _ = f.tick(&mut w, 0.05);
+     }
+-    // Mineração das obsidianas a partir da margem seca próxima.
++    // A margem seca ao sul fica em y=82. Mire por cima da borda,
++    // dos olhos de quem está de pé sobre a própria margem.
      for x in 25..39 {
          let p = pos(x, 81, 10);
+-        let hit = raycast_selection(
+-            &w,
+-            Vec3::new(x as f32 + 0.5, 82.62, 10.5),
+-            Vec3::new(0., -1., 0.),
+-            4.,
+-        )
+-        .unwrap();
+-        assert_eq!(hit.block, p);
+-        // Reaproveita o mesmo helper de mineração com a margem ao sul.
+-        assert_eq!(mine(&mut w, &mut s, &r, p, Some(ITEM_DIAMOND_PICKAXE)), 1);
++        let eye = Vec3::new(x as f32 + 0.5, 84.62, 11.5);
++        assert_eq!(mine_from(&mut w, &mut s, &r, p, Some(ITEM_DIAMOND_PICKAXE), eye), 1);
+     }
+     assert_eq!(s.inventory.count_item(ITEM_OBSIDIAN), 14);
+     // Apoie laterais no chão e complete a travessa pelas faces laterais.
