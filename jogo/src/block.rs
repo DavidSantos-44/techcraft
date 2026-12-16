@@ -413,6 +413,7 @@ pub const STONE_PLATE_OFF: BlockId = BlockId(491);
 pub const STONE_PLATE_ON: BlockId = BlockId(492);
 pub const POWERED_DOOR_FIRST: BlockId = BlockId(493);
 pub const POWERED_DOOR_LAST: BlockId = BlockId(508);
+pub const END_GATEWAY: BlockId = BlockId(509);
 
 pub fn door_powered(id: BlockId) -> bool {
     (POWERED_DOOR_FIRST.0..=POWERED_DOOR_LAST.0).contains(&id.0)
@@ -2801,6 +2802,23 @@ impl BlockRegistry {
                 .hardness(3.0).tool(ToolKind::Axe, 0).drop(it::ITEM_WOODEN_DOOR, 1, 1));
         }
 
+        add(Def {
+            name: "passagem do End",
+            solid: false,
+            opaque: false,
+            breakable: false,
+            colors: [[0.12, 0.07, 0.30]; 3],
+            alpha: 0.96,
+            emission: 15,
+            light_attenuation: 1,
+            tiles: [tex::TILE_FINAL_PORTAL; 3],
+            hardness: -1.0,
+            preferred_tool: None,
+            min_tool_tier: 0,
+            drop: None,
+            xp_drop: (0, 0),
+        });
+        debug_assert_eq!(r.defs.len(), END_GATEWAY.0 as usize + 1);
         r
     }
 

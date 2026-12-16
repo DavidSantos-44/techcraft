@@ -2385,7 +2385,11 @@ impl App {
             let pos = chunk.pos;
             if self.streamer.complete_load(pos) {
                 let t = Instant::now();
-                self.world.insert_chunk(chunk);
+                // Um gateway pode ter preparado o terreno enquanto a
+                // geração assíncrona estava em voo. Preserve o residente.
+                if !self.world.contains_chunk(pos) {
+                    self.world.insert_chunk(chunk);
+                }
                 self.falling.loaded(&self.world,pos);
                 self.horses.spawn_chunk(&self.world, pos);
                 self.campfire_view.load(&self.world,pos);
@@ -2745,9 +2749,61 @@ impl App {
                 self.queue_affected(cell);
             }
         }
+        self.ensure_inner_gateway();
         println!("O dragao do vazio caiu! Chuva de XP, ovo no centro da ilha e portal de saida aberto.");
     }
 
+
+    fn ensure_inner_gateway(&mut self) {
+        if self.world.dimension != Dimension::Final || !self.endgame.boss_defeated {
+            return;
+        }
+        let at = crate::endgame::EndGatewayPair::for_seed(self.world.seed).inner;
+        if let Some(changed) = crate::endgame::build_gateway(&mut self.world, at) {
+            self.queue_affected_many(&changed);
+        }
+    }
+
+    fn try_end_gateway(&mut self, at: IVec3) {
+        use crate::endgame::{build_gateway, gateway_landing, EndGatewayPair};
+        if self.world.dimension != Dimension::Final || !self.endgame.boss_defeated
+            || self.endgame.gateway_cooldown > 0.0
+            || self.world.get_block(at) != crate::block::END_GATEWAY
+        {
+            return;
+        }
+        let Some((exit, landing)) = EndGatewayPair::for_seed(self.world.seed).route(at) else {
+            return;
+        };
+        let Some(arrival) = gateway_landing(&mut self.world, landing) else {
+            return; // Sem piso/cabeça livre: não teleporta para morte/sufocamento.
+        };
+        let Some(changed) = build_gateway(&mut self.world, exit) else {
+            return;
+        };
+        self.queue_affected_many(&changed);
+        self.detach_vehicle();
+        self.swim_audio.reset();
+        self.player.pos = arrival;
+        self.player.vel = Vec3::ZERO;
+        self.player.knockback = Vec3::ZERO;
+        self.player.gliding = false;
+        self.player.rocket_timer = 0.0;
+        self.fall_peak_y = arrival.y;
+        self.endgame.gateway_cooldown = 2.0;
+        // Mesma dimensão: mantém os trabalhos e malhas existentes.
+        // O piso de chegada já foi garantido pela validação de destino.
+        let cell = arrival.block_pos();
+        let center = ChunkPos::from_world(cell.x, cell.z);
+        for pos in self.streamer.prime(&mut self.world, center, 0) {
+            self.falling.loaded(&self.world, pos);
+            self.horses.spawn_chunk(&self.world, pos);
+            self.campfire_view.load(&self.world, pos);
+            self.cod.spawn_chunk(&self.world, pos);
+            self.queue_chunk_and_neighbors(pos);
+        }
+        self.audio.play(Sound::Portal, 0.8);
+    }
 
     fn wither_ray_hit(&self) -> Option<f32> {
         let boss = self.wither.as_ref()?;
@@ -6205,6 +6261,7 @@ impl App {
             self.player.pos.x.floor() as i32,
             self.player.pos.z.floor() as i32,
         );
+        self.ensure_inner_gateway();
         for pos in self.streamer.prime(&mut self.world, center, 2) {
             self.falling.loaded(&self.world, pos);
             self.fluids.notify_primed_chunk_border(&self.world, pos);
@@ -7118,6 +7175,10 @@ impl App {
     }
 
     fn update(&mut self, dt: f32) {
+        if self.endgame.gateway_cooldown > 0.0 {
+            let next = self.endgame.gateway_cooldown - dt;
+            self.endgame.gateway_cooldown = if next > 1e-5 { next } else { 0.0 };
+        }
         self.tick_fishing(dt);
         self.compass_time += f64::from(dt);
         if self.mouse_right && self.grabbed && !self.ui_open && !self.survival.is_dead() {
@@ -7918,6 +7979,9 @@ impl App {
                             projectile.pos,
                             Vec3::new(0.0, 1.0, 0.0),
                         ));
+                    }
+                    (ProjectileKind::Pearl, ProjectileEvent::HitGateway(at)) => {
+                        self.try_end_gateway(at);
                     }
                     (ProjectileKind::Pearl, _) => {
                         if projectile.pos.y > 1.0 {
@@ -13400,4 +13464,132 @@ fn dot_cristal_vinculado_perde_dez_hp_so_uma_vez() {
     app.on_end_crystal_destroyed(p);
     assert_eq!(app.endgame.boss.unwrap().health, 70.0);
     assert!(app.endgame.crystal_link.linked().is_none());
+}
+
+#[cfg(test)]
+mod tests_gateway_jogavel {
+    use super::*;
+    use crate::save::{PlayerSave, SaveExtras};
+    use crate::block::{AIR, END_GATEWAY, FINAL_PORTAL, STONE, VOID_STONE};
+    use crate::endgame::EndGatewayPair;
+
+    fn arena() -> App {
+        let mut app = App::build(AudioEngine::silent_for_test);
+        app.base_seed = 91;
+        app.inactive.clear();
+        app.world = World::new_dimension(91, Dimension::Final);
+        app.world.generate_area(ChunkPos::new(0, 0), 1);
+        app.player = Player::new(FINAL_ARRIVAL);
+        app.player.flying = false;
+        app.fall_peak_y = FINAL_ARRIVAL.y;
+        app.screen = ShellScreen::Playing;
+        app.settings.difficulty = crate::shell::Difficulty::Peaceful;
+        app.survival = SurvivalState::new();
+        app.survival.inventory.slots[0] = Some(ItemStack::new(&app.items, ITEM_ENDER_PEARL, 5));
+        app
+    }
+
+    fn aim_next_to(app: &mut App, at: IVec3) {
+        // Uma ponte do jogador termina dois blocos antes da abertura.
+        let foot = at + IVec3::new(-3, -1, 0);
+        app.world.ensure_chunk(ChunkPos::from_world(foot.x, foot.z));
+        app.world.set_block_quiet(foot + IVec3::new(0, -1, 0), STONE);
+        app.player.pos = Vec3::new(foot.x as f32 + 0.5, foot.y as f32, foot.z as f32 + 0.5);
+        app.player.vel = Vec3::ZERO;
+        app.fall_peak_y = app.player.pos.y;
+        app.player.yaw = -std::f32::consts::FRAC_PI_2;
+        app.player.pitch = -0.07;
+    }
+
+    fn throw_from_bridge(app: &mut App, at: IVec3) {
+        aim_next_to(app, at);
+        app.use_right(true);
+        assert_eq!(app.endgame.projectiles.len(), 1);
+        for _ in 0..5 { app.update(0.05); }
+        assert!(app.endgame.projectiles.is_empty());
+    }
+
+    #[test]
+    fn vitoria_e_perola_abrem_ida_e_volta_no_mesmo_end() {
+        let mut app = arena();
+        let pair = EndGatewayPair::for_seed(app.world.seed);
+        app.ensure_inner_gateway();
+        assert_eq!(app.world.get_block(pair.inner), AIR);
+        app.on_dragon_death(Vec3::new(0.5, 170., 0.5));
+        assert_eq!(app.world.get_block(pair.inner), END_GATEWAY);
+        let portal = IVec3::new(1, crate::endgame::FINAL_ISLAND_TOP_Y + 1, 0);
+        assert_eq!(app.world.get_block(portal), FINAL_PORTAL);
+        let hp = app.survival.health;
+        throw_from_bridge(&mut app, pair.inner);
+        assert_eq!(app.world.dimension, Dimension::Final);
+        assert!((app.player.pos.x - pair.outer_landing.x as f32).abs() <= 6.);
+        assert!((app.player.pos.z - pair.outer_landing.z as f32).abs() <= 6.);
+        assert_eq!(app.world.get_block(app.player.pos.block_pos() + IVec3::new(0,-1,0)), VOID_STONE);
+        assert_eq!(app.world.get_block(pair.outer), END_GATEWAY);
+        assert_eq!(app.survival.health, hp);
+        assert_eq!(app.survival.inventory.count_item(ITEM_ENDER_PEARL), 4);
+        let p = app.player.pos;
+        app.try_end_gateway(pair.outer);
+        assert_eq!(app.player.pos, p, "recarga de 40 ticks");
+        for _ in 0..38 { app.update(0.05); }
+        assert_eq!(app.endgame.gateway_cooldown, 0.);
+        throw_from_bridge(&mut app, pair.outer);
+        assert!((app.player.pos.x - pair.inner_landing.x as f32).abs() <= 6.);
+        assert!((app.player.pos.z - pair.inner_landing.z as f32).abs() <= 6.);
+        assert_eq!(app.world.dimension, Dimension::Final);
+        assert_eq!(app.world.get_block(portal), FINAL_PORTAL);
+        assert_eq!(app.survival.inventory.count_item(ITEM_ENDER_PEARL), 3);
+    }
+
+    #[test]
+    fn parede_na_frente_e_bloco_aleatorio_nao_abrem_passagem() {
+        let mut app = arena();
+        let pair = EndGatewayPair::for_seed(app.world.seed);
+        app.on_dragon_death(Vec3::new(0.5, 170., 0.5));
+        app.world.set_block_quiet(pair.inner + IVec3::new(-1,0,0), STONE);
+        throw_from_bridge(&mut app, pair.inner);
+        assert!((app.player.pos.x - pair.inner.x as f32).abs() < 4.);
+        assert_eq!(app.world.get_block(pair.outer), AIR);
+        let fake = IVec3::new(4, 169, 7);
+        app.world.set_block_quiet(fake, END_GATEWAY);
+        let before = app.player.pos;
+        app.try_end_gateway(fake);
+        assert_eq!(app.player.pos, before);
+    }
+
+    #[test]
+    fn reabre_save_existente_e_persiste_os_dois_blocos() {
+        let mut app = arena();
+        let pair = EndGatewayPair::for_seed(app.world.seed);
+        let temp = std::env::temp_dir().join(format!("techcraft-gateway-{}.dvxl", std::process::id()));
+        let save_to = |app: &App| {
+            let extras = SaveExtras {
+                furnaces: &app.furnaces, chests: &app.chests, button_timers: &HashMap::new(),
+                enchanting: &app.enchanting, anvils: &app.anvils, tech: None, village: None,
+                endgame: Some(&app.endgame), structures: None, brewing: None, wither: None,
+                beacons: None,
+            };
+            let p = PlayerSave::new(app.player.pos, app.player.yaw, app.player.pitch,
+                app.spawn, app.survival.clone());
+            std::fs::write(&temp, crate::save::game_to_bytes_dimensions(
+                app.base_seed, &app.world, Some(&p), &extras, &[],
+            )).unwrap();
+        };
+        // Formato atual gravado por uma versão que ainda não tinha gateway.
+        app.endgame.boss_defeated = true;
+        app.endgame.exit_portal_built = true;
+        assert_eq!(app.world.get_block(pair.inner), AIR);
+        save_to(&app);
+        app.load_save_from(&temp).unwrap();
+        assert_eq!(app.world.get_block(pair.inner), END_GATEWAY);
+        throw_from_bridge(&mut app, pair.inner);
+        save_to(&app);
+        app.load_save_from(&temp).unwrap();
+        std::fs::remove_file(&temp).unwrap();
+        assert_eq!(EndGatewayPair::for_seed(app.world.seed), pair);
+        assert_eq!(app.world.get_block(pair.inner), END_GATEWAY);
+        assert_eq!(app.world.get_block(pair.outer), END_GATEWAY);
+        throw_from_bridge(&mut app, pair.outer);
+        assert!((app.player.pos.x - pair.inner_landing.x as f32).abs() <= 6.);
+    }
 }

@@ -123,6 +123,12 @@ pub(crate) fn raycast_fluid_surface(
 }
 
 /// Raio de projétil: ignora decoração sem colisão e não sai da região carregada.
+pub(crate) fn raycast_pearl(world: &World, origin: Vec3, dir: Vec3, max_dist: f32) -> Option<RayHit> {
+    trace(world, origin, dir, max_dist, |_, id, _, entry, _| {
+        (id == crate::block::END_GATEWAY || world.registry.get(id).solid).then_some(entry)
+    })
+}
+
 pub fn raycast_solid(world: &World, origin: Vec3, dir: Vec3, max_dist: f32) -> Option<RayHit> {
     trace(world, origin, dir, max_dist, |cell, _, _, entry, _| {
         (!world.is_resident(cell) || world.is_solid(cell)).then_some(entry)

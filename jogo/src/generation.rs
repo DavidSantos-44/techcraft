@@ -1921,9 +1921,9 @@ pub fn generate_final_chunk(seed: u64, pos: ChunkPos) -> Chunk {
             }
             // Pilares de obsidiana + cristal (só a coluna central dele).
             for (px, pz, pillar_top) in pillars {
-                let dx = wx - px;
-                let dz = wz - pz;
-                if dx * dx + dz * dz <= 5 {
+                let dx = i64::from(wx) - i64::from(px);
+                let dz = i64::from(wz) - i64::from(pz);
+                if dx.abs() <= 2 && dz.abs() <= 2 && dx * dx + dz * dz <= 5 {
                     for y in 154..=pillar_top {
                         chunk.set(lx, y, lz, OBSIDIAN);
                     }

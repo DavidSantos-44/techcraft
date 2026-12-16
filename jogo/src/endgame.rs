@@ -511,6 +511,116 @@ pub fn outer_islands(final_seed: u64) -> [(i32, i32, i32, i32); 8] {
 }
 
 
+/// Primeiro par do mundo. O anel interno mantém o raio Java; o par
+/// externo usa a geografia atual do TechCraft, sem deslocar ilhas/saves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EndGatewayPair {
+    pub inner: IVec3,
+    pub outer: IVec3,
+    pub inner_landing: IVec3,
+    pub outer_landing: IVec3,
+}
+
+impl EndGatewayPair {
+    pub fn for_seed(seed: u64) -> Self {
+        let index = hash_seed(seed, 0xE0D6_A7E1, 0) % 20;
+        let angle = std::f64::consts::TAU * index as f64 / 20.0;
+        let radial = |r: f64| ((r * angle.cos()).floor() as i32, (r * angle.sin()).floor() as i32);
+        let (x, z) = radial(96.0);
+        let (ix, iz) = radial(43.0);
+        let (cx, cz, top, _) = outer_islands(seed).into_iter()
+            .max_by_key(|(cx, cz, _, _)| {
+                let norm = f64::from(cx.pow(2) + cz.pow(2)).sqrt();
+                (1_000_000.0 * (f64::from(*cx) * angle.cos() + f64::from(*cz) * angle.sin()) / norm) as i64
+            }).expect("ilhas externas fixas");
+        // Não toca no baú/chorus central. O ponto seguro é perto do
+        // retorno, mas nunca dentro dele.
+        let side = if cx >= 0 { 1 } else { -1 };
+        Self {
+            inner: IVec3::new(x, FINAL_ISLAND_TOP_Y + 11, z),
+            outer: IVec3::new(cx + side * 7, top + 11, cz),
+            inner_landing: IVec3::new(ix, FINAL_ISLAND_TOP_Y, iz),
+            outer_landing: IVec3::new(cx + side * 10, top, cz),
+        }
+    }
+
+    pub fn route(self, at: IVec3) -> Option<(IVec3, IVec3)> {
+        if at == self.inner { Some((self.outer, self.outer_landing)) }
+        else if at == self.outer { Some((self.inner, self.inner_landing)) }
+        else { None }
+    }
+}
+
+/// Estrutura 3×5×3. Nunca substitui construção, baú, ou terreno.
+/// Só chamada no fim da luta, na reabertura de um End vencido ou
+/// na primeira visita externa via pérola.
+pub fn build_gateway(world: &mut World, at: IVec3) -> Option<Vec<IVec3>> {
+    use crate::block::{BEDROCK, END_GATEWAY};
+    use crate::chunk::ChunkPos;
+    if world.dimension != crate::dimension::Dimension::Final {
+        return None;
+    }
+    if world.get_block(at) == END_GATEWAY {
+        return Some(Vec::new());
+    }
+    let mut cells = vec![(at, END_GATEWAY)];
+    for dy in [-2, -1, 1, 2] {
+        for (dx, dz) in [(0i32, 0i32), (-1, 0), (1, 0), (0, -1), (0, 1)] {
+            if dy == -2 || dy == 2 {
+                if dx != 0 || dz != 0 { continue; }
+            }
+            cells.push((at + IVec3::new(dx, dy, dz), BEDROCK));
+        }
+    }
+    let mut chunks = Vec::with_capacity(4);
+    for (pos, _) in &cells {
+        let chunk = ChunkPos::from_world(pos.x, pos.z);
+        if !chunks.contains(&chunk) {
+            world.ensure_chunk(chunk);
+            chunks.push(chunk);
+        }
+    }
+    if cells.iter().any(|&(p, id)| {
+        let old = world.get_block(p);
+        old != AIR && old != id
+    }) {
+        return None;
+    }
+    let changed: Vec<_> = cells.into_iter().filter_map(|(p, id)| {
+        (world.set_block_quiet(p, id) != id).then_some(p)
+    }).collect();
+    if !changed.is_empty() {
+        world.relight_positions(&chunks);
+    }
+    Some(changed)
+}
+
+/// A chegada precisa de piso completo e dois blocos livres. Checa o
+/// estado residente real, inclusive edições do jogador; nunca escava.
+pub fn gateway_landing(world: &mut World, anchor: IVec3) -> Option<Vec3> {
+    use crate::chunk::ChunkPos;
+    for r in 0i32..=5 {
+        for dz in -r..=r {
+            for dx in -r..=r {
+                if dx.abs().max(dz.abs()) != r { continue; }
+                let x = anchor.x + dx;
+                let z = anchor.z + dz;
+                world.ensure_chunk(ChunkPos::from_world(x, z));
+                for y in (anchor.y - 8..=anchor.y + 5).rev() {
+                    let floor = IVec3::new(x, y, z);
+                    if world.get_block(floor) != VOID_STONE
+                        || world.get_block(floor + IVec3::new(0, 1, 0)) != AIR
+                        || world.get_block(floor + IVec3::new(0, 2, 0)) != AIR {
+                        continue;
+                    }
+                    return Some(Vec3::new(x as f32 + 0.5, y as f32 + 1.0, z as f32 + 0.5));
+                }
+            }
+        }
+    }
+    None
+}
+
 /// Baú de cada ilha externa (fonte contida dos élitros, já que não
 /// há navio/cidade do fim nesta fase): pedestal de pedra do vazio no
 /// centro da ilha e baú em cima, em `topo + 3`. A geração carimba o
@@ -754,6 +864,7 @@ pub enum ProjectileEvent {
     Flying,
     HitBlock,
     HitPlayer,
+    HitGateway(IVec3),
     Expired,
 }
 
@@ -779,6 +890,19 @@ pub fn step_projectile(
         return ProjectileEvent::Expired;
     }
     projectile.vel.y += projectile.gravity() * dt;
+    if projectile.kind == ProjectileKind::Pearl && world.dimension == crate::dimension::Dimension::Final {
+        let delta = projectile.vel * dt;
+        let dist = delta.length();
+        if dist > 1e-6 {
+            let dir = delta * (1.0 / dist);
+            if let Some(hit) = crate::raycast::raycast_pearl(world, projectile.pos, dir, dist) {
+                if hit.id == crate::block::END_GATEWAY {
+                    projectile.pos = projectile.pos + dir * hit.distance;
+                    return ProjectileEvent::HitGateway(hit.block);
+                }
+            }
+        }
+    }
     if projectile.kind == ProjectileKind::SkeletonArrow {
         let delta = projectile.vel * dt;
         let dist = delta.length();
@@ -1120,6 +1244,7 @@ pub struct EndgameState {
     pub projectiles: Vec<Projectile>,
     pub dragon_breath: crate::breath::BreathField,
     pub crystal_link: CrystalLink,
+    pub gateway_cooldown: f32,
 }
 
 impl Default for EndgameState {
@@ -1132,6 +1257,7 @@ impl Default for EndgameState {
             projectiles: Vec::new(),
             dragon_breath: crate::breath::BreathField::default(),
             crystal_link: CrystalLink::default(),
+            gateway_cooldown: 0.0,
         }
     }
 }
@@ -1241,5 +1367,46 @@ mod tests_vinculo_cristal {
         assert!(s.break_crystal(0));
         assert_eq!(s.crystal_link.linked(), None);
         assert!(!s.break_crystal(0));
+    }
+}
+
+#[cfg(test)]
+mod tests_gateway_end {
+    use super::*;
+    use crate::block::{BEDROCK, END_GATEWAY, STONE};
+    use crate::dimension::Dimension;
+
+    #[test]
+    fn dois_destinos_seguros_e_deterministicos_em_32_seeds() {
+        for seed in 0..32 {
+            let mut world = World::new_dimension(seed, Dimension::Final);
+            let p = EndGatewayPair::for_seed(world.seed);
+            assert_eq!(p, EndGatewayPair::for_seed(world.seed));
+            assert_eq!(world.get_block(p.inner), AIR);
+            for (at, dst_anchor) in [(p.inner, p.outer_landing), (p.outer, p.inner_landing)] {
+                let edits = build_gateway(&mut world, at).expect("estrutura em terreno natural");
+                assert_eq!(edits.len(), 13);
+                assert_eq!(world.get_block(at), END_GATEWAY);
+                assert_eq!(world.get_block(at + IVec3::new(0, 1, 0)), BEDROCK);
+                assert!(build_gateway(&mut world, at).unwrap().is_empty());
+                let dst = gateway_landing(&mut world, dst_anchor).expect("destino seguro");
+                assert_eq!(world.get_block(dst.block_pos() + IVec3::new(0,-1,0)), VOID_STONE);
+                assert_eq!(world.get_block(dst.block_pos()), AIR);
+                assert_eq!(world.get_block(dst.block_pos() + IVec3::new(0,1,0)), AIR);
+            }
+            assert!(p.route(IVec3::new(0, FINAL_ISLAND_TOP_Y + 1, 0)).is_none());
+        }
+    }
+
+    #[test]
+    fn moldura_nao_sobrescreve_edicao_e_busca_nao_aceita_vazio() {
+        let mut world = World::new_dimension(5, Dimension::Final);
+        let p = EndGatewayPair::for_seed(world.seed);
+        let edited = p.inner + IVec3::new(0, 1, 0);
+        world.set_block_quiet(edited, STONE);
+        assert!(build_gateway(&mut world, p.inner).is_none());
+        assert_eq!(world.get_block(edited), STONE);
+        assert_eq!(world.get_block(p.inner), AIR);
+        assert!(gateway_landing(&mut world, IVec3::new(1_000_000, 160, 0)).is_none());
     }
 }
