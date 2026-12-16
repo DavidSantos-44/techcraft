@@ -13057,7 +13057,7 @@ mod tests_dragao_flecha_real {
     }
 
     #[test]
-    fn arco_real_da_plataforma_acerta_dragao_em_voo_natural() {
+    fn arco_real_da_plataforma_derruba_dragao_coleta_xp_e_retorna() {
         let mut app = App::build(AudioEngine::silent_for_test);
         app.base_seed = 91;
         app.world = World::new_dimension(91, Dimension::Final);
@@ -13106,6 +13106,40 @@ mod tests_dragao_flecha_real {
             &app.world,
             Vec3::new(1.5, 161., 0.5)
         ));
+
+        let reward = app.orbs.iter().map(|o| o.amount).sum::<u32>();
+        assert_eq!(reward, crate::endgame::DRAGON_XP);
+        assert!(app.orbs.iter().all(|o| o.pos.y > crate::endgame::FINAL_ISLAND_TOP_Y as f32));
+
+        // Avança apenas a posição até a borda observada no QA. Mantém o
+        // mundo, orbes, HP, inventário e estado produzidos pelo disparo.
+        let (x, y, z) = crate::generation::find_dry_spawn(91).expect("spawn seco");
+        app.spawn = Vec3::new(x as f32 + 0.5, y as f32, z as f32 + 0.5);
+        app.player = Player::new(Vec3::new(1.5, 161., 2.5));
+        app.fall_peak_y = app.player.pos.y;
+        assert!(!player_in_final_portal(&app.world, app.player.pos));
+        for _ in 0..160 {
+            app.update(DT);
+            if app.survival.experience.total > 0 { break; }
+        }
+        let xp = app.survival.experience.total;
+        assert!(xp > 0, "o XP desta flecha precisa alcançar o jogador");
+        let bow = app.survival.inventory.slots[0].expect("arco depois dos dois tiros");
+        assert_eq!(bow.item, ITEM_BOW);
+        app.keys.insert(KeyCode::KeyW);
+        for _ in 0..60 {
+            app.update(DT);
+            if app.world.dimension == Dimension::Overworld { break; }
+        }
+        assert_eq!(app.world.dimension, Dimension::Overworld);
+        assert_eq!(app.player.pos, app.spawn);
+        assert!(app.survival.experience.total >= xp);
+        assert_eq!(app.survival.inventory.slots[0], Some(bow));
+        assert_eq!(app.survival.inventory.count_item(ITEM_ARROW), 0);
+        let remaining = app.inactive_mut(Dimension::Final);
+        assert!(remaining.endgame.boss_defeated && remaining.endgame.exit_portal_built);
+        assert!(remaining.endgame.boss.is_none());
+        eprintln!("Última flecha gerou {reward} XP; voltou com {} XP e o mesmo arco.", app.survival.experience.total);
     }
 }
 
