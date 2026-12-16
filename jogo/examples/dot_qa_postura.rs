@@ -24,7 +24,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         w.set_block_quiet(IVec3::new(x,y+3,z),AIR);
     }}
     w.relight_positions(&[cp]);
-    let row=FarmRecord{id:(1<<63)|13,kind:MobKind::Chicken,pos:Vec3::new(7.8,(y+1) as f32,7.75),yaw:0.,health:4.,juvenile_ticks:0,cooldown_ticks:0,egg_seconds_left:Some(15.0)};
+    let row=FarmRecord{id:(1<<63)|13,kind:MobKind::Chicken,pos:Vec3::new(7.8,(y+1) as f32,7.75),yaw:0.,health:4.,juvenile_ticks:0,cooldown_ticks:0,sheared:false,egg_seconds_left:Some(15.0)};
     w.set_farm_records(&[row]).map_err(|e|format!("{e:?}"))?;
     let mut survival=SurvivalState::new();
     survival.inventory.slots[0]=Some(ItemStack::new(&ItemRegistry::new(),ITEM_SEEDS,8));
