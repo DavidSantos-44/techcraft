@@ -1,0 +1,620 @@
+diff --git a/src/fluid.rs b/src/fluid.rs
+--- a/src/fluid.rs
++++ b/src/fluid.rs
+@@ -1161,80 +1161,160 @@
+     fluid_info(world.get_block(pos)).map(|(k, _, _)| k)
+ }
+ 
+-/// Empurrão da correnteza sobre uma entidade com os pés em `pos`
+-/// (velocidade somada ao controle, blocos/s): direção do gradiente
+-/// de nível — da fonte para o nível mais fraco, e para a borda
+-/// onde a água cai — como o vetor de fluxo do vanilla. Fonte
+-/// parada (lago/mar, vizinhos fonte ou sólido) não empurra;
+-/// coluna caindo empurra para baixo e para o lado do restart.
+-/// Magnitude contida: ~1,8 blocos/s no fluxo pleno, menor na
+-/// ponta fraca, para nadar contra ainda ser possível.
+-pub fn flow_push(world: &World, pos: Vec3) -> Vec3 {
+-    let cell = Vec3::new(pos.x, pos.y + 0.4, pos.z).block_pos();
+-    let Some((FluidKind::Water, level, falling)) = fluid_info(world.get_block(cell))
+-    else {
++#[inline]
++fn water_level(id: BlockId) -> Option<(i32, bool)> {
++    match fluid_info(id) {
++        Some((FluidKind::Water, level, falling)) => Some((if falling { 8 } else { 8 - i32::from(level) }, falling)),
++        _ => None,
++    }
++}
++
++#[inline]
++fn water_height(world: &World, cell: IVec3, amount: i32) -> f32 {
++    if water_level(world.get_block(cell + IVec3::new(0, 1, 0))).is_some() {
++        1.0
++    } else {
++        amount as f32 / 9.0
++    }
++}
++
++#[inline]
++fn water_wall(world: &World, id: BlockId) -> bool {
++    id != crate::block::ICE && world.registry.get(id).solid && crate::block::is_full_cube(id)
++}
++
++/// Vetor unitário da célula, separado do acoplamento de movimento do jogo.
++/// Comparado com o Java 1.21.1 em cenários controlados de nível e queda.
++pub fn water_flow_direction(world: &World, cell: IVec3) -> Vec3 {
++    let Some((amount, falling)) = water_level(world.get_block(cell)) else {
+         return Vec3::ZERO;
+     };
+-    // Quantidade de água da célula: fonte 8, nível n = 8-n,
+-    // caindo conta como cheia.
+-    let amount = |level: u8, falling: bool| -> f32 {
+-        if falling { 8.0 } else { 8.0 - level as f32 }
++    water_flow_direction_known(world, cell, amount, falling)
++}
++
++fn water_flow_direction_known(world: &World, cell: IVec3, amount: i32, falling: bool) -> Vec3 {
++    let mut x = 0_i32;
++    let mut z = 0_i32;
++    let mut wet_sides = 0_u8;
++    let mut counts_as_wall = false;
++    for (i, d) in DIRS4.into_iter().enumerate() {
++        let q = cell + d;
++        if !world.is_resident(q) { continue; }
++        let id = world.get_block(q);
++        let diff = if let Some((other, _)) = water_level(id) {
++            wet_sides |= 1 << i;
++            amount - other
++        } else if !is_fluid(id) && !world.registry.get(id).solid {
++            // Ar por si só não puxa. Na borda, a água no nível
++            // inferior conta como saída, ainda que a célula ao lado
++            // neste mesmo nível continue seca.
++            water_level(world.get_block(q + IVec3::new(0, -1, 0)))
++                .map_or(0, |(below, _)| amount + 8 - below)
++        } else { 0 };
++        x += d.x * diff;
++        z += d.z * diff;
++        if falling && !counts_as_wall {
++            counts_as_wall = water_wall(world, id)
++                || water_wall(world, world.get_block(q + IVec3::new(0, 1, 0)));
++        }
++    }
++    let v = Vec3::new(x as f32, 0.0, z as f32).normalized();
++    if falling && counts_as_wall {
++        return (v + Vec3::new(0.0, -6.0, 0.0)).normalized();
++    }
++    if v != Vec3::ZERO || falling || wet_sides == 0 {
++        return v;
++    }
++    // Exceção de geografia do TechCraft: patamar de rio natural
++    // marcado, não lago nem fonte colocada. A direção não sobrevive
++    // a trocar o voxel e só vale se houver água do outro lado.
++    let cp = ChunkPos::from_world(cell.x, cell.z);
++    let code = world.chunk(cp).map_or(0, |c| {
++        c.river_surface_current(cell.x.rem_euclid(CHUNK_SIZE), cell.y, cell.z.rem_euclid(CHUNK_SIZE))
++    });
++    let (dx,dz,mask) = match code {
++        1 => (1, 0, 1), 2 => (1, 1, 5), 3 => (0, 1, 4), 4 => (-1, 1, 6),
++        5 => (-1, 0, 2), 6 => (-1, -1, 10), 7 => (0, -1, 8), 8 => (1, -1, 9),
++        _ => (0, 0, 0),
+     };
+-    let own = amount(level, falling);
+-    let mut gradient = Vec3::ZERO;
+-    let mut wet_sides = 0_u8;
+-    for (index, d) in DIRS4.into_iter().enumerate() {
+-        // Vizinho não residente lê como ar em `get_block`, mas ausência
+-        // não é borda de queda: descarregar chunk não cria corrente
+-        // num lago parado. Ignora o lado ausente no gradiente.
+-        if !world.is_resident(cell + d) {
+-            continue;
+-        }
+-        let neighbor = world.get_block(cell + d);
+-        let diff = match fluid_info(neighbor) {
+-            Some((FluidKind::Water, l, f)) => {
+-                wet_sides |= 1 << index;
+-                own - amount(l, f)
+-            }
+-            // Borda de queda/ar/planta: a água escorre para lá.
+-            _ if neighbor.is_air() || water_breaks_plant(neighbor) => own,
+-            _ => 0.0,
+-        };
+-        if diff > 0.0 {
+-            gradient = gradient
+-                + Vec3::new(d.x as f32, 0.0, d.z as f32) * diff;
+-        }
+-    }
+-    let strength = (gradient.length() / 2.0).clamp(0.0, 1.0);
+-    let mut push = gradient.normalized() * (1.8 * strength);
+-    if falling {
+-        push.y = -2.0;
+-    } else if strength == 0.0 && wet_sides != 0 {
+-        // No patamar de um rio gerado, os níveis podem ser iguais,
+-        // embora aquele bloco superficial tenha corrente marcada.
+-        // O gradiente real e a queda sempre têm precedência; só usa
+-        // o rumo registrado onde a água é contínua na direção dele.
+-        let chunk_pos = ChunkPos::from_world(cell.x, cell.z);
+-        let code = world.chunk(chunk_pos).map_or(0, |c| {
+-            c.river_surface_current(cell.x.rem_euclid(CHUNK_SIZE), cell.y, cell.z.rem_euclid(CHUNK_SIZE))
+-        });
+-        let direction = match code {
+-            1 => (1, 0, 1),
+-            2 => (1, 1, 1 | 4),
+-            3 => (0, 1, 4),
+-            4 => (-1, 1, 2 | 4),
+-            5 => (-1, 0, 2),
+-            6 => (-1, -1, 2 | 8),
+-            7 => (0, -1, 8),
+-            8 => (1, -1, 1 | 8),
+-            _ => (0, 0, 0),
+-        };
+-        if direction.2 != 0 && wet_sides & direction.2 == direction.2 {
+-            push = Vec3::new(direction.0 as f32, 0.0, direction.1 as f32).normalized()
+-                * (1.8 * own / 8.0);
+-        }
+-    }
+-    push
++    if mask != 0 && wet_sides & mask == mask {
++        Vec3::new(dx as f32, 0.0, dz as f32).normalized()
++    } else { Vec3::ZERO }
++}
++
++const WATER_PUSH_SPEED: f32 = 1.8;
++
++/// Acoplamento unidade/segundo usado pelo motor do TechCraft.
++/// Contato usa a caixa do corpo e a altura real de água, não um
++/// ponto fixo a 0,4 acima dos pés (que perde as lâminas rasas).
++pub fn water_contact(world: &World, bb: crate::math::Aabb, apply_push: bool) -> (bool, Vec3) {
++    let eps = Vec3::new(0.001, 0.001, 0.001);
++    let bottom = bb.min + eps;
++    let top = bb.max - eps;
++    let lo = bottom.block_pos();
++    let hi = top.block_pos();
++    let mut n = 0_u32;
++    let mut flow = Vec3::ZERO;
++    let lo_chunk = ChunkPos::from_world(lo.x, lo.z);
++    let hi_chunk = ChunkPos::from_world(hi.x, hi.z);
++    let min_y=lo.y.max(0);
++    let max_y=hi.y.min(WORLD_HEIGHT-1);
++    if min_y > max_y { return (false, Vec3::ZERO); }
++    const SOURCE_ID: usize = WATER.0 as usize;
++    const FIRST_FLOW: usize = crate::block::WATER_FLOWING.0 as usize;
++    const LAST_FLOW: usize = crate::block::WATER_FALLING.0 as usize;
++    const FLOW_MASK: u64 = ((1u64 << (LAST_FLOW - FIRST_FLOW + 1)) - 1) << (FIRST_FLOW % 64);
++    const _: () = assert!(FIRST_FLOW / 64 == LAST_FLOW / 64);
++    // Um lookup de chunk por caixa no caso comum. A máscara é um
++    // superconjunto dos IDs: bit velho só deixa de pular, nunca
++    // esconde a água nova. Em seções secas não percorre os voxels.
++    for cz in lo_chunk.z..=hi_chunk.z {
++        for cx in lo_chunk.x..=hi_chunk.x {
++            let cp = ChunkPos::new(cx,cz);
++            let Some(chunk) = world.chunk(cp) else { continue };
++            let (ox,oz) = cp.origin();
++            for sy in min_y / SECTION_HEIGHT..=max_y / SECTION_HEIGHT {
++                let mask = &chunk.section_summaries()[sy as usize].id_mask;
++                if mask[SOURCE_ID / 64] & (1 << (SOURCE_ID % 64)) == 0
++                    && mask[FIRST_FLOW / 64] & FLOW_MASK == 0 {
++                    continue;
++                }
++                let y0 = sy * SECTION_HEIGHT;
++                for y in min_y.max(y0)..=max_y.min(y0+SECTION_HEIGHT-1) {
++                    for z in (lo.z-oz).max(0)..=(hi.z-oz).min(CHUNK_SIZE-1) {
++                        for x in (lo.x-ox).max(0)..=(hi.x-ox).min(CHUNK_SIZE-1) {
++                            let Some((amount, falling)) = water_level(chunk.get(x,y,z)) else { continue };
++                            let cell = IVec3::new(ox+x,y,oz+z);
++                            let depth = y as f32 + water_height(world,cell,amount) - bottom.y;
++                            if depth <= 0.0 { continue; }
++                            if !apply_push { return (true, Vec3::ZERO); }
++                            n += 1;
++                            // Combina só células realmente tocadas. O motor
++                            // usa a velocidade resultante no passo de movimento.
++                            flow = flow + water_flow_direction_known(world,cell,amount,falling);
++                        }
++                    }
++                }
++            }
++        }
++    }
++    if n == 0 { (false, Vec3::ZERO) }
++    else { (true, flow * (WATER_PUSH_SPEED / n as f32)) }
++}
++
++pub fn water_contact_body(world: &World, feet: Vec3, radius: f32, height: f32) -> Vec3 {
++    water_contact(world, crate::math::Aabb {
++        min: feet - Vec3::new(radius,0.0,radius),
++        max: feet + Vec3::new(radius,height,radius),
++    }, true).1
++}
++
++/// Sonda pontual usada pelo casco e pelas bancadas.
++pub fn flow_push(world: &World, pos: Vec3) -> Vec3 {
++    let cell = pos.block_pos();
++    let Some((amount, falling)) = water_level(world.get_block(cell)) else { return Vec3::ZERO };
++    if pos.y >= cell.y as f32 + water_height(world, cell, amount) { return Vec3::ZERO; }
++    water_flow_direction_known(world, cell, amount, falling) * WATER_PUSH_SPEED
+ }
+ 
+ /// Enche o balde mirando uma fonte: consome a fonte e devolve o item
+diff --git a/src/physics.rs b/src/physics.rs
+--- a/src/physics.rs
++++ b/src/physics.rs
+@@ -217,7 +217,8 @@
+         let mut ground_jump = false;
+         let dt = dt.min(0.05); // trava de segurança contra travada longa
+         let body = self.fluid_at(world, 0.4);
+-        self.in_water = body == Some(FluidKind::Water);
++        let (in_water, flow) = crate::fluid::water_contact(world, self.aabb(), !self.flying);
++        self.in_water = in_water;
+         self.in_lava = body == Some(FluidKind::Lava);
+         self.head_in_water = self.fluid_at(world, EYE_HEIGHT) == Some(FluidKind::Water);
+         let swimming = !self.flying && (self.in_water || self.in_lava);
+@@ -264,12 +265,6 @@
+         let ladder = can_climb
+             .then(|| ladder_at(world, self.pos.block_pos()))
+             .flatten();
+-        // Correnteza empurra na direção do fluxo (fonte parada, não).
+-        let flow = if swimming && self.in_water {
+-            crate::fluid::flow_push(world, self.pos)
+-        } else {
+-            Vec3::ZERO
+-        };
+         if !gliding {
+             self.vel.x = wish.x * speed + self.knockback.x + flow.x;
+             self.vel.z = wish.z * speed + self.knockback.z + flow.z;
+diff --git a/src/drops.rs b/src/drops.rs
+--- a/src/drops.rs
++++ b/src/drops.rs
+@@ -161,9 +161,8 @@
+         }
+         // Correnteza transporta o item (inclusive pousado no piso);
+         // água parada não empurra. Sem fluxo, comportamento de sempre.
+-        let flow = crate::fluid::flow_push(
+-            world,
+-            Vec3::new(drop.pos.x, drop.pos.y - 0.15, drop.pos.z),
++        let flow = crate::fluid::water_contact_body(
++            world, drop.pos - Vec3::new(0.0, 0.15, 0.0), 0.125, 0.25,
+         );
+         let in_flow = flow.x != 0.0 || flow.z != 0.0;
+         if in_flow {
+@@ -299,9 +298,8 @@
+         }
+         // Correnteza transporta o orbe também; perto do jogador, a
+         // atração manda e o fluxo só soma.
+-        let flow = crate::fluid::flow_push(
+-            world,
+-            Vec3::new(orb.pos.x, orb.pos.y - 0.12, orb.pos.z),
++        let flow = crate::fluid::water_contact_body(
++            world, orb.pos - Vec3::new(0.0, 0.12, 0.0), 0.125, 0.25,
+         );
+         let in_flow = flow.x != 0.0 || flow.z != 0.0;
+         if attracted {
+diff --git a/src/mobs.rs b/src/mobs.rs
+--- a/src/mobs.rs
++++ b/src/mobs.rs
+@@ -1694,7 +1694,7 @@
+         let flow = if matches!(mob.kind, MobKind::Blaze | MobKind::Ghast) {
+             Vec3::ZERO
+         } else {
+-            crate::fluid::flow_push(world, mob.pos)
++            crate::fluid::water_contact_body(world, mob.pos, def.half_width, def.height)
+         };
+         let kb_decay = (1.0 - dt * 8.0).max(0.0);
+         let knock_x = (mob.vel.x - wish.x * speed - flow.x) * kb_decay;
+diff --git a/src/boat.rs b/src/boat.rs
+--- a/src/boat.rs
++++ b/src/boat.rs
+@@ -364,6 +364,10 @@
+ }
+ 
+ fn water_surface(world: &World, pos: Vec3) -> Option<f32> {
++    water_surface_cell(world, pos).map(|(_, height)| height)
++}
++
++fn water_surface_cell(world: &World, pos: Vec3) -> Option<(IVec3, f32)> {
+     let mid = pos.block_pos();
+     for dy in [1, 0, -1] {
+         let p = IVec3::new(mid.x, mid.y + dy, mid.z);
+@@ -373,7 +377,7 @@
+         }
+         let surface = p.y as f32 + fluid_height(block)?;
+         if (surface - pos.y).abs() <= 1.05 {
+-            return Some(surface);
++            return Some((p, surface));
+         }
+     }
+     None
+@@ -388,13 +392,12 @@
+     entity_blocked: impl Fn(Vec3) -> bool,
+ ) {
+     let p = boat.record.pos;
+-    let surface = water_surface(world, p);
+-    let afloat = surface.is_some();
+-    let current = if afloat {
+-        flow_push(world, p - Vec3::new(0., 0.40, 0.))
+-    } else {
+-        Vec3::ZERO
+-    };
++    let wet = water_surface_cell(world, p);
++    let surface = wet.map(|(_, height)| height);
++    let afloat = wet.is_some();
++    let current = wet.map_or(Vec3::ZERO, |(cell, _)| {
++        flow_push(world, Vec3::new(p.x, cell.y as f32, p.z))
++    });
+     let speed = if afloat { 7.8 } else { 0.8 };
+     let drag = if afloat { 3.0 } else { 11.0 };
+     if wish.x != 0.0 {
+diff --git a/tests/dot_queda_agua.rs b/tests/dot_queda_agua.rs
+--- a/tests/dot_queda_agua.rs
++++ b/tests/dot_queda_agua.rs
+@@ -91,6 +91,6 @@
+     );
+     let mut p = Player::new(Vec3::new(8.5, 94.4, 8.5));
+     p.update(&w, Vec3::ZERO, false, false, 0.);
+-    assert!(p.in_water); // natação e câmera seguem o caminho anterior
++    assert!(!p.in_water); // a caixa está no ar, acima da superfície real
+     assert!(!p.water_cushions_fall(&w, 5.));
+ }
+diff --git a/tests/dot_folego.rs b/tests/dot_folego.rs
+--- a/tests/dot_folego.rs
++++ b/tests/dot_folego.rs
+@@ -40,7 +40,7 @@
+     let reg = ItemRegistry::new();
+     for hz in [20u32, 60, 165, 180] {
+         let dt = 1. / hz as f32;
+-        let mut p = Player::new(Vec3::new(8.5, 81.0, 8.5));
++        let mut p = Player::new(Vec3::new(7.5, 81.0, 8.5));
+         let mut s = SurvivalState::new();
+         let mut hits = Vec::new();
+         for frame in 1..=hz * 18 {
+@@ -61,14 +61,16 @@
+     let w = pool();
+     let r = ItemRegistry::new();
+     let dt = 1. / 60.;
+-    let mut p = Player::new(Vec3::new(8.5, 81., 8.5));
++    let mut p = Player::new(Vec3::new(7.5, 81., 8.5));
+     let mut s = SurvivalState::new();
+     for _ in 0..6 * 60 {
+         advance(&w, &mut p, &mut s, &r, Vec3::ZERO, dt);
+     }
+     let air_drowned = s.air_timer;
++    // Começa no interior parado, não na beira que o Java puxa
++    // para o patamar inferior. O passo até a superfície é maior.
+     let mut emerged = false;
+-    for _ in 0..30 {
++    for _ in 0..45 {
+         let before = s.air_timer;
+         advance(&w, &mut p, &mut s, &r, Vec3::new(1., 0., 0.), dt);
+         if !p.head_in_water {
+@@ -109,7 +111,7 @@
+ 
+     let w = pool();
+     let r = ItemRegistry::new();
+-    let pos = Vec3::new(8.5, 81., 8.5);
++    let pos = Vec3::new(7.5, 81., 8.5);
+     let mut p = Player::new(pos);
+     let mut s = SurvivalState::new();
+     s.air_timer = 0.25;
+@@ -171,7 +173,7 @@
+     advance(&w, &mut p, &mut s, &r, Vec3::ZERO, 0.05);
+     assert_eq!(s.air_timer, 15.);
+     s.air_timer = 4.;
+-    p.pos = Vec3::new(8.5, 81., 8.5);
++    p.pos = Vec3::new(7.5, 81., 8.5);
+     s.effects.apply(EffectKind::WaterBreathing, 0, 30.);
+     for _ in 0..100 {
+         assert_eq!(advance(&w, &mut p, &mut s, &r, Vec3::ZERO, 0.05), 0.);
+diff --git a/tests/dot_agua_java_empurrao.rs b/tests/dot_agua_java_empurrao.rs
+new file mode 100644
+--- /dev/null
++++ b/tests/dot_agua_java_empurrao.rs
+@@ -0,0 +1,98 @@
++use jogo_voxel::{
++    block::{fluid_block, BlockId, FluidKind, AIR, LAVA, STONE, WATER},
++    chunk::{Chunk, ChunkPos},
++    drops::{update_drops, DroppedItem},
++    fluid::{water_flow_direction, water_contact_body},
++    item::{Inventory, ItemRegistry, ItemStack, ITEM_STONE},
++    math::{IVec3,Vec3},
++    physics::Player,
++    world::World,
++};
++
++fn water(level:u8,falling:bool)->BlockId { fluid_block(FluidKind::Water,level,falling) }
++fn v(x:f32,y:f32,z:f32)->Vec3 {Vec3::new(x,y,z)}
++const O:IVec3=IVec3::new(8,41,8);
++const E:IVec3=IVec3::new(9,41,8);
++const W:IVec3=IVec3::new(7,41,8);
++const S:IVec3=IVec3::new(8,41,9);
++const D:IVec3=IVec3::new(9,40,8);
++const U:IVec3=IVec3::new(9,42,8);
++fn fixture(own:BlockId, neighbors:&[(IVec3, BlockId)])->World {
++    let mut w=World::new(0);
++    w.insert_chunk(Chunk::new(ChunkPos::new(0,0)));
++    w.set_block_quiet(O,own);
++    for &(p,id) in neighbors { w.set_block_quiet(p,id); }
++    w
++}
++
++#[test]
++fn direcoes_java_1211_medidas_no_cliente_oficial() {
++    let cases=[
++        ("ar",WATER,vec![],Vec3::ZERO),
++        ("gradiente",water(1,false),vec![(W,WATER),(E,water(4,false))],v(1.,0.,0.)),
++        ("queda pelo nível abaixo",WATER,vec![(D,WATER)],v(1.,0.,0.)),
++        ("queda livre",water(1,true),vec![(E,water(4,false))],v(1.,0.,0.)),
++        ("queda junto à parede",water(1,true),vec![(E,water(4,false)),(S,STONE)],v(0.16439899,-0.9863939,0.)),
++        ("parede acima",water(1,true),vec![(S,water(4,false)),(U,STONE)],v(0.,-0.9863939,0.16439899)),
++        ("queda isolada",water(1,true),vec![],Vec3::ZERO),
++        ("ponta rasa",water(7,false),vec![(W,water(4,false))],v(1.,0.,0.)),
++        ("lava",WATER,vec![(E,LAVA)],Vec3::ZERO)
++    ];
++    for (name,own,n,expected) in cases {
++        let actual=water_flow_direction(&fixture(own,&n),O);
++        assert!((actual-expected).length()<1e-6,"{name}: {actual:?} != {expected:?}");
++    }
++}
++
++#[test]
++fn jogador_e_item_na_beira_rasa_puxados_sem_voo_ou_empurrao_no_ar() {
++    let w=fixture(water(7,false),&[(W,water(4,false))]);
++    // Centro do corpo em z=7,9 está no ar; a caixa invade z=8.
++    let start=v(8.5,41.0,7.9);
++    let mut p=Player::new(start);
++    p.update(&w,Vec3::ZERO,false,false,0.05);
++    assert!(p.in_water && p.pos.x>start.x+0.01,"pé molhado na lateral: {:?}",p.pos);
++    let item=v(8.5,41.16,7.92);
++    let registry=ItemRegistry::new();
++    let stack=ItemStack::new(&registry,ITEM_STONE,1);
++    let mut drops=vec![DroppedItem::new(stack,item,Vec3::ZERO)];
++    update_drops(&mut drops,&w,v(99.,99.,99.),&mut Inventory::new(),&registry,0.05);
++    assert!(drops[0].pos.x>item.x+0.01,"item na lâmina rasa");
++    let above=v(8.5,41.20,8.5);
++    assert_eq!(water_contact_body(&w,above,0.3,1.8),Vec3::ZERO,"ar acima da lâmina não empurra");
++    let mut creative=Player::new(start);
++    creative.flying=true;
++    creative.update(&w,Vec3::ZERO,false,false,0.05);
++    assert_eq!(creative.pos.x,start.x);
++    let still=fixture(WATER,&[(W,AIR)]);
++    assert_eq!(water_contact_body(&still,v(8.5,41.,8.5),0.3,1.8),Vec3::ZERO);
++}
++
++#[test]
++#[ignore = "bancada CPU de contato seco"]
++fn custo_contato_seco() {
++    use std::{hint::black_box, time::Instant};
++    let dry=fixture(AIR,&[]);
++    let positions:Vec<_>=(0..1409).map(|i|v(2.0+(i%108) as f32*0.1,41.0,2.0+(i/108) as f32*0.9)).collect();
++    let run=|full:bool| {
++        let start=Instant::now();
++        for _ in 0..100 {
++            for &pos in black_box(&positions) {
++                if full {
++                    assert_eq!(black_box(water_contact_body(&dry,pos,0.45,1.4)),Vec3::ZERO);
++                } else {
++                    let cell=(pos+v(0.,0.4,0.)).block_pos();
++                    assert_eq!(black_box(jogo_voxel::fluid::fluid_at(&dry,cell)),None);
++                }
++            }
++        }
++        start.elapsed().as_nanos() as f64/(positions.len()*100) as f64
++    };
++    let mut old=Vec::new();let mut new=Vec::new();
++    for i in 0..30 {
++        let (a,b)=if i%2==0 {(run(false),run(true))}else{let b=run(true);(run(false),b)};
++        old.push(a);new.push(b);
++    }
++    old.sort_by(f64::total_cmp);new.sort_by(f64::total_cmp);
++    eprintln!("CPU seco, 30 pares de 140900 corpos: sonda antiga mediana/P95={:.1}/{:.1} ns, caixa nova={:.1}/{:.1} ns",old[15],old[28],new[15],new[28]);
++}
+diff --git a/qa/agua/oraculo-corrente-java/WaterOracle.java b/qa/agua/oraculo-corrente-java/WaterOracle.java
+new file mode 100644
+--- /dev/null
++++ b/qa/agua/oraculo-corrente-java/WaterOracle.java
+@@ -0,0 +1,48 @@
++import java.lang.reflect.*;
++import java.util.*;
++public class WaterOracle {
++  record P(int x,int y,int z) {}
++  static P p(Object o) throws Exception {
++    return new P((int)o.getClass().getMethod("u").invoke(o),(int)o.getClass().getMethod("v").invoke(o),(int)o.getClass().getMethod("w").invoke(o));
++  }
++  static Object air,stone,empty,source,falling,weak,thin,strong,waterBlock,lava;
++  static void run(String key,Object own,Map<P,Object> fluids,Set<P> solid) throws Exception {
++    var wg=Class.forName("dcc"); var bp=Class.forName("jd");
++    var v=Proxy.newProxyInstance(wg.getClassLoader(),new Class[]{wg},(proxy,m,a)->{
++      if(m.getName().equals("b_")) { var q=p(a[0]); return q.equals(new P(0,0,0))?own:fluids.getOrDefault(q,empty); }
++      if(m.getName().equals("a_")) { var q=p(a[0]); return solid.contains(q)?stone:fluids.containsKey(q)?waterBlock:air; }
++      if(m.getReturnType()==int.class) return 384;
++      if(m.getReturnType()==boolean.class) return false;
++      return null;
++    });
++    var zero=bp.getConstructor(int.class,int.class,int.class).newInstance(0,0,0);
++    Object f=Class.forName("epe").getMethod("c",wg,bp).invoke(own,v,zero);
++    var c=f.getClass();
++    System.out.printf(Locale.ROOT,"%s %.9f %.9f %.9f%n",key,c.getField("c").getDouble(f),c.getField("d").getDouble(f),c.getField("e").getDouble(f));
++  }
++  public static void main(String[] args) throws Exception {
++    Class.forName("ab").getMethod("a").invoke(null);
++    Class.forName("akt").getMethod("a").invoke(null);
++    var blocks=Class.forName("dga"); var def=Class.forName("dfy").getMethod("o");
++    air=def.invoke(blocks.getField("a").get(null)); stone=def.invoke(blocks.getField("b").get(null)); waterBlock=def.invoke(blocks.getField("G").get(null));
++    var fluids=Class.forName("epf");
++    var w=fluids.getField("c").get(null);
++    var l=fluids.getField("e").get(null);
++    var flow=Class.forName("epc").getMethod("a",int.class,boolean.class);
++    var src=Class.forName("epc").getMethod("a",boolean.class);
++    source=src.invoke(w,false); falling=flow.invoke(w,8,true);
++    strong=flow.invoke(w,7,false); weak=flow.invoke(w,4,false); thin=flow.invoke(w,1,false);
++    lava=src.invoke(l,false);
++    empty=air.getClass().getMethod("u").invoke(air);
++    var E=new P(1,0,0); var W=new P(-1,0,0); var D=new P(1,-1,0); var S=new P(0,0,1);var U=new P(1,1,0);
++    run("ar-sem-agua-abaixo",source,Map.of(),Set.of());
++    run("gradiente",strong,Map.of(W,source,E,weak),Set.of());
++    run("agua-abaixo-na-beira",source,Map.of(D,source),Set.of());
++    run("queda-sem-parede",falling,Map.of(E,weak),Set.of());
++    run("queda-junto-parede",falling,Map.of(E,weak),Set.of(S));
++    run("queda-parede-acima",falling,Map.of(S,weak),Set.of(U));
++    run("queda-isolada",falling,Map.of(),Set.of());
++    run("ponta-rasa",thin,Map.of(W,weak),Set.of());
++    run("agua-nao-flui-para-lava",source,Map.of(E,lava),Set.of());
++  }
++}
+diff --git a/qa/agua/oraculo-corrente-java/vetores-java-1.21.1.txt b/qa/agua/oraculo-corrente-java/vetores-java-1.21.1.txt
+new file mode 100644
+--- /dev/null
++++ b/qa/agua/oraculo-corrente-java/vetores-java-1.21.1.txt
+@@ -0,0 +1,9 @@
++ar-sem-agua-abaixo 0.000000000 0.000000000 0.000000000
++gradiente 1.000000000 0.000000000 0.000000000
++agua-abaixo-na-beira 1.000000000 0.000000000 0.000000000
++queda-sem-parede 1.000000000 0.000000000 0.000000000
++queda-junto-parede 0.164398987 -0.986393924 0.000000000
++queda-parede-acima 0.000000000 -0.986393924 0.164398987
++queda-isolada 0.000000000 0.000000000 0.000000000
++ponta-rasa 1.000000000 0.000000000 0.000000000
++agua-nao-flui-para-lava 0.000000000 0.000000000 0.000000000
+diff --git a/qa/agua/oraculo-corrente-java/README.md b/qa/agua/oraculo-corrente-java/README.md
+new file mode 100644
+--- /dev/null
++++ b/qa/agua/oraculo-corrente-java/README.md
+@@ -0,0 +1,17 @@
++# Oráculo Java 1.21.1: vetores de correnteza
++Execute o probe com um JDK 21 e arquivos oficiais, numa pasta descartável
++separada do jogo. Nenhum binário, classe ou recurso de terceiros é
++distribuído com o TechCraft. O fonte desta pasta é apenas a bancada de
++comparação do TechCraft, não código de implementação da Mojang.
++
++- SHA-1 do cliente Java 1.21.1: `30c73b1c5da787909b2f73340419fdf13b9def88`.
++- SHA-1 do mapeamento oficial: `2244b6f072256667bcd9a73df124d6c58de77992`.
++- O classpath precisa do JAR cliente e suas bibliotecas oficiais de versão.
++- Comando (Linux): `java -cp 'client.jar:libs/*' WaterOracle.java`.
++- A bancada inicializa registro, usa uma grade sintética de blocos em memória
++  e observa `FluidState.getFlow` via reflexão. Não edita a instalação ou saves.
++- O teste Rust usa os nove vetores medidos. Isso verifica direção do fluido,
++  não paridade completa da trajetória da entidade: o integrador Rust usa
++  acoplamento por velocidade, e os rios gerados mantêm metadados próprios.
++- O caso lateral usa cubos cheios, ar e fluido; faces de blocos parciais
++  e waterlogging não fazem parte da comparação.
+diff --git a/TESTE-AGUA-LAMINAR.md b/TESTE-AGUA-LAMINAR.md
+new file mode 100644
+--- /dev/null
++++ b/TESTE-AGUA-LAMINAR.md
+@@ -0,0 +1,20 @@
++# TechCraft: lâmina e empurrão da água
++Esta é uma prévia independente da #151; não substitui a sua instalação nem
++seus mundos. Extraia o ZIP à parte e use `Iniciar-agua-lamina.cmd`.
++
++1. **QA rio encosta 1**: siga a água do alto até o pé da queda. Veja se as
++   faces escorrem na direção certa e se o fluxo fica com aspecto de lâmina,
++   sem reflexo de água parada cobrindo a queda.
++2. **QA Corrente empurra**: assim que abrir, solte as teclas e observe se o
++   jogador é levado pela corrente. Não ative o voo. A força aparece na água
++   que toca o corpo, inclusive quando o centro dos pés ainda está na margem.
++
++Referência: comparação do render e nove vetores de fluxo no cliente oficial
++Minecraft Java 1.21.1. A forma da queda conserva a geometria da #151; os
++ajustes visuais corrigem as laterais e a iluminação da lâmina em movimento.
++Os vetores são reimplementados em Rust. A integração da velocidade do
++jogador continua a do TechCraft, e os rios naturais mantêm direção própria
++nos patamares gerados. Esta rodada não aferiu FPS no seu Acer.
++
++Não contém arquivos da Mojang. As texturas, se disponíveis, são importadas
++da sua instalação no início. Atualizador desativado para esta prévia.
