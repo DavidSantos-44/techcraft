@@ -339,3 +339,54 @@
                  self.redstone = Redstone::new();
                  self.stone_plates = crate::pressure_plate::StonePlates::default();
                  self.stone_plate_acc = 0.0;
+@@ -12632,3 +12644,50 @@
+         assert!(segurou);
+     }
+ }
++
++#[cfg(test)]
++mod dot_aquifero_app_save {
++    use super::*;
++    use crate::block::{AIR, STONE, WATER};
++    use crate::chunk::{Chunk, ChunkPos};
++
++    #[test]
++    fn abrir_a_costura_usar_salvar_do_jogo_e_reabrir() {
++        struct Remove(std::path::PathBuf);
++        impl Drop for Remove {
++            fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
++        }
++        let unique = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
++        let temp = Remove(std::env::temp_dir().join(format!("tc-aquifero-{}-{unique}",std::process::id())));
++        let mut app = App::build(AudioEngine::silent_for_test);
++        app.world = World::new(7);
++        app.base_seed=7;
++        let p=IVec3::new(16,24,7);
++        let source=IVec3::new(15,24,7);
++        let mut aquifer=Chunk::new(ChunkPos::new(0,0));
++        for z in 6..=8 {
++            for x in 13..16 {aquifer.set(x,23,z,STONE);aquifer.set(x,24,z,STONE);}
++            for x in 16..19 {app.world.set_block_quiet(IVec3::new(x,23,z),STONE);}
++        }
++        aquifer.set(15,24,7,WATER);
++        aquifer.mark_generated_aquifer(15,24,7);
++        app.world.set_block_quiet(p,STONE);
++        assert_eq!(app.world.set_block_quiet(p,AIR),STONE);
++        app.fluids.notify(p);
++        app.current_world = Some(crate::shell::create_world_entry(&temp.0,"Testar costura",7,GameMode::Creative.name()).unwrap());
++        let path=app.current_world.as_ref().unwrap().save_path.clone();
++        assert!(app.save_game());
++        assert_eq!(crate::save::load_game(&path).unwrap().world.cold_edge_records().len(),1);
++        app.load_save_from(&path).unwrap();
++        app.world.insert_chunk(aquifer);
++        app.fluids.notify_chunk_border(&app.world,ChunkPos::new(0,0));
++        for tick in 1..=6 {
++            let edits=app.fluids.tick(&mut app.world,0.05);
++            assert_eq!(edits.contains(&p),tick==6);
++        }
++        assert_eq!(app.world.get_block(source),WATER);
++        assert!(crate::block::is_water(app.world.get_block(p)));
++        assert!(app.save_game());
++        assert!(crate::save::load_game(&path).unwrap().world.cold_edge_records().is_empty());
++    }
++}
