@@ -62,6 +62,7 @@ jobs:
             'qa-trabalho/jogabilidade/ferramenta-java.patch' = 'b89230eaecae99f95e8a1a9f2a5f9581536e4dc9d485152fa5adf4dd3afa369d'
             'qa-trabalho/jogabilidade/armadura-ferro-java.patch' = '21883158a5fb3707be5a971f463a850a9fa6389a5f856f3c3a65183478b832e6'
             'qa-trabalho/perf/luz-rio-com-ravinas.patch' = '2f36b7e74ec350fff0178e9e888153b6e4add58eb4167adcc81cd2e8f526359a'
+            'qa-trabalho/integracao/invariantes-caverna-atlas.patch' = 'ed9a130ffbc8527ff76ac7883e93409c7347a8c135b0f357262b2517e73dd337'
           }
           foreach ($p in $patches.Keys) {
             if ((Get-FileHash $p).Hash.ToLowerInvariant() -ne $patches[$p]) { throw "Hash inválido: $p" }
@@ -70,7 +71,7 @@ jobs:
           }
       - name: Regressões de água, jogador, ferramentas e armadura
         working-directory: jogo
-        run: cargo test --locked --test agua_vanilla --test dot_agua_java_referencia --test dot_agua_java_render --test dot_agua_laminar_java --test dot_agua_java_empurrao --test dot_corrente_entidades --test dot_queda_agua --test dot_aquiferos_profundos --test dot_armadura_java --test dot_desgaste_ferramenta_java --test dot_picareta_combate --test survival --test encantamento --test wither_farol_voo --test dot_contato_fogueira
+        run: cargo test --locked --test agua_vanilla --test dot_agua_java_referencia --test dot_agua_java_render --test dot_agua_laminar_java --test dot_agua_java_empurrao --test dot_corrente_entidades --test dot_queda_agua --test dot_aquiferos_profundos --test dot_armadura_java --test dot_desgaste_ferramenta_java --test dot_picareta_combate --test survival --test encantamento --test wither_farol_voo --test dot_contato_fogueira --test base3 --test pacote_texturas
       - name: Regressões de geração
         working-directory: jogo
         run: |
