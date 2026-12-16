@@ -61,6 +61,7 @@ jobs:
             'qa-trabalho/caverna/caverna-voo.patch' = '60f4f606de27511891e2dd81ca9ea218cb2802f9a83f291f734f51cf4d4d95b6'
             'qa-trabalho/jogabilidade/ferramenta-java.patch' = 'b89230eaecae99f95e8a1a9f2a5f9581536e4dc9d485152fa5adf4dd3afa369d'
             'qa-trabalho/jogabilidade/armadura-ferro-java.patch' = '21883158a5fb3707be5a971f463a850a9fa6389a5f856f3c3a65183478b832e6'
+            'qa-trabalho/perf/luz-rio-com-ravinas.patch' = '2f36b7e74ec350fff0178e9e888153b6e4add58eb4167adcc81cd2e8f526359a'
           }
           foreach ($p in $patches.Keys) {
             if ((Get-FileHash $p).Hash.ToLowerInvariant() -ne $patches[$p]) { throw "Hash inválido: $p" }
@@ -74,6 +75,8 @@ jobs:
         working-directory: jogo
         run: |
           cargo test --locked --lib generation:: -- --nocapture
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --locked --lib dot_generated_light_scratch -- --nocapture
       - name: Repetir seis rotas reais e 30 replays sem inundação
         working-directory: jogo
         run: |
