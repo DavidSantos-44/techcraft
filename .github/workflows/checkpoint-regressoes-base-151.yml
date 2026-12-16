@@ -1,0 +1,86 @@
+name: TechCraft regressao completa do jogo base
+on:
+  push:
+    branches: ['dot/checkpoint-regressoes-base-151']
+    paths: ['.github/workflows/checkpoint-regressoes-base-151.yml']
+permissions:
+  contents: read
+jobs:
+  gate:
+    if: >-
+      github.repository == 'DavidSantos-44/techcraft' && github.event.head_commit.message == 'CI: validar suite completa de regressao'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Validar SHA antes de buscar código
+        id: alvo
+        shell: pwsh
+        env:
+          PREVIEW_INPUT: '4df64ecb2ecf85e9eda317e7955389339c46eade'
+        run: |
+          $sha = $env:PREVIEW_INPUT
+          if ($sha -cnotmatch '\A[0-9a-f]{40}\z') {
+            throw 'Informe o SHA completo em hexadecimal minúsculo.'
+          }
+          "sha=$sha" >> $env:GITHUB_OUTPUT
+          "curto=$($sha.Substring(0, 7))" >> $env:GITHUB_OUTPUT
+
+      - name: Preservar LF dos patches
+        shell: pwsh
+        run: git config --global core.autocrlf false
+
+      - name: Checkout no SHA explícito
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.alvo.outputs.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Conferir o commit e configurar Rust estável
+        shell: pwsh
+        env:
+          PREVIEW_SHA: ${{ steps.alvo.outputs.sha }}
+        run: |
+          $atual = (git rev-parse HEAD).Trim()
+          if ($atual -cne $env:PREVIEW_SHA) { throw "Checkout inesperado: $atual" }
+          rustup toolchain install stable --profile minimal
+
+
+      - name: Conferir base e aplicar correções por digest
+        shell: pwsh
+        run: |
+          $parent = (git log -1 --format='%P').Trim()
+          if ($parent -cne '7f4170388f04d3f0e84d3875e2fd55b38f7acb7b') { throw "Base inesperada: $parent" }
+          $patches = [ordered]@{
+            'qa-trabalho/agua/corrente-java.patch' = '4ccc74722bfff82a9914196c95aaec5fb9ec264271878f6a48e930c74b2aeb74'
+            'qa-trabalho/agua/lamina-java.patch' = '898d1f09eb058c214fdd94757285cc9a309ee7c5f7873a5bfc6d662dc4bd4378'
+            'qa-trabalho/agua/margem-rio.patch' = '76efdb35b839cff1fed54d88821c0a0883952e12df121dee8070c932e3df0558'
+            'qa-trabalho/agua/contato-leito.patch' = 'b6f1df68299abbc3311027a67fcee3d459f24583946e5c5f59d6bff5d53cfd85'
+            'qa-trabalho/agua/curva-molhada.patch' = '1cd92309b501ff6a122f92d4e13b39fe5a8196ebfb076e929fa4e5d97aff837b'
+            'qa-trabalho/agua/camera-java.patch' = '8241feca7f099a8085e2220a72c72e1c4c08a766711a101be1fd287b7374418f'
+            'qa-trabalho/integracao/nether-rota-contato.patch' = '1a10fd6eeb7789c4ca3127ab7526567547637efdc79558ef741e6d6ef5609245'
+            'qa-trabalho/integracao/atlas-geografia-invariantes.patch' = '2215d7dcb3be3f60e30696ad5f3160d3be377b735c2cb200c87a376b9f00bf04'
+          }
+          foreach ($file in $patches.Keys) {
+            $digest = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($digest -cne $patches[$file]) { throw "Patch inesperado: $file $digest" }
+            git apply --check --directory=jogo $file
+            if ($LASTEXITCODE -ne 0) { throw "Patch não aplica: $file" }
+            git apply --directory=jogo $file
+            if ($LASTEXITCODE -ne 0) { throw "Aplicação falhou: $file" }
+          }
+
+      - name: Reaproveitar cache Windows do jogo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+
+      - name: Rodar toda a bateria de regressão
+        working-directory: jogo
+        run: |
+          cargo +stable test --locked --release --no-fail-fast --lib --tests
+      - name: Conferir render e áudio
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio
