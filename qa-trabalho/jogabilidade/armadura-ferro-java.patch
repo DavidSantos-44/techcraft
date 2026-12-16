@@ -1,0 +1,228 @@
+--- a/src/survival.rs
++++ b/src/survival.rs
+@@ -242,12 +242,13 @@
+             .sum()
+     }
+ 
+-    /// Fração do dano que passa pela armadura + Proteção. Modelo
+-    /// contido do clássico: cada ponto corta 4% (teto 80%); Proteção
+-    /// soma EPF (teto 20) cortando até 80% do que sobrou.
+-    pub fn damage_factor(&self, registry: &ItemRegistry) -> f32 {
+-        let armor_red = (self.armor_points(registry) as f32 * 0.04).min(0.80);
+-        (1.0 - armor_red) * self.protection_factor() * self.effects.resistance_factor()
++    /// Fração de um golpe que passa pela armadura de ferro, Proteção
++    /// e Resistência. O equipamento atual tem tenacidade zero; golpes
++    /// fortes derrubam a armadura efetiva até um quinto da nominal.
++    pub fn damage_factor(&self, amount: f32, registry: &ItemRegistry) -> f32 {
++        let armor = self.armor_points(registry) as f32;
++        let effective = (armor - amount / 2.0).max(armor * 0.2).min(20.0);
++        (1.0 - effective / 25.0) * self.protection_factor() * self.effects.resistance_factor()
+     }
+ 
+     fn protection_factor(&self) -> f32 {
+@@ -261,43 +262,61 @@
+         1.0 - epf as f32 * 0.04
+     }
+ 
+-    /// Dano que armadura/Proteção reduzem (mob, lava, fogo — queda não).
+-    /// Gasta durabilidade das peças vestidas (Inquebrável pode poupar).
+-    /// Devolve (dano aplicado, morreu?).
++    /// Dano que atravessa armadura/Proteção (golpe, contato, lava).
++    /// A peça protege contra o golpe que a quebra.
+     pub fn damage_reduced(&mut self, amount: f32, registry: &ItemRegistry) -> (f32, bool) {
+-        if self.mode.is_creative() || amount <= 0.0 || self.is_dead() {
++        if self.mode.is_creative() || !amount.is_finite() || amount <= 0.0 || self.is_dead() {
+             return (0.0, false);
+         }
+-        let applied = amount * self.damage_factor(registry);
++        let applied = amount * self.damage_factor(amount, registry);
+         self.wear_armor(amount, registry);
+         let died = self.damage(applied);
+         (applied, died)
+     }
+ 
+-    /// Gasta durabilidade da armadura por um golpe recebido.
+-    pub fn wear_armor(&mut self, amount: f32, _registry: &ItemRegistry) {
+-        if self.mode.is_creative() || amount <= 0.0 {
+-            return;
++    /// Dano que ignora ferro e não desgasta peças, mas não ignora
++    /// Proteção nem Resistência (por exemplo, já estar pegando fogo).
++    fn damage_bypassing_armor(&mut self, amount: f32) -> f32 {
++        if self.mode.is_creative() || self.is_dead() {
++            return 0.0;
+         }
+-        // Clássico aproximado: 1 de durabilidade a cada 4 de dano.
+-        let wear = (amount / 4.0).floor() as u16;
+-        if wear == 0 {
++        let applied = amount * self.protection_factor() * self.effects.resistance_factor();
++        self.damage(applied);
++        applied
++    }
++
++    /// Cada impacto absorvível custa pelo menos um ponto por peça.
++    pub fn wear_armor(&mut self, amount: f32, registry: &ItemRegistry) {
++        if self.mode.is_creative() || !amount.is_finite() || amount <= 0.0 {
+             return;
+         }
+-        for slot in self.armor.iter_mut() {
++        let points = ((amount / 4.0) as u16).max(1);
++        for slot in &mut self.armor {
+             let Some(stack) = slot.as_mut() else { continue };
+-            // Élitros só gastam planando e param em 1 (não somem).
+-            if stack.item == crate::item::ITEM_ELYTRA {
++            // O slot do peitoral pode estar ocupado por élitros, que
++            // não são armadura e não devem gastar ao receber o golpe.
++            if !registry.get(stack.item).and_then(|d| d.armor).is_some_and(|a| a.points > 0) {
+                 continue;
+             }
+-            if unbreaking_spares(stack.enchants.level(Enchantment::Unbreaking), self.use_counter) {
+-                self.use_counter += 1;
+-                continue;
+-            }
+-            self.use_counter += 1;
+-            match stack.durability {
+-                Some(d) if d > wear => stack.durability = Some(d - wear),
+-                _ => *slot = None,
++            let Some(durability) = stack.durability else { continue };
++            let level = u64::from(stack.enchants.level(Enchantment::Unbreaking));
++            let wear = (0..points).filter(|_| {
++                // Sorteio separado do desgaste das ferramentas,
++                // sem mexer no gerador global nem no formato do save.
++                let mut roll = self.use_counter.wrapping_add(0xD816_4CAB_24BA_8CD9);
++                roll = (roll ^ (roll >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
++                roll = (roll ^ (roll >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
++                roll ^= roll >> 31;
++                self.use_counter = self.use_counter.wrapping_add(1);
++                // Inquebrável de armadura poupa 2L / [5(L + 1)],
++                // independentemente em cada ponto do dano, não por peça inteira.
++                roll % (5 * (level + 1)) >= 2 * level
++            }).count() as u16;
++            if wear == 0 { continue; }
++            if wear >= durability {
++                *slot = None;
++            } else {
++                stack.durability = Some(durability - wear);
+             }
+         }
+     }
+@@ -366,7 +385,7 @@
+                 self.burn_timer += dt;
+                 while self.burn_timer >= 1.0 {
+                     self.burn_timer -= 1.0;
+-                    applied += self.damage_reduced(1.0, registry).0;
++                    applied += self.damage_bypassing_armor(1.0);
+                 }
+             } else {
+                 self.burn_timer = 0.0;
+--- a/tests/encantamento.rs
++++ b/tests/encantamento.rs
+@@ -256,7 +256,8 @@
+     ];
+     assert_eq!(armored.armor_points(&reg), 15);
+     let (applied, _) = armored.damage_reduced(10.0, &reg);
+-    assert!(applied < 3.0, "10 de dano viraram {applied} com ferro + Proteção");
++    assert!((applied - 4.08).abs() < 0.00001,
++        "10 de dano devem virar 4,08 com ferro + Proteção: {applied}");
+     assert!(armored.armor[1].unwrap().durability.unwrap() < 240, "peitoral gastou");
+     // Vestir pela mão troca com a peça atual.
+     let mut dresser = SurvivalState::new();
+diff --git a/tests/dot_armadura_java.rs b/tests/dot_armadura_java.rs
+new file mode 100644
+--- /dev/null
++++ b/tests/dot_armadura_java.rs
+@@ -0,0 +1,95 @@
++use jogo_voxel::{
++    enchant::Enchantment,
++    item::{ItemRegistry, ItemStack, ITEM_ELYTRA, ITEM_IRON_BOOTS,
++        ITEM_IRON_CHESTPLATE, ITEM_IRON_HELMET, ITEM_IRON_LEGGINGS},
++    survival::{GameMode, SurvivalState},
++};
++
++fn armored(registry: &ItemRegistry) -> SurvivalState {
++    let mut s = SurvivalState::new();
++    s.armor = [ITEM_IRON_HELMET, ITEM_IRON_CHESTPLATE, ITEM_IRON_LEGGINGS, ITEM_IRON_BOOTS]
++        .map(|id| Some(ItemStack::new(registry, id, 1)));
++    s
++}
++
++fn approx(x: f32, expected: f32) {
++    assert!((x - expected).abs() < 0.00001, "{x} vs {expected}");
++}
++
++#[test]
++fn iron_absorbs_less_fraction_of_stronger_hits() {
++    let r = ItemRegistry::new();
++    for (raw, final_damage, wear) in [(1., 0.42, 1), (4., 1.92, 1), (10., 6., 2), (30., 26.4, 7)] {
++        let mut s = armored(&r);
++        let (damage, _) = s.damage_reduced(raw, &r);
++        approx(damage, final_damage);
++        assert_eq!(s.armor[1].unwrap().durability, Some(240 - wear));
++    }
++    let mut unarmored = SurvivalState::new();
++    approx(unarmored.damage_reduced(10., &r).0, 10.);
++}
++
++#[test]
++fn burn_bypasses_iron_but_lava_cactus_and_protection_still_apply() {
++    let r = ItemRegistry::new();
++    let mut s = armored(&r);
++    s.armor[0].as_mut().unwrap().enchants.set(Enchantment::Protection, 4);
++    let (protected, _) = s.damage_reduced(10., &r);
++    approx(protected, 5.04);
++    let mut s = armored(&r);
++    approx(s.tick_environment_rain(0.5, false, false, true, false, false, &r), 1.92);
++    let durability = s.armor.map(|x| x.unwrap().durability);
++    approx(s.tick_environment_rain(1., false, false, false, false, false, &r), 1.);
++    assert_eq!(s.armor.map(|x| x.unwrap().durability), durability);
++    s.armor[0].as_mut().unwrap().enchants.set(Enchantment::Protection, 4);
++    approx(s.tick_environment_rain(1., false, false, false, false, false, &r), 0.84);
++    assert_eq!(s.armor.map(|x| x.unwrap().durability), durability);
++    let mut s = armored(&r);
++    approx(s.tick_environment_rain(0.05, false, false, false, false, true, &r), 0.42);
++    assert_eq!(s.armor[1].unwrap().durability, Some(239));
++}
++
++#[test]
++fn unbreaking_armor_rolls_for_each_point_at_armor_specific_rate() {
++    let r = ItemRegistry::new();
++    for (level, rate) in [(0, 0.), (1, 0.2), (2, 4. / 15.), (3, 0.3)] {
++        let mut boot = ItemStack::new(&r, ITEM_IRON_BOOTS, 1);
++        boot.enchants.set(Enchantment::Unbreaking, level);
++        let mut s = SurvivalState::new();
++        let mut spared = 0;
++        let mut mask = 0u8;
++        for _ in 0..20_000 {
++            s.armor[3] = Some(boot);
++            s.wear_armor(12., &r);
++            let saved = s.armor[3].unwrap().durability.unwrap() - 192;
++            spared += u32::from(saved);
++            mask |= 1 << saved;
++        }
++        let observed = spared as f32 / 60_000.;
++        assert!((observed - rate).abs() < 0.008, "{level}: {observed} vs {rate}");
++        assert_eq!(s.use_counter, 60_000);
++        if level > 0 { assert_eq!(mask, 0b1111); }
++    }
++}
++
++#[test]
++fn finishing_blow_uses_armor_before_breaking_and_skips_creative_and_elytra() {
++    let r = ItemRegistry::new();
++    let mut s = SurvivalState::new();
++    let elytra = ItemStack::new(&r, ITEM_ELYTRA, 1);
++    s.armor[1] = Some(elytra);
++    let mut boot = ItemStack::new(&r, ITEM_IRON_BOOTS, 1);
++    boot.durability = Some(1);
++    s.armor[3] = Some(boot);
++    s.mode = GameMode::Creative;
++    assert_eq!(s.damage_reduced(10., &r), (0., false));
++    assert_eq!(s.armor[3], Some(boot));
++    s.mode = GameMode::Survival;
++    approx(s.damage_reduced(1., &r).0, 0.94);
++    assert!(s.armor[3].is_none());
++    assert_eq!(s.armor[1], Some(elytra));
++    assert_eq!(s.use_counter, 1);
++    let hp = s.health;
++    assert_eq!(s.damage_reduced(f32::NAN, &r), (0., false));
++    assert_eq!(s.health, hp);
++}
