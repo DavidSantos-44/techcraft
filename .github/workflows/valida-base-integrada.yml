@@ -1,0 +1,58 @@
+name: TechCraft base integrada
+on:
+  push:
+    branches: ['dot/base-integrada-agua-aprovada']
+    paths: ['jogo/**', '.github/workflows/valida-base-integrada.yml']
+permissions:
+  contents: read
+jobs:
+  regressao:
+    if: github.repository == 'DavidSantos-44/techcraft'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    env:
+      TECHCRAFT_UPDATE_URL: "off"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Conferir o código aprovado
+        run: |
+          $esperados = @{
+            'src/generation.rs' = 'da448c737745f78c83f621562001f5ba759f8bef'
+            'src/meshing.rs' = '2413e6d55ecdaf86d7dd79749d4d75bb3c4431df'
+            'src/fluid.rs' = 'fa084b163c4f888d9c610242726579964d1c7598'
+            'src/perf.rs' = '184ba022084fbf95474862f6d750fc10a68eba4f'
+          }
+          foreach ($file in $esperados.Keys) {
+            $actual = (git rev-parse "HEAD:jogo/$file").Trim()
+            if ($LASTEXITCODE -ne 0 -or $actual -cne $esperados[$file]) {
+              throw "A base já não corresponde à revisão aprovada: $file."
+            }
+          }
+      - name: Usar Rust estável
+        run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Regressões da base
+        run: cargo +stable test --locked --release
+      - name: Confirmar cascata e trinta trajetos de streaming
+        env:
+          JAVA_WATER_VERIFY: "1"
+        run: |
+          cargo +stable run --locked --release --example dot_cascata_conexao
+          if ($LASTEXITCODE -ne 0) { throw "Cascata desconectada." }
+          $replays = @(cargo +stable run --locked --release --example dot_aquifero_stream_gate)
+          if ($LASTEXITCODE -ne 0) { throw "Falha no streaming." }
+          $replays | Write-Output
+          if (@($replays | Select-String 'spread=0 ').Count -ne 30) { throw "Replays incompletos ou inundação." }
+      - name: Compilar render e áudio
+        run: cargo +stable check --locked --release --features render,audio
