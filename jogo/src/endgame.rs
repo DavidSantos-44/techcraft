@@ -561,6 +561,19 @@ pub fn build_exit_portal(world: &mut World) -> Vec<IVec3> {
     changed
 }
 
+/// Orbes da primeira vitória, acima do terreno em volta da saída.
+pub fn dragon_victory_orbs() -> Vec<crate::drops::XpOrb> {
+    const SECTORS: u32 = 24;
+    let y = FINAL_ISLAND_TOP_Y as f32 + 6.0;
+    let mut result = Vec::new();
+    for i in 0..SECTORS {
+        let angle = i as f32 * std::f32::consts::TAU / SECTORS as f32;
+        let pos = Vec3::new(angle.cos() * 6.0, y, angle.sin() * 6.0);
+        result.extend(crate::drops::split_xp_orbs(DRAGON_XP / SECTORS, pos));
+    }
+    result
+}
+
 /// Planta de coro determinística numa coluna de ilha externa:
 /// altura do caule (0 = nenhuma) a partir do hash da posição.
 pub fn chorus_height(final_seed: u64, x: i32, z: i32) -> i32 {

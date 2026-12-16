@@ -80,7 +80,7 @@ use crate::endgame::{
     crystal_positions, eye_throw_velocity, infernal_fortress_center, insert_eye, locator_hint,
     activate_outer_island_chests_with_chest_events, nearest_stronghold, player_in_final_portal, ray_hit_aabb,
     step_projectile, update_dragon,
-    EndgameState, Projectile, ProjectileEvent, ProjectileKind, DRAGON_XP, FINAL_ARRIVAL,
+    EndgameState, Projectile, ProjectileEvent, ProjectileKind, FINAL_ARRIVAL,
 };
 use crate::mobs::{
     aggro_endermen_by_look, apply_mob_hits, nearest_mob_hit, update_mobs_weather_with_plate_probe, Mob, MobKind,
@@ -2704,12 +2704,7 @@ impl App {
         self.endgame.boss = None;
         self.endgame.boss_defeated = true;
         // Chuva de XP em orbes ao redor do centro da ilha/saída.
-        for i in 0..24 {
-            let angle = i as f32 * std::f32::consts::TAU / 24.0;
-            let release_y = crate::endgame::FINAL_ISLAND_TOP_Y as f32 + 6.0;
-            let pos = Vec3::new(angle.cos() * 6.0, release_y, angle.sin() * 6.0);
-            self.orbs.extend(split_xp_orbs(DRAGON_XP / 24, pos));
-        }
+        self.orbs.extend(crate::endgame::dragon_victory_orbs());
         let _ = death_pos;
         if !self.endgame.exit_portal_built {
             self.endgame.exit_portal_built = true;
@@ -12658,7 +12653,7 @@ fn dot_xp_do_dragao_cai_e_e_coletado_acima_da_ilha() {
     let death_pos = crate::endgame::DragonBoss::new().pos;
     app.on_dragon_death(death_pos);
     assert!(app.endgame.boss_defeated && app.endgame.exit_portal_built);
-    assert_eq!(app.orbs.iter().map(|o| o.amount).sum::<u32>(), DRAGON_XP);
+    assert_eq!(app.orbs.iter().map(|o| o.amount).sum::<u32>(), crate::endgame::DRAGON_XP);
     let mut collected = 0;
     let base = crate::endgame::FINAL_ISLAND_TOP_Y as f32;
     let player = Vec3::new(0.5, base + 3.0, 0.5);
@@ -12669,7 +12664,46 @@ fn dot_xp_do_dragao_cai_e_e_coletado_acima_da_ilha() {
         collected += update_xp_orbs(&mut app.orbs, &app.world, player, 0.05);
         if app.orbs.is_empty() { break; }
     }
-    assert_eq!(collected, DRAGON_XP);
+    assert_eq!(collected, crate::endgame::DRAGON_XP);
     assert!(app.orbs.is_empty());
     eprintln!("Total coletado acima da ilha: {collected} XP");
+}
+
+#[cfg(test)]
+#[test]
+fn dot_xp_do_dragao_e_inventario_passam_pelo_portal_de_saida() {
+    let seed = 91;
+    let mut app = App::build(AudioEngine::silent_for_test);
+    app.base_seed = seed;
+    app.world = World::new_dimension(seed, Dimension::Final);
+    app.world.generate_area(ChunkPos::new(0, 0), 1);
+    app.inactive.clear();
+    let (x, y, z) = crate::generation::find_dry_spawn(seed).unwrap();
+    app.spawn = Vec3::new(x as f32 + 0.5, y as f32, z as f32 + 0.5);
+    app.player = Player::new(Vec3::new(1.5, 161.0, 2.5));
+    app.fall_peak_y = app.player.pos.y;
+    app.survival = SurvivalState::new();
+    app.survival.inventory.slots[0] = Some(ItemStack::new(&app.items, crate::item::ITEM_IRON_INGOT, 7));
+    app.screen = ShellScreen::Playing;
+    app.on_dragon_death(crate::endgame::DragonBoss::new().pos);
+    assert!(!player_in_final_portal(&app.world, app.player.pos));
+    for _ in 0..160 {
+        app.update(0.05);
+        if app.survival.experience.level > 0 { break; }
+    }
+    let xp = app.survival.experience.clone();
+    assert!(xp.level > 0, "precisa coletar XP parado no anel antes de entrar");
+    app.keys.insert(KeyCode::KeyW);
+    for _ in 0..60 {
+        app.update(0.05);
+        if app.world.dimension == Dimension::Overworld { break; }
+    }
+    assert_eq!(app.world.dimension, Dimension::Overworld);
+    assert_eq!(app.player.pos, app.spawn);
+    assert!(app.survival.experience.level >= xp.level);
+    assert_eq!(app.survival.inventory.count_item(crate::item::ITEM_IRON_INGOT), 7);
+    let end = app.inactive_mut(Dimension::Final);
+    assert!(end.endgame.boss_defeated && end.endgame.exit_portal_built);
+    assert!(end.endgame.boss.is_none());
+    eprintln!("Coletou XP (nível {}) e retornou com os sete ferros.", xp.level);
 }
