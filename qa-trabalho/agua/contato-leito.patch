@@ -1,0 +1,76 @@
+diff --git a/src/generation.rs b/src/generation.rs
+--- a/src/generation.rs
++++ b/src/generation.rs
+@@ -749,6 +749,7 @@
+ const RIVER_MAX_SEAM_INCISION: i32 = 12;
+ const RIVER_DEPTH: i32 = 3;
+ type RiverGrade = [[i32; RIVER_GRID]; RIVER_GRID];
++type RiverSides = [[u8; RIVER_GRID]; RIVER_GRID];
+ // Ordem: -X, +X, -Z, +Z.
+ type RiverGradeEdges = [[u8; 16]; 4];
+ 
+@@ -757,7 +758,7 @@
+         && r.distance <= RIVER_CORE_WIDTH && r.level >= (SEA_LEVEL + 4) as f32)
+ }
+ 
+-fn grade_river(seed: u64, ox: i32, oz: i32, mut core: Option<&mut [[bool; RIVER_GRID]; RIVER_GRID]>, old_grade: Option<&mut RiverGrade>) -> RiverGrade {
++fn grade_river(seed: u64, ox: i32, oz: i32, mut core: Option<&mut [[bool; RIVER_GRID]; RIVER_GRID]>, old_grade: Option<&mut RiverGrade>, channels: Option<&mut RiverSides>) -> RiverGrade {
+     let mut grade = [[0; RIVER_GRID]; RIVER_GRID];
+     let mut sides = [[0_u8; RIVER_GRID]; RIVER_GRID]; // 0: margem; 1: lago/foz; 2: rio
+     for (gz, line) in grade.iter_mut().enumerate() {
+@@ -794,6 +795,7 @@
+         if !changed { break; }
+     }
+     if let Some(old) = old_grade { *old = grade; }
++    if let Some(out) = channels { *out = sides; }
+     // Um degrau de uma célula serve para juntar duas colunas molhadas.
+     // Numa margem seca o mesmo +1 cria uma parede de água acima do chão.
+     // Limite só a interface lateral rio/margem; lago e foz continuam na
+@@ -871,7 +873,7 @@
+     #[cfg(test)]
+     RIVER_GRADE_READS.with(|n| { let (reads, misses) = n.get(); n.set((reads, misses + 1)); });
+     let (ox, oz) = pos.origin();
+-    let edges = river_grade_edges(&grade_river(seed, ox, oz, None, None));
++    let edges = river_grade_edges(&grade_river(seed, ox, oz, None, None, None));
+     cache_river_grade(seed, pos, edges);
+     edges
+ }
+@@ -1011,7 +1013,8 @@
+         .any(|r| r.map(|info| info.in_channel()).unwrap_or(false));
+     let mut core = [[false; RIVER_GRID]; RIVER_GRID];
+     let mut old_grade = [[0; RIVER_GRID]; RIVER_GRID];
+-    let surface_ext = has_channel.then(|| grade_river(seed, ox, oz, CONTINUITY.then_some(&mut core), Some(&mut old_grade)));
++    let mut river_sides = [[0; RIVER_GRID]; RIVER_GRID];
++    let surface_ext = has_channel.then(|| grade_river(seed, ox, oz, CONTINUITY.then_some(&mut core), Some(&mut old_grade), Some(&mut river_sides)));
+     let river_seam = surface_ext.as_ref().filter(|_| CONTINUITY).map(|grade| river_seams(seed, pos, grade, &core));
+     let mut solo_fall = Vec::new();
+     for lz in 0..CHUNK_SIZE {
+@@ -1186,6 +1189,28 @@
+                 }
+                 bed = bed.min(water_top - RIVER_DEPTH);
+             }
++            if let Some(grade) = surface_ext.as_ref().filter(|_| in_channel && water_top == bed + 1
++                && water_top > SEA_LEVEL + 1 && bed == h
++                && matches!(chunk.get(lx,bed-1,lz), STONE | GRAVEL | SAND | SANDSTONE | DIRT | GRASS)) {
++                let (gx,gz)=((lx + RIVER_HALO) as usize,(lz + RIVER_HALO) as usize);
++                // Duas lâminas rasas a um bloco de distância vertical
++                // não se tocam. A coluna alta pode descer mais uma
++                // célula dentro do próprio leito, sem subir seu topo.
++                if river_sides[gz][gx] == 2
++                    && [(-1,0),(1,0),(0,-1),(0,1)].into_iter().any(|(dx,dz)| {
++                        let (nx,nz)=((gx as i32+dx) as usize,(gz as i32+dz) as usize);
++                        let lower=grade[nz][nx];
++                        if river_sides[nz][nx] != 2 || lower != water_top - 1 { return false; }
++                        let (ax,az)=(lx+dx,lz+dz);
++                        let ground=if Chunk::in_bounds(ax,0,az) {
++                            heights[az as usize][ax as usize]
++                        } else { terrain_height(seed, wx+dx, wz+dz) };
++                        ground < lower || (ground == lower && old_grade[nz][nx] > lower)
++                    })
++                {
++                    bed -= 1;
++                }
++            }
+             let h = if bed < h {
+                 for y in (water_top + 1)..=h {
+                     chunk.set(lx, y, lz, crate::block::AIR);
