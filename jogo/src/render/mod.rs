@@ -2706,7 +2706,8 @@ impl App {
         // Chuva de XP em orbes ao redor do centro da ilha/saída.
         for i in 0..24 {
             let angle = i as f32 * std::f32::consts::TAU / 24.0;
-            let pos = Vec3::new(angle.cos() * 6.0, 70.0, angle.sin() * 6.0);
+            let release_y = crate::endgame::FINAL_ISLAND_TOP_Y as f32 + 6.0;
+            let pos = Vec3::new(angle.cos() * 6.0, release_y, angle.sin() * 6.0);
             self.orbs.extend(split_xp_orbs(DRAGON_XP / 24, pos));
         }
         let _ = death_pos;
@@ -12646,4 +12647,29 @@ mod dot_espada_java_render {
         }
         assert!(segurou);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn dot_xp_do_dragao_cai_e_e_coletado_acima_da_ilha() {
+    let mut app = App::build(AudioEngine::silent_for_test);
+    app.world = World::new_dimension(91, Dimension::Final);
+    app.world.generate_area(ChunkPos::from_world(0, 0), 1);
+    let death_pos = crate::endgame::DragonBoss::new().pos;
+    app.on_dragon_death(death_pos);
+    assert!(app.endgame.boss_defeated && app.endgame.exit_portal_built);
+    assert_eq!(app.orbs.iter().map(|o| o.amount).sum::<u32>(), DRAGON_XP);
+    let mut collected = 0;
+    let base = crate::endgame::FINAL_ISLAND_TOP_Y as f32;
+    let player = Vec3::new(0.5, base + 3.0, 0.5);
+    for tick in 0..300 {
+        for orb in &app.orbs {
+            assert!(orb.pos.y > base, "orbe debaixo da ilha no tick {tick}: {}", orb.pos.y);
+        }
+        collected += update_xp_orbs(&mut app.orbs, &app.world, player, 0.05);
+        if app.orbs.is_empty() { break; }
+    }
+    assert_eq!(collected, DRAGON_XP);
+    assert!(app.orbs.is_empty());
+    eprintln!("Total coletado acima da ilha: {collected} XP");
 }
