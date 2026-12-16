@@ -1,0 +1,41 @@
+name: 'TechCraft: passagens do End'
+on:
+  push:
+    branches: ['dot/passagens-end']
+    paths: ['.github/workflows/gate-passagens-end.yml']
+permissions:
+  contents: read
+env:
+  INPUT: '1d3a89ec5e934368ad0c45aef96c509e43856113'
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  gate:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.INPUT }}
+          persist-credentials: false
+      - name: Validar fonte
+        run: |
+          if ((git rev-parse HEAD).Trim() -cne $env:INPUT) { throw 'Fonte diferente.' }
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Testar travessia, persistência e combate
+        working-directory: jogo
+        run: |
+          foreach ($filter in @('gateway','vinculo_cristal','flecha_real','tests_sopro_dragao','dot_pouso_dragao')) {
+            cargo +stable test --locked --features render,audio --lib $filter -- --nocapture --test-threads=1
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: Testar regressões do End
+        working-directory: jogo
+        run: cargo +stable test --locked --test final -- --nocapture
