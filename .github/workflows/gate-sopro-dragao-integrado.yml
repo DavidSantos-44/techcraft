@@ -1,0 +1,41 @@
+name: 'TechCraft: sopro do dragão'
+on:
+  push:
+    branches: ['dot/sopro-dragao-integrado']
+    paths: ['.github/workflows/gate-sopro-dragao-integrado.yml']
+permissions:
+  contents: read
+env:
+  INPUT: 'aa092f6e785294bd87b1aa82645948b1c02ddcab'
+  TECHCRAFT_UPDATE_URL: "off"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_PROFILE_TEST_OPT_LEVEL: "1"
+jobs:
+  gate:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.INPUT }}
+          persist-credentials: false
+      - name: Validar fonte
+        run: |
+          if ((git rev-parse HEAD).Trim() -cne $env:INPUT) { throw 'Fonte diferente.' }
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Validar nuvens, frascos e regressões da luta
+        working-directory: jogo
+        run: |
+          foreach ($filter in @('tests_sopro_dragao','breath::tests','dot_pouso_dragao','flecha_real','dot_xp_do_dragao')) {
+            cargo +stable test --locked --features render,audio --lib $filter -- --nocapture --test-threads=1
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: Testar progressão, ciclo e save
+        working-directory: jogo
+        run: cargo +stable test --locked --test final -- --nocapture
