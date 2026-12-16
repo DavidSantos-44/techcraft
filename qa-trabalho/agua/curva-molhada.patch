@@ -1,0 +1,156 @@
+diff --git a/src/generation.rs b/src/generation.rs
+--- a/src/generation.rs
++++ b/src/generation.rs
+@@ -1169,7 +1169,28 @@
+                 water_top = water_top.min(grade[gz][gx].max(SEA_LEVEL));
+                 // Se só havia uma lâmina rasa, rebaixe também o leito:
+                 // preserve a largura sem deixar a água sobre a margem.
+-                bank_cut = water_top == h && water_top > SEA_LEVEL && old_top == h + 1
++                // Uma curva junto à margem pode ter duas pontas baixas
++                // (lado e frente) separadas pelo ombro um bloco mais
++                // alto. Alinhe só esse ombro, se não criar um degrau 2.
++                if let Some([dx,dz])=river.and_then(|r|r.current_direction()).filter(|_|river_sides[gz][gx]==2
++                    && water_top > SEA_LEVEL+2 && h < water_top) {
++                    let (dx,dz)=if dx.abs() >= dz.abs() {(dx.signum() as i32,0)}else{(0,dz.signum() as i32)};
++                    let get = |x:i32,z:i32| (((gx as i32)+x) as usize,((gz as i32)+z) as usize);
++                    let (fx,fz)=get(dx,dz);
++                    let low = |x:usize,z:usize| river_sides[z][x]==2 && grade[z][x]==water_top-1;
++                    let other_high = [(-1,0),(1,0),(0,-1),(0,1)].into_iter().any(|(x,z)| {
++                        let (nx,nz)=get(x,z);
++                        river_sides[nz][nx]==2 && grade[nz][nx]>water_top
++                    });
++                    if !other_high && low(fx,fz) && [(-dz,-dx),(dz,dx)].into_iter().any(|(x,z)|{
++                        let (nx,nz)=get(x,z);
++                        let (cx,cz)=get(x+dx,z+dz);
++                        low(nx,nz) && river_sides[cz][cx]==0
++                    }) {
++                        water_top -= 1;
++                    }
++                }
++                bank_cut = water_top == h && water_top > SEA_LEVEL && old_top >= h + 1
+                     && matches!(chunk.get(lx,h-1,lz), STONE | GRAVEL | SAND | SANDSTONE | DIRT | GRASS);
+             }
+             // Incisão estreita: dá à água real profundidade suficiente
+diff --git a/src/fluid.rs b/src/fluid.rs
+--- a/src/fluid.rs
++++ b/src/fluid.rs
+@@ -1237,9 +1237,78 @@
+         5 => (-1, 0, 2), 6 => (-1, -1, 10), 7 => (0, -1, 8), 8 => (1, -1, 9),
+         _ => (0, 0, 0),
+     };
+-    if mask != 0 && wet_sides & mask == mask {
+-        Vec3::new(dx as f32, 0.0, dz as f32).normalized()
+-    } else { Vec3::ZERO }
++    if mask == 0 {
++        return Vec3::ZERO;
++    }
++    let forward = Vec3::new(dx as f32, 0.0, dz as f32);
++    if wet_sides & mask == mask {
++        return forward.normalized();
++    }
++    // A direção cartográfica é mais grossa que os degraus e margens
++    // dos voxels. Se o rumo direto está seco, só contorne por uma face
++    // molhada que de fato dê acesso a outra célula a jusante.
++    // Não altera a água sem marca nem sobrepõe o gradiente real.
++    let mut bend = Vec3::ZERO;
++    for (i, side) in DIRS4.into_iter().enumerate() {
++        if wet_sides & (1 << i) == 0 || side.x * dx + side.z * dz < 0 {
++            continue;
++        }
++        let turn = IVec3::new(if side.x == 0 { dx } else { 0 }, 0, if side.z == 0 { dz } else { 0 });
++        if turn == IVec3::new(0, 0, 0) {
++            continue;
++        }
++        let q = cell + side + turn;
++        if world.is_resident(q) && water_level(world.get_block(q)).is_some() {
++            bend = bend + Vec3::new(side.x as f32, 0.0, side.z as f32);
++        }
++    }
++    bend.normalized()
++}
++
++#[cfg(test)]
++mod dot_canal_contorno_real {
++    use super::*;
++    use crate::{block::{AIR, STONE}, physics::Player};
++
++    fn scene() -> (World, IVec3) {
++        let mut world = World::new(0);
++        let mut chunk = Chunk::new(ChunkPos::new(0, 0));
++        for z in 8..=9 {
++            for x in 7..=8 { chunk.set(x, 41, z, STONE); }
++        }
++        for (x,z) in [(8,8),(8,9),(7,9)] { chunk.set(x,42,z,WATER); }
++        chunk.mark_river_surface(8,42,8,5);
++        world.insert_chunk(chunk);
++        (world, IVec3::new(8,42,8))
++    }
++    fn actor(world: &World) -> Vec3 {
++        let start = Vec3::new(8.5, 42., 8.5);
++        let mut p = Player::new(start);
++        p.update(world, Vec3::ZERO, false, false, 0.05);
++        assert!(p.in_water);
++        p.pos-start
++    }
++
++    #[test]
++    fn rio_marcado_contorna_por_face_molhada_sem_puxar_para_seco() {
++        let (mut world, c) = scene();
++        assert_eq!(water_flow_direction(&world, c), Vec3::new(0.,0.,1.));
++        let delta = actor(&world);
++        assert!(delta.x==0. && (delta.z-0.09).abs()<1.0e-5, "delta={delta:?}");
++        // Uma beirada molhada sem ligação a jusante não vira saída.
++        world.set_block_quiet(IVec3::new(7,42,9), AIR);
++        assert_eq!(water_flow_direction(&world, c), Vec3::ZERO);
++        assert_eq!(actor(&world), Vec3::ZERO);
++    }
++
++    #[test]
++    fn fonte_colocada_na_mesma_curva_permanece_parada() {
++        let (mut world, c) = scene();
++        world.set_block_quiet(c, AIR);
++        world.set_block_quiet(c, WATER);
++        assert_eq!(water_flow_direction(&world, c), Vec3::ZERO);
++        assert_eq!(actor(&world), Vec3::ZERO);
++    }
+ }
+ 
+ const WATER_PUSH_SPEED: f32 = 1.8;
+diff --git a/examples/dot_qa_corrente_empurra.rs b/examples/dot_qa_corrente_empurra.rs
+--- a/examples/dot_qa_corrente_empurra.rs
++++ b/examples/dot_qa_corrente_empurra.rs
+@@ -43,6 +43,9 @@
+             for x in 0..16 {
+                 for y in 64..200 {
+                     let q = IVec3::new(ox + x, y, oz + z);
++                    // Mesmo trecho em que a prévia anterior perdia a
++                    // corrente após 0,809 bloco, não uma cena mais fácil.
++                    if (q.x, q.z) != (-3597, -755) { continue; }
+                     let p = Vec3::new(q.x as f32 + 0.5, y as f32, q.z as f32 + 0.5);
+                     if world.get_block(q) != WATER
+                         || world.chunk(pos).unwrap().river_surface_current(x, y, z) == 0
+@@ -74,11 +77,22 @@
+         let mut actor = Player::new(p);
+         actor.update(&world, Vec3::ZERO, false, false, 0.05);
+         let moved = (actor.pos - p).dot(direction);
++        let mut half = Vec3::ZERO;
++        for tick in 2..=80 {
++            actor.update(&world, Vec3::ZERO, false, false, 0.05);
++            if tick == 40 { half = actor.pos - p; }
++        }
++        let total = actor.pos - p;
+         if active {
+-            assert!(moved > 0.04);
++            assert!((moved - 0.09).abs() < 0.001, "impulso inicial: {moved:.6}");
++            assert!(total.dot(direction) > 1.8, "travou na curva em 4 s: {total:?}");
++            assert!((total - half).dot(direction) > 0.35,
++                "não prosseguiu a jusante depois de 2 s: {half:?} → {total:?}");
+         } else {
+-            assert!(moved.abs() < 0.0001);
++            assert!(moved.abs() < 0.0001 && total.x.abs() < 0.0001 && total.z.abs() < 0.0001,
++                "fonte recolocada não herda a corrente: {total:?}");
+         }
++        println!("{name}: deslocamento sem comando t40={half:?}, t80={total:?}");
+         let e = create_world_entry(&out.join("mundos"), name, seed, GameMode::Creative.name())?;
+         save_game(&world, &player, &HashMap::new(), &e.save_path)?;
+         assert_eq!(load_game(&e.save_path)?.player, Some(player.clone()));
