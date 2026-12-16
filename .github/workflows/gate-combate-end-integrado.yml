@@ -1,0 +1,40 @@
+name: 'TechCraft: combate integrado no End'
+on:
+  push:
+    branches: ['dot/combate-end-integrado']
+    paths: ['.github/workflows/gate-combate-end-integrado.yml']
+permissions:
+  contents: read
+env:
+  INPUT: '00051779c8ff05571d925feeb5224f8efcc065de'
+  TECHCRAFT_UPDATE_URL: "off"
+jobs:
+  gate:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - name: Preservar LF
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.INPUT }}
+          persist-credentials: false
+      - name: Validar fonte
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD).Trim() -cne $env:INPUT) { throw 'Fonte diferente.' }
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Testar o arco no cristal e contra o dragão
+        working-directory: jogo
+        env:
+          CARGO_PROFILE_TEST_DEBUG: "0"
+          CARGO_PROFILE_TEST_OPT_LEVEL: "1"
+        run: cargo +stable test --locked --features render,audio --lib flecha_real -- --nocapture --test-threads=1
+      - name: Testar regressões do arco, XP e saída
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio --lib dot_xp_do_dragao -- --nocapture
