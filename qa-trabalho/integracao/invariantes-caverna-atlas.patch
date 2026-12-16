@@ -1,0 +1,112 @@
+diff --git a/tests/base3.rs b/tests/base3.rs
+--- a/tests/base3.rs
++++ b/tests/base3.rs
+@@ -11,7 +11,8 @@
+ };
+ use jogo_voxel::chunk::ChunkPos;
+ use jogo_voxel::dimension::Dimension;
+-use jogo_voxel::generation::{generate_chunk, terrain_height};
++use jogo_voxel::generation::{generate_chunk, terrain_height, SEA_LEVEL};
++use jogo_voxel::geography::river_at;
+ use jogo_voxel::jobs::GenerationPool;
+ use jogo_voxel::light::face_brightness;
+ use jogo_voxel::math::{mat_mul, perspective, view_matrix, Aabb, Frustum, IVec3, Vec3};
+@@ -24,6 +25,7 @@
+     let seed = 20261212;
+     let mut counts: HashMap<BlockId, usize> = HashMap::new();
+     let mut cave_air = 0usize;
++    let mut surface_openings = 0usize;
+     let mut max_diamond_y = 0;
+     let mut max_gold_y = 0;
+     // 7x7 chunks: área suficiente para até o minério raro aparecer.
+@@ -34,18 +36,23 @@
+             for lz in 0..16 {
+                 for lx in 0..16 {
+                     let surface = terrain_height(seed, ox + lx, oz + lz);
+-                    // A superfície nunca é furada pela caverna. Vila
+-                    // pode achatar caminho/piso 1 bloco abaixo da
+-                    // altura crua do terreno (ar em `surface`, piso
+-                    // sólido em `surface - 1`): isso é construção,
+-                    // não caverna — caverna só escava até surface-4.
+-                    assert!(
+-                        chunk.get(lx, surface, lz) != AIR
+-                            || chunk.get(lx, surface - 1, lz) != AIR,
+-                        "caverna furou a superfície em ({}, {surface}, {})",
+-                        ox + lx,
+-                        oz + lz
+-                    );
++                    // Uma vila pode abaixar o piso em um bloco; isso não é
++                    // abertura. Uma boca de caverna precisa aflorar sobre um
++                    // túnel seco de dois blocos, longe do leito de um rio.
++                    if chunk.get(lx, surface, lz) == AIR
++                        && chunk.get(lx, surface - 1, lz) == AIR
++                    {
++                        surface_openings += 1;
++                        let (x, z) = (ox + lx, oz + lz);
++                        assert!(surface > SEA_LEVEL + 6, "abertura perto do mar em ({x}, {surface}, {z})");
++                        assert_eq!(chunk.get(lx, surface - 2, lz), AIR, "abertura sem túnel seco em ({x}, {surface}, {z})");
++                        assert_eq!(chunk.get(lx, surface + 1, lz), AIR, "abertura obstruída em ({x}, {surface}, {z})");
++                        assert!(
++                            river_at(seed, x, z).is_none_or(|river| !river.in_channel()
++                                && river.distance > river.width * 0.5 + 3.0),
++                            "abertura junto ao leito em ({x}, {surface}, {z})"
++                        );
++                    }
+                     for y in 0..=surface {
+                         let id = chunk.get(lx, y, lz);
+                         *counts.entry(id).or_default() += 1;
+@@ -68,6 +75,8 @@
+             }
+         }
+     }
++    println!("{surface_openings} bocas secas em 12.544 colunas");
++    assert!((1..=125).contains(&surface_openings), "bocas deixaram de ser esparsas: {surface_openings}");
+     assert!(cave_air > 2_000, "cavernas de menos: {cave_air} células de ar no subsolo");
+     for ore in [COAL_ORE, COPPER_ORE, IRON_ORE, GOLD_ORE, LAPIS_ORE, REDSTONE_ORE, DIAMOND_ORE] {
+         assert!(
+diff --git a/tests/pacote_texturas.rs b/tests/pacote_texturas.rs
+--- a/tests/pacote_texturas.rs
++++ b/tests/pacote_texturas.rs
+@@ -538,7 +538,11 @@
+ fn tabelas_de_mapeamento_sao_consistentes() {
+     let mut tiles = HashSet::new();
+     for spec in TILE_SPECS {
+-        assert!((spec.tile as u32) < TILE_BASE_COUNT, "tile fora da base: {}", spec.tile);
++        // Modelos acrescentados depois do layout original têm
++        // slots próprios após as variantes e folhas de entidades.
++        let appended_model = (tex::TILE_DARK_OAK_LOG_TOP..=tex::TILE_SMOKER_TOP).contains(&spec.tile);
++        assert!((spec.tile as u32) < TILE_BASE_COUNT || appended_model,
++            "tile não pertence a uma faixa importável: {}", spec.tile);
+         assert!(tiles.insert(spec.tile), "tile duplicado no mapeamento: {}", spec.tile);
+         assert!(!spec.paths.is_empty());
+     }
+@@ -959,3 +963,29 @@
+     assert_ne!(&atlas[flow..flow+stride],&atlas[still..still+stride]);
+     std::fs::remove_dir_all(dir).unwrap();
+ }
++
++#[test]
++fn faces_estendidas_alteram_so_os_proprios_slots() {
++    let dir = temp_dir("atlas-faces-estendidas");
++    let blocks = dir.join("assets/minecraft/textures/block");
++    std::fs::create_dir_all(&blocks).unwrap();
++    let colors = [[23, 55, 98, 255], [32, 75, 17, 255]];
++    for (file,color) in [("smoker_side.png",colors[0]),("smoker_top.png",colors[1])] {
++        std::fs::write(blocks.join(file),solid_png(16,16,color)).unwrap();
++    }
++    let pack=load_from_path(&dir).unwrap();
++    let previous=generate_atlas();
++    let mut atlas=previous.clone();
++    assert_eq!(apply_pack_to_atlas(&pack,&mut atlas),2);
++    let size=(TILE_SIZE*TILE_SIZE*4) as usize;
++    let mut changed=0;
++    for (i,(now,old)) in atlas.chunks_exact(size).zip(previous.chunks_exact(size)).enumerate() {
++        match i as u16 {
++            tex::TILE_SMOKER_SIDE => { assert!(now.chunks_exact(4).all(|p|p==colors[0])); changed+=1; }
++            tex::TILE_SMOKER_TOP => { assert!(now.chunks_exact(4).all(|p|p==colors[1])); changed+=1; }
++            _ => assert_eq!(now,old,"reserva ou camada não relacionada alterada em {i}"),
++        }
++    }
++    assert_eq!(changed,2);
++    std::fs::remove_dir_all(dir).unwrap();
++}
