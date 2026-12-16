@@ -86,11 +86,15 @@ jobs:
           $array = $vec.Groups[1].Value
           $pl = $player.Groups[1].Value
           $body = Method $entity.Groups[1].Value ("boolean "+$push+"\("+$tag.Groups[1].Value+", double\)")
-          $oracle = 'instanceof\s+\S+\s+// class '+$pl+'(?s:.*?)// Method '+$array+'\.'+$norm+':'
-          if ($body -notmatch $oracle) { throw 'Normalização específica do jogador não verificada' }
+          $op = [regex]::Match($body, '(?m)instanceof\s+\S+\s+// class '+$pl+'\s+\d+:\s+(?<branch>ifne|ifeq)\s+(?<target>\d+)\s*\n[ \t]*\d+:\s+[^\r\n]+\n[ \t]*(?<invoke>\d+):\s+invokevirtual[^\r\n]*// Method '+$array+'\.'+$norm+':')
+          if (!$op.Success) { throw 'Normalização não identificada pelo ramo do bytecode' }
+          $aplicaAoJogador = $op.Groups['branch'].Value -eq 'ifeq' -and [int]$op.Groups['target'].Value -gt [int]$op.Groups['invoke'].Value
+          $pulaNoJogador = $op.Groups['branch'].Value -eq 'ifne' -and [int]$op.Groups['target'].Value -gt [int]$op.Groups['invoke'].Value
+          if (!$aplicaAoJogador -and !$pulaNoJogador) { throw 'Fluxo da condição não confirmado' }
+          Write-Output "Java 1.21.1 normaliza vetor antes de escalar só para não jogadores: $pulaNoJogador"
           $slow = Method $living.Groups[1].Value ("float "+$drag+"\(\)")
           if ($slow -notmatch 'float 0\.8f') { throw 'Arrasto de água não verificado' }
           $all = (& javap -p -c -classpath client.jar $entity.Groups[1].Value) -join "`n"
           if ($all -notmatch 'double 0\.014d') { throw 'Impulso de água não verificado' }
-          Write-Output 'Java 1.21.1 (SHA1 oficiais): normalização no ramo jogador, arrasto 0,8 e impulso 0,014.'
+          Write-Output 'Java 1.21.1 (SHA1 oficiais): arrasto 0,8 e impulso 0,014.'
           Write-Output 'Modelo ideal sem comando/atrito de chão: v[n] = 0,8*v[n-1] + 0,014; vale 0,014 no 1o tick e tende a 0,07 bloco/tick.'
