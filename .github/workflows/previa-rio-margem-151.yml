@@ -16,7 +16,7 @@ jobs:
         id: alvo
         shell: pwsh
         env:
-          PREVIEW_INPUT: '8be17339bde77e5ed7fef6349c9fa28f507026fc'
+          PREVIEW_INPUT: 'e5b920a3f4bf23d30a0ec31c7814dabb970f7000'
         run: |
           $sha = $env:PREVIEW_INPUT
           if ($sha -cnotmatch '\A[0-9a-f]{40}\z') {
@@ -50,13 +50,13 @@ jobs:
         shell: pwsh
         run: |
           $parent = (git log -1 --format='%P').Trim()
-          if ($parent -cne 'e013936a30b831d4118df0e64e52074caf513d8c') { throw "Base inesperada: $parent" }
+          if ($parent -cne '962e309a73e9c00f8aa1d9c1490545ddf46e6905') { throw "Base inesperada: $parent" }
           $patches = [ordered]@{
             'qa-trabalho/agua/corrente-java.patch' = '4ccc74722bfff82a9914196c95aaec5fb9ec264271878f6a48e930c74b2aeb74'
             'qa-trabalho/agua/lamina-java.patch' = '898d1f09eb058c214fdd94757285cc9a309ee7c5f7873a5bfc6d662dc4bd4378'
             'qa-trabalho/agua/margem-rio.patch' = '76efdb35b839cff1fed54d88821c0a0883952e12df121dee8070c932e3df0558'
             'qa-trabalho/agua/contato-leito.patch' = 'b6f1df68299abbc3311027a67fcee3d459f24583946e5c5f59d6bff5d53cfd85'
-            'qa-trabalho/agua/curva-molhada.patch' = 'b4164a61da5a326fce12dd3570a9689581890a37e71243005a461f28acd54342'
+            'qa-trabalho/agua/curva-molhada.patch' = '1cd92309b501ff6a122f92d4e13b39fe5a8196ebfb076e929fa4e5d97aff837b'
           }
           foreach ($file in $patches.Keys) {
             $digest = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -115,7 +115,7 @@ jobs:
         id: alvo
         shell: pwsh
         env:
-          PREVIEW_INPUT: '8be17339bde77e5ed7fef6349c9fa28f507026fc'
+          PREVIEW_INPUT: 'e5b920a3f4bf23d30a0ec31c7814dabb970f7000'
         run: |
           $sha = $env:PREVIEW_INPUT
           if ($sha -cnotmatch '\A[0-9a-f]{40}\z') {
@@ -149,13 +149,13 @@ jobs:
         shell: pwsh
         run: |
           $parent = (git log -1 --format='%P').Trim()
-          if ($parent -cne 'e013936a30b831d4118df0e64e52074caf513d8c') { throw "Base inesperada: $parent" }
+          if ($parent -cne '962e309a73e9c00f8aa1d9c1490545ddf46e6905') { throw "Base inesperada: $parent" }
           $patches = [ordered]@{
             'qa-trabalho/agua/corrente-java.patch' = '4ccc74722bfff82a9914196c95aaec5fb9ec264271878f6a48e930c74b2aeb74'
             'qa-trabalho/agua/lamina-java.patch' = '898d1f09eb058c214fdd94757285cc9a309ee7c5f7873a5bfc6d662dc4bd4378'
             'qa-trabalho/agua/margem-rio.patch' = '76efdb35b839cff1fed54d88821c0a0883952e12df121dee8070c932e3df0558'
             'qa-trabalho/agua/contato-leito.patch' = 'b6f1df68299abbc3311027a67fcee3d459f24583946e5c5f59d6bff5d53cfd85'
-            'qa-trabalho/agua/curva-molhada.patch' = 'b4164a61da5a326fce12dd3570a9689581890a37e71243005a461f28acd54342'
+            'qa-trabalho/agua/curva-molhada.patch' = '1cd92309b501ff6a122f92d4e13b39fe5a8196ebfb076e929fa4e5d97aff837b'
           }
           foreach ($file in $patches.Keys) {
             $digest = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
