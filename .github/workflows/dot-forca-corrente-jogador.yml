@@ -1,0 +1,96 @@
+name: Dot força da corrente no jogador
+on:
+  push:
+    branches: [dot/lab-forca-corrente-jogador]
+permissions:
+  contents: read
+jobs:
+  bancada:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+      - name: Aplicar referência exata e somente sonda nova
+        run: |
+          foreach ($p in @('corrente-java.patch','lamina-java.patch')) {
+            git apply --directory=jogo "qa-trabalho/agua/$p"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          git apply --directory=jogo --include='*fluid.rs' qa-trabalho/agua/forca-jogador.patch
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Reproduzir a perda no jogador original
+        working-directory: jogo
+        run: |
+          $log = @(cargo test --locked --lib dot_corrente_magnitude_jogador -- --nocapture 2>&1)
+          $code = $LASTEXITCODE
+          $log | Write-Output
+          if ($code -eq 0 -or -not ($log -match 'jogador: 0\.04')) { throw 'A falha original não foi reproduzida de forma exata' }
+          exit 0
+      - name: Aplicar correção só no jogador
+        run: |
+          git apply --directory=jogo --include='*physics.rs' qa-trabalho/agua/forca-jogador.patch
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Confirmar deslocamento, água parada e voo
+        working-directory: jogo
+        run: cargo test --locked --lib dot_corrente_magnitude_jogador -- --nocapture
+      - name: Regressões de vetores, entidades e natação
+        working-directory: jogo
+        run: cargo test --locked --test dot_agua_java_empurrao --test dot_corrente_entidades --test dot_folego --test dot_queda_agua --test dot_barco_margem --test agua_vanilla
+  referencia:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Conferir constantes e normalização no Java 1.21.1
+        run: |
+          curl.exe -fsSLo client.jar https://piston-data.mojang.com/v1/objects/30c73b1c5da787909b2f73340419fdf13b9def88/client.jar
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          curl.exe -fsSLo client.txt https://piston-data.mojang.com/v1/objects/2244b6f072256667bcd9a73df124d6c58de77992/client.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ((Get-FileHash client.jar -Algorithm SHA1).Hash.ToLowerInvariant() -ne '30c73b1c5da787909b2f73340419fdf13b9def88') { throw 'client.jar invalido' }
+          if ((Get-FileHash client.txt -Algorithm SHA1).Hash.ToLowerInvariant() -ne '2244b6f072256667bcd9a73df124d6c58de77992') { throw 'mapeamento invalido' }
+          $m = Get-Content client.txt -Raw
+          function MapSection($name) {
+            $p = [regex]::Match($m, "(?ms)^"+[regex]::Escape($name)+" -> (\w+):\r?\n(.*?)(?=^\S[^\r\n]* -> \w+:\r?$)")
+            if (!$p.Success) { throw "Sem entrada: $name" }
+            $p
+          }
+          $entity = MapSection 'net.minecraft.world.entity.Entity'
+          $vec = MapSection 'net.minecraft.world.phys.Vec3'
+          $player = MapSection 'net.minecraft.world.entity.player.Player'
+          $living = MapSection 'net.minecraft.world.entity.LivingEntity'
+          $tag = MapSection 'net.minecraft.tags.TagKey'
+          $push = [regex]::Match($entity.Groups[2].Value, '(?m)boolean updateFluidHeightAndDoFluidPushing\(net.minecraft.tags.TagKey,double\) -> (\w+)').Groups[1].Value
+          $norm = [regex]::Match($vec.Groups[2].Value, '(?m)net.minecraft.world.phys.Vec3 normalize\(\) -> (\w+)').Groups[1].Value
+          $drag = [regex]::Match($living.Groups[2].Value, '(?m)float getWaterSlowDown\(\) -> (\w+)').Groups[1].Value
+          function Method($owner, $signature) {
+            $lines = (& javap -p -c -classpath client.jar $owner) -join "`n"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $p = [regex]::Match($lines, "(?ms)^  [^\r\n]*"+$signature+";\n(.*?)(?=^  \S|\z)")
+            if (!$p.Success) { throw "Sem método: $signature no $owner" }
+            $p.Groups[1].Value
+          }
+          $array = $vec.Groups[1].Value
+          $pl = $player.Groups[1].Value
+          $body = Method $entity.Groups[1].Value ("boolean "+$push+"\("+$tag.Groups[1].Value+", double\)")
+          $oracle = 'instanceof\s+\S+\s+// class '+$pl+'(?s:.*?)// Method '+$array+'\.'+$norm+':'
+          if ($body -notmatch $oracle) { throw 'Normalização específica do jogador não verificada' }
+          $slow = Method $living.Groups[1].Value ("float "+$drag+"\(\)")
+          if ($slow -notmatch 'float 0\.8f') { throw 'Arrasto de água não verificado' }
+          $all = (& javap -p -c -classpath client.jar $entity.Groups[1].Value) -join "`n"
+          if ($all -notmatch 'double 0\.014d') { throw 'Impulso de água não verificado' }
+          Write-Output 'Java 1.21.1 (SHA1 oficiais): normalização no ramo jogador, arrasto 0,8 e impulso 0,014.'
+          Write-Output 'Modelo ideal sem comando/atrito de chão: v[n] = 0,8*v[n-1] + 0,014; vale 0,014 no 1o tick e tende a 0,07 bloco/tick.'
