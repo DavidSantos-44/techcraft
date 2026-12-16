@@ -1,0 +1,451 @@
+diff --git a/examples/dot_generation_alloc_light.rs b/examples/dot_generation_alloc_light.rs
+new file mode 100644
+index 0000000..9b6f53d
+--- /dev/null
++++ b/examples/dot_generation_alloc_light.rs
+@@ -0,0 +1,59 @@
++use jogo_voxel::{chunk::ChunkPos,dimension::Dimension,generation::generate_chunk_for};
++use std::{alloc::{GlobalAlloc,Layout,System},sync::atomic::{AtomicBool,AtomicU64,Ordering::Relaxed},time::Instant};
++
++struct CountAlloc;
++static ON:AtomicBool=AtomicBool::new(false);
++static CALLS:AtomicU64=AtomicU64::new(0);
++static BYTES:AtomicU64=AtomicU64::new(0);
++unsafe impl GlobalAlloc for CountAlloc {
++    unsafe fn alloc(&self,l:Layout)->*mut u8{
++        if ON.load(Relaxed){CALLS.fetch_add(1,Relaxed);BYTES.fetch_add(l.size() as u64,Relaxed);}
++        System.alloc(l)
++    }
++    unsafe fn alloc_zeroed(&self,l:Layout)->*mut u8{
++        if ON.load(Relaxed){CALLS.fetch_add(1,Relaxed);BYTES.fetch_add(l.size() as u64,Relaxed);}
++        System.alloc_zeroed(l)
++    }
++    unsafe fn realloc(&self,p:*mut u8,l:Layout,n:usize)->*mut u8{
++        if ON.load(Relaxed){CALLS.fetch_add(1,Relaxed);BYTES.fetch_add(n as u64,Relaxed);}
++        System.realloc(p,l,n)
++    }
++    unsafe fn dealloc(&self,p:*mut u8,l:Layout){ System.dealloc(p,l); }
++}
++#[global_allocator]
++static A:CountAlloc=CountAlloc;
++
++fn main(){
++    let ds=[Dimension::Overworld,Dimension::Infernal,Dimension::Final];
++    let rooms=[(0,10,3),(91,16,3),(10972397103727567392,23,-15),(7,-8,6)];
++    let rounds=12;
++    for d in ds {
++        let args:Vec<_> = rooms.into_iter().flat_map(|(seed,x,z)|{
++            [(-1,0),(0,0),(1,0),(0,1)].map(|(dx,dz)|(seed,ChunkPos::new(x+dx,z+dz)))
++        }).collect();
++        for &(seed,p) in &args {std::hint::black_box(generate_chunk_for(d,seed,p));}
++        let mut costs=Vec::new();
++        let mut hash=0xcbf29ce484222325_u64;
++        CALLS.store(0,Relaxed); BYTES.store(0,Relaxed);
++        for _ in 0..rounds {
++            for &(seed,p) in &args {
++                ON.store(true,Relaxed);
++                let start=Instant::now();
++                let c=generate_chunk_for(d,seed,p);
++                let elapsed=start.elapsed();
++                ON.store(false,Relaxed);
++                costs.push(elapsed.as_nanos());
++                for y in 0..256 {for z in 0..16 {for x in 0..16 {
++                    let (sky,block)=c.light(x,y,z);
++                    for v in [c.get(x,y,z).0,sky as u16,block as u16] {
++                        hash=(hash^v as u64).wrapping_mul(0x100000001b3);
++                    }
++                }}}
++            }
++        }
++        costs.sort_unstable();
++        let n=costs.len();
++        println!("{d:?} chunks={n} calls={} bytes={} p50_ns={} p95_ns={} hash={hash:016x}",
++            CALLS.load(Relaxed),BYTES.load(Relaxed),costs[n/2],costs[n*95/100]);
++    }
++}
+diff --git a/examples/dot_rio_parallel_ab.rs b/examples/dot_rio_parallel_ab.rs
+new file mode 100644
+index 0000000..4fd3335
+--- /dev/null
++++ b/examples/dot_rio_parallel_ab.rs
+@@ -0,0 +1,33 @@
++use jogo_voxel::{chunk::ChunkPos,generation::generate_chunk};
++use std::{hint::black_box,sync::Barrier,time::Instant};
++fn main(){
++    let scenes=[(0,10,3),(0,14,2),(91,16,3),(7,-8,6),(10972397103727567392,23,-15),
++                (10972397103727567392,22,-14),(5,-6,-11),(11,9,-14)];
++    let inputs:Vec<_>=scenes.into_iter().flat_map(|(seed,x,z)|{
++        (-1..=1).flat_map(move|dz|(-1..=1).map(move|dx|(seed,ChunkPos::new(x+dx,z+dz))))
++    }).collect();
++    for &(seed,pos) in &inputs {black_box(generate_chunk(seed,pos));}
++    let start=Barrier::new(5);
++    let done=Barrier::new(5);
++    let elapsed=std::thread::scope(|s|{
++        for worker in 0..4 {
++            let start=&start;
++            let done=&done;
++            let inputs=&inputs;
++            s.spawn(move||{
++                start.wait();
++                for _ in 0..8 {
++                    for &(seed,pos) in inputs.iter().skip(worker).step_by(4){
++                        black_box(generate_chunk(black_box(seed),black_box(pos)));
++                    }
++                }
++                done.wait();
++            });
++        }
++        let t=Instant::now();
++        start.wait();
++        done.wait();
++        t.elapsed()
++    });
++    println!("4 workers, {} chunks, {:.3} ms", inputs.len()*8, elapsed.as_secs_f64()*1000.0);
++}
+diff --git a/src/generation.rs b/src/generation.rs
+index 169ac06..4744b3d 100644
+--- a/src/generation.rs
++++ b/src/generation.rs
+@@ -26,7 +26,7 @@ use crate::block::{
+     DEEPSLATE_LAPIS_ORE, DEEPSLATE_REDSTONE_ORE, EMERALD_ORE,
+ };
+ use crate::biome::{biome_from, climate_at_height, Biome};
+-use crate::geography::{base_slope, river_at, RiverInfo, DEEPSLATE_Y};
++use crate::geography::{base_slope, river_at, terrain_and_river, RiverInfo, DEEPSLATE_Y};
+ use crate::dimension::Dimension;
+ use crate::chunk::{Chunk, ChunkPos, CHUNK_SIZE, WORLD_HEIGHT};
+ use crate::light;
+@@ -759,16 +759,30 @@ fn river_core(info: Option<RiverInfo>) -> bool {
+         && r.distance <= RIVER_CORE_WIDTH && r.level >= (SEA_LEVEL + 4) as f32)
+ }
+ 
+-fn grade_river(seed: u64, ox: i32, oz: i32, mut core: Option<&mut [[bool; RIVER_GRID]; RIVER_GRID]>) -> RiverGrade {
++type ColumnHeights = [[i32; CHUNK_SIZE as usize]; CHUNK_SIZE as usize];
++type ColumnRivers = [[Option<RiverInfo>; CHUNK_SIZE as usize]; CHUNK_SIZE as usize];
++
++fn grade_river(
++    seed: u64, ox: i32, oz: i32,
++    interior: Option<(&ColumnHeights, &ColumnRivers)>,
++    mut core: Option<&mut [[bool; RIVER_GRID]; RIVER_GRID]>,
++) -> RiverGrade {
+     let mut grade = [[0; RIVER_GRID]; RIVER_GRID];
+     for (gz, line) in grade.iter_mut().enumerate() {
+         for (gx, surface) in line.iter_mut().enumerate() {
+-            let (x, z) = (ox + gx as i32 - RIVER_HALO, oz + gz as i32 - RIVER_HALO);
+-            let river = river_at(seed, x, z);
++            let (lx, lz) = (gx as i32 - RIVER_HALO, gz as i32 - RIVER_HALO);
++            let in_chunk = (0..CHUNK_SIZE).contains(&lx) && (0..CHUNK_SIZE).contains(&lz);
++            let (river, height) = match interior.filter(|_| in_chunk) {
++                Some((heights, rivers)) => (
++                    rivers[lz as usize][lx as usize],
++                    Some(heights[lz as usize][lx as usize]),
++                ),
++                None => (river_at(seed, ox + lx, oz + lz), None),
++            };
+             if let Some(flags) = core.as_deref_mut() { flags[gz][gx] = river_core(river); }
+             *surface = match river {
+                 Some(r) if r.in_channel() => r.level.floor() as i32,
+-                _ => terrain_height(seed, x, z),
++                _ => height.unwrap_or_else(|| terrain_height(seed, ox + lx, oz + lz)),
+             };
+         }
+     }
+@@ -827,7 +841,7 @@ fn adjacent_grade(seed: u64, pos: ChunkPos) -> RiverGradeEdges {
+     #[cfg(test)]
+     RIVER_GRADE_READS.with(|n| { let (reads, misses) = n.get(); n.set((reads, misses + 1)); });
+     let (ox, oz) = pos.origin();
+-    let edges = river_grade_edges(&grade_river(seed, ox, oz, None));
++    let edges = river_grade_edges(&grade_river(seed, ox, oz, None, None));
+     cache_river_grade(seed, pos, edges);
+     edges
+ }
+@@ -943,9 +957,8 @@ fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool, const
+     for lz in 0..CHUNK_SIZE {
+         for lx in 0..CHUNK_SIZE {
+             let (wx, wz) = (ox + lx, oz + lz);
+-            let h = terrain_height(seed, wx, wz);
++            let (h, river) = terrain_and_river(seed, wx, wz);
+             let climate = climate_at_height(seed, wx, wz, h);
+-            let river = river_at(seed, wx, wz);
+             let biome = match river {
+                 Some(info) if info.in_channel() && info.lake => Biome::Lake,
+                 Some(info) if info.in_channel() && h >= SEA_LEVEL - 12 => Biome::River,
+@@ -966,7 +979,7 @@ fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool, const
+         .flatten()
+         .any(|r| r.map(|info| info.in_channel()).unwrap_or(false));
+     let mut core = [[false; RIVER_GRID]; RIVER_GRID];
+-    let surface_ext = has_channel.then(|| grade_river(seed, ox, oz, CONTINUITY.then_some(&mut core)));
++    let surface_ext = has_channel.then(|| grade_river(seed, ox, oz, Some((&heights, &rivers)), CONTINUITY.then_some(&mut core)));
+     let river_seam = surface_ext.as_ref().filter(|_| CONTINUITY).map(|grade| river_seams(seed, pos, grade, &core));
+     let mut solo_fall = Vec::new();
+     for lz in 0..CHUNK_SIZE {
+@@ -1498,8 +1511,7 @@ fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool, const
+ 
+     // Luz inicial do chunk isolado; ao entrar no mundo, os vizinhos
+     // recalculam junto (World::insert_chunk) para fechar as bordas.
+-    let registry = BlockRegistry::new();
+-    light::compute_chunk_light(&mut chunk, &registry, |_| (crate::block::AIR, 0, 0));
++    light::compute_generated_light(&mut chunk, None);
+ 
+     chunk.dirty = true;
+     chunk.edited = false; // geração não é edição do jogador
+@@ -1739,13 +1751,7 @@ pub fn generate_infernal_chunk(seed: u64, pos: ChunkPos) -> Chunk {
+ 
+     // Luz ambiente fixa (sem céu) + emissivos (lava, pedra luminosa,
+     // portal): o canal "céu" vira o lusco-fusco avermelhado.
+-    let registry = BlockRegistry::new();
+-    light::compute_chunk_light_ambient(
+-        &mut chunk,
+-        &registry,
+-        |_| (crate::block::AIR, 7, 0),
+-        Some(7),
+-    );
++    light::compute_generated_light(&mut chunk, Some(7));
+ 
+     chunk.dirty = true;
+     chunk.edited = false;
+@@ -1892,13 +1898,7 @@ pub fn generate_final_chunk(seed: u64, pos: ChunkPos) -> Chunk {
+     }
+ 
+     // Luz ambiente fria fixa + emissivo do cristal/portal.
+-    let registry = BlockRegistry::new();
+-    light::compute_chunk_light_ambient(
+-        &mut chunk,
+-        &registry,
+-        |_| (crate::block::AIR, 9, 0),
+-        Some(9),
+-    );
++    light::compute_generated_light(&mut chunk, Some(9));
+     chunk.dirty = true;
+     chunk.edited = false;
+     chunk
+@@ -2305,3 +2305,49 @@ mod ravine_column_regression {
+         println!("ravine classification: opened={opened} closed={closed}");
+     }
+ }
++
++#[cfg(test)]
++mod river_sample_regression {
++    use super::*;
++
++    #[test]
++    fn reuse_inner_chunk_preserves_grade_and_flow_masks() {
++        let inputs = [(0, 10, 3), (0, 14, 2), (91, 16, 3), (7, -8, 6),
++            (10972397103727567392, 23, -15), (10972397103727567392, 22, -14),
++            (5, -6, -11), (11, 9, -14)];
++        let river_bits = |r: RiverInfo| {
++            ([r.distance.to_bits(), r.width.to_bits(), r.level.to_bits(), r.flow.to_bits()],
++                (r.fall, r.lake, r.delta), r.current_direction().map(|v| v.map(f32::to_bits)))
++        };
++        let mut wet = 0;
++        let mut dry = 0;
++        for (seed, cx, cz) in inputs {
++            for dz in -1..=1 {
++                for dx in -1..=1 {
++                    let (ox, oz) = ChunkPos::new(cx + dx, cz + dz).origin();
++                    let mut heights: ColumnHeights = [[0; CHUNK_SIZE as usize]; CHUNK_SIZE as usize];
++                    let mut rivers: ColumnRivers = [[None; CHUNK_SIZE as usize]; CHUNK_SIZE as usize];
++                    for z in 0..CHUNK_SIZE as usize {
++                        for x in 0..CHUNK_SIZE as usize {
++                            let (wx, wz) = (ox + x as i32, oz + z as i32);
++                            let (h, r) = terrain_and_river(seed, wx, wz);
++                            assert_eq!(h, terrain_height(seed, wx, wz));
++                            assert_eq!(r.map(river_bits), river_at(seed, wx, wz).map(river_bits));
++                            heights[z][x] = h;
++                            rivers[z][x] = r;
++                            if r.is_some_and(|r| r.in_channel()) { wet += 1; } else { dry += 1; }
++                        }
++                    }
++                    let mut a = [[false; RIVER_GRID]; RIVER_GRID];
++                    let mut b = a;
++                    let original = grade_river(seed, ox, oz, None, Some(&mut a));
++                    let reused = grade_river(seed, ox, oz, Some((&heights, &rivers)), Some(&mut b));
++                    assert_eq!(original, reused);
++                    assert_eq!(a, b);
++                }
++            }
++        }
++        assert!(wet > 0 && dry > 0);
++        println!("grade/flow exact: {wet} wet columns, {dry} other");
++    }
++}
+diff --git a/src/geography.rs b/src/geography.rs
+index b959fec..1731786 100644
+--- a/src/geography.rs
++++ b/src/geography.rs
+@@ -788,9 +788,8 @@ fn segment_distance(px: f32, pz: f32, seg: &Segment) -> (f32, f32) {
+ /// influencia a coluna está sempre no tile dela — sem parede na
+ /// fronteira do tile. Índice espacial por célula de 16 evita varrer
+ /// o tile inteiro por coluna.
+-pub fn river_at(seed: u64, x: i32, z: i32) -> Option<RiverInfo> {
++fn visit_river_candidates(seed: u64, x: i32, z: i32, mut visit: impl FnMut(f32, RiverInfo)) {
+     let tile = river_tile(seed, x.div_euclid(RIVER_TILE), z.div_euclid(RIVER_TILE));
+-    let mut best: Option<(f32, RiverInfo)> = None;
+     let cell = (x.div_euclid(16), z.div_euclid(16));
+     if let Some(indices) = tile.buckets.get(&cell) {
+         for &i in indices {
+@@ -816,9 +815,7 @@ pub fn river_at(seed: u64, x: i32, z: i32) -> Option<RiverInfo> {
+                 delta: seg.delta,
+                 downstream: [seg.bx - seg.ax, seg.bz - seg.az],
+             };
+-            if best.map(|(s, _)| score < s).unwrap_or(true) {
+-                best = Some((score, info));
+-            }
++            visit(score, info);
+         }
+     }
+     for (lx, lz, radius, level) in &tile.lakes {
+@@ -837,10 +834,17 @@ pub fn river_at(seed: u64, x: i32, z: i32) -> Option<RiverInfo> {
+             delta: false,
+             downstream: [0.0; 2],
+         };
+-        if best.map(|(s, _)| score < s).unwrap_or(true) {
++        visit(score, info);
++    }
++}
++
++pub fn river_at(seed: u64, x: i32, z: i32) -> Option<RiverInfo> {
++    let mut best: Option<(f32, RiverInfo)> = None;
++    visit_river_candidates(seed, x, z, |score, info| {
++        if best.is_none_or(|(s, _)| score < s) {
+             best = Some((score, info));
+         }
+-    }
++    });
+     best.map(|(_, info)| info)
+ }
+ 
+@@ -927,52 +931,29 @@ fn carved_by(base: f32, info: &RiverInfo) -> f32 {
+ /// continuo, entao a parede some sem achatar o vale.
+ pub fn terrain_height(seed: u64, x: i32, z: i32) -> i32 {
+     let base = base_height(seed, x, z);
+-    let tile = river_tile(seed, x.div_euclid(RIVER_TILE), z.div_euclid(RIVER_TILE));
+     let mut carved = base;
+-    let cell = (x.div_euclid(16), z.div_euclid(16));
+-    if let Some(indices) = tile.buckets.get(&cell) {
+-        for &i in indices {
+-            let seg = &tile.segments[i as usize];
+-            let (distance, t) = segment_distance(x as f32, z as f32, seg);
+-            let level = lerp(seg.level_a, seg.level_b, t);
+-            let estuary = if level - (SEA_LEVEL as f32) < 2.5 { 1.55 } else { 1.0 };
+-            let width = ((4.5 * seg.flow.sqrt()) * estuary).clamp(2.0, 15.0);
+-            if distance > width * 0.5 + 40.0 {
+-                continue;
+-            }
+-            let info = RiverInfo {
+-                distance,
+-                width,
+-                level,
+-                flow: seg.flow,
+-                fall: seg.fall,
+-                lake: false,
+-                delta: seg.delta,
+-                downstream: [0.0; 2],
+-            };
+-            carved = carved.min(carved_by(base, &info));
+-        }
+-    }
+-    for (lx, lz, radius, level) in &tile.lakes {
+-        let distance = ((x as f32 - lx).powi(2) + (z as f32 - lz).powi(2)).sqrt();
+-        if distance > radius + 40.0 {
+-            continue;
+-        }
+-        let info = RiverInfo {
+-            distance,
+-            width: radius * 2.0,
+-            level: *level,
+-            flow: 2.0,
+-            fall: false,
+-            lake: true,
+-            delta: false,
+-            downstream: [0.0; 2],
+-        };
++    visit_river_candidates(seed, x, z, |_, info| {
+         carved = carved.min(carved_by(base, &info));
+-    }
++    });
+     (carved.round() as i32).clamp(8, 232)
+ }
+ 
++/// Uma só visita à hidrografia, sem confundir as duas reduções:
++/// o terreno recebe todos os cortes; escolhemos só o curso mais próximo
++/// da borda para o nível, estado e sentido da água.
++pub(crate) fn terrain_and_river(seed: u64, x: i32, z: i32) -> (i32, Option<RiverInfo>) {
++    let base = base_height(seed, x, z);
++    let mut carved = base;
++    let mut best: Option<(f32, RiverInfo)> = None;
++    visit_river_candidates(seed, x, z, |score, info| {
++        carved = carved.min(carved_by(base, &info));
++        if best.is_none_or(|(s, _)| score < s) {
++            best = Some((score, info));
++        }
++    });
++    ((carved.round() as i32).clamp(8, 232), best.map(|(_, info)| info))
++}
++
+ /// Corpo d'água doce na coluna (para o rótulo do bioma), se a coluna
+ /// está dentro do canal/lago e acima do fundo do oceano.
+ pub fn water_body_at(seed: u64, x: i32, z: i32) -> Option<Biome> {
+diff --git a/src/light.rs b/src/light.rs
+index bd73ca5..ea1629c 100644
+--- a/src/light.rs
++++ b/src/light.rs
+@@ -61,6 +61,20 @@ pub fn compute_chunk_light_ambient<F: Fn(IVec3) -> (BlockId, u8, u8)>(
+     ambient_sky: Option<u8>,
+ ) {
+     let _ = registry; // classificação vem da tabela estática (ver chunk.rs)
++    compute_chunk_light_with_ambient(chunk, border, ambient_sky);
++}
++
++/// Geração de chunk trabalha com a tabela estática e vizinhança vazia.
++/// Não aloca um registro de blocos que a iluminação não consulta.
++pub(crate) fn compute_generated_light(chunk: &mut Chunk, ambient_sky: Option<u8>) {
++    compute_chunk_light_with_ambient(
++        chunk, |_| (crate::block::AIR, ambient_sky.unwrap_or(0), 0), ambient_sky,
++    );
++}
++
++fn compute_chunk_light_with_ambient<F: Fn(IVec3) -> (BlockId, u8, u8)>(
++    chunk: &mut Chunk, border: F, ambient_sky: Option<u8>,
++) {
+     let pos = chunk.pos.origin();
+     let summaries = *chunk.section_summaries();
+     let (blocks, sky, block) = chunk.light_parts_mut();
+@@ -455,3 +469,37 @@ pub fn face_brightness(sky: u8, block: u8, daylight: f32) -> [f32; 3] {
+         sky_b.max(block_b * 0.58),
+     ]
+ }
++#[cfg(test)]
++mod dot_generated_light_scratch {
++    use super::*;
++    use crate::{chunk::ChunkPos, dimension::Dimension, generation::generate_chunk_for};
++
++    #[test]
++    fn luz_sem_registro_tem_os_mesmos_bytes_em_dois_workers() {
++        std::thread::scope(|s| {
++            for worker in 0..2 {
++                s.spawn(move || {
++                    let registry = BlockRegistry::new();
++                    let cases = [
++                        (Dimension::Overworld, 0, 10, 3, None),
++                        (Dimension::Infernal, 91, 16, 3, Some(7)),
++                        (Dimension::Final, 7, -1, 2, Some(9)),
++                        (Dimension::Overworld, 10972397103727567392, 23, -15, None),
++                        (Dimension::Overworld, 5, -6, -11, None),
++                    ];
++                    for (d,seed,x,z,ambient) in cases {
++                        let mut actual = generate_chunk_for(d,seed,ChunkPos::new(x+worker,z));
++                        let mut old = actual.clone();
++                        compute_chunk_light_ambient(&mut old, &registry,
++                            |_| (crate::block::AIR, ambient.unwrap_or(0), 0), ambient);
++                        let (a,sky_a,block_a)=actual.light_parts_mut();
++                        let (b,sky_b,block_b)=old.light_parts_mut();
++                        assert_eq!(a,b);
++                        assert_eq!(sky_a,sky_b, "céu: {d:?} {seed}");
++                        assert_eq!(block_a,block_b, "bloco: {d:?} {seed}");
++                    }
++                });
++            }
++        });
++    }
++}
