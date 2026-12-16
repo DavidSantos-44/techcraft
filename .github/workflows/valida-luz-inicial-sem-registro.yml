@@ -1,0 +1,45 @@
+name: Validar luz inicial sem registro temporário no Windows
+on:
+  push:
+    branches: ['dot/valida-luz-inicial-sem-registro-win']
+    paths: ['.github/workflows/valida-luz-inicial-sem-registro.yml']
+permissions:
+  contents: read
+jobs:
+  luz:
+    if: github.repository == 'DavidSantos-44/techcraft'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Aplicar só a opção mínima com SHA verificado
+        run: |
+          if ((git log -1 --format='%P').Trim() -cne 'fd16a6075e1bcddc8f9f0580c51ce64ed673db40') { throw 'Base diferente.' }
+          $file = 'qa-trabalho/perf/luz-inicial/luz-geracao-sem-registro.patch'
+          if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -cne '53586e5eb56fc217ab0eb6d5842213b8bc90e8298a47cca7b1dd8b18e120ef1a') { throw 'Digest diferente.' }
+          git apply --check --directory=jogo $file
+          if ($LASTEXITCODE -ne 0) { throw 'Patch não aplica.' }
+          git apply --directory=jogo $file
+          if ($LASTEXITCODE -ne 0) { throw 'Aplicação falhou.' }
+          rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Conferir igualdade de luz em dois workers dos três mundos
+        working-directory: jogo
+        run: |
+          cargo +stable test --locked --release --lib dot_generated_light_scratch -- --nocapture
+          if ($LASTEXITCODE -ne 0) { throw 'Os bytes da luz não conferiram.' }
+          cargo +stable test --locked --release --test dot_reluz_rascunho --test dot_remesh_luz --test dot_reflexo_aquifero --test dot_aquiferos_profundos --test dot_rio_proveniencia --test dot_rio_continuidade --test dot_portal_cantos --test dot_spawn_seco -- --test-threads=1
+      - name: Registrar alocações por dimensão no agente Windows
+        working-directory: jogo
+        run: cargo +stable run --locked --release --example dot_generation_alloc_light
