@@ -391,7 +391,7 @@ fn chefe_dragao_logica_pura() {
     assert_eq!(boss.phase, DragonPhase::Circle);
 
     // Contato machuca e empurra; de longe atira bola de fogo.
-    let player = Vec3::new(0.5, 65.0, 0.5);
+    let player = jogo_voxel::endgame::FINAL_ARRIVAL;
     boss.pos = player + Vec3::new(1.0, 0.9, 0.0);
     boss.vel = Vec3::ZERO;
     boss.attack_cooldown = 0.0;
@@ -400,7 +400,7 @@ fn chefe_dragao_logica_pura() {
     assert_eq!(outcome.player_damage, 8.0);
     assert!(outcome.player_knockback.length() > 1.0);
 
-    boss.pos = Vec3::new(34.0, 88.0, 0.0);
+    boss.pos = Vec3::new(10.0, player.y + 23.0, 0.0);
     boss.shoot_cooldown = 0.0;
     let outcome = update_dragon(&mut boss, 0, player, true, 0.05);
     let projectile = outcome.projectile.expect("dragão atira de longe");
@@ -664,4 +664,31 @@ fn geracao_em_voo_vem_etiquetada_por_dimensao() {
     assert_eq!(dimension, Dimension::Final);
     assert_eq!(seed, final_seed);
     assert_eq!(chunk.pos, ChunkPos::new(0, 0));
+}
+
+#[test]
+fn dragao_novo_e_antigo_voam_acima_da_ilha_nos_tres_estados() {
+    let arrival = jogo_voxel::endgame::FINAL_ARRIVAL;
+    for legado in [false, true] {
+        let mut boss = DragonBoss::new();
+        if legado {
+            boss.pos.y = 104.0;
+            boss.vel.y = -8.0;
+            boss.health = 127.0;
+        }
+        let hp = boss.health;
+        let mut fases = 0u8;
+        let mut piso = f32::INFINITY;
+        for tick in 0..800 {
+            // Primeiro ciclo na plataforma; depois simula o jogador abaixo da ilha.
+            let player = if tick < 400 { arrival } else { Vec3::new(0.5, 115.0, 0.5) };
+            update_dragon(&mut boss, 0, player, false, 0.05);
+            fases |= 1 << boss.phase.id();
+            piso = piso.min(boss.aabb().min.y);
+            assert!(boss.aabb().min.y >= arrival.y + 2.0, "legado={legado} tick={tick} y={}", boss.pos.y);
+        }
+        assert_eq!(fases, 0b111);
+        assert_eq!(boss.health, hp, "corrigir altitude não pode reiniciar a luta");
+        eprintln!("legado={legado}, menor Y da hitbox={piso:.2}, 800 passos");
+    }
 }

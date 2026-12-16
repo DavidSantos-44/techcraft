@@ -32,6 +32,12 @@ pub const FINAL_ISLAND_TOP_Y: i32 = 160;
 /// Chegada na dimensão final: plataforma de obsidiana na borda leste
 /// da ilha (ligada por ponte de pedra do vazio à ilha).
 pub const FINAL_ARRIVAL: Vec3 = Vec3::new(48.5, 161.0, 0.5);
+// Limites em coordenadas internas, relativos à mesma cota usada pela geração.
+// A ilha oscila até +2 blocos; a folga cobre o bloco e a meia-altura do corpo.
+const DRAGON_MIN_FLIGHT_Y: f32 = FINAL_ISLAND_TOP_Y as f32 + 5.0;
+const DRAGON_ORBIT_Y: f32 = FINAL_ISLAND_TOP_Y as f32 + 24.0;
+const DRAGON_MAX_FLIGHT_Y: f32 = FINAL_ISLAND_TOP_Y as f32 + 40.0;
+
 /// Vida do chefe (clássico: 200).
 pub const DRAGON_MAX_HEALTH: f32 = 200.0;
 /// XP total da primeira morte do chefe (chuva de orbes).
@@ -806,7 +812,7 @@ impl Default for DragonBoss {
 impl DragonBoss {
     pub fn new() -> Self {
         Self {
-            pos: Vec3::new(34.0, 184.0, 0.0),
+            pos: Vec3::new(34.0, DRAGON_ORBIT_Y, 0.0),
             vel: Vec3::new(0.0, 0.0, 8.0),
             yaw: 0.0,
             health: DRAGON_MAX_HEALTH,
@@ -925,7 +931,7 @@ pub fn update_dragon(
     boss.angle += dt * 0.28;
     let circle_target = Vec3::new(
         boss.angle.cos() * 34.0,
-        184.0 + (boss.age * 0.4).sin() * 3.0,
+        DRAGON_ORBIT_Y + (boss.age * 0.4).sin() * 3.0,
         boss.angle.sin() * 34.0,
     );
     let (target, speed) = match boss.phase {
@@ -938,8 +944,14 @@ pub fn update_dragon(
     let steer = (desired - boss.vel) * (dt * 1.8).min(1.0);
     boss.vel = boss.vel + steer;
     boss.pos = boss.pos + boss.vel * dt;
-    // Nunca afunda na ilha nem foge para o vazio.
-    boss.pos.y = boss.pos.y.clamp(66.0, 104.0);
+    // Corrige também chefes já salvos abaixo da ilha, sem recriá-los.
+    if boss.pos.y < DRAGON_MIN_FLIGHT_Y {
+        boss.pos.y = DRAGON_MIN_FLIGHT_Y;
+        boss.vel.y = boss.vel.y.max(0.0);
+    } else if boss.pos.y > DRAGON_MAX_FLIGHT_Y {
+        boss.pos.y = DRAGON_MAX_FLIGHT_Y;
+        boss.vel.y = boss.vel.y.min(0.0);
+    }
     let horizontal = (boss.pos.x * boss.pos.x + boss.pos.z * boss.pos.z).sqrt();
     if horizontal > 72.0 {
         let scale = 72.0 / horizontal;

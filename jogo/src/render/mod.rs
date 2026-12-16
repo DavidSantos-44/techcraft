@@ -11870,6 +11870,13 @@ mod tests_entrada_end_real {
                     app.shell_after_draw();
                 }
                 assert_eq!(app.screen, ShellScreen::Playing);
+                app.keys.remove(&KeyCode::KeyW);
+                let initial_boss_y = app.endgame.boss.as_ref().expect("chefe da ilha").pos.y;
+                assert!(initial_boss_y > FINAL_ARRIVAL.y);
+                app.update(0.05);
+                let boss = app.endgame.boss.as_ref().expect("chefe após primeiro quadro jogável");
+                assert!(boss.aabb().min.y > FINAL_ARRIVAL.y,
+                    "dragão apareceu em Y={initial_boss_y} e caiu a Y={} ao entrar no End", boss.pos.y);
                 eprintln!(
                     "olhos naturais={prefilled}, encaixados={inserted}, trocou em {frame} passos"
                 );
