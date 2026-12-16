@@ -1,0 +1,149 @@
+--- a/jogo/src/fluid.rs
++++ b/jogo/src/fluid.rs
+@@ -72,6 +72,24 @@
+     pub target: ChunkPos,
+ }
+ pub(crate) const COLD_EDGE_LIMIT: usize = u16::MAX as usize;
++// Só há até duas saídas horizontais por voxel (uma de cada eixo).
++// Calculá-las diretamente mantém o caminho quente sem quatro conversões
++// mundo→chunk e protege as bordas extremas do espaço de coordenadas.
++#[inline]
++fn cold_edge_targets(p: IVec3, here: ChunkPos) -> [Option<ChunkPos>; 2] {
++    let x = match p.x.rem_euclid(CHUNK_SIZE) {
++        0 if p.x != i32::MIN => Some(here.offset(-1, 0)),
++        n if n == CHUNK_SIZE - 1 && p.x != i32::MAX => Some(here.offset(1, 0)),
++        _ => None,
++    };
++    let z = match p.z.rem_euclid(CHUNK_SIZE) {
++        0 if p.z != i32::MIN => Some(here.offset(0, -1)),
++        n if n == CHUNK_SIZE - 1 && p.z != i32::MAX => Some(here.offset(0, 1)),
++        _ => None,
++    };
++    [x, z]
++}
++
+ impl ColdEdgeEdit {
+     pub(crate) fn key(self) -> (i32,i32,i32,i32,i32) {
+         (self.target.x,self.target.z,self.pos.x,self.pos.y,self.pos.z)
+@@ -79,10 +97,8 @@
+     pub(crate) fn valid(self) -> bool {
+         let p = self.pos;
+         let here = ChunkPos::from_world(p.x,p.z);
+-        (0..WORLD_HEIGHT).contains(&p.y) && self.target != here && DIRS4.iter().any(|d| {
+-            p.x.checked_add(d.x).zip(p.z.checked_add(d.z))
+-                .is_some_and(|(x,z)| ChunkPos::from_world(x,z) == self.target)
+-        })
++        (0..WORLD_HEIGHT).contains(&p.y)
++            && cold_edge_targets(p, here).contains(&Some(self.target))
+     }
+ }
+ 
+@@ -328,10 +344,8 @@
+     fn remember_cold_edge_edit(&mut self, world: &World, pos: IVec3) {
+         let here = ChunkPos::from_world(pos.x,pos.z);
+         if !world.chunk(here).is_some_and(|chunk|chunk.edited) { return; }
+-        for side in DIRS4 {
+-            let q = pos + side;
+-            let there = ChunkPos::from_world(q.x,q.z);
+-            if there != here && !world.contains_chunk(there) {
++        for there in cold_edge_targets(pos, here).into_iter().flatten() {
++            if !world.contains_chunk(there) {
+                 self.awaiting_edge_edits.entry(there).or_default().insert((pos.x,pos.y,pos.z));
+             }
+         }
+@@ -346,12 +360,9 @@
+         for &p in &self.explicit_edge_edits {
+             let here=ChunkPos::from_world(p.x,p.z);
+             if !world.chunk(here).is_some_and(|chunk|chunk.edited) { continue; }
+-            for d in DIRS4 {
+-                if let Some((x,z)) = p.x.checked_add(d.x).zip(p.z.checked_add(d.z)) {
+-                    let target=ChunkPos::from_world(x,z);
+-                    if target!=here && !world.contains_chunk(target) {
+-                        records.push(ColdEdgeEdit {pos:p,target});
+-                    }
++            for target in cold_edge_targets(p, here).into_iter().flatten() {
++                if !world.contains_chunk(target) {
++                    records.push(ColdEdgeEdit {pos:p,target});
+                 }
+             }
+         }
+@@ -1622,3 +1633,79 @@
+         assert_eq!(reopened,kept_open,"o aviso de uma abertura real se perdeu ao reabrir o mundo");
+     }
+ }
++
++#[cfg(test)]
++mod dot_aquifero_costura_alvos {
++    use super::*;
++
++    fn old(p: IVec3) -> impl Iterator<Item=ChunkPos> {
++        let here = ChunkPos::from_world(p.x,p.z);
++        DIRS4.into_iter().filter_map(move |d| {
++            let x = p.x.checked_add(d.x)?;
++            let z = p.z.checked_add(d.z)?;
++            let target = ChunkPos::from_world(x,z);
++            (target != here).then_some(target)
++        })
++    }
++
++    fn positions() -> Vec<IVec3> {
++        let axes: Vec<_> = (i32::MIN..=i32::MIN + 20)
++            .chain(-96..97).chain(i32::MAX - 20..=i32::MAX).collect();
++        axes.iter().flat_map(|&x| axes.iter().map(move |&z| IVec3::new(x,24,z))).collect()
++    }
++
++    #[test]
++    fn alvos_iguais_inclusive_coordenadas_negativas_e_extremos() {
++        for p in positions() {
++            let here = ChunkPos::from_world(p.x,p.z);
++            let actual: Vec<_> = cold_edge_targets(p,here).into_iter().flatten().collect();
++            let expected: Vec<_> = old(p).collect();
++            assert_eq!(actual,expected,"{p:?}");
++            assert!(actual.iter().all(|&target| ColdEdgeEdit{pos:p,target}.valid()));
++        }
++    }
++
++    #[test]
++    #[ignore = "microbenchmark com pares alternados"]
++    fn custo_alvos_frios() {
++        use std::{hint::black_box, time::Instant};
++        let cells: Vec<_> = positions().into_iter().filter(|p| {
++            let x=p.x.rem_euclid(CHUNK_SIZE);
++            let z=p.z.rem_euclid(CHUNK_SIZE);
++            x==0 || x==CHUNK_SIZE-1 || z==0 || z==CHUNK_SIZE-1
++        }).collect();
++        let run = |new| {
++            let start = Instant::now();
++            let mut sum = (0_i64,0_i64);
++            for _ in 0..30 {
++                for &p in black_box(&cells) {
++                    let mut accumulate = |q:ChunkPos| {
++                        sum.0 += q.x as i64;
++                        sum.1 += q.z as i64;
++                    };
++                    if new {
++                        cold_edge_targets(p, ChunkPos::from_world(p.x,p.z)).into_iter().flatten()
++                            .for_each(&mut accumulate);
++                    } else {
++                        old(p).for_each(&mut accumulate);
++                    }
++                }
++            }
++            black_box((start.elapsed().as_micros(),sum))
++        };
++        let _ = run(false);
++        let _ = run(true);
++        let mut before = Vec::new();
++        let mut after = Vec::new();
++        for i in 0..60 {
++            let (a,b) = if i%2 == 0 { (run(false),run(true)) }
++                        else { let b=run(true); (run(false),b) };
++            assert_eq!(a.1,b.1);
++            before.push(a.0);
++            after.push(b.0);
++        }
++        before.sort_unstable(); after.sort_unstable();
++        eprintln!("{} voxels por amostra; 60 pares; P50/P95 antes={}/{}us depois={}/{}us",
++            cells.len()*30,before[30],before[56],after[30],after[56]);
++    }
++}
