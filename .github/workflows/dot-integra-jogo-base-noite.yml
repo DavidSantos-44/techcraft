@@ -1,26 +1,19 @@
-name: TechCraft | Integração noturna Windows
+name: Dot integra jogo base Windows
 on:
   push:
-    branches: [dot/valida-jogo-base-madrugada-151]
-  workflow_dispatch:
+    branches:
+      - 'dot/valida-jogo-base-madrugada-151'
 permissions:
   contents: read
 jobs:
   integra:
     runs-on: windows-latest
     timeout-minutes: 30
-    defaults:
-      run:
-        shell: pwsh
     steps:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 1
           persist-credentials: false
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: jogo
       - name: Validar os patches fixados e montar o candidato
         run: |
           git fetch --no-tags --depth=1 origin e1e05e9d2b72b982882403dc3c79a60508826210
