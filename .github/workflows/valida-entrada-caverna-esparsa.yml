@@ -1,0 +1,53 @@
+name: Validar entradas esparsas de cavernas no Windows
+on:
+  push:
+    branches: ['dot/valida-caverna-esparsa-win']
+    paths: ['.github/workflows/valida-entrada-caverna-esparsa.yml']
+permissions:
+  contents: read
+jobs:
+  caverna:
+    if: github.repository == 'DavidSantos-44/techcraft'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Preservar LF no checkout
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Conferir base de laboratório e patch
+        run: |
+          if ((git log -1 --format='%P').Trim() -cne '0fe0e2eb898afdc2d5a61fe2a2bbcfb2b1af2d66') { throw 'Base diferente.' }
+          $file = 'qa-trabalho/caverna/caverna-entrada-esparsa.patch'
+          if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -cne 'a0a796d342673436aee4578304e76a6be2bf3ea97479e9bd59168cb4190387cf') { throw 'Digest diferente.' }
+          git apply --check --directory=jogo $file
+          if ($LASTEXITCODE -ne 0) { throw 'Patch não aplica.' }
+          git apply --directory=jogo $file
+          if ($LASTEXITCODE -ne 0) { throw 'Aplicação falhou.' }
+          rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Buscar rotas reais e comparar terreno, rios, árvores e spawn
+        working-directory: jogo
+        run: |
+          $output = & cargo +stable run --locked --release --example dot_caverna_rota_audit
+          if ($LASTEXITCODE -ne 0) { throw 'Bancada de cavernas falhou.' }
+          $output | ForEach-Object { Write-Host $_ }
+          if ($output[-1] -notmatch ': 6/10$') { throw 'Cobertura de rotas diferente do Linux.' }
+          cargo +stable test --locked --release --test dot_spawn_seco --test dot_aquiferos_profundos --test dot_rio_continuidade --test dot_rio_proveniencia --test dot_perfil_arvores --test correcoes_worldgen_v14 -- --test-threads=1
+      - name: Confirmar que a água aprovada anteriormente não mudou
+        working-directory: jogo
+        env:
+          JAVA_WATER_VERIFY: '1'
+        run: |
+          cargo +stable run --locked --release --example dot_cascata_conexao
+          if ($LASTEXITCODE -ne 0) { throw 'Conexão de cascata divergiu.' }
+          cargo +stable run --locked --release --example dot_aquifero_stream_gate
