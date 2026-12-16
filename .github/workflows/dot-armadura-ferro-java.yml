@@ -1,0 +1,40 @@
+name: Validar armadura de ferro como no Java 1.21.1
+on:
+  push:
+    branches: [dot/lab-armadura-ferro-java]
+permissions:
+  contents: read
+jobs:
+  armadura:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+      - name: Aplicar os dois candidatos verificados
+        shell: pwsh
+        run: |
+          $patches = [ordered]@{
+            'qa-trabalho/jogabilidade/ferramenta-java.patch' = 'b89230eaecae99f95e8a1a9f2a5f9581536e4dc9d485152fa5adf4dd3afa369d'
+            'qa-trabalho/jogabilidade/armadura-ferro-java.patch' = '21883158a5fb3707be5a971f463a850a9fa6389a5f856f3c3a65183478b832e6'
+          }
+          foreach ($p in $patches.Keys) {
+            if ((Get-FileHash $p).Hash.ToLowerInvariant() -ne $patches[$p]) { throw "Hash divergente: $p" }
+            git apply --directory=jogo $p
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+      - name: Testar combate, ferro, Inquebrável, queimadura e ferramentas
+        working-directory: jogo
+        run: cargo test --locked --test dot_armadura_java --test dot_desgaste_ferramenta_java --test dot_picareta_combate --test survival --test encantamento --test wither_farol_voo --test dot_contato_fogueira 
+      - name: Compilar com render e áudio
+        working-directory: jogo
+        run: cargo check --locked --features render,audio
