@@ -1,0 +1,36 @@
+name: Windows armadura de cavalo
+on:
+  push:
+    branches: [dot/armadura-cavalo]
+    paths: ['.github/workflows/gate-armadura-cavalo.yml']
+permissions:
+  contents: read
+jobs:
+  gate:
+    runs-on: windows-latest
+    timeout-minutes: 24
+    env:
+      INPUT: c38acdfd352cb176d230d1b8c086fbf00218703a
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      DADOS_MINECRAFT: 'off'
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.INPUT }}
+          persist-credentials: false
+      - run: if ((git rev-parse HEAD).Trim() -cne $env:INPUT) { throw 'Fonte diferente.' }
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+      - name: Equipar, combater e reabrir usando o App
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio --lib
+      - name: Saves antigos, itens e atlas
+        working-directory: jogo
+        run: cargo +stable test --locked --test dot_cavalo --test dot_bacalhau --test dot_backup_versoes --test dot_fogueira --test dot_drops_save --test visual_texturas --test pacote_texturas --test loot_tags_receitas --test final
+      - name: Compilar cenário de diagnóstico existente
+        working-directory: jogo
+        run: cargo +stable check --locked --example dot_qa_cavalo
