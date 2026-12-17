@@ -1036,3 +1036,45 @@ fn padrao_b_carrega_java_local_sem_exigir_1211_e_preserva_os_controles() {
 
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn hud_java_barra_seletor_e_trilho_usam_assets_locais() {
+    let dir = temp_dir("hud-barra-java");
+    let jar = dir.join("HUD.jar");
+    let bar = "assets/minecraft/textures/gui/sprites/hud/hotbar.png";
+    let selector = "assets/minecraft/textures/gui/sprites/hud/hotbar_selection.png";
+    let rail = "assets/minecraft/textures/block/rail.png";
+    let gradient = |x, y| if x == 0 { [0, 0, 0, 0] } else if y > 18 {
+        [19, 23, 27, 162]
+    } else { [21, 25, 102, 255] };
+    std::fs::write(&jar, encode_zip(&[
+        (bar, 0, encode_png_rgba(182, 22, gradient, &[0])),
+        (selector, 0, solid_png(24, 23, [170, 185, 200, 200])),
+        (rail, 0, PNG_RGBA.to_vec()),
+    ])).unwrap();
+    let pack = load_from_path(&jar).unwrap();
+    assert!(pack.item_icon("trilho").is_some());
+    let hud = pack.hud();
+    let baked = hud.hotbar.as_ref().unwrap();
+    assert_eq!((baked.width, baked.height), (182, 22));
+    assert_eq!(baked.rects.len(), 2);
+    let selected = hud.hotbar_selection.as_ref().unwrap();
+    assert_eq!((selected.width, selected.height), (24, 23));
+    assert_eq!(selected.rects.len(), 1);
+    let mut image = vec![[0; 4]; 182 * 22];
+    for rect in &baked.rects {
+        let [x0,y0,x1,y1] = rect.xyxy;
+        for y in y0..y1 {
+            for x in x0..x1 {
+                assert_eq!(image[(y*182+x) as usize], [0;4]);
+                image[(y*182+x) as usize] = rect.color;
+            }
+        }
+    }
+    for y in 0..22 {
+        for x in 0..182 {
+            assert_eq!(image[(y*182+x) as usize], gradient(x,y));
+        }
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

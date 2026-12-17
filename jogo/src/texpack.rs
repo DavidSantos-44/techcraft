@@ -1883,14 +1883,65 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
     i!("portao de carvalho", "item/oak_fence_gate"),
     i!("alcapao de carvalho", "item/oak_trapdoor"),
     i!("lanterna", "item/lantern"),
-    i!("trilho", "item/rail"),
+    i!("trilho", "block/rail"),
     i!("pepita de ferro", "item/iron_nugget"),
 ];
+
+/// Um retângulo de cor uniforme, em pixels (direita/baixo exclusivos).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SpriteRect {
+    pub xyxy: [u32; 4],
+    pub color: [u8; 4],
+}
+
+/// Sprite do HUD convertido uma vez em retângulos, preservando RGBA.
+/// Áreas transparentes não geram geometria.
+#[derive(Clone, Debug)]
+pub struct HudSpriteMesh {
+    pub width: u32,
+    pub height: u32,
+    pub rects: Vec<SpriteRect>,
+}
+
+impl HudSpriteMesh {
+    pub fn bake(image: &Image) -> Self {
+        let mut rects: Vec<SpriteRect> = Vec::new();
+        let mut previous = HashMap::new();
+        for y in 0..image.height {
+            let mut current = HashMap::new();
+            let mut x = 0;
+            while x < image.width {
+                let color = image.pixel(x, y);
+                let mut end = x + 1;
+                while end < image.width && image.pixel(end, y) == color {
+                    end += 1;
+                }
+                if color[3] != 0 {
+                    let key = (x, end, color);
+                    let index = if let Some(&index) = previous.get(&key) {
+                        let rect: &mut SpriteRect = &mut rects[index];
+                        rect.xyxy[3] = y + 1;
+                        index
+                    } else {
+                        rects.push(SpriteRect { xyxy: [x, y, end, y+1], color });
+                        rects.len()-1
+                    };
+                    current.insert(key, index);
+                }
+                x = end;
+            }
+            previous = current;
+        }
+        Self { width: image.width, height: image.height, rects }
+    }
+}
 
 /// Sprites de status do HUD vindos do pacote (tamanhos nativos;
 /// o HUD rasteriza como quads, igual aos ícones procedurais).
 #[derive(Clone, Debug, Default)]
 pub struct HudSprites {
+    pub hotbar: Option<HudSpriteMesh>,
+    pub hotbar_selection: Option<HudSpriteMesh>,
     pub heart_container: Option<Image>,
     pub heart_full: Option<Image>,
     pub heart_half: Option<Image>,
@@ -1917,7 +1968,11 @@ impl HudSprites {
             ("xp-fundo", &self.xp_background),
             ("xp-progresso", &self.xp_progress),
         ];
-        all.iter().filter(|(_, img)| img.is_some()).map(|(name, _)| *name).collect()
+        let mut names: Vec<_> = all.iter().filter(|(_, img)| img.is_some()).map(|(name, _)| *name).collect();
+        if self.hotbar.is_some() && self.hotbar_selection.is_some() {
+            names.extend(["barra-rapida", "seletor-barra"]);
+        }
+        names
     }
 }
 
@@ -2073,6 +2128,8 @@ fn load_hud_sprites(source: &Source, warnings: &mut Vec<String>) -> HudSprites {
         }
     };
     let mut hud = HudSprites {
+        hotbar: sprite("gui/sprites/hud/hotbar", warnings).map(|image| HudSpriteMesh::bake(&image)),
+        hotbar_selection: sprite("gui/sprites/hud/hotbar_selection", warnings).map(|image| HudSpriteMesh::bake(&image)),
         heart_container: sprite("gui/sprites/hud/heart/container", warnings),
         heart_full: sprite("gui/sprites/hud/heart/full", warnings),
         heart_half: sprite("gui/sprites/hud/heart/half", warnings),

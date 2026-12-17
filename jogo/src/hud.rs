@@ -2124,6 +2124,38 @@ fn push_crosshair(verts: &mut Vec<HudVertex>, aspect: f32) {
     }
 }
 
+fn push_baked_hud_sprite(v: &mut Vec<HudVertex>, rect: Rect, sprite: &crate::texpack::HudSpriteMesh) {
+    let dx = (rect.2 - rect.0) / sprite.width as f32;
+    let dy = (rect.3 - rect.1) / sprite.height as f32;
+    for run in &sprite.rects {
+        let [x0, y0, x1, y1] = run.xyxy;
+        push_quad(v, rect.0 + x0 as f32 * dx, rect.3 - y1 as f32 * dy,
+            rect.0 + x1 as f32 * dx, rect.3 - y0 as f32 * dy,
+            run.color.map(|c| c as f32 / 255.0));
+    }
+}
+
+fn java_hotbar_sprites() -> Option<(&'static crate::texpack::HudSpriteMesh, &'static crate::texpack::HudSpriteMesh)> {
+    let sprites = crate::texpack::hud_sprites()?;
+    Some((sprites.hotbar.as_ref()?, sprites.hotbar_selection.as_ref()?))
+}
+
+pub fn build_java_hotbar_backdrop(aspect: f32, selected: usize) -> Option<Vec<HudVertex>> {
+    let (bar, selection) = java_hotbar_sprites()?;
+    let aspect = aspect.max(0.1);
+    let (_, bottom, _, slot_h, _) = hotbar_geometry(aspect);
+    let py = slot_h / 20.0;
+    let px = py / aspect;
+    let left = -91.0 * px;
+    let mut verts = Vec::with_capacity(6 * (bar.rects.len() + selection.rects.len()));
+    push_baked_hud_sprite(&mut verts, (left, bottom, -left, bottom + 22.0 * py), bar);
+    if selected < 9 {
+        let x = left + (20.0 * selected as f32 - 1.0) * px;
+        push_baked_hud_sprite(&mut verts, (x, bottom, x + 24.0 * px, bottom + 23.0 * py), selection);
+    }
+    Some(verts)
+}
+
 /// Geometria da hotbar (mira opcional + 9 slots). Compartilhada por
 /// `build_hud` (legado, só cores = blocos) e pelo HUD de survival.
 fn hotbar_geometry(aspect: f32) -> (f32, f32, f32, f32, f32) {
@@ -2481,6 +2513,25 @@ pub fn build_survival_hud_timed(
     xp_level: u32,
     time_secs: f32,
 ) -> Vec<HudVertex> {
+    build_survival_hud_layered(aspect, selected, hotbar, health, hunger, break_progress,
+        creative, xp_fraction, xp_level, time_secs, None)
+}
+
+/// Com `split_backdrop`, só a barra estática vai para o buffer reaproveitado
+/// do renderer; a variante pública continua montando o HUD completo.
+pub(crate) fn build_survival_hud_layered(
+    aspect: f32,
+    selected: usize,
+    hotbar: [SlotView; 9],
+    health: f32,
+    hunger: f32,
+    break_progress: Option<f32>,
+    creative: bool,
+    xp_fraction: f32,
+    xp_level: u32,
+    time_secs: f32,
+    split_backdrop: Option<&mut bool>,
+) -> Vec<HudVertex> {
     let aspect = aspect.max(0.1);
     let mut v = Vec::with_capacity(8192);
     push_crosshair(&mut v, aspect);
@@ -2488,19 +2539,34 @@ pub fn build_survival_hud_timed(
     let (x_start, y_bottom, slot_w, slot_h, gap) = hotbar_geometry(aspect);
     let total_w = 9.0 * slot_w + 8.0 * gap;
 
-    // Hotbar: moldura bevel + ícone detalhado + número/durabilidade.
-    for (i, slot) in hotbar.iter().enumerate() {
-        let x0 = x_start + i as f32 * (slot_w + gap);
-        let rect = (x0, y_bottom, x0 + slot_w, y_bottom + slot_h);
-        let frame = if i == selected {
-            SlotFrame::Selected
-        } else if slot.enchanted {
-            SlotFrame::Enchanted
-        } else {
-            SlotFrame::Normal
-        };
-        push_slot_frame(&mut v, rect, aspect, frame, true, time_secs);
-        push_slot_contents(&mut v, rect, *slot, aspect);
+    if java_hotbar_sprites().is_some() {
+        if let Some(split) = split_backdrop {
+            *split = true;
+        } else if let Some(backdrop) = build_java_hotbar_backdrop(aspect, selected) {
+            v.extend(backdrop);
+        }
+        let w = slot_h / aspect;
+        let left = -4.5 * w;
+        let bottom = y_bottom + slot_h / 20.0;
+        for (i, slot) in hotbar.iter().enumerate() {
+            let x = left + i as f32 * w;
+            push_slot_contents_style(&mut v, (x, bottom, x + w, bottom + slot_h), *slot, aspect, true);
+        }
+    } else {
+        // Hotbar: moldura bevel + ícone detalhado + número/durabilidade.
+        for (i, slot) in hotbar.iter().enumerate() {
+            let x0 = x_start + i as f32 * (slot_w + gap);
+            let rect = (x0, y_bottom, x0 + slot_w, y_bottom + slot_h);
+            let frame = if i == selected {
+                SlotFrame::Selected
+            } else if slot.enchanted {
+                SlotFrame::Enchanted
+            } else {
+                SlotFrame::Normal
+            };
+            push_slot_frame(&mut v, rect, aspect, frame, true, time_secs);
+            push_slot_contents(&mut v, rect, *slot, aspect);
+        }
     }
 
     if !creative {
@@ -2629,6 +2695,10 @@ pub fn build_survival_hud(
 /// Conteúdo do slot sobre a moldura: ícone com margem, quantidade
 /// no canto e barrinha de durabilidade embaixo.
 fn push_slot_contents(verts: &mut Vec<HudVertex>, rect: Rect, view: SlotView, aspect: f32) {
+    push_slot_contents_style(verts, rect, view, aspect, false);
+}
+
+fn push_slot_contents_style(verts: &mut Vec<HudVertex>, rect: Rect, view: SlotView, aspect: f32, java_bar: bool) {
     if view.color.is_none() {
         return;
     }
@@ -2639,6 +2709,7 @@ fn push_slot_contents(verts: &mut Vec<HudVertex>, rect: Rect, view: SlotView, as
         // Ícone próprio (dot/máquina): o pacote não tem esses itens.
     } else {
         match view.name.and_then(crate::texpack::item_icon) {
+            Some(image) if java_bar => push_image(verts, icon_rect, image),
             Some(image) => push_pack_item_icon(verts, icon_rect, image),
             None => push_item_icon(verts, icon_rect, view.icon, view.color, view.accent, view.tile),
         }

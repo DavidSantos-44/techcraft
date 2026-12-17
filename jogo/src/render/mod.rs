@@ -139,7 +139,7 @@ use crate::hud::{
     DebugOverlayCache, build_creative_ui, build_enchant_ui, build_furnace_ui,
     build_inventory_ui,
     brewing_hit_test, brewing_layout, build_boss_bar, build_brewing_ui, build_effect_hud,
-    build_air_hud, build_machine_ui, build_survival_hud_timed, build_terminal_ui,
+    build_air_hud, build_machine_ui, build_survival_hud_layered, build_terminal_ui,
     build_trade_ui, chest_hit_test, chest_layout_sized, classify_icon,
      creative_catalog, creative_clamp_page, creative_filter, creative_hit_test,
     creative_layout, creative_page_range, creative_pages,
@@ -459,6 +459,7 @@ struct Gfx {
     /// Cache do shadow map (ver perf::ShadowCache).
     shadow_cache: ShadowCache,
     hud_buffer: wgpu::Buffer,
+    hud_backdrop: Option<(wgpu::Buffer, (u32, usize), u32)>,
     /// Cubos dos itens dropados, refeitos por frame (poucos, baratos).
     entity_buffer: wgpu::Buffer,
     /// Frames apresentados; o primeiro vai para o jogo.log (prova de
@@ -1203,6 +1204,7 @@ impl Gfx {
             chunk_version: 0,
             shadow_cache: ShadowCache::default(),
             hud_buffer,
+            hud_backdrop: None,
             entity_buffer,
             frames_presented: 0,
         };
@@ -1484,6 +1486,7 @@ impl Gfx {
         sky_color: [f32; 3],
         camera: Vec3,
         hud: &[HudVertex],
+        java_hotbar: Option<(f32, usize)>,
         entities: &[GpuVertex],
         sky_uniforms: Option<&SkyUniforms>,
         viewmodel: &[GpuVertex],
@@ -1501,8 +1504,33 @@ impl Gfx {
                 bytemuck::bytes_of(uniforms),
             );
         }
+        // A geometria da barra original não é reconstruída nem enviada
+        // de novo enquanto o aspecto e o slot selecionado não mudarem.
+        let backdrop = if let Some((aspect, selected)) = java_hotbar {
+            let key = (aspect.to_bits(), selected);
+            if !self.hud_backdrop.as_ref().is_some_and(|(_, cached, _)| *cached == key) {
+                if let Some(vertices) = crate::hud::build_java_hotbar_backdrop(aspect, selected) {
+                    let bytes = bytemuck::cast_slice(&vertices);
+                    if !bytes.is_empty() {
+                        let buffer = match self.hud_backdrop.take() {
+                            Some((buffer, _, _)) if buffer.size() >= bytes.len() as u64 => buffer,
+                            _ => self.device.create_buffer(&wgpu::BufferDescriptor {
+                                label: Some("hud-fundo-barra-java"), size: bytes.len() as u64,
+                                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                                mapped_at_creation: false,
+                            }),
+                        };
+                        self.queue.write_buffer(&buffer, 0, bytes);
+                        self.hud_backdrop = Some((buffer, key, vertices.len() as u32));
+                    }
+                }
+            }
+            self.hud_backdrop.as_ref().filter(|(_, cached, _)| *cached == key)
+        } else {
+            None
+        };
         let hud_count = hud.len().min(HUD_CAPACITY);
-        stats.hud_vertices = hud_count;
+        stats.hud_vertices = hud_count + backdrop.map_or(0, |(_, _, n)| *n as usize);
         if hud_count > 0 {
             self.queue.write_buffer(
                 &self.hud_buffer, 0, bytemuck::cast_slice(&hud[..hud_count]),
@@ -1763,7 +1791,7 @@ impl Gfx {
             pass.draw(0..viewmodel_count as u32, 0..1);
         }
         // 4) HUD por cima de tudo.
-        if hud_count > 0 {
+        if hud_count > 0 || backdrop.is_some() {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("hud"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -1787,8 +1815,14 @@ impl Gfx {
             });
             pass.set_pipeline(&self.hud_pipeline);
             pass.set_bind_group(0, &self.bind_group, &[]);
-            pass.set_vertex_buffer(0, self.hud_buffer.slice(..));
-            pass.draw(0..hud_count as u32, 0..1);
+            if let Some((buffer, _, count)) = backdrop {
+                pass.set_vertex_buffer(0, buffer.slice(..));
+                pass.draw(0..*count, 0..1);
+            }
+            if hud_count > 0 {
+                pass.set_vertex_buffer(0, self.hud_buffer.slice(..));
+                pass.draw(0..hud_count as u32, 0..1);
+            }
         }
         self.queue.submit([encoder.finish()]);
         frame.present();
@@ -10744,6 +10778,7 @@ impl ApplicationHandler for App {
                     } else {
                         None
                     };
+                    let mut split_hotbar = false;
                     let mut hud = if self.screen != ShellScreen::Playing {
                         self.shell_hud(aspect)
                     } else if self.ui_open && self.trade_open.is_some() {
@@ -11194,7 +11229,7 @@ impl ApplicationHandler for App {
                                 slot.accent = Some([c[0], c[1], c[2], 1.0]);
                             }
                         }
-                        let mut hud = build_survival_hud_timed(
+                        let mut hud = build_survival_hud_layered(
                             aspect,
                             self.survival.inventory.selected,
                             hotbar,
@@ -11209,6 +11244,7 @@ impl ApplicationHandler for App {
                             self.survival.experience.fraction(),
                             self.survival.experience.level,
                             self.start.elapsed().as_secs_f32(),
+                            Some(&mut split_hotbar),
                         );
                         if let Some(stack) = self.survival.offhand() {
                             crate::hud::push_offhand_slot(
@@ -11384,6 +11420,7 @@ impl ApplicationHandler for App {
                             sky,
                             eye,
                             &hud,
+                            split_hotbar.then_some((aspect, self.survival.inventory.selected)),
                             &entities,
                             sky_uniforms.as_ref(),
                             &viewmodel_verts,
