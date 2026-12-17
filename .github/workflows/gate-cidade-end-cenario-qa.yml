@@ -1,0 +1,44 @@
+name: 'TechCraft: cenário da Cidade do End'
+on:
+  push:
+    branches: ['dot/cidade-end-cenario-qa']
+    paths: ['.github/workflows/gate-cidade-end-cenario-qa.yml']
+permissions:
+  contents: read
+env:
+  INPUT: '370a07c1b3d69fc6693715b36e548f976b5d0edb'
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  gate:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.INPUT }}
+          persist-credentials: false
+      - name: Validar fonte
+        run: |
+          if ((git rev-parse HEAD).Trim() -cne $env:INPUT) { throw 'Fonte diferente.' }
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Testar cenário, materiais e travessia
+        working-directory: jogo
+        run: |
+          foreach ($filter in @('end_city','vanilla_structure','gateway')) {
+            cargo +stable test --locked --features render,audio --lib $filter -- --nocapture
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: Compilar diagnóstico (sem JAR)
+        working-directory: jogo
+        run: cargo +stable test --locked --example dot_audita_cidade_qa --no-run
+      - name: Testar dimensão End
+        working-directory: jogo
+        run: cargo +stable test --locked --test final
