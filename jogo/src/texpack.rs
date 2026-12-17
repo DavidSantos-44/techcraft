@@ -900,8 +900,10 @@ fn index_zip(bytes: Vec<u8>) -> Result<Source, String> {
             }
         }
         pos = name_start + name_len + extra_len + comment_len;
-        if name.ends_with('/') || !name.to_ascii_lowercase().ends_with(".png") {
-            continue; // só PNG interessa; o resto do .jar é ignorado
+        let json_font = matches!(name.as_str(),
+            "assets/minecraft/font/default.json" | "assets/minecraft/font/include/default.json");
+        if name.ends_with('/') || !(json_font || name.to_ascii_lowercase().ends_with(".png")) {
+            continue; // a arte e os metadados da fonte são lidos localmente
         }
         // Cabeçalho local: o dado começa depois de nome+extra locais
         // (que podem diferir dos do diretório central).
@@ -1943,6 +1945,7 @@ pub struct HudSprites {
     pub hotbar: Option<HudSpriteMesh>,
     pub hotbar_selection: Option<HudSpriteMesh>,
     pub inventory_panel: Option<HudSpriteMesh>,
+    pub inventory_font: HashMap<char, HudSpriteMesh>,
     pub equipment_placeholders: [Option<HudSpriteMesh>; 5],
     pub heart_container: Option<Image>,
     pub heart_full: Option<Image>,
@@ -2002,6 +2005,7 @@ pub struct TexturePack {
     pub report: PackReport,
     tiles: HashMap<u16, Image>,
     item_icons: HashMap<&'static str, Image>,
+    inventory_cubes: HashMap<&'static str, Image>,
     hud: HudSprites,
     sheets: HashMap<crate::mob_model::EntitySheet, Image>,
 }
@@ -2013,6 +2017,11 @@ impl TexturePack {
 
     pub fn item_icon(&self, name: &str) -> Option<&Image> {
         self.item_icons.get(name)
+    }
+
+    /// Projeção dos cubos somente no inventário pessoal; não altera a barra.
+    pub fn inventory_icon(&self, name: &str) -> Option<&Image> {
+        self.inventory_cubes.get(name).or_else(|| self.item_icons.get(name))
     }
 
     pub fn hud(&self) -> &HudSprites {
@@ -2118,6 +2127,43 @@ fn water_frames(image: &Image) -> Option<Vec<Image>> {
     }).collect())
 }
 
+fn load_inventory_font(source: &Source) -> HashMap<char, HudSpriteMesh> {
+    let Ok(sheet) = source.read_image(&texture_rel("font/ascii")) else {
+        return HashMap::new();
+    };
+    if sheet.width != sheet.height || sheet.width < 128 || sheet.width % 128 != 0 {
+        return HashMap::new();
+    }
+    let mut positions = HashMap::new();
+    for code in 32u8..127 {
+        positions.insert(code as char, (usize::from(code % 16), usize::from(code / 16)));
+    }
+    for path in ["assets/minecraft/font/default.json", "assets/minecraft/font/include/default.json"] {
+        let Some(data) = source.read(path) else { continue; };
+        let Ok(root) = crate::vanilla_data::parse_json(&data) else { continue; };
+        let Some(providers) = root.get("providers").and_then(|n| n.as_arr()) else { continue; };
+        for provider in providers {
+            if provider.get("file").and_then(|v| v.as_str()) != Some("minecraft:font/ascii.png") {
+                continue;
+            }
+            let Some(rows) = provider.get("chars").and_then(|v| v.as_arr()) else { continue; };
+            for (y, row) in rows.iter().take(16).enumerate() {
+                for (x, ch) in row.as_str().unwrap_or("").chars().take(16).enumerate() {
+                    if ch != '\0' { positions.insert(ch, (x, y)); }
+                }
+            }
+        }
+    }
+    "Fabricação0123456789".chars().filter_map(|ch| {
+        let &(x,y) = positions.get(&ch)?;
+        let image = sheet.crop_frac([x as f32 / 16., y as f32 / 16., 1. / 16., 1. / 16.])
+            .scaled_nearest(8, 8);
+        let mut glyph = HudSpriteMesh::bake(&image);
+        glyph.width = glyph.rects.iter().map(|r| r.xyxy[2]).max()?.max(1);
+        Some((ch, glyph))
+    }).collect()
+}
+
 fn load_hud_sprites(source: &Source, warnings: &mut Vec<String>) -> HudSprites {
     let sprite = |path: &str, warnings: &mut Vec<String>| -> Option<Image> {
         match source.read_image(&texture_rel(path)) {
@@ -2137,6 +2183,7 @@ fn load_hud_sprites(source: &Source, warnings: &mut Vec<String>) -> HudSprites {
             .filter(|image| image.width >= 256 && image.width == image.height)
             .map(|image| image.crop_frac([0., 0., 176. / 256., 166. / 256.]))
             .map(|panel| HudSpriteMesh::bake(&panel.scaled_nearest(176, 166))),
+        inventory_font: load_inventory_font(source),
         equipment_placeholders: ["helmet", "chestplate", "leggings", "boots", "shield"]
             .map(|name| sprite(&format!("item/empty_armor_slot_{name}"), warnings)
                 .map(|image| HudSpriteMesh::bake(&image.scaled_nearest(16, 16)))),
@@ -2362,6 +2409,43 @@ fn iso_block_icon(side: &Image, top: &Image, height: f32) -> Image {
     Image { width: 16, height: 16, rgba }
 }
 
+/// Projeção ortográfica do cubo (30°/225°, escala 0,625 no slot).
+/// A miniatura antiga continua exclusiva da barra e das outras telas.
+fn java_inventory_cube(side: &Image, top: &Image) -> Image {
+    let rotate = |[x,y,z]: [f32;3]| -> [f32;2] {
+        let r = std::f32::consts::FRAC_1_SQRT_2;
+        let px = -(x+z)*r;
+        let depth = (x-z)*r;
+        let py = y*0.866_025_4 - depth*0.5;
+        [8. + 10.*px, 8. - 10.*py]
+    };
+    let faces = [
+        ([0.5,0.5,0.5], [0.5,0.5,-0.5], [0.5,-0.5,0.5], side, 0.76),
+        ([0.5,0.5,-0.5], [-0.5,0.5,-0.5], [0.5,-0.5,-0.5], side, 0.58),
+        ([-0.5,0.5,-0.5], [0.5,0.5,-0.5], [-0.5,0.5,0.5], top, 1.),
+    ];
+    let mut rgba = vec![0; 16*16*4];
+    for (origin, right, down, source, light) in faces {
+        let [ox,oy] = rotate(origin);
+        let [ax,ay] = rotate(right);
+        let [bx,by] = rotate(down);
+        let (ax,ay,bx,by) = (ax-ox,ay-oy,bx-ox,by-oy);
+        let det = ax*by-ay*bx;
+        for y in 0..16 {
+            for x in 0..16 {
+                let (px,py) = (x as f32+0.5-ox,y as f32+0.5-oy);
+                let (u,v) = ((px*by-py*bx)/det,(py*ax-px*ay)/det);
+                if !(0. ..=1.).contains(&u) || !(0. ..=1.).contains(&v) { continue; }
+                let mut c = source.pixel((u*source.width as f32) as u32,(v*source.height as f32) as u32);
+                for rgb in &mut c[..3] { *rgb = (f32::from(*rgb)*light).round() as u8; }
+                let i = ((y*16+x)*4) as usize;
+                rgba[i..i+4].copy_from_slice(&c);
+            }
+        }
+    }
+    Image { width:16, height:16, rgba }
+}
+
 /// Ícone do baú composto da folha de entidade: frente da tampa
 /// (14×5) sobre frente do corpo (14×10), fecho no centro.
 fn chest_icon(sheet: &Image) -> Image {
@@ -2531,6 +2615,7 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
     report.tiles_loaded = tiles.len();
 
     let mut item_icons: HashMap<&'static str, Image> = HashMap::new();
+    let mut inventory_cubes = HashMap::new();
     for spec in ITEM_ICON_SPECS {
         if let Some(image) =
             build_spec_image(&source, spec.paths, spec.tint, spec.overlay, spec.crop, &mut report.warnings)
@@ -2549,6 +2634,12 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
                         &mut report.warnings,
                     )
                     .unwrap_or_else(|| image.clone());
+                    if spec.iso_height == 1.0
+                        && image.rgba.chunks_exact(4).all(|p| p[3] == 255)
+                        && top.rgba.chunks_exact(4).all(|p| p[3] == 255)
+                    {
+                        inventory_cubes.insert(spec.name, java_inventory_cube(&image, &top));
+                    }
                     iso_block_icon(&image, &top, spec.iso_height)
                 }
                 None => image.scaled(16, 16),
@@ -2585,7 +2676,7 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
     report.warnings.dedup();
     report.warnings.truncate(8);
 
-    Ok(TexturePack { report, tiles, item_icons, hud, sheets })
+    Ok(TexturePack { report, tiles, item_icons, inventory_cubes, hud, sheets })
 }
 
 static GLOBAL: OnceLock<Option<TexturePack>> = OnceLock::new();

@@ -2978,6 +2978,84 @@ pub fn build_inventory_ui_timed(
 }
 
 
+fn inventory_font_width(text: &str, font: &std::collections::HashMap<char, crate::texpack::HudSpriteMesh>) -> Option<f32> {
+    text.chars().try_fold(0., |width, ch| Some(width + font.get(&ch)?.width as f32 + 1.))
+}
+
+fn push_inventory_font(v: &mut Vec<HudVertex>, text: &str, origin: (f32,f32),
+    px: (f32,f32), color: [f32;4], font: &std::collections::HashMap<char, crate::texpack::HudSpriteMesh>)
+{
+    let (mut x,top) = origin;
+    let (dx,dy) = px;
+    for ch in text.chars() {
+        let Some(glyph) = font.get(&ch) else { return; };
+        for r in &glyph.rects {
+            let [x0,y0,x1,y1] = r.xyxy;
+            push_quad(v, x+x0 as f32*dx, top-y1 as f32*dy, x+x1 as f32*dx,
+                top-y0 as f32*dy, [color[0],color[1],color[2],color[3]*r.color[3] as f32/255.]);
+        }
+        x += (glyph.width as f32 + 1.)*dx;
+    }
+}
+
+fn push_java_inventory_label(v: &mut Vec<HudVertex>, panel: Rect, aspect: f32,
+    font: &std::collections::HashMap<char, crate::texpack::HudSpriteMesh>)
+{
+    let dy = (panel.3-panel.1)/166.;
+    let dx = (panel.2-panel.0)/176.;
+    let x = panel.0+97.*dx;
+    let top = panel.3-7.*dy;
+    let label = "Fabricação";
+    let color = [0.25,0.25,0.25,1.];
+    if let Some(width) = inventory_font_width(label, font) {
+        push_inventory_font(v,label,(x,top),(dx*(74./width).min(1.),dy),color,font);
+    } else {
+        // O font helper da casa recebe 1/5 da altura nominal, não pixels.
+        let unit = fit_px_h(label,74.*dx,7.*dy/5.,aspect);
+        push_text_pass(v,label,x,top-1.5*dy,unit,aspect,color);
+    }
+}
+
+fn push_java_inventory_item(v: &mut Vec<HudVertex>, rect: Rect, view: SlotView, aspect: f32,
+    pack: &crate::texpack::TexturePack)
+{
+    if view.color.is_none() { return; }
+    if !view.name.is_some_and(|name| push_own_icon(v, rect, name)) {
+        match view.name.and_then(|name| pack.inventory_icon(name)) {
+            Some(image) => push_image(v, rect, image),
+            None => push_item_icon(v, rect, view.icon, view.color, view.accent, view.tile),
+        }
+    }
+    let dx = (rect.2-rect.0)/16.;
+    let dy = (rect.3-rect.1)/16.;
+    if let Some(frac) = view.durability_frac.filter(|f| *f < 1.) {
+        let frac = frac.clamp(0.,1.);
+        let filled = (13.*frac).round();
+        push_quad(v,rect.0+2.*dx,rect.1+dy,rect.0+15.*dx,rect.1+3.*dy,[0.,0.,0.,1.]);
+        if filled > 0. {
+            let rgb = inventory_wear_color(frac);
+            push_quad(v,rect.0+2.*dx,rect.1+2.*dy,rect.0+(2.+filled)*dx,rect.1+3.*dy,rgb);
+        }
+    }
+    if view.count > 1 {
+        let label = view.count.to_string();
+        let font = &pack.hud().inventory_font;
+        if let Some(width) = inventory_font_width(&label,font) {
+            let x = rect.2-(width-1.)*dx;
+            let top = rect.1+8.*dy;
+            push_inventory_font(v,&label,(x+dx,top-dy),(dx,dy),[0.25,0.25,0.25,1.],font);
+            push_inventory_font(v,&label,(x,top),(dx,dy),[1.,1.,1.,1.],font);
+        } else {
+            push_number(v,view.count,rect.2,rect.1+dy,7.*dy/5.,aspect,[1.,1.,1.,1.]);
+        }
+    }
+}
+
+fn inventory_wear_color(frac: f32) -> [f32;4] {
+    let hue = frac * 2.;
+    if hue < 1. {[1.,hue,0.,1.]} else {[2.-hue,1.,0.,1.]}
+}
+
 /// Não desenha molduras por cima do painel: a textura e os cliques
 /// compartilham exatamente a mesma grade.
 #[allow(clippy::too_many_arguments)]
@@ -2986,21 +3064,19 @@ pub fn build_java_inventory_ui(
     craft: &[SlotView], output: SlotView, equipment: &[SlotView; 5],
     cursor: Option<SlotView>, mouse_ndc: (f32, f32),
 ) -> Option<Vec<HudVertex>> {
-    let sprites = crate::texpack::hud_sprites()?;
+    let pack = crate::texpack::global()?;
+    let sprites = pack.hud();
     let panel = sprites.inventory_panel.as_ref()?;
     let equipment_rects = layout.equipment.as_ref()?;
     let mut v = Vec::with_capacity(panel.rects.len() * 6 + 2048);
     push_screen_veil(&mut v);
     push_baked_hud_sprite(&mut v, layout.panel, panel);
-    let dy = (layout.panel.3 - layout.panel.1) / 166.;
-    let dx = (layout.panel.2 - layout.panel.0) / 176.;
-    push_text_pass(&mut v, "FABRICACAO", layout.panel.0 + 97. * dx,
-        layout.panel.3 - 7. * dy, dy * 7., aspect, [0.25, 0.25, 0.25, 1.]);
+    push_java_inventory_label(&mut v,layout.panel,aspect,&sprites.inventory_font);
     let mut item = |rect: Rect, view: SlotView, placeholder: Option<&crate::texpack::HudSpriteMesh>| {
         if let Some(sprite) = placeholder.filter(|_| view.color.is_none()) {
             push_baked_hud_sprite(&mut v, rect, sprite);
         }
-        push_slot_contents_style(&mut v, rect, view, aspect, true);
+        push_java_inventory_item(&mut v, rect, view, aspect, pack);
         if mouse_ndc.0 >= rect.0 && mouse_ndc.0 <= rect.2
             && mouse_ndc.1 >= rect.1 && mouse_ndc.1 <= rect.3
         {
@@ -3013,7 +3089,12 @@ pub fn build_java_inventory_ui(
     for (i, (&rect, &view)) in equipment_rects.iter().zip(equipment).enumerate() {
         item(rect, view, sprites.equipment_placeholders[i].as_ref());
     }
-    push_cursor(&mut v, cursor, mouse_ndc, aspect);
+    if let Some(view) = cursor {
+        let w = layout.inventory[0].2-layout.inventory[0].0;
+        let h = layout.inventory[0].3-layout.inventory[0].1;
+        let (x,y) = mouse_ndc;
+        push_java_inventory_item(&mut v,(x-w/2.,y-h/2.,x+w/2.,y+h/2.),view,aspect,pack);
+    }
     Some(v)
 }
 
@@ -5424,4 +5505,33 @@ pub fn build_trade_ui(
     );
     push_cursor(&mut v, cursor, mouse_ndc, aspect);
     v
+}
+
+#[cfg(test)]
+mod tests_inventory_text_bounds {
+    use super::*;
+    use crate::texpack::{HudSpriteMesh, SpriteRect};
+
+    #[test]
+    fn titulo_local_e_fallback_cabem_antes_da_grade() {
+        for (width,height) in [(1280,720),(1920,1080),(650,900),(320,240)] {
+            let aspect = width as f32/height as f32;
+            let layout = java_inventory_layout(width,height);
+            let p = layout.panel;
+            let palette = "Fabricação".chars().map(|ch| (ch,HudSpriteMesh {
+                width: 8, height: 8,
+                rects: vec![SpriteRect {xyxy:[0,0,8,8],color:[255;4]}],
+            })).collect();
+            for font in [&std::collections::HashMap::new(),&palette] {
+                let mut verts = Vec::new();
+                push_java_inventory_label(&mut verts,p,aspect,font);
+                assert!(!verts.is_empty());
+                for v in verts {
+                    let [x,y] = v.position;
+                    assert!(x >= layout.craft[0].0-0.01 && x < p.2);
+                    assert!(y <= p.3 && y > layout.craft[0].3);
+                }
+            }
+        }
+    }
 }

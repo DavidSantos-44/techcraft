@@ -1122,3 +1122,31 @@ fn inventario_java_slots_da_textura_e_clique_coincidem() {
         }
     }
 }
+
+#[test]
+fn inventario_usa_fonte_local_e_cubo_separado_sem_mudar_os_icones_da_barra() {
+    let dir = temp_dir("inventario-arte");
+    let jar = dir.join("arte-local.jar");
+    let glyph = encode_png_rgba(128,128,|x,y| {
+        if x%8<5 && y%8<7 {[255;4]} else {[0;4]}
+    }, &[0]);
+    std::fs::write(&jar, encode_zip(&[
+        ("assets/minecraft/font/include/default.json",0,
+            br#"{"providers":[{"type":"bitmap","file":"minecraft:font/ascii.png","chars":["\u00e7\u00e3"]}]}"#.to_vec()),
+        ("assets/minecraft/textures/font/ascii.png",0,glyph),
+        ("assets/minecraft/textures/block/sand.png",0,solid_png(16,16,[210,165,120,255])),
+        ("assets/minecraft/textures/item/stick.png",0,PNG_RGBA.to_vec()),
+    ])).unwrap();
+    let pack = load_from_path(&jar).unwrap();
+    let font = &pack.hud().inventory_font;
+    assert!("Fabricação0123456789".chars().all(|ch| font.contains_key(&ch)));
+    assert_eq!(font[&'ç'].width,5);
+    assert_eq!(font[&'1'].height,8);
+    let sand = pack.inventory_icon("areia").unwrap();
+    assert_ne!(sand,pack.item_icon("areia").unwrap());
+    assert_eq!((sand.width,sand.height),(16,16));
+    assert_eq!(sand.pixel(8,2),[210,165,120,255]);
+    assert_eq!(sand.pixel(0,0),[0;4]);
+    assert_eq!(pack.inventory_icon("graveto"),pack.item_icon("graveto"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
