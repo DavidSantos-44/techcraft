@@ -1828,7 +1828,7 @@ pub fn generate_infernal_chunk(seed: u64, pos: ChunkPos) -> Chunk {
 /// Topo e fundo da ilha (central ou externa) numa coluna, se houver
 /// ilha ali: disco com borda irregular por ruído e fundo afunilando
 /// para o vazio (cone invertido contido, sem custo de ruído 3D).
-fn final_island_column(
+pub(crate) fn final_island_column(
     seed: u64,
     wx: i32,
     wz: i32,

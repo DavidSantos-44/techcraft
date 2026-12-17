@@ -205,6 +205,8 @@ pub struct BakedPiece {
 }
 
 impl BakedPiece {
+    pub fn dimensions(&self) -> [i32; 3] { self.size }
+
     pub fn compile(template: &Template) -> Result<Self, String> {
         let [sx, sy, sz] = template.size;
         if ![sx, sy, sz].into_iter().all(|d| (1..=64).contains(&d)) {
