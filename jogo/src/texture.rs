@@ -4347,6 +4347,32 @@ pub fn tile_mip(atlas: &[u8], tile: u16, level: u32) -> (u32, Vec<u8>) {
     let start = tile as usize * tile_bytes;
     let mut side = TILE_SIZE;
     let mut data: Vec<u8> = atlas[start..start + tile_bytes].to_vec();
+    if level == 0 {
+        return (side, data);
+    }
+    let cutout = mip_cutout(&data);
+    for _ in 0..level {
+        (side, data) = downsample_tile_mip(side, &data, cutout);
+    }
+    (side, data)
+}
+
+/// Visita cada nível a partir do anterior, sem recalcular a cadeia.
+pub(crate) fn visit_tile_mips(atlas: &[u8], tile: u16, mut visit: impl FnMut(u32, u32, &[u8])) {
+    let bytes = (TILE_SIZE * TILE_SIZE * 4) as usize;
+    let offset = tile as usize * bytes;
+    let base = &atlas[offset..offset + bytes];
+    visit(0, TILE_SIZE, base);
+    let cutout = mip_cutout(base);
+    let (mut side, mut data) = downsample_tile_mip(TILE_SIZE, base, cutout);
+    visit(1, side, &data);
+    for level in 2..MIP_LEVELS {
+        (side, data) = downsample_tile_mip(side, &data, cutout);
+        visit(level, side, &data);
+    }
+}
+
+fn mip_cutout(data: &[u8]) -> bool {
     // Tile cutout (alpha binário: planta, folhas, fio) precisa de
     // alpha que preserve a COBERTURA no mipmap: com a média pura, um
     // galho de 2px tem alpha médio ~0,25 no mip 2 e cai no discard
@@ -4355,58 +4381,90 @@ pub fn tile_mip(atlas: &[u8], tile: u16, level: u32) -> (u32, Vec<u8>) {
     // fio, como o alpha-to-coverage dos jogos profissionais). Tile
     // translúcido de verdade (vidro, rachadura) tem alpha intermediário
     // e fica com a média pura, sem virar leitoso de longe.
-    let cutout = {
-        let mut binary = 0usize;
-        let mut transparent = 0usize;
-        for px in data.chunks_exact(4) {
-            if px[3] < 10 {
-                binary += 1;
-                transparent += 1;
-            } else if px[3] > 245 {
-                binary += 1;
-            }
+    let mut binary = 0usize;
+    let mut transparent = 0usize;
+    for px in data.chunks_exact(4) {
+        if px[3] < 10 {
+            binary += 1;
+            transparent += 1;
+        } else if px[3] > 245 {
+            binary += 1;
         }
-        let n = (TILE_SIZE * TILE_SIZE) as usize;
-        binary * 100 >= n * 98 && transparent > 0 && transparent < n
-    };
-    for _ in 0..level {
-        let half = (side / 2).max(1);
-        let mut next = vec![0u8; (half * half * 4) as usize];
-        for y in 0..half {
-            for x in 0..half {
-                let mut alpha_sum = 0.0f32;
-                let mut rgb_sum = [0.0f32; 3];
-                for dy in 0..2 {
-                    for dx in 0..2 {
-                        let sx = (x * 2 + dx).min(side - 1);
-                        let sy = (y * 2 + dy).min(side - 1);
-                        let i = ((sy * side + sx) * 4) as usize;
-                        let a = data[i + 3] as f32 / 255.0;
-                        alpha_sum += a;
-                        for c in 0..3 {
-                            rgb_sum[c] += data[i + c] as f32 * a;
-                        }
-                    }
-                }
-                let mean_alpha = alpha_sum / 4.0;
-                let out_alpha = if cutout {
-                    (mean_alpha * 1.55).min(1.0)
-                } else if mean_alpha > 0.5 {
-                    mean_alpha + (1.0 - mean_alpha) * 0.35
-                } else {
-                    mean_alpha
-                };
-                let o = ((y * half + x) * 4) as usize;
-                if alpha_sum > 0.0 {
-                    for c in 0..3 {
-                        next[o + c] = (rgb_sum[c] / alpha_sum).round().clamp(0.0, 255.0) as u8;
-                    }
-                }
-                next[o + 3] = (out_alpha * 255.0).round().clamp(0.0, 255.0) as u8;
-            }
-        }
-        side = half;
-        data = next;
     }
-    (side, data)
+    let n = (TILE_SIZE * TILE_SIZE) as usize;
+    binary * 100 >= n * 98 && transparent > 0 && transparent < n
+}
+
+fn downsample_tile_mip(side: u32, data: &[u8], cutout: bool) -> (u32, Vec<u8>) {
+    let half = (side / 2).max(1);
+    let mut next = vec![0u8; (half * half * 4) as usize];
+    for y in 0..half {
+        for x in 0..half {
+            let mut alpha_sum = 0.0f32;
+            let mut rgb_sum = [0.0f32; 3];
+            for dy in 0..2 {
+                for dx in 0..2 {
+                    let sx = (x * 2 + dx).min(side - 1);
+                    let sy = (y * 2 + dy).min(side - 1);
+                    let i = ((sy * side + sx) * 4) as usize;
+                    let a = data[i + 3] as f32 / 255.0;
+                    alpha_sum += a;
+                    for c in 0..3 {
+                        rgb_sum[c] += data[i + c] as f32 * a;
+                    }
+                }
+            }
+            let mean_alpha = alpha_sum / 4.0;
+            let out_alpha = if cutout {
+                (mean_alpha * 1.55).min(1.0)
+            } else if mean_alpha > 0.5 {
+                mean_alpha + (1.0 - mean_alpha) * 0.35
+            } else {
+                mean_alpha
+            };
+            let o = ((y * half + x) * 4) as usize;
+            if alpha_sum > 0.0 {
+                for c in 0..3 {
+                    next[o + c] = (rgb_sum[c] / alpha_sum).round().clamp(0.0, 255.0) as u8;
+                }
+            }
+            next[o + 3] = (out_alpha * 255.0).round().clamp(0.0, 255.0) as u8;
+        }
+    }
+    (half, next)
+}
+
+#[cfg(test)]
+mod mip_chain_tests {
+    use super::*;
+
+    #[test]
+    fn upload_chain_matches_individual_levels_including_extra_layers() {
+        let mut atlas = generate_atlas();
+        let side = TILE_SIZE as usize;
+        // Exercise opaque, cutout, and translucent layers outside the
+        // base atlas, as used by runtime packs and item sprites.
+        let first_extra = atlas.len() / (side * side * 4);
+        for alpha_kind in 0..3 {
+            for i in 0..side * side {
+                let alpha = match alpha_kind {
+                    0 => 255,
+                    1 => if (i / side + i) % 5 == 1 { 0 } else { 255 },
+                    _ => (i.wrapping_mul(17) % 256) as u8,
+                };
+                atlas.extend_from_slice(&[(i % 256) as u8, 92, 180, alpha]);
+            }
+        }
+        for tile in [0, 1, first_extra, first_extra + 1, first_extra + 2] {
+            let mut count = 0;
+            visit_tile_mips(&atlas, tile as u16, |level, side, data| {
+                assert_eq!(level, count);
+                let (expected_side, expected) = tile_mip(&atlas, tile as u16, count);
+                assert_eq!(side, expected_side);
+                assert_eq!(data, expected);
+                count += 1;
+            });
+            assert_eq!(count, MIP_LEVELS);
+        }
+    }
 }

@@ -795,8 +795,7 @@ impl Gfx {
             view_formats: &[],
         });
         for tile in 0..total_layers as u16 {
-            for level in 0..crate::texture::MIP_LEVELS {
-                let (side, data) = crate::texture::tile_mip(&atlas_data, tile, level);
+            crate::texture::visit_tile_mips(&atlas_data, tile, |level, side, data| {
                 queue.write_texture(
                     wgpu::ImageCopyTexture {
                         texture: &atlas_texture,
@@ -804,7 +803,7 @@ impl Gfx {
                         origin: wgpu::Origin3d { x: 0, y: 0, z: tile as u32 },
                         aspect: wgpu::TextureAspect::All,
                     },
-                    &data,
+                    data,
                     wgpu::ImageDataLayout {
                         offset: 0,
                         bytes_per_row: Some(side * 4),
@@ -812,7 +811,7 @@ impl Gfx {
                     },
                     wgpu::Extent3d { width: side, height: side, depth_or_array_layers: 1 },
                 );
-            }
+            });
         }
         let atlas_view = atlas_texture.create_view(&wgpu::TextureViewDescriptor {
             label: Some("atlas-procedural"),
