@@ -702,3 +702,21 @@ fn cache_debug_f3_preserva_geometria_e_atualiza_no_mesmo_frame() {
         assert_eq!(expected, measured);
     }
 }
+
+#[cfg(feature = "render")]
+#[test]
+fn hud_envia_o_mesmo_layout_de_24_bytes_sem_copia_intermediaria() {
+    use jogo_voxel::hud::HudVertex;
+    let vertices = [
+        HudVertex { position: [-0.99, 0.99], color: [0.02, 0.02, 0.04, 0.72] },
+        HudVertex { position: [0.75, -0.25], color: [0.92, 0.96, 1.0, 0.95] },
+    ];
+    assert_eq!(std::mem::size_of::<HudVertex>(), 24);
+    assert_eq!(std::mem::offset_of!(HudVertex, position), 0);
+    assert_eq!(std::mem::offset_of!(HudVertex, color), 8);
+    let expected: Vec<_> = vertices.iter()
+        .flat_map(|v| v.position.into_iter().chain(v.color).flat_map(f32::to_ne_bytes))
+        .collect();
+    assert_eq!(bytemuck::cast_slice::<_, u8>(&vertices), &expected[..]);
+    assert_eq!(bytemuck::cast_slice::<_, u8>(&vertices[..1]), &expected[..24]);
+}

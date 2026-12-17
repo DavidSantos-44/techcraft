@@ -346,13 +346,6 @@ struct GpuVertex {
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
-struct GpuHudVertex {
-    position: [f32; 2],
-    color: [f32; 4],
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
 struct Uniforms {
     mvp: [[f32; 4]; 4],
     /// View-projection da luz do sol (shadow map).
@@ -465,8 +458,6 @@ struct Gfx {
     chunk_version: u64,
     /// Cache do shadow map (ver perf::ShadowCache).
     shadow_cache: ShadowCache,
-    /// Scratch reusado p/ converter vértices de HUD sem alocar/frame.
-    hud_scratch: Vec<GpuHudVertex>,
     hud_buffer: wgpu::Buffer,
     /// Cubos dos itens dropados, refeitos por frame (poucos, baratos).
     entity_buffer: wgpu::Buffer,
@@ -1023,7 +1014,7 @@ impl Gfx {
                 entry_point: "vs_hud",
                 compilation_options: Default::default(),
                 buffers: &[wgpu::VertexBufferLayout {
-                    array_stride: std::mem::size_of::<GpuHudVertex>() as u64,
+                    array_stride: std::mem::size_of::<HudVertex>() as u64,
                     step_mode: wgpu::VertexStepMode::Vertex,
                     attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x4],
                 }],
@@ -1165,7 +1156,7 @@ impl Gfx {
 
         let hud_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("hud-vertices"),
-            size: (HUD_CAPACITY * std::mem::size_of::<GpuHudVertex>()) as u64,
+            size: (HUD_CAPACITY * std::mem::size_of::<HudVertex>()) as u64,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -1211,7 +1202,6 @@ impl Gfx {
             chunks: HashMap::new(),
             chunk_version: 0,
             shadow_cache: ShadowCache::default(),
-            hud_scratch: Vec::new(),
             hud_buffer,
             entity_buffer,
             frames_presented: 0,
@@ -1514,15 +1504,9 @@ impl Gfx {
         let hud_count = hud.len().min(HUD_CAPACITY);
         stats.hud_vertices = hud_count;
         if hud_count > 0 {
-            // Scratch reusado: converter HUD alocava um Vec novo/frame.
-            self.hud_scratch.clear();
-            self.hud_scratch.extend(
-                hud[..hud_count]
-                    .iter()
-                    .map(|v| GpuHudVertex { position: v.position, color: v.color }),
+            self.queue.write_buffer(
+                &self.hud_buffer, 0, bytemuck::cast_slice(&hud[..hud_count]),
             );
-            self.queue
-                .write_buffer(&self.hud_buffer, 0, bytemuck::cast_slice(&self.hud_scratch));
         }
         let entity_count = entities.len().min(ENTITY_CAPACITY);
         stats.entity_vertices = entity_count;

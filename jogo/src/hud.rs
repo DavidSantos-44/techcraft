@@ -11,7 +11,10 @@
 //! ícone do pacote, até 1536 (16×16 sem runs) — o buffer de HUD do
 //! render tem 262144 vértices para o baú cheio com pacote caber.
 
+// O mesmo layout sai da CPU e alimenta o buffer do HUD.
+#[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "render", derive(bytemuck::Pod, bytemuck::Zeroable))]
 pub struct HudVertex {
     /// Posição NDC: x/y em -1..1, origem no centro, y para cima.
     pub position: [f32; 2],
