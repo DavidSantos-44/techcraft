@@ -989,3 +989,50 @@ fn faces_estendidas_alteram_so_os_proprios_slots() {
     assert_eq!(changed,2);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn padrao_b_carrega_java_local_sem_exigir_1211_e_preserva_os_controles() {
+    use jogo_voxel::texpack::load_preferred;
+    let root = temp_dir("instalacao-java");
+    let versions = root.join("versions");
+    let old = versions.join("1.21.1/1.21.1.jar");
+    let actual = versions.join("1.21.8/1.21.8.jar");
+    std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(actual.parent().unwrap()).unwrap();
+    std::fs::write(&old, b"nao e um JAR").unwrap();
+    let names = ["stone", "dirt", "grass_block_top", "grass_block_side", "sand",
+                 "gravel", "oak_log", "oak_leaves", "water_still"]
+        .map(|n| format!("assets/minecraft/textures/block/{n}.png"));
+    let entries: Vec<_> = names.iter().map(|n| (n.as_str(), 0, PNG_RGBA.to_vec())).collect();
+    std::fs::write(&actual, encode_zip(&entries)).unwrap();
+
+    let roots = std::slice::from_ref(&root);
+    let pack = load_preferred(None, &[], None, roots).unwrap().unwrap();
+    assert_eq!(pack.report.source, actual.display().to_string());
+    let mut atlas = generate_atlas();
+    let initial = atlas.clone();
+    apply_pack_to_atlas(&pack, &mut atlas);
+    let bytes_per_tile = (TILE_SIZE * TILE_SIZE * 4) as usize;
+    let start = tex::TILE_STONE as usize * bytes_per_tile;
+    assert_ne!(&atlas[start..start + bytes_per_tile], &initial[start..start + bytes_per_tile]);
+    assert_eq!(atlas.len(), initial.len());
+
+    assert!(load_preferred(Some("off"), &[], Some(&actual), roots).unwrap().is_none());
+    assert!(load_preferred(None, &[], None, &[]).unwrap().is_none());
+    let loose = root.join("pacote solto");
+    std::fs::create_dir_all(&loose).unwrap();
+    let zip = loose.join("textures.zip");
+    std::fs::write(&zip, encode_zip(&entries[..1])).unwrap();
+    let dirs = std::slice::from_ref(&loose);
+    let pack = load_preferred(None, dirs, None, roots).unwrap().unwrap();
+    assert_eq!(pack.report.source, zip.display().to_string());
+    let pack = load_preferred(actual.to_str(), dirs, None, roots).unwrap().unwrap();
+    assert_eq!(pack.report.source, actual.display().to_string());
+    let pack = load_preferred(None, &[], Some(&actual), &[]).unwrap().unwrap();
+    assert_eq!(pack.report.source, actual.display().to_string());
+    std::fs::write(&old, encode_zip(&entries[..1])).unwrap();
+    let pack = load_preferred(None, &[], None, roots).unwrap().unwrap();
+    assert_eq!(pack.report.source, actual.display().to_string());
+
+    std::fs::remove_dir_all(root).unwrap();
+}

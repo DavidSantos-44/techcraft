@@ -994,23 +994,12 @@ pub fn discover_in(dirs: &[PathBuf]) -> Option<PathBuf> {
     None
 }
 
-/// Descobre o pacote: a variável de ambiente `TEXTURAS_MINECRAFT`
-/// (arquivo ou pasta) tem prioridade — útil para testar sem
-/// renomear nada — e `nenhum`/`off` desliga mesmo com arquivo ao
-/// lado do executável.
-pub fn discover() -> Option<PathBuf> {
-    if let Ok(path) = std::env::var("TEXTURAS_MINECRAFT") {
-        // "nenhum"/"off"/"" desliga o pacote mesmo com arquivo ao
-        // lado do executável (voltar às procedurais sem apagar).
-        if matches!(path.trim().to_ascii_lowercase().as_str(), "" | "nenhum" | "off") {
-            return None;
-        }
-        let path = PathBuf::from(path);
-        if path.exists() {
-            return Some(path);
-        }
-    }
-    let mut dirs: Vec<PathBuf> = Vec::new();
+fn explicitly_off(value: Option<&str>) -> bool {
+    value.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "" | "nenhum" | "off"))
+}
+
+fn nearby_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
     if let Some(dir) = crate::diag::exe_dir() {
         dirs.push(dir);
     }
@@ -1019,7 +1008,110 @@ pub fn discover() -> Option<PathBuf> {
             dirs.push(cwd);
         }
     }
-    discover_in(&dirs)
+    dirs
+}
+
+fn java_roots() -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    if let Some(root) = std::env::var_os("MINECRAFT_HOME").filter(|s| !s.is_empty()) {
+        roots.push(PathBuf::from(root));
+    }
+    #[cfg(target_os = "windows")]
+    if let Some(root) = std::env::var_os("APPDATA").filter(|s| !s.is_empty()) {
+        roots.push(PathBuf::from(root).join(".minecraft"));
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(home) = std::env::var_os("HOME").filter(|s| !s.is_empty()) {
+        roots.push(PathBuf::from(home).join("Library/Application Support/minecraft"));
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    if let Some(home) = std::env::var_os("HOME").filter(|s| !s.is_empty()) {
+        roots.push(PathBuf::from(home).join(".minecraft"));
+    }
+    roots
+}
+
+/// Descoberta legada de pacote explícito ou ao lado do jogo.
+/// A instalação Java só é considerada em `load_preferred`, onde
+/// o conteúdo do JAR pode ser validado antes da escolha.
+pub fn discover() -> Option<PathBuf> {
+    let value = std::env::var("TEXTURAS_MINECRAFT").ok();
+    if explicitly_off(value.as_deref()) {
+        return None;
+    }
+    value.as_deref().map(PathBuf::from).filter(|path| path.exists())
+        .or_else(|| discover_in(&nearby_dirs()))
+}
+
+fn java_candidates(roots: &[PathBuf]) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    let mut others = Vec::new();
+    // Mesmo critério da bancada B: referência se presente; senão
+    // os JARs de versões instaladas, por data de modificação.
+    for root in roots {
+        let versions = root.join("versions");
+        let reference = versions.join("1.21.1/1.21.1.jar");
+        if reference.is_file() && !candidates.contains(&reference) {
+            candidates.push(reference.clone());
+        }
+        for entry in std::fs::read_dir(versions).into_iter().flatten().flatten() {
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else { continue };
+            let path = entry.path().join(format!("{name}.jar"));
+            if path != reference {
+                if let Ok(metadata) = path.metadata() {
+                    if metadata.is_file() {
+                        others.push((metadata.modified().ok(), path));
+                    }
+                }
+            }
+        }
+    }
+    others.sort_unstable_by(|a, b| b.cmp(a));
+    for (_, path) in others {
+        if !candidates.contains(&path) {
+            candidates.push(path);
+        }
+    }
+    candidates
+}
+
+/// Sem opção explícita, usa a instalação Java local se houver os
+/// materiais da bancada B. Tudo ocorre no carregamento do atlas.
+pub fn load_preferred(
+    setting: Option<&str>,
+    dirs: &[PathBuf],
+    java_ref: Option<&Path>,
+    roots: &[PathBuf],
+) -> Result<Option<TexturePack>, String> {
+    if explicitly_off(setting) {
+        return Ok(None);
+    }
+    if let Some(path) = setting.map(PathBuf::from).filter(|path| path.exists())
+        .or_else(|| discover_in(dirs))
+    {
+        return load_from_path(&path).map(Some);
+    }
+    let mut candidates = java_candidates(roots);
+    if let Some(path) = java_ref.filter(|p| p.is_file()) {
+        candidates.retain(|p| p != path);
+        candidates.insert(0, path.to_path_buf());
+    }
+    for path in candidates {
+        // JARs gigantes/symlinks para dispositivos não são candidatos.
+        if !path.metadata().is_ok_and(|m| m.is_file() && m.len() <= 256 * 1024 * 1024) {
+            continue;
+        }
+        if let Ok(pack) = load_from_path(&path) {
+            if [tex::TILE_STONE, tex::TILE_DIRT, tex::TILE_GRASS_TOP, tex::TILE_GRASS_SIDE,
+                tex::TILE_SAND, tex::TILE_GRAVEL, tex::TILE_LOG_SIDE, tex::TILE_LEAVES, tex::TILE_WATER]
+                .into_iter().all(|tile| pack.tile(tile).is_some())
+            {
+                return Ok(Some(pack));
+            }
+        }
+    }
+    Ok(None)
 }
 
 // ---- mapeamento vanilla → nossos tiles/ícones ----
@@ -2436,18 +2528,10 @@ static GLOBAL: OnceLock<Option<TexturePack>> = OnceLock::new();
 pub fn global() -> Option<&'static TexturePack> {
     GLOBAL
         .get_or_init(|| {
-            let Some(path) = discover() else {
-                let reason = match std::env::var("TEXTURAS_MINECRAFT") {
-                    Ok(value) if matches!(value.trim().to_ascii_lowercase().as_str(), "" | "nenhum" | "off") =>
-                        "desligadas pelo ambiente",
-                    Ok(_) => "caminho configurado inválido e nenhum pacote local alternativo",
-                    Err(_) => "nenhum pacote local descoberto",
-                };
-                crate::diag::info(&format!("texturas externas: {reason}; usando arte procedural"));
-                return None;
-            };
-            match load_from_path(&path) {
-                Ok(pack) => {
+            let setting = std::env::var("TEXTURAS_MINECRAFT").ok();
+            let java_ref = std::env::var_os("TECHCRAFT_JAVA_REF").map(PathBuf::from);
+            match load_preferred(setting.as_deref(), &nearby_dirs(), java_ref.as_deref(), &java_roots()) {
+                Ok(Some(pack)) => {
                     let report = &pack.report;
                     crate::diag::info(&format!(
                         "texturas externas: {} carregado: {} camadas (inclui animacoes), {}/{} icones de item, \
@@ -2475,11 +2559,17 @@ pub fn global() -> Option<&'static TexturePack> {
                     }
                     Some(pack)
                 }
+                Ok(None) => {
+                    let reason = if explicitly_off(setting.as_deref()) {
+                        "desligadas pelo ambiente"
+                    } else {
+                        "nenhum pacote local ou cliente Java compativel"
+                    };
+                    crate::diag::info(&format!("texturas externas: {reason}; usando arte procedural"));
+                    None
+                }
                 Err(error) => {
-                    crate::diag::warn(&format!(
-                        "texturas externas: nao consegui usar {} ({error}); usando procedurais",
-                        path.display()
-                    ));
+                    crate::diag::warn(&format!("texturas externas: {error}; usando arte procedural"));
                     None
                 }
             }
