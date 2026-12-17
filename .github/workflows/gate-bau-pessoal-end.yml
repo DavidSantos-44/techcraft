@@ -1,0 +1,33 @@
+name: Windows bau pessoal do End
+on:
+  push:
+    branches: [dot/bau-pessoal-end]
+    paths: ['.github/workflows/gate-bau-pessoal-end.yml']
+permissions:
+  contents: read
+jobs:
+  gate:
+    runs-on: windows-latest
+    timeout-minutes: 24
+    env:
+      INPUT: 983aa0c784787805d46a307e6992918ebb64d0cc
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      DADOS_MINECRAFT: 'off'
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.INPUT }}
+          persist-credentials: false
+      - run: if ((git rev-parse HEAD).Trim() -cne $env:INPUT) { throw 'Fonte diferente.' }
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+      - name: Estoque pessoal, recarga e interação
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio --lib
+      - name: Atlas, geometria, baús comuns e saves do End
+        working-directory: jogo
+        run: cargo +stable test --locked --test visual_texturas --test telas_chefes --test pacote_texturas --test loot_tags_receitas --test dot_bau_duplo --test modelos_bloco --test final --test dot_cavalo
