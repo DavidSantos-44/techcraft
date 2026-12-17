@@ -13593,3 +13593,35 @@ mod tests_gateway_jogavel {
         assert!((app.player.pos.x - pair.inner_landing.x as f32).abs() <= 6.);
     }
 }
+
+#[cfg(test)]
+mod dot_prev_end_consolidado {
+    use super::*;
+    mod fixture {
+        use crate as jogo_voxel;
+        include!("../../examples/dot_qa_end_rodada.rs");
+    }
+    #[test]
+    fn qa_entra_na_passagem_com_um_clique_sem_remirar() {
+        use crate::endgame::EndGatewayPair;
+        let root = std::env::temp_dir().join(format!("dot-end-pronto-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        fixture::gateway_scene(&root).unwrap();
+        let worlds = crate::shell::list_worlds(&root.join("mundos"));
+        let path = &worlds.first().expect("mundo único").save_path;
+        let mut app = App::build(AudioEngine::silent_for_test);
+        app.load_save_from(path).unwrap();
+        app.screen = ShellScreen::Playing;
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(app.survival.mode, GameMode::Creative);
+        let pair = EndGatewayPair::for_seed(app.world.seed);
+        app.use_right(true);
+        for _ in 0..5 { app.update(0.05); }
+        let landed = app.player.pos.block_pos();
+        assert!((landed.x - pair.outer_landing.x).abs() <= 5);
+        assert!((landed.z - pair.outer_landing.z).abs() <= 5);
+        assert_eq!(app.world.dimension, Dimension::Final);
+        assert_eq!(app.world.get_block(pair.outer), crate::block::END_GATEWAY);
+        assert_eq!(app.world.get_block(landed + IVec3::new(0,-1,0)), crate::block::VOID_STONE);
+    }
+}
