@@ -1,0 +1,36 @@
+name: Windows regressão do painel F3
+on:
+  push:
+    branches: ['dot/f3-cache-geometria']
+    paths: ['.github/workflows/gate-f3-cache-geometria.yml']
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      INPUT: '60e7bd7b260da4e96c093d61a845fcc9c688ce74'
+      DADOS_MINECRAFT: 'off'
+      TEXTURAS_MINECRAFT: 'off'
+      TECHCRAFT_UPDATE_URL: 'off'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.INPUT }}
+          persist-credentials: false
+      - run: if ((git rev-parse HEAD).Trim() -cne $env:INPUT) { throw 'Fonte diferente.' }
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Testar o renderer e o painel
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio --lib --test perf_visual
+      - name: Comparar a geometria e medir a preparação CPU do F3
+        working-directory: jogo
+        run: cargo +stable run --locked --release --example dot_bench_debug_overlay
