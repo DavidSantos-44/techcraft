@@ -198,7 +198,8 @@ pub const SAVE_VERSION_SMOKER: u32 = 27;
 /// Placa de pressão nova em chunk editado; o contato não é persistido.
 pub const SAVE_VERSION_STONE_PLATE: u32 = 28;
 pub const SAVE_VERSION_POWERED_DOOR: u32 = 29;
-const MAX_SAVE_VERSION: u32 = SAVE_VERSION_POWERED_DOOR;
+pub const SAVE_VERSION_ITEM_FRAME: u32 = 30;
+const MAX_SAVE_VERSION: u32 = SAVE_VERSION_ITEM_FRAME;
 const SAVE_FEATURE_CHEST_POSE: u8 = 1;
 const SAVE_FEATURE_COMPARATOR: u8 = 2;
 const SAVE_FEATURE_SMOKER: u8 = 4;
@@ -691,7 +692,10 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
     let has_vanilla_item = |item| player_save_has_item(player, item)
         || VanillaSavedSlots::from(extras).has_item(world, item)
         || others.iter().any(|(w, extra)| VanillaSavedSlots::from(*extra).has_item(w, item));
-    if chunk_features & SAVE_FEATURE_POWERED_DOOR != 0 {
+    if !world.item_frames().is_empty() || others.iter().any(|(w,_)| !w.item_frames().is_empty()) {
+        version = SAVE_VERSION_ITEM_FRAME;
+        out[4..8].copy_from_slice(&version.to_le_bytes());
+    } else if chunk_features & SAVE_FEATURE_POWERED_DOOR != 0 {
         version = SAVE_VERSION_POWERED_DOOR;
         out[4..8].copy_from_slice(&version.to_le_bytes());
     } else if chunk_features & SAVE_FEATURE_STONE_PLATE != 0 {
@@ -734,6 +738,7 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
     write_ground_archives(&mut out, CAMPFIRE_ARCHIVES, world, others, World::campfire_records, write_campfire);
     write_ground_archives(&mut out, COD_ARCHIVES, world, others, World::cod_records, write_cod);
     write_ground_archives(&mut out, FALL_ARCHIVES, world, others, World::falling_records, write_fall);
+    write_ground_archives(&mut out, ITEM_FRAME_ARCHIVE, world, others, World::item_frames, write_item_frame);
     if let Some(w) = river_world { write_river_surface(&mut out,w); }
     if let Some(stack) = offhand {
         out.extend_from_slice(OFFHAND_ARCHIVE);
@@ -752,6 +757,7 @@ const FARM_ARCHIVES: &[u8;4] = b"FAC1";
 const COD_ARCHIVES: &[u8;4] = b"COD1";
 const FALL_ARCHIVES: &[u8;4] = b"FAL1";
 const CAMPFIRE_ARCHIVES: &[u8;4] = b"CFI1";
+const ITEM_FRAME_ARCHIVE: &[u8;4] = b"FRM1";
 const CAMPFIRE_MIN:usize = 13 + 6 + SLOT_MIN_BYTES;
 const CAMPFIRE_MAX:usize = 13 + crate::campfire::SLOTS * (6 + SLOT_MAX_BYTES);
 
@@ -1126,6 +1132,27 @@ fn read_fall_archives(reader:&mut Reader<'_>,world:&mut World,others:&mut [Dimen
             }
             dest.set_falling_records(&rows).then_some(()).ok_or(SaveError::CorruptChunk)
         })
+}
+
+fn write_item_frame(out: &mut Vec<u8>, frame: &crate::item_frame::ItemFrame) {
+    for coordinate in [frame.at.x,frame.at.y,frame.at.z] {
+        out.extend_from_slice(&coordinate.to_le_bytes());
+    }
+    out.extend_from_slice(&[frame.facing,frame.state as u8]);
+}
+
+fn read_item_frame_archive(reader:&mut Reader<'_>,world:&mut World,others:&mut [DimensionSave])->Result<(),SaveError> {
+    use crate::item_frame::{FrameState,ItemFrame,MAX_FRAMES};
+    read_ground_archives(reader,world,others,MAX_FRAMES,14,14,|payload,count,dest|{
+        let mut frames=Vec::with_capacity(count);
+        for _ in 0..count {
+            let at=IVec3::new(payload.i32()?,payload.i32()?,payload.i32()?);
+            let facing=payload.u8()?;
+            let state=FrameState::from_id(payload.u8()?).ok_or(SaveError::CorruptChunk)?;
+            frames.push(ItemFrame{at,facing,state});
+        }
+        dest.restore_item_frames(frames).then_some(()).ok_or(SaveError::CorruptChunk)
+    })
 }
 
 fn write_campfire(out:&mut Vec<u8>, fire:&crate::campfire::CampfireRecord){
@@ -2097,6 +2124,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
     if version >= SAVE_VERSION {
         let (mut drops, mut orbs, mut boats, mut carts, mut horses, mut offhand, mut fires, mut cod, mut river_surface) = (false, false, false, false, false, false, false, false, false);
         let mut falling=false;
+        let mut frames=false;
         loop {
             let tail = &body[r.at..];
             if tail.is_empty() {
@@ -2130,6 +2158,10 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
                 if version < SAVE_VERSION_FALLING || falling { return Err(SaveError::CorruptChunk); }
                 read_fall_archives(&mut r,&mut world,&mut others)?;
                 falling=true;
+            } else if tail.starts_with(ITEM_FRAME_ARCHIVE) {
+                if version < SAVE_VERSION_ITEM_FRAME || frames { return Err(SaveError::CorruptChunk); }
+                read_item_frame_archive(&mut r,&mut world,&mut others)?;
+                frames=true;
             } else if tail.starts_with(RIVER_SURFACE_TAG) {
                 if version < SAVE_VERSION_RIVER_SURFACE || river_surface { return Err(SaveError::CorruptChunk); }
                 let dest=if world.dimension == Dimension::Overworld {&mut world} else {
@@ -2148,7 +2180,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
                 || BOAT_ARCHIVES.starts_with(tail) || CART_ARCHIVES.starts_with(tail)
                 || HORSE_ARCHIVES.starts_with(tail) || OFFHAND_ARCHIVE.starts_with(tail)
                 || CAMPFIRE_ARCHIVES.starts_with(tail) || COD_ARCHIVES.starts_with(tail)
-                || RIVER_SURFACE_TAG.starts_with(tail) || FALL_ARCHIVES.starts_with(tail) {
+                || RIVER_SURFACE_TAG.starts_with(tail) || FALL_ARCHIVES.starts_with(tail) || ITEM_FRAME_ARCHIVE.starts_with(tail) {
                 return Err(SaveError::Truncated);
             } else if drops || orbs || boats || carts || horses || version >= SAVE_VERSION_OFFHAND {
                 return Err(SaveError::CorruptChunk);
@@ -2162,7 +2194,8 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
             || (version == SAVE_VERSION_HORSE && !horses) || (version == SAVE_VERSION_CAMPFIRE && !fires)
             || (version == SAVE_VERSION_COD && !cod)
             || (version == SAVE_VERSION_RIVER_SURFACE && !river_surface)
-            || (version == SAVE_VERSION_FALLING && !falling) {
+            || (version == SAVE_VERSION_FALLING && !falling)
+            || (version == SAVE_VERSION_ITEM_FRAME && !frames) {
             return Err(SaveError::Truncated);
         }
     }
@@ -2172,7 +2205,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
     if version == SAVE_VERSION_CHEST_POSE && chunk_features & SAVE_FEATURE_CHEST_POSE == 0
         || version == SAVE_VERSION_COMPARATOR && chunk_features & SAVE_FEATURE_COMPARATOR == 0
         || version == SAVE_VERSION_STONE_PLATE && chunk_features & SAVE_FEATURE_STONE_PLATE == 0
-        || (version == SAVE_VERSION_POWERED_DOOR) != (chunk_features & SAVE_FEATURE_POWERED_DOOR != 0)
+        || (version < SAVE_VERSION_ITEM_FRAME && ((version == SAVE_VERSION_POWERED_DOOR) != (chunk_features & SAVE_FEATURE_POWERED_DOOR != 0)))
     {
         return Err(SaveError::CorruptChunk);
     }

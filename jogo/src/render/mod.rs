@@ -3164,6 +3164,10 @@ impl App {
     }
 
     fn pop_unsupported(&mut self, below: IVec3) {
+        let lost=self.world.update_frames_at_edit(below);
+        if self.survival.mode==GameMode::Survival {
+            for f in lost { self.drop_frame_elytra(f); }
+        }
         self.notify_falling(below);
         self.prune_ladder_support(below);
         if let Some(door) = crate::building::prune_door_at_support(&mut self.world, below) {
@@ -3247,6 +3251,36 @@ impl App {
         self.pop_unsupported(above);
     }
 
+    fn drop_frame_elytra(&mut self, f: crate::item_frame::ItemFrame) {
+        let drop=ItemStack::new(&self.items,ITEM_ELYTRA,1);
+        self.drops.push(DroppedItem::new(drop,f.center()+f.normal()*0.20,
+            f.normal()*0.7+Vec3::new(0.,0.4,0.)));
+    }
+
+    fn attack_ship_frame(&mut self, eye: Vec3, dir: Vec3) -> bool {
+        if self.world.item_frames().is_empty() { return false; }
+        let reach=if self.survival.mode.is_creative() {5.0} else {3.0};
+        let Some((f,d))=self.world.item_frames().iter().copied()
+            .filter_map(|f|f.hit(eye,dir,reach).map(|d|(f,d)))
+            .filter(|(f,_)|f.is_supported(&self.world))
+            .min_by(|a,b|a.1.total_cmp(&b.1)) else { return false; };
+        if crate::raycast::raycast_selection(&self.world,eye,dir,reach).is_some_and(|h|h.distance<d)
+            || nearest_mob_hit(&self.mobs,eye,dir,3.8).is_some_and(|(_,distance)|distance<d)
+            || self.dragon_ray_hit().is_some_and(|distance|distance<d)
+            || self.wither_ray_hit().is_some_and(|distance|distance<d) {
+            return false;
+        }
+        self.breaking.reset();
+        if self.attack_cooldown<=0.0 && self.world.take_frame_elytra(f.at) {
+            self.drop_frame_elytra(f);
+            self.attack_cooldown=0.4;
+        }
+        // A moldura vazia tem alvo mas não duplica e não deixa minerar
+        // a parede através dela. Interação geral e remoção pelo jogador
+        // são uma frente separada.
+        true
+    }
+
     fn break_tick(&mut self, dt: f32) {
         self.break_cooldown = (self.break_cooldown - dt).max(0.0);
         self.attack_cooldown = (self.attack_cooldown - dt).max(0.0);
@@ -3262,6 +3296,7 @@ impl App {
         if self.attack_cart(eye, dir) || self.attack_boat(eye, dir) || self.attack_horse(eye, dir) || self.attack_cod(eye, dir) {
             return;
         }
+        if self.attack_ship_frame(eye,dir) { return; }
         if let Some(wither_dist) = self.wither_ray_hit().filter(|d| *d <= 4.5) {
             let block_closer = raycast(&self.world, eye, dir, 6.0)
                 .map(|hit| hit.distance < wither_dist)
@@ -8956,6 +8991,34 @@ impl App {
         }
     }
 
+    fn ship_frame_vertices(&self,out:&mut Vec<GpuVertex>) {
+        use crate::item_frame::FrameState;
+        for f in self.world.item_frames() {
+            if f.state==FrameState::Removed || (f.center()-self.player.pos).length()>48.0
+                || !f.is_supported(&self.world) { continue; }
+            let center=f.center();
+            let light=self.light_at(center);
+            let wood=crate::texture::TILE_PLANKS;
+            let yaw=if f.normal().x==0. {0.0} else {std::f32::consts::FRAC_PI_2};
+            // Montante e fundo finos, sem colisão na célula.
+            push_box(out,center,Vec3::new(-0.25,-0.25,-0.03125),Vec3::new(0.25,0.25,0.03125),
+                yaw,wood,wood,[0.68,0.49,0.34],light);
+            if f.state!=FrameState::Elytra { continue; }
+            let n=f.normal();
+            let up=Vec3::new(0.,1.,0.);
+            let right=up.cross(n);
+            let p=center+n*0.033;
+            let sz=0.21;
+            let points=[p-right*sz-up*sz,p+right*sz-up*sz,p+right*sz+up*sz,p-right*sz+up*sz];
+            let uv=[[0.,1.],[1.,1.],[1.,0.],[0.,0.]];
+            for i in [0usize,1,2,0,2,3] {
+                let q=points[i];
+                out.push(GpuVertex {position:[q.x,q.y,q.z],normal:[n.x,n.y,n.z],
+                    color:[1.0;4], uv:uv[i],tile:crate::texture::TILE_ELYTRA as u32,light});
+            }
+        }
+    }
+
     fn entity_vertices(&self, time: f32) -> Vec<GpuVertex> {
         let bobber = self.fishing.bobber();
         let extra = if bobber.is_some() { 84 } else { 0 };
@@ -8985,6 +9048,7 @@ impl App {
         self.horse_vertices(&mut out);
         self.campfire_food_vertices(&mut out);
         self.cod_vertices(&mut out,time);
+        self.ship_frame_vertices(&mut out);
         for piece in self.falling.active() {
             if !self.streamer.is_active(piece.chunk()) {continue;}
             let center=Vec3::new(piece.column.0 as f32+0.5,piece.y,piece.column.1 as f32+0.5);
@@ -13625,5 +13689,52 @@ mod tests_gateway_jogavel {
         assert_eq!(app.world.get_block(pair.outer), END_GATEWAY);
         throw_from_bridge(&mut app, pair.outer);
         assert!((app.player.pos.x - pair.inner_landing.x as f32).abs() <= 6.);
+    }
+}
+
+#[cfg(test)]
+mod dot_moldura_navio_app {
+    use super::*;
+    use crate::block::{AIR,PURPUR_BLOCK};
+    use crate::item_frame::{FrameState,ItemFrame};
+
+    #[test]
+    fn moldura_no_clique_real_soltar_sem_colidir_e_nao_duplicar_no_save() {
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.world=World::new_dimension(1,Dimension::Final);
+        let f=ItemFrame::from_ship_marker(IVec3::new(8,160,9),0);
+        app.world.set_block_quiet(f.support(),PURPUR_BLOCK);
+        for z in 9..14 {app.world.set_block_quiet(IVec3::new(8,158,z),PURPUR_BLOCK);}
+        assert!(app.world.register_ship_frame(f));
+        app.player=Player::new(Vec3::new(8.5,159.0,11.5));
+        app.player.yaw=0.;
+        let diff=f.center()-app.player.eye();
+        app.player.pitch=diff.y.atan2((diff.x*diff.x+diff.z*diff.z).sqrt());
+        app.survival.mode=GameMode::Survival;
+        app.screen=ShellScreen::Playing;
+        app.grabbed=true;
+        app.ui_open=false;
+        app.mouse_left=true;
+        // Uma parede opaca antes da moldura bloqueia seu hit.
+        let wall=IVec3::new(8,160,10);
+        app.world.set_block_quiet(wall,PURPUR_BLOCK);
+        let eye=app.player.eye();
+        assert!(!app.attack_ship_frame(eye,app.player.look_dir()));
+        app.world.set_block_quiet(wall,AIR);
+        app.break_tick(0.05);
+        assert_eq!(app.drops.len(),1);
+        assert_eq!(app.drops[0].stack.item,ITEM_ELYTRA);
+        assert_eq!(app.world.item_frames()[0].state,FrameState::Empty);
+        app.break_tick(0.5);
+        assert_eq!(app.drops.len(),1);
+        app.world.set_drop_records(&app.drops,&app.items).unwrap();
+        let save=crate::save::world_to_bytes(&app.world);
+        app.world=crate::save::game_from_bytes(&save).unwrap().world;
+        app.drops=app.world.take_drop_records();
+        assert_eq!(app.world.item_frames()[0].state,FrameState::Empty);
+        app.break_tick(0.5);
+        assert_eq!(app.drops.len(),1);
+        assert_eq!(app.drops[0].stack.item,ITEM_ELYTRA);
+        assert!(!app.world.register_ship_frame(f));
     }
 }

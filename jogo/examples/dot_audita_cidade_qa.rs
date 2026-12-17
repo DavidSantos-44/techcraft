@@ -16,6 +16,13 @@ fn main() {
         let chunks = scene.chunks();
         let count = chunks.len();
         world.insert_chunks_batch(chunks);
+        assert_eq!(scene.install_ship_frames(&mut world), 1);
+        assert_eq!(scene.install_ship_frames(&mut world), 0);
+        let frame = world.item_frames()[0];
+        assert_eq!(
+            world.get_block(frame.support()),
+            jogo_voxel::block::PURPUR_BLOCK
+        );
         let m = scene.markers();
         let start = scene.entrance.expect("porta da sala inicial");
         let goal = m.iter().find(|(_, n)| *n == "Elytra").unwrap().0 + IVec3::new(0, -1, 0);

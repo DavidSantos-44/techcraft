@@ -45,6 +45,7 @@ pub struct World {
     cod_archive: Vec<crate::cod::CodRecord>,
     campfire_archive: Vec<crate::campfire::CampfireRecord>,
     falling_archive: Vec<crate::falling_blocks::FallRecord>,
+    item_frames: Vec<crate::item_frame::ItemFrame>,
     // Revisões dos relights externos à fila de fluido. Uma ausência
     // tem None; reinserir nunca reutiliza a revisão do chunk anterior.
     external_light_revisions: HashMap<ChunkPos, u64>,
@@ -75,11 +76,63 @@ impl World {
             cod_archive: Vec::new(),
             campfire_archive: Vec::new(),
             falling_archive: Vec::new(),
+            item_frames: Vec::new(),
             external_light_revisions: HashMap::new(),
             next_light_revision: 0,
             mudancas: Vec::new(),
             mudancas_estouraram: false,
         }
+    }
+
+    pub fn item_frames(&self) -> &[crate::item_frame::ItemFrame] {
+        &self.item_frames
+    }
+
+    /// Só inicializa marcador novo. Vazio ou removido são persistentes.
+    pub fn register_ship_frame(&mut self, frame: crate::item_frame::ItemFrame) -> bool {
+        use crate::item_frame::{FrameState,MAX_FRAMES};
+        if self.dimension != Dimension::Final || !frame.valid() || frame.state != FrameState::Elytra
+            || self.item_frames.len() >= MAX_FRAMES
+            || !frame.is_supported(self) || self.item_frames.iter().any(|f| f.at==frame.at) {
+            return false;
+        }
+        self.item_frames.push(frame);
+        true
+    }
+
+    pub(crate) fn restore_item_frames(&mut self, frames: Vec<crate::item_frame::ItemFrame>) -> bool {
+        use crate::item_frame::MAX_FRAMES;
+        let mut positions=std::collections::HashSet::new();
+        if self.dimension != Dimension::Final || frames.len()>MAX_FRAMES
+            || !frames.iter().all(|f|f.valid() && positions.insert(f.at)) {
+            return false;
+        }
+        self.item_frames=frames;
+        true
+    }
+
+    pub fn take_frame_elytra(&mut self, at: IVec3) -> bool {
+        use crate::item_frame::FrameState;
+        let Some(frame)=self.item_frames.iter().find(|f|f.at==at).copied() else { return false };
+        if frame.state!=FrameState::Elytra || !frame.is_supported(self) { return false; }
+        self.item_frames.iter_mut().find(|f|f.at==at).unwrap().state=FrameState::Empty;
+        true
+    }
+
+    /// Uma edição explícita derrubou a moldura. Chunks ausentes nunca
+    /// matam a entidade: descarregar e religar é parte do streaming.
+    pub fn update_frames_at_edit(&mut self, at: IVec3) -> Vec<crate::item_frame::ItemFrame> {
+        use crate::item_frame::FrameState;
+        if self.item_frames.is_empty() { return Vec::new(); }
+        let mut drops=Vec::new();
+        for i in 0..self.item_frames.len() {
+            let f=self.item_frames[i];
+            if f.state==FrameState::Removed || (f.at!=at && f.support()!=at)
+                || !self.is_resident(f.at) || !self.is_resident(f.support()) || f.is_supported(self) {continue;}
+            if f.state==FrameState::Elytra { drops.push(f); }
+            self.item_frames[i].state=FrameState::Removed;
+        }
+        drops
     }
 
     pub fn falling_records(&self)->&[crate::falling_blocks::FallRecord] {&self.falling_archive}

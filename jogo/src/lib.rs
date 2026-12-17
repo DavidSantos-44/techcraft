@@ -45,6 +45,7 @@ pub mod geography;
 pub mod hud;
 pub mod icones;
 pub mod item;
+pub mod item_frame;
 pub mod jobs;
 pub mod keys;
 pub mod kinetic;

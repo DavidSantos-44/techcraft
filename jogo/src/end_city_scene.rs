@@ -99,6 +99,7 @@ fn probe(
 #[derive(Clone, Copy)]
 struct Instance<'a> {
     piece: &'a BakedPiece,
+    turn: usize,
     origin: IVec3,
     /// Sobreposição só apaga células vazias se essa peça encerra um piso.
     carve: bool,
@@ -146,6 +147,7 @@ impl<'a> QaCity<'a> {
         }
         self.pieces.push(Instance {
             piece,
+            turn,
             origin,
             carve,
         });
@@ -157,6 +159,25 @@ impl<'a> QaCity<'a> {
         if (0..WORLD_HEIGHT).contains(&pos.y) {
             self.qa_blocks.push((pos, block));
         }
+    }
+
+    /// Depois de inserir os chunks de QA, instancia a entidade de parede
+    /// do navio. Não refaz moldura cujo estado já está no mundo.
+    pub fn install_ship_frames(&self, world: &mut crate::world::World) -> usize {
+        let mut n = 0;
+        for i in &self.pieces {
+            for (pos, name) in &i.piece.markers {
+                if name == "Elytra"
+                    && world.register_ship_frame(crate::item_frame::ItemFrame::from_ship_marker(
+                        i.origin + *pos,
+                        i.turn,
+                    ))
+                {
+                    n += 1;
+                }
+            }
+        }
+        n
     }
 
     pub fn markers(&self) -> Vec<(IVec3, &str)> {
