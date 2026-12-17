@@ -675,3 +675,30 @@ fn luz_com_skip_igual_a_referencia_celula_a_celula() {
     compute_chunk_light_ambient(&mut b, &registry, border, None);
     assert_eq!(a.light(8, 101, 8), b.light(8, 101, 8));
 }
+
+#[test]
+fn cache_debug_f3_preserva_geometria_e_atualiza_no_mesmo_frame() {
+    use jogo_voxel::hud::{append_debug_overlay, DebugOverlayCache, HudVertex};
+    let mut cache = DebugOverlayCache::default();
+    let prefix = HudVertex { position: [0.5, 0.5], color: [1.0; 4] };
+    for (aspect, lines, clear) in [
+        (16.0 / 9.0, &["FPS 160", "CHUNKS 169", "BIOMA TAIGA NEVADA"][..], false),
+        (16.0 / 9.0, &["FPS 175", "CHUNKS 169", "BIOMA TAIGA NEVADA"][..], false),
+        (16.0 / 9.0, &["FPS 175", "BIOMA TAIGA NEVADA", ""][..], false),
+        (4.0 / 3.0, &["FPS 175", "BIOMA TAIGA NEVADA", ""][..], false),
+        (4.0 / 3.0, &["FPS 175", "BIOMA TAIGA NEVADA", "AEIOU Ç, Ñ & Â"][..], false),
+        (4.0 / 3.0, &["FPS 175", "BIOMA TAIGA NEVADA", "AEIOU Ç, Ñ & Â"][..], true),
+        (4.0 / 3.0, &[][..], false),
+        (4.0 / 3.0, &["FPS 175", "CHUNKS 169"][..], false),
+    ] {
+        if clear {
+            cache.clear();
+        }
+        let lines = lines.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let mut expected = vec![prefix];
+        let mut measured = vec![prefix];
+        append_debug_overlay(&mut expected, aspect, &lines);
+        cache.append(&mut measured, aspect, &lines);
+        assert_eq!(expected, measured);
+    }
+}

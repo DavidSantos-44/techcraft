@@ -4314,25 +4314,87 @@ pub fn build_debug_overlay(aspect: f32, lines: &[String]) -> Vec<HudVertex> {
 /// Acrescenta o F3 no fim da malha de HUD sem criar outro buffer de vértices.
 pub fn append_debug_overlay(v: &mut Vec<HudVertex>, aspect: f32, lines: &[String]) {
     let aspect = aspect.max(0.1);
+    let max_chars = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0);
+    push_debug_background(v, aspect, max_chars, lines.len());
+    for (i, line) in lines.iter().enumerate() {
+        push_debug_line(v, aspect, i, line);
+    }
+}
+
+fn push_debug_background(v: &mut Vec<HudVertex>, aspect: f32, max_chars: usize, rows: usize) {
     let px_h = 0.011;
     let px_w = px_h / aspect;
     let line_h = px_h * 8.5;
-    let max_chars = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0) as f32;
-    let panel_w = max_chars * TEXT_CHAR_PIXELS * px_w + 0.03 / aspect;
-    let panel_h = lines.len() as f32 * line_h + 0.03;
+    let panel_w = max_chars as f32 * TEXT_CHAR_PIXELS * px_w + 0.03 / aspect;
+    let panel_h = rows as f32 * line_h + 0.03;
     let x0 = -0.99;
     let y1 = 0.99;
     push_quad(v, x0, y1 - panel_h, x0 + panel_w, y1, [0.02, 0.02, 0.04, 0.72]);
-    for (i, line) in lines.iter().enumerate() {
-        push_text(
-            v,
-            line,
-            x0 + 0.015 / aspect,
-            y1 - 0.015 - i as f32 * line_h,
-            px_h,
-            aspect,
-            [0.92, 0.96, 1.0, 0.95],
-        );
+}
+
+fn push_debug_line(v: &mut Vec<HudVertex>, aspect: f32, index: usize, line: &str) {
+    let px_h = 0.011;
+    let line_h = px_h * 8.5;
+    push_text(
+        v,
+        line,
+        -0.99 + 0.015 / aspect,
+        0.99 - 0.015 - index as f32 * line_h,
+        px_h,
+        aspect,
+        [0.92, 0.96, 1.0, 0.95],
+    );
+}
+
+#[derive(Default)]
+struct DebugOverlayLine {
+    text: String,
+    chars: usize,
+    vertices: Vec<HudVertex>,
+}
+
+/// Cache de geometria por linha, sem atrasar valores ou mudar a ordem
+/// de desenho. Linhas de clima, seed e posições mudam menos que o FPS.
+#[derive(Default)]
+pub struct DebugOverlayCache {
+    aspect_bits: u32,
+    rows: Vec<DebugOverlayLine>,
+}
+
+impl DebugOverlayCache {
+    pub fn append(&mut self, v: &mut Vec<HudVertex>, aspect: f32, lines: &[String]) {
+        let aspect = aspect.max(0.1);
+        let resized = self.aspect_bits != aspect.to_bits();
+        self.aspect_bits = aspect.to_bits();
+        self.rows.resize_with(lines.len(), DebugOverlayLine::default);
+        let mut max_chars = 0;
+        let mut vertices = 6;
+        for (i, (line, row)) in lines.iter().zip(&mut self.rows).enumerate() {
+            let changed = row.text != *line;
+            if changed {
+                row.text.clear();
+                row.text.push_str(line);
+                row.chars = line.chars().count();
+            }
+            if resized || changed {
+                row.vertices.clear();
+                push_debug_line(&mut row.vertices, aspect, i, line);
+            }
+            max_chars = max_chars.max(row.chars);
+            vertices += row.vertices.len();
+        }
+        v.reserve(vertices);
+        push_debug_background(v, aspect, max_chars, self.rows.len());
+        for row in &self.rows {
+            v.extend_from_slice(&row.vertices);
+        }
+    }
+
+    /// Libera a geometria do F3 quando o painel está fechado.
+    pub fn clear(&mut self) {
+        if !self.rows.is_empty() {
+            self.rows = Vec::new();
+        }
     }
 }
 

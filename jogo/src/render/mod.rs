@@ -136,7 +136,7 @@ use crate::digital::{cell_tier_for_item, is_storable, Pattern};
 use crate::kinetic::{belt_item_local, kinetic_recipe, visual_boxes, KineticKind};
 use crate::hud::{
     anvil_hit_test, anvil_layout, build_anvil_ui, build_chest_ui, build_cpu_ui,
-    append_debug_overlay, build_creative_ui, build_enchant_ui, build_furnace_ui,
+    DebugOverlayCache, build_creative_ui, build_enchant_ui, build_furnace_ui,
     build_inventory_ui,
     brewing_hit_test, brewing_layout, build_boss_bar, build_brewing_ui, build_effect_hud,
     build_air_hud, build_machine_ui, build_survival_hud_timed, build_terminal_ui,
@@ -2000,6 +2000,7 @@ struct App {
     stream_scheduler: StreamScheduler,
     /// Tela de debug F3 aberta.
     debug_open: bool,
+    debug_overlay: DebugOverlayCache,
     /// Página atual da paleta do criativo (0 construção, 1 tech; tecla V).
     palette_page: usize,
     fps_meter: FpsMeter,
@@ -2228,6 +2229,7 @@ impl App {
             meshing: MeshPool::new(3),
             stream_scheduler: StreamScheduler::new(),
             debug_open: false,
+            debug_overlay: DebugOverlayCache::default(),
             palette_page: 0,
             fps_meter: FpsMeter::default(),
             visible_cache: VisibleCache::default(),
@@ -11245,7 +11247,9 @@ impl ApplicationHandler for App {
                     };
                     if self.debug_open && self.screen == ShellScreen::Playing {
                         let info = self.debug_info();
-                        append_debug_overlay(&mut hud, aspect, &info.lines());
+                        self.debug_overlay.append(&mut hud, aspect, &info.lines());
+                    } else {
+                        self.debug_overlay.clear();
                     }
                     // Barra do chefe (wither em qualquer dimensão;
                     // dragão na final).
