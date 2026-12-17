@@ -1,0 +1,44 @@
+name: 'TechCraft: sentinela shulker'
+on:
+  push:
+    branches: ['dot/shulker-sentinela-qa']
+    paths: ['.github/workflows/gate-shulker-sentinela-qa.yml']
+permissions:
+  contents: read
+env:
+  INPUT: '4ebd4c13505a7b5c756682b8a14edaecda4f3756'
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  gate:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.INPUT }}
+          persist-credentials: false
+      - name: Validar fonte
+        run: |
+          if ((git rev-parse HEAD).Trim() -cne $env:INPUT) { throw 'Fonte diferente.' }
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Testar sentinela, física, flecha e moldura
+        working-directory: jogo
+        run: |
+          foreach ($filter in @('shulker','moldura_navio','flecha_real','gateway')) {
+            cargo +stable test --locked --features render,audio --lib $filter -- --nocapture
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: Testar End, arco, poções e chefes
+        working-directory: jogo
+        run: cargo +stable test --locked --test final --test dot_arco --test alquimia --test wither_farol_voo
+      - name: Compilar diagnóstico do navio
+        working-directory: jogo
+        run: cargo +stable test --locked --example dot_audita_cidade_qa --no-run
