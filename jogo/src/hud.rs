@@ -3021,9 +3021,13 @@ fn push_java_inventory_item(v: &mut Vec<HudVertex>, rect: Rect, view: SlotView, 
 {
     if view.color.is_none() { return; }
     if !view.name.is_some_and(|name| push_own_icon(v, rect, name)) {
-        match view.name.and_then(|name| pack.inventory_icon(name)) {
-            Some(image) => push_image(v, rect, image),
-            None => push_item_icon(v, rect, view.icon, view.color, view.accent, view.tile),
+        if let Some(mesh) = view.name.and_then(|name| pack.inventory_model_sprite(name)) {
+            push_baked_hud_sprite(v, rect, mesh);
+        } else {
+            match view.name.and_then(|name| pack.inventory_icon(name)) {
+                Some(image) => push_image(v, rect, image),
+                None => push_item_icon(v, rect, view.icon, view.color, view.accent, view.tile),
+            }
         }
     }
     let dx = (rect.2-rect.0)/16.;

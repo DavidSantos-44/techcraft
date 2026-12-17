@@ -620,7 +620,7 @@ fn shade_for_normal(normal: [f32; 3], shade: bool) -> f32 {
 
 /// Rotaciona ponto ao redor de um eixo (graus, regra da mão direita
 /// no sistema x=leste, y=cima, z=sul).
-fn rotate_axis(point: [f32; 3], origin: [f32; 3], axis: usize, degrees: f32) -> [f32; 3] {
+pub(crate) fn rotate_axis(point: [f32; 3], origin: [f32; 3], axis: usize, degrees: f32) -> [f32; 3] {
     let (sin, cos) = degrees.to_radians().sin_cos();
     let p = [
         point[0] - origin[0],
@@ -749,6 +749,14 @@ fn rotate_uv(uv: [[f32; 2]; 4], degrees: i32) -> [[f32; 2]; 4] {
 /// Converte os elements resolvidos em quads bakeados (sem rotação
 /// de blockstate ainda). Erro = conversão incompleta (fallback).
 fn elements_to_quads(model: &ResolvedModel) -> Result<Vec<BakedQuad>, String> {
+    elements_to_quads_with(model, tile_for_texture_path, false)
+}
+
+fn elements_to_quads_with(
+    model: &ResolvedModel,
+    mut texture_index: impl FnMut(&str) -> Option<u16>,
+    inventory: bool,
+) -> Result<Vec<BakedQuad>, String> {
     let mut quads = Vec::new();
     for element in &model.elements {
         let from = json_vec3(element.get("from")).ok_or("element sem from valido")?;
@@ -788,7 +796,7 @@ fn elements_to_quads(model: &ResolvedModel) -> Result<Vec<BakedQuad>, String> {
                 .and_then(Json::as_str)
                 .ok_or("face sem texture")?;
             let texture_path = resolve_texture(&model.textures, texture_ref)?;
-            let tile = tile_for_texture_path(&texture_path)
+            let tile = texture_index(&texture_path)
                 .ok_or_else(|| format!("textura {texture_path} sem tile nosso"))?;
             let uv = match face.get("uv").and_then(Json::as_arr) {
                 Some(arr) if arr.len() == 4 => {
@@ -807,7 +815,11 @@ fn elements_to_quads(model: &ResolvedModel) -> Result<Vec<BakedQuad>, String> {
             if uv_rotation % 90 != 0 {
                 return Err("rotacao de uv nao multipla de 90".into());
             }
-            uvs = rotate_uv(uvs, uv_rotation);
+            if inventory {
+                uvs.rotate_left((uv_rotation.rem_euclid(360) / 90) as usize);
+            } else {
+                uvs = rotate_uv(uvs, uv_rotation);
+            }
             let mut normal = [0.0f32; 3];
             normal[axis] = sign as f32;
             // Cullface só vale sem rotação de element (com rotação a
@@ -879,6 +891,40 @@ fn elements_to_quads(model: &ResolvedModel) -> Result<Vec<BakedQuad>, String> {
         return Err("modelo sem nenhum quad".into());
     }
     Ok(quads)
+}
+
+/// GUI effective (rotation, translation, scale) + geometry. The desktop
+/// renderer supplies a private index of source PNGs, not world-atlas tiles.
+pub(crate) fn inventory_geometry(
+    models: &HashMap<String, Json>,
+    reference: &str,
+    texture_index: impl FnMut(&str) -> Option<u16>,
+) -> Option<(Vec<BakedQuad>, [[f32; 3]; 3])> {
+    let model = resolve_model(models, reference, &HashMap::new()).ok()?;
+    let mut gui = [[0.; 3], [0.; 3], [1.; 3]];
+    let mut current = reference;
+    for _ in 0..MAX_PARENT_DEPTH {
+        let json = models.get(strip_namespace(current)?)?;
+        if let Some(display) = json.get("display").and_then(|v| v.get("gui")) {
+            for (i, key) in ["rotation", "translation", "scale"].into_iter().enumerate() {
+                if let Some(v) = display.get(key) {
+                    let vec = json_vec3(Some(v))?;
+                    if !vec.iter().all(|v| v.is_finite()) { return None; }
+                    gui[i] = match i {
+                        1 => vec.map(|n| n.clamp(-80.,80.)/16.),
+                        2 => vec.map(|n| n.clamp(-4.,4.)),
+                        _ => vec,
+                    };
+                }
+            }
+            break;
+        }
+        match json.get("parent").and_then(Json::as_str) {
+            Some(parent) => current = parent,
+            None => break,
+        }
+    }
+    Some((elements_to_quads_with(&model, texture_index, true).ok()?, gui))
 }
 
 /// Aplica rotação de blockstate (x/y em múltiplos de 90 ao redor do

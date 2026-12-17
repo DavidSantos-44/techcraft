@@ -1150,3 +1150,49 @@ fn inventario_usa_fonte_local_e_cubo_separado_sem_mudar_os_icones_da_barra() {
     assert_eq!(pack.inventory_icon("graveto"),pack.item_icon("graveto"));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn inventario_assa_o_modelo_local_herdado_e_mantem_o_icone_da_barra() {
+    let dir = temp_dir("modelo-inventario");
+    let jar = dir.join("modelos-locais.jar");
+    let model = |s: &str| s.as_bytes().to_vec();
+    let panel = ("assets/minecraft/textures/gui/container/inventory.png",0,solid_png(256,256,[100;4]));
+    let log = ("assets/minecraft/textures/block/oak_log.png",0,solid_png(16,16,[233,80,25,255]));
+    let top = ("assets/minecraft/textures/block/oak_log_top.png",0,
+        encode_png_rgba(16,16,|x,y| [40+x as u8,115+y as u8,200,255], &[0]));
+    let sources = [
+        panel,log,top,
+        ("assets/minecraft/models/item/oak_log.json",0,model(r#"{"parent":"minecraft:block/oak_log"}"#)),
+        ("assets/minecraft/models/block/oak_log.json",0,model(
+            r##"{"parent":"block/test_column","textures":{"side":"minecraft:block/oak_log","end":"minecraft:block/oak_log_top"}}"##)),
+        ("assets/minecraft/models/block/test_column.json",0,model(r##"
+            {"parent":"block/test_gui","textures":{"bark":"#side","cap":"#end"},
+             "elements":[{"from":[3,0,3],"to":[13,16,13],"shade":false,"faces":{
+               "north":{"texture":"#bark"},"south":{"texture":"#bark"},
+               "east":{"texture":"#bark"},"west":{"texture":"#bark"},
+               "up":{"texture":"#cap","uv":[3,4,13,13],"rotation":90}
+             }}]}
+        "##)),
+        ("assets/minecraft/models/block/test_gui.json",0,model(
+            r#"{"display":{"gui":{"rotation":[30,225,0],"translation":[0,1,0],"scale":[0.625,0.625,0.625]}}}"#)),
+        ("assets/minecraft/models/item/oak_fence.json",0,model(r#"{"parent":"block/../../nope"}"#)),
+    ];
+    std::fs::write(&jar,encode_zip(&sources)).unwrap();
+    let pack = load_from_path(&jar).unwrap();
+    assert_eq!(pack.report.inventory_models_loaded,1);
+    let sprite = pack.inventory_model_sprite("tronco").unwrap();
+    assert_eq!((sprite.width,sprite.height),(32,32));
+    assert!(sprite.rects.iter().any(|r| r.color == [233,80,25,255]));
+    let caps: Vec<_> = sprite.rects.iter().filter(|r| r.color[2] == 200).collect();
+    assert!(!caps.is_empty());
+    assert!(caps.iter().all(|r| (43..53).contains(&r.color[0]) && (119..128).contains(&r.color[1])));
+    assert!(sprite.rects.iter().map(|r|r.xyxy[2]-r.xyxy[0]).max().unwrap() < 20);
+    assert_eq!(pack.item_icon("tronco").unwrap().width,16);
+    assert!(pack.inventory_model_sprite("cerca de carvalho").is_none());
+    let without_models = dir.join("somente_png.jar");
+    std::fs::write(&without_models,encode_zip(&sources[..3])).unwrap();
+    let texture_only = load_from_path(&without_models).unwrap();
+    assert_eq!(texture_only.item_icon("tronco"),pack.item_icon("tronco"));
+    assert!(texture_only.inventory_model_sprite("tronco").is_none());
+    std::fs::remove_dir_all(dir).unwrap();
+}

@@ -36,6 +36,9 @@
 //! código próprio, para compilar igual no cross Windows/mingw e não
 //! depender de baixar crate nova.
 
+#[path = "texpack_inventory_models.rs"]
+mod inventory_models;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -902,7 +905,9 @@ fn index_zip(bytes: Vec<u8>) -> Result<Source, String> {
         pos = name_start + name_len + extra_len + comment_len;
         let json_font = matches!(name.as_str(),
             "assets/minecraft/font/default.json" | "assets/minecraft/font/include/default.json");
-        if name.ends_with('/') || !(json_font || name.to_ascii_lowercase().ends_with(".png")) {
+        let json_model = (name.starts_with("assets/minecraft/models/item/")
+            || name.starts_with("assets/minecraft/models/block/")) && name.ends_with(".json");
+        if name.ends_with('/') || !(json_font || json_model || name.to_ascii_lowercase().ends_with(".png")) {
             continue; // a arte e os metadados da fonte são lidos localmente
         }
         // Cabeçalho local: o dado começa depois de nome+extra locais
@@ -1991,6 +1996,7 @@ pub struct PackReport {
     pub tiles_mapped: usize,
     pub tiles_missing: Vec<String>,
     pub items_loaded: usize,
+    pub inventory_models_loaded: usize,
     pub items_mapped: usize,
     pub hud_loaded: Vec<&'static str>,
     pub sheets_loaded: usize,
@@ -2006,6 +2012,7 @@ pub struct TexturePack {
     tiles: HashMap<u16, Image>,
     item_icons: HashMap<&'static str, Image>,
     inventory_cubes: HashMap<&'static str, Image>,
+    inventory_models: HashMap<&'static str, HudSpriteMesh>,
     hud: HudSprites,
     sheets: HashMap<crate::mob_model::EntitySheet, Image>,
 }
@@ -2020,6 +2027,10 @@ impl TexturePack {
     }
 
     /// Projeção dos cubos somente no inventário pessoal; não altera a barra.
+    pub fn inventory_model_sprite(&self, name: &str) -> Option<&HudSpriteMesh> {
+        self.inventory_models.get(name)
+    }
+
     pub fn inventory_icon(&self, name: &str) -> Option<&Image> {
         self.inventory_cubes.get(name).or_else(|| self.item_icons.get(name))
     }
@@ -2668,6 +2679,13 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
 
     let hud = load_hud_sprites(&source, &mut report.warnings);
     report.hud_loaded = hud.loaded_names();
+    let inventory_models = if hud.inventory_panel.is_some() {
+        inventory_models::bake(&source)
+    } else {
+        HashMap::new()
+    };
+    report.inventory_models_loaded = inventory_models.len();
+
     let sheets = load_sheets(&source, &mut report.warnings);
     report.sheets_loaded = sheets.len();
     report.sheets_mapped = crate::mob_model::ENTITY_SHEET_COUNT as usize;
@@ -2676,7 +2694,7 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
     report.warnings.dedup();
     report.warnings.truncate(8);
 
-    Ok(TexturePack { report, tiles, item_icons, inventory_cubes, hud, sheets })
+    Ok(TexturePack { report, tiles, item_icons, inventory_cubes, inventory_models, hud, sheets })
 }
 
 static GLOBAL: OnceLock<Option<TexturePack>> = OnceLock::new();
