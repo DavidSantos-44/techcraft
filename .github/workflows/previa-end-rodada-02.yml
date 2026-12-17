@@ -1,0 +1,72 @@
+name: 'TechCraft: rodada 02 do End'
+on:
+  push:
+    branches: ['dot/previa-end-rodada-02']
+    paths: ['.github/workflows/previa-end-rodada-02.yml']
+permissions:
+  contents: read
+env:
+  INPUT: '3ff21ce3dcb25bcac1b7cc249b70d22d1706069e'
+  TECHCRAFT_UPDATE_URL: "off"
+jobs:
+  previa:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.INPUT }}
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Testar a cena final pela entrada real
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio --lib dot_prev_end_consolidado
+      - name: Compilar o jogo
+        working-directory: jogo
+        run: cargo +stable build --locked --release --features render,audio
+      - name: Gerar a cena e verificar o save
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD).Trim() -cne $env:INPUT) { throw 'Fonte diferente.' }
+          cargo +stable run --locked --release --example dot_qa_end_rodada -- (Join-Path $env:RUNNER_TEMP 'techcraft-qa-rodada-02')
+      - name: Preparar prévia offline
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'techcraft-previa'
+          $qa = Join-Path $env:RUNNER_TEMP 'techcraft-qa-rodada-02'
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          $exe = "techcraft-end-$($env:INPUT.Substring(0,7)).exe"
+          Copy-Item -LiteralPath 'jogo/target/release/jogo-voxel-david.exe' -Destination (Join-Path $dir $exe)
+          Copy-Item -LiteralPath (Join-Path $qa 'mundos') -Destination (Join-Path $dir 'mundos-qa') -Recurse
+          Copy-Item -LiteralPath (Join-Path $qa 'LEIA-TESTE.txt') -Destination $dir
+          'off' | Set-Content -Encoding ascii (Join-Path $dir 'atualizador.txt')
+          @(
+            '@echo off'
+            'cd /d "%~dp0"'
+            'set "TECHCRAFT_UPDATE_URL=off"'
+            'if not exist "Teste-End-Rodada-02" mkdir "Teste-End-Rodada-02"'
+            ('copy /y "{0}" "Teste-End-Rodada-02\{0}" >nul || exit /b 1' -f $exe)
+            'copy /y "atualizador.txt" "Teste-End-Rodada-02\atualizador.txt" >nul || exit /b 1'
+            'if not exist "Teste-End-Rodada-02\mundos" (xcopy /e /i /q "mundos-qa" "Teste-End-Rodada-02\mundos" >nul || exit /b 1)'
+            'cd /d "%~dp0Teste-End-Rodada-02"'
+            ('".\{0}"' -f $exe)
+            'if errorlevel 1 pause'
+          ) | Set-Content -Encoding ascii (Join-Path $dir 'Iniciar-End-Rodada-02.cmd')
+          [ordered]@{
+            fonte = $env:INPUT
+            sha256 = (Get-FileHash -LiteralPath (Join-Path $dir $exe) -Algorithm SHA256).Hash.ToLowerInvariant()
+            atualizador = 'off'
+            mundo = 'QA Sopro da bola aérea / QA Sopro no pouso / QA Travessia do End'
+          } | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $dir 'previa-manifesto.json')
+      - uses: actions/upload-artifact@v4
+        with:
+          name: techcraft-previa-end-rodada-02-${{ env.INPUT }}
+          path: ${{ runner.temp }}/techcraft-previa/
+          retention-days: 7
+          if-no-files-found: error
