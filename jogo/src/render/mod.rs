@@ -174,6 +174,7 @@ mod horses_ui;
 mod campfires_ui;
 mod cod_ui;
 mod snapshot_probe;
+mod terrain_probe;
 use shell_ui::{LoadingState, PendingAction, ShellScreen};
 
 const SEED: u64 = 20261212;
@@ -755,8 +756,14 @@ impl Gfx {
         // abertura, antes do primeiro frame (log de cobertura no
         // jogo.log). Sem arquivo, tudo próprio.
         let _ = crate::vanilla_data::global();
+        let qa_atlas = terrain_probe::Mode::from_env().map(|_| Instant::now());
         let mut atlas_data = crate::texture::generate_atlas();
+        let qa_apply = qa_atlas.map(|start| (start.elapsed(), Instant::now()));
         let pack_tiles = crate::texpack::apply_to_atlas(&mut atlas_data);
+        if let Some((generated, applied)) = qa_apply {
+            crate::diag::info(&format!("Atlas QA: gerar {:.2} ms / aplicar {:.2} ms / {} bytes na base (nao e tempo de frame)",
+                generated.as_secs_f64()*1000., applied.elapsed().as_secs_f64()*1000., atlas_data.len()));
+        }
         if pack_tiles > 0 {
             crate::diag::info(&format!(
                 "atlas: {pack_tiles} tiles do pacote externo (resto procedural)"
@@ -1849,6 +1856,7 @@ struct App {
     snapshot_legacy: bool,
     relight_legacy_mesh: bool,
     snapshot_probe: Option<Box<snapshot_probe::Probe>>,
+    terrain_probe: Option<Box<terrain_probe::Probe>>,
     orbs: Vec<XpOrb>,
     stone_plates: crate::pressure_plate::StonePlates,
     stone_plate_acc: f32,
@@ -2112,6 +2120,7 @@ impl App {
             cod: crate::cod::CodFleet::default(),
             snapshot_legacy: std::env::var("TECHCRAFT_SNAPSHOT_ANTIGO").as_deref() == Ok("1"),
             relight_legacy_mesh: std::env::var("TECHCRAFT_MALHA_LUZ_ANTIGA").as_deref() == Ok("1"),
+            terrain_probe: terrain_probe::Mode::from_env().map(|mode| Box::new(terrain_probe::Probe::new(mode))),
             snapshot_probe: (std::env::var("TECHCRAFT_MEDIR_SNAPSHOT").as_deref() == Ok("1")).then(|| {
                 let light = match std::env::var("TECHCRAFT_MALHA_LUZ_ANTIGA").as_deref() {
                     Ok("1") => Some(true), Ok("0") => Some(false), _ => None,
@@ -10014,11 +10023,35 @@ impl ApplicationHandler for App {
         if self.gfx.is_some() || self.startup_error.is_some() {
             return;
         }
+        let qa = terrain_probe::Mode::from_env();
+        let mut qa_entry = None;
+        if qa.is_some() {
+            self.refresh_worlds();
+            let entry = self.worlds.iter().find(|w| w.name == terrain_probe::WORLD
+                && w.seed == Some(terrain_probe::SEED)).cloned();
+            let pack_start = Instant::now();
+            let valid = crate::texpack::global().is_some_and(|pack| {
+                use crate::texture as t;
+                [t::TILE_STONE,t::TILE_DIRT,t::TILE_GRASS_TOP,t::TILE_GRASS_SIDE,
+                 t::TILE_SAND,t::TILE_GRAVEL,t::TILE_LOG_SIDE,t::TILE_LEAVES,t::TILE_WATER]
+                    .into_iter().all(|tile|pack.tile(tile).is_some())
+            });
+            crate::diag::info(&format!("Pacote Java: {:.2} ms para obter e validar (fora da medicao de quadros)",
+                pack_start.elapsed().as_secs_f64()*1000.));
+            if !valid || entry.is_none() {
+                self.startup_error = Some("Bancada incompleta: faltou o mundo isolado ou os materiais do JAR de referência.".into());
+                event_loop.exit();
+                return;
+            }
+            qa_entry = entry;
+            self.settings = Settings::default();
+            self.apply_settings(false);
+        }
         crate::diag::set_stage("janela: criando janela 1280x720");
         // Tela cheia persistida ja nasce aplicada (borderless no
         // monitor atual); F11/linha TELA CHEIA alternam depois.
         let mut attributes = Window::default_attributes()
-            .with_title(GAME_TITLE)
+            .with_title(qa.map_or(GAME_TITLE, |mode| mode.label()))
             .with_inner_size(LogicalSize::new(1280, 720));
         if self.settings.fullscreen {
             attributes = attributes.with_fullscreen(Some(Fullscreen::Borderless(None)));
@@ -10057,6 +10090,9 @@ impl ApplicationHandler for App {
         // A janela nasceu no estado das configuracoes: nada a
         // reaplicar ate o jogador alternar (F11 ou configuracoes).
         self.fullscreen_applied = Some(self.settings.fullscreen);
+        if let Some(entry) = qa_entry {
+            self.start_loading("Preparando a mesma cena de terreno", shell_ui::PendingAction::Open(entry));
+        }
         if let Some(gfx) = &self.gfx {
             gfx.window.request_redraw();
         }
@@ -10497,6 +10533,7 @@ impl ApplicationHandler for App {
                 let t_update = Instant::now();
                 if self.screen == ShellScreen::Playing {
                     self.update(dt);
+                    if self.terrain_probe.is_some() { self.day.time_of_day = 0.32; }
                 } else if self.in_title_background() {
                     self.day.advance(dt.min(0.1) * 0.25);
                     self.audio.set_rain(0.0);
@@ -11370,6 +11407,26 @@ impl ApplicationHandler for App {
                     let cpu_draw_ms = t_draw.elapsed().as_secs_f32() * 1000.0;
                     self.cpu_stages
                         .record(cpu_update_ms, cpu_stream_ms, cpu_hud_ms, cpu_draw_ms);
+                    if self.terrain_probe.as_ref().is_some_and(|probe|probe.pending()) {
+                        if let Some(gfx) = &self.gfx {
+                            let stamp = terrain_probe::Stamp::capture(self,&self.last_draw,(gfx.config.width,gfx.config.height));
+                            let ready = self.screen == ShellScreen::Playing && self.grabbed && !self.ui_open
+                                && self.settings.preset == GraphicsPreset::Bonito && self.settings.radius == 6
+                                && self.streamer.pending_count() == 0 && self.generation.in_flight() == 0
+                                && self.mesh_queue.is_empty() && self.mesh_ready.is_empty()
+                                && self.meshing.in_flight() == 0 && self.last_draw.quads_drawn > 0;
+                            if let Some(summary) = self.terrain_probe.as_mut().unwrap().record(stamp,ready,dt*1000.,cpu_draw_ms) {
+                                match std::fs::write("resultado-atlas.txt", &summary) {
+                                    Ok(()) => gfx.window.set_title("Medicao pronta: resultado-atlas.txt"),
+                                    Err(err) => {
+                                        crate::diag::error(&format!("resultado-atlas.txt: {err}"));
+                                        gfx.window.set_title("Falha ao gravar resultado-atlas.txt");
+                                    }
+                                }
+                                crate::diag::info(&summary);
+                            }
+                        }
+                    }
                     // Carregamento: a tela já desenhou; agora executa
                     // abrir/criar mundo (ou volta da dimensão).
                     self.shell_after_draw();
