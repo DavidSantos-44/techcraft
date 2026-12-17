@@ -1,5 +1,5 @@
-//! Navegação de diagnóstico; usa a caixa de jogador e a colisão de blocos
-//! do jogo, mas não simula combate nem controles visuais.
+//! Caminho discreto seguido de replay com Player::update. Não aciona
+//! câmera, render, ataques, mob ou periférico; usa a física real a 40 Hz.
 use jogo_voxel::math::{Aabb, IVec3, Vec3};
 use jogo_voxel::physics::{PLAYER_HALF_WIDTH, PLAYER_HEIGHT};
 use jogo_voxel::world::World;
@@ -52,11 +52,11 @@ impl Walker<'_> {
     }
 }
 
-pub fn walk(world: &World, entry: IVec3, target: IVec3) -> Option<usize> {
+pub fn walk(world: &World, entry: IVec3, target: IVec3) -> Option<Vec<Vec3>> {
     let point = |p: IVec3| [p.x * 4 + 2, p.y * 4, p.z * 4 + 2];
     let from = point(entry);
     let goal = point(target);
-    let mut d = HashMap::from([(from, 0)]);
+    let mut d = HashMap::from([(from, from)]);
     let mut todo = VecDeque::from([from]);
     let mut w = Walker {
         world,
@@ -66,9 +66,16 @@ pub fn walk(world: &World, entry: IVec3, target: IVec3) -> Option<usize> {
         return None;
     }
     while let Some(p) = todo.pop_front() {
-        let dist = d[&p];
         if p == goal {
-            return Some(dist);
+            let mut path = Vec::new();
+            let mut at = p;
+            while at != from {
+                let [x, y, z] = at.map(|n| n as f32 * 0.25);
+                path.push(Vec3::new(x, y, z));
+                at = d[&at];
+            }
+            path.reverse();
+            return Some(path);
         }
         if d.len() > 190_000 {
             return None;
@@ -92,10 +99,42 @@ pub fn walk(world: &World, entry: IVec3, target: IVec3) -> Option<usize> {
                 if dy < 0 && !(n[1] + 1..=p[1]).all(|y| w.clear([n[0], y, n[2]])) {
                     continue;
                 }
-                d.insert(n, dist + 1);
+                d.insert(n, p);
                 todo.push_back(n);
             }
         }
     }
     None
+}
+
+pub fn replay(world: &World, start: IVec3, path: &[Vec3]) -> Result<usize, String> {
+    let mut p = jogo_voxel::physics::Player::new(Vec3::new(
+        start.x as f32 + 0.5,
+        start.y as f32,
+        start.z as f32 + 0.5,
+    ));
+    let mut ticks = 0;
+    p.update(world, Vec3::ZERO, false, false, 0.025);
+    for (i, &target) in path.iter().enumerate() {
+        let jump_at_first = target.y - p.pos.y > 0.60;
+        let success = (0..48).any(|_| {
+            let v = target - p.pos;
+            if (v.x * v.x + v.z * v.z) < 0.025 * 0.025 && v.y.abs() < 0.18 && p.on_ground {
+                return true;
+            }
+            let direction = Vec3::new(v.x, 0.0, v.z) * 8.0;
+            let jump = jump_at_first && p.on_ground && v.y > 0.55;
+            p.update(world, direction, jump, false, 0.025);
+            ticks += 1;
+            false
+        });
+        if !success {
+            return Err(format!(
+                "ponto {i} / {}, real {:?}, alvo {target:?}",
+                path.len(),
+                p.pos
+            ));
+        }
+    }
+    Ok(ticks)
 }

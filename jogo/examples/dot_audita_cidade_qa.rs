@@ -21,7 +21,12 @@ fn main() {
         let goal = m.iter().find(|(_, n)| *n == "Elytra").unwrap().0 + IVec3::new(0, -1, 0);
         let route = walk::walk(&world, start, goal)
             .unwrap_or_else(|| panic!("seed {seed}: rota sala→porão não encontrada"));
-        println!("seed {seed}: rota sala→porão {route} passos de grade, {start:?} → {goal:?}");
+        let ticks = walk::replay(&world, start, &route)
+            .unwrap_or_else(|e| panic!("seed {seed}: replay de física: {e}"));
+        println!(
+            "seed {seed}: rota {} passos; física {ticks} ticks a 40 Hz",
+            route.len()
+        );
         for &(p, n) in &m {
             let block = world.get_block(p);
             if n == "Elytra" {
