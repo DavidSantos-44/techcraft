@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use super::{texture_rel, HudSpriteMesh, Image, ItemIconSpec, Source, ITEM_ICON_SPECS};
 use crate::math::Vec3;
-use crate::vanilla_data::{parse_json, Json};
+use crate::vanilla_data::{parse_json, Json, NAME_MAP};
 use crate::vanilla_model::{inventory_geometry, rotate_axis};
 
 fn minecraft_reference(raw: &str) -> Option<&str> {
@@ -43,6 +43,25 @@ fn item_id(spec: &ItemIconSpec) -> Option<&str> {
     })
 }
 
+fn item_reference(source: &Source, id: &str) -> Option<String> {
+    let id = minecraft_reference(id)?;
+    if let Some(data) = source.read(&format!("assets/minecraft/items/{id}.json")) {
+        if data.len() > 128*1024 { return None; }
+        let json = parse_json(&data).ok()?;
+        let model = json.get("model")?;
+        if !matches!(model.get("type").and_then(Json::as_str),
+            Some("minecraft:model" | "model"))
+        { return None; }
+        return Some(minecraft_reference(model.get("model")?.as_str()?)?.to_owned());
+    }
+    Some(format!("item/{id}"))
+}
+
+pub(super) struct InventoryModelSprite {
+    pub(super) inventory: HudSpriteMesh,
+    pub(super) dense_grid: Option<HudSpriteMesh>,
+}
+
 fn read_model_chain(
     source: &Source, reference: &str, cache: &mut HashMap<String, Json>,
     missing: &mut HashSet<String>,
@@ -70,13 +89,12 @@ fn read_model_chain(
 fn render(
     source: &Source, cache: &HashMap<String, Json>, reference: &str, tint: Option<[u8;3]>,
     images: &mut HashMap<String, Image>,
-) -> Option<HudSpriteMesh> {
+) -> Option<InventoryModelSprite> {
     let mut material_names = Vec::<String>::new();
     let (quads, [rotation, translation, scale]) = inventory_geometry(cache, reference, |raw| {
         let path = minecraft_reference(raw)?;
         if !images.contains_key(path) {
             let img = source.read_image(&texture_rel(path)).ok()?.first_frame();
-            if img.rgba.chunks_exact(4).any(|p| p[3] != 0 && p[3] != 255) { return None; }
             images.insert(path.into(), img);
         }
         Some(match material_names.iter().position(|n| n == path) {
@@ -101,6 +119,10 @@ fn render(
     };
     let mut rgba = vec![0;SIZE*SIZE*4];
     let mut depth = [f32::NEG_INFINITY; SIZE*SIZE];
+    let translucent = material_names.iter().any(|k| {
+        images.get(k).is_some_and(|img| img.rgba.chunks_exact(4).any(|p| p[3]>0 && p[3]<255))
+    });
+    let mut fragments = translucent.then(|| vec![Vec::<(f32,[u8;4])>::new();SIZE*SIZE]);
     let light_a = Vec3::new(0.2,1.,-0.7).normalized();
     let light_b = Vec3::new(-0.2,1.,0.7).normalized();
     for quad in quads {
@@ -126,7 +148,7 @@ fn render(
                 if !(-0.00001..=1.00001).contains(&u) || !(-0.00001..=1.00001).contains(&v) { continue; }
                 let z = a[2]+u*(b[2]-a[2])+v*(c[2]-a[2]);
                 let index = y*SIZE+x;
-                if z < depth[index]-0.000001 { continue; }
+                if !translucent && z < depth[index]-0.000001 { continue; }
                 let uv: [f32;2] = std::array::from_fn(|i| {
                     let uv = quad.uv;
                     (uv[0][i]+u*(uv[1][i]-uv[0][i])+v*(uv[3][i]-uv[0][i])).clamp(0.,0.999_999)
@@ -134,35 +156,86 @@ fn render(
                 let color = material.pixel((uv[0]*material.width as f32) as u32,(uv[1]*material.height as f32) as u32);
                 if color[3] == 0 { continue; }
                 let t = if quad.tinted { tint.unwrap_or([255;3]) } else { [255;3] };
-                depth[index] = z;
+                let mut shaded = color;
                 for c in 0..3 {
-                    rgba[index*4+c] = (color[c] as f32*light*(t[c] as f32/255.)).round() as u8;
+                    shaded[c] = (color[c] as f32*light*(t[c] as f32/255.)).round() as u8;
                 }
-                rgba[index*4+3] = color[3];
+                if let Some(lists) = &mut fragments {
+                    let list = &mut lists[index];
+                    if let Some(last) = list.iter_mut().find(|(d,_)| (*d-z).abs()<0.000001) {
+                        *last = (z,shaded);
+                    } else if list.len() < 16 {
+                        list.push((z,shaded));
+                    } else {
+                        return None; // unlikely unsupported complex translucent model
+                    }
+                } else {
+                    depth[index] = z;
+                    rgba[index*4..index*4+4].copy_from_slice(&shaded);
+                }
+            }
+        }
+    }
+    if let Some(lists) = &mut fragments {
+        for (i,list) in lists.iter_mut().enumerate() {
+            list.sort_by(|a,b| a.0.total_cmp(&b.0));
+            let mut acc = [0f32;4];
+            for &(_,color) in list.iter() {
+                let a = f32::from(color[3])/255.;
+                for c in 0..3 { acc[c] = f32::from(color[c])*a+acc[c]*(1.-a); }
+                acc[3] = a+acc[3]*(1.-a);
+            }
+            if acc[3] > 0. {
+                for c in 0..3 { rgba[i*4+c] = (acc[c]/acc[3]).round() as u8; }
+                rgba[i*4+3] = (255.*acc[3]).round() as u8;
             }
         }
     }
     let image = Image { width:SIZE as u32,height:SIZE as u32,rgba };
     let baked = HudSpriteMesh::bake(&image);
     if baked.rects.is_empty() { return None; }
-    // Bound worst-case HUD geometry even with all slots occupied.
-    Some(if baked.rects.len() <= 700 { baked } else {
+    // The creative screen can draw 81 occupied cells at once. Keep
+    // 32px for ordinary models; use a separately cached 20px image
+    // only for the rare dense sprites in that screen.
+    let dense_grid = (baked.rects.len()>400).then(|| HudSpriteMesh::bake(&image.scaled_nearest(20,20)));
+    let inventory = if baked.rects.len() <= 700 { baked } else {
         HudSpriteMesh::bake(&image.scaled_nearest(24,24))
-    })
+    };
+    Some(InventoryModelSprite { inventory,dense_grid })
 }
 
-pub(super) fn bake(source: &Source) -> HashMap<&'static str, HudSpriteMesh> {
+pub(super) struct InventoryBake {
+    pub(super) icons: HashMap<&'static str, InventoryModelSprite>,
+    pub(super) missing: Vec<&'static str>,
+}
+
+pub(super) fn bake(source: &Source) -> InventoryBake {
     let mut models = HashMap::new();
     let mut missing = HashSet::new();
     let mut images = HashMap::new();
-    let mut result = HashMap::new();
-    for spec in ITEM_ICON_SPECS {
-        let Some(id) = item_id(spec) else { continue; };
-        let reference = format!("item/{id}");
-        if read_model_chain(source,&reference,&mut models,&mut missing).is_none() { continue; }
-        if let Some(icon) = render(source,&models,&reference,spec.tint,&mut images) {
-            result.insert(spec.name,icon);
+    let mut result = InventoryBake { icons:HashMap::new(),missing:Vec::new() };
+    let registry = crate::item::ItemRegistry::new();
+    let specs: HashMap<_,_> = ITEM_ICON_SPECS.iter().map(|spec|(spec.name,spec)).collect();
+    for id in registry.ids() {
+        let Some(def) = registry.get(id) else { continue; };
+        if def.places.is_none() { continue; }
+        let spec = specs.get(def.name).copied();
+        let from_spec = spec.and_then(item_id);
+        let from_map = NAME_MAP.iter().find(|(n,_)| *n == def.name).into_iter()
+            .flat_map(|(_,keys)| keys.iter().filter_map(|key| key.strip_prefix("block.minecraft.")));
+        let ids = from_spec.into_iter().chain(from_map);
+        let mut tried = false;
+        let mut seen = HashSet::new();
+        for name in ids.filter(|name| seen.insert(*name)) {
+            tried = true;
+            let Some(reference) = item_reference(source,name) else { continue; };
+            if read_model_chain(source,&reference,&mut models,&mut missing).is_none() { continue; }
+            if let Some(icon) = render(source,&models,&reference,spec.and_then(|s| s.tint),&mut images) {
+                result.icons.insert(def.name,icon);
+                break;
+            }
         }
+        if tried && !result.icons.contains_key(def.name) { result.missing.push(def.name); }
     }
     result
 }

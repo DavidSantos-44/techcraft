@@ -906,7 +906,8 @@ fn index_zip(bytes: Vec<u8>) -> Result<Source, String> {
         let json_font = matches!(name.as_str(),
             "assets/minecraft/font/default.json" | "assets/minecraft/font/include/default.json");
         let json_model = (name.starts_with("assets/minecraft/models/item/")
-            || name.starts_with("assets/minecraft/models/block/")) && name.ends_with(".json");
+            || name.starts_with("assets/minecraft/models/block/")
+            || name.starts_with("assets/minecraft/items/")) && name.ends_with(".json");
         if name.ends_with('/') || !(json_font || json_model || name.to_ascii_lowercase().ends_with(".png")) {
             continue; // a arte e os metadados da fonte são lidos localmente
         }
@@ -1997,6 +1998,7 @@ pub struct PackReport {
     pub tiles_missing: Vec<String>,
     pub items_loaded: usize,
     pub inventory_models_loaded: usize,
+    pub inventory_models_missing: Vec<&'static str>,
     pub items_mapped: usize,
     pub hud_loaded: Vec<&'static str>,
     pub sheets_loaded: usize,
@@ -2012,7 +2014,7 @@ pub struct TexturePack {
     tiles: HashMap<u16, Image>,
     item_icons: HashMap<&'static str, Image>,
     inventory_cubes: HashMap<&'static str, Image>,
-    inventory_models: HashMap<&'static str, HudSpriteMesh>,
+    inventory_models: HashMap<&'static str, inventory_models::InventoryModelSprite>,
     hud: HudSprites,
     sheets: HashMap<crate::mob_model::EntitySheet, Image>,
 }
@@ -2028,7 +2030,12 @@ impl TexturePack {
 
     /// Projeção dos cubos somente no inventário pessoal; não altera a barra.
     pub fn inventory_model_sprite(&self, name: &str) -> Option<&HudSpriteMesh> {
-        self.inventory_models.get(name)
+        self.inventory_models.get(name).map(|m| &m.inventory)
+    }
+
+    /// Same local Java model, with a bounded cached mesh for dense catalogs.
+    pub fn creative_model_sprite(&self, name: &str) -> Option<&HudSpriteMesh> {
+        self.inventory_models.get(name).map(|m| m.dense_grid.as_ref().unwrap_or(&m.inventory))
     }
 
     pub fn inventory_icon(&self, name: &str) -> Option<&Image> {
@@ -2680,7 +2687,9 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
     let hud = load_hud_sprites(&source, &mut report.warnings);
     report.hud_loaded = hud.loaded_names();
     let inventory_models = if hud.inventory_panel.is_some() {
-        inventory_models::bake(&source)
+        let bake = inventory_models::bake(&source);
+        report.inventory_models_missing = bake.missing;
+        bake.icons
     } else {
         HashMap::new()
     };
@@ -2720,6 +2729,14 @@ pub fn global() -> Option<&'static TexturePack> {
                         report.sheets_loaded,
                         report.sheets_mapped,
                     ));
+                    if report.inventory_models_loaded != 0 {
+                        crate::diag::info(&format!(
+                            "inventario Java: {} modelos; {} blocos com representacao anterior (ex.: {})",
+                            report.inventory_models_loaded,
+                            report.inventory_models_missing.len(),
+                            report.inventory_models_missing.iter().take(10).copied().collect::<Vec<_>>().join(", "),
+                        ));
+                    }
                     if !report.tiles_missing.is_empty() {
                         let shown: Vec<&str> =
                             report.tiles_missing.iter().take(12).map(|s| s.as_str()).collect();

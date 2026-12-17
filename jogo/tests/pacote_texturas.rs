@@ -1196,3 +1196,53 @@ fn inventario_assa_o_modelo_local_herdado_e_mantem_o_icone_da_barra() {
     assert!(texture_only.inventory_model_sprite("tronco").is_none());
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn catalogo_criativo_desenha_purpur_e_vidro_locais_sem_substituir_barra() {
+    use jogo_voxel::hud::{build_creative_ui_with_pack, creative_layout, SlotView};
+    let dir = temp_dir("criativo-modelo");
+    let jar = dir.join("pack-criativo.jar");
+    let bytes = |s: &str| s.as_bytes().to_vec();
+    let panel = ("assets/minecraft/textures/gui/container/inventory.png",0,solid_png(256,256,[100;4]));
+    let shade = [13,77,219,255];
+    let glass = [211,38,207,105];
+    let cube = r##"{"display":{"gui":{"rotation":[30,225,0],"scale":[0.625,0.625,0.625]}},
+        "elements":[{"from":[0,0,0],"to":[16,16,16],"shade":false,
+        "faces":{"north":{"texture":"#all"},"east":{"texture":"#all"},"up":{"texture":"#all"}}}]}"##;
+    let sources = [
+        panel,
+        ("assets/minecraft/textures/block/purpur_block.png",0,solid_png(16,16,shade)),
+        ("assets/minecraft/textures/block/magenta_stained_glass.png",0,solid_png(16,16,glass)),
+        ("assets/minecraft/items/purpur_block.json",0,bytes(
+            r#"{"model":{"type":"minecraft:model","model":"minecraft:block/purpur_block"}}"#)),
+        ("assets/minecraft/models/item/magenta_stained_glass.json",0,bytes(
+            r#"{"parent":"minecraft:block/magenta_stained_glass"}"#)),
+        ("assets/minecraft/models/block/purpur_block.json",0,bytes(
+            r#"{"parent":"block/test_cube","textures":{"all":"block/purpur_block"}}"#)),
+        ("assets/minecraft/models/block/magenta_stained_glass.json",0,bytes(
+            r#"{"parent":"block/test_cube","textures":{"all":"block/magenta_stained_glass"}}"#)),
+        ("assets/minecraft/models/block/test_cube.json",0,bytes(cube)),
+    ];
+    std::fs::write(&jar,encode_zip(&sources)).unwrap();
+    let pack = load_from_path(&jar).unwrap();
+    assert_eq!(pack.report.inventory_models_loaded,2);
+    assert!(pack.report.inventory_models_missing.contains(&"cama"));
+    assert!(pack.creative_model_sprite("vidro magenta").unwrap().rects.iter().any(|r| r.color == glass));
+    assert!(pack.item_icon("bloco de purpur").is_none());
+    let aspect = 16./9.;
+    let layout = creative_layout(aspect);
+    let purpur = SlotView { name:Some("bloco de purpur"), count:64, color:Some([0.3,0.5,0.4,1.]),
+        ..SlotView::default() };
+    let catalog = [purpur;45];
+    let inventory = [purpur;36];
+    let vertices = build_creative_ui_with_pack(aspect,&layout,&catalog,&inventory,Some(purpur),
+        (0.9,0.9),"",false,0,1,None,Some(&pack));
+    let color = shade.map(|v| v as f32/255.);
+    let has_model = |rect: (f32,f32,f32,f32)| vertices.iter().any(|v| v.color == color
+        && v.position[0]>rect.0 && v.position[0]<rect.2 && v.position[1]>rect.1 && v.position[1]<rect.3);
+    assert!(has_model(layout.catalog[0]));
+    assert!(has_model(layout.inventory[0]));
+    assert!(has_model((0.86,0.84,0.94,0.96)));
+    assert!(vertices.len()<262144);
+    std::fs::remove_dir_all(dir).unwrap();
+}

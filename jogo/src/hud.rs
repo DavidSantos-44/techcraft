@@ -3353,6 +3353,22 @@ pub fn creative_hit_test(layout: &CreativeLayout, mouse_ndc: (f32, f32)) -> Opti
 /// nome do item sob o mouse (oficial quando houver) ou ajuda,
 /// página atual, inventário inteiro e pilha do cursor.
 #[allow(clippy::too_many_arguments)]
+fn push_creative_slot(v: &mut Vec<HudVertex>, rect: Rect, view: SlotView, aspect: f32,
+    pack: Option<&crate::texpack::TexturePack>)
+{
+    if let Some(model) = pack.and_then(|p| view.name.and_then(|n| p.creative_model_sprite(n))) {
+        let frame = if view.enchanted { SlotFrame::Enchanted } else { SlotFrame::Normal };
+        push_slot_frame(v,rect,aspect,frame,false,0.);
+        let dx = (rect.2-rect.0)*0.055;
+        let dy = (rect.3-rect.1)*0.055;
+        push_baked_hud_sprite(v,(rect.0+dx,rect.1+dy,rect.2-dx,rect.3-dy),model);
+        push_number(v,view.count,rect.2-0.006/aspect,rect.1+0.006,
+            0.0075,aspect,[1.,1.,1.,0.98]);
+    } else {
+        push_slot(v,rect,view,aspect,false);
+    }
+}
+
 pub fn build_creative_ui(
     aspect: f32,
     layout: &CreativeLayout,
@@ -3365,6 +3381,18 @@ pub fn build_creative_ui(
     page: usize,
     pages: usize,
     hover_name: Option<&str>,
+) -> Vec<HudVertex> {
+    build_creative_ui_with_pack(aspect, layout, catalog_page, inventory, cursor, mouse_ndc,
+        search, search_focused, page, pages, hover_name, crate::texpack::global())
+}
+
+/// Explicit resource pack path for the catalog renderer and its regression tests.
+#[allow(clippy::too_many_arguments)]
+pub fn build_creative_ui_with_pack(
+    aspect: f32, layout: &CreativeLayout, catalog_page: &[SlotView],
+    inventory: &[SlotView;36], cursor: Option<SlotView>, mouse_ndc: (f32,f32),
+    search: &str, search_focused: bool, page: usize, pages: usize,
+    hover_name: Option<&str>, pack: Option<&crate::texpack::TexturePack>,
 ) -> Vec<HudVertex> {
     let aspect = aspect.max(0.1);
     let mut v = Vec::with_capacity(8192);
@@ -3434,7 +3462,7 @@ pub fn build_creative_ui(
     // Grade do catálogo da página.
     for (i, rect) in layout.catalog.iter().enumerate() {
         let view = catalog_page.get(i).copied().unwrap_or_default();
-        push_slot(&mut v, *rect, view, aspect, false);
+        push_creative_slot(&mut v, *rect, view, aspect, pack);
     }
 
     // Botões de página + linha do nome/ajuda + página atual.
@@ -3480,9 +3508,18 @@ pub fn build_creative_ui(
 
     // Inventário inteiro embaixo.
     for (i, rect) in layout.inventory.iter().enumerate() {
-        push_slot(&mut v, *rect, inventory[i], aspect, false);
+        push_creative_slot(&mut v, *rect, inventory[i], aspect, pack);
     }
-    push_cursor(&mut v, cursor, mouse_ndc, aspect);
+    let cursor_model = pack.and_then(|p| cursor?.name.and_then(|name| p.creative_model_sprite(name)));
+    if let (Some(model), Some(view)) = (cursor_model,cursor) {
+        let half = 0.0475;
+        let (x,y) = mouse_ndc;
+        let rx = x+half/aspect;
+        push_baked_hud_sprite(&mut v,(x-half/aspect,y-half,rx,y+half),model);
+        push_number(&mut v,view.count,rx,y-half,0.0075,aspect,[1.,1.,1.,0.98]);
+    } else {
+        push_cursor(&mut v, cursor, mouse_ndc, aspect);
+    }
     v
 }
 
