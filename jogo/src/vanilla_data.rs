@@ -441,6 +441,7 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("defumador", &["block.minecraft.smoker"]),
     ("pedra lisa", &["block.minecraft.smooth_stone"]),
     ("bau", &["block.minecraft.chest"]),
+    ("bau do End", &["block.minecraft.ender_chest"]),
     ("la", &["block.minecraft.white_wool"]),
     ("cama", &["block.minecraft.red_bed"]),
     ("porta de madeira", &["block.minecraft.oak_door"]),
@@ -3009,6 +3010,7 @@ pub const OWN_DISPLAY_NAMES: &[(&str, &str)] = &[
     ("correia transportadora", "Correia transportadora"),
     // Fallback acentuado (sem lang do pacote).
     ("bau", "Baú"),
+    ("bau do End", "Baú do End"),
     ("cama", "Cama"),
     ("pao", "Pão"),
     ("maca", "Maçã"),

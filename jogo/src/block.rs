@@ -427,6 +427,10 @@ pub const PURPUR_STAIRS: BlockId = BlockId(518);
 pub const END_ROD: BlockId = BlockId(558);
 // 558..563: seis direções (norte/sul/leste/oeste/cima/baixo).
 pub const MAGENTA_GLASS: BlockId = BlockId(564);
+pub const ENDER_CHEST: BlockId = BlockId(565); // North, East, South, West
+pub fn is_ender_chest(id: BlockId) -> bool {
+    (ENDER_CHEST.0..=ENDER_CHEST.0 + 3).contains(&id.0)
+}
 
 pub fn door_powered(id: BlockId) -> bool {
     (POWERED_DOOR_FIRST.0..=POWERED_DOOR_LAST.0).contains(&id.0)
@@ -1196,6 +1200,9 @@ pub fn shape_boxes(id: BlockId) -> Vec<([f32; 3], [f32; 3])> {
         // Crânio menor que o bloco, apoiado na base.
         return vec![([0.25, 0.0, 0.25], [0.75, 0.5, 0.75])];
     }
+    if is_ender_chest(id) {
+        return vec![([0.0625,0.,0.0625],[0.9375,0.875,0.9375])];
+    }
     if let Some(pose) = crate::storage::chest_pose(id) {
         let (mut min,mut max)=([0.0625,0.0,0.0625],[0.9375,0.875,0.9375]);
         if let Some(d)=crate::storage::chest_mate_offset(pose) {
@@ -1615,6 +1622,7 @@ pub fn is_full_cube(id: BlockId) -> bool {
         | 493..=508 // porta de madeira energizada
         | 515..=516 // lajes purpur
         | 518..=563 // escadas purpur e varas do End
+        | 565..=568 // baú pessoal do End
         | 330..=361 // repetidor
         | 362..=489 // comparador
         | 214..=227 // grama alta, flor, culturas
@@ -2874,7 +2882,13 @@ impl BlockRegistry {
         add(Def {
             alpha: 0.70, ..custom("vidro magenta", [0.70, 0.24, 0.61], tex::TILE_MAGENTA_GLASS, true)
         }.hardness(0.3));
-        debug_assert_eq!(r.defs.len(), MAGENTA_GLASS.0 as usize + 1);
+        for _ in 0..4 {
+            add(Def {
+                emission: 7,
+                ..custom("bau do End", [0.14,0.26,0.27], tex::TILE_ENDER_CHEST_ICON, true)
+            }.hardness(22.5).tool(ToolKind::Pickaxe,1).drop(it::ITEM_OBSIDIAN,8,8));
+        }
+        debug_assert_eq!(r.defs.len(), ENDER_CHEST.0 as usize + 4);
         r
     }
 

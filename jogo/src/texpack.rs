@@ -2060,6 +2060,7 @@ fn sheet_specs() -> Vec<(crate::mob_model::EntitySheet, &'static str, &'static [
         // de entidade, como no vanilla.
         (S::Bed, "entity/bed/red", &[]),
         (S::Chest, "entity/chest/normal", &[]),
+        (S::EnderChest, "entity/chest/ender", &[]),
         (S::EndCrystal, "entity/end_crystal/end_crystal", &[]),
     ]
 }

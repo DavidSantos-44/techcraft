@@ -323,3 +323,18 @@ pub fn detach_chest(world:&mut crate::world::World,pos:IVec3)->Option<IVec3> {
     world.set_block_quiet(other,chest_block(state));
     Some(other)
 }
+
+/// Estoque não mora neste bloco: somente a interação física é local.
+pub fn ender_chest_facing(id: crate::block::BlockId) -> Option<ChestFacing> {
+    if !crate::block::is_ender_chest(id) { return None; }
+    let index = id.0 - crate::block::ENDER_CHEST.0;
+    Some([ChestFacing::North, ChestFacing::East, ChestFacing::South, ChestFacing::West][index as usize])
+}
+pub fn ender_chest_block(facing: ChestFacing) -> crate::block::BlockId {
+    crate::block::BlockId(crate::block::ENDER_CHEST.0 + facing as u16)
+}
+pub fn can_open_ender_chest(world: &crate::world::World, pos: IVec3) -> bool {
+    if !world.is_resident(pos) || !crate::block::is_ender_chest(world.get_block(pos)) { return false; }
+    let above = world.get_block(pos + IVec3::new(0,1,0));
+    !world.registry.get(above).opaque || !crate::block::is_full_cube(above)
+}

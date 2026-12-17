@@ -580,7 +580,7 @@ pub fn explode_destroyed(
                     }
                     let pos = IVec3::new(c.x + dx, c.y + dy, c.z + dz);
                     let id = world.get_block(pos);
-                    if id.is_air() || id == BEDROCK || crate::block::is_chest(id) {
+                    if id.is_air() || id == BEDROCK || crate::block::is_chest(id) || crate::block::is_ender_chest(id) {
                         continue;
                     }
                     if id == TNT && pos != c {

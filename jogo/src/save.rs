@@ -202,7 +202,8 @@ pub const SAVE_VERSION_ITEM_FRAME: u32 = 30;
 pub const SAVE_VERSION_SHIP_TREASURE: u32 = 31;
 pub const SAVE_VERSION_SHULKER: u32 = 32;
 pub const SAVE_VERSION_HORSE_ARMOR: u32 = 33;
-const MAX_SAVE_VERSION: u32 = SAVE_VERSION_HORSE_ARMOR;
+pub const SAVE_VERSION_ENDER_CHEST: u32 = 34;
+const MAX_SAVE_VERSION: u32 = SAVE_VERSION_ENDER_CHEST;
 const SAVE_FEATURE_CHEST_POSE: u8 = 1;
 const SAVE_FEATURE_COMPARATOR: u8 = 2;
 const SAVE_FEATURE_SMOKER: u8 = 4;
@@ -702,7 +703,11 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
         .filter(|shulkers| !shulkers.guards.is_empty());
     let horses_v2 = std::iter::once(world).chain(others.iter().map(|(w, _)| *w))
         .flat_map(World::horse_records).any(|h| h.armor.is_some() || h.health.fract() != 0.);
-    if horses_v2 {
+    let ender = player.map(|p| &p.survival.ender_chest).filter(|c| !c.is_empty());
+    if ender.is_some() {
+        version = SAVE_VERSION_ENDER_CHEST;
+        out[4..8].copy_from_slice(&version.to_le_bytes());
+    } else if horses_v2 {
         version = SAVE_VERSION_HORSE_ARMOR;
         out[4..8].copy_from_slice(&version.to_le_bytes());
     } else if sentries.is_some() {
@@ -773,6 +778,10 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
         write_slot(&mut out, Some(stack));
         out[size_at] = (out.len() - payload_at) as u8;
     }
+    if let Some(chest) = ender {
+        out.extend_from_slice(ENDER_CHEST_ARCHIVE);
+        for &slot in &chest.slots { write_slot(&mut out, slot); }
+    }
     let crc = crc32(&out);
     out.extend_from_slice(&crc.to_le_bytes());
     out
@@ -783,6 +792,7 @@ const COD_ARCHIVES: &[u8;4] = b"COD1";
 const FALL_ARCHIVES: &[u8;4] = b"FAL1";
 const CAMPFIRE_ARCHIVES: &[u8;4] = b"CFI1";
 const ITEM_FRAME_ARCHIVE: &[u8;4] = b"FRM1";
+const ENDER_CHEST_ARCHIVE: &[u8; 4] = b"ENC1";
 const SHULKER_ARCHIVE: &[u8; 4] = b"SHK1";
 const SHIP_TREASURE_ARCHIVE: &[u8;4] = b"SHP1";
 const CAMPFIRE_MIN:usize = 13 + 6 + SLOT_MIN_BYTES;
@@ -1059,6 +1069,25 @@ fn read_offhand_archive(reader: &mut Reader<'_>, player: &mut PlayerSave) -> Res
     }
     player.survival.set_offhand(Some(stack), &crate::item::ItemRegistry::new())
         .map_err(|_| SaveError::CorruptChunk)
+}
+
+fn read_ender_chest_archive(r: &mut Reader<'_>, player: &mut PlayerSave) -> Result<(), SaveError> {
+    r.take(ENDER_CHEST_ARCHIVE.len())?;
+    let registry = crate::item::ItemRegistry::new();
+    let mut canonical = Vec::with_capacity(SLOT_MAX_BYTES);
+    let mut chest = ChestState::new();
+    for slot in &mut chest.slots {
+        let start = r.at;
+        *slot = r.slot(SAVE_VERSION_ENDER_CHEST)?;
+        canonical.clear();
+        write_slot(&mut canonical, *slot);
+        if canonical != r.data[start..r.at] ||
+            slot.is_some_and(|stack| !crate::item::persistable_stack(stack, &registry))
+        { return Err(SaveError::CorruptChunk); }
+    }
+    if chest.is_empty() { return Err(SaveError::CorruptChunk); }
+    player.survival.ender_chest = chest;
+    Ok(())
 }
 
 fn read_boat_archives(
@@ -2232,6 +2261,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         let mut ship_treasures=false;
         let mut shulkers = false;
         let mut armor_horses = false;
+        let mut ender_chest = false;
         loop {
             let tail = &body[r.at..];
             if tail.is_empty() {
@@ -2250,11 +2280,11 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
                 read_cart_archives(&mut r, &mut world, &mut others)?;
                 carts = true;
             } else if tail.starts_with(HORSE_ARMOR_ARCHIVES) {
-                if version != SAVE_VERSION_HORSE_ARMOR || armor_horses || horses { return Err(SaveError::CorruptChunk); }
+                if version < SAVE_VERSION_HORSE_ARMOR || armor_horses || horses { return Err(SaveError::CorruptChunk); }
                 read_horse_archives(&mut r, &mut world, &mut others, true)?;
                 armor_horses = true;
             } else if tail.starts_with(HORSE_ARCHIVES) {
-                if !(SAVE_VERSION_HORSE..SAVE_VERSION_HORSE_ARMOR).contains(&version) || horses {
+                if version < SAVE_VERSION_HORSE || version == SAVE_VERSION_HORSE_ARMOR || horses || armor_horses {
                     return Err(SaveError::CorruptChunk);
                 }
                 read_horse_archives(&mut r, &mut world, &mut others, false)?;
@@ -2296,6 +2326,11 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
                 };
                 read_river_surface(&mut r,dest)?;
                 river_surface = true;
+            } else if tail.starts_with(ENDER_CHEST_ARCHIVE) {
+                if version < SAVE_VERSION_ENDER_CHEST || ender_chest { return Err(SaveError::CorruptChunk); }
+                let p = player.as_mut().ok_or(SaveError::CorruptChunk)?;
+                read_ender_chest_archive(&mut r, p)?;
+                ender_chest = true;
             } else if tail.starts_with(OFFHAND_ARCHIVE) {
                 if version < SAVE_VERSION_OFFHAND || offhand {
                     return Err(SaveError::CorruptChunk);
@@ -2306,7 +2341,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
                 || BOAT_ARCHIVES.starts_with(tail) || CART_ARCHIVES.starts_with(tail)
                 || HORSE_ARCHIVES.starts_with(tail) || HORSE_ARMOR_ARCHIVES.starts_with(tail) || OFFHAND_ARCHIVE.starts_with(tail)
                 || CAMPFIRE_ARCHIVES.starts_with(tail) || COD_ARCHIVES.starts_with(tail)
-                || RIVER_SURFACE_TAG.starts_with(tail) || FALL_ARCHIVES.starts_with(tail) || ITEM_FRAME_ARCHIVE.starts_with(tail) || SHIP_TREASURE_ARCHIVE.starts_with(tail) || SHULKER_ARCHIVE.starts_with(tail) {
+                || RIVER_SURFACE_TAG.starts_with(tail) || FALL_ARCHIVES.starts_with(tail) || ITEM_FRAME_ARCHIVE.starts_with(tail) || SHIP_TREASURE_ARCHIVE.starts_with(tail) || SHULKER_ARCHIVE.starts_with(tail) || ENDER_CHEST_ARCHIVE.starts_with(tail) {
                 return Err(SaveError::Truncated);
             } else if drops || orbs || boats || carts || horses || version >= SAVE_VERSION_OFFHAND {
                 return Err(SaveError::CorruptChunk);
@@ -2324,7 +2359,8 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
             || (version == SAVE_VERSION_ITEM_FRAME && !frames)
             || (version == SAVE_VERSION_SHIP_TREASURE && !ship_treasures)
             || (version == SAVE_VERSION_SHULKER && !shulkers)
-            || (version == SAVE_VERSION_HORSE_ARMOR && !armor_horses) {
+            || (version == SAVE_VERSION_HORSE_ARMOR && !armor_horses)
+            || (version == SAVE_VERSION_ENDER_CHEST && !ender_chest) {
             return Err(SaveError::Truncated);
         }
     }
@@ -3113,6 +3149,12 @@ pub fn save_game_dimensions_weather_ecossistema(
     ecossistema: Option<&str>,
     path: &Path,
 ) -> Result<(), SaveError> {
+    if !player.survival.ender_chest.is_empty() {
+        let registry = crate::item::ItemRegistry::new();
+        if !player.survival.ender_chest.slots.iter().flatten()
+            .all(|&slot| crate::item::persistable_stack(slot, &registry))
+        { return Err(SaveError::CorruptChunk); }
+    }
     checked_save_write(path, &game_to_bytes_dimensions_weather_ecossistema(
         base_seed, world, Some(player), extras, others, weather, ecossistema,
     ))
@@ -3357,5 +3399,49 @@ mod horse_armor_save_tests {
         ambiguous[row + 22..row + 26].copy_from_slice(&14.0f32.to_le_bytes());
         ambiguous[row + 26] = 0; // HOR2 não tem dado que exija HOR2
         bad_crc_valid(ambiguous);
+    }
+}
+
+#[cfg(test)]
+mod ender_chest_save_tests {
+    use super::*;
+    use crate::item::{ItemRegistry, ITEM_DIAMOND, ITEM_DIAMOND_PICKAXE};
+
+    #[test]
+    fn ender_chest_enc1_guardado_no_jogador_e_estrito() {
+        let w=World::new(10);
+        let items=ItemRegistry::new();
+        let mut state=crate::survival::SurvivalState::new();
+        let p=Vec3::new(8.,160.,8.);
+        let empty=PlayerSave::new(p,0.,0.,p,state.clone());
+        let legacy=game_to_bytes(&w,Some(&empty),&HashMap::new());
+        assert_eq!(game_from_bytes(&legacy).unwrap().versao,SAVE_VERSION);
+        assert!(!legacy.windows(4).any(|b|b==ENDER_CHEST_ARCHIVE));
+        let mut pick=ItemStack::new(&items,ITEM_DIAMOND_PICKAXE,1);
+        pick.name=ItemName::new("Picareta QA");
+        pick.enchants.set(crate::enchant::Enchantment::SilkTouch,1);
+        state.ender_chest.slots[5]=Some(pick);
+        state.ender_chest.slots[26]=Some(ItemStack::new(&items,ITEM_DIAMOND,7));
+        let player=PlayerSave::new(p,0.,0.,p,state.clone());
+        let save=game_to_bytes(&w,Some(&player),&HashMap::new());
+        let loaded=game_from_bytes(&save).unwrap();
+        assert_eq!(loaded.versao,SAVE_VERSION_ENDER_CHEST);
+        assert_eq!(loaded.player.unwrap().survival.ender_chest,state.ender_chest);
+        let body=&save[..save.len()-4];
+        let start=body.windows(4).position(|b|b==ENDER_CHEST_ARCHIVE).unwrap();
+        let bad=|mut raw:Vec<u8>| {
+            raw.extend_from_slice(&crc32(&raw).to_le_bytes());
+            assert!(matches!(game_from_bytes(&raw),Err(SaveError::CorruptChunk|SaveError::Truncated)));
+        };
+        bad(body[..start].to_vec());
+        bad(body[..body.len()-1].to_vec());
+        bad([body,&body[start..]].concat());
+        let mut invalid=body.to_vec();
+        invalid[start+4+2]=3; // slot vazio com quantidade não nula
+        bad(invalid);
+        let mut invalid=body.to_vec();
+        let last=body.len()-SLOT_MIN_BYTES;
+        invalid[last+2]=65; // pilha impossível
+        bad(invalid);
     }
 }

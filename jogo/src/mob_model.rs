@@ -71,9 +71,10 @@ pub enum EntitySheet {
     Chicken,
     Skeleton,
     Creeper,
+    EnderChest,
 }
 
-pub const ENTITY_SHEET_COUNT: u32 = 28;
+pub const ENTITY_SHEET_COUNT: u32 = 29;
 
 impl EntitySheet {
     pub const ALL: [EntitySheet; ENTITY_SHEET_COUNT as usize] = [
@@ -105,6 +106,7 @@ impl EntitySheet {
         EntitySheet::Chicken,
         EntitySheet::Skeleton,
         EntitySheet::Creeper,
+        EntitySheet::EnderChest,
     ];
 
     /// Tamanho clássico da folha em px (UV normaliza por ele; pacote
@@ -125,7 +127,9 @@ impl EntitySheet {
 
     /// Camada do atlas onde a folha mora.
     pub fn layer(self) -> u16 {
-        if self == Self::Creeper {
+        if self == Self::EnderChest {
+            tex::TILE_ENDER_CHEST_SHEET
+        } else if self == Self::Creeper {
             tex::TILE_BONE_MEAL + 1
         } else {
             (tex::TILE_COUNT + self as u32) as u16 + u16::from(self == Self::Skeleton)
@@ -1386,6 +1390,17 @@ pub fn chest_parts() -> Vec<MobPart> {
     ]
 }
 
+pub fn ender_chest_parts() -> Vec<MobPart> {
+    let mut parts = chest_parts();
+    for (i, part) in parts.iter_mut().enumerate() {
+        part.tile = tex::TILE_ENDER_CHEST_ICON;
+        part.front_tile = tex::TILE_ENDER_CHEST_ICON;
+        if let PartTex::Sheet { ref mut sheet, .. } = part.tex { *sheet = EntitySheet::EnderChest; }
+        part.paint = if i == 2 { [189,151,69] } else { [31,55,59] };
+    }
+    parts
+}
+
 /// Modelo do mesmo baú com tampa e corpo estendidos até a costura.
 pub fn chest_parts_for_pose(half:crate::storage::ChestHalf)->Vec<MobPart> {
     use crate::storage::ChestHalf;
@@ -1730,6 +1745,7 @@ pub fn procedural_sheet(sheet: EntitySheet) -> Vec<u8> {
             v
         }
         EntitySheet::Chest => chest_parts(),
+        EntitySheet::EnderChest => ender_chest_parts(),
         EntitySheet::EndCrystal => crystal_parts(),
         EntitySheet::Dragon => dragon_parts(0.4),
         EntitySheet::WitherBoss | EntitySheet::WitherArmor | EntitySheet::WitherInvulnerable => {

@@ -62,6 +62,7 @@ pub struct SurvivalState {
     /// Exaustão acumulada por atividade; a cada 4,0 consome saturação/fome.
     pub exhaustion: f32,
     pub inventory: Inventory,
+    pub ender_chest: crate::storage::ChestState,
     offhand: Option<ItemStack>,
     /// Armadura vestida: capacete, peitoral, calça, botas.
     pub armor: [Option<ItemStack>; 4],
@@ -102,6 +103,7 @@ impl SurvivalState {
             saturation: 5.0,
             exhaustion: 0.0,
             inventory: Inventory::new(),
+            ender_chest: crate::storage::ChestState::new(),
             offhand: None,
             armor: [None; 4],
             experience: Experience::new(),

@@ -357,7 +357,8 @@ pub const TILE_LEATHER_HORSE_ARMOR: u16 = 318;
 pub const TILE_IRON_HORSE_ARMOR: u16 = 319;
 pub const TILE_GOLDEN_HORSE_ARMOR: u16 = 320;
 pub const TILE_DIAMOND_HORSE_ARMOR: u16 = 321;
-pub const TILE_BASE_COUNT: u32 = 322;
+pub const TILE_ENDER_CHEST_ICON: u16 = 322;
+pub const TILE_BASE_COUNT: u32 = 323;
 
 /// Tiles naturais mais repetidos no mundo, com 4 variantes de desenho
 /// cada (mesma paleta, ruído diferente) para o mesmo bloco não repetir
@@ -430,7 +431,8 @@ pub const TILE_WATER_STILL_BASE: u16 = TILE_SMOKER_TOP + 1;
 pub const TILE_WATER_FLOW_BASE: u16 = TILE_WATER_STILL_BASE + WATER_ANIM_FRAMES;
 pub const WATER_FLOW_FACE_FLAG: u32 = 1 << 20;
 pub const WATER_FLOW_REPEAT_FLAG: u32 = 1 << 21;
-pub const ATLAS_LAYERS: u32 = (TILE_WATER_FLOW_BASE + WATER_ANIM_FRAMES) as u32;
+pub const TILE_ENDER_CHEST_SHEET: u16 = TILE_WATER_FLOW_BASE + WATER_ANIM_FRAMES;
+pub const ATLAS_LAYERS: u32 = TILE_ENDER_CHEST_SHEET as u32 + 1;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -1571,6 +1573,16 @@ fn pixel_legado16(tile: u16, x: i32, y: i32) -> [u8; 4] {
         TILE_MAGENTA_GLASS => {
             let border = x == 0 || x == 15 || y == 0 || y == 15;
             [if border { 142 } else { 182 }, if border { 45 } else { 71 }, 161, if border { 230 } else { 110 }]
+        }
+        TILE_ENDER_CHEST_ICON => {
+            let tone = match (x,y) {
+                (x,y) if (7..=8).contains(&x) && (7..=9).contains(&y) => [0.85,0.66,0.30],
+                (2..=13, 4..=7) => [0.23,0.35,0.35],
+                (2..=13, 8) => [0.04,0.11,0.12],
+                (2..=13, 9..=12) => [0.12,0.24,0.26],
+                _ => return [0;4],
+            };
+            grain(tile,x,y,tone,0.04)
         }
         TILE_LEATHER_HORSE_ARMOR..=TILE_DIAMOND_HORSE_ARMOR => {
             // Ícone de reserva próprio, de manta/peitoral em dois níveis.
@@ -3980,7 +3992,7 @@ pub fn generate_atlas() -> Vec<u8> {
     // Folhas de entidade procedurais (layout clássico, desenho
     // nosso); o pacote externo sobrescreve em texpack::apply_to_atlas.
     for sheet in crate::mob_model::EntitySheet::ALL {
-        if sheet == crate::mob_model::EntitySheet::Creeper {
+        if matches!(sheet, crate::mob_model::EntitySheet::Creeper | crate::mob_model::EntitySheet::EnderChest) {
             continue; // camada anexada depois dos sprites legados
         }
         if sheet == crate::mob_model::EntitySheet::Skeleton {
@@ -4293,6 +4305,7 @@ pub fn generate_atlas() -> Vec<u8> {
             }
         }
     }
+    out.extend_from_slice(&crate::mob_model::procedural_sheet(crate::mob_model::EntitySheet::EnderChest));
     out
 }
 

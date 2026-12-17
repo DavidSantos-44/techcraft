@@ -48,6 +48,7 @@ use crate::vanilla_data::{parse_json, IdResolver, Json};
 /// ar/fluidos/portal/moldura (inquebráveis), tech/cinética/digital
 /// (drop próprio preservado), funil (cinética), caule de melancia.
 pub fn block_vanilla_id(block: BlockId) -> Option<&'static str> {
+    if crate::block::is_ender_chest(block) { return Some("ender_chest"); }
     use crate::block as b;
     let id = match block {
         b::GRASS => "grass_block",

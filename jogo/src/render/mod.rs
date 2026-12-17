@@ -1940,6 +1940,7 @@ struct App {
     furnace_open: Option<IVec3>,
     /// Posição do baú aberto, se a tela atual for dele.
     chest_open: Option<IVec3>,
+    ender_chest_open: bool,
     enchant_open: Option<IVec3>,
     anvil_open: Option<IVec3>,
     brewing_open: Option<IVec3>,
@@ -2183,6 +2184,7 @@ impl App {
             ui_open: false,
             furnace_open: None,
             chest_open: None,
+            ender_chest_open: false,
             enchant_open: None,
             anvil_open: None,
             brewing_open: None,
@@ -3425,6 +3427,7 @@ impl App {
         }
         self.play_at_block(Sound::BlockBreak(material_for_block(hit.id)), hit.block);
         self.particles.burst_break(hit.block, def.face_tile(0));
+        if self.ender_chest_open && self.chest_open == Some(hit.block) { self.close_ui(); }
         // Só o lado quebrado dropa seu inventário; o parceiro vira simples.
         if crate::block::is_chest(hit.id) {
             self.redstone.notify_chest_inventory(&self.world, hit.block);
@@ -4433,6 +4436,10 @@ impl App {
                     self.open_furnace(hit.block);
                     return;
                 }
+                if crate::block::is_ender_chest(hit.id) {
+                    self.open_ender_chest(hit.block);
+                    return;
+                }
                 if crate::block::is_chest(hit.id) {
                     self.open_chest(hit.block);
                     return;
@@ -4814,6 +4821,9 @@ impl App {
                     let held_item = self.held_stack().map(|stack| stack.item);
                     if placed == crate::block::CAKE {
                         if !crate::cake::place(&mut self.world, pos) { return; }
+                    } else if crate::block::is_ender_chest(placed) {
+                        placed = crate::storage::ender_chest_block(ChestFacing::from_look(dir));
+                        self.world.set_block(pos, placed);
                     } else if placed == CHEST {
                         let mode = if !sneaking { ChestJoinMode::Auto }
                             else if crate::block::is_chest(hit.id) { ChestJoinMode::Against(hit.block) }
@@ -5013,6 +5023,7 @@ impl App {
         self.craft_grid = CraftingGrid::new(craft_width, craft_height);
         self.furnace_open = None;
         self.chest_open = None;
+        self.ender_chest_open = false;
         self.enchant_open = None;
         self.anvil_open = None;
         self.brewing_open = None;
@@ -5035,12 +5046,26 @@ impl App {
         self.redstone.notify_furnace_inventory(&self.world,pos);
         self.furnace_open = Some(pos);
         self.chest_open = None;
+        self.ender_chest_open = false;
         self.enchant_open = None;
         self.anvil_open = None;
         self.brewing_open = None;
         self.machine_open = None;
         self.terminal_open = None;
         self.cpu_open = None;
+        self.ui_open = true;
+        self.mouse_left = false;
+        self.mouse_right = false;
+        self.breaking.reset();
+        self.set_grab(false);
+    }
+
+    fn open_ender_chest(&mut self, pos: IVec3) {
+        if !crate::storage::can_open_ender_chest(&self.world, pos) { return; }
+        self.close_ui();
+        self.play_at_block(Sound::Chest, pos);
+        self.chest_open = Some(pos);
+        self.ender_chest_open = true;
         self.ui_open = true;
         self.mouse_left = false;
         self.mouse_right = false;
@@ -5075,6 +5100,7 @@ impl App {
         self.chests.entry(pos).or_insert_with(ChestState::new);
         self.redstone.notify_chest_inventory(&self.world, pos);
         self.chest_open = Some(pos);
+        self.ender_chest_open = false;
         self.furnace_open = None;
         self.enchant_open = None;
         self.anvil_open = None;
@@ -5095,6 +5121,7 @@ impl App {
         self.enchant_open = Some(pos);
         self.furnace_open = None;
         self.chest_open = None;
+        self.ender_chest_open = false;
         self.anvil_open = None;
         self.brewing_open = None;
         self.ui_open = true;
@@ -5110,6 +5137,7 @@ impl App {
         self.anvil_open = Some(pos);
         self.furnace_open = None;
         self.chest_open = None;
+        self.ender_chest_open = false;
         self.enchant_open = None;
         self.brewing_open = None;
         self.ui_open = true;
@@ -5126,6 +5154,7 @@ impl App {
         self.brewing_open = Some(pos);
         self.furnace_open = None;
         self.chest_open = None;
+        self.ender_chest_open = false;
         self.enchant_open = None;
         self.anvil_open = None;
         self.machine_open = None;
@@ -5146,6 +5175,7 @@ impl App {
         self.cpu_open = None;
         self.furnace_open = None;
         self.chest_open = None;
+        self.ender_chest_open = false;
         self.enchant_open = None;
         self.anvil_open = None;
         self.brewing_open = None;
@@ -5164,6 +5194,7 @@ impl App {
         self.terminal_scroll = TerminalScroll::new();
         self.furnace_open = None;
         self.chest_open = None;
+        self.ender_chest_open = false;
         self.enchant_open = None;
         self.anvil_open = None;
         self.brewing_open = None;
@@ -5182,6 +5213,7 @@ impl App {
         self.cpu_open = Some(pos);
         self.furnace_open = None;
         self.chest_open = None;
+        self.ender_chest_open = false;
         self.enchant_open = None;
         self.anvil_open = None;
         self.brewing_open = None;
@@ -5500,6 +5532,7 @@ impl App {
         self.trade_open = Some(villager_id);
         self.furnace_open = None;
         self.chest_open = None;
+        self.ender_chest_open = false;
         self.enchant_open = None;
         self.anvil_open = None;
         self.brewing_open = None;
@@ -5636,6 +5669,7 @@ impl App {
         self.jump_double_tap.reset();
         self.furnace_open = None;
         self.chest_open = None;
+        self.ender_chest_open = false;
         let enchanting_stacks = self.take_enchant_menu_stacks();
         self.anvil_open = None;
         self.brewing_open = None;
@@ -5789,7 +5823,14 @@ impl App {
             return;
         }
         let all = sneak_pressed(self.mod_keys());
-        let stack = if let Some(pos) = self.chest_open {
+        let stack = if let Some(pos) = self.chest_open.filter(|_| self.ender_chest_open) {
+            if !crate::storage::can_open_ender_chest(&self.world, pos) { self.close_ui(); return; }
+            match chest_hit_test(&chest_layout_sized(self.aspect(), false), self.mouse_ndc) {
+                Some(ChestHit::Chest(slot)) => take_for_drop(&mut self.survival.ender_chest.slots[slot], all),
+                Some(ChestHit::Inventory(slot)) => take_for_drop(&mut self.survival.inventory.slots[slot], all),
+                None => None,
+            }
+        } else if let Some(pos) = self.chest_open {
             let Some(view) = world_chest_view(&self.world, pos) else { return };
             let layout = chest_layout_sized(self.aspect(), view.len() > 27);
             match chest_hit_test(&layout, self.mouse_ndc) {
@@ -6056,7 +6097,31 @@ impl App {
 
     /// Clique na tela do baú, com shift-clique movendo a pilha inteira
     /// entre baú e inventário.
+    fn ender_chest_click(&mut self, pos: IVec3, right_button: bool) {
+        if !crate::storage::can_open_ender_chest(&self.world, pos) { self.close_ui(); return; }
+        let layout = chest_layout_sized(self.aspect(), false);
+        let Some(hit) = chest_hit_test(&layout, self.mouse_ndc) else { return; };
+        let shift = ui_shift_pressed(self.mod_keys());
+        let storage = &mut self.survival.ender_chest;
+        let inventory = &mut self.survival.inventory;
+        match hit {
+            ChestHit::Chest(slot) if shift => {
+                crate::storage::shift_transfer(&mut storage.slots, slot, &mut inventory.slots, &self.items);
+            }
+            ChestHit::Inventory(slot) if shift => {
+                crate::storage::shift_transfer(&mut inventory.slots, slot, &mut storage.slots, &self.items);
+            }
+            ChestHit::Chest(slot) => {
+                self.cursor_stack = storage.click_slot(slot, self.cursor_stack.take(), right_button, &self.items);
+            }
+            ChestHit::Inventory(slot) => {
+                self.cursor_stack = inventory.click_slot(slot, self.cursor_stack.take(), right_button, &self.items);
+            }
+        }
+    }
+
     fn chest_click(&mut self, pos: IVec3, right_button: bool) {
+        if self.ender_chest_open { self.ender_chest_click(pos, right_button); return; }
         let Some(view) = world_chest_view(&self.world,pos) else {
             self.close_ui();
             return;
@@ -6453,7 +6518,7 @@ impl App {
         }
         // O endereço da sessão pertence à dimensão de origem, não
         // a uma eventual mesa legada nas mesmas coordenadas no destino.
-        if self.enchant_open.is_some() {
+        if self.enchant_open.is_some() || self.ender_chest_open {
             self.close_ui();
         }
         self.furnace_clock.reset();
@@ -7334,6 +7399,9 @@ impl App {
     }
 
     fn update(&mut self, dt: f32) {
+        if self.ender_chest_open && self.chest_open.is_none_or(|pos|
+            !crate::storage::can_open_ender_chest(&self.world, pos))
+        { self.close_ui(); }
         if self.endgame.gateway_cooldown > 0.0 {
             let next = self.endgame.gateway_cooldown - dt;
             self.endgame.gateway_cooldown = if next > 1e-5 { next } else { 0.0 };
@@ -10990,15 +11058,27 @@ impl ApplicationHandler for App {
                         )
                     } else if self.ui_open && self.chest_open.is_some() {
                         let pos = self.chest_open.expect("conferido acima");
-                        if let Some(view) = world_chest_view(&self.world,pos) {
-                            let layout = chest_layout_sized(aspect,view.len()>27);
-                            let mut chest_views=[SlotView::default();54];
-                            for (out,stack) in chest_views.iter_mut().zip(view.slots(&self.chests)) {
-                                *out=self.slot_view(stack);
-                            }
-                            let inventory_views=self.survival.inventory.slots.map(|s|self.slot_view(s));
-                            build_chest_ui(aspect,&layout,&chest_views,&inventory_views,
-                                self.cursor_stack.map(|s|self.slot_view(Some(s))),self.mouse_ndc)
+                        if self.ender_chest_open && crate::storage::can_open_ender_chest(&self.world, pos) {
+                            let layout = chest_layout_sized(aspect, false);
+                            let chest = self.survival.ender_chest.slots.map(|stack| self.slot_view(stack));
+                            let inventory = self.survival.inventory.slots.map(|stack| self.slot_view(stack));
+                            let mut hud = build_chest_ui(aspect, &layout, &chest, &inventory,
+                                self.cursor_stack.map(|s| self.slot_view(Some(s))), self.mouse_ndc);
+                            crate::hud::push_text(&mut hud, "BAÚ DO END",
+                                layout.chest[0].0, layout.panel.3 - 0.006,
+                                0.016, aspect, [0.9,0.95,0.93,1.0]);
+                            hud
+                        } else if !self.ender_chest_open {
+                            if let Some(view) = world_chest_view(&self.world,pos) {
+                                let layout = chest_layout_sized(aspect,view.len()>27);
+                                let mut chest_views=[SlotView::default();54];
+                                for (out,stack) in chest_views.iter_mut().zip(view.slots(&self.chests)) {
+                                    *out=self.slot_view(stack);
+                                }
+                                let inventory_views=self.survival.inventory.slots.map(|s|self.slot_view(s));
+                                build_chest_ui(aspect,&layout,&chest_views,&inventory_views,
+                                    self.cursor_stack.map(|s|self.slot_view(Some(s))),self.mouse_ndc)
+                            } else { Vec::new() }
                         } else { Vec::new() }
                     } else if self.ui_open && self.machine_open.is_some() {
                         let pos = self.machine_open.expect("conferido acima");
@@ -14021,5 +14101,95 @@ mod dot_tesouro_navio_app {
         app.close_ui();
         app.open_chest_with_loot(chest,|_,_|panic!("não sorteia de novo"));
         assert!(app.chests[&chest].is_empty());
+    }
+}
+
+#[cfg(test)]
+mod dot_ender_chest_app {
+    use super::*;
+    use crate::block::{AIR, ENDER_CHEST, STONE};
+    use crate::item::{ITEM_DIAMOND, ITEM_OBSIDIAN, ITEM_WOODEN_PICKAXE};
+
+    #[test]
+    fn ender_chest_clique_em_duas_dimensoes_salva_e_separa_bau_comum() {
+        let at = IVec3::new(8,160,8);
+        let above = at + IVec3::new(0,1,0);
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.world=World::new(19);
+        app.base_seed=19;
+        app.inactive.clear();
+        app.world.set_block(at, ENDER_CHEST);
+        app.world.set_block(above, STONE);
+        app.open_ender_chest(at);
+        assert!(app.chest_open.is_none());
+        app.world.set_block(above, AIR);
+        app.player=Player::new(Vec3::new(8.5,160.,11.4));
+        app.player.yaw=0.;
+        app.player.pitch=-0.42;
+        app.screen=ShellScreen::Playing;
+        app.use_right(true);
+        assert!(app.ender_chest_open);
+        assert!(app.chests.is_empty());
+        let diamond=ItemStack::new(&app.items,ITEM_DIAMOND,7);
+        app.cursor_stack=Some(diamond);
+        let (a,b,c,d)=chest_layout_sized(app.aspect(),false).chest[26];
+        app.mouse_ndc=((a+c)*0.5,(b+d)*0.5);
+        app.ui_click(false);
+        assert_eq!(app.survival.ender_chest.slots[26],Some(diamond));
+        app.close_ui();
+        app.world.set_block(at,CHEST);
+        app.open_chest(at);
+        assert!(app.chests[&at].is_empty());
+        assert_eq!(app.survival.ender_chest.slots[26],Some(diamond));
+        app.close_ui();
+        app.swap_to_dimension(Dimension::Final);
+        app.world.set_block(at, ENDER_CHEST);
+        app.open_ender_chest(at);
+        assert_eq!(app.chest_open,Some(at));
+        app.swap_to_dimension(Dimension::Overworld);
+        assert!(!app.ender_chest_open);
+        app.swap_to_dimension(Dimension::Final);
+
+        let dir=std::env::temp_dir().join(format!("tc-ender-chest-{}",std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let path=dir.join("mundo.dvxl");
+        app.current_world=Some(crate::shell::WorldEntry {
+            name:"QA baú do End".into(),slug:"qa-bau-end".into(),dir:dir.clone(),
+            save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None,
+        });
+        assert!(app.save_game());
+        let mut loaded=App::build(AudioEngine::silent_for_test);
+        let result=loaded.load_save_from(&path);
+        std::fs::remove_dir_all(dir).unwrap();
+        result.unwrap();
+        assert_eq!(loaded.world.dimension,Dimension::Final);
+        assert_eq!(loaded.survival.ender_chest.slots[26],Some(diamond));
+        loaded.open_ender_chest(at);
+        loaded.mouse_ndc=((a+c)*0.5,(b+d)*0.5);
+        loaded.ui_click(false);
+        assert_eq!(loaded.cursor_stack,Some(diamond));
+        assert!(loaded.survival.ender_chest.is_empty());
+    }
+
+    #[test]
+    fn ender_chest_quebrar_devolve_bloco_ou_obsidiana_sem_tocar_estoque() {
+        use crate::enchant::Enchantment;
+        let at=IVec3::new(8,160,8);
+        let reg=ItemRegistry::new();
+        let defs=crate::block::BlockRegistry::new();
+        let block=crate::storage::ender_chest_block(ChestFacing::East);
+        let def=defs.get(block);
+        let wood=ItemStack::new(&reg,ITEM_WOODEN_PICKAXE,1);
+        let item=|held| crate::survival::block_drops_with(None,block,def,at,held,&reg,None,true);
+        assert!(item(None).is_empty());
+        assert_eq!(item(Some(wood)),vec![ItemStack::new(&reg,ITEM_OBSIDIAN,8)]);
+        let mut silk=wood;
+        silk.enchants.set(Enchantment::SilkTouch,1);
+        assert_eq!(item(Some(silk)),vec![ItemStack::new(&reg,crate::item::ITEM_ENDER_CHEST,1)]);
+        let mut survival=SurvivalState::new();
+        let stack=ItemStack::new(&reg,ITEM_DIAMOND,1);
+        survival.ender_chest.slots[12]=Some(stack);
+        assert!(survival.die_and_respawn().is_empty());
+        assert_eq!(survival.ender_chest.slots[12],Some(stack));
     }
 }

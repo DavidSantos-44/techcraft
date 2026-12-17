@@ -379,6 +379,7 @@ pub const ITEM_LEATHER_HORSE_ARMOR: ItemId = ItemId(656);
 pub const ITEM_IRON_HORSE_ARMOR: ItemId = ItemId(657);
 pub const ITEM_GOLDEN_HORSE_ARMOR: ItemId = ItemId(658);
 pub const ITEM_DIAMOND_HORSE_ARMOR: ItemId = ItemId(659);
+pub const ITEM_ENDER_CHEST: ItemId = ItemId(660);
 pub const ITEM_COMPASS: ItemId = ItemId(626);
 pub const BOW_MAX_DURABILITY: u16 = 384;
 pub const SHIELD_MAX_DURABILITY: u16 = 336;
@@ -501,6 +502,7 @@ impl ItemRegistry {
             (ITEM_PURPUR_SLAB, "laje de purpur", crate::block::PURPUR_SLAB, [0.67, 0.48, 0.67], tex::TILE_PURPUR),
             (ITEM_PURPUR_STAIRS, "escadas de purpur", crate::block::PURPUR_STAIRS, [0.67, 0.48, 0.67], tex::TILE_PURPUR),
             (ITEM_END_ROD, "vara do End", BlockId(crate::block::END_ROD.0 + 4), [0.89, 0.83, 0.91], tex::TILE_END_ROD),
+            (ITEM_ENDER_CHEST, "bau do End", crate::block::ENDER_CHEST, [0.14, 0.26, 0.27], tex::TILE_ENDER_CHEST_ICON),
             (ITEM_MAGENTA_GLASS, "vidro magenta", crate::block::MAGENTA_GLASS, [0.70, 0.24, 0.61], tex::TILE_MAGENTA_GLASS),
         ] {
             add(ItemDef { places: Some(places), ..block_item(id, name, color, tile) });
@@ -1325,6 +1327,7 @@ impl ItemRegistry {
     /// em si). Vários itens podem colocar o mesmo bloco (variantes de
     /// voltagem); o canônico é o de menor ID, que é o comum.
     pub fn item_for_block(&self, block: BlockId) -> Option<ItemId> {
+        if crate::block::is_ender_chest(block) { return Some(ITEM_ENDER_CHEST); }
         self.defs
             .iter()
             .filter(|d| d.places == Some(block))

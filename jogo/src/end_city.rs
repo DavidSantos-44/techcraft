@@ -188,8 +188,12 @@ pub fn resolve(s: &TemplateState) -> Option<State> {
         // Estado físico existe; garrafas cheias são responsabilidade do marcador de sala.
         "minecraft:brewing_stand" => b::BREWING_STAND,
         "minecraft:structure_block" if prop("mode") == Some("data") => return Some(State::Marker),
-        "minecraft:ender_chest"
-        | "minecraft:dragon_wall_head"
+        "minecraft:ender_chest" => crate::storage::ender_chest_block(match prop("facing")? {
+            "north" => ChestFacing::North, "east" => ChestFacing::East,
+            "south" => ChestFacing::South, "west" => ChestFacing::West,
+            _ => return None,
+        }),
+        "minecraft:dragon_wall_head"
         | "minecraft:magenta_wall_banner" => return Some(State::Pending),
         _ => return None,
     }))
@@ -427,7 +431,7 @@ mod tests {
                 state("purpur_block", &[]),
                 state("air", &[]),
                 state("structure_block", &[("mode", "data")]),
-                state("ender_chest", &[]),
+                state("dragon_wall_head", &[]),
             ],
             cells: vec![
                 TemplateCell {
