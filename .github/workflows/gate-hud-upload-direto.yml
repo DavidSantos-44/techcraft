@@ -1,0 +1,33 @@
+name: Windows HUD upload direto
+on:
+  push:
+    branches: ['dot/hud-upload-direto']
+    paths: ['.github/workflows/gate-hud-upload-direto.yml']
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      INPUT: '88452ceabf89c5e67ec7d537e6652f422f110b06'
+      DADOS_MINECRAFT: 'off'
+      TEXTURAS_MINECRAFT: 'off'
+      TECHCRAFT_UPDATE_URL: 'off'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.INPUT }}
+          persist-credentials: false
+      - run: if ((git rev-parse HEAD).Trim() -cne $env:INPUT) { throw 'Fonte diferente.' }
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Validar HUD no renderer e bytes enviados
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio --lib --test perf_visual
