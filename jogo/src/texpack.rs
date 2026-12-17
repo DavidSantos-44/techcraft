@@ -2502,14 +2502,24 @@ pub fn hud_sprites() -> Option<&'static HudSprites> {
 /// Sem pacote, não toca em nada e devolve 0.
 pub fn apply_to_atlas(atlas: &mut [u8]) -> usize {
     let Some(pack) = global() else { return 0 };
-    apply_pack_to_atlas(pack, atlas)
+    let procedural_terrain =
+        std::env::var("TECHCRAFT_QA_TERRENO").as_deref() == Ok("procedural");
+    apply_pack_for_terrain_ab(pack, atlas, procedural_terrain)
 }
 
 /// Versão testável de `apply_to_atlas`, com pacote explícito.
 pub fn apply_pack_to_atlas(pack: &TexturePack, atlas: &mut [u8]) -> usize {
+    apply_pack_for_terrain_ab(pack, atlas, false)
+}
+
+/// Para A/B: mantém desenhos procedurais apenas nos materiais da
+/// cena. Itens, entidades, animações fora do terreno e HUD continuam
+/// vindos do mesmo pacote nos dois modos.
+pub fn apply_pack_for_terrain_ab(pack: &TexturePack, atlas: &mut [u8], procedural_terrain: bool) -> usize {
     let tile_bytes = (tex::TILE_SIZE * tex::TILE_SIZE * 4) as usize;
     let mut applied = 0;
     for (&tile, image) in &pack.tiles {
+        if procedural_terrain && terrain_ab_tile(tile) { continue; }
         // O tile sempre toca a base; só os naturais enumerados
         // recebem três cópias de variante. Nada a alocar por sprite.
         let mut copy = |layer: u32| {
@@ -2534,4 +2544,11 @@ pub fn apply_pack_to_atlas(pack: &TexturePack, atlas: &mut [u8]) -> usize {
         }
     }
     applied
+}
+
+fn terrain_ab_tile(tile: u16) -> bool {
+    matches!(tile, tex::TILE_STONE | tex::TILE_DIRT | tex::TILE_SAND
+        | tex::TILE_GRASS_TOP | tex::TILE_GRASS_SIDE | tex::TILE_GRAVEL
+        | tex::TILE_LOG_SIDE | tex::TILE_LOG_TOP | tex::TILE_LEAVES | tex::TILE_WATER)
+        || (tex::TILE_WATER_STILL_BASE..tex::TILE_WATER_FLOW_BASE + tex::WATER_ANIM_FRAMES).contains(&tile)
 }
