@@ -8,6 +8,7 @@ use crate::{
 };
 
 pub const HP: f32 = 30.;
+pub const PLAYER_DEATH_XP: u32 = 5;
 pub const HIT_DAMAGE: f32 = 4.;
 pub const LEVITATION_SECS: f32 = 10.;
 const STEP: f32 = 0.05;
@@ -58,6 +59,15 @@ impl Sentry {
             sequence: 0,
         })
     }
+    #[cfg(feature = "render")]
+    pub(crate) fn loot_seed(&self, world_seed: u64) -> u64 {
+        let p = self.marker;
+        world_seed
+            ^ (p.x as u64).wrapping_mul(0xd6e8_feb8_6659_fd93)
+            ^ (p.y as u64).wrapping_mul(0xa5a3_564e_27f8_8625)
+            ^ (p.z as u64).wrapping_mul(0x9e37_79b1_85eb_ca87)
+    }
+
     pub fn center(&self) -> Vec3 {
         as_vec(self.pos) + Vec3::new(0.5, 0.5, 0.5)
     }

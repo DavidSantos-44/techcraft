@@ -637,6 +637,7 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("bola de neve", &["item.minecraft.snowball"]),
     ("polvora", &["item.minecraft.gunpowder"]),
     ("elitros", &["item.minecraft.elytra"]),
+    ("casco de shulker", &["item.minecraft.shulker_shell"]),
     ("fruta do coro", &["item.minecraft.chorus_fruit"]),
     ("porco cru", &["item.minecraft.porkchop"]),
     ("porco assado", &["item.minecraft.cooked_porkchop"]),

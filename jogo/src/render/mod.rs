@@ -3296,6 +3296,30 @@ impl App {
         }
     }
 
+    // Apenas o golpe que muda vida de positiva para zero entrega a
+    // recompensa. Um registro derrotado carregado nunca roda sorteio.
+    fn apply_shulker_player_hit(&mut self, i: usize, damage: f32, arrow: bool) {
+        let Some(guard) = self.endgame.shulkers.guards.get_mut(i) else { return; };
+        if !guard.hurt(damage, arrow) || guard.health > 0. { return; }
+        let pos = guard.center();
+        use crate::item::ITEM_SHULKER_SHELL;
+        use crate::vanilla_loot::{LootContext, shulker_shell_fallback};
+        let mut ctx = LootContext::new(guard.loot_seed(self.world.seed));
+        ctx.killed_by_player = true;
+        ctx.has_entity = true;
+        let data = crate::vanilla_data::global();
+        if let Some((data, table)) = data.and_then(|d| d.loot.shulker.as_ref().map(|t| (d, t))) {
+            let stacks = data.roll_loot(table, &ctx, &self.items);
+            for stack in stacks {
+                self.drops.push(DroppedItem::new(stack, pos, Vec3::new(0., 2., 0.)));
+            }
+        } else if shulker_shell_fallback(&ctx) {
+            let stack = ItemStack::new(&self.items, ITEM_SHULKER_SHELL, 1);
+            self.drops.push(DroppedItem::new(stack, pos, Vec3::new(0., 2., 0.)));
+        }
+        self.orbs.extend(split_xp_orbs(crate::shulker::PLAYER_DEATH_XP, pos));
+    }
+
     fn attack_shulker(&mut self,eye:Vec3,dir:Vec3)->bool {
         use crate::endgame::ray_hit_aabb;
         let sentries=&self.endgame.shulkers;
@@ -3317,7 +3341,7 @@ impl App {
             else {
                 let damage=if self.survival.mode.is_creative() {100.}
                     else {attack_damage(self.held_stack(),&self.items)+self.survival.effects.attack_bonus()};
-                self.endgame.shulkers.guards[i].hurt(damage,false);
+                self.apply_shulker_player_hit(i, damage, false);
                 if self.survival.mode==GameMode::Survival {
                     crate::survival::damage_held_on_melee_hit(&mut self.survival,&self.items);
                     self.survival.add_exhaustion(0.1);
@@ -7944,7 +7968,7 @@ impl App {
                         &self.endgame.shulkers.guards, &self.endgame.shulkers.bolts, dt,
                     ) {
                         ArrowEvent::HitShulker {index,damage} => {
-                            if let Some(s)=self.endgame.shulkers.guards.get_mut(index) { s.hurt(damage,true); }
+                            self.apply_shulker_player_hit(index, damage, true);
                         }
                         ArrowEvent::HitShulkerBolt {index} => {
                             if index<self.endgame.shulkers.bolts.len() { self.endgame.shulkers.bolts.swap_remove(index); }
@@ -13843,18 +13867,56 @@ mod dot_moldura_navio_app {
 #[cfg(test)]
 mod dot_shulker_app {
     use super::*;
-    #[test]
-    fn shulker_derrotado_nao_volta_apos_sair_salvar_e_reabrir() {
+    fn reward_arena(want_shell: bool) -> (App, IVec3) {
+        use crate::vanilla_loot::{shulker_shell_fallback, LootContext};
         let mut app = App::build(AudioEngine::silent_for_test);
         app.swap_to_dimension(Dimension::Final);
         app.world.insert_chunk(crate::chunk::Chunk::new(ChunkPos::new(0, 0)));
         let marker = IVec3::new(7, 160, 7);
-        app.world.set_block(marker + IVec3::new(0, -1, 0), crate::block::PURPUR_BLOCK);
+        for x in 6..=12 {
+            app.world.set_block(IVec3::new(x, 159, 7), crate::block::PURPUR_BLOCK);
+        }
         assert!(app.endgame.shulkers.register(&app.world, marker));
-        assert!(app.endgame.shulkers.guards[0].hurt(100., false));
+        let guard = &app.endgame.shulkers.guards[0];
+        let data = crate::vanilla_data::global();
+        let shell_from = |seed| {
+            let mut ctx = LootContext::new(guard.loot_seed(seed));
+            ctx.killed_by_player = true;
+            ctx.has_entity = true;
+            data.and_then(|v| v.loot.shulker.as_ref().map(|table| {
+                v.roll_loot(table, &ctx, &app.items).iter().any(|s| s.item == crate::item::ITEM_SHULKER_SHELL)
+            })).unwrap_or_else(|| shulker_shell_fallback(&ctx))
+        };
+        app.world.seed = (0..256).find(|&s| shell_from(s) == want_shell).unwrap();
+        app.screen = ShellScreen::Playing;
+        app.player = Player::new(Vec3::new(9.5, 160., 7.5));
+        app.fall_peak_y = 160.;
+        app.survival.mode = GameMode::Survival;
+        (app, marker)
+    }
+
+    #[test]
+    fn shulker_golpe_final_paga_uma_vez_mesmo_apos_sair_salvar_e_reabrir() {
+        use crate::item::{ITEM_DIAMOND_SWORD, ITEM_SHULKER_SHELL};
+        let (mut app, marker) = reward_arena(true);
+        app.survival.inventory.slots[0] = Some(ItemStack::new(&app.items, ITEM_DIAMOND_SWORD, 1));
+        let eye = app.player.eye();
+        let center = app.endgame.shulkers.guards[0].center();
+        let aim = (center - eye).normalized();
+        for _ in 0..40 {
+            if app.endgame.shulkers.guards[0].health <= 0. { break; }
+            app.attack_cooldown = 0.;
+            assert!(app.attack_shulker(eye, aim));
+        }
         assert_eq!(app.endgame.shulkers.guards[0].health, 0.);
+        let assert_reward = |a: &App| {
+            assert_eq!(a.drops.len(), 1);
+            assert_eq!((a.drops[0].stack.item, a.drops[0].stack.count), (ITEM_SHULKER_SHELL, 1));
+            assert_eq!(a.orbs.iter().map(|o| o.amount).sum::<u32>(), 5);
+        };
+        assert_reward(&app);
         app.swap_to_dimension(Dimension::Overworld);
-        let dir = std::env::temp_dir().join(format!("techcraft-shulker-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("techcraft-shulker-reward-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
         let save_path = dir.join("mundo.dvxl");
         app.current_world = Some(crate::shell::WorldEntry {
@@ -13872,6 +13934,35 @@ mod dot_shulker_app {
         assert_eq!(reopened.endgame.shulkers.guards[0].health, 0.);
         assert!(reopened.world.is_resident(marker));
         assert!(!reopened.endgame.shulkers.register(&reopened.world, marker));
+        assert!(!reopened.attack_shulker(eye, aim));
+        assert_reward(&reopened);
+    }
+
+    #[test]
+    fn shulker_flecha_rebate_fechado_e_paga_xp_sem_casco_quando_aberto() {
+        let (mut app, _) = reward_arena(false);
+        let center = app.endgame.shulkers.guards[0].center();
+        // Fora do alcance de visão para confirmar a colisão fechada.
+        app.player.pos.x = 29.5;
+        let arrow = Projectile::new(ProjectileKind::PlayerArrow,
+            center + Vec3::new(1., 0., 0.), Vec3::new(-40., 0., 0.), 100.);
+        app.endgame.projectiles.push(arrow);
+        app.update(0.05);
+        assert_eq!(app.endgame.shulkers.guards[0].health, 30.);
+        assert!(app.drops.is_empty() && app.orbs.is_empty());
+        assert!(app.endgame.projectiles.iter().any(|p| p.kind == ProjectileKind::PlayerArrow && p.vel.x > 0.));
+        app.endgame.projectiles.clear();
+        app.player.pos = Vec3::new(10.5, 160., 7.5);
+        app.update(0.05);
+        assert!(!app.endgame.shulkers.guards[0].is_closed());
+        app.endgame.projectiles.push(arrow);
+        app.update(0.05);
+        assert_eq!(app.endgame.shulkers.guards[0].health, 0.);
+        assert_eq!(app.orbs.iter().map(|o| o.amount).sum::<u32>(), 5);
+        assert!(app.drops.is_empty());
+        app.apply_shulker_player_hit(0, 100., true);
+        assert_eq!(app.orbs.iter().map(|o| o.amount).sum::<u32>(), 5);
+        assert!(app.drops.is_empty());
     }
 
     #[test]

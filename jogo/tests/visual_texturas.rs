@@ -62,7 +62,8 @@ fn atlas_64x64_com_todos_os_tiles_e_rachaduras() {
     // IDs antigos continuam estáveis; o atlas inclui os novos materiais.
     assert_eq!(tex::TILE_CAKE_INNER, 309);
     assert_eq!(tex::TILE_DRAGON_BREATH, 310);
-    assert_eq!(TILE_BASE_COUNT, tex::TILE_MAGENTA_GLASS as u32 + 1);
+    assert_eq!(tex::TILE_MAGENTA_GLASS, 316);
+    assert_eq!(TILE_BASE_COUNT, tex::TILE_SHULKER_SHELL as u32 + 1);
     assert_eq!(VARIANT_BASE, TILE_BASE_COUNT);
     assert_eq!(TILE_COUNT, TILE_BASE_COUNT + VARIANT_TILES.len() as u32 * 3);
     let atlas = generate_atlas();

@@ -436,6 +436,12 @@ impl LootRng {
     }
 }
 
+/// Reserva própria para instalações sem a tabela local. O combate atual
+/// não oferece o encantamento Saque; o contexto real sempre é nível zero.
+pub(crate) fn shulker_shell_fallback(ctx: &LootContext) -> bool {
+    ctx.rng().chance(0.5)
+}
+
 // ------------------------------------------------------------------
 // Tabela bakeada
 // ------------------------------------------------------------------
@@ -496,13 +502,29 @@ enum EnchantKind {
 }
 
 #[derive(Clone, Debug)]
+enum EnchantedChance {
+    Table(Vec<f64>),
+    Linear { base: f64, per_extra: f64 },
+}
+
+impl EnchantedChance {
+    fn for_level(&self, level: u8, base_chance: f64) -> f64 {
+        if level == 0 { return base_chance; }
+        let extra = usize::from(level - 1);
+        match self {
+            Self::Table(rows) => rows.get(extra).or_else(|| rows.last()).copied().unwrap_or(base_chance),
+            Self::Linear { base, per_extra } => base + extra as f64 * per_extra,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
 enum Condition {
     SurvivesExplosion,
     RandomChance(f64),
     RandomChanceWithEnchantedBonus {
         unenchanted: f64,
-        /// (nível, chance) da tabela, se vier como lista.
-        table: Option<Vec<f64>>,
+        enchanted: Option<EnchantedChance>,
         enchantment: EnchantKind,
     },
     TableBonus { enchantment: EnchantKind, chances: Vec<f64> },
@@ -528,16 +550,10 @@ impl Condition {
                 Some(_) => true,
             },
             Condition::RandomChance(p) => rng.chance(*p),
-            Condition::RandomChanceWithEnchantedBonus { unenchanted, table, enchantment } => {
+            Condition::RandomChanceWithEnchantedBonus { unenchanted, enchanted, enchantment } => {
                 let level = enchant_level(ctx, *enchantment);
-                let p = match table {
-                    Some(chances) if level > 0 => chances
-                        .get((level - 1) as usize)
-                        .copied()
-                        .unwrap_or_else(|| chances.last().copied().unwrap_or(*unenchanted)),
-                    _ => *unenchanted,
-                };
-                rng.chance(p)
+                rng.chance(enchanted.as_ref().map_or(*unenchanted,
+                    |curve| curve.for_level(level, *unenchanted)))
             }
             Condition::TableBonus { enchantment, chances } => {
                 let level = enchant_level(ctx, *enchantment) as usize;
@@ -966,18 +982,26 @@ impl Converter<'_> {
                 json.get("chance").and_then(|v| v.as_f64()).unwrap_or(0.0),
             ),
             "random_chance_with_enchanted_bonus" => {
-                let table = match json.get("enchanted_chance") {
-                    Some(Json::Arr(values)) => Some(
-                        values.iter().filter_map(|v| v.as_f64()).collect::<Vec<f64>>(),
-                    ),
-                    _ => None,
+                let enchanted = match json.get("enchanted_chance") {
+                    Some(Json::Arr(values)) => Some(EnchantedChance::Table(
+                        values.iter().map(|v| v.as_f64().filter(|v| v.is_finite())
+                            .ok_or("chance encantada inválida")).collect::<Result<_, _>>()?,
+                    )),
+                    Some(value) if value.get("type").and_then(|v| v.as_str())
+                        .map(strip_namespace) == Some("linear") => {
+                        let number = |key| value.get(key).and_then(|v| v.as_f64())
+                            .filter(|v| v.is_finite()).ok_or("chance linear inválida");
+                        Some(EnchantedChance::Linear {
+                            base: number("base")?, per_extra: number("per_level_above_first")?,
+                        })
+                    }
+                    Some(_) => return Err("chance encantada sem conversor".into()),
+                    None => None,
                 };
                 Condition::RandomChanceWithEnchantedBonus {
-                    unenchanted: json
-                        .get("unenchanted_chance")
-                        .and_then(|v| v.as_f64())
-                        .unwrap_or(0.0),
-                    table,
+                    unenchanted: json.get("unenchanted_chance").and_then(|v| v.as_f64())
+                        .filter(|v| v.is_finite()).ok_or("chance sem encantamento inválida")?,
+                    enchanted,
                     enchantment: enchant_kind(
                         json.get("enchantment").and_then(|v| v.as_str()).unwrap_or(""),
                     ),
@@ -1403,6 +1427,7 @@ impl NumberProvider {
 pub struct LootBake {
     pub by_block: HashMap<BlockId, LootTable>,
     pub by_mob: HashMap<MobKind, LootTable>,
+    pub shulker: Option<LootTable>,
     pub by_chest: HashMap<ChestLootKind, LootTable>,
     pub files_seen: usize,
     pub blocks_mapped: usize,
@@ -1435,7 +1460,7 @@ impl LootBake {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.by_block.is_empty() && self.by_mob.is_empty() && self.by_chest.is_empty()
+        self.by_block.is_empty() && self.by_mob.is_empty() && self.by_chest.is_empty() && self.shulker.is_none()
     }
 }
 
@@ -1531,6 +1556,21 @@ pub(crate) fn bake_loot(files: &[(String, Vec<u8>)], resolver: &IdResolver) -> L
         }
     }
 
+    // A sentinela é ancorada e não pertence ao enum de mobs móveis.
+    const SHULKER: &str = "entities/shulker";
+    bake.mobs_mapped += 1;
+    match raw.get(SHULKER).ok_or_else(|| "sem arquivo de loot".into())
+        .and_then(|json| convert_table(json, resolver, &raw)) {
+        Ok(table) => {
+            bake.shulker = Some(table);
+            bake.mobs_converted += 1;
+        }
+        Err(why) => {
+            reason(&mut bake, SHULKER, why);
+            bake.mobs_fallback += 1;
+        }
+    }
+
     for chest in ALL_CHESTS {
         bake.chests_mapped += 1;
         let key = chest.vanilla_id().to_string();
@@ -1554,4 +1594,83 @@ pub(crate) fn bake_loot(files: &[(String, Vec<u8>)], resolver: &IdResolver) -> L
         }
     }
     bake
+}
+
+#[cfg(test)]
+mod shulker_loot_tests {
+    use super::*;
+    use crate::item::ITEM_SHULKER_SHELL;
+
+    #[test]
+    fn shulker_casco_registrado_e_fallback_sem_saque() {
+        let registry = ItemRegistry::new();
+        assert_eq!(registry.get(ITEM_SHULKER_SHELL).unwrap().max_stack, 64);
+        let count = (0..8192).filter(|&seed| shulker_shell_fallback(&LootContext::new(seed))).count();
+        assert!((3890..4302).contains(&count), "{count}");
+    }
+
+    #[test]
+    fn shulker_bake_aceita_curva_linear_sem_ignorar_nivel() {
+        // Fixture original de teste, com probabilidades extremas
+        // para mostrar comportamento sem depender de amostra aleatória.
+        let fixture = |provider: &str| format!(r#"{{
+            "pools": [{{
+                "rolls": 1,
+                "conditions": [{{
+                    "condition": "minecraft:random_chance_with_enchanted_bonus",
+                    "enchantment": "minecraft:looting", "unenchanted_chance": 0,
+                    "enchanted_chance": {provider}
+                }}],
+                "entries": [{{ "type": "minecraft:item", "name": "minecraft:shulker_shell" }}]
+            }}]
+        }}"#);
+        let data = |p| bake_loot(&[("entities/shulker".into(), fixture(p).into_bytes())], &IdResolver::new());
+        let linear = data(r#"{"type":"minecraft:linear","base":0,"per_level_above_first":1}"#);
+        let table = linear.shulker.as_ref().unwrap();
+        let registry = ItemRegistry::new();
+        let mut ctx = LootContext::new(7);
+        for level in [0, 1] {
+            ctx.looting = level;
+            assert!(table.roll(&ctx, &registry, &|_| None).is_empty());
+        }
+        ctx.looting = 2;
+        let rolled = table.roll(&ctx, &registry, &|_| None);
+        assert_eq!(rolled.len(), 1);
+        assert_eq!((rolled[0].item, rolled[0].count), (ITEM_SHULKER_SHELL, 1));
+        assert!(data(r#"{"type":"minecraft:unsupported","base":1}"#).shulker.is_none());
+        assert!(data(r#"{"type":"minecraft:linear","base":1}"#).shulker.is_none());
+    }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requer o JAR local original; nenhum dado externo é embutido"]
+fn shulker_audita_probabilidade_no_jar_local() {
+    use crate::item::ITEM_SHULKER_SHELL;
+    let path = std::env::var_os("TECHCRAFT_JAVA_REF").expect("caminho local do JAR");
+    let data = crate::vanilla_data::load_from_path(std::path::Path::new(&path)).unwrap();
+    let table = data.loot.shulker.as_ref().expect("tabela inteira convertida");
+    let registry = ItemRegistry::new();
+    const N: u64 = 65536;
+    let mut counts = [0u64; 4];
+    for (level, count) in counts.iter_mut().enumerate() {
+        for seed in 0..N {
+            let mut ctx = LootContext::new(seed);
+            ctx.looting = level as u8;
+            let rolled = data.roll_loot(table, &ctx, &registry);
+            assert!(rolled.len() <= 1);
+            if let Some(stack) = rolled.first() {
+                assert_eq!((stack.item, stack.count), (ITEM_SHULKER_SHELL, 1));
+                *count += 1;
+            }
+            if level == 0 {
+                assert_eq!(!rolled.is_empty(), shulker_shell_fallback(&ctx));
+            }
+        }
+    }
+    let probs = [0.5, 0.5625, 0.625, 0.6875];
+    for (n, p) in counts.into_iter().zip(probs) {
+        assert!((n as f64 / N as f64 - p).abs() < 0.012);
+    }
+    println!("amostra de {N} sementes por nível: {counts:?}");
 }

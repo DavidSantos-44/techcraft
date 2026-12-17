@@ -374,6 +374,7 @@ pub const ITEM_PURPUR_SLAB: ItemId = ItemId(651);
 pub const ITEM_PURPUR_STAIRS: ItemId = ItemId(652);
 pub const ITEM_END_ROD: ItemId = ItemId(653);
 pub const ITEM_MAGENTA_GLASS: ItemId = ItemId(654);
+pub const ITEM_SHULKER_SHELL: ItemId = ItemId(655);
 pub const ITEM_COMPASS: ItemId = ItemId(626);
 pub const BOW_MAX_DURABILITY: u16 = 384;
 pub const SHIELD_MAX_DURABILITY: u16 = 336;
@@ -975,6 +976,7 @@ impl ItemRegistry {
         // Progressão final: pilha de 16 para pérola/olho (clássico),
         // fruta do coro com tile próprio e blocos com places explícito.
         for (id, name, max_stack, color, tile) in [
+            (ITEM_SHULKER_SHELL, "casco de shulker", 64, [0.65, 0.44, 0.68], tex::TILE_SHULKER_SHELL),
             (ITEM_ENDER_PEARL, "perola do vazio", 16, [0.08, 0.55, 0.50], tex::TILE_ENDER_PEARL),
             (ITEM_BLAZE_ROD, "vara de blaze", 64, [0.98, 0.72, 0.16], tex::TILE_BLAZE_ROD),
             (ITEM_BLAZE_POWDER, "po de blaze", 64, [0.98, 0.62, 0.14], tex::TILE_BLAZE_POWDER),

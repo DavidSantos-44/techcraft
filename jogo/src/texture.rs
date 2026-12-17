@@ -352,7 +352,8 @@ pub const TILE_PURPUR_PILLAR_TOP: u16 = 313;
 pub const TILE_END_STONE_BRICKS: u16 = 314;
 pub const TILE_END_ROD: u16 = 315;
 pub const TILE_MAGENTA_GLASS: u16 = 316;
-pub const TILE_BASE_COUNT: u32 = 317;
+pub const TILE_SHULKER_SHELL: u16 = 317;
+pub const TILE_BASE_COUNT: u32 = 318;
 
 /// Tiles naturais mais repetidos no mundo, com 4 variantes de desenho
 /// cada (mesma paleta, ruído diferente) para o mesmo bloco não repetir
@@ -1566,6 +1567,22 @@ fn pixel_legado16(tile: u16, x: i32, y: i32) -> [u8; 4] {
         TILE_MAGENTA_GLASS => {
             let border = x == 0 || x == 15 || y == 0 || y == 15;
             [if border { 142 } else { 182 }, if border { 45 } else { 71 }, 161, if border { 230 } else { 110 }]
+        }
+        TILE_SHULKER_SHELL => {
+            // Ícone próprio: casco lilás chanfrado, com a fenda escura.
+            if !(2..=13).contains(&x) || !(3..=12).contains(&y)
+                || ((x == 2 || x == 13) && (y == 3 || y == 12))
+            {
+                [0, 0, 0, 0]
+            } else {
+                let tone = match y {
+                    3..=5 => [0.72, 0.53, 0.76],
+                    8 => [0.33, 0.21, 0.41],
+                    12 => [0.43, 0.28, 0.51],
+                    _ => [0.59, 0.38, 0.64],
+                };
+                grain(tile, x, y, tone, 0.05)
+            }
         }
         TILE_FINAL_FRAME | TILE_FINAL_FRAME_EYE => {
             // Moldura verde-azulada com cavidade central; com olho, a
