@@ -1,0 +1,44 @@
+name: 'TechCraft: moldura de élitros'
+on:
+  push:
+    branches: ['dot/moldura-elitros-navio']
+    paths: ['.github/workflows/gate-moldura-elitros-navio.yml']
+permissions:
+  contents: read
+env:
+  INPUT: 'cff066641c5e890c2d44d00566ed020f809b1a69'
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  gate:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.INPUT }}
+          persist-credentials: false
+      - name: Validar fonte
+        run: |
+          if ((git rev-parse HEAD).Trim() -cne $env:INPUT) { throw 'Fonte diferente.' }
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Testar molde e entrada real do jogo
+        working-directory: jogo
+        run: |
+          foreach ($filter in @('item_frame','dot_moldura_navio_app','gateway','end_city_scene')) {
+            cargo +stable test --locked --features render,audio --lib $filter -- --nocapture
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: Testar dimensões e formatos de save
+        working-directory: jogo
+        run: cargo +stable test --locked --test final --test dot_bau_versao --test dot_drops_save --test dot_porta_redstone
+      - name: Compilar diagnóstico do navio
+        working-directory: jogo
+        run: cargo +stable test --locked --example dot_audita_cidade_qa --no-run
