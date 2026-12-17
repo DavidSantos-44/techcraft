@@ -1078,3 +1078,47 @@ fn hud_java_barra_seletor_e_trilho_usam_assets_locais() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn inventario_java_recorta_o_painel_e_carrega_silhuetas_sem_asset_embutido() {
+    let dir = temp_dir("hud-inventario-java");
+    let base = dir.join("assets/minecraft/textures");
+    std::fs::create_dir_all(base.join("gui/container")).unwrap();
+    std::fs::create_dir_all(base.join("item")).unwrap();
+    std::fs::write(base.join("gui/container/inventory.png"), solid_png(256, 256, [140, 128, 88, 255])).unwrap();
+    std::fs::write(base.join("item/empty_armor_slot_shield.png"), solid_png(16, 16, [0, 12, 23, 255])).unwrap();
+    let pack = load_from_path(&dir).unwrap();
+    let panel = pack.hud().inventory_panel.as_ref().unwrap();
+    assert_eq!((panel.width, panel.height), (176, 166));
+    assert_eq!(panel.rects.len(), 1);
+    assert_eq!(panel.rects[0].xyxy, [0, 0, 176, 166]);
+    assert_eq!(panel.rects[0].color, [140, 128, 88, 255]);
+    assert!(pack.hud().equipment_placeholders[0].is_none());
+    assert!(pack.hud().equipment_placeholders[4].is_some());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn inventario_java_slots_da_textura_e_clique_coincidem() {
+    use jogo_voxel::hud::{inventory_hit_test, java_inventory_layout, UiHit};
+    for (w, h) in [(1280, 720), (1920, 1080), (3440, 1440), (650, 900)] {
+        let l = java_inventory_layout(w, h);
+        let center = |r: (f32, f32, f32, f32)| ((r.0+r.2)/2., (r.1+r.3)/2.);
+        let sx = (l.panel.2 - l.panel.0) / 176.;
+        let sy = (l.panel.3 - l.panel.1) / 166.;
+        let at = |x: f32, y: f32| (l.panel.0 + x*sx, l.panel.3 - y*sy);
+        assert_eq!(inventory_hit_test(&l, at(106., 26.)), Some(UiHit::Craft(0)));
+        assert_eq!(inventory_hit_test(&l, at(162., 36.)), Some(UiHit::Output));
+        assert_eq!(inventory_hit_test(&l, at(50., 34.)), None);
+        assert_eq!(inventory_hit_test(&l, at(25., 91.)), None);
+        for (i, rect) in l.inventory.iter().enumerate() {
+            assert_eq!(inventory_hit_test(&l, center(*rect)), Some(UiHit::Inventory(i)));
+            let size_px = ((rect.2 - rect.0)*w as f32 - (rect.3 - rect.1)*h as f32).abs();
+            assert!(size_px < 0.001);
+        }
+        for (i, rect) in l.equipment.unwrap().into_iter().enumerate() {
+            assert_eq!(inventory_hit_test(&l, center(rect)),
+                Some(if i < 4 { UiHit::Armor(i) } else { UiHit::Offhand }));
+        }
+    }
+}

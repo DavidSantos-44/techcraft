@@ -2752,12 +2752,15 @@ pub struct InventoryLayout {
     pub craft: Vec<Rect>,
     pub output: Rect,
     pub panel: Rect,
+    pub equipment: Option<[Rect; 5]>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UiHit {
     Inventory(usize),
     Craft(usize),
+    Armor(usize),
+    Offhand,
     Output,
 }
 
@@ -2806,13 +2809,46 @@ pub fn inventory_layout(aspect: f32, craft_width: usize, craft_height: usize) ->
 
     let pad_x = 0.03 / aspect;
     let panel = (x_start - pad_x, -top - 0.03, x_start + grid_w + pad_x, top + 0.03);
-    InventoryLayout { inventory, craft, output, panel }
+    InventoryLayout { inventory, craft, output, panel, equipment: None }
+}
+
+/// Slots do inventário pessoal na mesma grade de pixels que o painel Java.
+pub fn java_inventory_layout(width: u32, height: u32) -> InventoryLayout {
+    let width = width.max(1);
+    let height = height.max(1);
+    let auto = (width / 320).min(height / 240).max(1) as f32;
+    let scale = auto.min(width as f32 / 176.).min(height as f32 / 166.);
+    let x = 2. * scale / width as f32;
+    let y = 2. * scale / height as f32;
+    let rect = |px: f32, py: f32, w: f32, h: f32| (
+        (px - 88.) * x, (83. - py - h) * y,
+        (px + w - 88.) * x, (83. - py) * y,
+    );
+    let slot = |px, py| rect(px, py, 16., 16.);
+    InventoryLayout {
+        inventory: std::array::from_fn(|i| {
+            let col = (i % 9) as f32;
+            let row = if i < 9 { 142. } else { 84. + ((i - 9) / 9) as f32 * 18. };
+            slot(8. + col * 18., row)
+        }),
+        craft: vec![slot(98., 18.), slot(116., 18.), slot(98., 36.), slot(116., 36.)],
+        output: slot(154., 28.),
+        panel: rect(0., 0., 176., 166.),
+        equipment: Some([slot(8., 8.), slot(8., 26.), slot(8., 44.), slot(8., 62.), slot(77., 62.)]),
+    }
 }
 
 pub fn inventory_hit_test(layout: &InventoryLayout, mouse_ndc: (f32, f32)) -> Option<UiHit> {
     let inside = |r: &Rect| {
         mouse_ndc.0 >= r.0 && mouse_ndc.0 <= r.2 && mouse_ndc.1 >= r.1 && mouse_ndc.1 <= r.3
     };
+    if let Some(equipment) = &layout.equipment {
+        for (i, rect) in equipment.iter().enumerate() {
+            if inside(rect) {
+                return Some(if i < 4 { UiHit::Armor(i) } else { UiHit::Offhand });
+            }
+        }
+    }
     if inside(&layout.output) {
         return Some(UiHit::Output);
     }
@@ -2941,6 +2977,45 @@ pub fn build_inventory_ui_timed(
     v
 }
 
+
+/// Não desenha molduras por cima do painel: a textura e os cliques
+/// compartilham exatamente a mesma grade.
+#[allow(clippy::too_many_arguments)]
+pub fn build_java_inventory_ui(
+    aspect: f32, layout: &InventoryLayout, inventory: &[SlotView; 36],
+    craft: &[SlotView], output: SlotView, equipment: &[SlotView; 5],
+    cursor: Option<SlotView>, mouse_ndc: (f32, f32),
+) -> Option<Vec<HudVertex>> {
+    let sprites = crate::texpack::hud_sprites()?;
+    let panel = sprites.inventory_panel.as_ref()?;
+    let equipment_rects = layout.equipment.as_ref()?;
+    let mut v = Vec::with_capacity(panel.rects.len() * 6 + 2048);
+    push_screen_veil(&mut v);
+    push_baked_hud_sprite(&mut v, layout.panel, panel);
+    let dy = (layout.panel.3 - layout.panel.1) / 166.;
+    let dx = (layout.panel.2 - layout.panel.0) / 176.;
+    push_text_pass(&mut v, "FABRICACAO", layout.panel.0 + 97. * dx,
+        layout.panel.3 - 7. * dy, dy * 7., aspect, [0.25, 0.25, 0.25, 1.]);
+    let mut item = |rect: Rect, view: SlotView, placeholder: Option<&crate::texpack::HudSpriteMesh>| {
+        if let Some(sprite) = placeholder.filter(|_| view.color.is_none()) {
+            push_baked_hud_sprite(&mut v, rect, sprite);
+        }
+        push_slot_contents_style(&mut v, rect, view, aspect, true);
+        if mouse_ndc.0 >= rect.0 && mouse_ndc.0 <= rect.2
+            && mouse_ndc.1 >= rect.1 && mouse_ndc.1 <= rect.3
+        {
+            push_quad(&mut v, rect.0, rect.1, rect.2, rect.3, [1., 1., 1., 0.40]);
+        }
+    };
+    for (&rect, &view) in layout.inventory.iter().zip(inventory) { item(rect, view, None); }
+    for (&rect, &view) in layout.craft.iter().zip(craft) { item(rect, view, None); }
+    item(layout.output, output, None);
+    for (i, (&rect, &view)) in equipment_rects.iter().zip(equipment).enumerate() {
+        item(rect, view, sprites.equipment_placeholders[i].as_ref());
+    }
+    push_cursor(&mut v, cursor, mouse_ndc, aspect);
+    Some(v)
+}
 
 // ---- inventário criativo: catálogo completo paginado + busca ----
 //

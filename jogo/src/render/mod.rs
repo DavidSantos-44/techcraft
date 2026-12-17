@@ -5893,14 +5893,14 @@ impl App {
             {
                 return;
             }
-            let layout = inventory_layout(
-                self.aspect(), self.craft_grid.width, self.craft_grid.height,
-            );
+            let layout = self.personal_inventory_layout();
             match inventory_hit_test(&layout, self.mouse_ndc) {
                 Some(UiHit::Inventory(slot)) => take_for_drop(
                     &mut self.survival.inventory.slots[slot], all,
                 ),
                 Some(UiHit::Craft(cell)) => take_for_drop(&mut self.craft_grid.cells[cell], all),
+                Some(UiHit::Armor(i)) => take_for_drop(&mut self.survival.armor[i], all),
+                Some(UiHit::Offhand) => take_for_drop(self.survival.offhand_slot_mut(), all),
                 // Resultado virtual não pode ser descartado sem efetuar receita.
                 Some(UiHit::Output) | None => None,
             }
@@ -6172,6 +6172,40 @@ impl App {
             .unwrap_or(16.0 / 9.0)
     }
 
+    fn personal_inventory_layout(&self) -> crate::hud::InventoryLayout {
+        if self.craft_grid.width == 2 && self.craft_grid.height == 2
+            && !self.survival.mode.is_creative()
+            && crate::texpack::hud_sprites().is_some_and(|s| s.inventory_panel.is_some())
+        {
+            let (w, h) = self.gfx.as_ref()
+                .map_or((1280, 720), |g| (g.config.width, g.config.height));
+            crate::hud::java_inventory_layout(w, h)
+        } else {
+            inventory_layout(self.aspect(), self.craft_grid.width, self.craft_grid.height)
+        }
+    }
+
+    fn personal_equipment_click(&mut self, armor_index: Option<usize>, right_button: bool) {
+        if let Some(i) = armor_index {
+            if self.cursor_stack.is_some_and(|s| !self.items.get(s.item)
+                .and_then(|d| d.armor).is_some_and(|a| a.slot as usize == i))
+            {
+                return;
+            }
+            let mut equipped = self.survival.armor[i];
+            self.loose_slot_click(&mut equipped, right_button, |_| true);
+            self.survival.armor[i] = equipped;
+        } else {
+            let mut equipped = self.survival.offhand();
+            if self.cursor_stack.is_some_and(|s| !crate::item::persistable_stack(s, &self.items)) {
+                return;
+            }
+            self.loose_slot_click(&mut equipped, right_button, |_| true);
+            *self.survival.offhand_slot_mut() = equipped;
+            self.viewmodel.trigger_equip();
+        }
+    }
+
     /// Clique genérico num slot solto (mesa/bigorna), com regra de
     /// aceitação do cursor.
     fn loose_slot_click(
@@ -6374,13 +6408,12 @@ impl App {
             self.creative_click(right_button);
             return;
         }
-        let aspect = self
-            .gfx
-            .as_ref()
-            .map(|g| g.config.width as f32 / g.config.height as f32)
-            .unwrap_or(16.0 / 9.0);
-        let layout = inventory_layout(aspect, self.craft_grid.width, self.craft_grid.height);
-        let Some(hit) = inventory_hit_test(&layout, self.mouse_ndc) else {
+        let layout = self.personal_inventory_layout();
+        self.personal_inventory_click(&layout, right_button);
+    }
+
+    fn personal_inventory_click(&mut self, layout: &crate::hud::InventoryLayout, right_button: bool) {
+        let Some(hit) = inventory_hit_test(layout, self.mouse_ndc) else {
             return;
         };
         match hit {
@@ -6397,6 +6430,8 @@ impl App {
                 self.cursor_stack = holder.click_slot(0, cursor, right_button, &self.items);
                 self.craft_grid.cells[cell] = holder.slots[0];
             }
+            UiHit::Armor(i) => self.personal_equipment_click(Some(i), right_button),
+            UiHit::Offhand => self.personal_equipment_click(None, right_button),
             UiHit::Output => {
                 if !right_button && ui_shift_pressed(self.mod_keys()) {
                     for left in self.craft_grid.quick_move_output(
@@ -11211,11 +11246,7 @@ impl ApplicationHandler for App {
                             hover_name.as_deref(),
                         )
                     } else if self.ui_open {
-                        let layout = inventory_layout(
-                            aspect,
-                            self.craft_grid.width,
-                            self.craft_grid.height,
-                        );
+                        let layout = self.personal_inventory_layout();
                         let inventory_views: [SlotView; 36] =
                             self.survival.inventory.slots.map(|s| self.slot_view(s));
                         let craft_views: Vec<SlotView> =
@@ -11223,15 +11254,16 @@ impl ApplicationHandler for App {
                         let output = self.slot_view(
                             self.craft_grid.preview(&self.recipes, &self.items),
                         );
-                        build_inventory_ui(
-                            aspect,
-                            &layout,
-                            &inventory_views,
-                            &craft_views,
-                            output,
-                            self.cursor_stack.map(|s| self.slot_view(Some(s))),
-                            self.mouse_ndc,
-                        )
+                        let cursor = self.cursor_stack.map(|s| self.slot_view(Some(s)));
+                        let equipment = std::array::from_fn(|i| {
+                            self.slot_view(if i < 4 { self.survival.armor[i] } else { self.survival.offhand() })
+                        });
+                        crate::hud::build_java_inventory_ui(
+                            aspect, &layout, &inventory_views, &craft_views, output,
+                            &equipment, cursor, self.mouse_ndc,
+                        ).unwrap_or_else(|| build_inventory_ui(
+                            aspect, &layout, &inventory_views, &craft_views, output, cursor, self.mouse_ndc,
+                        ))
                     } else {
                         let mut hotbar: [SlotView; 9] = [SlotView::default(); 9];
                         for (i, slot) in hotbar.iter_mut().enumerate() {
@@ -14188,5 +14220,43 @@ mod tests_hotbar_scroll {
         app.set_grab(true);
         app.scroll_wheel(down);
         assert_eq!(app.survival.inventory.selected, 1);
+    }
+}
+
+
+#[cfg(test)]
+mod tests_inventario_java {
+    use super::*;
+
+    #[test]
+    fn clique_java_move_pilhas_e_respeita_o_tipo_da_armadura() {
+        let mut app = App::build(AudioEngine::silent_for_test);
+        let layout = crate::hud::java_inventory_layout(1280, 720);
+        let [head, chest, _, _, shield] = layout.equipment.unwrap();
+        let stone = ItemStack::new(&app.items, crate::item::ITEM_STONE, 4);
+        let helmet = ItemStack::new(&app.items, crate::item::ITEM_IRON_HELMET, 1);
+        let click = |app: &mut App, r: (f32, f32, f32, f32), right: bool| {
+            app.mouse_ndc = ((r.0 + r.2) / 2., (r.1 + r.3) / 2.);
+            app.personal_inventory_click(&layout, right);
+        };
+        app.survival.inventory.slots[9] = Some(helmet);
+        app.survival.inventory.slots[0] = Some(stone);
+        click(&mut app, layout.inventory[9], false);
+        click(&mut app, chest, false);
+        assert_eq!(app.cursor_stack, Some(helmet));
+        assert_eq!(app.survival.armor[1], None);
+        click(&mut app, head, false);
+        assert_eq!(app.survival.armor[0], Some(helmet));
+        assert_eq!(app.cursor_stack, None);
+        click(&mut app, head, true);
+        assert_eq!(app.cursor_stack, Some(helmet));
+        click(&mut app, layout.inventory[9], false);
+        click(&mut app, layout.inventory[0], false);
+        click(&mut app, shield, true);
+        assert_eq!(app.survival.offhand().unwrap().count, 1);
+        assert_eq!(app.cursor_stack.unwrap().count, 3);
+        click(&mut app, layout.craft[0], true);
+        assert_eq!(app.craft_grid.cells[0].unwrap().count, 1);
+        assert_eq!(app.cursor_stack.unwrap().count, 2);
     }
 }

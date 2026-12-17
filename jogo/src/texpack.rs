@@ -1942,6 +1942,8 @@ impl HudSpriteMesh {
 pub struct HudSprites {
     pub hotbar: Option<HudSpriteMesh>,
     pub hotbar_selection: Option<HudSpriteMesh>,
+    pub inventory_panel: Option<HudSpriteMesh>,
+    pub equipment_placeholders: [Option<HudSpriteMesh>; 5],
     pub heart_container: Option<Image>,
     pub heart_full: Option<Image>,
     pub heart_half: Option<Image>,
@@ -1972,6 +1974,7 @@ impl HudSprites {
         if self.hotbar.is_some() && self.hotbar_selection.is_some() {
             names.extend(["barra-rapida", "seletor-barra"]);
         }
+        if self.inventory_panel.is_some() { names.push("inventario-pessoal"); }
         names
     }
 }
@@ -2130,6 +2133,13 @@ fn load_hud_sprites(source: &Source, warnings: &mut Vec<String>) -> HudSprites {
     let mut hud = HudSprites {
         hotbar: sprite("gui/sprites/hud/hotbar", warnings).map(|image| HudSpriteMesh::bake(&image)),
         hotbar_selection: sprite("gui/sprites/hud/hotbar_selection", warnings).map(|image| HudSpriteMesh::bake(&image)),
+        inventory_panel: sprite("gui/container/inventory", warnings)
+            .filter(|image| image.width >= 256 && image.width == image.height)
+            .map(|image| image.crop_frac([0., 0., 176. / 256., 166. / 256.]))
+            .map(|panel| HudSpriteMesh::bake(&panel.scaled_nearest(176, 166))),
+        equipment_placeholders: ["helmet", "chestplate", "leggings", "boots", "shield"]
+            .map(|name| sprite(&format!("item/empty_armor_slot_{name}"), warnings)
+                .map(|image| HudSpriteMesh::bake(&image.scaled_nearest(16, 16)))),
         heart_container: sprite("gui/sprites/hud/heart/container", warnings),
         heart_full: sprite("gui/sprites/hud/heart/full", warnings),
         heart_half: sprite("gui/sprites/hud/heart/half", warnings),
