@@ -1861,27 +1861,49 @@ pub(crate) fn final_island_column(
 /// externas simples com coro e céu escuro de luz ambiente fixa.
 /// Determinístico por seed derivada + posição, como as outras.
 pub fn generate_final_chunk(seed: u64, pos: ChunkPos) -> Chunk {
+    generate_final_chunk_with_bounds::<true>(seed,pos)
+}
+
+fn generate_final_chunk_with_bounds<const CULL:bool>(seed:u64,pos:ChunkPos)->Chunk {
     let mut chunk = Chunk::new(pos);
     let (ox, oz) = pos.origin();
     let outer = crate::endgame::outer_islands(seed);
     let pillars = crate::endgame::crystal_pillars();
-
+    let near = |cx:i32,cz:i32,r:i32| {
+        let distance = |v:i32,o:i32| {
+            let (v,o)=(i64::from(v),i64::from(o));
+            (o-v).max(v-(o+i64::from(CHUNK_SIZE)-1))
+        };
+        distance(cx,ox)<=i64::from(r) && distance(cz,oz)<=i64::from(r)
+    };
+    // FBM em [0,1] muda o contorno em no máximo 4; a margem extra
+    // também cobre arredondamento de ponto flutuante na borda.
+    let central = !CULL || near(0,0,crate::endgame::FINAL_ISLAND_RADIUS+5);
+    let (mut islands,mut n_islands)=([(0,0,0,0);8],0);
+    for entry @ (x,z,_,r) in outer {
+        if !CULL || near(x,z,r+5) {
+            islands[n_islands]=entry;
+            n_islands+=1;
+        }
+    }
+    let (mut local_pillars,mut n_pillars)=([(0,0,0);10],0);
+    for p @ (x,z,_) in pillars {
+        if !CULL || near(x,z,2) {
+            local_pillars[n_pillars]=p;
+            n_pillars+=1;
+        }
+    }
     for lz in 0..CHUNK_SIZE {
         for lx in 0..CHUNK_SIZE {
             let (wx, wz) = (ox + lx, oz + lz);
             // Ilha central primeiro; externa só onde a central não está.
-            let mut column = final_island_column(
-                seed,
-                wx,
-                wz,
-                0,
-                0,
-                crate::endgame::FINAL_ISLAND_TOP_Y,
+            let mut column = central.then(|| final_island_column(
+                seed,wx,wz,0,0,crate::endgame::FINAL_ISLAND_TOP_Y,
                 crate::endgame::FINAL_ISLAND_RADIUS,
-            );
+            )).flatten();
             let mut outer_top: Option<i32> = None;
             if column.is_none() {
-                for (cx, cz, top, radius) in outer {
+                for &(cx, cz, top, radius) in &islands[..n_islands] {
                     if let Some(col) = final_island_column(seed, wx, wz, cx, cz, top, radius) {
                         column = Some(col);
                         outer_top = Some(col.0);
@@ -1920,7 +1942,7 @@ pub fn generate_final_chunk(seed: u64, pos: ChunkPos) -> Chunk {
                 chunk.set(lx, crate::endgame::FINAL_ISLAND_TOP_Y, lz, VOID_STONE);
             }
             // Pilares de obsidiana + cristal (só a coluna central dele).
-            for (px, pz, pillar_top) in pillars {
+            for &(px, pz, pillar_top) in &local_pillars[..n_pillars] {
                 let dx = i64::from(wx) - i64::from(px);
                 let dz = i64::from(wz) - i64::from(pz);
                 if dx.abs() <= 2 && dz.abs() <= 2 && dx * dx + dz * dz <= 5 {
@@ -2340,4 +2362,59 @@ fn muda_so_a_lava_ja_tocada_pela_agua_e_igual_ao_solver() {
     assert!(cooled > 0 && lava_restante > 0);
 }
 
+}
+
+#[cfg(test)]
+mod end_chunk_bounds_gate {
+    use super::*;
+    fn inputs() -> Vec<(u64,ChunkPos)> {
+        let mut pairs=Vec::new();
+        for seed in 0..12 {
+            for (x,z) in [(0,0),(3,0),(-3,-2),(4,-4),(-100,100),(-5,0),(16,-16)] {
+                pairs.push((seed,ChunkPos::new(x,z)));
+            }
+            for (cx,cz,_,r) in crate::endgame::outer_islands(seed) {
+                for (x,z) in [(cx,cz),(cx+r,cz),(cx-r,cz),(cx,cz+r),(cx,cz-r)] {
+                    pairs.push((seed,ChunkPos::from_world(x,z)));
+                }
+            }
+        }
+        pairs
+    }
+
+    #[test]
+    fn end_bounds_preserva_blocos_e_luz_no_centro_terreno_e_vazio() {
+        let cases=inputs();
+        assert_eq!(cases.len(),564);
+        for (seed,at) in cases {
+            let old=generate_final_chunk_with_bounds::<false>(seed,at);
+            let new=generate_final_chunk(seed,at);
+            assert_eq!(old.blocks(),new.blocks(),"{seed} {at:?}");
+            assert_eq!(old.sky_light(),new.sky_light(),"{seed} {at:?}");
+            assert_eq!(old.block_light(),new.block_light(),"{seed} {at:?}");
+        }
+    }
+
+    #[test]
+    #[ignore = "medições de CPU isoladas; não são FPS"]
+    fn end_bounds_ab_p95_cpu() {
+        use std::hint::black_box;
+        use std::time::Instant;
+        let cases=inputs();
+        let mut old:Vec<u128>=vec![];
+        let mut new:Vec<u128>=vec![];
+        for round in 0..4 {
+            for &(seed,at) in &cases {
+                let a=||{let instant=Instant::now();black_box(generate_final_chunk_with_bounds::<false>(seed,at));instant.elapsed().as_nanos()};
+                let b=||{let instant=Instant::now();black_box(generate_final_chunk(seed,at));instant.elapsed().as_nanos()};
+                if round%2==0 {old.push(a());new.push(b());} else {new.push(b());old.push(a());}
+            }
+        }
+        let describe=|a:&mut Vec<u128>|->(u128,u128) {
+            a.sort_unstable();
+            (a[a.len()/2],a[a.len()*95/100])
+        };
+        let o=describe(&mut old);let n=describe(&mut new);
+        println!("A/B {}/{} chamadas: P50 antigo/novo {} / {} ns, P95 {} / {} ns",old.len(),new.len(),o.0,n.0,o.1,n.1);
+    }
 }
