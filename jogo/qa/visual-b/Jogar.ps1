@@ -1,0 +1,101 @@
+param([switch]$ResolveOnly)
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+
+function Compatible([string]$Path) {
+    if (-not $Path -or [IO.Path]::GetExtension($Path) -ine '.jar' -or
+        -not (Test-Path -LiteralPath $Path -PathType Leaf)) { return }
+    try {
+        $archive = [IO.Compression.ZipFile]::OpenRead($Path)
+        try {
+            foreach ($name in @('stone','dirt','grass_block_top','grass_block_side',
+                                 'sand','gravel','oak_log','oak_leaves','water_still')) {
+                if ($null -eq $archive.GetEntry("assets/minecraft/textures/block/$name.png")) { return }
+            }
+            return (Get-Item -LiteralPath $Path).FullName
+        } finally { $archive.Dispose() }
+    } catch [IO.InvalidDataException] { return } catch [IO.IOException] { return }
+}
+
+function From-Pin([string]$Pin) {
+    if (-not (Test-Path -LiteralPath $Pin -PathType Leaf)) { return }
+    try {
+        $data = Get-Content -LiteralPath $Pin -Raw | ConvertFrom-Json
+        $jar = Compatible $data.path
+        if ($jar -and (Get-FileHash -LiteralPath $jar).Hash -ieq $data.sha256) { return $jar }
+    } catch { return }
+}
+
+function Resolve-Java {
+    $pin = Join-Path $PSScriptRoot 'java-local.json'
+    $jar = From-Pin $pin
+    if ($jar) { return $jar }
+    # Reuse only the reference from the corrected A/B package, if its
+    # extracted directory is beside this package or directly in Downloads.
+    $places = @((Split-Path -Parent $PSScriptRoot))
+    if ($env:USERPROFILE) { $places += (Join-Path $env:USERPROFILE 'Downloads') }
+    foreach ($place in ($places | Select-Object -Unique)) {
+        if (-not $place -or -not (Test-Path -LiteralPath $place -PathType Container)) { continue }
+        $folders = Get-ChildItem -LiteralPath $place -Directory -Filter 'techcraft-bancada-texturas-ab-java-local-02ac257*' -ErrorAction SilentlyContinue
+        foreach ($folder in $folders) {
+            $oldPin = Join-Path $folder.FullName 'Resultados/referencia-java.json'
+            $jar = From-Pin $oldPin
+            if ($jar) { break }
+        }
+        if ($jar) { break }
+    }
+    if (-not $jar -and -not $ResolveOnly) {
+        $roots = @($env:MINECRAFT_HOME)
+        if ($env:APPDATA) { $roots += (Join-Path $env:APPDATA '.minecraft') }
+        foreach ($root in $roots) {
+            if (-not $root) { continue }
+            $versions = Join-Path $root 'versions'
+            if (-not (Test-Path -LiteralPath $versions -PathType Container)) { continue }
+            $files = Get-ChildItem -LiteralPath $versions -Directory |
+                ForEach-Object { Join-Path $_.FullName ($_.Name + '.jar') } |
+                Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } |
+                ForEach-Object { Get-Item -LiteralPath $_ } | Sort-Object -Property @{Expression={$_.Name -eq '1.21.1.jar'};Descending=$true},@{Expression='LastWriteTimeUtc';Descending=$true}
+            foreach ($file in $files) {
+                $jar = Compatible $file.FullName
+                if ($jar) { break }
+            }
+            if ($jar) { break }
+        }
+    }
+    if (-not $jar -and -not $ResolveOnly) {
+        Add-Type -AssemblyName System.Windows.Forms
+        $dialog = New-Object Windows.Forms.OpenFileDialog
+        try {
+            $dialog.Title = 'Visual B: selecione o mesmo JAR do teste A/B'
+            $dialog.Filter = 'Minecraft Java (*.jar)|*.jar'
+            if ($dialog.ShowDialog() -eq [Windows.Forms.DialogResult]::OK) {
+                $jar = Compatible $dialog.FileName
+                if (-not $jar) { throw 'Esse JAR nao tem as texturas do cliente Minecraft Java.' }
+            }
+        } finally { $dialog.Dispose() }
+    }
+    if ($jar) {
+        @{path=$jar;sha256=(Get-FileHash -LiteralPath $jar).Hash.ToLowerInvariant()} |
+            ConvertTo-Json -Compress | Set-Content -LiteralPath $pin -Encoding UTF8
+    }
+    return $jar
+}
+
+try {
+    if (-not $env:TEXTURAS_MINECRAFT -and -not $env:TECHCRAFT_JAVA_REF) {
+        $java = Resolve-Java
+        if ($java) { $env:TECHCRAFT_JAVA_REF = $java }
+    }
+    if ($ResolveOnly) {
+        if (-not $env:TECHCRAFT_JAVA_REF) { exit 2 }
+        $env:TECHCRAFT_JAVA_REF
+        exit 0
+    }
+    $env:TECHCRAFT_QA_TERRENO = $null
+    $env:TECHCRAFT_UPDATE_URL = 'off'
+    $game = Start-Process -FilePath (Join-Path $PSScriptRoot 'TechCraft-Visual-B.exe') -WorkingDirectory $PSScriptRoot -Wait -PassThru
+    exit $game.ExitCode
+} catch {
+    Write-Host $_.Exception.Message
+    exit 1
+}
