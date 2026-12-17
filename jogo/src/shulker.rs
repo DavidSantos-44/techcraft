@@ -12,7 +12,8 @@ pub const HIT_DAMAGE: f32 = 4.;
 pub const LEVITATION_SECS: f32 = 10.;
 const STEP: f32 = 0.05;
 const STEP_SPEED: f32 = 0.26;
-const CAP: usize = 32;
+pub(crate) const CAP: usize = 32;
+const FALLBACK_Y: [i32; 6] = [0, -1, 1, -2, 2, -3];
 const SIDES: [IVec3; 6] = [
     IVec3::new(0, -1, 0),
     IVec3::new(0, 1, 0),
@@ -27,6 +28,7 @@ fn as_vec(p: IVec3) -> Vec3 {
 
 #[derive(Clone, Debug)]
 pub struct Sentry {
+    marker: IVec3,
     pub pos: IVec3,
     pub attached: IVec3,
     pub health: f32,
@@ -37,15 +39,16 @@ pub struct Sentry {
 }
 
 impl Sentry {
-    fn grounded(world: &World, pos: IVec3) -> Option<Self> {
-        if !world.is_resident(pos) || !world.get_block(pos).is_air() {
+    fn grounded(world: &World, marker: IVec3, pos: IVec3) -> Option<Self> {
+        if !valid_pos(pos) || !world.is_resident(pos) || !world.get_block(pos).is_air() {
             return None;
         }
         let attached = SIDES.into_iter().find(|&d| {
             let id = world.get_block(pos + d);
-            world.registry.get(id).solid && is_full_cube(id)
+            valid_pos(pos + d) && world.is_resident(pos + d) && world.registry.get(id).solid && is_full_cube(id)
         })?;
         Some(Self {
+            marker,
             pos,
             attached,
             health: HP,
@@ -88,8 +91,10 @@ impl Sentry {
         if self.health <= 0. || !world.is_resident(self.pos) {
             return None;
         }
-        let id = world.get_block(self.pos + self.attached);
-        if !world.registry.get(id).solid || !is_full_cube(id) {
+        let support = self.pos + self.attached;
+        let id = world.get_block(support);
+        if !world.is_resident(support) || !world.get_block(self.pos).is_air()
+            || !world.registry.get(id).solid || !is_full_cube(id) {
             self.aimed = false;
             self.peek = 0.;
             return None;
@@ -201,6 +206,41 @@ impl Bolt {
     }
 }
 
+fn valid_pos(p: IVec3) -> bool {
+    (0..crate::chunk::WORLD_HEIGHT).contains(&p.y)
+        && (-30_000_000..=30_000_000).contains(&p.x)
+        && (-30_000_000..=30_000_000).contains(&p.z)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct SentryRecord {
+    pub marker: IVec3,
+    pub dy: i8,
+    pub side: u8,
+    pub health: f32,
+    pub cooldown: u16,
+    pub sequence: u32,
+}
+
+impl SentryRecord {
+    fn restore(self) -> Option<Sentry> {
+        if !valid_pos(self.marker) || !FALLBACK_Y.contains(&i32::from(self.dy))
+            || !(0. ..=HP).contains(&self.health) || !(1..=110).contains(&self.cooldown)
+        {
+            return None;
+        }
+        let pos = self.marker + IVec3::new(0, i32::from(self.dy), 0);
+        let attached = *SIDES.get(self.side as usize)?;
+        if !valid_pos(pos) || !valid_pos(pos + attached) {
+            return None;
+        }
+        Some(Sentry {
+            marker: self.marker, pos, attached, health: self.health, cooldown: self.cooldown,
+            sequence: self.sequence, peek: 0., aimed: false,
+        })
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Sentries {
     pub guards: Vec<Sentry>,
@@ -208,13 +248,38 @@ pub struct Sentries {
     time: f32,
 }
 impl Sentries {
+    pub(crate) fn records(&self) -> impl ExactSizeIterator<Item = SentryRecord> + '_ {
+        self.guards.iter().map(|g| SentryRecord {
+            marker: g.marker,
+            dy: (g.pos.y - g.marker.y) as i8,
+            side: SIDES.iter().position(|&side| side == g.attached).expect("âncora cardinal") as u8,
+            health: g.health, cooldown: g.cooldown, sequence: g.sequence,
+        })
+    }
+
+    pub(crate) fn restore(rows: impl IntoIterator<Item = SentryRecord>) -> Option<Self> {
+        let mut sentries = Self::default();
+        for row in rows {
+            let guard = row.restore()?;
+            if sentries.guards.len() >= CAP || sentries.guards.iter().any(|old|
+                old.marker == guard.marker || old.pos == guard.pos)
+            {
+                return None;
+            }
+            sentries.guards.push(guard);
+        }
+        Some(sentries)
+    }
+
     pub fn register(&mut self, world: &World, marker: IVec3) -> bool {
-        if world.dimension != crate::dimension::Dimension::Final || self.guards.len() >= CAP {
+        if world.dimension != crate::dimension::Dimension::Final || self.guards.len() >= CAP
+            || !valid_pos(marker) || self.guards.iter().any(|g| g.marker == marker)
+        {
             return false;
         }
-        for dy in [0, -1, 1, -2, 2, -3] {
+        for dy in FALLBACK_Y {
             let at = marker + IVec3::new(0, dy, 0);
-            if let Some(s) = Sentry::grounded(world, at) {
+            if let Some(s) = Sentry::grounded(world, marker, at) {
                 if self.guards.iter().any(|old| old.pos == s.pos) {
                     return false;
                 }

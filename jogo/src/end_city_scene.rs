@@ -199,12 +199,21 @@ impl<'a> QaCity<'a> {
         world: &crate::world::World,
     ) -> crate::shulker::Sentries {
         let mut sentries = crate::shulker::Sentries::default();
+        self.register_shulker_sentries(world, &mut sentries);
+        sentries
+    }
+
+    /// Recarregar um cenário não revive marcas resolvidas.
+    pub fn register_shulker_sentries(
+        &self,
+        world: &crate::world::World,
+        sentries: &mut crate::shulker::Sentries,
+    ) {
         for (at, name) in self.markers() {
             if name == "Sentry" {
                 sentries.register(world, at);
             }
         }
-        sentries
     }
 
     pub fn markers(&self) -> Vec<(IVec3, &str)> {

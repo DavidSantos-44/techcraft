@@ -200,7 +200,8 @@ pub const SAVE_VERSION_STONE_PLATE: u32 = 28;
 pub const SAVE_VERSION_POWERED_DOOR: u32 = 29;
 pub const SAVE_VERSION_ITEM_FRAME: u32 = 30;
 pub const SAVE_VERSION_SHIP_TREASURE: u32 = 31;
-const MAX_SAVE_VERSION: u32 = SAVE_VERSION_SHIP_TREASURE;
+pub const SAVE_VERSION_SHULKER: u32 = 32;
+const MAX_SAVE_VERSION: u32 = SAVE_VERSION_SHULKER;
 const SAVE_FEATURE_CHEST_POSE: u8 = 1;
 const SAVE_FEATURE_COMPARATOR: u8 = 2;
 const SAVE_FEATURE_SMOKER: u8 = 4;
@@ -693,7 +694,15 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
     let has_vanilla_item = |item| player_save_has_item(player, item)
         || VanillaSavedSlots::from(extras).has_item(world, item)
         || others.iter().any(|(w, extra)| VanillaSavedSlots::from(*extra).has_item(w, item));
-    if !world.ship_treasures().is_empty() || others.iter().any(|(w,_)| !w.ship_treasures().is_empty()) {
+    let sentries = std::iter::once((world, extras))
+        .chain(others.iter().copied())
+        .find(|(w, _)| w.dimension == Dimension::Final)
+        .and_then(|(_, e)| e.endgame.map(|end| &end.shulkers))
+        .filter(|shulkers| !shulkers.guards.is_empty());
+    if sentries.is_some() {
+        version = SAVE_VERSION_SHULKER;
+        out[4..8].copy_from_slice(&version.to_le_bytes());
+    } else if !world.ship_treasures().is_empty() || others.iter().any(|(w,_)| !w.ship_treasures().is_empty()) {
         version = SAVE_VERSION_SHIP_TREASURE;
         out[4..8].copy_from_slice(&version.to_le_bytes());
     } else if !world.item_frames().is_empty() || others.iter().any(|(w,_)| !w.item_frames().is_empty()) {
@@ -744,6 +753,7 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
     write_ground_archives(&mut out, FALL_ARCHIVES, world, others, World::falling_records, write_fall);
     write_ground_archives(&mut out, ITEM_FRAME_ARCHIVE, world, others, World::item_frames, write_item_frame);
     write_ground_archives(&mut out, SHIP_TREASURE_ARCHIVE, world, others, World::ship_treasures, write_ship_treasure);
+    if let Some(sentries) = sentries { write_shulkers(&mut out, sentries); }
     if let Some(w) = river_world { write_river_surface(&mut out,w); }
     if let Some(stack) = offhand {
         out.extend_from_slice(OFFHAND_ARCHIVE);
@@ -763,6 +773,7 @@ const COD_ARCHIVES: &[u8;4] = b"COD1";
 const FALL_ARCHIVES: &[u8;4] = b"FAL1";
 const CAMPFIRE_ARCHIVES: &[u8;4] = b"CFI1";
 const ITEM_FRAME_ARCHIVE: &[u8;4] = b"FRM1";
+const SHULKER_ARCHIVE: &[u8; 4] = b"SHK1";
 const SHIP_TREASURE_ARCHIVE: &[u8;4] = b"SHP1";
 const CAMPFIRE_MIN:usize = 13 + 6 + SLOT_MIN_BYTES;
 const CAMPFIRE_MAX:usize = 13 + crate::campfire::SLOTS * (6 + SLOT_MAX_BYTES);
@@ -1138,6 +1149,43 @@ fn read_fall_archives(reader:&mut Reader<'_>,world:&mut World,others:&mut [Dimen
             }
             dest.set_falling_records(&rows).then_some(()).ok_or(SaveError::CorruptChunk)
         })
+}
+
+// Um arquivo opcional só para o End, 24 bytes por sentinela.
+fn write_shulkers(out: &mut Vec<u8>, sentries: &crate::shulker::Sentries) {
+    let rows = sentries.records();
+    out.extend_from_slice(SHULKER_ARCHIVE);
+    out.push(rows.len() as u8);
+    for row in rows {
+        for v in [row.marker.x, row.marker.y, row.marker.z] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        out.extend_from_slice(&[row.dy as u8, row.side]);
+        out.extend_from_slice(&row.health.to_le_bytes());
+        out.extend_from_slice(&row.cooldown.to_le_bytes());
+        out.extend_from_slice(&row.sequence.to_le_bytes());
+    }
+}
+
+fn read_shulkers(r: &mut Reader<'_>) -> Result<crate::shulker::Sentries, SaveError> {
+    use crate::shulker::{Sentries, SentryRecord, CAP};
+    r.take(SHULKER_ARCHIVE.len())?;
+    let count = usize::from(r.u8()?);
+    if !(1..=CAP).contains(&count) {
+        return Err(SaveError::CorruptChunk);
+    }
+    let mut rows = Vec::with_capacity(count);
+    for _ in 0..count {
+        rows.push(SentryRecord {
+            marker: IVec3::new(r.i32()?, r.i32()?, r.i32()?),
+            dy: r.u8()? as i8,
+            side: r.u8()?,
+            health: r.f32()?,
+            cooldown: r.u16()?,
+            sequence: r.u32()?,
+        });
+    }
+    Sentries::restore(rows).ok_or(SaveError::CorruptChunk)
 }
 
 fn write_ship_treasure(out:&mut Vec<u8>,r:&crate::ship_treasure::ShipTreasure) {
@@ -2058,7 +2106,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         player = Some(PlayerSave { pos, yaw, pitch, spawn, survival });
     }
 
-    let (furnaces, chests, button_timers, enchanting, anvils, tech, village_state, village_mobs, endgame, structures, brewing, wither, beacons) =
+    let (furnaces, chests, button_timers, enchanting, anvils, tech, village_state, village_mobs, mut endgame, structures, brewing, wither, beacons) =
         read_extras(&mut r, version)?;
     // Dimensões inativas: v12 traz contagem + seções; v6–v11 trazem
     // uma seção só; v5 ou menos nenhuma (nascem novas na casca).
@@ -2150,6 +2198,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         let mut falling=false;
         let mut frames=false;
         let mut ship_treasures=false;
+        let mut shulkers = false;
         loop {
             let tail = &body[r.at..];
             if tail.is_empty() {
@@ -2183,6 +2232,15 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
                 if version < SAVE_VERSION_FALLING || falling { return Err(SaveError::CorruptChunk); }
                 read_fall_archives(&mut r,&mut world,&mut others)?;
                 falling=true;
+            } else if tail.starts_with(SHULKER_ARCHIVE) {
+                if version != SAVE_VERSION_SHULKER || shulkers { return Err(SaveError::CorruptChunk); }
+                let mut ends = std::iter::once((&world, &mut endgame))
+                    .chain(others.iter_mut().map(|d| (&d.world, &mut d.endgame)))
+                    .filter_map(|(w, state)| (w.dimension == Dimension::Final).then_some(state));
+                let end = ends.next().ok_or(SaveError::CorruptChunk)?;
+                if ends.next().is_some() { return Err(SaveError::CorruptChunk); }
+                end.shulkers = read_shulkers(&mut r)?;
+                shulkers = true;
             } else if tail.starts_with(SHIP_TREASURE_ARCHIVE) {
                 if version < SAVE_VERSION_SHIP_TREASURE || ship_treasures { return Err(SaveError::CorruptChunk); }
                 read_ship_treasure_archive(&mut r,&mut world,&mut others)?;
@@ -2209,7 +2267,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
                 || BOAT_ARCHIVES.starts_with(tail) || CART_ARCHIVES.starts_with(tail)
                 || HORSE_ARCHIVES.starts_with(tail) || OFFHAND_ARCHIVE.starts_with(tail)
                 || CAMPFIRE_ARCHIVES.starts_with(tail) || COD_ARCHIVES.starts_with(tail)
-                || RIVER_SURFACE_TAG.starts_with(tail) || FALL_ARCHIVES.starts_with(tail) || ITEM_FRAME_ARCHIVE.starts_with(tail) || SHIP_TREASURE_ARCHIVE.starts_with(tail) {
+                || RIVER_SURFACE_TAG.starts_with(tail) || FALL_ARCHIVES.starts_with(tail) || ITEM_FRAME_ARCHIVE.starts_with(tail) || SHIP_TREASURE_ARCHIVE.starts_with(tail) || SHULKER_ARCHIVE.starts_with(tail) {
                 return Err(SaveError::Truncated);
             } else if drops || orbs || boats || carts || horses || version >= SAVE_VERSION_OFFHAND {
                 return Err(SaveError::CorruptChunk);
@@ -2225,7 +2283,8 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
             || (version == SAVE_VERSION_RIVER_SURFACE && !river_surface)
             || (version == SAVE_VERSION_FALLING && !falling)
             || (version == SAVE_VERSION_ITEM_FRAME && !frames)
-            || (version == SAVE_VERSION_SHIP_TREASURE && !ship_treasures) {
+            || (version == SAVE_VERSION_SHIP_TREASURE && !ship_treasures)
+            || (version == SAVE_VERSION_SHULKER && !shulkers) {
             return Err(SaveError::Truncated);
         }
     }
@@ -3067,4 +3126,130 @@ pub fn load_game(path: &Path) -> Result<SaveGame, SaveError> {
         }
     }
     Ok(game)
+}
+
+#[cfg(test)]
+mod shulker_save_tests {
+    use super::*;
+    use crate::{
+        block::{CHEST, PURPUR_BLOCK},
+        chunk::{Chunk, ChunkPos},
+        shulker::{Sentries, SentryRecord},
+    };
+
+    fn snapshot(active: Dimension, end: &EndgameState, with_chest: bool) -> Vec<u8> {
+        let mut end_world = World::new_dimension(31, Dimension::Final);
+        if with_chest {
+            end_world.set_block_quiet(IVec3::new(2, 158, 2), CHEST);
+            assert!(end_world.register_ship_treasure(IVec3::new(2, 159, 2)));
+        }
+        let overworld = World::new_dimension(31, Dimension::Overworld);
+        let (furnaces, chests, timers, enchanting, anvils) =
+            (HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
+        let make_extras = |endgame| SaveExtras {
+            furnaces: &furnaces, chests: &chests, button_timers: &timers,
+            enchanting: &enchanting, anvils: &anvils, tech: None, village: None,
+            endgame, structures: None, brewing: None, wither: None, beacons: None,
+        };
+        let extras = make_extras(None);
+        let end_extras = make_extras(Some(end));
+        if active == Dimension::Final {
+            game_to_bytes_dimensions(31, &end_world, None, &end_extras, &[(&overworld, &extras)])
+        } else {
+            game_to_bytes_dimensions(31, &overworld, None, &extras, &[(&end_world, &end_extras)])
+        }
+    }
+
+    fn row(health: f32) -> SentryRecord {
+        SentryRecord {
+            marker: IVec3::new(2, 162, 3), dy: -2, side: 0, health, cooldown: 7, sequence: 9,
+        }
+    }
+
+    #[test]
+    fn shulker_v32_preserva_ferido_e_derrotado_com_end_ativo_ou_inativo() {
+        let dead = SentryRecord { marker: IVec3::new(2, 162, 4), ..row(0.) };
+        let endgame = EndgameState {
+            shulkers: Sentries::restore([row(11.5), dead]).unwrap(),
+            ..EndgameState::default()
+        };
+        for dim in [Dimension::Final, Dimension::Overworld] {
+            let bytes = snapshot(dim, &endgame, true);
+            let game = game_from_bytes(&bytes).unwrap();
+            assert_eq!(game.versao, SAVE_VERSION_SHULKER);
+            let restored = if dim == Dimension::Final {
+                assert_eq!(game.world.ship_treasures().len(), 1);
+                &game.endgame.shulkers
+            } else {
+                assert!(game.endgame.shulkers.guards.is_empty());
+                let end = game.others.iter().find(|d| d.dimension == Dimension::Final).unwrap();
+                assert_eq!(end.world.ship_treasures().len(), 1);
+                &end.endgame.shulkers
+            };
+            assert_eq!(restored.records().collect::<Vec<_>>(), [row(11.5), dead]);
+            assert!(restored.bolts.is_empty());
+            assert!(restored.guards.iter().all(|g| g.is_closed() && g.peek == 0.));
+        }
+    }
+
+    #[test]
+    fn shulker_marca_derrotada_nao_muda_de_lugar_nem_renasce() {
+        let mut w = World::new_dimension(31, Dimension::Final);
+        w.insert_chunk(Chunk::new(ChunkPos::new(0, 0)));
+        let marker = row(0.).marker;
+        w.set_block_quiet(marker + IVec3::new(0, -1, 0), PURPUR_BLOCK);
+        // O piso novo mudaria a escolha de y na reinstalação da peça.
+        let mut empty = Sentries::default();
+        assert!(empty.register(&w, marker));
+        assert_eq!(empty.guards[0].pos, marker);
+        let mut reopened = Sentries::restore([row(0.)]).unwrap();
+        assert!(!reopened.register(&w, marker));
+        assert_eq!(reopened.records().collect::<Vec<_>>(), [row(0.)]);
+    }
+
+    #[test]
+    fn shulker_v31_abre_sem_mudanca_e_v16_nao_ganha_secao() {
+        for (chest, expected) in [(true, SAVE_VERSION_SHIP_TREASURE), (false, SAVE_VERSION)] {
+            let bytes = snapshot(Dimension::Final, &EndgameState::default(), chest);
+            let game = game_from_bytes(&bytes).unwrap();
+            assert_eq!(game.versao, expected);
+            assert!(game.endgame.shulkers.guards.is_empty());
+            assert!(!bytes.windows(4).any(|w| w == SHULKER_ARCHIVE));
+        }
+    }
+
+    #[test]
+    fn shulker_save_rejeita_seccao_ausente_duplicada_truncada_ou_invalida() {
+        let end = EndgameState { shulkers: Sentries::restore([row(18.)]).unwrap(), ..EndgameState::default() };
+        let bytes = snapshot(Dimension::Final, &end, false);
+        let body = &bytes[..bytes.len() - 4];
+        let at = body.windows(4).rposition(|w| w == SHULKER_ARCHIVE).unwrap();
+        let verify_bad = |mut b: Vec<u8>| {
+            b.extend_from_slice(&crc32(&b).to_le_bytes());
+            assert!(matches!(game_from_bytes(&b), Err(SaveError::CorruptChunk | SaveError::Truncated)));
+        };
+        verify_bad(body[..at].to_vec());
+        verify_bad(body[..at+21].to_vec());
+        verify_bad([body, &body[at..at+29]].concat());
+        for (offset, value) in [(4, 33), (4, 0), (17, 30), (18, 6), (23, 0), (23, 111)] {
+            let mut bad = body.to_vec();
+            bad[at + offset] = value;
+            verify_bad(bad);
+        }
+        let mut nan = body.to_vec();
+        nan[at+19..at+23].copy_from_slice(&f32::NAN.to_le_bytes());
+        verify_bad(nan);
+        let mut duplicate_row = [body, &body[at+5..at+29]].concat();
+        duplicate_row[at+4] = 2;
+        verify_bad(duplicate_row);
+        let mut legacy = body.to_vec();
+        legacy[4..8].copy_from_slice(&SAVE_VERSION_SHIP_TREASURE.to_le_bytes());
+        verify_bad(legacy);
+        let no_end = snapshot(Dimension::Final, &EndgameState::default(), false);
+        let mut wrong_dimension = body.to_vec();
+        assert_eq!(no_end[16], Dimension::Final.id());
+        // Duplicar Overworld no cabeçalho elimina o End destinatário.
+        wrong_dimension[16] = Dimension::Overworld.id();
+        verify_bad(wrong_dimension);
+    }
 }

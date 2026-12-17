@@ -13844,6 +13844,37 @@ mod dot_moldura_navio_app {
 mod dot_shulker_app {
     use super::*;
     #[test]
+    fn shulker_derrotado_nao_volta_apos_sair_salvar_e_reabrir() {
+        let mut app = App::build(AudioEngine::silent_for_test);
+        app.swap_to_dimension(Dimension::Final);
+        app.world.insert_chunk(crate::chunk::Chunk::new(ChunkPos::new(0, 0)));
+        let marker = IVec3::new(7, 160, 7);
+        app.world.set_block(marker + IVec3::new(0, -1, 0), crate::block::PURPUR_BLOCK);
+        assert!(app.endgame.shulkers.register(&app.world, marker));
+        assert!(app.endgame.shulkers.guards[0].hurt(100., false));
+        assert_eq!(app.endgame.shulkers.guards[0].health, 0.);
+        app.swap_to_dimension(Dimension::Overworld);
+        let dir = std::env::temp_dir().join(format!("techcraft-shulker-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let save_path = dir.join("mundo.dvxl");
+        app.current_world = Some(crate::shell::WorldEntry {
+            name: "QA shulker".into(), slug: "qa-shulker".into(), dir: dir.clone(),
+            save_path: save_path.clone(), seed: None, mode: None, size_bytes: 0, modified_unix: None,
+        });
+        assert!(app.save_game());
+        let mut reopened = App::build(AudioEngine::silent_for_test);
+        let result = reopened.load_save_from(&save_path);
+        std::fs::remove_dir_all(dir).unwrap();
+        result.unwrap();
+        assert!(reopened.endgame.shulkers.guards.is_empty());
+        reopened.swap_to_dimension(Dimension::Final);
+        assert_eq!(reopened.endgame.shulkers.guards.len(), 1);
+        assert_eq!(reopened.endgame.shulkers.guards[0].health, 0.);
+        assert!(reopened.world.is_resident(marker));
+        assert!(!reopened.endgame.shulkers.register(&reopened.world, marker));
+    }
+
+    #[test]
     fn sentinela_acerta_quatro_e_aplica_levitacao_por_dez_segundos() {
         let mut app=App::build(AudioEngine::silent_for_test);
         app.world=World::new_dimension(17,Dimension::Final);
