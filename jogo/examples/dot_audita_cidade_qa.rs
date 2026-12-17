@@ -23,6 +23,10 @@ fn main() {
             world.get_block(frame.support()),
             jogo_voxel::block::PURPUR_BLOCK
         );
+        let guards = scene.install_shulker_sentries(&world);
+        let n_guards = guards.guards.len();
+        assert!(n_guards >= 3);
+        println!("seed {seed}: {n_guards} sentinelas ancorados");
         let m = scene.markers();
         let start = scene.entrance.expect("porta da sala inicial");
         let goal = m.iter().find(|(_, n)| *n == "Elytra").unwrap().0 + IVec3::new(0, -1, 0);

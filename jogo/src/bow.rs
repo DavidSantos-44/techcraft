@@ -113,6 +113,8 @@ pub enum ArrowEvent {
     HitCrystal { pos: IVec3 },
     HitMob { index: usize, damage: f32 },
     HitDragon { damage: f32 },
+    HitShulker { index: usize, damage: f32 },
+    HitShulkerBolt { index: usize },
     Expired,
 }
 
@@ -134,6 +136,13 @@ pub fn step_player_arrow_with_dragon(
     dragon: Option<&DragonBoss>,
     dt: f32,
 ) -> ArrowEvent {
+    step_player_arrow_with_targets(p,world,mobs,dragon,&[],&[],dt)
+}
+
+pub fn step_player_arrow_with_targets(
+    p:&mut Projectile, world:&World, mobs:&[Mob], dragon:Option<&DragonBoss>,
+    sentries:&[crate::shulker::Sentry], bolts:&[crate::shulker::Bolt], dt:f32,
+)->ArrowEvent {
     if p.kind != ProjectileKind::PlayerArrow || p.age >= p.lifetime {
         return ArrowEvent::Expired;
     }
@@ -164,6 +173,29 @@ pub fn step_player_arrow_with_dragon(
                 .map(|d| (index, d))
         })
         .min_by(|a, b| a.1.total_cmp(&b.1));
+    if !sentries.is_empty() || !bolts.is_empty() {
+        let vanilla_limit=hit.map_or(max,|(_,d)|d);
+        let dragon_distance=dragon.filter(|d|world.dimension==crate::dimension::Dimension::Final
+            && d.health>0. && world.is_resident(d.pos.block_pos()))
+            .and_then(|d|ray_hit_aabb(d.aabb(),p.pos,dir,vanilla_limit));
+        let limit=dragon_distance.unwrap_or(vanilla_limit);
+        let free = hit.is_none() && block.is_none() && dragon_distance.is_none();
+        let first_new=sentries.iter().enumerate().filter(|(_,s)|s.health>0. && world.is_resident(s.pos))
+            .filter_map(|(i,s)|ray_hit_aabb(s.bounds(),p.pos,dir,limit).map(|d|(false,i,d)))
+            .chain(bolts.iter().enumerate().filter_map(|(i,b)|ray_hit_aabb(b.bounds(),p.pos,dir,limit).map(|d|(true,i,d))))
+            .filter(|(_,_,d)|free || *d<limit).min_by(|a,b|a.2.total_cmp(&b.2));
+        if let Some((bolt,i,distance))=first_new {
+            if !bolt && sentries[i].is_closed() {
+                // A carapaça fechada rebate a flecha, não toma dano.
+                p.pos = p.pos + dir * (distance - 0.02).max(0.);
+                p.vel = p.vel * -0.25;
+                return ArrowEvent::Flying;
+            }
+            p.pos=p.pos+dir*distance;
+            p.age=p.lifetime;
+            return if bolt {ArrowEvent::HitShulkerBolt{index:i}} else {ArrowEvent::HitShulker{index:i,damage:p.damage}};
+        }
+    }
     if let Some(dragon) = dragon.filter(|dragon| {
         world.dimension == crate::dimension::Dimension::Final
             && dragon.health > 0.0

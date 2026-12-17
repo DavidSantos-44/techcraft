@@ -1,0 +1,406 @@
+//! Sentinela ancorado e projétil em recorte de QA do End.
+use crate::{
+    block::is_full_cube,
+    endgame::ray_hit_aabb,
+    math::{Aabb, IVec3, Vec3},
+    raycast::raycast_collision,
+    world::World,
+};
+
+pub const HP: f32 = 30.;
+pub const HIT_DAMAGE: f32 = 4.;
+pub const LEVITATION_SECS: f32 = 10.;
+const STEP: f32 = 0.05;
+const STEP_SPEED: f32 = 0.26;
+const CAP: usize = 32;
+const SIDES: [IVec3; 6] = [
+    IVec3::new(0, -1, 0),
+    IVec3::new(0, 1, 0),
+    IVec3::new(0, 0, -1),
+    IVec3::new(0, 0, 1),
+    IVec3::new(-1, 0, 0),
+    IVec3::new(1, 0, 0),
+];
+fn as_vec(p: IVec3) -> Vec3 {
+    Vec3::new(p.x as f32, p.y as f32, p.z as f32)
+}
+
+#[derive(Clone, Debug)]
+pub struct Sentry {
+    pub pos: IVec3,
+    pub attached: IVec3,
+    pub health: f32,
+    pub peek: f32,
+    aimed: bool,
+    cooldown: u16,
+    sequence: u32,
+}
+
+impl Sentry {
+    fn grounded(world: &World, pos: IVec3) -> Option<Self> {
+        if !world.is_resident(pos) || !world.get_block(pos).is_air() {
+            return None;
+        }
+        let attached = SIDES.into_iter().find(|&d| {
+            let id = world.get_block(pos + d);
+            world.registry.get(id).solid && is_full_cube(id)
+        })?;
+        Some(Self {
+            pos,
+            attached,
+            health: HP,
+            peek: 0.,
+            aimed: false,
+            cooldown: 20,
+            sequence: 0,
+        })
+    }
+    pub fn center(&self) -> Vec3 {
+        as_vec(self.pos) + Vec3::new(0.5, 0.5, 0.5)
+    }
+    pub fn outward(&self) -> Vec3 {
+        as_vec(self.attached) * -1.
+    }
+    pub fn bounds(&self) -> Aabb {
+        let mut a = Aabb::block(self.pos);
+        let shift = self.outward() * self.peek * 0.5;
+        a.min = a.min + Vec3::new(shift.x.min(0.), shift.y.min(0.), shift.z.min(0.));
+        a.max = a.max + Vec3::new(shift.x.max(0.), shift.y.max(0.), shift.z.max(0.));
+        a
+    }
+    pub fn is_closed(&self) -> bool {
+        !self.aimed
+    }
+
+    pub fn hurt(&mut self, amount: f32, arrow: bool) -> bool {
+        if !amount.is_finite() || amount <= 0. || self.health <= 0. {
+            return false;
+        }
+        if !self.aimed && arrow {
+            return false;
+        }
+        let armor = if self.aimed { 0. } else { 20. };
+        let reduction = (armor - amount * 0.5).max(armor * 0.2).min(20.);
+        self.health = (self.health - amount * (1. - reduction / 25.)).max(0.);
+        true
+    }
+    fn step(&mut self, world: &World, player: Option<Aabb>) -> Option<Bolt> {
+        if self.health <= 0. || !world.is_resident(self.pos) {
+            return None;
+        }
+        let id = world.get_block(self.pos + self.attached);
+        if !world.registry.get(id).solid || !is_full_cube(id) {
+            self.aimed = false;
+            self.peek = 0.;
+            return None;
+        }
+        let center = self.center();
+        let from = center + self.outward() * 0.55;
+        let target = player.map(|a| (a.min + a.max) * 0.5);
+        let target = target.filter(|&p| {
+            let v = p - from;
+            let distance = v.length();
+            distance < 20.
+                && (distance < 1e-5 || raycast_collision(world, from, v, distance).is_none())
+        });
+        let Some(p) = target else {
+            self.aimed = false;
+            self.peek = (self.peek - 0.05).max(0.);
+            self.cooldown = 20;
+            return None;
+        };
+        self.aimed = true;
+        self.peek = (self.peek + 0.05).min(1.);
+        self.cooldown = self.cooldown.saturating_sub(1);
+        if self.cooldown != 0 {
+            return None;
+        }
+        self.sequence = self.sequence.wrapping_add(1);
+        let n = (world.seed
+            ^ (self.pos.x as u64).rotate_left(13)
+            ^ (self.pos.z as u64).rotate_left(27)
+            ^ u64::from(self.sequence))
+        .wrapping_mul(0x9e3779b97f4a7c15);
+        self.cooldown = 20 + 10 * ((n >> 32) % 10) as u16;
+        Some(Bolt {
+            pos: from,
+            velocity: (p - from).normalized() * STEP_SPEED,
+            age: 0,
+            turn: 0,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Bolt {
+    pub pos: Vec3,
+    velocity: Vec3,
+    age: u16,
+    turn: u16,
+}
+impl Bolt {
+    pub fn bounds(self) -> Aabb {
+        let r = Vec3::new(0.16, 0.16, 0.16);
+        Aabb {
+            min: self.pos - r,
+            max: self.pos + r,
+        }
+    }
+    fn step(&mut self, world: &World, target: Aabb) -> u8 {
+        self.age += 1;
+        if self.age > 120 || !world.is_resident(self.pos.block_pos()) {
+            return 0;
+        }
+        let aim = (target.min + target.max) * 0.5 - self.pos;
+        if self.turn > 0 {
+            self.turn -= 1;
+        } else if aim.length() > 1e-5 {
+            self.velocity = (self.velocity * 0.6 + aim.normalized() * STEP_SPEED * 0.4)
+                .normalized()
+                * STEP_SPEED;
+        }
+        let delta = self.velocity;
+        let len = delta.length();
+        if len < 1e-6 {
+            return 0;
+        }
+        let dir = delta * len.recip();
+        let hit_block = raycast_collision(world, self.pos, dir, len);
+        let r = Vec3::new(0.12, 0.12, 0.12);
+        let expanded = Aabb {
+            min: target.min - r,
+            max: target.max + r,
+        };
+        if let Some(hit) = ray_hit_aabb(expanded, self.pos, dir, len) {
+            if hit_block.is_none_or(|block| hit < block.distance) {
+                return 2;
+            }
+        }
+        if hit_block.is_some() {
+            // Se o alvo tomou cobertura, tenta um eixo livre de cada
+            // vez. Não atravessa a forma sólida nem imita a busca Java.
+            let axes = [
+                (aim.x, Vec3::new(1., 0., 0.)),
+                (aim.y, Vec3::new(0., 1., 0.)),
+                (aim.z, Vec3::new(0., 0., 1.)),
+            ];
+            let any = axes
+                .into_iter()
+                .flat_map(|(component, axis)| {
+                    [axis * component.signum(), axis * -component.signum()]
+                })
+                .filter(|v| v.length() > 0.9)
+                .find(|v| raycast_collision(world, self.pos, *v, 0.6).is_none());
+            let Some(axis) = any else { return 0 };
+            self.velocity = axis * STEP_SPEED;
+            self.turn = 5;
+            return 1;
+        }
+        self.pos = self.pos + delta;
+        1
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Sentries {
+    pub guards: Vec<Sentry>,
+    pub bolts: Vec<Bolt>,
+    time: f32,
+}
+impl Sentries {
+    pub fn register(&mut self, world: &World, marker: IVec3) -> bool {
+        if world.dimension != crate::dimension::Dimension::Final || self.guards.len() >= CAP {
+            return false;
+        }
+        for dy in [0, -1, 1, -2, 2, -3] {
+            let at = marker + IVec3::new(0, dy, 0);
+            if let Some(s) = Sentry::grounded(world, at) {
+                if self.guards.iter().any(|old| old.pos == s.pos) {
+                    return false;
+                }
+                self.guards.push(s);
+                return true;
+            }
+        }
+        false
+    }
+    /// Retorna quantidade de contatos da bala, não aplica efeito quando
+    /// a casca rejeitar dano. Pausa sem entidade/alvo (orçamento).
+    pub fn advance(&mut self, world: &World, target: Option<Aabb>, dt: f32) -> u32 {
+        if self.guards.is_empty() && self.bolts.is_empty() {
+            return 0;
+        }
+        if target.is_none() {
+            self.bolts.clear();
+        }
+        self.time += dt.clamp(0., 0.1);
+        let mut hits = 0;
+        while self.time + 1e-6 >= STEP {
+            self.time = (self.time - STEP).max(0.);
+            for guard in &mut self.guards {
+                if let Some(p) = guard.step(world, target) {
+                    if self.bolts.len() < CAP {
+                        self.bolts.push(p);
+                    }
+                }
+            }
+            if let Some(target) = target {
+                self.bolts
+                    .retain_mut(|bolt| match bolt.step(world, target) {
+                        2 => {
+                            hits += 1;
+                            false
+                        }
+                        1 => true,
+                        _ => false,
+                    });
+            }
+        }
+        hits
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        block::{AIR, PURPUR_BLOCK},
+        chunk::ChunkPos,
+        dimension::Dimension,
+        endgame::{Projectile, ProjectileKind},
+    };
+
+    fn arena() -> (World, Sentries, Aabb) {
+        let mut w = World::new_dimension(9, Dimension::Final);
+        w.insert_chunk(crate::chunk::Chunk::new(ChunkPos::new(0, 0)));
+        let at = IVec3::new(7, 160, 7);
+        w.set_block_quiet(IVec3::new(7, 159, 7), PURPUR_BLOCK);
+        let mut s = Sentries::default();
+        assert!(s.register(&w, at));
+        assert!(!s.register(&w, at));
+        let t = crate::physics::Player::new(Vec3::new(11.5, 160., 7.5)).aabb();
+        (w, s, t)
+    }
+
+    #[test]
+    fn shulker_so_dispara_aos_vinte_ticks_e_acerta_uma_vez() {
+        let (w, mut r, body) = arena();
+        let before = r.guards[0].health;
+        assert_eq!(before, 30.);
+        assert!(!r.guards[0].hurt(8., true));
+        assert_eq!(r.guards[0].health, before);
+        for _ in 0..19 {
+            assert_eq!(r.advance(&w, Some(body), 0.05), 0);
+        }
+        assert!(r.bolts.is_empty());
+        assert!(r.guards[0].peek > 0.9);
+        r.advance(&w, Some(body), 0.05);
+        assert_eq!(r.bolts.len(), 1);
+        assert!((20..=110).contains(&r.guards[0].cooldown));
+        let mut hits = 0;
+        for _ in 0..20 {
+            hits += r.advance(&w, Some(body), 0.05);
+        }
+        assert_eq!(hits, 1);
+        assert!(r.guards[0].hurt(8., true));
+        assert_eq!(r.guards[0].health, 22.);
+    }
+
+    #[test]
+    fn shulker_parede_e_sem_alvo_nao_dispara() {
+        let (mut w, mut r, body) = arena();
+        for y in 159..=163 {
+            w.set_block_quiet(IVec3::new(9, y, 7), PURPUR_BLOCK);
+        }
+        for _ in 0..60 {
+            assert_eq!(r.advance(&w, Some(body), 0.05), 0);
+        }
+        assert!(r.bolts.is_empty() && r.guards[0].is_closed());
+        for y in 159..=163 {
+            w.set_block_quiet(IVec3::new(9, y, 7), AIR);
+        }
+        for _ in 0..20 {
+            r.advance(&w, Some(body), 0.05);
+        }
+        assert_eq!(r.bolts.len(), 1);
+        assert_eq!(r.advance(&w, None, 0.05), 0);
+        assert!(r.bolts.is_empty());
+    }
+
+    #[test]
+    fn shulker_flecha_real_rebate_fechado_e_tem_alvo_quando_aberto() {
+        use crate::bow::{step_player_arrow_with_targets as step, ArrowEvent};
+        let (w, mut r, body) = arena();
+        let make = || {
+            Projectile::new(
+                ProjectileKind::PlayerArrow,
+                Vec3::new(9., 160.55, 7.5),
+                Vec3::new(-26., 0., 0.),
+                7.,
+            )
+        };
+        let mut p = make();
+        assert_eq!(
+            step(&mut p, &w, &[], None, &r.guards, &[], 0.05),
+            ArrowEvent::Flying
+        );
+        assert!(p.vel.x > 0.);
+        r.advance(&w, Some(body), 0.05);
+        let mut p = make();
+        assert_eq!(
+            step(&mut p, &w, &[], None, &r.guards, &[], 0.05),
+            ArrowEvent::HitShulker {
+                index: 0,
+                damage: 7.
+            }
+        );
+    }
+
+    #[test]
+    fn shulker_dano_de_casca_e_levitacao_usam_o_corpo_real() {
+        let (mut w, _, _) = arena();
+        let mut player = crate::physics::Player::new(Vec3::new(11.5, 160., 7.5));
+        w.set_block_quiet(IVec3::new(11, 159, 7), PURPUR_BLOCK);
+        player.levitation_speed = 1.;
+        for _ in 0..20 {
+            player.update(&w, Vec3::ZERO, false, false, 0.05);
+        }
+        assert!((0.7..1.1).contains(&(player.pos.y - 160.)));
+        let mut effects = crate::alchemy::EffectSet::new();
+        effects.apply(crate::alchemy::EffectKind::Levitation, 0, LEVITATION_SECS);
+        assert_eq!(
+            effects.amplifier(crate::alchemy::EffectKind::Levitation),
+            Some(0)
+        );
+    }
+    #[test]
+    fn shulker_bala_se_destroi_com_flecha_e_nao_atravessa_barreira() {
+        use crate::bow::{step_player_arrow_with_targets as step, ArrowEvent};
+        let (mut w, _, target) = arena();
+        let bolt = Bolt {
+            pos: Vec3::new(8.9, 160.9, 7.5),
+            velocity: Vec3::new(STEP_SPEED, 0., 0.),
+            age: 0,
+            turn: 0,
+        };
+        let mut arrow = Projectile::new(
+            ProjectileKind::PlayerArrow,
+            Vec3::new(8.2, 160.9, 7.5),
+            Vec3::new(24., 0., 0.),
+            5.,
+        );
+        assert_eq!(
+            step(&mut arrow, &w, &[], None, &[], &[bolt], 0.05),
+            ArrowEvent::HitShulkerBolt { index: 0 }
+        );
+        for y in 157..=165 {
+            for z in 3..=12 {
+                w.set_block_quiet(IVec3::new(9, y, z), PURPUR_BLOCK);
+            }
+        }
+        let mut stopped = bolt;
+        assert_ne!(stopped.step(&w, target), 2);
+        assert_eq!(stopped.pos, bolt.pos);
+        assert!(!w.is_solid(stopped.pos.block_pos()));
+    }
+}

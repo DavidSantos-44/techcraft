@@ -70,6 +70,7 @@ pub mod storage;
 pub mod structures;
 pub mod streaming;
 pub mod survival;
+pub mod shulker;
 pub mod shield;
 pub mod tech;
 pub mod updater;

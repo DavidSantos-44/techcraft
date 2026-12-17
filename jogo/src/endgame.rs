@@ -1245,6 +1245,7 @@ pub struct EndgameState {
     pub dragon_breath: crate::breath::BreathField,
     pub crystal_link: CrystalLink,
     pub gateway_cooldown: f32,
+    pub shulkers: crate::shulker::Sentries,
 }
 
 impl Default for EndgameState {
@@ -1258,6 +1259,7 @@ impl Default for EndgameState {
             dragon_breath: crate::breath::BreathField::default(),
             crystal_link: CrystalLink::default(),
             gateway_cooldown: 0.0,
+            shulkers: crate::shulker::Sentries::default(),
         }
     }
 }

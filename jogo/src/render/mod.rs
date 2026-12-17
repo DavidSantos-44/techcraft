@@ -3281,6 +3281,52 @@ impl App {
         true
     }
 
+    fn update_shulker_sentries(&mut self,targetable:bool,dt:f32) {
+        if self.world.dimension!=Dimension::Final { return; }
+        let target=(targetable && self.settings.difficulty!=crate::shell::Difficulty::Peaceful)
+            .then(||self.player.aabb());
+        let hits=self.endgame.shulkers.advance(&self.world,target,dt);
+        for _ in 0..hits {
+            let raw=self.hostile_damage(crate::shulker::HIT_DAMAGE);
+            let (applied,_)=self.survival.damage_reduced(raw,&self.items);
+            if applied>0. {
+                self.survival.effects.apply(EffectKind::Levitation,0,crate::shulker::LEVITATION_SECS);
+                self.audio.play(Sound::Hurt,0.5);
+            }
+        }
+    }
+
+    fn attack_shulker(&mut self,eye:Vec3,dir:Vec3)->bool {
+        use crate::endgame::ray_hit_aabb;
+        let sentries=&self.endgame.shulkers;
+        if sentries.guards.is_empty() && sentries.bolts.is_empty() {return false;}
+        let max=if self.survival.mode.is_creative() {5.} else {3.};
+        let hit=sentries.guards.iter().enumerate().filter(|(_,s)|s.health>0.&&self.world.is_resident(s.pos))
+            .filter_map(|(i,s)|ray_hit_aabb(s.bounds(),eye,dir,max).map(|d|(false,i,d)))
+            .chain(sentries.bolts.iter().enumerate().filter_map(|(i,b)|ray_hit_aabb(b.bounds(),eye,dir,max).map(|d|(true,i,d))))
+            .min_by(|a,b|a.2.total_cmp(&b.2));
+        let Some((bolt,i,d))=hit else {return false;};
+        if crate::raycast::raycast_collision(&self.world,eye,dir,max).is_some_and(|b|b.distance<=d)
+            || nearest_mob_hit(&self.mobs,eye,dir,3.8).is_some_and(|(_,m)|m<=d)
+            || self.world.item_frames().iter().any(|f|f.hit(eye,dir,d).is_some()&&f.is_supported(&self.world))
+            || self.dragon_ray_hit().is_some_and(|k|k<=d) {return false;}
+        self.breaking.reset();
+        if self.attack_cooldown<=0. {
+            self.attack_cooldown=0.4;
+            if bolt { self.endgame.shulkers.bolts.swap_remove(i); }
+            else {
+                let damage=if self.survival.mode.is_creative() {100.}
+                    else {attack_damage(self.held_stack(),&self.items)+self.survival.effects.attack_bonus()};
+                self.endgame.shulkers.guards[i].hurt(damage,false);
+                if self.survival.mode==GameMode::Survival {
+                    crate::survival::damage_held_on_melee_hit(&mut self.survival,&self.items);
+                    self.survival.add_exhaustion(0.1);
+                }
+            }
+        }
+        true
+    }
+
     fn break_tick(&mut self, dt: f32) {
         self.break_cooldown = (self.break_cooldown - dt).max(0.0);
         self.attack_cooldown = (self.attack_cooldown - dt).max(0.0);
@@ -3296,7 +3342,7 @@ impl App {
         if self.attack_cart(eye, dir) || self.attack_boat(eye, dir) || self.attack_horse(eye, dir) || self.attack_cod(eye, dir) {
             return;
         }
-        if self.attack_ship_frame(eye,dir) { return; }
+        if self.attack_shulker(eye,dir) || self.attack_ship_frame(eye,dir) { return; }
         if let Some(wither_dist) = self.wither_ray_hit().filter(|d| *d <= 4.5) {
             let block_closer = raycast(&self.world, eye, dir, 6.0)
                 .map(|hit| hit.distance < wither_dist)
@@ -7347,6 +7393,9 @@ impl App {
         self.player.speed_multiplier = self.survival.effects.speed_multiplier()
             * if using_held && !self.player.flying && !self.player.gliding { crate::bow::DRAW_MOVE_FACTOR } else { 1.0 };
         self.player.jump_bonus = self.survival.effects.jump_bonus();
+        self.player.levitation_speed = self.survival.effects.amplifier(EffectKind::Levitation)
+            .map_or(0., |amp| f32::from(amp)+1.);
+        if self.player.levitation_speed > 0.0 { self.player.gliding=false; }
         let in_boat = self.update_boats(dt);
         let in_cart = self.update_carts(dt);
         self.flush_cart_detectors();
@@ -7449,7 +7498,7 @@ impl App {
         } else {
             self.player.in_water
         };
-        if water_cushions_fall || self.player.on_ladder {
+        if water_cushions_fall || self.player.on_ladder || self.player.levitation_speed > 0.0 {
             self.fall_peak_y = self.player.pos.y;
         }
         if self.player.on_ground {
@@ -7627,6 +7676,7 @@ impl App {
             }
         }
         let targetable = self.survival.mode == GameMode::Survival && !self.survival.is_dead();
+        self.update_shulker_sentries(targetable,dt);
         // Olhar nos olhos do enderman agride (antes da IA andar).
         if targetable
             && aggro_endermen_by_look(
@@ -7869,9 +7919,16 @@ impl App {
             for mut projectile in projectiles {
                 if projectile.kind == ProjectileKind::PlayerArrow {
                     use crate::bow::ArrowEvent;
-                    match crate::bow::step_player_arrow_with_dragon(
-                        &mut projectile, &self.world, &self.mobs, self.endgame.boss.as_ref(), dt,
+                    match crate::bow::step_player_arrow_with_targets(
+                        &mut projectile, &self.world, &self.mobs, self.endgame.boss.as_ref(),
+                        &self.endgame.shulkers.guards, &self.endgame.shulkers.bolts, dt,
                     ) {
+                        ArrowEvent::HitShulker {index,damage} => {
+                            if let Some(s)=self.endgame.shulkers.guards.get_mut(index) { s.hurt(damage,true); }
+                        }
+                        ArrowEvent::HitShulkerBolt {index} => {
+                            if index<self.endgame.shulkers.bolts.len() { self.endgame.shulkers.bolts.swap_remove(index); }
+                        }
                         ArrowEvent::Flying => self.endgame.projectiles.push(projectile),
                         ArrowEvent::HitBlock { recoverable } => {
                             if recoverable {
@@ -9019,6 +9076,29 @@ impl App {
         }
     }
 
+    fn shulker_vertices(&self, out:&mut Vec<GpuVertex>) {
+        let purpur=crate::texture::TILE_PURPUR;
+        for guard in &self.endgame.shulkers.guards {
+            let p=guard.center();
+            if guard.health<=0. || (p-self.player.pos).length()>48. || !self.world.is_resident(guard.pos) {continue;}
+            let n=guard.outward();
+            let light=self.light_at(p);
+            let plate=Vec3::new(0.47-n.x.abs()*0.23,0.47-n.y.abs()*0.23,0.47-n.z.abs()*0.23);
+            push_box(out,p-n*0.24,plate*-1.,plate,0.,purpur,purpur,[0.70,0.46,0.68],light);
+            push_box(out,p+n*(0.24+0.5*guard.peek),plate*-1.,plate,0.,purpur,purpur,[0.93,0.69,0.93],light);
+            if guard.peek>0.08 {
+                let center=p+n*(0.14+0.22*guard.peek);
+                let half=Vec3::new(0.20,0.20,0.20);
+                push_box(out,center,half*-1.,half,0.,purpur,purpur,[0.96,0.82,0.62],light);
+            }
+        }
+        for bolt in &self.endgame.shulkers.bolts {
+            let p=bolt.pos;
+            let half=Vec3::new(0.12,0.12,0.12);
+            push_box(out,p,half*-1.,half,0.,crate::texture::TILE_XP_ORB,crate::texture::TILE_XP_ORB,[1.,0.78,1.],[0.6,1.]);
+        }
+    }
+
     fn entity_vertices(&self, time: f32) -> Vec<GpuVertex> {
         let bobber = self.fishing.bobber();
         let extra = if bobber.is_some() { 84 } else { 0 };
@@ -9049,6 +9129,7 @@ impl App {
         self.campfire_food_vertices(&mut out);
         self.cod_vertices(&mut out,time);
         self.ship_frame_vertices(&mut out);
+        self.shulker_vertices(&mut out);
         for piece in self.falling.active() {
             if !self.streamer.is_active(piece.chunk()) {continue;}
             let center=Vec3::new(piece.column.0 as f32+0.5,piece.y,piece.column.1 as f32+0.5);
@@ -13736,5 +13817,38 @@ mod dot_moldura_navio_app {
         assert_eq!(app.drops.len(),1);
         assert_eq!(app.drops[0].stack.item,ITEM_ELYTRA);
         assert!(!app.world.register_ship_frame(f));
+    }
+}
+
+#[cfg(test)]
+mod dot_shulker_app {
+    use super::*;
+    #[test]
+    fn sentinela_acerta_quatro_e_aplica_levitacao_por_dez_segundos() {
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.world=World::new_dimension(17,Dimension::Final);
+        app.world.insert_chunk(crate::chunk::Chunk::new(ChunkPos::new(0,0)));
+        for z in 6..=8 { for x in 6..=13 {
+            app.world.set_block_quiet(IVec3::new(x,159,z),crate::block::PURPUR_BLOCK);
+        }}
+        app.player=Player::new(Vec3::new(11.5,160.,7.5));
+        app.fall_peak_y=160.;
+        app.survival=SurvivalState::new();
+        app.settings.difficulty=crate::shell::Difficulty::Normal;
+        app.screen=ShellScreen::Playing;
+        assert!(app.endgame.shulkers.register(&app.world,IVec3::new(7,160,7)));
+        let before=app.survival.health;
+        for _ in 0..44 {
+            app.update(0.05);
+            if app.survival.effects.amplifier(EffectKind::Levitation).is_some() {break;}
+        }
+        assert_eq!(app.survival.health,before-4.);
+        assert_eq!(app.survival.effects.amplifier(EffectKind::Levitation),Some(0));
+        // Trava o fixture no primeiro impacto e testa a subida real.
+        app.endgame.shulkers=crate::shulker::Sentries::default();
+        let feet=app.player.pos.y;
+        for _ in 0..20 {app.update(0.05);}
+        assert!(app.player.pos.y>feet+0.7);
+        assert_eq!(app.survival.health,before-4.);
     }
 }

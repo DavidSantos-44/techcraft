@@ -53,10 +53,11 @@ pub enum EffectKind {
     Haste,
     /// Resistência do farol: corta dano recebido.
     Resistance,
+    Levitation,
 }
 
 impl EffectKind {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::Healing,
         Self::Harming,
         Self::Regeneration,
@@ -73,6 +74,7 @@ impl EffectKind {
         Self::Wither,
         Self::Haste,
         Self::Resistance,
+        Self::Levitation,
     ];
 
     pub fn id(self) -> u8 {
@@ -100,6 +102,7 @@ impl EffectKind {
             Self::Wither => "murcha",
             Self::Haste => "pressa",
             Self::Resistance => "resistencia",
+            Self::Levitation => "levitação",
         }
     }
 
@@ -121,6 +124,7 @@ impl EffectKind {
             Self::Wither => [0.16, 0.14, 0.18],
             Self::Haste => [0.98, 0.82, 0.30],
             Self::Resistance => [0.62, 0.70, 0.78],
+            Self::Levitation => [0.72, 0.90, 0.82],
         }
     }
 
@@ -129,7 +133,7 @@ impl EffectKind {
     }
 
     pub fn is_harmful(self) -> bool {
-        matches!(self, Self::Harming | Self::Weakness | Self::Poison | Self::Slowness | Self::Wither)
+        matches!(self, Self::Harming | Self::Weakness | Self::Poison | Self::Slowness | Self::Wither | Self::Levitation)
     }
 }
 
@@ -482,6 +486,7 @@ impl PotionSpec {
             // Murcha/pressa/resistência não são poção (chefe e farol);
             // o braço só existe para o match fechar.
             (EffectKind::Wither | EffectKind::Haste | EffectKind::Resistance, _) => (0, 30.0),
+            (EffectKind::Levitation, _) => (0, 10.0), // não é produzido na bancada
         };
         Some((kind, amplifier, duration * splash_factor))
     }

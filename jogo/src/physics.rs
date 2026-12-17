@@ -49,6 +49,7 @@ pub struct Player {
     pub speed_multiplier: f32,
     /// Bônus de velocidade vertical do pulo (poção de salto).
     pub jump_bonus: f32,
+    pub levitation_speed: f32,
     /// Planando com élitros (a casca abre/fecha as asas).
     pub gliding: bool,
     /// Segundos restantes de empurrão do foguete de papel.
@@ -82,6 +83,7 @@ impl Player {
             knockback: Vec3::ZERO,
             speed_multiplier: 1.0,
             jump_bonus: 0.0,
+            levitation_speed: 0.0,
             gliding: false,
             rocket_timer: 0.0,
         }
@@ -260,7 +262,7 @@ impl Player {
         // Controle horizontal direto (responsivo, estilo Minecraft),
         // mais o knockback de golpe decaindo por cima. Planando, quem
         // manda na velocidade é o olhar (ver `flight.rs`).
-        let gliding = self.gliding && !self.flying && !swimming && !self.on_ground;
+        let gliding = self.gliding && self.levitation_speed <= 0.0 && !self.flying && !swimming && !self.on_ground;
         let can_climb = !self.flying && !swimming && !gliding && !self.seated;
         let ladder = can_climb
             .then(|| ladder_at(world, self.pos.block_pos()))
@@ -319,6 +321,8 @@ impl Player {
             };
             let drag = if self.in_lava { 3.0 } else { 6.0 };
             self.vel.y += (target + flow.y - self.vel.y) * (dt * drag).min(1.0);
+        } else if self.levitation_speed > 0.0 {
+            self.vel.y += (self.levitation_speed - self.vel.y) * (1.0 - 0.8_f32.powf(dt * 20.0));
         } else {
             self.vel.y += GRAVITY * dt;
             self.vel.y = self.vel.y.max(-55.0); // velocidade terminal

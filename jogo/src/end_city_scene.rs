@@ -180,6 +180,19 @@ impl<'a> QaCity<'a> {
         n
     }
 
+    pub fn install_shulker_sentries(
+        &self,
+        world: &crate::world::World,
+    ) -> crate::shulker::Sentries {
+        let mut sentries = crate::shulker::Sentries::default();
+        for (at, name) in self.markers() {
+            if name == "Sentry" {
+                sentries.register(world, at);
+            }
+        }
+        sentries
+    }
+
     pub fn markers(&self) -> Vec<(IVec3, &str)> {
         self.pieces
             .iter()
