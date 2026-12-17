@@ -13834,6 +13834,8 @@ mod dot_shulker_app {
         app.player=Player::new(Vec3::new(11.5,160.,7.5));
         app.fall_peak_y=160.;
         app.survival=SurvivalState::new();
+        app.survival.hunger=10.; // isola a regeneração natural após o acerto
+        app.survival.saturation=0.;
         app.settings.difficulty=crate::shell::Difficulty::Normal;
         app.screen=ShellScreen::Playing;
         assert!(app.endgame.shulkers.register(&app.world,IVec3::new(7,160,7)));
@@ -13844,6 +13846,8 @@ mod dot_shulker_app {
         }
         assert_eq!(app.survival.health,before-4.);
         assert_eq!(app.survival.effects.amplifier(EffectKind::Levitation),Some(0));
+        let remaining=app.survival.effects.iter().find(|e|e.kind==EffectKind::Levitation).unwrap().remaining;
+        assert!((9.9..=10.0).contains(&remaining));
         // Trava o fixture no primeiro impacto e testa a subida real.
         app.endgame.shulkers=crate::shulker::Sentries::default();
         let feet=app.player.pos.y;
