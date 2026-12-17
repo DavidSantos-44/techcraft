@@ -5,7 +5,8 @@ use std::collections::{HashMap, HashSet};
 use super::{texture_rel, HudSpriteMesh, Image, ItemIconSpec, Source, ITEM_ICON_SPECS};
 use crate::math::Vec3;
 use crate::vanilla_data::{parse_json, Json, NAME_MAP};
-use crate::vanilla_model::{inventory_geometry, rotate_axis};
+use crate::vanilla_model::{inventory_geometry, rotate_axis, BakedQuad};
+use crate::mob_model::{self, EntitySheet, Feature, MobPart, PartTex};
 
 fn minecraft_reference(raw: &str) -> Option<&str> {
     let name = raw.strip_prefix("minecraft:").unwrap_or(raw);
@@ -70,6 +71,10 @@ fn read_model_chain(
     let mut visited = HashSet::new();
     for _ in 0..16 {
         let key = minecraft_reference(&current)?;
+        if matches!(key, "builtin/generated" | "builtin/entity") {
+            cache.entry(key.into()).or_insert_with(|| Json::Obj(Vec::new()));
+            return Some(());
+        }
         if missing.contains(key) || !visited.insert(key.to_owned()) { return None; }
         if !cache.contains_key(key) {
             let parsed = source.read(&format!("assets/minecraft/models/{key}.json"))
@@ -84,6 +89,113 @@ fn read_model_chain(
         }
     }
     None
+}
+
+/// The Java generated-item parent is a renderer, not an on-disk model.
+fn generated_item(source: &Source, cache: &HashMap<String, Json>, reference: &str,
+    tint: Option<[u8; 3]>, images: &mut HashMap<String, Image>) -> Option<InventoryModelSprite>
+{
+    let mut layers = [None; 5];
+    let mut current = reference;
+    for _ in 0..16 {
+        let json = cache.get(minecraft_reference(current)?)?;
+        if let Some(textures) = json.get("textures") {
+            for (i, layer) in layers.iter_mut().enumerate() {
+                if layer.is_none() {
+                    *layer = textures.get(&format!("layer{i}")).and_then(Json::as_str);
+                }
+            }
+        }
+        if matches!(minecraft_reference(current)?, "item/generated" | "builtin/generated") {
+            let mut result = None::<Image>;
+            for (i, path) in layers.into_iter().enumerate() {
+                let Some(path) = path else { break; };
+                let image = image_for(source, images, path, true)?.scaled_nearest(16,16);
+                let image = match (i, tint) {
+                    (0, Some(tint)) => image.tinted(tint),
+                    _ => image,
+                };
+                result = Some(match result {
+                    None => image,
+                    Some(base) => alpha_over(&base, &image),
+                });
+            }
+            return finish(result?);
+        }
+        current = json.get("parent")?.as_str()?;
+    }
+    None
+}
+
+fn alpha_over(base: &Image, front: &Image) -> Image {
+    let mut image = base.clone();
+    for (dst, src) in image.rgba.chunks_exact_mut(4).zip(front.rgba.chunks_exact(4)) {
+        let a = u32::from(src[3]);
+        let b = u32::from(dst[3]) * (255-a);
+        let total = 255*a+b;
+        if total == 0 { continue; }
+        for c in 0..3 {
+            dst[c] = ((u32::from(src[c])*255*a + u32::from(dst[c])*b + total/2)/total) as u8;
+        }
+        dst[3] = ((total+127)/255) as u8;
+    }
+    image
+}
+
+fn image_for<'a>(source: &Source, images: &'a mut HashMap<String, Image>,
+    raw: &str, animation_frame: bool) -> Option<&'a Image>
+{
+    let key = minecraft_reference(raw)?;
+    if !images.contains_key(key) {
+        let image = source.read_image(&texture_rel(key)).ok()?;
+        images.insert(key.into(), if animation_frame { image.first_frame() } else { image });
+    }
+    images.get(key)
+}
+
+/// These items use built-in entity renderers in Java, not JSON block faces.
+fn special_item(source: &Source, id: &str, images: &mut HashMap<String, Image>)
+    -> Option<InventoryModelSprite>
+{
+    let (sheet, parts, rotation, scale, center_y) = match id {
+        "chest" => ("entity/chest/normal", mob_model::chest_parts(), [30.,225.,0.], 0.68, 0.47),
+        "red_bed" => {
+            let mut parts = Vec::new();
+            for head in [true, false] {
+                let z = if head { -0.5 } else { 0.5 };
+                for (i, mut part) in mob_model::bed_parts(head).into_iter().enumerate() {
+                    // Only the outer corners of the joined bed have legs.
+                    if i != 0 && ((part.min.z + part.max.z < 0.) != head) { continue; }
+                    for pos in [&mut part.min, &mut part.max, &mut part.pivot] { pos.z += z; }
+                    parts.push(part);
+                }
+            }
+            ("entity/bed/red", parts, [30.,225.,0.], 0.51, 0.28)
+        }
+        "shield" => {
+            // This sheet has the same 64 x 64 UV space as the chest.
+            let bx = |min, max, uv, size| MobPart {
+                min, max, tile:0, front_tile:0,
+                tex:PartTex::Sheet { sheet:EntitySheet::Chest, uv, size, mirror:false },
+                paint:[255;3], feature:Feature::None, pivot:Vec3::new(0.,0.,0.),
+                pitch:0.,yaw:0.,roll:0.,
+            };
+            let plate = bx(Vec3::new(-6.,-11.,-1.)*(1./16.),Vec3::new(6.,11.,0.)*(1./16.),
+                [0.,0.], [12.,22.,1.]);
+            let handle = bx(Vec3::new(-1.,-3.,0.)*(1./16.),Vec3::new(1.,3.,6.)*(1./16.),
+                [26.,0.], [2.,6.,6.]);
+            ("entity/shield_base_nopattern", vec![plate,handle], [10.,205.,0.], 0.72, 0.)
+        }
+        _ => return None,
+    };
+    let material = image_for(source, images, sheet, false)?;
+    if material.width != material.height || material.width < 64 { return None; }
+    let quads = parts.iter().flat_map(mob_model::part_faces).map(|face| BakedQuad {
+        corners:face.corners.map(|p| [0.5+p.x,0.5+p.y-center_y,0.5+p.z]),
+        uv:face.uvs,tile:0,normal:[face.normal.x,face.normal.y,face.normal.z],
+        shade:face.shade,cull:None,tinted:false,unshaded:false,
+    }).collect();
+    rasterize(quads, [rotation,[0.;3],[scale;3]], &[material], None)
 }
 
 fn render(
@@ -102,6 +214,13 @@ fn render(
             None => { material_names.push(path.into()); (material_names.len()-1) as u16 }
         })
     })?;
+    let materials = material_names.iter().map(|path| images.get(path)).collect::<Option<Vec<_>>>()?;
+    rasterize(quads, [rotation, translation, scale], &materials, tint)
+}
+
+fn rasterize(quads: Vec<BakedQuad>, [rotation, translation, scale]: [[f32; 3]; 3],
+    materials: &[&Image], tint: Option<[u8; 3]>) -> Option<InventoryModelSprite>
+{
     let rotated = |p: [f32;3]| {
         // Apply local Z, then Y, then X, about the slot's center.
         let p = rotate_axis(p,[0.;3],2,rotation[2]);
@@ -119,8 +238,8 @@ fn render(
     };
     let mut rgba = vec![0;SIZE*SIZE*4];
     let mut depth = [f32::NEG_INFINITY; SIZE*SIZE];
-    let translucent = material_names.iter().any(|k| {
-        images.get(k).is_some_and(|img| img.rgba.chunks_exact(4).any(|p| p[3]>0 && p[3]<255))
+    let translucent = materials.iter().any(|img| {
+        img.rgba.chunks_exact(4).any(|p| p[3]>0 && p[3]<255)
     });
     let mut fragments = translucent.then(|| vec![Vec::<(f32,[u8;4])>::new();SIZE*SIZE]);
     let light_a = Vec3::new(0.2,1.,-0.7).normalized();
@@ -133,7 +252,7 @@ fn render(
         let light = if quad.unshaded { 1. } else {
             (0.4+0.6*(normal.dot(light_a).max(0.)+normal.dot(light_b).max(0.))).min(1.)
         };
-        let material = images.get(&material_names[quad.tile as usize])?;
+        let material = materials.get(quad.tile as usize)?;
         let p = quad.corners.map(project);
         let (a,b,c) = (p[0],p[1],p[3]);
         let (ax,ay,bx,by) = (b[0]-a[0],b[1]-a[1],c[0]-a[0],c[1]-a[1]);
@@ -191,7 +310,10 @@ fn render(
             }
         }
     }
-    let image = Image { width:SIZE as u32,height:SIZE as u32,rgba };
+    finish(Image { width:SIZE as u32,height:SIZE as u32,rgba })
+}
+
+fn finish(image: Image) -> Option<InventoryModelSprite> {
     let baked = HudSpriteMesh::bake(&image);
     if baked.rects.is_empty() { return None; }
     // The creative screen can draw 81 occupied cells at once. Keep
@@ -218,19 +340,42 @@ pub(super) fn bake(source: &Source) -> InventoryBake {
     let specs: HashMap<_,_> = ITEM_ICON_SPECS.iter().map(|spec|(spec.name,spec)).collect();
     for id in registry.ids() {
         let Some(def) = registry.get(id) else { continue; };
-        if def.places.is_none() { continue; }
         let spec = specs.get(def.name).copied();
         let from_spec = spec.and_then(item_id);
-        let from_map = NAME_MAP.iter().find(|(n,_)| *n == def.name).into_iter()
-            .flat_map(|(_,keys)| keys.iter().filter_map(|key| key.strip_prefix("block.minecraft.")));
-        let ids = from_spec.into_iter().chain(from_map);
+        let from_map = NAME_MAP.iter().filter(|(n,_)| *n == def.name)
+            .flat_map(|(_,keys)| keys.iter().filter_map(|key| key.strip_prefix("item.minecraft.")
+                .or_else(|| key.strip_prefix("block.minecraft."))));
+        let direct = spec.and_then(|s| {
+            (s.overlay.is_none() && s.crop.is_none() && s.iso_top.is_none())
+                .then(|| s.paths.first()?.strip_prefix("item/")).flatten()
+        });
+        let ids = from_spec.into_iter().chain(from_map).chain(direct);
         let mut tried = false;
         let mut seen = HashSet::new();
+        if let Some(icon) = special_item(source, match def.name {
+            "bau" => "chest", "cama" => "red_bed", "escudo" => "shield", _ => "",
+        }, &mut images) {
+            result.icons.insert(def.name,icon);
+            continue;
+        }
+        let tint = spec.and_then(|s| s.tint);
+        // Keep existing data-driven potion color for conditional items.
+        if spec.is_some_and(|s| s.overlay.is_some()) { continue; }
         for name in ids.filter(|name| seen.insert(*name)) {
+            let Some(name) = minecraft_reference(name) else { continue; };
             tried = true;
-            let Some(reference) = item_reference(source,name) else { continue; };
-            if read_model_chain(source,&reference,&mut models,&mut missing).is_none() { continue; }
-            if let Some(icon) = render(source,&models,&reference,spec.and_then(|s| s.tint),&mut images) {
+            let model = item_reference(source,name).and_then(|reference| {
+                read_model_chain(source,&reference,&mut models,&mut missing)?;
+                render(source,&models,&reference,tint,&mut images)
+                    .or_else(|| generated_item(source,&models,&reference,tint,&mut images))
+            });
+            let icon = model.or_else(|| {
+                let path = if name == "compass" { "item/compass_16".into() } else { format!("item/{name}") };
+                let image = image_for(source,&mut images,&path,true)?;
+                let image = image.scaled_nearest(16,16);
+                finish(tint.map_or_else(|| image.clone(), |t| image.tinted(t)))
+            });
+            if let Some(icon) = icon {
                 result.icons.insert(def.name,icon);
                 break;
             }

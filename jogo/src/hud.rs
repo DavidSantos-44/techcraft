@@ -2714,6 +2714,10 @@ fn push_slot_contents_style(verts: &mut Vec<HudVertex>, rect: Rect, view: SlotVi
             None => push_item_icon(verts, icon_rect, view.icon, view.color, view.accent, view.tile),
         }
     }
+    push_slot_details(verts,rect,view,aspect);
+}
+
+fn push_slot_details(verts: &mut Vec<HudVertex>, rect: Rect, view: SlotView, aspect: f32) {
     push_number(
         verts,
         view.count,
@@ -3353,20 +3357,30 @@ pub fn creative_hit_test(layout: &CreativeLayout, mouse_ndc: (f32, f32)) -> Opti
 /// nome do item sob o mouse (oficial quando houver) ou ajuda,
 /// página atual, inventário inteiro e pilha do cursor.
 #[allow(clippy::too_many_arguments)]
-fn push_creative_slot(v: &mut Vec<HudVertex>, rect: Rect, view: SlotView, aspect: f32,
+fn push_catalog_item(v: &mut Vec<HudVertex>, rect: Rect, view: SlotView,
     pack: Option<&crate::texpack::TexturePack>)
 {
     if let Some(model) = pack.and_then(|p| view.name.and_then(|n| p.creative_model_sprite(n))) {
-        let frame = if view.enchanted { SlotFrame::Enchanted } else { SlotFrame::Normal };
-        push_slot_frame(v,rect,aspect,frame,false,0.);
-        let dx = (rect.2-rect.0)*0.055;
-        let dy = (rect.3-rect.1)*0.055;
-        push_baked_hud_sprite(v,(rect.0+dx,rect.1+dy,rect.2-dx,rect.3-dy),model);
-        push_number(v,view.count,rect.2-0.006/aspect,rect.1+0.006,
-            0.0075,aspect,[1.,1.,1.,0.98]);
+        push_baked_hud_sprite(v,rect,model);
+    } else if view.name.is_some_and(|name| push_own_icon(v,rect,name)) {
+        // Itens exclusivos do TechCraft não têm par na instalação Java.
+    } else if let Some(image) = pack.and_then(|p| view.name.and_then(|n| p.inventory_icon(n))) {
+        push_image(v,rect,image);
     } else {
-        push_slot(v,rect,view,aspect,false);
+        push_item_icon(v,rect,view.icon,view.color,view.accent,view.tile);
     }
+}
+
+fn push_creative_slot(v: &mut Vec<HudVertex>, rect: Rect, view: SlotView, aspect: f32,
+    pack: Option<&crate::texpack::TexturePack>)
+{
+    let frame = if view.enchanted { SlotFrame::Enchanted } else { SlotFrame::Normal };
+    push_slot_frame(v,rect,aspect,frame,false,0.);
+    if view.color.is_none() { return; }
+    let dx = (rect.2-rect.0)*0.055;
+    let dy = (rect.3-rect.1)*0.055;
+    push_catalog_item(v,(rect.0+dx,rect.1+dy,rect.2-dx,rect.3-dy),view,pack);
+    push_slot_details(v,rect,view,aspect);
 }
 
 pub fn build_creative_ui(
@@ -3510,15 +3524,12 @@ pub fn build_creative_ui_with_pack(
     for (i, rect) in layout.inventory.iter().enumerate() {
         push_creative_slot(&mut v, *rect, inventory[i], aspect, pack);
     }
-    let cursor_model = pack.and_then(|p| cursor?.name.and_then(|name| p.creative_model_sprite(name)));
-    if let (Some(model), Some(view)) = (cursor_model,cursor) {
+    if let Some(view) = cursor.filter(|view| view.color.is_some()) {
         let half = 0.0475;
         let (x,y) = mouse_ndc;
         let rx = x+half/aspect;
-        push_baked_hud_sprite(&mut v,(x-half/aspect,y-half,rx,y+half),model);
+        push_catalog_item(&mut v,(x-half/aspect,y-half,rx,y+half),view,pack);
         push_number(&mut v,view.count,rx,y-half,0.0075,aspect,[1.,1.,1.,0.98]);
-    } else {
-        push_cursor(&mut v, cursor, mouse_ndc, aspect);
     }
     v
 }

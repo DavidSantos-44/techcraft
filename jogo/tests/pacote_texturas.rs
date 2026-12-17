@@ -1246,3 +1246,73 @@ fn catalogo_criativo_desenha_purpur_e_vidro_locais_sem_substituir_barra() {
     assert!(vertices.len()<262144);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn catalogo_do_nether_e_materiais_usa_assets_locais_inclusive_itens_especiais() {
+    use jogo_voxel::hud::{build_creative_ui_with_pack, creative_catalog, creative_layout, SlotView};
+    let dir = temp_dir("criativo-itens");
+    let jar = dir.join("pack-criativo.jar");
+    let bytes = |s: &str| s.as_bytes().to_vec();
+    let rod = [203,131,49,255];
+    let fungus = [141,32,9,255];
+    let needle = [67,219,36,255];
+    let boat = [94,92,39,255];
+    let bowl = [177,115,28,255];
+    let oxide = [165,63,21,255];
+    let sources = [
+        ("assets/minecraft/textures/gui/container/inventory.png",0,solid_png(256,256,[100;4])),
+        ("assets/minecraft/models/item/handheld_rod.json",0,bytes(r#"{"parent":"minecraft:item/generated"}"#)),
+        ("assets/minecraft/models/item/generated.json",0,bytes(r#"{"parent":"builtin/generated"}"#)),
+        ("assets/minecraft/models/item/fishing_rod.json",0,bytes(
+            r#"{"parent":"minecraft:item/handheld_rod","textures":{"layer0":"minecraft:item/fishing_rod"}}"#)),
+        ("assets/minecraft/textures/item/fishing_rod.png",0,solid_png(16,16,rod)),
+        ("assets/minecraft/models/item/crimson_fungus.json",0,bytes(
+            r#"{"parent":"minecraft:item/generated","textures":{"layer0":"minecraft:block/crimson_fungus"}}"#)),
+        ("assets/minecraft/textures/block/crimson_fungus.png",0,solid_png(16,16,fungus)),
+        ("assets/minecraft/items/compass.json",0,bytes(
+            r#"{"model":{"type":"minecraft:range_dispatch","property":"minecraft:compass"}}"#)),
+        ("assets/minecraft/textures/item/compass_16.png",0,solid_png(16,16,needle)),
+        ("assets/minecraft/textures/item/oak_boat.png",0,solid_png(16,16,boat)),
+        ("assets/minecraft/textures/item/bowl.png",0,solid_png(16,16,bowl)),
+        ("assets/minecraft/textures/item/raw_copper.png",0,solid_png(16,16,oxide)),
+        ("assets/minecraft/textures/entity/chest/normal.png",0,solid_png(64,64,[208,99,41,255])),
+        ("assets/minecraft/textures/entity/bed/red.png",0,solid_png(64,64,[190,21,18,255])),
+        ("assets/minecraft/textures/entity/shield_base_nopattern.png",0,solid_png(64,64,[118,78,39,255])),
+    ];
+    std::fs::write(&jar,encode_zip(&sources)).unwrap();
+    let pack = load_from_path(&jar).unwrap();
+    let registry = jogo_voxel::item::ItemRegistry::new();
+    let catalog = creative_catalog(&registry);
+    let page = &catalog[45..90];
+    let aspect = 16./9.;
+    let layout = creative_layout(aspect);
+    let slots: Vec<_> = page.iter().map(|id| {
+        let def = registry.get(*id).unwrap();
+        SlotView { name:Some(def.name), color:Some([0.2,0.4,0.6,1.]), count:def.max_stack,
+            ..SlotView::default() }
+    }).collect();
+    let v = build_creative_ui_with_pack(aspect,&layout,&slots,&[SlotView::default();36],None,
+        (0.,0.),"",false,1,3,None,Some(&pack));
+
+    for (name, pixel) in [
+        ("fungo infernal",fungus), ("bussola",needle), ("barco de carvalho",boat),
+        ("tigela",bowl), ("cobre bruto",oxide),
+    ] {
+        let i = slots.iter().position(|slot| slot.name==Some(name)).expect(name);
+        let (x0,y0,x1,y1) = layout.catalog[i];
+        let expected = pixel.map(|value| f32::from(value)/255.);
+        assert!(v.iter().any(|v| v.color==expected && v.position[0]>x0
+            && v.position[0]<x1 && v.position[1]>y0 && v.position[1]<y1),"{name}");
+    }
+    for (name, original) in [("bau",208),("cama",190),("escudo",118)] {
+        let mesh = pack.creative_model_sprite(name).expect(name);
+        let reds = mesh.rects.iter().map(|r| r.color[0]).collect::<std::collections::HashSet<_>>();
+        assert!(reds.len()>=2 && reds.iter().all(|r| *r<=original),"{name}: {reds:?}");
+    }
+    assert!(pack.creative_model_sprite("vara de pesca").unwrap().rects.iter().any(|r| r.color==rod));
+    // O HUD de jogo não recebe as imagens especiais nem redireciona itens existentes.
+    assert!(pack.item_icon("escudo").is_none());
+    assert_eq!(pack.item_icon("vara de pesca").unwrap().pixel(4,4),rod);
+    assert!(v.len()<262144);
+    std::fs::remove_dir_all(dir).unwrap();
+}
