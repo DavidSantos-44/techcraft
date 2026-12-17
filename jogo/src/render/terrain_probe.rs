@@ -19,7 +19,7 @@ impl Mode {
     }
 
     pub(super) fn label(self) -> &'static str {
-        match self { Self::Procedural => "A - terreno procedural", Self::Original => "B - terreno Java 1.21.1" }
+        match self { Self::Procedural => "A - terreno procedural", Self::Original => "B - terreno Minecraft Java" }
     }
 }
 

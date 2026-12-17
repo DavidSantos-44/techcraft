@@ -2,7 +2,7 @@ TechCraft - comparação de texturas do terreno
 1. Abra Iniciar-A.cmd. A cena abre sozinha. Não mexa na câmera.
    Espere "Medição pronta" no título da janela, observe a aparência e feche.
 2. Abra Iniciar-B.cmd. Repita sem mexer na câmera, na mesma tela. O B
-   usa arte do Minecraft Java 1.21.1 lida da sua instalação.
+   usa arte de uma versão compatível do Minecraft Java da sua instalação.
 3. Os dois resultado-atlas.txt estão nas subpastas A e B em Resultados.
    Compare apenas rodadas com mesma câmera, tamanho de janela e quads.
    P50 é o quadro típico; P95/P99 dão visibilidade às travadas.
@@ -12,4 +12,5 @@ A e B usam o mesmo executável, o mesmo JAR, cena, preset Bonito, raios,
 sombras e atlas 64x64 por camada. Só os materiais de terreno indicados
 trocam de arte. Sem arquivo do Minecraft dentro do pacote. Sem tocar nos
 saves originais. Cada abertura copia o mesmo mundo de teste. O atualizador
-fica desligado. Instalação alternativa pode ser apontada em TECHCRAFT_JAVA_REF.
+fica desligado. Se não achar a instalação automaticamente, a prévia abre um seletor do JAR.
+A e B usam exatamente a mesma referência, registrada no primeiro teste.
