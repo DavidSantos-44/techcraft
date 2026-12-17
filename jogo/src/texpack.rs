@@ -2015,6 +2015,7 @@ pub struct TexturePack {
     item_icons: HashMap<&'static str, Image>,
     inventory_cubes: HashMap<&'static str, Image>,
     inventory_models: HashMap<&'static str, inventory_models::InventoryModelSprite>,
+    compass_hud: Vec<HudSpriteMesh>,
     hud: HudSprites,
     sheets: HashMap<crate::mob_model::EntitySheet, Image>,
 }
@@ -2036,6 +2037,11 @@ impl TexturePack {
     /// Same local Java model, with a bounded cached mesh for dense catalogs.
     pub fn creative_model_sprite(&self, name: &str) -> Option<&HudSpriteMesh> {
         self.inventory_models.get(name).map(|m| m.dense_grid.as_ref().unwrap_or(&m.inventory))
+    }
+
+    /// A mesma fase física já usada no HUD, em sprites nativos para os inventários.
+    pub fn inventory_compass_sprite(&self, frame: u8) -> Option<&HudSpriteMesh> {
+        self.compass_hud.get(usize::from(frame % crate::compass::FRAMES))
     }
 
     pub fn inventory_icon(&self, name: &str) -> Option<&Image> {
@@ -2624,11 +2630,15 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
     let imported_compass = (0..crate::compass::FRAMES).map(|frame| {
         let index = (frame + crate::compass::FRAMES / 2) % crate::compass::FRAMES;
         let path = format!("item/compass_{index:02}");
-        let image = build_spec_image(&source, &[&path], None, None, None, &mut report.warnings)?;
-        Some((crate::compass::tile(frame), image.scaled_nearest(tex::TILE_SIZE, tex::TILE_SIZE)))
+        build_spec_image(&source, &[&path], None, None, None, &mut report.warnings)
     }).collect::<Option<Vec<_>>>();
+    let mut compass_hud = Vec::new();
     if let Some(series) = imported_compass {
-        tiles.extend(series);
+        compass_hud.reserve(series.len());
+        for (frame, image) in series.into_iter().enumerate() {
+            compass_hud.push(HudSpriteMesh::bake(&image.scaled_nearest(16,16)));
+            tiles.insert(crate::compass::tile(frame as u8), image.scaled_nearest(tex::TILE_SIZE, tex::TILE_SIZE));
+        }
     }
     report.tiles_loaded = tiles.len();
 
@@ -2703,7 +2713,7 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
     report.warnings.dedup();
     report.warnings.truncate(8);
 
-    Ok(TexturePack { report, tiles, item_icons, inventory_cubes, inventory_models, hud, sheets })
+    Ok(TexturePack { report, tiles, item_icons, inventory_cubes, inventory_models, compass_hud, hud, sheets })
 }
 
 static GLOBAL: OnceLock<Option<TexturePack>> = OnceLock::new();
@@ -2731,7 +2741,7 @@ pub fn global() -> Option<&'static TexturePack> {
                     ));
                     if report.inventory_models_loaded != 0 {
                         crate::diag::info(&format!(
-                            "inventario Java: {} modelos; {} blocos com representacao anterior (ex.: {})",
+                            "inventario Java: {} icones; {} itens com representacao anterior (ex.: {})",
                             report.inventory_models_loaded,
                             report.inventory_models_missing.len(),
                             report.inventory_models_missing.iter().take(10).copied().collect::<Vec<_>>().join(", "),

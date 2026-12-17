@@ -1249,7 +1249,7 @@ fn catalogo_criativo_desenha_purpur_e_vidro_locais_sem_substituir_barra() {
 
 #[test]
 fn catalogo_do_nether_e_materiais_usa_assets_locais_inclusive_itens_especiais() {
-    use jogo_voxel::hud::{build_creative_ui_with_pack, creative_catalog, creative_layout, SlotView};
+    use jogo_voxel::hud::{build_creative_ui_with_pack, creative_catalog, creative_layout, IconKind, SlotView};
     let dir = temp_dir("criativo-itens");
     let jar = dir.join("pack-criativo.jar");
     let bytes = |s: &str| s.as_bytes().to_vec();
@@ -1259,7 +1259,7 @@ fn catalogo_do_nether_e_materiais_usa_assets_locais_inclusive_itens_especiais() 
     let boat = [94,92,39,255];
     let bowl = [177,115,28,255];
     let oxide = [165,63,21,255];
-    let sources = [
+    let sources = vec![
         ("assets/minecraft/textures/gui/container/inventory.png",0,solid_png(256,256,[100;4])),
         ("assets/minecraft/models/item/handheld_rod.json",0,bytes(r#"{"parent":"minecraft:item/generated"}"#)),
         ("assets/minecraft/models/item/generated.json",0,bytes(r#"{"parent":"builtin/generated"}"#)),
@@ -1271,7 +1271,6 @@ fn catalogo_do_nether_e_materiais_usa_assets_locais_inclusive_itens_especiais() 
         ("assets/minecraft/textures/block/crimson_fungus.png",0,solid_png(16,16,fungus)),
         ("assets/minecraft/items/compass.json",0,bytes(
             r#"{"model":{"type":"minecraft:range_dispatch","property":"minecraft:compass"}}"#)),
-        ("assets/minecraft/textures/item/compass_16.png",0,solid_png(16,16,needle)),
         ("assets/minecraft/textures/item/oak_boat.png",0,solid_png(16,16,boat)),
         ("assets/minecraft/textures/item/bowl.png",0,solid_png(16,16,bowl)),
         ("assets/minecraft/textures/item/raw_copper.png",0,solid_png(16,16,oxide)),
@@ -1279,6 +1278,13 @@ fn catalogo_do_nether_e_materiais_usa_assets_locais_inclusive_itens_especiais() 
         ("assets/minecraft/textures/entity/bed/red.png",0,solid_png(64,64,[190,21,18,255])),
         ("assets/minecraft/textures/entity/shield_base_nopattern.png",0,solid_png(64,64,[118,78,39,255])),
     ];
+    let compass_paths: Vec<_> = (0..32)
+        .map(|i| format!("assets/minecraft/textures/item/compass_{i:02}.png")).collect();
+    let mut sources = sources;
+    sources.extend(compass_paths.iter().enumerate().map(|(i,path)| {
+        let color = if i==23 { needle } else { [i as u8,41,86,255] };
+        (path.as_str(),0,solid_png(16,16,color))
+    }));
     std::fs::write(&jar,encode_zip(&sources)).unwrap();
     let pack = load_from_path(&jar).unwrap();
     let registry = jogo_voxel::item::ItemRegistry::new();
@@ -1288,8 +1294,14 @@ fn catalogo_do_nether_e_materiais_usa_assets_locais_inclusive_itens_especiais() 
     let layout = creative_layout(aspect);
     let slots: Vec<_> = page.iter().map(|id| {
         let def = registry.get(*id).unwrap();
-        SlotView { name:Some(def.name), color:Some([0.2,0.4,0.6,1.]), count:def.max_stack,
-            ..SlotView::default() }
+        // A casca do jogo envia a fase em tile e não envia nome para a bússola.
+        if *id == jogo_voxel::item::ITEM_COMPASS {
+            SlotView { color:Some([0.82,0.86,0.88,1.]), count:1, tile:7,
+                icon:IconKind::Compass, ..SlotView::default() }
+        } else {
+            SlotView { name:Some(def.name), color:Some([0.2,0.4,0.6,1.]), count:def.max_stack,
+                ..SlotView::default() }
+        }
     }).collect();
     let v = build_creative_ui_with_pack(aspect,&layout,&slots,&[SlotView::default();36],None,
         (0.,0.),"",false,1,3,None,Some(&pack));
@@ -1298,7 +1310,8 @@ fn catalogo_do_nether_e_materiais_usa_assets_locais_inclusive_itens_especiais() 
         ("fungo infernal",fungus), ("bussola",needle), ("barco de carvalho",boat),
         ("tigela",bowl), ("cobre bruto",oxide),
     ] {
-        let i = slots.iter().position(|slot| slot.name==Some(name)).expect(name);
+        let i = slots.iter().position(|slot| slot.name==Some(name)
+            || (name=="bussola" && slot.icon==IconKind::Compass)).expect(name);
         let (x0,y0,x1,y1) = layout.catalog[i];
         let expected = pixel.map(|value| f32::from(value)/255.);
         assert!(v.iter().any(|v| v.color==expected && v.position[0]>x0
@@ -1312,6 +1325,8 @@ fn catalogo_do_nether_e_materiais_usa_assets_locais_inclusive_itens_especiais() 
     assert!(pack.creative_model_sprite("vara de pesca").unwrap().rects.iter().any(|r| r.color==rod));
     // O HUD de jogo não recebe as imagens especiais nem redireciona itens existentes.
     assert!(pack.item_icon("escudo").is_none());
+    assert_eq!(pack.inventory_compass_sprite(7).unwrap().rects[0].color,needle);
+    assert_ne!(pack.inventory_compass_sprite(8).unwrap().rects[0].color,needle);
     assert_eq!(pack.item_icon("vara de pesca").unwrap().pixel(4,4),rod);
     assert!(v.len()<262144);
     std::fs::remove_dir_all(dir).unwrap();

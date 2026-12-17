@@ -3024,7 +3024,9 @@ fn push_java_inventory_item(v: &mut Vec<HudVertex>, rect: Rect, view: SlotView, 
     pack: &crate::texpack::TexturePack)
 {
     if view.color.is_none() { return; }
-    if !view.name.is_some_and(|name| push_own_icon(v, rect, name)) {
+    if let Some(mesh) = compass_inventory_sprite(view, pack) {
+        push_baked_hud_sprite(v,rect,mesh);
+    } else if !view.name.is_some_and(|name| push_own_icon(v, rect, name)) {
         if let Some(mesh) = view.name.and_then(|name| pack.inventory_model_sprite(name)) {
             push_baked_hud_sprite(v, rect, mesh);
         } else {
@@ -3357,10 +3359,19 @@ pub fn creative_hit_test(layout: &CreativeLayout, mouse_ndc: (f32, f32)) -> Opti
 /// nome do item sob o mouse (oficial quando houver) ou ajuda,
 /// página atual, inventário inteiro e pilha do cursor.
 #[allow(clippy::too_many_arguments)]
+fn compass_inventory_sprite(view: SlotView, pack: &crate::texpack::TexturePack)
+    -> Option<&crate::texpack::HudSpriteMesh>
+{
+    if view.icon != IconKind::Compass { return None; }
+    pack.inventory_compass_sprite(view.tile.min(31) as u8)
+}
+
 fn push_catalog_item(v: &mut Vec<HudVertex>, rect: Rect, view: SlotView,
     pack: Option<&crate::texpack::TexturePack>)
 {
-    if let Some(model) = pack.and_then(|p| view.name.and_then(|n| p.creative_model_sprite(n))) {
+    if let Some(model) = pack.and_then(|p| compass_inventory_sprite(view,p)
+        .or_else(|| view.name.and_then(|n| p.creative_model_sprite(n))))
+    {
         push_baked_hud_sprite(v,rect,model);
     } else if view.name.is_some_and(|name| push_own_icon(v,rect,name)) {
         // Itens exclusivos do TechCraft não têm par na instalação Java.

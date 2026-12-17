@@ -340,6 +340,8 @@ pub(super) fn bake(source: &Source) -> InventoryBake {
     let specs: HashMap<_,_> = ITEM_ICON_SPECS.iter().map(|spec|(spec.name,spec)).collect();
     for id in registry.ids() {
         let Some(def) = registry.get(id) else { continue; };
+        // Live directional compass frames are baked separately with the atlas.
+        if id == crate::item::ITEM_COMPASS { continue; }
         let spec = specs.get(def.name).copied();
         let from_spec = spec.and_then(item_id);
         let from_map = NAME_MAP.iter().filter(|(n,_)| *n == def.name)
@@ -370,7 +372,7 @@ pub(super) fn bake(source: &Source) -> InventoryBake {
                     .or_else(|| generated_item(source,&models,&reference,tint,&mut images))
             });
             let icon = model.or_else(|| {
-                let path = if name == "compass" { "item/compass_16".into() } else { format!("item/{name}") };
+                let path = format!("item/{name}");
                 let image = image_for(source,&mut images,&path,true)?;
                 let image = image.scaled_nearest(16,16);
                 finish(tint.map_or_else(|| image.clone(), |t| image.tinted(t)))
