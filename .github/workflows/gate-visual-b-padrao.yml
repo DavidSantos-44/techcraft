@@ -1,0 +1,60 @@
+name: Windows TechCraft visual B
+on:
+  push:
+    branches: ['dot/visual-b-padrao']
+    paths: ['.github/workflows/gate-visual-b-padrao.yml']
+permissions:
+  contents: read
+env:
+  INPUT: 'f34178217055f8901e02fcd8fef2e45693f6d01d'
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  preview:
+    runs-on: windows-latest
+    timeout-minutes: 28
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.INPUT }}
+          persist-credentials: false
+      - run: if ((git rev-parse HEAD).Trim() -cne $env:INPUT) { throw 'Fonte diferente.' }
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Testar selecao e aplicacao de texturas Java
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio --lib --test pacote_texturas --test visual_texturas --test perf_visual
+      - name: Compilar abertura normal do jogo
+        working-directory: jogo
+        run: cargo +stable build --locked --release --features render,audio
+      - name: Preparar previa isolada sem assets ou saves
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'techcraft-visual-b'
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          $exe = Join-Path $dir 'TechCraft-Visual-B.exe'
+          Copy-Item -LiteralPath 'jogo/target/release/jogo-voxel-david.exe' -Destination $exe
+          'off' | Set-Content -LiteralPath (Join-Path $dir 'atualizador.txt') -Encoding ascii
+          @'
+          @echo off
+          setlocal
+          cd /d "%~dp0" || exit /b 1
+          set "TECHCRAFT_QA_TERRENO="
+          set "TECHCRAFT_UPDATE_URL=off"
+          ".\TechCraft-Visual-B.exe"
+          '@ | Set-Content -LiteralPath (Join-Path $dir 'Jogar.cmd') -Encoding ascii
+          [ordered]@{ fonte = $env:INPUT; sha256 = (Get-FileHash -LiteralPath $exe).Hash.ToLowerInvariant() } |
+            ConvertTo-Json | Set-Content -LiteralPath (Join-Path $dir 'previa-manifesto.json')
+          Get-Content -LiteralPath (Join-Path $dir 'previa-manifesto.json')
+      - uses: actions/upload-artifact@v4
+        with:
+          name: techcraft-visual-b-${{ env.INPUT }}
+          path: ${{ runner.temp }}/techcraft-visual-b/
+          retention-days: 7
+          if-no-files-found: error
