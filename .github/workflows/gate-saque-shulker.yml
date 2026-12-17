@@ -1,0 +1,33 @@
+name: Windows saque shulker
+on:
+  push:
+    branches: [dot/saque-shulker-qa]
+    paths: ['.github/workflows/gate-saque-shulker.yml']
+permissions:
+  contents: read
+jobs:
+  gate:
+    runs-on: windows-latest
+    timeout-minutes: 24
+    env:
+      INPUT: 870676d0ff581d3bb090a3e8c210d5e9fbfe38b2
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      DADOS_MINECRAFT: 'off'
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.INPUT }}
+          persist-credentials: false
+      - run: if ((git rev-parse HEAD).Trim() -cne $env:INPUT) { throw 'Fonte diferente.' }
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+      - name: Combate, recompensa e recarga pelo jogo
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio --lib
+      - name: Compatibilidade de saque, texturas e saves
+        working-directory: jogo
+        run: cargo +stable test --locked --test dot_arco --test dot_drops_save --test dot_orbes_save --test loot_tags_receitas --test pacote_texturas --test visual_texturas --test final
