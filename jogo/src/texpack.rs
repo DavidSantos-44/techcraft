@@ -2437,21 +2437,23 @@ pub fn global() -> Option<&'static TexturePack> {
     GLOBAL
         .get_or_init(|| {
             let Some(path) = discover() else {
-                crate::diag::info(
-                    "texturas externas: nenhum texturas-minecraft.jar/.zip, textures.zip \
-                     ou pasta assets/textures ao lado do executavel; usando procedurais",
-                );
+                let reason = match std::env::var("TEXTURAS_MINECRAFT") {
+                    Ok(value) if matches!(value.trim().to_ascii_lowercase().as_str(), "" | "nenhum" | "off") =>
+                        "desligadas pelo ambiente",
+                    Ok(_) => "caminho configurado inválido e nenhum pacote local alternativo",
+                    Err(_) => "nenhum pacote local descoberto",
+                };
+                crate::diag::info(&format!("texturas externas: {reason}; usando arte procedural"));
                 return None;
             };
             match load_from_path(&path) {
                 Ok(pack) => {
                     let report = &pack.report;
                     crate::diag::info(&format!(
-                        "texturas externas: {} carregado: {}/{} tiles, {}/{} icones de item, \
+                        "texturas externas: {} carregado: {} camadas (inclui animacoes), {}/{} icones de item, \
                          HUD [{}], {}/{} folhas de entidade; resto procedural",
                         report.source,
                         report.tiles_loaded,
-                        report.tiles_mapped,
                         report.items_loaded,
                         report.items_mapped,
                         report.hud_loaded.join(", "),
