@@ -1,0 +1,72 @@
+name: Windows bancada de texturas A B
+on:
+  push:
+    branches: ['dot/previa-atlas-variantes']
+    paths: ['.github/workflows/previa-terreno-atlas-ab.yml']
+permissions:
+  contents: read
+env:
+  INPUT: 'd488708910c346650cdfc7643b3b4268ba0bb759'
+  DADOS_MINECRAFT: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  bench:
+    runs-on: windows-latest
+    timeout-minutes: 32
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.INPUT }}
+          persist-credentials: false
+      - run: if ((git rev-parse HEAD).Trim() -cne $env:INPUT) { throw 'Fonte diferente.' }
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Testar amostragem e atlas
+        working-directory: jogo
+        run: |
+          cargo +stable test --locked --features render,audio --lib terrain_probe
+          if ($LASTEXITCODE -ne 0) { throw 'Falha nos testes do medidor.' }
+          cargo +stable test --locked --features render,audio --lib mip_chain_tests
+          if ($LASTEXITCODE -ne 0) { throw 'Falha na cadeia de mips.' }
+          cargo +stable test --locked --test pacote_texturas --test visual_texturas --test perf_visual --test geometria_plantas --test regressao_mundo_viewmodel --test base3
+      - name: Gerar e reabrir o único mundo de teste
+        working-directory: jogo
+        run: cargo +stable run --locked --release --example dot_qa_atlas_terreno -- (Join-Path $env:RUNNER_TEMP 'atlas-terreno-cena')
+      - name: Compilar o executável único
+        working-directory: jogo
+        run: cargo +stable build --locked --release --features render,audio
+      - name: Preparar prévia sem arquivos da instalação
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'atlas-terreno-previa'
+          $fixture = Join-Path $env:RUNNER_TEMP 'atlas-terreno-cena/mundos'
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          Copy-Item -LiteralPath 'jogo/target/release/jogo-voxel-david.exe' -Destination (Join-Path $dir 'techcraft-atlas.exe')
+          Copy-Item -LiteralPath $fixture -Destination (Join-Path $dir 'mundos-qa') -Recurse
+          Copy-Item -Path 'jogo/qa/atlas-terreno/*' -Destination $dir
+          'off' | Set-Content -Encoding ascii (Join-Path $dir 'atualizador.txt')
+          $saves = @(Get-ChildItem -LiteralPath $dir -Filter '*.dvxl' -Recurse)
+          if ($saves.Count -ne 1) { throw 'Esperava exatamente um fixture.' }
+          if (@(Get-ChildItem -LiteralPath $dir -Include '*.jar','*.png' -Recurse).Count -ne 0) { throw 'Arquivo externo no ZIP.' }
+          [ordered]@{
+            fonte = $env:INPUT
+            exe_sha256 = (Get-FileHash -LiteralPath (Join-Path $dir 'techcraft-atlas.exe')).Hash.ToLowerInvariant()
+            save_sha256 = (Get-FileHash -LiteralPath $saves[0].FullName).Hash.ToLowerInvariant()
+            modes = @('Iniciar-A.cmd','Iniciar-B.cmd')
+            preset = 'Bonito raio 6 sombra 1280'
+          } | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $dir 'previa-manifesto.json')
+          Get-Content (Join-Path $dir 'previa-manifesto.json')
+      - uses: actions/upload-artifact@v4
+        with:
+          name: techcraft-bancada-texturas-ab-${{ env.INPUT }}
+          path: ${{ runner.temp }}/atlas-terreno-previa/
+          retention-days: 7
+          if-no-files-found: error
