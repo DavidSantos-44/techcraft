@@ -199,7 +199,8 @@ pub const SAVE_VERSION_SMOKER: u32 = 27;
 pub const SAVE_VERSION_STONE_PLATE: u32 = 28;
 pub const SAVE_VERSION_POWERED_DOOR: u32 = 29;
 pub const SAVE_VERSION_ITEM_FRAME: u32 = 30;
-const MAX_SAVE_VERSION: u32 = SAVE_VERSION_ITEM_FRAME;
+pub const SAVE_VERSION_SHIP_TREASURE: u32 = 31;
+const MAX_SAVE_VERSION: u32 = SAVE_VERSION_SHIP_TREASURE;
 const SAVE_FEATURE_CHEST_POSE: u8 = 1;
 const SAVE_FEATURE_COMPARATOR: u8 = 2;
 const SAVE_FEATURE_SMOKER: u8 = 4;
@@ -692,7 +693,10 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
     let has_vanilla_item = |item| player_save_has_item(player, item)
         || VanillaSavedSlots::from(extras).has_item(world, item)
         || others.iter().any(|(w, extra)| VanillaSavedSlots::from(*extra).has_item(w, item));
-    if !world.item_frames().is_empty() || others.iter().any(|(w,_)| !w.item_frames().is_empty()) {
+    if !world.ship_treasures().is_empty() || others.iter().any(|(w,_)| !w.ship_treasures().is_empty()) {
+        version = SAVE_VERSION_SHIP_TREASURE;
+        out[4..8].copy_from_slice(&version.to_le_bytes());
+    } else if !world.item_frames().is_empty() || others.iter().any(|(w,_)| !w.item_frames().is_empty()) {
         version = SAVE_VERSION_ITEM_FRAME;
         out[4..8].copy_from_slice(&version.to_le_bytes());
     } else if chunk_features & SAVE_FEATURE_POWERED_DOOR != 0 {
@@ -739,6 +743,7 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
     write_ground_archives(&mut out, COD_ARCHIVES, world, others, World::cod_records, write_cod);
     write_ground_archives(&mut out, FALL_ARCHIVES, world, others, World::falling_records, write_fall);
     write_ground_archives(&mut out, ITEM_FRAME_ARCHIVE, world, others, World::item_frames, write_item_frame);
+    write_ground_archives(&mut out, SHIP_TREASURE_ARCHIVE, world, others, World::ship_treasures, write_ship_treasure);
     if let Some(w) = river_world { write_river_surface(&mut out,w); }
     if let Some(stack) = offhand {
         out.extend_from_slice(OFFHAND_ARCHIVE);
@@ -758,6 +763,7 @@ const COD_ARCHIVES: &[u8;4] = b"COD1";
 const FALL_ARCHIVES: &[u8;4] = b"FAL1";
 const CAMPFIRE_ARCHIVES: &[u8;4] = b"CFI1";
 const ITEM_FRAME_ARCHIVE: &[u8;4] = b"FRM1";
+const SHIP_TREASURE_ARCHIVE: &[u8;4] = b"SHP1";
 const CAMPFIRE_MIN:usize = 13 + 6 + SLOT_MIN_BYTES;
 const CAMPFIRE_MAX:usize = 13 + crate::campfire::SLOTS * (6 + SLOT_MAX_BYTES);
 
@@ -1132,6 +1138,24 @@ fn read_fall_archives(reader:&mut Reader<'_>,world:&mut World,others:&mut [Dimen
             }
             dest.set_falling_records(&rows).then_some(()).ok_or(SaveError::CorruptChunk)
         })
+}
+
+fn write_ship_treasure(out:&mut Vec<u8>,r:&crate::ship_treasure::ShipTreasure) {
+    for coordinate in [r.at.x,r.at.y,r.at.z] {out.extend_from_slice(&coordinate.to_le_bytes());}
+    out.push(u8::from(r.resolved));
+}
+
+fn read_ship_treasure_archive(reader:&mut Reader<'_>,world:&mut World,others:&mut [DimensionSave])->Result<(),SaveError> {
+    use crate::ship_treasure::{ShipTreasure,MAX_SHIP_TREASURES};
+    read_ground_archives(reader,world,others,MAX_SHIP_TREASURES,13,13,|payload,count,dest|{
+        let mut rows=Vec::with_capacity(count);
+        for _ in 0..count {
+            let at=IVec3::new(payload.i32()?,payload.i32()?,payload.i32()?);
+            let resolved=match payload.u8()? {0=>false,1=>true,_=>return Err(SaveError::CorruptChunk)};
+            rows.push(ShipTreasure{at,resolved});
+        }
+        dest.restore_ship_treasures(rows).then_some(()).ok_or(SaveError::CorruptChunk)
+    })
 }
 
 fn write_item_frame(out: &mut Vec<u8>, frame: &crate::item_frame::ItemFrame) {
@@ -2125,6 +2149,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         let (mut drops, mut orbs, mut boats, mut carts, mut horses, mut offhand, mut fires, mut cod, mut river_surface) = (false, false, false, false, false, false, false, false, false);
         let mut falling=false;
         let mut frames=false;
+        let mut ship_treasures=false;
         loop {
             let tail = &body[r.at..];
             if tail.is_empty() {
@@ -2158,6 +2183,10 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
                 if version < SAVE_VERSION_FALLING || falling { return Err(SaveError::CorruptChunk); }
                 read_fall_archives(&mut r,&mut world,&mut others)?;
                 falling=true;
+            } else if tail.starts_with(SHIP_TREASURE_ARCHIVE) {
+                if version < SAVE_VERSION_SHIP_TREASURE || ship_treasures { return Err(SaveError::CorruptChunk); }
+                read_ship_treasure_archive(&mut r,&mut world,&mut others)?;
+                ship_treasures=true;
             } else if tail.starts_with(ITEM_FRAME_ARCHIVE) {
                 if version < SAVE_VERSION_ITEM_FRAME || frames { return Err(SaveError::CorruptChunk); }
                 read_item_frame_archive(&mut r,&mut world,&mut others)?;
@@ -2180,7 +2209,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
                 || BOAT_ARCHIVES.starts_with(tail) || CART_ARCHIVES.starts_with(tail)
                 || HORSE_ARCHIVES.starts_with(tail) || OFFHAND_ARCHIVE.starts_with(tail)
                 || CAMPFIRE_ARCHIVES.starts_with(tail) || COD_ARCHIVES.starts_with(tail)
-                || RIVER_SURFACE_TAG.starts_with(tail) || FALL_ARCHIVES.starts_with(tail) || ITEM_FRAME_ARCHIVE.starts_with(tail) {
+                || RIVER_SURFACE_TAG.starts_with(tail) || FALL_ARCHIVES.starts_with(tail) || ITEM_FRAME_ARCHIVE.starts_with(tail) || SHIP_TREASURE_ARCHIVE.starts_with(tail) {
                 return Err(SaveError::Truncated);
             } else if drops || orbs || boats || carts || horses || version >= SAVE_VERSION_OFFHAND {
                 return Err(SaveError::CorruptChunk);
@@ -2195,7 +2224,8 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
             || (version == SAVE_VERSION_COD && !cod)
             || (version == SAVE_VERSION_RIVER_SURFACE && !river_surface)
             || (version == SAVE_VERSION_FALLING && !falling)
-            || (version == SAVE_VERSION_ITEM_FRAME && !frames) {
+            || (version == SAVE_VERSION_ITEM_FRAME && !frames)
+            || (version == SAVE_VERSION_SHIP_TREASURE && !ship_treasures) {
             return Err(SaveError::Truncated);
         }
     }

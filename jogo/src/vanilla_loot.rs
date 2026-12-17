@@ -1414,6 +1414,8 @@ pub struct LootBake {
     pub chests_mapped: usize,
     pub chests_converted: usize,
     pub chests_fallback: usize,
+    /// Diagnóstico específico do baú, mesmo quando a amostra global lota.
+    pub chest_fallback_reasons: HashMap<ChestLootKind, String>,
     /// Amostra de motivos de fallback (`diamond_ore: ...`), para o
     /// log dizer exatamente o que ficou próprio e por quê.
     pub fallback_reasons: Vec<String>,
@@ -1539,11 +1541,13 @@ pub(crate) fn bake_loot(files: &[(String, Vec<u8>)], resolver: &IdResolver) -> L
                     bake.chests_converted += 1;
                 }
                 Err(why) => {
+                    bake.chest_fallback_reasons.insert(chest, why.clone());
                     reason(&mut bake, &key, why);
                     bake.chests_fallback += 1;
                 }
             },
             None => {
+                bake.chest_fallback_reasons.insert(chest, "sem arquivo de loot".into());
                 reason(&mut bake, &key, "sem arquivo de loot".into());
                 bake.chests_fallback += 1;
             }

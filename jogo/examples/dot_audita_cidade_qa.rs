@@ -10,6 +10,20 @@ use jogo_voxel::world::World;
 fn main() {
     let path = std::env::args_os().nth(1).expect("caminho do JAR local");
     let catalog = load_baked_catalog(std::path::Path::new(&path)).expect("catálogo da instalação");
+    use jogo_voxel::vanilla_loot::ChestLootKind;
+    let source = jogo_voxel::vanilla_data::load_from_path(std::path::Path::new(&path))
+        .expect("dados da instalação");
+    if source.chest_loot(ChestLootKind::OuterIsland).is_some() {
+        println!("Tabela oficial do baú integralmente reconhecida.");
+    } else {
+        println!(
+            "Tabela oficial do baú não reconhecida: {:?}",
+            source
+                .loot
+                .chest_fallback_reasons
+                .get(&ChestLootKind::OuterIsland)
+        );
+    }
     for seed in [0, 1, 2, 3, 4, 5, 91, 117] {
         let mut world = World::new_dimension(seed, Dimension::Final);
         let scene = qa_layout(world.seed, &catalog).expect("montagem QA");
@@ -27,6 +41,8 @@ fn main() {
         let n_guards = guards.guards.len();
         assert!(n_guards >= 3);
         println!("seed {seed}: {n_guards} sentinelas ancorados");
+        assert_eq!(scene.install_ship_treasures(&mut world), 2);
+        assert_eq!(scene.install_ship_treasures(&mut world), 0);
         let m = scene.markers();
         let start = scene.entrance.expect("porta da sala inicial");
         let goal = m.iter().find(|(_, n)| *n == "Elytra").unwrap().0 + IVec3::new(0, -1, 0);

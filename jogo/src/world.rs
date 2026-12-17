@@ -46,6 +46,7 @@ pub struct World {
     campfire_archive: Vec<crate::campfire::CampfireRecord>,
     falling_archive: Vec<crate::falling_blocks::FallRecord>,
     item_frames: Vec<crate::item_frame::ItemFrame>,
+    ship_treasures: Vec<crate::ship_treasure::ShipTreasure>,
     // Revisões dos relights externos à fila de fluido. Uma ausência
     // tem None; reinserir nunca reutiliza a revisão do chunk anterior.
     external_light_revisions: HashMap<ChunkPos, u64>,
@@ -77,10 +78,43 @@ impl World {
             campfire_archive: Vec::new(),
             falling_archive: Vec::new(),
             item_frames: Vec::new(),
+            ship_treasures: Vec::new(),
             external_light_revisions: HashMap::new(),
             next_light_revision: 0,
             mudancas: Vec::new(),
             mudancas_estouraram: false,
+        }
+    }
+
+    pub fn ship_treasures(&self) -> &[crate::ship_treasure::ShipTreasure] {
+        &self.ship_treasures
+    }
+
+    /// Só o gerador explícito do navio pode registrar um marcador.
+    pub fn register_ship_treasure(&mut self,marker:IVec3)->bool {
+        let Some(record)=crate::ship_treasure::ShipTreasure::for_marker(self,marker) else { return false; };
+        if self.ship_treasures.len()>=crate::ship_treasure::MAX_SHIP_TREASURES {
+            return false;
+        }
+        match self.ship_treasures.binary_search_by_key(&(record.at.x,record.at.y,record.at.z),|r|(r.at.x,r.at.y,r.at.z)) {
+            Ok(_) => false,
+            Err(i) => { self.ship_treasures.insert(i,record); true }
+        }
+    }
+
+    pub(crate) fn restore_ship_treasures(&mut self, list:Vec<crate::ship_treasure::ShipTreasure>)->bool {
+        if self.dimension!=Dimension::Final || list.len()>crate::ship_treasure::MAX_SHIP_TREASURES
+            || !list.iter().all(|r|r.valid())
+            || list.windows(2).any(|w|(w[0].at.x,w[0].at.y,w[0].at.z)>=(w[1].at.x,w[1].at.y,w[1].at.z)) {
+            return false;
+        }
+        self.ship_treasures=list;
+        true
+    }
+
+    pub(crate) fn resolve_ship_treasure(&mut self, at:IVec3) {
+        if let Ok(i)=self.ship_treasures.binary_search_by_key(&(at.x,at.y,at.z),|r|(r.at.x,r.at.y,r.at.z)) {
+            self.ship_treasures[i].resolved=true;
         }
     }
 
@@ -639,6 +673,9 @@ impl World {
         if old == id {
             return old;
         }
+        if !self.ship_treasures.is_empty() && crate::block::is_chest(old) && !crate::block::is_chest(id) {
+            self.resolve_ship_treasure(p);
+        }
         let cp = ChunkPos::from_world(p.x, p.z);
         let chunk = self.chunks.entry(cp).or_insert_with(|| Chunk::new(cp));
         chunk.set(p.x.rem_euclid(CHUNK_SIZE), p.y, p.z.rem_euclid(CHUNK_SIZE), id);
@@ -668,6 +705,9 @@ impl World {
         let old = self.get_block(p);
         if old == id {
             return old;
+        }
+        if !self.ship_treasures.is_empty() && crate::block::is_chest(old) && !crate::block::is_chest(id) {
+            self.resolve_ship_treasure(p);
         }
         let cp = ChunkPos::from_world(p.x, p.z);
         let chunk = self.chunks.entry(cp).or_insert_with(|| Chunk::new(cp));

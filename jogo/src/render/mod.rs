@@ -5025,7 +5025,27 @@ impl App {
     }
 
     fn open_chest(&mut self, pos: IVec3) {
-        if world_chest_view(&self.world,pos).is_none() { return; }
+        self.open_chest_with_loot(pos, |seed,items| {
+            crate::vanilla_data::global()?.chest_loot_roll(
+                crate::vanilla_loot::ChestLootKind::OuterIsland,seed,items
+            )
+        });
+    }
+
+    fn open_chest_with_loot(&mut self, pos:IVec3, mut roll:impl FnMut(u64,&ItemRegistry)->Option<Vec<ItemStack>>) {
+        let Some(view)=world_chest_view(&self.world,pos) else {return;};
+        if !self.world.ship_treasures().is_empty() {
+            let (first,second)=view.halves();
+            for half in std::iter::once(first).chain(second) {
+                use crate::ship_treasure::{open_ship_treasure,Outcome};
+                if let Outcome::Filled(_) = open_ship_treasure(
+                    &mut self.world,&mut self.chests,half,&self.items,
+                    |seed|roll(seed,&self.items)
+                ) {
+                    self.redstone.notify_chest_inventory(&self.world,half);
+                }
+            }
+        }
         self.play_at_block(Sound::Chest, pos);
         self.close_ui();
         self.chests.entry(pos).or_insert_with(ChestState::new);
@@ -13854,5 +13874,30 @@ mod dot_shulker_app {
         for _ in 0..20 {app.update(0.05);}
         assert!(app.player.pos.y>feet+0.7);
         assert_eq!(app.survival.health,before-4.);
+    }
+}
+
+#[cfg(test)]
+mod dot_tesouro_navio_app {
+    use super::*;
+    #[test]
+    fn tampa_bloqueada_nao_consume_loot_abertura_real_conserva_estado() {
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.world=World::new_dimension(22,Dimension::Final);
+        let chest=IVec3::new(1,184,1);
+        let above=chest+IVec3::new(0,1,0);
+        app.world.set_block_quiet(chest,crate::block::CHEST);
+        assert!(app.world.register_ship_treasure(above));
+        app.world.set_block_quiet(above,crate::block::STONE);
+        app.open_chest_with_loot(chest,|_,_|panic!("não sorteia com a tampa bloqueada"));
+        assert!(app.chest_open.is_none());
+        assert!(!app.world.ship_treasures()[0].resolved);
+        app.world.set_block_quiet(above,crate::block::AIR);
+        app.open_chest_with_loot(chest,|_,reg|Some(vec![ItemStack::new(reg,crate::item::ITEM_DIAMOND,2)]));
+        assert_eq!(app.chest_open,Some(chest));
+        assert_eq!(app.chests.get_mut(&chest).unwrap().take_contents()[0].count,2);
+        app.close_ui();
+        app.open_chest_with_loot(chest,|_,_|panic!("não sorteia de novo"));
+        assert!(app.chests[&chest].is_empty());
     }
 }

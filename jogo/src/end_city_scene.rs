@@ -100,6 +100,7 @@ fn probe(
 struct Instance<'a> {
     piece: &'a BakedPiece,
     turn: usize,
+    ship: bool,
     origin: IVec3,
     /// Sobreposição só apaga células vazias se essa peça encerra um piso.
     carve: bool,
@@ -148,6 +149,7 @@ impl<'a> QaCity<'a> {
         self.pieces.push(Instance {
             piece,
             turn,
+            ship: name == "ship",
             origin,
             carve,
         });
@@ -173,6 +175,18 @@ impl<'a> QaCity<'a> {
                         i.turn,
                     ))
                 {
+                    n += 1;
+                }
+            }
+        }
+        n
+    }
+
+    pub fn install_ship_treasures(&self, world: &mut crate::world::World) -> usize {
+        let mut n = 0;
+        for i in self.pieces.iter().filter(|i| i.ship) {
+            for (pos, name) in &i.piece.markers {
+                if name == "Chest" && world.register_ship_treasure(i.origin + *pos) {
                     n += 1;
                 }
             }
