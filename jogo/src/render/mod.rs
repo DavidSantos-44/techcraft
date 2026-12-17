@@ -2001,6 +2001,7 @@ struct App {
     day: DayCycle,
     keys: HashSet<KeyCode>,
     grabbed: bool,
+    hotbar_scroll_remainder: f64,
     mesh_queue: VecDeque<ChunkPos>,
     mesh_queued: HashSet<ChunkPos>,
     /// Versão desejada da mesh de cada chunk: edição nova sobe a versão
@@ -2236,6 +2237,7 @@ impl App {
             day: DayCycle { day_length_secs: config.day_length_secs, ..DayCycle::default() },
             keys: HashSet::new(),
             grabbed: false,
+            hotbar_scroll_remainder: 0.0,
             mesh_queue: VecDeque::new(),
             mesh_queued: HashSet::new(),
             mesh_version: HashMap::new(),
@@ -2629,6 +2631,7 @@ impl App {
 
     fn set_grab(&mut self, grab: bool) {
         if !grab {
+            self.hotbar_scroll_remainder = 0.0;
             self.bow_draw.cancel();
             self.eating.cancel();
             self.shield.cancel();
@@ -2658,6 +2661,52 @@ impl App {
             }
         }
         self.survival.inventory.set_selected(index);
+    }
+
+    fn scroll_wheel(&mut self, delta: MouseScrollDelta) {
+        let vertical = match delta {
+            MouseScrollDelta::LineDelta(_, y) => -f64::from(y),
+            MouseScrollDelta::PixelDelta(p) => -p.y / 40.0,
+        };
+        if !vertical.is_finite() || vertical == 0.0 {
+            return;
+        }
+        let lines = vertical.round() as i32;
+        if self.screen != ShellScreen::Playing {
+            self.hotbar_scroll_remainder = 0.0;
+            if lines != 0 {
+                self.shell_wheel(lines);
+            }
+        } else if self.creative_inventory_open() {
+            self.hotbar_scroll_remainder = 0.0;
+            if lines != 0 {
+                let total = self.creative_filtered().len();
+                let page = self.creative_page as i32 + lines.signum();
+                self.creative_page = creative_clamp_page(page.max(0) as usize, total);
+            }
+        } else if let Some(pos) = self.terminal_open {
+            self.hotbar_scroll_remainder = 0.0;
+            if lines != 0 {
+                let total = self.terminal_total(pos);
+                self.terminal_scroll.scroll_by(lines.saturating_mul(3), total);
+            }
+        } else if self.ui_open || !self.grabbed || self.survival.is_dead() {
+            self.hotbar_scroll_remainder = 0.0;
+        } else {
+            // High-resolution wheels can report fractions of a step.
+            if self.hotbar_scroll_remainder.signum() != vertical.signum() {
+                self.hotbar_scroll_remainder = 0.0;
+            }
+            let pending = self.hotbar_scroll_remainder + vertical;
+            let steps = pending.trunc();
+            self.hotbar_scroll_remainder = pending.fract();
+            if steps != 0.0 {
+                let slots = crate::item::HOTBAR_SLOTS as i32;
+                let offset = (steps % f64::from(slots)) as i32;
+                let target = (self.survival.inventory.selected as i32 + offset).rem_euclid(slots);
+                self.select_hotbar(target as usize);
+            }
+        }
     }
 
     fn swap_secondary(&mut self) {
@@ -10439,37 +10488,7 @@ impl ApplicationHandler for App {
                     );
                 }
             }
-            WindowEvent::MouseWheel { delta, .. } => {
-                if self.screen != ShellScreen::Playing {
-                    let lines = match delta {
-                        MouseScrollDelta::LineDelta(_, y) => -y.round() as i32,
-                        MouseScrollDelta::PixelDelta(p) => -(p.y / 40.0).round() as i32,
-                    };
-                    if lines != 0 {
-                        self.shell_wheel(lines);
-                    }
-                } else if self.creative_inventory_open() {
-                    let lines = match delta {
-                        MouseScrollDelta::LineDelta(_, y) => -y.round() as i32,
-                        MouseScrollDelta::PixelDelta(p) => -(p.y / 40.0).round() as i32,
-                    };
-                    if lines != 0 {
-                        let total = self.creative_filtered().len();
-                        let page = self.creative_page as i32 + lines.signum();
-                        self.creative_page =
-                            creative_clamp_page(page.max(0) as usize, total);
-                    }
-                } else if let Some(pos) = self.terminal_open {
-                    let lines = match delta {
-                        MouseScrollDelta::LineDelta(_, y) => -y.round() as i32,
-                        MouseScrollDelta::PixelDelta(p) => -(p.y / 40.0).round() as i32,
-                    };
-                    if lines != 0 {
-                        let total = self.terminal_total(pos);
-                        self.terminal_scroll.scroll_by(lines * 3, total);
-                    }
-                }
-            }
+            WindowEvent::MouseWheel { delta, .. } => self.scroll_wheel(delta),
             WindowEvent::MouseInput { state, button, .. } => match state {
                 ElementState::Pressed => {
                     if self.screen != ShellScreen::Playing {
@@ -14102,5 +14121,72 @@ mod dot_tesouro_navio_app {
         app.close_ui();
         app.open_chest_with_loot(chest,|_,_|panic!("não sorteia de novo"));
         assert!(app.chests[&chest].is_empty());
+    }
+}
+
+#[cfg(test)]
+mod tests_hotbar_scroll {
+    use super::*;
+
+    fn playing() -> App {
+        let mut app = App::build(AudioEngine::silent_for_test);
+        app.screen = ShellScreen::Playing;
+        app.set_grab(true);
+        app
+    }
+
+    #[test]
+    fn rodinha_troca_item_real_e_roda_nos_dois_sentidos() {
+        let mut app = playing();
+        for (slot, item) in [(0, crate::item::ITEM_STONE), (8, crate::item::ITEM_RAW_IRON)] {
+            app.survival.inventory.slots[slot] = Some(ItemStack::new(&app.items, item, 1));
+        }
+        app.select_hotbar(0);
+        app.scroll_wheel(MouseScrollDelta::LineDelta(0.0, 1.0));
+        assert_eq!(app.survival.inventory.selected, 8);
+        assert_eq!(app.held_stack().unwrap().item, crate::item::ITEM_RAW_IRON);
+        app.scroll_wheel(MouseScrollDelta::LineDelta(0.0, -1.0));
+        assert_eq!(app.survival.inventory.selected, 0);
+        assert_eq!(app.held_stack().unwrap().item, crate::item::ITEM_STONE);
+        app.scroll_wheel(MouseScrollDelta::LineDelta(0.0, -3.0));
+        assert_eq!(app.survival.inventory.selected, 3);
+    }
+
+    #[test]
+    fn rodinha_acumula_movimentos_fracionarios_e_ignora_horizontal() {
+        let mut app = playing();
+        app.select_hotbar(0);
+        let pixels = |x, y| MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(x, y));
+        for _ in 0..3 {
+            app.scroll_wheel(pixels(0.0, -10.0));
+        }
+        app.scroll_wheel(pixels(-40.0, 0.0));
+        assert_eq!(app.survival.inventory.selected, 0);
+        app.scroll_wheel(pixels(0.0, -10.0));
+        assert_eq!(app.survival.inventory.selected, 1);
+        app.scroll_wheel(pixels(0.0, 30.0));
+        app.scroll_wheel(pixels(0.0, -40.0));
+        assert_eq!(app.survival.inventory.selected, 2);
+    }
+
+    #[test]
+    fn rodinha_nao_troca_item_em_menu_inventario_ou_sem_foco() {
+        let mut app = playing();
+        app.select_hotbar(0);
+        let down = MouseScrollDelta::LineDelta(0.0, -1.0);
+        app.screen = ShellScreen::Paused;
+        app.scroll_wheel(down);
+        assert_eq!(app.survival.inventory.selected, 0);
+        app.screen = ShellScreen::Playing;
+        app.ui_open = true;
+        app.scroll_wheel(down);
+        assert_eq!(app.survival.inventory.selected, 0);
+        app.ui_open = false;
+        app.set_grab(false);
+        app.scroll_wheel(down);
+        assert_eq!(app.survival.inventory.selected, 0);
+        app.set_grab(true);
+        app.scroll_wheel(down);
+        assert_eq!(app.survival.inventory.selected, 1);
     }
 }
