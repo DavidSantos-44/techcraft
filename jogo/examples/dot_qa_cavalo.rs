@@ -27,7 +27,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut fleet = HorseFleet::new(seed);
     let id = 1;
     let origin = Vec3::new(8.5,141.0,8.5);
-    assert!(fleet.restore(&[HorseRecord { id,pos:origin,yaw:0.0,temper:0,tamed:false,saddled:false,health:21 }]));
+    assert!(fleet.restore(&[HorseRecord { id,pos:origin,yaw:0.0,temper:0,tamed:false,saddled:false,health:21., armor: None }]));
     assert!(world.set_horse_records(fleet.records()));
     let registry = ItemRegistry::new();
     let mut player = SurvivalState::new();

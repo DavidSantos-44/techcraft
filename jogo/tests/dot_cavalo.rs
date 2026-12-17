@@ -20,7 +20,7 @@ fn fixture(tamed: bool, saddled: bool) -> (World, HorseFleet) {
         temper: 0,
         tamed,
         saddled,
-        health: 21
+        health: 21., armor: None
     }]));
     (w, fleet)
 }
@@ -138,9 +138,9 @@ fn save_v19_so_com_cavalo_e_sela_cai_uma_vez() {
     let bytes = jogo_voxel::save::world_to_bytes(&w);
     let loaded = jogo_voxel::save::world_from_bytes(&bytes).unwrap();
     assert_eq!(loaded.horse_records(), f.records());
-    assert!(f.hurt(1, 30));
-    assert!(!f.hurt(1, 30));
-    assert_eq!(f.records()[0].health, 0);
+    assert!(f.hurt(1, 30., false).unwrap().saddle);
+    assert!(f.hurt(1, 30., false).is_none());
+    assert_eq!(f.records()[0].health, 0.);
     assert!(!f.board(&w, 1, Vec3::new(8.5, 80., 10.5)));
 }
 
@@ -190,4 +190,33 @@ fn cavalo_e_secundaria_coexistem_no_mesmo_save() {
     let loaded = game_from_bytes(&bytes).unwrap();
     assert_eq!(loaded.player.unwrap().survival.offhand(), Some(shield));
     assert_eq!(loaded.world.horse_records(), f.records());
+}
+
+#[test]
+fn armadura_de_cavalo_protege_sem_transbordo_e_cai_uma_vez() {
+    use jogo_voxel::horse::HorseArmor::*;
+    let (_, mut feral) = fixture(false, false);
+    assert!(!feral.equip_armor(1, Iron));
+    let (_, mut naked) = fixture(true, true);
+    assert!(naked.hurt(1, 8., false).is_none());
+    assert_eq!(naked.records()[0].health, 13.);
+    // Mitigação de dano de 8 por BODY em cada material.
+    for (armor, hp) in [(Leather, 13.192), (Iron, 13.32), (Gold, 13.96), (Diamond, 15.496)] {
+        let (mut world, mut fleet) = fixture(true, true);
+        assert!(fleet.equip_armor(1, armor));
+        assert!(!fleet.equip_armor(1, Gold));
+        assert!(fleet.hurt(1, 8., false).is_none());
+        assert!((fleet.records()[0].health - hp).abs() < 0.001, "{armor:?}");
+        assert!(world.set_horse_records(fleet.records()));
+        let bytes = jogo_voxel::save::world_to_bytes(&world);
+        let loaded = jogo_voxel::save::game_from_bytes(&bytes).unwrap();
+        assert_eq!(loaded.versao, jogo_voxel::save::SAVE_VERSION_HORSE_ARMOR);
+        assert_eq!(loaded.world.horse_records(), fleet.records());
+        assert!(fleet.restore(loaded.world.horse_records()));
+        let death = fleet.hurt(1, 100., false).unwrap();
+        assert_eq!(death.armor, Some(armor));
+        assert!(death.saddle);
+        assert!(fleet.hurt(1, 100., false).is_none());
+        assert!(fleet.records()[0].armor.is_none());
+    }
 }

@@ -36,7 +36,7 @@ fn guarda_bytes_de_cada_versao_antes_de_gravar_18_19_20_21() {
         match next {
             18=>bump_player(&mut p,&r),
             19=>assert!(w.set_horse_records(&[HorseRecord {
-                id:11,pos:p.pos,yaw:0.0,temper:100,tamed:true,saddled:true,health:16,
+                id:11,pos:p.pos,yaw:0.0,temper:100,tamed:true,saddled:true,health:16., armor: None,
             }])),
             20=>{
                 let cell=IVec3::new(9,81,8);

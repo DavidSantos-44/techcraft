@@ -9,6 +9,48 @@ use crate::{
     world::World,
 };
 use std::collections::HashSet;
+use crate::item::{self, ItemId};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum HorseArmor { Leather = 1, Iron = 2, Gold = 3, Diamond = 4 }
+
+impl HorseArmor {
+    pub fn from_code(code: u8) -> Option<Self> {
+        Some(match code { 1 => Self::Leather, 2 => Self::Iron, 3 => Self::Gold, 4 => Self::Diamond, _ => return None })
+    }
+
+    pub fn item(self) -> ItemId {
+        match self {
+            Self::Leather => item::ITEM_LEATHER_HORSE_ARMOR,
+            Self::Iron => item::ITEM_IRON_HORSE_ARMOR,
+            Self::Gold => item::ITEM_GOLDEN_HORSE_ARMOR,
+            Self::Diamond => item::ITEM_DIAMOND_HORSE_ARMOR,
+        }
+    }
+
+    pub fn from_item(item: ItemId) -> Option<Self> {
+        (1..=4).filter_map(Self::from_code).find(|armor| armor.item() == item)
+    }
+
+    pub fn protection(self) -> f32 {
+        match self { Self::Leather => 3., Self::Iron => 5., Self::Gold => 7., Self::Diamond => 11. }
+    }
+
+    pub fn damage_after(self, impact: f32) -> f32 {
+        let points = self.protection();
+        let toughness = if self == Self::Diamond { 2. } else { 0. };
+        let effective = (points - impact / (2. + toughness / 4.)).clamp(points / 5., 20.);
+        impact * (1. - effective / 25.)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HorseDeath {
+    pub pos: Vec3,
+    pub saddle: bool,
+    pub armor: Option<HorseArmor>,
+}
 
 pub const CAP: usize = 1024;
 pub type HorseId = u32;
@@ -26,7 +68,8 @@ pub struct HorseRecord {
     pub temper: u8,
     pub tamed: bool,
     pub saddled: bool,
-    pub health: u8,
+    pub health: f32,
+    pub armor: Option<HorseArmor>,
 }
 
 pub fn validate_records(rows: &[HorseRecord]) -> bool {
@@ -40,7 +83,8 @@ pub fn validate_records(rows: &[HorseRecord]) -> bool {
                 && r.pos.z.abs() <= 30_000_000.
                 && (0.0..256.).contains(&r.pos.y)
                 && r.yaw.is_finite()
-                && r.health <= 30
+                && (0. ..=30.).contains(&r.health)
+                && (r.armor.is_none() || (r.tamed && r.health > 0.))
                 && r.temper <= 100
                 && (!r.saddled || r.tamed)
         })
@@ -133,7 +177,7 @@ impl HorseFleet {
         let id = self.ridden?;
         self.rows
             .iter()
-            .find(|h| h.id == id && h.health > 0)
+            .find(|h| h.id == id && h.health > 0.)
             .map(|h| seat(h.pos))
     }
     pub fn restore(&mut self, rows: &[HorseRecord]) -> bool {
@@ -151,21 +195,33 @@ impl HorseFleet {
             (0., 0.)
         }
     }
-    /// Retorna se a sela deve cair ao morrer. Registro morto evita
-    /// regenerar o mesmo animal quando seu chunk reaparecer.
-    pub fn hurt(&mut self, id: HorseId, damage: u8) -> bool {
-        let Some(h) = self.rows.iter_mut().find(|h| h.id == id && h.health > 0) else {
+    /// Só o golpe letal entrega os equipamentos. Guarda o registro
+    /// morto para o streaming não gerar outro cavalo no mesmo local.
+    pub fn hurt(&mut self, id: HorseId, damage: f32, ignore_armor: bool) -> Option<HorseDeath> {
+        if !damage.is_finite() || damage <= 0. { return None; }
+        let horse = self.rows.iter_mut().find(|h| h.id == id && h.health > 0.)?;
+        let actual = match horse.armor {
+            Some(armor) if !ignore_armor => armor.damage_after(damage),
+            _ => damage.ceil(), // mantém o dano do cavalo sem armadura da versão anterior
+        };
+        horse.health = (horse.health - actual).max(0.);
+        if horse.health > 0. { return None; }
+        let death = HorseDeath {
+            pos: horse.pos,
+            saddle: std::mem::take(&mut horse.saddled),
+            armor: horse.armor.take(),
+        };
+        if self.ridden == Some(id) { self.detach(); }
+        Some(death)
+    }
+
+    pub fn equip_armor(&mut self, id: HorseId, armor: HorseArmor) -> bool {
+        let Some(horse) = self.rows.iter_mut()
+            .find(|h| h.id == id && h.health > 0. && h.tamed && h.armor.is_none()) else {
             return false;
         };
-        h.health = h.health.saturating_sub(damage);
-        if h.health > 0 {
-            return false;
-        }
-        let saddle = std::mem::take(&mut h.saddled);
-        if self.ridden == Some(id) {
-            self.detach();
-        }
-        saddle
+        horse.armor = Some(armor);
+        true
     }
     pub fn detach(&mut self) {
         self.ridden = None;
@@ -202,7 +258,8 @@ impl HorseFleet {
                     temper: 0,
                     tamed: false,
                     saddled: false,
-                    health: 15 + (mix(u64::from(id) ^ 0x41) % 16) as u8,
+                    health: 15. + (mix(u64::from(id) ^ 0x41) % 16) as f32,
+                    armor: None,
                 });
                 added += 1;
             }
@@ -217,7 +274,7 @@ impl HorseFleet {
             reach,
             self.rows
                 .iter()
-                .filter(|h| h.health > 0)
+                .filter(|h| h.health > 0.)
                 .map(|h| (h.id, h.pos, vehicle::body(h.pos, HALF, HEIGHT))),
         )
     }
@@ -226,7 +283,7 @@ impl HorseFleet {
         if self.ridden.is_some() {
             return false;
         }
-        let Some(h) = self.rows.iter().find(|h| h.id == id && h.health > 0) else {
+        let Some(h) = self.rows.iter().find(|h| h.id == id && h.health > 0.) else {
             return false;
         };
         if !vehicle::can_board(world, seat(h.pos), player, 4.) {
@@ -237,7 +294,7 @@ impl HorseFleet {
     }
     /// Retorna true uma vez: chamador só então consome a sela.
     pub fn equip_saddle(&mut self, id: HorseId) -> bool {
-        let Some(h) = self.rows.iter_mut().find(|h| h.id == id && h.health > 0) else {
+        let Some(h) = self.rows.iter_mut().find(|h| h.id == id && h.health > 0.) else {
             return false;
         };
         if !h.tamed || h.saddled {

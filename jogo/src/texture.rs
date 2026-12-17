@@ -353,7 +353,11 @@ pub const TILE_END_STONE_BRICKS: u16 = 314;
 pub const TILE_END_ROD: u16 = 315;
 pub const TILE_MAGENTA_GLASS: u16 = 316;
 pub const TILE_SHULKER_SHELL: u16 = 317;
-pub const TILE_BASE_COUNT: u32 = 318;
+pub const TILE_LEATHER_HORSE_ARMOR: u16 = 318;
+pub const TILE_IRON_HORSE_ARMOR: u16 = 319;
+pub const TILE_GOLDEN_HORSE_ARMOR: u16 = 320;
+pub const TILE_DIAMOND_HORSE_ARMOR: u16 = 321;
+pub const TILE_BASE_COUNT: u32 = 322;
 
 /// Tiles naturais mais repetidos no mundo, com 4 variantes de desenho
 /// cada (mesma paleta, ruído diferente) para o mesmo bloco não repetir
@@ -1567,6 +1571,23 @@ fn pixel_legado16(tile: u16, x: i32, y: i32) -> [u8; 4] {
         TILE_MAGENTA_GLASS => {
             let border = x == 0 || x == 15 || y == 0 || y == 15;
             [if border { 142 } else { 182 }, if border { 45 } else { 71 }, 161, if border { 230 } else { 110 }]
+        }
+        TILE_LEATHER_HORSE_ARMOR..=TILE_DIAMOND_HORSE_ARMOR => {
+            // Ícone de reserva próprio, de manta/peitoral em dois níveis.
+            if !(3..=12).contains(&x) || !(2..=13).contains(&y)
+                || (y < 5 && x > 8) || ((x < 5 || x > 10) && y > 10)
+            {
+                [0, 0, 0, 0]
+            } else {
+                let color = match tile {
+                    TILE_LEATHER_HORSE_ARMOR => [0.61, 0.43, 0.25],
+                    TILE_IRON_HORSE_ARMOR => [0.82, 0.84, 0.84],
+                    TILE_GOLDEN_HORSE_ARMOR => [0.88, 0.69, 0.22],
+                    _ => [0.33, 0.83, 0.81],
+                };
+                let light = if x == 3 || y == 5 { 1.16 } else if x == 12 || y == 10 { 0.68 } else { 0.94 };
+                grain(tile, x, y, color.map(|channel| channel * light), 0.07)
+            }
         }
         TILE_SHULKER_SHELL => {
             // Ícone próprio: casco lilás chanfrado, com a fenda escura.

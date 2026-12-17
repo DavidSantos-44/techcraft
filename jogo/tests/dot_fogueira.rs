@@ -268,7 +268,7 @@ fn cfi1_coexiste_com_hor1_off1_e_esvaziar_retorna_bytes_v19() {
         temper: 0,
         tamed: true,
         saddled: true,
-        health: 21,
+        health: 21., armor: None,
     };
     assert!(w.set_horse_records(&[horse]));
     let mut state = SurvivalState::new();

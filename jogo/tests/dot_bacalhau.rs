@@ -141,7 +141,7 @@ fn save_cod1_preserva_hor1_cfi1_off1_far2_e_retorna_um_peixe() {
         temper: 0,
         tamed: true,
         saddled: true,
-        health: 20
+        health: 20., armor: None
     }]));
     let sheep = jogo_voxel::farm_save::FarmRecord {
         id: 51,
