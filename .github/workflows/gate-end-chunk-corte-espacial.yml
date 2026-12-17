@@ -1,0 +1,39 @@
+name: 'TechCraft: geração do End e corte espacial'
+on:
+  push:
+    branches: ['dot/end-chunk-corte-espacial']
+    paths: ['.github/workflows/gate-end-chunk-corte-espacial.yml']
+permissions:
+  contents: read
+env:
+  INPUT: '17efabb2f4ca55a0a4a54896b4a56b5138196282'
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  gate:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.INPUT }}
+          persist-credentials: false
+      - run: |
+          if ((git rev-parse HEAD).Trim() -cne $env:INPUT) { throw 'Fonte diferente.' }
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Comparar blocos e luz
+        working-directory: jogo
+        run: cargo +stable test --locked --lib end_bounds_preserva
+      - name: Medir geração isolada
+        working-directory: jogo
+        run: cargo +stable test --locked --lib end_bounds_ab -- --ignored --nocapture
+      - name: Testar End completo
+        working-directory: jogo
+        run: cargo +stable test --locked --test final
