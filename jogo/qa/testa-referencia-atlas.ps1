@@ -36,3 +36,6 @@ try {
 } finally {
     if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
 }
+
+# The last child is expected to exit 1. Signal success of the enclosing test.
+exit 0
