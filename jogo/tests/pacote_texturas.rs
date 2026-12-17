@@ -995,8 +995,8 @@ fn padrao_b_carrega_java_local_sem_exigir_1211_e_preserva_os_controles() {
     use jogo_voxel::texpack::load_preferred;
     let root = temp_dir("instalacao-java");
     let versions = root.join("versions");
-    let old = versions.join("1.21.1/1.21.1.jar");
-    let actual = versions.join("1.21.8/1.21.8.jar");
+    let old = versions.join("1.21.1").join("1.21.1.jar");
+    let actual = versions.join("1.21.8").join("1.21.8.jar");
     std::fs::create_dir_all(old.parent().unwrap()).unwrap();
     std::fs::create_dir_all(actual.parent().unwrap()).unwrap();
     std::fs::write(&old, b"nao e um JAR").unwrap();
