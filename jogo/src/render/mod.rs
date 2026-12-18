@@ -18,6 +18,7 @@
 //! embutido no vértice, da cor vibrante e do céu, que custam quase nada.
 
 mod city_banner;
+mod phantom_qa;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
@@ -1870,6 +1871,7 @@ struct App {
     /// Survival completo: modo, vida/fome e inventário (hotbar = slots 0..9).
     survival: SurvivalState,
     track_phantom_rest: bool,
+    phantom_qa: Option<Box<phantom_qa::Encounter>>,
     items: ItemRegistry,
     recipes: Vec<Recipe>,
     breaking: Breaking,
@@ -2143,6 +2145,7 @@ impl App {
             player: Player::new(spawn),
             survival: SurvivalState::new(),
             track_phantom_rest: std::env::var("TECHCRAFT_QA_INSONIA").as_deref()==Ok("1"),
+            phantom_qa: None,
             items: ItemRegistry::new(),
             // Bake dos dados vanilla na abertura (antes do 1º
             // frame): receitas mescladas próprias + vanilla; sem
@@ -3565,6 +3568,7 @@ impl App {
             return;
         }
         if self.attack_shulker(eye,dir) || self.attack_ship_frame(eye,dir) { return; }
+        if self.attack_phantom_qa(eye,dir) { return; }
         if let Some(wither_dist) = self.wither_ray_hit().filter(|d| *d <= 4.5) {
             let block_closer = raycast(&self.world, eye, dir, 6.0)
                 .map(|hit| hit.distance < wither_dist)
@@ -6947,6 +6951,8 @@ impl App {
     /// Limpa streaming/mesh/GPU e carrega a área ao redor do jogador
     /// (troca de dimensão e carregar save).
     fn reset_streaming_around_player(&mut self) {
+        // Encontro de QA temporário: nunca atravessa save ou dimensão.
+        self.phantom_qa=None;
         // Nova época: geração/mesh ainda em voo da dimensão anterior
         // (ou do save anterior) são descartadas ao chegar. Âncoras
         // de copa idem: são coordenadas do mundo/dimensão anterior.
@@ -8007,6 +8013,9 @@ impl App {
     fn update(&mut self, dt: f32) {
         if self.track_phantom_rest && self.screen==ShellScreen::Playing && !self.survival.is_dead() {
             self.survival.phantom_rest.advance(dt);
+        }
+        if self.screen==ShellScreen::Playing && self.phantom_qa.is_some() {
+            self.tick_phantom_qa(dt);
         }
         if self.ender_chest_open.is_some_and(|pos| !self.ender_chest_accessible(pos)) {
             self.close_ui();
