@@ -53,3 +53,33 @@ fn receitas_do_livro_materializam_a_mesma_saida_da_grade_manual() {
         assert_eq!(inventory.slots.iter().flatten().count(), 0);
     }
 }
+
+#[test]
+fn troca_da_receita_recolhe_a_grade_ou_preserva_tudo() {
+    use jogo_voxel::crafting::book::replace_once;
+    let registry = ItemRegistry::new();
+    let recipes = crafting::recipes();
+    let bench = recipes.iter().find(|r| r.output == ITEM_CRAFTING_TABLE).unwrap();
+    let mut inventory = Inventory::new();
+    let mut grid = CraftingGrid::new(2,2);
+    grid.cells[0] = Some(ItemStack::new(&registry, ITEM_PLANKS, 2));
+    grid.cells[1] = Some(ItemStack::new(&registry, ITEM_DIAMOND, 1));
+    inventory.add(ItemStack::new(&registry, ITEM_PLANKS, 1), &registry);
+    let slots = inventory.slots;
+    let old = grid.clone();
+    assert_eq!(replace_once(bench,&mut grid,&mut inventory,&registry), Err(PlaceError::MissingMaterials));
+    assert_eq!(grid, old);
+    assert_eq!(inventory.slots, slots);
+    inventory.add(ItemStack::new(&registry, ITEM_SPRUCE_PLANKS, 1), &registry);
+    assert_eq!(replace_once(bench,&mut grid,&mut inventory,&registry), Ok(()));
+    assert_eq!(grid.preview(&recipes,&registry).unwrap().item, ITEM_CRAFTING_TABLE);
+    assert_eq!(inventory.count_item(ITEM_DIAMOND),1);
+    assert_eq!(inventory.count_item(ITEM_PLANKS)+inventory.count_item(ITEM_SPRUCE_PLANKS),0);
+    let mut filled = Inventory::new();
+    filled.slots.fill(Some(ItemStack::new(&registry, ITEM_COBBLESTONE, 64)));
+    let old = grid.clone();
+    let slots = filled.slots;
+    assert_eq!(replace_once(bench,&mut grid,&mut filled,&registry), Err(PlaceError::InventoryFull));
+    assert_eq!(grid, old);
+    assert_eq!(filled.slots, slots);
+}

@@ -4,7 +4,7 @@ use super::{CraftingGrid, Recipe, ingredient_matches};
 use crate::item::{Inventory, ItemId, ItemRegistry, ItemStack};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PlaceError { NotInGrid, GridOccupied, MissingMaterials }
+pub enum PlaceError { NotInGrid, GridOccupied, MissingMaterials, InventoryFull }
 
 /// Materialização em uma grade vazia, um item por célula. A interface
 /// pode usar o mesmo plano para indicar se a receita está disponível.
@@ -76,5 +76,27 @@ pub fn place_once(
         *slot = id.map(|id| ItemStack::new(registry,id,1));
     }
     *inventory=staged;
+    Ok(())
+}
+
+
+/// Troca de receita: recolhe a grade para o inventário de forma
+/// transacional. Se qualquer pilha não couber ou faltar ingrediente,
+/// preserva inventário, grade e metadados, sem jogar itens no chão.
+pub fn replace_once(
+    recipe: &Recipe, grid: &mut CraftingGrid, inventory: &mut Inventory, registry: &ItemRegistry,
+) -> Result<(), PlaceError> {
+    if !matches!((grid.width,grid.height),(2,2)|(3,3))
+        || grid.cells.len()!=grid.width*grid.height
+    { return Err(PlaceError::NotInGrid); }
+
+    let mut staged = inventory.clone();
+    for stack in grid.cells.iter().copied().flatten() {
+        if staged.add(stack,registry).is_some() { return Err(PlaceError::InventoryFull); }
+    }
+    let mut replacement = CraftingGrid::new(grid.width,grid.height);
+    place_once(recipe,&mut replacement,&mut staged,registry)?;
+    *grid = replacement;
+    *inventory = staged;
     Ok(())
 }
