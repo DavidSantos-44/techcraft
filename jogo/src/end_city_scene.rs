@@ -695,23 +695,72 @@ pub fn qa_layout(seed: u64, catalog: &Catalog) -> Result<QaCity<'_>, String> {
         .enumerate()
         .find_map(|(i, (cx, cz, _, _))| {
             let foot = find_foundation(seed, i, [10, 10])?;
-            let dx = foot.origin.x + 5 - cx;
-            let dz = foot.origin.z + 5 - cz;
-            // Direciona o cais para longe do centro do terreno.
-            let turn = if dx.abs() > dz.abs() {
-                if dx > 0 {
-                    3
-                } else {
-                    1
-                }
-            } else if dz >= 0 {
-                0
-            } else {
-                2
-            };
+            let turn = dock_facing(&foot, cx, cz);
             Some((foot, turn))
         })
         .ok_or("nenhuma ilha tem base inteiramente sustentada")?;
+    qa_layout_at(seed, catalog, foundation, turn)
+}
+
+fn dock_facing(foot: &Foundation, cx: i32, cz: i32) -> usize {
+    let dx = foot.origin.x + 5 - cx;
+    let dz = foot.origin.z + 5 - cz;
+    if dx.abs() > dz.abs() {
+        if dx > 0 { 3 } else { 1 }
+    } else if dz >= 0 { 0 } else { 2 }
+}
+
+/// Modo de ensaio explícito: as oito ilhas atuais são ranqueadas pela
+/// seed. Nenhum catálogo, sorteio ou nova alocação entra no streaming:
+/// a escolha vira o mesmo plano resolvido que já usamos nos saves QA.
+pub fn seeded_qa_layout(seed: u64, catalog: &Catalog) -> Result<QaCity<'_>, String> {
+    let islands = outer_islands(seed);
+    let gateway = EndGatewayPair::for_seed(seed);
+    let mut order = std::array::from_fn::<_, 8, _>(|i| i);
+    order.sort_unstable_by_key(|&index| {
+        let mix = seed ^ (index as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let mix = (mix ^ (mix >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        let mix = (mix ^ (mix >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        (mix ^ (mix >> 31), index)
+    });
+    for island in order {
+        let Some(foundation) = find_foundation(seed, island, [10, 10]) else { continue; };
+        let (cx, cz, _, _) = islands[island];
+        // Testa no máximo um cais orientado para fora por ilha. Não
+        // tenta encaixar uma ponte para dentro da rocha.
+        let turn = dock_facing(&foundation, cx, cz);
+        let scene = qa_layout_at(seed, catalog, foundation, turn)?;
+        if clears_seeded_qa_reservations(&scene, &islands, gateway) {
+            return Ok(scene);
+        }
+    }
+    Err("nenhuma das oito ilhas pode receber cidade sem ocupar baús ou passagens".into())
+}
+
+fn clears_seeded_qa_reservations(
+    scene: &QaCity<'_>, islands: &[(i32, i32, i32, i32); 8], gateway: EndGatewayPair,
+) -> bool {
+    let reserved = |origin: IVec3, [dx, dy, dz]: [i32; 3]| {
+        let overlaps = |min: IVec3, max: IVec3| {
+            origin.x <= max.x && origin.x + dx > min.x
+                && origin.y <= max.y && origin.y + dy > min.y
+                && origin.z <= max.z && origin.z + dz > min.z
+        };
+        islands.iter().any(|&(x, z, y, _)| {
+            overlaps(IVec3::new(x-1, y-2, z-1), IVec3::new(x+1, y+5, z+1))
+        }) || [gateway.inner, gateway.outer, gateway.inner_landing, gateway.outer_landing]
+            .into_iter().any(|p| {
+                overlaps(p + IVec3::new(-3, -4, -3), p + IVec3::new(3, 4, 3))
+            })
+    };
+    scene.pieces.iter().all(|p| !reserved(p.origin, p.piece.dimensions()))
+        && scene.foundation.fills.iter().all(|&(p, y)| !reserved(p, [1, y-p.y, 1]))
+        && scene.qa_blocks.iter().all(|&(p, _)| !reserved(p, [1, 1, 1]))
+}
+
+fn qa_layout_at<'a>(
+    seed: u64, catalog: &'a Catalog, foundation: Foundation, turn: usize,
+) -> Result<QaCity<'a>, String> {
     let root = foundation.origin;
     let rot = |mut x: i32, mut z: i32| {
         for _ in 0..turn {
@@ -1297,6 +1346,51 @@ mod tests {
         .into_iter()
         .map(|(n, s)| (n.to_owned(), dummy(n, s)))
         .collect();
+        let mut islands_used = std::collections::BTreeSet::new();
+        let mut ready = 0;
+        for seed in 0..32 {
+            let first = seeded_qa_layout(seed, &catalog);
+            let second = seeded_qa_layout(seed, &catalog);
+            match (first, second) {
+                (Ok(a), Ok(b)) => {
+                    ready += 1;
+                    let islands = outer_islands(seed);
+                    assert!(clears_seeded_qa_reservations(&a, &islands, EndGatewayPair::for_seed(seed)));
+                    let selected = (0..8).find(|&i| {
+                        find_foundation(seed,i,[10,10]).as_ref() == Some(a.foundation())
+                    }).unwrap();
+                    islands_used.insert(selected);
+                    assert_eq!(a.entrance, b.entrance);
+                    let plan = a.chunk_index().worker_plan();
+                    let bytes = plan.to_persisted_bytes().unwrap();
+                    assert_eq!(b.chunk_index().worker_plan().to_persisted_bytes().unwrap(), bytes);
+                    let restored = EndCityWorkerPlan::from_persisted_bytes(&bytes, seed).unwrap();
+                    let chunks = a.chunks();
+                    assert!(chunks.len() < 40);
+                    for c in chunks.iter().rev() {
+                        assert_eq!(c.blocks(), restored.new_chunk(c.pos).blocks());
+                    }
+                    let isolated = ChunkPos::new(-10_000,10_000);
+                    assert_eq!(restored.writes_in(isolated), 0);
+                    assert_eq!(restored.new_chunk(isolated).blocks(), generate_final_chunk(seed,isolated).blocks());
+                }
+                (Err(a), Err(b)) => assert_eq!(a,b),
+                _ => panic!("escolha inconstante para {seed}"),
+            }
+        }
+        assert!(ready >= 24, "{ready}/32 seeds têm fundação livre");
+        assert!(islands_used.len() >= 5, "ilhas consideradas: {islands_used:?}");
+        eprintln!("Fundação: {ready}/32 seeds, {} ilhas escolhidas", islands_used.len());
+        assert!(seeded_qa_layout(91, &BTreeMap::new()).is_err());
+        let seed = 91;
+        let islands = outer_islands(seed);
+        let gateway = EndGatewayPair::for_seed(seed);
+        let (x,z,y,_) = islands[0];
+        for reserved in [IVec3::new(x,y+3,z), gateway.outer, gateway.outer_landing] {
+            let mut forged = QaCity::new(seed, Foundation {origin:reserved,fills:vec![]});
+            forged.add_fixture_block(reserved, crate::block::PURPUR_BLOCK);
+            assert!(!clears_seeded_qa_reservations(&forged, &islands, gateway));
+        }
         for seed in [5, 91, 200, 1002] {
             let qa = qa_layout(seed, &catalog).unwrap();
             let index = qa.chunk_index();

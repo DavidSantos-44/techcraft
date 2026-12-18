@@ -8,7 +8,7 @@ use jogo_voxel::{
     chunk::{Chunk,ChunkPos},
     dimension::Dimension,
     end_city::load_baked_catalog,
-    end_city_scene::{qa_layout,EndCityWorkerPlan},
+    end_city_scene::{qa_layout,seeded_qa_layout,EndCityWorkerPlan},
     endgame::EndgameState,
     math::{IVec3,Vec3},
     save::{load_game,game_to_bytes_dimensions,save_game_dimensions,PlayerSave,SaveExtras},
@@ -41,11 +41,19 @@ fn main() -> Result<(),Box<dyn std::error::Error>> {
         Some(mode) if mode=="--streaming" => true,
         _ => return Err("use apenas JAR local, pasta nova e opcional --streaming".into()),
     };
+    let seeded=match args.next() {
+        None => None,
+        Some(flag) if streaming && flag=="--seed" => Some(args.next().ok_or("informe a seed")?
+            .to_str().ok_or("seed inválida")?.parse::<u64>()?),
+        _ => return Err("use --streaming --seed <número> para o cenário de ilha por seed".into()),
+    };
     if args.next().is_some() { return Err("argumentos a mais".into()); }
+    let base_seed=seeded.unwrap_or(SEED);
     if out.try_exists()? { return Err("o destino já existe; nenhum arquivo foi alterado".into()); }
     let catalog=load_baked_catalog(&jar)?;
-    let mut world=World::new_dimension(SEED,Dimension::Final);
-    let scene=qa_layout(world.seed,&catalog)?;
+    let mut world=World::new_dimension(base_seed,Dimension::Final);
+    let scene=if seeded.is_some() { seeded_qa_layout(world.seed,&catalog)? }
+        else { qa_layout(world.seed,&catalog)? };
     let plan=scene.chunk_index().worker_plan();
     let mut chunks=scene.chunks();
     let edited_positions=mark_city_chunks(&plan,&mut chunks);
@@ -84,10 +92,10 @@ fn main() -> Result<(),Box<dyn std::error::Error>> {
         let worlds=out.join("mundos");
         std::fs::create_dir(&worlds)?;
         let dir=worlds.join(QA_CITY_SLUG);
-        let empty=World::new_dimension(SEED,Dimension::Final);
+        let empty=World::new_dimension(base_seed,Dimension::Final);
         let state=EndgameState { boss_defeated:true,..Default::default() };
         let ex=SaveExtras {endgame:Some(&state),..extras};
-        let bytes=game_to_bytes_dimensions(SEED,&empty,Some(&player),&ex,&[]);
+        let bytes=game_to_bytes_dimensions(base_seed,&empty,Some(&player),&ex,&[]);
         CityProfile::create_new(&dir,&bytes,plan)?;
         let (profile,mut loaded)=CityProfile::open(&dir)?;
         if loaded.world.chunk_count()!=0 || !loaded.endgame.shulkers.guards.is_empty() {
@@ -119,7 +127,7 @@ fn main() -> Result<(),Box<dyn std::error::Error>> {
         }
         write_world_meta(&WorldEntry {
             name:STREAM_TITLE.into(), slug:QA_CITY_SLUG.into(), save_path:dir.join(WORLD_SAVE_FILE),
-            dir, seed:Some(SEED), mode:Some(GameMode::Creative.name().into()),
+            dir, seed:Some(base_seed), mode:Some(GameMode::Creative.name().into()),
             size_bytes:0, modified_unix:None,
         })?;
         std::fs::write(out.join("LEIA-TESTE.txt"),concat!(
