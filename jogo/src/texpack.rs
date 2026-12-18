@@ -1954,6 +1954,8 @@ pub struct HudSprites {
     pub hotbar_selection: Option<HudSpriteMesh>,
     pub inventory_panel: Option<HudSpriteMesh>,
     pub inventory_portrait: Option<portrait::InventoryPortrait>,
+    pub recipe_book_panel: Option<HudSpriteMesh>,
+    pub recipe_book_toggle: Option<HudSpriteMesh>,
     pub inventory_font: HashMap<char, HudSpriteMesh>,
     pub equipment_placeholders: [Option<HudSpriteMesh>; 5],
     pub heart_container: Option<Image>,
@@ -2212,6 +2214,12 @@ fn load_hud_sprites(source: &Source, warnings: &mut Vec<String>) -> HudSprites {
             .map(|image| image.crop_frac([0., 0., 176. / 256., 166. / 256.]))
             .map(|panel| HudSpriteMesh::bake(&panel.scaled_nearest(176, 166))),
         inventory_portrait: None,
+        recipe_book_panel: sprite("gui/recipe_book",warnings)
+            .filter(|image| image.width>=256 && image.width==image.height)
+            .map(|image| image.crop_frac([0.,0.,147./256.,166./256.]))
+            .map(|image| HudSpriteMesh::bake(&image.scaled_nearest(147,166))),
+        recipe_book_toggle: sprite("gui/sprites/recipe_book/button",warnings)
+            .map(|image| HudSpriteMesh::bake(&image.scaled_nearest(20,18))),
         inventory_font: load_inventory_font(source),
         equipment_placeholders: ["helmet", "chestplate", "leggings", "boots", "shield"]
             .map(|name| sprite(&format!("item/empty_armor_slot_{name}"), warnings)

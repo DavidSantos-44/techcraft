@@ -63,3 +63,68 @@ pub fn recipe_book_hit(layout: &BookLayout, mouse: (f32,f32), open: bool) -> Opt
     if inside(&layout.panel) { return Some(BookHit::Panel); }
     None
 }
+
+use super::{HudVertex, SlotView, push_baked_hud_sprite, push_java_inventory_item,
+    push_quad, push_text_centered_fitted};
+use crate::texpack::TexturePack;
+
+pub fn push_book_toggle(v:&mut Vec<HudVertex>, layout:&BookLayout, aspect:f32, pack:&TexturePack) {
+    if let Some(sprite)=&pack.hud().recipe_book_toggle {
+        push_baked_hud_sprite(v,layout.toggle,sprite);
+    } else {
+        // Pacote opcional incompleto: preserve um botão legível.
+        let (l,b,r,t)=layout.toggle;
+        push_quad(v,l,b,r,t,[0.36,0.40,0.32,1.]);
+        push_text_centered_fitted(v,"+",(l+r)*0.5,t-0.007,0.012,(r-l)*0.8,aspect,[1.;4]);
+    }
+}
+
+pub fn push_book_panel(v:&mut Vec<HudVertex>, layout:&BookLayout, aspect:f32, pack:&TexturePack,
+    entries:&[SlotView], page:usize, pages:usize, mouse:(f32,f32), cursor:Option<SlotView>,
+) {
+    let (l,b,r,t)=layout.panel;
+    let w=r-l;
+    let h=t-b;
+    if let Some(sprite)=&pack.hud().recipe_book_panel {
+        push_baked_hud_sprite(v,layout.panel,sprite);
+    } else {
+        push_quad(v,l,b,r,t,[0.72,0.72,0.72,1.]);
+    }
+    let text=[0.15,0.15,0.15,1.];
+    push_text_centered_fitted(v,"Fabricáveis",(l+r)*0.5,t-h*0.075,0.008,w*0.85,aspect,text);
+    let mut hovered=None;
+    let hit=recipe_book_hit(layout,mouse,true);
+    for (i,(&outer,&view)) in layout.recipes.iter().zip(entries).enumerate() {
+        let margin_x=w*0.011;
+        let margin_y=h*0.010;
+        let (l,b,r,t)=(outer.0+margin_x,outer.1+margin_y,outer.2-margin_x,outer.3-margin_y);
+        let hover=hit==Some(BookHit::Recipe(i));
+        push_quad(v,l,b,r,t,[0.45,0.48,0.44,1.]);
+        push_quad(v,l+margin_x,b+margin_y,r,t-margin_y,
+            if hover { [0.68,0.77,0.63,1.] } else { [0.62,0.65,0.60,1.] });
+        push_java_inventory_item(v,(l+margin_x*2.,b+margin_y*2.,r-margin_x*2.,t-margin_y*2.),view,aspect,pack);
+        if hover { hovered=view.name; }
+    }
+    if entries.is_empty() {
+        push_text_centered_fitted(v,"Sem materiais",(l+r)*0.5,t-h*0.42,0.009,w*0.8,aspect,text);
+    }
+    if pages>1 {
+        for (rect,label,active) in [(layout.previous,"<",page>0),(layout.next,">",page+1<pages)] {
+            let (l,b,r,t)=rect;
+            push_quad(v,l,b,r,t,[0.53,0.55,0.50,1.]);
+            push_text_centered_fitted(v,label,(l+r)*0.5,t-0.004,0.009,(r-l)*0.8,aspect,
+                if active { text } else { [0.35,0.35,0.35,1.] });
+        }
+        let label=format!("{}/{}",page+1,pages);
+        push_text_centered_fitted(v,&label,(l+r)*0.5,t-h*0.87,0.008,w*0.30,aspect,text);
+    }
+    if let Some(name)=hovered {
+        let name=crate::vanilla_data::own_display_name(name).unwrap_or(name);
+        push_text_centered_fitted(v,name,(l+r)*0.5,t-h*0.96,0.006,w*0.90,aspect,text);
+    }
+    if let Some(view)=cursor.filter(|_| layout.narrow) {
+        let (x,y)=mouse;
+        let half=h*8./166.;
+        push_java_inventory_item(v,(x-half/aspect,y-half,x+half/aspect,y+half),view,aspect,pack);
+    }
+}

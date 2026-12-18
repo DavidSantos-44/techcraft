@@ -1987,6 +1987,7 @@ struct App {
     creative_search_focused: bool,
     creative_page: usize,
     craft_grid: CraftingGrid,
+    recipe_book: crate::crafting::book::BookSession,
     cursor_stack: Option<ItemStack>,
     mouse_ndc: (f32, f32),
     spawn: Vec3,
@@ -2226,6 +2227,7 @@ impl App {
             creative_search_focused: false,
             creative_page: 0,
             craft_grid: CraftingGrid::new(2, 2),
+            recipe_book: Default::default(),
             cursor_stack: None,
             mouse_ndc: (0.0, 0.0),
             spawn,
@@ -5709,6 +5711,7 @@ impl App {
             return;
         }
         self.ui_open = false;
+        self.recipe_book = Default::default();
         self.creative_search_focused = false;
         self.jump_double_tap.reset();
         self.furnace_open = None;
@@ -5892,6 +5895,12 @@ impl App {
                 || self.brewing_open.is_some() || self.furnace_open.is_some()
             {
                 return;
+            }
+            let base=self.personal_inventory_base_layout();
+            if let Some((_,book))=self.recipe_book_geometry(&base) {
+                if self.recipe_book.open && (book.narrow
+                    || crate::hud::recipe_book::recipe_book_hit(&book,self.mouse_ndc,true).is_some())
+                { return; }
             }
             let layout = self.personal_inventory_layout();
             match inventory_hit_test(&layout, self.mouse_ndc) {
@@ -6173,6 +6182,53 @@ impl App {
     }
 
     fn personal_inventory_layout(&self) -> crate::hud::InventoryLayout {
+        let base=self.personal_inventory_base_layout();
+        self.recipe_book_geometry(&base).map(|(inv,_)|inv).unwrap_or(base)
+    }
+
+    fn recipe_book_geometry(&self, base:&crate::hud::InventoryLayout)
+        -> Option<(crate::hud::InventoryLayout,crate::hud::recipe_book::BookLayout)>
+    {
+        base.equipment.as_ref()?;
+        let w=self.gfx.as_ref().map_or(1280,|g|g.config.width);
+        Some(crate::hud::recipe_book::recipe_book_layout(w,base,self.recipe_book.open))
+    }
+
+    fn refresh_recipe_book(&mut self) {
+        self.recipe_book.refresh(&self.recipes,&self.survival.inventory,&self.craft_grid,&self.items);
+        let pages=self.recipe_book.available.len().div_ceil(crate::hud::recipe_book::BOOK_PAGE_SIZE).max(1);
+        self.recipe_book.page=self.recipe_book.page.min(pages-1);
+    }
+
+    fn recipe_book_click(&mut self, layout:&crate::hud::recipe_book::BookLayout, right_button:bool) -> bool {
+        use crate::hud::recipe_book::{recipe_book_hit, BookHit, BOOK_PAGE_SIZE};
+        let hit=recipe_book_hit(layout,self.mouse_ndc,self.recipe_book.open);
+        if right_button { return hit.is_some() || self.recipe_book.open && layout.narrow; }
+        match hit {
+            Some(BookHit::Toggle) => { self.recipe_book.open=!self.recipe_book.open; }
+            Some(BookHit::Previous) => self.recipe_book.page=self.recipe_book.page.saturating_sub(1),
+            Some(BookHit::Next) => {
+                self.recipe_book.page+=1;
+                self.refresh_recipe_book();
+            }
+            Some(BookHit::Recipe(cell)) => {
+                self.refresh_recipe_book();
+                let n=self.recipe_book.page*BOOK_PAGE_SIZE+cell;
+                if let Some(&i)=self.recipe_book.available.get(n) {
+                    let _=crate::crafting::book::replace_once(
+                        &self.recipes[i],&mut self.craft_grid,&mut self.survival.inventory,&self.items);
+                    // Em janela pequena a grade reaparece após escolher a receita.
+                    if layout.narrow { self.recipe_book.open=false; }
+                }
+            }
+            Some(BookHit::Panel) => {}
+            None if self.recipe_book.open && layout.narrow => { self.recipe_book.open=false; }
+            None => return false,
+        }
+        true
+    }
+
+    fn personal_inventory_base_layout(&self) -> crate::hud::InventoryLayout {
         if self.craft_grid.width == 2 && self.craft_grid.height == 2
             && !self.survival.mode.is_creative()
             && crate::texpack::hud_sprites().is_some_and(|s| s.inventory_panel.is_some())
@@ -6408,8 +6464,18 @@ impl App {
             self.creative_click(right_button);
             return;
         }
-        let layout = self.personal_inventory_layout();
-        self.personal_inventory_click(&layout, right_button);
+        let base=self.personal_inventory_base_layout();
+        self.personal_inventory_screen_click(&base,right_button);
+    }
+
+    fn personal_inventory_screen_click(&mut self,base:&crate::hud::InventoryLayout,right_button:bool) {
+        if let Some((layout,book))=self.recipe_book_geometry(base) {
+            if !self.recipe_book_click(&book,right_button) {
+                self.personal_inventory_click(&layout,right_button);
+            }
+        } else {
+            self.personal_inventory_click(base,right_button);
+        }
     }
 
     fn personal_inventory_click(&mut self, layout: &crate::hud::InventoryLayout, right_button: bool) {
@@ -11246,7 +11312,9 @@ impl ApplicationHandler for App {
                             hover_name.as_deref(),
                         )
                     } else if self.ui_open {
-                        let layout = self.personal_inventory_layout();
+                        let base=self.personal_inventory_base_layout();
+                        let book=self.recipe_book_geometry(&base);
+                        let layout=book.as_ref().map(|(layout,_)|layout).unwrap_or(&base);
                         let inventory_views: [SlotView; 36] =
                             self.survival.inventory.slots.map(|s| self.slot_view(s));
                         let craft_views: Vec<SlotView> =
@@ -11258,12 +11326,37 @@ impl ApplicationHandler for App {
                         let equipment = std::array::from_fn(|i| {
                             self.slot_view(if i < 4 { self.survival.armor[i] } else { self.survival.offhand() })
                         });
-                        crate::hud::build_java_inventory_ui(
-                            aspect, &layout, &inventory_views, &craft_views, output,
+                        let mut vertices=crate::hud::build_java_inventory_ui(
+                            aspect, layout, &inventory_views, &craft_views, output,
                             &equipment, cursor, self.mouse_ndc,
                         ).unwrap_or_else(|| build_inventory_ui(
-                            aspect, &layout, &inventory_views, &craft_views, output, cursor, self.mouse_ndc,
-                        ))
+                            aspect, layout, &inventory_views, &craft_views, output, cursor, self.mouse_ndc,
+                        ));
+                        if let Some((_,book))=book {
+                            if let Some(pack)=crate::texpack::global() {
+                                let open=self.recipe_book.open;
+                                if !open || !book.narrow {
+                                    crate::hud::recipe_book::push_book_toggle(&mut vertices,&book,aspect,pack);
+                                }
+                                if open {
+                                    use crate::hud::recipe_book::{push_book_panel, BOOK_PAGE_SIZE};
+                                    self.refresh_recipe_book();
+                                    let page=self.recipe_book.page;
+                                    let pages=self.recipe_book.available.len().div_ceil(BOOK_PAGE_SIZE).max(1);
+                                    let mut entries=[SlotView::default();BOOK_PAGE_SIZE];
+                                    let start=page*BOOK_PAGE_SIZE;
+                                    let end=(start+BOOK_PAGE_SIZE).min(self.recipe_book.available.len());
+                                    for (view,&i) in entries.iter_mut().zip(&self.recipe_book.available[start..end]) {
+                                        let recipe=&self.recipes[i];
+                                        *view=self.slot_view(Some(ItemStack::new(&self.items,recipe.output,
+                                            recipe.output_count)));
+                                    }
+                                    push_book_panel(&mut vertices,&book,aspect,pack,&entries[..end-start],
+                                        page,pages,self.mouse_ndc,cursor);
+                                }
+                            }
+                        }
+                        vertices
                     } else {
                         let mut hotbar: [SlotView; 9] = [SlotView::default(); 9];
                         for (i, slot) in hotbar.iter_mut().enumerate() {
@@ -14258,5 +14351,46 @@ mod tests_inventario_java {
         click(&mut app, layout.craft[0], true);
         assert_eq!(app.craft_grid.cells[0].unwrap().count, 1);
         assert_eq!(app.cursor_stack.unwrap().count, 2);
+    }
+}
+
+#[cfg(test)]
+mod tests_livro_inventario {
+    use super::*;
+    use crate::hud::java_inventory_layout;
+    use crate::item::{ITEM_CRAFTING_TABLE, ITEM_PLANKS};
+
+    fn center(rect: (f32,f32,f32,f32)) -> (f32,f32) {
+        ((rect.0+rect.2)*0.5,(rect.1+rect.3)*0.5)
+    }
+
+    #[test]
+    fn livro_pessoal_clica_na_bancada_e_usa_a_saida_real() {
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.screen=ShellScreen::Playing;
+        app.survival.mode=crate::survival::GameMode::Survival;
+        app.open_ui(2,2);
+        app.survival.inventory=Inventory::new();
+        app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_PLANKS,4));
+        let base=java_inventory_layout(1280,720);
+        let (_,book)=app.recipe_book_geometry(&base).unwrap();
+        app.mouse_ndc=center(book.toggle);
+        app.personal_inventory_screen_click(&base,false);
+        assert!(app.recipe_book.open);
+        let (layout,book)=app.recipe_book_geometry(&base).unwrap();
+        app.refresh_recipe_book();
+        let i=app.recipe_book.available.iter().position(|&i|app.recipes[i].output==ITEM_CRAFTING_TABLE).unwrap();
+        app.mouse_ndc=center(book.recipes[i]);
+        app.personal_inventory_screen_click(&base,false);
+        assert_eq!(app.survival.inventory.count_item(ITEM_PLANKS),0);
+        assert!(app.cursor_stack.is_none());
+        assert_eq!(app.craft_grid.preview(&app.recipes,&app.items).unwrap().item,ITEM_CRAFTING_TABLE);
+        app.mouse_ndc=center(layout.output);
+        app.personal_inventory_screen_click(&base,false);
+        assert_eq!(app.cursor_stack.unwrap().item,ITEM_CRAFTING_TABLE);
+        assert!(app.craft_grid.cells.iter().all(Option::is_none));
+        app.close_ui();
+        assert!(!app.recipe_book.open);
+        assert_eq!(app.survival.inventory.count_item(ITEM_CRAFTING_TABLE),1);
     }
 }

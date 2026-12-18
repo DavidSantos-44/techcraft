@@ -100,3 +100,32 @@ pub fn replace_once(
     *inventory = staged;
     Ok(())
 }
+
+/// Mantém a lista estável enquanto o jogador só move o mouse.
+/// A atualização da lista não mexe no mundo nem nas pilhas reais.
+#[derive(Default)]
+pub struct BookSession {
+    pub open: bool,
+    pub page: usize,
+    key: Option<(Inventory,CraftingGrid)>,
+    pub available: Vec<usize>,
+}
+
+impl BookSession {
+    pub fn refresh(&mut self, recipes:&[Recipe], inventory:&Inventory, grid:&CraftingGrid,
+        registry:&ItemRegistry)
+    {
+        if self.key.as_ref().is_some_and(|(old_inv,old_grid)| old_inv==inventory && old_grid==grid) {
+            return;
+        }
+        self.key=Some((inventory.clone(),grid.clone()));
+        self.available.clear();
+        let mut combined=inventory.clone();
+        for stack in grid.cells.iter().copied().flatten() {
+            if combined.add(stack,registry).is_some() { return; }
+        }
+        for (i,recipe) in recipes.iter().enumerate() {
+            if placement(recipe,grid.width,grid.height,&combined).is_ok() { self.available.push(i); }
+        }
+    }
+}

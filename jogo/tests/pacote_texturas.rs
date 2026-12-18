@@ -1370,3 +1370,26 @@ fn retrato_do_inventario_usa_skin_local_e_segue_o_mouse_sem_invadir_a_grade() {
     assert!(load_from_path(&jar).unwrap().hud().inventory_portrait.is_none());
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn livro_de_receitas_le_painel_local_e_preserva_icones() {
+    use jogo_voxel::hud::{java_inventory_layout, SlotView, recipe_book::*};
+    let dir=temp_dir("painel-livro");
+    let jar=dir.join("instalacao.jar");
+    let local=[19,62,124,255];
+    let icon=[241,72,35,255];
+    let sources=[
+        ("assets/minecraft/textures/gui/recipe_book.png",0,solid_png(256,256,local)),
+        ("assets/minecraft/textures/gui/sprites/recipe_book/button.png",0,solid_png(20,18,icon)),
+    ];
+    std::fs::write(&jar,encode_zip(&sources)).unwrap();
+    let pack=load_from_path(&jar).unwrap();
+    let (_,book)=recipe_book_layout(1280,&java_inventory_layout(1280,720),true);
+    let mut v=vec![];
+    push_book_toggle(&mut v,&book,16./9.,&pack);
+    push_book_panel(&mut v,&book,16./9.,&pack,&[SlotView::default();3],0,2,(0.,0.),None);
+    assert!(v.iter().any(|v|v.color==local.map(|v|f32::from(v)/255.)));
+    assert!(v.iter().any(|v|v.color==icon.map(|v|f32::from(v)/255.)));
+    assert!(v.len()<12000);
+    std::fs::remove_dir_all(dir).unwrap();
+}
