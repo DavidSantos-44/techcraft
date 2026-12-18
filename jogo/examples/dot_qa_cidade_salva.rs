@@ -8,7 +8,7 @@ use jogo_voxel::{
     chunk::{Chunk,ChunkPos},
     dimension::Dimension,
     end_city::load_baked_catalog,
-    end_city_scene::{qa_layout,seeded_qa_layout,EndCityWorkerPlan},
+    end_city_scene::{qa_layout,prepare_seeded_qa_layout,EndCityWorkerPlan,QaCity},
     endgame::EndgameState,
     math::{IVec3,Vec3},
     save::{load_game,game_to_bytes_dimensions,save_game_dimensions,PlayerSave,SaveExtras},
@@ -32,6 +32,46 @@ fn mark_city_chunks(plan:&EndCityWorkerPlan, chunks:&mut [Chunk]) -> Vec<ChunkPo
     }).collect()
 }
 
+struct PreparedCity {
+    world: World,
+    plan: EndCityWorkerPlan,
+    edited_positions: Vec<ChunkPos>,
+    positions: Vec<ChunkPos>,
+    frame: jogo_voxel::item_frame::ItemFrame,
+    start: IVec3,
+    goal: IVec3,
+    route: Vec<Vec3>,
+    endgame: EndgameState,
+}
+
+fn checked_route(world: &World, start: IVec3, frame_at: IVec3) -> Result<(IVec3,Vec<Vec3>),String> {
+    let goal=frame_at+IVec3::new(0,-1,0);
+    let route=walk::walk(world,start,goal).ok_or("sem caminho da entrada até o navio")?;
+    walk::replay(world,start,&route).map_err(|e|format!("caminho bloqueado: {e}"))?;
+    Ok((goal,route))
+}
+
+fn prepare_city(base_seed: u64, scene: QaCity<'_>) -> Result<PreparedCity,String> {
+    let mut world=World::new_dimension(base_seed,Dimension::Final);
+    let (plan,mut chunks)=scene.prepared_geometry();
+    let edited_positions=mark_city_chunks(&plan,&mut chunks);
+    let saved_chunks=edited_positions.len();
+    if saved_chunks==0 { return Err("nenhuma peça da cidade seria salva".into()); }
+    let positions=chunks.iter().map(|c|c.pos).collect::<Vec<_>>();
+    world.insert_chunks_batch(chunks);
+    let frame_count=positions.iter().copied().map(|pos|plan.install_frames_on_arrival(pos,&mut world)).sum::<usize>();
+    if frame_count!=1 || scene.install_ship_treasures(&mut world)!=2 {
+        return Err("a montagem não tem a moldura e os dois baús do navio".into());
+    }
+    let sentries=scene.install_shulker_sentries(&world);
+    if sentries.guards.len()<3 { return Err("sentinelas sem apoio na montagem".into()); }
+    let frame=world.item_frames()[0];
+    let start=scene.entrance.ok_or("entrada ausente")?;
+    let (goal,route)=checked_route(&world,start,frame.at)?;
+    let endgame=EndgameState { boss_defeated:true,shulkers:sentries,..EndgameState::default() };
+    Ok(PreparedCity {world,plan,edited_positions,positions,frame,start,goal,route,endgame})
+}
+
 fn main() -> Result<(),Box<dyn std::error::Error>> {
     let mut args=std::env::args_os().skip(1);
     let jar=PathBuf::from(args.next().ok_or("use dot_qa_cidade_salva <JAR Java local> <pasta nova>")?);
@@ -51,28 +91,14 @@ fn main() -> Result<(),Box<dyn std::error::Error>> {
     let base_seed=seeded.unwrap_or(SEED);
     if out.try_exists()? { return Err("o destino já existe; nenhum arquivo foi alterado".into()); }
     let catalog=load_baked_catalog(&jar)?;
-    let mut world=World::new_dimension(base_seed,Dimension::Final);
-    let scene=if seeded.is_some() { seeded_qa_layout(world.seed,&catalog)? }
-        else { qa_layout(world.seed,&catalog)? };
-    let plan=scene.chunk_index().worker_plan();
-    let mut chunks=scene.chunks();
-    let edited_positions=mark_city_chunks(&plan,&mut chunks);
+    let world_seed=Dimension::Final.seed_for(base_seed);
+    let prepared=if seeded.is_some() {
+        prepare_seeded_qa_layout(world_seed,&catalog,|scene|prepare_city(base_seed,scene))?
+    } else {
+        prepare_city(base_seed,qa_layout(world_seed,&catalog)?)?
+    };
+    let PreparedCity {world,plan,edited_positions,positions,frame,start,goal,route,endgame}=prepared;
     let saved_chunks=edited_positions.len();
-    if saved_chunks==0 { return Err("nenhuma peça da cidade seria salva".into()); }
-    let positions=chunks.iter().map(|c|c.pos).collect::<Vec<_>>();
-    world.insert_chunks_batch(chunks);
-    let frame_count=positions.iter().copied().map(|pos|plan.install_frames_on_arrival(pos,&mut world)).sum::<usize>();
-    if frame_count!=1 || scene.install_ship_treasures(&mut world)!=2 {
-        return Err("a montagem não tem a moldura e os dois baús do navio".into());
-    }
-    let sentries=scene.install_shulker_sentries(&world);
-    if sentries.guards.len()<3 { return Err("sentinelas sem apoio na montagem".into()); }
-    let frame=world.item_frames()[0];
-    let start=scene.entrance.ok_or("entrada ausente")?;
-    let goal=frame.at+IVec3::new(0,-1,0);
-    let route=walk::walk(&world,start,goal).ok_or("sem caminho da entrada até o navio")?;
-    walk::replay(&world,start,&route).map_err(|e|format!("caminho bloqueado: {e}"))?;
-    let endgame=EndgameState { boss_defeated:true,shulkers:sentries,..EndgameState::default() };
     let mut state=SurvivalState::new();
     state.mode=GameMode::Creative;
     let feet=Vec3::new(start.x as f32+0.5,start.y as f32,start.z as f32+0.5);
@@ -170,6 +196,26 @@ mod tests {
         end_city_scene::{find_foundation,QaCity},
         save::{game_from_bytes,world_to_bytes},
     };
+
+    #[test]
+    fn rota_fisica_reprova_barreira_e_aceita_travessia_com_costura() {
+        use jogo_voxel::block::{AIR,STONE};
+        let mut world=World::new_dimension(SEED,Dimension::Final);
+        let start=IVec3::new(14,245,-1);
+        let frame=IVec3::new(19,246,-1);
+        for x in 13..=20 {
+            world.set_block_quiet(IVec3::new(x,244,-1),STONE);
+            for y in 245..=247 {
+                world.set_block_quiet(IVec3::new(x,y,-1),AIR);
+            }
+        }
+        for y in 245..=247 { world.set_block_quiet(IVec3::new(16,y,-1),STONE); }
+        assert!(checked_route(&world,start,frame).is_err());
+        for y in 245..=247 { world.set_block_quiet(IVec3::new(16,y,-1),AIR); }
+        let (goal,path)=checked_route(&world,start,frame).unwrap();
+        assert_eq!(goal,IVec3::new(19,245,-1));
+        assert!(path.iter().any(|p|p.x<16.0) && path.iter().any(|p|p.x>16.0));
+    }
 
     #[test]
     fn save_descartavel_preserva_pecas_sem_reter_terreno_nao_editado() {

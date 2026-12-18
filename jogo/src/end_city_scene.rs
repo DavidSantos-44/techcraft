@@ -714,6 +714,14 @@ fn dock_facing(foot: &Foundation, cx: i32, cz: i32) -> usize {
 /// seed. Nenhum catálogo, sorteio ou nova alocação entra no streaming:
 /// a escolha vira o mesmo plano resolvido que já usamos nos saves QA.
 pub fn seeded_qa_layout(seed: u64, catalog: &Catalog) -> Result<QaCity<'_>, String> {
+    prepare_seeded_qa_layout(seed, catalog, Ok)
+}
+
+/// Testa cada ilha válida uma vez. Retorna a preparação vencedora
+/// diretamente ao chamador, sem gerar aquela ilha de novo.
+pub fn prepare_seeded_qa_layout<'a, T>(
+    seed: u64, catalog: &'a Catalog, mut prepare: impl FnMut(QaCity<'a>) -> Result<T, String>,
+) -> Result<T, String> {
     let islands = outer_islands(seed);
     let gateway = EndGatewayPair::for_seed(seed);
     let mut order = std::array::from_fn::<_, 8, _>(|i| i);
@@ -723,6 +731,8 @@ pub fn seeded_qa_layout(seed: u64, catalog: &Catalog) -> Result<QaCity<'_>, Stri
         let mix = (mix ^ (mix >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
         (mix ^ (mix >> 31), index)
     });
+    let mut failures = 0;
+    let mut last_error = None;
     for island in order {
         let Some(foundation) = find_foundation(seed, island, [10, 10]) else { continue; };
         let (cx, cz, _, _) = islands[island];
@@ -731,10 +741,16 @@ pub fn seeded_qa_layout(seed: u64, catalog: &Catalog) -> Result<QaCity<'_>, Stri
         let turn = dock_facing(&foundation, cx, cz);
         let scene = qa_layout_at(seed, catalog, foundation, turn)?;
         if clears_seeded_qa_reservations(&scene, &islands, gateway) {
-            return Ok(scene);
+            match prepare(scene) {
+                Ok(ready) => return Ok(ready),
+                Err(error) => { failures += 1; last_error = Some(error); }
+            }
         }
     }
-    Err("nenhuma das oito ilhas pode receber cidade sem ocupar baús ou passagens".into())
+    match last_error {
+        Some(error) => Err(format!("nenhum dos {failures} cenários passou na validação; último: {error}")),
+        None => Err("nenhuma das oito ilhas pode receber cidade sem ocupar baús ou passagens".into()),
+    }
 }
 
 fn clears_seeded_qa_reservations(
@@ -813,6 +829,16 @@ impl QaCity<'_> {
     /// Enumera a caixa mínima em chunks, inclui a margem de navegação
     /// para a borda do porto. Nunca gera o resto do End inteiro.
     pub fn chunks(&self) -> Vec<Chunk> {
+        self.chunks_from_index(&self.chunk_index())
+    }
+
+    /// A validação recebe a mesma geometria que o plano de streaming.
+    pub fn prepared_geometry(&self) -> (EndCityWorkerPlan, Vec<Chunk>) {
+        let index = self.chunk_index();
+        (index.worker_plan(), self.chunks_from_index(&index))
+    }
+
+    fn chunks_from_index(&self, index: &CityChunkIndex<'_>) -> Vec<Chunk> {
         let origin = self.foundation.origin;
         let mut x0 = origin.x;
         let mut z0 = origin.z;
@@ -827,7 +853,6 @@ impl QaCity<'_> {
         }
         let min = ChunkPos::from_world(x0.saturating_sub(2), z0.saturating_sub(2));
         let max = ChunkPos::from_world(x1.saturating_add(2), z1.saturating_add(2));
-        let index = self.chunk_index();
         let mut rows = Vec::new();
         for cz in min.z..=max.z {
             for cx in min.x..=max.x {
@@ -1303,8 +1328,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn mundo_qa_remonta_partes_sem_sujar_outros_chunks() {
+    pub(crate) fn sample_catalog() -> Catalog {
         use crate::vanilla_structure::{Template, TemplateCell, TemplateState};
         let dummy = |name: &str, size: [i32; 3]| {
             let mut t = Template {
@@ -1335,7 +1359,7 @@ mod tests {
                 out
             })
         };
-        let catalog = [
+        [
             ("base_floor", [10, 4, 10]),
             ("base_roof", [12, 2, 12]),
             ("tower_base", [7, 7, 7]),
@@ -1345,7 +1369,38 @@ mod tests {
         ]
         .into_iter()
         .map(|(n, s)| (n.to_owned(), dummy(n, s)))
-        .collect();
+        .collect()
+    }
+
+    #[test]
+    fn seed_valida_proxima_ilha_uma_vez_sem_reprocessar_vencedora() {
+        let catalog = sample_catalog();
+        let seed = 13;
+        let mut attempted = Vec::new();
+        let all = prepare_seeded_qa_layout(seed, &catalog, |scene| -> Result<(),String> {
+            attempted.push(scene.foundation.origin);
+            Err("caminho sem saída".into())
+        }).unwrap_err();
+        assert!((2..=8).contains(&attempted.len()));
+        assert!(all.contains("caminho sem saída"));
+        assert_eq!(attempted.iter().map(|p|(p.x,p.z)).collect::<std::collections::BTreeSet<_>>().len(),attempted.len());
+        for _ in 0..2 {
+            let mut count = 0;
+            let chosen = prepare_seeded_qa_layout(seed, &catalog, |scene| {
+                assert_eq!(scene.foundation.origin, attempted[count]);
+                count += 1;
+                if count == 1 { Err("primeira rota bloqueada".into()) }
+                else { Ok((scene.foundation.origin, scene.chunk_index().worker_plan().to_persisted_bytes().unwrap())) }
+            }).unwrap();
+            assert_eq!(count,2);
+            assert_eq!(chosen.0,attempted[1]);
+            assert!(!chosen.1.is_empty());
+        }
+    }
+
+    #[test]
+    fn mundo_qa_remonta_partes_sem_sujar_outros_chunks() {
+        let catalog = sample_catalog();
         let mut islands_used = std::collections::BTreeSet::new();
         let mut ready = 0;
         for seed in 0..32 {
