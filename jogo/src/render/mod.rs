@@ -5875,7 +5875,7 @@ impl App {
         let all = sneak_pressed(self.mod_keys());
         let stack = if let Some(pos) = self.chest_open {
             let Some(view) = world_chest_view(&self.world, pos) else { return };
-            let layout = chest_layout_sized(self.aspect(), view.len() > 27);
+            let (layout,_)=self.chest_layout_for(view.len()>27);
             match chest_hit_test(&layout, self.mouse_ndc) {
                 Some(ChestHit::Chest(slot)) => {
                     let Some((half, local_slot)) = view.locate(slot) else { return };
@@ -6048,18 +6048,26 @@ impl App {
     }
 
     /// Clique na tela da fornalha, com regra de entrada/combustível/saída.
+    fn furnace_layout_for(&self,kind:FurnaceKind)->(crate::hud::FurnaceLayout,Option<&'static crate::texpack::TexturePack>) {
+        let pack=crate::texpack::global().filter(|p|p.hud().furnace_panels[usize::from(kind==FurnaceKind::Smoker)].is_some());
+        let layout=if pack.is_some() {
+            let (w,h)=self.gfx.as_ref().map_or((1280,720),|g|(g.config.width,g.config.height));
+            crate::hud::java_furnace_layout(w,h)
+        } else { furnace_layout(self.aspect()) };
+        (layout,pack)
+    }
+
     fn furnace_click(&mut self, pos: IVec3, right_button: bool) {
         let Some(kind) = FurnaceKind::from_block(self.world.get_block(pos)) else {
             self.close_ui();
             return;
         };
-        let aspect = self
-            .gfx
-            .as_ref()
-            .map(|g| g.config.width as f32 / g.config.height as f32)
-            .unwrap_or(16.0 / 9.0);
-        let layout = furnace_layout(aspect);
-        let Some(hit) = furnace_hit_test(&layout, self.mouse_ndc) else {
+        let (layout,_)=self.furnace_layout_for(kind);
+        self.furnace_click_at(pos,kind,&layout,right_button);
+    }
+
+    fn furnace_click_at(&mut self,pos:IVec3,kind:FurnaceKind,layout:&crate::hud::FurnaceLayout,right_button:bool) {
+        let Some(hit) = furnace_hit_test(layout, self.mouse_ndc) else {
             return;
         };
         let shift = ui_shift_pressed(self.mod_keys());
@@ -6146,13 +6154,26 @@ impl App {
 
     /// Clique na tela do baú, com shift-clique movendo a pilha inteira
     /// entre baú e inventário.
+    fn chest_layout_for(&self,double:bool)->(crate::hud::ChestLayout,Option<&'static crate::texpack::TexturePack>) {
+        let pack=crate::texpack::global().filter(|p|p.hud().chest_panels[usize::from(double)].is_some());
+        let layout=if pack.is_some() {
+            let (w,h)=self.gfx.as_ref().map_or((1280,720),|g|(g.config.width,g.config.height));
+            crate::hud::java_chest_layout(w,h,double)
+        } else { chest_layout_sized(self.aspect(),double) };
+        (layout,pack)
+    }
+
     fn chest_click(&mut self, pos: IVec3, right_button: bool) {
         let Some(view) = world_chest_view(&self.world,pos) else {
             self.close_ui();
             return;
         };
-        let layout = chest_layout_sized(self.aspect(),view.len()>27);
-        let Some(hit) = chest_hit_test(&layout,self.mouse_ndc) else { return; };
+        let (layout,_)=self.chest_layout_for(view.len()>27);
+        self.chest_click_at(pos,view,&layout,right_button);
+    }
+
+    fn chest_click_at(&mut self,pos:IVec3,view:crate::storage::ChestView,layout:&crate::hud::ChestLayout,right_button:bool) {
+        let Some(hit) = chest_hit_test(layout,self.mouse_ndc) else { return; };
         let shift = ui_shift_pressed(self.mod_keys());
         match hit {
             ChestHit::Chest(slot) if shift => {
@@ -11227,14 +11248,18 @@ impl ApplicationHandler for App {
                     } else if self.ui_open && self.chest_open.is_some() {
                         let pos = self.chest_open.expect("conferido acima");
                         if let Some(view) = world_chest_view(&self.world,pos) {
-                            let layout = chest_layout_sized(aspect,view.len()>27);
+                            let (layout,pack)=self.chest_layout_for(view.len()>27);
                             let mut chest_views=[SlotView::default();54];
                             for (out,stack) in chest_views.iter_mut().zip(view.slots(&self.chests)) {
                                 *out=self.slot_view(stack);
                             }
                             let inventory_views=self.survival.inventory.slots.map(|s|self.slot_view(s));
-                            build_chest_ui(aspect,&layout,&chest_views,&inventory_views,
-                                self.cursor_stack.map(|s|self.slot_view(Some(s))),self.mouse_ndc)
+                            let cursor=self.cursor_stack.map(|s|self.slot_view(Some(s)));
+                            pack.and_then(|pack|crate::hud::build_java_chest_ui(
+                                aspect,&layout,&chest_views,&inventory_views,cursor,self.mouse_ndc,pack,
+                            )).unwrap_or_else(||build_chest_ui(
+                                aspect,&layout,&chest_views,&inventory_views,cursor,self.mouse_ndc,
+                            ))
                         } else { Vec::new() }
                     } else if self.ui_open && self.machine_open.is_some() {
                         let pos = self.machine_open.expect("conferido acima");
@@ -11305,22 +11330,21 @@ impl ApplicationHandler for App {
                         )
                     } else if self.ui_open && self.furnace_open.is_some() {
                         let pos = self.furnace_open.expect("conferido acima");
-                        let layout = furnace_layout(aspect);
+                        let kind=FurnaceKind::from_block(self.world.get_block(pos)).unwrap_or_default();
+                        let (layout,pack)=self.furnace_layout_for(kind);
                         let inventory_views: [SlotView; 36] =
                             self.survival.inventory.slots.map(|s| self.slot_view(s));
                         let furnace = self.furnaces.get(&pos).copied().unwrap_or_default();
-                        build_furnace_ui(
-                            aspect,
-                            &layout,
-                            &inventory_views,
-                            self.slot_view(furnace.input),
-                            self.slot_view(furnace.fuel),
-                            self.slot_view(furnace.output),
-                            furnace.burn_fraction(),
-                            furnace.cook_fraction(),
-                            self.cursor_stack.map(|s| self.slot_view(Some(s))),
-                            self.mouse_ndc,
-                        )
+                        let input=self.slot_view(furnace.input);
+                        let fuel=self.slot_view(furnace.fuel);
+                        let output=self.slot_view(furnace.output);
+                        let cursor=self.cursor_stack.map(|s|self.slot_view(Some(s)));
+                        let (burn,cook)=(furnace.burn_fraction(),furnace.cook_fraction());
+                        pack.and_then(|pack|crate::hud::build_java_furnace_ui(
+                            aspect,&layout,&inventory_views,input,fuel,output,burn,cook,cursor,self.mouse_ndc,pack,kind,
+                        )).unwrap_or_else(||build_furnace_ui(
+                            aspect,&layout,&inventory_views,input,fuel,output,burn,cook,cursor,self.mouse_ndc,
+                        ))
                     } else if self.creative_inventory_open() {
                         let layout = creative_layout(aspect);
                         let filtered = self.creative_filtered();
@@ -14586,6 +14610,61 @@ mod tests_livro_inventario {
         assert!(app.recipe_book.search.is_empty());
         assert!(app.recipe_book_key(KeyCode::Enter,None));
         assert!(!app.recipe_book_key(KeyCode::KeyE,Some("e")));
+    }
+
+    #[test]
+    fn fornalha_java_rota_de_clique_respeita_entrada_combustivel_e_saida() {
+        use crate::item::{ITEM_RAW_IRON,ITEM_IRON_INGOT,ITEM_COAL};
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.screen=ShellScreen::Playing;
+        let kind=FurnaceKind::Furnace;
+        let pos=IVec3::new(0,120,0);
+        app.world.set_block_quiet(pos,crate::block::FURNACE);
+        let layout=crate::hud::java_furnace_layout(1280,720);
+        app.cursor_stack=Some(ItemStack::new(&app.items,ITEM_RAW_IRON,2));
+        app.mouse_ndc=center(layout.fuel);
+        app.furnace_click_at(pos,kind,&layout,false);
+        assert_eq!(app.cursor_stack.unwrap().count,2);
+        app.mouse_ndc=center(layout.input);
+        app.furnace_click_at(pos,kind,&layout,false);
+        assert!(app.cursor_stack.is_none());
+        assert_eq!(app.furnaces[&pos].input.unwrap().item,ITEM_RAW_IRON);
+        app.cursor_stack=Some(ItemStack::new(&app.items,ITEM_COAL,1));
+        app.mouse_ndc=center(layout.fuel);
+        app.furnace_click_at(pos,kind,&layout,false);
+        assert_eq!(app.furnaces[&pos].fuel.unwrap().item,ITEM_COAL);
+        app.furnaces.get_mut(&pos).unwrap().output=Some(ItemStack::new(&app.items,ITEM_IRON_INGOT,1));
+        app.mouse_ndc=center(layout.output);
+        app.furnace_click_at(pos,kind,&layout,false);
+        assert_eq!(app.cursor_stack.unwrap().item,ITEM_IRON_INGOT);
+        assert!(app.furnaces[&pos].output.is_none());
+    }
+
+    #[test]
+    fn painel_java_bau_duplo_clique_move_apenas_o_slot_da_metade_certa() {
+        use crate::storage::{chest_block,ChestHalf,ChestPose};
+        use crate::item::{ITEM_DIAMOND,ITEM_LOG};
+        let mut app=App::build(AudioEngine::silent_for_test);
+        let a=IVec3::new(15,81,8);
+        let b=IVec3::new(16,81,8);
+        let facing=ChestFacing::North;
+        app.world.set_block_quiet(a,chest_block(ChestPose{facing,half:ChestHalf::Left}));
+        app.world.set_block_quiet(b,chest_block(ChestPose{facing,half:ChestHalf::Right}));
+        let log=ItemStack::new(&app.items,ITEM_LOG,5);
+        let diamond=ItemStack::new(&app.items,ITEM_DIAMOND,7);
+        app.chests.entry(a).or_default().slots[0]=Some(log);
+        app.chests.entry(b).or_default().slots[0]=Some(diamond);
+        let view=world_chest_view(&app.world,b).unwrap();
+        let layout=crate::hud::java_chest_layout(1280,720,true);
+        app.mouse_ndc=center(layout.chest[27]);
+        app.chest_click_at(b,view,&layout,false);
+        assert_eq!(app.cursor_stack,Some(diamond));
+        assert_eq!(app.chests[&a].slots[0],Some(log));
+        assert!(app.chests[&b].slots[0].is_none());
+        app.mouse_ndc=center(layout.chest[53]);
+        app.chest_click_at(b,view,&layout,false);
+        assert!(app.cursor_stack.is_none());
+        assert_eq!(app.chests[&b].slots[26],Some(diamond));
     }
 
 }

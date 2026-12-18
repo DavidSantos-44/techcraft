@@ -1456,3 +1456,77 @@ fn retrato_usa_camadas_ferro_locais_so_nas_pecas_equipadas() {
     assert_ne!(p.iron_sprite(-2.,0.,2).unwrap().rects,p.iron_sprite(2.,0.,2).unwrap().rects);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn fornalha_e_defumador_reusam_paineis_e_recortam_progresso_no_sentido_certo() {
+    use jogo_voxel::furnace::FurnaceKind;
+    use jogo_voxel::hud::{build_java_furnace_ui,java_furnace_layout,furnace_hit_test,FurnaceHit,SlotView};
+    let dir=temp_dir("forno-java");
+    let jar=dir.join("pack.jar");
+    let oven=[77,45,27,255];
+    let smoker=[49,35,74,255];
+    let flame=[241,83,12,255];
+    let arrow=[25,202,233,255];
+    let entries=[
+        ("assets/minecraft/textures/gui/container/furnace.png",0,solid_png(256,256,oven)),
+        ("assets/minecraft/textures/gui/container/smoker.png",0,solid_png(256,256,smoker)),
+        ("assets/minecraft/textures/gui/sprites/container/furnace/lit_progress.png",0,solid_png(14,14,flame)),
+        ("assets/minecraft/textures/gui/sprites/container/furnace/burn_progress.png",0,solid_png(24,16,arrow)),
+    ];
+    std::fs::write(&jar,encode_zip(&entries)).unwrap();
+    let pack=load_from_path(&jar).unwrap();
+    let l=java_furnace_layout(1280,720);
+    let center=|(x0,y0,x1,y1):(f32,f32,f32,f32)|((x0+x1)*0.5,(y0+y1)*0.5);
+    for (r,hit) in [(l.input,FurnaceHit::Input),(l.fuel,FurnaceHit::Fuel),(l.output,FurnaceHit::Output),
+        (l.inventory[0],FurnaceHit::Inventory(0))]
+    {
+        assert_eq!(furnace_hit_test(&l,center(r)),Some(hit));
+    }
+    let item=SlotView::default();
+    let view=|kind,burn,cook|build_java_furnace_ui(16./9.,&l,&[item;36],item,item,item,burn,cook,None,(0.9,0.9),&pack,kind).unwrap();
+    let colors=|c:[u8;4]|c.map(|c|f32::from(c)/255.);
+    let v=view(FurnaceKind::Furnace,0.5,0.5);
+    assert!(v.iter().any(|x|x.color==colors(oven)));
+    let flame_vertices:Vec<_>=v.iter().filter(|x|x.color==colors(flame)).collect();
+    let arrow_vertices:Vec<_>=v.iter().filter(|x|x.color==colors(arrow)).collect();
+    assert!(!flame_vertices.is_empty() && !arrow_vertices.is_empty());
+    assert!(flame_vertices.iter().all(|x|x.position[1]>=l.flame.1-0.0001
+        && x.position[1]<=(l.flame.1+l.flame.3)*0.5+0.0001));
+    assert!(arrow_vertices.iter().all(|x|x.position[0]>=l.arrow.0-0.0001
+        && x.position[0]<=(l.arrow.0+l.arrow.2)*0.5+0.0001));
+    let v=view(FurnaceKind::Smoker,0.,0.);
+    assert!(v.iter().any(|x|x.color==colors(smoker)));
+    assert!(!v.iter().any(|x|x.color==colors(oven)||x.color==colors(flame)));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn paineis_do_bau_java_recosturam_o_atlas_e_alinham_27_e_54_slots() {
+    use jogo_voxel::hud::{build_java_chest_ui,java_chest_layout,chest_hit_test,ChestHit,SlotView};
+    let dir=temp_dir("bau-painel-local");
+    let jar=dir.join("pack.jar");
+    let top=[93,76,32,255];
+    let bottom=[33,89,162,255];
+    let atlas=encode_png_rgba(256,256,|_,y| if y<126 { top } else { bottom },&[0]);
+    std::fs::write(&jar,encode_zip(&[("assets/minecraft/textures/gui/container/generic_54.png",0,atlas)])).unwrap();
+    let pack=load_from_path(&jar).unwrap();
+    let item=SlotView::default();
+    for (double,len,height) in [(false,27,168),(true,54,222)] {
+        let l=java_chest_layout(1280,720,double);
+        let art=pack.hud().chest_panels[usize::from(double)].as_ref().unwrap();
+        assert_eq!((l.chest_len,art.height),(len,height));
+        for (i,&(x0,y0,x1,y1)) in l.chest[..len].iter().enumerate() {
+            assert_eq!(chest_hit_test(&l,((x0+x1)*0.5,(y0+y1)*0.5)),Some(ChestHit::Chest(i)));
+        }
+        for (i,&(x0,y0,x1,y1)) in l.inventory.iter().enumerate() {
+            assert_eq!(chest_hit_test(&l,((x0+x1)*0.5,(y0+y1)*0.5)),Some(ChestHit::Inventory(i)));
+        }
+        let vertices=build_java_chest_ui(16./9.,&l,&[item;54],&[item;36],None,(0.9,0.9),&pack).unwrap();
+        let seam=l.panel.3-(l.panel.3-l.panel.1)*(height-97) as f32/height as f32;
+        let p=top.map(|v|f32::from(v)/255.);
+        let q=bottom.map(|v|f32::from(v)/255.);
+        assert!(vertices.iter().any(|v|v.color==p && v.position[1]>seam));
+        assert!(vertices.iter().any(|v|v.color==q && v.position[1]<seam));
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

@@ -3019,7 +3019,14 @@ fn push_java_inventory_label(v: &mut Vec<HudVertex>, panel: Rect, aspect: f32,
     label:&str, pos:[f32;2],
 )
 {
-    let dy = (panel.3-panel.1)/166.;
+    push_java_panel_label(v,panel,aspect,font,label,pos,166.);
+}
+
+fn push_java_panel_label(v:&mut Vec<HudVertex>,panel:Rect,aspect:f32,
+    font:&std::collections::HashMap<char,crate::texpack::HudSpriteMesh>,
+    label:&str,pos:[f32;2],height:f32,
+) {
+    let dy = (panel.3-panel.1)/height;
     let dx = (panel.2-panel.0)/176.;
     let x = panel.0+pos[0]*dx;
     let top = panel.3-pos[1]*dy;
@@ -3672,6 +3679,78 @@ pub fn furnace_layout(aspect: f32) -> FurnaceLayout {
     FurnaceLayout { inventory, input, fuel, output, panel, flame, arrow }
 }
 
+/// Slots em pixels do painel Java; máquinas próprias usam o layout antigo.
+pub fn java_furnace_layout(width:u32,height:u32)->FurnaceLayout {
+    let inv=java_inventory_layout(width,height);
+    let p=inv.panel;
+    let dx=(p.2-p.0)/176.;
+    let dy=(p.3-p.1)/166.;
+    let rect=|x,y,w,h| (p.0+x*dx,p.3-(y+h)*dy,p.0+(x+w)*dx,p.3-y*dy);
+    FurnaceLayout {
+        inventory:inv.inventory,input:rect(56.,17.,16.,16.),fuel:rect(56.,53.,16.,16.),
+        output:rect(116.,35.,16.,16.),panel:p,flame:rect(56.,36.,14.,14.),arrow:rect(79.,34.,24.,16.),
+    }
+}
+
+/// Recorte dos sprites no tamanho nativo. Não redimensiona a área já
+/// acesa: a brasa some de cima para baixo, a seta nasce da esquerda.
+fn push_furnace_progress(v:&mut Vec<HudVertex>,r:Rect,mesh:&crate::texpack::HudSpriteMesh,
+    progress:f32,vertical:bool)
+{
+    if !progress.is_finite() || progress<=0. { return; }
+    let (w,h)=(mesh.width,mesh.height);
+    let (dx,dy)=((r.2-r.0)/w as f32,(r.3-r.1)/h as f32);
+    let limit=(progress.min(1.)*(if vertical { h } else { w }) as f32).ceil() as u32;
+    for q in &mesh.rects {
+        let [x0,mut y0,mut x1,y1]=q.xyxy;
+        if vertical { y0=y0.max(h-limit); } else { x1=x1.min(limit); }
+        if x1<=x0 || y1<=y0 { continue; }
+        push_quad(v,r.0+x0 as f32*dx,r.3-y1 as f32*dy,r.0+x1 as f32*dx,r.3-y0 as f32*dy,
+            q.color.map(|u|f32::from(u)/255.));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_java_furnace_ui(
+    aspect:f32,layout:&FurnaceLayout,inventory:&[SlotView;36], input:SlotView,fuel:SlotView,
+    output:SlotView,burn:f32,cook:f32,cursor:Option<SlotView>,mouse:(f32,f32),
+    pack:&crate::texpack::TexturePack,kind:crate::furnace::FurnaceKind,
+)->Option<Vec<HudVertex>> {
+    let art=pack.hud().furnace_panels[usize::from(kind==crate::furnace::FurnaceKind::Smoker)].as_ref()?;
+    let mut v=Vec::with_capacity(art.panel.rects.len()*6+1024);
+    push_screen_veil(&mut v);
+    push_baked_hud_sprite(&mut v,layout.panel,&art.panel);
+    let title=match kind { crate::furnace::FurnaceKind::Furnace=>"Fornalha", _=>"Defumador" };
+    let font=&pack.hud().inventory_font;
+    let label_w=inventory_font_width(title,font).unwrap_or(39.);
+    push_java_inventory_label(&mut v,layout.panel,aspect,font,title,[(176.-label_w)*0.5,6.]);
+    push_java_inventory_label(&mut v,layout.panel,aspect,font,"Inventário",[8.,73.]);
+    if let Some(lit)=&art.lit { push_furnace_progress(&mut v,layout.flame,lit,burn,true); }
+    else if burn>0. {
+        let f=layout.flame;
+        push_quad(&mut v,f.0,f.1,f.2,f.1+(f.3-f.1)*burn.min(1.),[1.,0.54,0.15,1.]);
+    }
+    if let Some(progress)=&art.progress { push_furnace_progress(&mut v,layout.arrow,progress,cook,false); }
+    else if cook>0. {
+        let a=layout.arrow;
+        push_quad(&mut v,a.0,a.1,a.0+(a.2-a.0)*cook.min(1.),a.3,[0.91,0.91,0.91,1.]);
+    }
+    for (&rect,&view) in layout.inventory.iter().zip(inventory)
+        .chain([(layout.input,input),(layout.fuel,fuel),(layout.output,output)].iter().map(|(r,v)|(r,v)))
+    {
+        push_java_inventory_item(&mut v,rect,view,aspect,pack);
+        if (rect.0..=rect.2).contains(&mouse.0) && (rect.1..=rect.3).contains(&mouse.1) {
+            push_quad(&mut v,rect.0,rect.1,rect.2,rect.3,[1.,1.,1.,0.40]);
+        }
+    }
+    if let Some(view)=cursor {
+        let w=(layout.input.2-layout.input.0)*0.5;
+        let h=(layout.input.3-layout.input.1)*0.5;
+        push_java_inventory_item(&mut v,(mouse.0-w,mouse.1-h,mouse.0+w,mouse.1+h),view,aspect,pack);
+    }
+    Some(v)
+}
+
 pub fn furnace_hit_test(layout: &FurnaceLayout, mouse_ndc: (f32, f32)) -> Option<FurnaceHit> {
     let inside = |r: &Rect| {
         mouse_ndc.0 >= r.0 && mouse_ndc.0 <= r.2 && mouse_ndc.1 >= r.1 && mouse_ndc.1 <= r.3
@@ -4219,6 +4298,57 @@ pub fn chest_layout_sized(aspect: f32, double: bool) -> ChestLayout {
     let pad_x = 0.03 / aspect;
     let panel = (x_start - pad_x, -top - 0.03, x_start + grid_w + pad_x, top + 0.03);
     ChestLayout { chest, chest_len: rows*9, inventory, panel }
+}
+
+pub fn java_chest_layout(width:u32,height:u32,double:bool)->ChestLayout {
+    let (width,height)=(width.max(1),height.max(1));
+    let rows=if double {6} else {3};
+    let panel_h=114.+18.*rows as f32;
+    let scale=((width/320).min(height/240).max(1) as f32)
+        .min(width as f32/176.).min(height as f32/panel_h);
+    let (dx,dy)=(2.*scale/width as f32,2.*scale/height as f32);
+    let rect=|x,y,w,h| ((x-88.)*dx,(panel_h*0.5-y-h)*dy,(x+w-88.)*dx,(panel_h*0.5-y)*dy);
+    let slot=|x,y| rect(x,y,16.,16.);
+    ChestLayout {
+        chest:std::array::from_fn(|i| if i<rows*9 {
+            slot(8.+(i%9) as f32*18.,18.+(i/9) as f32*18.)
+        } else { (0.,0.,0.,0.) }),
+        chest_len:rows*9,
+        inventory:std::array::from_fn(|i| {
+            let y=if i<9 { 89. } else { 31.+((i-9)/9) as f32*18. };
+            slot(8.+(i%9) as f32*18.,18.*rows as f32+y)
+        }),
+        panel:rect(0.,0.,176.,panel_h),
+    }
+}
+
+pub fn build_java_chest_ui(
+    aspect:f32,layout:&ChestLayout,chest:&[SlotView],inventory:&[SlotView;36],cursor:Option<SlotView>,
+    mouse:(f32,f32),pack:&crate::texpack::TexturePack,
+)->Option<Vec<HudVertex>> {
+    let art=pack.hud().chest_panels[usize::from(layout.chest_len>27)].as_ref()?;
+    let mut v=Vec::with_capacity(art.rects.len()*6+2048);
+    push_screen_veil(&mut v);
+    push_baked_hud_sprite(&mut v,layout.panel,art);
+    let title=if layout.chest_len>27 {"Baú grande"} else {"Baú"};
+    let font=&pack.hud().inventory_font;
+    let h=art.height as f32;
+    push_java_panel_label(&mut v,layout.panel,aspect,font,title,[8.,6.],h);
+    push_java_panel_label(&mut v,layout.panel,aspect,font,"Inventário",[8.,h-94.],h);
+    for (&rect,&view) in layout.chest[..layout.chest_len].iter().zip(chest)
+        .chain(layout.inventory.iter().zip(inventory))
+    {
+        push_java_inventory_item(&mut v,rect,view,aspect,pack);
+        if (rect.0..=rect.2).contains(&mouse.0) && (rect.1..=rect.3).contains(&mouse.1) {
+            push_quad(&mut v,rect.0,rect.1,rect.2,rect.3,[1.,1.,1.,0.40]);
+        }
+    }
+    if let Some(view)=cursor {
+        let slot=layout.inventory[0];
+        let (w,h)=((slot.2-slot.0)*0.5,(slot.3-slot.1)*0.5);
+        push_java_inventory_item(&mut v,(mouse.0-w,mouse.1-h,mouse.0+w,mouse.1+h),view,aspect,pack);
+    }
+    Some(v)
 }
 
 pub fn chest_hit_test(layout: &ChestLayout, mouse_ndc: (f32, f32)) -> Option<ChestHit> {

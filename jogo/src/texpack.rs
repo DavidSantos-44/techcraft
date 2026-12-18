@@ -1946,6 +1946,48 @@ impl HudSpriteMesh {
     }
 }
 
+#[derive(Clone, Debug)]
+pub struct FurnaceArt {
+    pub panel:HudSpriteMesh,
+    pub lit:Option<HudSpriteMesh>,
+    pub progress:Option<HudSpriteMesh>,
+}
+
+fn furnace_art(source:&Source,kind:&str)->Option<FurnaceArt> {
+    let sheet=source.read_image(&texture_rel(&format!("gui/container/{kind}"))).ok()?;
+    if sheet.width<256 || sheet.width!=sheet.height { return None; }
+    let crop=|x:f32,y:f32,w:u32,h:u32| {
+        sheet.crop_frac([x/256.,y/256.,w as f32/256.,h as f32/256.]).scaled_nearest(w,h)
+    };
+    let bake=|image:&Image| {
+        let mesh=HudSpriteMesh::bake(image);
+        (!mesh.rects.is_empty()).then_some(mesh)
+    };
+    let sprite=|name:&str,x:f32,y:f32,w:u32,h:u32| {
+        source.read_image(&texture_rel(&format!("gui/sprites/container/{kind}/{name}"))).ok()
+            .and_then(|image|bake(&image.scaled_nearest(w,h)))
+            .or_else(||bake(&crop(x,y,w,h)))
+    };
+    Some(FurnaceArt { panel:bake(&crop(0.,0.,176,166))?,
+        lit:sprite("lit_progress",176.,0.,14,14),
+        progress:sprite("burn_progress",176.,14.,24,16) })
+}
+
+fn chest_panels(source:&Source)->[Option<HudSpriteMesh>;2] {
+    let Ok(sheet)=source.read_image(&texture_rel("gui/container/generic_54")) else { return [None,None]; };
+    if sheet.width<256 || sheet.width!=sheet.height { return [None,None]; }
+    [3u32,6].map(|rows|{
+        let top=rows*18+17;
+        let upper=sheet.crop_frac([0.,0.,176./256.,top as f32/256.]).scaled_nearest(176,top);
+        let lower=sheet.crop_frac([0.,126./256.,176./256.,96./256.]).scaled_nearest(176,96);
+        let mut rgba=upper.rgba;
+        rgba.extend_from_slice(&lower.rgba);
+        rgba.resize((176*(top+97)*4) as usize,0);
+        let mesh=HudSpriteMesh::bake(&Image { width:176,height:top+97,rgba });
+        (!mesh.rects.is_empty()).then_some(mesh)
+    })
+}
+
 /// Sprites de status do HUD vindos do pacote (tamanhos nativos;
 /// o HUD rasteriza como quads, igual aos ícones procedurais).
 #[derive(Clone, Debug, Default)]
@@ -1960,6 +2002,8 @@ pub struct HudSprites {
     pub recipe_book_tabs: [Option<HudSpriteMesh>;2],
     pub recipe_book_filters: [Option<HudSpriteMesh>;2],
     pub recipe_toast: Option<HudSpriteMesh>,
+    pub furnace_panels: [Option<FurnaceArt>;2],
+    pub chest_panels: [Option<HudSpriteMesh>;2],
     pub inventory_font: HashMap<char, HudSpriteMesh>,
     pub equipment_placeholders: [Option<HudSpriteMesh>; 5],
     pub heart_container: Option<Image>,
@@ -2236,6 +2280,8 @@ fn load_hud_sprites(source: &Source, warnings: &mut Vec<String>) -> HudSprites {
                 .map(|image|HudSpriteMesh::bake(&image.scaled_nearest(24,18)))),
         recipe_toast: sprite("gui/sprites/toast/recipe",warnings)
             .map(|image|HudSpriteMesh::bake(&image.scaled_nearest(160,32))),
+        furnace_panels: ["furnace","smoker"].map(|kind|furnace_art(source,kind)),
+        chest_panels: chest_panels(source),
         inventory_font: load_inventory_font(source),
         equipment_placeholders: ["helmet", "chestplate", "leggings", "boots", "shield"]
             .map(|name| sprite(&format!("item/empty_armor_slot_{name}"), warnings)
