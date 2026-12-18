@@ -141,6 +141,7 @@
 pub mod end_city_profile;
 pub mod shulker_box_archive;
 pub mod shulker_box_profile;
+pub mod slow_fall_profile;
 
 use std::fmt;
 use std::path::Path;
