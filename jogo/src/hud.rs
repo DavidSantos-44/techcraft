@@ -2246,6 +2246,7 @@ pub struct SlotView {
     /// executável. `None` = só ícone procedural.
     pub name: Option<&'static str>,
     pub custom_name: Option<crate::item::ItemName>,
+    pub enchantments: crate::enchant::EnchantSet,
 }
 
 impl SlotView {
@@ -3095,35 +3096,54 @@ fn push_java_item_tooltip(v:&mut Vec<HudVertex>,panel:Rect,panel_h:f32,
             crate::vanilla_data::global().map(|data|data.display_name_or(name))
                 .unwrap_or_else(||crate::vanilla_data::own_display_name(name).unwrap_or(name))
         };
+    let data=crate::vanilla_data::global();
+    let enchantments=view.enchantments.iter().map(|(e,level)| {
+        let name=data.and_then(|data|data.display_name(e.translation_key())).unwrap_or(e.def().name);
+        let level=match level { 1=>"I",2=>"II",3=>"III",4=>"IV",5=>"V",_=>"?" };
+        format!("{name} {level}")
+    }).collect::<Vec<_>>();
     let font=&pack.hud().inventory_font;
     let px=(panel.2-panel.0)/176.;
     let py=(panel.3-panel.1)/panel_h;
     if !(px>0. && py>0. && mouse.0.is_finite() && mouse.1.is_finite()) { return; }
-    let Some(rect)=java_tooltip_rect(mouse,(px,py),
-        inventory_font_width(label,font).unwrap_or(label.chars().count() as f32*6.)) else { return; };
+    let measure=|text:&str|inventory_font_width(text,font).unwrap_or(text.chars().count() as f32*6.);
+    let max=enchantments.iter().map(|s|measure(s)).fold(measure(label),f32::max);
+    let logical_height=14.+9.*enchantments.len() as f32;
+    let Some(rect)=java_tooltip_rect_height(mouse,(px,py),max,logical_height) else { return; };
     let (l,b,r,t)=rect;
+    let dy=py.min((t-b)/logical_height);
     let border=[0.23,0.09,0.34,1.];
     push_quad(v,l,b,r,t,border);
-    push_quad(v,l+px,b+py,r-px,t-py,[0.055,0.022,0.080,0.98]);
+    push_quad(v,l+px,b+dy,r-px,t-dy,[0.055,0.022,0.080,0.98]);
     let width=r-l-6.*px;
-    let text=[1.,1.,1.,1.];
-    if let Some(logical)=inventory_font_width(label,font) {
-        let scale=px.min(width/logical.max(1.));
-        push_inventory_font(v,label,(l+3.*px+scale,t-4.*py),(scale,py),[0.21,0.21,0.21,1.],font);
-        push_inventory_font(v,label,(l+3.*px,t-3.*py),(scale,py),text,font);
-    } else {
-        push_text_fitted(v,label,l+3.*px,t-3.*py,7.*py/5.,width,aspect,text);
+    let mut line=|label:&str,offset:f32,color:[f32;4]| {
+        let top=t-(3.+offset)*dy;
+        if let Some(logical)=inventory_font_width(label,font) {
+            let scale=px.min(width/logical.max(1.));
+            push_inventory_font(v,label,(l+3.*px+scale,top-dy),(scale,dy),[0.21,0.21,0.21,1.],font);
+            push_inventory_font(v,label,(l+3.*px,top),(scale,dy),color,font);
+        } else {
+            push_text_fitted(v,label,l+3.*px,top,7.*dy/5.,width,aspect,color);
+        }
+    };
+    line(label,0.,[1.;4]);
+    for (i,enchant) in enchantments.iter().enumerate() {
+        line(enchant,9.*(i+1) as f32,[0.68,0.68,0.68,1.]);
     }
 }
 
 pub fn java_tooltip_rect(mouse:(f32,f32),pixel:(f32,f32),text_w:f32)->Option<Rect> {
+    java_tooltip_rect_height(mouse,pixel,text_w,14.)
+}
+
+fn java_tooltip_rect_height(mouse:(f32,f32),pixel:(f32,f32),text_w:f32,text_h:f32)->Option<Rect> {
     let (px,py)=pixel;
     if !(px.is_finite() && py.is_finite() && px>0. && py>0. && text_w.is_finite()
         && mouse.0.is_finite() && mouse.1.is_finite()) { return None; }
     let pad_x=(2.*px).min(0.12);
     let pad_y=(2.*py).min(0.12);
     let width=((text_w.max(1.)+8.)*px).min(2.-2.*pad_x);
-    let height=(14.*py).min(2.-2.*pad_y);
+    let height=(text_h*py).min(2.-2.*pad_y);
     let mut x=mouse.0+10.*px;
     if x+width>1.-pad_x { x=mouse.0-10.*px-width; }
     let min_x=-1.+pad_x;

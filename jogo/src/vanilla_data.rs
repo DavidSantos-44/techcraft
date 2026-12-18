@@ -1208,6 +1208,13 @@ fn bake_lang(data: &mut VanillaData, bytes: &[u8]) -> Result<usize, String> {
             }
         }
     }
+    for definition in &crate::enchant::ENCHANT_DEFS {
+        let key=definition.enchant.translation_key();
+        if let Some(raw)=by_key.get(key) {
+            let clean=clean_lang_value(raw);
+            if !clean.is_empty() { data.names_by_key.insert(key.to_string(),clean); }
+        }
+    }
     Ok(resolved)
 }
 

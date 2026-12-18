@@ -9021,6 +9021,7 @@ impl App {
                         icon: IconKind::Compass,
                         tile: u16::from(self.compass_display_frame()),
                         custom_name:stack.name,
+                        enchantments:stack.enchants,
                         ..SlotView::default()
                     };
                 }
@@ -9087,6 +9088,7 @@ impl App {
                     // cair no procedural quando o lang diferia.
                     name: def.map(|d| d.name),
                     custom_name: stack.name,
+                    enchantments: stack.enchants,
                 }
             }
         }

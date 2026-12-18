@@ -1561,5 +1561,9 @@ fn tooltip_do_item_cabe_nos_cantos_e_some_ao_arrastar() {
     };
     slots[0].custom_name=jogo_voxel::item::ItemName::new("Graveto de teste longo");
     assert!(span(&draw(&slots,None)) > span(&normal));
+    slots[0].enchantments.set(jogo_voxel::enchant::Enchantment::Protection,2);
+    let glyph=[0.68,0.68,0.68,1.];
+    assert!(draw(&slots,None).iter().any(|v|v.color==glyph));
+    assert!(!draw(&slots,Some(slots[0])).iter().any(|v|v.color==glyph));
     std::fs::remove_dir_all(dir).unwrap();
 }

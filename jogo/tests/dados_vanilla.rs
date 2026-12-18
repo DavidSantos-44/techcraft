@@ -744,3 +744,14 @@ fn categoria_do_livro_vem_do_pacote_sem_classificar_conflitos() {
     assert_eq!(data.local_recipe_category(&data.recipes[0]),None);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn tooltip_pode_exibir_nome_de_encantamento_do_lang_local() {
+    let dir=temp_dir("lang-encanto-local");
+    write(&dir.join("assets/minecraft/lang/pt_br.json"),
+        r#"{"item.minecraft.stick":"Graveto","enchantment.minecraft.protection":"Proteção de Teste"}"#);
+    let data=load_from_path(&dir).unwrap();
+    let key=jogo_voxel::enchant::Enchantment::Protection.translation_key();
+    assert_eq!(data.display_name(key),Some("Proteção de Teste"));
+    std::fs::remove_dir_all(dir).unwrap();
+}

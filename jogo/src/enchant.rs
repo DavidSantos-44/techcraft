@@ -68,6 +68,16 @@ impl Enchantment {
     pub fn def(self) -> &'static EnchantDef {
         &ENCHANT_DEFS[self as usize]
     }
+    pub fn translation_key(self) -> &'static str {
+        match self {
+            Self::Efficiency=>"enchantment.minecraft.efficiency",
+            Self::Unbreaking=>"enchantment.minecraft.unbreaking",
+            Self::Fortune=>"enchantment.minecraft.fortune",
+            Self::SilkTouch=>"enchantment.minecraft.silk_touch",
+            Self::Sharpness=>"enchantment.minecraft.sharpness",
+            Self::Protection=>"enchantment.minecraft.protection",
+        }
+    }
     pub fn from_index(i: usize) -> Option<Self> {
         ENCHANT_DEFS.get(i).map(|d| d.enchant)
     }
