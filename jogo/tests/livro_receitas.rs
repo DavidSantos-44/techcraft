@@ -33,3 +33,23 @@ fn porta_2x2_e_material_insuficiente_nao_movem_pilhas() {
     assert_eq!(inv.slots,original);
     assert!(personal.cells.iter().all(Option::is_none) && bench.cells.iter().all(Option::is_none));
 }
+
+#[test]
+fn receitas_do_livro_materializam_a_mesma_saida_da_grade_manual() {
+    let registry = ItemRegistry::new();
+    let recipes = crafting::recipes();
+    for recipe in &recipes {
+        let mut inventory = Inventory::new();
+        for id in recipe.ingredients.iter().copied().chain(recipe.pattern.iter().copied().flatten()) {
+            assert!(inventory.add(ItemStack::new(&registry, id, 1), &registry).is_none());
+        }
+        let mut grid = CraftingGrid::new(3,3);
+        place_once(recipe, &mut grid, &mut inventory, &registry)
+            .unwrap_or_else(|err| panic!("{}: {err:?}", recipe.name));
+        let output = grid.preview(&recipes, &registry)
+            .unwrap_or_else(|| panic!("{} não casa com o crafting", recipe.name));
+        assert_eq!((output.item, output.count), (recipe.output, recipe.output_count),
+            "catálogo divergiu do crafting na receita {}", recipe.name);
+        assert_eq!(inventory.slots.iter().flatten().count(), 0);
+    }
+}
