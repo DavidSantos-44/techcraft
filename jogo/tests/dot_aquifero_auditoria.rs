@@ -133,26 +133,6 @@ fn lips(w: &World, cols: &[(i32, i32, i32)]) -> Vec<(IVec3, IVec3)> {
     out
 }
 
-fn stream(seed: u64, mut chunks: Vec<Chunk>, reverse: bool) -> (World, FluidSystem) {
-    if reverse {
-        chunks.reverse();
-    }
-    let mut w = World::new(seed);
-    let mut fluids = FluidSystem::new();
-    for c in chunks {
-        let pos = c.pos;
-        w.insert_chunks_batch(vec![c]);
-        fluids.notify_chunk_border(&w, pos);
-        for _ in 0..3 {
-            fluids.tick(&mut w, 0.05);
-        }
-    }
-    for _ in 0..300 {
-        fluids.tick(&mut w, 0.05);
-    }
-    (w, fluids)
-}
-
 #[test]
 fn audita_cavidades_e_quedas_naturais_em_ordens_opostas() {
     for seed in SEEDS {
@@ -384,44 +364,6 @@ fn criterio_nao_confunde_chunk_ausente_com_parede_e_aceita_poco_pequeno() {
         true
     );
     assert_eq!(small_pocket(&world, start), Err(Reject::Unknown));
-}
-
-fn snapshot(w: &World, chunks: &[Chunk]) -> Vec<jogo_voxel::block::BlockId> {
-    chunks
-        .iter()
-        .flat_map(|c| w.chunk(c.pos).unwrap().blocks().iter().copied())
-        .collect()
-}
-
-fn delta_allowed(
-    w: &World,
-    chunks: &[Chunk],
-    before: &[jogo_voxel::block::BlockId],
-    pocket: &HashSet<IVec3>,
-) -> bool {
-    let mut offset = 0;
-    for c in chunks {
-        let (x, z) = c.pos.origin();
-        let Some(after) = w.chunk(c.pos) else {
-            return false;
-        };
-        for (i, &b) in after.blocks().iter().enumerate() {
-            let a = before[offset + i];
-            if a == b {
-                continue;
-            }
-            let p = IVec3::new(
-                x + (i % 16) as i32,
-                (i / 256) as i32,
-                z + (i / 16 % 16) as i32,
-            );
-            if a != AIR || !is_water(b) || !pocket.contains(&p) {
-                return false;
-            }
-        }
-        offset += after.blocks().len();
-    }
-    true
 }
 
 fn bounded_activation(
@@ -658,23 +600,6 @@ fn mede_se_a_gravidade_limita_a_queda_mesmo_com_cavidade_maior() {
     println!("caixas simuladas {tried}; aceitas {found}");
     assert!(tried > 60);
 }
-fn wet_budget_box(survey: &World, shaft: IVec3) -> HashSet<IVec3> {
-    let mut pocket = HashSet::new();
-    for y in shaft.y - 6..=shaft.y {
-        for x in shaft.x - 2..=shaft.x + 2 {
-            for z in shaft.z - 2..=shaft.z + 2 {
-                let p = IVec3::new(x, y, z);
-                if (MIN_Y..MAX_Y).contains(&y)
-                    && survey.is_resident(p)
-                    && survey.get_block(p) == AIR
-                {
-                    pocket.insert(p);
-                }
-            }
-        }
-    }
-    pocket
-}
 
 #[test]
 fn regressao_cascata_contida_semente_zero_preserva_reentrada_e_save() {
@@ -700,3 +625,7 @@ fn regressao_cascata_contida_semente_zero_preserva_reentrada_e_save() {
 
 #[path = "support/aquifero_transacao.rs"]
 mod aquifero_transacao;
+
+#[path = "support/aquifero_util.rs"]
+mod aquifero_util;
+use aquifero_util::{delta_allowed, snapshot, stream, wet_budget_box};

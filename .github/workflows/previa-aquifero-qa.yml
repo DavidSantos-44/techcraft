@@ -1,0 +1,62 @@
+name: "TechCraft: bancada interna de aquifero"
+on:
+  push:
+    branches: ['dot/aquifero-bancada']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  comparacao:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Testar contencao, reentrada e fronteira de fluido
+        working-directory: jogo
+        run: cargo +stable test --locked --test dot_aquifero_auditoria --test dot_aquiferos_profundos --test dot_fluido_reabertura_interior --test dot_fluido_fronteira_orfao
+      - name: Compilar jogo normal e gerador separado
+        working-directory: jogo
+        run: cargo +stable build --locked --release --features render,audio --bin jogo-voxel-david --example dot_qa_aquifero
+      - name: Reabrir os dois mundos e empacotar a bancada isolada
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA) { throw 'Fonte diferente do CI.' }
+          $out = Join-Path $env:RUNNER_TEMP 'techcraft qa aquifero'
+          & ./jogo/target/release/examples/dot_qa_aquifero.exe $out
+          if ($LASTEXITCODE -ne 0) { throw 'Comparacao falhou.' }
+          foreach ($name in @('qa-aquifero-1-antes', 'qa-aquifero-2-depois')) {
+            $save = Join-Path $out "mundos/$name/mundo.dvxl"
+            if (-not (Test-Path -LiteralPath $save -PathType Leaf)) { throw "Ausente: $name" }
+          }
+          Copy-Item -LiteralPath 'jogo/qa/visual-b/Jogar-aquifero.cmd' -Destination $out
+          Copy-Item -LiteralPath 'jogo/target/release/jogo-voxel-david.exe' -Destination (Join-Path $out 'TechCraft-Aquifero-QA.exe')
+          'off' | Set-Content -Encoding ascii (Join-Path $out 'atualizador.txt')
+          @('Bancada de QA, nao uma correcao geral de aquiferos.',
+            'Abra Jogar-aquifero.cmd. Compare QA Aquifero 1 Antes e QA Aquifero 2 Depois sem mover a camera.',
+            'Tochas de teste identicas. A unica diferenca deve ser a agua no poco.',
+            'Mundos descartaveis. Atualizador desligado. Nenhum recurso Java no pacote.') |
+            Set-Content -Encoding utf8 (Join-Path $out 'LEIA-TESTE.txt')
+          $hash = (Get-FileHash -LiteralPath (Join-Path $out 'TechCraft-Aquifero-QA.exe') -Algorithm SHA256).Hash
+          @{tipo='aquifero-bancada-qa';fonte=$env:GITHUB_SHA;sha256=$hash} |
+            ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $out 'previa-manifesto.json')
+          if (Get-ChildItem -LiteralPath $out -Recurse -File | Where-Object { $_.Extension -in @('.jar','.zip','.png','.ogg') }) {
+            throw 'O pacote nao pode incluir recursos da instalacao Java.'
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: techcraft-qa-aquifero-${{ github.sha }}
+          path: ${{ runner.temp }}/techcraft qa aquifero
+          if-no-files-found: error
+          retention-days: 7

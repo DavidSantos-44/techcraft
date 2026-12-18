@@ -1,9 +1,9 @@
 //! Offline QA transaction. Not linked into the game, the streaming worker,
 //! or normal loading. The candidate is an isolated world, never a mutation
 //! of the visible world until its entire before-image is revalidated.
-use super::{fluid_info, snapshot, stream, wet_budget_box, AIR, WATER};
+use super::aquifero_util::{delta_allowed, snapshot, stream, wet_budget_box};
 use jogo_voxel::{
-    block::{BlockId, FluidKind},
+    block::{fluid_info, BlockId, FluidKind, AIR, WATER},
     chunk::{Chunk, ChunkPos},
     generation::generate_chunk,
     math::IVec3,
@@ -139,7 +139,7 @@ impl QaWorld {
                 Some((FluidKind::Water, _, true))
             )
             || footprint.len() != DELTA
-            || !super::delta_allowed(&after, &self.original, &self.natural, &footprint)
+            || !delta_allowed(&after, &self.original, &self.natural, &footprint)
             || footprint.iter().any(|&p| after.get_block(p) == AIR)
         {
             return Err(Rejected::UnexpectedFootprint);
@@ -322,4 +322,14 @@ fn bancada_tem_ponto_seco_de_onde_a_queda_fica_visivel() {
         feet.y - 64,
         witnesses.len()
     );
+}
+
+/// 12 cells come from a real solver run, not a hand-authored waterfall.
+#[allow(dead_code)]
+pub fn worlds_for_visual_compare() -> (World, World, Vec<Chunk>) {
+    let before = QaWorld::new(false);
+    let mut after = QaWorld::new(true);
+    let mut plan = after.prepare(true).unwrap();
+    assert_eq!(after.commit(&mut plan), Ok(DELTA));
+    (before.world, after.world, before.original)
 }
