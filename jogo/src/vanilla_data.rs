@@ -2808,7 +2808,7 @@ pub fn load_from_paths(paths: &[PathBuf]) -> Option<VanillaData> {
     }
     if let Some((label, files)) = recipe_discoveries {
         data.recipe_discoveries = files.into_iter().filter_map(|(name,bytes)| {
-            let key = format!("minecraft:recipes/{name}");
+            let key = recipe_discovery::rule_key(&name)?;
             let rules=recipe_discovery::RecipeDiscoveries::from_local(&bytes,&data.tags,|id|resolver.item(id))?;
             Some((key,rules))
         }).collect();

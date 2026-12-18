@@ -13,11 +13,12 @@ pub struct BookLayout {
     pub recipes: [Rect; BOOK_PAGE_SIZE],
     pub previous: Rect,
     pub next: Rect,
+    pub filter: Rect,
     pub narrow: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BookHit { Toggle, Recipe(usize), Previous, Next, Panel }
+pub enum BookHit { Toggle, Recipe(usize), Previous, Next, Filter, Panel }
 
 /// Usa a mesma escala do inventário. Na janela estreita, o livro
 /// fica centralizado e captura cliques em vez de acertar slots atrás.
@@ -49,7 +50,7 @@ pub fn recipe_book_layout(width: u32, inventory: &InventoryLayout, open: bool) -
         panel:rect(0.,0.,147.,166.),toggle,narrow,
         recipes:std::array::from_fn(|i|rect(11.+(i%BOOK_COLUMNS) as f32*25.,
             31.+(i/BOOK_COLUMNS) as f32*25.,25.,25.)),
-        previous:rect(38.,137.,12.,17.),next:rect(93.,137.,12.,17.),
+        previous:rect(38.,137.,12.,17.),next:rect(93.,137.,12.,17.),filter:rect(114.,6.,24.,18.),
     };
     (inventory,layout)
 }
@@ -58,6 +59,7 @@ pub fn recipe_book_hit(layout: &BookLayout, mouse: (f32,f32), open: bool) -> Opt
     let inside=|r:&Rect|mouse.0>=r.0 && mouse.0<r.2 && mouse.1>=r.1 && mouse.1<r.3;
     if (!open || !layout.narrow) && inside(&layout.toggle) { return Some(BookHit::Toggle); }
     if !open { return None; }
+    if inside(&layout.filter) { return Some(BookHit::Filter); }
     if inside(&layout.previous) { return Some(BookHit::Previous); }
     if inside(&layout.next) { return Some(BookHit::Next); }
     if let Some(i)=layout.recipes.iter().position(inside) { return Some(BookHit::Recipe(i)); }
@@ -82,6 +84,7 @@ pub fn push_book_toggle(v:&mut Vec<HudVertex>, layout:&BookLayout, aspect:f32, p
 
 pub fn push_book_panel(v:&mut Vec<HudVertex>, layout:&BookLayout, aspect:f32, pack:&TexturePack,
     entries:&[SlotView], page:usize, pages:usize, mouse:(f32,f32), cursor:Option<SlotView>,
+    presentation: Option<(&[bool],bool)>,
 ) {
     let (l,b,r,t)=layout.panel;
     let w=r-l;
@@ -92,7 +95,13 @@ pub fn push_book_panel(v:&mut Vec<HudVertex>, layout:&BookLayout, aspect:f32, pa
         push_quad(v,l,b,r,t,[0.72,0.72,0.72,1.]);
     }
     let text=[0.15,0.15,0.15,1.];
-    push_text_centered_fitted(v,"Fabricáveis",(l+r)*0.5,t-h*0.075,0.008,w*0.85,aspect,text);
+    let only= presentation.is_none_or(|(_,flag)|flag);
+    let title=if only {"Fabricáveis"} else {"Receitas"};
+    push_text_centered_fitted(v,title,l+w*0.41,t-h*0.075,0.008,w*0.70,aspect,text);
+    let (fl,fb,fr,ft)=layout.filter;
+    push_quad(v,fl,fb,fr,ft,if only {[0.56,0.70,0.48,1.]} else {[0.62,0.62,0.62,1.]});
+    push_text_centered_fitted(v,if only {"SIM"} else {"TODAS"},
+        (fl+fr)*0.5,ft-h*0.026,0.006,(fr-fl)*0.95,aspect,text);
     let mut hovered=None;
     let hit=recipe_book_hit(layout,mouse,true);
     for (i,(&outer,&view)) in layout.recipes.iter().zip(entries).enumerate() {
@@ -104,10 +113,13 @@ pub fn push_book_panel(v:&mut Vec<HudVertex>, layout:&BookLayout, aspect:f32, pa
         push_quad(v,l+margin_x,b+margin_y,r,t-margin_y,
             if hover { [0.68,0.77,0.63,1.] } else { [0.62,0.65,0.60,1.] });
         push_java_inventory_item(v,(l+margin_x*2.,b+margin_y*2.,r-margin_x*2.,t-margin_y*2.),view,aspect,pack);
+        if presentation.and_then(|(list,_)|list.get(i)).is_some_and(|&ready|!ready) {
+            push_quad(v,l,b,r,t,[0.10,0.08,0.07,0.40]);
+        }
         if hover { hovered=view.name; }
     }
     if entries.is_empty() {
-        push_text_centered_fitted(v,"Sem materiais",(l+r)*0.5,t-h*0.42,0.009,w*0.8,aspect,text);
+        push_text_centered_fitted(v,if only {"Sem materiais"} else {"Nenhuma receita"},(l+r)*0.5,t-h*0.42,0.009,w*0.8,aspect,text);
     }
     if pages>1 {
         for (rect,label,active) in [(layout.previous,"<",page>0),(layout.next,">",page+1<pages)] {

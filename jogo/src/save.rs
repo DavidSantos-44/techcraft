@@ -102,6 +102,9 @@
 //!        recursivo no trabalho da CPU (saída/contagem/lotes/progresso/
 //!        reservado/saída pronta por etapa). A versão nova também marca
 //!        a correção da colisão de IDs de item (ver migração abaixo).
+//!   [v34] progresso global do livro: payload limitado, tamanho e versão
+//!        interna anterior, seguidos da marca RCP1. Só existe com progresso.
+//!        O CRC protege o conjunto e os guardas antigos usam a versão interna.
 //!   crc32 u32 de tudo o que veio antes
 //!
 //! Saves v1 (sem jogador), v2 (sem XP/fornalhas), v3 (sem baús/botões),
@@ -202,7 +205,10 @@ pub const SAVE_VERSION_ITEM_FRAME: u32 = 30;
 pub const SAVE_VERSION_SHIP_TREASURE: u32 = 31;
 pub const SAVE_VERSION_SHULKER: u32 = 32;
 pub const SAVE_VERSION_HORSE_ARMOR: u32 = 33;
-const MAX_SAVE_VERSION: u32 = SAVE_VERSION_HORSE_ARMOR;
+pub const SAVE_VERSION_DISCOVERY: u32 = 34;
+const MAX_SAVE_VERSION: u32 = SAVE_VERSION_DISCOVERY;
+const DISCOVERY_FOOTER: &[u8;4] = b"RCP1";
+use crate::vanilla_data::recipe_discovery::DiscoverySave;
 const SAVE_FEATURE_CHEST_POSE: u8 = 1;
 const SAVE_FEATURE_COMPARATOR: u8 = 2;
 const SAVE_FEATURE_SMOKER: u8 = 4;
@@ -364,6 +370,8 @@ pub struct SaveGame {
     pub ecossistema: Option<String>,
     /// Versão do arquivo carregado (para backup antes de regravar).
     pub versao: u32,
+    /// Progresso global do jogador, vazio em saves anteriores.
+    pub recipe_discovery: DiscoverySave,
     /// Dimensões inativas salvas (v12: infernal+final; v6–v11: uma só;
     /// v5 ou menos: nenhuma, a casca cria as que faltam da seed).
     pub others: Vec<DimensionSave>,
@@ -654,6 +662,24 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
     weather: &Weather,
     ecossistema: Option<&str>,
 ) -> Vec<u8> {
+    game_to_bytes_body(base_seed,world,player,extras,others,weather,ecossistema,None)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn game_to_bytes_with_discoveries(
+    base_seed:u64, world:&World, player:&PlayerSave, extras:&SaveExtras,
+    others:&[(&World,&SaveExtras)], weather:&Weather, ecossistema:Option<&str>, progress:&DiscoverySave,
+) -> Result<Vec<u8>,SaveError> {
+    let encoded=if progress.known.is_empty() && progress.criteria.is_empty() { None }
+        else { Some(progress.encode().ok_or(SaveError::CorruptChunk)?) };
+    Ok(game_to_bytes_body(base_seed,world,Some(player),extras,others,weather,ecossistema,encoded.as_deref()))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn game_to_bytes_body(
+    base_seed:u64, world:&World, player:Option<&PlayerSave>, extras:&SaveExtras,
+    others:&[(&World,&SaveExtras)], weather:&Weather, ecossistema:Option<&str>, discovery:Option<&[u8]>,
+) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend_from_slice(MAGIC);
     let offhand = player.and_then(|player| player.survival.offhand());
@@ -772,6 +798,15 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
         let payload_at = out.len();
         write_slot(&mut out, Some(stack));
         out[size_at] = (out.len() - payload_at) as u8;
+    }
+    if let Some(payload)=discovery {
+        // Mantém a versão interna original: os guardas estritos dos
+        // arquivos HOR2/SHK1 e das demais extensões continuam valendo.
+        out.extend_from_slice(payload);
+        out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+        out.extend_from_slice(&version.to_le_bytes());
+        out.extend_from_slice(DISCOVERY_FOOTER);
+        out[4..8].copy_from_slice(&SAVE_VERSION_DISCOVERY.to_le_bytes());
     }
     let crc = crc32(&out);
     out.extend_from_slice(&crc.to_le_bytes());
@@ -2060,14 +2095,23 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         return Err(SaveError::ChecksumMismatch);
     }
 
-    let mut r = Reader { data: body, at: 0 };
-    if r.take(4)? != MAGIC {
-        return Err(SaveError::BadMagic);
+    if body.get(..4)!=Some(MAGIC) { return Err(SaveError::BadMagic); }
+    let actual_version=u32::from_le_bytes(body.get(4..8).ok_or(SaveError::Truncated)?.try_into().unwrap());
+    if !(1..=MAX_SAVE_VERSION).contains(&actual_version) {
+        return Err(SaveError::UnsupportedVersion(actual_version));
     }
-    let version = r.u32()?;
-    if !(1..=MAX_SAVE_VERSION).contains(&version) {
-        return Err(SaveError::UnsupportedVersion(version));
-    }
+    let (body,version,recipe_discovery)=if actual_version==SAVE_VERSION_DISCOVERY {
+        let footer=body.len().checked_sub(12).ok_or(SaveError::Truncated)?;
+        if &body[footer+8..]!=DISCOVERY_FOOTER { return Err(SaveError::CorruptChunk); }
+        let size=u32::from_le_bytes(body[footer..footer+4].try_into().unwrap()) as usize;
+        let base=u32::from_le_bytes(body[footer+4..footer+8].try_into().unwrap());
+        if !(SAVE_VERSION..=SAVE_VERSION_HORSE_ARMOR).contains(&base) { return Err(SaveError::CorruptChunk); }
+        let start=footer.checked_sub(size).filter(|&start|start>=8).ok_or(SaveError::Truncated)?;
+        let progress=DiscoverySave::decode(&body[start..footer]).ok_or(SaveError::CorruptChunk)?;
+        if progress.known.is_empty() && progress.criteria.is_empty() { return Err(SaveError::CorruptChunk); }
+        (&body[..start],base,progress)
+    } else { (body,actual_version,DiscoverySave::default()) };
+    let mut r = Reader { data: body, at: 8 };
     // Migração v16: save antigo tinha altura 128; chunks e toda
     // posição Y sobem +96 (ver migrate_legacy_chunk_blocks).
     let dy = migration_dy(version);
@@ -2359,6 +2403,9 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
                 .has_item(&d.world, item));
         if !present { return Err(SaveError::CorruptChunk); }
     }
+    if actual_version==SAVE_VERSION_DISCOVERY && (r.at!=body.len() || player.is_none()) {
+        return Err(SaveError::CorruptChunk);
+    }
     Ok(SaveGame {
         base_seed,
         dimension,
@@ -2379,7 +2426,8 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         beacons,
         weather,
         ecossistema,
-        versao: version,
+        versao: actual_version,
+        recipe_discovery,
         others,
     })
 }
@@ -3118,6 +3166,16 @@ pub fn save_game_dimensions_weather_ecossistema(
     ))
 }
 
+#[allow(clippy::too_many_arguments)]
+pub fn save_game_with_discoveries(
+    base_seed:u64, world:&World, player:&PlayerSave, extras:&SaveExtras,
+    others:&[(&World,&SaveExtras)], weather:&Weather, ecossistema:Option<&str>, progress:&DiscoverySave,
+    path:&Path,
+) -> Result<(),SaveError> {
+    let bytes=game_to_bytes_with_discoveries(base_seed,world,player,extras,others,weather,ecossistema,progress)?;
+    checked_save_write(path,&bytes)
+}
+
 /// Copia o save atual para `<arquivo>.bak` se ainda não existir
 /// backup (sem sobrescrever). Usado antes da primeira gravação v17
 /// num mundo v16, como nas migrações anteriores. Devolve true se
@@ -3357,5 +3415,73 @@ mod horse_armor_save_tests {
         ambiguous[row + 22..row + 26].copy_from_slice(&14.0f32.to_le_bytes());
         ambiguous[row + 26] = 0; // HOR2 não tem dado que exija HOR2
         bad_crc_valid(ambiguous);
+    }
+}
+
+#[cfg(test)]
+mod discovery_save_tests {
+    use super::*;
+    use std::collections::{BTreeMap,BTreeSet};
+    use crate::horse::{HorseArmor,HorseRecord};
+    use crate::shulker::{Sentries,SentryRecord};
+
+    #[test]
+    fn receitas_preservam_mundo_multidimensional_v33_e_backup_antes_de_migrar() {
+        let path=std::env::temp_dir().join(format!("techcraft-recipes-v34-{}.dvxl",std::process::id()));
+        let backup=version_backup_path(&path,SAVE_VERSION_HORSE_ARMOR);
+        for p in [&path,&backup] { let _=std::fs::remove_file(p); }
+        let mut overworld=World::new_dimension(92,Dimension::Overworld);
+        let end=World::new_dimension(92,Dimension::Final);
+        let horse=HorseRecord { id:1,pos:Vec3::new(5.5,120.,8.5),yaw:0.,temper:100,
+            health:14.875,tamed:true,saddled:false,armor:Some(HorseArmor::Gold) };
+        assert!(overworld.set_horse_records(&[horse]));
+        let sentry=SentryRecord { marker:IVec3::new(5,160,8),dy:0,side:0,health:0.,cooldown:20,sequence:0 };
+        let state=EndgameState { shulkers:Sentries::restore([sentry]).unwrap(),..EndgameState::default() };
+        let (f,c,t,e,a)=(HashMap::new(),HashMap::new(),HashMap::new(),HashMap::new(),HashMap::new());
+        let extras=|endgame| SaveExtras { furnaces:&f,chests:&c,button_timers:&t,enchanting:&e,anvils:&a,
+            tech:None,village:None,endgame,structures:None,brewing:None,wither:None,beacons:None };
+        let ex=extras(Some(&state));
+        let other=extras(None);
+        let others=[(&overworld,&other)];
+        let mut survival=SurvivalState::new();
+        let items=crate::item::ItemRegistry::new();
+        survival.inventory.slots[0]=Some(ItemStack::new(&items,crate::item::ITEM_DIAMOND,7));
+        survival.inventory.slots[8]=Some(ItemStack::new(&items,crate::item::ITEM_PLANKS,5));
+        let player=PlayerSave::new(Vec3::new(3.,120.,5.),0.,0.,Vec3::new(2.,123.,2.),survival);
+        let weather=Weather::new(92);
+        let progress=DiscoverySave { known:BTreeSet::from(["minecraft:stick".into()]),
+            criteria:BTreeMap::from([("minecraft:recipes/misc/stick".into(),BTreeSet::from(["has_planks".into()]))]) };
+
+        let old=game_to_bytes_dimensions_weather_ecossistema(92,&end,Some(&player),&ex,&others,&weather,None);
+        let old_decoded=game_from_bytes(&old).unwrap();
+        assert_eq!(old_decoded.versao,SAVE_VERSION_HORSE_ARMOR);
+        assert_eq!(old_decoded.recipe_discovery,DiscoverySave::default());
+        assert_eq!(old,game_to_bytes_with_discoveries(92,&end,&player,&ex,&others,&weather,None,
+            &DiscoverySave::default()).unwrap());
+        std::fs::write(&path,&old).unwrap();
+        save_game_with_discoveries(92,&end,&player,&ex,&others,&weather,None,&progress,&path).unwrap();
+        assert_eq!(std::fs::read(&backup).unwrap(),old);
+        let modern=std::fs::read(&path).unwrap();
+        let loaded=game_from_bytes(&modern).unwrap();
+        assert_eq!(loaded.versao,SAVE_VERSION_DISCOVERY);
+        assert_eq!(loaded.player.as_ref(),Some(&player));
+        assert_eq!(loaded.recipe_discovery,progress);
+        assert_eq!(loaded.others[0].world.horse_records(),&[horse]);
+        assert_eq!(loaded.endgame.shulkers.records().collect::<Vec<_>>(),[sentry]);
+        assert_eq!(loaded.dimension,Dimension::Final);
+
+        // Até com CRC correto, recusamos versão interna falsa e comprimento inválido.
+        let body=&modern[..modern.len()-4];
+        for (off,data) in [(body.len()-8,34u32),(body.len()-8,16),(body.len()-12,u32::MAX)] {
+            let mut damaged=body.to_vec();
+            damaged[off..off+4].copy_from_slice(&data.to_le_bytes());
+            damaged.extend_from_slice(&crc32(&damaged).to_le_bytes());
+            assert!(game_from_bytes(&damaged).is_err());
+        }
+        let mut bad=progress.clone();
+        bad.known.insert("minecraft:bad path".into());
+        assert!(save_game_with_discoveries(92,&end,&player,&ex,&others,&weather,None,&bad,&path).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(),modern);
+        for p in [&path,&backup] { std::fs::remove_file(p).unwrap(); }
     }
 }

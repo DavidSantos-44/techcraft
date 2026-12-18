@@ -115,29 +115,41 @@ pub fn replace_once(
 
 /// Mantém a lista estável enquanto o jogador só move o mouse.
 /// A atualização da lista não mexe no mundo nem nas pilhas reais.
-#[derive(Default)]
 pub struct BookSession {
     pub open: bool,
     pub page: usize,
     key: Option<(Inventory,CraftingGrid)>,
     pub available: Vec<usize>,
+    pub craftable: std::collections::HashSet<usize>,
+    pub only_craftable: bool,
+}
+
+impl Default for BookSession {
+    fn default() -> Self { Self { open:false,page:0,key:None,available:Vec::new(),
+        craftable:std::collections::HashSet::new(),only_craftable:true } }
 }
 
 impl BookSession {
+    pub fn invalidate(&mut self) { self.key=None; }
+
     pub fn refresh(&mut self, recipes:&[Recipe], inventory:&Inventory, grid:&CraftingGrid,
-        registry:&ItemRegistry)
+        registry:&ItemRegistry, allowed:Option<&[bool]>)
     {
         if self.key.as_ref().is_some_and(|(old_inv,old_grid)| old_inv==inventory && old_grid==grid) {
             return;
         }
         self.key=Some((inventory.clone(),grid.clone()));
         self.available.clear();
+        self.craftable.clear();
         let mut combined=inventory.clone();
-        for stack in grid.cells.iter().copied().flatten() {
-            if combined.add(stack,registry).is_some() { return; }
-        }
+        let can_clear=grid.cells.iter().copied().flatten().all(|stack|combined.add(stack,registry).is_none());
         for (i,recipe) in recipes.iter().enumerate() {
-            if placement(recipe,grid.width,grid.height,&combined).is_ok() { self.available.push(i); }
+            let fits=if recipe.is_shapeless() { recipe.ingredients.len()<=grid.cells.len() }
+                else { recipe.width<=grid.width && recipe.height<=grid.height };
+            if !fits || !allowed.and_then(|rules|rules.get(i)).copied().unwrap_or(true) { continue; }
+            let ready=can_clear && placement(recipe,grid.width,grid.height,&combined).is_ok();
+            if ready { self.craftable.insert(i); }
+            if ready || !self.only_craftable { self.available.push(i); }
         }
     }
 }

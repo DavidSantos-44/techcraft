@@ -1988,6 +1988,7 @@ struct App {
     creative_page: usize,
     craft_grid: CraftingGrid,
     recipe_book: crate::crafting::book::BookSession,
+    recipe_discovery: crate::vanilla_data::recipe_discovery::DiscoverySession,
     cursor_stack: Option<ItemStack>,
     mouse_ndc: (f32, f32),
     spawn: Vec3,
@@ -2228,6 +2229,7 @@ impl App {
             creative_page: 0,
             craft_grid: CraftingGrid::new(2, 2),
             recipe_book: Default::default(),
+            recipe_discovery: Default::default(),
             cursor_stack: None,
             mouse_ndc: (0.0, 0.0),
             spawn,
@@ -6194,8 +6196,16 @@ impl App {
         Some(crate::hud::recipe_book::recipe_book_layout(w,base,self.recipe_book.open))
     }
 
+    fn observe_recipe_discovery(&mut self) {
+        if !self.survival.mode.is_creative() && self.recipe_discovery.observe(&self.survival.inventory) {
+            self.recipe_book.invalidate();
+        }
+    }
+
     fn refresh_recipe_book(&mut self) {
-        self.recipe_book.refresh(&self.recipes,&self.survival.inventory,&self.craft_grid,&self.items);
+        self.observe_recipe_discovery();
+        self.recipe_book.refresh(&self.recipes,&self.survival.inventory,&self.craft_grid,&self.items,
+            self.recipe_discovery.allowed.as_deref());
         let pages=self.recipe_book.available.len().div_ceil(crate::hud::recipe_book::BOOK_PAGE_SIZE).max(1);
         self.recipe_book.page=self.recipe_book.page.min(pages-1);
     }
@@ -6206,6 +6216,11 @@ impl App {
         if right_button { return hit.is_some() || self.recipe_book.open && layout.narrow; }
         match hit {
             Some(BookHit::Toggle) => { self.recipe_book.open=!self.recipe_book.open; }
+            Some(BookHit::Filter) => {
+                self.recipe_book.only_craftable=!self.recipe_book.only_craftable;
+                self.recipe_book.page=0;
+                self.recipe_book.invalidate();
+            }
             Some(BookHit::Previous) => self.recipe_book.page=self.recipe_book.page.saturating_sub(1),
             Some(BookHit::Next) => {
                 self.recipe_book.page+=1;
@@ -6214,7 +6229,7 @@ impl App {
             Some(BookHit::Recipe(cell)) => {
                 self.refresh_recipe_book();
                 let n=self.recipe_book.page*BOOK_PAGE_SIZE+cell;
-                if let Some(&i)=self.recipe_book.available.get(n) {
+                if let Some(&i)=self.recipe_book.available.get(n).filter(|i|self.recipe_book.craftable.contains(i)) {
                     let recipe=&self.recipes[i];
                     let placed=if ui_shift_pressed(self.mod_keys()) {
                         crate::crafting::book::replace_max(
@@ -7158,6 +7173,7 @@ impl App {
         // A grade e o cursor viram inventário ou drop antes do snapshot;
         // nenhum item é emprestado ao arquivo de um mundo carregado depois.
         self.close_ui();
+        self.observe_recipe_discovery();
         let archive_falling=|world:&mut World,state:&crate::falling_blocks::FallingRuntime| {
             state.saved_records(world).is_some_and(|rows|world.set_falling_records(&rows))
         };
@@ -7305,7 +7321,7 @@ impl App {
                 self.eco_versao_carregada = save::SAVE_VERSION_ECO;
             }
         }
-        match save::save_game_dimensions_weather_ecossistema(
+        match save::save_game_with_discoveries(
             self.base_seed,
             &self.world,
             &player,
@@ -7313,6 +7329,7 @@ impl App {
             &others,
             &self.weather,
             self.eco_texto.as_deref(),
+            self.recipe_discovery.archived(),
             &save_path,
         ) {
             Ok(()) => {
@@ -7508,6 +7525,9 @@ impl App {
                 self.refresh_piston_edits();
                 self.breaking.reset();
                 self.eco_iniciar(loaded.ecossistema.clone(), loaded.versao);
+                self.recipe_discovery=crate::vanilla_data::recipe_discovery::DiscoverySession::new(
+                    crate::vanilla_data::global(),&self.recipes,loaded.recipe_discovery);
+                self.observe_recipe_discovery();
                 // Chunks editados do save já estão no mundo; o prime ativa a
                 // área do jogador sem regenerar por cima deles.
                 self.reset_streaming_around_player();
@@ -7519,6 +7539,7 @@ impl App {
     }
 
     fn update(&mut self, dt: f32) {
+        self.observe_recipe_discovery();
         if self.endgame.gateway_cooldown > 0.0 {
             let next = self.endgame.gateway_cooldown - dt;
             self.endgame.gateway_cooldown = if next > 1e-5 { next } else { 0.0 };
@@ -11351,15 +11372,18 @@ impl ApplicationHandler for App {
                                     let page=self.recipe_book.page;
                                     let pages=self.recipe_book.available.len().div_ceil(BOOK_PAGE_SIZE).max(1);
                                     let mut entries=[SlotView::default();BOOK_PAGE_SIZE];
+                                    let mut ready=[false;BOOK_PAGE_SIZE];
                                     let start=page*BOOK_PAGE_SIZE;
                                     let end=(start+BOOK_PAGE_SIZE).min(self.recipe_book.available.len());
-                                    for (view,&i) in entries.iter_mut().zip(&self.recipe_book.available[start..end]) {
+                                    for (slot,&i) in self.recipe_book.available[start..end].iter().enumerate() {
                                         let recipe=&self.recipes[i];
-                                        *view=self.slot_view(Some(ItemStack::new(&self.items,recipe.output,
+                                        entries[slot]=self.slot_view(Some(ItemStack::new(&self.items,recipe.output,
                                             recipe.output_count)));
+                                        ready[slot]=self.recipe_book.craftable.contains(&i);
                                     }
                                     push_book_panel(&mut vertices,&book,aspect,pack,&entries[..end-start],
-                                        page,pages,self.mouse_ndc,cursor);
+                                        page,pages,self.mouse_ndc,cursor,
+                                        Some((&ready[..end-start],self.recipe_book.only_craftable)));
                                 }
                             }
                         }
@@ -14427,6 +14451,71 @@ mod tests_livro_inventario {
         app.personal_inventory_screen_click(&base,false);
         assert_eq!(app.survival.inventory.count_item(ITEM_IRON_PICKAXE),2);
         assert!(app.cursor_stack.is_none() && app.craft_grid.cells.iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn descoberta_do_livro_fica_visivel_sem_ingredientes_depois_de_restaurar() {
+        use crate::item::{ITEM_LOG,ITEM_STICK};
+        use crate::vanilla_data::recipe_discovery::DiscoverySession;
+        let dir=std::env::temp_dir().join(format!("techcraft-livro-app-descoberta-{}",std::process::id()));
+        let r=dir.join("data/minecraft/recipe/graveto_livro_teste.json");
+        let a=dir.join("data/minecraft/advancement/recipes/exemplo/graveto_livro_teste.json");
+        for p in [&r,&a] { std::fs::create_dir_all(p.parent().unwrap()).unwrap(); }
+        std::fs::write(r,br#"{"type":"minecraft:crafting_shaped","pattern":["A","A"],"key":{"A":"minecraft:oak_planks"},
+            "result":{"id":"minecraft:stick","count":4}}"#).unwrap();
+        std::fs::write(a,br#"{"criteria":{"viu_tora":{"trigger":"minecraft:inventory_changed",
+            "conditions":{"items":[{"items":"minecraft:oak_log"}]}}},"requirements":[["viu_tora"]],
+            "rewards":{"recipes":["minecraft:graveto_livro_teste"]}}"#).unwrap();
+        let data=crate::vanilla_data::load_from_path(&dir).unwrap();
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.screen=ShellScreen::Playing;
+        app.survival.mode=crate::survival::GameMode::Survival;
+        app.open_ui(2,2);
+        app.recipes=data.recipes.clone();
+        app.recipe_discovery=DiscoverySession::new(Some(&data),&app.recipes,Default::default());
+        app.survival.inventory=Inventory::new();
+        app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_PLANKS,2));
+        app.refresh_recipe_book();
+        assert!(app.recipe_book.available.is_empty());
+
+        app.survival.inventory.slots[1]=Some(ItemStack::new(&app.items,ITEM_LOG,1));
+        app.refresh_recipe_book();
+        assert_eq!(app.recipe_book.available,vec![0]);
+        assert!(app.recipe_book.craftable.contains(&0));
+        let base=java_inventory_layout(1280,720);
+        let (_,book)=app.recipe_book_geometry(&base).unwrap();
+        app.mouse_ndc=center(book.toggle);
+        app.personal_inventory_screen_click(&base,false);
+        let (layout,book)=app.recipe_book_geometry(&base).unwrap();
+        app.mouse_ndc=center(book.recipes[0]);
+        app.personal_inventory_screen_click(&base,false);
+        app.mouse_ndc=center(layout.output);
+        app.personal_inventory_screen_click(&base,false);
+        assert_eq!((app.cursor_stack.unwrap().item,app.cursor_stack.unwrap().count),(ITEM_STICK,4));
+        app.close_ui();
+        app.survival.inventory.slots[1]=None;
+        assert_eq!(app.survival.inventory.count_item(ITEM_PLANKS),0);
+        assert_eq!(app.survival.inventory.count_item(ITEM_LOG),0);
+
+        let bytes=app.recipe_discovery.archived().encode().unwrap();
+        let saved=crate::vanilla_data::recipe_discovery::DiscoverySave::decode(&bytes).unwrap();
+        app.recipe_discovery=DiscoverySession::new(Some(&data),&app.recipes,saved);
+        app.open_ui(2,2);
+        app.refresh_recipe_book();
+        assert!(app.recipe_book.available.is_empty());
+        let (_,book)=app.recipe_book_geometry(&base).unwrap();
+        app.mouse_ndc=center(book.toggle);
+        app.personal_inventory_screen_click(&base,false);
+        let (_,book)=app.recipe_book_geometry(&base).unwrap();
+        app.mouse_ndc=center(book.filter);
+        app.personal_inventory_screen_click(&base,false);
+        app.refresh_recipe_book();
+        assert_eq!(app.recipe_book.available,vec![0]);
+        assert!(!app.recipe_book.craftable.contains(&0));
+        app.mouse_ndc=center(book.recipes[0]);
+        app.personal_inventory_screen_click(&base,false);
+        assert!(app.craft_grid.cells.iter().all(Option::is_none));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
 }

@@ -18,6 +18,14 @@ pub(crate) fn recipe_key(raw: &str) -> Option<String> {
     id(raw.strip_suffix(".json").unwrap_or(raw))
 }
 
+pub(crate) fn rule_key(raw: &str) -> Option<String> {
+    id(&format!("recipes/{raw}"))
+}
+
+fn valid_criterion_name(name:&str)->bool {
+    !name.is_empty() && name.len()<=160 && !name.chars().any(char::is_control)
+}
+
 fn only(json:&Json, accepted:&[&str])->bool {
     json.as_obj().is_some_and(|fields|fields.iter().all(|(key,_)|accepted.contains(&key.as_str())))
 }
@@ -110,7 +118,8 @@ impl RecipeDiscoveries {
         let rows=json.get("requirements")?.as_arr()?;
         let rewards=json.get("rewards")?.get("recipes")?.as_arr()?;
         if raw.is_empty() || rows.is_empty() || rewards.is_empty()
-            || raw.len()>64 || rows.len()>64 || rewards.len()>64 { return None; }
+            || raw.len()>64 || rows.len()>64 || rewards.len()>64
+            || raw.iter().any(|(name,_)|!valid_criterion_name(name)) { return None; }
         let requirements=rows.iter().map(|row| {
             let row=row.as_arr()?;
             if row.is_empty() || row.len()>64 { return None; }
@@ -176,7 +185,7 @@ const MAX_PER_RULE: usize=64;
 const MAX_PROGRESS_BYTES: usize=1024*1024;
 
 fn write_key(bytes:&mut Vec<u8>,key:&str)->Option<()> {
-    if key.is_empty() || key.len()>160 || key.chars().any(char::is_control) { return None; }
+    if !valid_criterion_name(key) { return None; }
     bytes.push(key.len() as u8);
     bytes.extend_from_slice(key.as_bytes());
     Some(())
@@ -214,7 +223,7 @@ impl DiscoverySave {
             let (&len,rest)=bytes.split_first()?;
             let (raw,rest)=rest.split_at_checked(len as usize)?;
             let key=std::str::from_utf8(raw).ok()?;
-            if key.is_empty() || key.len()>160 || key.chars().any(char::is_control) { return None; }
+            if !valid_criterion_name(key) { return None; }
             *bytes=rest;
             Some(key.into())
         }
@@ -246,4 +255,86 @@ impl DiscoverySave {
         }
         bytes.is_empty().then_some(progress)
     }
+}
+
+/// Sessão por mundo. A lista de receitas elegíveis é calculada ao
+/// carregar e atualizada somente quando uma descoberta nova acontece.
+#[derive(Default)]
+pub struct DiscoverySession {
+    rules: Vec<(String,RecipeDiscoveries)>,
+    keys: Vec<Vec<String>>,
+    pub allowed: Option<Vec<bool>>,
+    last_inventory: Option<[(ItemId,u8);crate::item::INVENTORY_SLOTS]>,
+    saved: DiscoverySave,
+    archived_bytes: usize,
+}
+
+impl DiscoverySession {
+    pub fn new(data:Option<&crate::vanilla_data::VanillaData>,recipes:&[crate::crafting::Recipe],
+        saved:DiscoverySave) -> Self
+    {
+        let archived_bytes=saved.encode().map_or(MAX_PROGRESS_BYTES,|bytes|bytes.len());
+        let mut s=Self { saved,archived_bytes,..Default::default() };
+        let Some(data)=data else { return s; };
+        let mut tracked=BTreeSet::new();
+        for (key,rule) in &data.recipe_discoveries {
+            // Não esconda receitas permanentemente quando o pacote
+            // só tem um gatilho que ainda não podemos observar.
+            if !rule.requirements.iter().all(|row|row.iter().any(|&i|
+                matches!(&rule.criteria[i],Criterion::Inventory(p) if p.iter().all(|p|!p.items.is_empty()))
+            )) { continue; }
+            let mut rule=rule.clone();
+            if let Some(complete)=s.saved.criteria.get(key) { rule.restore_progress(complete); }
+            tracked.extend(rule.rewards.iter().cloned());
+            s.rules.push((key.clone(),rule));
+        }
+        if !tracked.is_empty() {
+            s.keys=recipes.iter().map(|recipe|data.local_recipe_keys(recipe).iter()
+                .filter(|key|tracked.contains(*key)).cloned().collect()).collect();
+            s.update_allowed();
+        }
+        s
+    }
+
+    fn update_allowed(&mut self) {
+        self.allowed=Some(self.keys.iter().map(|keys| keys.is_empty()
+            || keys.iter().any(|key|self.saved.known.contains(key))).collect());
+    }
+
+    pub fn observe(&mut self,inventory:&Inventory)->bool {
+        if self.rules.is_empty() { return false; }
+        let ids=inventory.slots.map(|s|s.map_or((ItemId::NONE,0),|s|(s.item,s.count)));
+        if self.last_inventory==Some(ids) { return false; }
+        self.last_inventory=Some(ids);
+        let mut granted=false;
+        for (key,rule) in &mut self.rules {
+            let recipes=rule.observe(inventory,&self.saved.known);
+            for id in recipes {
+                let size=id.len()+1;
+                if self.saved.known.len()<MAX_UNLOCKS && self.archived_bytes+size<=MAX_PROGRESS_BYTES
+                    && self.saved.known.insert(id)
+                {
+                    self.archived_bytes+=size;
+                    granted=true;
+                }
+            }
+            if self.saved.criteria.len()<MAX_RULES || self.saved.criteria.contains_key(key) {
+                let completed=rule.progress_keys();
+                if !completed.is_empty() {
+                    let impact=|criteria:&BTreeSet<String>|key.len()+2+
+                        criteria.iter().map(|k|k.len()+1).sum::<usize>();
+                    let previous=self.saved.criteria.get(key).map_or(0,impact);
+                    let next=self.archived_bytes.saturating_sub(previous)+impact(&completed);
+                    if next<=MAX_PROGRESS_BYTES {
+                        self.saved.criteria.insert(key.clone(),completed);
+                        self.archived_bytes=next;
+                    }
+                }
+            }
+        }
+        if granted { self.update_allowed(); }
+        granted
+    }
+
+    pub fn archived(&self)->&DiscoverySave { &self.saved }
 }
