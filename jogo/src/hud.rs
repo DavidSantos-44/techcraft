@@ -5026,6 +5026,80 @@ fn push_debug_line(v: &mut Vec<HudVertex>, aspect: f32, index: usize, line: &str
     );
 }
 
+// Only the developer overlay uses this cache; menu and game UI still call
+// push_text directly. The baked runs use glyph() as the single font source.
+#[derive(Clone, Copy)]
+struct DebugGlyphRun {
+    row: u8,
+    start: u8,
+    end: u8,
+}
+
+fn debug_glyphs() -> &'static [Box<[DebugGlyphRun]>; 95] {
+    static ASCII: std::sync::OnceLock<[Box<[DebugGlyphRun]>; 95]> = std::sync::OnceLock::new();
+    ASCII.get_or_init(|| std::array::from_fn(|i| {
+        let (rows, accent) = glyph((b' ' + i as u8) as char);
+        debug_assert!(accent.is_none());
+        let mut runs = Vec::with_capacity(16);
+        for (y, mask) in rows.iter().enumerate() {
+            let mask = mask.as_bytes();
+            let mut x = 0;
+            while x < mask.len() {
+                if mask[x] != b'#' {
+                    x += 1;
+                    continue;
+                }
+                let start = x;
+                while x < mask.len() && mask[x] == b'#' {
+                    x += 1;
+                }
+                runs.push(DebugGlyphRun { row: y as u8, start: start as u8, end: x as u8 });
+            }
+        }
+        runs.into_boxed_slice()
+    }))
+}
+
+fn push_debug_text_pass(
+    v: &mut Vec<HudVertex>, text: &str, mut x: f32, top_y: f32,
+    fp_h: f32, fp_w: f32, color: [f32; 4],
+) {
+    let cached = debug_glyphs();
+    for ch in text.chars() {
+        if (' '..='~').contains(&ch) {
+            for run in &cached[ch as usize - b' ' as usize] {
+                let y1 = top_y - (run.row as f32 - 2.0) * fp_h;
+                let x0 = x + run.start as f32 * fp_w;
+                push_quad(v, x0, y1 - fp_h, x + run.end as f32 * fp_w, y1, color);
+            }
+        } else {
+            let (rows, accent) = glyph(ch);
+            push_glyph_rows(v, &rows, 0, x, top_y, fp_h, fp_w, color);
+            if let Some(accent) = accent {
+                let row = if accent == Accent::Cedilla { 9 } else { 0 };
+                push_glyph_rows(v, &accent.rows(), row, x, top_y, fp_h, fp_w, color);
+            }
+        }
+        x += 6.0 * fp_w;
+    }
+}
+
+fn push_debug_line_cached(v: &mut Vec<HudVertex>, aspect: f32, index: usize, line: &str) {
+    if line.is_empty() {
+        return;
+    }
+    let px_h = 0.011;
+    let line_h = px_h * 8.5;
+    let x = -0.99 + 0.015 / aspect;
+    let y = 0.99 - 0.015 - index as f32 * line_h;
+    let fp_h = font_pixel_h(px_h);
+    let fp_w = fp_h / aspect.max(0.1);
+    let color = [0.92, 0.96, 1.0, 0.95];
+    let shadow = [0.0, 0.0, 0.0, 0.55 * color[3]];
+    push_debug_text_pass(v, line, x + fp_w, y - fp_h, fp_h, fp_w, shadow);
+    push_debug_text_pass(v, line, x, y, fp_h, fp_w, color);
+}
+
 #[derive(Default)]
 struct DebugOverlayLine {
     text: String,
@@ -5043,6 +5117,10 @@ pub struct DebugOverlayCache {
 
 impl DebugOverlayCache {
     pub fn append(&mut self, v: &mut Vec<HudVertex>, aspect: f32, lines: &[String]) {
+        self.append_inner::<true>(v, aspect, lines);
+    }
+
+    fn append_inner<const FAST: bool>(&mut self, v: &mut Vec<HudVertex>, aspect: f32, lines: &[String]) {
         let aspect = aspect.max(0.1);
         let resized = self.aspect_bits != aspect.to_bits();
         self.aspect_bits = aspect.to_bits();
@@ -5058,7 +5136,11 @@ impl DebugOverlayCache {
             }
             if resized || changed {
                 row.vertices.clear();
-                push_debug_line(&mut row.vertices, aspect, i, line);
+                if FAST {
+                    push_debug_line_cached(&mut row.vertices, aspect, i, line);
+                } else {
+                    push_debug_line(&mut row.vertices, aspect, i, line);
+                }
             }
             max_chars = max_chars.max(row.chars);
             vertices += row.vertices.len();
@@ -6201,3 +6283,7 @@ mod tests_inventory_text_bounds {
 #[cfg(test)]
 #[path = "hud_menu_icons_test.rs"]
 mod hud_menu_icons_test;
+
+#[cfg(test)]
+#[path = "hud_f3_runs_test.rs"]
+mod hud_f3_runs_test;
