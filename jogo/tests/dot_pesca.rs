@@ -155,3 +155,36 @@ fn arremesso_rejeita_entrada_invalida_sem_criar_sessao() {
         std::mem::size_of::<Fishing>()
     );
 }
+
+#[test]
+fn lance_visual_interpola_sem_mudar_o_tick_de_colisao_ou_recompensa() {
+    let w=pool(true);
+    let mut raw=Fishing::new(123);
+    let mut drawn=Fishing::new(123);
+    for f in [&mut raw,&mut drawn] {
+        f.cast(CTX,EYE,Vec3::new(1.,-0.36,0.)).unwrap();
+    }
+    let mut airborne=0;
+    for _ in 0..40 {
+        let prev=drawn.bobber().unwrap();
+        let tick=raw.tick(CTX,|p|world_cell(&w,p));
+        assert_eq!(drawn.tick(CTX,|p|world_cell(&w,p)),tick);
+        let next=drawn.bobber().unwrap();
+        assert_eq!(raw.bobber(),Some(next));
+        if tick==Tick::Landed {
+            assert_eq!(drawn.visual_bobber(0.5),Some(next));
+            break;
+        }
+        assert_eq!(drawn.visual_bobber(0.),Some(prev));
+        assert!((drawn.visual_bobber(1.).unwrap()-next).length()<0.0001);
+        assert_eq!(drawn.visual_bobber(f32::NAN),Some(next));
+        let mid=drawn.visual_bobber(0.5).unwrap();
+        assert!((mid-(prev+next)*0.5).length()<0.0001);
+        airborne+=1;
+    }
+    assert!(airborne>2);
+    assert_eq!(raw.phase(),Phase::Waiting);
+    assert_eq!(wait_bite(&mut raw,&w),wait_bite(&mut drawn,&w));
+    assert_eq!(raw.reel(CTX,|p|world_cell(&w,p)),drawn.reel(CTX,|p|world_cell(&w,p)));
+    assert!(drawn.visual_bobber(0.5).is_none());
+}

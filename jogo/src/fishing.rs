@@ -73,6 +73,7 @@ enum State {
 #[derive(Clone, Copy, Debug)]
 pub struct Fishing {
     state: State,
+    prev_flight_pos: Option<Vec3>,
     epoch: u64,
     rng: u64,
 }
@@ -80,6 +81,7 @@ impl Fishing {
     pub fn new(seed: u64) -> Self {
         Self {
             state: State::Idle,
+            prev_flight_pos: None,
             epoch: 0,
             rng: seed,
         }
@@ -99,8 +101,19 @@ impl Fishing {
             State::Flight { pos, .. } | State::Float { pos, .. } => Some(pos),
         }
     }
+    /// Posição para desenhar a boia entre ticks, sem prever colisão
+    /// nem alterar a posição discreta usada pelas regras da pesca.
+    pub fn visual_bobber(&self, fraction: f32) -> Option<Vec3> {
+        let pos=self.bobber()?;
+        let Some(prev)=self.prev_flight_pos else { return Some(pos); };
+        if !matches!(self.state,State::Flight { .. }) || !fraction.is_finite() {
+            return Some(pos);
+        }
+        Some(prev+(pos-prev)*fraction.clamp(0.,1.))
+    }
     pub fn cancel(&mut self) {
         self.state = State::Idle;
+        self.prev_flight_pos = None;
     }
     pub fn cast(&mut self, ctx: Context, eye: Vec3, aim: Vec3) -> Result<(), CastError> {
         if self.bobber().is_some() {
@@ -111,6 +124,7 @@ impl Fishing {
             return Err(CastError::InvalidAim);
         }
         self.epoch = ctx.epoch;
+        self.prev_flight_pos = None;
         self.state = State::Flight {
             pos: eye,
             vel: aim.normalized() * 16.0,
@@ -162,6 +176,7 @@ impl Fishing {
                         WaterCell::Air => {}
                         WaterCell::Water if afloat(next.block_pos(), &cell) => {
                             let p = next.block_pos();
+                            self.prev_flight_pos=None;
                             self.state = State::Float {
                                 pos: Vec3::new(
                                     p.x as f32 + 0.5,
@@ -179,6 +194,7 @@ impl Fishing {
                         }
                     }
                 }
+                self.prev_flight_pos=Some(pos);
                 self.state = State::Flight {
                     pos: pos + delta,
                     vel: vel + Vec3::new(0.0, -12.0 * TICK_SECS, 0.0),

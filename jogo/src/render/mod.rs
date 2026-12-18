@@ -9476,8 +9476,8 @@ impl App {
     }
 
     fn entity_vertices(&self, time: f32) -> Vec<GpuVertex> {
-        let bobber = self.fishing.bobber();
-        let extra = if bobber.is_some() { 84 } else { 0 };
+        let bobber = self.fishing.visual_bobber(self.fish_acc / crate::fishing::TICK_SECS);
+        let extra = if bobber.is_some() { 72 + FISHING_LINE_SEGMENTS * 12 } else { 0 };
         let mut out = Vec::with_capacity(self.drops.len() * 36 + self.mobs.len() * 360 + extra);
         if let Some(mut bobber) = bobber {
             let phase = self.fishing.phase();
@@ -10171,10 +10171,29 @@ fn nome_exibido(name: &str) -> &str {
     crate::vanilla_data::display_name_or(name)
 }
 
+const FISHING_LINE_SEGMENTS: usize = 8;
+
+fn fishing_line_point(start: Vec3, end: Vec3, distance: f32, t: f32) -> Vec3 {
+    let sag=(distance*0.03).min(0.35)*4.*t*(1.-t);
+    start+(end-start)*t-Vec3::new(0.,sag,0.)
+}
+
 fn push_fishing_line(out:&mut Vec<GpuVertex>, start:Vec3, end:Vec3, right:Vec3, light:[f32;2]) {
-    let d = (end-start).normalized();
-    let axis = d.cross(right).normalized() * 0.006;
-    let corners = [start-axis,start+axis,end+axis,end-axis];
+    let delta=end-start;
+    let distance=delta.length();
+    if !distance.is_finite() || distance < 0.01 { return; }
+    let cross=delta.cross(right);
+    let axis=if cross.length()>0.001 { cross.normalized() } else { Vec3::new(0.,1.,0.) }*0.006;
+    let mut from=start;
+    for step in 1..=FISHING_LINE_SEGMENTS {
+        let t=step as f32/FISHING_LINE_SEGMENTS as f32;
+        let to=fishing_line_point(start,end,distance,t);
+        push_fishing_segment(out,[from-axis,from+axis,to+axis,to-axis],light);
+        from=to;
+    }
+}
+
+fn push_fishing_segment(out:&mut Vec<GpuVertex>, corners:[Vec3;4], light:[f32;2]) {
     for i in [0usize,1,2,0,2,3,2,1,0,3,2,0] {
         let p=corners[i];
         out.push(GpuVertex { position: [p.x,p.y,p.z], normal: [0.,1.,0.],
@@ -14684,6 +14703,22 @@ mod tests_livro_inventario {
         assert!(app.recipe_book.search.is_empty());
         assert!(app.recipe_book_key(KeyCode::Enter,None));
         assert!(!app.recipe_book_key(KeyCode::KeyE,Some("e")));
+    }
+
+    #[test]
+    fn linha_de_pesca_curva_sem_soltar_as_alcas_e_tem_orcamento_fixo() {
+        let start=Vec3::new(0.,64.,0.);
+        let end=Vec3::new(9.,63.,1.);
+        let d=(end-start).length();
+        assert_eq!(fishing_line_point(start,end,d,0.),start);
+        assert_eq!(fishing_line_point(start,end,d,1.),end);
+        let mid=fishing_line_point(start,end,d,0.5);
+        assert!(mid.y<(start.y+end.y)*0.5);
+        let mut v=Vec::new();
+        push_fishing_line(&mut v,start,end,(end-start).normalized(),[1.,1.]);
+        assert_eq!(v.len(),FISHING_LINE_SEGMENTS*12);
+        assert!(v.iter().flat_map(|v|v.position).all(f32::is_finite));
+        assert_ne!(v[0].position,v[1].position);
     }
 
     #[test]
