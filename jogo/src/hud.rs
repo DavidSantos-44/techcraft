@@ -5176,6 +5176,92 @@ pub fn anvil_layout(aspect: f32) -> AnvilLayout {
     AnvilLayout { inventory, left, right, output, name_field, panel }
 }
 
+fn anvil_rect(panel: Rect, x: f32, y: f32, w: f32, h: f32) -> Rect {
+    let dx = (panel.2 - panel.0) / 176.;
+    let dy = (panel.3 - panel.1) / 166.;
+    (panel.0+x*dx, panel.3-(y+h)*dy, panel.0+(x+w)*dx, panel.3-y*dy)
+}
+
+pub fn java_anvil_layout(width: u32, height: u32) -> AnvilLayout {
+    let inv = java_inventory_layout(width, height);
+    let p = inv.panel;
+    AnvilLayout {
+        inventory: inv.inventory, panel: p,
+        left: anvil_rect(p,27.,47.,16.,16.),
+        right: anvil_rect(p,76.,47.,16.,16.),
+        output: anvil_rect(p,134.,47.,16.,16.),
+        name_field: anvil_rect(p,59.,20.,110.,16.),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_java_anvil_ui(
+    aspect: f32, layout: &AnvilLayout, inventory: &[SlotView;36],
+    left: SlotView, right: SlotView, output: SlotView, rename: &str,
+    cost: Option<u32>, too_expensive: bool, affordable: bool,
+    cursor: Option<SlotView>, mouse: (f32,f32), pack: &crate::texpack::TexturePack,
+) -> Option<Vec<HudVertex>> {
+    let art = pack.hud();
+    let panel = art.anvil_panel.as_ref()?;
+    let mut v = Vec::with_capacity(panel.rects.len()*6+1024);
+    let p = layout.panel;
+    let dy = (p.3-p.1)/166.;
+    let has_input = left.color.is_some();
+    push_screen_veil(&mut v);
+    push_baked_hud_sprite(&mut v,p,panel);
+    push_java_inventory_label(&mut v,p,aspect,&art.inventory_font,"Reparar e nomear",[8.,6.]);
+    push_java_inventory_label(&mut v,p,aspect,&art.inventory_font,"Inventário",[8.,73.]);
+    let field = layout.name_field;
+    if let Some(sprite) = &art.anvil_name_fields[usize::from(has_input)] {
+        push_baked_hud_sprite(&mut v,field,sprite);
+    } else {
+        let c = if has_input { 0.11 } else { 0.29 };
+        push_quad(&mut v,field.0,field.1,field.2,field.3,[c,c,c,1.]);
+    }
+    if has_input {
+        let name = if rename.is_empty() {
+            left.custom_name.as_ref().map(|n| n.as_str())
+                .or_else(|| left.name)
+                .unwrap_or("")
+        } else { rename };
+        let rect = anvil_rect(p,62.,24.,104.,10.);
+        let px = fit_px_h(name, rect.2-rect.0, 7.*dy/5., aspect);
+        push_text_pass(&mut v,name,rect.0,rect.3,px,aspect,[0.98,0.98,0.98,1.]);
+    }
+    if (has_input || right.color.is_some()) && output.color.is_none() {
+        if let Some(error) = &art.anvil_error {
+            push_baked_hud_sprite(&mut v,anvil_rect(p,99.,45.,28.,21.),error);
+        }
+    }
+    if let Some(cost) = cost {
+        let label = if too_expensive { "Caro demais!".to_owned() } else { format!("Custo: {cost}") };
+        let c = if affordable { [0.50,1.,0.15,1.] } else { [1.,0.38,0.38,1.] };
+        let rect = anvil_rect(p,85.,68.,85.,12.);
+        push_quad(&mut v,rect.0,rect.1,rect.2,rect.3,[0.22,0.22,0.22,0.95]);
+        let label_rect = anvil_rect(p,88.,70.,79.,8.);
+        let px = fit_px_h(&label,label_rect.2-label_rect.0,7.*dy/5.,aspect);
+        push_text_pass(&mut v,&label,label_rect.0,label_rect.3,px,aspect,c);
+    }
+    let mut hovered = None;
+    for (rect,view) in layout.inventory.iter().copied().zip(inventory.iter().copied())
+        .chain([(layout.left,left),(layout.right,right),(layout.output,output)])
+    {
+        push_java_inventory_item(&mut v,rect,view,aspect,pack);
+        if contains_slot(rect,mouse) {
+            hovered = Some(view);
+            push_quad(&mut v,rect.0,rect.1,rect.2,rect.3,[1.,1.,1.,0.40]);
+        }
+    }
+    if let Some(view) = cursor {
+        let w = (layout.left.2-layout.left.0)*0.5;
+        let h = (layout.left.3-layout.left.1)*0.5;
+        push_java_inventory_item(&mut v,(mouse.0-w,mouse.1-h,mouse.0+w,mouse.1+h),view,aspect,pack);
+    } else if let Some(view) = hovered {
+        push_java_item_tooltip(&mut v,p,166.,mouse,view,pack,aspect);
+    }
+    Some(v)
+}
+
 pub fn anvil_hit_test(layout: &AnvilLayout, mouse_ndc: (f32, f32)) -> Option<AnvilHit> {
     if inside_rect(&layout.output, mouse_ndc) {
         return Some(AnvilHit::Output);

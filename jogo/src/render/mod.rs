@@ -6431,9 +6431,38 @@ impl App {
 
     /// Clique na bigorna: esquerda/direita livres, saída aplica o
     /// trabalho (reparo/combinação/renomear) e pode desgastar a bigorna.
+    fn anvil_layout_for(&self) -> (crate::hud::AnvilLayout, Option<&'static crate::texpack::TexturePack>) {
+        let pack = crate::texpack::global().filter(|p| p.hud().anvil_panel.is_some());
+        let layout = if pack.is_some() {
+            let (w,h)=self.gfx.as_ref().map_or((1280,720),|g|(g.config.width,g.config.height));
+            crate::hud::java_anvil_layout(w,h)
+        } else { anvil_layout(self.aspect()) };
+        (layout,pack)
+    }
+
+    fn anvil_key(&mut self, code: KeyCode, text: Option<&str>) -> bool {
+        let Some(pos) = self.anvil_open else { return false };
+        if code == KeyCode::Escape { return false; }
+        let Some(state) = self.anvils.get_mut(&pos).filter(|state| state.left.is_some())
+            else { return code != KeyCode::KeyE };
+        if code == KeyCode::Backspace {
+            state.rename.pop();
+        } else if let Some(text) = text {
+            let available=24usize.saturating_sub(state.rename.len());
+            state.rename.extend(text.chars().filter(|c| c.is_ascii_graphic() || *c == ' ').take(available));
+        } else if state.rename.len() < 24 {
+            if let Some(ch) = key_char(code) { state.rename.push(ch.to_ascii_lowercase()); }
+        }
+        true
+    }
+
     fn anvil_click(&mut self, pos: IVec3, right_button: bool) {
-        let layout = anvil_layout(self.aspect());
-        let Some(hit) = anvil_hit_test(&layout, self.mouse_ndc) else { return };
+        let (layout,_) = self.anvil_layout_for();
+        self.anvil_click_at(pos,&layout,right_button);
+    }
+
+    fn anvil_click_at(&mut self, pos: IVec3, layout: &crate::hud::AnvilLayout, right_button: bool) {
+        let Some(hit) = anvil_hit_test(layout, self.mouse_ndc) else { return };
         match hit {
             AnvilHit::Inventory(slot) => {
                 let cursor = self.cursor_stack.take();
@@ -6442,7 +6471,9 @@ impl App {
             }
             AnvilHit::Left => {
                 let mut state = self.anvils.remove(&pos).unwrap_or_default();
+                let before = state.left;
                 self.loose_slot_click(&mut state.left, right_button, |_| true);
+                if state.left != before { state.rename.clear(); }
                 self.anvils.insert(pos, state);
             }
             AnvilHit::Right => {
@@ -10527,35 +10558,7 @@ impl ApplicationHandler for App {
                                 }
                                 return;
                             }
-                            // Bigorna aberta: digitar renomeia o item.
-                            // Esc/E continuam fechando; o resto vira texto.
-                            if self.anvil_open.is_some()
-                                && !matches!(code, KeyCode::Escape | KeyCode::KeyE)
-                            {
-                                if let Some(pos) = self.anvil_open {
-                                    let state = self.anvils.entry(pos).or_default();
-                                    match code {
-                                        KeyCode::Backspace => {
-                                            state.rename.pop();
-                                        }
-                                        KeyCode::Space => {
-                                            if state.rename.len() < 24
-                                                && !state.rename.is_empty()
-                                            {
-                                                state.rename.push(' ');
-                                            }
-                                        }
-                                        _ => {
-                                            if let Some(ch) = key_char(code) {
-                                                if state.rename.len() < 24 {
-                                                    state.rename.push(ch);
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                                return;
-                            }
+                            if self.anvil_key(code,event.text.as_deref()) { return; }
                             match code {
                                 KeyCode::Escape | KeyCode::KeyE if self.close_ui_key(code) => {}
                                 KeyCode::Escape => {
@@ -11123,29 +11126,27 @@ impl ApplicationHandler for App {
                         )
                     } else if self.ui_open && self.anvil_open.is_some() {
                         let pos = self.anvil_open.expect("conferido acima");
-                        let layout = anvil_layout(aspect);
+                        let (layout,pack) = self.anvil_layout_for();
                         let inventory_views: [SlotView; 36] =
                             self.survival.inventory.slots.map(|s| self.slot_view(s));
                         let state = self.anvils.get(&pos).cloned().unwrap_or_default();
                         let preview = state.preview(&self.items);
-                        build_anvil_ui(
-                            aspect,
-                            &layout,
-                            &inventory_views,
-                            self.slot_view(state.left),
-                            self.slot_view(state.right),
-                            self.slot_view(preview.map(|p| p.output)),
-                            &state.rename,
-                            preview.map(|p| p.level_cost),
-                            preview
-                                .map(|p| {
-                                    p.level_cost > ANVIL_MAX_COST
-                                        && !self.survival.mode.is_creative()
-                                })
-                                .unwrap_or(false),
-                            self.cursor_stack.map(|s| self.slot_view(Some(s))),
-                            self.mouse_ndc,
-                        )
+                        let creative = self.survival.mode.is_creative();
+                        let cost = preview.map(|p| p.level_cost);
+                        let too_expensive = !creative && cost.is_some_and(|n| n > ANVIL_MAX_COST);
+                        let affordable = creative || cost.is_some_and(|n|
+                            !too_expensive && self.survival.experience.level >= n);
+                        let [left,right,output] = [state.left,state.right,preview.map(|p| p.output)]
+                            .map(|stack| self.slot_view(stack));
+                        let cursor = self.cursor_stack.map(|s| self.slot_view(Some(s)));
+                        pack.and_then(|pack| crate::hud::build_java_anvil_ui(
+                            aspect,&layout,&inventory_views,left,right,
+                            if too_expensive { SlotView::default() } else { output },
+                            &state.rename,cost,too_expensive,affordable,cursor,self.mouse_ndc,pack,
+                        )).unwrap_or_else(|| build_anvil_ui(
+                            aspect,&layout,&inventory_views,left,right,output,&state.rename,
+                            cost,too_expensive,cursor,self.mouse_ndc,
+                        ))
                     } else if self.ui_open && self.terminal_open.is_some() {
                         let pos = self.terminal_open.expect("conferido acima");
                         let layout = terminal_layout(aspect);
@@ -14617,6 +14618,38 @@ mod tests_livro_inventario {
         assert!(app.recipe_book.search.is_empty());
         assert!(app.recipe_book_key(KeyCode::Enter,None));
         assert!(!app.recipe_book_key(KeyCode::KeyE,Some("e")));
+    }
+
+    #[test]
+    fn bigorna_java_clique_e_nome_nao_fecham_com_a_letra_e() {
+        use crate::item::ITEM_IRON_SWORD;
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.screen=ShellScreen::Playing;
+        app.survival.mode=crate::survival::GameMode::Survival;
+        app.survival.experience.add(7);
+        let pos=IVec3::new(0,120,0);
+        app.world.set_block_quiet(pos,crate::block::ANVIL);
+        app.survival.use_counter=1; // sem desgaste nessa tentativa
+        let layout=crate::hud::java_anvil_layout(1280,720);
+        app.open_anvil(pos);
+        assert!(!app.anvil_key(KeyCode::KeyE,Some("e")));
+        app.cursor_stack=Some(ItemStack::new(&app.items,ITEM_IRON_SWORD,1));
+        app.mouse_ndc=center(layout.left);
+        app.anvil_click_at(pos,&layout,false);
+        assert!(app.cursor_stack.is_none());
+        assert!(app.anvil_key(KeyCode::KeyE,Some("E")));
+        assert!(app.anvil_key(KeyCode::KeyL,Some("lo")));
+        assert!(app.anvil_key(KeyCode::Backspace,None));
+        assert!(app.anvil_key(KeyCode::KeyO,Some("o")));
+        assert!(!app.anvil_key(KeyCode::Escape,None));
+        assert!(app.ui_open);
+        app.mouse_ndc=center(layout.output);
+        app.anvil_click_at(pos,&layout,false);
+        let stack=app.cursor_stack.unwrap();
+        assert_eq!(stack.name.unwrap().as_str(),"Elo");
+        assert_eq!(app.survival.experience.level,0);
+        assert!(app.anvils[&pos].left.is_none());
+        assert!(app.anvils[&pos].rename.is_empty());
     }
 
     #[test]

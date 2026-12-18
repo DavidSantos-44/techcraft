@@ -2003,6 +2003,9 @@ pub struct HudSprites {
     pub recipe_book_filters: [Option<HudSpriteMesh>;2],
     pub recipe_toast: Option<HudSpriteMesh>,
     pub furnace_panels: [Option<FurnaceArt>;2],
+    pub anvil_panel: Option<HudSpriteMesh>,
+    pub anvil_name_fields: [Option<HudSpriteMesh>; 2],
+    pub anvil_error: Option<HudSpriteMesh>,
     pub chest_panels: [Option<HudSpriteMesh>;2],
     pub inventory_font: HashMap<char, HudSpriteMesh>,
     pub equipment_placeholders: [Option<HudSpriteMesh>; 5],
@@ -2281,6 +2284,16 @@ fn load_hud_sprites(source: &Source, warnings: &mut Vec<String>) -> HudSprites {
         recipe_toast: sprite("gui/sprites/toast/recipe",warnings)
             .map(|image|HudSpriteMesh::bake(&image.scaled_nearest(160,32))),
         furnace_panels: ["furnace","smoker"].map(|kind|furnace_art(source,kind)),
+        anvil_panel: sprite("gui/container/anvil", warnings)
+            .filter(|image| image.width >= 256 && image.width == image.height)
+            .map(|image| image.crop_frac([0., 0., 176./256., 166./256.]))
+            .map(|panel| HudSpriteMesh::bake(&panel.scaled_nearest(176, 166)))
+            .filter(|panel| !panel.rects.is_empty()),
+        anvil_name_fields: ["text_field_disabled", "text_field"].map(|name|
+            sprite(&format!("gui/sprites/container/anvil/{name}"), warnings)
+                .map(|image| HudSpriteMesh::bake(&image.scaled_nearest(110, 16)))),
+        anvil_error: sprite("gui/sprites/container/anvil/error", warnings)
+            .map(|image| HudSpriteMesh::bake(&image.scaled_nearest(28, 21))),
         chest_panels: chest_panels(source),
         inventory_font: load_inventory_font(source),
         equipment_placeholders: ["helmet", "chestplate", "leggings", "boots", "shield"]

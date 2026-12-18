@@ -1567,3 +1567,42 @@ fn tooltip_do_item_cabe_nos_cantos_e_some_ao_arrastar() {
     assert!(!draw(&slots,Some(slots[0])).iter().any(|v|v.color==glyph));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn painel_da_bigorna_usa_arte_local_e_slots_correspondentes() {
+    use jogo_voxel::hud::{anvil_hit_test, build_java_anvil_ui, java_anvil_layout, AnvilHit, SlotView};
+    let dir = temp_dir("bigorna-painel-local");
+    let jar = dir.join("pack.jar");
+    let panel = [94,74,151,255];
+    let field = [84,132,240,255];
+    let error = [240,38,22,255];
+    let entries = [
+        ("assets/minecraft/textures/gui/container/anvil.png",0,solid_png(256,256,panel)),
+        ("assets/minecraft/textures/gui/sprites/container/anvil/text_field.png",0,solid_png(110,16,field)),
+        ("assets/minecraft/textures/gui/sprites/container/anvil/error.png",0,solid_png(28,21,error)),
+    ];
+    std::fs::write(&jar,encode_zip(&entries)).unwrap();
+    let pack = load_from_path(&jar).unwrap();
+    let empty = SlotView::default();
+    let item = SlotView { color: Some([0.7,0.7,0.7,1.]), name:Some("espada de ferro"), ..empty };
+    for (w,h) in [(1280,720),(640,960),(320,200)] {
+        let l = java_anvil_layout(w,h);
+        let center = |r:(f32,f32,f32,f32)| ((r.0+r.2)*0.5,(r.1+r.3)*0.5);
+        for (r,hit) in [(l.left,AnvilHit::Left),(l.right,AnvilHit::Right),(l.output,AnvilHit::Output),
+            (l.inventory[0],AnvilHit::Inventory(0)),(l.inventory[35],AnvilHit::Inventory(35))]
+        {
+            assert_eq!(anvil_hit_test(&l,center(r)),Some(hit));
+            assert!(((r.2-r.0)*w as f32 - (r.3-r.1)*h as f32).abs() < 0.0001);
+        }
+        assert_eq!(anvil_hit_test(&l,center(l.name_field)),None);
+        let ui = |out| build_java_anvil_ui(w as f32/h as f32,&l,&[empty;36],item,
+            empty,out,"Elo",None,false,true,None,(0.99,0.99),&pack).unwrap();
+        let colors = |c:[u8;4]| c.map(|v|f32::from(v)/255.);
+        let invalid = ui(empty);
+        assert!(invalid.iter().any(|v|v.color==colors(panel)));
+        assert!(invalid.iter().any(|v|v.color==colors(field)));
+        assert!(invalid.iter().any(|v|v.color==colors(error)));
+        assert!(!ui(item).iter().any(|v|v.color==colors(error)));
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
