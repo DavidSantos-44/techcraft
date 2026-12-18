@@ -23,6 +23,111 @@ pub struct Foundation {
 /// chegada/retorno do gateway. Não força apoio através do vazio.
 pub fn find_foundation(seed: u64, island: usize, dims: [i32; 2]) -> Option<Foundation> {
     let [sx, sz] = dims;
+    if !(1..=16).contains(&sx) || !(1..=16).contains(&sz) { return None; }
+    let (cx,cz,top,radius)=*outer_islands(seed).get(island)?;
+    let gateway=EndGatewayPair::for_seed(seed);
+    let margin=radius+3;
+    let (x0,z0)=(cx-margin,cz-margin);
+    let span=2*margin+1;
+    if sx>span || sz>span { return None; }
+    // Todas as origens candidatas sobrepõem as mesmas colunas. Calcula
+    // terreno uma vez e só aloca os preenchimentos da origem vencedora.
+    let mut heights=Vec::with_capacity((span*span) as usize);
+    for z in z0..z0+span {
+        for x in x0..x0+span {
+            heights.push(final_island_column(seed,x,z,cx,cz,top,radius).map(|(y,_)|y));
+        }
+    }
+    let height=|x,z| heights[((z-z0)*span+x-x0) as usize];
+    let mut best=None;
+    for z in z0..=z0+span-sz {
+        'candidate: for x in x0..=x0+span-sx {
+            let near=|nx,nz,pad| (x-pad..x+sx+pad).contains(&nx) && (z-pad..z+sz+pad).contains(&nz);
+            if near(cx,cz,2) || near(gateway.outer.x,gateway.outer.z,3)
+                || near(gateway.outer_landing.x,gateway.outer_landing.z,4)
+            {
+                continue;
+            }
+            let mut min=i32::MAX;
+            let mut max=i32::MIN;
+            let mut sum=0i64;
+            for dz in 0..sz {
+                for dx in 0..sx {
+                    let Some(y)=height(x+dx,z+dz) else { continue 'candidate; };
+                    min=min.min(y);
+                    max=max.max(y);
+                    if max-min>2 { continue 'candidate; }
+                    sum+=i64::from(y);
+                }
+            }
+            let score=(i64::from(sx*sz)*i64::from(max)-sum,
+                (x+sx/2-cx).pow(2)+(z+sz/2-cz).pow(2),z,x);
+            if best.as_ref().is_none_or(|(old,_)|score<*old) {
+                best=Some((score,IVec3::new(x,max+1,z)));
+            }
+        }
+    }
+    let (_,origin)=best?;
+    let mut fills=Vec::new();
+    for dz in 0..sz {
+        for dx in 0..sx {
+            let (x,z)=(origin.x+dx,origin.z+dz);
+            let Some(y)=height(x,z) else { return None; };
+            if y+1<origin.y {
+                fills.push((IVec3::new(x,y+1,z),origin.y));
+            }
+        }
+    }
+    Some(Foundation { origin,fills })
+}
+
+#[cfg(test)]
+mod foundation_regression {
+    use super::*;
+
+    #[test]
+    fn fundacao_em_grade_preserva_origem_e_preenchimentos_inteiros() {
+        for seed in [0,1,42,20261218,u64::MAX] {
+            for island in 0..8 {
+                for dims in [[1,1],[4,7],[10,10],[11,5],[16,16]] {
+                    assert_eq!(find_foundation(seed,island,dims),find_foundation_reference(seed,island,dims),
+                        "seed {seed}, ilha {island}, dimensões {dims:?}");
+                }
+            }
+        }
+        assert!(find_foundation(0,8,[10,10]).is_none());
+        assert!(find_foundation(0,0,[0,10]).is_none());
+    }
+
+    #[test]
+    #[ignore = "medição de CPU, não depende do renderizador"]
+    fn mede_fundacao_em_grade_sem_alterar_pegada() {
+        let sample=|fast| {
+            let start=std::time::Instant::now();
+            for seed in 17..=48 {
+                for island in 0..8 {
+                    let r=if fast { find_foundation(seed,island,[10,10]) }
+                        else { find_foundation_reference(seed,island,[10,10]) };
+                    std::hint::black_box(r);
+                }
+            }
+            start.elapsed().as_secs_f64()*1000.
+        };
+        let mut old=Vec::new();
+        let mut new=Vec::new();
+        for i in 0..7 {
+            if i%2==0 { old.push(sample(false)); new.push(sample(true)); }
+            else { new.push(sample(true)); old.push(sample(false)); }
+        }
+        old.sort_by(f64::total_cmp);
+        new.sort_by(f64::total_cmp);
+        eprintln!("256 fundações, mediana de 7 amostras sem GPU: origem {:.3} ms, grade {:.3} ms",old[3],new[3]);
+    }
+}
+
+#[cfg(test)]
+fn find_foundation_reference(seed: u64, island: usize, dims: [i32; 2]) -> Option<Foundation> {
+    let [sx, sz] = dims;
     if !(1..=16).contains(&sx) || !(1..=16).contains(&sz) {
         return None;
     }
@@ -61,6 +166,7 @@ pub fn find_foundation(seed: u64, island: usize, dims: [i32; 2]) -> Option<Found
     best.map(|(_, f)| f)
 }
 
+#[cfg(test)]
 fn probe(
     seed: u64,
     island: (i32, i32, i32, i32),
