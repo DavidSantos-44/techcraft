@@ -40,6 +40,28 @@ pub fn reset_protected_fall(fall_peak_y: &mut f32, landed_or_current_y: f32, pro
     }
 }
 
+/// Perfil de medição, sem constantes presumidas do Java. Só o QA
+/// fornece valores. Desde que não haja perfil, o jogo mantém o update
+/// e os números anteriores.
+#[derive(Clone, Copy, Debug)]
+pub struct DescentProfile {
+    acceleration: f32,
+    terminal: f32,
+}
+
+impl DescentProfile {
+    pub fn new(acceleration: f32, terminal: f32) -> Option<Self> {
+        (acceleration.is_finite() && terminal.is_finite()
+            && acceleration > 0. && acceleration < -crate::physics::GRAVITY
+            && terminal > 0. && terminal < 55.)
+            .then_some(Self { acceleration, terminal })
+    }
+
+    pub(crate) fn step(self, vy: f32, dt: f32) -> f32 {
+        (vy - self.acceleration * dt).max(-self.terminal)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -89,4 +111,55 @@ mod tests {
         reset_protected_fall(&mut peak, f32::NAN, true);
         assert_eq!(peak, 42.);
     }
+    #[test]
+    fn fisica_headless_com_perfil_injetado_nao_inverte_subida_ou_voo() {
+        use crate::{block::STONE, math::{IVec3, Vec3}, physics::Player, world::World};
+
+        assert!(DescentProfile::new(f32::NAN, 2.).is_none());
+        assert!(DescentProfile::new(1., 0.).is_none());
+        assert!(DescentProfile::new(-crate::physics::GRAVITY, 4.).is_none());
+        // Valores de teste, não calibração do Minecraft.
+        let profile = DescentProfile::new(1.9, 4.).unwrap();
+        let mut world = World::new(18);
+        let floor = 215;
+        for x in -2..=2 {
+            for z in -2..=2 {
+                world.set_block_quiet(IVec3::new(x, floor, z), STONE);
+            }
+        }
+        let spawn = Vec3::new(0.5, floor as f32 + 15., 0.5);
+        let mut original = Player::new(spawn);
+        let mut slowed = Player::new(spawn);
+        let mut seen_original_landing = false;
+        let mut peak = spawn.y;
+        for _ in 0..40 {
+            original.update(&world, Vec3::ZERO, false, false, 0.05);
+            slowed.update_with_fall_profile(&world, Vec3::ZERO, false, false, 0.05, Some(profile));
+            reset_protected_fall(&mut peak, slowed.pos.y, true);
+            seen_original_landing |= original.on_ground;
+        }
+        assert!(seen_original_landing);
+        assert!(slowed.pos.y > original.pos.y + 2.);
+        for _ in 0..200 {
+            if slowed.on_ground { break; }
+            slowed.update_with_fall_profile(&world, Vec3::ZERO, false, false, 0.05, Some(profile));
+            reset_protected_fall(&mut peak, slowed.pos.y, true);
+        }
+        assert!(slowed.on_ground);
+        assert_eq!(crate::survival::fall_damage(peak - slowed.pos.y), 0.);
+
+        for (flying, vy) in [(true,-5.), (false,6.)] {
+            let mut a = Player::new(spawn);
+            a.flying = flying;
+            a.vel.y = vy;
+            let mut b = Player::new(spawn);
+            b.flying = flying;
+            b.vel.y = vy;
+            a.update(&world, Vec3::ZERO, false, false, 0.05);
+            b.update_with_fall_profile(&world, Vec3::ZERO, false, false, 0.05, Some(profile));
+            assert_eq!(a.pos, b.pos);
+            assert_eq!(a.vel, b.vel);
+        }
+    }
+
 }

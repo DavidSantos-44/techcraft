@@ -216,6 +216,15 @@ impl Player {
     pub fn update_with_jump_event(
         &mut self, world: &World, wish: Vec3, jump: bool, down: bool, dt: f32,
     ) -> bool {
+        self.update_with_fall_profile(world, wish, jump, down, dt, None)
+    }
+
+    /// A bancada pode passar um perfil medido; o jogo normal não ativa
+    /// queda lenta por este caminho até a alquimia e os saves suportarem.
+    pub fn update_with_fall_profile(
+        &mut self, world: &World, wish: Vec3, jump: bool, down: bool, dt: f32,
+        profile: Option<crate::slow_fall::DescentProfile>,
+    ) -> bool {
         let mut ground_jump = false;
         let dt = dt.min(0.05); // trava de segurança contra travada longa
         let body = self.fluid_at(world, 0.4);
@@ -324,8 +333,12 @@ impl Player {
         } else if self.levitation_speed > 0.0 {
             self.vel.y += (self.levitation_speed - self.vel.y) * (1.0 - 0.8_f32.powf(dt * 20.0));
         } else {
-            self.vel.y += GRAVITY * dt;
-            self.vel.y = self.vel.y.max(-55.0); // velocidade terminal
+            if let Some(profile) = profile.filter(|_| !self.on_ground && self.vel.y <= 0.) {
+                self.vel.y = profile.step(self.vel.y, dt);
+            } else {
+                self.vel.y += GRAVITY * dt;
+                self.vel.y = self.vel.y.max(-55.0); // velocidade terminal
+            }
             if jump && self.on_ground {
                 self.vel.y = JUMP_SPEED + self.jump_bonus;
                 self.on_ground = false;
