@@ -3283,6 +3283,22 @@ impl App {
         }
         self.notify_falling(below);
         self.prune_ladder_support(below);
+        for delta in [IVec3::new(0,1,0),IVec3::new(0,0,-1),IVec3::new(0,0,1),
+            IVec3::new(1,0,0),IVec3::new(-1,0,0)] {
+            let at=below+delta;
+            if crate::block::dragon_head_support(at,self.world.get_block(at))==Some(below)
+                && !self.world.is_solid(below)
+            {
+                self.world.set_block(at,crate::block::AIR);
+                self.queue_affected(at);
+                self.redstone.notify(at);
+                self.fluids.notify(at);
+                if self.survival.mode==GameMode::Survival {
+                    let stack=ItemStack::new(&self.items,crate::item::ITEM_DRAGON_HEAD,1);
+                    self.drops.push(DroppedItem::from_block(stack,at));
+                }
+            }
+        }
         if let Some(door) = crate::building::prune_door_at_support(&mut self.world, below) {
             for removed in std::iter::once(door.lower).chain(door.upper) {
                 self.queue_affected(removed);
@@ -4951,6 +4967,15 @@ impl App {
                     crate::block::repeater_block(facing, 1, false)
                 } else if let Some((lit,_))=crate::pumpkin::face(block) {
                     crate::pumpkin::block_for_face(lit,crate::pumpkin::placement_face(dir))
+                } else if block == crate::block::DRAGON_HEAD {
+                    let n=hit.normal;
+                    if n.y < 0 { return; }
+                    let face=if n.y == 0 {
+                        if n.z < 0 {0} else if n.z > 0 {1} else if n.x > 0 {2} else {3}
+                    } else { facing ^ 1 };
+                    let id=crate::block::dragon_head_block(n.y==0,face);
+                    if !crate::block::dragon_head_support(pos,id).is_some_and(|p|self.world.is_solid(p)) { return; }
+                    id
                 } else if block == crate::block::LANTERN {
                     lantern_placement(hit.normal.y)
                 } else {
@@ -15459,5 +15484,54 @@ mod dot_ovo_dragao_interacao_app {
         assert!(eggs(&app).is_empty());
         assert_eq!(app.drops.len(),1);
         assert_eq!(app.drops[0].stack,ItemStack::new(&app.items,ITEM_DRAGON_EGG,1));
+    }
+}
+
+#[cfg(test)]
+mod dragon_trophy_app_tests {
+    use super::*;
+    use crate::block::{AIR,STONE,dragon_head_block,dragon_head_support};
+    use crate::item::ITEM_DRAGON_HEAD;
+
+    #[test]
+    fn trofeu_quebra_uma_vez_e_persiste_com_apoio_e_inventario() {
+        let mut app=App::build(AudioEngine::silent_for_test);
+        let at=IVec3::new(4,210,5);
+        let wall=dragon_head_block(true,1);
+        let support=dragon_head_support(at,wall).unwrap();
+        for x in 3..=6 { for z in 3..=8 { app.world.set_block_quiet(IVec3::new(x,209,z),STONE); } }
+        app.world.set_block_quiet(support,STONE);
+        app.world.set_block_quiet(at,wall);
+        app.world.set_block_quiet(at+IVec3::new(0,1,0),AIR);
+        let initial=save::world_to_bytes(&app.world);
+        assert_eq!(save::save_version_of(&initial),Some(save::SAVE_VERSION_DRAGON_TROPHY));
+        let mut app2=save::game_from_bytes(&initial).unwrap();
+        assert_eq!(app2.world.get_block(at),wall);
+        std::mem::swap(&mut app.world,&mut app2.world);
+        app.survival.mode=GameMode::Survival;
+        app.player.pos=Vec3::new(4.5,210.,7.5);
+        app.player.yaw=0.;
+        app.player.pitch=-0.42;
+        app.grabbed=true;
+        app.mouse_left=true;
+        for _ in 0..36 {
+            app.break_tick(0.05);
+            if app.world.get_block(at)==AIR { break; }
+        }
+        assert_eq!(app.world.get_block(at),AIR);
+        assert_eq!(app.world.get_block(support),STONE);
+        assert_eq!(app.drops.len(),1);
+        assert_eq!(app.drops[0].stack.item,ITEM_DRAGON_HEAD);
+        app.pop_unsupported(support);
+        assert_eq!(app.drops.len(),1);
+        let trophy=app.drops.pop().unwrap().stack;
+        assert!(app.survival.inventory.add(trophy,&app.items).is_none());
+        let snap=save::PlayerSave::new(app.player.pos,0.,0.,app.player.pos,app.survival.clone());
+        let bytes=save::game_to_bytes(&app.world,Some(&snap),&HashMap::new());
+        let loaded=save::game_from_bytes(&bytes).unwrap();
+        assert_eq!(loaded.versao,save::SAVE_VERSION_DRAGON_TROPHY);
+        assert_eq!(loaded.player.unwrap().survival.inventory.count_item(ITEM_DRAGON_HEAD),1);
+        assert_eq!(loaded.world.get_block(at),AIR);
+        assert_eq!(save::save_version_of(&save::world_to_bytes(&loaded.world)),Some(save::SAVE_VERSION));
     }
 }

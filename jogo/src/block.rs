@@ -430,6 +430,8 @@ pub const MAGENTA_GLASS: BlockId = BlockId(564);
 pub const SHULKER_BOX_QA: BlockId = BlockId(565);
 pub const ENDER_CHEST: BlockId = BlockId(566);
 pub const ENDER_CHEST_LAST: BlockId = BlockId(569);
+pub const DRAGON_HEAD: BlockId = BlockId(570);
+pub const DRAGON_HEAD_LAST: BlockId = BlockId(577);
 
 pub fn door_powered(id: BlockId) -> bool {
     (POWERED_DOOR_FIRST.0..=POWERED_DOOR_LAST.0).contains(&id.0)
@@ -476,6 +478,21 @@ pub const PUMPKIN: BlockId = BlockId(321);
 pub const CARVED_PUMPKIN_FIRST: BlockId = BlockId(322);
 pub const JACK_O_LANTERN_FIRST: BlockId = BlockId(326);
 pub const JACK_O_LANTERN_LAST: BlockId = BlockId(329);
+/// Norte, sul, leste, oeste, primeiro no piso e depois na parede.
+pub fn dragon_head_pose(id: BlockId) -> Option<(bool, u8)> {
+    let i=id.0.checked_sub(DRAGON_HEAD.0)?;
+    (i < 8).then_some((i >= 4, (i % 4) as u8))
+}
+pub fn dragon_head_block(wall: bool, facing: u8) -> BlockId {
+    BlockId(DRAGON_HEAD.0 + 4 * u16::from(wall) + u16::from(facing % 4))
+}
+pub fn dragon_head_support(pos: crate::math::IVec3, id: BlockId) -> Option<crate::math::IVec3> {
+    use crate::math::IVec3;
+    let (wall, facing)=dragon_head_pose(id)?;
+    let (dx,dz)=facing_offset(facing);
+    Some(pos + if wall { IVec3::new(-dx,0,-dz) } else { IVec3::new(0,-1,0) })
+}
+
 pub fn is_ender_chest(id: BlockId) -> bool {
     (ENDER_CHEST.0..=ENDER_CHEST_LAST.0).contains(&id.0)
 }
@@ -1203,6 +1220,18 @@ pub fn shape_boxes(id: BlockId) -> Vec<([f32; 3], [f32; 3])> {
         // Crânio menor que o bloco, apoiado na base.
         return vec![([0.25, 0.0, 0.25], [0.75, 0.5, 0.75])];
     }
+    if let Some((wall,facing))=dragon_head_pose(id) {
+        let (lo,hi) = if wall {
+            match facing {
+                0 => ([0.20,0.12,0.28],[0.80,0.87,1.0]),
+                1 => ([0.20,0.12,0.0],[0.80,0.87,0.72]),
+                2 => ([0.0,0.12,0.20],[0.72,0.87,0.80]),
+                _ => ([0.28,0.12,0.20],[1.0,0.87,0.80]),
+            }
+        } else if facing <= 1 { ([0.20,0.,0.14],[0.80,0.75,0.86]) }
+          else { ([0.14,0.,0.20],[0.86,0.75,0.80]) };
+        return vec![(lo,hi)];
+    }
     if is_ender_chest(id) {
         return vec![([0.0625, 0., 0.0625], [0.9375, 0.875, 0.9375])];
     }
@@ -1626,6 +1655,7 @@ pub fn is_full_cube(id: BlockId) -> bool {
         | 515..=516 // lajes purpur
         | 518..=563 // escadas purpur e varas do End
         | 566..=569 // orientações do baú do Ender
+        | 570..=577 // cabeça no piso ou na parede
         | 330..=361 // repetidor
         | 362..=489 // comparador
         | 214..=227 // grama alta, flor, culturas
@@ -2892,7 +2922,11 @@ impl BlockRegistry {
                 emission: 7, ..custom("baú do Ender", [0.17, 0.25, 0.24], tex::TILE_OBSIDIAN, true)
             }.hardness(22.5).tool(ToolKind::Pickaxe, 0));
         }
-        debug_assert_eq!(r.defs.len(), ENDER_CHEST_LAST.0 as usize + 1);
+        for _ in DRAGON_HEAD.0..=DRAGON_HEAD_LAST.0 {
+            add(custom("cabeça de dragão",[0.23,0.16,0.28],tex::TILE_DRAGON_FACE,true)
+                .hardness(1.0).drop(it::ITEM_DRAGON_HEAD,1,1));
+        }
+        debug_assert_eq!(r.defs.len(), DRAGON_HEAD_LAST.0 as usize + 1);
         r
     }
 

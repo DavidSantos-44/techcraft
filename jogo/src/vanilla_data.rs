@@ -455,6 +455,7 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("bigorna", &["block.minecraft.anvil"]),
     ("obsidiana", &["block.minecraft.obsidian"]),
     ("baú do Ender", &["block.minecraft.ender_chest"]),
+    ("cabeça de dragão", &["block.minecraft.dragon_head", "block.minecraft.dragon_wall_head"]),
     ("cana-de-acucar", &["block.minecraft.sugar_cane"]),
     ("bloco de ferro", &["block.minecraft.iron_block"]),
     ("minerio de carvao", &["block.minecraft.coal_ore"]),

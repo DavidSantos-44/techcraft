@@ -1500,35 +1500,12 @@ fn dragon_segment(cx: f32, cy: f32, cz: f32, size: f32, yaw: f32, pitch: f32) ->
         .rotated(Vec3::new(cx * PX, cy * PX, cz * PX), pitch, yaw, 0.0)
 }
 
-/// Modelo do dragão do vazio: corpo segmentado (pescoço de 5
-/// segmentos, cauda de 8 afinando e ondulando), cabeça com
-/// mandíbula que abre, asas membranosas de dois segmentos batendo
-/// no pivô do ombro e pernas recolhidas. `time` em segundos (o
-/// mesmo relógio do bater de asas anterior, 5,2 rad/s).
-/// Escala 0,75 das medidas clássicas: envergadura ~11 blocos e
-/// comprimento ~10, como o modelo anterior (a hitbox ±3/±1,6
-/// continua cobrindo corpo e base do pescoço).
-pub fn dragon_parts(time: f32) -> Vec<MobPart> {
-    let t = if time.is_finite() { time } else { 0.0 };
-    let mut parts = Vec::with_capacity(40);
-    // Corpo 24×24×64.
-    parts.push(
-        MobPart::bx(0.0, -12.0, 0.0, 24.0, 24.0, 64.0, tex::TILE_DRAGON, tex::TILE_DRAGON)
-            .sheet(EntitySheet::Dragon, [0.0, 0.0], [24.0, 24.0, 64.0], false, C_DRAGON, Feature::None),
-    );
-    // Pescoço: 5 segmentos subindo até a cabeça, balanço suave.
-    let neck_bob = (t * 2.6).sin() * 0.05;
-    for i in 0..5 {
-        let f = i as f32;
-        let cz = -37.0 - f * 9.5;
-        let cy = 3.0 + f * 2.6 + (t * 2.6 - f * 0.5).sin() * 0.8;
-        parts.push(dragon_segment(0.0, cy, cz, 12.0 - f * 0.4, 0.0, neck_bob));
-    }
+fn dragon_head_parts(time: Option<f32>) -> Vec<MobPart> {
     // Cabeça 12×5×16 + mandíbula 12×4×16 abrindo no pivô traseiro,
     // chifres e narinas. Grupo gira junto no fim do pescoço.
-    let head_pitch = (t * 2.6).sin() * 0.08;
+    let head_pitch = time.map_or(0.0, |t| (t * 2.6).sin() * 0.08);
     let head_pivot = Vec3::new(0.0, 13.0 * PX, -78.0 * PX);
-    let jaw_open = -(0.10 + 0.10 * (t * 1.7).sin().max(0.0));
+    let jaw_open = time.map_or(0.0, |t| -(0.10 + 0.10 * (t * 1.7).sin().max(0.0)));
     let mut head = vec![
         MobPart::bx(0.0, 11.0, -86.0, 12.0, 5.0, 16.0, tex::TILE_DRAGON, tex::TILE_DRAGON_FACE)
             .sheet(
@@ -1562,16 +1539,56 @@ pub fn dragon_parts(time: f32) -> Vec<MobPart> {
                 .sheet(EntitySheet::Dragon, [196.0, 0.0], [12.0, 12.0, 12.0], false, C_DRAGON, Feature::None),
         );
     }
-    for part in head {
+    for part in &mut head {
         let (pitch, yaw, roll) = (part.pitch, part.yaw, part.roll);
         // Mandíbula/chifres já têm rotação própria: soma o balanço
         // da cabeça só nas peças sem rotação (crânio/narinas).
         if pitch == 0.0 && yaw == 0.0 && roll == 0.0 {
-            parts.push(part.rotated(head_pivot, head_pitch, 0.0, 0.0));
-        } else {
-            parts.push(part);
+            *part = part.rotated(head_pivot, head_pitch, 0.0, 0.0);
         }
     }
+    head
+}
+
+/// As seis caixas da cabeça, no tamanho de troféu, com a mandíbula em repouso.
+pub fn dragon_trophy_parts(wall: bool) -> Vec<MobPart> {
+    let mut head=dragon_head_parts(None);
+    let origin=Vec3::new(0.0,7.0*PX,-86.0*PX);
+    let offset=if wall { Vec3::new(0.0,0.12,0.17) } else { Vec3::ZERO };
+    let local=|p:Vec3| (p-origin)*0.65+offset;
+    for p in &mut head {
+        p.min=local(p.min);
+        p.max=local(p.max);
+        p.pivot=local(p.pivot);
+    }
+    head
+}
+
+/// Modelo do dragão do vazio: corpo segmentado (pescoço de 5
+/// segmentos, cauda de 8 afinando e ondulando), cabeça com
+/// mandíbula que abre, asas membranosas de dois segmentos batendo
+/// no pivô do ombro e pernas recolhidas. `time` em segundos (o
+/// mesmo relógio do bater de asas anterior, 5,2 rad/s).
+/// Escala 0,75 das medidas clássicas: envergadura ~11 blocos e
+/// comprimento ~10, como o modelo anterior (a hitbox ±3/±1,6
+/// continua cobrindo corpo e base do pescoço).
+pub fn dragon_parts(time: f32) -> Vec<MobPart> {
+    let t = if time.is_finite() { time } else { 0.0 };
+    let mut parts = Vec::with_capacity(40);
+    // Corpo 24×24×64.
+    parts.push(
+        MobPart::bx(0.0, -12.0, 0.0, 24.0, 24.0, 64.0, tex::TILE_DRAGON, tex::TILE_DRAGON)
+            .sheet(EntitySheet::Dragon, [0.0, 0.0], [24.0, 24.0, 64.0], false, C_DRAGON, Feature::None),
+    );
+    // Pescoço: 5 segmentos subindo até a cabeça, balanço suave.
+    let neck_bob = (t * 2.6).sin() * 0.05;
+    for i in 0..5 {
+        let f = i as f32;
+        let cz = -37.0 - f * 9.5;
+        let cy = 3.0 + f * 2.6 + (t * 2.6 - f * 0.5).sin() * 0.8;
+        parts.push(dragon_segment(0.0, cy, cz, 12.0 - f * 0.4, 0.0, neck_bob));
+    }
+    parts.extend(dragon_head_parts(Some(t)));
     // Cauda: 8 segmentos afinando, onda lateral crescente.
     for i in 0..8 {
         let f = i as f32;

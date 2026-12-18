@@ -212,9 +212,12 @@ pub const SAVE_VERSION_SHULKER: u32 = 32;
 pub const SAVE_VERSION_HORSE_ARMOR: u32 = 33;
 pub const SAVE_VERSION_DISCOVERY: u32 = 34;
 pub const SAVE_VERSION_ENDER_STORAGE: u32 = 38;
+pub const SAVE_VERSION_DRAGON_TROPHY: u32 = 39;
+const DRAGON_TROPHY_FOOTER: &[u8; 4] = b"HED1";
 const ENDER_STORAGE_FOOTER: &[u8; 4] = b"END1";
 fn supported_save_version(version: u32) -> bool {
-    (1..=SAVE_VERSION_DISCOVERY).contains(&version) || version == SAVE_VERSION_ENDER_STORAGE
+    (1..=SAVE_VERSION_DISCOVERY).contains(&version)
+        || matches!(version, SAVE_VERSION_ENDER_STORAGE | SAVE_VERSION_DRAGON_TROPHY)
 }
 const DISCOVERY_FOOTER: &[u8;4] = b"RCP1";
 use crate::vanilla_data::recipe_discovery::DiscoverySave;
@@ -224,6 +227,7 @@ const SAVE_FEATURE_SMOKER: u8 = 4;
 const SAVE_FEATURE_STONE_PLATE: u8 = 8;
 const SAVE_FEATURE_POWERED_DOOR: u8 = 16;
 const SAVE_FEATURE_ENDER_CHEST: u8 = 32;
+const SAVE_FEATURE_DRAGON_TROPHY: u8 = 64;
 
 /// Altura do mundo até a v15 (y interno 0..127).
 pub const LEGACY_WORLD_HEIGHT: i32 = crate::chunk::LEGACY_WORLD_HEIGHT;
@@ -834,6 +838,15 @@ fn game_to_bytes_body(
         out.extend_from_slice(&inner_version);
         out.extend_from_slice(ENDER_STORAGE_FOOTER);
         out[4..8].copy_from_slice(&SAVE_VERSION_ENDER_STORAGE.to_le_bytes());
+    }
+    let head = crate::item::ITEM_DRAGON_HEAD;
+    if chunk_features & SAVE_FEATURE_DRAGON_TROPHY != 0 || has_vanilla_item(head)
+        || ender_storage.is_some_and(|c|c.slots.iter().any(|&stack|saved_item_matches(stack,head)))
+    {
+        let inner_version: [u8; 4] = out[4..8].try_into().unwrap();
+        out.extend_from_slice(&inner_version);
+        out.extend_from_slice(DRAGON_TROPHY_FOOTER);
+        out[4..8].copy_from_slice(&SAVE_VERSION_DRAGON_TROPHY.to_le_bytes());
     }
     let crc = crc32(&out);
     out.extend_from_slice(&crc.to_le_bytes());
@@ -1476,6 +1489,7 @@ fn save_feature_bits(id:u16)->u8 {
     else if crate::block::is_stone_plate(BlockId(id)) {SAVE_FEATURE_STONE_PLATE}
     else if crate::block::door_powered(BlockId(id)) {SAVE_FEATURE_POWERED_DOOR}
     else if crate::block::is_ender_chest(BlockId(id)) {SAVE_FEATURE_ENDER_CHEST}
+    else if crate::block::dragon_head_pose(BlockId(id)).is_some() {SAVE_FEATURE_DRAGON_TROPHY}
     else {0}
 }
 
@@ -2149,7 +2163,16 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
     if !supported_save_version(actual_version) {
         return Err(SaveError::UnsupportedVersion(actual_version));
     }
-    let (body, inner_version, ender_payload) = if actual_version == SAVE_VERSION_ENDER_STORAGE {
+    let (body, active_version) = if actual_version == SAVE_VERSION_DRAGON_TROPHY {
+        let footer = body.len().checked_sub(8).filter(|&at| at >= 8).ok_or(SaveError::Truncated)?;
+        if &body[footer + 4..] != DRAGON_TROPHY_FOOTER { return Err(SaveError::CorruptChunk); }
+        let inner = u32::from_le_bytes(body[footer..footer+4].try_into().unwrap());
+        if !((SAVE_VERSION..=SAVE_VERSION_DISCOVERY).contains(&inner) || inner == SAVE_VERSION_ENDER_STORAGE) {
+            return Err(SaveError::CorruptChunk);
+        }
+        (&body[..footer], inner)
+    } else { (body,actual_version) };
+    let (body, inner_version, ender_payload) = if active_version == SAVE_VERSION_ENDER_STORAGE {
         let footer = body.len().checked_sub(12).filter(|&at| at >= 8).ok_or(SaveError::Truncated)?;
         if &body[footer + 8..] != ENDER_STORAGE_FOOTER {
             return Err(SaveError::CorruptChunk);
@@ -2165,7 +2188,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         let start = footer.checked_sub(size).filter(|&at| at >= 8).ok_or(SaveError::Truncated)?;
         (&body[..start], base, Some(&body[start..footer]))
     } else {
-        (body, actual_version, None)
+        (body, active_version, None)
     };
     let (body,version,recipe_discovery)=if inner_version==SAVE_VERSION_DISCOVERY {
         let footer=body.len().checked_sub(12).ok_or(SaveError::Truncated)?;
@@ -2471,7 +2494,8 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         if !present { return Err(SaveError::CorruptChunk); }
     }
     if (inner_version == SAVE_VERSION_DISCOVERY && player.is_none())
-        || ((inner_version == SAVE_VERSION_DISCOVERY || ender_payload.is_some()) && r.at != body.len())
+        || ((inner_version == SAVE_VERSION_DISCOVERY || ender_payload.is_some() || actual_version == SAVE_VERSION_DRAGON_TROPHY) && r.at != body.len())
+        || (actual_version != SAVE_VERSION_DRAGON_TROPHY && chunk_features & SAVE_FEATURE_DRAGON_TROPHY != 0)
         || (ender_payload.is_none() && chunk_features & SAVE_FEATURE_ENDER_CHEST != 0)
     {
         return Err(SaveError::CorruptChunk);

@@ -194,8 +194,8 @@ pub fn resolve(s: &TemplateState) -> Option<State> {
                 [facing(prop("facing")?)? as usize];
             crate::storage::ender_chest_block(face)
         }
-        "minecraft:dragon_wall_head"
-        | "minecraft:magenta_wall_banner" => return Some(State::Pending),
+        "minecraft:dragon_wall_head" => b::dragon_head_block(true, facing(prop("facing")?)?),
+        "minecraft:magenta_wall_banner" => return Some(State::Pending),
         _ => return None,
     }))
 }
@@ -429,6 +429,21 @@ mod tests {
         );
         assert_eq!(defs.get(BlockId(b::END_ROD.0 + 4)).emission, 14);
         assert!(!defs.get(b::MAGENTA_GLASS).opaque);
+    }
+
+    #[test]
+    fn cabeca_da_proa_preserva_direcao_ao_girar_molde() {
+        let template = Template {
+            size:[2,2,2], palette:vec![state("dragon_wall_head",&[("facing","north")])],
+            cells:vec![TemplateCell {pos:[0,1,1],state:0,marker:None}],entities:vec![],
+        };
+        let turned=template.rotated_clockwise();
+        let piece=BakedPiece::compile(&turned).unwrap();
+        assert!(piece.pending.is_empty() && piece.markers.is_empty());
+        let mut chunk=Chunk::new(ChunkPos::new(0,0));
+        assert_eq!(piece.stamp_chunk(&mut chunk,IVec3::new(4,170,5),false),1);
+        assert_eq!(b::dragon_head_pose(chunk.get(4,171,5)),Some((true,2)));
+        assert!(resolve(&state("dragon_wall_head", &[("facing","up")])).is_none());
     }
 
     #[test]
