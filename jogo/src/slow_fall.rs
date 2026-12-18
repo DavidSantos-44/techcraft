@@ -30,6 +30,38 @@ pub fn plan_base_brew(bottle: ItemId, reagent: ItemId) -> Option<BrewPlan> {
     Some(BrewPlan { output: BASE_DRINK_ID, membranes: 1 })
 }
 
+/// Executa somente a bancada de QA de um frasco, com o relógio e o
+/// combustível normais do suporte. O resultado fica no estado QA,
+/// nunca como ID experimental numa pilha serializada pelo jogo.
+pub fn tick_qa_brew(
+    stand: &mut crate::alchemy::BrewingStandState,
+    phase: &mut crate::save::slow_fall_profile::Phase,
+    dt: f32,
+) -> bool {
+    use crate::{item::ITEM_BLAZE_POWDER, save::slow_fall_profile::Phase};
+    if *phase != Phase::Ready || !dt.is_finite() || dt <= 0. {
+        return false;
+    }
+    let valid_input = stand.bottles[0].is_some_and(|s| s.count == 1 && s.shulker_box.is_none())
+        && stand.bottles[1..].iter().all(Option::is_none)
+        && stand.ingredient.is_some_and(|s| s.item == ITEM_PHANTOM_MEMBRANE && s.count > 0)
+        && (stand.fuel_charges > 0
+            || stand.fuel.is_some_and(|s| s.item == ITEM_BLAZE_POWDER && s.count > 0));
+    let rule = |b, i| plan_base_brew(b, i).map(|plan| plan.output);
+    if !valid_input {
+        stand.brew_remaining = 0.;
+        stand.brewing_ingredient = None;
+        return false;
+    }
+    if stand.tick_with_rule(dt, rule) {
+        debug_assert_eq!(stand.bottles[0].map(|s| s.item), Some(BASE_DRINK_ID));
+        stand.bottles[0] = None;
+        *phase = Phase::Brewed;
+        return true;
+    }
+    false
+}
+
 /// Atualiza a referência para dano de queda e descarta apenas o trecho
 /// protegido. A altura anterior ao movimento contempla também o tick
 /// em que se toca o chão. O chamador escolhe se havia efeito naquele
@@ -160,6 +192,37 @@ mod tests {
             assert_eq!(a.pos, b.pos);
             assert_eq!(a.vel, b.vel);
         }
+    }
+
+    #[test]
+    fn suporte_qa_consome_uma_membrana_na_conclusao_sem_duplicar_frasco() {
+        use crate::{
+            alchemy::{BrewingStandState, BREWS_PER_BLAZE_POWDER, BREW_SECS},
+            item::{ItemStack, ITEM_BLAZE_POWDER},
+            save::slow_fall_profile::Phase,
+        };
+        let registry = ItemRegistry::new();
+        let mut s = BrewingStandState::new();
+        let awkward = brew_step(ITEM_WATER_BOTTLE, ITEM_NETHER_WART).unwrap();
+        let mut phase = Phase::Ready;
+        s.bottles[0] = Some(ItemStack::new(&registry, awkward, 1));
+        s.ingredient = Some(ItemStack::new(&registry, ITEM_PHANTOM_MEMBRANE, 2));
+        s.fuel = Some(ItemStack::new(&registry, ITEM_BLAZE_POWDER, 1));
+        assert!(!s.can_brew());
+        assert!(!tick_qa_brew(&mut s, &mut phase, f32::NAN));
+        assert!(!tick_qa_brew(&mut s, &mut phase, BREW_SECS - 1.));
+        assert_eq!(s.ingredient.unwrap().count, 2);
+        assert_eq!(s.bottles[0].unwrap().item, awkward);
+        assert_eq!(s.fuel_charges, BREWS_PER_BLAZE_POWDER);
+        assert!(tick_qa_brew(&mut s, &mut phase, 1.));
+        assert_eq!(phase, Phase::Brewed);
+        assert_eq!(s.ingredient.unwrap().count, 1);
+        assert!(s.bottles[0].is_none());
+        assert_eq!(s.fuel_charges, BREWS_PER_BLAZE_POWDER - 1);
+        s.bottles[0] = Some(ItemStack::new(&registry, awkward, 1));
+        let snapshot = s;
+        assert!(!tick_qa_brew(&mut s, &mut phase, BREW_SECS));
+        assert_eq!(s, snapshot);
     }
 
 }

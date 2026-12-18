@@ -713,6 +713,10 @@ impl BrewingStandState {
     /// Dá para preparar agora? Precisa de ingrediente, pelo menos uma
     /// garrafa que transforme e combustível (carga ou pó no slot).
     pub fn can_brew(&self) -> bool {
+        self.can_brew_with(brew_step)
+    }
+
+    fn can_brew_with(&self, step: impl Fn(ItemId, ItemId) -> Option<ItemId>) -> bool {
         let Some(ingredient) = self.ingredient else { return false };
         if self.fuel_charges == 0
             && self.fuel.map(|f| f.item) != Some(ITEM_BLAZE_POWDER)
@@ -722,7 +726,7 @@ impl BrewingStandState {
         self.bottles
             .iter()
             .flatten()
-            .any(|b| b.count == 1 && brew_step(b.item, ingredient.item).is_some())
+            .any(|b| b.count == 1 && step(b.item, ingredient.item).is_some())
     }
 
     fn ingredient_changed(&self) -> bool {
@@ -748,10 +752,16 @@ impl BrewingStandState {
     /// carga só são gastos na conclusão, e só garrafa que transforma
     /// muda — as outras ficam intactas.
     pub fn tick(&mut self, dt: f32) -> bool {
+        self.tick_with_rule(dt, brew_step)
+    }
+
+    pub(crate) fn tick_with_rule(
+        &mut self, dt: f32, step: impl Fn(ItemId, ItemId) -> Option<ItemId> + Copy,
+    ) -> bool {
         if dt <= 0.0 {
             return false;
         }
-        if self.ingredient_changed() || !self.can_brew() {
+        if self.ingredient_changed() || !self.can_brew_with(step) {
             self.brew_remaining = 0.0;
             self.brewing_ingredient = None;
             return false;
@@ -784,7 +794,7 @@ impl BrewingStandState {
                 // Pilha com mais de 1 garrafa nunca transforma: a tela
                 // só aceita 1 por slot e o núcleo não destrói itens.
                 if stack.count == 1 {
-                    if let Some(next) = brew_step(stack.item, ingredient.item) {
+                    if let Some(next) = step(stack.item, ingredient.item) {
                         stack.item = next;
                         stack.count = 1;
                         transformed = true;
