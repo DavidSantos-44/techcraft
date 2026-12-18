@@ -207,6 +207,9 @@ pub struct BakedPiece {
     columns: Vec<Vec<(i32, BlockId)>>,
     pub markers: Vec<(IVec3, String)>,
     pub pending: Vec<(IVec3, TemplateState)>,
+    /// Metadados do molde para o futuro renderizador. Não carimba nem
+    /// distribui a estampa antes de saber resolvê-la.
+    pub banners: Vec<(IVec3, crate::vanilla_structure::BannerLayers)>,
 }
 
 impl BakedPiece {
@@ -234,6 +237,8 @@ impl BakedPiece {
             columns: vec![Vec::new(); (sx * sz) as usize],
             markers: Vec::new(),
             pending: Vec::new(),
+            banners: template.banners.iter().map(|(&[x,y,z],design)|
+                (IVec3::new(x,y,z),design.clone())).collect(),
         };
         for cell in &template.cells {
             let [x, y, z] = cell.pos;
@@ -435,7 +440,7 @@ mod tests {
     fn cabeca_da_proa_preserva_direcao_ao_girar_molde() {
         let template = Template {
             size:[2,2,2], palette:vec![state("dragon_wall_head",&[("facing","north")])],
-            cells:vec![TemplateCell {pos:[0,1,1],state:0,marker:None}],entities:vec![],
+            cells:vec![TemplateCell {pos:[0,1,1],state:0,marker:None}],entities:vec![],banners:std::collections::BTreeMap::new(),
         };
         let turned=template.rotated_clockwise();
         let piece=BakedPiece::compile(&turned).unwrap();
@@ -488,6 +493,7 @@ mod tests {
                     marker: None,
                 },
             ],
+            banners: std::collections::BTreeMap::new(),
             entities: Vec::new(),
         };
         let b = BakedPiece::compile(&template).unwrap();

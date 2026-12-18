@@ -903,6 +903,7 @@ mod tests {
                 palette: vec![TemplateState { name: name.into(), properties: Default::default() }],
                 cells: vec![TemplateCell { pos:[0,0,0], state:0, marker:None },
                     TemplateCell { pos:[1,0,0], state:0, marker:None }],
+                banners: std::collections::BTreeMap::new(),
                 entities: vec![],
             }).unwrap()
         });
@@ -1074,6 +1075,7 @@ mod tests {
             palette:vec![TemplateState {name:"minecraft:structure_block".into(),
                 properties:[("mode".into(),"data".into())].into()}],
             cells:vec![TemplateCell {pos:[0,0,0],state:0,marker:Some("Sentry".into())}],
+            banners: std::collections::BTreeMap::new(),
             entities:vec![],
         };
         let catalog=BTreeMap::from([("tower".into(),std::array::from_fn(|_|BakedPiece::compile(&template).unwrap()))]);
@@ -1146,6 +1148,7 @@ mod tests {
                 TemplateCell {pos:[0,0,0],state:0,marker:None},
                 TemplateCell {pos:[0,1,0],state:1,marker:Some("Chest".into())},
             ],
+            banners: std::collections::BTreeMap::new(),
             entities:vec![],
         };
         let bake=||std::array::from_fn(|_|BakedPiece::compile(&template).unwrap());
@@ -1224,6 +1227,7 @@ mod tests {
                 TemplateCell {pos:[0,1,0],state:2,marker:Some("Chest".into())},
                 TemplateCell {pos:[1,1,0],state:2,marker:Some("Chest".into())},
             ],
+            banners: std::collections::BTreeMap::new(),
             entities:vec![],
         };
         let build = |t: &Template| {
@@ -1289,6 +1293,7 @@ mod tests {
                 properties:[("mode".into(),"data".into())].into(),
             }],
             cells:vec![TemplateCell { pos:[0,0,0], state:0, marker:Some("Elytra".into()) }],
+            banners: std::collections::BTreeMap::new(),
             entities:vec![],
         }).unwrap();
         let catalog=BTreeMap::from([("ship".to_owned(),std::array::from_fn(|_|make_piece()))]);
@@ -1351,6 +1356,7 @@ mod tests {
                     state: 0,
                     marker: (name == "ship").then(|| "Elytra".into()),
                 }],
+                banners: std::collections::BTreeMap::new(),
                 entities: vec![],
             };
             std::array::from_fn(|_| {

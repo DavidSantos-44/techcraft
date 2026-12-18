@@ -9,6 +9,8 @@ const MAX_NODES: usize = 180_000;
 const MAX_DEPTH: usize = 24;
 const MAX_CELLS: usize = 32_768;
 const MAX_DIM: i32 = 64;
+const MAX_BANNERS: usize = 256;
+const MAX_BANNER_LAYERS: usize = 16;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TemplateState {
@@ -32,12 +34,29 @@ pub struct TemplateEntity {
     pub facing: Option<i32>,
 }
 
+/// Nomes vindos do molde local, não uma tabela de estampas embutida.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BannerLayer {
+    Modern { pattern: String, color: String },
+    Legacy { pattern_code: String, color_id: u8 },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BannerLayers {
+    Layers(Box<[BannerLayer]>),
+    /// O molde não informou camadas de forma explícita.
+    Missing,
+    /// Não tratar entrada desconhecida ou malformada como pano liso.
+    Unsupported,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Template {
     pub size: [i32; 3],
     pub palette: Vec<TemplateState>,
     pub cells: Vec<TemplateCell>,
     pub entities: Vec<TemplateEntity>,
+    pub banners: BTreeMap<[i32;3], BannerLayers>,
 }
 
 pub const END_CITY_PIECES: [&str; 20] = [
@@ -199,6 +218,49 @@ fn named<'a>(fields: &Fields<'a>, key: &str) -> Option<&'a str> {
     }
 }
 
+fn is_banner_state(name: &str) -> bool {
+    name.strip_prefix("minecraft:").is_some_and(|n| n.ends_with("_banner"))
+}
+
+fn token(s: &str, limit: usize) -> bool {
+    !s.is_empty() && s.len() <= limit
+        && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b,b'_'|b'-'|b'.'))
+}
+
+fn valid_pattern_id(s: &str) -> bool {
+    if s.len() > 128 { return false; }
+    let (namespace,path)=s.split_once(':').unwrap_or(("minecraft",s));
+    token(namespace,64) && !matches!(namespace,"."|"..") && path.split('/').all(|segment|
+        token(segment,64) && !matches!(segment,"."|".."))
+}
+
+fn banner_layers(tag: Option<&Tag<'_>>) -> BannerLayers {
+    let Some(tag)=tag else { return BannerLayers::Missing; };
+    let Ok(meta)=compound(tag) else { return BannerLayers::Unsupported; };
+    let (key,modern)=match (meta.contains_key("patterns"),meta.contains_key("Patterns")) {
+        (true,false) => ("patterns",true),
+        (false,true) => ("Patterns",false),
+        (false,false) => return BannerLayers::Missing,
+        _ => return BannerLayers::Unsupported,
+    };
+    let Ok(layers)=list(meta,key) else { return BannerLayers::Unsupported; };
+    if layers.len()>MAX_BANNER_LAYERS { return BannerLayers::Unsupported; }
+    let read_layer=|node: &Tag<'_>| -> Option<BannerLayer> {
+        let fields=compound(node).ok()?;
+        if modern {
+            let pattern=named(fields,"pattern").filter(|s|valid_pattern_id(s))?.to_owned();
+            let color=named(fields,"color").filter(|s|token(s,32))?.to_owned();
+            Some(BannerLayer::Modern {pattern,color})
+        } else {
+            let pattern_code=named(fields,"Pattern").filter(|s|token(s,16))?.to_owned();
+            let color_id=u8::try_from(integer(fields.get("Color")?).ok()?).ok()?;
+            (color_id<16).then_some(BannerLayer::Legacy {pattern_code,color_id})
+        }
+    };
+    layers.iter().map(read_layer).collect::<Option<Vec<_>>>()
+        .map(|v|BannerLayers::Layers(v.into_boxed_slice())).unwrap_or(BannerLayers::Unsupported)
+}
+
 impl Template {
     /// Gira a peça em torno de Y mantendo a menor coordenada local em
     /// zero. Futuros encaixes usam as mesmas coordenadas para marcadores.
@@ -232,6 +294,8 @@ impl Template {
         for cell in &mut out.cells {
             cell.pos = turn_pos(cell.pos);
         }
+        out.banners = std::mem::take(&mut out.banners).into_iter()
+            .map(|(pos,layers)|(turn_pos(pos),layers)).collect();
         for entity in &mut out.entities {
             entity.block_pos = turn_pos(entity.block_pos);
             entity.facing = entity.facing.map(|old| match old {
@@ -293,6 +357,7 @@ impl Template {
             }
             let mut seen = vec![false; dense];
             let mut cells = Vec::with_capacity(blocks.len());
+            let mut banners = BTreeMap::new();
             for node in blocks {
                 let node = compound(node)?;
                 let pos = triplet(node, "pos")?;
@@ -313,6 +378,10 @@ impl Template {
                     .and_then(|tag| compound(tag).ok())
                     .and_then(|meta| named(meta, "metadata"))
                     .map(str::to_owned);
+                if is_banner_state(&palette[state].name) {
+                    if banners.len() >= MAX_BANNERS { return Err("estandartes demais no molde"); }
+                    banners.insert(pos,banner_layers(node.get("nbt")));
+                }
                 cells.push(TemplateCell { pos, state, marker });
             }
             let mut entities = Vec::new();
@@ -339,6 +408,7 @@ impl Template {
                 palette,
                 cells,
                 entities,
+                banners,
             })
         }
         parse(data).map_err(str::to_owned)
@@ -428,6 +498,84 @@ mod tests {
         b
     }
 
+    fn banner_fixture(name: &str, data: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
+        let mut b = vec![10,0,0];
+        tuple("size",[4,2,8],&mut b);
+        list_head("palette",10,1,&mut b);
+        str_field("Name",name,&mut b);
+        key(10,"Properties",&mut b);
+        str_field("facing","north",&mut b);
+        b.extend_from_slice(&[0,0]);
+        list_head("blocks",10,1,&mut b);
+        tuple("pos",[1,1,2],&mut b);
+        key(3,"state",&mut b);
+        b.extend_from_slice(&0i32.to_be_bytes());
+        key(10,"nbt",&mut b);
+        str_field("id","minecraft:banner",&mut b);
+        data(&mut b);
+        b.extend_from_slice(&[0,0]);
+        list_head("entities",10,0,&mut b);
+        b.push(0);
+        b
+    }
+
+    fn pattern(out: &mut Vec<u8>, name: &str, color: &str) {
+        str_field("pattern",name,out);
+        str_field("color",color,out);
+        out.push(0);
+    }
+
+    #[test]
+    fn estandarte_do_end_preserva_camadas_e_posicao_ao_girar_sem_carimbar_cor_falsa() {
+        let raw=banner_fixture("minecraft:magenta_wall_banner",|b| {
+            list_head("patterns",10,2,b);
+            pattern(b,"minecraft:stripe_top","black");
+            pattern(b,"techcraft:synthetic/second","magenta");
+        });
+        let t=Template::parse_nbt(&raw).unwrap();
+        let expected=BannerLayers::Layers(vec![
+            BannerLayer::Modern{pattern:"minecraft:stripe_top".into(),color:"black".into()},
+            BannerLayer::Modern{pattern:"techcraft:synthetic/second".into(),color:"magenta".into()},
+        ].into_boxed_slice());
+        assert_eq!(t.banners.get(&[1,1,2]),Some(&expected));
+        assert!(t.cells[0].marker.is_none());
+        let turned=t.rotated_clockwise();
+        let pos=[5,1,1];
+        assert_eq!(turned.banners.get(&pos),Some(&expected));
+        assert_eq!(turned.palette[0].properties["facing"],"east");
+        let p=crate::end_city::BakedPiece::compile(&turned).unwrap();
+        assert_eq!(p.pending.len(),1);
+        assert_eq!(p.banners,vec![(crate::math::IVec3::new(5,1,1),expected)]);
+        let mut c=crate::chunk::Chunk::new(crate::chunk::ChunkPos::new(0,0));
+        assert_eq!(p.stamp_chunk(&mut c,crate::math::IVec3::new(0,180,0),true),0);
+    }
+
+    #[test]
+    fn estandarte_distingue_legado_vazio_ausente_e_formato_nao_suportado() {
+        let get=|raw: Vec<u8>| Template::parse_nbt(&raw).unwrap().banners.remove(&[1,1,2]).unwrap();
+        let name="minecraft:magenta_banner";
+        assert_eq!(get(banner_fixture(name,|_|{})),BannerLayers::Missing);
+        assert_eq!(get(banner_fixture(name,|b|list_head("patterns",10,0,b))),BannerLayers::Layers(Box::new([])));
+        assert_eq!(get(banner_fixture(name,|b|{
+            list_head("Patterns",10,1,b);
+            str_field("Pattern","bs",b);
+            key(3,"Color",b);
+            b.extend_from_slice(&15i32.to_be_bytes());
+            b.push(0);
+        })),BannerLayers::Layers(vec![BannerLayer::Legacy{pattern_code:"bs".into(),color_id:15}].into_boxed_slice()));
+        for raw in [
+            banner_fixture(name,|b| {list_head("patterns",10,1,b);pattern(b,"minecraft:../pattern","white");}),
+            banner_fixture(name,|b| {list_head("patterns",10,0,b);list_head("Patterns",10,0,b);}),
+            banner_fixture(name,|b| {str_field("patterns","formato futuro",b);}),
+            banner_fixture(name,|b| {
+                list_head("patterns",10,MAX_BANNER_LAYERS as i32+1,b);
+                for _ in 0..=MAX_BANNER_LAYERS { pattern(b,"minecraft:stripe_top","white"); }
+            }),
+        ] {assert_eq!(get(raw),BannerLayers::Unsupported);}
+        let not_banner=banner_fixture("minecraft:stone",|b|list_head("patterns",10,0,b));
+        assert!(Template::parse_nbt(&not_banner).unwrap().banners.is_empty());
+    }
+
     #[test]
     fn molde_mantem_celulas_direcao_e_marcadores() {
         let bytes = fixture([3, 1, 7], 0);
@@ -487,6 +635,7 @@ mod tests_rotation {
                 state: 0,
                 marker: Some("teste".into()),
             }],
+            banners: BTreeMap::new(),
             entities: vec![TemplateEntity {
                 block_pos: [1, 1, 6],
                 name: "techcraft:moldura".into(),
