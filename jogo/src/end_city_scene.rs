@@ -221,6 +221,48 @@ pub struct QaCity<'a> {
     pub entrance: Option<IVec3>,
 }
 
+
+#[derive(Default)]
+struct ChunkWork<'a> {
+    fills: Vec<(IVec3, i32)>,
+    pieces: Vec<Instance<'a>>,
+    fixtures: Vec<(IVec3, BlockId)>,
+    markers: Vec<(IVec3, &'a str)>,
+}
+
+/// Recorte imutável, montado uma vez antes de gerar chunks. Não guarda
+/// capítulos do mundo, não lê o JAR no worker e não altera chunks salvos.
+pub struct CityChunkIndex<'a> {
+    seed: u64,
+    work: BTreeMap<ChunkPos, ChunkWork<'a>>,
+    frame_dependencies: BTreeMap<ChunkPos, Vec<crate::item_frame::ItemFrame>>,
+}
+
+impl CityChunkIndex<'_> {
+    pub fn chunk(&self, at: ChunkPos) -> Chunk {
+        let chunk = generate_final_chunk(self.seed, at);
+        let Some(work) = self.work.get(&at) else { return chunk; };
+        stamp_scene(self.seed, chunk, &work.fills, &work.pieces, &work.fixtures)
+    }
+
+    /// Chamado somente depois de inserir um chunk da geração da cidade.
+    /// Se moldura e apoio caem em chunks distintos, o segundo chunk
+    /// tenta registrar de novo, sem duplicar nem repor élitros retirados.
+    pub fn install_frames_on_arrival(&self, at: ChunkPos, world: &mut crate::world::World) -> usize {
+        if world.dimension != crate::dimension::Dimension::Final
+            || world.seed != self.seed || world.chunk(at).is_none()
+        {
+            return 0;
+        }
+        self.frame_dependencies.get(&at).into_iter().flatten()
+            .filter(|&&frame| world.register_ship_frame(frame)).count()
+    }
+
+    pub fn markers_in(&self, at: ChunkPos) -> &[(IVec3, &str)] {
+        self.work.get(&at).map_or(&[], |work| work.markers.as_slice())
+    }
+}
+
 impl<'a> QaCity<'a> {
     pub fn new(seed: u64, foundation: Foundation) -> Self {
         Self {
@@ -244,10 +286,13 @@ impl<'a> QaCity<'a> {
         let Some(piece) = catalog.get(name).and_then(|p| p.get(turn)) else {
             return false;
         };
+        let [sx, sy, sz] = piece.dimensions();
         if origin.y < 0
+            || origin.x.checked_add(sx - 1).is_none()
+            || origin.z.checked_add(sz - 1).is_none()
             || origin
                 .y
-                .checked_add(piece.dimensions()[1])
+                .checked_add(sy)
                 .is_none_or(|y| y > WORLD_HEIGHT)
         {
             return false;
@@ -335,65 +380,111 @@ impl<'a> QaCity<'a> {
             .collect()
     }
 
-    /// Novos chunks de QA; nenhuma leitura de ZIP aqui. Reilumine depois
-    /// de juntar os chunks usando `World::insert_chunks_batch`.
-    pub fn chunk(&self, at: ChunkPos) -> Chunk {
-        let mut chunk = generate_final_chunk(self.seed, at);
-        let (ox, oz) = at.origin();
-        let local = |wx, wz| {
-            let (x, z) = (i64::from(wx) - i64::from(ox), i64::from(wz) - i64::from(oz));
-            (0..i64::from(CHUNK_SIZE))
-                .contains(&x)
-                .then_some(())
-                .filter(|_| (0..i64::from(CHUNK_SIZE)).contains(&z))
-                .map(|_| (x as i32, z as i32))
-        };
-        let legacy = outer_islands(self.seed)
-            .into_iter()
-            .filter_map(|(cx, cz, top, _)| {
-                let (x, z) = local(cx, cz)?;
-                (chunk.get(x, top + 3, z) == crate::block::CHEST).then(|| {
-                    let column = (top - 2..=top + 5)
-                        .map(|y| (y, chunk.get(x, y, z)))
-                        .collect::<Vec<_>>();
-                    (x, z, column)
-                })
-            })
-            .collect::<Vec<_>>();
-        for &(p, top) in &self.foundation.fills {
-            if let Some((x, z)) = local(p.x, p.z) {
-                for y in p.y..top {
-                    chunk.set(x, y, z, VOID_STONE);
+    pub fn chunk_index(&self) -> CityChunkIndex<'a> {
+        let mut work = BTreeMap::<_, ChunkWork<'a>>::new();
+        let mut frame_dependencies = BTreeMap::<_, Vec<_>>::new();
+        let owner = |p: IVec3| ChunkPos::from_world(p.x, p.z);
+        for &fill in &self.foundation.fills {
+            work.entry(owner(fill.0)).or_default().fills.push(fill);
+        }
+        for &piece in &self.pieces {
+            let [sx, _, sz] = piece.piece.dimensions();
+            let first = owner(piece.origin);
+            let last = owner(piece.origin + IVec3::new(sx - 1, 0, sz - 1));
+            for z in first.z..=last.z {
+                for x in first.x..=last.x {
+                    work.entry(ChunkPos::new(x,z)).or_default().pieces.push(piece);
                 }
             }
-        }
-        for instance in &self.pieces {
-            instance
-                .piece
-                .stamp_chunk(&mut chunk, instance.origin, instance.carve);
-            if instance.carve {
-                // O marcador não vira bloco; limpa somente a célula da
-                // bancada que será reservada para a entidade/decorador.
-                for (offset, _) in &instance.piece.markers {
-                    let at = instance.origin + *offset;
-                    if let Some((x, z)) = local(at.x, at.z) {
-                        chunk.set(x, at.y, z, crate::block::AIR);
+            for (offset, name) in &piece.piece.markers {
+                let p = piece.origin + *offset;
+                let at = owner(p);
+                work.entry(at).or_default().markers.push((p, name.as_str()));
+                if name == "Elytra" {
+                    let frame = crate::item_frame::ItemFrame::from_ship_marker(p, piece.turn);
+                    if frame.valid() {
+                        frame_dependencies.entry(at).or_default().push(frame);
+                        let requires = owner(frame.support());
+                        if at != requires {
+                            frame_dependencies.entry(requires).or_default().push(frame);
+                        }
                     }
                 }
             }
         }
-        for &(p, id) in &self.qa_blocks {
-            if let Some((x, z)) = local(p.x, p.z) {
-                chunk.set(x, p.y, z, id);
-            }
+        for &fixture in &self.qa_blocks {
+            work.entry(owner(fixture.0)).or_default().fixtures.push(fixture);
         }
-        for (x, z, column) in legacy {
-            for (y, id) in column {
-                chunk.set(x, y, z, id);
-            }
-        }
-        chunk
+        CityChunkIndex { seed: self.seed, work, frame_dependencies }
     }
+
+    pub fn chunk(&self, at: ChunkPos) -> Chunk {
+        stamp_scene(self.seed, generate_final_chunk(self.seed, at),
+            &self.foundation.fills, &self.pieces, &self.qa_blocks)
+    }
+}
+
+fn stamp_scene(
+    seed: u64,
+    mut chunk: Chunk,
+    fills: &[(IVec3, i32)],
+    pieces: &[Instance<'_>],
+    fixtures: &[(IVec3, BlockId)],
+) -> Chunk {
+    let (ox, oz) = chunk.pos.origin();
+    let local = |wx, wz| {
+        let (x, z) = (i64::from(wx) - i64::from(ox), i64::from(wz) - i64::from(oz));
+        (0..i64::from(CHUNK_SIZE))
+            .contains(&x)
+            .then_some(())
+            .filter(|_| (0..i64::from(CHUNK_SIZE)).contains(&z))
+            .map(|_| (x as i32, z as i32))
+    };
+    let legacy = outer_islands(seed)
+        .into_iter()
+        .filter_map(|(cx, cz, top, _)| {
+            let (x, z) = local(cx, cz)?;
+            (chunk.get(x, top + 3, z) == crate::block::CHEST).then(|| {
+                let column = (top - 2..=top + 5)
+                    .map(|y| (y, chunk.get(x, y, z)))
+                    .collect::<Vec<_>>();
+                (x, z, column)
+            })
+        })
+        .collect::<Vec<_>>();
+    for &(p, top) in fills {
+        if let Some((x, z)) = local(p.x, p.z) {
+            for y in p.y..top {
+                chunk.set(x, y, z, VOID_STONE);
+            }
+        }
+    }
+    for instance in pieces {
+        instance
+            .piece
+            .stamp_chunk(&mut chunk, instance.origin, instance.carve);
+        if instance.carve {
+            // O marcador não vira bloco; limpa somente a célula da
+            // bancada que será reservada para a entidade/decorador.
+            for (offset, _) in &instance.piece.markers {
+                let at = instance.origin + *offset;
+                if let Some((x, z)) = local(at.x, at.z) {
+                    chunk.set(x, at.y, z, crate::block::AIR);
+                }
+            }
+        }
+    }
+    for &(p, id) in fixtures {
+        if let Some((x, z)) = local(p.x, p.z) {
+            chunk.set(x, p.y, z, id);
+        }
+    }
+    for (x, z, column) in legacy {
+        for (y, id) in column {
+            chunk.set(x, y, z, id);
+        }
+    }
+    chunk
 }
 
 /// Monta um recorte fixo com as peças reais da instalação. A ponte
@@ -485,12 +576,13 @@ impl QaCity<'_> {
             x1 = x1.max(instance.origin.x + sx - 1);
             z1 = z1.max(instance.origin.z + sz - 1);
         }
-        let min = ChunkPos::from_world(x0 - 2, z0 - 2);
-        let max = ChunkPos::from_world(x1 + 2, z1 + 2);
+        let min = ChunkPos::from_world(x0.saturating_sub(2), z0.saturating_sub(2));
+        let max = ChunkPos::from_world(x1.saturating_add(2), z1.saturating_add(2));
+        let index = self.chunk_index();
         let mut rows = Vec::new();
         for cz in min.z..=max.z {
             for cx in min.x..=max.x {
-                rows.push(self.chunk(ChunkPos::new(cx, cz)));
+                rows.push(index.chunk(ChunkPos::new(cx, cz)));
             }
         }
         rows
@@ -524,6 +616,87 @@ mod tests {
                 }
             }
             assert!(accepted > 0, "seed {seed}: sem local");
+        }
+    }
+
+    #[test]
+    fn indice_preserva_ordem_de_sobreposicao_em_chunk_negativo() {
+        use crate::block::{AIR, PURPUR_BLOCK, STONE};
+        use crate::vanilla_structure::{Template, TemplateCell, TemplateState};
+        let bake = |name: &str| std::array::from_fn(|_| {
+            BakedPiece::compile(&Template {
+                size: [2,1,1],
+                palette: vec![TemplateState { name: name.into(), properties: Default::default() }],
+                cells: vec![TemplateCell { pos:[0,0,0], state:0, marker:None },
+                    TemplateCell { pos:[1,0,0], state:0, marker:None }],
+                entities: vec![],
+            }).unwrap()
+        });
+        let catalog = BTreeMap::from([
+            ("floor".to_owned(), bake("minecraft:purpur_block")),
+            ("clear".to_owned(), bake("minecraft:air")),
+        ]);
+        let anchor = IVec3::new(-1,200,-17);
+        let mut qa = QaCity::new(12, Foundation { origin:anchor, fills:vec![] });
+        assert!(qa.add(&catalog, "floor", 0, anchor, true));
+        assert!(qa.add(&catalog, "clear", 0, anchor, false));
+        assert!(qa.add(&catalog, "clear", 0, anchor, true));
+        assert!(qa.add(&catalog, "floor", 0, anchor + IVec3::new(0,0,1), true));
+        assert!(qa.add(&catalog, "clear", 0, anchor + IVec3::new(0,0,1), false));
+        let fixture = anchor + IVec3::new(1,0,0);
+        qa.add_fixture_block(fixture, STONE);
+        assert!(!qa.add(&catalog,"floor",0,IVec3::new(i32::MAX,200,0),true));
+        let index = qa.chunk_index();
+        assert_eq!(index.work.len(),4); // cruza duas fronteiras, inclusive −1 → 0
+        for p in [anchor, fixture, anchor + IVec3::new(0,0,1), fixture + IVec3::new(0,0,1)] {
+            let owner = ChunkPos::from_world(p.x,p.z);
+            assert_eq!(index.chunk(owner).blocks(), qa.chunk(owner).blocks());
+        }
+        for (p, expected) in [(anchor,AIR),(fixture,STONE),(anchor + IVec3::new(0,0,1),PURPUR_BLOCK)] {
+            let c = index.chunk(ChunkPos::from_world(p.x,p.z));
+            assert_eq!(c.get(p.x.rem_euclid(CHUNK_SIZE),p.y,p.z.rem_euclid(CHUNK_SIZE)),expected);
+        }
+    }
+
+    #[test]
+    fn chegada_em_qualquer_ordem_resolve_moldura_entre_dois_chunks_sem_repor_elitros() {
+        use crate::block::PURPUR_BLOCK;
+        use crate::dimension::Dimension;
+        use crate::item_frame::{FrameState, ItemFrame};
+        use crate::vanilla_structure::{Template, TemplateCell, TemplateState};
+        let make_piece = || BakedPiece::compile(&Template {
+            size:[1,1,1],
+            palette:vec![TemplateState {
+                name:"minecraft:structure_block".into(),
+                properties:[("mode".into(),"data".into())].into(),
+            }],
+            cells:vec![TemplateCell { pos:[0,0,0], state:0, marker:Some("Elytra".into()) }],
+            entities:vec![],
+        }).unwrap();
+        let catalog=BTreeMap::from([("ship".to_owned(),std::array::from_fn(|_|make_piece()))]);
+        let marker=IVec3::new(0,200,-1);
+        let frame=ItemFrame::from_ship_marker(marker,3);
+        let owner=|p:IVec3| ChunkPos::from_world(p.x,p.z);
+        let at=owner(marker);
+        let support=owner(frame.support());
+        assert_ne!(at,support);
+        for order in [[at,support],[support,at]] {
+            let mut world=crate::world::World::new_dimension(24,Dimension::Final);
+            let mut qa=QaCity::new(world.seed,Foundation { origin:marker,fills:vec![] });
+            assert!(qa.add(&catalog,"ship",3,marker,true));
+            qa.add_fixture_block(frame.support(),PURPUR_BLOCK);
+            let index=qa.chunk_index();
+            assert_eq!(index.install_frames_on_arrival(order[0],&mut world),0);
+            world.insert_chunk(index.chunk(order[0]));
+            assert_eq!(index.install_frames_on_arrival(order[0],&mut world),0);
+            world.insert_chunk(index.chunk(order[1]));
+            assert_eq!(index.install_frames_on_arrival(order[1],&mut world),1);
+            assert_eq!(world.item_frames(),&[frame]);
+            assert!(world.take_frame_elytra(marker));
+            for chunk in order {
+                assert_eq!(index.install_frames_on_arrival(chunk,&mut world),0);
+            }
+            assert_eq!(world.item_frames()[0].state,FrameState::Empty);
         }
     }
 
@@ -570,8 +743,9 @@ mod tests {
         .into_iter()
         .map(|(n, s)| (n.to_owned(), dummy(n, s)))
         .collect();
-        for seed in [5, 91] {
+        for seed in [5, 91, 200, 1002] {
             let qa = qa_layout(seed, &catalog).unwrap();
+            let index = qa.chunk_index();
             let chunks = qa.chunks();
             assert!(chunks.len() < 40);
             for c in chunks.iter().rev() {
@@ -584,6 +758,14 @@ mod tests {
             );
             let [(pos, name)] = qa.markers().try_into().unwrap();
             assert_eq!(name, "Elytra");
+            let owner = ChunkPos::from_world(pos.x, pos.z);
+            assert_eq!(index.markers_in(owner), &[(pos, "Elytra")]);
+            for c in &chunks {
+                if c.pos != owner { assert!(index.markers_in(c.pos).is_empty()); }
+            }
+            assert!(index.markers_in(empty).is_empty());
+            assert!(!index.work.contains_key(&empty));
+            assert_eq!(index.chunk(empty).blocks(), qa.chunk(empty).blocks());
             let held = qa.chunk(ChunkPos::from_world(pos.x, pos.z));
             assert_eq!(
                 held.get(
