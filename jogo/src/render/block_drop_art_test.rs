@@ -1,0 +1,105 @@
+use super::*;
+use crate::{block::{AIR, GRASS, LOG, TORCH}, chunk::Chunk, item::{ITEM_APPLE, ITEM_GRASS, ITEM_LOG, ITEM_TORCH},
+    texture::{TILE_DIRT, TILE_GRASS_TOP, TILE_LOG_SIDE, TILE_LOG_TOP},
+    vanilla_data::parse_json, vanilla_model::bake_models};
+
+#[test]
+fn drop_de_tronco_repete_materiais_das_faces_do_bloco_colocado() {
+    let app = App::build(AudioEngine::silent_for_test);
+    let mut local = Chunk::new(ChunkPos::new(0,0));
+    local.set(3, 70, 3, LOG);
+    let placed = crate::meshing::mesh_chunk_with_models(
+        &local, &app.world.registry, |_| AIR, |_| (15,0), None,
+    );
+    assert!(!placed.vertices.is_empty());
+    let mut out = Vec::new();
+    let tiles = |vertices: &[GpuVertex]| vertices.iter().map(|v|v.tile).collect::<std::collections::BTreeSet<_>>();
+    let push = |out: &mut Vec<_>, id|
+        push_dropped_item(out, app.items.get(id), &app.world.registry, None,
+            Vec3::ZERO, 0., [1.,0.]);
+    push(&mut out, ITEM_LOG);
+    let world_tiles = placed.vertices.iter().map(|v|v.tile).collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(tiles(&out), std::collections::BTreeSet::from([u32::from(TILE_LOG_TOP), u32::from(TILE_LOG_SIDE)]));
+    assert!(tiles(&out).is_subset(&world_tiles));
+    assert_eq!(out.len(),36);
+
+    out.clear();
+    push(&mut out, ITEM_GRASS);
+    assert_eq!(out.len(),36);
+    assert_eq!(out.iter().find(|v|v.normal[1] > 0.9).unwrap().tile, u32::from(TILE_GRASS_TOP));
+    assert_eq!(out.iter().find(|v|v.normal[1] < -0.9).unwrap().tile, u32::from(TILE_DIRT));
+    assert_eq!(app.items.get(ITEM_GRASS).unwrap().places, Some(GRASS));
+
+    out.clear();
+    push(&mut out, ITEM_APPLE);
+    assert_eq!(out.len(),36);
+    assert_eq!(tiles(&out),std::collections::BTreeSet::from([u32::from(app.items.get(ITEM_APPLE).unwrap().tile)]));
+}
+
+#[test]
+fn drop_respeita_uv_e_tamanho_de_um_modelo_local_compacto() {
+    let app = App::build(AudioEngine::silent_for_test);
+    let states = std::collections::HashMap::from([("torch".into(),
+        parse_json(br#"{"variants":{"":{"model":"minecraft:block/mock_torch"}}}"#).unwrap())]);
+    let models = std::collections::HashMap::from([("block/mock_torch".into(),parse_json(br##"{
+        "textures":{"front":"minecraft:block/stone"},
+        "elements":[{"from":[0,0,1],"to":[16,8,15],
+            "faces":{"north":{"texture":"#front","uv":[2,3,8,9]}}}]
+    }"##).unwrap())]);
+    let baked = bake_models(&states, &models, app.world.registry.len());
+    let quad = baked.quads(TORCH).unwrap()[0];
+    let at = Vec3::new(3.,2.,1.);
+    let mut out = Vec::new();
+    push_dropped_item(&mut out, app.items.get(ITEM_TORCH), &app.world.registry, Some(&baked),
+        at, 0., [0.8,0.3]);
+    assert_eq!(out.len(),6);
+    for (vertex, idx) in out.iter().zip([0,1,2,0,2,3]) {
+        assert_eq!(vertex.uv, quad.uv[idx]);
+        assert_eq!(vertex.tile, u32::from(quad.tile));
+        assert_eq!(vertex.position[1], at.y + (quad.corners[idx][1] - 0.5) * 0.28);
+        assert_eq!(vertex.light,[0.8,0.3]);
+    }
+}
+
+// Roda isolado: cargo test --features render,audio --lib sonda_queda -- --ignored --nocapture
+#[test]
+#[ignore = "sonda de CPU, não é um limite de FPS"]
+fn sonda_queda_compara_a_mesma_cena_de_512_blocos() {
+    use std::hint::black_box;
+    use std::time::Instant;
+    let items = crate::item::ItemRegistry::new();
+    let blocks = crate::block::BlockRegistry::new();
+    let ids = [ITEM_LOG, ITEM_GRASS, crate::item::ITEM_DARK_OAK_LOG, crate::item::ITEM_PUMPKIN];
+    let mut out = Vec::with_capacity(512*36);
+    let initial_capacity = out.capacity();
+    let scene = |legacy: bool, out: &mut Vec<_>| {
+        out.clear();
+        for i in 0..512 {
+            let def = items.get(ids[i%ids.len()]).unwrap();
+            let center = Vec3::new((i%32) as f32, 70., (i/32) as f32);
+            let yaw = i as f32 * 0.1;
+            if legacy {
+                push_box(out,center,Vec3::new(-0.14,-0.14,-0.14),Vec3::new(0.14,0.14,0.14),
+                    yaw,def.tile,def.tile,[1.;3],[1.,0.]);
+            } else {
+                push_dropped_item(out,Some(def),&blocks,None,center,yaw,[1.,0.]);
+            }
+        }
+        black_box(out.as_slice());
+    };
+    for _ in 0..20 { scene(true, &mut out); scene(false, &mut out); }
+    let mut runs = [Vec::new(),Vec::new()];
+    for i in 0..100 {
+        for index in [i%2,1-i%2] {
+            let clock = Instant::now();
+            scene(index==0,&mut out);
+            runs[index].push(clock.elapsed().as_micros());
+            assert_eq!(out.len(),512*36);
+            assert_eq!(out.capacity(),initial_capacity);
+        }
+    }
+    for (i, samples) in runs.iter_mut().enumerate() {
+        samples.sort_unstable();
+        println!("DROP_512 {} mediana_us={} p95_us={}",["legado","faces"][i],samples[50],samples[94]);
+    }
+}

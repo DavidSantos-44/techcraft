@@ -1030,6 +1030,12 @@ fn padrao_b_carrega_java_local_sem_exigir_1211_e_preserva_os_controles() {
     assert_eq!(pack.report.source, actual.display().to_string());
     let pack = load_preferred(None, &[], Some(&actual), &[]).unwrap().unwrap();
     assert_eq!(pack.report.source, actual.display().to_string());
+    // Um ZIP solto não passa por cima da escolha explícita do lançador.
+    let pack = load_preferred(None, dirs, Some(&actual), &[]).unwrap().unwrap();
+    assert_eq!(pack.report.source, actual.display().to_string());
+    // TEXTURAS_MINECRAFT explícito ainda é decisão do jogador.
+    let pack = load_preferred(zip.to_str(), dirs, Some(&actual), &[]).unwrap().unwrap();
+    assert_eq!(pack.report.source, zip.display().to_string());
     std::fs::write(&old, encode_zip(&entries[..1])).unwrap();
     let pack = load_preferred(None, &[], None, roots).unwrap().unwrap();
     assert_eq!(pack.report.source, actual.display().to_string());
@@ -1197,7 +1203,8 @@ fn inventario_assa_o_modelo_local_herdado_e_mantem_o_icone_da_barra() {
     std::fs::write(&without_models,encode_zip(&sources[..3])).unwrap();
     let texture_only = load_from_path(&without_models).unwrap();
     assert_eq!(texture_only.item_icon("tronco"),pack.item_icon("tronco"));
-    assert!(texture_only.inventory_model_sprite("tronco").is_none());
+    assert_eq!(texture_only.inventory_model_sprite("tronco").unwrap().width,16);
+    assert!(texture_only.report.inventory_placement_icons > 0);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -1840,5 +1847,135 @@ fn criativo_audita_todos_os_ids_e_resolve_modelos_sem_painel_pessoal() {
     assert!(potions.iter().all(|e| e.art == LocalSprite));
     assert_ne!(pack.creative_model_sprite("pocao de cura").unwrap().rects,
         pack.creative_model_sprite("pocao de velocidade").unwrap().rects);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+
+#[test]
+fn modelos_e_atlas_concordam_nas_texturas_locais_adicionais() {
+    use jogo_voxel::texpack::tile_for_texture_path;
+    let root = temp_dir("textura-bijecao");
+    let selected = [
+        (tex::TILE_LADDER, "block/ladder"),
+        (tex::TILE_PUMPKIN_TOP, "block/pumpkin_top"),
+        (tex::TILE_DARK_OAK_LOG_TOP, "block/dark_oak_log_top"),
+        (tex::TILE_DARK_OAK_LEAVES, "block/dark_oak_leaves"),
+        (tex::TILE_POWERED_RAIL_ON, "block/powered_rail_on"),
+    ];
+    for &(id, reference) in &selected {
+        assert_eq!(tile_for_texture_path(reference), Some(id));
+        let file = root.join(format!("assets/minecraft/textures/{reference}.png"));
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, PNG_RGBA).unwrap();
+    }
+    let pack = load_from_path(&root).unwrap();
+    let atlas_before = generate_atlas();
+    let mut atlas = atlas_before.clone();
+    apply_pack_to_atlas(&pack, &mut atlas);
+    let bytes = (TILE_SIZE * TILE_SIZE * 4) as usize;
+    for (id, key) in selected {
+        let at = id as usize * bytes;
+        assert_ne!(&atlas[at..at+bytes], &atlas_before[at..at+bytes], "{key}");
+        assert_eq!(&atlas[at..at+4], &pack.tile(id).unwrap().pixel(0,0), "{key}");
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn png_de_blocos_preserva_forma_no_inventario_e_criativo_sem_mudar_barra() {
+    use jogo_voxel::hud::{build_creative_ui_with_pack,build_java_inventory_ui_with_pack,
+        creative_layout, java_inventory_layout,SlotView};
+    let dir=temp_dir("formas-inventario");
+    let jar=dir.join("sem-modelos.zip");
+    let solid=|rgba| solid_png(16,16,rgba);
+    let textures=[
+        ("assets/minecraft/textures/gui/container/inventory.png",0,solid_png(256,256,[100;4])),
+        ("assets/minecraft/textures/block/oak_planks.png",0,solid([29,234,73,255])),
+        ("assets/minecraft/textures/block/cobblestone.png",0,solid([36,49,220,255])),
+        ("assets/minecraft/textures/block/smooth_stone.png",0,solid([222,53,36,255])),
+        ("assets/minecraft/textures/block/cauldron_side.png",0,solid([32,47,199,255])),
+        ("assets/minecraft/textures/block/cauldron_top.png",0,solid([31,133,245,255])),
+        ("assets/minecraft/textures/block/lantern.png",0,solid([235,211,47,255])),
+        ("assets/minecraft/textures/block/glass.png",0,solid([235,47,211,177])),
+        ("assets/minecraft/textures/block/grass_block_top.png",0,solid([255;4])),
+        ("assets/minecraft/textures/block/grass_block_side.png",0,solid([139,88,59,255])),
+        ("assets/minecraft/textures/block/grass_block_side_overlay.png",0,
+            encode_png_rgba(16,16,|_,y| if y<3 {[255;4]} else {[0;4]}, &[0])),
+    ];
+    std::fs::write(&jar,encode_zip(&textures)).unwrap();
+    let pack=load_from_path(&jar).unwrap();
+    let height=|name| {
+        let sprite=pack.inventory_model_sprite(name).unwrap();
+        let min=sprite.rects.iter().map(|r|r.xyxy[1]).min().unwrap();
+        let max=sprite.rects.iter().map(|r|r.xyxy[3]).max().unwrap();
+        max-min
+    };
+    assert!(pack.report.inventory_placement_icons >= 10);
+    let slab=pack.inventory_model_sprite("laje de madeira").unwrap();
+    let stair=pack.inventory_model_sprite("escada de madeira").unwrap();
+    assert_eq!(slab.width,16);
+    assert_eq!(stair.width,16);
+    assert!(height("escada de madeira")>height("laje de madeira"));
+    assert_eq!(pack.item_icon("laje de madeira"),pack.item_icon("escada de madeira"),
+        "somente o inventário/criativo mudou");
+    let names=["tabuas","laje de madeira","escada de madeira","escada de pedra",
+        "laje de pedra","cerca de carvalho","portao de carvalho","muro de pedregulho",
+        "caldeirao","lanterna","vidro","bloco de grama"];
+    for name in names { assert!(pack.creative_model_sprite(name).is_some(),"{name}"); }
+    let pack_sprite=pack.inventory_model_sprite("vidro").unwrap();
+    assert!(pack_sprite.rects.iter().any(|r| (1..255).contains(&r.color[3])));
+    let grass=pack.inventory_model_sprite("bloco de grama").unwrap();
+    assert!(grass.rects.iter().any(|r| r.color[1]>r.color[0] && r.color[1]>r.color[2]));
+    assert!(grass.rects.iter().any(|r| r.color[0]>r.color[1] && r.color[1]>r.color[2]));
+    let aspect=16./9.;
+    let creative_layout=creative_layout(aspect);
+    let inv_layout=java_inventory_layout(1280,720);
+    let mut slots=[SlotView::default();36];
+    slots[0]=SlotView {name:Some("escada de madeira"),color:Some([0.;4]),count:1,..SlotView::default()};
+    let creative=build_creative_ui_with_pack(aspect,&creative_layout,&slots[..1],&slots,
+        None,(0.,0.),"",false,0,1,None,Some(&pack));
+    let inv=build_java_inventory_ui_with_pack(aspect,&inv_layout,&slots,&[SlotView::default();4],
+        SlotView::default(),&[SlotView::default();5],None,(0.,0.),&pack).unwrap();
+    for vertices in [creative,inv] {
+        assert!(vertices.iter().any(|v| v.color[1]>0.55 && v.color[1]>v.color[0]*2.
+            && v.color[1]>v.color[2]*2.));
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn inventario_prefere_item_moderno_e_usa_blockstate_quando_item_ausente() {
+    let dir=temp_dir("fallback-estado-inventario");
+    let path=dir.join("estado.jar");
+    let data=|s:&str| s.as_bytes().to_vec();
+    let geometry=r##"{"display":{"gui":{"rotation":[30,225,0],"scale":[0.625,0.625,0.625]}},
+      "elements":[{"from":[1,0,1],"to":[15,12,15],"shade":false,
+      "faces":{"east":{"texture":"#wall"},"west":{"texture":"#wall"},
+      "north":{"texture":"#front"},"south":{"texture":"#front"},"up":{"texture":"#top","tintindex":0}}}]}"##;
+    let textures=[
+        ("assets/minecraft/textures/block/test_blue.png",0,solid_png(16,16,[10,22,241,255])),
+        ("assets/minecraft/textures/block/test_red.png",0,solid_png(16,16,[236,38,13,255])),
+        ("assets/minecraft/textures/block/test_top.png",0,solid_png(16,16,[255;4])),
+        ("assets/minecraft/models/block/test_model.json",0,data(geometry)),
+        ("assets/minecraft/blockstates/furnace.json",0,data(
+          r#"{"variants":{"facing=north,lit=false":{"model":"minecraft:block/test_world"}}}"#)),
+        ("assets/minecraft/models/block/test_world.json",0,data(
+          r#"{"parent":"block/test_model","textures":{"front":"block/test_red","wall":"block/test_blue","top":"block/test_top"}}"#)),
+        ("assets/minecraft/items/grass_block.json",0,data(
+          r#"{"model":{"type":"minecraft:model","model":"minecraft:block/test_gui"}}"#)),
+        ("assets/minecraft/models/block/test_gui.json",0,data(
+          r#"{"parent":"block/test_model","textures":{"front":"block/test_blue","wall":"block/test_red","top":"block/test_top"}}"#)),
+    ];
+    std::fs::write(&path,encode_zip(&textures)).unwrap();
+    let pack=load_from_path(&path).unwrap();
+    let grass=pack.inventory_model_sprite("bloco de grama").unwrap();
+    assert!(grass.rects.iter().any(|r| r.color == [0x91,0xbd,0x59,255]),
+        "overlay do legado não pode interditar o modelo moderno da grama");
+    let furnace=pack.inventory_model_sprite("fornalha").unwrap();
+    assert_eq!(furnace.width,16);
+    assert!(furnace.rects.iter().any(|r|r.color==[236,38,13,255]));
+    assert!(furnace.rects.iter().any(|r|r.color==[10,22,241,255]));
+    assert!(pack.report.inventory_placement_icons>0);
+    assert!(pack.item_icon("fornalha").is_none(),"não alterar a barra");
     std::fs::remove_dir_all(dir).unwrap();
 }

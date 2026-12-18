@@ -1117,6 +1117,30 @@ fn select_applied(
 // Bake completo a partir dos arquivos crus
 // ------------------------------------------------------------------
 
+/// Modelos que o fallback de inventário precisa ler da mesma fonte
+/// local, reaproveitando a seleção dos estados feita pelo mundo.
+pub(crate) fn inventory_block_references(blockstate: &Json, state: &[(&str, &str)])
+    -> Option<Vec<String>>
+{
+    Some(select_applied(blockstate,state).ok()?.into_iter().map(|a| a.model).collect())
+}
+
+pub(crate) fn inventory_block_geometry(
+    blockstate: &Json, state: &[(&str, &str)], models: &HashMap<String, Json>,
+    mut tile: impl FnMut(&str) -> Option<u16>,
+) -> Option<Vec<BakedQuad>> {
+    let overrides = HashMap::new();
+    let mut quads = Vec::new();
+    for application in select_applied(blockstate,state).ok()? {
+        let model = resolve_model(models,&application.model,&overrides).ok()?;
+        let mut part = elements_to_quads_with(&model,&mut tile,false).ok()?;
+        apply_blockstate_rotation(&mut part,application.x,application.y,application.uvlock);
+        quads.extend(part);
+        if quads.len() > MAX_QUADS_PER_BLOCK { return None; }
+    }
+    (!quads.is_empty()).then_some(quads)
+}
+
 /// Nomes de blockstate/modelo de que o bake precisa, para a leitura
 /// da fonte extrair só o necessário (não os 3.894 modelos).
 /// Devolve (blockstates, modelos-semente): os pais são descobertos

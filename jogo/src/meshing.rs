@@ -753,6 +753,20 @@ fn global_models() -> Option<&'static ModelBake> {
         .filter(|models| !models.is_empty())
 }
 
+/// A malha real de um bloco isolado no inventário; não cria chunk, nem
+/// consulta o mundo global. Usa estado e UV do mesmo ID que `places`.
+pub(crate) fn mesh_inventory_block(id: BlockId, registry: &BlockRegistry) -> Mesh {
+    const POS: [i32; 3] = [0, 1, 0];
+    let pos = ChunkPos::new(0, 0);
+    let get = |p| if p == POS { id } else { BlockId::AIR };
+    let mut mesh = mesh_impl(pos, registry, &get, &|_| (15,0), 1, 2,
+        &TintCache::new(None, pos), None, None, None);
+    for v in mesh.vertices.iter_mut().chain(mesh.transparent_vertices.iter_mut()) {
+        v.position[1] -= POS[1] as f32;
+    }
+    mesh
+}
+
 /// Como `mesh_chunk`, com modelos explícitos (prévia/bench/teste
 /// com e sem pacote, sem depender da descoberta global).
 pub fn mesh_chunk_with_models<F: Fn(IVec3) -> BlockId, G: Fn(IVec3) -> (u8, u8)>(
@@ -896,7 +910,7 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
     // (relativo ao início dos intervalos): por seção são só 256
     // entradas, não 4.096 com buracos.
     let mut mask: Vec<Option<FaceKey>> =
-        vec![None; (CHUNK_SIZE * (y_max - y_min).max(1)) as usize];
+        vec![None; (CHUNK_SIZE * (y_max - y_min).max(CHUNK_SIZE)) as usize];
 
     for axis in 0..3 {
         let u = (axis + 1) % 3;

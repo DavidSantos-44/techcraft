@@ -3943,6 +3943,20 @@ fn dither_rgb555(c: [f32; 3], x: i32, y: i32) -> [f32; 3] {
     out
 }
 
+pub(crate) fn inventory_procedural_tile(tile: u16) -> Option<crate::texpack::Image> {
+    // Não fingir que uma folha/partícula anexada ao atlas é um tile base.
+    if u32::from(tile) >= TILE_BASE_COUNT { return None; }
+    let mut rgba = Vec::with_capacity((TILE_SIZE*TILE_SIZE*4) as usize);
+    let design: Vec<_> = (0..32).flat_map(|y| (0..32).map(move |x| pixel32(tile,tile,x,y))).collect();
+    for y in 0..TILE_SIZE {
+        for x in 0..TILE_SIZE {
+            let base = design[(y/2*32 + x/2) as usize];
+            rgba.extend_from_slice(&detail64(tile,tile,x as i32,y as i32,base));
+        }
+    }
+    Some(crate::texpack::Image { width:TILE_SIZE, height:TILE_SIZE, rgba })
+}
+
 /// Atlas completo: `TILE_COUNT` camadas RGBA 64×64 em sequência
 /// (tiles-base e, no fim, as variantes de `VARIANT_TILES`).
 ///

@@ -2755,6 +2755,10 @@ pub fn load_from_path(path: &Path) -> Result<VanillaData, String> {
 /// jar (data/) + pasta `assets` do launcher (pt_br).
 /// `None` = nenhuma fonte tinha nada aproveitável.
 pub fn load_from_paths(paths: &[PathBuf]) -> Option<VanillaData> {
+    load_from_paths_with_visual(paths, None)
+}
+
+fn load_from_paths_with_visual(paths: &[PathBuf], visual: Option<&Path>) -> Option<VanillaData> {
     let started = std::time::Instant::now();
     let mut lang: Option<(String, Vec<u8>)> = None;
     let mut recipes: Option<(String, Vec<(String, Vec<u8>)>)> = None;
@@ -2767,6 +2771,16 @@ pub fn load_from_paths(paths: &[PathBuf]) -> Option<VanillaData> {
         Vec<(String, Vec<u8>)>,
     )> = None;
     let mut warnings: Vec<String> = Vec::new();
+    // A geometria usa a mesma referência local que forneceu os pixels.
+    // Extraímos só a peça visual primeiro. Lang, receitas, loot e tags
+    // continuam seguindo a ordem anterior de descoberta.
+    let mut pinned = visual.and_then(|p| read_pieces(p).ok().map(|pieces| (p, pieces)));
+    if let Some((path, pieces)) = &mut pinned {
+        if !pieces.blockstates.is_empty() {
+            let label = path.file_name().and_then(|n| n.to_str()).unwrap_or("Java local").to_owned();
+            model_files = Some((label, std::mem::take(&mut pieces.blockstates), std::mem::take(&mut pieces.models)));
+        }
+    }
     for path in paths {
         if lang.is_some()
             && recipes.is_some()
@@ -2782,7 +2796,12 @@ pub fn load_from_paths(paths: &[PathBuf]) -> Option<VanillaData> {
             .and_then(|n| n.to_str())
             .unwrap_or("fonte")
             .to_string();
-        match read_pieces(path) {
+        let pieces = if pinned.as_ref().is_some_and(|(pinned_path, _)| *pinned_path == path) {
+            Ok(pinned.take().unwrap().1)
+        } else {
+            read_pieces(path)
+        };
+        match pieces {
             Ok(pieces) => {
                 if pieces.is_empty() {
                     continue; // ex.: textures.zip só com texturas
@@ -2932,7 +2951,10 @@ pub fn load() -> Option<VanillaData> {
                 append_padrao_java(&mut candidates, appdata.as_deref());
                 candidates
             };
-            load_from_paths(&candidates)
+            let pin = std::env::var_os("TECHCRAFT_JAVA_REF").map(PathBuf::from);
+            let visual = pin.as_deref().filter(|pin|
+                crate::texpack::global().is_some_and(|pack| pack.source_path == *pin));
+            load_from_paths_with_visual(&candidates, visual)
         }
     }
 }
@@ -3479,6 +3501,38 @@ pub fn audit_assets(path: &Path) -> Result<AssetsAudit, String> {
 #[cfg(test)]
 mod java_install_data_tests {
     use super::*;
+
+    #[test]
+    fn geometria_segue_referencia_visual_sem_trocar_dados_do_primeiro_pacote() {
+        use crate::{block::TORCH, texture::{TILE_STONE, TILE_TORCH}};
+        let root = std::env::temp_dir().join(format!("techcraft-pin-modelo-{}", std::process::id()));
+        let legacy = root.join("legado");
+        let visual = root.join("visual");
+        for (base, texture, label) in [
+            (&legacy,"stone","Idioma anterior"),
+            (&visual,"torch","Idioma visual"),
+        ] {
+            for (resource, bytes) in [
+                ("blockstates/torch.json", r#"{"variants":{"":{"model":"block/torcha_teste"}}}"#.to_owned()),
+                ("models/block/torcha_teste.json", format!(
+                    r#"{{"elements":[{{"from":[0,0,0],"to":[16,16,16],"faces":{{"north":{{"texture":"block/{texture}"}}}}}}]}}"#
+                )),
+                ("lang/pt_br.json", format!(r#"{{"item.minecraft.stick":"{label}"}}"#)),
+            ] {
+                let file = base.join("assets/minecraft").join(resource);
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                std::fs::write(file, bytes).unwrap();
+            }
+        }
+        let paths = [legacy.clone(), visual.clone()];
+        let base = load_from_paths(&paths).unwrap();
+        assert_eq!(base.models.quads(TORCH).unwrap()[0].tile, TILE_STONE);
+        let pinned = load_from_paths_with_visual(&paths, Some(&visual)).unwrap();
+        assert_eq!(pinned.models.quads(TORCH).unwrap()[0].tile, TILE_TORCH);
+        assert!(pinned.source.contains("lang pt_br de legado"));
+        assert!(pinned.source.contains("modelos de bloco de visual"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn descoberta_e_bake_na_instalacao_mock_sem_jar_modificado() {

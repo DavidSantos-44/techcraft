@@ -10035,24 +10035,17 @@ impl App {
                     0.,tile,tile,[1.;3],light);
             }
         }
+        let drop_models = if self.drops.is_empty() { None } else {
+            crate::vanilla_data::global().map(|data| &data.models)
+        };
         for drop in &self.drops {
             let def = self.items.get(drop.stack.item);
-            let tile = def.map(|d| d.tile).unwrap_or(0);
             let seed = (drop.pos.x * 73856093.0) as i64 as u64
                 ^ (drop.pos.z * 19349663.0) as i64 as u64;
             let (bob, angle) = drop_pose(drop.age, seed);
             let center = drop.pos + Vec3::new(0.0, bob, 0.0);
-            push_box(
-                &mut out,
-                center,
-                Vec3::new(-0.14, -0.14, -0.14),
-                Vec3::new(0.14, 0.14, 0.14),
-                angle,
-                tile,
-                tile,
-                [1.0, 1.0, 1.0],
-                self.light_at(drop.pos),
-            );
+            push_dropped_item(&mut out, def, &self.world.registry, drop_models,
+                center, angle, self.light_at(drop.pos));
         }
         for orb in &self.orbs {
             let bob = (time * 3.0 + orb.age * 2.0).sin() * 0.06;
@@ -10725,6 +10718,57 @@ fn push_fishing_segment(out:&mut Vec<GpuVertex>, corners:[Vec3;4], light:[f32;2]
     }
 }
 
+// Itens de bloco usam os materiais já importados no atlas do mundo.
+// A emissão é limitada a seis quads (o mesmo orçamento do cubinho
+// anterior); modelos muito detalhados preservam o fallback.
+fn push_dropped_item(
+    out: &mut Vec<GpuVertex>,
+    item: Option<&crate::item::ItemDef>,
+    blocks: &crate::block::BlockRegistry,
+    models: Option<&crate::vanilla_model::ModelBake>,
+    center: Vec3,
+    yaw: f32,
+    light: [f32; 2],
+) {
+    let tile = item.map_or(0, |def| def.tile);
+    let min = Vec3::new(-0.14, -0.14, -0.14);
+    let max = Vec3::new(0.14, 0.14, 0.14);
+    if let Some(placed) = item.and_then(|def| def.places) {
+        if let Some(quads) = models.and_then(|models| models.quads(placed))
+            .filter(|quads| !quads.is_empty() && quads.len() <= 6)
+        {
+            let (sin, cos) = yaw.sin_cos();
+            let rotate = |v: [f32; 3]| [v[0] * cos + v[2] * sin, v[1], -v[0] * sin + v[2] * cos];
+            for q in quads {
+                let normal = rotate(q.normal);
+                for i in [0usize, 1, 2, 0, 2, 3] {
+                    let p = rotate(q.corners[i].map(|axis| (axis - 0.5) * 0.28));
+                    out.push(GpuVertex {
+                        position: [center.x + p[0], center.y + p[1], center.z + p[2]],
+                        normal,
+                        color: [q.shade, q.shade, q.shade, 1.0],
+                        uv: q.uv[i],
+                        tile: u32::from(q.tile),
+                        light,
+                    });
+                }
+            }
+            return;
+        }
+        let [top, side, bottom] = blocks.get(placed).tiles;
+        if crate::block::is_full_cube(placed) && (top != side || bottom != side || side != tile) {
+            push_box_yaw_tiles(out, center, min, max, yaw,
+                [top, bottom, side, side, side, side], [1.;3], light);
+            return;
+        }
+    }
+    push_box(out, center, min, max, yaw, tile, tile, [1.;3], light);
+}
+
+#[cfg(test)]
+#[path = "block_drop_art_test.rs"]
+mod block_drop_art_test;
+
 fn push_box(
     out: &mut Vec<GpuVertex>,
     origin: Vec3,
@@ -10736,16 +10780,25 @@ fn push_box(
     tint: [f32; 3],
     light: [f32; 2],
 ) {
+    push_box_yaw_tiles(out, origin, min, max, yaw,
+        [tile, tile, front_tile, tile, tile, tile], tint, light);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_box_yaw_tiles(
+    out: &mut Vec<GpuVertex>, origin: Vec3, min: Vec3, max: Vec3, yaw: f32,
+    tiles: [u16; 6], tint: [f32; 3], light: [f32; 2],
+) {
     let (sin, cos) = yaw.sin_cos();
     let rotate = |v: Vec3| Vec3::new(v.x * cos + v.z * sin, v.y, -v.x * sin + v.z * cos);
     // Faces: topo, fundo, frente (-Z), trás (+Z), esquerda (-X), direita (+X).
     let faces: [(Vec3, [Vec3; 4], f32, u16); 6] = [
-        (Vec3::new(0.0, 1.0, 0.0), [Vec3::new(min.x, max.y, min.z), Vec3::new(min.x, max.y, max.z), Vec3::new(max.x, max.y, max.z), Vec3::new(max.x, max.y, min.z)], 1.0, tile),
-        (Vec3::new(0.0, -1.0, 0.0), [Vec3::new(min.x, min.y, max.z), Vec3::new(min.x, min.y, min.z), Vec3::new(max.x, min.y, min.z), Vec3::new(max.x, min.y, max.z)], 0.50, tile),
-        (Vec3::new(0.0, 0.0, -1.0), [Vec3::new(min.x, min.y, min.z), Vec3::new(min.x, max.y, min.z), Vec3::new(max.x, max.y, min.z), Vec3::new(max.x, min.y, min.z)], 0.80, front_tile),
-        (Vec3::new(0.0, 0.0, 1.0), [Vec3::new(max.x, min.y, max.z), Vec3::new(max.x, max.y, max.z), Vec3::new(min.x, max.y, max.z), Vec3::new(min.x, min.y, max.z)], 0.80, tile),
-        (Vec3::new(-1.0, 0.0, 0.0), [Vec3::new(min.x, min.y, max.z), Vec3::new(min.x, max.y, max.z), Vec3::new(min.x, max.y, min.z), Vec3::new(min.x, min.y, min.z)], 0.68, tile),
-        (Vec3::new(1.0, 0.0, 0.0), [Vec3::new(max.x, min.y, min.z), Vec3::new(max.x, max.y, min.z), Vec3::new(max.x, max.y, max.z), Vec3::new(max.x, min.y, max.z)], 0.62, tile),
+        (Vec3::new(0.0, 1.0, 0.0), [Vec3::new(min.x, max.y, min.z), Vec3::new(min.x, max.y, max.z), Vec3::new(max.x, max.y, max.z), Vec3::new(max.x, max.y, min.z)], 1.0, tiles[0]),
+        (Vec3::new(0.0, -1.0, 0.0), [Vec3::new(min.x, min.y, max.z), Vec3::new(min.x, min.y, min.z), Vec3::new(max.x, min.y, min.z), Vec3::new(max.x, min.y, max.z)], 0.50, tiles[1]),
+        (Vec3::new(0.0, 0.0, -1.0), [Vec3::new(min.x, min.y, min.z), Vec3::new(min.x, max.y, min.z), Vec3::new(max.x, max.y, min.z), Vec3::new(max.x, min.y, min.z)], 0.80, tiles[2]),
+        (Vec3::new(0.0, 0.0, 1.0), [Vec3::new(max.x, min.y, max.z), Vec3::new(max.x, max.y, max.z), Vec3::new(min.x, max.y, max.z), Vec3::new(min.x, min.y, max.z)], 0.80, tiles[3]),
+        (Vec3::new(-1.0, 0.0, 0.0), [Vec3::new(min.x, min.y, max.z), Vec3::new(min.x, max.y, max.z), Vec3::new(min.x, max.y, min.z), Vec3::new(min.x, min.y, min.z)], 0.68, tiles[4]),
+        (Vec3::new(1.0, 0.0, 0.0), [Vec3::new(max.x, min.y, min.z), Vec3::new(max.x, max.y, min.z), Vec3::new(max.x, max.y, max.z), Vec3::new(max.x, min.y, max.z)], 0.62, tiles[5]),
     ];
     for (normal, corners, shade, face_tile) in faces {
         let n = rotate(normal);

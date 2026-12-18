@@ -974,7 +974,8 @@ fn index_zip(bytes: Vec<u8>) -> Result<Source, String> {
             "assets/minecraft/font/default.json" | "assets/minecraft/font/include/default.json");
         let json_model = (name.starts_with("assets/minecraft/models/item/")
             || name.starts_with("assets/minecraft/models/block/")
-            || name.starts_with("assets/minecraft/items/")) && name.ends_with(".json");
+            || name.starts_with("assets/minecraft/items/")
+            || name.starts_with("assets/minecraft/blockstates/")) && name.ends_with(".json");
         if name.ends_with('/') || !(json_font || json_model || name.to_ascii_lowercase().ends_with(".png")) {
             continue; // a arte e os metadados da fonte são lidos localmente
         }
@@ -1162,28 +1163,30 @@ pub fn load_preferred(
     if explicitly_off(setting) {
         return Ok(None);
     }
-    if let Some(path) = setting.map(PathBuf::from).filter(|path| path.exists())
-        .or_else(|| discover_in(dirs))
-    {
+    if let Some(path) = setting.map(PathBuf::from).filter(|path| path.exists()) {
         return load_from_path(&path).map(Some);
     }
-    let mut candidates = java_candidates(roots);
-    if let Some(path) = java_ref.filter(|p| p.is_file()) {
-        candidates.retain(|p| p != path);
-        candidates.insert(0, path.to_path_buf());
-    }
-    for path in candidates {
-        // JARs gigantes/symlinks para dispositivos não são candidatos.
+    let load_java = |path: &Path| -> Option<TexturePack> {
         if !path.metadata().is_ok_and(|m| m.is_file() && m.len() <= 256 * 1024 * 1024) {
-            continue;
+            return None;
         }
-        if let Ok(pack) = load_from_path(&path) {
-            if [tex::TILE_STONE, tex::TILE_DIRT, tex::TILE_GRASS_TOP, tex::TILE_GRASS_SIDE,
-                tex::TILE_SAND, tex::TILE_GRAVEL, tex::TILE_LOG_SIDE, tex::TILE_LEAVES, tex::TILE_WATER]
-                .into_iter().all(|tile| pack.tile(tile).is_some())
-            {
-                return Ok(Some(pack));
-            }
+        let pack = load_from_path(path).ok()?;
+        [tex::TILE_STONE, tex::TILE_DIRT, tex::TILE_GRASS_TOP, tex::TILE_GRASS_SIDE,
+            tex::TILE_SAND, tex::TILE_GRAVEL, tex::TILE_LOG_SIDE, tex::TILE_LEAVES, tex::TILE_WATER]
+            .into_iter().all(|tile| pack.tile(tile).is_some()).then_some(pack)
+    };
+    // O launcher escolheu esta instalação. Um textures.zip antigo
+    // achado na mesma pasta não pode sobrepor essa escolha explícita.
+    if let Some(pack) = java_ref.and_then(load_java) {
+        return Ok(Some(pack));
+    }
+    if let Some(path) = discover_in(dirs) {
+        return load_from_path(&path).map(Some);
+    }
+    for path in java_candidates(roots) {
+        if java_ref.is_some_and(|pin| pin == path) { continue; }
+        if let Some(pack) = load_java(&path) {
+            return Ok(Some(pack));
         }
     }
     Ok(None)
@@ -1580,6 +1583,45 @@ pub const TILE_SPECS: &[TileSpec] = &[
     t!(tex::TILE_RAIL_CORNER, "block/rail_corner"),
 ];
 
+// Materiais importados em resolução nativa, acessíveis tanto no
+// atlas quanto no resolvedor de modelos (uma tabela, não dois mapas).
+const EXTRA_EXACT_TILES: &[(u16, &str)] = &[
+    (tex::TILE_POTATO_CROP_0, "block/potatoes_stage0"),
+    (tex::TILE_POTATO_CROP_0 + 1, "block/potatoes_stage1"),
+    (tex::TILE_POTATO_CROP_0 + 2, "block/potatoes_stage2"),
+    (tex::TILE_POTATO_CROP_LAST, "block/potatoes_stage3"),
+    (tex::TILE_POTATO_ITEM, "item/potato"),
+    (tex::TILE_BAKED_POTATO, "item/baked_potato"),
+    (tex::TILE_BROWN_MUSHROOM, "block/brown_mushroom"),
+    (tex::TILE_RED_MUSHROOM, "block/red_mushroom"),
+    (tex::TILE_BOWL, "item/bowl"),
+    (tex::TILE_MUSHROOM_STEW, "item/mushroom_stew"),
+    (tex::TILE_POWERED_RAIL_OFF, "block/powered_rail"),
+    (tex::TILE_POWERED_RAIL_ON, "block/powered_rail_on"),
+    (tex::TILE_DETECTOR_RAIL_OFF, "block/detector_rail"),
+    (tex::TILE_DETECTOR_RAIL_ON, "block/detector_rail_on"),
+    (tex::TILE_ACTIVATOR_RAIL_OFF, "block/activator_rail"),
+    (tex::TILE_ACTIVATOR_RAIL_ON, "block/activator_rail_on"),
+    (tex::TILE_BEETROOT_CROP_0, "block/beetroots_stage0"),
+    (tex::TILE_BEETROOT_CROP_0 + 1, "block/beetroots_stage1"),
+    (tex::TILE_BEETROOT_CROP_0 + 2, "block/beetroots_stage2"),
+    (tex::TILE_BEETROOT_CROP_LAST, "block/beetroots_stage3"),
+    (tex::TILE_BEETROOT_SEEDS, "item/beetroot_seeds"),
+    (tex::TILE_BEETROOT_ITEM, "item/beetroot"),
+    (tex::TILE_BEETROOT_SOUP, "item/beetroot_soup"),
+    (tex::TILE_CAMPFIRE_LIT, "block/campfire_fire"),
+    (tex::TILE_CAMPFIRE_UNLIT, "block/campfire_log"),
+    (tex::TILE_SADDLE, "item/saddle"),
+    (tex::TILE_LADDER, "block/ladder"),
+    (tex::TILE_COD_BUCKET, "item/cod_bucket"),
+    (tex::TILE_DARK_OAK_LOG_TOP, "block/dark_oak_log_top"),
+    (tex::TILE_PUMPKIN_SIDE, "block/pumpkin_side"),
+    (tex::TILE_PUMPKIN_TOP, "block/pumpkin_top"),
+    (tex::TILE_CARVED_PUMPKIN_FACE, "block/carved_pumpkin"),
+    (tex::TILE_JACK_FACE, "block/jack_o_lantern"),
+    (tex::TILE_PUMPKIN_SEEDS, "item/pumpkin_seeds"),
+];
+
 /// Tile nosso para um caminho de textura referenciado por um model
 /// JSON (`block/oak_planks`, sem namespace nem `.png`), para o bake
 /// de modelos de bloco (`vanilla_model.rs`). Primeiro o casamento
@@ -1593,6 +1635,9 @@ pub fn tile_for_texture_path(path: &str) -> Option<u16> {
         if spec.paths.contains(&path) {
             return Some(spec.tile);
         }
+    }
+    if let Some(&(tile, _)) = EXTRA_EXACT_TILES.iter().find(|&&(_, name)| name == path) {
+        return Some(tile);
     }
     let alias = match path {
         // Estágios intermediários de cultura: o tile do estágio
@@ -1609,6 +1654,7 @@ pub fn tile_for_texture_path(path: &str) -> Option<u16> {
         "block/end_stone" => tex::TILE_VOID_STONE,
         "block/smooth_stone_slab_side" => tex::TILE_SMOOTH_STONE,
         "block/stone_pressure_plate" => tex::TILE_PRESSURE_PLATE,
+        "block/dark_oak_leaves" => tex::TILE_DARK_OAK_LEAVES,
         "block/grass" => tex::TILE_TALL_GRASS,
         _ => return None,
     };
@@ -2159,6 +2205,7 @@ pub struct PackReport {
     pub tiles_missing: Vec<String>,
     pub items_loaded: usize,
     pub inventory_models_loaded: usize,
+    pub inventory_placement_icons: usize,
     pub inventory_models_missing: Vec<&'static str>,
     pub creative_icons: Vec<CreativeIconEntry>,
     pub items_mapped: usize,
@@ -2173,6 +2220,7 @@ pub struct PackReport {
 /// primeira utilização; o HUD só consulta os mapas.
 pub struct TexturePack {
     pub report: PackReport,
+    pub(crate) source_path: PathBuf,
     tiles: HashMap<u16, Image>,
     item_icons: HashMap<&'static str, Image>,
     inventory_cubes: HashMap<&'static str, Image>,
@@ -2790,42 +2838,7 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
     ) {
         tiles.insert(tex::TILE_BOW, bow.scaled_nearest(tex::TILE_SIZE, tex::TILE_SIZE));
     }
-    for (tile, path) in [
-        (tex::TILE_POTATO_CROP_0, "block/potatoes_stage0"),
-        (tex::TILE_POTATO_CROP_0 + 1, "block/potatoes_stage1"),
-        (tex::TILE_POTATO_CROP_0 + 2, "block/potatoes_stage2"),
-        (tex::TILE_POTATO_CROP_LAST, "block/potatoes_stage3"),
-        (tex::TILE_POTATO_ITEM, "item/potato"),
-        (tex::TILE_BAKED_POTATO, "item/baked_potato"),
-        (tex::TILE_BROWN_MUSHROOM, "block/brown_mushroom"),
-        (tex::TILE_RED_MUSHROOM, "block/red_mushroom"),
-        (tex::TILE_BOWL, "item/bowl"),
-        (tex::TILE_MUSHROOM_STEW, "item/mushroom_stew"),
-        (tex::TILE_POWERED_RAIL_OFF, "block/powered_rail"),
-        (tex::TILE_POWERED_RAIL_ON, "block/powered_rail_on"),
-        (tex::TILE_DETECTOR_RAIL_OFF, "block/detector_rail"),
-        (tex::TILE_DETECTOR_RAIL_ON, "block/detector_rail_on"),
-        (tex::TILE_ACTIVATOR_RAIL_OFF, "block/activator_rail"),
-        (tex::TILE_ACTIVATOR_RAIL_ON, "block/activator_rail_on"),
-        (tex::TILE_BEETROOT_CROP_0, "block/beetroots_stage0"),
-        (tex::TILE_BEETROOT_CROP_0 + 1, "block/beetroots_stage1"),
-        (tex::TILE_BEETROOT_CROP_0 + 2, "block/beetroots_stage2"),
-        (tex::TILE_BEETROOT_CROP_LAST, "block/beetroots_stage3"),
-        (tex::TILE_BEETROOT_SEEDS, "item/beetroot_seeds"),
-        (tex::TILE_BEETROOT_ITEM, "item/beetroot"),
-        (tex::TILE_BEETROOT_SOUP, "item/beetroot_soup"),
-        (tex::TILE_CAMPFIRE_LIT, "block/campfire_fire"),
-        (tex::TILE_CAMPFIRE_UNLIT, "block/campfire_log"),
-        (tex::TILE_SADDLE, "item/saddle"),
-        (tex::TILE_LADDER, "block/ladder"),
-        (tex::TILE_COD_BUCKET, "item/cod_bucket"),
-        (tex::TILE_DARK_OAK_LOG_TOP, "block/dark_oak_log_top"),
-        (tex::TILE_PUMPKIN_SIDE, "block/pumpkin_side"),
-        (tex::TILE_PUMPKIN_TOP, "block/pumpkin_top"),
-        (tex::TILE_CARVED_PUMPKIN_FACE, "block/carved_pumpkin"),
-        (tex::TILE_JACK_FACE, "block/jack_o_lantern"),
-        (tex::TILE_PUMPKIN_SEEDS, "item/pumpkin_seeds"),
-    ] {
+    for &(tile, path) in EXTRA_EXACT_TILES {
         if let Some(image) = build_spec_image(&source, &[path], None, None, None, &mut report.warnings) {
             tiles.insert(tile, image.scaled_nearest(tex::TILE_SIZE, tex::TILE_SIZE));
         }
@@ -2915,7 +2928,7 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
     report.hud_loaded = hud.loaded_names();
     // O Criativo não depende do painel do inventário pessoal. Um pacote
     // parcial pode ter modelos válidos mesmo sem essa imagem da interface.
-    let baked = inventory_models::bake(&source);
+    let mut baked = inventory_models::bake(&source, &tiles);
     report.inventory_models_missing = baked.missing;
     let mut inventory_models = baked.icons;
     let registry = crate::item::ItemRegistry::new();
@@ -2936,13 +2949,17 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
         if let Some(image) = build_spec_image(&source, &[path], None, None, None, &mut report.warnings) {
             let inventory = HudSpriteMesh::bake(&image.scaled(16, 16));
             if !inventory.rects.is_empty() {
-                inventory_models.entry(name).or_insert(inventory_models::InventoryModelSprite {
-                    inventory, dense_grid: None,
-                });
+                let sprite = inventory_models::InventoryModelSprite { inventory, dense_grid: None };
+                if baked.placement.remove(name) {
+                    inventory_models.insert(name,sprite);
+                } else {
+                    inventory_models.entry(name).or_insert(sprite);
+                }
             }
         }
     }
-    report.inventory_models_loaded = inventory_models.len();
+    report.inventory_placement_icons = baked.placement.len();
+    report.inventory_models_loaded = inventory_models.len() - report.inventory_placement_icons;
 
     let sheets = load_sheets(&source, &mut report.warnings);
     if let Some(ender) = sheets.get(&crate::mob_model::EntitySheet::EnderChest) {
@@ -2951,7 +2968,9 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
     report.creative_icons = crate::hud::creative_catalog(&registry).into_iter().filter_map(|id| {
         let def = registry.get(id)?;
         let name = def.name;
-        let art = if inventory_models.contains_key(name)
+        let art = if baked.placement.contains(name) {
+            CreativeIconArt::LocalLegacy
+        } else if inventory_models.contains_key(name)
             || id == crate::item::ITEM_COMPASS && !compass_hud.is_empty() {
             CreativeIconArt::LocalSprite
         } else if crate::icones::icone_plano_do_nome(name).is_some()
@@ -2972,7 +2991,7 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
     report.warnings.dedup();
     report.warnings.truncate(8);
 
-    Ok(TexturePack { report, tiles, item_icons, inventory_cubes, inventory_models, compass_hud, hud, sheets })
+    Ok(TexturePack { report, source_path: path.to_path_buf(), tiles, item_icons, inventory_cubes, inventory_models, compass_hud, hud, sheets })
 }
 
 static GLOBAL: OnceLock<Option<TexturePack>> = OnceLock::new();

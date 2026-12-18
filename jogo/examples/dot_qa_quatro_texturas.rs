@@ -1,0 +1,83 @@
+//! Uma amostra repetida nos dois modos: colocado, soltado e nos menus.
+use std::{collections::HashMap, path::Path};
+
+use jogo_voxel::{
+    block::{BlockId, STONE}, drops::DroppedItem,
+    item::{ItemId, ItemRegistry, ItemStack, ITEM_DARK_OAK_LOG, ITEM_FURNACE, ITEM_GRASS,
+           ITEM_LOG, ITEM_PUMPKIN, ITEM_STONE_SLAB, ITEM_WOOD_STAIRS},
+    math::{IVec3, Vec3}, save::{load_game, save_game, PlayerSave}, shell::create_world_entry,
+    survival::{GameMode, SurvivalState}, world::World,
+};
+
+const SEED: u64 = 0x4152_5445_2026;
+const Y: i32 = 210;
+const SAMPLE: [ItemId; 7] = [
+    ITEM_LOG, ITEM_DARK_OAK_LOG, ITEM_GRASS, ITEM_PUMPKIN, ITEM_FURNACE,
+    ITEM_STONE_SLAB, ITEM_WOOD_STAIRS,
+];
+
+fn make(out: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    std::fs::create_dir(out)?;
+    let items = ItemRegistry::new();
+    let mut world = World::new(SEED);
+    for x in -10..=10 {
+        for z in -10..=8 {
+            world.set_block_quiet(IVec3::new(x,Y,z),STONE);
+        }
+    }
+    let start = Vec3::new(0.5, (Y+1) as f32, 3.5);
+    let sample: Vec<(IVec3, BlockId)> = SAMPLE.iter().enumerate().map(|(i,id)| {
+        let x = i as i32 * 2 - 6;
+        (IVec3::new(x,Y+1,-1), items.get(*id).unwrap().places.unwrap())
+    }).collect();
+    let mut drops = Vec::new();
+    for ((at, block), id) in sample.iter().zip(SAMPLE) {
+        world.set_block_quiet(*at,*block);
+        drops.push(DroppedItem::new(
+            ItemStack::new(&items,id,1), Vec3::new(at.x as f32+0.5, (Y+1) as f32+0.15, 0.5), Vec3::ZERO,
+        ));
+    }
+    world.set_drop_records(&drops,&items).map_err(|e|format!("itens: {e:?}"))?;
+    for (mode,title) in [(GameMode::Survival,"QA Texturas no Mundo"),(GameMode::Creative,"QA Texturas no Criativo")] {
+        let mut s = SurvivalState::new();
+        s.mode = mode;
+        for (i,id) in SAMPLE.into_iter().enumerate() {
+            s.inventory.slots[9+i] = Some(ItemStack::new(&items,id,1));
+        }
+        let entry = create_world_entry(&out.join("mundos"),title,SEED,mode.name())?;
+        save_game(&world,&PlayerSave::new(start,0.,-0.13,start,s),&HashMap::new(),&entry.save_path)?;
+        let back = load_game(&entry.save_path)?;
+        let p = back.player.unwrap();
+        assert_eq!(p.survival.mode,mode);
+        assert_eq!(back.world.drop_records().len(),SAMPLE.len());
+        for (i,(at,id)) in sample.iter().enumerate() {
+            assert_eq!(back.world.get_block(*at),*id);
+            assert_eq!(p.survival.inventory.slots[9+i].unwrap().item,SAMPLE[i]);
+        }
+        let mut actual: Vec<_> = back.world.drop_records().iter().map(|d| d.stack.item.0).collect();
+        actual.sort_unstable();
+        let mut expected = SAMPLE.map(|id|id.0);
+        expected.sort_unstable();
+        assert_eq!(actual,expected);
+    }
+    Ok(())
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut args = std::env::args_os().skip(1);
+    let out = args.next().ok_or("uso: dot_qa_quatro_texturas <pasta nova>")?;
+    if args.next().is_some() { return Err("informe somente uma pasta nova".into()); }
+    make(Path::new(&out))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn os_mesmos_sete_blocos_aparecem_nas_duas_cenas_reabertas() {
+        let dir=std::env::temp_dir().join(format!("tc-quatro-texturas-{}",std::process::id()));
+        make(&dir).unwrap();
+        assert!(make(&dir).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

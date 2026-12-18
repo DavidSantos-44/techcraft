@@ -5,7 +5,8 @@ use std::collections::{HashMap, HashSet};
 use super::{texture_rel, HudSpriteMesh, Image, ItemIconSpec, Source, ITEM_ICON_SPECS};
 use crate::math::Vec3;
 use crate::vanilla_data::{parse_json, Json, NAME_MAP};
-use crate::vanilla_model::{inventory_geometry, rotate_axis, BakedQuad};
+use crate::vanilla_model::{inventory_block_geometry, inventory_block_references,
+    inventory_geometry, rotate_axis, BakedQuad};
 use crate::mob_model::{self, EntitySheet, Feature, MobPart, PartTex};
 
 fn minecraft_reference(raw: &str) -> Option<&str> {
@@ -249,8 +250,15 @@ fn rasterize(quads: Vec<BakedQuad>, [rotation, translation, scale]: [[f32; 3]; 3
     finish(raster_image(quads, [rotation,translation,scale], materials, tint, 32, 32)?)
 }
 
-pub(super) fn raster_image(quads: Vec<BakedQuad>, [rotation, translation, scale]: [[f32; 3]; 3],
-    materials: &[&Image], tint: Option<[u8; 3]>, width: usize, height: usize,
+pub(super) fn raster_image(quads: Vec<BakedQuad>, transform: [[f32; 3]; 3],
+    materials: &[&Image], tint: Option<[u8;3]>, width: usize, height: usize,
+) -> Option<Image> {
+    raster_image_modulated(quads,transform,materials,tint,[width,height],None)
+}
+
+fn raster_image_modulated(quads: Vec<BakedQuad>, [rotation, translation, scale]: [[f32; 3]; 3],
+    materials: &[&Image], tint: Option<[u8; 3]>, [width,height]: [usize;2],
+    modulation: Option<&[[f32;4]]>,
 ) -> Option<Image> {
     let rotated = |p: [f32;3]| {
         // Apply local Z, then Y, then X, about the slot's center.
@@ -268,13 +276,15 @@ pub(super) fn raster_image(quads: Vec<BakedQuad>, [rotation, translation, scale]
     };
     let mut rgba = vec![0;width*height*4];
     let mut depth = vec![f32::NEG_INFINITY; width*height];
-    let translucent = materials.iter().any(|img| {
+    let translucent = modulation.is_some_and(|colors| colors.iter().any(|c| c[3] < 1.0))
+        || materials.iter().any(|img| {
         img.rgba.chunks_exact(4).any(|p| p[3]>0 && p[3]<255)
     });
     let mut fragments = translucent.then(|| vec![Vec::<(f32,[u8;4])>::new();width*height]);
     let light_a = Vec3::new(0.2,1.,-0.7).normalized();
     let light_b = Vec3::new(-0.2,1.,0.7).normalized();
-    for quad in quads {
+    for (index,quad) in quads.into_iter().enumerate() {
+        let tint_world = modulation.and_then(|colors| colors.get(index)).copied().unwrap_or([1.;4]);
         let n = rotated(std::array::from_fn(|i|
             if scale[i].abs() > 0.000001 { quad.normal[i]/scale[i] } else { 0. }));
         if n[2] <= 0.00001 { continue; }
@@ -300,15 +310,21 @@ pub(super) fn raster_image(quads: Vec<BakedQuad>, [rotation, translation, scale]
                 if !translucent && z < depth[index]-0.000001 { continue; }
                 let uv: [f32;2] = std::array::from_fn(|i| {
                     let uv = quad.uv;
-                    (uv[0][i]+u*(uv[1][i]-uv[0][i])+v*(uv[3][i]-uv[0][i])).clamp(0.,0.999_999)
+                    let value = uv[0][i]+u*(uv[1][i]-uv[0][i])+v*(uv[3][i]-uv[0][i]);
+                    // O mesher indexa UV no mundo e usa repeat (V
+                    // negativo nas laterais). Modelos GUI usam recorte.
+                    if modulation.is_some() { value.rem_euclid(1.) }
+                    else { value.clamp(0.,0.999_999) }
                 });
                 let color = material.pixel((uv[0]*material.width as f32) as u32,(uv[1]*material.height as f32) as u32);
                 if color[3] == 0 { continue; }
                 let t = if quad.tinted { tint.unwrap_or([255;3]) } else { [255;3] };
                 let mut shaded = color;
                 for c in 0..3 {
-                    shaded[c] = (color[c] as f32*light*(t[c] as f32/255.)).round() as u8;
+                    shaded[c] = (color[c] as f32*light*tint_world[c]*(t[c] as f32/255.)).round() as u8;
                 }
+                shaded[3] = (f32::from(color[3])*tint_world[3]).round() as u8;
+                if shaded[3] == 0 { continue; }
                 if let Some(lists) = &mut fragments {
                     let list = &mut lists[index];
                     if let Some(last) = list.iter_mut().find(|(d,_)| (*d-z).abs()<0.000001) {
@@ -356,9 +372,86 @@ pub(super) fn finish(image: Image) -> Option<InventoryModelSprite> {
     Some(InventoryModelSprite { inventory,dense_grid })
 }
 
+fn block_transform(block: crate::block::BlockId) -> [[f32;3];3] {
+    // As duas formas têm o mesmo centro/eixos do slot Java. A
+    // escada canônica sobe para norte; vê-se o degrau por sul.
+    let y = if crate::block::stairs_info(block).is_some()
+        || block == crate::block::PURPUR_STAIRS { 45. } else { 225. };
+    [[30.,y,0.],[0.;3],[0.625;3]]
+}
+
+fn block_state_fallback(
+    source: &Source, block: crate::block::BlockId, name: &str, state: &[(&str,&str)],
+    model_files: &mut HashMap<String, Json>, missing: &mut HashSet<String>,
+    images: &mut HashMap<String, Image>, tint: Option<[u8;3]>,
+) -> Option<InventoryModelSprite> {
+    let name = minecraft_reference(name)?;
+    let bytes = source.read(&format!("assets/minecraft/blockstates/{name}.json"))?;
+    if bytes.len()>128*1024 { return None; }
+    let blockstate = parse_json(&bytes).ok()?;
+    for reference in inventory_block_references(&blockstate,state)? {
+        read_model_chain(source,&reference,model_files,missing)?;
+    }
+    let mut material_names = Vec::new();
+    let quads = inventory_block_geometry(&blockstate,state,model_files,|raw| {
+        let path = minecraft_reference(raw)?;
+        image_for(source,images,path,true)?;
+        let i = material_names.iter().position(|p| *p == path).unwrap_or_else(|| {
+            material_names.push(path.to_owned()); material_names.len()-1
+        });
+        u16::try_from(i).ok()
+    })?;
+    let materials = material_names.iter().map(|p| images.get(p)).collect::<Option<Vec<_>>>()?;
+    finish(raster_image(quads,block_transform(block),&materials,tint,16,16)?)
+}
+
+fn placement_fallback(
+    block: crate::block::BlockId, registry: &crate::block::BlockRegistry,
+    tiles: &HashMap<u16,Image>, generated: &mut HashMap<u16,Image>,
+) -> Option<InventoryModelSprite> {
+    let mesh = crate::meshing::mesh_inventory_block(block,registry);
+    let vertices = mesh.vertices.chunks_exact(4).chain(mesh.transparent_vertices.chunks_exact(4));
+    if mesh.vertices.len()%4 != 0 || mesh.transparent_vertices.len()%4 != 0 {
+        return None;
+    }
+    // Sem nenhum material do pacote neste bloco, preserve a arte
+    // procedural anterior e nem materialize os tiles próprios.
+    if !vertices.clone().any(|q| u16::try_from(q[0].tile).is_ok_and(|id| tiles.contains_key(&id))) {
+        return None;
+    }
+    let mut used_tiles = Vec::new();
+    let mut colors = Vec::new();
+    let mut quads = Vec::new();
+    for q in vertices {
+        let id = u16::try_from(q[0].tile).ok()?;
+        // Amostra a mesma camada base que o atlas já usa no mundo.
+        if !tiles.contains_key(&id) {
+            if let std::collections::hash_map::Entry::Vacant(e) = generated.entry(id) {
+                e.insert(crate::texture::inventory_procedural_tile(id)?);
+            }
+        }
+        let i = used_tiles.iter().position(|&v| v == id).unwrap_or_else(|| {
+            used_tiles.push(id); used_tiles.len()-1
+        });
+        // Um bloco solto não tem AO de vizinho; a cor é constante
+        // por face. O quádruplo é a configuração real do mesher.
+        colors.push(q[0].color);
+        quads.push(BakedQuad {
+            corners: std::array::from_fn(|i| q[i].position),
+            uv: std::array::from_fn(|i| q[i].uv),
+            tile: u16::try_from(i).ok()?,
+            normal:q[0].normal, shade:1., cull:None, tinted:false, unshaded:true,
+        });
+    }
+    let materials = used_tiles.iter().map(|id| tiles.get(id).or_else(|| generated.get(id)))
+        .collect::<Option<Vec<_>>>()?;
+    finish(raster_image_modulated(quads,block_transform(block),&materials,None,[16,16],Some(&colors))?)
+}
+
 pub(super) struct InventoryBake {
     pub(super) icons: HashMap<&'static str, InventoryModelSprite>,
     pub(super) missing: Vec<&'static str>,
+    pub(super) placement: HashSet<&'static str>,
 }
 
 fn special_name(id: crate::item::ItemId, name: &str) -> &'static str {
@@ -371,11 +464,15 @@ fn special_name(id: crate::item::ItemId, name: &str) -> &'static str {
     }
 }
 
-pub(super) fn bake(source: &Source) -> InventoryBake {
+pub(super) fn bake(source: &Source, tiles: &HashMap<u16,Image>) -> InventoryBake {
     let mut models = HashMap::new();
     let mut missing = HashSet::new();
     let mut images = HashMap::new();
-    let mut result = InventoryBake { icons:HashMap::new(),missing:Vec::new() };
+    let mut result = InventoryBake { icons:HashMap::new(),missing:Vec::new(),placement:HashSet::new() };
+    let mut generated = HashMap::new();
+    let blocks = crate::block::BlockRegistry::new();
+    let block_mappings: HashMap<_,_> = crate::vanilla_model::block_mappings()
+        .into_iter().map(|mapping| (mapping.block,mapping)).collect();
     let registry = crate::item::ItemRegistry::new();
     let specs: HashMap<_,_> = ITEM_ICON_SPECS.iter().map(|spec|(spec.name,spec)).collect();
     for id in registry.ids() {
@@ -407,7 +504,7 @@ pub(super) fn bake(source: &Source) -> InventoryBake {
         }
         let tint = spec.and_then(|s| s.tint);
         // Keep existing data-driven potion color for conditional items.
-        if spec.is_some_and(|s| s.overlay.is_some()) { continue; }
+        if spec.is_some_and(|s| s.overlay.is_some() && s.iso_top.is_none()) { continue; }
         for name in ids.filter(|name| seen.insert(*name)) {
             let Some(name) = minecraft_reference(name) else { continue; };
             tried = true;
@@ -427,7 +524,22 @@ pub(super) fn bake(source: &Source) -> InventoryBake {
                 break;
             }
         }
-        if tried && !result.icons.contains_key(def.name) { result.missing.push(def.name); }
+        if !result.icons.contains_key(def.name) {
+            if let Some(block) = def.places.filter(|_| crate::icones::icone_plano_do_nome(def.name).is_none()
+                && crate::icones::maquina_do_nome(def.name).is_none())
+            {
+                let from_state = block_mappings.get(&block).map(|m| (m.blockstate,m.state.as_slice()))
+                    .or_else(|| from_block.or(from_spec).map(|name| (name,&[][..])));
+                let icon = from_state.and_then(|(name,state)| block_state_fallback(
+                    source,block,name,state,&mut models,&mut missing,&mut images,tint))
+                    .or_else(|| placement_fallback(block,&blocks,tiles,&mut generated));
+                if let Some(icon) = icon {
+                    result.icons.insert(def.name,icon);
+                    result.placement.insert(def.name);
+                }
+            }
+            if tried && !result.icons.contains_key(def.name) { result.missing.push(def.name); }
+        }
     }
     result
 }
