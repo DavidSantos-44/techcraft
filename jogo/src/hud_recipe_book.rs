@@ -183,3 +183,25 @@ pub fn push_book_tabs(v:&mut Vec<HudVertex>,layout:&BookLayout,aspect:f32,pack:&
         push_java_inventory_item(v,(l+dx,b+dy,r-dx,t-dy),icon,aspect,pack);
     }
 }
+
+pub const RECIPE_NOTICE_SECONDS:f32=3.5;
+
+/// Mostra uma notificação só para uma descoberta nova no inventário.
+pub fn push_recipe_notice(v:&mut Vec<HudVertex>,aspect:f32,elapsed:f32,pack:Option<&TexturePack>) {
+    if !elapsed.is_finite() || !(0. ..RECIPE_NOTICE_SECONDS).contains(&elapsed) { return; }
+    let width=(0.52/aspect.max(0.1)).min(0.9);
+    let phase=(elapsed.min(RECIPE_NOTICE_SECONDS-elapsed)/0.24).clamp(0.,1.);
+    let ease=phase*phase*(3.-2.*phase);
+    let right=1.0+width*(1.-ease);
+    let left=right-width;
+    let (top,bottom)=(0.96,0.85);
+    if let Some(sprite)=pack.and_then(|p|p.hud().recipe_toast.as_ref()) {
+        push_baked_hud_sprite(v,(left,bottom,right,top),sprite);
+    } else {
+        push_quad(v,left,bottom,right,top,[0.16,0.16,0.16,0.98]);
+    }
+    let x=left+width*0.18;
+    let limit=width*0.76;
+    super::push_text_fitted(v,"Nova receita!",x,top-0.018,0.008,limit,aspect,[1.,0.89,0.43,1.]);
+    super::push_text_fitted(v,"Veja o livro de receitas",x,top-0.059,0.006,limit,aspect,[0.98,0.98,0.98,1.]);
+}

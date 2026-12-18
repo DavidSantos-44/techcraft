@@ -208,3 +208,17 @@ fn aba_seleciona_categoria_da_fonte_local_em_vez_de_palpite() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn aviso_de_descoberta_aparece_no_canto_e_expira() {
+    use jogo_voxel::hud::recipe_book::{push_recipe_notice,RECIPE_NOTICE_SECONDS};
+    let mut vertices=Vec::new();
+    push_recipe_notice(&mut vertices,16./9.,0.5,None);
+    assert!(!vertices.is_empty());
+    assert!(vertices.iter().all(|v| (0.6..=1.0001).contains(&v.position[0])
+        && (0.85..=0.96).contains(&v.position[1])));
+    vertices.clear();
+    push_recipe_notice(&mut vertices,16./9.,RECIPE_NOTICE_SECONDS,None);
+    push_recipe_notice(&mut vertices,16./9.,f32::NAN,None);
+    assert!(vertices.is_empty());
+}

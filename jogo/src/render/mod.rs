@@ -1989,6 +1989,7 @@ struct App {
     craft_grid: CraftingGrid,
     recipe_book: crate::crafting::book::BookSession,
     recipe_discovery: crate::vanilla_data::recipe_discovery::DiscoverySession,
+    recipe_notice: Option<Instant>,
     cursor_stack: Option<ItemStack>,
     mouse_ndc: (f32, f32),
     spawn: Vec3,
@@ -2230,6 +2231,7 @@ impl App {
             craft_grid: CraftingGrid::new(2, 2),
             recipe_book: Default::default(),
             recipe_discovery: Default::default(),
+            recipe_notice: None,
             cursor_stack: None,
             mouse_ndc: (0.0, 0.0),
             spawn,
@@ -6199,6 +6201,7 @@ impl App {
     fn observe_recipe_discovery(&mut self) {
         if !self.survival.mode.is_creative() && self.recipe_discovery.observe(&self.survival.inventory) {
             self.recipe_book.invalidate();
+            self.recipe_notice=Some(Instant::now());
         }
     }
 
@@ -7551,6 +7554,7 @@ impl App {
                 self.refresh_piston_edits();
                 self.breaking.reset();
                 self.eco_iniciar(loaded.ecossistema.clone(), loaded.versao);
+                self.recipe_notice=None;
                 self.recipe_discovery=crate::vanilla_data::recipe_discovery::DiscoverySession::new(
                     crate::vanilla_data::global(),&self.recipes,loaded.recipe_discovery);
                 self.observe_recipe_discovery();
@@ -11546,6 +11550,15 @@ impl ApplicationHandler for App {
                                 -0.585,
                                 color,
                             );
+                        }
+                    }
+                    if let Some(start)=self.recipe_notice {
+                        let elapsed=start.elapsed().as_secs_f32();
+                        if elapsed>=crate::hud::recipe_book::RECIPE_NOTICE_SECONDS {
+                            self.recipe_notice=None;
+                        } else if self.screen==ShellScreen::Playing {
+                            crate::hud::recipe_book::push_recipe_notice(&mut hud,aspect,elapsed,
+                                crate::texpack::global());
                         }
                     }
                     let time = self.start.elapsed().as_secs_f32();
