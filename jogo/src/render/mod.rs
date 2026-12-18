@@ -7642,6 +7642,13 @@ impl App {
     }
 
     fn save_game(&mut self) -> bool {
+        self.save_game_with_new_city(None)
+    }
+
+    // O candidato é consumido uma vez, imediatamente após new_game.
+    fn save_game_with_new_city(
+        &mut self, new_city: Option<crate::end_city_scene::ship_progression::VerifiedShipPlan>,
+    ) -> bool {
         // A grade e o cursor viram inventário ou drop antes do snapshot;
         // nenhum item é emprestado ao arquivo de um mundo carregado depois.
         self.close_ui();
@@ -7793,7 +7800,22 @@ impl App {
                 self.eco_versao_carregada = save::SAVE_VERSION_ECO;
             }
         }
-        let result = if let Some(session)=&mut self.shulker_session {
+        let mut native_profile = None;
+        let result = if let Some(proof) = new_city {
+            let Some(entry) = self.current_world.as_ref() else {
+                self.show_error("NÃO DEU PARA SALVAR", "Pasta do mundo novo ausente.".into(), ShellScreen::Paused);
+                return false;
+            };
+            // As dimensões ainda não visitadas foram preparadas vazias
+            // por new_game. O leitor as repõe; todo save posterior mantém
+            // as dimensões, conteúdo e alterações integralmente.
+            save::game_to_bytes_with_discoveries(self.base_seed,&self.world,&player,&extras,
+                &[],&self.weather,self.eco_texto.as_deref(),self.recipe_discovery.archived())
+                .map_err(|e| e.to_string())
+                .and_then(|bytes| save::end_city_profile::CityProfile::initialize_native(&entry.dir,&bytes,proof)
+                    .map_err(|e| e.to_string()))
+                .map(|profile| native_profile = Some(profile))
+        } else if let Some(session)=&mut self.shulker_session {
             save::shulker_box_profile::collect_bindings(&player,
                 std::iter::once((&self.world,&self.chests)).chain(self.inactive.iter().map(|s|(&s.world,&s.chests))))
                 .and_then(|bindings| {
@@ -7805,7 +7827,7 @@ impl App {
                 }).map_err(|e|e.to_string())
         } else if let Some(profile)=&self.city_profile {
             if !profile.matches_save_path(&save_path) {
-                Err("A sessão da cidade só salva no mundo descartável do lançador.".into())
+                Err("A sessão da cidade só salva no próprio mundo.".into())
             } else {
                 save::game_to_bytes_with_discoveries(self.base_seed,&self.world,&player,&extras,
                     &others,&self.weather,self.eco_texto.as_deref(),self.recipe_discovery.archived())
@@ -7817,8 +7839,21 @@ impl App {
                 &others,&self.weather,self.eco_texto.as_deref(),self.recipe_discovery.archived(),&save_path)
                 .map_err(|e|e.to_string())
         };
+        drop(others);
+        drop(other_extras);
         match result {
             Ok(()) => {
+                if let Some(profile) = native_profile {
+                    // Liga antes do primeiro chunk do End. Nenhum mundo
+                    // legado recebe o plano durante a troca de sessão.
+                    let state = self.inactive_mut(Dimension::Final);
+                    if let Err(e) = profile.bind_end_world(&mut state.world) {
+                        self.show_error("REABRA O MUNDO CRIADO",
+                            format!("O primeiro save está intacto: {e}"), ShellScreen::Worlds);
+                        return false;
+                    }
+                    self.replace_city_profile(Some(profile));
+                }
                 println!("Mundo e jogador salvos em {}", save_path.display());
                 if let Some(entry) = &mut self.current_world {
                     entry.seed = Some(self.base_seed);
@@ -7888,7 +7923,16 @@ impl App {
             save::end_city_profile::CityProfile::open(path.parent().expect("diretório QA validado"))
                 .map(|(profile,game)|(Some(profile),None,game)).map_err(|e|e.to_string())
         } else {
-            save::load_game(path).map(|game|(None,None,game)).map_err(|e|e.to_string())
+            match save::load_game(path) {
+                Ok(game) => Ok((None,None,game)),
+                Err(save::SaveError::UnsupportedVersion(save::end_city_profile::NATIVE_VERSION))
+                    if path.file_name().and_then(|name| name.to_str())==Some(crate::shell::WORLD_SAVE_FILE) => {
+                        let dir=path.parent().ok_or("pasta do mundo nativo ausente")?;
+                        save::end_city_profile::CityProfile::open_native(dir)
+                            .map(|(profile,game)|(Some(profile),None,game)).map_err(|e|e.to_string())
+                    }
+                Err(e) => Err(e.to_string()),
+            }
         };
         match loaded {
             Ok((profile,shulker_session,mut loaded)) => {
@@ -15625,9 +15669,102 @@ mod tests_livro_inventario {
 
 #[cfg(test)]
 mod dot_cidade_streaming_app {
+    use std::path::PathBuf;
     use super::*;
     use crate::end_city_scene::{find_foundation, QaCity};
     use crate::save::end_city_profile::{CityProfile,QA_CITY_SLUG};
+
+    #[test]
+    #[ignore = "precisa de TECHCRAFT_TEST_END_FIXTURE apontando para o catálogo sintético"]
+    fn criacao_nativa_no_menu_preserva_elitro_e_isola_legado() {
+        use crate::endgame::{activate_outer_island_chests, outer_island_chest_positions};
+        use crate::item_frame::FrameState;
+        struct Tmp(PathBuf);
+        impl Drop for Tmp {
+            fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
+        }
+        let fixture = PathBuf::from(std::env::var_os("TECHCRAFT_TEST_END_FIXTURE").expect("fixture sintética"));
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let root = Tmp(std::env::temp_dir().join(format!("tc-end-menu-{}-{stamp}", std::process::id())));
+        let qa_root = root.0.join(shell_ui::NATIVE_CITY_QA_DIR);
+        let worlds = qa_root.join(shell_ui::WORLDS_DIR);
+        let unrelated = root.0.join("outros");
+        let seed = 81;
+        let mut app = App::build(AudioEngine::silent_for_test);
+        // O mesmo JAR não ativa em pasta fora da área descartável.
+        assert!(app.create_world_from_menu(&unrelated,"Fora do QA",seed,GameMode::Creative,
+            Some(&qa_root),Some(&fixture)).unwrap());
+        let outside = app.current_world.as_ref().unwrap().save_path.clone();
+        assert!(save::load_game(&outside).is_ok() && app.city_profile.is_none());
+        // Ausência ou JAR inválido mantêm o salvamento e loot anteriores.
+        assert!(app.create_world_from_menu(&worlds,"Legado",seed,GameMode::Creative,
+            Some(&qa_root),Some(&root.0.join("nao-existe.jar"))).unwrap());
+        let legacy_entry = app.current_world.clone().unwrap();
+        let legacy = std::fs::read(&legacy_entry.save_path).unwrap();
+        assert!(save::load_game(&legacy_entry.save_path).is_ok() && app.city_profile.is_none());
+        let invalid = root.0.join("invalido.jar");
+        std::fs::write(&invalid,b"arquivo de teste sem ZIP").unwrap();
+        assert!(app.create_world_from_menu(&worlds,"Invalido",seed,GameMode::Creative,
+            Some(&qa_root),Some(&invalid)).unwrap());
+        assert!(app.city_profile.is_none());
+
+        assert!(app.create_world_from_menu(&worlds,"Novo",seed,GameMode::Creative,
+            Some(&qa_root),Some(&fixture)).unwrap());
+        let native_entry = app.current_world.clone().unwrap();
+        let (profile, initial) = CityProfile::open_native(&native_entry.dir).unwrap();
+        assert_eq!(initial.dimension, Dimension::Overworld);
+        assert!(initial.player.unwrap().survival.mode.is_creative());
+        assert!(profile.plan().ship_rewards_only());
+        app.travel_through_final_portal();
+        assert_eq!(app.world.dimension,Dimension::Final);
+        assert!(app.world.has_ship_only_progression());
+        let plan = app.city_profile.as_ref().unwrap().plan();
+        for x in -24..=24 {
+            for z in -24..=24 {
+                let pos = ChunkPos::new(x,z);
+                if plan.writes_in(pos)>0 { app.world.ensure_chunk(pos); }
+            }
+        }
+        assert_eq!(app.world.item_frames().len(),1);
+        assert_eq!(app.world.ship_treasures().len(),2);
+        let frame = app.world.item_frames()[0];
+        app.endgame.boss_defeated = true;
+        assert!(app.attack_ship_frame(frame.center()+frame.normal()*0.80,frame.normal()*-1.));
+        assert_eq!(app.world.item_frames()[0].state,FrameState::Empty);
+        assert_eq!(app.drops.iter().filter(|d| d.stack.item==ITEM_ELYTRA).count(),1);
+        assert!(app.save_game());
+        // Reabre pela mesma rotina do menu, sem passar JAR nem flag.
+        app.load_save_in_preview_scope(&native_entry.save_path,None).unwrap();
+        assert_eq!(app.world.item_frames()[0].state,FrameState::Empty);
+        assert_eq!(app.drops.iter().filter(|d| d.stack.item==ITEM_ELYTRA).count(),1);
+        app.travel_through_final_portal();
+        assert_eq!(app.world.dimension,Dimension::Overworld);
+        assert!(app.save_game());
+        app.load_save_in_preview_scope(&native_entry.save_path,None).unwrap();
+        let end = app.inactive.iter().find(|d| d.dimension==Dimension::Final).unwrap();
+        assert_eq!(end.world.item_frames()[0].state,FrameState::Empty);
+        assert!(end.world.has_ship_only_progression());
+        let mut bad = std::fs::read(&native_entry.save_path).unwrap();
+        let last=bad.len()-1;
+        bad[last]^=1;
+        std::fs::write(&native_entry.save_path,&bad).unwrap();
+        assert!(app.load_save_in_preview_scope(&native_entry.save_path,None).is_err());
+        assert_eq!(std::fs::read(&native_entry.save_path).unwrap(),bad);
+
+        app.load_save_in_preview_scope(&legacy_entry.save_path,None).unwrap();
+        app.current_world=Some(legacy_entry.clone());
+        assert!(app.city_profile.is_none());
+        app.travel_through_final_portal();
+        assert!(!app.world.has_ship_only_progression());
+        let at = outer_island_chest_positions(app.world.seed)[0];
+        app.world.ensure_chunk(ChunkPos::from_world(at.x,at.z));
+        let near=Vec3::new(at.x as f32+0.5,at.y as f32,at.z as f32+0.5);
+        assert_eq!(activate_outer_island_chests(app.world.seed,&app.world,&mut app.chests,
+            &mut Default::default(),&app.items,near),1);
+        assert!(app.chests[&at].slots.iter().flatten().any(|s|s.item==ITEM_ELYTRA));
+        assert_eq!(std::fs::read(&legacy_entry.save_path).unwrap(),legacy);
+        println!("END_NATIVE_MENU_OK seed={seed}");
+    }
 
     #[test]
     fn cidade_app_usa_perfil_no_prime_e_salva_sem_vazar_para_mundo_normal() {

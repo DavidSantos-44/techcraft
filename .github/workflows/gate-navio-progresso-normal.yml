@@ -44,3 +44,13 @@ jobs:
           }
           if ($before -cne (Get-FileHash -LiteralPath $mock).Hash) { throw 'A fonte foi alterada.' }
           $lines | Write-Output
+      - name: Criar, viajar, salvar e reabrir pelo App
+        shell: pwsh
+        run: |
+          $env:TECHCRAFT_TEST_END_FIXTURE = Join-Path $env:RUNNER_TEMP 'end-prova-sintetica.jar'
+          $lines = @(cargo +stable test --locked --manifest-path jogo/Cargo.toml --features render,audio --lib criacao_nativa_no_menu_preserva_elitro_e_isola_legado -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $lines | Write-Output
+          if ($status -ne 0 -or $lines -cnotcontains 'END_NATIVE_MENU_OK seed=81') {
+            throw 'O caminho do App não foi validado.'
+          }

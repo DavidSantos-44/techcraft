@@ -25,6 +25,8 @@ use crate::shell::{
 /// Pasta dos mundos, ao lado de onde o jogo foi aberto. Cada mundo é
 /// uma subpasta com `mundo.dvxl` + `meta.cfg`.
 pub(super) const WORLDS_DIR: &str = "mundos";
+const NATIVE_CITY_QA_ROOT_ENV: &str = "TECHCRAFT_QA_END_NATIVO_ROOT";
+pub(super) const NATIVE_CITY_QA_DIR: &str = "qa-end-nativo";
 /// Configurações persistidas (preset, raio, áudio, mouse, FOV,
 /// dificuldade). O `audio.cfg` antigo continua sendo lido na primeira
 /// vez e mantido em sincronia.
@@ -62,6 +64,13 @@ fn entropy_seed() -> u64 {
         .map(|d| d.as_nanos() as u64)
         .unwrap_or(0x2026_1212);
     nanos ^ (std::process::id() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+}
+
+fn native_city_qa_scope(worlds: &Path, root: &Path) -> bool {
+    if !root.is_absolute() { return false; }
+    let Ok(root) = root.canonicalize() else { return false; };
+    if root.file_name().and_then(|name| name.to_str()) != Some(NATIVE_CITY_QA_DIR) { return false; }
+    worlds.canonicalize().is_ok_and(|path| path == root.join(WORLDS_DIR))
 }
 
 impl App {
@@ -499,28 +508,45 @@ impl App {
             }
             PendingAction::Open(entry) => self.open_world(entry),
             PendingAction::Create { name, seed, mode } => {
-                let Some(spawn) = crate::generation::find_dry_spawn(seed) else {
-                    self.show_error("NÃO DEU PARA CRIAR O MUNDO", "SEM PONTO SEGURO NESTA SEED. TENTE OUTRA SEED.".into(), ShellScreen::Create);
-                    return;
-                };
-                let entry = match crate::shell::create_world_entry(
-                    Path::new(WORLDS_DIR), &name, seed, mode.name(),
-                ) {
-                    Ok(entry) => entry,
+                let qa_root = std::env::var_os(NATIVE_CITY_QA_ROOT_ENV);
+                let local_jar = std::env::var_os("TECHCRAFT_JAVA_REF");
+                let result = self.create_world_from_menu(Path::new(WORLDS_DIR), &name, seed, mode,
+                    qa_root.as_deref().map(Path::new), local_jar.as_deref().map(Path::new));
+                match result {
+                    Ok(true) => {}
+                    Ok(false) => return, // save já exibiu o erro
                     Err(e) => {
-                        self.show_error("NÃO DEU PARA CRIAR O MUNDO", format!("ERRO DE ARQUIVO: {e}"), ShellScreen::Create);
+                        self.show_error("NÃO DEU PARA CRIAR O MUNDO", e, ShellScreen::Create);
                         return;
                     }
-                };
-                self.new_game(seed, mode, spawn);
-                self.current_world = Some(entry);
-                if !self.save_game() { return; }
+                }
                 self.refresh_worlds();
                 self.goto(ShellScreen::Playing);
                 self.set_grab(true);
                 println!("Mundo criado: seed {seed}, modo {}", mode.name());
             }
         }
+    }
+
+    pub(super) fn create_world_from_menu(
+        &mut self, worlds: &Path, name: &str, seed: u64, mode: GameMode,
+        qa_root: Option<&Path>, local_jar: Option<&Path>,
+    ) -> Result<bool, String> {
+        let spawn = crate::generation::find_dry_spawn(seed)
+            .ok_or("SEM PONTO SEGURO NESTA SEED. TENTE OUTRA SEED.")?;
+        let entry = crate::shell::create_world_entry(worlds, name, seed, mode.name())
+            .map_err(|e| format!("ERRO DE ARQUIVO: {e}"))?;
+        let proof = qa_root.filter(|root| native_city_qa_scope(worlds, root))
+            .zip(local_jar.filter(|jar| jar.is_absolute()))
+            .and_then(|(_, jar)| {
+                crate::end_city::load_baked_catalog(jar)
+                    .and_then(|catalog| crate::end_city_scene::ship_progression::verify_new_world_ship(seed, &catalog))
+                    .inspect_err(|e| eprintln!("End nativo QA: mantendo a recompensa legada ({e})"))
+                    .ok()
+            });
+        self.new_game(seed, mode, spawn);
+        self.current_world = Some(entry);
+        Ok(self.save_game_with_new_city(proof))
     }
 
     fn open_world(&mut self, entry: WorldEntry) {
