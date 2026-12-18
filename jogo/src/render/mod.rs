@@ -778,7 +778,7 @@ impl Gfx {
         atlas_data.extend_from_slice(&sprite_atlas.camadas);
         let (total_layers,phantom_tile) = {
             let mut tile=None;
-            if std::env::var_os(phantom_draw::ROOT_ENV).is_some()
+            if std::env::var_os(crate::phantom_arena::ROOT_ENV).is_some()
                 && total_layers<device.limits().max_texture_array_layers
                 && total_layers<u16::MAX.into()
             {
@@ -7820,7 +7820,10 @@ impl App {
     fn load_save_from(&mut self, path: &Path) -> Result<(), String> {
         let root=std::env::var_os(save::end_city_profile::QA_CITY_ROOT_ENV);
         let shulker_root=std::env::var_os(save::shulker_box_profile::QA_ROOT_ENV);
-        self.load_save_in_preview_scopes(path,root.as_deref().map(Path::new),shulker_root.as_deref().map(Path::new))
+        let phantom_root=std::env::var_os(crate::phantom_arena::ROOT_ENV);
+        let has_visual=self.gfx.as_ref().is_some_and(|g|g.phantom_tile.is_some());
+        self.load_save_with_phantom_scope(path,root.as_deref().map(Path::new),
+            shulker_root.as_deref().map(Path::new),phantom_root.as_deref().map(Path::new),has_visual)
     }
 
     #[cfg(test)]
@@ -7828,7 +7831,15 @@ impl App {
         self.load_save_in_preview_scopes(path,root,None)
     }
 
+    #[cfg(test)]
     fn load_save_in_preview_scopes(&mut self, path:&Path, root:Option<&Path>, shulker:Option<&Path>)
+        -> Result<(),String>
+    {
+        self.load_save_with_phantom_scope(path,root,shulker,None,false)
+    }
+
+    fn load_save_with_phantom_scope(&mut self, path:&Path, root:Option<&Path>, shulker:Option<&Path>,
+        phantom_root:Option<&Path>, phantom_visual:bool)
         -> Result<(),String>
     {
         self.bow_draw.cancel();
@@ -7845,6 +7856,9 @@ impl App {
         };
         match loaded {
             Ok((profile,shulker_session,mut loaded)) => {
+                let phantom_encounter=if phantom_root.is_some_and(|root|crate::phantom_arena::is_arena_save(path,root)) {
+                    phantom_qa::Encounter::from_arena(&loaded.world,phantom_visual)?
+                } else {None};
                 let mut archived_falling=HashMap::new();
                 for world in std::iter::once(&mut loaded.world).chain(loaded.others.iter_mut().map(|d|&mut d.world)) {
                     let records=world.take_falling_records();
@@ -8016,6 +8030,11 @@ impl App {
                 // Chunks editados do save já estão no mundo; o prime ativa a
                 // área do jogador sem regenerar por cima deles.
                 self.reset_streaming_around_player();
+                if phantom_encounter.is_some() {
+                    self.day.time_of_day=0.70;
+                    self.weather=Weather::from_save(WeatherKind::Clear,300.,131);
+                    self.phantom_qa=phantom_encounter;
+                }
                 if self.shulker_session.is_some() {
                     let changed=self.tick_scoped_redstone(0.0);
                     self.refresh_piston_edits();

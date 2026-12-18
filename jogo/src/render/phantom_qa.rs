@@ -1,5 +1,4 @@
-//! Encontro isolado. A armadura do encontro ainda é montada somente
-//! pelos testes; nenhum save comum ou gerador pode instanciá-lo.
+//! Encontro isolado. Nenhum save comum ou gerador normal pode instanciá-lo.
 use super::{App, DroppedItem, GameMode, ItemStack, Vec3};
 use crate::dimension::Dimension;
 use crate::endgame::ray_hit_aabb;
@@ -19,6 +18,7 @@ pub(super) struct Encounter {
     health: f32,
     burn_ticks: u8,
     seed: u64,
+    persisted_arena: bool,
 }
 
 impl Encounter {
@@ -29,11 +29,26 @@ impl Encounter {
             health: HEALTH,
             burn_ticks: 0,
             seed: world.seed,
+            persisted_arena: false,
         }))
     }
 
+    pub(super) fn from_arena(world: &World, has_visual: bool) -> Result<Option<Box<Self>>, String> {
+        use crate::phantom_arena::{arena_state, ArenaState, FLY_START};
+        match arena_state(world) {
+            Some(ArenaState::Spent)=>Ok(None),
+            Some(ArenaState::Ready) if has_visual => {
+                let flight=Flight::new(world,FLY_START,0).ok_or("O ponto de voo da arena não está livre")?;
+                Ok(Some(Box::new(Self{flight,health:HEALTH,burn_ticks:0,seed:world.seed,persisted_arena:true})))
+            }
+            Some(ArenaState::Ready)=>Err("A arena precisa da textura do phantom da sua instalação do Minecraft Java; nenhum phantom foi ativado".into()),
+            None=>Err("Este arquivo não tem a assinatura da arena descartável do phantom".into()),
+        }
+    }
+
     pub(super) fn visible_flight(&self, world: &World) -> Option<&Flight> {
-        (self.matches(world) && world.is_resident(self.flight.center.block_pos())).then_some(&self.flight)
+        (self.matches(world) && world.is_resident(self.flight.center.block_pos()))
+            .then_some(&self.flight)
     }
 
     fn matches(&self, world: &World) -> bool {
@@ -75,7 +90,7 @@ impl App {
                 active.health -= 2.;
                 if active.health <= 0. {
                     // O sol não deve completar o objetivo de loot da bancada.
-                    self.phantom_qa = None;
+                    self.finish_phantom_qa(false);
                     return;
                 }
             }
@@ -131,21 +146,31 @@ impl App {
         let active = self.phantom_qa.as_mut().expect("encontro ainda ativo");
         active.health -= damage.max(0.);
         let dead = active.health <= 0.;
-        let center = active.flight.center;
         if self.survival.mode == GameMode::Survival {
             crate::survival::damage_held_on_melee_hit(&mut self.survival, &self.items);
         }
         if dead {
-            // Consumir a instância primeiro: acerto repetido, fps alto e
-            // cliques após matar não podem gerar outra membrana.
-            self.phantom_qa = None;
-            if self.survival.mode == GameMode::Survival {
-                let stack = ItemStack::new(&self.items, crate::item::ITEM_PHANTOM_MEMBRANE, 1);
-                self.drops.push(DroppedItem::new(stack, center, Vec3::ZERO));
-                self.orbs.extend(super::split_xp_orbs(5, center));
-            }
+            self.finish_phantom_qa(self.survival.mode == GameMode::Survival);
         }
         true
+    }
+
+    fn finish_phantom_qa(&mut self, reward: bool) {
+        let Some(encounter) = self.phantom_qa.take() else {
+            return;
+        };
+        if encounter.persisted_arena {
+            if !crate::phantom_arena::spend(&mut self.world) {
+                return;
+            }
+            self.queue_affected(crate::phantom_arena::MARK);
+        }
+        if reward {
+            let center = encounter.flight.center;
+            let stack = ItemStack::new(&self.items, crate::item::ITEM_PHANTOM_MEMBRANE, 1);
+            self.drops.push(DroppedItem::new(stack, center, Vec3::ZERO));
+            self.orbs.extend(super::split_xp_orbs(5, center));
+        }
     }
 }
 
@@ -250,6 +275,81 @@ mod tests {
         assert!(!app.orbs.is_empty());
         app.break_tick(0.5);
         assert_eq!(app.drops.len(), 1);
+    }
+
+    #[test]
+    fn arena_rejeita_textura_ausente_e_reabre_sem_recriar_membrana() {
+        use crate::phantom_arena::{
+            arena_state, stamp_signature, ArenaState, NAME, PLAYER_FEET, SEED, SLUG,
+        };
+        use crate::save::{load_game, save_game, PlayerSave};
+        use crate::shell::{create_world_entry, WORLD_SAVE_FILE};
+        let root =
+            std::env::temp_dir().join(format!("techcraft-phantom-bound-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let entry = create_world_entry(&root.join("mundos"), NAME, SEED, GameMode::Survival.name())
+            .unwrap();
+        assert_eq!(entry.slug, SLUG);
+        let mut source = World::new(SEED);
+        // Chunks editados são escritos no save; só inserir um chunk
+        // vazio não reservava o ponto de voo depois de reabrir.
+        source.set_block_quiet(IVec3::new(4, crate::phantom_arena::FLOOR_Y, 4), STONE);
+        assert!(stamp_signature(&mut source));
+        let inventory = crate::survival::SurvivalState::new();
+        let p = PlayerSave::new(PLAYER_FEET, 0., 0., PLAYER_FEET, inventory);
+        save_game(
+            &source,
+            &p,
+            &std::collections::HashMap::new(),
+            &entry.save_path,
+        )
+        .unwrap();
+        let clone = root.join("mundos").join("outro");
+        std::fs::create_dir(&clone).unwrap();
+        let clone = clone.join(WORLD_SAVE_FILE);
+        std::fs::copy(&entry.save_path, &clone).unwrap();
+
+        let mut app = App::build(AudioEngine::silent_for_test);
+        app.load_save_with_phantom_scope(&clone, None, None, Some(&root), true)
+            .unwrap();
+        assert!(
+            app.phantom_qa.is_none(),
+            "mesma seed e marcador não autorizam outro caminho"
+        );
+        let before = std::fs::read(&entry.save_path).unwrap();
+        let err = app
+            .load_save_with_phantom_scope(&entry.save_path, None, None, Some(&root), false)
+            .unwrap_err();
+        assert!(err.contains("textura"));
+        assert_eq!(std::fs::read(&entry.save_path).unwrap(), before);
+        app.load_save_with_phantom_scope(&entry.save_path, None, None, Some(&root), true)
+            .unwrap();
+        assert!(app.phantom_qa.is_some());
+        assert!(arena_state(&app.world) == Some(ArenaState::Ready));
+        app.finish_phantom_qa(true);
+        app.finish_phantom_qa(true);
+        assert_eq!(
+            app.drops
+                .iter()
+                .filter(|d| d.stack.item == ITEM_PHANTOM_MEMBRANE)
+                .count(),
+            1
+        );
+        app.current_world = Some(entry.clone());
+        assert!(app.save_game());
+        let saved = load_game(&entry.save_path).unwrap();
+        assert_eq!(arena_state(&saved.world), Some(ArenaState::Spent));
+        app.load_save_with_phantom_scope(&entry.save_path, None, None, Some(&root), true)
+            .unwrap();
+        assert!(app.phantom_qa.is_none());
+        assert_eq!(
+            app.drops
+                .iter()
+                .filter(|d| d.stack.item == ITEM_PHANTOM_MEMBRANE)
+                .count(),
+            1
+        );
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

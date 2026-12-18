@@ -3,7 +3,6 @@
 use super::{App, GpuVertex, Vec3};
 use crate::phantom_flight::{Flight, Phase};
 
-pub(super) const ROOT_ENV: &str = "TECHCRAFT_QA_PHANTOM_ROOT";
 pub(super) const VERTICES: usize = 7 * 36;
 
 #[derive(Clone, Copy)]

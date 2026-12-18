@@ -69,6 +69,7 @@ pub mod soundpack;
 pub mod storage;
 pub mod structures;
 pub mod streaming;
+pub mod phantom_arena;
 pub mod phantom_flight;
 pub mod phantom_rest;
 pub mod survival;
