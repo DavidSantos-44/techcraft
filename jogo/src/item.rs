@@ -1332,6 +1332,31 @@ impl ItemRegistry {
             .min()
     }
 
+    /// Item pegável de um bloco mirado. Estados de colocação que não
+    /// têm um item próprio resolvem para a família, e não para o drop.
+    pub fn pick_item_for_block(&self, block: BlockId) -> Option<ItemId> {
+        use crate::block as b;
+        if block.is_air() || b::fluid_info(block).is_some() { return None; }
+        if let Some(id)=self.item_for_block(block) { return Some(id); }
+        if b::is_chest(block) { return Some(ITEM_CHEST); }
+        if b::is_bed(block) { return Some(ITEM_BED); }
+        if b::is_anvil(block) { return Some(ITEM_ANVIL); }
+        if b::door_info(block).is_some() { return Some(ITEM_WOODEN_DOOR); }
+        if b::trapdoor_info(block).is_some() { return Some(ITEM_OAK_TRAPDOOR); }
+        if b::gate_info(block).is_some() { return Some(ITEM_OAK_FENCE_GATE); }
+        if let Some((stone,_))=b::stairs_info(block) {
+            return Some(if stone { ITEM_STONE_STAIRS } else { ITEM_WOOD_STAIRS });
+        }
+        if let Some((stone,_))=b::slab_info(block) {
+            return Some(if stone { ITEM_STONE_SLAB } else { ITEM_WOOD_SLAB });
+        }
+        match block {
+            b::PURPUR_SLAB_TOP | b::PURPUR_SLAB_DOUBLE => Some(ITEM_PURPUR_SLAB),
+            b::REDSTONE_TORCH_OFF => Some(ITEM_REDSTONE_TORCH),
+            _ => None,
+        }
+    }
+
     pub fn max_stack(&self, id: ItemId) -> u8 {
         self.get(id).map(|d| d.max_stack).unwrap_or(64)
     }
@@ -1585,6 +1610,36 @@ impl Inventory {
         if slot < HOTBAR_SLOTS {
             self.selected = slot;
         }
+    }
+
+    /// Seleciona a pilha existente ou a traz do inventário. Só o
+    /// Criativo pode obter um bloco que ainda não carrega.
+    pub fn pick_block(&mut self, desired: ItemStack, creative: bool) -> bool {
+        let found=self.slots.iter().position(|slot| {
+            slot.is_some_and(|stack| ItemStack { count:desired.count, ..stack }==desired)
+        });
+        if let Some(i)=found.filter(|i| *i<HOTBAR_SLOTS) {
+            self.selected=i;
+            return true;
+        }
+        if found.is_none() && !creative { return false; }
+        let current=self.selected.min(HOTBAR_SLOTS-1);
+        let ordered=|| (0..HOTBAR_SLOTS).map(move |step|(current+step)%HOTBAR_SLOTS);
+        let target=ordered().find(|i|self.slots[*i].is_none()).or_else(||
+            ordered().find(|i| self.slots[*i].is_some_and(|s|s.enchants.is_empty()))
+        ).unwrap_or(current);
+        if let Some(i)=found {
+            self.slots.swap(target,i);
+        } else {
+            if let Some(previous)=self.slots[target] {
+                let Some(empty)=self.slots[HOTBAR_SLOTS..].iter_mut().find(|s|s.is_none())
+                    else { return false; };
+                *empty=Some(previous);
+            }
+            self.slots[target]=Some(desired);
+        }
+        self.selected=target;
+        true
     }
 
     /// Adiciona a pilha fundindo com pilhas iguais (hotbar primeiro, como

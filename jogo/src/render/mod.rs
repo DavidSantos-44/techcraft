@@ -3952,6 +3952,20 @@ impl App {
         }
     }
 
+    fn pick_look_block(&mut self) -> bool {
+        if self.screen!=ShellScreen::Playing || self.ui_open || self.survival.is_dead() {
+            return false;
+        }
+        let creative=self.survival.mode.is_creative();
+        let reach=if creative { 5.0 } else { 4.5 };
+        let Some(hit)=crate::raycast::raycast_selection(
+            &self.world,self.player.eye(),self.player.look_dir(),reach,
+        ) else { return false; };
+        let Some(item)=self.items.pick_item_for_block(hit.id) else { return false; };
+        let stack=ItemStack::new(&self.items,item,1);
+        self.survival.inventory.pick_block(stack,creative)
+    }
+
     fn use_right(&mut self, initial_click: bool) {
         let eye = self.player.eye();
         let dir = self.player.look_dir();
@@ -10720,6 +10734,7 @@ impl ApplicationHandler for App {
                     } else {
                         match button {
                             MouseButton::Left => self.mouse_left = true,
+                            MouseButton::Middle => { self.pick_look_block(); }
                             MouseButton::Right => {
                                 self.mouse_right = true;
                                 self.place_timer = 0.25;
@@ -14669,6 +14684,34 @@ mod tests_livro_inventario {
         assert!(app.recipe_book.search.is_empty());
         assert!(app.recipe_book_key(KeyCode::Enter,None));
         assert!(!app.recipe_book_key(KeyCode::KeyE,Some("e")));
+    }
+
+    #[test]
+    fn botao_do_meio_pega_o_bloco_mirado_mas_so_cria_no_criativo() {
+        use crate::item::{ITEM_CHEST,ITEM_STONE};
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.world=World::new(42);
+        app.screen=ShellScreen::Playing;
+        app.player=Player::new(Vec3::new(8.5,160.,11.5));
+        let pos=IVec3::new(8,161,8);
+        let chest=crate::storage::chest_block(crate::storage::ChestPose {
+            facing:crate::storage::ChestFacing::East,half:crate::storage::ChestHalf::Single,
+        });
+        app.world.set_block_quiet(pos,chest);
+        app.survival.inventory=Inventory::new();
+        app.survival.mode=GameMode::Survival;
+        assert!(!app.pick_look_block());
+        assert_eq!(app.survival.inventory.count_item(ITEM_CHEST),0);
+        app.survival.inventory.slots[12]=Some(ItemStack::new(&app.items,ITEM_CHEST,7));
+        assert!(app.pick_look_block());
+        assert_eq!(app.survival.inventory.held().unwrap().count,7);
+        assert_eq!(app.survival.inventory.count_item(ITEM_CHEST),7);
+        app.world.set_block_quiet(pos,crate::block::STONE);
+        app.survival.mode=GameMode::Creative;
+        assert!(app.pick_look_block());
+        assert!(app.pick_look_block());
+        assert_eq!(app.survival.inventory.held().unwrap().item,ITEM_STONE);
+        assert_eq!(app.survival.inventory.count_item(ITEM_STONE),1);
     }
 
     #[test]
