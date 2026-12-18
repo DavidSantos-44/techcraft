@@ -1,16 +1,17 @@
-//! Núcleo experimental headless. Não ligado à casca nem ao save.
+//! Queda de blocos acionada por edições e persistida pela casca.
 //! A única origem de trabalho é uma edição já confirmada ou a chegada
 //! explícita do chunk que retém trabalho pendente, nunca geração/scan.
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::{
-    block::{self as b,BlockId,AIR,GRAVEL,SAND},
+    block::{self as b,BlockId,AIR,DRAGON_EGG,GRAVEL,SAND},
     chunk::{ChunkPos,WORLD_HEIGHT},
     math::IVec3,
     world::World,
 };
 
 pub const FALL_DELAY_TICKS: u64 = 2;
+const EGG_DELAY_TICKS: u64 = 5;
 const DEFAULT_PENDING_LIMIT: usize = 4096;
 const DEFAULT_ACTIVE_LIMIT: usize = 256;
 const DEFAULT_ACTIVATIONS_PER_TICK: usize = 32;
@@ -69,8 +70,8 @@ pub fn validate_fall_records(records:&[FallRecord])->bool {
                 && (-FALL_SPEED_LIMIT..=0.0).contains(&piece.vy)
                 && flying.insert(piece.serial),
             FallRecord::Pending{pos,ticks_left,paused}=>legal_xz(pos.x) && legal_xz(pos.z)
-                && (0..WORLD_HEIGHT).contains(&pos.y) && u64::from(ticks_left)<=FALL_DELAY_TICKS
-                && (!paused || ticks_left==FALL_DELAY_TICKS as u8) && pending.insert(pos),
+                && (0..WORLD_HEIGHT).contains(&pos.y) && u64::from(ticks_left)<=EGG_DELAY_TICKS
+                && (!paused || matches!(u64::from(ticks_left), FALL_DELAY_TICKS | EGG_DELAY_TICKS)) && pending.insert(pos),
         };
         if !valid {return false;}
     }
@@ -114,7 +115,11 @@ impl Default for FallingBlocks {
     fn default()->Self {Self::new()}
 }
 
-fn is_falling(id:BlockId)->bool {matches!(id,SAND|GRAVEL)}
+fn is_falling(id:BlockId)->bool {matches!(id,SAND|GRAVEL|DRAGON_EGG)}
+
+fn fall_delay(id: BlockId) -> u64 {
+    if id == DRAGON_EGG { EGG_DELAY_TICKS } else { FALL_DELAY_TICKS }
+}
 
 fn can_replace_landing(id:BlockId)->bool {id==AIR || b::is_fluid(id)}
 
@@ -151,11 +156,21 @@ impl FallingBlocks {
     pub fn pending(&self)->usize {self.pending.len()}
     pub fn active(&self)->&[FallingBlock] {&self.active}
 
+    fn schedule(&mut self, due: u64, pos: IVec3) {
+        if self.ready.back().is_none_or(|(last,_)| *last <= due) {
+            self.ready.push_back((due,pos));
+        } else {
+            let after = self.ready.iter().rposition(|(when,_)| *when <= due).map_or(0, |i| i+1);
+            self.ready.insert(after,(due,pos));
+        }
+    }
+
     fn offer(&mut self,world:&World,pos:IVec3)->bool {
-        if self.pending.contains(&pos) || !is_falling(world.get_block(pos)) {return true;}
+        let id = world.get_block(pos);
+        if self.pending.contains(&pos) || !is_falling(id) {return true;}
         if self.pending.len()>=self.limits.0 {return false;}
         self.pending.insert(pos);
-        self.ready.push_back((self.tick.saturating_add(FALL_DELAY_TICKS),pos));
+        self.schedule(self.tick.saturating_add(fall_delay(id)),pos);
         true
     }
 
@@ -181,7 +196,7 @@ impl FallingBlocks {
         if world.chunk(cp).is_none() {return;}
         self.sleeping_chunks.remove(&cp);
         if let Some(waiting)=self.waiting_chunks.remove(&cp) {
-            for pos in waiting {self.ready.push_back((self.tick.saturating_add(FALL_DELAY_TICKS),pos));}
+            for pos in waiting {self.schedule(self.tick.saturating_add(fall_delay(world.get_block(pos))),pos);}
         }
     }
 
@@ -204,14 +219,14 @@ impl FallingBlocks {
         }
         for &(due,pos) in &self.ready {
             let paused=self.suspended(world,ChunkPos::from_world(pos.x,pos.z));
-            let ticks_left=if paused {FALL_DELAY_TICKS} else {due.saturating_sub(self.tick).min(FALL_DELAY_TICKS)};
+            let ticks_left=if paused {fall_delay(world.get_block(pos))} else {due.saturating_sub(self.tick).min(EGG_DELAY_TICKS)};
             rows.push(FallRecord::Pending{pos,ticks_left:ticks_left as u8,paused});
         }
         let mut waiting:Vec<_>=self.waiting_chunks.iter().collect();
         waiting.sort_by_key(|(&cp,_)|cp);
         for (_,positions) in waiting {
             for &pos in positions {
-                rows.push(FallRecord::Pending{pos,ticks_left:FALL_DELAY_TICKS as u8,paused:true});
+                rows.push(FallRecord::Pending{pos,ticks_left:fall_delay(world.get_block(pos)) as u8,paused:true});
             }
         }
         validate_fall_records(&rows).then_some(rows)
@@ -369,5 +384,34 @@ impl FallingRuntime {
             all.expired_in_void.append(&mut step.expired_in_void);
         }
         all
+    }
+}
+
+#[cfg(test)]
+mod dot_ovo_espera {
+    use super::*;
+    use crate::{block::STONE, chunk::Chunk};
+
+    #[test]
+    fn ovo_espera_cinco_ticks_sem_atrasar_areia_ou_cascalho() {
+        let mut world = World::new(17);
+        world.insert_chunk(Chunk::new(ChunkPos::new(0,0)));
+        let egg = IVec3::new(1, 32, 1);
+        let sand = IVec3::new(2, 32, 1);
+        let gravel = IVec3::new(3, 32, 1);
+        world.set_block_quiet(egg, DRAGON_EGG);
+        world.set_block_quiet(sand, SAND);
+        world.set_block_quiet(gravel, GRAVEL);
+        let mut falling = FallingBlocks::new();
+        for pos in [egg, sand, gravel] {
+            assert_eq!(falling.notify_edit(&world,pos),FallNotice::Accepted);
+        }
+        assert!(falling.tick(&mut world).changed.is_empty());
+        assert_eq!(falling.tick(&mut world).changed,[sand,gravel]);
+        assert_eq!(world.get_block(egg),DRAGON_EGG);
+        world.set_block_quiet(IVec3::new(1,26,1),STONE);
+        assert!(falling.tick(&mut world).changed.is_empty());
+        assert!(falling.tick(&mut world).changed.is_empty());
+        assert_eq!(falling.tick(&mut world).changed,[egg]);
     }
 }

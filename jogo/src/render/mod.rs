@@ -3243,7 +3243,12 @@ impl App {
             }
         }
         for record in outcome.drops {
-            let item=if record.block==crate::block::SAND {crate::item::ITEM_SAND}else{crate::item::ITEM_GRAVEL};
+            let item = match record.block {
+                crate::block::SAND => crate::item::ITEM_SAND,
+                crate::block::GRAVEL => crate::item::ITEM_GRAVEL,
+                crate::block::DRAGON_EGG => crate::item::ITEM_DRAGON_EGG,
+                _ => continue,
+            };
             let stack=ItemStack::new(&self.items,item,1);
             self.drops.push(DroppedItem::from_block(stack,record.pos));
         }
@@ -7325,7 +7330,7 @@ impl App {
             || self.inactive.iter_mut().any(|dim|!archive_falling(&mut dim.world,&dim.falling))
         {
             self.show_error("NÃO DEU PARA SALVAR",
-                "Ainda não foi possível embalar a queda de areia/cascalho. O save anterior foi mantido.".into(),
+                "Ainda não foi possível salvar os blocos em queda. O save anterior foi mantido.".into(),
                 ShellScreen::Paused);
             return false;
         }
@@ -9555,8 +9560,16 @@ impl App {
             if !self.streamer.is_active(piece.chunk()) {continue;}
             let center=Vec3::new(piece.column.0 as f32+0.5,piece.y,piece.column.1 as f32+0.5);
             let tile=self.world.registry.get(piece.block).tiles[1];
-            push_box(&mut out,center,Vec3::new(-0.5,0.,-0.5),Vec3::new(0.5,1.,0.5),
-                0.,tile,tile,[1.;3],self.light_at(center+Vec3::new(0.,0.5,0.)));
+            let light = self.light_at(center + Vec3::new(0., 0.5, 0.));
+            if piece.block == crate::block::DRAGON_EGG {
+                for (lo, hi) in crate::block::shape_boxes(piece.block) {
+                    push_box(&mut out, center, Vec3::new(lo[0]-0.5,lo[1],lo[2]-0.5),
+                        Vec3::new(hi[0]-0.5,hi[1],hi[2]-0.5), 0., tile, tile, [1.;3], light);
+                }
+            } else {
+                push_box(&mut out,center,Vec3::new(-0.5,0.,-0.5),Vec3::new(0.5,1.,0.5),
+                    0.,tile,tile,[1.;3],light);
+            }
         }
         for drop in &self.drops {
             let def = self.items.get(drop.stack.item);
@@ -15074,5 +15087,77 @@ mod dot_fruta_coro_app {
         consume(&mut app);
         assert_eq!(app.player.pos.y, 13.0);
         assert_eq!(app.survival.inventory.slots[0].unwrap().count, 2);
+    }
+}
+
+#[cfg(test)]
+mod dot_ovo_dragao_queda_app {
+    use super::*;
+    use crate::block::{AIR, DRAGON_EGG, STONE, STONE_SLAB_BOTTOM, TORCH};
+    use crate::item::ITEM_DRAGON_EGG;
+
+    fn app_with_pedestal(catcher: BlockId) -> (App, IVec3, IVec3) {
+        let mut app = App::build(AudioEngine::silent_for_test);
+        app.world = World::new(81);
+        app.streamer.prime(&mut app.world, ChunkPos::new(0, 0), 0);
+        assert!(app.streamer.is_active(ChunkPos::new(0, 0)));
+        let catch = IVec3::new(4, 210, 4);
+        let pedestal = IVec3::new(4, 215, 4);
+        app.world.set_block_quiet(IVec3::new(4, 209, 4), STONE);
+        app.world.set_block_quiet(catch, catcher);
+        app.world.set_block_quiet(pedestal, STONE);
+        app.world.set_block_quiet(IVec3::new(4, 216, 4), DRAGON_EGG);
+        app.drops.clear();
+        app.notify_falling(pedestal);
+        for _ in 0..8 { app.tick_falling(0.05); }
+        assert_eq!(app.world.get_block(IVec3::new(4, 216, 4)), DRAGON_EGG);
+        assert!(app.falling.active().is_empty() && app.drops.is_empty());
+        (app, pedestal, catch)
+    }
+
+    #[test]
+    fn ovo_dragao_em_queda_vira_um_item_sobre_tocha_ou_laje() {
+        for catcher in [TORCH, STONE_SLAB_BOTTOM] {
+            let (mut app, pedestal, catch) = app_with_pedestal(catcher);
+            app.world.set_block_quiet(pedestal, AIR);
+            app.pop_unsupported(pedestal);
+            app.pop_unsupported(pedestal); // repetição não duplica agendamento
+            for _ in 0..7 { app.tick_falling(0.05); }
+            assert_eq!(app.falling.active().len(), 1);
+            assert_eq!(app.falling.active()[0].block, DRAGON_EGG);
+            assert!(app.drops.is_empty());
+            for _ in 0..80 { app.tick_falling(0.05); }
+            assert!(app.falling.active().is_empty());
+            assert_eq!(app.world.get_block(catch), catcher);
+            for dy in 1..=6 {
+                assert_eq!(app.world.get_block(catch + IVec3::new(0,dy,0)), AIR);
+            }
+            assert_eq!(app.drops.len(), 1);
+            assert_eq!(app.drops[0].stack, ItemStack::new(&app.items,ITEM_DRAGON_EGG,1));
+        }
+    }
+
+    #[test]
+    fn ovo_dragao_reabre_em_voo_e_assenta_uma_vez_em_piso_cheio() {
+        let (mut app, pedestal, catch) = app_with_pedestal(STONE);
+        app.world.set_block_quiet(pedestal, AIR);
+        app.pop_unsupported(pedestal);
+        for _ in 0..8 { app.tick_falling(0.05); }
+        let rows = app.falling.saved_records(&app.world).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert!(matches!(rows[0], crate::falling_blocks::FallRecord::Flying { piece, .. }
+            if piece.block == DRAGON_EGG));
+        assert!(app.world.set_falling_records(&rows));
+        let blob = save::game_to_bytes(&app.world,None,&HashMap::new());
+        let mut restored = save::game_from_bytes(&blob).unwrap();
+        let saved = restored.world.take_falling_records();
+        assert_eq!(saved, rows);
+        app.world = restored.world;
+        app.falling = crate::falling_blocks::FallingRuntime::restore(&saved).unwrap();
+        for _ in 0..80 { app.tick_falling(0.05); }
+        assert_eq!(app.world.get_block(catch + IVec3::new(0,1,0)), DRAGON_EGG);
+        assert_eq!(app.world.get_block(pedestal + IVec3::new(0,1,0)), AIR);
+        assert!(app.falling.active().is_empty() && app.drops.is_empty());
+        assert!(app.falling.saved_records(&app.world).unwrap().is_empty());
     }
 }
