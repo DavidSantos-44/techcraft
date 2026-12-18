@@ -1,0 +1,119 @@
+name: "TechCraft: pacote Windows A/B de voo para o Acer"
+on:
+  push:
+    branches: ['dot/voo-medicao-acer-app']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Guardas, retorno de foco, cronometro e regressao visual
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio --lib --test dot_voo_trace --test dot_cavalo_equipamento --test dot_pesca --test pacote_texturas
+  package:
+    needs: test
+    runs-on: windows-latest
+    timeout-minutes: 50
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 6
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Criar os dois binarios com a mesma sonda de voo
+        shell: pwsh
+        run: |
+          $old = 'feba5bd03ecd99ad972b186804dc8c4848494bf3'
+          $new = '13acce2bca5c7eb7110be58c63133a82a25ade21'
+          if ((git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA) { throw 'Fonte diferente do CI.' }
+          git merge-base --is-ancestor $new HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Candidata nao descende da tabela de cubos.' }
+          $oldRoot = Join-Path $env:RUNNER_TEMP 'voo-source-A'
+          git worktree add --detach $oldRoot $old
+          if ($LASTEXITCODE -ne 0 -or (git -C $oldRoot rev-parse HEAD).Trim() -cne $old) {
+            throw 'Referencia do pacote anterior inacessivel.'
+          }
+          $same = @('jogo/src/perf.rs','jogo/src/perf/flight_trace.rs','jogo/src/render/mod.rs','jogo/src/render/flight_probe.rs')
+          foreach ($file in $same) {
+            $dest = Join-Path $oldRoot $file
+            $null = New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dest)
+            Copy-Item -LiteralPath $file -Destination $dest
+            if ((Get-FileHash -LiteralPath $file).Hash -cne (Get-FileHash -LiteralPath $dest).Hash) {
+              throw "A sonda mudou em $file."
+            }
+          }
+          $bBlock = (git rev-parse "$new`:jogo/src/block.rs").Trim()
+          $aBlock = (git rev-parse "$old`:jogo/src/block.rs").Trim()
+          if ($aBlock -eq $bBlock -or (git hash-object 'jogo/src/block.rs').Trim() -cne $bBlock -or
+              (git -C $oldRoot hash-object 'jogo/src/block.rs').Trim() -cne $aBlock) {
+            throw 'Os renderizadores A e B nao usam as classificacoes esperadas.'
+          }
+          $root = $PWD.Path
+          $targetA = Join-Path $env:RUNNER_TEMP 'voo-target-A'
+          $targetB = Join-Path $root 'jogo/target'
+          $env:CARGO_TARGET_DIR = $targetA
+          Push-Location -LiteralPath (Join-Path $oldRoot 'jogo')
+          try {
+            cargo +stable build --locked --release --features render,audio --bin jogo-voxel-david
+            if ($LASTEXITCODE -ne 0) { throw 'Compilacao A falhou.' }
+          } finally { Pop-Location }
+          $env:CARGO_TARGET_DIR = $targetB
+          Push-Location -LiteralPath (Join-Path $root 'jogo')
+          try {
+            cargo +stable build --locked --release --features render,audio --bin jogo-voxel-david --example dot_qa_voo_acer
+            if ($LASTEXITCODE -ne 0) { throw 'Compilacao B falhou.' }
+          } finally { Pop-Location }
+          $output = Join-Path $env:RUNNER_TEMP 'techcraft medicao voo'
+          $null = New-Item -ItemType Directory -Path $output
+          $bDir = Join-Path $output 'B'
+          $aDir = Join-Path $output 'A'
+          & (Join-Path $targetB 'release/examples/dot_qa_voo_acer.exe') $bDir
+          if ($LASTEXITCODE -ne 0) { throw 'Falhou criar/reabrir o mundo B.' }
+          Copy-Item -LiteralPath $bDir -Destination $aDir -Recurse
+          Copy-Item -LiteralPath (Join-Path $targetA 'release/jogo-voxel-david.exe') -Destination (Join-Path $aDir 'TechCraft-Voo.exe')
+          Copy-Item -LiteralPath (Join-Path $targetB 'release/jogo-voxel-david.exe') -Destination (Join-Path $bDir 'TechCraft-Voo.exe')
+          Copy-Item -LiteralPath 'jogo/qa/voo-acer/Medir-voo.cmd','jogo/qa/voo-acer/Medir-voo.ps1' -Destination $output
+          & powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File (Join-Path $output 'Medir-voo.ps1') -CheckOnly
+          if ($LASTEXITCODE -ne 0) { throw 'Atalho nao encontrou os dois mundos iguais.' }
+          $aHash = (Get-FileHash -LiteralPath (Join-Path $aDir 'TechCraft-Voo.exe')).Hash
+          $bHash = (Get-FileHash -LiteralPath (Join-Path $bDir 'TechCraft-Voo.exe')).Hash
+          if ($aHash -ceq $bHash) { throw 'As duas builds nao podem ser o mesmo binario.' }
+          @{tipo='voo-acer-ab'; referencia=$old; candidata=$new; pacote=$env:GITHUB_SHA; a=$aHash; b=$bHash} |
+            ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $output 'previa-manifesto.json')
+          @('Extraia tudo. Abra Medir-voo.cmd uma vez, com o notebook na tomada.',
+            'Deixe as duas janelas em foco. Cada uma aquece e voa sozinha por 28 segundos.',
+            'A e B usam o mesmo Minecraft Java local, Bonito raio 6/sombra 1280 e VSync desligado.',
+            'O voo so mede esta cena de QA; FPS em outros mundos pode variar. Sem tocar seus saves.',
+            'Quando aparecer Resumo-voo.txt no Bloco de Notas, envie esse arquivo ou cole o texto.') |
+            Set-Content -Encoding utf8 (Join-Path $output 'LEIA-TESTE.txt')
+          if (Get-ChildItem -LiteralPath $output -Recurse -File | Where-Object { $_.Extension -in @('.jar','.zip','.png','.ogg') }) {
+            throw 'Recursos do Minecraft nao podem entrar no pacote.'
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: techcraft-bancada-acer-voo-${{ github.sha }}
+          path: ${{ runner.temp }}/techcraft medicao voo
+          if-no-files-found: error
+          retention-days: 7

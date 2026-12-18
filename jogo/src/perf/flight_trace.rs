@@ -1,6 +1,6 @@
 //! QA-only, deterministic route and statistics for a future Acer run.
 //! Does not control the player or place it on a normal save.
-use jogo_voxel::{math::Vec3, perf::GraphicsPreset};
+use crate::{math::Vec3, perf::GraphicsPreset};
 
 pub const SEED: u64 = 61;
 pub const WORLD: &str = "QA Voo Bonito";

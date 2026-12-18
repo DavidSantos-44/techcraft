@@ -1,6 +1,4 @@
-#[path = "support/flight_replay_trace.rs"]
-mod flight;
-use flight::*;
+use jogo_voxel::perf::flight_trace::*;
 use jogo_voxel::{math::Vec3, perf::GraphicsPreset};
 
 fn settings() -> Settings {

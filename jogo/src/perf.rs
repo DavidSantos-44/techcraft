@@ -696,3 +696,6 @@ impl DebugInfo {
         lines
     }
 }
+
+// Pure trace and route used by the opt-in flight QA.
+pub mod flight_trace;

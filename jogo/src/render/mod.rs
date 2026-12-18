@@ -183,6 +183,7 @@ mod campfires_ui;
 mod cod_ui;
 mod snapshot_probe;
 mod terrain_probe;
+mod flight_probe;
 use shell_ui::{LoadingState, PendingAction, ShellScreen};
 
 const SEED: u64 = 20261212;
@@ -425,6 +426,7 @@ struct DrawStats {
 }
 
 struct Gfx {
+    qa_renderer: Option<String>,
     window: Arc<Window>,
     surface: wgpu::Surface<'static>,
     device: wgpu::Device,
@@ -492,7 +494,7 @@ impl Gfx {
     /// falha (adapter, device, shader/pipeline no backend escolhido)
     /// derrubava o processo com a janela branca, sem chance de tentar
     /// o próximo backend nem de deixar rastro.
-    fn new(window: Arc<Window>) -> Result<Self, String> {
+    fn new(window: Arc<Window>, qa_unlocked: bool) -> Result<Self, String> {
         let attempts: [(&str, wgpu::Backends); 3] = [
             ("DX12", wgpu::Backends::DX12),
             ("Vulkan", wgpu::Backends::VULKAN),
@@ -505,7 +507,7 @@ impl Gfx {
             // Panic de driver/wgpu num backend nao pode impedir tentar
             // o proximo: captura, registra (o panic hook ja gravou) e segue.
             let attempt = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                Self::try_new(window_clone, name, backends)
+                Self::try_new(window_clone, name, backends, qa_unlocked)
             }));
             match attempt {
                 Ok(Ok(gfx)) => {
@@ -541,6 +543,7 @@ impl Gfx {
         window: Arc<Window>,
         backend_name: &str,
         backends: wgpu::Backends,
+        qa_unlocked: bool,
     ) -> Result<Self, String> {
         let size = window.inner_size();
         crate::diag::info(&format!(
@@ -655,7 +658,11 @@ impl Gfx {
             .first()
             .copied()
             .unwrap_or(wgpu::CompositeAlphaMode::Auto);
-        let present_mode = if caps.present_modes.contains(&wgpu::PresentMode::AutoVsync) {
+        let present_mode = if qa_unlocked {
+            [wgpu::PresentMode::Immediate, wgpu::PresentMode::Mailbox]
+                .into_iter().find(|mode| caps.present_modes.contains(mode))
+                .ok_or("Bancada de voo precisa de apresentação sem VSync.")?
+        } else if caps.present_modes.contains(&wgpu::PresentMode::AutoVsync) {
             wgpu::PresentMode::AutoVsync
         } else if caps.present_modes.contains(&wgpu::PresentMode::Fifo) {
             wgpu::PresentMode::Fifo
@@ -665,6 +672,9 @@ impl Gfx {
                 .copied()
                 .unwrap_or(wgpu::PresentMode::AutoVsync)
         };
+        let qa_renderer = qa_unlocked.then(|| format!(
+            "{} | {:?} | {:?} | VSync desligado", info.name, info.backend, present_mode
+        ));
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format,
@@ -1234,6 +1244,7 @@ impl Gfx {
             chunk_version: 0,
             shadow_cache: ShadowCache::default(),
             hud_buffer,
+            qa_renderer,
             hud_backdrop: None,
             entity_buffer,
             frames_presented: 0,
@@ -1908,6 +1919,7 @@ struct App {
     relight_legacy_mesh: bool,
     snapshot_probe: Option<Box<snapshot_probe::Probe>>,
     terrain_probe: Option<Box<terrain_probe::Probe>>,
+    flight_probe: Option<Box<flight_probe::Probe>>,
     orbs: Vec<XpOrb>,
     stone_plates: crate::pressure_plate::StonePlates,
     stone_plate_acc: f32,
@@ -2190,6 +2202,7 @@ impl App {
             snapshot_legacy: std::env::var("TECHCRAFT_SNAPSHOT_ANTIGO").as_deref() == Ok("1"),
             relight_legacy_mesh: std::env::var("TECHCRAFT_MALHA_LUZ_ANTIGA").as_deref() == Ok("1"),
             terrain_probe: terrain_probe::Mode::from_env().map(|mode| Box::new(terrain_probe::Probe::new(mode))),
+            flight_probe: None,
             snapshot_probe: (std::env::var("TECHCRAFT_MEDIR_SNAPSHOT").as_deref() == Ok("1")).then(|| {
                 let light = match std::env::var("TECHCRAFT_MALHA_LUZ_ANTIGA").as_deref() {
                     Ok("1") => Some(true), Ok("0") => Some(false), _ => None,
@@ -7638,6 +7651,8 @@ impl App {
     }
 
     fn save_game(&mut self) -> bool {
+        // Flight benchmark is intentionally read-only.
+        if self.flight_probe.is_some() { return true; }
         // A grade e o cursor viram inventário ou drop antes do snapshot;
         // nenhum item é emprestado ao arquivo de um mundo carregado depois.
         self.close_ui();
@@ -7850,6 +7865,9 @@ impl App {
     }
 
     fn load_save_from(&mut self, path: &Path) -> Result<(), String> {
+        if self.flight_probe.as_ref().is_some_and(|p| path != p.bound.entry.save_path) {
+            return Err("A bancada só abre o seu mundo descartável.".into());
+        }
         let root=std::env::var_os(save::end_city_profile::QA_CITY_ROOT_ENV);
         let shulker_root=std::env::var_os(save::shulker_box_profile::QA_ROOT_ENV);
         let phantom_root=std::env::var_os(crate::phantom_arena::ROOT_ENV);
@@ -10886,7 +10904,41 @@ impl ApplicationHandler for App {
         }
         let qa = terrain_probe::Mode::from_env();
         let mut qa_entry = None;
-        if qa.is_some() {
+        if let Some(mode) = std::env::var_os(flight_probe::MODE) {
+            let setup = (|| -> Result<_, String> {
+                let variant = mode.to_str().and_then(flight_probe::Variant::parse)
+                    .ok_or("Modo de voo QA inválido.")?;
+                if qa.is_some() || std::env::var("TECHCRAFT_UPDATE_URL").as_deref() != Ok("off") {
+                    return Err("Bancada de voo: abra pelo atalho do pacote.".into());
+                }
+                let root = crate::diag::exe_dir().ok_or("Pasta do executável inacessível.")?;
+                if std::env::current_dir().ok().and_then(|d| d.canonicalize().ok()) != root.canonicalize().ok() {
+                    return Err("O voo deve rodar na pasta do pacote.".into());
+                }
+                let bound = flight_probe::bind(&root)?;
+                let valid_pack = crate::texpack::global().is_some_and(|pack| {
+                    use crate::texture as t;
+                    [t::TILE_STONE, t::TILE_DIRT, t::TILE_GRASS_TOP, t::TILE_GRASS_SIDE,
+                     t::TILE_SAND,t::TILE_GRAVEL,t::TILE_LOG_SIDE,t::TILE_LEAVES,t::TILE_WATER]
+                        .into_iter().all(|tile| pack.tile(tile).is_some())
+                });
+                if !valid_pack { return Err("A bancada exige o mesmo pacote Java local nos dois modos.".into()); }
+                Ok((bound, variant))
+            })();
+            match setup {
+                Ok((bound, variant)) => {
+                    qa_entry = Some(bound.entry.clone());
+                    self.flight_probe = Some(Box::new(flight_probe::Probe::new(bound, variant, Instant::now())));
+                    self.settings = Settings::default();
+                    self.apply_settings(false);
+                }
+                Err(message) => {
+                    self.startup_error = Some(message);
+                    event_loop.exit();
+                    return;
+                }
+            }
+        } else if qa.is_some() {
             self.refresh_worlds();
             let entry = self.worlds.iter().find(|w| w.name == terrain_probe::WORLD
                 && w.seed == Some(terrain_probe::SEED)).cloned();
@@ -10912,7 +10964,7 @@ impl ApplicationHandler for App {
         // Tela cheia persistida ja nasce aplicada (borderless no
         // monitor atual); F11/linha TELA CHEIA alternam depois.
         let mut attributes = Window::default_attributes()
-            .with_title(qa.map_or(GAME_TITLE, |mode| mode.label()))
+            .with_title(self.flight_probe.as_ref().map(|p| p.variant.title()).unwrap_or_else(|| qa.map_or(GAME_TITLE, |mode| mode.label())))
             .with_inner_size(LogicalSize::new(1280, 720));
         if self.settings.fullscreen {
             attributes = attributes.with_fullscreen(Some(Fullscreen::Borderless(None)));
@@ -10933,7 +10985,7 @@ impl ApplicationHandler for App {
             window.scale_factor()
         ));
         crate::diag::set_stage("gpu: inicializando (DX12, Vulkan, OpenGL/GL)");
-        let mut gfx = match Gfx::new(window) {
+        let mut gfx = match Gfx::new(window, self.flight_probe.is_some()) {
             Ok(gfx) => gfx,
             Err(message) => {
                 crate::diag::error(&message);
@@ -10947,13 +10999,17 @@ impl ApplicationHandler for App {
         crate::diag::info(&format!(
             "{GAME_TITLE}: tela inicial (Jogar, Novo mundo, Configuracoes, Sair)."
         ));
+        if let Some(probe) = &mut self.flight_probe {
+            probe.renderer(gfx.qa_renderer.take().expect("QA solicitou modo sem VSync"));
+        }
         self.gfx = Some(gfx);
         self.reload_city_banners();
         // A janela nasceu no estado das configuracoes: nada a
         // reaplicar ate o jogador alternar (F11 ou configuracoes).
         self.fullscreen_applied = Some(self.settings.fullscreen);
         if let Some(entry) = qa_entry {
-            self.start_loading("Preparando a mesma cena de terreno", shell_ui::PendingAction::Open(entry));
+            let caption = if self.flight_probe.is_some() { "Aquecendo a rota de voo" } else { "Preparando a mesma cena de terreno" };
+            self.start_loading(caption, shell_ui::PendingAction::Open(entry));
         }
         if let Some(gfx) = &self.gfx {
             gfx.window.request_redraw();
@@ -10961,6 +11017,10 @@ impl ApplicationHandler for App {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        if self.flight_probe.is_some() && matches!(&event,
+            WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. } | WindowEvent::CursorMoved { .. }) {
+            return;
+        }
         match event {
             WindowEvent::CloseRequested => {
                 // Fechar no meio do jogo salva o mundo atual antes.
@@ -10974,6 +11034,14 @@ impl ApplicationHandler for App {
                 event_loop.exit();
             }
             WindowEvent::Focused(focused) => {
+                if let Some(probe) = &mut self.flight_probe {
+                    probe.focused = focused;
+                    if !focused && probe.measuring() {
+                        self.startup_error = Some("A janela perdeu o foco durante o voo.".into());
+                        event_loop.exit();
+                        return;
+                    }
+                }
                 // Alt-tab: perder o foco solta o ponteiro (cursor
                 // visível fora do jogo); recuperar o foco jogando sem
                 // tela aberta recaptura sozinho, sem esperar clique.
@@ -10995,6 +11063,12 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::KeyboardInput { event, .. } => {
+                if self.flight_probe.is_some() {
+                    if event.state == ElementState::Pressed && event.physical_key == PhysicalKey::Code(KeyCode::Escape) {
+                        event_loop.exit();
+                    }
+                    return;
+                }
                 if let PhysicalKey::Code(code) = event.physical_key {
                     // F11 alterna a tela cheia em qualquer tela
                     // (menu, jogo, digitando no terminal/bigorna) e
@@ -11342,7 +11416,17 @@ impl ApplicationHandler for App {
                 // de CPU de gargalo de GPU numa foto do David.
                 let t_update = Instant::now();
                 if self.screen == ShellScreen::Playing {
-                    self.update(dt);
+                    if let Some(probe) = &self.flight_probe {
+                        let pose = probe.prepare(now);
+                        self.player.pos = pose.position;
+                        self.player.yaw = pose.yaw;
+                        self.player.pitch = pose.pitch;
+                        self.player.vel = probe.velocity(now);
+                        self.player.flying = true;
+                        self.day.time_of_day = 0.32;
+                    } else {
+                        self.update(dt);
+                    }
                     if self.terrain_probe.is_some() { self.day.time_of_day = 0.32; }
                 } else if self.in_title_background() {
                     self.day.advance(dt.min(0.1) * 0.25);
@@ -12296,6 +12380,43 @@ impl ApplicationHandler for App {
                         scene_ms,
                         draw_ms: cpu_draw_ms,
                     });
+                    if let Some(probe) = &mut self.flight_probe {
+                        if let Some(gfx) = &self.gfx {
+                            let valid = self.screen == ShellScreen::Playing
+                                && self.current_world.as_ref().is_some_and(|entry| entry.save_path == probe.bound.entry.save_path)
+                                && self.world.dimension == Dimension::Overworld
+                                && self.base_seed == crate::perf::flight_trace::SEED;
+                            let ready = valid && self.streamer.pending_count() == 0
+                                && self.generation.in_flight() == 0 && self.mesh_queue.is_empty()
+                                && self.mesh_ready.is_empty() && self.meshing.in_flight() == 0
+                                && self.last_draw.quads_drawn > 0;
+                            if !valid && probe.measuring() {
+                                self.startup_error = Some("A cena de voo mudou.".into());
+                                event_loop.exit();
+                                return;
+                            }
+                            let settings = crate::perf::flight_trace::Settings {
+                                preset: self.config.preset, radius: self.config.radius,
+                                shadow_resolution: self.config.settings().shadow_resolution,
+                                viewport: (gfx.config.width, gfx.config.height),
+                            };
+                            match probe.stage(now, ready, settings, crate::perf::flight_trace::Sample {
+                                frame_ms: dt * 1000.0, stream_ms: cpu_stream_ms,
+                            }) {
+                                Ok(Some(report)) => {
+                                    if let Err(message) = probe.write(report) { self.startup_error = Some(message); }
+                                    event_loop.exit();
+                                    return;
+                                }
+                                Err(message) => {
+                                    self.startup_error = Some(message);
+                                    event_loop.exit();
+                                    return;
+                                }
+                                Ok(None) => {}
+                            }
+                        }
+                    }
                     if self.terrain_probe.as_ref().is_some_and(|probe|probe.pending()) {
                         if let Some(gfx) = &self.gfx {
                             let stamp = terrain_probe::Stamp::capture(self,&self.last_draw,(gfx.config.width,gfx.config.height));
