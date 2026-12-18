@@ -1,0 +1,28 @@
+name: "TechCraft: gesto da pesca e regressão das capturas"
+on:
+  push:
+    branches: ['dot/pesca-gesto']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  gate:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Validar gesto pela entrada do jogo e mecânica de pesca
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio --lib --test dot_pesca --test dot_pesca_itens --test dot_pesca_drops_save

@@ -1879,6 +1879,7 @@ struct App {
     base_seed: u64,
     fishing: crate::fishing::Fishing,
     fish_acc: f32,
+    fishing_use_elapsed: Option<f32>,
     /// Dimensões inativas inteiras (mundo + entidades de cada uma),
     /// trocadas com a ativa ao viajar (portal de obsidiana, portal
     /// final, portal de saída ou morte fora do principal).
@@ -2154,6 +2155,7 @@ impl App {
             base_seed: SEED,
             fishing: crate::fishing::Fishing::new(SEED),
             fish_acc: 0.0,
+            fishing_use_elapsed: None,
             inactive: vec![
                 DimensionState::new(SEED, Dimension::Infernal),
                 DimensionState::new(SEED, Dimension::Final),
@@ -4088,10 +4090,16 @@ impl App {
         use crate::fishing::Reel;
         let ctx = self.fishing_context();
         if self.fishing.bobber().is_none() {
-            if self.fishing.cast(ctx, eye, dir).is_ok() { self.fish_acc = 0.0; }
+            if self.fishing.cast(ctx, eye, dir).is_ok() {
+                self.fish_acc = 0.0;
+                self.fishing_use_elapsed = Some(0.0);
+            }
             return;
         }
         let result = self.fishing.reel(ctx, |p| crate::fishing::world_cell(&self.world,p));
+        if matches!(result, Reel::Empty | Reel::Caught(_)) {
+            self.fishing_use_elapsed = Some(0.0);
+        }
         let Reel::Caught(catch) = result else { return };
         if let Some(left) = crate::fishing::award_catch(catch,&mut self.survival,&self.items) {
             self.drops.push(crate::drops::DroppedItem::new(left, self.player.pos + Vec3::new(0.,0.6,0.), Vec3::ZERO));
@@ -4099,8 +4107,17 @@ impl App {
     }
 
     fn tick_fishing(&mut self, dt: f32) {
-        if self.fishing.bobber().is_none() { return; }
+        if self.fishing.bobber().is_none() && self.fishing_use_elapsed.is_none() {
+            return;
+        }
         let ctx = self.fishing_context();
+        if !ctx.rod_held {
+            self.fishing_use_elapsed = None;
+        } else if let Some(elapsed) = self.fishing_use_elapsed {
+            let next = elapsed + dt.clamp(0.0, 0.1);
+            self.fishing_use_elapsed = (next < crate::anim::SWING_DURATION).then_some(next);
+        }
+        if self.fishing.bobber().is_none() { return; }
         if !ctx.rod_held {
             self.fishing.cancel();
             self.fish_acc = 0.0;
@@ -6977,6 +6994,7 @@ impl App {
         self.amb_copas.clear();
         self.fishing = crate::fishing::Fishing::new(self.base_seed);
         self.fish_acc = 0.0;
+        self.fishing_use_elapsed = None;
         self.campfire_view.clear();
         self.falling.suspend_all();
         self.stream_epoch = self.stream_epoch.wrapping_add(1);
@@ -9594,9 +9612,18 @@ impl App {
     /// olho, -Z para a frente). Uniforms próprios: projeção com near
     /// curto e sem névoa/sombra; luz cheia (a mão não some no escuro,
     /// só escurece um pouco com a luz do lugar).
+    fn fishing_held_pose(&self) -> ([f32; 3], [f32; 3]) {
+        if let Some(t) = self.fishing_use_elapsed {
+            if self.held_stack().is_some_and(|stack| stack.item == crate::item::ITEM_FISHING_ROD) {
+                return self.viewmodel.transform_item_use(t / crate::anim::SWING_DURATION);
+            }
+        }
+        self.viewmodel.transform()
+    }
+
     fn viewmodel_vertices(&self, aspect: f32, time: f32) -> (Vec<GpuVertex>, Uniforms) {
         use crate::viewmodel::{categoria, luz_da_mao, pose, sprite_atlas, Categoria};
-        let (offset, rot) = self.viewmodel.transform();
+        let (offset, rot) = self.fishing_held_pose();
         let bow_raise = if self.bow_draw.is_drawing() {
             0.10 + self.bow_draw.progress() * 0.12
         } else if self.shield.hand() == Some(crate::shield::ShieldHand::Main)
@@ -16001,3 +16028,7 @@ mod tests_phantom_rest_app {
         assert!(matches!(game_from_bytes(&broken),Err(crate::save::SaveError::CorruptChunk)));
     }
 }
+
+#[cfg(test)]
+#[path = "fishing_use_tests.rs"]
+mod fishing_use_tests;

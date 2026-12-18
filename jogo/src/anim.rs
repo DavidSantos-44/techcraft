@@ -192,6 +192,12 @@ impl ViewmodelAnim {
         self.transform_impl(self.swing_progress())
     }
 
+    /// Gesto de uso da mão, separado do relógio de ataque. O chamador
+    /// aplica apenas enquanto o item que iniciou a animação está ativo.
+    pub(crate) fn transform_item_use(&self, progress: f32) -> ([f32; 3], [f32; 3]) {
+        self.transform_impl(Some(progress.clamp(0.0, 1.0)))
+    }
+
     /// Movimento de repouso/passo/pouso sem reaplicar o golpe genérico.
     pub fn transform_without_swing(&self) -> ([f32; 3], [f32; 3]) {
         self.transform_impl(None)
