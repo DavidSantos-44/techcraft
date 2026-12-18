@@ -2757,6 +2757,7 @@ pub struct InventoryLayout {
     pub output: Rect,
     pub panel: Rect,
     pub equipment: Option<[Rect; 5]>,
+    pub java_crafting: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2813,11 +2814,19 @@ pub fn inventory_layout(aspect: f32, craft_width: usize, craft_height: usize) ->
 
     let pad_x = 0.03 / aspect;
     let panel = (x_start - pad_x, -top - 0.03, x_start + grid_w + pad_x, top + 0.03);
-    InventoryLayout { inventory, craft, output, panel, equipment: None }
+    InventoryLayout { inventory, craft, output, panel, equipment: None, java_crafting:false }
 }
 
 /// Slots do inventário pessoal na mesma grade de pixels que o painel Java.
 pub fn java_inventory_layout(width: u32, height: u32) -> InventoryLayout {
+    java_fabrication_layout(width,height,false)
+}
+
+pub fn java_crafting_layout(width: u32, height: u32) -> InventoryLayout {
+    java_fabrication_layout(width,height,true)
+}
+
+fn java_fabrication_layout(width: u32, height: u32, bench:bool) -> InventoryLayout {
     let width = width.max(1);
     let height = height.max(1);
     let auto = (width / 320).min(height / 240).max(1) as f32;
@@ -2835,10 +2844,13 @@ pub fn java_inventory_layout(width: u32, height: u32) -> InventoryLayout {
             let row = if i < 9 { 142. } else { 84. + ((i - 9) / 9) as f32 * 18. };
             slot(8. + col * 18., row)
         }),
-        craft: vec![slot(98., 18.), slot(116., 18.), slot(98., 36.), slot(116., 36.)],
-        output: slot(154., 28.),
+        craft: if bench {
+            (0..9).map(|i| slot(30.+(i%3) as f32*18.,17.+(i/3) as f32*18.)).collect()
+        } else { vec![slot(98.,18.),slot(116.,18.),slot(98.,36.),slot(116.,36.)] },
+        output: if bench { slot(124.,35.) } else { slot(154.,28.) },
         panel: rect(0., 0., 176., 166.),
-        equipment: Some([slot(8., 8.), slot(8., 26.), slot(8., 44.), slot(8., 62.), slot(77., 62.)]),
+        equipment: (!bench).then(|| [slot(8.,8.),slot(8.,26.),slot(8.,44.),slot(8.,62.),slot(77.,62.)]),
+        java_crafting:bench,
     }
 }
 
@@ -3003,13 +3015,14 @@ fn push_inventory_font(v: &mut Vec<HudVertex>, text: &str, origin: (f32,f32),
 }
 
 fn push_java_inventory_label(v: &mut Vec<HudVertex>, panel: Rect, aspect: f32,
-    font: &std::collections::HashMap<char, crate::texpack::HudSpriteMesh>)
+    font: &std::collections::HashMap<char, crate::texpack::HudSpriteMesh>,
+    label:&str, pos:[f32;2],
+)
 {
     let dy = (panel.3-panel.1)/166.;
     let dx = (panel.2-panel.0)/176.;
-    let x = panel.0+97.*dx;
-    let top = panel.3-7.*dy;
-    let label = "Fabricação";
+    let x = panel.0+pos[0]*dx;
+    let top = panel.3-pos[1]*dy;
     let color = [0.25,0.25,0.25,1.];
     if let Some(width) = inventory_font_width(label, font) {
         push_inventory_font(v,label,(x,top),(dx*(74./width).min(1.),dy),color,font);
@@ -3085,13 +3098,21 @@ pub fn build_java_inventory_ui_with_pack(
     cursor: Option<SlotView>, mouse_ndc: (f32, f32), pack: &crate::texpack::TexturePack,
 ) -> Option<Vec<HudVertex>> {
     let sprites = pack.hud();
-    let panel = sprites.inventory_panel.as_ref()?;
-    let equipment_rects = layout.equipment.as_ref()?;
+    let panel = if layout.java_crafting {
+        sprites.crafting_panel.as_ref()?
+    } else {
+        layout.equipment.as_ref()?;
+        sprites.inventory_panel.as_ref()?
+    };
     let mut v = Vec::with_capacity(panel.rects.len() * 6 + 2048);
     push_screen_veil(&mut v);
     push_baked_hud_sprite(&mut v, layout.panel, panel);
-    push_java_inventory_label(&mut v,layout.panel,aspect,&sprites.inventory_font);
-    if let Some(portrait) = &sprites.inventory_portrait {
+    let label_pos=if layout.java_crafting { [28.,6.] } else { [97.,7.] };
+    push_java_inventory_label(&mut v,layout.panel,aspect,&sprites.inventory_font,"Fabricação",label_pos);
+    if layout.java_crafting {
+        push_java_inventory_label(&mut v,layout.panel,aspect,&sprites.inventory_font,"Inventário",[8.,73.]);
+    }
+    if let Some(portrait) = sprites.inventory_portrait.as_ref().filter(|_| !layout.java_crafting) {
         // Área preta interna da textura Java; não cobre slots ou cliques.
         let (left, bottom, right, top) = layout.panel;
         let dx = (right-left)/176.;
@@ -3115,8 +3136,10 @@ pub fn build_java_inventory_ui_with_pack(
     for (&rect, &view) in layout.inventory.iter().zip(inventory) { item(rect, view, None); }
     for (&rect, &view) in layout.craft.iter().zip(craft) { item(rect, view, None); }
     item(layout.output, output, None);
-    for (i, (&rect, &view)) in equipment_rects.iter().zip(equipment).enumerate() {
-        item(rect, view, sprites.equipment_placeholders[i].as_ref());
+    if let Some(equipment_rects)=&layout.equipment {
+        for (i, (&rect, &view)) in equipment_rects.iter().zip(equipment).enumerate() {
+            item(rect, view, sprites.equipment_placeholders[i].as_ref());
+        }
     }
     if let Some(view) = cursor {
         let w = layout.inventory[0].2-layout.inventory[0].0;
@@ -5609,7 +5632,7 @@ mod tests_inventory_text_bounds {
             })).collect();
             for font in [&std::collections::HashMap::new(),&palette] {
                 let mut verts = Vec::new();
-                push_java_inventory_label(&mut verts,p,aspect,font);
+                push_java_inventory_label(&mut verts,p,aspect,font,"Fabricação",[97.,7.]);
                 assert!(!verts.is_empty());
                 for v in verts {
                     let [x,y] = v.position;

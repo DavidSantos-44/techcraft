@@ -1953,6 +1953,7 @@ pub struct HudSprites {
     pub hotbar: Option<HudSpriteMesh>,
     pub hotbar_selection: Option<HudSpriteMesh>,
     pub inventory_panel: Option<HudSpriteMesh>,
+    pub crafting_panel: Option<HudSpriteMesh>,
     pub inventory_portrait: Option<portrait::InventoryPortrait>,
     pub recipe_book_panel: Option<HudSpriteMesh>,
     pub recipe_book_toggle: Option<HudSpriteMesh>,
@@ -2213,6 +2214,10 @@ fn load_hud_sprites(source: &Source, warnings: &mut Vec<String>) -> HudSprites {
             .filter(|image| image.width >= 256 && image.width == image.height)
             .map(|image| image.crop_frac([0., 0., 176. / 256., 166. / 256.]))
             .map(|panel| HudSpriteMesh::bake(&panel.scaled_nearest(176, 166))),
+        crafting_panel: sprite("gui/container/crafting_table", warnings)
+            .filter(|image| image.width>=256 && image.width==image.height)
+            .map(|image| image.crop_frac([0.,0.,176./256.,166./256.]))
+            .map(|image| HudSpriteMesh::bake(&image.scaled_nearest(176,166))),
         inventory_portrait: None,
         recipe_book_panel: sprite("gui/recipe_book",warnings)
             .filter(|image| image.width>=256 && image.width==image.height)

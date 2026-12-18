@@ -43,7 +43,8 @@ pub fn recipe_book_layout(width: u32, inventory: &InventoryLayout, open: bool) -
     }
     let rect = |x,y,w,h| (book_left+x*dx,top-(y+h)*dy,book_left+(x+w)*dx,top-y*dy);
     let (x,y)=(inventory.panel.0,inventory.panel.3);
-    let toggle=(x+104.*dx,y-79.*dy,x+124.*dx,y-61.*dy);
+    let [bx,by]=if inventory.java_crafting { [5.,34.] } else { [104.,61.] };
+    let toggle=(x+bx*dx,y-(by+18.)*dy,x+(bx+20.)*dx,y-by*dy);
     let layout=BookLayout {
         panel:rect(0.,0.,147.,166.),toggle,narrow,
         recipes:std::array::from_fn(|i|rect(11.+(i%BOOK_COLUMNS) as f32*25.,

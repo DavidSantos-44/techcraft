@@ -12,6 +12,13 @@ pub enum PlaceError { NotInGrid, GridOccupied, MissingMaterials, InventoryFull }
 pub fn placement(
     recipe: &Recipe, width: usize, height: usize, inventory: &Inventory,
 ) -> Result<Vec<Option<ItemId>>, PlaceError> {
+    placement_amount(recipe,width,height,inventory,1,None)
+}
+
+fn placement_amount(
+    recipe: &Recipe, width: usize, height: usize, inventory: &Inventory,
+    amount: u8, registry: Option<&ItemRegistry>,
+) -> Result<Vec<Option<ItemId>>, PlaceError> {
     if !matches!((width,height), (2,2)|(3,3)) { return Err(PlaceError::NotInGrid); }
     let mut required = vec![None; width*height];
     if recipe.is_shapeless() {
@@ -31,7 +38,12 @@ pub fn placement(
     let mut items: Vec<_> = inventory.slots.iter().flatten().map(|s| s.item).collect();
     items.sort_unstable();
     items.dedup();
-    let mut amounts: Vec<_> = items.iter().map(|id| inventory.count_plain_item(*id)).collect();
+    // Cada célula recebe uma única variante. A quantidade cabe naquela
+    // pilha, inclusive para ingredientes com limite menor que 64.
+    let mut amounts: Vec<_> = items.iter().map(|id| {
+        if registry.is_some_and(|r| r.max_stack(*id)<amount) { 0 }
+        else { inventory.count_plain_item(*id)/u32::from(amount) }
+    }).collect();
     let mut matches = required.iter().enumerate().filter_map(|(cell,&wanted)| {
         let wanted = wanted?;
         let possible: Vec<_> = items.iter().enumerate().filter_map(|(i,&actual)| {
@@ -128,4 +140,38 @@ impl BookSession {
             if placement(recipe,grid.width,grid.height,&combined).is_ok() { self.available.push(i); }
         }
     }
+}
+
+/// Enche uma grade para o maior número de fabricações disponível.
+/// Não mistura espécies na mesma pilha e não consome nada se falhar.
+pub fn replace_max(
+    recipe:&Recipe, grid:&mut CraftingGrid, inventory:&mut Inventory, registry:&ItemRegistry,
+) -> Result<u8, PlaceError> {
+    if !matches!((grid.width,grid.height),(2,2)|(3,3))
+        || grid.cells.len()!=grid.width*grid.height
+    { return Err(PlaceError::NotInGrid); }
+    let mut staged=inventory.clone();
+    for stack in grid.cells.iter().copied().flatten() {
+        if staged.add(stack,registry).is_some() { return Err(PlaceError::InventoryFull); }
+    }
+    // Valida formato e viabilidade sem modificar estado. Acima do
+    // máximo de uma quantidade viável também é inviável.
+    let mut best=placement_amount(recipe,grid.width,grid.height,&staged,1,Some(registry))?;
+    let (mut low,mut high)=(1,65);
+    while high-low>1 {
+        let mid=(high+low)/2;
+        match placement_amount(recipe,grid.width,grid.height,&staged,mid,Some(registry)) {
+            Ok(plan)=>{ best=plan; low=mid; }
+            Err(PlaceError::MissingMaterials)=>high=mid,
+            Err(error)=>return Err(error),
+        }
+    }
+    for id in best.iter().copied().flatten() {
+        if !staged.remove_plain_item(id,u32::from(low)) { return Err(PlaceError::MissingMaterials); }
+    }
+    for (cell,id) in grid.cells.iter_mut().zip(best) {
+        *cell=id.map(|id|ItemStack::new(registry,id,low));
+    }
+    *inventory=staged;
+    Ok(low)
 }

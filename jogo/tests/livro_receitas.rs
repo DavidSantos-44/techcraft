@@ -110,3 +110,46 @@ fn painel_livro_mantem_hitboxes_nas_janelas_larga_e_estreita() {
         }
     }
 }
+
+#[test]
+fn lote_respeita_maximo_por_pilha_e_nao_mistura_madeira_numa_celula() {
+    use jogo_voxel::crafting::book::replace_max;
+    let registry=ItemRegistry::new();
+    let recipes=crafting::recipes();
+    let recipe=recipes.iter().find(|r|r.output==ITEM_CRAFTING_TABLE).unwrap();
+    let mut inventory=Inventory::new();
+    let mut grid=CraftingGrid::new(2,2);
+    inventory.add(ItemStack::new(&registry,ITEM_PLANKS,7),&registry);
+    inventory.add(ItemStack::new(&registry,ITEM_SPRUCE_PLANKS,5),&registry);
+    // Três por célula é impossível: só há duas pilhas de 3 de
+    // carvalho e uma de pinheiro. Duas por célula é a solução.
+    assert_eq!(replace_max(recipe,&mut grid,&mut inventory,&registry),Ok(2));
+    assert!(grid.cells.iter().all(|s|s.is_some_and(|s|s.count==2)));
+    assert_eq!(inventory.count_item(ITEM_PLANKS)+inventory.count_item(ITEM_SPRUCE_PLANKS),4);
+    let before=grid.clone();
+    let mut filled=Inventory::new();
+    filled.slots.fill(Some(ItemStack::new(&registry,ITEM_STONE,64)));
+    let old=filled.slots;
+    assert_eq!(replace_max(recipe,&mut grid,&mut filled,&registry),Err(PlaceError::InventoryFull));
+    assert_eq!(grid,before);
+    assert_eq!(filled.slots,old);
+}
+
+#[test]
+fn lote_limita_ingrediente_nao_empilhavel_mesmo_com_varias_copias() {
+    use jogo_voxel::crafting::book::replace_max;
+    let registry=ItemRegistry::new();
+    let recipes=crafting::recipes();
+    let recipe=recipes.iter().find(|r|r.output==ITEM_CAKE).unwrap();
+    let mut inventory=Inventory::new();
+    let mut grid=CraftingGrid::new(3,3);
+    for _ in 0..2 {
+        for id in recipe.pattern.iter().copied().flatten() {
+            assert!(inventory.add(ItemStack::new(&registry,id,1),&registry).is_none());
+        }
+    }
+    assert_eq!(registry.max_stack(ITEM_MILK_BUCKET),1);
+    assert_eq!(replace_max(recipe,&mut grid,&mut inventory,&registry),Ok(1));
+    assert_eq!(inventory.count_item(ITEM_MILK_BUCKET),3);
+    assert_eq!(grid.preview(&recipes,&registry).unwrap().item,ITEM_CAKE);
+}

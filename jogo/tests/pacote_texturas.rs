@@ -1393,3 +1393,27 @@ fn livro_de_receitas_le_painel_local_e_preserva_icones() {
     assert!(v.len()<12000);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn painel_bancada_java_alinha_grade_3x3_sem_adicionar_retrato_ou_equipamento() {
+    use jogo_voxel::hud::{build_java_inventory_ui_with_pack,java_crafting_layout,java_inventory_layout,inventory_hit_test,UiHit,SlotView};
+    let dir=temp_dir("painel-bancada");
+    let jar=dir.join("local.jar");
+    let color=[232,29,62,255];
+    let panel=("assets/minecraft/textures/gui/container/crafting_table.png",0,solid_png(256,256,color));
+    std::fs::write(&jar,encode_zip(&[panel])).unwrap();
+    let pack=load_from_path(&jar).unwrap();
+    let layout=java_crafting_layout(1280,720);
+    let center=|(l,b,r,t):(f32,f32,f32,f32)|((l+r)/2.,(b+t)/2.);
+    assert_eq!(layout.craft.len(),9);
+    assert!(layout.equipment.is_none());
+    for (i,rect) in layout.craft.iter().enumerate() {
+        assert_eq!(inventory_hit_test(&layout,center(*rect)),Some(UiHit::Craft(i)));
+    }
+    assert_eq!(inventory_hit_test(&layout,center(layout.output)),Some(UiHit::Output));
+    assert_eq!(layout.inventory,java_inventory_layout(1280,720).inventory);
+    let v=build_java_inventory_ui_with_pack(16./9.,&layout,&[SlotView::default();36],
+        &[SlotView::default();9],SlotView::default(),&[SlotView::default();5],None,(0.8,0.8),&pack).unwrap();
+    assert!(v.iter().any(|v|v.color==color.map(|v|f32::from(v)/255.)));
+    std::fs::remove_dir_all(dir).unwrap();
+}
