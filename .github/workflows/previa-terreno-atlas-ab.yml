@@ -1,58 +1,99 @@
-name: Windows TechCraft visual B referencia local
+name: Windows TechCraft cidade do End descartavel
 on:
   push:
-    branches: ['dot/visual-b-local-reutilizado']
+    branches: ['dot/previa-cidade-end-descartavel']
 permissions:
   contents: read
-  actions: read
 env:
-  SOURCE_RUN: '50095547205'
-  SOURCE_CODE: 'f34178217055f8901e02fcd8fef2e45693f6d01d'
+  INPUT: '901c5cf648d507c19c4474a445eb25156a804100'
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
 jobs:
-  package:
+  test:
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 28
     steps:
+      - run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
         with:
+          ref: ${{ env.INPUT }}
           persist-credentials: false
+      - run: if ((git rev-parse HEAD).Trim() -cne $env:INPUT) { throw 'Fonte diferente.' }
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
       - name: Testar recuperacao do mesmo JAR usado no A e B
         shell: powershell
         run: ./jogo/qa/visual-b/testa-referencia.ps1
-      - name: Aguardar binario compilado e validado
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          for ($i = 0; $i -lt 56; $i++) {
-            $info = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:SOURCE_RUN" | ConvertFrom-Json
-            if ($info.head_sha -cne '920f3073fe73bd2084366f97d8abfbf4e0a39cf1') { throw 'Workflow de origem diferente.' }
-            if ($info.status -eq 'completed') {
-              if ($info.conclusion -ne 'success') { throw "Binario nao validou: $($info.conclusion)" }
-              exit 0
-            }
-            Start-Sleep -Seconds 12
-          }
-          throw 'A compilacao nao acabou no prazo.'
-      - uses: actions/download-artifact@v4
+      - name: Testar criação e reabertura em pasta descartável
+        shell: powershell
+        run: ./jogo/qa/visual-b/testa-cidade-end.ps1
+      - name: Testar geração, exemplos e recursos locais
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio --lib --test survival --test pacote_texturas --example dot_qa_cidade_salva
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 28
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
         with:
-          github-token: ${{ github.token }}
-          run-id: ${{ env.SOURCE_RUN }}
-          name: techcraft-visual-b-${{ env.SOURCE_CODE }}
-          path: ${{ runner.temp }}/techcraft-visual-b-local
-      - name: Conferir binario e adicionar lancador isolado
+          ref: ${{ env.INPUT }}
+          persist-credentials: false
+      - run: if ((git rev-parse HEAD).Trim() -cne $env:INPUT) { throw 'Fonte diferente.' }
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Compilar abertura normal do jogo
+        working-directory: jogo
+        run: cargo +stable build --locked --release --features render,audio --bin jogo-voxel-david --example dot_qa_cidade_salva
+      - name: Preparar previa isolada sem assets ou saves
         shell: pwsh
         run: |
-          $dir = Join-Path $env:RUNNER_TEMP 'techcraft-visual-b-local'
+          $dir = Join-Path $env:RUNNER_TEMP 'techcraft-visual-b'
+          New-Item -ItemType Directory -Path $dir | Out-Null
           $exe = Join-Path $dir 'TechCraft-Visual-B.exe'
-          $manifest = Get-Content -LiteralPath (Join-Path $dir 'previa-manifesto.json') -Raw | ConvertFrom-Json
-          if ($manifest.fonte -cne $env:SOURCE_CODE -or (Get-FileHash -LiteralPath $exe).Hash -ine $manifest.sha256) { throw 'Binario diferente.' }
-          foreach ($name in @('Jogar.cmd','Jogar.ps1')) { Copy-Item -LiteralPath "jogo/qa/visual-b/$name" -Destination $dir -Force }
+          Copy-Item -LiteralPath 'jogo/target/release/jogo-voxel-david.exe' -Destination $exe
+          $generator = Join-Path $dir 'dot_qa_cidade_salva.exe'
+          Copy-Item -LiteralPath 'jogo/target/release/examples/dot_qa_cidade_salva.exe' -Destination $generator
+          'off' | Set-Content -LiteralPath (Join-Path $dir 'atualizador.txt') -Encoding ascii
+          foreach ($name in @('Jogar.cmd','Jogar.ps1','Jogar-cidade-End.cmd','Cidade-End-Qa.ps1')) { Copy-Item -LiteralPath "jogo/qa/visual-b/$name" -Destination $dir }
           if (@(Get-ChildItem -LiteralPath $dir -Include '*.jar','*.png','*.dvxl' -Recurse).Count -ne 0) { throw 'Asset ou save indevido.' }
+          [ordered]@{ fonte = $env:INPUT; sha256 = (Get-FileHash -LiteralPath $exe).Hash.ToLowerInvariant(); gerador_sha256 = (Get-FileHash -LiteralPath $generator).Hash.ToLowerInvariant() } |
+            ConvertTo-Json | Set-Content -LiteralPath (Join-Path $dir 'previa-manifesto.json')
           Get-Content -LiteralPath (Join-Path $dir 'previa-manifesto.json')
       - uses: actions/upload-artifact@v4
         with:
-          name: techcraft-visual-b-local-${{ env.SOURCE_CODE }}
-          path: ${{ runner.temp }}/techcraft-visual-b-local/
+          name: intermediario-cidade-end-final-${{ env.INPUT }}
+          path: ${{ runner.temp }}/techcraft-visual-b/
+          retention-days: 1
+          if-no-files-found: error
+  preview:
+    needs: [test, build]
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: intermediario-cidade-end-final-${{ env.INPUT }}
+          path: pacote
+      - name: Conferir fonte e executável após os testes
+        shell: pwsh
+        run: |
+          $manifest = Get-Content pacote/previa-manifesto.json -Raw | ConvertFrom-Json
+          if ($manifest.fonte -cne $env:INPUT) { throw 'Fonte diferente.' }
+          if ($manifest.sha256 -ine (Get-FileHash pacote/TechCraft-Visual-B.exe).Hash) { throw 'Executavel diferente.' }
+          if ($manifest.gerador_sha256 -ine (Get-FileHash pacote/dot_qa_cidade_salva.exe).Hash) { throw 'Gerador diferente.' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: techcraft-cidade-end-descartavel-final-${{ env.INPUT }}
+          path: pacote/
           retention-days: 7
           if-no-files-found: error
