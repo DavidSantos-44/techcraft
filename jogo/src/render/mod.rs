@@ -1894,6 +1894,7 @@ struct App {
     recipes: Vec<Recipe>,
     breaking: Breaking,
     drops: Vec<DroppedItem>,
+    entity_scratch: Vec<GpuVertex>,
     falling: crate::falling_blocks::FallingRuntime,
     boats: crate::boat::BoatFleet,
     carts: crate::minecart::CartFleet,
@@ -2174,6 +2175,7 @@ impl App {
             },
             breaking: Breaking::default(),
             drops: Vec::new(),
+            entity_scratch: Vec::new(),
             falling: crate::falling_blocks::FallingRuntime::default(),
             boats: crate::boat::BoatFleet::default(),
             carts: crate::minecart::CartFleet::default(),
@@ -6969,6 +6971,7 @@ impl App {
     /// Limpa streaming/mesh/GPU e carrega a área ao redor do jogador
     /// (troca de dimensão e carregar save).
     fn reset_streaming_around_player(&mut self) {
+        self.entity_scratch = Vec::new();
         // Encontro de QA temporário: nunca atravessa save ou dimensão.
         self.phantom_qa=None;
         // Nova época: geração/mesh ainda em voo da dimensão anterior
@@ -9894,11 +9897,33 @@ impl App {
         }
     }
 
-    fn entity_vertices(&self, time: f32) -> Vec<GpuVertex> {
+    fn take_entity_frame(&mut self, time: f32) -> Vec<GpuVertex> {
+        let scratch = std::mem::take(&mut self.entity_scratch);
+        if self.in_title_background() {
+            // A vista do menu não usa entidades do mundo que ficou para trás.
+            Vec::new()
+        } else {
+            self.entity_vertices(time, scratch)
+        }
+    }
+
+    fn recycle_entity_frame(&mut self, mut vertices: Vec<GpuVertex>) {
+        // Não jogar fora a toda hora enquanto a cena estiver grande.
+        // Num quadro tranquilo, o pico acima da capacidade de upload
+        // deixa de reservar memória. Trocar de mundo descarta tudo.
+        if vertices.capacity() > ENTITY_CAPACITY && vertices.len() <= ENTITY_CAPACITY / 4 {
+            return;
+        }
+        vertices.clear();
+        self.entity_scratch = vertices;
+    }
+
+    fn entity_vertices(&self, time: f32, mut out: Vec<GpuVertex>) -> Vec<GpuVertex> {
         let bobber = self.fishing.visual_bobber(self.fish_acc / crate::fishing::TICK_SECS);
         let extra = if bobber.is_some() { 72 + FISHING_LINE_SEGMENTS * 12 } else { 0 };
         let phantom_size=if self.phantom_qa.is_some() {phantom_draw::VERTICES} else {0};
-        let mut out = Vec::with_capacity(self.drops.len() * 36 + self.mobs.len() * 360 + extra + phantom_size);
+        out.clear();
+        out.reserve(self.drops.len() * 36 + self.mobs.len() * 360 + extra + phantom_size);
         if let Some(mut bobber) = bobber {
             let phase = self.fishing.phase();
             if matches!(phase, crate::fishing::Phase::Waiting | crate::fishing::Phase::Biting) {
@@ -12104,11 +12129,7 @@ impl ApplicationHandler for App {
                     // antes de qualquer partícula deste frame.
                     self.amb_drenar_mudancas();
                     let t_entities = Instant::now();
-                    let entities = if self.in_title_background() {
-                        Vec::new()
-                    } else {
-                        self.entity_vertices(time)
-                    };
+                    let entities = self.take_entity_frame(time);
                     let t_scene_after = Instant::now();
                     // Céu de verdade (gradiente/sol/lua/estrelas/nuvens)
                     // só na dimensão principal; infernal/final mantêm a
@@ -12198,6 +12219,9 @@ impl ApplicationHandler for App {
                         gfx.window.request_redraw();
                     }
                     let cpu_draw_ms = t_draw.elapsed().as_secs_f32() * 1000.0;
+                    let t_recycle = Instant::now();
+                    self.recycle_entity_frame(entities);
+                    let entities_ms = entities_ms + t_recycle.elapsed().as_secs_f32() * 1000.0;
                     self.cpu_stages.record(CpuStages {
                         update_ms: cpu_update_ms,
                         stream_ms: cpu_stream_ms,
@@ -16021,3 +16045,6 @@ mod tests_phantom_rest_app {
         assert!(matches!(game_from_bytes(&broken),Err(crate::save::SaveError::CorruptChunk)));
     }
 }
+
+#[cfg(test)]
+mod entity_scratch_test;
