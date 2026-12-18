@@ -1811,6 +1811,7 @@ fn criativo_audita_todos_os_ids_e_resolve_modelos_sem_painel_pessoal() {
             "cases":[{"when":["gui","ground"],"model":{"type":"minecraft:condition","property":"minecraft:using_item",
             "on_true":{"type":"minecraft:model","model":"minecraft:item/held"},
             "on_false":{"type":"minecraft:model","model":"minecraft:item/idle"}}}]}}"#)),
+        ("assets/minecraft/models/item/generated.json",0,model(r#"{"parent":"builtin/generated"}"#)),
         ("assets/minecraft/models/item/held.json",0,model(r#"{"parent":"minecraft:item/generated","textures":{"layer0":"minecraft:item/held"}}"#)),
         ("assets/minecraft/models/item/idle.json",0,model(r#"{"parent":"minecraft:item/generated","textures":{"layer0":"minecraft:item/idle"}}"#)),
         ("assets/minecraft/textures/item/held.png",0,solid_png(16,16,held)),
