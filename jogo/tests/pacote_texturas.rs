@@ -1132,7 +1132,7 @@ fn inventario_usa_fonte_local_e_cubo_separado_sem_mudar_os_icones_da_barra() {
     }, &[0]);
     std::fs::write(&jar, encode_zip(&[
         ("assets/minecraft/font/include/default.json",0,
-            br#"{"providers":[{"type":"bitmap","file":"minecraft:font/ascii.png","chars":["\u00e7\u00e3"]}]}"#.to_vec()),
+            br#"{"providers":[{"type":"bitmap","file":"minecraft:font/ascii.png","chars":["\u00e7\u00e3\u00e1\u00f3\u00e9"]}]}"#.to_vec()),
         ("assets/minecraft/textures/font/ascii.png",0,glyph),
         ("assets/minecraft/textures/block/sand.png",0,solid_png(16,16,[210,165,120,255])),
         ("assets/minecraft/textures/item/stick.png",0,PNG_RGBA.to_vec()),
@@ -1140,6 +1140,10 @@ fn inventario_usa_fonte_local_e_cubo_separado_sem_mudar_os_icones_da_barra() {
     let pack = load_from_path(&jar).unwrap();
     let font = &pack.hud().inventory_font;
     assert!("Fabricação0123456789".chars().all(|ch| font.contains_key(&ch)));
+    assert!("Baú".chars().any(|ch| !font.contains_key(&ch))); // sem um glifo inventado para ú
+    assert!("Derretimento rápido: é só começar".chars().all(|ch| font.contains_key(&ch)));
+    assert_eq!(font[&' '].width,3);
+    assert!(font[&' '].rects.is_empty());
     assert_eq!(font[&'ç'].width,5);
     assert_eq!(font[&'1'].height,8);
     let sand = pack.inventory_icon("areia").unwrap();
@@ -1603,6 +1607,47 @@ fn painel_da_bigorna_usa_arte_local_e_slots_correspondentes() {
         assert!(invalid.iter().any(|v|v.color==colors(field)));
         assert!(invalid.iter().any(|v|v.color==colors(error)));
         assert!(!ui(item).iter().any(|v|v.color==colors(error)));
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn encantamento_java_alinha_opcoes_e_seleciona_os_tres_estados_da_arte() {
+    use jogo_voxel::hud::{build_java_enchant_ui,enchant_hit_test,java_enchant_layout,
+        EnchantHit,EnchantOptionView,SlotView};
+    let dir=temp_dir("encantamento-painel-local");
+    let jar=dir.join("pack.jar");
+    let panel=[37,83,99,255];
+    let disabled=[83,51,29,255];
+    let enabled=[154,101,63,255];
+    let hover=[193,157,112,255];
+    let entries=[
+        ("assets/minecraft/textures/gui/container/enchanting_table.png",0,solid_png(256,256,panel)),
+        ("assets/minecraft/textures/gui/sprites/container/enchanting_table/enchantment_slot_disabled.png",0,solid_png(108,19,disabled)),
+        ("assets/minecraft/textures/gui/sprites/container/enchanting_table/enchantment_slot.png",0,solid_png(108,19,enabled)),
+        ("assets/minecraft/textures/gui/sprites/container/enchanting_table/enchantment_slot_highlighted.png",0,solid_png(108,19,hover)),
+    ];
+    std::fs::write(&jar,encode_zip(&entries)).unwrap();
+    let pack=load_from_path(&jar).unwrap();
+    for (w,h) in [(1280,720),(540,900),(320,200)] {
+        let l=java_enchant_layout(w,h);
+        let mid=|r:(f32,f32,f32,f32)| ((r.0+r.2)/2.,(r.1+r.3)/2.);
+        for (i,rect) in l.options.into_iter().enumerate() {
+            assert_eq!(enchant_hit_test(&l,mid(rect)),Some(EnchantHit::Option(i)));
+        }
+        for (rect,expected) in [(l.item,EnchantHit::Item),(l.lapis,EnchantHit::Lapis),
+            (l.inventory[0],EnchantHit::Inventory(0)),(l.inventory[35],EnchantHit::Inventory(35))]
+        {
+            assert_eq!(enchant_hit_test(&l,mid(rect)),Some(expected));
+        }
+        let opt=|affordable| Some(EnchantOptionView { label:"Afiada I".to_owned(),requirement:5,cost:1,affordable });
+        let options=[opt(true),opt(true),opt(false)];
+        let empty=SlotView::default();
+        let v=build_java_enchant_ui(w as f32/h as f32,&l,&[empty;36],empty,empty,&options,None,mid(l.options[0]),&pack).unwrap();
+        let colors=|c:[u8;4]| c.map(|v| f32::from(v)/255.);
+        for c in [panel,disabled,enabled,hover] {
+            assert!(v.iter().any(|x| x.color==colors(c)));
+        }
     }
     std::fs::remove_dir_all(dir).unwrap();
 }

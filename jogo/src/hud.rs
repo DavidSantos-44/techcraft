@@ -5055,6 +5055,88 @@ pub fn enchant_layout(aspect: f32) -> EnchantLayout {
     EnchantLayout { inventory, item, lapis, options, panel }
 }
 
+pub fn java_enchant_layout(width:u32,height:u32) -> EnchantLayout {
+    let inv=java_inventory_layout(width,height);
+    let p=inv.panel;
+    EnchantLayout {
+        inventory:inv.inventory, panel:p,
+        item:java_panel_rect(p,15.,47.,16.,16.),
+        lapis:java_panel_rect(p,35.,47.,16.,16.),
+        options:std::array::from_fn(|i| java_panel_rect(p,60.,14.+19.*i as f32,108.,19.)),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_java_enchant_ui(
+    aspect:f32, layout:&EnchantLayout, inventory:&[SlotView;36],
+    item:SlotView, lapis:SlotView, options:&[Option<EnchantOptionView>;3],
+    cursor:Option<SlotView>, mouse:(f32,f32), pack:&crate::texpack::TexturePack,
+) -> Option<Vec<HudVertex>> {
+    let art=pack.hud();
+    let panel=art.enchant_panel.as_ref()?;
+    let p=layout.panel;
+    let px=(p.2-p.0)/176.;
+    let py=(p.3-p.1)/166.;
+    let font=&art.inventory_font;
+    let mut v=Vec::with_capacity(panel.rects.len()*6+1024);
+    push_screen_veil(&mut v);
+    push_baked_hud_sprite(&mut v,p,panel);
+    push_java_inventory_label(&mut v,p,aspect,font,"Encantar",[8.,6.]);
+    push_java_inventory_label(&mut v,p,aspect,font,"Inventário",[8.,73.]);
+    let hit=enchant_hit_test(layout,mouse);
+    for (i,(&rect,opt)) in layout.options.iter().zip(options).enumerate() {
+        let active=opt.as_ref().is_some_and(|opt| opt.affordable);
+        let hovered=hit==Some(EnchantHit::Option(i));
+        let index=if !active { 0 } else if hovered { 2 } else { 1 };
+        let col=[[0.30,0.24,0.18,1.],[0.55,0.43,0.26,1.],[0.69,0.54,0.33,1.]][index];
+        if let Some(bg)=&art.enchant_buttons[index] { push_baked_hud_sprite(&mut v,rect,bg); }
+        else { push_quad(&mut v,rect.0,rect.1,rect.2,rect.3,col); }
+        let Some(opt)=opt else { continue };
+        if let Some(icon)=&art.enchant_level_icons[usize::from(active)][i] {
+            let r=(rect.0+px,rect.1+py,rect.0+17.*px,rect.1+17.*py);
+            push_baked_hud_sprite(&mut v,r,icon);
+        }
+        let label_color=if active { [0.92,0.85,0.70,1.] } else { [0.72,0.69,0.64,1.] };
+        let requirement=opt.requirement.to_string();
+        let start=rect.0+20.*px;
+        push_text_fitted(&mut v,&opt.label,start,rect.3-3.*py,7.*py/5.,75.*px,aspect,label_color);
+        let cost_color=if active { [0.57,0.97,0.24,1.] } else { [0.75,0.43,0.28,1.] };
+        let x=rect.2-3.*px;
+        let y=rect.3-9.*py;
+        if let Some(w)=inventory_font_width(&requirement,font) {
+            push_inventory_font(&mut v,&requirement,(x-w*px,y),(px,py),cost_color,font);
+        } else {
+            push_text_fitted(&mut v,&requirement,x-14.*px,y,7.*py/5.,14.*px,aspect,cost_color);
+        }
+    }
+    let mut hovered=None;
+    for (rect,view) in layout.inventory.iter().copied().zip(inventory.iter().copied())
+        .chain([(layout.item,item),(layout.lapis,lapis)])
+    {
+        push_java_inventory_item(&mut v,rect,view,aspect,pack);
+        if contains_slot(rect,mouse) {
+            hovered=Some(view);
+            push_quad(&mut v,rect.0,rect.1,rect.2,rect.3,[1.,1.,1.,0.4]);
+        }
+    }
+    if let Some(view)=cursor {
+        push_java_inventory_item(&mut v,(mouse.0-8.*px,mouse.1-8.*py,mouse.0+8.*px,mouse.1+8.*py),
+            view,aspect,pack);
+    } else if let Some(view)=hovered {
+        push_java_item_tooltip(&mut v,p,166.,mouse,view,pack,aspect);
+    } else if let Some(EnchantHit::Option(i))=hit {
+        if let Some(opt)=&options[i] {
+            let color=if opt.affordable { [1.,1.,1.,1.] } else { [1.,0.54,0.48,1.] };
+            let info=format!("Nível {} / {} lápis / {} níveis",opt.requirement,opt.cost,opt.cost);
+            if let Some((l,b,r,t))=java_tooltip_rect(mouse,(px,py),info.chars().count() as f32*6.) {
+                push_quad(&mut v,l,b,r,t,[0.055,0.022,0.080,0.98]);
+                push_text_fitted(&mut v,&info,l+3.*px,t-3.*py,7.*py/5.,r-l-6.*px,aspect,color);
+            }
+        }
+    }
+    Some(v)
+}
+
 pub fn enchant_hit_test(layout: &EnchantLayout, mouse_ndc: (f32, f32)) -> Option<EnchantHit> {
     for (i, rect) in layout.options.iter().enumerate() {
         if inside_rect(rect, mouse_ndc) {
@@ -5176,7 +5258,7 @@ pub fn anvil_layout(aspect: f32) -> AnvilLayout {
     AnvilLayout { inventory, left, right, output, name_field, panel }
 }
 
-fn anvil_rect(panel: Rect, x: f32, y: f32, w: f32, h: f32) -> Rect {
+fn java_panel_rect(panel: Rect, x: f32, y: f32, w: f32, h: f32) -> Rect {
     let dx = (panel.2 - panel.0) / 176.;
     let dy = (panel.3 - panel.1) / 166.;
     (panel.0+x*dx, panel.3-(y+h)*dy, panel.0+(x+w)*dx, panel.3-y*dy)
@@ -5187,10 +5269,10 @@ pub fn java_anvil_layout(width: u32, height: u32) -> AnvilLayout {
     let p = inv.panel;
     AnvilLayout {
         inventory: inv.inventory, panel: p,
-        left: anvil_rect(p,27.,47.,16.,16.),
-        right: anvil_rect(p,76.,47.,16.,16.),
-        output: anvil_rect(p,134.,47.,16.,16.),
-        name_field: anvil_rect(p,59.,20.,110.,16.),
+        left: java_panel_rect(p,27.,47.,16.,16.),
+        right: java_panel_rect(p,76.,47.,16.,16.),
+        output: java_panel_rect(p,134.,47.,16.,16.),
+        name_field: java_panel_rect(p,59.,20.,110.,16.),
     }
 }
 
@@ -5224,21 +5306,28 @@ pub fn build_java_anvil_ui(
                 .or_else(|| left.name)
                 .unwrap_or("")
         } else { rename };
-        let rect = anvil_rect(p,62.,24.,104.,10.);
-        let px = fit_px_h(name, rect.2-rect.0, 7.*dy/5., aspect);
-        push_text_pass(&mut v,name,rect.0,rect.3,px,aspect,[0.98,0.98,0.98,1.]);
+        let rect = java_panel_rect(p,62.,24.,104.,10.);
+        let available=rect.2-rect.0;
+        let color=[0.98,0.98,0.98,1.];
+        if let Some(w)=inventory_font_width(name,&art.inventory_font) {
+            let px=((p.2-p.0)/176.).min(available/w.max(1.));
+            push_inventory_font(&mut v,name,(rect.0,rect.3),(px,dy),color,&art.inventory_font);
+        } else {
+            let px=fit_px_h(name,available,7.*dy/5.,aspect);
+            push_text_pass(&mut v,name,rect.0,rect.3,px,aspect,color);
+        }
     }
     if (has_input || right.color.is_some()) && output.color.is_none() {
         if let Some(error) = &art.anvil_error {
-            push_baked_hud_sprite(&mut v,anvil_rect(p,99.,45.,28.,21.),error);
+            push_baked_hud_sprite(&mut v,java_panel_rect(p,99.,45.,28.,21.),error);
         }
     }
     if let Some(cost) = cost {
         let label = if too_expensive { "Caro demais!".to_owned() } else { format!("Custo: {cost}") };
         let c = if affordable { [0.50,1.,0.15,1.] } else { [1.,0.38,0.38,1.] };
-        let rect = anvil_rect(p,85.,68.,85.,12.);
+        let rect = java_panel_rect(p,85.,68.,85.,12.);
         push_quad(&mut v,rect.0,rect.1,rect.2,rect.3,[0.22,0.22,0.22,0.95]);
-        let label_rect = anvil_rect(p,88.,70.,79.,8.);
+        let label_rect = java_panel_rect(p,88.,70.,79.,8.);
         let px = fit_px_h(&label,label_rect.2-label_rect.0,7.*dy/5.,aspect);
         push_text_pass(&mut v,&label,label_rect.0,label_rect.3,px,aspect,c);
     }

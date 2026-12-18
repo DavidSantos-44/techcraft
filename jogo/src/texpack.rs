@@ -2003,6 +2003,9 @@ pub struct HudSprites {
     pub recipe_book_filters: [Option<HudSpriteMesh>;2],
     pub recipe_toast: Option<HudSpriteMesh>,
     pub furnace_panels: [Option<FurnaceArt>;2],
+    pub enchant_panel: Option<HudSpriteMesh>,
+    pub enchant_buttons: [Option<HudSpriteMesh>; 3],
+    pub enchant_level_icons: [[Option<HudSpriteMesh>; 3]; 2],
     pub anvil_panel: Option<HudSpriteMesh>,
     pub anvil_name_fields: [Option<HudSpriteMesh>; 2],
     pub anvil_error: Option<HudSpriteMesh>,
@@ -2235,8 +2238,12 @@ fn load_inventory_font(source: &Source) -> HashMap<char, HudSpriteMesh> {
             }
         }
     }
-    "Fabricação0123456789".chars().filter_map(|ch| {
-        let &(x,y) = positions.get(&ch)?;
+    // O mapa local é lido uma vez; nomes de itens e rótulos podem usar
+    // quaisquer caracteres realmente presentes nas 256 células do atlas.
+    positions.into_iter().filter_map(|(ch,(x,y))| {
+        if ch == ' ' {
+            return Some((ch, HudSpriteMesh { width: 3, height: 8, rects: Vec::new() }));
+        }
         let image = sheet.crop_frac([x as f32 / 16., y as f32 / 16., 1. / 16., 1. / 16.])
             .scaled_nearest(8, 8);
         let mut glyph = HudSpriteMesh::bake(&image);
@@ -2284,6 +2291,17 @@ fn load_hud_sprites(source: &Source, warnings: &mut Vec<String>) -> HudSprites {
         recipe_toast: sprite("gui/sprites/toast/recipe",warnings)
             .map(|image|HudSpriteMesh::bake(&image.scaled_nearest(160,32))),
         furnace_panels: ["furnace","smoker"].map(|kind|furnace_art(source,kind)),
+        enchant_panel: sprite("gui/container/enchanting_table", warnings)
+            .filter(|image| image.width >= 256 && image.width == image.height)
+            .map(|image| image.crop_frac([0.,0.,176./256.,166./256.]))
+            .map(|image| HudSpriteMesh::bake(&image.scaled_nearest(176,166)))
+            .filter(|image| !image.rects.is_empty()),
+        enchant_buttons: ["enchantment_slot_disabled","enchantment_slot","enchantment_slot_highlighted"]
+            .map(|name| sprite(&format!("gui/sprites/container/enchanting_table/{name}"),warnings)
+                .map(|image| HudSpriteMesh::bake(&image.scaled_nearest(108,19)))),
+        enchant_level_icons: ["_disabled",""].map(|suffix| [1,2,3].map(|level|
+            sprite(&format!("gui/sprites/container/enchanting_table/level_{level}{suffix}"),warnings)
+                .map(|image| HudSpriteMesh::bake(&image.scaled_nearest(16,16))))),
         anvil_panel: sprite("gui/container/anvil", warnings)
             .filter(|image| image.width >= 256 && image.width == image.height)
             .map(|image| image.crop_frac([0., 0., 176./256., 166./256.]))

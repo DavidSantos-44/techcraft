@@ -6356,9 +6356,22 @@ impl App {
     }
 
     /// Clique na mesa: item só encantável, lápis só lápis, opção aplica.
+    fn enchant_layout_for(&self) -> (crate::hud::EnchantLayout, Option<&'static crate::texpack::TexturePack>) {
+        let pack=crate::texpack::global().filter(|p|p.hud().enchant_panel.is_some());
+        let layout=if pack.is_some() {
+            let (w,h)=self.gfx.as_ref().map_or((1280,720),|g|(g.config.width,g.config.height));
+            crate::hud::java_enchant_layout(w,h)
+        } else { enchant_layout(self.aspect()) };
+        (layout,pack)
+    }
+
     fn enchant_click(&mut self, pos: IVec3, right_button: bool) {
-        let layout = enchant_layout(self.aspect());
-        let Some(hit) = enchant_hit_test(&layout, self.mouse_ndc) else { return };
+        let (layout,_) = self.enchant_layout_for();
+        self.enchant_click_at(pos,&layout,right_button);
+    }
+
+    fn enchant_click_at(&mut self, pos:IVec3, layout:&crate::hud::EnchantLayout, right_button:bool) {
+        let Some(hit) = enchant_hit_test(layout, self.mouse_ndc) else { return };
         match hit {
             EnchantHit::Inventory(slot) => {
                 let cursor = self.cursor_stack.take();
@@ -11080,7 +11093,7 @@ impl ApplicationHandler for App {
                         )
                     } else if self.ui_open && self.enchant_open.is_some() {
                         let pos = self.enchant_open.expect("conferido acima");
-                        let layout = enchant_layout(aspect);
+                        let (layout,pack) = self.enchant_layout_for();
                         let inventory_views: [SlotView; 36] =
                             self.survival.inventory.slots.map(|s| self.slot_view(s));
                         let state = self.enchanting.get(&pos).copied().unwrap_or_default();
@@ -11113,17 +11126,14 @@ impl ApplicationHandler for App {
                                 });
                             }
                         }
-                        build_enchant_ui(
-                            aspect,
-                            &layout,
-                            &inventory_views,
-                            self.slot_view(state.item),
-                            self.slot_view(state.lapis),
-                            &option_views,
-                            power,
-                            self.cursor_stack.map(|s| self.slot_view(Some(s))),
-                            self.mouse_ndc,
-                        )
+                        let item=self.slot_view(state.item);
+                        let lapis=self.slot_view(state.lapis);
+                        let cursor=self.cursor_stack.map(|s| self.slot_view(Some(s)));
+                        pack.and_then(|pack|crate::hud::build_java_enchant_ui(
+                            aspect,&layout,&inventory_views,item,lapis,&option_views,cursor,self.mouse_ndc,pack,
+                        )).unwrap_or_else(||build_enchant_ui(
+                            aspect,&layout,&inventory_views,item,lapis,&option_views,power,cursor,self.mouse_ndc,
+                        ))
                     } else if self.ui_open && self.anvil_open.is_some() {
                         let pos = self.anvil_open.expect("conferido acima");
                         let (layout,pack) = self.anvil_layout_for();
@@ -14618,6 +14628,40 @@ mod tests_livro_inventario {
         assert!(app.recipe_book.search.is_empty());
         assert!(app.recipe_book_key(KeyCode::Enter,None));
         assert!(!app.recipe_book_key(KeyCode::KeyE,Some("e")));
+    }
+
+    #[test]
+    fn encantamento_java_usa_opcao_clicada_e_gasta_um_lapis() {
+        use crate::item::{ITEM_IRON_SWORD, ITEM_LAPIS, ITEM_STONE};
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.world=World::new(42);
+        app.screen=ShellScreen::Playing;
+        app.survival.mode=crate::survival::GameMode::Survival;
+        let pos=IVec3::new(0,120,0);
+        app.open_enchant(pos);
+        let l=crate::hud::java_enchant_layout(1280,720);
+        let stack=|app:&App,id,count| ItemStack::new(&app.items,id,count);
+        app.mouse_ndc=center(l.lapis);
+        app.cursor_stack=Some(stack(&app,ITEM_STONE,2));
+        app.enchant_click_at(pos,&l,false);
+        assert_eq!(app.cursor_stack.unwrap().item,ITEM_STONE);
+        app.cursor_stack=Some(stack(&app,ITEM_LAPIS,3));
+        app.enchant_click_at(pos,&l,false);
+        assert_eq!(app.enchanting[&pos].lapis.unwrap().count,3);
+        app.mouse_ndc=center(l.item);
+        app.cursor_stack=Some(stack(&app,ITEM_IRON_SWORD,1));
+        app.enchant_click_at(pos,&l,false);
+        assert!(app.cursor_stack.is_none());
+        app.mouse_ndc=center(l.options[0]);
+        app.enchant_click_at(pos,&l,false);
+        assert!(app.enchanting[&pos].item.unwrap().enchants.is_empty());
+        assert_eq!(app.enchanting[&pos].lapis.unwrap().count,3);
+        app.survival.experience.add(128);
+        let before=app.survival.experience.level;
+        app.enchant_click_at(pos,&l,false);
+        assert!(!app.enchanting[&pos].item.unwrap().enchants.is_empty());
+        assert_eq!(app.enchanting[&pos].lapis.unwrap().count,2);
+        assert_eq!(app.survival.experience.level,before-1);
     }
 
     #[test]
