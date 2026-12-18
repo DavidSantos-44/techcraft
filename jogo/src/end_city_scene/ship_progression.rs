@@ -23,12 +23,26 @@ pub fn ship_cabin_pose(world: &World, frame: ItemFrame, route: &[Vec3]) -> Optio
     })
 }
 
+/// Somente a prova de progressão pode autorizar a promoção de um plano
+/// para mundo normal novo. Um plano ECP5 de QA, isoladamente, não autoriza.
+pub struct VerifiedShipPlan(EndCityWorkerPlan);
+
+impl VerifiedShipPlan {
+    pub fn plan(&self) -> &EndCityWorkerPlan {
+        &self.0
+    }
+
+    pub(crate) fn into_plan(self) -> EndCityWorkerPlan {
+        self.0
+    }
+}
+
 /// A chamada não cria mundo/arquivo nem altera uma sessão. Em erro,
 /// o chamador deve manter o gerador legado. O plano é autossuficiente
 /// após ser criado, mesmo se o catálogo Java local sair da máquina.
 pub fn verify_new_world_ship(
     base_seed: u64, catalog: &Catalog,
-) -> Result<EndCityWorkerPlan, String> {
+) -> Result<VerifiedShipPlan, String> {
     let end_seed = Dimension::Final.seed_for(base_seed);
     prepare_seeded_qa_layout(end_seed, catalog, |mut scene| {
         scene.use_ship_rewards_only();
@@ -52,7 +66,7 @@ pub fn verify_new_world_ship(
         ship_cabin_pose(&world, frame, &route).ok_or("moldura fora do alcance")?;
         // Use o mesmo livro de regras que o save, não só a prova de cena.
         let bytes = plan.to_persisted_bytes().map_err(|e| format!("plano: {e:?}"))?;
-        EndCityWorkerPlan::from_persisted_bytes(&bytes, end_seed).map_err(|e| format!("reabertura do plano: {e:?}"))
+        EndCityWorkerPlan::from_persisted_bytes(&bytes, end_seed).map(VerifiedShipPlan).map_err(|e| format!("reabertura do plano: {e:?}"))
     })
 }
 

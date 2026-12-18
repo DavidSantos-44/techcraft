@@ -1,8 +1,98 @@
 //! Gate isolado: antecipa o planejamento de mundos novos sem ativá-lo
-//! no menu ou criar/alterar saves. Entrada local ou sintética.
-use std::path::PathBuf;
-use jogo_voxel::{dimension::Dimension, end_city::load_baked_catalog,
-    end_city_scene::{ship_progression::verify_new_world_ship, EndCityWorkerPlan}};
+//! no menu. A primeira seed válida também testa saves descartáveis.
+use std::{collections::{BTreeMap, HashMap}, fs, path::PathBuf, time::SystemTime};
+use jogo_voxel::{dimension::Dimension, end_city::{load_baked_catalog, BakedPiece},
+    chunk::ChunkPos,
+    end_city_scene::ship_progression::{verify_new_world_ship, VerifiedShipPlan},
+    item_frame::FrameState,
+    save::{
+        end_city_profile::{CityProfile, NATIVE_VERSION},
+        game_to_bytes_dimensions, load_game, save_world, SaveError, SaveExtras,
+    },
+    world::World,
+};
+
+struct Tmp(PathBuf);
+impl Drop for Tmp {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn verify_native_save(seed: u64, cat: &BTreeMap<String, [BakedPiece; 4]>, proof: VerifiedShipPlan) -> Result<(), Box<dyn std::error::Error>> {
+    let dir = std::env::temp_dir().join(format!(
+        "techcraft-end-native-{}-{}", std::process::id(),
+        SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)?.as_nanos(),
+    ));
+    fs::create_dir(&dir)?;
+    let dir = Tmp(dir);
+    let legacy_dir = dir.0.join("legado");
+    let native_dir = dir.0.join("novo");
+    fs::create_dir(&legacy_dir)?;
+    fs::create_dir(&native_dir)?;
+    let legacy_path = legacy_dir.join("mundo.dvxl");
+    let native_path = native_dir.join("mundo.dvxl");
+    let overworld = World::new(seed);
+    let extras = SaveExtras {
+        furnaces:&HashMap::new(), chests:&HashMap::new(), button_timers:&HashMap::new(),
+        enchanting:&HashMap::new(), anvils:&HashMap::new(), tech:None, village:None,
+        endgame:None, structures:None, brewing:None, wither:None, beacons:None,
+    };
+    let initial = game_to_bytes_dimensions(seed, &overworld, None, &extras, &[]);
+    fs::write(&legacy_path, &initial)?;
+    assert!(CityProfile::initialize_native(&legacy_dir, &initial, verify_new_world_ship(seed, cat)?).is_err());
+    assert_eq!(fs::read(&legacy_path)?, initial);
+    assert!(CityProfile::open_native(&legacy_dir).is_err());
+
+    CityProfile::initialize_native(&native_dir, &initial, proof)?;
+    let initial_native = fs::read(&native_path)?;
+    assert!(CityProfile::open(&native_dir).is_err());
+    assert!(matches!(load_game(&native_path), Err(SaveError::UnsupportedVersion(NATIVE_VERSION))));
+    assert!(matches!(save_world(&overworld, &native_path), Err(SaveError::UnsupportedVersion(NATIVE_VERSION))));
+    assert_eq!(fs::read(&native_path)?, initial_native);
+
+    let (session, loaded) = CityProfile::open_native(&native_dir)?;
+    assert_eq!(loaded.dimension, Dimension::Overworld);
+    let mut end = World::new_dimension(seed, Dimension::Final);
+    session.bind_end_world(&mut end)?;
+    // A alt. dimensão nasce vazia; a cidade vem do plano persistido.
+    let plan = session.plan();
+    for x in -24..=24 {
+        for z in -24..=24 {
+            let pos = ChunkPos::new(x, z);
+            if plan.writes_in(pos) > 0 { end.ensure_chunk(pos); }
+        }
+    }
+    assert_eq!(end.item_frames().len(), 1);
+    assert_eq!(end.ship_treasures().len(), 2);
+    let frame = end.item_frames()[0].at;
+    assert!(end.take_frame_elytra(frame));
+    assert!(!end.take_frame_elytra(frame));
+    let bytes = game_to_bytes_dimensions(seed, &end, None, &extras, &[(&loaded.world, &extras)]);
+    session.save(&bytes)?;
+    let (session, mut loaded) = CityProfile::open_native(&native_dir)?;
+    assert_eq!(loaded.dimension, Dimension::Final);
+    assert_eq!(loaded.others[0].world.dimension, Dimension::Overworld);
+    loaded.world.ensure_chunk(ChunkPos::from_world(frame.x, frame.z));
+    assert_eq!(loaded.world.item_frames()[0].state, FrameState::Empty);
+    assert!(!loaded.world.take_frame_elytra(frame));
+    let bytes = game_to_bytes_dimensions(seed, &loaded.others[0].world, None, &extras, &[(&loaded.world, &extras)]);
+    session.save(&bytes)?;
+    let (_, loaded) = CityProfile::open_native(&native_dir)?;
+    assert_eq!(loaded.dimension, Dimension::Overworld);
+    assert_eq!(loaded.others[0].world.item_frames()[0].state, FrameState::Empty);
+
+    let mut corrupt = fs::read(&native_path)?;
+    let last = corrupt.len()-1;
+    corrupt[last] ^= 1;
+    fs::write(&native_path, &corrupt)?;
+    assert!(CityProfile::open_native(&native_dir).is_err());
+    assert!(session.save(&bytes).is_err());
+    assert_eq!(fs::read(&native_path)?, corrupt);
+    assert_eq!(fs::read(&legacy_path)?, initial);
+    println!("END_NATIVE_SAVE_OK seed={seed}");
+    Ok(())
+}
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
@@ -14,10 +104,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut passed = 0;
     for seed in from..from.checked_add(count).ok_or("overflow da seed")? {
         match verify_new_world_ship(seed, &cat) {
-            Ok(plan) => {
-                assert!(plan.ship_rewards_only());
-                assert!(EndCityWorkerPlan::from_persisted_bytes(&plan.to_persisted_bytes().unwrap(),
-                    Dimension::Final.seed_for(seed)).is_ok());
+            Ok(proof) => {
+                assert!(proof.plan().ship_rewards_only());
+                if passed == 0 { verify_native_save(seed, &cat, proof)?; }
                 passed += 1;
                 println!("END_PLAN_OK seed={seed}");
             }

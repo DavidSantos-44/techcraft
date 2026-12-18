@@ -28,7 +28,7 @@ jobs:
       - name: Testar sessao, navegacao e reabertura
         working-directory: jogo
         run: cargo +stable test --locked --lib --example dot_audita_cidade_qa --example dot_qa_cidade_salva
-      - name: Provar progressao em 24 seeds sem mudar arquivos
+      - name: Provar 24 rotas e reabrir save descartavel nativo
         shell: pwsh
         run: |
           $mock = Join-Path $env:RUNNER_TEMP 'end-prova-sintetica.jar'
@@ -38,6 +38,9 @@ jobs:
           $lines = @(cargo +stable run --locked --manifest-path jogo/Cargo.toml --example dot_verifica_navio_normal -- $mock 81 24)
           if ($LASTEXITCODE -ne 0 -or $lines -cnotcontains 'END_PLAN_SUMMARY verificados=24 amostra=24') {
             throw ('Houve seed sem rota: ' + ($lines -join [Environment]::NewLine))
+          }
+          if (-not ($lines -cmatch '^END_NATIVE_SAVE_OK seed=')) {
+            throw 'O save descartável nativo não foi validado.'
           }
           if ($before -cne (Get-FileHash -LiteralPath $mock).Hash) { throw 'A fonte foi alterada.' }
           $lines | Write-Output
