@@ -1,0 +1,31 @@
+name: Windows TechCraft mundo descartavel da cidade do End
+on:
+  push:
+    branches: ['dot/cidade-end-plano-workers']
+permissions:
+  contents: read
+env:
+  INPUT: 'f9ebff0c602dfd01e5d976d2186d0bd9efd09ee6'
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.INPUT }}
+          persist-credentials: false
+      - run: if ((git rev-parse HEAD).Trim() -cne $env:INPUT) { throw 'Fonte diferente.' }
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Validar perfil opt-in da cidade e save descartavel
+        working-directory: jogo
+        run: cargo +stable test --locked --lib --example dot_qa_cidade_salva
