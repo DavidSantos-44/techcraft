@@ -32,6 +32,10 @@ impl Encounter {
         }))
     }
 
+    pub(super) fn visible_flight(&self, world: &World) -> Option<&Flight> {
+        (self.matches(world) && world.is_resident(self.flight.center.block_pos())).then_some(&self.flight)
+    }
+
     fn matches(&self, world: &World) -> bool {
         world.dimension == Dimension::Overworld && self.seed == world.seed
     }

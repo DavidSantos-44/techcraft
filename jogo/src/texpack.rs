@@ -787,6 +787,26 @@ impl Source {
     }
 }
 
+/// Folha pontual do encontro do phantom, carregada só no QA opt-in.
+pub(crate) fn load_local_phantom_sheet(path: &Path) -> Result<Image, String> {
+    let source=Source::open(path)?;
+    let bytes=source.read_exact_capped("assets/minecraft/textures/entity/phantom.png",512*1024)
+        .ok_or("folha do phantom ausente no pacote local")?;
+    let image=decode_png_capped(&bytes,128,160*1024)?;
+    if image.width!=image.height || !matches!(image.width,64|128) {
+        return Err("layout do phantom incompatível com a folha 64²".into());
+    }
+    let image=image.scaled_nearest(64,64);
+    // Recuse folhas vazias nessas três regiões para não permitir
+    // encontro invisível; os UVs e a aparência final seguem em QA.
+    for (x0,x1,y0,y1) in [(2,8,2,4),(9,22,11,20),(31,44,13,20)] {
+        if !(y0..y1).any(|y|(x0..x1).any(|x|image.pixel(x,y)[3]>=128)) {
+            return Err("folha do phantom sem pixels opacos no modelo de QA".into());
+        }
+    }
+    Ok(image)
+}
+
 fn extract_zip_entry(bytes: &[u8], entry: &ZipEntry) -> Result<Vec<u8>, String> {
     if entry.uncompressed_size > 64 * 1024 * 1024 {
         return Err("entrada ZIP grande demais".into());

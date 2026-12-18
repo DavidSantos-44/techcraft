@@ -19,6 +19,7 @@
 
 mod city_banner;
 mod phantom_qa;
+mod phantom_draw;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
@@ -456,6 +457,7 @@ struct Gfx {
     shadow_bind_layout: wgpu::BindGroupLayout,
     atlas_view: wgpu::TextureView,
     banner_atlas: Option<(wgpu::Texture, u32, u32)>,
+    phantom_tile: Option<u32>,
     shadow_view: wgpu::TextureView,
     shadow_resolution: u32,
     depth_view: wgpu::TextureView,
@@ -774,6 +776,21 @@ impl Gfx {
         let sprite_atlas = crate::viewmodel::inicializar_sprite_atlas(&atlas_data);
         let total_layers = sprite_atlas.total_camadas();
         atlas_data.extend_from_slice(&sprite_atlas.camadas);
+        let (total_layers,phantom_tile) = {
+            let mut tile=None;
+            if std::env::var_os(phantom_draw::ROOT_ENV).is_some()
+                && total_layers<device.limits().max_texture_array_layers
+                && total_layers<u16::MAX.into()
+            {
+                if let Some(path)=std::env::var_os("TECHCRAFT_JAVA_REF") {
+                    match crate::texpack::load_local_phantom_sheet(Path::new(&path)) {
+                        Ok(sheet)=>{tile=Some(total_layers);atlas_data.extend_from_slice(&sheet.rgba);}
+                        Err(error)=>crate::diag::warn(&format!("phantom QA sem folha local: {error}")),
+                    }
+                }
+            }
+            (total_layers+u32::from(tile.is_some()),tile)
+        };
         let banner_layers = if std::env::var_os(save::end_city_profile::QA_CITY_ROOT_ENV).is_some() {
             city_banner::MAX_TILES.min(device.limits().max_texture_array_layers.saturating_sub(total_layers))
         } else { 0 };
@@ -1208,6 +1225,7 @@ impl Gfx {
             shadow_bind_layout,
             atlas_view,
             banner_atlas: (banner_layers != 0).then_some((atlas_texture, total_layers, banner_layers)),
+            phantom_tile,
             shadow_view,
             shadow_resolution,
             depth_view,
@@ -9858,7 +9876,8 @@ impl App {
     fn entity_vertices(&self, time: f32) -> Vec<GpuVertex> {
         let bobber = self.fishing.visual_bobber(self.fish_acc / crate::fishing::TICK_SECS);
         let extra = if bobber.is_some() { 72 + FISHING_LINE_SEGMENTS * 12 } else { 0 };
-        let mut out = Vec::with_capacity(self.drops.len() * 36 + self.mobs.len() * 360 + extra);
+        let phantom_size=if self.phantom_qa.is_some() {phantom_draw::VERTICES} else {0};
+        let mut out = Vec::with_capacity(self.drops.len() * 36 + self.mobs.len() * 360 + extra + phantom_size);
         if let Some(mut bobber) = bobber {
             let phase = self.fishing.phase();
             if matches!(phase, crate::fishing::Phase::Waiting | crate::fishing::Phase::Biting) {
@@ -9887,6 +9906,7 @@ impl App {
         self.ship_frame_vertices(&mut out);
         self.city_banners.append_visible(&self.world,self.player.pos,&mut out,|p| self.light_at(p));
         self.shulker_vertices(&mut out);
+        self.append_phantom_qa_vertices(&mut out,time);
         for piece in self.falling.active() {
             if !self.streamer.is_active(piece.chunk()) {continue;}
             let center=Vec3::new(piece.column.0 as f32+0.5,piece.y,piece.column.1 as f32+0.5);
