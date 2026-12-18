@@ -705,3 +705,22 @@ fn jar_de_descobertas_prioriza_pasta_canonica_e_ignora_outros_avancos() {
     assert_eq!(data.recipe_discoveries[0].0,"minecraft:recipes/blocos/teste");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn chaves_do_livro_nao_se_perdem_ao_deduplicar_receitas_identicas() {
+    let dir=temp_dir("livro-chaves");
+    let jar=dir.join("client.jar");
+    let zip=build_zip(&[
+        ("data/minecraft/recipe/graveto_teste_a.json",RECEITA_GRAVETO.as_bytes(),false),
+        ("data/minecraft/recipe/graveto_teste_b.json",RECEITA_GRAVETO.as_bytes(),false),
+    ]);
+    std::fs::write(&jar,zip).unwrap();
+    let data=load_from_path(&jar).unwrap();
+    assert_eq!(data.recipes.len(),1);
+    assert_eq!(data.local_recipe_keys(&data.recipes[0]),
+        &["minecraft:graveto_teste_a".to_string(),"minecraft:graveto_teste_b".to_string()]);
+    let mut incompatible=data.recipes[0].clone();
+    incompatible.output_count+=1;
+    assert!(data.local_recipe_keys(&incompatible).is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+}

@@ -13,6 +13,11 @@ fn id(raw: &str) -> Option<String> {
         .then(|| format!("minecraft:{key}"))
 }
 
+pub(crate) fn recipe_key(raw: &str) -> Option<String> {
+    let raw=raw.strip_prefix("recipe/").or_else(||raw.strip_prefix("recipes/")).unwrap_or(raw);
+    id(raw.strip_suffix(".json").unwrap_or(raw))
+}
+
 fn only(json:&Json, accepted:&[&str])->bool {
     json.as_obj().is_some_and(|fields|fields.iter().all(|(key,_)|accepted.contains(&key.as_str())))
 }
@@ -89,6 +94,7 @@ fn criterion(json:&Json,tags:&TagBake,resolve:&impl Fn(&str)->Option<ItemId>)->O
 #[derive(Clone, Debug)]
 pub struct RecipeDiscoveries {
     criteria:Vec<Criterion>,
+    names:Vec<String>,
     /// Conjunção de alternativas: pelo menos um critério de cada linha.
     requirements:Vec<Vec<usize>>,
     complete:Vec<bool>,
@@ -116,8 +122,23 @@ impl RecipeDiscoveries {
         let rewards=rewards.iter().map(|r|id(r.as_str()?)).collect::<Option<BTreeSet<_>>>()?;
         Some(Self {
             criteria:raw.iter().map(|(_,c)|criterion(c,tags,&resolve).unwrap_or(Criterion::Unsupported)).collect(),
+            names:raw.iter().map(|(name,_)|name.clone()).collect(),
             requirements, rewards, complete:vec![false;raw.len()], granted:false,
         })
+    }
+
+    /// Chaves estáveis para integração posterior com o save.
+    pub fn progress_keys(&self)->BTreeSet<String> {
+        self.names.iter().zip(&self.complete).filter_map(|(name,flag)| flag.then(|| name.clone())).collect()
+    }
+
+    /// Arquivos podem mudar de ordem. Ignore critérios antigos que
+    /// saíram do pacote ou passaram a depender de mecânica não suportada.
+    pub fn restore_progress(&mut self,keys:&BTreeSet<String>) {
+        for ((flag,name),criterion) in self.complete.iter_mut().zip(&self.names).zip(&self.criteria) {
+            *flag=keys.contains(name) && !matches!(criterion,Criterion::Unsupported);
+        }
+        self.granted=false;
     }
 
     /// Atualiza progresso e só devolve recompensas inéditas. A camada

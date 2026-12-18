@@ -62,3 +62,33 @@ fn loader_recupera_criterio_do_diretorio_local_e_ignora_avanco_sem_receita() {
     assert_eq!(rule.clone().observe(&inv,&BTreeSet::new()),vec!["minecraft:receita_teste"]);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn restaurar_progresso_por_nome_resiste_a_ordem_diferente_e_nao_repete_recompensa() {
+    let criteria=[
+        r#""a":{"trigger":"minecraft:inventory_changed","conditions":{"items":[{"items":"minecraft:oak_planks"}]}}"#,
+        r#""b":{"trigger":"minecraft:inventory_changed","conditions":{"items":[{"items":"minecraft:stick"}]}}"#,
+    ];
+    let json=|first:usize|format!(r#"{{"criteria":{{{},{}}},"requirements":[["a"],["b"]],
+        "rewards":{{"recipes":["minecraft:receita_teste"]}}}}"#,criteria[first],criteria[1-first]);
+    let tags=TagBake::default();
+    let parse=|first|RecipeDiscoveries::from_local(json(first).as_bytes(),&tags,|name|match name {
+        "minecraft:oak_planks"=>Some(ITEM_PLANKS),
+        "minecraft:stick"=>Some(ITEM_STICK),
+        _=>None,
+    }).unwrap();
+    let mut previous=parse(0);
+    let r=ItemRegistry::new();
+    let mut inv=Inventory::new();
+    inv.slots[0]=Some(ItemStack::new(&r,ITEM_PLANKS,1));
+    assert!(previous.observe(&inv,&BTreeSet::new()).is_empty());
+    let state=previous.progress_keys();
+    assert_eq!(state,BTreeSet::from(["a".to_string()]));
+    let mut restored=parse(1);
+    restored.restore_progress(&state);
+    inv.slots[0]=Some(ItemStack::new(&r,ITEM_STICK,1));
+    assert_eq!(restored.observe(&inv,&BTreeSet::new()),vec!["minecraft:receita_teste"]);
+    let mut again=parse(1);
+    again.restore_progress(&restored.progress_keys());
+    assert!(again.observe(&inv,&BTreeSet::from(["minecraft:receita_teste".to_string()])).is_empty());
+}

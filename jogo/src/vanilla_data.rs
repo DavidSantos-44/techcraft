@@ -962,6 +962,7 @@ pub struct VanillaData {
     /// Regras de descoberta importadas uma vez, cada uma com chave estável.
     /// O jogo ainda não aplica progresso no save.
     pub recipe_discoveries: Vec<(String, recipe_discovery::RecipeDiscoveries)>,
+    recipe_keys_by_signature: HashMap<String, Vec<String>>,
     /// Fundições convertidas: entrada -> saída/XP.
     pub smelting: Vec<(ItemId, SmeltRecipe)>,
     pub campfire_cooking: Vec<(ItemId, crate::campfire::CookRecipe)>,
@@ -997,6 +998,13 @@ pub struct VanillaData {
 }
 
 impl VanillaData {
+    /// Liga a chave de descoberta ao molde com saída e quantidade
+    /// iguais; não confunde receita homônima ou conflito da mescla.
+    pub fn local_recipe_keys(&self, recipe: &Recipe) -> &[String] {
+        self.recipe_keys_by_signature.get(&recipe_signature(recipe))
+            .map(Vec::as_slice).unwrap_or(&[])
+    }
+
     pub fn is_empty(&self) -> bool {
         self.names_by_our.is_empty()
             && self.recipes.is_empty()
@@ -1498,16 +1506,19 @@ fn bake_recipes(data: &mut VanillaData, files: &[(String, Vec<u8>)], resolver: &
     let mut seen_signatures: HashSet<String> = HashSet::new();
     let mut seen_smelting: HashSet<ItemId> = HashSet::new();
     let mut seen_campfire = HashSet::new();
-    for (_name, bytes) in files {
+    for (name, bytes) in files {
         data.recipes_seen += 1;
         let converted = parse_json(bytes)
             .ok()
             .and_then(|json| convert_recipe(resolver, &json));
         match converted {
             Some(Converted::Crafting(recipe)) => {
-                if seen_signatures.insert(recipe_signature(&recipe)) {
-                    data.recipes.push(recipe);
+                let signature = recipe_signature(&recipe);
+                let keys = data.recipe_keys_by_signature.entry(signature.clone()).or_default();
+                if let Some(key) = recipe_discovery::recipe_key(name) {
+                    if !keys.contains(&key) { keys.push(key); }
                 }
+                if seen_signatures.insert(signature) { data.recipes.push(recipe); }
             }
             Some(Converted::Smelting(input, recipe)) => {
                 if seen_smelting.insert(input) {
