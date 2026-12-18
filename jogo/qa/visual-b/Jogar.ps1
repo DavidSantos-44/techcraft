@@ -1,4 +1,4 @@
-param([switch]$ResolveOnly)
+param([switch]$ResolveOnly, [switch]$CidadeEnd)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
@@ -82,7 +82,7 @@ function Resolve-Java {
 }
 
 try {
-    if (-not $env:TEXTURAS_MINECRAFT -and -not $env:TECHCRAFT_JAVA_REF) {
+    if (-not $CidadeEnd -and -not $env:TEXTURAS_MINECRAFT -and -not $env:TECHCRAFT_JAVA_REF) {
         $java = Resolve-Java
         if ($java) { $env:TECHCRAFT_JAVA_REF = $java }
     }
@@ -93,7 +93,22 @@ try {
     }
     $env:TECHCRAFT_QA_TERRENO = $null
     $env:TECHCRAFT_UPDATE_URL = 'off'
-    $game = Start-Process -FilePath (Join-Path $PSScriptRoot 'TechCraft-Visual-B.exe') -WorkingDirectory $PSScriptRoot -Wait -PassThru
+    $workDir = $PSScriptRoot
+    if ($CidadeEnd) {
+        $java = Compatible $env:TECHCRAFT_JAVA_REF
+        if (-not $java) { $java = Resolve-Java }
+        if (-not $java) { throw 'A cidade precisa do JAR da sua instalacao local do Minecraft Java.' }
+        $env:TECHCRAFT_JAVA_REF = $java
+        . (Join-Path $PSScriptRoot 'Cidade-End-Qa.ps1')
+        $generatorExe = Join-Path $PSScriptRoot 'dot_qa_cidade_salva.exe'
+        if (-not (Test-Path -LiteralPath $generatorExe -PathType Leaf)) { throw 'Gerador da cidade ausente no pacote.' }
+        $workDir = Get-OrCreateCidadeRoot $PSScriptRoot $java {
+            param($source, $destination)
+            & $generatorExe $source $destination
+            if ($LASTEXITCODE -ne 0) { throw 'A cidade nao foi criada ou nao reabriu corretamente.' }
+        }
+    }
+    $game = Start-Process -FilePath (Join-Path $PSScriptRoot 'TechCraft-Visual-B.exe') -WorkingDirectory $workDir -Wait -PassThru
     exit $game.ExitCode
 } catch {
     Write-Host $_.Exception.Message
