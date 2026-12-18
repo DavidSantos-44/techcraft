@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::block::{BlockId, BlockRegistry, AIR};
-use crate::chunk::{Chunk, ChunkPos, CHUNK_SIZE, WORLD_HEIGHT};
+use crate::chunk::{Chunk, ChunkPos, CHUNK_SIZE, SECTION_HEIGHT, WORLD_HEIGHT};
 use crate::dimension::Dimension;
 use crate::end_city_scene::EndCityWorkerPlan;
 use crate::light;
@@ -834,9 +834,22 @@ impl World {
 
     /// Altura do bloco sólido mais alto na coluna (x, z), ou -1 se não houver.
     pub fn surface_height(&self, x: i32, z: i32) -> i32 {
-        for y in (0..WORLD_HEIGHT).rev() {
-            if self.is_solid(IVec3::new(x, y, z)) {
-                return y;
+        let Some(chunk) = self.chunks.get(&ChunkPos::from_world(x, z)) else {
+            return -1;
+        };
+        let lx = x.rem_euclid(CHUNK_SIZE);
+        let lz = z.rem_euclid(CHUNK_SIZE);
+        for (section, summary) in chunk.section_summaries().iter().enumerate().rev() {
+            if summary.non_air == 0 {
+                continue;
+            }
+            let bottom = section as i32 * SECTION_HEIGHT;
+            for y in (bottom..bottom + SECTION_HEIGHT).rev() {
+                // Solid, not opaque/full cube: glass, slabs and other thin
+                // shapes keep precisely the original surface semantics.
+                if self.registry.get(chunk.get(lx, y, lz)).solid {
+                    return y;
+                }
             }
         }
         -1

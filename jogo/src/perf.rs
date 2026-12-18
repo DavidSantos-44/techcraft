@@ -428,12 +428,15 @@ pub fn matrix_max_delta(a: [[f32; 4]; 4], b: [[f32; 4]; 4]) -> f32 {
 
 /// Tempos de CPU por etapa do frame (ms, média móvel exponencial).
 /// Sem isto, uma foto de F3 a 80 FPS não diz se quem segura o frame é
-/// a CPU (update/streaming/HUD/draw) ou a GPU (sombra/overdraw).
+/// o preparo de CPU (update/stream/HUD/entidades/cena) ou a
+/// chamada de desenho. Não mede tempo de execução da GPU.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CpuStages {
     pub update_ms: f32,
     pub stream_ms: f32,
     pub hud_ms: f32,
+    pub entities_ms: f32,
+    pub scene_ms: f32,
     pub draw_ms: f32,
 }
 
@@ -444,15 +447,30 @@ impl CpuStages {
         }
     }
 
-    pub fn record(&mut self, update_ms: f32, stream_ms: f32, hud_ms: f32, draw_ms: f32) {
+    pub fn record(&mut self, sample: Self) {
+        let Self {
+            update_ms,
+            stream_ms,
+            hud_ms,
+            entities_ms,
+            scene_ms,
+            draw_ms,
+        } = sample;
         Self::ema(&mut self.update_ms, update_ms);
         Self::ema(&mut self.stream_ms, stream_ms);
         Self::ema(&mut self.hud_ms, hud_ms);
+        Self::ema(&mut self.entities_ms, entities_ms);
+        Self::ema(&mut self.scene_ms, scene_ms);
         Self::ema(&mut self.draw_ms, draw_ms);
     }
 
     pub fn total_ms(&self) -> f32 {
-        self.update_ms + self.stream_ms + self.hud_ms + self.draw_ms
+        self.update_ms
+            + self.stream_ms
+            + self.hud_ms
+            + self.entities_ms
+            + self.scene_ms
+            + self.draw_ms
     }
 }
 
@@ -489,12 +507,14 @@ pub struct DebugInfo {
     pub hud_vertices: usize,
     pub entity_vertices: usize,
     /// Tempos de CPU por etapa do último frame (ms, média móvel):
-    /// update do jogo, streaming+meshing (thread principal), montagem
-    /// de HUD/entidades e gravação dos passes (draw). É o que diz, na
-    /// foto do F3, se o gargalo é CPU ou GPU.
+    /// HUD e entidades têm tempos próprios. Cena cobre câmera,
+    /// visibilidade, céu, mão e preparo da ambiência. Draw é tempo de
+    /// parede da chamada de desenho, não tempo de execução da GPU.
     pub cpu_update_ms: f32,
     pub cpu_stream_ms: f32,
     pub cpu_hud_ms: f32,
+    pub cpu_entities_ms: f32,
+    pub cpu_scene_ms: f32,
     pub cpu_draw_ms: f32,
     /// Resumo da rede digital (vazio sem rede/dispositivo).
     pub digital: String,
@@ -633,6 +653,10 @@ impl DebugInfo {
             format!(
                 "CPU UPD {:.2} STR {:.2} HUD {:.2} DRW {:.2} MS",
                 self.cpu_update_ms, self.cpu_stream_ms, self.cpu_hud_ms, self.cpu_draw_ms
+            ),
+            format!(
+                "CPU ENT {:.2} CENA {:.2} MS",
+                self.cpu_entities_ms, self.cpu_scene_ms
             ),
             format!(
                 "POS X {:.1} Y {:.1} Z {:.1}  CHUNK {} {}",
