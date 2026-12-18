@@ -7092,6 +7092,11 @@ impl App {
             return;
         }
         for (pos, id) in destroyed {
+            if self.shulker_session.is_some() && *id==crate::block::HOPPER {
+                for stack in self.tech.kinetic.remove_block(*pos) {
+                    self.drops.push(DroppedItem::from_block(stack,*pos));
+                }
+            }
             let def = *self.world.registry.get(*id);
             for stack in block_drops(
                 *id,
@@ -7577,7 +7582,9 @@ impl App {
                 .and_then(|bindings| {
                     let inner = save::game_to_bytes_with_discoveries(self.base_seed,&self.world,&player,&extras,
                         &others,&self.weather,self.eco_texto.as_deref(),self.recipe_discovery.archived())?;
-                    session.write(&save_path,&inner,&bindings,&self.items)
+                    let hoppers=save::shulker_box_profile::collect_hopper_extensions(
+                        std::iter::once((&self.world,&self.tech)).chain(self.inactive.iter().map(|s|(&s.world,&s.tech))))?;
+                    session.write(&save_path,&inner,&bindings,&hoppers,&self.items)
                 }).map_err(|e|e.to_string())
         } else if let Some(profile)=&self.city_profile {
             if !profile.matches_save_path(&save_path) {

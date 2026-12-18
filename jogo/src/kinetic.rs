@@ -214,6 +214,9 @@ pub struct KineticNodeState {
     pub progress_item: Option<ItemId>,
     pub belt_items: Vec<BeltItem>,
     pub hopper_buffer: Option<ItemStack>,
+    /// Slots 2–5 somente no perfil QA; DVXL legado mantém slot 1.
+    /// Alocação sob demanda: nós comuns continuam sem outro inventário.
+    pub hopper_extra_qa: Option<Box<[Option<ItemStack>;4]>>,
     pub hopper_cooldown: u32,
     /// Ângulo visual acumulado (rad), avança com a velocidade efetiva.
     pub angle: f32,
@@ -234,9 +237,25 @@ impl KineticNodeState {
                 out.push(stack);
             }
         }
+        if let Some(extra) = self.hopper_extra_qa.take() {
+            out.extend((*extra).into_iter().flatten());
+        }
         out.extend(self.belt_items.drain(..).map(|item| item.stack));
         out
     }
+    pub fn hopper_slots_qa(&self) -> [Option<ItemStack>;5] {
+        let tail = self.hopper_extra_qa.as_deref().copied().unwrap_or([None;4]);
+        [self.hopper_buffer,tail[0],tail[1],tail[2],tail[3]]
+    }
+
+    fn store_hopper_slots_qa(&mut self, [first,b,c,d,e]:[Option<ItemStack>;5]) {
+        self.hopper_buffer=first;
+        let tail=[b,c,d,e];
+        if tail.iter().all(Option::is_none) { self.hopper_extra_qa=None; }
+        else if let Some(existing)=self.hopper_extra_qa.as_deref_mut() { *existing=tail; }
+        else { self.hopper_extra_qa=Some(Box::new(tail)); }
+    }
+
     pub fn progress_fraction(&self, kind: KineticKind) -> f32 {
         match self.input.and_then(|s| kinetic_recipe(kind, s.item)) {
             Some(recipe) => (self.progress_ticks / recipe.duration_ticks).clamp(0.0, 1.0),
@@ -923,36 +942,39 @@ impl KineticState {
             }
             if crate::redstone::power_at(world,pos)>0 { continue; }
             let before=moved;
-            if let Some(buffer)=node.hopper_buffer.filter(|&s|crate::shulker_box::valid_contents(s,items)) {
-                let below=pos+IVec3::new(0,-1,0);
-                let one=ItemStack {count:1,..buffer};
-                if let Some(chest)=shulker_hopper_endpoint(world,below,chests,boxes) {
-                    if chest.add(one,items).is_none() {
-                        changed_inventory.push(below);
-                        moved+=1;
-                        node.hopper_buffer=(buffer.count>1).then(||ItemStack {count:buffer.count-1,..buffer});
+            let mut slots=node.hopper_slots_qa();
+            let below=pos+IVec3::new(0,-1,0);
+            if let Some(chest)=shulker_hopper_endpoint(world,below,chests,boxes) {
+                for slot in &mut slots {
+                    if let Some(stack)=slot.filter(|&s|crate::shulker_box::valid_contents(s,items)) {
+                        let one=ItemStack {count:1,..stack};
+                        if chest.add(one,items).is_none() {
+                            *slot=(stack.count>1).then(||ItemStack {count:stack.count-1,..stack});
+                            changed_inventory.push(below);
+                            moved+=1;
+                            break;
+                        }
                     }
                 }
             }
             let above=pos+IVec3::new(0,1,0);
             if let Some(chest)=shulker_hopper_endpoint(world,above,chests,boxes) {
-                let buffer=node.hopper_buffer;
-                if let Some(src)=chest.slots.iter_mut().find(|s|s.is_some_and(|stack|
-                    crate::shulker_box::valid_contents(stack,items)
-                    && buffer.is_none_or(|b|b.can_merge(&stack,items))
-                )) {
-                    // Só retira depois de verificar que entrou no
-                    // buffer. Item com componentes diferentes espera.
-                    let stack=src.expect("origem conferida");
-                    let one=ItemStack {count:1,..stack};
-                    if insert_into_slot(&mut node.hopper_buffer,one,items)==1 {
-                        *src=(stack.count>1).then(||ItemStack {count:stack.count-1,..stack});
-                        changed_inventory.push(above);
-                        moved+=1;
+                for src in &mut chest.slots {
+                    if let Some(stack)=src.filter(|&s|crate::shulker_box::valid_contents(s,items)) {
+                        let one=ItemStack {count:1,..stack};
+                        if crate::item::add_to_slots(&mut slots,one,items).is_none() {
+                            *src=(stack.count>1).then(||ItemStack {count:stack.count-1,..stack});
+                            changed_inventory.push(above);
+                            moved+=1;
+                            break;
+                        }
                     }
                 }
             }
-            if moved!=before { node.hopper_cooldown=8; }
+            if moved!=before {
+                node.store_hopper_slots_qa(slots);
+                node.hopper_cooldown=8;
+            }
         }
         moved
     }
@@ -1397,10 +1419,11 @@ mod box_hopper_tests {
         let mut chests=HashMap::from([(p(103),upper)]);
         let mut state=KineticState::default();
         let plain=ItemStack::new(&items,ITEM_DIAMOND,1);
-        // Caixa cheia e buffer com pilha de mesmo ID, sem nome.
-        // O diamante cabe somente em uma pilha de metadados iguais.
+        // Caixa cheia, único slot potencialmente mesclável tem nome
+        // diferente; outros quatro slots já estão ocupados.
         state.nodes.insert(p(102),KineticNodeState {
-            hopper_buffer:Some(plain),..KineticNodeState::default()
+            hopper_buffer:Some(plain),hopper_extra_qa:Some(Box::new([Some(full);4])),
+            ..KineticNodeState::default()
         });
         assert_eq!(state.tick_shulker_hoppers(&world,&mut chests,&mut boxes,&items,&|_|true,&mut Vec::new()),0);
         assert_eq!(state.nodes[&p(102)].hopper_buffer,Some(plain));
@@ -1454,6 +1477,61 @@ mod box_hopper_tests {
         }
         assert_eq!(boxes.contents(id).unwrap().slots.iter().flatten().copied().collect::<Vec<_>>(),[pick]);
         assert!(loaded.tech.kinetic.nodes[&p(102)].hopper_buffer.is_none());
+    }
+
+
+    #[test]
+    fn funil_qa_cinco_slots_preserva_pilhas_distintas_na_reabertura() {
+        use crate::save::{self,SaveExtras,shulker_box_profile as profile};
+        let items=ItemRegistry::new();
+        let mut world=World::new(784);
+        let mut tech=crate::tech::TechState::new();
+        let mut boxes=ShulkerBoxes::default();
+        let hopper=p(103);
+        let source=p(104);
+        world.set_block_quiet(source,CHEST);
+        world.set_block_quiet(hopper,HOPPER);
+        place_box(&mut world,&mut boxes,100,&items);
+        let mut chest=ChestState::new();
+        let expected:[ItemStack;6]=std::array::from_fn(|i|ItemStack {
+            name:crate::item::ItemName::new(&format!("Pedra {}",i+1)),
+            ..ItemStack::new(&items,ITEM_DIAMOND,1)
+        });
+        for (dst,stack) in chest.slots.iter_mut().zip(expected) { *dst=Some(stack); }
+        let mut chests=HashMap::from([(source,chest)]);
+        tech.ensure_kinetic(hopper);
+        for _ in 0..70 {tech.tick_shulker_qa(&world,&mut chests,&mut boxes,0.05,&items,|_|true);}
+        assert_eq!(tech.kinetic.nodes[&hopper].hopper_slots_qa(),
+            [Some(expected[0]),Some(expected[1]),Some(expected[2]),Some(expected[3]),Some(expected[4])]);
+        assert_eq!(chests[&source].slots[5],Some(expected[5]));
+        let extras=SaveExtras {furnaces:&HashMap::new(),chests:&chests,button_timers:&HashMap::new(),
+            enchanting:&HashMap::new(),anvils:&HashMap::new(),tech:Some(&tech),village:None,endgame:None,
+            structures:None,brewing:None,wither:None,beacons:None};
+        let inner=save::game_to_bytes_dimensions(world.seed,&world,None,&extras,&[]);
+        let old=profile::seal(&inner,&boxes,&[],&items).unwrap();
+        assert_eq!(save::save_version_of(&old),Some(36));
+        assert_eq!(profile::seal_with_hoppers(&inner,&boxes,&[],&[],&items).unwrap(),old);
+        let (migrated,_)=profile::open(&old,&items).unwrap();
+        assert_eq!(migrated.tech.kinetic.nodes[&hopper].hopper_slots_qa(),[Some(expected[0]),None,None,None,None]);
+        let rows=profile::collect_hopper_extensions([(&world,&tech)]).unwrap();
+        assert_eq!(rows.len(),1);
+        let bytes=profile::seal_with_hoppers(&inner,&boxes,&[],&rows,&items).unwrap();
+        assert_eq!(save::save_version_of(&bytes),Some(37));
+        assert!(save::game_from_bytes(&bytes).is_err());
+        assert!(profile::seal_with_hoppers(&inner,&boxes,&[],&[rows[0],rows[0]],&items).is_err());
+        let mut misplaced=rows[0];misplaced.pos=source;
+        assert!(profile::seal_with_hoppers(&inner,&boxes,&[],&[misplaced],&items).is_err());
+        let (mut model,mut boxes)=profile::open(&bytes,&items).unwrap();
+        assert_eq!(model.tech.kinetic.nodes[&hopper].hopper_slots_qa(),tech.kinetic.nodes[&hopper].hopper_slots_qa());
+
+        let dest=p(102);
+        model.world.set_block_quiet(dest,CHEST);
+        for _ in 0..90 {model.tech.tick_shulker_qa(&model.world,&mut model.chests,&mut boxes,0.05,&items,|_|true);}
+        assert!(model.chests[&source].is_empty());
+        assert_eq!(model.chests[&dest].slots.iter().flatten().count(),6);
+        for stack in expected { assert!(model.chests[&dest].slots.contains(&Some(stack))); }
+        assert_eq!(model.tech.kinetic.nodes[&hopper].hopper_slots_qa(),[None;5]);
+        assert!(profile::collect_hopper_extensions([(&model.world,&model.tech)]).unwrap().is_empty());
     }
 
 }

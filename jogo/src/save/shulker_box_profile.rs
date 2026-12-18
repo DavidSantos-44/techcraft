@@ -1,9 +1,9 @@
-//! DVXL36: perfil opt-in. O DVXL interior continua no formato antigo,
+//! DVXL36/37: perfil opt-in. O DVXL interior continua no formato antigo,
 //! identificadores são ligados ao portador correto somente após conferir
 //! checksum, mundo, posição, slots e unicidade. Não ligado ao menu comum.
 use std::collections::{BTreeMap,HashMap};
 
-use super::{crc32,game_from_bytes,Reader,SaveError,SaveGame,shulker_box_archive};
+use super::{crc32,game_from_bytes,write_slot,Reader,SaveError,SaveGame,shulker_box_archive};
 use crate::{
     block::{is_chest,SHULKER_BOX_QA},
     chunk::CHUNK_SIZE,
@@ -17,6 +17,65 @@ use crate::{
 pub const VERSION: u32 = 36;
 const CAP_INNER: usize = 256 * 1024 * 1024;
 const CAP_BOX_BYTES: usize = MAX_BOXES * (18 + 27 * 265) + 16;
+const CAP_PROFILE_36: usize = CAP_INNER+CAP_BOX_BYTES+MAX_BOXES*20+24;
+const HOPPER_VERSION: u32 = 37;
+const CAP_HOPPER_ROWS: usize = 8192;
+const CAP_PROFILE: usize = CAP_PROFILE_36 + CAP_HOPPER_ROWS*(13+4*265) + 20;
+
+/// Quatro slots adicionais; o primeiro continua no nó legado.
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub struct HopperExtension {
+    pub dimension: u8,
+    pub pos: IVec3,
+    pub tail: [Option<ItemStack>;4],
+}
+
+impl HopperExtension {
+    fn key(&self) -> (u8,i32,i32,i32) { (self.dimension,self.pos.x,self.pos.y,self.pos.z) }
+}
+
+pub fn collect_hopper_extensions<'a>(
+    worlds:impl IntoIterator<Item=(&'a World,&'a crate::tech::TechState)>,
+) -> Result<Vec<HopperExtension>,SaveError> {
+    let mut rows=Vec::new();
+    for (world,tech) in worlds {
+        for (&pos,node) in &tech.kinetic.nodes {
+            let Some(&tail)=node.hopper_extra_qa.as_deref() else { continue; };
+            if world.get_block(pos)!=crate::block::HOPPER || rows.len()>=CAP_HOPPER_ROWS {
+                return Err(corrupt());
+            }
+            rows.push(HopperExtension {dimension:world.dimension.id(),pos,tail});
+        }
+    }
+    rows.sort_unstable_by_key(HopperExtension::key);
+    Ok(rows)
+}
+
+fn apply_hoppers(model:&mut SaveGame,rows:&[HopperExtension],items:&ItemRegistry) -> Result<(),SaveError> {
+    if rows.len()>CAP_HOPPER_ROWS || rows.windows(2).any(|pair|pair[0].key()>=pair[1].key()) {
+        return Err(corrupt());
+    }
+    for entry in rows {
+        if entry.tail.iter().all(Option::is_none)
+            || entry.tail.iter().flatten().any(|&stack|!crate::shulker_box::valid_contents(stack,items)) {
+            return Err(corrupt());
+        }
+        let (world,tech)=if model.dimension.id()==entry.dimension {
+            (&model.world,&mut model.tech)
+        } else {
+            let other=model.others.iter_mut().find(|s|s.dimension.id()==entry.dimension).ok_or_else(corrupt)?;
+            (&other.world,&mut other.tech)
+        };
+        if !world.is_resident(entry.pos) || world.get_block(entry.pos)!=crate::block::HOPPER {
+            return Err(corrupt());
+        }
+        let node=tech.kinetic.nodes.get_mut(&entry.pos).ok_or_else(corrupt)?;
+        if node.hopper_extra_qa.is_some() { return Err(corrupt()); }
+        node.hopper_extra_qa=Some(Box::new(entry.tail));
+    }
+    Ok(())
+}
+
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq,PartialOrd,Ord)]
 pub enum Carrier {
@@ -191,8 +250,58 @@ pub fn seal(inner:&[u8], boxes:&ShulkerBoxes, bindings:&[Binding], items:&ItemRe
     Ok(bytes)
 }
 
+pub fn seal_with_hoppers(inner:&[u8],boxes:&ShulkerBoxes,bindings:&[Binding],
+    rows:&[HopperExtension],items:&ItemRegistry) -> Result<Vec<u8>,SaveError> {
+    let old=seal(inner,boxes,bindings,items)?;
+    if rows.is_empty() {return Ok(old);}
+    let (mut model,_)=open_36(&old,items)?;
+    apply_hoppers(&mut model,rows,items)?;
+    let mut out=b"DVXL".to_vec();
+    out.extend_from_slice(&HOPPER_VERSION.to_le_bytes());
+    out.extend_from_slice(&(old.len() as u32).to_le_bytes());
+    out.extend_from_slice(&(rows.len() as u32).to_le_bytes());
+    for row in rows {
+        out.push(row.dimension);
+        for n in [row.pos.x,row.pos.y,row.pos.z] {out.extend_from_slice(&n.to_le_bytes());}
+        for s in row.tail {write_slot(&mut out,s);}
+    }
+    out.extend_from_slice(&old);
+    out.extend_from_slice(&crc32(&out).to_le_bytes());
+    Ok(out)
+}
+
 pub fn open(bytes:&[u8], items:&ItemRegistry) -> Result<(SaveGame,ShulkerBoxes),SaveError> {
-    if bytes.len()<24 || bytes.len()>CAP_INNER+CAP_BOX_BYTES+MAX_BOXES*20+24 { return Err(corrupt()); }
+    if super::save_version_of(bytes)!=Some(HOPPER_VERSION) { return open_36(bytes,items); }
+    if bytes.len()<20 || bytes.len()>CAP_PROFILE {return Err(corrupt());}
+    let (payload,crc)=bytes.split_at(bytes.len()-4);
+    if crc32(payload)!=u32::from_le_bytes(crc.try_into().unwrap()) {return Err(SaveError::ChecksumMismatch);}
+    let mut r=Reader{data:payload,at:8};
+    let nested_len=r.u32()? as usize;
+    let count=r.u32()? as usize;
+    if nested_len>CAP_PROFILE_36 || !(1..=CAP_HOPPER_ROWS).contains(&count) {return Err(corrupt());}
+    let mut rows=Vec::with_capacity(count);
+    let mut canonical=Vec::with_capacity(265);
+    for _ in 0..count {
+        let dimension=r.u8()?;
+        let pos=r.ivec3(0)?;
+        let mut tail=[None;4];
+        for slot in &mut tail {
+            let start=r.at;
+            *slot=r.slot(5)?;
+            canonical.clear();
+            write_slot(&mut canonical,*slot);
+            if r.data[start..r.at]!=canonical {return Err(corrupt());}
+        }
+        rows.push(HopperExtension{dimension,pos,tail});
+    }
+    let (mut model,boxes)=open_36(r.take(nested_len)?,items)?;
+    if r.at!=payload.len() {return Err(corrupt());}
+    apply_hoppers(&mut model,&rows,items)?;
+    Ok((model,boxes))
+}
+
+fn open_36(bytes:&[u8], items:&ItemRegistry) -> Result<(SaveGame,ShulkerBoxes),SaveError> {
+    if bytes.len()<24 || bytes.len()>CAP_PROFILE_36 { return Err(corrupt()); }
     let (payload,tag) = bytes.split_at(bytes.len()-4);
     if crc32(payload)!=u32::from_le_bytes(tag.try_into().unwrap()) { return Err(SaveError::ChecksumMismatch); }
     let mut r = Reader {data:payload,at:0};
@@ -245,7 +354,7 @@ impl QaSession {
         if !is_qa_save(path,root) { return Err(corrupt()); }
         let root = root.canonicalize()?;
         let path = path.canonicalize()?;
-        let limit = CAP_INNER+CAP_BOX_BYTES+MAX_BOXES*20+24;
+        let limit = CAP_PROFILE;
         let mut bytes = Vec::new();
         std::fs::File::open(&path)?.take(limit as u64+1).read_to_end(&mut bytes)?;
         let (game,boxes) = open(&bytes,items)?;
@@ -256,20 +365,21 @@ impl QaSession {
     /// Monta as referências dos portadores antes de qualquer escrita.
     /// O snapshot base mantém seus bytes canônicos; o perfil nunca
     /// salva em caminho de mundo comum.
-    pub fn write(&mut self, path:&std::path::Path, inner:&[u8], bindings:&[Binding], items:&ItemRegistry)
+    pub fn write(&mut self, path:&std::path::Path, inner:&[u8], bindings:&[Binding],
+        hoppers:&[HopperExtension],items:&ItemRegistry)
         -> Result<(),SaveError>
     {
         use std::io::{Read,Write};
         if !is_qa_save(path,&self.root) || path.canonicalize()?!=self.path
             || game_from_bytes(inner)?.base_seed!=self.base_seed
         { return Err(corrupt()); }
-        let bytes = seal(inner,&self.boxes,bindings,items)?;
-        if super::save_version_of(&bytes)!=Some(VERSION) { return Err(corrupt()); }
+        let bytes = seal_with_hoppers(inner,&self.boxes,bindings,hoppers,items)?;
+        if !matches!(super::save_version_of(&bytes),Some(VERSION | HOPPER_VERSION)) { return Err(corrupt()); }
         let parent = self.path.parent().ok_or_else(corrupt)?;
         let temp = parent.join(TEMP_FILE);
         let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&temp)?;
         let result = (|| {
-            let limit = CAP_INNER+CAP_BOX_BYTES+MAX_BOXES*20+24;
+            let limit = CAP_PROFILE;
             let mut old = Vec::new();
             std::fs::File::open(&self.path)?.take(limit as u64+1).read_to_end(&mut old)?;
             if old.len()<24 || old.len()>limit || crc32(&old[..old.len()-4])!=self.last_crc

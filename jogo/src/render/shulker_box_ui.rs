@@ -256,6 +256,15 @@ mod tests {
         assert!(app.save_game()); // devolve cursor antes de fechar
         app.load_save_in_preview_scopes(&path,None,Some(&root)).unwrap();
         assert!(app.survival.inventory.slots.iter().flatten().any(|s|s.shulker_box==created.shulker_box));
+        let hopper=IVec3::new(6,210,4);
+        app.world.set_block_quiet(hopper,crate::block::HOPPER);
+        app.tech.ensure_kinetic(hopper);
+        let tail=[Some(diamond),None,Some(ItemStack::new(&items,ITEM_CHEST,1)),None];
+        app.tech.kinetic.nodes.get_mut(&hopper).unwrap().hopper_extra_qa=Some(Box::new(tail));
+        assert!(app.save_game());
+        assert_eq!(save::save_version_of(&std::fs::read(&path).unwrap()),Some(37));
+        app.load_save_in_preview_scopes(&path,None,Some(&root)).unwrap();
+        assert_eq!(app.tech.kinetic.nodes[&hopper].hopper_extra_qa.as_deref(),Some(&tail));
         assert_eq!(std::fs::read(&original).unwrap(),inner);
         app.load_save_in_preview_scopes(&original,None,Some(&root)).unwrap();
         assert!(app.shulker_session.is_none());
