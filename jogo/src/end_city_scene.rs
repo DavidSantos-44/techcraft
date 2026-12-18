@@ -238,7 +238,74 @@ pub struct CityChunkIndex<'a> {
     frame_dependencies: BTreeMap<ChunkPos, Vec<crate::item_frame::ItemFrame>>,
 }
 
+type LocalCell = (i32, i32, i32);
+type PreparedWrite = (LocalCell, BlockId);
+
+/// Plano possuído, sem referências ao catálogo ou à cena. Pode ser
+/// entregue por Arc a um worker de geração depois de preparado.
+pub struct EndCityWorkerPlan {
+    seed: u64,
+    writes: BTreeMap<ChunkPos, Box<[PreparedWrite]>>,
+    frame_dependencies: BTreeMap<ChunkPos, Vec<crate::item_frame::ItemFrame>>,
+}
+
+impl EndCityWorkerPlan {
+    /// Aceita apenas chunks novos, ainda não instalados no mundo.
+    pub fn new_chunk(&self, at: ChunkPos) -> Chunk {
+        let mut chunk = generate_final_chunk(self.seed, at);
+        let Some(writes) = self.writes.get(&at) else { return chunk; };
+        let legacy = legacy_columns(self.seed, &chunk);
+        for &((y,z,x),id) in writes.iter() {
+            chunk.set(x,y,z,id);
+        }
+        restore_legacy_columns(&mut chunk, legacy);
+        chunk
+    }
+    pub fn writes_in(&self, at: ChunkPos) -> usize {
+        self.writes.get(&at).map_or(0, |edits| edits.len())
+    }
+
+    pub fn install_frames_on_arrival(&self, at: ChunkPos, world: &mut crate::world::World) -> usize {
+        register_frames_at(self.seed, at, world, self.frame_dependencies.get(&at).map(Vec::as_slice))
+    }
+}
+
 impl CityChunkIndex<'_> {
+    pub fn worker_plan(&self) -> EndCityWorkerPlan {
+        let mut writes = BTreeMap::new();
+        for (&at, work) in &self.work {
+            let (ox,oz)=at.origin();
+            let key=|p: IVec3| (p.y,p.z-oz,p.x-ox);
+            // Última edição vence. Cada célula aparece apenas uma vez
+            // no plano final, mesmo quando várias peças se sobrepõem.
+            let mut cells=BTreeMap::new();
+            for &(p,top) in &work.fills {
+                let (_,z,x)=key(p);
+                for y in p.y..top { cells.insert((y,z,x), VOID_STONE); }
+            }
+            for piece in &work.pieces {
+                piece.piece.visit_chunk_cells(at,piece.origin,piece.carve,|x,y,z,id| {
+                    cells.insert((y,z,x),id);
+                });
+                if piece.carve {
+                    for (offset,_) in &piece.piece.markers {
+                        let p=piece.origin+*offset;
+                        if ChunkPos::from_world(p.x,p.z)==at {
+                            cells.insert(key(p),crate::block::AIR);
+                        }
+                    }
+                }
+            }
+            for &(p,id) in &work.fixtures {
+                cells.insert(key(p),id);
+            }
+            if !cells.is_empty() {
+                writes.insert(at,cells.into_iter().collect());
+            }
+        }
+        EndCityWorkerPlan { seed:self.seed,writes,frame_dependencies:self.frame_dependencies.clone() }
+    }
+
     pub fn chunk(&self, at: ChunkPos) -> Chunk {
         let chunk = generate_final_chunk(self.seed, at);
         let Some(work) = self.work.get(&at) else { return chunk; };
@@ -249,18 +316,24 @@ impl CityChunkIndex<'_> {
     /// Se moldura e apoio caem em chunks distintos, o segundo chunk
     /// tenta registrar de novo, sem duplicar nem repor élitros retirados.
     pub fn install_frames_on_arrival(&self, at: ChunkPos, world: &mut crate::world::World) -> usize {
-        if world.dimension != crate::dimension::Dimension::Final
-            || world.seed != self.seed || world.chunk(at).is_none()
-        {
-            return 0;
-        }
-        self.frame_dependencies.get(&at).into_iter().flatten()
-            .filter(|&&frame| world.register_ship_frame(frame)).count()
+        register_frames_at(self.seed, at, world, self.frame_dependencies.get(&at).map(Vec::as_slice))
     }
 
     pub fn markers_in(&self, at: ChunkPos) -> &[(IVec3, &str)] {
         self.work.get(&at).map_or(&[], |work| work.markers.as_slice())
     }
+}
+
+fn register_frames_at(
+    seed:u64, at:ChunkPos, world:&mut crate::world::World,
+    frames:Option<&[crate::item_frame::ItemFrame]>,
+) -> usize {
+    if world.dimension != crate::dimension::Dimension::Final
+        || world.seed != seed || world.chunk(at).is_none()
+    {
+        return 0;
+    }
+    frames.into_iter().flatten().filter(|&&frame|world.register_ship_frame(frame)).count()
 }
 
 impl<'a> QaCity<'a> {
@@ -440,18 +513,7 @@ fn stamp_scene(
             .filter(|_| (0..i64::from(CHUNK_SIZE)).contains(&z))
             .map(|_| (x as i32, z as i32))
     };
-    let legacy = outer_islands(seed)
-        .into_iter()
-        .filter_map(|(cx, cz, top, _)| {
-            let (x, z) = local(cx, cz)?;
-            (chunk.get(x, top + 3, z) == crate::block::CHEST).then(|| {
-                let column = (top - 2..=top + 5)
-                    .map(|y| (y, chunk.get(x, y, z)))
-                    .collect::<Vec<_>>();
-                (x, z, column)
-            })
-        })
-        .collect::<Vec<_>>();
+    let legacy = legacy_columns(seed, &chunk);
     for &(p, top) in fills {
         if let Some((x, z)) = local(p.x, p.z) {
             for y in p.y..top {
@@ -479,12 +541,37 @@ fn stamp_scene(
             chunk.set(x, p.y, z, id);
         }
     }
-    for (x, z, column) in legacy {
-        for (y, id) in column {
-            chunk.set(x, y, z, id);
-        }
-    }
+    restore_legacy_columns(&mut chunk, legacy);
     chunk
+}
+
+type LegacyColumn = (i32, i32, [(i32, BlockId); 8]);
+
+fn legacy_columns(seed:u64, chunk:&Chunk) -> Vec<LegacyColumn> {
+    let (ox,oz)=chunk.pos.origin();
+    outer_islands(seed)
+        .into_iter()
+        .filter_map(|(cx, cz, top, _)| {
+            let x = i64::from(cx)-i64::from(ox);
+            let z = i64::from(cz)-i64::from(oz);
+            if !(0..i64::from(CHUNK_SIZE)).contains(&x)
+                || !(0..i64::from(CHUNK_SIZE)).contains(&z) { return None; }
+            let (x,z)=(x as i32,z as i32);
+            (chunk.get(x, top + 3, z) == crate::block::CHEST).then(|| {
+                let column = std::array::from_fn(|i| {
+                    let y=top-2+i as i32;
+                    (y,chunk.get(x,y,z))
+                });
+                (x, z, column)
+            })
+        })
+        .collect()
+}
+
+fn restore_legacy_columns(chunk:&mut Chunk, legacy:Vec<LegacyColumn>) {
+    for (x,z,column) in legacy {
+        for (y,id) in column { chunk.set(x,y,z,id); }
+    }
 }
 
 /// Monta um recorte fixo com as peças reais da instalação. A ponte
@@ -648,14 +735,41 @@ mod tests {
         assert!(!qa.add(&catalog,"floor",0,IVec3::new(i32::MAX,200,0),true));
         let index = qa.chunk_index();
         assert_eq!(index.work.len(),4); // cruza duas fronteiras, inclusive −1 → 0
+        let prepared=std::sync::Arc::new(index.worker_plan());
+        let prepared_on_worker=std::sync::Arc::clone(&prepared);
+        let worker_chunk=std::thread::spawn(move || {
+            prepared_on_worker.new_chunk(ChunkPos::from_world(anchor.x,anchor.z))
+        }).join().unwrap();
+        assert_eq!(worker_chunk.blocks(), qa.chunk(worker_chunk.pos).blocks());
         for p in [anchor, fixture, anchor + IVec3::new(0,0,1), fixture + IVec3::new(0,0,1)] {
             let owner = ChunkPos::from_world(p.x,p.z);
             assert_eq!(index.chunk(owner).blocks(), qa.chunk(owner).blocks());
+            assert_eq!(prepared.new_chunk(owner).blocks(), qa.chunk(owner).blocks());
+            assert_eq!(prepared.writes_in(owner),1);
         }
         for (p, expected) in [(anchor,AIR),(fixture,STONE),(anchor + IVec3::new(0,0,1),PURPUR_BLOCK)] {
             let c = index.chunk(ChunkPos::from_world(p.x,p.z));
             assert_eq!(c.get(p.x.rem_euclid(CHUNK_SIZE),p.y,p.z.rem_euclid(CHUNK_SIZE)),expected);
         }
+    }
+
+    #[test]
+    fn plano_do_worker_preserva_a_coluna_do_bau_legado() {
+        let seed=2;
+        let (x,z,top,_)=outer_islands(seed)[0];
+        let p=IVec3::new(x,top+3,z);
+        let at=ChunkPos::from_world(x,z);
+        let base=generate_final_chunk(seed,at);
+        let (lx,lz)=(x.rem_euclid(CHUNK_SIZE),z.rem_euclid(CHUNK_SIZE));
+        assert_eq!(base.get(lx,p.y,lz),crate::block::CHEST);
+        let mut qa=QaCity::new(seed,Foundation { origin:p,fills:vec![] });
+        for y in top-2..=top+5 {
+            qa.add_fixture_block(IVec3::new(x,y,z),crate::block::AIR);
+        }
+        let plan=qa.chunk_index().worker_plan();
+        assert_eq!(plan.writes_in(at),8);
+        let after=plan.new_chunk(at);
+        assert_eq!(after.blocks(),base.blocks());
     }
 
     #[test]
@@ -685,16 +799,16 @@ mod tests {
             let mut qa=QaCity::new(world.seed,Foundation { origin:marker,fills:vec![] });
             assert!(qa.add(&catalog,"ship",3,marker,true));
             qa.add_fixture_block(frame.support(),PURPUR_BLOCK);
-            let index=qa.chunk_index();
-            assert_eq!(index.install_frames_on_arrival(order[0],&mut world),0);
-            world.insert_chunk(index.chunk(order[0]));
-            assert_eq!(index.install_frames_on_arrival(order[0],&mut world),0);
-            world.insert_chunk(index.chunk(order[1]));
-            assert_eq!(index.install_frames_on_arrival(order[1],&mut world),1);
+            let plan=qa.chunk_index().worker_plan();
+            assert_eq!(plan.install_frames_on_arrival(order[0],&mut world),0);
+            world.insert_chunk(plan.new_chunk(order[0]));
+            assert_eq!(plan.install_frames_on_arrival(order[0],&mut world),0);
+            world.insert_chunk(plan.new_chunk(order[1]));
+            assert_eq!(plan.install_frames_on_arrival(order[1],&mut world),1);
             assert_eq!(world.item_frames(),&[frame]);
             assert!(world.take_frame_elytra(marker));
             for chunk in order {
-                assert_eq!(index.install_frames_on_arrival(chunk,&mut world),0);
+                assert_eq!(plan.install_frames_on_arrival(chunk,&mut world),0);
             }
             assert_eq!(world.item_frames()[0].state,FrameState::Empty);
         }
@@ -746,10 +860,12 @@ mod tests {
         for seed in [5, 91, 200, 1002] {
             let qa = qa_layout(seed, &catalog).unwrap();
             let index = qa.chunk_index();
+            let plan = index.worker_plan();
             let chunks = qa.chunks();
             assert!(chunks.len() < 40);
             for c in chunks.iter().rev() {
                 assert_eq!(c.blocks(), qa.chunk(c.pos).blocks());
+                assert_eq!(c.blocks(), plan.new_chunk(c.pos).blocks());
             }
             let empty = ChunkPos::new(-10_000, 10_000);
             assert_eq!(

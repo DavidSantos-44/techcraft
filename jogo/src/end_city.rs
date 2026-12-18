@@ -2,7 +2,7 @@
 //! é gerada automaticamente: decoração/loot/mobs pedem suas próprias fases.
 
 use crate::block::{self as b, BlockId};
-use crate::chunk::{Chunk, CHUNK_SIZE, WORLD_HEIGHT};
+use crate::chunk::{Chunk, ChunkPos, CHUNK_SIZE, WORLD_HEIGHT};
 use crate::math::IVec3;
 use crate::texture as t;
 use crate::vanilla_structure::{Template, TemplateState};
@@ -259,7 +259,14 @@ impl BakedPiece {
     /// em save existente. `carve` decide se o ar do molde limpa terreno
     /// (peça base/fechada) ou preserva outra peça (sobreposições).
     pub fn stamp_chunk(&self, chunk: &mut Chunk, origin: IVec3, carve: bool) -> usize {
-        let (ox, oz) = chunk.pos.origin();
+        self.visit_chunk_cells(chunk.pos, origin, carve, |x,y,z,id| chunk.set(x,y,z,id))
+    }
+
+    pub(crate) fn visit_chunk_cells(
+        &self, at: ChunkPos, origin: IVec3, carve: bool,
+        mut visit: impl FnMut(i32, i32, i32, BlockId),
+    ) -> usize {
+        let (ox, oz) = at.origin();
         let [sx, _, sz] = self.size;
         let bx = i64::from(ox) - i64::from(origin.x);
         let bz = i64::from(oz) - i64::from(origin.z);
@@ -281,7 +288,7 @@ impl BakedPiece {
                     if !(0..WORLD_HEIGHT).contains(&y) {
                         continue;
                     }
-                    chunk.set(
+                    visit(
                         (i64::from(x) - bx) as i32,
                         y,
                         (i64::from(z) - bz) as i32,
