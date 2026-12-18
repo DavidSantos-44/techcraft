@@ -10,6 +10,9 @@ use crate::endgame::{outer_islands, EndGatewayPair};
 use crate::generation::{final_island_column, generate_final_chunk};
 use crate::math::IVec3;
 
+mod persistence;
+pub use persistence::CityPlanError;
+
 type Catalog = BTreeMap<String, [BakedPiece; 4]>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -843,13 +846,23 @@ mod tests {
             assert!(qa.add(&catalog,"ship",3,marker,true));
             qa.add_fixture_block(frame.support(),PURPUR_BLOCK);
             let plan=qa.chunk_index().worker_plan();
+            let bytes=plan.to_persisted_bytes().unwrap();
+            let plan=EndCityWorkerPlan::from_persisted_bytes(&bytes,world.seed).unwrap();
             assert_eq!(plan.install_frames_on_arrival(order[0],&mut world),0);
-            world.insert_chunk(plan.new_chunk(order[0]));
+            let insert=|world: &mut crate::world::World, at| {
+                let mut chunk=plan.new_chunk(at);
+                chunk.edited=true;
+                world.insert_chunk(chunk);
+            };
+            insert(&mut world,order[0]);
             assert_eq!(plan.install_frames_on_arrival(order[0],&mut world),0);
-            world.insert_chunk(plan.new_chunk(order[1]));
+            insert(&mut world,order[1]);
             assert_eq!(plan.install_frames_on_arrival(order[1],&mut world),1);
             assert_eq!(world.item_frames(),&[frame]);
             assert!(world.take_frame_elytra(marker));
+            // Reabrir o save não permite que o plano imutável reponha o item.
+            let save=crate::save::world_to_bytes(&world);
+            let mut world=crate::save::game_from_bytes(&save).unwrap().world;
             for chunk in order {
                 assert_eq!(plan.install_frames_on_arrival(chunk,&mut world),0);
             }
