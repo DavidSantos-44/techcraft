@@ -3127,6 +3127,9 @@ pub fn build_java_inventory_ui_with_pack(
     Some(v)
 }
 
+#[path = "hud_recipe_book.rs"]
+pub mod recipe_book;
+
 // ---- inventário criativo: catálogo completo paginado + busca ----
 //
 // No modo criativo, abrir o inventário (E) mostra TODOS os itens do

@@ -83,3 +83,30 @@ fn troca_da_receita_recolhe_a_grade_ou_preserva_tudo() {
     assert_eq!(grid, old);
     assert_eq!(filled.slots, slots);
 }
+
+#[test]
+fn painel_livro_mantem_hitboxes_nas_janelas_larga_e_estreita() {
+    use jogo_voxel::hud::{inventory_hit_test, java_inventory_layout, UiHit,
+        recipe_book::{recipe_book_layout, recipe_book_hit, BookHit}};
+    let center = |r: (f32,f32,f32,f32)| ((r.0+r.2)/2., (r.1+r.3)/2.);
+    for (width,height) in [(1280,720),(360,220)] {
+        let inv=java_inventory_layout(width,height);
+        let (closed,book)=recipe_book_layout(width,&inv,false);
+        assert_eq!(closed,inv);
+        assert_eq!(recipe_book_hit(&book,center(book.toggle),false),Some(BookHit::Toggle));
+        let (open,book)=recipe_book_layout(width,&inv,true);
+        assert!(book.panel.0 >= -1. && book.panel.2 <= 1.);
+        for (i,rect) in book.recipes.iter().enumerate() {
+            assert_eq!(recipe_book_hit(&book,center(*rect),true),Some(BookHit::Recipe(i)));
+        }
+        assert_eq!(recipe_book_hit(&book,center(book.next),true),Some(BookHit::Next));
+        if !book.narrow {
+            assert!(book.panel.2 < open.panel.0);
+            assert_eq!(recipe_book_hit(&book,center(open.inventory[0]),true),None);
+            assert_eq!(inventory_hit_test(&open,center(open.inventory[0])),Some(UiHit::Inventory(0)));
+        } else {
+            assert_eq!(open,inv);
+            assert!(recipe_book_hit(&book,center(open.craft[0]),true).is_some());
+        }
+    }
+}
