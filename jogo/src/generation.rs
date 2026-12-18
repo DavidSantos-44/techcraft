@@ -2396,6 +2396,44 @@ mod end_chunk_bounds_gate {
     }
 
     #[test]
+    fn end_bounds_compara_aneis_de_borda_e_chunks_vizinhos_dos_pilares() {
+        use std::collections::BTreeSet;
+        let mut measured = 0;
+        for seed in [0, 1, 27, 123456, u64::MAX] {
+            let mut anchors = Vec::new();
+            let margin = crate::endgame::FINAL_ISLAND_RADIUS + 5;
+            anchors.extend([(margin, 0), (-margin, 0), (0, margin), (0, -margin)]);
+            for (x, z, _, r) in crate::endgame::outer_islands(seed) {
+                let d = r + 5;
+                anchors.extend([(x + d, z), (x - d, z), (x, z + d), (x, z - d)]);
+            }
+            anchors.extend(crate::endgame::crystal_pillars().into_iter().map(|(x, z, _)| (x, z)));
+
+            let mut chunks = BTreeSet::new();
+            for (x, z) in anchors {
+                let at = ChunkPos::from_world(x, z);
+                let (ox, oz) = at.origin();
+                for dx in [-CHUNK_SIZE, 0, CHUNK_SIZE] {
+                    for dz in [-CHUNK_SIZE, 0, CHUNK_SIZE] {
+                        chunks.insert((ox + dx, oz + dz));
+                    }
+                }
+            }
+            for (x, z) in chunks {
+                let at = ChunkPos::from_world(x, z);
+                let a = generate_final_chunk_with_bounds::<false>(seed, at);
+                let b = generate_final_chunk(seed, at);
+                assert_eq!(a.blocks(), b.blocks(), "blocos: {seed} {at:?}");
+                assert_eq!(a.block_light(), b.block_light(), "luz: {seed} {at:?}");
+                assert_eq!(a.sky_light(), b.sky_light(), "céu: {seed} {at:?}");
+                measured += 1;
+            }
+        }
+        assert!(measured > 900, "cobertura insuficiente: {measured}");
+        println!("Bordas e pilares: {measured} chunks idênticos em blocos e luz");
+    }
+
+    #[test]
     #[ignore = "medições de CPU isoladas; não são FPS"]
     fn end_bounds_ab_p95_cpu() {
         use std::hint::black_box;
