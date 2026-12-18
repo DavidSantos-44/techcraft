@@ -45,7 +45,7 @@ use crate::block::{
     FINAL_FRAME, FINAL_FRAME_EYE, FINAL_PORTAL, FLOWER, FURNACE, GRINDSTONE, HOPPER,
     INFERNAL_FUNGUS, LANTERN, LANTERN_HANGING, LECTERN, LEVER_OFF, LEVER_ON, MELON_STEM_0,
     NETHER_WART_0, OAK_FENCE, PISTON, PORTAL_X, PORTAL_Z, PRESSURE_PLATE, RAIL,
-    REDSTONE_TORCH_OFF, REDSTONE_TORCH_ON, SAPLING, SNOW_LAYER, SUGAR_CANE, TALL_GRASS, TORCH,
+    REDSTONE_TORCH_OFF, REDSTONE_TORCH_ON, SAPLING, SMOKER, SNOW_LAYER, SUGAR_CANE, TALL_GRASS, TORCH,
     WITHER_SKULL,
 };
 use crate::texpack::tile_for_texture_path;
@@ -327,6 +327,7 @@ pub fn block_mappings() -> Vec<BlockMapping> {
     // Fornalha sem estado de direção nosso: frente para o norte,
     // como o modelo sem rotação. Lado/topo param de repetir a frente.
     push(FURNACE, "furnace", vec![("facing", "north"), ("lit", "false")]);
+    push(SMOKER, "smoker", vec![("facing", "north"), ("lit", "false")]);
     push(BOOKSHELF, "bookshelf", vec![]);
     push(ENCHANTING_TABLE, "enchanting_table", vec![]);
     for damage in 0..3u16 {

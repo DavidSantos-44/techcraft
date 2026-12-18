@@ -10767,9 +10767,10 @@ fn push_dropped_item(
             }
             return;
         }
-        if crate::block::is_full_cube(placed) && (top != side || bottom != side || side != tile) {
+        let front = crate::block::furnace_front_tile(placed, 2, -1).unwrap_or(side);
+        if crate::block::is_full_cube(placed) && (top != side || bottom != side || side != tile || front != side) {
             push_box_yaw_tiles(out, center, min, max, yaw,
-                [top, bottom, side, side, side, side], [1.;3], light);
+                [top, bottom, front, side, side, side], [1.;3], light);
             return;
         }
     }

@@ -1614,6 +1614,8 @@ const EXTRA_EXACT_TILES: &[(u16, &str)] = &[
     (tex::TILE_SADDLE, "item/saddle"),
     (tex::TILE_LADDER, "block/ladder"),
     (tex::TILE_SMOOTH_STONE_SLAB_SIDE, "block/smooth_stone_slab_side"),
+    (tex::TILE_SMOKER_FRONT, "block/smoker_front"),
+    (tex::TILE_SMOKER_BOTTOM, "block/smoker_bottom"),
     (tex::TILE_COD_BUCKET, "item/cod_bucket"),
     (tex::TILE_DARK_OAK_LOG_TOP, "block/dark_oak_log_top"),
     (tex::TILE_PUMPKIN_SIDE, "block/pumpkin_side"),
@@ -2848,6 +2850,15 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
     if !tiles.contains_key(&tex::TILE_SMOOTH_STONE_SLAB_SIDE) {
         if let Some(top) = tiles.get(&tex::TILE_SMOOTH_STONE).cloned() {
             tiles.insert(tex::TILE_SMOOTH_STONE_SLAB_SIDE,top);
+        }
+    }
+    for (exact, fallback) in [(tex::TILE_SMOKER_FRONT, tex::TILE_SMOKER_SIDE),
+        (tex::TILE_SMOKER_BOTTOM, tex::TILE_SMOKER_TOP)]
+    {
+        if !tiles.contains_key(&exact) {
+            if let Some(image) = tiles.get(&fallback).cloned() {
+                tiles.insert(exact, image);
+            }
         }
     }
     if let Some(image) = build_spec_image(&source, &["block/dark_oak_leaves"],

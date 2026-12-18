@@ -4,16 +4,16 @@ use std::{collections::HashMap, path::Path};
 use jogo_voxel::{
     block::{BlockId, STONE}, drops::DroppedItem,
     item::{ItemId, ItemRegistry, ItemStack, ITEM_DARK_OAK_LOG, ITEM_FURNACE, ITEM_GRASS,
-           ITEM_LOG, ITEM_PUMPKIN, ITEM_STONE_SLAB, ITEM_WOOD_STAIRS},
+           ITEM_LOG, ITEM_PUMPKIN, ITEM_SMOKER, ITEM_STONE_SLAB, ITEM_WOOD_STAIRS},
     math::{IVec3, Vec3}, save::{load_game, save_game, PlayerSave}, shell::create_world_entry,
     survival::{GameMode, SurvivalState}, world::World,
 };
 
 const SEED: u64 = 0x4152_5445_2026;
 const Y: i32 = 210;
-const SAMPLE: [ItemId; 7] = [
+const SAMPLE: [ItemId; 8] = [
     ITEM_LOG, ITEM_DARK_OAK_LOG, ITEM_GRASS, ITEM_PUMPKIN, ITEM_FURNACE,
-    ITEM_STONE_SLAB, ITEM_WOOD_STAIRS,
+    ITEM_STONE_SLAB, ITEM_WOOD_STAIRS, ITEM_SMOKER,
 ];
 
 fn make(out: &Path) -> Result<(), Box<dyn std::error::Error>> {
@@ -25,16 +25,16 @@ fn make(out: &Path) -> Result<(), Box<dyn std::error::Error>> {
             world.set_block_quiet(IVec3::new(x,Y,z),STONE);
         }
     }
-    let start = Vec3::new(0.5, (Y+1) as f32, 3.5);
+    let start = Vec3::new(0.5, (Y+1) as f32, -8.5);
     let sample: Vec<(IVec3, BlockId)> = SAMPLE.iter().enumerate().map(|(i,id)| {
-        let x = i as i32 * 2 - 6;
+        let x = i as i32 * 2 - 7;
         (IVec3::new(x,Y+1,-1), items.get(*id).unwrap().places.unwrap())
     }).collect();
     let mut drops = Vec::new();
     for ((at, block), id) in sample.iter().zip(SAMPLE) {
         world.set_block_quiet(*at,*block);
         drops.push(DroppedItem::new(
-            ItemStack::new(&items,id,1), Vec3::new(at.x as f32+0.5, (Y+1) as f32+0.15, 0.5), Vec3::ZERO,
+            ItemStack::new(&items,id,1), Vec3::new(at.x as f32+0.5, (Y+1) as f32+0.15, -2.5), Vec3::ZERO,
         ));
     }
     world.set_drop_records(&drops,&items).map_err(|e|format!("itens: {e:?}"))?;
@@ -45,7 +45,7 @@ fn make(out: &Path) -> Result<(), Box<dyn std::error::Error>> {
             s.inventory.slots[9+i] = Some(ItemStack::new(&items,id,1));
         }
         let entry = create_world_entry(&out.join("mundos"),title,SEED,mode.name())?;
-        save_game(&world,&PlayerSave::new(start,0.,-0.13,start,s),&HashMap::new(),&entry.save_path)?;
+        save_game(&world,&PlayerSave::new(start,std::f32::consts::PI,-0.13,start,s),&HashMap::new(),&entry.save_path)?;
         let back = load_game(&entry.save_path)?;
         let p = back.player.unwrap();
         assert_eq!(p.survival.mode,mode);
@@ -74,7 +74,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 mod tests {
     use super::*;
     #[test]
-    fn os_mesmos_sete_blocos_aparecem_nas_duas_cenas_reabertas() {
+    fn os_mesmos_oito_blocos_aparecem_nas_duas_cenas_reabertas() {
         let dir=std::env::temp_dir().join(format!("tc-quatro-texturas-{}",std::process::id()));
         make(&dir).unwrap();
         assert!(make(&dir).is_err());

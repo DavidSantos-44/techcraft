@@ -408,6 +408,17 @@ pub const REPEATER_LAST: BlockId = BlockId(361);
 pub const COMPARATOR_FIRST: BlockId = BlockId(362);
 pub const COMPARATOR_LAST: BlockId = BlockId(489);
 pub const SMOKER: BlockId = BlockId(490);
+
+/// Fallback das estações sem estado de orientação: a frente olha para -Z,
+/// como o JSON padrão. A mesma regra serve a mundo e representações de item.
+pub(crate) fn furnace_front_tile(id: BlockId, axis: usize, sign: i32) -> Option<u16> {
+    if (axis, sign) != (2, -1) { return None; }
+    match id {
+        FURNACE => Some(crate::texture::TILE_FURNACE),
+        SMOKER => Some(crate::texture::TILE_SMOKER_FRONT),
+        _ => None,
+    }
+}
 /// Placa funcional fabricada; nunca confundir com o gatilho legado 209.
 pub const STONE_PLATE_OFF: BlockId = BlockId(491);
 pub const STONE_PLATE_ON: BlockId = BlockId(492);
@@ -1963,7 +1974,7 @@ impl BlockRegistry {
         .tool(ToolKind::Axe, 0)
         .drop_self(CRAFTING_TABLE));
         add(Def {
-            tiles: [tex::TILE_FURNACE_TOP, tex::TILE_FURNACE, tex::TILE_FURNACE_TOP],
+            tiles: [tex::TILE_FURNACE_TOP, tex::TILE_FURNACE_SIDE, tex::TILE_FURNACE_TOP],
             ..base("fornalha", [0.42, 0.42, 0.45], tex::TILE_FURNACE)
         }
         .hardness(3.5)
@@ -2870,7 +2881,7 @@ impl BlockRegistry {
         }
 
         add(Def {
-            tiles: [tex::TILE_SMOKER_TOP, tex::TILE_SMOKER_SIDE, tex::TILE_SMOKER_TOP],
+            tiles: [tex::TILE_SMOKER_TOP, tex::TILE_SMOKER_SIDE, tex::TILE_SMOKER_BOTTOM],
             ..base("defumador", [0.42, 0.36, 0.31], tex::TILE_SMOKER_SIDE)
         }
         .hardness(3.5)

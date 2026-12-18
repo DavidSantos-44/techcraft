@@ -117,3 +117,21 @@ fn drop_de_laje_sem_modelo_preserva_meia_altura_e_recorte_da_lateral() {
     assert!(out[..12].iter().all(|v|v.tile==u32::from(TILE_SMOOTH_STONE)));
     assert!(out[12..].iter().all(|v|v.tile==u32::from(TILE_SMOOTH_STONE_SLAB_SIDE) && v.uv[1]>=0.5));
 }
+
+#[test]
+fn drops_de_aparelhos_apagados_preservam_frente_e_laterais() {
+    use crate::{item::{ITEM_FURNACE,ITEM_SMOKER},texture::*};
+    let items=crate::item::ItemRegistry::new();
+    let blocks=crate::block::BlockRegistry::new();
+    for (item,tiles) in [
+        (ITEM_FURNACE,[TILE_FURNACE_TOP,TILE_FURNACE_TOP,TILE_FURNACE,TILE_FURNACE_SIDE]),
+        (ITEM_SMOKER,[TILE_SMOKER_TOP,TILE_SMOKER_BOTTOM,TILE_SMOKER_FRONT,TILE_SMOKER_SIDE]),
+    ] {
+        let mut out=Vec::new();
+        push_dropped_item(&mut out,items.get(item),&blocks,None,Vec3::ZERO,1.2,[1.,0.]);
+        assert_eq!(out.len(),36);
+        for (face,vertices) in out.chunks_exact(6).enumerate(){
+            assert!(vertices.iter().all(|v|v.tile==u32::from(tiles[face.min(3)])));
+        }
+    }
+}

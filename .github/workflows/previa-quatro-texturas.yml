@@ -62,7 +62,8 @@ jobs:
           if ($hash -cne (Get-FileHash -LiteralPath $src -Algorithm SHA256).Hash) { throw 'Binario diferiu.' }
           'off' | Set-Content -Encoding ascii (Join-Path $out 'atualizador.txt')
           @('Abra Jogar-quatro-texturas.cmd e escolha QA Texturas no Mundo.',
-            'Compare os blocos colocados e os drops em frente. Pressione E para ver os mesmos sete itens na mochila.',
+            'Olhe a frente e os lados da fornalha e do defumador apagados, e a lateral da laje de pedra lisa.',
+            'Compare os blocos colocados e os drops em frente. Pressione E para ver os mesmos oito itens na mochila.',
             'Se quiser conferir o catalogo, abra QA Texturas no Criativo e procure os mesmos blocos.',
             'Usa apenas os recursos da instalacao local do Minecraft Java. Nao baixa nem distribui texturas.',
             'Mundos isolados, saves pessoais intocados, atualizador desligado.') |

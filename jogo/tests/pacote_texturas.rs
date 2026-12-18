@@ -976,17 +976,17 @@ fn faces_estendidas_alteram_so_os_proprios_slots() {
     let pack=load_from_path(&dir).unwrap();
     let previous=generate_atlas();
     let mut atlas=previous.clone();
-    assert_eq!(apply_pack_to_atlas(&pack,&mut atlas),2);
+    assert_eq!(apply_pack_to_atlas(&pack,&mut atlas),4);
     let size=(TILE_SIZE*TILE_SIZE*4) as usize;
     let mut changed=0;
     for (i,(now,old)) in atlas.chunks_exact(size).zip(previous.chunks_exact(size)).enumerate() {
         match i as u16 {
-            tex::TILE_SMOKER_SIDE => { assert!(now.chunks_exact(4).all(|p|p==colors[0])); changed+=1; }
-            tex::TILE_SMOKER_TOP => { assert!(now.chunks_exact(4).all(|p|p==colors[1])); changed+=1; }
+            tex::TILE_SMOKER_SIDE | tex::TILE_SMOKER_FRONT => { assert!(now.chunks_exact(4).all(|p|p==colors[0])); changed+=1; }
+            tex::TILE_SMOKER_TOP | tex::TILE_SMOKER_BOTTOM => { assert!(now.chunks_exact(4).all(|p|p==colors[1])); changed+=1; }
             _ => assert_eq!(now,old,"reserva ou camada não relacionada alterada em {i}"),
         }
     }
-    assert_eq!(changed,2);
+    assert_eq!(changed,4);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -2014,6 +2014,31 @@ fn laje_de_pedra_importa_lateral_exata_sem_mudar_topo_nem_barra_rapida() {
         let sprite = sprite.unwrap();
         assert!(sprite.rects.iter().any(|r|r.color[0] > r.color[2].saturating_add(40)));
         assert!(sprite.rects.iter().any(|r|r.color[2] > r.color[0].saturating_add(40)));
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn defumador_com_texturas_locais_sem_json_tem_frente_e_fundo_distintos() {
+    let root=temp_dir("defumador-faces");
+    let dir=root.join("assets/minecraft/textures/block");
+    std::fs::create_dir_all(&dir).unwrap();
+    let colors=[[241,27,14,255],[15,21,239,255],[22,235,19,255],[229,226,15,255]];
+    for (name,color) in ["smoker_front","smoker_side","smoker_top","smoker_bottom"].into_iter().zip(colors) {
+        std::fs::write(dir.join(format!("{name}.png")),solid_png(16,16,color)).unwrap();
+    }
+    let pack=load_from_path(&root).unwrap();
+    let mut atlas=generate_atlas();
+    apply_pack_to_atlas(&pack,&mut atlas);
+    let stride=(TILE_SIZE*TILE_SIZE*4) as usize;
+    for (tile,color) in [tex::TILE_SMOKER_FRONT,tex::TILE_SMOKER_SIDE,tex::TILE_SMOKER_TOP,tex::TILE_SMOKER_BOTTOM].into_iter().zip(colors) {
+        let start=usize::from(tile)*stride;
+        assert!(atlas[start..start+stride].chunks_exact(4).all(|p|p==color));
+    }
+    for icon in [pack.inventory_model_sprite("defumador"),pack.creative_model_sprite("defumador")] {
+        let icon=icon.unwrap();
+        assert!(icon.rects.iter().any(|r|r.color[0]>130 && r.color[1]<55 && r.color[2]<55));
+        assert!(icon.rects.iter().any(|r|r.color[2]>130 && r.color[0]<55 && r.color[1]<55));
     }
     std::fs::remove_dir_all(root).unwrap();
 }

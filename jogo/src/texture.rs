@@ -434,7 +434,9 @@ pub const WATER_FLOW_REPEAT_FLAG: u32 = 1 << 21;
 pub const TILE_ENDER_CHEST_SHEET: u16 = TILE_WATER_FLOW_BASE + WATER_ANIM_FRAMES;
 // Nova camada no fim: nenhum índice antigo, inclusive água e mobs, muda.
 pub const TILE_SMOOTH_STONE_SLAB_SIDE: u16 = TILE_ENDER_CHEST_SHEET + 1;
-pub const ATLAS_LAYERS: u32 = TILE_SMOOTH_STONE_SLAB_SIDE as u32 + 1;
+pub const TILE_SMOKER_FRONT: u16 = TILE_SMOOTH_STONE_SLAB_SIDE + 1;
+pub const TILE_SMOKER_BOTTOM: u16 = TILE_SMOKER_FRONT + 1;
+pub const ATLAS_LAYERS: u32 = TILE_SMOKER_BOTTOM as u32 + 1;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -3946,8 +3948,17 @@ fn dither_rgb555(c: [f32; 3], x: i32, y: i32) -> [f32; 3] {
 }
 
 pub(crate) fn inventory_procedural_tile(tile: u16) -> Option<crate::texpack::Image> {
-    // Não fingir que uma folha/partícula anexada ao atlas é um tile base.
-    if u32::from(tile) >= TILE_BASE_COUNT { return None; }
+    // Os materiais anexados usam os mesmos fallbacks do atlas.
+    let tile = match tile {
+        TILE_SMOOTH_STONE_SLAB_SIDE => TILE_SMOOTH_STONE,
+        TILE_SMOKER_FRONT => TILE_SMOKER_SIDE,
+        TILE_SMOKER_BOTTOM => TILE_SMOKER_TOP,
+        _ => tile,
+    };
+    // Não fingir que uma folha/partícula anexada é um material de bloco.
+    if u32::from(tile) >= TILE_BASE_COUNT && !(TILE_DARK_OAK_LOG_TOP..=TILE_SMOKER_TOP).contains(&tile) {
+        return None;
+    }
     let mut rgba = Vec::with_capacity((TILE_SIZE*TILE_SIZE*4) as usize);
     let design: Vec<_> = (0..32).flat_map(|y| (0..32).map(move |x| pixel32(tile,tile,x,y))).collect();
     for y in 0..TILE_SIZE {
@@ -4325,6 +4336,10 @@ pub fn generate_atlas() -> Vec<u8> {
     let tile_bytes = (TILE_SIZE * TILE_SIZE * 4) as usize;
     let side_fallback = TILE_SMOOTH_STONE as usize * tile_bytes;
     out.extend_from_within(side_fallback..side_fallback + tile_bytes);
+    for tile in [TILE_SMOKER_SIDE, TILE_SMOKER_TOP] {
+        let begin = usize::from(tile) * tile_bytes;
+        out.extend_from_within(begin..begin + tile_bytes);
+    }
     debug_assert_eq!(out.len(), (ATLAS_LAYERS * TILE_SIZE * TILE_SIZE * 4) as usize);
     out
 }

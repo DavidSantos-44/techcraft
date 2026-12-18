@@ -395,7 +395,7 @@ fn fallback_inteiro_sem_equivalente() {
     // Baú/cama estão no fallback conhecido (entidade no vanilla).
     assert!(known_fallbacks().iter().any(|(id, _)| *id == CHEST));
     // Mapa tem cobertura ampla e determinística.
-    assert_eq!(block_mappings().len(), 160); // Inclui 16 poses energizadas da porta.
+    assert_eq!(block_mappings().len(), 161); // Inclui 16 poses energizadas da porta e o defumador.
 }
 
 #[test]
@@ -552,6 +552,47 @@ fn laje_de_pedra_tem_lateral_propria_no_modelo_e_no_chao_sem_modelo() {
         for v in mesh.vertices {
             let expected=if sides(v.normal) {TILE_SMOOTH_STONE_SLAB_SIDE} else {TILE_SMOOTH_STONE};
             assert_eq!(v.tile,u32::from(expected));
+        }
+    }
+}
+
+#[test]
+fn aparelhos_apagados_mesmo_material_por_face_com_e_sem_modelo() {
+    use jogo_voxel::{block::{AIR,SMOKER},texture::*};
+    let registry = BlockRegistry::new();
+    let mut models = fixture_models();
+    let mut states = HashMap::new();
+    for (name, bottom) in [("furnace","furnace_top"), ("smoker","smoker_bottom")] {
+        models.insert(format!("block/test_{name}"),json(&format!(r##"{{
+            "parent":"block/cube","textures":{{
+                "north":"block/{name}_front","south":"block/{name}_side",
+                "east":"block/{name}_side","west":"block/{name}_side",
+                "up":"block/{name}_top","down":"block/{bottom}"
+            }}
+        }}"##)));
+        states.insert(name.into(),json(&format!(r#"{{"variants":{{
+            "facing=north,lit=false":{{"model":"block/test_{name}"}}
+        }}}}"#)));
+    }
+    let bake = bake_models(&states,&models,registry.len());
+    for (id,top,bottom,front,side) in [
+        (FURNACE,TILE_FURNACE_TOP,TILE_FURNACE_TOP,TILE_FURNACE,TILE_FURNACE_SIDE),
+        (SMOKER,TILE_SMOKER_TOP,TILE_SMOKER_BOTTOM,TILE_SMOKER_FRONT,TILE_SMOKER_SIDE),
+    ] {
+        assert_eq!(bake.quads(id).unwrap().len(),6);
+        let mut chunk = Chunk::new(ChunkPos::new(0,0));
+        chunk.set(3,55,3,id);
+        for model in [None,Some(&bake)] {
+            let mesh=mesh_chunk_with_models(&chunk,&registry,|_|AIR,|_|(15,0),model);
+            assert_eq!(mesh.vertices.len(),24);
+            let mut counts = [0;4];
+            for v in mesh.vertices {
+                let (tile,i) = if v.normal[1]>0.5 {(top,0)} else if v.normal[1]< -0.5 {(bottom,1)}
+                    else if v.normal[2]< -0.5 {(front,2)} else {(side,3)};
+                assert_eq!(v.tile,u32::from(tile));
+                counts[i]+=1;
+            }
+            assert_eq!(counts,[4,4,4,12]);
         }
     }
 }
