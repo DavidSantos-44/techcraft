@@ -13,7 +13,7 @@ use crate::{
 
 /// ID reservado para a interface futura; nenhuma caixa aparece no
 /// inventário antes de todos os portadores suportarem o componente.
-pub const SHULKER_BOX_ITEM: ItemId = ItemId(661);
+pub const SHULKER_BOX_ITEM: ItemId = crate::item::ITEM_SHULKER_BOX;
 pub const MAX_BOXES: usize = 8192;
 pub type BoxId = std::num::NonZeroU32;
 
@@ -87,6 +87,57 @@ impl ShulkerBoxes {
         Ok(id)
     }
 
+    /// Núcleo da receita vertical casco/baú/casco. A casca só pode
+    /// retirar o resultado quando o cursor/inventário puder recebê-lo.
+    pub fn craft_packed(&mut self, inputs: &mut [Option<ItemStack>;3], items: &ItemRegistry)
+        -> Result<ItemStack,BoxError>
+    {
+        use crate::item::{ITEM_CHEST,ITEM_SHULKER_SHELL};
+        if inputs.iter().zip([ITEM_SHULKER_SHELL,ITEM_CHEST,ITEM_SHULKER_SHELL])
+            .any(|(slot,id)| !slot.is_some_and(|s|s.item==id && valid_contents(s,items)))
+        { return Err(BoxError::Invalid); }
+        let id = self.create_packed()?;
+        for slot in inputs {
+            let mut stack = slot.take().expect("receita conferida");
+            stack.count -= 1;
+            if stack.count>0 { *slot=Some(stack); }
+        }
+        Ok(Self::carrier(id,items))
+    }
+
+    fn carrier(id: BoxId, items: &ItemRegistry) -> ItemStack {
+        ItemStack {shulker_box:Some(id),..ItemStack::new(items,SHULKER_BOX_ITEM,1)}
+    }
+
+    /// Variante sem interface, para o perfil QA. Checa o voxel antes
+    /// de consumir o item; não cria nem ativa um chunk para colocação.
+    pub fn place_from_slot(&mut self, world: &mut crate::world::World, pos: IVec3,
+        slot: &mut Option<ItemStack>, items: &ItemRegistry) -> Result<BoxId,BoxError>
+    {
+        let stack = slot.ok_or(BoxError::Invalid)?;
+        let id = stack.shulker_box.ok_or(BoxError::Invalid)?;
+        // O perfil ainda não representa nome no bloco de destino.
+        if stack.item!=SHULKER_BOX_ITEM || stack.name.is_some() || !persistable_stack(stack,items) {
+            return Err(BoxError::Invalid);
+        }
+        if !world.is_resident(pos) || world.get_block(pos)!=crate::block::AIR { return Err(BoxError::Occupied); }
+        self.place(id,BoxAnchor {dimension:world.dimension,pos})?;
+        world.set_block(pos,crate::block::SHULKER_BOX_QA);
+        *slot = None;
+        Ok(id)
+    }
+
+    /// Retira a caixa inteira. O chamador deve conservar o drop ou mover
+    /// a pilha para um slot, nunca descartar seus 27 itens silenciosamente.
+    pub fn break_into_drop(&mut self, world: &mut crate::world::World, pos: IVec3, items: &ItemRegistry)
+        -> Result<crate::drops::DroppedItem,BoxError>
+    {
+        if world.get_block(pos)!=crate::block::SHULKER_BOX_QA { return Err(BoxError::WrongOwner); }
+        let id = self.pack(BoxAnchor {dimension:world.dimension,pos})?;
+        world.set_block(pos,crate::block::AIR);
+        Ok(crate::drops::DroppedItem::from_block(Self::carrier(id,items),pos))
+    }
+
     pub fn contents(&self, id: BoxId) -> Option<&ChestState> {
         self.records.get(&id).map(|row| &row.chest)
     }
@@ -142,5 +193,5 @@ impl ShulkerBoxes {
 }
 
 pub(crate) fn valid_contents(stack: ItemStack, items: &ItemRegistry) -> bool {
-    stack.item != SHULKER_BOX_ITEM && persistable_stack(stack,items)
+    stack.item != SHULKER_BOX_ITEM && stack.shulker_box.is_none() && persistable_stack(stack,items)
 }

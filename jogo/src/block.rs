@@ -427,6 +427,7 @@ pub const PURPUR_STAIRS: BlockId = BlockId(518);
 pub const END_ROD: BlockId = BlockId(558);
 // 558..563: seis direções (norte/sul/leste/oeste/cima/baixo).
 pub const MAGENTA_GLASS: BlockId = BlockId(564);
+pub const SHULKER_BOX_QA: BlockId = BlockId(565);
 
 pub fn door_powered(id: BlockId) -> bool {
     (POWERED_DOOR_FIRST.0..=POWERED_DOOR_LAST.0).contains(&id.0)
@@ -2874,7 +2875,9 @@ impl BlockRegistry {
         add(Def {
             alpha: 0.70, ..custom("vidro magenta", [0.70, 0.24, 0.61], tex::TILE_MAGENTA_GLASS, true)
         }.hardness(0.3));
-        debug_assert_eq!(r.defs.len(), MAGENTA_GLASS.0 as usize + 1);
+        add(custom("caixa de shulker", [0.62, 0.43, 0.64], tex::TILE_SHULKER_SHELL, true)
+            .hardness(2.0).tool(ToolKind::Pickaxe, 0));
+        debug_assert_eq!(r.defs.len(), SHULKER_BOX_QA.0 as usize + 1);
         r
     }
 

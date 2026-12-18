@@ -44,10 +44,13 @@ pub fn encode(boxes: &ShulkerBoxes, claims: impl IntoIterator<Item=(BoxId,BoxOwn
 pub fn decode(bytes: &[u8], claims: impl IntoIterator<Item=(BoxId,BoxOwner)>, items: &ItemRegistry)
     -> Result<ShulkerBoxes,SaveError>
 {
-    if bytes.is_empty() {
-        return if claims.into_iter().next().is_none() { Ok(ShulkerBoxes::default()) }
-            else { Err(SaveError::CorruptChunk) };
-    }
+    let boxes = decode_unbound(bytes,items)?;
+    if !boxes.validate_claims(claims) { return Err(SaveError::CorruptChunk); }
+    Ok(boxes)
+}
+
+pub(super) fn decode_unbound(bytes: &[u8], items: &ItemRegistry) -> Result<ShulkerBoxes,SaveError> {
+    if bytes.is_empty() { return Ok(ShulkerBoxes::default()); }
     if bytes.len() < HEADER + 4 { return Err(SaveError::Truncated); }
     if bytes.len() > HEADER + MAX_BOXES * MAX_RECORD + 4 { return Err(SaveError::CorruptChunk); }
     let (payload,tag) = bytes.split_at(bytes.len()-4);
@@ -88,9 +91,7 @@ pub fn decode(bytes: &[u8], claims: impl IntoIterator<Item=(BoxId,BoxOwner)>, it
         records.insert(id,BoxRecord {owner,chest});
     }
     if r.at != payload.len() { return Err(SaveError::CorruptChunk); }
-    let boxes = ShulkerBoxes::restore(next,records,items).map_err(|_|SaveError::CorruptChunk)?;
-    if !boxes.validate_claims(claims) { return Err(SaveError::CorruptChunk); }
-    Ok(boxes)
+    ShulkerBoxes::restore(next,records,items).map_err(|_|SaveError::CorruptChunk)
 }
 
 #[cfg(test)]

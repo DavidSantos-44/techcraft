@@ -3273,6 +3273,7 @@ pub const CREATIVE_PAGE_SIZE: usize = CREATIVE_COLS * CREATIVE_ROWS;
 pub fn creative_catalog(registry: &crate::item::ItemRegistry) -> Vec<crate::item::ItemId> {
     let mut catalog: Vec<crate::item::ItemId> = Vec::with_capacity(registry.len());
     for id in registry.ids() {
+        if id == crate::item::ITEM_SHULKER_BOX { continue; }
         if !catalog.contains(&id) {
             catalog.push(id);
         }

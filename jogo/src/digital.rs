@@ -115,7 +115,8 @@ pub fn cell_tier_for_item(item: ItemId) -> Option<u8> {
 
 /// Pilha simples pode entrar na rede? (Sem metadado para perder.)
 pub fn is_storable(stack: &ItemStack) -> bool {
-    stack.durability.is_none() && stack.enchants.is_empty() && stack.name.is_none()
+    stack.item != crate::item::ITEM_SHULKER_BOX && stack.shulker_box.is_none()
+        && stack.durability.is_none() && stack.enchants.is_empty() && stack.name.is_none()
 }
 
 /// Uma célula dentro de um drive: tier + conteúdo por item.
@@ -149,6 +150,7 @@ impl StorageCell {
     }
     /// Quanto deste item ainda cabe nesta célula (capacidade e tipos).
     pub fn room_for(&self, item: ItemId) -> u32 {
+        if item == crate::item::ITEM_SHULKER_BOX { return 0; }
         if !self.contents.contains_key(&item) && self.types_used() >= self.max_types() {
             return 0;
         }

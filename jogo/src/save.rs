@@ -140,6 +140,7 @@
 
 pub mod end_city_profile;
 pub mod shulker_box_archive;
+pub mod shulker_box_profile;
 
 use std::fmt;
 use std::path::Path;
@@ -2063,6 +2064,7 @@ impl<'a> Reader<'a> {
             durability: if durability_raw == 0xFFFF { None } else { Some(durability_raw) },
             enchants,
             name,
+            shulker_box: None,
         }))
     }
     fn amounts(&mut self) -> Result<Vec<(ItemId, u32)>, SaveError> {

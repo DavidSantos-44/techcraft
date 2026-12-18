@@ -380,6 +380,7 @@ pub const ITEM_IRON_HORSE_ARMOR: ItemId = ItemId(657);
 pub const ITEM_GOLDEN_HORSE_ARMOR: ItemId = ItemId(658);
 pub const ITEM_DIAMOND_HORSE_ARMOR: ItemId = ItemId(659);
 pub const ITEM_POPPED_CHORUS_FRUIT: ItemId = ItemId(660);
+pub const ITEM_SHULKER_BOX: ItemId = ItemId(661);
 pub const ITEM_COMPASS: ItemId = ItemId(626);
 pub const BOW_MAX_DURABILITY: u16 = 384;
 pub const SHIELD_MAX_DURABILITY: u16 = 336;
@@ -986,6 +987,7 @@ impl ItemRegistry {
             (ITEM_GOLDEN_HORSE_ARMOR, "armadura de ouro para cavalo", 1, [0.88, 0.69, 0.22], tex::TILE_GOLDEN_HORSE_ARMOR),
             (ITEM_DIAMOND_HORSE_ARMOR, "armadura de diamante para cavalo", 1, [0.33, 0.83, 0.81], tex::TILE_DIAMOND_HORSE_ARMOR),
             (ITEM_SHULKER_SHELL, "casco de shulker", 64, [0.65, 0.44, 0.68], tex::TILE_SHULKER_SHELL),
+            (ITEM_SHULKER_BOX, "caixa de shulker", 1, [0.62, 0.43, 0.64], tex::TILE_SHULKER_SHELL),
             (ITEM_ENDER_PEARL, "perola do vazio", 16, [0.08, 0.55, 0.50], tex::TILE_ENDER_PEARL),
             (ITEM_BLAZE_ROD, "vara de blaze", 64, [0.98, 0.72, 0.16], tex::TILE_BLAZE_ROD),
             (ITEM_POPPED_CHORUS_FRUIT, "fruta do coro estourada", 64, [0.81, 0.64, 0.76], tex::TILE_POPPED_CHORUS_FRUIT),
@@ -1436,17 +1438,20 @@ pub struct ItemStack {
     pub enchants: EnchantSet,
     /// Nome dado na bigorna, se houver.
     pub name: Option<ItemName>,
+    pub shulker_box: Option<crate::shulker_box::BoxId>,
 }
 
 impl ItemStack {
     pub fn new(registry: &ItemRegistry, item: ItemId, count: u8) -> Self {
         let durability = registry.get(item).and_then(ItemDef::max_durability);
-        Self { item, count, durability, enchants: EnchantSet::new(), name: None }
+        Self { item, count, durability, enchants: EnchantSet::new(), name: None, shulker_box: None }
     }
 
     /// Mesmos dados do item, sem comparar quantidade ou espaço disponível.
     fn stackable_with(&self, other: &Self) -> bool {
         self.item == other.item
+            && self.item != ITEM_SHULKER_BOX
+            && self.shulker_box.is_none() && other.shulker_box.is_none()
             && self.durability.is_none()
             && other.durability.is_none()
             && self.enchants == other.enchants
@@ -1470,6 +1475,8 @@ pub(crate) fn persistable_stack(stack: ItemStack, registry: &ItemRegistry) -> bo
             && def.max_durability().is_some_and(|max| d <= max),
     };
     (1..=def.max_stack).contains(&stack.count)
+        && (stack.shulker_box.is_none() || (stack.item == ITEM_SHULKER_BOX
+            && stack.count == 1 && stack.durability.is_none() && stack.enchants.is_empty()))
         && !stack.name.is_some_and(|name| name.is_empty())
         && durable
 }
@@ -1624,7 +1631,8 @@ impl Inventory {
             self.selected=i;
             return true;
         }
-        if found.is_none() && !creative { return false; }
+        if found.is_none() && (!creative || desired.item == ITEM_SHULKER_BOX
+            || desired.shulker_box.is_some()) { return false; }
         let current=self.selected.min(HOTBAR_SLOTS-1);
         let ordered=|| (0..HOTBAR_SLOTS).map(move |step|(current+step)%HOTBAR_SLOTS);
         let target=ordered().find(|i|self.slots[*i].is_none()).or_else(||
