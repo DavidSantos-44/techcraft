@@ -73,6 +73,8 @@ use crate::block::{BlockId, ToolKind};
 use crate::crafting::Recipe;
 use crate::furnace::SmeltRecipe;
 use crate::item::{ItemId, ItemRegistry};
+#[path = "recipe_discovery.rs"]
+pub mod recipe_discovery;
 use crate::mobs::MobKind;
 use crate::vanilla_loot::{ChestLootKind, LootBake, LootContext, LootTable};
 use crate::vanilla_model::ModelBake;
@@ -957,6 +959,9 @@ pub struct VanillaData {
     pub lang_keys_total: usize,
     /// Receitas shaped/shapeless convertidas (deduplicadas).
     pub recipes: Vec<Recipe>,
+    /// Regras de descoberta importadas uma vez, cada uma com chave estável.
+    /// O jogo ainda não aplica progresso no save.
+    pub recipe_discoveries: Vec<(String, recipe_discovery::RecipeDiscoveries)>,
     /// Fundições convertidas: entrada -> saída/XP.
     pub smelting: Vec<(ItemId, SmeltRecipe)>,
     pub campfire_cooking: Vec<(ItemId, crate::campfire::CookRecipe)>,
@@ -995,6 +1000,7 @@ impl VanillaData {
     pub fn is_empty(&self) -> bool {
         self.names_by_our.is_empty()
             && self.recipes.is_empty()
+            && self.recipe_discoveries.is_empty()
             && self.smelting.is_empty()
             && self.campfire_cooking.is_empty()
             && self.tags.by_key.is_empty()
@@ -1865,6 +1871,7 @@ const MAX_CENTRAL_DIR_BYTES: u64 = 64 * 1024 * 1024;
 struct RawPieces {
     lang: Option<Vec<u8>>,
     recipes: Vec<(String, Vec<u8>)>,
+    recipe_discoveries: Vec<(String, Vec<u8>)>,
     /// Chave `blocks/diamond_ore`, `entities/pig`, `chests/...`.
     loot: Vec<(String, Vec<u8>)>,
     /// Chave `block/mineable/pickaxe`, `item/planks`, ...
@@ -1879,6 +1886,7 @@ impl RawPieces {
     fn is_empty(&self) -> bool {
         self.lang.is_none()
             && self.recipes.is_empty()
+            && self.recipe_discoveries.is_empty()
             && self.loot.is_empty()
             && self.tags.is_empty()
             && self.blockstates.is_empty()
@@ -1994,6 +2002,15 @@ const LOOT_RELDIRS: &[&str] = &[
     "minecraft/loot_tables",
     "loot_table",
     "loot_tables",
+];
+
+const DISCOVERY_RELDIRS: &[&str] = &[
+    "data/minecraft/advancement/recipes",
+    "data/minecraft/advancements/recipes",
+    "minecraft/advancement/recipes",
+    "minecraft/advancements/recipes",
+    "advancement/recipes",
+    "advancements/recipes",
 ];
 
 const TAG_RELDIRS: &[&str] = &[
@@ -2215,6 +2232,7 @@ fn folder_pieces(path: &Path) -> RawPieces {
             }
         }
     }
+    pieces.recipe_discoveries = load_data_dir(&roots, DISCOVERY_RELDIRS);
     pieces.loot = load_data_dir(&roots, LOOT_RELDIRS);
     pieces.tags = load_data_dir(&roots, TAG_RELDIRS);
     let (blockstates, models) = read_model_pieces(|canonical| {
@@ -2246,6 +2264,7 @@ struct ZipEntryRef {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum DataKind {
     Recipe,
+    RecipeDiscovery,
     Loot,
     Tag,
 }
@@ -2296,6 +2315,8 @@ fn classify_zip_path(name: &str) -> Option<PieceKind> {
         let (kind, canonical) = match parts[i] {
             "recipe" => (DataKind::Recipe, true),
             "recipes" => (DataKind::Recipe, false),
+            "advancement" if parts.get(i+1)==Some(&"recipes") => (DataKind::RecipeDiscovery,true),
+            "advancements" if parts.get(i+1)==Some(&"recipes") => (DataKind::RecipeDiscovery,false),
             "loot_table" => (DataKind::Loot, true),
             "loot_tables" => (DataKind::Loot, false),
             "tags" => (DataKind::Tag, true),
@@ -2311,7 +2332,8 @@ fn classify_zip_path(name: &str) -> Option<PieceKind> {
         } else {
             continue;
         };
-        let stem = parts[i + 1..].join("/");
+        let start = i+1+usize::from(kind==DataKind::RecipeDiscovery);
+        let stem = parts[start..].join("/");
         let stem = stem.strip_suffix(".json").unwrap_or(&stem).to_string();
         return Some(PieceKind::Data(priority, kind, stem));
     }
@@ -2537,7 +2559,7 @@ fn zip_pieces(path: &Path) -> Result<RawPieces, String> {
     if let Some((_, entry)) = best_lang {
         pieces.lang = Some(extract_zip_entry(&mut file, &entry, MAX_LANG_BYTES)?);
     }
-    for data_kind in [DataKind::Recipe, DataKind::Loot, DataKind::Tag] {
+    for data_kind in [DataKind::Recipe, DataKind::RecipeDiscovery, DataKind::Loot, DataKind::Tag] {
         let mut stems: Vec<String> = data
             .keys()
             .filter(|(kind, _)| *kind == data_kind)
@@ -2559,6 +2581,7 @@ fn zip_pieces(path: &Path) -> Result<RawPieces, String> {
         }
         match data_kind {
             DataKind::Recipe => pieces.recipes = loaded,
+            DataKind::RecipeDiscovery => pieces.recipe_discoveries = loaded,
             DataKind::Loot => pieces.loot = loaded,
             DataKind::Tag => pieces.tags = loaded,
         }
@@ -2682,6 +2705,7 @@ pub fn load_from_paths(paths: &[PathBuf]) -> Option<VanillaData> {
     let started = std::time::Instant::now();
     let mut lang: Option<(String, Vec<u8>)> = None;
     let mut recipes: Option<(String, Vec<(String, Vec<u8>)>)> = None;
+    let mut recipe_discoveries: Option<(String, Vec<(String, Vec<u8>)>)> = None;
     let mut loot: Option<(String, Vec<(String, Vec<u8>)>)> = None;
     let mut tags: Option<(String, Vec<(String, Vec<u8>)>)> = None;
     let mut model_files: Option<(
@@ -2693,6 +2717,7 @@ pub fn load_from_paths(paths: &[PathBuf]) -> Option<VanillaData> {
     for path in paths {
         if lang.is_some()
             && recipes.is_some()
+            && recipe_discoveries.is_some()
             && loot.is_some()
             && tags.is_some()
             && model_files.is_some()
@@ -2717,6 +2742,9 @@ pub fn load_from_paths(paths: &[PathBuf]) -> Option<VanillaData> {
                 if recipes.is_none() && !pieces.recipes.is_empty() {
                     recipes = Some((label.clone(), pieces.recipes));
                 }
+                if recipe_discoveries.is_none() && !pieces.recipe_discoveries.is_empty() {
+                    recipe_discoveries = Some((label.clone(), pieces.recipe_discoveries));
+                }
                 if loot.is_none() && !pieces.loot.is_empty() {
                     loot = Some((label.clone(), pieces.loot));
                 }
@@ -2732,6 +2760,7 @@ pub fn load_from_paths(paths: &[PathBuf]) -> Option<VanillaData> {
     }
     if lang.is_none()
         && recipes.is_none()
+        && recipe_discoveries.is_none()
         && loot.is_none()
         && tags.is_none()
         && model_files.is_none()
@@ -2765,6 +2794,16 @@ pub fn load_from_paths(paths: &[PathBuf]) -> Option<VanillaData> {
     if let Some((label, files)) = recipes {
         bake_recipes(&mut data, &files, &resolver);
         source_parts.push(format!("receitas de {label}"));
+    }
+    if let Some((label, files)) = recipe_discoveries {
+        data.recipe_discoveries = files.into_iter().filter_map(|(name,bytes)| {
+            let key = format!("minecraft:recipes/{name}");
+            let rules=recipe_discovery::RecipeDiscoveries::from_local(&bytes,&data.tags,|id|resolver.item(id))?;
+            Some((key,rules))
+        }).collect();
+        if !data.recipe_discoveries.is_empty() {
+            source_parts.push(format!("descobertas de receitas de {label}"));
+        }
     }
     if let Some((label, files)) = loot {
         data.loot = crate::vanilla_loot::bake_loot(&files, &resolver);

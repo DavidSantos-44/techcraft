@@ -685,3 +685,23 @@ fn dados_do_windows_usam_jar_de_referencia_e_preservam_opcoes() {
     }
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn jar_de_descobertas_prioriza_pasta_canonica_e_ignora_outros_avancos() {
+    let dir=temp_dir("avancos-livro");
+    let jar=dir.join("client.jar");
+    let data=br#"{"criteria":{"madeira":{"trigger":"minecraft:inventory_changed",
+        "conditions":{"items":[{"items":["minecraft:oak_planks"]}]}}},
+        "requirements":[["madeira"]],"rewards":{"recipes":["minecraft:exemplo_teste"]}}"#;
+    let zip=build_zip(&[
+        ("wrap/data/minecraft/advancement/recipes/blocos/teste.json",data,false),
+        ("data/minecraft/advancements/recipes/blocos/teste.json",b"invalido",false),
+        ("data/minecraft/advancement/adventure/fora_do_livro.json",data,false),
+        ("data/outro/advancement/recipes/nao_e_minecraft.json",data,false),
+    ]);
+    std::fs::write(&jar,zip).unwrap();
+    let data=load_from_path(&jar).unwrap();
+    assert_eq!(data.recipe_discoveries.len(),1);
+    assert_eq!(data.recipe_discoveries[0].0,"minecraft:recipes/blocos/teste");
+    std::fs::remove_dir_all(dir).unwrap();
+}
