@@ -71,9 +71,10 @@ pub enum EntitySheet {
     Chicken,
     Skeleton,
     Creeper,
+    EnderChest,
 }
 
-pub const ENTITY_SHEET_COUNT: u32 = 28;
+pub const ENTITY_SHEET_COUNT: u32 = 29;
 
 impl EntitySheet {
     pub const ALL: [EntitySheet; ENTITY_SHEET_COUNT as usize] = [
@@ -105,6 +106,7 @@ impl EntitySheet {
         EntitySheet::Chicken,
         EntitySheet::Skeleton,
         EntitySheet::Creeper,
+        EntitySheet::EnderChest,
     ];
 
     /// Tamanho clássico da folha em px (UV normaliza por ele; pacote
@@ -125,7 +127,9 @@ impl EntitySheet {
 
     /// Camada do atlas onde a folha mora.
     pub fn layer(self) -> u16 {
-        if self == Self::Creeper {
+        if self == Self::EnderChest {
+            tex::TILE_ENDER_CHEST_SHEET
+        } else if self == Self::Creeper {
             tex::TILE_BONE_MEAL + 1
         } else {
             (tex::TILE_COUNT + self as u32) as u16 + u16::from(self == Self::Skeleton)
@@ -1386,6 +1390,18 @@ pub fn chest_parts() -> Vec<MobPart> {
     ]
 }
 
+/// Mesma estrutura de tampa, corpo e fecho, com folha própria.
+pub fn ender_chest_parts() -> Vec<MobPart> {
+    let mut parts = chest_parts();
+    for (i, p) in parts.iter_mut().enumerate() {
+        if let PartTex::Sheet { sheet, .. } = &mut p.tex {
+            *sheet = EntitySheet::EnderChest;
+        }
+        p.paint = if i == 2 { [172, 140, 77] } else { [38, 65, 65] };
+    }
+    parts
+}
+
 /// Modelo do mesmo baú com tampa e corpo estendidos até a costura.
 pub fn chest_parts_for_pose(half:crate::storage::ChestHalf)->Vec<MobPart> {
     use crate::storage::ChestHalf;
@@ -1730,6 +1746,7 @@ pub fn procedural_sheet(sheet: EntitySheet) -> Vec<u8> {
             v
         }
         EntitySheet::Chest => chest_parts(),
+        EntitySheet::EnderChest => ender_chest_parts(),
         EntitySheet::EndCrystal => crystal_parts(),
         EntitySheet::Dragon => dragon_parts(0.4),
         EntitySheet::WitherBoss | EntitySheet::WitherArmor | EntitySheet::WitherInvulnerable => {
@@ -1964,11 +1981,12 @@ pub fn procedural_sheet(sheet: EntitySheet) -> Vec<u8> {
                 }
             }
         }
-        EntitySheet::Chest => {
-            // Junção tampa/corpo e borda da tampa em madeira escura.
+        EntitySheet::Chest | EntitySheet::EnderChest => {
+            // Junção da tampa. A folha pessoal não herda a madeira do baú comum.
+            let color = if sheet == EntitySheet::EnderChest { [23, 44, 48] } else { C_CHEST_DARK };
             for x in 0..56 {
-                put(&mut canvas, x, 14, [C_CHEST_DARK[0], C_CHEST_DARK[1], C_CHEST_DARK[2], 255]);
-                put(&mut canvas, x, 33, [C_CHEST_DARK[0], C_CHEST_DARK[1], C_CHEST_DARK[2], 255]);
+                put(&mut canvas, x, 14, [color[0], color[1], color[2], 255]);
+                put(&mut canvas, x, 33, [color[0], color[1], color[2], 255]);
             }
         }
         EntitySheet::EndCrystal => {

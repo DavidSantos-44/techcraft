@@ -2414,6 +2414,7 @@ fn sheet_specs() -> Vec<(crate::mob_model::EntitySheet, &'static str, &'static [
         // de entidade, como no vanilla.
         (S::Bed, "entity/bed/red", &[]),
         (S::Chest, "entity/chest/normal", &[]),
+        (S::EnderChest, "entity/chest/ender", &[]),
         (S::EndCrystal, "entity/end_crystal/end_crystal", &[]),
     ]
 }
@@ -2815,8 +2816,7 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
             item_icons.insert("cama", head_top.scaled(16, 16));
         }
     }
-    report.items_mapped = ITEM_ICON_SPECS.len() + 1; // + baú composto
-    report.items_loaded = item_icons.len();
+    report.items_mapped = ITEM_ICON_SPECS.len() + 2; // baús compostos
 
     let mut hud = load_hud_sprites(&source, &mut report.warnings);
     if hud.inventory_panel.is_some() { hud.inventory_portrait = portrait::load(&source); }
@@ -2831,6 +2831,10 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
     report.inventory_models_loaded = inventory_models.len();
 
     let sheets = load_sheets(&source, &mut report.warnings);
+    if let Some(ender) = sheets.get(&crate::mob_model::EntitySheet::EnderChest) {
+        item_icons.insert("baú do Ender", chest_icon(ender));
+    }
+    report.items_loaded = item_icons.len();
     report.sheets_loaded = sheets.len();
     report.sheets_mapped = crate::mob_model::ENTITY_SHEET_COUNT as usize;
     // Avisos repetidos (mesmo arquivo p/ vários specs) viram um só.
@@ -2971,4 +2975,38 @@ fn terrain_ab_tile(tile: u16) -> bool {
         | tex::TILE_GRASS_TOP | tex::TILE_GRASS_SIDE | tex::TILE_GRAVEL
         | tex::TILE_LOG_SIDE | tex::TILE_LOG_TOP | tex::TILE_LEAVES | tex::TILE_WATER)
         || (tex::TILE_WATER_STILL_BASE..tex::TILE_WATER_FLOW_BASE + tex::WATER_ANIM_FRAMES).contains(&tile)
+}
+
+#[cfg(test)]
+mod ender_chest_art_tests {
+    use super::*;
+    use crate::mob_model::EntitySheet;
+
+    #[test]
+    fn folha_e_icone_do_ender_usam_recurso_local_sem_contaminar_o_bau_comum() {
+        let tmp = std::env::temp_dir().join(format!("techcraft-ender-skin-{}", std::process::id()));
+        let file = tmp.join(texture_rel("entity/chest/ender"));
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        // PNG sintético de 1 pixel, sem qualquer recurso do Minecraft.
+        std::fs::write(&file, [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 156, 99, 16, 141, 40, 253, 15, 0, 3, 74, 1, 226, 84, 156, 61, 133, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130]).unwrap();
+        let mut atlas = tex::generate_atlas();
+        let bytes = (tex::TILE_SIZE * tex::TILE_SIZE * 4) as usize;
+        let prev = EntitySheet::Chest.layer() as usize * bytes;
+        let ender = EntitySheet::EnderChest.layer() as usize * bytes;
+        assert_eq!(atlas.len(), ender + bytes);
+        let old_chest = atlas[prev..prev+bytes].to_vec();
+        assert_ne!(old_chest, atlas[ender..ender+bytes]);
+        for part in crate::mob_model::ender_chest_parts() {
+            assert!(crate::mob_model::part_faces(&part).into_iter()
+                .all(|face| face.tile == EntitySheet::EnderChest.layer()));
+        }
+        let pack = load_from_path(&tmp).unwrap();
+        assert!(pack.sheet(EntitySheet::Chest).is_none());
+        assert_eq!(pack.sheet(EntitySheet::EnderChest).unwrap().pixel(7,7),[21,88,117,255]);
+        assert_eq!(pack.item_icon("baú do Ender").unwrap().pixel(7,7),[21,88,117,255]);
+        apply_pack_to_atlas(&pack,&mut atlas);
+        assert_eq!(&atlas[prev..prev+bytes],old_chest);
+        assert_eq!(&atlas[ender..ender+4],&[21,88,117,255]);
+        std::fs::remove_dir_all(tmp).unwrap();
+    }
 }

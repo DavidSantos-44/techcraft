@@ -431,7 +431,8 @@ pub const TILE_WATER_STILL_BASE: u16 = TILE_SMOKER_TOP + 1;
 pub const TILE_WATER_FLOW_BASE: u16 = TILE_WATER_STILL_BASE + WATER_ANIM_FRAMES;
 pub const WATER_FLOW_FACE_FLAG: u32 = 1 << 20;
 pub const WATER_FLOW_REPEAT_FLAG: u32 = 1 << 21;
-pub const ATLAS_LAYERS: u32 = (TILE_WATER_FLOW_BASE + WATER_ANIM_FRAMES) as u32;
+pub const TILE_ENDER_CHEST_SHEET: u16 = TILE_WATER_FLOW_BASE + WATER_ANIM_FRAMES;
+pub const ATLAS_LAYERS: u32 = TILE_ENDER_CHEST_SHEET as u32 + 1;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -3991,8 +3992,8 @@ pub fn generate_atlas() -> Vec<u8> {
     // Folhas de entidade procedurais (layout clássico, desenho
     // nosso); o pacote externo sobrescreve em texpack::apply_to_atlas.
     for sheet in crate::mob_model::EntitySheet::ALL {
-        if sheet == crate::mob_model::EntitySheet::Creeper {
-            continue; // camada anexada depois dos sprites legados
+        if matches!(sheet, crate::mob_model::EntitySheet::Creeper | crate::mob_model::EntitySheet::EnderChest) {
+            continue; // camadas anexadas depois dos sprites legados
         }
         if sheet == crate::mob_model::EntitySheet::Skeleton {
             append_procedural_heart(&mut out);
@@ -4304,6 +4305,8 @@ pub fn generate_atlas() -> Vec<u8> {
             }
         }
     }
+    out.extend_from_slice(&crate::mob_model::procedural_sheet(crate::mob_model::EntitySheet::EnderChest));
+    debug_assert_eq!(out.len(), (ATLAS_LAYERS * TILE_SIZE * TILE_SIZE * 4) as usize);
     out
 }
 
