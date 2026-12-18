@@ -56,6 +56,30 @@ fn hash_seed(seed: u64, salt: u64, index: u64) -> u64 {
     splitmix(seed ^ salt.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ index.wrapping_mul(0xD1B5_4A32_D192_ED03))
 }
 
+/// Seleção triangular Java 1.21.1. Nunca confunde chunk ausente com ar.
+pub(crate) fn dragon_egg_destination(
+    world: &World, origin: IVec3, nonce: u64, active: impl Fn(ChunkPos) -> bool
+) -> Option<IVec3> {
+    if !world.is_resident(origin) || world.get_block(origin) != DRAGON_EGG {
+        return None;
+    }
+    let seed = hash_seed(world.seed, nonce, origin.x as u64)
+        ^ hash_seed(origin.y as u64, 0xD2A6, origin.z as u64);
+    (0..1_000).find_map(|attempt| {
+        let h = hash_seed(seed, 0x83E6_0043, attempt);
+        let delta = |shift: u32, mask: u64| ((h >> shift) & mask) as i32;
+        let p = IVec3::new(
+            origin.x.checked_add(delta(0,15)-delta(4,15))?,
+            origin.y.checked_add(delta(8,7)-delta(11,7))?,
+            origin.z.checked_add(delta(14,15)-delta(18,15))?,
+        );
+        (p.x.abs_diff(0) <= 29_999_983 && p.z.abs_diff(0) <= 29_999_983
+            && world.is_resident(p)
+            && active(ChunkPos::from_world(p.x,p.z))
+            && world.get_block(p) == AIR).then_some(p)
+    })
+}
+
 fn angle_for(seed: u64, salt: u64, index: u64) -> f32 {
     (hash_seed(seed, salt, index) % 6283) as f32 / 1000.0
 }

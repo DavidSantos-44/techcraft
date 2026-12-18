@@ -1953,6 +1953,8 @@ struct App {
     particle_step_timer: f32,
     prev_selected_slot: usize,
     mouse_left: bool,
+    egg_attack_locked: bool,
+    egg_teleport_nonce: u64,
     mouse_right: bool,
     bow_draw: crate::bow::BowDraw,
     eating: crate::eating::EatingUse,
@@ -2206,6 +2208,8 @@ impl App {
             particle_step_timer: 0.0,
             prev_selected_slot: 0,
             mouse_left: false,
+            egg_attack_locked: false,
+            egg_teleport_nonce: 0,
             mouse_right: false,
             bow_draw: crate::bow::BowDraw::default(),
             eating: crate::eating::EatingUse::default(),
@@ -3205,6 +3209,10 @@ impl App {
 
     fn refresh_piston_edits(&mut self) {
         let edits = self.redstone.piston_edits().to_vec();
+        for pos in self.redstone.take_piston_eggs() {
+            let item = ItemStack::new(&self.items, crate::item::ITEM_DRAGON_EGG, 1);
+            self.drops.push(DroppedItem::from_block(item,pos));
+        }
         for pos in edits {
             self.fluids.notify(pos);
             self.pop_unsupported(pos);
@@ -3442,10 +3450,29 @@ impl App {
         true
     }
 
+    fn teleport_dragon_egg(&mut self, origin: IVec3) {
+        self.egg_teleport_nonce = self.egg_teleport_nonce.wrapping_add(1);
+        let Some(to) = crate::endgame::dragon_egg_destination(
+            &self.world, origin, self.egg_teleport_nonce, |cp| self.streamer.is_active(cp)
+        ) else { return; };
+        self.world.set_block_quiet(to, crate::block::DRAGON_EGG);
+        self.world.set_block_quiet(origin, crate::block::AIR);
+        let edits = [origin,to];
+        self.fluids.notify_external_voxel_light(&mut self.world, &edits);
+        self.queue_affected_many(&edits);
+        for pos in edits {
+            self.redstone.notify(pos);
+            self.fluids.notify(pos);
+            self.pop_unsupported(pos);
+        }
+        self.viewmodel.trigger_swing();
+    }
+
     fn break_tick(&mut self, dt: f32) {
         self.break_cooldown = (self.break_cooldown - dt).max(0.0);
         self.attack_cooldown = (self.attack_cooldown - dt).max(0.0);
         if !self.mouse_left || !self.grabbed || self.ui_open {
+            self.egg_attack_locked = false;
             self.breaking.reset();
             return;
         }
@@ -3494,6 +3521,14 @@ impl App {
             self.breaking.reset();
             return;
         };
+        if hit.id == crate::block::DRAGON_EGG && self.survival.mode == GameMode::Survival {
+            self.breaking.reset();
+            if !self.egg_attack_locked {
+                self.egg_attack_locked = true;
+                self.teleport_dragon_egg(hit.block);
+            }
+            return;
+        }
         let def = *self.world.registry.get(hit.id);
         let held = self.held_stack();
         if !self.breaking.advance_haste(
@@ -3986,6 +4021,12 @@ impl App {
         // filtro, tirar celula); sem Control o clique abre
         // comercio/tela. Ver crate::keys.
         let sneaking = sneak_pressed(self.mod_keys());
+        if let Some(egg) = hit.filter(|h| h.id == crate::block::DRAGON_EGG) {
+            if !sneaking || (self.held_stack().is_none() && self.survival.offhand().is_none()) {
+                if initial_click { self.teleport_dragon_egg(egg.block); }
+                return;
+            }
+        }
         // Foguete de papel: só gasta planando com élitros (empurrão na
         // direção do olhar); fora do planar, avisa sem consumir.
         if initial_click && self.held_stack().map(|st| st.item) == Some(ITEM_FIREWORK_ROCKET) {
@@ -10810,7 +10851,10 @@ impl ApplicationHandler for App {
                         self.set_grab(true);
                     } else {
                         match button {
-                            MouseButton::Left => self.mouse_left = true,
+                            MouseButton::Left => {
+                                if !self.mouse_left { self.egg_attack_locked = false; }
+                                self.mouse_left = true;
+                            }
                             MouseButton::Middle => { self.pick_look_block(); }
                             MouseButton::Right => {
                                 self.mouse_right = true;
@@ -10825,6 +10869,7 @@ impl ApplicationHandler for App {
                 ElementState::Released => match button {
                     MouseButton::Left => {
                         self.mouse_left = false;
+                        self.egg_attack_locked = false;
                         self.breaking.reset();
                     }
                     MouseButton::Right => {
@@ -15159,5 +15204,116 @@ mod dot_ovo_dragao_queda_app {
         assert_eq!(app.world.get_block(pedestal + IVec3::new(0,1,0)), AIR);
         assert!(app.falling.active().is_empty() && app.drops.is_empty());
         assert!(app.falling.saved_records(&app.world).unwrap().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod dot_ovo_dragao_interacao_app {
+    use super::*;
+    use crate::block::{DRAGON_EGG,STONE,LEVER_ON,piston_block,piston_info};
+    use crate::item::ITEM_DRAGON_EGG;
+    const EGG: IVec3 = IVec3::new(8, 212, 8);
+
+    fn fixture(closed: bool, mode: GameMode) -> App {
+        let mut app = App::build(AudioEngine::silent_for_test);
+        app.world = World::new(77);
+        app.streamer.prime(&mut app.world, ChunkPos::new(0,0), 0);
+        for x in 0..16 {
+            for z in 0..16 {
+                for y in 205..=219 {
+                    let sight = x == 8 && (211..=213).contains(&y) && (9..=11).contains(&z);
+                    if closed && !sight { app.world.set_block_quiet(IVec3::new(x,y,z), STONE); }
+                }
+            }
+        }
+        app.world.set_block_quiet(EGG, DRAGON_EGG);
+        app.player = Player::new(Vec3::new(8.5,211.0,11.3));
+        app.grabbed = true;
+        app.ui_open = false;
+        app.survival.mode = mode;
+        app.survival.inventory.slots.fill(None);
+        app
+    }
+
+    fn eggs(app: &App) -> Vec<IVec3> {
+        let mut v = Vec::new();
+        for x in 0..16 {
+            for z in 0..16 {
+                for y in 205..=219 {
+                    let p = IVec3::new(x,y,z);
+                    if app.world.get_block(p) == DRAGON_EGG { v.push(p); }
+                }
+            }
+        }
+        v
+    }
+
+    #[test]
+    fn ovo_dragao_botoes_movem_uma_vez_sem_drop_e_sem_criar_chunk() {
+        for (mode,left) in [(GameMode::Survival,true),(GameMode::Survival,false),
+                            (GameMode::Creative,false)] {
+            let mut app = fixture(false,mode);
+            let chunks = app.world.chunk_count();
+            assert!(raycast_selection(&app.world,app.player.eye(),app.player.look_dir(),6.)
+                .is_some_and(|hit| hit.block == EGG));
+            if left {
+                app.mouse_left = true;
+                app.break_tick(0.05);
+            } else {
+                app.use_right(true);
+            }
+            let placed = eggs(&app);
+            assert_eq!(placed.len(),1);
+            assert_ne!(placed[0], EGG);
+            assert!(app.drops.is_empty());
+            assert_eq!(app.world.chunk_count(), chunks);
+            assert_eq!(app.egg_teleport_nonce,1);
+            app.player = Player::new(Vec3::new(
+                placed[0].x as f32+0.5, placed[0].y as f32-1., placed[0].z as f32+2.5));
+            if left { app.break_tick(0.05); } else { app.use_right(false); }
+            assert_eq!(app.egg_teleport_nonce,1);
+            assert_eq!(eggs(&app),placed);
+        }
+    }
+
+    #[test]
+    fn ovo_dragao_sem_destino_nao_mina_em_sobrevivencia_e_criativo_quebra_sem_drop() {
+        let mut app = fixture(true,GameMode::Survival);
+        // A única abertura é a visão: bloqueada para teleporte ao
+        // marcar o chunk como não ativo na seleção unitária isolada.
+        assert!(crate::endgame::dragon_egg_destination(&app.world,EGG,1,|_|false).is_none());
+        // Mantém a mira acessível, mas nega a região para destinos.
+        app.streamer = ChunkStreamer::new(app.streamer.config());
+        assert!(!app.streamer.is_active(ChunkPos::new(0,0)));
+        app.mouse_left = true;
+        for _ in 0..20 { app.break_tick(0.05); }
+        assert_eq!(eggs(&app),[EGG]);
+        assert_eq!(app.egg_teleport_nonce,1);
+        assert!(app.drops.is_empty());
+        app.survival.mode = GameMode::Creative;
+        app.break_tick(0.05);
+        assert!(eggs(&app).is_empty());
+        assert!(app.drops.is_empty());
+    }
+
+    #[test]
+    fn ovo_dragao_pistao_empurra_fileira_e_solta_um_item_uma_vez() {
+        let mut app = fixture(false,GameMode::Survival);
+        let base = EGG + IVec3::new(-2,0,0);
+        let front = EGG + IVec3::new(-1,0,0);
+        let lever = base + IVec3::new(0,0,1);
+        app.world.set_block_quiet(base,piston_block(0,2));
+        app.world.set_block_quiet(front,STONE);
+        app.world.set_block_quiet(lever,LEVER_ON);
+        app.redstone.notify(base);
+        app.redstone.tick(&mut app.world,0.05);
+        app.refresh_piston_edits();
+        app.refresh_piston_edits();
+        assert_eq!(piston_info(app.world.get_block(base)),Some((1,2)));
+        assert_eq!(piston_info(app.world.get_block(front)),Some((2,2)));
+        assert_eq!(app.world.get_block(EGG),STONE);
+        assert!(eggs(&app).is_empty());
+        assert_eq!(app.drops.len(),1);
+        assert_eq!(app.drops[0].stack,ItemStack::new(&app.items,ITEM_DRAGON_EGG,1));
     }
 }
