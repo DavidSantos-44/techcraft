@@ -69,6 +69,15 @@ fn make_new(root:&Path) -> Result<(),Box<dyn std::error::Error>> {
     let mut tech=TechState::new();
     tech.ensure_kinetic(inlet);
     tech.ensure_kinetic(outlet);
+    // Funil sem outro recipiente: o jogador pode trocar as cinco
+    // pilhas e confirmar persistência sem a automação mover o alvo.
+    let display=cell(-4,0,2);
+    world.set_block_quiet(display,HOPPER);
+    let demo=tech.kinetic.ensure_node(display);
+    let distinct=[ITEM_DIAMOND,ITEM_COBBLESTONE,ITEM_CHEST,ITEM_SHULKER_SHELL,ITEM_IRON_PICKAXE]
+        .map(|item|Some(ItemStack::new(&items,item,1)));
+    demo.hopper_buffer=distinct[0];
+    demo.hopper_extra_qa=Some(Box::new([distinct[1],distinct[2],distinct[3],distinct[4]]));
     world.relight_area(ChunkPos::new(0,0));
     let feet=Vec3::new(0.5,210.,4.5);
     let mut survival=SurvivalState::new();
@@ -82,7 +91,8 @@ fn make_new(root:&Path) -> Result<(),Box<dyn std::error::Error>> {
         enchanting:&HashMap::new(),anvils:&HashMap::new(),tech:Some(&tech),village:None,
         endgame:None,structures:None,brewing:None,wither:None,beacons:None};
     let inner=save::game_to_bytes_dimensions(SEED,&world,Some(&player),&extras,&[]);
-    let bytes=shulker_box_profile::seal(&inner,&boxes,&[],&items)?;
+    let hoppers=shulker_box_profile::collect_hopper_extensions([(&world,&tech)])?;
+    let bytes=shulker_box_profile::seal_with_hoppers(&inner,&boxes,&[],&hoppers,&items)?;
     std::fs::write(&entry.save_path,bytes)?;
     let (opened,game)=shulker_box_profile::QaSession::open(root,&entry.save_path,&items)?;
     assert_eq!(game.world.get_block(placed),jogo_voxel::block::SHULKER_BOX_QA);
@@ -91,6 +101,7 @@ fn make_new(root:&Path) -> Result<(),Box<dyn std::error::Error>> {
     assert_eq!(game.world.get_block(toggle),LEVER_ON);
     assert_eq!(game.world.get_block(lamp),REDSTONE_LAMP_OFF);
     assert_eq!(game.chests[&source].slots[0].unwrap().count,3);
+    assert_eq!(game.tech.kinetic.nodes[&display].hopper_slots_qa(),distinct);
     Ok(())
 }
 

@@ -5,7 +5,7 @@ impl App {
     pub(super) fn tick_scoped_redstone(&mut self,dt:f32) -> Vec<IVec3> {
         let active=|p|self.streamer.is_active(p);
         let scoped=self.shulker_session.as_ref().map(|s|crate::redstone::BoxComparator {
-            boxes:&s.boxes,active:&active,
+            boxes:&s.boxes,kinetic:Some(&self.tech.kinetic),active:&active,
         });
         self.redstone.tick_with_shulker_boxes(&mut self.world,dt,&self.furnaces,&self.chests,&self.items,scoped)
     }

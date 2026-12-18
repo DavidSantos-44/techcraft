@@ -89,6 +89,7 @@ use crate::storage::ChestState;
 #[derive(Clone,Copy)]
 pub(crate) struct BoxComparator<'a> {
     pub boxes: &'a crate::shulker_box::ShulkerBoxes,
+    pub kinetic: Option<&'a crate::kinetic::KineticState>,
     pub active: &'a dyn Fn(ChunkPos)->bool,
 }
 
@@ -138,6 +139,18 @@ fn comparator_target(world:&World,pos:IVec3,state:ComparatorState,ctx:Comparator
             let contents=shulker.boxes.contents(box_id)?;
             let weight=contents.slots.iter().flatten().map(|&s|crate::item::analog_stack_weight(s,c.items)).sum();
             Some(crate::item::inventory_analog_signal(weight,crate::storage::CHEST_SLOTS as u32))
+        }).unwrap_or(0)
+    } else if id==crate::block::HOPPER && ctx.is_some_and(|c|c.shulker.is_some()) {
+        ctx.and_then(|c| {
+            let qa=c.shulker?;
+            let from=ChunkPos::from_world(rear.x,rear.z);
+            let to=ChunkPos::from_world(pos.x,pos.z);
+            if !(qa.active)(from) || !(qa.active)(to) || !world.is_resident(rear) {
+                return None;
+            }
+            let slots=qa.kinetic?.nodes.get(&rear)?.hopper_slots_qa();
+            let weight=slots.iter().flatten().map(|&s|crate::item::analog_stack_weight(s,c.items)).sum();
+            Some(crate::item::inventory_analog_signal(weight,5))
         }).unwrap_or(0)
     } else if crate::furnace::FurnaceKind::from_block(id).is_some() {
         ctx.and_then(|c| c.furnaces.get(&rear).map(|f| f.analog_signal(c.items))).unwrap_or(0)
@@ -1176,7 +1189,7 @@ mod box_comparator_tests {
         let mut r=Redstone::new();
         let stock=HashMap::new();
         let furnaces=HashMap::new();
-        let scope=|is_active|Some(BoxComparator {boxes:&boxes,active:is_active});
+        let scope=|is_active|Some(BoxComparator {boxes:&boxes,kinetic:None,active:is_active});
         assert!(r.cycle_comparator_with_boxes(&mut world,cmp,&furnaces,&stock,&items,scope(&|_|true)));
         assert_eq!(comparator_state(world.get_block(cmp)).unwrap().output,3);
         assert!(r.cycle_comparator_with_boxes(&mut world,cmp,&furnaces,&stock,&items,scope(&|_|true)));
@@ -1192,7 +1205,7 @@ mod box_comparator_tests {
         r.revalidate_powered_rails(&world,ChunkPos::from_world(rear.x,rear.z));
         for _ in 0..6 {
             r.tick_with_shulker_boxes(&mut world,0.1,&furnaces,&stock,&items,
-                Some(BoxComparator {boxes:&boxes,active:&|_|true}));
+                Some(BoxComparator {boxes:&boxes,kinetic:None,active:&|_|true}));
         }
         assert_eq!(comparator_state(world.get_block(cmp)).unwrap().output,15);
         assert_eq!(world.chunk_count(),chunks);
@@ -1226,11 +1239,11 @@ mod box_comparator_tests {
         for _ in 0..20 {
             let report=tech.tick_shulker_qa(&world,&mut chests,&mut boxes,0.05,&items,active);
             for pos in report.changed_inventories {
-                assert!(pos==source || pos==center);
+                assert!(pos==source || pos==center || pos==inlet);
                 r.notify_chest_inventory(&world,pos);
             }
             r.tick_with_shulker_boxes(&mut world,0.05,&furnaces,&chests,&items,
-                Some(BoxComparator {boxes:&boxes,active:&active}));
+                Some(BoxComparator {boxes:&boxes,kinetic:None,active:&active}));
             seen |= comparator_state(world.get_block(cmp)).unwrap().output==1;
         }
         assert!(seen && world.get_block(center)==SHULKER_BOX_QA);
@@ -1238,11 +1251,11 @@ mod box_comparator_tests {
         for _ in 0..20 {
             let report=tech.tick_shulker_qa(&world,&mut chests,&mut boxes,0.05,&items,active);
             for pos in report.changed_inventories {
-                assert!(pos==center || pos==sink);
+                assert!(pos==center || pos==sink || pos==outlet);
                 r.notify_chest_inventory(&world,pos);
             }
             r.tick_with_shulker_boxes(&mut world,0.05,&furnaces,&chests,&items,
-                Some(BoxComparator {boxes:&boxes,active:&active}));
+                Some(BoxComparator {boxes:&boxes,kinetic:None,active:&active}));
         }
         assert_eq!(comparator_state(world.get_block(cmp)).unwrap().output,0);
         assert!(boxes.contents(boxes.at(anchor).unwrap()).unwrap().is_empty());

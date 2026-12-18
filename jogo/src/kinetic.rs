@@ -248,7 +248,7 @@ impl KineticNodeState {
         [self.hopper_buffer,tail[0],tail[1],tail[2],tail[3]]
     }
 
-    fn store_hopper_slots_qa(&mut self, [first,b,c,d,e]:[Option<ItemStack>;5]) {
+    pub(crate) fn store_hopper_slots_qa(&mut self, [first,b,c,d,e]:[Option<ItemStack>;5]) {
         self.hopper_buffer=first;
         let tail=[b,c,d,e];
         if tail.iter().all(Option::is_none) { self.hopper_extra_qa=None; }
@@ -972,6 +972,7 @@ impl KineticState {
                 }
             }
             if moved!=before {
+                changed_inventory.push(pos);
                 node.store_hopper_slots_qa(slots);
                 node.hopper_cooldown=8;
             }

@@ -169,6 +169,7 @@ use crate::shell::{MenuNav, Settings, WorldEntry, GAME_TITLE};
 
 mod shell_ui;
 mod shulker_box_ui;
+mod hopper_ui;
 mod boats_ui;
 mod minecarts_ui;
 mod horses_ui;
@@ -2023,6 +2024,7 @@ struct App {
     city_profile: Option<save::end_city_profile::CityProfile>,
     shulker_session: Option<save::shulker_box_profile::QaSession>,
     shulker_box_open: Option<IVec3>,
+    hopper_qa_open: Option<IVec3>,
     meshing: MeshPool,
     /// Escalonador das filas de streaming (inserir/upload/snapshot).
     stream_scheduler: StreamScheduler,
@@ -2263,6 +2265,7 @@ impl App {
             city_profile: None,
             shulker_session: None,
             shulker_box_open: None,
+            hopper_qa_open: None,
             meshing: MeshPool::new(3),
             stream_scheduler: StreamScheduler::new(),
             debug_open: false,
@@ -4034,6 +4037,10 @@ impl App {
         // filtro, tirar celula); sem Control o clique abre
         // comercio/tela. Ver crate::keys.
         let sneaking = sneak_pressed(self.mod_keys());
+        if let Some(block) = hit.filter(|h|h.id==crate::block::HOPPER && !sneaking && self.shulker_session.is_some()) {
+            if initial_click {self.open_hopper_qa(block.block);}
+            return;
+        }
         if let Some(block) = hit.filter(|h|h.id==crate::block::SHULKER_BOX_QA) {
             if !sneaking {
                 if initial_click { self.open_shulker_box(block.block); }
@@ -4657,7 +4664,7 @@ impl App {
                 if crate::block::comparator_state(hit.id).is_some() {
                     let active=|p|self.streamer.is_active(p);
                     let scoped=self.shulker_session.as_ref().map(|s|crate::redstone::BoxComparator {
-                        boxes:&s.boxes,active:&active,
+                        boxes:&s.boxes,kinetic:Some(&self.tech.kinetic),active:&active,
                     });
                     let cycled=if scoped.is_some() {
                         self.redstone.cycle_comparator_with_boxes(&mut self.world,hit.block,&self.furnaces,&self.chests,&self.items,scoped)
@@ -5825,6 +5832,7 @@ impl App {
         self.furnace_open = None;
         self.chest_open = None;
         self.shulker_box_open = None;
+        self.hopper_qa_open = None;
         let enchanting_stacks = self.take_enchant_menu_stacks();
         self.anvil_open = None;
         self.brewing_open = None;
@@ -5978,7 +5986,9 @@ impl App {
             return;
         }
         let all = sneak_pressed(self.mod_keys());
-        let stack = if self.shulker_box_open.is_some() {
+        let stack = if let Some(pos)=self.hopper_qa_open {
+            self.hopper_qa_drop(pos,all)
+        } else if self.shulker_box_open.is_some() {
             let (layout,_)=self.chest_layout_for(false);
             match chest_hit_test(&layout,self.mouse_ndc) {
                 Some(ChestHit::Inventory(slot)) => take_for_drop(&mut self.survival.inventory.slots[slot],all),
@@ -6663,6 +6673,10 @@ impl App {
     /// Clique na tela de inventário/crafting.
     fn ui_click(&mut self, right_button: bool) {
         self.audio.play(Sound::UiClick, 0.7);
+        if let Some(pos) = self.hopper_qa_open {
+            self.hopper_qa_click(pos,right_button);
+            return;
+        }
         if let Some(pos) = self.shulker_box_open {
             self.shulker_box_click(pos,right_button);
             return;
@@ -7691,6 +7705,7 @@ impl App {
                 self.replace_city_profile(profile);
                 self.shulker_session=shulker_session;
                 self.shulker_box_open=None;
+                self.hopper_qa_open=None;
                 self.world = loaded.world;
                 self.falling=archived_falling.remove(&self.world.dimension).unwrap_or_default();
                 let restored = self.boats.restore(&self.world.take_boat_records());
@@ -11507,6 +11522,8 @@ impl ApplicationHandler for App {
                             self.cursor_stack.map(|s| self.slot_view(Some(s))),
                             self.mouse_ndc,
                         )
+                    } else if self.ui_open && self.hopper_qa_open.is_some() {
+                        self.hopper_qa_vertices()
                     } else if self.ui_open && self.shulker_box_open.is_some() {
                         self.shulker_box_vertices()
                     } else if self.ui_open && self.chest_open.is_some() {

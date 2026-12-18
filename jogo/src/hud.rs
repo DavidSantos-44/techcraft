@@ -4483,6 +4483,27 @@ pub fn java_chest_layout(width:u32,height:u32,double:bool)->ChestLayout {
     }
 }
 
+/// Grade do funil físico. As áreas de clique são as mesmas com
+/// o painel do Java local ou com a interface procedural.
+pub(crate) fn java_hopper_layout(width:u32,height:u32)->ChestLayout {
+    let (width,height)=(width.max(1),height.max(1));
+    let panel_h=133.;
+    let scale=((width/320).min(height/240).max(1) as f32)
+        .min(width as f32/176.).min(height as f32/panel_h);
+    let (dx,dy)=(2.*scale/width as f32,2.*scale/height as f32);
+    let rect=|x,y,w,h| ((x-88.)*dx,(panel_h*0.5-y-h)*dy,(x+w-88.)*dx,(panel_h*0.5-y)*dy);
+    let slot=|x,y|rect(x,y,16.,16.);
+    ChestLayout {
+        chest:std::array::from_fn(|i|if i<5 {slot(44.+18.*i as f32,20.)} else {(0.,0.,0.,0.)}),
+        chest_len:5,
+        inventory:std::array::from_fn(|i| {
+            let y=if i<9 {109.} else {51.+((i-9)/9) as f32*18.};
+            slot(8.+(i%9) as f32*18.,y)
+        }),
+        panel:rect(0.,0.,176.,panel_h),
+    }
+}
+
 pub fn build_java_chest_ui(
     aspect:f32,layout:&ChestLayout,chest:&[SlotView],inventory:&[SlotView;36],cursor:Option<SlotView>,
     mouse:(f32,f32),pack:&crate::texpack::TexturePack,
@@ -4495,7 +4516,8 @@ pub(crate) fn build_java_named_chest_ui(
     aspect:f32,layout:&ChestLayout,chest:&[SlotView],inventory:&[SlotView;36],cursor:Option<SlotView>,
     mouse:(f32,f32),pack:&crate::texpack::TexturePack,title:&str,
 )->Option<Vec<HudVertex>> {
-    let art=pack.hud().chest_panels[usize::from(layout.chest_len>27)].as_ref()?;
+    let art=if layout.chest_len==5 {pack.hud().hopper_panel.as_ref()}
+        else {pack.hud().chest_panels[usize::from(layout.chest_len>27)].as_ref()}?;
     let mut v=Vec::with_capacity(art.rects.len()*6+2048);
     push_screen_veil(&mut v);
     push_baked_hud_sprite(&mut v,layout.panel,art);

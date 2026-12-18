@@ -2014,6 +2014,7 @@ pub struct HudSprites {
     pub anvil_name_fields: [Option<HudSpriteMesh>; 2],
     pub anvil_error: Option<HudSpriteMesh>,
     pub chest_panels: [Option<HudSpriteMesh>;2],
+    pub hopper_panel: Option<HudSpriteMesh>,
     pub inventory_font: HashMap<char, HudSpriteMesh>,
     pub equipment_placeholders: [Option<HudSpriteMesh>; 5],
     pub heart_container: Option<Image>,
@@ -2325,6 +2326,11 @@ fn load_hud_sprites(source: &Source, warnings: &mut Vec<String>) -> HudSprites {
         anvil_error: sprite("gui/sprites/container/anvil/error", warnings)
             .map(|image| HudSpriteMesh::bake(&image.scaled_nearest(28, 21))),
         chest_panels: chest_panels(source),
+        hopper_panel: source.read_image(&texture_rel("gui/container/hopper")).ok()
+            .filter(|sheet|sheet.width>=256 && sheet.width==sheet.height)
+            .map(|sheet|sheet.crop_frac([0.,0.,176./256.,133./256.]).scaled_nearest(176,133))
+            .map(|panel|HudSpriteMesh::bake(&panel))
+            .filter(|mesh|!mesh.rects.is_empty()),
         inventory_font: load_inventory_font(source),
         equipment_placeholders: ["helmet", "chestplate", "leggings", "boots", "shield"]
             .map(|name| sprite(&format!("item/empty_armor_slot_{name}"), warnings)
