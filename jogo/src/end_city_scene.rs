@@ -239,6 +239,7 @@ pub struct CityChunkIndex<'a> {
     seed: u64,
     work: BTreeMap<ChunkPos, ChunkWork<'a>>,
     frame_dependencies: BTreeMap<ChunkPos, Vec<crate::item_frame::ItemFrame>>,
+    treasure_markers: BTreeMap<ChunkPos, Vec<IVec3>>,
 }
 
 type LocalCell = (i32, i32, i32);
@@ -250,6 +251,7 @@ pub struct EndCityWorkerPlan {
     seed: u64,
     writes: BTreeMap<ChunkPos, Box<[PreparedWrite]>>,
     frame_dependencies: BTreeMap<ChunkPos, Vec<crate::item_frame::ItemFrame>>,
+    treasure_markers: BTreeMap<ChunkPos, Vec<IVec3>>,
 }
 
 impl EndCityWorkerPlan {
@@ -262,12 +264,37 @@ impl EndCityWorkerPlan {
         }
     }
 
-    pub(crate) fn frame_chunks(&self) -> impl Iterator<Item = ChunkPos> + '_ {
-        self.frame_dependencies.keys().copied()
+    pub(crate) fn marker_chunks(&self) -> impl Iterator<Item = ChunkPos> + '_ {
+        self.frame_dependencies.keys().chain(self.treasure_markers.keys()).copied()
     }
 
-    pub(crate) fn has_frames_near(&self, at: ChunkPos) -> bool {
-        self.frame_dependencies.contains_key(&at)
+    pub(crate) fn has_markers_near(&self, at: ChunkPos) -> bool {
+        self.frame_dependencies.contains_key(&at) || self.treasure_markers.contains_key(&at)
+    }
+
+    pub(crate) fn install_markers_on_arrival(&self, at: ChunkPos, world: &mut crate::world::World) {
+        self.install_frames_on_arrival(at, world);
+        if world.dimension == crate::dimension::Dimension::Final
+            && self.matches_seed(world.seed) && world.chunk(at).is_some()
+        {
+            for &marker in self.treasure_markers.get(&at).into_iter().flatten() {
+                world.register_ship_treasure(marker);
+            }
+        }
+    }
+
+    fn valid_treasure_marker(&self, marker: IVec3, legacy: &[(i32,i32,i32,i32);8]) -> bool {
+        use crate::ship_treasure::ShipTreasure;
+        let at=IVec3::new(marker.x,marker.y.saturating_sub(1),marker.z);
+        if !(1..WORLD_HEIGHT).contains(&marker.y) || !(ShipTreasure { at,resolved:false }).valid()
+            || legacy.iter().any(|&(x,z,top,_)| at.x==x && at.z==z && (top-2..=top+5).contains(&at.y))
+        {
+            return false;
+        }
+        let chunk=ChunkPos::from_world(at.x,at.z);
+        let key=(at.y,at.z.rem_euclid(CHUNK_SIZE),at.x.rem_euclid(CHUNK_SIZE));
+        self.writes.get(&chunk).is_some_and(|cells| cells.binary_search_by_key(&key,|&(p,_)|p)
+            .is_ok_and(|i| crate::block::is_chest(cells[i].1)))
     }
 
     /// Aceita apenas chunks novos, ainda não instalados no mundo.
@@ -323,7 +350,17 @@ impl CityChunkIndex<'_> {
                 writes.insert(at,cells.into_iter().collect());
             }
         }
-        EndCityWorkerPlan { seed:self.seed,writes,frame_dependencies:self.frame_dependencies.clone() }
+        let mut plan=EndCityWorkerPlan { seed:self.seed,writes,frame_dependencies:self.frame_dependencies.clone(),
+            treasure_markers:BTreeMap::new() };
+        let legacy=outer_islands(self.seed);
+        for (&at, markers) in &self.treasure_markers {
+            let mut valid=markers.iter().copied().filter(|&marker| plan.valid_treasure_marker(marker,&legacy))
+                .collect::<Vec<_>>();
+            valid.sort_unstable_by_key(|p|(p.x,p.y,p.z));
+            valid.dedup();
+            if !valid.is_empty() { plan.treasure_markers.insert(at,valid); }
+        }
+        plan
     }
 
     pub fn chunk(&self, at: ChunkPos) -> Chunk {
@@ -476,6 +513,7 @@ impl<'a> QaCity<'a> {
     pub fn chunk_index(&self) -> CityChunkIndex<'a> {
         let mut work = BTreeMap::<_, ChunkWork<'a>>::new();
         let mut frame_dependencies = BTreeMap::<_, Vec<_>>::new();
+        let mut treasure_markers = BTreeMap::<_, Vec<_>>::new();
         let owner = |p: IVec3| ChunkPos::from_world(p.x, p.z);
         for &fill in &self.foundation.fills {
             work.entry(owner(fill.0)).or_default().fills.push(fill);
@@ -493,6 +531,9 @@ impl<'a> QaCity<'a> {
                 let p = piece.origin + *offset;
                 let at = owner(p);
                 work.entry(at).or_default().markers.push((p, name.as_str()));
+                if piece.ship && name == "Chest" {
+                    treasure_markers.entry(at).or_default().push(p);
+                }
                 if name == "Elytra" {
                     let frame = crate::item_frame::ItemFrame::from_ship_marker(p, piece.turn);
                     if frame.valid() {
@@ -508,7 +549,7 @@ impl<'a> QaCity<'a> {
         for &fixture in &self.qa_blocks {
             work.entry(owner(fixture.0)).or_default().fixtures.push(fixture);
         }
-        CityChunkIndex { seed: self.seed, work, frame_dependencies }
+        CityChunkIndex { seed: self.seed, work, frame_dependencies, treasure_markers }
     }
 
     pub fn chunk(&self, at: ChunkPos) -> Chunk {
@@ -881,6 +922,83 @@ mod tests {
         assert!(!overworld.bind_end_city_plan(Arc::clone(&plan)));
         let mut other=World::new_dimension(base_seed+1,Dimension::Final);
         assert!(!other.bind_end_city_plan(Arc::clone(&plan)));
+    }
+
+    #[test]
+    fn tesouro_do_navio_registra_na_chegada_sem_tocar_bau_legado_e_nao_reaparece() {
+        use crate::dimension::Dimension;
+        use crate::item::{ItemRegistry, ItemStack, ITEM_DIAMOND, ITEM_STICK};
+        use crate::save::{game_from_bytes, game_to_bytes_dimensions, SaveExtras, SAVE_VERSION_SHIP_TREASURE};
+        use crate::ship_treasure::{open_ship_treasure, Outcome};
+        use crate::storage::ChestState;
+        use crate::vanilla_structure::{Template, TemplateCell, TemplateState};
+        use crate::world::World;
+        use std::{collections::HashMap, sync::Arc};
+        let base_seed=18;
+        let mut world=World::new_dimension(base_seed,Dimension::Final);
+        let seed=world.seed;
+        let (lx,lz,top,_)=outer_islands(seed)[0];
+        let legacy=IVec3::new(lx,top+3,lz);
+        let template=Template {
+            size:[1,2,1],
+            palette:vec![
+                TemplateState {name:"minecraft:chest".into(),properties:[("type".into(),"single".into()),("facing".into(),"north".into())].into()},
+                TemplateState {name:"minecraft:structure_block".into(),properties:[("mode".into(),"data".into())].into()},
+            ],
+            cells:vec![
+                TemplateCell {pos:[0,0,0],state:0,marker:None},
+                TemplateCell {pos:[0,1,0],state:1,marker:Some("Chest".into())},
+            ],
+            entities:vec![],
+        };
+        let bake=||std::array::from_fn(|_|BakedPiece::compile(&template).unwrap());
+        let catalog=BTreeMap::from([("ship".into(),bake()),("tower".into(),bake())]);
+        let first=IVec3::new(-1,200,-17);
+        let second=IVec3::new(0,200,-17);
+        let tower=IVec3::new(1,200,-17);
+        let mut city=QaCity::new(seed,Foundation {origin:first,fills:vec![]});
+        for at in [first,second,legacy] { assert!(city.add(&catalog,"ship",0,at,true)); }
+        assert!(city.add(&catalog,"tower",0,tower,true));
+        let plan=city.chunk_index().worker_plan();
+        assert_eq!(plan.treasure_markers.values().map(Vec::len).sum::<usize>(),2);
+        let bytes=plan.to_persisted_bytes().unwrap();
+        assert_eq!(&bytes[..4],b"ECP2");
+        let restored=Arc::new(EndCityWorkerPlan::from_persisted_bytes(&bytes,seed).unwrap());
+        assert_eq!(restored.to_persisted_bytes().unwrap(),bytes);
+        assert!(world.bind_end_city_plan(Arc::clone(&restored)));
+        let owner=|p:IVec3| ChunkPos::from_world(p.x,p.z);
+        world.ensure_chunk(owner(legacy));
+        assert_eq!(world.get_block(legacy),crate::block::CHEST);
+        assert!(world.ship_treasures().is_empty());
+        // A ordem de chegada é inversa à ordem canônica do registro.
+        world.ensure_chunk(owner(second));
+        world.ensure_chunk(owner(first));
+        assert_eq!(world.ship_treasures().iter().map(|v|v.at).collect::<Vec<_>>(),[first,second]);
+        let items=ItemRegistry::new();
+        let mut chests=HashMap::new();
+        assert_eq!(open_ship_treasure(&mut world,&mut chests,first,&items,|_|{
+            Some(vec![ItemStack::new(&items,ITEM_DIAMOND,3)])
+        }),Outcome::Filled(1));
+        let mut custom=ChestState::new();
+        let stick=ItemStack::new(&items,ITEM_STICK,5);
+        custom.slots[2]=Some(stick);
+        chests.insert(second,custom);
+        assert_eq!(open_ship_treasure(&mut world,&mut chests,second,&items,|_|panic!("baú do jogador não sorteia")),Outcome::AlreadyResolved);
+        world.remove_chunk(owner(first));
+        let (f,t,e,a)=(HashMap::new(),HashMap::new(),HashMap::new(),HashMap::new());
+        let extras=SaveExtras { furnaces:&f,chests:&chests,button_timers:&t,enchanting:&e,anvils:&a,
+            tech:None,village:None,endgame:None,structures:None,brewing:None,wither:None,beacons:None };
+        let saved=game_to_bytes_dimensions(base_seed,&world,None,&extras,&[]);
+        let mut game=game_from_bytes(&saved).unwrap();
+        assert_eq!(game.versao,SAVE_VERSION_SHIP_TREASURE);
+        assert!(game.world.bind_end_city_plan(restored));
+        for at in [first,second] {
+            game.world.ensure_chunk(owner(at));
+            assert_eq!(open_ship_treasure(&mut game.world,&mut game.chests,at,&items,|_|panic!("saque não reaparece")),Outcome::AlreadyResolved);
+        }
+        assert_eq!(game.chests.get(&second).unwrap().slots[2],Some(stick));
+        assert_eq!(game.chests.get(&first).unwrap().slots.iter().flatten().copied().collect::<Vec<_>>(),[ItemStack::new(&items,ITEM_DIAMOND,3)]);
+        assert!(game.world.ship_treasures().iter().all(|v|v.resolved));
     }
 
     #[test]

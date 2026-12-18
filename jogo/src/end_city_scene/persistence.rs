@@ -1,13 +1,16 @@
 //! Format of a world's immutable generation plan. It stores only native
-//! block IDs and frame placements, never a JAR, textures or Java templates.
+//! block IDs, frame placements and treasure markers, never a JAR, textures or Java templates.
 //! Nothing reads this format automatically in legacy worlds.
 
 use super::{BlockId, ChunkPos, EndCityWorkerPlan, IVec3, PreparedWrite, CHUNK_SIZE};
+use crate::endgame::outer_islands;
 use crate::item_frame::{FrameState, ItemFrame, MAX_FRAMES};
+use crate::ship_treasure::MAX_SHIP_TREASURES;
 use crate::texpack::crc32;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-const MAGIC: [u8; 4] = *b"ECP1";
+const ECP1: [u8; 4] = *b"ECP1";
+const ECP2: [u8; 4] = *b"ECP2";
 const MAX_PLAN_BYTES: usize = 2 * 1024 * 1024;
 const MAX_CHUNKS: usize = 256;
 const MAX_CHUNK_EDGE: i32 = 30_000_000 / CHUNK_SIZE;
@@ -59,18 +62,41 @@ impl EndCityWorkerPlan {
                 return Err(CityPlanError::InvalidRecord);
             }
         }
+        let mut treasures = BTreeSet::new();
+        if !self.treasure_markers.is_empty() {
+            let legacy = outer_islands(self.seed);
+            for (&owner, markers) in &self.treasure_markers {
+                for &p in markers {
+                    if ChunkPos::from_world(p.x, p.z) != owner
+                        || !self.valid_treasure_marker(p, &legacy)
+                        || !treasures.insert((p.x, p.y, p.z))
+                    {
+                        return Err(CityPlanError::InvalidRecord);
+                    }
+                }
+            }
+        }
+        if treasures.len() > MAX_SHIP_TREASURES {
+            return Err(CityPlanError::Size);
+        }
+        let trailer_size = if treasures.is_empty() {
+            0
+        } else {
+            2 + treasures.len() * 10
+        };
         let size = 20
             + self
                 .writes
                 .values()
                 .map(|cells| 12 + cells.len() * 4)
                 .sum::<usize>()
-            + frames.len() * 11;
+            + frames.len() * 11
+            + trailer_size;
         if size > MAX_PLAN_BYTES || frames.len() > MAX_FRAMES {
             return Err(CityPlanError::Size);
         }
         let mut out = Vec::with_capacity(size);
-        out.extend(MAGIC);
+        out.extend(if treasures.is_empty() { ECP1 } else { ECP2 });
         out.extend(self.seed.to_le_bytes());
         out.extend((self.writes.len() as u16).to_le_bytes());
         out.extend((frames.len() as u16).to_le_bytes());
@@ -106,6 +132,14 @@ impl EndCityWorkerPlan {
             out.extend(z.to_le_bytes());
             out.push(facing);
         }
+        if !treasures.is_empty() {
+            out.extend((treasures.len() as u16).to_le_bytes());
+            for (x, y, z) in treasures {
+                out.extend(x.to_le_bytes());
+                out.extend((y as u16).to_le_bytes());
+                out.extend(z.to_le_bytes());
+            }
+        }
         out.extend(crc32(&out).to_le_bytes());
         Ok(out)
     }
@@ -118,9 +152,11 @@ impl EndCityWorkerPlan {
         }
         let (body, trailer) = bytes.split_at(bytes.len() - 4);
         let mut r = Reader(body);
-        if r.take::<4>()? != MAGIC {
-            return Err(CityPlanError::UnsupportedVersion);
-        }
+        let v2 = match r.take::<4>()? {
+            ECP1 => false,
+            ECP2 => true,
+            _ => return Err(CityPlanError::UnsupportedVersion),
+        };
         if Reader(trailer).take::<4>()? != crc32(body).to_le_bytes() {
             return Err(CityPlanError::Checksum);
         }
@@ -193,14 +229,40 @@ impl EndCityWorkerPlan {
                 frame_dependencies.entry(required).or_default().push(frame);
             }
         }
-        if !r.0.is_empty() {
-            return Err(CityPlanError::InvalidRecord);
-        }
-        Ok(Self {
+        let mut plan = Self {
             seed,
             writes,
             frame_dependencies,
-        })
+            treasure_markers: BTreeMap::new(),
+        };
+        if v2 {
+            let count = usize::from(u16::from_le_bytes(r.take()?));
+            if !(1..=MAX_SHIP_TREASURES).contains(&count) {
+                return Err(CityPlanError::Size);
+            }
+            let legacy = outer_islands(seed);
+            let mut last = None;
+            for _ in 0..count {
+                let p = IVec3::new(
+                    i32::from_le_bytes(r.take()?),
+                    i32::from(u16::from_le_bytes(r.take()?)),
+                    i32::from_le_bytes(r.take()?),
+                );
+                let key = (p.x, p.y, p.z);
+                if last.is_some_and(|old| old >= key) || !plan.valid_treasure_marker(p, &legacy) {
+                    return Err(CityPlanError::InvalidRecord);
+                }
+                last = Some(key);
+                plan.treasure_markers
+                    .entry(ChunkPos::from_world(p.x, p.z))
+                    .or_default()
+                    .push(p);
+            }
+        }
+        if !r.0.is_empty() {
+            return Err(CityPlanError::InvalidRecord);
+        }
+        Ok(plan)
     }
 }
 
@@ -230,6 +292,7 @@ mod tests {
             seed: 42,
             writes,
             frame_dependencies: BTreeMap::from([(owner, vec![frame]), (support, vec![frame])]),
+            treasure_markers: BTreeMap::new(),
         }
     }
 
@@ -237,6 +300,7 @@ mod tests {
     fn reabre_plano_sem_catalogo_e_preserva_as_fronteiras() {
         let original = plan();
         let bytes = original.to_persisted_bytes().unwrap();
+        assert_eq!(&bytes[..4], b"ECP1");
         let restored = EndCityWorkerPlan::from_persisted_bytes(&bytes, 42).unwrap();
         assert_eq!(restored.to_persisted_bytes().unwrap(), bytes);
         assert_eq!(restored.writes, original.writes);
@@ -264,7 +328,7 @@ mod tests {
             Some(CityPlanError::Checksum)
         );
         let mut future = bytes.clone();
-        future[3] = b'2';
+        future[3] = b'9';
         assert_eq!(check(&future, 42), Some(CityPlanError::UnsupportedVersion));
         assert_eq!(
             check(&vec![0; MAX_PLAN_BYTES + 1], 42),

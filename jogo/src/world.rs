@@ -101,16 +101,16 @@ impl World {
         if self.chunks.values().any(|chunk| !chunk.edited) {
             return false;
         }
-        for pos in plan.frame_chunks() {
-            plan.install_frames_on_arrival(pos, self);
+        for pos in plan.marker_chunks() {
+            plan.install_markers_on_arrival(pos, self);
         }
         self.end_city_plan = Some(plan);
         true
     }
 
     fn register_end_city_arrival(&mut self, pos: ChunkPos) {
-        if let Some(plan) = self.end_city_plan.as_ref().filter(|plan| plan.has_frames_near(pos)).cloned() {
-            plan.install_frames_on_arrival(pos, self);
+        if let Some(plan) = self.end_city_plan.as_ref().filter(|plan| plan.has_markers_near(pos)).cloned() {
+            plan.install_markers_on_arrival(pos, self);
         }
     }
 
