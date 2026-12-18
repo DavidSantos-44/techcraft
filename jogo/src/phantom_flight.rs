@@ -207,6 +207,7 @@ pub struct SpawnCheck {
     pub mode: crate::survival::GameMode,
     pub dark: bool,
     pub hostile_spawns: bool,
+    pub insomnia_spawns: bool,
 }
 
 pub fn flight_for_spawn_attempt(
@@ -218,7 +219,9 @@ pub fn flight_for_spawn_attempt(
     if !valid(check.player_feet)
         || !valid(check.candidate)
         || !check.dark
+        || check.candidate.y - HALF.y <= check.player_feet.y + crate::physics::PLAYER_HEIGHT
         || !check.hostile_spawns
+        || !check.insomnia_spawns
     {
         return None;
     }
@@ -355,6 +358,7 @@ mod tests {
             mode: GameMode::Survival,
             dark: true,
             hostile_spawns: true,
+            insomnia_spawns: true,
         };
         assert!(flight_for_spawn_attempt(&world, &rest, check, 7).is_none());
         rest.advance(MIN_RESTLESS_SECS as f32);
@@ -364,6 +368,8 @@ mod tests {
         for denied in [
             SpawnCheck { dark: false, ..check },
             SpawnCheck { hostile_spawns: false, ..check },
+            SpawnCheck { insomnia_spawns: false, ..check },
+            SpawnCheck { candidate: feet + Vec3::new(0., 1.5, 0.), ..check },
             SpawnCheck { mode: GameMode::Creative, ..check },
             SpawnCheck { player_feet: feet - Vec3::new(0., 8., 0.), ..check },
             SpawnCheck { candidate: Vec3::new(16., candidate.y, candidate.z), ..check },
