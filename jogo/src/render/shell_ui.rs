@@ -25,7 +25,7 @@ use crate::shell::{
 /// Pasta dos mundos, ao lado de onde o jogo foi aberto. Cada mundo é
 /// uma subpasta com `mundo.dvxl` + `meta.cfg`.
 pub(super) const WORLDS_DIR: &str = "mundos";
-const NATIVE_CITY_QA_ROOT_ENV: &str = "TECHCRAFT_QA_END_NATIVO_ROOT";
+pub(super) const NATIVE_CITY_QA_ROOT_ENV: &str = "TECHCRAFT_QA_END_NATIVO_ROOT";
 pub(super) const NATIVE_CITY_QA_DIR: &str = "qa-end-nativo";
 /// Configurações persistidas (preset, raio, áudio, mouse, FOV,
 /// dificuldade). O `audio.cfg` antigo continua sendo lido na primeira
@@ -66,7 +66,7 @@ fn entropy_seed() -> u64 {
     nanos ^ (std::process::id() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
 }
 
-fn native_city_qa_scope(worlds: &Path, root: &Path) -> bool {
+pub(super) fn native_city_qa_scope(worlds: &Path, root: &Path) -> bool {
     if !root.is_absolute() { return false; }
     let Ok(root) = root.canonicalize() else { return false; };
     if root.file_name().and_then(|name| name.to_str()) != Some(NATIVE_CITY_QA_DIR) { return false; }

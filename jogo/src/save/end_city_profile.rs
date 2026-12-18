@@ -241,6 +241,9 @@ impl CityProfile {
         })
     }
 
+    #[cfg(feature = "qa-end-native")]
+    pub fn is_native(&self) -> bool { self.version == NATIVE_VERSION }
+
     pub fn plan(&self) -> Arc<EndCityWorkerPlan> {
         Arc::clone(&self.plan)
     }

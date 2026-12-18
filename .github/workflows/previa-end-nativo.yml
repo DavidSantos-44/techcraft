@@ -1,0 +1,91 @@
+name: "TechCraft: previa do navio gerado pelo menu"
+on:
+  push:
+    branches: ['dot/navio-progresso-normal']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  previa:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Gerar molde sintetico e testar atalho integrado
+        shell: pwsh
+        run: |
+          $env:TECHCRAFT_TEST_END_FIXTURE = Join-Path $env:RUNNER_TEMP 'navio-preview-sintetico.jar'
+          python ./jogo/qa/visual-b/cria-catalogo-navio-sintetico.py $env:TECHCRAFT_TEST_END_FIXTURE
+          if ($LASTEXITCODE -ne 0) { throw 'Falhou o molde sintetico.' }
+          @'
+          import os, zipfile
+          with zipfile.ZipFile(os.environ["TECHCRAFT_TEST_END_FIXTURE"], "a") as z:
+              for n in ("stone","dirt","grass_block_top","grass_block_side","sand","gravel","oak_log","oak_leaves","water_still"):
+                  z.writestr(f"assets/minecraft/textures/block/{n}.png", b"fixture only; never rendered")
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw 'Falhou a fixture do resolvedor.' }
+          $lines = @(cargo +stable test --locked --manifest-path jogo/Cargo.toml --features render,audio,qa-end-native --lib atalho_da_previa_usa_cabine_segura_sem_aceitar_mundo_legado -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $lines | Write-Output
+          if ($status -ne 0 -or $lines -cnotcontains 'END_NATIVE_SHORTCUT_OK') { throw 'Atalho nao validado.' }
+          "END_FIXTURE=$env:TECHCRAFT_TEST_END_FIXTURE" | Out-File -LiteralPath $env:GITHUB_ENV -Append
+      - name: Compilar jogo e verificador da instalacao local
+        working-directory: jogo
+        run: cargo +stable build --locked --release --features render,audio,qa-end-native --bin jogo-voxel-david --example dot_escolhe_seed_navio
+      - name: Empacotar e validar o proprio lancador no PowerShell do Windows
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA) { throw 'Fonte diferente do CI.' }
+          $out = Join-Path $env:RUNNER_TEMP 'TechCraft End Nativo'
+          $qa = Join-Path $out 'qa-end-nativo'
+          New-Item -ItemType Directory -Path $qa -Force | Out-Null
+          foreach ($name in @('Jogar-End-Nativo.cmd','Jogar-End-Nativo.ps1')) {
+            Copy-Item -LiteralPath (Join-Path 'jogo/qa/visual-b' $name) -Destination $out
+          }
+          $exe = Join-Path $out 'TechCraft-End-Nativo.exe'
+          Copy-Item -LiteralPath 'jogo/target/release/jogo-voxel-david.exe' -Destination $exe
+          Copy-Item -LiteralPath 'jogo/target/release/examples/dot_escolhe_seed_navio.exe' -Destination (Join-Path $out 'Verificar-Navio.exe')
+          'off' | Set-Content -Encoding ascii -LiteralPath (Join-Path $qa 'atualizador.txt')
+          $launcher = Join-Path $out 'Jogar-End-Nativo.ps1'
+          $env:TECHCRAFT_JAVA_REF = Join-Path $qa 'arquivo-inexistente.jar'
+          $bad = @(powershell.exe -NoProfile -ExecutionPolicy Bypass -File $launcher -CheckOnly)
+          if ($LASTEXITCODE -eq 0 -or -not ($bad -match 'Nenhum JAR')) { throw 'JAR ausente aceito.' }
+          $env:TECHCRAFT_JAVA_REF = $env:END_FIXTURE
+          $before = (Get-FileHash -LiteralPath $env:END_FIXTURE).Hash
+          $good = @(powershell.exe -NoProfile -ExecutionPolicy Bypass -File $launcher -CheckOnly)
+          if ($LASTEXITCODE -ne 0 -or $good -cnotcontains 'END_QA_SEED=81') {
+            throw ('Lancador nao selecionou seed: ' + ($good -join '; '))
+          }
+          if ($before -cne (Get-FileHash -LiteralPath $env:END_FIXTURE).Hash -or (Test-Path -LiteralPath (Join-Path $qa 'mundos'))) {
+            throw 'A checagem de seed alterou arquivos.'
+          }
+          @('Abra Jogar-End-Nativo.cmd e veja a seed indicada pelo lancador.',
+            'No menu, crie um mundo Novo no modo Criativo com essa seed.',
+            'Na primeira entrada pressione F7. O atalho existe somente nesta previa.',
+            'Veja a cabine, clique na moldura e recolha o elitro. Salve e reabra o mesmo mundo: a moldura deve continuar vazia.',
+            'O pacote nao modifica mundos existentes. Usa localmente o seu Minecraft Java e nao baixa nada.') |
+            Set-Content -Encoding utf8 -LiteralPath (Join-Path $out 'LEIA-TESTE.txt')
+          @{tipo='end-nativo-qa';fonte=$env:GITHUB_SHA;sha256=(Get-FileHash -LiteralPath $exe).Hash} |
+            ConvertTo-Json | Set-Content -Encoding utf8 -LiteralPath (Join-Path $out 'previa-manifesto.json')
+          if (Get-ChildItem -LiteralPath $out -Recurse -File | Where-Object { $_.Extension -in @('.jar','.zip','.png','.ogg','.nbt','.dvxl') }) {
+            throw 'A previa nao pode empacotar dados/recursos Java nem saves.'
+          }
+          Write-Output 'END_NATIVE_LAUNCHER_OK'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: techcraft-previa-end-nativo-${{ github.sha }}
+          path: ${{ runner.temp }}/TechCraft End Nativo
+          if-no-files-found: error
+          retention-days: 7

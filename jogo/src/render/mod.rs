@@ -172,6 +172,8 @@ use crate::keys::{
 use crate::shell::{MenuNav, Settings, WorldEntry, GAME_TITLE};
 
 mod shell_ui;
+#[cfg(feature = "qa-end-native")]
+mod qa_end_native;
 mod shulker_box_ui;
 mod hopper_ui;
 mod ender_chest_ui;
@@ -11324,6 +11326,8 @@ impl ApplicationHandler for App {
                                 }
                                 KeyCode::F3 => self.debug_open = !self.debug_open,
                                 KeyCode::F5 => { self.save_game(); },
+                                #[cfg(feature = "qa-end-native")]
+                                KeyCode::F7 if !event.repeat => self.qa_end_native_key(),
                                 KeyCode::F9 => self.load_save(),
                                 KeyCode::Digit1 => self.select_hotbar(0),
                                 KeyCode::Digit2 => self.select_hotbar(1),
