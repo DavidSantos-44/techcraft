@@ -14645,11 +14645,15 @@ mod tests_livro_inventario {
         use crate::storage::{chest_block,ChestHalf,ChestPose};
         use crate::item::{ITEM_DIAMOND,ITEM_LOG};
         let mut app=App::build(AudioEngine::silent_for_test);
+        app.world=World::new(42);
         let a=IVec3::new(15,81,8);
         let b=IVec3::new(16,81,8);
         let facing=ChestFacing::North;
         app.world.set_block_quiet(a,chest_block(ChestPose{facing,half:ChestHalf::Left}));
         app.world.set_block_quiet(b,chest_block(ChestPose{facing,half:ChestHalf::Right}));
+        for pos in [a,b] {
+            app.world.set_block_quiet(pos+IVec3::new(0,1,0),crate::block::AIR);
+        }
         let log=ItemStack::new(&app.items,ITEM_LOG,5);
         let diamond=ItemStack::new(&app.items,ITEM_DIAMOND,7);
         app.chests.entry(a).or_default().slots[0]=Some(log);
