@@ -12,6 +12,8 @@ use crate::math::IVec3;
 use crate::shulker::SentryPlacement;
 
 mod persistence;
+mod walk;
+pub mod ship_progression;
 pub use persistence::CityPlanError;
 
 type Catalog = BTreeMap<String, [BakedPiece; 4]>;

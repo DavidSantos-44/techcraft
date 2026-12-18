@@ -1,6 +1,5 @@
 //! Mundo descartável de QA. Usa o JAR escolhido da instalação local.
-#[path = "cidade_qa/walk.rs"]
-mod walk;
+use jogo_voxel::end_city_scene::ship_progression::{replay, ship_cabin_pose, walk};
 #[path = "cidade_qa/banner_report.rs"]
 mod banner_report;
 
@@ -13,7 +12,6 @@ use jogo_voxel::{
     end_city_scene::{qa_layout,prepare_seeded_qa_layout,EndCityWorkerPlan,QaCity},
     endgame::EndgameState,
     math::{IVec3,Vec3},
-    physics::Player,
     save::{load_game,game_to_bytes_dimensions,save_game_dimensions,PlayerSave,SaveExtras},
     save::end_city_profile::{CityProfile,QA_CITY_SLUG},
     shell::{create_world_entry,write_world_meta,WorldEntry,WORLD_SAVE_FILE},
@@ -50,28 +48,9 @@ struct PreparedCity {
 
 fn checked_route(world: &World, start: IVec3, frame_at: IVec3) -> Result<(IVec3,Vec<Vec3>),String> {
     let goal=frame_at+IVec3::new(0,-1,0);
-    let route=walk::walk(world,start,goal).ok_or("sem caminho da entrada até o navio")?;
-    walk::replay(world,start,&route).map_err(|e|format!("caminho bloqueado: {e}"))?;
+    let route=walk(world,start,goal).ok_or("sem caminho da entrada até o navio")?;
+    replay(world,start,&route).map_err(|e|format!("caminho bloqueado: {e}"))?;
     Ok((goal,route))
-}
-
-// O caminho até a moldura já foi percorrido pela física. Escolha o
-// último ponto do corredor que pode atingir a frente sem furar parede.
-fn ship_cabin_pose(world:&World, frame:jogo_voxel::item_frame::ItemFrame, route:&[Vec3]) -> Option<Player> {
-    if !frame.is_supported(world) { return None; }
-    route.iter().rev().find_map(|&feet| {
-        let mut player=Player::new(feet);
-        let diff=frame.center()-player.eye();
-        let dist=diff.length();
-        if !(0.40..=2.95).contains(&dist) { return None; }
-        player.yaw=(-diff.x).atan2(-diff.z);
-        player.pitch=diff.y.atan2((diff.x*diff.x+diff.z*diff.z).sqrt());
-        let ray=player.look_dir();
-        let hit=frame.hit(player.eye(),ray,3.)?;
-        if jogo_voxel::raycast::raycast_selection(world,player.eye(),ray,3.)
-            .is_some_and(|block|block.distance<hit) { return None; }
-        Some(player)
-    })
 }
 
 fn prepare_city(base_seed: u64, scene: QaCity<'_>) -> Result<PreparedCity,String> {
@@ -181,8 +160,8 @@ fn main() -> Result<(),Box<dyn std::error::Error>> {
                 std::thread::sleep(std::time::Duration::from_millis(1));
             }
         }
-        let stream_route=walk::walk(&loaded.world,start,goal).ok_or("rota falhou no streaming")?;
-        walk::replay(&loaded.world,start,&stream_route).map_err(|e|format!("rota do streaming bloqueada: {e}"))?;
+        let stream_route=walk(&loaded.world,start,goal).ok_or("rota falhou no streaming")?;
+        replay(&loaded.world,start,&stream_route).map_err(|e|format!("rota do streaming bloqueada: {e}"))?;
         if loaded.world.item_frames()!=[frame] || loaded.world.ship_treasures().len()!=2
             || loaded.endgame.shulkers.guards.len()<3 {
             return Err("streaming não registrou moldura, tesouros e sentinelas".into());

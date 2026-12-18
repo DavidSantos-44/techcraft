@@ -1,5 +1,4 @@
-#[path = "cidade_qa/walk.rs"]
-mod walk;
+use jogo_voxel::end_city_scene::ship_progression::{replay, walk};
 use jogo_voxel::block::AIR;
 use jogo_voxel::dimension::Dimension;
 use jogo_voxel::end_city::load_baked_catalog;
@@ -46,9 +45,9 @@ fn main() {
         let m = scene.markers();
         let start = scene.entrance.expect("porta da sala inicial");
         let goal = m.iter().find(|(_, n)| *n == "Elytra").unwrap().0 + IVec3::new(0, -1, 0);
-        let route = walk::walk(&world, start, goal)
+        let route = walk(&world, start, goal)
             .unwrap_or_else(|| panic!("seed {seed}: rota sala→porão não encontrada"));
-        let ticks = walk::replay(&world, start, &route)
+        let ticks = replay(&world, start, &route)
             .unwrap_or_else(|e| panic!("seed {seed}: replay de física: {e}"));
         println!(
             "seed {seed}: rota {} passos; física {ticks} ticks a 40 Hz",

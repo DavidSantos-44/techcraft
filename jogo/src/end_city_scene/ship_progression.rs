@@ -1,0 +1,70 @@
+//! Prova de progressão para um mundo novo, fora do loop do jogo.
+//! Só promove um plano depois de percorrer a rota e alcançar o élitro.
+use super::{prepare_seeded_qa_layout, Catalog, EndCityWorkerPlan};
+use crate::{dimension::Dimension, item_frame::ItemFrame, math::{IVec3, Vec3},
+    physics::Player, raycast::raycast_selection, world::World};
+
+pub use super::walk::{replay, walk};
+
+pub fn ship_cabin_pose(world: &World, frame: ItemFrame, route: &[Vec3]) -> Option<Player> {
+    if !frame.is_supported(world) { return None; }
+    route.iter().rev().find_map(|&feet| {
+        let mut player = Player::new(feet);
+        let diff = frame.center() - player.eye();
+        if !(0.40..=2.95).contains(&diff.length()) { return None; }
+        player.yaw = (-diff.x).atan2(-diff.z);
+        player.pitch = diff.y.atan2((diff.x*diff.x + diff.z*diff.z).sqrt());
+        let ray = player.look_dir();
+        let hit = frame.hit(player.eye(), ray, 3.)?;
+        if raycast_selection(world, player.eye(), ray, 3.).is_some_and(|block| block.distance < hit) {
+            return None;
+        }
+        Some(player)
+    })
+}
+
+/// A chamada não cria mundo/arquivo nem altera uma sessão. Em erro,
+/// o chamador deve manter o gerador legado. O plano é autossuficiente
+/// após ser criado, mesmo se o catálogo Java local sair da máquina.
+pub fn verify_new_world_ship(
+    base_seed: u64, catalog: &Catalog,
+) -> Result<EndCityWorkerPlan, String> {
+    let end_seed = Dimension::Final.seed_for(base_seed);
+    prepare_seeded_qa_layout(end_seed, catalog, |mut scene| {
+        scene.use_ship_rewards_only();
+        let mut world = World::new_dimension(base_seed, Dimension::Final);
+        let (plan, chunks) = scene.prepared_geometry();
+        let keys: Vec<_> = chunks.iter().map(|c| c.pos).collect();
+        world.insert_chunks_batch(chunks);
+        let installed: usize = keys.into_iter()
+            .map(|p| plan.install_frames_on_arrival(p, &mut world)).sum();
+        if installed != 1 || world.item_frames().len() != 1 || scene.install_ship_treasures(&mut world) != 2 {
+            return Err("moldura e dois baús físicos não confirmados".into());
+        }
+        if scene.install_shulker_sentries(&world).guards.len() < 3 {
+            return Err("navio sem sentinelas apoiadas".into());
+        }
+        let entry = scene.entrance.ok_or("entrada ausente")?;
+        let frame = world.item_frames()[0];
+        let goal = frame.at + IVec3::new(0,-1,0);
+        let route = walk(&world, entry, goal).ok_or("caminho até o navio ausente")?;
+        replay(&world, entry, &route).map_err(|e| format!("rota bloqueada: {e}"))?;
+        ship_cabin_pose(&world, frame, &route).ok_or("moldura fora do alcance")?;
+        // Use o mesmo livro de regras que o save, não só a prova de cena.
+        let bytes = plan.to_persisted_bytes().map_err(|e| format!("plano: {e:?}"))?;
+        EndCityWorkerPlan::from_persisted_bytes(&bytes, end_seed).map_err(|e| format!("reabertura do plano: {e:?}"))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn catalogo_incompleto_nao_promove_plano_nem_remove_recompensa_legada() {
+        let catalog = Catalog::new();
+        for seed in [0, 91, 20261218] {
+            assert!(verify_new_world_ship(seed, &catalog).is_err());
+        }
+    }
+}

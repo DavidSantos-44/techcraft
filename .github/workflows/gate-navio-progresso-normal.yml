@@ -1,0 +1,43 @@
+name: "TechCraft: prova de progressao do navio para mundos novos"
+on:
+  push:
+    branches: ['dot/navio-progresso-normal']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+jobs:
+  gate:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Testar sessao, navegacao e reabertura
+        working-directory: jogo
+        run: cargo +stable test --locked --lib --example dot_audita_cidade_qa --example dot_qa_cidade_salva
+      - name: Provar progressao em 24 seeds sem mudar arquivos
+        shell: pwsh
+        run: |
+          $mock = Join-Path $env:RUNNER_TEMP 'end-prova-sintetica.jar'
+          python ./jogo/qa/visual-b/cria-catalogo-navio-sintetico.py $mock
+          if ($LASTEXITCODE -ne 0) { throw 'Falhou o molde sintético.' }
+          $before = (Get-FileHash -LiteralPath $mock).Hash
+          $lines = @(cargo +stable run --locked --manifest-path jogo/Cargo.toml --example dot_verifica_navio_normal -- $mock 81 24)
+          if ($LASTEXITCODE -ne 0 -or $lines -cnotcontains 'END_PLAN_SUMMARY verificados=24 amostra=24') {
+            throw ('Houve seed sem rota: ' + ($lines -join [Environment]::NewLine))
+          }
+          if ($before -cne (Get-FileHash -LiteralPath $mock).Hash) { throw 'A fonte foi alterada.' }
+          $lines | Write-Output
