@@ -1,4 +1,4 @@
-param([switch]$ResolveOnly, [switch]$CidadeEnd, [switch]$CidadeStreaming, [switch]$Phantom, [switch]$CheckOnly)
+param([switch]$ResolveOnly, [switch]$CidadeEnd, [switch]$CidadeStreaming, [switch]$Phantom, [switch]$CheckOnly, [switch]$IconesEnd)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
@@ -11,6 +11,20 @@ function Compatible([string]$Path) {
             foreach ($name in @('stone','dirt','grass_block_top','grass_block_side',
                                  'sand','gravel','oak_log','oak_leaves','water_still')) {
                 if ($null -eq $archive.GetEntry("assets/minecraft/textures/block/$name.png")) { return }
+            }
+            if ($IconesEnd) {
+                foreach ($name in @('gui/container/inventory','item/dragon_breath',
+                                    'entity/enderdragon/dragon','entity/chest/ender',
+                                    'entity/chest/normal')) {
+                    $entry = $archive.GetEntry("assets/minecraft/textures/$name.png")
+                    if ($null -eq $entry -or $entry.Length -lt 8) { return }
+                    $png = $entry.Open()
+                    try {
+                        foreach ($byte in @(137,80,78,71,13,10,26,10)) {
+                            if ($png.ReadByte() -ne $byte) { return }
+                        }
+                    } finally { $png.Dispose() }
+                }
             }
             return (Get-Item -LiteralPath $Path).FullName
         } finally { $archive.Dispose() }
@@ -74,7 +88,7 @@ function Resolve-Java {
             }
         } finally { $dialog.Dispose() }
     }
-    if ($jar -and -not $Phantom) {
+    if ($jar -and -not ($Phantom -or $IconesEnd)) {
         @{path=$jar;sha256=(Get-FileHash -LiteralPath $jar).Hash.ToLowerInvariant()} |
             ConvertTo-Json -Compress | Set-Content -LiteralPath $pin -Encoding UTF8
     }
@@ -82,7 +96,7 @@ function Resolve-Java {
 }
 
 try {
-    if (-not ($CidadeEnd -or $CidadeStreaming -or $Phantom) -and -not $env:TEXTURAS_MINECRAFT -and -not $env:TECHCRAFT_JAVA_REF) {
+    if (-not ($CidadeEnd -or $CidadeStreaming -or $Phantom -or $IconesEnd) -and -not $env:TEXTURAS_MINECRAFT -and -not $env:TECHCRAFT_JAVA_REF) {
         $java = Resolve-Java
         if ($java) { $env:TECHCRAFT_JAVA_REF = $java }
     }
@@ -126,6 +140,16 @@ try {
         $env:TEXTURAS_MINECRAFT = $null
         $env:TECHCRAFT_JAVA_REF = $java
         $env:TECHCRAFT_QA_PHANTOM_ROOT = $workDir
+    }
+    if ($IconesEnd) {
+        if ($CidadeEnd -or $CidadeStreaming -or $Phantom) { throw 'Selecione uma unica bancada.' }
+        $java = if ($env:TECHCRAFT_JAVA_REF) { Compatible $env:TECHCRAFT_JAVA_REF } else { Resolve-Java }
+        if (-not $java) { throw 'Nenhum JAR do Minecraft Java local com os icones desta bancada. Nenhum mundo foi aberto.' }
+        $save = Join-Path $workDir 'mundos/qa-icones-do-end/mundo.dvxl'
+        if (-not (Test-Path -LiteralPath $save -PathType Leaf)) { throw 'Mundo da bancada ausente. Extraia o pacote inteiro.' }
+        if ($CheckOnly) { exit 0 }
+        $env:TEXTURAS_MINECRAFT = $null
+        $env:TECHCRAFT_JAVA_REF = $java
     }
     $game = Start-Process -FilePath (Join-Path $PSScriptRoot 'TechCraft-Visual-B.exe') -WorkingDirectory $workDir -Wait -PassThru
     exit $game.ExitCode
