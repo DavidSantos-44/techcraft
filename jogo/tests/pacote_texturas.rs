@@ -1530,3 +1530,36 @@ fn paineis_do_bau_java_recosturam_o_atlas_e_alinham_27_e_54_slots() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn tooltip_do_item_cabe_nos_cantos_e_some_ao_arrastar() {
+    use jogo_voxel::hud::{java_tooltip_rect,java_inventory_layout,build_java_inventory_ui_with_pack,SlotView};
+    for mouse in [(0.99,0.99),(-0.99,-0.99),(0.,0.)] {
+        let r=java_tooltip_rect(mouse,(0.012,0.017),200.).unwrap();
+        assert!(r.0>=-1. && r.1>=-1. && r.2<=1. && r.3<=1.);
+    }
+    assert!(java_tooltip_rect((f32::NAN,0.),(0.01,0.02),15.).is_none());
+    let dir=temp_dir("tooltip-item");
+    let jar=dir.join("pack.jar");
+    std::fs::write(&jar,encode_zip(&[("assets/minecraft/textures/gui/container/inventory.png",0,
+        solid_png(256,256,[101,101,101,255]))])).unwrap();
+    let pack=load_from_path(&jar).unwrap();
+    let mut slots=[SlotView::default();36];
+    slots[0]=SlotView { name:Some("graveto"),color:Some([0.6,0.5,0.4,1.]),count:3,..Default::default() };
+    let layout=java_inventory_layout(1280,720);
+    let (l,b,r,t)=layout.inventory[0];
+    let mouse=((l+r)*0.5,(b+t)*0.5);
+    let draw=|items:&[SlotView;36],cursor|build_java_inventory_ui_with_pack(16./9.,&layout,items,&[SlotView::default();4],
+        SlotView::default(),&[SlotView::default();5],cursor,mouse,&pack).unwrap();
+    let color=[0.23,0.09,0.34,1.];
+    let normal=draw(&slots,None);
+    assert!(normal.iter().any(|v|v.color==color));
+    assert!(!draw(&slots,Some(slots[0])).iter().any(|v|v.color==color));
+    let span=|vertices:&[jogo_voxel::hud::HudVertex]| {
+        let xs=vertices.iter().filter(|v|v.color==color).map(|v|v.position[0]);
+        xs.clone().fold(f32::NEG_INFINITY,f32::max)-xs.fold(f32::INFINITY,f32::min)
+    };
+    slots[0].custom_name=jogo_voxel::item::ItemName::new("Graveto de teste longo");
+    assert!(span(&draw(&slots,None)) > span(&normal));
+    std::fs::remove_dir_all(dir).unwrap();
+}

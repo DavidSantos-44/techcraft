@@ -2245,6 +2245,7 @@ pub struct SlotView {
     /// de texturas externo (`texpack`), quando houver um ao lado do
     /// executável. `None` = só ícone procedural.
     pub name: Option<&'static str>,
+    pub custom_name: Option<crate::item::ItemName>,
 }
 
 impl SlotView {
@@ -3081,6 +3082,61 @@ fn push_java_inventory_item(v: &mut Vec<HudVertex>, rect: Rect, view: SlotView, 
     }
 }
 
+/// Tooltip de item nas telas Java. Posicionamento em pixels lógicos
+/// do próprio painel, com bordas protegidas nas janelas estreitas.
+fn push_java_item_tooltip(v:&mut Vec<HudVertex>,panel:Rect,panel_h:f32,
+    mouse:(f32,f32),view:SlotView,pack:&crate::texpack::TexturePack,aspect:f32)
+{
+    if view.color.is_none() { return; }
+    let custom=view.custom_name;
+    let label=if let Some(label)=custom.as_ref().filter(|label|!label.is_empty()) { label.as_str() }
+        else {
+            let Some(name)=view.name.or_else(||(view.icon==IconKind::Compass).then_some("bussola")) else { return; };
+            crate::vanilla_data::global().map(|data|data.display_name_or(name))
+                .unwrap_or_else(||crate::vanilla_data::own_display_name(name).unwrap_or(name))
+        };
+    let font=&pack.hud().inventory_font;
+    let px=(panel.2-panel.0)/176.;
+    let py=(panel.3-panel.1)/panel_h;
+    if !(px>0. && py>0. && mouse.0.is_finite() && mouse.1.is_finite()) { return; }
+    let Some(rect)=java_tooltip_rect(mouse,(px,py),
+        inventory_font_width(label,font).unwrap_or(label.chars().count() as f32*6.)) else { return; };
+    let (l,b,r,t)=rect;
+    let border=[0.23,0.09,0.34,1.];
+    push_quad(v,l,b,r,t,border);
+    push_quad(v,l+px,b+py,r-px,t-py,[0.055,0.022,0.080,0.98]);
+    let width=r-l-6.*px;
+    let text=[1.,1.,1.,1.];
+    if let Some(logical)=inventory_font_width(label,font) {
+        let scale=px.min(width/logical.max(1.));
+        push_inventory_font(v,label,(l+3.*px+scale,t-4.*py),(scale,py),[0.21,0.21,0.21,1.],font);
+        push_inventory_font(v,label,(l+3.*px,t-3.*py),(scale,py),text,font);
+    } else {
+        push_text_fitted(v,label,l+3.*px,t-3.*py,7.*py/5.,width,aspect,text);
+    }
+}
+
+pub fn java_tooltip_rect(mouse:(f32,f32),pixel:(f32,f32),text_w:f32)->Option<Rect> {
+    let (px,py)=pixel;
+    if !(px.is_finite() && py.is_finite() && px>0. && py>0. && text_w.is_finite()
+        && mouse.0.is_finite() && mouse.1.is_finite()) { return None; }
+    let pad_x=(2.*px).min(0.12);
+    let pad_y=(2.*py).min(0.12);
+    let width=((text_w.max(1.)+8.)*px).min(2.-2.*pad_x);
+    let height=(14.*py).min(2.-2.*pad_y);
+    let mut x=mouse.0+10.*px;
+    if x+width>1.-pad_x { x=mouse.0-10.*px-width; }
+    let min_x=-1.+pad_x;
+    let x=x.clamp(min_x,(1.-pad_x-width).max(min_x));
+    let max_y=1.-pad_y;
+    let top=(mouse.1+8.*py).clamp((-1.+pad_y+height).min(max_y),max_y);
+    Some((x,top-height,x+width,top))
+}
+
+fn contains_slot(rect:Rect,mouse:(f32,f32))->bool {
+    (rect.0..=rect.2).contains(&mouse.0) && (rect.1..=rect.3).contains(&mouse.1)
+}
+
 fn inventory_wear_color(frac: f32) -> [f32;4] {
     let hue = frac * 2.;
     if hue < 1. {[1.,hue,0.,1.]} else {[2.-hue,1.,0.,1.]}
@@ -3139,15 +3195,15 @@ pub fn build_java_inventory_ui_with_pack(
             }
         }
     }
+    let mut hovered=None;
     let mut item = |rect: Rect, view: SlotView, placeholder: Option<&crate::texpack::HudSpriteMesh>| {
         if let Some(sprite) = placeholder.filter(|_| view.color.is_none()) {
             push_baked_hud_sprite(&mut v, rect, sprite);
         }
         push_java_inventory_item(&mut v, rect, view, aspect, pack);
-        if mouse_ndc.0 >= rect.0 && mouse_ndc.0 <= rect.2
-            && mouse_ndc.1 >= rect.1 && mouse_ndc.1 <= rect.3
-        {
-            push_quad(&mut v, rect.0, rect.1, rect.2, rect.3, [1., 1., 1., 0.40]);
+        if contains_slot(rect,mouse_ndc) {
+            push_quad(&mut v, rect.0, rect.1, rect.2, rect.3, [1.,1.,1.,0.40]);
+            hovered=Some(view);
         }
     };
     for (&rect, &view) in layout.inventory.iter().zip(inventory) { item(rect, view, None); }
@@ -3163,6 +3219,9 @@ pub fn build_java_inventory_ui_with_pack(
         let h = layout.inventory[0].3-layout.inventory[0].1;
         let (x,y) = mouse_ndc;
         push_java_inventory_item(&mut v,(x-w/2.,y-h/2.,x+w/2.,y+h/2.),view,aspect,pack);
+    }
+    if cursor.is_none() {
+        if let Some(view)=hovered { push_java_item_tooltip(&mut v,layout.panel,166.,mouse_ndc,view,pack,aspect); }
     }
     Some(v)
 }
@@ -3735,11 +3794,13 @@ pub fn build_java_furnace_ui(
         let a=layout.arrow;
         push_quad(&mut v,a.0,a.1,a.0+(a.2-a.0)*cook.min(1.),a.3,[0.91,0.91,0.91,1.]);
     }
+    let mut hovered=None;
     for (&rect,&view) in layout.inventory.iter().zip(inventory)
         .chain([(layout.input,input),(layout.fuel,fuel),(layout.output,output)].iter().map(|(r,v)|(r,v)))
     {
         push_java_inventory_item(&mut v,rect,view,aspect,pack);
-        if (rect.0..=rect.2).contains(&mouse.0) && (rect.1..=rect.3).contains(&mouse.1) {
+        if contains_slot(rect,mouse) {
+            hovered=Some(view);
             push_quad(&mut v,rect.0,rect.1,rect.2,rect.3,[1.,1.,1.,0.40]);
         }
     }
@@ -3747,6 +3808,9 @@ pub fn build_java_furnace_ui(
         let w=(layout.input.2-layout.input.0)*0.5;
         let h=(layout.input.3-layout.input.1)*0.5;
         push_java_inventory_item(&mut v,(mouse.0-w,mouse.1-h,mouse.0+w,mouse.1+h),view,aspect,pack);
+    }
+    if cursor.is_none() {
+        if let Some(view)=hovered { push_java_item_tooltip(&mut v,layout.panel,166.,mouse,view,pack,aspect); }
     }
     Some(v)
 }
@@ -4335,11 +4399,13 @@ pub fn build_java_chest_ui(
     let h=art.height as f32;
     push_java_panel_label(&mut v,layout.panel,aspect,font,title,[8.,6.],h);
     push_java_panel_label(&mut v,layout.panel,aspect,font,"Inventário",[8.,h-94.],h);
+    let mut hovered=None;
     for (&rect,&view) in layout.chest[..layout.chest_len].iter().zip(chest)
         .chain(layout.inventory.iter().zip(inventory))
     {
         push_java_inventory_item(&mut v,rect,view,aspect,pack);
-        if (rect.0..=rect.2).contains(&mouse.0) && (rect.1..=rect.3).contains(&mouse.1) {
+        if contains_slot(rect,mouse) {
+            hovered=Some(view);
             push_quad(&mut v,rect.0,rect.1,rect.2,rect.3,[1.,1.,1.,0.40]);
         }
     }
@@ -4347,6 +4413,9 @@ pub fn build_java_chest_ui(
         let slot=layout.inventory[0];
         let (w,h)=((slot.2-slot.0)*0.5,(slot.3-slot.1)*0.5);
         push_java_inventory_item(&mut v,(mouse.0-w,mouse.1-h,mouse.0+w,mouse.1+h),view,aspect,pack);
+    }
+    if cursor.is_none() {
+        if let Some(view)=hovered { push_java_item_tooltip(&mut v,layout.panel,h,mouse,view,pack,aspect); }
     }
     Some(v)
 }

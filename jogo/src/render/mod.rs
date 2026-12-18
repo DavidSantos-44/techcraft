@@ -9020,6 +9020,7 @@ impl App {
                         count: stack.count,
                         icon: IconKind::Compass,
                         tile: u16::from(self.compass_display_frame()),
+                        custom_name:stack.name,
                         ..SlotView::default()
                     };
                 }
@@ -9085,6 +9086,7 @@ impl App {
                     // (texpack) — nome exibido aqui fazia o ícone
                     // cair no procedural quando o lang diferia.
                     name: def.map(|d| d.name),
+                    custom_name: stack.name,
                 }
             }
         }
@@ -11409,11 +11411,14 @@ impl ApplicationHandler for App {
                         let equipment = std::array::from_fn(|i| {
                             self.slot_view(if i < 4 { self.survival.armor[i] } else { self.survival.offhand() })
                         });
+                        let covered=book.as_ref().is_some_and(|(_,b)|b.narrow && self.recipe_book.open);
+                        let base_mouse=if covered { (-2.,-2.) } else { self.mouse_ndc };
+                        let base_cursor=if covered { None } else { cursor };
                         let mut vertices=crate::hud::build_java_inventory_ui(
                             aspect, layout, &inventory_views, &craft_views, output,
-                            &equipment, cursor, self.mouse_ndc,
+                            &equipment, base_cursor, base_mouse,
                         ).unwrap_or_else(|| build_inventory_ui(
-                            aspect, layout, &inventory_views, &craft_views, output, cursor, self.mouse_ndc,
+                            aspect, layout, &inventory_views, &craft_views, output, base_cursor, base_mouse,
                         ));
                         if let Some((_,book))=book {
                             if let Some(pack)=crate::texpack::global() {
