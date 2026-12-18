@@ -295,3 +295,5 @@ fn cavalo_nome_qa_preserva_hor2_em_dimensao_inativa_e_envelope_41() {
     assert_eq!(restored.world.dimension, Dimension::Final);
     assert_eq!(horse_records(&restored)[0].health, 15.5);
 }
+
+mod lifecycle;
