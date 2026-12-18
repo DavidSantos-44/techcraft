@@ -4,13 +4,14 @@ fn scene() -> App {
     let mut app = App::build(AudioEngine::silent_for_test);
     app.screen = ShellScreen::Playing;
     app.player = Player::new(Vec3::new(8.5, 80.0, 8.5));
-    app.world = World::new(61);
+    app.world = World::new_dimension(61, Dimension::Infernal);
     app
 }
 
 #[test]
 fn scratch_entidades_mesmos_bytes_em_300_quadros_e_sem_crescer_apos_aquecer() {
     let mut app = scene();
+    app.world = World::new(61);
     let stack = ItemStack::new(&app.items, crate::item::ITEM_DIAMOND, 1);
     for n in 0..48 {
         let offset = Vec3::new(n as f32 / 12.0, 0.5, -2.0);
@@ -23,7 +24,7 @@ fn scratch_entidades_mesmos_bytes_em_300_quadros_e_sem_crescer_apos_aquecer() {
     }
     for n in 0..16 {
         let offset = Vec3::new(-3.5, 0.0, n as f32 / 2.0);
-        app.mobs.push(Mob::new(
+        let mut mob = Mob::new(
             if n % 2 == 0 {
                 MobKind::Cow
             } else {
@@ -31,11 +32,17 @@ fn scratch_entidades_mesmos_bytes_em_300_quadros_e_sem_crescer_apos_aquecer() {
             },
             app.player.pos + offset,
             100 + n,
-        ));
+        );
+        // Full gait uses the fixed simulation phase, not the ambient idle clock.
+        mob.vel.x = 16.0;
+        app.mobs.push(mob);
     }
     let (mut fresh_growth, mut scratch_growth, mut peak) = (0, 0, 0);
     for n in 0..300 {
         let time = n as f32 / 60.0;
+        for (i, mob) in app.mobs.iter_mut().enumerate() {
+            mob.walk_phase = time * 2.0 + i as f32;
+        }
         let fresh = app.entity_vertices(time, Vec::new());
         let capacity_before = app.entity_scratch.capacity();
         let frame = app.take_entity_frame(time);
@@ -44,7 +51,12 @@ fn scratch_entidades_mesmos_bytes_em_300_quadros_e_sem_crescer_apos_aquecer() {
         peak = peak.max(frame.len());
         let a: &[u8] = bytemuck::cast_slice(&fresh);
         let b: &[u8] = bytemuck::cast_slice(&frame);
-        assert_eq!(a, b, "quadro {n} mudou geometria");
+        assert!(
+            a == b,
+            "quadro {n} mudou geometria: {} vs {} bytes",
+            a.len(),
+            b.len()
+        );
         app.recycle_entity_frame(frame);
         assert!(app.entity_scratch.is_empty());
     }
