@@ -697,3 +697,6 @@ fn regressao_cascata_contida_semente_zero_preserva_reentrada_e_save() {
     assert_eq!(a, b);
     println!("seed 0, X239 Y-35 Z25: 12 novos voxels sob notificação explícita, sem diferenças fora do poço e após codec/reentrada");
 }
+
+#[path = "support/aquifero_transacao.rs"]
+mod aquifero_transacao;
