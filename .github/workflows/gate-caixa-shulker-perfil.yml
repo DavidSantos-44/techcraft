@@ -25,4 +25,4 @@ jobs:
           save-if: 'false'
       - name: Validar fabricação, drop, inventário e reabertura opt-in
         working-directory: jogo
-        run: cargo +stable test --locked --features render,audio --lib --test dot_caixa_shulker --test dot_shulker_perfil
+        run: cargo +stable test --locked --features render,audio --lib --test dot_caixa_shulker --test dot_shulker_perfil --test criativo_mouse_voo --test digital --test tech
