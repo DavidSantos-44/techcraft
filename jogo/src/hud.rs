@@ -3042,22 +3042,29 @@ fn push_java_panel_label(v:&mut Vec<HudVertex>,panel:Rect,aspect:f32,
     }
 }
 
+fn push_menu_item_visual(v: &mut Vec<HudVertex>, rect: Rect, view: SlotView,
+    pack: Option<&crate::texpack::TexturePack>,
+) {
+    if let Some(mesh) = pack.and_then(|p| compass_inventory_sprite(view,p)) {
+        push_baked_hud_sprite(v, rect, mesh);
+    } else if !view.name.is_some_and(|name| push_own_icon(v, rect, name)) {
+        match pack.and_then(|p| view.name.and_then(|name| p.inventory_model_sprite(name))) {
+            Some(mesh) => push_baked_hud_sprite(v, rect, mesh),
+            None => {
+                match pack.and_then(|p| view.name.and_then(|name| p.inventory_icon(name))) {
+                    Some(image) => push_image(v, rect, image),
+                    None => push_item_icon(v, rect, view.icon, view.color, view.accent, view.tile),
+                }
+            }
+        }
+    }
+}
+
 fn push_java_inventory_item(v: &mut Vec<HudVertex>, rect: Rect, view: SlotView, aspect: f32,
     pack: &crate::texpack::TexturePack)
 {
     if view.color.is_none() { return; }
-    if let Some(mesh) = compass_inventory_sprite(view, pack) {
-        push_baked_hud_sprite(v,rect,mesh);
-    } else if !view.name.is_some_and(|name| push_own_icon(v, rect, name)) {
-        if let Some(mesh) = view.name.and_then(|name| pack.inventory_model_sprite(name)) {
-            push_baked_hud_sprite(v, rect, mesh);
-        } else {
-            match view.name.and_then(|name| pack.inventory_icon(name)) {
-                Some(image) => push_image(v, rect, image),
-                None => push_item_icon(v, rect, view.icon, view.color, view.accent, view.tile),
-            }
-        }
-    }
+    push_menu_item_visual(v, rect, view, Some(pack));
     let dx = (rect.2-rect.0)/16.;
     let dy = (rect.3-rect.1)/16.;
     if let Some(frac) = view.durability_frac.filter(|f| *f < 1.) {
@@ -5092,6 +5099,20 @@ fn inside_rect(r: &Rect, mouse_ndc: (f32, f32)) -> bool {
 }
 
 fn push_cursor(verts: &mut Vec<HudVertex>, cursor: Option<SlotView>, mouse_ndc: (f32, f32), aspect: f32) {
+    push_cursor_with_icon(verts, cursor, mouse_ndc, aspect, |verts, rect, view| {
+        if !view.name.is_some_and(|name| push_own_icon(verts, rect, name)) {
+            match view.name.and_then(crate::texpack::item_icon) {
+                Some(image) => push_pack_item_icon(verts, rect, image),
+                None => push_item_icon(verts, rect, view.icon, view.color, view.accent, view.tile),
+            }
+        }
+    });
+}
+
+fn push_cursor_with_icon(
+    verts: &mut Vec<HudVertex>, cursor: Option<SlotView>, mouse_ndc: (f32, f32), aspect: f32,
+    icon: impl FnOnce(&mut Vec<HudVertex>, Rect, SlotView),
+) {
     if let Some(view) = cursor {
         if view.color.is_some() {
             let size_h = 0.085;
@@ -5102,14 +5123,7 @@ fn push_cursor(verts: &mut Vec<HudVertex>, cursor: Option<SlotView>, mouse_ndc: 
                 mouse_ndc.0 + size_w / 2.0,
                 mouse_ndc.1 + size_h / 2.0,
             );
-            // Ícone detalhado seguindo o mouse (sem moldura de slot):
-            // próprio, pacote externo ou procedural, como no slot.
-            if !view.name.is_some_and(|name| push_own_icon(verts, rect, name)) {
-                match view.name.and_then(crate::texpack::item_icon) {
-                    Some(image) => push_pack_item_icon(verts, rect, image),
-                    None => push_item_icon(verts, rect, view.icon, view.color, view.accent, view.tile),
-                }
-            }
+            icon(verts, rect, view);
             push_number(verts, view.count, rect.2 - 0.002 / aspect, rect.1 + 0.002, 0.0075, aspect, [1.0, 1.0, 1.0, 0.98]);
         }
     }
@@ -6052,7 +6066,36 @@ pub fn build_trade_ui(
     cursor: Option<SlotView>,
     mouse_ndc: (f32, f32),
 ) -> Vec<HudVertex> {
+    build_trade_ui_with_pack(aspect, layout, title, subtitle, offers, inventory, cursor,
+        mouse_ndc, crate::texpack::global())
+}
+
+/// A tela de troca mantém o painel atual, mas reutiliza os ícones
+/// preparados na abertura do jogo, assim como o inventário.
+#[allow(clippy::too_many_arguments)]
+pub fn build_trade_ui_with_pack(
+    aspect: f32,
+    layout: &TradeLayout,
+    title: &str,
+    subtitle: &str,
+    offers: &[TradeOfferView],
+    inventory: &[SlotView; 36],
+    cursor: Option<SlotView>,
+    mouse_ndc: (f32, f32),
+    pack: Option<&crate::texpack::TexturePack>,
+) -> Vec<HudVertex> {
     let aspect = aspect.max(0.1);
+    let slot = |v: &mut Vec<HudVertex>, rect: Rect, view: SlotView, ready: bool| {
+        let frame = if ready { SlotFrame::Highlight }
+            else if view.enchanted { SlotFrame::Enchanted }
+            else { SlotFrame::Normal };
+        push_slot_frame(v, rect, aspect, frame, false, 0.);
+        if view.color.is_none() { return; }
+        let dx = (rect.2 - rect.0) * 0.11;
+        let dy = (rect.3 - rect.1) * 0.11;
+        push_menu_item_visual(v, (rect.0+dx, rect.1+dy, rect.2-dx, rect.3-dy), view, pack);
+        push_slot_details(v, rect, view, aspect);
+    };
     let mut v = Vec::with_capacity(4096);
     push_screen_veil(&mut v);
     let p = layout.panel;
@@ -6078,8 +6121,8 @@ pub fn build_trade_ui(
         push_quad(&mut v, rect.0, rect.1, rect.2, rect.3, bg);
         push_quad(&mut v, rect.0, rect.3 - 0.005, rect.2, rect.3, [1.0, 1.0, 1.0, 0.20]);
         push_quad(&mut v, rect.0, rect.1, rect.2, rect.1 + 0.005, [0.0, 0.0, 0.0, 0.32]);
-        push_slot(&mut v, layout.cost[i], offer.cost, aspect, false);
-        push_slot(&mut v, layout.result[i], offer.result, aspect, offer.affordable && !offer.locked && !sold_out);
+        slot(&mut v, layout.cost[i], offer.cost, false);
+        slot(&mut v, layout.result[i], offer.result, offer.affordable && !offer.locked && !sold_out);
         let text_color = if offer.locked || sold_out {
             [0.68, 0.71, 0.74, 1.0]
         } else {
@@ -6109,7 +6152,7 @@ pub fn build_trade_ui(
         );
     }
     for (i, rect) in layout.inventory.iter().enumerate() {
-        push_slot(&mut v, *rect, inventory[i], aspect, false);
+        slot(&mut v, *rect, inventory[i], false);
     }
     push_text_fitted(
         &mut v,
@@ -6121,7 +6164,8 @@ pub fn build_trade_ui(
         aspect,
         [0.68, 0.82, 0.68, 1.0],
     );
-    push_cursor(&mut v, cursor, mouse_ndc, aspect);
+    push_cursor_with_icon(&mut v, cursor, mouse_ndc, aspect,
+        |v, rect, view| push_menu_item_visual(v, rect, view, pack));
     v
 }
 

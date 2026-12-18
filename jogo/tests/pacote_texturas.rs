@@ -1757,3 +1757,38 @@ fn icones_do_end_usam_folhas_locais_no_criativo_sem_trocar_a_barra() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn trocas_mantem_o_sprite_atual_nos_slots_e_no_mouse_sem_tocar_a_barra() {
+    use jogo_voxel::hud::{build_trade_ui_with_pack, trade_layout, SlotView, TradeOfferView};
+    let dir = temp_dir("trocas-icones-local");
+    let marks = [211, 13, 177, 255];
+    let jar = dir.join("local.jar");
+    let data = encode_zip(&[
+        ("assets/minecraft/textures/gui/container/inventory.png", 0, solid_png(256, 256, [91; 4])),
+        ("assets/minecraft/textures/item/dragon_breath.png", 0, solid_png(16, 16, marks)),
+    ]);
+    std::fs::write(&jar, data).unwrap();
+    let pack = load_from_path(&jar).unwrap();
+    let view = SlotView { name: Some("bafo de dragão"), count: 1, color: Some([0.2, 0.5, 0.4, 1.]), ..SlotView::default() };
+    let offers = [TradeOfferView {
+        cost: view, result: view, label:"Teste".into(), uses: 0, max_uses: 4, locked: false, affordable: true,
+    }];
+    let aspect = 16. / 9.;
+    let layout = trade_layout(aspect);
+    let mut inv = [SlotView::default(); 36];
+    inv[3] = view;
+    let mouse = (0.87, 0.84);
+    let build = |p| build_trade_ui_with_pack(aspect, &layout, "Trocas", "", &offers, &inv, Some(view), mouse, p);
+    let v = build(Some(&pack));
+    let c = marks.map(|x| x as f32 / 255.);
+    let has = |(x0,y0,x1,y1): (f32,f32,f32,f32)| v.iter().any(|v| v.color == c
+        && v.position[0] > x0 && v.position[0] < x1 && v.position[1] > y0 && v.position[1] < y1);
+    assert!(has(layout.cost[0]));
+    assert!(has(layout.result[0]));
+    assert!(has(layout.inventory[3]));
+    assert!(has((0.84, 0.79, 0.90, 0.89)));
+    assert!(build(None).iter().all(|v| v.color != c));
+    assert!(pack.item_icon("bafo de dragão").is_none());
+    std::fs::remove_dir_all(dir).unwrap();
+}
