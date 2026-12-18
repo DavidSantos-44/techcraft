@@ -302,4 +302,100 @@ mod tests {
         assert!(app.survival.inventory.slots.contains(&Some(saddle)));
         assert!(!app.horses.records()[0].saddled);
     }
+    // A pickup while the horse menu is open can fill the last free slot.
+    // Exit must keep the equipped item on the ground, and a real reopen
+    // must neither duplicate it nor silently re-equip the horse.
+    #[test]
+    fn cavalo_equipamento_mochila_cheia_recupera_uma_sela_apos_reabrir() {
+        let mut app = fixture();
+        let saddle = ItemStack::new(&app.items, ITEM_SADDLE, 1);
+        let stone = ItemStack::new(&app.items, ITEM_STONE, 64);
+        app.survival.inventory.slots.fill(Some(stone));
+        assert!(app.open_horse_equipment(7));
+        let layout = app.horse_equipment_layout();
+        click(&mut app, layout.chest[0]);
+        assert_eq!(app.cursor_stack, Some(saddle));
+        assert!(app.close_ui_key(KeyCode::Escape));
+        assert_eq!(app.cursor_stack, None);
+        assert_eq!(app.drops.len(), 1);
+        assert_eq!(app.drops[0].stack, saddle);
+        assert!(!app.horses.records()[0].saddled);
+
+        let root = std::env::temp_dir().join(format!(
+            "tc-horse-full-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&root).unwrap();
+        let entry = crate::shell::create_world_entry(
+            &root,
+            "QA mochila cheia",
+            61,
+            GameMode::Survival.name(),
+        )
+        .unwrap();
+        app.current_world = Some(entry.clone());
+        assert!(app.save_game());
+        app.load_save_from(&entry.save_path).unwrap();
+        assert_eq!(app.drops.len(), 1);
+        assert_eq!(app.drops[0].stack, saddle);
+        assert_eq!(app.survival.inventory.slots, [Some(stone); 36]);
+        assert!(
+            !app.horses
+                .records()
+                .iter()
+                .find(|h| h.id == 7)
+                .unwrap()
+                .saddled
+        );
+
+        app.survival.inventory.slots[0] = None;
+        let mut collected = 0;
+        for _ in 0..100 {
+            collected += crate::drops::update_drops(
+                &mut app.drops,
+                &app.world,
+                app.player.pos,
+                &mut app.survival.inventory,
+                &app.items,
+                0.05,
+            );
+        }
+        assert_eq!(collected, 1);
+        assert!(app.drops.is_empty());
+        assert_eq!(app.survival.inventory.slots[0], Some(saddle));
+        assert!(app.save_game());
+        app.load_save_from(&entry.save_path).unwrap();
+        assert!(app.drops.is_empty());
+        assert_eq!(app.survival.inventory.slots[0], Some(saddle));
+        assert!(
+            !app.horses
+                .records()
+                .iter()
+                .find(|h| h.id == 7)
+                .unwrap()
+                .saddled
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn cavalo_equipamento_recusa_item_renomeado_sem_apagar_o_nome() {
+        let mut app = fixture();
+        assert!(app.open_horse_equipment(7));
+        let mut named = ItemStack::new(&app.items, ITEM_DIAMOND_HORSE_ARMOR, 1);
+        named.name = crate::item::ItemName::new("Estrela do Norte");
+        app.survival.inventory.slots[0] = Some(named);
+        let layout = app.horse_equipment_layout();
+        click(&mut app, layout.inventory[0]);
+        click(&mut app, layout.chest[1]);
+        assert_eq!(app.cursor_stack, Some(named));
+        assert_eq!(app.horses.records()[0].armor, Some(HorseArmor::Gold));
+        assert!(app.close_ui_key(KeyCode::Escape));
+        assert_eq!(app.survival.inventory.slots[0], Some(named));
+        assert!(app.drops.is_empty());
+    }
 }

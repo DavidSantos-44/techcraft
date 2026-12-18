@@ -3746,3 +3746,6 @@ mod ender_storage_save_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod horse_name_qa;
