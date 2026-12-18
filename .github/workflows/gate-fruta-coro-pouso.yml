@@ -5,6 +5,7 @@ on:
     paths:
       - 'jogo/src/physics.rs'
       - 'jogo/src/endgame.rs'
+      - 'jogo/src/render/mod.rs'
       - '.github/workflows/gate-fruta-coro-pouso.yml'
 permissions:
   contents: read
@@ -29,4 +30,4 @@ jobs:
           save-if: 'false'
       - name: Validar piso, colisão e líquidos no teleporte
         working-directory: jogo
-        run: cargo +stable test --locked --lib
+        run: cargo +stable test --locked --lib --features render,audio

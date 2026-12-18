@@ -14973,3 +14973,106 @@ mod dot_cidade_streaming_app {
         std::fs::remove_dir_all(root).unwrap();
     }
 }
+
+#[cfg(test)]
+mod dot_fruta_coro_app {
+    use super::*;
+    use crate::{block::{STONE, WATER}, chunk::{Chunk, ChunkPos}, eating::EAT_TICKS,
+        item::ITEM_ENDER_PEARL, survival::MAX_HUNGER};
+
+    fn scenario(floor: bool, mode: GameMode) -> App {
+        let mut app = App::build(AudioEngine::silent_for_test);
+        app.world = World::new_dimension(24, Dimension::Final);
+        for cz in -1..=0 {
+            for cx in -1..=0 {
+                let mut chunk = Chunk::new(ChunkPos::new(cx, cz));
+                if floor {
+                    for z in 0..16 {
+                        for x in 0..16 { chunk.set(x, 12, z, STONE); }
+                    }
+                }
+                app.world.insert_chunk(chunk);
+            }
+        }
+        app.player.pos = Vec3::new(0.5, 41.75, 0.5);
+        app.player.pitch = 0.7;
+        app.player.vel = Vec3::new(0.2, -3.0, 0.4);
+        app.fall_peak_y = 60.0;
+        app.grabbed = true;
+        app.ui_open = false;
+        app.survival.mode = mode;
+        app.survival.hunger = MAX_HUNGER;
+        app.survival.inventory.selected = 0;
+        app.survival.inventory.slots[0] = Some(ItemStack::new(&app.items, ITEM_CHORUS_FRUIT, 2));
+        app.survival.inventory.slots[1] = Some(ItemStack::new(&app.items, ITEM_ENDER_PEARL, 3));
+        app
+    }
+
+    fn consume(app: &mut App) {
+        let before = app.survival.inventory.slots[0];
+        let origin = app.player.pos;
+        app.mouse_right = true;
+        app.use_right(true);
+        assert!(app.eating.is_active());
+        for _ in 1..EAT_TICKS { app.tick_eating(0.05); }
+        assert_eq!(app.survival.inventory.slots[0], before);
+        assert_eq!(app.player.pos, origin);
+        app.tick_eating(0.05);
+        assert!(!app.eating.is_active());
+        assert_eq!(app.chorus_counter, 1);
+    }
+
+    #[test]
+    fn fruta_coro_app_saciedade_cheia_pousa_sem_dano_e_consumo_unico() {
+        let mut app = scenario(true, GameMode::Survival);
+        let wet = Vec3::new(12.5, 22.0, 12.5);
+        for y in 22..25 {
+            app.world.set_block_quiet(IVec3::new(12, y, 12), WATER);
+        }
+        app.swim_audio.advance(&app.world, wet, wet + Vec3::new(0.0, 1.5, 0.0),
+            Vec3::ZERO, false, 0.05);
+        let health = app.survival.health;
+        let pearl = app.survival.inventory.slots[1];
+        consume(&mut app);
+        let landing = app.player.pos;
+        assert_eq!(landing.y, 13.0);
+        assert_eq!(app.player.vel, Vec3::ZERO);
+        assert_eq!(app.fall_peak_y, landing.y);
+        for _ in 0..2 {
+            assert_eq!(app.swim_audio.advance(&app.world, landing, app.player.eye(),
+                Vec3::ZERO, false, 0.05), [None, None]);
+        }
+        for _ in 0..(2 * EAT_TICKS) { app.tick_eating(0.05); }
+        assert_eq!(app.chorus_counter, 1);
+        assert_eq!(app.player.pos, landing);
+        assert_eq!(app.survival.inventory.slots[0].unwrap().count, 1);
+        assert_eq!(app.survival.inventory.slots[1], pearl);
+        assert_eq!(app.survival.health, health);
+        assert_eq!(app.survival.hunger, MAX_HUNGER);
+        assert!(app.endgame.projectiles.is_empty());
+        assert_eq!(app.world.chunk_count(), 4);
+    }
+
+    #[test]
+    fn fruta_coro_app_sem_piso_gasta_fruta_mas_nao_teleporta_nem_lanca_perola() {
+        let mut app = scenario(false, GameMode::Survival);
+        let (pos, velocity, peak) = (app.player.pos, app.player.vel, app.fall_peak_y);
+        let health = app.survival.health;
+        let pearl = app.survival.inventory.slots[1];
+        consume(&mut app);
+        assert_eq!((app.player.pos, app.player.vel, app.fall_peak_y), (pos, velocity, peak));
+        assert_eq!(app.survival.inventory.slots[0].unwrap().count, 1);
+        assert_eq!(app.survival.inventory.slots[1], pearl);
+        assert_eq!(app.survival.health, health);
+        assert!(app.endgame.projectiles.is_empty());
+        assert_eq!(app.world.chunk_count(), 4);
+    }
+
+    #[test]
+    fn fruta_coro_app_no_criativo_pousa_e_preserva_pilha() {
+        let mut app = scenario(true, GameMode::Creative);
+        consume(&mut app);
+        assert_eq!(app.player.pos.y, 13.0);
+        assert_eq!(app.survival.inventory.slots[0].unwrap().count, 2);
+    }
+}
