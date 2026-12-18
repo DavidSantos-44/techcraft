@@ -15494,6 +15494,70 @@ mod dragon_trophy_app_tests {
     use crate::item::ITEM_DRAGON_HEAD;
 
     #[test]
+    fn trofeu_recoloca_pelo_clique_remove_apoio_e_guarda_no_bau_do_ender() {
+        let mut app=App::build(AudioEngine::silent_for_test);
+        let wall=IVec3::new(4,210,5);
+        let support=IVec3::new(4,210,4);
+        for x in 3..=7 { for z in 3..=8 { app.world.set_block_quiet(IVec3::new(x,209,z),STONE); } }
+        app.world.set_block_quiet(support,STONE);
+        app.world.set_block_quiet(wall,AIR);
+        app.world.set_block_quiet(wall+IVec3::new(0,1,0),AIR);
+        app.survival.mode=GameMode::Survival;
+        app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_DRAGON_HEAD,2));
+        app.player.pos=Vec3::new(4.5,210.,7.5);
+        app.player.yaw=0.;
+        app.player.pitch=-0.42;
+        app.use_right(true);
+        assert_eq!(app.world.get_block(wall),dragon_head_block(true,1));
+        assert_eq!(app.survival.inventory.count_item(ITEM_DRAGON_HEAD),1);
+
+        app.player.pos=Vec3::new(6.5,210.,7.5);
+        app.player.pitch=-0.79;
+        let hit=raycast(&app.world,app.player.eye(),app.player.look_dir(),5.0).unwrap();
+        assert_eq!(hit.normal,IVec3::new(0,1,0));
+        let floor=head_floor(&mut app,hit.block);
+        assert_eq!(app.survival.inventory.count_item(ITEM_DRAGON_HEAD),0);
+
+        app.world.set_block_quiet(support,AIR);
+        app.pop_unsupported(support);
+        app.pop_unsupported(support);
+        assert_eq!(app.world.get_block(wall),AIR);
+        assert_eq!(app.world.get_block(floor),dragon_head_block(false,1));
+        assert_eq!(app.drops.len(),1);
+        let dropped=app.drops.pop().unwrap().stack;
+        assert_eq!(dropped.item,ITEM_DRAGON_HEAD);
+        app.world.set_block_quiet(floor,AIR);
+        let store=IVec3::new(6,210,4);
+        app.world.set_block_quiet(store,crate::block::ENDER_CHEST);
+        app.world.set_block_quiet(store+IVec3::new(0,1,0),AIR);
+        app.open_ender_chest(store);
+        assert_eq!(app.ender_chest_open,Some(store));
+        let (layout,_)=app.chest_layout_for(false);
+        let (x0,y0,x1,y1)=layout.chest[0];
+        app.mouse_ndc=((x0+x1)/2.,(y0+y1)/2.);
+        app.cursor_stack=Some(dropped);
+        app.ui_click(false);
+        assert!(app.cursor_stack.is_none());
+        let snap=save::PlayerSave::new(app.player.pos,0.,0.,app.player.pos,app.survival.clone());
+        let bytes=save::game_to_bytes(&app.world,Some(&snap),&HashMap::new());
+        assert_eq!(save::save_version_of(&bytes),Some(save::SAVE_VERSION_DRAGON_TROPHY));
+        assert!(bytes.windows(4).any(|part|part==b"END1"));
+        let loaded=save::game_from_bytes(&bytes).unwrap();
+        let player=loaded.player.unwrap();
+        assert_eq!(player.survival.ender_storage().unwrap().slots[0],Some(dropped));
+        assert_eq!(player.survival.inventory.count_item(ITEM_DRAGON_HEAD),0);
+        assert!(loaded.chests.is_empty());
+        assert_eq!(loaded.world.get_block(wall),AIR);
+    }
+
+    fn head_floor(app:&mut App, ground:IVec3)->IVec3 {
+        let floor=ground+IVec3::new(0,1,0);
+        app.use_right(true);
+        assert_eq!(app.world.get_block(floor),dragon_head_block(false,1));
+        floor
+    }
+
+    #[test]
     fn trofeu_quebra_uma_vez_e_persiste_com_apoio_e_inventario() {
         let mut app=App::build(AudioEngine::silent_for_test);
         let at=IVec3::new(4,210,5);
