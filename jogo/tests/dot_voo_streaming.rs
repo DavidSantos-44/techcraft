@@ -34,6 +34,7 @@ struct Samples {
     peak_pending: usize,
     snapshots: usize,
     quads: usize,
+    digest: u64,
     witnesses: Vec<(ChunkPos, ChunkSnapshot)>,
 }
 
@@ -53,7 +54,7 @@ fn replay(seed: u64, mode: Arrival) -> (World, ChunkStreamer, Samples) {
     });
     let start = ChunkPos::new(-2, 3);
     assert_eq!(stream.prime(&mut world, start, RADIUS).len(), 169);
-    let mut out = Samples::default();
+    let mut out = Samples { digest: 0xcbf29ce484222325, ..Default::default() };
     for (waypoint, &(dx, dz)) in FLIGHT.iter().enumerate() {
         let center = start.offset(dx, dz);
         let ahead = if let Some(&(next_x, next_z)) = FLIGHT.get(waypoint + 1) {
@@ -153,6 +154,22 @@ fn replay(seed: u64, mode: Arrival) -> (World, ChunkStreamer, Samples) {
                 "mesh differs at {checkpoint:?}, seed {seed}"
             );
             out.quads += new_mesh.iter().map(|m| m.quad_count()).sum::<usize>();
+            let mut feed = |v: u32| {
+                out.digest = (out.digest ^ u64::from(v)).wrapping_mul(0x100000001b3);
+            };
+            for mesh in &new_mesh {
+                for (vertices, indices) in [(&mesh.vertices, &mesh.indices), (&mesh.transparent_vertices, &mesh.transparent_indices)] {
+                    feed(vertices.len() as u32);
+                    feed(indices.len() as u32);
+                    for v in vertices {
+                        for f in v.position.into_iter().chain(v.normal).chain(v.color).chain(v.uv).chain(v.light) {
+                            feed(f.to_bits());
+                        }
+                        feed(v.tile);
+                    }
+                    for &i in indices { feed(i); }
+                }
+            }
             out.snapshots += 1;
             out.witnesses.push((checkpoint, current));
         }
@@ -170,6 +187,7 @@ fn stats(mut data: Vec<u128>) -> (u128, u128, u128) {
 
 #[test]
 fn voo_streaming_fronteira_real_e_malha_equivalente() {
+    println!("MESH_VARIANTE B");
     // Fixed route from forest/terrain seeds, 13x13 at load radius 6.
     // The final footprint also retains radius + unload margin residents.
     for seed in [61, 20261212] {
@@ -226,6 +244,7 @@ fn voo_streaming_fronteira_real_e_malha_equivalente() {
                 "{label}: {} chegadas, {} saídas, {} snapshots, {} quads, fila máxima {}",
                 s.enqueued, s.retired, s.snapshots, s.quads, s.peak_pending
             );
+            println!("MESH_HASH {seed} {label} {:016x}", s.digest);
             for (name, data) in [
                 ("plan", s.plan_us),
                 ("insert_relight_2", s.insert_us),

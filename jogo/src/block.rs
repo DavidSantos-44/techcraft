@@ -1620,6 +1620,20 @@ pub fn conductor_boxes(
 /// `shape_boxes` para todos os IDs é travada por teste
 /// (`tests/modelos_bloco.rs`); bloco novo não-cubo entra aqui e lá.
 pub fn is_full_cube(id: BlockId) -> bool {
+    const COMMON: usize = 1024;
+    static TABLE: [bool; COMMON] = {
+        let mut table = [false; COMMON];
+        let mut id = 0;
+        while id < COMMON {
+            table[id] = is_full_cube_reference(BlockId(id as u16));
+            id += 1;
+        }
+        table
+    };
+    TABLE.get(id.0 as usize).copied().unwrap_or_else(|| is_full_cube_reference(id))
+}
+
+const fn is_full_cube_reference(id: BlockId) -> bool {
     !matches!(
         id.0,
         21          // tocha
@@ -2940,5 +2954,14 @@ impl BlockRegistry {
     }
     pub fn is_empty(&self) -> bool {
         self.defs.is_empty()
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn tabela_de_cubo_totalmente_equivalente_para_todos_os_ids() {
+    for raw in u16::MIN..=u16::MAX {
+        let id = BlockId(raw);
+        assert_eq!(is_full_cube(id), is_full_cube_reference(id), "id {raw}");
     }
 }
