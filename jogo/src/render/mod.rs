@@ -1895,6 +1895,7 @@ struct App {
     recipes: Vec<Recipe>,
     breaking: Breaking,
     drops: Vec<DroppedItem>,
+    entity_scratch: Vec<GpuVertex>,
     falling: crate::falling_blocks::FallingRuntime,
     boats: crate::boat::BoatFleet,
     carts: crate::minecart::CartFleet,
@@ -2176,6 +2177,7 @@ impl App {
             },
             breaking: Breaking::default(),
             drops: Vec::new(),
+            entity_scratch: Vec::new(),
             falling: crate::falling_blocks::FallingRuntime::default(),
             boats: crate::boat::BoatFleet::default(),
             carts: crate::minecart::CartFleet::default(),
@@ -6986,6 +6988,7 @@ impl App {
     /// Limpa streaming/mesh/GPU e carrega a área ao redor do jogador
     /// (troca de dimensão e carregar save).
     fn reset_streaming_around_player(&mut self) {
+        self.entity_scratch = Vec::new();
         // Encontro de QA temporário: nunca atravessa save ou dimensão.
         self.phantom_qa=None;
         // Nova época: geração/mesh ainda em voo da dimensão anterior
@@ -9392,6 +9395,8 @@ impl App {
             cpu_update_ms: self.cpu_stages.update_ms,
             cpu_stream_ms: self.cpu_stages.stream_ms,
             cpu_hud_ms: self.cpu_stages.hud_ms,
+            cpu_entities_ms: self.cpu_stages.entities_ms,
+            cpu_scene_ms: self.cpu_stages.scene_ms,
             cpu_draw_ms: self.cpu_stages.draw_ms,
             digital: {
                 let mut statuses: Vec<_> =
@@ -9942,11 +9947,33 @@ impl App {
         Some(eye + right * (tip.x * ratio) + up * (tip.y * ratio) - forward * tip.z)
     }
 
-    fn entity_vertices(&self, time: f32) -> Vec<GpuVertex> {
+    fn take_entity_frame(&mut self, time: f32) -> Vec<GpuVertex> {
+        let scratch = std::mem::take(&mut self.entity_scratch);
+        if self.in_title_background() {
+            // A vista do menu não usa entidades do mundo que ficou para trás.
+            Vec::new()
+        } else {
+            self.entity_vertices(time, scratch)
+        }
+    }
+
+    fn recycle_entity_frame(&mut self, mut vertices: Vec<GpuVertex>) {
+        // Não jogar fora a toda hora enquanto a cena estiver grande.
+        // Num quadro tranquilo, o pico acima da capacidade de upload
+        // deixa de reservar memória. Trocar de mundo descarta tudo.
+        if vertices.capacity() > ENTITY_CAPACITY && vertices.len() <= ENTITY_CAPACITY / 4 {
+            return;
+        }
+        vertices.clear();
+        self.entity_scratch = vertices;
+    }
+
+    fn entity_vertices(&self, time: f32, mut out: Vec<GpuVertex>) -> Vec<GpuVertex> {
         let bobber = self.fishing.visual_bobber(self.fish_acc / crate::fishing::TICK_SECS);
         let extra = if bobber.is_some() { 72 + FISHING_LINE_SEGMENTS * 12 } else { 0 };
         let phantom_size=if self.phantom_qa.is_some() {phantom_draw::VERTICES} else {0};
-        let mut out = Vec::with_capacity(self.drops.len() * 36 + self.mobs.len() * 360 + extra + phantom_size);
+        out.clear();
+        out.reserve(self.drops.len() * 36 + self.mobs.len() * 360 + extra + phantom_size);
         if let Some(mut bobber) = bobber {
             let phase = self.fishing.phase();
             if matches!(phase, crate::fishing::Phase::Waiting | crate::fishing::Phase::Biting) {
@@ -11340,7 +11367,7 @@ impl ApplicationHandler for App {
                     self.stream_scheduler.end_frame(eligible, served, &budget);
                 }
                 let cpu_stream_ms = t_stream.elapsed().as_secs_f32() * 1000.0;
-                let t_hud = Instant::now();
+                let t_scene = Instant::now();
                 if self.gfx.is_some() {
                     let aspect = self
                         .gfx
@@ -11530,6 +11557,8 @@ impl ApplicationHandler for App {
                     } else {
                         None
                     };
+                    let t_hud = Instant::now();
+                    let scene_before = t_hud.duration_since(t_scene);
                     let mut split_hotbar = false;
                     let mut hud = if self.screen != ShellScreen::Playing {
                         self.shell_hud(aspect)
@@ -12145,15 +12174,15 @@ impl ApplicationHandler for App {
                                 crate::texpack::global());
                         }
                     }
+                    let t_scene_middle = Instant::now();
+                    let hud_ms = t_scene_middle.duration_since(t_hud).as_secs_f32() * 1000.0;
                     let time = self.start.elapsed().as_secs_f32();
                     // Edição entre o amb_tick e o desenho morre aqui,
                     // antes de qualquer partícula deste frame.
                     self.amb_drenar_mudancas();
-                    let entities = if self.in_title_background() {
-                        Vec::new()
-                    } else {
-                        self.entity_vertices(time)
-                    };
+                    let t_entities = Instant::now();
+                    let entities = self.take_entity_frame(time);
+                    let t_scene_after = Instant::now();
                     // Céu de verdade (gradiente/sol/lua/estrelas/nuvens)
                     // só na dimensão principal; infernal/final mantêm a
                     // cor fixa da dimensão como fundo.
@@ -12216,7 +12245,13 @@ impl ApplicationHandler for App {
                         } else {
                             (Vec::new(), uniforms)
                         };
-                    let cpu_hud_ms = t_hud.elapsed().as_secs_f32() * 1000.0;
+                    let t_scene_end = Instant::now();
+                    let entities_ms = t_scene_after.duration_since(t_entities).as_secs_f32() * 1000.0;
+                    let scene_ms = (
+                        scene_before
+                        + t_entities.duration_since(t_scene_middle)
+                        + t_scene_end.duration_since(t_scene_after)
+                    ).as_secs_f32() * 1000.0;
                     let t_draw = Instant::now();
                     if let Some(gfx) = &mut self.gfx {
                         self.last_draw = gfx.draw(
@@ -12236,8 +12271,17 @@ impl ApplicationHandler for App {
                         gfx.window.request_redraw();
                     }
                     let cpu_draw_ms = t_draw.elapsed().as_secs_f32() * 1000.0;
-                    self.cpu_stages
-                        .record(cpu_update_ms, cpu_stream_ms, cpu_hud_ms, cpu_draw_ms);
+                    let t_recycle = Instant::now();
+                    self.recycle_entity_frame(entities);
+                    let entities_ms = entities_ms + t_recycle.elapsed().as_secs_f32() * 1000.0;
+                    self.cpu_stages.record(CpuStages {
+                        update_ms: cpu_update_ms,
+                        stream_ms: cpu_stream_ms,
+                        hud_ms,
+                        entities_ms,
+                        scene_ms,
+                        draw_ms: cpu_draw_ms,
+                    });
                     if self.terrain_probe.as_ref().is_some_and(|probe|probe.pending()) {
                         if let Some(gfx) = &self.gfx {
                             let stamp = terrain_probe::Stamp::capture(self,&self.last_draw,(gfx.config.width,gfx.config.height));
@@ -16057,3 +16101,9 @@ mod tests_phantom_rest_app {
 #[cfg(test)]
 #[path = "fishing_use_tests.rs"]
 mod fishing_use_tests;
+
+#[cfg(test)]
+mod entity_scratch_test;
+
+#[cfg(test)]
+mod rain_cpu_compare;
