@@ -222,6 +222,41 @@ fn valid_pos(p: IVec3) -> bool {
         && (-30_000_000..=30_000_000).contains(&p.z)
 }
 
+/// Posição/apoio iniciais escolhidos pelo gerador, sem estado de combate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SentryPlacement {
+    pub marker: IVec3,
+    pub dy: i8,
+    pub side: u8,
+}
+
+impl SentryPlacement {
+    pub(crate) fn resolve(marker: IVec3, registry: &crate::block::BlockRegistry,
+        mut get: impl FnMut(IVec3) -> crate::block::BlockId) -> Option<Self> {
+        if !valid_pos(marker) { return None; }
+        for dy in FALLBACK_Y {
+            let pos=marker+IVec3::new(0,dy,0);
+            if !valid_pos(pos) || !get(pos).is_air() { continue; }
+            for (side,d) in SIDES.into_iter().enumerate() {
+                let support=pos+d;
+                if !valid_pos(support) { continue; }
+                let id=get(support);
+                if registry.get(id).solid && is_full_cube(id) {
+                    return Some(Self {marker,dy:dy as i8,side:side as u8});
+                }
+            }
+        }
+        None
+    }
+
+    pub(crate) fn cells(self) -> Option<(IVec3, IVec3)> {
+        if !valid_pos(self.marker) || !FALLBACK_Y.contains(&i32::from(self.dy)) { return None; }
+        let pos=self.marker+IVec3::new(0,i32::from(self.dy),0);
+        let support=pos+*SIDES.get(self.side as usize)?;
+        (valid_pos(pos) && valid_pos(support)).then_some((pos,support))
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct SentryRecord {
     pub marker: IVec3,
@@ -279,6 +314,23 @@ impl Sentries {
             sentries.guards.push(guard);
         }
         Some(sentries)
+    }
+
+    pub(crate) fn register_planned(&mut self, world: &World, placement: SentryPlacement) -> bool {
+        if world.dimension != crate::dimension::Dimension::Final || self.guards.len() >= CAP {
+            return false;
+        }
+        let Some((pos,support))=placement.cells() else { return false; };
+        // Guardas a 0 HP também ocupam sua identidade no save.
+        if self.guards.iter().any(|g|g.marker==placement.marker || g.pos==pos)
+            || !world.is_resident(pos) || !world.is_resident(support)
+            || !world.get_block(pos).is_air() { return false; }
+        let id=world.get_block(support);
+        if !world.registry.get(id).solid || !is_full_cube(id) { return false; }
+        let Some(guard)=(SentryRecord {marker:placement.marker,dy:placement.dy,side:placement.side,
+            health:HP,cooldown:20,sequence:0}).restore() else { return false; };
+        self.guards.push(guard);
+        true
     }
 
     pub fn register(&mut self, world: &World, marker: IVec3) -> bool {

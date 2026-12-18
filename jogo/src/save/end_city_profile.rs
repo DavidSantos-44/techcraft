@@ -106,13 +106,35 @@ impl CityProfile {
         };
         if game.world.dimension == Dimension::Final {
             session.bind_end_world(&mut game.world)?;
+            session.restore_end_sentries(&game.world, &mut game.endgame);
         }
         for other in &mut game.others {
             if other.world.dimension == Dimension::Final {
                 session.bind_end_world(&mut other.world)?;
+                session.restore_end_sentries(&other.world, &mut other.endgame);
             }
         }
         Ok((session, game))
+    }
+
+    fn restore_end_sentries(
+        &self,
+        world: &crate::world::World,
+        end: &mut crate::endgame::EndgameState,
+    ) {
+        for at in self.plan.sentry_chunks() {
+            self.plan.install_sentries_on_arrival(at, world, end);
+        }
+    }
+
+    /// A sessão chama após aceitar um chunk ou após uma chegada síncrona.
+    pub fn accept_sentries(
+        &self,
+        at: crate::chunk::ChunkPos,
+        world: &crate::world::World,
+        end: &mut crate::endgame::EndgameState,
+    ) -> usize {
+        self.plan.install_sentries_on_arrival(at, world, end)
     }
 
     /// Liga o perfil à instância inicial do End, antes do primeiro chunk.

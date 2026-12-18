@@ -2,7 +2,9 @@
 //! block IDs, frame placements and treasure markers, never a JAR, textures or Java templates.
 //! Nothing reads this format automatically in legacy worlds.
 
-use super::{BlockId, ChunkPos, EndCityWorkerPlan, IVec3, PreparedWrite, CHUNK_SIZE};
+use super::{
+    BlockId, ChunkPos, EndCityWorkerPlan, IVec3, PreparedWrite, SentryPlacement, CHUNK_SIZE,
+};
 use crate::endgame::outer_islands;
 use crate::item_frame::{FrameState, ItemFrame, MAX_FRAMES};
 use crate::ship_treasure::MAX_SHIP_TREASURES;
@@ -11,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const ECP1: [u8; 4] = *b"ECP1";
 const ECP2: [u8; 4] = *b"ECP2";
+const ECP3: [u8; 4] = *b"ECP3";
 const MAX_PLAN_BYTES: usize = 2 * 1024 * 1024;
 const MAX_CHUNKS: usize = 256;
 const MAX_CHUNK_EDGE: i32 = 30_000_000 / CHUNK_SIZE;
@@ -79,10 +82,42 @@ impl EndCityWorkerPlan {
         if treasures.len() > MAX_SHIP_TREASURES {
             return Err(CityPlanError::Size);
         }
-        let trailer_size = if treasures.is_empty() {
+        let mut sentries = BTreeMap::new();
+        for (&owner, entries) in &self.sentry_dependencies {
+            for &placement in entries {
+                let (pos, support) = placement.cells().ok_or(CityPlanError::InvalidRecord)?;
+                if ChunkPos::from_world(pos.x, pos.z) != owner
+                    && ChunkPos::from_world(support.x, support.z) != owner
+                {
+                    return Err(CityPlanError::InvalidRecord);
+                }
+                let p = placement.marker;
+                if sentries
+                    .insert((p.x, p.y, p.z), placement)
+                    .is_some_and(|old| old != placement)
+                {
+                    return Err(CityPlanError::InvalidRecord);
+                }
+            }
+        }
+        if sentries.len() > crate::shulker::CAP {
+            return Err(CityPlanError::Size);
+        }
+        let version = if !sentries.is_empty() {
+            ECP3
+        } else if !treasures.is_empty() {
+            ECP2
+        } else {
+            ECP1
+        };
+        let trailer_size = if version == ECP1 {
             0
         } else {
             2 + treasures.len() * 10
+        } + if version == ECP3 {
+            2 + sentries.len() * 12
+        } else {
+            0
         };
         let size = 20
             + self
@@ -96,7 +131,7 @@ impl EndCityWorkerPlan {
             return Err(CityPlanError::Size);
         }
         let mut out = Vec::with_capacity(size);
-        out.extend(if treasures.is_empty() { ECP1 } else { ECP2 });
+        out.extend(version);
         out.extend(self.seed.to_le_bytes());
         out.extend((self.writes.len() as u16).to_le_bytes());
         out.extend((frames.len() as u16).to_le_bytes());
@@ -132,12 +167,27 @@ impl EndCityWorkerPlan {
             out.extend(z.to_le_bytes());
             out.push(facing);
         }
-        if !treasures.is_empty() {
+        if version != ECP1 {
             out.extend((treasures.len() as u16).to_le_bytes());
             for (x, y, z) in treasures {
                 out.extend(x.to_le_bytes());
                 out.extend((y as u16).to_le_bytes());
                 out.extend(z.to_le_bytes());
+            }
+        }
+        if version == ECP3 {
+            out.extend((sentries.len() as u16).to_le_bytes());
+            let mut occupied = BTreeSet::new();
+            for ((x, y, z), placement) in sentries {
+                let (p, _) = placement.cells().ok_or(CityPlanError::InvalidRecord)?;
+                if !occupied.insert((p.x, p.y, p.z)) {
+                    return Err(CityPlanError::InvalidRecord);
+                }
+                out.extend(x.to_le_bytes());
+                out.extend((y as u16).to_le_bytes());
+                out.extend(z.to_le_bytes());
+                out.push(placement.dy as u8);
+                out.push(placement.side);
             }
         }
         out.extend(crc32(&out).to_le_bytes());
@@ -152,9 +202,8 @@ impl EndCityWorkerPlan {
         }
         let (body, trailer) = bytes.split_at(bytes.len() - 4);
         let mut r = Reader(body);
-        let v2 = match r.take::<4>()? {
-            ECP1 => false,
-            ECP2 => true,
+        let version = match r.take::<4>()? {
+            magic @ (ECP1 | ECP2 | ECP3) => magic,
             _ => return Err(CityPlanError::UnsupportedVersion),
         };
         if Reader(trailer).take::<4>()? != crc32(body).to_le_bytes() {
@@ -234,10 +283,11 @@ impl EndCityWorkerPlan {
             writes,
             frame_dependencies,
             treasure_markers: BTreeMap::new(),
+            sentry_dependencies: BTreeMap::new(),
         };
-        if v2 {
+        if version != ECP1 {
             let count = usize::from(u16::from_le_bytes(r.take()?));
-            if !(1..=MAX_SHIP_TREASURES).contains(&count) {
+            if count > MAX_SHIP_TREASURES || (version == ECP2 && count == 0) {
                 return Err(CityPlanError::Size);
             }
             let legacy = outer_islands(seed);
@@ -257,6 +307,33 @@ impl EndCityWorkerPlan {
                     .entry(ChunkPos::from_world(p.x, p.z))
                     .or_default()
                     .push(p);
+            }
+        }
+        if version == ECP3 {
+            let count = usize::from(u16::from_le_bytes(r.take()?));
+            if !(1..=crate::shulker::CAP).contains(&count) {
+                return Err(CityPlanError::Size);
+            }
+            let mut last = None;
+            let mut occupied = BTreeSet::new();
+            for _ in 0..count {
+                let marker = IVec3::new(
+                    i32::from_le_bytes(r.take()?),
+                    i32::from(u16::from_le_bytes(r.take()?)),
+                    i32::from_le_bytes(r.take()?),
+                );
+                let key = (marker.x, marker.y, marker.z);
+                let place = SentryPlacement {
+                    marker,
+                    dy: r.take::<1>()?[0] as i8,
+                    side: r.take::<1>()?[0],
+                };
+                let (p, _) = place.cells().ok_or(CityPlanError::InvalidRecord)?;
+                if last.is_some_and(|old| old >= key) || !occupied.insert((p.x, p.y, p.z)) {
+                    return Err(CityPlanError::InvalidRecord);
+                }
+                last = Some(key);
+                plan.index_sentry(place);
             }
         }
         if !r.0.is_empty() {
@@ -293,6 +370,7 @@ mod tests {
             writes,
             frame_dependencies: BTreeMap::from([(owner, vec![frame]), (support, vec![frame])]),
             treasure_markers: BTreeMap::new(),
+            sentry_dependencies: BTreeMap::new(),
         }
     }
 

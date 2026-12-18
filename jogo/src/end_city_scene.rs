@@ -9,6 +9,7 @@ use crate::end_city::BakedPiece;
 use crate::endgame::{outer_islands, EndGatewayPair};
 use crate::generation::{final_island_column, generate_final_chunk};
 use crate::math::IVec3;
+use crate::shulker::SentryPlacement;
 
 mod persistence;
 pub use persistence::CityPlanError;
@@ -252,6 +253,7 @@ pub struct EndCityWorkerPlan {
     writes: BTreeMap<ChunkPos, Box<[PreparedWrite]>>,
     frame_dependencies: BTreeMap<ChunkPos, Vec<crate::item_frame::ItemFrame>>,
     treasure_markers: BTreeMap<ChunkPos, Vec<IVec3>>,
+    sentry_dependencies: BTreeMap<ChunkPos, Vec<SentryPlacement>>,
 }
 
 impl EndCityWorkerPlan {
@@ -281,6 +283,31 @@ impl EndCityWorkerPlan {
                 world.register_ship_treasure(marker);
             }
         }
+    }
+
+    fn index_sentry(&mut self, placement: SentryPlacement) {
+        if let Some((pos, support)) = placement.cells() {
+            let at=ChunkPos::from_world(pos.x,pos.z);
+            let anchor=ChunkPos::from_world(support.x,support.z);
+            self.sentry_dependencies.entry(at).or_default().push(placement);
+            if anchor!=at {
+                self.sentry_dependencies.entry(anchor).or_default().push(placement);
+            }
+        }
+    }
+
+    pub(crate) fn sentry_chunks(&self) -> impl Iterator<Item=ChunkPos> + '_ {
+        self.sentry_dependencies.keys().copied()
+    }
+
+    /// Chamado no jogo ao instalar um chunk ou reabrir um save opt-in.
+    /// Não procura um novo apoio: o mesmo marcador sempre usa o plano.
+    pub fn install_sentries_on_arrival(&self, at: ChunkPos, world: &crate::world::World,
+        end: &mut crate::endgame::EndgameState) -> usize {
+        if world.dimension != crate::dimension::Dimension::Final || !self.matches_seed(world.seed)
+            || world.chunk(at).is_none() { return 0; }
+        self.sentry_dependencies.get(&at).into_iter().flatten()
+            .filter(|&&placement|end.shulkers.register_planned(world,placement)).count()
     }
 
     fn valid_treasure_marker(&self, marker: IVec3, legacy: &[(i32,i32,i32,i32);8]) -> bool {
@@ -351,7 +378,7 @@ impl CityChunkIndex<'_> {
             }
         }
         let mut plan=EndCityWorkerPlan { seed:self.seed,writes,frame_dependencies:self.frame_dependencies.clone(),
-            treasure_markers:BTreeMap::new() };
+            treasure_markers:BTreeMap::new(),sentry_dependencies:BTreeMap::new() };
         let legacy=outer_islands(self.seed);
         for (&at, markers) in &self.treasure_markers {
             let mut valid=markers.iter().copied().filter(|&marker| plan.valid_treasure_marker(marker,&legacy))
@@ -359,6 +386,31 @@ impl CityChunkIndex<'_> {
             valid.sort_unstable_by_key(|p|(p.x,p.y,p.z));
             valid.dedup();
             if !valid.is_empty() { plan.treasure_markers.insert(at,valid); }
+        }
+        let markers=self.work.values().flat_map(|work|work.markers.iter())
+            .filter(|&&(_,name)|name=="Sentry").map(|&(p,_)|(p.x,p.y,p.z))
+            .collect::<std::collections::BTreeSet<_>>();
+        if !markers.is_empty() {
+            // Um cache por preparação, nunca por frame/worker de streaming.
+            // Consulta o terreno final mesmo se o apoio for de outro chunk.
+            let registry=crate::block::BlockRegistry::new();
+            let mut chunks=BTreeMap::new();
+            let mut used=BTreeMap::new();
+            for (x,y,z) in markers {
+                if used.len()>=crate::shulker::CAP { break; }
+                let marker=IVec3::new(x,y,z);
+                let chosen=SentryPlacement::resolve(marker,&registry,|p| {
+                    let at=ChunkPos::from_world(p.x,p.z);
+                    let chunk=chunks.entry(at).or_insert_with(||plan.new_chunk(at));
+                    chunk.get(p.x.rem_euclid(CHUNK_SIZE),p.y,p.z.rem_euclid(CHUNK_SIZE))
+                });
+                if let Some(place)=chosen {
+                    if let Some((p,_))=place.cells() {
+                        used.entry((p.x,p.y,p.z)).or_insert(place);
+                    }
+                }
+            }
+            for place in used.into_values() { plan.index_sentry(place); }
         }
         plan
     }
@@ -922,6 +974,77 @@ mod tests {
         assert!(!overworld.bind_end_city_plan(Arc::clone(&plan)));
         let mut other=World::new_dimension(base_seed+1,Dimension::Final);
         assert!(!other.bind_end_city_plan(Arc::clone(&plan)));
+    }
+
+    #[test]
+    fn sentinela_usa_apoio_planejado_na_fronteira_e_nao_revive_apos_reabrir() {
+        use crate::block::{AIR, PURPUR_BLOCK};
+        use crate::dimension::Dimension;
+        use crate::endgame::EndgameState;
+        use crate::save::{game_from_bytes, game_to_bytes_dimensions, SaveExtras, SAVE_VERSION_SHULKER};
+        use crate::vanilla_structure::{Template, TemplateCell, TemplateState};
+        use crate::world::World;
+        use std::{collections::HashMap, sync::Arc};
+
+        let base_seed=19;
+        let seed=Dimension::Final.seed_for(base_seed);
+        let marker=IVec3::new(0,200,-1);
+        let left=marker+IVec3::new(-1,0,0);
+        let right=marker+IVec3::new(1,0,0);
+        let chunk=|p:IVec3|ChunkPos::from_world(p.x,p.z);
+        let (owner,anchor)=(chunk(marker),chunk(left));
+        assert_ne!(owner,anchor);
+        assert_eq!(owner,chunk(right));
+        let template=Template {
+            size:[1,1,1],
+            palette:vec![TemplateState {name:"minecraft:structure_block".into(),
+                properties:[("mode".into(),"data".into())].into()}],
+            cells:vec![TemplateCell {pos:[0,0,0],state:0,marker:Some("Sentry".into())}],
+            entities:vec![],
+        };
+        let catalog=BTreeMap::from([("tower".into(),std::array::from_fn(|_|BakedPiece::compile(&template).unwrap()))]);
+        let mut city=QaCity::new(seed,Foundation {origin:marker,fills:vec![]});
+        assert!(city.add(&catalog,"tower",0,marker,true));
+        city.add_fixture_block(left,PURPUR_BLOCK);
+        city.add_fixture_block(right,PURPUR_BLOCK);
+        for d in [IVec3::new(0,1,0),IVec3::new(0,-1,0),IVec3::new(0,0,1),IVec3::new(0,0,-1)] {
+            city.add_fixture_block(marker+d,AIR);
+        }
+        let bytes=city.chunk_index().worker_plan().to_persisted_bytes().unwrap();
+        assert_eq!(&bytes[..4],b"ECP3");
+        let plan=Arc::new(EndCityWorkerPlan::from_persisted_bytes(&bytes,seed).unwrap());
+        assert_eq!(plan.to_persisted_bytes().unwrap(),bytes);
+        assert_eq!(plan.sentry_dependencies[&owner][0].cells(),Some((marker,left)));
+        for order in [[owner,anchor],[anchor,owner]] {
+            let mut world=World::new_dimension(base_seed,Dimension::Final);
+            let mut end=EndgameState::default();
+            assert!(world.bind_end_city_plan(Arc::clone(&plan)));
+            world.ensure_chunk(order[0]);
+            assert_eq!(plan.install_sentries_on_arrival(order[0],&world,&mut end),0);
+            world.ensure_chunk(order[1]);
+            assert_eq!(plan.install_sentries_on_arrival(order[1],&world,&mut end),1);
+            assert_eq!(end.shulkers.guards[0].pos+end.shulkers.guards[0].attached,left);
+            end.shulkers.guards[0].health=0.;
+            let (f,c,t,e,a)=(HashMap::new(),HashMap::new(),HashMap::new(),HashMap::new(),HashMap::new());
+            let extras=SaveExtras { furnaces:&f,chests:&c,button_timers:&t,enchanting:&e,anvils:&a,
+                tech:None,village:None,endgame:Some(&end),structures:None,brewing:None,wither:None,beacons:None };
+            let bytes=game_to_bytes_dimensions(base_seed,&world,None,&extras,&[]);
+            let mut game=game_from_bytes(&bytes).unwrap();
+            assert_eq!(game.versao,SAVE_VERSION_SHULKER);
+            assert!(game.world.bind_end_city_plan(Arc::clone(&plan)));
+            for at in order {
+                game.world.ensure_chunk(at);
+                assert_eq!(plan.install_sentries_on_arrival(at,&game.world,&mut game.endgame),0);
+            }
+            assert_eq!(game.endgame.shulkers.guards.len(),1);
+            assert_eq!(game.endgame.shulkers.guards[0].health,0.);
+        }
+        let mut edited=World::new_dimension(base_seed,Dimension::Final);
+        assert!(edited.bind_end_city_plan(Arc::clone(&plan)));
+        edited.ensure_chunk(owner);
+        edited.ensure_chunk(anchor);
+        edited.set_block_quiet(left,AIR);
+        assert_eq!(plan.install_sentries_on_arrival(owner,&edited,&mut EndgameState::default()),0);
     }
 
     #[test]
