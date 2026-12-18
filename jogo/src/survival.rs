@@ -72,6 +72,7 @@ pub struct SurvivalState {
     /// Armadura vestida: capacete, peitoral, calça, botas.
     pub armor: [Option<ItemStack>; 4],
     pub experience: Experience,
+    pub phantom_rest: crate::phantom_rest::RestClock,
     /// Semente das opções da mesa de encantamento (gira a cada uso).
     pub enchant_seed: u64,
     /// Segundos restantes pegando fogo (lava acende; água apaga).
@@ -112,6 +113,7 @@ impl SurvivalState {
             ender_storage: None,
             armor: [None; 4],
             experience: Experience::new(),
+            phantom_rest: Default::default(),
             enchant_seed: 0xE7C4_2026_1212,
             fire_timer: 0.0,
             air_timer: MAX_AIR_SECONDS,

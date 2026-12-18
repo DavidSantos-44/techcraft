@@ -215,13 +215,15 @@ pub const SAVE_VERSION_ENDER_STORAGE: u32 = 38;
 pub const SAVE_VERSION_DRAGON_TROPHY: u32 = 39;
 pub const SAVE_VERSION_CHORUS_FLOWER: u32 = 40;
 pub const SAVE_VERSION_ELYTRA_REPAIR: u32 = 41;
+pub const SAVE_VERSION_PHANTOM_REST: u32 = 42;
+const PHANTOM_REST_FOOTER: &[u8;4] = b"RST1";
 const ELYTRA_REPAIR_FOOTER: &[u8; 4] = b"MEM1";
 const CHORUS_FLOWER_FOOTER: &[u8; 4] = b"CHR1";
 const DRAGON_TROPHY_FOOTER: &[u8; 4] = b"HED1";
 const ENDER_STORAGE_FOOTER: &[u8; 4] = b"END1";
 fn supported_save_version(version: u32) -> bool {
     (1..=SAVE_VERSION_DISCOVERY).contains(&version)
-        || matches!(version, SAVE_VERSION_ENDER_STORAGE | SAVE_VERSION_DRAGON_TROPHY | SAVE_VERSION_CHORUS_FLOWER | SAVE_VERSION_ELYTRA_REPAIR)
+        || matches!(version, SAVE_VERSION_ENDER_STORAGE | SAVE_VERSION_DRAGON_TROPHY | SAVE_VERSION_CHORUS_FLOWER | SAVE_VERSION_ELYTRA_REPAIR | SAVE_VERSION_PHANTOM_REST)
 }
 const DISCOVERY_FOOTER: &[u8;4] = b"RCP1";
 use crate::vanilla_data::recipe_discovery::DiscoverySave;
@@ -869,6 +871,13 @@ fn game_to_bytes_body(
         out.extend_from_slice(&base);
         out.extend_from_slice(ELYTRA_REPAIR_FOOTER);
         out[4..8].copy_from_slice(&SAVE_VERSION_ELYTRA_REPAIR.to_le_bytes());
+    }
+    if let Some(nanos) = player.map(|p| p.survival.phantom_rest.persisted()).filter(|&ns|ns!=0) {
+        let base: [u8;4] = out[4..8].try_into().unwrap();
+        out.extend_from_slice(&nanos.to_le_bytes());
+        out.extend_from_slice(&base);
+        out.extend_from_slice(PHANTOM_REST_FOOTER);
+        out[4..8].copy_from_slice(&SAVE_VERSION_PHANTOM_REST.to_le_bytes());
     }
     let crc = crc32(&out);
     out.extend_from_slice(&crc.to_le_bytes());
@@ -2185,7 +2194,18 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
     if !supported_save_version(actual_version) {
         return Err(SaveError::UnsupportedVersion(actual_version));
     }
-    let (body, chorus_version) = if actual_version == SAVE_VERSION_ELYTRA_REPAIR {
+    let (body, repair_version, phantom_rest) = if actual_version == SAVE_VERSION_PHANTOM_REST {
+        let footer = body.len().checked_sub(16).filter(|&p| p>=8).ok_or(SaveError::Truncated)?;
+        if &body[footer+12..] != PHANTOM_REST_FOOTER { return Err(SaveError::CorruptChunk); }
+        let ns=u64::from_le_bytes(body[footer..footer+8].try_into().unwrap());
+        let inner=u32::from_le_bytes(body[footer+8..footer+12].try_into().unwrap());
+        if ns==0 || inner<SAVE_VERSION || inner==SAVE_VERSION_PHANTOM_REST || !supported_save_version(inner) {
+            return Err(SaveError::CorruptChunk);
+        }
+        let rest=crate::phantom_rest::RestClock::from_persisted(ns).ok_or(SaveError::CorruptChunk)?;
+        (&body[..footer],inner,Some(rest))
+    } else { (body,actual_version,None) };
+    let (body, chorus_version) = if repair_version == SAVE_VERSION_ELYTRA_REPAIR {
         let footer = body.len().checked_sub(8).filter(|&at| at >= 8).ok_or(SaveError::Truncated)?;
         if &body[footer + 4..] != ELYTRA_REPAIR_FOOTER { return Err(SaveError::CorruptChunk); }
         let inner = u32::from_le_bytes(body[footer..footer+4].try_into().unwrap());
@@ -2194,7 +2214,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
             return Err(SaveError::CorruptChunk);
         }
         (&body[..footer], inner)
-    } else { (body,actual_version) };
+    } else { (body,repair_version) };
     let (body, outer_version) = if chorus_version == SAVE_VERSION_CHORUS_FLOWER {
         let footer = body.len().checked_sub(8).filter(|&at| at >= 8).ok_or(SaveError::Truncated)?;
         if &body[footer + 4..] != CHORUS_FLOWER_FOOTER { return Err(SaveError::CorruptChunk); }
@@ -2538,7 +2558,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
     if (inner_version == SAVE_VERSION_DISCOVERY && player.is_none())
         || ((inner_version == SAVE_VERSION_DISCOVERY || ender_payload.is_some() || outer_version == SAVE_VERSION_DRAGON_TROPHY
             || chorus_version == SAVE_VERSION_CHORUS_FLOWER
-            || actual_version == SAVE_VERSION_ELYTRA_REPAIR) && r.at != body.len())
+            || repair_version == SAVE_VERSION_ELYTRA_REPAIR || phantom_rest.is_some()) && r.at != body.len())
         || (outer_version != SAVE_VERSION_DRAGON_TROPHY && chunk_features & SAVE_FEATURE_DRAGON_TROPHY != 0)
         || (ender_payload.is_none() && chunk_features & SAVE_FEATURE_ENDER_CHEST != 0)
     {
@@ -2560,6 +2580,9 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
                 return Err(SaveError::CorruptChunk);
             }
         }
+    }
+    if let Some(rest)=phantom_rest {
+        player.as_mut().ok_or(SaveError::CorruptChunk)?.survival.phantom_rest=rest;
     }
     Ok(SaveGame {
         base_seed,

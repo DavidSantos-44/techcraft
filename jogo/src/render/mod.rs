@@ -1869,6 +1869,7 @@ struct App {
     player: Player,
     /// Survival completo: modo, vida/fome e inventário (hotbar = slots 0..9).
     survival: SurvivalState,
+    track_phantom_rest: bool,
     items: ItemRegistry,
     recipes: Vec<Recipe>,
     breaking: Breaking,
@@ -2141,6 +2142,7 @@ impl App {
             streamer,
             player: Player::new(spawn),
             survival: SurvivalState::new(),
+            track_phantom_rest: std::env::var("TECHCRAFT_QA_INSONIA").as_deref()==Ok("1"),
             items: ItemRegistry::new(),
             // Bake dos dados vanilla na abertura (antes do 1º
             // frame): receitas mescladas próprias + vanilla; sem
@@ -5276,6 +5278,7 @@ impl App {
         }
         match outcome {
             SleepResult::Slept => {
+                self.survival.phantom_rest.slept();
                 // Dormir limpa o tempo, como no clássico.
                 if self.weather.kind.is_precipitating() {
                     self.weather = Weather::from_save(
@@ -8002,6 +8005,9 @@ impl App {
     }
 
     fn update(&mut self, dt: f32) {
+        if self.track_phantom_rest && self.screen==ShellScreen::Playing && !self.survival.is_dead() {
+            self.survival.phantom_rest.advance(dt);
+        }
         if self.ender_chest_open.is_some_and(|pos| !self.ender_chest_accessible(pos)) {
             self.close_ui();
         }
@@ -15873,5 +15879,77 @@ mod tests_flor_coro_jogavel {
         fire(&mut app);
         assert_eq!(app.world.get_block(at),AIR);
         assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_CHORUS_FLOWER).count(),1);
+    }
+}
+
+#[cfg(test)]
+mod tests_phantom_rest_app {
+    use crate::save::{PlayerSave,SaveExtras};
+    use super::*;
+    use crate::building::WAKE_TIME;
+
+    #[test]
+    fn so_sono_real_zera_e_pausa_nao_soma_tempo() {
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.track_phantom_rest=true;
+        app.world=World::new(71);
+        app.player=Player::new(Vec3::new(7.5,161.,8.5));
+        for x in 5..=10 {
+            for z in 6..=11 {
+                app.world.set_block_quiet(IVec3::new(x,160,z),STONE);
+            }
+        }
+        let bed=IVec3::new(8,161,8);
+        assert!(place_bed(&mut app.world,bed,0));
+        app.survival.phantom_rest.advance(3599.5);
+        let before=app.survival.phantom_rest;
+        app.screen=ShellScreen::Paused;
+        app.update(0.25);
+        assert_eq!(app.survival.phantom_rest,before);
+        app.screen=ShellScreen::Playing;
+        app.update(0.25);
+        assert_eq!(app.survival.phantom_rest.elapsed(),std::time::Duration::from_millis(3_599_750));
+        let awake=app.survival.phantom_rest;
+        app.day.time_of_day=0.25;
+        app.try_sleep_in_bed(bed);
+        assert_eq!(app.survival.phantom_rest,awake);
+        app.day.time_of_day=0.75;
+        let hostile=crate::mobs::Mob::new(crate::mobs::MobKind::Zombie,app.player.pos,8);
+        app.mobs.push(hostile);
+        app.try_sleep_in_bed(bed);
+        assert_eq!(app.survival.phantom_rest,awake);
+        app.mobs.clear();
+        app.try_sleep_in_bed(bed);
+        assert_eq!(app.survival.phantom_rest.elapsed(),std::time::Duration::ZERO);
+        assert_eq!(app.day.time_of_day,WAKE_TIME);
+    }
+
+    #[test]
+    fn relogio_sobrevive_a_reabertura_com_membrana_e_arquivo_antigo_comeca_zerado() {
+        use crate::save::{game_from_bytes,save_version_of,SAVE_VERSION_PHANTOM_REST};
+        let app=App::build(AudioEngine::silent_for_test);
+        let mut p=PlayerSave::new(app.player.pos,app.player.yaw,app.player.pitch,app.spawn,app.survival.clone());
+        p.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,crate::item::ITEM_PHANTOM_MEMBRANE,2));
+        let extras=SaveExtras {
+            furnaces:&app.furnaces,chests:&app.chests,button_timers:&HashMap::new(),
+            enchanting:&app.enchanting,anvils:&app.anvils,tech:None,village:None,
+            endgame:None,structures:None,brewing:None,wither:None,beacons:None,
+        };
+        let encode=|p:&PlayerSave| crate::save::game_to_bytes_dimensions(app.base_seed,&app.world,Some(p),&extras,&[]);
+        let old=encode(&p);
+        assert_eq!(game_from_bytes(&old).unwrap().player.unwrap().survival.phantom_rest.elapsed(),std::time::Duration::ZERO);
+        assert_eq!(save_version_of(&old),Some(crate::save::SAVE_VERSION_ELYTRA_REPAIR));
+        p.survival.phantom_rest.advance(231.125);
+        let bytes=encode(&p);
+        assert_eq!(save_version_of(&bytes),Some(SAVE_VERSION_PHANTOM_REST));
+        let reopened=game_from_bytes(&bytes).unwrap().player.unwrap();
+        assert_eq!(reopened.survival.phantom_rest,p.survival.phantom_rest);
+        assert_eq!(reopened.survival.inventory.slots[0],p.survival.inventory.slots[0]);
+        let mut broken=bytes;
+        let n=broken.len();
+        broken[n-20..n-12].fill(255);
+        let crc=crate::texpack::crc32(&broken[..n-4]);
+        broken[n-4..].copy_from_slice(&crc.to_le_bytes());
+        assert!(matches!(game_from_bytes(&broken),Err(crate::save::SaveError::CorruptChunk)));
     }
 }
