@@ -215,3 +215,99 @@ pub fn open(bytes:&[u8], items:&ItemRegistry) -> Result<(SaveGame,ShulkerBoxes),
     bind_game(&mut model,&boxes,&bindings,items)?;
     Ok((model,boxes))
 }
+
+pub const QA_ROOT_ENV: &str = "TECHCRAFT_QA_SHULKER_ROOT";
+pub const QA_SLUG: &str = "qa-caixa-shulker";
+const TEMP_FILE: &str = "mundo.dvxl.shulker.tmp";
+
+/// Não abre um save homônimo fora do subdiretório descartável, nem
+/// atravessa um link do diretório/arquivo para outro save.
+pub fn is_qa_save(path: &std::path::Path, root: &std::path::Path) -> bool {
+    let Some(expected)=root.canonicalize().ok().map(|root|
+        root.join("mundos").join(QA_SLUG).join(crate::shell::WORLD_SAVE_FILE)) else { return false; };
+    path.canonicalize().is_ok_and(|p| p==expected)
+}
+
+#[derive(Debug)]
+pub struct QaSession {
+    root: std::path::PathBuf,
+    path: std::path::PathBuf,
+    last_crc: u32,
+    base_seed: u64,
+    pub boxes: ShulkerBoxes,
+}
+
+impl QaSession {
+    pub fn open(root: &std::path::Path, path: &std::path::Path, items: &ItemRegistry)
+        -> Result<(Self,SaveGame),SaveError>
+    {
+        use std::io::Read;
+        if !is_qa_save(path,root) { return Err(corrupt()); }
+        let root = root.canonicalize()?;
+        let path = path.canonicalize()?;
+        let limit = CAP_INNER+CAP_BOX_BYTES+MAX_BOXES*20+24;
+        let mut bytes = Vec::new();
+        std::fs::File::open(&path)?.take(limit as u64+1).read_to_end(&mut bytes)?;
+        let (game,boxes) = open(&bytes,items)?;
+        let last_crc = crc32(&bytes[..bytes.len()-4]);
+        Ok((Self {root,path,last_crc,base_seed:game.base_seed,boxes},game))
+    }
+
+    /// Monta as referências dos portadores antes de qualquer escrita.
+    /// O snapshot base mantém seus bytes canônicos; o perfil nunca
+    /// salva em caminho de mundo comum.
+    pub fn write(&mut self, path:&std::path::Path, inner:&[u8], bindings:&[Binding], items:&ItemRegistry)
+        -> Result<(),SaveError>
+    {
+        use std::io::{Read,Write};
+        if !is_qa_save(path,&self.root) || path.canonicalize()?!=self.path
+            || game_from_bytes(inner)?.base_seed!=self.base_seed
+        { return Err(corrupt()); }
+        let bytes = seal(inner,&self.boxes,bindings,items)?;
+        if super::save_version_of(&bytes)!=Some(VERSION) { return Err(corrupt()); }
+        let parent = self.path.parent().ok_or_else(corrupt)?;
+        let temp = parent.join(TEMP_FILE);
+        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&temp)?;
+        let result = (|| {
+            let limit = CAP_INNER+CAP_BOX_BYTES+MAX_BOXES*20+24;
+            let mut old = Vec::new();
+            std::fs::File::open(&self.path)?.take(limit as u64+1).read_to_end(&mut old)?;
+            if old.len()<24 || old.len()>limit || crc32(&old[..old.len()-4])!=self.last_crc
+                || old[old.len()-4..] != self.last_crc.to_le_bytes()
+            { return Err(corrupt()); }
+            file.write_all(&bytes)?;
+            file.sync_all()?;
+            Ok(())
+        })();
+        drop(file);
+        let result = result.and_then(|()| std::fs::rename(&temp,&self.path).map_err(Into::into));
+        if result.is_err() { let _ = std::fs::remove_file(&temp); }
+        result?;
+        self.last_crc = u32::from_le_bytes(bytes[bytes.len()-4..].try_into().unwrap());
+        Ok(())
+    }
+}
+
+pub fn collect_bindings<'a>(
+    player:&super::PlayerSave,
+    worlds:impl IntoIterator<Item=(&'a World,&'a HashMap<IVec3,ChestState>)>,
+) -> Result<Vec<Binding>,SaveError> {
+    let mut out = Vec::new();
+    for (i,slot) in player.survival.inventory.slots.iter().enumerate() {
+        out.extend(Binding::from_slot(Carrier::Inventory(i as u16),*slot)?);
+    }
+    out.extend(Binding::from_slot(Carrier::Offhand,player.survival.offhand())?);
+    for (world,chests) in worlds {
+        let dim = world.dimension.id();
+        for (i,drop) in world.drop_records().iter().enumerate() {
+            out.extend(Binding::from_slot(Carrier::Ground {dim,row:i as u16},Some(drop.stack))?);
+        }
+        for (p,chest) in chests {
+            for (i,slot) in chest.slots.iter().enumerate() {
+                out.extend(Binding::from_slot(Carrier::Chest {dim,x:p.x,y:p.y,z:p.z,slot:i as u16},*slot)?);
+            }
+        }
+    }
+    if out.len()>MAX_BOXES { return Err(corrupt()); }
+    Ok(out)
+}

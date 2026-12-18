@@ -138,6 +138,10 @@ impl ShulkerBoxes {
         Ok(crate::drops::DroppedItem::from_block(Self::carrier(id,items),pos))
     }
 
+    pub(crate) fn discard_packed(&mut self,id:BoxId) -> bool {
+        self.owner(id)==Some(BoxOwner::Packed) && self.records.remove(&id).is_some()
+    }
+
     pub fn contents(&self, id: BoxId) -> Option<&ChestState> {
         self.records.get(&id).map(|row| &row.chest)
     }

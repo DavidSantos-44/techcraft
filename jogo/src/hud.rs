@@ -4487,11 +4487,18 @@ pub fn build_java_chest_ui(
     aspect:f32,layout:&ChestLayout,chest:&[SlotView],inventory:&[SlotView;36],cursor:Option<SlotView>,
     mouse:(f32,f32),pack:&crate::texpack::TexturePack,
 )->Option<Vec<HudVertex>> {
+    let title=if layout.chest_len>27 {"Baú grande"} else {"Baú"};
+    build_java_named_chest_ui(aspect,layout,chest,inventory,cursor,mouse,pack,title)
+}
+
+pub(crate) fn build_java_named_chest_ui(
+    aspect:f32,layout:&ChestLayout,chest:&[SlotView],inventory:&[SlotView;36],cursor:Option<SlotView>,
+    mouse:(f32,f32),pack:&crate::texpack::TexturePack,title:&str,
+)->Option<Vec<HudVertex>> {
     let art=pack.hud().chest_panels[usize::from(layout.chest_len>27)].as_ref()?;
     let mut v=Vec::with_capacity(art.rects.len()*6+2048);
     push_screen_veil(&mut v);
     push_baked_hud_sprite(&mut v,layout.panel,art);
-    let title=if layout.chest_len>27 {"Baú grande"} else {"Baú"};
     let font=&pack.hud().inventory_font;
     let h=art.height as f32;
     push_java_panel_label(&mut v,layout.panel,aspect,font,title,[8.,6.],h);

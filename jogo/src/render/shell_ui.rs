@@ -642,6 +642,8 @@ impl App {
         self.cod = crate::cod::CodFleet::default();
         self.base_seed = seed;
         self.replace_city_profile(None);
+        self.shulker_session=None;
+        self.shulker_box_open=None;
         self.world = World::new(seed);
         self.particles.clear();
         // Âncoras de copa do mundo anterior não emitem no novo.

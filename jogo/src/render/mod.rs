@@ -168,6 +168,7 @@ use crate::keys::{
 use crate::shell::{MenuNav, Settings, WorldEntry, GAME_TITLE};
 
 mod shell_ui;
+mod shulker_box_ui;
 mod boats_ui;
 mod minecarts_ui;
 mod horses_ui;
@@ -2020,6 +2021,8 @@ struct App {
     /// Threads de geração e de meshing de chunks.
     generation: GenerationPool,
     city_profile: Option<save::end_city_profile::CityProfile>,
+    shulker_session: Option<save::shulker_box_profile::QaSession>,
+    shulker_box_open: Option<IVec3>,
     meshing: MeshPool,
     /// Escalonador das filas de streaming (inserir/upload/snapshot).
     stream_scheduler: StreamScheduler,
@@ -2258,6 +2261,8 @@ impl App {
             // sobra folga para a thread principal e o SO.
             generation: GenerationPool::new(3),
             city_profile: None,
+            shulker_session: None,
+            shulker_box_open: None,
             meshing: MeshPool::new(3),
             stream_scheduler: StreamScheduler::new(),
             debug_open: false,
@@ -3549,6 +3554,11 @@ impl App {
             }
             return;
         }
+        if hit.id==crate::block::SHULKER_BOX_QA {
+            self.break_shulker_box(hit.block);
+            self.breaking.reset();
+            return;
+        }
         self.play_at_block(Sound::BlockBreak(material_for_block(hit.id)), hit.block);
         self.particles.burst_break(hit.block, def.face_tile(0));
         // Só o lado quebrado dropa seu inventário; o parceiro vira simples.
@@ -4021,6 +4031,18 @@ impl App {
         // filtro, tirar celula); sem Control o clique abre
         // comercio/tela. Ver crate::keys.
         let sneaking = sneak_pressed(self.mod_keys());
+        if let Some(block) = hit.filter(|h|h.id==crate::block::SHULKER_BOX_QA) {
+            if !sneaking {
+                if initial_click { self.open_shulker_box(block.block); }
+                return;
+            }
+        }
+        if self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_SHULKER_BOX) {
+            if initial_click {
+                if let Some(target)=hit { self.place_shulker_box(target.place_pos()); }
+            }
+            return;
+        }
         if let Some(egg) = hit.filter(|h| h.id == crate::block::DRAGON_EGG) {
             if !sneaking || (self.held_stack().is_none() && self.survival.offhand().is_none()) {
                 if initial_click { self.teleport_dragon_egg(egg.block); }
@@ -5175,6 +5197,7 @@ impl App {
     }
 
     fn open_furnace(&mut self, pos: IVec3) {
+        if self.shulker_session.is_some() { return; }
         self.play_at_block(Sound::UiClick, pos);
         self.close_ui();
         self.furnaces.entry(pos).or_insert_with(FurnaceState::new);
@@ -5236,6 +5259,7 @@ impl App {
     }
 
     fn open_enchant(&mut self, pos: IVec3) {
+        if self.shulker_session.is_some() { return; }
         self.close_ui();
         self.enchanting.entry(pos).or_default();
         self.enchant_open = Some(pos);
@@ -5251,6 +5275,7 @@ impl App {
     }
 
     fn open_anvil(&mut self, pos: IVec3) {
+        if self.shulker_session.is_some() { return; }
         self.close_ui();
         self.anvils.entry(pos).or_default();
         self.anvil_open = Some(pos);
@@ -5266,6 +5291,7 @@ impl App {
     }
 
     fn open_brewing(&mut self, pos: IVec3) {
+        if self.shulker_session.is_some() { return; }
         self.play_at_block(Sound::UiClick, pos);
         self.close_ui();
         self.brewing.entry(pos).or_default();
@@ -5286,6 +5312,7 @@ impl App {
     }
 
     fn open_machine(&mut self, pos: IVec3) {
+        if self.shulker_session.is_some() { return; }
         self.close_ui();
         self.machine_open = Some(pos);
         self.terminal_open = None;
@@ -5303,6 +5330,7 @@ impl App {
     }
 
     fn open_terminal(&mut self, pos: IVec3) {
+        if self.shulker_session.is_some() { return; }
         self.close_ui();
         self.tech.ensure_digital_device(pos, STORAGE_TERMINAL);
         self.terminal_open = Some(pos);
@@ -5323,6 +5351,7 @@ impl App {
     }
 
     fn open_cpu(&mut self, pos: IVec3) {
+        if self.shulker_session.is_some() { return; }
         self.close_ui();
         self.tech.ensure_digital_device(pos, CRAFTING_CPU);
         self.cpu_open = Some(pos);
@@ -5783,6 +5812,7 @@ impl App {
         self.jump_double_tap.reset();
         self.furnace_open = None;
         self.chest_open = None;
+        self.shulker_box_open = None;
         let enchanting_stacks = self.take_enchant_menu_stacks();
         self.anvil_open = None;
         self.brewing_open = None;
@@ -5936,7 +5966,13 @@ impl App {
             return;
         }
         let all = sneak_pressed(self.mod_keys());
-        let stack = if let Some(pos) = self.chest_open {
+        let stack = if self.shulker_box_open.is_some() {
+            let (layout,_)=self.chest_layout_for(false);
+            match chest_hit_test(&layout,self.mouse_ndc) {
+                Some(ChestHit::Inventory(slot)) => take_for_drop(&mut self.survival.inventory.slots[slot],all),
+                _ => None,
+            }
+        } else if let Some(pos) = self.chest_open {
             let Some(view) = world_chest_view(&self.world, pos) else { return };
             let (layout,_)=self.chest_layout_for(view.len()>27);
             match chest_hit_test(&layout, self.mouse_ndc) {
@@ -6615,6 +6651,10 @@ impl App {
     /// Clique na tela de inventário/crafting.
     fn ui_click(&mut self, right_button: bool) {
         self.audio.play(Sound::UiClick, 0.7);
+        if let Some(pos) = self.shulker_box_open {
+            self.shulker_box_click(pos,right_button);
+            return;
+        }
         if let Some(villager_id) = self.trade_open {
             self.trade_click(villager_id, right_button);
             return;
@@ -6691,6 +6731,10 @@ impl App {
             UiHit::Armor(i) => self.personal_equipment_click(Some(i), right_button),
             UiHit::Offhand => self.personal_equipment_click(None, right_button),
             UiHit::Output => {
+                if self.shulker_recipe_slots().is_some() {
+                    self.take_shulker_recipe(!right_button && ui_shift_pressed(self.mod_keys()));
+                    return;
+                }
                 if !right_button && ui_shift_pressed(self.mod_keys()) {
                     for left in self.craft_grid.quick_move_output(
                         &mut self.survival.inventory, &self.recipes, &self.items,
@@ -6747,6 +6791,7 @@ impl App {
     }
 
     fn toggle_mode(&mut self) {
+        if self.shulker_session.is_some() { return; }
         self.eating.cancel();
         self.shield.cancel();
         self.bow_draw.cancel();
@@ -6838,6 +6883,7 @@ impl App {
     /// baús, mobs, drops, fluidos, redstone, tech, vila, endgame...).
     /// Jogador e inventário ficam.
     fn swap_to_dimension(&mut self, target: Dimension) {
+        if self.shulker_session.is_some() { return; }
         if self.world.dimension == target {
             return;
         }
@@ -6909,6 +6955,7 @@ impl App {
     /// Viagem pelo portal de obsidiana: destino na escala 8:1, acha o
     /// portal correspondente do outro lado ou constrói um 4x5 novo lá.
     fn travel_through_portal(&mut self) {
+        if self.shulker_session.is_some() { return; }
         self.audio.play(Sound::Portal, 1.0);
         let from = self.world.dimension;
         let target_dimension = from.other();
@@ -6940,6 +6987,7 @@ impl App {
     /// Viagem pelo portal final: principal -> ilha final (plataforma de
     /// chegada); portal de saída da final -> spawn do principal.
     fn travel_through_final_portal(&mut self) {
+        if self.shulker_session.is_some() { return; }
         self.audio.play(Sound::Portal, 1.0);
         let from = self.world.dimension;
         match from {
@@ -7511,7 +7559,15 @@ impl App {
                 self.eco_versao_carregada = save::SAVE_VERSION_ECO;
             }
         }
-        let result = if let Some(profile)=&self.city_profile {
+        let result = if let Some(session)=&mut self.shulker_session {
+            save::shulker_box_profile::collect_bindings(&player,
+                std::iter::once((&self.world,&self.chests)).chain(self.inactive.iter().map(|s|(&s.world,&s.chests))))
+                .and_then(|bindings| {
+                    let inner = save::game_to_bytes_with_discoveries(self.base_seed,&self.world,&player,&extras,
+                        &others,&self.weather,self.eco_texto.as_deref(),self.recipe_discovery.archived())?;
+                    session.write(&save_path,&inner,&bindings,&self.items)
+                }).map_err(|e|e.to_string())
+        } else if let Some(profile)=&self.city_profile {
             if !profile.matches_save_path(&save_path) {
                 Err("A sessão da cidade só salva no mundo descartável do lançador.".into())
             } else {
@@ -7563,21 +7619,32 @@ impl App {
 
     fn load_save_from(&mut self, path: &Path) -> Result<(), String> {
         let root=std::env::var_os(save::end_city_profile::QA_CITY_ROOT_ENV);
-        self.load_save_in_preview_scope(path,root.as_deref().map(Path::new))
+        let shulker_root=std::env::var_os(save::shulker_box_profile::QA_ROOT_ENV);
+        self.load_save_in_preview_scopes(path,root.as_deref().map(Path::new),shulker_root.as_deref().map(Path::new))
     }
 
+    #[cfg(test)]
     fn load_save_in_preview_scope(&mut self, path: &Path, root: Option<&Path>) -> Result<(), String> {
+        self.load_save_in_preview_scopes(path,root,None)
+    }
+
+    fn load_save_in_preview_scopes(&mut self, path:&Path, root:Option<&Path>, shulker:Option<&Path>)
+        -> Result<(),String>
+    {
         self.bow_draw.cancel();
         self.eating.cancel();
         self.shield.cancel();
-        let loaded=if root.is_some_and(|root|save::end_city_profile::is_qa_city_save(path,root)) {
+        let loaded=if let Some(scoped)=shulker.filter(|root|save::shulker_box_profile::is_qa_save(path,root)) {
+            save::shulker_box_profile::QaSession::open(scoped,path,&self.items)
+                .map(|(session,game)|(None,Some(session),game)).map_err(|e|e.to_string())
+        } else if root.is_some_and(|root|save::end_city_profile::is_qa_city_save(path,root)) {
             save::end_city_profile::CityProfile::open(path.parent().expect("diretório QA validado"))
-                .map(|(profile,game)|(Some(profile),game)).map_err(|e|e.to_string())
+                .map(|(profile,game)|(Some(profile),None,game)).map_err(|e|e.to_string())
         } else {
-            save::load_game(path).map(|game|(None,game)).map_err(|e|e.to_string())
+            save::load_game(path).map(|game|(None,None,game)).map_err(|e|e.to_string())
         };
         match loaded {
-            Ok((profile,mut loaded)) => {
+            Ok((profile,shulker_session,mut loaded)) => {
                 let mut archived_falling=HashMap::new();
                 for world in std::iter::once(&mut loaded.world).chain(loaded.others.iter_mut().map(|d|&mut d.world)) {
                     let records=world.take_falling_records();
@@ -7603,6 +7670,8 @@ impl App {
                 self.compass_frame.set(None);
                 self.compass_time = 0.0;
                 self.replace_city_profile(profile);
+                self.shulker_session=shulker_session;
+                self.shulker_box_open=None;
                 self.world = loaded.world;
                 self.falling=archived_falling.remove(&self.world.dimension).unwrap_or_default();
                 let restored = self.boats.restore(&self.world.take_boat_records());
@@ -8706,6 +8775,7 @@ impl App {
             self.place_timer = 0.0;
         }
 
+        self.expire_shulker_drops(dt);
         update_drops(
             &mut self.drops,
             &self.world,
@@ -11410,6 +11480,8 @@ impl ApplicationHandler for App {
                             self.cursor_stack.map(|s| self.slot_view(Some(s))),
                             self.mouse_ndc,
                         )
+                    } else if self.ui_open && self.shulker_box_open.is_some() {
+                        self.shulker_box_vertices()
                     } else if self.ui_open && self.chest_open.is_some() {
                         let pos = self.chest_open.expect("conferido acima");
                         if let Some(view) = world_chest_view(&self.world,pos) {
@@ -11570,7 +11642,9 @@ impl ApplicationHandler for App {
                         let craft_views: Vec<SlotView> =
                             self.craft_grid.cells.iter().map(|s| self.slot_view(*s)).collect();
                         let output = self.slot_view(
-                            self.craft_grid.preview(&self.recipes, &self.items),
+                            self.shulker_recipe_slots().map(|_| ItemStack::new(
+                                &self.items,crate::item::ITEM_SHULKER_BOX,1
+                            )).or_else(||self.craft_grid.preview(&self.recipes,&self.items)),
                         );
                         let cursor = self.cursor_stack.map(|s| self.slot_view(Some(s)));
                         let equipment = std::array::from_fn(|i| {
