@@ -1,4 +1,4 @@
-param([switch]$ResolveOnly, [switch]$CidadeEnd, [switch]$CidadeStreaming)
+param([switch]$ResolveOnly, [switch]$CidadeEnd, [switch]$CidadeStreaming, [switch]$Phantom, [switch]$CheckOnly)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
@@ -62,11 +62,11 @@ function Resolve-Java {
             if ($jar) { break }
         }
     }
-    if (-not $jar -and -not $ResolveOnly) {
+    if (-not $jar -and -not ($ResolveOnly -or $CheckOnly)) {
         Add-Type -AssemblyName System.Windows.Forms
         $dialog = New-Object Windows.Forms.OpenFileDialog
         try {
-            $dialog.Title = 'Visual B: selecione o mesmo JAR do teste A/B'
+            $dialog.Title = 'Visual B: selecione o JAR da sua instalacao do Minecraft Java'
             $dialog.Filter = 'Minecraft Java (*.jar)|*.jar'
             if ($dialog.ShowDialog() -eq [Windows.Forms.DialogResult]::OK) {
                 $jar = Compatible $dialog.FileName
@@ -74,7 +74,7 @@ function Resolve-Java {
             }
         } finally { $dialog.Dispose() }
     }
-    if ($jar) {
+    if ($jar -and -not $Phantom) {
         @{path=$jar;sha256=(Get-FileHash -LiteralPath $jar).Hash.ToLowerInvariant()} |
             ConvertTo-Json -Compress | Set-Content -LiteralPath $pin -Encoding UTF8
     }
@@ -82,7 +82,7 @@ function Resolve-Java {
 }
 
 try {
-    if (-not ($CidadeEnd -or $CidadeStreaming) -and -not $env:TEXTURAS_MINECRAFT -and -not $env:TECHCRAFT_JAVA_REF) {
+    if (-not ($CidadeEnd -or $CidadeStreaming -or $Phantom) -and -not $env:TEXTURAS_MINECRAFT -and -not $env:TECHCRAFT_JAVA_REF) {
         $java = Resolve-Java
         if ($java) { $env:TECHCRAFT_JAVA_REF = $java }
     }
@@ -113,6 +113,19 @@ try {
             if ($LASTEXITCODE -ne 0) { throw 'A cidade nao foi criada ou nao reabriu corretamente.' }
         } $CidadeStreaming.IsPresent
         if ($CidadeStreaming) { $env:TECHCRAFT_QA_CIDADE_STREAMING_ROOT = $workDir }
+    }
+    if ($Phantom) {
+        if ($CidadeEnd -or $CidadeStreaming) { throw 'Selecione uma unica bancada.' }
+        $java = if ($env:TECHCRAFT_JAVA_REF) { Compatible $env:TECHCRAFT_JAVA_REF } else { Resolve-Java }
+        if (-not $java) { throw 'JAR local do Minecraft Java nao encontrado. A previa nao abriu nem alterou o mundo.' }
+        $validator = Join-Path $PSScriptRoot 'dot_qa_phantom.exe'
+        if (-not (Test-Path -LiteralPath $validator -PathType Leaf)) { throw 'Verificador ausente. Extraia o pacote inteiro.' }
+        & $validator '--check' $java $workDir
+        if ($LASTEXITCODE -ne 0) { throw 'O JAR local ou a arena nao passou na verificacao. Nenhum mundo foi alterado.' }
+        if ($CheckOnly) { exit 0 }
+        $env:TEXTURAS_MINECRAFT = $null
+        $env:TECHCRAFT_JAVA_REF = $java
+        $env:TECHCRAFT_QA_PHANTOM_ROOT = $workDir
     }
     $game = Start-Process -FilePath (Join-Path $PSScriptRoot 'TechCraft-Visual-B.exe') -WorkingDirectory $workDir -Wait -PassThru
     exit $game.ExitCode

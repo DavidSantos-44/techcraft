@@ -66,9 +66,32 @@ fn make(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+fn check_arena(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let path = root.join("mundos/qa-phantom/mundo.dvxl");
+    if !is_arena_save(&path, root) {
+        return Err("save da arena ausente ou fora da pasta da previa".into());
+    }
+    if arena_state(&load_game(&path)?.world).is_none() {
+        return Err("save sem assinatura da arena do phantom".into());
+    }
+    Ok(())
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
-    let out = args.next().ok_or("uso: dot_qa_phantom <pasta nova>")?;
+    let out = args
+        .next()
+        .ok_or("uso: dot_qa_phantom <pasta nova> ou --check <jar local> <raiz QA>")?;
+    if out == "--check" {
+        let jar = args.next().ok_or("informe o JAR local do Minecraft Java")?;
+        let root = args.next().ok_or("informe a pasta da previa")?;
+        if args.next().is_some() {
+            return Err("argumentos a mais".into());
+        }
+        jogo_voxel::phantom_arena::check_java_sheet(Path::new(&jar))
+            .map_err(|e| format!("textura local do phantom invalida: {e}"))?;
+        return check_arena(Path::new(&root));
+    }
     if args.next().is_some() {
         return Err("informe somente uma pasta nova".into());
     }
@@ -84,6 +107,12 @@ mod tests {
             std::env::temp_dir().join(format!("techcraft-phantom-arena-{}", std::process::id()));
         make(&out).unwrap();
         assert!(make(&out).is_err());
+        assert!(check_arena(&out).is_ok());
+        assert!(check_arena(&out.join("outra-pasta")).is_err());
+        let save = out.join("mundos/qa-phantom/mundo.dvxl");
+        std::fs::write(&save, b"invalido").unwrap();
+        assert!(check_arena(&out).is_err());
+        assert_eq!(std::fs::read(&save).unwrap(), b"invalido");
         std::fs::remove_dir_all(out).unwrap();
     }
 }

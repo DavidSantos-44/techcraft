@@ -60,6 +60,11 @@ fn scoped_path(path: &Path, root: &Path, cwd: impl FnOnce() -> Option<std::path:
     absolute.canonicalize().is_ok_and(|real| real == expected)
 }
 
+/// Preflight do launcher: usa o mesmo decodificador limitado do renderer.
+pub fn check_java_sheet(path: &Path) -> Result<(), String> {
+    crate::texpack::load_local_phantom_sheet(path).map(|_| ())
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ArenaState {
     Ready,
