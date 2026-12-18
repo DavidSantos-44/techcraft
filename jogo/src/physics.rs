@@ -502,7 +502,7 @@ fn has_sneak_support(world: &World, player: Aabb, dx: f32, dz: f32) -> bool {
 }
 
 /// A caixa intersecta alguma forma sólida do mundo?
-fn aabb_collides(world: &World, bb: Aabb) -> bool {
+pub(crate) fn aabb_collides(world: &World, bb: Aabb) -> bool {
     let min = bb.min.block_pos();
     let max = Vec3::new(bb.max.x - 1e-4, bb.max.y - 1e-4, bb.max.z - 1e-4).block_pos();
     for by in min.y..=max.y {

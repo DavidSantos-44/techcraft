@@ -1291,33 +1291,97 @@ impl EndgameState {
     }
 }
 
-/// Teleporte da fruta do coro: procura posição válida perto do jogador
-/// (chão sólido, pés/cabeça livres, fora de lava/portal). Determinístico
-/// por `seed` (a casca passa um contador).
+/// Teleporte da fruta do coro. Preserva a amostragem existente até
+/// validar a distribuição da edição Java. Cada coluna sorteada desce
+/// ao primeiro apoio, sem atravessá-lo para procurar outro abaixo.
 pub fn chorus_teleport_target(world: &World, player_pos: Vec3, seed: u64) -> Option<Vec3> {
+    if ![player_pos.x,player_pos.y,player_pos.z].into_iter().all(f32::is_finite) {
+        return None;
+    }
+    let start=player_pos.block_pos();
     for attempt in 0..24u64 {
-        let h = hash_seed(seed, 0xC040_7E1E, attempt);
-        let dx = (h % 17) as i32 - 8;
-        let dz = ((h >> 8) % 17) as i32 - 8;
-        let dy = ((h >> 16) % 9) as i32 - 4;
-        let feet = IVec3::new(
-            player_pos.x.floor() as i32 + dx,
-            player_pos.y.floor() as i32 + dy,
-            player_pos.z.floor() as i32 + dz,
+        let h=hash_seed(seed,0xC040_7E1E,attempt);
+        let feet=IVec3::new(
+            start.x.saturating_add((h%17) as i32-8),
+            start.y.saturating_add(((h>>16)%9) as i32-4),
+            start.z.saturating_add(((h>>8)%17) as i32-8),
         );
-        let below = IVec3::new(feet.x, feet.y - 1, feet.z);
-        let head = IVec3::new(feet.x, feet.y + 1, feet.z);
-        if world.is_solid(below)
-            && !world.is_solid(feet)
-            && !world.is_solid(head)
-            && world.get_block(feet) != FINAL_PORTAL
-            && !crate::block::is_lava(world.get_block(feet))
-            && !crate::block::is_lava(world.get_block(below))
-        {
-            return Some(Vec3::new(feet.x as f32 + 0.5, feet.y as f32, feet.z as f32 + 0.5));
-        }
+        if let Some(dest)=chorus_landing_in_column(world,feet) { return Some(dest); }
     }
     None
+}
+
+fn chorus_landing_in_column(world:&World, mut feet:IVec3)->Option<Vec3> {
+    use crate::block::is_fluid;
+    use crate::chunk::WORLD_HEIGHT;
+    use crate::physics::{aabb_collides,PLAYER_HALF_WIDTH,PLAYER_HEIGHT};
+    feet.y=feet.y.min(WORLD_HEIGHT-2);
+    if feet.y<=0 || !world.is_resident(feet) { return None; }
+    while feet.y>0 {
+        let below=feet+IVec3::new(0,-1,0);
+        if world.is_solid(below) {
+            let a=world.get_block(feet);
+            let b=world.get_block(feet+IVec3::new(0,1,0));
+            if [a,b].into_iter().any(|id| id==FINAL_PORTAL || is_fluid(id)) { return None; }
+            let pos=Vec3::new(feet.x as f32+0.5,feet.y as f32,feet.z as f32+0.5);
+            let body=Aabb { min:pos-Vec3::new(PLAYER_HALF_WIDTH,0.,PLAYER_HALF_WIDTH),
+                max:pos+Vec3::new(PLAYER_HALF_WIDTH,PLAYER_HEIGHT,PLAYER_HALF_WIDTH) };
+            return (!aabb_collides(world,body)).then_some(pos);
+        }
+        feet.y-=1;
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests_fruta_coro {
+    use super::*;
+    use crate::block::{OAK_FENCE, STONE, WATER};
+    use crate::chunk::Chunk;
+
+    #[test]
+    fn fruta_busca_apoio_abaixo_em_colunas_ja_carregadas_sem_teleportar_no_vazio() {
+        let mut world=World::new_dimension(24,crate::dimension::Dimension::Final);
+        for z in -1..=0 {
+            for x in -1..=0 {
+                let mut chunk=Chunk::new(ChunkPos::new(x,z));
+                for z in 0..16 {
+                    for x in 0..16 { chunk.set(x,12,z,STONE); }
+                }
+                world.insert_chunk(chunk);
+            }
+        }
+        let from=Vec3::new(0.5,41.75,0.5);
+        for seed in 0..64 {
+            let found=chorus_teleport_target(&world,from,seed).unwrap();
+            assert_eq!(found.y,13.);
+            assert!((found.x-from.x).abs()<=8. && (found.z-from.z).abs()<=8.);
+        }
+        assert!(chorus_teleport_target(&world,Vec3::new(100.,36.,100.),12).is_none());
+        assert!(chorus_teleport_target(&world,Vec3::new(0.,-25.,0.),12).is_none());
+        assert!(chorus_teleport_target(&world,Vec3::new(f32::NAN,9.,0.),12).is_none());
+        assert_eq!(world.chunk_count(),4);
+    }
+
+    #[test]
+    fn fruta_rejeita_agua_na_cabeca_portal_e_cerca_alta_sem_procurar_por_baixo_do_piso() {
+        let mut world=World::new_dimension(19,crate::dimension::Dimension::Final);
+        world.insert_chunk(Chunk::new(ChunkPos::new(0,0)));
+        let floor=IVec3::new(3,20,3);
+        let start=floor+IVec3::new(0,15,0);
+        let feet=floor+IVec3::new(0,1,0);
+        let head=floor+IVec3::new(0,2,0);
+        world.set_block_quiet(floor+IVec3::new(0,-5,0),STONE);
+        world.set_block_quiet(floor,STONE);
+        assert_eq!(chorus_landing_in_column(&world,start),Some(Vec3::new(3.5,21.,3.5)));
+        for (place,id) in [(feet,WATER),(head,WATER),(feet,FINAL_PORTAL)] {
+            world.set_block_quiet(place,id);
+            assert!(chorus_landing_in_column(&world,start).is_none());
+            world.set_block_quiet(place,AIR);
+        }
+        world.set_block_quiet(floor,OAK_FENCE);
+        assert!(chorus_landing_in_column(&world,start).is_none());
+    }
 }
 
 #[cfg(test)]
