@@ -2,6 +2,14 @@ use super::*;
 use crate::{block::SHULKER_BOX_QA,shulker_box::BoxAnchor};
 
 impl App {
+    pub(super) fn tick_scoped_redstone(&mut self,dt:f32) -> Vec<IVec3> {
+        let active=|p|self.streamer.is_active(p);
+        let scoped=self.shulker_session.as_ref().map(|s|crate::redstone::BoxComparator {
+            boxes:&s.boxes,active:&active,
+        });
+        self.redstone.tick_with_shulker_boxes(&mut self.world,dt,&self.furnaces,&self.chests,&self.items,scoped)
+    }
+
     fn shulker_anchor(&self,pos:IVec3) -> BoxAnchor { BoxAnchor {dimension:self.world.dimension,pos} }
 
     pub(super) fn open_shulker_box(&mut self,pos:IVec3) {
@@ -48,28 +56,33 @@ impl App {
         let shift=ui_shift_pressed(self.mod_keys());
         let Some(hit)=chest_hit_test(&layout,self.mouse_ndc) else { return; };
         let Some(session)=self.shulker_session.as_mut() else { return; };
-        match hit {
+        let changed=match hit {
             ChestHit::Chest(slot) if shift && self.cursor_stack.is_none() => {
                 let Some(id)=session.boxes.at(anchor) else { return; };
                 let Some(stack)=session.boxes.contents(id).and_then(|c|c.slots.get(slot)).copied().flatten()
                     else { return; };
                 let remainder=self.survival.inventory.add(stack,&self.items);
-                for _ in 0..stack.count-remainder.map_or(0,|s|s.count) {
-                    let _=session.boxes.extract_one(anchor,slot);
-                }
+                let moved=stack.count-remainder.map_or(0,|s|s.count);
+                for _ in 0..moved { let _=session.boxes.extract_one(anchor,slot); }
+                moved!=0
             }
             ChestHit::Inventory(slot) if shift && self.cursor_stack.is_none() => {
-                if let Some(stack)=self.survival.inventory.slots[slot] {
-                    self.survival.inventory.slots[slot]=session.boxes.insert(anchor,stack,&self.items);
-                }
+                let Some(stack)=self.survival.inventory.slots[slot] else { return; };
+                let remainder=session.boxes.insert(anchor,stack,&self.items);
+                self.survival.inventory.slots[slot]=remainder;
+                remainder!=Some(stack)
             }
             ChestHit::Chest(slot) => {
-                self.cursor_stack=session.boxes.click(anchor,slot,self.cursor_stack.take(),right_button,&self.items);
+                let old=self.cursor_stack.take();
+                self.cursor_stack=session.boxes.click(anchor,slot,old,right_button,&self.items);
+                self.cursor_stack!=old
             }
             ChestHit::Inventory(slot) => {
                 self.cursor_stack=self.survival.inventory.click_slot(slot,self.cursor_stack.take(),right_button,&self.items);
+                false
             }
-        }
+        };
+        if changed { self.redstone.notify_furnace_inventory(&self.world,pos); }
     }
 
     pub(super) fn expire_shulker_drops(&mut self,dt:f32) {
@@ -165,6 +178,8 @@ mod tests {
         let id=stack.shulker_box.unwrap();
         boxes.place_from_slot(&mut world,first,&mut Some(stack),&items).unwrap();
         let anchor=BoxAnchor {dimension:world.dimension,pos:first};
+        let cmp=first+IVec3::new(-1,0,0);
+        world.set_block_quiet(cmp,crate::block::comparator_block(3,false,15));
         let diamond=ItemStack::new(&items,ITEM_DIAMOND,2);
         assert!(boxes.insert(anchor,diamond,&items).is_none());
         let feet=Vec3::new(4.5,210.,7.5);
@@ -181,6 +196,11 @@ mod tests {
         app.current_world=Some(WorldEntry {name:"QA".into(),slug:QA_SLUG.into(),dir,
             save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None});
         assert_eq!(app.world.get_block(first),SHULKER_BOX_QA);
+        let settle=|app:&mut App| {
+            for _ in 0..6 { let _=app.tick_scoped_redstone(0.1); }
+            crate::block::comparator_state(app.world.get_block(cmp)).unwrap().output
+        };
+        assert_eq!(settle(&mut app),1);
         app.use_right(true);
         assert_eq!(app.shulker_box_open,Some(first));
         assert!(!app.shulker_box_vertices().is_empty());
@@ -190,8 +210,18 @@ mod tests {
         app.mouse_ndc=((slot.0+slot.2)/2.,(slot.1+slot.3)/2.);
         app.ui_click(false);
         assert_eq!(app.cursor_stack,Some(diamond));
+        assert_eq!(settle(&mut app),0);
         app.ui_click(false);
         assert!(app.cursor_stack.is_none());
+        assert_eq!(settle(&mut app),1);
+        app.keys.insert(KeyCode::ShiftLeft);
+        app.ui_click(false);
+        assert_eq!(settle(&mut app),0);
+        let inv=layout.inventory[0];
+        app.mouse_ndc=((inv.0+inv.2)/2.,(inv.1+inv.3)/2.);
+        app.ui_click(false);
+        app.keys.remove(&KeyCode::ShiftLeft);
+        assert_eq!(settle(&mut app),1);
         app.close_ui();
         app.break_shulker_box(first);
         assert_eq!(app.world.get_block(first),crate::block::AIR);

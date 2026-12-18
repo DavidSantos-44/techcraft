@@ -2406,6 +2406,9 @@ impl App {
         }
         for pos in plan.loaded {
             self.falling.loaded(&self.world, pos);
+            if self.shulker_session.is_some() {
+                self.redstone.revalidate_powered_rails(&self.world,pos);
+            }
             if self.screen == ShellScreen::Playing
                 && self.fluids.notify_reopened_chunk_interior(&self.world, pos)
             {
@@ -4652,7 +4655,16 @@ impl App {
                     return;
                 }
                 if crate::block::comparator_state(hit.id).is_some() {
-                    if self.redstone.cycle_comparator(&mut self.world,hit.block,&self.furnaces,&self.chests,&self.items) {
+                    let active=|p|self.streamer.is_active(p);
+                    let scoped=self.shulker_session.as_ref().map(|s|crate::redstone::BoxComparator {
+                        boxes:&s.boxes,active:&active,
+                    });
+                    let cycled=if scoped.is_some() {
+                        self.redstone.cycle_comparator_with_boxes(&mut self.world,hit.block,&self.furnaces,&self.chests,&self.items,scoped)
+                    } else {
+                        self.redstone.cycle_comparator(&mut self.world,hit.block,&self.furnaces,&self.chests,&self.items)
+                    };
+                    if cycled {
                         self.queue_affected(hit.block);
                     }
                     return;
@@ -7780,9 +7792,11 @@ impl App {
                 self.redstone.revalidate_loaded_powered_rails(&self.world);
                 // Drene o primeiro lote antes do primeiro movimento. O mapa
                 // e as malhas serão reconstruídos após a abertura do save.
-                for pos in self.redstone.tick_for_containers(&mut self.world,0.0,&self.furnaces,&self.chests,&self.items) {
-                    if self.world.get_block(pos) == crate::block::POWERED_RAIL_ON {
-                        self.carts.wake_powered_rail(pos);
+                if self.shulker_session.is_none() {
+                    for pos in self.tick_scoped_redstone(0.0) {
+                        if self.world.get_block(pos) == crate::block::POWERED_RAIL_ON {
+                            self.carts.wake_powered_rail(pos);
+                        }
                     }
                 }
                 // Aldeões/golem voltam do save; mob comum não persiste.
@@ -7813,6 +7827,11 @@ impl App {
                 // Chunks editados do save já estão no mundo; o prime ativa a
                 // área do jogador sem regenerar por cima deles.
                 self.reset_streaming_around_player();
+                if self.shulker_session.is_some() {
+                    let changed=self.tick_scoped_redstone(0.0);
+                    self.refresh_piston_edits();
+                    self.queue_affected_many(&changed);
+                }
                 println!("Mundo carregado de {}", path.display());
                 Ok(())
             }
@@ -8832,6 +8851,10 @@ impl App {
                 tech.tick(&mut self.world,&mut self.chests,&mut self.furnaces,dt.min(0.1),&self.items)
             };
             self.tech = tech;
+            let mut dirty=report.changed_inventories;
+            dirty.sort_unstable_by_key(|p|(p.x,p.y,p.z));
+            dirty.dedup();
+            for pos in dirty { self.redstone.notify_chest_inventory(&self.world,pos); }
             for pos in report.changed_blocks {
                 self.queue_affected(pos);
                 self.redstone.notify(pos);
@@ -8847,9 +8870,7 @@ impl App {
         // Redstone: fila localizada com orçamento; bloco que mudou
         // (fio, lâmpada, pistão) pede remesh do chunk afetado.
         {
-            let mut redstone = std::mem::replace(&mut self.redstone, Redstone::new());
-            let changed = redstone.tick_for_containers(&mut self.world,dt.min(0.1),&self.furnaces,&self.chests,&self.items);
-            self.redstone = redstone;
+            let changed = self.tick_scoped_redstone(dt.min(0.1));
             self.refresh_piston_edits();
             for &pos in &changed {
                 if self.world.get_block(pos) == crate::block::POWERED_RAIL_ON {

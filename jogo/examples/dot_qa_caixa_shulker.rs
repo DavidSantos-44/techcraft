@@ -1,13 +1,16 @@
+use std::collections::HashMap;
 use std::{collections::HashMap, path::Path};
 use jogo_voxel::{
-    block::{CRAFTING_TABLE,GLOWSTONE,STONE},
+    block::{comparator_block,CHEST,CRAFTING_TABLE,GLOWSTONE,HOPPER,LEVER_ON,REDSTONE_LAMP_OFF,STONE},
     chunk::ChunkPos,
-    item::{ItemRegistry,ItemStack,ITEM_CHEST,ITEM_DIAMOND,ITEM_IRON_PICKAXE,ITEM_SHULKER_SHELL},
+    item::{ItemRegistry,ItemStack,ITEM_CHEST,ITEM_COBBLESTONE,ITEM_DIAMOND,ITEM_IRON_PICKAXE,ITEM_SHULKER_SHELL},
     math::{IVec3,Vec3},
-    save::{self,PlayerSave,shulker_box_profile::{self,QA_SLUG}},
+    save::{self,PlayerSave,SaveExtras,shulker_box_profile::{self,QA_SLUG}},
     shell::create_world_entry,
     shulker_box::{BoxAnchor,ShulkerBoxes},
+    storage::ChestState,
     survival::{GameMode,SurvivalState},
+    tech::TechState,
     world::World,
 };
 
@@ -40,6 +43,33 @@ fn make_new(root:&Path) -> Result<(),Box<dyn std::error::Error>> {
     let diamonds=ItemStack::new(&items,ITEM_DIAMOND,3);
     let anchor=BoxAnchor {dimension:world.dimension,pos:placed};
     if boxes.insert(anchor,diamonds,&items).is_some() { return Err("conteúdo QA não coube".into()); }
+    // Segunda estação isolada: funil da fonte enche a caixa; o
+    // funil inferior começa travado pela alavanca para a lâmpada
+    // permanecer visível até o jogador liberar a saída.
+    let source=cell(5,4,-3);
+    let inlet=cell(5,3,-3);
+    let relay_box=cell(5,2,-3);
+    let outlet=cell(5,1,-3);
+    let sink=cell(5,0,-3);
+    let toggle=cell(5,1,-2);
+    let lamp=cell(7,2,-3);
+    for (pos,id) in [(source,CHEST),(inlet,HOPPER),(outlet,HOPPER),(sink,CHEST),
+                     (toggle,LEVER_ON),(cell(5,0,-2),STONE),(cell(6,1,-3),STONE),
+                     (cell(6,2,-3),comparator_block(2,false,0)),(lamp,REDSTONE_LAMP_OFF)] {
+        world.set_block_quiet(pos,id);
+    }
+    let mut second=[Some(ItemStack::new(&items,ITEM_SHULKER_SHELL,1)),
+                    Some(ItemStack::new(&items,ITEM_CHEST,1)),
+                    Some(ItemStack::new(&items,ITEM_SHULKER_SHELL,1))];
+    let stack=boxes.craft_packed(&mut second,&items).map_err(|_|"segunda caixa QA inválida")?;
+    boxes.place_from_slot(&mut world,relay_box,&mut Some(stack),&items)
+        .map_err(|_|"estação de funis inválida")?;
+    let mut stock=ChestState::new();
+    stock.slots[0]=Some(ItemStack::new(&items,ITEM_COBBLESTONE,3));
+    let chests=HashMap::from([(source,stock)]);
+    let mut tech=TechState::new();
+    tech.ensure_kinetic(inlet);
+    tech.ensure_kinetic(outlet);
     world.relight_area(ChunkPos::new(0,0));
     let feet=Vec3::new(0.5,210.,4.5);
     let mut survival=SurvivalState::new();
@@ -49,12 +79,19 @@ fn make_new(root:&Path) -> Result<(),Box<dyn std::error::Error>> {
     let player=PlayerSave::new(feet,0.,-0.30,feet,survival);
     let entry=create_world_entry(&root.join("mundos"),NAME,SEED,GameMode::Survival.name())?;
     assert_eq!(entry.slug,QA_SLUG);
-    let inner=save::game_to_bytes(&world,Some(&player),&HashMap::new());
+    let extras=SaveExtras {furnaces:&HashMap::new(),chests:&chests,button_timers:&HashMap::new(),
+        enchanting:&HashMap::new(),anvils:&HashMap::new(),tech:Some(&tech),village:None,
+        endgame:None,structures:None,brewing:None,wither:None,beacons:None};
+    let inner=save::game_to_bytes_dimensions(SEED,&world,Some(&player),&extras,&[]);
     let bytes=shulker_box_profile::seal(&inner,&boxes,&[],&items)?;
     std::fs::write(&entry.save_path,bytes)?;
     let (opened,game)=shulker_box_profile::QaSession::open(root,&entry.save_path,&items)?;
     assert_eq!(game.world.get_block(placed),jogo_voxel::block::SHULKER_BOX_QA);
     assert_eq!(opened.boxes.contents(id).unwrap().slots[0],Some(diamonds));
+    assert!(game.tech.kinetic.nodes.contains_key(&inlet) && game.tech.kinetic.nodes.contains_key(&outlet));
+    assert_eq!(game.world.get_block(toggle),LEVER_ON);
+    assert_eq!(game.world.get_block(lamp),REDSTONE_LAMP_OFF);
+    assert_eq!(game.chests[&source].slots[0].unwrap().count,3);
     Ok(())
 }
 

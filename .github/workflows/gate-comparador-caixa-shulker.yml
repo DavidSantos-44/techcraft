@@ -1,0 +1,28 @@
+name: "TechCraft: comparador da caixa de shulker"
+on:
+  push:
+    branches: ['dot/comparador-caixa-shulker']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Validar fabricação, drop, inventário e reabertura opt-in
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio --lib --test dot_caixa_shulker --test dot_shulker_perfil --test cinetica --test dot_comparador_item_versao --example dot_qa_caixa_shulker --test criativo_mouse_voo --test digital --test tech

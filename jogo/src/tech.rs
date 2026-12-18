@@ -616,6 +616,7 @@ pub struct TechTickReport {
     pub budget_exhausted: bool,
     /// Posições de bloco alteradas (fluido colocado/removido): remesh.
     pub changed_blocks: Vec<IVec3>,
+    pub changed_inventories: Vec<IVec3>,
 }
 
 /// Estado tech de uma dimensão: máquinas e conduítes por posição.
@@ -720,7 +721,7 @@ impl TechState {
         while self.accumulator>=TECH_TICK_SECS && ticks<4 {
             self.accumulator-=TECH_TICK_SECS;
             ticks+=1;
-            let moved=self.kinetic.tick_shulker_hoppers(world,chests,boxes,items,&active);
+            let moved=self.kinetic.tick_shulker_hoppers(world,chests,boxes,items,&active,&mut report.changed_inventories);
             report.items_moved+=moved;
             report.kinetic.items_moved+=moved;
         }

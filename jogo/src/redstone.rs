@@ -86,11 +86,18 @@ fn torch_target(world: &World, pos: IVec3) -> Option<bool> {
 
 use crate::storage::ChestState;
 
+#[derive(Clone,Copy)]
+pub(crate) struct BoxComparator<'a> {
+    pub boxes: &'a crate::shulker_box::ShulkerBoxes,
+    pub active: &'a dyn Fn(ChunkPos)->bool,
+}
+
 #[derive(Clone, Copy)]
 struct ComparatorInventories<'a> {
     furnaces: &'a HashMap<IVec3, FurnaceState>,
     chests: Option<&'a HashMap<IVec3, ChestState>>,
     items: &'a ItemRegistry,
+    shulker: Option<BoxComparator<'a>>,
 }
 type ComparatorContext<'a> = Option<ComparatorInventories<'a>>;
 
@@ -118,7 +125,21 @@ fn comparator_target(world:&World,pos:IVec3,state:ComparatorState,ctx:Comparator
     let (dx,dz)=facing_offset(state.facing);
     let rear=IVec3::new(pos.x-dx,pos.y,pos.z-dz);
     let id=world.get_block(rear);
-    let rear_power=if crate::furnace::FurnaceKind::from_block(id).is_some() {
+    let rear_power=if id==crate::block::SHULKER_BOX_QA {
+        ctx.and_then(|c| {
+            let shulker = c.shulker?;
+            let from=ChunkPos::from_world(rear.x,rear.z);
+            let to=ChunkPos::from_world(pos.x,pos.z);
+            if !(shulker.active)(from) || !(shulker.active)(to) || !world.is_resident(rear) {
+                return None;
+            }
+            let anchor=crate::shulker_box::BoxAnchor {dimension:world.dimension,pos:rear};
+            let box_id=shulker.boxes.at(anchor)?;
+            let contents=shulker.boxes.contents(box_id)?;
+            let weight=contents.slots.iter().flatten().map(|&s|crate::item::analog_stack_weight(s,c.items)).sum();
+            Some(crate::item::inventory_analog_signal(weight,crate::storage::CHEST_SLOTS as u32))
+        }).unwrap_or(0)
+    } else if crate::furnace::FurnaceKind::from_block(id).is_some() {
         ctx.and_then(|c| c.furnaces.get(&rear).map(|f| f.analog_signal(c.items))).unwrap_or(0)
     } else if crate::block::is_chest(id) {
         ctx.and_then(|c| Some(crate::storage::chest_analog_signal(world, rear, c.chests?, c.items)))
@@ -686,12 +707,19 @@ impl Redstone {
         furnaces: &HashMap<IVec3, FurnaceState>, chests: &HashMap<IVec3, ChestState>,
         items: &ItemRegistry,
     ) -> bool {
+        self.cycle_comparator_with_boxes(world,pos,furnaces,chests,items,None)
+    }
+
+    pub(crate) fn cycle_comparator_with_boxes(&mut self,world:&mut World,pos:IVec3,
+        furnaces:&HashMap<IVec3,FurnaceState>,chests:&HashMap<IVec3,ChestState>,
+        items:&ItemRegistry,shulker:Option<BoxComparator<'_>>,
+    ) -> bool {
         let old = world.get_block(pos);
         let Some(mut state) = comparator_state(old) else { return false; };
         state.subtract = !state.subtract;
         // O clique muda a saída própria no ato. Os vizinhos recebem um
         // evento normal; não avançamos os relógios deles dentro do clique.
-        let context = Some(ComparatorInventories { furnaces, chests: Some(chests), items });
+        let context = Some(ComparatorInventories { furnaces, chests: Some(chests), items, shulker });
         let target = comparator_target(world, pos, state, context);
         let next = comparator_block(state.facing, state.subtract, target);
         world.set_block_quiet(pos, next);
@@ -813,13 +841,20 @@ impl Redstone {
     pub fn tick_for_furnaces(&mut self,world:&mut World,dt:f32,
         furnaces:&HashMap<IVec3,FurnaceState>,items:&ItemRegistry)->Vec<IVec3>
     {
-        self.tick_inner(world,dt,Some(ComparatorInventories { furnaces, chests: None, items }))
+        self.tick_inner(world,dt,Some(ComparatorInventories { furnaces, chests: None, items, shulker:None }))
     }
     pub fn tick_for_containers(&mut self, world: &mut World, dt: f32,
         furnaces: &HashMap<IVec3, FurnaceState>, chests: &HashMap<IVec3, ChestState>,
         items: &ItemRegistry) -> Vec<IVec3>
     {
-        self.tick_inner(world, dt, Some(ComparatorInventories { furnaces, chests: Some(chests), items }))
+        self.tick_with_shulker_boxes(world,dt,furnaces,chests,items,None)
+    }
+
+    pub(crate) fn tick_with_shulker_boxes(&mut self,world:&mut World,dt:f32,
+        furnaces:&HashMap<IVec3,FurnaceState>,chests:&HashMap<IVec3,ChestState>,
+        items:&ItemRegistry,shulker:Option<BoxComparator<'_>>,
+    ) -> Vec<IVec3> {
+        self.tick_inner(world,dt,Some(ComparatorInventories {furnaces,chests:Some(chests),items,shulker}))
     }
     fn tick_inner(&mut self,world:&mut World,dt:f32,ctx:ComparatorContext<'_>)->Vec<IVec3> {
         let mut changed = Vec::new();
@@ -1099,5 +1134,118 @@ impl Redstone {
             self.notify_solid_receivers(world, pos, false);
         }
         false
+    }
+}
+
+#[cfg(test)]
+mod box_comparator_tests {
+    use super::*;
+    use crate::{
+        block::{comparator_block,comparator_state,CHEST,HOPPER,SHULKER_BOX_QA},
+        dimension::Dimension,
+        item::{ItemStack,ITEM_CHEST,ITEM_DIAMOND,ITEM_SHULKER_SHELL},
+        shulker_box::{BoxAnchor,ShulkerBoxes},
+        tech::TechState,
+    };
+
+    fn along(x:i32,y:i32,z:i32)->IVec3 {IVec3::new(x,y,z)}
+
+    fn box_at(world:&mut World,boxes:&mut ShulkerBoxes,at:IVec3,items:&ItemRegistry)->BoxAnchor {
+        let mut inputs=[Some(ItemStack::new(items,ITEM_SHULKER_SHELL,1)),
+                        Some(ItemStack::new(items,ITEM_CHEST,1)),
+                        Some(ItemStack::new(items,ITEM_SHULKER_SHELL,1))];
+        let boxed=boxes.craft_packed(&mut inputs,items).unwrap();
+        boxes.place_from_slot(world,at,&mut Some(boxed),items).unwrap();
+        BoxAnchor {dimension:Dimension::Overworld,pos:at}
+    }
+
+    #[test]
+    fn caixa_le_27_slots_alterna_subtracao_e_ignora_regiao_inativa() {
+        let items=ItemRegistry::new();
+        let mut world=World::new(2028);
+        let mut boxes=ShulkerBoxes::default();
+        let rear=along(15,115,7);
+        let cmp=along(16,115,7);
+        let side=along(16,115,8);
+        world.set_block_quiet(rear+IVec3::new(0,-1,0),crate::block::STONE);
+        let anchor=box_at(&mut world,&mut boxes,rear,&items);
+        world.set_block_quiet(cmp,comparator_block(2,false,0));
+        world.set_block_quiet(side,comparator_block(0,false,5));
+        let full=ItemStack::new(&items,ITEM_DIAMOND,64);
+        for _ in 0..14 { assert!(boxes.insert(anchor,full,&items).is_none()); }
+        let mut r=Redstone::new();
+        let stock=HashMap::new();
+        let furnaces=HashMap::new();
+        let scope=|is_active|Some(BoxComparator {boxes:&boxes,active:is_active});
+        assert!(r.cycle_comparator_with_boxes(&mut world,cmp,&furnaces,&stock,&items,scope(&|_|true)));
+        assert_eq!(comparator_state(world.get_block(cmp)).unwrap().output,3);
+        assert!(r.cycle_comparator_with_boxes(&mut world,cmp,&furnaces,&stock,&items,scope(&|_|true)));
+        assert_eq!(comparator_state(world.get_block(cmp)).unwrap().output,8);
+        assert!(r.cycle_comparator_with_boxes(&mut world,cmp,&furnaces,&stock,&items,scope(&|p|p.x==1)));
+        assert_eq!(comparator_state(world.get_block(cmp)).unwrap().output,0);
+
+        // Aproximação carrega a fonte existente (não gera chunk nem toca
+        // a caixa). Sem sinal lateral, 27 slots cheios mostram 15.
+        world.set_block_quiet(side,crate::block::AIR);
+        for _ in 14..27 { assert!(boxes.insert(anchor,full,&items).is_none()); }
+        let chunks=world.chunk_count();
+        r.revalidate_powered_rails(&world,ChunkPos::from_world(rear.x,rear.z));
+        for _ in 0..6 {
+            r.tick_with_shulker_boxes(&mut world,0.1,&furnaces,&stock,&items,
+                Some(BoxComparator {boxes:&boxes,active:&|_|true}));
+        }
+        assert_eq!(comparator_state(world.get_block(cmp)).unwrap().output,15);
+        assert_eq!(world.chunk_count(),chunks);
+    }
+
+    #[test]
+    fn funil_avisa_so_recipientes_alterados_e_o_comparador_cai_ao_esvaziar() {
+        let items=ItemRegistry::new();
+        let mut world=World::new(2030);
+        let mut boxes=ShulkerBoxes::default();
+        let source=along(2,115,7);
+        let inlet=source+IVec3::new(0,-1,0);
+        let center=inlet+IVec3::new(0,-1,0);
+        let outlet=center+IVec3::new(0,-1,0);
+        let sink=outlet+IVec3::new(0,-1,0);
+        let cmp=center+IVec3::new(1,0,0);
+        world.set_block_quiet(center+IVec3::new(0,-1,0),crate::block::STONE);
+        let anchor=box_at(&mut world,&mut boxes,center,&items);
+        for (p,id) in [(source,CHEST),(inlet,HOPPER),(outlet,HOPPER),(sink,CHEST),
+                       (cmp,comparator_block(2,false,0))] { world.set_block_quiet(p,id); }
+        let active=|_|true;
+        let mut r=Redstone::new();
+        let mut tech=TechState::new();
+        let mut chests=HashMap::new();
+        let mut chest=ChestState::new();
+        chest.slots[0]=Some(ItemStack::new(&items,ITEM_DIAMOND,1));
+        chests.insert(source,chest);
+        tech.ensure_kinetic(inlet);
+        let mut seen=false;
+        let furnaces=HashMap::new();
+        for _ in 0..20 {
+            let report=tech.tick_shulker_qa(&world,&mut chests,&mut boxes,0.05,&items,active);
+            for pos in report.changed_inventories {
+                assert!(pos==source || pos==center);
+                r.notify_chest_inventory(&world,pos);
+            }
+            r.tick_with_shulker_boxes(&mut world,0.05,&furnaces,&chests,&items,
+                Some(BoxComparator {boxes:&boxes,active:&active}));
+            seen |= comparator_state(world.get_block(cmp)).unwrap().output==1;
+        }
+        assert!(seen && world.get_block(center)==SHULKER_BOX_QA);
+        tech.ensure_kinetic(outlet);
+        for _ in 0..20 {
+            let report=tech.tick_shulker_qa(&world,&mut chests,&mut boxes,0.05,&items,active);
+            for pos in report.changed_inventories {
+                assert!(pos==center || pos==sink);
+                r.notify_chest_inventory(&world,pos);
+            }
+            r.tick_with_shulker_boxes(&mut world,0.05,&furnaces,&chests,&items,
+                Some(BoxComparator {boxes:&boxes,active:&active}));
+        }
+        assert_eq!(comparator_state(world.get_block(cmp)).unwrap().output,0);
+        assert!(boxes.contents(boxes.at(anchor).unwrap()).unwrap().is_empty());
+        assert_eq!(chests[&sink].slots[0].unwrap().count,1);
     }
 }
