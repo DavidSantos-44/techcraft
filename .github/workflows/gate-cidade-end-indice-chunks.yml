@@ -1,0 +1,31 @@
+name: Windows TechCraft recorte da cidade do End
+on:
+  push:
+    branches: ['dot/cidade-end-indice-chunks']
+permissions:
+  contents: read
+env:
+  INPUT: 'c4d48f67166ec7227ea65e2a205954090ca33e86'
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.INPUT }}
+          persist-credentials: false
+      - run: if ((git rev-parse HEAD).Trim() -cne $env:INPUT) { throw 'Fonte diferente.' }
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Validar recorte, fronteiras e estado da moldura no End
+        working-directory: jogo
+        run: cargo +stable test --locked --lib
