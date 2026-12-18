@@ -250,6 +250,8 @@ pub struct EndCityWorkerPlan {
 }
 
 impl EndCityWorkerPlan {
+    pub(crate) fn matches_seed(&self,seed:u64) -> bool { self.seed == seed }
+
     /// Aceita apenas chunks novos, ainda não instalados no mundo.
     pub fn new_chunk(&self, at: ChunkPos) -> Chunk {
         let mut chunk = generate_final_chunk(self.seed, at);
@@ -751,6 +753,47 @@ mod tests {
             let c = index.chunk(ChunkPos::from_world(p.x,p.z));
             assert_eq!(c.get(p.x.rem_euclid(CHUNK_SIZE),p.y,p.z.rem_euclid(CHUNK_SIZE)),expected);
         }
+    }
+
+    #[test]
+    fn pool_qa_aplica_so_ao_end_da_seed_certa_e_pool_normal_nao_aplica() {
+        use crate::dimension::Dimension;
+        use crate::jobs::GenerationPool;
+        use std::sync::Arc;
+        use std::time::{Duration, Instant};
+        let seed=48;
+        let p=IVec3::new(-1,200,-17);
+        let at=ChunkPos::from_world(p.x,p.z);
+        let mut scene=QaCity::new(seed,Foundation { origin:p,fills:vec![] });
+        scene.add_fixture_block(p,crate::block::PURPUR_BLOCK);
+        let mut base=GenerationPool::new(1);
+        let mut qa=GenerationPool::with_end_city_preview(2,Arc::new(scene.chunk_index().worker_plan()));
+        let result=|pool:&mut GenerationPool| {
+            let deadline=Instant::now()+Duration::from_secs(5);
+            loop {
+                if let Some(r)=pool.try_recv() { return r; }
+                assert!(Instant::now()<deadline,"worker não devolveu o chunk");
+                std::thread::yield_now();
+            }
+        };
+        base.submit_dimension(Dimension::Final,seed,at);
+        let (d,id,chunk)=result(&mut base);
+        assert_eq!((d,id),(Dimension::Final,seed));
+        assert_eq!(chunk.blocks(),generate_final_chunk(seed,at).blocks());
+        for (dim,id,enabled) in [(Dimension::Final,seed,true),(Dimension::Final,seed+1,false),
+            (Dimension::Infernal,seed,false),(Dimension::Overworld,seed,false)]
+        {
+            qa.submit_dimension(dim,id,at);
+            let (out_dim,out_seed,c)=result(&mut qa);
+            assert_eq!((out_dim,out_seed),(dim,id));
+            if enabled {
+                assert_eq!(c.get(15,200,15),crate::block::PURPUR_BLOCK);
+                assert_eq!(c.blocks(),scene.chunk(at).blocks());
+            } else {
+                assert_eq!(c.blocks(),crate::generation::generate_chunk_for(dim,id,at).blocks());
+            }
+        }
+        assert_eq!(qa.in_flight(),0);
     }
 
     #[test]

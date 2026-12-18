@@ -16,11 +16,12 @@
 //! O pool tem teto de trabalhos em voo controlado por quem chama
 //! (`in_flight`), para a fila não crescer sem limite voando rápido.
 
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::{mpsc::{channel, Receiver, Sender}, Arc};
 use std::thread::JoinHandle;
 
 use crate::chunk::{Chunk, ChunkPos};
 use crate::dimension::Dimension;
+use crate::end_city_scene::EndCityWorkerPlan;
 use crate::generation;
 
 pub struct GenerationPool {
@@ -36,6 +37,16 @@ impl GenerationPool {
     /// Pool com `workers` threads (limitado a 1–8). Para o Ryzen 5 5600H
     /// do David (6 núcleos/12 threads), 4 deixa folga para o jogo e o SO.
     pub fn new(workers: usize) -> Self {
+        Self::with_profile(workers, None)
+    }
+
+    /// Só para uma sessão descartável de QA. O plano é fixo durante a
+    /// vida do pool, para não misturar respostas de dois perfis na fila.
+    pub fn with_end_city_preview(workers: usize, plan: Arc<EndCityWorkerPlan>) -> Self {
+        Self::with_profile(workers, Some(plan))
+    }
+
+    fn with_profile(workers: usize, city_plan: Option<Arc<EndCityWorkerPlan>>) -> Self {
         let workers = workers.clamp(1, 8);
         let (req_tx, req_rx) = channel::<(Dimension, u64, ChunkPos)>();
         let (res_tx, res_rx) = channel::<(Dimension, u64, Chunk)>();
@@ -47,6 +58,7 @@ impl GenerationPool {
         for i in 0..workers {
             let req_rx = req_rx.clone();
             let res_tx = res_tx.clone();
+            let city_plan = city_plan.clone();
             handles.push(
                 std::thread::Builder::new()
                     .name(format!("geracao-chunks-{i}"))
@@ -57,7 +69,11 @@ impl GenerationPool {
                         };
                         match job {
                             Ok((dimension, seed, pos)) => {
-                                let chunk = generation::generate_chunk_for(dimension, seed, pos);
+                                let chunk = match city_plan.as_deref() {
+                                    Some(plan) if dimension == Dimension::Final && plan.matches_seed(seed) =>
+                                        plan.new_chunk(pos),
+                                    _ => generation::generate_chunk_for(dimension, seed, pos),
+                                };
                                 if res_tx.send((dimension, seed, chunk)).is_err() {
                                     break; // jogo fechando
                                 }
