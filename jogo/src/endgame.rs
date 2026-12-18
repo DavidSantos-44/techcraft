@@ -699,6 +699,9 @@ pub fn activate_outer_island_chests_with_chest_events(
     player_pos: Vec3,
     mut chest_changed: impl FnMut(IVec3),
 ) -> usize {
+    // A cena nova validou o navio antes de desabilitar a recompensa legada.
+    // Saves normais e ECP1–4 mantêm exatamente o caminho de progressão anterior.
+    if world.has_ship_only_progression() { return 0; }
     let mut delivered_now = 0;
     for pos in outer_island_chest_positions(final_seed) {
         if delivered.contains(&pos) {

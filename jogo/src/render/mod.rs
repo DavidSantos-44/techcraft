@@ -6667,11 +6667,15 @@ impl App {
                     }
                 }
                 let mut state = self.enchanting.remove(&pos).unwrap_or_default();
-                if let Some(mut cursor) = self.cursor_stack.filter(|s| s.item == crate::item::ITEM_BOOK && s.count > 1) {
+                if let Some(mut cursor) = self.cursor_stack.filter(|s| s.item == crate::item::ITEM_BOOK) {
                     if state.item.is_none() {
                         state.item = Some(ItemStack { count: 1, ..cursor });
                         cursor.count -= 1;
-                        self.cursor_stack = Some(cursor);
+                        self.cursor_stack = (cursor.count > 0).then_some(cursor);
+                    } else if cursor.count == 1
+                        && state.item.is_some_and(|s| s.item != crate::item::ITEM_BOOK)
+                    {
+                        self.loose_slot_click(&mut state.item, right_button, |_| true);
                     }
                 } else {
                     self.loose_slot_click(&mut state.item, right_button, |_| true);
@@ -14820,6 +14824,120 @@ mod dot_moldura_navio_app {
     use crate::item_frame::{FrameState,ItemFrame};
 
     #[test]
+    fn navio_primeiro_abre_no_jogo_preserva_mundos_antigos_e_nao_recria_elitro() {
+        use crate::end_city::BakedPiece;
+        use crate::end_city_scene::{find_foundation,QaCity};
+        use crate::endgame::{activate_outer_island_chests,outer_island_chest_positions};
+        use crate::save::end_city_profile::{CityProfile,QA_CITY_SLUG};
+        use crate::vanilla_structure::{Template,TemplateCell,TemplateState};
+
+        let seed=19;
+        let mut normal=World::new_dimension(seed,Dimension::Final);
+        let legacy=outer_island_chest_positions(normal.seed)[0];
+        let legacy_at=ChunkPos::from_world(legacy.x,legacy.z);
+        normal.ensure_chunk(legacy_at).edited=true;
+        let items=ItemRegistry::new();
+        let mut old_chests=HashMap::new();
+        let near=Vec3::new(legacy.x as f32+0.5,legacy.y as f32,legacy.z as f32+0.5);
+        assert_eq!(activate_outer_island_chests(normal.seed,&normal,&mut old_chests,
+            &mut Default::default(),&items,near),1);
+        assert!(old_chests[&legacy].slots.iter().flatten().any(|s|s.item==ITEM_ELYTRA));
+
+        // Corredor, moldura e dois baús de um molde local sintético.
+        let origin=IVec3::new(8,199,8);
+        let piece=Template {
+            size:[4,3,5],
+            palette:vec![
+                TemplateState {name:"minecraft:purpur_block".into(),properties:Default::default()},
+                TemplateState {name:"minecraft:chest".into(),properties:[("facing".into(),"north".into()),("type".into(),"single".into())].into()},
+                TemplateState {name:"minecraft:structure_block".into(),properties:[("mode".into(),"data".into())].into()},
+            ],
+            cells:vec![
+                TemplateCell {pos:[0,1,1],state:2,marker:Some("Elytra".into())},
+                TemplateCell {pos:[0,1,0],state:0,marker:None},
+                TemplateCell {pos:[2,1,0],state:2,marker:Some("Chest".into())},
+                TemplateCell {pos:[3,1,0],state:2,marker:Some("Chest".into())},
+                TemplateCell {pos:[2,0,0],state:1,marker:None},
+                TemplateCell {pos:[3,0,0],state:1,marker:None},
+            ],
+            banners:Default::default(),entities:vec![],
+        };
+        let catalog=std::collections::BTreeMap::from([("ship".into(),std::array::from_fn(|_|BakedPiece::compile(&piece).unwrap()))]);
+        let foundation=(0..8).find_map(|island|find_foundation(normal.seed,island,[1,1])).unwrap();
+        let mut city=QaCity::new(normal.seed,foundation);
+        city.use_ship_rewards_only();
+        assert!(city.chunk_index().worker_plan().to_persisted_bytes().is_err(),"sem navio, não oculta o original");
+        assert!(city.add(&catalog,"ship",0,origin,true));
+        for z in 1..=4 { city.add_fixture_block(origin+IVec3::new(0,-1,z),PURPUR_BLOCK); }
+        let plan=city.chunk_index().worker_plan();
+        let encoded=plan.to_persisted_bytes().unwrap();
+        assert_eq!(&encoded[..4],b"ECP5");
+        let fresh=plan.new_chunk(legacy_at);
+        assert_eq!(fresh.get(legacy.x.rem_euclid(16),legacy.y,legacy.z.rem_euclid(16)),AIR);
+        let frame=ItemFrame::from_ship_marker(origin+IVec3::new(0,1,1),0);
+        let pos=Vec3::new(8.5,199.,11.5);
+        let eyes=Player::new(pos).eye();
+        let pitch=(frame.center().y-eyes.y).atan2(eyes.z-frame.center().z);
+        let mut state=SurvivalState::new();
+        state.mode=GameMode::Creative;
+        let player=save::PlayerSave::new(pos,0.,pitch,pos,state);
+        let end=EndgameState {boss_defeated:true,..Default::default()};
+        let (f,c,t,e,a)=(HashMap::new(),HashMap::new(),HashMap::new(),HashMap::new(),HashMap::new());
+        let extras=save::SaveExtras { furnaces:&f,chests:&c,button_timers:&t,enchanting:&e,anvils:&a,
+            tech:None,village:None,endgame:Some(&end),structures:None,brewing:None,wither:None,beacons:None };
+        let legacy_extras=save::SaveExtras { furnaces:&f,chests:&old_chests,button_timers:&t,enchanting:&e,anvils:&a,
+            tech:None,village:None,endgame:Some(&end),structures:None,brewing:None,wither:None,beacons:None };
+        let old_bytes=save::game_to_bytes_dimensions(seed,&normal,None,&legacy_extras,&[]);
+        let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let root=std::env::temp_dir().join(format!("tc-navio-{}-{stamp}",std::process::id()));
+        let worlds=root.join("mundos");
+        std::fs::create_dir_all(&worlds).unwrap();
+        let dir=worlds.join(QA_CITY_SLUG);
+        let path=dir.join(crate::shell::WORLD_SAVE_FILE);
+        let ordinary=worlds.join("mundo-legado.dvxl");
+        std::fs::write(&ordinary,&old_bytes).unwrap();
+        let empty=World::new_dimension(seed,Dimension::Final);
+        let inner=save::game_to_bytes_dimensions(seed,&empty,Some(&player),&extras,&[]);
+        CityProfile::create_new(&dir,&inner,plan).unwrap();
+
+        let mut app=App::build(AudioEngine::silent_for_test);
+        assert!(app.load_save_in_preview_scope(&path,None).is_err());
+        app.load_save_in_preview_scope(&path,Some(&root)).unwrap();
+        assert!(app.world.has_ship_only_progression());
+        assert_eq!(app.world.item_frames(),&[frame]);
+        assert_eq!(app.world.ship_treasures().len(),2);
+        app.world.ensure_chunk(legacy_at);
+        assert_eq!(app.world.get_block(legacy),AIR);
+        // Mesmo um baú que o jogador coloca no centro não recebe loot da bancada.
+        app.world.set_block_quiet(legacy,crate::block::CHEST);
+        assert_eq!(activate_outer_island_chests(app.world.seed,&app.world,&mut app.chests,
+            &mut app.structures.delivered,&items,near),0);
+        assert!(app.chests.is_empty());
+        app.current_world=Some(WorldEntry {name:"QA Navio do End".into(),slug:QA_CITY_SLUG.into(),dir,
+            save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None});
+        app.screen=ShellScreen::Playing;
+        app.grabbed=true;
+        app.ui_open=false;
+        app.mouse_left=true;
+        app.break_tick(0.05);
+        assert_eq!(app.world.item_frames()[0].state,FrameState::Empty);
+        assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_ELYTRA).count(),1);
+        assert!(app.save_game());
+        app.load_save_in_preview_scope(&path,Some(&root)).unwrap();
+        assert!(app.world.has_ship_only_progression());
+        assert_eq!(app.world.item_frames()[0].state,FrameState::Empty);
+        assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_ELYTRA).count(),1);
+
+        app.load_save_in_preview_scope(&ordinary,Some(&root)).unwrap();
+        assert!(!app.world.has_ship_only_progression());
+        assert!(app.world.item_frames().is_empty());
+        assert_eq!(app.world.get_block(legacy),crate::block::CHEST);
+        assert!(app.chests[&legacy].slots.iter().flatten().any(|s|s.item==ITEM_ELYTRA));
+        assert_eq!(std::fs::read(&ordinary).unwrap(),old_bytes);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn moldura_no_clique_real_soltar_sem_colidir_e_nao_duplicar_no_save() {
         let mut app=App::build(AudioEngine::silent_for_test);
         app.world=World::new_dimension(1,Dimension::Final);
@@ -16176,6 +16294,14 @@ mod tests_livro_encantado {
             tap(&mut app, slot);
             if i == 0 {
                 assert_eq!(app.cursor_stack.unwrap().count, 2);
+                tap(&mut app, layout.inventory[i]);
+                let rect = layout.inventory[i];
+                app.mouse_ndc = ((rect.0 + rect.2) / 2., (rect.1 + rect.3) / 2.);
+                app.ui_click(true); // pega 1 dos outros 2
+                assert_eq!(app.cursor_stack.unwrap().count, 1);
+                tap(&mut app, layout.item);
+                assert_eq!(app.enchanting[&pos].item.unwrap().count, 1);
+                assert_eq!(app.cursor_stack.unwrap().count, 1);
                 tap(&mut app, layout.inventory[i]);
             }
         }

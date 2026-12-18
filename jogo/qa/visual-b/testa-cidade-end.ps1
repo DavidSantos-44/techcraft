@@ -38,6 +38,21 @@ try {
     if ($streamingAgain -cne $streaming -or (Test-ReadyCidadeRoot $scenario $true)) {
         throw 'O cenário fixo e o de streaming não devem ser confundidos.'
     }
+    $ship = Get-OrCreateCidadeRoot $root $jar {
+        param($source,$destination)
+        $world = Join-Path $destination 'mundos/qa-cidade-streaming'
+        [void][IO.Directory]::CreateDirectory($world)
+        $header = [byte[]](68,86,88,76,35,0,0,0,20,0,0,0,69,67,80,53)
+        [IO.File]::WriteAllBytes((Join-Path $world 'mundo.dvxl'),$header)
+        [IO.File]::WriteAllText((Join-Path $destination 'LEIA-TESTE.txt'),'navio pronto')
+    } $true $true
+    if ($ship -ceq $streaming -or (Test-ReadyCidadeRoot $streaming $true $true)
+        -or -not (Test-ReadyCidadeRoot $ship $true $true)) {
+        throw 'Navio precisa do seu save com plano ECP5 e pasta exclusiva.'
+    }
+    if ((Get-OrCreateCidadeRoot $root $jar { throw 'O navio já existente não devia ser refeito.' } $true $true) -cne $ship) {
+        throw 'Reabertura de navio incorreta.'
+    }
     Write-Host 'OK: gerou em pasta nova, reabriu sem sobrescrita, manteve pasta pessoal e tentativa incompleta.'
 } finally {
     if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }

@@ -1,4 +1,4 @@
-param([switch]$ResolveOnly, [switch]$CidadeEnd, [switch]$CidadeStreaming, [switch]$Phantom, [switch]$CheckOnly)
+param([switch]$ResolveOnly, [switch]$CidadeEnd, [switch]$CidadeStreaming, [switch]$NavioPrimeiro, [switch]$Phantom, [switch]$CheckOnly)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
@@ -95,6 +95,9 @@ try {
     $env:TECHCRAFT_UPDATE_URL = 'off'
     $workDir = $PSScriptRoot
     $env:TECHCRAFT_QA_CIDADE_STREAMING_ROOT = $null
+    if ($NavioPrimeiro -and (-not $CidadeStreaming -or $CidadeEnd -or $Phantom)) {
+        throw 'Use Jogar-navio-End.cmd para a bancada do navio.'
+    }
     if ($CidadeEnd -or $CidadeStreaming) {
         $java = Compatible $env:TECHCRAFT_JAVA_REF
         if (-not $java) { $java = Resolve-Java }
@@ -105,13 +108,15 @@ try {
         if (-not (Test-Path -LiteralPath $generatorExe -PathType Leaf)) { throw 'Gerador da cidade ausente no pacote.' }
         $workDir = Get-OrCreateCidadeRoot $PSScriptRoot $java {
             param($source, $destination)
-            if ($CidadeStreaming) {
+            if ($NavioPrimeiro) {
+                & $generatorExe $source $destination '--streaming' '--ship-first'
+            } elseif ($CidadeStreaming) {
                 & $generatorExe $source $destination '--streaming'
             } else {
                 & $generatorExe $source $destination
             }
             if ($LASTEXITCODE -ne 0) { throw 'A cidade nao foi criada ou nao reabriu corretamente.' }
-        } $CidadeStreaming.IsPresent
+        } $CidadeStreaming.IsPresent $NavioPrimeiro.IsPresent
         if ($CidadeStreaming) { $env:TECHCRAFT_QA_CIDADE_STREAMING_ROOT = $workDir }
     }
     if ($Phantom) {

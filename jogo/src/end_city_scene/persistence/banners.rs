@@ -113,9 +113,9 @@ pub(super) fn encode(banners: &BTreeMap<BannerKey, BannerDescriptor>) -> Result<
     Ok(out)
 }
 
-pub(super) fn decode(r: &mut Reader<'_>) -> Result<BTreeMap<BannerKey, BannerDescriptor>> {
+pub(super) fn decode(r: &mut Reader<'_>, allow_empty: bool) -> Result<BTreeMap<BannerKey, BannerDescriptor>> {
     let count = usize::from(u16::from_le_bytes(r.take()?));
-    if !(1..=MAX_PLAN_BANNERS).contains(&count) {
+    if count > MAX_PLAN_BANNERS || (count == 0 && !allow_empty) {
         return Err(CityPlanError::Size);
     }
     let mut out = BTreeMap::new();
@@ -216,11 +216,11 @@ mod tests {
         ]);
         let bytes = encode(&all).unwrap();
         let mut reader = Reader(&bytes);
-        assert_eq!(decode(&mut reader).unwrap(), all);
+        assert_eq!(decode(&mut reader, false).unwrap(), all);
         assert!(reader.0.is_empty());
         assert!(!bytes.windows(4).any(|w| w == b"IHDR"));
         for i in 0..bytes.len() {
-            assert!(decode(&mut Reader(&bytes[..i])).is_err(), "prefixo {i}");
+            assert!(decode(&mut Reader(&bytes[..i]), false).is_err(), "prefixo {i}");
         }
     }
 
@@ -230,15 +230,15 @@ mod tests {
         let bytes = encode(&original).unwrap();
         let mut bad = bytes.clone();
         bad[12] = 32; // orientação fora do conjunto
-        assert_eq!(decode(&mut Reader(&bad)), Err(CityPlanError::InvalidRecord));
+        assert_eq!(decode(&mut Reader(&bad), false), Err(CityPlanError::InvalidRecord));
         let mut repeated = bytes.clone();
         repeated[0] = 2;
         repeated.extend_from_slice(&bytes[2..]);
         assert_eq!(
-            decode(&mut Reader(&repeated)),
+            decode(&mut Reader(&repeated), false),
             Err(CityPlanError::InvalidRecord)
         );
-        assert_eq!(decode(&mut Reader(&[1, 1])), Err(CityPlanError::Size));
+        assert_eq!(decode(&mut Reader(&[1, 1]), false), Err(CityPlanError::Size));
         let mut wrong = descriptor(BannerLayers::Missing);
         wrong.orientation = Standing(1);
         assert_eq!(

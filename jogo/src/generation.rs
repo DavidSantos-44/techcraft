@@ -1864,7 +1864,15 @@ pub fn generate_final_chunk(seed: u64, pos: ChunkPos) -> Chunk {
     generate_final_chunk_with_bounds::<true>(seed,pos)
 }
 
+pub(crate) fn generate_final_chunk_without_legacy_rewards(seed:u64,pos:ChunkPos)->Chunk {
+    generate_final_chunk_prepared::<true>(seed,pos,false)
+}
+
 fn generate_final_chunk_with_bounds<const CULL:bool>(seed:u64,pos:ChunkPos)->Chunk {
+    generate_final_chunk_prepared::<CULL>(seed,pos,true)
+}
+
+fn generate_final_chunk_prepared<const CULL:bool>(seed:u64,pos:ChunkPos,legacy_rewards:bool)->Chunk {
     let mut chunk = Chunk::new(pos);
     let (ox, oz) = pos.origin();
     let outer = crate::endgame::outer_islands(seed);
@@ -1960,7 +1968,7 @@ fn generate_final_chunk_with_bounds<const CULL:bool>(seed:u64,pos:ChunkPos)->Chu
     // Baú da ilha externa no centro de cada ilha: pedestal de pedra
     // do vazio até `topo + 2` e baú em `topo + 3` (élitros dentro,
     // saque único pela casca). Limpa o coro que nasceria no centro.
-    for (cx, cz, top, _radius) in outer {
+    for (cx, cz, top, _radius) in outer.into_iter().filter(|_| legacy_rewards) {
         let lx = cx - ox;
         let lz = cz - oz;
         if !(0..CHUNK_SIZE).contains(&lx) || !(0..CHUNK_SIZE).contains(&lz) {

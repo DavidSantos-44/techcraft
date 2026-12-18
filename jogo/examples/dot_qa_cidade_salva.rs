@@ -13,6 +13,7 @@ use jogo_voxel::{
     end_city_scene::{qa_layout,prepare_seeded_qa_layout,EndCityWorkerPlan,QaCity},
     endgame::EndgameState,
     math::{IVec3,Vec3},
+    physics::Player,
     save::{load_game,game_to_bytes_dimensions,save_game_dimensions,PlayerSave,SaveExtras},
     save::end_city_profile::{CityProfile,QA_CITY_SLUG},
     shell::{create_world_entry,write_world_meta,WorldEntry,WORLD_SAVE_FILE},
@@ -23,6 +24,7 @@ use jogo_voxel::{
 const SEED:u64=91;
 const TITLE:&str="QA Cidade do End";
 const STREAM_TITLE:&str="QA Cidade do End em movimento";
+const SHIP_TITLE:&str="QA Navio do End";
 
 fn mark_city_chunks(plan:&EndCityWorkerPlan, chunks:&mut [Chunk]) -> Vec<ChunkPos> {
     chunks.iter_mut().filter_map(|chunk| {
@@ -51,6 +53,25 @@ fn checked_route(world: &World, start: IVec3, frame_at: IVec3) -> Result<(IVec3,
     let route=walk::walk(world,start,goal).ok_or("sem caminho da entrada até o navio")?;
     walk::replay(world,start,&route).map_err(|e|format!("caminho bloqueado: {e}"))?;
     Ok((goal,route))
+}
+
+// O caminho até a moldura já foi percorrido pela física. Escolha o
+// último ponto do corredor que pode atingir a frente sem furar parede.
+fn ship_cabin_pose(world:&World, frame:jogo_voxel::item_frame::ItemFrame, route:&[Vec3]) -> Option<Player> {
+    if !frame.is_supported(world) { return None; }
+    route.iter().rev().find_map(|&feet| {
+        let mut player=Player::new(feet);
+        let diff=frame.center()-player.eye();
+        let dist=diff.length();
+        if !(0.40..=2.95).contains(&dist) { return None; }
+        player.yaw=(-diff.x).atan2(-diff.z);
+        player.pitch=diff.y.atan2((diff.x*diff.x+diff.z*diff.z).sqrt());
+        let ray=player.look_dir();
+        let hit=frame.hit(player.eye(),ray,3.)?;
+        if jogo_voxel::raycast::raycast_selection(world,player.eye(),ray,3.)
+            .is_some_and(|block|block.distance<hit) { return None; }
+        Some(player)
+    })
 }
 
 fn prepare_city(base_seed: u64, scene: QaCity<'_>) -> Result<PreparedCity,String> {
@@ -83,18 +104,27 @@ fn main() -> Result<(),Box<dyn std::error::Error>> {
         Some(mode) if mode=="--streaming" => true,
         _ => return Err("use apenas JAR local, pasta nova e opcional --streaming".into()),
     };
+    let mut ship_first=false;
     let seeded=match args.next() {
         None => None,
+        Some(flag) if streaming && flag=="--ship-first" => { ship_first=true; None },
         Some(flag) if streaming && flag=="--seed" => Some(args.next().ok_or("informe a seed")?
             .to_str().ok_or("seed inválida")?.parse::<u64>()?),
-        _ => return Err("use --streaming --seed <número> para o cenário de ilha por seed".into()),
+        _ => return Err("use --streaming --seed <número> ou --streaming --ship-first para o navio".into()),
     };
     if args.next().is_some() { return Err("argumentos a mais".into()); }
     let base_seed=seeded.unwrap_or(SEED);
     if out.try_exists()? { return Err("o destino já existe; nenhum arquivo foi alterado".into()); }
     let catalog=load_baked_catalog(&jar)?;
     let world_seed=Dimension::Final.seed_for(base_seed);
-    let prepared=if seeded.is_some() {
+    let prepared=if ship_first {
+        prepare_seeded_qa_layout(world_seed,&catalog,|mut scene|{
+            scene.use_ship_rewards_only();
+            let p=prepare_city(base_seed,scene)?;
+            let _=ship_cabin_pose(&p.world,p.frame,&p.route).ok_or("mira para a moldura bloqueada")?;
+            Ok(p)
+        })?
+    } else if seeded.is_some() {
         prepare_seeded_qa_layout(world_seed,&catalog,|scene|prepare_city(base_seed,scene))?
     } else {
         prepare_city(base_seed,qa_layout(world_seed,&catalog)?)?
@@ -107,7 +137,11 @@ fn main() -> Result<(),Box<dyn std::error::Error>> {
     let direction=route.iter().map(|p|*p-feet)
         .find(|d| d.x*d.x+d.z*d.z>0.01).unwrap_or(Vec3::new(0.,0.,-1.));
     let yaw=(-direction.x).atan2(-direction.z);
-    let player=PlayerSave::new(feet,yaw,0.,feet,state);
+    let (pos,yaw,pitch)=if ship_first {
+        let cabin=ship_cabin_pose(&world,frame,&route).ok_or("sem posição segura na cabine")?;
+        (cabin.pos,cabin.yaw,cabin.pitch)
+    } else { (feet,yaw,0.) };
+    let player=PlayerSave::new(pos,yaw,pitch,pos,state);
     let extras=SaveExtras {
         furnaces:&HashMap::new(),chests:&HashMap::new(),button_timers:&HashMap::new(),
         enchanting:&HashMap::new(),anvils:&HashMap::new(),tech:None,village:None,
@@ -153,21 +187,32 @@ fn main() -> Result<(),Box<dyn std::error::Error>> {
             || loaded.endgame.shulkers.guards.len()<3 {
             return Err("streaming não registrou moldura, tesouros e sentinelas".into());
         }
+        if ship_first && ship_cabin_pose(&loaded.world,frame,&[pos])
+            .is_none_or(|cabin| (cabin.yaw,cabin.pitch)!=(yaw,pitch)) {
+            return Err("mira na moldura mudou após o streaming".into());
+        }
         write_world_meta(&WorldEntry {
-            name:STREAM_TITLE.into(), slug:QA_CITY_SLUG.into(), save_path:dir.join(WORLD_SAVE_FILE),
+            name:if ship_first {SHIP_TITLE} else {STREAM_TITLE}.into(), slug:QA_CITY_SLUG.into(), save_path:dir.join(WORLD_SAVE_FILE),
             dir, seed:Some(base_seed), mode:Some(GameMode::Creative.name().into()),
             size_bytes:0, modified_unix:None,
         })?;
         let report=banner_report::report(&jar,&profile.plan(),&loaded.world,&stream_route);
         std::fs::write(out.join("ESTANDARTES-QA.txt"), &report)?;
         print!("{report}");
-        std::fs::write(out.join("LEIA-TESTE.txt"),concat!(
+        let instructions=if ship_first {concat!(
+            "Mundo descartável: QA Navio do End (Criativo).\n",
+            "Você começa na cabine mirando o élitro na moldura: clique esquerdo uma vez.\n",
+            "Recolha o élitro, salve e reabra o mesmo mundo: a moldura continua vazia.\n",
+            "Volte pela ponte para ver o casco do navio; os dois baús guardam saque, não o élitro.\n",
+            "Outros mundos e baús legados não são alterados.\n",
+        )} else {concat!(
             "Mundo descartável: QA Cidade do End em movimento (Criativo).\n",
             "Só use ESTANDARTES-QA.txt para conferir a aparência se ele listar um alvo.\n",
             "Caminhe da entrada até o navio e observe os trechos carregando.\n",
             "Confira as sentinelas e abra um baú. Saia pelo menu e retorne ao mesmo mundo.\n",
             "O baú não deve sortear de novo. O cenário não toca mundos existentes.\n"
-        ))?;
+        )};
+        std::fs::write(out.join("LEIA-TESTE.txt"),instructions)?;
         println!("Streaming validado: {} chunks, dois baús e {} sentinelas.",positions.len(),loaded.endgame.shulkers.guards.len());
         return Ok(());
     }

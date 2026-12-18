@@ -7,7 +7,7 @@ use crate::block::{BlockId, VOID_STONE};
 use crate::chunk::{Chunk, ChunkPos, CHUNK_SIZE, WORLD_HEIGHT};
 use crate::end_city::{BakedPiece, BannerDescriptor};
 use crate::endgame::{outer_islands, EndGatewayPair};
-use crate::generation::{final_island_column, generate_final_chunk};
+use crate::generation::{final_island_column, generate_final_chunk, generate_final_chunk_without_legacy_rewards};
 use crate::math::IVec3;
 use crate::shulker::SentryPlacement;
 
@@ -218,6 +218,7 @@ struct Instance<'a> {
 
 pub struct QaCity<'a> {
     seed: u64,
+    ship_rewards_only: bool,
     foundation: Foundation,
     pieces: Vec<Instance<'a>>,
     /// Edições pequenas e explícitas da bancada (ex.: escada de acesso).
@@ -238,6 +239,7 @@ struct ChunkWork<'a> {
 /// capítulos do mundo, não lê o JAR no worker e não altera chunks salvos.
 pub struct CityChunkIndex<'a> {
     seed: u64,
+    ship_rewards_only: bool,
     work: BTreeMap<ChunkPos, ChunkWork<'a>>,
     frame_dependencies: BTreeMap<ChunkPos, Vec<crate::item_frame::ItemFrame>>,
     treasure_markers: BTreeMap<ChunkPos, Vec<IVec3>>,
@@ -252,6 +254,7 @@ const MAX_PLAN_BANNERS: usize = 256;
 /// entregue por Arc a um worker de geração depois de preparado.
 pub struct EndCityWorkerPlan {
     seed: u64,
+    ship_rewards_only: bool,
     writes: BTreeMap<ChunkPos, Box<[PreparedWrite]>>,
     frame_dependencies: BTreeMap<ChunkPos, Vec<crate::item_frame::ItemFrame>>,
     treasure_markers: BTreeMap<ChunkPos, Vec<IVec3>>,
@@ -262,6 +265,27 @@ pub struct EndCityWorkerPlan {
 impl EndCityWorkerPlan {
     pub fn banners(&self) -> impl Iterator<Item = (IVec3, &BannerDescriptor)> + '_ {
         self.banners.iter().map(|(&(x,y,z),v)| (IVec3::new(x,y,z),v))
+    }
+
+    /// Only explicitly created, verified ship-first plans disable the placeholders.
+    pub fn ship_rewards_only(&self) -> bool { self.ship_rewards_only }
+
+    fn has_supported_ship_rewards(&self) -> bool {
+        use crate::block::{is_chest, is_full_cube};
+        if self.treasure_markers.values().map(Vec::len).sum::<usize>() != 2 { return false; }
+        let frames: std::collections::BTreeSet<_> = self.frame_dependencies.values().flatten()
+            .map(|frame| (frame.at.x, frame.at.y, frame.at.z, frame.facing)).collect();
+        if frames.len() != 1 { return false; }
+        let (x,y,z,facing) = *frames.iter().next().unwrap();
+        let frame = crate::item_frame::ItemFrame { at: IVec3::new(x,y,z), facing,
+            state: crate::item_frame::FrameState::Elytra };
+        let block = |p: IVec3| {
+            let at = ChunkPos::from_world(p.x,p.z);
+            let (x,z) = (p.x.rem_euclid(CHUNK_SIZE),p.z.rem_euclid(CHUNK_SIZE));
+            self.new_chunk(at).get(x,p.y,z)
+        };
+        block(frame.at).is_air() && is_full_cube(block(frame.support()))
+            && self.treasure_markers.values().flatten().all(|&p| is_chest(block(p + IVec3::new(0,-1,0))))
     }
 
     pub(crate) fn matches_seed(&self,seed:u64) -> bool { self.seed == seed }
@@ -333,7 +357,7 @@ impl EndCityWorkerPlan {
 
     /// Aceita apenas chunks novos, ainda não instalados no mundo.
     pub fn new_chunk(&self, at: ChunkPos) -> Chunk {
-        let mut chunk = generate_final_chunk(self.seed, at);
+        let mut chunk = base_chunk(self.seed, at, self.ship_rewards_only);
         let Some(writes) = self.writes.get(&at) else { return chunk; };
         let legacy = legacy_columns(self.seed, &chunk);
         for &((y,z,x),id) in writes.iter() {
@@ -403,7 +427,7 @@ impl CityChunkIndex<'_> {
                 writes.insert(at,cells.into_iter().collect());
             }
         }
-        let mut plan=EndCityWorkerPlan { seed:self.seed,writes,frame_dependencies:self.frame_dependencies.clone(),
+        let mut plan=EndCityWorkerPlan { seed:self.seed,ship_rewards_only:self.ship_rewards_only,writes,frame_dependencies:self.frame_dependencies.clone(),
             treasure_markers:BTreeMap::new(),sentry_dependencies:BTreeMap::new(),banners };
 
         for (&at, markers) in &self.treasure_markers {
@@ -442,7 +466,7 @@ impl CityChunkIndex<'_> {
     }
 
     pub fn chunk(&self, at: ChunkPos) -> Chunk {
-        let chunk = generate_final_chunk(self.seed, at);
+        let chunk = base_chunk(self.seed, at, self.ship_rewards_only);
         let Some(work) = self.work.get(&at) else { return chunk; };
         stamp_scene(self.seed, chunk, &work.fills, &work.pieces, &work.fixtures)
     }
@@ -475,11 +499,17 @@ impl<'a> QaCity<'a> {
     pub fn new(seed: u64, foundation: Foundation) -> Self {
         Self {
             seed,
+            ship_rewards_only:false,
             foundation,
             pieces: Vec::new(),
             qa_blocks: Vec::new(),
             entrance: None,
         }
+    }
+
+    /// Apenas antes de preparar um cenário novo; nunca migra um save.
+    pub fn use_ship_rewards_only(&mut self) {
+        self.ship_rewards_only = true;
     }
 
     /// Usa peças pré-compiladas. Conjunto e ordem fixos para cada QA.
@@ -627,13 +657,18 @@ impl<'a> QaCity<'a> {
         for &fixture in &self.qa_blocks {
             work.entry(owner(fixture.0)).or_default().fixtures.push(fixture);
         }
-        CityChunkIndex { seed: self.seed, work, frame_dependencies, treasure_markers }
+        CityChunkIndex { seed: self.seed, ship_rewards_only:self.ship_rewards_only, work, frame_dependencies, treasure_markers }
     }
 
     pub fn chunk(&self, at: ChunkPos) -> Chunk {
-        stamp_scene(self.seed, generate_final_chunk(self.seed, at),
+        stamp_scene(self.seed, base_chunk(self.seed, at, self.ship_rewards_only),
             &self.foundation.fills, &self.pieces, &self.qa_blocks)
     }
+}
+
+fn base_chunk(seed:u64, at:ChunkPos, ship_rewards_only:bool) -> Chunk {
+    if ship_rewards_only { generate_final_chunk_without_legacy_rewards(seed,at) }
+    else { generate_final_chunk(seed,at) }
 }
 
 fn stamp_scene(

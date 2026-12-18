@@ -93,6 +93,10 @@ impl World {
 
     /// Liga o perfil antes da primeira geração, ou logo após reabrir
     /// um save opt-in. Chunks editados do save são autoritativos.
+    pub(crate) fn has_ship_only_progression(&self) -> bool {
+        self.end_city_plan.as_ref().is_some_and(|plan| plan.ship_rewards_only())
+    }
+
     pub(crate) fn bind_end_city_plan(&mut self, plan: Arc<EndCityWorkerPlan>) -> bool {
         if self.dimension != Dimension::Final || !plan.matches_seed(self.seed) {
             return false;

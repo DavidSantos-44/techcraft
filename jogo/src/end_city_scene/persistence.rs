@@ -15,6 +15,7 @@ const ECP1: [u8; 4] = *b"ECP1";
 const ECP2: [u8; 4] = *b"ECP2";
 const ECP3: [u8; 4] = *b"ECP3";
 const ECP4: [u8; 4] = *b"ECP4";
+const ECP5: [u8; 4] = *b"ECP5";
 mod banners;
 const MAX_PLAN_BYTES: usize = 2 * 1024 * 1024;
 const MAX_CHUNKS: usize = 256;
@@ -105,8 +106,12 @@ impl EndCityWorkerPlan {
         if sentries.len() > crate::shulker::CAP {
             return Err(CityPlanError::Size);
         }
-        let banner_trailer = banners::encode(&self.banners)?;
-        let version = if !banner_trailer.is_empty() {
+        let mut banner_trailer = banners::encode(&self.banners)?;
+        let version = if self.ship_rewards_only {
+            if !self.has_supported_ship_rewards() { return Err(CityPlanError::InvalidRecord); }
+            if banner_trailer.is_empty() { banner_trailer = vec![0,0]; }
+            ECP5
+        } else if !banner_trailer.is_empty() {
             ECP4
         } else if !sentries.is_empty() {
             ECP3
@@ -119,7 +124,7 @@ impl EndCityWorkerPlan {
             0
         } else {
             2 + treasures.len() * 10
-        } + if matches!(version, ECP3 | ECP4) {
+        } + if matches!(version, ECP3 | ECP4 | ECP5) {
             2 + sentries.len() * 12
         } else {
             0
@@ -180,7 +185,7 @@ impl EndCityWorkerPlan {
                 out.extend(z.to_le_bytes());
             }
         }
-        if matches!(version, ECP3 | ECP4) {
+        if matches!(version, ECP3 | ECP4 | ECP5) {
             out.extend((sentries.len() as u16).to_le_bytes());
             let mut occupied = BTreeSet::new();
             for ((x, y, z), placement) in sentries {
@@ -209,7 +214,7 @@ impl EndCityWorkerPlan {
         let (body, trailer) = bytes.split_at(bytes.len() - 4);
         let mut r = Reader(body);
         let version = match r.take::<4>()? {
-            magic @ (ECP1 | ECP2 | ECP3 | ECP4) => magic,
+            magic @ (ECP1 | ECP2 | ECP3 | ECP4 | ECP5) => magic,
             _ => return Err(CityPlanError::UnsupportedVersion),
         };
         if Reader(trailer).take::<4>()? != crc32(body).to_le_bytes() {
@@ -286,6 +291,7 @@ impl EndCityWorkerPlan {
         }
         let mut plan = Self {
             seed,
+            ship_rewards_only: version == ECP5,
             writes,
             frame_dependencies,
             treasure_markers: BTreeMap::new(),
@@ -316,7 +322,7 @@ impl EndCityWorkerPlan {
                     .push(p);
             }
         }
-        if matches!(version, ECP3 | ECP4) {
+        if matches!(version, ECP3 | ECP4 | ECP5) {
             let count = usize::from(u16::from_le_bytes(r.take()?));
             if count > crate::shulker::CAP || (version == ECP3 && count == 0) {
                 return Err(CityPlanError::Size);
@@ -343,8 +349,11 @@ impl EndCityWorkerPlan {
                 plan.index_sentry(place);
             }
         }
-        if version == ECP4 {
-            plan.banners = banners::decode(&mut r)?;
+        if version == ECP4 || version == ECP5 {
+            plan.banners = banners::decode(&mut r, version == ECP5)?;
+        }
+        if plan.ship_rewards_only && !plan.has_supported_ship_rewards() {
+            return Err(CityPlanError::InvalidRecord);
         }
         if !r.0.is_empty() {
             return Err(CityPlanError::InvalidRecord);
@@ -377,6 +386,7 @@ mod tests {
         ]);
         EndCityWorkerPlan {
             seed: 42,
+            ship_rewards_only: false,
             writes,
             frame_dependencies: BTreeMap::from([(owner, vec![frame]), (support, vec![frame])]),
             treasure_markers: BTreeMap::new(),

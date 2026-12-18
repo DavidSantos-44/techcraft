@@ -17,7 +17,7 @@ use jogo_voxel::hud::{
 };
 use jogo_voxel::item::{
     ItemRegistry, ItemStack, ITEM_CONDUIT_BASIC, ITEM_DIAMOND_PICKAXE, ITEM_ELYTRA,
-    ITEM_GENERATOR, ITEM_SHAFT, ITEM_SHULKER_BOX, ITEM_STORAGE_CELL_1K, ITEM_STONE,
+    ITEM_ENCHANTED_BOOK, ITEM_GENERATOR, ITEM_SHAFT, ITEM_SHULKER_BOX, ITEM_STORAGE_CELL_1K, ITEM_STONE,
 };
 use jogo_voxel::keys::{should_capture_pointer, DoubleTap, DOUBLE_TAP_WINDOW_SECS};
 use jogo_voxel::math::{IVec3, Vec3};
@@ -29,15 +29,18 @@ fn center(rect: (f32, f32, f32, f32)) -> (f32, f32) {
 }
 
 #[test]
-fn catalogo_criativo_tem_todos_os_itens_publicos_sem_caixa_qa_sem_dono() {
+fn catalogo_criativo_tem_todos_os_itens_publicos_sem_itens_que_exigem_dados() {
     let registry = ItemRegistry::new();
     let catalog = creative_catalog(&registry);
 
-    // A caixa QA usa ID no save, mas item sem dono no catálogo perderia conteúdo.
-    let registrados: HashSet<_> = registry.ids().filter(|id|*id!=ITEM_SHULKER_BOX).collect();
+    // A caixa precisa de identidade e o livro, de encantamento armazenado.
+    let registrados: HashSet<_> = registry.ids()
+        .filter(|id| !matches!(*id, ITEM_SHULKER_BOX | ITEM_ENCHANTED_BOOK))
+        .collect();
     let no_catalogo: HashSet<_> = catalog.iter().copied().collect();
     assert_eq!(catalog.len(), registrados.len());
     assert!(!no_catalogo.contains(&ITEM_SHULKER_BOX));
+    assert!(!no_catalogo.contains(&ITEM_ENCHANTED_BOOK));
     assert_eq!(no_catalogo, registrados);
 
     // Construção, ferramenta, tech, cinética, digital e élitros.
