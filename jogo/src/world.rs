@@ -35,6 +35,7 @@ pub struct World {
     pub registry: BlockRegistry,
     chunks: HashMap<ChunkPos, Chunk>,
     end_city_plan: Option<Arc<EndCityWorkerPlan>>,
+    chorus_pending_support: HashMap<ChunkPos,Vec<IVec3>>,
     // Cópia validada, atualizada só ao salvar/carregar curral.
     // Vazio para saves antigos e para mundo sem animais persistentes.
     farm_archive: Vec<u8>,
@@ -71,6 +72,7 @@ impl World {
             registry: BlockRegistry::new(),
             chunks: HashMap::new(),
             end_city_plan: None,
+            chorus_pending_support: HashMap::new(),
             farm_archive: Vec::new(),
             drop_archive: Vec::new(),
             orb_archive: Vec::new(),
@@ -106,6 +108,20 @@ impl World {
         }
         self.end_city_plan = Some(plan);
         true
+    }
+
+    // Só posições derivadas de edição real entram na fila, nunca todos
+    // os blocos da borda. A fila fica na instância da dimensão.
+    pub(crate) fn defer_chorus_support(&mut self, chunk: ChunkPos, flower: IVec3) {
+        if self.chorus_pending_support.len()>=64&&!self.chorus_pending_support.contains_key(&chunk) {
+            return; // Prefere esperar uma nova edição a apagar sem dados.
+        }
+        let list=self.chorus_pending_support.entry(chunk).or_default();
+        if list.len()<64&&!list.contains(&flower) { list.push(flower); }
+    }
+
+    pub(crate) fn take_chorus_support(&mut self, at: ChunkPos) -> Vec<IVec3> {
+        self.chorus_pending_support.remove(&at).unwrap_or_default()
     }
 
     fn register_end_city_arrival(&mut self, pos: ChunkPos) {

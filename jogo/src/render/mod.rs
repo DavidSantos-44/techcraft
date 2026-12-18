@@ -2420,6 +2420,7 @@ impl App {
             self.generation.submit_dimension(self.world.dimension, self.world.seed, pos);
         }
         for pos in plan.loaded {
+            self.check_chorus_support_on_arrival(pos);
             self.falling.loaded(&self.world, pos);
             if self.shulker_session.is_some() {
                 self.redstone.revalidate_powered_rails(&self.world,pos);
@@ -2453,6 +2454,7 @@ impl App {
                 // Um gateway pode ter preparado o terreno enquanto a
                 // geração assíncrona estava em voo. Preserve o residente.
                 self.world.insert_generated_chunk(chunk);
+                self.check_chorus_support_on_arrival(pos);
                 if let Some(profile)=&self.city_profile {
                     profile.accept_sentries(pos,&self.world,&mut self.endgame);
                 }
@@ -3238,6 +3240,7 @@ impl App {
         }
         for pos in edits {
             self.fluids.notify(pos);
+            self.check_chorus_neighbors(pos);
             self.pop_unsupported(pos);
         }
     }
@@ -3282,6 +3285,42 @@ impl App {
             };
             let stack=ItemStack::new(&self.items,item,1);
             self.drops.push(DroppedItem::from_block(stack,record.pos));
+        }
+    }
+
+    fn check_chorus_support_on_arrival(&mut self, at:ChunkPos) {
+        for flower in self.world.take_chorus_support(at) {
+            self.check_chorus_flower(flower,true);
+        }
+    }
+
+    fn check_chorus_flower(&mut self, pos:IVec3, missing_candidate:bool) {
+        if !(1..crate::chunk::WORLD_HEIGHT).contains(&pos.y) { return; }
+        if !self.world.is_resident(pos) {
+            if missing_candidate {
+                self.world.defer_chorus_support(ChunkPos::from_world(pos.x,pos.z),pos);
+            }
+            return;
+        }
+        if self.world.get_block(pos)!=crate::block::CHORUS_FLOWER { return; }
+        use crate::farming::ChorusSupport::*;
+        match crate::farming::chorus_flower_support(&self.world,pos) {
+            Supported=>{},
+            Deferred(neighbor)=>self.world.defer_chorus_support(neighbor,pos),
+            Unsupported=>{
+                self.world.set_block(pos,crate::block::AIR);
+                self.queue_affected(pos);
+                self.redstone.notify(pos);
+                self.fluids.notify(pos);
+                // Perder o apoio não é colher uma flor pelo jogador.
+            }
+        }
+    }
+
+    fn check_chorus_neighbors(&mut self, at:IVec3) {
+        self.check_chorus_flower(at+IVec3::new(0,1,0),false);
+        for offset in crate::farming::CHORUS_NEIGHBORS {
+            self.check_chorus_flower(at+offset,false);
         }
     }
 
@@ -3791,6 +3830,15 @@ impl App {
             self.survival.add_exhaustion(0.005);
         }
         if crate::block::is_stone_plate(hit.id) { self.redstone.notify_stone_plate(hit.block); }
+        if hit.id==crate::block::CHORUS_STEM {
+            // Se o caule era apoio lateral de uma flor fora do chunk,
+            // verifique quando ela voltar; não crie chunk para consultá-la.
+            for offset in crate::farming::CHORUS_NEIGHBORS {
+                let p=hit.block+offset;
+                if !self.world.is_resident(p) { self.check_chorus_flower(p,true); }
+            }
+        }
+        self.check_chorus_neighbors(hit.block);
         self.pop_unsupported(hit.block);
     }
 
@@ -5108,6 +5156,7 @@ impl App {
                     self.queue_affected(pos);
                     self.redstone.notify(pos);
                     self.fluids.notify(pos);
+                    self.check_chorus_neighbors(pos);
                     consume(self);
                     if placed == crate::block::BEACON {
                         self.beacons.entry(pos).or_default();
@@ -6929,6 +6978,7 @@ impl App {
         }
         self.ensure_inner_gateway();
         for pos in self.streamer.prime(&mut self.world, center, 2) {
+            self.check_chorus_support_on_arrival(pos);
             self.falling.loaded(&self.world, pos);
             self.fluids.notify_primed_chunk_border(&self.world, pos);
             self.fluids.notify_reopened_chunk_interior(&self.world, pos);
@@ -15744,6 +15794,56 @@ mod tests_flor_coro_jogavel {
         assert_eq!(restored.world.get_block(at),CHORUS_FLOWER);
         assert_eq!(restored.world.drop_records().iter().map(|d|d.stack.item).collect::<Vec<_>>(),
             vec![ITEM_CHORUS_FRUIT,ITEM_CHORUS_FLOWER,ITEM_DRAGON_HEAD]);
+    }
+
+    #[test]
+    fn bloco_de_apoio_quebrado_remove_flor_sem_gerar_colheita() {
+        let mut app=arena();
+        let floor=IVec3::new(8,160,8);
+        let crown=floor+IVec3::new(0,1,0);
+        let other=crown+IVec3::new(2,0,0);
+        app.world.set_block_quiet(floor,VOID_STONE);
+        app.world.set_block_quiet(crown,CHORUS_FLOWER);
+        app.world.set_block_quiet(other+IVec3::new(0,-1,0),VOID_STONE);
+        app.world.set_block_quiet(other,CHORUS_FLOWER);
+        app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,crate::item::ITEM_DIAMOND_PICKAXE,1));
+        look(&mut app,Vec3::new(8.5,160.45,8.5));
+        app.mouse_left=true;
+        for _ in 0..100 {
+            if app.world.get_block(floor)==AIR { break; }
+            app.break_tick(0.05);
+        }
+        assert_eq!(app.world.get_block(floor),AIR);
+        assert_eq!(app.world.get_block(crown),AIR);
+        assert_eq!(app.world.get_block(other),CHORUS_FLOWER);
+        app.check_chorus_neighbors(floor);
+        assert!(app.drops.iter().all(|d|d.stack.item!=ITEM_CHORUS_FLOWER));
+    }
+
+    #[test]
+    fn costura_adia_ate_chegar_apoio_e_nao_apaga_pelo_ar_falso() {
+        let mut app=arena();
+        let flower=IVec3::new(15,177,7);
+        let neighbor=ChunkPos::new(1,0);
+        let support=IVec3::new(16,177,7);
+        app.world.set_block_quiet(flower,CHORUS_FLOWER);
+        let west=flower+IVec3::new(-1,0,0);
+        app.check_chorus_neighbors(west);
+        app.check_chorus_neighbors(west);
+        assert_eq!(app.world.get_block(flower),CHORUS_FLOWER);
+        assert_eq!(app.world.take_chorus_support(neighbor),vec![flower]);
+        app.check_chorus_neighbors(west);
+        let mut opposite=crate::chunk::Chunk::new(neighbor);
+        opposite.set(0,177,7,CHORUS_STEM);
+        assert!(app.world.insert_generated_chunk(opposite));
+        app.check_chorus_support_on_arrival(neighbor);
+        assert_eq!(app.world.get_block(flower),CHORUS_FLOWER);
+        assert!(app.world.take_chorus_support(neighbor).is_empty());
+        app.world.set_block_quiet(support,AIR);
+        app.check_chorus_neighbors(support);
+        app.check_chorus_neighbors(support);
+        assert_eq!(app.world.get_block(flower),AIR);
+        assert!(app.drops.is_empty());
     }
 
     #[test]

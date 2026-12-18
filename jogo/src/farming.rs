@@ -510,20 +510,43 @@ pub fn cane_supported(world: &World, pos: IVec3) -> bool {
 
 /// Apoio da flor: diretamente sobre pedra do End ou caule; uma flor
 /// lateral precisa de ar abaixo e exatamente um caule nos quatro lados.
-pub fn chorus_flower_supported(world: &crate::world::World, pos: crate::math::IVec3) -> bool {
+pub fn chorus_flower_supported(world: &World, pos: IVec3) -> bool {
+    chorus_flower_support(world,pos)==ChorusSupport::Supported
+}
+
+pub(crate) const CHORUS_NEIGHBORS: [IVec3;4] = [
+    IVec3::new(0,0,-1),IVec3::new(0,0,1),IVec3::new(-1,0,0),IVec3::new(1,0,0),
+];
+
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub(crate) enum ChorusSupport {
+    Supported,
+    Unsupported,
+    Deferred(crate::chunk::ChunkPos),
+}
+
+pub(crate) fn chorus_flower_support(world:&World,pos:IVec3) -> ChorusSupport {
     use crate::block::{CHORUS_STEM,VOID_STONE};
-    use crate::math::IVec3;
-    if pos.y<=0 || pos.y>=crate::chunk::WORLD_HEIGHT || !world.is_resident(pos) { return false; }
+    use crate::chunk::{ChunkPos,WORLD_HEIGHT};
+    use ChorusSupport::*;
+    if pos.y<=0 || pos.y>=WORLD_HEIGHT { return Unsupported; }
+    if !world.is_resident(pos) { return Deferred(ChunkPos::from_world(pos.x,pos.z)); }
     let below=world.get_block(pos+IVec3::new(0,-1,0));
-    if matches!(below,VOID_STONE|CHORUS_STEM) { return true; }
-    if !below.is_air() { return false; }
+    if matches!(below,VOID_STONE|CHORUS_STEM) { return Supported; }
+    if !below.is_air() { return Unsupported; }
     let mut stems=0;
-    for d in [IVec3::new(0,0,-1),IVec3::new(0,0,1),IVec3::new(-1,0,0),IVec3::new(1,0,0)] {
+    let mut blocked=false;
+    let mut pending=None;
+    for d in CHORUS_NEIGHBORS {
         let p=pos+d;
-        if !world.is_resident(p) { return false; }
+        if !world.is_resident(p) {
+            pending=Some(ChunkPos::from_world(p.x,p.z));
+            continue;
+        }
         let id=world.get_block(p);
-        if id==CHORUS_STEM { stems+=1; }
-        else if !id.is_air() { return false; }
+        stems+=usize::from(id==CHORUS_STEM);
+        blocked|=id!=CHORUS_STEM&&!id.is_air();
     }
-    stems==1
+    if let Some(chunk)=pending { return Deferred(chunk); }
+    if stems==1 && !blocked { Supported } else { Unsupported }
 }
