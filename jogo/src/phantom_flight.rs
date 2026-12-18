@@ -198,6 +198,61 @@ impl Flight {
     }
 }
 
+/// Filtro de uma tentativa já agendada e sorteada. Não chama RNG,
+/// não carrega chunks e ainda não participa do spawn de mundos comuns.
+#[derive(Clone, Copy, Debug)]
+pub struct SpawnCheck {
+    pub player_feet: Vec3,
+    pub candidate: Vec3,
+    pub mode: crate::survival::GameMode,
+    pub dark: bool,
+    pub hostile_spawns: bool,
+}
+
+pub fn flight_for_spawn_attempt(
+    world: &World,
+    rest: &crate::phantom_rest::RestClock,
+    check: SpawnCheck,
+    seed: u64,
+) -> Option<Flight> {
+    if !valid(check.player_feet)
+        || !valid(check.candidate)
+        || !check.dark
+        || !check.hostile_spawns
+    {
+        return None;
+    }
+    let player = check.player_feet.block_pos();
+    if player.y < crate::geography::SEA_LEVEL || !world.is_resident(player) {
+        return None;
+    }
+    if !rest.eligible_for_attempt(
+        world.dimension,
+        check.mode,
+        check.dark,
+        crate::weather::exposed_to_sky(world, player),
+        check.hostile_spawns,
+    ) {
+        return None;
+    }
+    // O controlador reaproveita a mesma checagem física do movimento.
+    // Fluidos não colidem com a caixa, mas não são local de surgimento.
+    let flight = Flight::new(world, check.candidate, seed)?;
+    let bounds = flight.bounds();
+    let min = bounds.min.block_pos();
+    let max = bounds.max.block_pos();
+    for y in min.y..=max.y {
+        for z in min.z..=max.z {
+            for x in min.x..=max.x {
+                if crate::block::is_fluid(world.get_block(IVec3::new(x, y, z))) {
+                    return None;
+                }
+            }
+        }
+    }
+    Some(flight)
+}
+
 fn valid(p: Vec3) -> bool {
     p.x.is_finite()
         && p.y.is_finite()
@@ -284,6 +339,50 @@ mod tests {
             cat: None,
             sun_exposed: false,
         }
+    }
+
+    #[test]
+    fn tentativa_de_spawn_recusa_dia_teto_fluidos_e_chunk_ausente() {
+        use crate::{block::{LAVA, WATER}, phantom_rest::{RestClock, MIN_RESTLESS_SECS}, survival::GameMode};
+        let mut world = scene(&[(0, 0)]);
+        let y = crate::geography::SEA_LEVEL + 6;
+        let feet = Vec3::new(7.5, y as f32, 7.5);
+        let candidate = feet + Vec3::new(0., 20.5, 0.);
+        let mut rest = RestClock::default();
+        let check = SpawnCheck {
+            player_feet: feet,
+            candidate,
+            mode: GameMode::Survival,
+            dark: true,
+            hostile_spawns: true,
+        };
+        assert!(flight_for_spawn_attempt(&world, &rest, check, 7).is_none());
+        rest.advance(MIN_RESTLESS_SECS as f32);
+        let flight = flight_for_spawn_attempt(&world, &rest, check, 7).unwrap();
+        assert_eq!(flight.center, candidate);
+        assert_eq!(Some(flight), flight_for_spawn_attempt(&world, &rest, check, 7));
+        for denied in [
+            SpawnCheck { dark: false, ..check },
+            SpawnCheck { hostile_spawns: false, ..check },
+            SpawnCheck { mode: GameMode::Creative, ..check },
+            SpawnCheck { player_feet: feet - Vec3::new(0., 8., 0.), ..check },
+            SpawnCheck { candidate: Vec3::new(16., candidate.y, candidate.z), ..check },
+            SpawnCheck { candidate: Vec3::new(candidate.x, f32::NAN, candidate.z), ..check },
+        ] {
+            assert!(flight_for_spawn_attempt(&world, &rest, denied, 7).is_none());
+        }
+        for block in [STONE, WATER, LAVA] {
+            world.set_block(candidate.block_pos(), block);
+            assert!(flight_for_spawn_attempt(&world, &rest, check, 7).is_none());
+        }
+        world.set_block(candidate.block_pos(), crate::block::AIR);
+        let roof = feet.block_pos() + IVec3::new(0, 2, 0);
+        world.set_block(roof, STONE);
+        world.relight_area(ChunkPos::new(0, 0));
+        assert!(flight_for_spawn_attempt(&world, &rest, check, 7).is_none());
+        world.set_block(roof, crate::block::AIR);
+        world.relight_area(ChunkPos::new(0, 0));
+        assert!(flight_for_spawn_attempt(&world, &rest, check, 7).is_some());
     }
 
     #[test]
