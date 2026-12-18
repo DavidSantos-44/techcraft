@@ -70,7 +70,7 @@ use crate::dimension::{
 };
 use crate::drops::{split_xp_orbs, update_drops, update_xp_orbs, DroppedItem, XpOrb};
 use crate::alchemy::{
-    apply_potion_to_mob, apply_potion_to_player, is_bottle, is_brewing_ingredient, potion_spec,
+    apply_potion_to_mob, apply_potion_to_player, apply_potion_to_wither, is_bottle, is_brewing_ingredient, potion_spec,
     splash_factor, splash_targets, BrewingStandState, EffectKind, PotionKind,
     DRINK_SECS, SPLASH_RADIUS,
 };
@@ -4046,20 +4046,12 @@ impl App {
                 apply_potion_to_player(&mut self.survival, spec, splash_factor(dist));
             }
         }
-        // Dano instantâneo arremessável também atinge o chefe wither
-        // como projétil (abaixo de meia vida ele ignora, clássico).
-        if spec.kind == PotionKind::Effect(EffectKind::Harming) {
-            let boss_hit = match self.wither.as_mut() {
-                Some(boss) if (boss.pos - center).length() <= SPLASH_RADIUS + 1.5 => {
-                    let base = if spec.variant == crate::alchemy::PotionVariant::Strong { 12.0 } else { 6.0 };
-                    let dist = (boss.pos - center).length();
-                    Some((boss.hurt(base * splash_factor(dist), true), boss.pos))
-                }
-                _ => None,
-            };
-            if let Some((true, pos)) = boss_hit {
-                self.on_wither_death(pos);
-            }
+        let boss_death = self.wither.as_mut().and_then(|boss| {
+            let factor = splash_factor((boss.pos - center).length());
+            apply_potion_to_wither(boss, spec, factor).then_some(boss.pos)
+        });
+        if let Some(pos) = boss_death {
+            self.on_wither_death(pos);
         }
         // Índices de trás para frente: remover morto não desloca os
         // que ainda faltam aplicar.
@@ -13681,6 +13673,30 @@ mod tests_pocao_ciclo {
             structures:None,brewing:Some(&app.brewing),wither:None,beacons:None};
         crate::save::game_from_bytes(&crate::save::game_to_bytes_extras(
             &app.world,Some(&player),&extras)).unwrap()
+    }
+
+    #[test]
+    fn pocao_arremessavel_inverte_cura_e_dano_sem_duplicar_estrela() {
+        let mut app = player_world();
+        let pos = Vec3::new(4.0, 80.0, 4.0);
+        let potion = |kind| crate::alchemy::potion_item(crate::alchemy::PotionSpec {
+            kind: PotionKind::Effect(kind),
+            variant: crate::alchemy::PotionVariant::Base,
+            splash: true,
+        });
+        let mut boss = crate::wither::WitherBoss::new(pos);
+        boss.charge_timer = 0.0;
+        boss.health = 5.0;
+        app.wither = Some(boss);
+        app.splash_impact(pos, potion(EffectKind::Harming));
+        assert_eq!(app.wither.as_ref().unwrap().health, 9.0);
+        app.splash_impact(pos, potion(EffectKind::Healing));
+        assert_eq!(app.wither.as_ref().unwrap().health, 3.0);
+        for _ in 0..2 {
+            app.splash_impact(pos, potion(EffectKind::Healing));
+        }
+        assert!(app.wither.is_none());
+        assert_eq!(app.drops.iter().filter(|d| d.stack.item == ITEM_NETHER_STAR).count(), 1);
     }
 
     #[test]

@@ -359,6 +359,31 @@ fn arremessavel_em_area_com_fator_por_distancia() {
 }
 
 #[test]
+fn cura_e_dano_instantaneos_invertem_em_cada_morto_vivo() {
+    let heal = spec(PotionKind::Effect(EffectKind::Healing), PotionVariant::Strong, true);
+    let harm = spec(PotionKind::Effect(EffectKind::Harming), PotionVariant::Strong, true);
+    for kind in [MobKind::Zombie, MobKind::PigZombie, MobKind::Skeleton, MobKind::WitherSkeleton] {
+        let mut mob = Mob::new(kind, Vec3::ZERO, 42);
+        mob.health = 10.0;
+        assert!(!apply_potion_to_mob(&mut mob, heal, 0.5));
+        assert_eq!(mob.health, 4.0, "{kind:?}");
+        assert!(!apply_potion_to_mob(&mut mob, harm, 0.5));
+        assert_eq!(mob.health, 8.0, "{kind:?}");
+        assert!(!apply_potion_to_mob(&mut mob, heal, 0.0));
+        assert_eq!(mob.health, 8.0, "{kind:?}");
+        assert!(apply_potion_to_mob(&mut mob, heal, 1.0));
+        assert!(!apply_potion_to_mob(&mut mob, harm, 1.0));
+        assert!(mob.health <= 0.0, "não revive entidade morta");
+    }
+    let mut cow = Mob::new(MobKind::Cow, Vec3::ZERO, 43);
+    cow.health = 8.0;
+    assert!(!apply_potion_to_mob(&mut cow, harm, 0.5));
+    assert_eq!(cow.health, 2.0);
+    assert!(!apply_potion_to_mob(&mut cow, heal, 0.5));
+    assert_eq!(cow.health, 6.0);
+}
+
+#[test]
 fn receitas_de_crafting_e_fornalha_da_alquimia() {
     let reg = ItemRegistry::new();
     let recipes = recipes();

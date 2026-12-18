@@ -20,7 +20,8 @@ use crate::item::{
     ITEM_REDSTONE, ITEM_SPIDER_EYE, ITEM_SUGAR, ITEM_WATER_BOTTLE,
 };
 use crate::math::Vec3;
-use crate::mobs::Mob;
+use crate::mobs::{Mob, MobKind};
+use crate::wither::{WitherBoss, WITHER_MAX_HEALTH};
 use crate::survival::SurvivalState;
 
 /// Tempo de um preparo no suporte (clássico: 20 s por etapa).
@@ -860,25 +861,58 @@ pub fn apply_potion_to_player(survival: &mut SurvivalState, spec: PotionSpec, fa
     }
 }
 
+/// Cura instantânea soma vida, dano instantâneo subtrai. Em mortos-vivos
+/// os papéis se invertem, não só o sinal: a cura vale 4/8 e o dano 6/12.
+fn instant_health_delta(kind: EffectKind, amplifier: u8, factor: f32, undead: bool) -> f32 {
+    if !factor.is_finite() || !kind.is_instant() {
+        return 0.0;
+    }
+    let heals = (kind == EffectKind::Healing) != undead;
+    let strength = if amplifier == 0 { 1.0 } else { 2.0 };
+    let amount = ((if heals { 4.0 } else { 6.0 }) * strength * factor.clamp(0.0, 1.0)).round();
+    if heals { amount } else { -amount }
+}
+
 /// Aplica o efeito de uma poção num mob (arremessável). Devolve true
 /// se o mob morreu do efeito instantâneo.
 pub fn apply_potion_to_mob(mob: &mut Mob, spec: PotionSpec, factor: f32) -> bool {
     let Some((kind, amplifier, duration)) = spec.effect() else {
         return false;
     };
+    if mob.health <= 0.0 {
+        return false;
+    }
     if kind.is_instant() {
-        let amount = spec.instant_amount() * factor.clamp(0.0, 1.0);
-        match kind {
-            EffectKind::Healing => {
-                mob.health = (mob.health + amount).min(mob.def().max_health);
-                false
-            }
-            EffectKind::Harming => mob.hurt(amount, Vec3::ZERO),
-            _ => false,
+        let undead = matches!(mob.kind, MobKind::Zombie | MobKind::PigZombie |
+            MobKind::Skeleton | MobKind::WitherSkeleton);
+        let delta = instant_health_delta(kind, amplifier, factor, undead);
+        if delta > 0.0 {
+            mob.health = (mob.health + delta).min(mob.def().max_health);
+            false
+        } else {
+            mob.hurt(-delta, Vec3::ZERO)
         }
     } else {
         mob.effects.apply(kind, amplifier, duration * factor.clamp(0.0, 1.0));
         false
+    }
+}
+
+/// A garrafa quebra antes do efeito: dano mágico não é dano de flecha.
+/// A invulnerabilidade inicial do Wither continua valendo.
+pub fn apply_potion_to_wither(boss: &mut WitherBoss, spec: PotionSpec, factor: f32) -> bool {
+    let Some((kind, amplifier, _)) = spec.effect() else {
+        return false;
+    };
+    if boss.health <= 0.0 {
+        return false;
+    }
+    let delta = instant_health_delta(kind, amplifier, factor, true);
+    if delta > 0.0 {
+        boss.health = (boss.health + delta).min(WITHER_MAX_HEALTH);
+        false
+    } else {
+        boss.hurt(-delta, false)
     }
 }
 
