@@ -9374,6 +9374,8 @@ impl App {
             cpu_update_ms: self.cpu_stages.update_ms,
             cpu_stream_ms: self.cpu_stages.stream_ms,
             cpu_hud_ms: self.cpu_stages.hud_ms,
+            cpu_entities_ms: self.cpu_stages.entities_ms,
+            cpu_scene_ms: self.cpu_stages.scene_ms,
             cpu_draw_ms: self.cpu_stages.draw_ms,
             digital: {
                 let mut statuses: Vec<_> =
@@ -11288,7 +11290,7 @@ impl ApplicationHandler for App {
                     self.stream_scheduler.end_frame(eligible, served, &budget);
                 }
                 let cpu_stream_ms = t_stream.elapsed().as_secs_f32() * 1000.0;
-                let t_hud = Instant::now();
+                let t_scene = Instant::now();
                 if self.gfx.is_some() {
                     let aspect = self
                         .gfx
@@ -11478,6 +11480,8 @@ impl ApplicationHandler for App {
                     } else {
                         None
                     };
+                    let t_hud = Instant::now();
+                    let scene_before = t_hud.duration_since(t_scene);
                     let mut split_hotbar = false;
                     let mut hud = if self.screen != ShellScreen::Playing {
                         self.shell_hud(aspect)
@@ -12093,15 +12097,19 @@ impl ApplicationHandler for App {
                                 crate::texpack::global());
                         }
                     }
+                    let t_scene_middle = Instant::now();
+                    let hud_ms = t_scene_middle.duration_since(t_hud).as_secs_f32() * 1000.0;
                     let time = self.start.elapsed().as_secs_f32();
                     // Edição entre o amb_tick e o desenho morre aqui,
                     // antes de qualquer partícula deste frame.
                     self.amb_drenar_mudancas();
+                    let t_entities = Instant::now();
                     let entities = if self.in_title_background() {
                         Vec::new()
                     } else {
                         self.entity_vertices(time)
                     };
+                    let t_scene_after = Instant::now();
                     // Céu de verdade (gradiente/sol/lua/estrelas/nuvens)
                     // só na dimensão principal; infernal/final mantêm a
                     // cor fixa da dimensão como fundo.
@@ -12164,7 +12172,13 @@ impl ApplicationHandler for App {
                         } else {
                             (Vec::new(), uniforms)
                         };
-                    let cpu_hud_ms = t_hud.elapsed().as_secs_f32() * 1000.0;
+                    let t_scene_end = Instant::now();
+                    let entities_ms = t_scene_after.duration_since(t_entities).as_secs_f32() * 1000.0;
+                    let scene_ms = (
+                        scene_before
+                        + t_entities.duration_since(t_scene_middle)
+                        + t_scene_end.duration_since(t_scene_after)
+                    ).as_secs_f32() * 1000.0;
                     let t_draw = Instant::now();
                     if let Some(gfx) = &mut self.gfx {
                         self.last_draw = gfx.draw(
@@ -12184,8 +12198,14 @@ impl ApplicationHandler for App {
                         gfx.window.request_redraw();
                     }
                     let cpu_draw_ms = t_draw.elapsed().as_secs_f32() * 1000.0;
-                    self.cpu_stages
-                        .record(cpu_update_ms, cpu_stream_ms, cpu_hud_ms, cpu_draw_ms);
+                    self.cpu_stages.record(CpuStages {
+                        update_ms: cpu_update_ms,
+                        stream_ms: cpu_stream_ms,
+                        hud_ms,
+                        entities_ms,
+                        scene_ms,
+                        draw_ms: cpu_draw_ms,
+                    });
                     if self.terrain_probe.as_ref().is_some_and(|probe|probe.pending()) {
                         if let Some(gfx) = &self.gfx {
                             let stamp = terrain_probe::Stamp::capture(self,&self.last_draw,(gfx.config.width,gfx.config.height));
