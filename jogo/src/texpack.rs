@@ -1378,6 +1378,7 @@ pub const TILE_SPECS: &[TileSpec] = &[
     t!(tex::TILE_BLAZE_POWDER, "item/blaze_powder"),
     t!(tex::TILE_EYE_OF_ENDER, "item/ender_eye"),
     t!(tex::TILE_CHORUS_FRUIT, "item/chorus_fruit"),
+    t!(tex::TILE_POPPED_CHORUS_FRUIT, "item/popped_chorus_fruit"),
     tc!(tex::TILE_ENDERMAN, "entity/enderman/enderman", ENDERMAN_TORSO_FRONT),
     // Os olhos roxos moram na folha emissiva separada.
     tco!(tex::TILE_ENDERMAN_FACE, "entity/enderman/enderman", "entity/enderman/enderman_eyes", FACE_64X32_H6),
@@ -1687,6 +1688,7 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
     i!("coelho assado", "item/cooked_rabbit"),
     i!("baiacu", "item/pufferfish"),
     i!("fruta do coro", "item/chorus_fruit"),
+    i!("fruta do coro estourada", "item/popped_chorus_fruit"),
     // Materiais e ingredientes.
     i!("graveto", "item/stick"),
     i!("carvao", "item/coal"),

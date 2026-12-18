@@ -357,7 +357,8 @@ pub const TILE_LEATHER_HORSE_ARMOR: u16 = 318;
 pub const TILE_IRON_HORSE_ARMOR: u16 = 319;
 pub const TILE_GOLDEN_HORSE_ARMOR: u16 = 320;
 pub const TILE_DIAMOND_HORSE_ARMOR: u16 = 321;
-pub const TILE_BASE_COUNT: u32 = 322;
+pub const TILE_POPPED_CHORUS_FRUIT: u16 = 322;
+pub const TILE_BASE_COUNT: u32 = 323;
 
 /// Tiles naturais mais repetidos no mundo, com 4 variantes de desenho
 /// cada (mesma paleta, ruído diferente) para o mesmo bloco não repetir
@@ -1702,6 +1703,16 @@ fn pixel_legado16(tile: u16, x: i32, y: i32) -> [u8; 4] {
                 shade([0.68, 0.44, 0.86], if x < 7 { 1.12 } else { 0.92 })
             } else if (7..=8).contains(&x) && y <= 3 {
                 shade([0.42, 0.30, 0.55], 1.0)
+            } else {
+                [0, 0, 0, 0]
+            }
+        }
+        TILE_POPPED_CHORUS_FRUIT => {
+            let outer = (x - 7).abs() + (y - 8).abs();
+            if outer <= 6 {
+                let brightness = if x + y < 15 { 1.06 } else { 0.88 };
+                let color = if outer <= 3 { [0.92, 0.81, 0.87] } else { [0.70, 0.48, 0.64] };
+                shade(color, brightness)
             } else {
                 [0, 0, 0, 0]
             }

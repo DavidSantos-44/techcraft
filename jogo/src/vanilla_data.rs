@@ -645,6 +645,7 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("armadura de diamante para cavalo", &["item.minecraft.diamond_horse_armor"]),
     ("casco de shulker", &["item.minecraft.shulker_shell"]),
     ("fruta do coro", &["item.minecraft.chorus_fruit"]),
+    ("fruta do coro estourada", &["item.minecraft.popped_chorus_fruit"]),
     ("porco cru", &["item.minecraft.porkchop"]),
     ("porco assado", &["item.minecraft.cooked_porkchop"]),
     ("frango cru", &["item.minecraft.chicken"]),
@@ -3538,4 +3539,48 @@ pub(crate) fn read_end_city_entries(path: &Path) -> Result<Vec<(String, Vec<u8>)
         out.push((name.to_owned(), extract_zip_entry(&mut file, entry, CAP)?));
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod dot_coro_receitas {
+    use super::*;
+    use crate::{crafting::find_recipe, item::*};
+
+    #[test]
+    fn receitas_locais_do_coro_ligam_fornalha_purpur_e_vara_do_end() {
+        // Arquivos sintéticos: a conversão não depende de recursos
+        // licenciados no repositório nem de instalação no CI.
+        let mock: [(&str, &[u8]); 3] = [
+            ("data/minecraft/recipe/coro_teste.json", br#"{"type":"minecraft:smelting",
+                "ingredient":{"item":"minecraft:chorus_fruit"},
+                "result":{"id":"minecraft:popped_chorus_fruit"},"experience":0.25}"#),
+            ("data/minecraft/recipe/purpur_teste.json", br#"{"type":"minecraft:crafting_shaped",
+                "pattern":["CC","CC"],"key":{"C":{"item":"minecraft:popped_chorus_fruit"}},
+                "result":{"id":"minecraft:purpur_block","count":4}}"#),
+            ("data/minecraft/recipe/vara_teste.json", br#"{"type":"minecraft:crafting_shaped",
+                "pattern":["B","C"],"key":{"B":{"item":"minecraft:blaze_rod"},"C":{"item":"minecraft:popped_chorus_fruit"}},
+                "result":{"id":"minecraft:end_rod","count":4}}"#),
+        ];
+        let mut data = VanillaData::default();
+        bake_recipes(&mut data, &mock.map(|(path, bytes)| (path.to_string(), bytes.to_vec())), &IdResolver::new());
+        assert_eq!(data.recipes_skipped, 0);
+        let smelt = data.merged_smelt_recipe(ITEM_CHORUS_FRUIT).unwrap();
+        assert_eq!(smelt.output, ITEM_POPPED_CHORUS_FRUIT);
+        assert_eq!(smelt.xp, 0.25);
+        assert!(crate::furnace::FurnaceKind::Smoker.recipe(ITEM_CHORUS_FRUIT).is_none());
+        let items = ItemRegistry::new();
+        let popped = items.get(smelt.output).unwrap();
+        assert_eq!(popped.max_stack, 64);
+        assert!(popped.food.is_none() && popped.places.is_none());
+
+        let recipes = data.merged_recipes();
+        let ingredient = Some(smelt.output);
+        let block = find_recipe(&recipes, &[ingredient; 4], 2, 2).unwrap();
+        assert_eq!((block.output, block.output_count), (ITEM_PURPUR_BLOCK, 4));
+        let rod = find_recipe(
+            &recipes, &[Some(ITEM_BLAZE_ROD), None, ingredient, None], 2, 2
+        ).unwrap();
+        assert_eq!((rod.output, rod.output_count), (ITEM_END_ROD, 4));
+        assert!(find_recipe(&recipes, &[Some(ITEM_CHORUS_FRUIT); 4], 2, 2).is_none());
+    }
 }

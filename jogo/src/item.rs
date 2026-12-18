@@ -379,6 +379,7 @@ pub const ITEM_LEATHER_HORSE_ARMOR: ItemId = ItemId(656);
 pub const ITEM_IRON_HORSE_ARMOR: ItemId = ItemId(657);
 pub const ITEM_GOLDEN_HORSE_ARMOR: ItemId = ItemId(658);
 pub const ITEM_DIAMOND_HORSE_ARMOR: ItemId = ItemId(659);
+pub const ITEM_POPPED_CHORUS_FRUIT: ItemId = ItemId(660);
 pub const ITEM_COMPASS: ItemId = ItemId(626);
 pub const BOW_MAX_DURABILITY: u16 = 384;
 pub const SHIELD_MAX_DURABILITY: u16 = 336;
@@ -987,6 +988,7 @@ impl ItemRegistry {
             (ITEM_SHULKER_SHELL, "casco de shulker", 64, [0.65, 0.44, 0.68], tex::TILE_SHULKER_SHELL),
             (ITEM_ENDER_PEARL, "perola do vazio", 16, [0.08, 0.55, 0.50], tex::TILE_ENDER_PEARL),
             (ITEM_BLAZE_ROD, "vara de blaze", 64, [0.98, 0.72, 0.16], tex::TILE_BLAZE_ROD),
+            (ITEM_POPPED_CHORUS_FRUIT, "fruta do coro estourada", 64, [0.81, 0.64, 0.76], tex::TILE_POPPED_CHORUS_FRUIT),
             (ITEM_BLAZE_POWDER, "po de blaze", 64, [0.98, 0.62, 0.14], tex::TILE_BLAZE_POWDER),
             (ITEM_EYE_OF_ENDER, "olho do vazio", 16, [0.12, 0.72, 0.60], tex::TILE_EYE_OF_ENDER),
         ] {
