@@ -381,6 +381,7 @@ pub const ITEM_GOLDEN_HORSE_ARMOR: ItemId = ItemId(658);
 pub const ITEM_DIAMOND_HORSE_ARMOR: ItemId = ItemId(659);
 pub const ITEM_POPPED_CHORUS_FRUIT: ItemId = ItemId(660);
 pub const ITEM_SHULKER_BOX: ItemId = ItemId(661);
+pub const ITEM_ENDER_CHEST: ItemId = ItemId(662);
 pub const ITEM_COMPASS: ItemId = ItemId(626);
 pub const BOW_MAX_DURABILITY: u16 = 384;
 pub const SHIELD_MAX_DURABILITY: u16 = 336;
@@ -1200,6 +1201,9 @@ impl ItemRegistry {
         ] {
             add(ItemDef { id, name, max_stack: 64, places, tool: None, armor: None, food: None, color, tile });
         }
+        add(ItemDef { id: ITEM_ENDER_CHEST, name: "baú do Ender", max_stack: 64,
+            places: Some(crate::block::ENDER_CHEST), tool: None, armor: None, food: None,
+            color: [0.17, 0.25, 0.24], tile: tex::TILE_OBSIDIAN });
         add(material(ITEM_NETHER_STAR, "estrela do vazio", [0.72, 0.98, 1.0], tex::TILE_NETHER_STAR));
         add(material(ITEM_FIREWORK_ROCKET, "foguete de papel", [0.88, 0.30, 0.24], tex::TILE_FIREWORK));
         add(material(ITEM_BONE, "osso", [0.92, 0.90, 0.82], tex::TILE_BONE));

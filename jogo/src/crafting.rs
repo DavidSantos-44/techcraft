@@ -736,6 +736,8 @@ pub fn recipes() -> Vec<Recipe> {
             ITEM_EYE_OF_ENDER,
             1,
         ),
+        Recipe::shaped("baú do Ender", &[&[o, o, o], &[o, Some(ITEM_EYE_OF_ENDER), o], &[o, o, o]],
+            crate::item::ITEM_ENDER_CHEST, 1),
         // ---- alquimia: garrafa e ingredientes preparados ----
         // Garrafa de vidro em V (clássico: 3 garrafas).
         Recipe::shaped(

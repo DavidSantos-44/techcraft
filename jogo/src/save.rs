@@ -223,6 +223,7 @@ const SAVE_FEATURE_COMPARATOR: u8 = 2;
 const SAVE_FEATURE_SMOKER: u8 = 4;
 const SAVE_FEATURE_STONE_PLATE: u8 = 8;
 const SAVE_FEATURE_POWERED_DOOR: u8 = 16;
+const SAVE_FEATURE_ENDER_CHEST: u8 = 32;
 
 /// Altura do mundo até a v15 (y interno 0..127).
 pub const LEGACY_WORLD_HEIGHT: i32 = crate::chunk::LEGACY_WORLD_HEIGHT;
@@ -817,10 +818,15 @@ fn game_to_bytes_body(
         out.extend_from_slice(DISCOVERY_FOOTER);
         out[4..8].copy_from_slice(&SAVE_VERSION_DISCOVERY.to_le_bytes());
     }
-    if let Some(chest) = player.and_then(|p| p.survival.ender_storage()) {
+    let ender_storage = player.and_then(|p| p.survival.ender_storage());
+    if ender_storage.is_some() || chunk_features & SAVE_FEATURE_ENDER_CHEST != 0
+        || has_vanilla_item(crate::item::ITEM_ENDER_CHEST)
+    {
         let payload_at = out.len();
-        for &slot in &chest.slots {
-            write_slot(&mut out, slot);
+        if let Some(chest) = ender_storage {
+            for &slot in &chest.slots {
+                write_slot(&mut out, slot);
+            }
         }
         let size = (out.len() - payload_at) as u32;
         let inner_version: [u8; 4] = out[4..8].try_into().unwrap();
@@ -1469,6 +1475,7 @@ fn save_feature_bits(id:u16)->u8 {
     else if id == crate::block::SMOKER.0 {SAVE_FEATURE_SMOKER}
     else if crate::block::is_stone_plate(BlockId(id)) {SAVE_FEATURE_STONE_PLATE}
     else if crate::block::door_powered(BlockId(id)) {SAVE_FEATURE_POWERED_DOOR}
+    else if id == crate::block::ENDER_CHEST.0 {SAVE_FEATURE_ENDER_CHEST}
     else {0}
 }
 
@@ -2151,7 +2158,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         let base = u32::from_le_bytes(body[footer + 4..footer + 8].try_into().unwrap());
         use crate::storage::CHEST_SLOTS;
         if !(SAVE_VERSION..=SAVE_VERSION_DISCOVERY).contains(&base)
-            || !(CHEST_SLOTS * SLOT_MIN_BYTES..=CHEST_SLOTS * SLOT_MAX_BYTES).contains(&size)
+            || (size != 0 && !(CHEST_SLOTS * SLOT_MIN_BYTES..=CHEST_SLOTS * SLOT_MAX_BYTES).contains(&size))
         {
             return Err(SaveError::CorruptChunk);
         }
@@ -2463,13 +2470,28 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
                 .has_item(&d.world, item));
         if !present { return Err(SaveError::CorruptChunk); }
     }
-    if (inner_version == SAVE_VERSION_DISCOVERY || ender_payload.is_some())
-        && (r.at != body.len() || player.is_none()) {
+    if (inner_version == SAVE_VERSION_DISCOVERY && player.is_none())
+        || ((inner_version == SAVE_VERSION_DISCOVERY || ender_payload.is_some()) && r.at != body.len())
+        || (ender_payload.is_none() && chunk_features & SAVE_FEATURE_ENDER_CHEST != 0)
+    {
         return Err(SaveError::CorruptChunk);
     }
     if let Some(payload) = ender_payload {
-        let player = player.as_mut().ok_or(SaveError::CorruptChunk)?;
-        read_ender_storage(payload, &mut player.survival)?;
+        if !payload.is_empty() {
+            let player = player.as_mut().ok_or(SaveError::CorruptChunk)?;
+            read_ender_storage(payload, &mut player.survival)?;
+        } else if chunk_features & SAVE_FEATURE_ENDER_CHEST == 0 {
+            let item = crate::item::ITEM_ENDER_CHEST;
+            let active = VanillaSavedSlots { furnaces: &furnaces, chests: &chests,
+                enchanting: &enchanting, anvils: &anvils, brewing: Some(&brewing) };
+            if !player_save_has_item(player.as_ref(), item) && !active.has_item(&world, item)
+                && !others.iter().any(|d| VanillaSavedSlots { furnaces: &d.furnaces, chests: &d.chests,
+                    enchanting: &d.enchanting, anvils: &d.anvils, brewing: Some(&d.brewing) }
+                    .has_item(&d.world, item))
+            {
+                return Err(SaveError::CorruptChunk);
+            }
+        }
     }
     Ok(SaveGame {
         base_seed,

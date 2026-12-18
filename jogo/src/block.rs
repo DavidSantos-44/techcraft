@@ -428,6 +428,7 @@ pub const END_ROD: BlockId = BlockId(558);
 // 558..563: seis direções (norte/sul/leste/oeste/cima/baixo).
 pub const MAGENTA_GLASS: BlockId = BlockId(564);
 pub const SHULKER_BOX_QA: BlockId = BlockId(565);
+pub const ENDER_CHEST: BlockId = BlockId(566);
 
 pub fn door_powered(id: BlockId) -> bool {
     (POWERED_DOOR_FIRST.0..=POWERED_DOOR_LAST.0).contains(&id.0)
@@ -1197,6 +1198,9 @@ pub fn shape_boxes(id: BlockId) -> Vec<([f32; 3], [f32; 3])> {
         // Crânio menor que o bloco, apoiado na base.
         return vec![([0.25, 0.0, 0.25], [0.75, 0.5, 0.75])];
     }
+    if id == ENDER_CHEST {
+        return vec![([0.0625, 0., 0.0625], [0.9375, 0.875, 0.9375])];
+    }
     if let Some(pose) = crate::storage::chest_pose(id) {
         let (mut min,mut max)=([0.0625,0.0,0.0625],[0.9375,0.875,0.9375]);
         if let Some(d)=crate::storage::chest_mate_offset(pose) {
@@ -1616,6 +1620,7 @@ pub fn is_full_cube(id: BlockId) -> bool {
         | 493..=508 // porta de madeira energizada
         | 515..=516 // lajes purpur
         | 518..=563 // escadas purpur e varas do End
+        | 566       // baú do Ender
         | 330..=361 // repetidor
         | 362..=489 // comparador
         | 214..=227 // grama alta, flor, culturas
@@ -2877,7 +2882,10 @@ impl BlockRegistry {
         }.hardness(0.3));
         add(custom("caixa de shulker", [0.62, 0.43, 0.64], tex::TILE_SHULKER_SHELL, true)
             .hardness(2.0).tool(ToolKind::Pickaxe, 0));
-        debug_assert_eq!(r.defs.len(), SHULKER_BOX_QA.0 as usize + 1);
+        add(Def {
+            emission: 7, ..custom("baú do Ender", [0.17, 0.25, 0.24], tex::TILE_OBSIDIAN, true)
+        }.hardness(22.5).tool(ToolKind::Pickaxe, 0));
+        debug_assert_eq!(r.defs.len(), ENDER_CHEST.0 as usize + 1);
         r
     }
 

@@ -170,6 +170,7 @@ use crate::shell::{MenuNav, Settings, WorldEntry, GAME_TITLE};
 mod shell_ui;
 mod shulker_box_ui;
 mod hopper_ui;
+mod ender_chest_ui;
 mod boats_ui;
 mod minecarts_ui;
 mod horses_ui;
@@ -2025,6 +2026,7 @@ struct App {
     shulker_session: Option<save::shulker_box_profile::QaSession>,
     shulker_box_open: Option<IVec3>,
     hopper_qa_open: Option<IVec3>,
+    ender_chest_open: Option<IVec3>,
     meshing: MeshPool,
     /// Escalonador das filas de streaming (inserir/upload/snapshot).
     stream_scheduler: StreamScheduler,
@@ -2266,6 +2268,7 @@ impl App {
             shulker_session: None,
             shulker_box_open: None,
             hopper_qa_open: None,
+            ender_chest_open: None,
             meshing: MeshPool::new(3),
             stream_scheduler: StreamScheduler::new(),
             debug_open: false,
@@ -3567,6 +3570,9 @@ impl App {
         }
         self.play_at_block(Sound::BlockBreak(material_for_block(hit.id)), hit.block);
         self.particles.burst_break(hit.block, def.face_tile(0));
+        if hit.id == crate::block::ENDER_CHEST && self.ender_chest_open == Some(hit.block) {
+            self.close_ui();
+        }
         // Só o lado quebrado dropa seu inventário; o parceiro vira simples.
         if crate::block::is_chest(hit.id) {
             self.redstone.notify_chest_inventory(&self.world, hit.block);
@@ -4609,6 +4615,10 @@ impl App {
                 }
                 if FurnaceKind::from_block(hit.id).is_some() {
                     self.open_furnace(hit.block);
+                    return;
+                }
+                if hit.id == crate::block::ENDER_CHEST {
+                    self.open_ender_chest(hit.block);
                     return;
                 }
                 if crate::block::is_chest(hit.id) {
@@ -5833,6 +5843,7 @@ impl App {
         self.chest_open = None;
         self.shulker_box_open = None;
         self.hopper_qa_open = None;
+        self.ender_chest_open = None;
         let enchanting_stacks = self.take_enchant_menu_stacks();
         self.anvil_open = None;
         self.brewing_open = None;
@@ -5863,6 +5874,7 @@ impl App {
             && self.craft_grid.height == 2
             && self.furnace_open.is_none()
             && self.chest_open.is_none()
+            && self.ender_chest_open.is_none()
             && self.enchant_open.is_none()
             && self.anvil_open.is_none()
             && self.brewing_open.is_none()
@@ -5986,7 +5998,9 @@ impl App {
             return;
         }
         let all = sneak_pressed(self.mod_keys());
-        let stack = if let Some(pos)=self.hopper_qa_open {
+        let stack = if let Some(pos) = self.ender_chest_open {
+            self.ender_chest_drop(pos, all)
+        } else if let Some(pos)=self.hopper_qa_open {
             self.hopper_qa_drop(pos,all)
         } else if self.shulker_box_open.is_some() {
             let (layout,_)=self.chest_layout_for(false);
@@ -6673,6 +6687,10 @@ impl App {
     /// Clique na tela de inventário/crafting.
     fn ui_click(&mut self, right_button: bool) {
         self.audio.play(Sound::UiClick, 0.7);
+        if let Some(pos) = self.ender_chest_open {
+            self.ender_chest_click(pos, right_button);
+            return;
+        }
         if let Some(pos) = self.hopper_qa_open {
             self.hopper_qa_click(pos,right_button);
             return;
@@ -6915,7 +6933,7 @@ impl App {
         }
         // O endereço da sessão pertence à dimensão de origem, não
         // a uma eventual mesa legada nas mesmas coordenadas no destino.
-        if self.enchant_open.is_some() {
+        if self.enchant_open.is_some() || self.ender_chest_open.is_some() {
             self.close_ui();
         }
         self.furnace_clock.reset();
@@ -7862,6 +7880,9 @@ impl App {
     }
 
     fn update(&mut self, dt: f32) {
+        if self.ender_chest_open.is_some_and(|pos| !self.ender_chest_accessible(pos)) {
+            self.close_ui();
+        }
         self.observe_recipe_discovery();
         if self.endgame.gateway_cooldown > 0.0 {
             let next = self.endgame.gateway_cooldown - dt;
@@ -11522,6 +11543,8 @@ impl ApplicationHandler for App {
                             self.cursor_stack.map(|s| self.slot_view(Some(s))),
                             self.mouse_ndc,
                         )
+                    } else if self.ui_open && self.ender_chest_open.is_some() {
+                        self.ender_chest_vertices()
                     } else if self.ui_open && self.hopper_qa_open.is_some() {
                         self.hopper_qa_vertices()
                     } else if self.ui_open && self.shulker_box_open.is_some() {
