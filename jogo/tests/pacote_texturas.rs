@@ -1423,3 +1423,36 @@ fn painel_bancada_java_alinha_grade_3x3_sem_adicionar_retrato_ou_equipamento() {
     assert!(v.iter().any(|v|v.color==color.map(|v|f32::from(v)/255.)));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn retrato_usa_camadas_ferro_locais_so_nas_pecas_equipadas() {
+    use jogo_voxel::hud::{build_java_inventory_ui_with_pack, java_inventory_layout, SlotView};
+    let dir=temp_dir("retrato-iron");
+    let jar=dir.join("instalacao.jar");
+    let files=[
+        ("assets/minecraft/textures/gui/container/inventory.png",0,solid_png(256,256,[100,100,100,255])),
+        ("assets/minecraft/textures/entity/player/wide/steve.png",0,solid_png(64,64,[68,123,69,255])),
+        ("assets/minecraft/textures/models/armor/iron_layer_1.png",0,solid_png(64,32,[244,19,12,255])),
+        ("assets/minecraft/textures/entity/equipment/humanoid_leggings/iron.png",0,
+            solid_png(64,32,[13,17,237,255])),
+    ];
+    std::fs::write(&jar,encode_zip(&files)).unwrap();
+    let pack=load_from_path(&jar).unwrap();
+    let layout=java_inventory_layout(1280,720);
+    let mut eq=[SlotView::default();5];
+    let render=|eq:&[SlotView;5]|build_java_inventory_ui_with_pack(16./9.,&layout,
+        &[SlotView::default();36],&[SlotView::default();4],SlotView::default(),eq,None,(0.2,0.05),&pack).unwrap();
+    let colors=|v:&[jogo_voxel::hud::HudVertex]| (
+        v.iter().any(|v|v.color[0]>0.20 && v.color[0]>4.*v.color[1]),
+        v.iter().any(|v|v.color[2]>0.20 && v.color[2]>4.*v.color[1]));
+    assert_eq!(colors(&render(&eq)),(false,false));
+    eq[0]=SlotView { name:Some("capacete de ferro"),color:Some([0.65,0.65,0.65,1.]),..Default::default() };
+    assert_eq!(colors(&render(&eq)),(true,false));
+    eq[2]=SlotView { name:Some("calca de ferro"),color:Some([0.65,0.65,0.65,1.]),..Default::default() };
+    assert_eq!(colors(&render(&eq)),(true,true));
+    eq[0]=SlotView::default();
+    assert_eq!(colors(&render(&eq)),(false,true));
+    let p=pack.hud().inventory_portrait.as_ref().unwrap();
+    assert_ne!(p.iron_sprite(-2.,0.,2).unwrap().rects,p.iron_sprite(2.,0.,2).unwrap().rects);
+    std::fs::remove_dir_all(dir).unwrap();
+}

@@ -3121,6 +3121,16 @@ pub fn build_java_inventory_ui_with_pack(
         let x = (mouse_ndc.0-(rect.0+rect.2)*0.5)/(18.*dx);
         let y = (mouse_ndc.1-(rect.1+rect.3)*0.5)/(23.*dy);
         push_baked_hud_sprite(&mut v,rect,portrait.sprite(x,y));
+        // A camada interna da calça vem antes das botas/peitoral.
+        for (i,name) in [(2,"calca de ferro"),(3,"botas de ferro"),
+            (1,"peitoral de ferro"),(0,"capacete de ferro")]
+        {
+            if equipment[i].name==Some(name) && equipment[i].color.is_some() {
+                if let Some(overlay)=portrait.iron_sprite(x,y,i) {
+                    push_baked_hud_sprite(&mut v,rect,overlay);
+                }
+            }
+        }
     }
     let mut item = |rect: Rect, view: SlotView, placeholder: Option<&crate::texpack::HudSpriteMesh>| {
         if let Some(sprite) = placeholder.filter(|_| view.color.is_none()) {
