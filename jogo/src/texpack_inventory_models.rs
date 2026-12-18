@@ -44,16 +44,37 @@ fn item_id(spec: &ItemIconSpec) -> Option<&str> {
     })
 }
 
+// Newer Java clients choose an item model through an item definition.
+// Resolve the idle GUI branch only; don't simulate an animation or substitute
+// a held/broken model when there is no supported static branch.
+fn gui_reference(model: &Json, depth: u8) -> Option<&str> {
+    if depth == 0 { return None; }
+    let kind = model.get("type")?.as_str()?;
+    let prop = || model.get("property")?.as_str().map(|p| p.strip_prefix("minecraft:").unwrap_or(p));
+    let recurse = |next| gui_reference(next, depth - 1);
+    match kind.strip_prefix("minecraft:").unwrap_or(kind) {
+        "model" => minecraft_reference(model.get("model")?.as_str()?),
+        "condition" if matches!(prop()?, "using_item" | "broken" | "damaged" | "selected" | "carried") =>
+            recurse(model.get("on_false")?),
+        "range_dispatch" if matches!(prop()?, "pull" | "use_duration" | "use_cycle") =>
+            recurse(model.get("fallback")?),
+        "select" if prop()? == "display_context" => {
+            let gui = |v: &Json| v.as_str() == Some("gui")
+                || v.as_arr().is_some_and(|xs| xs.iter().any(|x| x.as_str() == Some("gui")));
+            let branch = model.get("cases").and_then(Json::as_arr).unwrap_or_default()
+                .iter().find(|case| case.get("when").is_some_and(gui));
+            recurse(branch.and_then(|case| case.get("model")).or_else(|| model.get("fallback"))?)
+        }
+        _ => None,
+    }
+}
+
 fn item_reference(source: &Source, id: &str) -> Option<String> {
     let id = minecraft_reference(id)?;
     if let Some(data) = source.read(&format!("assets/minecraft/items/{id}.json")) {
         if data.len() > 128*1024 { return None; }
         let json = parse_json(&data).ok()?;
-        let model = json.get("model")?;
-        if !matches!(model.get("type").and_then(Json::as_str),
-            Some("minecraft:model" | "model"))
-        { return None; }
-        return Some(minecraft_reference(model.get("model")?.as_str()?)?.to_owned());
+        return Some(gui_reference(json.get("model")?, 8)?.to_owned());
     }
     Some(format!("item/{id}"))
 }
@@ -322,7 +343,7 @@ pub(super) fn raster_image(quads: Vec<BakedQuad>, [rotation, translation, scale]
     Some(Image { width:width as u32,height:height as u32,rgba })
 }
 
-fn finish(image: Image) -> Option<InventoryModelSprite> {
+pub(super) fn finish(image: Image) -> Option<InventoryModelSprite> {
     let baked = HudSpriteMesh::bake(&image);
     if baked.rects.is_empty() { return None; }
     // The creative screen can draw 81 occupied cells at once. Keep
@@ -340,6 +361,16 @@ pub(super) struct InventoryBake {
     pub(super) missing: Vec<&'static str>,
 }
 
+fn special_name(id: crate::item::ItemId, name: &str) -> &'static str {
+    match id {
+        crate::item::ITEM_ENDER_CHEST => "ender_chest",
+        crate::item::ITEM_DRAGON_HEAD => "dragon_head",
+        _ => match name {
+            "bau" => "chest", "cama" => "red_bed", "escudo" => "shield", _ => "",
+        },
+    }
+}
+
 pub(super) fn bake(source: &Source) -> InventoryBake {
     let mut models = HashMap::new();
     let mut missing = HashSet::new();
@@ -350,7 +381,9 @@ pub(super) fn bake(source: &Source) -> InventoryBake {
     for id in registry.ids() {
         let Some(def) = registry.get(id) else { continue; };
         // Live directional compass frames are baked separately with the atlas.
-        if id == crate::item::ITEM_COMPASS { continue; }
+        if id == crate::item::ITEM_COMPASS || crate::alchemy::is_potion(id) {
+            continue; // compass and potions are prepared from local textures separately
+        }
         let spec = specs.get(def.name).copied();
         let from_spec = spec.and_then(item_id);
         let from_map = NAME_MAP.iter().filter(|(n,_)| *n == def.name)
@@ -363,16 +396,11 @@ pub(super) fn bake(source: &Source) -> InventoryBake {
         // O registro tem um nome pt-BR; a identidade do frasco independe
         // de acento, tradução e do sprite reservado à barra rápida.
         let from_end = (id == crate::item::ITEM_DRAGON_BREATH).then_some("dragon_breath");
-        let ids = from_end.into_iter().chain(from_spec).chain(from_map).chain(direct);
-        let mut tried = false;
+        let from_block = def.places.and_then(crate::vanilla_loot::block_vanilla_id);
+        let ids = from_end.into_iter().chain(from_spec).chain(from_map).chain(direct).chain(from_block);
+        let special = special_name(id, def.name);
+        let mut tried = !special.is_empty();
         let mut seen = HashSet::new();
-        let special = match id {
-            crate::item::ITEM_ENDER_CHEST => "ender_chest",
-            crate::item::ITEM_DRAGON_HEAD => "dragon_head",
-            _ => match def.name {
-                "bau" => "chest", "cama" => "red_bed", "escudo" => "shield", _ => "",
-            },
-        };
         if let Some(icon) = special_item(source, special, &mut images) {
             result.icons.insert(def.name,icon);
             continue;

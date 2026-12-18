@@ -1792,3 +1792,52 @@ fn trocas_mantem_o_sprite_atual_nos_slots_e_no_mouse_sem_tocar_a_barra() {
     assert!(pack.item_icon("bafo de dragão").is_none());
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn criativo_audita_todos_os_ids_e_resolve_modelos_sem_painel_pessoal() {
+    use jogo_voxel::{
+        hud::creative_catalog,
+        item::{ItemRegistry, ITEM_BOW, ITEM_DRAGON_BREATH},
+        texpack::CreativeIconArt::{LocalLegacy, LocalSprite, Procedural, TechCraft},
+    };
+    let dir = temp_dir("criativo-auditoria");
+    let jar = dir.join("modelos-modernos-sem-painel.jar");
+    let model = |s: &str| s.as_bytes().to_vec();
+    let idle = [5, 180, 204, 255];
+    let held = [200, 70, 20, 255];
+    let files = [
+        ("assets/minecraft/items/bow.json",0,model(r#"{"model":{"type":"minecraft:select",
+            "property":"minecraft:display_context","fallback":{"type":"minecraft:model","model":"minecraft:item/held"},
+            "cases":[{"when":["gui","ground"],"model":{"type":"minecraft:condition","property":"minecraft:using_item",
+            "on_true":{"type":"minecraft:model","model":"minecraft:item/held"},
+            "on_false":{"type":"minecraft:model","model":"minecraft:item/idle"}}}]}}"#)),
+        ("assets/minecraft/models/item/held.json",0,model(r#"{"parent":"minecraft:item/generated","textures":{"layer0":"minecraft:item/held"}}"#)),
+        ("assets/minecraft/models/item/idle.json",0,model(r#"{"parent":"minecraft:item/generated","textures":{"layer0":"minecraft:item/idle"}}"#)),
+        ("assets/minecraft/textures/item/held.png",0,solid_png(16,16,held)),
+        ("assets/minecraft/textures/item/idle.png",0,solid_png(16,16,idle)),
+        ("assets/minecraft/textures/item/potion.png",0,solid_png(16,16,[0,0,0,0])),
+        ("assets/minecraft/textures/item/splash_potion.png",0,solid_png(16,16,[0,0,0,0])),
+        ("assets/minecraft/textures/item/potion_overlay.png",0,solid_png(16,16,[255;4])),
+        ("assets/minecraft/textures/block/sand.png",0,solid_png(16,16,[187,159,70,255])),
+    ];
+    std::fs::write(&jar,encode_zip(&files)).unwrap();
+    let pack = load_from_path(&jar).unwrap();
+    let registry = ItemRegistry::new();
+    let catalog = creative_catalog(&registry);
+    let audit = &pack.report.creative_icons;
+    assert!(pack.hud().inventory_panel.is_none());
+    assert_eq!(audit.iter().map(|entry| entry.id).collect::<Vec<_>>(), catalog);
+    assert_eq!(audit.iter().find(|e| e.id == ITEM_BOW).unwrap().art, LocalSprite);
+    assert_eq!(audit.iter().find(|e| e.id == ITEM_DRAGON_BREATH).unwrap().art, Procedural);
+    assert!(audit.iter().any(|e| e.name == "areia" && e.art == LocalLegacy));
+    assert!(audit.iter().any(|e| e.name == "gerador a carvao" && e.art == TechCraft));
+    let bow = pack.creative_model_sprite("arco").unwrap();
+    assert!(bow.rects.iter().all(|r| r.color == idle));
+    assert!(pack.item_icon("arco").is_none(), "a barra continua no caminho anterior");
+    let potions: Vec<_> = audit.iter().filter(|e| jogo_voxel::alchemy::is_potion(e.id)).collect();
+    assert!(potions.len() > 50);
+    assert!(potions.iter().all(|e| e.art == LocalSprite));
+    assert_ne!(pack.creative_model_sprite("pocao de cura").unwrap().rects,
+        pack.creative_model_sprite("pocao de velocidade").unwrap().rects);
+    std::fs::remove_dir_all(dir).unwrap();
+}

@@ -100,6 +100,7 @@ try {
     $env:TECHCRAFT_QA_CIDADE_STREAMING_ROOT = $null
     $env:TECHCRAFT_QA_PHANTOM_ROOT = $null
     $env:TECHCRAFT_UPDATE_URL = 'off'
+    $env:TECHCRAFT_QA_ICONES = '1'
     $game = Start-Process -FilePath (Join-Path $PSScriptRoot 'TechCraft-Visual-B.exe') -WorkingDirectory $PSScriptRoot -Wait -PassThru
     exit $game.ExitCode
 } catch {

@@ -2132,6 +2132,22 @@ impl HudSprites {
     }
 }
 
+/// Origem efetiva do desenho em cada célula do Criativo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CreativeIconArt {
+    LocalSprite,
+    LocalLegacy,
+    TechCraft,
+    Procedural,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CreativeIconEntry {
+    pub id: crate::item::ItemId,
+    pub name: &'static str,
+    pub art: CreativeIconArt,
+}
+
 /// Resumo do carregamento (vai para o `jogo.log`, sem spam: uma
 /// linha de totais + no máximo uma linha de faltantes).
 #[derive(Clone, Debug, Default)]
@@ -2143,6 +2159,7 @@ pub struct PackReport {
     pub items_loaded: usize,
     pub inventory_models_loaded: usize,
     pub inventory_models_missing: Vec<&'static str>,
+    pub creative_icons: Vec<CreativeIconEntry>,
     pub items_mapped: usize,
     pub hud_loaded: Vec<&'static str>,
     pub sheets_loaded: usize,
@@ -2895,13 +2912,25 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
     let mut hud = load_hud_sprites(&source, &mut report.warnings);
     if hud.inventory_panel.is_some() { hud.inventory_portrait = portrait::load(&source); }
     report.hud_loaded = hud.loaded_names();
-    let mut inventory_models = if hud.inventory_panel.is_some() {
-        let bake = inventory_models::bake(&source);
-        report.inventory_models_missing = bake.missing;
-        bake.icons
-    } else {
-        HashMap::new()
-    };
+    // O Criativo não depende do painel do inventário pessoal. Um pacote
+    // parcial pode ter modelos válidos mesmo sem essa imagem da interface.
+    let baked = inventory_models::bake(&source);
+    report.inventory_models_missing = baked.missing;
+    let mut inventory_models = baked.icons;
+    let registry = crate::item::ItemRegistry::new();
+    // Todas as variantes usam o frasco e a camada tingida já carregados
+    // da fonte local. Não tocar a configuração antiga da barra rápida.
+    let has_potion_overlay = source.read_image(&texture_rel("item/potion_overlay")).is_ok();
+    for id in registry.ids().filter(|id| has_potion_overlay && crate::alchemy::is_potion(*id)) {
+        let Some(def) = registry.get(id) else { continue; };
+        if !inventory_models.contains_key(def.name) {
+            if let Some(sprite) = tiles.get(&def.tile)
+                .and_then(|img| inventory_models::finish(img.scaled_nearest(16,16)))
+            {
+                inventory_models.insert(def.name, sprite);
+            }
+        }
+    }
     for &(name, path) in MENU_FLAT_ICONS {
         if let Some(image) = build_spec_image(&source, &[path], None, None, None, &mut report.warnings) {
             let inventory = HudSpriteMesh::bake(&image.scaled(16, 16));
@@ -2918,6 +2947,22 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
     if let Some(ender) = sheets.get(&crate::mob_model::EntitySheet::EnderChest) {
         item_icons.insert("baú do Ender", chest_icon(ender));
     }
+    report.creative_icons = crate::hud::creative_catalog(&registry).into_iter().filter_map(|id| {
+        let def = registry.get(id)?;
+        let name = def.name;
+        let art = if inventory_models.contains_key(name)
+            || id == crate::item::ITEM_COMPASS && !compass_hud.is_empty() {
+            CreativeIconArt::LocalSprite
+        } else if crate::icones::icone_plano_do_nome(name).is_some()
+            || crate::icones::maquina_do_nome(name).is_some() {
+            CreativeIconArt::TechCraft
+        } else if inventory_cubes.contains_key(name) || item_icons.contains_key(name) {
+            CreativeIconArt::LocalLegacy
+        } else {
+            CreativeIconArt::Procedural
+        };
+        Some(CreativeIconEntry { id, name, art })
+    }).collect();
     report.items_loaded = item_icons.len();
     report.sheets_loaded = sheets.len();
     report.sheets_mapped = crate::mob_model::ENTITY_SHEET_COUNT as usize;
@@ -2952,13 +2997,21 @@ pub fn global() -> Option<&'static TexturePack> {
                         report.sheets_loaded,
                         report.sheets_mapped,
                     ));
-                    if report.inventory_models_loaded != 0 {
-                        crate::diag::info(&format!(
-                            "inventario Java: {} icones; {} itens com representacao anterior (ex.: {})",
-                            report.inventory_models_loaded,
-                            report.inventory_models_missing.len(),
-                            report.inventory_models_missing.iter().take(10).copied().collect::<Vec<_>>().join(", "),
-                        ));
+                    let mut totals = [0usize; 4];
+                    for entry in &report.creative_icons {
+                        totals[match entry.art {
+                            CreativeIconArt::LocalSprite => 0, CreativeIconArt::LocalLegacy => 1,
+                            CreativeIconArt::TechCraft => 2, CreativeIconArt::Procedural => 3,
+                        }] += 1;
+                    }
+                    crate::diag::info(&format!(
+                        "Criativo: {} locais, {} aproximados, {} próprios, {} procedurais ({} IDs)",
+                        totals[0], totals[1], totals[2], totals[3], report.creative_icons.len(),
+                    ));
+                    if std::env::var("TECHCRAFT_QA_ICONES").as_deref() == Ok("1") {
+                        for entry in &report.creative_icons {
+                            crate::diag::info(&format!("ICONE|{}|{:?}|{}", entry.id.0, entry.art, entry.name));
+                        }
                     }
                     if !report.tiles_missing.is_empty() {
                         let shown: Vec<&str> =
