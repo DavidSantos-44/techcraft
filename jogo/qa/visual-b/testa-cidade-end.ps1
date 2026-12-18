@@ -46,8 +46,7 @@ try {
         [IO.File]::WriteAllBytes((Join-Path $world 'mundo.dvxl'),$header)
         [IO.File]::WriteAllText((Join-Path $destination 'LEIA-TESTE.txt'),'navio pronto')
     } $true $true
-    if ($ship -ceq $streaming -or (Test-ReadyCidadeRoot $streaming $true $true)
-        -or -not (Test-ReadyCidadeRoot $ship $true $true)) {
+    if ($ship -ceq $streaming -or (Test-ReadyCidadeRoot $streaming $true $true) -or -not (Test-ReadyCidadeRoot $ship $true $true)) {
         throw 'Navio precisa do seu save com plano ECP5 e pasta exclusiva.'
     }
     if ((Get-OrCreateCidadeRoot $root $jar { throw 'O navio já existente não devia ser refeito.' } $true $true) -cne $ship) {
