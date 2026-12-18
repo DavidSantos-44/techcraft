@@ -1965,6 +1965,19 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
     i!("pepita de ferro", "item/iron_nugget"),
 ];
 
+// These sprites patch the two inventory menus only. The atlas and
+// item_icons used by the approved hotbar and held items stay unchanged.
+const MENU_FLAT_ICONS: &[(&str, &str)] = &[
+    ("barco de carvalho", "item/oak_boat"),
+    ("carrinho de mina", "item/minecart"),
+    ("sela", "item/saddle"),
+    ("beterraba", "item/beetroot"),
+    ("sementes de beterraba", "item/beetroot_seeds"),
+    ("sopa de beterraba", "item/beetroot_soup"),
+    ("repetidor de redstone", "item/repeater"),
+    ("comparador de redstone", "item/comparator"),
+];
+
 /// Um retângulo de cor uniforme, em pixels (direita/baixo exclusivos).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SpriteRect {
@@ -2882,13 +2895,23 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
     let mut hud = load_hud_sprites(&source, &mut report.warnings);
     if hud.inventory_panel.is_some() { hud.inventory_portrait = portrait::load(&source); }
     report.hud_loaded = hud.loaded_names();
-    let inventory_models = if hud.inventory_panel.is_some() {
+    let mut inventory_models = if hud.inventory_panel.is_some() {
         let bake = inventory_models::bake(&source);
         report.inventory_models_missing = bake.missing;
         bake.icons
     } else {
         HashMap::new()
     };
+    for &(name, path) in MENU_FLAT_ICONS {
+        if let Some(image) = build_spec_image(&source, &[path], None, None, None, &mut report.warnings) {
+            let inventory = HudSpriteMesh::bake(&image.scaled(16, 16));
+            if !inventory.rects.is_empty() {
+                inventory_models.entry(name).or_insert(inventory_models::InventoryModelSprite {
+                    inventory, dense_grid: None,
+                });
+            }
+        }
+    }
     report.inventory_models_loaded = inventory_models.len();
 
     let sheets = load_sheets(&source, &mut report.warnings);

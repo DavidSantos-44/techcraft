@@ -20,7 +20,7 @@ impl Origin {
     fn label(self) -> &'static str {
         match self {
             Self::Compass => "bussola-java",
-            Self::Model => "modelo-java",
+            Self::Model => "sprite-cache-java",
             Self::Own => "arte-techcraft",
             Self::Image => "imagem-java",
             Self::Fallback => "fallback",

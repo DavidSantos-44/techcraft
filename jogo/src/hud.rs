@@ -6197,3 +6197,7 @@ mod tests_inventory_text_bounds {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "hud_menu_icons_test.rs"]
+mod hud_menu_icons_test;
