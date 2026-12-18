@@ -139,6 +139,7 @@
 
 
 pub mod end_city_profile;
+pub mod shulker_box_archive;
 
 use std::fmt;
 use std::path::Path;
