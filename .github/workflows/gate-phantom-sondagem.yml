@@ -1,0 +1,23 @@
+name: "TechCraft: gate da tentativa de phantom"
+on:
+  push:
+    branches: ['dot/phantom-sondagem']
+permissions:
+  contents: read
+jobs:
+  headless:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Testar descanso, prazo e ponto de surgimento
+        working-directory: jogo
+        run: cargo +stable test --locked --lib phantom
