@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use crate::block::{BlockId, VOID_STONE};
 use crate::chunk::{Chunk, ChunkPos, CHUNK_SIZE, WORLD_HEIGHT};
-use crate::end_city::BakedPiece;
+use crate::end_city::{BakedPiece, BannerDescriptor};
 use crate::endgame::{outer_islands, EndGatewayPair};
 use crate::generation::{final_island_column, generate_final_chunk};
 use crate::math::IVec3;
@@ -245,6 +245,8 @@ pub struct CityChunkIndex<'a> {
 
 type LocalCell = (i32, i32, i32);
 type PreparedWrite = (LocalCell, BlockId);
+type BannerKey = (i32, i32, i32);
+const MAX_PLAN_BANNERS: usize = 256;
 
 /// Plano possuído, sem referências ao catálogo ou à cena. Pode ser
 /// entregue por Arc a um worker de geração depois de preparado.
@@ -254,9 +256,14 @@ pub struct EndCityWorkerPlan {
     frame_dependencies: BTreeMap<ChunkPos, Vec<crate::item_frame::ItemFrame>>,
     treasure_markers: BTreeMap<ChunkPos, Vec<IVec3>>,
     sentry_dependencies: BTreeMap<ChunkPos, Vec<SentryPlacement>>,
+    banners: BTreeMap<BannerKey, BannerDescriptor>,
 }
 
 impl EndCityWorkerPlan {
+    pub fn banners(&self) -> impl Iterator<Item = (IVec3, &BannerDescriptor)> + '_ {
+        self.banners.iter().map(|(&(x,y,z),v)| (IVec3::new(x,y,z),v))
+    }
+
     pub(crate) fn matches_seed(&self,seed:u64) -> bool { self.seed == seed }
 
     pub(crate) fn generate_for(profile: Option<&Self>, dimension: crate::dimension::Dimension, seed: u64, at: ChunkPos) -> Chunk {
@@ -347,12 +354,15 @@ impl EndCityWorkerPlan {
 impl CityChunkIndex<'_> {
     pub fn worker_plan(&self) -> EndCityWorkerPlan {
         let mut writes = BTreeMap::new();
+        let mut banners = BTreeMap::new();
+        let legacy=outer_islands(self.seed);
         for (&at, work) in &self.work {
             let (ox,oz)=at.origin();
             let key=|p: IVec3| (p.y,p.z-oz,p.x-ox);
             // Última edição vence. Cada célula aparece apenas uma vez
             // no plano final, mesmo quando várias peças se sobrepõem.
             let mut cells=BTreeMap::new();
+            let mut pending_banners=BTreeMap::new();
             for &(p,top) in &work.fills {
                 let (_,z,x)=key(p);
                 for y in p.y..top { cells.insert((y,z,x), VOID_STONE); }
@@ -360,26 +370,42 @@ impl CityChunkIndex<'_> {
             for piece in &work.pieces {
                 piece.piece.visit_chunk_cells(at,piece.origin,piece.carve,|x,y,z,id| {
                     cells.insert((y,z,x),id);
+                    pending_banners.remove(&(y,z,x));
                 });
                 if piece.carve {
                     for (offset,_) in &piece.piece.markers {
                         let p=piece.origin+*offset;
                         if ChunkPos::from_world(p.x,p.z)==at {
                             cells.insert(key(p),crate::block::AIR);
+                            pending_banners.remove(&key(p));
                         }
+                    }
+                }
+                for (offset, banner) in &piece.piece.banners {
+                    let p=piece.origin+*offset;
+                    if ChunkPos::from_world(p.x,p.z)==at {
+                        pending_banners.insert(key(p),banner);
                     }
                 }
             }
             for &(p,id) in &work.fixtures {
                 cells.insert(key(p),id);
+                pending_banners.remove(&key(p));
+            }
+            for ((y,z,x), banner) in pending_banners {
+                let (x,z)=(ox+x,oz+z);
+                if banners.len() == MAX_PLAN_BANNERS { break; }
+                if !legacy.iter().any(|&(cx,cz,top,_)| x==cx && z==cz && (top-2..=top+5).contains(&y)) {
+                    banners.insert((x,y,z),banner.clone());
+                }
             }
             if !cells.is_empty() {
                 writes.insert(at,cells.into_iter().collect());
             }
         }
         let mut plan=EndCityWorkerPlan { seed:self.seed,writes,frame_dependencies:self.frame_dependencies.clone(),
-            treasure_markers:BTreeMap::new(),sentry_dependencies:BTreeMap::new() };
-        let legacy=outer_islands(self.seed);
+            treasure_markers:BTreeMap::new(),sentry_dependencies:BTreeMap::new(),banners };
+
         for (&at, markers) in &self.treasure_markers {
             let mut valid=markers.iter().copied().filter(|&marker| plan.valid_treasure_marker(marker,&legacy))
                 .collect::<Vec<_>>();
@@ -891,6 +917,61 @@ mod tests {
             }
             assert!(accepted > 0, "seed {seed}: sem local");
         }
+    }
+
+    #[test]
+    fn estandartes_cruzam_costura_e_reabrem_perfil_sem_catalogo() {
+        use crate::end_city::BannerOrientation;
+        use crate::vanilla_structure::{BannerLayer,BannerLayers,Template,TemplateCell,TemplateState};
+        use crate::dimension::Dimension;
+        let base_seed=42;
+        let seed=Dimension::Final.seed_for(base_seed);
+        let states=[
+            ("minecraft:magenta_wall_banner","facing","north"),
+            ("minecraft:blue_banner","rotation","14"),
+        ];
+        let layered=BannerLayers::Layers(Box::new([BannerLayer::Modern {
+            pattern:"minecraft:stripe_top".into(),color:"white".into(),
+        }]));
+        let template=Template {
+            size:[1,1,2],
+            palette:states.into_iter().map(|(name,k,v)|TemplateState {
+                name:name.into(),properties:BTreeMap::from([(k.into(),v.into())]),
+            }).collect(),
+            cells:vec![TemplateCell {pos:[0,0,0],state:0,marker:None},
+                TemplateCell {pos:[0,0,1],state:1,marker:None}],
+            entities:vec![],
+            banners:BTreeMap::from([([0,0,0],layered.clone()),([0,0,1],BannerLayers::Missing)]),
+        };
+        let turned=template.rotated_clockwise();
+        let catalog=BTreeMap::from([("banners".into(),std::array::from_fn(|_|BakedPiece::compile(&turned).unwrap()))]);
+        let anchor=IVec3::new(-1,200,-17);
+        let mut scene=QaCity::new(seed,Foundation {origin:anchor,fills:vec![]});
+        assert!(scene.add(&catalog,"banners",0,anchor,true));
+        let first=scene.chunk_index().worker_plan();
+        let banners=first.banners().collect::<Vec<_>>();
+        assert_eq!(banners.len(),2);
+        assert_eq!(banners[0].0,anchor);
+        assert_eq!(banners[0].1.orientation,BannerOrientation::Standing(2));
+        assert_eq!(banners[0].1.layers,BannerLayers::Missing);
+        assert_eq!(banners[1].0,anchor+IVec3::new(1,0,0));
+        assert_eq!(banners[1].1.orientation,BannerOrientation::East);
+        assert_eq!(banners[1].1.layers,layered);
+        let bytes=first.to_persisted_bytes().unwrap();
+        assert_eq!(&bytes[..4],b"ECP4");
+        let base=std::env::temp_dir().join(format!("techcraft-banner-plan-{}",std::process::id()));
+        let save=crate::save::world_to_bytes(&crate::world::World::new_dimension(base_seed,Dimension::Overworld));
+        let profile=crate::save::end_city_profile::CityProfile::create_new(&base,&save,first).unwrap();
+        drop(profile);
+        let (profile,_)=crate::save::end_city_profile::CityProfile::open(&base).unwrap();
+        assert_eq!(profile.plan().to_persisted_bytes().unwrap(),bytes);
+        for at in [ChunkPos::new(-1,-2),ChunkPos::new(0,-2)] {
+            assert_eq!(profile.plan().new_chunk(at).blocks(),scene.chunk(at).blocks());
+        }
+        std::fs::remove_dir_all(base).unwrap();
+        scene.add_fixture_block(anchor+IVec3::new(1,0,0),crate::block::STONE);
+        let overlaid=scene.chunk_index().worker_plan();
+        assert_eq!(overlaid.banners().map(|(p,_)|p).collect::<Vec<_>>(),vec![anchor]);
     }
 
     #[test]

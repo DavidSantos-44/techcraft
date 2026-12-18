@@ -218,11 +218,11 @@ fn named<'a>(fields: &Fields<'a>, key: &str) -> Option<&'a str> {
     }
 }
 
-fn is_banner_state(name: &str) -> bool {
+pub(crate) fn is_banner_state(name: &str) -> bool {
     name.strip_prefix("minecraft:").is_some_and(|n| n.ends_with("_banner"))
 }
 
-fn token(s: &str, limit: usize) -> bool {
+pub(crate) fn token(s: &str, limit: usize) -> bool {
     !s.is_empty() && s.len() <= limit
         && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b,b'_'|b'-'|b'.'))
 }
@@ -281,6 +281,13 @@ impl Template {
                 };
                 if let Some(turned) = turned {
                     *value = turned.into();
+                }
+            }
+            if is_banner_state(&state.name) && !state.name.ends_with("_wall_banner") {
+                if let Some(value) = state.properties.get_mut("rotation") {
+                    if let Ok(rotation @ 0..=15) = value.parse::<u8>() {
+                        *value = ((rotation + 4) % 16).to_string();
+                    }
                 }
             }
             if let Some(value) = state.properties.get_mut("axis") {
@@ -545,7 +552,10 @@ mod tests {
         assert_eq!(turned.palette[0].properties["facing"],"east");
         let p=crate::end_city::BakedPiece::compile(&turned).unwrap();
         assert_eq!(p.pending.len(),1);
-        assert_eq!(p.banners,vec![(crate::math::IVec3::new(5,1,1),expected)]);
+        assert_eq!(p.banners.len(),1);
+        assert_eq!(p.banners[0].0,crate::math::IVec3::new(5,1,1));
+        assert_eq!(p.banners[0].1.layers,expected);
+        assert_eq!(p.banners[0].1.orientation,crate::end_city::BannerOrientation::East);
         let mut c=crate::chunk::Chunk::new(crate::chunk::ChunkPos::new(0,0));
         assert_eq!(p.stamp_chunk(&mut c,crate::math::IVec3::new(0,180,0),true),0);
     }

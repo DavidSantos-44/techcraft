@@ -195,9 +195,55 @@ pub fn resolve(s: &TemplateState) -> Option<State> {
             crate::storage::ender_chest_block(face)
         }
         "minecraft:dragon_wall_head" => b::dragon_head_block(true, facing(prop("facing")?)?),
-        "minecraft:magenta_wall_banner" => return Some(State::Pending),
+        name if crate::vanilla_structure::is_banner_state(name) => return Some(State::Pending),
         _ => return None,
     }))
+}
+
+/// Estado do bloco já rotacionado no catálogo, antes do carimbo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BannerOrientation {
+    Standing(u8),
+    North,
+    East,
+    South,
+    West,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BannerDescriptor {
+    pub block: String,
+    pub orientation: BannerOrientation,
+    pub layers: crate::vanilla_structure::BannerLayers,
+}
+
+impl BannerDescriptor {
+    pub(crate) fn valid_base(&self) -> bool {
+        use crate::vanilla_structure::token;
+        let Some(name) = self.block.strip_prefix("minecraft:") else { return false; };
+        match self.orientation {
+            BannerOrientation::Standing(n) => n < 16 && !name.ends_with("_wall_banner")
+                && name.strip_suffix("_banner").is_some_and(|c| token(c, 32)),
+            _ => name.strip_suffix("_wall_banner").is_some_and(|c| token(c, 32)),
+        }
+    }
+
+    fn from_state(state: &TemplateState, layers: &crate::vanilla_structure::BannerLayers) -> Option<Self> {
+        use BannerOrientation::*;
+        let orientation = if state.name.ends_with("_wall_banner") {
+            match state.properties.get("facing")?.as_str() {
+                "north" => North,
+                "east" => East,
+                "south" => South,
+                "west" => West,
+                _ => return None,
+            }
+        } else {
+            Standing(state.properties.get("rotation")?.parse().ok()?)
+        };
+        let out = Self { block:state.name.clone(), orientation, layers:layers.clone() };
+        out.valid_base().then_some(out)
+    }
 }
 
 #[derive(Debug)]
@@ -209,7 +255,7 @@ pub struct BakedPiece {
     pub pending: Vec<(IVec3, TemplateState)>,
     /// Metadados do molde para o futuro renderizador. Não carimba nem
     /// distribui a estampa antes de saber resolvê-la.
-    pub banners: Vec<(IVec3, crate::vanilla_structure::BannerLayers)>,
+    pub banners: Vec<(IVec3, BannerDescriptor)>,
 }
 
 impl BakedPiece {
@@ -237,8 +283,7 @@ impl BakedPiece {
             columns: vec![Vec::new(); (sx * sz) as usize],
             markers: Vec::new(),
             pending: Vec::new(),
-            banners: template.banners.iter().map(|(&[x,y,z],design)|
-                (IVec3::new(x,y,z),design.clone())).collect(),
+            banners: Vec::new(),
         };
         for cell in &template.cells {
             let [x, y, z] = cell.pos;
@@ -257,9 +302,14 @@ impl BakedPiece {
                         out.markers.push((pos, tag.clone()));
                     }
                 }
-                State::Pending => out
-                    .pending
-                    .push((pos, template.palette[cell.state].clone())),
+                State::Pending => {
+                    let state = &template.palette[cell.state];
+                    if let Some(descriptor) = template.banners.get(&cell.pos)
+                        .and_then(|layers| BannerDescriptor::from_state(state, layers)) {
+                        out.banners.push((pos, descriptor));
+                    }
+                    out.pending.push((pos, state.clone()));
+                }
             }
         }
         Ok(out)

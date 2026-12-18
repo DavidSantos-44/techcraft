@@ -1,5 +1,5 @@
 //! Format of a world's immutable generation plan. It stores only native
-//! block IDs, frame placements and treasure markers, never a JAR, textures or Java templates.
+//! block IDs, markers, placements and banner descriptors, never a JAR, pixels or Java templates.
 //! Nothing reads this format automatically in legacy worlds.
 
 use super::{
@@ -14,6 +14,8 @@ use std::collections::{BTreeMap, BTreeSet};
 const ECP1: [u8; 4] = *b"ECP1";
 const ECP2: [u8; 4] = *b"ECP2";
 const ECP3: [u8; 4] = *b"ECP3";
+const ECP4: [u8; 4] = *b"ECP4";
+mod banners;
 const MAX_PLAN_BYTES: usize = 2 * 1024 * 1024;
 const MAX_CHUNKS: usize = 256;
 const MAX_CHUNK_EDGE: i32 = 30_000_000 / CHUNK_SIZE;
@@ -103,7 +105,10 @@ impl EndCityWorkerPlan {
         if sentries.len() > crate::shulker::CAP {
             return Err(CityPlanError::Size);
         }
-        let version = if !sentries.is_empty() {
+        let banner_trailer = banners::encode(&self.banners)?;
+        let version = if !banner_trailer.is_empty() {
+            ECP4
+        } else if !sentries.is_empty() {
             ECP3
         } else if !treasures.is_empty() {
             ECP2
@@ -114,7 +119,7 @@ impl EndCityWorkerPlan {
             0
         } else {
             2 + treasures.len() * 10
-        } + if version == ECP3 {
+        } + if matches!(version, ECP3 | ECP4) {
             2 + sentries.len() * 12
         } else {
             0
@@ -126,7 +131,7 @@ impl EndCityWorkerPlan {
                 .map(|cells| 12 + cells.len() * 4)
                 .sum::<usize>()
             + frames.len() * 11
-            + trailer_size;
+            + trailer_size + banner_trailer.len();
         if size > MAX_PLAN_BYTES || frames.len() > MAX_FRAMES {
             return Err(CityPlanError::Size);
         }
@@ -175,7 +180,7 @@ impl EndCityWorkerPlan {
                 out.extend(z.to_le_bytes());
             }
         }
-        if version == ECP3 {
+        if matches!(version, ECP3 | ECP4) {
             out.extend((sentries.len() as u16).to_le_bytes());
             let mut occupied = BTreeSet::new();
             for ((x, y, z), placement) in sentries {
@@ -190,6 +195,7 @@ impl EndCityWorkerPlan {
                 out.push(placement.side);
             }
         }
+        out.extend(banner_trailer);
         out.extend(crc32(&out).to_le_bytes());
         Ok(out)
     }
@@ -203,7 +209,7 @@ impl EndCityWorkerPlan {
         let (body, trailer) = bytes.split_at(bytes.len() - 4);
         let mut r = Reader(body);
         let version = match r.take::<4>()? {
-            magic @ (ECP1 | ECP2 | ECP3) => magic,
+            magic @ (ECP1 | ECP2 | ECP3 | ECP4) => magic,
             _ => return Err(CityPlanError::UnsupportedVersion),
         };
         if Reader(trailer).take::<4>()? != crc32(body).to_le_bytes() {
@@ -284,6 +290,7 @@ impl EndCityWorkerPlan {
             frame_dependencies,
             treasure_markers: BTreeMap::new(),
             sentry_dependencies: BTreeMap::new(),
+            banners: BTreeMap::new(),
         };
         if version != ECP1 {
             let count = usize::from(u16::from_le_bytes(r.take()?));
@@ -309,9 +316,9 @@ impl EndCityWorkerPlan {
                     .push(p);
             }
         }
-        if version == ECP3 {
+        if matches!(version, ECP3 | ECP4) {
             let count = usize::from(u16::from_le_bytes(r.take()?));
-            if !(1..=crate::shulker::CAP).contains(&count) {
+            if count > crate::shulker::CAP || (version == ECP3 && count == 0) {
                 return Err(CityPlanError::Size);
             }
             let mut last = None;
@@ -335,6 +342,9 @@ impl EndCityWorkerPlan {
                 last = Some(key);
                 plan.index_sentry(place);
             }
+        }
+        if version == ECP4 {
+            plan.banners = banners::decode(&mut r)?;
         }
         if !r.0.is_empty() {
             return Err(CityPlanError::InvalidRecord);
@@ -371,6 +381,7 @@ mod tests {
             frame_dependencies: BTreeMap::from([(owner, vec![frame]), (support, vec![frame])]),
             treasure_markers: BTreeMap::new(),
             sentry_dependencies: BTreeMap::new(),
+            banners: BTreeMap::new(),
         }
     }
 
