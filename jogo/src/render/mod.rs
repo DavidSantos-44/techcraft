@@ -17,6 +17,8 @@
 //! modesta com PCF 4 taps — o resto do visual Bedrock/Dungeons vem do AO
 //! embutido no vértice, da cor vibrante e do céu, que custam quase nada.
 
+mod city_banner;
+
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::sync::Arc;
@@ -452,6 +454,7 @@ struct Gfx {
     #[allow(dead_code)] // guardado para recriar o bind group se precisar
     shadow_bind_layout: wgpu::BindGroupLayout,
     atlas_view: wgpu::TextureView,
+    banner_atlas: Option<(wgpu::Texture, u32, u32)>,
     shadow_view: wgpu::TextureView,
     shadow_resolution: u32,
     depth_view: wgpu::TextureView,
@@ -770,6 +773,9 @@ impl Gfx {
         let sprite_atlas = crate::viewmodel::inicializar_sprite_atlas(&atlas_data);
         let total_layers = sprite_atlas.total_camadas();
         atlas_data.extend_from_slice(&sprite_atlas.camadas);
+        let banner_layers = if std::env::var_os(save::end_city_profile::QA_CITY_ROOT_ENV).is_some() {
+            city_banner::MAX_TILES.min(device.limits().max_texture_array_layers.saturating_sub(total_layers))
+        } else { 0 };
         crate::diag::info(&format!(
             "viewmodel: {} sprites extrudados em cache ({} camadas de atlas)",
             sprite_atlas.itens.len(),
@@ -780,7 +786,7 @@ impl Gfx {
             size: wgpu::Extent3d {
                 width: crate::texture::TILE_SIZE,
                 height: crate::texture::TILE_SIZE,
-                depth_or_array_layers: total_layers,
+                depth_or_array_layers: total_layers + banner_layers,
             },
             mip_level_count: crate::texture::MIP_LEVELS,
             sample_count: 1,
@@ -1200,6 +1206,7 @@ impl Gfx {
             bind_layout,
             shadow_bind_layout,
             atlas_view,
+            banner_atlas: (banner_layers != 0).then_some((atlas_texture, total_layers, banner_layers)),
             shadow_view,
             shadow_resolution,
             depth_view,
@@ -2023,6 +2030,7 @@ struct App {
     /// Threads de geração e de meshing de chunks.
     generation: GenerationPool,
     city_profile: Option<save::end_city_profile::CityProfile>,
+    city_banners: city_banner::BannerScene,
     shulker_session: Option<save::shulker_box_profile::QaSession>,
     shulker_box_open: Option<IVec3>,
     hopper_qa_open: Option<IVec3>,
@@ -2265,6 +2273,7 @@ impl App {
             // sobra folga para a thread principal e o SO.
             generation: GenerationPool::new(3),
             city_profile: None,
+            city_banners: city_banner::BannerScene::default(),
             shulker_session: None,
             shulker_box_open: None,
             hopper_qa_open: None,
@@ -6937,6 +6946,36 @@ impl App {
             self.generation=GenerationPool::new(3);
         }
         self.city_profile=profile;
+        self.reload_city_banners();
+    }
+
+    fn reload_city_banners(&mut self) {
+        self.city_banners=city_banner::BannerScene::default();
+        let Some(profile)=self.city_profile.as_ref() else { return; };
+        let Some(gfx)=self.gfx.as_ref() else { return; };
+        let Some((texture,first,limit))=gfx.banner_atlas.as_ref() else { return; };
+        let plan=profile.plan();
+        if plan.banners().next().is_none() { return; }
+        let Some(path)=std::env::var_os("TECHCRAFT_JAVA_REF") else {
+            crate::diag::warn("estandartes do End: JAR local não indicado no perfil de QA");
+            return;
+        };
+        let result=city_banner::BannerScene::load(Path::new(&path),plan.banners(),*first,*limit,|tile,pixels| {
+            crate::texture::visit_tile_mips(pixels,0,|level,side,data| gfx.queue.write_texture(
+                wgpu::ImageCopyTexture {texture,mip_level:level,
+                    origin:wgpu::Origin3d {x:0,y:0,z:tile},aspect:wgpu::TextureAspect::All},
+                data,wgpu::ImageDataLayout {offset:0,bytes_per_row:Some(side*4),rows_per_image:None},
+                wgpu::Extent3d {width:side,height:side,depth_or_array_layers:1},
+            ));
+        });
+        match result {
+            Ok(scene) => {
+                crate::diag::info(&format!("estandartes do End: {} de parede preparados com imagens locais",
+                    scene.len()));
+                self.city_banners=scene;
+            }
+            Err(error) => crate::diag::warn(&format!("estandartes do End: {error}")),
+        }
     }
 
     /// Estado inativo de uma dimensão (cria novo se faltar, ex.: save
@@ -9757,6 +9796,7 @@ impl App {
         self.campfire_food_vertices(&mut out);
         self.cod_vertices(&mut out,time);
         self.ship_frame_vertices(&mut out);
+        self.city_banners.append_visible(&self.world,self.player.pos,&mut out,|p| self.light_at(p));
         self.shulker_vertices(&mut out);
         for piece in self.falling.active() {
             if !self.streamer.is_active(piece.chunk()) {continue;}
@@ -10689,6 +10729,7 @@ impl ApplicationHandler for App {
             "{GAME_TITLE}: tela inicial (Jogar, Novo mundo, Configuracoes, Sair)."
         ));
         self.gfx = Some(gfx);
+        self.reload_city_banners();
         // A janela nasceu no estado das configuracoes: nada a
         // reaplicar ate o jogador alternar (F11 ou configuracoes).
         self.fullscreen_applied = Some(self.settings.fullscreen);
