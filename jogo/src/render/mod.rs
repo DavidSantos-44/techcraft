@@ -8825,13 +8825,12 @@ impl App {
         // fluido que o conduíte colocou/tirou pede remesh e aviso.
         {
             let mut tech = std::mem::replace(&mut self.tech, TechState::new());
-            let report = tech.tick(
-                &mut self.world,
-                &mut self.chests,
-                &mut self.furnaces,
-                dt.min(0.1),
-                &self.items,
-            );
+            let report = if let Some(session)=&mut self.shulker_session {
+                tech.tick_shulker_qa(&self.world,&mut self.chests,&mut session.boxes,dt.min(0.1),&self.items,
+                    |cp|self.streamer.is_active(cp))
+            } else {
+                tech.tick(&mut self.world,&mut self.chests,&mut self.furnaces,dt.min(0.1),&self.items)
+            };
             self.tech = tech;
             for pos in report.changed_blocks {
                 self.queue_affected(pos);

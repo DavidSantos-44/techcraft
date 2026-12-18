@@ -706,6 +706,28 @@ impl TechState {
         self.tick_with_budget(world, chests, furnaces, dt, registry, DEFAULT_NODE_BUDGET)
     }
 
+    /// No mundo QA só o funil físico está ligado. As outras rotas
+    /// não podem transportar componentes de caixa até serem auditadas.
+    pub(crate) fn tick_shulker_qa(
+        &mut self,world:&World,chests:&mut HashMap<IVec3,ChestState>,
+        boxes:&mut crate::shulker_box::ShulkerBoxes,dt:f32,items:&ItemRegistry,
+        active:impl Fn(crate::chunk::ChunkPos)->bool,
+    ) -> TechTickReport {
+        let mut report=TechTickReport::default();
+        if !dt.is_finite() || dt<=0. {return report;}
+        self.accumulator+=dt.min(0.25);
+        let mut ticks=0;
+        while self.accumulator>=TECH_TICK_SECS && ticks<4 {
+            self.accumulator-=TECH_TICK_SECS;
+            ticks+=1;
+            let moved=self.kinetic.tick_shulker_hoppers(world,chests,boxes,items,&active);
+            report.items_moved+=moved;
+            report.kinetic.items_moved+=moved;
+        }
+        if ticks==4 {self.accumulator=0.;}
+        report
+    }
+
     pub fn tick_with_budget(
         &mut self,
         world: &mut World,

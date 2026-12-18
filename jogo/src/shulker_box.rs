@@ -162,6 +162,11 @@ impl ShulkerBoxes {
         self.records.get_mut(&id).expect("índice validado").chest.click_slot(slot,cursor,right,items)
     }
 
+    pub(crate) fn placed_chest_mut(&mut self, anchor: BoxAnchor) -> Option<&mut ChestState> {
+        let id = self.at(anchor)?;
+        Some(&mut self.records.get_mut(&id)?.chest)
+    }
+
     pub fn extract_one(&mut self, anchor: BoxAnchor, slot: usize) -> Option<ItemStack> {
         let id = self.at(anchor)?;
         let at = self.records.get_mut(&id)?.chest.slots.get_mut(slot)?;
