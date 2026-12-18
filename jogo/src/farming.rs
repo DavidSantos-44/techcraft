@@ -506,3 +506,24 @@ pub fn cane_supported(world: &World, pos: IVec3) -> bool {
             is_water(world.get_block(IVec3::new(below.x + dx, below.y, below.z + dz)))
         })
 }
+
+
+/// Apoio da flor: diretamente sobre pedra do End ou caule; uma flor
+/// lateral precisa de ar abaixo e exatamente um caule nos quatro lados.
+pub fn chorus_flower_supported(world: &crate::world::World, pos: crate::math::IVec3) -> bool {
+    use crate::block::{CHORUS_STEM,VOID_STONE};
+    use crate::math::IVec3;
+    if pos.y<=0 || pos.y>=crate::chunk::WORLD_HEIGHT || !world.is_resident(pos) { return false; }
+    let below=world.get_block(pos+IVec3::new(0,-1,0));
+    if matches!(below,VOID_STONE|CHORUS_STEM) { return true; }
+    if !below.is_air() { return false; }
+    let mut stems=0;
+    for d in [IVec3::new(0,0,-1),IVec3::new(0,0,1),IVec3::new(-1,0,0),IVec3::new(1,0,0)] {
+        let p=pos+d;
+        if !world.is_resident(p) { return false; }
+        let id=world.get_block(p);
+        if id==CHORUS_STEM { stems+=1; }
+        else if !id.is_air() { return false; }
+    }
+    stems==1
+}

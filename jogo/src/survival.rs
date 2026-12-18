@@ -696,7 +696,7 @@ pub fn block_drop_id(
         return None;
     }
     let silk = held.map(|s| s.enchants.level(Enchantment::SilkTouch)).unwrap_or(0) > 0;
-    if silk && !id.is_air() {
+    if silk && !id.is_air() && id != crate::block::CHORUS_STEM {
         // Bloco que vira item dele mesmo (pelo `places` do registro,
         // não pelo número: item e bloco podem ter IDs diferentes);
         // variantes sem item próprio (laje dupla, bigorna danificada)

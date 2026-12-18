@@ -4995,6 +4995,11 @@ impl App {
                 }
                 let current = self.world.get_block(pos);
                 if current.is_air() || is_fluid(current) {
+                    if placed == crate::block::CHORUS_FLOWER
+                        && (!current.is_air() || !crate::farming::chorus_flower_supported(&self.world,pos))
+                    {
+                        return;
+                    }
                     // Tocha, fio, alavanca e botão precisam de apoio embaixo.
                     if needs_floor_support(placed) || placed == TORCH {
                         let below = IVec3::new(pos.x, pos.y - 1, pos.z);
@@ -8597,6 +8602,25 @@ impl App {
                                     ItemStack::new(&self.items, crate::item::ITEM_ARROW, 1),
                                     projectile.pos, Vec3::ZERO,
                                 ));
+                            }
+                        }
+                        ArrowEvent::HitChorusFlower { pos, recoverable } => {
+                            if self.world.get_block(pos) == crate::block::CHORUS_FLOWER {
+                                let def=*self.world.registry.get(crate::block::CHORUS_FLOWER);
+                                self.world.set_block(pos,crate::block::AIR);
+                                self.particles.burst_break(pos,def.face_tile(0));
+                                self.play_at_block(Sound::BlockBreak(material_for_block(crate::block::CHORUS_FLOWER)),pos);
+                                for stack in block_drops(crate::block::CHORUS_FLOWER,&def,pos,None,&self.items,None,true) {
+                                    self.drops.push(DroppedItem::from_block(stack,pos));
+                                }
+                                self.queue_affected(pos);
+                                self.redstone.notify(pos);
+                                self.fluids.notify(pos);
+                                self.pop_unsupported(pos);
+                            }
+                            if recoverable {
+                                let arrow=ItemStack::new(&self.items,crate::item::ITEM_ARROW,1);
+                                self.drops.push(DroppedItem::new(arrow,projectile.pos,Vec3::ZERO));
                             }
                         }
                         ArrowEvent::HitCrystal { pos } => {
@@ -15638,5 +15662,116 @@ mod dragon_trophy_app_tests {
         assert_eq!(loaded.player.unwrap().survival.inventory.count_item(ITEM_DRAGON_HEAD),1);
         assert_eq!(loaded.world.get_block(at),AIR);
         assert_eq!(save::save_version_of(&save::world_to_bytes(&loaded.world)),Some(save::SAVE_VERSION));
+    }
+}
+
+#[cfg(test)]
+mod tests_flor_coro_jogavel {
+    use super::*;
+    use crate::{block::{AIR, CHORUS_FLOWER, CHORUS_STEM, VOID_STONE},
+        item::{ITEM_ARROW,ITEM_BOW,ITEM_CHORUS_FLOWER,ITEM_DRAGON_HEAD}};
+
+    fn arena() -> App {
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.world=World::new_dimension(41,Dimension::Overworld);
+        app.world.insert_chunk(crate::chunk::Chunk::new(ChunkPos::new(0,0)));
+        for x in 4..13 {
+            for z in 4..13 {
+                app.world.set_block_quiet(IVec3::new(x,159,z),STONE);
+            }
+        }
+        app.base_seed=41;
+        app.player=Player::new(Vec3::new(8.5,160.,11.5));
+        app.survival.mode=GameMode::Survival;
+        app.survival.inventory.slots.fill(None);
+        app.screen=ShellScreen::Playing;
+        app.grabbed=true;
+        app.ui_open=false;
+        app
+    }
+
+    fn look(app: &mut App, point: Vec3) {
+        let d=point-app.player.eye();
+        app.player.yaw=(-d.x).atan2(-d.z);
+        app.player.pitch=d.y.atan2((d.x*d.x+d.z*d.z).sqrt());
+    }
+
+    #[test]
+    fn mao_colhe_flor_replanta_na_pedra_do_end_e_reabre_com_fruta_separada() {
+        let mut app=arena();
+        let at=IVec3::new(8,160,8);
+        let below=IVec3::new(8,159,8);
+        app.world.set_block_quiet(below,VOID_STONE);
+        app.world.set_block_quiet(at,CHORUS_FLOWER);
+        look(&mut app,Vec3::new(8.5,160.5,8.5));
+        app.mouse_left=true;
+        for _ in 0..24 {
+            if app.world.get_block(at)==AIR { break; }
+            app.break_tick(0.05);
+        }
+        app.mouse_left=false;
+        assert_eq!(app.world.get_block(at),AIR);
+        assert_eq!(app.drops.len(),1);
+        assert_eq!(app.drops[0].stack.item,ITEM_CHORUS_FLOWER);
+        let flower=app.drops.pop().unwrap().stack;
+        app.survival.inventory.slots[0]=Some(flower);
+        look(&mut app,Vec3::new(8.5,159.9,8.5));
+        app.world.set_block_quiet(below,STONE);
+        app.use_right(true);
+        assert_eq!(app.world.get_block(at),AIR);
+        assert_eq!(app.survival.inventory.slots[0],Some(flower));
+        app.world.set_block_quiet(below,VOID_STONE);
+        app.use_right(true);
+        assert_eq!(app.world.get_block(at),CHORUS_FLOWER);
+        assert!(app.survival.inventory.slots[0].is_none());
+        let stem=IVec3::new(7,160,8);
+        app.world.set_block_quiet(stem,CHORUS_STEM);
+        look(&mut app,Vec3::new(7.5,160.5,8.5));
+        app.mouse_left=true;
+        for _ in 0..24 {
+            if app.world.get_block(stem)==AIR { break; }
+            app.break_tick(0.05);
+        }
+        assert_eq!(app.world.get_block(stem),AIR);
+        assert_eq!(app.drops.len(),1);
+        assert_eq!(app.drops[0].stack.item,ITEM_CHORUS_FRUIT);
+        app.drops.push(DroppedItem::from_block(flower,at));
+        app.drops.push(DroppedItem::from_block(ItemStack::new(&app.items,ITEM_DRAGON_HEAD,1),at));
+        app.world.set_drop_records(&app.drops,&app.items).unwrap();
+        let save=crate::save::world_to_bytes(&app.world);
+        assert_eq!(crate::save::save_version_of(&save),Some(crate::save::SAVE_VERSION_CHORUS_FLOWER));
+        let restored=crate::save::game_from_bytes(&save).unwrap();
+        assert_eq!(restored.world.get_block(at),CHORUS_FLOWER);
+        assert_eq!(restored.world.drop_records().iter().map(|d|d.stack.item).collect::<Vec<_>>(),
+            vec![ITEM_CHORUS_FRUIT,ITEM_CHORUS_FLOWER,ITEM_DRAGON_HEAD]);
+    }
+
+    #[test]
+    fn arco_real_colhe_flor_uma_vez_e_nao_atinge_flor_atras_da_parede() {
+        let mut app=arena();
+        let at=IVec3::new(8,161,8);
+        let wall=IVec3::new(8,161,9);
+        app.world.set_block_quiet(IVec3::new(8,160,8),CHORUS_STEM);
+        app.world.set_block_quiet(at,CHORUS_FLOWER);
+        app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_BOW,1));
+        app.survival.inventory.slots[9]=Some(ItemStack::new(&app.items,ITEM_ARROW,2));
+        let fire=|a:&mut App| {
+            look(a,Vec3::new(8.5,161.6,8.5));
+            a.use_right(true);
+            assert!(a.bow_draw.is_drawing());
+            a.bow_draw.advance(1.,&a.survival.inventory,GameMode::Survival);
+            let shot=a.bow_draw.release(&mut a.survival.inventory,GameMode::Survival,
+                a.player.eye(),a.player.look_dir()).unwrap();
+            a.endgame.projectiles.push(shot);
+            for _ in 0..10 { a.update(0.025); }
+        };
+        app.world.set_block_quiet(wall,STONE);
+        fire(&mut app);
+        assert_eq!(app.world.get_block(at),CHORUS_FLOWER);
+        assert!(app.drops.iter().all(|d|d.stack.item!=ITEM_CHORUS_FLOWER));
+        app.world.set_block_quiet(wall,AIR);
+        fire(&mut app);
+        assert_eq!(app.world.get_block(at),AIR);
+        assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_CHORUS_FLOWER).count(),1);
     }
 }

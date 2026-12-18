@@ -111,6 +111,7 @@ pub enum ArrowEvent {
     Flying,
     HitBlock { recoverable: bool },
     HitCrystal { pos: IVec3 },
+    HitChorusFlower { pos: IVec3, recoverable: bool },
     HitMob { index: usize, damage: f32 },
     HitDragon { damage: f32 },
     HitShulker { index: usize, damage: f32 },
@@ -250,7 +251,11 @@ pub fn step_player_arrow_with_targets(
         };
         p.pos = drop.unwrap_or(contact);
         p.age = p.lifetime;
-        return ArrowEvent::HitBlock { recoverable: drop.is_some() };
+        return if block.id == crate::block::CHORUS_FLOWER {
+            ArrowEvent::HitChorusFlower { pos: block.block, recoverable: drop.is_some() }
+        } else {
+            ArrowEvent::HitBlock { recoverable: drop.is_some() }
+        };
     }
     p.pos = p.pos + delta;
     ArrowEvent::Flying

@@ -2494,11 +2494,11 @@ impl BlockRegistry {
         .hardness(0.0));
         add(custom("caule do coro", [0.56, 0.42, 0.68], tex::TILE_CHORUS_STEM, true)
             .hardness(0.4)
-            .tool(ToolKind::Axe, 0)
-            .drop(it::ITEM_CHORUS_STEM, 1, 1));
+            // Sem loot local, mantém a quantidade anterior e corrige o item.
+            .drop(it::ITEM_CHORUS_FRUIT, 1, 1));
         add(custom("flor do coro", [0.72, 0.56, 0.86], tex::TILE_CHORUS_FLOWER, true)
             .hardness(0.4)
-            .drop(it::ITEM_CHORUS_FRUIT, 1, 1));
+            .drop(it::ITEM_CHORUS_FLOWER, 1, 1));
         add(base("tijolos infernais", [0.34, 0.16, 0.15], tex::TILE_INFERNAL_BRICKS)
             .hardness(2.0)
             .tool(ToolKind::Pickaxe, 1)
