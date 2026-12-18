@@ -22,7 +22,6 @@ use std::thread::JoinHandle;
 use crate::chunk::{Chunk, ChunkPos};
 use crate::dimension::Dimension;
 use crate::end_city_scene::EndCityWorkerPlan;
-use crate::generation;
 
 pub struct GenerationPool {
     requests: Option<Sender<(Dimension, u64, ChunkPos)>>,
@@ -69,11 +68,7 @@ impl GenerationPool {
                         };
                         match job {
                             Ok((dimension, seed, pos)) => {
-                                let chunk = match city_plan.as_deref() {
-                                    Some(plan) if dimension == Dimension::Final && plan.matches_seed(seed) =>
-                                        plan.new_chunk(pos),
-                                    _ => generation::generate_chunk_for(dimension, seed, pos),
-                                };
+                                let chunk = EndCityWorkerPlan::generate_for(city_plan.as_deref(), dimension, seed, pos);
                                 if res_tx.send((dimension, seed, chunk)).is_err() {
                                     break; // jogo fechando
                                 }

@@ -92,21 +92,41 @@ impl CityProfile {
     pub fn open(dir: &Path) -> Result<(Self, SaveGame)> {
         let bytes = fs::read(dir.join(SAVE_NAME))?;
         let (inner, plan_bytes) = split(&bytes)?;
-        let game = game_from_bytes(inner)?;
+        let mut game = game_from_bytes(inner)?;
         let base_seed = game.base_seed;
         let plan = EndCityWorkerPlan::from_persisted_bytes(
             plan_bytes,
             Dimension::Final.seed_for(base_seed),
         )?;
-        Ok((
-            Self {
-                dir: dir.to_owned(),
-                base_seed,
-                plan: Arc::new(plan),
-                encoded_plan: plan_bytes.into(),
-            },
-            game,
-        ))
+        let session = Self {
+            dir: dir.to_owned(),
+            base_seed,
+            plan: Arc::new(plan),
+            encoded_plan: plan_bytes.into(),
+        };
+        if game.world.dimension == Dimension::Final {
+            session.bind_end_world(&mut game.world)?;
+        }
+        for other in &mut game.others {
+            if other.world.dimension == Dimension::Final {
+                session.bind_end_world(&mut other.world)?;
+            }
+        }
+        Ok((session, game))
+    }
+
+    /// Liga o perfil à instância inicial do End, antes do primeiro chunk.
+    pub fn bind_end_world(&self, world: &mut crate::world::World) -> Result<()> {
+        if !world.bind_end_city_plan(self.plan()) {
+            return Err(CityProfileError::ProfileChanged);
+        }
+        Ok(())
+    }
+
+    /// Pool vinculado ao mesmo plano e à vida da sessão opt-in. Não
+    /// reutilizar resultados após abrir outro mundo, mesmo de seed igual.
+    pub fn generation_pool(&self, workers: usize) -> crate::jobs::GenerationPool {
+        crate::jobs::GenerationPool::with_end_city_preview(workers, self.plan())
     }
 
     pub fn plan(&self) -> Arc<EndCityWorkerPlan> {
@@ -187,12 +207,12 @@ mod tests {
     use crate::chunk::ChunkPos;
     use crate::end_city_scene::{find_foundation, QaCity};
     use crate::math::{IVec3, Vec3};
-    use crate::vanilla_data::recipe_discovery::DiscoverySave;
     use crate::save::{
         game_to_bytes_with_discoveries, world_to_bytes, PlayerSave, SaveExtras, SAVE_VERSION,
         SAVE_VERSION_DISCOVERY,
     };
     use crate::survival::SurvivalState;
+    use crate::vanilla_data::recipe_discovery::DiscoverySave;
     use crate::weather::Weather;
     use crate::world::World;
     use std::collections::{BTreeSet, HashMap};
@@ -310,8 +330,14 @@ mod tests {
             split(&second).unwrap(),
             (inner.as_slice(), split(&first).unwrap().1)
         );
-        let (reopened, game) = CityProfile::open(&dir).unwrap();
+        let (reopened, mut game) = CityProfile::open(&dir).unwrap();
         assert_eq!(game.dimension, Dimension::Final);
+        assert_eq!(
+            game.world
+                .ensure_chunk(ChunkPos::new(-1, -2))
+                .get(15, 200, 15),
+            PURPUR_BLOCK
+        );
         assert_eq!(game.others[0].world.dimension, Dimension::Overworld);
         assert_eq!(game.recipe_discovery, progress);
         assert_eq!(

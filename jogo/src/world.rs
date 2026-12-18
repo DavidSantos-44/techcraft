@@ -1,11 +1,12 @@
 //! Mundo: conjunto de chunks + acesso por coordenada de mundo.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use crate::block::{BlockId, BlockRegistry, AIR};
 use crate::chunk::{Chunk, ChunkPos, CHUNK_SIZE, WORLD_HEIGHT};
 use crate::dimension::Dimension;
-use crate::generation;
+use crate::end_city_scene::EndCityWorkerPlan;
 use crate::light;
 use crate::math::IVec3;
 
@@ -33,6 +34,7 @@ pub struct World {
     pub dimension: Dimension,
     pub registry: BlockRegistry,
     chunks: HashMap<ChunkPos, Chunk>,
+    end_city_plan: Option<Arc<EndCityWorkerPlan>>,
     // Cópia validada, atualizada só ao salvar/carregar curral.
     // Vazio para saves antigos e para mundo sem animais persistentes.
     farm_archive: Vec<u8>,
@@ -68,6 +70,7 @@ impl World {
             dimension,
             registry: BlockRegistry::new(),
             chunks: HashMap::new(),
+            end_city_plan: None,
             farm_archive: Vec::new(),
             drop_archive: Vec::new(),
             orb_archive: Vec::new(),
@@ -84,6 +87,41 @@ impl World {
             mudancas: Vec::new(),
             mudancas_estouraram: false,
         }
+    }
+
+    /// Liga o perfil antes da primeira geração, ou logo após reabrir
+    /// um save opt-in. Chunks editados do save são autoritativos.
+    pub(crate) fn bind_end_city_plan(&mut self, plan: Arc<EndCityWorkerPlan>) -> bool {
+        if self.dimension != Dimension::Final || !plan.matches_seed(self.seed) {
+            return false;
+        }
+        if let Some(current) = &self.end_city_plan {
+            return Arc::ptr_eq(current, &plan);
+        }
+        if self.chunks.values().any(|chunk| !chunk.edited) {
+            return false;
+        }
+        for pos in plan.frame_chunks() {
+            plan.install_frames_on_arrival(pos, self);
+        }
+        self.end_city_plan = Some(plan);
+        true
+    }
+
+    fn register_end_city_arrival(&mut self, pos: ChunkPos) {
+        if let Some(plan) = self.end_city_plan.as_ref().filter(|plan| plan.has_frames_near(pos)).cloned() {
+            plan.install_frames_on_arrival(pos, self);
+        }
+    }
+
+    /// Aceita resultado de geração somente se um portal/streaming ainda
+    /// não trouxe o chunk: nunca sobrescreve blocos editados residentes.
+    pub fn insert_generated_chunk(&mut self, chunk: Chunk) -> bool {
+        if self.contains_chunk(chunk.pos) {
+            return false;
+        }
+        self.insert_chunk(chunk);
+        true
     }
 
     pub fn ship_treasures(&self) -> &[crate::ship_treasure::ShipTreasure] {
@@ -370,6 +408,7 @@ impl World {
         self.chunks.insert(pos, chunk);
         // A luz atravessa a borda: o chunk novo e os vizinhos recalculam.
         self.relight_area(pos);
+        self.register_end_city_arrival(pos);
     }
 
     /// Insere vários chunks de uma vez com um único relight da união das
@@ -393,6 +432,9 @@ impl World {
             }
         }
         self.relight_positions(&positions);
+        if self.end_city_plan.is_some() {
+            for pos in positions { self.register_end_city_arrival(pos); }
+        }
     }
 
     /// Recalcula a luz de um chunk (se existir), semeando das bordas dos
@@ -633,7 +675,7 @@ impl World {
     /// Garante que o chunk existe, gerando o terreno se for novo.
     pub fn ensure_chunk(&mut self, pos: ChunkPos) -> &mut Chunk {
         if !self.chunks.contains_key(&pos) {
-            let chunk = generation::generate_chunk_for(self.dimension, self.seed, pos);
+            let chunk = EndCityWorkerPlan::generate_for(self.end_city_plan.as_deref(), self.dimension, self.seed, pos);
             self.insert_chunk(chunk);
         }
         self.chunks.get_mut(&pos).expect("chunk recém-inserido")

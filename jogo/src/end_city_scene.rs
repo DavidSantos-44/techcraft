@@ -255,6 +255,21 @@ pub struct EndCityWorkerPlan {
 impl EndCityWorkerPlan {
     pub(crate) fn matches_seed(&self,seed:u64) -> bool { self.seed == seed }
 
+    pub(crate) fn generate_for(profile: Option<&Self>, dimension: crate::dimension::Dimension, seed: u64, at: ChunkPos) -> Chunk {
+        match profile {
+            Some(plan) if dimension == crate::dimension::Dimension::Final && plan.matches_seed(seed) => plan.new_chunk(at),
+            _ => crate::generation::generate_chunk_for(dimension, seed, at),
+        }
+    }
+
+    pub(crate) fn frame_chunks(&self) -> impl Iterator<Item = ChunkPos> + '_ {
+        self.frame_dependencies.keys().copied()
+    }
+
+    pub(crate) fn has_frames_near(&self, at: ChunkPos) -> bool {
+        self.frame_dependencies.contains_key(&at)
+    }
+
     /// Aceita apenas chunks novos, ainda não instalados no mundo.
     pub fn new_chunk(&self, at: ChunkPos) -> Chunk {
         let mut chunk = generate_final_chunk(self.seed, at);
@@ -797,6 +812,75 @@ mod tests {
             }
         }
         assert_eq!(qa.in_flight(),0);
+    }
+
+    #[test]
+    fn acesso_sincrono_e_streaming_misturam_ordens_sem_repor_elitros_ou_bloco_editado() {
+        use crate::block::{AIR, PURPUR_BLOCK, STONE};
+        use crate::dimension::Dimension;
+        use crate::item_frame::{FrameState, ItemFrame};
+        use crate::jobs::GenerationPool;
+        use crate::world::World;
+        use std::sync::Arc;
+        use std::time::{Duration, Instant};
+
+        let base_seed=24;
+        let seed=Dimension::Final.seed_for(base_seed);
+        let marker=IVec3::new(0,200,-1);
+        let frame=ItemFrame::from_ship_marker(marker,3);
+        let support=frame.support();
+        let owner=ChunkPos::from_world(marker.x,marker.z);
+        let dependency=ChunkPos::from_world(support.x,support.z);
+        assert_ne!(owner,dependency);
+        let mut scene=QaCity::new(seed, Foundation { origin:marker, fills:vec![] });
+        scene.add_fixture_block(marker,AIR);
+        scene.add_fixture_block(support,PURPUR_BLOCK);
+        let mut plan=scene.chunk_index().worker_plan();
+        plan.frame_dependencies.insert(owner,vec![frame]);
+        plan.frame_dependencies.insert(dependency,vec![frame]);
+        let plan=Arc::new(plan);
+        let mut pool=GenerationPool::with_end_city_preview(2,Arc::clone(&plan));
+        let mut load_async=|at| {
+            pool.submit_dimension(Dimension::Final,seed,at);
+            let deadline=Instant::now()+Duration::from_secs(5);
+            loop {
+                if let Some((dim,result_seed,chunk))=pool.try_recv() {
+                    assert_eq!((dim,result_seed,chunk.pos),(Dimension::Final,seed,at));
+                    return chunk;
+                }
+                assert!(Instant::now()<deadline,"worker não devolveu o chunk");
+                std::thread::yield_now();
+            }
+        };
+
+        for (sync,background) in [(owner,dependency),(dependency,owner)] {
+            let mut world=World::new_dimension(base_seed,Dimension::Final);
+            assert!(world.bind_end_city_plan(Arc::clone(&plan)));
+            let chunk=world.ensure_chunk(sync);
+            assert_eq!(chunk.blocks(),plan.new_chunk(sync).blocks());
+            assert!(world.item_frames().is_empty());
+            assert!(world.insert_generated_chunk(load_async(background)));
+            assert_eq!(world.item_frames(),&[frame]);
+            assert_eq!(world.get_block(support),PURPUR_BLOCK);
+            assert!(world.take_frame_elytra(marker));
+
+            let edit=marker+IVec3::new(1,0,0);
+            world.set_block_quiet(edit,STONE);
+            for at in [owner,dependency] {
+                assert!(!world.insert_generated_chunk(load_async(at)));
+            }
+            assert_eq!(world.get_block(edit),STONE);
+            assert_eq!(world.item_frames()[0].state,FrameState::Empty);
+        }
+
+        let mut legacy=World::new_dimension(base_seed,Dimension::Final);
+        legacy.ensure_chunk(owner);
+        assert!(!legacy.bind_end_city_plan(Arc::clone(&plan)));
+        assert_eq!(legacy.ensure_chunk(dependency).blocks(),generate_final_chunk(seed,dependency).blocks());
+        let mut overworld=World::new(base_seed);
+        assert!(!overworld.bind_end_city_plan(Arc::clone(&plan)));
+        let mut other=World::new_dimension(base_seed+1,Dimension::Final);
+        assert!(!other.bind_end_city_plan(Arc::clone(&plan)));
     }
 
     #[test]
