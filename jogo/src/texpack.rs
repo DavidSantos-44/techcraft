@@ -1613,6 +1613,7 @@ const EXTRA_EXACT_TILES: &[(u16, &str)] = &[
     (tex::TILE_CAMPFIRE_UNLIT, "block/campfire_log"),
     (tex::TILE_SADDLE, "item/saddle"),
     (tex::TILE_LADDER, "block/ladder"),
+    (tex::TILE_SMOOTH_STONE_SLAB_SIDE, "block/smooth_stone_slab_side"),
     (tex::TILE_COD_BUCKET, "item/cod_bucket"),
     (tex::TILE_DARK_OAK_LOG_TOP, "block/dark_oak_log_top"),
     (tex::TILE_PUMPKIN_SIDE, "block/pumpkin_side"),
@@ -1652,7 +1653,6 @@ pub fn tile_for_texture_path(path: &str) -> Option<u16> {
         "block/redstone_dust_line1" => tex::TILE_REDSTONE_DUST_LINE,
         "block/furnace_front_on" => tex::TILE_FURNACE,
         "block/end_stone" => tex::TILE_VOID_STONE,
-        "block/smooth_stone_slab_side" => tex::TILE_SMOOTH_STONE,
         "block/stone_pressure_plate" => tex::TILE_PRESSURE_PLATE,
         "block/dark_oak_leaves" => tex::TILE_DARK_OAK_LEAVES,
         "block/grass" => tex::TILE_TALL_GRASS,
@@ -2843,6 +2843,13 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
             tiles.insert(tile, image.scaled_nearest(tex::TILE_SIZE, tex::TILE_SIZE));
         }
     }
+    // Pacote incompleto: mantém o material antigo na lateral se o
+    // topo local existe. Mesma imagem para o atlas e o bake do menu.
+    if !tiles.contains_key(&tex::TILE_SMOOTH_STONE_SLAB_SIDE) {
+        if let Some(top) = tiles.get(&tex::TILE_SMOOTH_STONE).cloned() {
+            tiles.insert(tex::TILE_SMOOTH_STONE_SLAB_SIDE,top);
+        }
+    }
     if let Some(image) = build_spec_image(&source, &["block/dark_oak_leaves"],
         Some(TINT_FOLIAGE), None, None, &mut report.warnings)
     {
@@ -3150,7 +3157,8 @@ mod ender_chest_art_tests {
         let bytes = (tex::TILE_SIZE * tex::TILE_SIZE * 4) as usize;
         let prev = EntitySheet::Chest.layer() as usize * bytes;
         let ender = EntitySheet::EnderChest.layer() as usize * bytes;
-        assert_eq!(atlas.len(), ender + bytes);
+        assert_eq!(atlas.len(), tex::ATLAS_LAYERS as usize * bytes);
+        let following = atlas[ender+bytes..].to_vec();
         let old_chest = atlas[prev..prev+bytes].to_vec();
         assert_ne!(old_chest, atlas[ender..ender+bytes]);
         for part in crate::mob_model::ender_chest_parts() {
@@ -3164,6 +3172,7 @@ mod ender_chest_art_tests {
         apply_pack_to_atlas(&pack,&mut atlas);
         assert_eq!(&atlas[prev..prev+bytes],old_chest);
         assert_eq!(&atlas[ender..ender+4],&[21,88,117,255]);
+        assert_eq!(&atlas[ender+bytes..], following);
         std::fs::remove_dir_all(tmp).unwrap();
     }
 }

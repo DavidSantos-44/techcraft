@@ -2075,6 +2075,9 @@ impl BlockRegistry {
                 } else {
                     custom(if stone { "laje de pedra" } else { "laje de madeira" }, color, tile, true)
                 };
+                if stone && position != 2 {
+                    def.tiles[1] = tex::TILE_SMOOTH_STONE_SLAB_SIDE;
+                }
                 def = def.hardness(2.0).drop(item, count, count);
                 def = if stone {
                     def.tool(ToolKind::Pickaxe, 1)

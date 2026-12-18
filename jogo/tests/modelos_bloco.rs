@@ -523,3 +523,35 @@ fn reais_opcional() {
         assert!(data.models.wire_arms.is_some());
     }
 }
+
+#[test]
+fn laje_de_pedra_tem_lateral_propria_no_modelo_e_no_chao_sem_modelo() {
+    use jogo_voxel::block::{AIR,STONE_SLAB_BOTTOM,STONE_SLAB_DOUBLE,STONE_SLAB_TOP};
+    use jogo_voxel::texture::{TILE_SMOOTH_STONE,TILE_SMOOTH_STONE_SLAB_SIDE};
+    let registry=BlockRegistry::new();
+    let mut models=fixture_models();
+    models.insert("block/smooth_stone_slab".into(),json(r##"{
+      "parent":"block/slab",
+      "textures":{"bottom":"block/smooth_stone","side":"block/smooth_stone_slab_side","top":"block/smooth_stone"}
+    }"##));
+    let states=HashMap::from([("smooth_stone_slab".into(),json(r#"{
+      "variants":{"type=bottom":{"model":"block/smooth_stone_slab"}}
+    }"#))]);
+    let bake=bake_models(&states,&models,registry.len());
+    let quads=bake.quads(STONE_SLAB_BOTTOM).expect("laje do modelo local");
+    assert_eq!(quads.len(),6);
+    for q in quads {
+        assert_eq!(q.tile,if q.normal[1]==0. {TILE_SMOOTH_STONE_SLAB_SIDE} else {TILE_SMOOTH_STONE});
+    }
+    for id in [STONE_SLAB_BOTTOM,STONE_SLAB_TOP,STONE_SLAB_DOUBLE] {
+        let mut world=Chunk::new(ChunkPos::new(0,0));
+        world.set(3,55,3,id);
+        let mesh=mesh_chunk_with_models(&world,&registry,|_|AIR,|_|(15,0),None);
+        assert_eq!(mesh.vertices.len(),24);
+        let sides=|normal:[f32;3]|normal[1]==0. && id!=STONE_SLAB_DOUBLE;
+        for v in mesh.vertices {
+            let expected=if sides(v.normal) {TILE_SMOOTH_STONE_SLAB_SIDE} else {TILE_SMOOTH_STONE};
+            assert_eq!(v.tile,u32::from(expected));
+        }
+    }
+}

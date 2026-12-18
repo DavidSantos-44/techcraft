@@ -1979,3 +1979,41 @@ fn inventario_prefere_item_moderno_e_usa_blockstate_quando_item_ausente() {
     assert!(pack.item_icon("fornalha").is_none(),"não alterar a barra");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn laje_de_pedra_importa_lateral_exata_sem_mudar_topo_nem_barra_rapida() {
+    let root = temp_dir("laje-de-pedra-faces");
+    let dir = root.join("assets/minecraft/textures/block");
+    std::fs::create_dir_all(&dir).unwrap();
+    let top = [22,49,224,255];
+    let side = [228,41,18,255];
+    std::fs::write(dir.join("smooth_stone.png"),solid_png(16,16,top)).unwrap();
+    let legacy = load_from_path(&root).unwrap();
+    let stride = (TILE_SIZE*TILE_SIZE*4) as usize;
+    let span = |tile: u16| (usize::from(tile)*stride)..((usize::from(tile)+1)*stride);
+    let mut without_side = generate_atlas();
+    assert_eq!(&without_side[span(tex::TILE_SMOOTH_STONE_SLAB_SIDE)],
+               &without_side[span(tex::TILE_SMOOTH_STONE)]);
+    apply_pack_to_atlas(&legacy,&mut without_side);
+    assert_eq!(&without_side[span(tex::TILE_SMOOTH_STONE_SLAB_SIDE)],
+               &without_side[span(tex::TILE_SMOOTH_STONE)]);
+    std::fs::write(dir.join("smooth_stone_slab_side.png"),solid_png(16,16,side)).unwrap();
+    let pack = load_from_path(&root).unwrap();
+    let mut atlas = generate_atlas();
+    apply_pack_to_atlas(&pack,&mut atlas);
+    assert_eq!(without_side.len(),atlas.len());
+    for (i,(a,b)) in atlas.chunks_exact(stride).zip(without_side.chunks_exact(stride)).enumerate() {
+        if i==usize::from(tex::TILE_SMOOTH_STONE_SLAB_SIDE) {
+            assert!(a.chunks_exact(4).all(|p|p==side));
+        } else {
+            assert_eq!(a,b,"camada alheia {i} alterada");
+        }
+    }
+    assert_eq!(pack.item_icon("laje de pedra"),legacy.item_icon("laje de pedra"));
+    for sprite in [pack.inventory_model_sprite("laje de pedra"),pack.creative_model_sprite("laje de pedra")] {
+        let sprite = sprite.unwrap();
+        assert!(sprite.rects.iter().any(|r|r.color[0] > r.color[2].saturating_add(40)));
+        assert!(sprite.rects.iter().any(|r|r.color[2] > r.color[0].saturating_add(40)));
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}

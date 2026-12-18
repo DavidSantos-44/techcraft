@@ -12,7 +12,7 @@ function Compatible([string]$Path) {
                                  'sand','gravel','oak_log','oak_leaves','water_still')) {
                 if ($null -eq $archive.GetEntry("assets/minecraft/textures/block/$name.png")) { return }
             }
-            foreach ($name in @('gui/container/inventory','block/oak_log_top','block/dark_oak_log','block/dark_oak_log_top','block/pumpkin_top','block/smooth_stone')) {
+            foreach ($name in @('gui/container/inventory','block/oak_log_top','block/dark_oak_log','block/dark_oak_log_top','block/pumpkin_top','block/smooth_stone','block/smooth_stone_slab_side')) {
                     $entry = $archive.GetEntry("assets/minecraft/textures/$name.png")
                     if ($null -eq $entry -or $entry.Length -lt 8) { return }
                     $png = $entry.Open()

@@ -10756,6 +10756,17 @@ fn push_dropped_item(
             return;
         }
         let [top, side, bottom] = blocks.get(placed).tiles;
+        if matches!(placed, crate::block::STONE_SLAB_BOTTOM | crate::block::WOOD_SLAB_BOTTOM) {
+            let first = out.len();
+            push_box_yaw_tiles(out, center, Vec3::new(min.x,-0.07,min.z), Vec3::new(max.x,0.07,max.z),
+                yaw, [top,bottom,side,side,side,side], [1.;3], light);
+            // Mantém o recorte da metade de baixo incluso no material
+            // de 16x16; somente as quatro laterais usam esse recorte.
+            for vertex in &mut out[first+12..] {
+                vertex.uv[1] = 0.5 + 0.5 * vertex.uv[1];
+            }
+            return;
+        }
         if crate::block::is_full_cube(placed) && (top != side || bottom != side || side != tile) {
             push_box_yaw_tiles(out, center, min, max, yaw,
                 [top, bottom, side, side, side, side], [1.;3], light);

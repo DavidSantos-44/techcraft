@@ -432,7 +432,9 @@ pub const TILE_WATER_FLOW_BASE: u16 = TILE_WATER_STILL_BASE + WATER_ANIM_FRAMES;
 pub const WATER_FLOW_FACE_FLAG: u32 = 1 << 20;
 pub const WATER_FLOW_REPEAT_FLAG: u32 = 1 << 21;
 pub const TILE_ENDER_CHEST_SHEET: u16 = TILE_WATER_FLOW_BASE + WATER_ANIM_FRAMES;
-pub const ATLAS_LAYERS: u32 = TILE_ENDER_CHEST_SHEET as u32 + 1;
+// Nova camada no fim: nenhum índice antigo, inclusive água e mobs, muda.
+pub const TILE_SMOOTH_STONE_SLAB_SIDE: u16 = TILE_ENDER_CHEST_SHEET + 1;
+pub const ATLAS_LAYERS: u32 = TILE_SMOOTH_STONE_SLAB_SIDE as u32 + 1;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -4320,6 +4322,9 @@ pub fn generate_atlas() -> Vec<u8> {
         }
     }
     out.extend_from_slice(&crate::mob_model::procedural_sheet(crate::mob_model::EntitySheet::EnderChest));
+    let tile_bytes = (TILE_SIZE * TILE_SIZE * 4) as usize;
+    let side_fallback = TILE_SMOOTH_STONE as usize * tile_bytes;
+    out.extend_from_within(side_fallback..side_fallback + tile_bytes);
     debug_assert_eq!(out.len(), (ATLAS_LAYERS * TILE_SIZE * TILE_SIZE * 4) as usize);
     out
 }

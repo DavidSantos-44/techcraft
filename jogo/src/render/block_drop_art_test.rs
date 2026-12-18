@@ -103,3 +103,17 @@ fn sonda_queda_compara_a_mesma_cena_de_512_blocos() {
         println!("DROP_512 {} mediana_us={} p95_us={}",["legado","faces"][i],samples[50],samples[94]);
     }
 }
+
+#[test]
+fn drop_de_laje_sem_modelo_preserva_meia_altura_e_recorte_da_lateral() {
+    use crate::{item::ITEM_STONE_SLAB,texture::{TILE_SMOOTH_STONE,TILE_SMOOTH_STONE_SLAB_SIDE}};
+    let items=crate::item::ItemRegistry::new();
+    let blocks=crate::block::BlockRegistry::new();
+    let mut out=Vec::new();
+    push_dropped_item(&mut out,items.get(ITEM_STONE_SLAB),&blocks,None,
+        Vec3::ZERO,0.,[1.,0.]);
+    assert_eq!(out.len(),36);
+    assert!(out.iter().all(|v|v.position[1].abs()<=0.07));
+    assert!(out[..12].iter().all(|v|v.tile==u32::from(TILE_SMOOTH_STONE)));
+    assert!(out[12..].iter().all(|v|v.tile==u32::from(TILE_SMOOTH_STONE_SLAB_SIDE) && v.uv[1]>=0.5));
+}
