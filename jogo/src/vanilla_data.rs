@@ -568,6 +568,7 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("muda", &["block.minecraft.oak_sapling"]),
     ("papel", &["item.minecraft.paper"]),
     ("livro", &["item.minecraft.book"]),
+    ("livro encantado", &["item.minecraft.enchanted_book"]),
     ("couro", &["item.minecraft.leather"]),
     ("acucar", &["item.minecraft.sugar"]),
     ("quartzo", &["item.minecraft.quartz"]),
@@ -1263,8 +1264,9 @@ impl IdResolver {
                 }
                 for key in *keys {
                     if let Some(id) = key.strip_prefix(prefix) {
-                        // Poção tem id genérico no vanilla; fora.
-                        if id.contains('.') {
+                        // Poção tem ID genérico; um livro encantado exige
+                        // componentes que este resolvedor de IDs não lê.
+                        if id.contains('.') || id == "enchanted_book" {
                             continue;
                         }
                         by_vanilla_id.entry(id.to_string()).or_insert(our_name);

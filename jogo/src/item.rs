@@ -92,6 +92,8 @@ pub const ITEM_PISTON: ItemId = ItemId(120);
 // Encantamento/preparo: cadeia do livro, balde e blocos novos.
 pub const ITEM_PAPER: ItemId = ItemId(121);
 pub const ITEM_BOOK: ItemId = ItemId(122);
+// 666–679 ficam reservados para as variantes experimentais de poções.
+pub const ITEM_ENCHANTED_BOOK: ItemId = ItemId(680);
 pub const ITEM_LEATHER: ItemId = ItemId(123);
 pub const ITEM_SUGAR: ItemId = ItemId(124);
 pub const ITEM_BUCKET: ItemId = ItemId(125);
@@ -706,6 +708,10 @@ impl ItemRegistry {
 
         add(material(ITEM_PAPER, "papel", [0.94, 0.92, 0.84], tex::TILE_WOOL));
         add(material(ITEM_BOOK, "livro", [0.62, 0.30, 0.24], tex::TILE_BOOKSHELF));
+        add(ItemDef {
+            max_stack: 1,
+            ..material(ITEM_ENCHANTED_BOOK, "livro encantado", [0.74, 0.30, 0.53], tex::TILE_BOOKSHELF)
+        });
         add(material(ITEM_LEATHER, "couro", [0.58, 0.38, 0.24], tex::TILE_PLANKS));
         add(material(ITEM_SUGAR, "acucar", [0.96, 0.96, 0.94], tex::TILE_WOOL));
         add(material(ITEM_QUARTZ, "quartzo", [0.94, 0.90, 0.84], tex::TILE_QUARTZ_BLOCK));
@@ -1450,7 +1456,7 @@ pub struct ItemStack {
     pub item: ItemId,
     pub count: u8,
     pub durability: Option<u16>,
-    /// Encantamentos da pilha (ferramenta/arma/armadura).
+    /// Encantamentos aplicados ao equipamento ou armazenados no livro.
     pub enchants: EnchantSet,
     /// Nome dado na bigorna, se houver.
     pub name: Option<ItemName>,

@@ -1776,6 +1776,7 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
     i!("couro", "item/leather"),
     i!("papel", "item/paper"),
     i!("livro", "item/book"),
+    i!("livro encantado", "item/enchanted_book"),
     i!("acucar", "item/sugar"),
     i!("polvora", "item/gunpowder"),
     i!("linha", "item/string"),

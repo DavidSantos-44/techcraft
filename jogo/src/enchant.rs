@@ -14,7 +14,7 @@
 
 use crate::block::{BlockId, ToolKind, BOOKSHELF};
 use crate::experience::Experience;
-use crate::item::{ArmorSlot, ItemId, ItemRegistry, ItemStack, ITEM_LAPIS};
+use crate::item::{ArmorSlot, ItemId, ItemRegistry, ItemStack, ITEM_BOOK, ITEM_ENCHANTED_BOOK, ITEM_LAPIS};
 use crate::math::IVec3;
 use crate::world::World;
 
@@ -164,6 +164,9 @@ impl EnchantSet {
 /// O item pode receber este encantamento na mesa/bigorna?
 pub fn can_enchant(stack: ItemStack, enchant: Enchantment, registry: &ItemRegistry) -> bool {
     let Some(def) = registry.get(stack.item) else { return false };
+    if stack.item == ITEM_BOOK {
+        return true; // armazenar na mesa não depende do alvo final
+    }
     match enchant.def().target {
         EnchantTarget::Tool => matches!(
             def.tool.map(|t| t.kind),
@@ -413,6 +416,9 @@ pub fn apply_enchant_option(
     creative: bool,
 ) -> Option<EnchantOption> {
     let mut stack = state.item?;
+    if stack.count != 1 || !stack.enchants.is_empty() || option.result.is_empty() {
+        return None;
+    }
     if !creative {
         if experience.level < option.requirement {
             return None;
@@ -426,6 +432,9 @@ pub fn apply_enchant_option(
         }
         let left = lapis.count - option.lapis_cost as u8;
         state.lapis = if left == 0 { None } else { Some(ItemStack { count: left, ..lapis }) };
+    }
+    if stack.item == ITEM_BOOK {
+        stack.item = ITEM_ENCHANTED_BOOK;
     }
     stack.enchants = option.result;
     state.item = Some(stack);
@@ -463,6 +472,53 @@ fn max_durability(stack: ItemStack, registry: &ItemRegistry) -> Option<u16> {
         .or_else(|| def.armor.map(|a| a.max_durability))
 }
 
+/// Um livro armazena a magia, sem exigir a durabilidade de um segundo
+/// exemplar. O custo por nível é o custo de livro dos seis encantamentos
+/// suportados. Não há penalidade acumulada de trabalhos nesta versão.
+fn merge_enchanted_book(
+    mut output: ItemStack, book: ItemStack, registry: &ItemRegistry,
+) -> Option<(ItemStack, u32)> {
+    if output.count != 1 || book.count != 1 || book.enchants.is_empty()
+        || book.durability.is_some() || book.shulker_box.is_some() {
+        return None;
+    }
+    if output.item == ITEM_BOOK { return None; }
+    let mut cost = 0;
+    let mut changed = false;
+    for (enchant, level) in book.enchants.iter() {
+        let applicable = output.item == ITEM_ENCHANTED_BOOK || match enchant {
+            Enchantment::Unbreaking => registry.get(output.item)
+                .and_then(|def| def.max_durability()).is_some(),
+            Enchantment::Protection => registry.get(output.item)
+                .and_then(|def| def.armor).is_some_and(|armor| armor.points > 0),
+            _ => can_enchant(output, enchant, registry),
+        };
+        if !applicable {
+            continue;
+        }
+        if output.enchants.iter().any(|(other, _)| other.conflicts(enchant)) {
+            cost += 1;
+            continue;
+        }
+        let current = output.enchants.level(enchant);
+        let combined = if current == level {
+            (level + 1).min(enchant.def().max_level)
+        } else {
+            current.max(level)
+        };
+        if combined == current { continue; }
+        output.enchants.set(enchant, combined);
+        changed = true;
+        let per_level = match enchant {
+            Enchantment::Fortune => 2,
+            Enchantment::SilkTouch => 4,
+            _ => 1,
+        };
+        cost += u32::from(combined) * per_level;
+    }
+    changed.then_some((output, cost))
+}
+
 /// Resultado previsto da bigorna (o que a UI mostra na saída).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AnvilPreview {
@@ -483,6 +539,8 @@ pub const ANVIL_MAX_COST: u32 = 39;
 /// - direita = mesmo item: durabilidades somam + 12% de bônus, os
 ///   encantamentos fundem (igual sobe 1, conflito fica fora), custo
 ///   pelos encantamentos envolvidos;
+/// - direita = livro encantado: aplica só o que é compatível, sem reparar,
+///   com custo de livro. Sem uma mudança válida não consome o livro;
 /// - renomear custa 1 nível a mais (ou 1 sozinho).
 pub fn anvil_preview(
     left: ItemStack,
@@ -506,7 +564,11 @@ pub fn anvil_preview(
     let mut right_consumed = 0u8;
     let mut did_something = false;
 
-    if let Some(right) = right {
+    if let Some(book) = right.filter(|stack| stack.item == ITEM_ENCHANTED_BOOK) {
+        (output, cost) = merge_enchanted_book(left, book, registry)?;
+        right_consumed = 1;
+        did_something = true;
+    } else if let Some(right) = right {
         let max_dur = max_durability(left, registry)?;
         if Some(right.item) == repair_material(left, registry) && right.item != left.item {
             let current = left.durability.unwrap_or(max_dur);
@@ -678,5 +740,56 @@ mod elytra_repair_tests {
         assert_eq!(restored.drop_records()[1].stack.item,ITEM_PHANTOM_MEMBRANE);
         assert_eq!(restored.drop_records()[1].stack.count,3);
         assert_eq!(world_to_bytes(&restored),bytes);
+    }
+}
+
+#[cfg(test)]
+mod enchanted_book_tests {
+    use super::*;
+    use crate::item::{ITEM_IRON_PICKAXE, ITEM_STICK};
+
+    fn book(reg: &ItemRegistry, enchants: &[(Enchantment, u8)]) -> ItemStack {
+        let mut book = ItemStack::new(reg, ITEM_ENCHANTED_BOOK, 1);
+        for &(enchant, level) in enchants {
+            book.enchants.set(enchant, level);
+        }
+        book
+    }
+
+    #[test]
+    fn bigorna_transfere_so_o_compativel_e_mantem_o_desgaste() {
+        let reg = ItemRegistry::new();
+        let mut left = ItemStack::new(&reg, ITEM_IRON_PICKAXE, 1);
+        left.durability = Some(4);
+        left.enchants.set(Enchantment::Fortune, 3);
+        let right = book(&reg, &[
+            (Enchantment::Efficiency, 2),
+            (Enchantment::SilkTouch, 1),
+            (Enchantment::Protection, 2),
+        ]);
+        let preview = anvil_preview(left, Some(right), "", &reg).unwrap();
+        assert_eq!(preview.output.durability, Some(4));
+        assert_eq!(preview.output.enchants.level(Enchantment::Efficiency), 2);
+        assert_eq!(preview.output.enchants.level(Enchantment::Fortune), 3);
+        assert_eq!(preview.output.enchants.level(Enchantment::SilkTouch), 0);
+        assert_eq!(preview.output.enchants.level(Enchantment::Protection), 0);
+        assert_eq!(preview.level_cost, 3);
+        assert_eq!(preview.right_consumed, 1);
+        let empty = ItemStack::new(&reg, ITEM_ENCHANTED_BOOK, 1);
+        assert_eq!(anvil_preview(left, Some(empty), "", &reg), None);
+        let stick = ItemStack::new(&reg, ITEM_STICK, 1);
+        assert_eq!(anvil_preview(stick, Some(right), "", &reg), None);
+    }
+
+    #[test]
+    fn bigorna_combina_dois_livros_e_nao_empilha_livros_identicos() {
+        let reg = ItemRegistry::new();
+        let one = book(&reg, &[(Enchantment::Sharpness, 1)]);
+        assert!(!one.can_merge(&one, &reg));
+        let out = anvil_preview(one, Some(one), "", &reg).unwrap();
+        assert_eq!(out.output.item, ITEM_ENCHANTED_BOOK);
+        assert_eq!(out.output.enchants.level(Enchantment::Sharpness), 2);
+        assert_eq!(out.level_cost, 2);
+        assert!(out.output.durability.is_none());
     }
 }

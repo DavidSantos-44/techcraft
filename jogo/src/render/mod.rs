@@ -6667,7 +6667,15 @@ impl App {
                     }
                 }
                 let mut state = self.enchanting.remove(&pos).unwrap_or_default();
-                self.loose_slot_click(&mut state.item, right_button, |_| true);
+                if let Some(mut cursor) = self.cursor_stack.filter(|s| s.item == crate::item::ITEM_BOOK && s.count > 1) {
+                    if state.item.is_none() {
+                        state.item = Some(ItemStack { count: 1, ..cursor });
+                        cursor.count -= 1;
+                        self.cursor_stack = Some(cursor);
+                    }
+                } else {
+                    self.loose_slot_click(&mut state.item, right_button, |_| true);
+                }
                 self.enchanting.insert(pos, state);
             }
             EnchantHit::Lapis => {
@@ -16137,3 +16145,133 @@ mod entity_scratch_test;
 
 #[cfg(test)]
 mod rain_cpu_compare;
+
+#[cfg(test)]
+mod tests_livro_encantado {
+    use super::*;
+    use crate::enchant::Enchantment;
+    use crate::item::{ITEM_BOOK, ITEM_ENCHANTED_BOOK, ITEM_IRON_PICKAXE, ITEM_IRON_SWORD};
+
+    fn tap(app: &mut App, rect: (f32, f32, f32, f32)) {
+        app.mouse_ndc = ((rect.0 + rect.2) / 2., (rect.1 + rect.3) / 2.);
+        app.ui_click(false);
+    }
+
+    #[test]
+    fn mesa_encanta_um_livro_e_bigorna_aplica_um_livro_sem_perder_dados() {
+        let mut app = App::build(AudioEngine::silent_for_test);
+        app.world = World::new(42);
+        app.survival = SurvivalState::new();
+        app.survival.experience.add(200);
+        let pos = IVec3::new(8, 81, 8);
+        app.player = Player::new(Vec3::new(8.5, 80., 11.5));
+        app.world.set_block_quiet(pos, crate::block::ENCHANTING_TABLE);
+        app.survival.inventory.slots[0] = Some(ItemStack::new(&app.items, ITEM_BOOK, 3));
+        app.survival.inventory.slots[1] = Some(ItemStack::new(&app.items, ITEM_LAPIS, 2));
+        app.use_right(true);
+        assert_eq!(app.enchant_open, Some(pos));
+        let (layout, _) = app.enchant_layout_for();
+        for (i, slot) in [layout.item, layout.lapis].into_iter().enumerate() {
+            tap(&mut app, layout.inventory[i]);
+            tap(&mut app, slot);
+            if i == 0 {
+                assert_eq!(app.cursor_stack.unwrap().count, 2);
+                tap(&mut app, layout.inventory[i]);
+            }
+        }
+        let before = app.survival.experience.level;
+        tap(&mut app, layout.options[0]);
+        let brewed = app.enchanting[&pos].item.unwrap();
+        assert_eq!(brewed.item, ITEM_ENCHANTED_BOOK);
+        assert_eq!(brewed.count, 1);
+        assert!(!brewed.enchants.is_empty());
+        assert_eq!(app.survival.experience.level, before - 1);
+        assert!(app.close_ui_key(KeyCode::Escape));
+        assert_eq!(app.survival.inventory.count_item(ITEM_BOOK), 2);
+        assert_eq!(app.survival.inventory.count_item(ITEM_LAPIS), 1);
+        assert!(app.survival.inventory.slots.contains(&Some(brewed)));
+
+        app.world.set_block_quiet(pos, crate::block::ANVIL);
+        let mut pick = ItemStack::new(&app.items, ITEM_IRON_PICKAXE, 1);
+        pick.durability = Some(137);
+        pick.name = crate::item::ItemName::new("Pico");
+        let mut book = ItemStack::new(&app.items, ITEM_ENCHANTED_BOOK, 1);
+        book.enchants.set(Enchantment::Efficiency, 2);
+        app.survival.inventory.slots[5] = Some(pick);
+        app.survival.inventory.slots[6] = Some(book);
+        app.use_right(true);
+        assert_eq!(app.anvil_open, Some(pos));
+        let (layout, _) = app.anvil_layout_for();
+        for (index, slot) in [(5, layout.left), (6, layout.right)] {
+            tap(&mut app, layout.inventory[index]);
+            tap(&mut app, slot);
+        }
+        assert_eq!(app.anvils[&pos].preview(&app.items).unwrap().level_cost, 2);
+        let xp = app.survival.experience.level;
+        tap(&mut app, layout.output);
+        let out = app.cursor_stack.unwrap();
+        assert_eq!(out.enchants.level(Enchantment::Efficiency), 2);
+        assert_eq!(out.durability, Some(137));
+        assert_eq!(out.name, pick.name);
+        assert_eq!(app.survival.experience.level, xp - 2);
+        assert!(app.anvils[&pos].left.is_none());
+        assert!(app.anvils[&pos].right.is_none());
+        // Segundo clique não tem resultado para consumir.
+        tap(&mut app, layout.inventory[5]);
+        tap(&mut app, layout.output);
+        assert!(app.cursor_stack.is_none());
+        assert_eq!(app.survival.experience.level, xp - 2);
+        assert!(app.close_ui_key(KeyCode::Escape));
+
+        let player = crate::save::PlayerSave::new(
+            app.player.pos, app.player.yaw, app.player.pitch, app.player.pos, app.survival.clone(),
+        );
+        let saves = crate::save::game_to_bytes_extras(
+            &app.world, Some(&player), &crate::save::SaveExtras {
+                furnaces: &app.furnaces, chests: &app.chests, button_timers: app.redstone.button_timers(),
+                enchanting: &app.enchanting, anvils: &app.anvils, tech: None, village: None,
+                endgame: None, structures: None, brewing: None, wither: None, beacons: None,
+            },
+        );
+        let saved = crate::save::game_from_bytes(&saves).unwrap().player.unwrap().survival;
+        assert_eq!(saved.inventory.slots[5], Some(out));
+        assert!(saved.inventory.slots.contains(&Some(brewed)));
+        assert_eq!(saved.inventory.count_item(ITEM_ENCHANTED_BOOK), 1);
+        assert_eq!(saved.experience.level, xp - 2);
+    }
+
+    #[test]
+    fn bigorna_nao_gasta_livro_incompativel_ou_quando_falta_experiencia() {
+        let mut app = App::build(AudioEngine::silent_for_test);
+        app.world = World::new(42);
+        app.survival = SurvivalState::new();
+        let pos = IVec3::new(8, 81, 8);
+        app.player = Player::new(Vec3::new(8.5, 80., 11.5));
+        app.world.set_block_quiet(pos, crate::block::ANVIL);
+        let mut book = ItemStack::new(&app.items, ITEM_ENCHANTED_BOOK, 1);
+        book.enchants.set(Enchantment::Sharpness, 2);
+        app.survival.inventory.slots[0] = Some(ItemStack::new(&app.items, ITEM_IRON_PICKAXE, 1));
+        app.survival.inventory.slots[1] = Some(book);
+        app.survival.inventory.slots[2] = Some(ItemStack::new(&app.items, ITEM_IRON_SWORD, 1));
+        app.use_right(true);
+        assert_eq!(app.anvil_open, Some(pos));
+        let (layout, _) = app.anvil_layout_for();
+        for (index, slot) in [(0, layout.left), (1, layout.right)] {
+            tap(&mut app, layout.inventory[index]);
+            tap(&mut app, slot);
+        }
+        assert!(app.anvils[&pos].preview(&app.items).is_none());
+        tap(&mut app, layout.output);
+        assert_eq!(app.anvils[&pos].right, Some(book));
+        assert!(app.cursor_stack.is_none());
+        tap(&mut app, layout.inventory[2]);
+        tap(&mut app, layout.left);
+        tap(&mut app, layout.inventory[0]);
+        assert!(app.anvils[&pos].preview(&app.items).is_some());
+        tap(&mut app, layout.output);
+        assert_eq!(app.anvils[&pos].right, Some(book));
+        assert_eq!(app.anvils[&pos].left.unwrap().item, ITEM_IRON_SWORD);
+        assert_eq!(app.survival.experience.level, 0);
+        assert!(app.cursor_stack.is_none());
+    }
+}
