@@ -641,6 +641,7 @@ impl App {
         self.campfire_view.clear();
         self.cod = crate::cod::CodFleet::default();
         self.base_seed = seed;
+        self.replace_city_profile(None);
         self.world = World::new(seed);
         self.particles.clear();
         // Âncoras de copa do mundo anterior não emitem no novo.

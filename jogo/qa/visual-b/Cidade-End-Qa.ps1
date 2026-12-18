@@ -5,7 +5,7 @@ function Get-OrdinaryCidadeItem([string]$Path, [string]$Kind) {
     return $item
 }
 
-function Test-ReadyCidadeRoot([string]$Path) {
+function Test-ReadyCidadeRoot([string]$Path, [bool]$Streaming = $false) {
     if (-not (Get-OrdinaryCidadeItem $Path 'Container')) { return $false }
     if (-not (Get-OrdinaryCidadeItem (Join-Path $Path 'LEIA-TESTE.txt') 'Leaf')) { return $false }
     $worlds = Join-Path $Path 'mundos'
@@ -13,20 +13,30 @@ function Test-ReadyCidadeRoot([string]$Path) {
     $entries = @(Get-ChildItem -LiteralPath $worlds -Directory -Force)
     if ($entries.Count -ne 1 -or ($entries[0].Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
     $save = Get-OrdinaryCidadeItem (Join-Path $entries[0].FullName 'mundo.dvxl') 'Leaf'
-    return ($null -ne $save -and $save.Length -gt 0)
+    if ($null -eq $save -or $save.Length -le 0) { return $false }
+    if (-not $Streaming) { return $true }
+    if ($entries[0].Name -cne 'qa-cidade-streaming' -or $save.Length -lt 8) { return $false }
+    $stream = [IO.File]::OpenRead($save.FullName)
+    try {
+        $header = New-Object byte[] 8
+        if ($stream.Read($header,0,8) -ne 8) { return $false }
+        return ([Text.Encoding]::ASCII.GetString($header,0,4) -ceq 'DVXL' -and [BitConverter]::ToUInt32($header,4) -eq 35)
+    } finally { $stream.Dispose() }
 }
 
-function Get-OrCreateCidadeRoot([string]$Package, [string]$JavaJar, [scriptblock]$Generator) {
-    $existing = @(Get-ChildItem -LiteralPath $Package -Directory -Filter 'cidade-end-qa-*' |
-        Where-Object { $_.Name -cmatch '^cidade-end-qa-[a-f0-9]{32}$' } |
+function Get-OrCreateCidadeRoot([string]$Package, [string]$JavaJar, [scriptblock]$Generator, [bool]$Streaming = $false) {
+    $prefix = if ($Streaming) { 'cidade-end-streaming-' } else { 'cidade-end-qa-' }
+    $validName = '^' + $prefix + '[a-f0-9]{32}$' 
+    $existing = @(Get-ChildItem -LiteralPath $Package -Directory -Filter ($prefix + '*') |
+        Where-Object { $_.Name -cmatch $validName } |
         Sort-Object Name)
     foreach ($entry in $existing) {
-        if (Test-ReadyCidadeRoot $entry.FullName) { return $entry.FullName }
+        if (Test-ReadyCidadeRoot $entry.FullName $Streaming) { return $entry.FullName }
     }
     # Sem apagar ou reutilizar uma pasta incompleta. O gerador usa criação
     # exclusiva, e só escreve o LEIA-TESTE depois de reabrir o save.
-    $target = Join-Path $Package ('cidade-end-qa-' + [Guid]::NewGuid().ToString('N'))
+    $target = Join-Path $Package ($prefix + [Guid]::NewGuid().ToString('N'))
     & $Generator $JavaJar $target | Out-Host
-    if (-not (Test-ReadyCidadeRoot $target)) { throw 'O mundo descartavel nao passou na verificacao do save.' }
+    if (-not (Test-ReadyCidadeRoot $target $Streaming)) { throw 'O mundo descartavel nao passou na verificacao do save.' }
     return $target
 }

@@ -11,14 +11,16 @@ use jogo_voxel::{
     end_city_scene::{qa_layout,EndCityWorkerPlan},
     endgame::EndgameState,
     math::{IVec3,Vec3},
-    save::{load_game,save_game_dimensions,PlayerSave,SaveExtras},
-    shell::create_world_entry,
+    save::{load_game,game_to_bytes_dimensions,save_game_dimensions,PlayerSave,SaveExtras},
+    save::end_city_profile::{CityProfile,QA_CITY_SLUG},
+    shell::{create_world_entry,write_world_meta,WorldEntry,WORLD_SAVE_FILE},
     survival::{GameMode,SurvivalState},
     world::World,
 };
 
 const SEED:u64=91;
 const TITLE:&str="QA Cidade do End";
+const STREAM_TITLE:&str="QA Cidade do End em movimento";
 
 fn mark_city_chunks(plan:&EndCityWorkerPlan, chunks:&mut [Chunk]) -> Vec<ChunkPos> {
     chunks.iter_mut().filter_map(|chunk| {
@@ -34,7 +36,12 @@ fn main() -> Result<(),Box<dyn std::error::Error>> {
     let mut args=std::env::args_os().skip(1);
     let jar=PathBuf::from(args.next().ok_or("use dot_qa_cidade_salva <JAR Java local> <pasta nova>")?);
     let out=PathBuf::from(args.next().ok_or("informe uma pasta nova para o mundo descartável")?);
-    if args.next().is_some() { return Err("apenas JAR local e pasta nova".into()); }
+    let streaming=match args.next().as_deref() {
+        None=>false,
+        Some(mode) if mode=="--streaming" => true,
+        _ => return Err("use apenas JAR local, pasta nova e opcional --streaming".into()),
+    };
+    if args.next().is_some() { return Err("argumentos a mais".into()); }
     if out.try_exists()? { return Err("o destino já existe; nenhum arquivo foi alterado".into()); }
     let catalog=load_baked_catalog(&jar)?;
     let mut world=World::new_dimension(SEED,Dimension::Final);
@@ -46,7 +53,7 @@ fn main() -> Result<(),Box<dyn std::error::Error>> {
     if saved_chunks==0 { return Err("nenhuma peça da cidade seria salva".into()); }
     let positions=chunks.iter().map(|c|c.pos).collect::<Vec<_>>();
     world.insert_chunks_batch(chunks);
-    let frame_count=positions.into_iter().map(|pos|plan.install_frames_on_arrival(pos,&mut world)).sum::<usize>();
+    let frame_count=positions.iter().copied().map(|pos|plan.install_frames_on_arrival(pos,&mut world)).sum::<usize>();
     if frame_count!=1 || scene.install_ship_treasures(&mut world)!=2 {
         return Err("a montagem não tem a moldura e os dois baús do navio".into());
     }
@@ -73,6 +80,57 @@ fn main() -> Result<(),Box<dyn std::error::Error>> {
     // Criação exclusiva: não sobrescreve pasta existente mesmo que
     // apareça entre a checagem inicial e a escrita.
     std::fs::create_dir(&out)?;
+    if streaming {
+        let worlds=out.join("mundos");
+        std::fs::create_dir(&worlds)?;
+        let dir=worlds.join(QA_CITY_SLUG);
+        let empty=World::new_dimension(SEED,Dimension::Final);
+        let state=EndgameState { boss_defeated:true,..Default::default() };
+        let ex=SaveExtras {endgame:Some(&state),..extras};
+        let bytes=game_to_bytes_dimensions(SEED,&empty,Some(&player),&ex,&[]);
+        CityProfile::create_new(&dir,&bytes,plan)?;
+        let (profile,mut loaded)=CityProfile::open(&dir)?;
+        if loaded.world.chunk_count()!=0 || !loaded.endgame.shulkers.guards.is_empty() {
+            return Err("o mundo de streaming não deve guardar cenário nem sentinelas prontas".into());
+        }
+        let mut pool=profile.generation_pool(2);
+        for pos in positions.iter().rev() {
+            pool.submit_dimension(Dimension::Final,loaded.world.seed,*pos);
+        }
+        let deadline=std::time::Instant::now()+std::time::Duration::from_secs(30);
+        while pool.in_flight()>0 {
+            if let Some((dimension,seed,chunk))=pool.try_recv() {
+                if dimension!=Dimension::Final || seed!=loaded.world.seed {
+                    return Err("worker respondeu para outra sessão".into());
+                }
+                let pos=chunk.pos;
+                loaded.world.insert_generated_chunk(chunk);
+                profile.accept_sentries(pos,&loaded.world,&mut loaded.endgame);
+            } else {
+                if std::time::Instant::now()>=deadline { return Err("o streaming não terminou a tempo".into()); }
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
+        let stream_route=walk::walk(&loaded.world,start,goal).ok_or("rota falhou no streaming")?;
+        walk::replay(&loaded.world,start,&stream_route).map_err(|e|format!("rota do streaming bloqueada: {e}"))?;
+        if loaded.world.item_frames()!=[frame] || loaded.world.ship_treasures().len()!=2
+            || loaded.endgame.shulkers.guards.len()<3 {
+            return Err("streaming não registrou moldura, tesouros e sentinelas".into());
+        }
+        write_world_meta(&WorldEntry {
+            name:STREAM_TITLE.into(), slug:QA_CITY_SLUG.into(), save_path:dir.join(WORLD_SAVE_FILE),
+            dir, seed:Some(SEED), mode:Some(GameMode::Creative.name().into()),
+            size_bytes:0, modified_unix:None,
+        })?;
+        std::fs::write(out.join("LEIA-TESTE.txt"),concat!(
+            "Mundo descartável: QA Cidade do End em movimento (Criativo).\n",
+            "Caminhe da entrada até o navio e observe os trechos carregando.\n",
+            "Confira as sentinelas e abra um baú. Saia pelo menu e retorne ao mesmo mundo.\n",
+            "O baú não deve sortear de novo. O cenário não toca mundos existentes.\n"
+        ))?;
+        println!("Streaming validado: {} chunks, dois baús e {} sentinelas.",positions.len(),loaded.endgame.shulkers.guards.len());
+        return Ok(());
+    }
     let entry=create_world_entry(&out.join("mundos"),TITLE,SEED,GameMode::Creative.name())?;
     save_game_dimensions(SEED,&world,&player,&extras,&[],&entry.save_path)?;
     let restored=load_game(&entry.save_path)?;

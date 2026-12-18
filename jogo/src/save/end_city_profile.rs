@@ -9,6 +9,28 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+pub const QA_CITY_SLUG: &str = "qa-cidade-streaming";
+pub const QA_CITY_ROOT_ENV: &str = "TECHCRAFT_QA_CIDADE_STREAMING_ROOT";
+
+/// O lançador só habilita o save v35 do seu mundo descartável exato.
+pub fn is_qa_city_save(path: &Path, root: &Path) -> bool {
+    if !root.is_absolute()
+        || path.file_name().and_then(|p| p.to_str()) != Some(SAVE_NAME)
+        || path
+            .parent()
+            .and_then(Path::file_name)
+            .and_then(|p| p.to_str())
+            != Some(QA_CITY_SLUG)
+    {
+        return false;
+    }
+    let Ok(root) = root.canonicalize() else {
+        return false;
+    };
+    let expected = root.join("mundos").join(QA_CITY_SLUG).join(SAVE_NAME);
+    path.canonicalize().is_ok_and(|actual| actual == expected)
+}
+
 const VERSION: u32 = 35;
 const HEADER_SIZE: usize = 12;
 const CRC_SIZE: usize = 4;
@@ -23,6 +45,16 @@ pub enum CityProfileError {
     Plan(CityPlanError),
     ProfileChanged,
 }
+impl std::fmt::Display for CityProfileError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Save(error) => write!(f, "{error}"),
+            Self::Plan(error) => write!(f, "plano da cidade inválido: {error:?}"),
+            Self::ProfileChanged => write!(f, "o mundo não pertence à sessão de teste da cidade"),
+        }
+    }
+}
+impl std::error::Error for CityProfileError {}
 impl From<SaveError> for CityProfileError {
     fn from(value: SaveError) -> Self {
         Self::Save(value)
@@ -106,18 +138,18 @@ impl CityProfile {
         };
         if game.world.dimension == Dimension::Final {
             session.bind_end_world(&mut game.world)?;
-            session.restore_end_sentries(&game.world, &mut game.endgame);
+            session.accept_resident_sentries(&game.world, &mut game.endgame);
         }
         for other in &mut game.others {
             if other.world.dimension == Dimension::Final {
                 session.bind_end_world(&mut other.world)?;
-                session.restore_end_sentries(&other.world, &mut other.endgame);
+                session.accept_resident_sentries(&other.world, &mut other.endgame);
             }
         }
         Ok((session, game))
     }
 
-    fn restore_end_sentries(
+    pub fn accept_resident_sentries(
         &self,
         world: &crate::world::World,
         end: &mut crate::endgame::EndgameState,
@@ -149,6 +181,13 @@ impl CityProfile {
     /// reutilizar resultados após abrir outro mundo, mesmo de seed igual.
     pub fn generation_pool(&self, workers: usize) -> crate::jobs::GenerationPool {
         crate::jobs::GenerationPool::with_end_city_preview(workers, self.plan())
+    }
+
+    pub fn matches_save_path(&self, path: &Path) -> bool {
+        self.dir.canonicalize().ok().is_some_and(|dir| {
+            path.canonicalize()
+                .is_ok_and(|actual| actual == dir.join(SAVE_NAME))
+        })
     }
 
     pub fn plan(&self) -> Arc<EndCityWorkerPlan> {

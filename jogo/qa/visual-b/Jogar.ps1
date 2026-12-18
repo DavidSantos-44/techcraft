@@ -1,4 +1,4 @@
-param([switch]$ResolveOnly, [switch]$CidadeEnd)
+param([switch]$ResolveOnly, [switch]$CidadeEnd, [switch]$CidadeStreaming)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
@@ -82,7 +82,7 @@ function Resolve-Java {
 }
 
 try {
-    if (-not $CidadeEnd -and -not $env:TEXTURAS_MINECRAFT -and -not $env:TECHCRAFT_JAVA_REF) {
+    if (-not ($CidadeEnd -or $CidadeStreaming) -and -not $env:TEXTURAS_MINECRAFT -and -not $env:TECHCRAFT_JAVA_REF) {
         $java = Resolve-Java
         if ($java) { $env:TECHCRAFT_JAVA_REF = $java }
     }
@@ -94,7 +94,8 @@ try {
     $env:TECHCRAFT_QA_TERRENO = $null
     $env:TECHCRAFT_UPDATE_URL = 'off'
     $workDir = $PSScriptRoot
-    if ($CidadeEnd) {
+    $env:TECHCRAFT_QA_CIDADE_STREAMING_ROOT = $null
+    if ($CidadeEnd -or $CidadeStreaming) {
         $java = Compatible $env:TECHCRAFT_JAVA_REF
         if (-not $java) { $java = Resolve-Java }
         if (-not $java) { throw 'A cidade precisa do JAR da sua instalacao local do Minecraft Java.' }
@@ -104,9 +105,14 @@ try {
         if (-not (Test-Path -LiteralPath $generatorExe -PathType Leaf)) { throw 'Gerador da cidade ausente no pacote.' }
         $workDir = Get-OrCreateCidadeRoot $PSScriptRoot $java {
             param($source, $destination)
-            & $generatorExe $source $destination
+            if ($CidadeStreaming) {
+                & $generatorExe $source $destination '--streaming'
+            } else {
+                & $generatorExe $source $destination
+            }
             if ($LASTEXITCODE -ne 0) { throw 'A cidade nao foi criada ou nao reabriu corretamente.' }
-        }
+        } $CidadeStreaming.IsPresent
+        if ($CidadeStreaming) { $env:TECHCRAFT_QA_CIDADE_STREAMING_ROOT = $workDir }
     }
     $game = Start-Process -FilePath (Join-Path $PSScriptRoot 'TechCraft-Visual-B.exe') -WorkingDirectory $workDir -Wait -PassThru
     exit $game.ExitCode

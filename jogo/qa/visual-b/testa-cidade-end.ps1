@@ -24,6 +24,20 @@ try {
     if ([IO.File]::ReadAllText($personal) -cne 'inalterado' -or [IO.File]::ReadAllText($partial) -cne 'incompleto') {
         throw 'Arquivos fora do cenário foram alterados.'
     }
+    $streaming = Get-OrCreateCidadeRoot $root $jar {
+        param($source,$destination)
+        $world = Join-Path $destination 'mundos/qa-cidade-streaming'
+        [void][IO.Directory]::CreateDirectory($world)
+        [IO.File]::WriteAllBytes((Join-Path $world 'mundo.dvxl'),[byte[]](68,86,88,76,35,0,0,0))
+        [IO.File]::WriteAllText((Join-Path $destination 'LEIA-TESTE.txt'),'streaming pronto')
+    } $true
+    if ($streaming -ceq $scenario -or -not (Test-ReadyCidadeRoot $streaming $true)) {
+        throw 'O cenário de streaming precisa de pasta própria e save v35.'
+    }
+    $streamingAgain = Get-OrCreateCidadeRoot $root $jar { throw 'Reabertura não deve regerar.' } $true
+    if ($streamingAgain -cne $streaming -or (Test-ReadyCidadeRoot $scenario $true)) {
+        throw 'O cenário fixo e o de streaming não devem ser confundidos.'
+    }
     Write-Host 'OK: gerou em pasta nova, reabriu sem sobrescrita, manteve pasta pessoal e tentativa incompleta.'
 } finally {
     if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }

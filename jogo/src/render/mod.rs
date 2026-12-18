@@ -2017,6 +2017,7 @@ struct App {
     mesh_ready: VecDeque<MeshJobResult>,
     /// Threads de geração e de meshing de chunks.
     generation: GenerationPool,
+    city_profile: Option<save::end_city_profile::CityProfile>,
     meshing: MeshPool,
     /// Escalonador das filas de streaming (inserir/upload/snapshot).
     stream_scheduler: StreamScheduler,
@@ -2252,6 +2253,7 @@ impl App {
             // 3 + 3 threads no Ryzen 5600H (6 núcleos/12 threads):
             // sobra folga para a thread principal e o SO.
             generation: GenerationPool::new(3),
+            city_profile: None,
             meshing: MeshPool::new(3),
             stream_scheduler: StreamScheduler::new(),
             debug_open: false,
@@ -2423,8 +2425,9 @@ impl App {
                 let t = Instant::now();
                 // Um gateway pode ter preparado o terreno enquanto a
                 // geração assíncrona estava em voo. Preserve o residente.
-                if !self.world.contains_chunk(pos) {
-                    self.world.insert_chunk(chunk);
+                self.world.insert_generated_chunk(chunk);
+                if let Some(profile)=&self.city_profile {
+                    profile.accept_sentries(pos,&self.world,&mut self.endgame);
                 }
                 self.falling.loaded(&self.world,pos);
                 self.horses.spawn_chunk(&self.world, pos);
@@ -6741,6 +6744,12 @@ impl App {
             self.player.pos.x.floor() as i32,
             self.player.pos.z.floor() as i32,
         );
+        if let Some(profile)=&self.city_profile {
+            if self.world.dimension==Dimension::Final {
+                let bound=profile.bind_end_world(&mut self.world);
+                debug_assert!(bound.is_ok());
+            }
+        }
         self.ensure_inner_gateway();
         for pos in self.streamer.prime(&mut self.world, center, 2) {
             self.falling.loaded(&self.world, pos);
@@ -6751,6 +6760,20 @@ impl App {
             self.cod.spawn_chunk(&self.world,pos);
             self.queue_mesh(pos);
         }
+        if let Some(profile)=&self.city_profile {
+            profile.accept_resident_sentries(&self.world,&mut self.endgame);
+        }
+    }
+
+    fn replace_city_profile(&mut self, profile: Option<save::end_city_profile::CityProfile>) {
+        // Pools duram uma sessão inteira, nunca reaproveitam resultados
+        // de outro save da mesma seed se um dos dois é opt-in.
+        if let Some(session)=&profile {
+            self.generation=session.generation_pool(3);
+        } else if self.city_profile.is_some() {
+            self.generation=GenerationPool::new(3);
+        }
+        self.city_profile=profile;
     }
 
     /// Estado inativo de uma dimensão (cria novo se faltar, ex.: save
@@ -7442,17 +7465,21 @@ impl App {
                 self.eco_versao_carregada = save::SAVE_VERSION_ECO;
             }
         }
-        match save::save_game_with_discoveries(
-            self.base_seed,
-            &self.world,
-            &player,
-            &extras,
-            &others,
-            &self.weather,
-            self.eco_texto.as_deref(),
-            self.recipe_discovery.archived(),
-            &save_path,
-        ) {
+        let result = if let Some(profile)=&self.city_profile {
+            if !profile.matches_save_path(&save_path) {
+                Err("A sessão da cidade só salva no mundo descartável do lançador.".into())
+            } else {
+                save::game_to_bytes_with_discoveries(self.base_seed,&self.world,&player,&extras,
+                    &others,&self.weather,self.eco_texto.as_deref(),self.recipe_discovery.archived())
+                    .map_err(|e|e.to_string())
+                    .and_then(|bytes|profile.save(&bytes).map_err(|e|e.to_string()))
+            }
+        } else {
+            save::save_game_with_discoveries(self.base_seed,&self.world,&player,&extras,
+                &others,&self.weather,self.eco_texto.as_deref(),self.recipe_discovery.archived(),&save_path)
+                .map_err(|e|e.to_string())
+        };
+        match result {
             Ok(()) => {
                 println!("Mundo e jogador salvos em {}", save_path.display());
                 if let Some(entry) = &mut self.current_world {
@@ -7489,11 +7516,22 @@ impl App {
     }
 
     fn load_save_from(&mut self, path: &Path) -> Result<(), String> {
+        let root=std::env::var_os(save::end_city_profile::QA_CITY_ROOT_ENV);
+        self.load_save_in_preview_scope(path,root.as_deref().map(Path::new))
+    }
+
+    fn load_save_in_preview_scope(&mut self, path: &Path, root: Option<&Path>) -> Result<(), String> {
         self.bow_draw.cancel();
         self.eating.cancel();
         self.shield.cancel();
-        match save::load_game(path) {
-            Ok(mut loaded) => {
+        let loaded=if root.is_some_and(|root|save::end_city_profile::is_qa_city_save(path,root)) {
+            save::end_city_profile::CityProfile::open(path.parent().expect("diretório QA validado"))
+                .map(|(profile,game)|(Some(profile),game)).map_err(|e|e.to_string())
+        } else {
+            save::load_game(path).map(|game|(None,game)).map_err(|e|e.to_string())
+        };
+        match loaded {
+            Ok((profile,mut loaded)) => {
                 let mut archived_falling=HashMap::new();
                 for world in std::iter::once(&mut loaded.world).chain(loaded.others.iter_mut().map(|d|&mut d.world)) {
                     let records=world.take_falling_records();
@@ -7518,6 +7556,7 @@ impl App {
                 self.world_spawn = Vec3::new(x as f32 + 0.5, y as f32, z as f32 + 0.5);
                 self.compass_frame.set(None);
                 self.compass_time = 0.0;
+                self.replace_city_profile(profile);
                 self.world = loaded.world;
                 self.falling=archived_falling.remove(&self.world.dimension).unwrap_or_default();
                 let restored = self.boats.restore(&self.world.take_boat_records());
@@ -7586,8 +7625,14 @@ impl App {
                     if dimension != loaded.dimension
                         && !self.inactive.iter().any(|state| state.dimension == dimension)
                     {
-                        self.inactive
-                            .push(DimensionState::new(loaded.base_seed, dimension));
+                        let mut state=DimensionState::new(loaded.base_seed, dimension);
+                        if dimension==Dimension::Final {
+                            if let Some(profile)=&self.city_profile {
+                                let bound=profile.bind_end_world(&mut state.world);
+                                debug_assert!(bound.is_ok());
+                            }
+                        }
+                        self.inactive.push(state);
                     }
                 }
                 self.furnaces = loaded.furnaces;
@@ -14874,4 +14919,57 @@ mod tests_livro_inventario {
         assert_eq!(app.chests[&b].slots[26],Some(diamond));
     }
 
+}
+
+
+#[cfg(test)]
+mod dot_cidade_streaming_app {
+    use super::*;
+    use crate::end_city_scene::{find_foundation, QaCity};
+    use crate::save::end_city_profile::{CityProfile,QA_CITY_SLUG};
+
+    #[test]
+    fn cidade_app_usa_perfil_no_prime_e_salva_sem_vazar_para_mundo_normal() {
+        let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let root=std::env::temp_dir().join(format!("tc-cidade-app-{}-{stamp}",std::process::id()));
+        let worlds=root.join("mundos");
+        std::fs::create_dir_all(&worlds).unwrap();
+        let dir=worlds.join(QA_CITY_SLUG);
+        let path=dir.join(crate::shell::WORLD_SAVE_FILE);
+        let seed=19;
+        let world=World::new_dimension(seed,Dimension::Final);
+        let tile=IVec3::new(-1,200,-17);
+        let foundation=(0..8).find_map(|island|find_foundation(world.seed,island,[1,1])).unwrap();
+        let mut city=QaCity::new(world.seed,foundation);
+        city.add_fixture_block(tile,crate::block::PURPUR_BLOCK);
+        let pos=Vec3::new(-0.5,201.,-16.5);
+        let mut survival=SurvivalState::new();
+        survival.mode=GameMode::Creative;
+        let player=save::PlayerSave::new(pos,0.,0.,pos,survival);
+        let (f,c,t,e,a)=(HashMap::new(),HashMap::new(),HashMap::new(),HashMap::new(),HashMap::new());
+        let extras=save::SaveExtras { furnaces:&f,chests:&c,button_timers:&t,enchanting:&e,anvils:&a,
+            tech:None,village:None,endgame:None,structures:None,brewing:None,wither:None,beacons:None };
+        let bytes=save::game_to_bytes_dimensions(seed,&world,Some(&player),&extras,&[]);
+        let plan=city.chunk_index().worker_plan();
+        let saved_plan=plan.to_persisted_bytes().unwrap();
+        CityProfile::create_new(&dir,&bytes,plan).unwrap();
+        let mut app=App::build(AudioEngine::silent_for_test);
+        assert!(app.load_save_in_preview_scope(&path,None).is_err());
+        app.load_save_in_preview_scope(&path,Some(&root)).unwrap();
+        assert_eq!(app.world.get_block(tile),crate::block::PURPUR_BLOCK);
+        app.current_world=Some(WorldEntry {name:"QA".into(),slug:QA_CITY_SLUG.into(),dir:dir.clone(),
+            save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None});
+        app.world.set_block_quiet(tile,crate::block::STONE);
+        assert!(app.save_game());
+        let (profile,_)=CityProfile::open(&dir).unwrap();
+        assert_eq!(profile.plan().to_persisted_bytes().unwrap(),saved_plan);
+        app.load_save_in_preview_scope(&path,Some(&root)).unwrap();
+        assert_eq!(app.world.get_block(tile),crate::block::STONE);
+        let normal=worlds.join("mundo-normal.dvxl");
+        std::fs::write(&normal,bytes).unwrap();
+        app.load_save_in_preview_scope(&normal,Some(&root)).unwrap();
+        assert!(app.city_profile.is_none());
+        assert_ne!(app.world.get_block(tile),crate::block::PURPUR_BLOCK);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }
