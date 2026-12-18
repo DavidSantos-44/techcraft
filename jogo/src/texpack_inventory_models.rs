@@ -158,6 +158,9 @@ fn special_item(source: &Source, id: &str, images: &mut HashMap<String, Image>)
     -> Option<InventoryModelSprite>
 {
     let (sheet, parts, rotation, scale, center_y) = match id {
+        "ender_chest" => ("entity/chest/ender", mob_model::ender_chest_parts(), [30.,225.,0.], 0.68, 0.47),
+        "dragon_head" => ("entity/enderdragon/dragon", mob_model::dragon_trophy_parts(false),
+            [24.,140.,0.], 0.96, 0.22),
         "chest" => ("entity/chest/normal", mob_model::chest_parts(), [30.,225.,0.], 0.68, 0.47),
         "red_bed" => {
             let mut parts = Vec::new();
@@ -189,7 +192,8 @@ fn special_item(source: &Source, id: &str, images: &mut HashMap<String, Image>)
         _ => return None,
     };
     let material = image_for(source, images, sheet, false)?;
-    if material.width != material.height || material.width < 64 { return None; }
+    let minimum = if id == "dragon_head" { 256 } else { 64 };
+    if material.width != material.height || material.width < minimum { return None; }
     let quads = parts.iter().flat_map(mob_model::part_faces).map(|face| BakedQuad {
         corners:face.corners.map(|p| [0.5+p.x,0.5+p.y-center_y,0.5+p.z]),
         uv:face.uvs,tile:0,normal:[face.normal.x,face.normal.y,face.normal.z],
@@ -356,12 +360,20 @@ pub(super) fn bake(source: &Source) -> InventoryBake {
             (s.overlay.is_none() && s.crop.is_none() && s.iso_top.is_none())
                 .then(|| s.paths.first()?.strip_prefix("item/")).flatten()
         });
-        let ids = from_spec.into_iter().chain(from_map).chain(direct);
+        // O registro tem um nome pt-BR; a identidade do frasco independe
+        // de acento, tradução e do sprite reservado à barra rápida.
+        let from_end = (id == crate::item::ITEM_DRAGON_BREATH).then_some("dragon_breath");
+        let ids = from_end.into_iter().chain(from_spec).chain(from_map).chain(direct);
         let mut tried = false;
         let mut seen = HashSet::new();
-        if let Some(icon) = special_item(source, match def.name {
-            "bau" => "chest", "cama" => "red_bed", "escudo" => "shield", _ => "",
-        }, &mut images) {
+        let special = match id {
+            crate::item::ITEM_ENDER_CHEST => "ender_chest",
+            crate::item::ITEM_DRAGON_HEAD => "dragon_head",
+            _ => match def.name {
+                "bau" => "chest", "cama" => "red_bed", "escudo" => "shield", _ => "",
+            },
+        };
+        if let Some(icon) = special_item(source, special, &mut images) {
             result.icons.insert(def.name,icon);
             continue;
         }

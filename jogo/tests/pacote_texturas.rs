@@ -1694,3 +1694,66 @@ fn suporte_java_alinha_as_garrafas_e_desenha_progresso_de_cima_para_baixo() {
     assert!(draw(0.,0.,0).iter().all(|v|![rgba(progress),rgba(fuel),rgba(bubbles)].contains(&v.color)));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn icones_do_end_usam_folhas_locais_no_criativo_sem_trocar_a_barra() {
+    use jogo_voxel::{
+        hud::{build_creative_ui_with_pack, creative_catalog, creative_layout, SlotView},
+        item::{ItemRegistry, ITEM_DRAGON_BREATH, ITEM_DRAGON_HEAD, ITEM_ENDER_CHEST, ITEM_SHULKER_BOX},
+    };
+    let dir = temp_dir("criativo-end-icones");
+    let jar = dir.join("end-local.jar");
+    // Cada fonte própria tem um canal de cor identificável; o renderer
+    // sombreia as faces 3D, então os canais puros sobrevivem à projeção.
+    let bottle = [199, 0, 177, 255];
+    let head = [0, 0, 247, 255];
+    let ender = [0, 240, 0, 255];
+    let chest = [242, 0, 0, 255];
+    let files = [
+        ("assets/minecraft/textures/gui/container/inventory.png", 0, solid_png(256, 256, [90; 4])),
+        ("assets/minecraft/textures/item/dragon_breath.png", 0, solid_png(16, 16, bottle)),
+        ("assets/minecraft/textures/entity/enderdragon/dragon.png", 0, solid_png(256, 256, head)),
+        ("assets/minecraft/textures/entity/chest/ender.png", 0, solid_png(64, 64, ender)),
+        ("assets/minecraft/textures/entity/chest/normal.png", 0, solid_png(64, 64, chest)),
+    ];
+    std::fs::write(&jar, encode_zip(&files)).unwrap();
+    let pack = load_from_path(&jar).unwrap();
+    let registry = ItemRegistry::new();
+    let ids = creative_catalog(&registry);
+    assert!(!ids.contains(&ITEM_SHULKER_BOX)); // a caixa requer identidade, não nasce deste menu.
+    let sentinels = [ITEM_DRAGON_BREATH, ITEM_DRAGON_HEAD, ITEM_ENDER_CHEST];
+    assert!(sentinels.iter().all(|id| ids.contains(id)));
+    let slots = sentinels.map(|id| {
+        let item = registry.get(id).unwrap();
+        SlotView { name: Some(item.name), count: 1, color: Some([0.4, 0.3, 0.2, 1.]),
+            ..SlotView::default() }
+    });
+    let aspect = 16. / 9.;
+    let layout = creative_layout(aspect);
+    let vertices = build_creative_ui_with_pack(aspect, &layout, &slots, &[SlotView::default(); 36],
+        None, (0., 0.), "", false, 0, 1, None, Some(&pack));
+    let predicates: [fn([f32; 4]) -> bool; 3] = [
+        |c| c == [199. / 255., 0., 177. / 255., 1.],
+        |c| c[2] > 0.35 && c[0] == 0. && c[1] == 0. && c[3] == 1.,
+        |c| c[1] > 0.35 && c[0] == 0. && c[2] == 0. && c[3] == 1.,
+    ];
+    for (i, pred) in predicates.into_iter().enumerate() {
+        let name = slots[i].name.unwrap();
+        assert!(pack.inventory_model_sprite(name).is_some(), "{name}: sem ícone local no inventário");
+        let (x0, y0, x1, y1) = layout.catalog[i];
+        assert!(vertices.iter().any(|v| pred(v.color) && v.position[0] > x0
+            && v.position[0] < x1 && v.position[1] > y0 && v.position[1] < y1), "{name}");
+    }
+    assert!(pack.item_icon("bafo de dragão").is_none());
+    assert!(pack.item_icon("cabeça de dragão").is_none());
+    assert_eq!(pack.item_icon("baú do Ender").unwrap().pixel(5, 5), ender);
+    assert_eq!(pack.item_icon("bau").unwrap().pixel(5, 5), chest);
+
+    // Sem o PNG local, a UI continua usando o fallback anterior.
+    std::fs::write(&jar, encode_zip(&files[..1])).unwrap();
+    let empty = load_from_path(&jar).unwrap();
+    for slot in slots {
+        assert!(empty.inventory_model_sprite(slot.name.unwrap()).is_none());
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
