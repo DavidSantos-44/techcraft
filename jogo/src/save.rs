@@ -211,7 +211,11 @@ pub const SAVE_VERSION_SHIP_TREASURE: u32 = 31;
 pub const SAVE_VERSION_SHULKER: u32 = 32;
 pub const SAVE_VERSION_HORSE_ARMOR: u32 = 33;
 pub const SAVE_VERSION_DISCOVERY: u32 = 34;
-const MAX_SAVE_VERSION: u32 = SAVE_VERSION_DISCOVERY;
+pub const SAVE_VERSION_ENDER_STORAGE: u32 = 38;
+const ENDER_STORAGE_FOOTER: &[u8; 4] = b"END1";
+fn supported_save_version(version: u32) -> bool {
+    (1..=SAVE_VERSION_DISCOVERY).contains(&version) || version == SAVE_VERSION_ENDER_STORAGE
+}
 const DISCOVERY_FOOTER: &[u8;4] = b"RCP1";
 use crate::vanilla_data::recipe_discovery::DiscoverySave;
 const SAVE_FEATURE_CHEST_POSE: u8 = 1;
@@ -813,6 +817,18 @@ fn game_to_bytes_body(
         out.extend_from_slice(DISCOVERY_FOOTER);
         out[4..8].copy_from_slice(&SAVE_VERSION_DISCOVERY.to_le_bytes());
     }
+    if let Some(chest) = player.and_then(|p| p.survival.ender_storage()) {
+        let payload_at = out.len();
+        for &slot in &chest.slots {
+            write_slot(&mut out, slot);
+        }
+        let size = (out.len() - payload_at) as u32;
+        let inner_version: [u8; 4] = out[4..8].try_into().unwrap();
+        out.extend_from_slice(&size.to_le_bytes());
+        out.extend_from_slice(&inner_version);
+        out.extend_from_slice(ENDER_STORAGE_FOOTER);
+        out[4..8].copy_from_slice(&SAVE_VERSION_ENDER_STORAGE.to_le_bytes());
+    }
     let crc = crc32(&out);
     out.extend_from_slice(&crc.to_le_bytes());
     out
@@ -1081,6 +1097,26 @@ fn read_orb_archives(
             dest.set_orb_records(&orbs).map_err(|_| SaveError::CorruptChunk)
         },
     )
+}
+
+fn read_ender_storage(payload: &[u8], survival: &mut SurvivalState) -> Result<(), SaveError> {
+    let items = crate::item::ItemRegistry::new();
+    let mut reader = Reader { data: payload, at: 0 };
+    let mut canonical = Vec::with_capacity(SLOT_MAX_BYTES);
+    for slot in 0..crate::storage::CHEST_SLOTS {
+        let start = reader.at;
+        let stack = reader.slot(SAVE_VERSION_ENDER_STORAGE)?;
+        canonical.clear();
+        write_slot(&mut canonical, stack);
+        if canonical != payload[start..reader.at] {
+            return Err(SaveError::CorruptChunk);
+        }
+        survival.replace_ender_slot(slot, stack, &items).map_err(|_| SaveError::CorruptChunk)?;
+    }
+    if reader.at != payload.len() || survival.ender_storage().is_none() {
+        return Err(SaveError::CorruptChunk);
+    }
+    Ok(())
 }
 
 fn read_offhand_archive(reader: &mut Reader<'_>, player: &mut PlayerSave) -> Result<(), SaveError> {
@@ -2103,10 +2139,28 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
 
     if body.get(..4)!=Some(MAGIC) { return Err(SaveError::BadMagic); }
     let actual_version=u32::from_le_bytes(body.get(4..8).ok_or(SaveError::Truncated)?.try_into().unwrap());
-    if !(1..=MAX_SAVE_VERSION).contains(&actual_version) {
+    if !supported_save_version(actual_version) {
         return Err(SaveError::UnsupportedVersion(actual_version));
     }
-    let (body,version,recipe_discovery)=if actual_version==SAVE_VERSION_DISCOVERY {
+    let (body, inner_version, ender_payload) = if actual_version == SAVE_VERSION_ENDER_STORAGE {
+        let footer = body.len().checked_sub(12).filter(|&at| at >= 8).ok_or(SaveError::Truncated)?;
+        if &body[footer + 8..] != ENDER_STORAGE_FOOTER {
+            return Err(SaveError::CorruptChunk);
+        }
+        let size = u32::from_le_bytes(body[footer..footer + 4].try_into().unwrap()) as usize;
+        let base = u32::from_le_bytes(body[footer + 4..footer + 8].try_into().unwrap());
+        use crate::storage::CHEST_SLOTS;
+        if !(SAVE_VERSION..=SAVE_VERSION_DISCOVERY).contains(&base)
+            || !(CHEST_SLOTS * SLOT_MIN_BYTES..=CHEST_SLOTS * SLOT_MAX_BYTES).contains(&size)
+        {
+            return Err(SaveError::CorruptChunk);
+        }
+        let start = footer.checked_sub(size).filter(|&at| at >= 8).ok_or(SaveError::Truncated)?;
+        (&body[..start], base, Some(&body[start..footer]))
+    } else {
+        (body, actual_version, None)
+    };
+    let (body,version,recipe_discovery)=if inner_version==SAVE_VERSION_DISCOVERY {
         let footer=body.len().checked_sub(12).ok_or(SaveError::Truncated)?;
         if &body[footer+8..]!=DISCOVERY_FOOTER { return Err(SaveError::CorruptChunk); }
         let size=u32::from_le_bytes(body[footer..footer+4].try_into().unwrap()) as usize;
@@ -2116,7 +2170,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         let progress=DiscoverySave::decode(&body[start..footer]).ok_or(SaveError::CorruptChunk)?;
         if progress.known.is_empty() && progress.criteria.is_empty() { return Err(SaveError::CorruptChunk); }
         (&body[..start],base,progress)
-    } else { (body,actual_version,DiscoverySave::default()) };
+    } else { (body,inner_version,DiscoverySave::default()) };
     let mut r = Reader { data: body, at: 8 };
     // Migração v16: save antigo tinha altura 128; chunks e toda
     // posição Y sobem +96 (ver migrate_legacy_chunk_blocks).
@@ -2409,8 +2463,13 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
                 .has_item(&d.world, item));
         if !present { return Err(SaveError::CorruptChunk); }
     }
-    if actual_version==SAVE_VERSION_DISCOVERY && (r.at!=body.len() || player.is_none()) {
+    if (inner_version == SAVE_VERSION_DISCOVERY || ender_payload.is_some())
+        && (r.at != body.len() || player.is_none()) {
         return Err(SaveError::CorruptChunk);
+    }
+    if let Some(payload) = ender_payload {
+        let player = player.as_mut().ok_or(SaveError::CorruptChunk)?;
+        read_ender_storage(payload, &mut player.survival)?;
     }
     Ok(SaveGame {
         base_seed,
@@ -3043,7 +3102,7 @@ fn checked_save_write(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
             let mut header = [0u8; 8];
             old.read_exact(&mut header)?;
             let previous = save_version_of(&header).ok_or(SaveError::BadMagic)?;
-            if !(1..=MAX_SAVE_VERSION).contains(&previous) {
+            if !supported_save_version(previous) {
                 return Err(SaveError::UnsupportedVersion(previous));
             }
             if previous != next {
@@ -3489,5 +3548,87 @@ mod discovery_save_tests {
         assert!(save_game_with_discoveries(92,&end,&player,&ex,&others,&weather,None,&bad,&path).is_err());
         assert_eq!(std::fs::read(&path).unwrap(),modern);
         for p in [&path,&backup] { std::fs::remove_file(p).unwrap(); }
+    }
+}
+
+#[cfg(test)]
+mod ender_storage_save_tests {
+    use super::*;
+    use crate::item::{ItemRegistry, ITEM_DIAMOND, ITEM_IRON_SWORD, ITEM_SHULKER_BOX};
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn ender_storage_preserves_identity_after_death_switching_dimensions_and_migration() {
+        let overworld = World::new_dimension(81, Dimension::Overworld);
+        let end = World::new_dimension(81, Dimension::Final);
+        let items = ItemRegistry::new();
+        let pos = Vec3::new(3.0, 120.0, 5.0);
+        let mut player = PlayerSave::new(pos, 0., 0., pos, SurvivalState::new());
+        let f = HashMap::new();
+        let old = game_to_bytes(&overworld, Some(&player), &f);
+        assert_eq!(save_version_of(&old), Some(SAVE_VERSION));
+        let old_player = game_from_bytes(&old).unwrap().player.unwrap();
+        assert!(old_player.survival.ender_storage().is_none());
+        let diamonds = ItemStack::new(&items, ITEM_DIAMOND, 7);
+        let mut sword = ItemStack::new(&items, ITEM_IRON_SWORD, 1);
+        sword.name = ItemName::new("Guardião");
+        sword.durability = Some(197);
+        assert_eq!(player.survival.replace_ender_slot(0, Some(diamonds), &items), Ok(None));
+        assert_eq!(player.survival.replace_ender_slot(26, Some(sword), &items), Ok(None));
+        assert!(player.survival.replace_ender_slot(27, Some(diamonds), &items).is_err());
+        assert!(player.survival.replace_ender_slot(0, Some(ItemStack::new(&items, ITEM_SHULKER_BOX, 1)), &items).is_err());
+        player.survival.inventory.slots[0] = Some(diamonds);
+        assert_eq!(player.survival.die_and_respawn(), vec![diamonds]);
+
+        let (c,t,e,a) = (HashMap::new(),HashMap::new(),HashMap::new(),HashMap::new());
+        let extras = SaveExtras { furnaces:&f, chests:&c, button_timers:&t, enchanting:&e, anvils:&a,
+            tech:None, village:None, endgame:None, structures:None, brewing:None, wither:None, beacons:None };
+        let discoveries = DiscoverySave {
+            known: BTreeSet::from(["minecraft:stick".into()]),
+            ..DiscoverySave::default()
+        };
+        let new = game_to_bytes_with_discoveries(81,&end,&player,&extras,
+            &[(&overworld,&extras)],&Weather::new(81),None,&discoveries).unwrap();
+        assert_eq!(save_version_of(&new), Some(SAVE_VERSION_ENDER_STORAGE));
+        let loaded = game_from_bytes(&new).unwrap();
+        assert_eq!(loaded.recipe_discovery, discoveries);
+        assert_eq!(loaded.dimension, Dimension::Final);
+        assert_eq!(loaded.others[0].dimension, Dimension::Overworld);
+        assert!(loaded.chests.is_empty() && loaded.others[0].chests.is_empty());
+        let mut reopened = loaded.player.unwrap();
+        assert_eq!(reopened, player);
+
+        let dir = std::env::temp_dir().join(format!("tc-ender-dvxl-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("world.dvxl");
+        checked_save_write(&path, &old).unwrap();
+        checked_save_write(&path, &new).unwrap();
+        assert_eq!(std::fs::read(version_backup_path(&path, SAVE_VERSION)).unwrap(), old);
+        assert_eq!(reopened.survival.replace_ender_slot(26, None, &items), Ok(Some(sword)));
+        assert_eq!(reopened.survival.replace_ender_slot(0, None, &items), Ok(Some(diamonds)));
+        let emptied = game_to_bytes(&overworld, Some(&reopened), &f);
+        assert_eq!(emptied, old);
+        checked_save_write(&path, &emptied).unwrap();
+        assert_eq!(std::fs::read(version_backup_path(&path, SAVE_VERSION_ENDER_STORAGE)).unwrap(), new);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn ender_storage_rejects_corrupt_lengths_and_noncanonical_slots_even_with_good_crc() {
+        let world = World::new_dimension(81, Dimension::Overworld);
+        let pos = Vec3::new(3., 120., 5.);
+        let mut player = PlayerSave::new(pos, 0., 0., pos, SurvivalState::new());
+        let items = ItemRegistry::new();
+        player.survival.replace_ender_slot(0, Some(ItemStack::new(&items, ITEM_DIAMOND, 1)), &items).unwrap();
+        let bytes = game_to_bytes(&world, Some(&player), &HashMap::new());
+        let body = &bytes[..bytes.len()-4];
+        let footer = body.len()-12;
+        let start = footer - (SLOT_MIN_BYTES * crate::storage::CHEST_SLOTS);
+        for (offset, bad) in [(footer, 0xff), (footer+4, 36), (start+2, 0), (start+2, 65), (footer+8, b'X')] {
+            let mut damaged = body.to_vec();
+            damaged[offset] = bad;
+            damaged.extend_from_slice(&crc32(&damaged).to_le_bytes());
+            assert!(matches!(game_from_bytes(&damaged), Err(SaveError::CorruptChunk | SaveError::Truncated)));
+        }
     }
 }

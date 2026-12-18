@@ -13,6 +13,7 @@ use crate::enchant::Enchantment;
 use crate::experience::Experience;
 use crate::item::{Inventory, ItemId, ItemRegistry, ItemStack};
 use crate::math::IVec3;
+use crate::storage::{ChestState, CHEST_SLOTS};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum GameMode {
@@ -52,6 +53,9 @@ pub const SPRINT_HUNGER: f32 = 6.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InvalidOffhandStack;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InvalidEnderSlot;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct SurvivalState {
     pub mode: GameMode,
@@ -63,6 +67,8 @@ pub struct SurvivalState {
     pub exhaustion: f32,
     pub inventory: Inventory,
     offhand: Option<ItemStack>,
+    // Pertence ao jogador, não à dimensão nem a um bloco. Alocado quando usado.
+    ender_storage: Option<Box<ChestState>>,
     /// Armadura vestida: capacete, peitoral, calça, botas.
     pub armor: [Option<ItemStack>; 4],
     pub experience: Experience,
@@ -103,6 +109,7 @@ impl SurvivalState {
             exhaustion: 0.0,
             inventory: Inventory::new(),
             offhand: None,
+            ender_storage: None,
             armor: [None; 4],
             experience: Experience::new(),
             enchant_seed: 0xE7C4_2026_1212,
@@ -118,6 +125,28 @@ impl SurvivalState {
             suffocation_cooldown: 0.0,
             campfire_cooldown: 0.0,
         }
+    }
+
+    pub fn ender_storage(&self) -> Option<&ChestState> {
+        self.ender_storage.as_deref()
+    }
+
+    /// A caixa portátil ainda não tem vínculo de propriedade neste recipiente.
+    pub fn replace_ender_slot(
+        &mut self, slot: usize, next: Option<ItemStack>, items: &ItemRegistry,
+    ) -> Result<Option<ItemStack>, InvalidEnderSlot> {
+        if slot >= CHEST_SLOTS || next.is_some_and(|stack| !crate::shulker_box::valid_contents(stack, items)) {
+            return Err(InvalidEnderSlot);
+        }
+        if next.is_none() && self.ender_storage.is_none() {
+            return Ok(None);
+        }
+        let chest = self.ender_storage.get_or_insert_with(|| Box::new(ChestState::new()));
+        let previous = std::mem::replace(&mut chest.slots[slot], next);
+        if next.is_none() && chest.is_empty() {
+            self.ender_storage = None;
+        }
+        Ok(previous)
     }
 
     pub fn is_dead(&self) -> bool {
