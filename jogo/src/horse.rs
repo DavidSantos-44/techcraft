@@ -9,7 +9,7 @@ use crate::{
     world::World,
 };
 use std::collections::HashSet;
-use crate::item::{self, ItemId};
+use crate::item::{self, ItemId, ItemRegistry, ItemStack};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -43,6 +43,12 @@ impl HorseArmor {
         let effective = (points - impact / (2. + toughness / 4.)).clamp(points / 5., 20.);
         impact * (1. - effective / 25.)
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HorseEquipmentSlot {
+    Saddle,
+    Armor,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -223,6 +229,46 @@ impl HorseFleet {
         horse.armor = Some(armor);
         true
     }
+    /// Move um item entre o cursor e um slot do cavalo. Não altera
+    /// um slot incompatível, um cavalo selvagem/morto ou uma pilha
+    /// cujos metadados o registro atual não pode preservar.
+    pub fn exchange_equipment(
+        &mut self,
+        id: HorseId,
+        slot: HorseEquipmentSlot,
+        cursor: &mut Option<ItemStack>,
+        items: &ItemRegistry,
+    ) -> bool {
+        let Some(horse) = self.rows.iter_mut()
+            .find(|horse| horse.id == id && horse.tamed && horse.health > 0.)
+        else {
+            return false;
+        };
+        if let Some(stack) = *cursor {
+            let compatible = match slot {
+                HorseEquipmentSlot::Saddle => stack.item == item::ITEM_SADDLE,
+                HorseEquipmentSlot::Armor => HorseArmor::from_item(stack.item).is_some(),
+            };
+            if !compatible || stack != ItemStack::new(items, stack.item, 1) {
+                return false;
+            }
+        }
+        let incoming = cursor.map(|stack| stack.item);
+        let previous = match slot {
+            HorseEquipmentSlot::Saddle => horse.saddled.then_some(item::ITEM_SADDLE),
+            HorseEquipmentSlot::Armor => horse.armor.map(HorseArmor::item),
+        };
+        if incoming == previous {
+            return false;
+        }
+        match slot {
+            HorseEquipmentSlot::Saddle => horse.saddled = incoming.is_some(),
+            HorseEquipmentSlot::Armor => horse.armor = incoming.and_then(HorseArmor::from_item),
+        }
+        *cursor = previous.map(|id| ItemStack::new(items, id, 1));
+        true
+    }
+
     pub fn detach(&mut self) {
         self.ridden = None;
         self.phase = 0.;

@@ -90,8 +90,11 @@ impl App {
         let held = self.held_stack();
         let saddle = held.is_some_and(|stack| stack.item == crate::item::ITEM_SADDLE);
         let armor = held.and_then(|stack| crate::horse::HorseArmor::from_item(stack.item));
-        if held.is_some() && !saddle && armor.is_none() { return false; }
+        let sneaking = sneak_pressed(self.mod_keys());
+        if !sneaking && held.is_some() && !saddle && armor.is_none() { return false; }
         let Some(id) = self.horses.target(&self.world, eye, dir, 4.0) else { return false; };
+        if sneaking && self.open_horse_equipment(id) { return true; }
+        if held.is_some() && !saddle && armor.is_none() { return false; }
         if let (Some(armor), Some(stack)) = (armor, held) {
             // A primeira versão não descarta metadados da bigorna.
             // Itens modificados ficam na mão, sem equipar nem consumir.

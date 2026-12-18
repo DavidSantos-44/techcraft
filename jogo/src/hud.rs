@@ -6287,3 +6287,56 @@ mod hud_menu_icons_test;
 #[cfg(test)]
 #[path = "hud_f3_runs_test.rs"]
 mod hud_f3_runs_test;
+
+pub(crate) fn horse_equipment_layout(width: u32, height: u32) -> ChestLayout {
+    let (width, height) = (width.max(1), height.max(1));
+    let scale = ((width / 320).min(height / 240).max(1) as f32)
+        .min(width as f32 / 176.0)
+        .min(height as f32 / 166.0);
+    let (dx, dy) = (2.0 * scale / width as f32, 2.0 * scale / height as f32);
+    let rect = |x, y, w, h| ((x - 88.0) * dx, (83.0 - y - h) * dy,
+                            (x + w - 88.0) * dx, (83.0 - y) * dy);
+    let mut chest = [(0.0, 0.0, 0.0, 0.0); 54];
+    chest[0] = rect(8.0, 20.0, 16.0, 16.0);
+    chest[1] = rect(8.0, 38.0, 16.0, 16.0);
+    ChestLayout {
+        chest,
+        chest_len: 2,
+        inventory: std::array::from_fn(|i| {
+            let y = if i < 9 { 142.0 } else { 84.0 + ((i - 9) / 9) as f32 * 18.0 };
+            rect(8.0 + (i % 9) as f32 * 18.0, y, 16.0, 16.0)
+        }),
+        panel: rect(0.0, 0.0, 176.0, 166.0),
+    }
+}
+
+pub(crate) fn build_horse_equipment_ui(
+    aspect: f32,
+    layout: &ChestLayout,
+    gear: [SlotView; 2],
+    inventory: &[SlotView; 36],
+    cursor: Option<SlotView>,
+    mouse_ndc: (f32, f32),
+) -> Vec<HudVertex> {
+    let mut v = Vec::with_capacity(2048);
+    push_screen_veil(&mut v);
+    let p = layout.panel;
+    push_panel(&mut v, p, aspect);
+    let pixel = (p.3 - p.1) / 166.0;
+    let text_scale = pixel * 1.4;
+    let color = [0.96, 0.93, 0.87, 1.0];
+    push_text(&mut v, "Cavalo", layout.chest[0].0, p.3 - 6.0 * pixel, text_scale, aspect, color);
+    for (i, label) in ["Sela", "Armadura"].iter().enumerate() {
+        let slot = layout.chest[i];
+        push_slot(&mut v, slot, gear[i], aspect, false);
+        push_text(&mut v, label, slot.2 + 5.0 * pixel / aspect, slot.3 - 4.0 * pixel,
+                  text_scale, aspect, color);
+    }
+    push_text(&mut v, "Inventário", layout.inventory[9].0, p.3 - 72.0 * pixel,
+              text_scale, aspect, color);
+    for (i, r) in layout.inventory.iter().enumerate() {
+        push_slot(&mut v, *r, inventory[i], aspect, false);
+    }
+    push_cursor(&mut v, cursor, mouse_ndc, aspect);
+    v
+}

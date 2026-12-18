@@ -178,6 +178,7 @@ mod ender_chest_ui;
 mod boats_ui;
 mod minecarts_ui;
 mod horses_ui;
+mod horse_equipment_ui;
 mod campfires_ui;
 mod cod_ui;
 mod snapshot_probe;
@@ -2057,6 +2058,7 @@ struct App {
     shulker_session: Option<save::shulker_box_profile::QaSession>,
     shulker_box_open: Option<IVec3>,
     hopper_qa_open: Option<IVec3>,
+    horse_equipment_open: Option<crate::horse::HorseId>,
     ender_chest_open: Option<IVec3>,
     meshing: MeshPool,
     /// Escalonador das filas de streaming (inserir/upload/snapshot).
@@ -2304,6 +2306,7 @@ impl App {
             shulker_session: None,
             shulker_box_open: None,
             hopper_qa_open: None,
+            horse_equipment_open: None,
             ender_chest_open: None,
             meshing: MeshPool::new(3),
             stream_scheduler: StreamScheduler::new(),
@@ -5978,6 +5981,7 @@ impl App {
         self.chest_open = None;
         self.shulker_box_open = None;
         self.hopper_qa_open = None;
+        self.horse_equipment_open = None;
         self.ender_chest_open = None;
         let enchanting_stacks = self.take_enchant_menu_stacks();
         self.anvil_open = None;
@@ -6010,6 +6014,7 @@ impl App {
             && self.furnace_open.is_none()
             && self.chest_open.is_none()
             && self.ender_chest_open.is_none()
+            && self.horse_equipment_open.is_none()
             && self.enchant_open.is_none()
             && self.anvil_open.is_none()
             && self.brewing_open.is_none()
@@ -6133,7 +6138,9 @@ impl App {
             return;
         }
         let all = sneak_pressed(self.mod_keys());
-        let stack = if let Some(pos) = self.ender_chest_open {
+        let stack = if let Some(id) = self.horse_equipment_open {
+            self.horse_equipment_drop(id, all)
+        } else if let Some(pos) = self.ender_chest_open {
             self.ender_chest_drop(pos, all)
         } else if let Some(pos)=self.hopper_qa_open {
             self.hopper_qa_drop(pos,all)
@@ -6822,6 +6829,10 @@ impl App {
     /// Clique na tela de inventário/crafting.
     fn ui_click(&mut self, right_button: bool) {
         self.audio.play(Sound::UiClick, 0.7);
+        if let Some(id) = self.horse_equipment_open {
+            self.horse_equipment_click(id, right_button);
+            return;
+        }
         if let Some(pos) = self.ender_chest_open {
             self.ender_chest_click(pos, right_button);
             return;
@@ -8188,6 +8199,7 @@ impl App {
         let in_boat = self.update_boats(dt);
         let in_cart = self.update_carts(dt);
         self.flush_cart_detectors();
+        self.close_invalid_horse_equipment();
         let on_horse = self.update_horses(dt);
         let ground_jump = !in_boat && !in_cart && !on_horse
             && self.player.update_with_jump_event(&self.world, wish, jump, down, dt);
@@ -11134,7 +11146,7 @@ impl ApplicationHandler for App {
                                     self.set_grab(false);
                                     self.goto(ShellScreen::Paused);
                                 }
-                                KeyCode::KeyE => self.open_ui(2, 2),
+                                KeyCode::KeyE => self.open_personal_or_horse_equipment(),
                                 KeyCode::KeyG => self.toggle_mode(),
                                 KeyCode::KeyQ => self.drop_key(),
                                 KeyCode::KeyR => {
@@ -11823,6 +11835,8 @@ impl ApplicationHandler for App {
                         )
                     } else if self.ui_open && self.ender_chest_open.is_some() {
                         self.ender_chest_vertices()
+                    } else if self.ui_open && self.horse_equipment_open.is_some() {
+                        self.horse_equipment_vertices()
                     } else if self.ui_open && self.hopper_qa_open.is_some() {
                         self.hopper_qa_vertices()
                     } else if self.ui_open && self.shulker_box_open.is_some() {
