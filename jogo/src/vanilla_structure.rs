@@ -10,7 +10,7 @@ const MAX_DEPTH: usize = 24;
 const MAX_CELLS: usize = 32_768;
 const MAX_DIM: i32 = 64;
 const MAX_BANNERS: usize = 256;
-const MAX_BANNER_LAYERS: usize = 16;
+pub(crate) const MAX_BANNER_LAYERS: usize = 16;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TemplateState {
@@ -227,7 +227,7 @@ fn token(s: &str, limit: usize) -> bool {
         && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b,b'_'|b'-'|b'.'))
 }
 
-fn valid_pattern_id(s: &str) -> bool {
+pub(crate) fn valid_pattern_id(s: &str) -> bool {
     if s.len() > 128 { return false; }
     let (namespace,path)=s.split_once(':').unwrap_or(("minecraft",s));
     token(namespace,64) && !matches!(namespace,"."|"..") && path.split('/').all(|segment|

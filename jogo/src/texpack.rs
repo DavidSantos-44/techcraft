@@ -36,6 +36,8 @@
 //! código próprio, para compilar igual no cross Windows/mingw e não
 //! depender de baixar crate nova.
 
+#[path = "texpack_banner.rs"]
+pub mod banner;
 #[path = "texpack_inventory_models.rs"]
 mod inventory_models;
 #[path = "texpack_portrait.rs"]
@@ -434,14 +436,14 @@ pub(crate) fn inflate_capped(data: &[u8], cap: usize) -> Result<Vec<u8>, String>
 /// Fluxo zlib (cabeçalho de 2 bytes + deflate + Adler-32, que não
 /// conferimos: PNG/ZIP já têm CRC próprio e um Adler errado não
 /// muda os pixels).
-fn zlib_decompress(data: &[u8]) -> Result<Vec<u8>, String> {
+fn zlib_decompress(data: &[u8], cap: usize) -> Result<Vec<u8>, String> {
     if data.len() < 2 {
         return Err("zlib truncado".into());
     }
     if data[0] & 0x0f != 8 {
         return Err("zlib com método desconhecido".into());
     }
-    inflate(&data[2..])
+    inflate_capped(&data[2..], cap)
 }
 
 /// CRC-32 (IEEE) do ZIP/PNG.
@@ -464,6 +466,10 @@ pub fn crc32(data: &[u8]) -> u32 {
 /// filtros e entrelaçamento Adam7. Gama/perfil de cor são ignorados
 /// (as texturas do vanilla não dependem disso).
 pub fn decode_png(data: &[u8]) -> Result<Image, String> {
+    decode_png_capped(data, 8192, MAX_INFLATE_BYTES)
+}
+
+fn decode_png_capped(data: &[u8], max_side: u32, inflate_cap: usize) -> Result<Image, String> {
     const SIGNATURE: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
     if data.len() < 8 || data[..8] != SIGNATURE {
         return Err("não é PNG (assinatura)".into());
@@ -489,7 +495,7 @@ pub fn decode_png(data: &[u8]) -> Result<Image, String> {
                 bit_depth = chunk[8];
                 color_type = chunk[9];
                 interlace = chunk[12];
-                if width == 0 || height == 0 || width > 8192 || height > 8192 {
+                if width == 0 || height == 0 || width > max_side || height > max_side {
                     return Err(format!("dimensões PNG absurdas: {width}x{height}"));
                 }
             }
@@ -516,7 +522,7 @@ pub fn decode_png(data: &[u8]) -> Result<Image, String> {
     if !matches!(bit_depth, 1 | 2 | 4 | 8 | 16) || (bit_depth < 8 && !matches!(color_type, 0 | 3)) {
         return Err(format!("profundidade PNG não suportada: {bit_depth}"));
     }
-    let raw = zlib_decompress(&idat)?;
+    let raw = zlib_decompress(&idat, inflate_cap)?;
     let mut image = Image { width, height, rgba: vec![0u8; (width * height * 4) as usize] };
 
     // Passadas: 1 sem entrelaçamento, 7 no Adam7 (x0, y0, dx, dy).
@@ -704,6 +710,15 @@ enum Source {
 }
 
 impl Source {
+    fn open(path: &Path) -> Result<Self, String> {
+        if path.is_dir() {
+            Ok(Self::Folder(folder_roots(path)))
+        } else {
+            let bytes = std::fs::read(path).map_err(|e| format!("ler {}: {e}", path.display()))?;
+            index_zip(bytes)
+        }
+    }
+
     /// Lê um caminho canônico relativo à raiz do pacote
     /// (ex. `assets/minecraft/textures/block/stone.png`). Em pasta,
     /// tenta também `minecraft/textures/…`, `textures/…` e o sufixo
@@ -732,6 +747,36 @@ impl Source {
             Source::Zip { bytes, entries } => {
                 let (_, entry) = entries.get(rel)?;
                 extract_zip_entry(bytes, entry).ok()
+            }
+        }
+    }
+
+    // Para imagens pontuais de tamanho conhecido, não descompactar
+    // entradas grandes do pacote inteiro só para rejeitá-las depois.
+    fn read_exact_capped(&self, rel: &str, cap: usize) -> Option<Vec<u8>> {
+        match self {
+            Source::Folder(roots) => {
+                use std::io::Read;
+                for root in roots {
+                    let Ok(file) = std::fs::File::open(root.join(rel)) else { continue; };
+                    let mut bytes = Vec::new();
+                    if file.take(cap as u64 + 1).read_to_end(&mut bytes).is_ok() && bytes.len() <= cap {
+                        return Some(bytes);
+                    }
+                }
+                None
+            }
+            Source::Zip { bytes, entries } => {
+                let (_, entry) = entries.get(rel)?;
+                let size = usize::try_from(entry.uncompressed_size).ok()?;
+                if size > cap { return None; }
+                let raw = bytes.get(entry.compressed.clone())?;
+                let out = match entry.method {
+                    0 if raw.len() == size => raw.to_vec(),
+                    8 => inflate_capped(raw, size).ok()?,
+                    _ => return None,
+                };
+                (out.len() == size && crc32(&out) == entry.crc).then_some(out)
             }
         }
     }
@@ -2629,12 +2674,7 @@ fn chest_icon(sheet: &Image) -> Image {
 /// Erro só se a fonte nem abrir; textura faltante vira fallback
 /// procedural e entra no relatório, nunca derruba o jogo.
 pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
-    let source = if path.is_dir() {
-        Source::Folder(folder_roots(path))
-    } else {
-        let bytes = std::fs::read(path).map_err(|e| format!("ler {}: {e}", path.display()))?;
-        index_zip(bytes)?
-    };
+    let source = Source::open(path)?;
     let mut report = PackReport {
         source: path.display().to_string(),
         tiles_mapped: TILE_SPECS.len() + POTION_TINTS.len() * 2 + 1,
