@@ -108,6 +108,7 @@ pub struct RecipeDiscoveries {
     complete:Vec<bool>,
     rewards:BTreeSet<String>,
     granted:bool,
+    revision:u8,
 }
 
 impl RecipeDiscoveries {
@@ -132,7 +133,7 @@ impl RecipeDiscoveries {
         Some(Self {
             criteria:raw.iter().map(|(_,c)|criterion(c,tags,&resolve).unwrap_or(Criterion::Unsupported)).collect(),
             names:raw.iter().map(|(name,_)|name.clone()).collect(),
-            requirements, rewards, complete:vec![false;raw.len()], granted:false,
+            requirements, rewards, complete:vec![false;raw.len()], granted:false, revision:0,
         })
     }
 
@@ -148,6 +149,7 @@ impl RecipeDiscoveries {
             *flag=keys.contains(name) && !matches!(criterion,Criterion::Unsupported);
         }
         self.granted=false;
+        self.revision=self.complete.iter().filter(|&&flag|flag).count() as u8;
     }
 
     /// Atualiza progresso e só devolve recompensas inéditas. A camada
@@ -163,6 +165,7 @@ impl RecipeDiscoveries {
                 Criterion::Recipe(recipe)=>known.contains(recipe),
                 Criterion::Unsupported=>false,
             };
+            self.revision+=u8::from(*flag);
         }
         if self.requirements.iter().all(|row|row.iter().any(|&i|self.complete[i])) {
             self.granted=true;
@@ -303,11 +306,16 @@ impl DiscoverySession {
 
     pub fn observe(&mut self,inventory:&Inventory)->bool {
         if self.rules.is_empty() { return false; }
-        let ids=inventory.slots.map(|s|s.map_or((ItemId::NONE,0),|s|(s.item,s.count)));
-        if self.last_inventory==Some(ids) { return false; }
-        self.last_inventory=Some(ids);
+        let signature=|slot:&Option<crate::item::ItemStack>|slot.as_ref()
+            .map_or((ItemId::NONE,0),|stack|(stack.item,stack.count));
+        if self.last_inventory.as_ref().is_some_and(|old|inventory.slots.iter().zip(old)
+            .all(|(slot,&key)|signature(slot)==key))
+        { return false; }
+        self.last_inventory=Some(std::array::from_fn(|index|signature(&inventory.slots[index])));
         let mut granted=false;
         for (key,rule) in &mut self.rules {
+            if rule.granted { continue; }
+            let previous_revision=rule.revision;
             let recipes=rule.observe(inventory,&self.saved.known);
             for id in recipes {
                 let size=id.len()+1;
@@ -318,7 +326,9 @@ impl DiscoverySession {
                     granted=true;
                 }
             }
-            if self.saved.criteria.len()<MAX_RULES || self.saved.criteria.contains_key(key) {
+            if rule.revision!=previous_revision
+                && (self.saved.criteria.len()<MAX_RULES || self.saved.criteria.contains_key(key))
+            {
                 let completed=rule.progress_keys();
                 if !completed.is_empty() {
                     let impact=|criteria:&BTreeSet<String>|key.len()+2+

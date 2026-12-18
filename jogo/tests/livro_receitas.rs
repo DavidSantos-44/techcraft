@@ -153,3 +153,58 @@ fn lote_limita_ingrediente_nao_empilhavel_mesmo_com_varias_copias() {
     assert_eq!(inventory.count_item(ITEM_MILK_BUCKET),3);
     assert_eq!(grid.preview(&recipes,&registry).unwrap().item,ITEM_CAKE);
 }
+
+#[test]
+fn busca_do_livro_ignora_acento_e_nao_revela_receita_travada() {
+    use jogo_voxel::crafting::book::BookSession;
+    let r=ItemRegistry::new();
+    let recipes=crafting::recipes();
+    let grid=CraftingGrid::new(3,3);
+    let inv=Inventory::new();
+    let mut view=BookSession::default();
+    view.only_craftable=false;
+    view.edit_search(Some("pá de ferro"));
+    view.refresh(&recipes,&inv,&grid,&r,None);
+    let matches=view.available.iter().map(|&i|recipes[i].output).collect::<Vec<_>>();
+    assert_eq!(matches,&[ITEM_IRON_SHOVEL]);
+    let mut allowed=vec![true;recipes.len()];
+    allowed[view.available[0]]=false;
+    view.invalidate();
+    view.refresh(&recipes,&inv,&grid,&r,Some(&allowed));
+    assert!(view.available.is_empty());
+    view.edit_search(Some("a".repeat(80).as_str()));
+    assert_eq!(view.search.chars().count(),32);
+}
+
+#[test]
+fn aba_seleciona_categoria_da_fonte_local_em_vez_de_palpite() {
+    use jogo_voxel::crafting::book::BookSession;
+    use jogo_voxel::hud::{java_inventory_layout,recipe_book::{recipe_book_layout,recipe_book_hit_tabs,BookHit}};
+    use jogo_voxel::vanilla_data::{self,RecipeBookCategory};
+    let dir=std::env::temp_dir().join(format!("techcraft-aba-livro-{}",std::process::id()));
+    let r=dir.join("data/minecraft/recipe");
+    std::fs::create_dir_all(&r).unwrap();
+    std::fs::write(r.join("teste_a.json"),br#"{"category":"building","type":"minecraft:crafting_shapeless",
+        "ingredients":["minecraft:oak_log"],"result":{"id":"minecraft:oak_planks","count":4}}"#).unwrap();
+    std::fs::write(r.join("teste_b.json"),br#"{"category":"redstone","type":"minecraft:crafting_shapeless",
+        "ingredients":["minecraft:oak_planks"],"result":{"id":"minecraft:stick","count":4}}"#).unwrap();
+    let data=vanilla_data::load_from_path(&dir).unwrap();
+    let r=ItemRegistry::new();
+    let inv=Inventory::new();
+    let grid=CraftingGrid::new(2,2);
+    let mut view=BookSession::default();
+    view.only_craftable=false;
+    view.category=Some(RecipeBookCategory::Redstone);
+    view.refresh_with_data(&data.recipes,&inv,&grid,&r,None,Some(&data));
+    assert_eq!(view.available.len(),1);
+    assert_eq!(data.recipes[view.available[0]].output,ITEM_STICK);
+    for (w,h) in [(1280,720),(360,220)] {
+        let (_,layout)=recipe_book_layout(w,&java_inventory_layout(w,h),true);
+        for (i,&(l,b,r,t)) in layout.tabs.iter().enumerate() {
+            assert!(l>=-1. && r<=layout.panel.0);
+            assert_eq!(recipe_book_hit_tabs(&layout,((l+r)*0.5,(b+t)*0.5),true,true),Some(BookHit::Tab(i)));
+            assert_eq!(recipe_book_hit_tabs(&layout,((l+r)*0.5,(b+t)*0.5),true,false),None);
+        }
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

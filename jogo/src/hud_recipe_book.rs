@@ -14,11 +14,13 @@ pub struct BookLayout {
     pub previous: Rect,
     pub next: Rect,
     pub filter: Rect,
+    pub search: Rect,
+    pub tabs: [Rect;5],
     pub narrow: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BookHit { Toggle, Recipe(usize), Previous, Next, Filter, Panel }
+pub enum BookHit { Toggle, Recipe(usize), Previous, Next, Filter, Search, Tab(usize), Panel }
 
 /// Usa a mesma escala do inventário. Na janela estreita, o livro
 /// fica centralizado e captura cliques em vez de acertar slots atrás.
@@ -31,8 +33,8 @@ pub fn recipe_book_layout(width: u32, inventory: &InventoryLayout, open: bool) -
     let mut book_left = left;
     if open && !narrow {
         // Centraliza o conjunto livro + inventário.
-        book_left = left - 76.*dx;
-        let offset = 75.*dx;
+        book_left = left - 65.*dx;
+        let offset = 86.*dx;
         let shift = |rect: &mut Rect| { rect.0+=offset; rect.2+=offset; };
         shift(&mut inventory.panel);
         shift(&mut inventory.output);
@@ -40,7 +42,7 @@ pub fn recipe_book_layout(width: u32, inventory: &InventoryLayout, open: bool) -
         inventory.craft.iter_mut().for_each(shift);
         if let Some(equipment)=&mut inventory.equipment { equipment.iter_mut().for_each(shift); }
     } else if narrow {
-        book_left = (left+right)*0.5 - 73.5*dx;
+        book_left = (left+right)*0.5 - 61.*dx;
     }
     let rect = |x,y,w,h| (book_left+x*dx,top-(y+h)*dy,book_left+(x+w)*dx,top-y*dy);
     let (x,y)=(inventory.panel.0,inventory.panel.3);
@@ -50,16 +52,25 @@ pub fn recipe_book_layout(width: u32, inventory: &InventoryLayout, open: bool) -
         panel:rect(0.,0.,147.,166.),toggle,narrow,
         recipes:std::array::from_fn(|i|rect(11.+(i%BOOK_COLUMNS) as f32*25.,
             31.+(i/BOOK_COLUMNS) as f32*25.,25.,25.)),
-        previous:rect(38.,137.,12.,17.),next:rect(93.,137.,12.,17.),filter:rect(114.,6.,24.,18.),
+        previous:rect(38.,137.,12.,17.),next:rect(93.,137.,12.,17.),filter:rect(114.,6.,24.,18.),search:rect(12.,6.,98.,18.),
+        tabs:std::array::from_fn(|i|rect(-25.,7.+28.*i as f32,25.,26.)),
     };
     (inventory,layout)
 }
 
 pub fn recipe_book_hit(layout: &BookLayout, mouse: (f32,f32), open: bool) -> Option<BookHit> {
+    recipe_book_hit_tabs(layout,mouse,open,false)
+}
+
+pub fn recipe_book_hit_tabs(layout: &BookLayout, mouse: (f32,f32), open: bool,tabs:bool) -> Option<BookHit> {
     let inside=|r:&Rect|mouse.0>=r.0 && mouse.0<r.2 && mouse.1>=r.1 && mouse.1<r.3;
     if (!open || !layout.narrow) && inside(&layout.toggle) { return Some(BookHit::Toggle); }
     if !open { return None; }
+    if tabs {
+        if let Some(i)=layout.tabs.iter().position(inside) { return Some(BookHit::Tab(i)); }
+    }
     if inside(&layout.filter) { return Some(BookHit::Filter); }
+    if inside(&layout.search) { return Some(BookHit::Search); }
     if inside(&layout.previous) { return Some(BookHit::Previous); }
     if inside(&layout.next) { return Some(BookHit::Next); }
     if let Some(i)=layout.recipes.iter().position(inside) { return Some(BookHit::Recipe(i)); }
@@ -84,7 +95,7 @@ pub fn push_book_toggle(v:&mut Vec<HudVertex>, layout:&BookLayout, aspect:f32, p
 
 pub fn push_book_panel(v:&mut Vec<HudVertex>, layout:&BookLayout, aspect:f32, pack:&TexturePack,
     entries:&[SlotView], page:usize, pages:usize, mouse:(f32,f32), cursor:Option<SlotView>,
-    presentation: Option<(&[bool],bool)>,
+    presentation: Option<(&[bool],bool)>, search:&str, focused:bool,
 ) {
     let (l,b,r,t)=layout.panel;
     let w=r-l;
@@ -96,8 +107,11 @@ pub fn push_book_panel(v:&mut Vec<HudVertex>, layout:&BookLayout, aspect:f32, pa
     }
     let text=[0.15,0.15,0.15,1.];
     let only= presentation.is_none_or(|(_,flag)|flag);
-    let title=if only {"Fabricáveis"} else {"Receitas"};
-    push_text_centered_fitted(v,title,l+w*0.41,t-h*0.075,0.008,w*0.70,aspect,text);
+    let (sl,sb,sr,st)=layout.search;
+    push_quad(v,sl,sb,sr,st,if focused {[0.14,0.18,0.14,1.]} else {[0.23,0.25,0.23,1.]});
+    let label=if search.is_empty() {"Buscar..."} else {search};
+    super::push_text_fitted(v,label,sl+w*0.024,st-h*0.03,0.008,sr-sl-w*0.05,aspect,
+        if search.is_empty() {[0.73,0.75,0.73,1.]} else {[0.98,0.98,0.98,1.]});
     let (fl,fb,fr,ft)=layout.filter;
     push_quad(v,fl,fb,fr,ft,if only {[0.56,0.70,0.48,1.]} else {[0.62,0.62,0.62,1.]});
     push_text_centered_fitted(v,if only {"SIM"} else {"TODAS"},
@@ -119,7 +133,8 @@ pub fn push_book_panel(v:&mut Vec<HudVertex>, layout:&BookLayout, aspect:f32, pa
         if hover { hovered=view.name; }
     }
     if entries.is_empty() {
-        push_text_centered_fitted(v,if only {"Sem materiais"} else {"Nenhuma receita"},(l+r)*0.5,t-h*0.42,0.009,w*0.8,aspect,text);
+        let empty=if !search.is_empty() {"Nenhum resultado"} else if only {"Sem materiais"} else {"Nenhuma receita"};
+        push_text_centered_fitted(v,empty,(l+r)*0.5,t-h*0.42,0.009,w*0.8,aspect,text);
     }
     if pages>1 {
         for (rect,label,active) in [(layout.previous,"<",page>0),(layout.next,">",page+1<pages)] {
@@ -139,5 +154,23 @@ pub fn push_book_panel(v:&mut Vec<HudVertex>, layout:&BookLayout, aspect:f32, pa
         let (x,y)=mouse;
         let half=h*8./166.;
         push_java_inventory_item(v,(x-half/aspect,y-half,x+half/aspect,y+half),view,aspect,pack);
+    }
+}
+
+pub const BOOK_CATEGORIES:[Option<crate::vanilla_data::RecipeBookCategory>;5]={
+    use crate::vanilla_data::RecipeBookCategory::*;
+    [None,Some(Building),Some(Equipment),Some(Redstone),Some(Misc)]
+};
+
+pub fn push_book_tabs(v:&mut Vec<HudVertex>,layout:&BookLayout,aspect:f32,pack:&TexturePack,
+    icons:[SlotView;5],active:Option<crate::vanilla_data::RecipeBookCategory>)
+{
+    for (i,(&rect,icon)) in layout.tabs.iter().zip(icons).enumerate() {
+        let (l,b,r,t)=rect;
+        let color=if BOOK_CATEGORIES[i]==active {[0.67,0.76,0.56,1.]} else {[0.47,0.51,0.43,1.]};
+        push_quad(v,l,b,r,t,color);
+        let dx=(r-l)*0.19;
+        let dy=(t-b)*0.19;
+        push_java_inventory_item(v,(l+dx,b+dy,r-dx,t-dy),icon,aspect,pack);
     }
 }

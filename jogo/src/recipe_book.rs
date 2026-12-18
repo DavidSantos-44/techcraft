@@ -122,19 +122,43 @@ pub struct BookSession {
     pub available: Vec<usize>,
     pub craftable: std::collections::HashSet<usize>,
     pub only_craftable: bool,
+    pub search: String,
+    pub search_focused: bool,
+    pub category: Option<crate::vanilla_data::RecipeBookCategory>,
 }
 
 impl Default for BookSession {
     fn default() -> Self { Self { open:false,page:0,key:None,available:Vec::new(),
-        craftable:std::collections::HashSet::new(),only_craftable:true } }
+        craftable:std::collections::HashSet::new(),only_craftable:true,
+        search:String::new(),search_focused:false,category:None } }
 }
 
 impl BookSession {
     pub fn invalidate(&mut self) { self.key=None; }
 
+    pub fn edit_search(&mut self, text:Option<&str>) {
+        if let Some(text)=text {
+            let remaining=32usize.saturating_sub(self.search.chars().count());
+            self.search.extend(text.chars().filter(|c|c.is_alphanumeric() || *c==' ' || *c=='-')
+                .take(remaining));
+        } else {
+            self.search.pop();
+        }
+        self.page=0;
+        self.invalidate();
+    }
+
     pub fn refresh(&mut self, recipes:&[Recipe], inventory:&Inventory, grid:&CraftingGrid,
         registry:&ItemRegistry, allowed:Option<&[bool]>)
     {
+        let data=if self.search.is_empty() && self.category.is_none() { None }
+            else { crate::vanilla_data::global() };
+        self.refresh_with_data(recipes,inventory,grid,registry,allowed,data);
+    }
+
+    pub fn refresh_with_data(&mut self, recipes:&[Recipe], inventory:&Inventory, grid:&CraftingGrid,
+        registry:&ItemRegistry, allowed:Option<&[bool]>,data:Option<&crate::vanilla_data::VanillaData>,
+    ) {
         if self.key.as_ref().is_some_and(|(old_inv,old_grid)| old_inv==inventory && old_grid==grid) {
             return;
         }
@@ -143,10 +167,22 @@ impl BookSession {
         self.craftable.clear();
         let mut combined=inventory.clone();
         let can_clear=grid.cells.iter().copied().flatten().all(|stack|combined.add(stack,registry).is_none());
+        let query=crate::hud::normalize_search(self.search.trim());
         for (i,recipe) in recipes.iter().enumerate() {
             let fits=if recipe.is_shapeless() { recipe.ingredients.len()<=grid.cells.len() }
                 else { recipe.width<=grid.width && recipe.height<=grid.height };
             if !fits || !allowed.and_then(|rules|rules.get(i)).copied().unwrap_or(true) { continue; }
+            if self.category.is_some() && data.and_then(|data|data.local_recipe_category(recipe))!=self.category {
+                continue;
+            }
+            if !query.is_empty() {
+                let display=registry.get(recipe.output).map(|def| {
+                    if let Some(data)=data { data.display_name_or(def.name) }
+                    else { crate::vanilla_data::own_display_name(def.name).unwrap_or(def.name) }
+                }).unwrap_or(recipe.name);
+                if !crate::hud::normalize_search(display).contains(&query)
+                    && !crate::hud::normalize_search(recipe.name).contains(&query) { continue; }
+            }
             let ready=can_clear && placement(recipe,grid.width,grid.height,&combined).is_ok();
             if ready { self.craftable.insert(i); }
             if ready || !self.only_craftable { self.available.push(i); }

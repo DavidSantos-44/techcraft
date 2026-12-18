@@ -6211,11 +6211,19 @@ impl App {
     }
 
     fn recipe_book_click(&mut self, layout:&crate::hud::recipe_book::BookLayout, right_button:bool) -> bool {
-        use crate::hud::recipe_book::{recipe_book_hit, BookHit, BOOK_PAGE_SIZE};
-        let hit=recipe_book_hit(layout,self.mouse_ndc,self.recipe_book.open);
+        use crate::hud::recipe_book::{recipe_book_hit_tabs, BookHit, BOOK_CATEGORIES, BOOK_PAGE_SIZE};
+        let tabs=crate::vanilla_data::global().is_some_and(|data|data.has_recipe_categories());
+        let hit=recipe_book_hit_tabs(layout,self.mouse_ndc,self.recipe_book.open,tabs);
         if right_button { return hit.is_some() || self.recipe_book.open && layout.narrow; }
+        self.recipe_book.search_focused=hit==Some(BookHit::Search);
         match hit {
             Some(BookHit::Toggle) => { self.recipe_book.open=!self.recipe_book.open; }
+            Some(BookHit::Search) => {}
+            Some(BookHit::Tab(i)) => {
+                self.recipe_book.category=BOOK_CATEGORIES[i];
+                self.recipe_book.page=0;
+                self.recipe_book.invalidate();
+            }
             Some(BookHit::Filter) => {
                 self.recipe_book.only_craftable=!self.recipe_book.only_craftable;
                 self.recipe_book.page=0;
@@ -6245,6 +6253,24 @@ impl App {
             Some(BookHit::Panel) => {}
             None if self.recipe_book.open && layout.narrow => { self.recipe_book.open=false; }
             None => return false,
+        }
+        true
+    }
+
+    fn recipe_book_key(&mut self,code:KeyCode,text:Option<&str>)->bool {
+        if !self.ui_open || !self.recipe_book.open || !self.recipe_book.search_focused { return false; }
+        match code {
+            KeyCode::Escape => self.close_ui(),
+            KeyCode::Enter => self.recipe_book.search_focused=false,
+            KeyCode::Backspace => self.recipe_book.edit_search(None),
+            KeyCode::Space => self.recipe_book.edit_search(Some(" ")),
+            _ => {
+                if let Some(text)=text { self.recipe_book.edit_search(Some(text)); }
+                else if let Some(ch)=key_char(code) {
+                    let mut utf8=[0u8;4];
+                    self.recipe_book.edit_search(Some(ch.encode_utf8(&mut utf8)));
+                }
+            }
         }
         true
     }
@@ -10357,6 +10383,7 @@ impl ApplicationHandler for App {
                     match event.state {
                         ElementState::Pressed => {
                             self.keys.insert(code);
+                            if self.recipe_book_key(code,event.text.as_deref()) { return; }
                             // Inventário criativo: busca focada captura a
                             // digitação (E vira letra; Esc fecha, Enter
                             // sai do foco). Sem foco, / foca e
@@ -11381,9 +11408,17 @@ impl ApplicationHandler for App {
                                             recipe.output_count)));
                                         ready[slot]=self.recipe_book.craftable.contains(&i);
                                     }
+                                    if crate::vanilla_data::global().is_some_and(|data|data.has_recipe_categories()) {
+                                        use crate::item::{ITEM_BOOK,ITEM_PLANKS,ITEM_IRON_AXE,ITEM_REDSTONE,ITEM_STICK};
+                                        let icons=[ITEM_BOOK,ITEM_PLANKS,ITEM_IRON_AXE,ITEM_REDSTONE,ITEM_STICK]
+                                            .map(|id|self.slot_view(Some(ItemStack::new(&self.items,id,1))));
+                                        crate::hud::recipe_book::push_book_tabs(&mut vertices,&book,aspect,pack,
+                                            icons,self.recipe_book.category);
+                                    }
                                     push_book_panel(&mut vertices,&book,aspect,pack,&entries[..end-start],
                                         page,pages,self.mouse_ndc,cursor,
-                                        Some((&ready[..end-start],self.recipe_book.only_craftable)));
+                                        Some((&ready[..end-start],self.recipe_book.only_craftable)),
+                                        &self.recipe_book.search,self.recipe_book.search_focused);
                                 }
                             }
                         }
@@ -14516,6 +14551,28 @@ mod tests_livro_inventario {
         app.personal_inventory_screen_click(&base,false);
         assert!(app.craft_grid.cells.iter().all(Option::is_none));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn buscar_no_livro_captura_e_sem_fechar_inventario() {
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.screen=ShellScreen::Playing;
+        app.survival.mode=crate::survival::GameMode::Survival;
+        app.open_ui(2,2);
+        let base=java_inventory_layout(1280,720);
+        let (_,book)=app.recipe_book_geometry(&base).unwrap();
+        app.mouse_ndc=center(book.toggle);
+        app.personal_inventory_screen_click(&base,false);
+        let (_,book)=app.recipe_book_geometry(&base).unwrap();
+        app.mouse_ndc=center(book.search);
+        app.personal_inventory_screen_click(&base,false);
+        assert!(app.recipe_book_key(KeyCode::KeyE,Some("é")));
+        assert!(app.ui_open && app.recipe_book.open);
+        assert_eq!(app.recipe_book.search,"é");
+        assert!(app.recipe_book_key(KeyCode::Backspace,None));
+        assert!(app.recipe_book.search.is_empty());
+        assert!(app.recipe_book_key(KeyCode::Enter,None));
+        assert!(!app.recipe_book_key(KeyCode::KeyE,Some("e")));
     }
 
 }

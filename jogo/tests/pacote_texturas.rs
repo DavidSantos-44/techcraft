@@ -1387,7 +1387,7 @@ fn livro_de_receitas_le_painel_local_e_preserva_icones() {
     let (_,book)=recipe_book_layout(1280,&java_inventory_layout(1280,720),true);
     let mut v=vec![];
     push_book_toggle(&mut v,&book,16./9.,&pack);
-    push_book_panel(&mut v,&book,16./9.,&pack,&[SlotView::default();3],0,2,(0.,0.),None,None);
+    push_book_panel(&mut v,&book,16./9.,&pack,&[SlotView::default();3],0,2,(0.,0.),None,None,"",false);
     assert!(v.iter().any(|v|v.color==local.map(|v|f32::from(v)/255.)));
     assert!(v.iter().any(|v|v.color==icon.map(|v|f32::from(v)/255.)));
     assert!(v.len()<12000);

@@ -943,6 +943,22 @@ const MAX_TAG_VALUES: usize = 65_536;
 // Dados bakeados
 // ------------------------------------------------------------------
 
+/// Categorias gravadas na receita do Java, usadas pelas abas do livro.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecipeBookCategory { Building, Equipment, Redstone, Misc }
+
+impl RecipeBookCategory {
+    fn from_json(json:&Json)->Option<Self> {
+        match json.get("category").and_then(Json::as_str) {
+            Some("building")=>Some(Self::Building),
+            Some("equipment")=>Some(Self::Equipment),
+            Some("redstone")=>Some(Self::Redstone),
+            Some("misc")|None=>Some(Self::Misc),
+            Some(_)=>None,
+        }
+    }
+}
+
 /// Dados vanilla já convertidos para as tabelas próprias. Só guarda
 /// o que mapeamos (nomes resolvidos + receitas convertidas): o resto
 /// do arquivo é descartado na abertura.
@@ -963,6 +979,7 @@ pub struct VanillaData {
     /// O jogo ainda não aplica progresso no save.
     pub recipe_discoveries: Vec<(String, recipe_discovery::RecipeDiscoveries)>,
     recipe_keys_by_signature: HashMap<String, Vec<String>>,
+    recipe_categories: HashMap<String, Option<RecipeBookCategory>>,
     /// Fundições convertidas: entrada -> saída/XP.
     pub smelting: Vec<(ItemId, SmeltRecipe)>,
     pub campfire_cooking: Vec<(ItemId, crate::campfire::CookRecipe)>,
@@ -1003,6 +1020,16 @@ impl VanillaData {
     pub fn local_recipe_keys(&self, recipe: &Recipe) -> &[String] {
         self.recipe_keys_by_signature.get(&recipe_signature(recipe))
             .map(Vec::as_slice).unwrap_or(&[])
+    }
+
+    /// Uma receita própria sem par local ou categoria conflitante
+    /// fica sem categoria oficial, em vez de adivinhar pelo nome.
+    pub fn has_recipe_categories(&self)->bool {
+        self.recipe_categories.values().any(Option::is_some)
+    }
+
+    pub fn local_recipe_category(&self,recipe:&Recipe)->Option<RecipeBookCategory> {
+        self.recipe_categories.get(&recipe_signature(recipe)).copied().flatten()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -1508,12 +1535,14 @@ fn bake_recipes(data: &mut VanillaData, files: &[(String, Vec<u8>)], resolver: &
     let mut seen_campfire = HashSet::new();
     for (name, bytes) in files {
         data.recipes_seen += 1;
-        let converted = parse_json(bytes)
-            .ok()
-            .and_then(|json| convert_recipe(resolver, &json));
+        let json=parse_json(bytes).ok();
+        let converted = json.as_ref().and_then(|json|convert_recipe(resolver,json));
         match converted {
             Some(Converted::Crafting(recipe)) => {
                 let signature = recipe_signature(&recipe);
+                let category=json.as_ref().and_then(RecipeBookCategory::from_json);
+                data.recipe_categories.entry(signature.clone())
+                    .and_modify(|old|{ if *old!=category { *old=None; } }).or_insert(category);
                 let keys = data.recipe_keys_by_signature.entry(signature.clone()).or_default();
                 if let Some(key) = recipe_discovery::recipe_key(name) {
                     if !keys.contains(&key) { keys.push(key); }

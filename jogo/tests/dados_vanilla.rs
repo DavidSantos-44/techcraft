@@ -724,3 +724,23 @@ fn chaves_do_livro_nao_se_perdem_ao_deduplicar_receitas_identicas() {
     assert!(data.local_recipe_keys(&incompatible).is_empty());
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn categoria_do_livro_vem_do_pacote_sem_classificar_conflitos() {
+    use jogo_voxel::vanilla_data::RecipeBookCategory;
+    let dir=temp_dir("livro-categorias");
+    let jar=dir.join("client.jar");
+    let redstone=RECEITA_GRAVETO.replacen("{",r#"{"category":"redstone","#,1);
+    let building=RECEITA_GRAVETO.replacen("{",r#"{"category":"building","#,1);
+    std::fs::write(&jar,build_zip(&[("data/minecraft/recipe/teste_a.json",redstone.as_bytes(),false)])).unwrap();
+    let data=load_from_path(&jar).unwrap();
+    assert_eq!(data.local_recipe_category(&data.recipes[0]),Some(RecipeBookCategory::Redstone));
+    std::fs::write(&jar,build_zip(&[
+        ("data/minecraft/recipe/teste_a.json",redstone.as_bytes(),false),
+        ("data/minecraft/recipe/teste_b.json",building.as_bytes(),false),
+    ])).unwrap();
+    let data=load_from_path(&jar).unwrap();
+    assert_eq!(data.recipes.len(),1);
+    assert_eq!(data.local_recipe_category(&data.recipes[0]),None);
+    std::fs::remove_dir_all(dir).unwrap();
+}
