@@ -1378,9 +1378,13 @@ fn livro_de_receitas_le_painel_local_e_preserva_icones() {
     let jar=dir.join("instalacao.jar");
     let local=[19,62,124,255];
     let icon=[241,72,35,255];
+    let selected=[32,218,150,255];
+    let filter=[138,27,195,255];
     let sources=[
         ("assets/minecraft/textures/gui/recipe_book.png",0,solid_png(256,256,local)),
         ("assets/minecraft/textures/gui/sprites/recipe_book/button.png",0,solid_png(20,18,icon)),
+        ("assets/minecraft/textures/gui/sprites/recipe_book/tab_selected.png",0,solid_png(25,26,selected)),
+        ("assets/minecraft/textures/gui/sprites/recipe_book/filter_enabled.png",0,solid_png(24,18,filter)),
     ];
     std::fs::write(&jar,encode_zip(&sources)).unwrap();
     let pack=load_from_path(&jar).unwrap();
@@ -1388,8 +1392,10 @@ fn livro_de_receitas_le_painel_local_e_preserva_icones() {
     let mut v=vec![];
     push_book_toggle(&mut v,&book,16./9.,&pack);
     push_book_panel(&mut v,&book,16./9.,&pack,&[SlotView::default();3],0,2,(0.,0.),None,None,"",false);
-    assert!(v.iter().any(|v|v.color==local.map(|v|f32::from(v)/255.)));
-    assert!(v.iter().any(|v|v.color==icon.map(|v|f32::from(v)/255.)));
+    push_book_tabs(&mut v,&book,16./9.,&pack,[SlotView::default();5],None);
+    for color in [local,icon,selected,filter] {
+        assert!(v.iter().any(|v|v.color==color.map(|v|f32::from(v)/255.)));
+    }
     assert!(v.len()<12000);
     std::fs::remove_dir_all(dir).unwrap();
 }

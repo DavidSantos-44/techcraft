@@ -113,9 +113,13 @@ pub fn push_book_panel(v:&mut Vec<HudVertex>, layout:&BookLayout, aspect:f32, pa
     super::push_text_fitted(v,label,sl+w*0.024,st-h*0.03,0.008,sr-sl-w*0.05,aspect,
         if search.is_empty() {[0.73,0.75,0.73,1.]} else {[0.98,0.98,0.98,1.]});
     let (fl,fb,fr,ft)=layout.filter;
-    push_quad(v,fl,fb,fr,ft,if only {[0.56,0.70,0.48,1.]} else {[0.62,0.62,0.62,1.]});
-    push_text_centered_fitted(v,if only {"SIM"} else {"TODAS"},
-        (fl+fr)*0.5,ft-h*0.026,0.006,(fr-fl)*0.95,aspect,text);
+    if let Some(sprite)=&pack.hud().recipe_book_filters[usize::from(only)] {
+        push_baked_hud_sprite(v,layout.filter,sprite);
+    } else {
+        push_quad(v,fl,fb,fr,ft,if only {[0.56,0.70,0.48,1.]} else {[0.62,0.62,0.62,1.]});
+        push_text_centered_fitted(v,if only {"SIM"} else {"TODAS"},
+            (fl+fr)*0.5,ft-h*0.026,0.006,(fr-fl)*0.95,aspect,text);
+    }
     let mut hovered=None;
     let hit=recipe_book_hit(layout,mouse,true);
     for (i,(&outer,&view)) in layout.recipes.iter().zip(entries).enumerate() {
@@ -167,8 +171,13 @@ pub fn push_book_tabs(v:&mut Vec<HudVertex>,layout:&BookLayout,aspect:f32,pack:&
 {
     for (i,(&rect,icon)) in layout.tabs.iter().zip(icons).enumerate() {
         let (l,b,r,t)=rect;
-        let color=if BOOK_CATEGORIES[i]==active {[0.67,0.76,0.56,1.]} else {[0.47,0.51,0.43,1.]};
-        push_quad(v,l,b,r,t,color);
+        let selected=BOOK_CATEGORIES[i]==active;
+        if let Some(sprite)=&pack.hud().recipe_book_tabs[usize::from(selected)] {
+            push_baked_hud_sprite(v,rect,sprite);
+        } else {
+            let color=if selected {[0.67,0.76,0.56,1.]} else {[0.47,0.51,0.43,1.]};
+            push_quad(v,l,b,r,t,color);
+        }
         let dx=(r-l)*0.19;
         let dy=(t-b)*0.19;
         push_java_inventory_item(v,(l+dx,b+dy,r-dx,t-dy),icon,aspect,pack);
