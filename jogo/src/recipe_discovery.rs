@@ -161,3 +161,89 @@ impl RecipeDiscoveries {
         } else { Vec::new() }
     }
 }
+
+/// Bloco do jogador, global entre dimensões. Chaves textuais evitam
+/// depender da ordem dos arquivos locais. Não grava em disco sozinho.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DiscoverySave {
+    pub known:BTreeSet<String>,
+    pub criteria:std::collections::BTreeMap<String,BTreeSet<String>>,
+}
+
+const MAX_UNLOCKS: usize=4096;
+const MAX_RULES: usize=4096;
+const MAX_PER_RULE: usize=64;
+const MAX_PROGRESS_BYTES: usize=1024*1024;
+
+fn write_key(bytes:&mut Vec<u8>,key:&str)->Option<()> {
+    if key.is_empty() || key.len()>160 || key.chars().any(char::is_control) { return None; }
+    bytes.push(key.len() as u8);
+    bytes.extend_from_slice(key.as_bytes());
+    Some(())
+}
+
+impl DiscoverySave {
+    pub fn encode(&self)->Option<Vec<u8>> {
+        if self.known.len()>MAX_UNLOCKS || self.criteria.len()>MAX_RULES { return None; }
+        let mut bytes=vec![];
+        bytes.extend_from_slice(&(self.known.len() as u16).to_le_bytes());
+        for k in &self.known {
+            if id(k).as_deref()!=Some(k) { return None; }
+            write_key(&mut bytes,k)?;
+        }
+        bytes.extend_from_slice(&(self.criteria.len() as u16).to_le_bytes());
+        for (rule,criteria) in &self.criteria {
+            if !rule.starts_with("minecraft:recipes/") || id(rule).as_deref()!=Some(rule)
+                || criteria.is_empty() || criteria.len()>MAX_PER_RULE { return None; }
+            write_key(&mut bytes,rule)?;
+            bytes.push(criteria.len() as u8);
+            for key in criteria { write_key(&mut bytes,key)?; }
+            if bytes.len()>MAX_PROGRESS_BYTES { return None; }
+        }
+        Some(bytes)
+    }
+
+    pub fn decode(mut bytes:&[u8])->Option<Self> {
+        if bytes.len()>MAX_PROGRESS_BYTES { return None; }
+        fn number(bytes:&mut &[u8])->Option<usize> {
+            let (part,rest)=bytes.split_at_checked(2)?;
+            *bytes=rest;
+            Some(u16::from_le_bytes(part.try_into().ok()?) as usize)
+        }
+        fn key(bytes:&mut &[u8])->Option<String> {
+            let (&len,rest)=bytes.split_first()?;
+            let (raw,rest)=rest.split_at_checked(len as usize)?;
+            let key=std::str::from_utf8(raw).ok()?;
+            if key.is_empty() || key.len()>160 || key.chars().any(char::is_control) { return None; }
+            *bytes=rest;
+            Some(key.into())
+        }
+
+        let mut progress=Self::default();
+        let count=number(&mut bytes)?;
+        if count>MAX_UNLOCKS { return None; }
+        for _ in 0..count {
+            let name=key(&mut bytes)?;
+            if id(&name).as_deref()!=Some(name.as_str()) || !progress.known.insert(name) {
+                return None;
+            }
+        }
+        let count=number(&mut bytes)?;
+        if count>MAX_RULES { return None; }
+        for _ in 0..count {
+            let rule=key(&mut bytes)?;
+            if !rule.starts_with("minecraft:recipes/") || id(&rule).as_deref()!=Some(rule.as_str()) {
+                return None;
+            }
+            let (&count,rest)=bytes.split_first()?;
+            bytes=rest;
+            if count==0 || usize::from(count)>MAX_PER_RULE { return None; }
+            let mut criteria=BTreeSet::new();
+            for _ in 0..count {
+                if !criteria.insert(key(&mut bytes)?) { return None; }
+            }
+            if progress.criteria.insert(rule,criteria).is_some() { return None; }
+        }
+        bytes.is_empty().then_some(progress)
+    }
+}

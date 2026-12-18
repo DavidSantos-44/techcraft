@@ -92,3 +92,23 @@ fn restaurar_progresso_por_nome_resiste_a_ordem_diferente_e_nao_repete_recompens
     again.restore_progress(&restored.progress_keys());
     assert!(again.observe(&inv,&BTreeSet::from(["minecraft:receita_teste".to_string()])).is_empty());
 }
+
+#[test]
+fn blob_do_progresso_reabre_sem_indices_e_recusa_corrupcao() {
+    use jogo_voxel::vanilla_data::recipe_discovery::DiscoverySave;
+    let save=DiscoverySave {
+        known:BTreeSet::from(["minecraft:receita_teste".into()]),
+        criteria:std::collections::BTreeMap::from([("minecraft:recipes/blocos/teste".into(),
+            BTreeSet::from(["tem_item".into()]))]),
+    };
+    let bytes=save.encode().unwrap();
+    assert_eq!(DiscoverySave::decode(&bytes),Some(save.clone()));
+    for i in 0..bytes.len() { assert!(DiscoverySave::decode(&bytes[..i]).is_none()); }
+    let mut extra=bytes.clone();
+    extra.push(0);
+    assert!(DiscoverySave::decode(&extra).is_none());
+    assert_eq!(DiscoverySave::decode(&[0,0,0,0]),Some(DiscoverySave::default()));
+    let mut invalid=save;
+    invalid.known.insert("minecraft:../../nao".into());
+    assert!(invalid.encode().is_none());
+}
