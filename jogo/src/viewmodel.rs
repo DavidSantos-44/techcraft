@@ -294,6 +294,7 @@ pub struct SpriteItem {
     pub categoria: Categoria,
     pub malha: Vec<QuadExtrudido>,
     pub ponto_cabo: Option<crate::math::Vec3>,
+    pub ponto_ponta_vara: Option<crate::math::Vec3>,
 }
 
 /// Atlas de sprites dos itens: camadas extras 64×64 (nearest a
@@ -387,7 +388,10 @@ impl SpriteAtlas {
             let ponto_cabo = if def.tool.is_some_and(|t| t.kind == crate::block::ToolKind::Sword) {
                 ponto_cabo_espada(&mascara, pose(cat).tamanho)
             } else { None };
-            itens.insert(def.id, SpriteItem { camada, categoria: cat, malha, ponto_cabo });
+            let ponto_ponta_vara = if def.id == crate::item::ITEM_FISHING_ROD {
+                ponta_sprite_vara(&mascara, pose(cat).tamanho)
+            } else { None };
+            itens.insert(def.id, SpriteItem { camada, categoria: cat, malha, ponto_cabo, ponto_ponta_vara });
         }
         let uv_pixels = crate::icones::uv_debug_pixels();
         let uv_debug_camada = primeira_camada + (camadas.len() / (64 * 64 * 4)) as u32;
@@ -422,6 +426,24 @@ pub fn sprite_atlas() -> &'static SpriteAtlas {
         crate::texpack::apply_to_atlas(&mut atlas);
         SpriteAtlas::construir(&atlas)
     })
+}
+
+
+/// Ponta do sprite da vara no quadrante oposto ao cabo. Extrai uma vez
+/// da máscara carregada, sem depender de uma coordenada do PNG oficial.
+fn ponta_sprite_vara(mascara: &Mascara, tamanho: f32) -> Option<crate::math::Vec3> {
+    let (w,h) = (mascara.largura,mascara.altura);
+    (0..h).flat_map(|y| (0..w).map(move |x| (x,y)))
+        .filter(|&(x,y)| mascara.get(x as i32,y as i32))
+        .min_by_key(|&(x,y)| {
+            let dx = w - 1 - x;
+            dx * dx + y * y
+        })
+        .map(|(x,y)| crate::math::Vec3::new(
+            ((x as f32 + 0.5) / w as f32 - 0.5) * tamanho,
+            (0.5 - (y as f32 + 0.5) / h as f32) * tamanho,
+            0.0,
+        ))
 }
 
 /// Seleciona um texel opaco dentro da região da empunhadura; não usa a

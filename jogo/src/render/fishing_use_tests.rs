@@ -72,3 +72,51 @@ fn pesca_invalida_nao_anima_e_troca_do_slot_nao_leva_gesto_para_outro_item() {
     assert_eq!(app.fishing.phase(), Phase::Idle);
     assert_eq!(app.fishing_use_elapsed, None);
 }
+
+#[test]
+fn ponta_da_linha_e_da_vara_coincidem_com_fov_e_pitch_diferentes() {
+    let mut app = shore();
+    let eye = app.player.eye();
+    let sprite = crate::viewmodel::sprite_atlas()
+        .itens
+        .get(&ITEM_FISHING_ROD)
+        .unwrap();
+    let local = sprite.ponto_ponta_vara.unwrap();
+    let pose = crate::viewmodel::pose(sprite.categoria);
+    let mut last = None;
+    for fov in [55.0f32, 70.0, 100.0] {
+        app.settings.fov_deg = fov;
+        for pitch in [-0.65, 0.0, 0.4] {
+            app.player.pitch = pitch;
+            app.player.yaw = 1.2;
+            let forward = app.player.look_dir();
+            let right = forward.cross(Vec3::new(0., 1., 0.)).normalized();
+            let up = right.cross(forward);
+            for elapsed in [0.0, 0.075, 0.20] {
+                app.fishing_use_elapsed = Some(elapsed);
+                let (offset, rot) = app.fishing_held_pose();
+                let p = Vec3::new(
+                    pose.pos[0] + offset[0],
+                    pose.pos[1] + offset[1],
+                    pose.pos[2] + offset[2],
+                ) + crate::mob_model::rotate(
+                    local,
+                    rot[0] + pose.rot[0],
+                    rot[1] + pose.rot[1],
+                    rot[2] + pose.rot[2],
+                );
+                let line = app.fishing_line_world_tip(eye, forward, right).unwrap() - eye;
+                let vm = perspective(VIEWMODEL_FOV_DEG.to_radians(), 16. / 9., 0.05, 10.);
+                let world = perspective(fov.to_radians(), 16. / 9., 0.1, 100.);
+                let px = line.dot(right) * world[0][0] / line.dot(forward);
+                let py = line.dot(up) * world[1][1] / line.dot(forward);
+                assert!((px - p.x * vm[0][0] / -p.z).abs() < 0.00008);
+                assert!((py - p.y * vm[1][1] / -p.z).abs() < 0.00008);
+                if let Some(last) = last {
+                    assert_ne!(line, last);
+                }
+                last = Some(line);
+            }
+        }
+    }
+}

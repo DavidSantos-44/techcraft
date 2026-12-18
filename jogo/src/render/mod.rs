@@ -9825,7 +9825,7 @@ impl App {
         }
         let _ = time;
         let uniforms = Uniforms {
-            mvp: perspective(70f32.to_radians(), aspect, 0.05, 10.0),
+            mvp: perspective(VIEWMODEL_FOV_DEG.to_radians(), aspect, 0.05, 10.0),
             light_mvp: [[0.0; 4]; 4],
             camera_pos: [0.0, 0.0, 0.0, 100.0],
             fog_color: [0.0, 0.0, 0.0, 200.0],
@@ -9919,6 +9919,29 @@ impl App {
         }
     }
 
+    /// Reconstrói no mundo o ponto da ponta desenhado pela câmera da mão.
+    /// O fator de FOV mantém a mesma posição projetada nos dois passes.
+    fn fishing_line_world_tip(&self, eye: Vec3, forward: Vec3, right: Vec3) -> Option<Vec3> {
+        let id = crate::item::ITEM_FISHING_ROD;
+        if self.held_stack()?.item != id || crate::viewmodel::uv_debug_ligado() {
+            return None;
+        }
+        let sprite = crate::viewmodel::sprite_atlas().itens.get(&id)?;
+        let local = sprite.ponto_ponta_vara?;
+        let pose = crate::viewmodel::pose(sprite.categoria);
+        let (offset, rot) = self.fishing_held_pose();
+        let origin = Vec3::new(pose.pos[0] + offset[0], pose.pos[1] + offset[1], pose.pos[2] + offset[2]);
+        let tip = origin + crate::mob_model::rotate(local, rot[0] + pose.rot[0],
+            rot[1] + pose.rot[1], rot[2] + pose.rot[2]);
+        if tip.z >= -0.1 {
+            return None;
+        }
+        let ratio = (self.settings.fov_deg.to_radians() * 0.5).tan()
+            / (VIEWMODEL_FOV_DEG.to_radians() * 0.5).tan();
+        let up = right.cross(forward);
+        Some(eye + right * (tip.x * ratio) + up * (tip.y * ratio) - forward * tip.z)
+    }
+
     fn entity_vertices(&self, time: f32) -> Vec<GpuVertex> {
         let bobber = self.fishing.visual_bobber(self.fish_acc / crate::fishing::TICK_SECS);
         let extra = if bobber.is_some() { 72 + FISHING_LINE_SEGMENTS * 12 } else { 0 };
@@ -9935,7 +9958,8 @@ impl App {
             let eye = self.player.eye();
             let forward = self.player.look_dir();
             let right = forward.cross(Vec3::new(0.,1.,0.)).normalized();
-            let tip = eye + forward * 0.68 + right * 0.36 + Vec3::new(0.,-0.25,0.);
+            let tip = self.fishing_line_world_tip(eye, forward, right)
+                .unwrap_or_else(|| eye + forward * 0.68 + right * 0.36 + Vec3::new(0.,-0.25,0.));
             let light = self.light_at(bobber);
             let tile = crate::texture::TILE_WOOL;
             push_box(&mut out,bobber,Vec3::new(-0.095,-0.075,-0.095),Vec3::new(0.095,0.025,0.095),
@@ -10627,6 +10651,7 @@ fn nome_exibido(name: &str) -> &str {
 }
 
 const FISHING_LINE_SEGMENTS: usize = 8;
+const VIEWMODEL_FOV_DEG: f32 = 70.0;
 
 fn fishing_line_point(start: Vec3, end: Vec3, distance: f32, t: f32) -> Vec3 {
     let sag=(distance*0.03).min(0.35)*4.*t*(1.-t);
