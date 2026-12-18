@@ -11,12 +11,22 @@ const FOOTER: &[u8; 4] = b"SFL1";
 const EXTRA_BYTES: usize = 1 + 4 + FOOTER.len() + 4;
 const MAX_INNER: usize = 16 * 1024 * 1024;
 const SIG: [IVec3; 2] = [IVec3::new(2, 201, 5), IVec3::new(5, 200, 2)];
+pub mod scenario;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
     Ready,
     Brewed,
     Spent,
+}
+
+impl Phase {
+    /// Consumes the QA-only prepared output, once. No normal item is made.
+    pub fn take_qa_drink(&mut self) -> bool {
+        if *self != Self::Brewed { return false; }
+        *self = Self::Spent;
+        true
+    }
 }
 
 pub fn stamp_room(world: &mut World) -> bool {
