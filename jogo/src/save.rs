@@ -137,6 +137,9 @@
 //! RLE funciona muito bem aqui: pedra/ar em sequência viram um run só,
 //! então um chunk típico salva em poucos KB.
 
+
+pub mod end_city_profile;
+
 use std::fmt;
 use std::path::Path;
 
