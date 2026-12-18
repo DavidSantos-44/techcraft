@@ -73,6 +73,7 @@ pub mod phantom_arena;
 pub mod phantom_flight;
 pub mod phantom_rest;
 pub mod survival;
+pub mod slow_fall;
 pub mod shulker;
 pub mod shulker_box;
 pub mod ship_treasure;
