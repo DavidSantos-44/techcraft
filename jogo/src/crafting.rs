@@ -959,15 +959,13 @@ pub(crate) fn recipes_for_initial_planks(allowed: Option<(bool, bool)>) -> Vec<R
     own
 }
 
-fn pattern_matches(recipe: &Recipe, grid: &[Option<ItemId>], width: usize, height: usize) -> bool {
-    let (cells, w, h) = trim(grid, width, height);
-    if w != recipe.width || h != recipe.height {
-        return false;
-    }
+#[path = "recipe_book.rs"]
+pub mod book;
+
+pub(crate) fn ingredient_matches(recipe: &Recipe, expected: Option<ItemId>, actual: Option<ItemId>) -> bool {
     let initial_planks = recipe.initial_planks.map(|allowed| {
         (Some(initial_plank_representative(allowed)), allowed)
     });
-    let ingredient_matches = |expected, actual| {
         if let Some((representative, (common, spruce))) = initial_planks {
             if expected == representative {
                 return (common && actual == Some(ITEM_PLANKS))
@@ -983,15 +981,21 @@ fn pattern_matches(recipe: &Recipe, grid: &[Option<ItemId>], width: usize, heigh
                 && expected == Some(ITEM_LOG)
                 && matches!(actual, Some(crate::item::ITEM_SPRUCE_LOG | crate::item::ITEM_JUNGLE_LOG
                     | crate::item::ITEM_ACACIA_LOG | crate::item::ITEM_DARK_OAK_LOG)))
-    };
-    let direct = cells.iter().zip(&recipe.pattern).all(|(&actual, &expected)| ingredient_matches(expected, actual));
+}
+
+fn pattern_matches(recipe: &Recipe, grid: &[Option<ItemId>], width: usize, height: usize) -> bool {
+    let (cells, w, h) = trim(grid, width, height);
+    if w != recipe.width || h != recipe.height {
+        return false;
+    }
+    let direct = cells.iter().zip(&recipe.pattern).all(|(&actual, &expected)| ingredient_matches(recipe, expected, actual));
     if direct {
         return true;
     }
     // Espelhado na horizontal.
     for y in 0..h {
         for x in 0..w {
-            if !ingredient_matches(recipe.pattern[y * w + (w - 1 - x)], cells[y * w + x]) {
+            if !ingredient_matches(recipe, recipe.pattern[y * w + (w - 1 - x)], cells[y * w + x]) {
                 return false;
             }
         }

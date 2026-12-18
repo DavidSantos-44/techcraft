@@ -1,0 +1,80 @@
+//! Base de colocação do livro de receitas. Usa o mesmo contrato de
+//! ingredientes da grade tradicional; não cria pilhas do nada.
+use super::{CraftingGrid, Recipe, ingredient_matches};
+use crate::item::{Inventory, ItemId, ItemRegistry, ItemStack};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlaceError { NotInGrid, GridOccupied, MissingMaterials }
+
+/// Materialização em uma grade vazia, um item por célula. A interface
+/// pode usar o mesmo plano para indicar se a receita está disponível.
+/// Não sobrescreve a grade, nem consome pilhas especiais por engano.
+pub fn placement(
+    recipe: &Recipe, width: usize, height: usize, inventory: &Inventory,
+) -> Result<Vec<Option<ItemId>>, PlaceError> {
+    if !matches!((width,height), (2,2)|(3,3)) { return Err(PlaceError::NotInGrid); }
+    let mut required = vec![None; width*height];
+    if recipe.is_shapeless() {
+        if recipe.ingredients.is_empty() || recipe.ingredients.len()>required.len() {
+            return Err(PlaceError::NotInGrid);
+        }
+        for (cell, &id) in required.iter_mut().zip(&recipe.ingredients) { *cell=Some(id); }
+    } else {
+        if recipe.width == 0 || recipe.height == 0 || recipe.width>width || recipe.height>height
+            || recipe.pattern.len()!=recipe.width*recipe.height
+        { return Err(PlaceError::NotInGrid); }
+        for y in 0..recipe.height {
+            required[y*width..y*width+recipe.width]
+                .copy_from_slice(&recipe.pattern[y*recipe.width..(y+1)*recipe.width]);
+        }
+    }
+    let mut items: Vec<_> = inventory.slots.iter().flatten().map(|s| s.item).collect();
+    items.sort_unstable();
+    items.dedup();
+    let mut amounts: Vec<_> = items.iter().map(|id| inventory.count_plain_item(*id)).collect();
+    let mut matches = required.iter().enumerate().filter_map(|(cell,&wanted)| {
+        let wanted = wanted?;
+        let possible: Vec<_> = items.iter().enumerate().filter_map(|(i,&actual)| {
+            (amounts[i]>0 && (if recipe.is_shapeless() { wanted==actual }
+                else { ingredient_matches(recipe,Some(wanted),Some(actual)) })).then_some(i)
+        }).collect();
+        Some((cell,possible))
+    }).collect::<Vec<_>>();
+    if matches.is_empty() { return Err(PlaceError::NotInGrid); }
+    matches.sort_by_key(|(_,possible)| possible.len());
+    let mut result = vec![None; width*height];
+    fn assign(matches: &[(usize,Vec<usize>)], items: &[ItemId], amounts: &mut [u32],
+        result: &mut [Option<ItemId>]) -> bool
+    {
+        let Some(((cell,possible),rest)) = matches.split_first() else { return true; };
+        for &i in possible {
+            if amounts[i]==0 { continue; }
+            amounts[i]-=1;
+            result[*cell]=Some(items[i]);
+            if assign(rest,items,amounts,result) { return true; }
+            amounts[i]+=1;
+        }
+        result[*cell]=None;
+        false
+    }
+    if assign(&matches,&items,&mut amounts,&mut result) { Ok(result) }
+    else { Err(PlaceError::MissingMaterials) }
+}
+
+pub fn place_once(
+    recipe: &Recipe, grid: &mut CraftingGrid, inventory: &mut Inventory, registry: &ItemRegistry,
+) -> Result<(), PlaceError> {
+    if grid.cells.len()!=grid.width.saturating_mul(grid.height) { return Err(PlaceError::NotInGrid); }
+    if grid.cells.iter().any(Option::is_some) { return Err(PlaceError::GridOccupied); }
+    let plan = placement(recipe,grid.width,grid.height,inventory)?;
+    // Stage inventory: either all ingredients are placed, or neither side changes.
+    let mut staged = inventory.clone();
+    for id in plan.iter().copied().flatten() {
+        if !staged.remove_plain_item(id,1) { return Err(PlaceError::MissingMaterials); }
+    }
+    for (slot,id) in grid.cells.iter_mut().zip(plan) {
+        *slot = id.map(|id| ItemStack::new(registry,id,1));
+    }
+    *inventory=staged;
+    Ok(())
+}
