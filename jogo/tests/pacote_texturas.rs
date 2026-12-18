@@ -1331,3 +1331,42 @@ fn catalogo_do_nether_e_materiais_usa_assets_locais_inclusive_itens_especiais() 
     assert!(v.len()<262144);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn retrato_do_inventario_usa_skin_local_e_segue_o_mouse_sem_invadir_a_grade() {
+    use jogo_voxel::hud::{build_java_inventory_ui_with_pack, java_inventory_layout, SlotView};
+    let dir = temp_dir("retrato-inventario");
+    let jar = dir.join("local.jar");
+    let colors = [202,37,173,255];
+    let panel = ("assets/minecraft/textures/gui/container/inventory.png",0,
+        solid_png(256,256,[100,100,100,255]));
+    let skin = ("assets/minecraft/textures/entity/player/wide/steve.png",0,
+        solid_png(64,64,colors));
+    std::fs::write(&jar, encode_zip(&[panel.clone(),skin])).unwrap();
+    let pack = load_from_path(&jar).unwrap();
+    let portrait = pack.hud().inventory_portrait.as_ref().expect("skin local lida");
+    assert_eq!(portrait.sprite(0.,0.).height,70);
+    assert_ne!(portrait.sprite(-2.,0.).rects,portrait.sprite(2.,0.).rects);
+    assert_ne!(portrait.sprite(0.,-2.).rects,portrait.sprite(0.,2.).rects);
+    assert_eq!(portrait.sprite(f32::NAN,0.).rects, portrait.sprite(0.,0.).rects);
+    for (w,h) in [(1280,720),(400,300),(360,150)] {
+        let layout = java_inventory_layout(w,h);
+        let aspect = w as f32/h as f32;
+        let (l,b,r,t) = layout.panel;
+        let dx = (r-l)/176.;
+        let dy = (t-b)/166.;
+        let v = build_java_inventory_ui_with_pack(aspect,&layout,&[SlotView::default();36],
+            &[SlotView::default();4],SlotView::default(),&[SlotView::default();5],
+            None,(0.,0.),&pack).unwrap();
+        let character: Vec<_> = v.iter().filter(|v| v.color[2] > 2.*v.color[1]).collect();
+        assert!(character.len() > 60);
+        assert!(character.iter().all(|v| {
+            v.position[0]>=l+26.*dx-0.0001 && v.position[0]<=l+75.*dx+0.0001
+                && v.position[1]>=t-78.*dy-0.0001 && v.position[1]<=t-8.*dy+0.0001
+        }));
+        assert!(v.len()<20000);
+    }
+    std::fs::write(&jar, encode_zip(&[panel])).unwrap();
+    assert!(load_from_path(&jar).unwrap().hud().inventory_portrait.is_none());
+    std::fs::remove_dir_all(dir).unwrap();
+}

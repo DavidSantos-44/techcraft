@@ -38,6 +38,8 @@
 
 #[path = "texpack_inventory_models.rs"]
 mod inventory_models;
+#[path = "texpack_portrait.rs"]
+mod portrait;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -1951,6 +1953,7 @@ pub struct HudSprites {
     pub hotbar: Option<HudSpriteMesh>,
     pub hotbar_selection: Option<HudSpriteMesh>,
     pub inventory_panel: Option<HudSpriteMesh>,
+    pub inventory_portrait: Option<portrait::InventoryPortrait>,
     pub inventory_font: HashMap<char, HudSpriteMesh>,
     pub equipment_placeholders: [Option<HudSpriteMesh>; 5],
     pub heart_container: Option<Image>,
@@ -1984,6 +1987,7 @@ impl HudSprites {
             names.extend(["barra-rapida", "seletor-barra"]);
         }
         if self.inventory_panel.is_some() { names.push("inventario-pessoal"); }
+        if self.inventory_portrait.is_some() { names.push("retrato-inventario"); }
         names
     }
 }
@@ -2207,6 +2211,7 @@ fn load_hud_sprites(source: &Source, warnings: &mut Vec<String>) -> HudSprites {
             .filter(|image| image.width >= 256 && image.width == image.height)
             .map(|image| image.crop_frac([0., 0., 176. / 256., 166. / 256.]))
             .map(|panel| HudSpriteMesh::bake(&panel.scaled_nearest(176, 166))),
+        inventory_portrait: None,
         inventory_font: load_inventory_font(source),
         equipment_placeholders: ["helmet", "chestplate", "leggings", "boots", "shield"]
             .map(|name| sprite(&format!("item/empty_armor_slot_{name}"), warnings)
@@ -2694,7 +2699,8 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
     report.items_mapped = ITEM_ICON_SPECS.len() + 1; // + baú composto
     report.items_loaded = item_icons.len();
 
-    let hud = load_hud_sprites(&source, &mut report.warnings);
+    let mut hud = load_hud_sprites(&source, &mut report.warnings);
+    if hud.inventory_panel.is_some() { hud.inventory_portrait = portrait::load(&source); }
     report.hud_loaded = hud.loaded_names();
     let inventory_models = if hud.inventory_panel.is_some() {
         let bake = inventory_models::bake(&source);

@@ -3074,7 +3074,16 @@ pub fn build_java_inventory_ui(
     craft: &[SlotView], output: SlotView, equipment: &[SlotView; 5],
     cursor: Option<SlotView>, mouse_ndc: (f32, f32),
 ) -> Option<Vec<HudVertex>> {
-    let pack = crate::texpack::global()?;
+    build_java_inventory_ui_with_pack(aspect,layout,inventory,craft,output,equipment,cursor,mouse_ndc,
+        crate::texpack::global()?)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_java_inventory_ui_with_pack(
+    aspect: f32, layout: &InventoryLayout, inventory: &[SlotView; 36],
+    craft: &[SlotView], output: SlotView, equipment: &[SlotView; 5],
+    cursor: Option<SlotView>, mouse_ndc: (f32, f32), pack: &crate::texpack::TexturePack,
+) -> Option<Vec<HudVertex>> {
     let sprites = pack.hud();
     let panel = sprites.inventory_panel.as_ref()?;
     let equipment_rects = layout.equipment.as_ref()?;
@@ -3082,6 +3091,16 @@ pub fn build_java_inventory_ui(
     push_screen_veil(&mut v);
     push_baked_hud_sprite(&mut v, layout.panel, panel);
     push_java_inventory_label(&mut v,layout.panel,aspect,&sprites.inventory_font);
+    if let Some(portrait) = &sprites.inventory_portrait {
+        // Área preta interna da textura Java; não cobre slots ou cliques.
+        let (left, bottom, right, top) = layout.panel;
+        let dx = (right-left)/176.;
+        let dy = (top-bottom)/166.;
+        let rect = (left+26.*dx, top-78.*dy, left+75.*dx, top-8.*dy);
+        let x = (mouse_ndc.0-(rect.0+rect.2)*0.5)/(18.*dx);
+        let y = (mouse_ndc.1-(rect.1+rect.3)*0.5)/(23.*dy);
+        push_baked_hud_sprite(&mut v,rect,portrait.sprite(x,y));
+    }
     let mut item = |rect: Rect, view: SlotView, placeholder: Option<&crate::texpack::HudSpriteMesh>| {
         if let Some(sprite) = placeholder.filter(|_| view.color.is_none()) {
             push_baked_hud_sprite(&mut v, rect, sprite);

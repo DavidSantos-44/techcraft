@@ -221,27 +221,32 @@ fn render(
 fn rasterize(quads: Vec<BakedQuad>, [rotation, translation, scale]: [[f32; 3]; 3],
     materials: &[&Image], tint: Option<[u8; 3]>) -> Option<InventoryModelSprite>
 {
+    finish(raster_image(quads, [rotation,translation,scale], materials, tint, 32, 32)?)
+}
+
+pub(super) fn raster_image(quads: Vec<BakedQuad>, [rotation, translation, scale]: [[f32; 3]; 3],
+    materials: &[&Image], tint: Option<[u8; 3]>, width: usize, height: usize,
+) -> Option<Image> {
     let rotated = |p: [f32;3]| {
         // Apply local Z, then Y, then X, about the slot's center.
         let p = rotate_axis(p,[0.;3],2,rotation[2]);
         let p = rotate_axis(p,[0.;3],1,rotation[1]);
         rotate_axis(p,[0.;3],0,rotation[0])
     };
-    const SIZE: usize = 32;
     let project = |p: [f32;3]| {
         let p = rotated(std::array::from_fn(|i| (p[i]-0.5)*scale[i]));
         [
-            (p[0]+translation[0]+0.5)*SIZE as f32,
-            (0.5-p[1]-translation[1])*SIZE as f32,
+            (p[0]+translation[0])*height as f32+0.5*width as f32,
+            (0.5-p[1]-translation[1])*height as f32,
             p[2]+translation[2],
         ]
     };
-    let mut rgba = vec![0;SIZE*SIZE*4];
-    let mut depth = [f32::NEG_INFINITY; SIZE*SIZE];
+    let mut rgba = vec![0;width*height*4];
+    let mut depth = vec![f32::NEG_INFINITY; width*height];
     let translucent = materials.iter().any(|img| {
         img.rgba.chunks_exact(4).any(|p| p[3]>0 && p[3]<255)
     });
-    let mut fragments = translucent.then(|| vec![Vec::<(f32,[u8;4])>::new();SIZE*SIZE]);
+    let mut fragments = translucent.then(|| vec![Vec::<(f32,[u8;4])>::new();width*height]);
     let light_a = Vec3::new(0.2,1.,-0.7).normalized();
     let light_b = Vec3::new(-0.2,1.,0.7).normalized();
     for quad in quads {
@@ -259,14 +264,14 @@ fn rasterize(quads: Vec<BakedQuad>, [rotation, translation, scale]: [[f32; 3]; 3
         let det = ax*by-ay*bx;
         if det.abs()<0.000001 { continue; }
         let min = |i| p.iter().map(|v: &[f32;3]| v[i]).fold(f32::INFINITY,f32::min).floor().max(0.) as usize;
-        let max = |i| p.iter().map(|v: &[f32;3]| v[i]).fold(f32::NEG_INFINITY,f32::max).ceil().clamp(0.,SIZE as f32) as usize;
+        let max = |i| p.iter().map(|v: &[f32;3]| v[i]).fold(f32::NEG_INFINITY,f32::max).ceil().clamp(0.,[width,height][i] as f32) as usize;
         for y in min(1)..max(1) {
             for x in min(0)..max(0) {
                 let (px,py) = (x as f32+0.5-a[0],y as f32+0.5-a[1]);
                 let (u,v) = ((px*by-py*bx)/det,(py*ax-px*ay)/det);
                 if !(-0.00001..=1.00001).contains(&u) || !(-0.00001..=1.00001).contains(&v) { continue; }
                 let z = a[2]+u*(b[2]-a[2])+v*(c[2]-a[2]);
-                let index = y*SIZE+x;
+                let index = y*width+x;
                 if !translucent && z < depth[index]-0.000001 { continue; }
                 let uv: [f32;2] = std::array::from_fn(|i| {
                     let uv = quad.uv;
@@ -310,7 +315,7 @@ fn rasterize(quads: Vec<BakedQuad>, [rotation, translation, scale]: [[f32; 3]; 3
             }
         }
     }
-    finish(Image { width:SIZE as u32,height:SIZE as u32,rgba })
+    Some(Image { width:width as u32,height:height as u32,rgba })
 }
 
 fn finish(image: Image) -> Option<InventoryModelSprite> {
