@@ -237,6 +237,23 @@ impl ChestFacing {
     }
 }
 
+/// O inventário não depende da orientação. ID 566 continua virado ao norte.
+pub fn ender_chest_block(face: ChestFacing) -> crate::block::BlockId {
+    use crate::block::{BlockId, ENDER_CHEST};
+    BlockId(ENDER_CHEST.0 + match face {
+        ChestFacing::North => 0, ChestFacing::South => 1,
+        ChestFacing::East => 2, ChestFacing::West => 3,
+    })
+}
+
+pub fn ender_chest_facing(id: crate::block::BlockId) -> Option<ChestFacing> {
+    match id.0.checked_sub(crate::block::ENDER_CHEST.0)? {
+        0 => Some(ChestFacing::North), 1 => Some(ChestFacing::South),
+        2 => Some(ChestFacing::East), 3 => Some(ChestFacing::West),
+        _ => None,
+    }
+}
+
 /// Direção da costura da metade; o centro da caixa continua no voxel.
 pub fn chest_mate_offset(pose: ChestPose) -> Option<IVec3> {
     match pose.half {

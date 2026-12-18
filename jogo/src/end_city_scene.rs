@@ -1125,6 +1125,65 @@ mod tests {
     }
 
     #[test]
+    fn bau_ender_nova_cidade_preserva_plano_anterior_e_nao_registra_saque() {
+        use crate::block::{is_chest, is_ender_chest, AIR};
+        use crate::dimension::Dimension;
+        use crate::storage::{ender_chest_facing, ChestFacing};
+        use crate::vanilla_structure::{Template, TemplateCell, TemplateState};
+        let mut world = crate::world::World::new_dimension(93, Dimension::Final);
+        let seed = world.seed;
+        let at = IVec3::new(-17, 200, -17);
+        let personal = at + IVec3::new(1, 0, 0);
+        let template_state = |name: &str, props: &[(&str, &str)]| TemplateState {
+            name: format!("minecraft:{name}"),
+            properties: props.iter().map(|(k,v)|(k.to_string(),v.to_string())).collect(),
+        };
+        let mut template = Template {
+            size:[2,2,1],
+            palette:vec![
+                template_state("chest",&[("type","single"),("facing","north")]),
+                template_state("ender_chest",&[("facing","west"),("waterlogged","false")]),
+                template_state("structure_block",&[("mode","data")]),
+            ],
+            cells:vec![
+                TemplateCell {pos:[0,0,0],state:0,marker:None},
+                TemplateCell {pos:[0,1,0],state:2,marker:Some("Chest".into())},
+                TemplateCell {pos:[1,1,0],state:2,marker:Some("Chest".into())},
+            ],
+            entities:vec![],
+        };
+        let build = |t: &Template| {
+            let catalog = BTreeMap::from([("ship".into(),std::array::from_fn(|_| BakedPiece::compile(t).unwrap()))]);
+            let mut city = QaCity::new(seed,Foundation {origin:at,fills:vec![]});
+            assert!(city.add(&catalog,"ship",0,at,true));
+            city.chunk_index().worker_plan()
+        };
+        let before = build(&template);
+        let old_bytes = before.to_persisted_bytes().unwrap();
+        template.cells.push(TemplateCell {pos:[1,0,0],state:1,marker:None});
+        let after = build(&template);
+        assert_eq!(before.treasure_markers,after.treasure_markers);
+        assert_eq!(after.treasure_markers.values().flatten().copied().collect::<Vec<_>>(),
+            [at+IVec3::new(0,1,0)]);
+        let old = EndCityWorkerPlan::from_persisted_bytes(&old_bytes,seed).unwrap();
+        assert_eq!(old.to_persisted_bytes().unwrap(),old_bytes);
+        assert!(old.writes.values().flat_map(|writes| writes.iter()).all(|(_,id)| !is_ender_chest(*id)));
+        let after_bytes = after.to_persisted_bytes().unwrap();
+        let after = EndCityWorkerPlan::from_persisted_bytes(&after_bytes,seed).unwrap();
+        assert_eq!(after.to_persisted_bytes().unwrap(),after_bytes);
+        for chunk in after.writes.keys().copied() {
+            world.insert_chunk(after.new_chunk(chunk));
+            after.install_markers_on_arrival(chunk,&mut world);
+        }
+        assert!(is_chest(world.get_block(at)));
+        assert_eq!(ender_chest_facing(world.get_block(personal)),Some(ChestFacing::West));
+        assert!(!is_chest(world.get_block(personal)));
+        assert_eq!(world.ship_treasures().iter().map(|v| v.at).collect::<Vec<_>>(),[at]);
+        let old_chunk = old.new_chunk(ChunkPos::from_world(personal.x,personal.z));
+        assert_eq!(old_chunk.get(personal.x.rem_euclid(16),personal.y,personal.z.rem_euclid(16)), AIR);
+    }
+
+    #[test]
     fn plano_do_worker_preserva_a_coluna_do_bau_legado() {
         let seed=2;
         let (x,z,top,_)=outer_islands(seed)[0];

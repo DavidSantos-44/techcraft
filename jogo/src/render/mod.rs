@@ -3570,7 +3570,7 @@ impl App {
         }
         self.play_at_block(Sound::BlockBreak(material_for_block(hit.id)), hit.block);
         self.particles.burst_break(hit.block, def.face_tile(0));
-        if hit.id == crate::block::ENDER_CHEST && self.ender_chest_open == Some(hit.block) {
+        if crate::block::is_ender_chest(hit.id) && self.ender_chest_open == Some(hit.block) {
             self.close_ui();
         }
         // Só o lado quebrado dropa seu inventário; o parceiro vira simples.
@@ -4617,7 +4617,7 @@ impl App {
                     self.open_furnace(hit.block);
                     return;
                 }
-                if hit.id == crate::block::ENDER_CHEST {
+                if crate::block::is_ender_chest(hit.id) {
                     self.open_ender_chest(hit.block);
                     return;
                 }
@@ -5011,6 +5011,9 @@ impl App {
                     let held_item = self.held_stack().map(|stack| stack.item);
                     if placed == crate::block::CAKE {
                         if !crate::cake::place(&mut self.world, pos) { return; }
+                    } else if placed == crate::block::ENDER_CHEST {
+                        placed = crate::storage::ender_chest_block(ChestFacing::from_look(dir));
+                        self.world.set_block(pos, placed);
                     } else if placed == CHEST {
                         let mode = if !sneaking { ChestJoinMode::Auto }
                             else if crate::block::is_chest(hit.id) { ChestJoinMode::Against(hit.block) }

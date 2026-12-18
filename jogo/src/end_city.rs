@@ -128,7 +128,8 @@ pub fn resolve(s: &TemplateState) -> Option<State> {
     use crate::storage::{chest_block, ChestFacing, ChestHalf, ChestPose};
     let prop = |k: &str| s.properties.get(k).map(String::as_str);
     if prop("waterlogged") == Some("true") {
-        return None;
+        // Mantém o estado pendente: não substitui água por recipiente seco.
+        return (s.name == "minecraft:ender_chest").then_some(State::Pending);
     }
     Some(State::Block(match s.name.as_str() {
         "minecraft:air" => b::AIR,
@@ -188,8 +189,12 @@ pub fn resolve(s: &TemplateState) -> Option<State> {
         // Estado físico existe; garrafas cheias são responsabilidade do marcador de sala.
         "minecraft:brewing_stand" => b::BREWING_STAND,
         "minecraft:structure_block" if prop("mode") == Some("data") => return Some(State::Marker),
-        "minecraft:ender_chest"
-        | "minecraft:dragon_wall_head"
+        "minecraft:ender_chest" => {
+            let face = [ChestFacing::North, ChestFacing::South, ChestFacing::East, ChestFacing::West]
+                [facing(prop("facing")?)? as usize];
+            crate::storage::ender_chest_block(face)
+        }
+        "minecraft:dragon_wall_head"
         | "minecraft:magenta_wall_banner" => return Some(State::Pending),
         _ => return None,
     }))
@@ -434,7 +439,7 @@ mod tests {
                 state("purpur_block", &[]),
                 state("air", &[]),
                 state("structure_block", &[("mode", "data")]),
-                state("ender_chest", &[]),
+                state("ender_chest", &[("facing","east"),("waterlogged","false")]),
             ],
             cells: vec![
                 TemplateCell {
@@ -472,23 +477,26 @@ mod tests {
         };
         let b = BakedPiece::compile(&template).unwrap();
         assert_eq!(b.markers, vec![(IVec3::new(1, 1, 1), "Elytra".into())]);
-        assert_eq!(b.pending.len(), 1);
+        assert!(b.pending.is_empty());
         let origin = IVec3::new(-1, 160, -1);
         for (x, z, expected) in [(-1, -1, true), (0, -1, true), (-1, 0, false), (0, 0, true)] {
             let mut c = Chunk::new(ChunkPos::new(x, z));
             let (lx, lz) = (if x < 0 { 15 } else { 0 }, if z < 0 { 15 } else { 0 });
             c.set(lx, 160, lz, b::STONE);
-            assert_eq!(b.stamp_chunk(&mut c, origin, false), usize::from(expected));
+            let ender = x == -1 && z == 0;
+            assert_eq!(b.stamp_chunk(&mut c, origin, false), usize::from(expected) + usize::from(ender));
             assert_eq!(
                 c.get(lx, 160, lz),
                 if expected { b::PURPUR_BLOCK } else { b::STONE }
             );
-            assert_eq!(b.stamp_chunk(&mut c, origin, true), 1);
+            assert_eq!(b.stamp_chunk(&mut c, origin, true), 1 + usize::from(ender));
             assert_eq!(
                 c.get(lx, 160, lz),
                 if expected { b::PURPUR_BLOCK } else { b::AIR }
             );
-            assert_eq!(c.get(lx, 161, lz), b::AIR);
+            let chest = crate::storage::ender_chest_block(crate::storage::ChestFacing::East);
+            assert_eq!(c.get(lx, 161, lz), if ender {chest} else {b::AIR});
+            assert!(!b::is_chest(chest));
         }
     }
 }

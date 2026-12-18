@@ -1475,7 +1475,7 @@ fn save_feature_bits(id:u16)->u8 {
     else if id == crate::block::SMOKER.0 {SAVE_FEATURE_SMOKER}
     else if crate::block::is_stone_plate(BlockId(id)) {SAVE_FEATURE_STONE_PLATE}
     else if crate::block::door_powered(BlockId(id)) {SAVE_FEATURE_POWERED_DOOR}
-    else if id == crate::block::ENDER_CHEST.0 {SAVE_FEATURE_ENDER_CHEST}
+    else if crate::block::is_ender_chest(BlockId(id)) {SAVE_FEATURE_ENDER_CHEST}
     else {0}
 }
 

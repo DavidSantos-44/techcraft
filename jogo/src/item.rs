@@ -1333,6 +1333,7 @@ impl ItemRegistry {
     /// em si). Vários itens podem colocar o mesmo bloco (variantes de
     /// voltagem); o canônico é o de menor ID, que é o comum.
     pub fn item_for_block(&self, block: BlockId) -> Option<ItemId> {
+        if crate::block::is_ender_chest(block) { return Some(ITEM_ENDER_CHEST); }
         self.defs
             .iter()
             .filter(|d| d.places == Some(block))

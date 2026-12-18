@@ -1195,7 +1195,7 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                 // (lateral da cama de terra, baú liso: fotos do
                 // David, 2026-12-12). Colisão/raycast seguem
                 // `shape_boxes`.
-                if is_bed(id) || crate::block::is_chest(id) || id == crate::block::ENDER_CHEST
+                if is_bed(id) || crate::block::is_chest(id) || crate::block::is_ender_chest(id)
                     || id == WITHER_SKULL || id == END_CRYSTAL {
                     let def = registry.get(id);
                     let (sky, block) = light_at([x, y, z]);
@@ -1214,8 +1214,8 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                             _ => std::f32::consts::FRAC_PI_2,
                         } + std::f32::consts::PI;
                         (crate::mob_model::bed_parts(is_bed_head(id)), yaw)
-                    } else if id == crate::block::ENDER_CHEST {
-                        (crate::mob_model::ender_chest_parts(), 0.0)
+                    } else if let Some(face) = crate::storage::ender_chest_facing(id) {
+                        (crate::mob_model::ender_chest_parts(), face.model_yaw())
                     } else if let Some(pose) = crate::storage::chest_pose(id) {
                         (crate::mob_model::chest_parts_for_pose(pose.half), pose.facing.model_yaw())
                     } else if id == WITHER_SKULL {

@@ -1,14 +1,14 @@
 //! O bloco é só ponto de acesso: funis, comparadores e baús comuns não
 //! veem o armazenamento pessoal. A interface usa as transações normais.
 use super::*;
-use crate::block::ENDER_CHEST;
+use crate::block::is_ender_chest;
 use crate::item::click_stack_slot;
 use crate::storage::CHEST_SLOTS;
 
 impl App {
     pub(super) fn ender_chest_accessible(&self, pos: IVec3) -> bool {
         self.world.is_resident(pos)
-            && self.world.get_block(pos) == ENDER_CHEST
+            && is_ender_chest(self.world.get_block(pos))
             && !self.world.is_solid(pos + IVec3::new(0, 1, 0))
     }
 
@@ -158,7 +158,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::block::{AIR, CHEST, STONE};
+    use crate::block::{AIR, CHEST, ENDER_CHEST, STONE};
     use crate::item::{
         ITEM_DIAMOND, ITEM_ENDER_CHEST, ITEM_EYE_OF_ENDER, ITEM_OBSIDIAN, ITEM_SHULKER_BOX,
     };
@@ -287,13 +287,15 @@ mod tests {
         app.swap_to_dimension(Dimension::Final);
         assert_eq!(app.ender_chest_open, None);
         let remote = IVec3::new(4, 210, 5);
-        app.world.set_block_quiet(remote, ENDER_CHEST);
+        let west = crate::storage::ender_chest_block(ChestFacing::West);
+        app.world.set_block_quiet(remote, west);
         app.world.set_block_quiet(remote + IVec3::new(0, 1, 0), AIR);
         app.open_ender_chest(remote);
         assert_eq!(app.ender_slot(0).unwrap().count, 6);
         assert!(app.save_game());
         app.load_save_in_preview_scopes(&path, None, None).unwrap();
         assert_eq!(app.world.dimension, Dimension::Final);
+        assert_eq!(app.world.get_block(remote), west);
         app.open_ender_chest(remote);
         assert_eq!(app.ender_chest_open, Some(remote));
         assert_eq!(app.ender_slot(0).unwrap().count, 6);
