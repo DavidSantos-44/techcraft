@@ -641,6 +641,7 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("bola de neve", &["item.minecraft.snowball"]),
     ("polvora", &["item.minecraft.gunpowder"]),
     ("elitros", &["item.minecraft.elytra"]),
+    ("membrana de phantom", &["item.minecraft.phantom_membrane"]),
     ("armadura de couro para cavalo", &["item.minecraft.leather_horse_armor"]),
     ("armadura de ferro para cavalo", &["item.minecraft.iron_horse_armor"]),
     ("armadura de ouro para cavalo", &["item.minecraft.golden_horse_armor"]),

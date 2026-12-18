@@ -1790,6 +1790,7 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
     io!("garrafa arremessavel com agua", "item/splash_potion", "item/potion_overlay", [0x38, 0x5d, 0xc6]),
     i!("bola de neve", "item/snowball"),
     i!("elitros", "item/elytra"),
+    i!("membrana de phantom", "item/phantom_membrane"),
     i!("foguete de papel", "item/firework_rocket"),
     i!("estrela do vazio", "item/nether_star"),
     ItemIconSpec {

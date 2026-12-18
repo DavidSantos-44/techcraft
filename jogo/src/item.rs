@@ -384,6 +384,7 @@ pub const ITEM_SHULKER_BOX: ItemId = ItemId(661);
 pub const ITEM_ENDER_CHEST: ItemId = ItemId(662);
 pub const ITEM_DRAGON_HEAD: ItemId = ItemId(663);
 pub const ITEM_CHORUS_FLOWER: ItemId = ItemId(664);
+pub const ITEM_PHANTOM_MEMBRANE: ItemId = ItemId(665);
 pub const ITEM_COMPASS: ItemId = ItemId(626);
 pub const BOW_MAX_DURABILITY: u16 = 384;
 pub const SHIELD_MAX_DURABILITY: u16 = 336;
@@ -1212,6 +1213,7 @@ impl ItemRegistry {
         add(ItemDef { id: ITEM_CHORUS_FLOWER, name: "flor do coro", max_stack: 64,
             places: Some(crate::block::CHORUS_FLOWER), tool: None, armor: None, food: None,
             color: [0.72, 0.56, 0.86], tile: tex::TILE_CHORUS_FLOWER });
+        add(material(ITEM_PHANTOM_MEMBRANE, "membrana de phantom", [0.76, 0.75, 0.61], tex::TILE_BONE_MEAL));
         add(material(ITEM_NETHER_STAR, "estrela do vazio", [0.72, 0.98, 1.0], tex::TILE_NETHER_STAR));
         add(material(ITEM_FIREWORK_ROCKET, "foguete de papel", [0.88, 0.30, 0.24], tex::TILE_FIREWORK));
         add(material(ITEM_BONE, "osso", [0.92, 0.90, 0.82], tex::TILE_BONE));

@@ -214,12 +214,14 @@ pub const SAVE_VERSION_DISCOVERY: u32 = 34;
 pub const SAVE_VERSION_ENDER_STORAGE: u32 = 38;
 pub const SAVE_VERSION_DRAGON_TROPHY: u32 = 39;
 pub const SAVE_VERSION_CHORUS_FLOWER: u32 = 40;
+pub const SAVE_VERSION_ELYTRA_REPAIR: u32 = 41;
+const ELYTRA_REPAIR_FOOTER: &[u8; 4] = b"MEM1";
 const CHORUS_FLOWER_FOOTER: &[u8; 4] = b"CHR1";
 const DRAGON_TROPHY_FOOTER: &[u8; 4] = b"HED1";
 const ENDER_STORAGE_FOOTER: &[u8; 4] = b"END1";
 fn supported_save_version(version: u32) -> bool {
     (1..=SAVE_VERSION_DISCOVERY).contains(&version)
-        || matches!(version, SAVE_VERSION_ENDER_STORAGE | SAVE_VERSION_DRAGON_TROPHY | SAVE_VERSION_CHORUS_FLOWER)
+        || matches!(version, SAVE_VERSION_ENDER_STORAGE | SAVE_VERSION_DRAGON_TROPHY | SAVE_VERSION_CHORUS_FLOWER | SAVE_VERSION_ELYTRA_REPAIR)
 }
 const DISCOVERY_FOOTER: &[u8;4] = b"RCP1";
 use crate::vanilla_data::recipe_discovery::DiscoverySave;
@@ -858,6 +860,15 @@ fn game_to_bytes_body(
         out.extend_from_slice(&base);
         out.extend_from_slice(CHORUS_FLOWER_FOOTER);
         out[4..8].copy_from_slice(&SAVE_VERSION_CHORUS_FLOWER.to_le_bytes());
+    }
+    let membrane=crate::item::ITEM_PHANTOM_MEMBRANE;
+    if has_vanilla_item(membrane)
+        || ender_storage.is_some_and(|c|c.slots.iter().any(|&s|saved_item_matches(s,membrane)))
+    {
+        let base: [u8;4]=out[4..8].try_into().unwrap();
+        out.extend_from_slice(&base);
+        out.extend_from_slice(ELYTRA_REPAIR_FOOTER);
+        out[4..8].copy_from_slice(&SAVE_VERSION_ELYTRA_REPAIR.to_le_bytes());
     }
     let crc = crc32(&out);
     out.extend_from_slice(&crc.to_le_bytes());
@@ -2174,7 +2185,17 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
     if !supported_save_version(actual_version) {
         return Err(SaveError::UnsupportedVersion(actual_version));
     }
-    let (body, outer_version) = if actual_version == SAVE_VERSION_CHORUS_FLOWER {
+    let (body, chorus_version) = if actual_version == SAVE_VERSION_ELYTRA_REPAIR {
+        let footer = body.len().checked_sub(8).filter(|&at| at >= 8).ok_or(SaveError::Truncated)?;
+        if &body[footer + 4..] != ELYTRA_REPAIR_FOOTER { return Err(SaveError::CorruptChunk); }
+        let inner = u32::from_le_bytes(body[footer..footer+4].try_into().unwrap());
+        if !((SAVE_VERSION..=SAVE_VERSION_DISCOVERY).contains(&inner)
+            || matches!(inner, SAVE_VERSION_ENDER_STORAGE | SAVE_VERSION_DRAGON_TROPHY | SAVE_VERSION_CHORUS_FLOWER)) {
+            return Err(SaveError::CorruptChunk);
+        }
+        (&body[..footer], inner)
+    } else { (body,actual_version) };
+    let (body, outer_version) = if chorus_version == SAVE_VERSION_CHORUS_FLOWER {
         let footer = body.len().checked_sub(8).filter(|&at| at >= 8).ok_or(SaveError::Truncated)?;
         if &body[footer + 4..] != CHORUS_FLOWER_FOOTER { return Err(SaveError::CorruptChunk); }
         let inner = u32::from_le_bytes(body[footer..footer+4].try_into().unwrap());
@@ -2183,7 +2204,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
             return Err(SaveError::CorruptChunk);
         }
         (&body[..footer], inner)
-    } else { (body,actual_version) };
+    } else { (body,chorus_version) };
     let (body, active_version) = if outer_version == SAVE_VERSION_DRAGON_TROPHY {
         let footer = body.len().checked_sub(8).filter(|&at| at >= 8).ok_or(SaveError::Truncated)?;
         if &body[footer + 4..] != DRAGON_TROPHY_FOOTER { return Err(SaveError::CorruptChunk); }
@@ -2516,7 +2537,8 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
     }
     if (inner_version == SAVE_VERSION_DISCOVERY && player.is_none())
         || ((inner_version == SAVE_VERSION_DISCOVERY || ender_payload.is_some() || outer_version == SAVE_VERSION_DRAGON_TROPHY
-            || actual_version == SAVE_VERSION_CHORUS_FLOWER) && r.at != body.len())
+            || chorus_version == SAVE_VERSION_CHORUS_FLOWER
+            || actual_version == SAVE_VERSION_ELYTRA_REPAIR) && r.at != body.len())
         || (outer_version != SAVE_VERSION_DRAGON_TROPHY && chunk_features & SAVE_FEATURE_DRAGON_TROPHY != 0)
         || (ender_payload.is_none() && chunk_features & SAVE_FEATURE_ENDER_CHEST != 0)
     {

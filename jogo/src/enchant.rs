@@ -440,6 +440,10 @@ pub fn apply_enchant_option(
 pub fn repair_material(stack: ItemStack, registry: &ItemRegistry) -> Option<ItemId> {
     use crate::item::*;
     let def = registry.get(stack.item)?;
+    // Élitros ocupam o peito, mas não herdam o reparo da armadura.
+    if stack.item == ITEM_ELYTRA {
+        return Some(ITEM_PHANTOM_MEMBRANE);
+    }
     if def.armor.is_some() {
         return Some(ITEM_IRON_INGOT);
     }
@@ -618,5 +622,61 @@ pub fn wear_anvil(world: &mut World, pos: IVec3, roll: f32) -> bool {
     } else {
         world.set_block(pos, BlockId(crate::block::ANVIL.0 + damage as u16 + 1));
         false
+    }
+}
+
+#[cfg(test)]
+mod elytra_repair_tests {
+    use super::*;
+    use crate::item::{ITEM_ELYTRA,ITEM_PHANTOM_MEMBRANE,ITEM_IRON_INGOT,ITEM_CHORUS_FLOWER};
+    use crate::drops::DroppedItem;
+
+    #[test]
+    fn bigorna_nao_aceita_ferro_e_gasta_so_membranas_e_niveis_necessarios() {
+        let reg=ItemRegistry::new();
+        let mut elytra=ItemStack::new(&reg,ITEM_ELYTRA,1);
+        elytra.durability=Some(108);
+        elytra.enchants.set(Enchantment::Unbreaking,2);
+        let iron=ItemStack::new(&reg,ITEM_IRON_INGOT,8);
+        assert!(anvil_preview(elytra,Some(iron),"",&reg).is_none());
+        let membrane=ItemStack::new(&reg,ITEM_PHANTOM_MEMBRANE,8);
+        let mut anvil=AnvilState {left:Some(elytra),right:Some(membrane),rename:String::new()};
+        let mut xp=Experience::new();
+        let preview=anvil.preview(&reg).unwrap();
+        assert_eq!(preview.output.durability,Some(432));
+        assert_eq!(preview.level_cost,3);
+        assert_eq!(preview.right_consumed,3);
+        assert!(anvil.apply(&mut xp,false,&reg).is_none());
+        assert_eq!(anvil.left,Some(elytra));
+        assert_eq!(anvil.right,Some(membrane));
+        xp.add(500);
+        let before=xp.level;
+        let output=anvil.apply(&mut xp,false,&reg).unwrap();
+        assert_eq!(output.enchants,elytra.enchants);
+        assert_eq!(output.durability,Some(432));
+        assert_eq!(anvil.right.unwrap().count,5);
+        assert_eq!(xp.level,before-3);
+        assert!(anvil_preview(output,Some(membrane),"",&reg).is_none());
+    }
+
+    #[test]
+    fn salva_membrana_sem_perder_arquivo_com_flor_do_coro() {
+        use crate::{math::IVec3, save::{game_from_bytes,save_version_of,world_to_bytes,
+            SAVE_VERSION_CHORUS_FLOWER,SAVE_VERSION_ELYTRA_REPAIR}};
+        let reg=ItemRegistry::new();
+        let mut world=World::new(61);
+        let a=DroppedItem::from_block(ItemStack::new(&reg,ITEM_CHORUS_FLOWER,1),IVec3::new(0,90,0));
+        let b=DroppedItem::from_block(ItemStack::new(&reg,ITEM_PHANTOM_MEMBRANE,3),IVec3::new(0,90,1));
+        world.set_drop_records(&[a.clone()],&reg).unwrap();
+        let before=world_to_bytes(&world);
+        assert_eq!(save_version_of(&before),Some(SAVE_VERSION_CHORUS_FLOWER));
+        world.set_drop_records(&[a,b],&reg).unwrap();
+        let bytes=world_to_bytes(&world);
+        assert_eq!(save_version_of(&bytes),Some(SAVE_VERSION_ELYTRA_REPAIR));
+        let restored=game_from_bytes(&bytes).unwrap().world;
+        assert_eq!(restored.drop_records()[0].stack.item,ITEM_CHORUS_FLOWER);
+        assert_eq!(restored.drop_records()[1].stack.item,ITEM_PHANTOM_MEMBRANE);
+        assert_eq!(restored.drop_records()[1].stack.count,3);
+        assert_eq!(world_to_bytes(&restored),bytes);
     }
 }
