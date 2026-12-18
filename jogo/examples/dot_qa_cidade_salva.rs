@@ -1,6 +1,8 @@
 //! Mundo descartável de QA. Usa o JAR escolhido da instalação local.
 #[path = "cidade_qa/walk.rs"]
 mod walk;
+#[path = "cidade_qa/banner_report.rs"]
+mod banner_report;
 
 use std::{collections::HashMap, path::PathBuf};
 
@@ -156,8 +158,12 @@ fn main() -> Result<(),Box<dyn std::error::Error>> {
             dir, seed:Some(base_seed), mode:Some(GameMode::Creative.name().into()),
             size_bytes:0, modified_unix:None,
         })?;
+        let report=banner_report::report(&jar,&profile.plan(),&loaded.world,&stream_route);
+        std::fs::write(out.join("ESTANDARTES-QA.txt"), &report)?;
+        print!("{report}");
         std::fs::write(out.join("LEIA-TESTE.txt"),concat!(
             "Mundo descartável: QA Cidade do End em movimento (Criativo).\n",
+            "Só use ESTANDARTES-QA.txt para conferir a aparência se ele listar um alvo.\n",
             "Caminhe da entrada até o navio e observe os trechos carregando.\n",
             "Confira as sentinelas e abra um baú. Saia pelo menu e retorne ao mesmo mundo.\n",
             "O baú não deve sortear de novo. O cenário não toca mundos existentes.\n"
