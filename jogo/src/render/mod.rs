@@ -5936,9 +5936,22 @@ impl App {
     /// slot (conservação: o núcleo transforma a garrafa inteira);
     /// shift-clique manda ingrediente/combustível/garrafa ao slot
     /// certo e devolve do suporte ao inventário.
+    fn brewing_layout_for(&self) -> (crate::hud::BrewingLayout, Option<&'static crate::texpack::TexturePack>) {
+        let pack=crate::texpack::global().filter(|p|p.hud().brewing_panel.is_some());
+        let layout=if pack.is_some() {
+            let (w,h)=self.gfx.as_ref().map_or((1280,720),|g|(g.config.width,g.config.height));
+            crate::hud::java_brewing_layout(w,h)
+        } else { brewing_layout(self.aspect()) };
+        (layout,pack)
+    }
+
     fn brewing_click(&mut self, pos: IVec3, right_button: bool) {
-        let layout = brewing_layout(self.aspect());
-        let Some(hit) = brewing_hit_test(&layout, self.mouse_ndc) else {
+        let (layout,_) = self.brewing_layout_for();
+        self.brewing_click_at(pos,&layout,right_button);
+    }
+
+    fn brewing_click_at(&mut self, pos:IVec3,layout:&crate::hud::BrewingLayout,right_button:bool) {
+        let Some(hit) = brewing_hit_test(layout, self.mouse_ndc) else {
             return;
         };
         let shift = ui_shift_pressed(self.mod_keys());
@@ -11311,10 +11324,18 @@ impl ApplicationHandler for App {
                         )
                     } else if self.ui_open && self.brewing_open.is_some() {
                         let pos = self.brewing_open.expect("conferido acima");
-                        let layout = brewing_layout(aspect);
+                        let (layout,pack) = self.brewing_layout_for();
                         let inventory_views: [SlotView; 36] =
                             self.survival.inventory.slots.map(|s| self.slot_view(s));
                         let state = self.brewing.get(&pos).copied().unwrap_or_default();
+                        let ingredient=self.slot_view(state.ingredient);
+                        let fuel=self.slot_view(state.fuel);
+                        let bottles=state.bottles.map(|b|self.slot_view(b));
+                        let cursor=self.cursor_stack.map(|s|self.slot_view(Some(s)));
+                        pack.and_then(|pack|crate::hud::build_java_brewing_ui(
+                            aspect,&layout,&inventory_views,ingredient,fuel,bottles,state.progress(),
+                            state.brew_remaining,state.fuel_charges,cursor,self.mouse_ndc,pack,
+                        )).unwrap_or_else(||{
                         let status = if state.brew_remaining > 0.0 {
                             format!("PREPARANDO... {:.0}S", state.brew_remaining.ceil())
                         } else if state.can_brew() {
@@ -11334,15 +11355,9 @@ impl ApplicationHandler for App {
                             aspect,
                             &layout,
                             &inventory_views,
-                            self.slot_view(state.ingredient),
-                            self.slot_view(state.fuel),
-                            state.bottles.map(|b| self.slot_view(b)),
-                            state.progress(),
-                            state.fuel_charges,
-                            &status,
-                            self.cursor_stack.map(|s| self.slot_view(Some(s))),
-                            self.mouse_ndc,
+                            ingredient,fuel,bottles,state.progress(),state.fuel_charges,&status,cursor,self.mouse_ndc,
                         )
+                        })
                     } else if self.ui_open && self.furnace_open.is_some() {
                         let pos = self.furnace_open.expect("conferido acima");
                         let kind=FurnaceKind::from_block(self.world.get_block(pos)).unwrap_or_default();
@@ -13081,6 +13096,32 @@ mod tests_pocao_ciclo {
             structures:None,brewing:Some(&app.brewing),wither:None,beacons:None};
         crate::save::game_from_bytes(&crate::save::game_to_bytes_extras(
             &app.world,Some(&player),&extras)).unwrap()
+    }
+
+    #[test]
+    fn suporte_java_move_tres_frascos_e_prepara_sem_mudar_as_cargas() {
+        let mut app=player_world();
+        app.world.set_block(STAND,BREWING_STAND);
+        app.open_brewing(STAND);
+        for i in 0..3 {
+            stock(&mut app,i,ITEM_WATER_BOTTLE,1);
+        }
+        stock(&mut app,3,ITEM_BLAZE_POWDER,1);
+        stock(&mut app,4,ITEM_NETHER_WART,1);
+        let p=crate::hud::java_brewing_layout(1280,720);
+        for (i,rect) in p.bottles.into_iter().chain([p.fuel,p.ingredient]).enumerate() {
+            for (l,b,r,t) in [p.inventory[i],rect] {
+                app.mouse_ndc=((l+r)*0.5,(b+t)*0.5);
+                app.brewing_click_at(STAND,&p,false);
+            }
+            assert!(app.cursor_stack.is_none());
+        }
+        step(&mut app,BREW_SECS+0.2);
+        let state=app.brewing[&STAND];
+        let awkward=brew_step(ITEM_WATER_BOTTLE,ITEM_NETHER_WART).unwrap();
+        assert!(state.bottles.iter().all(|b| b.is_some_and(|s|s.item==awkward)));
+        assert_eq!(state.fuel_charges,BREWS_PER_BLAZE_POWDER-1);
+        assert!(state.ingredient.is_none());
     }
 
     #[test]

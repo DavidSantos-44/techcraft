@@ -2003,6 +2003,8 @@ pub struct HudSprites {
     pub recipe_book_filters: [Option<HudSpriteMesh>;2],
     pub recipe_toast: Option<HudSpriteMesh>,
     pub furnace_panels: [Option<FurnaceArt>;2],
+    pub brewing_panel: Option<HudSpriteMesh>,
+    pub brewing_progress: [Option<HudSpriteMesh>; 3],
     pub enchant_panel: Option<HudSpriteMesh>,
     pub enchant_buttons: [Option<HudSpriteMesh>; 3],
     pub enchant_level_icons: [[Option<HudSpriteMesh>; 3]; 2],
@@ -2291,6 +2293,14 @@ fn load_hud_sprites(source: &Source, warnings: &mut Vec<String>) -> HudSprites {
         recipe_toast: sprite("gui/sprites/toast/recipe",warnings)
             .map(|image|HudSpriteMesh::bake(&image.scaled_nearest(160,32))),
         furnace_panels: ["furnace","smoker"].map(|kind|furnace_art(source,kind)),
+        brewing_panel: sprite("gui/container/brewing_stand",warnings)
+            .filter(|image| image.width >= 256 && image.width == image.height)
+            .map(|image| image.crop_frac([0.,0.,176./256.,166./256.]))
+            .map(|image| HudSpriteMesh::bake(&image.scaled_nearest(176,166)))
+            .filter(|image| !image.rects.is_empty()),
+        brewing_progress: [("brew_progress",9,28),("fuel_length",18,5),("bubbles",12,29)]
+            .map(|(name,w,h)| sprite(&format!("gui/sprites/container/brewing_stand/{name}"),warnings)
+                .map(|image| HudSpriteMesh::bake(&image.scaled_nearest(w,h)))),
         enchant_panel: sprite("gui/container/enchanting_table", warnings)
             .filter(|image| image.width >= 256 && image.width == image.height)
             .map(|image| image.crop_frac([0.,0.,176./256.,166./256.]))

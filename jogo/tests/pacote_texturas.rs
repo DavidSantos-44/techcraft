@@ -1651,3 +1651,46 @@ fn encantamento_java_alinha_opcoes_e_seleciona_os_tres_estados_da_arte() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn suporte_java_alinha_as_garrafas_e_desenha_progresso_de_cima_para_baixo() {
+    use jogo_voxel::hud::{build_java_brewing_ui,brewing_hit_test,java_brewing_layout,BrewingHit,SlotView};
+    let dir=temp_dir("suporte-painel-local");
+    let jar=dir.join("pack.jar");
+    let panel=[51,72,96,255];
+    let progress=[211,224,217,255];
+    let fuel=[224,111,24,255];
+    let bubbles=[95,181,213,255];
+    std::fs::write(&jar,encode_zip(&[
+        ("assets/minecraft/textures/gui/container/brewing_stand.png",0,solid_png(256,256,panel)),
+        ("assets/minecraft/textures/gui/sprites/container/brewing_stand/brew_progress.png",0,solid_png(9,28,progress)),
+        ("assets/minecraft/textures/gui/sprites/container/brewing_stand/fuel_length.png",0,solid_png(18,5,fuel)),
+        ("assets/minecraft/textures/gui/sprites/container/brewing_stand/bubbles.png",0,solid_png(12,29,bubbles)),
+    ])).unwrap();
+    let pack=load_from_path(&jar).unwrap();
+    let l=java_brewing_layout(1280,720);
+    let center=|r:(f32,f32,f32,f32)| ((r.0+r.2)*0.5,(r.1+r.3)*0.5);
+    for (r,hit) in [(l.ingredient,BrewingHit::Ingredient),(l.fuel,BrewingHit::Fuel),
+        (l.inventory[35],BrewingHit::Inventory(35))]
+    {
+        assert_eq!(brewing_hit_test(&l,center(r)),Some(hit));
+    }
+    for (i,r) in l.bottles.iter().enumerate() {
+        assert_eq!(brewing_hit_test(&l,center(*r)),Some(BrewingHit::Bottle(i)));
+    }
+    assert!(l.bottles[1].1<l.bottles[0].1);
+    assert_eq!(l.bottles[2].1,l.bottles[0].1);
+    let empty=SlotView::default();
+    let draw=|ratio,remaining,n| build_java_brewing_ui(16./9.,&l,&[empty;36],empty,empty,
+        [empty;3],ratio,remaining,n,None,(0.99,0.99),&pack).unwrap();
+    let rgba=|c:[u8;4]| c.map(|n| f32::from(n)/255.);
+    let live=draw(0.5,10.,10);
+    for c in [panel,fuel,bubbles,progress] {
+        assert!(live.iter().any(|v|v.color==rgba(c)));
+    }
+    let lowest=live.iter().filter(|v|v.color==rgba(progress))
+        .map(|v|v.position[1]).reduce(f32::min).unwrap();
+    assert!((lowest-(l.progress.1+l.progress.3)*0.5).abs()<0.0001);
+    assert!(draw(0.,0.,0).iter().all(|v|![rgba(progress),rgba(fuel),rgba(bubbles)].contains(&v.color)));
+    std::fs::remove_dir_all(dir).unwrap();
+}

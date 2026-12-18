@@ -3773,16 +3773,24 @@ pub fn java_furnace_layout(width:u32,height:u32)->FurnaceLayout {
 
 /// Recorte dos sprites no tamanho nativo. Não redimensiona a área já
 /// acesa: a brasa some de cima para baixo, a seta nasce da esquerda.
-fn push_furnace_progress(v:&mut Vec<HudVertex>,r:Rect,mesh:&crate::texpack::HudSpriteMesh,
-    progress:f32,vertical:bool)
+#[derive(Clone, Copy)]
+enum HudFill { LeftToRight, BottomToTop, TopToBottom }
+
+fn push_hud_progress(v:&mut Vec<HudVertex>,r:Rect,mesh:&crate::texpack::HudSpriteMesh,
+    progress:f32,fill:HudFill)
 {
     if !progress.is_finite() || progress<=0. { return; }
     let (w,h)=(mesh.width,mesh.height);
     let (dx,dy)=((r.2-r.0)/w as f32,(r.3-r.1)/h as f32);
-    let limit=(progress.min(1.)*(if vertical { h } else { w }) as f32).ceil() as u32;
+    let limit=(progress.min(1.)*(if matches!(fill,HudFill::LeftToRight) { w } else { h }) as f32)
+        .ceil() as u32;
     for q in &mesh.rects {
-        let [x0,mut y0,mut x1,y1]=q.xyxy;
-        if vertical { y0=y0.max(h-limit); } else { x1=x1.min(limit); }
+        let [x0,mut y0,mut x1,mut y1]=q.xyxy;
+        match fill {
+            HudFill::LeftToRight => x1=x1.min(limit),
+            HudFill::BottomToTop => y0=y0.max(h-limit),
+            HudFill::TopToBottom => y1=y1.min(limit),
+        }
         if x1<=x0 || y1<=y0 { continue; }
         push_quad(v,r.0+x0 as f32*dx,r.3-y1 as f32*dy,r.0+x1 as f32*dx,r.3-y0 as f32*dy,
             q.color.map(|u|f32::from(u)/255.));
@@ -3804,12 +3812,12 @@ pub fn build_java_furnace_ui(
     let label_w=inventory_font_width(title,font).unwrap_or(39.);
     push_java_inventory_label(&mut v,layout.panel,aspect,font,title,[(176.-label_w)*0.5,6.]);
     push_java_inventory_label(&mut v,layout.panel,aspect,font,"Inventário",[8.,73.]);
-    if let Some(lit)=&art.lit { push_furnace_progress(&mut v,layout.flame,lit,burn,true); }
+    if let Some(lit)=&art.lit { push_hud_progress(&mut v,layout.flame,lit,burn,HudFill::BottomToTop); }
     else if burn>0. {
         let f=layout.flame;
         push_quad(&mut v,f.0,f.1,f.2,f.1+(f.3-f.1)*burn.min(1.),[1.,0.54,0.15,1.]);
     }
-    if let Some(progress)=&art.progress { push_furnace_progress(&mut v,layout.arrow,progress,cook,false); }
+    if let Some(progress)=&art.progress { push_hud_progress(&mut v,layout.arrow,progress,cook,HudFill::LeftToRight); }
     else if cook>0. {
         let a=layout.arrow;
         push_quad(&mut v,a.0,a.1,a.0+(a.2-a.0)*cook.min(1.),a.3,[0.91,0.91,0.91,1.]);
@@ -4047,6 +4055,74 @@ pub fn brewing_layout(aspect: f32) -> BrewingLayout {
     let pad_x = 0.03 / aspect;
     let panel = (x_start - pad_x, -top - 0.03, x_start + grid_w + pad_x, top + 0.03);
     BrewingLayout { inventory, ingredient, fuel, bottles, panel, progress }
+}
+
+pub fn java_brewing_layout(width:u32,height:u32)->BrewingLayout {
+    let inv=java_inventory_layout(width,height);
+    let p=inv.panel;
+    let slot=|x,y| java_panel_rect(p,x,y,16.,16.);
+    BrewingLayout {
+        inventory:inv.inventory, panel:p, ingredient:slot(79.,17.), fuel:slot(17.,17.),
+        bottles:[slot(56.,51.),slot(79.,58.),slot(102.,51.)],
+        progress:java_panel_rect(p,97.,16.,9.,28.),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_java_brewing_ui(
+    aspect:f32, layout:&BrewingLayout,inventory:&[SlotView;36],
+    ingredient:SlotView,fuel:SlotView,bottles:[SlotView;3],progress:f32,remaining:f32,
+    charges:u8,cursor:Option<SlotView>,mouse:(f32,f32),pack:&crate::texpack::TexturePack,
+)->Option<Vec<HudVertex>> {
+    let art=pack.hud();
+    let panel=art.brewing_panel.as_ref()?;
+    let p=layout.panel;
+    let mut v=Vec::with_capacity(panel.rects.len()*6+1024);
+    push_screen_veil(&mut v);
+    push_baked_hud_sprite(&mut v,p,panel);
+    push_java_inventory_label(&mut v,p,aspect,&art.inventory_font,"Suporte de poções",[8.,6.]);
+    push_java_inventory_label(&mut v,p,aspect,&art.inventory_font,"Inventário",[8.,73.]);
+    if let Some(sprite)=&art.brewing_progress[0] {
+        push_hud_progress(&mut v,layout.progress,sprite,progress,HudFill::TopToBottom);
+    } else if progress.is_finite() && progress>0. {
+        let r=layout.progress;
+        push_quad(&mut v,r.0,r.3-progress.min(1.)*(r.3-r.1),r.2,r.3,[0.91,0.91,0.91,1.]);
+    }
+    let fuel_bar=java_panel_rect(p,60.,44.,18.,5.);
+    let fraction=f32::from(charges)/f32::from(crate::alchemy::BREWS_PER_BLAZE_POWDER);
+    if let Some(sprite)=&art.brewing_progress[1] {
+        push_hud_progress(&mut v,fuel_bar,sprite,fraction,HudFill::LeftToRight);
+    } else if fraction>0. {
+        let r=fuel_bar;
+        push_quad(&mut v,r.0,r.1,r.0+fraction.min(1.)*(r.2-r.0),r.3,[0.92,0.53,0.18,1.]);
+    }
+    if remaining.is_finite() && remaining>0. {
+        if let Some(sprite)=&art.brewing_progress[2] {
+            let bubbles=java_panel_rect(p,63.,14.,12.,29.);
+            let step=(remaining*10.).floor() as usize % 7;
+            let heights=[29.,24.,20.,16.,11.,6.,0.];
+            push_hud_progress(&mut v,bubbles,sprite,heights[step]/29.,HudFill::BottomToTop);
+        }
+    }
+    let mut hovered=None;
+    for (rect,view) in layout.inventory.iter().copied().zip(inventory.iter().copied())
+        .chain([(layout.ingredient,ingredient),(layout.fuel,fuel)])
+        .chain(layout.bottles.into_iter().zip(bottles))
+    {
+        push_java_inventory_item(&mut v,rect,view,aspect,pack);
+        if contains_slot(rect,mouse) {
+            hovered=Some(view);
+            push_quad(&mut v,rect.0,rect.1,rect.2,rect.3,[1.,1.,1.,0.40]);
+        }
+    }
+    if let Some(view)=cursor {
+        let w=(layout.fuel.2-layout.fuel.0)*0.5;
+        let h=(layout.fuel.3-layout.fuel.1)*0.5;
+        push_java_inventory_item(&mut v,(mouse.0-w,mouse.1-h,mouse.0+w,mouse.1+h),view,aspect,pack);
+    } else if let Some(view)=hovered {
+        push_java_item_tooltip(&mut v,p,166.,mouse,view,pack,aspect);
+    }
+    Some(v)
 }
 
 pub fn brewing_hit_test(layout: &BrewingLayout, mouse_ndc: (f32, f32)) -> Option<BrewingHit> {
