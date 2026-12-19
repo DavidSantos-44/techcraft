@@ -89,6 +89,32 @@ impl JavaWorldClock {
     }
 }
 
+/// Incremento de ocupação do chunk num passo do mundo. Os sinalizadores
+/// separam presença em memória de participação na simulação: o chunk
+/// completo precisa estar no conjunto de spawn e permitir spawn natural.
+/// O chamador fornece somente jogadores presentes e não espectadores.
+pub fn java_chunk_occupation_delta(
+    simulated_ticks: u64,
+    chunk: crate::chunk::ChunkPos,
+    in_spawn_list: bool,
+    natural_spawning_allowed: bool,
+    players: impl IntoIterator<Item = [f64; 2]>,
+) -> u64 {
+    if simulated_ticks == 0 || !in_spawn_list || !natural_spawning_allowed {
+        return 0;
+    }
+    let [cx, cz] = [chunk.x, chunk.z].map(|v| f64::from(v) * 16.0 + 8.0);
+    if players.into_iter().any(|[x, z]| {
+        let dx = cx - x;
+        let dz = cz - z;
+        dx * dx + dz * dz < 128.0 * 128.0
+    }) {
+        simulated_ticks
+    } else {
+        0
+    }
+}
+
 /// Cálculo da dificuldade regional usado pela decisão de spawn, antes
 /// de sortear posição e grupo. Os tempos são ticks do mundo e do chunk,
 /// não o tempo sem dormir do jogador; o mundo ainda não fornece esses dados.
@@ -341,6 +367,26 @@ impl AttemptClock {
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    #[test]
+    fn ocupacao_usa_centro_raio_estrito_e_ticks_em_simulacao() {
+        use crate::chunk::ChunkPos;
+        let c = ChunkPos::new(-2, 7); // centro (-24, 120)
+        let occupied = |ticks, listed, allowed, players| {
+            java_chunk_occupation_delta(ticks, c, listed, allowed, players)
+        };
+        assert_eq!(occupied(8, true, true, [[103.999, 120.]]), 8);
+        assert_eq!(occupied(8, true, true, [[104., 120.]]), 0);
+        assert_eq!(occupied(8, true, true, [[-24., 248.]]), 0);
+        assert_eq!(occupied(8, true, true, [[-24., 120.]]), 8);
+        assert_eq!(occupied(8, false, true, [[-24., 120.]]), 0);
+        assert_eq!(occupied(8, true, false, [[-24., 120.]]), 0);
+        assert_eq!(occupied(0, true, true, [[-24., 120.]]), 0);
+        assert_eq!(occupied(8, true, true, [[f64::NAN, 120.]]), 0);
+        assert_eq!(java_chunk_occupation_delta(8, c, true, true,
+            [[-24., 120.], [-24., 120.]]), 8);
+        assert_eq!(java_chunk_occupation_delta(8, c, true, true, []), 0);
+    }
 
     #[test]
     fn relogio_sol_e_simulacao_separam_pausa_e_salto_do_sono() {

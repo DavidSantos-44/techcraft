@@ -29,3 +29,10 @@ não participa. A bancada Survival permanece restrita ao modo dela.
 O tempo de dia pode saltar ao dormir sem acrescentar ticks simulados
 nem tempo de ocupação de chunks. O relógio isolado não muda o jogo,
 o tempo visual, a persistência nem habilita spawn.
+
+A ocupação do chunk usa apenas o intervalo de ticks simulados.
+No Java 1.21.1 o chunk precisa estar na lista de spawn, permitir
+spawn natural e ter pelo menos um jogador não espectador a uma
+distância horizontal estritamente menor que 128 blocos do centro.
+Dois jogadores no mesmo alcance não duplicam o incremento. O filtro
+isolado ainda não grava tempo por chunk nem liga o spawn.
