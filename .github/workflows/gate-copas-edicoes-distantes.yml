@@ -19,4 +19,10 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal
       - name: Comparar invalidacao com a varredura de referencia
-        run: cargo +stable test --locked --lib ambience::tests
+        shell: pwsh
+        run: |
+          cargo +stable test --locked --lib ambience::testes -- --color never | Tee-Object -Variable result
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not ($result -match 'invalidar_copas_equivale_com_ancoras_sobrepostas_e_chunks_negativos \\.{3} ok')) {
+            throw 'Teste de equivalencia nao executado.'
+          }
