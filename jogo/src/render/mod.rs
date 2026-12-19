@@ -1894,6 +1894,7 @@ struct App {
     survival: SurvivalState,
     track_phantom_rest: bool,
     phantom_qa: Option<Box<phantom_qa::Encounter>>,
+    phantom_clock_trial: Option<phantom_qa::ClockTrial>,
     items: ItemRegistry,
     recipes: Vec<Recipe>,
     breaking: Breaking,
@@ -2171,6 +2172,7 @@ impl App {
             survival: SurvivalState::new(),
             track_phantom_rest: std::env::var("TECHCRAFT_QA_INSONIA").as_deref()==Ok("1"),
             phantom_qa: None,
+            phantom_clock_trial: None,
             items: ItemRegistry::new(),
             // Bake dos dados vanilla na abertura (antes do 1º
             // frame): receitas mescladas próprias + vanilla; sem
@@ -7010,6 +7012,7 @@ impl App {
         self.entity_scratch = Vec::new();
         // Encontro de QA temporário: nunca atravessa save ou dimensão.
         self.phantom_qa=None;
+        self.phantom_clock_trial=None;
         // Nova época: geração/mesh ainda em voo da dimensão anterior
         // (ou do save anterior) são descartadas ao chegar. Âncoras
         // de copa idem: são coordenadas do mundo/dimensão anterior.
@@ -7943,6 +7946,9 @@ impl App {
                 let phantom_encounter=if phantom_root.is_some_and(|root|crate::phantom_arena::is_arena_save(path,root)) {
                     phantom_qa::Encounter::from_arena(&loaded.world,phantom_visual)?
                 } else {None};
+                let phantom_clock_trial=if phantom_root.is_some_and(|root|crate::phantom_arena::is_clock_save(path,root)) {
+                    phantom_qa::ClockTrial::from_save(&loaded.world,phantom_visual)?
+                } else {None};
                 let mut archived_falling=HashMap::new();
                 for world in std::iter::once(&mut loaded.world).chain(loaded.others.iter_mut().map(|d|&mut d.world)) {
                     let records=world.take_falling_records();
@@ -8116,10 +8122,11 @@ impl App {
                 // Chunks editados do save já estão no mundo; o prime ativa a
                 // área do jogador sem regenerar por cima deles.
                 self.reset_streaming_around_player();
-                if phantom_encounter.is_some() {
+                if phantom_encounter.is_some() || phantom_clock_trial.is_some() {
                     self.day.time_of_day=0.70;
                     self.weather=Weather::from_save(WeatherKind::Clear,300.,131);
                     self.phantom_qa=phantom_encounter;
+                    self.phantom_clock_trial=phantom_clock_trial;
                 }
                 if self.shulker_session.is_some() {
                     let changed=self.tick_scoped_redstone(0.0);
@@ -8163,6 +8170,9 @@ impl App {
     fn update(&mut self, dt: f32) {
         if self.track_phantom_rest && self.screen==ShellScreen::Playing && !self.survival.is_dead() {
             self.survival.phantom_rest.advance(dt);
+        }
+        if self.phantom_clock_trial.is_some() {
+            self.tick_phantom_clock_trial(dt);
         }
         if self.screen==ShellScreen::Playing && self.phantom_qa.is_some() {
             self.tick_phantom_qa(dt);

@@ -12,11 +12,19 @@ New-Item -ItemType Directory -Path $qa | Out-Null
 foreach ($file in @('Jogar-quatro-texturas.cmd','Jogar-quatro-texturas.ps1','Jogar-End-Nativo.cmd','Jogar-End-Nativo.ps1')) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $OutputRoot
 }
+$clockRoot = Join-Path $OutputRoot 'qa-phantom-relogio'
+$clockProbe = "$build/examples/dot_qa_phantom.exe"
+& $clockProbe --clock $clockRoot
+if ($LASTEXITCODE -ne 0) { throw 'O save do relogio nao foi criado.' }
+Copy-Item -LiteralPath $clockProbe -Destination $OutputRoot
+foreach ($file in @('Jogar-phantom-relogio.cmd','Jogar.ps1')) {
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $OutputRoot
+}
 $sourceExe = "$build/jogo-voxel-david.exe"
 $exe = Join-Path $OutputRoot 'TechCraft-Visual-B.exe'
 Copy-Item -LiteralPath $sourceExe -Destination $exe
 Copy-Item -LiteralPath "$build/examples/dot_escolhe_seed_navio.exe" -Destination (Join-Path $OutputRoot 'Verificar-Navio.exe')
-foreach ($root in @($OutputRoot,$qa)) {
+foreach ($root in @($OutputRoot,$qa,$clockRoot)) {
     'off' | Set-Content -Encoding ascii -LiteralPath (Join-Path $root 'atualizador.txt')
 }
 $exeHash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
@@ -49,6 +57,7 @@ if ($before -cne (Get-FileHash -LiteralPath $EndFixture).Hash -or (Test-Path -Li
     throw 'A checagem de seed alterou arquivos.'
 }
 Write-Output 'END_NATIVE_LAUNCHER_OK'
+& (Join-Path $PSScriptRoot 'testa-phantom.ps1') -PackageRoot $OutputRoot -Clock
 
 @('1. Abra Jogar-quatro-texturas.cmd e escolha QA Texturas no Mundo.',
   '   Compare os fornos acesos a frente com os apagados na fileira e olhe a porta e a escada no chao.',
@@ -57,15 +66,22 @@ Write-Output 'END_NATIVE_LAUNCHER_OK'
   '2. Se ainda nao testou o navio, abra Jogar-End-Nativo.cmd.',
   '   Crie um mundo novo no Criativo com a seed indicada, pressione F7 e recolha o elitro na cabine.',
   '   Salve e reabra o mesmo mundo: a moldura deve continuar vazia.',
+  '3. No Jogar-phantom-relogio.cmd, escolha QA Phantom Relogio.',
+  '   Olhe acima; o phantom deve chegar depois do inicio da simulacao.',
+  '   Ao derrotar, recolha uma membrana; salve e reabra, sem novo phantom.',
+  '   Sorteio controlado na bancada; o spawn normal continua desligado.',
   'A previa so usa recursos do seu Minecraft Java local; nao baixa nem inclui esses arquivos.',
   'Esta versao corrige alagamento ao reabrir cavernas; nao altera a forma da agua.',
-  'Os dois testes usam mundos separados. O atualizador esta desligado.') |
+  'Os testes usam mundos separados. O atualizador esta desligado.') |
     Set-Content -Encoding utf8 -LiteralPath (Join-Path $OutputRoot 'LEIA-TESTE.txt')
-@{tipo='end-texturas-aquifero-qa';fonte=$env:GITHUB_SHA;sha256=$exeHash} |
+@{tipo='end-texturas-aquifero-phantom-qa';fonte=$env:GITHUB_SHA;sha256=$exeHash} |
     ConvertTo-Json | Set-Content -Encoding utf8 -LiteralPath (Join-Path $OutputRoot 'previa-manifesto.json')
 $expected = @(
     'Jogar-quatro-texturas.cmd','Jogar-quatro-texturas.ps1','Jogar-End-Nativo.cmd','Jogar-End-Nativo.ps1',
     'TechCraft-Visual-B.exe','Verificar-Navio.exe','atualizador.txt','qa-end-nativo/atualizador.txt',
+    'Jogar-phantom-relogio.cmd','Jogar.ps1','dot_qa_phantom.exe',
+    'qa-phantom-relogio/atualizador.txt','qa-phantom-relogio/mundos/qa-phantom-relogio/meta.cfg',
+    'qa-phantom-relogio/mundos/qa-phantom-relogio/mundo.dvxl',
     'LEIA-TESTE.txt','previa-manifesto.json',
     'mundos/qa-texturas-no-mundo/meta.cfg','mundos/qa-texturas-no-mundo/mundo.dvxl',
     'mundos/qa-texturas-no-criativo/meta.cfg','mundos/qa-texturas-no-criativo/mundo.dvxl'
@@ -78,4 +94,4 @@ foreach ($relative in $expected) {
         throw 'Pacote fora da lista: arquivos isolados de QA apenas, sem recursos do Java.'
     }
 }
-Write-Output 'END_TEXTURES_PACKAGE_OK'
+Write-Output 'END_TEXTURES_PHANTOM_PACKAGE_OK'

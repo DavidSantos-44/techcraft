@@ -234,6 +234,22 @@ impl SpawnPlayer {
         {
             return false;
         }
+        self.open_sky_site(world)
+    }
+
+    // A loteria Java consulta dificuldade antes do sorteio de insônia,
+    // inclusive quando o jogador descansou. Não antecipe o filtro de sono.
+    pub(crate) fn eligible_for_java_lottery(self, world: &World) -> bool {
+        valid(self.feet)
+            && world.dimension == crate::dimension::Dimension::Overworld
+            && self.mode == crate::survival::GameMode::Survival
+            && self.dark
+            && self.hostile_spawns
+            && self.insomnia_spawns
+            && self.open_sky_site(world)
+    }
+
+    fn open_sky_site(self, world: &World) -> bool {
         let at = self.feet.block_pos();
         at.y >= crate::geography::SEA_LEVEL && world.is_resident(at)
             && crate::weather::exposed_to_sky(world, at)

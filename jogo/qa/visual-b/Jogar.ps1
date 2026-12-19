@@ -1,4 +1,5 @@
-param([switch]$ResolveOnly, [switch]$CidadeEnd, [switch]$CidadeStreaming, [switch]$NavioPrimeiro, [switch]$Phantom, [switch]$CheckOnly)
+param([switch]$ResolveOnly, [switch]$CidadeEnd, [switch]$CidadeStreaming, [switch]$NavioPrimeiro, [switch]$Phantom, [switch]$CheckOnly, [switch]$PhantomClock)
+$phantomQa = $Phantom -or $PhantomClock
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
@@ -74,7 +75,7 @@ function Resolve-Java {
             }
         } finally { $dialog.Dispose() }
     }
-    if ($jar -and -not $Phantom) {
+    if ($jar -and -not $phantomQa) {
         @{path=$jar;sha256=(Get-FileHash -LiteralPath $jar).Hash.ToLowerInvariant()} |
             ConvertTo-Json -Compress | Set-Content -LiteralPath $pin -Encoding UTF8
     }
@@ -82,7 +83,10 @@ function Resolve-Java {
 }
 
 try {
-    if (-not ($CidadeEnd -or $CidadeStreaming -or $Phantom) -and -not $env:TEXTURAS_MINECRAFT -and -not $env:TECHCRAFT_JAVA_REF) {
+    if (($Phantom -and $PhantomClock) -or ($phantomQa -and ($CidadeEnd -or $CidadeStreaming -or $NavioPrimeiro))) {
+        throw 'Selecione uma unica bancada.'
+    }
+    if (-not ($CidadeEnd -or $CidadeStreaming -or $phantomQa) -and -not $env:TEXTURAS_MINECRAFT -and -not $env:TECHCRAFT_JAVA_REF) {
         $java = Resolve-Java
         if ($java) { $env:TECHCRAFT_JAVA_REF = $java }
     }
@@ -95,6 +99,7 @@ try {
     $env:TECHCRAFT_UPDATE_URL = 'off'
     $workDir = $PSScriptRoot
     $env:TECHCRAFT_QA_CIDADE_STREAMING_ROOT = $null
+    $env:TECHCRAFT_QA_PHANTOM_ROOT = $null
     if ($NavioPrimeiro -and (-not $CidadeStreaming -or $CidadeEnd -or $Phantom)) {
         throw 'Use Jogar-navio-End.cmd para a bancada do navio.'
     }
@@ -119,13 +124,21 @@ try {
         } $CidadeStreaming.IsPresent $NavioPrimeiro.IsPresent
         if ($CidadeStreaming) { $env:TECHCRAFT_QA_CIDADE_STREAMING_ROOT = $workDir }
     }
-    if ($Phantom) {
-        if ($CidadeEnd -or $CidadeStreaming) { throw 'Selecione uma unica bancada.' }
+    if ($phantomQa) {
+        # No ZIP consolidado o relógio tem uma raiz própria; na
+        # validação independente a própria pasta da bancada é a raiz.
+        if ($PhantomClock) {
+            $isolated = Join-Path $PSScriptRoot 'qa-phantom-relogio'
+            if (Test-Path -LiteralPath $isolated -PathType Container) {
+                $workDir = $isolated
+            }
+        }
         $java = if ($env:TECHCRAFT_JAVA_REF) { Compatible $env:TECHCRAFT_JAVA_REF } else { Resolve-Java }
         if (-not $java) { throw 'JAR local do Minecraft Java nao encontrado. A previa nao abriu nem alterou o mundo.' }
         $validator = Join-Path $PSScriptRoot 'dot_qa_phantom.exe'
         if (-not (Test-Path -LiteralPath $validator -PathType Leaf)) { throw 'Verificador ausente. Extraia o pacote inteiro.' }
-        & $validator '--check' $java $workDir
+        $checkMode = if ($PhantomClock) { '--check-clock' } else { '--check' }
+        & $validator $checkMode $java $workDir
         if ($LASTEXITCODE -ne 0) { throw 'O JAR local ou a arena nao passou na verificacao. Nenhum mundo foi alterado.' }
         if ($CheckOnly) { exit 0 }
         $env:TEXTURAS_MINECRAFT = $null

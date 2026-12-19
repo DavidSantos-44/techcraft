@@ -1,7 +1,7 @@
 name: "TechCraft: QA integrado de texturas, aquiferos e End"
 on:
   push:
-    branches: ['dot/qa-aquifero-end', 'dot/qa-rodada-texturas-end']
+    branches: ['dot/qa-aquifero-end', 'dot/qa-rodada-texturas-end', 'dot/qa-rodada-phantom-end']
 permissions:
   contents: read
 env:
@@ -24,7 +24,7 @@ jobs:
           save-if: 'false'
       - name: Testar biblioteca, modelos e texturas com a função de QA do End
         working-directory: jogo
-        run: cargo +stable test --locked --features render,audio,qa-end-native --lib --test dot_aquiferos_profundos --test dot_reflexo_aquifero --test pacote_texturas --test modelos_bloco --test criativo_mouse_voo --example dot_qa_quatro_texturas --example dot_qa_queda_aquifero
+        run: cargo +stable test --locked --features render,audio,qa-end-native --lib --test dot_aquiferos_profundos --test dot_reflexo_aquifero --test pacote_texturas --test modelos_bloco --test criativo_mouse_voo --example dot_qa_quatro_texturas --example dot_qa_queda_aquifero --example dot_qa_phantom
       - name: Validar as 24 rotas pelo cenário sintético
         shell: pwsh
         run: |
@@ -49,7 +49,7 @@ jobs:
           if ($status -ne 0 -or $out -cnotcontains 'END_NATIVE_MENU_OK seed=81' -or $out -cnotcontains 'END_NATIVE_AQUIFER_OK') { throw 'Fluxo do App não comprovado.' }
   previa:
     needs: integrado
-    if: github.ref == 'refs/heads/dot/qa-rodada-texturas-end'
+    if: github.ref == 'refs/heads/dot/qa-rodada-phantom-end'
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -63,9 +63,9 @@ jobs:
           workspaces: jogo
           shared-key: techcraft-windows
           save-if: 'false'
-      - name: Compilar um jogo e dois preparadores de QA
+      - name: Compilar um jogo e três preparadores de QA
         working-directory: jogo
-        run: cargo +stable build --locked --release --features render,audio,qa-end-native --bin jogo-voxel-david --example dot_qa_quatro_texturas --example dot_escolhe_seed_navio
+        run: cargo +stable build --locked --release --features render,audio,qa-end-native --bin jogo-voxel-david --example dot_qa_quatro_texturas --example dot_escolhe_seed_navio --example dot_qa_phantom
       - name: Testar F7 pelo App com molde descartavel
         shell: pwsh
         run: |
@@ -77,12 +77,12 @@ jobs:
           $lines | Write-Output
           if ($status -ne 0 -or $lines -cnotcontains 'END_NATIVE_SHORTCUT_OK') { throw 'Atalho nao validado.' }
           "END_FIXTURE=$env:TECHCRAFT_TEST_END_FIXTURE" | Out-File -LiteralPath $env:GITHUB_ENV -Append
-      - name: Montar e verificar o pacote e os dois lancadores
+      - name: Montar e verificar o pacote e os três lançadores
         shell: pwsh
         run: ./jogo/qa/visual-b/monta-previa-end-texturas.ps1 -OutputRoot (Join-Path $env:RUNNER_TEMP 'TechCraft End e Texturas') -EndFixture $env:END_FIXTURE
       - uses: actions/upload-artifact@v4
         with:
-          name: techcraft-previa-texturas-end-aquifero-${{ github.sha }}
+          name: techcraft-previa-texturas-end-phantom-${{ github.sha }}
           path: ${{ runner.temp }}/TechCraft End e Texturas
           if-no-files-found: error
           retention-days: 7
