@@ -3410,6 +3410,18 @@ fn checked_save_write_in_scope(path: &Path, bytes: &[u8], timing: bool) -> Resul
     Ok(())
 }
 
+/// No teste opt-in, a bancada continua sendo o Overworld, mesmo
+/// se o jogador gravar com outra dimensão ativa.
+pub fn clock_trial_overworld(game: &SaveGame) -> Option<&World> {
+    let surface = if game.world.dimension == Dimension::Overworld {
+        &game.world
+    } else {
+        &game.others.iter().find(|dim| dim.dimension == Dimension::Overworld)?.world
+    };
+    crate::phantom_arena::clock_state(surface)?;
+    Some(surface)
+}
+
 /// A versão experimental é aceita somente pelo leitor da bancada do
 /// relógio. Sem envelope, pode abrir a bancada original e manter o
 /// estado inicial até a primeira gravação explicitamente experimental.
@@ -3423,11 +3435,11 @@ pub fn load_clock_trial_timing(
     if save_version_of(&bytes) == Some(EXPERIMENTAL_TIMING_VERSION) {
         let (base, clock, occupied) = split_experimental_timing(&bytes)?;
         let game = game_from_bytes(&base)?;
-        if crate::phantom_arena::clock_state(&game.world).is_none() { return Err(SaveError::CorruptChunk); }
+        if clock_trial_overworld(&game).is_none() { return Err(SaveError::CorruptChunk); }
         Ok((game, Some((clock,occupied))))
     } else {
         let game = game_from_bytes(&bytes)?;
-        if crate::phantom_arena::clock_state(&game.world).is_none() { return Err(SaveError::CorruptChunk); }
+        if clock_trial_overworld(&game).is_none() { return Err(SaveError::CorruptChunk); }
         Ok((game, None))
     }
 }
@@ -3440,7 +3452,7 @@ pub fn save_clock_trial_timing(
     clock: crate::phantom_attempt::JavaWorldClock,
     occupied: &crate::phantom_attempt::JavaChunkOccupation,
 ) -> Result<(), SaveError> {
-    if crate::phantom_arena::clock_state(&game_from_bytes(&base)?.world).is_none() {
+    if clock_trial_overworld(&game_from_bytes(&base)?).is_none() {
         return Err(SaveError::CorruptChunk);
     }
     load_clock_trial_timing(path, root)?;

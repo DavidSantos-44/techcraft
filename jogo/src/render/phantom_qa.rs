@@ -2,7 +2,7 @@
 use super::{App, DroppedItem, GameMode, ItemStack, ShellScreen, Vec3};
 use crate::dimension::Dimension;
 use crate::endgame::ray_hit_aabb;
-use crate::phantom_attempt::JavaAttemptClock;
+use crate::phantom_attempt::{JavaAttemptClock, JavaChunkOccupation, JavaWorldClock};
 use crate::phantom_flight::{Flight, Perception};
 use crate::raycast::raycast_collision;
 use crate::world::World;
@@ -28,6 +28,23 @@ enum EncounterScope {
     Clock,
     #[cfg(test)]
     Fixture,
+}
+
+/// Chave não usada pelo lançador público. O escopo e a assinatura
+/// ainda são obrigatórios: a variável por si só não muda outro mundo.
+pub(super) const TIMING_ENV: &str = "TECHCRAFT_QA_PHANTOM_TIMING";
+pub(super) struct TimingTrial {
+    pub(super) root: std::path::PathBuf,
+    pub(super) clock: JavaWorldClock,
+    pub(super) occupied: JavaChunkOccupation,
+    frame_remainder: Duration,
+}
+
+impl TimingTrial {
+    pub(super) fn new(root: &std::path::Path, snapshot: Option<(JavaWorldClock,JavaChunkOccupation)>) -> Self {
+        let (clock, occupied) = snapshot.unwrap_or_else(|| (JavaWorldClock::from_ticks(16_800,0), JavaChunkOccupation::default()));
+        Self { root: root.into(), clock, occupied, frame_remainder: Duration::ZERO }
+    }
 }
 
 #[derive(Default)]
@@ -84,6 +101,25 @@ impl Encounter {
 }
 
 impl App {
+    pub(super) fn tick_phantom_timing_trial(&mut self, dt: f32) {
+        if self.screen != ShellScreen::Playing || self.survival.is_dead() { return; }
+        let Some(session) = self.phantom_timing.as_mut() else { return; };
+        let Ok(elapsed) = Duration::try_from_secs_f32(dt) else { return; };
+        const STEP: Duration = Duration::from_millis(50);
+        session.frame_remainder += elapsed.min(Duration::from_millis(250));
+        let ticks = (session.frame_remainder.as_millis() / 50) as u32;
+        if ticks == 0 { return; }
+        session.frame_remainder -= STEP * ticks;
+        session.clock.advance(u64::from(ticks), true);
+        if self.world.dimension != Dimension::Overworld { return; }
+        let player = [[f64::from(self.player.pos.x),f64::from(self.player.pos.z)]];
+        // Na bancada, o candidato é o conjunto residente. O filtro
+        // de spawn do mundo normal não está habilitado por este teste.
+        for chunk in self.world.chunks() {
+            session.occupied.record(u64::from(ticks),chunk.pos,true,true,player);
+        }
+    }
+
     pub(super) fn tick_phantom_clock_trial(&mut self, dt: f32) {
         use crate::phantom_arena::{clock_state, ArenaState};
         use crate::phantom_attempt::{plan_java_survival_group, JavaAttemptTick};
@@ -500,6 +536,15 @@ mod tests {
 
     #[test]
     fn bancada_do_relogio_nasce_por_tick_e_nao_repete_apos_salvar() {
+        percorre_bancada_do_relogio(false);
+    }
+
+    #[test]
+    fn phantom_timing_reabre_depois_do_encontro_e_preserva_dimensoes() {
+        percorre_bancada_do_relogio(true);
+    }
+
+    fn percorre_bancada_do_relogio(persist_timing: bool) {
         use crate::phantom_arena::{
             clock_state, stamp_clock_signature, ArenaState, CLOCK_NAME, CLOCK_SEED,
             CLOCK_SLUG, FLOOR_Y, PLAYER_FEET,
@@ -508,7 +553,7 @@ mod tests {
         use crate::shell::{create_world_entry, WORLD_SAVE_FILE};
 
         let root = std::env::temp_dir().join(format!(
-            "techcraft-phantom-live-clock-{}", std::process::id()
+            "techcraft-phantom-live-clock-{}-{persist_timing}", std::process::id()
         ));
         std::fs::create_dir(&root).unwrap();
         let entry = create_world_entry(&root.join("mundos"), CLOCK_NAME, CLOCK_SEED, GameMode::Survival.name())
@@ -532,8 +577,9 @@ mod tests {
         std::fs::create_dir(duplicate.parent().unwrap()).unwrap();
         std::fs::copy(&entry.save_path, &duplicate).unwrap();
         let mut app = App::build(AudioEngine::silent_for_test);
+        app.phantom_timing_opt_in = persist_timing;
         app.load_save_with_phantom_scope(&duplicate, None, None, Some(&root), true).unwrap();
-        assert!(app.phantom_clock_trial.is_none() && app.phantom_qa.is_none());
+        assert!(app.phantom_clock_trial.is_none() && app.phantom_qa.is_none() && app.phantom_timing.is_none());
         let before = std::fs::read(&entry.save_path).unwrap();
         assert!(app.load_save_with_phantom_scope(&entry.save_path, None, None, Some(&root), false)
             .unwrap_err().contains("textura"));
@@ -544,6 +590,8 @@ mod tests {
         assert!(app.phantom_clock_trial.is_some() && app.phantom_qa.is_none());
         app.screen = ShellScreen::Paused;
         app.tick_phantom_clock_trial(0.2);
+        app.tick_phantom_timing_trial(0.2);
+        assert_eq!(app.phantom_timing.as_ref().map(|t| t.clock.simulated_ticks()),persist_timing.then_some(0));
         assert!(app.phantom_qa.is_none());
         app.screen = ShellScreen::Playing;
         for _ in 0..2 {
@@ -551,6 +599,8 @@ mod tests {
             assert!(app.phantom_qa.is_none());
         }
         app.tick_phantom_clock_trial(0.018);
+        app.tick_phantom_timing_trial(0.05);
+        assert_eq!(app.phantom_timing.as_ref().map(|t| t.clock.simulated_ticks()),persist_timing.then_some(1));
         assert!(app.phantom_clock_trial.is_none(), "o primeiro tick deve permitir a tentativa");
         let center = app.phantom_qa.as_ref().unwrap().flight.center;
         assert_eq!(center, Vec3::new(13.5, 229.5, 12.5));
@@ -567,10 +617,37 @@ mod tests {
         assert!(app.phantom_qa.is_none());
         assert_eq!(app.drops.iter().filter(|d| d.stack.item == ITEM_PHANTOM_MEMBRANE).count(), 1);
         assert!(app.save_game());
-        assert_eq!(clock_state(&load_game(&entry.save_path).unwrap().world), Some(ArenaState::Spent));
+        if persist_timing {
+            let (decoded,timing) = crate::save::load_clock_trial_timing(&entry.save_path,&root).unwrap();
+            assert_eq!(clock_state(&decoded.world),Some(ArenaState::Spent));
+            let (clock,rows)=timing.unwrap();
+            assert_eq!((clock.day_ticks(),clock.simulated_ticks()),(16_801,1));
+            assert_eq!(rows.at(crate::chunk::ChunkPos::new(0,0),true),Some(1));
+            assert!(load_game(&entry.save_path).is_err());
+            let old_version=crate::save::save_version_of(&before).unwrap();
+            assert_eq!(std::fs::read(crate::save::version_backup_path(&entry.save_path,old_version)).unwrap(),before);
+
+            app.swap_to_dimension(Dimension::Infernal);
+            app.tick_phantom_timing_trial(0.10);
+            assert_eq!(app.phantom_timing.as_ref().unwrap().occupied,rows);
+            assert!(app.save_game());
+            app.load_save_with_phantom_scope(&entry.save_path,None,None,Some(&root),true).unwrap();
+            assert_eq!(app.world.dimension,Dimension::Infernal);
+            assert_eq!(app.phantom_timing.as_ref().unwrap().clock.simulated_ticks(),3);
+            assert_eq!(app.phantom_timing.as_ref().unwrap().occupied,rows);
+            app.swap_to_dimension(Dimension::Overworld);
+            assert!(app.save_game());
+        } else {
+            assert_eq!(clock_state(&load_game(&entry.save_path).unwrap().world), Some(ArenaState::Spent));
+        }
         app.load_save_with_phantom_scope(&entry.save_path, None, None, Some(&root), true).unwrap();
         assert!(app.phantom_clock_trial.is_none() && app.phantom_qa.is_none());
         assert_eq!(app.drops.iter().filter(|d| d.stack.item == ITEM_PHANTOM_MEMBRANE).count(), 1);
+        if persist_timing {
+            assert_eq!(app.phantom_timing.as_ref().unwrap().clock.simulated_ticks(),3);
+            app.load_save_with_phantom_scope(&duplicate,None,None,Some(&root),true).unwrap();
+            assert!(app.phantom_timing.is_none());
+        }
         std::fs::remove_dir_all(root).unwrap();
     }
 
