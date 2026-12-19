@@ -165,16 +165,28 @@ impl App {
 
     fn step_phantom_clock_trial(&mut self) {
         use crate::phantom_arena::{clock_state, ArenaState};
-        use crate::phantom_attempt::{java_regional_difficulty_at, materialize_java_flock, plan_java_survival_group, JavaAttemptTick};
+        use crate::phantom_attempt::{java_overworld_sky_darken, java_regional_difficulty_at,
+            java_sky_allows_attempt, materialize_java_flock, plan_java_survival_group, JavaAttemptTick};
         use crate::{phantom_flight::SpawnPlayer, shell::Difficulty};
         if clock_state(&self.world) != Some(ArenaState::Ready) {
             self.phantom_clock_trial = None;
             return;
         }
         let Some(trial) = self.phantom_clock_trial.as_mut() else { return; };
-        let dark = !self.day.is_day();
-        let tick = trial.clock.tick(true, true, true, dark, |_| 0);
+        let is_dark = || self.phantom_timing.as_ref().map_or_else(
+            || !self.day.is_day(),
+            |timing| {
+                let rain = self.weather.intensity;
+                // Intensidades da bancada; a simulação de clima normal
+                // não depende desta consulta nem é alterada por ela.
+                let thunder = if self.weather.kind == crate::weather::WeatherKind::Thunder { rain } else { 0.0 };
+                java_overworld_sky_darken(timing.clock.day_ticks(), rain, thunder)
+                    .is_some_and(|light| java_sky_allows_attempt(true, light))
+            },
+        );
+        let tick = trial.clock.tick_with_sky(true, true, true, is_dark, |_| 0);
         if tick != JavaAttemptTick::Due { return; }
+        let dark = true;
         let player = SpawnPlayer {
             feet: self.player.pos,
             mode: self.survival.mode,
@@ -656,7 +668,10 @@ mod tests {
             assert_eq!(app.phantom_timing.as_ref().unwrap().clock.simulated_ticks(), 1);
             assert_eq!(app.phantom_clock_trial.as_ref().unwrap().clock.remaining(), 1199);
             // Avança apenas a idade do mundo; não fabrica ocupação.
-            app.phantom_timing.as_mut().unwrap().clock = JavaWorldClock::from_ticks(600_000, 1);
+            app.phantom_timing.as_mut().unwrap().clock = JavaWorldClock::from_ticks(616_800, 1);
+            let visual_phase = app.day.time_of_day;
+            app.day.time_of_day = 0.25;
+            assert!(app.day.is_day(), "o sol visual não é o relógio da bancada");
             for _ in 0..239 {
                 app.tick_phantom_timing_trial(0.25);
             }
@@ -664,6 +679,8 @@ mod tests {
             assert!(app.phantom_qa.is_none(), "a ocupação não antecipa o relógio");
             app.tick_phantom_timing_trial(0.05);
             assert_eq!(app.phantom_timing.as_ref().unwrap().clock.simulated_ticks(), 1200);
+            assert_eq!(app.day.time_of_day, 0.25);
+            app.day.time_of_day = visual_phase;
         }
         assert!(app.phantom_clock_trial.is_none(), "o primeiro tick deve permitir a tentativa");
         let center = app.phantom_qa.as_ref().unwrap().members[0].flight.center;
@@ -701,7 +718,7 @@ mod tests {
             let (decoded,timing) = crate::save::load_clock_trial_timing(&entry.save_path,&root).unwrap();
             assert_eq!(clock_state(&decoded.world),Some(ArenaState::Spent));
             let (clock,rows)=timing.unwrap();
-            assert_eq!((clock.day_ticks(),clock.simulated_ticks()),(601_199,1200));
+            assert_eq!((clock.day_ticks(),clock.simulated_ticks()),(617_999,1200));
             assert_eq!(rows.at(crate::chunk::ChunkPos::new(0,0),true),Some(1200));
             assert!(load_game(&entry.save_path).is_err());
             let old_version=crate::save::save_version_of(&before).unwrap();

@@ -308,6 +308,25 @@ pub fn java_player_lottery<T>(
     Some(JavaSpawnGroup { accepted, count })
 }
 
+/// Escurecimento global observado no Overworld do Java 1.21.1.
+/// `rain` e `thunder` são intensidades independentes antes da combinação.
+/// Não altera luz, tempo nem clima do TechCraft.
+pub fn java_overworld_sky_darken(day_ticks: u64, rain: f32, thunder: f32) -> Option<u8> {
+    if !(0.0..=1.0).contains(&rain) || !(0.0..=1.0).contains(&thunder) {
+        return None;
+    }
+    let fraction = (day_ticks as f64 / 24_000.0 - 0.25).fract();
+    let orbit = if fraction < 0.0 { fraction + 1.0 } else { fraction };
+    let eased = (1.0 - (orbit * std::f64::consts::PI).cos()) * 0.5;
+    let angle = (2.0 * orbit + eased) as f32 / 3.0 * std::f32::consts::TAU;
+    // Reproduz a amostra angular discreta sem uma tabela de 256 KiB.
+    let index = (angle * 10_430.378 + 16_384.0) as u32 & 0xffff;
+    let sample = ((f64::from(index) * std::f64::consts::TAU / 65_536.0).sin() as f32) as f64;
+    let sunlight = 0.5 + 2.0 * sample.clamp(-0.25, 0.25);
+    let attenuation = |level: f32| 1.0 - f64::from(level * 5.0) / 16.0;
+    Some(((1.0 - sunlight * attenuation(rain) * attenuation(thunder * rain)) * 11.0) as u8)
+}
+
 /// Filtro observado do spawner Java: consulta o escurecimento calculado
 /// pelo mundo, não apenas o horário nem um booleano de tempestade.
 /// Isso não ativa a tentativa em outras dimensões.
@@ -343,6 +362,17 @@ impl JavaAttemptClock {
         sky_allows_attempt: bool,
         next_int: impl FnMut(u32) -> u32,
     ) -> JavaAttemptTick {
+        self.tick_with_sky(simulation_running, hostiles_enabled, insomnia_enabled, || sky_allows_attempt, next_int)
+    }
+
+    pub fn tick_with_sky(
+        &mut self,
+        simulation_running: bool,
+        hostiles_enabled: bool,
+        insomnia_enabled: bool,
+        sky_allows_attempt: impl FnOnce() -> bool,
+        next_int: impl FnMut(u32) -> u32,
+    ) -> JavaAttemptTick {
         if !simulation_running || !hostiles_enabled || !insomnia_enabled {
             return JavaAttemptTick::Frozen;
         }
@@ -355,7 +385,7 @@ impl JavaAttemptClock {
         };
         self.remaining = delay.get();
         self.started = true;
-        if sky_allows_attempt { JavaAttemptTick::Due } else { JavaAttemptTick::Daylight }
+        if sky_allows_attempt() { JavaAttemptTick::Due } else { JavaAttemptTick::Daylight }
     }
 
     pub fn remaining(&self) -> u32 {
@@ -606,6 +636,43 @@ mod tests {
         assert_eq!(clock.remaining(), 1199);
         assert_eq!(clock.tick(true, true, true, java_sky_allows_attempt(true, 5),
             |_| panic!("não vence só porque escureceu")), JavaAttemptTick::Waiting);
+    }
+
+    #[test]
+    fn luz_do_ceu_reproduz_limiares_e_chuva_java_1_21_1() {
+        // Observações do ciclo inteiro, resumidas em limites da janela.
+        for (rain, thunder, starts, ends) in [
+            (0.0, 0.0, 12_705, 23_297),
+            (1.0, 0.0, 12_256, 23_746),
+            (0.34, 0.34, 12_547, 23_454),
+            (0.0, 1.0, 12_705, 23_297),
+            (1.0, 1.0, 0, 24_000),
+        ] {
+            for tick in 0..24_000 {
+                let actual = java_overworld_sky_darken(tick, rain, thunder).unwrap();
+                assert_eq!(java_sky_allows_attempt(true, actual), (starts..ends).contains(&tick),
+                    "hora {tick}, chuva {rain}, trovão {thunder}");
+                assert_eq!(java_overworld_sky_darken(tick + 24_000 * 7, rain, thunder), Some(actual));
+            }
+        }
+        assert_eq!(java_overworld_sky_darken(6_000, 0.0, 0.0), Some(0));
+        assert_eq!(java_overworld_sky_darken(6_000, 1.0, 1.0), Some(5));
+        assert_eq!(java_overworld_sky_darken(18_000, 0.0, 0.0), Some(11));
+        assert_eq!(java_overworld_sky_darken(0, f32::NAN, 0.0), None);
+        assert_eq!(java_overworld_sky_darken(0, 0.0, 1.01), None);
+    }
+
+    #[test]
+    fn somente_tentativa_reagendada_consulta_o_ceu() {
+        let mut clock = JavaAttemptClock::default();
+        assert_eq!(clock.tick_with_sky(false, true, true, || panic!("pausado"),
+            |_| panic!("pausado")), JavaAttemptTick::Frozen);
+        assert_eq!(clock.tick_with_sky(true, true, true, || panic!("sorteio inválido"),
+            |n| n), JavaAttemptTick::InvalidSample);
+        assert_eq!(clock.tick_with_sky(true, true, true, || false, |_| 0), JavaAttemptTick::Daylight);
+        assert_eq!(clock.remaining(), 1199);
+        assert_eq!(clock.tick_with_sky(true, true, true, || panic!("fora do prazo"),
+            |_| panic!("fora do prazo")), JavaAttemptTick::Waiting);
     }
 
     #[test]
