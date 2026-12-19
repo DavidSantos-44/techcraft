@@ -10749,7 +10749,11 @@ fn push_dropped_item(
 ) {
     let flat_tile = item.and_then(|def| match def.id {
         crate::item::ITEM_WOODEN_DOOR => Some(crate::texture::TILE_OAK_DOOR_DROP),
-        crate::item::ITEM_LADDER => Some(crate::texture::TILE_LADDER),
+        // Modelos de item planos; não usar geometria posicionada,
+        // conexões ou o estado energizado do bloco dentro do mundo.
+        crate::item::ITEM_LADDER | crate::item::ITEM_TORCH | crate::item::ITEM_REDSTONE_TORCH
+        | crate::item::ITEM_RAIL | crate::item::ITEM_POWERED_RAIL
+        | crate::item::ITEM_DETECTOR_RAIL | crate::item::ITEM_ACTIVATOR_RAIL => Some(def.tile),
         _ => None,
     });
     if let Some(tile) = flat_tile {
