@@ -242,7 +242,6 @@ impl SpawnPlayer {
     pub(crate) fn eligible_for_java_lottery(self, world: &World) -> bool {
         valid(self.feet)
             && world.dimension == crate::dimension::Dimension::Overworld
-            && self.mode == crate::survival::GameMode::Survival
             && self.dark
             && self.hostile_spawns
             && self.insomnia_spawns

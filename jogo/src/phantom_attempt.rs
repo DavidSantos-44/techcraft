@@ -48,6 +48,47 @@ pub fn java_displacement(mut rng: impl FnMut(u32) -> u32) -> Option<JavaDisplace
     Some(JavaDisplacement { x, y, z })
 }
 
+const JAVA_DAY_TICKS: u64 = 24_000;
+
+/// Relógios que alimentam a dificuldade regional. Avanço do sol,
+/// tempo simulado e tempo de ocupação de chunk são entradas distintas.
+/// O mundo do jogo ainda não chama este estado nem o registra no save.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct JavaWorldClock {
+    day_ticks: u64,
+    simulated_ticks: u64,
+}
+
+impl JavaWorldClock {
+    pub const fn from_ticks(day_ticks: u64, simulated_ticks: u64) -> Self {
+        Self { day_ticks, simulated_ticks }
+    }
+
+    pub const fn day_ticks(self) -> u64 {
+        self.day_ticks
+    }
+
+    pub const fn simulated_ticks(self) -> u64 {
+        self.simulated_ticks
+    }
+
+    /// O chamador passa apenas ticks concluídos pelo mundo autorizado,
+    /// nunca segundos reais de jogo pausado ou tempo de streaming.
+    pub fn advance(&mut self, ticks: u64, daylight_cycle: bool) {
+        self.simulated_ticks = self.simulated_ticks.saturating_add(ticks);
+        if daylight_cycle {
+            self.day_ticks = self.day_ticks.saturating_add(ticks);
+        }
+    }
+
+    pub fn skip_to_next_morning(&mut self, daylight_cycle: bool) {
+        if daylight_cycle {
+            let delta = JAVA_DAY_TICKS - (self.day_ticks % JAVA_DAY_TICKS);
+            self.day_ticks = self.day_ticks.saturating_add(delta);
+        }
+    }
+}
+
 /// Cálculo da dificuldade regional usado pela decisão de spawn, antes
 /// de sortear posição e grupo. Os tempos são ticks do mundo e do chunk,
 /// não o tempo sem dormir do jogador; o mundo ainda não fornece esses dados.
@@ -135,6 +176,13 @@ pub fn java_player_lottery<T>(
     Some(JavaSpawnGroup { accepted, count })
 }
 
+/// Filtro observado do spawner Java: consulta o escurecimento calculado
+/// pelo mundo, não apenas o horário nem um booleano de tempestade.
+/// Isso não ativa a tentativa em outras dimensões.
+pub const fn java_sky_allows_attempt(has_skylight: bool, sky_darken: u8) -> bool {
+    !has_skylight || sky_darken >= 5
+}
+
 /// Estado por dimensão. Cada chamada é um tick de jogo a 20 Hz;
 /// pausa, hostis desativados ou regra de insônia desligada não consomem prazo.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -160,7 +208,7 @@ impl JavaAttemptClock {
         simulation_running: bool,
         hostiles_enabled: bool,
         insomnia_enabled: bool,
-        dark_or_thundering: bool,
+        sky_allows_attempt: bool,
         next_int: impl FnMut(u32) -> u32,
     ) -> JavaAttemptTick {
         if !simulation_running || !hostiles_enabled || !insomnia_enabled {
@@ -175,7 +223,7 @@ impl JavaAttemptClock {
         };
         self.remaining = delay.get();
         self.started = true;
-        if dark_or_thundering { JavaAttemptTick::Due } else { JavaAttemptTick::Daylight }
+        if sky_allows_attempt { JavaAttemptTick::Due } else { JavaAttemptTick::Daylight }
     }
 
     pub fn remaining(&self) -> u32 {
@@ -183,10 +231,29 @@ impl JavaAttemptClock {
     }
 }
 
-/// Planeja o grupo de um jogador Survival somente no tick de tentativa.
-/// Não instala entidades, não ativa a regra no App e não presume uma
-/// dificuldade regional: ela continua sendo entrada da simulação.
+/// Entrada da bancada Survival: não muda o perfil nem habilita spawn
+/// natural por chamar o planejamento de um grupo.
 pub fn plan_java_survival_group(
+    tick: JavaAttemptTick,
+    world: &World,
+    rest: &RestClock,
+    player: SpawnPlayer,
+    difficulty: crate::shell::Difficulty,
+    effective_difficulty: f32,
+    sample_regional: impl FnOnce() -> f32,
+    next_int: impl FnMut(u32) -> u32,
+    phase_seed: u64,
+) -> Option<JavaSpawnGroup<Flight>> {
+    if player.mode != crate::survival::GameMode::Survival {
+        return None;
+    }
+    plan_java_group(tick, world, rest, player, difficulty, effective_difficulty,
+        sample_regional, next_int, phase_seed)
+}
+
+/// Planeja o grupo, sem instalar entidades. O Java só exclui o modo
+/// Espectador (ainda inexistente no TechCraft), não o modo Criativo.
+pub fn plan_java_group(
     tick: JavaAttemptTick,
     world: &World,
     rest: &RestClock,
@@ -274,6 +341,34 @@ impl AttemptClock {
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    #[test]
+    fn relogio_sol_e_simulacao_separam_pausa_e_salto_do_sono() {
+        let mut clock = JavaWorldClock::from_ticks(23_995, 100);
+        clock.advance(0, true);
+        assert_eq!(clock, JavaWorldClock::from_ticks(23_995, 100));
+        clock.advance(5, false);
+        assert_eq!(clock, JavaWorldClock::from_ticks(23_995, 105));
+        clock.skip_to_next_morning(false);
+        assert_eq!(clock, JavaWorldClock::from_ticks(23_995, 105));
+        clock.skip_to_next_morning(true);
+        assert_eq!(clock, JavaWorldClock::from_ticks(24_000, 105));
+        clock.advance(24_000, true);
+        assert_eq!(clock, JavaWorldClock::from_ticks(48_000, 24_105));
+    }
+
+    #[test]
+    fn escurecimento_no_limiar_correto_e_reagendamento_antes_do_filtro() {
+        assert!(!java_sky_allows_attempt(true, 4));
+        assert!(java_sky_allows_attempt(true, 5));
+        assert!(java_sky_allows_attempt(false, 0));
+        let mut clock = JavaAttemptClock::default();
+        assert_eq!(clock.tick(true, true, true, java_sky_allows_attempt(true, 4), |_| 0),
+            JavaAttemptTick::Daylight);
+        assert_eq!(clock.remaining(), 1199);
+        assert_eq!(clock.tick(true, true, true, java_sky_allows_attempt(true, 5),
+            |_| panic!("não vence só porque escureceu")), JavaAttemptTick::Waiting);
+    }
 
     #[test]
     fn dificuldade_regional_reproduz_limites_java_1_21_1() {
@@ -473,6 +568,16 @@ mod tests {
         assert_eq!(ready.count, 3);
         assert_eq!(ready.accepted.center, point);
         assert_eq!(world.get_block(point.block_pos()), AIR);
+        let creative = SpawnPlayer { mode: GameMode::Creative, ..player };
+        let result = plan_java_group(due, &world, &rest, creative, Difficulty::Normal, 2.0,
+            || 0.5, |bound| match bound {
+                72_001 => 72_000, 15 => 0, 21 => 10, 3 => 2,
+                _ => panic!("limite inesperado: {bound}"),
+            }, 7);
+        assert_eq!(result, Some(ready), "Criativo também entra no sorteio natural");
+        assert_eq!(plan_java_survival_group(due, &world, &rest, creative,
+            Difficulty::Normal, 2.0, || panic!("bancada só Survival"),
+            |_| panic!("bancada só Survival"), 7), None);
         world.set_block(point.block_pos(), WATER);
         assert_eq!(plan_flight(&world), None);
         assert_eq!(world.get_block(point.block_pos()), WATER);
