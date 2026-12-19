@@ -159,9 +159,13 @@ impl JavaChunkOccupation {
     /// relógio simulado. O leitor de save ainda deverá limitar tamanho
     /// antes de alocar/ler a lista.
     pub fn from_records(clock: JavaWorldClock, rows: &[(ChunkPos, u64)]) -> Option<Self> {
+        Self::from_ordered_records(clock, rows.iter().copied())
+    }
+
+    fn from_ordered_records(clock: JavaWorldClock, rows: impl IntoIterator<Item = (ChunkPos, u64)>) -> Option<Self> {
         let mut previous = None;
         let mut chunks = HashMap::new();
-        for &(p, ticks) in rows {
+        for (p, ticks) in rows {
             let key = (p.x, p.z);
             if ticks == 0 || ticks > clock.simulated_ticks() || previous.is_some_and(|prev| prev >= key) {
                 return None;
@@ -171,6 +175,50 @@ impl JavaChunkOccupation {
         }
         Some(Self { chunks })
     }
+}
+
+/// Payload independente para futura integração ao save. O formato fica
+/// atrás de uma versão ainda não registrada; não muda a gravação normal.
+/// O limite é aplicado antes de ler entradas ou alocar um mapa de chunks.
+const WORLD_TIMING_HEADER: usize = 20;
+const WORLD_TIMING_ROW: usize = 16;
+const WORLD_TIMING_LIMIT: usize = 1 << 20;
+
+pub fn encode_java_world_timing(clock: JavaWorldClock, state: &JavaChunkOccupation) -> Option<Vec<u8>> {
+    let size = state.chunks.len();
+    if size > WORLD_TIMING_LIMIT
+        || state.chunks.values().any(|&ticks| ticks > clock.simulated_ticks() || ticks == 0)
+    {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(WORLD_TIMING_HEADER + size * WORLD_TIMING_ROW);
+    bytes.extend_from_slice(&clock.day_ticks().to_le_bytes());
+    bytes.extend_from_slice(&clock.simulated_ticks().to_le_bytes());
+    bytes.extend_from_slice(&(size as u32).to_le_bytes());
+    for (pos, ticks) in state.records() {
+        bytes.extend_from_slice(&pos.x.to_le_bytes());
+        bytes.extend_from_slice(&pos.z.to_le_bytes());
+        bytes.extend_from_slice(&ticks.to_le_bytes());
+    }
+    Some(bytes)
+}
+
+pub fn decode_java_world_timing(bytes: &[u8]) -> Option<(JavaWorldClock, JavaChunkOccupation)> {
+    let header = bytes.get(..WORLD_TIMING_HEADER)?;
+    let day = u64::from_le_bytes(header[..8].try_into().ok()?);
+    let simulated = u64::from_le_bytes(header[8..16].try_into().ok()?);
+    let count = u32::from_le_bytes(header[16..20].try_into().ok()?) as usize;
+    if count > WORLD_TIMING_LIMIT || bytes.len() != WORLD_TIMING_HEADER + count * WORLD_TIMING_ROW {
+        return None;
+    }
+    let clock = JavaWorldClock::from_ticks(day, simulated);
+    let rows = bytes[WORLD_TIMING_HEADER..].chunks_exact(WORLD_TIMING_ROW).map(|r| {
+        let x = i32::from_le_bytes(r[..4].try_into().expect("linha de 16 bytes"));
+        let z = i32::from_le_bytes(r[4..8].try_into().expect("linha de 16 bytes"));
+        let ticks = u64::from_le_bytes(r[8..].try_into().expect("linha de 16 bytes"));
+        (ChunkPos::new(x, z), ticks)
+    });
+    Some((clock, JavaChunkOccupation::from_ordered_records(clock, rows)?))
 }
 
 /// Cálculo da dificuldade regional usado pela decisão de spawn, antes
@@ -479,6 +527,37 @@ mod tests {
         assert_eq!(JavaChunkOccupation::from_records(clock,&[(a,90),(b,5)]).unwrap().records(),
             [(a,90),(b,5)]);
         assert_eq!(JavaChunkOccupation::from_records(clock,&[]),Some(JavaChunkOccupation::default()));
+    }
+
+    #[test]
+    fn payload_de_relogio_e_ocupacao_e_canonico_e_recusa_limites_invalidos() {
+        let clock = JavaWorldClock::from_ticks(48_000, 99);
+        let a = ChunkPos::new(-11, 7);
+        let b = ChunkPos::new(12, -9);
+        let state = JavaChunkOccupation::from_records(clock, &[(a, 18), (b, 99)]).unwrap();
+        let bytes = encode_java_world_timing(clock, &state).unwrap();
+        assert_eq!(bytes.len(), WORLD_TIMING_HEADER + 2 * WORLD_TIMING_ROW);
+        assert_eq!(decode_java_world_timing(&bytes), Some((clock, state.clone())));
+        assert_eq!(encode_java_world_timing(JavaWorldClock::from_ticks(48_000, 17), &state),None);
+        let mut reversed_in_memory = JavaChunkOccupation::default();
+        reversed_in_memory.chunks.insert(b, 99);
+        reversed_in_memory.chunks.insert(a, 18);
+        assert_eq!(encode_java_world_timing(clock,&reversed_in_memory), Some(bytes.clone()));
+        for end in 0..bytes.len() {
+            assert!(decode_java_world_timing(&bytes[..end]).is_none());
+        }
+        let mut extra = bytes.clone();
+        extra.push(0);
+        assert!(decode_java_world_timing(&extra).is_none());
+        let mut too_many = bytes.clone();
+        too_many[16..20].copy_from_slice(&((WORLD_TIMING_LIMIT + 1) as u32).to_le_bytes());
+        assert!(decode_java_world_timing(&too_many).is_none());
+        let mut duplicated = bytes.clone();
+        duplicated.copy_within(20..28, 36);
+        assert!(decode_java_world_timing(&duplicated).is_none());
+        let mut time_ahead = bytes.clone();
+        time_ahead[44..52].copy_from_slice(&100_u64.to_le_bytes());
+        assert!(decode_java_world_timing(&time_ahead).is_none());
     }
 
     #[test]
