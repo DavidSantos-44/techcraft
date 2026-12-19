@@ -2092,3 +2092,47 @@ fn atlas_le_frentes_acesas_locais_sem_sobrescrever_apagadas() {
     }
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn inventario_preserva_cores_do_modelo_moderno_e_distingue_caixa_de_casco() {
+    let dir = temp_dir("inventario-tintas-caixa");
+    let jar = dir.join("sintetico.jar");
+    let files = [
+        ("assets/minecraft/items/bow.json",0,br#"{"model":{"type":"minecraft:select","property":"minecraft:trim_material",
+            "fallback":{"type":"minecraft:model","model":"minecraft:item/color_fixture","tints":[{"type":"minecraft:constant","value":16711680},{"type":"minecraft:dye","default":[0,1,0]}]}}}"#.to_vec()),
+        ("assets/minecraft/models/item/generated.json",0,br#"{"parent":"builtin/generated"}"#.to_vec()),
+        ("assets/minecraft/models/item/color_fixture.json",0,br#"{"parent":"item/generated","textures":{"layer0":"item/synthetic_base","layer1":"item/synthetic_overlay"}}"#.to_vec()),
+        ("assets/minecraft/textures/item/synthetic_base.png",0,solid_png(16,16,[255;4])),
+        ("assets/minecraft/textures/item/synthetic_overlay.png",0,
+            encode_png_rgba(16,16,|x,_| if x<8 {[255;4]} else {[0;4]},&[0])),
+        ("assets/minecraft/textures/entity/shulker/shulker.png",0,solid_png(64,64,[190,42,210,255])),
+        ("assets/minecraft/textures/item/shulker_shell.png",0,solid_png(16,16,[15,211,75,255])),
+    ];
+    std::fs::write(&jar,encode_zip(&files)).unwrap();
+    let pack = load_from_path(&jar).unwrap();
+    let bow = pack.inventory_model_sprite("arco").unwrap();
+    assert!(bow.rects.iter().any(|r| r.color == [255,0,0,255]));
+    assert!(bow.rects.iter().any(|r| r.color == [0,255,0,255]));
+    let box_icon = pack.inventory_model_sprite("caixa de shulker").unwrap();
+    assert_eq!((box_icon.width,box_icon.height),(32,32));
+    assert!(box_icon.rects.len()>5);
+    assert!(box_icon.rects.iter().all(|r| r.color[2] > r.color[0] && r.color[0] > r.color[1]));
+    assert!(pack.item_icon("caixa de shulker").is_none());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn cranio_no_inventario_renderiza_topo_e_faces_da_folha_local() {
+    let dir = temp_dir("cranio-menu");
+    let jar = dir.join("sintetico.jar");
+    let sheet = encode_png_rgba(64,32, |_,y|
+        if y<8 {[221,52,19,255]} else {[20,62,222,255]}, &[0]);
+    let files = [("assets/minecraft/textures/entity/skeleton/wither_skeleton.png",0,sheet)];
+    std::fs::write(&jar,encode_zip(&files)).unwrap();
+    let pack = load_from_path(&jar).unwrap();
+    let skull = pack.inventory_model_sprite("cranio de wither").unwrap();
+    assert!(skull.rects.iter().any(|r| r.color[0] > r.color[2]));
+    assert!(skull.rects.iter().any(|r| r.color[2] > r.color[0]));
+    assert_eq!(skull.width,32);
+    std::fs::remove_dir_all(dir).unwrap();
+}

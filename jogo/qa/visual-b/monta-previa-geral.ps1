@@ -67,20 +67,19 @@ if ($LASTEXITCODE -ne 0 -or -not ($again -cmatch '^END_GENERAL_READY seed=') -or
   "TECHCRAFT_TEST_GENERAL_JAVA=$EndFixture") | Out-File -LiteralPath $env:GITHUB_ENV -Append
 Write-Output 'GENERAL_LAUNCHER_OK'
 
-@('PREVIA GERAL 2 TECHCRAFT - REPARO VISUAL',
+@('PREVIA GERAL 3 TECHCRAFT - ITENS E INVENTARIO',
   'Extraia o ZIP em pasta nova e abra somente Jogar-Geral.cmd.',
   'Para trocar de teste: Esc > Salvar e sair para o menu > Jogar. Nao feche o jogo.',
   '',
-  '1. QA Texturas no Mundo: veja grama, copa e praia/fundo perto da costa. Itens roxos nao devem aparecer no chao; folhas nao devem virar rodelas de tronco.',
-  '2. QA Texturas no Criativo: pressione E e compare os icones da grade e do cursor (vidro, bau, bancada e mesa de encantamentos).',
-  '3. Na mesma tela, pegue armadura de ferro e clique Inventario no topo. Equipe a armadura, veja o retrato e use Catalogo para voltar. Procure Afiacao IV se quiser conferir livros.',
+  '1. QA Texturas no Mundo: na fileira perto da entrada, compare diamante, trigo, pao e espada de ferro no chao. Aproxime-se para recolher e veja os icones no inventario.',
+  '2. QA Texturas no Criativo: pressione E e veja a caixa de shulker e o cranio de esqueleto Wither na grade e no cursor. Compare caixa com casco.',
   'Os outros mundos e testes da primeira previa geral continuam disponiveis no mesmo menu.'
   '',
   'Usa o Java da sua instalacao. Os mundos de teste nao mexem nos seus saves. O atualizador esta desligado.',
   'A queda subterranea ainda tem problema visual. A correcao desta previa evita alagamento ao reabrir, nao muda como a queda aparece.') |
     Set-Content -Encoding utf8 -LiteralPath (Join-Path $OutputRoot 'LEIA-TESTE.txt')
 $binaryHash = (Get-FileHash -LiteralPath (Join-Path $OutputRoot 'TechCraft-Visual-B.exe')).Hash
-@{tipo='previa-geral-2-reparo-visual';fonte=$env:GITHUB_SHA;sha256=$binaryHash} |
+@{tipo='previa-geral-3-itens-inventario';fonte=$env:GITHUB_SHA;sha256=$binaryHash} |
     ConvertTo-Json | Set-Content -Encoding utf8 -LiteralPath (Join-Path $OutputRoot 'previa-manifesto.json')
 $expected = @('Jogar-Geral.cmd','Jogar-Geral.ps1','TechCraft-Visual-B.exe','Preparar-Navio.exe',
     'dot_qa_phantom.exe','LEIA-TESTE.txt','previa-manifesto.json','qa-end-nativo/atualizador.txt')

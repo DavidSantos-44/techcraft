@@ -10,7 +10,7 @@ use jogo_voxel::{
     item::{ITEM_ACTIVATOR_RAIL, ITEM_DETECTOR_RAIL, ITEM_LADDER, ITEM_POWERED_RAIL,
            ITEM_RAIL, ITEM_REDSTONE_TORCH, ITEM_TORCH, ITEM_OAK_TRAPDOOR, ITEM_OAK_FENCE_GATE, ITEM_OAK_FENCE, ITEM_COBBLESTONE_WALL},
     item::{ITEM_ENCHANTED_BOOK, ITEM_IRON_BOOTS, ITEM_IRON_CHESTPLATE, ITEM_IRON_HELMET,
-           ITEM_IRON_LEGGINGS, ITEM_IRON_SWORD},
+           ITEM_IRON_LEGGINGS, ITEM_IRON_SWORD, ITEM_DIAMOND, ITEM_WHEAT, ITEM_BREAD},
     math::{IVec3, Vec3}, save::{load_game, save_game, PlayerSave}, shell::create_world_entry,
     survival::{GameMode, SurvivalState}, world::World,
 };
@@ -28,6 +28,10 @@ const EXTRA_DROPS: [ItemId; 8] = [
     ITEM_TORCH, ITEM_REDSTONE_TORCH, ITEM_LADDER, ITEM_OAK_TRAPDOOR,
     ITEM_RAIL, ITEM_POWERED_RAIL, ITEM_DETECTOR_RAIL, ITEM_ACTIVATOR_RAIL,
 ];
+
+// Série de itens que têm sprite próprio, não uma miniatura de bloco.
+// Fica perto da entrada para comparar antes de recolher e abrir o inventário.
+const SPRITE_DROPS: [ItemId; 4] = [ITEM_DIAMOND, ITEM_WHEAT, ITEM_BREAD, ITEM_IRON_SWORD];
 
 fn make(out: &Path) -> Result<(), Box<dyn std::error::Error>> {
     std::fs::create_dir(out)?;
@@ -68,6 +72,11 @@ fn make(out: &Path) -> Result<(), Box<dyn std::error::Error>> {
         let x = i as f32 * 2.0 - 6.5;
         drops.push(DroppedItem::new(
             ItemStack::new(&items, id, 1), Vec3::new(x, (Y+1) as f32 + 0.15, -3.5), Vec3::ZERO,
+        ));
+    }
+    for (i, id) in SPRITE_DROPS.into_iter().enumerate() {
+        drops.push(DroppedItem::new(
+            ItemStack::new(&items, id, 1), Vec3::new(i as f32 - 1.0, (Y+1) as f32 + 0.15, -6.2), Vec3::ZERO,
         ));
     }
     let anvil = IVec3::new(-5,Y+1,-7);
@@ -111,7 +120,7 @@ fn make(out: &Path) -> Result<(), Box<dyn std::error::Error>> {
         }
         let door = sample[SAMPLE.len()-1].0;
         assert_eq!(back.world.get_block(door + IVec3::new(0,1,0)),door_block(true,false,0));
-        assert_eq!(back.world.drop_records().len(),SAMPLE.len() + EXTRA_DROPS.len());
+        assert_eq!(back.world.drop_records().len(),SAMPLE.len() + EXTRA_DROPS.len() + SPRITE_DROPS.len());
         for (i,(at,id)) in sample.iter().enumerate() {
             assert_eq!(back.world.get_block(*at),*id);
             assert_eq!(p.survival.inventory.slots[if i < 9 { 9+i } else { 27+i-9 }].unwrap().item,SAMPLE[i]);
@@ -121,7 +130,7 @@ fn make(out: &Path) -> Result<(), Box<dyn std::error::Error>> {
         for (i, id) in EXTRA_DROPS.into_iter().enumerate() {
             assert_eq!(p.survival.inventory.slots[18 + i].unwrap().item, id);
         }
-        let mut expected: Vec<_> = SAMPLE.into_iter().chain(EXTRA_DROPS).map(|id| id.0).collect();
+        let mut expected: Vec<_> = SAMPLE.into_iter().chain(EXTRA_DROPS).chain(SPRITE_DROPS).map(|id| id.0).collect();
         expected.sort_unstable();
         assert_eq!(actual,expected);
     }

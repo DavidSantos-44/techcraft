@@ -1,5 +1,5 @@
 use super::*;
-use crate::{block::{AIR, FURNACE, GRASS, LOG}, chunk::Chunk, item::{ITEM_APPLE, ITEM_FURNACE, ITEM_GRASS, ITEM_LOG},
+use crate::{block::{AIR, FURNACE, GRASS, LOG}, chunk::Chunk, item::{ITEM_FURNACE, ITEM_GRASS, ITEM_LOG},
     texture::{TILE_DIRT, TILE_GRASS_TOP, TILE_LOG_SIDE, TILE_LOG_TOP},
     vanilla_data::parse_json, vanilla_model::bake_models};
 
@@ -30,10 +30,7 @@ fn drop_de_tronco_repete_materiais_das_faces_do_bloco_colocado() {
     assert_eq!(out.iter().find(|v|v.normal[1] < -0.9).unwrap().tile, u32::from(TILE_DIRT));
     assert_eq!(app.items.get(ITEM_GRASS).unwrap().places, Some(GRASS));
 
-    out.clear();
-    push(&mut out, ITEM_APPLE);
-    assert_eq!(out.len(),36);
-    assert_eq!(tiles(&out),std::collections::BTreeSet::from([u32::from(app.items.get(ITEM_APPLE).unwrap().tile)]));
+
 }
 
 #[test]
@@ -345,5 +342,94 @@ fn cerca_e_muro_dropados_leem_modelo_do_item_em_vez_do_blockstate() {
         push_dropped_item(&mut vertices,items.get(item),&blocks,None,Vec3::ZERO,0.,[0.7,0.2]);
         assert!(!vertices.is_empty());
         assert!(vertices.iter().all(|vertex| vertex.position[0].abs() < 0.14));
+    }
+}
+
+
+#[test]
+fn drops_de_itens_usam_sprite_em_vez_de_minerio_lã_ou_plantacao() {
+    use crate::item::{
+        ITEM_APPLE, ITEM_BREAD, ITEM_CAKE, ITEM_DIAMOND, ITEM_ENCHANTED_BOOK, ITEM_IRON_INGOT,
+        ITEM_IRON_SWORD, ITEM_REDSTONE, ITEM_WHEAT,
+    };
+    let registry = crate::item::ItemRegistry::new();
+    let blocks = crate::block::BlockRegistry::new();
+    let atlas = crate::viewmodel::sprite_atlas();
+    let check_local_jar = std::env::var_os("TECHCRAFT_VERIFY_DROP_LOCAL_JAVA").is_some();
+    if check_local_jar {
+        let mut local = 0;
+        let mut without_local = Vec::new();
+        for def in registry.all().iter().filter(|def| def.places.is_none()) {
+            if crate::texpack::item_icon(def.name).is_some() {
+                local += 1;
+            } else {
+                without_local.push(def.name);
+            }
+        }
+        println!("DROP_ART_LOCAL {local} itens; demais sem ícone direto: {without_local:?}");
+    }
+    let mut out = Vec::new();
+    for id in [ITEM_DIAMOND, ITEM_WHEAT, ITEM_BREAD, ITEM_APPLE, ITEM_IRON_SWORD,
+        ITEM_IRON_INGOT, ITEM_ENCHANTED_BOOK, ITEM_REDSTONE, ITEM_CAKE]
+    {
+        let def = registry.get(id).unwrap();
+        let sprite = atlas.itens.get(&id).expect(def.name);
+        assert_ne!(sprite.camada, u32::from(def.tile), "{}", def.name);
+        out.clear();
+        push_dropped_item(&mut out, Some(def), &blocks, None, Vec3::ZERO, 0.3, [0.7, 0.1]);
+        assert_eq!(out.len(), 12, "{}: dois lados, sem cubo", def.name);
+        assert!(out.iter().all(|v| v.tile == sprite.camada && v.light == [0.7, 0.1]));
+        assert!(out[..6].iter().zip(&out[6..]).all(|(a,b)| a.normal == b.normal.map(|x|-x)));
+        if check_local_jar {
+            let png = crate::texpack::item_icon(def.name).expect(def.name);
+            let offset = (sprite.camada - atlas.primeira_camada) as usize * 64 * 64 * 4;
+            let mut transparent = false;
+            let mut opaque = false;
+            for y in 0..64u32 {
+                for x in 0..64u32 {
+                    let i = offset + ((y * 64 + x) as usize) * 4;
+                    let expected = png.pixel(x * png.width / 64, y * png.height / 64);
+                    assert_eq!(&atlas.camadas[i..i+4], &expected, "{}", def.name);
+                    transparent |= expected[3] == 0;
+                    opaque |= expected[3] == 255;
+                }
+            }
+            assert!(transparent && opaque, "{}: sem a máscara do item", def.name);
+        }
+    }
+}
+
+#[test]
+fn drop_exclusivo_reusa_pixels_locais_sem_deslocar_atlas_da_mao() {
+    let atlas = crate::viewmodel::sprite_atlas();
+    let registry = crate::item::ItemRegistry::new();
+    let blocks = crate::block::BlockRegistry::new();
+    let verify = std::env::var_os("TECHCRAFT_VERIFY_DROP_LOCAL_JAVA").is_some();
+    let Some(pack) = crate::texpack::global() else {
+        assert!(!verify, "teste explícito precisa do JAR original");
+        assert!(atlas.drop_layers.is_empty());
+        return;
+    };
+    if verify {
+        assert_eq!(atlas.drop_layers.len(), 12);
+    }
+    let mut out = Vec::new();
+    for (id, image) in &pack.drop_icons {
+        let Some(layer) = atlas.drop_layers.get(id).copied() else {
+            assert!(!verify);
+            continue;
+        };
+        assert!(u32::from(layer) > atlas.uv_debug_camada);
+        let i = (u32::from(layer) - atlas.primeira_camada) as usize * 64 * 64 * 4;
+        assert_eq!(&atlas.camadas[i..i+64*64*4], &image.scaled_nearest(64, 64).rgba);
+        out.clear();
+        push_dropped_item(&mut out, registry.get(*id), &blocks, None, Vec3::ZERO, 0.8, [0.7, 0.1]);
+        assert_eq!(out.len(), 12, "{id:?}");
+        assert!(out.iter().all(|v| v.tile == u32::from(layer)));
+        out.clear();
+        push_dropped_item_bounded(&mut out, registry.get(*id), &blocks, None, Vec3::ZERO,
+            0.8, [0.7, 0.1], atlas.uv_debug_camada + 1);
+        assert!(!out.is_empty());
+        assert!(out.iter().all(|v| v.tile <= atlas.uv_debug_camada));
     }
 }

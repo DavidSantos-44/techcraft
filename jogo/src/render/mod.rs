@@ -459,6 +459,7 @@ struct Gfx {
     #[allow(dead_code)] // guardado para recriar o bind group se precisar
     shadow_bind_layout: wgpu::BindGroupLayout,
     atlas_view: wgpu::TextureView,
+    drop_layer_limit: u32,
     banner_atlas: Option<(wgpu::Texture, u32, u32)>,
     phantom_tile: Option<u32>,
     shadow_view: wgpu::TextureView,
@@ -777,11 +778,27 @@ impl Gfx {
         // construídas uma vez aqui, com o atlas já montado (pacote
         // do David aplicado), e anexadas depois das camadas normais.
         let sprite_atlas = crate::viewmodel::inicializar_sprite_atlas(&atlas_data);
-        let total_layers = sprite_atlas.total_camadas();
-        atlas_data.extend_from_slice(&sprite_atlas.camadas);
+        let max_layers = device.limits().max_texture_array_layers;
+        if sprite_atlas.uv_debug_camada >= max_layers {
+            return Err(format!("atlas de itens exige {} camadas, adaptador suporta {max_layers}",
+                sprite_atlas.uv_debug_camada + 1));
+        }
+        // Extras de drop são opcionais: não elevam a exigência do atlas
+        // da mão em adaptadores com menos camadas.
+        let want_phantom = std::env::var_os(crate::phantom_arena::ROOT_ENV).is_some()
+            && std::env::var_os("TECHCRAFT_JAVA_REF").is_some();
+        let want_banners = std::env::var_os(save::end_city_profile::QA_CITY_ROOT_ENV).is_some();
+        let available = max_layers - (sprite_atlas.uv_debug_camada + 1);
+        let reserved = available.min(u32::from(want_phantom)
+            + if want_banners { city_banner::MAX_TILES } else { 0 });
+        let total_layers = sprite_atlas.total_camadas().min(max_layers - reserved);
+        let drop_layer_limit = total_layers;
+        let bytes = (crate::texture::TILE_SIZE * crate::texture::TILE_SIZE * 4) as usize;
+        let used = (total_layers - sprite_atlas.primeira_camada) as usize * bytes;
+        atlas_data.extend_from_slice(&sprite_atlas.camadas[..used]);
         let (total_layers,phantom_tile) = {
             let mut tile=None;
-            if std::env::var_os(crate::phantom_arena::ROOT_ENV).is_some()
+            if want_phantom
                 && total_layers<device.limits().max_texture_array_layers
                 && total_layers<u16::MAX.into()
             {
@@ -794,7 +811,7 @@ impl Gfx {
             }
             (total_layers+u32::from(tile.is_some()),tile)
         };
-        let banner_layers = if std::env::var_os(save::end_city_profile::QA_CITY_ROOT_ENV).is_some() {
+        let banner_layers = if want_banners {
             city_banner::MAX_TILES.min(device.limits().max_texture_array_layers.saturating_sub(total_layers))
         } else { 0 };
         crate::diag::info(&format!(
@@ -1228,6 +1245,7 @@ impl Gfx {
             bind_layout,
             shadow_bind_layout,
             atlas_view,
+            drop_layer_limit,
             banner_atlas: (banner_layers != 0).then_some((atlas_texture, total_layers, banner_layers)),
             phantom_tile,
             shadow_view,
@@ -10142,14 +10160,15 @@ impl App {
         let drop_models = if self.drops.is_empty() { None } else {
             crate::vanilla_data::global().map(|data| &data.models)
         };
+        let drop_layer_limit = self.gfx.as_ref().map_or(u32::MAX, |gfx| gfx.drop_layer_limit);
         for drop in &self.drops {
             let def = self.items.get(drop.stack.item);
             let seed = (drop.pos.x * 73856093.0) as i64 as u64
                 ^ (drop.pos.z * 19349663.0) as i64 as u64;
             let (bob, angle) = drop_pose(drop.age, seed);
             let center = drop.pos + Vec3::new(0.0, bob, 0.0);
-            push_dropped_item(&mut out, def, &self.world.registry, drop_models,
-                center, angle, self.light_at(drop.pos));
+            push_dropped_item_bounded(&mut out, def, &self.world.registry, drop_models,
+                center, angle, self.light_at(drop.pos), drop_layer_limit);
         }
         for orb in &self.orbs {
             let bob = (time * 3.0 + orb.age * 2.0).sin() * 0.06;
@@ -10825,6 +10844,7 @@ fn push_fishing_segment(out:&mut Vec<GpuVertex>, corners:[Vec3;4], light:[f32;2]
 // Itens de bloco usam os materiais já importados no atlas do mundo.
 // O teto comum é seis quads. Peças não cúbicas usam limites
 // explícitos e malhas de fallback convertidas só uma vez.
+#[cfg(test)]
 fn push_dropped_item(
     out: &mut Vec<GpuVertex>,
     item: Option<&crate::item::ItemDef>,
@@ -10834,6 +10854,20 @@ fn push_dropped_item(
     yaw: f32,
     light: [f32; 2],
 ) {
+    push_dropped_item_bounded(out, item, blocks, models, center, yaw, light, u32::MAX);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_dropped_item_bounded(
+    out: &mut Vec<GpuVertex>,
+    item: Option<&crate::item::ItemDef>,
+    blocks: &crate::block::BlockRegistry,
+    models: Option<&crate::vanilla_model::ModelBake>,
+    center: Vec3,
+    yaw: f32,
+    light: [f32; 2],
+    drop_layer_limit: u32,
+) {
     let flat_tile = item.and_then(|def| match def.id {
         crate::item::ITEM_WOODEN_DOOR => Some(crate::texture::TILE_OAK_DOOR_DROP),
         // Modelos de item planos; não usar geometria posicionada,
@@ -10841,6 +10875,22 @@ fn push_dropped_item(
         crate::item::ITEM_LADDER | crate::item::ITEM_TORCH | crate::item::ITEM_REDSTONE_TORCH
         | crate::item::ITEM_RAIL | crate::item::ITEM_POWERED_RAIL
         | crate::item::ITEM_DETECTOR_RAIL | crate::item::ITEM_ACTIVATOR_RAIL => Some(def.tile),
+        // Reuse the same baked item art as the held item. The legacy
+        // "tile" is frequently placeholder block art: diamond points at
+        // diamond ore, wheat at a crop stage, food at wool. Don't replace
+        // models of actual blocks with inventory projections.
+        crate::item::ITEM_SHULKER_BOX => None, // item-entidade, não é o sprite plano do casco
+        _ if def.places.is_none()
+            || matches!(def.id, crate::item::ITEM_REDSTONE | crate::item::ITEM_CAKE) =>
+        {
+            let atlas = crate::viewmodel::sprite_atlas();
+            atlas.drop_layers.get(&def.id).copied().filter(|&tile| u32::from(tile) < drop_layer_limit).or_else(|| {
+                atlas.itens.get(&def.id).and_then(|sprite| u16::try_from(sprite.camada).ok())
+            })
+        }
+        crate::item::ITEM_REPEATER | crate::item::ITEM_COMPARATOR | crate::item::ITEM_CAMPFIRE
+        | crate::item::ITEM_LANTERN => crate::viewmodel::sprite_atlas().drop_layers.get(&def.id).copied()
+            .filter(|&tile| u32::from(tile) < drop_layer_limit),
         _ => None,
     });
     if let Some(tile) = flat_tile {

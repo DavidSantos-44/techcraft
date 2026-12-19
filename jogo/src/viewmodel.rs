@@ -306,6 +306,8 @@ pub struct SpriteAtlas {
     pub camadas: Vec<u8>,
     pub primeira_camada: u32,
     pub itens: HashMap<ItemId, SpriteItem>,
+    /// Texturas exclusivas de itens no chão, depois de todas as camadas da mão.
+    pub drop_layers: HashMap<ItemId, u16>,
     /// Camada + malha da textura diagnóstica UV_DEBUG.
     pub uv_debug_camada: u32,
     pub uv_debug_malha: Vec<QuadExtrudido>,
@@ -402,7 +404,16 @@ impl SpriteAtlas {
             ESPESSURA,
         );
         malhas_geradas += 1;
-        Self { camadas, primeira_camada, itens, uv_debug_camada, uv_debug_malha, malhas_geradas }
+        let mut drop_layers = HashMap::new();
+        if let Some(pack) = crate::texpack::global() {
+            for (id, img) in &pack.drop_icons {
+                let layer = primeira_camada + (camadas.len() / (64 * 64 * 4)) as u32;
+                let Ok(layer) = u16::try_from(layer) else { break; };
+                camadas.extend_from_slice(&img.scaled_nearest(64, 64).rgba);
+                drop_layers.insert(*id, layer);
+            }
+        }
+        Self { camadas, primeira_camada, itens, drop_layers, uv_debug_camada, uv_debug_malha, malhas_geradas }
     }
 
     pub fn total_camadas(&self) -> u32 {

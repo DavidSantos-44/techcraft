@@ -89,5 +89,20 @@ fn menus_pegam_sprites_locais_sem_mudar_o_icone_da_barra() {
         assert!(creative
             .iter()
             .all(|v| v.color[0] != 1. && v.color[3] == 1.));
+        // Sem PNG do painel, caminho nativo recusa o fundo; modelo
+        // ainda deve ser usado no slot (esquerda) e no cursor (direita).
+        let aspect = 16./9.;
+        let original = java_inventory_layout(1280,720);
+        let mut slots = [SlotView::default();36];
+        slots[9] = view;
+        assert!(build_java_inventory_ui_with_pack(aspect,&original,&slots,&[], SlotView::default(),
+            &[SlotView::default();5],Some(view),(0.8,0.8),&pack).is_none());
+        let layout = inventory_layout(aspect,2,2);
+        let rendered = build_inventory_ui_timed_with_pack(aspect,&layout,&slots,&[],
+            SlotView::default(),Some(view),(0.8,0.8),0.,Some(&pack));
+        let expected = [21.,88.,117.,255.].map(|v| v/255.);
+        let sampled: Vec<_> = rendered.iter().filter(|v| v.color==expected).collect();
+        assert_eq!(sampled.len(),12,"{name}");
+        assert_eq!(sampled.iter().filter(|v| v.position[0] > 0.7).count(),6,"cursor: {name}");
     }
 }

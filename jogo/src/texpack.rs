@@ -2029,6 +2029,26 @@ const MENU_FLAT_ICONS: &[(&str, &str)] = &[
     ("comparador de redstone", "item/comparator"),
 ];
 
+// Arte plana para a entidade do item, nunca para o bloco colocado
+// ou a interface. Inclui itens cujo ícone atual só existe no menu.
+const DROP_ITEM_ASSETS: &[(crate::item::ItemId, &str)] = {
+    use crate::item::*;
+    &[
+        (ITEM_OAK_BOAT, "item/oak_boat"),
+        (ITEM_MINECART, "item/minecart"),
+        (ITEM_BEETROOT, "item/beetroot"),
+        (ITEM_BEETROOT_SEEDS, "item/beetroot_seeds"),
+        (ITEM_BEETROOT_SOUP, "item/beetroot_soup"),
+        (ITEM_SADDLE, "item/saddle"),
+        (ITEM_COD_BUCKET, "item/cod_bucket"),
+        (ITEM_DRAGON_BREATH, "item/dragon_breath"),
+        (ITEM_REPEATER, "item/repeater"),
+        (ITEM_COMPARATOR, "item/comparator"),
+        (ITEM_CAMPFIRE, "item/campfire"),
+        (ITEM_LANTERN, "item/lantern"),
+    ]
+};
+
 /// Um retângulo de cor uniforme, em pixels (direita/baixo exclusivos).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SpriteRect {
@@ -2229,6 +2249,7 @@ pub struct TexturePack {
     pub(crate) source_path: PathBuf,
     tiles: HashMap<u16, Image>,
     item_icons: HashMap<&'static str, Image>,
+    pub(crate) drop_icons: Vec<(crate::item::ItemId, Image)>,
     inventory_cubes: HashMap<&'static str, Image>,
     inventory_models: HashMap<&'static str, inventory_models::InventoryModelSprite>,
     compass_hud: Vec<HudSpriteMesh>,
@@ -2949,6 +2970,11 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
         }
     }
     report.items_mapped = ITEM_ICON_SPECS.len() + 2; // baús compostos
+    let drop_icons = DROP_ITEM_ASSETS.iter().filter_map(|&(id, path)| {
+        let img = source.read_image(&texture_rel(path)).ok()?.first_frame();
+        img.rgba.chunks_exact(4).any(|px| px[3] >= 128).then_some((id, img))
+    }).collect();
+
 
     let mut hud = load_hud_sprites(&source, &mut report.warnings);
     if hud.inventory_panel.is_some() || hud.creative_personal_panel.is_some() { hud.inventory_portrait = portrait::load(&source); }
@@ -3018,7 +3044,7 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
     report.warnings.dedup();
     report.warnings.truncate(8);
 
-    Ok(TexturePack { report, source_path: path.to_path_buf(), tiles, item_icons, inventory_cubes, inventory_models, compass_hud, hud, sheets })
+    Ok(TexturePack { report, source_path: path.to_path_buf(), tiles, item_icons, drop_icons, inventory_cubes, inventory_models, compass_hud, hud, sheets })
 }
 
 static GLOBAL: OnceLock<Option<TexturePack>> = OnceLock::new();

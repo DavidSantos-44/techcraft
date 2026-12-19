@@ -92,7 +92,7 @@ jobs:
           if ($status -ne 0 -or $lines -cnotcontains 'GENERAL_SESSION_OK' -or $lines -cnotcontains 'GENERAL_TEXTURES_CREATIVE_OK') { throw 'Troca de mundos não verificada.' }
       - uses: actions/upload-artifact@v4
         with:
-          name: techcraft-previa-geral-2-${{ github.sha }}
+          name: techcraft-previa-geral-3-${{ github.sha }}
           path: ${{ runner.temp }}/TechCraft Previa Geral
           if-no-files-found: error
           retention-days: 7

@@ -3122,19 +3122,41 @@ pub fn build_inventory_ui_timed(
     mouse_ndc: (f32, f32),
     time_secs: f32,
 ) -> Vec<HudVertex> {
+    build_inventory_ui_timed_with_pack(aspect, layout, inventory, craft, output,
+        cursor, mouse_ndc, time_secs, crate::texpack::global())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_inventory_ui_timed_with_pack(
+    aspect: f32, layout: &InventoryLayout, inventory: &[SlotView; 36], craft: &[SlotView],
+    output: SlotView, cursor: Option<SlotView>, mouse_ndc: (f32, f32), time_secs: f32,
+    pack: Option<&crate::texpack::TexturePack>,
+) -> Vec<HudVertex> {
     let aspect = aspect.max(0.1);
     let mut v = Vec::with_capacity(2048);
     push_screen_veil(&mut v);
-    let p = layout.panel;
-    push_panel(&mut v, p, aspect);
-    for (i, rect) in layout.inventory.iter().enumerate() {
-        push_slot_timed(&mut v, *rect, inventory[i], aspect, false, time_secs);
+    push_panel(&mut v, layout.panel, aspect);
+    // Fundo e ícone são independentes: um pacote sem gui/inventory.png
+    // ainda pode conter os modelos e texturas originais dos itens.
+    let mut slot = |rect: Rect, view: SlotView, highlight: bool| {
+        let frame = if highlight { SlotFrame::Highlight }
+            else if view.enchanted { SlotFrame::Enchanted } else { SlotFrame::Normal };
+        push_slot_frame(&mut v, rect, aspect, frame, false, time_secs);
+        if view.color.is_none() { return; }
+        let dx = (rect.2-rect.0)*0.11;
+        let dy = (rect.3-rect.1)*0.11;
+        push_menu_item_visual(&mut v, (rect.0+dx,rect.1+dy,rect.2-dx,rect.3-dy), view, pack);
+        push_slot_details(&mut v, rect, view, aspect);
+    };
+    for (&rect,&view) in layout.inventory.iter().zip(inventory) {
+        slot(rect, view, false);
     }
-    for (i, rect) in layout.craft.iter().enumerate() {
-        push_slot_timed(&mut v, *rect, craft.get(i).copied().unwrap_or_default(), aspect, false, time_secs);
+    for (i, &rect) in layout.craft.iter().enumerate() {
+        slot(rect, craft.get(i).copied().unwrap_or_default(), false);
     }
-    push_slot_timed(&mut v, layout.output, output, aspect, output.color.is_some(), time_secs);
-    push_cursor(&mut v, cursor, mouse_ndc, aspect);
+    slot(layout.output, output, output.color.is_some());
+    push_cursor_with_icon(&mut v, cursor, mouse_ndc, aspect,
+        |v, rect, view| push_menu_item_visual(v, rect, view, pack));
     v
 }
 
