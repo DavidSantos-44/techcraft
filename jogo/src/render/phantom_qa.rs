@@ -16,11 +16,16 @@ const BURN_PERIOD: u8 = 20;
 const REACH: f32 = 3.8;
 
 pub(super) struct Encounter {
+    members: Vec<Member>,
+    pending_rewards: Vec<Vec3>,
+    seed: u64,
+    scope: EncounterScope,
+}
+
+struct Member {
     flight: Flight,
     health: f32,
     burn_ticks: u8,
-    seed: u64,
-    scope: EncounterScope,
 }
 
 #[derive(Clone, Copy)]
@@ -67,33 +72,40 @@ impl ClockTrial {
 }
 
 impl Encounter {
+    fn new(world: &World, scope: EncounterScope, flights: impl IntoIterator<Item = Flight>) -> Box<Self> {
+        let members = flights.into_iter()
+            .map(|flight| Member { flight, health: HEALTH, burn_ticks: 0 })
+            .collect();
+        Box::new(Self { members, pending_rewards: Vec::new(), seed: world.seed, scope })
+    }
+
     #[cfg(test)]
     fn for_fixture(world: &World, center: Vec3, phase_seed: u64) -> Option<Box<Self>> {
-        Some(Box::new(Self {
-            flight: Flight::new(world, center, phase_seed)?,
-            health: HEALTH,
-            burn_ticks: 0,
-            seed: world.seed,
-            scope: EncounterScope::Fixture,
-        }))
+        Some(Self::new(world, EncounterScope::Fixture, [Flight::new(world, center, phase_seed)?]))
     }
 
     pub(super) fn from_arena(world: &World, has_visual: bool) -> Result<Option<Box<Self>>, String> {
         use crate::phantom_arena::{arena_state, ArenaState, FLY_START};
         match arena_state(world) {
-            Some(ArenaState::Spent)=>Ok(None),
+            Some(ArenaState::Spent) => Ok(None),
             Some(ArenaState::Ready) if has_visual => {
-                let flight=Flight::new(world,FLY_START,0).ok_or("O ponto de voo da arena não está livre")?;
-                Ok(Some(Box::new(Self{flight,health:HEALTH,burn_ticks:0,seed:world.seed,scope:EncounterScope::Fixed})))
+                let flight = Flight::new(world, FLY_START, 0).ok_or("O ponto de voo da arena não está livre")?;
+                Ok(Some(Self::new(world, EncounterScope::Fixed, [flight])))
             }
-            Some(ArenaState::Ready)=>Err("A arena precisa da textura do phantom da sua instalação do Minecraft Java; nenhum phantom foi ativado".into()),
-            None=>Err("Este arquivo não tem a assinatura da arena descartável do phantom".into()),
+            Some(ArenaState::Ready) => Err("A arena precisa da textura do phantom da sua instalação do Minecraft Java; nenhum phantom foi ativado".into()),
+            None => Err("Este arquivo não tem a assinatura da arena descartável do phantom".into()),
         }
     }
 
-    pub(super) fn visible_flight(&self, world: &World) -> Option<&Flight> {
-        (self.matches(world) && world.is_resident(self.flight.center.block_pos()))
-            .then_some(&self.flight)
+    pub(super) fn len(&self) -> usize {
+        self.members.len()
+    }
+
+    pub(super) fn visible_flights<'a>(&'a self, world: &'a World) -> impl Iterator<Item = &'a Flight> {
+        self.members.iter().filter_map(move |member| {
+            let flight = &member.flight;
+            (self.matches(world) && world.is_resident(flight.center.block_pos())).then_some(flight)
+        })
     }
 
     fn matches(&self, world: &World) -> bool {
@@ -153,7 +165,7 @@ impl App {
 
     fn step_phantom_clock_trial(&mut self) {
         use crate::phantom_arena::{clock_state, ArenaState};
-        use crate::phantom_attempt::{java_regional_difficulty_at, plan_java_survival_group, JavaAttemptTick};
+        use crate::phantom_attempt::{java_regional_difficulty_at, materialize_java_flock, plan_java_survival_group, JavaAttemptTick};
         use crate::{phantom_flight::SpawnPlayer, shell::Difficulty};
         if clock_state(&self.world) != Some(ArenaState::Ready) {
             self.phantom_clock_trial = None;
@@ -181,75 +193,67 @@ impl App {
         });
         // Bancada controlada, não RNG natural. Uma amostra regional de 0,55
         // recusa o primeiro dia e exercita a consulta real na bancada opt-in.
-        let regional_roll = if self.phantom_timing.is_some() { 0.55 } else { 0.25 };
+        let timed = self.phantom_timing.is_some();
+        let regional_roll = if timed { 0.55 } else { 0.25 };
         let mut draws = 0;
         let planned = plan_java_survival_group(tick, &self.world, &self.survival.phantom_rest,
             player, Difficulty::Normal, effective_difficulty, || regional_roll, |bound| {
                 draws += 1;
                 match (draws, bound) {
                     (1, bound) => bound - 1,
-                    (2, 15) | (5, 3) => 0,
+                    (2, 15) => 0,
+                    (5, 3) => if timed { 2 } else { 0 },
                     (3, 21) => 15,
                     (4, 21) => 10,
                     _ => bound,
                 }
             }, 7);
         let Some(group) = planned else { return; };
-        debug_assert_eq!(group.count, 1);
-        self.phantom_qa = Some(Box::new(Encounter {
-            flight: group.accepted,
-            health: HEALTH,
-            burn_ticks: 0,
-            seed: self.world.seed,
-            scope: EncounterScope::Clock,
-        }));
+        self.phantom_qa = if timed {
+            let Some(flights) = materialize_java_flock(&self.world, group, |i| 7 + 341 * u64::from(i)) else { return; };
+            Some(Encounter::new(&self.world, EncounterScope::Clock, flights))
+        } else {
+            debug_assert_eq!(group.count, 1);
+            Some(Encounter::new(&self.world, EncounterScope::Clock, [group.accepted]))
+        };
         self.phantom_clock_trial = None;
     }
 
     pub(super) fn tick_phantom_qa(&mut self, dt: f32) {
-        let Some(active) = self.phantom_qa.as_mut() else {
-            return;
-        };
+        let Some(active) = self.phantom_qa.as_mut() else { return; };
         if !active.matches(&self.world) {
             self.phantom_qa = None;
             return;
         }
-        let Ok(elapsed) = Duration::try_from_secs_f32(dt) else {
-            return;
-        };
-        let targetable = self.survival.mode == GameMode::Survival && !self.survival.is_dead();
-        let center = active.flight.center;
-        let sunny = self.day.is_day()
-            && !self.weather.kind.is_precipitating()
-            && self.world.is_resident(center.block_pos())
-            && crate::weather::exposed_to_sky(&self.world, center.block_pos());
-        let report = active.flight.advance(
-            &self.world,
-            Perception {
-                target: targetable.then(|| self.player.aabb()),
-                cat: None,
-                sun_exposed: sunny,
-            },
-            elapsed,
-        );
-        if report.sunny_steps > 0 {
-            active.burn_ticks = active.burn_ticks.saturating_add(report.sunny_steps);
-            if active.burn_ticks >= BURN_PERIOD {
-                active.burn_ticks -= BURN_PERIOD;
-                active.health -= 2.;
-                if active.health <= 0. {
-                    // O sol não deve completar o objetivo de loot da bancada.
-                    self.finish_phantom_qa(false);
-                    return;
+        let Ok(elapsed) = Duration::try_from_secs_f32(dt) else { return; };
+        let prey = (self.survival.mode == GameMode::Survival && !self.survival.is_dead())
+            .then(|| self.player.aabb());
+        let daytime = self.day.is_day() && !self.weather.kind.is_precipitating();
+        let mut impacts = [None; 4];
+        for (member, impact) in active.members.iter_mut().zip(&mut impacts) {
+            let center = member.flight.center;
+            let sunny = daytime && self.world.is_resident(center.block_pos())
+                && crate::weather::exposed_to_sky(&self.world, center.block_pos());
+            let report = member.flight.advance(&self.world, Perception {
+                target: prey, cat: None, sun_exposed: sunny,
+            }, elapsed);
+            if report.sunny_steps > 0 {
+                member.burn_ticks = member.burn_ticks.saturating_add(report.sunny_steps);
+                if member.burn_ticks >= BURN_PERIOD {
+                    member.burn_ticks -= BURN_PERIOD;
+                    member.health -= 2.;
                 }
+            } else if !sunny {
+                member.burn_ticks = 0;
             }
-        } else if !sunny {
-            active.burn_ticks = 0;
+            if member.health > 0. && report.impacts > 0 && prey.is_some() {
+                *impact = Some(member.flight.center);
+            }
         }
-        if report.impacts > 0 && targetable {
-            // Um único contato por mergulho. Defesa/escudo existentes
-            // continuam válidos, sem dano adicional por frame.
-            let source = active.flight.center;
+        active.members.retain(|member| member.health > 0.);
+        self.finish_phantom_qa_if_empty();
+        for source in impacts.into_iter().flatten() {
+            if self.survival.is_dead() { break; }
             let damage = self.hostile_damage(IMPACT_DAMAGE);
             if !self.try_shield_block(source - self.player.pos, damage) {
                 let (applied, _) = self.survival.damage_reduced(damage, &self.items);
@@ -266,15 +270,14 @@ impl App {
         let Some(active) = self.phantom_qa.as_ref() else {
             return false;
         };
-        if !active.matches(&self.world)
-            || !self.world.is_resident(active.flight.center.block_pos())
-            || self.survival.is_dead()
-        {
+        if !active.matches(&self.world) || self.survival.is_dead() {
             return false;
         }
-        let Some(distance) = ray_hit_aabb(active.flight.bounds(), eye, dir, REACH) else {
-            return false;
-        };
+        let Some((index, distance)) = active.members.iter().enumerate()
+            .filter(|(_, member)| self.world.is_resident(member.flight.center.block_pos()))
+            .filter_map(|(index, member)| ray_hit_aabb(member.flight.bounds(), eye, dir, REACH)
+                .map(|distance| (index, distance)))
+            .min_by(|a, b| a.1.total_cmp(&b.1)) else { return false; };
         if raycast_collision(&self.world, eye, dir, distance).is_some()
             || super::nearest_mob_hit(&self.mobs, eye, dir, distance).is_some()
         {
@@ -293,21 +296,29 @@ impl App {
                 + self.survival.effects.attack_bonus()
         };
         let active = self.phantom_qa.as_mut().expect("encontro ainda ativo");
-        active.health -= damage.max(0.);
-        let dead = active.health <= 0.;
+        active.members[index].health -= damage.max(0.);
+        let dead = active.members[index].health <= 0.;
         if self.survival.mode == GameMode::Survival {
             crate::survival::damage_held_on_melee_hit(&mut self.survival, &self.items);
         }
         if dead {
-            self.finish_phantom_qa(self.survival.mode == GameMode::Survival);
+            self.remove_phantom_qa_member(index, self.survival.mode == GameMode::Survival);
         }
         true
     }
 
-    fn finish_phantom_qa(&mut self, reward: bool) {
-        let Some(encounter) = self.phantom_qa.take() else {
-            return;
-        };
+    fn remove_phantom_qa_member(&mut self, index: usize, reward: bool) {
+        let Some(encounter) = self.phantom_qa.as_mut() else { return; };
+        let member = encounter.members.remove(index);
+        if reward {
+            encounter.pending_rewards.push(member.flight.center);
+        }
+        self.finish_phantom_qa_if_empty();
+    }
+
+    fn finish_phantom_qa_if_empty(&mut self) {
+        if !self.phantom_qa.as_ref().is_some_and(|encounter| encounter.members.is_empty()) { return; }
+        let Some(encounter) = self.phantom_qa.take() else { return; };
         let signed_trial = match encounter.scope {
             EncounterScope::Fixed => Some(false),
             EncounterScope::Clock => Some(true),
@@ -320,8 +331,9 @@ impl App {
             }
             self.queue_affected(crate::phantom_arena::MARK);
         }
-        if reward {
-            let center = encounter.flight.center;
+        // Só a bancada descartável acumula as recompensas até concluir
+        // o bando; a marca e o loot são salvos juntos, sem duplicação.
+        for center in encounter.pending_rewards {
             let stack = ItemStack::new(&self.items, crate::item::ITEM_PHANTOM_MEMBRANE, 1);
             self.drops.push(DroppedItem::new(stack, center, Vec3::ZERO));
             self.orbs.extend(super::split_xp_orbs(5, center));
@@ -410,15 +422,15 @@ mod tests {
         app.world.set_block_quiet(screen, STONE);
         app.mouse_left = true;
         app.break_tick(0.0);
-        assert_eq!(app.phantom_qa.as_ref().unwrap().health, HEALTH);
+        assert_eq!(app.phantom_qa.as_ref().unwrap().members[0].health, HEALTH);
         assert!(app.drops.is_empty());
         app.world.set_block_quiet(screen, AIR);
 
         app.break_tick(0.0);
-        let first = app.phantom_qa.as_ref().unwrap().health;
+        let first = app.phantom_qa.as_ref().unwrap().members[0].health;
         assert!(first < HEALTH);
         app.break_tick(0.0);
-        assert_eq!(app.phantom_qa.as_ref().unwrap().health, first);
+        assert_eq!(app.phantom_qa.as_ref().unwrap().members[0].health, first);
         for _ in 0..6 {
             app.break_tick(0.5);
         }
@@ -481,8 +493,8 @@ mod tests {
             .unwrap();
         assert!(app.phantom_qa.is_some());
         assert!(arena_state(&app.world) == Some(ArenaState::Ready));
-        app.finish_phantom_qa(true);
-        app.finish_phantom_qa(true);
+        app.remove_phantom_qa_member(0, true);
+        app.remove_phantom_qa_member(0, true);
         assert_eq!(
             app.drops
                 .iter()
@@ -541,10 +553,7 @@ mod tests {
         // normal acima não ganhou nem entidade nem marcador da arena.
         assert_eq!(ready.count, 1);
         let center = ready.accepted.center;
-        app.phantom_qa = Some(Box::new(Encounter {
-            flight: ready.accepted, health: HEALTH, burn_ticks: 0,
-            seed: app.world.seed, scope: EncounterScope::Fixture,
-        }));
+        app.phantom_qa = Some(Encounter::new(&app.world, EncounterScope::Fixture, [ready.accepted]));
         app.player.pos = center - Vec3::new(0.0, 1.6, -2.0);
         app.survival.inventory.slots[0] = Some(ItemStack::new(&app.items, ITEM_DIAMOND_SWORD, 1));
         aim(&mut app, center);
@@ -559,6 +568,21 @@ mod tests {
         assert!(app.phantom_qa.is_none());
         assert_eq!(app.world.get_block(center.block_pos()), AIR);
         assert_eq!(crate::phantom_arena::arena_state(&app.world), None);
+    }
+
+    #[test]
+    fn clique_no_bando_acerta_so_o_phantom_mais_proximo() {
+        let mut app = arena();
+        let front = app.player.eye() + Vec3::new(0., 0., 1.5);
+        let back = app.player.eye() + Vec3::new(0., 0., 3.);
+        let flights = [Flight::new(&app.world, back, 7).unwrap(),
+            Flight::new(&app.world, front, 348).unwrap()];
+        app.phantom_qa = Some(Encounter::new(&app.world, EncounterScope::Fixture, flights));
+        app.survival.inventory.slots[0] = Some(ItemStack::new(&app.items, ITEM_DIAMOND_SWORD, 1));
+        assert!(app.attack_phantom_qa(app.player.eye(), Vec3::new(0., 0., 1.)));
+        let members = &app.phantom_qa.as_ref().unwrap().members;
+        assert_eq!(members[0].health, HEALTH);
+        assert!(members[1].health < HEALTH);
     }
 
     #[test]
@@ -642,20 +666,36 @@ mod tests {
             assert_eq!(app.phantom_timing.as_ref().unwrap().clock.simulated_ticks(), 1200);
         }
         assert!(app.phantom_clock_trial.is_none(), "o primeiro tick deve permitir a tentativa");
-        let center = app.phantom_qa.as_ref().unwrap().flight.center;
+        let center = app.phantom_qa.as_ref().unwrap().members[0].flight.center;
         assert_eq!(center, Vec3::new(13.5, 229.5, 12.5));
         assert_eq!(clock_state(&app.world), Some(ArenaState::Ready));
-
+        let size = if persist_timing { 3 } else { 1 };
+        let encounter = app.phantom_qa.as_ref().unwrap();
+        assert_eq!(encounter.visible_flights(&app.world).count(), size);
         app.player.pos = center - Vec3::new(0.0, 1.6, -2.0);
         app.survival.inventory.slots[0] = Some(ItemStack::new(&app.items, ITEM_DIAMOND_SWORD, 1));
         aim(&mut app, center);
-        for _ in 0..8 {
-            if app.phantom_qa.is_none() { break; }
-            app.attack_cooldown = 0.0;
-            assert!(app.attack_phantom_qa(app.player.eye(), app.player.look_dir()));
+        for remaining in (1..=size).rev() {
+            for _ in 0..8 {
+                if app.phantom_qa.as_ref().map_or(0, |e| e.len()) < remaining { break; }
+                app.attack_cooldown = 0.0;
+                assert!(app.attack_phantom_qa(app.player.eye(), app.player.look_dir()));
+            }
+            assert_eq!(app.phantom_qa.as_ref().map_or(0, |e| e.len()), remaining - 1);
+            if remaining > 1 {
+                assert_eq!(clock_state(&app.world), Some(ArenaState::Ready));
+                assert_eq!(app.drops.iter().filter(|d| d.stack.item == ITEM_PHANTOM_MEMBRANE).count(), 0);
+                if remaining == size {
+                    assert!(app.save_game(), "o menu deve aceitar o save com o bando incompleto");
+                    let (saved,_) = crate::save::load_clock_trial_timing(&entry.save_path, &root).unwrap();
+                    assert_eq!(clock_state(&saved.world), Some(ArenaState::Ready));
+                    assert!(saved.world.drop_records().is_empty());
+                    assert!(saved.world.orb_records().is_empty());
+                }
+            }
         }
         assert!(app.phantom_qa.is_none());
-        assert_eq!(app.drops.iter().filter(|d| d.stack.item == ITEM_PHANTOM_MEMBRANE).count(), 1);
+        assert_eq!(app.drops.iter().filter(|d| d.stack.item == ITEM_PHANTOM_MEMBRANE).count(), size);
         assert!(app.save_game());
         if persist_timing {
             let (decoded,timing) = crate::save::load_clock_trial_timing(&entry.save_path,&root).unwrap();
@@ -682,7 +722,7 @@ mod tests {
         }
         app.load_save_with_phantom_scope(&entry.save_path, None, None, Some(&root), true).unwrap();
         assert!(app.phantom_clock_trial.is_none() && app.phantom_qa.is_none());
-        assert_eq!(app.drops.iter().filter(|d| d.stack.item == ITEM_PHANTOM_MEMBRANE).count(), 1);
+        assert_eq!(app.drops.iter().filter(|d| d.stack.item == ITEM_PHANTOM_MEMBRANE).count(), size);
         if persist_timing {
             assert_eq!(app.phantom_timing.as_ref().unwrap().clock.simulated_ticks(),1202);
             app.load_save_with_phantom_scope(&duplicate,None,None,Some(&root),true).unwrap();
@@ -700,7 +740,7 @@ mod tests {
         for _ in 0..22 {
             app.tick_phantom_qa(0.05);
         }
-        assert_eq!(app.phantom_qa.as_ref().unwrap().health, HEALTH);
+        assert_eq!(app.phantom_qa.as_ref().unwrap().members[0].health, HEALTH);
         app.day.time_of_day = 0.25;
         app.weather =
             crate::weather::Weather::from_save(crate::weather::WeatherKind::Clear, 300., 1);
