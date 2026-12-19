@@ -17,6 +17,33 @@ use std::{collections::HashMap, path::Path};
 
 const SEED: u64 = 0;
 const AREA: [(i32, i32); 3] = [(172, 55), (260, 90), (106, 35)];
+const DEEP_AREA: [(i32, i32); 8] = [(172, 55), (260, 90), (106, 35), (204, 58),
+    (0, 0), (-64, 96), (160, -64), (384, 96)];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Profile { Original, Deep }
+
+impl Profile {
+    fn title(self) -> &'static str {
+        match self {
+            Self::Original => "QA parede do aquifero",
+            Self::Deep => "QA aquifero profundo",
+        }
+    }
+    fn area(self) -> &'static [(i32, i32)] {
+        match self { Self::Original => &AREA, Self::Deep => &DEEP_AREA }
+    }
+    // O mundo usa Y interno = Y exibido + 64. Lava ocupa Y interno <= 9.
+    fn roof_cap(self) -> i32 {
+        match self { Self::Original => 70, Self::Deep => 36 }
+    }
+    fn start_cap(self) -> i32 {
+        match self { Self::Original => 65, Self::Deep => 33 }
+    }
+    fn ticks(self) -> usize {
+        match self { Self::Original => 100, Self::Deep => 1_200 }
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 struct Site {
@@ -43,7 +70,7 @@ fn camera(feet: IVec3) -> Vec3 {
     Vec3::new(feet.x as f32 + 0.5, feet.y as f32, feet.z as f32 + 0.5)
 }
 
-fn find(w: &World, center: ChunkPos) -> Option<Site> {
+fn find(w: &World, center: ChunkPos, profile: Profile) -> Option<Site> {
     let up = IVec3::new(0, 1, 0);
     let (ox, oz) = center.offset(-1, -1).origin();
     let mut best: Option<Site> = None;
@@ -51,7 +78,7 @@ fn find(w: &World, center: ChunkPos) -> Option<Site> {
     for z in oz..oz + 48 {
         for x in ox..ox + 48 {
             let ceiling = terrain_height(SEED, x, z);
-            for y in 11..(ceiling - 10).min(65) {
+            for y in 11..(ceiling - 10).min(profile.start_cap()) {
                 let base = IVec3::new(x, y, z);
                 if id(base) != WATER { continue; }
                 for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
@@ -61,11 +88,14 @@ fn find(w: &World, center: ChunkPos) -> Option<Site> {
                         id(p) == WATER && id(p + normal) == AIR
                     };
                     if open_face(y - 1) || !open_face(y) { continue; }
-                    let height = (y..(ceiling - 8).min(70)).take_while(|&h| open_face(h)).count() as i32;
+                    let height = (y..(ceiling - 8).min(profile.roof_cap())).take_while(|&h| open_face(h)).count() as i32;
                     if height < 3 || best.is_some_and(|site| site.height >= height) { continue; }
                     'foot: for d in (3..=6).rev() {
                         for lift in [-1, 0, 1, 2] {
                             let foot = IVec3::new(x + dx*d, y + lift, z + dz*d);
+                            if profile == Profile::Deep && !(13..36).contains(&foot.y) {
+                                continue;
+                            }
                             if id(foot) != AIR || id(foot + up) != AIR || !w.is_solid(foot + IVec3::new(0, -1, 0)) { continue; }
                             let eye = Player::new(camera(foot)).eye();
                             // Mira no centro da parede, mas exige também vista
@@ -96,11 +126,11 @@ fn find(w: &World, center: ChunkPos) -> Option<Site> {
     best
 }
 
-fn inspect() -> Result<Site, Box<dyn std::error::Error>> {
-    for (x,z) in AREA {
+fn inspect(profile: Profile) -> Result<Site, Box<dyn std::error::Error>> {
+    for &(x,z) in profile.area() {
         let center = ChunkPos::from_world(x, z);
         let mut w = build_world(center);
-        let Some(site) = find(&w, center) else { continue };
+        let Some(site) = find(&w, center, profile) else { continue };
         let band = || (0..site.height).map(|i| site.base + IVec3::new(0, i, 0));
         let (mut motion, mut descent) = (0, 0);
         for p in band() {
@@ -113,7 +143,7 @@ fn inspect() -> Result<Site, Box<dyn std::error::Error>> {
             for dx in -2..=2 { f.notify_primed_chunk_border(&w, center.offset(dx,dz)); }
         }
         let mut nearby_changes = 0;
-        for _ in 0..100 {
+        for _ in 0..profile.ticks() {
             nearby_changes += f.tick(&mut w, 0.05).into_iter().filter(|p| {
                 (p.x-site.base.x).abs() <= 2 && (p.z-site.base.z).abs() <= 2
                     && (site.base.y-1..=site.base.y+site.height).contains(&p.y)
@@ -121,21 +151,21 @@ fn inspect() -> Result<Site, Box<dyn std::error::Error>> {
         }
         assert!(band().all(|p| w.get_block(p) == WATER && w.get_block(p + site.normal) == AIR));
         assert_eq!(nearby_changes, 0);
-        println!("AQUIFERO_PAREDE seed={SEED} base={:?} camera={:?} altura={} fontes={} direcao_nao_zero={motion} descendo={descent} mudancas_100ticks={nearby_changes}",
-            site.base, site.foot, site.height, site.height);
+        println!("AQUIFERO_PAREDE seed={SEED} base={:?} camera={:?} altura={} fontes={} direcao_nao_zero={motion} descendo={descent} ticks={} mudancas={nearby_changes}",
+            site.base, site.foot, site.height, site.height, profile.ticks());
         return Ok(site);
     }
     Err("nenhum paredão com câmera segura na amostra".into())
 }
 
-fn make(out: &Path, site: Site) -> Result<(), Box<dyn std::error::Error>> {
+fn make(out: &Path, site: Site, profile: Profile) -> Result<(), Box<dyn std::error::Error>> {
     std::fs::create_dir(out)?;
     let base = out.join("mundos");
     let mut state = SurvivalState::new();
     state.mode = GameMode::Creative;
     let feet = camera(site.foot);
     let player = PlayerSave::new(feet, site.yaw, site.pitch, feet, state);
-    let entry = create_world_entry(&base, "QA parede do aquifero", SEED, GameMode::Creative.name())?;
+    let entry = create_world_entry(&base, profile.title(), SEED, GameMode::Creative.name())?;
     save_game(&World::new(SEED), &player, &HashMap::new(), &entry.save_path)?;
     let back = load_game(&entry.save_path)?;
     assert_eq!(back.player, Some(player));
@@ -145,25 +175,42 @@ fn make(out: &Path, site: Site) -> Result<(), Box<dyn std::error::Error>> {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
-    let out = args.next().ok_or("uso: dot_qa_queda_aquifero <pasta-nova>")?;
-    if args.next().is_some() { return Err("informe somente uma pasta nova".into()); }
-    make(Path::new(&out), inspect()?)
+    let out = args.next().ok_or("uso: dot_qa_queda_aquifero <pasta-nova> [--profundo]")?;
+    let profile = match args.next().as_deref() {
+        None => Profile::Original,
+        Some(flag) if flag == "--profundo" => Profile::Deep,
+        _ => return Err("opção desconhecida: use somente --profundo".into()),
+    };
+    if args.next().is_some() { return Err("há argumentos extras".into()); }
+    make(Path::new(&out), inspect(profile)?, profile)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
-    fn cena_natural_sem_editar_agua_ou_saves_existentes() {
+    fn cena_original_sem_editar_agua_ou_saves_existentes() {
+        verify_readonly_scene(Profile::Original);
+    }
+
+    #[test]
+    fn cena_natural_na_ardosia_sem_editar_agua_ou_saves_existentes() {
+        verify_readonly_scene(Profile::Deep);
+    }
+
+    fn verify_readonly_scene(profile: Profile) {
         let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
         let out=std::env::temp_dir().join(format!("tc-parede-aquifero-{}-{stamp}",std::process::id()));
-        let site=inspect().unwrap();
-        make(&out,site).unwrap();
+        let site = inspect(profile).unwrap();
+        if profile == Profile::Deep {
+            assert!(site.foot.y < 36 && site.base.y + site.height <= 36);
+        }
+        make(&out, site, profile).unwrap();
         let entries = jogo_voxel::shell::list_worlds(&out.join("mundos"));
         assert_eq!(entries.len(), 1);
         let path = &entries[0].save_path;
         let before = std::fs::read(path).unwrap();
-        assert!(make(&out,site).is_err());
+        assert!(make(&out, site, profile).is_err());
         assert_eq!(std::fs::read(path).unwrap(), before);
         std::fs::remove_dir_all(out).unwrap();
     }
