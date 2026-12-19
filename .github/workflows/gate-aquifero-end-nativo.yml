@@ -35,7 +35,7 @@ jobs:
           $out = @(cargo +stable run --locked --release --manifest-path jogo/Cargo.toml --example dot_verifica_navio_normal -- $fixture 81 24)
           $status = $LASTEXITCODE
           $out | Write-Output
-          if ($status -ne 0 -or $out -cnotcontains 'END_PLAN_SUMMARY verificados=24 amostra=24' -or -not ($out -cmatch '^END_NATIVE_SAVE_OK seed=') -or -not ($out -cmatch '^END_PLAN_COST catalog_ms=')) {
+          if ($status -ne 0 -or $out -cnotcontains 'END_PLAN_SUMMARY verificados=24 amostra=24' -or -not ($out -cmatch '^END_NATIVE_SAVE_OK seed=') -or -not ($out -cmatch '^END_PLAN_COST catalog_ms=') -or -not ($out -cmatch '^END_GATEWAY_AUDIT chegadas=')) {
             throw 'Rota ou reabertura não comprovada.'
           }
           if ((Get-FileHash -LiteralPath $fixture).Hash -cne $initial) { throw 'Fixture modificada.' }
