@@ -4,9 +4,8 @@ use jogo_voxel::{
     meshing::{mesh_snapshot_sections, ChunkSnapshot},
     world::World,
 };
-#[test]
-fn aquifero_natural_tem_faces_inclinadas_sem_luz_do_ceu() {
-    // Recorte do mundo QA gerado no #77; não é a coordenada da captura.
+// Recorte gerado da seed original da bancada, não da captura do jogador.
+fn aquifero_natural() -> (World, ChunkPos) {
     let mut world = World::new(0);
     let center = ChunkPos::from_world(172, 55);
     world.insert_chunks_batch(
@@ -15,6 +14,12 @@ fn aquifero_natural_tem_faces_inclinadas_sem_luz_do_ceu() {
             .map(|p| generate_chunk(0, p))
             .collect(),
     );
+    (world, center)
+}
+
+#[test]
+fn aquifero_natural_tem_faces_inclinadas_sem_luz_do_ceu() {
+    let (world, center) = aquifero_natural();
     let mut counts = [0; 4];
     for dz in -1..=1 {
         for dx in -1..=1 {
@@ -101,4 +106,103 @@ fn sol_na_agua_depende_do_ceu_sem_mudar_o_difuso_da_tocha() {
         out(0.5, 0.0, 0.5, 1.0),
         out(1.0, 0.0, 1.0, 1.0)
     );
+}
+
+/// Compara as duas malhas reais junto a uma emenda. Um quad greedy
+/// plano pode cobrir várias células; recortamos seu lado por célula.
+#[test]
+fn borda_do_aquifero_natural_compartilha_os_dois_cantos() {
+    use jogo_voxel::{block::{AIR, WATER}, math::IVec3, meshing::Mesh, texture::TILE_WATER};
+    use std::collections::HashMap;
+
+    fn edges(meshes: &[Mesh], axis: usize, seam: i32) -> HashMap<(i32, i32), [f32; 2]> {
+        let side_axis = 2 - axis;
+        let mut out = HashMap::new();
+        for mesh in meshes {
+            for q in mesh.transparent_vertices.chunks_exact(4) {
+                if q[0].tile & 65535 != u32::from(TILE_WATER) || q[0].normal[1] <= 0.5 {
+                    continue;
+                }
+                // O y da célula pode estar uma unidade abaixo de um
+                // canto cheio. O ponto mais baixo identifica o quad,
+                // exceto o caso inteiramente cheio (vide busca abaixo).
+                let lo = q.iter().map(|v| v.position[1]).fold(f32::INFINITY, f32::min);
+                for i in 0..4 {
+                    let mut a = q[i].position;
+                    let mut b = q[(i + 1) % 4].position;
+                    if a[axis] != seam as f32 || b[axis] != seam as f32 {
+                        continue;
+                    }
+                    if a[side_axis] > b[side_axis] {
+                        std::mem::swap(&mut a, &mut b);
+                    }
+                    let (from, to) = (a[side_axis] as i32, b[side_axis] as i32);
+                    if from == to { continue; }
+                    let y = lo.floor() as i32;
+                    let h = |s| a[1] + (b[1] - a[1]) * (s - from) as f32 / (to - from) as f32;
+                    for u in from..to {
+                        out.insert((u, y), [h(u), h(u + 1)]);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    let (world, center) = aquifero_natural();
+    let mut meshes = HashMap::new();
+    for z in -1..=1 {
+        for x in -1..=1 {
+            let pos = center.offset(x, z);
+            let snap = ChunkSnapshot::capture_world(world.chunk(pos).unwrap(), &world, Some(0));
+            meshes.insert(pos, mesh_snapshot_sections(&snap, &world.registry));
+        }
+    }
+    let mut compared = [0; 2];
+    let mut inclined = 0;
+    let mut mismatches = Vec::new();
+    for z in -1..=1 {
+        for x in -1..=1 {
+            let p = center.offset(x, z);
+            for (dir, (dx, dz)) in [(1, 0), (0, 1)].into_iter().enumerate() {
+                let q = p.offset(dx, dz);
+                let Some(q_mesh) = meshes.get(&q) else { continue };
+                let (gx, gz) = q.origin();
+                let (axis, seam, origin) = if dx == 1 { (0, gx, gz) } else { (2, gz, gx) };
+                let a = edges(&meshes[&p], axis, seam);
+                let b = edges(q_mesh, axis, seam);
+                for t in origin..origin + 16 {
+                    for y in 10..40 {
+                        let (px, pz) = if dx == 1 { (seam, t) } else { (t, seam) };
+                        let right = IVec3::new(px, y, pz);
+                        let left = IVec3::new(px - dx, y, pz - dz);
+                        if [left, right].into_iter().any(|v| {
+                            world.get_block(v) != WATER
+                                || world.get_block(v + IVec3::new(0, 1, 0)) != AIR
+                        }) {
+                            continue;
+                        }
+                        let at = |m: &HashMap<(i32, i32), [f32; 2]>| {
+                            m.get(&(t, y)).copied().or_else(|| {
+                                // Uma face que só tem cantos cheios entra
+                                // no índice como y+1. Só aceitamos se a
+                                // célula acima não puder ser outra água.
+                                m.get(&(t, y + 1)).copied().filter(|h| *h == [(y + 1) as f32; 2])
+                            })
+                        };
+                        match (at(&a), at(&b)) {
+                            (Some(ha), Some(hb)) if (0..2).all(|i| (ha[i] - hb[i]).abs() < 0.00003) => {
+                                compared[dir] += 1;
+                                inclined += usize::from((ha[0] - ha[1]).abs() > 0.00003);
+                            }
+                            (ha, hb) => mismatches.push((left, right, ha, hb)),
+                        }
+                    }
+                }
+            }
+        }
+    }
+    println!("AQUIFERO_BORDAS malhas=9 x={} z={} inclinadas={inclined} divergentes={}", compared[0], compared[1], mismatches.len());
+    assert!(mismatches.is_empty(), "primeiras divergências: {:?}", &mismatches[..mismatches.len().min(8)]);
+    assert!(compared[0] >= 8 && compared[1] >= 22 && inclined >= 3, "amostra não cobriu ambos os eixos e inclinações");
 }
