@@ -10747,8 +10747,13 @@ fn push_dropped_item(
     yaw: f32,
     light: [f32; 2],
 ) {
-    if item.is_some_and(|def| def.id == crate::item::ITEM_WOODEN_DOOR) {
-        push_flat_drop(out, center, yaw, crate::texture::TILE_OAK_DOOR_DROP, light);
+    let flat_tile = item.and_then(|def| match def.id {
+        crate::item::ITEM_WOODEN_DOOR => Some(crate::texture::TILE_OAK_DOOR_DROP),
+        crate::item::ITEM_LADDER => Some(crate::texture::TILE_LADDER),
+        _ => None,
+    });
+    if let Some(tile) = flat_tile {
+        push_flat_drop(out, center, yaw, tile, light);
         return;
     }
     let tile = item.map_or(0, |def| def.tile);
@@ -10815,6 +10820,16 @@ fn push_dropped_item(
             for vertex in &mut out[first+12..] {
                 vertex.uv[1] = 0.5 + 0.5 * vertex.uv[1];
             }
+            return;
+        }
+        if placed == crate::block::TRAPDOOR_BOTTOM_CLOSED {
+            // Modelo sem pacote local: 3/16 da altura, UV lateral
+            // recortado, mesmo teto de vértices de um drop cúbico.
+            const HALF: f32 = 0.14 * (3.0 / 16.0);
+            let first = out.len();
+            push_box_yaw_tiles(out, center, Vec3::new(min.x,-HALF,min.z), Vec3::new(max.x,HALF,max.z),
+                yaw, [tile; 6], [1.;3], light);
+            for v in &mut out[first+12..] { v.uv[1] = 13.0/16.0 + (3.0/16.0)*v.uv[1]; }
             return;
         }
         let front = crate::block::furnace_front_tile(placed, 2, -1).unwrap_or(side);

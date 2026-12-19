@@ -216,3 +216,30 @@ fn drop_da_porta_usa_sprite_nos_dois_lados_nao_meia_porta_em_caixa() {
         assert!(((b[1]-a[1])*(c[2]-a[2])-(b[2]-a[2])*(c[1]-a[1])) * normal > 0.);
     }
 }
+
+#[test]
+fn escada_de_mao_e_alcapao_dropados_nao_viram_cubos() {
+    use crate::{item::{ITEM_LADDER, ITEM_OAK_TRAPDOOR}, texture::{TILE_LADDER, TILE_OAK_TRAPDOOR}};
+    let items = crate::item::ItemRegistry::new();
+    let blocks = crate::block::BlockRegistry::new();
+    let light = [0.85, 0.2];
+    let mut geometry = Vec::new();
+    push_dropped_item(&mut geometry, items.get(ITEM_LADDER), &blocks, None,
+        Vec3::ZERO, 0.0, light);
+    assert_eq!(geometry.len(), 12);
+    assert!(geometry.iter().all(|v| v.position[2] == 0.0 && v.normal[0] == 0.0 &&
+        v.normal[1] == 0.0 && v.tile == u32::from(TILE_LADDER) && v.light == light));
+    assert!(geometry[..6].iter().all(|v| v.normal[2] == 1.0));
+    assert!(geometry[6..].iter().all(|v| v.normal[2] == -1.0));
+
+    geometry.clear();
+    push_dropped_item(&mut geometry, items.get(ITEM_OAK_TRAPDOOR), &blocks, None,
+        Vec3::ZERO, 0.8, light);
+    assert_eq!(geometry.len(), 36);
+    let height = 0.28 * (3.0 / 16.0);
+    let (first, rest) = geometry.split_at(12);
+    assert!(geometry.iter().all(|v| v.position[1].abs() == height / 2.0 &&
+        v.tile == u32::from(TILE_OAK_TRAPDOOR) && v.light == light));
+    assert!(first.iter().any(|v| v.uv[1] == 0.0), "tampa usa imagem inteira");
+    assert!(rest.iter().all(|v| (13.0/16.0..=1.0).contains(&v.uv[1])));
+}
