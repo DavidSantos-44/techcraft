@@ -1,7 +1,7 @@
 name: "TechCraft: QA integrado de texturas, aquiferos e End"
 on:
   push:
-    branches: ['dot/qa-aquifero-end', 'dot/qa-rodada-texturas-end', 'dot/qa-rodada-phantom-end', 'dot/qa-portao-drop']
+    branches: ['dot/qa-aquifero-end', 'dot/qa-rodada-texturas-end', 'dot/qa-rodada-phantom-end', 'dot/qa-portao-drop', 'dot/end-navio-mundo-novo']
 permissions:
   contents: read
 env:
@@ -43,10 +43,10 @@ jobs:
         shell: pwsh
         run: |
           $env:TECHCRAFT_TEST_END_FIXTURE = Join-Path $env:RUNNER_TEMP 'navio-integrado-sintetico.jar'
-          $out = @(cargo +stable test --locked --manifest-path jogo/Cargo.toml --features render,audio,qa-end-native --lib criacao_nativa_no_menu_preserva_elitro_e_isola_legado -- --ignored --nocapture)
+          $out = @(cargo +stable test --locked --manifest-path jogo/Cargo.toml --features render,audio,experimental-end-new-world --lib criacao_nativa_no_menu_preserva_elitro_e_isola_legado -- --ignored --nocapture)
           $status = $LASTEXITCODE
           $out | Write-Output
-          if ($status -ne 0 -or $out -cnotcontains 'END_NATIVE_MENU_OK seed=81' -or $out -cnotcontains 'END_NATIVE_AQUIFER_OK') { throw 'Fluxo do App não comprovado.' }
+          if ($status -ne 0 -or $out -cnotcontains 'END_NATIVE_MENU_OK seed=81' -or $out -cnotcontains 'END_NATIVE_AQUIFER_OK' -or -not ($out -cmatch '^END_NATIVE_NEW_WORLD_OK seed=81 criacao_ms=')) { throw 'Fluxo do App não comprovado.' }
   previa:
     needs: integrado
     if: github.ref == 'refs/heads/dot/qa-rodada-phantom-end'

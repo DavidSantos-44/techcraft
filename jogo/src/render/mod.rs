@@ -15887,23 +15887,23 @@ mod dot_cidade_streaming_app {
         let mut app = App::build(AudioEngine::silent_for_test);
         // O mesmo JAR não ativa em pasta fora da área descartável.
         assert!(app.create_world_from_menu(&unrelated,"Fora do QA",seed,GameMode::Creative,
-            Some(&qa_root),Some(&fixture)).unwrap());
+            Some(&qa_root),Some(&fixture),true).unwrap());
         let outside = app.current_world.as_ref().unwrap().save_path.clone();
         assert!(save::load_game(&outside).is_ok() && app.city_profile.is_none());
         // Ausência ou JAR inválido mantêm o salvamento e loot anteriores.
         assert!(app.create_world_from_menu(&worlds,"Legado",seed,GameMode::Creative,
-            Some(&qa_root),Some(&root.0.join("nao-existe.jar"))).unwrap());
+            Some(&qa_root),Some(&root.0.join("nao-existe.jar")),false).unwrap());
         let legacy_entry = app.current_world.clone().unwrap();
         let legacy = std::fs::read(&legacy_entry.save_path).unwrap();
         assert!(save::load_game(&legacy_entry.save_path).is_ok() && app.city_profile.is_none());
         let invalid = root.0.join("invalido.jar");
         std::fs::write(&invalid,b"arquivo de teste sem ZIP").unwrap();
         assert!(app.create_world_from_menu(&worlds,"Invalido",seed,GameMode::Creative,
-            Some(&qa_root),Some(&invalid)).unwrap());
+            Some(&qa_root),Some(&invalid),false).unwrap());
         assert!(app.city_profile.is_none());
 
         assert!(app.create_world_from_menu(&worlds,"Novo",seed,GameMode::Creative,
-            Some(&qa_root),Some(&fixture)).unwrap());
+            Some(&qa_root),Some(&fixture),false).unwrap());
         let native_entry = app.current_world.clone().unwrap();
         let (profile, initial) = CityProfile::open_native(&native_entry.dir).unwrap();
         assert_eq!(initial.dimension, Dimension::Overworld);
@@ -15976,6 +15976,40 @@ mod dot_cidade_streaming_app {
         assert!(app.chests[&at].slots.iter().flatten().any(|s|s.item==ITEM_ELYTRA));
         assert_eq!(std::fs::read(&legacy_entry.save_path).unwrap(),legacy);
         println!("END_NATIVE_MENU_OK seed={seed}");
+
+        // Ensaio separado: menu normal e save novo sem caminho de QA.
+        // A mesma instalação antes não ativa pelo simples fato de existir.
+        assert!(app.create_world_from_menu(&unrelated,"Normal sem opt-in",seed,GameMode::Survival,
+            None,Some(&fixture),false).unwrap());
+        assert!(app.city_profile.is_none());
+        let unchanged = app.current_world.as_ref().unwrap().save_path.clone();
+        let unchanged_bytes = std::fs::read(&unchanged).unwrap();
+        assert!(app.create_world_from_menu(&unrelated,"Normal com JAR invalido",seed,GameMode::Survival,
+            None,Some(&invalid),true).unwrap());
+        assert!(app.city_profile.is_none());
+        let start = std::time::Instant::now();
+        assert!(app.create_world_from_menu(&unrelated,"Normal com navio",seed,GameMode::Survival,
+            None,Some(&fixture),true).unwrap());
+        let creation_ms = start.elapsed().as_millis();
+        let physical = app.current_world.clone().unwrap();
+        let (profile, initial) = CityProfile::open_native(&physical.dir).unwrap();
+        assert!(profile.plan().ship_rewards_only());
+        assert_eq!(initial.player.unwrap().survival.mode, GameMode::Survival);
+        app.load_save_in_preview_scope(&physical.save_path,None).unwrap();
+        app.travel_through_final_portal();
+        assert!(app.world.has_ship_only_progression());
+        let plan = app.city_profile.as_ref().unwrap().plan();
+        for x in -24..=24 {
+            for z in -24..=24 {
+                let pos = ChunkPos::new(x,z);
+                if plan.writes_in(pos)>0 { app.world.ensure_chunk(pos); }
+            }
+        }
+        assert_eq!(app.world.item_frames().len(), 1);
+        assert_eq!(app.world.ship_treasures().len(), 2);
+        assert_eq!(std::fs::read(&unchanged).unwrap(),unchanged_bytes);
+        assert_eq!(std::fs::read(&legacy_entry.save_path).unwrap(),legacy);
+        println!("END_NATIVE_NEW_WORLD_OK seed={seed} criacao_ms={creation_ms}");
     }
 
     #[test]
