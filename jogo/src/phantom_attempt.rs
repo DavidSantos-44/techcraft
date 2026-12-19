@@ -48,6 +48,52 @@ pub fn java_displacement(mut rng: impl FnMut(u32) -> u32) -> Option<JavaDisplace
     Some(JavaDisplacement { x, y, z })
 }
 
+/// Cálculo da dificuldade regional usado pela decisão de spawn, antes
+/// de sortear posição e grupo. Os tempos são ticks do mundo e do chunk,
+/// não o tempo sem dormir do jogador; o mundo ainda não fornece esses dados.
+pub fn java_regional_difficulty(
+    difficulty: crate::shell::Difficulty,
+    day_ticks: u64,
+    inhabited_ticks: u64,
+    moon_brightness: f32,
+) -> Option<f32> {
+    use crate::shell::Difficulty;
+    if !(0.0..=1.0).contains(&moon_brightness) {
+        return None;
+    }
+    let (weight, chunk_factor) = match difficulty {
+        Difficulty::Peaceful => return Some(0.0),
+        Difficulty::Easy => (1.0, 0.75),
+        Difficulty::Normal => (2.0, 0.75),
+        Difficulty::Hard => (3.0, 1.0),
+    };
+    let age_bonus = ((day_ticks as f32 - 72_000.0) / 1_440_000.0).clamp(0.0, 1.0) * 0.25;
+    let occupation = (inhabited_ticks as f32 / 3_600_000.0).clamp(0.0, 1.0) * chunk_factor;
+    let moon_bonus = (moon_brightness * 0.25).min(age_bonus);
+    let mut region_bonus = occupation + moon_bonus;
+    if difficulty == Difficulty::Easy {
+        region_bonus *= 0.5;
+    }
+    Some(weight * ((0.75 + age_bonus) + region_bonus))
+}
+
+/// Dificuldade no ponto consultado. Sem chunk carregado, a referência
+/// não aplica bônus de ocupação nem da lua, mas preserva o tempo do mundo.
+pub fn java_regional_difficulty_at(
+    difficulty: crate::shell::Difficulty,
+    day_ticks: u64,
+    inhabited_ticks: Option<u64>,
+) -> f32 {
+    let moon = if inhabited_ticks.is_some() {
+        let phase = (day_ticks / 24_000) % 8;
+        phase.abs_diff(4) as f32 * 0.25
+    } else {
+        0.0
+    };
+    java_regional_difficulty(difficulty, day_ticks, inhabited_ticks.unwrap_or(0), moon)
+        .expect("internal moon brightness is always in 0..=1")
+}
+
 /// Resultado proposto de uma tentativa, ainda sem criar entidades.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct JavaSpawnGroup<T> {
@@ -228,6 +274,37 @@ impl AttemptClock {
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    #[test]
+    fn dificuldade_regional_reproduz_limites_java_1_21_1() {
+        use crate::shell::Difficulty::*;
+        // Observações do método público no cliente, sem JAR na suíte.
+        for (mode, day, local, moon, bits) in [
+            (Peaceful, 1_512_000, 3_600_000, 1.0, 0),
+            (Easy, 72_001, 1_234_567, 0.75, 0x3f60ebfe),
+            (Normal, 792_000, 1_800_000, 1.0, 0x40300000),
+            (Hard, 0, 0, 0.0, 0x40100000),
+            (Hard, 1_512_000, 3_600_000, 1.0, 0x40d80000),
+        ] {
+            assert_eq!(java_regional_difficulty(mode, day, local, moon).unwrap().to_bits(), bits);
+        }
+        assert_eq!(java_regional_difficulty(Hard, u64::MAX, u64::MAX, 1.0), Some(6.75));
+        assert_eq!(java_regional_difficulty(Normal, 0, 0, f32::NAN), None);
+        assert_eq!(java_regional_difficulty(Normal, 0, 0, 1.01), None);
+    }
+
+    #[test]
+    fn lua_usa_tempo_do_mundo_e_chunk_ausente_nao_recebe_bonus() {
+        use crate::shell::Difficulty::Normal;
+        let day = 64 * 24_000;
+        for (index, moon) in [1.0, 0.75, 0.5, 0.25, 0.0, 0.25, 0.5, 0.75, 1.0].into_iter().enumerate() {
+            let at = day + index as u64 * 24_000;
+            assert_eq!(java_regional_difficulty_at(Normal, at, Some(0)),
+                java_regional_difficulty(Normal, at, 0, moon).unwrap());
+            assert_eq!(java_regional_difficulty_at(Normal, at + 23_999, None), 2.0);
+        }
+        assert_eq!(java_regional_difficulty_at(Normal, day, Some(3_600_000)), 4.0);
+    }
 
     #[test]
     fn intervalos_java_cobrem_a_primeira_tentativa_e_as_seguintes() {

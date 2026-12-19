@@ -13,3 +13,9 @@ A prova do App conecta relógio, sorteio, verificação do ar e combate em um en
 ## Bancada do relógio (separada da arena original)
 
 O mundo descartável `qa-phantom-relogio` exige caminho canônico, assinatura e seed próprias, além da textura local. O primeiro tick elegível usa o planejamento do spawn; este cenário tem sorteios controlados (um phantom), não é spawn normal. O teste abre um save isolado, verifica ausência de avanço na pausa, entra no combate, salva e confirma que o prêmio é único e o encontro não reaparece. Falta empacotar o preparador/lançador para teste em tela.
+
+## Dificuldade regional
+
+O cálculo isolado em Rust foi comparado bit a bit com 1.800 resultados do cliente Java 1.21.1. A amostra cruza quatro dificuldades, dez idades do mundo, nove tempos de ocupação e cinco brilhos de lua. Inclui os pontos antes, durante e depois dos limiares, além de saturação.
+
+A consulta original usa o tempo mundial incluindo saltos do ciclo diurno e o tempo de ocupação do chunk. Sem chunk disponível, a consulta mantém o tempo do mundo, mas recebe zero para ocupação e lua. A lua usa oito dias de 24.000 ticks. O jogo ainda não fornece idade e ocupação persistentes a este cálculo; nenhum spawn natural foi habilitado.
