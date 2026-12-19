@@ -341,6 +341,29 @@ impl Chunk {
         })
     }
 
+    pub(crate) fn aquifer_perimeter(&self) -> Option<&[u128; 60]> {
+        self.aquifer_perimeter.as_deref()
+    }
+
+    pub(crate) fn restore_aquifer_column(&mut self, index: u8, mut mask: u128) -> bool {
+        let (x,z) = match index as i32 {
+            i @ 0..=15 => (i,0),
+            i @ 16..=31 => (i-16,15),
+            i @ 32..=45 => (0,i-31),
+            i @ 46..=59 => (15,i-45),
+            _ => return false,
+        };
+        if mask == 0 { return false; }
+        let initial = mask;
+        while mask != 0 {
+            let y = mask.trailing_zeros() as i32;
+            if self.get(x,y,z) != crate::block::WATER { return false; }
+            mask &= mask-1;
+        }
+        self.aquifer_perimeter.get_or_insert_with(|| Box::new([0;60]))[usize::from(index)] = initial;
+        true
+    }
+
     pub(crate) fn mark_river_surface(&mut self, x: i32, y: i32, z: i32, code: u8) {
         if (1..=8).contains(&code)
             && crate::block::is_water(self.get(x, y, z))

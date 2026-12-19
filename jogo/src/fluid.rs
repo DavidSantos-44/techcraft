@@ -1571,6 +1571,38 @@ mod dot_aquifero_edicao {
     }
 
     #[test]
+    fn fonte_natural_nao_abre_caverna_ao_reabrir_save() {
+        let (mut original,mut caixa,seam_pos)=seam(false);
+        // O jogador editou os chunks, mas não abriu o dique. Eles
+        // entram no save sem atribuir uma intervenção à água distante.
+        original.set_block_quiet(IVec3::new(3,76,3),STONE);
+        original.set_block_quiet(IVec3::new(21,76,3),STONE);
+        for _ in 0..30 { assert!(caixa.tick(&mut original,0.05).is_empty()); }
+        assert_eq!(original.get_block(seam_pos),BlockId::AIR);
+        let cp = ChunkPos::new(0,0);
+        assert!(original.chunk(cp).unwrap().generated_aquifer_border(15,24,7));
+
+        let bytes = crate::save::world_to_bytes(&original);
+        let mut restored = crate::save::world_from_bytes(&bytes).unwrap();
+        assert_eq!(restored.get_block(seam_pos),BlockId::AIR);
+        assert_eq!(restored.get_block(IVec3::new(15,24,7)),WATER);
+        let after = restored.chunk(cp).unwrap().generated_aquifer_border(15,24,7);
+        let mut new_stream = FluidSystem::new();
+        new_stream.notify_chunk_border(&restored,cp);
+        let woke = new_stream.pending();
+        for _ in 0..30 { new_stream.tick(&mut restored,0.05); }
+        let wet = crate::block::is_water(restored.get_block(seam_pos));
+        println!("AQUIFERO_REOPEN provenance_before=true provenance_after={after} wake={woke} wet={wet}");
+        assert!(after, "a proveniência deve sobreviver ao save");
+        assert_eq!(woke, 0);
+        assert!(!wet,"o mesmo trecho seco mudou só com load + streaming");
+        // A edição real continua liberando água após o retorno.
+        new_stream.notify(seam_pos);
+        for _ in 0..30 { new_stream.tick(&mut restored,0.05); }
+        assert!(crate::block::is_water(restored.get_block(seam_pos)));
+    }
+
+    #[test]
     fn fonte_natural_estavel_reage_a_edicao_explicita_adiada() {
         let (mut dry,mut passiva,q)=seam(false);
         let (mut wet,mut ativa,_)=seam(true);

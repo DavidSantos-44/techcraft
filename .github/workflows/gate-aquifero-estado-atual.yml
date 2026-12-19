@@ -27,6 +27,9 @@ jobs:
       - name: Validar geracao da agua profunda e reflexos
         working-directory: jogo
         run: cargo +stable test --locked --test dot_aquiferos_profundos --test dot_reflexo_aquifero -- --nocapture
+      - name: Validar save seco, liberação por edição e arquivo corrompido
+        working-directory: jogo
+        run: cargo +stable test --locked --lib -- --nocapture
       - name: Registrar primeira mudanca de fluxo profundo em 30 cenarios
         working-directory: jogo
         shell: bash
@@ -34,4 +37,23 @@ jobs:
           set -euo pipefail
           cargo +stable run --locked --example dot_aquifero_stream_gate | tee "$RUNNER_TEMP/aquifero-matriz.txt"
           test "$(grep -c ' spread=' "$RUNNER_TEMP/aquifero-matriz.txt")" -eq 30
+          test "$(grep -c ' spread=0 ' "$RUNNER_TEMP/aquifero-matriz.txt")" -eq 30
+          test "$(grep -c '^cachoeira .*final=9ac823e02788248b .*changes=307 ' "$RUNNER_TEMP/aquifero-matriz.txt")" -eq 5
+          test "$(grep -c '^neve .*final=d2ccd3b04e7af617 .*changes=80 ' "$RUNNER_TEMP/aquifero-matriz.txt")" -eq 5
           echo AQUIFERO_MATRIX_OK
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Verificar save e simulacao na biblioteca do jogo
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio --lib --test dot_aquiferos_profundos --test dot_reflexo_aquifero
