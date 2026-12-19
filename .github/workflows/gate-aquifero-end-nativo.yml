@@ -1,7 +1,7 @@
-name: "TechCraft: Aquifero e End nativo integrados"
+name: "TechCraft: QA integrado de texturas, aquiferos e End"
 on:
   push:
-    branches: ['dot/qa-aquifero-end']
+    branches: ['dot/qa-aquifero-end', 'dot/qa-rodada-texturas-end']
 permissions:
   contents: read
 env:
@@ -47,3 +47,42 @@ jobs:
           $status = $LASTEXITCODE
           $out | Write-Output
           if ($status -ne 0 -or $out -cnotcontains 'END_NATIVE_MENU_OK seed=81' -or $out -cnotcontains 'END_NATIVE_AQUIFER_OK') { throw 'Fluxo do App não comprovado.' }
+  previa:
+    needs: integrado
+    if: github.ref == 'refs/heads/dot/qa-rodada-texturas-end'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Compilar um jogo e dois preparadores de QA
+        working-directory: jogo
+        run: cargo +stable build --locked --release --features render,audio,qa-end-native --bin jogo-voxel-david --example dot_qa_quatro_texturas --example dot_escolhe_seed_navio
+      - name: Testar F7 pelo App com molde descartavel
+        shell: pwsh
+        run: |
+          $env:TECHCRAFT_TEST_END_FIXTURE = Join-Path $env:RUNNER_TEMP 'end-pacote-fixture.jar'
+          python ./jogo/qa/visual-b/cria-catalogo-navio-sintetico.py $env:TECHCRAFT_TEST_END_FIXTURE
+          if ($LASTEXITCODE -ne 0) { throw 'Falhou o molde sintetico.' }
+          $lines = @(cargo +stable test --locked --manifest-path jogo/Cargo.toml --features render,audio,qa-end-native --lib atalho_da_previa_usa_cabine_segura_sem_aceitar_mundo_legado -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $lines | Write-Output
+          if ($status -ne 0 -or $lines -cnotcontains 'END_NATIVE_SHORTCUT_OK') { throw 'Atalho nao validado.' }
+          "END_FIXTURE=$env:TECHCRAFT_TEST_END_FIXTURE" | Out-File -LiteralPath $env:GITHUB_ENV -Append
+      - name: Montar e verificar o pacote e os dois lancadores
+        shell: pwsh
+        run: ./jogo/qa/visual-b/monta-previa-end-texturas.ps1 -OutputRoot (Join-Path $env:RUNNER_TEMP 'TechCraft End e Texturas') -EndFixture $env:END_FIXTURE
+      - uses: actions/upload-artifact@v4
+        with:
+          name: techcraft-previa-texturas-end-aquifero-${{ github.sha }}
+          path: ${{ runner.temp }}/TechCraft End e Texturas
+          if-no-files-found: error
+          retention-days: 7

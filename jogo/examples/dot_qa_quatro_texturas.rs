@@ -6,6 +6,8 @@ use jogo_voxel::{
     furnace::FurnaceState,
     item::{ItemId, ItemRegistry, ItemStack, ITEM_DARK_OAK_LOG, ITEM_FURNACE, ITEM_GRASS,
            ITEM_LOG, ITEM_PUMPKIN, ITEM_SMOKER, ITEM_STONE_SLAB, ITEM_WOOD_STAIRS, ITEM_WOODEN_DOOR},
+    item::{ITEM_ACTIVATOR_RAIL, ITEM_DETECTOR_RAIL, ITEM_LADDER, ITEM_POWERED_RAIL,
+           ITEM_RAIL, ITEM_REDSTONE_TORCH, ITEM_TORCH, ITEM_TRAPDOOR},
     math::{IVec3, Vec3}, save::{load_game, save_game, PlayerSave}, shell::create_world_entry,
     survival::{GameMode, SurvivalState}, world::World,
 };
@@ -15,6 +17,12 @@ const Y: i32 = 210;
 const SAMPLE: [ItemId; 9] = [
     ITEM_LOG, ITEM_DARK_OAK_LOG, ITEM_GRASS, ITEM_PUMPKIN, ITEM_FURNACE,
     ITEM_STONE_SLAB, ITEM_WOOD_STAIRS, ITEM_SMOKER, ITEM_WOODEN_DOOR,
+];
+
+// Fileira separada dos fornos e dos blocos já comparados.
+const EXTRA_DROPS: [ItemId; 8] = [
+    ITEM_TORCH, ITEM_REDSTONE_TORCH, ITEM_LADDER, ITEM_TRAPDOOR,
+    ITEM_RAIL, ITEM_POWERED_RAIL, ITEM_DETECTOR_RAIL, ITEM_ACTIVATOR_RAIL,
 ];
 
 fn make(out: &Path) -> Result<(), Box<dyn std::error::Error>> {
@@ -52,12 +60,21 @@ fn make(out: &Path) -> Result<(), Box<dyn std::error::Error>> {
         f.burn_remaining = f.burn_total;
         furnaces.insert(pos, f);
     }
+    for (i, id) in EXTRA_DROPS.into_iter().enumerate() {
+        let x = i as f32 * 2.0 - 6.5;
+        drops.push(DroppedItem::new(
+            ItemStack::new(&items, id, 1), Vec3::new(x, (Y+1) as f32 + 0.15, -3.5), Vec3::ZERO,
+        ));
+    }
     world.set_drop_records(&drops,&items).map_err(|e|format!("itens: {e:?}"))?;
     for (mode,title) in [(GameMode::Survival,"QA Texturas no Mundo"),(GameMode::Creative,"QA Texturas no Criativo")] {
         let mut s = SurvivalState::new();
         s.mode = mode;
         for (i,id) in SAMPLE.into_iter().enumerate() {
             s.inventory.slots[9+i] = Some(ItemStack::new(&items,id,1));
+        }
+        for (i, id) in EXTRA_DROPS.into_iter().enumerate() {
+            s.inventory.slots[18 + i] = Some(ItemStack::new(&items, id, 1));
         }
         let entry = create_world_entry(&out.join("mundos"),title,SEED,mode.name())?;
         save_game(&world,&PlayerSave::new(start,std::f32::consts::PI,-0.13,start,s),&furnaces,&entry.save_path)?;
@@ -71,14 +88,17 @@ fn make(out: &Path) -> Result<(), Box<dyn std::error::Error>> {
         }
         let door = sample[SAMPLE.len()-1].0;
         assert_eq!(back.world.get_block(door + IVec3::new(0,1,0)),door_block(true,false,0));
-        assert_eq!(back.world.drop_records().len(),SAMPLE.len());
+        assert_eq!(back.world.drop_records().len(),SAMPLE.len() + EXTRA_DROPS.len());
         for (i,(at,id)) in sample.iter().enumerate() {
             assert_eq!(back.world.get_block(*at),*id);
             assert_eq!(p.survival.inventory.slots[9+i].unwrap().item,SAMPLE[i]);
         }
         let mut actual: Vec<_> = back.world.drop_records().iter().map(|d| d.stack.item.0).collect();
         actual.sort_unstable();
-        let mut expected = SAMPLE.map(|id|id.0);
+        for (i, id) in EXTRA_DROPS.into_iter().enumerate() {
+            assert_eq!(p.survival.inventory.slots[18 + i].unwrap().item, id);
+        }
+        let mut expected: Vec<_> = SAMPLE.into_iter().chain(EXTRA_DROPS).map(|id| id.0).collect();
         expected.sort_unstable();
         assert_eq!(actual,expected);
     }
