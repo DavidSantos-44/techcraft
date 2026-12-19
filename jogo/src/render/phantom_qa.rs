@@ -353,6 +353,64 @@ mod tests {
     }
 
     #[test]
+    fn tentativa_qa_chega_ao_combate_sem_ligar_spawn_em_jogo_normal() {
+        use crate::geography::SEA_LEVEL;
+        use crate::phantom_attempt::{java_player_lottery, JavaAttemptClock, JavaAttemptTick};
+        use crate::phantom_flight::SpawnPlayer;
+        use crate::shell::Difficulty;
+
+        let mut app = arena();
+        let y = SEA_LEVEL + 6;
+        app.world.set_block(IVec3::new(8, y - 1, 11), STONE);
+        let feet = Vec3::new(8.5, y as f32, 11.5);
+        app.player = Player::new(feet);
+        app.survival.phantom_rest.advance(3600.0);
+        app.survival.phantom_rest.advance(0.05);
+        let dark = !app.day.is_day();
+        assert!(dark);
+        let player = SpawnPlayer {
+            feet, mode: GameMode::Survival, dark,
+            hostile_spawns: true, insomnia_spawns: true,
+        };
+        app.tick_phantom_qa(0.05);
+        assert!(app.phantom_qa.is_none());
+        assert!(app.drops.is_empty());
+        let mut clock = JavaAttemptClock::default();
+        assert_eq!(clock.tick(true, true, true, dark, |_| 0), JavaAttemptTick::Due);
+        assert!(player.eligible(&app.world, &app.survival.phantom_rest));
+        let ready = java_player_lottery(&app.survival.phantom_rest, Difficulty::Normal, 2.0,
+            || 0.25, |bound| match bound {
+                72_001 => 72_000, 15 | 3 => 0, 21 => 10, _ => panic!("limite: {bound}"),
+            }, |offset| {
+                let center = feet + Vec3::new(offset.x as f32, offset.y as f32 + 0.5, offset.z as f32);
+                player.check_candidate(&app.world, center, 7)
+            },
+        ).unwrap();
+        // É um encontro explicitamente instalado pelo teste. O App
+        // normal acima não ganhou nem entidade nem marcador da arena.
+        assert_eq!(ready.count, 1);
+        let center = ready.accepted.center;
+        app.phantom_qa = Some(Box::new(Encounter {
+            flight: ready.accepted, health: HEALTH, burn_ticks: 0,
+            seed: app.world.seed, persisted_arena: false,
+        }));
+        app.player.pos = center - Vec3::new(0.0, 1.6, -2.0);
+        app.survival.inventory.slots[0] = Some(ItemStack::new(&app.items, ITEM_DIAMOND_SWORD, 1));
+        aim(&mut app, center);
+        for _ in 0..8 {
+            if app.phantom_qa.is_none() { break; }
+            app.attack_cooldown = 0.0;
+            assert!(app.attack_phantom_qa(app.player.eye(), app.player.look_dir()));
+        }
+        assert!(app.phantom_qa.is_none());
+        assert_eq!(app.drops.iter().filter(|d| d.stack.item == ITEM_PHANTOM_MEMBRANE).count(), 1);
+        app.tick_phantom_qa(0.05);
+        assert!(app.phantom_qa.is_none());
+        assert_eq!(app.world.get_block(center.block_pos()), AIR);
+        assert_eq!(crate::phantom_arena::arena_state(&app.world), None);
+    }
+
+    #[test]
     fn amanhecer_recolhe_encontro_sem_premio_e_troca_de_mundo_limpa_qa() {
         let mut app = arena();
         let center = Vec3::new(8.5, 112., 8.5);

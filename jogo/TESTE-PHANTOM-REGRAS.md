@@ -6,4 +6,6 @@ Referência local temporária: [manifesto oficial Mojang da versão](https://pis
 - O sorteio inteiro de insônia usa o tempo desde repouso em ticks, limitado a 1…2.147.483.647. Resultado 72.000 ou mais é necessário: aos 72.000 ticks a chance ainda é zero, e aos 72.001 só um resultado passa.
 - A posição candidata parte do bloco dos pés: altura de 20 a 34, leste de −10 a 10 e sul de −10 a 10, sorteados nessa ordem.
 
-Os testes executam apenas as regras discretas em Rust. Ainda faltam a dificuldade regional, o grupo, a ligação com o relógio real do jogo e o aparecimento em mundos comuns. A arena antiga não foi alterada.
+- O sorteio de dificuldade efetiva é estrito; o grupo comporta 1–2, 1–3 ou 1–4 phantoms conforme a dificuldade e só é sorteado depois que a posição passa.
+
+A prova do App conecta relógio, sorteio, verificação do ar e combate em um encontro instalado apenas pelo teste. Mundos comuns continuam sem spawn natural; faltam integrar o relógio e a dificuldade regional ao mundo real, resolver persistência e validar a textura local. A arena antiga não foi alterada.

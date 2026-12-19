@@ -20,4 +20,4 @@ jobs:
           save-if: 'false'
       - name: Testar descanso, prazo e ponto de surgimento
         working-directory: jogo
-        run: cargo +stable test --locked --lib phantom
+        run: cargo +stable test --locked --features render,audio --lib phantom
