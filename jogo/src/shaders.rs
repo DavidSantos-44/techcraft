@@ -570,6 +570,29 @@ fn fs_hud(in: VsOut) -> @location(0) vec4<f32> {
 }
 "#;
 
+/// Pipeline só de menus com atlas. HUD normal e barra usam HUD_SHADER.
+pub const MENU_ATLAS_SHADER: &str = r#"
+@group(0) @binding(0) var icons: texture_2d<f32>;
+struct VsOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) color: vec4<f32>,
+};
+@vertex
+fn vs_hud(@location(0) position: vec2<f32>, @location(1) color: vec4<f32>) -> VsOut {
+    var out: VsOut;
+    out.clip = vec4<f32>(position, 0.0, 1.0);
+    out.color = color;
+    return out;
+}
+@fragment
+fn fs_hud(in: VsOut) -> @location(0) vec4<f32> {
+    if (in.color.a < 0.0) {
+        return textureLoad(icons, vec2<i32>(in.color.xy), 0);
+    }
+    return in.color;
+}
+"#;
+
 /// Céu: gradiente, sol, lua, estrelas e nuvens (ver o módulo).
 pub const SKY_SHADER: &str = r#"
 struct SkyUniforms {

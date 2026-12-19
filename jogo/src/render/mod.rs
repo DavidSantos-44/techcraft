@@ -132,7 +132,7 @@ use crate::perf::{
     CpuStages, DebugInfo, FpsMeter, GraphicsPreset, GraphicsSettings, SamplerConfig,
     SamplerFilter, ShadowCache,
 };
-use crate::shaders::{HUD_SHADER, world_shader, SHADOW_SHADER, SKY_SHADER};
+use crate::shaders::{HUD_SHADER, MENU_ATLAS_SHADER, world_shader, SHADOW_SHADER, SKY_SHADER};
 use crate::anim::{crack_stage, drop_pose, mob_pose_phase, ParticleSystem, ViewmodelAnim};
 use crate::math::{mat_mul, perspective, view_matrix, Frustum};
 use crate::chunk::ChunkPos;
@@ -435,6 +435,7 @@ struct Gfx {
     pipeline: wgpu::RenderPipeline,
     transparent_pipeline: wgpu::RenderPipeline,
     hud_pipeline: wgpu::RenderPipeline,
+    menu_icon_pipeline: Option<(wgpu::RenderPipeline,wgpu::BindGroup)>,
     shadow_pipeline: wgpu::RenderPipeline,
     sky_pipeline: wgpu::RenderPipeline,
     sky_uniform_buffer: wgpu::Buffer,
@@ -1055,11 +1056,13 @@ impl Gfx {
         let transparent_pipeline =
             make_world_pipeline("voxel-translucido", wgpu::BlendState::ALPHA_BLENDING, false, None);
 
-        let hud_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("hud"),
-            layout: Some(&pipeline_layout),
+        fn make_hud_pipeline(device:&wgpu::Device,format:wgpu::TextureFormat,
+            label:&str,layout:&wgpu::PipelineLayout,shader:&wgpu::ShaderModule) -> wgpu::RenderPipeline {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(label),
+            layout: Some(layout),
             vertex: wgpu::VertexState {
-                module: &hud_shader,
+                module: shader,
                 entry_point: "vs_hud",
                 compilation_options: Default::default(),
                 buffers: &[wgpu::VertexBufferLayout {
@@ -1069,7 +1072,7 @@ impl Gfx {
                 }],
             },
             fragment: Some(wgpu::FragmentState {
-                module: &hud_shader,
+                module: shader,
                 entry_point: "fs_hud",
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
@@ -1094,6 +1097,48 @@ impl Gfx {
             multisample: Default::default(),
             multiview: None,
             cache: None,
+            })
+        }
+        let hud_pipeline = make_hud_pipeline(&device,format,"hud",&pipeline_layout,&hud_shader);
+        let menu_icon_pipeline = crate::texpack::global().and_then(|pack| {
+            let img=pack.menu_icon_atlas()?;
+            let size=wgpu::Extent3d {width:img.width,height:img.height,depth_or_array_layers:1};
+            let max=device.limits().max_texture_dimension_2d;
+            if size.width>max || size.height>max { return None; }
+            let atlas=device.create_texture(&wgpu::TextureDescriptor {
+                label:Some("menu-icones-locais"),size,mip_level_count:1,sample_count:1,
+                dimension:wgpu::TextureDimension::D2,
+                // Os vértices antigos passavam RGB/255 ao mesmo target;
+                // Unorm reproduz esses valores sem conversão sRGB extra.
+                format:wgpu::TextureFormat::Rgba8Unorm,
+                usage:wgpu::TextureUsages::TEXTURE_BINDING|wgpu::TextureUsages::COPY_DST,
+                view_formats:&[],
+            });
+            queue.write_texture(wgpu::ImageCopyTexture {texture:&atlas,mip_level:0,
+                origin:wgpu::Origin3d::ZERO,aspect:wgpu::TextureAspect::All},&img.rgba,
+                wgpu::ImageDataLayout {offset:0,bytes_per_row:Some(img.width*4),rows_per_image:Some(img.height)},size);
+            let view=atlas.create_view(&wgpu::TextureViewDescriptor::default());
+            let binding=device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label:Some("menu-icones-bind-layout"), entries:&[wgpu::BindGroupLayoutEntry {
+                    binding:0,visibility:wgpu::ShaderStages::FRAGMENT,
+                    ty:wgpu::BindingType::Texture { sample_type:wgpu::TextureSampleType::Float {filterable:false},
+                        view_dimension:wgpu::TextureViewDimension::D2,multisampled:false }, count:None,
+                }],
+            });
+            let group=device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label:Some("menu-icones-bind"), layout:&binding, entries:&[wgpu::BindGroupEntry {
+                    binding:0,resource:wgpu::BindingResource::TextureView(&view),
+                }],
+            });
+            let layout=device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label:Some("menu-icones-pipeline-layout"),bind_group_layouts:&[&binding],push_constant_ranges:&[],
+            });
+            let shader=device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label:Some("menu-icones-shader"),source:wgpu::ShaderSource::Wgsl(MENU_ATLAS_SHADER.into()),
+            });
+            let pipeline=make_hud_pipeline(&device,format,"menu-icones",&layout,&shader);
+            crate::hud::enable_gpu_menu_pack(pack);
+            Some((pipeline,group))
         });
 
         // Céu: triângulo fullscreen sem buffer, DEPOIS dos opacos, sem
@@ -1231,6 +1276,7 @@ impl Gfx {
             pipeline,
             transparent_pipeline,
             hud_pipeline,
+            menu_icon_pipeline,
             shadow_pipeline,
             sky_pipeline,
             sky_uniform_buffer,
@@ -1538,6 +1584,7 @@ impl Gfx {
         camera: Vec3,
         hud: &[HudVertex],
         java_hotbar: Option<(f32, usize)>,
+        menu_atlas_active: bool,
         entities: &[GpuVertex],
         sky_uniforms: Option<&SkyUniforms>,
         viewmodel: &[GpuVertex],
@@ -1871,6 +1918,12 @@ impl Gfx {
                 pass.draw(0..*count, 0..1);
             }
             if hud_count > 0 {
+                if menu_atlas_active {
+                    if let Some((pipeline,group))=&self.menu_icon_pipeline {
+                        pass.set_pipeline(pipeline);
+                        pass.set_bind_group(0,group,&[]);
+                    }
+                }
                 pass.set_vertex_buffer(0, self.hud_buffer.slice(..));
                 pass.draw(0..hud_count as u32, 0..1);
             }
@@ -12625,6 +12678,7 @@ impl ApplicationHandler for App {
                             eye,
                             &hud,
                             split_hotbar.then_some((aspect, self.survival.inventory.selected)),
+                            self.screen==ShellScreen::Playing && self.ui_open,
                             &entities,
                             sky_uniforms.as_ref(),
                             &viewmodel_verts,

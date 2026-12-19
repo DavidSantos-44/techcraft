@@ -2253,9 +2253,39 @@ pub struct TexturePack {
     pub(crate) drop_icons: Vec<(crate::item::ItemId, Image)>,
     inventory_cubes: HashMap<&'static str, Image>,
     inventory_models: HashMap<&'static str, inventory_models::InventoryModelSprite>,
+    menu_icon_atlas: Option<Image>,
     compass_hud: Vec<HudSpriteMesh>,
     hud: HudSprites,
     sheets: HashMap<crate::mob_model::EntitySheet, Image>,
+}
+
+// Padding transparente de 1 px evita cruzar células no limite
+// dos triângulos. Dimensões RGBA8 limitadas a 800x1600 (5,12 MB).
+fn pack_menu_icon_atlas(models: &mut HashMap<&'static str,inventory_models::InventoryModelSprite>) -> Option<Image> {
+    const SIZE:usize=48;
+    const PITCH:usize=50;
+    const COLS:usize=16;
+    let mut names: Vec<_>=models.iter().filter_map(|(&name,model)|
+        model.atlas_image.as_ref().filter(|img| img.width==48 && img.height==48
+            && img.rgba.chunks_exact(4).any(|p|p[3]!=0)).map(|_|name)).collect();
+    names.sort_unstable();
+    if names.is_empty() { return None; }
+    names.truncate(COLS*32);
+    let width=names.len().min(COLS)*PITCH;
+    let height=names.len().div_ceil(COLS)*PITCH;
+    let mut rgba=vec![0;width*height*4];
+    for (i,name) in names.into_iter().enumerate() {
+        let (x,y)=((i%COLS)*PITCH+1,(i/COLS)*PITCH+1);
+        let model=models.get_mut(name)?;
+        let src=model.atlas_image.take()?;
+        for row in 0..SIZE {
+            let offset=((row+y)*width+x)*4;
+            rgba[offset..offset+SIZE*4].copy_from_slice(&src.rgba[row*SIZE*4..(row+1)*SIZE*4]);
+        }
+        model.atlas_uv=Some([x as f32,y as f32,(x+SIZE) as f32,(y+SIZE) as f32]);
+    }
+    for model in models.values_mut() { model.atlas_image=None; }
+    Some(Image { width:width as u32,height:height as u32,rgba })
 }
 
 impl TexturePack {
@@ -2275,6 +2305,12 @@ impl TexturePack {
     /// Same local Java model, with a bounded cached mesh for dense catalogs.
     pub fn creative_model_sprite(&self, name: &str) -> Option<&HudSpriteMesh> {
         self.inventory_models.get(name).map(|m| m.dense_grid.as_ref().unwrap_or(&m.inventory))
+    }
+
+    pub fn menu_icon_atlas(&self) -> Option<&Image> { self.menu_icon_atlas.as_ref() }
+    /// UVs em texels. Só a geometria 3D usa o atlas de 48 px.
+    pub fn menu_icon_atlas_uv(&self,name:&str) -> Option<[f32;4]> {
+        self.inventory_models.get(name)?.atlas_uv
     }
 
     /// A mesma fase física já usada no HUD, em sprites nativos para os inventários.
@@ -3006,7 +3042,7 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
         if let Some(image) = build_spec_image(&source, &[path], None, None, None, &mut report.warnings) {
             let inventory = HudSpriteMesh::bake(&image.scaled(16, 16));
             if !inventory.rects.is_empty() {
-                let sprite = inventory_models::InventoryModelSprite { inventory, dense_grid: None };
+                let sprite = inventory_models::InventoryModelSprite { inventory,dense_grid:None,atlas_image:None,atlas_uv:None };
                 if baked.placement.remove(name) {
                     inventory_models.insert(name,sprite);
                 } else {
@@ -3015,6 +3051,7 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
             }
         }
     }
+    let menu_icon_atlas = pack_menu_icon_atlas(&mut inventory_models);
     report.inventory_placement_icons = baked.placement.len();
     report.inventory_models_loaded = inventory_models.len() - report.inventory_placement_icons;
 
@@ -3048,7 +3085,7 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
     report.warnings.dedup();
     report.warnings.truncate(8);
 
-    Ok(TexturePack { report, source_path: path.to_path_buf(), tiles, item_icons, drop_icons, inventory_cubes, inventory_models, compass_hud, hud, sheets })
+    Ok(TexturePack { report, source_path: path.to_path_buf(), tiles, item_icons, drop_icons, inventory_cubes, inventory_models, menu_icon_atlas, compass_hud, hud, sheets })
 }
 
 static GLOBAL: OnceLock<Option<TexturePack>> = OnceLock::new();

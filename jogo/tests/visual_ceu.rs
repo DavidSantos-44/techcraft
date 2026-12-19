@@ -23,6 +23,7 @@ fn todos_os_shaders_validam_no_naga() {
     valida_wgsl("mundo", world_shader());
     valida_wgsl("sombra", SHADOW_SHADER);
     valida_wgsl("hud", HUD_SHADER);
+    valida_wgsl("menu atlas", jogo_voxel::shaders::MENU_ATLAS_SHADER);
     valida_wgsl("ceu", SKY_SHADER);
 }
 

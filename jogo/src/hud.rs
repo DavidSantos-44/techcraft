@@ -2135,6 +2135,34 @@ fn push_baked_hud_sprite(v: &mut Vec<HudVertex>, rect: Rect, sprite: &crate::tex
     }
 }
 
+// Ative somente depois do upload feito pelo renderer real. Exportadores
+// headless e testes que usam outros packs continuam com a malha em cores.
+static GPU_MENU_PACK: std::sync::OnceLock<&'static crate::texpack::TexturePack> = std::sync::OnceLock::new();
+
+#[cfg(feature="render")]
+pub(crate) fn enable_gpu_menu_pack(pack:&'static crate::texpack::TexturePack) {
+    let _ = GPU_MENU_PACK.set(pack);
+}
+
+fn push_menu_atlas_quad(v:&mut Vec<HudVertex>,rect:Rect,uv:[f32;4]) {
+    let [u0,v0,u1,v1]=uv;
+    let a=HudVertex {position:[rect.0,rect.1],color:[u0,v1,0.,-1.]};
+    let b=HudVertex {position:[rect.2,rect.1],color:[u1,v1,0.,-1.]};
+    let c=HudVertex {position:[rect.2,rect.3],color:[u1,v0,0.,-1.]};
+    let d=HudVertex {position:[rect.0,rect.3],color:[u0,v0,0.,-1.]};
+    v.extend([a,b,c,a,c,d]);
+}
+
+fn push_menu_atlas_icon(v:&mut Vec<HudVertex>,rect:Rect,name:Option<&str>,
+    pack:Option<&crate::texpack::TexturePack>) -> bool
+{
+    let Some((pack,name))=pack.zip(name) else {return false;};
+    if !GPU_MENU_PACK.get().is_some_and(|active|std::ptr::eq(*active,pack)) {return false;}
+    let Some(uv)=pack.menu_icon_atlas_uv(name) else {return false;};
+    push_menu_atlas_quad(v,rect,uv);
+    true
+}
+
 fn java_hotbar_sprites() -> Option<(&'static crate::texpack::HudSpriteMesh, &'static crate::texpack::HudSpriteMesh)> {
     let sprites = crate::texpack::hud_sprites()?;
     Some((sprites.hotbar.as_ref()?, sprites.hotbar_selection.as_ref()?))
@@ -3213,6 +3241,7 @@ fn push_menu_item_visual(v: &mut Vec<HudVertex>, rect: Rect, view: SlotView,
     if let Some(mesh) = pack.and_then(|p| compass_inventory_sprite(view,p)) {
         push_baked_hud_sprite(v, rect, mesh);
     } else if !view.name.is_some_and(|name| push_own_icon(v, rect, name)) {
+        if push_menu_atlas_icon(v,rect,view.name,pack) { return; }
         match pack.and_then(|p| view.name.and_then(|name| p.inventory_model_sprite(name))) {
             Some(mesh) => push_baked_hud_sprite(v, rect, mesh),
             None => {
@@ -3757,9 +3786,11 @@ fn compass_inventory_sprite(view: SlotView, pack: &crate::texpack::TexturePack)
 fn push_catalog_item(v: &mut Vec<HudVertex>, rect: Rect, view: SlotView,
     pack: Option<&crate::texpack::TexturePack>)
 {
-    if let Some(model) = pack.and_then(|p| compass_inventory_sprite(view,p)
-        .or_else(|| view.name.and_then(|n| p.creative_model_sprite(n))))
-    {
+    if let Some(model) = pack.and_then(|p| compass_inventory_sprite(view,p)) {
+        push_baked_hud_sprite(v,rect,model);
+    } else if push_menu_atlas_icon(v,rect,view.name,pack) {
+        // A mesma ordem dos vértices mantém ícone, pilha e tooltip.
+    } else if let Some(model) = pack.and_then(|p| view.name.and_then(|n| p.creative_model_sprite(n))) {
         push_baked_hud_sprite(v,rect,model);
     } else if view.name.is_some_and(|name| push_own_icon(v,rect,name)) {
         // Itens exclusivos do TechCraft não têm par na instalação Java.

@@ -123,6 +123,8 @@ fn static_item_tint(source: &Source, images: &mut HashMap<String,Image>, value: 
 pub(super) struct InventoryModelSprite {
     pub(super) inventory: HudSpriteMesh,
     pub(super) dense_grid: Option<HudSpriteMesh>,
+    pub(super) atlas_image: Option<Image>,
+    pub(super) atlas_uv: Option<[f32;4]>,
 }
 
 fn read_model_chain(
@@ -419,7 +421,7 @@ fn raster_image_modulated(quads: &[BakedQuad], [rotation, translation, scale]: [
 
 pub(super) fn finish(image: Image) -> Option<InventoryModelSprite> {
     let inventory = HudSpriteMesh::bake(&image);
-    (!inventory.rects.is_empty()).then_some(InventoryModelSprite { inventory, dense_grid: None })
+    (!inventory.rects.is_empty()).then_some(InventoryModelSprite { inventory, dense_grid: None,atlas_image:None,atlas_uv:None })
 }
 
 fn finish_geometry(quads: &[BakedQuad], transform: [[f32;3];3],
@@ -434,7 +436,8 @@ fn finish_geometry(quads: &[BakedQuad], transform: [[f32;3];3],
     if inventory.rects.len() > 700 {
         if let Some(compact) = bake(24) { inventory = compact; }
     }
-    Some(InventoryModelSprite { inventory, dense_grid })
+    let atlas_image=raster_image_modulated(quads,transform,materials,tint,[48,48],modulation);
+    Some(InventoryModelSprite { inventory,dense_grid,atlas_image,atlas_uv:None })
 }
 
 fn block_transform(block: crate::block::BlockId) -> [[f32;3];3] {
@@ -467,7 +470,9 @@ fn block_state_fallback(
         u16::try_from(i).ok()
     })?;
     let materials = material_names.iter().map(|p| images.get(p)).collect::<Option<Vec<_>>>()?;
-    finish(raster_image(quads,block_transform(block),&materials,tint,16,16)?)
+    let mut sprite=finish(raster_image_modulated(&quads,block_transform(block),&materials,tint,[16,16],None)?)?;
+    sprite.atlas_image=raster_image_modulated(&quads,block_transform(block),&materials,tint,[48,48],None);
+    Some(sprite)
 }
 
 fn placement_fallback(
@@ -511,7 +516,9 @@ fn placement_fallback(
     let materials = used_tiles.iter().map(|id| tiles.get(id).or_else(|| generated.get(id)))
         .collect::<Option<Vec<_>>>()?;
     // PNG parcial: conserve o mesmo orçamento do fallback anterior.
-    finish(raster_image_modulated(&quads,block_transform(block),&materials,None,[16,16],Some(&colors))?)
+    let mut sprite=finish(raster_image_modulated(&quads,block_transform(block),&materials,None,[16,16],Some(&colors))?)?;
+    sprite.atlas_image=raster_image_modulated(&quads,block_transform(block),&materials,None,[48,48],Some(&colors));
+    Some(sprite)
 }
 
 pub(super) struct InventoryBake {
