@@ -71,7 +71,7 @@ Write-Output 'GENERAL_LAUNCHER_OK'
   'Extraia o ZIP em pasta nova e abra somente Jogar-Geral.cmd.',
   'Para trocar de teste: Esc > Salvar e sair para o menu > Jogar. Nao feche o jogo.',
   '',
-  '1. QA Texturas no Mundo: na fileira perto da entrada, compare diamante, trigo, pao e espada de ferro no chao. Aproxime-se para recolher e veja os icones no inventario.',
+  '1. QA Texturas no Mundo: na fileira perto da entrada, compare diamante, trigo, pao, espada de ferro e a caixa de shulker no chao. Aproxime-se para recolher e veja os icones no inventario.',
   '2. QA Texturas no Criativo: pressione E e veja a caixa de shulker e o cranio de esqueleto Wither na grade e no cursor. Compare caixa com casco.',
   'Os outros mundos e testes da primeira previa geral continuam disponiveis no mesmo menu.'
   '',

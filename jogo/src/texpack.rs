@@ -2046,6 +2046,7 @@ const DROP_ITEM_ASSETS: &[(crate::item::ItemId, &str)] = {
         (ITEM_COMPARATOR, "item/comparator"),
         (ITEM_CAMPFIRE, "item/campfire"),
         (ITEM_LANTERN, "item/lantern"),
+        (ITEM_SHULKER_BOX, "entity/shulker/shulker"),
     ]
 };
 
@@ -2972,6 +2973,9 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
     report.items_mapped = ITEM_ICON_SPECS.len() + 2; // baús compostos
     let drop_icons = DROP_ITEM_ASSETS.iter().filter_map(|&(id, path)| {
         let img = source.read_image(&texture_rel(path)).ok()?.first_frame();
+        if id == crate::item::ITEM_SHULKER_BOX && (img.width != img.height || img.width < 64) {
+            return None;
+        }
         img.rgba.chunks_exact(4).any(|px| px[3] >= 128).then_some((id, img))
     }).collect();
 

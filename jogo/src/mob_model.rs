@@ -250,6 +250,41 @@ pub struct MobPart {
     pub roll: f32,
 }
 
+/// Esqueleto da caixa fechada, compartilhado pelo ícone e pelo drop.
+pub(crate) fn closed_shulker_box_parts() -> [MobPart; 2] {
+    let part = |y0, y1, uv, height| MobPart {
+        min: Vec3::new(-0.5, y0, -0.5), max: Vec3::new(0.5, y1, 0.5),
+        tile: 0, front_tile: 0,
+        // A folha tem 64×64, como a do baú; o chamador escolhe o atlas.
+        tex: PartTex::Sheet { sheet: EntitySheet::Chest, uv, size: [16., height, 16.], mirror: false },
+        paint: [255; 3], feature: Feature::None, pivot: Vec3::ZERO,
+        pitch: 0., yaw: 0., roll: 0.,
+    };
+    [part(-0.5, 0., [0., 28.], 8.), part(-0.25, 0.5, [0., 0.], 12.)]
+}
+
+/// Sólido externo da caixa. Remove as faces internas e recorta o
+/// trecho da base coberto pela tampa, sem esticar a textura lateral.
+pub(crate) fn closed_shulker_box_outer_faces() -> impl Iterator<Item = MobFace> {
+    let [base, lid] = closed_shulker_box_parts();
+    let mut faces = part_faces(&base);
+    for face in &mut faces[2..] {
+        for i in 0..4 {
+            let pos = face.corners[i];
+            if pos.y != base.max.y { continue; }
+            let j = face.corners.iter().position(|q| q.x == pos.x && q.z == pos.z && q.y == base.min.y)
+                .expect("cada canto superior tem um inferior");
+            let t = (lid.min.y - base.min.y) / (base.max.y - base.min.y);
+            face.corners[i].y = lid.min.y;
+            face.uvs[i] = std::array::from_fn(|uv| {
+                face.uvs[j][uv] + t * (face.uvs[i][uv] - face.uvs[j][uv])
+            });
+        }
+    }
+    faces.into_iter().skip(1).chain(part_faces(&lid).into_iter().enumerate()
+        .filter_map(|(i, f)| (i != 1).then_some(f)))
+}
+
 const PX: f32 = 1.0 / 16.0;
 
 impl MobPart {

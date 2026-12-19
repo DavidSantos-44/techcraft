@@ -411,7 +411,7 @@ fn drop_exclusivo_reusa_pixels_locais_sem_deslocar_atlas_da_mao() {
         return;
     };
     if verify {
-        assert_eq!(atlas.drop_layers.len(), 12);
+        assert_eq!(atlas.drop_layers.len(), 13);
     }
     let mut out = Vec::new();
     for (id, image) in &pack.drop_icons {
@@ -424,12 +424,27 @@ fn drop_exclusivo_reusa_pixels_locais_sem_deslocar_atlas_da_mao() {
         assert_eq!(&atlas.camadas[i..i+64*64*4], &image.scaled_nearest(64, 64).rgba);
         out.clear();
         push_dropped_item(&mut out, registry.get(*id), &blocks, None, Vec3::ZERO, 0.8, [0.7, 0.1]);
-        assert_eq!(out.len(), 12, "{id:?}");
+        assert_eq!(out.len(), if *id == crate::item::ITEM_SHULKER_BOX { 60 } else { 12 }, "{id:?}");
         assert!(out.iter().all(|v| v.tile == u32::from(layer)));
         out.clear();
         push_dropped_item_bounded(&mut out, registry.get(*id), &blocks, None, Vec3::ZERO,
             0.8, [0.7, 0.1], atlas.uv_debug_camada + 1);
         assert!(!out.is_empty());
         assert!(out.iter().all(|v| v.tile <= atlas.uv_debug_camada));
+    }
+}
+
+
+#[test]
+fn caixa_shulker_fechada_sem_faces_internas_ou_sobrepostas() {
+    use crate::mob_model::closed_shulker_box_outer_faces;
+    let faces = closed_shulker_box_outer_faces().collect::<Vec<_>>();
+    assert_eq!(faces.len(), 10);
+    assert_eq!(faces.iter().filter(|f| f.normal.y.abs() == 1.0).count(), 2);
+    for side in faces.iter().filter(|f| f.normal.y == 0.) {
+        let lo = side.corners.iter().map(|v|v.y).reduce(f32::min).unwrap();
+        let hi = side.corners.iter().map(|v|v.y).reduce(f32::max).unwrap();
+        assert!((lo == -0.5 && hi == -0.25) || (lo == -0.25 && hi == 0.5));
+        assert!(side.uvs.iter().flatten().all(|&coord| (0.0..=1.0).contains(&coord)));
     }
 }

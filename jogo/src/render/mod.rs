@@ -10868,6 +10868,28 @@ fn push_dropped_item_bounded(
     light: [f32; 2],
     drop_layer_limit: u32,
 ) {
+    if item.is_some_and(|def| def.id == crate::item::ITEM_SHULKER_BOX) {
+        if let Some(tile) = crate::viewmodel::sprite_atlas().drop_layers.get(&crate::item::ITEM_SHULKER_BOX)
+            .copied().filter(|tile| u32::from(*tile) < drop_layer_limit)
+        {
+            static FACES: std::sync::OnceLock<Vec<crate::mob_model::MobFace>> = std::sync::OnceLock::new();
+            let faces = FACES.get_or_init(|| crate::mob_model::closed_shulker_box_outer_faces().collect());
+            let (sin, cos) = yaw.sin_cos();
+            let rotate = |v: Vec3| Vec3::new(v.x * cos + v.z * sin, v.y, -v.x * sin + v.z * cos);
+            for face in faces {
+                let n = rotate(face.normal);
+                for i in [0usize, 1, 2, 0, 2, 3] {
+                    let p = center + rotate(face.corners[i] * 0.28);
+                    out.push(GpuVertex {
+                        position: [p.x, p.y, p.z], normal: [n.x, n.y, n.z],
+                        color: [face.shade, face.shade, face.shade, 1.], uv: face.uvs[i],
+                        tile: u32::from(tile), light,
+                    });
+                }
+            }
+            return;
+        }
+    }
     let flat_tile = item.and_then(|def| match def.id {
         crate::item::ITEM_WOODEN_DOOR => Some(crate::texture::TILE_OAK_DOOR_DROP),
         // Modelos de item planos; não usar geometria posicionada,

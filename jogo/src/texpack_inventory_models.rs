@@ -245,19 +245,8 @@ fn special_item(source: &Source, id: &str, images: &mut HashMap<String, Image>)
             };
             ("entity/skeleton/wither_skeleton", vec![head], [30.,45.,0.], 1., -3./16.)
         }
-        "shulker_box" => {
-            // Renderer especial da caixa fechada (não o sprite do casco).
-            // A tampa sobrepõe a base fechada; as UVs usam a folha integral.
-            let part = |bottom, top, uv, height| MobPart {
-                min:Vec3::new(-0.5,bottom,-0.5), max:Vec3::new(0.5,top,0.5),
-                tile:0, front_tile:0,
-                tex:PartTex::Sheet { sheet:EntitySheet::Chest, uv, size:[16.,height,16.], mirror:false },
-                paint:[255;3], feature:Feature::None, pivot:Vec3::ZERO,
-                pitch:0.,yaw:0.,roll:0.,
-            };
-            ("entity/shulker/shulker", vec![part(-0.5,0.,[0.,28.],8.),
-                part(-0.25,0.5,[0.,0.],12.)], [30.,45.,0.], 0.625, 0.)
-        }
+        "shulker_box" => ("entity/shulker/shulker",
+            mob_model::closed_shulker_box_parts().to_vec(), [30.,45.,0.], 0.625, 0.),
         "shield" => {
             // This sheet has the same 64 x 64 UV space as the chest.
             let bx = |min, max, uv, size| MobPart {
