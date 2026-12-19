@@ -1,8 +1,8 @@
 //! Caminho discreto seguido de replay com Player::update. Não aciona
 //! câmera, render, ataques, mob ou periférico; usa a física real a 40 Hz.
-use jogo_voxel::math::{Aabb, IVec3, Vec3};
-use jogo_voxel::physics::{PLAYER_HALF_WIDTH, PLAYER_HEIGHT};
-use jogo_voxel::world::World;
+use crate::math::{Aabb, IVec3, Vec3};
+use crate::physics::{PLAYER_HALF_WIDTH, PLAYER_HEIGHT};
+use crate::world::World;
 use std::collections::{HashMap, VecDeque};
 
 type Pos = [i32; 3]; // pontos em quarto de bloco
@@ -108,7 +108,7 @@ pub fn walk(world: &World, entry: IVec3, target: IVec3) -> Option<Vec<Vec3>> {
 }
 
 pub fn replay(world: &World, start: IVec3, path: &[Vec3]) -> Result<usize, String> {
-    let mut p = jogo_voxel::physics::Player::new(Vec3::new(
+    let mut p = crate::physics::Player::new(Vec3::new(
         start.x as f32 + 0.5,
         start.y as f32,
         start.z as f32 + 0.5,

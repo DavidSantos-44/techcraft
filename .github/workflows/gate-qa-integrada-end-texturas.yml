@@ -1,0 +1,49 @@
+name: "TechCraft: QA integrado do End e das texturas"
+on:
+  push:
+    branches: ['dot/qa-integrada-end-texturas']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  integrado:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Testar biblioteca, modelos e texturas com a função de QA do End
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio,qa-end-native --lib --test pacote_texturas --test modelos_bloco --test criativo_mouse_voo --example dot_qa_quatro_texturas
+      - name: Validar as 24 rotas pelo cenário sintético
+        shell: pwsh
+        run: |
+          $fixture = Join-Path $env:RUNNER_TEMP 'navio-integrado-sintetico.jar'
+          python ./jogo/qa/visual-b/cria-catalogo-navio-sintetico.py $fixture
+          if ($LASTEXITCODE -ne 0) { throw 'Falhou o catálogo sintético.' }
+          $initial = (Get-FileHash -LiteralPath $fixture).Hash
+          $out = @(cargo +stable run --locked --manifest-path jogo/Cargo.toml --example dot_verifica_navio_normal -- $fixture 81 24)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'END_PLAN_SUMMARY verificados=24 amostra=24' -or -not ($out -cmatch '^END_NATIVE_SAVE_OK seed=')) {
+            throw 'Rota ou reabertura não comprovada.'
+          }
+          if ((Get-FileHash -LiteralPath $fixture).Hash -cne $initial) { throw 'Fixture modificada.' }
+      - name: Criar e reabrir mundo pelo App sem alterar mundo legado
+        shell: pwsh
+        run: |
+          $env:TECHCRAFT_TEST_END_FIXTURE = Join-Path $env:RUNNER_TEMP 'navio-integrado-sintetico.jar'
+          $out = @(cargo +stable test --locked --manifest-path jogo/Cargo.toml --features render,audio,qa-end-native --lib criacao_nativa_no_menu_preserva_elitro_e_isola_legado -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'END_NATIVE_MENU_OK seed=81') { throw 'Fluxo do App não comprovado.' }

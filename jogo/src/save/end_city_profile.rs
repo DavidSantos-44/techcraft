@@ -1,9 +1,8 @@
-//! Caminho opt-in de persistência para mundos descartáveis da cidade.
-//! O save normal rejeita v35 até a integração do plano com a sessão
-//! do jogo. Nenhuma migração automática abre ou altera saves antigos.
+//! Persistência da cidade do End em envelopes distintos para QA e
+//! mundos novos verificados. Não migra nem adota saves legados.
 
 use super::{crc32, game_from_bytes, save_version_of, Dimension, SaveError, SaveGame, MAGIC};
-use crate::end_city_scene::{CityPlanError, EndCityWorkerPlan};
+use crate::end_city_scene::{ship_progression::VerifiedShipPlan, CityPlanError, EndCityWorkerPlan};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -32,6 +31,8 @@ pub fn is_qa_city_save(path: &Path, root: &Path) -> bool {
 }
 
 const VERSION: u32 = 35;
+/// Envelope nativo; a sessão normal só poderá aceitar este marcador.
+pub const NATIVE_VERSION: u32 = 45;
 const HEADER_SIZE: usize = 12;
 const CRC_SIZE: usize = 4;
 const MIN_PLAN_SIZE: usize = 20;
@@ -50,7 +51,7 @@ impl std::fmt::Display for CityProfileError {
         match self {
             Self::Save(error) => write!(f, "{error}"),
             Self::Plan(error) => write!(f, "plano da cidade inválido: {error:?}"),
-            Self::ProfileChanged => write!(f, "o mundo não pertence à sessão de teste da cidade"),
+            Self::ProfileChanged => write!(f, "o mundo não pertence a esta sessão da cidade"),
         }
     }
 }
@@ -80,6 +81,7 @@ pub struct CityProfile {
     base_seed: u64,
     plan: Arc<EndCityWorkerPlan>,
     encoded_plan: Box<[u8]>,
+    version: u32,
 }
 
 impl CityProfile {
@@ -118,23 +120,72 @@ impl CityProfile {
             base_seed,
             plan: Arc::new(plan),
             encoded_plan,
+            version: VERSION,
         })
     }
 
+    /// A pasta do mundo já foi reservada pelo menu. Instala o arquivo
+    /// completo sem substituir um destino que já exista, nem na corrida.
+    pub fn initialize_native(
+        dir: &Path,
+        initial_save: &[u8],
+        proof: VerifiedShipPlan,
+    ) -> Result<Self> {
+        let game = game_from_bytes(initial_save)?;
+        let plan = proof.into_plan();
+        let base_seed = game.base_seed;
+        if game.dimension != Dimension::Overworld || !game.others.is_empty() {
+            return Err(CityProfileError::ProfileChanged);
+        }
+        if !plan.matches_seed(Dimension::Final.seed_for(base_seed)) {
+            return Err(CityPlanError::WrongSeed.into());
+        }
+        let encoded_plan = plan.to_persisted_bytes()?.into_boxed_slice();
+        let valid = fs::symlink_metadata(dir)?.file_type().is_dir();
+        if !valid {
+            return Err(CityProfileError::ProfileChanged);
+        }
+        let dir = dir.canonicalize()?;
+        let path = dir.join(SAVE_NAME);
+        let temp = dir.join(TEMP_NAME);
+        let mut file = OpenOptions::new().write(true).create_new(true).open(&temp)?;
+        let bytes = envelope_for(NATIVE_VERSION, initial_save, &encoded_plan);
+        let written = file.write_all(&bytes).and_then(|_| file.sync_all());
+        drop(file);
+        // Um rename pode substituir o arquivo existente. hard_link só
+        // publica o save se o destino continuar livre.
+        let installed = written.and_then(|_| fs::hard_link(&temp, &path));
+        let _ = fs::remove_file(&temp);
+        installed?;
+        Ok(Self { dir, base_seed, plan: Arc::new(plan), encoded_plan, version: NATIVE_VERSION })
+    }
+
     pub fn open(dir: &Path) -> Result<(Self, SaveGame)> {
+        Self::open_version(dir, VERSION)
+    }
+
+    pub fn open_native(dir: &Path) -> Result<(Self, SaveGame)> {
+        Self::open_version(dir, NATIVE_VERSION)
+    }
+
+    fn open_version(dir: &Path, version: u32) -> Result<(Self, SaveGame)> {
         let bytes = fs::read(dir.join(SAVE_NAME))?;
-        let (inner, plan_bytes) = split(&bytes)?;
+        let (inner, plan_bytes) = split_for(version, &bytes)?;
         let mut game = game_from_bytes(inner)?;
         let base_seed = game.base_seed;
         let plan = EndCityWorkerPlan::from_persisted_bytes(
             plan_bytes,
             Dimension::Final.seed_for(base_seed),
         )?;
+        if version == NATIVE_VERSION && !plan.ship_rewards_only() {
+            return Err(CityProfileError::ProfileChanged);
+        }
         let session = Self {
             dir: dir.to_owned(),
             base_seed,
             plan: Arc::new(plan),
             encoded_plan: plan_bytes.into(),
+            version,
         };
         if game.world.dimension == Dimension::Final {
             session.bind_end_world(&mut game.world)?;
@@ -190,6 +241,9 @@ impl CityProfile {
         })
     }
 
+    #[cfg(feature = "qa-end-native")]
+    pub fn is_native(&self) -> bool { self.version == NATIVE_VERSION }
+
     pub fn plan(&self) -> Arc<EndCityWorkerPlan> {
         Arc::clone(&self.plan)
     }
@@ -205,13 +259,13 @@ impl CityProfile {
         let mut file = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
         let result = (|| {
             let old = fs::read(&path)?;
-            let (old_inner, old_plan) = split(&old)?;
+            let (old_inner, old_plan) = split_for(self.version, &old)?;
             if old_plan != self.encoded_plan.as_ref()
                 || game_from_bytes(old_inner)?.base_seed != self.base_seed
             {
                 return Err(CityProfileError::ProfileChanged);
             }
-            let bytes = envelope(inner, &self.encoded_plan);
+            let bytes = envelope_for(self.version, inner, &self.encoded_plan);
             file.write_all(&bytes)?;
             file.sync_all()?;
             Ok(())
@@ -226,9 +280,13 @@ impl CityProfile {
 }
 
 fn envelope(inner: &[u8], plan: &[u8]) -> Vec<u8> {
+    envelope_for(VERSION, inner, plan)
+}
+
+fn envelope_for(version: u32, inner: &[u8], plan: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(HEADER_SIZE + inner.len() + plan.len() + CRC_SIZE);
     out.extend_from_slice(MAGIC);
-    out.extend(VERSION.to_le_bytes());
+    out.extend(version.to_le_bytes());
     out.extend((plan.len() as u32).to_le_bytes());
     out.extend(plan);
     out.extend(inner);
@@ -236,10 +294,15 @@ fn envelope(inner: &[u8], plan: &[u8]) -> Vec<u8> {
     out
 }
 
+#[cfg(test)]
 fn split(bytes: &[u8]) -> std::result::Result<(&[u8], &[u8]), SaveError> {
+    split_for(VERSION, bytes)
+}
+
+fn split_for(version: u32, bytes: &[u8]) -> std::result::Result<(&[u8], &[u8]), SaveError> {
     match save_version_of(bytes) {
         None => return Err(SaveError::BadMagic),
-        Some(VERSION) => {}
+        Some(actual) if actual == version => {}
         Some(other) => return Err(SaveError::UnsupportedVersion(other)),
     }
     let end = bytes
