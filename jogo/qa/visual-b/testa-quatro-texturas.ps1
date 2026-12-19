@@ -11,7 +11,7 @@ function Mock-Jar([string]$name, [bool]$good) {
         foreach ($tile in @('stone','dirt','grass_block_top','grass_block_side','sand','gravel','oak_log','oak_leaves','water_still')) {
             [void]$z.CreateEntry("assets/minecraft/textures/block/$tile.png")
         }
-        foreach ($resource in @('gui/container/inventory','block/oak_log_top','block/dark_oak_log','block/dark_oak_log_top','block/pumpkin_top','block/smooth_stone','block/smooth_stone_slab_side','block/furnace_front','block/furnace_side','block/smoker_front','block/smoker_side','block/smoker_bottom')) {
+        foreach ($resource in @('gui/container/inventory','block/oak_log_top','block/dark_oak_log','block/dark_oak_log_top','block/pumpkin_top','block/smooth_stone','block/smooth_stone_slab_side','block/furnace_front','block/furnace_side','block/smoker_front','block/smoker_side','block/smoker_bottom','block/furnace_front_on','block/smoker_front_on','item/oak_door')) {
             $entry = $z.CreateEntry("assets/minecraft/textures/$resource.png")
             $stream = $entry.Open()
             try {

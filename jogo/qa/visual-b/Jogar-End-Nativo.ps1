@@ -78,7 +78,10 @@ function Resolve-Java {
 }
 
 try {
-    $exe = Join-Path $PSScriptRoot 'TechCraft-End-Nativo.exe'
+    $exe = Join-Path $PSScriptRoot 'TechCraft-Visual-B.exe'
+    if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
+        $exe = Join-Path $PSScriptRoot 'TechCraft-End-Nativo.exe'
+    }
     $seedTool = Join-Path $PSScriptRoot 'Verificar-Navio.exe'
     $qa = Join-Path $PSScriptRoot 'qa-end-nativo'
     foreach ($path in @($exe,$seedTool,(Join-Path $qa 'atualizador.txt'))) {

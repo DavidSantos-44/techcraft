@@ -12,7 +12,7 @@ function Compatible([string]$Path) {
                                  'sand','gravel','oak_log','oak_leaves','water_still')) {
                 if ($null -eq $archive.GetEntry("assets/minecraft/textures/block/$name.png")) { return }
             }
-            foreach ($name in @('gui/container/inventory','block/oak_log_top','block/dark_oak_log','block/dark_oak_log_top','block/pumpkin_top','block/smooth_stone','block/smooth_stone_slab_side','block/furnace_front','block/furnace_side','block/smoker_front','block/smoker_side','block/smoker_bottom')) {
+            foreach ($name in @('gui/container/inventory','block/oak_log_top','block/dark_oak_log','block/dark_oak_log_top','block/pumpkin_top','block/smooth_stone','block/smooth_stone_slab_side','block/furnace_front','block/furnace_side','block/smoker_front','block/smoker_side','block/smoker_bottom','block/furnace_front_on','block/smoker_front_on','item/oak_door')) {
                     $entry = $archive.GetEntry("assets/minecraft/textures/$name.png")
                     if ($null -eq $entry -or $entry.Length -lt 8) { return }
                     $png = $entry.Open()
@@ -91,9 +91,18 @@ try {
     $java = if ($env:TECHCRAFT_JAVA_REF) { Compatible $env:TECHCRAFT_JAVA_REF } else { Resolve-Java }
     if (-not $java -and $env:TECHCRAFT_JAVA_REF -and -not $CheckOnly) { $java = Resolve-Java }
     if (-not $java) { throw 'Nenhum Minecraft Java local com as texturas desta bancada. Nenhum mundo foi aberto.' }
+    $paths = @($PSScriptRoot, (Join-Path $PSScriptRoot 'mundos'))
     foreach ($name in @('qa-texturas-no-mundo','qa-texturas-no-criativo')) {
+        $paths += Join-Path $PSScriptRoot "mundos/$name"
         $save = Join-Path $PSScriptRoot "mundos/$name/mundo.dvxl"
         if (-not (Test-Path -LiteralPath $save -PathType Leaf)) { throw 'Extraia o pacote inteiro: mundo da bancada ausente.' }
+        $paths += $save
+    }
+    foreach ($path in $paths) {
+        $item = Get-Item -LiteralPath $path -Force
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw 'A bancada nao aceita atalhos para outros mundos.'
+        }
     }
     if ($CheckOnly) { exit 0 }
     $env:TECHCRAFT_JAVA_REF = $java
@@ -101,6 +110,8 @@ try {
     $env:TECHCRAFT_QA_TERRENO = $null
     $env:TECHCRAFT_QA_CIDADE_STREAMING_ROOT = $null
     $env:TECHCRAFT_QA_PHANTOM_ROOT = $null
+    $env:TECHCRAFT_QA_END_NATIVO_ROOT = $null
+    $env:TECHCRAFT_QA_SHULKER_ROOT = $null
     $env:TECHCRAFT_UPDATE_URL = 'off'
     $env:TECHCRAFT_QA_ICONES = '1'
     $game = Start-Process -FilePath (Join-Path $PSScriptRoot 'TechCraft-Visual-B.exe') -WorkingDirectory $PSScriptRoot -Wait -PassThru
