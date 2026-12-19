@@ -410,6 +410,26 @@ pub fn plan_java_group(
     })
 }
 
+/// Prepara todos os voos no ponto comum do sorteio vanilla. A fase
+/// visual de cada mob vem do chamador; preparar não instala entidades.
+pub fn materialize_java_flock(
+    world: &World,
+    group: JavaSpawnGroup<Flight>,
+    mut flight_seed: impl FnMut(u32) -> u64,
+) -> Option<Vec<Flight>> {
+    if !(1..=4).contains(&group.count) {
+        return None;
+    }
+    let mut flights = Vec::with_capacity(group.count as usize);
+    // Revalida o espaço antes de sortear fases; o chunk pode ter sido
+    // descartado ou alterado desde que a tentativa escolheu o ponto.
+    Flight::new(world, group.accepted.center, 0)?;
+    for index in 0..group.count {
+        flights.push(Flight::new(world, group.accepted.center, flight_seed(index))?);
+    }
+    Some(flights)
+}
+
 /// Liga o agendamento ao filtro físico sem criar entidade nem ler o relógio
 /// real. O oráculo de cadência/sorteio ainda é responsabilidade do chamador.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -800,6 +820,44 @@ mod tests {
         assert_eq!(plan_flight(&world), None);
         assert_eq!(world.get_block(point.block_pos()), WATER);
         assert_eq!(world.chunk_count(), 1);
+    }
+
+    #[test]
+    fn bando_materializa_a_quantidade_exata_sem_ocupar_o_mundo() {
+        use crate::block::{AIR, STONE};
+        use crate::chunk::Chunk;
+        use crate::dimension::Dimension;
+        use crate::geography::SEA_LEVEL;
+        let mut world = World::new(7);
+        let chunk = ChunkPos::new(-1, 0);
+        world.insert_chunk(Chunk::new(chunk));
+        let center = Vec3::new(-6.5, (SEA_LEVEL + 26) as f32 + 0.5, 7.5);
+        let accepted = Flight::new(&world, center, 0).unwrap();
+        for count in 1..=4 {
+            let mut seeds = Vec::new();
+            let flock = materialize_java_flock(&world, JavaSpawnGroup { accepted, count }, |i| {
+                seeds.push(i);
+                u64::from(i) * 256
+            }).unwrap();
+            assert_eq!(seeds, (0..count).collect::<Vec<_>>());
+            assert_eq!(flock.len(), count as usize);
+            assert!(flock.iter().all(|flight| flight.center == center));
+            for (i, flight) in flock.iter().enumerate() {
+                assert!(!flock[..i].contains(flight), "cada membro recebe a própria fase");
+            }
+        }
+        for count in [0, 5, u32::MAX] {
+            assert!(materialize_java_flock(&world, JavaSpawnGroup { accepted, count },
+                |_| panic!("grupo inválido não sorteia fase")).is_none());
+        }
+        assert_eq!(world.get_block(center.block_pos()), AIR);
+        let group = JavaSpawnGroup { accepted, count: 4 };
+        let no_draw = |_| panic!("posição inválida não sorteia fase");
+        world.set_block(center.block_pos(), STONE);
+        assert!(materialize_java_flock(&world, group, no_draw).is_none());
+        assert!(materialize_java_flock(&World::new_dimension(7, Dimension::Infernal), group, no_draw).is_none());
+        world.remove_chunk(chunk).unwrap();
+        assert!(materialize_java_flock(&world, group, no_draw).is_none());
     }
 
     #[test]
