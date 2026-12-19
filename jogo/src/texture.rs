@@ -436,7 +436,9 @@ pub const TILE_ENDER_CHEST_SHEET: u16 = TILE_WATER_FLOW_BASE + WATER_ANIM_FRAMES
 pub const TILE_SMOOTH_STONE_SLAB_SIDE: u16 = TILE_ENDER_CHEST_SHEET + 1;
 pub const TILE_SMOKER_FRONT: u16 = TILE_SMOOTH_STONE_SLAB_SIDE + 1;
 pub const TILE_SMOKER_BOTTOM: u16 = TILE_SMOKER_FRONT + 1;
-pub const ATLAS_LAYERS: u32 = TILE_SMOKER_BOTTOM as u32 + 1;
+/// Sprite do item que cai, separado dos dois materiais da porta no mundo.
+pub const TILE_OAK_DOOR_DROP: u16 = TILE_SMOKER_BOTTOM + 1;
+pub const ATLAS_LAYERS: u32 = TILE_OAK_DOOR_DROP as u32 + 1;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -4339,6 +4341,22 @@ pub fn generate_atlas() -> Vec<u8> {
     for tile in [TILE_SMOKER_SIDE, TILE_SMOKER_TOP] {
         let begin = usize::from(tile) * tile_bytes;
         out.extend_from_within(begin..begin + tile_bytes);
+    }
+    // Sem Java local: caixa transparente com a silhueta de meia
+    // largura, feita das duas metades da porta procedural já carregadas.
+    let size = TILE_SIZE as usize;
+    for y in 0..size {
+        let tile = if y < size / 2 { TILE_DOOR_UPPER } else { TILE_DOOR_LOWER };
+        let src_y = (y % (size / 2)) * 2;
+        for x in 0..size {
+            if (size / 4..3 * size / 4).contains(&x) {
+                let src_x = (x - size / 4) * 2;
+                let start = usize::from(tile) * tile_bytes + (src_y * size + src_x) * 4;
+                out.extend_from_within(start..start + 4);
+            } else {
+                out.extend_from_slice(&[0; 4]);
+            }
+        }
     }
     debug_assert_eq!(out.len(), (ATLAS_LAYERS * TILE_SIZE * TILE_SIZE * 4) as usize);
     out

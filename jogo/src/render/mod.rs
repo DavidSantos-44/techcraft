@@ -10730,6 +10730,10 @@ fn push_dropped_item(
     yaw: f32,
     light: [f32; 2],
 ) {
+    if item.is_some_and(|def| def.id == crate::item::ITEM_WOODEN_DOOR) {
+        push_flat_drop(out, center, yaw, crate::texture::TILE_OAK_DOOR_DROP, light);
+        return;
+    }
     let tile = item.map_or(0, |def| def.tile);
     let min = Vec3::new(-0.14, -0.14, -0.14);
     let max = Vec3::new(0.14, 0.14, 0.14);
@@ -10804,6 +10808,29 @@ fn push_dropped_item(
         }
     }
     push_box(out, center, min, max, yaw, tile, tile, [1.;3], light);
+}
+
+/// Plano de dois lados no mesmo passe recortado dos drops. Rotação
+/// e animação são idênticas às dos drops de bloco.
+fn push_flat_drop(out: &mut Vec<GpuVertex>, center: Vec3, yaw: f32, tile: u16, light: [f32; 2]) {
+    let (sin, cos) = yaw.sin_cos();
+    let side = Vec3::new(cos * 0.14, 0., -sin * 0.14);
+    let up = Vec3::new(0., 0.14, 0.);
+    let corners = [center - side - up, center + side - up, center + side + up, center - side + up];
+    let uv = [[0.,1.],[1.,1.],[1.,0.],[0.,0.]];
+    for (sign, order) in [(1.,[0,1,2,0,2,3]),(-1.,[0,2,1,0,3,2])] {
+        for i in order {
+            let p = corners[i];
+            out.push(GpuVertex {
+                position: [p.x, p.y, p.z],
+                normal: [sin * sign, 0., cos * sign],
+                color: [0.85,0.85,0.85,1.],
+                uv: uv[i],
+                tile: u32::from(tile),
+                light,
+            });
+        }
+    }
 }
 
 #[cfg(test)]

@@ -192,3 +192,27 @@ fn escada_dropada_retem_modelo_local_com_mais_de_seis_faces() {
         assert_eq!(v.uv, uv);
     }
 }
+
+#[test]
+fn drop_da_porta_usa_sprite_nos_dois_lados_nao_meia_porta_em_caixa() {
+    use crate::{item::ITEM_WOODEN_DOOR,texture::TILE_OAK_DOOR_DROP};
+    let items = crate::item::ItemRegistry::new();
+    let blocks = crate::block::BlockRegistry::new();
+    let mut out = Vec::new();
+    let at = Vec3::new(3., 2., 1.);
+    push_dropped_item(&mut out, items.get(ITEM_WOODEN_DOOR), &blocks, None,
+        at, std::f32::consts::FRAC_PI_2, [0.8, 0.3]);
+    assert_eq!(out.len(), 12);
+    for (i, face) in out.chunks_exact(6).enumerate() {
+        let normal = if i == 0 { 1. } else { -1. };
+        assert!(face.iter().all(|v| (v.position[0] - at.x).abs() < 1e-6
+            && v.tile == u32::from(TILE_OAK_DOOR_DROP) && v.light == [0.8,0.3]
+            && v.normal[0] == normal));
+        let uv = [[0.,1.],[1.,1.],[1.,0.],[0.,0.]];
+        assert!(uv.iter().all(|wanted| face.iter().any(|v| v.uv == *wanted)));
+        let a = face[0].position;
+        let b = face[1].position;
+        let c = face[2].position;
+        assert!(((b[1]-a[1])*(c[2]-a[2])-(b[2]-a[2])*(c[1]-a[1])) * normal > 0.);
+    }
+}

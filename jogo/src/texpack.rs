@@ -1616,6 +1616,7 @@ const EXTRA_EXACT_TILES: &[(u16, &str)] = &[
     (tex::TILE_SMOOTH_STONE_SLAB_SIDE, "block/smooth_stone_slab_side"),
     (tex::TILE_SMOKER_FRONT, "block/smoker_front"),
     (tex::TILE_SMOKER_BOTTOM, "block/smoker_bottom"),
+    (tex::TILE_OAK_DOOR_DROP, "item/oak_door"),
     (tex::TILE_COD_BUCKET, "item/cod_bucket"),
     (tex::TILE_DARK_OAK_LOG_TOP, "block/dark_oak_log_top"),
     (tex::TILE_PUMPKIN_SIDE, "block/pumpkin_side"),
