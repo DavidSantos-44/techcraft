@@ -1,7 +1,7 @@
 name: "TechCraft: QA integrado de texturas, aquiferos e End"
 on:
   push:
-    branches: ['dot/qa-aquifero-end', 'dot/qa-rodada-texturas-end', 'dot/qa-rodada-phantom-end']
+    branches: ['dot/qa-aquifero-end', 'dot/qa-rodada-texturas-end', 'dot/qa-rodada-phantom-end', 'dot/aquifero-limite-queda']
 permissions:
   contents: read
 env:
@@ -25,6 +25,15 @@ jobs:
       - name: Testar biblioteca, modelos e texturas com a função de QA do End
         working-directory: jogo
         run: cargo +stable test --locked --features render,audio,qa-end-native --lib --test dot_aquiferos_profundos --test dot_reflexo_aquifero --test pacote_texturas --test modelos_bloco --test criativo_mouse_voo --example dot_qa_quatro_texturas --example dot_qa_queda_aquifero --example dot_qa_phantom
+      - name: Comparar ativação do paredão natural em mundo de memória
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable run --locked --manifest-path jogo/Cargo.toml --example dot_qa_queda_aquifero -- --replay-spill)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or @($out -cmatch '^AQUIFERO_ESPERA modo=').Count -ne 3) {
+            throw 'A comparação do aquífero não completou os três controles.'
+          }
       - name: Validar as 24 rotas pelo cenário sintético
         shell: pwsh
         run: |
