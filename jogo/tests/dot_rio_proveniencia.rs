@@ -206,7 +206,9 @@ fn mesma_seed_mesmos_blocos_dois_historicos_save_e_backup_distintos() {
     assert_eq!(save_version_of(&v21), Some(21));
     assert!(a.set_cod_records(old.cod_records()));
     save_game(&a, &player, &HashMap::new(), &path).unwrap();
-    assert_eq!(save_version_of(&fs::read(&path).unwrap()), Some(22));
+    // O chunk gerado também inclui proveniência de borda de aquífero.
+    let river_snapshot_version = jogo_voxel::save::SAVE_VERSION_AQUIFER_PERIMETER;
+    assert_eq!(save_version_of(&fs::read(&path).unwrap()), Some(river_snapshot_version));
     assert_eq!(fs::read(version_backup_path(&path, 21)).unwrap(), v21);
     let recovered = load_game(&path).unwrap();
     assert_eq!(recovered.world.cod_records(), old.cod_records());
@@ -218,14 +220,14 @@ fn mesma_seed_mesmos_blocos_dois_historicos_save_e_backup_distintos() {
             .river_surface_current(x, y, z),
         d as u8
     );
-    let stable22 = fs::read(&path).unwrap();
+    let river_snapshot = fs::read(&path).unwrap();
     save_game(&a, &player, &HashMap::new(), &path).unwrap();
-    assert_eq!(fs::read(&path).unwrap(), stable22);
-    assert!(!version_backup_path(&path, 22).exists());
+    assert_eq!(fs::read(&path).unwrap(), river_snapshot);
+    assert!(!version_backup_path(&path, river_snapshot_version).exists());
     save_game(&old, &player, &HashMap::new(), &path).unwrap();
-    assert_eq!(fs::read(version_backup_path(&path, 22)).unwrap(), stable22);
+    assert_eq!(fs::read(version_backup_path(&path, river_snapshot_version)).unwrap(), river_snapshot);
     assert_eq!(fs::read(&path).unwrap(), v21);
-    fs::remove_file(version_backup_path(&path, 22)).unwrap();
+    fs::remove_file(version_backup_path(&path, river_snapshot_version)).unwrap();
     fs::remove_file(version_backup_path(&path, 21)).unwrap();
     fs::remove_file(path).unwrap();
 }
