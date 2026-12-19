@@ -305,3 +305,45 @@ fn portao_dropado_preserva_postes_travessas_e_uv_sem_pacote() {
     }
     assert_eq!(out.capacity(), 48 * 6);
 }
+
+#[test]
+fn cerca_e_muro_dropados_leem_modelo_do_item_em_vez_do_blockstate() {
+    use crate::{block::{COBBLESTONE_WALL, OAK_FENCE}, item::{ITEM_COBBLESTONE_WALL, ITEM_OAK_FENCE}};
+    let items = ItemRegistry::new();
+    let blocks = crate::block::BlockRegistry::new();
+    let mut models = std::collections::HashMap::new();
+    let json = |value: &str| parse_json(value.as_bytes()).unwrap();
+    models.insert("block/item_fixture".into(), json(r##"{
+       "elements":[
+         {"from":[1,0,6],"to":[15,3,10],"faces":{"south":{"texture":"#face","uv":[1,13,15,16]}}},
+         {"from":[6,0,6],"to":[10,16,10],"faces":{"south":{"texture":"#face","uv":[6,0,10,16]}}}
+       ]
+    }"##));
+    models.insert("item/oak_fence".into(), json(r#"{"parent":"minecraft:block/item_fixture",
+        "textures":{"face":"minecraft:block/oak_planks"}}"#));
+    models.insert("item/cobblestone_wall".into(), json(r#"{"parent":"minecraft:block/item_fixture",
+        "textures":{"face":"minecraft:block/cobblestone"}}"#));
+    let baked = bake_models(&Default::default(), &models, blocks.len());
+    for (item, block, expected_tile) in [
+        (ITEM_OAK_FENCE, OAK_FENCE, crate::texture::TILE_PLANKS),
+        (ITEM_COBBLESTONE_WALL, COBBLESTONE_WALL, crate::texture::TILE_COBBLESTONE),
+    ] {
+        assert!(baked.quads(block).is_none(), "fixture não tem blockstate");
+        let asset = baked.connector_drop(block).unwrap();
+        let mut vertices = Vec::new();
+        push_dropped_item(&mut vertices,items.get(item),&blocks,Some(&baked),
+            Vec3::ZERO,0.,[0.7,0.2]);
+        assert_eq!(vertices.len(),12);
+        for (vertex, (quad, index)) in vertices.iter().zip(
+            asset.iter().flat_map(|q| [0usize,1,2,0,2,3].map(|i| (q,i)))
+        ) {
+            assert_eq!(vertex.tile, u32::from(expected_tile));
+            assert_eq!(vertex.uv, quad.uv[index]);
+            assert_eq!(vertex.position, quad.corners[index].map(|x| (x - 0.5)*0.28));
+        }
+        vertices.clear();
+        push_dropped_item(&mut vertices,items.get(item),&blocks,None,Vec3::ZERO,0.,[0.7,0.2]);
+        assert!(!vertices.is_empty());
+        assert!(vertices.iter().all(|vertex| vertex.position[0].abs() < 0.14));
+    }
+}

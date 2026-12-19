@@ -127,6 +127,8 @@ impl RailShapes {
 pub struct ModelBake {
     /// Quads por `BlockId` (índice = id); `None` = fallback próprio.
     by_block: Vec<Option<Vec<BakedQuad>>>,
+    // Geometria sem vizinhos dos itens, independente do blockstate.
+    connector_drops: [Vec<BakedQuad>; 2],
     /// Braços do fio, se o modelo do fio converteu.
     pub wire_arms: Option<WireArms>,
     /// Braços de cerca/muro, se os modelos laterais converteram.
@@ -157,6 +159,16 @@ impl ModelBake {
         self.by_block
             .get(id.0 as usize)
             .and_then(|entry| entry.as_deref())
+    }
+
+    pub fn connector_drop(&self, id: BlockId) -> Option<&[BakedQuad]> {
+        let index = match id {
+            OAK_FENCE => 0,
+            COBBLESTONE_WALL => 1,
+            _ => return None,
+        };
+        let quads = &self.connector_drops[index];
+        (!quads.is_empty()).then_some(quads.as_slice())
     }
 
     pub fn has_model(&self, id: BlockId) -> bool {
@@ -1156,6 +1168,11 @@ pub fn needed_blockstates() -> Vec<&'static str> {
     names
 }
 
+/// Modelos dedicados dos dois itens no Java 1.21.1. O bloco colocado
+/// carrega multipart por vizinho e não substitui estes modelos.
+pub(crate) const CONNECTOR_DROP_MODELS: [&str; 2] = ["item/oak_fence", "item/cobblestone_wall"];
+pub(crate) const MAX_CONNECTOR_DROP_QUADS: usize = 36;
+
 /// Bakeia todos os blocos do mapa a partir dos JSON crus:
 /// `blockstates` por nome (`oak_door`), `models` por caminho
 /// (`block/oak_door_bottom_left`). Puro e testável com fixtures.
@@ -1234,6 +1251,16 @@ pub fn bake_models(
                     bake.fallback_reasons
                         .push(format!("{}: braco lateral nao converteu", block.0));
                 }
+            }
+        }
+    }
+    for (index, model) in CONNECTOR_DROP_MODELS.into_iter().enumerate() {
+        if let Ok(baked) = resolve_model(models, model, &no_overrides)
+            .and_then(|resolved| elements_to_quads(&resolved))
+        {
+            if !baked.is_empty() && baked.len() <= MAX_CONNECTOR_DROP_QUADS {
+                bake.quads_total += baked.len();
+                bake.connector_drops[index] = baked;
             }
         }
     }

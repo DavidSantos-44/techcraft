@@ -10820,14 +10820,20 @@ fn push_dropped_item(
     let min = Vec3::new(-0.14, -0.14, -0.14);
     let max = Vec3::new(0.14, 0.14, 0.14);
     if let Some(placed) = item.and_then(|def| def.places) {
-        use crate::block::{FENCE_GATE_CLOSED, STONE_STAIRS, WOOD_STAIRS};
+        use crate::block::{COBBLESTONE_WALL, FENCE_GATE_CLOSED, OAK_FENCE, STONE_STAIRS, WOOD_STAIRS};
+        let connector = matches!(placed, OAK_FENCE | COBBLESTONE_WALL);
         let max_quads = match placed {
             WOOD_STAIRS | STONE_STAIRS => 12,
             // Dois postes e travessas/encaixes do modelo local fechado.
             FENCE_GATE_CLOSED => 48,
+            OAK_FENCE | COBBLESTONE_WALL => crate::vanilla_model::MAX_CONNECTOR_DROP_QUADS,
             _ => 6,
         };
-        if let Some(quads) = models.and_then(|models| models.quads(placed))
+        if let Some(quads) = models.and_then(|models| if connector {
+            models.connector_drop(placed)
+        } else {
+            models.quads(placed)
+        })
             .filter(|quads| !quads.is_empty() && quads.len() <= max_quads)
         {
             let (sin, cos) = yaw.sin_cos();
@@ -10855,10 +10861,14 @@ fn push_dropped_item(
         static WOOD: OnceLock<Mesh> = OnceLock::new();
         static STONE: OnceLock<Mesh> = OnceLock::new();
         static GATE: OnceLock<Mesh> = OnceLock::new();
+        static FENCE: OnceLock<Mesh> = OnceLock::new();
+        static WALL: OnceLock<Mesh> = OnceLock::new();
         let fallback = match placed {
             WOOD_STAIRS => Some(&WOOD),
             STONE_STAIRS => Some(&STONE),
             FENCE_GATE_CLOSED => Some(&GATE),
+            OAK_FENCE => Some(&FENCE),
+            COBBLESTONE_WALL => Some(&WALL),
             _ => None,
         };
         if let Some(cache) = fallback {

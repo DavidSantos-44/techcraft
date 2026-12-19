@@ -2192,6 +2192,7 @@ fn read_model_pieces<F: FnMut(&str) -> Option<Vec<u8>>>(
     // Braço lateral do fio não aparece como modelo escolhido no
     // estado desconectado, mas o bake o usa para os braços.
     queue.push("block/redstone_dust_side".to_string());
+    queue.extend(crate::vanilla_model::CONNECTOR_DROP_MODELS.into_iter().map(str::to_owned));
     let mut models: Vec<(String, Vec<u8>)> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     while let Some(reference) = queue.pop() {
@@ -3642,4 +3643,25 @@ mod dot_coro_receitas {
         assert_eq!((rod.output, rod.output_count), (ITEM_END_ROD, 4));
         assert!(find_recipe(&recipes, &[Some(ITEM_CHORUS_FRUIT); 4], 2, 2).is_none());
     }
+}
+
+#[cfg(test)]
+#[test]
+fn leitor_local_segue_modelos_de_item_de_cerca_e_muro_e_seus_pais() {
+    let (states, models) = read_model_pieces(|path| {
+        let json = match path {
+            "assets/minecraft/blockstates/oak_fence.json" => "{}",
+            "assets/minecraft/models/item/oak_fence.json" =>
+                r#"{"parent":"minecraft:block/fake_fence_inventory"}"#,
+            "assets/minecraft/models/item/cobblestone_wall.json" =>
+                r#"{"parent":"minecraft:block/fake_wall_inventory"}"#,
+            "assets/minecraft/models/block/fake_fence_inventory.json" |
+            "assets/minecraft/models/block/fake_wall_inventory.json" => "{}",
+            _ => return None,
+        };
+        Some(json.as_bytes().to_vec())
+    });
+    assert_eq!(states.len(), 1);
+    assert_eq!(models.into_iter().map(|(name,_)|name).collect::<Vec<_>>(),
+        ["block/fake_fence_inventory","block/fake_wall_inventory","item/cobblestone_wall","item/oak_fence"]);
 }
