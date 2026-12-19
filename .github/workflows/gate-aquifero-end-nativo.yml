@@ -24,7 +24,7 @@ jobs:
           save-if: 'false'
       - name: Testar biblioteca, modelos e texturas com a função de QA do End
         working-directory: jogo
-        run: cargo +stable test --locked --features render,audio,qa-end-native --lib --test dot_aquiferos_profundos --test dot_reflexo_aquifero --test pacote_texturas --test modelos_bloco --test criativo_mouse_voo --example dot_qa_quatro_texturas
+        run: cargo +stable test --locked --features render,audio,qa-end-native --lib --test dot_aquiferos_profundos --test dot_reflexo_aquifero --test pacote_texturas --test modelos_bloco --test criativo_mouse_voo --example dot_qa_quatro_texturas --example dot_qa_queda_aquifero
       - name: Validar as 24 rotas pelo cenário sintético
         shell: pwsh
         run: |
