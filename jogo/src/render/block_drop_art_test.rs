@@ -347,3 +347,35 @@ fn cerca_e_muro_dropados_leem_modelo_do_item_em_vez_do_blockstate() {
         assert!(vertices.iter().all(|vertex| vertex.position[0].abs() < 0.14));
     }
 }
+
+#[test]
+#[ignore = "sonda de CPU, não representa o FPS do Acer"]
+fn sonda_512_drops_conectores_mantem_buffer_apos_aquecer() {
+    use crate::item::{ITEM_COBBLESTONE_WALL, ITEM_OAK_FENCE, ITEM_OAK_FENCE_GATE};
+    use std::{hint::black_box, time::Instant};
+    let items = ItemRegistry::new();
+    let blocks = crate::block::BlockRegistry::new();
+    let defs = [ITEM_OAK_FENCE, ITEM_COBBLESTONE_WALL, ITEM_OAK_FENCE_GATE, ITEM_LOG]
+        .map(|id| items.get(id).unwrap());
+    let scene = |out: &mut Vec<GpuVertex>| {
+        out.clear();
+        for i in 0..512 {
+            push_dropped_item(out, Some(defs[i%4]), &blocks, None,
+                Vec3::new((i%32) as f32,70.0,(i/32) as f32), (i%61) as f32*0.1, [0.8,0.3]);
+        }
+        black_box(out.as_slice());
+    };
+    let mut out = Vec::with_capacity(512*36);
+    for _ in 0..20 { scene(&mut out); }
+    let (vertices, cap) = (out.len(), out.capacity());
+    let mut samples = Vec::with_capacity(101);
+    for _ in 0..101 {
+        let now = Instant::now();
+        scene(&mut out);
+        samples.push(now.elapsed().as_micros());
+        assert_eq!((out.len(), out.capacity()), (vertices, cap));
+    }
+    samples.sort_unstable();
+    println!("DROP_CONECTORES_512 vertices={vertices} capacidade={cap} mediana_us={} p95_us={} max_us={}",
+        samples[50], samples[95], samples[100]);
+}

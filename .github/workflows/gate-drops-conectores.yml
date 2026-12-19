@@ -1,0 +1,25 @@
+name: "TechCraft: medir drops de conectores"
+on:
+  push:
+    branches: ['dot/medicao-drops-conectores']
+permissions:
+  contents: read
+env:
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  cpu:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - working-directory: jogo
+        run: cargo +stable test --locked --features render,audio,qa-end-native --lib sonda_512_drops_conectores -- --ignored --nocapture
