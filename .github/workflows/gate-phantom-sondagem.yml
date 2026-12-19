@@ -1,7 +1,7 @@
 name: "TechCraft: gate da tentativa de phantom"
 on:
   push:
-    branches: ['dot/phantom-sondagem']
+    branches: ['dot/phantom-sondagem', 'dot/phantom-java-regras']
 permissions:
   contents: read
 jobs:

@@ -1,6 +1,5 @@
-//! Relógio de tentativas isolado. Não sabe quais ticks vanilla avançam
-//! este relógio, nem o intervalo do Java; o chamador fornece ambos.
-//! Não cria mob, não toca o relógio de insônia e não roda no jogo normal.
+//! Relógio de tentativas e sorteios isolados. O chamador autoriza
+//! cada tick e fornece a fonte de sorteio. Não cria mobs nem roda no jogo normal.
 use crate::{
     math::Vec3,
     phantom_flight::{Flight, SpawnPlayer},
@@ -8,6 +7,46 @@ use crate::{
     world::World,
 };
 use std::num::NonZeroU32;
+
+const TICKS_PER_SECOND: u32 = 20;
+const REST_TICKS: u32 = 3 * 24_000;
+const REST_TICK_NS: u128 = 50_000_000;
+
+/// Limites e ordem observados na referência Java 1.21.1. Recebe um
+/// sorteio uniforme em [0, bound); isto não escolhe um PRNG para o jogo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct JavaDisplacement {
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+}
+
+fn draw(mut from: impl FnMut(u32) -> u32, bound: u32) -> Option<u32> {
+    let n = from(bound);
+    (n < bound).then_some(n)
+}
+
+pub fn java_interval(
+    first_due_since_creation: bool,
+    rng: impl FnMut(u32) -> u32,
+) -> Option<NonZeroU32> {
+    let seconds = 60 + draw(rng, 60)?;
+    // O contador original começa em zero, decrementa e soma o
+    // intervalo. Depois da primeira tentativa vence sempre em zero.
+    NonZeroU32::new(seconds * TICKS_PER_SECOND - u32::from(first_due_since_creation))
+}
+
+pub fn java_rest_roll(rest: &RestClock, rng: impl FnMut(u32) -> u32) -> bool {
+    let ticks = ((rest.elapsed().as_nanos() / REST_TICK_NS).clamp(1, i32::MAX as u128)) as u32;
+    draw(rng, ticks).is_some_and(|roll| roll >= REST_TICKS)
+}
+
+pub fn java_displacement(mut rng: impl FnMut(u32) -> u32) -> Option<JavaDisplacement> {
+    let y = 20 + draw(&mut rng, 15)? as i32;
+    let x = draw(&mut rng, 21)? as i32 - 10;
+    let z = draw(rng, 21)? as i32 - 10;
+    Some(JavaDisplacement { x, y, z })
+}
 
 /// Liga o agendamento ao filtro físico sem criar entidade nem ler o relógio
 /// real. O oráculo de cadência/sorteio ainda é responsabilidade do chamador.
@@ -72,6 +111,42 @@ impl AttemptClock {
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    #[test]
+    fn intervalos_java_cobrem_a_primeira_tentativa_e_as_seguintes() {
+        for sample in 0..60 {
+            let uniform = |bound| { assert_eq!(bound, 60); sample };
+            assert_eq!(java_interval(true, uniform).unwrap().get(), 1199 + 20 * sample);
+            assert_eq!(java_interval(false, uniform).unwrap().get(), 1200 + 20 * sample);
+        }
+        assert_eq!(java_interval(false, |bound| bound), None);
+    }
+
+    #[test]
+    fn primeira_chance_so_no_tick_72001() {
+        let mut rest = RestClock::default();
+        assert!(!java_rest_roll(&rest, |bound| { assert_eq!(bound, 1); 0 }));
+        rest.advance(3600.0);
+        assert!(!java_rest_roll(&rest, |bound| { assert_eq!(bound, 72_000); 71_999 }));
+        rest.advance(0.05);
+        assert!(java_rest_roll(&rest, |bound| { assert_eq!(bound, 72_001); 72_000 }));
+        assert!(!java_rest_roll(&rest, |_| 71_999));
+        assert!(!java_rest_roll(&rest, |bound| bound));
+    }
+
+    #[test]
+    fn deslocamento_java_sorteia_altura_e_depois_x_e_z() {
+        let mut draws = [(15, 14), (21, 1), (21, 20)].into_iter();
+        let pos = java_displacement(|bound| {
+            let (expected, value) = draws.next().unwrap();
+            assert_eq!(bound, expected);
+            value
+        });
+        assert_eq!(pos, Some(JavaDisplacement { x: -9, y: 34, z: 10 }));
+        assert!(draws.next().is_none());
+        assert_eq!(java_displacement(|_| 0), Some(JavaDisplacement { x: -10, y: 20, z: -10 }));
+        assert_eq!(java_displacement(|bound| bound), None);
+    }
 
     #[test]
     fn prazo_exato_reagenda_uma_vez_e_nunca_sorteia_entre_tentativas() {
