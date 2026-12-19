@@ -1,7 +1,7 @@
 name: "TechCraft: QA integrado de texturas, aquiferos e End"
 on:
   push:
-    branches: ['dot/qa-aquifero-end', 'dot/qa-rodada-texturas-end', 'dot/qa-rodada-phantom-end', 'dot/qa-portao-drop']
+    branches: ['dot/qa-aquifero-end', 'dot/qa-rodada-texturas-end', 'dot/qa-rodada-phantom-end', 'dot/qa-portao-drop', 'dot/qa-rodada-conectores']
 permissions:
   contents: read
 env:
@@ -49,7 +49,7 @@ jobs:
           if ($status -ne 0 -or $out -cnotcontains 'END_NATIVE_MENU_OK seed=81' -or $out -cnotcontains 'END_NATIVE_AQUIFER_OK') { throw 'Fluxo do App não comprovado.' }
   previa:
     needs: integrado
-    if: github.ref == 'refs/heads/dot/qa-rodada-phantom-end'
+    if: github.ref == 'refs/heads/dot/qa-rodada-conectores'
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -82,7 +82,7 @@ jobs:
         run: ./jogo/qa/visual-b/monta-previa-end-texturas.ps1 -OutputRoot (Join-Path $env:RUNNER_TEMP 'TechCraft End e Texturas') -EndFixture $env:END_FIXTURE
       - uses: actions/upload-artifact@v4
         with:
-          name: techcraft-previa-texturas-end-phantom-${{ github.sha }}
+          name: techcraft-previa-conectores-end-phantom-${{ github.sha }}
           path: ${{ runner.temp }}/TechCraft End e Texturas
           if-no-files-found: error
           retention-days: 7

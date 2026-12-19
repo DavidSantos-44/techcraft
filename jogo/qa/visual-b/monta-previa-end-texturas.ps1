@@ -62,6 +62,7 @@ Write-Output 'END_NATIVE_LAUNCHER_OK'
 @('1. Abra Jogar-quatro-texturas.cmd e escolha QA Texturas no Mundo.',
   '   Compare os fornos acesos a frente com os apagados na fileira e olhe a porta e a escada no chao.',
   '   Na fileira do meio: tochas, escada de mao, alcapao e quatro trilhos. Nenhum deve parecer um cubo.',
+  '   Na fileira dos blocos: compare cerca, muro e portao com os tres itens no chao.',
   '   Tambem ha QA Texturas no Criativo, se quiser comparar os icones.',
   '2. Se ainda nao testou o navio, abra Jogar-End-Nativo.cmd.',
   '   Crie um mundo novo no Criativo com a seed indicada, pressione F7 e recolha o elitro na cabine.',
@@ -74,7 +75,7 @@ Write-Output 'END_NATIVE_LAUNCHER_OK'
   'Esta versao corrige alagamento ao reabrir cavernas; nao altera a forma da agua.',
   'Os testes usam mundos separados. O atualizador esta desligado.') |
     Set-Content -Encoding utf8 -LiteralPath (Join-Path $OutputRoot 'LEIA-TESTE.txt')
-@{tipo='end-texturas-aquifero-phantom-qa';fonte=$env:GITHUB_SHA;sha256=$exeHash} |
+@{tipo='conectores-end-aquifero-phantom-qa';fonte=$env:GITHUB_SHA;sha256=$exeHash} |
     ConvertTo-Json | Set-Content -Encoding utf8 -LiteralPath (Join-Path $OutputRoot 'previa-manifesto.json')
 $expected = @(
     'Jogar-quatro-texturas.cmd','Jogar-quatro-texturas.ps1','Jogar-End-Nativo.cmd','Jogar-End-Nativo.ps1',
