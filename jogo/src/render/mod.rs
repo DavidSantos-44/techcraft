@@ -2026,6 +2026,7 @@ struct App {
     creative_search_focused: bool,
     creative_page: usize,
     creative_personal: bool,
+    creative_results: Option<(String,Arc<[CreativeOffer]>)>,
     craft_grid: CraftingGrid,
     recipe_book: crate::crafting::book::BookSession,
     recipe_discovery: crate::vanilla_data::recipe_discovery::DiscoverySession,
@@ -2283,6 +2284,7 @@ impl App {
             creative_search_focused: false,
             creative_page: 0,
             creative_personal: false,
+            creative_results: None,
             craft_grid: CraftingGrid::new(2, 2),
             recipe_book: Default::default(),
             recipe_discovery: Default::default(),
@@ -6027,8 +6029,15 @@ impl App {
 
     /// Catálogo criativo já filtrado pela busca (nome oficial do
     /// lang quando houver, ou o nosso), na ordem do registro.
-    fn creative_filtered(&self) -> Vec<CreativeOffer> {
-        creative_offers(&self.items,&self.creative_search,&nome_exibido)
+    fn creative_filtered(&mut self) -> Arc<[CreativeOffer]> {
+        // Registro e idioma são estáveis durante a execução. Só reconstruir
+        // o catálogo quando a busca mudar, não a cada quadro/rolagem.
+        if let Some((query,items))=self.creative_results.as_ref() {
+            if query==&self.creative_search { return Arc::clone(items); }
+        }
+        let items:Arc<[CreativeOffer]>=creative_offers(&self.items,&self.creative_search,&nome_exibido).into();
+        self.creative_results=Some((self.creative_search.clone(),Arc::clone(&items)));
+        items
     }
 
     /// Clique no inventário criativo: grade pega pilha cheia (direito
@@ -15564,6 +15573,21 @@ mod tests_inventario_java {
 mod tests_criativo_pessoal {
     use super::*;
     fn center(r:(f32,f32,f32,f32))->(f32,f32) { ((r.0+r.2)*0.5,(r.1+r.3)*0.5) }
+
+    #[test]
+    fn criativo_reusa_resultados_entre_quadros_e_refaz_ao_mudar_a_busca() {
+        let mut app=App::build(AudioEngine::silent_for_test);
+        let all=app.creative_filtered();
+        assert!(!all.is_empty());
+        assert!(Arc::ptr_eq(&all,&app.creative_filtered()));
+        app.creative_search="Afiação IV".into();
+        let filtered=app.creative_filtered();
+        assert_eq!(&*filtered,&[CreativeOffer::Book(crate::enchant::Enchantment::Sharpness,4)]);
+        assert!(!Arc::ptr_eq(&all,&filtered));
+        assert!(Arc::ptr_eq(&filtered,&app.creative_filtered()));
+        app.creative_search.clear();
+        assert_eq!(&*all,&*app.creative_filtered());
+    }
 
     #[test]
     fn aba_pessoal_criativa_equipa_e_volta_sem_mudar_modo_nem_pilha() {
