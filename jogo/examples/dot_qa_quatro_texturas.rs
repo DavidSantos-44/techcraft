@@ -7,7 +7,7 @@ use jogo_voxel::{
     item::{ItemId, ItemRegistry, ItemStack, ITEM_DARK_OAK_LOG, ITEM_FURNACE, ITEM_GRASS,
            ITEM_LOG, ITEM_PUMPKIN, ITEM_SMOKER, ITEM_STONE_SLAB, ITEM_WOOD_STAIRS, ITEM_WOODEN_DOOR},
     item::{ITEM_ACTIVATOR_RAIL, ITEM_DETECTOR_RAIL, ITEM_LADDER, ITEM_POWERED_RAIL,
-           ITEM_RAIL, ITEM_REDSTONE_TORCH, ITEM_TORCH, ITEM_TRAPDOOR},
+           ITEM_RAIL, ITEM_REDSTONE_TORCH, ITEM_TORCH, ITEM_OAK_TRAPDOOR},
     math::{IVec3, Vec3}, save::{load_game, save_game, PlayerSave}, shell::create_world_entry,
     survival::{GameMode, SurvivalState}, world::World,
 };
@@ -21,7 +21,7 @@ const SAMPLE: [ItemId; 9] = [
 
 // Fileira separada dos fornos e dos blocos já comparados.
 const EXTRA_DROPS: [ItemId; 8] = [
-    ITEM_TORCH, ITEM_REDSTONE_TORCH, ITEM_LADDER, ITEM_TRAPDOOR,
+    ITEM_TORCH, ITEM_REDSTONE_TORCH, ITEM_LADDER, ITEM_OAK_TRAPDOOR,
     ITEM_RAIL, ITEM_POWERED_RAIL, ITEM_DETECTOR_RAIL, ITEM_ACTIVATOR_RAIL,
 ];
 
