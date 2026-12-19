@@ -48,6 +48,47 @@ pub fn java_displacement(mut rng: impl FnMut(u32) -> u32) -> Option<JavaDisplace
     Some(JavaDisplacement { x, y, z })
 }
 
+/// Resultado proposto de uma tentativa, ainda sem criar entidades.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct JavaSpawnGroup<T> {
+    pub accepted: T,
+    pub count: u32,
+}
+
+/// Sorteio por jogador após o filtro de dimensionamento, céu e horário.
+/// O consumidor fornece dificuldade efetiva e valida o local antes de
+/// escolher o tamanho do grupo. Não armazena nem ativa a tentativa no App.
+pub fn java_player_lottery<T>(
+    rest: &RestClock,
+    difficulty: crate::shell::Difficulty,
+    effective_difficulty: f32,
+    sample_regional: impl FnOnce() -> f32,
+    mut next_int: impl FnMut(u32) -> u32,
+    accept_position: impl FnOnce(JavaDisplacement) -> Option<T>,
+) -> Option<JavaSpawnGroup<T>> {
+    use crate::shell::Difficulty;
+    let max_group = match difficulty {
+        Difficulty::Peaceful => return None,
+        Difficulty::Easy => 2,
+        Difficulty::Normal => 3,
+        Difficulty::Hard => 4,
+    };
+    if !effective_difficulty.is_finite() || effective_difficulty <= 0.0 {
+        return None;
+    }
+    let regional = sample_regional();
+    if !(0.0..1.0).contains(&regional) || effective_difficulty <= regional * 3.0 {
+        return None;
+    }
+    if !java_rest_roll(rest, &mut next_int) {
+        return None;
+    }
+    let position = java_displacement(&mut next_int)?;
+    let accepted = accept_position(position)?;
+    let count = 1 + draw(&mut next_int, max_group)?;
+    Some(JavaSpawnGroup { accepted, count })
+}
+
 /// Liga o agendamento ao filtro físico sem criar entidade nem ler o relógio
 /// real. O oráculo de cadência/sorteio ainda é responsabilidade do chamador.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -146,6 +187,67 @@ mod tests {
         assert!(draws.next().is_none());
         assert_eq!(java_displacement(|_| 0), Some(JavaDisplacement { x: -10, y: 20, z: -10 }));
         assert_eq!(java_displacement(|bound| bound), None);
+    }
+
+    #[test]
+    fn loteria_regional_estrita_e_pacifico_nao_consumem_sorteio_de_insonia() {
+        use crate::shell::Difficulty;
+        let rest = RestClock::default();
+        for (difficulty, effective, regional) in [
+            (Difficulty::Normal, 1.5, 0.5),
+            (Difficulty::Normal, 4.0, 1.0),
+            (Difficulty::Normal, 4.0, f32::NAN),
+        ] {
+            assert!(java_player_lottery(&rest, difficulty, effective, || regional,
+                |_| panic!("não sorteia insônia"), |_| Some(())).is_none());
+        }
+        assert!(java_player_lottery(&rest, Difficulty::Peaceful, 0.0,
+            || panic!("não sorteia região"), |_| panic!("não sorteia insônia"),
+            |_| Some(())).is_none());
+    }
+
+    #[test]
+    fn loteria_so_sorteia_grupo_depois_do_local_aceito() {
+        use crate::shell::Difficulty;
+        let mut rest = RestClock::default();
+        rest.advance(3600.0);
+        assert!(java_player_lottery(&rest, Difficulty::Hard, 4.0, || 0.99,
+            |bound| { assert_eq!(bound, 72_000); bound - 1 },
+            |_| -> Option<()> { panic!("insônia ainda não passa") }).is_none());
+        rest.advance(0.05);
+
+        let mut sequence = [(72_001, 72_000), (15, 14), (21, 0), (21, 20)].into_iter();
+        assert!(java_player_lottery(&rest, Difficulty::Hard, 4.0, || 0.99,
+            |bound| {
+                let (expected, n) = sequence.next().expect("não sorteia grupo");
+                assert_eq!(bound, expected);
+                n
+            },
+            |p| -> Option<()> {
+                assert_eq!(p, JavaDisplacement { x: -10, y: 34, z: 10 });
+                None
+            },
+        ).is_none());
+        assert!(sequence.next().is_none());
+        for (difficulty, max) in [
+            (Difficulty::Easy, 2), (Difficulty::Normal, 3), (Difficulty::Hard, 4)
+        ] {
+            for group_pick in 0..max {
+                let mut draws = [(72_001, 72_000), (15, 0), (21, 10), (21, 10), (max, group_pick)].into_iter();
+                let group = java_player_lottery(&rest, difficulty, 2.0, || 0.5,
+                    |bound| {
+                        let (expected, n) = draws.next().unwrap();
+                        assert_eq!(bound, expected);
+                        n
+                    },
+                    Some,
+                ).unwrap();
+                assert_eq!(group, JavaSpawnGroup {
+                    accepted: JavaDisplacement { x: 0, y: 20, z: 0 }, count: 1 + group_pick
+                });
+                assert!(draws.next().is_none());
+            }
+        }
     }
 
     #[test]
