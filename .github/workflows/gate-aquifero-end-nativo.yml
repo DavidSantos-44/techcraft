@@ -1,7 +1,7 @@
 name: "TechCraft: QA integrado de texturas, aquiferos e End"
 on:
   push:
-    branches: ['dot/qa-previa-geral']
+    branches: ['dot/qa-livros-criativo']
 permissions:
   contents: read
 env:
@@ -49,6 +49,7 @@ jobs:
           if ($status -ne 0 -or $out -cnotcontains 'END_NATIVE_MENU_OK seed=81' -or $out -cnotcontains 'END_NATIVE_AQUIFER_OK') { throw 'Fluxo do App não comprovado.' }
   previa:
     needs: integrado
+    if: github.ref == 'refs/heads/dot/qa-previa-geral'
     runs-on: windows-latest
     timeout-minutes: 45
     steps:

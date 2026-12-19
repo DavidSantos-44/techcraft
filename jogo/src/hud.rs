@@ -3281,7 +3281,7 @@ pub fn creative_catalog(registry: &crate::item::ItemRegistry) -> Vec<crate::item
     let mut catalog: Vec<crate::item::ItemId> = Vec::with_capacity(registry.len());
     for id in registry.ids() {
         // A definição do livro não representa um livro válido sem o
-        // encantamento armazenado. Ele é obtido na mesa de encantamento.
+        // encantamento armazenado; creative_offers monta variantes válidas.
         if matches!(id, crate::item::ITEM_SHULKER_BOX | crate::item::ITEM_ENCHANTED_BOOK) { continue; }
         if !catalog.contains(&id) {
             catalog.push(id);
@@ -3330,6 +3330,90 @@ pub fn creative_filter(
             })
         })
         .collect()
+}
+
+/// Uma entrada da grade, não apenas um ID: livros armazenam o
+/// encantamento e o nível em cada pilha, e nunca aparecem vazios.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CreativeOffer {
+    Item(crate::item::ItemId),
+    Book(crate::enchant::Enchantment, u8),
+}
+
+impl CreativeOffer {
+    pub fn name(
+        self, items: &crate::item::ItemRegistry,
+        display_name: &dyn for<'a> Fn(&'a str) -> &'a str,
+    ) -> Option<String> {
+        use crate::item::ITEM_ENCHANTED_BOOK;
+        match self {
+            Self::Item(id) => Some(display_name(items.get(id)?.name).to_owned()),
+            Self::Book(enchant, level) => {
+                let book = display_name(items.get(ITEM_ENCHANTED_BOOK)?.name);
+                let levels = ["","I","II","III","IV","V"];
+                Some(format!("{book}: {} {}", enchant.def().name, levels.get(usize::from(level))?))
+            }
+        }
+    }
+
+    pub fn pick(
+        self, cursor: Option<crate::item::ItemStack>, items: &crate::item::ItemRegistry,
+        right_button: bool,
+    ) -> Option<crate::item::ItemStack> {
+        use crate::item::{ItemStack, ITEM_ENCHANTED_BOOK};
+        match self {
+            Self::Item(id) => creative_pick(cursor, items, id, right_button),
+            Self::Book(enchant, level) => {
+                if !(1..=enchant.def().max_level).contains(&level) { return None; }
+                // Livro não empilha: escolher outro nível troca a variante,
+                // mesmo quando o ID do item é o mesmo.
+                let mut stack = ItemStack::new(items, ITEM_ENCHANTED_BOOK, 1);
+                stack.enchants.set(enchant, level);
+                Some(stack)
+            }
+        }
+    }
+}
+
+pub fn creative_offers(
+    items: &crate::item::ItemRegistry, query: &str,
+    display_name: &dyn for<'a> Fn(&'a str) -> &'a str,
+) -> Vec<CreativeOffer> {
+    let catalog = creative_catalog(items);
+    let mut out: Vec<_> = creative_filter(&catalog, items, query, display_name).into_iter()
+        .map(CreativeOffer::Item).collect();
+    let needle = normalize_search(query);
+    for def in crate::enchant::ENCHANT_DEFS {
+        for level in 1..=def.max_level {
+            let book = CreativeOffer::Book(def.enchant, level);
+            if needle.is_empty() || book.name(items, display_name).is_some_and(|name|
+                normalize_search(&name).contains(&needle)) {
+                out.push(book);
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+#[test]
+fn criativo_lista_livros_validos_e_troca_variante_sem_empilhar() {
+    use crate::{enchant::{Enchantment, ENCHANT_DEFS}, item::{ItemRegistry, ITEM_ENCHANTED_BOOK}};
+    let items = ItemRegistry::new();
+    let local = str::trim;
+    let book = |rank| CreativeOffer::Book(Enchantment::Sharpness, rank);
+    assert_eq!(creative_offers(&items, "AFIACAO", &local), (1..=5).map(book).collect::<Vec<_>>());
+    assert_eq!(creative_offers(&items, "afiacao iv", &local), [book(4)]);
+    let books = creative_offers(&items, "livro encantado", &local);
+    assert_eq!(books.len(), ENCHANT_DEFS.iter().map(|d| usize::from(d.max_level)).sum::<usize>());
+    assert!(!creative_catalog(&items).contains(&ITEM_ENCHANTED_BOOK), "não cadastrar livro vazio");
+    let first = book(2).pick(None, &items, false).unwrap();
+    let second = book(4).pick(Some(first), &items, true).unwrap();
+    assert_eq!(first.enchants.level(Enchantment::Sharpness), 2);
+    assert_eq!(second.enchants.level(Enchantment::Sharpness), 4);
+    assert_eq!(first.count, 1);
+    assert_eq!(second.count, 1);
+    assert!(book(0).pick(None, &items, false).is_none());
 }
 
 /// Pegar item da grade criativa para o cursor (lógica pura):

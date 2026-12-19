@@ -145,7 +145,7 @@ use crate::hud::{
     brewing_hit_test, brewing_layout, build_boss_bar, build_brewing_ui, build_effect_hud,
     build_air_hud, build_machine_ui, build_survival_hud_layered, build_terminal_ui,
     build_trade_ui, chest_hit_test, chest_layout_sized, classify_icon,
-     creative_catalog, creative_clamp_page, creative_filter, creative_hit_test,
+     creative_clamp_page, creative_hit_test, creative_offers, CreativeOffer,
     creative_layout, creative_page_range, creative_pages,
     cpu_hit_test, cpu_layout, enchant_hit_test, enchant_layout, furnace_hit_test,
     furnace_layout, inventory_hit_test, inventory_layout, terminal_hit_test, terminal_layout,
@@ -6024,13 +6024,8 @@ impl App {
 
     /// Catálogo criativo já filtrado pela busca (nome oficial do
     /// lang quando houver, ou o nosso), na ordem do registro.
-    fn creative_filtered(&self) -> Vec<crate::item::ItemId> {
-        creative_filter(
-            &creative_catalog(&self.items),
-            &self.items,
-            &self.creative_search,
-            &nome_exibido,
-        )
+    fn creative_filtered(&self) -> Vec<CreativeOffer> {
+        creative_offers(&self.items,&self.creative_search,&nome_exibido)
     }
 
     /// Clique no inventário criativo: grade pega pilha cheia (direito
@@ -6062,12 +6057,11 @@ impl App {
                 let filtered = self.creative_filtered();
                 self.creative_page = creative_clamp_page(self.creative_page, filtered.len());
                 let range = creative_page_range(self.creative_page, filtered.len());
-                let Some(item) = filtered.get(range.start + cell).copied() else {
+                let Some(offer) = filtered.get(range.start + cell).copied() else {
                     return;
                 };
-                let max = self.items.max_stack(item);
                 if shift && !right_button {
-                    let stack = ItemStack::new(&self.items, item, max);
+                    let Some(stack) = offer.pick(None,&self.items,false) else { return; };
                     if let Some(leftover) =
                         self.survival.inventory.add(stack, &self.items)
                     {
@@ -6078,12 +6072,7 @@ impl App {
                         }
                     }
                 } else {
-                    self.cursor_stack = crate::hud::creative_pick(
-                        self.cursor_stack,
-                        &self.items,
-                        item,
-                        right_button,
-                    );
+                    self.cursor_stack = offer.pick(self.cursor_stack,&self.items,right_button);
                 }
             }
             CreativeHit::Inventory(slot) => {
@@ -12191,13 +12180,7 @@ impl ApplicationHandler for App {
                             creative_page_range(self.creative_page, filtered.len());
                         let catalog_views: Vec<SlotView> = filtered[range.clone()]
                             .iter()
-                            .map(|item| {
-                                self.slot_view(Some(ItemStack::new(
-                                    &self.items,
-                                    *item,
-                                    self.items.max_stack(*item),
-                                )))
-                            })
+                            .map(|&offer| self.slot_view(offer.pick(None,&self.items,false)))
                             .collect();
                         let inventory_views: [SlotView; 36] =
                             self.survival.inventory.slots.map(|s| self.slot_view(s));
@@ -12205,8 +12188,7 @@ impl ApplicationHandler for App {
                         let hover_name = match creative_hit_test(&layout, self.mouse_ndc) {
                             Some(CreativeHit::Catalog(cell)) => filtered
                                 .get(range.start + cell)
-                                .and_then(|item| self.items.get(*item))
-                                .map(|def| nome_exibido(def.name).to_string()),
+                                .and_then(|offer| offer.name(&self.items,&nome_exibido)),
                             Some(CreativeHit::Inventory(slot)) => self
                                 .survival
                                 .inventory
@@ -16811,4 +16793,28 @@ mod tests_livro_encantado {
         assert_eq!(app.survival.experience.level, 0);
         assert!(app.cursor_stack.is_none());
     }
+}
+
+#[cfg(test)]
+#[test]
+fn clique_no_catalogo_criativo_pega_o_nivel_exibido_do_livro() {
+    use crate::{enchant::Enchantment, item::ITEM_ENCHANTED_BOOK};
+    let mut app = App::build(AudioEngine::silent_for_test);
+    app.survival.mode = GameMode::Creative;
+    app.screen = ShellScreen::Playing;
+    app.open_ui(2,2);
+    let rect = creative_layout(app.aspect()).catalog[0];
+    app.mouse_ndc = ((rect.0+rect.2)*0.5,(rect.1+rect.3)*0.5);
+    app.creative_search = "afiacao iv".into();
+    app.creative_click(false);
+    let book = app.cursor_stack.unwrap();
+    assert_eq!(book.item, ITEM_ENCHANTED_BOOK);
+    assert_eq!(book.enchants.level(Enchantment::Sharpness), 4);
+    app.creative_search = "eficiencia v".into();
+    app.creative_click(true);
+    let book = app.cursor_stack.unwrap();
+    assert_eq!(book.item, ITEM_ENCHANTED_BOOK);
+    assert_eq!(book.count, 1);
+    assert_eq!(book.enchants.level(Enchantment::Efficiency), 5);
+    assert_eq!(book.enchants.level(Enchantment::Sharpness), 0);
 }
