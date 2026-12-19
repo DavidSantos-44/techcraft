@@ -1,0 +1,22 @@
+name: "TechCraft: regressao de invalidacao de copas"
+on:
+  push:
+    branches: ['dot/copas-edicoes-distantes']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+jobs:
+  copas:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - name: Comparar invalidacao com a varredura de referencia
+        run: cargo +stable test --locked --lib ambience::tests
