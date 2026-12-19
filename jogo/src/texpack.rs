@@ -41,7 +41,7 @@ pub mod banner;
 #[path = "texpack_inventory_models.rs"]
 mod inventory_models;
 #[path = "texpack_portrait.rs"]
-mod portrait;
+pub(crate) mod portrait;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -2127,6 +2127,7 @@ pub struct HudSprites {
     pub hotbar: Option<HudSpriteMesh>,
     pub hotbar_selection: Option<HudSpriteMesh>,
     pub inventory_panel: Option<HudSpriteMesh>,
+    pub creative_personal_panel: Option<HudSpriteMesh>,
     pub crafting_panel: Option<HudSpriteMesh>,
     pub inventory_portrait: Option<portrait::InventoryPortrait>,
     pub recipe_book_panel: Option<HudSpriteMesh>,
@@ -2178,6 +2179,7 @@ impl HudSprites {
             names.extend(["barra-rapida", "seletor-barra"]);
         }
         if self.inventory_panel.is_some() { names.push("inventario-pessoal"); }
+        if self.creative_personal_panel.is_some() { names.push("inventario-pessoal-criativo"); }
         if self.inventory_portrait.is_some() { names.push("retrato-inventario"); }
         names
     }
@@ -2425,6 +2427,11 @@ fn load_hud_sprites(source: &Source, warnings: &mut Vec<String>) -> HudSprites {
             .filter(|image| image.width >= 256 && image.width == image.height)
             .map(|image| image.crop_frac([0., 0., 176. / 256., 166. / 256.]))
             .map(|panel| HudSpriteMesh::bake(&panel.scaled_nearest(176, 166))),
+        creative_personal_panel: sprite("gui/container/creative_inventory/tab_inventory", warnings)
+            .filter(|image| image.width >= 256 && image.width == image.height && image.width % 256 == 0)
+            .map(|image| image.crop_frac([0.,0.,195./256.,136./256.]).scaled_nearest(195,136))
+            .map(|panel| HudSpriteMesh::bake(&panel))
+            .filter(|panel| !panel.rects.is_empty()),
         crafting_panel: sprite("gui/container/crafting_table", warnings)
             .filter(|image| image.width>=256 && image.width==image.height)
             .map(|image| image.crop_frac([0.,0.,176./256.,166./256.]))
@@ -2944,7 +2951,7 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
     report.items_mapped = ITEM_ICON_SPECS.len() + 2; // baús compostos
 
     let mut hud = load_hud_sprites(&source, &mut report.warnings);
-    if hud.inventory_panel.is_some() { hud.inventory_portrait = portrait::load(&source); }
+    if hud.inventory_panel.is_some() || hud.creative_personal_panel.is_some() { hud.inventory_portrait = portrait::load(&source); }
     report.hud_loaded = hud.loaded_names();
     // O Criativo não depende do painel do inventário pessoal. Um pacote
     // parcial pode ter modelos válidos mesmo sem essa imagem da interface.

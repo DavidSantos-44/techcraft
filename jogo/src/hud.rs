@@ -2771,6 +2771,149 @@ pub enum UiHit {
     Output,
 }
 
+/// A aba pessoal do Criativo tem outra geometria, sem área de fabricação.
+pub struct CreativePersonalLayout {
+    pub items: InventoryLayout,
+    pub portrait: Rect,
+    pub discard: Rect,
+    pub catalog_tab: Rect,
+}
+
+pub fn creative_personal_layout(width: u32, height: u32) -> CreativePersonalLayout {
+    let width = width.max(1);
+    let height = height.max(1);
+    let auto = (width / 320).min(height / 240).max(1) as f32;
+    let scale = auto.min(width as f32 / 195.).min(height as f32 / 178.);
+    let (dx,dy) = (2.*scale / width as f32,2.*scale / height as f32);
+    let rect = |x:f32,y:f32,w:f32,h:f32| (
+        (x-97.5)*dx,(68.-y-h)*dy,(x+w-97.5)*dx,(68.-y)*dy,
+    );
+    let slot = |x,y| rect(x,y,16.,16.);
+    CreativePersonalLayout {
+        items: InventoryLayout {
+            panel: rect(0.,0.,195.,136.),
+            inventory: std::array::from_fn(|i| {
+                let y=if i<9 {112.} else {54.+((i-9)/9) as f32*18.};
+                slot(9.+(i%9) as f32*18.,y)
+            }),
+            equipment:Some([slot(54.,6.),slot(54.,33.),slot(108.,6.),slot(108.,33.),slot(35.,20.)]),
+            craft:Vec::new(),
+            output:(2.,2.,-2.,-2.),
+            java_crafting:false,
+        },
+        portrait: rect(73.,6.,32.,43.),
+        discard: slot(173.,112.),
+        catalog_tab: rect(111.,-20.,84.,20.),
+    }
+}
+
+pub fn creative_personal_tab(layout: &CreativeLayout) -> Rect {
+    let width = (layout.panel.2-layout.panel.0)*0.42;
+    (layout.panel.2-width,layout.panel.3,layout.panel.2,layout.panel.3+0.082)
+}
+
+fn push_creative_tab(v:&mut Vec<HudVertex>,rect:Rect,label:&str,aspect:f32,hovered:bool) {
+    push_quad(v,rect.0,rect.1,rect.2,rect.3,if hovered {[0.28,0.36,0.45,1.]} else {[0.15,0.21,0.28,1.]});
+    push_text_centered(v,label,(rect.0+rect.2)*0.5,rect.3-(rect.3-rect.1)*0.22,
+        fit_px_h(label,(rect.2-rect.0)*0.88,(rect.3-rect.1)*0.10,aspect),
+        aspect,[0.96,0.97,0.98,1.]);
+}
+
+fn push_inventory_portrait(v:&mut Vec<HudVertex>,rect:Rect,look_x:f32,look_y:f32,
+    portrait:&crate::texpack::portrait::InventoryPortrait,equipment:&[SlotView;5],mouse_ndc:(f32,f32),
+) {
+    let x = (mouse_ndc.0-(rect.0+rect.2)*0.5)/look_x;
+    let y = (mouse_ndc.1-(rect.1+rect.3)*0.5)/look_y;
+    push_baked_hud_sprite(v,rect,portrait.sprite(x,y));
+    // A camada interna da calça vem antes das botas/peitoral.
+    for (i,name) in [(2,"calca de ferro"),(3,"botas de ferro"),
+        (1,"peitoral de ferro"),(0,"capacete de ferro")]
+    {
+        if equipment[i].name==Some(name) && equipment[i].color.is_some() {
+            if let Some(overlay)=portrait.iron_sprite(x,y,i) {
+                push_baked_hud_sprite(v,rect,overlay);
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_creative_personal_ui(
+    aspect:f32,layout:&CreativePersonalLayout,inventory:&[SlotView;36],equipment:&[SlotView;5],
+    cursor:Option<SlotView>,mouse:(f32,f32),pack:Option<&crate::texpack::TexturePack>,
+) -> Vec<HudVertex> {
+    let mut v=Vec::with_capacity(4096);
+    let items=&layout.items;
+    let sprites=pack.map(|pack|pack.hud());
+    let panel=sprites.and_then(|s|s.creative_personal_panel.as_ref());
+    push_screen_veil(&mut v);
+    if let Some(panel)=panel {
+        push_baked_hud_sprite(&mut v,items.panel,panel);
+    } else {
+        push_panel(&mut v,items.panel,aspect);
+        let r=layout.portrait;
+        push_quad(&mut v,r.0,r.1,r.2,r.3,[0.04,0.05,0.06,1.]);
+        let r=layout.discard;
+        push_creative_tab(&mut v,r,"X",aspect,contains_slot(r,mouse));
+    }
+    push_creative_tab(&mut v,layout.catalog_tab,"Catálogo",aspect,contains_slot(layout.catalog_tab,mouse));
+    if let Some(p)=sprites.and_then(|s|s.inventory_portrait.as_ref()) {
+        let r=layout.portrait;
+        push_inventory_portrait(&mut v,r,(r.2-r.0)*0.36,(r.3-r.1)*0.35,p,equipment,mouse);
+    }
+    let mut hovered=None;
+    let mut slot = |r:Rect,view:SlotView,placeholder:Option<&crate::texpack::HudSpriteMesh>| {
+        if panel.is_none() {
+            push_creative_slot(&mut v,r,view,aspect,pack);
+        } else if let Some(pack)=pack {
+            push_java_inventory_item(&mut v,r,view,aspect,pack);
+        }
+        if let Some(sprite)=placeholder.filter(|_|view.color.is_none()) {
+            push_baked_hud_sprite(&mut v,r,sprite);
+        }
+        if contains_slot(r,mouse) {
+            push_quad(&mut v,r.0,r.1,r.2,r.3,[1.,1.,1.,0.40]);
+            hovered=Some(view);
+        }
+    };
+    for (&r,&view) in items.inventory.iter().zip(inventory) { slot(r,view,None); }
+    if let Some(rects)=items.equipment {
+        for (i,(r,&view)) in rects.into_iter().zip(equipment).enumerate() {
+            slot(r,view,sprites.and_then(|s|s.equipment_placeholders[i].as_ref()));
+        }
+    }
+    if let Some(view)=cursor {
+        let w=(items.inventory[0].2-items.inventory[0].0)*0.5;
+        let h=(items.inventory[0].3-items.inventory[0].1)*0.5;
+        let r=(mouse.0-w,mouse.1-h,mouse.0+w,mouse.1+h);
+        if let Some(pack)=pack { push_java_inventory_item(&mut v,r,view,aspect,pack); }
+        else { push_catalog_item(&mut v,r,view,None); }
+    } else if let (Some(view),Some(pack))=(hovered,pack) {
+        push_java_item_tooltip(&mut v,items.panel,136.,mouse,view,pack,aspect);
+    }
+    v
+}
+
+#[test]
+fn aba_pessoal_criativa_alinha_slots_sem_fabricacao() {
+    let mid=|r:Rect|((r.0+r.2)*0.5,(r.1+r.3)*0.5);
+    for (w,h) in [(800,480),(1280,720),(1920,1080),(800,240)] {
+        let l=creative_personal_layout(w,h);
+        for (i,&r) in l.items.inventory.iter().enumerate() {
+            assert_eq!(inventory_hit_test(&l.items,mid(r)),Some(UiHit::Inventory(i)));
+        }
+        for (i,r) in l.items.equipment.unwrap().into_iter().enumerate() {
+            let expected=if i<4 {UiHit::Armor(i)} else {UiHit::Offhand};
+            assert_eq!(inventory_hit_test(&l.items,mid(r)),Some(expected));
+        }
+        for r in [l.portrait,l.catalog_tab,l.discard] {
+            assert_eq!(inventory_hit_test(&l.items,mid(r)),None);
+            assert!(r.0>=-1. && r.1>=-1. && r.2<=1. && r.3<=1.);
+        }
+        assert!(l.items.craft.is_empty());
+    }
+}
+
 /// Layout da tela: crafting em cima (2x2 inventário, 3x3 bancada),
 /// inventário principal 9x3 e hotbar embaixo, tudo centrado.
 pub fn inventory_layout(aspect: f32, craft_width: usize, craft_height: usize) -> InventoryLayout {
@@ -3208,19 +3351,7 @@ pub fn build_java_inventory_ui_with_pack(
         let dx = (right-left)/176.;
         let dy = (top-bottom)/166.;
         let rect = (left+26.*dx, top-78.*dy, left+75.*dx, top-8.*dy);
-        let x = (mouse_ndc.0-(rect.0+rect.2)*0.5)/(18.*dx);
-        let y = (mouse_ndc.1-(rect.1+rect.3)*0.5)/(23.*dy);
-        push_baked_hud_sprite(&mut v,rect,portrait.sprite(x,y));
-        // A camada interna da calça vem antes das botas/peitoral.
-        for (i,name) in [(2,"calca de ferro"),(3,"botas de ferro"),
-            (1,"peitoral de ferro"),(0,"capacete de ferro")]
-        {
-            if equipment[i].name==Some(name) && equipment[i].color.is_some() {
-                if let Some(overlay)=portrait.iron_sprite(x,y,i) {
-                    push_baked_hud_sprite(&mut v,rect,overlay);
-                }
-            }
-        }
+        push_inventory_portrait(&mut v,rect,18.*dx,23.*dy,portrait,equipment,mouse_ndc);
     }
     let mut hovered=None;
     let mut item = |rect: Rect, view: SlotView, placeholder: Option<&crate::texpack::HudSpriteMesh>| {
@@ -3658,6 +3789,9 @@ pub fn build_creative_ui_with_pack(
     let mut v = Vec::with_capacity(8192);
     push_screen_veil(&mut v);
     push_panel(&mut v, layout.panel, aspect);
+
+    let personal=creative_personal_tab(layout);
+    push_creative_tab(&mut v,personal,"Inventário",aspect,contains_slot(personal,mouse_ndc));
 
     // Título à esquerda do cabeçalho (encolhe para não tocar a busca).
     let title_x = layout.panel.0 + 0.035 / aspect;

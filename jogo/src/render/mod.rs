@@ -2025,6 +2025,7 @@ struct App {
     creative_search: String,
     creative_search_focused: bool,
     creative_page: usize,
+    creative_personal: bool,
     craft_grid: CraftingGrid,
     recipe_book: crate::crafting::book::BookSession,
     recipe_discovery: crate::vanilla_data::recipe_discovery::DiscoverySession,
@@ -2281,6 +2282,7 @@ impl App {
             creative_search: String::new(),
             creative_search_focused: false,
             creative_page: 0,
+            creative_personal: false,
             craft_grid: CraftingGrid::new(2, 2),
             recipe_book: Default::default(),
             recipe_discovery: Default::default(),
@@ -2751,7 +2753,7 @@ impl App {
             if lines != 0 {
                 self.shell_wheel(lines);
             }
-        } else if self.creative_inventory_open() {
+        } else if self.creative_inventory_open() && !self.creative_personal {
             self.hotbar_scroll_remainder = 0.0;
             if lines != 0 {
                 let total = self.creative_filtered().len();
@@ -5354,6 +5356,7 @@ impl App {
         self.cpu_open = None;
         self.trade_open = None;
         self.creative_search_focused = false;
+        self.creative_personal = false;
         self.ui_open = true;
         self.mouse_left = false;
         self.mouse_right = false;
@@ -6033,8 +6036,32 @@ impl App {
     /// move como sempre (shift troca hotbar<->principal), busca foca
     /// e os botões trocam a página. Pegar com outra pilha no cursor
     /// substitui a do cursor, como no menu criativo clássico.
+    fn creative_personal_layout(&self) -> crate::hud::CreativePersonalLayout {
+        let (w,h)=self.gfx.as_ref().map_or((1280,720),|g|(g.config.width,g.config.height));
+        crate::hud::creative_personal_layout(w,h)
+    }
+
     fn creative_click(&mut self, right_button: bool) {
+        let mouse=self.mouse_ndc;
+        let inside=|(l,b,r,t):(f32,f32,f32,f32)|mouse.0>=l && mouse.0<=r && mouse.1>=b && mouse.1<=t;
+        if self.creative_personal {
+            let layout=self.creative_personal_layout();
+            if inside(layout.catalog_tab) {
+                if !right_button { self.creative_personal=false; }
+            } else if inside(layout.discard) {
+                // Só descarta o que está no cursor, por clique explícito.
+                self.cursor_stack=None;
+            } else {
+                self.personal_inventory_click(&layout.items,right_button);
+            }
+            return;
+        }
         let layout = creative_layout(self.aspect());
+        if inside(crate::hud::creative_personal_tab(&layout)) {
+            self.creative_search_focused=false;
+            if !right_button { self.creative_personal=true; }
+            return;
+        }
         let Some(hit) = creative_hit_test(&layout, self.mouse_ndc) else {
             self.creative_search_focused = false;
             return;
@@ -6156,7 +6183,7 @@ impl App {
                 None => None,
             }
         } else {
-            if self.creative_inventory_open()
+            if (self.creative_inventory_open() && !self.creative_personal)
                 || self.trade_open.is_some() || self.terminal_open.is_some()
                 || self.cpu_open.is_some() || self.enchant_open.is_some()
                 || self.anvil_open.is_some() || self.machine_open.is_some()
@@ -6170,7 +6197,11 @@ impl App {
                     || crate::hud::recipe_book::recipe_book_hit(&book,self.mouse_ndc,true).is_some())
                 { return; }
             }
-            let layout = self.personal_inventory_layout();
+            let layout = if self.creative_inventory_open() {
+                self.creative_personal_layout().items
+            } else {
+                self.personal_inventory_layout()
+            };
             match inventory_hit_test(&layout, self.mouse_ndc) {
                 Some(UiHit::Inventory(slot)) => take_for_drop(
                     &mut self.survival.inventory.slots[slot], all,
@@ -11253,7 +11284,7 @@ impl ApplicationHandler for App {
                             // digitação (E vira letra; Esc fecha, Enter
                             // sai do foco). Sem foco, / foca e
                             // PageUp/PageDown/setas trocam a página.
-                            if self.creative_inventory_open() {
+                            if self.creative_inventory_open() && !self.creative_personal {
                                 if self.creative_search_focused {
                                     match code {
                                         KeyCode::Escape => self.close_ui(),
@@ -12171,6 +12202,19 @@ impl ApplicationHandler for App {
                         )).unwrap_or_else(||build_furnace_ui(
                             aspect,&layout,&inventory_views,input,fuel,output,burn,cook,cursor,self.mouse_ndc,
                         ))
+                    } else if self.creative_inventory_open() && self.creative_personal {
+                        let layout=self.creative_personal_layout();
+                        let inventory=self.survival.inventory.slots.map(|s|self.slot_view(s));
+                        let equipment=std::array::from_fn(|i|self.slot_view(if i<4 {
+                            self.survival.armor[i]
+                        } else {
+                            self.survival.offhand()
+                        }));
+                        crate::hud::build_creative_personal_ui(
+                            aspect,&layout,&inventory,&equipment,
+                            self.cursor_stack.map(|s|self.slot_view(Some(s))),self.mouse_ndc,
+                            crate::texpack::global(),
+                        )
                     } else if self.creative_inventory_open() {
                         let layout = creative_layout(aspect);
                         let filtered = self.creative_filtered();
@@ -15513,6 +15557,54 @@ mod tests_inventario_java {
         click(&mut app, layout.craft[0], true);
         assert_eq!(app.craft_grid.cells[0].unwrap().count, 1);
         assert_eq!(app.cursor_stack.unwrap().count, 2);
+    }
+}
+
+#[cfg(test)]
+mod tests_criativo_pessoal {
+    use super::*;
+    fn center(r:(f32,f32,f32,f32))->(f32,f32) { ((r.0+r.2)*0.5,(r.1+r.3)*0.5) }
+
+    #[test]
+    fn aba_pessoal_criativa_equipa_e_volta_sem_mudar_modo_nem_pilha() {
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.screen=ShellScreen::Playing;
+        app.survival.mode=GameMode::Creative;
+        app.open_ui(2,2);
+        let catalog=creative_layout(app.aspect());
+        app.mouse_ndc=center(crate::hud::creative_personal_tab(&catalog));
+        app.ui_click(false);
+        assert!(app.creative_personal);
+        let personal=app.creative_personal_layout();
+        let equipment=personal.items.equipment.unwrap();
+        let helmet=ItemStack::new(&app.items,crate::item::ITEM_IRON_HELMET,1);
+        app.cursor_stack=Some(helmet);
+        app.mouse_ndc=center(equipment[1]);
+        app.ui_click(false);
+        assert_eq!(app.cursor_stack,Some(helmet));
+        app.mouse_ndc=center(equipment[0]);
+        app.ui_click(false);
+        assert_eq!(app.survival.armor[0],Some(helmet));
+        assert!(app.cursor_stack.is_none());
+
+        let plank=ItemStack::new(&app.items,crate::item::ITEM_PLANKS,5);
+        app.cursor_stack=Some(plank);
+        app.mouse_ndc=center(equipment[4]);
+        app.ui_click(false);
+        assert_eq!(app.survival.offhand(),Some(plank));
+        app.ui_click(false);
+        assert_eq!(app.cursor_stack,Some(plank));
+
+        let page_before=app.creative_page;
+        app.scroll_wheel(MouseScrollDelta::LineDelta(0.,-2.));
+        assert_eq!(app.creative_page,page_before);
+        app.mouse_ndc=center(personal.catalog_tab);
+        app.ui_click(false);
+        assert!(!app.creative_personal);
+        assert_eq!(app.cursor_stack,Some(plank));
+        assert_eq!(app.survival.armor[0],Some(helmet));
+        assert!(app.survival.mode.is_creative());
+        assert!(app.craft_grid.cells.iter().all(Option::is_none));
     }
 }
 
