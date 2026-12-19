@@ -70,6 +70,43 @@ pub fn verify_new_world_ship(
     })
 }
 
+/// Auditoria do caminho normal até o End externo, sem teleporte de QA.
+/// Usa mundo/portal descartáveis; não altera o plano nem o save real.
+pub fn audit_new_world_gateway(
+    base_seed: u64, proof: &VerifiedShipPlan,
+) -> Result<u32, String> {
+    use crate::{chunk::ChunkPos, endgame::{build_gateway, gateway_landing, EndGatewayPair}};
+    use std::sync::Arc;
+
+    let mut world = World::new_dimension(base_seed, Dimension::Final);
+    let bytes = proof.plan().to_persisted_bytes().map_err(|e| format!("plano: {e:?}"))?;
+    let plan = Arc::new(EndCityWorkerPlan::from_persisted_bytes(&bytes, world.seed)
+        .map_err(|e| format!("plano: {e:?}"))?);
+    if !world.bind_end_city_plan(Arc::clone(&plan)) {
+        return Err("plano não aceito pelo End normal".into());
+    }
+    let pair = EndGatewayPair::for_seed(world.seed);
+    let (outer, outer_landing) = pair.route(pair.inner).ok_or("par sem saída interna")?;
+    let (inner, inner_landing) = pair.route(outer).ok_or("par sem volta externa")?;
+    if inner != pair.inner || inner_landing != pair.inner_landing {
+        return Err("retorno do gateway não corresponde à entrada".into());
+    }
+    build_gateway(&mut world, inner).ok_or("estrutura interna do gateway obstruída")?;
+    build_gateway(&mut world, outer).ok_or("estrutura externa do gateway obstruída pelo plano")?;
+    let arrival = gateway_landing(&mut world, outer_landing).ok_or("desembarque externo sem piso seguro")?;
+    gateway_landing(&mut world, inner_landing).ok_or("retorno interno sem piso seguro")?;
+    for x in -24..=24 {
+        for z in -24..=24 {
+            let pos = ChunkPos::new(x,z);
+            if plan.writes_in(pos) > 0 { world.ensure_chunk(pos); }
+        }
+    }
+    let frame = world.item_frames().first().filter(|f| f.is_supported(&world))
+        .ok_or("moldura não materializada no fluxo normal")?;
+    // Distância horizontal, não promessa de trajeto terrestre entre ilhas.
+    Ok((arrival.x-frame.center().x).hypot(arrival.z-frame.center().z).round() as u32)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

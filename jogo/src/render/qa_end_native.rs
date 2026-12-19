@@ -131,10 +131,10 @@ mod tests {
         let root=dir.join(shell_ui::NATIVE_CITY_QA_DIR);
         let worlds=root.join(shell_ui::WORLDS_DIR);
         let mut app=App::build(AudioEngine::silent_for_test);
-        assert!(app.create_world_from_menu(&worlds,"Legado",81,GameMode::Creative,Some(&root),None).unwrap());
+        assert!(app.create_world_from_menu(&worlds,"Legado",81,GameMode::Creative,Some(&root),None,false).unwrap());
         assert!(app.qa_end_native_arrive(&root).is_err());
         assert_eq!(app.world.dimension,Dimension::Overworld);
-        assert!(app.create_world_from_menu(&worlds,"Novo",81,GameMode::Creative,Some(&root),Some(&jar)).unwrap());
+        assert!(app.create_world_from_menu(&worlds,"Novo",81,GameMode::Creative,Some(&root),Some(&jar),false).unwrap());
         app.qa_end_native_arrive(&dir).unwrap();
         assert_eq!(app.world.dimension,Dimension::Overworld);
         app.qa_end_native_arrive(&root).unwrap();

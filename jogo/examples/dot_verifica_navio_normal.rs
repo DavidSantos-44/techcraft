@@ -1,9 +1,9 @@
 //! Gate isolado: antecipa o planejamento de mundos novos sem ativá-lo
 //! no menu. A primeira seed válida também testa saves descartáveis.
-use std::{collections::{BTreeMap, HashMap}, fs, path::PathBuf, time::SystemTime};
+use std::{collections::{BTreeMap, HashMap}, fs, path::PathBuf, time::{Instant, SystemTime}};
 use jogo_voxel::{dimension::Dimension, end_city::{load_baked_catalog, BakedPiece},
     chunk::ChunkPos,
-    end_city_scene::ship_progression::{verify_new_world_ship, VerifiedShipPlan},
+    end_city_scene::ship_progression::{audit_new_world_gateway, verify_new_world_ship, VerifiedShipPlan},
     item_frame::FrameState,
     save::{
         end_city_profile::{CityProfile, NATIVE_VERSION},
@@ -100,12 +100,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let from: u64 = args.next().ok_or("seed inicial ausente")?.to_string_lossy().parse()?;
     let count: u64 = args.next().ok_or("quantidade ausente")?.to_string_lossy().parse()?;
     if !(1..=64).contains(&count) || args.next().is_some() { return Err("argumentos inválidos".into()); }
+    let catalog_started = Instant::now();
     let cat = load_baked_catalog(&local)?;
+    let catalog_ms = catalog_started.elapsed().as_millis();
+    let mut elapsed_us = Vec::with_capacity(count as usize);
     let mut passed = 0;
+    let mut distances = Vec::with_capacity(count as usize);
     for seed in from..from.checked_add(count).ok_or("overflow da seed")? {
-        match verify_new_world_ship(seed, &cat) {
+        let started = Instant::now();
+        let outcome = verify_new_world_ship(seed, &cat);
+        let micros = started.elapsed().as_micros();
+        match outcome {
             Ok(proof) => {
+                elapsed_us.push(micros);
                 assert!(proof.plan().ship_rewards_only());
+                match audit_new_world_gateway(seed, &proof) {
+                    Ok(distance) => distances.push(distance),
+                    Err(reason) => eprintln!("END_GATEWAY_UNSAFE seed={seed}: {reason}"),
+                }
                 if passed == 0 { verify_native_save(seed, &cat, proof)?; }
                 passed += 1;
                 println!("END_PLAN_OK seed={seed}");
@@ -114,6 +126,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     println!("END_PLAN_SUMMARY verificados={passed} amostra={count}");
-    if passed == 0 { return Err("nenhuma seed passou; não ativar o plano".into()); }
+    distances.sort_unstable();
+    println!("END_GATEWAY_AUDIT chegadas={} amostra={count} min={:?} max={:?}",
+        distances.len(), distances.first(), distances.last());
+    if elapsed_us.is_empty() { return Err("nenhuma seed passou; não ativar o plano".into()); }
+    elapsed_us.sort_unstable();
+    // Nearest rank; a validação adicional de save não entra na medição.
+    let pick = |percent: usize| elapsed_us[(elapsed_us.len()*percent).div_ceil(100)-1];
+    println!("END_PLAN_COST catalog_ms={catalog_ms} mediana_us={} p95_us={} max_us={} aceitas={passed}",
+        pick(50), pick(95), elapsed_us.last().unwrap());
     Ok(())
 }

@@ -27,6 +27,7 @@ use crate::shell::{
 pub(super) const WORLDS_DIR: &str = "mundos";
 pub(super) const NATIVE_CITY_QA_ROOT_ENV: &str = "TECHCRAFT_QA_END_NATIVO_ROOT";
 pub(super) const NATIVE_CITY_QA_DIR: &str = "qa-end-nativo";
+const EXPERIMENTAL_SHIP_ENV: &str = "TECHCRAFT_END_NAVIO_NOVOS_MUNDOS";
 /// Configurações persistidas (preset, raio, áudio, mouse, FOV,
 /// dificuldade). O `audio.cfg` antigo continua sendo lido na primeira
 /// vez e mantido em sincronia.
@@ -510,8 +511,11 @@ impl App {
             PendingAction::Create { name, seed, mode } => {
                 let qa_root = std::env::var_os(NATIVE_CITY_QA_ROOT_ENV);
                 let local_jar = std::env::var_os("TECHCRAFT_JAVA_REF");
+                let experimental_new_world = cfg!(feature = "experimental-end-new-world")
+                    && std::env::var(EXPERIMENTAL_SHIP_ENV).as_deref() == Ok("1");
                 let result = self.create_world_from_menu(Path::new(WORLDS_DIR), &name, seed, mode,
-                    qa_root.as_deref().map(Path::new), local_jar.as_deref().map(Path::new));
+                    qa_root.as_deref().map(Path::new), local_jar.as_deref().map(Path::new),
+                    experimental_new_world);
                 match result {
                     Ok(true) => {}
                     Ok(false) => return, // save já exibiu o erro
@@ -530,18 +534,21 @@ impl App {
 
     pub(super) fn create_world_from_menu(
         &mut self, worlds: &Path, name: &str, seed: u64, mode: GameMode,
-        qa_root: Option<&Path>, local_jar: Option<&Path>,
+        qa_root: Option<&Path>, local_jar: Option<&Path>, experimental_new_world: bool,
     ) -> Result<bool, String> {
         let spawn = crate::generation::find_dry_spawn(seed)
             .ok_or("SEM PONTO SEGURO NESTA SEED. TENTE OUTRA SEED.")?;
         let entry = crate::shell::create_world_entry(worlds, name, seed, mode.name())
             .map_err(|e| format!("ERRO DE ARQUIVO: {e}"))?;
-        let proof = qa_root.filter(|root| native_city_qa_scope(worlds, root))
-            .zip(local_jar.filter(|jar| jar.is_absolute()))
-            .and_then(|(_, jar)| {
+        // QA nunca "vaza" para outro diretório, mesmo se ambos os
+        // seletores estiverem presentes. Sem intenção experimental,
+        // um JAR válido sozinho não ativa um plano de mundo novo.
+        let allowed = qa_root.map_or(experimental_new_world, |root| native_city_qa_scope(worlds, root));
+        let proof = local_jar.filter(|jar| allowed && jar.is_absolute())
+            .and_then(|jar| {
                 crate::end_city::load_baked_catalog(jar)
                     .and_then(|catalog| crate::end_city_scene::ship_progression::verify_new_world_ship(seed, &catalog))
-                    .inspect_err(|e| eprintln!("End nativo QA: mantendo a recompensa legada ({e})"))
+                    .inspect_err(|e| eprintln!("End nativo: mantendo a recompensa legada ({e})"))
                     .ok()
             });
         self.new_game(seed, mode, spawn);
