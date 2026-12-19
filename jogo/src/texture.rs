@@ -4456,8 +4456,15 @@ impl MipScratch {
         let offset=usize::from(tile)*bytes;
         let base=&atlas[offset..offset+bytes];
         visit(0,TILE_SIZE,base);
-        let cutout=mip_cutout(base);
-        let mut side=downsample_tile_mip_into(TILE_SIZE,base,cutout,&mut self.previous);
+        let (cutout, opaque) = mip_alpha_mode(base);
+        let downsample = |side, source: &[u8], destination: &mut Vec<u8>| {
+            if opaque {
+                downsample_opaque_mip(side, source, destination)
+            } else {
+                downsample_tile_mip_into(side, source, cutout, destination)
+            }
+        };
+        let mut side = downsample(TILE_SIZE, base, &mut self.previous);
         visit(1,side,&self.previous);
         for level in 2..MIP_LEVELS {
             let (source,destination)=if level%2==0 {
@@ -4465,13 +4472,20 @@ impl MipScratch {
             } else {
                 (&self.next,&mut self.previous)
             };
-            side=downsample_tile_mip_into(side,source,cutout,destination);
+            side = downsample(side, source, destination);
             visit(level,side,destination);
         }
     }
 }
 
 fn mip_cutout(data: &[u8]) -> bool {
+    mip_alpha_mode(data).0
+}
+
+fn mip_alpha_mode(data: &[u8]) -> (bool, bool) {
+    if data.iter().skip(3).step_by(4).all(|&alpha| alpha == u8::MAX) {
+        return (false, true);
+    }
     // Tile cutout (alpha binário: planta, folhas, fio) precisa de
     // alpha que preserve a COBERTURA no mipmap: com a média pura, um
     // galho de 2px tem alpha médio ~0,25 no mip 2 e cai no discard
@@ -4491,7 +4505,29 @@ fn mip_cutout(data: &[u8]) -> bool {
         }
     }
     let n = (TILE_SIZE * TILE_SIZE) as usize;
-    binary * 100 >= n * 98 && transparent > 0 && transparent < n
+    (binary * 100 >= n * 98 && transparent > 0 && transparent < n, false)
+}
+
+// With four opaque pixels, the original RGB expression is a sum of
+// integers divided by four. All intermediates are exactly representable
+// as f32; adding two before dividing implements the same half-up round.
+fn downsample_opaque_mip(side: u32, data: &[u8], next: &mut Vec<u8>) -> u32 {
+    debug_assert!(side >= 2 && side.is_power_of_two());
+    let half = side / 2;
+    let stride = side as usize * 4;
+    next.resize((half * half * 4) as usize, 0);
+    for (pair, out) in data.chunks_exact(stride * 2).zip(next.chunks_exact_mut(stride / 2)) {
+        let (top, bottom) = pair.split_at(stride);
+        for ((top, bottom), px) in top.chunks_exact(8).zip(bottom.chunks_exact(8)).zip(out.chunks_exact_mut(4)) {
+            for c in 0..3 {
+                let sum = u16::from(top[c]) + u16::from(top[c + 4])
+                    + u16::from(bottom[c]) + u16::from(bottom[c + 4]);
+                px[c] = ((sum + 2) / 4) as u8;
+            }
+            px[3] = u8::MAX;
+        }
+    }
+    half
 }
 
 fn downsample_tile_mip(side: u32, data: &[u8], cutout: bool) -> (u32, Vec<u8>) {
@@ -4547,18 +4583,38 @@ mod mip_chain_tests {
     use super::*;
 
     #[test]
+    fn opaque_downsample_matches_all_possible_channel_sums() {
+        let mut source = [255u8; 16];
+        let mut output = Vec::new();
+        for sum in 0u16..=1020 {
+            let mut remaining = sum;
+            for px in source.chunks_exact_mut(4) {
+                let term = remaining.min(255);
+                remaining -= term;
+                px[0] = term as u8;
+                px[1] = 255 - term as u8;
+                px[2] = term as u8;
+            }
+            let (side, expected) = downsample_tile_mip(2, &source, false);
+            assert_eq!(downsample_opaque_mip(2, &source, &mut output), side);
+            assert_eq!(output, expected, "channel sum {sum}");
+        }
+    }
+
+    #[test]
     fn upload_chain_matches_individual_levels_including_extra_layers() {
         let mut atlas = generate_atlas();
         let side = TILE_SIZE as usize;
         // Exercise opaque, cutout, and translucent layers outside the
         // base atlas, as used by runtime packs and item sprites.
         let first_extra = atlas.len() / (side * side * 4);
-        for alpha_kind in 0..4 {
+        for alpha_kind in 0..5 {
             for i in 0..side * side {
                 let alpha = match alpha_kind {
                     0 => 255,
                     1 => if (i / side + i) % 5 == 1 { 0 } else { 255 },
                     2 => (i.wrapping_mul(17) % 256) as u8,
+                    3 => if i == 1 { 254 } else { 255 },
                     _ => 0,
                 };
                 atlas.extend_from_slice(&[(i % 256) as u8, 92, 180, alpha]);
@@ -4566,7 +4622,7 @@ mod mip_chain_tests {
         }
         let mut scratch=MipScratch::new();
         let buffers=[scratch.previous.as_ptr(),scratch.next.as_ptr()];
-        for tile in 0..first_extra+4 {
+        for tile in 0..first_extra+5 {
             let mut count = 0;
             scratch.visit(&atlas, tile as u16, |level, side, data| {
                 assert_eq!(level, count);
