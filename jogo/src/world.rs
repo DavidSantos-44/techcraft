@@ -398,6 +398,10 @@ impl World {
         c.reopened_flow_mask != 0
     }
 
+    pub(crate) fn restore_aquifer_column(&mut self, pos: ChunkPos, column: u8, mask: u128) -> bool {
+        self.chunks.get_mut(&pos).is_some_and(|chunk| chunk.edited && chunk.restore_aquifer_column(column, mask))
+    }
+
     pub(crate) fn restore_river_surface(&mut self, pos: ChunkPos, column: u8, code: u16) -> bool {
         let x = i32::from(column % 16);
         let z = i32::from(column / 16);

@@ -27,6 +27,9 @@ fn execute(seed:u64,x:i32,z:i32,interval:usize,reverse:bool,tag:&str) {
     let cutoff=146;
     let mut changes=0;
     let mut sites=Vec::new();
+    // Primeiro vazamento em tempo de simulação, não só a região
+    // alagada ao fim. O filtro mantém o mesmo recorte do contador final.
+    let mut first_deep_flow = None;
     let mut repeats=std::collections::BTreeMap::<(i32,i32,i32), (usize,u16)>::new();
     let horizon = std::env::var("AQUIFERO_HORIZON").ok().and_then(|v|v.parse::<usize>().ok()).unwrap_or(1400);
     let mut tail_bins = [0usize; 12];
@@ -50,6 +53,13 @@ fn execute(seed:u64,x:i32,z:i32,interval:usize,reverse:bool,tag:&str) {
         if arrival_tick.is_none() && changed.contains(&testpoint) { arrival_tick=Some(t); }
         for p in changed {
             let id=w.get_block(p);
+            if first_deep_flow.is_none() && (10..=48).contains(&p.y) && block::is_water(id) {
+                let cp=ChunkPos::from_world(p.x,p.z);
+                if initial.get(&cp).is_some_and(|base|
+                    base.get(p.x.rem_euclid(16),p.y,p.z.rem_euclid(16)) == AIR) {
+                    first_deep_flow=Some((t,p.x,p.y,p.z,id.0));
+                }
+            }
             if t >= 800 && tag=="cachoeira" {
                 let stat=repeats.entry((p.x,p.y,p.z)).or_default();
                 stat.0 += 1; stat.1=id.0;
@@ -126,6 +136,9 @@ fn execute(seed:u64,x:i32,z:i32,interval:usize,reverse:bool,tag:&str) {
             assert_eq!((outputs.len(),final_hash),(0,0xd2ccd3b04e7af617));
         }
     }
+    if let Some((tick,x,y,z,id))=first_deep_flow {
+        println!("AQUIFERO_FIRST_FLOW case={tag} interval={interval} reverse={reverse} tick={tick} at={x},{y},{z} id={id}");
+    }
     println!("{tag} spread={} local={local} surf={} hash={drain_hash:016x} tick={arrival_tick:?} last={t_last} surf_last={t_surface_end:?} final={final_hash:016x} shape={shape:016x} relative={relative:016x} peak={peak} drain={t_drain:?} changes={changes} h={h} i={interval} rev={reverse}",sites.len(),outputs.len());
 }
 fn main() {
@@ -134,8 +147,14 @@ fn main() {
         (7,-127,111,"costa"),(10972397103727567392,379,-231,"cachoeira"),
         (10972397103727567392,352,-216,"neve"),
     ];
+    let selected = std::env::var("AQUIFERO_CASE").ok();
+    if let Some(tag)=selected.as_deref() {
+        assert!(cases.iter().any(|case| case.3 == tag), "recorte desconhecido: {tag}");
+    }
     for (seed,x,z,tag) in cases {
-        if std::env::var_os("AQUIFERO_HORIZON").is_some() && tag!="cachoeira" {continue;}
+        if let Some(selected)=selected.as_deref() {
+            if tag!=selected {continue;}
+        } else if std::env::var_os("AQUIFERO_HORIZON").is_some() && tag!="cachoeira" {continue;}
         for (i,r) in [(0,false),(1,false),(2,true),(5,false),(10,true)] {
         execute(seed,x,z,i,r,tag);
     }}

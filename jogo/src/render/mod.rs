@@ -10793,8 +10793,17 @@ fn push_dropped_item(
     yaw: f32,
     light: [f32; 2],
 ) {
-    if item.is_some_and(|def| def.id == crate::item::ITEM_WOODEN_DOOR) {
-        push_flat_drop(out, center, yaw, crate::texture::TILE_OAK_DOOR_DROP, light);
+    let flat_tile = item.and_then(|def| match def.id {
+        crate::item::ITEM_WOODEN_DOOR => Some(crate::texture::TILE_OAK_DOOR_DROP),
+        // Modelos de item planos; não usar geometria posicionada,
+        // conexões ou o estado energizado do bloco dentro do mundo.
+        crate::item::ITEM_LADDER | crate::item::ITEM_TORCH | crate::item::ITEM_REDSTONE_TORCH
+        | crate::item::ITEM_RAIL | crate::item::ITEM_POWERED_RAIL
+        | crate::item::ITEM_DETECTOR_RAIL | crate::item::ITEM_ACTIVATOR_RAIL => Some(def.tile),
+        _ => None,
+    });
+    if let Some(tile) = flat_tile {
+        push_flat_drop(out, center, yaw, tile, light);
         return;
     }
     let tile = item.map_or(0, |def| def.tile);
@@ -10861,6 +10870,16 @@ fn push_dropped_item(
             for vertex in &mut out[first+12..] {
                 vertex.uv[1] = 0.5 + 0.5 * vertex.uv[1];
             }
+            return;
+        }
+        if placed == crate::block::TRAPDOOR_BOTTOM_CLOSED {
+            // Modelo sem pacote local: 3/16 da altura, UV lateral
+            // recortado, mesmo teto de vértices de um drop cúbico.
+            const HALF: f32 = 0.14 * (3.0 / 16.0);
+            let first = out.len();
+            push_box_yaw_tiles(out, center, Vec3::new(min.x,-HALF,min.z), Vec3::new(max.x,HALF,max.z),
+                yaw, [tile; 6], [1.;3], light);
+            for v in &mut out[first+12..] { v.uv[1] = 13.0/16.0 + (3.0/16.0)*v.uv[1]; }
             return;
         }
         let front = crate::block::furnace_front_tile(placed, 2, -1).unwrap_or(side);
@@ -15860,6 +15879,15 @@ mod dot_cidade_streaming_app {
         assert_eq!(initial.dimension, Dimension::Overworld);
         assert!(initial.player.unwrap().survival.mode.is_creative());
         assert!(profile.plan().ship_rewards_only());
+        // Editar um chunk do mundo principal com água natural na borda
+        // força o save combinado dentro do plano nativo da cidade.
+        let seam = ChunkPos::new(-3, 2);
+        let mut marked = crate::chunk::Chunk::new(seam);
+        marked.set(15, 30, 7, crate::block::WATER);
+        marked.mark_generated_aquifer(15, 30, 7);
+        marked.set(8, 55, 8, crate::block::STONE);
+        marked.edited = true;
+        app.world.insert_chunk(marked);
         app.travel_through_final_portal();
         assert_eq!(app.world.dimension,Dimension::Final);
         assert!(app.world.has_ship_only_progression());
@@ -15878,6 +15906,11 @@ mod dot_cidade_streaming_app {
         assert_eq!(app.world.item_frames()[0].state,FrameState::Empty);
         assert_eq!(app.drops.iter().filter(|d| d.stack.item==ITEM_ELYTRA).count(),1);
         assert!(app.save_game());
+        let (saved_profile, saved) = CityProfile::open_native(&native_entry.dir).unwrap();
+        assert!(saved_profile.plan().ship_rewards_only());
+        assert_eq!(saved.versao, save::SAVE_VERSION_AQUIFER_PERIMETER);
+        let inactive = saved.others.iter().find(|d| d.dimension == Dimension::Overworld).unwrap();
+        assert!(inactive.world.chunk(seam).unwrap().generated_aquifer_border(15, 30, 7));
         // Reabre pela mesma rotina do menu, sem passar JAR nem flag.
         app.load_save_in_preview_scope(&native_entry.save_path,None).unwrap();
         assert_eq!(app.world.item_frames()[0].state,FrameState::Empty);
@@ -15886,6 +15919,10 @@ mod dot_cidade_streaming_app {
         assert_eq!(app.world.dimension,Dimension::Overworld);
         assert!(app.save_game());
         app.load_save_in_preview_scope(&native_entry.save_path,None).unwrap();
+        let main_chunk = app.world.chunk(seam).unwrap();
+        assert_eq!(main_chunk.get(15, 30, 7), crate::block::WATER);
+        assert!(main_chunk.generated_aquifer_border(15, 30, 7));
+        println!("END_NATIVE_AQUIFER_OK");
         let end = app.inactive.iter().find(|d| d.dimension==Dimension::Final).unwrap();
         assert_eq!(end.world.item_frames()[0].state,FrameState::Empty);
         assert!(end.world.has_ship_only_progression());
@@ -16249,9 +16286,18 @@ mod dragon_trophy_app_tests {
     use crate::block::{AIR,STONE,dragon_head_block,dragon_head_support};
     use crate::item::ITEM_DRAGON_HEAD;
 
+    // Exercita o formato de troféu sozinho, sem depender da água
+    // subterrânea da seed padrão em um chunk editado pelo cenário.
+    fn trophy_app() -> App {
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.world=World::new(81);
+        app.world.insert_chunk(crate::chunk::Chunk::new(ChunkPos::new(0,0)));
+        app
+    }
+
     #[test]
     fn trofeu_recoloca_pelo_clique_remove_apoio_e_guarda_no_bau_do_ender() {
-        let mut app=App::build(AudioEngine::silent_for_test);
+        let mut app=trophy_app();
         let wall=IVec3::new(4,210,5);
         let support=IVec3::new(4,210,4);
         for x in 3..=7 { for z in 3..=8 { app.world.set_block_quiet(IVec3::new(x,209,z),STONE); } }
@@ -16315,7 +16361,7 @@ mod dragon_trophy_app_tests {
 
     #[test]
     fn trofeu_quebra_uma_vez_e_persiste_com_apoio_e_inventario() {
-        let mut app=App::build(AudioEngine::silent_for_test);
+        let mut app=trophy_app();
         let at=IVec3::new(4,210,5);
         let wall=dragon_head_block(true,1);
         let support=dragon_head_support(at,wall).unwrap();

@@ -1,5 +1,5 @@
 use super::*;
-use crate::{block::{AIR, GRASS, LOG, TORCH}, chunk::Chunk, item::{ITEM_APPLE, ITEM_GRASS, ITEM_LOG, ITEM_TORCH},
+use crate::{block::{AIR, FURNACE, GRASS, LOG}, chunk::Chunk, item::{ITEM_APPLE, ITEM_FURNACE, ITEM_GRASS, ITEM_LOG},
     texture::{TILE_DIRT, TILE_GRASS_TOP, TILE_LOG_SIDE, TILE_LOG_TOP},
     vanilla_data::parse_json, vanilla_model::bake_models};
 
@@ -39,18 +39,18 @@ fn drop_de_tronco_repete_materiais_das_faces_do_bloco_colocado() {
 #[test]
 fn drop_respeita_uv_e_tamanho_de_um_modelo_local_compacto() {
     let app = App::build(AudioEngine::silent_for_test);
-    let states = std::collections::HashMap::from([("torch".into(),
-        parse_json(br#"{"variants":{"":{"model":"minecraft:block/mock_torch"}}}"#).unwrap())]);
-    let models = std::collections::HashMap::from([("block/mock_torch".into(),parse_json(br##"{
+    let states = std::collections::HashMap::from([("furnace".into(),
+        parse_json(br#"{"variants":{"facing=north,lit=false":{"model":"minecraft:block/mock_furnace"}}}"#).unwrap())]);
+    let models = std::collections::HashMap::from([("block/mock_furnace".into(),parse_json(br##"{
         "textures":{"front":"minecraft:block/stone"},
         "elements":[{"from":[0,0,1],"to":[16,8,15],
             "faces":{"north":{"texture":"#front","uv":[2,3,8,9]}}}]
     }"##).unwrap())]);
     let baked = bake_models(&states, &models, app.world.registry.len());
-    let quad = baked.quads(TORCH).unwrap()[0];
+    let quad = baked.quads(FURNACE).unwrap()[0];
     let at = Vec3::new(3.,2.,1.);
     let mut out = Vec::new();
-    push_dropped_item(&mut out, app.items.get(ITEM_TORCH), &app.world.registry, Some(&baked),
+    push_dropped_item(&mut out, app.items.get(ITEM_FURNACE), &app.world.registry, Some(&baked),
         at, 0., [0.8,0.3]);
     assert_eq!(out.len(),6);
     for (vertex, idx) in out.iter().zip([0,1,2,0,2,3]) {
@@ -190,5 +190,87 @@ fn escada_dropada_retem_modelo_local_com_mais_de_seis_faces() {
     assert!(dropped.iter().all(|v| v.tile == crate::texture::TILE_STONE as u32));
     for (v, uv) in dropped.iter().zip(quads.iter().flat_map(|q| [0,1,2,0,2,3].map(|i|q.uv[i]))) {
         assert_eq!(v.uv, uv);
+    }
+}
+
+#[test]
+fn drop_da_porta_usa_sprite_nos_dois_lados_nao_meia_porta_em_caixa() {
+    use crate::{item::ITEM_WOODEN_DOOR,texture::TILE_OAK_DOOR_DROP};
+    let items = crate::item::ItemRegistry::new();
+    let blocks = crate::block::BlockRegistry::new();
+    let mut out = Vec::new();
+    let at = Vec3::new(3., 2., 1.);
+    push_dropped_item(&mut out, items.get(ITEM_WOODEN_DOOR), &blocks, None,
+        at, std::f32::consts::FRAC_PI_2, [0.8, 0.3]);
+    assert_eq!(out.len(), 12);
+    for (i, face) in out.chunks_exact(6).enumerate() {
+        let normal = if i == 0 { 1. } else { -1. };
+        assert!(face.iter().all(|v| (v.position[0] - at.x).abs() < 1e-6
+            && v.tile == u32::from(TILE_OAK_DOOR_DROP) && v.light == [0.8,0.3]
+            && v.normal[0] == normal));
+        let uv = [[0.,1.],[1.,1.],[1.,0.],[0.,0.]];
+        assert!(uv.iter().all(|wanted| face.iter().any(|v| v.uv == *wanted)));
+        let a = face[0].position;
+        let b = face[1].position;
+        let c = face[2].position;
+        assert!(((b[1]-a[1])*(c[2]-a[2])-(b[2]-a[2])*(c[1]-a[1])) * normal > 0.);
+    }
+}
+
+#[test]
+fn escada_de_mao_e_alcapao_dropados_nao_viram_cubos() {
+    use crate::{item::{ITEM_LADDER, ITEM_OAK_TRAPDOOR}, texture::{TILE_LADDER, TILE_OAK_TRAPDOOR}};
+    let items = crate::item::ItemRegistry::new();
+    let blocks = crate::block::BlockRegistry::new();
+    let light = [0.85, 0.2];
+    let mut geometry = Vec::new();
+    push_dropped_item(&mut geometry, items.get(ITEM_LADDER), &blocks, None,
+        Vec3::ZERO, 0.0, light);
+    assert_eq!(geometry.len(), 12);
+    assert!(geometry.iter().all(|v| v.position[2] == 0.0 && v.normal[0] == 0.0 &&
+        v.normal[1] == 0.0 && v.tile == u32::from(TILE_LADDER) && v.light == light));
+    assert!(geometry[..6].iter().all(|v| v.normal[2] == 1.0));
+    assert!(geometry[6..].iter().all(|v| v.normal[2] == -1.0));
+
+    geometry.clear();
+    push_dropped_item(&mut geometry, items.get(ITEM_OAK_TRAPDOOR), &blocks, None,
+        Vec3::ZERO, 0.8, light);
+    assert_eq!(geometry.len(), 36);
+    let height = 0.28 * (3.0 / 16.0);
+    let (first, rest) = geometry.split_at(12);
+    assert!(geometry.iter().all(|v| v.position[1].abs() == height / 2.0 &&
+        v.tile == u32::from(TILE_OAK_TRAPDOOR) && v.light == light));
+    assert!(first.iter().any(|v| v.uv[1] == 0.0), "tampa usa imagem inteira");
+    assert!(rest.iter().all(|v| (13.0/16.0..=1.0).contains(&v.uv[1])));
+}
+
+#[test]
+fn tochas_e_quatro_trilhos_dropados_usam_sprite_de_item_neutro() {
+    use crate::{item::*, texture::*};
+    let items = ItemRegistry::new();
+    let blocks = crate::block::BlockRegistry::new();
+    let pos = Vec3::new(13.25, 49.5, -71.5);
+    let yaw: f32 = 0.83;
+    let normal = [yaw.sin(), 0.0, yaw.cos()];
+    let light = [0.3, 0.8];
+    let mut vertices = Vec::new();
+    for (item, tile) in [
+        (ITEM_TORCH,TILE_TORCH), (ITEM_REDSTONE_TORCH,TILE_REDSTONE_TORCH),
+        (ITEM_RAIL,TILE_RAIL), (ITEM_POWERED_RAIL,TILE_POWERED_RAIL_OFF),
+        (ITEM_DETECTOR_RAIL,TILE_DETECTOR_RAIL_OFF), (ITEM_ACTIVATOR_RAIL,TILE_ACTIVATOR_RAIL_OFF),
+    ] {
+        vertices.clear();
+        push_dropped_item(&mut vertices, items.get(item), &blocks, None, pos, yaw, light);
+        assert_eq!(vertices.len(), 12, "dois lados de um único plano por item");
+        assert!(vertices.iter().all(|v| v.tile == u32::from(tile) && v.light == light));
+        for (i,v) in vertices.iter().enumerate() {
+            let [x,y,z] = v.position;
+            let plane = (x-pos.x)*normal[0] + (z-pos.z)*normal[2];
+            assert!(plane.abs() < 0.00001);
+            assert!(((y-pos.y).abs()-0.14).abs() < 0.00001);
+            assert_eq!(v.normal, if i < 6 {normal} else {normal.map(|c| -c)});
+        }
+        assert!(vertices.iter().any(|v| v.uv == [0.0,0.0]));
+        assert!(vertices.iter().any(|v| v.uv == [1.0,1.0]));
     }
 }

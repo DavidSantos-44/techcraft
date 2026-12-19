@@ -217,6 +217,9 @@ pub const SAVE_VERSION_DRAGON_TROPHY: u32 = 39;
 pub const SAVE_VERSION_CHORUS_FLOWER: u32 = 40;
 pub const SAVE_VERSION_ELYTRA_REPAIR: u32 = 41;
 pub const SAVE_VERSION_PHANTOM_REST: u32 = 42;
+// 43–45 reservados para perfis QA; este footer é independente deles.
+pub const SAVE_VERSION_AQUIFER_PERIMETER: u32 = 46;
+const AQUIFER_FOOTER: &[u8;4] = b"AQF1";
 const PHANTOM_REST_FOOTER: &[u8;4] = b"RST1";
 const ELYTRA_REPAIR_FOOTER: &[u8; 4] = b"MEM1";
 const CHORUS_FLOWER_FOOTER: &[u8; 4] = b"CHR1";
@@ -225,6 +228,7 @@ const ENDER_STORAGE_FOOTER: &[u8; 4] = b"END1";
 fn supported_save_version(version: u32) -> bool {
     (1..=SAVE_VERSION_DISCOVERY).contains(&version)
         || matches!(version, SAVE_VERSION_ENDER_STORAGE | SAVE_VERSION_DRAGON_TROPHY | SAVE_VERSION_CHORUS_FLOWER | SAVE_VERSION_ELYTRA_REPAIR | SAVE_VERSION_PHANTOM_REST)
+        || version == SAVE_VERSION_AQUIFER_PERIMETER
 }
 const DISCOVERY_FOOTER: &[u8;4] = b"RCP1";
 use crate::vanilla_data::recipe_discovery::DiscoverySave;
@@ -880,6 +884,11 @@ fn game_to_bytes_body(
         out.extend_from_slice(PHANTOM_REST_FOOTER);
         out[4..8].copy_from_slice(&SAVE_VERSION_PHANTOM_REST.to_le_bytes());
     }
+    if let Some(overworld) = std::iter::once(world).chain(others.iter().map(|(w,_)|*w))
+        .find(|w| w.dimension == Dimension::Overworld)
+    {
+        write_aquifer_perimeter(&mut out, overworld);
+    }
     let crc = crc32(&out);
     out.extend_from_slice(&crc.to_le_bytes());
     out
@@ -1429,6 +1438,61 @@ fn read_campfire_archives(reader:&mut Reader<'_>,world:&mut World,others:&mut [D
 }
 
 const RIVER_SURFACE_TAG: &[u8; 4] = b"RIV1";
+
+/// Guarda só colunas não vazias de chunks editados. Nos chunks
+/// naturais a seed já reconstrói essas marcas; saves antigos não
+/// recebem inferências sobre água colocada pelo jogador.
+fn write_aquifer_perimeter(out: &mut Vec<u8>, world: &World) {
+    let mut relevant: Vec<_> = world.chunks().filter_map(|chunk| {
+        let masks = chunk.aquifer_perimeter()?;
+        let count = masks.iter().filter(|&&m|m!=0).count() as u8;
+        (chunk.edited && count != 0).then_some((chunk.pos,masks,count))
+    }).collect();
+    if relevant.is_empty() { return; }
+    relevant.sort_unstable_by_key(|(pos,_,_)|(pos.x,pos.z));
+    let base: [u8;4] = out[4..8].try_into().unwrap();
+    let start = out.len();
+    out.extend_from_slice(&(relevant.len() as u32).to_le_bytes());
+    for (pos,masks,count) in relevant {
+        out.extend_from_slice(&pos.x.to_le_bytes());
+        out.extend_from_slice(&pos.z.to_le_bytes());
+        out.push(count);
+        for (column,&mask) in masks.iter().enumerate().filter(|(_,mask)|**mask!=0) {
+            out.push(column as u8);
+            out.extend_from_slice(&mask.to_le_bytes());
+        }
+    }
+    let len = u32::try_from(out.len()-start).expect("tamanho do mapa de bordas");
+    out.extend_from_slice(&len.to_le_bytes());
+    out.extend_from_slice(&base);
+    out.extend_from_slice(AQUIFER_FOOTER);
+    out[4..8].copy_from_slice(&SAVE_VERSION_AQUIFER_PERIMETER.to_le_bytes());
+}
+
+fn read_aquifer_perimeter(payload: &[u8], world: &mut World) -> Result<(), SaveError> {
+    let mut r=Reader { data:payload, at:0 };
+    let count=r.u32()? as usize;
+    if count==0 || count>world.chunk_count() { return Err(SaveError::CorruptChunk); }
+    let mut last=None;
+    for _ in 0..count {
+        let pos=ChunkPos::new(r.i32()?,r.i32()?);
+        let key=(pos.x,pos.z);
+        if last.is_some_and(|prev|key<=prev) { return Err(SaveError::CorruptChunk); }
+        last=Some(key);
+        let columns=r.u8()?;
+        if columns==0 || columns>60 {return Err(SaveError::CorruptChunk);}
+        let mut prev=None;
+        for _ in 0..columns {
+            let column=r.u8()?;
+            let mask=u128::from_le_bytes(r.take(16)?.try_into().unwrap());
+            if prev.is_some_and(|last|column<=last)
+                || !world.restore_aquifer_column(pos,column,mask) { return Err(SaveError::CorruptChunk); }
+            prev=Some(column);
+        }
+    }
+    if r.at!=payload.len() {return Err(SaveError::CorruptChunk);}
+    Ok(())
+}
 
 fn write_river_surface(out: &mut Vec<u8>, world: &World) {
     let mut relevant: Vec<_> = world.chunks().filter_map(|chunk| {
@@ -2195,17 +2259,28 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
     if !supported_save_version(actual_version) {
         return Err(SaveError::UnsupportedVersion(actual_version));
     }
-    let (body, repair_version, phantom_rest) = if actual_version == SAVE_VERSION_PHANTOM_REST {
+    let (body, rest_version, aquifer_payload) = if actual_version == SAVE_VERSION_AQUIFER_PERIMETER {
+        let footer=body.len().checked_sub(12).filter(|&at|at>=8).ok_or(SaveError::Truncated)?;
+        if &body[footer+8..] != AQUIFER_FOOTER {return Err(SaveError::CorruptChunk);}
+        let len=u32::from_le_bytes(body[footer..footer+4].try_into().unwrap()) as usize;
+        let inner=u32::from_le_bytes(body[footer+4..footer+8].try_into().unwrap());
+        if len<30 || inner<SAVE_VERSION || inner==SAVE_VERSION_AQUIFER_PERIMETER || !supported_save_version(inner) {
+            return Err(SaveError::CorruptChunk);
+        }
+        let start=footer.checked_sub(len).filter(|&at|at>=8).ok_or(SaveError::Truncated)?;
+        (&body[..start],inner,Some(&body[start..footer]))
+    } else { (body,actual_version,None) };
+    let (body, repair_version, phantom_rest) = if rest_version == SAVE_VERSION_PHANTOM_REST {
         let footer = body.len().checked_sub(16).filter(|&p| p>=8).ok_or(SaveError::Truncated)?;
         if &body[footer+12..] != PHANTOM_REST_FOOTER { return Err(SaveError::CorruptChunk); }
         let ns=u64::from_le_bytes(body[footer..footer+8].try_into().unwrap());
         let inner=u32::from_le_bytes(body[footer+8..footer+12].try_into().unwrap());
-        if ns==0 || inner<SAVE_VERSION || inner==SAVE_VERSION_PHANTOM_REST || !supported_save_version(inner) {
+        if ns==0 || inner<SAVE_VERSION || matches!(inner, SAVE_VERSION_PHANTOM_REST | SAVE_VERSION_AQUIFER_PERIMETER) || !supported_save_version(inner) {
             return Err(SaveError::CorruptChunk);
         }
         let rest=crate::phantom_rest::RestClock::from_persisted(ns).ok_or(SaveError::CorruptChunk)?;
         (&body[..footer],inner,Some(rest))
-    } else { (body,actual_version,None) };
+    } else { (body,rest_version,None) };
     let (body, chorus_version) = if repair_version == SAVE_VERSION_ELYTRA_REPAIR {
         let footer = body.len().checked_sub(8).filter(|&at| at >= 8).ok_or(SaveError::Truncated)?;
         if &body[footer + 4..] != ELYTRA_REPAIR_FOOTER { return Err(SaveError::CorruptChunk); }
@@ -2581,6 +2656,12 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
                 return Err(SaveError::CorruptChunk);
             }
         }
+    }
+    if let Some(payload)=aquifer_payload {
+        let overworld=if world.dimension==Dimension::Overworld { &mut world }
+            else { &mut others.iter_mut().find(|w|w.dimension==Dimension::Overworld)
+                .ok_or(SaveError::CorruptChunk)?.world };
+        read_aquifer_perimeter(payload,overworld)?;
     }
     if let Some(rest)=phantom_rest {
         player.as_mut().ok_or(SaveError::CorruptChunk)?.survival.phantom_rest=rest;
@@ -3743,6 +3824,114 @@ mod ender_storage_save_tests {
             damaged[offset] = bad;
             damaged.extend_from_slice(&crc32(&damaged).to_le_bytes());
             assert!(matches!(game_from_bytes(&damaged), Err(SaveError::CorruptChunk | SaveError::Truncated)));
+        }
+    }
+}
+
+#[cfg(test)]
+mod aquifer_perimeter_tests {
+    use super::*;
+    use crate::block::{AIR, STONE, WATER};
+    use crate::item::ItemRegistry;
+
+    fn chunk_with_seam() -> Chunk {
+        let mut c=Chunk::new(ChunkPos::new(-1,1));
+        for (x,y,z) in [(0,10,0),(15,29,5),(0,25,15),(0,116,8)] {
+            c.set(x,y,z,WATER);
+            c.mark_generated_aquifer(x,y,z);
+        }
+        c.set(0,116,8,AIR); // remoção invalida só a marca correspondente
+        c.set(0,116,8,WATER); // água de balde não volta a ser natural
+        c.set(8,110,8,STONE);
+        c.edited=true;
+        c
+    }
+
+    #[test]
+    fn perimetro_ralo_convive_com_relogio_e_dimensao_inativa() {
+        let mut overworld=World::new(11);
+        let saved=chunk_with_seam();
+        let cp=saved.pos;
+        let mask=*saved.aquifer_perimeter().unwrap();
+        overworld.insert_chunk(saved);
+        // Chunks não editados não entram no save nem no mapa.
+        let mut other=chunk_with_seam();
+        other.edited=false;
+        other.pos=ChunkPos::new(6,6);
+        overworld.insert_chunk(other);
+
+        let active=World::new_dimension(11,Dimension::Infernal);
+        let empty=World::new_dimension(11,Dimension::Final);
+        let mut p=PlayerSave::new(Vec3::ZERO,0.0,0.0,Vec3::ZERO,SurvivalState::new());
+        p.survival.phantom_rest.advance(0.1);
+        let extra=SaveExtras {
+            furnaces:&HashMap::new(),chests:&HashMap::new(),button_timers:&HashMap::new(),
+            enchanting:&HashMap::new(),anvils:&HashMap::new(),tech:None,village:None,endgame:None,
+            structures:None,brewing:None,wither:None,beacons:None,
+        };
+        let bytes=game_to_bytes_dimensions(11,&active,Some(&p),&extra,
+            &[(&overworld,&extra),(&empty,&extra)]);
+        assert_eq!(save_version_of(&bytes),Some(SAVE_VERSION_AQUIFER_PERIMETER));
+        let back=game_from_bytes(&bytes).unwrap();
+        assert_eq!(back.dimension,Dimension::Infernal);
+        assert_eq!(back.player.unwrap().survival.phantom_rest.persisted(),
+                   p.survival.phantom_rest.persisted());
+        let loaded=&back.others.iter().find(|d|d.dimension==Dimension::Overworld).unwrap().world;
+        assert_eq!(loaded.chunk(cp).unwrap().aquifer_perimeter(), Some(&mask));
+        assert!(loaded.chunk(ChunkPos::new(6,6)).is_none());
+        assert!(!loaded.chunk(cp).unwrap().generated_aquifer_border(0,116,8));
+        assert_eq!(loaded.chunk(cp).unwrap().get(0,116,8),WATER);
+    }
+
+    #[test]
+    fn perimetro_ralo_preserva_trofeu_e_bau_em_duas_reaberturas() {
+        let mut world = World::new(11);
+        let mut saved = chunk_with_seam();
+        let cp = saved.pos;
+        let trophy = crate::block::dragon_head_block(false, 1);
+        saved.set(8, 111, 8, trophy);
+        let mask = *saved.aquifer_perimeter().unwrap();
+        world.insert_chunk(saved);
+        let pos = Vec3::new(-7.5, 115., 24.5);
+        let mut player = PlayerSave::new(pos, 0., 0., pos, SurvivalState::new());
+        let items = ItemRegistry::new();
+        let stack = ItemStack::new(&items, crate::item::ITEM_DRAGON_HEAD, 1);
+        player.survival.replace_ender_slot(0, Some(stack), &items).unwrap();
+        let furnaces = HashMap::new();
+        let mut bytes = game_to_bytes(&world, Some(&player), &furnaces);
+        for _ in 0..2 {
+            assert_eq!(save_version_of(&bytes), Some(SAVE_VERSION_AQUIFER_PERIMETER));
+            let footer = bytes.len() - 16;
+            assert_eq!(&bytes[footer + 4..footer + 8], &SAVE_VERSION_DRAGON_TROPHY.to_le_bytes());
+            let loaded = game_from_bytes(&bytes).unwrap();
+            let chunk = loaded.world.chunk(cp).unwrap();
+            assert_eq!(chunk.aquifer_perimeter(), Some(&mask));
+            assert_eq!(chunk.get(8, 111, 8), trophy);
+            assert_eq!(loaded.player.as_ref().unwrap().survival.ender_storage().unwrap().slots[0], Some(stack));
+            bytes = game_to_bytes(&loaded.world, loaded.player.as_ref(), &furnaces);
+        }
+    }
+
+    #[test]
+    fn rejeita_footer_ou_marca_impossivel_sem_degradar_save_antigo() {
+        assert_eq!(save_version_of(&world_to_bytes(&World::new(11))),Some(SAVE_VERSION));
+        let mut overworld=World::new(11);
+        overworld.insert_chunk(chunk_with_seam());
+        let bytes=world_to_bytes(&overworld);
+        let body=&bytes[..bytes.len()-4];
+        let footer=body.len()-12;
+        assert_eq!(&body[footer+8..],AQUIFER_FOOTER);
+        let len=u32::from_le_bytes(body[footer..footer+4].try_into().unwrap()) as usize;
+        let start=footer-len;
+        // Corrupção de posição do payload, versão recursiva, coluna
+        // fora da borda e bit sobre ar sem mudar a validade do CRC.
+        for (offset,value) in [(footer,0xff),(footer+4,SAVE_VERSION_AQUIFER_PERIMETER as u8),
+            (start+13,60),(start+14,1),(footer+8,b'X')] {
+            let mut bad=body.to_vec();
+            bad[offset]=value;
+            let crc=crc32(&bad);
+            bad.extend_from_slice(&crc.to_le_bytes());
+            assert!(matches!(game_from_bytes(&bad),Err(SaveError::CorruptChunk|SaveError::Truncated)), "offset={offset}");
         }
     }
 }
