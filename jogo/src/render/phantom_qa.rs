@@ -1,7 +1,8 @@
 //! Encontro isolado. Nenhum save comum ou gerador normal pode instanciá-lo.
-use super::{App, DroppedItem, GameMode, ItemStack, Vec3};
+use super::{App, DroppedItem, GameMode, ItemStack, ShellScreen, Vec3};
 use crate::dimension::Dimension;
 use crate::endgame::ray_hit_aabb;
+use crate::phantom_attempt::JavaAttemptClock;
 use crate::phantom_flight::{Flight, Perception};
 use crate::raycast::raycast_collision;
 use crate::world::World;
@@ -18,7 +19,33 @@ pub(super) struct Encounter {
     health: f32,
     burn_ticks: u8,
     seed: u64,
-    persisted_arena: bool,
+    scope: EncounterScope,
+}
+
+#[derive(Clone, Copy)]
+enum EncounterScope {
+    Fixed,
+    Clock,
+    #[cfg(test)]
+    Fixture,
+}
+
+#[derive(Default)]
+pub(super) struct ClockTrial {
+    clock: JavaAttemptClock,
+    frame_remainder: Duration,
+}
+
+impl ClockTrial {
+    pub(super) fn from_save(world: &World, has_visual: bool) -> Result<Option<Self>, String> {
+        use crate::phantom_arena::{clock_state, ArenaState};
+        match clock_state(world) {
+            Some(ArenaState::Spent) => Ok(None),
+            Some(ArenaState::Ready) if has_visual => Ok(Some(Self::default())),
+            Some(ArenaState::Ready) => Err("A bancada do relógio precisa da textura local do phantom".into()),
+            None => Err("Este arquivo não tem a assinatura da bancada do relógio".into()),
+        }
+    }
 }
 
 impl Encounter {
@@ -29,7 +56,7 @@ impl Encounter {
             health: HEALTH,
             burn_ticks: 0,
             seed: world.seed,
-            persisted_arena: false,
+            scope: EncounterScope::Fixture,
         }))
     }
 
@@ -39,7 +66,7 @@ impl Encounter {
             Some(ArenaState::Spent)=>Ok(None),
             Some(ArenaState::Ready) if has_visual => {
                 let flight=Flight::new(world,FLY_START,0).ok_or("O ponto de voo da arena não está livre")?;
-                Ok(Some(Box::new(Self{flight,health:HEALTH,burn_ticks:0,seed:world.seed,persisted_arena:true})))
+                Ok(Some(Box::new(Self{flight,health:HEALTH,burn_ticks:0,seed:world.seed,scope:EncounterScope::Fixed})))
             }
             Some(ArenaState::Ready)=>Err("A arena precisa da textura do phantom da sua instalação do Minecraft Java; nenhum phantom foi ativado".into()),
             None=>Err("Este arquivo não tem a assinatura da arena descartável do phantom".into()),
@@ -57,6 +84,65 @@ impl Encounter {
 }
 
 impl App {
+    pub(super) fn tick_phantom_clock_trial(&mut self, dt: f32) {
+        use crate::phantom_arena::{clock_state, ArenaState};
+        use crate::phantom_attempt::{plan_java_survival_group, JavaAttemptTick};
+        use crate::{phantom_flight::SpawnPlayer, shell::Difficulty};
+        if self.screen != ShellScreen::Playing || self.survival.is_dead() {
+            return;
+        }
+        let Some(trial) = self.phantom_clock_trial.as_mut() else { return; };
+        if clock_state(&self.world) != Some(ArenaState::Ready) {
+            self.phantom_clock_trial = None;
+            return;
+        }
+        let Ok(dt) = Duration::try_from_secs_f32(dt) else { return; };
+        const STEP: Duration = Duration::from_millis(50);
+        // Mesma unidade de 20 Hz, independente de F3/FPS. Não se usa
+        // tempo de parede nem se acumula atraso enquanto pausado.
+        trial.frame_remainder += dt.min(Duration::from_millis(250));
+        while trial.frame_remainder >= STEP {
+            trial.frame_remainder -= STEP;
+            let dark = !self.day.is_day();
+            let tick = trial.clock.tick(true, true, true, dark, |_| 0);
+            if tick != JavaAttemptTick::Due {
+                continue;
+            }
+            let player = SpawnPlayer {
+                feet: self.player.pos,
+                mode: self.survival.mode,
+                dark,
+                hostile_spawns: true,
+                insomnia_spawns: true,
+            };
+            // Sorteios controlados nesta bancada exclusiva: um candidato
+            // +5 leste, +20 alto, 0 sul e grupo de um. Não é RNG natural.
+            let mut draws = 0;
+            let planned = plan_java_survival_group(tick, &self.world, &self.survival.phantom_rest,
+                player, Difficulty::Normal, 2.0, || 0.25, |bound| {
+                    draws += 1;
+                    match (draws, bound) {
+                        (1, bound) => bound - 1,
+                        (2, 15) | (5, 3) => 0,
+                        (3, 21) => 15,
+                        (4, 21) => 10,
+                        _ => bound, // Ordem inesperada: não cria encontro.
+                    }
+                }, 7);
+            let Some(group) = planned else { continue; };
+            debug_assert_eq!(group.count, 1);
+            self.phantom_qa = Some(Box::new(Encounter {
+                flight: group.accepted,
+                health: HEALTH,
+                burn_ticks: 0,
+                seed: self.world.seed,
+                scope: EncounterScope::Clock,
+            }));
+            self.phantom_clock_trial = None;
+            break;
+        }
+    }
+
     pub(super) fn tick_phantom_qa(&mut self, dt: f32) {
         let Some(active) = self.phantom_qa.as_mut() else {
             return;
@@ -159,8 +245,14 @@ impl App {
         let Some(encounter) = self.phantom_qa.take() else {
             return;
         };
-        if encounter.persisted_arena {
-            if !crate::phantom_arena::spend(&mut self.world) {
+        let signed_trial = match encounter.scope {
+            EncounterScope::Fixed => Some(false),
+            EncounterScope::Clock => Some(true),
+            #[cfg(test)]
+            EncounterScope::Fixture => None,
+        };
+        if let Some(clock_trial) = signed_trial {
+            if !crate::phantom_arena::spend(&mut self.world, clock_trial) {
                 return;
             }
             self.queue_affected(crate::phantom_arena::MARK);
@@ -176,7 +268,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{AudioEngine, ShellScreen};
+    use super::super::AudioEngine;
     use super::*;
     use crate::block::{AIR, STONE};
     use crate::chunk::{Chunk, ChunkPos};
@@ -388,7 +480,7 @@ mod tests {
         let center = ready.accepted.center;
         app.phantom_qa = Some(Box::new(Encounter {
             flight: ready.accepted, health: HEALTH, burn_ticks: 0,
-            seed: app.world.seed, persisted_arena: false,
+            seed: app.world.seed, scope: EncounterScope::Fixture,
         }));
         app.player.pos = center - Vec3::new(0.0, 1.6, -2.0);
         app.survival.inventory.slots[0] = Some(ItemStack::new(&app.items, ITEM_DIAMOND_SWORD, 1));
@@ -404,6 +496,82 @@ mod tests {
         assert!(app.phantom_qa.is_none());
         assert_eq!(app.world.get_block(center.block_pos()), AIR);
         assert_eq!(crate::phantom_arena::arena_state(&app.world), None);
+    }
+
+    #[test]
+    fn bancada_do_relogio_nasce_por_tick_e_nao_repete_apos_salvar() {
+        use crate::phantom_arena::{
+            clock_state, stamp_clock_signature, ArenaState, CLOCK_NAME, CLOCK_SEED,
+            CLOCK_SLUG, FLOOR_Y, PLAYER_FEET,
+        };
+        use crate::save::{load_game, save_game, PlayerSave};
+        use crate::shell::{create_world_entry, WORLD_SAVE_FILE};
+
+        let root = std::env::temp_dir().join(format!(
+            "techcraft-phantom-live-clock-{}", std::process::id()
+        ));
+        std::fs::create_dir(&root).unwrap();
+        let entry = create_world_entry(&root.join("mundos"), CLOCK_NAME, CLOCK_SEED, GameMode::Survival.name())
+            .unwrap();
+        assert_eq!(entry.slug, CLOCK_SLUG);
+        let mut source = World::new(CLOCK_SEED);
+        for z in 0..16 {
+            for x in 0..16 {
+                source.set_block_quiet(IVec3::new(x, FLOOR_Y, z), STONE);
+            }
+        }
+        assert!(stamp_clock_signature(&mut source));
+        let mut inv = crate::survival::SurvivalState::new();
+        inv.mode = GameMode::Survival;
+        inv.phantom_rest.advance(3600.0);
+        inv.phantom_rest.advance(0.05);
+        let p = PlayerSave::new(PLAYER_FEET, 0., 0., PLAYER_FEET, inv);
+        save_game(&source, &p, &std::collections::HashMap::new(), &entry.save_path).unwrap();
+
+        let duplicate = root.join("outro").join(WORLD_SAVE_FILE);
+        std::fs::create_dir(duplicate.parent().unwrap()).unwrap();
+        std::fs::copy(&entry.save_path, &duplicate).unwrap();
+        let mut app = App::build(AudioEngine::silent_for_test);
+        app.load_save_with_phantom_scope(&duplicate, None, None, Some(&root), true).unwrap();
+        assert!(app.phantom_clock_trial.is_none() && app.phantom_qa.is_none());
+        let before = std::fs::read(&entry.save_path).unwrap();
+        assert!(app.load_save_with_phantom_scope(&entry.save_path, None, None, Some(&root), false)
+            .unwrap_err().contains("textura"));
+        assert_eq!(std::fs::read(&entry.save_path).unwrap(), before);
+
+        app.load_save_with_phantom_scope(&entry.save_path, None, None, Some(&root), true).unwrap();
+        app.current_world = Some(entry.clone());
+        assert!(app.phantom_clock_trial.is_some() && app.phantom_qa.is_none());
+        app.screen = ShellScreen::Paused;
+        app.tick_phantom_clock_trial(0.2);
+        assert!(app.phantom_qa.is_none());
+        app.screen = ShellScreen::Playing;
+        for _ in 0..2 {
+            app.tick_phantom_clock_trial(0.016);
+            assert!(app.phantom_qa.is_none());
+        }
+        app.tick_phantom_clock_trial(0.018);
+        assert!(app.phantom_clock_trial.is_none(), "o primeiro tick deve permitir a tentativa");
+        let center = app.phantom_qa.as_ref().unwrap().flight.center;
+        assert_eq!(center, Vec3::new(13.5, 229.5, 12.5));
+        assert_eq!(clock_state(&app.world), Some(ArenaState::Ready));
+
+        app.player.pos = center - Vec3::new(0.0, 1.6, -2.0);
+        app.survival.inventory.slots[0] = Some(ItemStack::new(&app.items, ITEM_DIAMOND_SWORD, 1));
+        aim(&mut app, center);
+        for _ in 0..8 {
+            if app.phantom_qa.is_none() { break; }
+            app.attack_cooldown = 0.0;
+            assert!(app.attack_phantom_qa(app.player.eye(), app.player.look_dir()));
+        }
+        assert!(app.phantom_qa.is_none());
+        assert_eq!(app.drops.iter().filter(|d| d.stack.item == ITEM_PHANTOM_MEMBRANE).count(), 1);
+        assert!(app.save_game());
+        assert_eq!(clock_state(&load_game(&entry.save_path).unwrap().world), Some(ArenaState::Spent));
+        app.load_save_with_phantom_scope(&entry.save_path, None, None, Some(&root), true).unwrap();
+        assert!(app.phantom_clock_trial.is_none() && app.phantom_qa.is_none());
+        assert_eq!(app.drops.iter().filter(|d| d.stack.item == ITEM_PHANTOM_MEMBRANE).count(), 1);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

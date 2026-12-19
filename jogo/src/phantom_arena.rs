@@ -9,6 +9,9 @@ use std::path::Path;
 pub const ROOT_ENV: &str = "TECHCRAFT_QA_PHANTOM_ROOT";
 pub const SLUG: &str = "qa-phantom";
 pub const NAME: &str = "QA Phantom";
+pub const CLOCK_SLUG: &str = "qa-phantom-relogio";
+pub const CLOCK_NAME: &str = "QA Phantom Relógio";
+pub const CLOCK_SEED: u64 = 0x71_c4_121;
 pub const SEED: u64 = 0x71_c4_110;
 pub const FLOOR_Y: i32 = 208;
 pub const MARK: IVec3 = IVec3::new(4, FLOOR_Y - 3, 4);
@@ -17,17 +20,21 @@ pub const PLAYER_FEET: Vec3 = Vec3::new(8.5, FLOOR_Y as f32 + 1., 12.5);
 pub const FLY_START: Vec3 = Vec3::new(13.3, FLOOR_Y as f32 + 7.4, 12.5);
 
 pub fn is_arena_save(path: &Path, root: &Path) -> bool {
-    scoped_path(path, root, || std::env::current_dir().ok())
+    scoped_path(path, root, SLUG, || std::env::current_dir().ok())
 }
 
-fn scoped_path(path: &Path, root: &Path, cwd: impl FnOnce() -> Option<std::path::PathBuf>) -> bool {
+pub fn is_clock_save(path: &Path, root: &Path) -> bool {
+    scoped_path(path, root, CLOCK_SLUG, || std::env::current_dir().ok())
+}
+
+fn scoped_path(path: &Path, root: &Path, slug: &str, cwd: impl FnOnce() -> Option<std::path::PathBuf>) -> bool {
     if !root.is_absolute()
         || path.file_name().and_then(|v| v.to_str()) != Some(crate::shell::WORLD_SAVE_FILE)
         || path
             .parent()
             .and_then(Path::file_name)
             .and_then(|v| v.to_str())
-            != Some(SLUG)
+            != Some(slug)
     {
         return false;
     }
@@ -35,7 +42,7 @@ fn scoped_path(path: &Path, root: &Path, cwd: impl FnOnce() -> Option<std::path:
         return false;
     };
     let suffix = Path::new("mundos")
-        .join(SLUG)
+        .join(slug)
         .join(crate::shell::WORLD_SAVE_FILE);
     let expected = canonical_root.join(&suffix);
     let absolute = if path.is_absolute() {
@@ -72,8 +79,16 @@ pub enum ArenaState {
 }
 
 pub fn arena_state(world: &World) -> Option<ArenaState> {
+    signed_state(world, SEED)
+}
+
+pub fn clock_state(world: &World) -> Option<ArenaState> {
+    signed_state(world, CLOCK_SEED)
+}
+
+fn signed_state(world: &World, seed: u64) -> Option<ArenaState> {
     if world.dimension != Dimension::Overworld
-        || world.seed != Dimension::Overworld.seed_for(SEED)
+        || world.seed != Dimension::Overworld.seed_for(seed)
         || !world.is_resident(MARK)
         || !SIGNATURE
             .into_iter()
@@ -90,8 +105,16 @@ pub fn arena_state(world: &World) -> Option<ArenaState> {
 
 /// Criador do save descartável usa a mesma assinatura que o leitor.
 pub fn stamp_signature(world: &mut World) -> bool {
+    stamp(world, SEED)
+}
+
+pub fn stamp_clock_signature(world: &mut World) -> bool {
+    stamp(world, CLOCK_SEED)
+}
+
+fn stamp(world: &mut World, seed: u64) -> bool {
     if world.dimension != Dimension::Overworld
-        || world.seed != Dimension::Overworld.seed_for(SEED)
+        || world.seed != Dimension::Overworld.seed_for(seed)
         || !world.is_resident(MARK)
         || !SIGNATURE
             .into_iter()
@@ -107,8 +130,9 @@ pub fn stamp_signature(world: &mut World) -> bool {
     true
 }
 
-pub(crate) fn spend(world: &mut World) -> bool {
-    if arena_state(world) != Some(ArenaState::Ready) {
+pub(crate) fn spend(world: &mut World, clock_trial: bool) -> bool {
+    let state = if clock_trial { clock_state(world) } else { arena_state(world) };
+    if state != Some(ArenaState::Ready) {
         return false;
     }
     // Marca consumida no mesmo mundo e tick que a recompensa.
@@ -141,8 +165,8 @@ mod tests {
         let rel = Path::new("mundos")
             .join(SLUG)
             .join(crate::shell::WORLD_SAVE_FILE);
-        assert!(scoped_path(&rel, &root, || Some(root.clone())));
-        assert!(!scoped_path(&rel, &root, || Some(root.join("outro"))));
+        assert!(scoped_path(&rel, &root, SLUG, || Some(root.clone())));
+        assert!(!scoped_path(&rel, &root, SLUG, || Some(root.join("outro"))));
         #[cfg(unix)]
         {
             std::fs::remove_file(&target).unwrap();

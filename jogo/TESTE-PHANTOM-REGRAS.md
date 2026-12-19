@@ -9,3 +9,7 @@ Referência local temporária: [manifesto oficial Mojang da versão](https://pis
 - O sorteio de dificuldade efetiva é estrito; o grupo comporta 1–2, 1–3 ou 1–4 phantoms conforme a dificuldade e só é sorteado depois que a posição passa.
 
 A prova do App conecta relógio, sorteio, verificação do ar e combate em um encontro instalado apenas pelo teste. Mundos comuns continuam sem spawn natural; faltam integrar o relógio e a dificuldade regional ao mundo real, resolver persistência e validar a textura local. A arena antiga não foi alterada.
+
+## Bancada do relógio (separada da arena original)
+
+O mundo descartável `qa-phantom-relogio` exige caminho canônico, assinatura e seed próprias, além da textura local. O primeiro tick elegível usa o planejamento do spawn; este cenário tem sorteios controlados (um phantom), não é spawn normal. O teste abre um save isolado, verifica ausência de avanço na pausa, entra no combate, salva e confirma que o prêmio é único e o encontro não reaparece. Falta empacotar o preparador/lançador para teste em tela.
