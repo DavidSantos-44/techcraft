@@ -3832,6 +3832,7 @@ mod ender_storage_save_tests {
 mod aquifer_perimeter_tests {
     use super::*;
     use crate::block::{AIR, STONE, WATER};
+    use crate::item::ItemRegistry;
 
     fn chunk_with_seam() -> Chunk {
         let mut c=Chunk::new(ChunkPos::new(-1,1));
