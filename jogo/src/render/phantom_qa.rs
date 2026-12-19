@@ -1,5 +1,6 @@
 //! Encontro isolado. Nenhum save comum ou gerador normal pode instanciá-lo.
 use super::{App, DroppedItem, GameMode, ItemStack, ShellScreen, Vec3};
+use crate::chunk::ChunkPos;
 use crate::dimension::Dimension;
 use crate::endgame::ray_hit_aabb;
 use crate::phantom_attempt::{JavaAttemptClock, JavaChunkOccupation, JavaWorldClock};
@@ -110,73 +111,99 @@ impl App {
         let ticks = (session.frame_remainder.as_millis() / 50) as u32;
         if ticks == 0 { return; }
         session.frame_remainder -= STEP * ticks;
+        let overworld = self.world.dimension == Dimension::Overworld;
+        let player = [[f64::from(self.player.pos.x), f64::from(self.player.pos.z)]];
+        let mut stepped = 0;
+        // Aplique a ocupação até o tick da tentativa, não até o fim do frame.
+        // Depois da última tentativa, os ticks restantes podem ser agrupados.
+        while overworld && stepped < ticks && self.phantom_clock_trial.is_some() {
+            self.advance_phantom_timing(1, true, player);
+            self.step_phantom_clock_trial();
+            stepped += 1;
+        }
+        self.advance_phantom_timing(ticks - stepped, overworld, player);
+    }
+
+    fn advance_phantom_timing(&mut self, ticks: u32, overworld: bool, player: [[f64; 2]; 1]) {
+        if ticks == 0 { return; }
+        let Some(session) = self.phantom_timing.as_mut() else { return; };
         session.clock.advance(u64::from(ticks), true);
-        if self.world.dimension != Dimension::Overworld { return; }
-        let player = [[f64::from(self.player.pos.x),f64::from(self.player.pos.z)]];
-        // Na bancada, o candidato é o conjunto residente. O filtro
-        // de spawn do mundo normal não está habilitado por este teste.
+        if !overworld { return; }
+        // Na bancada, somente o conjunto residente acumula ocupação.
         for chunk in self.world.chunks() {
-            session.occupied.record(u64::from(ticks),chunk.pos,true,true,player);
+            session.occupied.record(u64::from(ticks), chunk.pos, true, true, player);
         }
     }
 
     pub(super) fn tick_phantom_clock_trial(&mut self, dt: f32) {
-        use crate::phantom_arena::{clock_state, ArenaState};
-        use crate::phantom_attempt::{plan_java_survival_group, JavaAttemptTick};
-        use crate::{phantom_flight::SpawnPlayer, shell::Difficulty};
-        if self.screen != ShellScreen::Playing || self.survival.is_dead() {
+        if self.phantom_timing.is_some() || self.screen != ShellScreen::Playing || self.survival.is_dead() {
             return;
         }
         let Some(trial) = self.phantom_clock_trial.as_mut() else { return; };
+        let Ok(dt) = Duration::try_from_secs_f32(dt) else { return; };
+        const STEP: Duration = Duration::from_millis(50);
+        trial.frame_remainder += dt.min(Duration::from_millis(250));
+        let ticks = (trial.frame_remainder.as_millis() / 50) as u32;
+        trial.frame_remainder -= STEP * ticks;
+        for _ in 0..ticks {
+            if self.phantom_clock_trial.is_none() { break; }
+            self.step_phantom_clock_trial();
+        }
+    }
+
+    fn step_phantom_clock_trial(&mut self) {
+        use crate::phantom_arena::{clock_state, ArenaState};
+        use crate::phantom_attempt::{java_regional_difficulty_at, plan_java_survival_group, JavaAttemptTick};
+        use crate::{phantom_flight::SpawnPlayer, shell::Difficulty};
         if clock_state(&self.world) != Some(ArenaState::Ready) {
             self.phantom_clock_trial = None;
             return;
         }
-        let Ok(dt) = Duration::try_from_secs_f32(dt) else { return; };
-        const STEP: Duration = Duration::from_millis(50);
-        // Mesma unidade de 20 Hz, independente de F3/FPS. Não se usa
-        // tempo de parede nem se acumula atraso enquanto pausado.
-        trial.frame_remainder += dt.min(Duration::from_millis(250));
-        while trial.frame_remainder >= STEP {
-            trial.frame_remainder -= STEP;
-            let dark = !self.day.is_day();
-            let tick = trial.clock.tick(true, true, true, dark, |_| 0);
-            if tick != JavaAttemptTick::Due {
-                continue;
-            }
-            let player = SpawnPlayer {
-                feet: self.player.pos,
-                mode: self.survival.mode,
-                dark,
-                hostile_spawns: true,
-                insomnia_spawns: true,
-            };
-            // Sorteios controlados nesta bancada exclusiva: um candidato
-            // +5 leste, +20 alto, 0 sul e grupo de um. Não é RNG natural.
-            let mut draws = 0;
-            let planned = plan_java_survival_group(tick, &self.world, &self.survival.phantom_rest,
-                player, Difficulty::Normal, 2.0, || 0.25, |bound| {
-                    draws += 1;
-                    match (draws, bound) {
-                        (1, bound) => bound - 1,
-                        (2, 15) | (5, 3) => 0,
-                        (3, 21) => 15,
-                        (4, 21) => 10,
-                        _ => bound, // Ordem inesperada: não cria encontro.
-                    }
-                }, 7);
-            let Some(group) = planned else { continue; };
-            debug_assert_eq!(group.count, 1);
-            self.phantom_qa = Some(Box::new(Encounter {
-                flight: group.accepted,
-                health: HEALTH,
-                burn_ticks: 0,
-                seed: self.world.seed,
-                scope: EncounterScope::Clock,
-            }));
-            self.phantom_clock_trial = None;
-            break;
-        }
+        let Some(trial) = self.phantom_clock_trial.as_mut() else { return; };
+        let dark = !self.day.is_day();
+        let tick = trial.clock.tick(true, true, true, dark, |_| 0);
+        if tick != JavaAttemptTick::Due { return; }
+        let player = SpawnPlayer {
+            feet: self.player.pos,
+            mode: self.survival.mode,
+            dark,
+            hostile_spawns: true,
+            insomnia_spawns: true,
+        };
+        let effective_difficulty = self.phantom_timing.as_ref().map_or(2.0, |timing| {
+            let at = player.feet.block_pos();
+            let chunk = ChunkPos::from_world(at.x, at.z);
+            java_regional_difficulty_at(
+                Difficulty::Normal,
+                timing.clock.day_ticks(),
+                timing.occupied.at(chunk, self.world.is_resident(at)),
+            )
+        });
+        // Bancada controlada, não RNG natural. Uma amostra regional de 0,55
+        // recusa o primeiro dia e exercita a consulta real na bancada opt-in.
+        let regional_roll = if self.phantom_timing.is_some() { 0.55 } else { 0.25 };
+        let mut draws = 0;
+        let planned = plan_java_survival_group(tick, &self.world, &self.survival.phantom_rest,
+            player, Difficulty::Normal, effective_difficulty, || regional_roll, |bound| {
+                draws += 1;
+                match (draws, bound) {
+                    (1, bound) => bound - 1,
+                    (2, 15) | (5, 3) => 0,
+                    (3, 21) => 15,
+                    (4, 21) => 10,
+                    _ => bound,
+                }
+            }, 7);
+        let Some(group) = planned else { return; };
+        debug_assert_eq!(group.count, 1);
+        self.phantom_qa = Some(Box::new(Encounter {
+            flight: group.accepted,
+            health: HEALTH,
+            burn_ticks: 0,
+            seed: self.world.seed,
+            scope: EncounterScope::Clock,
+        }));
+        self.phantom_clock_trial = None;
     }
 
     pub(super) fn tick_phantom_qa(&mut self, dt: f32) {
@@ -599,8 +626,21 @@ mod tests {
             assert!(app.phantom_qa.is_none());
         }
         app.tick_phantom_clock_trial(0.018);
-        app.tick_phantom_timing_trial(0.05);
-        assert_eq!(app.phantom_timing.as_ref().map(|t| t.clock.simulated_ticks()),persist_timing.then_some(1));
+        if persist_timing {
+            app.tick_phantom_timing_trial(0.05);
+            assert!(app.phantom_qa.is_none(), "o dia inicial não passa no sorteio regional");
+            assert_eq!(app.phantom_timing.as_ref().unwrap().clock.simulated_ticks(), 1);
+            assert_eq!(app.phantom_clock_trial.as_ref().unwrap().clock.remaining(), 1199);
+            // Avança apenas a idade do mundo; não fabrica ocupação.
+            app.phantom_timing.as_mut().unwrap().clock = JavaWorldClock::from_ticks(600_000, 1);
+            for _ in 0..239 {
+                app.tick_phantom_timing_trial(0.25);
+            }
+            app.tick_phantom_timing_trial(0.15);
+            assert!(app.phantom_qa.is_none(), "a ocupação não antecipa o relógio");
+            app.tick_phantom_timing_trial(0.05);
+            assert_eq!(app.phantom_timing.as_ref().unwrap().clock.simulated_ticks(), 1200);
+        }
         assert!(app.phantom_clock_trial.is_none(), "o primeiro tick deve permitir a tentativa");
         let center = app.phantom_qa.as_ref().unwrap().flight.center;
         assert_eq!(center, Vec3::new(13.5, 229.5, 12.5));
@@ -621,8 +661,8 @@ mod tests {
             let (decoded,timing) = crate::save::load_clock_trial_timing(&entry.save_path,&root).unwrap();
             assert_eq!(clock_state(&decoded.world),Some(ArenaState::Spent));
             let (clock,rows)=timing.unwrap();
-            assert_eq!((clock.day_ticks(),clock.simulated_ticks()),(16_801,1));
-            assert_eq!(rows.at(crate::chunk::ChunkPos::new(0,0),true),Some(1));
+            assert_eq!((clock.day_ticks(),clock.simulated_ticks()),(601_199,1200));
+            assert_eq!(rows.at(crate::chunk::ChunkPos::new(0,0),true),Some(1200));
             assert!(load_game(&entry.save_path).is_err());
             let old_version=crate::save::save_version_of(&before).unwrap();
             assert_eq!(std::fs::read(crate::save::version_backup_path(&entry.save_path,old_version)).unwrap(),before);
@@ -633,7 +673,7 @@ mod tests {
             assert!(app.save_game());
             app.load_save_with_phantom_scope(&entry.save_path,None,None,Some(&root),true).unwrap();
             assert_eq!(app.world.dimension,Dimension::Infernal);
-            assert_eq!(app.phantom_timing.as_ref().unwrap().clock.simulated_ticks(),3);
+            assert_eq!(app.phantom_timing.as_ref().unwrap().clock.simulated_ticks(),1202);
             assert_eq!(app.phantom_timing.as_ref().unwrap().occupied,rows);
             app.swap_to_dimension(Dimension::Overworld);
             assert!(app.save_game());
@@ -644,7 +684,7 @@ mod tests {
         assert!(app.phantom_clock_trial.is_none() && app.phantom_qa.is_none());
         assert_eq!(app.drops.iter().filter(|d| d.stack.item == ITEM_PHANTOM_MEMBRANE).count(), 1);
         if persist_timing {
-            assert_eq!(app.phantom_timing.as_ref().unwrap().clock.simulated_ticks(),3);
+            assert_eq!(app.phantom_timing.as_ref().unwrap().clock.simulated_ticks(),1202);
             app.load_save_with_phantom_scope(&duplicate,None,None,Some(&root),true).unwrap();
             assert!(app.phantom_timing.is_none());
         }
