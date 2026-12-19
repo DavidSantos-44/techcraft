@@ -1,7 +1,7 @@
 name: "TechCraft: QA integrado de texturas, aquiferos e End"
 on:
   push:
-    branches: ['dot/qa-aquifero-end', 'dot/qa-rodada-texturas-end', 'dot/qa-rodada-phantom-end', 'dot/qa-portao-drop', 'dot/qa-rodada-conectores']
+    branches: ['dot/qa-previa-geral']
 permissions:
   contents: read
 env:
@@ -49,7 +49,6 @@ jobs:
           if ($status -ne 0 -or $out -cnotcontains 'END_NATIVE_MENU_OK seed=81' -or $out -cnotcontains 'END_NATIVE_AQUIFER_OK') { throw 'Fluxo do App não comprovado.' }
   previa:
     needs: integrado
-    if: github.ref == 'refs/heads/dot/qa-rodada-conectores'
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -65,7 +64,7 @@ jobs:
           save-if: 'false'
       - name: Compilar um jogo e três preparadores de QA
         working-directory: jogo
-        run: cargo +stable build --locked --release --features render,audio,qa-end-native --bin jogo-voxel-david --example dot_qa_quatro_texturas --example dot_escolhe_seed_navio --example dot_qa_phantom
+        run: cargo +stable build --locked --release --features render,audio,qa-end-native --bin jogo-voxel-david --example dot_qa_quatro_texturas --example dot_qa_navio_geral --example dot_qa_phantom
       - name: Testar F7 pelo App com molde descartavel
         shell: pwsh
         run: |
@@ -77,12 +76,19 @@ jobs:
           $lines | Write-Output
           if ($status -ne 0 -or $lines -cnotcontains 'END_NATIVE_SHORTCUT_OK') { throw 'Atalho nao validado.' }
           "END_FIXTURE=$env:TECHCRAFT_TEST_END_FIXTURE" | Out-File -LiteralPath $env:GITHUB_ENV -Append
-      - name: Montar e verificar o pacote e os três lançadores
+      - name: Montar e verificar a prévia de um único lançador
         shell: pwsh
-        run: ./jogo/qa/visual-b/monta-previa-end-texturas.ps1 -OutputRoot (Join-Path $env:RUNNER_TEMP 'TechCraft End e Texturas') -EndFixture $env:END_FIXTURE
+        run: ./jogo/qa/visual-b/monta-previa-geral.ps1 -OutputRoot (Join-Path $env:RUNNER_TEMP 'TechCraft Previa Geral') -EndFixture $env:END_FIXTURE
+      - name: Abrir mundos da prévia no mesmo App e salvar somente no teste
+        shell: pwsh
+        run: |
+          $lines = @(cargo +stable test --locked --manifest-path jogo/Cargo.toml --features render,audio,qa-end-native --lib previa_geral_troca_de_mundo_no_mesmo_app_sem_vazar_sessoes -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $lines | Write-Output
+          if ($status -ne 0 -or $lines -cnotcontains 'GENERAL_SESSION_OK') { throw 'Troca de mundos não verificada.' }
       - uses: actions/upload-artifact@v4
         with:
-          name: techcraft-previa-conectores-end-phantom-${{ github.sha }}
-          path: ${{ runner.temp }}/TechCraft End e Texturas
+          name: techcraft-previa-geral-${{ github.sha }}
+          path: ${{ runner.temp }}/TechCraft Previa Geral
           if-no-files-found: error
           retention-days: 7

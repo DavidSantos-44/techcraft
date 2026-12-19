@@ -2,12 +2,15 @@
 use std::{collections::HashMap, path::Path};
 
 use jogo_voxel::{
-    block::{door_block, BlockId, FURNACE, SMOKER, STONE}, drops::DroppedItem,
+    block::{door_block, BlockId, ANVIL, FURNACE, SMOKER, STONE}, drops::DroppedItem,
+    enchant::Enchantment,
     furnace::FurnaceState,
     item::{ItemId, ItemRegistry, ItemStack, ITEM_DARK_OAK_LOG, ITEM_FURNACE, ITEM_GRASS,
            ITEM_LOG, ITEM_PUMPKIN, ITEM_SMOKER, ITEM_STONE_SLAB, ITEM_WOOD_STAIRS, ITEM_WOODEN_DOOR},
     item::{ITEM_ACTIVATOR_RAIL, ITEM_DETECTOR_RAIL, ITEM_LADDER, ITEM_POWERED_RAIL,
            ITEM_RAIL, ITEM_REDSTONE_TORCH, ITEM_TORCH, ITEM_OAK_TRAPDOOR, ITEM_OAK_FENCE_GATE, ITEM_OAK_FENCE, ITEM_COBBLESTONE_WALL},
+    item::{ITEM_ENCHANTED_BOOK, ITEM_IRON_BOOTS, ITEM_IRON_CHESTPLATE, ITEM_IRON_HELMET,
+           ITEM_IRON_LEGGINGS, ITEM_IRON_SWORD},
     math::{IVec3, Vec3}, save::{load_game, save_game, PlayerSave}, shell::create_world_entry,
     survival::{GameMode, SurvivalState}, world::World,
 };
@@ -67,6 +70,8 @@ fn make(out: &Path) -> Result<(), Box<dyn std::error::Error>> {
             ItemStack::new(&items, id, 1), Vec3::new(x, (Y+1) as f32 + 0.15, -3.5), Vec3::ZERO,
         ));
     }
+    let anvil = IVec3::new(-5,Y+1,-7);
+    world.set_block_quiet(anvil, ANVIL);
     world.set_drop_records(&drops,&items).map_err(|e|format!("itens: {e:?}"))?;
     for (mode,title) in [(GameMode::Survival,"QA Texturas no Mundo"),(GameMode::Creative,"QA Texturas no Criativo")] {
         let mut s = SurvivalState::new();
@@ -77,11 +82,28 @@ fn make(out: &Path) -> Result<(), Box<dyn std::error::Error>> {
         for (i, id) in EXTRA_DROPS.into_iter().enumerate() {
             s.inventory.slots[18 + i] = Some(ItemStack::new(&items, id, 1));
         }
+        if mode == GameMode::Survival {
+            s.experience.add(139); // 10 níveis para a bancada da bigorna.
+            for (i, id) in [ITEM_IRON_HELMET,ITEM_IRON_CHESTPLATE,ITEM_IRON_LEGGINGS,
+                ITEM_IRON_BOOTS,ITEM_IRON_SWORD,ITEM_ENCHANTED_BOOK].into_iter().enumerate() {
+                let mut item = ItemStack::new(&items,id,1);
+                if id == ITEM_ENCHANTED_BOOK { item.enchants.set(Enchantment::Sharpness, 2); }
+                s.inventory.slots[30+i] = Some(item);
+            }
+        }
         let entry = create_world_entry(&out.join("mundos"),title,SEED,mode.name())?;
         save_game(&world,&PlayerSave::new(start,std::f32::consts::PI,-0.13,start,s),&furnaces,&entry.save_path)?;
         let back = load_game(&entry.save_path)?;
         let p = back.player.unwrap();
         assert_eq!(p.survival.mode,mode);
+        assert_eq!(back.world.get_block(anvil), ANVIL);
+        if mode == GameMode::Survival {
+            assert_eq!(p.survival.inventory.slots[30].unwrap().item, ITEM_IRON_HELMET);
+            let book = p.survival.inventory.slots[35].unwrap();
+            assert_eq!(book.item, ITEM_ENCHANTED_BOOK);
+            assert_eq!(book.enchants.level(Enchantment::Sharpness),2);
+            assert!(p.survival.experience.level >= 2);
+        }
         assert_eq!(back.furnaces.len(), 2);
         for (&at, f) in &back.furnaces {
             assert_eq!(f.burn_remaining, 80.0);

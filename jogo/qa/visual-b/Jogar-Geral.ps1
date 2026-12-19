@@ -1,0 +1,126 @@
+param([switch]$CheckOnly, [switch]$PrepararSemAbrir)
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+
+function Compatible([string]$Path) {
+    if (-not $Path -or [IO.Path]::GetExtension($Path) -ine '.jar' -or
+        -not (Test-Path -LiteralPath $Path -PathType Leaf)) { return }
+    try {
+        $archive = [IO.Compression.ZipFile]::OpenRead($Path)
+        try {
+            foreach ($name in @('stone','dirt','grass_block_top','grass_block_side',
+                                 'sand','gravel','oak_log','oak_leaves','water_still')) {
+                if ($null -eq $archive.GetEntry("assets/minecraft/textures/block/$name.png")) { return }
+            }
+            return (Get-Item -LiteralPath $Path).FullName
+        } finally { $archive.Dispose() }
+    } catch [IO.InvalidDataException] { return } catch [IO.IOException] { return }
+}
+
+function From-Pin([string]$Pin) {
+    if (-not (Test-Path -LiteralPath $Pin -PathType Leaf)) { return }
+    try {
+        $data = Get-Content -LiteralPath $Pin -Raw | ConvertFrom-Json
+        $jar = Compatible $data.path
+        if ($jar -and (Get-FileHash -LiteralPath $jar).Hash -ieq $data.sha256) { return $jar }
+    } catch { return }
+}
+
+function Resolve-Java {
+    $pin = Join-Path $PSScriptRoot 'java-local.json'
+    $jar = From-Pin $pin
+    if ($jar) { return $jar }
+    # Reuse only the reference from the corrected A/B package, if its
+    # extracted directory is beside this package or directly in Downloads.
+    $places = @((Split-Path -Parent $PSScriptRoot))
+    if ($env:USERPROFILE) { $places += (Join-Path $env:USERPROFILE 'Downloads') }
+    foreach ($place in ($places | Select-Object -Unique)) {
+        if (-not $place -or -not (Test-Path -LiteralPath $place -PathType Container)) { continue }
+        $folders = Get-ChildItem -LiteralPath $place -Directory -Filter 'techcraft-bancada-texturas-ab-java-local-02ac257*' -ErrorAction SilentlyContinue
+        foreach ($folder in $folders) {
+            $oldPin = Join-Path $folder.FullName 'Resultados/referencia-java.json'
+            $jar = From-Pin $oldPin
+            if ($jar) { break }
+        }
+        if ($jar) { break }
+    }
+    if (-not $jar -and -not $CheckOnly) {
+        $roots = @($env:MINECRAFT_HOME)
+        if ($env:APPDATA) { $roots += (Join-Path $env:APPDATA '.minecraft') }
+        foreach ($root in $roots) {
+            if (-not $root) { continue }
+            $versions = Join-Path $root 'versions'
+            if (-not (Test-Path -LiteralPath $versions -PathType Container)) { continue }
+            $files = Get-ChildItem -LiteralPath $versions -Directory |
+                ForEach-Object { Join-Path $_.FullName ($_.Name + '.jar') } |
+                Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } |
+                ForEach-Object { Get-Item -LiteralPath $_ } | Sort-Object -Property @{Expression={$_.Name -eq '1.21.1.jar'};Descending=$true},@{Expression='LastWriteTimeUtc';Descending=$true}
+            foreach ($file in $files) {
+                $jar = Compatible $file.FullName
+                if ($jar) { break }
+            }
+            if ($jar) { break }
+        }
+    }
+    if (-not $jar -and -not $CheckOnly) {
+        Add-Type -AssemblyName System.Windows.Forms
+        $dialog = New-Object Windows.Forms.OpenFileDialog
+        try {
+            $dialog.Title = 'TechCraft: selecione o JAR do seu Minecraft Java'
+            $dialog.Filter = 'Minecraft Java (*.jar)|*.jar'
+            if ($dialog.ShowDialog() -eq [Windows.Forms.DialogResult]::OK) {
+                $jar = Compatible $dialog.FileName
+                if (-not $jar) { throw 'Esse JAR nao tem as texturas do cliente Minecraft Java.' }
+            }
+        } finally { $dialog.Dispose() }
+    }
+    return $jar
+}
+
+try {
+    $qa = Join-Path $PSScriptRoot 'qa-end-nativo'
+    $worlds = Join-Path $qa 'mundos'
+    $exe = Join-Path $PSScriptRoot 'TechCraft-Visual-B.exe'
+    $ship = Join-Path $PSScriptRoot 'Preparar-Navio.exe'
+    $phantom = Join-Path $PSScriptRoot 'dot_qa_phantom.exe'
+    $updater = Join-Path $qa 'atualizador.txt'
+    foreach ($path in @($exe,$ship,$phantom,$updater)) {
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw 'Extraia o ZIP inteiro antes de abrir a previa.' }
+    }
+    foreach ($path in @($qa,$worlds,(Join-Path $worlds 'qa-texturas-no-mundo'),(Join-Path $worlds 'qa-texturas-no-criativo'),(Join-Path $worlds 'qa-phantom-relogio'))) {
+        $item = Get-Item -LiteralPath $path -Force
+        if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'Os mundos da previa precisam estar em pastas reais e separadas dos seus saves.'
+        }
+    }
+    if ((Get-Content -LiteralPath $updater -Raw).Trim() -cne 'off') { throw 'Atualizador da previa precisa estar desligado.' }
+    $java = if ($env:TECHCRAFT_JAVA_REF) { Compatible $env:TECHCRAFT_JAVA_REF } else { Resolve-Java }
+    if (-not $java -and $env:TECHCRAFT_JAVA_REF -and -not $CheckOnly) { $java = Resolve-Java }
+    if (-not $java) { throw 'Nenhum JAR local de Minecraft Java foi encontrado.' }
+    & $phantom '--check-clock' $java $qa
+    if ($LASTEXITCODE -ne 0) { throw 'A bancada do phantom nao reconheceu a textura da sua instalacao Java.' }
+    if ($CheckOnly) { Write-Output 'GENERAL_PREFLIGHT_OK'; exit 0 }
+
+    $ready = @(& $ship $java $qa)
+    $prepareStatus = $LASTEXITCODE
+    if ($prepareStatus -ne 0 -or -not ($ready -cmatch '^END_GENERAL_READY seed=[0-9]+$')) {
+        throw 'Nao deu para preparar ou reabrir o mundo do navio com esse JAR local.'
+    }
+    $ready | Write-Output
+    if ($PrepararSemAbrir) { exit 0 }
+    $env:TECHCRAFT_JAVA_REF = $java
+    $env:TEXTURAS_MINECRAFT = $null
+    $env:TECHCRAFT_QA_TERRENO = $null
+    $env:TECHCRAFT_QA_CIDADE_STREAMING_ROOT = $null
+    $env:TECHCRAFT_QA_SHULKER_ROOT = $null
+    $env:TECHCRAFT_END_NAVIO_NOVOS_MUNDOS = $null
+    $env:TECHCRAFT_QA_PHANTOM_ROOT = $qa
+    $env:TECHCRAFT_QA_END_NATIVO_ROOT = $qa
+    $env:TECHCRAFT_UPDATE_URL = 'off'
+    $env:TECHCRAFT_QA_ICONES = '1'
+    $game = Start-Process -FilePath $exe -WorkingDirectory $qa -Wait -PassThru
+    exit $game.ExitCode
+} catch {
+    Write-Host $_.Exception.Message
+    exit 1
+}

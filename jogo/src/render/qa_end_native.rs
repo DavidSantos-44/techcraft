@@ -82,6 +82,47 @@ mod tests {
     use std::{fs,path::PathBuf};
 
     #[test]
+    #[ignore = "precisa da cópia temporária da prévia geral"]
+    fn previa_geral_troca_de_mundo_no_mesmo_app_sem_vazar_sessoes() {
+        let root = PathBuf::from(std::env::var_os("TECHCRAFT_TEST_GENERAL_ROOT").unwrap());
+        let worlds = root.join("mundos");
+        let entries = crate::shell::list_worlds(&worlds);
+        assert_eq!(entries.len(), 4);
+        let entry = |slug: &str| entries.iter().find(|e| e.slug == slug).unwrap().clone();
+        let mut app = App::build(AudioEngine::silent_for_test);
+        let survival = entry("qa-texturas-no-mundo");
+        let original = fs::read(&survival.save_path).unwrap();
+
+        app.load_save_with_phantom_scope(&survival.save_path, Some(&root), None, Some(&root), true).unwrap();
+        assert_eq!(app.survival.mode, GameMode::Survival);
+        assert!(app.city_profile.is_none() && app.phantom_clock_trial.is_none());
+        let book = app.survival.inventory.slots[35].unwrap();
+        assert_eq!(book.item, crate::item::ITEM_ENCHANTED_BOOK);
+        assert_eq!(book.enchants.level(crate::enchant::Enchantment::Sharpness), 2);
+        assert_eq!(app.survival.inventory.slots[30].unwrap().item, crate::item::ITEM_IRON_HELMET);
+
+        let phantom = entry("qa-phantom-relogio");
+        app.load_save_with_phantom_scope(&phantom.save_path, Some(&root), None, Some(&root), true).unwrap();
+        assert!(app.phantom_clock_trial.is_some() && app.city_profile.is_none());
+        let ship = entry("qa-navio-do-end");
+        app.load_save_with_phantom_scope(&ship.save_path, Some(&root), None, Some(&root), true).unwrap();
+        app.current_world = Some(ship.clone());
+        assert!(app.phantom_clock_trial.is_none() && app.phantom_qa.is_none());
+        app.qa_end_native_arrive(&root).unwrap();
+        assert_eq!(app.world.dimension, Dimension::Final);
+        assert!(app.attack_ship_frame(app.player.eye(),app.player.look_dir()));
+        assert_eq!(app.drops.iter().filter(|d| d.stack.item == ITEM_ELYTRA).count(), 1);
+        assert!(app.save_game());
+        app.load_save_with_phantom_scope(&ship.save_path, Some(&root), None, Some(&root), true).unwrap();
+        assert_eq!(app.world.item_frames()[0].state, crate::item_frame::FrameState::Empty);
+        app.load_save_with_phantom_scope(&entry("qa-texturas-no-criativo").save_path, Some(&root), None, Some(&root), true).unwrap();
+        assert!(app.city_profile.is_none() && app.phantom_qa.is_none());
+        assert_eq!(app.world.dimension, Dimension::Overworld);
+        assert_eq!(fs::read(&survival.save_path).unwrap(), original);
+        println!("GENERAL_SESSION_OK");
+    }
+
+    #[test]
     #[ignore = "precisa de TECHCRAFT_TEST_END_FIXTURE sintética"]
     fn atalho_da_previa_usa_cabine_segura_sem_aceitar_mundo_legado() {
         let jar = PathBuf::from(std::env::var_os("TECHCRAFT_TEST_END_FIXTURE").unwrap());
