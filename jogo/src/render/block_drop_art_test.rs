@@ -135,3 +135,60 @@ fn drops_de_aparelhos_apagados_preservam_frente_e_laterais() {
         }
     }
 }
+
+#[test]
+fn escadas_dropadas_preservam_degrau_do_bloco_e_os_uvs_sem_modelo() {
+    use crate::{block::{STONE_STAIRS, WOOD_STAIRS}, item::{ITEM_STONE_STAIRS, ITEM_WOOD_STAIRS}};
+    let items = crate::item::ItemRegistry::new();
+    let blocks = crate::block::BlockRegistry::new();
+    for (item, placed) in [(ITEM_WOOD_STAIRS, WOOD_STAIRS), (ITEM_STONE_STAIRS, STONE_STAIRS)] {
+        let mesh = crate::meshing::mesh_inventory_block(placed, &blocks);
+        let mut dropped = Vec::new();
+        push_dropped_item(&mut dropped, items.get(item), &blocks, None, Vec3::ZERO, 0., [0.8,0.3]);
+        assert!((37..=72).contains(&dropped.len()), "uma escada não pode ser um cubo");
+        assert_eq!(dropped.len(), mesh.indices.len());
+        assert!(dropped.iter().any(|v| v.position[1] == 0. && v.normal[1] > 0.9));
+        for (v, &idx) in dropped.iter().zip(&mesh.indices) {
+            let placed = mesh.vertices[idx as usize];
+            assert_eq!(v.position, placed.position.map(|axis| (axis-0.5)*0.28));
+            assert_eq!(v.normal, placed.normal);
+            assert_eq!(v.uv, placed.uv);
+            assert_eq!(v.tile, placed.tile);
+            assert_eq!(v.light, [0.8, 0.3]);
+        }
+    }
+}
+
+#[test]
+fn escada_dropada_retem_modelo_local_com_mais_de_seis_faces() {
+    use crate::block::WOOD_STAIRS;
+    let items = crate::item::ItemRegistry::new();
+    let blocks = crate::block::BlockRegistry::new();
+    let mapping = crate::vanilla_model::block_mappings().into_iter()
+        .find(|mapping| mapping.block == WOOD_STAIRS).unwrap();
+    let key = mapping.state.iter().map(|(k,v)| format!("{k}={v}")).collect::<Vec<_>>().join(",");
+    let states = std::collections::HashMap::from([("oak_stairs".into(),
+        parse_json(format!(r#"{{"variants":{{"{key}":{{"model":"minecraft:block/mock_stairs"}}}}}}"#)
+            .as_bytes()).unwrap())]);
+    let faces = r##"{
+        "up":{"texture":"#front","uv":[2,3,6,7]},
+        "down":{"texture":"#front"},"north":{"texture":"#front"},"south":{"texture":"#front"},
+        "east":{"texture":"#front"},"west":{"texture":"#front"}
+    }"##;
+    let model = format!(r#"{{"textures":{{"front":"block/stone"}},"elements":[
+        {{"from":[0,0,0],"to":[16,8,16],"faces":{faces}}},
+        {{"from":[0,8,0],"to":[16,16,8],"faces":{faces}}}
+    ]}}"#);
+    let models = std::collections::HashMap::from([("block/mock_stairs".into(),parse_json(model.as_bytes()).unwrap())]);
+    let baked = bake_models(&states, &models, blocks.len());
+    let quads = baked.quads(WOOD_STAIRS).unwrap();
+    assert_eq!(quads.len(),12);
+    let mut dropped = Vec::new();
+    push_dropped_item(&mut dropped, items.get(crate::item::ITEM_WOOD_STAIRS), &blocks, Some(&baked),
+        Vec3::ZERO, 0., [1., 0.]);
+    assert_eq!(dropped.len(),72);
+    assert!(dropped.iter().all(|v| v.tile == crate::texture::TILE_STONE as u32));
+    for (v, uv) in dropped.iter().zip(quads.iter().flat_map(|q| [0,1,2,0,2,3].map(|i|q.uv[i]))) {
+        assert_eq!(v.uv, uv);
+    }
+}

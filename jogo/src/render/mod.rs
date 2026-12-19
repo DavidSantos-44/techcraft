@@ -10734,8 +10734,13 @@ fn push_dropped_item(
     let min = Vec3::new(-0.14, -0.14, -0.14);
     let max = Vec3::new(0.14, 0.14, 0.14);
     if let Some(placed) = item.and_then(|def| def.places) {
+        use crate::block::{STONE_STAIRS, WOOD_STAIRS};
+        let stair = matches!(placed, WOOD_STAIRS | STONE_STAIRS);
+        // Escada reta tem dois elementos; não a reduza a um cubo só
+        // por passar o teto de seis faces usado pelos outros drops.
+        let max_quads = if stair { 12 } else { 6 };
         if let Some(quads) = models.and_then(|models| models.quads(placed))
-            .filter(|quads| !quads.is_empty() && quads.len() <= 6)
+            .filter(|quads| !quads.is_empty() && quads.len() <= max_quads)
         {
             let (sin, cos) = yaw.sin_cos();
             let rotate = |v: [f32; 3]| [v[0] * cos + v[2] * sin, v[1], -v[0] * sin + v[2] * cos];
@@ -10752,6 +10757,30 @@ fn push_dropped_item(
                         light,
                     });
                 }
+            }
+            return;
+        }
+        if stair {
+            // Reusa a mesma malha de caixa e UV usada no inventário
+            // quando não há modelo local. Converte uma vez por material.
+            static WOOD: std::sync::OnceLock<crate::meshing::Mesh> = std::sync::OnceLock::new();
+            static STONE: std::sync::OnceLock<crate::meshing::Mesh> = std::sync::OnceLock::new();
+            let mesh = if placed == WOOD_STAIRS { &WOOD } else { &STONE }
+                .get_or_init(|| crate::meshing::mesh_inventory_block(placed, blocks));
+            debug_assert!(mesh.indices.len() <= max_quads * 6);
+            let (sin, cos) = yaw.sin_cos();
+            let rotate = |v: [f32; 3]| [v[0] * cos + v[2] * sin, v[1], -v[0] * sin + v[2] * cos];
+            for &i in &mesh.indices {
+                let v = mesh.vertices[i as usize];
+                let p = rotate(v.position.map(|axis| (axis - 0.5) * 0.28));
+                out.push(GpuVertex {
+                    position: [center.x + p[0], center.y + p[1], center.z + p[2]],
+                    normal: rotate(v.normal),
+                    color: v.color,
+                    uv: v.uv,
+                    tile: v.tile,
+                    light,
+                });
             }
             return;
         }
