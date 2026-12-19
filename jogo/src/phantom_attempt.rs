@@ -137,6 +137,34 @@ impl JavaAttemptClock {
     }
 }
 
+/// Planeja o grupo de um jogador Survival somente no tick de tentativa.
+/// Não instala entidades, não ativa a regra no App e não presume uma
+/// dificuldade regional: ela continua sendo entrada da simulação.
+pub fn plan_java_survival_group(
+    tick: JavaAttemptTick,
+    world: &World,
+    rest: &RestClock,
+    player: SpawnPlayer,
+    difficulty: crate::shell::Difficulty,
+    effective_difficulty: f32,
+    sample_regional: impl FnOnce() -> f32,
+    next_int: impl FnMut(u32) -> u32,
+    phase_seed: u64,
+) -> Option<JavaSpawnGroup<Flight>> {
+    if tick != JavaAttemptTick::Due || !player.eligible_for_java_lottery(world) {
+        return None;
+    }
+    let feet = player.feet.block_pos();
+    java_player_lottery(rest, difficulty, effective_difficulty, sample_regional, next_int, |p| {
+        let center = Vec3::new(
+            (feet.x + p.x) as f32 + 0.5,
+            (feet.y + p.y) as f32 + 0.5,
+            (feet.z + p.z) as f32 + 0.5,
+        );
+        player.check_candidate(world, center, phase_seed)
+    })
+}
+
 /// Liga o agendamento ao filtro físico sem criar entidade nem ler o relógio
 /// real. O oráculo de cadência/sorteio ainda é responsabilidade do chamador.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -332,31 +360,37 @@ mod tests {
         let mut world = World::new(7);
         let chunk = ChunkPos::new(0, 0);
         world.insert_chunk(Chunk::new(chunk));
-        let feet = Vec3::new(7.5, (SEA_LEVEL + 6) as f32, 7.5);
+        let feet = Vec3::new(7.125, (SEA_LEVEL + 6) as f32 + 0.125, 7.875);
         let player = SpawnPlayer {
             feet, mode: GameMode::Survival, dark: true,
             hostile_spawns: true, insomnia_spawns: true,
         };
         let mut rest = RestClock::default();
+        assert_eq!(plan_java_survival_group(JavaAttemptTick::Waiting, &world, &rest,
+            player, Difficulty::Normal, 2.0, || panic!("fora do prazo"),
+            |_| panic!("fora do prazo"), 7), None);
+        let mut calls = Vec::new();
+        assert_eq!(plan_java_survival_group(JavaAttemptTick::Due, &world, &rest,
+            player, Difficulty::Normal, 2.0, || 0.5, |bound| {
+                calls.push(bound); 0
+            }, 7), None);
+        assert_eq!(calls, [1], "jogador descansado ainda passa pelo sorteio de insônia");
+
         rest.advance(3600.0);
         rest.advance(0.05);
-        assert!(player.eligible(&world, &rest));
-        let point = feet + Vec3::new(0.0, 20.5, 0.0);
+        let point = Vec3::new(7.5, (SEA_LEVEL + 26) as f32 + 0.5, 7.5);
         let mut clock = JavaAttemptClock::default();
-        assert_eq!(clock.tick(true, true, true, true, |_| 0), JavaAttemptTick::Due);
+        let due = clock.tick(true, true, true, true, |_| 0);
+        assert_eq!(due, JavaAttemptTick::Due);
         let plan_flight = |world: &World| {
-            java_player_lottery(&rest, Difficulty::Normal, 2.0, || 0.5, |bound| {
-                match bound {
+            plan_java_survival_group(due, world, &rest, player, Difficulty::Normal, 2.0,
+                || 0.5, |bound| match bound {
                     72_001 => 72_000,
                     15 => 0,
                     21 => 10,
-                    3 => 2,
+                    3 if world.get_block(point.block_pos()) == AIR => 2,
                     _ => panic!("limite inesperado: {bound}"),
-                }
-            }, |p| {
-                let actual = feet + Vec3::new(p.x as f32, p.y as f32 + 0.5, p.z as f32);
-                player.check_candidate(world, actual, 7)
-            })
+                }, 7)
         };
         let ready = plan_flight(&world).unwrap();
         assert_eq!(ready.count, 3);

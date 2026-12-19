@@ -355,7 +355,7 @@ mod tests {
     #[test]
     fn tentativa_qa_chega_ao_combate_sem_ligar_spawn_em_jogo_normal() {
         use crate::geography::SEA_LEVEL;
-        use crate::phantom_attempt::{java_player_lottery, JavaAttemptClock, JavaAttemptTick};
+        use crate::phantom_attempt::{plan_java_survival_group, JavaAttemptClock, JavaAttemptTick};
         use crate::phantom_flight::SpawnPlayer;
         use crate::shell::Difficulty;
 
@@ -376,16 +376,12 @@ mod tests {
         assert!(app.phantom_qa.is_none());
         assert!(app.drops.is_empty());
         let mut clock = JavaAttemptClock::default();
-        assert_eq!(clock.tick(true, true, true, dark, |_| 0), JavaAttemptTick::Due);
-        assert!(player.eligible(&app.world, &app.survival.phantom_rest));
-        let ready = java_player_lottery(&app.survival.phantom_rest, Difficulty::Normal, 2.0,
-            || 0.25, |bound| match bound {
+        let due = clock.tick(true, true, true, dark, |_| 0);
+        assert_eq!(due, JavaAttemptTick::Due);
+        let ready = plan_java_survival_group(due, &app.world, &app.survival.phantom_rest,
+            player, Difficulty::Normal, 2.0, || 0.25, |bound| match bound {
                 72_001 => 72_000, 15 | 3 => 0, 21 => 10, _ => panic!("limite: {bound}"),
-            }, |offset| {
-                let center = feet + Vec3::new(offset.x as f32, offset.y as f32 + 0.5, offset.z as f32);
-                player.check_candidate(&app.world, center, 7)
-            },
-        ).unwrap();
+            }, 7).unwrap();
         // É um encontro explicitamente instalado pelo teste. O App
         // normal acima não ganhou nem entidade nem marcador da arena.
         assert_eq!(ready.count, 1);
