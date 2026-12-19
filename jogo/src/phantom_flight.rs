@@ -210,37 +210,58 @@ pub struct SpawnCheck {
     pub insomnia_spawns: bool,
 }
 
+impl SpawnCheck {
+    pub(crate) fn player(self) -> SpawnPlayer {
+        SpawnPlayer { feet: self.player_feet, mode: self.mode, dark: self.dark,
+            hostile_spawns: self.hostile_spawns, insomnia_spawns: self.insomnia_spawns }
+    }
+}
+
+/// Estado barato do jogador, antes do sorteio da posição.
+#[derive(Clone, Copy, Debug)]
+pub struct SpawnPlayer {
+    pub feet: Vec3,
+    pub mode: crate::survival::GameMode,
+    pub dark: bool,
+    pub hostile_spawns: bool,
+    pub insomnia_spawns: bool,
+}
+
+impl SpawnPlayer {
+    pub(crate) fn eligible(self, world: &World, rest: &crate::phantom_rest::RestClock) -> bool {
+        if !valid(self.feet) || !self.insomnia_spawns
+            || !rest.eligible_for_attempt(world.dimension, self.mode, self.dark, true, self.hostile_spawns)
+        {
+            return false;
+        }
+        let at = self.feet.block_pos();
+        at.y >= crate::geography::SEA_LEVEL && world.is_resident(at)
+            && crate::weather::exposed_to_sky(world, at)
+    }
+
+    pub(crate) fn check_candidate(self, world: &World, candidate: Vec3, seed: u64) -> Option<Flight> {
+        if !valid(candidate) || candidate.y - HALF.y <= self.feet.y + crate::physics::PLAYER_HEIGHT {
+            return None;
+        }
+        flight_at_spawn(world, candidate, seed)
+    }
+}
+
 pub fn flight_for_spawn_attempt(
     world: &World,
     rest: &crate::phantom_rest::RestClock,
     check: SpawnCheck,
     seed: u64,
 ) -> Option<Flight> {
-    if !valid(check.player_feet)
-        || !valid(check.candidate)
-        || !check.dark
-        || check.candidate.y - HALF.y <= check.player_feet.y + crate::physics::PLAYER_HEIGHT
-        || !check.hostile_spawns
-        || !check.insomnia_spawns
-    {
-        return None;
-    }
-    let player = check.player_feet.block_pos();
-    if player.y < crate::geography::SEA_LEVEL || !world.is_resident(player) {
-        return None;
-    }
-    if !rest.eligible_for_attempt(
-        world.dimension,
-        check.mode,
-        check.dark,
-        crate::weather::exposed_to_sky(world, player),
-        check.hostile_spawns,
-    ) {
-        return None;
-    }
+    let player = check.player();
+    player.eligible(world, rest).then_some(())?;
+    player.check_candidate(world, check.candidate, seed)
+}
+
+fn flight_at_spawn(world: &World, candidate: Vec3, seed: u64) -> Option<Flight> {
     // O controlador reaproveita a mesma checagem física do movimento.
     // Fluidos não colidem com a caixa, mas não são local de surgimento.
-    let flight = Flight::new(world, check.candidate, seed)?;
+    let flight = Flight::new(world, candidate, seed)?;
     let bounds = flight.bounds();
     let min = bounds.min.block_pos();
     let max = bounds.max.block_pos();
