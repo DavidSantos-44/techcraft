@@ -3345,16 +3345,23 @@ pub fn version_backup_path(path: &Path, version: u32) -> std::path::PathBuf {
 }
 
 fn checked_save_write(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
+    checked_save_write_in_scope(path, bytes, false)
+}
+
+fn checked_save_write_in_scope(path: &Path, bytes: &[u8], timing: bool) -> Result<(), SaveError> {
     use std::fs::{File, OpenOptions};
     use std::io::{self, ErrorKind, Read, Seek, SeekFrom};
 
     let next = save_version_of(bytes).ok_or(SaveError::BadMagic)?;
+    if next == EXPERIMENTAL_TIMING_VERSION && !timing {
+        return Err(SaveError::UnsupportedVersion(next));
+    }
     match File::open(path) {
         Ok(mut old) => {
             let mut header = [0u8; 8];
             old.read_exact(&mut header)?;
             let previous = save_version_of(&header).ok_or(SaveError::BadMagic)?;
-            if !supported_save_version(previous) {
+            if !supported_save_version(previous) && !(timing && previous == EXPERIMENTAL_TIMING_VERSION) {
                 return Err(SaveError::UnsupportedVersion(previous));
             }
             if previous != next {
@@ -3401,6 +3408,44 @@ fn checked_save_write(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
     std::fs::write(&tmp, bytes)?;
     std::fs::rename(&tmp, path)?;
     Ok(())
+}
+
+/// A versão experimental é aceita somente pelo leitor da bancada do
+/// relógio. Sem envelope, pode abrir a bancada original e manter o
+/// estado inicial até a primeira gravação explicitamente experimental.
+pub fn load_clock_trial_timing(
+    path: &Path, root: &Path,
+) -> Result<(SaveGame, Option<(crate::phantom_attempt::JavaWorldClock, crate::phantom_attempt::JavaChunkOccupation)>), SaveError> {
+    if !crate::phantom_arena::is_clock_save(path, root) {
+        return Err(SaveError::CorruptChunk);
+    }
+    let bytes = std::fs::read(path)?;
+    if save_version_of(&bytes) == Some(EXPERIMENTAL_TIMING_VERSION) {
+        let (base, clock, occupied) = split_experimental_timing(&bytes)?;
+        let game = game_from_bytes(&base)?;
+        if crate::phantom_arena::clock_state(&game.world).is_none() { return Err(SaveError::CorruptChunk); }
+        Ok((game, Some((clock,occupied))))
+    } else {
+        let game = game_from_bytes(&bytes)?;
+        if crate::phantom_arena::clock_state(&game.world).is_none() { return Err(SaveError::CorruptChunk); }
+        Ok((game, None))
+    }
+}
+
+/// Migra uma bancada já assinada, com backup da primeira versão.
+/// Nunca permite criar um save v47 pelo caminho comum ou substituir
+/// um arquivo sem assinatura, fora do escopo ou corrompido.
+pub fn save_clock_trial_timing(
+    path: &Path, root: &Path, base: Vec<u8>,
+    clock: crate::phantom_attempt::JavaWorldClock,
+    occupied: &crate::phantom_attempt::JavaChunkOccupation,
+) -> Result<(), SaveError> {
+    if crate::phantom_arena::clock_state(&game_from_bytes(&base)?.world).is_none() {
+        return Err(SaveError::CorruptChunk);
+    }
+    load_clock_trial_timing(path, root)?;
+    let bytes = wrap_experimental_timing(base, clock, occupied)?;
+    checked_save_write_in_scope(path, &bytes, true)
 }
 
 pub fn save_world(world: &World, path: &Path) -> Result<(), SaveError> {
@@ -3977,6 +4022,51 @@ mod aquifer_perimeter_tests {
                 assert!(split_experimental_timing(&invalid).is_err());
             }
         }
+    }
+
+    #[test]
+    fn disco_da_bancada_preserva_backup_e_isola_gravacao_normal() {
+        use crate::{block::BEDROCK, phantom_attempt::{JavaChunkOccupation,JavaWorldClock},
+            phantom_arena::{CLOCK_SLUG,CLOCK_SEED,MARK,stamp_clock_signature}};
+        let tmp = std::env::temp_dir().join(format!("tc-qa-tempo-no-disco-{}",std::process::id()));
+        std::fs::create_dir(&tmp).unwrap();
+        let root = tmp.canonicalize().unwrap();
+        let dir = root.join("mundos").join(CLOCK_SLUG);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(crate::shell::WORLD_SAVE_FILE);
+        let mut original = World::new(CLOCK_SEED);
+        original.insert_chunk(Chunk::new(ChunkPos::from_world(MARK.x,MARK.z)));
+        assert!(stamp_clock_signature(&mut original));
+        assert_eq!(original.get_block(MARK),BEDROCK);
+        let mut p = PlayerSave::new(Vec3::ZERO,0.,0.,Vec3::ZERO,SurvivalState::new());
+        p.survival.phantom_rest.advance(1.);
+        let bytes = game_to_bytes(&original, Some(&p), &HashMap::new());
+        let backup = version_backup_path(&path, SAVE_VERSION_PHANTOM_REST);
+        std::fs::write(&path,&bytes).unwrap();
+        let clock = JavaWorldClock::from_ticks(24_000,20);
+        let state = JavaChunkOccupation::from_records(clock,&[(ChunkPos::new(0,0),18)]).unwrap();
+        assert!(load_clock_trial_timing(&path,&root).unwrap().1.is_none());
+        save_clock_trial_timing(&path,&root,bytes.clone(),clock,&state).unwrap();
+        let first = std::fs::read(&path).unwrap();
+        assert_eq!(std::fs::read(&backup).unwrap(),bytes);
+        assert!(matches!(load_game(&path),Err(SaveError::UnsupportedVersion(EXPERIMENTAL_TIMING_VERSION))));
+        assert!(save_game(&original,&p,&HashMap::new(),&path).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(),first);
+        let later=JavaWorldClock::from_ticks(24_019,39);
+        save_clock_trial_timing(&path,&root,bytes.clone(),later,&state).unwrap();
+        assert_eq!(load_clock_trial_timing(&path,&root).unwrap().1,Some((later,state.clone())));
+        assert_eq!(std::fs::read(&backup).unwrap(),bytes);
+        assert!(!version_backup_path(&path,EXPERIMENTAL_TIMING_VERSION).exists());
+        let foreign = dir.join("outro.dvxl");
+        std::fs::write(&foreign,&bytes).unwrap();
+        assert!(save_clock_trial_timing(&foreign,&root,bytes.clone(),later,&state).is_err());
+        assert_eq!(std::fs::read(&foreign).unwrap(),bytes);
+        let mut corrupt=std::fs::read(&path).unwrap();
+        corrupt[8]^=1;
+        std::fs::write(&path,&corrupt).unwrap();
+        assert!(save_clock_trial_timing(&path,&root,bytes,later,&state).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(),corrupt);
+        std::fs::remove_dir_all(tmp).unwrap();
     }
 
     #[test]

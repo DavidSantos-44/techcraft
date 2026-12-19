@@ -1,7 +1,7 @@
 name: "TechCraft: gate da tentativa de phantom"
 on:
   push:
-    branches: ['dot/phantom-sondagem', 'dot/phantom-java-regras']
+    branches: ['dot/phantom-sondagem', 'dot/phantom-java-regras', 'dot/phantom-filtro-ceu-relogio']
 permissions:
   contents: read
 jobs:
@@ -21,6 +21,9 @@ jobs:
       - name: Testar descanso, prazo e ponto de surgimento
         working-directory: jogo
         run: cargo +stable test --locked --features render,audio --lib phantom
+      - name: Verificar backup e gravação isolada do relógio
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio --lib save::aquifer_perimeter_tests
       - name: Criar e verificar os dois mundos descartáveis do phantom
         working-directory: jogo
         run: cargo +stable test --locked --features render,audio --example dot_qa_phantom
