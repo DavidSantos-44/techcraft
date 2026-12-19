@@ -816,8 +816,9 @@ impl Gfx {
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
+        let mut mip_scratch=crate::texture::MipScratch::new();
         for tile in 0..total_layers as u16 {
-            crate::texture::visit_tile_mips(&atlas_data, tile, |level, side, data| {
+            mip_scratch.visit(&atlas_data, tile, |level, side, data| {
                 queue.write_texture(
                     wgpu::ImageCopyTexture {
                         texture: &atlas_texture,
@@ -7114,8 +7115,9 @@ impl App {
             crate::diag::warn("estandartes do End: JAR local não indicado no perfil de QA");
             return;
         };
+        let mut mip_scratch=crate::texture::MipScratch::new();
         let result=city_banner::BannerScene::load(Path::new(&path),plan.banners(),*first,*limit,|tile,pixels| {
-            crate::texture::visit_tile_mips(pixels,0,|level,side,data| gfx.queue.write_texture(
+            mip_scratch.visit(pixels,0,|level,side,data| gfx.queue.write_texture(
                 wgpu::ImageCopyTexture {texture,mip_level:level,
                     origin:wgpu::Origin3d {x:0,y:0,z:tile},aspect:wgpu::TextureAspect::All},
                 data,wgpu::ImageDataLayout {offset:0,bytes_per_row:Some(side*4),rows_per_image:None},

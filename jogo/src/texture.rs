@@ -4438,18 +4438,36 @@ pub fn tile_mip(atlas: &[u8], tile: u16, level: u32) -> (u32, Vec<u8>) {
     (side, data)
 }
 
-/// Visita cada nível a partir do anterior, sem recalcular a cadeia.
-pub(crate) fn visit_tile_mips(atlas: &[u8], tile: u16, mut visit: impl FnMut(u32, u32, &[u8])) {
-    let bytes = (TILE_SIZE * TILE_SIZE * 4) as usize;
-    let offset = tile as usize * bytes;
-    let base = &atlas[offset..offset + bytes];
-    visit(0, TILE_SIZE, base);
-    let cutout = mip_cutout(base);
-    let (mut side, mut data) = downsample_tile_mip(TILE_SIZE, base, cutout);
-    visit(1, side, &data);
-    for level in 2..MIP_LEVELS {
-        (side, data) = downsample_tile_mip(side, &data, cutout);
-        visit(level, side, &data);
+/// Dois buffers reaproveitados no upload de todas as camadas do atlas.
+pub(crate) struct MipScratch {
+    previous: Vec<u8>,
+    next: Vec<u8>,
+}
+
+impl MipScratch {
+    pub(crate) fn new() -> Self {
+        let bytes=(TILE_SIZE*TILE_SIZE*4) as usize;
+        Self { previous:Vec::with_capacity(bytes/4), next:Vec::with_capacity(bytes/16) }
+    }
+
+    /// Gera a cadeia uma vez preservando o alpha e a ordem do upload.
+    pub(crate) fn visit(&mut self, atlas: &[u8], tile:u16, mut visit:impl FnMut(u32,u32,&[u8])) {
+        let bytes=(TILE_SIZE*TILE_SIZE*4) as usize;
+        let offset=usize::from(tile)*bytes;
+        let base=&atlas[offset..offset+bytes];
+        visit(0,TILE_SIZE,base);
+        let cutout=mip_cutout(base);
+        let mut side=downsample_tile_mip_into(TILE_SIZE,base,cutout,&mut self.previous);
+        visit(1,side,&self.previous);
+        for level in 2..MIP_LEVELS {
+            let (source,destination)=if level%2==0 {
+                (&self.previous,&mut self.next)
+            } else {
+                (&self.next,&mut self.previous)
+            };
+            side=downsample_tile_mip_into(side,source,cutout,destination);
+            visit(level,side,destination);
+        }
     }
 }
 
@@ -4477,8 +4495,14 @@ fn mip_cutout(data: &[u8]) -> bool {
 }
 
 fn downsample_tile_mip(side: u32, data: &[u8], cutout: bool) -> (u32, Vec<u8>) {
+    let mut next=Vec::new();
+    let half=downsample_tile_mip_into(side,data,cutout,&mut next);
+    (half,next)
+}
+
+fn downsample_tile_mip_into(side:u32,data:&[u8],cutout:bool,next:&mut Vec<u8>) -> u32 {
     let half = (side / 2).max(1);
-    let mut next = vec![0u8; (half * half * 4) as usize];
+    next.resize((half * half * 4) as usize,0);
     for y in 0..half {
         for x in 0..half {
             let mut alpha_sum = 0.0f32;
@@ -4508,11 +4532,14 @@ fn downsample_tile_mip(side: u32, data: &[u8], cutout: bool) -> (u32, Vec<u8>) {
                 for c in 0..3 {
                     next[o + c] = (rgb_sum[c] / alpha_sum).round().clamp(0.0, 255.0) as u8;
                 }
+            } else {
+                // O pixel transparente também sobrescreve a camada anterior.
+                next[o..o+3].fill(0);
             }
             next[o + 3] = (out_alpha * 255.0).round().clamp(0.0, 255.0) as u8;
         }
     }
-    (half, next)
+    half
 }
 
 #[cfg(test)]
@@ -4526,19 +4553,22 @@ mod mip_chain_tests {
         // Exercise opaque, cutout, and translucent layers outside the
         // base atlas, as used by runtime packs and item sprites.
         let first_extra = atlas.len() / (side * side * 4);
-        for alpha_kind in 0..3 {
+        for alpha_kind in 0..4 {
             for i in 0..side * side {
                 let alpha = match alpha_kind {
                     0 => 255,
                     1 => if (i / side + i) % 5 == 1 { 0 } else { 255 },
-                    _ => (i.wrapping_mul(17) % 256) as u8,
+                    2 => (i.wrapping_mul(17) % 256) as u8,
+                    _ => 0,
                 };
                 atlas.extend_from_slice(&[(i % 256) as u8, 92, 180, alpha]);
             }
         }
-        for tile in [0, 1, first_extra, first_extra + 1, first_extra + 2] {
+        let mut scratch=MipScratch::new();
+        let buffers=[scratch.previous.as_ptr(),scratch.next.as_ptr()];
+        for tile in 0..first_extra+4 {
             let mut count = 0;
-            visit_tile_mips(&atlas, tile as u16, |level, side, data| {
+            scratch.visit(&atlas, tile as u16, |level, side, data| {
                 assert_eq!(level, count);
                 let (expected_side, expected) = tile_mip(&atlas, tile as u16, count);
                 assert_eq!(side, expected_side);
@@ -4546,6 +4576,8 @@ mod mip_chain_tests {
                 count += 1;
             });
             assert_eq!(count, MIP_LEVELS);
+            assert_eq!([scratch.previous.as_ptr(),scratch.next.as_ptr()],buffers,
+                "o upload nao pode realocar temporarios por camada");
         }
     }
 }
