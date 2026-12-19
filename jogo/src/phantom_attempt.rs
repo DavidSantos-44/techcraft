@@ -1,12 +1,13 @@
 //! Relógio de tentativas e sorteios isolados. O chamador autoriza
 //! cada tick e fornece a fonte de sorteio. Não cria mobs nem roda no jogo normal.
 use crate::{
+    chunk::ChunkPos,
     math::Vec3,
     phantom_flight::{Flight, SpawnPlayer},
     phantom_rest::RestClock,
     world::World,
 };
-use std::num::NonZeroU32;
+use std::{collections::HashMap, num::NonZeroU32};
 
 const TICKS_PER_SECOND: u32 = 20;
 const REST_TICKS: u32 = 3 * 24_000;
@@ -112,6 +113,63 @@ pub fn java_chunk_occupation_delta(
         simulated_ticks
     } else {
         0
+    }
+}
+
+/// Estado esparso de ocupação de uma dimensão, independente do ciclo de
+/// carga e descarte dos chunks. Marcar a ocupação nunca edita o terreno.
+/// O App ainda não chama o rastreador nem o persiste no save.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct JavaChunkOccupation {
+    chunks: HashMap<ChunkPos, u64>,
+}
+
+impl JavaChunkOccupation {
+    /// `None` representa chunk indisponível; `Some(0)`, um chunk
+    /// disponível que nunca recebeu ticks. A lua distingue esses casos.
+    pub fn at(&self, chunk: ChunkPos, active: bool) -> Option<u64> {
+        active.then(|| self.chunks.get(&chunk).copied().unwrap_or(0))
+    }
+
+    /// A lista esparsa é consultada só para chunks da simulação. O
+    /// chamador deve passar cada chunk uma vez por passo, como no Java.
+    pub fn record(
+        &mut self,
+        ticks: u64,
+        chunk: ChunkPos,
+        in_spawn_list: bool,
+        allowed: bool,
+        players: impl IntoIterator<Item = [f64; 2]>,
+    ) {
+        let increment = java_chunk_occupation_delta(ticks, chunk, in_spawn_list, allowed, players);
+        if increment != 0 {
+            let total = self.chunks.entry(chunk).or_default();
+            *total = total.saturating_add(increment);
+        }
+    }
+
+    /// Ordem independente de hash/streaming para futuro transporte.
+    pub fn records(&self) -> Vec<(ChunkPos, u64)> {
+        let mut rows: Vec<_> = self.chunks.iter().map(|(&p, &ticks)| (p, ticks)).collect();
+        rows.sort_unstable_by_key(|&(p, _)| (p.x, p.z));
+        rows
+    }
+
+    /// Restaura somente uma sequência canônica e compatível com o
+    /// relógio simulado. O leitor de save ainda deverá limitar tamanho
+    /// antes de alocar/ler a lista.
+    pub fn from_records(clock: JavaWorldClock, rows: &[(ChunkPos, u64)]) -> Option<Self> {
+        let mut previous = None;
+        let mut chunks = HashMap::new();
+        for &(p, ticks) in rows {
+            let key = (p.x, p.z);
+            if ticks == 0 || ticks > clock.simulated_ticks() || previous.is_some_and(|prev| prev >= key) {
+                return None;
+            }
+            chunks.insert(p, ticks);
+            previous = Some(key);
+        }
+        Some(Self { chunks })
     }
 }
 
@@ -386,6 +444,41 @@ mod tests {
         assert_eq!(java_chunk_occupation_delta(8, c, true, true,
             [[-24., 120.], [-24., 120.]]), 8);
         assert_eq!(java_chunk_occupation_delta(8, c, true, true, []), 0);
+    }
+
+    #[test]
+    fn ocupacao_esparsa_sobrevive_ao_descarte_do_chunk_sem_inventar_tempo() {
+        let mut tracker = JavaChunkOccupation::default();
+        let a = ChunkPos::new(11, -5);
+        let b = ChunkPos::new(9, -6);
+        let c = ChunkPos::new(8, -6);
+        let players = [[184., -72.], [152., -88.]];
+        tracker.record(32, a, true, true, players);
+        tracker.record(50, a, false, true, players);
+        tracker.record(17, b, true, true, players);
+        tracker.record(17, c, true, false, players);
+        assert_eq!(tracker.at(a, false), None);
+        assert_eq!(tracker.at(a, true), Some(32));
+        assert_eq!(tracker.at(c, true), Some(0));
+        assert_eq!(tracker.records(), vec![(b,17),(a,32)]);
+        let clock = JavaWorldClock::from_ticks(48_000, 99);
+        let mut reloaded = JavaChunkOccupation::from_records(clock,&tracker.records()).unwrap();
+        reloaded.record(2, a, true, true, players);
+        assert_eq!(reloaded.at(a,true), Some(34));
+        assert_eq!(reloaded.at(b,true), Some(17));
+    }
+
+    #[test]
+    fn ocupacao_recusa_registro_duplicado_desordenado_ou_maior_que_o_relogio() {
+        let a = ChunkPos::new(-2, 3);
+        let b = ChunkPos::new(-1, 2);
+        let clock = JavaWorldClock::from_ticks(1_200_000, 90);
+        for bad in [vec![(a,0)], vec![(a,91)], vec![(b,9),(a,90)], vec![(a,1),(a,90)]] {
+            assert!(JavaChunkOccupation::from_records(clock,&bad).is_none(),"{bad:?}");
+        }
+        assert_eq!(JavaChunkOccupation::from_records(clock,&[(a,90),(b,5)]).unwrap().records(),
+            [(a,90),(b,5)]);
+        assert_eq!(JavaChunkOccupation::from_records(clock,&[]),Some(JavaChunkOccupation::default()));
     }
 
     #[test]
