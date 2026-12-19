@@ -1,7 +1,7 @@
 name: "TechCraft: QA integrado de texturas, aquiferos e End"
 on:
   push:
-    branches: ['dot/qa-livros-criativo']
+    branches: ['dot/qa-livros-criativo', 'dot/qa-armadura-criativo']
 permissions:
   contents: read
 env:
