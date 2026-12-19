@@ -21,3 +21,6 @@ jobs:
       - name: Testar descanso, prazo e ponto de surgimento
         working-directory: jogo
         run: cargo +stable test --locked --features render,audio --lib phantom
+      - name: Criar e verificar os dois mundos descartáveis do phantom
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio --example dot_qa_phantom
