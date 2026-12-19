@@ -2,7 +2,8 @@
 use std::{collections::HashMap, path::Path};
 
 use jogo_voxel::{
-    block::{door_block, BlockId, ANVIL, FURNACE, SMOKER, STONE}, drops::DroppedItem,
+    block::{door_block, BlockId, ANVIL, FURNACE, SMOKER, STONE, GRASS, SNOW_LAYER, SPRUCE_LOG},
+    chunk::ChunkPos, drops::DroppedItem, generation::terrain_height,
     enchant::Enchantment,
     furnace::FurnaceState,
     item::{ItemId, ItemRegistry, ItemStack, ITEM_DARK_OAK_LOG, ITEM_FURNACE, ITEM_GRASS,
@@ -33,7 +34,7 @@ const EXTRA_DROPS: [ItemId; 8] = [
 // Fica perto da entrada para comparar antes de recolher e abrir o inventário.
 const ITEM_DROPS: [ItemId; 5] = [ITEM_DIAMOND, ITEM_WHEAT, ITEM_BREAD, ITEM_IRON_SWORD, ITEM_SHULKER_BOX];
 
-fn make(out: &Path) -> Result<(), Box<dyn std::error::Error>> {
+fn make(out: &Path, include_snow: bool) -> Result<(), Box<dyn std::error::Error>> {
     std::fs::create_dir(out)?;
     let items = ItemRegistry::new();
     let mut world = World::new(SEED);
@@ -134,24 +135,67 @@ fn make(out: &Path) -> Result<(), Box<dyn std::error::Error>> {
         expected.sort_unstable();
         assert_eq!(actual,expected);
     }
+    if include_snow { make_snow_scene(out)?; }
+    Ok(())
+}
+
+/// O save contém a câmera, não uma réplica editada da floresta.
+/// O jogo regenera a taiga natural com o gerador da própria prévia.
+fn make_snow_scene(out: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let seed = 0;
+    let (x, z) = (-107, -2319);
+    let y = terrain_height(seed, x, z);
+    let mut world = World::new(seed);
+    world.generate_area(ChunkPos::from_world(x,z), 1);
+    let tree = IVec3::new(x, y+1, z);
+    assert_eq!(world.get_block(tree), SPRUCE_LOG);
+    let clear = |px: i32, pz: i32| {
+        let h = terrain_height(seed, px, pz);
+        (h-y).abs() <= 1
+            && world.get_block(IVec3::new(px,h,pz)) == GRASS
+            && matches!(world.get_block(IVec3::new(px,h+1,pz)), SNOW_LAYER | jogo_voxel::block::AIR)
+            && world.get_block(IVec3::new(px,h+2,pz)).is_air()
+    };
+    let (dx, dz, distance) = (3..=5).find_map(|distance| {
+        [(1,0),(-1,0),(0,1),(0,-1)].into_iter()
+            .find(|&(dx,dz)| (1..=distance).all(|d| clear(x+dx*d,z+dz*d)))
+            .map(|(dx,dz)| (dx,dz,distance))
+    }).ok_or("sem ponto com visão da base na taiga de QA")?;
+    let (px, pz) = (x+dx*distance,z+dz*distance);
+    let camera = Vec3::new(px as f32+0.5, terrain_height(seed,px,pz) as f32+1.2, pz as f32+0.5);
+    let yaw = (dx as f32).atan2(dz as f32);
+    let pitch = (y as f32+1.4-camera.y-1.62).atan2(distance as f32);
+    let mode = GameMode::Creative;
+    let mut player = SurvivalState::new();
+    player.mode = mode;
+    let entry = create_world_entry(&out.join("mundos"),"QA Arvores na Neve",seed,mode.name())?;
+    save_game(&world,&PlayerSave::new(camera,yaw,pitch,camera,player),&HashMap::new(),&entry.save_path)?;
+    let back = load_game(&entry.save_path)?;
+    assert_eq!(back.world.chunk_count(), 0);
+    assert_eq!(back.player.unwrap().pos, camera);
     Ok(())
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
     let out = args.next().ok_or("uso: dot_qa_quatro_texturas <pasta nova>")?;
-    if args.next().is_some() { return Err("informe somente uma pasta nova".into()); }
-    make(Path::new(&out))
+    let include_snow = match args.next() {
+        None => false,
+        Some(flag) if flag == "--neve" => true,
+        Some(_) => return Err("opção desconhecida; use --neve para incluir a taiga".into()),
+    };
+    if args.next().is_some() { return Err("parâmetros demais".into()); }
+    make(Path::new(&out), include_snow)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
-    fn as_duas_cenas_reabrem_quatro_formas_e_estado_das_chamas() {
+    fn cenas_reabrem_quatro_formas_chamas_e_taiga_natural() {
         let dir=std::env::temp_dir().join(format!("tc-quatro-texturas-{}",std::process::id()));
-        make(&dir).unwrap();
-        assert!(make(&dir).is_err());
+        make(&dir, true).unwrap();
+        assert!(make(&dir, true).is_err());
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -87,7 +87,7 @@ mod tests {
         let root = PathBuf::from(std::env::var_os("TECHCRAFT_TEST_GENERAL_ROOT").unwrap());
         let worlds = root.join("mundos");
         let entries = crate::shell::list_worlds(&worlds);
-        assert_eq!(entries.len(), 4);
+        assert_eq!(entries.len(), 5);
         let entry = |slug: &str| entries.iter().find(|e| e.slug == slug).unwrap().clone();
         let mut app = App::build(AudioEngine::silent_for_test);
         let survival = entry("qa-texturas-no-mundo");
@@ -143,6 +143,15 @@ mod tests {
         app.ui_click(false);
         assert!(!app.creative_personal);
         app.close_ui();
+
+        let snow = entry("qa-arvores-na-neve");
+        app.load_save_with_phantom_scope(&snow.save_path, Some(&root), None, Some(&root), true).unwrap();
+        assert!(app.city_profile.is_none() && app.phantom_qa.is_none());
+        assert!(app.survival.mode.is_creative());
+        let y = crate::generation::terrain_height(0, -107, -2319);
+        app.world.ensure_chunk(crate::chunk::ChunkPos::from_world(-107,-2319));
+        assert_eq!(app.world.get_block(IVec3::new(-107,y+1,-2319)), crate::block::SPRUCE_LOG);
+        println!("GENERAL_SNOW_TREES_OK");
 
         // O arquivo que passou pelo lançador também é decodificado de verdade.
         let jar=PathBuf::from(std::env::var_os("TECHCRAFT_TEST_GENERAL_JAVA").unwrap());

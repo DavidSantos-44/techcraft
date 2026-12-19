@@ -24,7 +24,7 @@ jobs:
           save-if: 'false'
       - name: Testar biblioteca, modelos e texturas com a função de QA do End
         working-directory: jogo
-        run: cargo +stable test --locked --features render,audio,qa-end-native,experimental-end-new-world --lib --test dot_aquiferos_profundos --test dot_reflexo_aquifero --test pacote_texturas --test modelos_bloco --test geometria_plantas --test visual_ceu --test visual_texturas --test dot_rio_proveniencia --test criativo_mouse_voo --example dot_qa_quatro_texturas --example dot_qa_queda_aquifero --example dot_qa_phantom
+        run: cargo +stable test --locked --features render,audio,qa-end-native,experimental-end-new-world --lib --test dot_aquiferos_profundos --test dot_reflexo_aquifero --test pacote_texturas --test dot_perfil_arvores --test arvores_vanilla --test modelos_bloco --test geometria_plantas --test visual_ceu --test visual_texturas --test dot_rio_proveniencia --test criativo_mouse_voo --example dot_qa_quatro_texturas --example dot_qa_queda_aquifero --example dot_qa_phantom
       - name: Compilar perfil padrão sem ativar End experimental
         working-directory: jogo
         run: cargo +stable check --locked --features render,audio
@@ -89,10 +89,10 @@ jobs:
           $lines = @(cargo +stable test --locked --manifest-path jogo/Cargo.toml --features render,audio,qa-end-native --lib previa_geral_troca_de_mundo_no_mesmo_app_sem_vazar_sessoes -- --ignored --nocapture)
           $status = $LASTEXITCODE
           $lines | Write-Output
-          if ($status -ne 0 -or $lines -cnotcontains 'GENERAL_SESSION_OK' -or $lines -cnotcontains 'GENERAL_TEXTURES_CREATIVE_OK') { throw 'Troca de mundos não verificada.' }
+          if ($status -ne 0 -or $lines -cnotcontains 'GENERAL_SESSION_OK' -or $lines -cnotcontains 'GENERAL_TEXTURES_CREATIVE_OK' -or $lines -cnotcontains 'GENERAL_SNOW_TREES_OK') { throw 'Troca de mundos não verificada.' }
       - uses: actions/upload-artifact@v4
         with:
-          name: techcraft-previa-geral-3-${{ github.sha }}
+          name: techcraft-previa-geral-4-${{ github.sha }}
           path: ${{ runner.temp }}/TechCraft Previa Geral
           if-no-files-found: error
           retention-days: 7

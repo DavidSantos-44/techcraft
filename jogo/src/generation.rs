@@ -714,7 +714,7 @@ fn stamp_tree(
     leaves: BlockId,
 ) {
     for &(dx, dy, dz) in &shape.logs {
-        put_log(chunk, ox, oz, wx + dx, base_y + dy, wz + dz, log);
+        put_log(chunk, ox, oz, wx + dx, base_y + dy, wz + dz, log, dy == 0);
     }
     for &(dx, dy, dz) in &shape.leaves {
         put(chunk, ox, oz, wx + dx, base_y + dy, wz + dz, leaves);
@@ -1426,15 +1426,15 @@ fn generate_chunk_river<const CONTINUITY: bool, const NATURAL_COOL: bool, const 
                 Biome::Savanna => {
                     let trunk_top = ground + 4 + (roll % 2) as i32;
                     for y in (ground + 1)..=trunk_top {
-                        put_log(&mut chunk, ox, oz, wx, y, wz, log);
+                        put_log(&mut chunk, ox, oz, wx, y, wz, log, y == ground + 1);
                     }
                     let dir = [(1, 0), (-1, 0), (0, 1), (0, -1)][(roll % 4) as usize];
                     // Galho inclinado sem sair da savana (tronco de
                     // acácia em coluna de outro bioma, não).
                     if same_biome(seed, wx + dir.0, wz + dir.1, biome) {
-                        put_log(&mut chunk, ox, oz, wx + dir.0, trunk_top + 1, wz + dir.1, log);
+                        put_log(&mut chunk, ox, oz, wx + dir.0, trunk_top + 1, wz + dir.1, log, false);
                         if same_biome(seed, wx + dir.0 * 2, wz + dir.1 * 2, biome) {
-                            put_log(&mut chunk, ox, oz, wx + dir.0 * 2, trunk_top + 2, wz + dir.1 * 2, log);
+                            put_log(&mut chunk, ox, oz, wx + dir.0 * 2, trunk_top + 2, wz + dir.1 * 2, log, false);
                         }
                     }
                     canopy(
@@ -1586,15 +1586,17 @@ fn put(chunk: &mut Chunk, ox: i32, oz: i32, wx: i32, y: i32, wz: i32, id: BlockI
 }
 
 /// Tronco gerado tem prioridade sobre folha gerada: escreve em ar
-/// ou sobre folha (de qualquer espécie), nunca sobre terreno ou
-/// outro bloco. É o que impede a copa de uma árvore de ocupar a
+/// ou sobre folha (de qualquer espécie). Na base, substitui também
+/// a neve fina depositada antes da vegetação, para não perder o
+/// primeiro bloco do tronco. Solo, neve maciça e água ficam intactos.
+/// É o que impede a copa de uma árvore de ocupar a
 /// célula do tronco da vizinha, independente da ordem de carimbo
 /// e do lado da costura do chunk.
-fn put_log(chunk: &mut Chunk, ox: i32, oz: i32, wx: i32, y: i32, wz: i32, id: BlockId) {
+fn put_log(chunk: &mut Chunk, ox: i32, oz: i32, wx: i32, y: i32, wz: i32, id: BlockId, at_base: bool) {
     let (lx, lz) = (wx - ox, wz - oz);
     if Chunk::in_bounds(lx, y, lz) {
         let current = chunk.get(lx, y, lz);
-        if current.is_air() || is_leaves(current) {
+        if current.is_air() || is_leaves(current) || (at_base && current == SNOW_LAYER) {
             chunk.set(lx, y, lz, id);
         }
     }

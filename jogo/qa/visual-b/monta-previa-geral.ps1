@@ -7,7 +7,7 @@ if ((git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA) { throw 'Fonte diferente d
 $build = 'jogo/target/release'
 New-Item -ItemType Directory -Path $OutputRoot | Out-Null
 $qa = Join-Path $OutputRoot 'qa-end-nativo'
-& "$build/examples/dot_qa_quatro_texturas.exe" $qa
+& "$build/examples/dot_qa_quatro_texturas.exe" $qa --neve
 if ($LASTEXITCODE -ne 0) { throw 'Mundos de texturas nao foram preparados.' }
 $phantomStage = Join-Path $env:RUNNER_TEMP 'techcraft-phantom-montagem'
 & "$build/examples/dot_qa_phantom.exe" '--clock' $phantomStage
@@ -25,13 +25,13 @@ Copy-Item -LiteralPath "$build/examples/dot_qa_phantom.exe" -Destination $Output
 # JAR sintético exclusivamente fora do pacote. Texturas genéricas
 # mínimas atendem os seletores; o arquivo não é distribuído.
 @'
-import base64, struct, sys, zipfile, zlib
-def png(color, height=16):
+import struct, sys, zipfile, zlib
+def png(color, height=16, width=16):
     def chunk(kind, data):
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
-    scanline = bytes([0]) + bytes(color) * 16
+    scanline = bytes([0]) + bytes(color) * width
     return (b"\x89PNG\r\n\x1a\n"
-        + chunk(b"IHDR", struct.pack(">2I5B", 16, height, 8, 6, 0, 0, 0))
+        + chunk(b"IHDR", struct.pack(">2I5B", width, height, 8, 6, 0, 0, 0))
         + chunk(b"IDAT", zlib.compress(scanline * height)) + chunk(b"IEND", b""))
 with zipfile.ZipFile(sys.argv[1], "a") as z:
     for name, color in {
@@ -42,7 +42,7 @@ with zipfile.ZipFile(sys.argv[1], "a") as z:
         "water_still": (20, 75, 221, 150)
     }.items():
         z.writestr(f"assets/minecraft/textures/block/{name}.png", png(color, 512 if name == "water_still" else 16))
-    z.writestr("assets/minecraft/textures/entity/phantom.png", base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAAmElEQVR4nO3QMREAIBDAsNeCE4ShHWRkoEP2Xmftc382OkBrgA7QGqADtAboAK0BOkBrgA7QGqADtAboAK0BOkBrgA7QGqADtAboAK0BOkBrgA7QGqADtAboAK0BOkBrgA7QGqADtAboAK0BOkBrgA7QGqADtAboAK0BOkBrgA7QGqADtAboAK0BOkBrgA7QGqADtAboAO0BBGDxtDmzbQwAAAAASUVORK5CYII="))
+    z.writestr("assets/minecraft/textures/entity/phantom.png", png((126, 134, 184, 255), height=64, width=64))
 '@ | python - $EndFixture
 if ($LASTEXITCODE -ne 0) { throw 'Falhou o JAR sintético.' }
 $copy = Join-Path $env:RUNNER_TEMP 'techcraft-geral-verificacao'
@@ -67,23 +67,23 @@ if ($LASTEXITCODE -ne 0 -or -not ($again -cmatch '^END_GENERAL_READY seed=') -or
   "TECHCRAFT_TEST_GENERAL_JAVA=$EndFixture") | Out-File -LiteralPath $env:GITHUB_ENV -Append
 Write-Output 'GENERAL_LAUNCHER_OK'
 
-@('PREVIA GERAL 3 TECHCRAFT - ITENS E INVENTARIO',
+@('PREVIA GERAL 4 TECHCRAFT - ICONES E ARVORES',
   'Extraia o ZIP em pasta nova e abra somente Jogar-Geral.cmd.',
   'Para trocar de teste: Esc > Salvar e sair para o menu > Jogar. Nao feche o jogo.',
   '',
-  '1. QA Texturas no Mundo: na fileira perto da entrada, compare diamante, trigo, pao, espada de ferro e a caixa de shulker no chao. Aproxime-se para recolher e veja os icones no inventario.',
-  '2. QA Texturas no Criativo: pressione E e veja a caixa de shulker e o cranio de esqueleto Wither na grade e no cursor. Compare caixa com casco.',
+  '1. QA Texturas no Criativo: pressione E e veja a nitidez dos blocos 3D na grade, no cursor e na aba do inventario pessoal.',
+  '2. QA Arvores na Neve: confira se o pinheiro a frente e os vizinhos encostam no solo, com neve ao redor.',
   'Os outros mundos e testes da primeira previa geral continuam disponiveis no mesmo menu.'
   '',
   'Usa o Java da sua instalacao. Os mundos de teste nao mexem nos seus saves. O atualizador esta desligado.',
   'A queda subterranea ainda tem problema visual. A correcao desta previa evita alagamento ao reabrir, nao muda como a queda aparece.') |
     Set-Content -Encoding utf8 -LiteralPath (Join-Path $OutputRoot 'LEIA-TESTE.txt')
 $binaryHash = (Get-FileHash -LiteralPath (Join-Path $OutputRoot 'TechCraft-Visual-B.exe')).Hash
-@{tipo='previa-geral-3-itens-inventario';fonte=$env:GITHUB_SHA;sha256=$binaryHash} |
+@{tipo='previa-geral-4-icones-arvores';fonte=$env:GITHUB_SHA;sha256=$binaryHash} |
     ConvertTo-Json | Set-Content -Encoding utf8 -LiteralPath (Join-Path $OutputRoot 'previa-manifesto.json')
 $expected = @('Jogar-Geral.cmd','Jogar-Geral.ps1','TechCraft-Visual-B.exe','Preparar-Navio.exe',
     'dot_qa_phantom.exe','LEIA-TESTE.txt','previa-manifesto.json','qa-end-nativo/atualizador.txt')
-foreach ($slug in @('qa-texturas-no-mundo','qa-texturas-no-criativo','qa-phantom-relogio')) {
+foreach ($slug in @('qa-texturas-no-mundo','qa-texturas-no-criativo','qa-phantom-relogio','qa-arvores-na-neve')) {
     $expected += @("qa-end-nativo/mundos/$slug/meta.cfg","qa-end-nativo/mundos/$slug/mundo.dvxl")
 }
 $files = @(Get-ChildItem -LiteralPath $OutputRoot -Recurse -File -Force)

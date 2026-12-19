@@ -59,3 +59,40 @@ fn madeira_escura_preserva_atlas_ids_e_drops() {
     assert!(leaves.chunks_exact(4).any(|p|p[3]==0));
     assert!(leaves.chunks_exact(4).any(|p|p[3]==255));
 }
+
+#[test]
+fn pinheiros_da_taiga_tocam_o_solo_sem_apagar_a_neve_das_colunas_vizinhas() {
+    use jogo_voxel::{
+        biome::{biome_at, Biome},
+        block::{GRASS, SNOW_LAYER, SPRUCE_LOG},
+        chunk::{ChunkPos, CHUNK_SIZE},
+        generation::{generate_chunk, terrain_height},
+    };
+    let seed = 0;
+    let center = ChunkPos::from_world(-90, -2301);
+    let mut rooted = 0;
+    let mut snow = 0;
+    for dz in -1..=1 {
+        for dx in -1..=1 {
+            let pos = center.offset(dx, dz);
+            let chunk = generate_chunk(seed, pos);
+            let (ox, oz) = pos.origin();
+            for z in 0..CHUNK_SIZE {
+                for x in 0..CHUNK_SIZE {
+                    let (wx, wz) = (ox+x, oz+z);
+                    if biome_at(seed, wx, wz) != Biome::SnowyTaiga { continue; }
+                    let y = terrain_height(seed, wx, wz);
+                    if chunk.get(x, y, z) != GRASS { continue; }
+                    let foot = chunk.get(x, y+1, z);
+                    if chunk.get(x, y+2, z) == SPRUCE_LOG {
+                        assert_eq!(foot, SPRUCE_LOG, "tronco sem base em ({wx}, {y}, {wz})");
+                        rooted += 1;
+                    } else if foot == SNOW_LAYER {
+                        snow += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(rooted >= 3 && snow >= 30, "amostra insuficiente: {rooted} troncos, {snow} colunas com neve");
+}
