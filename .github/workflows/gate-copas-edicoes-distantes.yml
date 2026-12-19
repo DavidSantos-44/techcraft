@@ -23,6 +23,6 @@ jobs:
         run: |
           cargo +stable test --locked --lib ambience::testes -- --color never | Tee-Object -Variable result
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if (-not ($result -match 'invalidar_copas_equivale_com_ancoras_sobrepostas_e_chunks_negativos \\.{3} ok')) {
+          if (-not (($result -join "`n").Contains('invalidar_copas_equivale_com_ancoras_sobrepostas_e_chunks_negativos ... ok'))) {
             throw 'Teste de equivalencia nao executado.'
           }
