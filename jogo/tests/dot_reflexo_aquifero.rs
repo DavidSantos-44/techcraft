@@ -56,7 +56,7 @@ fn aquifero_natural_tem_faces_inclinadas_sem_luz_do_ceu() {
 
 #[test]
 fn sol_na_agua_depende_do_ceu_sem_mudar_o_difuso_da_tocha() {
-    let src = jogo_voxel::shaders::SHADER;
+    let src = jogo_voxel::shaders::world_shader();
     let naga_module = naga::front::wgsl::parse_str(src).unwrap();
     naga::valid::Validator::new(
         naga::valid::ValidationFlags::all(),

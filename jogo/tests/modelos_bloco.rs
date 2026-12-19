@@ -15,7 +15,7 @@ use jogo_voxel::block::{
 };
 use jogo_voxel::chunk::{Chunk, ChunkPos};
 use jogo_voxel::meshing::mesh_chunk_with_models;
-use jogo_voxel::shaders::SHADER;
+use jogo_voxel::shaders::world_shader;
 use jogo_voxel::texture::{
     TILE_FURNACE, TILE_PISTON_BOTTOM, TILE_PISTON_FRONT, TILE_PLANKS, TILE_STONE,
 };
@@ -350,7 +350,7 @@ fn pistao_plataforma_na_direcao_e_eixo_das_estacoes() {
     }
     // Vento: topo da planta do modelo (y inteiro, uv.y=0) tem peso
     // cheio no shader, senão a planta cross parava de balançar.
-    assert!(SHADER.contains("uv_y < 0.001"));
+    assert!(world_shader().contains("uv_y < 0.001"));
 }
 
 #[test]

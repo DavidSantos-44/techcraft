@@ -239,7 +239,7 @@ fn matriz_da_luz_e_direcao_do_sol() {
 #[test]
 fn shaders_wgsl_validam_sem_gpu() {
     for (name, source) in [
-        ("mundo", jogo_voxel::shaders::SHADER),
+        ("mundo", jogo_voxel::shaders::world_shader()),
         ("sombra", jogo_voxel::shaders::SHADOW_SHADER),
         ("hud", jogo_voxel::shaders::HUD_SHADER),
     ] {

@@ -3,7 +3,7 @@
 //! visível, vento por preset) e cores do ciclo dia/noite saudáveis.
 
 use jogo_voxel::perf::GraphicsPreset;
-use jogo_voxel::shaders::{HUD_SHADER, SHADER, SHADOW_SHADER, SKY_SHADER};
+use jogo_voxel::shaders::{HUD_SHADER, world_shader, SHADOW_SHADER, SKY_SHADER};
 use jogo_voxel::sky::DayCycle;
 
 fn valida_wgsl(nome: &str, source: &str) {
@@ -20,7 +20,7 @@ fn valida_wgsl(nome: &str, source: &str) {
 
 #[test]
 fn todos_os_shaders_validam_no_naga() {
-    valida_wgsl("mundo", SHADER);
+    valida_wgsl("mundo", world_shader());
     valida_wgsl("sombra", SHADOW_SHADER);
     valida_wgsl("hud", HUD_SHADER);
     valida_wgsl("ceu", SKY_SHADER);
@@ -30,7 +30,7 @@ fn todos_os_shaders_validam_no_naga() {
 fn uniforms_consistentes_e_anim_params_presente() {
     // Os três shaders do mundo compartilham o Uniforms (com o campo
     // novo anim_params no fim); o céu tem o SkyUniforms próprio.
-    for (nome, source) in [("mundo", SHADER), ("sombra", SHADOW_SHADER), ("hud", HUD_SHADER)] {
+    for (nome, source) in [("mundo", world_shader()), ("sombra", SHADOW_SHADER), ("hud", HUD_SHADER)] {
         assert!(source.contains("anim_params: vec4<f32>"), "{nome} sem anim_params");
         assert!(source.contains("shadow_params: vec4<f32>"), "{nome} sem shadow_params");
     }
@@ -38,7 +38,7 @@ fn uniforms_consistentes_e_anim_params_presente() {
     assert!(SKY_SHADER.contains("fn vs_sky"));
     assert!(SKY_SHADER.contains("fn fs_sky"));
     // Vento no mundo E na sombra (a sombra da copa acompanha a copa).
-    assert!(SHADER.contains("apply_wind"));
+    assert!(world_shader().contains("apply_wind"));
     assert!(SHADOW_SHADER.contains("apply_wind"));
 }
 

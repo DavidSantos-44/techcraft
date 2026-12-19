@@ -205,5 +205,5 @@ fn cada_fatia_encurta_malha_e_interior_tem_tile_proprio() {
     let bytes = (TILE_SIZE * TILE_SIZE * 4) as usize;
     let layer = |t: u16| &atlas[t as usize * bytes..(t as usize + 1) * bytes];
     assert_ne!(layer(TILE_CAKE_INNER), layer(TILE_CAKE_TOP));
-    assert!(jogo_voxel::shaders::SHADER.contains(&format!("let layer = {VARIANT_BASE}u")));
+    assert!(jogo_voxel::shaders::world_shader().contains(&format!("let layer = {VARIANT_BASE}u")));
 }

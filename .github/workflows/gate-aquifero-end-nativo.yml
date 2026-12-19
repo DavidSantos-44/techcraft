@@ -1,7 +1,7 @@
 name: "TechCraft: QA integrado de texturas, aquiferos e End"
 on:
   push:
-    branches: ['dot/qa-livros-criativo', 'dot/qa-armadura-criativo', 'dot/qa-geral-end-novo']
+    branches: ['dot/qa-livros-criativo', 'dot/qa-armadura-criativo', 'dot/qa-geral-end-novo', 'dot/qa-geral-reparo-visual']
 permissions:
   contents: read
 env:
@@ -24,7 +24,7 @@ jobs:
           save-if: 'false'
       - name: Testar biblioteca, modelos e texturas com a função de QA do End
         working-directory: jogo
-        run: cargo +stable test --locked --features render,audio,qa-end-native,experimental-end-new-world --lib --test dot_aquiferos_profundos --test dot_reflexo_aquifero --test pacote_texturas --test modelos_bloco --test criativo_mouse_voo --example dot_qa_quatro_texturas --example dot_qa_queda_aquifero --example dot_qa_phantom
+        run: cargo +stable test --locked --features render,audio,qa-end-native,experimental-end-new-world --lib --test dot_aquiferos_profundos --test dot_reflexo_aquifero --test pacote_texturas --test modelos_bloco --test geometria_plantas --test visual_ceu --test visual_texturas --test criativo_mouse_voo --example dot_qa_quatro_texturas --example dot_qa_queda_aquifero --example dot_qa_phantom
       - name: Compilar perfil padrão sem ativar End experimental
         working-directory: jogo
         run: cargo +stable check --locked --features render,audio

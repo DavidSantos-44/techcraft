@@ -34,7 +34,7 @@ use jogo_voxel::math::{IVec3, Vec3};
 use jogo_voxel::mobs::{aggro_endermen_by_look, mob_def, update_mobs, Mob, MobKind, MobState, Spawner};
 use jogo_voxel::perf::DebugInfo;
 use jogo_voxel::save::{game_from_bytes, game_to_bytes_dimensions, SaveExtras, SAVE_VERSION};
-use jogo_voxel::shaders::SHADER;
+use jogo_voxel::shaders::world_shader;
 use jogo_voxel::texture::{ATLAS_LAYERS, generate_atlas, TILE_FINAL_PORTAL, TILE_SIZE};
 use jogo_voxel::world::World;
 
@@ -98,7 +98,7 @@ fn receitas_e_registros_da_progressao_final() {
     let start = TILE_FINAL_PORTAL as usize * TILE_SIZE as usize * TILE_SIZE as usize * 4;
     let tile = &atlas[start..start + TILE_SIZE as usize * TILE_SIZE as usize * 4];
     assert!(tile.iter().any(|&b| b != tile[0]), "tile do portal final não é chapado");
-    assert!(SHADER.contains("130u"), "shader anima o portal final");
+    assert!(world_shader().contains("130u"), "shader anima o portal final");
 }
 
 #[test]

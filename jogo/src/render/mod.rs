@@ -132,7 +132,7 @@ use crate::perf::{
     CpuStages, DebugInfo, FpsMeter, GraphicsPreset, GraphicsSettings, SamplerConfig,
     SamplerFilter, ShadowCache,
 };
-use crate::shaders::{HUD_SHADER, SHADER, SHADOW_SHADER, SKY_SHADER};
+use crate::shaders::{HUD_SHADER, world_shader, SHADOW_SHADER, SKY_SHADER};
 use crate::anim::{crack_stage, drop_pose, mob_pose_phase, ParticleSystem, ViewmodelAnim};
 use crate::math::{mat_mul, perspective, view_matrix, Frustum};
 use crate::chunk::ChunkPos;
@@ -688,7 +688,7 @@ impl Gfx {
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("voxel"),
-            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+            source: wgpu::ShaderSource::Wgsl(world_shader().into()),
         });
         let hud_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("hud"),

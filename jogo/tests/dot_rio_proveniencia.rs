@@ -235,7 +235,7 @@ fn shader_da_corrente_valida_e_fontes_oceanicas_nao_ganham_codigo() {
     #[allow(dead_code)]
     #[path = "../src/shaders.rs"]
     mod shaders;
-    let src = shaders::SHADER;
+    let src = shaders::world_shader();
     let shader = naga::front::wgsl::parse_str(src).unwrap();
     naga::valid::Validator::new(
         naga::valid::ValidationFlags::all(),

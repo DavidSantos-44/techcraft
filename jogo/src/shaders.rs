@@ -4,7 +4,7 @@
 //!
 //! ## Layout de uniforms (quem desenha precisa acompanhar)
 //!
-//! `SHADER`, `SHADOW_SHADER` e `HUD_SHADER` compartilham o mesmo
+//! `world_shader()`, `SHADOW_SHADER` e `HUD_SHADER` compartilham o mesmo
 //! `Uniforms` (um bind group só). **Mudança desta rodada:** entrou o
 //! campo `anim_params: vec4<f32>` no fim — o buffer passa de 208 para
 //! **240 bytes** com `water_sprite_layers` (still, flow, tick, reserva). O `struct Uniforms` do render precisa ganhar
@@ -56,7 +56,24 @@
 
 /// Shader do mundo (vértice com vento, fragmento com sombra PCF,
 /// água/lava animadas, névoa do horizonte e tonemap suave).
-pub const SHADER: &str = r#"
+/// A GPU recebe a mesma numeração do atlas construído no Rust.
+pub fn world_shader() -> &'static str {
+    use std::{fmt::Write, sync::OnceLock};
+    static SOURCE: OnceLock<String> = OnceLock::new();
+    SOURCE.get_or_init(|| {
+        use crate::texture::{VARIANT_BASE, VARIANT_TILES};
+        let mut cases = String::new();
+        for (index, tile) in VARIANT_TILES.iter().enumerate() {
+            writeln!(cases, "        case {tile}u: {{ return {index}; }}")
+                .expect("escrita em String não falha");
+        }
+        WORLD_TEMPLATE
+            .replace("/* VARIANT_CASES */", &cases)
+            .replace("/* VARIANT_BASE */", &format!("{VARIANT_BASE}u"))
+    })
+}
+
+const WORLD_TEMPLATE: &str = r#"
 struct Uniforms {
     mvp: mat4x4<f32>,
     light_mvp: mat4x4<f32>,
@@ -217,35 +234,7 @@ fn sun_shadow(shadow_pos: vec4<f32>, normal: vec3<f32>) -> f32 {
 // de 0,06 cobre.
 fn variant_index(tile: u32) -> i32 {
     switch tile {
-        case 0u: { return 0; }
-        case 1u: { return 1; }
-        case 2u: { return 2; }
-        case 3u: { return 3; }
-        case 4u: { return 4; }
-        case 5u: { return 5; }
-        case 6u: { return 6; }
-        case 7u: { return 7; }
-        case 8u: { return 8; }
-        case 10u: { return 9; }
-        case 12u: { return 10; }
-        case 13u: { return 11; }
-        case 14u: { return 12; }
-        case 67u: { return 13; }
-        case 127u: { return 14; }
-        case 149u: { return 15; }
-        case 150u: { return 16; }
-        case 154u: { return 17; }
-        case 156u: { return 18; }
-        case 158u: { return 19; }
-        case 160u: { return 20; }
-        case 74u: { return 21; }
-        case 161u: { return 22; }
-        case 116u: { return 23; }
-        case 29u: { return 24; }
-        case 168u: { return 25; }
-        case 169u: { return 26; }
-        case 64u: { return 27; }
-        default: { return -1; }
+/* VARIANT_CASES */        default: { return -1; }
     }
 }
 
@@ -264,8 +253,8 @@ fn variant_layer(tile: u32, world_pos: vec3<f32>, normal: vec3<f32>) -> u32 {
         ^ u32(i32(cell.z)) * 1274126177u;
     h = (h ^ (h >> 13u)) * 1274126177u;
     let variant = (h ^ (h >> 16u)) & 3u;
-    // Deve casar com VARIANT_BASE; regressao em geometria_plantas.
-    let layer = 322u + u32(max(idx, 0)) * 3u + (variant - 1u);
+    // VARIANT_BASE gerado da mesma tabela que constrói o atlas.
+    let layer = /* VARIANT_BASE */ + u32(max(idx, 0)) * 3u + (variant - 1u);
     let use_variant = idx >= 0 && variant > 0u && plane_dist < 0.06;
     return select(tile, layer, use_variant);
 }

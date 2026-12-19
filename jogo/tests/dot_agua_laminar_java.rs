@@ -52,7 +52,7 @@ fn lamina_na_queda_nao_espelha_o_sprite_nos_quatro_lados() {
 
 #[test]
 fn shader_da_lamina_usa_alpha_original_e_nao_fresnel_do_lago() {
-    let s=jogo_voxel::shaders::SHADER;
+    let s=jogo_voxel::shaders::world_shader();
     let g=naga::front::wgsl::parse_str(s).unwrap();
     naga::valid::Validator::new(naga::valid::ValidationFlags::all(),naga::valid::Capabilities::all())
         .validate(&g).unwrap();
