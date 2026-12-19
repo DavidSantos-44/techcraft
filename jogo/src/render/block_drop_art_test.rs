@@ -274,3 +274,34 @@ fn tochas_e_quatro_trilhos_dropados_usam_sprite_de_item_neutro() {
         assert!(vertices.iter().any(|v| v.uv == [1.0,1.0]));
     }
 }
+
+#[test]
+fn portao_dropado_preserva_postes_travessas_e_uv_sem_pacote() {
+    use crate::{block::FENCE_GATE_CLOSED, item::ITEM_OAK_FENCE_GATE};
+    let items = ItemRegistry::new();
+    let blocks = crate::block::BlockRegistry::new();
+    let mesh = crate::meshing::mesh_inventory_block(FENCE_GATE_CLOSED, &blocks);
+    let mut out = Vec::with_capacity(48 * 6);
+    let at = Vec3::new(2., 3., 4.);
+    let yaw: f32 = 0.7;
+    let (sin, cos) = yaw.sin_cos();
+    let rotate = |v: [f32; 3]| [v[0] * cos + v[2] * sin, v[1], -v[0] * sin + v[2] * cos];
+    push_dropped_item(&mut out, items.get(ITEM_OAK_FENCE_GATE), &blocks, None,
+        at, yaw, [0.7, 0.2]);
+    assert!((37..=48 * 6).contains(&out.len()), "portão não pode ser um cubo");
+    assert_eq!(out.len(), mesh.indices.len());
+    let top = mesh.vertices.iter().filter(|v| v.position[1] == 1.0).collect::<Vec<_>>();
+    assert!(top.iter().any(|v| v.position[0] <= 0.125));
+    assert!(top.iter().any(|v| v.position[0] >= 0.875));
+    assert!(top.iter().all(|v| v.position[0] <= 0.125 || v.position[0] >= 0.875));
+    for (v, &index) in out.iter().zip(&mesh.indices) {
+        let placed = mesh.vertices[index as usize];
+        let p = rotate(placed.position.map(|coord| (coord - 0.5) * 0.28));
+        assert_eq!(v.position, [at.x + p[0], at.y + p[1], at.z + p[2]]);
+        assert_eq!(v.normal, rotate(placed.normal));
+        assert_eq!(v.uv, placed.uv);
+        assert_eq!(v.tile, placed.tile);
+        assert_eq!(v.light, [0.7,0.2]);
+    }
+    assert_eq!(out.capacity(), 48 * 6);
+}

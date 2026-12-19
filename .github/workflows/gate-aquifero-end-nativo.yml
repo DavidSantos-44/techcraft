@@ -1,7 +1,7 @@
 name: "TechCraft: QA integrado de texturas, aquiferos e End"
 on:
   push:
-    branches: ['dot/qa-aquifero-end', 'dot/qa-rodada-texturas-end', 'dot/qa-rodada-phantom-end']
+    branches: ['dot/qa-aquifero-end', 'dot/qa-rodada-texturas-end', 'dot/qa-rodada-phantom-end', 'dot/qa-portao-drop']
 permissions:
   contents: read
 env:

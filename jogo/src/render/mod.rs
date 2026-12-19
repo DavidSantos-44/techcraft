@@ -10792,8 +10792,8 @@ fn push_fishing_segment(out:&mut Vec<GpuVertex>, corners:[Vec3;4], light:[f32;2]
 }
 
 // Itens de bloco usam os materiais já importados no atlas do mundo.
-// A emissão é limitada a seis quads (o mesmo orçamento do cubinho
-// anterior); modelos muito detalhados preservam o fallback.
+// O teto comum é seis quads. Peças não cúbicas usam limites
+// explícitos e malhas de fallback convertidas só uma vez.
 fn push_dropped_item(
     out: &mut Vec<GpuVertex>,
     item: Option<&crate::item::ItemDef>,
@@ -10820,11 +10820,13 @@ fn push_dropped_item(
     let min = Vec3::new(-0.14, -0.14, -0.14);
     let max = Vec3::new(0.14, 0.14, 0.14);
     if let Some(placed) = item.and_then(|def| def.places) {
-        use crate::block::{STONE_STAIRS, WOOD_STAIRS};
-        let stair = matches!(placed, WOOD_STAIRS | STONE_STAIRS);
-        // Escada reta tem dois elementos; não a reduza a um cubo só
-        // por passar o teto de seis faces usado pelos outros drops.
-        let max_quads = if stair { 12 } else { 6 };
+        use crate::block::{FENCE_GATE_CLOSED, STONE_STAIRS, WOOD_STAIRS};
+        let max_quads = match placed {
+            WOOD_STAIRS | STONE_STAIRS => 12,
+            // Dois postes e travessas/encaixes do modelo local fechado.
+            FENCE_GATE_CLOSED => 48,
+            _ => 6,
+        };
         if let Some(quads) = models.and_then(|models| models.quads(placed))
             .filter(|quads| !quads.is_empty() && quads.len() <= max_quads)
         {
@@ -10846,13 +10848,21 @@ fn push_dropped_item(
             }
             return;
         }
-        if stair {
-            // Reusa a mesma malha de caixa e UV usada no inventário
-            // quando não há modelo local. Converte uma vez por material.
-            static WOOD: std::sync::OnceLock<crate::meshing::Mesh> = std::sync::OnceLock::new();
-            static STONE: std::sync::OnceLock<crate::meshing::Mesh> = std::sync::OnceLock::new();
-            let mesh = if placed == WOOD_STAIRS { &WOOD } else { &STONE }
-                .get_or_init(|| crate::meshing::mesh_inventory_block(placed, blocks));
+        // Reusa forma e UV do bloco neutro quando o modelo local
+        // não existe; a primeira queda aquece o cache, não cada frame.
+        use std::sync::OnceLock;
+        use crate::meshing::Mesh;
+        static WOOD: OnceLock<Mesh> = OnceLock::new();
+        static STONE: OnceLock<Mesh> = OnceLock::new();
+        static GATE: OnceLock<Mesh> = OnceLock::new();
+        let fallback = match placed {
+            WOOD_STAIRS => Some(&WOOD),
+            STONE_STAIRS => Some(&STONE),
+            FENCE_GATE_CLOSED => Some(&GATE),
+            _ => None,
+        };
+        if let Some(cache) = fallback {
+            let mesh = cache.get_or_init(|| crate::meshing::mesh_inventory_block(placed, blocks));
             debug_assert!(mesh.indices.len() <= max_quads * 6);
             let (sin, cos) = yaw.sin_cos();
             let rotate = |v: [f32; 3]| [v[0] * cos + v[2] * sin, v[1], -v[0] * sin + v[2] * cos];

@@ -7,16 +7,16 @@ use jogo_voxel::{
     item::{ItemId, ItemRegistry, ItemStack, ITEM_DARK_OAK_LOG, ITEM_FURNACE, ITEM_GRASS,
            ITEM_LOG, ITEM_PUMPKIN, ITEM_SMOKER, ITEM_STONE_SLAB, ITEM_WOOD_STAIRS, ITEM_WOODEN_DOOR},
     item::{ITEM_ACTIVATOR_RAIL, ITEM_DETECTOR_RAIL, ITEM_LADDER, ITEM_POWERED_RAIL,
-           ITEM_RAIL, ITEM_REDSTONE_TORCH, ITEM_TORCH, ITEM_OAK_TRAPDOOR},
+           ITEM_RAIL, ITEM_REDSTONE_TORCH, ITEM_TORCH, ITEM_OAK_TRAPDOOR, ITEM_OAK_FENCE_GATE},
     math::{IVec3, Vec3}, save::{load_game, save_game, PlayerSave}, shell::create_world_entry,
     survival::{GameMode, SurvivalState}, world::World,
 };
 
 const SEED: u64 = 0x4152_5445_2026;
 const Y: i32 = 210;
-const SAMPLE: [ItemId; 9] = [
+const SAMPLE: [ItemId; 10] = [
     ITEM_LOG, ITEM_DARK_OAK_LOG, ITEM_GRASS, ITEM_PUMPKIN, ITEM_FURNACE,
-    ITEM_STONE_SLAB, ITEM_WOOD_STAIRS, ITEM_SMOKER, ITEM_WOODEN_DOOR,
+    ITEM_STONE_SLAB, ITEM_WOOD_STAIRS, ITEM_SMOKER, ITEM_OAK_FENCE_GATE, ITEM_WOODEN_DOOR,
 ];
 
 // Fileira separada dos fornos e dos blocos já comparados.
@@ -71,7 +71,7 @@ fn make(out: &Path) -> Result<(), Box<dyn std::error::Error>> {
         let mut s = SurvivalState::new();
         s.mode = mode;
         for (i,id) in SAMPLE.into_iter().enumerate() {
-            s.inventory.slots[9+i] = Some(ItemStack::new(&items,id,1));
+            s.inventory.slots[if i < 9 { 9+i } else { 27 }] = Some(ItemStack::new(&items,id,1));
         }
         for (i, id) in EXTRA_DROPS.into_iter().enumerate() {
             s.inventory.slots[18 + i] = Some(ItemStack::new(&items, id, 1));
@@ -91,7 +91,7 @@ fn make(out: &Path) -> Result<(), Box<dyn std::error::Error>> {
         assert_eq!(back.world.drop_records().len(),SAMPLE.len() + EXTRA_DROPS.len());
         for (i,(at,id)) in sample.iter().enumerate() {
             assert_eq!(back.world.get_block(*at),*id);
-            assert_eq!(p.survival.inventory.slots[9+i].unwrap().item,SAMPLE[i]);
+            assert_eq!(p.survival.inventory.slots[if i < 9 { 9+i } else { 27 }].unwrap().item,SAMPLE[i]);
         }
         let mut actual: Vec<_> = back.world.drop_records().iter().map(|d| d.stack.item.0).collect();
         actual.sort_unstable();
