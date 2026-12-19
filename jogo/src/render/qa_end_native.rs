@@ -119,6 +119,47 @@ mod tests {
         assert!(app.city_profile.is_none() && app.phantom_qa.is_none());
         assert_eq!(app.world.dimension, Dimension::Overworld);
         assert_eq!(fs::read(&survival.save_path).unwrap(), original);
+        assert!(app.survival.mode.is_creative());
+        app.open_ui(2,2);
+        app.creative_search="Afiação IV".into();
+        let catalog=creative_layout(app.aspect());
+        let center=|r:(f32,f32,f32,f32)|((r.0+r.2)*0.5,(r.1+r.3)*0.5);
+        app.mouse_ndc=center(catalog.catalog[0]);
+        app.ui_click(false);
+        let book=app.cursor_stack.unwrap();
+        assert_eq!(book.item,crate::item::ITEM_ENCHANTED_BOOK);
+        assert_eq!(book.enchants.level(crate::enchant::Enchantment::Sharpness),4);
+        app.mouse_ndc=center(crate::hud::creative_personal_tab(&catalog));
+        app.ui_click(false);
+        assert!(app.creative_personal);
+        let personal=app.creative_personal_layout();
+        assert_eq!(app.cursor_stack,Some(book));
+        let helmet=ItemStack::new(&app.items,crate::item::ITEM_IRON_HELMET,1);
+        app.cursor_stack=Some(helmet);
+        app.mouse_ndc=center(personal.items.equipment.unwrap()[0]);
+        app.ui_click(false);
+        assert_eq!(app.survival.armor[0],Some(helmet));
+        app.mouse_ndc=center(personal.catalog_tab);
+        app.ui_click(false);
+        assert!(!app.creative_personal);
+        app.close_ui();
+
+        // O arquivo que passou pelo lançador também é decodificado de verdade.
+        let jar=PathBuf::from(std::env::var_os("TECHCRAFT_TEST_GENERAL_JAVA").unwrap());
+        let pack=crate::texpack::load_from_path(&jar).unwrap();
+        use crate::texture::{generate_atlas,variant_tile,TILE_SIZE,TILE_GRASS_TOP,TILE_STONE,TILE_LEAVES};
+        let mut atlas=generate_atlas();
+        crate::texpack::apply_pack_to_atlas(&pack,&mut atlas);
+        let bytes=(TILE_SIZE*TILE_SIZE*4) as usize;
+        let layer=|id:u16| &atlas[usize::from(id)*bytes..(usize::from(id)+1)*bytes];
+        for tile in [TILE_GRASS_TOP,TILE_STONE,TILE_LEAVES] {
+            for hash in 1..=3 {
+                assert_eq!(layer(tile),layer(variant_tile(tile,hash)));
+            }
+        }
+        assert_eq!(&layer(TILE_STONE)[..4],&[111,117,126,255]);
+        assert_ne!(layer(TILE_GRASS_TOP),layer(TILE_LEAVES));
+        println!("GENERAL_TEXTURES_CREATIVE_OK");
         println!("GENERAL_SESSION_OK");
     }
 

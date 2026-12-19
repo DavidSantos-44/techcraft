@@ -247,16 +247,16 @@ fn render(
 fn rasterize(quads: Vec<BakedQuad>, [rotation, translation, scale]: [[f32; 3]; 3],
     materials: &[&Image], tint: Option<[u8; 3]>) -> Option<InventoryModelSprite>
 {
-    finish(raster_image(quads, [rotation,translation,scale], materials, tint, 32, 32)?)
+    finish_geometry(&quads, [rotation,translation,scale], materials, tint, None)
 }
 
 pub(super) fn raster_image(quads: Vec<BakedQuad>, transform: [[f32; 3]; 3],
     materials: &[&Image], tint: Option<[u8;3]>, width: usize, height: usize,
 ) -> Option<Image> {
-    raster_image_modulated(quads,transform,materials,tint,[width,height],None)
+    raster_image_modulated(&quads,transform,materials,tint,[width,height],None)
 }
 
-fn raster_image_modulated(quads: Vec<BakedQuad>, [rotation, translation, scale]: [[f32; 3]; 3],
+fn raster_image_modulated(quads: &[BakedQuad], [rotation, translation, scale]: [[f32; 3]; 3],
     materials: &[&Image], tint: Option<[u8; 3]>, [width,height]: [usize;2],
     modulation: Option<&[[f32;4]]>,
 ) -> Option<Image> {
@@ -276,18 +276,23 @@ fn raster_image_modulated(quads: Vec<BakedQuad>, [rotation, translation, scale]:
     };
     let mut rgba = vec![0;width*height*4];
     let mut depth = vec![f32::NEG_INFINITY; width*height];
-    let translucent = modulation.is_some_and(|colors| colors.iter().any(|c| c[3] < 1.0))
-        || materials.iter().any(|img| {
+    let material_translucency: Vec<_> = materials.iter().map(|img|
         img.rgba.chunks_exact(4).any(|p| p[3]>0 && p[3]<255)
-    });
+    ).collect();
+    let translucent = modulation.is_some_and(|colors| colors.iter().any(|c| c[3] < 1.0))
+        || material_translucency.iter().any(|&alpha| alpha);
     let mut fragments = translucent.then(|| vec![Vec::<(f32,[u8;4])>::new();width*height]);
     let light_a = Vec3::new(0.2,1.,-0.7).normalized();
     let light_b = Vec3::new(-0.2,1.,0.7).normalized();
-    for (index,quad) in quads.into_iter().enumerate() {
+    for (index,quad) in quads.iter().enumerate() {
         let tint_world = modulation.and_then(|colors| colors.get(index)).copied().unwrap_or([1.;4]);
         let n = rotated(std::array::from_fn(|i|
             if scale[i].abs() > 0.000001 { quad.normal[i]/scale[i] } else { 0. }));
-        if n[2] <= 0.00001 { continue; }
+        let material_index = quad.tile as usize;
+        // Vidro translúcido precisa das faces do fundo; não faça isso
+        // para recortes binários (folhas, bastões etc.) nem faces opacas.
+        let two_sided = *material_translucency.get(material_index)? || tint_world[3] < 1.;
+        if n[2].abs() <= 0.00001 || (n[2] < 0. && !two_sided) { continue; }
         let normal = Vec3::new(n[0],n[1],n[2]).normalized();
         let light = if quad.unshaded { 1. } else {
             (0.4+0.6*(normal.dot(light_a).max(0.)+normal.dot(light_b).max(0.))).min(1.)
@@ -360,16 +365,23 @@ fn raster_image_modulated(quads: Vec<BakedQuad>, [rotation, translation, scale]:
 }
 
 pub(super) fn finish(image: Image) -> Option<InventoryModelSprite> {
-    let baked = HudSpriteMesh::bake(&image);
-    if baked.rects.is_empty() { return None; }
-    // The creative screen can draw 81 occupied cells at once. Keep
-    // 32px for ordinary models; use a separately cached 20px image
-    // only for the rare dense sprites in that screen.
-    let dense_grid = (baked.rects.len()>400).then(|| HudSpriteMesh::bake(&image.scaled_nearest(20,20)));
-    let inventory = if baked.rects.len() <= 700 { baked } else {
-        HudSpriteMesh::bake(&image.scaled_nearest(24,24))
-    };
-    Some(InventoryModelSprite { inventory,dense_grid })
+    let inventory = HudSpriteMesh::bake(&image);
+    (!inventory.rects.is_empty()).then_some(InventoryModelSprite { inventory, dense_grid: None })
+}
+
+fn finish_geometry(quads: &[BakedQuad], transform: [[f32;3];3],
+    materials: &[&Image], tint: Option<[u8;3]>, modulation: Option<&[[f32;4]]>,
+) -> Option<InventoryModelSprite> {
+    let bake = |size| raster_image_modulated(quads,transform,materials,tint,[size,size],modulation)
+        .map(|image| HudSpriteMesh::bake(&image)).filter(|mesh| !mesh.rects.is_empty());
+    let mut inventory = bake(32)?;
+    // Rasterize diretamente na resolução-alvo em vez de subamostrar
+    // a imagem 32x32 (arestas finas e transparências perdem pixels).
+    let dense_grid = if inventory.rects.len() > 400 { bake(20) } else { None };
+    if inventory.rects.len() > 700 {
+        if let Some(compact) = bake(24) { inventory = compact; }
+    }
+    Some(InventoryModelSprite { inventory, dense_grid })
 }
 
 fn block_transform(block: crate::block::BlockId) -> [[f32;3];3] {
@@ -445,7 +457,8 @@ fn placement_fallback(
     }
     let materials = used_tiles.iter().map(|id| tiles.get(id).or_else(|| generated.get(id)))
         .collect::<Option<Vec<_>>>()?;
-    finish(raster_image_modulated(quads,block_transform(block),&materials,None,[16,16],Some(&colors))?)
+    // PNG parcial: conserve o mesmo orçamento do fallback anterior.
+    finish(raster_image_modulated(&quads,block_transform(block),&materials,None,[16,16],Some(&colors))?)
 }
 
 pub(super) struct InventoryBake {
@@ -542,4 +555,46 @@ pub(super) fn bake(source: &Source, tiles: &HashMap<u16,Image>) -> InventoryBake
         }
     }
     result
+}
+
+#[cfg(test)]
+mod raster_tests {
+    use super::*;
+
+    fn face(z: f32, normal_z: f32, tile: u16) -> BakedQuad {
+        BakedQuad {
+            corners: [[0.1,0.1,z],[0.9,0.1,z],[0.9,0.9,z],[0.1,0.9,z]],
+            uv: [[0.,0.],[1.,0.],[1.,1.],[0.,1.]],
+            tile, normal:[0.,0.,normal_z], shade:1., cull:None, tinted:false, unshaded:true,
+        }
+    }
+
+    #[test]
+    fn vidro_da_grade_compoe_face_de_tras_sem_reexibir_recorte_opaco() {
+        let rgba = |color: [u8;4]| Image { width:1,height:1,rgba:color.into() };
+        let blue = rgba([0,0,240,128]);
+        let red = rgba([240,0,0,128]);
+        let opaque = rgba([0,220,0,255]);
+        let quads = vec![face(0.7,1.,0),face(0.3,-1.,1)];
+        let transform = [[0.;3],[0.;3],[1.;3]];
+        let glass = raster_image(quads.clone(),transform,&[&blue,&red],None,20,20).unwrap();
+        assert_eq!(glass.pixel(10,10), [80,0,160,192]);
+        let solid = raster_image(quads,transform,&[&blue,&opaque],None,20,20).unwrap();
+        assert_eq!(solid.pixel(10,10), [0,0,240,128]);
+    }
+
+    #[test]
+    fn grade_densa_e_reamostrada_da_geometria_sem_copiar_grade_grande() {
+        let material = Image { width:32,height:32,rgba: (0..32u8).flat_map(|y|
+            (0..32u8).flat_map(move |x| [x*7, y*7, 180, 255])).collect() };
+        let quad = face(0.7,1.,0);
+        let transform = [[0.;3],[0.;3],[1.;3]];
+        let sprite = finish_geometry(&[quad.clone()],transform,&[&material],None,None).unwrap();
+        let dense = sprite.dense_grid.unwrap();
+        assert_eq!((dense.width,dense.height),(20,20));
+        assert!(dense.rects.len() <= 400);
+        let old = HudSpriteMesh::bake(&raster_image(vec![quad],transform,&[&material],None,32,32)
+            .unwrap().scaled_nearest(20,20));
+        assert_ne!(dense.rects,old.rects);
+    }
 }

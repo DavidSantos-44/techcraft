@@ -25,10 +25,23 @@ Copy-Item -LiteralPath "$build/examples/dot_qa_phantom.exe" -Destination $Output
 # JAR sintético exclusivamente fora do pacote. Texturas genéricas
 # mínimas atendem os seletores; o arquivo não é distribuído.
 @'
-import base64, sys, zipfile
+import base64, struct, sys, zipfile, zlib
+def png(color, height=16):
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    scanline = bytes([0]) + bytes(color) * 16
+    return (b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">2I5B", 16, height, 8, 6, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(scanline * height)) + chunk(b"IEND", b""))
 with zipfile.ZipFile(sys.argv[1], "a") as z:
-    for name in ("stone","dirt","grass_block_top","grass_block_side","sand","gravel","oak_log","oak_leaves","water_still"):
-        z.writestr(f"assets/minecraft/textures/block/{name}.png", b"fixture only")
+    for name, color in {
+        "stone": (111, 117, 126, 255), "dirt": (109, 67, 41, 255),
+        "grass_block_top": (59, 161, 38, 255), "grass_block_side": (90, 118, 36, 255),
+        "sand": (225, 208, 139, 255), "gravel": (106, 99, 93, 255),
+        "oak_log": (78, 49, 22, 255), "oak_leaves": (26, 108, 19, 255),
+        "water_still": (20, 75, 221, 150)
+    }.items():
+        z.writestr(f"assets/minecraft/textures/block/{name}.png", png(color, 512 if name == "water_still" else 16))
     z.writestr("assets/minecraft/textures/entity/phantom.png", base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAAmElEQVR4nO3QMREAIBDAsNeCE4ShHWRkoEP2Xmftc382OkBrgA7QGqADtAboAK0BOkBrgA7QGqADtAboAK0BOkBrgA7QGqADtAboAK0BOkBrgA7QGqADtAboAK0BOkBrgA7QGqADtAboAK0BOkBrgA7QGqADtAboAK0BOkBrgA7QGqADtAboAK0BOkBrgA7QGqADtAboAO0BBGDxtDmzbQwAAAAASUVORK5CYII="))
 '@ | python - $EndFixture
 if ($LASTEXITCODE -ne 0) { throw 'Falhou o JAR sintético.' }
@@ -50,24 +63,24 @@ if ($LASTEXITCODE -ne 0 -or -not ($again -cmatch '^END_GENERAL_READY seed=') -or
     (Get-FileHash -LiteralPath $path).Hash -cne $hash) {
     throw 'O lancador mexeu no save anterior do navio.'
 }
-"TECHCRAFT_TEST_GENERAL_ROOT=$(Join-Path $copy 'qa-end-nativo')" | Out-File -LiteralPath $env:GITHUB_ENV -Append
+@("TECHCRAFT_TEST_GENERAL_ROOT=$(Join-Path $copy 'qa-end-nativo')",
+  "TECHCRAFT_TEST_GENERAL_JAVA=$EndFixture") | Out-File -LiteralPath $env:GITHUB_ENV -Append
 Write-Output 'GENERAL_LAUNCHER_OK'
 
-@('PREVIA GERAL TECHCRAFT',
+@('PREVIA GERAL 2 TECHCRAFT - REPARO VISUAL',
   'Extraia o ZIP em pasta nova e abra somente Jogar-Geral.cmd.',
   'Para trocar de teste: Esc > Salvar e sair para o menu > Jogar. Nao feche o jogo.',
   '',
-  '1. QA Texturas no Mundo: compare os fornos aceso/apagado e os drops de cerca, muro, portao, tochas, escada de mao, alcapao e trilhos. Os drops nao devem virar cubos.',
-  '2. No mesmo mundo, equipe o ferro no inventario e confira o retrato. Na bigorna perto do ponto inicial, combine a espada de ferro com o livro de Afiacao II.',
-  '3. QA Texturas no Criativo: confira os icones no menu e no cursor, sem repetir os que ja passaram.',
-  '4. QA Phantom Relogio: olhe para cima, derrote o phantom, recolha uma membrana. Salve e reabra: ele nao deve reaparecer.',
-  '5. QA Navio do End: pressione F7 nesse mundo. Recolha o elitro da moldura. Salve e reabra: a moldura deve continuar vazia.',
+  '1. QA Texturas no Mundo: veja grama, copa e praia/fundo perto da costa. Itens roxos nao devem aparecer no chao; folhas nao devem virar rodelas de tronco.',
+  '2. QA Texturas no Criativo: pressione E e compare os icones da grade e do cursor (vidro, bau, bancada e mesa de encantamentos).',
+  '3. Na mesma tela, pegue armadura de ferro e clique Inventario no topo. Equipe a armadura, veja o retrato e use Catalogo para voltar. Procure Afiacao IV se quiser conferir livros.',
+  'Os outros mundos e testes da primeira previa geral continuam disponiveis no mesmo menu.'
   '',
   'Usa o Java da sua instalacao. Os mundos de teste nao mexem nos seus saves. O atualizador esta desligado.',
   'A queda subterranea ainda tem problema visual. A correcao desta previa evita alagamento ao reabrir, nao muda como a queda aparece.') |
     Set-Content -Encoding utf8 -LiteralPath (Join-Path $OutputRoot 'LEIA-TESTE.txt')
 $binaryHash = (Get-FileHash -LiteralPath (Join-Path $OutputRoot 'TechCraft-Visual-B.exe')).Hash
-@{tipo='previa-geral';fonte=$env:GITHUB_SHA;sha256=$binaryHash} |
+@{tipo='previa-geral-2-reparo-visual';fonte=$env:GITHUB_SHA;sha256=$binaryHash} |
     ConvertTo-Json | Set-Content -Encoding utf8 -LiteralPath (Join-Path $OutputRoot 'previa-manifesto.json')
 $expected = @('Jogar-Geral.cmd','Jogar-Geral.ps1','TechCraft-Visual-B.exe','Preparar-Navio.exe',
     'dot_qa_phantom.exe','LEIA-TESTE.txt','previa-manifesto.json','qa-end-nativo/atualizador.txt')

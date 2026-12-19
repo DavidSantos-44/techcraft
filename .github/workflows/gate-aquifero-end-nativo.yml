@@ -52,7 +52,7 @@ jobs:
           if ($status -ne 0 -or $out -cnotcontains 'END_NATIVE_MENU_OK seed=81' -or $out -cnotcontains 'END_NATIVE_AQUIFER_OK' -or -not ($out -cmatch '^END_NATIVE_NEW_WORLD_OK seed=81 criacao_ms=') -or $out -cnotcontains 'END_NATIVE_REWARD_OK inventario=1 moldura=vazia') { throw 'Fluxo do App não comprovado.' }
   previa:
     needs: integrado
-    if: github.ref == 'refs/heads/dot/qa-previa-geral'
+    if: github.ref == 'refs/heads/dot/qa-geral-reparo-visual' && contains(github.event.head_commit.message, '[previa-geral]')
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -89,10 +89,10 @@ jobs:
           $lines = @(cargo +stable test --locked --manifest-path jogo/Cargo.toml --features render,audio,qa-end-native --lib previa_geral_troca_de_mundo_no_mesmo_app_sem_vazar_sessoes -- --ignored --nocapture)
           $status = $LASTEXITCODE
           $lines | Write-Output
-          if ($status -ne 0 -or $lines -cnotcontains 'GENERAL_SESSION_OK') { throw 'Troca de mundos não verificada.' }
+          if ($status -ne 0 -or $lines -cnotcontains 'GENERAL_SESSION_OK' -or $lines -cnotcontains 'GENERAL_TEXTURES_CREATIVE_OK') { throw 'Troca de mundos não verificada.' }
       - uses: actions/upload-artifact@v4
         with:
-          name: techcraft-previa-geral-${{ github.sha }}
+          name: techcraft-previa-geral-2-${{ github.sha }}
           path: ${{ runner.temp }}/TechCraft Previa Geral
           if-no-files-found: error
           retention-days: 7
