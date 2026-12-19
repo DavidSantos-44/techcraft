@@ -16127,9 +16127,18 @@ mod dragon_trophy_app_tests {
     use crate::block::{AIR,STONE,dragon_head_block,dragon_head_support};
     use crate::item::ITEM_DRAGON_HEAD;
 
+    // Exercita o formato de troféu sozinho, sem depender da água
+    // subterrânea da seed padrão em um chunk editado pelo cenário.
+    fn trophy_app() -> App {
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.world=World::new(81);
+        app.world.insert_chunk(crate::chunk::Chunk::new(ChunkPos::new(0,0)));
+        app
+    }
+
     #[test]
     fn trofeu_recoloca_pelo_clique_remove_apoio_e_guarda_no_bau_do_ender() {
-        let mut app=App::build(AudioEngine::silent_for_test);
+        let mut app=trophy_app();
         let wall=IVec3::new(4,210,5);
         let support=IVec3::new(4,210,4);
         for x in 3..=7 { for z in 3..=8 { app.world.set_block_quiet(IVec3::new(x,209,z),STONE); } }
@@ -16193,7 +16202,7 @@ mod dragon_trophy_app_tests {
 
     #[test]
     fn trofeu_quebra_uma_vez_e_persiste_com_apoio_e_inventario() {
-        let mut app=App::build(AudioEngine::silent_for_test);
+        let mut app=trophy_app();
         let at=IVec3::new(4,210,5);
         let wall=dragon_head_block(true,1);
         let support=dragon_head_support(at,wall).unwrap();

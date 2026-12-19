@@ -3883,6 +3883,35 @@ mod aquifer_perimeter_tests {
     }
 
     #[test]
+    fn perimetro_ralo_preserva_trofeu_e_bau_em_duas_reaberturas() {
+        let mut world = World::new(11);
+        let mut saved = chunk_with_seam();
+        let cp = saved.pos;
+        let trophy = crate::block::dragon_head_block(false, 1);
+        saved.set(8, 111, 8, trophy);
+        let mask = *saved.aquifer_perimeter().unwrap();
+        world.insert_chunk(saved);
+        let pos = Vec3::new(-7.5, 115., 24.5);
+        let mut player = PlayerSave::new(pos, 0., 0., pos, SurvivalState::new());
+        let items = ItemRegistry::new();
+        let stack = ItemStack::new(&items, crate::item::ITEM_DRAGON_HEAD, 1);
+        player.survival.replace_ender_slot(0, Some(stack), &items).unwrap();
+        let furnaces = HashMap::new();
+        let mut bytes = game_to_bytes(&world, Some(&player), &furnaces);
+        for _ in 0..2 {
+            assert_eq!(save_version_of(&bytes), Some(SAVE_VERSION_AQUIFER_PERIMETER));
+            let footer = bytes.len() - 16;
+            assert_eq!(&bytes[footer + 4..footer + 8], &SAVE_VERSION_DRAGON_TROPHY.to_le_bytes());
+            let loaded = game_from_bytes(&bytes).unwrap();
+            let chunk = loaded.world.chunk(cp).unwrap();
+            assert_eq!(chunk.aquifer_perimeter(), Some(&mask));
+            assert_eq!(chunk.get(8, 111, 8), trophy);
+            assert_eq!(loaded.player.as_ref().unwrap().survival.ender_storage().unwrap().slots[0], Some(stack));
+            bytes = game_to_bytes(&loaded.world, loaded.player.as_ref(), &furnaces);
+        }
+    }
+
+    #[test]
     fn rejeita_footer_ou_marca_impossivel_sem_degradar_save_antigo() {
         assert_eq!(save_version_of(&world_to_bytes(&World::new(11))),Some(SAVE_VERSION));
         let mut overworld=World::new(11);
