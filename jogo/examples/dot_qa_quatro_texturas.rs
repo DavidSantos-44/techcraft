@@ -2,18 +2,19 @@
 use std::{collections::HashMap, path::Path};
 
 use jogo_voxel::{
-    block::{BlockId, STONE}, drops::DroppedItem,
+    block::{door_block, BlockId, FURNACE, SMOKER, STONE}, drops::DroppedItem,
+    furnace::FurnaceState,
     item::{ItemId, ItemRegistry, ItemStack, ITEM_DARK_OAK_LOG, ITEM_FURNACE, ITEM_GRASS,
-           ITEM_LOG, ITEM_PUMPKIN, ITEM_SMOKER, ITEM_STONE_SLAB, ITEM_WOOD_STAIRS},
+           ITEM_LOG, ITEM_PUMPKIN, ITEM_SMOKER, ITEM_STONE_SLAB, ITEM_WOOD_STAIRS, ITEM_WOODEN_DOOR},
     math::{IVec3, Vec3}, save::{load_game, save_game, PlayerSave}, shell::create_world_entry,
     survival::{GameMode, SurvivalState}, world::World,
 };
 
 const SEED: u64 = 0x4152_5445_2026;
 const Y: i32 = 210;
-const SAMPLE: [ItemId; 8] = [
+const SAMPLE: [ItemId; 9] = [
     ITEM_LOG, ITEM_DARK_OAK_LOG, ITEM_GRASS, ITEM_PUMPKIN, ITEM_FURNACE,
-    ITEM_STONE_SLAB, ITEM_WOOD_STAIRS, ITEM_SMOKER,
+    ITEM_STONE_SLAB, ITEM_WOOD_STAIRS, ITEM_SMOKER, ITEM_WOODEN_DOOR,
 ];
 
 fn make(out: &Path) -> Result<(), Box<dyn std::error::Error>> {
@@ -27,15 +28,29 @@ fn make(out: &Path) -> Result<(), Box<dyn std::error::Error>> {
     }
     let start = Vec3::new(0.5, (Y+1) as f32, -8.5);
     let sample: Vec<(IVec3, BlockId)> = SAMPLE.iter().enumerate().map(|(i,id)| {
-        let x = i as i32 * 2 - 7;
+        let x = i as i32 * 2 - 8;
         (IVec3::new(x,Y+1,-1), items.get(*id).unwrap().places.unwrap())
     }).collect();
     let mut drops = Vec::new();
     for ((at, block), id) in sample.iter().zip(SAMPLE) {
         world.set_block_quiet(*at,*block);
+        if id == ITEM_WOODEN_DOOR {
+            world.set_block_quiet(*at + IVec3::new(0,1,0), door_block(true,false,0));
+        }
         drops.push(DroppedItem::new(
             ItemStack::new(&items,id,1), Vec3::new(at.x as f32+0.5, (Y+1) as f32+0.15, -2.5), Vec3::ZERO,
         ));
+    }
+    // Duas estações já queimando à frente; as outras na fileira
+    // continuam apagadas para comparação sem esperar nem fabricar.
+    let mut furnaces = HashMap::new();
+    for (x, block) in [(-2, FURNACE), (2, SMOKER)] {
+        let pos = IVec3::new(x,Y+1,-5);
+        world.set_block_quiet(pos,block);
+        let mut f = FurnaceState::new();
+        f.burn_total = 80.0;
+        f.burn_remaining = f.burn_total;
+        furnaces.insert(pos, f);
     }
     world.set_drop_records(&drops,&items).map_err(|e|format!("itens: {e:?}"))?;
     for (mode,title) in [(GameMode::Survival,"QA Texturas no Mundo"),(GameMode::Creative,"QA Texturas no Criativo")] {
@@ -45,10 +60,17 @@ fn make(out: &Path) -> Result<(), Box<dyn std::error::Error>> {
             s.inventory.slots[9+i] = Some(ItemStack::new(&items,id,1));
         }
         let entry = create_world_entry(&out.join("mundos"),title,SEED,mode.name())?;
-        save_game(&world,&PlayerSave::new(start,std::f32::consts::PI,-0.13,start,s),&HashMap::new(),&entry.save_path)?;
+        save_game(&world,&PlayerSave::new(start,std::f32::consts::PI,-0.13,start,s),&furnaces,&entry.save_path)?;
         let back = load_game(&entry.save_path)?;
         let p = back.player.unwrap();
         assert_eq!(p.survival.mode,mode);
+        assert_eq!(back.furnaces.len(), 2);
+        for (&at, f) in &back.furnaces {
+            assert_eq!(f.burn_remaining, 80.0);
+            assert_eq!(back.world.get_block(at),world.get_block(at));
+        }
+        let door = sample[SAMPLE.len()-1].0;
+        assert_eq!(back.world.get_block(door + IVec3::new(0,1,0)),door_block(true,false,0));
         assert_eq!(back.world.drop_records().len(),SAMPLE.len());
         for (i,(at,id)) in sample.iter().enumerate() {
             assert_eq!(back.world.get_block(*at),*id);
@@ -74,7 +96,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 mod tests {
     use super::*;
     #[test]
-    fn os_mesmos_oito_blocos_aparecem_nas_duas_cenas_reabertas() {
+    fn as_duas_cenas_reabrem_quatro_formas_e_estado_das_chamas() {
         let dir=std::env::temp_dir().join(format!("tc-quatro-texturas-{}",std::process::id()));
         make(&dir).unwrap();
         assert!(make(&dir).is_err());
