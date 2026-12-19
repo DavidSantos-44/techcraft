@@ -89,6 +89,54 @@ pub fn java_player_lottery<T>(
     Some(JavaSpawnGroup { accepted, count })
 }
 
+/// Estado por dimensão. Cada chamada é um tick de jogo a 20 Hz;
+/// pausa, hostis desativados ou regra de insônia desligada não consomem prazo.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct JavaAttemptClock {
+    remaining: u32,
+    started: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JavaAttemptTick {
+    Frozen,
+    Waiting,
+    Daylight,
+    Due,
+    InvalidSample,
+}
+
+impl JavaAttemptClock {
+    /// Java reagenda antes do filtro de escurecimento. O consumidor
+    /// só avalia o jogador em Due, sem criar nada nesta camada.
+    pub fn tick(
+        &mut self,
+        simulation_running: bool,
+        hostiles_enabled: bool,
+        insomnia_enabled: bool,
+        dark_or_thundering: bool,
+        next_int: impl FnMut(u32) -> u32,
+    ) -> JavaAttemptTick {
+        if !simulation_running || !hostiles_enabled || !insomnia_enabled {
+            return JavaAttemptTick::Frozen;
+        }
+        if self.remaining > 1 {
+            self.remaining -= 1;
+            return JavaAttemptTick::Waiting;
+        }
+        let Some(delay) = java_interval(!self.started, next_int) else {
+            return JavaAttemptTick::InvalidSample;
+        };
+        self.remaining = delay.get();
+        self.started = true;
+        if dark_or_thundering { JavaAttemptTick::Due } else { JavaAttemptTick::Daylight }
+    }
+
+    pub fn remaining(&self) -> u32 {
+        self.remaining
+    }
+}
+
 /// Liga o agendamento ao filtro físico sem criar entidade nem ler o relógio
 /// real. O oráculo de cadência/sorteio ainda é responsabilidade do chamador.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -248,6 +296,76 @@ mod tests {
                 assert!(draws.next().is_none());
             }
         }
+    }
+
+    #[test]
+    fn relogio_java_reagenda_de_dia_e_congela_sem_simulacao_ou_regras() {
+        let mut clock = JavaAttemptClock::default();
+        for (run, hostiles, insomnia) in [(false,true,true),(true,false,true),(true,true,false)] {
+            assert_eq!(clock.tick(run, hostiles, insomnia, true, |_| panic!("congelado")),
+                JavaAttemptTick::Frozen);
+        }
+        assert_eq!(clock.tick(true, true, true, true, |bound| bound), JavaAttemptTick::InvalidSample);
+        assert_eq!(clock.remaining(), 0);
+        assert_eq!(clock.tick(true, true, true, false, |_| 0), JavaAttemptTick::Daylight);
+        assert_eq!(clock.remaining(), 1199);
+        for _ in 0..1198 {
+            assert_eq!(clock.tick(true, true, true, true, |_| panic!("fora do prazo")),
+                JavaAttemptTick::Waiting);
+        }
+        assert_eq!(clock.remaining(), 1);
+        assert_eq!(clock.tick(false, true, true, true, |_| panic!("pausa")), JavaAttemptTick::Frozen);
+        assert_eq!(clock.remaining(), 1);
+        assert_eq!(clock.tick(true, true, true, true, |_| 59), JavaAttemptTick::Due);
+        assert_eq!(clock.remaining(), 2380);
+    }
+
+    #[test]
+    fn prazo_e_loteria_entregam_voo_em_ar_residente_sem_criar_entidade() {
+        use crate::{
+            block::{AIR, WATER},
+            chunk::{Chunk, ChunkPos},
+            geography::SEA_LEVEL,
+            shell::Difficulty,
+            survival::GameMode,
+        };
+        let mut world = World::new(7);
+        let chunk = ChunkPos::new(0, 0);
+        world.insert_chunk(Chunk::new(chunk));
+        let feet = Vec3::new(7.5, (SEA_LEVEL + 6) as f32, 7.5);
+        let player = SpawnPlayer {
+            feet, mode: GameMode::Survival, dark: true,
+            hostile_spawns: true, insomnia_spawns: true,
+        };
+        let mut rest = RestClock::default();
+        rest.advance(3600.0);
+        rest.advance(0.05);
+        assert!(player.eligible(&world, &rest));
+        let point = feet + Vec3::new(0.0, 20.5, 0.0);
+        let mut clock = JavaAttemptClock::default();
+        assert_eq!(clock.tick(true, true, true, true, |_| 0), JavaAttemptTick::Due);
+        let plan_flight = |world: &World| {
+            java_player_lottery(&rest, Difficulty::Normal, 2.0, || 0.5, |bound| {
+                match bound {
+                    72_001 => 72_000,
+                    15 => 0,
+                    21 => 10,
+                    3 => 2,
+                    _ => panic!("limite inesperado: {bound}"),
+                }
+            }, |p| {
+                let actual = feet + Vec3::new(p.x as f32, p.y as f32 + 0.5, p.z as f32);
+                player.check_candidate(world, actual, 7)
+            })
+        };
+        let ready = plan_flight(&world).unwrap();
+        assert_eq!(ready.count, 3);
+        assert_eq!(ready.accepted.center, point);
+        assert_eq!(world.get_block(point.block_pos()), AIR);
+        world.set_block(point.block_pos(), WATER);
+        assert_eq!(plan_flight(&world), None);
+        assert_eq!(world.get_block(point.block_pos()), WATER);
+        assert_eq!(world.chunk_count(), 1);
     }
 
     #[test]
