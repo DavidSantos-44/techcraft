@@ -2066,3 +2066,29 @@ fn sprite_local_da_porta_dropada_nao_altera_as_duas_faces_colocadas() {
     assert!(pack.item_icon("porta de madeira").is_some());
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn atlas_le_frentes_acesas_locais_sem_sobrescrever_apagadas() {
+    let root = temp_dir("fornos-acesos");
+    let base = root.join("assets/minecraft/textures/block");
+    std::fs::create_dir_all(&base).unwrap();
+    let fixtures = [
+        ("furnace_front", tex::TILE_FURNACE, [11,51,83,255]),
+        ("furnace_front_on", tex::TILE_FURNACE_LIT, [229,53,14,255]),
+        ("smoker_front", tex::TILE_SMOKER_FRONT, [24,69,66,255]),
+        ("smoker_front_on", tex::TILE_SMOKER_LIT, [211,88,11,255]),
+    ];
+    for (name, _, color) in fixtures {
+        let png = encode_png_rgba(16, 32, |_, y| if y < 16 {color} else {[3,4,5,255]}, &[0]);
+        std::fs::write(base.join(format!("{name}.png")), png).unwrap();
+    }
+    let pack = load_from_path(&root).unwrap();
+    let mut atlas = generate_atlas();
+    apply_pack_to_atlas(&pack, &mut atlas);
+    let stride = (TILE_SIZE*TILE_SIZE*4) as usize;
+    for (_, tile, color) in fixtures {
+        let start = usize::from(tile)*stride;
+        assert!(atlas[start..start+stride].chunks_exact(4).all(|p| p == color));
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}

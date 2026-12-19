@@ -205,6 +205,14 @@ fn shade(axis: usize, sign: i32) -> f32 {
     }
 }
 
+fn furnace_face_material(tile: u16, lit: bool) -> u16 {
+    match (tile, lit) {
+        (crate::texture::TILE_FURNACE, true) => crate::texture::TILE_FURNACE_LIT,
+        (crate::texture::TILE_SMOKER_FRONT, true) => crate::texture::TILE_SMOKER_LIT,
+        _ => tile,
+    }
+}
+
 /// Brilho por nível de AO (0 = canto fechado, 3 = livre).
 const AO_BRIGHTNESS: [f32; 4] = [0.42, 0.62, 0.82, 1.0];
 
@@ -220,6 +228,7 @@ struct FaceKey {
     /// greedy não fundir faces de tons diferentes na fronteira.
     tint: [u8; 3],
     current: u8,
+    furnace_lit: bool,
     // Variante de textura por posição NÃO entra na chave: quem escolhe
     // é o fragment shader pela célula do bloco (ver shaders.rs
     // variant_layer). No meshing ela explodia os quads (plataforma 4x4
@@ -383,7 +392,7 @@ pub fn mesh_chunk<F: Fn(IVec3) -> BlockId, G: Fn(IVec3) -> (u8, u8)>(
             neighbor_light(IVec3::new(ox + c[0], c[1], oz + c[2]))
         }
     };
-    mesh_impl(chunk.pos, registry, &get, &light, 0, WORLD_HEIGHT, &TintCache::new(None, chunk.pos), global_models(), Some(chunk.section_summaries()), chunk.river_columns())
+    mesh_impl(chunk.pos, registry, &get, &light, 0, WORLD_HEIGHT, &TintCache::new(None, chunk.pos), global_models(), Some(chunk.section_summaries()), chunk.river_columns(), &[])
 }
 
 /// Como `mesh_chunk`, com tint de bioma da seed (dimensão principal).
@@ -409,7 +418,7 @@ pub fn mesh_chunk_tinted<F: Fn(IVec3) -> BlockId, G: Fn(IVec3) -> (u8, u8)>(
             neighbor_light(IVec3::new(ox + c[0], c[1], oz + c[2]))
         }
     };
-    mesh_impl(chunk.pos, registry, &get, &light, 0, WORLD_HEIGHT, &TintCache::new(Some(seed), chunk.pos), global_models(), Some(chunk.section_summaries()), chunk.river_columns())
+    mesh_impl(chunk.pos, registry, &get, &light, 0, WORLD_HEIGHT, &TintCache::new(Some(seed), chunk.pos), global_models(), Some(chunk.section_summaries()), chunk.river_columns(), &[])
 }
 
 /// Mesh dividida nas 16 seções de 16 de altura do chunk, para o
@@ -442,7 +451,7 @@ pub fn mesh_chunk_sections<F: Fn(IVec3) -> BlockId, G: Fn(IVec3) -> (u8, u8)>(
     (0..SECTIONS_PER_CHUNK)
         .map(|section| {
             let y0 = section as i32 * SECTION_HEIGHT;
-            mesh_impl(chunk.pos, registry, &get, &light, y0, y0 + SECTION_HEIGHT, &tint, global_models(), Some(chunk.section_summaries()), chunk.river_columns())
+            mesh_impl(chunk.pos, registry, &get, &light, y0, y0 + SECTION_HEIGHT, &tint, global_models(), Some(chunk.section_summaries()), chunk.river_columns(), &[])
         })
         .collect()
 }
@@ -504,6 +513,7 @@ pub struct ChunkSnapshot {
     block_light: Vec<u8>,
     summaries: [SectionSummary; SECTIONS_PER_CHUNK],
     river_columns: Option<Box<crate::chunk::RiverColumns>>,
+    lit_furnaces: Vec<[i32; 3]>,
 }
 
 const PAD: i32 = CHUNK_SIZE + 2;
@@ -591,13 +601,20 @@ impl ChunkSnapshot {
             world.chunk(chunk.pos.offset(i as i32 % 3 - 1, i as i32 / 3 - 1))
         });
         let empty_sky = world.dimension.ambient_sky_light().unwrap_or(15);
-        Self::capture_sampled(chunk, tint_seed, |x, y, z| {
+        let mut snapshot = Self::capture_sampled(chunk, tint_seed, |x, y, z| {
             let ix = if x < 0 { 0 } else if x >= CHUNK_SIZE { 2 } else { 1 };
             let iz = if z < 0 { 0 } else if z >= CHUNK_SIZE { 2 } else { 1 };
             let neighbor = neighbors[ix + 3 * iz]?;
             let i = Chunk::cell_index(x.rem_euclid(CHUNK_SIZE), y, z.rem_euclid(CHUNK_SIZE));
             Some((neighbor.blocks()[i], neighbor.sky_light()[i], neighbor.block_light()[i]))
-        }, |_, _, _| (empty_sky, 0))
+        }, |_, _, _| (empty_sky, 0));
+        snapshot.copy_lit_furnaces_from(world);
+        snapshot
+    }
+
+    pub(crate) fn copy_lit_furnaces_from(&mut self, world: &crate::world::World) {
+        self.lit_furnaces.clear();
+        self.lit_furnaces.extend_from_slice(world.lit_furnace_cells(self.pos));
     }
 
     fn capture_sampled<
@@ -618,6 +635,7 @@ impl ChunkSnapshot {
             block_light: vec![0; volume],
             summaries: *chunk.section_summaries(),
             river_columns: chunk.river_columns().map(|c|Box::new(*c)),
+            lit_furnaces: Vec::new(),
         };
         // Interior: cada linha (y, z) do chunk é contígua nos dois
         // layouts, então copia com memcpy em vez de célula a célula.
@@ -719,7 +737,7 @@ pub fn mesh_snapshot(snapshot: &ChunkSnapshot, registry: &BlockRegistry) -> Mesh
         WORLD_HEIGHT,
         &TintCache::new(snapshot.tint_seed, snapshot.pos),
         global_models(),
-        Some(&snapshot.summaries), snapshot.river_columns.as_deref(),
+        Some(&snapshot.summaries), snapshot.river_columns.as_deref(), &snapshot.lit_furnaces,
     )
 }
 
@@ -738,7 +756,7 @@ pub fn mesh_snapshot_sections(snapshot: &ChunkSnapshot, registry: &BlockRegistry
                 y0 + SECTION_HEIGHT,
                 &tint,
                 global_models(),
-                Some(&snapshot.summaries), snapshot.river_columns.as_deref(),
+                Some(&snapshot.summaries), snapshot.river_columns.as_deref(), &snapshot.lit_furnaces,
             )
         })
         .collect()
@@ -760,7 +778,7 @@ pub(crate) fn mesh_inventory_block(id: BlockId, registry: &BlockRegistry) -> Mes
     let pos = ChunkPos::new(0, 0);
     let get = |p| if p == POS { id } else { BlockId::AIR };
     let mut mesh = mesh_impl(pos, registry, &get, &|_| (15,0), 1, 2,
-        &TintCache::new(None, pos), None, None, None);
+        &TintCache::new(None, pos), None, None, None, &[]);
     for v in mesh.vertices.iter_mut().chain(mesh.transparent_vertices.iter_mut()) {
         v.position[1] -= POS[1] as f32;
     }
@@ -791,7 +809,7 @@ pub fn mesh_chunk_with_models<F: Fn(IVec3) -> BlockId, G: Fn(IVec3) -> (u8, u8)>
             neighbor_light(IVec3::new(ox + c[0], c[1], oz + c[2]))
         }
     };
-    mesh_impl(chunk.pos, registry, &get, &light, 0, WORLD_HEIGHT, &TintCache::new(None, chunk.pos), models, Some(chunk.section_summaries()), chunk.river_columns())
+    mesh_impl(chunk.pos, registry, &get, &light, 0, WORLD_HEIGHT, &TintCache::new(None, chunk.pos), models, Some(chunk.section_summaries()), chunk.river_columns(), &[])
 }
 
 /// Como `mesh_snapshot_sections`, com modelos explícitos (bench
@@ -814,7 +832,7 @@ pub fn mesh_snapshot_sections_with_models(
                 y0 + SECTION_HEIGHT,
                 &tint,
                 models,
-                Some(&snapshot.summaries), snapshot.river_columns.as_deref(),
+                Some(&snapshot.summaries), snapshot.river_columns.as_deref(), &snapshot.lit_furnaces,
             )
         })
         .collect()
@@ -885,6 +903,7 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
     models: Option<&ModelBake>,
     summaries: Option<&[SectionSummary; SECTIONS_PER_CHUNK]>,
     river_columns: Option<&crate::chunk::RiverColumns>,
+    lit_furnaces: &[[i32; 3]],
 ) -> Mesh {
     // Skip de seção inteira (o caminho quente é por seção): céu
     // vazio e subsolo selado retornam antes até do tint de bioma.
@@ -1044,7 +1063,9 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                         let current = if axis == 1 && sign > 0 && id == crate::block::WATER {
                             crate::chunk::river_code(river_columns,c)
                         } else { 0 };
-                        mask[mask_idx(i, j)] = Some(FaceKey { id, ao, sky, block, tint, current });
+                        let furnace_lit = !lit_furnaces.is_empty() && crate::block::furnace_front_tile(id, axis, sign).is_some()
+                            && lit_furnaces.binary_search(&c).is_ok();
+                        mask[mask_idx(i, j)] = Some(FaceKey { id, ao, sky, block, tint, current, furnace_lit });
                     }
                 }
 
@@ -1146,6 +1167,8 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                     push_model_quads(
                         &mut mesh, registry, id, [ox + x, y, oz + z], [x, y, z], quads,
                         shape_tint, get, light_at,
+                        matches!(id, crate::block::FURNACE | crate::block::SMOKER)
+                            && lit_furnaces.binary_search(&[x, y, z]).is_ok(),
                     );
                     // Cerca/muro: braços do multipart por vizinho
                     // conectado (o modelo base é só o poste).
@@ -1168,6 +1191,7 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                                         shape_tint,
                                         get,
                                         light_at,
+                                        false,
                                     );
                                 }
                             }
@@ -1192,6 +1216,7 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                                         shape_tint,
                                         get,
                                         light_at,
+                                        false,
                                     );
                                 }
                             }
@@ -1440,6 +1465,7 @@ fn push_model_quads<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
     biome_tint: [u8; 3],
     get_local: &F,
     light_at: &G,
+    furnace_lit: bool,
 ) {
     let def = registry.get(id);
     let (own_sky, own_block) = light_at(local);
@@ -1517,7 +1543,7 @@ fn push_model_quads<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                 normal: quad.normal,
                 color: [tint[0], tint[1], tint[2], alpha],
                 uv: *uv,
-                tile: quad.tile as u32,
+                tile: furnace_face_material(quad.tile, furnace_lit) as u32,
                 light,
             });
         }
@@ -2116,7 +2142,9 @@ fn push_quad(
     normal[axis] = sign as f32;
 
     let def = registry.get(key.id);
-    let mut tile = crate::pumpkin::front_tile(key.id,axis,sign).or_else(|| crate::block::furnace_front_tile(key.id, axis, sign)).or_else(|| crate::end_city::pillar_tile(key.id, axis)).unwrap_or_else(|| def.face_tile(if axis == 1 { sign } else { 0 })) as u32 | u32::from(key.current) << 16;
+    let material = crate::pumpkin::front_tile(key.id,axis,sign).or_else(|| crate::block::furnace_front_tile(key.id, axis, sign)).or_else(|| crate::end_city::pillar_tile(key.id, axis)).unwrap_or_else(|| def.face_tile(if axis == 1 { sign } else { 0 }));
+    let mut tile = furnace_face_material(material, key.furnace_lit) as u32
+        | u32::from(key.current) << 16;
     if axis != 1 && key.id == crate::block::WATER {
         tile |= crate::texture::WATER_FLOW_FACE_FLAG | crate::texture::WATER_FLOW_REPEAT_FLAG;
     }
@@ -2266,6 +2294,40 @@ fn push_rail(mesh: &mut Mesh, cell: [i32; 3], shape: RailShape, id: BlockId, lig
             mesh.indices.extend([0, 2, 1, 0, 3, 2].iter().map(|i| base + i));
         } else {
             mesh.indices.extend([0, 1, 2, 0, 2, 3].iter().map(|i| base + i));
+        }
+    }
+}
+
+#[cfg(test)]
+mod furnace_faces_tests {
+    use super::*;
+
+    #[test]
+    fn snapshot_separa_frentes_acesas_e_apagadas_sem_alterar_inventario() {
+        use crate::block::{FURNACE, SMOKER};
+        use crate::texture::{TILE_FURNACE, TILE_FURNACE_LIT, TILE_SMOKER_FRONT, TILE_SMOKER_LIT};
+        for (id, off, on) in [(FURNACE, TILE_FURNACE, TILE_FURNACE_LIT),
+                             (SMOKER, TILE_SMOKER_FRONT, TILE_SMOKER_LIT)] {
+            let mut world = crate::world::World::new(0);
+            let cp = ChunkPos::new(-1, 0);
+            let lit = IVec3::new(-15, 49, 3);
+            world.set_block_quiet(lit, id);
+            world.set_block_quiet(IVec3::new(-14, 49, 3), id);
+            world.set_furnace_lit(lit, true);
+            let chunk = world.chunk(cp).unwrap();
+            let snap = ChunkSnapshot::capture_world(chunk, &world, None);
+            let legacy = ChunkSnapshot::capture(chunk, |p| world.get_block(p), |p| world.get_light(p));
+            let mixed = mesh_snapshot_sections_with_models(&snap, &world.registry, None);
+            let cold = mesh_snapshot_sections_with_models(&legacy, &world.registry, None);
+            let section = (lit.y / SECTION_HEIGHT) as usize;
+            let tiles = |mesh: &Mesh, tile| mesh.vertices.iter().filter(|v| v.tile == u32::from(tile)).count();
+            assert_eq!(tiles(&cold[section], off), 4, "frentes frias fundidas");
+            assert_eq!(tiles(&mixed[section], off), 4);
+            assert_eq!(tiles(&mixed[section], on), 4);
+            assert!(mixed[section].vertices.iter().filter(|v| v.tile == u32::from(on))
+                .all(|v| v.position[0] <= -14.0 && v.normal == [0.0,0.0,-1.0]));
+            assert_eq!(tiles(&mesh_inventory_block(id, &world.registry), on), 0);
+            assert_eq!(furnace_face_material(off, true), on);
         }
     }
 }

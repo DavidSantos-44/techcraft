@@ -438,7 +438,9 @@ pub const TILE_SMOKER_FRONT: u16 = TILE_SMOOTH_STONE_SLAB_SIDE + 1;
 pub const TILE_SMOKER_BOTTOM: u16 = TILE_SMOKER_FRONT + 1;
 /// Sprite do item que cai, separado dos dois materiais da porta no mundo.
 pub const TILE_OAK_DOOR_DROP: u16 = TILE_SMOKER_BOTTOM + 1;
-pub const ATLAS_LAYERS: u32 = TILE_OAK_DOOR_DROP as u32 + 1;
+pub const TILE_FURNACE_LIT: u16 = TILE_OAK_DOOR_DROP + 1;
+pub const TILE_SMOKER_LIT: u16 = TILE_FURNACE_LIT + 1;
+pub const ATLAS_LAYERS: u32 = TILE_SMOKER_LIT as u32 + 1;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -4355,6 +4357,19 @@ pub fn generate_atlas() -> Vec<u8> {
                 out.extend_from_within(start..start + 4);
             } else {
                 out.extend_from_slice(&[0; 4]);
+            }
+        }
+    }
+    // Fallback procedural: só a boca recebe brasas no material aceso.
+    for tile in [TILE_FURNACE, TILE_SMOKER_FRONT] {
+        let begin = usize::from(tile) * tile_bytes;
+        let start = out.len();
+        out.extend_from_within(begin..begin + tile_bytes);
+        for y in (size * 9 / 16)..(size * 12 / 16) {
+            for x in (size * 5 / 16)..(size * 11 / 16) {
+                let index = start + (y * size + x) * 4;
+                let noise = ((x * 13 + y * 17) % 31) as u8;
+                out[index..index + 4].copy_from_slice(&[210 + noise, 73 + noise, 20, 255]);
             }
         }
     }
