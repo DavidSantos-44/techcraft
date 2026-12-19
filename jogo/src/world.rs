@@ -34,6 +34,8 @@ pub struct World {
     pub dimension: Dimension,
     pub registry: BlockRegistry,
     chunks: HashMap<ChunkPos, Chunk>,
+    // Estado visual derivado do combustível, não vai para o save.
+    lit_furnace_cells: HashMap<ChunkPos, Vec<[i32; 3]>>,
     end_city_plan: Option<Arc<EndCityWorkerPlan>>,
     chorus_pending_support: HashMap<ChunkPos,Vec<IVec3>>,
     // Cópia validada, atualizada só ao salvar/carregar curral.
@@ -71,6 +73,7 @@ impl World {
             dimension,
             registry: BlockRegistry::new(),
             chunks: HashMap::new(),
+            lit_furnace_cells: HashMap::new(),
             end_city_plan: None,
             chorus_pending_support: HashMap::new(),
             farm_archive: Vec::new(),
@@ -735,6 +738,9 @@ impl World {
         if old == id {
             return old;
         }
+        if matches!(old, crate::block::FURNACE | crate::block::SMOKER) {
+            self.set_furnace_lit(p, false);
+        }
         if !self.ship_treasures.is_empty() && crate::block::is_chest(old) && !crate::block::is_chest(id) {
             self.resolve_ship_treasure(p);
         }
@@ -768,6 +774,9 @@ impl World {
         if old == id {
             return old;
         }
+        if matches!(old, crate::block::FURNACE | crate::block::SMOKER) {
+            self.set_furnace_lit(p, false);
+        }
         if !self.ship_treasures.is_empty() && crate::block::is_chest(old) && !crate::block::is_chest(id) {
             self.resolve_ship_treasure(p);
         }
@@ -777,6 +786,34 @@ impl World {
         chunk.edited = true;
         self.registrar(MudancaMundo::Edicao(p));
         old
+    }
+
+    pub(crate) fn set_furnace_lit(&mut self, p: IVec3, lit: bool) {
+        if !(0..WORLD_HEIGHT).contains(&p.y) { return; }
+        let cp = ChunkPos::from_world(p.x, p.z);
+        let (ox, oz) = cp.origin();
+        let cell = [p.x - ox, p.y, p.z - oz];
+        if lit {
+            let cells = self.lit_furnace_cells.entry(cp).or_default();
+            if let Err(index) = cells.binary_search(&cell) {
+                cells.insert(index, cell);
+            }
+        } else if let Some(cells) = self.lit_furnace_cells.get_mut(&cp) {
+            if let Ok(index) = cells.binary_search(&cell) { cells.remove(index); }
+            if cells.is_empty() { self.lit_furnace_cells.remove(&cp); }
+        }
+    }
+
+    pub(crate) fn lit_furnace_cells(&self, cp: ChunkPos) -> &[[i32; 3]] {
+        self.lit_furnace_cells.get(&cp).map_or(&[], Vec::as_slice)
+    }
+
+    #[cfg(feature = "render")]
+    pub(crate) fn restore_furnace_lights(&mut self, states: &HashMap<IVec3, crate::furnace::FurnaceState>) {
+        self.lit_furnace_cells.clear();
+        for (&pos, state) in states {
+            if state.is_burning() { self.set_furnace_lit(pos, true); }
+        }
     }
 
     pub fn is_solid(&self, p: IVec3) -> bool {

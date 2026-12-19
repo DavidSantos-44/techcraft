@@ -2042,3 +2042,53 @@ fn defumador_com_texturas_locais_sem_json_tem_frente_e_fundo_distintos() {
     }
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn sprite_local_da_porta_dropada_nao_altera_as_duas_faces_colocadas() {
+    let dir = temp_dir("porta-dropada-exata");
+    let base = dir.join("assets/minecraft/textures/item");
+    std::fs::create_dir_all(&base).unwrap();
+    // Fixture de 2 cores com alfa; não usa imagem do Java.
+    let asset = encode_png_rgba(16, 16,
+        |x,_| if (5..11).contains(&x) { [35,140,209,255] } else { [0;4] }, &[0]);
+    std::fs::write(base.join("oak_door.png"), asset).unwrap();
+    let pack = load_from_path(&dir).unwrap();
+    let before = generate_atlas();
+    let mut atlas = before.clone();
+    apply_pack_to_atlas(&pack,&mut atlas);
+    let stride = (TILE_SIZE*TILE_SIZE*4) as usize;
+    let a = usize::from(tex::TILE_OAK_DOOR_DROP)*stride;
+    assert_eq!(before[a+3],0);
+    assert_eq!(before[a+(TILE_SIZE as usize/2)*4+3],255);
+    assert_eq!(&atlas[..a],&before[..a],"porta colocada e materiais alheios são intocados");
+    assert_eq!(atlas[a+3],0);
+    assert_eq!(&atlas[a+(TILE_SIZE as usize/2)*4..a+(TILE_SIZE as usize/2)*4+4], &[35,140,209,255]);
+    assert!(pack.item_icon("porta de madeira").is_some());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn atlas_le_frentes_acesas_locais_sem_sobrescrever_apagadas() {
+    let root = temp_dir("fornos-acesos");
+    let base = root.join("assets/minecraft/textures/block");
+    std::fs::create_dir_all(&base).unwrap();
+    let fixtures = [
+        ("furnace_front", tex::TILE_FURNACE, [11,51,83,255]),
+        ("furnace_front_on", tex::TILE_FURNACE_LIT, [229,53,14,255]),
+        ("smoker_front", tex::TILE_SMOKER_FRONT, [24,69,66,255]),
+        ("smoker_front_on", tex::TILE_SMOKER_LIT, [211,88,11,255]),
+    ];
+    for (name, _, color) in fixtures {
+        let png = encode_png_rgba(16, 32, |_, y| if y < 16 {color} else {[3,4,5,255]}, &[0]);
+        std::fs::write(base.join(format!("{name}.png")), png).unwrap();
+    }
+    let pack = load_from_path(&root).unwrap();
+    let mut atlas = generate_atlas();
+    apply_pack_to_atlas(&pack, &mut atlas);
+    let stride = (TILE_SIZE*TILE_SIZE*4) as usize;
+    for (_, tile, color) in fixtures {
+        let start = usize::from(tile)*stride;
+        assert!(atlas[start..start+stride].chunks_exact(4).all(|p| p == color));
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}

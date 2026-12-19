@@ -2603,13 +2603,15 @@ impl App {
             let t = Instant::now();
             let snapshot = if self.snapshot_legacy {
                 let mask = crate::meshing::resident_mask(pos, |p| self.world.chunk(p).is_some());
-                ChunkSnapshot::capture_tinted_resident(
+                let mut snapshot = ChunkSnapshot::capture_tinted_resident(
                     chunk,
                     |p| self.world.get_block(p),
                     |p| self.world.get_light(p),
                     tint_seed,
                     |p| crate::meshing::mask_is_resident(mask,pos,p),
-                )
+                );
+                snapshot.copy_lit_furnaces_from(&self.world);
+                snapshot
             } else {
                 ChunkSnapshot::capture_world(chunk, &self.world, tint_seed)
             };
@@ -8011,6 +8013,7 @@ impl App {
                         debug_assert!(restored, "o leitor de save já validou COD1");
                         state.orbs = state.world.take_orb_records();
                         state.furnaces = other.furnaces;
+                        state.world.restore_furnace_lights(&state.furnaces);
                         state.chests = other.chests;
                         state.enchanting = other.enchanting;
                         state.anvils = other.anvils;
@@ -8048,6 +8051,7 @@ impl App {
                     }
                 }
                 self.furnaces = loaded.furnaces;
+                self.world.restore_furnace_lights(&self.furnaces);
                 self.furnace_clock.reset();
                 self.chests = loaded.chests;
                 self.enchanting = loaded.enchanting;
@@ -8126,6 +8130,33 @@ impl App {
                 Ok(())
             }
             Err(e) => Err(e.to_string()),
+        }
+    }
+
+    fn tick_regular_furnaces(&mut self, dt: f32) {
+        // Um único relógio para todas as fornalhas comuns. Fatias
+        // exatas impedem que erros f32 acumulados com o FPS encurtem
+        // a carga e tiram a varredura de fornos da maioria dos frames.
+        let furnace_ticks = self.furnace_clock.advance(dt);
+        if furnace_ticks > 0 {
+            let simulated = furnace_ticks as f32 * FURNACE_STEP_SECS;
+            let mut changed_flames = Vec::new();
+            for (&pos,furnace) in &mut self.furnaces {
+                let initial=furnace.inventory_slots();
+                let kind = FurnaceKind::from_block(self.world.get_block(pos)).unwrap_or_default();
+                let was_burning = furnace.is_burning();
+                furnace.tick_for(kind, simulated, &self.items);
+                if was_burning != furnace.is_burning() {
+                    self.world.set_furnace_lit(pos, furnace.is_burning());
+                    changed_flames.push(ChunkPos::from_world(pos.x, pos.z));
+                }
+                if initial!=furnace.inventory_slots() {
+                    self.redstone.notify_furnace_inventory(&self.world,pos);
+                }
+            }
+            changed_flames.sort_unstable_by_key(|cp| (cp.x, cp.z));
+            changed_flames.dedup();
+            for cp in changed_flames { self.queue_mesh(cp); }
         }
     }
 
@@ -9132,21 +9163,7 @@ impl App {
                 println!("Nível {}!", self.survival.experience.level);
             }
         }
-        // Um único relógio para todas as fornalhas comuns. Fatias
-        // exatas impedem que erros f32 acumulados com o FPS encurtem
-        // a carga e tiram a varredura de fornos da maioria dos frames.
-        let furnace_ticks = self.furnace_clock.advance(dt);
-        if furnace_ticks > 0 {
-            let simulated = furnace_ticks as f32 * FURNACE_STEP_SECS;
-            for (&pos,furnace) in &mut self.furnaces {
-                let initial=furnace.inventory_slots();
-                let kind = FurnaceKind::from_block(self.world.get_block(pos)).unwrap_or_default();
-                furnace.tick_for(kind, simulated, &self.items);
-                if initial!=furnace.inventory_slots() {
-                    self.redstone.notify_furnace_inventory(&self.world,pos);
-                }
-            }
-        }
+        self.tick_regular_furnaces(dt);
         // Suportes preparam mesmo com a tela fechada (20 s por passo).
         let mut brewed = 0;
         for state in self.brewing.values_mut() {
@@ -10776,6 +10793,10 @@ fn push_dropped_item(
     yaw: f32,
     light: [f32; 2],
 ) {
+    if item.is_some_and(|def| def.id == crate::item::ITEM_WOODEN_DOOR) {
+        push_flat_drop(out, center, yaw, crate::texture::TILE_OAK_DOOR_DROP, light);
+        return;
+    }
     let tile = item.map_or(0, |def| def.tile);
     let min = Vec3::new(-0.14, -0.14, -0.14);
     let max = Vec3::new(0.14, 0.14, 0.14);
@@ -10850,6 +10871,29 @@ fn push_dropped_item(
         }
     }
     push_box(out, center, min, max, yaw, tile, tile, [1.;3], light);
+}
+
+/// Plano de dois lados no mesmo passe recortado dos drops. Rotação
+/// e animação são idênticas às dos drops de bloco.
+fn push_flat_drop(out: &mut Vec<GpuVertex>, center: Vec3, yaw: f32, tile: u16, light: [f32; 2]) {
+    let (sin, cos) = yaw.sin_cos();
+    let side = Vec3::new(cos * 0.14, 0., -sin * 0.14);
+    let up = Vec3::new(0., 0.14, 0.);
+    let corners = [center - side - up, center + side - up, center + side + up, center - side + up];
+    let uv = [[0.,1.],[1.,1.],[1.,0.],[0.,0.]];
+    for (sign, order) in [(1.,[0,1,2,0,2,3]),(-1.,[0,2,1,0,3,2])] {
+        for i in order {
+            let p = corners[i];
+            out.push(GpuVertex {
+                position: [p.x, p.y, p.z],
+                normal: [sin * sign, 0., cos * sign],
+                color: [0.85,0.85,0.85,1.],
+                uv: uv[i],
+                tile: u32::from(tile),
+                light,
+            });
+        }
+    }
 }
 
 #[cfg(test)]
@@ -12964,6 +13008,62 @@ mod tests_forno_shift {
         app.open_furnace(POS);
         app.keys.insert(KeyCode::ShiftLeft);
     }
+    #[test]
+    fn chama_da_fornalha_e_defumador_invalida_so_nas_transicoes() {
+        use crate::save::{PlayerSave, SaveExtras};
+        use crate::item::{ITEM_RAW_IRON, ITEM_RAW_PORK};
+        let mut app = App::build(AudioEngine::silent_for_test);
+        let step = |app: &mut App| {
+            app.tick_regular_furnaces(FURNACE_STEP_SECS / 2.0);
+            app.tick_regular_furnaces(FURNACE_STEP_SECS / 2.0);
+        };
+        let cp = ChunkPos::from_world(POS.x, POS.z);
+        for (block, raw) in [(FURNACE, ITEM_RAW_IRON), (SMOKER, ITEM_RAW_PORK)] {
+            assert!(app.streamer.is_active(cp));
+            app.world.set_block_quiet(POS, block);
+            app.furnace_clock.reset();
+            let mut state = FurnaceState::new();
+            state.input = slot(&app, raw, 1);
+            state.fuel = slot(&app, ITEM_COAL, 1);
+            app.furnaces.insert(POS, state);
+            let seq = app.mesh_version.get(&cp).copied().unwrap_or(0);
+            step(&mut app);
+            assert!(app.furnaces[&POS].is_burning());
+            assert_eq!(app.world.lit_furnace_cells(cp), &[[8,81,8]]);
+            assert_eq!(app.mesh_version[&cp], seq + 1);
+            step(&mut app);
+            assert_eq!(app.mesh_version[&cp], seq + 1, "chama constante sem remesh");
+            let path = std::env::temp_dir().join(format!("techcraft-forno-lit-{}-{}.dvxl",
+                std::process::id(), block.0));
+            let old = app.furnaces[&POS];
+            let extras = SaveExtras {
+                furnaces: &app.furnaces, chests: &app.chests, button_timers: &HashMap::new(),
+                enchanting: &app.enchanting, anvils: &app.anvils, tech: None, village: None,
+                endgame: None, structures: None, brewing: None, wither: None, beacons: None,
+            };
+            let player = PlayerSave::new(app.player.pos, app.player.yaw, app.player.pitch,
+                app.spawn, app.survival.clone());
+            std::fs::write(&path, crate::save::game_to_bytes_dimensions(
+                app.base_seed, &app.world, Some(&player), &extras, &[],
+            )).unwrap();
+            let mut reopened = App::build(AudioEngine::silent_for_test);
+            let loaded = reopened.load_save_in_preview_scope(&path, None);
+            std::fs::remove_file(&path).unwrap();
+            loaded.unwrap();
+            assert_eq!(reopened.furnaces[&POS].inventory_slots(), old.inventory_slots());
+            assert_eq!(reopened.furnaces[&POS].burn_remaining, old.burn_remaining);
+            assert_eq!(reopened.world.lit_furnace_cells(cp), &[[8,81,8]]);
+            reopened.world.set_block_quiet(POS, crate::block::AIR);
+            reopened.world.set_block_quiet(POS, block);
+            assert!(reopened.world.lit_furnace_cells(cp).is_empty(), "não herda chama ao recolocar");
+            app.furnaces.get_mut(&POS).unwrap().burn_remaining = FURNACE_STEP_SECS;
+            step(&mut app);
+            assert!(!app.furnaces[&POS].is_burning());
+            assert!(app.world.lit_furnace_cells(cp).is_empty());
+            assert_eq!(app.mesh_version[&cp], seq + 2);
+        }
+    }
+
     fn xp(app:&App)->u32 {app.orbs.iter().map(|o|o.amount).sum()}
     #[test]
     fn shift_saida_cheia_nao_claim_e_parcial_preserva_sobra_e_paga_uma_vez(){
