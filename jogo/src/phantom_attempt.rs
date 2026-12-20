@@ -508,6 +508,32 @@ impl NaturalPhantomPlanner {
         self.clock.remaining()
     }
 
+    /// Checkpoint de cadência e sorteios; não é um save de encontros.
+    pub fn checkpoint(self) -> [u8; 23] {
+        let mut out = [0; 23];
+        out[..4].copy_from_slice(b"NPS1");
+        out[4] = u8::from(self.clock.started);
+        out[5..7].copy_from_slice(&(self.clock.remaining as u16).to_le_bytes());
+        out[7..15].copy_from_slice(&self.draws.to_le_bytes());
+        out[15..].copy_from_slice(&self.flights.to_le_bytes());
+        out
+    }
+
+    pub fn restore_checkpoint(bytes: &[u8]) -> Option<Self> {
+        if bytes.len() != 23 || &bytes[..4] != b"NPS1" { return None; }
+        let remaining = u16::from_le_bytes(bytes[5..7].try_into().ok()?) as u32;
+        let started = match (bytes[4], remaining) {
+            (0, 0) => false,
+            (1, 1..=2380) => true,
+            _ => return None,
+        };
+        Some(Self {
+            clock: JavaAttemptClock { remaining, started },
+            draws: u64::from_le_bytes(bytes[7..15].try_into().ok()?),
+            flights: u64::from_le_bytes(bytes[15..].try_into().ok()?),
+        })
+    }
+
     pub fn tick(&mut self, world: &World, input: NaturalPhantomTick<'_>) -> NaturalPhantomPlan {
         use crate::{dimension::Dimension, shell::Difficulty};
         use NaturalPhantomPlan::{Daylight, Flock, Frozen, Rejected, Waiting};
@@ -1043,6 +1069,29 @@ mod tests {
     }
 
     #[test]
+    fn checkpoint_natural_recusa_prazos_impossiveis_sem_zerar_sorteios() {
+        let active = NaturalPhantomPlanner::seeded(291);
+        let initial = active.checkpoint();
+        assert_eq!(NaturalPhantomPlanner::restore_checkpoint(&initial), Some(active));
+        for n in 0..initial.len() {
+            assert!(NaturalPhantomPlanner::restore_checkpoint(&initial[..n]).is_none());
+        }
+        for (started, remaining) in [(0, 1_u16), (1, 0), (1, 2381), (2, 0)] {
+            let mut invalid = initial;
+            invalid[4] = started;
+            invalid[5..7].copy_from_slice(&remaining.to_le_bytes());
+            assert!(NaturalPhantomPlanner::restore_checkpoint(&invalid).is_none());
+        }
+        for remaining in 1..=2380 {
+            let active = NaturalPhantomPlanner {
+                clock: JavaAttemptClock { started: true, remaining },
+                draws: 0, flights: u64::MAX - u64::from(remaining),
+            };
+            assert_eq!(NaturalPhantomPlanner::restore_checkpoint(&active.checkpoint()), Some(active));
+        }
+    }
+
+    #[test]
     fn natural_reproduz_o_bando_com_seed_sem_depender_da_renderizacao() {
         use crate::{block::AIR, chunk::Chunk, geography::SEA_LEVEL, shell::Difficulty, survival::GameMode};
         let mut world = World::new(29);
@@ -1078,7 +1127,7 @@ mod tests {
         assert_eq!(a.tick(&world, state(0.25, GameMode::Survival)), NaturalPhantomPlan::Daylight);
         let first_delay = a.remaining();
         assert!((1199..=2379).contains(&first_delay));
-        let mut b = a;
+        let mut b = NaturalPhantomPlanner::restore_checkpoint(&a.checkpoint()).unwrap();
         let mut counts = [0; 4];
         let mut spawns = 0;
         for tick in 1..=75_000 {
@@ -1088,6 +1137,7 @@ mod tests {
                 assert_eq!(plan, NaturalPhantomPlan::Waiting);
             }
             if let NaturalPhantomPlan::Flock(flights) = plan {
+                b = NaturalPhantomPlanner::restore_checkpoint(&b.checkpoint()).unwrap();
                 counts[flights.len()] += 1;
                 spawns += 1;
                 for flight in flights {
