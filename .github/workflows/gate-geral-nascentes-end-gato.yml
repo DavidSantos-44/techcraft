@@ -1,7 +1,7 @@
 name: "TechCraft: pacote único de nascentes, End e gato"
 on:
   push:
-    branches: ['dot/qa-geral-nascentes-end-gato', 'dot/previa-geral-8']
+    branches: ['dot/qa-geral-nascentes-end-gato', 'dot/previa-geral-8', 'dot/qa-end-travessia-menu']
 permissions:
   contents: read
 env:
@@ -26,6 +26,17 @@ jobs:
       - name: Validar a combinação de código e as cenas fora do pacote
         working-directory: jogo
         run: cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --lib --test dot_salmao --test dot_pesca --example dot_sonda_nascente_subterranea --test dot_rio_proveniencia --test pacote_texturas
+      - name: Abrir o vizinho pelo menu com a travessia indisponível
+        if: github.ref == 'refs/heads/dot/qa-end-travessia-menu'
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --lib travessia_recusada_some_so_do_menu_qa_e_reaparece_sem_apagar_o_save -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^END_TRAIL_MENU_FALLBACK_OK hidden=1 other_open=1 outside_unchanged=1 reappears=1$')) {
+            throw 'O menu nao preservou os outros mundos.'
+          }
       - name: Compilar somente um jogo com os preparadores auxiliares
         working-directory: jogo
         run: cargo +stable build --locked --release --features render,audio,qa-end-native,qa-cat-arena --bin jogo-voxel-david --example dot_qa_quatro_texturas --example dot_qa_navio_geral --example dot_qa_phantom --example dot_sonda_nascente_subterranea --example dot_qa_travessia_end --example dot_qa_gato_arena

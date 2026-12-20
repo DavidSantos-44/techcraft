@@ -152,8 +152,17 @@ try {
         throw 'Nao deu para preparar ou reabrir o mundo do navio com esse JAR local.'
     }
     $ready | Write-Output
-    Try-Prepare-Trail $trail $java $qa
-    if ($PrepararSemAbrir) { exit 0 }
+    $trailResult = @(Try-Prepare-Trail $trail $java $qa)
+    $trailResult | Write-Output
+    # Vale só para a pasta que o preparador acabou de conferir, no
+    # processo filho. A próxima abertura limpa a negativa anterior.
+    $deferred = $trailResult -ccontains 'END_TRAIL_QA_DEFERRED'
+    $env:TECHCRAFT_QA_END_TRAIL_DEFERRED_ROOT = if ($deferred) { $qa } else { $null }
+    if ($PrepararSemAbrir) {
+        $packageMode = [int]$deferred
+        Write-Output "GENERAL_TRAIL_MENU_MODE deferred=$packageMode"
+        exit 0
+    }
     $env:TECHCRAFT_JAVA_REF = $java
     $env:TEXTURAS_MINECRAFT = $null
     $env:TECHCRAFT_QA_TERRENO = $null
