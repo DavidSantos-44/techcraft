@@ -500,6 +500,10 @@ fn crc32(data: &[u8]) -> u32 {
     !crc
 }
 
+#[path = "save_phantom_natural.rs"]
+mod phantom_natural;
+pub use phantom_natural::{split_natural_phantom, wrap_natural_phantom, PhantomNaturalSnapshot};
+
 // Ensaio de preservação do relógio natural. A carga normal ainda
 // rejeita esta versão para impedir que o App descarte o estado ao salvar.
 const EXPERIMENTAL_TIMING_VERSION: u32 = 47;
