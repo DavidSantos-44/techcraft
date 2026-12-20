@@ -659,16 +659,7 @@ impl Gfx {
             .first()
             .copied()
             .unwrap_or(wgpu::CompositeAlphaMode::Auto);
-        let present_mode = if caps.present_modes.contains(&wgpu::PresentMode::AutoVsync) {
-            wgpu::PresentMode::AutoVsync
-        } else if caps.present_modes.contains(&wgpu::PresentMode::Fifo) {
-            wgpu::PresentMode::Fifo
-        } else {
-            caps.present_modes
-                .first()
-                .copied()
-                .unwrap_or(wgpu::PresentMode::AutoVsync)
-        };
+        let present_mode = terrain_probe::present_mode(&caps.present_modes, terrain_probe::Mode::from_env().is_some());
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format,
@@ -12776,23 +12767,24 @@ impl ApplicationHandler for App {
                     let t_recycle = Instant::now();
                     self.recycle_entity_frame(entities);
                     let entities_ms = entities_ms + t_recycle.elapsed().as_secs_f32() * 1000.0;
-                    self.cpu_stages.record(CpuStages {
+                    let cpu_sample = CpuStages {
                         update_ms: cpu_update_ms,
                         stream_ms: cpu_stream_ms,
                         hud_ms,
                         entities_ms,
                         scene_ms,
                         draw_ms: cpu_draw_ms,
-                    });
+                    };
+                    self.cpu_stages.record(cpu_sample);
                     if self.terrain_probe.as_ref().is_some_and(|probe|probe.pending()) {
                         if let Some(gfx) = &self.gfx {
-                            let stamp = terrain_probe::Stamp::capture(self,&self.last_draw,(gfx.config.width,gfx.config.height));
-                            let ready = self.screen == ShellScreen::Playing && self.grabbed && !self.ui_open
-                                && self.settings.preset == GraphicsPreset::Bonito && self.settings.radius == 6
+                            let stamp = terrain_probe::Stamp::capture(self,&self.last_draw,(gfx.config.width,gfx.config.height),gfx.config.present_mode);
+                            let ready = self.screen == ShellScreen::Playing && self.grabbed && !self.ui_open && !self.debug_open
+                                && gfx.shadow_resolution == 1280 && self.settings.preset == GraphicsPreset::Bonito && self.settings.radius == 6
                                 && self.streamer.pending_count() == 0 && self.generation.in_flight() == 0
                                 && self.mesh_queue.is_empty() && self.mesh_ready.is_empty()
                                 && self.meshing.in_flight() == 0 && self.last_draw.quads_drawn > 0;
-                            if let Some(summary) = self.terrain_probe.as_mut().unwrap().record(stamp,ready,dt*1000.,cpu_draw_ms) {
+                            if let Some(summary) = self.terrain_probe.as_mut().unwrap().record(stamp,ready,dt*1000.,cpu_sample) {
                                 match std::fs::write("resultado-atlas.txt", &summary) {
                                     Ok(()) => gfx.window.set_title("Medicao pronta: resultado-atlas.txt"),
                                     Err(err) => {

@@ -1,0 +1,35 @@
+name: "TechCraft: medição de terreno no Windows"
+on:
+  push:
+    branches: ['dot/qa-terreno-cpu']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  sonda:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Validar 600 amostras, alinhamento CPU e modo de apresentação
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio --lib terreno_ab_)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch 'test result: ok\. 4 passed; 0 failed;')) { throw 'Sonda incompleta.' }
+      - name: Compilar padrão fora da bancada
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio
