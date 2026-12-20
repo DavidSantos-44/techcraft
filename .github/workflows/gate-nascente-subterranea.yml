@@ -1,7 +1,7 @@
 name: "TechCraft: sonda da nascente subterranea"
 on:
   push:
-    branches: ['dot/qa-nascente-subterranea', 'dot/qa-nascentes-fronteira', 'dot/qa-nascentes-duas-vistas', 'dot/qa-nascentes-menu']
+    branches: ['dot/qa-nascente-subterranea', 'dot/qa-nascentes-fronteira', 'dot/qa-nascentes-duas-vistas', 'dot/qa-nascentes-menu', 'dot/qa-nascentes-malha']
 permissions:
   contents: read
 jobs:
@@ -30,8 +30,9 @@ jobs:
           $out | Write-Output
           if ($status -ne 0 -or $out -cnotcontains 'SPRING_PAIR_STREAMER_OK seed=23 inserted=21 resident=4 writes=69 ticks=1200' -or
               -not ($out -cmatch '^SPRING_PAIR_ASYNC_OK seed=23 cuts=6 writes=69 ticks=1200 transients=[0-9]+$') -or
-              $out -cnotcontains 'SPRING_PAIR_VIEW_SCENE_OK seed=23 visible=8,7 writes=71 chunks=4 walk_ticks=23 reopen_ticks=1200') {
-            throw 'A fronteira, a carga em etapas ou a cena das duas vistas não passaram.'
+              $out -cnotcontains 'SPRING_PAIR_VIEW_SCENE_OK seed=23 visible=8,7 writes=71 chunks=4 walk_ticks=23 reopen_ticks=1200' -or
+              $out -cnotcontains 'SPRING_PAIR_MESH_OK seed=23 triangles=270 unsupported=0 negative=2') {
+            throw 'A fronteira, a carga em etapas ou a geometria das duas vistas não passaram.'
           }
       - name: Preparar mundo temporario pela mesma ferramenta de QA
         shell: pwsh

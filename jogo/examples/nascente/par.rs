@@ -171,6 +171,63 @@ pub(super) fn make_view_scene(root: &Path) -> Result<(), Box<dyn std::error::Err
 mod tests {
     use super::*;
     #[test]
+    fn malha_da_dupla_nao_emite_triangulos_suspensos() {
+        use jogo_voxel::{block::BlockRegistry, meshing::{mesh_snapshot_sections, ChunkSnapshot},texture::TILE_WATER};
+        let base = fixture();
+        let plan = plan_pair(SEED, OWNER, base.clone(), VIEW_SOURCES).unwrap();
+        let mut cache=base.iter().map(|c|(c.pos,Arc::clone(c))).collect();
+        plan.apply(SEED,&mut cache).unwrap();
+        let chunks:Vec<_>=base.iter().map(|c|Arc::clone(&cache[&c.pos])).collect();
+        let mut world=loaded(SEED,&chunks,0);
+        let waters:HashSet<_>=plan.proof.writes.iter().map(|&(x,y,z,_,_)| IVec3::new(x,y,z)).collect();
+        let by_chunk:HashSet<_>=waters.iter().map(|p|ChunkPos::from_world(p.x,p.z)).collect();
+        let registry=BlockRegistry::new();
+        let mut tris=0;
+        let mut witnesses=HashMap::<IVec3,usize>::new();
+        let mut unsupported=Vec::new();
+        for pos in by_chunk {
+            let c=world.chunk(pos).unwrap();
+            let snap=ChunkSnapshot::capture_tinted_resident(c,
+                |p|world.get_block(p),|p|world.get_light(p),Some(SEED),|p|world.is_resident(p));
+            for m in mesh_snapshot_sections(&snap,&registry) {
+                for tri in m.transparent_indices.chunks_exact(3) {
+                    let [a,b,c]=[tri[0],tri[1],tri[2]].map(|i|&m.transparent_vertices[i as usize]);
+                    if (a.tile & 0xffff) != u32::from(TILE_WATER) {continue;}
+                    let as_v = |[x,y,z]: [f32; 3]| Vec3::new(x,y,z);
+                    let n=as_v(a.normal);
+                    let centroid=(as_v(a.position)+as_v(b.position)+as_v(c.position))*(1./3.);
+                    if !(12.0..20.).contains(&centroid.x) || !(16.0..39.).contains(&centroid.y) ||
+                       !(108.0..122.).contains(&centroid.z) {continue;}
+                    // Sonda geométrica: um ponto imediatamente atrás da
+                    // face precisa pertencer à água, não a ar ou rocha.
+                    let inner=(centroid-n*0.002).block_pos();
+                    if !is_water(world.get_block(inner)) {
+                        unsupported.push((centroid,n,inner,world.get_block(inner)));
+                    }
+                    if waters.contains(&inner) {
+                        let area = (as_v(b.position)-as_v(a.position))
+                            .cross(as_v(c.position)-as_v(a.position)).length();
+                        assert!(area > 1e-6, "triângulo degenerado em {inner:?}");
+                        *witnesses.entry(inner).or_default() += 1;
+                        tris+=1;
+                    }
+                }
+            }
+        }
+        assert_eq!(tris,270);
+        assert!(unsupported.is_empty(), "triângulos sem apoio: {unsupported:?}");
+        // Controle negativo: uma malha antiga, após remover uma célula
+        // que gerou faces, deve ser denunciada mesmo se o halo ficar.
+        let sample = witnesses.keys().min_by_key(|p|(p.x,p.y,p.z)).copied().unwrap();
+        world.set_block_quiet(sample,AIR);
+        let invalid = witnesses.iter().filter_map(|(p,n)|
+            (!is_water(world.get_block(*p))).then_some(*n)).sum::<usize>();
+        assert_eq!(invalid,witnesses[&sample]);
+        assert!(invalid > 0);
+        println!("SPRING_PAIR_MESH_OK seed={SEED} triangles={tris} unsupported=0 negative={invalid}");
+    }
+
+    #[test]
     fn par_cenario_tem_duas_vistas_e_salto_seco_apos_reabrir() {
         let root = std::env::temp_dir().join(format!("techcraft-nascentes-vistas-{}",std::process::id()));
         make_view_scene(&root).unwrap();

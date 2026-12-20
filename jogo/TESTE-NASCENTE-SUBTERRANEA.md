@@ -67,3 +67,12 @@ travessia e usa **Salvar e sair** na segunda vista. Depois de reabrir,
 compara posição e ângulo, todos os blocos carregados e a água derivada
 das duas fontes contra a geração limpa. Exige terreno intacto por mais
 1.200 ticks e confere que o save vizinho não foi modificado.
+
+A sonda de geometria lê as malhas transparentes geradas por seção com
+os vizinhos residentes, sem abrir janela. No recorte da dupla, cada
+triângulo de água deve apontar para água imediatamente atrás da face;
+os 270 triângulos associados à água nova também têm área não nula.
+Como controle, ao apagar uma célula sem atualizar a malha, duas partes triangulares
+antigas continuam apontando para ela e a sonda as denuncia. Isso não
+detecta artefatos de shader, transparência no quadro ou casos fora
+desse recorte.
