@@ -140,6 +140,8 @@ fn wait_for_seams(mut w:World, order:impl IntoIterator<Item=ChunkPos>, limit:usi
 #[derive(Debug, PartialEq, Eq)]
 enum SeamError {
     Plan(RegionError),
+    #[cfg(test)]
+    MissingOuter(ChunkPos),
     BudgetExhausted(usize),
     BorderDrift { base:usize, trial:usize },
 }
@@ -160,6 +162,29 @@ fn stage_regions(seed:u64, base:&HashMap<ChunkPos,Arc<Chunk>>, plans:&[&RegionPl
         }
     }
     Ok(candidate)
+}
+
+/// Uma região 5×5 fechada não prova a reação quando o terreno
+/// seguinte chega. Exigimos o anel real (7×7) inclusive diagonais
+/// e conservamos o veto absoluto antes de preparar qualquer mundo.
+#[cfg(test)]
+fn stage_surrounded_regions(
+    seed: u64,
+    base: &HashMap<ChunkPos, Arc<Chunk>>,
+    plans: &[&RegionPlan],
+) -> Result<HashMap<ChunkPos, Arc<Chunk>>, SeamError> {
+    for plan in plans {
+        let owner = plan.tile.owner();
+        for z in -3..=3 {
+            for x in -3..=3 {
+                let pos = owner.offset(x, z);
+                if !base.get(&pos).is_some_and(|c| c.pos == pos) {
+                    return Err(SeamError::MissingOuter(pos));
+                }
+            }
+        }
+    }
+    stage_regions(seed, base, plans)
 }
 
 /// Prova complementar com o formato real de save. Diferentemente
@@ -345,6 +370,91 @@ mod tests {
         assert!(accepted>=7 && two_regions>=1 && safe_regions==accepted && sources>safe_regions,
             "accepted={accepted}, pair={two_regions}, safe={safe_regions}, sources={sources}");
         println!("SPRING_REGION_BATCH_OK pairs={two_regions} regions={accepted} safe={safe_regions} safe_sources={sources} safe_writes={wet} intact_ring_chunks={border} serialized_bytes={serialized_bytes}");
+    }
+
+    fn verify_late_neighbors(seed: u64, tiles: [Tile; 2], after: &HashMap<ChunkPos, Arc<Chunk>>) {
+        let (mut inner, mut outer): (Vec<_>, Vec<_>) = after.values().partition(|c|
+            tiles.contains(&Tile::of(c.pos)));
+        assert_eq!((inner.len(), outer.len()), (50, 34));
+        inner.sort_unstable_by_key(|c| (c.pos.z, c.pos.x));
+        outer.sort_unstable_by_key(|c| (c.pos.z, c.pos.x));
+        for reverse in [false, true] {
+            if reverse { outer.reverse(); }
+            let world = World::spring_probe_from_chunks(seed, inner.iter().map(|c| reopened_chunk(c)).collect());
+            let (mut world, first) = wait_for_seams(world, inner.iter().map(|c| c.pos), STEPS, true);
+            assert!(first.settled && first.changes == 0);
+            let mut fluid = FluidSystem::new();
+            for batch in outer.chunks(5) {
+                world.insert_chunks_batch(batch.iter().map(|c| reopened_chunk(c)).collect());
+                for c in batch {
+                    fluid.notify_primed_chunk_border(&world, c.pos);
+                    fluid.notify_reopened_chunk_interior(&world, c.pos);
+                }
+                for _ in 0..5 {
+                    assert!(fluid.tick(&mut world, 0.05).is_empty(),
+                        "água mudou com chegada de vizinho: seed={seed}, inversa={reverse}");
+                }
+            }
+            for _ in 0..STEPS {
+                if fluid.spring_probe_quiescent() { break; }
+                assert!(fluid.tick(&mut world, 0.05).is_empty());
+            }
+            assert!(fluid.spring_probe_quiescent());
+            assert!(after.iter().all(|(p, c)| world.chunk(*p).unwrap().blocks() == c.blocks()));
+        }
+    }
+
+    #[test]
+    fn vizinhos_reais_em_volta_da_regiao_nao_acordam_as_nascentes() {
+        let mut total = [0; 4];
+        for (seed, x, z) in [(0,2,0),(5,2,0),(7,2,0),(23,0,1),(7,-2,-2),(23,-1,0)] {
+            let tiles = [Tile { x, z }, Tile { x: x + 1, z }];
+            let bases = tiles.map(|tile| tile_base(seed, tile));
+            let mut cache: HashMap<_,_> = bases.iter().flatten()
+                .map(|c| (c.pos, Arc::clone(c))).collect();
+            let plans: Vec<_> = tiles.into_iter().zip(bases).filter_map(|(tile, base)|
+                tile_plan(seed, tile, base).unwrap()).collect();
+            if plans.is_empty() { continue; }
+            let ordered: Vec<_> = plans.iter().collect();
+            for tile in tiles {
+                let owner = tile.owner();
+                for dz in -3..=3 {
+                    for dx in -3..=3 {
+                        let pos = owner.offset(dx, dz);
+                        cache.entry(pos).or_insert_with(|| Arc::new(generate_chunk(seed, pos)));
+                    }
+                }
+            }
+            assert_eq!(cache.len(), 84);
+            let uncut = cache.clone();
+            // Diagonal é tão necessária quanto as faces; a versão
+            // anterior conseguia provar o plano sem ter esse vizinho.
+            let corner = ordered[0].tile.owner().offset(-3, -3);
+            let chunk = cache.remove(&corner).unwrap();
+            assert!(matches!(stage_surrounded_regions(seed, &cache, &ordered),
+                Err(SeamError::MissingOuter(pos)) if pos == corner));
+            cache.insert(corner, chunk);
+            assert!(cache.iter().all(|(p, c)| Arc::ptr_eq(c, &uncut[p])));
+            let expanded = stage_surrounded_regions(seed, &cache, &ordered);
+            match expanded {
+                Ok(after) => {
+                    let outer_unchanged = cache.iter().filter(|(p, c)|
+                        tiles.iter().all(|tile| tile.owner().chebyshev(**p) >= 2)
+                            && Arc::ptr_eq(c, &after[p])).count();
+                    assert_eq!(outer_unchanged, 66);
+                    total[0] += 1;
+                    total[1] += plans.len();
+                    total[2] += outer_unchanged;
+                    total[3] += verify_serialized(seed, &after);
+                    verify_late_neighbors(seed, tiles, &after);
+                }
+                Err(e) => panic!("os vizinhos reais vetaram seed={seed}, tile=({x},{z}): {e:?}"),
+            }
+            assert!(cache.iter().all(|(p, c)| Arc::ptr_eq(c, &uncut[p])));
+        }
+        assert!(total[0] >= 4 && total[1] >= 7);
+        println!("SPRING_SURROUNDED_OK pairs={} regions={} intact_chunks={} saved_bytes={}",
+            total[0], total[1], total[2], total[3]);
     }
 
     #[test]
