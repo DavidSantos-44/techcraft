@@ -50,6 +50,14 @@ jobs:
           $status = $LASTEXITCODE
           $out | Write-Output
           if ($status -ne 0 -or $out -cnotcontains 'END_NATIVE_MENU_OK seed=81' -or $out -cnotcontains 'END_NATIVE_AQUIFER_OK' -or -not ($out -cmatch '^END_NATIVE_NEW_WORLD_OK seed=81 criacao_ms=') -or $out -cnotcontains 'END_NATIVE_REWARD_OK inventario=1 moldura=vazia') { throw 'Fluxo do App não comprovado.' }
+      - name: Abrir mundo com plano do End preparado fora do desenho
+        shell: pwsh
+        run: |
+          $env:TECHCRAFT_TEST_END_FIXTURE = Join-Path $env:RUNNER_TEMP 'navio-integrado-sintetico.jar'
+          $out = @(cargo +stable test --locked --manifest-path jogo/Cargo.toml --features render,audio,qa-end-native,experimental-end-new-world --lib end_worker_creates_a_native_save_from_the_loading_screen -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'END_ASYNC_MENU_OK seed=81') { throw 'Fluxo do worker do End não comprovado.' }
   previa:
     needs: integrado
     if: github.ref == 'refs/heads/dot/qa-geral-nascentes' && contains(github.event.head_commit.message, '[previa-geral]')

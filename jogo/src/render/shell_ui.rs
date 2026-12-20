@@ -11,7 +11,9 @@
 //! de chunks normal, sem cena extra.
 
 use super::*;
+use crate::end_city_scene::ship_progression::VerifiedShipPlan;
 use crate::hud::HudVertex;
+use std::{path::PathBuf, sync::mpsc::{self, Receiver, TryRecvError}};
 use crate::shell::{
     build_create_screen, build_death_screen, build_loading_screen, build_menu_screen,
     build_settings_screen, build_title_screen, build_worlds_screen, confirm_delete_buttons,
@@ -49,6 +51,13 @@ pub(super) enum ShellScreen {
 pub(super) enum PendingAction {
     Open(WorldEntry),
     Create { name: String, seed: u64, mode: GameMode },
+    CreateShip {
+        name: String,
+        seed: u64,
+        mode: GameMode,
+        result: Receiver<Option<VerifiedShipPlan>>,
+        worlds: PathBuf,
+    },
     /// Troca de dimensão já feita: só mostra o carregamento e volta.
     Dimension,
 }
@@ -72,6 +81,28 @@ pub(super) fn native_city_qa_scope(worlds: &Path, root: &Path) -> bool {
     let Ok(root) = root.canonicalize() else { return false; };
     if root.file_name().and_then(|name| name.to_str()) != Some(NATIVE_CITY_QA_DIR) { return false; }
     worlds.canonicalize().is_ok_and(|path| path == root.join(WORLDS_DIR))
+}
+
+fn end_ship_jar<'a>(
+    worlds: &Path, qa_root: Option<&Path>, jar: Option<&'a Path>, experimental: bool,
+) -> Option<&'a Path> {
+    let allowed = qa_root.map_or(experimental, |root| native_city_qa_scope(worlds, root));
+    jar.filter(|jar| allowed && jar.is_absolute())
+}
+
+fn prepare_end_ship(seed: u64, jar: &Path) -> Option<VerifiedShipPlan> {
+    crate::end_city::load_baked_catalog(jar)
+        .and_then(|catalog| crate::end_city_scene::ship_progression::verify_new_world_ship(seed, &catalog))
+        .inspect_err(|e| eprintln!("End nativo: mantendo a recompensa legada ({e})"))
+        .ok()
+}
+
+fn start_end_ship_worker(seed: u64, jar: PathBuf) -> std::io::Result<Receiver<Option<VerifiedShipPlan>>> {
+    let (send, recv) = mpsc::channel();
+    std::thread::Builder::new().name("techcraft-end-plan".into()).spawn(move || {
+        let _ = send.send(prepare_end_ship(seed, &jar));
+    })?;
+    Ok(recv)
 }
 
 impl App {
@@ -513,44 +544,78 @@ impl App {
                 let local_jar = std::env::var_os("TECHCRAFT_JAVA_REF");
                 let experimental_new_world = cfg!(feature = "experimental-end-new-world")
                     && std::env::var(EXPERIMENTAL_SHIP_ENV).as_deref() == Ok("1");
-                let result = self.create_world_from_menu(Path::new(WORLDS_DIR), &name, seed, mode,
-                    qa_root.as_deref().map(Path::new), local_jar.as_deref().map(Path::new),
-                    experimental_new_world);
-                match result {
-                    Ok(true) => {}
-                    Ok(false) => return, // save já exibiu o erro
-                    Err(e) => {
-                        self.show_error("NÃO DEU PARA CRIAR O MUNDO", e, ShellScreen::Create);
-                        return;
+                let worlds = Path::new(WORLDS_DIR);
+                if let Some(jar) = end_ship_jar(
+                    worlds, qa_root.as_deref().map(Path::new),
+                    local_jar.as_deref().map(Path::new), experimental_new_world,
+                ) {
+                    match start_end_ship_worker(seed, jar.to_owned()) {
+                        Ok(result) => {
+                            self.loading = Some(LoadingState {
+                                pending: PendingAction::CreateShip { name, seed, mode, result, worlds: worlds.to_owned() },
+                                ..loading
+                            });
+                            return;
+                        }
+                        Err(err) => eprintln!("End nativo: mantendo a recompensa legada ({err})"),
                     }
                 }
-                self.refresh_worlds();
-                self.goto(ShellScreen::Playing);
-                self.set_grab(true);
-                println!("Mundo criado: seed {seed}, modo {}", mode.name());
+                self.publish_world_creation(worlds, &name, seed, mode, None);
+            }
+            PendingAction::CreateShip { name, seed, mode, result, worlds } => {
+                match result.try_recv() {
+                    Ok(proof) => self.publish_world_creation(&worlds, &name, seed, mode, proof),
+                    Err(TryRecvError::Empty) => {
+                        self.loading = Some(LoadingState {
+                            pending: PendingAction::CreateShip { name, seed, mode, result, worlds },
+                            ..loading
+                        });
+                    }
+                    Err(TryRecvError::Disconnected) => {
+                        eprintln!("End nativo: mantendo a recompensa legada (worker encerrado)");
+                        self.publish_world_creation(&worlds, &name, seed, mode, None);
+                    }
+                }
             }
         }
     }
 
+    fn publish_world_creation(
+        &mut self, worlds: &Path, name: &str, seed: u64, mode: GameMode,
+        proof: Option<VerifiedShipPlan>,
+    ) {
+        match self.create_world_with_proof(worlds, name, seed, mode, proof) {
+            Ok(true) => {}
+            Ok(false) => return, // save já exibiu o erro
+            Err(e) => {
+                self.show_error("NÃO DEU PARA CRIAR O MUNDO", e, ShellScreen::Create);
+                return;
+            }
+        }
+        self.refresh_worlds();
+        self.goto(ShellScreen::Playing);
+        self.set_grab(true);
+        println!("Mundo criado: seed {seed}, modo {}", mode.name());
+    }
+
+    #[cfg(test)]
     pub(super) fn create_world_from_menu(
         &mut self, worlds: &Path, name: &str, seed: u64, mode: GameMode,
         qa_root: Option<&Path>, local_jar: Option<&Path>, experimental_new_world: bool,
+    ) -> Result<bool, String> {
+        let proof = end_ship_jar(worlds, qa_root, local_jar, experimental_new_world)
+            .and_then(|jar| prepare_end_ship(seed, jar));
+        self.create_world_with_proof(worlds, name, seed, mode, proof)
+    }
+
+    fn create_world_with_proof(
+        &mut self, worlds: &Path, name: &str, seed: u64, mode: GameMode,
+        proof: Option<VerifiedShipPlan>,
     ) -> Result<bool, String> {
         let spawn = crate::generation::find_dry_spawn(seed)
             .ok_or("SEM PONTO SEGURO NESTA SEED. TENTE OUTRA SEED.")?;
         let entry = crate::shell::create_world_entry(worlds, name, seed, mode.name())
             .map_err(|e| format!("ERRO DE ARQUIVO: {e}"))?;
-        // QA nunca "vaza" para outro diretório, mesmo se ambos os
-        // seletores estiverem presentes. Sem intenção experimental,
-        // um JAR válido sozinho não ativa um plano de mundo novo.
-        let allowed = qa_root.map_or(experimental_new_world, |root| native_city_qa_scope(worlds, root));
-        let proof = local_jar.filter(|jar| allowed && jar.is_absolute())
-            .and_then(|jar| {
-                crate::end_city::load_baked_catalog(jar)
-                    .and_then(|catalog| crate::end_city_scene::ship_progression::verify_new_world_ship(seed, &catalog))
-                    .inspect_err(|e| eprintln!("End nativo: mantendo a recompensa legada ({e})"))
-                    .ok()
-            });
         self.new_game(seed, mode, spawn);
         self.current_world = Some(entry);
         Ok(self.save_game_with_new_city(proof))
@@ -1204,6 +1269,71 @@ impl App {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests_end_creation_worker {
+    use super::*;
+
+    struct Scratch(PathBuf);
+    impl Scratch {
+        fn new() -> Self {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
+            Self(std::env::temp_dir().join(format!("tc-end-worker-{}-{}", std::process::id(), now.as_nanos())))
+        }
+    }
+    impl Drop for Scratch {
+        fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
+    }
+
+    fn start_waiting(app: &mut App, worlds: &Path, result: Receiver<Option<VerifiedShipPlan>>) {
+        app.start_loading("Criando teste", PendingAction::CreateShip {
+            name: "Teste End".into(), seed: 81, mode: GameMode::Survival,
+            worlds: worlds.to_owned(), result,
+        });
+    }
+
+    #[test]
+    fn end_worker_pending_keeps_render_pump_open_then_disconnect_falls_back_once() {
+        let dir = Scratch::new();
+        let worlds = dir.0.join("mundos");
+        let (producer, result) = mpsc::channel();
+        let mut app = App::build(AudioEngine::silent_for_test);
+        start_waiting(&mut app, &worlds, result);
+        for _ in 0..32 { app.shell_after_draw(); }
+        assert_eq!(app.screen, ShellScreen::Loading);
+        assert!(app.loading.is_some() && app.current_world.is_none() && !worlds.exists());
+        drop(producer);
+        for _ in 0..8 { app.shell_after_draw(); }
+        assert_eq!(app.screen, ShellScreen::Playing);
+        assert!(app.loading.is_none() && app.city_profile.is_none());
+        assert_eq!(list_worlds(&worlds).len(), 1);
+        assert!(app.current_world.as_ref().unwrap().save_path.is_file());
+    }
+
+    #[test]
+    #[ignore = "precisa de TECHCRAFT_TEST_END_FIXTURE sintética"]
+    fn end_worker_creates_a_native_save_from_the_loading_screen() {
+        let jar = PathBuf::from(std::env::var_os("TECHCRAFT_TEST_END_FIXTURE").unwrap());
+        let dir = Scratch::new();
+        let worlds = dir.0.join("mundos");
+        let jar = end_ship_jar(&worlds, None, Some(&jar), true).unwrap();
+        let result = start_end_ship_worker(81, jar.to_owned()).unwrap();
+        let mut app = App::build(AudioEngine::silent_for_test);
+        start_waiting(&mut app, &worlds, result);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while app.screen == ShellScreen::Loading && std::time::Instant::now() < until {
+            app.shell_after_draw();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert_eq!(app.screen, ShellScreen::Playing, "{}", app.error_message);
+        let entry = app.current_world.as_ref().unwrap();
+        let (profile, loaded) = crate::save::end_city_profile::CityProfile::open_native(&entry.dir).unwrap();
+        assert!(profile.plan().ship_rewards_only());
+        assert_eq!(loaded.player.unwrap().survival.mode, GameMode::Survival);
+        assert_eq!(list_worlds(&worlds).len(), 1);
+        println!("END_ASYNC_MENU_OK seed=81");
     }
 }
 
