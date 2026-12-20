@@ -15,6 +15,9 @@ use jogo_voxel::{
 };
 use std::{borrow::Borrow, collections::{HashMap,HashSet},path::Path,sync::Arc};
 
+#[path = "nascente/amostragem.rs"]
+mod amostragem;
+
 const UP: IVec3 = IVec3::new(0, 1, 0);
 const DOWN: IVec3 = IVec3::new(0, -1, 0);
 const SIDES: [IVec3; 4] = [IVec3::new(1, 0, 0), IVec3::new(-1, 0, 0),
@@ -72,17 +75,21 @@ fn volumes_from(get: impl Fn(IVec3)->Option<BlockId> + Copy, seed:u64, center:Ch
             let max_y = (terrain_height(seed,x,z)-12).min(60);
             for y in 17..max_y {
                 let p=IVec3::new(x,y,z);
-                if !matches!(get(p), Some(STONE | DEEPSLATE)) { continue; } // boca de parede submersa não é nascente
-                let Some(outlet)=mouth_from(get,p) else { continue; };
-                let drop=(1..=10).take_while(|d| get(IVec3::new(outlet.x,y-d,outlet.z))==Some(AIR)).count() as i32;
-                if drop >= 2 {
-                    options.push(Mouth {origin:p,outlet,clear_drop:drop});
-                }
+                if let Some(site)=candidate(get,p) { options.push(site); }
             }
         }
     }
     options.sort_by_key(|m| (-m.clear_drop,m.origin.y,m.origin.x,m.origin.z));
     options
+}
+
+fn candidate(get:impl Fn(IVec3)->Option<BlockId> + Copy,p:IVec3)->Option<Mouth> {
+    // Boca de parede submersa ou escavada no solo não é candidata.
+    if !matches!(get(p),Some(STONE | DEEPSLATE)) { return None; }
+    let outlet=mouth_from(get,p)?;
+    let clear_drop=(1..=10).take_while(|d|
+        get(IVec3::new(outlet.x,p.y-d,outlet.z))==Some(AIR)).count() as i32;
+    (clear_drop>=2).then_some(Mouth {origin:p,outlet,clear_drop})
 }
 
 fn loaded(seed: u64, chunks: &[impl Borrow<Chunk>], order: usize) -> World {
@@ -240,31 +247,9 @@ fn plan_on_worker(seed: u64, owner: ChunkPos, mut chunks: Vec<Arc<Chunk>>)
     std::thread::spawn(move || {
         let owned=halo_mouths(&chunks,seed,owner);
         if owned.is_empty() { return None; }
-        let original=|p|halo_block(&chunks,owner,p);
         for (index,site) in owned.into_iter().take(MAX_PROBES_PER_JOB).enumerate() {
-            let (result,obs,ticks)=settle_from(seed,&chunks,original,site,0,true);
-            if obs.spilled || ticks==STEPS || obs.falling<2 || obs.wet.len()>WET_BUDGET { continue; }
-            // A faixa externa fica intacta como margem da prova. Não
-            // se corta um caminho para fazê-lo caber no recorte.
-            let mut writes=vec![(site.origin.x,site.origin.y,site.origin.z,
-                original(site.origin).expect("boca dentro do halo validado"),WATER)];
-            writes.extend(obs.wet.iter().map(|&(x,y,z,id)|(x,y,z,AIR,BlockId(id))));
-            if writes.iter().any(|&(x,y,z,_,_)|
-                owner.chebyshev(ChunkPos::from_world(x,z))>=2 || y>=terrain_height(seed,x,z)-12) {
-                continue;
-            }
-
-            // Confere o recorte inteiro, não só o que o solver reportou.
-            // Qualquer outra diferença, inclusive em rios/lagos, veta a proposta.
-            let mut diff=0;
-            for c in &chunks {
-                let after=result.chunk(c.pos).unwrap();
-                diff+=c.blocks().iter().zip(after.blocks()).filter(|(a,b)|a!=b).count();
-            }
-            if diff!=writes.len() || writes.iter().any(|&(x,y,z,_,after)|
-                result.get_block(IVec3::new(x,y,z))!=after) { continue; }
-            writes.sort_unstable_by_key(|&(x,y,z,_,_)|(x,y,z));
-            let mut changed_chunks:Vec<_>=writes.iter().map(|&(x,_,z,_,_)|
+            let Ok((proof,result))=evaluate_site(seed,owner,&chunks,site,0,index+1) else { continue; };
+            let mut changed_chunks:Vec<_>=proof.writes.iter().map(|&(x,_,z,_,_)|
                 ChunkPos::from_world(x,z)).collect();
             changed_chunks.sort_unstable();
             changed_chunks.dedup();
@@ -273,11 +258,42 @@ fn plan_on_worker(seed: u64, owner: ChunkPos, mut chunks: Vec<Arc<Chunk>>)
             let ready=changed_chunks.into_iter().map(|pos|
                 (pos,Arc::new(result.chunk(pos).unwrap().clone()))).collect();
             return Some(SpringPlan {
-                seed,base:chunks,proof:SpringProof {site,writes,ticks,checked:index+1},ready
+                seed,base:chunks,proof,ready
             });
         }
         None
     }).join().map_err(|_| ProofError::WorkerPanicked)
+}
+
+
+#[derive(Debug, PartialEq, Eq)]
+enum SiteVeto { Spread, Pending, NoFall, WetBudget, OutsideMargin, UnexpectedWrite }
+
+fn evaluate_site(seed:u64,owner:ChunkPos,chunks:&[Arc<Chunk>],site:Mouth,order:usize,checked:usize)
+    -> Result<(SpringProof,World),SiteVeto>
+{
+    let original=|p|halo_block(chunks,owner,p);
+    let (result,obs,ticks)=settle_from(seed,chunks,original,site,order,true);
+    if obs.spilled { return Err(SiteVeto::Spread); }
+    if ticks==STEPS { return Err(SiteVeto::Pending); }
+    if obs.falling<2 { return Err(SiteVeto::NoFall); }
+    if obs.wet.len()>WET_BUDGET { return Err(SiteVeto::WetBudget); }
+    let mut writes=vec![(site.origin.x,site.origin.y,site.origin.z,
+        original(site.origin).expect("boca dentro do halo validado"),WATER)];
+    writes.extend(obs.wet.iter().map(|&(x,y,z,id)|(x,y,z,AIR,BlockId(id))));
+    // A faixa externa fica intacta. Nenhum fluxo é cortado para caber.
+    if writes.iter().any(|&(x,y,z,_,_)|
+        owner.chebyshev(ChunkPos::from_world(x,z))>=2 || y>=terrain_height(seed,x,z)-12) {
+        return Err(SiteVeto::OutsideMargin);
+    }
+    let mut diff=0;
+    for c in chunks {
+        diff+=c.blocks().iter().zip(result.chunk(c.pos).unwrap().blocks()).filter(|(a,b)|a!=b).count();
+    }
+    if diff!=writes.len() || writes.iter().any(|&(x,y,z,_,after)|
+        result.get_block(IVec3::new(x,y,z))!=after) { return Err(SiteVeto::UnexpectedWrite); }
+    writes.sort_unstable_by_key(|&(x,y,z,_,_)|(x,y,z));
+    Ok((SpringProof {site,writes,ticks,checked},result))
 }
 
 fn scan(seed:u64)->Option<(ChunkPos,Mouth,Observation)> {
@@ -424,6 +440,11 @@ fn make_scene_staged(root:&Path) -> Result<(),Box<dyn std::error::Error>> {
 fn main() -> Result<(),Box<dyn std::error::Error>> {
     let mut args=std::env::args_os().skip(1);
     if let Some(command)=args.next() {
+        if command=="--sample-qa" {
+            if args.next().is_some() { return Err("argumentos a mais".into()); }
+            amostragem::audit();
+            return Ok(());
+        }
         if command=="--apply-qa" {
             if args.next().is_some() { return Err("argumentos a mais".into()); }
             let seed=7;
@@ -449,7 +470,7 @@ fn main() -> Result<(),Box<dyn std::error::Error>> {
             return Ok(());
         }
         if command!="--world" && command!="--world-staged" {
-            return Err("use --world <pasta nova>, --world-staged <pasta nova>, --worker, --apply-qa ou nenhum argumento".into());
+            return Err("use --world <pasta nova>, --world-staged <pasta nova>, --worker, --apply-qa, --sample-qa ou nenhum argumento".into());
         }
         let path=args.next().ok_or("informe a pasta nova")?;
         if args.next().is_some() { return Err("argumentos a mais".into()); }
