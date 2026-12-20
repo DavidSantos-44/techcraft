@@ -1,14 +1,19 @@
 //! Sonda de QA: uma nascente da parede não é uma fonte de aquífero
 //! acordada pelo streaming. Nenhum gerador ou save normal chama esta sonda.
 use jogo_voxel::{
-    block::{is_fluid, is_water, BlockId, AIR, DEEPSLATE, DIRT, SNOW_BLOCK, STONE, WATER},
+    block::{is_fluid, is_water, BlockId, AIR, DEEPSLATE, DIRT, GLOWSTONE, SNOW_BLOCK, STONE, WATER},
     chunk::{Chunk, ChunkPos},
     fluid::{water_flow_direction, FluidSystem},
     generation::{generate_chunk, terrain_height},
-    math::IVec3,
+    math::{IVec3, Vec3},
+    physics::Player,
+    raycast::raycast_solid,
+    save::{load_game, save_game, PlayerSave},
+    shell::create_world_entry,
+    survival::{GameMode, SurvivalState},
     world::World,
 };
-use std::collections::HashSet;
+use std::{collections::{HashMap,HashSet},path::Path};
 
 const UP: IVec3 = IVec3::new(0, 1, 0);
 const DOWN: IVec3 = IVec3::new(0, -1, 0);
@@ -91,6 +96,10 @@ struct Observation {
 }
 
 fn measure(seed: u64, chunks: &[Chunk], initial: &World, site: Mouth, order: usize) -> Observation {
+    settle(seed,chunks,initial,site,order).1
+}
+
+fn settle(seed: u64, chunks: &[Chunk], initial: &World, site: Mouth, order: usize) -> (World,Observation) {
     let mut w=loaded(seed,chunks,order);
     let mut fluid=FluidSystem::new();
     let mut order_of_notices: Vec<_> = chunks.iter().map(|c| c.pos).collect();
@@ -126,7 +135,7 @@ fn measure(seed: u64, chunks: &[Chunk], initial: &World, site: Mouth, order: usi
     let max_reach=flowing.iter().map(|p| (p.x-site.origin.x).abs()+(p.z-site.origin.z).abs()).max().unwrap_or(0);
     let mut wet:Vec<_>=flowing.iter().map(|p|(p.x,p.y,p.z,w.get_block(*p).0)).collect();
     wet.sort_unstable();
-    Observation { wet, falling, max_reach, spilled: escaped || affected.len()>WET_BUDGET*2 }
+    (w, Observation { wet, falling, max_reach, spilled: escaped || affected.len()>WET_BUDGET*2 })
 }
 
 fn chunks_at(seed: u64, center: ChunkPos) -> Vec<Chunk> {
@@ -150,7 +159,106 @@ fn scan(seed:u64)->Option<(ChunkPos,Mouth,Observation)> {
     None
 }
 
-fn main() {
+#[derive(Clone, Copy)]
+struct View { floor:IVec3, feet:Vec3, target:Vec3, yaw:f32, pitch:f32, clear:usize }
+
+fn center(p: IVec3) -> Vec3 {
+    Vec3::new(p.x as f32 + 0.5,p.y as f32 + 0.5,p.z as f32 + 0.5)
+}
+
+fn spring_view(w:&World, mouth:Mouth, observed:&Observation) -> Option<View> {
+    let falls:Vec<_>=observed.wet.iter().filter_map(|&(x,y,z,_)| {
+        let p=IVec3::new(x,y,z);
+        (water_flow_direction(w,p).y < -1e-6).then(||center(p))
+    }).collect();
+    let mut best:Option<View>=None;
+    for dy in -13..=2 { for dz in -9..=9 { for dx in -9..=9 {
+        let p=mouth.outlet+IVec3::new(dx,dy,dz);
+        if !w.is_resident(p) || w.get_block(p)!=AIR || w.get_block(p+UP)!=AIR
+            || !matches!(w.get_block(p+DOWN),STONE | DEEPSLATE) { continue; }
+        let feet=center(p)-Vec3::new(0.,0.5,0.);
+        let eye=Player::new(feet).eye();
+        let visible:Vec<_>=falls.iter().filter(|&&point| {
+            let v=point-eye;
+            (2.5..=10.).contains(&v.length()) && raycast_solid(w,eye,v.normalized(),v.length()).is_none()
+        }).collect();
+        if visible.len()<3 || best.is_some_and(|v|v.clear>=visible.len()) { continue; }
+        let bottom=visible.iter().min_by(|a,b|a.y.total_cmp(&b.y)).unwrap();
+        let top=visible.iter().max_by(|a,b|a.y.total_cmp(&b.y)).unwrap();
+        if top.y-bottom.y<2. { continue; }
+        let target=(**bottom+**top)*0.5;
+        let v=target-eye;
+        if raycast_solid(w,eye,v.normalized(),v.length()).is_some() { continue; }
+        best=Some(View {floor:p+DOWN,feet,target,yaw:(-v.x).atan2(-v.z),pitch:v.y.atan2(v.x.hypot(v.z)),clear:visible.len()});
+    }}}
+    best
+}
+
+fn water_slice(w:&World, mouth:Mouth) -> Vec<BlockId> {
+    let p=mouth.origin;
+    (p.y-16..=p.y+3).flat_map(|y|
+        (p.z-12..=p.z+12).flat_map(move |z|
+            (p.x-12..=p.x+12).map(move |x|w.get_block(IVec3::new(x,y,z)))
+        )
+    ).collect()
+}
+
+fn make_scene(root:&Path) -> Result<(),Box<dyn std::error::Error>> {
+    if root.exists() { return Err("a bancada precisa de uma pasta nova".into()); }
+    for (seed,c,p) in [
+        (7,ChunkPos::new(10,3),IVec3::new(161,29,70)),
+        (5,ChunkPos::new(16,5),IVec3::new(253,30,72)),
+    ] {
+        let chunks=chunks_at(seed,c);
+        let initial=loaded(seed,&chunks,0);
+        let site=volumes(&initial,seed,c).into_iter().find(|candidate|candidate.origin==p).unwrap();
+        let (mut world,observed)=settle(seed,&chunks,&initial,site,0);
+        if observed.spilled || observed.falling<2 || observed.wet.len()>WET_BUDGET { continue; }
+        let Some(view)=spring_view(&world,site,&observed) else { continue; };
+        // Uma luz de QA no piso seco, sem cavar, fechar ou adicionar água.
+        world.set_block_quiet(view.floor,GLOWSTONE);
+        world.relight_area(ChunkPos::from_world(view.floor.x,view.floor.z));
+        let before=water_slice(&world,site);
+        std::fs::create_dir(root)?;
+        let entry=create_world_entry(&root.join("mundos"),"QA Nascente Subterranea",seed,GameMode::Creative.name())?;
+        let mut survival=SurvivalState::new();
+        survival.mode=GameMode::Creative;
+        let player=PlayerSave::new(view.feet,view.yaw,view.pitch,view.feet,survival);
+        save_game(&world,&player,&HashMap::new(),&entry.save_path)?;
+        let saved=load_game(&entry.save_path)?;
+        assert_eq!(saved.player,Some(player));
+        let mut reopened=saved.world;
+        let edited=reopened.chunk_count();
+        assert!((1..=9).contains(&edited));
+        for chunk in chunks {
+            if !reopened.contains_chunk(chunk.pos) { reopened.insert_generated_chunk(chunk); }
+        }
+        assert_eq!(before,water_slice(&reopened,site));
+        let opened=reopened.chunk_positions();
+        let mut fluids=FluidSystem::new();
+        for pos in opened {
+            fluids.notify_primed_chunk_border(&reopened,pos);
+            fluids.notify_reopened_chunk_interior(&reopened,pos);
+        }
+        for _ in 0..STEPS { fluids.tick(&mut reopened,0.05); }
+        assert_eq!(before,water_slice(&reopened,site),"reabrir não pode expandir ou parar a nascente");
+        let eye=Player::new(view.feet).eye();
+        assert!(raycast_solid(&reopened,eye,(view.target-eye).normalized(),(view.target-eye).length()).is_none());
+        println!("SPRING_SCENE_OK seed={seed} camera={:?} source={:?} visible={} wet={} chunks={edited} ticks={STEPS}",
+            view.feet,p,view.clear,observed.wet.len());
+        return Ok(());
+    }
+    Err("nenhuma câmera seca vê a queda natural da bancada".into())
+}
+
+fn main() -> Result<(),Box<dyn std::error::Error>> {
+    let mut args=std::env::args_os().skip(1);
+    if let Some(command)=args.next() {
+        if command!="--world" { return Err("use --world <pasta nova> ou nenhum argumento".into()); }
+        let path=args.next().ok_or("informe a pasta nova")?;
+        if args.next().is_some() { return Err("argumentos a mais".into()); }
+        return make_scene(Path::new(&path));
+    }
     for seed in [0,5,7] {
         match scan(seed) {
             Some((c,m,o)) => println!("SPRING_QA seed={seed} chunk={c:?} origin={:?} outlet={:?} fall={} new_water={} reach={} steps={STEPS}",
@@ -158,11 +266,20 @@ fn main() {
             None => println!("SPRING_QA seed={seed} no_bounded_outlet_in_sample"),
         }
     }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn nascente_em_cena_reabre_sem_regar_a_caverna() {
+        let out=std::env::temp_dir().join(format!("techcraft-nascente-cena-{}",std::process::id()));
+        make_scene(&out).unwrap();
+        assert!(make_scene(&out).is_err());
+        std::fs::remove_dir_all(out).unwrap();
+    }
+
     #[test]
     fn tres_nascentes_contidas_caem_sem_alterar_lago_ou_depender_da_ordem() {
         let cases = [

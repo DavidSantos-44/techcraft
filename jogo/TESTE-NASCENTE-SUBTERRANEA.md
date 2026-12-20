@@ -4,4 +4,6 @@ A parede de um aquífero preexistente e uma nascente em rocha são casos diferen
 
 `cargo run --release --example dot_sonda_nascente_subterranea` procura bocas em cavernas geradas e executa o solver existente por 1.200 ticks. A sonda exclui candidatas que alcançam o limite da amostra, modificam fluidos preexistentes ou sobem além da boca. O teto de 96 novos blocos é um filtro da bancada, não um recorte artificial do fluxo. O jogo normal, a cachoeira aprovada e o gerador de rios continuam intactos.
 
-`cargo test --release --example dot_sonda_nascente_subterranea` verifica a forma e compara os mesmos voxels e níveis de três cavernas em três ordens de inserção/notificação. Não embute dados do Minecraft, não empacota prévia e não grava mundos.
+`cargo test --release --example dot_sonda_nascente_subterranea` verifica a forma e compara os mesmos voxels e níveis de três cavernas em três ordens de inserção/notificação. Não embute dados do Minecraft, não empacota prévia nem abre mundos pessoais.
+
+`cargo run --release --example dot_sonda_nascente_subterranea -- --world PASTA-NOVA` prepara opcionalmente um mundo descartável em Criativo, com câmera no chão seco e uma luz de QA. Salva só as mudanças da nascente e a luz. A mesma rotina recarrega os chunks originais e verifica a queda após mais 1.200 ticks. O pacote Geral 6 não inclui esta sonda.
