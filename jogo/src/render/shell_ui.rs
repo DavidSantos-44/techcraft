@@ -1270,12 +1270,17 @@ mod tests_nascente_menu {
         assert!(with_fall_in_view(&app,&initial)>=3);
         let save_path=app.current_world.as_ref().unwrap().save_path.clone();
         let old_bytes=std::fs::read(&save_path).unwrap();
+        // Uma leve virada confirma que o botão gravou, mesmo quando
+        // o mundo já estava estável e os blocos são idênticos.
+        app.player.yaw += 0.025;
+        let saved_yaw=app.player.yaw;
         app.goto(ShellScreen::Paused);
         assert!(!app.activate(ButtonId::SaveAndTitle));
         assert_eq!(app.screen,ShellScreen::Title,"{}",app.error_title);
         let saved=std::fs::read(&save_path).unwrap();
-        assert_ne!(saved,old_bytes,"o teste deve atravessar o escritor real do menu");
+        assert!(saved!=old_bytes,"o teste deve atravessar o escritor real do menu");
         open_from_list(&mut app,&root);
+        assert_eq!(app.player.yaw,saved_yaw);
         assert_eq!(water_window(&app),initial);
         for _ in 0..1200 { app.fluids.tick(&mut app.world,0.05); }
         assert_eq!(water_window(&app),initial);
