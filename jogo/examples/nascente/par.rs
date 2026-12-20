@@ -409,6 +409,121 @@ mod tests {
     }
 
     #[test]
+    fn dupla_drena_com_balde_sem_alterar_o_aquifero() {
+        use jogo_voxel::{
+            bucket::{use_selected, BucketAction},
+            item::{Inventory, ItemRegistry, ItemStack, ITEM_BUCKET, ITEM_WATER_BUCKET},
+        };
+        let base = fixture();
+        let registry = ItemRegistry::new();
+        let dir = std::env::temp_dir().join(format!("techcraft-spring-bucket-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("descartavel.dvxl");
+        for sources in [SOURCES, VIEW_SOURCES] {
+            let plan = plan_pair(SEED, OWNER, base.clone(), sources).unwrap();
+            let mut cache: HashMap<_,_> = base.iter().map(|c| (c.pos, Arc::clone(c))).collect();
+            plan.apply(SEED, &mut cache).unwrap();
+            let prepared: Vec<_> = base.iter().map(|c| Arc::clone(&cache[&c.pos])).collect();
+            let mut baseline = HashMap::new();
+            for reopen in [false, true] {
+                for order in [sources, [sources[1], sources[0]]] {
+                    let mut world = loaded(SEED, &prepared, 0);
+                    let mut fluid = FluidSystem::new();
+                    for c in &prepared {
+                        fluid.notify_primed_chunk_border(&world, c.pos);
+                        fluid.notify_reopened_chunk_interior(&world, c.pos);
+                    }
+                    let mut inventory = Inventory::new();
+                    let [first, last] = order;
+                    let mut once_wet = 0;
+                    let mut ticks = [0, 0];
+                    for (i, pos) in order.into_iter().enumerate() {
+                        inventory.selected = i;
+                        inventory.slots[i] = Some(ItemStack::new(&registry, ITEM_BUCKET, 1));
+                        let result = use_selected(&mut world, &mut inventory, &registry,
+                            GameMode::Survival, BucketAction::Collect(pos)).expect("fonte alcançável");
+                        assert_eq!(result.changed, Some(pos));
+                        assert_eq!(result.overflow, None);
+                        assert_eq!(world.get_block(pos), AIR);
+                        fluid.notify(pos);
+                        let mut last_change = 0;
+                        let mut reopen_changed = false;
+                        for tick in 1..=STEPS {
+                            if reopen && tick == 21 {
+                                assert!(fluid.pending() > 0, "precisa salvar enquanto a coluna ainda escoa");
+                                let mut state = SurvivalState::new();
+                                state.inventory = inventory.clone();
+                                let player = PlayerSave::new(Vec3::new(17.5, 38., 115.5), 0., 0., Vec3::new(17.5, 38., 115.5), state);
+                                save_game(&world, &player, &HashMap::new(), &path).unwrap();
+                                let restored = load_game(&path).unwrap();
+                                let player = restored.player.unwrap();
+                                assert!(player.survival.inventory.slots == inventory.slots);
+                                inventory = player.survival.inventory;
+                                world = restored.world;
+                                let missing: Vec<_> = base.iter().filter(|chunk| world.chunk(chunk.pos).is_none())
+                                    .map(|chunk| chunk.as_ref().clone()).collect();
+                                world.insert_chunks_batch(missing);
+                                fluid = FluidSystem::new();
+                                for chunk in &base {
+                                    fluid.notify_primed_chunk_border(&world, chunk.pos);
+                                    fluid.notify_reopened_chunk_interior(&world, chunk.pos);
+                                }
+                                reopen_changed = true;
+                            }
+                            let changed = fluid.tick(&mut world, 0.05);
+                            if !changed.is_empty() { last_change = tick; }
+                            for changed in changed {
+                                let before = halo_block(&base, OWNER, changed).expect("fora do halo");
+                                assert!(before == AIR || sources.contains(&changed),
+                                    "balde mudou o aquífero ou rocha em {changed:?}");
+                                if is_water(world.get_block(changed)) {
+                                    assert!(halo_block(&prepared, OWNER, changed).is_some_and(is_water),
+                                        "retirar fonte molhou uma zona que antes era seca em {changed:?}");
+                                }
+                            }
+                        }
+                        assert_eq!(reopen_changed, reopen);
+                        assert_eq!(world.get_block(first), AIR);
+                        assert_eq!(world.get_block(last), if i == 0 { WATER } else { AIR });
+                        if i == 0 {
+                            once_wet = prepared.iter().map(|chunk| {
+                                let initial = base.iter().find(|original| original.pos == chunk.pos).unwrap();
+                                initial.blocks().iter().zip(world.chunk(chunk.pos).unwrap().blocks())
+                                    .filter(|(a,b)| **a == AIR && is_water(**b)).count()
+                            }).sum();
+                            assert!(once_wet > 0);
+                        }
+                        ticks[i] = last_change;
+                    }
+                    assert_eq!(inventory.count_item(ITEM_WATER_BUCKET), 2);
+                    let mut different = 0;
+                    for original in &base {
+                        let (ox, oz) = original.pos.origin();
+                        let live = world.chunk(original.pos).unwrap();
+                        for (index, (&a, &b)) in original.blocks().iter().zip(live.blocks()).enumerate() {
+                            let (x,y,z) = (index as i32 % 16, index as i32 / 256, (index as i32 / 16) % 16);
+                            let p = IVec3::new(ox+x, y, oz+z);
+                            let expected = if sources.contains(&p) { AIR } else { a };
+                            if b != expected {
+                                different += 1;
+                            }
+                        }
+                    }
+                    assert_eq!(different, 0, "sobrou água fora das duas bocas: {order:?}");
+                    if reopen {
+                        assert_eq!(baseline.get(&order), Some(&(once_wet, ticks)),
+                            "reabrir durante o escoamento alterou volume ou cadência da drenagem");
+                    } else {
+                        baseline.insert(order, (once_wet, ticks));
+                    }
+                    println!("SPRING_PAIR_BUCKET_OK reopen={reopen} first={first:?} last={last:?} wet_with_one={once_wet} drain_ticks={ticks:?}");
+                }
+            }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn transacao_dupla_recusa_origem_repetida_ou_invalida() {
         let base=fixture();
         assert!(matches!(plan_pair(SEED,OWNER,base.clone(),[SOURCES[0];2]),Err(PairError::Duplicate)));

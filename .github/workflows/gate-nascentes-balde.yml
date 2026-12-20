@@ -1,0 +1,39 @@
+name: "TechCraft: retirar fontes subterrâneas com balde"
+on:
+  push:
+    branches: ['dot/qa-nascentes-balde']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  nascente:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Retirar em ambas as ordens e reabrir durante o escoamento
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --example dot_sonda_nascente_subterranea dupla_drena_com_balde_sem_alterar_o_aquifero -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          $plain = @($out | Where-Object { $_ -cmatch '^SPRING_PAIR_BUCKET_OK reopen=false ' })
+          $reopen = @($out | Where-Object { $_ -cmatch '^SPRING_PAIR_BUCKET_OK reopen=true ' })
+          if ($status -ne 0 -or $plain.Count -ne 4 -or $reopen.Count -ne 4) {
+            throw 'As duas ordens de drenagem e a reabertura precisam passar nos dois pares.'
+          }
+      - name: Repetir todas as invariantes anteriores de água subterrânea
+        working-directory: jogo
+        run: cargo +stable test --locked --example dot_sonda_nascente_subterranea
