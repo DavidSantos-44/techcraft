@@ -2,7 +2,7 @@
 //! acordada pelo streaming. Nenhum gerador ou save normal chama esta sonda.
 use jogo_voxel::{
     block::{is_water, BlockId, AIR, DEEPSLATE, DIRT, GLOWSTONE, SNOW_BLOCK, STONE, WATER},
-    chunk::{Chunk, ChunkPos},
+    chunk::{Chunk, ChunkPos, CHUNK_SIZE, WORLD_HEIGHT},
     fluid::{water_flow_direction, FluidSystem},
     generation::{generate_chunk, terrain_height},
     math::{IVec3, Vec3},
@@ -34,8 +34,12 @@ fn spring_support(block: BlockId) -> bool {
 
 /// Testa só a geometria. A posição conhecida não é uma amostra de
 /// frequência nem altera a distribuição de fontes do jogo.
+#[cfg(test)]
 fn mouth(w: &World, p: IVec3) -> Option<IVec3> {
-    let get = |q| w.is_resident(q).then(|| w.get_block(q));
+    mouth_from(|q| w.is_resident(q).then(|| w.get_block(q)),p)
+}
+
+fn mouth_from(get: impl Fn(IVec3)->Option<BlockId>, p: IVec3) -> Option<IVec3> {
     if !get(p + UP).is_some_and(spring_support) || !get(p + DOWN).is_some_and(spring_support)
         || !get(p).is_some_and(|b| b == AIR || spring_support(b)) {
         return None;
@@ -57,6 +61,10 @@ fn volumes(w: &World, seed: u64, center: ChunkPos) -> Vec<Mouth> {
 }
 
 fn volumes_with_margin(w: &World, seed: u64, center: ChunkPos, margin: i32) -> Vec<Mouth> {
+    volumes_from(|p| w.is_resident(p).then(|| w.get_block(p)), seed, center, margin)
+}
+
+fn volumes_from(get: impl Fn(IVec3)->Option<BlockId> + Copy, seed:u64, center:ChunkPos, margin:i32) -> Vec<Mouth> {
     let (ox, oz) = center.origin();
     let mut options = Vec::new();
     for z in oz-margin..oz+16+margin {
@@ -64,9 +72,9 @@ fn volumes_with_margin(w: &World, seed: u64, center: ChunkPos, margin: i32) -> V
             let max_y = (terrain_height(seed,x,z)-12).min(60);
             for y in 17..max_y {
                 let p=IVec3::new(x,y,z);
-                if !matches!(w.get_block(p), STONE | DEEPSLATE) { continue; } // boca de parede submersa não é nascente
-                let Some(outlet)=mouth(w,p) else { continue; };
-                let drop=(1..=10).take_while(|d| w.get_block(IVec3::new(outlet.x,y-d,outlet.z))==AIR).count() as i32;
+                if !matches!(get(p), Some(STONE | DEEPSLATE)) { continue; } // boca de parede submersa não é nascente
+                let Some(outlet)=mouth_from(get,p) else { continue; };
+                let drop=(1..=10).take_while(|d| get(IVec3::new(outlet.x,y-d,outlet.z))==Some(AIR)).count() as i32;
                 if drop >= 2 {
                     options.push(Mouth {origin:p,outlet,clear_drop:drop});
                 }
@@ -104,6 +112,12 @@ fn measure(seed: u64, chunks: &[Chunk], initial: &World, site: Mouth, order: usi
 }
 
 fn settle(seed: u64, chunks: &[Chunk], initial: &World, site: Mouth, order: usize, stop_when_idle: bool) -> (World,Observation,usize) {
+    settle_from(seed,chunks,|p|initial.is_resident(p).then(||initial.get_block(p)),site,order,stop_when_idle)
+}
+
+fn settle_from(seed:u64,chunks:&[Chunk],original:impl Fn(IVec3)->Option<BlockId>,site:Mouth,order:usize,
+    stop_when_idle:bool)->(World,Observation,usize)
+{
     let mut w=loaded(seed,chunks,order);
     let mut fluid=FluidSystem::new();
     let mut order_of_notices: Vec<_> = chunks.iter().map(|c| c.pos).collect();
@@ -122,7 +136,7 @@ fn settle(seed: u64, chunks: &[Chunk], initial: &World, site: Mouth, order: usiz
     for _ in 0..STEPS {
         ticks+=1;
         for p in fluid.tick(&mut w,0.05) {
-            let before = initial.get_block(p);
+            let Some(before)=original(p) else { escaped=true; break; };
             let after = w.get_block(p);
             if p.y > site.origin.y + 2 || SIDES.into_iter().any(|d| !w.is_resident(p+d))
                 || (before != AIR && p != site.origin && after != before)
@@ -139,7 +153,7 @@ fn settle(seed: u64, chunks: &[Chunk], initial: &World, site: Mouth, order: usiz
         if stop_when_idle && fluid.pending()==0 { break; }
     }
     let flowing: Vec<_>=affected.iter().copied().filter(|&p|
-        initial.get_block(p)==AIR && is_water(w.get_block(p))).collect();
+        original(p)==Some(AIR) && is_water(w.get_block(p))).collect();
     let falling=flowing.iter().filter(|&&p| water_flow_direction(&w,p).y < -1e-6).count();
     let max_reach=flowing.iter().map(|p| (p.x-site.origin.x).abs()+(p.z-site.origin.z).abs()).max().unwrap_or(0);
     let mut wet:Vec<_>=flowing.iter().map(|p|(p.x,p.y,p.z,w.get_block(*p).0)).collect();
@@ -166,24 +180,42 @@ enum ProofError { InvalidHalo, WorkerPanicked }
 
 const MAX_PROBES_PER_JOB: usize = 8;
 
+// O chamador valida o halo inteiro e o ordena por Z/X; coordenada fora
+// dele é desconhecida, nunca ar. Ler os chunks não inicializa luz/World.
+fn halo_block(chunks:&[Chunk],owner:ChunkPos,p:IVec3)->Option<BlockId> {
+    if !(0..WORLD_HEIGHT).contains(&p.y) { return None; }
+    let cp=ChunkPos::from_world(p.x,p.z);
+    let dx=i64::from(cp.x)-i64::from(owner.x)+2;
+    let dz=i64::from(cp.z)-i64::from(owner.z)+2;
+    if !(0..5).contains(&dx) || !(0..5).contains(&dz) { return None; }
+    let chunk=chunks.get((dx+5*dz) as usize).filter(|c|c.pos==cp)?;
+    Some(chunk.get(p.x.rem_euclid(CHUNK_SIZE),p.y,p.z.rem_euclid(CHUNK_SIZE)))
+}
+
+fn halo_mouths(chunks:&[Chunk],seed:u64,owner:ChunkPos)->Vec<Mouth> {
+    volumes_from(|p|halo_block(chunks,owner,p),seed,owner,0)
+}
+
 fn prove_on_worker(seed: u64, owner: ChunkPos, mut chunks: Vec<Chunk>)
     -> Result<Option<SpringProof>, ProofError>
 {
-    if chunks.len()!=25 || chunks.iter().any(|c| c.edited || owner.chebyshev(c.pos)>2)
+    if chunks.len()!=25 || chunks.iter().any(|c|
+        c.edited || owner.x.abs_diff(c.pos.x)>2 || owner.z.abs_diff(c.pos.z)>2)
         || chunks.iter().map(|c| (c.pos.x,c.pos.z)).collect::<HashSet<_>>().len()!=25 {
         return Err(ProofError::InvalidHalo);
     }
     chunks.sort_unstable_by_key(|c|(c.pos.z,c.pos.x));
     std::thread::spawn(move || {
-        let initial=loaded(seed,&chunks,0);
-        let owned=volumes_with_margin(&initial,seed,owner,0).into_iter();
-        for (index,site) in owned.take(MAX_PROBES_PER_JOB).enumerate() {
-            let (result,obs,ticks)=settle(seed,&chunks,&initial,site,0,true);
+        let owned=halo_mouths(&chunks,seed,owner);
+        if owned.is_empty() { return None; }
+        let original=|p|halo_block(&chunks,owner,p);
+        for (index,site) in owned.into_iter().take(MAX_PROBES_PER_JOB).enumerate() {
+            let (result,obs,ticks)=settle_from(seed,&chunks,original,site,0,true);
             if obs.spilled || ticks==STEPS || obs.falling<2 || obs.wet.len()>WET_BUDGET { continue; }
             // A faixa externa fica intacta como margem da prova. Não
             // se corta um caminho para fazê-lo caber no recorte.
             let mut writes=vec![(site.origin.x,site.origin.y,site.origin.z,
-                initial.get_block(site.origin),WATER)];
+                original(site.origin).expect("boca dentro do halo validado"),WATER)];
             writes.extend(obs.wet.iter().map(|&(x,y,z,id)|(x,y,z,AIR,BlockId(id))));
             if writes.iter().any(|&(x,y,z,_,_)|
                 owner.chebyshev(ChunkPos::from_world(x,z))>=2 || y>=terrain_height(seed,x,z)-12) {
@@ -400,6 +432,51 @@ mod tests {
         }
     }
 
+
+
+    #[test]
+    fn triagem_sem_world_preserva_toda_a_lista_em_terreno_gerado() {
+        let mut with_mouth=0;
+        let mut without_mouth=0;
+        for (seed,owner) in [
+            (0,ChunkPos::new(10,3)),(5,ChunkPos::new(15,4)),(7,ChunkPos::new(10,4)),
+            (0,ChunkPos::new(-4,6)),(5,ChunkPos::new(-10,-3)),
+            (7,ChunkPos::new(10,-4)),(7,ChunkPos::new(0,0)),(0,ChunkPos::new(-1,-1)),
+        ] {
+            let chunks=chunks_at(seed,owner);
+            let expected=volumes_with_margin(&loaded(seed,&chunks,0),seed,owner,0);
+            let found=halo_mouths(&chunks,seed,owner);
+            assert_eq!(found,expected,"{seed}, {owner:?}");
+            if found.is_empty() {
+                without_mouth+=1;
+                assert_eq!(prove_on_worker(seed,owner,chunks),Ok(None));
+            } else {
+                with_mouth+=1;
+            }
+        }
+        assert!(with_mouth>0 && without_mouth>0);
+        println!("SPRING_PREFILTER_OK with_mouth={with_mouth} without_mouth={without_mouth}");
+    }
+
+    #[test]
+    fn triagem_cruza_borda_negativa_sem_confundir_borda_franca_com_ar() {
+        let owner=ChunkPos::new(-1,-1);
+        let mut chunks:Vec<_>=(-2..=2).flat_map(|dz| (-2..=2).map(move |dx|
+            Chunk::new(owner.offset(dx,dz)))).collect();
+        let p=IVec3::new(-16,25,-8);
+        let open=IVec3::new(-17,25,-8);
+        for q in SIDES.into_iter().chain([UP,DOWN]).map(|d|p+d).chain([p]).filter(|&q|q!=open) {
+            let pos=ChunkPos::from_world(q.x,q.z);
+            let c=chunks.iter_mut().find(|c|c.pos==pos).unwrap();
+            c.set(q.x.rem_euclid(CHUNK_SIZE),q.y,q.z.rem_euclid(CHUNK_SIZE),STONE);
+        }
+        let read=|q|halo_block(&chunks,owner,q);
+        assert_eq!(read(open),Some(AIR));
+        assert_eq!(mouth_from(read,p),Some(open));
+        assert_eq!(read(IVec3::new(-49,25,-8)),None);
+        assert_eq!(read(IVec3::new(-16,-1,-8)),None);
+        assert_eq!(read(IVec3::new(-16,WORLD_HEIGHT,-8)),None);
+    }
 
     #[test]
     fn worker_rejeita_halo_incompleto_duplicado_ou_editado() {
