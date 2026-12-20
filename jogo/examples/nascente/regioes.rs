@@ -141,6 +141,7 @@ fn stage_regions(seed:u64, base:&HashMap<ChunkPos,Arc<Chunk>>, plans:&[&RegionPl
 
 /// Prova complementar com o formato real de save. Diferentemente
 /// do cache, o decodificador marca interiores de chunks persistidos.
+#[cfg(test)]
 fn verify_serialized(seed:u64, cache:&HashMap<ChunkPos,Arc<Chunk>>) -> usize {
     use jogo_voxel::save::{world_from_bytes,world_to_bytes};
     let mut ordered:Vec<_>=cache.values().cloned().collect();
@@ -163,6 +164,44 @@ fn verify_serialized(seed:u64, cache:&HashMap<ChunkPos,Arc<Chunk>>) -> usize {
 
 fn tile_base(seed:u64,tile:Tile)->Vec<Arc<Chunk>> {
     chunks_at(seed,tile.owner()).into_iter().map(Arc::new).collect()
+}
+
+pub(super) fn make_scene(root:&Path) -> Result<(),Box<dyn std::error::Error>> {
+    if root.exists() { return Err("a bancada precisa de uma pasta nova".into()); }
+    let seed=7;
+    let tile=Tile {x:2,z:0};
+    let bases=[tile,Tile {x:3,z:0}].map(|t|tile_base(seed,t));
+    let plan=tile_plan(seed,tile,bases[0].clone()).map_err(|e|format!("{e:?}"))?
+        .ok_or("nenhuma nascente contida na região")?;
+    let original:HashMap<_,_>=bases.iter().flatten().map(|c|(c.pos,Arc::clone(c))).collect();
+    let ready=stage_regions(seed,&original,&[&plan]).map_err(|e|format!("{e:?}"))?;
+    let mut chunks:Vec<_>=ready.values().cloned().collect();
+    chunks.sort_unstable_by_key(|c|(c.pos.z,c.pos.x));
+    let world=loaded(seed,&chunks,0);
+    let wet:Vec<_>=plan.spring.proof.writes.iter().filter_map(|&(x,y,z,old,new)|
+        (old==AIR && is_water(new)).then_some((x,y,z,new.0))).collect();
+    let Some((site,view))=plan.spring.proof.sites.iter().copied()
+        .filter_map(|site|spring_view(&world,site,&wet).map(|view|(site,view)))
+        .max_by_key(|(_,view)|view.clear) else { return Err("a região não tem observação seca".into()); };
+    let base:Vec<_>=bases.iter().flatten().map(|c|c.as_ref().clone()).collect();
+    let before:Vec<_>=chunks.iter().map(|c|(c.pos,c.blocks().iter().filter(|&&id|is_water(id)).count())).collect();
+    persist_named_scene(root,"QA Nascente de Regiao",world,base.clone(),site,view,wet.len())?;
+    let saved=load_game(&root.join("mundos/qa-nascente-de-regiao/mundo.dvxl"))?;
+    let mut reopen=saved.world;
+    for c in base { if !reopen.contains_chunk(c.pos) { reopen.insert_generated_chunk(c); } }
+    let mut order=reopen.chunk_positions();
+    order.sort_unstable_by_key(|p|(p.z,p.x));
+    order.reverse();
+    let (reopen,moves)=wait_for_seams(reopen,order);
+    if moves!=0 || before.iter().any(|(p,n)|
+        reopen.chunk(*p).unwrap().blocks().iter().filter(|&&id|is_water(id)).count()!=*n)
+        || !plan.spring.proof.writes.iter().all(|&(x,y,z,_,expected)|
+            reopen.get_block(IVec3::new(x,y,z))==expected) {
+        return Err("a região desserializada não preservou a água".into());
+    }
+    println!("SPRING_REGION_WORLD_OK seed={seed} sources={} writes={} visible={} chunks={}",
+        plan.spring.proof.sites.len(),plan.spring.proof.writes.len(),view.clear,chunks.len());
+    Ok(())
 }
 
 #[cfg(test)]

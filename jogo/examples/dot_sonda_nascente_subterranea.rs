@@ -19,7 +19,7 @@ use std::{borrow::Borrow, collections::{HashMap,HashSet},path::Path,sync::Arc};
 mod amostragem;
 #[path = "nascente/par.rs"]
 mod par;
-#[cfg(all(test, feature = "qa-spring-probe"))]
+#[cfg(feature = "qa-spring-probe")]
 #[path = "nascente/regioes.rs"]
 mod regioes;
 
@@ -467,7 +467,13 @@ fn water_slice(w:&World, mouth:Mouth) -> Vec<BlockId> {
     ).collect()
 }
 
-fn persist_scene(root:&Path, mut world:World, chunks:Vec<Chunk>, site:Mouth, view:View, wet:usize)
+fn persist_scene(root:&Path, world:World, chunks:Vec<Chunk>, site:Mouth, view:View, wet:usize)
+    -> Result<(),Box<dyn std::error::Error>>
+{
+    persist_named_scene(root,"QA Nascente Subterranea",world,chunks,site,view,wet)
+}
+
+fn persist_named_scene(root:&Path, name:&str, mut world:World, chunks:Vec<Chunk>, site:Mouth, view:View, wet:usize)
     -> Result<(),Box<dyn std::error::Error>>
 {
     let seed=world.seed;
@@ -478,7 +484,7 @@ fn persist_scene(root:&Path, mut world:World, chunks:Vec<Chunk>, site:Mouth, vie
     let original_light=world.get_light(view.floor).1;
     assert!(original_light>0);
     std::fs::create_dir(root)?;
-    let entry=create_world_entry(&root.join("mundos"),"QA Nascente Subterranea",seed,GameMode::Creative.name())?;
+    let entry=create_world_entry(&root.join("mundos"),name,seed,GameMode::Creative.name())?;
     let mut survival=SurvivalState::new();
     survival.mode=GameMode::Creative;
     let player=PlayerSave::new(view.feet,view.yaw,view.pitch,view.feet,survival);
@@ -550,6 +556,12 @@ fn make_scene_staged(root:&Path) -> Result<(),Box<dyn std::error::Error>> {
 fn main() -> Result<(),Box<dyn std::error::Error>> {
     let mut args=std::env::args_os().skip(1);
     if let Some(command)=args.next() {
+        #[cfg(feature = "qa-spring-probe")]
+        if command=="--world-regiao" {
+            let path=args.next().ok_or("informe a pasta nova")?;
+            if args.next().is_some() { return Err("argumentos a mais".into()); }
+            return regioes::make_scene(Path::new(&path));
+        }
         if command=="--pair-qa" {
             if args.next().is_some() {return Err("argumentos a mais".into());}
             return par::run();
