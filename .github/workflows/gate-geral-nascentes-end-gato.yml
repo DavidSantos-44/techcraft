@@ -60,6 +60,17 @@ jobs:
               throw "Não foi possível comprovar a cena: $test"
             }
           }
+      - name: Conferir a identidade da edição empacotada
+        if: github.ref == 'refs/heads/dot/previa-geral-8'
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'TechCraft Previa Geral'
+          $manifest = Get-Content -Raw -LiteralPath (Join-Path $root 'previa-manifesto.json') | ConvertFrom-Json
+          if ($manifest.tipo -cne 'previa-geral-8' -or $manifest.fonte -cne $env:GITHUB_SHA -or
+              $manifest.sha256 -cne (Get-FileHash -LiteralPath (Join-Path $root 'TechCraft-Visual-B.exe')).Hash) {
+            throw 'A edicao do manifesto nao corresponde ao executavel.'
+          }
+          Write-Output 'GENERAL_8_IDENTITY_OK'
       - name: Publicar somente o pacote verificado da Geral 8
         if: github.ref == 'refs/heads/dot/previa-geral-8' && contains(github.event.head_commit.message, '[previa-geral]')
         uses: actions/upload-artifact@v4
