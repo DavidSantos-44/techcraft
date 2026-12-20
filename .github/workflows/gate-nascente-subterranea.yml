@@ -1,7 +1,7 @@
 name: "TechCraft: sonda da nascente subterranea"
 on:
   push:
-    branches: ['dot/qa-nascente-subterranea', 'dot/qa-nascentes-fronteira', 'dot/qa-nascentes-duas-vistas']
+    branches: ['dot/qa-nascente-subterranea', 'dot/qa-nascentes-fronteira', 'dot/qa-nascentes-duas-vistas', 'dot/qa-nascentes-menu']
 permissions:
   contents: read
 jobs:
@@ -44,7 +44,12 @@ jobs:
           $status = $LASTEXITCODE
           $out | Write-Output
           if ($status -ne 0 -or -not ($out -cmatch '^SPRING_STAGED_SCENE_OK seed=7')) { throw 'O mundo preparado pelo worker falhou.' }
-          @("TECHCRAFT_TEST_SPRING_DIRECT=$direct", "TECHCRAFT_TEST_SPRING_STAGED=$staged") | Out-File -LiteralPath $env:GITHUB_ENV -Append
+          $pair = Join-Path $env:RUNNER_TEMP 'techcraft-nascente-duas-vistas'
+          $out = @(cargo +stable run --locked --release --manifest-path jogo/Cargo.toml --example dot_sonda_nascente_subterranea -- --world-pair $pair)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'SPRING_PAIR_VIEW_SCENE_OK seed=23 visible=8,7 writes=71 chunks=4 walk_ticks=23 reopen_ticks=1200') { throw 'O mundo das duas quedas não foi preparado.' }
+          @("TECHCRAFT_TEST_SPRING_DIRECT=$direct", "TECHCRAFT_TEST_SPRING_STAGED=$staged", "TECHCRAFT_TEST_SPRING_PAIR_ROOT=$pair") | Out-File -LiteralPath $env:GITHUB_ENV -Append
       - name: Abrir, salvar e reabrir pelo menu do jogo
         shell: pwsh
         env:
@@ -59,3 +64,13 @@ jobs:
             if ($status -ne 0 -or -not ($out -cmatch '^SPRING_MENU_REOPEN_OK seed=7')) { throw 'A reabertura via menu não passou.' }
             Write-Output "SPRING_MENU_ROOT_OK etapa=$(Split-Path -Leaf $root)"
           }
+      - name: Salvar na segunda vista da dupla sem inundar a caverna
+        shell: pwsh
+        env:
+          CARGO_PROFILE_TEST_DEBUG: '0'
+          CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+        run: |
+          $out = @(cargo +stable test --locked --manifest-path jogo/Cargo.toml --features render,audio --lib duas_nascentes_no_menu -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^SPRING_PAIR_MENU_OK seed=23 writes=71 walk_ticks=23 reopen_ticks=1200 visible=[0-9]+$')) { throw 'O teste do menu da dupla não passou.' }

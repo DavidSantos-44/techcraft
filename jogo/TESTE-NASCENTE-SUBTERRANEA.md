@@ -61,3 +61,9 @@ O gate confere 8 e 7 pontos das respectivas colunas dentro da câmera,
 reabrir e rodar 1.200 ticks. A comparação cobre todo o halo carregado.
 A sonda não verifica a aparência renderizada; esta cena fica fora da
 Geral 7 e não é ativada em mundos comuns.
+
+O ensaio de menu também abre esse mesmo save descartável, faz a
+travessia e usa **Salvar e sair** na segunda vista. Depois de reabrir,
+compara posição e ângulo, todos os blocos carregados e a água derivada
+das duas fontes contra a geração limpa. Exige terreno intacto por mais
+1.200 ticks e confere que o save vizinho não foi modificado.
