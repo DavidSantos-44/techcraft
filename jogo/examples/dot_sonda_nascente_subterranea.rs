@@ -13,7 +13,7 @@ use jogo_voxel::{
     survival::{GameMode, SurvivalState},
     world::World,
 };
-use std::{collections::{HashMap,HashSet},path::Path};
+use std::{borrow::Borrow, collections::{HashMap,HashSet},path::Path,sync::Arc};
 
 const UP: IVec3 = IVec3::new(0, 1, 0);
 const DOWN: IVec3 = IVec3::new(0, -1, 0);
@@ -85,17 +85,15 @@ fn volumes_from(get: impl Fn(IVec3)->Option<BlockId> + Copy, seed:u64, center:Ch
     options
 }
 
-fn loaded(seed: u64, chunks: &[Chunk], order: usize) -> World {
+fn loaded(seed: u64, chunks: &[impl Borrow<Chunk>], order: usize) -> World {
     let mut w = World::new(seed);
+    let mut copy:Vec<Chunk>=chunks.iter().map(|c|c.borrow().clone()).collect();
     match order {
-        0 => w.insert_chunks_batch(chunks.to_vec()),
-        1 => w.insert_chunks_batch(chunks.iter().rev().cloned().collect()),
-        _ => {
-            let mut copy = chunks.to_vec();
-            copy.rotate_left(9);
-            w.insert_chunks_batch(copy);
-        }
+        0 => (),
+        1 => copy.reverse(),
+        _ => copy.rotate_left(9),
     }
+    w.insert_chunks_batch(copy);
     w
 }
 
@@ -115,12 +113,12 @@ fn settle(seed: u64, chunks: &[Chunk], initial: &World, site: Mouth, order: usiz
     settle_from(seed,chunks,|p|initial.is_resident(p).then(||initial.get_block(p)),site,order,stop_when_idle)
 }
 
-fn settle_from(seed:u64,chunks:&[Chunk],original:impl Fn(IVec3)->Option<BlockId>,site:Mouth,order:usize,
+fn settle_from(seed:u64,chunks:&[impl Borrow<Chunk>],original:impl Fn(IVec3)->Option<BlockId>,site:Mouth,order:usize,
     stop_when_idle:bool)->(World,Observation,usize)
 {
     let mut w=loaded(seed,chunks,order);
     let mut fluid=FluidSystem::new();
-    let mut order_of_notices: Vec<_> = chunks.iter().map(|c| c.pos).collect();
+    let mut order_of_notices: Vec<_> = chunks.iter().map(|c| c.borrow().pos).collect();
     if order == 1 { order_of_notices.reverse(); }
     if order == 2 { order_of_notices.rotate_left(9); }
     for pos in order_of_notices {
@@ -182,22 +180,56 @@ const MAX_PROBES_PER_JOB: usize = 8;
 
 // O chamador valida o halo inteiro e o ordena por Z/X; coordenada fora
 // dele é desconhecida, nunca ar. Ler os chunks não inicializa luz/World.
-fn halo_block(chunks:&[Chunk],owner:ChunkPos,p:IVec3)->Option<BlockId> {
+fn halo_block(chunks:&[impl Borrow<Chunk>],owner:ChunkPos,p:IVec3)->Option<BlockId> {
     if !(0..WORLD_HEIGHT).contains(&p.y) { return None; }
     let cp=ChunkPos::from_world(p.x,p.z);
     let dx=i64::from(cp.x)-i64::from(owner.x)+2;
     let dz=i64::from(cp.z)-i64::from(owner.z)+2;
     if !(0..5).contains(&dx) || !(0..5).contains(&dz) { return None; }
-    let chunk=chunks.get((dx+5*dz) as usize).filter(|c|c.pos==cp)?;
+    let chunk=chunks.get((dx+5*dz) as usize).map(Borrow::borrow).filter(|c|c.pos==cp)?;
     Some(chunk.get(p.x.rem_euclid(CHUNK_SIZE),p.y,p.z.rem_euclid(CHUNK_SIZE)))
 }
 
-fn halo_mouths(chunks:&[Chunk],seed:u64,owner:ChunkPos)->Vec<Mouth> {
+fn halo_mouths(chunks:&[impl Borrow<Chunk>],seed:u64,owner:ChunkPos)->Vec<Mouth> {
     volumes_from(|p|halo_block(chunks,owner,p),seed,owner,0)
 }
 
-fn prove_on_worker(seed: u64, owner: ChunkPos, mut chunks: Vec<Chunk>)
-    -> Result<Option<SpringProof>, ProofError>
+#[derive(Debug, PartialEq, Eq)]
+enum ApplyError { WrongSeed, Missing(ChunkPos), Stale(ChunkPos) }
+
+struct SpringPlan {
+    seed:u64,
+    base:Vec<Arc<Chunk>>,
+    proof:SpringProof,
+    ready:Vec<(ChunkPos,Arc<Chunk>)>,
+}
+
+impl SpringPlan {
+    // Só o cache de geração descartável. As dependências ficam vivas
+    // e imutáveis até aplicar; qualquer edição com make_mut troca o Arc.
+    // Depois da validação, só trocamos handles já preparados no worker.
+    fn apply(&self, seed:u64, target:&mut HashMap<ChunkPos,Arc<Chunk>>)->Result<usize,ApplyError> {
+        if seed!=self.seed { return Err(ApplyError::WrongSeed); }
+        for expected in &self.base {
+            match target.get(&expected.pos) {
+                None => return Err(ApplyError::Missing(expected.pos)),
+                Some(actual) if !Arc::ptr_eq(expected,actual) => return Err(ApplyError::Stale(expected.pos)),
+                Some(_) => (),
+            }
+        }
+        for (pos,prepared) in &self.ready {
+            *target.get_mut(pos).expect("todos os destinos foram validados")=Arc::clone(prepared);
+        }
+        Ok(self.ready.len())
+    }
+}
+
+fn prove_on_worker(seed:u64,owner:ChunkPos,chunks:Vec<Chunk>)->Result<Option<SpringProof>,ProofError> {
+    plan_on_worker(seed,owner,chunks.into_iter().map(Arc::new).collect()).map(|p|p.map(|p|p.proof))
+}
+
+fn plan_on_worker(seed: u64, owner: ChunkPos, mut chunks: Vec<Arc<Chunk>>)
+    -> Result<Option<SpringPlan>, ProofError>
 {
     if chunks.len()!=25 || chunks.iter().any(|c|
         c.edited || owner.x.abs_diff(c.pos.x)>2 || owner.z.abs_diff(c.pos.z)>2)
@@ -232,7 +264,17 @@ fn prove_on_worker(seed: u64, owner: ChunkPos, mut chunks: Vec<Chunk>)
             if diff!=writes.len() || writes.iter().any(|&(x,y,z,_,after)|
                 result.get_block(IVec3::new(x,y,z))!=after) { continue; }
             writes.sort_unstable_by_key(|&(x,y,z,_,_)|(x,y,z));
-            return Some(SpringProof {site,writes,ticks,checked:index+1});
+            let mut changed_chunks:Vec<_>=writes.iter().map(|&(x,_,z,_,_)|
+                ChunkPos::from_world(x,z)).collect();
+            changed_chunks.sort_unstable();
+            changed_chunks.dedup();
+            // Blocos consolidados pelo solver; o cache ainda não publica
+            // luz/malha. Um consumidor teria que recalcular luz ao inserir.
+            let ready=changed_chunks.into_iter().map(|pos|
+                (pos,Arc::new(result.chunk(pos).unwrap().clone()))).collect();
+            return Some(SpringPlan {
+                seed,base:chunks,proof:SpringProof {site,writes,ticks,checked:index+1},ready
+            });
         }
         None
     }).join().map_err(|_| ProofError::WorkerPanicked)
@@ -350,6 +392,19 @@ fn make_scene(root:&Path) -> Result<(),Box<dyn std::error::Error>> {
 fn main() -> Result<(),Box<dyn std::error::Error>> {
     let mut args=std::env::args_os().skip(1);
     if let Some(command)=args.next() {
+        if command=="--apply-qa" {
+            if args.next().is_some() { return Err("argumentos a mais".into()); }
+            let seed=7;
+            let owner=ChunkPos::new(10,4);
+            let chunks:Vec<_>=chunks_at(seed,owner).into_iter().map(Arc::new).collect();
+            let mut target=chunks.iter().map(|c|(c.pos,Arc::clone(c))).collect();
+            let plan=plan_on_worker(seed,owner,chunks).map_err(|e|format!("{e:?}"))?
+                .ok_or("nenhuma nascente contida no halo de prova")?;
+            let applied=plan.apply(seed,&mut target).map_err(|e|format!("{e:?}"))?;
+            if plan.apply(seed,&mut target).is_ok() {return Err("proposta repetida foi aplicada".into());}
+            println!("SPRING_APPLY_QA seed={seed} applied_chunks={applied} writes={}",plan.proof.writes.len());
+            return Ok(());
+        }
         if command=="--worker" {
             if args.next().is_some() { return Err("argumentos a mais".into()); }
             for (seed,owner) in [(0,ChunkPos::new(10,3)),(5,ChunkPos::new(15,4)),(7,ChunkPos::new(10,4))] {
@@ -361,7 +416,7 @@ fn main() -> Result<(),Box<dyn std::error::Error>> {
             }
             return Ok(());
         }
-        if command!="--world" { return Err("use --world <pasta nova>, --worker ou nenhum argumento".into()); }
+        if command!="--world" { return Err("use --world <pasta nova>, --worker, --apply-qa ou nenhum argumento".into()); }
         let path=args.next().ok_or("informe a pasta nova")?;
         if args.next().is_some() { return Err("argumentos a mais".into()); }
         return make_scene(Path::new(&path));
@@ -433,6 +488,86 @@ mod tests {
     }
 
 
+
+
+    fn shared_chunks(seed:u64,owner:ChunkPos)->Vec<Arc<Chunk>> {
+        chunks_at(seed,owner).into_iter().map(Arc::new).collect()
+    }
+
+    fn staging(chunks:&[Arc<Chunk>])->HashMap<ChunkPos,Arc<Chunk>> {
+        chunks.iter().map(|c|(c.pos,Arc::clone(c))).collect()
+    }
+
+    fn unchanged_handles(before:&HashMap<ChunkPos,Arc<Chunk>>,after:&HashMap<ChunkPos,Arc<Chunk>>) {
+        assert_eq!(before.len(),after.len());
+        assert!(before.iter().all(|(p,c)|after.get(p).is_some_and(|actual|Arc::ptr_eq(c,actual))));
+    }
+
+    #[test]
+    fn plano_recusa_seed_halo_ausente_clone_e_edicao_sem_escrever_metade() {
+        let seed=7;
+        let owner=ChunkPos::new(10,4);
+        let chunks=shared_chunks(seed,owner);
+        let plan=plan_on_worker(seed,owner,chunks.clone()).unwrap().unwrap();
+        let mut target=staging(&chunks);
+        let pristine=target.clone();
+        let edge=owner.offset(2,2);
+        assert!(!plan.ready.iter().any(|(p,_)|*p==edge));
+        assert_eq!(plan.apply(seed+1,&mut target),Err(ApplyError::WrongSeed));
+        unchanged_handles(&pristine,&target);
+        let last=target.remove(&edge).unwrap();
+        let incomplete=target.clone();
+        assert_eq!(plan.apply(seed,&mut target),Err(ApplyError::Missing(edge)));
+        unchanged_handles(&incomplete,&target);
+        target.insert(edge,Arc::new((*last).clone()));
+        let cloned=target.clone();
+        assert_eq!(plan.apply(seed,&mut target),Err(ApplyError::Stale(edge)));
+        unchanged_handles(&cloned,&target);
+        target.insert(edge,last);
+        let edited=Arc::make_mut(target.get_mut(&edge).unwrap());
+        let before=edited.get(0,25,0);
+        edited.set(0,25,0,if before==GLOWSTONE { STONE } else { GLOWSTONE });
+        let changed=target.clone();
+        assert_eq!(plan.apply(seed,&mut target),Err(ApplyError::Stale(edge)));
+        unchanged_handles(&changed,&target);
+        println!("SPRING_APPLY_REJECT_OK seed={seed} cases=4");
+    }
+
+    #[test]
+    fn plano_em_tres_seeds_aplica_uma_vez_e_reproduz_o_solver_exato() {
+        for (seed,owner,expected_writes) in [
+            (0,ChunkPos::new(10,3),63),(5,ChunkPos::new(15,4),73),(7,ChunkPos::new(10,4),39)
+        ] {
+            let chunks=shared_chunks(seed,owner);
+            let mut target=staging(&chunks);
+            let mut reversed=chunks.clone();
+            reversed.reverse();
+            let plan=plan_on_worker(seed,owner,reversed).unwrap().unwrap();
+            let elapsed=std::time::Instant::now();
+            let replaced=plan.apply(seed,&mut target).unwrap();
+            let apply_us=elapsed.elapsed().as_micros();
+            assert!(replaced>0 && replaced<=9);
+            let after=target.clone();
+            assert!(matches!(plan.apply(seed,&mut target),Err(ApplyError::Stale(_))));
+            unchanged_handles(&after,&target);
+            assert_eq!(plan.proof.writes.len(),expected_writes);
+
+            let (exact,obs,_)=settle_from(seed,&chunks,|p|halo_block(&chunks,owner,p),
+                plan.proof.site,0,false);
+            assert!(!obs.spilled);
+            let mut blocks_changed=0;
+            for c in &chunks {
+                let actual=target.get(&c.pos).unwrap();
+                let expected=exact.chunk(c.pos).unwrap();
+                assert!(actual.blocks()==expected.blocks(),"diferença no chunk {:?}",c.pos);
+                let diff=c.blocks().iter().zip(actual.blocks()).filter(|(a,b)|a!=b).count();
+                assert_eq!(diff==0,Arc::ptr_eq(c,actual));
+                blocks_changed+=diff;
+            }
+            assert_eq!(blocks_changed,expected_writes);
+            println!("SPRING_APPLY_OK seed={seed} chunks={replaced} writes={blocks_changed} apply_us={apply_us}");
+        }
+    }
 
     #[test]
     fn triagem_sem_world_preserva_toda_a_lista_em_terreno_gerado() {
