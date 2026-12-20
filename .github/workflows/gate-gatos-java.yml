@@ -1,7 +1,7 @@
 name: "TechCraft: regras Java de gatos"
 on:
   push:
-    branches: ['dot/qa-gatos-java', 'dot/qa-gatos-lares', 'dot/qa-gatos-interacao', 'dot/qa-gatos-cancelam-phantom', 'dot/qa-gatos-visual']
+    branches: ['dot/qa-gatos-java', 'dot/qa-gatos-lares', 'dot/qa-gatos-interacao', 'dot/qa-gatos-cancelam-phantom', 'dot/qa-gatos-visual', 'dot/qa-gatos-atlas']
 permissions:
   contents: read
 env:
@@ -64,4 +64,15 @@ jobs:
           $out | Write-Output
           if ($status -ne 0 -or -not ($out -cmatch '^test result: ok\. 4 passed; 0 failed;')) {
             throw 'Geometria, mira ou leitura da folha Tabby não passou.'
+          }
+      - name: Anexar atlas Tabby sem deslocar os existentes e validar os sete mips
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --lib cat_atlas_ -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^test result: ok\. 4 passed; 0 failed;') -or
+              -not ($out -cmatch '^CAT_ATLAS_APPEND_OK existing=[0-9]+ layer=[0-9]+ reserve=3 bytes=16384$')) {
+            throw 'A camada Tabby ou o cache de poses deslocou um recurso existente.'
           }

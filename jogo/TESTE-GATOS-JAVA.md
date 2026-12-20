@@ -65,3 +65,12 @@ empacotar ou desenhar uma textura substituta. Os testes geram PNG e JAR
 sintéticos do zero. Esse ensaio avalia leitura e geometria, não paridade
 visual nem custo de quadro. Ainda não entra no App, não registra entidades
 em mundos comuns e não grava saves.
+
+A ponte do atlas prepara as duas poses uma única vez e anexa uma camada
+de 16 KiB somente se couber após as camadas existentes e a reserva do
+chamador. Não encurta o atlas dos itens nem a reserva final. A folha 64 × 32
+ocupa a metade superior, recebe preenchimento espelhado e tem o V reduzido
+à metade. A sonda compara os sete mips produzidos pela mesma rotina do
+jogo. A emissão de triângulos reutiliza as poses prontas; nada é
+recalculado por frame fora de posição/rotação dos vértices. A ponte ainda
+não é chamada pelo renderizador em mundos comuns nem no pacote atual.

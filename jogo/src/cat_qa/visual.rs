@@ -1,6 +1,9 @@
 //! Geometria própria de QA. Não registra entidades ou texturas no App.
 use std::path::Path;
 
+#[path = "atlas.rs"]
+pub mod atlas;
+
 use super::Cat;
 use crate::math::Vec3;
 use crate::texpack::Image;
@@ -165,6 +168,10 @@ pub fn mesh(cat: &Cat, yaw: f32, resident: bool) -> CatMesh {
         return CatMesh::default();
     }
     let sitting = cat.pet().is_some_and(|p| p.ordered_sit);
+    mesh_pose(sitting, cat.pos(), yaw)
+}
+
+fn mesh_pose(sitting: bool, origin: Vec3, yaw: f32) -> CatMesh {
     let mut out = CatMesh {
         vertices: Vec::with_capacity(FACE_COUNT * 4),
         indices: Vec::with_capacity(FACE_COUNT * 6),
@@ -182,9 +189,8 @@ pub fn mesh(cat: &Cat, yaw: f32, resident: bool) -> CatMesh {
             Vec3::new(h.x, h.y, h.z),
         ];
         for (indices, [left, top, right, bottom]) in boxes(part) {
-            let [a, b, c, d] = indices.map(|i| {
-                transform(transform(corners[i], part.pitch, 0.) + part.center, 0., yaw) + cat.pos()
-            });
+            let [a, b, c, d] = indices
+                .map(|i| transform(transform(corners[i], part.pitch, 0.) + part.center, 0., yaw));
             let normal = (b - a).cross(c - a).normalized();
             // Meio texel evita vazar para outra face em filtragem próxima.
             let (l, r) = ((left + 0.25) / 64., (right - 0.25) / 64.);
@@ -196,7 +202,7 @@ pub fn mesh(cat: &Cat, yaw: f32, resident: bool) -> CatMesh {
                     .zip([[l, bottom], [l, t], [r, t], [r, bottom]])
             {
                 out.vertices.push(Vertex {
-                    position,
+                    position: position + origin,
                     normal,
                     uv,
                 });
@@ -222,7 +228,7 @@ mod tests {
     use std::num::{NonZeroU32, NonZeroU64};
     use std::path::PathBuf;
 
-    fn setup() -> (World, Cat) {
+    pub(super) fn setup() -> (World, Cat) {
         let p = IVec3::new(3, 20, 4);
         let mut world = World::new(0);
         world.insert_chunk(Chunk::new(ChunkPos::new(0, 0)));
@@ -313,8 +319,8 @@ mod tests {
         assert_eq!(mesh(&cats[0], 0., true).vertices, before.vertices);
     }
 
-    const SHEET: &str = "assets/minecraft/textures/entity/cat/tabby.png";
-    fn png(width: u32, height: u32, alpha: u8) -> Vec<u8> {
+    pub(super) const SHEET: &str = "assets/minecraft/textures/entity/cat/tabby.png";
+    pub(super) fn png(width: u32, height: u32, alpha: u8) -> Vec<u8> {
         fn chunk(out: &mut Vec<u8>, name: &[u8; 4], data: &[u8]) {
             out.extend((data.len() as u32).to_be_bytes());
             let start = out.len();
@@ -350,9 +356,9 @@ mod tests {
         bytes
     }
 
-    struct Scratch(PathBuf);
+    pub(super) struct Scratch(pub(super) PathBuf);
     impl Scratch {
-        fn new(label: &str) -> Self {
+        pub(super) fn new(label: &str) -> Self {
             let root =
                 std::env::temp_dir().join(format!("techcraft-cat-{}-{label}", std::process::id()));
             std::fs::create_dir(&root).unwrap();
