@@ -317,7 +317,7 @@ mod tests {
         app.player.yaw = -std::f32::consts::FRAC_PI_2;
         app.player.pitch = -0.07;
         app.fall_peak_y = app.player.pos.y;
-        app.survival.inventory.slots[0] = Some(ItemStack::new(&app.items, ITEM_ENDER_PEARL, 1));
+        app.survival.inventory.slots[0] = Some(ItemStack::new(&app.items, ITEM_ENDER_PEARL, 2));
         app.use_right(true);
         assert_eq!(app.endgame.projectiles.len(), 1);
         for _ in 0..5 {
@@ -325,7 +325,7 @@ mod tests {
             if app.endgame.projectiles.is_empty() { break; }
         }
         assert!(app.endgame.projectiles.is_empty());
-        assert_eq!(app.survival.inventory.count_item(ITEM_ENDER_PEARL), 0);
+        assert_eq!(app.survival.inventory.count_item(ITEM_ENDER_PEARL), 1);
         assert_eq!(app.world.get_block(pair.outer), crate::block::END_GATEWAY);
         let arrival = app.player.pos;
         assert_eq!(arrival.block_pos(), IVec3::new(-45, 164, 166));
@@ -357,6 +357,86 @@ mod tests {
         assert_eq!(app.world.item_frames()[0].state, FrameState::Empty);
         assert_eq!(app.drops.iter().filter(|d| d.stack.item == ITEM_ELYTRA).count(), 1);
         println!("END_APP_GATEWAY_WALK_OK seed={seed} approach={approach_steps} cabin={cabin_steps} ticks={ticks}");
+
+        // A recompensa precisa chegar à mochila pelo próprio update do
+        // jogo. Não insira o item por teste nem remova o drop manualmente.
+        assert_eq!(app.survival.inventory.count_item(ITEM_ELYTRA), 0);
+        let mut collect_ticks = 0;
+        for tick in 1..=30 {
+            app.update(0.05);
+            if app.survival.inventory.count_item(ITEM_ELYTRA) == 1 {
+                collect_ticks = tick;
+                break;
+            }
+        }
+        assert!(collect_ticks > 0, "drop não recolhido da pose alcançada a pé");
+        assert!(app.drops.iter().all(|drop| drop.stack.item != ITEM_ELYTRA));
+
+        // Simule a última laje de uma ponte do jogador como na ida. A
+        // sonda não prova que haja escada pronta até o portal suspenso.
+        let foot = pair.outer + IVec3::new(-3, -1, 0);
+        let support = foot + IVec3::new(0, -1, 0);
+        app.world.ensure_chunk(ChunkPos::from_world(foot.x, foot.z));
+        assert_eq!(app.world.get_block(support), crate::block::AIR);
+        app.world.set_block_quiet(support, crate::block::STONE);
+        app.player = Player::new(Vec3::new(foot.x as f32 + 0.5, foot.y as f32, foot.z as f32 + 0.5));
+        app.player.yaw = -std::f32::consts::FRAC_PI_2;
+        app.player.pitch = -0.07;
+        app.fall_peak_y = app.player.pos.y;
+        assert_eq!(app.survival.inventory.count_item(ITEM_ENDER_PEARL), 1);
+        assert_eq!(app.endgame.gateway_cooldown, 0.);
+        let health = app.survival.health;
+        app.use_right(true);
+        assert_eq!(app.endgame.projectiles.len(), 1);
+        let mut return_ticks = 0;
+        for tick in 1..=5 {
+            app.update(0.05);
+            if app.endgame.projectiles.is_empty() {
+                return_ticks = tick;
+                break;
+            }
+        }
+        assert!(return_ticks > 0);
+        assert_eq!(app.world.dimension, Dimension::Final);
+        assert_eq!(app.survival.inventory.count_item(ITEM_ENDER_PEARL), 0);
+        let returned = app.player.pos.block_pos();
+        assert!((returned.x - pair.inner_landing.x).abs() <= 5);
+        assert!((returned.z - pair.inner_landing.z).abs() <= 5);
+        assert_eq!(app.world.get_block(returned + IVec3::new(0, -1, 0)), crate::block::VOID_STONE);
+        assert!(!crate::physics::aabb_collides(&app.world, app.player.aabb()));
+        assert_eq!(app.survival.health, health);
+
+        // Só o último passo no portal central é simulado, não todo o
+        // percurso entre o portal de volta e o centro da ilha.
+        app.world.ensure_chunk(ChunkPos::new(0, 0));
+        app.world.ensure_chunk(ChunkPos::new(0, -1));
+        app.player = Player::new(Vec3::new(1.5, 161., -1.08));
+        app.player.yaw = std::f32::consts::PI;
+        app.fall_peak_y = app.player.pos.y;
+        assert!(!player_in_final_portal(&app.world, app.player.pos));
+        assert!(!app.portal_travel.needs_exit);
+        app.keys.insert(KeyCode::KeyW);
+        app.update(0.05);
+        app.keys.clear();
+        assert_eq!(app.world.dimension, Dimension::Overworld);
+        assert_eq!(app.player.pos, app.spawn);
+        assert_eq!(app.survival.inventory.count_item(ITEM_ELYTRA), 1);
+        assert!(app.save_game());
+        app.load_save_in_preview_scope(&entry.save_path, Some(&root)).unwrap();
+        assert_eq!(app.world.dimension, Dimension::Overworld);
+        assert_eq!(app.survival.inventory.count_item(ITEM_ELYTRA), 1);
+        let markers: Vec<_> = app.city_profile.as_ref().unwrap().plan().marker_chunks().collect();
+        let end = app.inactive_mut(Dimension::Final);
+        for chunk in markers {
+            end.world.ensure_chunk(chunk);
+        }
+        end.world.ensure_chunk(ChunkPos::from_world(pair.outer.x, pair.outer.z));
+        assert_eq!(end.world.item_frames().len(), 1);
+        assert_eq!(end.world.item_frames()[0].state, FrameState::Empty);
+        assert!(end.drops.iter().all(|drop| drop.stack.item != ITEM_ELYTRA));
+        assert_eq!(end.world.get_block(pair.outer), crate::block::END_GATEWAY);
+        assert!(end.endgame.boss_defeated && end.endgame.exit_portal_built);
+        println!("END_APP_RETURN_AND_SAVE_OK seed={seed} collect_ticks={collect_ticks} return_ticks={return_ticks} elytra=1");
     }
 
     #[test]

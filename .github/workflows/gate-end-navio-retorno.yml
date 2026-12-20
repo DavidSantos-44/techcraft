@@ -1,0 +1,36 @@
+name: "TechCraft: retorno do navio com élitro"
+on:
+  push:
+    branches: ['dot/qa-end-navio-retorno']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  retorno:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Passar pelo End, recolher a recompensa e reabrir no mundo principal
+        shell: pwsh
+        run: |
+          $env:TECHCRAFT_TEST_END_FIXTURE = Join-Path $env:RUNNER_TEMP 'navio-retorno-sintetico.jar'
+          python ./jogo/qa/visual-b/cria-catalogo-navio-sintetico.py $env:TECHCRAFT_TEST_END_FIXTURE
+          if ($LASTEXITCODE -ne 0) { throw 'Falhou o catálogo sintético.' }
+          $out = @(cargo +stable test --locked --manifest-path jogo/Cargo.toml --features render,audio,qa-end-native,experimental-end-new-world --lib perola_caminhada_e_reabertura_do_navio_sem_f7 -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^END_APP_GATEWAY_WALK_OK seed=6 approach=[1-9][0-9]* cabin=[1-9][0-9]* ticks=[1-9][0-9]*$') -or -not ($out -cmatch '^END_APP_RETURN_AND_SAVE_OK seed=6 collect_ticks=[1-9][0-9]* return_ticks=[1-5] elytra=1$')) {
+            throw 'Travessia de ida e volta e recompensa persistida não comprovadas.'
+          }
