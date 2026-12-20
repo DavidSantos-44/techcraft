@@ -2117,6 +2117,9 @@ struct App {
     /// Versão desejada da mesh de cada chunk: edição nova sobe a versão
     /// e resultado de thread com versão velha é descartado.
     mesh_version: HashMap<ChunkPos, u64>,
+    // Sequência da sessão, não do residente: descarregar e voltar ao
+    // mesmo ChunkPos não pode reciclar o número de trabalho anterior.
+    mesh_next_seq: u64,
     /// Época do streaming: sobe em toda troca de dimensão/load para
     /// descartar geração/mesh em voo da dimensão anterior.
     stream_epoch: u64,
@@ -2373,6 +2376,7 @@ impl App {
             mesh_queue: VecDeque::new(),
             mesh_queued: HashSet::new(),
             mesh_version: HashMap::new(),
+            mesh_next_seq: 0,
             stream_epoch: 0,
             mesh_ready: VecDeque::new(),
             // 3 + 3 threads no Ryzen 5600H (6 núcleos/12 threads):
@@ -2442,7 +2446,8 @@ impl App {
         if !self.streamer.is_active(pos) {
             return;
         }
-        *self.mesh_version.entry(pos).or_insert(0) += 1;
+        self.mesh_next_seq += 1;
+        self.mesh_version.insert(pos, self.mesh_next_seq);
         if self.mesh_queued.insert(pos) {
             self.mesh_queue.push_back(pos);
         }
@@ -2664,8 +2669,7 @@ impl App {
                 .map(|(i, _)| i)
                 .unwrap_or(0);
             let Some(pos) = self.mesh_queue.remove(best) else { break };
-            self.mesh_queued.remove(&pos);
-            if !self.streamer.is_active(pos) {
+            if !self.mesh_queued.remove(&pos) || !self.streamer.is_active(pos) {
                 continue;
             }
             let Some(chunk) = self.world.chunk(pos) else { continue };
@@ -12853,6 +12857,107 @@ pub fn run() -> Result<(), String> {
 }
 
 #[cfg(test)]
+mod tests_mesh_stream_residency {
+    use super::*;
+    use crate::chunk::Chunk;
+    use crate::streaming::STREAM_EST_FLOOR_MS;
+    use std::time::Duration;
+
+    const POS: ChunkPos = ChunkPos { x: 0, z: 0 };
+
+    fn fixture() -> App {
+        let mut app = App::build(AudioEngine::silent_for_test);
+        app.config.load_budget = 0; // nenhum resultado de geração não solicitado
+        app.streamer = ChunkStreamer::new(StreamConfig { radius: 1, unload_margin: 1, load_budget: 0 });
+        app.world = World::new(7);
+        app.mesh_queue.clear();
+        app.mesh_queued.clear();
+        app.mesh_version.clear();
+        app.mesh_ready.clear();
+        activate(&mut app, false);
+        app
+    }
+
+    fn activate(app: &mut App, new: bool) {
+        app.player.pos = Vec3::new(8.0, 80.0, 8.0);
+        let mut chunk = Chunk::new(POS);
+        chunk.set(5, 81, 5, crate::block::STONE);
+        if new {
+            chunk.set(9, 81, 9, crate::block::GLOWSTONE);
+        }
+        app.world.insert_chunk(chunk);
+        assert_eq!(app.streamer.prime(&mut app.world, POS, 0), vec![POS]);
+        app.queue_mesh(POS);
+    }
+
+    fn depart_and_return(app: &mut App) {
+        let epoch = app.stream_epoch;
+        app.player.pos.x += 1024.0;
+        app.plan_streaming();
+        assert!(!app.streamer.is_active(POS));
+        assert!(!app.world.contains_chunk(POS));
+        assert!(!app.mesh_version.contains_key(&POS));
+        activate(app, true);
+        assert_eq!(app.stream_epoch, epoch, "mesmo mundo e dimensão");
+    }
+
+    fn drain_workers(app: &mut App) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while app.meshing.in_flight() > 0 {
+            assert!(Instant::now() < deadline, "worker não devolveu malha");
+            app.collect_mesh_results();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    fn submit(app: &mut App) -> usize {
+        app.submit_snapshots(&mut FrameBudget::new([false, false, true], STREAM_EST_FLOOR_MS))
+    }
+
+    fn upload(app: &mut App) -> usize {
+        app.upload_ready(&mut FrameBudget::new([false, true, false], STREAM_EST_FLOOR_MS))
+    }
+
+    #[test]
+    fn mesh_stream_residency_descarta_resultado_velho_que_chega_na_volta() {
+        let mut app = fixture();
+        assert_eq!(submit(&mut app), 1);
+        depart_and_return(&mut app);
+        drain_workers(&mut app);
+        assert!(app.mesh_ready.is_empty(), "worker da residência removida aceito");
+        assert_eq!(submit(&mut app), 1);
+        drain_workers(&mut app);
+        assert_eq!(app.mesh_ready.front().unwrap().quad_count, 12);
+        assert_eq!(upload(&mut app), 1);
+    }
+
+    #[test]
+    fn mesh_stream_residency_descarta_upload_velho_que_estava_pronto() {
+        let mut app = fixture();
+        assert_eq!(submit(&mut app), 1);
+        drain_workers(&mut app);
+        assert_eq!(app.mesh_ready.front().unwrap().quad_count, 6);
+        depart_and_return(&mut app);
+        assert_eq!(upload(&mut app), 0, "enviou a geometria da residência removida");
+        assert_eq!(submit(&mut app), 1);
+        drain_workers(&mut app);
+        assert_eq!(app.mesh_ready.front().unwrap().quad_count, 12);
+        assert_eq!(upload(&mut app), 1);
+    }
+
+    #[test]
+    fn mesh_stream_residency_nao_submete_posicao_duplicada_na_fila() {
+        let mut app = fixture();
+        depart_and_return(&mut app); // o pedido inicial ainda estava na fila
+        assert_eq!(submit(&mut app), 1);
+        assert_eq!(submit(&mut app), 0, "pedido duplicado para a mesma versão");
+        drain_workers(&mut app);
+        assert_eq!(app.mesh_ready.len(), 1);
+        assert_eq!(app.mesh_ready.front().unwrap().quad_count, 12);
+    }
+}
+
+#[cfg(test)]
 mod tests_agachar_uso_vanilla {
     use super::*;
     use crate::block::{door_block,AIR,FURNACE,STONE};
@@ -13320,9 +13425,10 @@ mod tests_forno_shift {
             step(&mut app);
             assert!(app.furnaces[&POS].is_burning());
             assert_eq!(app.world.lit_furnace_cells(cp), &[[8,81,8]]);
-            assert_eq!(app.mesh_version[&cp], seq + 1);
+            let lit_seq = app.mesh_version[&cp];
+            assert!(lit_seq > seq);
             step(&mut app);
-            assert_eq!(app.mesh_version[&cp], seq + 1, "chama constante sem remesh");
+            assert_eq!(app.mesh_version[&cp], lit_seq, "chama constante sem remesh");
             let path = std::env::temp_dir().join(format!("techcraft-forno-lit-{}-{}.dvxl",
                 std::process::id(), block.0));
             let old = app.furnaces[&POS];
@@ -13350,7 +13456,7 @@ mod tests_forno_shift {
             step(&mut app);
             assert!(!app.furnaces[&POS].is_burning());
             assert!(app.world.lit_furnace_cells(cp).is_empty());
-            assert_eq!(app.mesh_version[&cp], seq + 2);
+            assert!(app.mesh_version[&cp] > lit_seq);
         }
     }
 
