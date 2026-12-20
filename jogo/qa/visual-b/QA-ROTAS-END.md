@@ -26,3 +26,24 @@ se um candidato não passa nos portais, tenta as outras ilhas antes de
 manter o mundo legado. A execução confere novamente a distância usando
 o plano escolhido. Sem essa opção, a seleção da bancada testa a rota
 interna antes de auditar o portal separadamente.
+
+## Caminhada real a partir da pérola
+
+Para testar a travessia sem voxel adicional, use `--trilha` no lugar de
+`--menu`, por exemplo com seeds 6 a 8. O modo reaproveita o plano resolvido
+para aquele mundo e carrega a faixa entre o desembarque real e a entrada.
+Só registra `Proven` após repetir o trajeto inteiro com a física do
+jogador, confirmar o raio livre até a moldura a partir da posição
+real e retirar exatamente um élitro. A bancada usa um End descartável e
+não muda o jogo, o plano, a escolha da ilha ou o formato dos saves.
+
+`OutsideSearch` significa que a diferença passou de 48 blocos na
+horizontal ou de 20 na vertical. `NoPath` é uma busca limitada sem
+rota encontrada; `ReplayRejected` sinaliza que a física ou a mira não
+confirmou o caminho. Nenhum desses três estados prova que seja
+impossível chegar com pontes, pérolas, voo ou outra rota.
+
+A seed 6 passa com o catálogo sintético e com o catálogo original
+Java 1.21.1 lido localmente. No mesmo conjunto sintético de três seeds,
+7 fica fora do limite e 8 não tem trilha comprovada. Nos logs, Y é
+interno: o Y mostrado pelo jogo é 64 blocos menor.

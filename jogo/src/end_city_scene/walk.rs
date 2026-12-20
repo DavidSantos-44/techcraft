@@ -108,6 +108,12 @@ pub fn walk(world: &World, entry: IVec3, target: IVec3) -> Option<Vec<Vec3>> {
 }
 
 pub fn replay(world: &World, start: IVec3, path: &[Vec3]) -> Result<usize, String> {
+    replay_player(world, start, path).map(|(_, ticks)| ticks)
+}
+
+pub(super) fn replay_player(
+    world: &World, start: IVec3, path: &[Vec3],
+) -> Result<(crate::physics::Player, usize), String> {
     let mut p = crate::physics::Player::new(Vec3::new(
         start.x as f32 + 0.5,
         start.y as f32,
@@ -136,5 +142,36 @@ pub fn replay(world: &World, start: IVec3, path: &[Vec3]) -> Result<usize, Strin
             ));
         }
     }
-    Ok(ticks)
+    Ok((p, ticks))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{block::{AIR, VOID_STONE}, chunk::{Chunk, ChunkPos}, dimension::Dimension};
+
+    #[test]
+    fn caminho_end_nao_confunde_um_vazio_com_piso() {
+        let mut world = World::new_dimension(81, Dimension::Final);
+        let mut chunk = Chunk::new(ChunkPos::new(0, 0));
+        for x in 3..=12 {
+            for z in 7..=9 {
+                chunk.set(x, 78, z, VOID_STONE);
+            }
+        }
+        world.insert_chunk(chunk);
+        let start = IVec3::new(4, 79, 8);
+        let goal = IVec3::new(11, 79, 8);
+        let path = walk(&world, start, goal).unwrap();
+        let (player, ticks) = replay_player(&world, start, &path).unwrap();
+        assert!(ticks > 0 && player.on_ground);
+        assert_eq!(player.pos.block_pos(), goal);
+        for x in 7..=9 {
+            for z in 7..=9 {
+                world.set_block_quiet(IVec3::new(x, 78, z), AIR);
+            }
+        }
+        assert!(walk(&world, start, goal).is_none());
+        assert!(replay_player(&world, start, &path).is_err());
+    }
 }

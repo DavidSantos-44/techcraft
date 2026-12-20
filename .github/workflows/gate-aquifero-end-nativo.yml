@@ -42,6 +42,14 @@ jobs:
             throw 'Rota ou reabertura não comprovada.'
           }
           if ((Get-FileHash -LiteralPath $fixture).Hash -cne $initial) { throw 'Fixture modificada.' }
+      - name: Repetir o percurso a pé do portal até a moldura
+        shell: pwsh
+        run: |
+          $fixture = Join-Path $env:RUNNER_TEMP 'navio-integrado-sintetico.jar'
+          $out = @(cargo +stable run --locked --release --manifest-path jogo/Cargo.toml --example dot_verifica_navio_normal -- $fixture 6 3 --trilha)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^END_TRAIL seed=6 check_ms=[0-9]+ resultado=Proven ') -or -not ($out -cmatch '^END_TRAIL seed=7 check_ms=[0-9]+ resultado=OutsideSearch ') -or -not ($out -cmatch '^END_TRAIL seed=8 check_ms=[0-9]+ resultado=NoPath$')) { throw 'Caminho confirmado e controles negativos não reproduzidos.' }
       - name: Criar e reabrir mundo pelo App sem alterar mundo legado
         shell: pwsh
         run: |

@@ -8,24 +8,25 @@ pub use super::walk::{replay, walk};
 
 pub fn ship_cabin_pose(world: &World, frame: ItemFrame, route: &[Vec3]) -> Option<Player> {
     if !frame.is_supported(world) { return None; }
-    route.iter().rev().find_map(|&feet| {
-        let mut player = Player::new(feet);
-        let diff = frame.center() - player.eye();
-        if !(0.40..=2.95).contains(&diff.length()) { return None; }
-        player.yaw = (-diff.x).atan2(-diff.z);
-        player.pitch = diff.y.atan2((diff.x*diff.x + diff.z*diff.z).sqrt());
-        let ray = player.look_dir();
-        let hit = frame.hit(player.eye(), ray, 3.)?;
-        if raycast_selection(world, player.eye(), ray, 3.).is_some_and(|block| block.distance < hit) {
-            return None;
-        }
-        Some(player)
-    })
+    route.iter().rev().find_map(|&feet| aim_frame(world, frame, Player::new(feet)))
+}
+
+fn aim_frame(world: &World, frame: ItemFrame, mut player: Player) -> Option<Player> {
+    let diff = frame.center() - player.eye();
+    if !(0.40..=2.95).contains(&diff.length()) { return None; }
+    player.yaw = (-diff.x).atan2(-diff.z);
+    player.pitch = diff.y.atan2((diff.x*diff.x + diff.z*diff.z).sqrt());
+    let ray = player.look_dir();
+    let hit = frame.hit(player.eye(), ray, 3.)?;
+    if raycast_selection(world, player.eye(), ray, 3.).is_some_and(|block| block.distance < hit) {
+        return None;
+    }
+    Some(player)
 }
 
 /// Prova do caminho dentro da cidade e da persistência do plano. O menu
 /// de mundos novos também exige a chegada pelo portal antes de gravar.
-pub struct VerifiedShipPlan(EndCityWorkerPlan);
+pub struct VerifiedShipPlan(EndCityWorkerPlan, IVec3);
 
 impl VerifiedShipPlan {
     pub fn plan(&self) -> &EndCityWorkerPlan {
@@ -82,7 +83,7 @@ fn verify_ship_where<T>(
         // Use o mesmo livro de regras que o save, não só a prova de cena.
         let bytes = plan.to_persisted_bytes().map_err(|e| format!("plano: {e:?}"))?;
         let proof = EndCityWorkerPlan::from_persisted_bytes(&bytes, end_seed)
-            .map(VerifiedShipPlan).map_err(|e| format!("reabertura do plano: {e:?}"))?;
+            .map(|loaded| VerifiedShipPlan(loaded, entry)).map_err(|e| format!("reabertura do plano: {e:?}"))?;
         let arrival = accept(&proof)?;
         Ok((proof, arrival))
     })
@@ -100,6 +101,15 @@ fn audit_new_world_gateway_with(
     base_seed: u64, proof: &VerifiedShipPlan,
     prepare_world: impl FnOnce(&mut World, crate::endgame::EndGatewayPair),
 ) -> Result<u32, String> {
+    let (_, arrival, frame) = gateway_world(base_seed, proof, prepare_world)?;
+    // Distância horizontal, não promessa de trajeto terrestre entre ilhas.
+    Ok((arrival.x-frame.center().x).hypot(arrival.z-frame.center().z).round() as u32)
+}
+
+fn gateway_world(
+    base_seed: u64, proof: &VerifiedShipPlan,
+    prepare_world: impl FnOnce(&mut World, crate::endgame::EndGatewayPair),
+) -> Result<(World, Vec3, ItemFrame), String> {
     use crate::{chunk::ChunkPos, endgame::{build_gateway, gateway_landing, EndGatewayPair}};
     use std::sync::Arc;
 
@@ -136,10 +146,79 @@ fn audit_new_world_gateway_with(
             if plan.writes_in(pos) > 0 { world.ensure_chunk(pos); }
         }
     }
-    let frame = world.item_frames().first().filter(|f| f.is_supported(&world))
+    let frame = world.item_frames().first().copied().filter(|f| f.is_supported(&world))
         .ok_or("moldura não materializada no fluxo normal")?;
-    // Distância horizontal, não promessa de trajeto terrestre entre ilhas.
-    Ok((arrival.x-frame.center().x).hypot(arrival.z-frame.center().z).round() as u32)
+    Ok((world, arrival, frame))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GatewayWalk {
+    Proven {
+        arrival: IVec3,
+        entry: IVec3,
+        reward: IVec3,
+        approach_steps: usize,
+        cabin_steps: usize,
+        ticks: usize,
+    },
+    OutsideSearch { horizontal_max: i32, height_delta: i32 },
+    NoPath,
+    ReplayRejected,
+}
+
+/// Bancada opcional, não faz parte da decisão do menu. Procura uma
+/// caminhada sem quebrar/colocar blocos ou usar itens, a partir da saída
+/// real da pérola no End descartável. "Sem caminho" é só o resultado
+/// sob os limites desta busca; não implica que um jogador não chegue.
+pub fn audit_gateway_walk(
+    base_seed: u64, proof: &VerifiedShipPlan,
+) -> Result<GatewayWalk, String> {
+    use crate::chunk::ChunkPos;
+    let (mut world, arrival, frame) = gateway_world(base_seed, proof, |_, _| {})?;
+    let from = arrival.block_pos();
+    let entry = proof.1;
+    // O caminhante de QA alcança até 57 blocos em cada eixo. Reserva
+    // 9 para contornar degraus sem transformar a auditoria em exploração
+    // de todas as ilhas.
+    let horizontal_max = (from.x - entry.x).abs().max((from.z - entry.z).abs());
+    let height_delta = (from.y - entry.y).abs();
+    if horizontal_max > 48 || height_delta > 20 {
+        return Ok(GatewayWalk::OutsideSearch { horizontal_max, height_delta });
+    }
+    let lo = ChunkPos::from_world(from.x.min(entry.x)-9, from.z.min(entry.z)-9);
+    let hi = ChunkPos::from_world(from.x.max(entry.x)+9, from.z.max(entry.z)+9);
+    for x in lo.x..=hi.x {
+        for z in lo.z..=hi.z {
+            world.ensure_chunk(ChunkPos::new(x,z));
+        }
+    }
+    let Some(approach) = walk(&world, from, entry) else {
+        return Ok(GatewayWalk::NoPath);
+    };
+    let goal = frame.at + IVec3::new(0,-1,0);
+    let Some(cabin) = walk(&world, entry, goal) else {
+        return Ok(GatewayWalk::NoPath);
+    };
+    let Some(cabin_end) = cabin.iter().rposition(|&feet| {
+        aim_frame(&world, frame, Player::new(feet)).is_some()
+    }) else {
+        return Ok(GatewayWalk::ReplayRejected);
+    };
+    let steps = (approach.len(), cabin_end + 1);
+    let path: Vec<_> = approach.into_iter().chain(cabin.into_iter().take(steps.1)).collect();
+    let Ok((player, ticks)) = super::walk::replay_player(&world, from, &path) else {
+        return Ok(GatewayWalk::ReplayRejected);
+    };
+    if aim_frame(&world, frame, player).is_none() {
+        return Ok(GatewayWalk::ReplayRejected);
+    }
+    if !world.take_frame_elytra(frame.at) || world.take_frame_elytra(frame.at) {
+        return Err("a moldura alcançada não entregou exatamente um élitro".into());
+    }
+    Ok(GatewayWalk::Proven {
+        arrival: from, entry, reward: frame.at,
+        approach_steps: steps.0, cabin_steps: steps.1, ticks,
+    })
 }
 
 #[cfg(test)]

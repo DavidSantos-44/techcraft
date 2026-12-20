@@ -3,7 +3,7 @@
 use std::{collections::{BTreeMap, HashMap}, fs, path::PathBuf, time::{Instant, SystemTime}};
 use jogo_voxel::{dimension::Dimension, end_city::{load_baked_catalog, BakedPiece},
     chunk::ChunkPos,
-    end_city_scene::ship_progression::{audit_new_world_gateway, verify_new_world_ship, verify_reachable_new_world_ship, VerifiedShipPlan},
+    end_city_scene::ship_progression::{audit_gateway_walk, audit_new_world_gateway, GatewayWalk, verify_new_world_ship, verify_reachable_new_world_ship, VerifiedShipPlan},
     item_frame::FrameState,
     save::{
         end_city_profile::{CityProfile, NATIVE_VERSION},
@@ -130,12 +130,13 @@ mod tests {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
-    let local = PathBuf::from(args.next().ok_or("use <JAR local> <seed inicial> <quantidade até 64> [--menu]")?);
+    let local = PathBuf::from(args.next().ok_or("use <JAR local> <seed inicial> <quantidade até 64> [--menu|--trilha]")?);
     let from: u64 = args.next().ok_or("seed inicial ausente")?.to_string_lossy().parse()?;
     let count: u64 = args.next().ok_or("quantidade ausente")?.to_string_lossy().parse()?;
-    let menu = match args.next() {
-        None => false,
-        Some(flag) if flag == "--menu" => true,
+    let (menu, trail) = match args.next() {
+        None => (false, false),
+        Some(flag) if flag == "--menu" => (true, false),
+        Some(flag) if flag == "--trilha" => (true, true),
         _ => return Err("argumentos inválidos".into()),
     };
     if !(1..=64).contains(&count) || args.next().is_some() { return Err("argumentos inválidos".into()); }
@@ -145,6 +146,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let catalog_ms = catalog_started.elapsed().as_millis();
     let mut elapsed_us = Vec::with_capacity(count as usize);
     let mut passed = 0;
+    let mut walk_counts = [0; 4];
     let mut distances = Vec::with_capacity(count as usize);
     for seed in from..from.checked_add(count).ok_or("overflow da seed")? {
         let started = Instant::now();
@@ -163,6 +165,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     Ok(distance) => eprintln!("END_GATEWAY_UNSAFE seed={seed}: distância divergente: {checked_distance:?} / {distance}"),
                     Err(reason) => eprintln!("END_GATEWAY_UNSAFE seed={seed}: {reason}"),
                 }
+                if trail {
+                    let before = Instant::now();
+                    let result = audit_gateway_walk(seed, &proof)?;
+                    walk_counts[match result {
+                        GatewayWalk::Proven { .. } => 0,
+                        GatewayWalk::OutsideSearch { .. } => 1,
+                        GatewayWalk::NoPath => 2,
+                        GatewayWalk::ReplayRejected => 3,
+                    }] += 1;
+                    println!("END_TRAIL seed={seed} check_ms={} resultado={result:?}", before.elapsed().as_millis());
+                }
                 if passed == 0 { verify_native_save(seed, &cat, proof)?; }
                 passed += 1;
                 println!("END_PLAN_OK seed={seed}");
@@ -175,6 +188,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("END_GATEWAY_AUDIT chegadas={} amostra={count} min={:?} max={:?}",
         distances.len(), distances.first(), distances.last());
     require_complete_sample(count as usize, passed, distances.len())?;
+    if trail {
+        let [proven, outside, no_path, replay] = walk_counts;
+        println!("END_TRAIL_SUMMARY pe={proven} fora={outside} sem_rota={no_path} replay_recusado={replay} amostra={count}");
+    }
     elapsed_us.sort_unstable();
     // Nearest rank; a validação adicional de save não entra na medição.
     let pick = |percent: usize| elapsed_us[(elapsed_us.len()*percent).div_ceil(100)-1];
