@@ -9,3 +9,5 @@ A parede de um aquífero preexistente e uma nascente em rocha são casos diferen
 `cargo run --release --example dot_sonda_nascente_subterranea -- --world PASTA-NOVA` prepara opcionalmente um mundo descartável em Criativo, com câmera no chão seco e uma luz de QA. Salva só as mudanças da nascente e a luz. A mesma rotina recarrega os chunks originais e verifica a queda após mais 1.200 ticks. O pacote Geral 6 não inclui esta sonda.
 
 O gate Windows usa a mesma bancada descartável para abrir pelo menu do App, salvar pela tela de pausa e reabrir. Confere a água em volta por mais 1.200 ticks, a queda na linha de visão da câmera e que o save vizinho de controle não muda. A linha de visão automatizada ainda não equivale à aprovação visual do David.
+
+Um teste de diagnóstico também compara a simulação inteira com uma execução que sai quando a fila esvazia. No cenário fechado, sem chunks novos ou edições futuras, o solver chega ao mesmo resultado nas três nascentes, após 91, 116 e 166 ticks em vez de 1.200. Isso não demonstra ganho de tempo de quadro: montar/copiar o cenário continua dominando a medição. Não se usa esse critério para interromper o fluxo em um mundo aberto.

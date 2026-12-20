@@ -96,10 +96,10 @@ struct Observation {
 }
 
 fn measure(seed: u64, chunks: &[Chunk], initial: &World, site: Mouth, order: usize) -> Observation {
-    settle(seed,chunks,initial,site,order).1
+    settle(seed,chunks,initial,site,order,false).1
 }
 
-fn settle(seed: u64, chunks: &[Chunk], initial: &World, site: Mouth, order: usize) -> (World,Observation) {
+fn settle(seed: u64, chunks: &[Chunk], initial: &World, site: Mouth, order: usize, stop_when_idle: bool) -> (World,Observation,usize) {
     let mut w=loaded(seed,chunks,order);
     let mut fluid=FluidSystem::new();
     let mut order_of_notices: Vec<_> = chunks.iter().map(|c| c.pos).collect();
@@ -114,7 +114,9 @@ fn settle(seed: u64, chunks: &[Chunk], initial: &World, site: Mouth, order: usiz
     fluid.notify(site.origin);
     let mut affected=HashSet::new();
     let mut escaped=false;
+    let mut ticks=0;
     for _ in 0..STEPS {
+        ticks+=1;
         for p in fluid.tick(&mut w,0.05) {
             let before = initial.get_block(p);
             let after = w.get_block(p);
@@ -128,6 +130,9 @@ fn settle(seed: u64, chunks: &[Chunk], initial: &World, site: Mouth, order: usiz
         }
         // Rejeita a sonda cedo, não corta o fluxo no mundo do jogo.
         if affected.len()>WET_BUDGET*2 || escaped { break; }
+        // Na sonda fechada todos os chunks já estão residentes; não
+        // haverá edição futura ou reabertura de derivados.
+        if stop_when_idle && fluid.pending()==0 { break; }
     }
     let flowing: Vec<_>=affected.iter().copied().filter(|&p|
         initial.get_block(p)==AIR && is_water(w.get_block(p))).collect();
@@ -135,7 +140,7 @@ fn settle(seed: u64, chunks: &[Chunk], initial: &World, site: Mouth, order: usiz
     let max_reach=flowing.iter().map(|p| (p.x-site.origin.x).abs()+(p.z-site.origin.z).abs()).max().unwrap_or(0);
     let mut wet:Vec<_>=flowing.iter().map(|p|(p.x,p.y,p.z,w.get_block(*p).0)).collect();
     wet.sort_unstable();
-    (w, Observation { wet, falling, max_reach, spilled: escaped || affected.len()>WET_BUDGET*2 })
+    (w, Observation { wet, falling, max_reach, spilled: escaped || affected.len()>WET_BUDGET*2 },ticks)
 }
 
 fn chunks_at(seed: u64, center: ChunkPos) -> Vec<Chunk> {
@@ -212,7 +217,7 @@ fn make_scene(root:&Path) -> Result<(),Box<dyn std::error::Error>> {
         let chunks=chunks_at(seed,c);
         let initial=loaded(seed,&chunks,0);
         let site=volumes(&initial,seed,c).into_iter().find(|candidate|candidate.origin==p).unwrap();
-        let (mut world,observed)=settle(seed,&chunks,&initial,site,0);
+        let (mut world,observed,_)=settle(seed,&chunks,&initial,site,0,false);
         if observed.spilled || observed.falling<2 || observed.wet.len()>WET_BUDGET { continue; }
         let Some(view)=spring_view(&world,site,&observed) else { continue; };
         // Uma luz de QA no piso seco, sem cavar, fechar ou adicionar água.
@@ -278,6 +283,31 @@ mod tests {
         make_scene(&out).unwrap();
         assert!(make_scene(&out).is_err());
         std::fs::remove_dir_all(out).unwrap();
+    }
+
+    #[test]
+    fn solver_exato_para_em_fila_vazia_sem_mudar_os_blocos() {
+        for (seed,c,origin) in [
+            (0,ChunkPos::new(10,3),IVec3::new(170,53,42)),
+            (5,ChunkPos::new(16,5),IVec3::new(253,30,72)),
+            (7,ChunkPos::new(10,3),IVec3::new(161,29,70)),
+        ] {
+            let chunks=chunks_at(seed,c);
+            let initial=loaded(seed,&chunks,0);
+            let site=volumes(&initial,seed,c).into_iter().find(|p|p.origin==origin).unwrap();
+            let start=std::time::Instant::now();
+            let (full_world,full,_)=settle(seed,&chunks,&initial,site,0,false);
+            let full_time=start.elapsed();
+            let start=std::time::Instant::now();
+            let (early_world,early,ticks)=settle(seed,&chunks,&initial,site,0,true);
+            let early_time=start.elapsed();
+            assert!(!early.spilled);
+            assert_eq!(full,early);
+            assert!(water_slice(&full_world,site)==water_slice(&early_world,site));
+            assert!(ticks<STEPS/2);
+            println!("SPRING_IDLE_OK seed={seed} early_ticks={ticks} full_ticks={STEPS} early_us={} full_us={}",
+                early_time.as_micros(),full_time.as_micros());
+        }
     }
 
     #[test]
