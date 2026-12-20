@@ -53,10 +53,14 @@ fn mouth(w: &World, p: IVec3) -> Option<IVec3> {
 }
 
 fn volumes(w: &World, seed: u64, center: ChunkPos) -> Vec<Mouth> {
+    volumes_with_margin(w,seed,center,8)
+}
+
+fn volumes_with_margin(w: &World, seed: u64, center: ChunkPos, margin: i32) -> Vec<Mouth> {
     let (ox, oz) = center.origin();
     let mut options = Vec::new();
-    for z in oz-8..oz+24 {
-        for x in ox-8..ox+24 {
+    for z in oz-margin..oz+16+margin {
+        for x in ox-margin..ox+16+margin {
             let max_y = (terrain_height(seed,x,z)-12).min(60);
             for y in 17..max_y {
                 let p=IVec3::new(x,y,z);
@@ -172,8 +176,7 @@ fn prove_on_worker(seed: u64, owner: ChunkPos, mut chunks: Vec<Chunk>)
     chunks.sort_unstable_by_key(|c|(c.pos.z,c.pos.x));
     std::thread::spawn(move || {
         let initial=loaded(seed,&chunks,0);
-        let owned=volumes(&initial,seed,owner).into_iter().filter(|m|
-            ChunkPos::from_world(m.origin.x,m.origin.z)==owner);
+        let owned=volumes_with_margin(&initial,seed,owner,0).into_iter();
         for (index,site) in owned.take(MAX_PROBES_PER_JOB).enumerate() {
             let (result,obs,ticks)=settle(seed,&chunks,&initial,site,0,true);
             if obs.spilled || ticks==STEPS || obs.falling<2 || obs.wet.len()>WET_BUDGET { continue; }
@@ -432,6 +435,9 @@ mod tests {
             assert_eq!(proof,prove_on_worker(seed,owner,rotated).unwrap());
             let proof=proof.expect("a caverna natural tem uma nascente contida");
             let initial=loaded(seed,&chunks,0);
+            let old_search:Vec<_>=volumes(&initial,seed,owner).into_iter().filter(|m|
+                ChunkPos::from_world(m.origin.x,m.origin.z)==owner).collect();
+            assert_eq!(volumes_with_margin(&initial,seed,owner,0),old_search);
             assert_eq!(proof.writes.len(),expected_writes);
             assert!((3..=WET_BUDGET+1).contains(&proof.writes.len()));
             assert!(proof.checked<=MAX_PROBES_PER_JOB && proof.ticks<STEPS);
