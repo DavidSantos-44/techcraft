@@ -140,12 +140,12 @@ use crate::digital::{cell_tier_for_item, is_storable, Pattern};
 use crate::kinetic::{belt_item_local, kinetic_recipe, visual_boxes, KineticKind};
 use crate::hud::{
     anvil_hit_test, anvil_layout, build_anvil_ui, build_chest_ui, build_cpu_ui,
-    DebugOverlayCache, build_creative_ui, build_enchant_ui, build_furnace_ui,
+    DebugOverlayCache, build_enchant_ui, build_furnace_ui,
     build_inventory_ui,
     brewing_hit_test, brewing_layout, build_boss_bar, build_brewing_ui, build_effect_hud,
     build_air_hud, build_machine_ui, build_survival_hud_layered, build_terminal_ui,
     build_trade_ui, chest_hit_test, chest_layout_sized, classify_icon,
-     creative_clamp_page, creative_hit_test, creative_offers, CreativeOffer,
+    creative_clamp_page, creative_hit_test, CreativeOffer,
     creative_layout, creative_page_range, creative_pages,
     cpu_hit_test, cpu_layout, enchant_hit_test, enchant_layout, furnace_hit_test,
     furnace_layout, inventory_hit_test, inventory_layout, terminal_hit_test, terminal_layout,
@@ -2098,7 +2098,8 @@ struct App {
     creative_search_focused: bool,
     creative_page: usize,
     creative_personal: bool,
-    creative_results: Option<(String,Arc<[CreativeOffer]>)>,
+    creative_tab: crate::hud::CreativeTab,
+    creative_results: Option<(crate::hud::CreativeTab,String,Arc<[CreativeOffer]>)>,
     craft_grid: CraftingGrid,
     recipe_book: crate::crafting::book::BookSession,
     recipe_discovery: crate::vanilla_data::recipe_discovery::DiscoverySession,
@@ -2356,6 +2357,7 @@ impl App {
             creative_search_focused: false,
             creative_page: 0,
             creative_personal: false,
+            creative_tab: Default::default(),
             creative_results: None,
             craft_grid: CraftingGrid::new(2, 2),
             recipe_book: Default::default(),
@@ -5431,6 +5433,9 @@ impl App {
         self.trade_open = None;
         self.creative_search_focused = false;
         self.creative_personal = false;
+        if self.creative_tab == crate::hud::CreativeTab::Personal {
+            self.switch_creative_tab(crate::hud::CreativeTab::Building, false);
+        }
         self.ui_open = true;
         self.mouse_left = false;
         self.mouse_right = false;
@@ -6104,12 +6109,29 @@ impl App {
     fn creative_filtered(&mut self) -> Arc<[CreativeOffer]> {
         // Registro e idioma são estáveis durante a execução. Só reconstruir
         // o catálogo quando a busca mudar, não a cada quadro/rolagem.
-        if let Some((query,items))=self.creative_results.as_ref() {
-            if query==&self.creative_search { return Arc::clone(items); }
+        let tab = self.creative_tab;
+        let query = if tab == crate::hud::CreativeTab::Search { &self.creative_search } else { "" };
+        if let Some((stored_tab, stored_query, items)) = self.creative_results.as_ref() {
+            if *stored_tab == tab && stored_query == query { return Arc::clone(items); }
         }
-        let items:Arc<[CreativeOffer]>=creative_offers(&self.items,&self.creative_search,&nome_exibido).into();
-        self.creative_results=Some((self.creative_search.clone(),Arc::clone(&items)));
+        let items: Arc<[CreativeOffer]> = crate::hud::creative_tab_offers(&self.items, tab, query, &nome_exibido).into();
+        self.creative_results = Some((tab, query.to_owned(), Arc::clone(&items)));
         items
+    }
+
+    fn switch_creative_tab(&mut self, tab: crate::hud::CreativeTab, focus_search: bool) {
+        use crate::hud::CreativeTab;
+        if self.creative_tab != tab {
+            self.creative_page = 0;
+            self.creative_search.clear();
+        }
+        self.creative_personal = tab == CreativeTab::Personal;
+        self.creative_tab = tab;
+        self.creative_search_focused = tab == CreativeTab::Search && focus_search;
+    }
+
+    fn creative_tab_icons(&self) -> [SlotView; crate::hud::CREATIVE_TABS.len()] {
+        crate::hud::CREATIVE_TABS.map(|tab| self.slot_view(Some(ItemStack::new(&self.items, tab.icon(), 1))))
     }
 
     /// Clique no inventário criativo: grade pega pilha cheia (direito
@@ -6127,8 +6149,8 @@ impl App {
         let inside=|(l,b,r,t):(f32,f32,f32,f32)|mouse.0>=l && mouse.0<=r && mouse.1>=b && mouse.1<=t;
         if self.creative_personal {
             let layout=self.creative_personal_layout();
-            if inside(layout.catalog_tab) {
-                if !right_button { self.creative_personal=false; }
+            if let Some(tab) = crate::hud::creative_tab_hit(layout.items.panel, mouse) {
+                if !right_button { self.switch_creative_tab(tab, true); }
             } else if inside(layout.discard) {
                 // Só descarta o que está no cursor, por clique explícito.
                 self.cursor_stack=None;
@@ -6138,9 +6160,8 @@ impl App {
             return;
         }
         let layout = creative_layout(self.aspect());
-        if inside(crate::hud::creative_personal_tab(&layout)) {
-            self.creative_search_focused=false;
-            if !right_button { self.creative_personal=true; }
+        if let Some(tab) = crate::hud::creative_tab_hit(layout.panel, mouse) {
+            if !right_button { self.switch_creative_tab(tab, true); }
             return;
         }
         let Some(hit) = creative_hit_test(&layout, self.mouse_ndc) else {
@@ -6149,7 +6170,10 @@ impl App {
         };
         let shift = ui_shift_pressed(self.mod_keys());
         match hit {
-            CreativeHit::Search => self.creative_search_focused = true,
+            CreativeHit::Search if self.creative_tab == crate::hud::CreativeTab::Search => {
+                self.creative_search_focused = true;
+            }
+            CreativeHit::Search => {}
             CreativeHit::PrevPage => {
                 self.creative_search_focused = false;
                 self.creative_page = self.creative_page.saturating_sub(1);
@@ -11452,7 +11476,7 @@ impl ApplicationHandler for App {
                                 }
                                 match code {
                                     KeyCode::Slash => {
-                                        self.creative_search_focused = true;
+                                        self.switch_creative_tab(crate::hud::CreativeTab::Search, true);
                                         return;
                                     }
                                     KeyCode::PageDown | KeyCode::ArrowDown => {
@@ -12346,10 +12370,11 @@ impl ApplicationHandler for App {
                         } else {
                             self.survival.offhand()
                         }));
-                        crate::hud::build_creative_personal_ui(
+                        crate::hud::build_creative_personal_tabbed_ui(
                             aspect,&layout,&inventory,&equipment,
                             self.cursor_stack.map(|s|self.slot_view(Some(s))),self.mouse_ndc,
                             crate::texpack::global(),
+                            Some((self.creative_tab, &self.creative_tab_icons())),
                         )
                     } else if self.creative_inventory_open() {
                         let layout = creative_layout(aspect);
@@ -12380,7 +12405,7 @@ impl ApplicationHandler for App {
                                 .map(|def| nome_exibido(def.name).to_string()),
                             _ => None,
                         };
-                        build_creative_ui(
+                        crate::hud::build_creative_tabbed_ui(
                             aspect,
                             &layout,
                             &catalog_views,
@@ -12391,7 +12416,8 @@ impl ApplicationHandler for App {
                             self.creative_search_focused,
                             self.creative_page,
                             creative_pages(filtered.len()),
-                            hover_name.as_deref(),
+                            hover_name.as_deref(), crate::texpack::global(),
+                            Some((self.creative_tab, &self.creative_tab_icons())),
                         )
                     } else if self.ui_open {
                         let base=self.personal_inventory_base_layout();
@@ -15705,6 +15731,7 @@ mod tests_criativo_pessoal {
     #[test]
     fn criativo_reusa_resultados_entre_quadros_e_refaz_ao_mudar_a_busca() {
         let mut app=App::build(AudioEngine::silent_for_test);
+        app.switch_creative_tab(crate::hud::CreativeTab::Search, false);
         let all=app.creative_filtered();
         assert!(!all.is_empty());
         assert!(Arc::ptr_eq(&all,&app.creative_filtered()));
@@ -15715,6 +15742,35 @@ mod tests_criativo_pessoal {
         assert!(Arc::ptr_eq(&filtered,&app.creative_filtered()));
         app.creative_search.clear();
         assert_eq!(&*all,&*app.creative_filtered());
+    }
+
+    #[test]
+    fn criativo_clica_abas_troca_filtro_e_preserva_cursor() {
+        use crate::hud::CreativeTab::{Building, Combat, Food, Search};
+        use crate::item::{ITEM_COBBLESTONE, ITEM_BREAD, ITEM_IRON_SWORD};
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.screen=ShellScreen::Playing;
+        app.survival.mode=GameMode::Creative;
+        app.open_ui(2,2);
+        let layout=creative_layout(app.aspect());
+        assert_eq!(app.creative_tab, Building);
+        let held=ItemStack::new(&app.items,ITEM_COBBLESTONE,12);
+        app.cursor_stack=Some(held);
+        for (tab,expected) in [(Food,ITEM_BREAD), (Combat,ITEM_IRON_SWORD)] {
+            app.creative_page=4;
+            app.mouse_ndc=center(tab.rect(layout.panel));
+            app.ui_click(false);
+            assert_eq!(app.creative_tab,tab);
+            assert_eq!(app.creative_page,0);
+            assert_eq!(app.cursor_stack,Some(held));
+            assert!(app.creative_filtered().contains(&CreativeOffer::Item(expected)));
+            assert!(!app.creative_filtered().contains(&CreativeOffer::Item(ITEM_COBBLESTONE)));
+        }
+        app.mouse_ndc=center(Search.rect(layout.panel));
+        app.ui_click(false);
+        assert!(app.creative_search_focused);
+        assert!(app.creative_filtered().contains(&CreativeOffer::Item(ITEM_COBBLESTONE)));
+        assert_eq!(app.cursor_stack,Some(held));
     }
 
     #[test]
@@ -15750,7 +15806,7 @@ mod tests_criativo_pessoal {
         let page_before=app.creative_page;
         app.scroll_wheel(MouseScrollDelta::LineDelta(0.,-2.));
         assert_eq!(app.creative_page,page_before);
-        app.mouse_ndc=center(personal.catalog_tab);
+        app.mouse_ndc=center(crate::hud::CreativeTab::Building.rect(personal.items.panel));
         app.ui_click(false);
         assert!(!app.creative_personal);
         assert_eq!(app.cursor_stack,Some(plank));
@@ -17104,6 +17160,7 @@ fn clique_no_catalogo_criativo_pega_o_nivel_exibido_do_livro() {
     app.open_ui(2,2);
     let rect = creative_layout(app.aspect()).catalog[0];
     app.mouse_ndc = ((rect.0+rect.2)*0.5,(rect.1+rect.3)*0.5);
+    app.switch_creative_tab(crate::hud::CreativeTab::Search, false);
     app.creative_search = "afiacao iv".into();
     app.creative_click(false);
     let book = app.cursor_stack.unwrap();

@@ -67,11 +67,11 @@ if ($LASTEXITCODE -ne 0 -or -not ($again -cmatch '^END_GENERAL_READY seed=') -or
   "TECHCRAFT_TEST_GENERAL_JAVA=$EndFixture") | Out-File -LiteralPath $env:GITHUB_ENV -Append
 Write-Output 'GENERAL_LAUNCHER_OK'
 
-@('PREVIA GERAL 4 TECHCRAFT - ICONES E ARVORES',
+@('PREVIA GERAL 5 TECHCRAFT - ABAS DO CRIATIVO',
   'Extraia o ZIP em pasta nova e abra somente Jogar-Geral.cmd.',
   'Para trocar de teste: Esc > Salvar e sair para o menu > Jogar. Nao feche o jogo.',
   '',
-  '1. QA Texturas no Criativo: pressione E e veja a nitidez dos blocos 3D na grade, no cursor e na aba do inventario pessoal.',
+  '1. QA Texturas no Criativo: E abre o catalogo nas abas do Criativo. Compare Construcao, Comidas e Combate; a bussola procura em todo o catalogo e o bau abre o inventario pessoal.',
   '2. QA Arvores na Neve: confira se o pinheiro a frente e os vizinhos encostam no solo, com neve ao redor.',
   'Os outros mundos e testes da primeira previa geral continuam disponiveis no mesmo menu.'
   '',

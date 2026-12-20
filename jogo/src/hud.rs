@@ -2836,8 +2836,7 @@ pub fn creative_personal_layout(width: u32, height: u32) -> CreativePersonalLayo
 }
 
 pub fn creative_personal_tab(layout: &CreativeLayout) -> Rect {
-    let width = (layout.panel.2-layout.panel.0)*0.42;
-    (layout.panel.2-width,layout.panel.3,layout.panel.2,layout.panel.3+0.082)
+    CreativeTab::Personal.rect(layout.panel)
 }
 
 fn push_creative_tab(v:&mut Vec<HudVertex>,rect:Rect,label:&str,aspect:f32,hovered:bool) {
@@ -2870,6 +2869,15 @@ pub fn build_creative_personal_ui(
     aspect:f32,layout:&CreativePersonalLayout,inventory:&[SlotView;36],equipment:&[SlotView;5],
     cursor:Option<SlotView>,mouse:(f32,f32),pack:Option<&crate::texpack::TexturePack>,
 ) -> Vec<HudVertex> {
+    build_creative_personal_tabbed_ui(aspect,layout,inventory,equipment,cursor,mouse,pack,None)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_creative_personal_tabbed_ui(
+    aspect:f32,layout:&CreativePersonalLayout,inventory:&[SlotView;36],equipment:&[SlotView;5],
+    cursor:Option<SlotView>,mouse:(f32,f32),pack:Option<&crate::texpack::TexturePack>,
+    tabs: Option<CreativeTabStyle<'_>>,
+) -> Vec<HudVertex> {
     let mut v=Vec::with_capacity(4096);
     let items=&layout.items;
     let sprites=pack.map(|pack|pack.hud());
@@ -2884,7 +2892,11 @@ pub fn build_creative_personal_ui(
         let r=layout.discard;
         push_creative_tab(&mut v,r,"X",aspect,contains_slot(r,mouse));
     }
-    push_creative_tab(&mut v,layout.catalog_tab,"Catálogo",aspect,contains_slot(layout.catalog_tab,mouse));
+    if let Some(style) = tabs {
+        push_creative_category_tabs(&mut v, items.panel, style, mouse, aspect, pack);
+    } else {
+        push_creative_tab(&mut v,layout.catalog_tab,"Catálogo",aspect,contains_slot(layout.catalog_tab,mouse));
+    }
     if let Some(p)=sprites.and_then(|s|s.inventory_portrait.as_ref()) {
         let r=layout.portrait;
         push_inventory_portrait(&mut v,r,(r.2-r.0)*0.36,(r.3-r.1)*0.35,p,equipment,mouse);
@@ -3449,6 +3461,11 @@ pub mod recipe_book;
 // catálogo e filtro são puros; a casca traduz clique/tecla.
 
 /// Colunas da grade do catálogo criativo (igual à hotbar).
+#[path = "hud_creative_tabs.rs"]
+mod creative_tabs;
+pub use creative_tabs::{creative_tab_hit, creative_tab_offers, CreativeTab, CREATIVE_TABS};
+type CreativeTabStyle<'a> = (CreativeTab, &'a [SlotView; CREATIVE_TABS.len()]);
+
 pub const CREATIVE_COLS: usize = 9;
 /// Linhas do catálogo por página.
 pub const CREATIVE_ROWS: usize = 5;
@@ -3801,6 +3818,29 @@ fn push_catalog_item(v: &mut Vec<HudVertex>, rect: Rect, view: SlotView,
     }
 }
 
+fn push_creative_category_tabs(
+    v: &mut Vec<HudVertex>, panel: Rect, (selected, icons): CreativeTabStyle<'_>,
+    mouse: (f32, f32), aspect: f32, pack: Option<&crate::texpack::TexturePack>,
+) {
+    for (tab, &icon) in CREATIVE_TABS.into_iter().zip(icons) {
+        let r = tab.rect(panel);
+        let (row, col) = tab.position();
+        let sprite = pack.and_then(|p| p.hud().creative_category_tabs[row][col][usize::from(tab == selected)].as_ref());
+        if let Some(sprite) = sprite {
+            push_baked_hud_sprite(v, r, sprite);
+        } else {
+            let color = if tab == selected { [0.70, 0.72, 0.75, 1.] }
+                else if contains_slot(r, mouse) { [0.32, 0.41, 0.51, 1.] }
+                else { [0.16, 0.23, 0.31, 1.] };
+            push_quad(v, r.0, r.1, r.2, r.3, color);
+        }
+        let center = ((r.0 + r.2) * 0.5, (r.1 + r.3) * 0.5);
+        let dy = ((r.3-r.1) * 0.36).min((r.2-r.0) * aspect * 0.4);
+        let dx = dy / aspect;
+        push_catalog_item(v, (center.0-dx,center.1-dy,center.0+dx,center.1+dy), icon, pack);
+    }
+}
+
 fn push_creative_slot(v: &mut Vec<HudVertex>, rect: Rect, view: SlotView, aspect: f32,
     pack: Option<&crate::texpack::TexturePack>)
 {
@@ -3838,29 +3878,49 @@ pub fn build_creative_ui_with_pack(
     search: &str, search_focused: bool, page: usize, pages: usize,
     hover_name: Option<&str>, pack: Option<&crate::texpack::TexturePack>,
 ) -> Vec<HudVertex> {
+    build_creative_tabbed_ui(aspect,layout,catalog_page,inventory,cursor,mouse_ndc,
+        search,search_focused,page,pages,hover_name,pack,None)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_creative_tabbed_ui(
+    aspect: f32, layout: &CreativeLayout, catalog_page: &[SlotView],
+    inventory: &[SlotView;36], cursor: Option<SlotView>, mouse_ndc: (f32,f32),
+    search: &str, search_focused: bool, page: usize, pages: usize,
+    hover_name: Option<&str>, pack: Option<&crate::texpack::TexturePack>,
+    tabs: Option<CreativeTabStyle<'_>>,
+) -> Vec<HudVertex> {
     let aspect = aspect.max(0.1);
     let mut v = Vec::with_capacity(8192);
     push_screen_veil(&mut v);
     push_panel(&mut v, layout.panel, aspect);
 
-    let personal=creative_personal_tab(layout);
-    push_creative_tab(&mut v,personal,"Inventário",aspect,contains_slot(personal,mouse_ndc));
+    if let Some(style) = tabs {
+        push_creative_category_tabs(&mut v, layout.panel, style, mouse_ndc, aspect, pack);
+    } else {
+        let personal=creative_personal_tab(layout);
+        push_creative_tab(&mut v,personal,"Inventário",aspect,contains_slot(personal,mouse_ndc));
+    }
+    let selected = tabs.map(|(tab, _)| tab);
+    let show_search = selected.is_none_or(|tab| tab == CreativeTab::Search);
+    let title_right = if show_search { layout.search.0 } else { layout.panel.2 };
 
     // Título à esquerda do cabeçalho (encolhe para não tocar a busca).
     let title_x = layout.panel.0 + 0.035 / aspect;
     push_text_fitted(
         &mut v,
-        "CRIATIVO",
+        selected.map_or("CRIATIVO", CreativeTab::label),
         title_x,
         layout.search.3 - 0.010,
         0.012,
-        (layout.search.0 - title_x - 0.015 / aspect).max(0.01),
+        (title_right - title_x - 0.015 / aspect).max(0.01),
         aspect,
         [0.95, 0.96, 0.98, 0.98],
     );
 
     // Caixa de busca: fundo, borda (verde quando focada), texto ou
     // dica, cursor piscante simples (barra fixa quando focada).
+    if show_search {
     let s = layout.search;
     push_quad(&mut v, s.0, s.1, s.2, s.3, [0.02, 0.04, 0.06, 0.95]);
     let border = if search_focused {
@@ -3906,6 +3966,7 @@ pub fn build_creative_ui_with_pack(
         }
     }
 
+    }
     // Grade do catálogo da página.
     for (i, rect) in layout.catalog.iter().enumerate() {
         let view = catalog_page.get(i).copied().unwrap_or_default();
@@ -3931,6 +3992,8 @@ pub fn build_creative_ui_with_pack(
         );
     }
     let name_top = layout.name_line.3 - 0.010;
+    let hovered_tab = tabs.and_then(|_| creative_tab_hit(layout.panel, mouse_ndc)).map(CreativeTab::label);
+    let hover_name = hovered_tab.or(hover_name);
     let label = hover_name.unwrap_or("Clique pega a pilha - Shift-clique guarda - roda pagina");
     let px = fit_px_h(label, layout.name_line.2 - layout.name_line.0, 0.0105, aspect);
     push_text_centered(

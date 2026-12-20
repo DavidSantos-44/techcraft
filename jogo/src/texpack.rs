@@ -2149,6 +2149,8 @@ pub struct HudSprites {
     pub hotbar_selection: Option<HudSpriteMesh>,
     pub inventory_panel: Option<HudSpriteMesh>,
     pub creative_personal_panel: Option<HudSpriteMesh>,
+    /// Linha, coluna e estado da aba; somente do JAR/pacote local.
+    pub creative_category_tabs: [[[Option<HudSpriteMesh>; 2]; 7]; 2],
     pub crafting_panel: Option<HudSpriteMesh>,
     pub inventory_portrait: Option<portrait::InventoryPortrait>,
     pub recipe_book_panel: Option<HudSpriteMesh>,
@@ -2490,6 +2492,15 @@ fn load_hud_sprites(source: &Source, warnings: &mut Vec<String>) -> HudSprites {
             .map(|image| image.crop_frac([0.,0.,195./256.,136./256.]).scaled_nearest(195,136))
             .map(|panel| HudSpriteMesh::bake(&panel))
             .filter(|panel| !panel.rects.is_empty()),
+        creative_category_tabs: std::array::from_fn(|row| std::array::from_fn(|col|
+            std::array::from_fn(|active| {
+                let side = if row == 0 { "top" } else { "bottom" };
+                let state = if active == 0 { "unselected" } else { "selected" };
+                sprite(&format!("gui/sprites/container/creative_inventory/tab_{side}_{state}_{}", col + 1), warnings)
+                    .map(|image| HudSpriteMesh::bake(&image))
+                    .filter(|mesh| !mesh.rects.is_empty())
+            })
+        )),
         crafting_panel: sprite("gui/container/crafting_table", warnings)
             .filter(|image| image.width>=256 && image.width==image.height)
             .map(|image| image.crop_frac([0.,0.,176./256.,166./256.]))
