@@ -807,6 +807,22 @@ pub(crate) fn load_local_phantom_sheet(path: &Path) -> Result<Image, String> {
     Ok(image)
 }
 
+/// Ensaio opt-in: só lê a folha do gato da instalação/pasta indicada.
+pub(crate) fn load_local_cat_sheet(path: &Path) -> Result<Image, String> {
+    let stat = std::fs::metadata(path).map_err(|e| format!("pacote tabby: {e}"))?;
+    if !(stat.is_dir() || stat.is_file() && stat.len() <= 128 * 1024 * 1024) {
+        return Err("pacote tabby não é uma pasta ou arquivo de até 128 MiB".into());
+    }
+    let source = Source::open(path)?;
+    let bytes = source.read_exact_capped("assets/minecraft/textures/entity/cat/tabby.png", 256 * 1024)
+        .ok_or("folha tabby ausente no pacote local")?;
+    let image = decode_png_capped(&bytes, 128, 64 * 1024)?;
+    if !matches!((image.width, image.height), (64, 32) | (128, 64)) {
+        return Err("folha tabby precisa seguir a proporção e a grade 64×32".into());
+    }
+    Ok(image.scaled_nearest(64, 32))
+}
+
 fn extract_zip_entry(bytes: &[u8], entry: &ZipEntry) -> Result<Vec<u8>, String> {
     if entry.uncompressed_size > 64 * 1024 * 1024 {
         return Err("entrada ZIP grande demais".into());

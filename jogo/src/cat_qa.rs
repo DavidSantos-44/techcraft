@@ -1,5 +1,8 @@
 //! Entidade de gato para testes de interação. Ainda sem registro no App,
-//! desenho, reprodução, rotina de seguir e persistência em mundos comuns.
+//! desenho no App, reprodução, rotina de seguir e persistência em mundos comuns.
+#[path = "cat_qa/visual.rs"]
+pub mod visual;
+
 use std::num::{NonZeroU32, NonZeroU64};
 
 use crate::item::{Inventory, ITEM_COD};

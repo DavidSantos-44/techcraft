@@ -49,3 +49,19 @@ Controles: um golpe alcançaria o alvo sem gato; morto ou distante
 mantém o mesmo estado de voo; órbita e mergulho inválido ao sol
 não disparam busca. O relógio é da bancada e não muda o formato
 do save.
+
+## Folha local e modelo de bancada
+
+O gato de teste tem uma geometria própria de 11 peças. A malha indexada
+usa 264 vértices e 132 triângulos tanto em pé quanto sentado. A ordem do
+dono muda a pose, mas não altera os 0,60 × 0,70 blocos da caixa de mira.
+Gato morto ou fora da área carregada não emite geometria.
+
+A bancada lê somente a folha Tabby na instalação indicada pelo chamador,
+no caminho canônico do Minecraft Java. Aceita a grade 64 × 32 e a mesma
+grade dobrada (128 × 64), reduzida uma vez na leitura. Ausência, CRC inválido,
+formato incompatível ou regiões invisíveis são recusados, sem baixar,
+empacotar ou desenhar uma textura substituta. Os testes geram PNG e JAR
+sintéticos do zero. Esse ensaio avalia leitura e geometria, não paridade
+visual nem custo de quadro. Ainda não entra no App, não registra entidades
+em mundos comuns e não grava saves.

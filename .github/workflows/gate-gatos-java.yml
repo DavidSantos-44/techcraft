@@ -1,7 +1,7 @@
 name: "TechCraft: regras Java de gatos"
 on:
   push:
-    branches: ['dot/qa-gatos-java', 'dot/qa-gatos-lares', 'dot/qa-gatos-interacao', 'dot/qa-gatos-cancelam-phantom']
+    branches: ['dot/qa-gatos-java', 'dot/qa-gatos-lares', 'dot/qa-gatos-interacao', 'dot/qa-gatos-cancelam-phantom', 'dot/qa-gatos-visual']
 permissions:
   contents: read
 env:
@@ -55,3 +55,13 @@ jobs:
       - name: Preservar comportamento corrente do phantom
         working-directory: jogo
         run: cargo +stable test --locked --lib phantom_flight
+      - name: Validar geometria e folha Tabby local simulada
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --lib cat_visual_)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^test result: ok\. 4 passed; 0 failed;')) {
+            throw 'Geometria, mira ou leitura da folha Tabby não passou.'
+          }
