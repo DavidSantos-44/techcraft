@@ -5,7 +5,7 @@
 use jogo_voxel::{
     chunk::{Chunk, ChunkPos, CHUNK_SIZE, WORLD_HEIGHT},
     generation::{find_dry_spawn, generate_chunk},
-    meshing::{mesh_snapshot_sections, ChunkSnapshot},
+    meshing::{mesh_snapshot_sections, ChunkSnapshot, Mesh},
     occlusion::connectivity_with_summaries,
     streaming::{ChunkStreamer, StreamConfig},
     world::World,
@@ -40,6 +40,7 @@ struct Counts {
     peak_active: usize,
     peak_pending: usize,
     fingerprint: u64,
+    mesh_fingerprint: Option<u64>,
 }
 
 fn track<T>(samples: &mut Vec<u128>, action: impl FnOnce() -> T) -> T {
@@ -63,7 +64,31 @@ fn route(origin: ChunkPos) -> Vec<(ChunkPos, ChunkPos)> {
     }).collect()
 }
 
-fn profile(seed: u64, radius: i32) -> Result<(Counts, Timings), String> {
+// Só no modo de auditoria: a medição normal não toca nos buffers
+// novamente depois do meshing.
+fn fold_mesh(hash: &mut u64, pos: ChunkPos, meshes: &[Mesh]) {
+    let mut push = |word: u32| *hash = (*hash ^ u64::from(word)).wrapping_mul(0x100000001b3);
+    push(pos.x as u32);
+    push(pos.z as u32);
+    for mesh in meshes {
+        for (vertices, indices) in [(&mesh.vertices, &mesh.indices),
+                                   (&mesh.transparent_vertices, &mesh.transparent_indices)] {
+            push(vertices.len() as u32);
+            push(indices.len() as u32);
+            for v in vertices {
+                for f in v.position.into_iter().chain(v.normal).chain(v.color).chain(v.uv).chain(v.light) {
+                    push(f.to_bits());
+                }
+                push(v.tile);
+            }
+            for &i in indices {
+                push(i);
+            }
+        }
+    }
+}
+
+fn profile(seed: u64, radius: i32, audit_mesh: bool) -> Result<(Counts, Timings), String> {
     let (x,_,z) = find_dry_spawn(seed).ok_or("seed sem spawn seco")?;
     let origin=ChunkPos::from_world(x,z);
     let itinerary=route(origin);
@@ -72,7 +97,10 @@ fn profile(seed: u64, radius: i32) -> Result<(Counts, Timings), String> {
     let mut arrivals:VecDeque<(usize,Chunk)>=VecDeque::new();
     let mut mesh_queue=BTreeSet::new();
     let mut now=0;
-    let mut counts=Counts::default();
+    let mut counts=Counts {
+        mesh_fingerprint: audit_mesh.then_some(0xcbf29ce484222325),
+        ..Counts::default()
+    };
 
     let step = |center:ChunkPos, focus:ChunkPos, moving:bool,
         now:&mut usize,counts:&mut Counts, times:&mut Timings,world:&mut World,
@@ -123,7 +151,11 @@ fn profile(seed: u64, radius: i32) -> Result<(Counts, Timings), String> {
                 &|x,y,z|snap.block_local(x,y,z),&world.registry,snap.section_summaries()));
             black_box(connectivity);
             let quads=sections.iter().map(|s|s.quad_count()).sum::<usize>();
-            if moving { counts.snapshots+=1; counts.quads+=quads; }
+            if moving {
+                counts.snapshots+=1;
+                counts.quads+=quads;
+                if let Some(hash) = &mut counts.mesh_fingerprint { fold_mesh(hash, pos, &sections); }
+            }
             break;
         }
         if moving { counts.peak_active=counts.peak_active.max(streamer.active_count()); }
@@ -188,8 +220,13 @@ fn main() -> Result<(), String> {
     let mut args=std::env::args().skip(1);
     let seed=args.next().map(|v|v.parse::<u64>()).transpose().map_err(|_|"seed inválida")?.unwrap_or(20261217);
     let radius=args.next().map(|v|v.parse::<i32>()).transpose().map_err(|_|"raio inválido")?.unwrap_or(6);
-    if !(1..=8).contains(&radius) || args.next().is_some() { return Err("use [seed] [raio de 1 a 8]".into()); }
-    let (counts,mut times)=profile(seed,radius)?;
+    let audit = match args.next().as_deref() {
+        Some("--malha-exata") => true,
+        None => false,
+        _ => return Err("use [seed] [raio de 1 a 8] [--malha-exata]".into()),
+    };
+    if !(1..=8).contains(&radius) || args.next().is_some() { return Err("use [seed] [raio de 1 a 8] [--malha-exata]".into()); }
+    let (counts,mut times)=profile(seed,radius,audit)?;
     println!("TRAVESSIA_OK seed={seed} raio={radius} {counts:?}");
     report("plano",&mut times.plan);
     report("geracao",&mut times.generation);
@@ -203,8 +240,8 @@ fn main() -> Result<(), String> {
 
 #[test]
 fn travessia_repetivel_sem_perder_chunks_ou_reordenar_resultado() {
-    let (a,_)=profile(20261217,1).unwrap();
-    let (b,_)=profile(20261217,1).unwrap();
+    let (a,_)=profile(20261217,1,true).unwrap();
+    let (b,_)=profile(20261217,1,true).unwrap();
     assert_eq!(a,b);
     assert!(a.inserted>0 && a.unloaded>0 && a.snapshots>0 && a.quads>0);
     assert!(a.final_active>=9);

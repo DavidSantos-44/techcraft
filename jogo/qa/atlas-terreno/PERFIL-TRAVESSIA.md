@@ -35,3 +35,14 @@ com cinco chunks, o conteúdo temporário de luz cai de 640 KiB para 64
 KiB, sem contar alocações do mapa. O relight orçado de fluido continua
 lendo os rascunhos completos. Reusar a saída da primeira passagem mostrou
 ganho no P50, mas elevou o P95 de uma seed na sonda e ficou de fora.
+
+Para auditar uma alteração no mesher, acrescente `--malha-exata` depois
+do raio. O resumo extra inclui posição, normal, cor/AO, UV, material,
+luz e índices de cada malha opaca/translúcida da travessia; roda fora do
+cronômetro da etapa. Não compare desempenho nesse modo: percorre os
+buffers e pode alterar a pressão de cache nas etapas seguintes.
+
+A primeira experiência (reusar os quatro vizinhos de AO entre cantos)
+preservou os resumos nas duas rotas, mas piorou o P50 em ambas. O
+mesher ficou inalterado. Use o modo só para testar novos candidatos,
+com as mesmas seeds e a mesma configuração de modelos.
