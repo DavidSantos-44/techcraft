@@ -87,7 +87,7 @@ try {
     foreach ($path in @($exe,$ship,$phantom,$updater)) {
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw 'Extraia o ZIP inteiro antes de abrir a previa.' }
     }
-    foreach ($path in @($qa,$worlds,(Join-Path $worlds 'qa-texturas-no-mundo'),(Join-Path $worlds 'qa-texturas-no-criativo'),(Join-Path $worlds 'qa-phantom-relogio'),(Join-Path $worlds 'qa-arvores-na-neve'))) {
+    foreach ($path in @($qa,$worlds,(Join-Path $worlds 'qa-texturas-no-mundo'),(Join-Path $worlds 'qa-texturas-no-criativo'),(Join-Path $worlds 'qa-phantom-relogio'),(Join-Path $worlds 'qa-arvores-na-neve'),(Join-Path $worlds 'qa-nascente-subterranea'))) {
         $item = Get-Item -LiteralPath $path -Force
         if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
             throw 'Os mundos da previa precisam estar em pastas reais e separadas dos seus saves.'

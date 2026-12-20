@@ -87,7 +87,8 @@ mod tests {
         let root = PathBuf::from(std::env::var_os("TECHCRAFT_TEST_GENERAL_ROOT").unwrap());
         let worlds = root.join("mundos");
         let entries = crate::shell::list_worlds(&worlds);
-        assert_eq!(entries.len(), 5);
+        assert_eq!(entries.len(), 6);
+        assert!(entries.iter().any(|entry| entry.slug=="qa-nascente-subterranea"));
         let entry = |slug: &str| entries.iter().find(|e| e.slug == slug).unwrap().clone();
         let mut app = App::build(AudioEngine::silent_for_test);
         let survival = entry("qa-texturas-no-mundo");

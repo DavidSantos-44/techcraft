@@ -14,6 +14,11 @@ $phantomStage = Join-Path $env:RUNNER_TEMP 'techcraft-phantom-montagem'
 if ($LASTEXITCODE -ne 0) { throw 'O mundo do phantom nao foi preparado.' }
 Move-Item -LiteralPath (Join-Path $phantomStage 'mundos/qa-phantom-relogio') -Destination (Join-Path $qa 'mundos')
 Remove-Item -LiteralPath $phantomStage -Recurse
+$springStage = Join-Path $env:RUNNER_TEMP 'techcraft-nascente-montagem'
+& "$build/examples/dot_sonda_nascente_subterranea.exe" '--world' $springStage
+if ($LASTEXITCODE -ne 0) { throw 'O mundo da nascente nao foi preparado.' }
+Move-Item -LiteralPath (Join-Path $springStage 'mundos/qa-nascente-subterranea') -Destination (Join-Path $qa 'mundos')
+Remove-Item -LiteralPath $springStage -Recurse
 foreach ($file in @('Jogar-Geral.cmd','Jogar-Geral.ps1')) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $OutputRoot
 }
@@ -64,26 +69,28 @@ if ($LASTEXITCODE -ne 0 -or -not ($again -cmatch '^END_GENERAL_READY seed=') -or
     throw 'O lancador mexeu no save anterior do navio.'
 }
 @("TECHCRAFT_TEST_GENERAL_ROOT=$(Join-Path $copy 'qa-end-nativo')",
-  "TECHCRAFT_TEST_GENERAL_JAVA=$EndFixture") | Out-File -LiteralPath $env:GITHUB_ENV -Append
+  "TECHCRAFT_TEST_GENERAL_JAVA=$EndFixture",
+  "TECHCRAFT_TEST_SPRING_ROOT=$(Join-Path $copy 'qa-end-nativo')") | Out-File -LiteralPath $env:GITHUB_ENV -Append
 Write-Output 'GENERAL_LAUNCHER_OK'
 
-@('PREVIA GERAL 6 TECHCRAFT - PHANTOMS E SALVAMENTO',
+@('PREVIA GERAL 7 TECHCRAFT - NASCENTE SUBTERRANEA',
   'Extraia o ZIP em pasta nova e abra somente Jogar-Geral.cmd.',
   'Para trocar de teste: Esc > Salvar e sair para o menu > Jogar. Nao feche o jogo.',
   '',
-  'QA Phantom Relogio: o bando vem pelo alto. Mate so um, salve e volte ao menu.',
-  'Reabra o mesmo mundo: os sobreviventes continuam no mundo, e cada morte paga uma membrana e XP.',
+  'QA Nascente Subterranea: olhe a queda em frente. A agua deve descer da parede sem alagar o piso seco.',
+  'Salve e reabra pelo menu. A queda deve continuar no mesmo lugar, sem espalhar agua nova.',
+  'Se ainda nao testou QA Phantom Relogio: mate so um, salve e reabra. Confira o bando e o saque sem duplicar.',
   'O Criativo aprovado e os outros mundos seguem no mesmo menu, sem precisar repetir os testes.',
   '',
   'Usa o Java da sua instalacao. Os mundos de teste nao mexem nos seus saves. O atualizador esta desligado.',
-  'A queda subterranea ainda tem problema visual. A correcao desta previa evita alagamento ao reabrir, nao muda como a queda aparece.') |
+  'Esta nascente e um cenario isolado, nao foi ligada a geracao de mundos normais.') |
     Set-Content -Encoding utf8 -LiteralPath (Join-Path $OutputRoot 'LEIA-TESTE.txt')
 $binaryHash = (Get-FileHash -LiteralPath (Join-Path $OutputRoot 'TechCraft-Visual-B.exe')).Hash
-@{tipo='previa-geral-4-icones-arvores';fonte=$env:GITHUB_SHA;sha256=$binaryHash} |
+@{tipo='previa-geral-7-nascente';fonte=$env:GITHUB_SHA;sha256=$binaryHash} |
     ConvertTo-Json | Set-Content -Encoding utf8 -LiteralPath (Join-Path $OutputRoot 'previa-manifesto.json')
 $expected = @('Jogar-Geral.cmd','Jogar-Geral.ps1','TechCraft-Visual-B.exe','Preparar-Navio.exe',
     'dot_qa_phantom.exe','LEIA-TESTE.txt','previa-manifesto.json','qa-end-nativo/atualizador.txt')
-foreach ($slug in @('qa-texturas-no-mundo','qa-texturas-no-criativo','qa-phantom-relogio','qa-arvores-na-neve')) {
+foreach ($slug in @('qa-texturas-no-mundo','qa-texturas-no-criativo','qa-phantom-relogio','qa-arvores-na-neve','qa-nascente-subterranea')) {
     $expected += @("qa-end-nativo/mundos/$slug/meta.cfg","qa-end-nativo/mundos/$slug/mundo.dvxl")
 }
 $files = @(Get-ChildItem -LiteralPath $OutputRoot -Recurse -File -Force)

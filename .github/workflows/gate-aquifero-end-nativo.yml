@@ -1,7 +1,7 @@
 name: "TechCraft: QA integrado de texturas, aquiferos e End"
 on:
   push:
-    branches: ['dot/qa-livros-criativo', 'dot/qa-armadura-criativo', 'dot/qa-geral-end-novo', 'dot/qa-geral-reparo-visual', 'dot/atlas-upload-temporarios']
+    branches: ['dot/qa-livros-criativo', 'dot/qa-armadura-criativo', 'dot/qa-geral-end-novo', 'dot/qa-geral-reparo-visual', 'dot/atlas-upload-temporarios', 'dot/qa-geral-nascentes']
 permissions:
   contents: read
 env:
@@ -52,7 +52,7 @@ jobs:
           if ($status -ne 0 -or $out -cnotcontains 'END_NATIVE_MENU_OK seed=81' -or $out -cnotcontains 'END_NATIVE_AQUIFER_OK' -or -not ($out -cmatch '^END_NATIVE_NEW_WORLD_OK seed=81 criacao_ms=') -or $out -cnotcontains 'END_NATIVE_REWARD_OK inventario=1 moldura=vazia') { throw 'Fluxo do App não comprovado.' }
   previa:
     needs: integrado
-    if: github.ref == 'refs/heads/dot/qa-geral-reparo-visual' && contains(github.event.head_commit.message, '[previa-geral]')
+    if: github.ref == 'refs/heads/dot/qa-geral-nascentes' && contains(github.event.head_commit.message, '[previa-geral]')
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -66,9 +66,9 @@ jobs:
           workspaces: jogo
           shared-key: techcraft-windows
           save-if: 'false'
-      - name: Compilar um jogo e três preparadores de QA
+      - name: Compilar um jogo e quatro preparadores de QA
         working-directory: jogo
-        run: cargo +stable build --locked --release --features render,audio,qa-end-native --bin jogo-voxel-david --example dot_qa_quatro_texturas --example dot_qa_navio_geral --example dot_qa_phantom
+        run: cargo +stable build --locked --release --features render,audio,qa-end-native --bin jogo-voxel-david --example dot_qa_quatro_texturas --example dot_qa_navio_geral --example dot_qa_phantom --example dot_sonda_nascente_subterranea
       - name: Testar F7 pelo App com molde descartavel
         shell: pwsh
         run: |
@@ -90,9 +90,16 @@ jobs:
           $status = $LASTEXITCODE
           $lines | Write-Output
           if ($status -ne 0 -or $lines -cnotcontains 'GENERAL_SESSION_OK' -or $lines -cnotcontains 'GENERAL_TEXTURES_CREATIVE_OK' -or $lines -cnotcontains 'GENERAL_CREATIVE_TABS_OK' -or $lines -cnotcontains 'GENERAL_PHANTOM_NATURAL_OK' -or $lines -cnotcontains 'GENERAL_SNOW_TREES_OK') { throw 'Troca de mundos não verificada.' }
+      - name: Reabrir a nascente do próprio ZIP no App sem alterar outro mundo
+        shell: pwsh
+        run: |
+          $lines = @(cargo +stable test --locked --manifest-path jogo/Cargo.toml --features render,audio,qa-end-native --lib nascente_subterranea_abre_no_menu_salva_e_reabre_sem_alagar -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $lines | Write-Output
+          if ($status -ne 0 -or -not ($lines -cmatch '^SPRING_MENU_REOPEN_OK seed=7')) { throw 'Reabertura da nascente do pacote não comprovada.' }
       - uses: actions/upload-artifact@v4
         with:
-          name: techcraft-previa-geral-6-${{ github.sha }}
+          name: techcraft-previa-geral-7-${{ github.sha }}
           path: ${{ runner.temp }}/TechCraft Previa Geral
           if-no-files-found: error
           retention-days: 7
