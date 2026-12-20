@@ -126,6 +126,18 @@ try {
             }
         }
     }
+    $cat = Get-Item -LiteralPath (Join-Path $worlds 'qa-gato') -Force -ErrorAction SilentlyContinue
+    if ($cat) {
+        if (-not $cat.PSIsContainer -or ($cat.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'A arena do gato precisa estar dentro da previa, sem atalhos.'
+        }
+        foreach ($file in @('meta.cfg','mundo.dvxl')) {
+            $save = Get-Item -LiteralPath (Join-Path $cat.FullName $file) -Force
+            if ($save.PSIsContainer -or ($save.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                throw 'Arquivos da arena do gato precisam estar dentro da previa, sem atalhos.'
+            }
+        }
+    }
     if ((Get-Content -LiteralPath $updater -Raw).Trim() -cne 'off') { throw 'Atualizador da previa precisa estar desligado.' }
     $java = if ($env:TECHCRAFT_JAVA_REF) { Compatible $env:TECHCRAFT_JAVA_REF } else { Resolve-Java }
     if (-not $java -and $env:TECHCRAFT_JAVA_REF -and -not $CheckOnly) { $java = Resolve-Java }
@@ -152,6 +164,7 @@ try {
     $env:TECHCRAFT_QA_PHANTOM_TIMING = '1'
     $env:TECHCRAFT_QA_PHANTOM_NATURAL = '1'
     $env:TECHCRAFT_QA_END_NATIVO_ROOT = $qa
+    $env:TECHCRAFT_QA_CAT_ROOT = if ($cat) { $qa } else { $null }
     $env:TECHCRAFT_UPDATE_URL = 'off'
     $env:TECHCRAFT_QA_ICONES = '1'
     $game = Start-Process -FilePath $exe -WorkingDirectory $qa -Wait -PassThru

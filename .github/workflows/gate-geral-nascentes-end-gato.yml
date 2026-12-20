@@ -1,0 +1,62 @@
+name: "TechCraft: pacote único de nascentes, End e gato"
+on:
+  push:
+    branches: ['dot/qa-geral-nascentes-end-gato']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  previa:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Validar a combinação de código e as cenas fora do pacote
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --lib --test dot_salmao --test dot_pesca --example dot_sonda_nascente_subterranea --test dot_rio_proveniencia --test pacote_texturas
+      - name: Compilar somente um jogo com os preparadores auxiliares
+        working-directory: jogo
+        run: cargo +stable build --locked --release --features render,audio,qa-end-native,qa-cat-arena --bin jogo-voxel-david --example dot_qa_quatro_texturas --example dot_qa_navio_geral --example dot_qa_phantom --example dot_sonda_nascente_subterranea --example dot_qa_travessia_end --example dot_qa_gato_arena
+      - name: Ensaiar a montagem, o lançador único e a lista fechada de arquivos
+        shell: pwsh
+        run: |
+          $fixture = Join-Path $env:RUNNER_TEMP 'end-pacote-fixture.jar'
+          python ./jogo/qa/visual-b/cria-catalogo-navio-sintetico.py $fixture
+          if ($LASTEXITCODE -ne 0) { throw 'Falhou o catálogo sintético.' }
+          $out = @(./jogo/qa/visual-b/monta-previa-geral.ps1 -OutputRoot (Join-Path $env:RUNNER_TEMP 'TechCraft Previa Geral') -EndFixture $fixture -IncluirTravessia -IncluirDuasNascentes -IncluirGato)
+          $out | Write-Output
+          foreach ($marker in @('GENERAL_CAT_PACKAGE_OK','GENERAL_PAIR_PACKAGE_OK','GENERAL_TRAIL_FALLBACK_OK','GENERAL_LAUNCHER_OK','GENERAL_PACKAGE_OK')) {
+            if ($out -cnotcontains $marker) { throw "Faltou a validação: $marker" }
+          }
+          "TECHCRAFT_TEST_END_FIXTURE=$fixture" | Out-File -LiteralPath $env:GITHUB_ENV -Append
+      - name: Abrir as cenas da própria cópia do pacote no mesmo executável
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $scenes = [ordered] @{
+            'previa_geral_troca_de_mundo_no_mesmo_app_sem_vazar_sessoes' = 'GENERAL_SESSION_OK'
+            'duas_nascentes_no_menu' = '^SPRING_PAIR_MENU_OK seed=23 '
+            'cenario_travessia_abre_na_saida_real_e_preserva_posicao' = 'END_TRAIL_QA_APP_OK seed=6'
+            'cat_arena_app_do_pacote_geral_troca_sem_vazar_estado' = 'GENERAL_CAT_SESSION_OK vertices=396 fish_spent=1 neighbor_unchanged=1'
+            'perola_caminhada_e_reabertura_do_navio_sem_f7' = '^END_APP_RETURN_AND_SAVE_OK seed=6 '
+          }
+          foreach ($test in $scenes.Keys) {
+            $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --lib $test -- --ignored --nocapture)
+            $status = $LASTEXITCODE
+            $out | Write-Output
+            if ($status -ne 0 -or -not ($out -cmatch $scenes[$test])) {
+              throw "Não foi possível comprovar a cena: $test"
+            }
+          }

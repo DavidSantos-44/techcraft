@@ -89,7 +89,10 @@ mod tests {
         let entries = crate::shell::list_worlds(&worlds);
         let has_trail = std::env::var_os("TECHCRAFT_TEST_END_TRAIL_ROOT").as_deref() == Some(root.as_os_str());
         let has_pair = std::env::var_os("TECHCRAFT_TEST_SPRING_PAIR_ROOT").as_deref() == Some(root.as_os_str());
-        assert_eq!(entries.len(), 6 + usize::from(has_trail) + usize::from(has_pair));
+        let has_cat = cfg!(feature = "qa-cat-arena") &&
+            std::env::var_os("TECHCRAFT_TEST_GENERAL_CAT_ROOT").as_deref() == Some(root.as_os_str());
+        assert_eq!(entries.len(), 6 + usize::from(has_trail) + usize::from(has_pair) + usize::from(has_cat));
+        assert_eq!(entries.iter().any(|entry| entry.slug=="qa-gato"), has_cat);
         assert_eq!(entries.iter().any(|entry| entry.slug=="qa-duas-nascentes"), has_pair);
         assert_eq!(entries.iter().any(|entry| entry.slug=="qa-travessia-do-end"), has_trail);
         assert!(entries.iter().any(|entry| entry.slug=="qa-nascente-subterranea"));

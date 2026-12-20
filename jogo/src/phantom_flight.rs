@@ -137,16 +137,33 @@ impl Flight {
         percept: Perception,
         elapsed: Duration,
     ) -> FlightEvents {
+        self.advance_guarded(world, percept, elapsed, |_| false).0
+    }
+
+    /// Bancada opt-in. O guard observa todo passo, mas só recebe uma
+    /// caixa quando o mergulho anterior ainda pode atingir a presa.
+    /// O cancelamento limpa a presa também nos passos restantes do lote.
+    pub(crate) fn advance_guarded(
+        &mut self,
+        world: &World,
+        mut percept: Perception,
+        elapsed: Duration,
+        mut guard: impl FnMut(Option<Aabb>) -> bool,
+    ) -> (FlightEvents, bool) {
         let mut out = FlightEvents::default();
+        let mut cancelled = false;
         if world.dimension != Dimension::Overworld {
-            return out;
+            return (out, cancelled);
         }
         self.remainder_ns += elapsed.as_nanos().min(u128::from(STEP_NS * 5)) as u64;
         while self.remainder_ns >= STEP_NS {
             self.remainder_ns -= STEP_NS;
-            self.step(world, percept, &mut out);
+            if self.step(world, percept, &mut out, &mut guard) {
+                cancelled = true;
+                percept.target = None;
+            }
         }
-        out
+        (out, cancelled)
     }
 
     fn enter(&mut self, phase: Phase) {
@@ -154,9 +171,15 @@ impl Flight {
         self.phase_ticks = 0;
     }
 
-    fn step(&mut self, world: &World, percept: Perception, out: &mut FlightEvents) {
+    fn step(
+        &mut self,
+        world: &World,
+        percept: Perception,
+        out: &mut FlightEvents,
+        guard: &mut impl FnMut(Option<Aabb>) -> bool,
+    ) -> bool {
         out.sunny_steps += u8::from(percept.sun_exposed);
-        let prey = percept
+        let mut prey = percept
             .target
             .filter(|b| {
                 valid(b.min)
@@ -171,7 +194,13 @@ impl Flight {
                     .then_some((box_, p))
             });
         let cat = percept.cat.filter(|&p| valid(p));
-        if cat.is_some() {
+        let can_continue = cat.is_none() && self.phase == Phase::Swoop &&
+            prey.is_some() && !percept.sun_exposed && self.phase_ticks < 35;
+        let cancelled = guard(can_continue.then(|| self.bounds())) && can_continue;
+        if cancelled {
+            prey = None;
+            self.enter(Phase::Orbit);
+        } else if cat.is_some() {
             if self.phase != Phase::AvoidCat {
                 self.enter(Phase::AvoidCat);
             }
@@ -231,7 +260,7 @@ impl Flight {
             if self.phase != Phase::AvoidCat {
                 self.enter(Phase::Recover);
             }
-            return;
+            return cancelled;
         }
         if self.phase == Phase::Swoop {
             if let Some((target, _)) = prey {
@@ -239,11 +268,12 @@ impl Flight {
                     out.impacts += 1;
                     self.velocity = self.velocity * 0.2;
                     self.enter(Phase::Recover);
-                    return;
+                    return cancelled;
                 }
             }
         }
         self.center = next;
+        cancelled
     }
 }
 

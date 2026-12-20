@@ -1,0 +1,149 @@
+name: "TechCraft: regras Java de gatos"
+on:
+  push:
+    branches: ['dot/qa-gatos-java', 'dot/qa-gatos-lares', 'dot/qa-gatos-interacao', 'dot/qa-gatos-cancelam-phantom', 'dot/qa-gatos-visual', 'dot/qa-gatos-atlas', 'dot/qa-gatos-gpu', 'dot/qa-gatos-app']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  regras:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Conferir relógio, terreno e cotas sem ativar geração
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --lib cat_spawn_)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^test result: ok\. 5 passed; 0 failed;')) {
+            throw 'Regras de tentativa de gatos incompletas.'
+          }
+      - name: Validar lares reais e reabrir pela versão atual do save
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --lib cat_homes_)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^test result: ok\. 5 passed; 0 failed;')) {
+            throw 'Adaptação de lares ocupados incompleta.'
+          }
+      - name: Validar mira, domesticação e percepção de gatos pelo phantom
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --lib cat_qa_)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^test result: ok\. 8 passed; 0 failed;')) {
+            throw 'Bancada de interação de gatos incompleta.'
+          }
+      - name: Preservar comportamento corrente do phantom
+        working-directory: jogo
+        run: cargo +stable test --locked --lib phantom_flight
+      - name: Validar geometria e folha Tabby local simulada
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --lib cat_visual_)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^test result: ok\. 4 passed; 0 failed;')) {
+            throw 'Geometria, mira ou leitura da folha Tabby não passou.'
+          }
+      - name: Anexar atlas Tabby sem deslocar os existentes e validar os sete mips
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --lib cat_atlas_ -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^test result: ok\. 4 passed; 0 failed;') -or
+              -not ($out -cmatch '^CAT_ATLAS_APPEND_OK existing=[0-9]+ layer=[0-9]+ reserve=3 bytes=16384$')) {
+            throw 'A camada Tabby ou o cache de poses deslocou um recurso existente.'
+          }
+      - name: Compilar bancada gráfica no Windows
+        if: github.ref == 'refs/heads/dot/qa-gatos-gpu'
+        working-directory: jogo
+        run: cargo +stable check --locked --features render --example dot_qa_gato_gpu
+      - name: Validar clique, atlas e reabertura pelo App sem ativar em mundos normais
+        if: github.ref == 'refs/heads/dot/qa-gatos-app'
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,qa-cat-arena --lib cat_arena_app -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^test result: ok\. 2 passed; 0 failed;') -or
+              -not ($out -cmatch '^CAT_ARENA_APP_OK vertices=396 fish_spent=1 poses_saved=2$')) {
+            throw 'Arena do App não preservou o escopo, atlas ou as duas poses.'
+          }
+      - name: Preparar save isolado com a entrada do jogo
+        if: github.ref == 'refs/heads/dot/qa-gatos-app'
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $scene = Join-Path $env:RUNNER_TEMP 'techcraft-gato-arena-ci'
+          cargo +stable run --locked --features qa-cat-arena --example dot_qa_gato_arena -- "$scene"
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path (Join-Path $scene 'mundos/qa-gato/mundo.dvxl'))) {
+            throw 'Preparador não escreveu o save descartável esperado.'
+          }
+      - name: Confirmar que o executável padrão compila sem a arena
+        if: github.ref == 'refs/heads/dot/qa-gatos-app'
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio --bin jogo-voxel-david
+  pixels:
+    if: github.ref == 'refs/heads/dot/qa-gatos-gpu'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      WGPU_BACKEND: vulkan
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-linux-gpu-qa
+          save-if: 'false'
+      - name: Instalar e selecionar Vulkan de software no runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers
+          shopt -s nullglob
+          candidates=(/usr/share/vulkan/icd.d/lvp_icd*.json)
+          if (( ${#candidates[@]} != 1 )); then
+            printf 'Esperado um ICD Lavapipe; encontrados: %s\n' "${candidates[*]}" >&2
+            exit 1
+          fi
+          printf 'VK_DRIVER_FILES=%s\n' "${candidates[0]}" >> "$GITHUB_ENV"
+      - name: Conferir os pixels das duas poses com uma folha 100% sintética
+        working-directory: jogo
+        shell: bash
+        run: |
+          set -euo pipefail
+          export XDG_RUNTIME_DIR="$(mktemp -d)"
+          python3 qa/gatos/cria-folha-sintetica.py "$RUNNER_TEMP/qa-cat-fixture.jar"
+          cargo +stable run --locked --features render --example dot_qa_gato_gpu -- "$RUNNER_TEMP/qa-cat-fixture.jar" | tee "$RUNNER_TEMP/qa-cat-gpu.log"
+          grep -E '^CAT_GPU_ADAPTER backend=Vulkan type=Cpu ' "$RUNNER_TEMP/qa-cat-gpu.log"
+          grep -E '^CAT_GPU_FRAME_OK stand=[0-9]+ sit=[0-9]+ heights=[0-9]+,[0-9]+ changed=[0-9]+$' "$RUNNER_TEMP/qa-cat-gpu.log"

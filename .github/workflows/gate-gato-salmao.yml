@@ -1,0 +1,48 @@
+name: "TechCraft: salmão pescado e gato na arena"
+on:
+  push:
+    branches: ['dot/qa-gato-salmao']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  gato:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Pescar, domesticar, salvar e reabrir sem perder o gato
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,qa-cat-arena --lib --test dot_salmao --test dot_pesca -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'CAT_CAUGHT_SALMON_OK rod=63 raw=0 cooked=1 cod=2 xp=1 pose=sitting') {
+            throw 'Integração de pesca, gato e menu não comprovada.'
+          }
+      - name: Preparar a arena com bacia e vara sem tocar mundos anteriores
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $scene = Join-Path $env:RUNNER_TEMP 'techcraft-gato-salmao-ci'
+          $out = @(cargo +stable run --locked --features qa-cat-arena --example dot_qa_gato_arena -- "$scene")
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'CAT_ARENA_BASIN_OK fishing_basin=1 rod=1' -or -not (Test-Path (Join-Path $scene 'mundos/qa-gato/mundo.dvxl'))) {
+            throw 'O preparador não reabriu a arena com vara e bacia.'
+          }
+      - name: Compilar o jogo sem a arena experimental
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio --bin jogo-voxel-david

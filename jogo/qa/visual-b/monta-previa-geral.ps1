@@ -2,7 +2,8 @@ param(
     [Parameter(Mandatory=$true)][string]$OutputRoot,
     [Parameter(Mandatory=$true)][string]$EndFixture,
     [switch]$IncluirTravessia,
-    [switch]$IncluirDuasNascentes
+    [switch]$IncluirDuasNascentes,
+    [switch]$IncluirGato
 )
 $ErrorActionPreference = 'Stop'
 if ((git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA) { throw 'Fonte diferente do CI.' }
@@ -32,6 +33,19 @@ if ($IncluirDuasNascentes) {
     }
     Move-Item -LiteralPath (Join-Path $pairStage 'mundos/qa-duas-nascentes') -Destination (Join-Path $qa 'mundos')
     $pairHash = (Get-FileHash -LiteralPath (Join-Path $OutputRoot $pairRel)).Hash
+}
+$catRel = 'qa-end-nativo/mundos/qa-gato/mundo.dvxl'
+if ($IncluirGato) {
+    $catStage = Join-Path $env:RUNNER_TEMP 'techcraft-gato-montagem'
+    $built = @(& "$build/examples/dot_qa_gato_arena.exe" $catStage)
+    $status = $LASTEXITCODE
+    $built | Write-Output
+    if ($status -ne 0 -or $built -cnotcontains 'CAT_ARENA_BASIN_OK fishing_basin=1 rod=1') {
+        throw 'A arena de pesca e gato nao foi preparada.'
+    }
+    Move-Item -LiteralPath (Join-Path $catStage 'mundos/qa-gato') -Destination (Join-Path $qa 'mundos')
+    $catHash = (Get-FileHash -LiteralPath (Join-Path $OutputRoot $catRel)).Hash
+    Remove-Item -LiteralPath $catStage -Recurse
 }
 foreach ($file in @('Jogar-Geral.cmd','Jogar-Geral.ps1')) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $OutputRoot
@@ -65,6 +79,7 @@ with zipfile.ZipFile(sys.argv[1], "a") as z:
     }.items():
         z.writestr(f"assets/minecraft/textures/block/{name}.png", png(color, 512 if name == "water_still" else 16))
     z.writestr("assets/minecraft/textures/entity/phantom.png", png((126, 134, 184, 255), height=64, width=64))
+    z.writestr("assets/minecraft/textures/entity/cat/tabby.png", png((147, 100, 62, 255), height=32, width=64))
 '@ | python - $EndFixture
 if ($LASTEXITCODE -ne 0) { throw 'Falhou o JAR sintético.' }
 $copy = Join-Path $env:RUNNER_TEMP 'techcraft-geral-verificacao'
@@ -119,9 +134,16 @@ if ($IncluirDuasNascentes) {
     "TECHCRAFT_TEST_SPRING_PAIR_ROOT=$(Join-Path $copy 'qa-end-nativo')" | Out-File -LiteralPath $env:GITHUB_ENV -Append
     Write-Output 'GENERAL_PAIR_PACKAGE_OK'
 }
+if ($IncluirGato) {
+    if ((Get-FileHash -LiteralPath (Join-Path $copy $catRel)).Hash -cne $catHash) {
+        throw 'O lancador alterou o save da arena do gato.'
+    }
+    "TECHCRAFT_TEST_GENERAL_CAT_ROOT=$(Join-Path $copy 'qa-end-nativo')" | Out-File -LiteralPath $env:GITHUB_ENV -Append
+    Write-Output 'GENERAL_CAT_PACKAGE_OK'
+}
 Write-Output 'GENERAL_LAUNCHER_OK'
 
-$title = if ($IncluirTravessia) { 'CANDIDATA TECHCRAFT - END E TERRENO' } else { 'PREVIA GERAL 7 TECHCRAFT - NASCENTE SUBTERRANEA' }
+$title = if ($IncluirGato) { 'CANDIDATA TECHCRAFT - NASCENTES, END E GATO' } elseif ($IncluirTravessia) { 'CANDIDATA TECHCRAFT - END E TERRENO' } else { 'PREVIA GERAL 7 TECHCRAFT - NASCENTE SUBTERRANEA' }
 $guide = @($title,
   'Extraia o ZIP em pasta nova e abra somente Jogar-Geral.cmd.',
   'Para trocar de teste: Esc > Salvar e sair para o menu > Jogar. Nao feche o jogo.',
@@ -141,9 +163,14 @@ if ($IncluirDuasNascentes) {
     $guide += @('', 'QA Duas Nascentes: veja a primeira queda. Pule para o sul e olhe para noroeste para ver a segunda.',
         'Salve na segunda queda e reabra: posicao, angulo e agua precisam estar iguais.')
 }
+if ($IncluirGato) {
+    $guide += @('', 'QA Gato: pegue a vara no slot 3 e pesque na bacia a direita.',
+        'Mire no gato segurando salmao ou bacalhau cru; clique com o botao direito. Salve e reabra.',
+        'A arena precisa da textura do gato da instalacao local. Se nao abrir, os outros mundos continuam acessiveis.')
+}
 $guide | Set-Content -Encoding utf8 -LiteralPath (Join-Path $OutputRoot 'LEIA-TESTE.txt')
 $binaryHash = (Get-FileHash -LiteralPath (Join-Path $OutputRoot 'TechCraft-Visual-B.exe')).Hash
-$packageKind = if ($IncluirTravessia) { 'candidata-end-terreno' } else { 'previa-geral-7-nascente' }
+$packageKind = if ($IncluirGato) { 'candidata-nascentes-end-gato' } elseif ($IncluirTravessia) { 'candidata-end-terreno' } else { 'previa-geral-7-nascente' }
 @{tipo=$packageKind;fonte=$env:GITHUB_SHA;sha256=$binaryHash} |
     ConvertTo-Json | Set-Content -Encoding utf8 -LiteralPath (Join-Path $OutputRoot 'previa-manifesto.json')
 $expected = @('Jogar-Geral.cmd','Jogar-Geral.ps1','TechCraft-Visual-B.exe','Preparar-Navio.exe',
@@ -154,6 +181,9 @@ foreach ($slug in @('qa-texturas-no-mundo','qa-texturas-no-criativo','qa-phantom
 }
 if ($IncluirDuasNascentes) {
     $expected += @('qa-end-nativo/mundos/qa-duas-nascentes/meta.cfg',$pairRel)
+}
+if ($IncluirGato) {
+    $expected += @('qa-end-nativo/mundos/qa-gato/meta.cfg',$catRel)
 }
 $files = @(Get-ChildItem -LiteralPath $OutputRoot -Recurse -File -Force)
 if ($files.Count -ne $expected.Count) { throw 'Quantidade inesperada de arquivos na previa geral.' }
