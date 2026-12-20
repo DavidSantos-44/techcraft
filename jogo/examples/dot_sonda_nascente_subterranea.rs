@@ -17,6 +17,8 @@ use std::{borrow::Borrow, collections::{HashMap,HashSet},path::Path,sync::Arc};
 
 #[path = "nascente/amostragem.rs"]
 mod amostragem;
+#[path = "nascente/par.rs"]
+mod par;
 
 const UP: IVec3 = IVec3::new(0, 1, 0);
 const DOWN: IVec3 = IVec3::new(0, -1, 0);
@@ -123,6 +125,13 @@ fn settle(seed: u64, chunks: &[Chunk], initial: &World, site: Mouth, order: usiz
 fn settle_from(seed:u64,chunks:&[impl Borrow<Chunk>],original:impl Fn(IVec3)->Option<BlockId>,site:Mouth,order:usize,
     stop_when_idle:bool)->(World,Observation,usize)
 {
+    settle_sites(seed,chunks,original,std::slice::from_ref(&site),order,stop_when_idle)
+}
+
+fn settle_sites(seed:u64,chunks:&[impl Borrow<Chunk>],original:impl Fn(IVec3)->Option<BlockId>,
+    sites:&[Mouth],order:usize,stop_when_idle:bool)->(World,Observation,usize)
+{
+    let top=sites.iter().map(|site|site.origin.y).max().expect("sem fonte");
     let mut w=loaded(seed,chunks,order);
     let mut fluid=FluidSystem::new();
     let mut order_of_notices: Vec<_> = chunks.iter().map(|c| c.borrow().pos).collect();
@@ -133,8 +142,12 @@ fn settle_from(seed:u64,chunks:&[impl Borrow<Chunk>],original:impl Fn(IVec3)->Op
     }
     // O surgimento é explícito, uma vez, depois de registrar os vizinhos.
     // Não reativa uma fonte de aquífero existente nem usa wake geral.
-    w.set_block_quiet(site.origin,WATER);
-    fluid.notify(site.origin);
+    for site in sites {w.set_block_quiet(site.origin,WATER);}
+    if order==1 {
+        for site in sites.iter().rev() {fluid.notify(site.origin);}
+    } else {
+        for site in sites {fluid.notify(site.origin);}
+    }
     let mut affected=HashSet::new();
     let mut escaped=false;
     let mut ticks=0;
@@ -143,8 +156,8 @@ fn settle_from(seed:u64,chunks:&[impl Borrow<Chunk>],original:impl Fn(IVec3)->Op
         for p in fluid.tick(&mut w,0.05) {
             let Some(before)=original(p) else { escaped=true; break; };
             let after = w.get_block(p);
-            if p.y > site.origin.y + 2 || SIDES.into_iter().any(|d| !w.is_resident(p+d))
-                || (before != AIR && p != site.origin && after != before)
+            if p.y > top + 2 || SIDES.into_iter().any(|d| !w.is_resident(p+d))
+                || (before!=AIR && !sites.iter().any(|site|site.origin==p) && after!=before)
                 || (before == AIR && after != AIR && !is_water(after))
             {
                 escaped = true;
@@ -160,7 +173,8 @@ fn settle_from(seed:u64,chunks:&[impl Borrow<Chunk>],original:impl Fn(IVec3)->Op
     let flowing: Vec<_>=affected.iter().copied().filter(|&p|
         original(p)==Some(AIR) && is_water(w.get_block(p))).collect();
     let falling=flowing.iter().filter(|&&p| water_flow_direction(&w,p).y < -1e-6).count();
-    let max_reach=flowing.iter().map(|p| (p.x-site.origin.x).abs()+(p.z-site.origin.z).abs()).max().unwrap_or(0);
+    let max_reach=flowing.iter().map(|p| sites.iter().map(|site|
+        (p.x-site.origin.x).abs()+(p.z-site.origin.z).abs()).min().unwrap_or(0)).max().unwrap_or(0);
     let mut wet:Vec<_>=flowing.iter().map(|p|(p.x,p.y,p.z,w.get_block(*p).0)).collect();
     wet.sort_unstable();
     (w, Observation { wet, falling, max_reach, spilled: escaped || affected.len()>WET_BUDGET*2 },ticks)
@@ -174,7 +188,7 @@ fn chunks_at(seed: u64, center: ChunkPos) -> Vec<Chunk> {
 // proposta de diferenças. Nenhum chunk vivo ou fila do jogo é compartilhado.
 #[derive(Debug, PartialEq, Eq)]
 struct SpringProof {
-    site: Mouth,
+    sites: Vec<Mouth>,
     writes: Vec<(i32,i32,i32,BlockId,BlockId)>,
     ticks: usize,
     checked: usize,
@@ -238,33 +252,40 @@ fn prove_on_worker(seed:u64,owner:ChunkPos,chunks:Vec<Chunk>)->Result<Option<Spr
 fn plan_on_worker(seed: u64, owner: ChunkPos, mut chunks: Vec<Arc<Chunk>>)
     -> Result<Option<SpringPlan>, ProofError>
 {
+    sort_validated_halo(owner,&mut chunks)?;
+    std::thread::spawn(move || {
+        let owned=halo_mouths(&chunks,seed,owner);
+        if owned.is_empty() { return None; }
+        for (index,site) in owned.into_iter().take(MAX_PROBES_PER_JOB).enumerate() {
+            let Ok((proof,result))=evaluate_site(seed,owner,&chunks,site,0,index+1) else { continue; };
+            return Some(pack_plan(seed,chunks,proof,&result));
+        }
+        None
+    }).join().map_err(|_| ProofError::WorkerPanicked)
+}
+
+
+fn sort_validated_halo(owner:ChunkPos,chunks:&mut [Arc<Chunk>])->Result<(),ProofError> {
     if chunks.len()!=25 || chunks.iter().any(|c|
         c.edited || owner.x.abs_diff(c.pos.x)>2 || owner.z.abs_diff(c.pos.z)>2)
         || chunks.iter().map(|c| (c.pos.x,c.pos.z)).collect::<HashSet<_>>().len()!=25 {
         return Err(ProofError::InvalidHalo);
     }
     chunks.sort_unstable_by_key(|c|(c.pos.z,c.pos.x));
-    std::thread::spawn(move || {
-        let owned=halo_mouths(&chunks,seed,owner);
-        if owned.is_empty() { return None; }
-        for (index,site) in owned.into_iter().take(MAX_PROBES_PER_JOB).enumerate() {
-            let Ok((proof,result))=evaluate_site(seed,owner,&chunks,site,0,index+1) else { continue; };
-            let mut changed_chunks:Vec<_>=proof.writes.iter().map(|&(x,_,z,_,_)|
-                ChunkPos::from_world(x,z)).collect();
-            changed_chunks.sort_unstable();
-            changed_chunks.dedup();
-            // Blocos consolidados pelo solver; o cache ainda não publica
-            // luz/malha. Um consumidor teria que recalcular luz ao inserir.
-            let ready=changed_chunks.into_iter().map(|pos|
-                (pos,Arc::new(result.chunk(pos).unwrap().clone()))).collect();
-            return Some(SpringPlan {
-                seed,base:chunks,proof,ready
-            });
-        }
-        None
-    }).join().map_err(|_| ProofError::WorkerPanicked)
+    Ok(())
 }
 
+fn pack_plan(seed:u64,base:Vec<Arc<Chunk>>,proof:SpringProof,result:&World)->SpringPlan {
+    let mut changed_chunks:Vec<_>=proof.writes.iter().map(|&(x,_,z,_,_)|
+        ChunkPos::from_world(x,z)).collect();
+    changed_chunks.sort_unstable();
+    changed_chunks.dedup();
+    // Blocos consolidados pelo solver; o cache ainda não publica
+    // luz/malha. Um consumidor teria que recalcular luz ao inserir.
+    let ready=changed_chunks.into_iter().map(|pos|
+        (pos,Arc::new(result.chunk(pos).unwrap().clone()))).collect();
+    SpringPlan {seed,base,proof,ready}
+}
 
 #[derive(Debug, PartialEq, Eq)]
 enum SiteVeto { Spread, Pending, NoFall, WetBudget, OutsideMargin, UnexpectedWrite }
@@ -272,14 +293,20 @@ enum SiteVeto { Spread, Pending, NoFall, WetBudget, OutsideMargin, UnexpectedWri
 fn evaluate_site(seed:u64,owner:ChunkPos,chunks:&[Arc<Chunk>],site:Mouth,order:usize,checked:usize)
     -> Result<(SpringProof,World),SiteVeto>
 {
+    evaluate_group(seed,owner,chunks,std::slice::from_ref(&site),order,checked)
+}
+
+fn evaluate_group(seed:u64,owner:ChunkPos,chunks:&[Arc<Chunk>],sites:&[Mouth],order:usize,checked:usize)
+    -> Result<(SpringProof,World),SiteVeto>
+{
     let original=|p|halo_block(chunks,owner,p);
-    let (result,obs,ticks)=settle_from(seed,chunks,original,site,order,true);
+    let (result,obs,ticks)=settle_sites(seed,chunks,original,sites,order,true);
     if obs.spilled { return Err(SiteVeto::Spread); }
     if ticks==STEPS { return Err(SiteVeto::Pending); }
     if obs.falling<2 { return Err(SiteVeto::NoFall); }
     if obs.wet.len()>WET_BUDGET { return Err(SiteVeto::WetBudget); }
-    let mut writes=vec![(site.origin.x,site.origin.y,site.origin.z,
-        original(site.origin).expect("boca dentro do halo validado"),WATER)];
+    let mut writes:Vec<_>=sites.iter().map(|site|(site.origin.x,site.origin.y,site.origin.z,
+        original(site.origin).expect("boca dentro do halo validado"),WATER)).collect();
     writes.extend(obs.wet.iter().map(|&(x,y,z,id)|(x,y,z,AIR,BlockId(id))));
     // A faixa externa fica intacta. Nenhum fluxo é cortado para caber.
     if writes.iter().any(|&(x,y,z,_,_)|
@@ -293,7 +320,7 @@ fn evaluate_site(seed:u64,owner:ChunkPos,chunks:&[Arc<Chunk>],site:Mouth,order:u
     if diff!=writes.len() || writes.iter().any(|&(x,y,z,_,after)|
         result.get_block(IVec3::new(x,y,z))!=after) { return Err(SiteVeto::UnexpectedWrite); }
     writes.sort_unstable_by_key(|&(x,y,z,_,_)|(x,y,z));
-    Ok((SpringProof {site,writes,ticks,checked},result))
+    Ok((SpringProof {sites:sites.to_vec(),writes,ticks,checked},result))
 }
 
 fn scan(seed:u64)->Option<(ChunkPos,Mouth,Observation)> {
@@ -428,7 +455,7 @@ fn make_scene_staged(root:&Path) -> Result<(),Box<dyn std::error::Error>> {
     // A inserção em lote recalcula toda a iluminação antes da câmera;
     // não publicamos os arrays de luz que vieram da prova do solver.
     let world=loaded(seed,&after,0);
-    let site=plan.proof.site;
+    let site=plan.proof.sites[0];
     let wet:Vec<_>=plan.proof.writes.iter().filter_map(|&(x,y,z,before,id)|
         (before==AIR).then_some((x,y,z,id.0))).collect();
     let view=spring_view(&world,site,&wet).ok_or("nenhuma câmera seca vê a queda preparada")?;
@@ -440,6 +467,10 @@ fn make_scene_staged(root:&Path) -> Result<(),Box<dyn std::error::Error>> {
 fn main() -> Result<(),Box<dyn std::error::Error>> {
     let mut args=std::env::args_os().skip(1);
     if let Some(command)=args.next() {
+        if command=="--pair-qa" {
+            if args.next().is_some() {return Err("argumentos a mais".into());}
+            return par::run();
+        }
         if command=="--sample-qa" {
             if args.next().is_some() { return Err("argumentos a mais".into()); }
             amostragem::audit();
@@ -465,12 +496,12 @@ fn main() -> Result<(),Box<dyn std::error::Error>> {
                 let start=std::time::Instant::now();
                 let proof=prove_on_worker(seed,owner,chunks).map_err(|e|format!("{e:?}"))?;
                 println!("SPRING_WORKER_PROBE seed={seed} owner={owner:?} result={:?} worker_us={}",
-                    proof.as_ref().map(|p|(p.site.origin,p.writes.len(),p.ticks,p.checked)),start.elapsed().as_micros());
+                    proof.as_ref().map(|p|(p.sites[0].origin,p.writes.len(),p.ticks,p.checked)),start.elapsed().as_micros());
             }
             return Ok(());
         }
         if command!="--world" && command!="--world-staged" {
-            return Err("use --world <pasta nova>, --world-staged <pasta nova>, --worker, --apply-qa, --sample-qa ou nenhum argumento".into());
+            return Err("use --world <pasta nova>, --world-staged <pasta nova>, --worker, --apply-qa, --sample-qa, --pair-qa ou nenhum argumento".into());
         }
         let path=args.next().ok_or("informe a pasta nova")?;
         if args.next().is_some() { return Err("argumentos a mais".into()); }
@@ -627,7 +658,7 @@ mod tests {
             assert_eq!(plan.proof.writes.len(),expected_writes);
 
             let (exact,obs,_)=settle_from(seed,&chunks,|p|halo_block(&chunks,owner,p),
-                plan.proof.site,0,false);
+                plan.proof.sites[0],0,false);
             assert!(!obs.spilled);
             let mut blocks_changed=0;
             for c in &chunks {
@@ -735,7 +766,7 @@ mod tests {
                 assert!(y<terrain_height(seed,x,z)-12);
                 assert!(owner.chebyshev(ChunkPos::from_world(x,z))<2);
                 if before!=AIR {
-                    assert_eq!(p,proof.site.origin);
+                    assert_eq!(p,proof.sites[0].origin);
                     assert!(matches!(before,STONE | DEEPSLATE));
                     assert_eq!(after,WATER);
                     solid_replaced+=1;
