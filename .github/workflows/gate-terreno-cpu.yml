@@ -30,6 +30,14 @@ jobs:
           $status = $LASTEXITCODE
           $out | Write-Output
           if ($status -ne 0 -or -not ($out -cmatch 'test result: ok\. 4 passed; 0 failed;')) { throw 'Sonda incompleta.' }
+      - name: Conferir travessia e terreno final determinísticos
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio --example dot_perfil_travessia -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^TRAVESSIA_TESTE_OK ')) { throw 'Travessia não comprovada.' }
       - name: Compilar padrão fora da bancada
         working-directory: jogo
         run: cargo +stable check --locked --features render,audio
