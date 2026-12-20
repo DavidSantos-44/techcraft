@@ -1,7 +1,7 @@
 name: "TechCraft: pacote único de nascentes, End e gato"
 on:
   push:
-    branches: ['dot/qa-geral-nascentes-end-gato']
+    branches: ['dot/qa-geral-nascentes-end-gato', 'dot/previa-geral-8']
 permissions:
   contents: read
 env:
@@ -60,3 +60,11 @@ jobs:
               throw "Não foi possível comprovar a cena: $test"
             }
           }
+      - name: Publicar somente o pacote verificado da Geral 8
+        if: github.ref == 'refs/heads/dot/previa-geral-8' && contains(github.event.head_commit.message, '[previa-geral]')
+        uses: actions/upload-artifact@v4
+        with:
+          name: TechCraft-Previa-Geral-8
+          path: ${{ runner.temp }}/TechCraft Previa Geral/
+          if-no-files-found: error
+          retention-days: 7
