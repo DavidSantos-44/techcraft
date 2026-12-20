@@ -217,6 +217,96 @@ mod tests {
 
     #[test]
     #[ignore = "precisa de TECHCRAFT_TEST_END_FIXTURE sintética"]
+    fn perola_caminhada_e_reabertura_do_navio_sem_f7() {
+        use crate::end_city::load_baked_catalog;
+        use crate::end_city_scene::ship_progression::{
+            verify_reachable_new_world_ship, walk_after_gateway, GatewayWalk,
+        };
+        use crate::endgame::EndGatewayPair;
+        use crate::item_frame::FrameState;
+
+        struct Tmp(PathBuf);
+        impl Drop for Tmp {
+            fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+        }
+
+        let jar = PathBuf::from(std::env::var_os("TECHCRAFT_TEST_END_FIXTURE").unwrap());
+        let catalog = load_baked_catalog(&jar).unwrap();
+        let seed = 6;
+        let (proof, _) = verify_reachable_new_world_ship(seed, &catalog).unwrap();
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("tc-end-trilha-{}-{stamp}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let dir = Tmp(dir);
+        let root = dir.0.join(shell_ui::NATIVE_CITY_QA_DIR);
+        let worlds = root.join(shell_ui::WORLDS_DIR);
+        fs::create_dir_all(&worlds).unwrap();
+        let mut app = App::build(AudioEngine::silent_for_test);
+        assert!(app.create_world_from_menu(&worlds, "QA Travessia End", seed,
+            GameMode::Survival, Some(&root), Some(&jar), false).unwrap());
+        let entry = app.current_world.clone().unwrap();
+        let saved_plan = app.city_profile.as_ref().unwrap().plan().to_persisted_bytes().unwrap();
+        assert_eq!(saved_plan, proof.plan().to_persisted_bytes().unwrap());
+        app.travel_through_final_portal();
+        assert_eq!(app.world.dimension, Dimension::Final);
+        app.settings.difficulty = crate::shell::Difficulty::Peaceful;
+
+        // O cenário começa depois do dragão, com um apoio temporário
+        // antes da abertura. O outro lado não ganha ponte nem plataforma.
+        app.on_dragon_death(app.player.pos);
+        let pair = EndGatewayPair::for_seed(app.world.seed);
+        assert_eq!(app.world.get_block(pair.inner), crate::block::END_GATEWAY);
+        let foot = pair.inner + IVec3::new(-3, -1, 0);
+        app.world.ensure_chunk(ChunkPos::from_world(foot.x, foot.z));
+        app.world.set_block_quiet(foot + IVec3::new(0, -1, 0), crate::block::STONE);
+        app.player = Player::new(Vec3::new(foot.x as f32 + 0.5, foot.y as f32, foot.z as f32 + 0.5));
+        app.player.yaw = -std::f32::consts::FRAC_PI_2;
+        app.player.pitch = -0.07;
+        app.fall_peak_y = app.player.pos.y;
+        app.survival.inventory.slots[0] = Some(ItemStack::new(&app.items, ITEM_ENDER_PEARL, 1));
+        app.use_right(true);
+        assert_eq!(app.endgame.projectiles.len(), 1);
+        for _ in 0..5 {
+            app.update(0.05);
+            if app.endgame.projectiles.is_empty() { break; }
+        }
+        assert!(app.endgame.projectiles.is_empty());
+        assert_eq!(app.survival.inventory.count_item(ITEM_ENDER_PEARL), 0);
+        assert_eq!(app.world.get_block(pair.outer), crate::block::END_GATEWAY);
+        let arrival = app.player.pos;
+        assert_eq!(arrival.block_pos(), IVec3::new(-45, 164, 166));
+        assert!(app.save_game());
+        app.load_save_in_preview_scope(&entry.save_path, Some(&root)).unwrap();
+        assert_eq!(app.player.pos, arrival);
+        assert_eq!(app.world.get_block(pair.outer), crate::block::END_GATEWAY);
+
+        let plan = app.city_profile.as_ref().unwrap().plan();
+        for at in plan.marker_chunks() {
+            app.world.ensure_chunk(at);
+        }
+        let frame = app.world.item_frames()[0];
+        assert_eq!(frame.state, FrameState::Elytra);
+        let (report, pose) = walk_after_gateway(&mut app.world, &proof, arrival, frame).unwrap();
+        let GatewayWalk::Proven { approach_steps, cabin_steps, ticks, .. } = report
+            else { panic!("sem caminho da chegada real: {report:?}") };
+        assert!(approach_steps > 0 && cabin_steps > 0);
+        assert_eq!(app.player.pos, arrival, "sonda não deve mover a sessão");
+        // A física de passos chegou a esta pose, sem voo ou atalho.
+        app.player = pose.unwrap();
+        assert!(app.attack_ship_frame(app.player.eye(), app.player.look_dir()));
+        assert_eq!(app.world.item_frames()[0].state, FrameState::Empty);
+        app.attack_cooldown = 0.;
+        assert!(app.attack_ship_frame(app.player.eye(), app.player.look_dir()));
+        assert_eq!(app.drops.iter().filter(|d| d.stack.item == ITEM_ELYTRA).count(), 1);
+        assert!(app.save_game());
+        app.load_save_in_preview_scope(&entry.save_path, Some(&root)).unwrap();
+        assert_eq!(app.world.item_frames()[0].state, FrameState::Empty);
+        assert_eq!(app.drops.iter().filter(|d| d.stack.item == ITEM_ELYTRA).count(), 1);
+        println!("END_APP_GATEWAY_WALK_OK seed={seed} approach={approach_steps} cabin={cabin_steps} ticks={ticks}");
+    }
+
+    #[test]
+    #[ignore = "precisa de TECHCRAFT_TEST_END_FIXTURE sintética"]
     fn atalho_da_previa_usa_cabine_segura_sem_aceitar_mundo_legado() {
         let jar = PathBuf::from(std::env::var_os("TECHCRAFT_TEST_END_FIXTURE").unwrap());
         let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();

@@ -1,7 +1,7 @@
 name: "TechCraft: QA integrado de texturas, aquiferos e End"
 on:
   push:
-    branches: ['dot/qa-livros-criativo', 'dot/qa-armadura-criativo', 'dot/qa-geral-end-novo', 'dot/qa-geral-reparo-visual', 'dot/atlas-upload-temporarios', 'dot/qa-geral-nascentes', 'dot/qa-end-rotas-seguras']
+    branches: ['dot/qa-livros-criativo', 'dot/qa-armadura-criativo', 'dot/qa-geral-end-novo', 'dot/qa-geral-reparo-visual', 'dot/atlas-upload-temporarios', 'dot/qa-geral-nascentes', 'dot/qa-end-rotas-seguras', 'dot/qa-end-perola-navio']
 permissions:
   contents: read
 env:
@@ -58,6 +58,14 @@ jobs:
           $status = $LASTEXITCODE
           $out | Write-Output
           if ($status -ne 0 -or $out -cnotcontains 'END_NATIVE_MENU_OK seed=81' -or $out -cnotcontains 'END_NATIVE_AQUIFER_OK' -or -not ($out -cmatch '^END_NATIVE_NEW_WORLD_OK seed=81 criacao_ms=') -or $out -cnotcontains 'END_NATIVE_REWARD_OK inventario=1 moldura=vazia') { throw 'Fluxo do App não comprovado.' }
+      - name: Lançar pérola, caminhar da chegada até o navio e reabrir
+        shell: pwsh
+        run: |
+          $env:TECHCRAFT_TEST_END_FIXTURE = Join-Path $env:RUNNER_TEMP 'navio-integrado-sintetico.jar'
+          $out = @(cargo +stable test --locked --manifest-path jogo/Cargo.toml --features render,audio,qa-end-native,experimental-end-new-world --lib perola_caminhada_e_reabertura_do_navio_sem_f7 -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^END_APP_GATEWAY_WALK_OK seed=6 approach=[1-9][0-9]* cabin=[1-9][0-9]* ticks=[1-9][0-9]*$')) { throw 'Travessia por pérola e recompensa persistida não reproduzidas.' }
       - name: Abrir mundo com plano do End preparado fora do desenho
         shell: pwsh
         run: |

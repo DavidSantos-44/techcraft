@@ -173,8 +173,25 @@ pub enum GatewayWalk {
 pub fn audit_gateway_walk(
     base_seed: u64, proof: &VerifiedShipPlan,
 ) -> Result<GatewayWalk, String> {
-    use crate::chunk::ChunkPos;
     let (mut world, arrival, frame) = gateway_world(base_seed, proof, |_, _| {})?;
+    let (report, _) = walk_after_gateway(&mut world, proof, arrival, frame)?;
+    if matches!(report, GatewayWalk::Proven { .. }) &&
+        (!world.take_frame_elytra(frame.at) || world.take_frame_elytra(frame.at))
+    {
+        return Err("a moldura alcançada não entregou exatamente um élitro".into());
+    }
+    Ok(report)
+}
+
+/// Reproduz a rota em um mundo que já recebeu a pérola. Não move o
+/// jogador da sessão, não altera a moldura e não cria recompensa.
+pub(crate) fn walk_after_gateway(
+    world: &mut World, proof: &VerifiedShipPlan, arrival: Vec3, frame: ItemFrame,
+) -> Result<(GatewayWalk, Option<Player>), String> {
+    use crate::chunk::ChunkPos;
+    if !proof.plan().matches_seed(world.seed) || world.dimension != Dimension::Final {
+        return Err("percurso não pertence a este End".into());
+    }
     let from = arrival.block_pos();
     let entry = proof.1;
     // O caminhante de QA alcança até 57 blocos em cada eixo. Reserva
@@ -183,7 +200,13 @@ pub fn audit_gateway_walk(
     let horizontal_max = (from.x - entry.x).abs().max((from.z - entry.z).abs());
     let height_delta = (from.y - entry.y).abs();
     if horizontal_max > 48 || height_delta > 20 {
-        return Ok(GatewayWalk::OutsideSearch { horizontal_max, height_delta });
+        return Ok((GatewayWalk::OutsideSearch { horizontal_max, height_delta }, None));
+    }
+    // Depois de reabrir na ilha, só o entorno do jogador está
+    // residente. A cabine pode atravessar chunks fora desse entorno.
+    // A sonda prepara a geometria pelo plano de streaming do próprio mundo.
+    for &at in proof.plan().writes.keys() {
+        world.ensure_chunk(at);
     }
     let lo = ChunkPos::from_world(from.x.min(entry.x)-9, from.z.min(entry.z)-9);
     let hi = ChunkPos::from_world(from.x.max(entry.x)+9, from.z.max(entry.z)+9);
@@ -192,33 +215,30 @@ pub fn audit_gateway_walk(
             world.ensure_chunk(ChunkPos::new(x,z));
         }
     }
-    let Some(approach) = walk(&world, from, entry) else {
-        return Ok(GatewayWalk::NoPath);
+    let Some(approach) = walk(world, from, entry) else {
+        return Ok((GatewayWalk::NoPath, None));
     };
     let goal = frame.at + IVec3::new(0,-1,0);
-    let Some(cabin) = walk(&world, entry, goal) else {
-        return Ok(GatewayWalk::NoPath);
+    let Some(cabin) = walk(world, entry, goal) else {
+        return Ok((GatewayWalk::NoPath, None));
     };
     let Some(cabin_end) = cabin.iter().rposition(|&feet| {
-        aim_frame(&world, frame, Player::new(feet)).is_some()
+        aim_frame(world, frame, Player::new(feet)).is_some()
     }) else {
-        return Ok(GatewayWalk::ReplayRejected);
+        return Ok((GatewayWalk::ReplayRejected, None));
     };
     let steps = (approach.len(), cabin_end + 1);
     let path: Vec<_> = approach.into_iter().chain(cabin.into_iter().take(steps.1)).collect();
-    let Ok((player, ticks)) = super::walk::replay_player(&world, from, &path) else {
-        return Ok(GatewayWalk::ReplayRejected);
+    let Ok((player, ticks)) = super::walk::replay_player(world, from, &path) else {
+        return Ok((GatewayWalk::ReplayRejected, None));
     };
-    if aim_frame(&world, frame, player).is_none() {
-        return Ok(GatewayWalk::ReplayRejected);
-    }
-    if !world.take_frame_elytra(frame.at) || world.take_frame_elytra(frame.at) {
-        return Err("a moldura alcançada não entregou exatamente um élitro".into());
-    }
-    Ok(GatewayWalk::Proven {
+    let Some(pose) = aim_frame(world, frame, player) else {
+        return Ok((GatewayWalk::ReplayRejected, None));
+    };
+    Ok((GatewayWalk::Proven {
         arrival: from, entry, reward: frame.at,
         approach_steps: steps.0, cabin_steps: steps.1, ticks,
-    })
+    }, Some(pose)))
 }
 
 #[cfg(test)]
