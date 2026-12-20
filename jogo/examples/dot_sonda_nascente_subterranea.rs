@@ -1,7 +1,7 @@
 //! Sonda de QA: uma nascente da parede não é uma fonte de aquífero
 //! acordada pelo streaming. Nenhum gerador ou save normal chama esta sonda.
 use jogo_voxel::{
-    block::{is_fluid, is_water, BlockId, AIR, DEEPSLATE, DIRT, GLOWSTONE, SNOW_BLOCK, STONE, WATER},
+    block::{is_water, BlockId, AIR, DEEPSLATE, DIRT, GLOWSTONE, SNOW_BLOCK, STONE, WATER},
     chunk::{Chunk, ChunkPos},
     fluid::{water_flow_direction, FluidSystem},
     generation::{generate_chunk, terrain_height},
@@ -121,7 +121,7 @@ fn settle(seed: u64, chunks: &[Chunk], initial: &World, site: Mouth, order: usiz
             let before = initial.get_block(p);
             let after = w.get_block(p);
             if p.y > site.origin.y + 2 || SIDES.into_iter().any(|d| !w.is_resident(p+d))
-                || (is_fluid(before) && after != before)
+                || (before != AIR && p != site.origin && after != before)
                 || (before == AIR && after != AIR && !is_water(after))
             {
                 escaped = true;
@@ -145,6 +145,62 @@ fn settle(seed: u64, chunks: &[Chunk], initial: &World, site: Mouth, order: usiz
 
 fn chunks_at(seed: u64, center: ChunkPos) -> Vec<Chunk> {
     (-2..=2).flat_map(|dz| (-2..=2).map(move |dx| generate_chunk(seed,center.offset(dx,dz)))).collect()
+}
+
+// Worker de bancada: um recorte completo de terreno puro entra; só sai uma
+// proposta de diferenças. Nenhum chunk vivo ou fila do jogo é compartilhado.
+#[derive(Debug, PartialEq, Eq)]
+struct SpringProof {
+    site: Mouth,
+    writes: Vec<(i32,i32,i32,BlockId,BlockId)>,
+    ticks: usize,
+    checked: usize,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum ProofError { InvalidHalo, WorkerPanicked }
+
+const MAX_PROBES_PER_JOB: usize = 8;
+
+fn prove_on_worker(seed: u64, owner: ChunkPos, mut chunks: Vec<Chunk>)
+    -> Result<Option<SpringProof>, ProofError>
+{
+    if chunks.len()!=25 || chunks.iter().any(|c| c.edited || owner.chebyshev(c.pos)>2)
+        || chunks.iter().map(|c| (c.pos.x,c.pos.z)).collect::<HashSet<_>>().len()!=25 {
+        return Err(ProofError::InvalidHalo);
+    }
+    chunks.sort_unstable_by_key(|c|(c.pos.z,c.pos.x));
+    std::thread::spawn(move || {
+        let initial=loaded(seed,&chunks,0);
+        let owned=volumes(&initial,seed,owner).into_iter().filter(|m|
+            ChunkPos::from_world(m.origin.x,m.origin.z)==owner);
+        for (index,site) in owned.take(MAX_PROBES_PER_JOB).enumerate() {
+            let (result,obs,ticks)=settle(seed,&chunks,&initial,site,0,true);
+            if obs.spilled || ticks==STEPS || obs.falling<2 || obs.wet.len()>WET_BUDGET { continue; }
+            // A faixa externa fica intacta como margem da prova. Não
+            // se corta um caminho para fazê-lo caber no recorte.
+            let mut writes=vec![(site.origin.x,site.origin.y,site.origin.z,
+                initial.get_block(site.origin),WATER)];
+            writes.extend(obs.wet.iter().map(|&(x,y,z,id)|(x,y,z,AIR,BlockId(id))));
+            if writes.iter().any(|&(x,y,z,_,_)|
+                owner.chebyshev(ChunkPos::from_world(x,z))>=2 || y>=terrain_height(seed,x,z)-12) {
+                continue;
+            }
+
+            // Confere o recorte inteiro, não só o que o solver reportou.
+            // Qualquer outra diferença, inclusive em rios/lagos, veta a proposta.
+            let mut diff=0;
+            for c in &chunks {
+                let after=result.chunk(c.pos).unwrap();
+                diff+=c.blocks().iter().zip(after.blocks()).filter(|(a,b)|a!=b).count();
+            }
+            if diff!=writes.len() || writes.iter().any(|&(x,y,z,_,after)|
+                result.get_block(IVec3::new(x,y,z))!=after) { continue; }
+            writes.sort_unstable_by_key(|&(x,y,z,_,_)|(x,y,z));
+            return Some(SpringProof {site,writes,ticks,checked:index+1});
+        }
+        None
+    }).join().map_err(|_| ProofError::WorkerPanicked)
 }
 
 fn scan(seed:u64)->Option<(ChunkPos,Mouth,Observation)> {
@@ -259,7 +315,18 @@ fn make_scene(root:&Path) -> Result<(),Box<dyn std::error::Error>> {
 fn main() -> Result<(),Box<dyn std::error::Error>> {
     let mut args=std::env::args_os().skip(1);
     if let Some(command)=args.next() {
-        if command!="--world" { return Err("use --world <pasta nova> ou nenhum argumento".into()); }
+        if command=="--worker" {
+            if args.next().is_some() { return Err("argumentos a mais".into()); }
+            for (seed,owner) in [(0,ChunkPos::new(10,3)),(5,ChunkPos::new(15,4)),(7,ChunkPos::new(10,4))] {
+                let chunks=chunks_at(seed,owner);
+                let start=std::time::Instant::now();
+                let proof=prove_on_worker(seed,owner,chunks).map_err(|e|format!("{e:?}"))?;
+                println!("SPRING_WORKER_PROBE seed={seed} owner={owner:?} result={:?} worker_us={}",
+                    proof.as_ref().map(|p|(p.site.origin,p.writes.len(),p.ticks,p.checked)),start.elapsed().as_micros());
+            }
+            return Ok(());
+        }
+        if command!="--world" { return Err("use --world <pasta nova>, --worker ou nenhum argumento".into()); }
         let path=args.next().ok_or("informe a pasta nova")?;
         if args.next().is_some() { return Err("argumentos a mais".into()); }
         return make_scene(Path::new(&path));
@@ -327,6 +394,64 @@ mod tests {
             assert_eq!(obs,measure(seed,&chunks,&initial,site,1));
             assert_eq!(obs,measure(seed,&chunks,&initial,site,2));
             println!("SPRING_STABLE_OK seed={seed} new_water={wet} falling={falling}");
+        }
+    }
+
+
+    #[test]
+    fn worker_rejeita_halo_incompleto_duplicado_ou_editado() {
+        let owner=ChunkPos::new(10,4);
+        let chunks=chunks_at(7,owner);
+        let mut invalid=chunks.clone();
+        invalid.pop();
+        assert_eq!(prove_on_worker(7,owner,invalid),Err(ProofError::InvalidHalo));
+        let mut invalid=chunks.clone();
+        invalid[0]=invalid[1].clone();
+        assert_eq!(prove_on_worker(7,owner,invalid),Err(ProofError::InvalidHalo));
+        let mut invalid=chunks;
+        invalid[12].edited=true;
+        assert_eq!(prove_on_worker(7,owner,invalid),Err(ProofError::InvalidHalo));
+    }
+
+    #[test]
+    fn worker_propoe_so_diferencas_subterraneas_deterministicas() {
+        for (seed,owner,expected_writes) in [
+            (0,ChunkPos::new(10,3),63),
+            (5,ChunkPos::new(15,4),73),
+            (7,ChunkPos::new(10,4),39),
+        ] {
+            let chunks=chunks_at(seed,owner);
+            let start=std::time::Instant::now();
+            let proof=prove_on_worker(seed,owner,chunks.clone()).unwrap();
+            let elapsed=start.elapsed();
+            let mut reversed=chunks.clone();
+            reversed.reverse();
+            assert_eq!(proof,prove_on_worker(seed,owner,reversed).unwrap());
+            let mut rotated=chunks.clone();
+            rotated.rotate_left(9);
+            assert_eq!(proof,prove_on_worker(seed,owner,rotated).unwrap());
+            let proof=proof.expect("a caverna natural tem uma nascente contida");
+            let initial=loaded(seed,&chunks,0);
+            assert_eq!(proof.writes.len(),expected_writes);
+            assert!((3..=WET_BUDGET+1).contains(&proof.writes.len()));
+            assert!(proof.checked<=MAX_PROBES_PER_JOB && proof.ticks<STEPS);
+            let mut solid_replaced=0;
+            for &(x,y,z,before,after) in &proof.writes {
+                let p=IVec3::new(x,y,z);
+                assert_eq!(initial.get_block(p),before);
+                assert!(is_water(after));
+                assert!(y<terrain_height(seed,x,z)-12);
+                assert!(owner.chebyshev(ChunkPos::from_world(x,z))<2);
+                if before!=AIR {
+                    assert_eq!(p,proof.site.origin);
+                    assert!(matches!(before,STONE | DEEPSLATE));
+                    assert_eq!(after,WATER);
+                    solid_replaced+=1;
+                }
+            }
+            assert_eq!(solid_replaced,1);
+            println!("SPRING_WORKER_OK seed={seed} writes={} ticks={} probes={} elapsed_us={}",
+                proof.writes.len(),proof.ticks,proof.checked,elapsed.as_micros());
         }
     }
 
