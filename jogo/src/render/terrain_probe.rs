@@ -45,13 +45,19 @@ pub(super) struct Stamp {
     pub pitch: f32,
     pub size: (u32, u32),
     pub present: PresentMode,
+    scene_valid: bool,
+    slot: usize,
     pub chunks: usize,
     pub sections: usize,
     pub quads: usize,
 }
 impl Stamp {
     pub(super) fn capture(app: &App, draw: &DrawStats, size: (u32,u32), present: PresentMode) -> Self {
+        let scene_valid = app.base_seed == SEED
+            && app.world.dimension == crate::dimension::Dimension::Overworld
+            && app.current_world.as_ref().is_some_and(|entry| entry.name == WORLD);
         Self { pos: app.player.pos, yaw: app.player.yaw, pitch: app.player.pitch, size, present,
+            scene_valid, slot: app.survival.inventory.selected,
             chunks: draw.chunks_drawn, sections: draw.sections_drawn, quads: draw.quads_drawn }
     }
 }
@@ -100,7 +106,7 @@ impl Probe {
         &mut self, stamp: Stamp, ready: bool, ms: f32, cpu: CpuStages,
     ) -> Option<String> {
         if self.done { return None; }
-        if !ready || !ms.is_finite() || ms <= 0. || !cpu.total_ms().is_finite()
+        if !ready || !stamp.scene_valid || !ms.is_finite() || ms <= 0. || !cpu.total_ms().is_finite()
             || STAGES.iter().any(|(_, read)| read(cpu) < 0.)
         {
             self.reset();
@@ -169,7 +175,7 @@ mod tests {
 
     fn stamp() -> Stamp {
         Stamp {pos:Vec3::new(0.5,100.,0.5),yaw:0.,pitch:-0.25,size:(1280,720),
-            present:PresentMode::Fifo,chunks:24,sections:80,quads:1201}
+            present:PresentMode::Fifo,scene_valid:true,slot:0,chunks:24,sections:80,quads:1201}
     }
 
     #[test]
@@ -221,6 +227,9 @@ mod tests {
         assert!(p.previous.is_none());
         p.record(stamp,true,2.,quiet);
         assert_eq!(p.stable,0);
+        let other_world=Stamp {scene_valid:false,..stamp};
+        for _ in 0..WARMUP+N { assert!(p.record(other_world,true,2.,quiet).is_none()); }
+        assert!(p.previous.is_none());
     }
 
     #[test]
