@@ -122,6 +122,124 @@ mod tests {
     }
 
     #[test]
+    fn par_no_streamer_preserva_niveis_na_ida_e_na_volta() {
+        use jogo_voxel::streaming::{ChunkStreamer, StreamConfig};
+        let base = fixture();
+        let plan = plan_pair(SEED, OWNER, base.clone(), SOURCES).unwrap();
+        let mut cache: HashMap<_, _> = base.iter().map(|c| (c.pos, Arc::clone(c))).collect();
+        let edited = plan.apply(SEED, &mut cache).unwrap();
+        let prepared: Vec<_> = base.iter().map(|c| Arc::clone(&cache[&c.pos])).collect();
+        let mut world = loaded(SEED, &prepared, 0);
+        let mut fluid = FluidSystem::new();
+        let mut streamer = ChunkStreamer::new(StreamConfig {radius:2, unload_margin:1, load_budget:4});
+        for pos in streamer.prime(&mut world, OWNER, 2) {
+            fluid.notify_primed_chunk_border(&world, pos);
+            fluid.notify_reopened_chunk_interior(&world, pos);
+        }
+        let parked = streamer.plan(&mut world, OWNER.offset(8,0), 0);
+        assert_eq!(parked.unloaded.len(), 25);
+        for pos in parked.unloaded { fluid.cancel_reopened_chunk_interior(pos); }
+        assert_eq!(world.chunk_count(), edited, "chunks editados ficam residentes");
+        assert_eq!(streamer.active_count(), 0);
+        let mut changes = 0;
+        for _ in 0..40 { changes += fluid.tick(&mut world, 0.05).len(); }
+        let mut inserted = 0;
+        let mut reactivated = 0;
+        for _ in 0..25 {
+            let mut frame = streamer.plan(&mut world, OWNER, 4);
+            reactivated += frame.loaded.len();
+            for pos in frame.loaded {
+                if fluid.notify_reopened_chunk_interior(&world, pos) {
+                    fluid.notify_primed_chunk_border(&world, pos);
+                }
+            }
+            frame.load_requests.reverse(); // o worker não tem ordem prometida
+            for pos in frame.load_requests {
+                assert!(streamer.complete_load(pos));
+                assert!(world.insert_generated_chunk(generate_chunk(SEED, pos)));
+                fluid.notify_chunk_border(&world, pos);
+                inserted += 1;
+            }
+            for _ in 0..5 { changes += fluid.tick(&mut world, 0.05).len(); }
+            if streamer.pending_count() == 0 { break; }
+        }
+        assert_eq!(inserted + edited, 25);
+        assert_eq!(reactivated, edited);
+        assert_eq!(streamer.active_count(), 25);
+        for _ in 0..STEPS { changes += fluid.tick(&mut world, 0.05).len(); }
+        let diff: usize = prepared.iter().map(|c| c.blocks().iter()
+            .zip(world.chunk(c.pos).unwrap().blocks()).filter(|(a,b)| a != b).count()).sum();
+        assert_eq!(diff, 0, "diferença final no retorno real ({changes} notificações)");
+        assert_eq!(changes, 0, "alterações transitórias também seriam visíveis");
+        println!("SPRING_PAIR_STREAMER_OK seed={SEED} inserted={inserted} resident={reactivated} writes={} ticks={STEPS}",
+            plan.proof.writes.len());
+    }
+
+    #[test]
+    fn par_retorna_por_bordas_assincronas_sem_alagar_a_caverna() {
+        let base = fixture();
+        let plan = plan_pair(SEED, OWNER, base.clone(), SOURCES).unwrap();
+        let mut cache: HashMap<_, _> = base.iter().map(|c| (c.pos, Arc::clone(c))).collect();
+        assert_eq!(plan.apply(SEED, &mut cache).unwrap(), 4);
+        let prepared: Vec<_> = base.iter().map(|c| Arc::clone(&cache[&c.pos])).collect();
+        let mut edited: Vec<_> = plan.proof.writes.iter()
+            .map(|&(x, _, z, _, _)| ChunkPos::from_world(x, z)).collect();
+        edited.sort_by_key(|p| (p.x, p.z));
+        edited.dedup();
+
+        // Estresse extra para um eventual carregador de saves parciais.
+        // O streamer atual não descarta chunks editados: este teste
+        // força a ausência física deles, diferente da viagem normal.
+        let mut cuts = edited.iter().map(|p| vec![*p]).collect::<Vec<_>>();
+        cuts.push(edited[..2].to_vec());
+        cuts.push(edited[2..].iter().rev().copied().collect());
+        let mut changes = 0;
+        let mut newly_wet = HashSet::new();
+        let mut observe = |world: &mut World, fluid: &mut FluidSystem, ticks| {
+            for _ in 0..ticks {
+                for p in fluid.tick(world, 0.05) {
+                    changes += 1;
+                    let at = ChunkPos::from_world(p.x,p.z);
+                    let old = cache[&at].get(p.x.rem_euclid(CHUNK_SIZE),p.y,p.z.rem_euclid(CHUNK_SIZE));
+                    if !is_water(old) && is_water(world.get_block(p)) {
+                        newly_wet.insert((p.x,p.y,p.z));
+                    }
+                }
+            }
+        };
+        for cut in &cuts {
+            let mut world = loaded(SEED, &prepared, 0);
+            let mut fluid = FluidSystem::new();
+            for c in &prepared {
+                fluid.notify_primed_chunk_border(&world, c.pos);
+                fluid.notify_reopened_chunk_interior(&world, c.pos);
+            }
+            let parked: Vec<_> = cut.iter().map(|&at| {
+                fluid.cancel_reopened_chunk_interior(at);
+                world.remove_chunk(at).unwrap()
+            }).collect();
+
+            // Não injeta notificações de edição explícita: o jogador
+            // só saiu e voltou, não abriu nenhuma boca nova.
+            observe(&mut world, &mut fluid, 40);
+            for chunk in parked {
+                let at = chunk.pos;
+                world.insert_chunk(chunk);
+                fluid.notify_chunk_border(&world, at);
+                fluid.notify_reopened_chunk_interior(&world, at);
+                observe(&mut world, &mut fluid, 20);
+            }
+            observe(&mut world, &mut fluid, STEPS);
+            let diff: usize = prepared.iter().map(|c| c.blocks().iter()
+                .zip(world.chunk(c.pos).unwrap().blocks()).filter(|(a,b)| a != b).count()).sum();
+            assert_eq!(diff, 0, "diferença final após descarregar {cut:?}");
+        }
+        assert!(newly_wet.is_empty(), "novas células molhadas durante retorno: {}", newly_wet.len());
+        println!("SPRING_PAIR_ASYNC_OK seed={SEED} cuts={} writes={} ticks={STEPS} transients={changes}",
+            cuts.len(), plan.proof.writes.len());
+    }
+
+    #[test]
     fn transacao_dupla_recusa_origem_repetida_ou_invalida() {
         let base=fixture();
         assert!(matches!(plan_pair(SEED,OWNER,base.clone(),[SOURCES[0];2]),Err(PairError::Duplicate)));

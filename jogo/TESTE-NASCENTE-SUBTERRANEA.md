@@ -26,3 +26,20 @@ O solver monta somente o mundo que pode mudar. O estado anterior e a comparaçã
 Sobreposição é um veto à combinação de propostas independentes. Em um par de nascentes da seed 23, 25 posições recebem níveis conflitantes nas provas separadas. A simulação conjunta estabilizou os mesmos 69 voxels nas ordens ensaiadas, mas com 12 níveis diferentes da simples união com sobrescrita. O teste não libera aplicação conjunta em mundo normal.
 
 `--pair-qa` prova duas bocas no mesmo halo fechado: ambas as fontes existem antes do primeiro tick e o solver resolve a interação sem mesclar listas de níveis. O cache só recebe a transação completa se seus 25 chunks ainda forem os mesmos; a margem, o teto de água nova e o terreno preexistente continuam protegidos. Uma origem duplicada ou fora da margem não vira uma fonte solta. A bancada valida a mesma saída em três ordens e após reinserir por 1.200 ticks, sem ativar geração normal.
+
+## Duas nascentes: fronteira de carregamento
+
+A sonda da seed 23 começa com as 69 células preparadas pelo
+solver conjunto. O streamer real muda o centro oito chunks,
+mantém quatro editados residentes e descarrega os outros 21.
+Na volta, os reativa em lotes, entrega o terreno gerado em
+ordem inversa e usa as notificações comuns do jogo. O ensaio
+exige zero mudanças de bloco, inclusive transitórias, por
+1.200 ticks após recuperar a área.
+
+Um estresse separado força a ausência física de chunks editados,
+algo que o streamer atual não faz. São seis cortes, seguidos
+de carregamento em etapas. Podem ocorrer ajustes de nível
+temporários dentro da água já existente, mas nenhuma célula
+seca deve molhar e todos os IDs precisam voltar ao estado
+inicial. Os testes não ativam nascentes em mundos comuns.

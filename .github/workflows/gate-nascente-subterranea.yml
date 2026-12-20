@@ -1,7 +1,7 @@
 name: "TechCraft: sonda da nascente subterranea"
 on:
   push:
-    branches: ['dot/qa-nascente-subterranea']
+    branches: ['dot/qa-nascente-subterranea', 'dot/qa-nascentes-fronteira']
 permissions:
   contents: read
 jobs:
@@ -23,7 +23,15 @@ jobs:
           save-if: 'false'
       - name: Conferir bocas e tres ordens de carregamento
         working-directory: jogo
-        run: cargo +stable test --locked --release --example dot_sonda_nascente_subterranea -- --nocapture
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --release --example dot_sonda_nascente_subterranea -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'SPRING_PAIR_STREAMER_OK seed=23 inserted=21 resident=4 writes=69 ticks=1200' -or
+              -not ($out -cmatch '^SPRING_PAIR_ASYNC_OK seed=23 cuts=6 writes=69 ticks=1200 transients=[0-9]+$')) {
+            throw 'A volta pelo streamer ou a carga em etapas não preservaram o par.'
+          }
       - name: Preparar mundo temporario pela mesma ferramenta de QA
         shell: pwsh
         run: |
