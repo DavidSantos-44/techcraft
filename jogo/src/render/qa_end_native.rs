@@ -131,6 +131,7 @@ mod tests {
         app.load_save_with_phantom_scope(&ship.save_path, Some(&root), None, Some(&root), true).unwrap();
         app.current_world = Some(ship.clone());
         assert!(app.phantom_clock_trial.is_none() && app.phantom_qa.is_none());
+        assert_eq!(app.attack_cooldown,0.0);
         app.qa_end_native_arrive(&root).unwrap();
         assert_eq!(app.world.dimension, Dimension::Final);
         assert!(app.attack_ship_frame(app.player.eye(),app.player.look_dir()));
@@ -204,6 +205,12 @@ mod tests {
         assert_eq!(&layer(TILE_STONE)[..4],&[111,117,126,255]);
         assert_ne!(layer(TILE_GRASS_TOP),layer(TILE_LEAVES));
         println!("GENERAL_TEXTURES_CREATIVE_OK");
+        // Uma seed igual não faz um mundo novo herdar o encontro.
+        app.load_save_with_phantom_profile(&phantom.save_path,Some(&root),None,Some(&root),true,true).unwrap();
+        assert!(app.phantom_qa.is_some());
+        app.new_game(crate::phantom_arena::CLOCK_SEED,GameMode::Survival,(8,209,12));
+        assert!(app.phantom_qa.is_none() && app.phantom_timing.is_none());
+        assert!(app.drops.is_empty() && app.orbs.is_empty());
         println!("GENERAL_SESSION_OK");
     }
 

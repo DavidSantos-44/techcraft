@@ -8293,6 +8293,7 @@ impl App {
                 self.drops = self.world.take_drop_records();
                 self.refresh_piston_edits();
                 self.breaking.reset();
+                self.attack_cooldown = 0.0;
                 self.eco_iniciar(loaded.ecossistema.clone(), loaded.versao);
                 self.recipe_notice=None;
                 self.recipe_discovery=crate::vanilla_data::recipe_discovery::DiscoverySession::new(
