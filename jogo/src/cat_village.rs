@@ -254,6 +254,47 @@ mod tests {
                 expected
             );
         }
+        // Percurso integrado da quota à entidade clicável, ainda na
+        // bancada: cenário já carregado e piso da célula candidato.
+        {
+            use crate::cat_qa::{use_cat, Cat, CatUse, PlayerUse};
+            use crate::item::{Inventory, ItemRegistry, ItemStack, ITEM_COD};
+            use crate::survival::GameMode;
+            use std::num::{NonZeroU32, NonZeroU64};
+            let chosen = candidate(
+                Some(p),
+                &mut Fixed,
+                &Village {
+                    world: &world,
+                    mobs: &mobs,
+                    cats: 4,
+                },
+            )
+            .unwrap();
+            assert_eq!(chosen.pos, IVec3::new(8, 81, 8));
+            world.set_block_quiet(IVec3::new(8, 80, 8), STONE);
+            let id = NonZeroU32::new(1).unwrap();
+            let player = NonZeroU64::new(2).unwrap();
+            let mut cats = [Cat::spawn(&world, id, chosen.pos).unwrap()];
+            let mut inventory = Inventory::new();
+            inventory.slots[0] = Some(ItemStack::new(&ItemRegistry::new(), ITEM_COD, 1));
+            let used = use_cat(
+                &world,
+                &mut cats,
+                &mut inventory,
+                PlayerUse {
+                    player,
+                    mode: GameMode::Survival,
+                    eye: Vec3::new(8.5, 81.55, 6.0),
+                    direction: Vec3::new(0.0, 0.0, 1.0),
+                    reach: 3.0,
+                },
+                || 0,
+            );
+            assert_eq!(used, CatUse::Tamed(id));
+            assert_eq!(cats[0].pet().unwrap().owner, player);
+            assert_eq!(inventory.count_item(ITEM_COD), 0);
+        }
         // Remove uma cama depois que a aldeia já foi carregada.
         world.set_block(IVec3::new(10, 81, 3), AIR);
         let view = Village {

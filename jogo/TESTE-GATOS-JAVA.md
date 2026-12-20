@@ -17,3 +17,19 @@ Os arquivos Mojang foram consultados temporariamente. Não entram no jogo, no re
 - A comida de domesticação contém bacalhau cru e salmão cru. O peixe é consumido por tentativa conforme o modo de jogo; sucesso em 1 de 3 sorteios dá dono e ordem de sentar. Em TechCraft falta salmão, e variante/dono/ordem precisam ser preservados ao reabrir.
 - O creeper tem objetivo de evitar gatos com alcance de 6 e multiplicadores 1,0/1,2. Esse objetivo é menos prioritário do que o de inchar; não transformar a presença do gato num cancelamento incondicional de explosão.
 - O phantom procura gatos vivos durante o mergulho, em torno da sua própria caixa expandida por 16. A procura é limitada pelo relógio de 20 ticks. Gatos detectados chiam; o mergulho encerra, o alvo é limpo e o phantom volta a circular. No TechCraft atual a percepção de gatos ainda não vem do mundo; a simulação de recuo isolada não comprova paridade.
+
+## Entidade de bancada
+
+O gato adulto usa caixa de 0,60 × 0,70 bloco (largura × altura) e 10 pontos
+de vida, conforme Java 1.21.1. A bancada usa chunks e blocos reais, testa
+mira obstruída e não carrega chunks. O clique com bacalhau cru faz uma
+tentativa de domesticação, consome um peixe em Sobrevivência mesmo em caso
+de falha e preserva a pilha no Criativo. A sessão de teste alterna a ordem
+de sentar somente para o dono com a mão vazia. Salmão, mão secundária,
+cura, reprodução, tintura, rotina e salvamento do gato não estão ligados.
+
+A consulta do phantom usa a caixa do próprio voo expandida por 16 em cada
+eixo; gatos vivos nessa região são sinalizados uma vez por busca. A
+comparação de tick é estrita: busca em 1, próxima em 22 no teste. O sinal
+não foi ligado à IA normal nem é uma nova animação. A bancada isola
+efeitos no inventário e na percepção e não muda a geração dos mundos.

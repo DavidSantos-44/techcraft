@@ -1,7 +1,7 @@
 name: "TechCraft: regras Java de gatos"
 on:
   push:
-    branches: ['dot/qa-gatos-java', 'dot/qa-gatos-lares']
+    branches: ['dot/qa-gatos-java', 'dot/qa-gatos-lares', 'dot/qa-gatos-interacao']
 permissions:
   contents: read
 env:
@@ -41,6 +41,16 @@ jobs:
           $out | Write-Output
           if ($status -ne 0 -or -not ($out -cmatch '^test result: ok\. 5 passed; 0 failed;')) {
             throw 'Adaptação de lares ocupados incompleta.'
+          }
+      - name: Validar mira, domesticação e percepção de gatos pelo phantom
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --lib cat_qa_)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^test result: ok\. 6 passed; 0 failed;')) {
+            throw 'Bancada de interação de gatos incompleta.'
           }
       - name: Preservar comportamento corrente do phantom
         working-directory: jogo
