@@ -33,3 +33,19 @@ eixo; gatos vivos nessa região são sinalizados uma vez por busca. A
 comparação de tick é estrita: busca em 1, próxima em 22 no teste. O sinal
 não foi ligado à IA normal nem é uma nova animação. A bancada isola
 efeitos no inventário e na percepção e não muda a geração dos mundos.
+
+## Cancelamento de mergulho (bancada, sem App)
+
+`CatSwoopTrial` usa o mesmo passo de voo de 50 ms do phantom e
+consulta gatos vivos somente se um mergulho com presa válida
+ainda estiver em andamento. A busca usa a caixa do phantom
+mais 16 blocos em cada eixo e respeita seu intervalo estrito.
+Se achar um gato, ele chia e o mergulho termina antes do impacto.
+O phantom volta a circular e perde o alvo, inclusive nos demais
+passos de um mesmo lote. A bancada não usa a antiga fase de fuga
+contínua e não liga gatos ou este comportamento nos mundos comuns.
+
+Controles: um golpe alcançaria o alvo sem gato; morto ou distante
+mantém o mesmo estado de voo; órbita e mergulho inválido ao sol
+não disparam busca. O relógio é da bancada e não muda o formato
+do save.

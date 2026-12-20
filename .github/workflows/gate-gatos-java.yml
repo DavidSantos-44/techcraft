@@ -1,7 +1,7 @@
 name: "TechCraft: regras Java de gatos"
 on:
   push:
-    branches: ['dot/qa-gatos-java', 'dot/qa-gatos-lares', 'dot/qa-gatos-interacao']
+    branches: ['dot/qa-gatos-java', 'dot/qa-gatos-lares', 'dot/qa-gatos-interacao', 'dot/qa-gatos-cancelam-phantom']
 permissions:
   contents: read
 env:
@@ -49,7 +49,7 @@ jobs:
           $out = @(cargo +stable test --locked --lib cat_qa_)
           $status = $LASTEXITCODE
           $out | Write-Output
-          if ($status -ne 0 -or -not ($out -cmatch '^test result: ok\. 6 passed; 0 failed;')) {
+          if ($status -ne 0 -or -not ($out -cmatch '^test result: ok\. 8 passed; 0 failed;')) {
             throw 'Bancada de interação de gatos incompleta.'
           }
       - name: Preservar comportamento corrente do phantom

@@ -336,6 +336,37 @@ impl PhantomCatScan {
     }
 }
 
+/// Relógio e objetivo da bancada: não altera saves nem é chamado pelo
+/// App. O chamador só devolve um alvo depois de decidir readquiri-lo.
+#[derive(Default)]
+pub struct CatSwoopTrial {
+    tick: u64,
+    scan: PhantomCatScan,
+}
+
+impl CatSwoopTrial {
+    pub fn tick(&self) -> u64 { self.tick }
+
+    pub fn advance(
+        &mut self,
+        world: &World,
+        flight: &mut crate::phantom_flight::Flight,
+        target: &mut Option<Aabb>,
+        sun_exposed: bool,
+        elapsed: std::time::Duration,
+        cats: &[Cat],
+        mut hiss: impl FnMut(NonZeroU32),
+    ) -> crate::phantom_flight::FlightEvents {
+        let view = crate::phantom_flight::Perception { target: *target, sun_exposed, cat: None };
+        let (report, cancelled) = flight.advance_guarded(world, view, elapsed, |swoop| {
+            self.tick = self.tick.saturating_add(1);
+            swoop.is_some_and(|bounds| self.scan.blocks_swoop(self.tick, bounds, cats, &mut hiss))
+        });
+        if cancelled { *target = None; }
+        report
+    }
+}
+
 #[cfg(test)]
 mod phantom_tests {
     use super::*;
@@ -344,6 +375,77 @@ mod phantom_tests {
         chunk::{Chunk, ChunkPos},
         phantom_flight::Flight,
     };
+
+    fn phantom_scene() -> (World, Flight, Aabb, Cat) {
+        let mut world = World::new(7);
+        world.insert_chunk(Chunk::new(ChunkPos::new(0, 0)));
+        world.insert_chunk(Chunk::new(ChunkPos::new(2, 0)));
+        let cat_place = IVec3::new(10, 80, 9);
+        world.set_block_quiet(IVec3::new(10, 79, 9), STONE);
+        let cat = Cat::spawn(&world, NonZeroU32::new(1).unwrap(), cat_place).unwrap();
+        let at = Vec3::new(8.5, 81.5, 8.5);
+        let mut flight = Flight::new(&world, at, 7).unwrap();
+        flight.phase = crate::phantom_flight::Phase::Swoop;
+        let target = Aabb { min: at - Vec3::new(0.1, 0.3, 0.1), max: at + Vec3::new(0.5, 0.3, 0.5) };
+        (world, flight, target, cat)
+    }
+
+    #[test]
+    fn cat_qa_phantom_cancela_impacto_limpa_alvo_e_circula_no_mesmo_lote() {
+        use crate::phantom_flight::{Perception, Phase};
+        use std::time::Duration;
+        let (world, mut flight, hit, cat) = phantom_scene();
+        let mut normal = flight;
+        let dt = Duration::from_millis(250);
+        assert_eq!(normal.advance(&world, Perception { target: Some(hit), cat: None,
+            sun_exposed: false }, dt).impacts, 1, "controle do golpe inevitável");
+        let mut trial = CatSwoopTrial::default();
+        let mut target = Some(hit);
+        let mut hisses = Vec::new();
+        let events = trial.advance(&world, &mut flight, &mut target, false, dt, &[cat], |id| hisses.push(id));
+        assert_eq!(events.impacts, 0);
+        assert_eq!(target, None);
+        assert_eq!(hisses, vec![cat.id()]);
+        assert_eq!(trial.tick(), 5);
+        assert_eq!(flight.phase, Phase::Orbit);
+    }
+
+    #[test]
+    fn cat_qa_phantom_morto_ou_distante_nao_altera_voo_e_orbita_nao_busca() {
+        use crate::phantom_flight::{Perception, Phase};
+        use std::time::Duration;
+        let (mut world, flight, hit, mut dead) = phantom_scene();
+        let alive = dead;
+        dead.hurt(10);
+        world.set_block_quiet(IVec3::new(42, 79, 8), STONE);
+        let far = Cat::spawn(&world, NonZeroU32::new(2).unwrap(), IVec3::new(42, 80, 8)).unwrap();
+        let dt = Duration::from_millis(50);
+        let mut normal = flight;
+        let expected = normal.advance(&world, Perception { target: Some(hit), cat: None, sun_exposed: false }, dt);
+        for cats in [&[][..], &[dead, far][..]] {
+            let mut trial = CatSwoopTrial::default();
+            let mut guarded = flight;
+            let mut target = Some(hit);
+            assert_eq!(trial.advance(&world, &mut guarded, &mut target, false, dt, cats,
+                |_| panic!("gato não elegível chiou")), expected);
+            assert_eq!(guarded.checkpoint(), normal.checkpoint());
+            assert_eq!(target, Some(hit));
+        }
+        let mut flight = flight;
+        flight.phase = Phase::Orbit;
+        let mut trial = CatSwoopTrial::default();
+        let mut target = Some(hit);
+        trial.advance(&world, &mut flight, &mut target, false, dt, &[alive],
+            |_| panic!("gato chiou durante órbita"));
+        assert_eq!(target, Some(hit));
+        assert_eq!(flight.phase, Phase::Orbit);
+        assert_eq!(trial.tick(), 1);
+        flight.phase = Phase::Swoop;
+        trial.advance(&world, &mut flight, &mut target, true, dt, &[alive],
+            |_| panic!("gato chiou em investida inválida ao sol"));
+        assert_eq!(flight.phase, Phase::Recover);
+        assert_eq!(target, Some(hit));
+    }
 
     #[test]
     fn cat_qa_phantom_detecta_entidade_viva_na_caixa_e_respeita_relogio() {
