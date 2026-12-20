@@ -216,6 +216,41 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "precisa da pasta descartável do preparador da travessia"]
+    fn cenario_travessia_abre_na_saida_real_e_preserva_posicao() {
+        use crate::endgame::EndGatewayPair;
+        let root = PathBuf::from(std::env::var_os("TECHCRAFT_TEST_END_TRAIL_ROOT").unwrap());
+        let worlds = root.join("mundos");
+        let entry = crate::shell::list_worlds(&worlds).into_iter()
+            .find(|e| e.slug == "qa-travessia-do-end").unwrap();
+        let mut app = App::build(AudioEngine::silent_for_test);
+        app.load_save_in_preview_scope(&entry.save_path, Some(&root)).unwrap();
+        app.current_world = Some(entry.clone());
+        assert!(app.city_profile.as_ref().unwrap().plan().ship_rewards_only());
+        assert_eq!(app.world.dimension, Dimension::Final);
+        assert_eq!(app.survival.mode, GameMode::Survival);
+        assert!(!app.player.flying);
+        assert!(app.endgame.boss_defeated && app.endgame.exit_portal_built);
+        assert!(app.endgame.boss.is_none());
+        let arrival = app.player.pos;
+        assert_eq!(arrival.block_pos(), IVec3::new(-45, 164, 166));
+        assert!(!crate::physics::aabb_collides(&app.world, app.player.aabb()));
+        assert_eq!(app.world.get_block(arrival.block_pos() + IVec3::new(0, -1, 0)), crate::block::VOID_STONE);
+        let pair = EndGatewayPair::for_seed(app.world.seed);
+        assert_eq!(app.world.get_block(pair.outer), crate::block::END_GATEWAY);
+        assert!(app.save_game());
+        app.load_save_in_preview_scope(&entry.save_path, Some(&root)).unwrap();
+        assert_eq!(app.player.pos, arrival);
+        let plan = app.city_profile.as_ref().unwrap().plan();
+        for chunk in plan.marker_chunks() {
+            app.world.ensure_chunk(chunk);
+        }
+        assert_eq!(app.world.item_frames().len(), 1);
+        assert_eq!(app.world.item_frames()[0].state, crate::item_frame::FrameState::Elytra);
+        println!("END_TRAIL_QA_APP_OK seed=6");
+    }
+
+    #[test]
     #[ignore = "precisa de TECHCRAFT_TEST_END_FIXTURE sintética"]
     fn perola_caminhada_e_reabertura_do_navio_sem_f7() {
         use crate::end_city::load_baked_catalog;

@@ -63,3 +63,7 @@ debug = 0 # sem tabelas de linha: .exe nao incha (59 MB com debug=1); panic ja g
 [dev-dependencies]
 # Só para o teste que valida os shaders WGSL sem GPU (mesma versão do wgpu).
 naga = { version = "22", features = ["wgsl-in"] }
+
+[[example]]
+name = "dot_qa_travessia_end"
+required-features = ["qa-end-native"]

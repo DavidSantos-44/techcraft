@@ -241,6 +241,22 @@ pub(crate) fn walk_after_gateway(
     }, Some(pose)))
 }
 
+/// Mundo descartável para avaliação manual: os dois gateways físicos
+/// existem, e o jogador começa no destino calculado pela pérola. O
+/// gerador comum não chama este preparador.
+#[cfg(feature = "qa-end-native")]
+pub fn prepare_gateway_arrival_qa(
+    base_seed: u64, proof: &VerifiedShipPlan,
+) -> Result<(World, Vec3, IVec3), String> {
+    let (mut world, arrival, frame) = gateway_world(base_seed, proof, |_, _| {})?;
+    let (report, _) = walk_after_gateway(&mut world, proof, arrival, frame)?;
+    let GatewayWalk::Proven { entry, .. } = report else {
+        return Err(format!("Caminho a pé não comprovado: {report:?}"));
+    };
+    crate::endgame::build_exit_portal(&mut world);
+    Ok((world, arrival, entry))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

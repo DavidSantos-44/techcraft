@@ -1,0 +1,54 @@
+name: "TechCraft: bancada de travessia do End"
+on:
+  push:
+    branches: ['dot/qa-end-cenario-travessia']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  travessia:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Preparar e preservar a bancada da chegada
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'qa-end-nativo'
+          $worlds = Join-Path $root 'mundos'
+          New-Item -ItemType Directory -Path $worlds | Out-Null
+          $fixture = Join-Path $env:RUNNER_TEMP 'end-travessia-sintetico.jar'
+          python ./jogo/qa/visual-b/cria-catalogo-navio-sintetico.py $fixture
+          if ($LASTEXITCODE -ne 0) { throw 'Não criou o catálogo sintético.' }
+          $none = Join-Path $env:RUNNER_TEMP 'inexistente.jar'
+          $save = Join-Path $worlds 'qa-travessia-do-end/mundo.dvxl'
+          cargo +stable run --locked --manifest-path jogo/Cargo.toml --features qa-end-native --example dot_qa_travessia_end -- $none $root
+          if ($LASTEXITCODE -eq 0 -or (Test-Path -LiteralPath $save)) { throw 'JAR inválido criou um save.' }
+          $out = @(cargo +stable run --locked --manifest-path jogo/Cargo.toml --features qa-end-native --example dot_qa_travessia_end -- $fixture $root)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'END_TRAIL_QA_READY seed=6 fresh=true') { throw 'Cenário não preparado.' }
+          $hash = (Get-FileHash -LiteralPath $save).Hash
+          $out = @(cargo +stable run --locked --manifest-path jogo/Cargo.toml --features qa-end-native --example dot_qa_travessia_end -- $none $root)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'END_TRAIL_QA_READY seed=6 fresh=false' -or (Get-FileHash -LiteralPath $save).Hash -cne $hash) { throw 'Cenário existente não foi preservado.' }
+          "TECHCRAFT_TEST_END_TRAIL_ROOT=$root" | Out-File -LiteralPath $env:GITHUB_ENV -Append
+      - name: Abrir o cenário do preparador e salvar na saída
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --manifest-path jogo/Cargo.toml --features render,audio,qa-end-native --lib cenario_travessia_abre_na_saida_real_e_preserva_posicao -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'END_TRAIL_QA_APP_OK seed=6') { throw 'Não abriu ou não preservou a chegada no jogo.' }
