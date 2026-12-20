@@ -88,7 +88,9 @@ mod tests {
         let worlds = root.join("mundos");
         let entries = crate::shell::list_worlds(&worlds);
         let has_trail = std::env::var_os("TECHCRAFT_TEST_END_TRAIL_ROOT").as_deref() == Some(root.as_os_str());
-        assert_eq!(entries.len(), if has_trail { 7 } else { 6 });
+        let has_pair = std::env::var_os("TECHCRAFT_TEST_SPRING_PAIR_ROOT").as_deref() == Some(root.as_os_str());
+        assert_eq!(entries.len(), 6 + usize::from(has_trail) + usize::from(has_pair));
+        assert_eq!(entries.iter().any(|entry| entry.slug=="qa-duas-nascentes"), has_pair);
         assert_eq!(entries.iter().any(|entry| entry.slug=="qa-travessia-do-end"), has_trail);
         assert!(entries.iter().any(|entry| entry.slug=="qa-nascente-subterranea"));
         let entry = |slug: &str| entries.iter().find(|e| e.slug == slug).unwrap().clone();
@@ -191,6 +193,21 @@ mod tests {
         app.world.ensure_chunk(crate::chunk::ChunkPos::from_world(-107,-2319));
         assert_eq!(app.world.get_block(IVec3::new(-107,y+1,-2319)), crate::block::SPRUCE_LOG);
         println!("GENERAL_SNOW_TREES_OK");
+
+        if has_pair {
+            // Troca de cenário no mesmo App: a dupla não herda perfil
+            // do End, entidade do phantom nem inventário do Criativo.
+            let pair = entry("qa-duas-nascentes");
+            let saved = fs::read(&pair.save_path).unwrap();
+            app.load_save_with_phantom_scope(&pair.save_path, Some(&root),None,Some(&root),true).unwrap();
+            assert_eq!(app.world.seed,23);
+            assert_eq!(app.player.pos,Vec3::new(17.5,26.,115.5));
+            assert_eq!(app.world.get_block(IVec3::new(14,37,113)),crate::block::WATER);
+            assert_eq!(app.world.get_block(IVec3::new(14,37,116)),crate::block::WATER);
+            assert!(app.city_profile.is_none() && app.phantom_qa.is_none() && app.phantom_timing.is_none());
+            assert_eq!(fs::read(&pair.save_path).unwrap(),saved);
+            println!("GENERAL_PAIR_SESSION_OK seed=23");
+        }
 
         // O arquivo que passou pelo lançador também é decodificado de verdade.
         let jar=PathBuf::from(std::env::var_os("TECHCRAFT_TEST_GENERAL_JAVA").unwrap());

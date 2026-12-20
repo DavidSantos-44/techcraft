@@ -1346,19 +1346,23 @@ mod tests_nascente_menu {
     const MOUTH: IVec3 = IVec3::new(161,29,70);
     const FOOT: Vec3 = Vec3::new(165.5,19.,72.5);
 
-    fn open_from_list(app: &mut App, root: &Path) {
+    fn open_named_spring(app: &mut App, root: &Path, name: &str) {
         app.goto(ShellScreen::Worlds);
         app.worlds = list_worlds(&root.join("mundos"));
         app.world_selected = app.worlds.iter().position(|entry|
-            entry.name == "QA Nascente Subterranea").unwrap();
+            entry.name == name).unwrap();
         assert!(!app.shell_key(KeyCode::Enter));
         assert_eq!(app.screen,ShellScreen::Loading);
         for _ in 0..5 { app.shell_after_draw(); }
         assert_eq!(app.screen,ShellScreen::Playing,"{}",app.error_title);
-        assert_eq!(app.world.seed,7);
-        assert_eq!(app.player.pos,FOOT);
         assert_eq!(app.survival.mode,GameMode::Creative);
         assert!(app.phantom_qa.is_none() && app.city_profile.is_none());
+    }
+
+    fn open_from_list(app: &mut App, root: &Path) {
+        open_named_spring(app, root, "QA Nascente Subterranea");
+        assert_eq!(app.world.seed,7);
+        assert_eq!(app.player.pos,FOOT);
     }
 
     fn water_window(app: &App) -> Vec<(IVec3,BlockId)> {
@@ -1384,6 +1388,98 @@ mod tests_nascente_menu {
                 && crate::fluid::water_flow_direction(&app.world,*p).y < -1e-6
                 && raycast_solid(&app.world,eye,ray.normalized(),ray.length()).is_none()
         }).count()
+    }
+
+    #[test]
+    #[ignore = "precisa do mundo temporário criado pelo preparador da dupla"]
+    fn duas_nascentes_no_menu_salvam_na_segunda_vista_sem_alagar() {
+        const FIRST: Vec3 = Vec3::new(17.5, 26., 115.5);
+        const SECOND: Vec3 = Vec3::new(17.5, 27., 118.5);
+        const SEED: u64 = 23;
+        let root = std::path::PathBuf::from(
+            std::env::var_os("TECHCRAFT_TEST_SPRING_PAIR_ROOT").unwrap());
+        let worlds = root.join("mundos");
+        let control = crate::shell::create_world_entry(
+            &worlds, "QA controle intocado", 19, GameMode::Survival.name()).unwrap();
+        crate::save::save_world(&World::new(19), &control.save_path).unwrap();
+        let control_before = std::fs::read(&control.save_path).unwrap();
+        let mut app = App::build(AudioEngine::silent_for_test);
+        open_named_spring(&mut app, &root, "QA Duas Nascentes");
+        assert_eq!(app.world.seed, SEED);
+        assert_eq!(app.player.pos, FIRST);
+        let save_path = app.current_world.as_ref().unwrap().save_path.clone();
+        let old_bytes = std::fs::read(&save_path).unwrap();
+
+        // Compara com a geração limpa para contar só a água dessas
+        // duas bocas, não a água natural que já estava na caverna.
+        let edited = crate::save::load_world(&save_path).unwrap().chunk_positions();
+        assert_eq!(edited.len(), 4);
+        let mut new_water = Vec::new();
+        for pos in edited {
+            use crate::chunk::{CHUNK_SIZE, WORLD_HEIGHT};
+            let original = crate::generation::generate_chunk(SEED, pos);
+            let current = app.world.chunk(pos).expect("chunk da nascente não carregado");
+            let (ox, oz) = pos.origin();
+            for y in 0..WORLD_HEIGHT {
+                for z in 0..CHUNK_SIZE {
+                    for x in 0..CHUNK_SIZE {
+                        let b = current.get(x, y, z);
+                        if is_water(b) && original.get(x, y, z) != b {
+                            new_water.push((IVec3::new(ox + x, y, oz + z), b));
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(new_water.len(), 71);
+        let column = |z| new_water.iter().copied().filter(|(p, _)|
+            p.x == 15 && p.z == z && p.y <= 37).collect::<Vec<_>>();
+        let first = column(113);
+        let second = column(116);
+        assert!(with_fall_in_view(&app, &first) >= 3);
+        let mut walked = None;
+        for t in 0..80 {
+            let delta = SECOND - app.player.pos;
+            let wish = Vec3::new(delta.x, 0., delta.z);
+            app.player.update(&app.world, wish * 4.,
+                t >= 2 && wish.length() > 0.3, false, 0.05);
+            assert!(!app.player.in_water && !app.player.head_in_water && !app.player.in_lava);
+            if (app.player.pos - SECOND).length() < 0.15 && app.player.on_ground {
+                walked = Some(t + 1);
+                break;
+            }
+        }
+        assert_eq!(walked, Some(23));
+        let aim = Vec3::new(15.5, 33.5, 116.5) - app.player.eye();
+        app.player.yaw = (-aim.x).atan2(-aim.z);
+        app.player.pitch = aim.y.atan2(aim.x.hypot(aim.z));
+        let visible = with_fall_in_view(&app, &second);
+        assert!(visible >= 3, "sem visão da segunda boca: {visible}");
+        let pose = (app.player.pos, app.player.yaw, app.player.pitch);
+        let snapshot = |app: &App| -> std::collections::BTreeMap<_, _> {
+            app.world.chunk_positions().into_iter().map(|pos| {
+                (pos, app.world.chunk(pos).unwrap().blocks().to_vec())
+            }).collect()
+        };
+        let initial = snapshot(&app);
+
+        app.goto(ShellScreen::Paused);
+        assert!(!app.activate(ButtonId::SaveAndTitle));
+        assert_eq!(app.screen, ShellScreen::Title, "{}", app.error_title);
+        assert_ne!(std::fs::read(&save_path).unwrap(), old_bytes);
+        open_named_spring(&mut app, &root, "QA Duas Nascentes");
+        assert_eq!((app.player.pos, app.player.yaw, app.player.pitch), pose);
+        // As duas vistas ficam no mesmo chunk. Exija o mesmo conjunto
+        // de vizinhos e o mesmo terreno, não só os IDs da água nova.
+        let reopened = snapshot(&app);
+        assert!(reopened.len() >= 9);
+        assert!(reopened == initial, "o menu reabriu um terreno diferente");
+        for _ in 0..1200 { app.fluids.tick(&mut app.world, 0.05); }
+        assert!(snapshot(&app) == reopened, "a água alterou o terreno após reabrir");
+        assert!(new_water.iter().all(|&(pos,id)| app.world.get_block(pos) == id));
+        assert_eq!(with_fall_in_view(&app, &second), visible);
+        assert_eq!(std::fs::read(&control.save_path).unwrap(), control_before);
+        println!("SPRING_PAIR_MENU_OK seed={SEED} writes=71 walk_ticks=23 reopen_ticks=1200 visible={visible}");
     }
 
     #[test]

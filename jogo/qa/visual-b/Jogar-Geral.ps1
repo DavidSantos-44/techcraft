@@ -113,6 +113,19 @@ try {
             throw 'Os mundos da previa precisam estar em pastas reais e separadas dos seus saves.'
         }
     }
+    $pair = Join-Path $worlds 'qa-duas-nascentes'
+    $pairItem = Get-Item -LiteralPath $pair -Force -ErrorAction SilentlyContinue
+    if ($pairItem) {
+        if (-not $pairItem.PSIsContainer -or ($pairItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'A pasta das duas nascentes precisa estar dentro da previa, sem atalhos.'
+        }
+        foreach ($file in @('meta.cfg','mundo.dvxl')) {
+            $save = Get-Item -LiteralPath (Join-Path $pair $file) -Force
+            if ($save.PSIsContainer -or ($save.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                throw 'Arquivos das duas nascentes precisam estar dentro da previa, sem atalhos.'
+            }
+        }
+    }
     if ((Get-Content -LiteralPath $updater -Raw).Trim() -cne 'off') { throw 'Atualizador da previa precisa estar desligado.' }
     $java = if ($env:TECHCRAFT_JAVA_REF) { Compatible $env:TECHCRAFT_JAVA_REF } else { Resolve-Java }
     if (-not $java -and $env:TECHCRAFT_JAVA_REF -and -not $CheckOnly) { $java = Resolve-Java }

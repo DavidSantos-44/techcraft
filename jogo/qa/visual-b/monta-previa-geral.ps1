@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory=$true)][string]$OutputRoot,
     [Parameter(Mandatory=$true)][string]$EndFixture,
-    [switch]$IncluirTravessia
+    [switch]$IncluirTravessia,
+    [switch]$IncluirDuasNascentes
 )
 $ErrorActionPreference = 'Stop'
 if ((git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA) { throw 'Fonte diferente do CI.' }
@@ -20,6 +21,18 @@ $springStage = Join-Path $env:RUNNER_TEMP 'techcraft-nascente-montagem'
 if ($LASTEXITCODE -ne 0) { throw 'O mundo da nascente nao foi preparado.' }
 Move-Item -LiteralPath (Join-Path $springStage 'mundos/qa-nascente-subterranea') -Destination (Join-Path $qa 'mundos')
 Remove-Item -LiteralPath $springStage -Recurse
+$pairRel = 'qa-end-nativo/mundos/qa-duas-nascentes/mundo.dvxl'
+if ($IncluirDuasNascentes) {
+    $pairStage = Join-Path $env:RUNNER_TEMP 'techcraft-duas-nascentes-montagem'
+    $built = @(& "$build/examples/dot_sonda_nascente_subterranea.exe" '--world-pair' $pairStage)
+    $status = $LASTEXITCODE
+    $built | Write-Output
+    if ($status -ne 0 -or $built -cnotcontains 'SPRING_PAIR_VIEW_SCENE_OK seed=23 visible=8,7 writes=71 chunks=4 walk_ticks=23 reopen_ticks=1200') {
+        throw 'A cena das duas nascentes nao foi preparada.'
+    }
+    Move-Item -LiteralPath (Join-Path $pairStage 'mundos/qa-duas-nascentes') -Destination (Join-Path $qa 'mundos')
+    $pairHash = (Get-FileHash -LiteralPath (Join-Path $OutputRoot $pairRel)).Hash
+}
 foreach ($file in @('Jogar-Geral.cmd','Jogar-Geral.ps1')) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $OutputRoot
 }
@@ -99,6 +112,13 @@ if ($IncluirTravessia) {
     "TECHCRAFT_TEST_END_TRAIL_ROOT=$(Join-Path $copy 'qa-end-nativo')" | Out-File -LiteralPath $env:GITHUB_ENV -Append
     Write-Output 'GENERAL_TRAIL_FALLBACK_OK'
 }
+if ($IncluirDuasNascentes) {
+    if ((Get-FileHash -LiteralPath (Join-Path $copy $pairRel)).Hash -cne $pairHash) {
+        throw 'O lancador alterou o save das duas nascentes.'
+    }
+    "TECHCRAFT_TEST_SPRING_PAIR_ROOT=$(Join-Path $copy 'qa-end-nativo')" | Out-File -LiteralPath $env:GITHUB_ENV -Append
+    Write-Output 'GENERAL_PAIR_PACKAGE_OK'
+}
 Write-Output 'GENERAL_LAUNCHER_OK'
 
 $title = if ($IncluirTravessia) { 'CANDIDATA TECHCRAFT - END E TERRENO' } else { 'PREVIA GERAL 7 TECHCRAFT - NASCENTE SUBTERRANEA' }
@@ -117,6 +137,10 @@ if ($IncluirTravessia) {
     $guide += @('', 'QA Travessia do End: se aparecer no menu, caminhe da saida ate o navio sem F7.',
         'Se nao aparecer, os demais testes continuam disponiveis.')
 }
+if ($IncluirDuasNascentes) {
+    $guide += @('', 'QA Duas Nascentes: veja a primeira queda. Pule para o sul e olhe para noroeste para ver a segunda.',
+        'Salve na segunda queda e reabra: posicao, angulo e agua precisam estar iguais.')
+}
 $guide | Set-Content -Encoding utf8 -LiteralPath (Join-Path $OutputRoot 'LEIA-TESTE.txt')
 $binaryHash = (Get-FileHash -LiteralPath (Join-Path $OutputRoot 'TechCraft-Visual-B.exe')).Hash
 $packageKind = if ($IncluirTravessia) { 'candidata-end-terreno' } else { 'previa-geral-7-nascente' }
@@ -127,6 +151,9 @@ $expected = @('Jogar-Geral.cmd','Jogar-Geral.ps1','TechCraft-Visual-B.exe','Prep
 if ($IncluirTravessia) { $expected += 'Preparar-Travessia.exe' }
 foreach ($slug in @('qa-texturas-no-mundo','qa-texturas-no-criativo','qa-phantom-relogio','qa-arvores-na-neve','qa-nascente-subterranea')) {
     $expected += @("qa-end-nativo/mundos/$slug/meta.cfg","qa-end-nativo/mundos/$slug/mundo.dvxl")
+}
+if ($IncluirDuasNascentes) {
+    $expected += @('qa-end-nativo/mundos/qa-duas-nascentes/meta.cfg',$pairRel)
 }
 $files = @(Get-ChildItem -LiteralPath $OutputRoot -Recurse -File -Force)
 if ($files.Count -ne $expected.Count) { throw 'Quantidade inesperada de arquivos na previa geral.' }
