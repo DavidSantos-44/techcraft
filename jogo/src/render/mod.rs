@@ -10229,6 +10229,37 @@ impl App {
         self.take_entity_frame_with_view(time, None)
     }
 
+    #[cfg(feature = "qa-entity-cull")]
+    fn entity_view_for_frame(&self, mvp: crate::math::Mat4, wind: f32) -> Option<Frustum> {
+        const SAMPLES: usize = 12;
+        const MIN_OUTSIDE: u8 = 3;
+        let drops = self.drops.len();
+        let count = drops + self.orbs.len();
+        if count < 32 || !wind.is_finite() || wind > 2.5 || self.in_title_background() {
+            return None;
+        }
+        let view = Frustum::from_view_proj(mvp);
+        let mut outside = 0;
+        // Posição central de cada estrato, cobrindo a lista de drops e
+        // XP em proporção ao número de objetos. É só uma estimativa de
+        // custo: errar para qualquer lado não corta geometria visível.
+        for i in 0..SAMPLES {
+            let index = count * (2 * i + 1) / (2 * SAMPLES);
+            let can_skip = if index < drops {
+                let drop = &self.drops[index];
+                outside_entity_sides(&view, drop.pos, 0.50)
+                    && simple_drop_for_view(drop, self.items.get(drop.stack.item))
+            } else {
+                outside_entity_sides(&view, self.orbs[index - drops].pos, 0.26)
+            };
+            outside += u8::from(can_skip);
+            if outside >= MIN_OUTSIDE {
+                return Some(view);
+            }
+        }
+        None
+    }
+
     fn take_entity_frame_with_view(&mut self, time: f32, view: Option<&Frustum>) -> Vec<GpuVertex> {
         let scratch = std::mem::take(&mut self.entity_scratch);
         if self.in_title_background() {
@@ -10314,12 +10345,7 @@ impl App {
         for drop in &self.drops {
             let def = self.items.get(drop.stack.item);
             if let Some(view) = view {
-                // Modelos de bloco do jogador podem exceder a caixa.
-                // Itens sem bloco usam sprite plano (12 vértices) ou
-                // cubo de erro (36). O shulker é modelo próprio.
-                let bounded = drop.stack.item != crate::item::ITEM_SHULKER_BOX
-                    && def.is_some_and(|item| item.places.is_none());
-                if bounded && outside_entity_sides(view, drop.pos, 0.50) {
+                if simple_drop_for_view(drop, def) && outside_entity_sides(view, drop.pos, 0.50) {
                     skipped_max += 36;
                     continue;
                 }
@@ -11025,6 +11051,14 @@ fn push_dropped_item(
     light: [f32; 2],
 ) {
     push_dropped_item_bounded(out, item, blocks, models, center, yaw, light, u32::MAX);
+}
+
+#[inline]
+fn simple_drop_for_view(drop: &DroppedItem, def: Option<&crate::item::ItemDef>) -> bool {
+    // Modelos de bloco do jogador podem exceder a caixa. Itens sem
+    // bloco usam sprite plano (12 vértices) ou cubo de erro (36).
+    drop.stack.item != crate::item::ITEM_SHULKER_BOX
+        && def.is_some_and(|item| item.places.is_none())
 }
 
 #[inline]
@@ -12728,12 +12762,9 @@ impl ApplicationHandler for App {
                     let t_entities = Instant::now();
                     #[cfg(feature = "qa-entity-cull")]
                     let entities = {
-                        // Não prepara planos em cenas pequenas. Usa o MVP
-                        // que realmente vai ao shader para esta câmera e FOV.
-                        // Limite da margem do cubo: amplitude 0.085 * 2.5.
-                        let view = (self.drops.len() + self.orbs.len() >= 32
-                            && uniforms.anim_params[0] <= 2.5)
-                            .then(|| Frustum::from_view_proj(uniforms.mvp));
+                        // Usa o MVP real desta câmera e o limite da
+                        // margem do shader: deslocamento 0.085 * 2.5.
+                        let view = self.entity_view_for_frame(uniforms.mvp, uniforms.anim_params[0]);
                         self.take_entity_frame_with_view(time, view.as_ref())
                     };
                     #[cfg(not(feature = "qa-entity-cull"))]

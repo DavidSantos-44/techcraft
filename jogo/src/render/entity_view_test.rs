@@ -181,6 +181,43 @@ fn entity_view_keeps_edge_and_original_overflow() {
 }
 
 #[test]
+fn entity_view_pilot_keeps_default_until_enough_objects_are_outside() {
+    let mut app = app_at(Vec3::new(8.5, 80., 8.5));
+    let front = camera(app.player.eye(), 0., 0., 70., 16. / 9.);
+    let back = camera(app.player.eye(), std::f32::consts::PI, 0., 70., 16. / 9.);
+    mix(&mut app, 15, true);
+    assert!(app.entity_view_for_frame(back, 1.).is_none(), "30 objetos");
+    mix(&mut app, 112, true);
+    assert!(app.entity_view_for_frame(front, 1.).is_none());
+    assert!(app.entity_view_for_frame(back, 1.).is_some());
+    assert!(app.entity_view_for_frame(back, 2.51).is_none());
+    assert!(app.entity_view_for_frame(back, f32::NAN).is_none());
+    // Um objeto visível individual em meio a dezenas atrás da câmera.
+    // A amostra deve apenas habilitar o teste geométrico por objeto.
+    app.orbs.push(XpOrb::new(
+        3, app.player.eye() + Vec3::new(0., 0., 6.),
+    ));
+    let view = app.entity_view_for_frame(back, 1.);
+    let reference = app.entity_vertices(0., Vec::new());
+    let selected = app.entity_vertices_with_view(0., Vec::new(), view.as_ref());
+    assert_eq!(selected.len(), 36);
+    assert!(retained_triangles_are_identical(&reference, &selected, back) > 0);
+
+    // Mesmo que uma pequena minoria fora da vista passe sem recorte,
+    // o caminho original deve manter todos os bytes e a ordem.
+    app.orbs.pop();
+    app.orbs.push(XpOrb::new(3, app.player.eye() + Vec3::new(0., 0., 6.)));
+    let view = app.entity_view_for_frame(front, 1.);
+    assert!(view.is_none());
+    let default = app.entity_vertices_with_view(0., Vec::new(), view.as_ref());
+    let active = app.entity_vertices(0., Vec::new());
+    assert!(bytemuck::cast_slice::<_,u8>(&default) == bytemuck::cast_slice::<_,u8>(&active));
+    app.goto(ShellScreen::Title);
+    assert!(app.entity_view_for_frame(back, 1.).is_none());
+    println!("ENTITY_VIEW_PILOT_OK samples=12 bypasses=6 visible_vertices=36");
+}
+
+#[test]
 #[ignore = "mede CPU, sem janela nem GPU; não é o FPS do Acer"]
 fn entity_view_cpu_ab() {
     let width = std::mem::size_of::<GpuVertex>();
@@ -202,8 +239,8 @@ fn entity_view_cpu_ab() {
                 if mode == 0 {
                     a = black_box(app.entity_vertices(black_box(time), a));
                 } else {
-                    let view = Frustum::from_view_proj(black_box(m));
-                    b = black_box(app.entity_vertices_with_view(black_box(time), b, Some(&view)));
+                    let view = app.entity_view_for_frame(black_box(m), black_box(1.));
+                    b = black_box(app.entity_vertices_with_view(black_box(time), b, view.as_ref()));
                 }
                 let ns = start.elapsed().as_nanos();
                 if i >= 30 {

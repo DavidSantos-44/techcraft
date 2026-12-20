@@ -1,7 +1,7 @@
 name: "TechCraft: itens e XP fora da câmera"
 on:
   push:
-    branches: ['dot/qa-entidades-fora-camera']
+    branches: ['dot/qa-entidades-fora-camera', 'dot/qa-entidades-amostra']
 permissions:
   contents: read
 env:
@@ -32,6 +32,10 @@ jobs:
           if ($status -ne 0 -or -not ($out -cmatch '^ENTITY_VIEW_CLIP_OK cameras=108 omitted_triangles=[0-9]+$') -or
               -not ($out -cmatch '^ENTITY_VIEW_CAP_OK vertices=[0-9]+ cap=65536$')) {
             throw 'Falta a prova de recorte conservador ou de ordem no teto do upload.'
+          }
+          if ($env:GITHUB_REF_NAME -eq 'dot/qa-entidades-amostra' -and
+              -not ($out -cmatch '^ENTITY_VIEW_PILOT_OK samples=12 bypasses=6 visible_vertices=36$')) {
+            throw 'A amostra não preservou o caminho sem recorte.'
           }
       - name: Medir custo de preparação em duas cenas fixas (sem GPU)
         working-directory: jogo
