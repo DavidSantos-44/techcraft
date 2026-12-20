@@ -581,6 +581,7 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("bacalhau assado", &["item.minecraft.cooked_cod"]),
     ("salmão cru", &["item.minecraft.salmon"]),
     ("salmão assado", &["item.minecraft.cooked_salmon"]),
+    ("peixe tropical", &["item.minecraft.tropical_fish"]),
     ("balde", &["item.minecraft.bucket"]),
     ("balde de agua", &["item.minecraft.water_bucket"]),
     ("balde de lava", &["item.minecraft.lava_bucket"]),
@@ -2883,6 +2884,9 @@ fn load_from_paths_with_visual(paths: &[PathBuf], visual: Option<&Path>) -> Opti
     if let Some((label, files)) = loot {
         data.loot = crate::vanilla_loot::bake_loot(&files, &resolver);
         source_parts.push(format!("loot de {label}"));
+        if data.loot.fishing_fish.is_some() {
+            source_parts.push(format!("espécies da pesca de {label}"));
+        }
     }
     if let Some((label, blockstate_files, model_files)) = model_files {
         let parse_map = |files: Vec<(String, Vec<u8>)>| -> HashMap<String, Json> {

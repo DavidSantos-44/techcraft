@@ -1425,6 +1425,7 @@ impl NumberProvider {
 /// Quem não está aqui usa o drop próprio (fallback), contado.
 #[derive(Clone, Debug, Default)]
 pub struct LootBake {
+    pub fishing_fish: Option<crate::fishing::FishWeights>,
     pub by_block: HashMap<BlockId, LootTable>,
     pub by_mob: HashMap<MobKind, LootTable>,
     pub shulker: Option<LootTable>,
@@ -1460,7 +1461,7 @@ impl LootBake {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.by_block.is_empty() && self.by_mob.is_empty() && self.by_chest.is_empty() && self.shulker.is_none()
+        self.fishing_fish.is_none() && self.by_block.is_empty() && self.by_mob.is_empty() && self.by_chest.is_empty() && self.shulker.is_none()
     }
 }
 
@@ -1492,6 +1493,13 @@ pub(crate) fn bake_loot(files: &[(String, Vec<u8>)], resolver: &IdResolver) -> L
             bake.fallback_reasons.push(format!("{label}: {why}"));
         }
     };
+
+    if let Some(json) = raw.get("gameplay/fishing/fish") {
+        bake.fishing_fish = crate::fishing::FishWeights::from_local_table(json);
+        if bake.fishing_fish.is_none() {
+            reason(&mut bake, "gameplay/fishing/fish", "formato de espécies incompatível".into());
+        }
+    }
 
     // Blocos: variantes do mesmo id compartilham a conversão.
     let mut converted_by_id: HashMap<&'static str, Option<LootTable>> = HashMap::new();

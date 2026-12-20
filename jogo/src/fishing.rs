@@ -16,6 +16,8 @@ pub const BITE_TICKS: u16 = 20;
 pub enum Catch {
     Fish,
     Salmon,
+    TropicalFish,
+    Pufferfish,
     Junk,
     Treasure,
 }
@@ -225,6 +227,15 @@ impl Fishing {
     /// A recolha encerra a sessão UMA vez; só devolve resultado se ainda
     /// estiver molhada, no mundo correto e dentro da janela de mordida.
     pub fn reel(&mut self, ctx: Context, cell: impl Fn(IVec3) -> WaterCell) -> Reel {
+        self.reel_with_fish(ctx, cell, None)
+    }
+
+    pub fn reel_with_fish(
+        &mut self,
+        ctx: Context,
+        cell: impl Fn(IVec3) -> WaterCell,
+        fish: Option<&FishWeights>,
+    ) -> Reel {
         let Some(pos) = self.bobber() else {
             return Reel::Idle;
         };
@@ -245,7 +256,12 @@ impl Fishing {
         }
         let draw = self.draw();
         let treasure = (10..=14).contains(&(draw % 100)) && open_water(pos.block_pos(), &cell);
-        Reel::Caught(catch_for_draw(draw, treasure))
+        let catch = catch_for_draw(draw, treasure);
+        let catch = match (catch, fish) {
+            (Catch::Fish | Catch::Salmon, Some(fish)) => fish.select(draw / 100),
+            _ => catch,
+        };
+        Reel::Caught(catch)
     }
 }
 
@@ -257,6 +273,70 @@ fn catch_for_draw(draw: u64, treasure: bool) -> Catch {
         // as próximas esperas, a frequência de peixe e o tesouro.
         _ if (draw / 100) % 100 < 25 => Catch::Salmon,
         _ => Catch::Fish,
+    }
+}
+
+/// A sub-tabela de espécies é separada da escolha de classe (peixe,
+/// lixo, tesouro). Carregada uma vez; sem ler JSON na recolha.
+#[derive(Clone, Copy, Debug)]
+pub struct FishWeights {
+    entries: [(Catch, u32); 4],
+    total: u32,
+}
+
+impl FishWeights {
+    pub(crate) fn from_local_table(doc: &crate::vanilla_data::Json) -> Option<Self> {
+        use crate::vanilla_data::Json;
+        fn only_keys(obj: &Json, keys: &[&str]) -> Option<()> {
+            let fields = obj.as_obj()?;
+            fields.iter().enumerate().all(|(i, (k, _))|
+                keys.contains(&k.as_str()) && !fields[..i].iter().any(|(old, _)| old == k)
+            ).then_some(())
+        }
+
+        only_keys(doc, &["type", "pools", "random_sequence"])?;
+        if doc.get("type")?.as_str()? != "minecraft:fishing" {
+            return None;
+        }
+        let [pool] = doc.get("pools")?.as_arr()? else { return None };
+        only_keys(pool, &["rolls", "bonus_rolls", "entries"])?;
+        if pool.get("rolls")?.as_f64()? != 1.0 ||
+            pool.get("bonus_rolls").is_some_and(|n| n.as_f64() != Some(0.0)) {
+            return None;
+        }
+        let [a, b, c, d] = pool.get("entries")?.as_arr()? else { return None };
+        let mut table = Self { entries: [(Catch::Fish, 0); 4], total: 0 };
+        for (i, entry) in [a, b, c, d].into_iter().enumerate() {
+            only_keys(entry, &["type", "name", "weight"])?;
+            if entry.get("type")?.as_str()? != "minecraft:item" {
+                return None;
+            }
+            let species = match entry.get("name")?.as_str()? {
+                "minecraft:cod" => Catch::Fish,
+                "minecraft:salmon" => Catch::Salmon,
+                "minecraft:tropical_fish" => Catch::TropicalFish,
+                "minecraft:pufferfish" => Catch::Pufferfish,
+                _ => return None,
+            };
+            let weight = match entry.get("weight") {
+                Some(value) => value.as_f64()?,
+                None => 1.0,
+            };
+            if !(1.0..=f64::from(u32::MAX)).contains(&weight) || weight.fract() != 0.0 ||
+                table.entries[..i].iter().any(|&(kind, _)| kind == species) {
+                return None;
+            }
+            let weight = weight as u32;
+            table.total = table.total.checked_add(weight)?;
+            table.entries[i] = (species, table.total);
+        }
+        Some(table)
+    }
+
+    fn select(&self, draw: u64) -> Catch {
+        let roll = (draw % u64::from(self.total)) as u32;
+        self.entries.iter().find(|&&(_, end)| roll < end)
+            .expect("peso cumulativo cobre todo o intervalo").0
     }
 }
 
@@ -325,16 +405,18 @@ pub fn award_catch(
     state: &mut crate::survival::SurvivalState,
     items: &crate::item::ItemRegistry,
 ) -> Option<crate::item::ItemStack> {
-    use crate::item::{ItemStack, ITEM_COD, ITEM_ENCHANTED_BOOK, ITEM_FISHING_ROD, ITEM_LEATHER, ITEM_SALMON};
+    use crate::item::{ItemStack, ITEM_COD, ITEM_ENCHANTED_BOOK, ITEM_FISHING_ROD, ITEM_LEATHER, ITEM_PUFFERFISH, ITEM_SALMON, ITEM_TROPICAL_FISH};
     let slot = state.inventory.slots.get_mut(state.inventory.selected)?;
     if !slot.is_some_and(|s| s.item == ITEM_FISHING_ROD) {
         return None;
     }
-    // Fallback próprio. Tabelas gameplay/fishing ainda não participam
-    // da conversão em runtime; não aparentar que o sorteio é o Java.
+    // Lixo/tesouro ainda são recompensa própria. A sub-tabela de
+    // espécies locais só entra inteira e não muda essas classes.
     let id = match catch {
         Catch::Fish => ITEM_COD,
         Catch::Salmon => ITEM_SALMON,
+        Catch::TropicalFish => ITEM_TROPICAL_FISH,
+        Catch::Pufferfish => ITEM_PUFFERFISH,
         Catch::Junk => ITEM_LEATHER,
         Catch::Treasure => ITEM_ENCHANTED_BOOK,
     };
@@ -389,6 +471,7 @@ mod species_tests {
                     Catch::Salmon => 1,
                     Catch::Junk => 2,
                     Catch::Treasure => 3,
+                    Catch::TropicalFish | Catch::Pufferfish => unreachable!("sem tabela local"),
                 }] += 1;
             }
             assert_eq!(counts[0], 3 * counts[1]);

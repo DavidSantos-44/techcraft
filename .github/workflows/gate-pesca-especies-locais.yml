@@ -1,0 +1,39 @@
+name: "TechCraft: espécies da pesca com dados locais"
+on:
+  push:
+    branches: ['dot/pesca-especies-locais']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  especies:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Validar pesca, inventário, save, fornalha e ícones
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,qa-cat-arena --lib --test dot_pesca --test dot_pesca_itens --test dot_pesca_drops_save --test dot_salmao --test dot_defumador --test dot_fogueira -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          $fish = $out -cmatch '^FISH_LOCAL_SPECIES_OK draws=1024 fish=\[[0-9]+, [0-9]+, [0-9]+, [0-9]+\] persisted=2 rejected=8$'
+          $assets = $out -ccontains 'FISH_LOCAL_ASSETS_OK textures=3 atlas_bytes=49152 names=3'
+          $book = $out -ccontains 'FISH_TREASURE_APP_OK seed=10 drops=1 reopens=2 anvil_books=1'
+          if ($status -ne 0 -or -not ($fish -and $assets -and $book)) {
+            throw 'O fluxo dos peixes, o uso dos recursos locais ou o tesouro não foi comprovado.'
+          }

@@ -293,3 +293,100 @@ fn livro_pescado_reabre_e_pode_ser_usado_na_bigorna() {
     assert_eq!(plan.right_consumed, 1);
     println!("FISH_TREASURE_BOOK_OK seed={seed} enchanted_books=1 anvil_books=1");
 }
+
+#[test]
+fn peixes_locais_completam_a_pesca_sem_mudar_o_ritmo() {
+    use jogo_voxel::{
+        fishing::award_catch,
+        furnace::FurnaceKind,
+        item::{ItemRegistry, ItemStack, ITEM_PUFFERFISH, ITEM_TROPICAL_FISH, ITEM_FISHING_ROD},
+        save::{game_from_bytes, game_to_bytes, PlayerSave},
+        survival::SurvivalState,
+        vanilla_data::load_from_path,
+    };
+    use std::{fs, path::PathBuf, time::{SystemTime, UNIX_EPOCH}};
+    struct Scratch(PathBuf);
+    impl Drop for Scratch {
+        fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+    }
+
+    let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+    let dir = Scratch(std::env::temp_dir().join(format!("tc-fish-{}-{nonce}", std::process::id())));
+    let folder = dir.0.join("data/minecraft/loot_table/gameplay/fishing");
+    fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("fish.json");
+    // Pesos sintéticos, diferentes dos do original, para provar que
+    // lemos o arquivo em vez de fixar as probabilidades no código.
+    let fixture = r#"{"type":"minecraft:fishing","pools":[{"rolls":1.0,"bonus_rolls":0.0,"entries":[
+        {"type":"minecraft:item","name":"minecraft:cod"},
+        {"type":"minecraft:item","name":"minecraft:salmon","weight":2},
+        {"type":"minecraft:item","name":"minecraft:tropical_fish","weight":3},
+        {"type":"minecraft:item","name":"minecraft:pufferfish","weight":4}
+    ]}],"random_sequence":"minecraft:gameplay/fishing/fish"}"#;
+    fs::write(&file, fixture).unwrap();
+    let data = load_from_path(&dir.0).expect("bake do arquivo local");
+    let weights = data.loot.fishing_fish.as_ref().expect("quatro pesos válidos");
+
+    let items = ItemRegistry::new();
+    let mut player = SurvivalState::new();
+    player.inventory.slots[0] = Some(ItemStack::new(&items, ITEM_FISHING_ROD, 1));
+    let world = pool(true);
+    let mut seen = [0; 6];
+    for seed in 0..512 {
+        let (mut old, mut local) = (Fishing::new(seed), Fishing::new(seed));
+        for _ in 0..2 {
+            land(&mut old, &world);
+            land(&mut local, &world);
+            assert_eq!(wait_bite(&mut old, &world), wait_bite(&mut local, &world));
+            let previous = old.reel(CTX, |p| world_cell(&world, p));
+            let actual = local.reel_with_fish(CTX, |p| world_cell(&world, p), Some(weights));
+            let Reel::Caught(catch) = actual else { panic!("não recolheu") };
+            let (slot, item) = match catch {
+                Catch::Fish => (0, None),
+                Catch::Salmon => (1, None),
+                Catch::TropicalFish => (2, Some(ITEM_TROPICAL_FISH)),
+                Catch::Pufferfish => (3, Some(ITEM_PUFFERFISH)),
+                Catch::Junk => (4, None),
+                Catch::Treasure => (5, None),
+            };
+            if slot < 4 {
+                assert!(matches!(previous, Reel::Caught(Catch::Fish | Catch::Salmon)));
+            } else {
+                assert_eq!(previous, actual);
+            }
+            if let Some(item) = item.filter(|_| seen[slot] == 0) {
+                assert!(award_catch(catch, &mut player, &items).is_none());
+                assert_eq!(player.inventory.count_item(item), 1);
+                assert!(FurnaceKind::Furnace.recipe(item).is_none());
+                assert!(FurnaceKind::Smoker.recipe(item).is_none());
+                assert!(jogo_voxel::campfire::recipe_for(item, &items).is_none());
+            }
+            seen[slot] += 1;
+            assert_eq!(local.reel_with_fish(CTX, |p| world_cell(&world, p), Some(weights)), Reel::Idle);
+        }
+    }
+    assert!(seen.iter().all(|&x| x > 0));
+    assert!(seen[0] < seen[1] && seen[1] < seen[2] && seen[2] < seen[3], "{seen:?}");
+    let save = PlayerSave::new(CTX.actor, 0., 0., CTX.actor, player);
+    let bytes = game_to_bytes(&world, Some(&save), &Default::default());
+    let loaded = game_from_bytes(&bytes).unwrap().player.unwrap().survival;
+    assert_eq!(loaded.inventory.count_item(ITEM_TROPICAL_FISH), 1);
+    assert_eq!(loaded.inventory.count_item(ITEM_PUFFERFISH), 1);
+    assert_eq!(loaded.experience.total, 2);
+    assert_eq!(loaded.inventory.slots[0].unwrap().durability, Some(62));
+
+    for invalid in [
+        fixture.replace("minecraft:pufferfish", "minecraft:cod"),
+        fixture.replace("\"weight\":4", "\"weight\":0"),
+        fixture.replace("\"weight\":4", "\"weight\":1.5"),
+        fixture.replace("\"weight\":4", "\"weight\":4294967295"),
+        fixture.replace("\"weight\":4", "\"weight\":4,\"conditions\":[]"),
+        fixture.replace("\"weight\":4", "\"weight\":4,\"weight\":1"),
+        fixture.replace("\"rolls\":1.0", "\"rolls\":2.0"),
+        fixture.replace("\"bonus_rolls\":0.0", "\"bonus_rolls\":1.0"),
+    ] {
+        fs::write(&file, invalid).unwrap();
+        assert!(load_from_path(&dir.0).ok().and_then(|d| d.loot.fishing_fish).is_none());
+    }
+    println!("FISH_LOCAL_SPECIES_OK draws=1024 fish={:?} persisted=2 rejected=8", &seen[..4]);
+}
