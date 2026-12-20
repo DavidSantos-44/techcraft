@@ -1,0 +1,7 @@
+# Nascente subterrânea: sonda, não alteração de mundo
+
+A parede de um aquífero preexistente e uma nascente em rocha são casos diferentes. Na referência Java 1.21.1, a nascente tem suporte em cima e embaixo, um único lado aberto e uma fonte de nível 0 que recebe um tick ao nascer. Nesta bancada usamos o subconjunto de materiais que o TechCraft já representa. A busca é controlada, não replica a distribuição de ocorrências do Java.
+
+`cargo run --release --example dot_sonda_nascente_subterranea` procura bocas em cavernas geradas e executa o solver existente por 1.200 ticks. A sonda exclui candidatas que alcançam o limite da amostra, modificam fluidos preexistentes ou sobem além da boca. O teto de 96 novos blocos é um filtro da bancada, não um recorte artificial do fluxo. O jogo normal, a cachoeira aprovada e o gerador de rios continuam intactos.
+
+`cargo test --release --example dot_sonda_nascente_subterranea` verifica a forma e compara os mesmos voxels e níveis de três cavernas em três ordens de inserção/notificação. Não embute dados do Minecraft, não empacota prévia e não grava mundos.
