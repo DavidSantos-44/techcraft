@@ -94,6 +94,8 @@ pub const ITEM_PAPER: ItemId = ItemId(121);
 pub const ITEM_BOOK: ItemId = ItemId(122);
 // 666–679 ficam reservados para as variantes experimentais de poções.
 pub const ITEM_ENCHANTED_BOOK: ItemId = ItemId(680);
+pub const ITEM_SALMON: ItemId = ItemId(681);
+pub const ITEM_COOKED_SALMON: ItemId = ItemId(682);
 pub const ITEM_LEATHER: ItemId = ItemId(123);
 pub const ITEM_SUGAR: ItemId = ItemId(124);
 pub const ITEM_BUCKET: ItemId = ItemId(125);
@@ -1158,6 +1160,8 @@ impl ItemRegistry {
         for (id, name, hunger, saturation, color, tile) in [
             (ITEM_COD, "bacalhau cru", 2, 0.4, [0.62, 0.66, 0.7], tex::TILE_PUFFERFISH),
             (ITEM_COOKED_COD, "bacalhau assado", 5, 6.0, [0.76, 0.57, 0.38], tex::TILE_COOKED_RABBIT),
+            (ITEM_SALMON, "salmão cru", 2, 0.4, [0.72, 0.34, 0.32], tex::TILE_SALMON),
+            (ITEM_COOKED_SALMON, "salmão assado", 6, 9.6, [0.77, 0.46, 0.31], tex::TILE_COOKED_SALMON),
             (ITEM_CARROT, "cenoura", 3, 3.6, [0.95, 0.52, 0.14], tex::TILE_CARROT_ITEM),
             (ITEM_BEETROOT, "beterraba", 1, 1.2, [0.58,0.17,0.25], tex::TILE_BEETROOT_ITEM),
             (ITEM_POTATO, "batata", 1, 0.6, [0.82, 0.63, 0.37], tex::TILE_POTATO_ITEM),

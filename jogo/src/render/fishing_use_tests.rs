@@ -120,3 +120,37 @@ fn ponta_da_linha_e_da_vara_coincidem_com_fov_e_pitch_diferentes() {
         }
     }
 }
+
+#[test]
+fn pesca_dois_cliques_entrega_salmao_sem_premiar_recolha_precoce() {
+    use crate::{block::WATER, fishing::MAX_WAIT, item::ITEM_SALMON, math::IVec3};
+    let mut app = shore();
+    app.player.pos = Vec3::new(3.5, 211.5, 8.5);
+    app.player.yaw = -std::f32::consts::FRAC_PI_2;
+    app.player.pitch = (-0.36_f32).atan();
+    app.fishing = crate::fishing::Fishing::new(2);
+    for z in 3..14 {
+        for x in 6..15 {
+            for y in [209, 210] {
+                app.world.set_block_quiet(IVec3::new(x, y, z), WATER);
+            }
+        }
+    }
+    app.use_right(true);
+    assert_eq!(app.fishing.phase(), Phase::Cast);
+    assert!((0..MAX_WAIT + 40).any(|_| {
+        app.tick_fishing(0.05);
+        app.fishing.phase() == Phase::Biting
+    }));
+    app.use_right(true);
+    assert_eq!(app.fishing.phase(), Phase::Idle);
+    assert_eq!(app.survival.inventory.count_item(ITEM_SALMON), 1);
+    assert_eq!(app.survival.experience.total, 1);
+    assert_eq!(app.held_stack().unwrap().durability, Some(63));
+    assert!(app.drops.is_empty());
+    app.use_right(true);
+    app.use_right(true);
+    assert_eq!(app.survival.inventory.count_item(ITEM_SALMON), 1);
+    assert_eq!(app.held_stack().unwrap().durability, Some(63));
+    println!("SALMON_APP_CLICK_OK seed=2 fish=1 xp=1");
+}

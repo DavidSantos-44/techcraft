@@ -10,7 +10,7 @@ use crate::item::{
     ItemId, ItemRegistry, ItemStack, ITEM_CHARCOAL, ITEM_COAL, ITEM_COBBLESTONE,
     ITEM_COPPER_INGOT, ITEM_COOKED_PORK, ITEM_GLASS, ITEM_GOLD_INGOT, ITEM_IRON_INGOT,
     ITEM_COOKED_CHICKEN, ITEM_RAW_CHICKEN, ITEM_COOKED_BEEF, ITEM_RAW_BEEF, ITEM_COOKED_MUTTON, ITEM_LOG, ITEM_PLANKS, ITEM_RAW_COPPER, ITEM_RAW_GOLD, ITEM_RAW_IRON,
-    ITEM_COD, ITEM_COOKED_COD, ITEM_COOKED_RABBIT, ITEM_RAW_MUTTON, ITEM_RAW_PORK, ITEM_RAW_RABBIT,
+    ITEM_COD, ITEM_COOKED_COD, ITEM_SALMON, ITEM_COOKED_SALMON, ITEM_COOKED_RABBIT, ITEM_RAW_MUTTON, ITEM_RAW_PORK, ITEM_RAW_RABBIT,
     ITEM_SAND, ITEM_SAPLING, ITEM_SMOOTH_STONE, ITEM_STICK, ITEM_STONE,
 };
 
@@ -72,6 +72,7 @@ pub fn own_smelt_recipe(input: ItemId) -> Option<SmeltRecipe> {
         crate::item::ITEM_POTATO => (crate::item::ITEM_BAKED_POTATO, 0.35),
         ITEM_RAW_MUTTON => (ITEM_COOKED_MUTTON, 0.35),
         ITEM_COD => (ITEM_COOKED_COD, 0.35),
+        ITEM_SALMON => (ITEM_COOKED_SALMON, 0.35),
         ITEM_RAW_RABBIT => (ITEM_COOKED_RABBIT, 0.35),
         _ => return None,
     };
@@ -111,7 +112,7 @@ impl FurnaceKind {
             Self::Furnace => smelt_recipe(input),
             Self::Smoker => match input {
                 ITEM_RAW_PORK | ITEM_RAW_CHICKEN | ITEM_RAW_BEEF | ITEM_RAW_MUTTON
-                | ITEM_COD | ITEM_RAW_RABBIT | crate::item::ITEM_POTATO => own_smelt_recipe(input),
+                | ITEM_COD | ITEM_SALMON | ITEM_RAW_RABBIT | crate::item::ITEM_POTATO => own_smelt_recipe(input),
                 _ => None,
             },
         }
