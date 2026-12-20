@@ -1,7 +1,7 @@
 name: "TechCraft: bancada de travessia do End"
 on:
   push:
-    branches: ['dot/qa-end-cenario-travessia']
+    branches: ['dot/qa-end-cenario-travessia', 'dot/qa-candidato-end-terreno']
 permissions:
   contents: read
 env:

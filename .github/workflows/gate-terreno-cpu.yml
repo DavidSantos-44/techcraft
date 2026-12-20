@@ -1,7 +1,7 @@
 name: "TechCraft: medição de terreno no Windows"
 on:
   push:
-    branches: ['dot/qa-terreno-cpu']
+    branches: ['dot/qa-terreno-cpu', 'dot/qa-streaming-fila', 'dot/qa-candidato-end-terreno']
 permissions:
   contents: read
 env:
@@ -46,14 +46,14 @@ jobs:
           $status = $LASTEXITCODE
           $out | Write-Output
           if ($status -ne 0 -or -not ($out -cmatch '^test fases_sincronas_iguais_ao_rascunho_inteiro \.\.\. ok$') -or -not ($out -cmatch '^test costura_com_teto_irregular_abertura_e_duas_luzes \.\.\. ok$')) { throw 'Equivalência da luz não comprovada.' }
-      - name: Reproduzir retorno ao mesmo chunk com resultado antigo
+      - name: Reproduzir retorno ao mesmo chunk e medir a fila pendente
         shell: pwsh
         working-directory: jogo
         run: |
           $out = @(cargo +stable test --locked --features render,audio --lib mesh_stream_residency_ -- --test-threads=1)
           $status = $LASTEXITCODE
           $out | Write-Output
-          if ($status -ne 0 -or -not ($out -cmatch 'test result: ok\. 3 passed; 0 failed;')) { throw 'Retorno ao chunk não validado.' }
+          if ($status -ne 0 -or -not ($out -cmatch 'test result: ok\. 5 passed; 0 failed;')) { throw 'Retorno ao chunk não validado.' }
           cargo +stable test --locked --features render,audio --lib chama_da_fornalha_e_defumador_invalida_so_nas_transicoes
           if ($LASTEXITCODE -ne 0) { throw 'Regressão de remesh da fornalha.' }
       - name: Compilar padrão fora da bancada

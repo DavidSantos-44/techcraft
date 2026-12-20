@@ -2514,6 +2514,7 @@ impl App {
                 |p,_| !self.streamer.is_active(ChunkPos::from_world(p.x,p.z)));
             self.queue_affected_many(&changes);
         }
+        let mut prune_mesh_queue = false;
         for pos in plan.unloaded {
             self.falling.unloaded(pos);
             self.fluids.cancel_reopened_chunk_interior(pos);
@@ -2525,8 +2526,14 @@ impl App {
             if let Some(gfx) = &mut self.gfx {
                 gfx.remove_chunk(pos);
             }
-            self.mesh_queued.remove(&pos);
+            prune_mesh_queue |= self.mesh_queued.remove(&pos);
             self.mesh_version.remove(&pos);
+        }
+        if prune_mesh_queue {
+            // Remova os pedidos cancelados antes que a posição possa
+            // voltar à fila. Uma passada preserva a ordem dos ativos;
+            // sem desligamento, não percorremos a fila aqui.
+            self.mesh_queue.retain(|pos| self.mesh_queued.contains(pos));
         }
         for pos in plan.load_requests {
             self.generation.submit_dimension(self.world.dimension, self.world.seed, pos);
@@ -12943,6 +12950,39 @@ mod tests_mesh_stream_residency {
         drain_workers(&mut app);
         assert_eq!(app.mesh_ready.front().unwrap().quad_count, 12);
         assert_eq!(upload(&mut app), 1);
+    }
+
+    #[test]
+    fn mesh_stream_residency_backlog_nao_cresce_sem_slots_no_pool() {
+        let mut app = fixture();
+        // Sem chamar submit_snapshots: simula muitas mudanças de
+        // residência enquanto o pool não oferece um slot.
+        for _ in 0..128 {
+            depart_and_return(&mut app);
+        }
+        assert_eq!(app.mesh_queued.len(), 1);
+        assert_eq!(app.mesh_queue.len(), 1, "pedidos cancelados ocupam a fila");
+        assert_eq!(submit(&mut app), 1);
+        drain_workers(&mut app);
+        assert_eq!(app.mesh_ready.front().unwrap().quad_count, 12);
+    }
+
+    #[test]
+    fn mesh_stream_residency_poda_apenas_cancelados_preservando_ordem() {
+        let mut app = fixture();
+        let west = POS.offset(-1, 0);
+        let east = POS.offset(1, 0);
+        for pos in [west, east] {
+            app.world.insert_chunk(Chunk::new(pos));
+            assert_eq!(app.streamer.prime(&mut app.world, pos, 0), vec![pos]);
+            app.queue_mesh(pos);
+        }
+        app.player.pos.x = 2.0 * 16.0 + 8.0;
+        app.plan_streaming();
+        assert!(!app.streamer.is_active(west));
+        assert!(app.streamer.is_active(east));
+        assert_eq!(app.mesh_queue.iter().copied().collect::<Vec<_>>(), vec![POS, east]);
+        assert_eq!(app.mesh_queued, HashSet::from([POS, east]));
     }
 
     #[test]
