@@ -1,4 +1,4 @@
-//! Geometria própria de QA. Não registra entidades ou texturas no App.
+//! Geometria própria usada pela arena descartável de QA.
 use std::path::Path;
 
 #[path = "atlas.rs"]
@@ -214,7 +214,7 @@ fn mesh_pose(sitting: bool, origin: Vec3, yaw: f32) -> CatMesh {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{
         block::{AIR, STONE},
@@ -319,8 +319,8 @@ mod tests {
         assert_eq!(mesh(&cats[0], 0., true).vertices, before.vertices);
     }
 
-    pub(super) const SHEET: &str = "assets/minecraft/textures/entity/cat/tabby.png";
-    pub(super) fn png(width: u32, height: u32, alpha: u8) -> Vec<u8> {
+    pub(crate) const SHEET: &str = "assets/minecraft/textures/entity/cat/tabby.png";
+    pub(crate) fn png(width: u32, height: u32, alpha: u8) -> Vec<u8> {
         fn chunk(out: &mut Vec<u8>, name: &[u8; 4], data: &[u8]) {
             out.extend((data.len() as u32).to_be_bytes());
             let start = out.len();
@@ -356,9 +356,9 @@ mod tests {
         bytes
     }
 
-    pub(super) struct Scratch(pub(super) PathBuf);
+    pub(crate) struct Scratch(pub(crate) PathBuf);
     impl Scratch {
-        pub(super) fn new(label: &str) -> Self {
+        pub(crate) fn new(label: &str) -> Self {
             let root =
                 std::env::temp_dir().join(format!("techcraft-cat-{}-{label}", std::process::id()));
             std::fs::create_dir(&root).unwrap();

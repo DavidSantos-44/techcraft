@@ -27,7 +27,7 @@ pub fn is_clock_save(path: &Path, root: &Path) -> bool {
     scoped_path(path, root, CLOCK_SLUG, || std::env::current_dir().ok())
 }
 
-fn scoped_path(path: &Path, root: &Path, slug: &str, cwd: impl FnOnce() -> Option<std::path::PathBuf>) -> bool {
+pub(crate) fn scoped_path(path: &Path, root: &Path, slug: &str, cwd: impl FnOnce() -> Option<std::path::PathBuf>) -> bool {
     if !root.is_absolute()
         || path.file_name().and_then(|v| v.to_str()) != Some(crate::shell::WORLD_SAVE_FILE)
         || path

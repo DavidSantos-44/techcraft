@@ -18,6 +18,8 @@ path = "src/main.rs"
 default = []
 # Atalho somente no executavel da previa do navio, nunca no jogo normal.
 qa-end-native = []
+# Cena assinada e descartável; nenhuma geração no jogo padrão.
+qa-cat-arena = []
 # Ensaio: opt-in para mundo novo normal; não liga debug/F7.
 experimental-end-new-world = []
 # Janela + GPU. O núcleo (mundo, física, meshing, save) não depende disto,
@@ -68,3 +70,8 @@ naga = { version = "22", features = ["wgsl-in"] }
 name = "dot_qa_gato_gpu"
 path = "examples/dot_qa_gato_gpu.rs"
 required-features = ["render"]
+
+[[example]]
+name = "dot_qa_gato_arena"
+path = "examples/dot_qa_gato_arena.rs"
+required-features = ["qa-cat-arena"]

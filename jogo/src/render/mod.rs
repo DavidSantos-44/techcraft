@@ -20,6 +20,8 @@
 mod city_banner;
 mod phantom_qa;
 mod phantom_draw;
+#[cfg(feature = "qa-cat-arena")]
+mod cat_arena;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
@@ -463,6 +465,8 @@ struct Gfx {
     drop_layer_limit: u32,
     banner_atlas: Option<(wgpu::Texture, u32, u32)>,
     phantom_tile: Option<u32>,
+    #[cfg(feature = "qa-cat-arena")]
+    cat_atlas: Option<crate::cat_qa::visual::atlas::CatAtlas>,
     shadow_view: wgpu::TextureView,
     shadow_resolution: u32,
     depth_view: wgpu::TextureView,
@@ -806,6 +810,25 @@ impl Gfx {
         let banner_layers = if want_banners {
             city_banner::MAX_TILES.min(device.limits().max_texture_array_layers.saturating_sub(total_layers))
         } else { 0 };
+        #[cfg(feature = "qa-cat-arena")]
+        let (total_layers, cat_atlas) = {
+            let opted_in = std::env::var_os(crate::cat_arena::ROOT_ENV).is_some_and(|root| {
+                let root = Path::new(&root);
+                let path = root.join("mundos").join(crate::cat_arena::SLUG).join(crate::shell::WORLD_SAVE_FILE);
+                crate::cat_arena::scoped(&path, root)
+            });
+            let source = std::env::var_os("TECHCRAFT_JAVA_REF");
+            let atlas = match crate::cat_qa::visual::atlas::CatAtlas::append(
+                &mut atlas_data, max_layers, banner_layers, opted_in, source.as_deref().map(Path::new),
+            ) {
+                Ok(atlas) => atlas,
+                Err(error) => {
+                    crate::diag::warn(&format!("gato QA sem folha local: {error}"));
+                    None
+                }
+            };
+            (total_layers + u32::from(atlas.is_some()), atlas)
+        };
         crate::diag::info(&format!(
             "viewmodel: {} sprites extrudados em cache ({} camadas de atlas)",
             sprite_atlas.itens.len(),
@@ -1285,6 +1308,8 @@ impl Gfx {
             drop_layer_limit,
             banner_atlas: (banner_layers != 0).then_some((atlas_texture, total_layers, banner_layers)),
             phantom_tile,
+            #[cfg(feature = "qa-cat-arena")]
+            cat_atlas,
             shadow_view,
             shadow_resolution,
             depth_view,
@@ -1957,6 +1982,10 @@ struct App {
     survival: SurvivalState,
     track_phantom_rest: bool,
     phantom_qa: Option<Box<phantom_qa::Encounter>>,
+    #[cfg(feature = "qa-cat-arena")]
+    cat_qa: Option<crate::cat_qa::Cat>,
+    #[cfg(all(feature = "qa-cat-arena", test))]
+    cat_test_scope: Option<(std::path::PathBuf, bool)>,
     phantom_clock_trial: Option<phantom_qa::ClockTrial>,
     phantom_timing: Option<phantom_qa::TimingTrial>,
     phantom_timing_opt_in: bool,
@@ -2243,6 +2272,10 @@ impl App {
             survival: SurvivalState::new(),
             track_phantom_rest: std::env::var("TECHCRAFT_QA_INSONIA").as_deref()==Ok("1"),
             phantom_qa: None,
+            #[cfg(feature = "qa-cat-arena")]
+            cat_qa: None,
+            #[cfg(all(feature = "qa-cat-arena", test))]
+            cat_test_scope: None,
             phantom_clock_trial: None,
             phantom_timing: None,
             phantom_timing_opt_in: std::env::var_os(phantom_qa::TIMING_ENV).is_some_and(|v| v == "1"),
@@ -4228,6 +4261,8 @@ impl App {
     fn use_right(&mut self, initial_click: bool) {
         let eye = self.player.eye();
         let dir = self.player.look_dir();
+        #[cfg(feature = "qa-cat-arena")]
+        if initial_click && self.use_cat_qa(eye, dir) { return; }
         if initial_click && self.bottle_dragon_breath() { return; }
         if initial_click && (self.use_horse(eye, dir) || self.use_cart(eye, dir) || self.use_boat(eye, dir)) {
             return;
@@ -7134,6 +7169,8 @@ impl App {
     /// (troca de dimensão e carregar save).
     fn reset_streaming_around_player(&mut self) {
         self.entity_scratch = Vec::new();
+        #[cfg(feature = "qa-cat-arena")]
+        { self.cat_qa = None; }
         // O bando natural permanece arquivado na superfície ao atravessar
         // um portal. Carregar outro save substitui o encontro explicitamente.
         if !self.phantom_qa.as_ref().is_some_and(|e| e.is_natural()) {
@@ -8108,6 +8145,8 @@ impl App {
         };
         match loaded {
             Ok((profile,shulker_session,mut loaded)) => {
+                #[cfg(feature = "qa-cat-arena")]
+                let cat_session = self.load_cat_qa(path, &loaded.world)?;
                 let natural_session = natural_day_fraction.is_some();
                 let phantom_encounter=if natural_session { natural_encounter } else if phantom_root.is_some_and(|root|crate::phantom_arena::is_arena_save(path,root)) {
                     phantom_qa::Encounter::from_arena(&loaded.world,phantom_visual)?
@@ -8303,6 +8342,14 @@ impl App {
                 } else if phantom_encounter.is_some() || phantom_clock_trial.is_some() {
                     self.day.time_of_day=0.70;
                     self.weather=Weather::from_save(WeatherKind::Clear,300.,131);
+                }
+                #[cfg(feature = "qa-cat-arena")]
+                {
+                    if cat_session.is_some() {
+                        self.day.time_of_day = 0.25;
+                        self.weather = Weather::from_save(WeatherKind::Clear, 300., 131);
+                    }
+                    self.cat_qa = cat_session;
                 }
                 self.phantom_qa=phantom_encounter;
                 self.phantom_clock_trial=phantom_clock_trial;
@@ -10274,6 +10321,8 @@ impl App {
         self.city_banners.append_visible(&self.world,self.player.pos,&mut out,|p| self.light_at(p));
         self.shulker_vertices(&mut out);
         self.append_phantom_qa_vertices(&mut out,time);
+        #[cfg(feature = "qa-cat-arena")]
+        self.append_cat_qa_vertices(&mut out);
         for piece in self.falling.active() {
             if !self.streamer.is_active(piece.chunk()) {continue;}
             let center=Vec3::new(piece.column.0 as f32+0.5,piece.y,piece.column.1 as f32+0.5);

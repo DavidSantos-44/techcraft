@@ -1,5 +1,4 @@
-//! Entidade de gato para testes de interação. Ainda sem registro no App,
-//! desenho no App, reprodução, rotina de seguir e persistência em mundos comuns.
+//! Entidade de gato para testes de interação; sem registro em mundos comuns.
 #[path = "cat_qa/visual.rs"]
 pub mod visual;
 
@@ -60,6 +59,10 @@ impl Cat {
     }
     pub fn health(&self) -> u8 {
         self.health
+    }
+    #[cfg(all(feature = "render", feature = "qa-cat-arena"))]
+    pub(crate) fn restore_qa_pet(&mut self, pet: Option<Pet>) {
+        self.pet = pet;
     }
     pub fn pet(&self) -> Option<Pet> {
         self.pet

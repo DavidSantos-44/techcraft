@@ -1,7 +1,7 @@
 name: "TechCraft: regras Java de gatos"
 on:
   push:
-    branches: ['dot/qa-gatos-java', 'dot/qa-gatos-lares', 'dot/qa-gatos-interacao', 'dot/qa-gatos-cancelam-phantom', 'dot/qa-gatos-visual', 'dot/qa-gatos-atlas', 'dot/qa-gatos-gpu']
+    branches: ['dot/qa-gatos-java', 'dot/qa-gatos-lares', 'dot/qa-gatos-interacao', 'dot/qa-gatos-cancelam-phantom', 'dot/qa-gatos-visual', 'dot/qa-gatos-atlas', 'dot/qa-gatos-gpu', 'dot/qa-gatos-app']
 permissions:
   contents: read
 env:
@@ -80,6 +80,32 @@ jobs:
         if: github.ref == 'refs/heads/dot/qa-gatos-gpu'
         working-directory: jogo
         run: cargo +stable check --locked --features render --example dot_qa_gato_gpu
+      - name: Validar clique, atlas e reabertura pelo App sem ativar em mundos normais
+        if: github.ref == 'refs/heads/dot/qa-gatos-app'
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,qa-cat-arena --lib cat_arena_app -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^test result: ok\. 2 passed; 0 failed;') -or
+              -not ($out -cmatch '^CAT_ARENA_APP_OK vertices=396 fish_spent=1 poses_saved=2$')) {
+            throw 'Arena do App não preservou o escopo, atlas ou as duas poses.'
+          }
+      - name: Preparar save isolado com a entrada do jogo
+        if: github.ref == 'refs/heads/dot/qa-gatos-app'
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $scene = Join-Path $env:RUNNER_TEMP 'techcraft-gato-arena-ci'
+          cargo +stable run --locked --features qa-cat-arena --example dot_qa_gato_arena -- "$scene"
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path (Join-Path $scene 'mundos/qa-gato/mundo.dvxl'))) {
+            throw 'Preparador não escreveu o save descartável esperado.'
+          }
+      - name: Confirmar que o executável padrão compila sem a arena
+        if: github.ref == 'refs/heads/dot/qa-gatos-app'
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio --bin jogo-voxel-david
   pixels:
     if: github.ref == 'refs/heads/dot/qa-gatos-gpu'
     runs-on: ubuntu-latest
