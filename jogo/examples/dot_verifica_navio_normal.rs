@@ -94,6 +94,40 @@ fn verify_native_save(seed: u64, cat: &BTreeMap<String, [BakedPiece; 4]>, proof:
     Ok(())
 }
 
+fn require_complete_sample(requested: usize, planned: usize, safe_arrivals: usize) -> Result<(), String> {
+    if requested != 0 && planned == requested && safe_arrivals == requested {
+        Ok(())
+    } else {
+        Err(format!(
+            "END_AUDIT_INCOMPLETE amostra={requested} planos={planned} chegadas={safe_arrivals}"
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::require_complete_sample;
+
+    #[test]
+    fn complete_sample_passes() {
+        assert!(require_complete_sample(24, 24, 24).is_ok());
+    }
+
+    #[test]
+    fn one_unsafe_arrival_fails_even_when_every_plan_exists() {
+        assert_eq!(
+            require_complete_sample(24, 24, 23).unwrap_err(),
+            "END_AUDIT_INCOMPLETE amostra=24 planos=24 chegadas=23"
+        );
+    }
+
+    #[test]
+    fn partial_plan_and_empty_sample_fail() {
+        assert!(require_complete_sample(24, 23, 23).is_err());
+        assert!(require_complete_sample(0, 0, 0).is_err());
+    }
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
     let local = PathBuf::from(args.next().ok_or("use <JAR local> <seed inicial> <quantidade até 64>")?);
@@ -129,7 +163,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     distances.sort_unstable();
     println!("END_GATEWAY_AUDIT chegadas={} amostra={count} min={:?} max={:?}",
         distances.len(), distances.first(), distances.last());
-    if elapsed_us.is_empty() { return Err("nenhuma seed passou; não ativar o plano".into()); }
+    require_complete_sample(count as usize, passed, distances.len())?;
     elapsed_us.sort_unstable();
     // Nearest rank; a validação adicional de save não entra na medição.
     let pick = |percent: usize| elapsed_us[(elapsed_us.len()*percent).div_ceil(100)-1];
