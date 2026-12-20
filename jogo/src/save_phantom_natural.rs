@@ -1,6 +1,9 @@
 //! Envelope experimental do bando. Nenhum leitor comum aceita v48.
 use super::{crc32, split_experimental_timing, timing_body, wrap_experimental_timing, SaveError,
     EXPERIMENTAL_TIMING_VERSION};
+use std::path::Path;
+use super::{clock_trial_overworld, checked_save_write_in_scope, game_from_bytes, save_version_of, SaveGame};
+use crate::phantom_arena::{clock_state, is_clock_save, ArenaState};
 use crate::phantom_attempt::{JavaChunkOccupation, JavaWorldClock, NaturalPhantomPlanner};
 use crate::phantom_flight::{decode_living_phantoms, encode_living_phantoms, LivingPhantom,
     FLIGHT_CHECKPOINT_SIZE};
@@ -57,10 +60,87 @@ pub fn split_natural_phantom(bytes: &[u8]) -> Result<(Vec<u8>, PhantomNaturalSna
     Ok((base, PhantomNaturalSnapshot { clock, occupied, planner, flock }))
 }
 
+fn ready_surface(game: &SaveGame) -> Result<&crate::world::World, SaveError> {
+    clock_trial_overworld(game).filter(|world| clock_state(world) == Some(ArenaState::Ready))
+        .ok_or(SaveError::CorruptChunk)
+}
+
+pub fn load_natural_phantom(path: &Path, root: &Path) -> Result<(SaveGame, PhantomNaturalSnapshot), SaveError> {
+    if !is_clock_save(path, root) { return Err(SaveError::CorruptChunk); }
+    let bytes = std::fs::read(path)?;
+    if save_version_of(&bytes) == Some(VERSION) {
+        let (base, state) = split_natural_phantom(&bytes)?;
+        let game = game_from_bytes(&base)?;
+        ready_surface(&game)?;
+        return Ok((game, state));
+    }
+    let (game, clock, occupied) = if save_version_of(&bytes) == Some(EXPERIMENTAL_TIMING_VERSION) {
+        let (base, clock, occupied) = split_experimental_timing(&bytes)?;
+        (game_from_bytes(&base)?, clock, occupied)
+    } else {
+        (game_from_bytes(&bytes)?, JavaWorldClock::from_ticks(16_800, 0), JavaChunkOccupation::default())
+    };
+    let seed = ready_surface(&game)?.seed;
+    Ok((game, PhantomNaturalSnapshot {
+        clock, occupied, planner: NaturalPhantomPlanner::seeded(seed), flock: Vec::new(),
+    }))
+}
+
+pub fn save_natural_phantom(
+    path: &Path, root: &Path, base: Vec<u8>, state: &PhantomNaturalSnapshot,
+) -> Result<(), SaveError> {
+    let new_game = game_from_bytes(&base)?;
+    let new_surface = ready_surface(&new_game)?;
+    let (previous, _) = load_natural_phantom(path, root)?;
+    if ready_surface(&previous)?.seed != new_surface.seed { return Err(SaveError::CorruptChunk); }
+    let encoded = wrap_natural_phantom(base, state)?;
+    checked_save_write_in_scope(path, &encoded, &[EXPERIMENTAL_TIMING_VERSION, VERSION])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{chunk::{Chunk, ChunkPos}, math::Vec3, phantom_flight::Flight, world::World};
+
+    #[test]
+    fn phantom_natural_disco_migra_so_bancada_e_mantem_backup_v47() {
+        use crate::phantom_arena::{stamp_clock_signature, CLOCK_SEED, CLOCK_SLUG, PLAYER_FEET};
+        let root = std::env::temp_dir().join(format!("techcraft-natural-io-{}", std::process::id()));
+        let dir = root.join("mundos").join(CLOCK_SLUG);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("mundo.dvxl");
+        let mut world = World::new(CLOCK_SEED);
+        let mark = crate::phantom_arena::MARK;
+        world.insert_chunk(Chunk::new(ChunkPos::from_world(mark.x,mark.z)));
+        assert!(stamp_clock_signature(&mut world));
+        let player = super::super::PlayerSave::new(PLAYER_FEET,0.,0.,PLAYER_FEET,crate::survival::SurvivalState::new());
+        let base = super::super::game_to_bytes(&world, Some(&player), &std::collections::HashMap::new());
+        let old_clock = JavaWorldClock::from_ticks(17_300, 500);
+        let old = wrap_experimental_timing(base.clone(), old_clock, &JavaChunkOccupation::default()).unwrap();
+        std::fs::write(&path, &old).unwrap();
+        let (game, state) = load_natural_phantom(&path, &root).unwrap();
+        assert_eq!(game.world.seed, CLOCK_SEED);
+        assert_eq!(state.clock, old_clock);
+        assert!(state.flock.is_empty());
+        save_natural_phantom(&path, &root, base.clone(), &state).unwrap();
+        assert_eq!(std::fs::read(super::super::version_backup_path(&path,47)).unwrap(), old);
+        let first = std::fs::read(&path).unwrap();
+        assert_eq!(save_version_of(&first),Some(48));
+        assert!(super::super::load_clock_trial_timing(&path,&root).is_err());
+        assert!(super::super::save_clock_trial_timing(&path,&root,base.clone(),old_clock,&state.occupied).is_err());
+        assert!(super::super::save_game(&world,&player,&std::collections::HashMap::new(),&path).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(),first);
+        let foreign = root.join("mundo.dvxl");
+        std::fs::write(&foreign,&old).unwrap();
+        assert!(save_natural_phantom(&foreign,&root,base.clone(),&state).is_err());
+        assert_eq!(std::fs::read(&foreign).unwrap(),old);
+        let mut corrupt=first;
+        corrupt[10] ^= 1;
+        std::fs::write(&path,&corrupt).unwrap();
+        assert!(save_natural_phantom(&path,&root,base,&state).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(),corrupt);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn phantom_envelope_preserva_base_bando_relogio_e_bloqueia_leitores_antigos() {

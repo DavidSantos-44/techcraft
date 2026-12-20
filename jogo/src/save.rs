@@ -502,7 +502,8 @@ fn crc32(data: &[u8]) -> u32 {
 
 #[path = "save_phantom_natural.rs"]
 mod phantom_natural;
-pub use phantom_natural::{split_natural_phantom, wrap_natural_phantom, PhantomNaturalSnapshot};
+pub use phantom_natural::{load_natural_phantom, save_natural_phantom, split_natural_phantom,
+    wrap_natural_phantom, PhantomNaturalSnapshot};
 
 // Ensaio de preservação do relógio natural. A carga normal ainda
 // rejeita esta versão para impedir que o App descarte o estado ao salvar.
@@ -3349,15 +3350,15 @@ pub fn version_backup_path(path: &Path, version: u32) -> std::path::PathBuf {
 }
 
 fn checked_save_write(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
-    checked_save_write_in_scope(path, bytes, false)
+    checked_save_write_in_scope(path, bytes, &[])
 }
 
-fn checked_save_write_in_scope(path: &Path, bytes: &[u8], timing: bool) -> Result<(), SaveError> {
+fn checked_save_write_in_scope(path: &Path, bytes: &[u8], experimental: &[u32]) -> Result<(), SaveError> {
     use std::fs::{File, OpenOptions};
     use std::io::{self, ErrorKind, Read, Seek, SeekFrom};
 
     let next = save_version_of(bytes).ok_or(SaveError::BadMagic)?;
-    if next == EXPERIMENTAL_TIMING_VERSION && !timing {
+    if !supported_save_version(next) && !experimental.contains(&next) {
         return Err(SaveError::UnsupportedVersion(next));
     }
     match File::open(path) {
@@ -3365,7 +3366,7 @@ fn checked_save_write_in_scope(path: &Path, bytes: &[u8], timing: bool) -> Resul
             let mut header = [0u8; 8];
             old.read_exact(&mut header)?;
             let previous = save_version_of(&header).ok_or(SaveError::BadMagic)?;
-            if !supported_save_version(previous) && !(timing && previous == EXPERIMENTAL_TIMING_VERSION) {
+            if !supported_save_version(previous) && !experimental.contains(&previous) {
                 return Err(SaveError::UnsupportedVersion(previous));
             }
             if previous != next {
@@ -3461,7 +3462,7 @@ pub fn save_clock_trial_timing(
     }
     load_clock_trial_timing(path, root)?;
     let bytes = wrap_experimental_timing(base, clock, occupied)?;
-    checked_save_write_in_scope(path, &bytes, true)
+    checked_save_write_in_scope(path, &bytes, &[EXPERIMENTAL_TIMING_VERSION])
 }
 
 pub fn save_world(world: &World, path: &Path) -> Result<(), SaveError> {

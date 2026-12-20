@@ -5,7 +5,7 @@ use crate::dimension::Dimension;
 use crate::endgame::ray_hit_aabb;
 use crate::phantom_attempt::{JavaAttemptClock, JavaChunkOccupation, JavaWorldClock,
     NaturalPhantomPlan, NaturalPhantomPlanner, NaturalPhantomTick};
-use crate::phantom_flight::{Flight, Perception};
+use crate::phantom_flight::{Flight, LivingPhantom, Perception};
 use crate::raycast::raycast_collision;
 use crate::world::World;
 use std::time::Duration;
@@ -42,12 +42,11 @@ enum EncounterScope {
 /// ainda são obrigatórios: a variável por si só não muda outro mundo.
 pub(super) const TIMING_ENV: &str = "TECHCRAFT_QA_PHANTOM_TIMING";
 // Esta chave só é consultada depois de o save entrar no escopo v47.
-const NATURAL_ENV: &str = "TECHCRAFT_QA_PHANTOM_NATURAL";
+pub(super) const NATURAL_ENV: &str = "TECHCRAFT_QA_PHANTOM_NATURAL";
 pub(super) struct TimingTrial {
     pub(super) root: std::path::PathBuf,
     pub(super) clock: JavaWorldClock,
     pub(super) occupied: JavaChunkOccupation,
-    natural_enabled: bool,
     natural: Option<NaturalPhantomPlanner>,
     frame_remainder: Duration,
 }
@@ -57,10 +56,42 @@ impl TimingTrial {
         let (clock, occupied) = snapshot.unwrap_or_else(|| (JavaWorldClock::from_ticks(16_800,0), JavaChunkOccupation::default()));
         Self {
             root: root.into(), clock, occupied,
-            natural_enabled: std::env::var_os(NATURAL_ENV).is_some_and(|v| v == "1"),
             natural: None, frame_remainder: Duration::ZERO,
         }
     }
+    pub(super) fn from_natural(
+        root: &std::path::Path, seed: u64, snapshot: crate::save::PhantomNaturalSnapshot,
+    ) -> (Self, Option<Box<Encounter>>) {
+        let mut timing = Self::new(root, Some((snapshot.clock, snapshot.occupied)));
+        timing.natural = Some(snapshot.planner);
+        let encounter = (!snapshot.flock.is_empty()).then(|| Box::new(Encounter {
+            seed, scope: EncounterScope::NaturalPreview, pending_rewards: Vec::new(),
+            members: snapshot.flock.into_iter().map(|m| Member {
+                flight: m.flight, health: m.health, burn_ticks: m.burn_ticks,
+            }).collect(),
+        }));
+        (timing, encounter)
+    }
+
+    pub(super) fn persist(&self, path: &std::path::Path, base: Vec<u8>, encounter: Option<&Encounter>)
+        -> Result<(), crate::save::SaveError>
+    {
+        if let Some(planner) = self.natural {
+            let flock = match encounter {
+                Some(encounter) if encounter.is_natural() => encounter.members.iter().map(|m| LivingPhantom {
+                    flight: m.flight, health: m.health, burn_ticks: m.burn_ticks,
+                }).collect(),
+                Some(_) => return Err(crate::save::SaveError::CorruptChunk),
+                None => Vec::new(),
+            };
+            crate::save::save_natural_phantom(path, &self.root, base, &crate::save::PhantomNaturalSnapshot {
+                clock: self.clock, occupied: self.occupied.clone(), planner, flock,
+            })
+        } else {
+            crate::save::save_clock_trial_timing(path, &self.root, base, self.clock, &self.occupied)
+        }
+    }
+
 }
 
 #[derive(Default)]
@@ -118,6 +149,10 @@ impl Encounter {
         })
     }
 
+    pub(super) fn is_natural(&self) -> bool {
+        matches!(self.scope, EncounterScope::NaturalPreview)
+    }
+
     fn matches(&self, world: &World) -> bool {
         world.dimension == Dimension::Overworld && self.seed == world.seed
     }
@@ -133,12 +168,6 @@ impl App {
         let ticks = (session.frame_remainder.as_millis() / 50) as u32;
         if ticks == 0 { return; }
         session.frame_remainder -= STEP * ticks;
-        // O modo natural ainda só pode rodar na bancada de tempo
-        // assinada. O relógio padrão da bancada permanece disponível.
-        if session.natural_enabled && session.natural.is_none() && self.phantom_clock_trial.is_some() {
-            session.natural = Some(NaturalPhantomPlanner::seeded(self.world.seed));
-            self.phantom_clock_trial = None;
-        }
         let natural = session.natural.is_some();
         let overworld = self.world.dimension == Dimension::Overworld;
         if natural && !overworld && !self.track_phantom_rest {
@@ -288,7 +317,10 @@ impl App {
     pub(super) fn tick_phantom_qa(&mut self, dt: f32) {
         let Some(active) = self.phantom_qa.as_mut() else { return; };
         if !active.matches(&self.world) {
-            self.phantom_qa = None;
+            // Atravessar o portal não mata nem move os phantoms da superfície.
+            if !active.is_natural() || self.world.dimension == Dimension::Overworld {
+                self.phantom_qa = None;
+            }
             return;
         }
         let Ok(elapsed) = Duration::try_from_secs_f32(dt) else { return; };
@@ -697,6 +729,81 @@ mod tests {
         assert_eq!(app.drops.iter().filter(|d| d.stack.item == ITEM_PHANTOM_MEMBRANE).count(), 1);
         assert_eq!(app.orbs.iter().map(|orb| orb.amount).sum::<u32>(), 5);
         assert_eq!(crate::phantom_arena::clock_state(&app.world), None);
+    }
+
+    #[test]
+    fn phantom_natural_salva_bando_ferido_e_saque_apos_trocar_dimensao() {
+        use crate::phantom_arena::{stamp_clock_signature, CLOCK_NAME, CLOCK_SEED, CLOCK_SLUG, FLOOR_Y, PLAYER_FEET};
+        use crate::save::{load_natural_phantom, save_game, PlayerSave};
+        let root = std::env::temp_dir().join(format!("techcraft-natural-app-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let entry = crate::shell::create_world_entry(&root.join("mundos"),CLOCK_NAME,CLOCK_SEED,GameMode::Survival.name()).unwrap();
+        assert_eq!(entry.slug,CLOCK_SLUG);
+        let mut world = World::new(CLOCK_SEED);
+        for z in -16..32 {
+            for x in -16..32 {
+                world.set_block_quiet(IVec3::new(x,FLOOR_Y,z),STONE);
+            }
+        }
+        assert!(stamp_clock_signature(&mut world));
+        let mut survival = crate::survival::SurvivalState::new();
+        survival.phantom_rest.advance(2_000_000.);
+        let player = PlayerSave::new(PLAYER_FEET,0.,0.,PLAYER_FEET,survival);
+        save_game(&world,&player,&std::collections::HashMap::new(),&entry.save_path).unwrap();
+        let original=std::fs::read(&entry.save_path).unwrap();
+
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.phantom_timing_opt_in=true;
+        assert!(app.load_save_with_phantom_profile(&entry.save_path,None,None,Some(&root),false,true).is_err());
+        assert_eq!(std::fs::read(&entry.save_path).unwrap(),original);
+        app.load_save_with_phantom_profile(&entry.save_path,None,None,Some(&root),true,true).unwrap();
+        app.current_world=Some(entry.clone());
+        app.screen=ShellScreen::Playing;
+        app.day.time_of_day=0.75;
+        app.phantom_timing.as_mut().unwrap().clock=JavaWorldClock::from_ticks(2_000_000,2_000_000);
+        for _ in 0..7_000 {
+            app.tick_phantom_timing_trial(0.25);
+            match app.phantom_qa.as_ref().map(|e| e.len()) {
+                Some(1) => app.phantom_qa=None,
+                Some(_) => break,
+                None => {}
+            }
+        }
+        let initial=app.phantom_qa.as_ref().unwrap().len();
+        assert!(initial >= 2);
+        app.remove_phantom_qa_member(0,true);
+        let encounter=app.phantom_qa.as_mut().unwrap();
+        encounter.members[0].health=7.25;
+        encounter.members[0].burn_ticks=11;
+        let expected=encounter.members[0].flight.checkpoint();
+        assert_eq!(app.drops.iter().filter(|d| d.stack.item == ITEM_PHANTOM_MEMBRANE).count(),1);
+        let next=app.phantom_timing.as_ref().unwrap().natural.unwrap().remaining();
+
+        app.swap_to_dimension(Dimension::Infernal);
+        app.reset_streaming_around_player();
+        app.tick_phantom_qa(0.20);
+        assert_eq!(app.phantom_qa.as_ref().unwrap().visible_flights(&app.world).count(),0);
+        assert!(app.save_game());
+        let (_, saved)=load_natural_phantom(&entry.save_path,&root).unwrap();
+        assert_eq!(saved.planner.remaining(),next);
+        assert_eq!(saved.flock.len(),initial-1);
+        let bytes=std::fs::read(&entry.save_path).unwrap();
+        assert!(app.load_save_with_phantom_profile(&entry.save_path,None,None,Some(&root),true,false).is_err());
+        assert_eq!(std::fs::read(&entry.save_path).unwrap(),bytes);
+
+        app.load_save_with_phantom_profile(&entry.save_path,None,None,Some(&root),true,true).unwrap();
+        assert_eq!(app.world.dimension,Dimension::Infernal);
+        assert!(app.drops.is_empty());
+        app.swap_to_dimension(Dimension::Overworld);
+        app.reset_streaming_around_player();
+        let restored=app.phantom_qa.as_ref().unwrap();
+        assert_eq!(restored.len(),initial-1);
+        assert_eq!(restored.members[0].flight.checkpoint(),expected);
+        assert_eq!((restored.members[0].health,restored.members[0].burn_ticks),(7.25,11));
+        assert_eq!(app.drops.iter().filter(|d| d.stack.item == ITEM_PHANTOM_MEMBRANE).count(),1);
+        assert_eq!(app.orbs.iter().map(|orb| orb.amount).sum::<u32>(),5);
+        assert!(app.save_game());
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
