@@ -1612,6 +1612,62 @@ mod tests_nascente_menu {
         println!("SPRING_REGION_APP_OK seed=7 sources=2 verified_chunks={} visible={visible} reopen_ticks=1200",before.len());
     }
 
+    #[test]
+    #[ignore = "precisa de uma região temporária com anel preparada pelo executável de QA"]
+    fn nascente_regional_parametrizada_abre_e_reconstitui_o_mesmo_terreno() {
+        let root = std::path::PathBuf::from(std::env::var_os("TECHCRAFT_TEST_REGION_WORLD").unwrap());
+        let seed: u64 = std::env::var("TECHCRAFT_TEST_REGION_SEED").unwrap().parse().unwrap();
+        let mut app = App::build(AudioEngine::silent_for_test);
+        let name = "QA Nascente de Regiao";
+        open_named_spring(&mut app, &root, name);
+        assert_eq!(app.world.seed, seed);
+        let snapshot = |app: &App| std::collections::BTreeMap::<_, _>::from_iter(
+            app.world.chunk_positions().into_iter().map(|p|
+                (p, app.world.chunk(p).unwrap().blocks().to_vec())));
+        let pose = (app.player.pos, app.player.yaw, app.player.pitch);
+        let check_dry = |app: &App| {
+            for pos in [app.player.pos.block_pos(), app.player.eye().block_pos()] {
+                assert!(app.world.is_resident(pos)
+                    && app.world.get_block(pos) == crate::block::AIR);
+            }
+        };
+        check_dry(&app);
+        let save_path = app.current_world.as_ref().unwrap().save_path.clone();
+        let mut added = Vec::new();
+        for pos in crate::save::load_world(&save_path).unwrap().chunk_positions() {
+            let generated = crate::generation::generate_chunk(seed, pos);
+            let resident = app.world.chunk(pos).unwrap();
+            let (ox, oz) = pos.origin();
+            for y in 0..crate::chunk::WORLD_HEIGHT {
+                for z in 0..crate::chunk::CHUNK_SIZE {
+                    for x in 0..crate::chunk::CHUNK_SIZE {
+                        let id = resident.get(x, y, z);
+                        if is_water(id) && generated.get(x, y, z) != id {
+                            added.push((IVec3::new(ox + x, y, oz + z), id));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(!added.is_empty());
+        let visible = with_fall_in_view(&app, &added);
+        assert!(visible >= 2, "a pose não mostra a queda: {visible}");
+        let before = snapshot(&app);
+        app.goto(ShellScreen::Paused);
+        assert!(!app.activate(ButtonId::SaveAndTitle));
+        assert_eq!(app.screen, ShellScreen::Title, "{}", app.error_title);
+        open_named_spring(&mut app, &root, name);
+        assert_eq!((app.player.pos, app.player.yaw, app.player.pitch), pose);
+        assert!(snapshot(&app) == before);
+        for _ in 0..1200 {
+            assert!(app.fluids.tick(&mut app.world, 0.05).is_empty());
+        }
+        assert!(snapshot(&app) == before);
+        check_dry(&app);
+        assert_eq!(with_fall_in_view(&app, &added), visible);
+        println!("SPRING_REGION_PARAM_APP_OK seed={seed} writes={} visible={visible} reopen_ticks=1200", added.len());
+    }
+
     fn bucket_station(world: &World, source: IVec3, start: Vec3) -> Option<(Player, Option<IVec3>)> {
         use crate::block::{is_fluid, AIR};
         use crate::physics::aabb_collides;

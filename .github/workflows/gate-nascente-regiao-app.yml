@@ -1,7 +1,7 @@
 name: "TechCraft: abertura da nascente regional no jogo"
 on:
   push:
-    branches: ['dot/qa-nascente-regiao-app', 'dot/qa-nascente-reabertura-interna', 'dot/qa-nascente-vizinhos-tardios']
+    branches: ['dot/qa-nascente-regiao-app', 'dot/qa-nascente-reabertura-interna', 'dot/qa-nascente-vizinhos-tardios', 'dot/qa-nascente-regiao-parametros']
 permissions:
   contents: read
 jobs:
@@ -76,4 +76,50 @@ jobs:
             throw 'O preparador alterou o mundo existente.'
           }
           Write-Output 'SPRING_REGION_NO_OVERWRITE_OK'
+          exit 0
+      - name: Preparar duas seeds e recusar regiões inválidas sem criar mundo
+        if: github.ref_name == 'dot/qa-nascente-regiao-parametros'
+        shell: pwsh
+        run: |
+          $exe = './target/debug/examples/dot_sonda_nascente_subterranea.exe'
+          $PSNativeCommandUseErrorActionPreference = $false
+          foreach ($case in @(
+            @{ Seed = 5; X = 2; Z = 0; Sources = 1; Writes = 33 },
+            @{ Seed = 23; X = -1; Z = 0; Sources = 2; Writes = 69 }
+          )) {
+            $root = Join-Path $env:RUNNER_TEMP ('tc-regiao-' + $case.Seed)
+            $out = @(& $exe --world-regiao-anel $root $case.Seed $case.X $case.Z)
+            $status = $LASTEXITCODE
+            $out | Write-Output
+            $world = '^SPRING_REGION_WORLD_OK seed={0} sources={1} writes={2} visible=[1-9][0-9]* chunks=84$' -f $case.Seed, $case.Sources, $case.Writes
+            $halo = '^SPRING_REGION_CLI_OK seed={0} tile_x={1} tile_z={2} .* untouched_halo=75$' -f $case.Seed, $case.X, $case.Z
+            if ($status -ne 0 -or -not (($out -cmatch $world) -and ($out -cmatch $halo))) {
+              throw 'A região ampliada não preservou todos os blocos.'
+            }
+            $save = Join-Path $root 'mundos/qa-nascente-de-regiao/mundo.dvxl'
+            $hash = (Get-FileHash -LiteralPath $save).Hash
+            $out = @(& $exe --world-regiao-anel $root $case.Seed $case.X $case.Z 2>&1)
+            if ($LASTEXITCODE -ne 1 -or ($out -join "`n") -cnotmatch 'a bancada precisa de uma pasta nova' -or (Get-FileHash -LiteralPath $save).Hash -cne $hash) {
+              throw 'A região existente não foi preservada.'
+            }
+            $env:TECHCRAFT_TEST_REGION_WORLD = $root
+            $env:TECHCRAFT_TEST_REGION_SEED = [string]$case.Seed
+            $out = @(cargo +stable test --locked --features render,audio,qa-end-native --lib nascente_regional_parametrizada_abre_e_reconstitui_o_mesmo_terreno -- --ignored --nocapture)
+            $status = $LASTEXITCODE
+            $out | Write-Output
+            $app = '^SPRING_REGION_PARAM_APP_OK seed={0} writes={1} visible=[1-9][0-9]* reopen_ticks=1200$' -f $case.Seed, $case.Writes
+            if ($status -ne 0 -or -not ($out -cmatch $app)) {
+              throw 'A região parametrizada não sobreviveu ao menu e ao save.'
+            }
+          }
+          $bad = Join-Path $env:RUNNER_TEMP 'tc-regiao-recusada'
+          $out = @(& $exe --world-regiao-anel $bad 0 2 0 2>&1)
+          if ($LASTEXITCODE -ne 1 -or ($out -join "`n") -cnotmatch 'nenhuma nascente contida na região' -or (Test-Path -LiteralPath $bad)) {
+            throw 'A bancada aceitou uma região sem nascente comprovada.'
+          }
+          $out = @(& $exe --world-regiao-anel $bad 7 2147483647 -2147483648 2>&1)
+          if ($LASTEXITCODE -ne 1 -or ($out -join "`n") -cnotmatch 'região QA fora' -or (Test-Path -LiteralPath $bad)) {
+            throw 'A bancada aceitou coordenadas fora dos limites.'
+          }
+          Write-Output 'SPRING_REGION_PARAM_REFUSALS_OK cases=4'
           exit 0

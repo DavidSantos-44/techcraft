@@ -140,7 +140,6 @@ fn wait_for_seams(mut w:World, order:impl IntoIterator<Item=ChunkPos>, limit:usi
 #[derive(Debug, PartialEq, Eq)]
 enum SeamError {
     Plan(RegionError),
-    #[cfg(test)]
     MissingOuter(ChunkPos),
     BudgetExhausted(usize),
     BorderDrift { base:usize, trial:usize },
@@ -167,7 +166,6 @@ fn stage_regions(seed:u64, base:&HashMap<ChunkPos,Arc<Chunk>>, plans:&[&RegionPl
 /// Uma região 5×5 fechada não prova a reação quando o terreno
 /// seguinte chega. Exigimos o anel real (7×7) inclusive diagonais
 /// e conservamos o veto absoluto antes de preparar qualquer mundo.
-#[cfg(test)]
 fn stage_surrounded_regions(
     seed: u64,
     base: &HashMap<ChunkPos, Arc<Chunk>>,
@@ -215,41 +213,103 @@ fn tile_base(seed:u64,tile:Tile)->Vec<Arc<Chunk>> {
     chunks_at(seed,tile.owner()).into_iter().map(Arc::new).collect()
 }
 
-pub(super) fn make_scene(root:&Path) -> Result<(),Box<dyn std::error::Error>> {
+pub(super) fn make_scene(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    make_scene_at(root, 7, Tile { x: 2, z: 0 }, false)
+}
+
+/// Preparador opt-in, apenas no exemplo de QA. Limita coordenadas e
+/// terreno residente antes de calcular a seed; nunca altera um mundo.
+pub(super) fn make_surrounded_scene(
+    root: &Path,
+    seed: u64,
+    x: i32,
+    z: i32,
+) -> Result<(), Box<dyn std::error::Error>> {
+    if !(-128..=128).contains(&x) || !(-128..=128).contains(&z) {
+        return Err("região QA fora de -128..=128".into());
+    }
+    make_scene_at(root, seed, Tile { x, z }, true)
+}
+
+fn surrounding_chunks(
+    seed: u64,
+    tiles: [Tile; 2],
+    original: &mut HashMap<ChunkPos, Arc<Chunk>>,
+) {
+    for tile in tiles {
+        let owner = tile.owner();
+        for dz in -3..=3 {
+            for dx in -3..=3 {
+                let pos = owner.offset(dx, dz);
+                original.entry(pos).or_insert_with(|| Arc::new(generate_chunk(seed, pos)));
+            }
+        }
+    }
+}
+
+fn make_scene_at(
+    root: &Path,
+    seed: u64,
+    tile: Tile,
+    with_outer: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
     if root.exists() { return Err("a bancada precisa de uma pasta nova".into()); }
-    let seed=7;
-    let tile=Tile {x:2,z:0};
-    let bases=[tile,Tile {x:3,z:0}].map(|t|tile_base(seed,t));
-    let plan=tile_plan(seed,tile,bases[0].clone()).map_err(|e|format!("{e:?}"))?
+    let tiles = [tile, Tile { x: tile.x + 1, z: tile.z }];
+    let bases = tiles.map(|t| tile_base(seed, t));
+    let plan = tile_plan(seed, tile, bases[0].clone()).map_err(|e| format!("{e:?}"))?
         .ok_or("nenhuma nascente contida na região")?;
-    let original:HashMap<_,_>=bases.iter().flatten().map(|c|(c.pos,Arc::clone(c))).collect();
-    let ready=stage_regions(seed,&original,&[&plan]).map_err(|e|format!("{e:?}"))?;
-    let mut chunks:Vec<_>=ready.values().cloned().collect();
-    chunks.sort_unstable_by_key(|c|(c.pos.z,c.pos.x));
-    let world=loaded(seed,&chunks,0);
-    let wet:Vec<_>=plan.spring.proof.writes.iter().filter_map(|&(x,y,z,old,new)|
-        (old==AIR && is_water(new)).then_some((x,y,z,new.0))).collect();
-    let Some((site,view))=plan.spring.proof.sites.iter().copied()
-        .filter_map(|site|spring_view(&world,site,&wet).map(|view|(site,view)))
-        .max_by_key(|(_,view)|view.clear) else { return Err("a região não tem observação seca".into()); };
-    let base:Vec<_>=bases.iter().flatten().map(|c|c.as_ref().clone()).collect();
-    let before:Vec<_>=chunks.iter().map(|c|(c.pos,c.blocks().iter().filter(|&&id|is_water(id)).count())).collect();
-    persist_named_scene(root,"QA Nascente de Regiao",world,base.clone(),site,view,wet.len())?;
-    let saved=load_game(&root.join("mundos/qa-nascente-de-regiao/mundo.dvxl"))?;
-    let mut reopen=saved.world;
-    for c in base { if !reopen.contains_chunk(c.pos) { reopen.insert_generated_chunk(c); } }
-    let mut order=reopen.chunk_positions();
-    order.sort_unstable_by_key(|p|(p.z,p.x));
+    let mut original: HashMap<_, _> = bases.into_iter().flatten().map(|c| (c.pos, c)).collect();
+    let ready = if with_outer {
+        surrounding_chunks(seed, tiles, &mut original);
+        stage_surrounded_regions(seed, &original, &[&plan])
+    } else {
+        stage_regions(seed, &original, &[&plan])
+    }.map_err(|e| format!("{e:?}"))?;
+    let mut chunks: Vec<_> = ready.values().cloned().collect();
+    chunks.sort_unstable_by_key(|c| (c.pos.z, c.pos.x));
+    let world = loaded(seed, &chunks, 0);
+    let wet: Vec<_> = plan.spring.proof.writes.iter().filter_map(|&(x, y, z, old, new)|
+        (old == AIR && is_water(new)).then_some((x, y, z, new.0))).collect();
+    let Some((site, view)) = plan.spring.proof.sites.iter().copied()
+        .filter_map(|site| find_spring_view(&world, site, &wet, with_outer).map(|view| (site, view)))
+        .max_by_key(|(_, view)| view.clear) else { return Err("a região não tem observação seca".into()); };
+    let lamp_pos = ChunkPos::from_world(view.floor.x, view.floor.z);
+    if with_outer && tile.owner().chebyshev(lamp_pos) >= 2 {
+        return Err("a luz de QA ficaria fora do miolo da região".into());
+    }
+
+    let base: Vec<_> = chunks.iter().map(|c| original[&c.pos].as_ref().clone()).collect();
+    persist_named_scene(root, "QA Nascente de Regiao", world, base.clone(), site, view, wet.len())?;
+    let saved = load_game(&root.join("mundos/qa-nascente-de-regiao/mundo.dvxl"))?;
+    let mut reopen = saved.world;
+    let edited_path_is_local = reopen.chunk_positions().into_iter()
+        .all(|p| !with_outer || tile.owner().chebyshev(p) < 2);
+    reopen.insert_chunks_batch(base.into_iter().filter(|c| !reopen.contains_chunk(c.pos)).collect());
+    let mut order = reopen.chunk_positions();
+    order.sort_unstable_by_key(|p| (p.z, p.x));
     order.reverse();
-    let (reopen,moves)=wait_for_seams(reopen,order,STEPS,true);
-    if !moves.settled || moves.changes!=0 || before.iter().any(|(p,n)|
-        reopen.chunk(*p).unwrap().blocks().iter().filter(|&&id|is_water(id)).count()!=*n)
-        || !plan.spring.proof.writes.iter().all(|&(x,y,z,_,expected)|
-            reopen.get_block(IVec3::new(x,y,z))==expected) {
-        return Err("a região desserializada não preservou a água".into());
+    let (reopen, moves) = wait_for_seams(reopen, order, STEPS, true);
+    // Esperado = cada bloco da proposta mais a única lâmpada seca.
+    // Contar voxels de água não detectava troca de posição compensada.
+    let mut expected_lamp_chunk = ready[&lamp_pos].as_ref().clone();
+    expected_lamp_chunk.set(
+        view.floor.x.rem_euclid(CHUNK_SIZE), view.floor.y, view.floor.z.rem_euclid(CHUNK_SIZE), GLOWSTONE,
+    );
+    if !edited_path_is_local || !moves.settled || moves.changes != 0 || reopen.chunk_count() != chunks.len() ||
+        chunks.iter().any(|c| {
+            let expected = if c.pos == lamp_pos { &expected_lamp_chunk } else { c.as_ref() };
+            reopen.chunk(c.pos).is_none_or(|actual| actual.blocks() != expected.blocks())
+        })
+    {
+        return Err("a região desserializada não preservou todos os blocos".into());
     }
     println!("SPRING_REGION_WORLD_OK seed={seed} sources={} writes={} visible={} chunks={}",
-        plan.spring.proof.sites.len(),plan.spring.proof.writes.len(),view.clear,chunks.len());
+        plan.spring.proof.sites.len(), plan.spring.proof.writes.len(), view.clear, chunks.len());
+    if with_outer {
+        let halo = chunks.iter().filter(|c| tile.owner().chebyshev(c.pos) >= 2).count();
+        println!("SPRING_REGION_CLI_OK seed={seed} tile_x={} tile_z={} source_x={} source_y={} source_z={} untouched_halo={halo}",
+            tile.x, tile.z, site.origin.x, site.origin.y, site.origin.z);
+    }
     Ok(())
 }
 
@@ -416,15 +476,7 @@ mod tests {
                 tile_plan(seed, tile, base).unwrap()).collect();
             if plans.is_empty() { continue; }
             let ordered: Vec<_> = plans.iter().collect();
-            for tile in tiles {
-                let owner = tile.owner();
-                for dz in -3..=3 {
-                    for dx in -3..=3 {
-                        let pos = owner.offset(dx, dz);
-                        cache.entry(pos).or_insert_with(|| Arc::new(generate_chunk(seed, pos)));
-                    }
-                }
-            }
+            surrounding_chunks(seed, tiles, &mut cache);
             assert_eq!(cache.len(), 84);
             let uncut = cache.clone();
             // Diagonal é tão necessária quanto as faces; a versão

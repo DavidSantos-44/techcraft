@@ -431,6 +431,10 @@ fn center(p: IVec3) -> Vec3 {
 }
 
 fn spring_view(w:&World, mouth:Mouth, wet:&[(i32,i32,i32,u16)]) -> Option<View> {
+    find_spring_view(w, mouth, wet, false)
+}
+
+fn find_spring_view(w:&World, mouth:Mouth, wet:&[(i32,i32,i32,u16)], framed: bool) -> Option<View> {
     let falls:Vec<_>=wet.iter().filter_map(|&(x,y,z,_)| {
         let p=IVec3::new(x,y,z);
         (water_flow_direction(w,p).y < -1e-6).then(||center(p))
@@ -447,6 +451,32 @@ fn spring_view(w:&World, mouth:Mouth, wet:&[(i32,i32,i32,u16)]) -> Option<View> 
             (2.5..=10.).contains(&v.length()) && raycast_solid(w,eye,v.normalized(),v.length()).is_none()
         }).collect();
         if visible.len()<3 || best.is_some_and(|v|v.clear>=visible.len()) { continue; }
+        if framed {
+            // Linhas livres fora da direção do olhar não valem.
+            // Mirar uma célula real evita o ponto médio entre duas quedas.
+            for &&target in &visible {
+                let v = target - eye;
+                let aim = v.normalized();
+                let mut count = 0;
+                let (mut low, mut high) = (f32::INFINITY, f32::NEG_INFINITY);
+                for &&point in &visible {
+                    let ray = point - eye;
+                    if ray.length() < 10.0 && ray.normalized().dot(aim) > 0.92 {
+                        count += 1;
+                        low = low.min(point.y);
+                        high = high.max(point.y);
+                    }
+                }
+                if count < 3 || high - low < 2.0 || best.is_some_and(|view| view.clear >= count) {
+                    continue;
+                }
+                best = Some(View {
+                    floor: p + DOWN, feet, target,
+                    yaw: (-v.x).atan2(-v.z), pitch: v.y.atan2(v.x.hypot(v.z)), clear: count,
+                });
+            }
+            continue;
+        }
         let bottom=visible.iter().min_by(|a,b|a.y.total_cmp(&b.y)).unwrap();
         let top=visible.iter().max_by(|a,b|a.y.total_cmp(&b.y)).unwrap();
         if top.y-bottom.y<2. { continue; }
@@ -561,6 +591,18 @@ fn main() -> Result<(),Box<dyn std::error::Error>> {
             let path=args.next().ok_or("informe a pasta nova")?;
             if args.next().is_some() { return Err("argumentos a mais".into()); }
             return regioes::make_scene(Path::new(&path));
+        }
+        #[cfg(feature = "qa-spring-probe")]
+        if command == "--world-regiao-anel" {
+            let root = args.next().ok_or("informe a pasta nova")?;
+            let mut field = |missing| -> Result<String, Box<dyn std::error::Error>> {
+                args.next().ok_or(missing)?.into_string().map_err(|_| "campo QA não é texto".into())
+            };
+            let seed = field("informe a seed")?.parse::<u64>()?;
+            let x = field("informe a região X")?.parse::<i32>()?;
+            let z = field("informe a região Z")?.parse::<i32>()?;
+            if args.next().is_some() { return Err("argumentos a mais".into()); }
+            return regioes::make_surrounded_scene(Path::new(&root), seed, x, z);
         }
         if command=="--pair-qa" {
             if args.next().is_some() {return Err("argumentos a mais".into());}
