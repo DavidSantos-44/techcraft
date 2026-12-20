@@ -500,12 +500,13 @@ fn main() -> Result<(),Box<dyn std::error::Error>> {
             }
             return Ok(());
         }
-        if command!="--world" && command!="--world-staged" {
-            return Err("use --world <pasta nova>, --world-staged <pasta nova>, --worker, --apply-qa, --sample-qa, --pair-qa ou nenhum argumento".into());
+        if command!="--world" && command!="--world-staged" && command!="--world-pair" {
+            return Err("use --world <pasta nova>, --world-staged <pasta nova>, --world-pair <pasta nova>, --worker, --apply-qa, --sample-qa, --pair-qa ou nenhum argumento".into());
         }
         let path=args.next().ok_or("informe a pasta nova")?;
         if args.next().is_some() { return Err("argumentos a mais".into()); }
         return if command=="--world-staged" {make_scene_staged(Path::new(&path))}
+            else if command=="--world-pair" {par::make_view_scene(Path::new(&path))}
             else {make_scene(Path::new(&path))};
     }
     for seed in [0,5,7] {

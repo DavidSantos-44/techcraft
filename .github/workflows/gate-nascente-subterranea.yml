@@ -1,7 +1,7 @@
 name: "TechCraft: sonda da nascente subterranea"
 on:
   push:
-    branches: ['dot/qa-nascente-subterranea', 'dot/qa-nascentes-fronteira']
+    branches: ['dot/qa-nascente-subterranea', 'dot/qa-nascentes-fronteira', 'dot/qa-nascentes-duas-vistas']
 permissions:
   contents: read
 jobs:
@@ -21,7 +21,7 @@ jobs:
           workspaces: jogo
           shared-key: techcraft-windows
           save-if: 'false'
-      - name: Conferir bocas e tres ordens de carregamento
+      - name: Conferir bocas, fronteira e duas vistas
         working-directory: jogo
         shell: pwsh
         run: |
@@ -29,8 +29,9 @@ jobs:
           $status = $LASTEXITCODE
           $out | Write-Output
           if ($status -ne 0 -or $out -cnotcontains 'SPRING_PAIR_STREAMER_OK seed=23 inserted=21 resident=4 writes=69 ticks=1200' -or
-              -not ($out -cmatch '^SPRING_PAIR_ASYNC_OK seed=23 cuts=6 writes=69 ticks=1200 transients=[0-9]+$')) {
-            throw 'A volta pelo streamer ou a carga em etapas não preservaram o par.'
+              -not ($out -cmatch '^SPRING_PAIR_ASYNC_OK seed=23 cuts=6 writes=69 ticks=1200 transients=[0-9]+$') -or
+              $out -cnotcontains 'SPRING_PAIR_VIEW_SCENE_OK seed=23 visible=8,7 writes=71 chunks=4 walk_ticks=23 reopen_ticks=1200') {
+            throw 'A fronteira, a carga em etapas ou a cena das duas vistas não passaram.'
           }
       - name: Preparar mundo temporario pela mesma ferramenta de QA
         shell: pwsh

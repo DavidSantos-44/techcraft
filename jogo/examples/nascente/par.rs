@@ -63,9 +63,121 @@ pub(super) fn run()->Result<(),Box<dyn std::error::Error>> {
     Ok(())
 }
 
+// Outro par da mesma seed: a dupla de estresse tem uma queda quase
+// inteira fora da linha de visão. Esta tem duas colunas e piso seco
+// entre as duas posições, sem editar rocha para abrir a vista.
+const VIEW_SOURCES: [IVec3; 2] = [IVec3::new(14, 37, 113), IVec3::new(14, 37, 116)];
+
+fn own_column(site: Mouth, proof: &SpringProof) -> Vec<(i32, i32, i32, u16)> {
+    proof.writes.iter().filter_map(|&(x, y, z, before, after)| {
+        (before == AIR && is_water(after) && x == site.outlet.x
+            && z == site.outlet.z && y <= site.outlet.y).then_some((x, y, z, after.0))
+    }).collect()
+}
+
+fn framed_fall(world: &World, view: View, column: &[(i32, i32, i32, u16)]) -> usize {
+    let eye = Player::new(view.feet).eye();
+    let axis = (view.target - eye).normalized();
+    // Cone de 30°: margem dentro da abertura padrão, sem depender
+    // do aspecto da janela ou contar pontos fora do quadro.
+    column.iter().filter(|&&(x,y,z,_)| {
+        let p = IVec3::new(x,y,z);
+        let sight = center(p) - eye;
+        let dir = sight.normalized();
+        axis.dot(dir) >= 30_f32.to_radians().cos()
+            && water_flow_direction(world,p).y < -1e-6
+            && raycast_solid(world,eye,dir,sight.length()).is_none()
+    }).count()
+}
+
+fn paired_views(world: &World, proof: &SpringProof) -> Result<Vec<View>, &'static str> {
+    proof.sites.iter().map(|&site| {
+        let column = own_column(site, proof);
+        let view = spring_view(world, site, &column).ok_or("queda da própria boca não visível")?;
+        let framed = framed_fall(world, view, &column);
+        if framed < 3 { return Err("menos de três pontos da queda dentro da câmera"); }
+        Ok(View {clear: framed, ..view})
+    }).collect()
+}
+
+fn walk_between(world: &World, views: &[View]) -> Result<usize, &'static str> {
+    let [a, b] = views else { return Err("esperadas duas vistas") };
+    let mut player = Player::new(a.feet);
+    for t in 0..80 {
+        let delta = b.feet - player.pos;
+        let wish = Vec3::new(delta.x, 0., delta.z);
+        player.update(world, wish * 4., t >= 2 && wish.length() > 0.3, false, 0.05);
+        if player.in_water || player.head_in_water || player.in_lava {
+            return Err("travessia encostou no fluido");
+        }
+        if (player.pos - b.feet).length() < 0.15 && player.on_ground { return Ok(t + 1); }
+    }
+    Err("o salto pelo piso seco não alcançou a segunda vista")
+}
+
+pub(super) fn make_view_scene(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    if root.exists() { return Err("a bancada precisa de uma pasta nova".into()); }
+    let base = fixture();
+    let plan = plan_pair(SEED, OWNER, base.clone(), VIEW_SOURCES)
+        .map_err(|e| format!("{e:?}"))?;
+    let mut cache: HashMap<_, _> = base.iter().map(|c| (c.pos, Arc::clone(c))).collect();
+    let changed = plan.apply(SEED, &mut cache).map_err(|e| format!("{e:?}"))?;
+    let prepared: Vec<_> = base.iter().map(|c| Arc::clone(&cache[&c.pos])).collect();
+    let mut world = loaded(SEED, &prepared, 0);
+    let views = paired_views(&world, &plan.proof)?;
+    let ticks = walk_between(&world, &views)?;
+    for v in &views {
+        world.set_block_quiet(v.floor, GLOWSTONE);
+        world.relight_area(ChunkPos::from_world(v.floor.x,v.floor.z));
+    }
+    let expected: Vec<_> = prepared.iter().map(|c| world.chunk(c.pos).unwrap().clone()).collect();
+    std::fs::create_dir(root)?;
+    let entry = create_world_entry(&root.join("mundos"), "QA Duas Nascentes", SEED, GameMode::Creative.name())?;
+    let mut survival = SurvivalState::new();
+    survival.mode = GameMode::Creative;
+    let v = views[0];
+    let player = PlayerSave::new(v.feet, v.yaw, v.pitch, v.feet, survival);
+    save_game(&world, &player, &HashMap::new(), &entry.save_path)?;
+    let opened = load_game(&entry.save_path)?;
+    if opened.player != Some(player) { return Err("save não preservou a câmera".into()); }
+    let mut reopened = opened.world;
+    for c in &base {
+        if !reopened.contains_chunk(c.pos) { reopened.insert_generated_chunk(c.as_ref().clone()); }
+    }
+    let mut fluid = FluidSystem::new();
+    for c in &expected {
+        fluid.notify_primed_chunk_border(&reopened, c.pos);
+        fluid.notify_reopened_chunk_interior(&reopened, c.pos);
+    }
+    for _ in 0..STEPS { fluid.tick(&mut reopened, 0.05); }
+    if !expected.iter().all(|c| c.blocks() == reopened.chunk(c.pos).unwrap().blocks()) {
+        return Err("a reabertura alterou blocos do halo".into());
+    }
+    if !plan.proof.writes.iter().all(|&(x,y,z,_,after)| reopened.get_block(IVec3::new(x,y,z)) == after) {
+        return Err("a iluminação ou reabertura alterou a prova das duas fontes".into());
+    }
+    if walk_between(&reopened, &views)? != ticks
+        || !views.iter().zip(&plan.proof.sites).all(|(&v, &site)|
+            reopened.get_light(v.floor).1 > 0
+            && framed_fall(&reopened, v, &own_column(site, &plan.proof)) == v.clear) {
+        return Err("a reabertura mudou a rota ou as duas vistas".into());
+    }
+    println!("SPRING_PAIR_VIEW_SCENE_OK seed={SEED} visible={},{} writes={} chunks={changed} walk_ticks={ticks} reopen_ticks={STEPS}",
+        views[0].clear, views[1].clear, plan.proof.writes.len());
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn par_cenario_tem_duas_vistas_e_salto_seco_apos_reabrir() {
+        let root = std::env::temp_dir().join(format!("techcraft-nascentes-vistas-{}",std::process::id()));
+        make_view_scene(&root).unwrap();
+        assert!(make_view_scene(&root).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn transacao_dupla_corresponde_ao_solver_conjunto_em_tres_ordens() {
         let base=fixture();

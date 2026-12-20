@@ -43,3 +43,21 @@ de carregamento em etapas. Podem ocorrer ajustes de nível
 temporários dentro da água já existente, mas nenhuma célula
 seca deve molhar e todos os IDs precisam voltar ao estado
 inicial. Os testes não ativam nascentes em mundos comuns.
+
+## Duas quedas na mesma caverna
+
+`cargo run --release --example dot_sonda_nascente_subterranea -- --world-pair PASTA-NOVA`
+cria o mundo descartável **QA Duas Nascentes**. A dupla da prova de
+fronteira não é a dupla desta cena: a queda menor daquela dupla quase
+não tem vista aberta. Aqui as duas bocas de rocha ficam em colunas
+separadas (seed 23, X14/Y−27/Z113 e X14/Y−27/Z116, como no F3).
+A primeira vista abre em X17,5/Y−38/Z115,5. A partir dali, um pulo
+para sul leva à segunda vista, X17,5/Y−37/Z118,5; olhe para noroeste.
+O ensaio usou a colisão do jogador, sem voo, água no corpo ou escavar
+uma passagem. As duas luzes substituem só o piso sólido nas vistas.
+
+O gate confere 8 e 7 pontos das respectivas colunas dentro da câmera,
+23 ticks de trajeto e as mesmas 71 células de nascente após salvar,
+reabrir e rodar 1.200 ticks. A comparação cobre todo o halo carregado.
+A sonda não verifica a aparência renderizada; esta cena fica fora da
+Geral 7 e não é ativada em mundos comuns.
