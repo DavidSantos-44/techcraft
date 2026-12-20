@@ -4,7 +4,7 @@ pub mod visual;
 
 use std::num::{NonZeroU32, NonZeroU64};
 
-use crate::item::{Inventory, ITEM_COD};
+use crate::item::{Inventory, ITEM_COD, ITEM_SALMON};
 use crate::math::{Aabb, IVec3, Vec3};
 use crate::survival::GameMode;
 use crate::world::World;
@@ -97,7 +97,7 @@ pub struct PlayerUse {
 }
 
 /// Use em um gato visível, com uma rolagem uniforme 0..3 fornecida pelo
-/// chamador. Por ora só o bacalhau está no catálogo; salmão, cura,
+/// chamador. Só bacalhau e salmão crus domesticam; cura,
 /// reprodução, tintura e mão secundária não entram nesta bancada.
 pub fn use_cat(
     world: &World,
@@ -133,7 +133,7 @@ pub fn use_cat(
         pet.ordered_sit = !pet.ordered_sit;
         return CatUse::OrderedSit(pet.ordered_sit);
     }
-    if !held.is_some_and(|item| item.item == ITEM_COD && item.count > 0) {
+    if !held.is_some_and(|item| matches!(item.item, ITEM_COD | ITEM_SALMON) && item.count > 0) {
         return CatUse::Ignored;
     }
     let roll = roll_three();
@@ -156,7 +156,7 @@ mod tests {
     use crate::{
         block::{STONE, WATER},
         chunk::{Chunk, ChunkPos},
-        item::{ItemRegistry, ItemStack, ITEM_COOKED_COD, ITEM_WHEAT},
+        item::{ItemRegistry, ItemStack, ITEM_COOKED_COD, ITEM_COOKED_SALMON, ITEM_WHEAT},
     };
 
     const POS: IVec3 = IVec3::new(8, 81, 8);
@@ -225,6 +225,24 @@ mod tests {
     }
 
     #[test]
+    fn cat_qa_salmao_cru_e_bacalhau_tem_as_mesmas_tres_chances() {
+        let (w, cats, inventory, input) = scene();
+        let items = ItemRegistry::new();
+        for roll in 0..3 {
+            let mut c = cats;
+            let mut inv = inventory.clone();
+            inv.slots[0] = Some(ItemStack::new(&items, ITEM_SALMON, 3));
+            let mut from_cod = cats;
+            let mut cod = inventory.clone();
+            let a = use_cat(&w, &mut c, &mut inv, input, || roll);
+            let b = use_cat(&w, &mut from_cod, &mut cod, input, || roll);
+            assert_eq!((a, c), (b, from_cod));
+            assert_eq!(inv.count_item(ITEM_SALMON), 2);
+            assert_eq!(cod.count_item(ITEM_COD), 2);
+        }
+    }
+
+    #[test]
     fn cat_qa_criativo_preserva_pilha_e_so_dono_alterna_sentado() {
         let (w, mut c, mut inv, mut input) = scene();
         input.mode = GameMode::Creative;
@@ -287,7 +305,7 @@ mod tests {
     fn cat_qa_cozido_trigo_e_sorteio_invalido_nao_domesticam() {
         let (w, mut c, mut inv, input) = scene();
         let items = ItemRegistry::new();
-        for item in [ITEM_COOKED_COD, ITEM_WHEAT] {
+        for item in [ITEM_COOKED_COD, ITEM_COOKED_SALMON, ITEM_WHEAT] {
             inv.slots[0] = Some(ItemStack::new(&items, item, 2));
             assert_eq!(
                 use_cat(&w, &mut c, &mut inv, input, || panic!("comida inválida")),

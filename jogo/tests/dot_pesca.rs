@@ -83,7 +83,7 @@ fn raso_pesca_mas_agua_aberta_pode_dar_tesouro() {
         treasure +=
             usize::from(f.reel(CTX, |p| world_cell(&deep, p)) == Reel::Caught(Catch::Treasure));
         let r = s.reel(CTX, |p| world_cell(&shallow, p));
-        assert!(matches!(r, Reel::Caught(Catch::Fish | Catch::Junk)));
+        assert!(matches!(r, Reel::Caught(Catch::Fish | Catch::Salmon | Catch::Junk)));
         junk += usize::from(r == Reel::Caught(Catch::Junk));
     }
     eprintln!("200 seeds: {treasure} tesouros em água aberta; {junk} lixos em água rasa");
@@ -187,4 +187,59 @@ fn lance_visual_interpola_sem_mudar_o_tick_de_colisao_ou_recompensa() {
     assert_eq!(wait_bite(&mut raw,&w),wait_bite(&mut drawn,&w));
     assert_eq!(raw.reel(CTX,|p|world_cell(&w,p)),drawn.reel(CTX,|p|world_cell(&w,p)));
     assert!(drawn.visual_bobber(0.5).is_none());
+}
+
+#[test]
+fn salmao_pescado_cozinha_e_reabre_no_inventario() {
+    use jogo_voxel::{
+        fishing::award_catch,
+        furnace::{FurnaceKind, FurnaceState},
+        item::{ItemRegistry, ItemStack, ITEM_COAL, ITEM_COOKED_SALMON, ITEM_FISHING_ROD, ITEM_SALMON},
+        save::{game_from_bytes, game_to_bytes, PlayerSave},
+        survival::SurvivalState,
+    };
+    let w = pool(true);
+    let count = (0..200).filter(|&seed| {
+        let mut f = Fishing::new(seed);
+        land(&mut f, &w);
+        wait_bite(&mut f, &w);
+        f.reel(CTX, |p| world_cell(&w, p)) == Reel::Caught(Catch::Salmon)
+    }).count();
+    assert!(count > 0 && count < 200);
+
+    let items = ItemRegistry::new();
+    let mut player = SurvivalState::new();
+    player.inventory.slots[0] = Some(ItemStack::new(&items, ITEM_FISHING_ROD, 1));
+    assert!(award_catch(Catch::Salmon, &mut player, &items).is_none());
+    assert_eq!(player.inventory.count_item(ITEM_SALMON), 1);
+    assert_eq!(player.inventory.slots[0].unwrap().durability, Some(63));
+    assert_eq!(player.experience.total, 1);
+
+    let raw = player.inventory.slots[1].take().unwrap();
+    assert_eq!(raw.item, ITEM_SALMON);
+    let loaded = || FurnaceState {
+        input: Some(raw),
+        fuel: Some(ItemStack::new(&items, ITEM_COAL, 1)),
+        ..FurnaceState::new()
+    };
+    for (kind, seconds) in [(FurnaceKind::Furnace, 10.), (FurnaceKind::Smoker, 5.)] {
+        let mut furnace = loaded();
+        assert_eq!(furnace.tick_for(kind, seconds - 0.125, &items), 0);
+        assert_eq!(furnace.tick_for(kind, 0.125, &items), 1);
+        assert_eq!(furnace.output, Some(ItemStack::new(&items, ITEM_COOKED_SALMON, 1)));
+        assert!(furnace.input.is_none());
+        assert_eq!(furnace.xp_pending, 0.35);
+    }
+    player.inventory.slots[1] = Some(ItemStack::new(&items, ITEM_COOKED_SALMON, 1));
+    player.inventory.selected = 1;
+    player.hunger = 8.0;
+    player.saturation = 0.0;
+    let bytes = game_to_bytes(
+        &w, Some(&PlayerSave::new(CTX.actor, 0., 0., CTX.actor, player)), &Default::default(),
+    );
+    let mut player = game_from_bytes(&bytes).unwrap().player.unwrap().survival;
+    assert!(player.eat_selected(&items));
+    assert_eq!((player.hunger, player.saturation), (14.0, 9.6));
+    assert_eq!(player.inventory.count_item(ITEM_COOKED_SALMON), 0);
+    println!("SALMON_CHAIN_OK seeds=200 catches={count} smoker_s=5 furnace_s=10");
 }

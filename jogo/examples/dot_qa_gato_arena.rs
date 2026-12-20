@@ -3,7 +3,7 @@ use jogo_voxel::{
     block::{GLOWSTONE, STONE},
     cat_arena as arena,
     chunk::ChunkPos,
-    item::{ItemRegistry, ItemStack, ITEM_COD},
+    item::{ItemRegistry, ItemStack, ITEM_COD, ITEM_FISHING_ROD},
     math::IVec3,
     save::{load_game, save_game, PlayerSave},
     shell::create_world_entry,
@@ -33,9 +33,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     assert!(arena::stamp(&mut world));
+    assert!(arena::prepare_fishing_basin(&mut world));
     world.relight_area(ChunkPos::new(0, 0));
     let mut survival = SurvivalState::new();
-    survival.inventory.slots[0] = Some(ItemStack::new(&ItemRegistry::new(), ITEM_COD, 2));
+    let items = ItemRegistry::new();
+    survival.inventory.slots[0] = Some(ItemStack::new(&items, ITEM_COD, 2));
+    survival.inventory.slots[2] = Some(ItemStack::new(&items, ITEM_FISHING_ROD, 1));
     let pitch = -1.25_f32.atan2(3.);
     let player = PlayerSave::new(arena::FEET, 0., pitch, arena::FEET, survival);
     let entry = create_world_entry(
@@ -50,6 +53,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         arena::pose(&load_game(&entry.save_path)?.world),
         Some(arena::Pose::Wild)
     );
+    let saved = load_game(&entry.save_path)?;
+    let gear = saved.player.ok_or("sem jogador")?.survival.inventory;
+    assert_eq!(gear.count_item(ITEM_FISHING_ROD), 1);
+    assert!(jogo_voxel::fishing::open_water(IVec3::new(16, arena::FLOOR_Y, 11), &|p| jogo_voxel::fishing::world_cell(&saved.world, p)));
     println!("CAT_ARENA_PREPARED");
+    println!("CAT_ARENA_BASIN_OK fishing_basin=1 rod=1");
     Ok(())
 }

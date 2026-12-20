@@ -273,6 +273,70 @@ mod tests {
     }
 
     #[test]
+    fn cat_arena_app_salmao_pescado_domestica_e_reabre() {
+        use crate::{
+            fishing::{Fishing, Phase, MAX_WAIT},
+            item::{ITEM_COOKED_SALMON, ITEM_FISHING_ROD, ITEM_SALMON},
+            physics::Player,
+            survival::MAX_HUNGER,
+        };
+        let tmp = Scratch::new("salmao-app");
+        let root = tmp.0.canonicalize().unwrap();
+        let entry = make_fixture(&root, arena::NAME, true);
+        let mut app = App::build(AudioEngine::silent_for_test);
+        app.cat_test_scope = Some((root.clone(), true));
+        open_in_menu(&mut app, &entry);
+        assert!(arena::prepare_fishing_basin(&mut app.world));
+        assert!(app.visible_cat_qa().is_some());
+        let items = &app.items;
+        app.survival.inventory.slots[2] = Some(ItemStack::new(items, ITEM_FISHING_ROD, 1));
+        app.survival.inventory.slots[3] = Some(ItemStack::new(items, ITEM_COOKED_SALMON, 1));
+        let pose = (app.player.pos, app.player.yaw, app.player.pitch);
+        app.player = Player::new(arena::FISH_FEET);
+        app.player.yaw = -std::f32::consts::FRAC_PI_2;
+        app.player.pitch = (-0.36_f32).atan();
+        app.fishing = Fishing::new(2);
+        app.survival.inventory.selected = 2;
+        app.use_right(true);
+        assert_eq!(app.fishing.phase(), Phase::Cast);
+        assert!((0..MAX_WAIT + 40).any(|_| {
+            app.tick_fishing(0.05);
+            app.fishing.phase() == Phase::Biting
+        }));
+        app.use_right(true);
+        assert_eq!(app.fishing.phase(), Phase::Idle);
+        assert_eq!(app.survival.inventory.count_item(ITEM_SALMON), 1);
+        assert_eq!(app.survival.experience.total, 1);
+        assert!(app.drops.is_empty());
+        app.player = Player::new(pose.0);
+        app.player.yaw = pose.1;
+        app.player.pitch = pose.2;
+        // Cozido não serve. Com fome cheia também não é comido pelo jogador.
+        assert_eq!(app.survival.hunger, MAX_HUNGER);
+        app.survival.inventory.selected = 3;
+        app.use_right(true);
+        assert_eq!(app.survival.inventory.count_item(ITEM_COOKED_SALMON), 1);
+        assert_eq!(arena::pose(&app.world), Some(Pose::Wild));
+        assert_eq!(app.survival.inventory.slots[1].unwrap().item, ITEM_SALMON);
+        app.survival.inventory.selected = 1;
+        app.use_right(true);
+        assert_eq!(app.survival.inventory.count_item(ITEM_SALMON), 0);
+        assert_eq!(app.survival.inventory.count_item(ITEM_COD), 2);
+        assert_eq!(arena::pose(&app.world), Some(Pose::Sitting));
+
+        save_to_menu(&mut app);
+        open_in_menu(&mut app, &entry);
+        assert_eq!(app.survival.inventory.count_item(ITEM_SALMON), 0);
+        assert_eq!(app.survival.inventory.count_item(ITEM_COD), 2);
+        assert_eq!(app.survival.inventory.count_item(ITEM_COOKED_SALMON), 1);
+        assert_eq!(app.survival.inventory.slots[2].unwrap().durability, Some(63));
+        assert_eq!(app.survival.experience.total, 1);
+        assert_eq!(app.visible_cat_qa().unwrap().pet().map(|p| p.ordered_sit), Some(true));
+        assert!(crate::fishing::open_water(IVec3::new(16, arena::FLOOR_Y, 11), &|p| crate::fishing::world_cell(&app.world, p)));
+        println!("CAT_CAUGHT_SALMON_OK rod=63 raw=0 cooked=1 cod=2 xp=1 pose=sitting");
+    }
+
+    #[test]
     fn cat_arena_app_requires_path_signature_and_visual() {
         let tmp = Scratch::new("scope");
         let root = tmp.0.canonicalize().unwrap();

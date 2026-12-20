@@ -1,0 +1,34 @@
+name: "TechCraft: pescar e cozinhar salmão"
+on:
+  push:
+    branches: ['dot/salmao-pesca-cozinha']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  salmao:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Validar pesca existente, receita, inventário e texturas locais
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio --lib --test dot_pesca --test dot_pesca_itens --test dot_pesca_drops_save --test dot_salmao --test dot_defumador --test dot_fogueira -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'SALMON_APP_CLICK_OK seed=2 fish=1 xp=1' -or -not ($out -cmatch '^SALMON_CHAIN_OK seeds=200 catches=[1-9][0-9]* smoker_s=5 furnace_s=10$') -or $out -cnotcontains 'SALMON_LOCAL_ASSETS_OK textures=2 atlas_bytes=32768 names=2') {
+            throw 'O fluxo do salmão ou o uso dos recursos locais não foi comprovado.'
+          }

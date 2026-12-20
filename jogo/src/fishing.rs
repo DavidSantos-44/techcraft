@@ -15,6 +15,7 @@ pub const BITE_TICKS: u16 = 20;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Catch {
     Fish,
+    Salmon,
     Junk,
     Treasure,
 }
@@ -133,12 +134,15 @@ impl Fishing {
         Ok(())
     }
 
-    fn roll(&mut self, max: u16) -> u16 {
+    fn draw(&mut self) -> u64 {
         // SplitMix64 local à sessão; sem RNG global nem dependência de relógio.
         self.rng = self.rng.wrapping_add(0x9e3779b97f4a7c15);
         let r = (self.rng ^ (self.rng >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
         let r = (r ^ (r >> 27)).wrapping_mul(0x94d049bb133111eb);
-        ((r ^ (r >> 31)) % u64::from(max)) as u16
+        r ^ (r >> 31)
+    }
+    fn roll(&mut self, max: u16) -> u16 {
+        (self.draw() % u64::from(max)) as u16
     }
     fn waiting(&mut self) -> u16 {
         MIN_WAIT + self.roll(MAX_WAIT - MIN_WAIT + 1)
@@ -239,11 +243,20 @@ impl Fishing {
         if !bite {
             return Reel::Empty;
         }
-        Reel::Caught(match self.roll(100) {
-            0..=9 => Catch::Junk,
-            10..=14 if open_water(pos.block_pos(), &cell) => Catch::Treasure,
-            _ => Catch::Fish,
-        })
+        let draw = self.draw();
+        let treasure = (10..=14).contains(&(draw % 100)) && open_water(pos.block_pos(), &cell);
+        Reel::Caught(catch_for_draw(draw, treasure))
+    }
+}
+
+fn catch_for_draw(draw: u64, treasure: bool) -> Catch {
+    match draw % 100 {
+        0..=9 => Catch::Junk,
+        10..=14 if treasure => Catch::Treasure,
+        // Só a espécie muda; usar outra parte do mesmo sorteio mantém
+        // as próximas esperas, a frequência de peixe e o tesouro.
+        _ if (draw / 100) % 100 < 25 => Catch::Salmon,
+        _ => Catch::Fish,
     }
 }
 
@@ -312,7 +325,7 @@ pub fn award_catch(
     state: &mut crate::survival::SurvivalState,
     items: &crate::item::ItemRegistry,
 ) -> Option<crate::item::ItemStack> {
-    use crate::item::{ItemStack, ITEM_BOOK, ITEM_COD, ITEM_FISHING_ROD, ITEM_LEATHER};
+    use crate::item::{ItemStack, ITEM_BOOK, ITEM_COD, ITEM_FISHING_ROD, ITEM_LEATHER, ITEM_SALMON};
     let slot = state.inventory.slots.get_mut(state.inventory.selected)?;
     if !slot.is_some_and(|s| s.item == ITEM_FISHING_ROD) {
         return None;
@@ -321,6 +334,7 @@ pub fn award_catch(
     // da conversão em runtime; não aparentar que o sorteio é o Java.
     let id = match catch {
         Catch::Fish => ITEM_COD,
+        Catch::Salmon => ITEM_SALMON,
         Catch::Junk => ITEM_LEATHER,
         Catch::Treasure => ITEM_BOOK,
     };
@@ -340,4 +354,32 @@ pub fn award_catch(
         state.experience.add(1);
     }
     state.inventory.add(reward, items)
+}
+
+#[cfg(test)]
+mod species_tests {
+    use super::*;
+    #[test]
+    fn especie_nao_altera_classes_do_sorteio_anterior() {
+        for water_open in [false, true] {
+            let mut counts = [0; 4];
+            for micro in 0..10000 {
+                let original = match micro % 100 {
+                    0..=9 => Catch::Junk,
+                    10..=14 if water_open => Catch::Treasure,
+                    _ => Catch::Fish,
+                };
+                let actual = catch_for_draw(micro, water_open);
+                let summarized = if actual == Catch::Salmon { Catch::Fish } else { actual };
+                assert_eq!(summarized, original);
+                counts[match actual {
+                    Catch::Fish => 0,
+                    Catch::Salmon => 1,
+                    Catch::Junk => 2,
+                    Catch::Treasure => 3,
+                }] += 1;
+            }
+            assert_eq!(counts[0], 3 * counts[1]);
+        }
+    }
 }
