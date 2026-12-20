@@ -74,3 +74,23 @@ ocupa a metade superior, recebe preenchimento espelhado e tem o V reduzido
 jogo. A emissão de triângulos reutiliza as poses prontas; nada é
 recalculado por frame fora de posição/rotação dos vértices. A ponte ainda
 não é chamada pelo renderizador em mundos comuns nem no pacote atual.
+
+## Prova gráfica sem abrir o jogo
+
+O exemplo `dot_qa_gato_gpu` cria um alvo de 128 × 96 no wgpu e usa a
+mesma malha, atlas e mips da bancada. A folha sintética tem duas paletas
+e a camada vizinha é verde: a leitura dos pixels rejeita vazamento da
+camada vizinha. Compara as silhuetas em pé e sentada; depois de mandar
+levantar, exige o quadro inicial idêntico. O peixe só é consumido uma
+vez após tirar a parede da linha da mira. O exemplo imprime contagens,
+não exporta imagens, não escreve saves e não faz parte do executável do
+jogo. A validação de pixels é feita em Linux e o alvo é compilado no
+Windows. A sonda não reproduz o shader inteiro do jogo ou a tela do
+jogador.
+
+Na pasta `jogo`:
+```sh
+python3 qa/gatos/cria-folha-sintetica.py /tmp/qa-cat-fixture.jar
+WGPU_BACKEND=gl LIBGL_ALWAYS_SOFTWARE=1 EGL_PLATFORM=surfaceless \
+  cargo run --locked --features render --example dot_qa_gato_gpu -- /tmp/qa-cat-fixture.jar
+```
