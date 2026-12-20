@@ -345,10 +345,22 @@ pub fn award_catch(
             .set(crate::enchant::Enchantment::Unbreaking, 1);
     }
     if !state.mode.is_creative() {
-        if let Some(left) = slot.as_mut().and_then(|s| s.durability.as_mut()) {
-            *left = left.saturating_sub(1);
-            if *left == 0 {
-                *slot = None;
+        if let Some(rod) = slot.as_mut() {
+            let level = rod.enchants.level(crate::enchant::Enchantment::Unbreaking);
+            if let Some(left) = rod.durability.as_mut() {
+                // O contador já faz parte do save. Não toque nele para
+                // varas comuns nem use o RNG que escolhe a captura.
+                let spared = level > 0 && {
+                    let spared = crate::survival::unbreaking_spares(level, state.use_counter);
+                    state.use_counter = state.use_counter.wrapping_add(1);
+                    spared
+                };
+                if !spared {
+                    *left = left.saturating_sub(1);
+                    if *left == 0 {
+                        *slot = None;
+                    }
+                }
             }
         }
         state.experience.add(1);

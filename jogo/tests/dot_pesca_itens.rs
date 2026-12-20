@@ -82,3 +82,52 @@ fn captura_gasta_uma_durabilidade_e_entrega_item_ou_drop() {
     assert!(award_catch(Catch::Fish, &mut s, &r).is_none());
     assert_eq!(s.experience.total, 2);
 }
+
+#[test]
+fn inquebravel_da_vara_so_poupa_desgaste_na_captura() {
+    use jogo_voxel::{
+        enchant::{anvil_preview, Enchantment},
+        fishing::{award_catch, Catch},
+        item::ITEM_ENCHANTED_BOOK,
+        survival::{unbreaking_spares, GameMode, SurvivalState},
+    };
+    let items = ItemRegistry::new();
+    let mut worn = ItemStack::new(&items, ITEM_FISHING_ROD, 1);
+    worn.durability = Some(1);
+    let mut book = ItemStack::new(&items, ITEM_ENCHANTED_BOOK, 1);
+    book.enchants.set(Enchantment::Unbreaking, 1);
+    let rod = anvil_preview(worn, Some(book), "", &items).unwrap().output;
+    let mut spared = 0;
+    let mut worn_out = 0;
+    for counter in 0..256 {
+        let mut s = SurvivalState::new();
+        s.use_counter = counter;
+        s.inventory.slots[0] = Some(rod);
+        assert!(award_catch(Catch::Fish, &mut s, &items).is_none());
+        if unbreaking_spares(1, counter) {
+            assert_eq!(s.inventory.slots[0], Some(rod));
+            spared += 1;
+        } else {
+            // Quebrar a vara não cancela a recompensa. A pilha pode
+            // ocupar o primeiro slot vazio, inclusive o da vara.
+            assert_eq!(s.inventory.count_item(ITEM_FISHING_ROD), 0);
+            worn_out += 1;
+        }
+        assert_eq!(s.use_counter, counter + 1);
+        assert_eq!(s.inventory.count_item(ITEM_COD), 1);
+        assert_eq!(s.experience.total, 1);
+    }
+    assert!(spared > 0 && worn_out > 0);
+    assert_eq!(spared + worn_out, 256);
+
+    let mut creative = SurvivalState::new();
+    creative.mode = GameMode::Creative;
+    creative.use_counter = 7;
+    creative.inventory.slots[0] = Some(rod);
+    assert!(award_catch(Catch::Fish, &mut creative, &items).is_none());
+    assert_eq!(creative.inventory.slots[0], Some(rod));
+    assert_eq!(creative.inventory.count_item(ITEM_COD), 1);
+    assert_eq!(creative.experience.total, 0);
+    assert_eq!(creative.use_counter, 7);
+    println!("FISH_ROD_UNBREAKING_OK cases=256 spared={spared} broken={worn_out} reward=256");
+}

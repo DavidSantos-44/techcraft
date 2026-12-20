@@ -1,7 +1,7 @@
 name: "TechCraft: tesouro da pesca na bigorna"
 on:
   push:
-    branches: ['dot/pesca-livro-bigorna']
+    branches: ['dot/pesca-livro-bigorna', 'dot/pesca-bigorna-mundo']
 permissions:
   contents: read
 jobs:
@@ -28,9 +28,12 @@ jobs:
       - name: Conferir pesca, inventário, reabertura e bigorna
         shell: pwsh
         run: |
-          $out = @(cargo +stable test --locked --test dot_pesca --test dot_pesca_itens --test dot_pesca_drops_save -- --nocapture)
+          $out = @(cargo +stable test --locked --features render,audio --lib --test dot_pesca --test dot_pesca_itens --test dot_pesca_drops_save -- --nocapture)
           $status = $LASTEXITCODE
           $out | Write-Output
-          if ($status -ne 0 -or -not ($out -cmatch '^FISH_TREASURE_BOOK_OK seed=[0-9]+ enchanted_books=1 anvil_books=1$')) {
-            throw 'O tesouro pescado não chegou à bigorna após reabrir.'
+          $book = $out -cmatch '^FISH_TREASURE_BOOK_OK seed=[0-9]+ enchanted_books=1 anvil_books=1$'
+          $menu = $out -ccontains 'FISH_TREASURE_APP_OK seed=10 drops=1 reopens=2 anvil_books=1'
+          $rod = $out -cmatch '^FISH_ROD_UNBREAKING_OK cases=256 spared=[0-9]+ broken=[0-9]+ reward=256$'
+          if ($status -ne 0 -or -not ($book -and $menu -and $rod)) {
+            throw 'Falha na pesca, na reabertura pelo menu ou na bigorna.'
           }
