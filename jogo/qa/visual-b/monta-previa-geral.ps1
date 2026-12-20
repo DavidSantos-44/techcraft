@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory=$true)][string]$OutputRoot,
-    [Parameter(Mandatory=$true)][string]$EndFixture
+    [Parameter(Mandatory=$true)][string]$EndFixture,
+    [switch]$IncluirTravessia
 )
 $ErrorActionPreference = 'Stop'
 if ((git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA) { throw 'Fonte diferente do CI.' }
@@ -25,6 +26,9 @@ foreach ($file in @('Jogar-Geral.cmd','Jogar-Geral.ps1')) {
 Copy-Item -LiteralPath "$build/jogo-voxel-david.exe" -Destination (Join-Path $OutputRoot 'TechCraft-Visual-B.exe')
 Copy-Item -LiteralPath "$build/examples/dot_qa_navio_geral.exe" -Destination (Join-Path $OutputRoot 'Preparar-Navio.exe')
 Copy-Item -LiteralPath "$build/examples/dot_qa_phantom.exe" -Destination $OutputRoot
+if ($IncluirTravessia) {
+    Copy-Item -LiteralPath "$build/examples/dot_qa_travessia_end.exe" -Destination (Join-Path $OutputRoot 'Preparar-Travessia.exe')
+}
 'off' | Set-Content -Encoding ascii -LiteralPath (Join-Path $qa 'atualizador.txt')
 
 # JAR sintético exclusivamente fora do pacote. Texturas genéricas
@@ -71,9 +75,34 @@ if ($LASTEXITCODE -ne 0 -or -not ($again -cmatch '^END_GENERAL_READY seed=') -or
 @("TECHCRAFT_TEST_GENERAL_ROOT=$(Join-Path $copy 'qa-end-nativo')",
   "TECHCRAFT_TEST_GENERAL_JAVA=$EndFixture",
   "TECHCRAFT_TEST_SPRING_ROOT=$(Join-Path $copy 'qa-end-nativo')") | Out-File -LiteralPath $env:GITHUB_ENV -Append
+if ($IncluirTravessia) {
+    if ($prepared -cnotcontains 'END_TRAIL_QA_READY seed=6 fresh=true' -or $again -cnotcontains 'END_TRAIL_QA_READY seed=6 fresh=false') {
+        throw 'O lancador nao preparou e reabriu a travessia.'
+    }
+    $trail = Join-Path $copy 'qa-end-nativo/mundos/qa-travessia-do-end/mundo.dvxl'
+    $healthy = [IO.File]::ReadAllBytes($trail)
+    try {
+        # Prova o caminho de falha com o binário real, só na cópia de CI.
+        [IO.File]::WriteAllBytes($trail, [byte[]](0,1,2,3))
+        $badHash = (Get-FileHash -LiteralPath $trail).Hash
+        $fallback = @(powershell.exe -NoProfile -ExecutionPolicy Bypass -File $launcher -PrepararSemAbrir)
+        $status = $LASTEXITCODE
+        if ($status -ne 0 -or $fallback -cnotcontains 'END_TRAIL_QA_DEFERRED' -or
+            -not ($fallback -cmatch '^END_GENERAL_READY seed=') -or
+            (Get-FileHash -LiteralPath $trail).Hash -cne $badHash -or
+            (Get-FileHash -LiteralPath $path).Hash -cne $hash) {
+            throw 'Falha da travessia impediu o navio ou alterou um save.'
+        }
+    } finally {
+        [IO.File]::WriteAllBytes($trail, $healthy)
+    }
+    "TECHCRAFT_TEST_END_TRAIL_ROOT=$(Join-Path $copy 'qa-end-nativo')" | Out-File -LiteralPath $env:GITHUB_ENV -Append
+    Write-Output 'GENERAL_TRAIL_FALLBACK_OK'
+}
 Write-Output 'GENERAL_LAUNCHER_OK'
 
-@('PREVIA GERAL 7 TECHCRAFT - NASCENTE SUBTERRANEA',
+$title = if ($IncluirTravessia) { 'CANDIDATA TECHCRAFT - END E TERRENO' } else { 'PREVIA GERAL 7 TECHCRAFT - NASCENTE SUBTERRANEA' }
+$guide = @($title,
   'Extraia o ZIP em pasta nova e abra somente Jogar-Geral.cmd.',
   'Para trocar de teste: Esc > Salvar e sair para o menu > Jogar. Nao feche o jogo.',
   '',
@@ -83,13 +112,19 @@ Write-Output 'GENERAL_LAUNCHER_OK'
   'O Criativo aprovado e os outros mundos seguem no mesmo menu, sem precisar repetir os testes.',
   '',
   'Usa o Java da sua instalacao. Os mundos de teste nao mexem nos seus saves. O atualizador esta desligado.',
-  'Esta nascente e um cenario isolado, nao foi ligada a geracao de mundos normais.') |
-    Set-Content -Encoding utf8 -LiteralPath (Join-Path $OutputRoot 'LEIA-TESTE.txt')
+  'Esta nascente e um cenario isolado, nao foi ligada a geracao de mundos normais.')
+if ($IncluirTravessia) {
+    $guide += @('', 'QA Travessia do End: se aparecer no menu, caminhe da saida ate o navio sem F7.',
+        'Se nao aparecer, os demais testes continuam disponiveis.')
+}
+$guide | Set-Content -Encoding utf8 -LiteralPath (Join-Path $OutputRoot 'LEIA-TESTE.txt')
 $binaryHash = (Get-FileHash -LiteralPath (Join-Path $OutputRoot 'TechCraft-Visual-B.exe')).Hash
-@{tipo='previa-geral-7-nascente';fonte=$env:GITHUB_SHA;sha256=$binaryHash} |
+$packageKind = if ($IncluirTravessia) { 'candidata-end-terreno' } else { 'previa-geral-7-nascente' }
+@{tipo=$packageKind;fonte=$env:GITHUB_SHA;sha256=$binaryHash} |
     ConvertTo-Json | Set-Content -Encoding utf8 -LiteralPath (Join-Path $OutputRoot 'previa-manifesto.json')
 $expected = @('Jogar-Geral.cmd','Jogar-Geral.ps1','TechCraft-Visual-B.exe','Preparar-Navio.exe',
     'dot_qa_phantom.exe','LEIA-TESTE.txt','previa-manifesto.json','qa-end-nativo/atualizador.txt')
+if ($IncluirTravessia) { $expected += 'Preparar-Travessia.exe' }
 foreach ($slug in @('qa-texturas-no-mundo','qa-texturas-no-criativo','qa-phantom-relogio','qa-arvores-na-neve','qa-nascente-subterranea')) {
     $expected += @("qa-end-nativo/mundos/$slug/meta.cfg","qa-end-nativo/mundos/$slug/mundo.dvxl")
 }

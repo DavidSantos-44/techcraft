@@ -87,7 +87,9 @@ mod tests {
         let root = PathBuf::from(std::env::var_os("TECHCRAFT_TEST_GENERAL_ROOT").unwrap());
         let worlds = root.join("mundos");
         let entries = crate::shell::list_worlds(&worlds);
-        assert_eq!(entries.len(), 6);
+        let has_trail = std::env::var_os("TECHCRAFT_TEST_END_TRAIL_ROOT").as_deref() == Some(root.as_os_str());
+        assert_eq!(entries.len(), if has_trail { 7 } else { 6 });
+        assert_eq!(entries.iter().any(|entry| entry.slug=="qa-travessia-do-end"), has_trail);
         assert!(entries.iter().any(|entry| entry.slug=="qa-nascente-subterranea"));
         let entry = |slug: &str| entries.iter().find(|e| e.slug == slug).unwrap().clone();
         let mut app = App::build(AudioEngine::silent_for_test);

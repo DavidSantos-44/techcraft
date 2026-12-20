@@ -1,7 +1,7 @@
 name: "TechCraft: QA integrado de texturas, aquiferos e End"
 on:
   push:
-    branches: ['dot/qa-livros-criativo', 'dot/qa-armadura-criativo', 'dot/qa-geral-end-novo', 'dot/qa-geral-reparo-visual', 'dot/atlas-upload-temporarios', 'dot/qa-geral-nascentes', 'dot/qa-end-rotas-seguras', 'dot/qa-end-perola-navio']
+    branches: ['dot/qa-livros-criativo', 'dot/qa-armadura-criativo', 'dot/qa-geral-end-novo', 'dot/qa-geral-reparo-visual', 'dot/atlas-upload-temporarios', 'dot/qa-geral-nascentes', 'dot/qa-end-rotas-seguras', 'dot/qa-end-perola-navio', 'dot/qa-lancador-end-terreno']
 permissions:
   contents: read
 env:
@@ -84,7 +84,7 @@ jobs:
           if ($status -ne 0 -or -not ($out -cmatch '^END_GATEWAY_FALLBACK_OK seed=81 attempts=[2-8]$')) { throw 'Troca de ilha não comprovada.' }
   previa:
     needs: integrado
-    if: github.ref == 'refs/heads/dot/qa-geral-nascentes' && contains(github.event.head_commit.message, '[previa-geral]')
+    if: github.ref == 'refs/heads/dot/qa-lancador-end-terreno' || (github.ref == 'refs/heads/dot/qa-geral-nascentes' && contains(github.event.head_commit.message, '[previa-geral]'))
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -101,6 +101,10 @@ jobs:
       - name: Compilar um jogo e quatro preparadores de QA
         working-directory: jogo
         run: cargo +stable build --locked --release --features render,audio,qa-end-native --bin jogo-voxel-david --example dot_qa_quatro_texturas --example dot_qa_navio_geral --example dot_qa_phantom --example dot_sonda_nascente_subterranea
+      - name: Compilar preparador opcional da travessia
+        if: github.ref == 'refs/heads/dot/qa-lancador-end-terreno'
+        working-directory: jogo
+        run: cargo +stable build --locked --release --features qa-end-native --example dot_qa_travessia_end
       - name: Testar F7 pelo App com molde descartavel
         shell: pwsh
         run: |
@@ -114,7 +118,9 @@ jobs:
           "END_FIXTURE=$env:TECHCRAFT_TEST_END_FIXTURE" | Out-File -LiteralPath $env:GITHUB_ENV -Append
       - name: Montar e verificar a prévia de um único lançador
         shell: pwsh
-        run: ./jogo/qa/visual-b/monta-previa-geral.ps1 -OutputRoot (Join-Path $env:RUNNER_TEMP 'TechCraft Previa Geral') -EndFixture $env:END_FIXTURE
+        run: |
+          $rehearsal = $env:GITHUB_REF -ceq 'refs/heads/dot/qa-lancador-end-terreno'
+          ./jogo/qa/visual-b/monta-previa-geral.ps1 -OutputRoot (Join-Path $env:RUNNER_TEMP 'TechCraft Previa Geral') -EndFixture $env:END_FIXTURE -IncluirTravessia:$rehearsal
       - name: Abrir mundos da prévia no mesmo App e salvar somente no teste
         shell: pwsh
         run: |
@@ -129,7 +135,16 @@ jobs:
           $status = $LASTEXITCODE
           $lines | Write-Output
           if ($status -ne 0 -or -not ($lines -cmatch '^SPRING_MENU_REOPEN_OK seed=7')) { throw 'Reabertura da nascente do pacote não comprovada.' }
+      - name: Abrir a travessia preparada pelo próprio lançador
+        if: github.ref == 'refs/heads/dot/qa-lancador-end-terreno'
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --manifest-path jogo/Cargo.toml --features render,audio,qa-end-native --lib cenario_travessia_abre_na_saida_real_e_preserva_posicao -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'END_TRAIL_QA_APP_OK seed=6') { throw 'Travessia preparada pelo lançador não abriu.' }
       - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/dot/qa-geral-nascentes'
         with:
           name: techcraft-previa-geral-7-${{ github.sha }}
           path: ${{ runner.temp }}/TechCraft Previa Geral

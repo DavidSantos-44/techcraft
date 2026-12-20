@@ -77,11 +77,31 @@ function Resolve-Java {
     return $jar
 }
 
+
+# A travessia depende do caminho encontrado com o catálogo local.
+# Ela é opcional: uma incompatibilidade não fecha a prévia inteira.
+function Try-Prepare-Trail([string]$Tool, [string]$Java, [string]$QaRoot) {
+    if (-not (Test-Path -LiteralPath $Tool -PathType Leaf)) { return }
+    try {
+        $output = @(& $Tool $Java $QaRoot 2>$null)
+        $status = $LASTEXITCODE
+        if ($status -eq 0 -and ($output -cmatch '^END_TRAIL_QA_READY seed=6 fresh=(true|false)$')) {
+            $output | Write-Output
+            return
+        }
+    } catch {
+        # Windows PowerShell também pode transformar stderr nativo em erro.
+    }
+    Write-Warning 'Travessia a pe indisponivel nesta rodada; os outros mundos permanecem acessiveis.'
+    Write-Output 'END_TRAIL_QA_DEFERRED'
+}
+
 try {
     $qa = Join-Path $PSScriptRoot 'qa-end-nativo'
     $worlds = Join-Path $qa 'mundos'
     $exe = Join-Path $PSScriptRoot 'TechCraft-Visual-B.exe'
     $ship = Join-Path $PSScriptRoot 'Preparar-Navio.exe'
+    $trail = Join-Path $PSScriptRoot 'Preparar-Travessia.exe'
     $phantom = Join-Path $PSScriptRoot 'dot_qa_phantom.exe'
     $updater = Join-Path $qa 'atualizador.txt'
     foreach ($path in @($exe,$ship,$phantom,$updater)) {
@@ -107,6 +127,7 @@ try {
         throw 'Nao deu para preparar ou reabrir o mundo do navio com esse JAR local.'
     }
     $ready | Write-Output
+    Try-Prepare-Trail $trail $java $qa
     if ($PrepararSemAbrir) { exit 0 }
     $env:TECHCRAFT_JAVA_REF = $java
     $env:TEXTURAS_MINECRAFT = $null
