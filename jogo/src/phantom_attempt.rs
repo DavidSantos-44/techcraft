@@ -460,6 +460,121 @@ pub fn materialize_java_flock(
     Some(flights)
 }
 
+/// Entradas de um tick do planejador natural. A idade do mundo é
+/// persistível; a fase do céu vem do ciclo visível, já que a duração
+/// configurada do dia não é necessariamente 20 minutos.
+pub struct NaturalPhantomTick<'a> {
+    pub running: bool,
+    pub visual_ready: bool,
+    pub player: SpawnPlayer,
+    pub difficulty: crate::shell::Difficulty,
+    pub rest: &'a RestClock,
+    pub timing: JavaWorldClock,
+    pub occupied: &'a JavaChunkOccupation,
+    pub visual_day_fraction: f32,
+    pub rain: f32,
+    pub thunder: f32,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum NaturalPhantomPlan {
+    Frozen,
+    Waiting,
+    Daylight,
+    Rejected,
+    Flock(Vec<Flight>),
+}
+
+/// Estado puro do planejador; ainda não instala nem salva mobs.
+/// Fluxo próprio de sorteio do jogo para que chuva, partículas e
+/// animações não alterem o resultado. Não replica a seed global de Java.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NaturalPhantomPlanner {
+    clock: JavaAttemptClock,
+    draws: u64,
+    flights: u64,
+}
+
+impl NaturalPhantomPlanner {
+    pub fn seeded(world_seed: u64) -> Self {
+        Self {
+            clock: JavaAttemptClock::default(),
+            draws: world_seed ^ 0x7068_616e_746f_6d31,
+            flights: world_seed ^ 0x7068_616e_746f_6d32,
+        }
+    }
+
+    pub fn remaining(&self) -> u32 {
+        self.clock.remaining()
+    }
+
+    pub fn tick(&mut self, world: &World, input: NaturalPhantomTick<'_>) -> NaturalPhantomPlan {
+        use crate::{dimension::Dimension, shell::Difficulty};
+        use NaturalPhantomPlan::{Daylight, Flock, Frozen, Rejected, Waiting};
+        if world.dimension != Dimension::Overworld || !input.visual_ready {
+            return Frozen;
+        }
+        let rng = std::cell::Cell::new(self.draws);
+        let next_int = |bound| bounded_phantom_draw(&rng, bound);
+        let attempt = self.clock.tick_with_sky(
+            input.running,
+            input.player.hostile_spawns && input.difficulty != Difficulty::Peaceful,
+            input.player.insomnia_spawns,
+            || {
+                if !input.visual_day_fraction.is_finite() { return false; }
+                let phase = f64::from(input.visual_day_fraction).rem_euclid(1.0);
+                let day = (phase * 24_000.0) as u64;
+                java_overworld_sky_darken(day, input.rain, input.thunder)
+                    .is_some_and(|light| java_sky_allows_attempt(true, light))
+            }, next_int);
+        let plan = match attempt {
+            JavaAttemptTick::Frozen => Frozen,
+            JavaAttemptTick::Waiting => Waiting,
+            JavaAttemptTick::Daylight => Daylight,
+            JavaAttemptTick::InvalidSample => Rejected,
+            JavaAttemptTick::Due => {
+                let player = SpawnPlayer { dark: true, ..input.player };
+                let pos = player.feet.block_pos();
+                let chunk = ChunkPos::from_world(pos.x, pos.z);
+                let effective = java_regional_difficulty_at(
+                    input.difficulty,
+                    input.timing.day_ticks(),
+                    input.occupied.at(chunk, world.is_resident(pos)),
+                );
+                let sample = || (phantom_word(&rng) >> 40) as f32 * (1.0 / 16_777_216.0);
+                let flock = plan_java_group(attempt, world, input.rest, player,
+                    input.difficulty, effective, sample, next_int, 0)
+                    .and_then(|group| {
+                        let phases = std::cell::Cell::new(self.flights);
+                        let result = materialize_java_flock(world, group, |_| phantom_word(&phases));
+                        self.flights = phases.get();
+                        result
+                    });
+                flock.map_or(Rejected, Flock)
+            }
+        };
+        self.draws = rng.get();
+        plan
+    }
+}
+
+fn phantom_word(state: &std::cell::Cell<u64>) -> u64 {
+    let next = state.get().wrapping_add(0x9E37_79B9_7F4A_7C15);
+    state.set(next);
+    let mixed = (next ^ (next >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    let mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    mixed ^ (mixed >> 31)
+}
+
+fn bounded_phantom_draw(state: &std::cell::Cell<u64>, bound: u32) -> u32 {
+    debug_assert!(bound != 0);
+    let min = bound.wrapping_neg() % bound;
+    loop {
+        let sample = (phantom_word(state) >> 32) as u32;
+        if sample >= min { return sample % bound; }
+    }
+}
+
 /// Liga o agendamento ao filtro físico sem criar entidade nem ler o relógio
 /// real. O oráculo de cadência/sorteio ainda é responsabilidade do chamador.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -925,6 +1040,65 @@ mod tests {
         assert!(materialize_java_flock(&World::new_dimension(7, Dimension::Infernal), group, no_draw).is_none());
         world.remove_chunk(chunk).unwrap();
         assert!(materialize_java_flock(&world, group, no_draw).is_none());
+    }
+
+    #[test]
+    fn natural_reproduz_o_bando_com_seed_sem_depender_da_renderizacao() {
+        use crate::{block::AIR, chunk::Chunk, geography::SEA_LEVEL, shell::Difficulty, survival::GameMode};
+        let mut world = World::new(29);
+        for x in -1..=1 {
+            for z in -1..=1 {
+                world.insert_chunk(Chunk::new(ChunkPos::new(x, z)));
+            }
+        }
+        let mut rest = RestClock::default();
+        rest.advance(2_000_000.0);
+        let occupied = JavaChunkOccupation::default();
+        let feet = Vec3::new(8.5, (SEA_LEVEL + 7) as f32, 8.5);
+        let state = |phase, mode| NaturalPhantomTick {
+            running: true, visual_ready: true, rest: &rest,
+            player: SpawnPlayer {
+                feet, mode, dark: false, hostile_spawns: true, insomnia_spawns: true,
+            },
+            difficulty: Difficulty::Normal,
+            timing: JavaWorldClock::from_ticks(2_000_000, 2_000_000),
+            occupied: &occupied, visual_day_fraction: phase, rain: 0.0, thunder: 0.0,
+        };
+        let mut a = NaturalPhantomPlanner::seeded(world.seed);
+        let original = a;
+        assert_eq!(a.tick(&world, NaturalPhantomTick { running: false, ..state(0.75, GameMode::Survival) }),
+            NaturalPhantomPlan::Frozen);
+        assert_eq!(a.tick(&world, NaturalPhantomTick { difficulty: Difficulty::Peaceful,
+            ..state(0.75, GameMode::Survival) }), NaturalPhantomPlan::Frozen);
+        assert_eq!(a.tick(&world, NaturalPhantomTick { visual_ready: false,
+            ..state(0.75, GameMode::Survival) }), NaturalPhantomPlan::Frozen);
+        assert_eq!(a, original);
+        // O mundo é antigo e o jogador está insone, mas o dia visível
+        // ainda veta. Em Creative a próxima janela continua elegível.
+        assert_eq!(a.tick(&world, state(0.25, GameMode::Survival)), NaturalPhantomPlan::Daylight);
+        let first_delay = a.remaining();
+        assert!((1199..=2379).contains(&first_delay));
+        let mut b = a;
+        let mut counts = [0; 4];
+        let mut spawns = 0;
+        for tick in 1..=75_000 {
+            let plan = a.tick(&world, state(0.75, GameMode::Survival));
+            assert_eq!(plan, b.tick(&world, state(0.75, GameMode::Creative)));
+            if tick < first_delay {
+                assert_eq!(plan, NaturalPhantomPlan::Waiting);
+            }
+            if let NaturalPhantomPlan::Flock(flights) = plan {
+                counts[flights.len()] += 1;
+                spawns += 1;
+                for flight in flights {
+                    assert_eq!(world.get_block(flight.center.block_pos()), AIR);
+                    assert!((20.0..35.0).contains(&(flight.center.y - feet.y)));
+                }
+            }
+        }
+        assert!(spawns >= 15, "um candidato válido não pode ficar preso ao caso fixo");
+        assert!(counts[1..=3].iter().all(|&n| n > 0));
+        assert_eq!(world.chunk_count(), 9);
     }
 
     #[test]

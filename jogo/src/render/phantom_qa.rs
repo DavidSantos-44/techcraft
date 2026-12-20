@@ -3,7 +3,8 @@ use super::{App, DroppedItem, GameMode, ItemStack, ShellScreen, Vec3};
 use crate::chunk::ChunkPos;
 use crate::dimension::Dimension;
 use crate::endgame::ray_hit_aabb;
-use crate::phantom_attempt::{JavaAttemptClock, JavaChunkOccupation, JavaWorldClock};
+use crate::phantom_attempt::{JavaAttemptClock, JavaChunkOccupation, JavaWorldClock,
+    NaturalPhantomPlan, NaturalPhantomPlanner, NaturalPhantomTick};
 use crate::phantom_flight::{Flight, Perception};
 use crate::raycast::raycast_collision;
 use crate::world::World;
@@ -32,6 +33,7 @@ struct Member {
 enum EncounterScope {
     Fixed,
     Clock,
+    NaturalPreview,
     #[cfg(test)]
     Fixture,
 }
@@ -39,17 +41,25 @@ enum EncounterScope {
 /// Chave não usada pelo lançador público. O escopo e a assinatura
 /// ainda são obrigatórios: a variável por si só não muda outro mundo.
 pub(super) const TIMING_ENV: &str = "TECHCRAFT_QA_PHANTOM_TIMING";
+// Esta chave só é consultada depois de o save entrar no escopo v47.
+const NATURAL_ENV: &str = "TECHCRAFT_QA_PHANTOM_NATURAL";
 pub(super) struct TimingTrial {
     pub(super) root: std::path::PathBuf,
     pub(super) clock: JavaWorldClock,
     pub(super) occupied: JavaChunkOccupation,
+    natural_enabled: bool,
+    natural: Option<NaturalPhantomPlanner>,
     frame_remainder: Duration,
 }
 
 impl TimingTrial {
     pub(super) fn new(root: &std::path::Path, snapshot: Option<(JavaWorldClock,JavaChunkOccupation)>) -> Self {
         let (clock, occupied) = snapshot.unwrap_or_else(|| (JavaWorldClock::from_ticks(16_800,0), JavaChunkOccupation::default()));
-        Self { root: root.into(), clock, occupied, frame_remainder: Duration::ZERO }
+        Self {
+            root: root.into(), clock, occupied,
+            natural_enabled: std::env::var_os(NATURAL_ENV).is_some_and(|v| v == "1"),
+            natural: None, frame_remainder: Duration::ZERO,
+        }
     }
 }
 
@@ -123,17 +133,61 @@ impl App {
         let ticks = (session.frame_remainder.as_millis() / 50) as u32;
         if ticks == 0 { return; }
         session.frame_remainder -= STEP * ticks;
+        // O modo natural ainda só pode rodar na bancada de tempo
+        // assinada. O relógio padrão da bancada permanece disponível.
+        if session.natural_enabled && session.natural.is_none() && self.phantom_clock_trial.is_some() {
+            session.natural = Some(NaturalPhantomPlanner::seeded(self.world.seed));
+            self.phantom_clock_trial = None;
+        }
+        let natural = session.natural.is_some();
         let overworld = self.world.dimension == Dimension::Overworld;
+        if natural && !overworld && !self.track_phantom_rest {
+            self.survival.phantom_rest.advance(ticks as f32 * 0.05);
+        }
         let player = [[f64::from(self.player.pos.x), f64::from(self.player.pos.z)]];
         let mut stepped = 0;
         // Aplique a ocupação até o tick da tentativa, não até o fim do frame.
         // Depois da última tentativa, os ticks restantes podem ser agrupados.
-        while overworld && stepped < ticks && self.phantom_clock_trial.is_some() {
+        while overworld && stepped < ticks && (natural || self.phantom_clock_trial.is_some()) {
             self.advance_phantom_timing(1, true, player);
-            self.step_phantom_clock_trial();
+            if natural {
+                self.step_phantom_natural_preview();
+            } else {
+                self.step_phantom_clock_trial();
+            }
             stepped += 1;
         }
         self.advance_phantom_timing(ticks - stepped, overworld, player);
+    }
+
+    fn step_phantom_natural_preview(&mut self) {
+        use crate::phantom_flight::SpawnPlayer;
+        let Some(timing) = self.phantom_timing.as_mut() else { return; };
+        let Some(planner) = timing.natural.as_mut() else { return; };
+        if !self.track_phantom_rest {
+            self.survival.phantom_rest.advance(0.05);
+        }
+        let rain = self.weather.intensity;
+        let thunder = if self.weather.kind == crate::weather::WeatherKind::Thunder { rain } else { 0.0 };
+        let plan = planner.tick(&self.world, NaturalPhantomTick {
+            // O save assinado foi aceito com a textura presente.
+            running: true, visual_ready: true,
+            player: SpawnPlayer {
+                feet: self.player.pos, mode: self.survival.mode, dark: false,
+                hostile_spawns: true, insomnia_spawns: true,
+            },
+            difficulty: self.settings.difficulty,
+            rest: &self.survival.phantom_rest,
+            timing: timing.clock, occupied: &timing.occupied,
+            visual_day_fraction: self.day.time_of_day, rain, thunder,
+        });
+        if let NaturalPhantomPlan::Flock(flights) = plan {
+            // Limite experimental da bancada. Nenhuma fila de entidades
+            // fica à espera de uma segunda tentativa ou de outro mundo.
+            if self.phantom_qa.is_none() {
+                self.phantom_qa = Some(Encounter::new(&self.world, EncounterScope::NaturalPreview, flights));
+            }
+        }
     }
 
     fn advance_phantom_timing(&mut self, ticks: u32, overworld: bool, player: [[f64; 2]; 1]) {
@@ -322,10 +376,20 @@ impl App {
     fn remove_phantom_qa_member(&mut self, index: usize, reward: bool) {
         let Some(encounter) = self.phantom_qa.as_mut() else { return; };
         let member = encounter.members.remove(index);
-        if reward {
+        let immediate = reward && matches!(encounter.scope, EncounterScope::NaturalPreview);
+        if reward && !immediate {
             encounter.pending_rewards.push(member.flight.center);
         }
+        if immediate {
+            self.drop_phantom_reward(member.flight.center);
+        }
         self.finish_phantom_qa_if_empty();
+    }
+
+    fn drop_phantom_reward(&mut self, center: Vec3) {
+        let stack = ItemStack::new(&self.items, crate::item::ITEM_PHANTOM_MEMBRANE, 1);
+        self.drops.push(DroppedItem::new(stack, center, Vec3::ZERO));
+        self.orbs.extend(super::split_xp_orbs(5, center));
     }
 
     fn finish_phantom_qa_if_empty(&mut self) {
@@ -334,6 +398,7 @@ impl App {
         let signed_trial = match encounter.scope {
             EncounterScope::Fixed => Some(false),
             EncounterScope::Clock => Some(true),
+            EncounterScope::NaturalPreview => None,
             #[cfg(test)]
             EncounterScope::Fixture => None,
         };
@@ -346,9 +411,7 @@ impl App {
         // Só a bancada descartável acumula as recompensas até concluir
         // o bando; a marca e o loot são salvos juntos, sem duplicação.
         for center in encounter.pending_rewards {
-            let stack = ItemStack::new(&self.items, crate::item::ITEM_PHANTOM_MEMBRANE, 1);
-            self.drops.push(DroppedItem::new(stack, center, Vec3::ZERO));
-            self.orbs.extend(super::split_xp_orbs(5, center));
+            self.drop_phantom_reward(center);
         }
     }
 }
@@ -595,6 +658,45 @@ mod tests {
         let members = &app.phantom_qa.as_ref().unwrap().members;
         assert_eq!(members[0].health, HEALTH);
         assert!(members[1].health < HEALTH);
+    }
+
+    #[test]
+    fn bancada_natural_sorteia_bando_e_paga_cada_morte() {
+        let mut app = arena();
+        app.day.time_of_day = 0.75;
+        app.player.pos.y = (crate::geography::SEA_LEVEL + 8) as f32;
+        app.survival.phantom_rest.advance(2_000_000.0);
+        let mut timing = TimingTrial::new(std::path::Path::new("assinatura-de-teste"), None);
+        timing.clock = JavaWorldClock::from_ticks(2_000_000, 2_000_000);
+        timing.natural = Some(NaturalPhantomPlanner::seeded(app.world.seed));
+        app.phantom_timing = Some(timing);
+
+        // Pausa não avança nada; quando roda, não usa o ponto fixo nem
+        // a chance forçada do relógio anterior.
+        app.screen = ShellScreen::Paused;
+        app.tick_phantom_timing_trial(0.25);
+        assert!(app.phantom_qa.is_none());
+        app.screen = ShellScreen::Playing;
+        for _ in 0..3_000 {
+            app.tick_phantom_timing_trial(0.25);
+            if app.phantom_qa.is_some() { break; }
+        }
+        let active = app.phantom_qa.as_ref().unwrap();
+        assert!(matches!(active.scope, EncounterScope::NaturalPreview));
+        let size = active.len();
+        let center = active.members[0].flight.center;
+        app.player.pos = center - Vec3::new(0., 1.6, 2.);
+        app.survival.inventory.slots[0] = Some(ItemStack::new(&app.items, ITEM_DIAMOND_SWORD, 1));
+        aim(&mut app, center);
+        for _ in 0..8 {
+            app.attack_cooldown = 0.0;
+            assert!(app.attack_phantom_qa(app.player.eye(), app.player.look_dir()));
+            if !app.drops.is_empty() { break; }
+        }
+        assert_eq!(app.phantom_qa.as_ref().map_or(0, |flock| flock.len()), size - 1);
+        assert_eq!(app.drops.iter().filter(|d| d.stack.item == ITEM_PHANTOM_MEMBRANE).count(), 1);
+        assert_eq!(app.orbs.iter().map(|orb| orb.amount).sum::<u32>(), 5);
+        assert_eq!(crate::phantom_arena::clock_state(&app.world), None);
     }
 
     #[test]
