@@ -1347,6 +1347,10 @@ mod tests_nascente_menu {
     const FOOT: Vec3 = Vec3::new(165.5,19.,72.5);
 
     fn open_named_spring(app: &mut App, root: &Path, name: &str) {
+        open_spring_in_mode(app, root, name, GameMode::Creative);
+    }
+
+    fn open_spring_in_mode(app: &mut App, root: &Path, name: &str, mode: GameMode) {
         app.goto(ShellScreen::Worlds);
         app.worlds = list_worlds(&root.join("mundos"));
         app.world_selected = app.worlds.iter().position(|entry|
@@ -1355,7 +1359,7 @@ mod tests_nascente_menu {
         assert_eq!(app.screen,ShellScreen::Loading);
         for _ in 0..5 { app.shell_after_draw(); }
         assert_eq!(app.screen,ShellScreen::Playing,"{}",app.error_title);
-        assert_eq!(app.survival.mode,GameMode::Creative);
+        assert_eq!(app.survival.mode, mode);
         assert!(app.phantom_qa.is_none() && app.city_profile.is_none());
     }
 
@@ -1480,6 +1484,173 @@ mod tests_nascente_menu {
         assert_eq!(with_fall_in_view(&app, &second), visible);
         assert_eq!(std::fs::read(&control.save_path).unwrap(), control_before);
         println!("SPRING_PAIR_MENU_OK seed={SEED} writes=71 walk_ticks=23 reopen_ticks=1200 visible={visible}");
+    }
+
+    fn bucket_station(world: &World, source: IVec3, start: Vec3) -> Option<(Player, Option<IVec3>)> {
+        use crate::block::{is_fluid, AIR};
+        use crate::physics::aabb_collides;
+        let target = Vec3::new(source.x as f32 + 0.5, source.y as f32 + 0.5, source.z as f32 + 0.5);
+        let mut poses = Vec::new();
+        for y in source.y - 6..=source.y + 4 {
+            for dx in -18..=18 {
+                for dz in -18..=18 {
+                    let pos = Vec3::new(target.x + dx as f32 * 0.25, y as f32, target.z + dz as f32 * 0.25);
+                    let mut player = Player::new(pos);
+                    let aim = target - player.eye();
+                    if aim.length() > crate::bucket::SOURCE_REACH || aim.length() < 0.4 {
+                        continue;
+                    }
+                    let aabb = player.aabb();
+                    let mut dry = true;
+                    for bx in aabb.min.block_pos().x..=aabb.max.block_pos().x {
+                        for by in aabb.min.block_pos().y..=aabb.max.block_pos().y {
+                            for bz in aabb.min.block_pos().z..=aabb.max.block_pos().z {
+                                let p = IVec3::new(bx,by,bz);
+                                dry &= world.is_resident(p) && !is_fluid(world.get_block(p));
+                            }
+                        }
+                    }
+                    if !dry || aabb_collides(world,aabb) { continue; }
+                    let step = pos.block_pos() + IVec3::new(0,-1,0);
+                    let platform = if aabb_collides(world,Player::new(pos - Vec3::new(0.,0.06,0.)).aabb()) {
+                        None
+                    } else {
+                        // Apenas na cópia de QA: os dois pontos altos são
+                        // visíveis, mas não têm apoio natural de frente.
+                        // Não coloque degrau encostado no escoamento.
+                        if world.get_block(step) != AIR
+                            || [(0,0,0), (1,0,0), (-1,0,0), (0,1,0), (0,-1,0), (0,0,1), (0,0,-1)]
+                                .into_iter().map(|(x,y,z)| step + IVec3::new(x,y,z))
+                                .any(|p| !world.is_resident(p) || is_fluid(world.get_block(p)))
+                        {
+                            continue;
+                        }
+                        Some(step)
+                    };
+                    player.yaw = (-aim.x).atan2(-aim.z);
+                    player.pitch = aim.y.atan2(aim.x.hypot(aim.z));
+                    if crate::bucket::source_in_sight(world, player.eye(), player.look_dir())
+                        .is_some_and(|hit| hit.pos == source)
+                    {
+                        poses.push((player,platform));
+                    }
+                }
+            }
+        }
+        poses.into_iter().min_by(|a,b| a.1.is_some().cmp(&b.1.is_some())
+            .then_with(|| (a.0.pos-start).length().total_cmp(&(b.0.pos-start).length())))
+    }
+
+    #[test]
+    #[ignore = "precisa de uma cópia recém-preparada só para o teste destrutivo do balde"]
+    fn duas_nascentes_balde_do_app_reabre_enquanto_drena() {
+        use crate::{
+            block::{AIR, STONE, WATER},
+            chunk::{CHUNK_SIZE, WORLD_HEIGHT},
+            item::{ItemStack, ITEM_BUCKET, ITEM_WATER_BUCKET},
+        };
+        const NAME: &str = "QA Duas Nascentes";
+        const SEED: u64 = 23;
+        let sources = [IVec3::new(14,37,113), IVec3::new(14,37,116)];
+        let root = std::path::PathBuf::from(
+            std::env::var_os("TECHCRAFT_TEST_SPRING_BUCKET_ROOT").expect("pasta descartável"));
+        let worlds = root.join("mundos");
+        let control = crate::shell::create_world_entry(&worlds, "QA controle intocado", 19, GameMode::Survival.name()).unwrap();
+        crate::save::save_world(&World::new(19), &control.save_path).unwrap();
+        let control_before = std::fs::read(&control.save_path).unwrap();
+        let mut app = App::build(AudioEngine::silent_for_test);
+        open_named_spring(&mut app, &root, NAME);
+        assert_eq!(app.world.seed, SEED);
+        assert!(sources.iter().all(|&p| app.world.get_block(p) == WATER));
+        let path = app.current_world.as_ref().unwrap().save_path.clone();
+        let mut proof_chunks = crate::save::load_world(&path).unwrap().chunk_positions();
+        assert_eq!(proof_chunks.len(),4);
+        let mut stations = Vec::new();
+        let mut temporary_platforms = 0;
+        for source in sources {
+            let (player, platform) = bucket_station(&app.world, source, app.player.pos)
+                .unwrap_or_else(|| panic!("sem posição de teste ao alcance de {source:?}"));
+            if let Some(step) = platform {
+                app.world.set_block(step, STONE);
+                proof_chunks.push(crate::chunk::ChunkPos::from_world(step.x,step.z));
+                temporary_platforms += 1;
+            }
+            assert!(crate::physics::aabb_collides(&app.world,
+                Player::new(player.pos - Vec3::new(0.,0.06,0.)).aabb()));
+            stations.push(player);
+        }
+        proof_chunks.sort_by_key(|p| (p.x,p.z));
+        proof_chunks.dedup();
+        let mut wet = std::collections::HashMap::new();
+        let mut expected_chunks = Vec::new();
+        for cp in proof_chunks {
+            let original = crate::generation::generate_chunk(SEED, cp);
+            let mut expected = app.world.chunk(cp).unwrap().clone();
+            let (ox, oz) = cp.origin();
+            for y in 0..WORLD_HEIGHT {
+                for z in 0..CHUNK_SIZE {
+                    for x in 0..CHUNK_SIZE {
+                        let p = IVec3::new(ox+x,y,oz+z);
+                        let old = expected.get(x,y,z);
+                        if is_water(old) && original.get(x,y,z) != old {
+                            wet.insert(p, old);
+                            assert!(original.get(x,y,z) == AIR || sources.contains(&p));
+                            expected.set(x,y,z,AIR);
+                        }
+                    }
+                }
+            }
+            expected_chunks.push(expected);
+        }
+        assert_eq!(wet.len(), 71);
+        app.survival.mode = GameMode::Survival;
+        for slot in 0..2 {
+            app.survival.inventory.slots[slot] = Some(ItemStack::new(&app.items, ITEM_BUCKET, 1));
+        }
+        let checked_tick = |app: &mut App| {
+            let changed = app.fluids.tick(&mut app.world, 0.05);
+            for p in &changed {
+                assert!(wet.contains_key(p), "mudou uma célula fora da nascente: {p:?}");
+            }
+            !changed.is_empty()
+        };
+        let count_wet = |app:&App| wet.keys().filter(|&&p| is_water(app.world.get_block(p))).count();
+        let mut dry_ticks = [0;2];
+        let mut distances = [0.;2];
+        for (i, (source,player)) in sources.into_iter().zip(stations).enumerate() {
+            distances[i] = (Vec3::new(source.x as f32 + 0.5, source.y as f32 + 0.5, source.z as f32 + 0.5) - player.eye()).length();
+            app.player = player;
+            assert_eq!(app.bucket_aimed_source().map(|hit| hit.pos), Some(source));
+            app.survival.inventory.selected = i;
+            app.use_right(true);
+            assert_eq!(app.world.get_block(source), AIR);
+            assert_eq!(app.survival.inventory.count_item(ITEM_WATER_BUCKET), (i+1) as u32);
+
+            for tick in 1..=20 {
+                if checked_tick(&mut app) { dry_ticks[i] = tick; }
+            }
+            let wet_before_save = count_wet(&app);
+            let pose = (app.player.pos, app.player.yaw, app.player.pitch);
+            assert!(app.fluids.pending() > 0);
+            app.goto(ShellScreen::Paused);
+            assert!(!app.activate(ButtonId::SaveAndTitle));
+            assert_eq!(app.screen, ShellScreen::Title, "{}", app.error_message);
+            open_spring_in_mode(&mut app,&root,NAME,GameMode::Survival);
+            assert_eq!((app.player.pos, app.player.yaw, app.player.pitch),pose);
+            assert_eq!(count_wet(&app), wet_before_save);
+            assert_eq!(app.survival.inventory.count_item(ITEM_WATER_BUCKET), (i+1) as u32);
+            for tick in 21..=1200 {
+                if checked_tick(&mut app) { dry_ticks[i] = tick; }
+            }
+            assert_eq!(count_wet(&app), if i == 0 { 46 } else { 0 });
+        }
+        for chunk in &expected_chunks {
+            let actual = app.world.chunk(chunk.pos).expect("chunk drenado ausente");
+            assert!(actual.blocks() == chunk.blocks(), "mudou terreno em {:?}",chunk.pos);
+        }
+        assert_eq!(std::fs::read(&control.save_path).unwrap(), control_before);
+        println!("SPRING_PAIR_BUCKET_APP_OK seed={SEED} sources=2 reopens=2 platforms={temporary_platforms} drain_ticks={},{} distances={:.2},{:.2}",
+            dry_ticks[0], dry_ticks[1], distances[0], distances[1]);
     }
 
     #[test]
