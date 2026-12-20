@@ -27,6 +27,51 @@ pub enum MudancaMundo {
 /// próximo tick) em vez de crescer sem limite em lote de fluidos.
 const MAX_MUDANCAS: usize = 16384;
 
+const LIGHT_SIDES: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+type LightDraft = (Vec<u8>, Vec<u8>);
+type LightBorders = [Vec<(u8, u8)>; 4];
+
+#[derive(Clone, Copy)]
+enum FirstPass<'a> {
+    Complete(&'a HashMap<ChunkPos, LightDraft>),
+    Borders(&'a HashMap<ChunkPos, LightBorders>),
+}
+
+#[derive(Clone, Copy)]
+enum BorderDraft<'a> {
+    Live,
+    Complete(&'a LightDraft),
+    Face(&'a [(u8, u8)]),
+}
+
+fn light_faces(chunk: &Chunk, group: &HashSet<ChunkPos>) -> LightBorders {
+    let sky = chunk.sky_light();
+    let block = chunk.block_light();
+    let n = CHUNK_SIZE as usize;
+    std::array::from_fn(|side| {
+        // A face de índice d é lida por quem tem este chunk na direção d.
+        let (dx, dz) = LIGHT_SIDES[side];
+        if !group.contains(&chunk.pos.offset(-dx, -dz)) {
+            return Vec::new();
+        }
+        let (start, stride) = match side {
+            0 => (0, n),
+            1 => (n - 1, n),
+            2 => (0, 1),
+            _ => ((n - 1) * n, 1),
+        };
+        let mut face = Vec::with_capacity(n * WORLD_HEIGHT as usize);
+        for y in 0..WORLD_HEIGHT as usize {
+            let row = y * n * n + start;
+            for t in 0..n {
+                let i = row + t * stride;
+                face.push((sky[i], block[i]));
+            }
+        }
+        face
+    })
+}
+
 pub struct World {
     /// Seed de geração **desta** dimensão (derivada da seed base).
     pub seed: u64,
@@ -512,7 +557,7 @@ impl World {
         pos: ChunkPos,
         phase1: &HashMap<ChunkPos, (Vec<u8>, Vec<u8>)>,
     ) {
-        self.relight_chunk_inner(pos, None, Some(phase1));
+        self.relight_chunk_inner(pos, None, Some(FirstPass::Complete(phase1)));
     }
 
     /// Mesma fase 2 com comparação exata antes de publicar. Reusa
@@ -525,7 +570,7 @@ impl World {
     ) -> bool {
         let Some(chunk) = self.chunks.get(&pos) else { return true; };
         let ambient = self.dimension.ambient_sky_light();
-        light::recompute_draft(chunk, draft, self.relight_border(pos, None, Some(phase1), ambient), ambient);
+        light::recompute_draft(chunk, draft, self.relight_border(pos, None, Some(FirstPass::Complete(phase1)), ambient), ambient);
         if chunk.sky_light() == draft.0 && chunk.block_light() == draft.1 {
             return false;
         }
@@ -541,7 +586,7 @@ impl World {
         &mut self,
         pos: ChunkPos,
         excluded: Option<&HashSet<ChunkPos>>,
-        phase1: Option<&HashMap<ChunkPos, (Vec<u8>, Vec<u8>)>>,
+        phase1: Option<FirstPass<'_>>,
     ) {
         let Some(mut chunk) = self.chunks.remove(&pos) else { return };
         let ambient = self.dimension.ambient_sky_light();
@@ -556,21 +601,29 @@ impl World {
         &'a self,
         pos: ChunkPos,
         excluded: Option<&HashSet<ChunkPos>>,
-        phase1: Option<&'a HashMap<ChunkPos, (Vec<u8>, Vec<u8>)>>,
+        phase1: Option<FirstPass<'a>>,
         ambient: Option<u8>,
     ) -> impl Fn(IVec3) -> (BlockId, u8, u8) + 'a {
         // Vizinhos resolvidos uma vez: a borda chama a closure ~15 mil
         // vezes por chunk e lookup de HashMap por chamada era a maior
         // parte do custo do relight (unidade indivisível do orçamento).
         // Direções: 0=+X, 1=-X, 2=+Z, 3=-Z.
-        let dirs = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+        let dirs = LIGHT_SIDES;
         let neighbors: [Option<&Chunk>; 4] =
             dirs.map(|(dx, dz)| self.chunks.get(&pos.offset(dx, dz)));
         let neighbor_excluded: [bool; 4] = dirs.map(|(dx, dz)| {
             excluded.is_some_and(|g| g.contains(&pos.offset(dx, dz)))
         });
-        let neighbor_phase1: [Option<&(Vec<u8>, Vec<u8>)>; 4] = dirs.map(|(dx, dz)| {
-            phase1.and_then(|m| m.get(&pos.offset(dx, dz)))
+        let drafts: [BorderDraft<'_>; 4] = std::array::from_fn(|d| {
+            let (dx, dz) = dirs[d];
+            let neighbor = pos.offset(dx, dz);
+            match phase1 {
+                Some(FirstPass::Complete(map)) => map.get(&neighbor)
+                    .map_or(BorderDraft::Live, BorderDraft::Complete),
+                Some(FirstPass::Borders(map)) => map.get(&neighbor)
+                    .map_or(BorderDraft::Live, |faces| BorderDraft::Face(&faces[d])),
+                None => BorderDraft::Live,
+            }
         });
         move |p| {
             if !(0..WORLD_HEIGHT).contains(&p.y) {
@@ -592,13 +645,17 @@ impl World {
             match neighbors[dir] {
                 Some(c) => {
                     let (lx, lz) = (p.x.rem_euclid(CHUNK_SIZE), p.z.rem_euclid(CHUNK_SIZE));
-                    let (sky, block) = match neighbor_phase1[dir] {
-                        Some((sky_arr, block_arr)) => {
+                    let (sky, block) = match drafts[dir] {
+                        BorderDraft::Complete((sky_arr, block_arr)) => {
                             let i = (p.y * CHUNK_SIZE * CHUNK_SIZE + lz * CHUNK_SIZE + lx)
                                 as usize;
                             (sky_arr[i], block_arr[i])
                         }
-                        None => c.light(lx, p.y, lz),
+                        BorderDraft::Face(face) => {
+                            let t = if dir < 2 { lz } else { lx };
+                            face[(p.y * CHUNK_SIZE + t) as usize]
+                        }
+                        BorderDraft::Live => c.light(lx, p.y, lz),
                     };
                     (c.get(lx, p.y, lz), sky, block)
                 }
@@ -628,11 +685,11 @@ impl World {
             self.bump_external_light_revision(pos);
             self.relight_chunk_inner(pos, Some(&group), None);
             if let Some(chunk) = self.chunks.get(&pos) {
-                phase1.insert(pos, (chunk.sky_light().to_vec(), chunk.block_light().to_vec()));
+                phase1.insert(pos, light_faces(chunk, &group));
             }
         }
         for pos in set {
-            self.relight_chunk_phase2(pos, &phase1);
+            self.relight_chunk_inner(pos, None, Some(FirstPass::Borders(&phase1)));
         }
     }
 
