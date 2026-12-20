@@ -121,9 +121,19 @@ mod tests {
         assert_eq!(fs::read(&survival.save_path).unwrap(), original);
         assert!(app.survival.mode.is_creative());
         app.open_ui(2,2);
-        app.creative_search="Afiação IV".into();
+        use crate::hud::CreativeTab::{Building, Combat, Food, Search};
         let catalog=creative_layout(app.aspect());
         let center=|r:(f32,f32,f32,f32)|((r.0+r.2)*0.5,(r.1+r.3)*0.5);
+        for (tab, expected) in [(Food,crate::item::ITEM_BREAD),(Combat,crate::item::ITEM_DIAMOND_SWORD)] {
+            app.mouse_ndc=center(tab.rect(catalog.panel));
+            app.ui_click(false);
+            assert_eq!(app.creative_tab,tab);
+            assert!(app.creative_filtered().contains(&CreativeOffer::Item(expected)));
+        }
+        app.mouse_ndc=center(Search.rect(catalog.panel));
+        app.ui_click(false);
+        assert!(app.creative_search_focused);
+        app.creative_search="Afiação IV".into();
         app.mouse_ndc=center(catalog.catalog[0]);
         app.ui_click(false);
         let book=app.cursor_stack.unwrap();
@@ -139,10 +149,12 @@ mod tests {
         app.mouse_ndc=center(personal.items.equipment.unwrap()[0]);
         app.ui_click(false);
         assert_eq!(app.survival.armor[0],Some(helmet));
-        app.mouse_ndc=center(personal.catalog_tab);
+        app.mouse_ndc=center(Building.rect(personal.items.panel));
         app.ui_click(false);
         assert!(!app.creative_personal);
+        assert_eq!(app.creative_tab,Building);
         app.close_ui();
+        println!("GENERAL_CREATIVE_TABS_OK");
 
         let snow = entry("qa-arvores-na-neve");
         app.load_save_with_phantom_scope(&snow.save_path, Some(&root), None, Some(&root), true).unwrap();
