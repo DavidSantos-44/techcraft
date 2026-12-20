@@ -104,7 +104,8 @@ if ($LASTEXITCODE -ne 0 -or -not ($again -cmatch '^END_GENERAL_READY seed=') -or
   "TECHCRAFT_TEST_GENERAL_JAVA=$EndFixture",
   "TECHCRAFT_TEST_SPRING_ROOT=$(Join-Path $copy 'qa-end-nativo')") | Out-File -LiteralPath $env:GITHUB_ENV -Append
 if ($IncluirTravessia) {
-    if ($prepared -cnotcontains 'END_TRAIL_QA_READY seed=6 fresh=true' -or $again -cnotcontains 'END_TRAIL_QA_READY seed=6 fresh=false') {
+    if ($prepared -cnotcontains 'END_TRAIL_QA_READY seed=6 fresh=true' -or $again -cnotcontains 'END_TRAIL_QA_READY seed=6 fresh=false' -or
+        $prepared -cnotcontains 'GENERAL_TRAIL_MENU_MODE deferred=0' -or $again -cnotcontains 'GENERAL_TRAIL_MENU_MODE deferred=0') {
         throw 'O lancador nao preparou e reabriu a travessia.'
     }
     $trail = Join-Path $copy 'qa-end-nativo/mundos/qa-travessia-do-end/mundo.dvxl'
@@ -116,6 +117,7 @@ if ($IncluirTravessia) {
         $fallback = @(powershell.exe -NoProfile -ExecutionPolicy Bypass -File $launcher -PrepararSemAbrir)
         $status = $LASTEXITCODE
         if ($status -ne 0 -or $fallback -cnotcontains 'END_TRAIL_QA_DEFERRED' -or
+            $fallback -cnotcontains 'GENERAL_TRAIL_MENU_MODE deferred=1' -or
             -not ($fallback -cmatch '^END_GENERAL_READY seed=') -or
             (Get-FileHash -LiteralPath $trail).Hash -cne $badHash -or
             (Get-FileHash -LiteralPath $path).Hash -cne $hash) {

@@ -142,7 +142,18 @@ impl App {
     }
 
     pub(super) fn refresh_worlds(&mut self) {
-        self.worlds = list_worlds(Path::new(WORLDS_DIR));
+        #[cfg(feature = "qa-end-native")]
+        let deferred = std::env::var_os("TECHCRAFT_QA_END_TRAIL_DEFERRED_ROOT").map(PathBuf::from);
+        #[cfg(not(feature = "qa-end-native"))]
+        let deferred: Option<PathBuf> = None;
+        self.refresh_worlds_at(Path::new(WORLDS_DIR), deferred.as_deref());
+    }
+
+    fn refresh_worlds_at(&mut self, worlds: &Path, deferred: Option<&Path>) {
+        self.worlds = list_worlds(worlds);
+        if deferred.is_some_and(|root| native_city_qa_scope(worlds, root)) {
+            self.worlds.retain(|entry| entry.slug != "qa-travessia-do-end");
+        }
         if self.world_selected >= self.worlds.len() {
             self.world_selected = self.worlds.len().saturating_sub(1);
         }
@@ -1296,6 +1307,58 @@ mod tests_end_creation_worker {
     }
 
     #[test]
+    fn travessia_recusada_some_so_do_menu_qa_e_reaparece_sem_apagar_o_save() {
+        let dir = Scratch::new();
+        let root = dir.0.join(NATIVE_CITY_QA_DIR);
+        let worlds = root.join(WORLDS_DIR);
+        let trail = crate::shell::create_world_entry(
+            &worlds, "QA Travessia do End", 6, GameMode::Survival.name()).unwrap();
+        let person = dir.0.join("pessoal").join(WORLDS_DIR);
+        let outside = crate::shell::create_world_entry(
+            &person, "QA Travessia do End", 9, GameMode::Survival.name()).unwrap();
+        let neighbor = crate::shell::create_world_entry(
+            &worlds, "Mundo de controle", 7, GameMode::Survival.name()).unwrap();
+        assert_eq!(trail.slug, "qa-travessia-do-end");
+        assert_eq!(outside.slug, trail.slug);
+        let corrupt = [0, 1, 2, 3];
+        std::fs::write(&trail.save_path, corrupt).unwrap();
+        let trail_meta = std::fs::read(trail.dir.join(crate::shell::WORLD_META_FILE)).unwrap();
+        let mut app = App::build(AudioEngine::silent_for_test);
+        app.refresh_worlds_at(&person, Some(&root));
+        assert_eq!(app.worlds[0].slug, outside.slug);
+        app.refresh_worlds_at(&worlds, Some(&root));
+        app.goto(ShellScreen::Worlds);
+        assert_eq!(app.worlds.len(), 1);
+        assert_eq!(app.worlds[0].slug, neighbor.slug);
+        assert!(!app.shell_key(KeyCode::Enter));
+        for _ in 0..8 { app.shell_after_draw(); }
+        assert_eq!(app.screen, ShellScreen::Playing, "{}", app.error_message);
+        assert_eq!(app.current_world.as_ref().unwrap().slug, neighbor.slug);
+        assert_eq!(std::fs::read(&trail.save_path).unwrap(), corrupt);
+        assert_eq!(std::fs::read(trail.dir.join(crate::shell::WORLD_META_FILE)).unwrap(), trail_meta);
+        // Simula uma cópia boa recuperada na próxima execução: a
+        // condição vem do lançador, nunca de um veto persistido.
+        let (x, y, z) = crate::generation::find_dry_spawn(6).unwrap();
+        let spawn = Vec3::new(x as f32 + 0.5, y as f32, z as f32 + 0.5);
+        let mut survival = SurvivalState::new();
+        survival.mode = GameMode::Survival;
+        let player = crate::save::PlayerSave::new(spawn, 0., 0., spawn, survival);
+        let recovered = dir.0.join("copia-recuperada.dvxl");
+        crate::save::save_game(&World::new(6), &player, &HashMap::new(), &recovered).unwrap();
+        std::fs::copy(recovered, &trail.save_path).unwrap();
+        app.refresh_worlds_at(&worlds, None);
+        assert_eq!(app.worlds.len(), 2);
+        app.goto(ShellScreen::Worlds);
+        app.world_selected = app.worlds.iter().position(|entry| entry.slug == trail.slug).unwrap();
+        assert!(!app.shell_key(KeyCode::Enter));
+        for _ in 0..8 { app.shell_after_draw(); }
+        assert_eq!(app.screen, ShellScreen::Playing, "{}", app.error_message);
+        assert_eq!(app.current_world.as_ref().unwrap().slug, trail.slug);
+        assert_eq!(app.base_seed, 6);
+        println!("END_TRAIL_MENU_FALLBACK_OK hidden=1 other_open=1 outside_unchanged=1 reappears=1");
+    }
+
+    #[test]
     fn end_worker_pending_keeps_render_pump_open_then_disconnect_falls_back_once() {
         let dir = Scratch::new();
         let worlds = dir.0.join("mundos");
@@ -1484,6 +1547,69 @@ mod tests_nascente_menu {
         assert_eq!(with_fall_in_view(&app, &second), visible);
         assert_eq!(std::fs::read(&control.save_path).unwrap(), control_before);
         println!("SPRING_PAIR_MENU_OK seed={SEED} writes=71 walk_ticks=23 reopen_ticks=1200 visible={visible}");
+    }
+
+    #[test]
+    #[ignore = "precisa de uma região temporária preparada pelo executável de QA"]
+    fn nascente_regional_abre_salva_e_mantem_bocas_alternativas() {
+        const SOURCES:[IVec3;2]=[IVec3::new(184,30,59),IVec3::new(217,29,61)];
+        let root=std::path::PathBuf::from(std::env::var_os("TECHCRAFT_TEST_REGION_WORLD").unwrap());
+        let name="QA Nascente de Regiao";
+        let mut app=App::build(AudioEngine::silent_for_test);
+        open_named_spring(&mut app,&root,name);
+        assert_eq!(app.world.seed,7);
+        assert_eq!(app.player.pos,Vec3::new(186.5,31.,58.5));
+        let snapshot=|app:&App|std::collections::BTreeMap::<_,_>::from_iter(
+            app.world.chunk_positions().into_iter().map(|p|(p,app.world.chunk(p).unwrap().blocks().to_vec())));
+        let check_water=|app:&App| {
+            assert!(!is_water(app.world.get_block(app.player.eye().block_pos())));
+            assert!(!is_water(app.world.get_block(app.player.pos.block_pos())));
+            for pos in SOURCES {
+                assert!(app.world.is_resident(pos));
+                assert_eq!(app.world.get_block(pos),crate::block::WATER);
+            }
+            for pos in [IVec3::new(219,32,46),IVec3::new(222,33,46)] {
+                assert!(app.world.is_resident(pos));
+                assert!(!is_water(app.world.get_block(pos)));
+            }
+        };
+        check_water(&app);
+        // Mede apenas água introduzida pelo preparador, sem presumir
+        // em que face a boca natural da caverna encontrou a saída.
+        let save_path=app.current_world.as_ref().unwrap().save_path.clone();
+        let edited=crate::save::load_world(&save_path).unwrap().chunk_positions();
+        let mut first_fall=Vec::new();
+        for pos in edited {
+            let prior=crate::generation::generate_chunk(7,pos);
+            let current=app.world.chunk(pos).unwrap();
+            let (ox,oz)=pos.origin();
+            for y in 0..crate::chunk::WORLD_HEIGHT {
+                for z in 0..crate::chunk::CHUNK_SIZE {
+                    for x in 0..crate::chunk::CHUNK_SIZE {
+                        let id=current.get(x,y,z);
+                        if is_water(id) && prior.get(x,y,z)!=id {
+                            first_fall.push((IVec3::new(ox+x,y,oz+z),id));
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(first_fall.len(),21);
+        let visible=with_fall_in_view(&app,&first_fall);
+        assert!(visible>=2,"a pose não mostra a queda: {visible}");
+        let pose=(app.player.pos,app.player.yaw,app.player.pitch);
+        let before=snapshot(&app);
+        app.goto(ShellScreen::Paused);
+        assert!(!app.activate(ButtonId::SaveAndTitle));
+        assert_eq!(app.screen,ShellScreen::Title,"{}",app.error_title);
+        open_named_spring(&mut app,&root,name);
+        assert_eq!((app.player.pos,app.player.yaw,app.player.pitch),pose);
+        assert!(snapshot(&app)==before);
+        for _ in 0..1200 { app.fluids.tick(&mut app.world,0.05); }
+        assert!(snapshot(&app)==before);
+        check_water(&app);
+        assert_eq!(with_fall_in_view(&app,&first_fall),visible);
+        println!("SPRING_REGION_APP_OK seed=7 sources=2 verified_chunks={} visible={visible} reopen_ticks=1200",before.len());
     }
 
     fn bucket_station(world: &World, source: IVec3, start: Vec3) -> Option<(Player, Option<IVec3>)> {

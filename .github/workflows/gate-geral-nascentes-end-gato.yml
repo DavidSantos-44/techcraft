@@ -1,7 +1,7 @@
 name: "TechCraft: pacote único de nascentes, End e gato"
 on:
   push:
-    branches: ['dot/qa-geral-nascentes-end-gato', 'dot/previa-geral-8']
+    branches: ['dot/qa-geral-nascentes-end-gato', 'dot/previa-geral-8', 'dot/qa-end-travessia-menu', 'dot/qa-geral-reabertura-e-pesca']
 permissions:
   contents: read
 env:
@@ -26,6 +26,53 @@ jobs:
       - name: Validar a combinação de código e as cenas fora do pacote
         working-directory: jogo
         run: cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --lib --test dot_salmao --test dot_pesca --example dot_sonda_nascente_subterranea --test dot_rio_proveniencia --test pacote_texturas
+      - name: Abrir o vizinho pelo menu com a travessia indisponível
+        if: github.ref == 'refs/heads/dot/qa-end-travessia-menu' || github.ref == 'refs/heads/dot/qa-geral-reabertura-e-pesca'
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --lib travessia_recusada_some_so_do_menu_qa_e_reaparece_sem_apagar_o_save -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^END_TRAIL_MENU_FALLBACK_OK hidden=1 other_open=1 outside_unchanged=1 reappears=1$')) {
+            throw 'O menu nao preservou os outros mundos.'
+          }
+      - name: Provar o interior regional sem acrescentar cenário ao pacote
+        if: github.ref == 'refs/heads/dot/qa-geral-reabertura-e-pesca'
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'techcraft-region-candidate'
+          $out = @(cargo +stable test --locked --features qa-spring-probe --example dot_sonda_nascente_subterranea -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^SPRING_REGION_DRAIN_OK old_changes=0 true_changes=1 ')) {
+            throw 'A retomada interna não foi testada.'
+          }
+          $out = @(cargo +stable run --locked --features qa-spring-probe --example dot_sonda_nascente_subterranea -- --world-regiao $root)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^SPRING_REGION_WORLD_OK seed=7 sources=2 writes=21 ')) {
+            throw 'A região de teste não ficou pronta.'
+          }
+          $env:TECHCRAFT_TEST_REGION_WORLD = $root
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --lib nascente_regional_abre_salva_e_mantem_bocas_alternativas -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^SPRING_REGION_APP_OK seed=7 sources=2 ')) {
+            throw 'A região de teste não reabriu no jogo combinado.'
+          }
+      - name: Verificar livro pescado e vara encantada no candidato
+        if: github.ref == 'refs/heads/dot/qa-geral-reabertura-e-pesca'
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --test dot_pesca_itens --test dot_pesca_drops_save -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^FISH_ROD_UNBREAKING_OK cases=256 ')) {
+            throw 'O desgaste da vara encantada não foi verificado.'
+          }
       - name: Compilar somente um jogo com os preparadores auxiliares
         working-directory: jogo
         run: cargo +stable build --locked --release --features render,audio,qa-end-native,qa-cat-arena --bin jogo-voxel-david --example dot_qa_quatro_texturas --example dot_qa_navio_geral --example dot_qa_phantom --example dot_sonda_nascente_subterranea --example dot_qa_travessia_end --example dot_qa_gato_arena

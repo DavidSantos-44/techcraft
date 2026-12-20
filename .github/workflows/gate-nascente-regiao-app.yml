@@ -1,0 +1,78 @@
+name: "TechCraft: abertura da nascente regional no jogo"
+on:
+  push:
+    branches: ['dot/qa-nascente-regiao-app', 'dot/qa-nascente-reabertura-interna']
+permissions:
+  contents: read
+jobs:
+  regiao:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+      TECHCRAFT_UPDATE_URL: 'off'
+    defaults:
+      run:
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Conferir retomada do interior e regiões estáveis
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features qa-spring-probe --example dot_sonda_nascente_subterranea -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          $interior = $out -cmatch '^SPRING_REGION_DRAIN_OK old_changes=0 true_changes=[1-9][0-9]* work_ticks=[1-9][0-9]* fixed_ticks=1200$'
+          $batch = $out -cmatch '^SPRING_REGION_BATCH_OK pairs=3 regions=9 safe=9 '
+          if ($status -ne 0 -or -not ($interior -and $batch)) {
+            throw 'A retomada do interior ou o lote regional não foi comprovado.'
+          }
+      - name: Preparar a região a partir da seed em uma pasta nova
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'techcraft-nascente-regiao'
+          $out = @(cargo +stable run --locked --features qa-spring-probe --example dot_sonda_nascente_subterranea -- --world-regiao $root)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^SPRING_REGION_WORLD_OK seed=7 sources=2 writes=21 visible=3 chunks=50$')) {
+            throw 'O mundo regional não ficou pronto.'
+          }
+          "TECHCRAFT_TEST_REGION_WORLD=$root" | Out-File -LiteralPath $env:GITHUB_ENV -Append
+      - name: Abrir e salvar pelo menu, preservando as duas quedas
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native --lib nascente_regional_abre_salva_e_mantem_bocas_alternativas -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^SPRING_REGION_APP_OK seed=7 sources=2 ')) {
+            throw 'O menu não preservou a nascente regional.'
+          }
+      - name: Confirmar que o preparador não sobrescreve a pasta
+        shell: pwsh
+        run: |
+          $root = $env:TECHCRAFT_TEST_REGION_WORLD
+          $path = Join-Path $root 'mundos/qa-nascente-de-regiao/mundo.dvxl'
+          $hash = (Get-FileHash -LiteralPath $path).Hash
+          $PSNativeCommandUseErrorActionPreference = $false
+          $out = @(& './target/debug/examples/dot_sonda_nascente_subterranea.exe' --world-regiao $root 2>&1)
+          $status = $LASTEXITCODE
+          $diagnostic = $out -join "`n"
+          if ($status -ne 1 -or $diagnostic -cnotmatch 'a bancada precisa de uma pasta nova') {
+            throw "Resultado inesperado do preparador (código ${status}): $diagnostic"
+          }
+          if ((Get-FileHash -LiteralPath $path).Hash -cne $hash) {
+            throw 'O preparador alterou o mundo existente.'
+          }
+          Write-Output 'SPRING_REGION_NO_OVERWRITE_OK'
+          exit 0
