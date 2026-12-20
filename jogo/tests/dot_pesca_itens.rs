@@ -56,7 +56,7 @@ fn pesca_tem_itens_unicos_e_sprites_originais() {
 fn captura_gasta_uma_durabilidade_e_entrega_item_ou_drop() {
     use jogo_voxel::{
         fishing::{award_catch, Catch},
-        item::{ITEM_BOOK, ITEM_STONE},
+        item::{ITEM_ENCHANTED_BOOK, ITEM_STONE},
         survival::SurvivalState,
     };
     let r = ItemRegistry::new();
@@ -75,7 +75,7 @@ fn captura_gasta_uma_durabilidade_e_entrega_item_ou_drop() {
         *slot = Some(ItemStack::new(&r, ITEM_STONE, 64));
     }
     let overflow = award_catch(Catch::Treasure, &mut s, &r).unwrap();
-    assert_eq!(overflow.item, ITEM_BOOK);
+    assert_eq!((overflow.item, overflow.count), (ITEM_ENCHANTED_BOOK, 1));
     assert!(!overflow.enchants.is_empty());
     assert_eq!(s.inventory.slots[0].unwrap().durability, Some(62));
     s.inventory.selected = 1;

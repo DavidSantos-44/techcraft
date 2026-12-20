@@ -243,3 +243,53 @@ fn salmao_pescado_cozinha_e_reabre_no_inventario() {
     assert_eq!(player.inventory.count_item(ITEM_COOKED_SALMON), 0);
     println!("SALMON_CHAIN_OK seeds=200 catches={count} smoker_s=5 furnace_s=10");
 }
+
+#[test]
+fn livro_pescado_reabre_e_pode_ser_usado_na_bigorna() {
+    use jogo_voxel::{
+        enchant::{anvil_preview, Enchantment},
+        fishing::award_catch,
+        item::{ItemRegistry, ItemStack, ITEM_BOOK, ITEM_ENCHANTED_BOOK, ITEM_FISHING_ROD, ITEM_IRON_PICKAXE},
+        save::{game_from_bytes, game_to_bytes, PlayerSave},
+        survival::SurvivalState,
+    };
+
+    let world = pool(true);
+    let (seed, catch) = (0..200)
+        .find_map(|seed| {
+            let mut f = Fishing::new(seed);
+            land(&mut f, &world);
+            wait_bite(&mut f, &world);
+            match f.reel(CTX, |p| world_cell(&world, p)) {
+                Reel::Caught(catch @ Catch::Treasure) => {
+                    assert_eq!(f.reel(CTX, |p| world_cell(&world, p)), Reel::Idle);
+                    Some((seed, catch))
+                }
+                _ => None,
+            }
+        })
+        .expect("um dos 200 lances em água aberta deve trazer tesouro");
+
+    let items = ItemRegistry::new();
+    let mut player = SurvivalState::new();
+    player.inventory.slots[0] = Some(ItemStack::new(&items, ITEM_FISHING_ROD, 1));
+    assert!(award_catch(catch, &mut player, &items).is_none());
+    let saved = PlayerSave::new(CTX.actor, 0., 0., CTX.actor, player);
+    let bytes = game_to_bytes(&world, Some(&saved), &Default::default());
+    let reopened = game_from_bytes(&bytes).unwrap().player.unwrap().survival;
+    assert_eq!(reopened.inventory.count_item(ITEM_BOOK), 0);
+    assert_eq!(reopened.inventory.count_item(ITEM_ENCHANTED_BOOK), 1);
+    let book = reopened.inventory.slots.iter().flatten()
+        .find(|s| s.item == ITEM_ENCHANTED_BOOK).copied().unwrap();
+    assert_eq!(book.enchants.level(Enchantment::Unbreaking), 1);
+    assert_eq!(reopened.inventory.slots[0].unwrap().durability, Some(63));
+    assert_eq!(reopened.experience.total, 1);
+
+    let pickaxe = ItemStack::new(&items, ITEM_IRON_PICKAXE, 1);
+    let plan = anvil_preview(pickaxe, Some(book), "", &items)
+        .expect("a bigorna deve aceitar o livro pescado");
+    assert_eq!(plan.output.enchants.level(Enchantment::Unbreaking), 1);
+    assert_eq!(plan.output.durability, pickaxe.durability);
+    assert_eq!(plan.right_consumed, 1);
+    println!("FISH_TREASURE_BOOK_OK seed={seed} enchanted_books=1 anvil_books=1");
+}

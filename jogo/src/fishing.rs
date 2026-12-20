@@ -325,7 +325,7 @@ pub fn award_catch(
     state: &mut crate::survival::SurvivalState,
     items: &crate::item::ItemRegistry,
 ) -> Option<crate::item::ItemStack> {
-    use crate::item::{ItemStack, ITEM_BOOK, ITEM_COD, ITEM_FISHING_ROD, ITEM_LEATHER, ITEM_SALMON};
+    use crate::item::{ItemStack, ITEM_COD, ITEM_ENCHANTED_BOOK, ITEM_FISHING_ROD, ITEM_LEATHER, ITEM_SALMON};
     let slot = state.inventory.slots.get_mut(state.inventory.selected)?;
     if !slot.is_some_and(|s| s.item == ITEM_FISHING_ROD) {
         return None;
@@ -336,7 +336,7 @@ pub fn award_catch(
         Catch::Fish => ITEM_COD,
         Catch::Salmon => ITEM_SALMON,
         Catch::Junk => ITEM_LEATHER,
-        Catch::Treasure => ITEM_BOOK,
+        Catch::Treasure => ITEM_ENCHANTED_BOOK,
     };
     let mut reward = ItemStack::new(items, id, 1);
     if catch == Catch::Treasure {
