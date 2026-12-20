@@ -99,6 +99,14 @@ impl FluidSystem {
         self.queue.len()
     }
 
+    /// Só para provas de fluidos num mapa fechado: uma fila de
+    /// atualizações vazia não encerra a varredura do interior do save.
+    #[cfg(feature = "qa-spring-probe")]
+    #[doc(hidden)]
+    pub fn spring_probe_quiescent(&self) -> bool {
+        self.queue.is_empty() && self.reopened_interior.is_empty()
+    }
+
     /// Backlog do relight em unidades chunk-fase (2 por chunk:
     /// rascunho + final), incluindo o grupo em andamento. É o
     /// número que diz se a luz está atrasando: com o orçamento por frame ele

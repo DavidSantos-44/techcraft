@@ -101,26 +101,48 @@ fn apply_regions(seed: u64, cache: &mut HashMap<ChunkPos, Arc<Chunk>>, plans: &[
     Ok(count)
 }
 
-fn probe_seams(seed:u64, cache:&HashMap<ChunkPos,Arc<Chunk>>, inverse:bool)->(World,usize) {
-    let mut assembled:Vec<_>=cache.values().cloned().collect();
-    assembled.sort_unstable_by_key(|c|(c.pos.z,c.pos.x));
-    if inverse { assembled.reverse(); }
-    let w=World::spring_probe_from_chunks(seed,copy_in_order(&assembled,0));
-    wait_for_seams(w, assembled.iter().map(|c|c.pos))
+/// Os chunks que seriam gravados têm as mesmas máscaras de retomada
+/// que o leitor DVXL criaria. Usar clone aqui deixava o interior de um
+/// chunk recém-editado sem aviso na prova de seleção.
+fn reopened_chunk(c: &Chunk) -> Chunk {
+    if !c.edited { return c.clone(); }
+    Chunk::from_blocks(c.pos, c.blocks().to_vec()).expect("volume de chunk válido")
 }
 
-fn wait_for_seams(mut w:World, order:impl IntoIterator<Item=ChunkPos>)->(World,usize) {
+#[derive(Debug)]
+struct SeamRun { changes: usize, ticks: usize, settled: bool }
+
+fn probe_seams(seed:u64, cache:&HashMap<ChunkPos,Arc<Chunk>>, inverse:bool)->(World,SeamRun) {
+    let mut assembled:Vec<_>=cache.values().collect();
+    assembled.sort_unstable_by_key(|c|(c.pos.z,c.pos.x));
+    if inverse { assembled.reverse(); }
+    let w=World::spring_probe_from_chunks(seed, assembled.iter().map(|c|reopened_chunk(c)).collect());
+    wait_for_seams(w, assembled.iter().map(|c|c.pos), STEPS, true)
+}
+
+fn wait_for_seams(mut w:World, order:impl IntoIterator<Item=ChunkPos>, limit:usize, early:bool)
+    -> (World,SeamRun)
+{
     let mut fluid=FluidSystem::new();
     for pos in order {
         fluid.notify_primed_chunk_border(&w,pos);
         fluid.notify_reopened_chunk_interior(&w,pos);
     }
-    let changes=(0..STEPS).map(|_|fluid.tick(&mut w,0.05).len()).sum();
-    (w,changes)
+    let mut changes=0;
+    let mut ticks=0;
+    while ticks<limit && (!early || !fluid.spring_probe_quiescent()) {
+        changes+=fluid.tick(&mut w,0.05).len();
+        ticks+=1;
+    }
+    (w,SeamRun {changes,ticks,settled:fluid.spring_probe_quiescent()})
 }
 
 #[derive(Debug, PartialEq, Eq)]
-enum SeamError { Plan(RegionError), BorderDrift { base:usize, trial:usize } }
+enum SeamError {
+    Plan(RegionError),
+    BudgetExhausted(usize),
+    BorderDrift { base:usize, trial:usize },
+}
 
 fn stage_regions(seed:u64, base:&HashMap<ChunkPos,Arc<Chunk>>, plans:&[&RegionPlan])
     -> Result<HashMap<ChunkPos,Arc<Chunk>>,SeamError>
@@ -131,9 +153,10 @@ fn stage_regions(seed:u64, base:&HashMap<ChunkPos,Arc<Chunk>>, plans:&[&RegionPl
     apply_regions(seed,&mut candidate,plans).map_err(SeamError::Plan)?;
     for reverse in [false,true] {
         let (world,trial)=probe_seams(seed,&candidate,reverse);
-        if trial!=0 || candidate.iter().any(|(p,c)|world.chunk(*p).unwrap().blocks()!=c.blocks()) {
+        if !trial.settled { return Err(SeamError::BudgetExhausted(trial.ticks)); }
+        if trial.changes!=0 || candidate.iter().any(|(p,c)|world.chunk(*p).unwrap().blocks()!=c.blocks()) {
             let (_,base)=probe_seams(seed,base,reverse);
-            return Err(SeamError::BorderDrift {base,trial});
+            return Err(SeamError::BorderDrift {base:base.changes,trial:trial.changes});
         }
     }
     Ok(candidate)
@@ -155,8 +178,9 @@ fn verify_serialized(seed:u64, cache:&HashMap<ChunkPos,Arc<Chunk>>) -> usize {
         let regenerate=ordered.iter().filter(|c|!reopened.contains_chunk(c.pos))
             .map(|c|c.as_ref().clone()).collect();
         reopened.insert_chunks_batch(regenerate);
-        let (reopened, movements)=wait_for_seams(reopened,ordered.iter().map(|c|c.pos));
-        assert_eq!(movements,0,"mudança ao reabrir: seed={seed} ordem_inversa={reversed}");
+        let (reopened, movements)=wait_for_seams(reopened,ordered.iter().map(|c|c.pos), STEPS, true);
+        assert!(movements.settled && movements.changes==0,
+            "mudança ou trabalho pendente ao reabrir: seed={seed} ordem_inversa={reversed} {movements:?}");
         assert!(cache.iter().all(|(p,c)|reopened.chunk(*p).unwrap().blocks()==c.blocks()));
     }
     bytes.len()
@@ -192,8 +216,8 @@ pub(super) fn make_scene(root:&Path) -> Result<(),Box<dyn std::error::Error>> {
     let mut order=reopen.chunk_positions();
     order.sort_unstable_by_key(|p|(p.z,p.x));
     order.reverse();
-    let (reopen,moves)=wait_for_seams(reopen,order);
-    if moves!=0 || before.iter().any(|(p,n)|
+    let (reopen,moves)=wait_for_seams(reopen,order,STEPS,true);
+    if !moves.settled || moves.changes!=0 || before.iter().any(|(p,n)|
         reopen.chunk(*p).unwrap().blocks().iter().filter(|&&id|is_water(id)).count()!=*n)
         || !plan.spring.proof.writes.iter().all(|&(x,y,z,_,expected)|
             reopen.get_block(IVec3::new(x,y,z))==expected) {
@@ -207,6 +231,42 @@ pub(super) fn make_scene(root:&Path) -> Result<(),Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn interior_de_save_nao_parece_estavel_antes_de_ser_varrido() {
+        use jogo_voxel::{block::WATER_FLOWING, save::{world_from_bytes,world_to_bytes}};
+        let pos=ChunkPos::new(0,0);
+        let flow=IVec3::new(13,47,13); // última faixa vertical da seção do chunk
+        let mut old=World::new(18);
+        old.set_block_quiet(flow,WATER_FLOWING);
+        let snapshot=old.chunk(pos).unwrap();
+        assert!(snapshot.edited);
+        let cache=HashMap::from([(pos,Arc::new(snapshot.clone()))]);
+
+        // Caminho anterior: chunks gerados/editados em memória não
+        // chegaram pelo leitor, portanto a região parecia estável.
+        let raw=World::spring_probe_from_chunks(18,vec![snapshot.clone()]);
+        let (raw,scan)=wait_for_seams(raw,[pos],STEPS,true);
+        assert!(scan.settled && scan.ticks==0 && scan.changes==0);
+        assert_eq!(raw.get_block(flow),WATER_FLOWING);
+
+        let restored=world_from_bytes(&world_to_bytes(&old)).unwrap();
+        let (partial,initial)=wait_for_seams(world_from_bytes(&world_to_bytes(&old)).unwrap(),[pos],1,true);
+        assert!(!initial.settled && initial.changes==0);
+        assert_eq!(partial.get_block(flow),WATER_FLOWING);
+        let (reference,fixed)=wait_for_seams(restored,[pos],STEPS,false);
+        let (actual,probe)=probe_seams(18,&cache,false);
+        assert!(fixed.settled && probe.settled && probe.ticks>1 && probe.ticks<STEPS);
+        assert!(probe.changes>0);
+        assert_eq!(actual.get_block(flow),AIR);
+        assert_eq!(probe.changes,fixed.changes);
+        assert!(actual.chunk(pos).unwrap().blocks()==reference.chunk(pos).unwrap().blocks());
+        assert!(matches!(stage_regions(18,&cache,&[]),
+            Err(SeamError::BorderDrift { trial, .. }) if trial==probe.changes));
+        assert_eq!(cache[&pos].get(flow.x,flow.y,flow.z),WATER_FLOWING);
+        println!("SPRING_REGION_DRAIN_OK old_changes=0 true_changes={} work_ticks={} fixed_ticks={}",
+            probe.changes,probe.ticks,fixed.ticks);
+    }
 
     #[test]
     fn mapa_em_regioes_fecha_a_costura_e_rejeita_lote_velho_sem_tocar_nada() {

@@ -1,7 +1,7 @@
 name: "TechCraft: abertura da nascente regional no jogo"
 on:
   push:
-    branches: ['dot/qa-nascente-regiao-app']
+    branches: ['dot/qa-nascente-regiao-app', 'dot/qa-nascente-reabertura-interna']
 permissions:
   contents: read
 jobs:
@@ -27,6 +27,17 @@ jobs:
           workspaces: jogo
           shared-key: techcraft-windows
           save-if: 'false'
+      - name: Conferir retomada do interior e regiões estáveis
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features qa-spring-probe --example dot_sonda_nascente_subterranea -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          $interior = $out -cmatch '^SPRING_REGION_DRAIN_OK old_changes=0 true_changes=[1-9][0-9]* work_ticks=[1-9][0-9]* fixed_ticks=1200$'
+          $batch = $out -cmatch '^SPRING_REGION_BATCH_OK pairs=3 regions=9 safe=9 '
+          if ($status -ne 0 -or -not ($interior -and $batch)) {
+            throw 'A retomada do interior ou o lote regional não foi comprovado.'
+          }
       - name: Preparar a região a partir da seed em uma pasta nova
         shell: pwsh
         run: |
