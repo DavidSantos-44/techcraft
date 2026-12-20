@@ -304,8 +304,8 @@ fn center(p: IVec3) -> Vec3 {
     Vec3::new(p.x as f32 + 0.5,p.y as f32 + 0.5,p.z as f32 + 0.5)
 }
 
-fn spring_view(w:&World, mouth:Mouth, observed:&Observation) -> Option<View> {
-    let falls:Vec<_>=observed.wet.iter().filter_map(|&(x,y,z,_)| {
+fn spring_view(w:&World, mouth:Mouth, wet:&[(i32,i32,i32,u16)]) -> Option<View> {
+    let falls:Vec<_>=wet.iter().filter_map(|&(x,y,z,_)| {
         let p=IVec3::new(x,y,z);
         (water_flow_direction(w,p).y < -1e-6).then(||center(p))
     }).collect();
@@ -341,6 +341,47 @@ fn water_slice(w:&World, mouth:Mouth) -> Vec<BlockId> {
     ).collect()
 }
 
+fn persist_scene(root:&Path, mut world:World, chunks:Vec<Chunk>, site:Mouth, view:View, wet:usize)
+    -> Result<(),Box<dyn std::error::Error>>
+{
+    let seed=world.seed;
+    // Uma luz de QA no piso seco, sem cavar, fechar ou adicionar água.
+    world.set_block_quiet(view.floor,GLOWSTONE);
+    world.relight_area(ChunkPos::from_world(view.floor.x,view.floor.z));
+    let before=water_slice(&world,site);
+    let original_light=world.get_light(view.floor).1;
+    assert!(original_light>0);
+    std::fs::create_dir(root)?;
+    let entry=create_world_entry(&root.join("mundos"),"QA Nascente Subterranea",seed,GameMode::Creative.name())?;
+    let mut survival=SurvivalState::new();
+    survival.mode=GameMode::Creative;
+    let player=PlayerSave::new(view.feet,view.yaw,view.pitch,view.feet,survival);
+    save_game(&world,&player,&HashMap::new(),&entry.save_path)?;
+    let saved=load_game(&entry.save_path)?;
+    assert_eq!(saved.player,Some(player));
+    let mut reopened=saved.world;
+    let edited=reopened.chunk_count();
+    assert!((1..=9).contains(&edited));
+    for chunk in chunks {
+        if !reopened.contains_chunk(chunk.pos) { reopened.insert_generated_chunk(chunk); }
+    }
+    assert!(before==water_slice(&reopened,site),"a janela mudou ao carregar");
+    let opened=reopened.chunk_positions();
+    let mut fluids=FluidSystem::new();
+    for pos in opened {
+        fluids.notify_primed_chunk_border(&reopened,pos);
+        fluids.notify_reopened_chunk_interior(&reopened,pos);
+    }
+    for _ in 0..STEPS { fluids.tick(&mut reopened,0.05); }
+    assert!(before==water_slice(&reopened,site),"reabrir não pode expandir ou parar a nascente");
+    assert_eq!(reopened.get_light(view.floor).1,original_light);
+    let eye=Player::new(view.feet).eye();
+    assert!(raycast_solid(&reopened,eye,(view.target-eye).normalized(),(view.target-eye).length()).is_none());
+    println!("SPRING_SCENE_OK seed={seed} camera={:?} source={:?} visible={} wet={} chunks={edited} ticks={STEPS}",
+        view.feet,site.origin,view.clear,wet);
+    Ok(())
+}
+
 fn make_scene(root:&Path) -> Result<(),Box<dyn std::error::Error>> {
     if root.exists() { return Err("a bancada precisa de uma pasta nova".into()); }
     for (seed,c,p) in [
@@ -350,43 +391,34 @@ fn make_scene(root:&Path) -> Result<(),Box<dyn std::error::Error>> {
         let chunks=chunks_at(seed,c);
         let initial=loaded(seed,&chunks,0);
         let site=volumes(&initial,seed,c).into_iter().find(|candidate|candidate.origin==p).unwrap();
-        let (mut world,observed,_)=settle(seed,&chunks,&initial,site,0,false);
+        let (world,observed,_)=settle(seed,&chunks,&initial,site,0,false);
         if observed.spilled || observed.falling<2 || observed.wet.len()>WET_BUDGET { continue; }
-        let Some(view)=spring_view(&world,site,&observed) else { continue; };
-        // Uma luz de QA no piso seco, sem cavar, fechar ou adicionar água.
-        world.set_block_quiet(view.floor,GLOWSTONE);
-        world.relight_area(ChunkPos::from_world(view.floor.x,view.floor.z));
-        let before=water_slice(&world,site);
-        std::fs::create_dir(root)?;
-        let entry=create_world_entry(&root.join("mundos"),"QA Nascente Subterranea",seed,GameMode::Creative.name())?;
-        let mut survival=SurvivalState::new();
-        survival.mode=GameMode::Creative;
-        let player=PlayerSave::new(view.feet,view.yaw,view.pitch,view.feet,survival);
-        save_game(&world,&player,&HashMap::new(),&entry.save_path)?;
-        let saved=load_game(&entry.save_path)?;
-        assert_eq!(saved.player,Some(player));
-        let mut reopened=saved.world;
-        let edited=reopened.chunk_count();
-        assert!((1..=9).contains(&edited));
-        for chunk in chunks {
-            if !reopened.contains_chunk(chunk.pos) { reopened.insert_generated_chunk(chunk); }
-        }
-        assert_eq!(before,water_slice(&reopened,site));
-        let opened=reopened.chunk_positions();
-        let mut fluids=FluidSystem::new();
-        for pos in opened {
-            fluids.notify_primed_chunk_border(&reopened,pos);
-            fluids.notify_reopened_chunk_interior(&reopened,pos);
-        }
-        for _ in 0..STEPS { fluids.tick(&mut reopened,0.05); }
-        assert_eq!(before,water_slice(&reopened,site),"reabrir não pode expandir ou parar a nascente");
-        let eye=Player::new(view.feet).eye();
-        assert!(raycast_solid(&reopened,eye,(view.target-eye).normalized(),(view.target-eye).length()).is_none());
-        println!("SPRING_SCENE_OK seed={seed} camera={:?} source={:?} visible={} wet={} chunks={edited} ticks={STEPS}",
-            view.feet,p,view.clear,observed.wet.len());
-        return Ok(());
+        let Some(view)=spring_view(&world,site,&observed.wet) else { continue; };
+        return persist_scene(root,world,chunks,site,view,observed.wet.len());
     }
     Err("nenhuma câmera seca vê a queda natural da bancada".into())
+}
+
+fn make_scene_staged(root:&Path) -> Result<(),Box<dyn std::error::Error>> {
+    if root.exists() { return Err("a bancada precisa de uma pasta nova".into()); }
+    let seed=7;
+    let owner=ChunkPos::new(10,4);
+    let original:Vec<_>=chunks_at(seed,owner).into_iter().map(Arc::new).collect();
+    let mut cache=original.iter().map(|c|(c.pos,Arc::clone(c))).collect();
+    let plan=plan_on_worker(seed,owner,original.clone()).map_err(|e|format!("{e:?}"))?
+        .ok_or("nenhuma nascente contida no halo de prova")?;
+    let changed=plan.apply(seed,&mut cache).map_err(|e|format!("{e:?}"))?;
+    let after:Vec<_>=original.iter().map(|c|Arc::clone(&cache[&c.pos])).collect();
+    // A inserção em lote recalcula toda a iluminação antes da câmera;
+    // não publicamos os arrays de luz que vieram da prova do solver.
+    let world=loaded(seed,&after,0);
+    let site=plan.proof.site;
+    let wet:Vec<_>=plan.proof.writes.iter().filter_map(|&(x,y,z,before,id)|
+        (before==AIR).then_some((x,y,z,id.0))).collect();
+    let view=spring_view(&world,site,&wet).ok_or("nenhuma câmera seca vê a queda preparada")?;
+    persist_scene(root,world,original.iter().map(|c|c.as_ref().clone()).collect(),site,view,wet.len())?;
+    println!("SPRING_STAGED_SCENE_OK seed={seed} changed={changed} wet={}",wet.len());
+    Ok(())
 }
 
 fn main() -> Result<(),Box<dyn std::error::Error>> {
@@ -416,10 +448,13 @@ fn main() -> Result<(),Box<dyn std::error::Error>> {
             }
             return Ok(());
         }
-        if command!="--world" { return Err("use --world <pasta nova>, --worker, --apply-qa ou nenhum argumento".into()); }
+        if command!="--world" && command!="--world-staged" {
+            return Err("use --world <pasta nova>, --world-staged <pasta nova>, --worker, --apply-qa ou nenhum argumento".into());
+        }
         let path=args.next().ok_or("informe a pasta nova")?;
         if args.next().is_some() { return Err("argumentos a mais".into()); }
-        return make_scene(Path::new(&path));
+        return if command=="--world-staged" {make_scene_staged(Path::new(&path))}
+            else {make_scene(Path::new(&path))};
     }
     for seed in [0,5,7] {
         match scan(seed) {
@@ -440,6 +475,24 @@ mod tests {
         make_scene(&out).unwrap();
         assert!(make_scene(&out).is_err());
         std::fs::remove_dir_all(out).unwrap();
+    }
+
+
+    #[test]
+    fn bancada_preparada_e_direta_preservam_o_mesmo_save() {
+        let root=std::env::temp_dir().join(format!("techcraft-staged-vs-direta-{}",std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let direct=root.join("direta");
+        let staged=root.join("preparada");
+        make_scene(&direct).unwrap();
+        make_scene_staged(&staged).unwrap();
+        assert!(make_scene_staged(&staged).is_err());
+        let relative=Path::new("mundos/qa-nascente-subterranea/mundo.dvxl");
+        let a=std::fs::read(direct.join(relative)).unwrap();
+        let b=std::fs::read(staged.join(relative)).unwrap();
+        assert!(a==b,"save preparado com tamanho {} difere do direto de {} bytes",b.len(),a.len());
+        println!("SPRING_STAGED_EQ_OK save_bytes={}",b.len());
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
