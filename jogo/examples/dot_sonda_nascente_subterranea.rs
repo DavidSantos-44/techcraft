@@ -220,8 +220,40 @@ fn halo_block(chunks:&[impl Borrow<Chunk>],owner:ChunkPos,p:IVec3)->Option<Block
     Some(chunk.get(p.x.rem_euclid(CHUNK_SIZE),p.y,p.z.rem_euclid(CHUNK_SIZE)))
 }
 
+#[cfg(any(test, not(feature = "qa-spring-probe")))]
 fn halo_mouths(chunks:&[impl Borrow<Chunk>],seed:u64,owner:ChunkPos)->Vec<Mouth> {
     volumes_from(|p|halo_block(chunks,owner,p),seed,owner,0)
+}
+
+// A maior parte das colunas não tem boca de caverna nesse intervalo.
+// A altitude do terreno só é necessária depois da primeira boca, e
+// continua impondo a mesma distância da superfície às demais da coluna.
+#[cfg(feature = "qa-spring-probe")]
+fn halo_mouths_geometry_first(chunks:&[impl Borrow<Chunk>],seed:u64,owner:ChunkPos)
+    ->(Vec<Mouth>,usize)
+{
+    let (ox,oz)=owner.origin();
+    let get=|p|halo_block(chunks,owner,p);
+    let mut sites=Vec::new();
+    let mut heights=0;
+    for z in oz..oz+CHUNK_SIZE {
+        for x in ox..ox+CHUNK_SIZE {
+            let mut ceiling=None;
+            for y in 17..60 {
+                if ceiling.is_some_and(|max| y>=max) { break; }
+                if let Some(site)=candidate(get,IVec3::new(x,y,z)) {
+                    let max=*ceiling.get_or_insert_with(||{
+                        heights+=1;
+                        (terrain_height(seed,x,z)-12).min(60)
+                    });
+                    if y>=max { break; }
+                    sites.push(site);
+                }
+            }
+        }
+    }
+    sites.sort_by_key(|m|(-m.clear_drop,m.origin.y,m.origin.x,m.origin.z));
+    (sites,heights)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -263,7 +295,10 @@ fn plan_on_worker(seed: u64, owner: ChunkPos, mut chunks: Vec<Arc<Chunk>>)
 {
     sort_validated_halo(owner,&mut chunks)?;
     std::thread::spawn(move || {
+        #[cfg(not(feature = "qa-spring-probe"))]
         let owned=halo_mouths(&chunks,seed,owner);
+        #[cfg(feature = "qa-spring-probe")]
+        let owned=halo_mouths_geometry_first(&chunks,seed,owner).0;
         if owned.is_empty() { return None; }
         for (index,site) in owned.into_iter().take(MAX_PROBES_PER_JOB).enumerate() {
             let Ok((proof,result))=evaluate_worker_site(seed,owner,&chunks,site,index+1) else { continue; };
@@ -841,6 +876,45 @@ mod tests {
 mod probe_ab {
     use super::*;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn geometria_antes_da_altura_preserva_a_lista_ordenada() {
+        let windows = [
+            (0, ChunkPos::new(10, 3)), (5, ChunkPos::new(15, 4)),
+            (7, ChunkPos::new(10, 4)), (23, ChunkPos::new(0, 7)),
+            (7, ChunkPos::new(-5, -8)), (23, ChunkPos::new(-20, 13)),
+            (20261220, ChunkPos::new(47, 213)), (1, ChunkPos::new(0, 0)),
+        ];
+        let mut first = Vec::new();
+        let mut second = Vec::new();
+        let mut evaluated = 0;
+        let mut mouths = 0;
+        for (i,(seed, owner)) in windows.into_iter().enumerate() {
+            let chunks=chunks_at(seed,owner);
+            let mut old=|| {
+                let start=Instant::now();
+                let value=halo_mouths(&chunks,seed,owner);
+                first.push(start.elapsed());
+                value
+            };
+            let mut new=|| {
+                let start=Instant::now();
+                let value=halo_mouths_geometry_first(&chunks,seed,owner);
+                second.push(start.elapsed());
+                value
+            };
+            let (old,(new,calls))=if i%2==0 {(old(),new())} else {let n=new();(old(),n)};
+            assert_eq!(old,new,"seed {seed}, chunk {owner:?}");
+            assert!(calls<=256);
+            evaluated+=calls;
+            mouths+=old.len();
+        }
+        assert!(mouths>=16 && evaluated<8*128, "a amostra não exercita a redução");
+        first.sort_unstable();
+        second.sort_unstable();
+        println!("SPRING_PROBE_SCAN_OK windows=8 mouths={mouths} heights_before=2048 heights_after={evaluated} standard_p50_us={} probe_p50_us={}",
+            first[4].as_micros(), second[4].as_micros());
+    }
 
     #[test]
     fn prova_sem_luz_reproduz_blocos_fila_e_rejeicoes() {

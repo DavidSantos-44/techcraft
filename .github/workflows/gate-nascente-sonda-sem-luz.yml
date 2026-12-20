@@ -1,7 +1,7 @@
 name: "TechCraft: custo da sonda de nascente"
 on:
   push:
-    branches: ['dot/nascente-sonda-sem-luz']
+    branches: ['dot/nascente-sonda-sem-luz', 'dot/nascente-geometria-primeiro']
 permissions:
   contents: read
 jobs:
