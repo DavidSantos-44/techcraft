@@ -10224,13 +10224,18 @@ impl App {
         Some(eye + right * (tip.x * ratio) + up * (tip.y * ratio) - forward * tip.z)
     }
 
+    #[cfg(any(test, not(feature = "qa-entity-cull")))]
     fn take_entity_frame(&mut self, time: f32) -> Vec<GpuVertex> {
+        self.take_entity_frame_with_view(time, None)
+    }
+
+    fn take_entity_frame_with_view(&mut self, time: f32, view: Option<&Frustum>) -> Vec<GpuVertex> {
         let scratch = std::mem::take(&mut self.entity_scratch);
         if self.in_title_background() {
             // A vista do menu não usa entidades do mundo que ficou para trás.
             Vec::new()
         } else {
-            self.entity_vertices(time, scratch)
+            self.entity_vertices_with_view(time, scratch, view)
         }
     }
 
@@ -10245,7 +10250,13 @@ impl App {
         self.entity_scratch = vertices;
     }
 
-    fn entity_vertices(&self, time: f32, mut out: Vec<GpuVertex>) -> Vec<GpuVertex> {
+    #[cfg(test)]
+    fn entity_vertices(&self, time: f32, out: Vec<GpuVertex>) -> Vec<GpuVertex> {
+        self.entity_vertices_with_view(time, out, None)
+    }
+
+    fn entity_vertices_with_view(&self, time: f32, mut out: Vec<GpuVertex>, view: Option<&Frustum>) -> Vec<GpuVertex> {
+        let mut skipped_max = 0usize;
         let bobber = self.fishing.visual_bobber(self.fish_acc / crate::fishing::TICK_SECS);
         let extra = if bobber.is_some() { 72 + FISHING_LINE_SEGMENTS * 12 } else { 0 };
         let phantom_size=if self.phantom_qa.is_some() {phantom_draw::VERTICES} else {0};
@@ -10302,6 +10313,17 @@ impl App {
         let drop_layer_limit = self.gfx.as_ref().map_or(u32::MAX, |gfx| gfx.drop_layer_limit);
         for drop in &self.drops {
             let def = self.items.get(drop.stack.item);
+            if let Some(view) = view {
+                // Modelos de bloco do jogador podem exceder a caixa.
+                // Itens sem bloco usam sprite plano (12 vértices) ou
+                // cubo de erro (36). O shulker é modelo próprio.
+                let bounded = drop.stack.item != crate::item::ITEM_SHULKER_BOX
+                    && def.is_some_and(|item| item.places.is_none());
+                if bounded && outside_entity_sides(view, drop.pos, 0.50) {
+                    skipped_max += 36;
+                    continue;
+                }
+            }
             let seed = (drop.pos.x * 73856093.0) as i64 as u64
                 ^ (drop.pos.z * 19349663.0) as i64 as u64;
             let (bob, angle) = drop_pose(drop.age, seed);
@@ -10310,6 +10332,10 @@ impl App {
                 center, angle, self.light_at(drop.pos), drop_layer_limit);
         }
         for orb in &self.orbs {
+            if view.is_some_and(|view| outside_entity_sides(view, orb.pos, 0.26)) {
+                skipped_max += 36;
+                continue;
+            }
             let bob = (time * 3.0 + orb.age * 2.0).sin() * 0.06;
             let center = orb.pos + Vec3::new(0.0, bob, 0.0);
             push_box(
@@ -10776,6 +10802,11 @@ impl App {
                 );
             }
         }
+        // A lista original pode ter sido truncada no upload. Não antecipe
+        // itens posteriores: refaça o quadro pelo caminho velho nesse caso.
+        if skipped_max != 0 && out.len().saturating_add(skipped_max) > ENTITY_CAPACITY {
+            return self.entity_vertices_with_view(time, out, None);
+        }
         out
     }
 
@@ -10994,6 +11025,17 @@ fn push_dropped_item(
     light: [f32; 2],
 ) {
     push_dropped_item_bounded(out, item, blocks, models, center, yaw, light, u32::MAX);
+}
+
+#[inline]
+fn outside_entity_sides(view: &Frustum, pos: Vec3, half: f32) -> bool {
+    // Mantém margem para animação e normalização dos planos. Para
+    // coordenadas extremas, não depende de cancelamento de floats.
+    if ![pos.x, pos.y, pos.z].into_iter().all(|v| v.abs() <= 65_536.0) {
+        return false;
+    }
+    let h = Vec3::new(half, half, half);
+    !view.intersects_sides(Aabb { min: pos - h, max: pos + h })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -12684,6 +12726,17 @@ impl ApplicationHandler for App {
                     // antes de qualquer partícula deste frame.
                     self.amb_drenar_mudancas();
                     let t_entities = Instant::now();
+                    #[cfg(feature = "qa-entity-cull")]
+                    let entities = {
+                        // Não prepara planos em cenas pequenas. Usa o MVP
+                        // que realmente vai ao shader para esta câmera e FOV.
+                        // Limite da margem do cubo: amplitude 0.085 * 2.5.
+                        let view = (self.drops.len() + self.orbs.len() >= 32
+                            && uniforms.anim_params[0] <= 2.5)
+                            .then(|| Frustum::from_view_proj(uniforms.mvp));
+                        self.take_entity_frame_with_view(time, view.as_ref())
+                    };
+                    #[cfg(not(feature = "qa-entity-cull"))]
                     let entities = self.take_entity_frame(time);
                     let t_scene_after = Instant::now();
                     // Céu de verdade (gradiente/sol/lua/estrelas/nuvens)
@@ -17206,6 +17259,8 @@ mod fishing_use_tests;
 
 #[cfg(test)]
 mod entity_scratch_test;
+#[cfg(all(test, feature = "qa-entity-cull"))]
+mod entity_view_test;
 
 #[cfg(test)]
 mod rain_cpu_compare;

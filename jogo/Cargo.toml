@@ -18,6 +18,8 @@ path = "src/main.rs"
 default = []
 # Atalho somente no executavel da previa do navio, nunca no jogo normal.
 qa-end-native = []
+# Ensaio A/B sem alterar o executável padrão.
+qa-entity-cull = []
 # Ensaio: opt-in para mundo novo normal; não liga debug/F7.
 experimental-end-new-world = []
 # Janela + GPU. O núcleo (mundo, física, meshing, save) não depende disto,
