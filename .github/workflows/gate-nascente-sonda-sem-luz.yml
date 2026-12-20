@@ -1,0 +1,38 @@
+name: "TechCraft: custo da sonda de nascente"
+on:
+  push:
+    branches: ['dot/nascente-sonda-sem-luz']
+permissions:
+  contents: read
+jobs:
+  sonda:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+      TECHCRAFT_UPDATE_URL: 'off'
+    defaults:
+      run:
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Comparar a sonda, vetos e estados de fluido
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features qa-spring-probe --example dot_sonda_nascente_subterranea prova_sem_luz_reproduz_blocos_fila_e_rejeicoes -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^SPRING_PROBE_AB_OK cases=')) { throw 'A comparação A/B não passou.' }
+      - name: Conferir a aplicação descartável e reabertura
+        run: cargo +stable test --locked --features qa-spring-probe --example dot_sonda_nascente_subterranea
+      - name: Manter o jogo normal sem a bancada
+        run: cargo +stable check --locked --no-default-features --lib

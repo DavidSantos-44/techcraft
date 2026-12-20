@@ -96,14 +96,18 @@ fn candidate(get:impl Fn(IVec3)->Option<BlockId> + Copy,p:IVec3)->Option<Mouth> 
 
 fn loaded(seed: u64, chunks: &[impl Borrow<Chunk>], order: usize) -> World {
     let mut w = World::new(seed);
+    w.insert_chunks_batch(copy_in_order(chunks, order));
+    w
+}
+
+fn copy_in_order(chunks: &[impl Borrow<Chunk>], order: usize) -> Vec<Chunk> {
     let mut copy:Vec<Chunk>=chunks.iter().map(|c|c.borrow().clone()).collect();
     match order {
         0 => (),
         1 => copy.reverse(),
         _ => copy.rotate_left(9),
     }
-    w.insert_chunks_batch(copy);
-    w
+    copy
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -131,8 +135,13 @@ fn settle_from(seed:u64,chunks:&[impl Borrow<Chunk>],original:impl Fn(IVec3)->Op
 fn settle_sites(seed:u64,chunks:&[impl Borrow<Chunk>],original:impl Fn(IVec3)->Option<BlockId>,
     sites:&[Mouth],order:usize,stop_when_idle:bool)->(World,Observation,usize)
 {
+    settle_sites_in_world(loaded(seed,chunks,order),chunks,original,sites,order,stop_when_idle)
+}
+
+fn settle_sites_in_world(mut w:World,chunks:&[impl Borrow<Chunk>],original:impl Fn(IVec3)->Option<BlockId>,
+    sites:&[Mouth],order:usize,stop_when_idle:bool)->(World,Observation,usize)
+{
     let top=sites.iter().map(|site|site.origin.y).max().expect("sem fonte");
-    let mut w=loaded(seed,chunks,order);
     let mut fluid=FluidSystem::new();
     let mut order_of_notices: Vec<_> = chunks.iter().map(|c| c.borrow().pos).collect();
     if order == 1 { order_of_notices.reverse(); }
@@ -257,7 +266,7 @@ fn plan_on_worker(seed: u64, owner: ChunkPos, mut chunks: Vec<Arc<Chunk>>)
         let owned=halo_mouths(&chunks,seed,owner);
         if owned.is_empty() { return None; }
         for (index,site) in owned.into_iter().take(MAX_PROBES_PER_JOB).enumerate() {
-            let Ok((proof,result))=evaluate_site(seed,owner,&chunks,site,0,index+1) else { continue; };
+            let Ok((proof,result))=evaluate_worker_site(seed,owner,&chunks,site,index+1) else { continue; };
             return Some(pack_plan(seed,chunks,proof,&result));
         }
         None
@@ -290,6 +299,25 @@ fn pack_plan(seed:u64,base:Vec<Arc<Chunk>>,proof:SpringProof,result:&World)->Spr
 #[derive(Debug, PartialEq, Eq)]
 enum SiteVeto { Spread, Pending, NoFall, WetBudget, OutsideMargin, UnexpectedWrite }
 
+fn evaluate_worker_site(seed:u64,owner:ChunkPos,chunks:&[Arc<Chunk>],site:Mouth,checked:usize)
+    -> Result<(SpringProof,World),SiteVeto>
+{
+    #[cfg(not(feature = "qa-spring-probe"))]
+    { evaluate_site(seed,owner,chunks,site,0,checked) }
+    #[cfg(feature = "qa-spring-probe")]
+    { evaluate_worker_order(seed,owner,chunks,site,0,checked) }
+}
+
+#[cfg(feature = "qa-spring-probe")]
+fn evaluate_worker_order(seed:u64,owner:ChunkPos,chunks:&[Arc<Chunk>],site:Mouth,order:usize,checked:usize)
+    -> Result<(SpringProof,World),SiteVeto>
+{
+    let read=|p|halo_block(chunks,owner,p);
+    let w=World::spring_probe_from_chunks(seed, copy_in_order(chunks,order));
+    let (result,obs,ticks)=settle_sites_in_world(w,chunks,read,std::slice::from_ref(&site),order,true);
+    finish_proof(seed,owner,chunks,std::slice::from_ref(&site),checked,result,obs,ticks)
+}
+
 fn evaluate_site(seed:u64,owner:ChunkPos,chunks:&[Arc<Chunk>],site:Mouth,order:usize,checked:usize)
     -> Result<(SpringProof,World),SiteVeto>
 {
@@ -301,6 +329,14 @@ fn evaluate_group(seed:u64,owner:ChunkPos,chunks:&[Arc<Chunk>],sites:&[Mouth],or
 {
     let original=|p|halo_block(chunks,owner,p);
     let (result,obs,ticks)=settle_sites(seed,chunks,original,sites,order,true);
+    finish_proof(seed,owner,chunks,sites,checked,result,obs,ticks)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finish_proof(seed:u64,owner:ChunkPos,chunks:&[Arc<Chunk>],sites:&[Mouth],checked:usize,
+    result:World,obs:Observation,ticks:usize)->Result<(SpringProof,World),SiteVeto>
+{
+    let original=|p|halo_block(chunks,owner,p);
     if obs.spilled { return Err(SiteVeto::Spread); }
     if ticks==STEPS { return Err(SiteVeto::Pending); }
     if obs.falling<2 { return Err(SiteVeto::NoFall); }
@@ -798,5 +834,78 @@ mod tests {
             w.set_block_quiet(edge+delta,STONE);
         }
         assert_eq!(mouth(&w,edge),None,"chunk ausente não é ar");
+    }
+}
+
+#[cfg(all(test, feature = "qa-spring-probe"))]
+mod probe_ab {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn prova_sem_luz_reproduz_blocos_fila_e_rejeicoes() {
+        let windows = [
+            (0, ChunkPos::new(10, 3), None),
+            (5, ChunkPos::new(15, 4), None),
+            (7, ChunkPos::new(10, 4), None),
+            (23, ChunkPos::new(0, 7), None),
+            (0, ChunkPos::new(10, 4), Some(IVec3::new(162, 53, 73))),
+            (5, ChunkPos::new(17, 1), Some(IVec3::new(282, 56, 29))),
+        ];
+        let mut standard = Vec::<Duration>::new();
+        let mut fast = Vec::<Duration>::new();
+        let mut accepted = 0;
+        let mut rejected = 0;
+        for (seed, owner, known_veto) in windows {
+            let base: Vec<_> = chunks_at(seed, owner).into_iter().map(Arc::new).collect();
+            let sites: Vec<_> = if let Some(pos) = known_veto {
+                vec![candidate(|p| halo_block(&base, owner, p), pos).unwrap()]
+            } else {
+                halo_mouths(&base, seed, owner).into_iter().take(4).collect()
+            };
+            for (index, site) in sites.into_iter().enumerate() {
+                for order in [0, 1, 2] {
+                    let mut compare = |opt: bool| {
+                        let start = Instant::now();
+                        let result = if opt {
+                            evaluate_worker_order(seed, owner, &base, site, order, index + 1)
+                        } else {
+                            evaluate_site(seed, owner, &base, site, order, index + 1)
+                        };
+                        if opt { fast.push(start.elapsed()); }
+                        else { standard.push(start.elapsed()); }
+                        result
+                    };
+                    let (old, new) = if (index + order) % 2 == 0 {
+                        (compare(false), compare(true))
+                    } else {
+                        let new = compare(true);
+                        (compare(false), new)
+                    };
+                    match (old, new) {
+                        (Ok((a, lit)), Ok((b, unlit))) => {
+                            assert!(known_veto.is_none(), "o controle negativo deveria ser vetado");
+                            assert_eq!(a, b, "seed {seed} ordem {order}");
+                            for chunk in &base {
+                                assert_eq!(lit.chunk(chunk.pos).unwrap().blocks(),
+                                    unlit.chunk(chunk.pos).unwrap().blocks());
+                            }
+                            accepted += 1;
+                        }
+                        (Err(a), Err(b)) => {
+                            assert_eq!(a, b, "seed {seed} ordem {order}");
+                            rejected += 1;
+                        }
+                        _ => panic!("o resultado da prova mudou: seed {seed}, ordem {order}, ponto {site:?}"),
+                    }
+                }
+            }
+        }
+        assert!(accepted >= 12 && rejected >= 6, "faltaram casos: {accepted} aceitos, {rejected} vetados");
+        standard.sort_unstable();
+        fast.sort_unstable();
+        let p50 = standard.len() / 2;
+        println!("SPRING_PROBE_AB_OK cases={} accepted={accepted} vetoed={rejected} standard_p50_us={} probe_p50_us={}",
+            standard.len(), standard[p50].as_micros(), fast[p50].as_micros());
     }
 }

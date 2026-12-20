@@ -475,6 +475,17 @@ impl World {
         self.chunks.values()
     }
 
+    /// Constrói apenas o estado de blocos para a bancada de nascentes.
+    /// Nunca salvar, renderizar ou inserir seus chunks num mundo vivo
+    /// sem reconstruir a iluminação. A fila de fluido só lê blocos.
+    #[cfg(feature = "qa-spring-probe")]
+    #[doc(hidden)]
+    pub fn spring_probe_from_chunks(seed: u64, chunks: Vec<Chunk>) -> Self {
+        let mut world = Self::new(seed);
+        world.chunks.extend(chunks.into_iter().map(|c| (c.pos, c)));
+        world
+    }
+
     pub fn insert_chunk(&mut self, chunk: Chunk) {
         let pos = chunk.pos;
         self.chunks.insert(pos, chunk);
