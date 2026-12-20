@@ -1,0 +1,19 @@
+# Gatos: política isolada de geração
+
+Referências: [Minecraft Java 1.21.1, manifesto oficial](https://piston-meta.mojang.com/v1/packages/4716ef683133d703f02d4be1a8cea470c3b60808/1.21.1.json) e [Village & Pillage no Java](https://www.minecraft.net/pt-br/article/village---pillage-out-java-).
+Os arquivos Mojang foram consultados temporariamente. Não entram no jogo, no repositório ou nos pacotes.
+
+## O que a política verifica
+
+- A primeira tentativa acontece no primeiro tick elegível; depois, a cada 1.200 ticks elegíveis. Desativar passivos ou `doMobSpawning` congela a contagem. Sem jogador, a tentativa é consumida, sem sorteio de posição.
+- Cada eixo horizontal recebe magnitude de 8 a 31 e sinal próprio. Y continua igual ao do jogador. A área horizontal de margem 10 precisa estar carregada antes de consultar o apoio.
+- Perto de vila (distância 2 em seções segundo a consulta de POI do Java), são necessários pelo menos 5 lares **ocupados** dentro de 48 blocos e menos de 5 gatos na caixa do bloco expandida em 48 na horizontal e 8 na vertical.
+- Fora da vila, uma peça de cabana válida admite apenas um gato na caixa com margens horizontal 16 e vertical 8. Se a cota da vila falhar, não consulta a cabana como segunda opção.
+
+`cargo test --locked --lib cat_spawn_` verifica as bordas, a ordem das consultas e a ausência de geração nessa camada. O adaptador de mundo ainda precisa prover POI/lares ocupados, restrições de terreno e as entidades reais; não há gatos novos em mundos comuns.
+
+## Próximas integrações a validar
+
+- A comida de domesticação contém bacalhau cru e salmão cru. O peixe é consumido por tentativa conforme o modo de jogo; sucesso em 1 de 3 sorteios dá dono e ordem de sentar. Em TechCraft falta salmão, e variante/dono/ordem precisam ser preservados ao reabrir.
+- O creeper tem objetivo de evitar gatos com alcance de 6 e multiplicadores 1,0/1,2. Esse objetivo é menos prioritário do que o de inchar; não transformar a presença do gato num cancelamento incondicional de explosão.
+- O phantom procura gatos vivos durante o mergulho, em torno da sua própria caixa expandida por 16. A procura é limitada pelo relógio de 20 ticks. Gatos detectados chiam; o mergulho encerra, o alvo é limpo e o phantom volta a circular. No TechCraft atual a percepção de gatos ainda não vem do mundo; a simulação de recuo isolada não comprova paridade.
