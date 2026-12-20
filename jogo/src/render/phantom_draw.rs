@@ -231,12 +231,12 @@ impl App {
         let Some(tile) = self.gfx.as_ref().and_then(|gfx| gfx.phantom_tile) else {
             return;
         };
-        let Some(flight) = encounter.visible_flight(&self.world) else {
-            return;
-        };
-        let diff = flight.center - self.player.pos;
-        if diff.dot(diff) <= 64. * 64. {
-            append(out, flight, time, tile, self.light_at(flight.center));
+        out.reserve(encounter.len() * VERTICES);
+        for flight in encounter.visible_flights(&self.world) {
+            let diff = flight.center - self.player.pos;
+            if diff.dot(diff) <= 64. * 64. {
+                append(out, flight, time, tile, self.light_at(flight.center));
+            }
         }
     }
 }

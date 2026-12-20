@@ -10,6 +10,7 @@ use crate::world::World;
 use std::f32::consts::TAU;
 use std::time::Duration;
 
+pub const FLIGHT_CHECKPOINT_SIZE: usize = 56;
 const STEP_NS: u64 = 50_000_000;
 const DT: f32 = 0.05;
 const HALF: Vec3 = Vec3::new(0.44, 0.24, 0.44);
@@ -73,6 +74,54 @@ impl Flight {
             phase_ticks: 0,
             remainder_ns: 0,
         })
+    }
+
+    /// Estado de voo determinístico, sem dados de renderização ou de mundo.
+    pub fn checkpoint(self) -> [u8; FLIGHT_CHECKPOINT_SIZE] {
+        let mut out = [0; FLIGHT_CHECKPOINT_SIZE];
+        out[..4].copy_from_slice(b"PFL1");
+        out[4] = match self.phase {
+            Phase::Orbit => 0, Phase::Swoop => 1, Phase::Recover => 2, Phase::AvoidCat => 3,
+        };
+        out[5] = u8::from(self.turn < 0.0);
+        out[6..8].copy_from_slice(&self.phase_ticks.to_le_bytes());
+        out[8..16].copy_from_slice(&self.remainder_ns.to_le_bytes());
+        let values = [
+            self.center.x, self.center.y, self.center.z, self.velocity.x, self.velocity.y,
+            self.velocity.z, self.anchor.x, self.anchor.y, self.anchor.z, self.angle,
+        ];
+        for (field, value) in out[16..].chunks_exact_mut(4).zip(values) {
+            field.copy_from_slice(&value.to_bits().to_le_bytes());
+        }
+        out
+    }
+
+    /// Validação puramente estrutural: o mundo ainda verificará chunks
+    /// carregados e colisões antes de exibir ou mover o mob.
+    pub fn restore_checkpoint(bytes: &[u8]) -> Option<Self> {
+        if bytes.len() != FLIGHT_CHECKPOINT_SIZE || &bytes[..4] != b"PFL1" { return None; }
+        let phase = match bytes[4] {
+            0 => Phase::Orbit, 1 => Phase::Swoop, 2 => Phase::Recover, 3 => Phase::AvoidCat,
+            _ => return None,
+        };
+        let turn = match bytes[5] { 0 => 1., 1 => -1., _ => return None };
+        let phase_ticks = u16::from_le_bytes(bytes[6..8].try_into().ok()?);
+        let remainder_ns = u64::from_le_bytes(bytes[8..16].try_into().ok()?);
+        if remainder_ns >= STEP_NS { return None; }
+        let scalar = |i: usize| {
+            let at = 16 + i * 4;
+            f32::from_bits(u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()))
+        };
+        let vector = |i| Vec3::new(scalar(i), scalar(i + 1), scalar(i + 2));
+        let (center, velocity, anchor, angle) = (vector(0), vector(3), vector(6), scalar(9));
+        if !valid(center) || !(0.0..=TAU).contains(&angle) || !(0.0..=16.0).contains(&velocity.length())
+            || !(-HEIGHT..WORLD_HEIGHT as f32).contains(&anchor.y)
+            || !(-COORD_LIMIT - RADIUS..=COORD_LIMIT + RADIUS).contains(&anchor.x)
+            || !(-COORD_LIMIT - RADIUS..=COORD_LIMIT + RADIUS).contains(&anchor.z)
+        {
+            return None;
+        }
+        Some(Self { center, velocity, phase, anchor, angle, phase_ticks, turn, remainder_ns })
     }
 
     pub fn bounds(&self) -> Aabb {
@@ -242,7 +291,6 @@ impl SpawnPlayer {
     pub(crate) fn eligible_for_java_lottery(self, world: &World) -> bool {
         valid(self.feet)
             && world.dimension == crate::dimension::Dimension::Overworld
-            && self.mode == crate::survival::GameMode::Survival
             && self.dark
             && self.hostile_spawns
             && self.insomnia_spawns
@@ -272,6 +320,53 @@ pub fn flight_for_spawn_attempt(
     let player = check.player();
     player.eligible(world, rest).then_some(())?;
     player.check_candidate(world, check.candidate, seed)
+}
+
+/// Vida do membro nos mundos de teste; despojos já emitidos são
+/// persistidos no inventário de drops, nunca neste registro.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LivingPhantom {
+    pub flight: Flight,
+    pub health: f32,
+    pub burn_ticks: u8,
+}
+
+const MEMBER_RECORD_SIZE: usize = FLIGHT_CHECKPOINT_SIZE + 5;
+
+fn validate_member(member: &LivingPhantom) -> bool {
+    member.health > 0.0 && member.health <= 20.0 && member.burn_ticks < 20
+}
+
+/// No máximo um grupo da bancada. Zero registros é um grupo encerrado e
+/// não pode ser confundido com um arquivo sem este campo.
+pub fn encode_living_phantoms(members: &[LivingPhantom]) -> Option<Vec<u8>> {
+    if members.len() > 4 { return None; }
+    let mut bytes = Vec::with_capacity(5 + members.len() * MEMBER_RECORD_SIZE);
+    bytes.extend_from_slice(b"PGR1");
+    bytes.push(members.len() as u8);
+    for member in members {
+        let flight = member.flight.checkpoint();
+        if !validate_member(member) || Flight::restore_checkpoint(&flight).is_none() { return None; }
+        bytes.extend_from_slice(&flight);
+        bytes.extend_from_slice(&member.health.to_bits().to_le_bytes());
+        bytes.push(member.burn_ticks);
+    }
+    Some(bytes)
+}
+
+pub fn decode_living_phantoms(bytes: &[u8]) -> Option<Vec<LivingPhantom>> {
+    if bytes.len() < 5 || &bytes[..4] != b"PGR1" { return None; }
+    let count = usize::from(bytes[4]);
+    if count > 4 || bytes.len() != 5 + count * MEMBER_RECORD_SIZE { return None; }
+    let mut members = Vec::with_capacity(count);
+    for row in bytes[5..].chunks_exact(MEMBER_RECORD_SIZE) {
+        let flight = Flight::restore_checkpoint(&row[..FLIGHT_CHECKPOINT_SIZE])?;
+        let health = f32::from_bits(u32::from_le_bytes(row[FLIGHT_CHECKPOINT_SIZE..MEMBER_RECORD_SIZE-1].try_into().ok()?));
+        let member = LivingPhantom { flight, health, burn_ticks: row[MEMBER_RECORD_SIZE - 1] };
+        if !validate_member(&member) { return None; }
+        members.push(member);
+    }
+    Some(members)
 }
 
 fn flight_at_spawn(world: &World, candidate: Vec3, seed: u64) -> Option<Flight> {
@@ -379,6 +474,66 @@ mod tests {
             cat: None,
             sun_exposed: false,
         }
+    }
+
+    #[test]
+    fn checkpoint_do_bando_preserva_so_membros_vivos_sem_curarlos() {
+        use crate::chunk::{Chunk, ChunkPos};
+        let mut world = World::new(1);
+        world.insert_chunk(Chunk::new(ChunkPos::new(0, 0)));
+        let center = Vec3::new(7.5, 100.5, 7.5);
+        let a = LivingPhantom { flight: Flight::new(&world, center, 0).unwrap(), health: 7.25, burn_ticks: 19 };
+        let b = LivingPhantom { flight: Flight::new(&world, center, 911).unwrap(), health: 20.0, burn_ticks: 0 };
+        let flock = encode_living_phantoms(&[a,b]).unwrap();
+        assert_eq!(decode_living_phantoms(&flock), Some(vec![a,b]));
+        let last = encode_living_phantoms(&[b]).unwrap();
+        assert_eq!(decode_living_phantoms(&last), Some(vec![b]));
+        assert_eq!(decode_living_phantoms(&encode_living_phantoms(&[]).unwrap()), Some(vec![]));
+        assert!(decode_living_phantoms(&[]).is_none());
+        assert!(decode_living_phantoms(&flock[..flock.len() - 1]).is_none());
+        assert!(encode_living_phantoms(&[a; 5]).is_none());
+        for health in [0.0, 20.1, f32::NAN] {
+            assert!(encode_living_phantoms(&[LivingPhantom { health, ..a }]).is_none());
+        }
+        let mut bad = last;
+        *bad.last_mut().unwrap() = 20;
+        assert!(decode_living_phantoms(&bad).is_none());
+    }
+
+    #[test]
+    fn checkpoint_de_voo_reabre_fase_e_fracoes_e_recusa_dados_impossiveis() {
+        use crate::chunk::{Chunk, ChunkPos};
+        let mut world = World::new(1);
+        for x in -1..=1 {
+            for z in -1..=1 {
+                world.insert_chunk(Chunk::new(ChunkPos::new(x, z)));
+            }
+        }
+        let mut flight = Flight::new(&world, Vec3::new(8.5, 100.5, 8.5), 1811).unwrap();
+        let prey = Aabb { min: Vec3::new(8.,92.,8.), max: Vec3::new(8.6,93.8,8.6) };
+        let mut seen = [false; 4];
+        for i in 0..520 {
+            let elapsed = Duration::from_millis(if i % 3 == 0 { 32 } else { 78 });
+            let cat = (220..270).contains(&i).then_some(Vec3::new(1.,95.,1.));
+            let percept = Perception { target: Some(prey), cat, sun_exposed: false };
+            let snap = flight.checkpoint();
+            seen[snap[4] as usize] = true;
+            let mut restored = Flight::restore_checkpoint(&snap).unwrap();
+            assert_eq!(restored.checkpoint(), snap);
+            assert_eq!(restored.advance(&world, percept, elapsed), flight.advance(&world, percept, elapsed));
+            assert_eq!(restored.checkpoint(), flight.checkpoint());
+        }
+        assert!(seen.into_iter().all(|phase| phase));
+        let snap = flight.checkpoint();
+        for n in 0..snap.len() { assert!(Flight::restore_checkpoint(&snap[..n]).is_none()); }
+        for (offset, bits) in [(16, f32::NAN.to_bits()), (28, 32_f32.to_bits()), (52, f32::INFINITY.to_bits())] {
+            let mut bad = snap;
+            bad[offset..offset + 4].copy_from_slice(&bits.to_le_bytes());
+            assert!(Flight::restore_checkpoint(&bad).is_none());
+        }
+        let mut bad = snap;
+        bad[8..16].copy_from_slice(&STEP_NS.to_le_bytes());
+        assert!(Flight::restore_checkpoint(&bad).is_none());
     }
 
     #[test]

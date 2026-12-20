@@ -666,6 +666,7 @@ impl App {
     /// jogador, survival, entidades e streaming. O panorama do título
     /// é substituído por este mundo.
     fn new_game(&mut self, seed: u64, mode: GameMode, (spawn_x, spawn_y, spawn_z): (i32, i32, i32)) {
+        self.phantom_timing = None;
         self.furnace_clock.reset();
         self.boats = crate::boat::BoatFleet::default();
         self.carts = crate::minecart::CartFleet::default();

@@ -1967,6 +1967,8 @@ struct App {
     track_phantom_rest: bool,
     phantom_qa: Option<Box<phantom_qa::Encounter>>,
     phantom_clock_trial: Option<phantom_qa::ClockTrial>,
+    phantom_timing: Option<phantom_qa::TimingTrial>,
+    phantom_timing_opt_in: bool,
     items: ItemRegistry,
     recipes: Vec<Recipe>,
     breaking: Breaking,
@@ -2248,6 +2250,8 @@ impl App {
             track_phantom_rest: std::env::var("TECHCRAFT_QA_INSONIA").as_deref()==Ok("1"),
             phantom_qa: None,
             phantom_clock_trial: None,
+            phantom_timing: None,
+            phantom_timing_opt_in: std::env::var_os(phantom_qa::TIMING_ENV).is_some_and(|v| v == "1"),
             items: ItemRegistry::new(),
             // Bake dos dados vanilla na abertura (antes do 1º
             // frame): receitas mescladas próprias + vanilla; sem
@@ -7135,8 +7139,11 @@ impl App {
     /// (troca de dimensão e carregar save).
     fn reset_streaming_around_player(&mut self) {
         self.entity_scratch = Vec::new();
-        // Encontro de QA temporário: nunca atravessa save ou dimensão.
-        self.phantom_qa=None;
+        // O bando natural permanece arquivado na superfície ao atravessar
+        // um portal. Carregar outro save substitui o encontro explicitamente.
+        if !self.phantom_qa.as_ref().is_some_and(|e| e.is_natural()) {
+            self.phantom_qa = None;
+        }
         self.phantom_clock_trial=None;
         // Nova época: geração/mesh ainda em voo da dimensão anterior
         // (ou do save anterior) são descartadas ao chegar. Âncoras
@@ -7967,6 +7974,11 @@ impl App {
                     .map_err(|e|e.to_string())
                     .and_then(|bytes|profile.save(&bytes).map_err(|e|e.to_string()))
             }
+        } else if let Some(timing) = &self.phantom_timing {
+            save::game_to_bytes_with_discoveries(self.base_seed,&self.world,&player,&extras,
+                &others,&self.weather,self.eco_texto.as_deref(),self.recipe_discovery.archived())
+                .and_then(|base| timing.persist(&save_path, base, self.phantom_qa.as_deref(), self.day.time_of_day))
+                .map_err(|e| e.to_string())
         } else {
             save::save_game_with_discoveries(self.base_seed,&self.world,&player,&extras,
                 &others,&self.weather,self.eco_texto.as_deref(),self.recipe_discovery.archived(),&save_path)
@@ -8046,10 +8058,42 @@ impl App {
         phantom_root:Option<&Path>, phantom_visual:bool)
         -> Result<(),String>
     {
+        self.load_save_with_phantom_profile(path,root,shulker,phantom_root,phantom_visual,
+            std::env::var_os(phantom_qa::NATURAL_ENV).is_some_and(|v| v == "1"))
+    }
+
+    fn load_save_with_phantom_profile(
+        &mut self, path:&Path, root:Option<&Path>, shulker:Option<&Path>,
+        phantom_root:Option<&Path>, phantom_visual:bool, natural:bool,
+    ) -> Result<(),String> {
         self.bow_draw.cancel();
         self.eating.cancel();
         self.shield.cancel();
-        let loaded=if let Some(scoped)=shulker.filter(|root|save::shulker_box_profile::is_qa_save(path,root)) {
+        let mut timing_session = None;
+        let mut natural_encounter = None;
+        let mut natural_day_fraction = None;
+        let loaded=if let Some(scoped)=phantom_root.filter(|p| self.phantom_timing_opt_in
+            && crate::phantom_arena::is_clock_save(path,p))
+        {
+            if natural {
+                if !phantom_visual {
+                    return Err("A bancada natural precisa da textura local do phantom".into());
+                }
+                save::load_natural_phantom(path,scoped).map(|(game,state)| {
+                    let surface = save::clock_trial_overworld(&game).expect("assinatura validada pelo leitor");
+                    natural_day_fraction = Some(state.visual_day_fraction);
+                    let (timing,encounter) = phantom_qa::TimingTrial::from_natural(scoped,surface.seed,state);
+                    timing_session = Some(timing);
+                    natural_encounter = encounter;
+                    (None,None,game)
+                }).map_err(|e| e.to_string())
+            } else {
+                save::load_clock_trial_timing(path,scoped).map(|(game,timing)| {
+                    timing_session = Some(phantom_qa::TimingTrial::new(scoped, timing));
+                    (None,None,game)
+                }).map_err(|e| e.to_string())
+            }
+        } else if let Some(scoped)=shulker.filter(|root|save::shulker_box_profile::is_qa_save(path,root)) {
             save::shulker_box_profile::QaSession::open(scoped,path,&self.items)
                 .map(|(session,game)|(None,Some(session),game)).map_err(|e|e.to_string())
         } else if root.is_some_and(|root|save::end_city_profile::is_qa_city_save(path,root)) {
@@ -8069,11 +8113,20 @@ impl App {
         };
         match loaded {
             Ok((profile,shulker_session,mut loaded)) => {
-                let phantom_encounter=if phantom_root.is_some_and(|root|crate::phantom_arena::is_arena_save(path,root)) {
+                let natural_session = natural_day_fraction.is_some();
+                let phantom_encounter=if natural_session { natural_encounter } else if phantom_root.is_some_and(|root|crate::phantom_arena::is_arena_save(path,root)) {
                     phantom_qa::Encounter::from_arena(&loaded.world,phantom_visual)?
                 } else {None};
-                let phantom_clock_trial=if phantom_root.is_some_and(|root|crate::phantom_arena::is_clock_save(path,root)) {
-                    phantom_qa::ClockTrial::from_save(&loaded.world,phantom_visual)?
+                let phantom_clock_trial=if !natural_session && phantom_root.is_some_and(|root|crate::phantom_arena::is_clock_save(path,root)) {
+                    if timing_session.is_some() && loaded.dimension != Dimension::Overworld {
+                        // Valide também o sinal da bancada no Overworld
+                        // inativo, mas não ative encontro na outra dimensão.
+                        let surface=save::clock_trial_overworld(&loaded).ok_or("Bancada sem Overworld assinado")?;
+                        let _=phantom_qa::ClockTrial::from_save(surface,phantom_visual)?;
+                        None
+                    } else {
+                        phantom_qa::ClockTrial::from_save(&loaded.world,phantom_visual)?
+                    }
                 } else {None};
                 let mut archived_falling=HashMap::new();
                 for world in std::iter::once(&mut loaded.world).chain(loaded.others.iter_mut().map(|d|&mut d.world)) {
@@ -8248,12 +8301,15 @@ impl App {
                 // Chunks editados do save já estão no mundo; o prime ativa a
                 // área do jogador sem regenerar por cima deles.
                 self.reset_streaming_around_player();
-                if phantom_encounter.is_some() || phantom_clock_trial.is_some() {
+                self.phantom_timing = timing_session;
+                if let Some(phase) = natural_day_fraction {
+                    self.day.time_of_day = phase;
+                } else if phantom_encounter.is_some() || phantom_clock_trial.is_some() {
                     self.day.time_of_day=0.70;
                     self.weather=Weather::from_save(WeatherKind::Clear,300.,131);
-                    self.phantom_qa=phantom_encounter;
-                    self.phantom_clock_trial=phantom_clock_trial;
                 }
+                self.phantom_qa=phantom_encounter;
+                self.phantom_clock_trial=phantom_clock_trial;
                 if self.shulker_session.is_some() {
                     let changed=self.tick_scoped_redstone(0.0);
                     self.refresh_piston_edits();
@@ -8296,6 +8352,9 @@ impl App {
     fn update(&mut self, dt: f32) {
         if self.track_phantom_rest && self.screen==ShellScreen::Playing && !self.survival.is_dead() {
             self.survival.phantom_rest.advance(dt);
+        }
+        if self.phantom_timing.is_some() {
+            self.tick_phantom_timing_trial(dt);
         }
         if self.phantom_clock_trial.is_some() {
             self.tick_phantom_clock_trial(dt);

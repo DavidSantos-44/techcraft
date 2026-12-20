@@ -19,3 +19,20 @@ O mundo descartável `qa-phantom-relogio` exige caminho canônico, assinatura e 
 O cálculo isolado em Rust foi comparado bit a bit com 1.800 resultados do cliente Java 1.21.1. A amostra cruza quatro dificuldades, dez idades do mundo, nove tempos de ocupação e cinco brilhos de lua. Inclui os pontos antes, durante e depois dos limiares, além de saturação.
 
 A consulta original usa o tempo mundial incluindo saltos do ciclo diurno e o tempo de ocupação do chunk. Sem chunk disponível, a consulta mantém o tempo do mundo, mas recebe zero para ocupação e lua. A lua usa oito dias de 24.000 ticks. O jogo ainda não fornece idade e ocupação persistentes a este cálculo; nenhum spawn natural foi habilitado.
+
+## Planejamento por céu e tempo do mundo
+
+No Java 1.21.1 a tentativa já reagendada só passa pelo filtro com céu
+quando o escurecimento atinge 5 (não é o simples indicador dia/noite).
+No mundo principal, Criativo participa do sorteio natural; Espectador
+não participa. A bancada Survival permanece restrita ao modo dela.
+O tempo de dia pode saltar ao dormir sem acrescentar ticks simulados
+nem tempo de ocupação de chunks. O relógio isolado não muda o jogo,
+o tempo visual, a persistência nem habilita spawn.
+
+A ocupação do chunk usa apenas o intervalo de ticks simulados.
+No Java 1.21.1 o chunk precisa estar na lista de spawn, permitir
+spawn natural e ter pelo menos um jogador não espectador a uma
+distância horizontal estritamente menor que 128 blocos do centro.
+Dois jogadores no mesmo alcance não duplicam o incremento. O filtro
+isolado ainda não grava tempo por chunk nem liga o spawn.

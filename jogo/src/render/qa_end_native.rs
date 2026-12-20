@@ -102,8 +102,31 @@ mod tests {
         assert_eq!(app.survival.inventory.slots[30].unwrap().item, crate::item::ITEM_IRON_HELMET);
 
         let phantom = entry("qa-phantom-relogio");
-        app.load_save_with_phantom_scope(&phantom.save_path, Some(&root), None, Some(&root), true).unwrap();
-        assert!(app.phantom_clock_trial.is_some() && app.city_profile.is_none());
+        app.phantom_timing_opt_in = true;
+        app.load_save_with_phantom_profile(&phantom.save_path, Some(&root), None, Some(&root), true, true).unwrap();
+        app.current_world = Some(phantom.clone());
+        assert!(app.phantom_clock_trial.is_none() && app.city_profile.is_none());
+        let group = app.phantom_qa.as_ref().expect("bando da prévia");
+        let size = group.len();
+        assert!((2..=3).contains(&size));
+        assert!(group.is_natural());
+        assert!(app.day.time_of_day >= 0.65);
+        let center = group.visible_flights(&app.world).next().unwrap().center;
+        app.player.pos = center - Vec3::new(0., 1.62, 1.5);
+        app.player.yaw = std::f32::consts::PI;
+        app.player.pitch = 0.;
+        for _ in 0..8 {
+            app.attack_cooldown = 0.;
+            assert!(app.attack_phantom_qa(app.player.eye(), app.player.look_dir()));
+            if app.phantom_qa.as_ref().map_or(0, |e| e.len()) < size { break; }
+        }
+        assert_eq!(app.phantom_qa.as_ref().unwrap().len(),size-1);
+        assert!(app.save_game());
+        app.load_save_with_phantom_profile(&phantom.save_path, Some(&root), None, Some(&root), true, true).unwrap();
+        assert_eq!(app.phantom_qa.as_ref().unwrap().len(),size-1);
+        assert_eq!(app.drops.iter().filter(|d| d.stack.item == crate::item::ITEM_PHANTOM_MEMBRANE).count(),1);
+        assert_eq!(app.orbs.iter().map(|orb| orb.amount).sum::<u32>(),5);
+        println!("GENERAL_PHANTOM_NATURAL_OK");
         let ship = entry("qa-navio-do-end");
         app.load_save_with_phantom_scope(&ship.save_path, Some(&root), None, Some(&root), true).unwrap();
         app.current_world = Some(ship.clone());

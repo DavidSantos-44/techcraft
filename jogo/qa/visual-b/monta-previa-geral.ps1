@@ -10,7 +10,7 @@ $qa = Join-Path $OutputRoot 'qa-end-nativo'
 & "$build/examples/dot_qa_quatro_texturas.exe" $qa --neve
 if ($LASTEXITCODE -ne 0) { throw 'Mundos de texturas nao foram preparados.' }
 $phantomStage = Join-Path $env:RUNNER_TEMP 'techcraft-phantom-montagem'
-& "$build/examples/dot_qa_phantom.exe" '--clock' $phantomStage
+& "$build/examples/dot_qa_phantom.exe" '--natural' $phantomStage
 if ($LASTEXITCODE -ne 0) { throw 'O mundo do phantom nao foi preparado.' }
 Move-Item -LiteralPath (Join-Path $phantomStage 'mundos/qa-phantom-relogio') -Destination (Join-Path $qa 'mundos')
 Remove-Item -LiteralPath $phantomStage -Recurse
@@ -67,13 +67,13 @@ if ($LASTEXITCODE -ne 0 -or -not ($again -cmatch '^END_GENERAL_READY seed=') -or
   "TECHCRAFT_TEST_GENERAL_JAVA=$EndFixture") | Out-File -LiteralPath $env:GITHUB_ENV -Append
 Write-Output 'GENERAL_LAUNCHER_OK'
 
-@('PREVIA GERAL 5 TECHCRAFT - ABAS DO CRIATIVO',
+@('PREVIA GERAL 6 TECHCRAFT - PHANTOMS E SALVAMENTO',
   'Extraia o ZIP em pasta nova e abra somente Jogar-Geral.cmd.',
   'Para trocar de teste: Esc > Salvar e sair para o menu > Jogar. Nao feche o jogo.',
   '',
-  '1. QA Texturas no Criativo: E abre o catalogo nas abas do Criativo. Compare Construcao, Comidas e Combate; a bussola procura em todo o catalogo e o bau abre o inventario pessoal.',
-  '2. QA Arvores na Neve: confira se o pinheiro a frente e os vizinhos encostam no solo, com neve ao redor.',
-  'Os outros mundos e testes da primeira previa geral continuam disponiveis no mesmo menu.'
+  'QA Phantom Relogio: o bando vem pelo alto. Mate so um, salve e volte ao menu.',
+  'Reabra o mesmo mundo: os sobreviventes continuam no mundo, e cada morte paga uma membrana e XP.',
+  'O Criativo aprovado e os outros mundos seguem no mesmo menu, sem precisar repetir os testes.',
   '',
   'Usa o Java da sua instalacao. Os mundos de teste nao mexem nos seus saves. O atualizador esta desligado.',
   'A queda subterranea ainda tem problema visual. A correcao desta previa evita alagamento ao reabrir, nao muda como a queda aparece.') |

@@ -97,7 +97,7 @@ try {
     $java = if ($env:TECHCRAFT_JAVA_REF) { Compatible $env:TECHCRAFT_JAVA_REF } else { Resolve-Java }
     if (-not $java -and $env:TECHCRAFT_JAVA_REF -and -not $CheckOnly) { $java = Resolve-Java }
     if (-not $java) { throw 'Nenhum JAR local de Minecraft Java foi encontrado.' }
-    & $phantom '--check-clock' $java $qa
+    & $phantom '--check-natural' $java $qa
     if ($LASTEXITCODE -ne 0) { throw 'A bancada do phantom nao reconheceu a textura da sua instalacao Java.' }
     if ($CheckOnly) { Write-Output 'GENERAL_PREFLIGHT_OK'; exit 0 }
 
@@ -115,6 +115,8 @@ try {
     $env:TECHCRAFT_QA_SHULKER_ROOT = $null
     $env:TECHCRAFT_END_NAVIO_NOVOS_MUNDOS = $null
     $env:TECHCRAFT_QA_PHANTOM_ROOT = $qa
+    $env:TECHCRAFT_QA_PHANTOM_TIMING = '1'
+    $env:TECHCRAFT_QA_PHANTOM_NATURAL = '1'
     $env:TECHCRAFT_QA_END_NATIVO_ROOT = $qa
     $env:TECHCRAFT_UPDATE_URL = 'off'
     $env:TECHCRAFT_QA_ICONES = '1'
