@@ -19,6 +19,7 @@ mod vehicle;
 pub mod minecart;
 pub mod cod;
 pub mod cat_spawn;
+pub mod cat_village;
 pub mod horse;
 pub mod cake;
 pub mod campfire;

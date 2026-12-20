@@ -1,7 +1,7 @@
 name: "TechCraft: regras Java de gatos"
 on:
   push:
-    branches: ['dot/qa-gatos-java']
+    branches: ['dot/qa-gatos-java', 'dot/qa-gatos-lares']
 permissions:
   contents: read
 env:
@@ -31,6 +31,16 @@ jobs:
           $out | Write-Output
           if ($status -ne 0 -or -not ($out -cmatch '^test result: ok\. 5 passed; 0 failed;')) {
             throw 'Regras de tentativa de gatos incompletas.'
+          }
+      - name: Validar lares reais e reabrir pela versão atual do save
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --lib cat_homes_)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^test result: ok\. 5 passed; 0 failed;')) {
+            throw 'Adaptação de lares ocupados incompleta.'
           }
       - name: Preservar comportamento corrente do phantom
         working-directory: jogo

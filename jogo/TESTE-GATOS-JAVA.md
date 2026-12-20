@@ -10,7 +10,7 @@ Os arquivos Mojang foram consultados temporariamente. Não entram no jogo, no re
 - Perto de vila (distância 2 em seções segundo a consulta de POI do Java), são necessários pelo menos 5 lares **ocupados** dentro de 48 blocos e menos de 5 gatos na caixa do bloco expandida em 48 na horizontal e 8 na vertical.
 - Fora da vila, uma peça de cabana válida admite apenas um gato na caixa com margens horizontal 16 e vertical 8. Se a cota da vila falhar, não consulta a cabana como segunda opção.
 
-`cargo test --locked --lib cat_spawn_` verifica as bordas, a ordem das consultas e a ausência de geração nessa camada. O adaptador de mundo ainda precisa prover POI/lares ocupados, restrições de terreno e as entidades reais; não há gatos novos em mundos comuns.
+`cargo test --locked --lib cat_spawn_` verifica as bordas, a ordem das consultas e a ausência de geração nessa camada. O adaptador de lares cruza a atribuição persistida do aldeão vivo com as duas metades orientadas da cama em chunks ativos, conta cada cabeça uma vez e ignora camas vazias ou quebradas. A bancada passa de quatro para cinco lares com blocos e aldeões reais, e também reabre o save existente. A consulta das seções de vila, as restrições de terreno e a entidade gato ainda não estão ligadas ao jogo. As vilas normais de quatro casas não foram alteradas.
 
 ## Próximas integrações a validar
 
