@@ -24,3 +24,20 @@ jobs:
       - name: Conferir bocas e tres ordens de carregamento
         working-directory: jogo
         run: cargo +stable test --locked --release --example dot_sonda_nascente_subterranea -- --nocapture
+      - name: Preparar mundo temporario pela mesma ferramenta de QA
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'techcraft-nascente-cena'
+          cargo +stable run --locked --release --manifest-path jogo/Cargo.toml --example dot_sonda_nascente_subterranea -- --world $root
+          if ($LASTEXITCODE -ne 0) { throw 'A bancada não foi preparada.' }
+          "TECHCRAFT_TEST_SPRING_ROOT=$root" | Out-File -LiteralPath $env:GITHUB_ENV -Append
+      - name: Abrir, salvar e reabrir pelo menu do jogo
+        shell: pwsh
+        env:
+          CARGO_PROFILE_TEST_DEBUG: '0'
+          CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+        run: |
+          $out = @(cargo +stable test --locked --manifest-path jogo/Cargo.toml --features render,audio --lib nascente_subterranea_abre_no_menu_salva_e_reabre_sem_alagar -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^SPRING_MENU_REOPEN_OK seed=7')) { throw 'A reabertura via menu não passou.' }

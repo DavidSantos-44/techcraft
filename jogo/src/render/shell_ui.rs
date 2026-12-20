@@ -1206,3 +1206,82 @@ impl App {
         }
     }
 }
+
+#[cfg(test)]
+mod tests_nascente_menu {
+    use super::*;
+    use crate::{block::{is_water, BlockId}, math::IVec3, raycast::raycast_solid};
+
+    const MOUTH: IVec3 = IVec3::new(161,29,70);
+    const FOOT: Vec3 = Vec3::new(165.5,19.,72.5);
+
+    fn open_from_list(app: &mut App, root: &Path) {
+        app.goto(ShellScreen::Worlds);
+        app.worlds = list_worlds(&root.join("mundos"));
+        app.world_selected = app.worlds.iter().position(|entry|
+            entry.name == "QA Nascente Subterranea").unwrap();
+        assert!(!app.shell_key(KeyCode::Enter));
+        assert_eq!(app.screen,ShellScreen::Loading);
+        for _ in 0..5 { app.shell_after_draw(); }
+        assert_eq!(app.screen,ShellScreen::Playing,"{}",app.error_title);
+        assert_eq!(app.world.seed,7);
+        assert_eq!(app.player.pos,FOOT);
+        assert_eq!(app.survival.mode,GameMode::Creative);
+        assert!(app.phantom_qa.is_none() && app.city_profile.is_none());
+    }
+
+    fn water_window(app: &App) -> Vec<(IVec3,BlockId)> {
+        (MOUTH.y-16..=MOUTH.y+3).flat_map(|y|
+            (MOUTH.z-12..=MOUTH.z+12).flat_map(move |z|
+                (MOUTH.x-12..=MOUTH.x+12).filter_map(move |x| {
+                    let p=IVec3::new(x,y,z);
+                    assert!(app.world.is_resident(p),"janela sem chunk em {p:?}");
+                    let b=app.world.get_block(p);
+                    is_water(b).then_some((p,b))
+                })
+            )
+        ).collect()
+    }
+
+    fn with_fall_in_view(app:&App, snapshot:&[(IVec3,BlockId)]) -> usize {
+        let eye=app.player.eye();
+        let aim=app.player.look_dir();
+        snapshot.iter().filter(|(p,_)| {
+            let point=Vec3::new(p.x as f32+0.5,p.y as f32+0.5,p.z as f32+0.5);
+            let ray=point-eye;
+            ray.length()<10. && ray.normalized().dot(aim)>0.92
+                && crate::fluid::water_flow_direction(&app.world,*p).y < -1e-6
+                && raycast_solid(&app.world,eye,ray.normalized(),ray.length()).is_none()
+        }).count()
+    }
+
+    #[test]
+    #[ignore = "precisa do mundo temporário criado pelo preparador da nascente"]
+    fn nascente_subterranea_abre_no_menu_salva_e_reabre_sem_alagar() {
+        let root=std::path::PathBuf::from(std::env::var_os("TECHCRAFT_TEST_SPRING_ROOT").unwrap());
+        let worlds=root.join("mundos");
+        let occupied=crate::shell::create_world_entry(&worlds,"QA controle intocado",19,GameMode::Survival.name()).unwrap();
+        let control=World::new(19);
+        crate::save::save_world(&control,&occupied.save_path).unwrap();
+        let control_before=std::fs::read(&occupied.save_path).unwrap();
+        let mut app=App::build(AudioEngine::silent_for_test);
+        open_from_list(&mut app,&root);
+        let initial=water_window(&app);
+        assert!(with_fall_in_view(&app,&initial)>=3);
+        let save_path=app.current_world.as_ref().unwrap().save_path.clone();
+        let old_bytes=std::fs::read(&save_path).unwrap();
+        app.goto(ShellScreen::Paused);
+        assert!(!app.activate(ButtonId::SaveAndTitle));
+        assert_eq!(app.screen,ShellScreen::Title,"{}",app.error_title);
+        let saved=std::fs::read(&save_path).unwrap();
+        assert_ne!(saved,old_bytes,"o teste deve atravessar o escritor real do menu");
+        open_from_list(&mut app,&root);
+        assert_eq!(water_window(&app),initial);
+        for _ in 0..1200 { app.fluids.tick(&mut app.world,0.05); }
+        assert_eq!(water_window(&app),initial);
+        let in_view=with_fall_in_view(&app,&initial);
+        assert!(in_view>=3);
+        assert_eq!(std::fs::read(&occupied.save_path).unwrap(),control_before);
+        println!("SPRING_MENU_REOPEN_OK seed=7 visible={in_view} water={} ticks=1200",initial.len());
+    }
+}
