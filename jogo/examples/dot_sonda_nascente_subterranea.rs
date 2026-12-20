@@ -19,6 +19,9 @@ use std::{borrow::Borrow, collections::{HashMap,HashSet},path::Path,sync::Arc};
 mod amostragem;
 #[path = "nascente/par.rs"]
 mod par;
+#[cfg(all(test, feature = "qa-spring-probe"))]
+#[path = "nascente/regioes.rs"]
+mod regioes;
 
 const UP: IVec3 = IVec3::new(0, 1, 0);
 const DOWN: IVec3 = IVec3::new(0, -1, 0);
@@ -271,6 +274,11 @@ impl SpringPlan {
     // e imutáveis até aplicar; qualquer edição com make_mut troca o Arc.
     // Depois da validação, só trocamos handles já preparados no worker.
     fn apply(&self, seed:u64, target:&mut HashMap<ChunkPos,Arc<Chunk>>)->Result<usize,ApplyError> {
+        self.validate(seed,target)?;
+        Ok(self.install_validated(target))
+    }
+
+    fn validate(&self, seed:u64, target:&HashMap<ChunkPos,Arc<Chunk>>)->Result<(),ApplyError> {
         if seed!=self.seed { return Err(ApplyError::WrongSeed); }
         for expected in &self.base {
             match target.get(&expected.pos) {
@@ -279,10 +287,14 @@ impl SpringPlan {
                 Some(_) => (),
             }
         }
+        Ok(())
+    }
+
+    fn install_validated(&self, target:&mut HashMap<ChunkPos,Arc<Chunk>>)->usize {
         for (pos,prepared) in &self.ready {
             *target.get_mut(pos).expect("todos os destinos foram validados")=Arc::clone(prepared);
         }
-        Ok(self.ready.len())
+        self.ready.len()
     }
 }
 

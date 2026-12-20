@@ -1,0 +1,38 @@
+name: "TechCraft: nascentes em regiões contíguas"
+on:
+  push:
+    branches: ['dot/qa-nascentes-regioes']
+permissions:
+  contents: read
+jobs:
+  regioes:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+      TECHCRAFT_UPDATE_URL: 'off'
+    defaults:
+      run:
+        working-directory: jogo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Conferir costuras naturais e aplicação integral do lote
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features qa-spring-probe --example dot_sonda_nascente_subterranea mapa_em_regioes -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^SPRING_REGION_BATCH_OK pairs=')) { throw 'O lote não passou nas costuras.' }
+      - name: Repetir os testes de nascentes no mesmo executável de bancada
+        run: cargo +stable test --locked --features qa-spring-probe --example dot_sonda_nascente_subterranea
+      - name: Conferir que a bancada não é necessária no jogo padrão
+        run: cargo +stable check --locked --no-default-features --lib
