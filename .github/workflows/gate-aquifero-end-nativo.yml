@@ -35,10 +35,10 @@ jobs:
           python ./jogo/qa/visual-b/cria-catalogo-navio-sintetico.py $fixture
           if ($LASTEXITCODE -ne 0) { throw 'Falhou o catálogo sintético.' }
           $initial = (Get-FileHash -LiteralPath $fixture).Hash
-          $out = @(cargo +stable run --locked --release --manifest-path jogo/Cargo.toml --example dot_verifica_navio_normal -- $fixture 81 24)
+          $out = @(cargo +stable run --locked --release --manifest-path jogo/Cargo.toml --example dot_verifica_navio_normal -- $fixture 81 24 --menu)
           $status = $LASTEXITCODE
           $out | Write-Output
-          if ($status -ne 0 -or $out -cnotcontains 'END_PLAN_SUMMARY verificados=24 amostra=24' -or -not ($out -cmatch '^END_NATIVE_SAVE_OK seed=') -or -not ($out -cmatch '^END_PLAN_COST catalog_ms=') -or -not ($out -cmatch '^END_GATEWAY_AUDIT chegadas=24 amostra=24 min=Some\(\d+\) max=Some\(\d+\)$')) {
+          if ($status -ne 0 -or $out -cnotcontains 'END_MENU_AUDIT_AT_CREATION' -or $out -cnotcontains 'END_PLAN_SUMMARY verificados=24 amostra=24' -or -not ($out -cmatch '^END_NATIVE_SAVE_OK seed=') -or -not ($out -cmatch '^END_PLAN_COST catalog_ms=') -or -not ($out -cmatch '^END_GATEWAY_AUDIT chegadas=24 amostra=24 min=Some\(\d+\) max=Some\(\d+\)$')) {
             throw 'Rota ou reabertura não comprovada.'
           }
           if ((Get-FileHash -LiteralPath $fixture).Hash -cne $initial) { throw 'Fixture modificada.' }
@@ -58,6 +58,14 @@ jobs:
           $status = $LASTEXITCODE
           $out | Write-Output
           if ($status -ne 0 -or $out -cnotcontains 'END_ASYNC_MENU_OK seed=81') { throw 'Fluxo do worker do End não comprovado.' }
+      - name: Recusar chegada obstruída e selecionar outra ilha
+        shell: pwsh
+        run: |
+          $env:TECHCRAFT_TEST_END_FIXTURE = Join-Path $env:RUNNER_TEMP 'navio-integrado-sintetico.jar'
+          $out = @(cargo +stable test --locked --manifest-path jogo/Cargo.toml --features render,audio,qa-end-native,experimental-end-new-world --lib portal_do_end_recusa_cais_bloqueado_e_procura_outra_ilha -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^END_GATEWAY_FALLBACK_OK seed=81 attempts=[2-8]$')) { throw 'Troca de ilha não comprovada.' }
   previa:
     needs: integrado
     if: github.ref == 'refs/heads/dot/qa-geral-nascentes' && contains(github.event.head_commit.message, '[previa-geral]')

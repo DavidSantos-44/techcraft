@@ -92,7 +92,8 @@ fn end_ship_jar<'a>(
 
 fn prepare_end_ship(seed: u64, jar: &Path) -> Option<VerifiedShipPlan> {
     crate::end_city::load_baked_catalog(jar)
-        .and_then(|catalog| crate::end_city_scene::ship_progression::verify_new_world_ship(seed, &catalog))
+        .and_then(|catalog| crate::end_city_scene::ship_progression::verify_reachable_new_world_ship(seed, &catalog))
+        .map(|(proof, _distance)| proof)
         .inspect_err(|e| eprintln!("End nativo: mantendo a recompensa legada ({e})"))
         .ok()
 }

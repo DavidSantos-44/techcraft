@@ -3,7 +3,7 @@
 use std::{collections::{BTreeMap, HashMap}, fs, path::PathBuf, time::{Instant, SystemTime}};
 use jogo_voxel::{dimension::Dimension, end_city::{load_baked_catalog, BakedPiece},
     chunk::ChunkPos,
-    end_city_scene::ship_progression::{audit_new_world_gateway, verify_new_world_ship, VerifiedShipPlan},
+    end_city_scene::ship_progression::{audit_new_world_gateway, verify_new_world_ship, verify_reachable_new_world_ship, VerifiedShipPlan},
     item_frame::FrameState,
     save::{
         end_city_profile::{CityProfile, NATIVE_VERSION},
@@ -130,10 +130,16 @@ mod tests {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
-    let local = PathBuf::from(args.next().ok_or("use <JAR local> <seed inicial> <quantidade até 64>")?);
+    let local = PathBuf::from(args.next().ok_or("use <JAR local> <seed inicial> <quantidade até 64> [--menu]")?);
     let from: u64 = args.next().ok_or("seed inicial ausente")?.to_string_lossy().parse()?;
     let count: u64 = args.next().ok_or("quantidade ausente")?.to_string_lossy().parse()?;
+    let menu = match args.next() {
+        None => false,
+        Some(flag) if flag == "--menu" => true,
+        _ => return Err("argumentos inválidos".into()),
+    };
     if !(1..=64).contains(&count) || args.next().is_some() { return Err("argumentos inválidos".into()); }
+    if menu { println!("END_MENU_AUDIT_AT_CREATION"); }
     let catalog_started = Instant::now();
     let cat = load_baked_catalog(&local)?;
     let catalog_ms = catalog_started.elapsed().as_millis();
@@ -142,14 +148,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut distances = Vec::with_capacity(count as usize);
     for seed in from..from.checked_add(count).ok_or("overflow da seed")? {
         let started = Instant::now();
-        let outcome = verify_new_world_ship(seed, &cat);
+        let outcome = if menu {
+            verify_reachable_new_world_ship(seed, &cat).map(|(proof, d)| (proof, Some(d)))
+        } else {
+            verify_new_world_ship(seed, &cat).map(|proof| (proof, None))
+        };
         let micros = started.elapsed().as_micros();
         match outcome {
-            Ok(proof) => {
+            Ok((proof, checked_distance)) => {
                 elapsed_us.push(micros);
                 assert!(proof.plan().ship_rewards_only());
                 match audit_new_world_gateway(seed, &proof) {
-                    Ok(distance) => distances.push(distance),
+                    Ok(distance) if checked_distance.is_none_or(|d| d == distance) => distances.push(distance),
+                    Ok(distance) => eprintln!("END_GATEWAY_UNSAFE seed={seed}: distância divergente: {checked_distance:?} / {distance}"),
                     Err(reason) => eprintln!("END_GATEWAY_UNSAFE seed={seed}: {reason}"),
                 }
                 if passed == 0 { verify_native_save(seed, &cat, proof)?; }
