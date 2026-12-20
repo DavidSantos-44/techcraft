@@ -85,9 +85,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      WGPU_BACKEND: gl
-      LIBGL_ALWAYS_SOFTWARE: '1'
-      EGL_PLATFORM: surfaceless
+      WGPU_BACKEND: vulkan
       CARGO_PROFILE_DEV_DEBUG: '0'
       CARGO_PROFILE_DEV_OPT_LEVEL: '1'
     steps:
@@ -100,6 +98,19 @@ jobs:
           workspaces: jogo
           shared-key: techcraft-linux-gpu-qa
           save-if: 'false'
+      - name: Instalar e selecionar Vulkan de software no runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers
+          shopt -s nullglob
+          candidates=(/usr/share/vulkan/icd.d/lvp_icd*.json)
+          if (( ${#candidates[@]} != 1 )); then
+            printf 'Esperado um ICD Lavapipe; encontrados: %s\n' "${candidates[*]}" >&2
+            exit 1
+          fi
+          printf 'VK_DRIVER_FILES=%s\n' "${candidates[0]}" >> "$GITHUB_ENV"
       - name: Conferir os pixels das duas poses com uma folha 100% sintética
         working-directory: jogo
         shell: bash
@@ -108,4 +119,5 @@ jobs:
           export XDG_RUNTIME_DIR="$(mktemp -d)"
           python3 qa/gatos/cria-folha-sintetica.py "$RUNNER_TEMP/qa-cat-fixture.jar"
           cargo +stable run --locked --features render --example dot_qa_gato_gpu -- "$RUNNER_TEMP/qa-cat-fixture.jar" | tee "$RUNNER_TEMP/qa-cat-gpu.log"
+          grep -E '^CAT_GPU_ADAPTER backend=Vulkan type=Cpu ' "$RUNNER_TEMP/qa-cat-gpu.log"
           grep -E '^CAT_GPU_FRAME_OK stand=[0-9]+ sit=[0-9]+ heights=[0-9]+,[0-9]+ changed=[0-9]+$' "$RUNNER_TEMP/qa-cat-gpu.log"
