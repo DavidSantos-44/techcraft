@@ -187,7 +187,17 @@ impl Frustum {
     /// favorável de cada plano: nunca descarta o que está visível, só
     /// pode deixar passar algo fora (barato e seguro).
     pub fn intersects_aabb(&self, aabb: Aabb) -> bool {
-        for p in &self.planes {
+        Self::inside_planes(aabb, &self.planes)
+    }
+
+    /// Somente os quatro planos laterais. A distância e o recorte de
+    /// profundidade continuam sempre com a GPU neste caminho.
+    pub fn intersects_sides(&self, aabb: Aabb) -> bool {
+        Self::inside_planes(aabb, &self.planes[..4])
+    }
+
+    fn inside_planes(aabb: Aabb, planes: &[[f32; 4]]) -> bool {
+        for p in planes {
             let px = if p[0] >= 0.0 { aabb.max.x } else { aabb.min.x };
             let py = if p[1] >= 0.0 { aabb.max.y } else { aabb.min.y };
             let pz = if p[2] >= 0.0 { aabb.max.z } else { aabb.min.z };

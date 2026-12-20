@@ -15,6 +15,8 @@ name = "jogo-voxel-david"
 path = "src/main.rs"
 
 [features]
+# Ensaio isolado de recorte conservador de entidades fora da vista.
+qa-entity-cull = []
 default = []
 # Atalho somente no executavel da previa do navio, nunca no jogo normal.
 qa-end-native = []
