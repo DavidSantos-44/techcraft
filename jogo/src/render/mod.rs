@@ -8335,6 +8335,11 @@ impl App {
                     self.player.yaw = player.yaw;
                     self.player.pitch = player.pitch;
                     self.player.vel = Vec3::ZERO;
+                    // O pico só vale para a queda da sessão atual;
+                    // reabrir um save não é cair do mundo anterior.
+                    self.fall_peak_y = player.pos.y;
+                    self.was_on_ground = false;
+                    self.player.on_ground = false;
                     self.spawn = player.spawn;
                     self.survival = player.survival;
                     if self.survival.mode == GameMode::Survival {

@@ -1426,6 +1426,92 @@ mod tests_nascente_menu {
         assert!(app.phantom_qa.is_none() && app.city_profile.is_none());
     }
 
+    #[test]
+    #[ignore = "precisa do save criado pelo preparador da caverna profunda"]
+    fn caverna_profunda_abre_do_menu_caminha_acende_e_reabre() {
+        use crate::{block::{AIR, TORCH}, item::ITEM_TORCH};
+        const START: Vec3 = Vec3::new(-45.5, 26., 18.5);
+        let root = std::path::PathBuf::from(std::env::var_os("TECHCRAFT_TEST_DEEP_CAVE_WORLD").unwrap());
+        let worlds = root.join("mundos");
+        let prepared = list_worlds(&worlds).into_iter()
+            .find(|entry| entry.name == "QA Caverna Profunda").unwrap();
+        let original_bytes = std::fs::read(&prepared.save_path).unwrap();
+        let fixture = crate::save::load_game(&prepared.save_path).unwrap();
+        let mut player = fixture.player.unwrap();
+        player.survival.mode = GameMode::Survival;
+        let name = "QA Caverna Sobrevivencia";
+        let entry = crate::shell::create_world_entry(&worlds, name, 7, GameMode::Survival.name()).unwrap();
+        crate::save::save_game(&fixture.world, &player, &HashMap::new(), &entry.save_path).unwrap();
+
+        let mut app = App::build(AudioEngine::silent_for_test);
+        // Reproduz o pico de outro mundo, acima da caverna.
+        app.fall_peak_y = START.y + 112.;
+        app.was_on_ground = false;
+        open_spring_in_mode(&mut app, &root, name, GameMode::Survival);
+        assert_eq!(app.world.seed, 7);
+        assert_eq!(app.player.pos, START);
+        let facing = app.player.look_dir();
+        assert!(facing.x.max(facing.z) > 0.99);
+        let stack = app.held_stack().unwrap();
+        assert_eq!((stack.item, stack.count), (ITEM_TORCH, 64));
+
+        let dry = |app: &App| {
+            assert!(!app.player.flying && !app.player.in_water && !app.player.in_lava);
+            assert!(!app.player.eyes_inside_wall(&app.world));
+            assert!((app.player.pos.y - START.y).abs() < 0.02);
+        };
+        let health = app.survival.health;
+        app.keys.insert(KeyCode::KeyW);
+        for _ in 0..24 {
+            app.update(0.05);
+            assert_eq!(app.survival.health, health, "um save não herda a queda do mundo anterior");
+            assert_eq!(app.screen, ShellScreen::Playing);
+            assert!(!app.survival.is_dead());
+            dry(&app);
+        }
+        app.keys.remove(&KeyCode::KeyW);
+        let moved = (app.player.pos - START).length();
+        assert!((4.0..6.0).contains(&moved));
+
+        let ahead = (app.player.pos + facing * 1.5).block_pos();
+        assert_eq!(app.world.get_block(ahead), AIR);
+        let light_before = app.world.get_light(ahead).1;
+        let aim = Vec3::new(ahead.x as f32 + 0.5, ahead.y as f32 - 0.01,
+            ahead.z as f32 + 0.5) - app.player.eye();
+        app.player.yaw = (-aim.x).atan2(-aim.z);
+        app.player.pitch = aim.y.atan2(aim.x.hypot(aim.z));
+        app.use_right(true);
+        assert_eq!(app.world.get_block(ahead), TORCH, "a tocha não foi assentada");
+        let light = app.world.get_light(ahead).1;
+        assert!(light > light_before);
+        assert_eq!(app.held_stack().unwrap().count, stack.count - 1);
+
+        let pose = (app.player.pos, app.player.yaw, app.player.pitch);
+        let path = app.current_world.as_ref().unwrap().save_path.clone();
+        app.goto(ShellScreen::Paused);
+        assert!(!app.activate(ButtonId::SaveAndTitle));
+        assert_eq!(app.screen, ShellScreen::Title, "{}", app.error_title);
+        let saved = crate::save::load_game(&path).unwrap().world;
+        let modified = saved.chunk_positions();
+        assert_eq!(modified.len(), 1, "só deve ser gravado o chunk da tocha");
+        let pos = modified[0];
+        let clean = crate::generation::generate_chunk(7, pos);
+        let saved = saved.chunk(pos).unwrap();
+        assert_eq!(saved.blocks().iter().zip(clean.blocks()).filter(|(a,b)| a != b).count(), 1);
+        app.fall_peak_y = START.y + 112.;
+        app.was_on_ground = false;
+        open_spring_in_mode(&mut app, &root, name, GameMode::Survival);
+        assert_eq!((app.player.pos, app.player.yaw, app.player.pitch), pose);
+        app.update(0.05);
+        assert_eq!(app.survival.health, health, "salvar e reabrir não simula uma queda");
+        assert_eq!(app.held_stack().unwrap().count, stack.count - 1);
+        assert_eq!(std::fs::read(&prepared.save_path).unwrap(), original_bytes);
+        assert_eq!(app.world.get_block(ahead), TORCH);
+        assert_eq!(app.world.get_light(ahead).1, light);
+        dry(&app);
+        println!("DEEP_CAVE_APP_OK seed=7 y=-38 moved={moved:.2} light={light} edited_blocks=1 health_preserved=1");
+    }
+
     fn open_from_list(app: &mut App, root: &Path) {
         open_named_spring(app, root, "QA Nascente Subterranea");
         assert_eq!(app.world.seed,7);
