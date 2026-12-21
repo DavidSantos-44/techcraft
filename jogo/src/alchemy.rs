@@ -214,7 +214,7 @@ impl EffectSet {
     /// nível só substitui se durar mais; nível menor não rebaixa o
     /// que já está ativo (modelo clássico contido).
     pub fn apply(&mut self, kind: EffectKind, amplifier: u8, duration: f32) {
-        if kind.is_instant() || duration <= 0.0 {
+        if kind.is_instant() || !duration.is_finite() || duration <= 0.0 {
             return;
         }
         for slot in self.slots.iter_mut() {
@@ -241,22 +241,29 @@ impl EffectSet {
     /// chama aplica cura/dano no dono dos efeitos.
     pub fn tick(&mut self, dt: f32) -> Vec<(EffectKind, u32)> {
         let mut pulses = Vec::new();
-        if dt <= 0.0 {
+        if !dt.is_finite() || dt <= 0.0 {
             return pulses;
         }
         for slot in self.slots.iter_mut() {
             let Some(effect) = slot else { continue };
+            // A parte do quadro depois da expiração não pode causar
+            // cura ou dano. Mantém o pulso que cai no fim exato do efeito.
+            let active = dt.min(effect.remaining);
             effect.remaining -= dt;
             if let Some(interval) = effect.pulse_interval() {
-                effect.tick_accum += dt;
-                let mut count = 0u32;
-                while effect.tick_accum >= interval {
-                    effect.tick_accum -= interval;
-                    count += 1;
-                }
-                if count > 0 {
-                    pulses.push((effect.kind, count));
-                }
+                let interval = f64::from(interval);
+                let total = f64::from(effect.tick_accum) + f64::from(active);
+                effect.tick_accum = if total < interval {
+                    total as f32
+                } else if total < 2.0 * interval {
+                    pulses.push((effect.kind, 1));
+                    (total - interval) as f32
+                } else {
+                    // Passo grande: conta sem iterar por pulso. O cast
+                    // satura no limite representável da contagem.
+                    pulses.push((effect.kind, (total / interval) as u32));
+                    (total % interval) as f32
+                };
             }
             if effect.remaining <= 0.0 {
                 *slot = None;
@@ -273,14 +280,14 @@ impl EffectSet {
     /// periódico (regeneração/veneno), sem passar pela regra de
     /// substituição de `apply`.
     pub fn restore(&mut self, kind: EffectKind, amplifier: u8, remaining: f32, tick_accum: f32) {
-        if kind.is_instant() || remaining <= 0.0 {
+        if kind.is_instant() || !remaining.is_finite() || remaining <= 0.0 {
             return;
         }
         let effect = ActiveEffect {
             kind,
             amplifier,
             remaining,
-            tick_accum: tick_accum.max(0.0),
+            tick_accum: if tick_accum.is_finite() { tick_accum.max(0.0) } else { 0.0 },
         };
         for slot in self.slots.iter_mut() {
             if slot.map(|e| e.kind) == Some(kind) {

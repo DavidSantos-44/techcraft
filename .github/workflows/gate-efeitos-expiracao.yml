@@ -1,0 +1,34 @@
+name: "TechCraft: cura e dano só enquanto o efeito dura"
+on:
+  push:
+    branches: ['dot/efeitos-expiracao']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  efeitos:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Conferir expiração no jogador, reabertura, poções e leite
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio --lib --test alquimia --test dot_leite --test dot_efeitos_expiracao -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'EFFECT_EXPIRY_SAVE_OK poison=0 wither=1 regeneration=1') {
+            throw 'Expiração de efeitos ou consistência do save não comprovadas.'
+          }
