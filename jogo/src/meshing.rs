@@ -590,16 +590,34 @@ impl ChunkSnapshot {
             let id = neighbor(p);
             let (sky, block) = neighbor_light(p);
             Some((id, sky, block))
-        }, |x, y, z| neighbor_light(IVec3::new(ox + x, y, oz + z)))
+        }, |x, y, z| neighbor_light(IVec3::new(ox + x, y, oz + z)), |_, _, _| false)
     }
 
     /// Caminho do renderer: resolve oito vizinhos uma vez, depois lê
     /// bloco e ambos os canais no mesmo índice durante a cópia do halo.
     pub fn capture_world(chunk: &Chunk, world: &crate::world::World, tint_seed: Option<u64>) -> Self {
+        Self::capture_world_impl::<false>(chunk, world, tint_seed)
+    }
+
+    /// Bancada A/B: o renderer padrão continua usando capture_world.
+    #[cfg(feature = "qa-snapshot-rows")]
+    #[doc(hidden)]
+    pub fn capture_world_rows(chunk: &Chunk, world: &crate::world::World, tint_seed: Option<u64>) -> Self {
+        Self::capture_world_impl::<true>(chunk, world, tint_seed)
+    }
+
+    fn capture_world_impl<const ROWS: bool>(
+        chunk: &Chunk,
+        world: &crate::world::World,
+        tint_seed: Option<u64>,
+    ) -> Self {
         let neighbors: [Option<&Chunk>; 9] = std::array::from_fn(|i| {
             if i == 4 { return None; }
             world.chunk(chunk.pos.offset(i as i32 % 3 - 1, i as i32 / 3 - 1))
         });
+        if ROWS && neighbors[1].is_none() && neighbors[7].is_none() {
+            return Self::capture_world_impl::<false>(chunk, world, tint_seed);
+        }
         let empty_sky = world.dimension.ambient_sky_light().unwrap_or(15);
         let mut snapshot = Self::capture_sampled(chunk, tint_seed, |x, y, z| {
             let ix = if x < 0 { 0 } else if x >= CHUNK_SIZE { 2 } else { 1 };
@@ -607,7 +625,20 @@ impl ChunkSnapshot {
             let neighbor = neighbors[ix + 3 * iz]?;
             let i = Chunk::cell_index(x.rem_euclid(CHUNK_SIZE), y, z.rem_euclid(CHUNK_SIZE));
             Some((neighbor.blocks()[i], neighbor.sky_light()[i], neighbor.block_light()[i]))
-        }, |_, _, _| (empty_sky, 0));
+        }, |_, _, _| (empty_sky, 0), |snap, y, z| {
+            if !ROWS { return false; }
+            // Só norte/sul têm linha contígua no chunk vizinho.
+            // O centro da linha não alcança os cantos diagonais.
+            let north = z < 0;
+            let Some(src_chunk) = neighbors[if north { 1 } else { 7 }] else { return false };
+            let src = Chunk::cell_index(0, y, if north { CHUNK_SIZE - 1 } else { 0 });
+            let dst = Self::index(0, y, z);
+            let row = CHUNK_SIZE as usize;
+            snap.blocks[dst..dst+row].copy_from_slice(&src_chunk.blocks()[src..src+row]);
+            snap.sky_light[dst..dst+row].copy_from_slice(&src_chunk.sky_light()[src..src+row]);
+            snap.block_light[dst..dst+row].copy_from_slice(&src_chunk.block_light()[src..src+row]);
+            true
+        });
         snapshot.copy_lit_furnaces_from(world);
         snapshot
     }
@@ -620,11 +651,13 @@ impl ChunkSnapshot {
     fn capture_sampled<
         S: Fn(i32, i32, i32) -> Option<(BlockId, u8, u8)>,
         M: Fn(i32, i32, i32) -> (u8, u8),
+        Z: Fn(&mut Self, i32, i32) -> bool,
     >(
         chunk: &Chunk,
         tint_seed: Option<u64>,
         sample: S,
         missing_light: M,
+        copy_z_border: Z,
     ) -> Self {
         let volume = (PAD * WORLD_HEIGHT * PAD) as usize;
         let mut snap = Self {
@@ -688,9 +721,24 @@ impl ChunkSnapshot {
                 border_cell(&mut snap, -1, y, z);
                 border_cell(&mut snap, CHUNK_SIZE, y, z);
             }
-            for x in -1..=CHUNK_SIZE {
-                border_cell(&mut snap, x, y, -1);
-                border_cell(&mut snap, x, y, CHUNK_SIZE);
+            let north = copy_z_border(&mut snap, y, -1);
+            let south = copy_z_border(&mut snap, y, CHUNK_SIZE);
+            if !north && !south {
+                for x in -1..=CHUNK_SIZE {
+                    border_cell(&mut snap, x, y, -1);
+                    border_cell(&mut snap, x, y, CHUNK_SIZE);
+                }
+            } else {
+                for (z, copied) in [(-1, north), (CHUNK_SIZE, south)] {
+                    if copied {
+                        border_cell(&mut snap, -1, y, z);
+                        border_cell(&mut snap, CHUNK_SIZE, y, z);
+                    } else {
+                        for x in -1..=CHUNK_SIZE {
+                            border_cell(&mut snap, x, y, z);
+                        }
+                    }
+                }
             }
         }
         snap
