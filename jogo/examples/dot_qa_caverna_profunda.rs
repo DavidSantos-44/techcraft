@@ -87,15 +87,15 @@ fn exercise(w: &World, r: Route) -> Option<usize> {
     None
 }
 
-fn prepare(root: &Path, seed: u64) -> Result<(), Box<dyn Error>> {
+fn prepare(root: &Path, seed: u64, mode: GameMode) -> Result<(), Box<dyn Error>> {
     if root.exists() { return Err("a bancada precisa de uma pasta nova".into()); }
     let (world, chunks, routes) = corridor(seed);
     let (route, ticks) = routes.into_iter().find_map(|r| exercise(&world,r).map(|t|(r,t)))
         .ok_or("não foi encontrado corredor seco de ardósia com pelo menos oito células")?;
     std::fs::create_dir(root)?;
-    let entry = create_world_entry(&root.join("mundos"), "QA Caverna Profunda", seed, GameMode::Creative.name())?;
+    let entry = create_world_entry(&root.join("mundos"), "QA Caverna Profunda", seed, mode.name())?;
     let mut state = SurvivalState::new();
-    state.mode = GameMode::Creative;
+    state.mode = mode;
     state.inventory.slots[0] = Some(ItemStack::new(&ItemRegistry::new(),ITEM_TORCH,64));
     let spawn = feet(route.start);
     let yaw = if route.direction.x == 1 { -std::f32::consts::FRAC_PI_2 } else { std::f32::consts::PI };
@@ -117,10 +117,15 @@ fn prepare(root: &Path, seed: u64) -> Result<(), Box<dyn Error>> {
 
 fn main() -> Result<(), Box<dyn Error>> {
     let mut args = std::env::args_os().skip(1);
-    let root = args.next().ok_or("uso: dot_qa_caverna_profunda PASTA_NOVA [SEED]")?;
+    let root = args.next().ok_or("uso: dot_qa_caverna_profunda PASTA_NOVA [SEED] [--survival]")?;
     let seed = args.next().map(|seed| seed.to_string_lossy().parse::<u64>()).transpose()?.unwrap_or(7);
+    let mode = match args.next() {
+        None => GameMode::Creative,
+        Some(flag) if flag == "--survival" => GameMode::Survival,
+        _ => return Err("argumento inesperado".into()),
+    };
     if args.next().is_some() { return Err("argumento inesperado".into()); }
-    prepare(Path::new(&root),seed)
+    prepare(Path::new(&root),seed,mode)
 }
 
 #[cfg(test)]
@@ -132,7 +137,7 @@ mod tests {
         let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
         let root = std::env::temp_dir().join(format!("techcraft-deep-cave-{}-{nonce}",std::process::id()));
         assert!(!root.exists());
-        let result = prepare(&root,7);
+        let result = prepare(&root,7,GameMode::Survival);
         if root.exists() { std::fs::remove_dir_all(root).unwrap(); }
         result.unwrap();
     }

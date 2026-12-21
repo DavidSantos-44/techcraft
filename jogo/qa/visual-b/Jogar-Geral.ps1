@@ -138,6 +138,18 @@ try {
             }
         }
     }
+    $cave = Get-Item -LiteralPath (Join-Path $worlds 'qa-caverna-profunda') -Force -ErrorAction SilentlyContinue
+    if ($cave) {
+        if (-not $cave.PSIsContainer -or ($cave.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'A caverna profunda precisa estar dentro da previa, sem atalhos.'
+        }
+        foreach ($file in @('meta.cfg','mundo.dvxl')) {
+            $save = Get-Item -LiteralPath (Join-Path $cave.FullName $file) -Force
+            if ($save.PSIsContainer -or ($save.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                throw 'Arquivos da caverna profunda precisam estar dentro da previa, sem atalhos.'
+            }
+        }
+    }
     if ((Get-Content -LiteralPath $updater -Raw).Trim() -cne 'off') { throw 'Atualizador da previa precisa estar desligado.' }
     $java = if ($env:TECHCRAFT_JAVA_REF) { Compatible $env:TECHCRAFT_JAVA_REF } else { Resolve-Java }
     if (-not $java -and $env:TECHCRAFT_JAVA_REF -and -not $CheckOnly) { $java = Resolve-Java }

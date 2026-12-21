@@ -3,7 +3,8 @@ param(
     [Parameter(Mandatory=$true)][string]$EndFixture,
     [switch]$IncluirTravessia,
     [switch]$IncluirDuasNascentes,
-    [switch]$IncluirGato
+    [switch]$IncluirGato,
+    [switch]$IncluirCaverna
 )
 $ErrorActionPreference = 'Stop'
 if ((git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA) { throw 'Fonte diferente do CI.' }
@@ -46,6 +47,19 @@ if ($IncluirGato) {
     Move-Item -LiteralPath (Join-Path $catStage 'mundos/qa-gato') -Destination (Join-Path $qa 'mundos')
     $catHash = (Get-FileHash -LiteralPath (Join-Path $OutputRoot $catRel)).Hash
     Remove-Item -LiteralPath $catStage -Recurse
+}
+$caveRel = 'qa-end-nativo/mundos/qa-caverna-profunda/mundo.dvxl'
+if ($IncluirCaverna) {
+    $caveStage = Join-Path $env:RUNNER_TEMP 'techcraft-caverna-montagem'
+    $built = @(& "$build/examples/dot_qa_caverna_profunda.exe" $caveStage 7 '--survival')
+    $status = $LASTEXITCODE
+    $built | Write-Output
+    if ($status -ne 0 -or $built -cnotcontains 'DEEP_CAVE_WALK_OK seed=7 x=-46 y=-38 z=18 cells=10 ticks=42 edited=0') {
+        throw 'A caverna profunda não ficou pronta.'
+    }
+    Move-Item -LiteralPath (Join-Path $caveStage 'mundos/qa-caverna-profunda') -Destination (Join-Path $qa 'mundos')
+    $caveHash = (Get-FileHash -LiteralPath (Join-Path $OutputRoot $caveRel)).Hash
+    Remove-Item -LiteralPath $caveStage -Recurse
 }
 foreach ($file in @('Jogar-Geral.cmd','Jogar-Geral.ps1')) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $OutputRoot
@@ -143,6 +157,13 @@ if ($IncluirGato) {
     "TECHCRAFT_TEST_GENERAL_CAT_ROOT=$(Join-Path $copy 'qa-end-nativo')" | Out-File -LiteralPath $env:GITHUB_ENV -Append
     Write-Output 'GENERAL_CAT_PACKAGE_OK'
 }
+if ($IncluirCaverna) {
+    if ((Get-FileHash -LiteralPath (Join-Path $copy $caveRel)).Hash -cne $caveHash) {
+        throw 'O lançador alterou o save da caverna profunda.'
+    }
+    "TECHCRAFT_TEST_DEEP_CAVE_WORLD=$(Join-Path $copy 'qa-end-nativo')" | Out-File -LiteralPath $env:GITHUB_ENV -Append
+    Write-Output 'GENERAL_DEEP_CAVE_PACKAGE_OK'
+}
 Write-Output 'GENERAL_LAUNCHER_OK'
 
 $geral8 = $IncluirGato -and $env:GITHUB_REF_NAME -ceq 'dot/previa-geral-8'
@@ -171,9 +192,13 @@ if ($IncluirGato) {
         'Mire no gato segurando salmao ou bacalhau cru; clique com o botao direito. Salve e reabra.',
         'A arena precisa da textura do gato da instalacao local. Se nao abrir, os outros mundos continuam acessiveis.')
 }
+if ($IncluirCaverna) {
+    $guide += @('', 'QA Caverna Profunda: em Sobrevivencia, coloque uma tocha do slot 1 e caminhe em frente.',
+        'Salve e reabra. Voce deve continuar em Y -38, com vida intacta e a tocha acesa.')
+}
 $guide | Set-Content -Encoding utf8 -LiteralPath (Join-Path $OutputRoot 'LEIA-TESTE.txt')
 $binaryHash = (Get-FileHash -LiteralPath (Join-Path $OutputRoot 'TechCraft-Visual-B.exe')).Hash
-$packageKind = if ($geral8) { 'previa-geral-8' } elseif ($IncluirGato) { 'candidata-nascentes-end-gato' } elseif ($IncluirTravessia) { 'candidata-end-terreno' } else { 'previa-geral-7-nascente' }
+$packageKind = if ($IncluirCaverna) { 'candidata-sobrevivencia-caverna' } elseif ($geral8) { 'previa-geral-8' } elseif ($IncluirGato) { 'candidata-nascentes-end-gato' } elseif ($IncluirTravessia) { 'candidata-end-terreno' } else { 'previa-geral-7-nascente' }
 @{tipo=$packageKind;fonte=$env:GITHUB_SHA;sha256=$binaryHash} |
     ConvertTo-Json | Set-Content -Encoding utf8 -LiteralPath (Join-Path $OutputRoot 'previa-manifesto.json')
 $expected = @('Jogar-Geral.cmd','Jogar-Geral.ps1','TechCraft-Visual-B.exe','Preparar-Navio.exe',
@@ -187,6 +212,9 @@ if ($IncluirDuasNascentes) {
 }
 if ($IncluirGato) {
     $expected += @('qa-end-nativo/mundos/qa-gato/meta.cfg',$catRel)
+}
+if ($IncluirCaverna) {
+    $expected += @('qa-end-nativo/mundos/qa-caverna-profunda/meta.cfg',$caveRel)
 }
 $files = @(Get-ChildItem -LiteralPath $OutputRoot -Recurse -File -Force)
 if ($files.Count -ne $expected.Count) { throw 'Quantidade inesperada de arquivos na previa geral.' }
