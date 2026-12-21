@@ -54,8 +54,16 @@ fn sequence(seed: u64) -> (Arc<BlockRegistry>, Vec<(Cause, [View; 3])>) {
     let boundary = IVec3::new(31, y, 8);
     world.set_block(boundary, WATER);
     out.push((Cause::Edit, capture(&world, &points)));
-    assert!(world.insert_generated_chunk(generate_chunk(seed, neighbor)));
-    assert_ne!(world.get_block(IVec3::new(32, y, 8)), WATER);
+    // O gerador pode pôr água também do outro lado da borda. A janela
+    // de ar torna o controle determinístico sem alterar o resto do chunk.
+    let mut arriving = generate_chunk(seed, neighbor);
+    for z in 7..=9 {
+        for dy in -1..=1 {
+            arriving.set(0, y + dy, z, AIR);
+        }
+    }
+    assert!(world.insert_generated_chunk(arriving));
+    assert_eq!(world.get_block(IVec3::new(32, y, 8)), AIR);
     out.push((Cause::Neighbor, capture(&world, &points)));
     assert!(world.remove_chunk(neighbor).is_some());
     out.push((Cause::Neighbor, capture(&world, &points)));
