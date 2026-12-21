@@ -174,6 +174,35 @@ impl FurnaceState {
         [self.input,self.fuel,self.output]
     }
 
+    /// Shift-clique do inventário. Receita tem precedência sobre
+    /// combustível (tronco na fornalha), e nunca entra pela saída.
+    pub fn quick_move_from_inventory(
+        &mut self,
+        kind: FurnaceKind,
+        inventory: &mut crate::item::Inventory,
+        slot: usize,
+        registry: &ItemRegistry,
+    ) -> bool {
+        use crate::{item::HOTBAR_SLOTS, storage::shift_transfer};
+        let Some(stack) = inventory.slots.get(slot).copied().flatten() else {
+            return false;
+        };
+        let destination = if kind.recipe(stack.item).is_some() {
+            &mut self.input
+        } else if is_furnace_fuel(stack.item) {
+            &mut self.fuel
+        } else {
+            // Itens que o forno não usa só mudam entre a mochila e a barra.
+            let (hotbar, backpack) = inventory.slots.split_at_mut(HOTBAR_SLOTS);
+            return if slot < HOTBAR_SLOTS {
+                shift_transfer(hotbar, slot, backpack, registry)
+            } else {
+                shift_transfer(backpack, slot - HOTBAR_SLOTS, hotbar, registry)
+            };
+        };
+        shift_transfer(&mut inventory.slots, slot, std::slice::from_mut(destination), registry)
+    }
+
     /// Comparator: a chama/progresso/XP não são estoque. O denominador
     /// inclui os 3 slots físicos mesmo quando estão vazios.
     pub fn analog_signal(&self,items:&ItemRegistry)->u8 {

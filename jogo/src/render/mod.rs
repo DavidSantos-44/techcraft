@@ -6529,9 +6529,18 @@ impl App {
         let initial=self.furnaces.get(&pos).map(FurnaceState::inventory_slots).unwrap_or([None;3]);
         match hit {
             FurnaceHit::Inventory(slot) => {
-                let cursor = self.cursor_stack.take();
-                self.cursor_stack =
-                    self.survival.inventory.click_slot(slot, cursor, right_button, &self.items);
+                if shift && self.cursor_stack.is_none() {
+                    let mut furnace = self.furnaces.get(&pos).copied().unwrap_or_default();
+                    if furnace.quick_move_from_inventory(kind, &mut self.survival.inventory, slot, &self.items)
+                        && furnace.inventory_slots() != initial
+                    {
+                        self.furnaces.insert(pos, furnace);
+                    }
+                } else {
+                    let cursor = self.cursor_stack.take();
+                    self.cursor_stack =
+                        self.survival.inventory.click_slot(slot, cursor, right_button, &self.items);
+                }
             }
             FurnaceHit::Input | FurnaceHit::Fuel | FurnaceHit::Output => {
                 if !shift {
@@ -16439,6 +16448,60 @@ mod tests_livro_inventario {
         app.furnace_click_at(pos,kind,&layout,false);
         assert_eq!(app.cursor_stack.unwrap().item,ITEM_IRON_INGOT);
         assert!(app.furnaces[&pos].output.is_none());
+    }
+
+    #[test]
+    fn fornalha_shift_move_entrada_combustivel_e_sobra_sem_cursor() {
+        use crate::item::{ITEM_COAL, ITEM_DIAMOND, ITEM_LOG, ITEM_RAW_IRON, ITEM_SALMON};
+        let mut app = App::build(AudioEngine::silent_for_test);
+        for (block, kind, raw, layout) in [
+            (crate::block::FURNACE, FurnaceKind::Furnace, ITEM_RAW_IRON,
+                crate::hud::java_furnace_layout(1280, 720)),
+            (crate::block::SMOKER, FurnaceKind::Smoker, ITEM_SALMON,
+                crate::hud::furnace_layout(16.0 / 9.0)),
+        ] {
+            let pos = IVec3::new(4, 110, 4);
+            app.world.set_block_quiet(pos, block);
+            app.furnaces.insert(pos, FurnaceState::new());
+            let stack = |id, count| ItemStack::new(&ItemRegistry::new(), id, count);
+            app.furnaces.get_mut(&pos).unwrap().input = Some(stack(raw, 63));
+            app.survival.inventory.slots.fill(None);
+            app.survival.inventory.slots[10] = Some(stack(raw, 3));
+            app.survival.inventory.slots[11] = Some(stack(ITEM_COAL, 9));
+            app.survival.inventory.slots[12] = Some(stack(ITEM_DIAMOND, 5));
+            app.cursor_stack = None;
+            app.keys.insert(KeyCode::ShiftLeft);
+            for i in [10, 11, 12] {
+                app.mouse_ndc = center(layout.inventory[i]);
+                assert_eq!(furnace_hit_test(&layout, app.mouse_ndc), Some(FurnaceHit::Inventory(i)));
+                app.furnace_click_at(pos, kind, &layout, false);
+                assert!(app.cursor_stack.is_none());
+            }
+            let f = app.furnaces[&pos];
+            assert_eq!(f.input, Some(stack(raw, 64)));
+            assert_eq!(f.fuel, Some(stack(ITEM_COAL, 9)));
+            assert!(f.output.is_none());
+            assert_eq!(app.survival.inventory.slots[10], Some(stack(raw, 2)));
+            assert_eq!(app.survival.inventory.slots[0], Some(stack(ITEM_DIAMOND, 5)));
+            assert!(app.survival.inventory.slots[11].is_none());
+            assert!(app.survival.inventory.slots[12].is_none());
+            // Madeira que serve para fabricar carvão vai à entrada da
+            // fornalha, mas só é combustível do defumador.
+            app.furnaces.insert(pos, FurnaceState::new());
+            app.survival.inventory.slots[13] = Some(stack(ITEM_LOG, 4));
+            app.mouse_ndc = center(layout.inventory[13]);
+            app.furnace_click_at(pos, kind, &layout, false);
+            let f = app.furnaces[&pos];
+            if kind == FurnaceKind::Furnace {
+                assert_eq!(f.input, Some(stack(ITEM_LOG, 4)));
+                assert!(f.fuel.is_none());
+            } else {
+                assert_eq!(f.fuel, Some(stack(ITEM_LOG, 4)));
+                assert!(f.input.is_none());
+            }
+            assert!(app.survival.inventory.slots[13].is_none());
+        }
+        println!("FURNACE_QUICK_MOVE_OK layouts=2 retained=2 recipes_unchanged=1");
     }
 
     #[test]
