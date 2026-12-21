@@ -4,7 +4,8 @@ param(
     [switch]$IncluirTravessia,
     [switch]$IncluirDuasNascentes,
     [switch]$IncluirGato,
-    [switch]$IncluirCaverna
+    [switch]$IncluirCaverna,
+    [switch]$IncluirEstacoes
 )
 $ErrorActionPreference = 'Stop'
 if ((git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA) { throw 'Fonte diferente do CI.' }
@@ -60,6 +61,21 @@ if ($IncluirCaverna) {
     Move-Item -LiteralPath (Join-Path $caveStage 'mundos/qa-caverna-profunda') -Destination (Join-Path $qa 'mundos')
     $caveHash = (Get-FileHash -LiteralPath (Join-Path $OutputRoot $caveRel)).Hash
     Remove-Item -LiteralPath $caveStage -Recurse
+}
+$stationsRel = 'qa-end-nativo/mundos/qa-recipientes-e-bigorna/mundo.dvxl'
+$stationsMeta = 'qa-end-nativo/mundos/qa-recipientes-e-bigorna/meta.cfg'
+if ($IncluirEstacoes) {
+    $stationsStage = Join-Path $env:RUNNER_TEMP 'techcraft-estacoes-montagem'
+    $built = @(& "$build/examples/dot_qa_estacoes.exe" $stationsStage)
+    $status = $LASTEXITCODE
+    $built | Write-Output
+    if ($status -ne 0 -or $built -cnotcontains 'CONTAINER_ROOM_OK seed=42081 stations=4 chunks=1 steps=41') {
+        throw 'A sala de estações não ficou pronta.'
+    }
+    Move-Item -LiteralPath (Join-Path $stationsStage 'mundos/qa-recipientes-e-bigorna') -Destination (Join-Path $qa 'mundos')
+    $stationsHash = (Get-FileHash -LiteralPath (Join-Path $OutputRoot $stationsRel)).Hash
+    $stationsMetaHash = (Get-FileHash -LiteralPath (Join-Path $OutputRoot $stationsMeta)).Hash
+    Remove-Item -LiteralPath $stationsStage -Recurse
 }
 foreach ($file in @('Jogar-Geral.cmd','Jogar-Geral.ps1')) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $OutputRoot
@@ -164,11 +180,21 @@ if ($IncluirCaverna) {
     "TECHCRAFT_TEST_DEEP_CAVE_WORLD=$(Join-Path $copy 'qa-end-nativo')" | Out-File -LiteralPath $env:GITHUB_ENV -Append
     Write-Output 'GENERAL_DEEP_CAVE_PACKAGE_OK'
 }
+if ($IncluirEstacoes) {
+    if ((Get-FileHash -LiteralPath (Join-Path $copy $stationsRel)).Hash -cne $stationsHash -or
+        (Get-FileHash -LiteralPath (Join-Path $copy $stationsMeta)).Hash -cne $stationsMetaHash) {
+        throw 'O lançador alterou a sala de estações.'
+    }
+    "TECHCRAFT_TEST_STATION_ROOM=$(Join-Path $copy 'qa-end-nativo')" | Out-File -LiteralPath $env:GITHUB_ENV -Append
+    Write-Output 'GENERAL_STATIONS_PACKAGE_OK'
+}
 Write-Output 'GENERAL_LAUNCHER_OK'
 
 $geral8 = $IncluirGato -and $env:GITHUB_REF_NAME -ceq 'dot/previa-geral-8'
 $geral9 = $IncluirCaverna -and $IncluirGato -and $IncluirDuasNascentes -and $IncluirTravessia -and $env:GITHUB_REF_NAME -ceq 'dot/previa-geral-9'
-$title = if ($geral9) { 'PREVIA GERAL 9 TECHCRAFT - CAVERNA PROFUNDA E SOBREVIVENCIA' } elseif ($geral8) { 'PREVIA GERAL 8 TECHCRAFT - NASCENTES, END E GATO' } elseif ($IncluirGato) { 'CANDIDATA TECHCRAFT - NASCENTES, END E GATO' } elseif ($IncluirTravessia) { 'CANDIDATA TECHCRAFT - END E TERRENO' } else { 'PREVIA GERAL 7 TECHCRAFT - NASCENTE SUBTERRANEA' }
+$geral10 = $IncluirEstacoes -and $IncluirCaverna -and $IncluirGato -and $IncluirDuasNascentes -and $IncluirTravessia -and $env:GITHUB_REF_NAME -ceq 'dot/previa-geral-10'
+if ($IncluirEstacoes -and -not $geral10) { throw 'A sala de estações exige o pacote geral completo.' }
+$title = if ($geral10) { 'PREVIA GERAL 10 TECHCRAFT - RECIPIENTES E BIGORNA' } elseif ($geral9) { 'PREVIA GERAL 9 TECHCRAFT - CAVERNA PROFUNDA E SOBREVIVENCIA' } elseif ($geral8) { 'PREVIA GERAL 8 TECHCRAFT - NASCENTES, END E GATO' } elseif ($IncluirGato) { 'CANDIDATA TECHCRAFT - NASCENTES, END E GATO' } elseif ($IncluirTravessia) { 'CANDIDATA TECHCRAFT - END E TERRENO' } else { 'PREVIA GERAL 7 TECHCRAFT - NASCENTE SUBTERRANEA' }
 $guide = @($title,
   'Extraia o ZIP em pasta nova e abra somente Jogar-Geral.cmd.',
   'Para trocar de teste: Esc > Salvar e sair para o menu > Jogar. Nao feche o jogo.',
@@ -210,9 +236,22 @@ if ($geral9) {
         'Outras mudancas: Shift + clique na bigorna, fornalha e defumador; correcao de efeitos e pesca em agua corrente.'
     )
 }
+if ($geral10) {
+    $guide = @(
+        $title,
+        'Extraia o ZIP em pasta nova e abra somente Jogar-Geral.cmd.',
+        'Entre em QA Recipientes e Bigorna. As quatro estacoes estao na mesma fileira.',
+        '1. Fornalha e defumador: aponte para o resultado e pressione Q. Cai um item e sai XP so na primeira retirada.',
+        '2. Suporte de pocoes: aponte para o acucar e pressione Ctrl+Q. Os quatro acucares saem juntos.',
+        '3. Bigorna: renomeie a espada do primeiro slot para Aço do Açude e recolha com Shift+clique.',
+        '   Salve e reabra: o nome, os itens deixados no chao e o estado das estacoes devem persistir.',
+        'Se ainda nao testou a caverna profunda ou as duas nascentes, continuam disponiveis no mesmo menu.',
+        'Sem alterar mundos pessoais. Atualizador desligado. Recursos do Java lidos da instalacao local.'
+    )
+}
 $guide | Set-Content -Encoding utf8 -LiteralPath (Join-Path $OutputRoot 'LEIA-TESTE.txt')
 $binaryHash = (Get-FileHash -LiteralPath (Join-Path $OutputRoot 'TechCraft-Visual-B.exe')).Hash
-$packageKind = if ($geral9) { 'previa-geral-9' } elseif ($IncluirCaverna) { 'candidata-sobrevivencia-caverna' } elseif ($geral8) { 'previa-geral-8' } elseif ($IncluirGato) { 'candidata-nascentes-end-gato' } elseif ($IncluirTravessia) { 'candidata-end-terreno' } else { 'previa-geral-7-nascente' }
+$packageKind = if ($geral10) { 'previa-geral-10' } elseif ($geral9) { 'previa-geral-9' } elseif ($IncluirCaverna) { 'candidata-sobrevivencia-caverna' } elseif ($geral8) { 'previa-geral-8' } elseif ($IncluirGato) { 'candidata-nascentes-end-gato' } elseif ($IncluirTravessia) { 'candidata-end-terreno' } else { 'previa-geral-7-nascente' }
 @{tipo=$packageKind;fonte=$env:GITHUB_SHA;sha256=$binaryHash} |
     ConvertTo-Json | Set-Content -Encoding utf8 -LiteralPath (Join-Path $OutputRoot 'previa-manifesto.json')
 $expected = @('Jogar-Geral.cmd','Jogar-Geral.ps1','TechCraft-Visual-B.exe','Preparar-Navio.exe',
@@ -230,6 +269,7 @@ if ($IncluirGato) {
 if ($IncluirCaverna) {
     $expected += @('qa-end-nativo/mundos/qa-caverna-profunda/meta.cfg',$caveRel)
 }
+if ($IncluirEstacoes) { $expected += @($stationsMeta, $stationsRel) }
 $files = @(Get-ChildItem -LiteralPath $OutputRoot -Recurse -File -Force)
 if ($files.Count -ne $expected.Count) { throw 'Quantidade inesperada de arquivos na previa geral.' }
 foreach ($relative in $expected) {

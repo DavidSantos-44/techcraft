@@ -21,7 +21,10 @@ fn estacoes_abre_caminha_descarta_renomeia_e_reabre() {
         }
     }
     let fixture = PathBuf::from(std::env::var_os("TECHCRAFT_TEST_STATION_ROOM").unwrap());
-    let source = list_worlds(&fixture.join(WORLDS_DIR)).pop().unwrap();
+    let source = list_worlds(&fixture.join(WORLDS_DIR))
+        .into_iter()
+        .find(|entry| entry.name == "QA Recipientes e Bigorna")
+        .expect("a sala de estações não foi incluída");
     let original = fs::read(&source.save_path).unwrap();
     let nonce = SystemTime::now()
         .duration_since(UNIX_EPOCH)
