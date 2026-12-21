@@ -1,0 +1,31 @@
+name: "TechCraft: custo frio e reuso de malhas"
+on:
+  push:
+    branches: ['dot/qa-malha-custo-frio']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+jobs:
+  cpu:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Medir CPU incluindo primeira malha e verificar igualdade
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable run --locked --release --manifest-path jogo/Cargo.toml --features qa-mesh-sections --example dot_qa_mesh_frio)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or @($out -cmatch '^MESH_COLD_ORACLE scene=(localizada|vertical) snapshots=13 ').Count -ne 2 -or @($out -cmatch '^MESH_COLD_CPU edits=(0|1|4|12) ').Count -ne 8) {
+            throw 'Faltaram igualdade ou medições do custo frio.'
+          }
