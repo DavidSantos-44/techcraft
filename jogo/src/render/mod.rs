@@ -6307,6 +6307,8 @@ impl App {
             self.hopper_qa_drop(pos,all)
         } else if let Some(pos) = self.shulker_box_open {
             self.shulker_box_drop(pos, all)
+        } else if let Some(pos) = self.brewing_open {
+            self.brewing_drop(pos, all)
         } else if let Some(pos) = self.chest_open {
             let Some(view) = world_chest_view(&self.world, pos) else { return };
             let (layout,_)=self.chest_layout_for(view.len()>27);
@@ -6330,7 +6332,7 @@ impl App {
                 || self.trade_open.is_some() || self.terminal_open.is_some()
                 || self.cpu_open.is_some() || self.enchant_open.is_some()
                 || self.anvil_open.is_some() || self.machine_open.is_some()
-                || self.brewing_open.is_some() || self.furnace_open.is_some()
+                || self.furnace_open.is_some()
             {
                 return;
             }
@@ -6381,6 +6383,21 @@ impl App {
             crate::hud::java_brewing_layout(w,h)
         } else { brewing_layout(self.aspect()) };
         (layout,pack)
+    }
+
+    fn brewing_drop(&mut self, pos: IVec3, all: bool) -> Option<ItemStack> {
+        if self.world.get_block(pos) != crate::block::BREWING_STAND {
+            self.close_ui();
+            return None;
+        }
+        let (layout, _) = self.brewing_layout_for();
+        let slot = match brewing_hit_test(&layout, self.mouse_ndc)? {
+            BrewingHit::Inventory(i) => &mut self.survival.inventory.slots[i],
+            BrewingHit::Ingredient => &mut self.brewing.get_mut(&pos)?.ingredient,
+            BrewingHit::Fuel => &mut self.brewing.get_mut(&pos)?.fuel,
+            BrewingHit::Bottle(i) => &mut self.brewing.get_mut(&pos)?.bottles[i],
+        };
+        take_for_drop(slot, all)
     }
 
     fn brewing_click(&mut self, pos: IVec3, right_button: bool) {
@@ -14555,6 +14572,75 @@ mod tests_pocao_ciclo {
         }
         assert!(app.wither.is_none());
         assert_eq!(app.drops.iter().filter(|d| d.stack.item == ITEM_NETHER_STAR).count(), 1);
+    }
+
+    #[test]
+    fn suporte_q_descarta_slots_reais_sem_perder_cargas_nem_duplicar() {
+        use std::{fs, time::{SystemTime, UNIX_EPOCH}};
+        struct Temp(std::path::PathBuf);
+        impl Drop for Temp {
+            fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+        }
+        let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = Temp(std::env::temp_dir().join(format!("tc-brewing-q-{}-{stamp}", std::process::id())));
+        fs::create_dir_all(&dir.0).unwrap();
+        let path = dir.0.join(crate::shell::WORLD_SAVE_FILE);
+        let mut app = player_world();
+        app.current_world = Some(WorldEntry {
+            name: "QA Descarte no suporte".into(), slug: "qa-suporte-q".into(),
+            dir: dir.0.clone(), save_path: path.clone(), seed: None, mode: None,
+            size_bytes: 0, modified_unix: None,
+        });
+        app.world.set_block(STAND, BREWING_STAND);
+        app.player.pitch = -0.15;
+        app.use_right(true);
+        assert_eq!(app.brewing_open, Some(STAND));
+
+        let powder = ItemStack::new(&app.items, ITEM_BLAZE_POWDER, 6);
+        let wart = ItemStack::new(&app.items, ITEM_NETHER_WART, 4);
+        let bottle = ItemStack::new(&app.items, ITEM_WATER_BOTTLE, 1);
+        let sugar = ItemStack::new(&app.items, ITEM_SUGAR, 3);
+        let state = app.brewing.get_mut(&STAND).unwrap();
+        state.fuel = Some(powder);
+        state.ingredient = Some(wart);
+        state.bottles = [Some(bottle), Some(bottle), None];
+        state.fuel_charges = 17;
+        app.survival.inventory.slots[0] = Some(sugar);
+        let layout = app.brewing_layout_for().0;
+        let hover = |app: &mut App, (l, b, r, t): (f32, f32, f32, f32)| {
+            app.mouse_ndc = ((l+r)*0.5, (b+t)*0.5);
+        };
+        hover(&mut app, layout.fuel);
+        app.cursor_stack = Some(bottle);
+        app.drop_key();
+        assert!(app.drops.is_empty());
+        app.cursor_stack = None;
+        app.drop_key();
+        assert_eq!(app.brewing[&STAND].fuel, Some(ItemStack { count: 5, ..powder }));
+
+        hover(&mut app, layout.ingredient);
+        app.keys.insert(KeyCode::ControlLeft);
+        app.drop_key();
+        app.keys.remove(&KeyCode::ControlLeft);
+        assert_eq!(app.brewing[&STAND].ingredient, None);
+
+        hover(&mut app, layout.bottles[0]);
+        app.drop_key();
+        app.drop_key(); // slot vazio não descarta o item selecionado.
+        hover(&mut app, layout.inventory[0]);
+        app.drop_key();
+        let dropped = vec![ItemStack { count: 1, ..powder }, wart, bottle, ItemStack { count: 1, ..sugar }];
+        let stacks = |app: &App| app.drops.iter().map(|d| d.stack).collect::<Vec<_>>();
+        let expected = app.brewing[&STAND];
+        assert_eq!(expected.bottles, [None, Some(bottle), None]);
+        assert_eq!(expected.fuel_charges, 17);
+        assert_eq!(stacks(&app), dropped);
+        assert!(app.save_game());
+        app.load_save_from(&path).unwrap();
+        assert_eq!(app.brewing[&STAND], expected);
+        assert_eq!(stacks(&app), dropped);
+        assert_eq!(app.survival.inventory.slots[0], Some(ItemStack { count: 2, ..sugar }));
+        println!("BREW_Q_DROP_OK slots=4 drops=4 charges=17 reopened=1");
     }
 
     #[test]
