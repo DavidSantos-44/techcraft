@@ -1,0 +1,32 @@
+name: "TechCraft: malha em edições e bordas reais"
+on:
+  push:
+    branches: ['dot/qa-malha-trilha']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+jobs:
+  cpu:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Comparar malhas com relight e troca de vizinho
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable run --locked --release --manifest-path jogo/Cargo.toml --features qa-mesh-sections --example dot_qa_mesh_real)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          $oracle = @($out -cmatch '^MESH_TRACE_REAL_OK seed=(17|41|1021) cases=39 .* topology=6 changed_halo=2$')
+          if ($status -ne 0 -or $oracle.Count -ne 3 -or @($out -cmatch '^MESH_TRACE_REAL_CPU seed=(17|41|1021) ').Count -ne 3) {
+            throw 'Faltou validação da troca de vizinho, luz ou custo completo.'
+          }

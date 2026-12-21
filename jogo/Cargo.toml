@@ -103,3 +103,7 @@ required-features = ["render", "qa-mesh-sections"]
 [[example]]
 name = "dot_qa_mesh_frio"
 required-features = ["qa-mesh-sections"]
+
+[[example]]
+name = "dot_qa_mesh_real"
+required-features = ["qa-mesh-sections"]
