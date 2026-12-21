@@ -42,3 +42,13 @@ jobs:
           if ($status -ne 0 -or @($out -cmatch '^FLUID_DUE_GATE_CPU pending=(32|256|1024) ticks=29 reps=88 ').Count -ne 3) {
             throw 'Faltou a medição em três tamanhos de fila.'
           }
+      - name: Medir balde e lava ativos com o mesmo resultado por tick
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --release --locked --lib fluid_due_gate_bancada_mista -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or @($out -cmatch '^FLUID_DUE_MIXED_CPU profile=[012] ticks=120 reps=27 edits=[1-9][0-9]+ ').Count -ne 3) {
+            throw 'Carga mista com equivalência não foi comprovada.'
+          }

@@ -1794,4 +1794,87 @@ mod due_gate {
                 samples[0][n/2],samples[1][n/2],samples[0][n*95/100],samples[1][n*95/100]);
         }
     }
+
+    #[test]
+    #[ignore = "benchmark de CPU isolado; usa terreno real com balde, queda e lava"]
+    fn fluid_due_gate_bancada_mista() {
+        use std::{hint::black_box,time::Instant};
+        let seed = 7;
+        let center=ChunkPos::new(10,4);
+        let terrain: Vec<_> = (-1..=1).flat_map(|z| (-1..=1)
+            .map(move |x| generate_chunk(seed,center.offset(x,z)))).collect();
+        let (x,z)=center.origin();
+        let src = IVec3::new(x+14,201,z+8);
+        let lava = IVec3::new(x+17,201,z+9);
+        let fixtures = |profile:u8| {
+            let mut world=World::new(seed);
+            world.insert_chunks_batch(terrain.clone());
+            for xx in x+8..x+24 {
+                for zz in z+3..z+14 {
+                    world.set_block_quiet(IVec3::new(xx,200,zz),STONE);
+                }
+            }
+            world.set_block_quiet(src,WATER);
+            let mut fluid=FluidSystem::new();
+            fluid.notify(src);
+            if profile>0 {
+                world.set_block_quiet(lava,LAVA);
+                fluid.notify(lava);
+            }
+            // Segunda queda em parede de caverna só no perfil misto.
+            if profile==2 {
+                let opening=IVec3::new(161,29,70);
+                world.set_block_quiet(opening,WATER);
+                fluid.notify(opening);
+                for i in 0..96 {
+                    fluid.enqueue(IVec3::new(x+150+i,201,z),15+(i%2) as u64);
+                }
+            }
+            (world,fluid)
+        };
+        for profile in 0..3 {
+            let mut samples = [Vec::new(),Vec::new()];
+            let mut mean_edits = 0;
+            for rep in 0..32 {
+                let mut reference = None;
+                for mode in [rep%2,1-rep%2] {
+                    let (mut world,mut fluid)=fixtures(profile);
+                    let mut elapsed=0;
+                    let mut edits=0;
+                    let mut checksum=0u64;
+                    for tick in 0..120 {
+                        if tick==72 {
+                            world.set_block_quiet(src,AIR);
+                            fluid.notify(src);
+                        }
+                        let clock=Instant::now();
+                        let changed = if mode==0 {
+                            fluid.tick_with_due_gate::<false>(&mut world,0.05)
+                        } else {
+                            fluid.tick(&mut world,0.05)
+                        };
+                        elapsed+=clock.elapsed().as_nanos();
+                        for p in black_box(changed) {
+                            let block=world.get_block(p).0 as u64;
+                            checksum = checksum.rotate_left(7) ^ (
+                                p.x as u64 ^ (p.y as u64)<<17 ^ (p.z as u64)<<29 ^ block<<43 ^ tick);
+                            edits+=1;
+                        }
+                    }
+                    let proof=(checksum,edits,fluid.pending());
+                    if let Some(expected)=reference { assert_eq!(proof,expected); }
+                    else { reference=Some(proof); }
+                    assert!(edits>64,"cenário sem alterações suficientes: {profile}");
+                    if rep>=5 { samples[mode].push(elapsed); }
+                    mean_edits=edits;
+                }
+            }
+            for durations in &mut samples { durations.sort_unstable(); }
+            let mid=samples[0].len()/2;
+            let high=samples[0].len()*95/100;
+            println!("FLUID_DUE_MIXED_CPU profile={profile} ticks=120 reps=27 edits={mean_edits} legacy_p50_ns={} due_p50_ns={} legacy_p95_ns={} due_p95_ns={}",
+                samples[0][mid],samples[1][mid],samples[0][high],samples[1][high]);
+        }
+    }
+
 }
