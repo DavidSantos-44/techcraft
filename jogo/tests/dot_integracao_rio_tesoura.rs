@@ -7,7 +7,7 @@ use jogo_voxel::{
     item::{ItemRegistry, ItemStack, ITEM_SHEARS, SHEARS_DURABILITY},
     math::{IVec3, Vec3},
     mobs::{Mob, MobKind},
-    save::{game_from_bytes, game_to_bytes, save_version_of, PlayerSave},
+    save::{game_from_bytes, game_to_bytes, save_version_of, PlayerSave, SAVE_VERSION_AQUIFER_PERIMETER},
     shearing::shear_held,
     survival::SurvivalState,
     world::World,
@@ -53,7 +53,7 @@ fn rio_natural_e_ovelha_tosquiada_preservam_seus_estados_no_mesmo_save() {
     .unwrap();
     let player = PlayerSave::new(p, 0., 0., p, state);
     let bytes = game_to_bytes(&w, Some(&player), &std::collections::HashMap::new());
-    assert_eq!(save_version_of(&bytes), Some(22));
+    assert_eq!(save_version_of(&bytes), Some(SAVE_VERSION_AQUIFER_PERIMETER));
     let recovered = game_from_bytes(&bytes).unwrap();
     assert_eq!(
         recovered
@@ -63,7 +63,11 @@ fn rio_natural_e_ovelha_tosquiada_preservam_seus_estados_no_mesmo_save() {
             .river_surface_current(x, y, z),
         dir
     );
+    assert_eq!(recovered.world.get_block(marker), STONE);
     assert!(recovered.world.farm_records()[0].sheared);
+    let resaved = game_to_bytes(&recovered.world, recovered.player.as_ref(), &recovered.furnaces);
+    assert_eq!(save_version_of(&resaved), Some(SAVE_VERSION_AQUIFER_PERIMETER));
+    assert!(game_from_bytes(&resaved).unwrap().world.farm_records()[0].sheared);
     assert_eq!(
         recovered
             .player

@@ -1,5 +1,5 @@
 use jogo_voxel::{
-    block::{AIR,CHEST,STONE}, chunk::{Chunk,ChunkPos},
+    block::{AIR,CHEST,STONE,WATER}, chunk::{Chunk,ChunkPos},
     dimension::Dimension, generation::generate_chunk, math::{IVec3,Vec3},
     save::{game_from_bytes,game_to_bytes_dimensions,load_game,save_game,save_version_of,
         version_backup_path,world_to_bytes,PlayerSave,SaveError,SaveExtras},
@@ -13,7 +13,23 @@ fn river_world()->(World,IVec3) {
     let cp=ChunkPos::from_world(-3592,-753);
     let (x,z)=cp.origin();
     let mut w=World::new(seed);
-    w.insert_chunk(generate_chunk(seed,cp));
+    let mut chunk=generate_chunk(seed,cp);
+    // Fixture de v22: mantém os blocos, mas não a origem das águas
+    // subterrâneas nas bordas, um metadado que só existe a partir de v46.
+    for x in 0..16 {
+        for z in 0..16 {
+            if x != 0 && x != 15 && z != 0 && z != 15 { continue; }
+            for y in 0..128 {
+                if chunk.get(x,y,z) == WATER {
+                    chunk.set(x,y,z,AIR);
+                    chunk.set(x,y,z,WATER);
+                }
+            }
+        }
+    }
+    assert!((0..16).any(|x| (0..16).any(|z|
+        (128..256).any(|y| chunk.river_surface_current(x,y,z) != 0))));
+    w.insert_chunk(chunk);
     w.set_block_quiet(IVec3::new(x,254,z),STONE);
     (w,IVec3::new(x+1,254,z))
 }
