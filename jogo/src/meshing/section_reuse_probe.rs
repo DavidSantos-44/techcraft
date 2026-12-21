@@ -1,4 +1,4 @@
-//! Bancada monothread, sem modelos externos ou buffers da GPU.
+//! Bancada monothread, sem buffers da GPU.
 use super::*;
 use std::{cell::Cell, ops::Range};
 
@@ -39,7 +39,8 @@ struct Reads {
 }
 
 fn trace(
-    snapshot: &ChunkSnapshot, registry: &BlockRegistry, tint: &TintCache, section: usize,
+    snapshot: &ChunkSnapshot, registry: &BlockRegistry, tint: &TintCache,
+    models: Option<&ModelBake>, section: usize,
 ) -> (Reads, Mesh) {
     let blocks = Cell::new(Rows::EMPTY);
     let light = Cell::new(Rows::EMPTY);
@@ -52,7 +53,7 @@ fn trace(
         y0,
         y0 + SECTION_HEIGHT,
         tint,
-        None,
+        models,
         Some(&snapshot.summaries),
         snapshot.river_columns.as_deref(),
         &snapshot.lit_furnaces,
@@ -64,11 +65,12 @@ fn trace(
 /// Com o resumo da seção e metadados iguais, e todas as células
 /// observadas iguais, o mesher repetiria o mesmo fluxo de consultas.
 /// Compara faixas exatas, com halo X/Z inteiro; não usa hash ou raio Y fixo.
-/// O único modelo é o fallback interno (None), e o registro é emprestado
-/// sem mutação por toda a prova. Não participa do worker real.
+/// Registro e modelos são emprestados sem mutação. Uma troca de coleção
+/// de modelos invalida a prova inteira. Não participa do worker real.
 pub struct SectionReuseProbe<'a> {
     previous: &'a ChunkSnapshot,
     registry: &'a BlockRegistry,
+    models: Option<&'a ModelBake>,
     epoch: u64,
     reads: [Reads; SECTIONS_PER_CHUNK],
 }
@@ -77,21 +79,41 @@ impl<'a> SectionReuseProbe<'a> {
     pub fn begin(
         snapshot: &'a ChunkSnapshot, registry: &'a BlockRegistry, epoch: u64,
     ) -> (Self, Vec<Mesh>) {
+        Self::begin_with_models(snapshot, registry, epoch, None)
+    }
+
+    pub fn begin_with_models(
+        snapshot: &'a ChunkSnapshot, registry: &'a BlockRegistry, epoch: u64,
+        models: Option<&'a ModelBake>,
+    ) -> (Self, Vec<Mesh>) {
         let tint = TintCache::new(snapshot.tint_seed, snapshot.pos);
         let mut meshes = Vec::with_capacity(SECTIONS_PER_CHUNK);
         let reads = std::array::from_fn(|section| {
-            let (reads, mesh) = trace(snapshot, registry, &tint, section);
+            let (reads, mesh) = trace(snapshot, registry, &tint, models, section);
             meshes.push(mesh);
             reads
         });
-        (Self { previous: snapshot, registry, epoch, reads }, meshes)
+        (Self { previous: snapshot, registry, models, epoch, reads }, meshes)
     }
 
     /// Some: substituir a malha inteira da seção, mesmo se ficou vazia.
     /// None: manter a saída da chamada aceita anterior da mesma posição.
     pub fn diff(&mut self, next: &'a ChunkSnapshot, epoch: u64) -> Vec<Option<Mesh>> {
+        self.diff_with_models(next, epoch, self.models)
+    }
+
+    /// Os dois modelos (velho e novo) estão vivos e imutáveis por
+    /// empréstimo: identidade do objeto não pode ser reciclada neste escopo.
+    pub fn diff_with_models(
+        &mut self, next: &'a ChunkSnapshot, epoch: u64, models: Option<&'a ModelBake>,
+    ) -> Vec<Option<Mesh>> {
         let old = self.previous;
-        let comparable = self.epoch == epoch
+        let same_models = match (self.models, models) {
+            (None, None) => true,
+            (Some(a), Some(b)) => std::ptr::eq(a, b),
+            _ => false,
+        };
+        let comparable = same_models && self.epoch == epoch
             && old.pos == next.pos
             && old.tint_seed == next.tint_seed
             && old.river_columns == next.river_columns
@@ -109,12 +131,13 @@ impl<'a> SectionReuseProbe<'a> {
             {
                 changes.push(None);
             } else {
-                let (reads, mesh) = trace(next, self.registry, &tint, i);
+                let (reads, mesh) = trace(next, self.registry, &tint, models, i);
                 *record = reads;
                 changes.push(Some(mesh));
             }
         }
         self.previous = next;
+        self.models = models;
         self.epoch = epoch;
         changes
     }
@@ -148,4 +171,37 @@ mod tests {
         assert!(probe.diff(&light, 2).iter().all(Option::is_some));
         println!("MESH_SECTION_GUARDS_OK diagonal=1 blocklight=1 epoch=1");
     }
+    #[test]
+    fn objeto_de_modelo_trocado_nao_herda_a_malha_anterior() {
+        use crate::{
+            block::WOOD_SLAB_BOTTOM, vanilla_data::parse_json, vanilla_model::bake_models,
+        };
+        use std::collections::HashMap;
+        let mut world = World::new(17);
+        let cp = ChunkPos::new(0, 0);
+        world.set_block_quiet(IVec3::new(8, 20, 8), WOOD_SLAB_BOTTOM);
+        let view = ChunkSnapshot::capture_world(world.chunk(cp).unwrap(), &world, None);
+        let state = parse_json(br#"{"variants":{"type=bottom":{"model":"block/qa_panel"}}}"#).unwrap();
+        let states = HashMap::from([("oak_slab".to_string(), state)]);
+        let make = |y| {
+            let text = format!(r#"{{"elements":[{{"from":[0,0,0],"to":[16,{y},16],"faces":{{"up":{{"texture":"block/oak_planks"}}}}}}]}}"#);
+            let json = parse_json(text.as_bytes()).unwrap();
+            bake_models(&states, &HashMap::from([("block/qa_panel".to_string(), json)]), world.registry.len())
+        };
+        let (a, b) = (make(5), make(12));
+        assert!(a.has_model(WOOD_SLAB_BOTTOM) && b.has_model(WOOD_SLAB_BOTTOM));
+        let (mut probe, first) = SectionReuseProbe::begin_with_models(&view, &world.registry, 1, Some(&a));
+        assert!(probe.diff(&view, 1).iter().all(Option::is_none));
+        let replace_all = |v: Vec<Option<Mesh>>| v.into_iter().map(Option::unwrap).collect::<Vec<_>>();
+        let next = replace_all(probe.diff_with_models(&view, 1, Some(&b)));
+        assert_ne!(first, next);
+        assert_eq!(next, mesh_snapshot_sections_with_models(&view, &world.registry, Some(&b)));
+        assert!(probe.diff(&view, 1).iter().all(Option::is_none));
+        let fallback = replace_all(probe.diff_with_models(&view, 1, None));
+        assert_eq!(fallback, mesh_snapshot_sections_with_models(&view, &world.registry, None));
+        assert_ne!(fallback, next);
+        assert_eq!(replace_all(probe.diff_with_models(&view, 1, Some(&a))), first);
+        println!("MESH_SECTION_MODEL_SWITCH_OK distinct=2 fallback=1 epoch_unchanged=1");
+    }
+
 }
