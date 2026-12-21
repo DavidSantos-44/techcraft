@@ -96,6 +96,23 @@ function Try-Prepare-Trail([string]$Tool, [string]$Java, [string]$QaRoot) {
     Write-Output 'END_TRAIL_QA_DEFERRED'
 }
 
+function Try-Prepare-Ship([string]$Tool, [string]$Java, [string]$QaRoot) {
+    if (Test-Path -LiteralPath $Tool -PathType Leaf) {
+        try {
+            $output = @(& $Tool $Java $QaRoot 2>$null)
+            $status = $LASTEXITCODE
+            if ($status -eq 0 -and ($output -cmatch '^END_GENERAL_READY seed=[0-9]+$')) {
+                $output | Write-Output
+                return
+            }
+        } catch {
+            # A recusa do preparador nao invalida os mundos que ja vieram no ZIP.
+        }
+    }
+    Write-Warning 'Navio do End indisponivel nesta rodada; os outros mundos permanecem acessiveis.'
+    Write-Output 'END_SHIP_QA_DEFERRED'
+}
+
 try {
     $qa = Join-Path $PSScriptRoot 'qa-end-nativo'
     $worlds = Join-Path $qa 'mundos'
@@ -104,7 +121,7 @@ try {
     $trail = Join-Path $PSScriptRoot 'Preparar-Travessia.exe'
     $phantom = Join-Path $PSScriptRoot 'dot_qa_phantom.exe'
     $updater = Join-Path $qa 'atualizador.txt'
-    foreach ($path in @($exe,$ship,$phantom,$updater)) {
+    foreach ($path in @($exe,$phantom,$updater)) {
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw 'Extraia o ZIP inteiro antes de abrir a previa.' }
     }
     foreach ($path in @($qa,$worlds,(Join-Path $worlds 'qa-texturas-no-mundo'),(Join-Path $worlds 'qa-texturas-no-criativo'),(Join-Path $worlds 'qa-phantom-relogio'),(Join-Path $worlds 'qa-arvores-na-neve'),(Join-Path $worlds 'qa-nascente-subterranea'))) {
@@ -158,12 +175,10 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'A bancada do phantom nao reconheceu a textura da sua instalacao Java.' }
     if ($CheckOnly) { Write-Output 'GENERAL_PREFLIGHT_OK'; exit 0 }
 
-    $ready = @(& $ship $java $qa)
-    $prepareStatus = $LASTEXITCODE
-    if ($prepareStatus -ne 0 -or -not ($ready -cmatch '^END_GENERAL_READY seed=[0-9]+$')) {
-        throw 'Nao deu para preparar ou reabrir o mundo do navio com esse JAR local.'
-    }
-    $ready | Write-Output
+    $shipResult = @(Try-Prepare-Ship $ship $java $qa)
+    $shipResult | Write-Output
+    $shipDeferred = $shipResult -ccontains 'END_SHIP_QA_DEFERRED'
+    $env:TECHCRAFT_QA_END_SHIP_DEFERRED_ROOT = if ($shipDeferred) { $qa } else { $null }
     $trailResult = @(Try-Prepare-Trail $trail $java $qa)
     $trailResult | Write-Output
     # Vale só para a pasta que o preparador acabou de conferir, no
@@ -173,6 +188,7 @@ try {
     if ($PrepararSemAbrir) {
         $packageMode = [int]$deferred
         Write-Output "GENERAL_TRAIL_MENU_MODE deferred=$packageMode"
+        Write-Output ("GENERAL_SHIP_MENU_MODE deferred=" + [int]$shipDeferred)
         exit 0
     }
     $env:TECHCRAFT_JAVA_REF = $java

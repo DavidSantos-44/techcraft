@@ -159,13 +159,20 @@ impl App {
         let deferred = std::env::var_os("TECHCRAFT_QA_END_TRAIL_DEFERRED_ROOT").map(PathBuf::from);
         #[cfg(not(feature = "qa-end-native"))]
         let deferred: Option<PathBuf> = None;
-        self.refresh_worlds_at(Path::new(WORLDS_DIR), deferred.as_deref());
+        #[cfg(feature = "qa-end-native")]
+        let ship_deferred = std::env::var_os("TECHCRAFT_QA_END_SHIP_DEFERRED_ROOT").map(PathBuf::from);
+        #[cfg(not(feature = "qa-end-native"))]
+        let ship_deferred: Option<PathBuf> = None;
+        self.refresh_worlds_at(Path::new(WORLDS_DIR), deferred.as_deref(), ship_deferred.as_deref());
     }
 
-    fn refresh_worlds_at(&mut self, worlds: &Path, deferred: Option<&Path>) {
+    fn refresh_worlds_at(&mut self, worlds: &Path, trail_deferred: Option<&Path>, ship_deferred: Option<&Path>) {
         self.worlds = list_worlds(worlds);
-        if deferred.is_some_and(|root| native_city_qa_scope(worlds, root)) {
-            self.worlds.retain(|entry| entry.slug != "qa-travessia-do-end");
+        let hide_trail = trail_deferred.is_some_and(|root| native_city_qa_scope(worlds, root));
+        let hide_ship = ship_deferred.is_some_and(|root| native_city_qa_scope(worlds, root));
+        if hide_trail || hide_ship {
+            self.worlds.retain(|entry| !(hide_trail && entry.slug == "qa-travessia-do-end")
+                && !(hide_ship && entry.slug == "qa-navio-do-end"));
         }
         if self.world_selected >= self.worlds.len() {
             self.world_selected = self.worlds.len().saturating_sub(1);
@@ -1337,9 +1344,9 @@ mod tests_end_creation_worker {
         std::fs::write(&trail.save_path, corrupt).unwrap();
         let trail_meta = std::fs::read(trail.dir.join(crate::shell::WORLD_META_FILE)).unwrap();
         let mut app = App::build(AudioEngine::silent_for_test);
-        app.refresh_worlds_at(&person, Some(&root));
+        app.refresh_worlds_at(&person, Some(&root), None);
         assert_eq!(app.worlds[0].slug, outside.slug);
-        app.refresh_worlds_at(&worlds, Some(&root));
+        app.refresh_worlds_at(&worlds, Some(&root), None);
         app.goto(ShellScreen::Worlds);
         assert_eq!(app.worlds.len(), 1);
         assert_eq!(app.worlds[0].slug, neighbor.slug);
@@ -1359,7 +1366,7 @@ mod tests_end_creation_worker {
         let recovered = dir.0.join("copia-recuperada.dvxl");
         crate::save::save_game(&World::new(6), &player, &HashMap::new(), &recovered).unwrap();
         std::fs::copy(recovered, &trail.save_path).unwrap();
-        app.refresh_worlds_at(&worlds, None);
+        app.refresh_worlds_at(&worlds, None, None);
         assert_eq!(app.worlds.len(), 2);
         app.goto(ShellScreen::Worlds);
         app.world_selected = app.worlds.iter().position(|entry| entry.slug == trail.slug).unwrap();
@@ -1369,6 +1376,42 @@ mod tests_end_creation_worker {
         assert_eq!(app.current_world.as_ref().unwrap().slug, trail.slug);
         assert_eq!(app.base_seed, 6);
         println!("END_TRAIL_MENU_FALLBACK_OK hidden=1 other_open=1 outside_unchanged=1 reappears=1");
+    }
+
+    #[cfg(feature = "qa-end-native")]
+    #[test]
+    #[ignore = "precisa da cópia temporária do pacote consolidado"]
+    fn navio_recusado_mantem_estacoes_e_nascentes_no_menu() {
+        let root = PathBuf::from(std::env::var_os("TECHCRAFT_TEST_SHIP_REFUSAL_ROOT").unwrap());
+        let worlds = root.join(WORLDS_DIR);
+        let outside = Scratch::new();
+        let personal = outside.0.join(WORLDS_DIR);
+        let external_ship = crate::shell::create_world_entry(
+            &personal, "QA Navio do End", 9, GameMode::Survival.name()).unwrap();
+        let ship = list_worlds(&worlds).into_iter().find(|entry| entry.slug == external_ship.slug).unwrap();
+        let ship_bytes = std::fs::read(&ship.save_path).unwrap();
+        let mut app = App::build(AudioEngine::silent_for_test);
+        app.refresh_worlds_at(&personal, None, Some(&root));
+        assert_eq!(app.worlds[0].slug, external_ship.slug);
+        app.refresh_worlds_at(&worlds, None, Some(&root));
+        assert!(!app.worlds.iter().any(|e| e.slug == ship.slug));
+        assert!(app.worlds.iter().any(|e| e.slug == "qa-travessia-do-end"));
+        for (slug, seed) in [("qa-recipientes-e-bigorna", 42081), ("qa-duas-nascentes", 23)] {
+            app.goto(ShellScreen::Worlds);
+            app.world_selected = app.worlds.iter().position(|e| e.slug == slug).unwrap();
+            let save = app.worlds[app.world_selected].save_path.clone();
+            let before = std::fs::read(&save).unwrap();
+            assert!(!app.shell_key(KeyCode::Enter));
+            for _ in 0..8 { app.shell_after_draw(); }
+            assert_eq!(app.screen, ShellScreen::Playing, "{}", app.error_message);
+            assert_eq!(app.current_world.as_ref().unwrap().slug, slug);
+            assert_eq!(app.base_seed, seed);
+            assert_eq!(std::fs::read(save).unwrap(), before);
+        }
+        app.refresh_worlds_at(&worlds, None, None);
+        assert!(app.worlds.iter().any(|e| e.slug == ship.slug));
+        assert_eq!(std::fs::read(&ship.save_path).unwrap(), ship_bytes);
+        println!("END_SHIP_MENU_FALLBACK_OK hidden=1 other_open=2 trail_visible=1 outside_visible=1 reappears=1");
     }
 
     #[test]

@@ -156,6 +156,33 @@ if ($IncluirTravessia) {
     } finally {
         [IO.File]::WriteAllBytes($trail, $healthy)
     }
+    if ($IncluirEstacoes) {
+        $shipBytes = [IO.File]::ReadAllBytes($path)
+        $shipMeta = Join-Path (Split-Path -Parent $path) 'meta.cfg'
+        $shipMetaHash = (Get-FileHash -LiteralPath $shipMeta).Hash
+        $trailHash = (Get-FileHash -LiteralPath $trail).Hash
+        try {
+            [IO.File]::WriteAllBytes($path, [byte[]](0,1,2,3))
+            $refusedHash = (Get-FileHash -LiteralPath $path).Hash
+            $fallback = @(powershell.exe -NoProfile -ExecutionPolicy Bypass -File $launcher -PrepararSemAbrir)
+            $status = $LASTEXITCODE
+            if ($status -ne 0 -or $fallback -cnotcontains 'END_SHIP_QA_DEFERRED' -or
+                $fallback -cnotcontains 'GENERAL_SHIP_MENU_MODE deferred=1' -or
+                $fallback -cnotcontains 'GENERAL_TRAIL_MENU_MODE deferred=0' -or
+                (Get-FileHash -LiteralPath $path).Hash -cne $refusedHash -or
+                (Get-FileHash -LiteralPath $shipMeta).Hash -cne $shipMetaHash -or
+                (Get-FileHash -LiteralPath $trail).Hash -cne $trailHash) {
+                throw 'A recusa do navio bloqueou a travessia ou alterou um save.'
+            }
+        } finally {
+            [IO.File]::WriteAllBytes($path, $shipBytes)
+        }
+        if ((Get-FileHash -LiteralPath $path).Hash -cne $hash) {
+            throw 'O controle do navio nao foi restaurado.'
+        }
+        "TECHCRAFT_TEST_SHIP_REFUSAL_ROOT=$(Join-Path $copy 'qa-end-nativo')" | Out-File -LiteralPath $env:GITHUB_ENV -Append
+        Write-Output 'GENERAL_SHIP_FALLBACK_OK'
+    }
     "TECHCRAFT_TEST_END_TRAIL_ROOT=$(Join-Path $copy 'qa-end-nativo')" | Out-File -LiteralPath $env:GITHUB_ENV -Append
     Write-Output 'GENERAL_TRAIL_FALLBACK_OK'
 }
@@ -193,8 +220,9 @@ Write-Output 'GENERAL_LAUNCHER_OK'
 $geral8 = $IncluirGato -and $env:GITHUB_REF_NAME -ceq 'dot/previa-geral-8'
 $geral9 = $IncluirCaverna -and $IncluirGato -and $IncluirDuasNascentes -and $IncluirTravessia -and $env:GITHUB_REF_NAME -ceq 'dot/previa-geral-9'
 $geral10 = $IncluirEstacoes -and $IncluirCaverna -and $IncluirGato -and $IncluirDuasNascentes -and $IncluirTravessia -and $env:GITHUB_REF_NAME -ceq 'dot/previa-geral-10'
-if ($IncluirEstacoes -and -not $geral10) { throw 'A sala de estações exige o pacote geral completo.' }
-$title = if ($geral10) { 'PREVIA GERAL 10 TECHCRAFT - RECIPIENTES E BIGORNA' } elseif ($geral9) { 'PREVIA GERAL 9 TECHCRAFT - CAVERNA PROFUNDA E SOBREVIVENCIA' } elseif ($geral8) { 'PREVIA GERAL 8 TECHCRAFT - NASCENTES, END E GATO' } elseif ($IncluirGato) { 'CANDIDATA TECHCRAFT - NASCENTES, END E GATO' } elseif ($IncluirTravessia) { 'CANDIDATA TECHCRAFT - END E TERRENO' } else { 'PREVIA GERAL 7 TECHCRAFT - NASCENTE SUBTERRANEA' }
+$candidataNavio = $IncluirEstacoes -and $IncluirCaverna -and $IncluirGato -and $IncluirDuasNascentes -and $IncluirTravessia -and $env:GITHUB_REF_NAME -ceq 'dot/qa-geral-navio-opcional'
+if ($IncluirEstacoes -and -not ($geral10 -or $candidataNavio)) { throw 'A sala de estações exige o pacote geral completo.' }
+$title = if ($geral10) { 'PREVIA GERAL 10 TECHCRAFT - RECIPIENTES E BIGORNA' } elseif ($candidataNavio) { 'CANDIDATA TECHCRAFT - NAVIO OPCIONAL' } elseif ($geral9) { 'PREVIA GERAL 9 TECHCRAFT - CAVERNA PROFUNDA E SOBREVIVENCIA' } elseif ($geral8) { 'PREVIA GERAL 8 TECHCRAFT - NASCENTES, END E GATO' } elseif ($IncluirGato) { 'CANDIDATA TECHCRAFT - NASCENTES, END E GATO' } elseif ($IncluirTravessia) { 'CANDIDATA TECHCRAFT - END E TERRENO' } else { 'PREVIA GERAL 7 TECHCRAFT - NASCENTE SUBTERRANEA' }
 $guide = @($title,
   'Extraia o ZIP em pasta nova e abra somente Jogar-Geral.cmd.',
   'Para trocar de teste: Esc > Salvar e sair para o menu > Jogar. Nao feche o jogo.',
@@ -236,7 +264,7 @@ if ($geral9) {
         'Outras mudancas: Shift + clique na bigorna, fornalha e defumador; correcao de efeitos e pesca em agua corrente.'
     )
 }
-if ($geral10) {
+if ($geral10 -or $candidataNavio) {
     $guide = @(
         $title,
         'Extraia o ZIP em pasta nova e abra somente Jogar-Geral.cmd.',
@@ -251,7 +279,7 @@ if ($geral10) {
 }
 $guide | Set-Content -Encoding utf8 -LiteralPath (Join-Path $OutputRoot 'LEIA-TESTE.txt')
 $binaryHash = (Get-FileHash -LiteralPath (Join-Path $OutputRoot 'TechCraft-Visual-B.exe')).Hash
-$packageKind = if ($geral10) { 'previa-geral-10' } elseif ($geral9) { 'previa-geral-9' } elseif ($IncluirCaverna) { 'candidata-sobrevivencia-caverna' } elseif ($geral8) { 'previa-geral-8' } elseif ($IncluirGato) { 'candidata-nascentes-end-gato' } elseif ($IncluirTravessia) { 'candidata-end-terreno' } else { 'previa-geral-7-nascente' }
+$packageKind = if ($geral10) { 'previa-geral-10' } elseif ($candidataNavio) { 'candidata-navio-opcional' } elseif ($geral9) { 'previa-geral-9' } elseif ($IncluirCaverna) { 'candidata-sobrevivencia-caverna' } elseif ($geral8) { 'previa-geral-8' } elseif ($IncluirGato) { 'candidata-nascentes-end-gato' } elseif ($IncluirTravessia) { 'candidata-end-terreno' } else { 'previa-geral-7-nascente' }
 @{tipo=$packageKind;fonte=$env:GITHUB_SHA;sha256=$binaryHash} |
     ConvertTo-Json | Set-Content -Encoding utf8 -LiteralPath (Join-Path $OutputRoot 'previa-manifesto.json')
 $expected = @('Jogar-Geral.cmd','Jogar-Geral.ps1','TechCraft-Visual-B.exe','Preparar-Navio.exe',
