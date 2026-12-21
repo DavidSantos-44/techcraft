@@ -330,6 +330,96 @@ fn make_scene_at(
 mod tests {
     use super::*;
 
+
+    #[test]
+    fn nascente_regional_escoa_ao_recolher_e_reabrir_sem_espalhar() {
+        use jogo_voxel::{
+            fluid::fill_bucket,
+            item::ITEM_WATER_BUCKET,
+            save::{world_from_bytes, world_to_bytes},
+        };
+        let seed = 7;
+        let tile = Tile { x: 2, z: 0 };
+        let owner = tile.owner();
+        let inner = tile_base(seed, tile);
+        let plan = tile_plan(seed, tile, inner.clone()).unwrap().expect("região conhecida de QA");
+        let mut original: HashMap<_, _> = inner.iter().map(|c| (c.pos, Arc::clone(c))).collect();
+        for dz in -3..=3 {
+            for dx in -3..=3 {
+                let pos = owner.offset(dx, dz);
+                original.entry(pos).or_insert_with(|| Arc::new(generate_chunk(seed, pos)));
+            }
+        }
+        let prepared = stage_surrounded_regions(seed, &original, &[&plan]).unwrap();
+        let footprint: HashSet<_> = plan.spring.proof.writes.iter()
+            .map(|&(x, y, z, _, _)| IVec3::new(x, y, z)).collect();
+        let sources: Vec<_> = plan.spring.proof.sites.iter().map(|s| s.origin).collect();
+        let mut ordered: Vec<_> = prepared.values().cloned().collect();
+        ordered.sort_unstable_by_key(|c| (c.pos.z, c.pos.x));
+        assert_eq!(ordered.len(), 49);
+        assert!(!sources.is_empty());
+
+        let mut initial = loaded(seed, &ordered, 0);
+        let mut fluid = FluidSystem::new();
+        for &mouth in &sources {
+            assert_eq!(fill_bucket(&mut initial, mouth), Some(ITEM_WATER_BUCKET));
+            assert_eq!(fill_bucket(&mut initial, mouth), None, "a mesma boca não enche outro balde");
+            fluid.notify(mouth);
+        }
+        let mut first_changes = 0;
+        for _ in 0..10 {
+            let changes = fluid.tick(&mut initial, 0.05);
+            assert!(changes.iter().all(|p| footprint.contains(p)));
+            first_changes += changes.len();
+        }
+        assert!(first_changes > 0 && !fluid.spring_probe_quiescent(),
+            "a amostra deve ser gravada ainda drenando");
+
+        let bytes = world_to_bytes(&initial);
+        let mut reopened = world_from_bytes(&bytes).unwrap();
+        for c in ordered.iter().rev() {
+            if !reopened.contains_chunk(c.pos) {
+                assert!(reopened.insert_generated_chunk(generate_chunk(seed, c.pos)));
+            }
+        }
+        assert!(ordered.iter().all(|c| initial.chunk(c.pos).unwrap().blocks() ==
+            reopened.chunk(c.pos).unwrap().blocks()), "o save precisa começar do mesmo instante");
+        let mut resumed = FluidSystem::new();
+        for c in ordered.iter().rev() {
+            resumed.notify_primed_chunk_border(&reopened, c.pos);
+            resumed.notify_reopened_chunk_interior(&reopened, c.pos);
+        }
+        let mut movements = [0; 2];
+        let mut ticks = [0; 2];
+        for (run, (world, fs)) in [(&mut initial, &mut fluid), (&mut reopened, &mut resumed)]
+            .into_iter().enumerate()
+        {
+            while ticks[run] < STEPS && !fs.spring_probe_quiescent() {
+                let changes = fs.tick(world, 0.05);
+                assert!(changes.iter().all(|p| footprint.contains(p)),
+                    "drenagem alterou água antiga ou saiu da área comprovada");
+                ticks[run] += 1;
+                movements[run] += changes.len();
+            }
+            assert!(fs.spring_probe_quiescent());
+        }
+        assert!(movements.into_iter().all(|n| n > 0), "reabertura não pode mascarar fila parada");
+
+        for c in &ordered {
+            let a = initial.chunk(c.pos).unwrap();
+            let b = reopened.chunk(c.pos).unwrap();
+            assert!(a.blocks() == b.blocks(), "reabertura mudou o destino da drenagem em {:?}", c.pos);
+            let (ox, oz) = c.pos.origin();
+            for (i, (&before, &after)) in original[&c.pos].blocks().iter().zip(b.blocks()).enumerate() {
+                let p = IVec3::new(ox + (i as i32 % 16), i as i32 / 256, oz + (i as i32 / 16) % 16);
+                let expected = if sources.contains(&p) { AIR } else { before };
+                assert_eq!(after, expected, "sobrou água nova ou mudou terreno original em {p:?}");
+            }
+        }
+        println!("SPRING_REGION_BUCKET_REOPEN_OK seed={seed} sources={} footprint={} chunks=49 before_moves={first_changes} after_moves={},{} drain_ticks={},{} original_preserved=1",
+            sources.len(), footprint.len(), movements[0], movements[1], ticks[0], ticks[1]);
+    }
+
     #[test]
     fn triagem_regional_preserva_bocas_e_ordem_inclusive_no_limite() {
         use std::time::Instant;

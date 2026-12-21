@@ -1,0 +1,33 @@
+name: "TechCraft: drenagem de nascente regional"
+on:
+  push:
+    branches: ['dot/qa-nascente-retirada-regional']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Recolher a nascente selecionada e reabrir durante a drenagem
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --manifest-path jogo/Cargo.toml --features qa-spring-probe --example dot_sonda_nascente_subterranea nascente_regional_escoa_ao_recolher_e_reabrir_sem_espalhar -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^SPRING_REGION_BUCKET_REOPEN_OK seed=7 sources=[12] footprint=[1-9][0-9]* chunks=49 .* original_preserved=1$')) {
+            throw 'A retirada da nascente não preservou a área original.'
+          }
