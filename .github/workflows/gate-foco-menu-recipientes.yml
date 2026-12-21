@@ -1,0 +1,39 @@
+name: "TechCraft: foco dos recipientes no Criativo"
+on:
+  push:
+    branches: ['dot/qa-foco-menu-recipientes']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Conferir a rodinha e os recipientes sem alterar a hotbar
+        shell: pwsh
+        run: |
+          $tests = [ordered] @{
+            'tests_hotbar_scroll' = 'CREATIVE_CONTAINER_FOCUS_OK box=1 hopper=1 hotbar_preserved=1 navigation_restored=1'
+            'q_e_ctrl_q_na_caixa_removem_um_item_e_a_pilha_sem_duplicar' = 'SHULKER_Q_DROP_OK one=1 rest=7 comparator=0 reopened=1'
+          }
+          foreach ($test in $tests.Keys) {
+            $out = @(cargo +stable test --locked --manifest-path jogo/Cargo.toml --features render,audio --lib $test -- --nocapture)
+            $status = $LASTEXITCODE
+            $out | Write-Output
+            if ($status -ne 0 -or $out -cnotcontains $tests[$test]) { throw "Regressão em $test" }
+          }
+          cargo +stable test --locked --manifest-path jogo/Cargo.toml --features render,audio --lib funil_abre_cinco_slots_com_shift_q_bloqueio_da_caixa_e_save_real
+          if ($LASTEXITCODE -ne 0) { throw 'O funil não preservou o comportamento anterior.' }

@@ -6135,6 +6135,8 @@ impl App {
             && self.craft_grid.height == 2
             && self.furnace_open.is_none()
             && self.chest_open.is_none()
+            && self.shulker_box_open.is_none()
+            && self.hopper_qa_open.is_none()
             && self.ender_chest_open.is_none()
             && self.horse_equipment_open.is_none()
             && self.enchant_open.is_none()
@@ -16176,6 +16178,40 @@ mod tests_hotbar_scroll {
         app.scroll_wheel(pixels(0.0, 30.0));
         app.scroll_wheel(pixels(0.0, -40.0));
         assert_eq!(app.survival.inventory.selected, 2);
+    }
+
+    #[test]
+    fn rodinha_do_criativo_nao_navega_catalogo_dentro_da_caixa_ou_do_funil() {
+        use crate::hud::CreativeTab;
+        let mut app = playing();
+        app.survival.mode = GameMode::Creative;
+        app.open_ui(2, 2);
+        app.switch_creative_tab(CreativeTab::Search, false);
+        app.select_hotbar(2);
+        let down = MouseScrollDelta::LineDelta(0.0, -1.0);
+        assert!(app.creative_inventory_open());
+        app.scroll_wheel(down);
+        assert_eq!(app.creative_page, 1);
+
+        let pos = IVec3::new(4, 80, 4);
+        app.shulker_box_open = Some(pos);
+        assert!(!app.creative_inventory_open(), "a caixa deve ficar dona do teclado");
+        app.scroll_wheel(down);
+        assert_eq!(app.creative_page, 1);
+        assert_eq!(app.survival.inventory.selected, 2);
+
+        app.shulker_box_open = None;
+        app.hopper_qa_open = Some(pos);
+        assert!(!app.creative_inventory_open(), "o funil deve ficar dono do teclado");
+        app.scroll_wheel(down);
+        assert_eq!(app.creative_page, 1);
+        assert_eq!(app.survival.inventory.selected, 2);
+
+        app.hopper_qa_open = None;
+        assert!(app.creative_inventory_open());
+        app.scroll_wheel(MouseScrollDelta::LineDelta(0.0, 1.0));
+        assert_eq!(app.creative_page, 0);
+        println!("CREATIVE_CONTAINER_FOCUS_OK box=1 hopper=1 hotbar_preserved=1 navigation_restored=1");
     }
 
     #[test]
