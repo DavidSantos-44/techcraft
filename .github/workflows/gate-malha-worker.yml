@@ -1,0 +1,33 @@
+name: "TechCraft: worker de malhas parciais"
+on:
+  push:
+    branches: ['dot/qa-malha-worker']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  publicacao:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Comparar deltas e malhas completas no worker real
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --manifest-path jogo/Cargo.toml --features qa-mesh-sections --lib mesh_worker_partial -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'MESH_PARTIAL_WORKER_OK workers=2 replaced=2 stale=1 full_oracle=1 registry_fallback=1') { throw 'Equivalência do worker parcial não confirmada.' }
+      - name: Conferir malhas, luz, água e modelos do jogo-base
+        run: cargo +stable test --locked --manifest-path jogo/Cargo.toml --features qa-mesh-sections --lib --test dot_remesh_luz --test dot_agua_java_render --test modelos_bloco --test perf_visual

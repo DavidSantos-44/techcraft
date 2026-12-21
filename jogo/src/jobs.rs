@@ -169,12 +169,23 @@ struct MeshJob {
     registry: BlockRegistry,
 }
 
+enum MeshRequest {
+    Full(MeshJob),
+    #[cfg(feature = "qa-mesh-sections")]
+    Partial(partial::PartialJob),
+}
+
+#[cfg(feature = "qa-mesh-sections")]
+mod partial;
+#[cfg(feature = "qa-mesh-sections")]
+pub use partial::{PartialBase, PartialResult};
+
 /// Pool de threads de meshing, irmão do de geração. O trabalho é função
 /// pura do snapshot (blocos + luz com borda), então não toca no mundo
 /// nem na GPU: a thread principal copia o snapshot, pede, e depois só
 /// sobe os buffers prontos com orçamento de upload por frame.
 pub struct MeshPool {
-    requests: Option<Sender<MeshJob>>,
+    requests: Option<Sender<MeshRequest>>,
     results: Receiver<MeshJobResult>,
     in_flight: usize,
     workers: Vec<JoinHandle<()>>,
@@ -183,7 +194,7 @@ pub struct MeshPool {
 impl MeshPool {
     pub fn new(workers: usize) -> Self {
         let workers = workers.clamp(1, 8);
-        let (req_tx, req_rx) = channel::<MeshJob>();
+        let (req_tx, req_rx) = channel::<MeshRequest>();
         let (res_tx, res_rx) = channel::<MeshJobResult>();
         let req_rx = std::sync::Arc::new(std::sync::Mutex::new(req_rx));
         let mut handles = Vec::new();
@@ -199,7 +210,7 @@ impl MeshPool {
                             rx.recv()
                         };
                         match job {
-                            Ok(job) => {
+                            Ok(MeshRequest::Full(job)) => {
                                 let sections =
                                     mesh_snapshot_sections(&job.snapshot, &job.registry);
                                 let connectivity = connectivity_with_summaries(
@@ -221,6 +232,8 @@ impl MeshPool {
                                     break;
                                 }
                             }
+                            #[cfg(feature = "qa-mesh-sections")]
+                            Ok(MeshRequest::Partial(job)) => job.process(),
                             Err(_) => break,
                         }
                     })
@@ -246,7 +259,7 @@ impl MeshPool {
         registry: BlockRegistry,
     ) {
         if let Some(tx) = &self.requests {
-            if tx.send(MeshJob { epoch, seq, snapshot, registry }).is_ok() {
+            if tx.send(MeshRequest::Full(MeshJob { epoch, seq, snapshot, registry })).is_ok() {
                 self.in_flight += 1;
             }
         }

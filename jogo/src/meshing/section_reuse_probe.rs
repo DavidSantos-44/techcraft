@@ -1,6 +1,6 @@
-//! Bancada monothread, sem buffers da GPU.
+//! Prova de reuso de seções, sem buffers da GPU.
 use super::*;
-use std::{cell::Cell, ops::Range};
+use std::{cell::Cell, ops::Range, sync::Arc};
 
 #[derive(Clone, Copy)]
 struct Rows {
@@ -61,6 +61,72 @@ fn trace(
     (Reads { blocks: blocks.get(), light: light.get() }, mesh)
 }
 
+fn unchanged(
+    old: &ChunkSnapshot, next: &ChunkSnapshot, i: usize, record: Reads,
+) -> bool {
+    let b = record.blocks.padded_indices();
+    let l = record.light.padded_indices();
+    old.summaries[i] == next.summaries[i]
+        && old.blocks[b.clone()] == next.blocks[b]
+        && old.sky_light[l.clone()] == next.sky_light[l.clone()]
+        && old.block_light[l.clone()] == next.block_light[l]
+}
+
+fn same_columns(old: &ChunkSnapshot, next: &ChunkSnapshot) -> bool {
+    old.pos == next.pos
+        && old.tint_seed == next.tint_seed
+        && old.river_columns == next.river_columns
+        && old.lit_furnaces == next.lit_furnaces
+}
+
+/// Base sem malhas nem referências a dados do App. O worker empresta os
+/// mesmos objetos imutáveis via Arc; até a identidade do registro é cercada.
+pub struct OwnedSectionBase {
+    snapshot: Arc<ChunkSnapshot>,
+    registry: Arc<BlockRegistry>,
+    models: Option<Arc<ModelBake>>,
+    epoch: u64,
+    reads: [Reads; SECTIONS_PER_CHUNK],
+    quads: [usize; SECTIONS_PER_CHUNK],
+}
+
+impl OwnedSectionBase {
+    pub fn build(
+        snapshot: Arc<ChunkSnapshot>, registry: Arc<BlockRegistry>,
+        models: Option<Arc<ModelBake>>, epoch: u64, base: Option<&Self>,
+    ) -> (Self, Vec<Option<Mesh>>) {
+        let base = base.filter(|old| {
+            old.epoch == epoch && Arc::ptr_eq(&old.registry, &registry)
+                && match (&old.models, &models) {
+                    (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                    (None, None) => true,
+                    _ => false,
+                }
+                && same_columns(&old.snapshot, &snapshot)
+        });
+        let tint = TintCache::new(snapshot.tint_seed, snapshot.pos);
+        let mut changes = Vec::with_capacity(SECTIONS_PER_CHUNK);
+        let mut quads = [0; SECTIONS_PER_CHUNK];
+        let reads = std::array::from_fn(|i| {
+            if let Some(old) = base.filter(|old| unchanged(&old.snapshot, &snapshot, i, old.reads[i])) {
+                quads[i] = old.quads[i];
+                changes.push(None);
+                old.reads[i]
+            } else {
+                let (reads, mesh) = trace(&snapshot, &registry, &tint, models.as_deref(), i);
+                quads[i] = mesh.quad_count();
+                changes.push(Some(mesh));
+                reads
+            }
+        });
+        (Self { snapshot, registry, models, epoch, reads, quads }, changes)
+    }
+
+    pub fn total_quads(&self) -> usize {
+        self.quads.iter().sum()
+    }
+}
+
 /// Bancada de equivalência: cada chamada anterior é determinística.
 /// Com o resumo da seção e metadados iguais, e todas as células
 /// observadas iguais, o mesher repetiria o mesmo fluxo de consultas.
@@ -113,22 +179,11 @@ impl<'a> SectionReuseProbe<'a> {
             (Some(a), Some(b)) => std::ptr::eq(a, b),
             _ => false,
         };
-        let comparable = same_models && self.epoch == epoch
-            && old.pos == next.pos
-            && old.tint_seed == next.tint_seed
-            && old.river_columns == next.river_columns
-            && old.lit_furnaces == next.lit_furnaces;
+        let comparable = same_models && self.epoch == epoch && same_columns(old, next);
         let tint = TintCache::new(next.tint_seed, next.pos);
         let mut changes = Vec::with_capacity(SECTIONS_PER_CHUNK);
         for (i, record) in self.reads.iter_mut().enumerate() {
-            let b = record.blocks.padded_indices();
-            let l = record.light.padded_indices();
-            if comparable
-                && old.summaries[i] == next.summaries[i]
-                && old.blocks[b.clone()] == next.blocks[b]
-                && old.sky_light[l.clone()] == next.sky_light[l.clone()]
-                && old.block_light[l.clone()] == next.block_light[l]
-            {
+            if comparable && unchanged(old, next, i, *record) {
                 changes.push(None);
             } else {
                 let (reads, mesh) = trace(next, self.registry, &tint, models, i);

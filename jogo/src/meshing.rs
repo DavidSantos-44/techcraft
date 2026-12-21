@@ -2443,4 +2443,4 @@ mod furnace_faces_tests {
 #[cfg(feature = "qa-mesh-sections")]
 mod section_reuse_probe;
 #[cfg(feature = "qa-mesh-sections")]
-pub use section_reuse_probe::SectionReuseProbe;
+pub use section_reuse_probe::{OwnedSectionBase, SectionReuseProbe};
