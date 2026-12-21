@@ -25,8 +25,16 @@ pub enum Catch {
 pub enum WaterCell {
     Unloaded,
     Air,
+    /// Bloco-fonte: pode compor a área de tesouro.
     Water,
+    /// Água lateral ou em queda: a boia funciona, mas não vale para tesouro.
+    FlowingWater,
     Obstacle,
+}
+impl WaterCell {
+    fn is_water(self) -> bool {
+        matches!(self, Self::Water | Self::FlowingWater)
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
@@ -180,7 +188,7 @@ impl Fishing {
                     }
                     match cell(next.block_pos()) {
                         WaterCell::Air => {}
-                        WaterCell::Water if afloat(next.block_pos(), &cell) => {
+                        WaterCell::Water | WaterCell::FlowingWater if afloat(next.block_pos(), &cell) => {
                             let p = next.block_pos();
                             self.prev_flight_pos=None;
                             self.state = State::Float {
@@ -354,12 +362,12 @@ fn at_reach(actor: Vec3, p: Vec3) -> bool {
 }
 
 fn afloat(p: IVec3, cell: &impl Fn(IVec3) -> WaterCell) -> bool {
-    cell(p) == WaterCell::Water && cell(p + IVec3::new(0, 1, 0)) == WaterCell::Air
+    cell(p).is_water() && cell(p + IVec3::new(0, 1, 0)) == WaterCell::Air
 }
 
-/// Aproximação conservadora inicial: volume 5×5×2 de água e duas
-/// camadas livres acima, apenas para tesouro. Água rasa continua
-/// pescável. Não equivale aos predicados de loot do Minecraft Java.
+/// Volume 5×5×2 de blocos-fonte e duas camadas livres acima, apenas
+/// para tesouro. Água rasa ou em movimento continua pescável. Aqui
+/// não há nenúfares/colunas de bolhas ou verificação histórica do lance.
 pub fn open_water(p: IVec3, cell: &impl Fn(IVec3) -> WaterCell) -> bool {
     if [p.x, p.y, p.z]
         .into_iter()
@@ -391,8 +399,10 @@ pub fn world_cell(world: &World, p: IVec3) -> WaterCell {
     let b = world.get_block(p);
     if b.is_air() {
         WaterCell::Air
-    } else if block::is_water(b) {
+    } else if b == block::WATER {
         WaterCell::Water
+    } else if block::is_water(b) {
+        WaterCell::FlowingWater
     } else {
         WaterCell::Obstacle
     }

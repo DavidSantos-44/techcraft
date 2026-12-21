@@ -487,3 +487,54 @@ fn verifica_baiacu_na_pocao(
     assert_eq!((player.hunger, player.saturation), (9.0, 0.2));
     println!("FISH_BREW_CHAIN_OK fish_spent=1 bottles=3 remaining=2 reopens=2 air_preserved=1");
 }
+
+#[test]
+fn corrente_e_queda_nao_dao_tesouro_mas_preservam_o_lance() {
+    use jogo_voxel::block::{WATER_FALLING, WATER_FLOWING};
+
+    let mut world = pool(true);
+    let mut probe = Fishing::new(0);
+    land(&mut probe, &world);
+    let bobber = probe.bobber().unwrap().block_pos();
+    let mut base = Vec::new();
+    for seed in 0..256 {
+        let mut f = Fishing::new(seed);
+        land(&mut f, &world);
+        let bite_tick = wait_bite(&mut f, &world);
+        let catch = f.reel(CTX, |p| world_cell(&world, p));
+        land(&mut f, &world);
+        let next_tick = wait_bite(&mut f, &world);
+        base.push((bite_tick, catch, next_tick));
+    }
+    let open_treasures = base.iter().filter(|&&(_, c, _)| c == Reel::Caught(Catch::Treasure)).count();
+    assert!(open_treasures > 0, "controle deve sortear tesouro");
+
+    // Corrente e queda não equivalem a fonte: embaixo da própria boia
+    // ou no canto da camada inferior. O lago e a trajetória são iguais.
+    for (cell, fluid) in [
+        (bobber, WATER_FLOWING),
+        (bobber, WATER_FALLING),
+        (bobber + IVec3::new(2, -1, 2), WATER_FLOWING),
+        (bobber + IVec3::new(2, -1, 2), WATER_FALLING),
+    ] {
+        assert_eq!(world.get_block(cell), WATER);
+        world.set_block_quiet(cell, fluid);
+        for (seed, &(bite_tick, ordinary, next_tick)) in base.iter().enumerate() {
+            let mut f = Fishing::new(seed as u64);
+            land(&mut f, &world);
+            assert_eq!(f.bobber().unwrap().block_pos(), bobber);
+            assert_eq!(wait_bite(&mut f, &world), bite_tick);
+            let catch = f.reel(CTX, |p| world_cell(&world, p));
+            if ordinary == Reel::Caught(Catch::Treasure) {
+                assert!(matches!(catch, Reel::Caught(Catch::Fish | Catch::Salmon)),
+                    "água não-fonte concedeu {catch:?}: {cell:?}, {fluid:?}, seed={seed}");
+            } else {
+                assert_eq!(catch, ordinary);
+            }
+            land(&mut f, &world);
+            assert_eq!(wait_bite(&mut f, &world), next_tick);
+        }
+        world.set_block_quiet(cell, WATER);
+    }
+    println!("FISH_SOURCE_TREASURE_OK seeds=256 variants=4 open_treasures={open_treasures} invalid_treasures=0");
+}
