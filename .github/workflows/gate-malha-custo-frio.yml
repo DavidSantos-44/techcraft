@@ -1,7 +1,7 @@
 name: "TechCraft: custo frio e reuso de malhas"
 on:
   push:
-    branches: ['dot/qa-malha-custo-frio']
+    branches: ['dot/qa-malha-custo-frio', 'dot/qa-malha-selecao']
 permissions:
   contents: read
 env:
@@ -28,4 +28,9 @@ jobs:
           $out | Write-Output
           if ($status -ne 0 -or @($out -cmatch '^MESH_COLD_ORACLE scene=(localizada|vertical) snapshots=13 ').Count -ne 2 -or @($out -cmatch '^MESH_COLD_CPU edits=(0|1|4|12) ').Count -ne 8) {
             throw 'Faltaram igualdade ou medições do custo frio.'
+          }
+          if ($env:GITHUB_REF_NAME -ceq 'dot/qa-malha-selecao' -and (
+              @($out -cmatch '^MESH_GATE_WARM scene=localizada partial=1 ').Count -ne 1 -or
+              @($out -cmatch '^MESH_GATE_WARM scene=vertical partial=0 ').Count -ne 1)) {
+            throw 'O seletor não separou edição local e vertical.'
           }

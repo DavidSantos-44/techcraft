@@ -12,6 +12,7 @@ use std::{hint::black_box, sync::Arc, time::Instant};
 
 const ROUNDS: usize = 30;
 const WARM: usize = 12;
+const MIN_REUSE: usize = 8;
 type Views = Vec<Arc<ChunkSnapshot>>;
 
 fn same_vertex(a: &Vertex, b: &Vertex) -> bool {
@@ -113,6 +114,60 @@ fn validity(snapshots: &[Arc<ChunkSnapshot>], registry: &Arc<BlockRegistry>) -> 
     (changed, reused)
 }
 
+// Bancada de decisão após uma base já pronta, não política do jogo.
+fn warm_gate(snapshots: &Views, registry: &Arc<BlockRegistry>, localized: bool) {
+    let (basis, first) = OwnedSectionBase::build(
+        Arc::clone(&snapshots[0]), Arc::clone(registry), None, 1, None,
+    );
+    let initial: Vec<_> = first.into_iter().map(Option::unwrap).collect();
+    assert!(!basis.can_reuse_at_least(&snapshots[0], registry, None, 2, 1));
+    assert!(!basis.can_reuse_at_least(&snapshots[0], &Arc::new((**registry).clone()), None, 1, 1));
+    assert!(!basis.can_reuse_at_least(&snapshots[0], registry, None, 1, usize::MAX));
+
+    let next = &snapshots[1];
+    let partial = basis.can_reuse_at_least(next, registry, None, 1, MIN_REUSE);
+    assert_eq!(localized, partial);
+    let oracle = mesh_snapshot_sections(next, registry);
+    let (_, delta) = OwnedSectionBase::build(
+        Arc::clone(next), Arc::clone(registry), None, 1, Some(&basis),
+    );
+    assert_eq!(partial, delta.iter().filter(|m| m.is_none()).count() >= MIN_REUSE);
+    assert!(oracle.iter().zip(delta.iter().zip(&initial)).all(|(a, (b, c))| eq(a, b.as_ref().unwrap_or(c))));
+
+    let basic = || {
+        let now = Instant::now();
+        black_box(mesh_snapshot_sections(black_box(next), registry));
+        now.elapsed().as_nanos()
+    };
+    let selective = || {
+        let now = Instant::now();
+        let next = black_box(next);
+        if basis.can_reuse_at_least(next, registry, None, 1, MIN_REUSE) {
+            black_box(OwnedSectionBase::build(
+                Arc::clone(next), Arc::clone(registry), None, 1, Some(&basis),
+            ));
+        } else {
+            black_box(mesh_snapshot_sections(next, registry));
+        }
+        now.elapsed().as_nanos()
+    };
+    let (mut full, mut gated) = (Vec::with_capacity(ROUNDS), Vec::with_capacity(ROUNDS));
+    for round in 0..ROUNDS {
+        if round % 2 == 0 {
+            full.push(basic());
+            gated.push(selective());
+        } else {
+            gated.push(selective());
+            full.push(basic());
+        }
+    }
+    full.sort_unstable();
+    gated.sort_unstable();
+    let scene = if localized { "localizada" } else { "vertical" };
+    println!("MESH_GATE_WARM scene={scene} partial={} full_p50_ns={} gated_p50_ns={} full_p95_ns={} gated_p95_ns={}",
+        usize::from(partial), full[14], gated[14], full[28], gated[28]);
+}
+
 fn timing(snapshots: &[Arc<ChunkSnapshot>], registry: &Arc<BlockRegistry>, edits: usize) {
     let snapshots = &snapshots[..=edits];
     let complete = || {
@@ -168,6 +223,7 @@ fn main() {
             "MESH_COLD_ORACLE scene={label} snapshots={} changed={changed} reused={reused}",
             snapshots.len()
         );
+        warm_gate(&snapshots, &registry, !wide);
         for edits in [0, 1, 4, WARM] {
             timing(&snapshots, &registry, edits);
         }

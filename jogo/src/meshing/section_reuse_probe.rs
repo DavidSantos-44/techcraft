@@ -91,6 +91,34 @@ pub struct OwnedSectionBase {
 }
 
 impl OwnedSectionBase {
+    /// Prova exata, sem gerar geometria. Pode parar assim que fica
+    /// impossível atingir o mínimo, para devolver uma edição ampla
+    /// ao mesher comum. O resultado não autoriza publicação de malha.
+    pub fn can_reuse_at_least(
+        &self, next: &ChunkSnapshot, registry: &Arc<BlockRegistry>,
+        models: Option<&Arc<ModelBake>>, epoch: u64, minimum: usize,
+    ) -> bool {
+        if self.epoch != epoch || !Arc::ptr_eq(&self.registry, registry)
+            || !same_columns(&self.snapshot, next)
+            || !match (&self.models, models) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            }
+            || minimum > SECTIONS_PER_CHUNK
+        {
+            return false;
+        }
+        if minimum == 0 { return true; }
+        let mut reusable = 0;
+        for (i, reads) in self.reads.iter().copied().enumerate() {
+            reusable += usize::from(unchanged(&self.snapshot, next, i, reads));
+            if reusable >= minimum { return true; }
+            if reusable + (SECTIONS_PER_CHUNK - 1 - i) < minimum { return false; }
+        }
+        false
+    }
+
     pub fn build(
         snapshot: Arc<ChunkSnapshot>, registry: Arc<BlockRegistry>,
         models: Option<Arc<ModelBake>>, epoch: u64, base: Option<&Self>,
