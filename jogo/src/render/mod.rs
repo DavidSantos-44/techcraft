@@ -6309,6 +6309,8 @@ impl App {
             self.shulker_box_drop(pos, all)
         } else if let Some(pos) = self.brewing_open {
             self.brewing_drop(pos, all)
+        } else if let Some(pos) = self.furnace_open {
+            self.furnace_drop(pos, all)
         } else if let Some(pos) = self.chest_open {
             let Some(view) = world_chest_view(&self.world, pos) else { return };
             let (layout,_)=self.chest_layout_for(view.len()>27);
@@ -6332,7 +6334,6 @@ impl App {
                 || self.trade_open.is_some() || self.terminal_open.is_some()
                 || self.cpu_open.is_some() || self.enchant_open.is_some()
                 || self.anvil_open.is_some() || self.machine_open.is_some()
-                || self.furnace_open.is_some()
             {
                 return;
             }
@@ -6532,6 +6533,39 @@ impl App {
         (layout,pack)
     }
 
+    fn furnace_drop(&mut self, pos: IVec3, all: bool) -> Option<ItemStack> {
+        let Some(kind) = FurnaceKind::from_block(self.world.get_block(pos)) else {
+            self.close_ui();
+            return None;
+        };
+        let (layout, _) = self.furnace_layout_for(kind);
+        let hit = furnace_hit_test(&layout, self.mouse_ndc)?;
+        let slot = match hit {
+            FurnaceHit::Inventory(i) => {
+                return take_for_drop(&mut self.survival.inventory.slots[i], all);
+            }
+            FurnaceHit::Input => &mut self.furnaces.get_mut(&pos)?.input,
+            FurnaceHit::Fuel => &mut self.furnaces.get_mut(&pos)?.fuel,
+            FurnaceHit::Output => &mut self.furnaces.get_mut(&pos)?.output,
+        };
+        let dropped = take_for_drop(slot, all)?;
+        if hit == FurnaceHit::Output {
+            self.claim_furnace_output_xp(pos);
+        }
+        self.redstone.notify_furnace_inventory(&self.world, pos);
+        Some(dropped)
+    }
+
+    fn claim_furnace_output_xp(&mut self, pos: IVec3) {
+        if let Some(furnace) = self.furnaces.get_mut(&pos) {
+            let xp = furnace.claim_player_xp(self.world.seed, pos, &mut self.survival.use_counter);
+            if xp > 0 {
+                let at = self.player.pos + Vec3::new(0.0, 0.5, 0.0);
+                self.orbs.extend(split_xp_orbs(xp, at));
+            }
+        }
+    }
+
     fn furnace_click(&mut self, pos: IVec3, right_button: bool) {
         let Some(kind) = FurnaceKind::from_block(self.world.get_block(pos)) else {
             self.close_ui();
@@ -6615,17 +6649,7 @@ impl App {
                         .map(|o| o.count)
                         .unwrap_or(0);
                     if after < before {
-                        let xp = self
-                            .furnaces
-                            .entry(pos)
-                            .or_insert_with(FurnaceState::new)
-                            .claim_player_xp(
-                                self.world.seed, pos, &mut self.survival.use_counter,
-                            );
-                        if xp > 0 {
-                            let at = self.player.pos + Vec3::new(0.0, 0.5, 0.0);
-                            self.orbs.extend(split_xp_orbs(xp, at));
-                        }
+                        self.claim_furnace_output_xp(pos);
                     }
                 }
             }
@@ -16627,6 +16651,116 @@ mod tests_livro_inventario {
         app.furnace_click_at(pos,kind,&layout,false);
         assert_eq!(app.cursor_stack.unwrap().item,ITEM_IRON_INGOT);
         assert!(app.furnaces[&pos].output.is_none());
+    }
+
+    #[test]
+    fn fornalha_q_e_ctrl_q_liberam_xp_so_na_primeira_retirada_da_saida() {
+        use crate::block::{comparator_block, comparator_state, FURNACE, SMOKER, STONE};
+        use crate::item::{ITEM_COAL, ITEM_COOKED_SALMON, ITEM_DIAMOND, ITEM_IRON_INGOT,
+            ITEM_RAW_IRON, ITEM_SALMON};
+        use std::{fs, time::{SystemTime, UNIX_EPOCH}};
+
+        struct Temp(std::path::PathBuf);
+        impl Drop for Temp {
+            fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+        }
+        let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let root = Temp(std::env::temp_dir().join(format!("tc-furnace-q-{}-{stamp}", std::process::id())));
+        for (name, block, raw, product) in [
+            ("fornalha", FURNACE, ITEM_RAW_IRON, ITEM_IRON_INGOT),
+            ("defumador", SMOKER, ITEM_SALMON, ITEM_COOKED_SALMON),
+        ] {
+            let dir = root.0.join(name);
+            fs::create_dir_all(&dir).unwrap();
+            let path = dir.join(crate::shell::WORLD_SAVE_FILE);
+            let mut app = App::build(AudioEngine::silent_for_test);
+            app.world = World::new(42);
+            app.screen = ShellScreen::Playing;
+            app.survival = SurvivalState::new();
+            app.player = Player::new(Vec3::new(7.5, 80., 11.5));
+            app.player.pitch = -0.15;
+            app.current_world = Some(WorldEntry {
+                name: name.into(), slug: name.into(), dir, save_path: path.clone(),
+                seed: None, mode: None, size_bytes: 0, modified_unix: None,
+            });
+            let pos = IVec3::new(7, 81, 8);
+            let cmp = IVec3::new(8, 81, 8);
+            app.world.set_block_quiet(pos, block);
+            app.world.set_block_quiet(cmp, comparator_block(2, false, 0));
+            for support in [pos, cmp] {
+                app.world.set_block_quiet(support + IVec3::new(0, -1, 0), STONE);
+            }
+
+            let raw = ItemStack::new(&app.items, raw, 2);
+            let fuel = ItemStack::new(&app.items, ITEM_COAL, 5);
+            let output = ItemStack::new(&app.items, product, 4);
+            let bag = ItemStack::new(&app.items, ITEM_DIAMOND, 3);
+            app.furnaces.insert(pos, FurnaceState {
+                input: Some(raw), fuel: Some(fuel), output: Some(output),
+                xp_pending: 3.0, ..FurnaceState::new()
+            });
+            app.survival.inventory.slots[0] = Some(bag);
+            app.use_right(true);
+            assert_eq!(app.furnace_open, Some(pos));
+            let layout = app.furnace_layout_for(FurnaceKind::from_block(block).unwrap()).0;
+            let signal = |app: &mut App| {
+                for _ in 0..6 {
+                    app.redstone.tick_for_containers(
+                        &mut app.world, 0.05, &app.furnaces, &app.chests, &app.items,
+                    );
+                }
+                comparator_state(app.world.get_block(cmp)).unwrap().output
+            };
+            assert_eq!(signal(&mut app), 1);
+            app.mouse_ndc = center(layout.output);
+            app.cursor_stack = Some(bag);
+            app.drop_key();
+            assert!(app.drops.is_empty());
+            assert!(app.orbs.is_empty());
+            app.cursor_stack = None;
+
+            app.mouse_ndc = center(layout.input);
+            app.keys.insert(KeyCode::ControlRight);
+            app.drop_key();
+            app.mouse_ndc = center(layout.fuel);
+            app.drop_key();
+            app.keys.remove(&KeyCode::ControlRight);
+            assert_eq!(app.furnaces[&pos].input, None);
+            assert_eq!(app.furnaces[&pos].fuel, None);
+            assert_eq!(app.furnaces[&pos].xp_pending, 3.0);
+            assert!(app.orbs.is_empty());
+
+            app.mouse_ndc = center(layout.output);
+            app.drop_key();
+            assert_eq!(app.furnaces[&pos].output, Some(ItemStack { count: 3, ..output }));
+            assert_eq!(app.furnaces[&pos].xp_pending, 0.0);
+            let xp = |app: &App| app.orbs.iter().map(|orb| orb.amount).sum::<u32>();
+            assert_eq!(xp(&app), 3);
+            assert_eq!(signal(&mut app), 1);
+            app.keys.insert(KeyCode::ControlRight);
+            app.drop_key();
+            app.drop_key(); // saída vazia não pode repetir XP ou descartar a hotbar.
+            app.keys.remove(&KeyCode::ControlRight);
+            assert_eq!(app.furnaces[&pos].inventory_slots(), [None; 3]);
+            assert_eq!(app.survival.inventory.slots[0], Some(bag));
+            assert_eq!(xp(&app), 3);
+            assert_eq!(signal(&mut app), 0);
+            app.mouse_ndc = center(layout.inventory[0]);
+            app.drop_key();
+
+            let expected = [raw, fuel, ItemStack { count: 1, ..output },
+                ItemStack { count: 3, ..output }, ItemStack { count: 1, ..bag }];
+            let stacks = |app: &App| app.drops.iter().map(|d| d.stack).collect::<Vec<_>>();
+            assert_eq!(stacks(&app), expected);
+            assert!(app.save_game());
+            app.load_save_from(&path).unwrap();
+            assert_eq!(app.furnaces[&pos].inventory_slots(), [None; 3]);
+            assert_eq!(app.furnaces[&pos].xp_pending, 0.0);
+            assert_eq!(app.survival.inventory.slots[0], Some(ItemStack { count: 2, ..bag }));
+            assert_eq!(stacks(&app), expected);
+            assert_eq!(xp(&app), 3);
+        }
+        println!("FURNACE_Q_DROP_OK ovens=2 drops_each=5 xp_each=3 comparator=0 reopened=2");
     }
 
     #[test]
