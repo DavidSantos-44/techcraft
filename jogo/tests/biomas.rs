@@ -33,7 +33,7 @@ use jogo_voxel::structures::{
     structure_center, structure_plan, StructureKind, StructureState,
 };
 use jogo_voxel::survival::SurvivalState;
-use jogo_voxel::texture::TILE_COUNT;
+use jogo_voxel::texture::{generate_atlas, ATLAS_LAYERS, TILE_SIZE};
 use jogo_voxel::weather::{
     precipitation_at, rain_fill_cauldron, Precipitation, Weather, WeatherKind,
 };
@@ -51,9 +51,18 @@ fn registros_bioma_ids_append_only_e_receitas() {
     assert_eq!(names[11], "arenito");
     assert_eq!(names[12], "tnt");
     assert_eq!(names[19], "flor");
-    for id in 0..216u16 {
-        let def = blocks.get(BlockId(id));
-        assert!(def.tiles.iter().all(|tile| (*tile as u32) < TILE_COUNT));
+    // TILE_COUNT cobre terreno e variantes; alguns blocos (ex.: laje
+    // lisa e defumador) apontam a camadas anexadas ao atlas completo.
+    let atlas = generate_atlas();
+    let stride = (TILE_SIZE * TILE_SIZE * 4) as usize;
+    assert_eq!(atlas.len(), ATLAS_LAYERS as usize * stride);
+    for id in 0..blocks.len() {
+        let def = blocks.get(BlockId(u16::try_from(id).unwrap()));
+        for &tile in &def.tiles {
+            let begin = tile as usize * stride;
+            assert!(atlas.get(begin..begin + stride).is_some(),
+                "bloco {id} ({}) aponta para camada {tile} fora do atlas", def.name);
+        }
     }
     let items = ItemRegistry::new();
     let mut seen = HashSet::new();

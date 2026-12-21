@@ -31,4 +31,4 @@ jobs:
           if ($status -ne 0 -or -not ($out -cmatch '^ENCHANT_LEVEL_ROWS_OK jdk_cases=14 sparse_rows=1 stable_tables=1 survival_cost=3$')) {
             throw 'Falha na correspondência das linhas da mesa.'
           }
-      - run: cargo +stable test --locked --manifest-path jogo/Cargo.toml --features render
+      - run: cargo +stable test --locked --manifest-path jogo/Cargo.toml --features render --no-fail-fast
