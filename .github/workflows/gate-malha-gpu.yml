@@ -1,0 +1,44 @@
+name: "TechCraft: deltas de malha em GPU offscreen"
+on:
+  push:
+    branches: ['dot/qa-malha-gpu']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+jobs:
+  leitura:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      WGPU_BACKEND: vulkan
+      XDG_RUNTIME_DIR: /tmp
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update -qq && sudo apt-get install -y mesa-vulkan-drivers libvulkan1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - shell: bash
+        run: |
+          set -o pipefail
+          cargo +stable run --locked --manifest-path jogo/Cargo.toml --features render,qa-mesh-sections --example dot_qa_mesh_gpu | tee /tmp/mesh-gpu.txt
+          grep -Ex 'MESH_GPU_DELTA_OK cleared=2 retained=1 late=1 rollback=1 rebuilt=1 matching_bytes=[1-9][0-9]*' /tmp/mesh-gpu.txt
+  compila:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - run: cargo +stable check --locked --manifest-path jogo/Cargo.toml --features render,qa-mesh-sections --example dot_qa_mesh_gpu
