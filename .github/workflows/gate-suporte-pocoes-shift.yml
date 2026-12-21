@@ -1,0 +1,33 @@
+name: "TechCraft: Shift+clique no suporte de poções"
+on:
+  push:
+    branches: ['dot/qa-pocoes-shift-combustivel']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  pocoes:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Validar a transferência de pó de blaze e a reabertura
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --manifest-path jogo/Cargo.toml --features render,audio --lib tests_pocao_ciclo -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'BREW_SHIFT_BLAZE_OK fuel=64 ingredient=64 backpack=3 reopened=1') { throw 'Transferência ou reabertura não validada.' }
+      - name: Testar as regressões do jogo-base
+        run: cargo +stable test --locked --manifest-path jogo/Cargo.toml --features render,audio --lib

@@ -6405,7 +6405,14 @@ impl App {
                     };
                     let mut state = self.brewing.remove(&pos).unwrap_or_default();
                     let moved = if stack.item == ITEM_BLAZE_POWDER {
-                        insert_into_slot(&mut state.fuel, stack, &self.items)
+                        let fuel_moved = insert_into_slot(&mut state.fuel, stack, &self.items);
+                        // Java: combustível tem prioridade. Só tenta o
+                        // ingrediente se não moveu nada, não se sobrou.
+                        if fuel_moved == 0 {
+                            insert_into_slot(&mut state.ingredient, stack, &self.items)
+                        } else {
+                            fuel_moved
+                        }
                     } else if is_brewing_ingredient(stack.item) {
                         insert_into_slot(&mut state.ingredient, stack, &self.items)
                     } else if is_bottle(stack.item) {
@@ -14552,6 +14559,45 @@ mod tests_pocao_ciclo {
         }
         assert!(app.wither.is_none());
         assert_eq!(app.drops.iter().filter(|d| d.stack.item == ITEM_NETHER_STAR).count(), 1);
+    }
+
+    #[test]
+    fn suporte_shift_prioriza_combustivel_e_envia_ao_ingrediente_se_cheio() {
+        let mut app = player_world();
+        app.world.set_block(STAND, BREWING_STAND);
+        app.open_brewing(STAND);
+        app.keys.insert(KeyCode::ShiftLeft);
+        let layout = crate::hud::java_brewing_layout(1280,720);
+        let (l,b,r,t) = layout.inventory[0];
+        let click = |app: &mut App| {
+            app.mouse_ndc = ((l+r)*0.5,(b+t)*0.5);
+            app.brewing_click_at(STAND, &layout, false);
+            assert!(app.cursor_stack.is_none());
+        };
+        let powder_base = ItemStack::new(&app.items, ITEM_BLAZE_POWDER, 1);
+        let powder = |count| ItemStack { count, ..powder_base };
+        app.brewing.get_mut(&STAND).unwrap().fuel = Some(powder(63));
+        stock(&mut app,0,ITEM_BLAZE_POWDER,3);
+        click(&mut app);
+        assert_eq!(app.brewing[&STAND].fuel,Some(powder(64)));
+        assert!(app.brewing[&STAND].ingredient.is_none(),"transferência parcial não cai no ingrediente");
+        assert_eq!(app.survival.inventory.slots[0],Some(powder(2)));
+        click(&mut app);
+        assert_eq!(app.brewing[&STAND].ingredient,Some(powder(2)));
+        assert!(app.survival.inventory.slots[0].is_none());
+
+        app.brewing.get_mut(&STAND).unwrap().ingredient = Some(powder(64));
+        stock(&mut app,0,ITEM_BLAZE_POWDER,3);
+        click(&mut app);
+        assert_eq!(app.brewing[&STAND].fuel,Some(powder(64)));
+        assert_eq!(app.brewing[&STAND].ingredient,Some(powder(64)));
+        assert_eq!(app.survival.inventory.slots[0],Some(powder(3)));
+
+        let opened = save_and_reopen(&app);
+        assert_eq!(opened.brewing[&STAND].fuel,Some(powder(64)));
+        assert_eq!(opened.brewing[&STAND].ingredient,Some(powder(64)));
+        assert_eq!(opened.player.unwrap().survival.inventory.slots[0],Some(powder(3)));
+        println!("BREW_SHIFT_BLAZE_OK fuel=64 ingredient=64 backpack=3 reopened=1");
     }
 
     #[test]
