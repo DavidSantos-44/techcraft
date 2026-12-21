@@ -91,11 +91,17 @@ mod tests {
         let has_pair = std::env::var_os("TECHCRAFT_TEST_SPRING_PAIR_ROOT").as_deref() == Some(root.as_os_str());
         let has_cat = cfg!(feature = "qa-cat-arena") &&
             std::env::var_os("TECHCRAFT_TEST_GENERAL_CAT_ROOT").as_deref() == Some(root.as_os_str());
-        assert_eq!(entries.len(), 6 + usize::from(has_trail) + usize::from(has_pair) + usize::from(has_cat));
-        assert_eq!(entries.iter().any(|entry| entry.slug=="qa-gato"), has_cat);
-        assert_eq!(entries.iter().any(|entry| entry.slug=="qa-duas-nascentes"), has_pair);
-        assert_eq!(entries.iter().any(|entry| entry.slug=="qa-travessia-do-end"), has_trail);
-        assert!(entries.iter().any(|entry| entry.slug=="qa-nascente-subterranea"));
+        let has_cave = std::env::var_os("TECHCRAFT_TEST_DEEP_CAVE_WORLD").as_deref() == Some(root.as_os_str());
+        let mut expected = vec!["qa-arvores-na-neve", "qa-nascente-subterranea", "qa-navio-do-end",
+            "qa-phantom-relogio", "qa-texturas-no-criativo", "qa-texturas-no-mundo"];
+        for (enabled, slug) in [(has_trail, "qa-travessia-do-end"), (has_pair, "qa-duas-nascentes"),
+            (has_cat, "qa-gato"), (has_cave, "qa-caverna-profunda")] {
+            if enabled { expected.push(slug); }
+        }
+        expected.sort_unstable();
+        let mut actual: Vec<_> = entries.iter().map(|entry| entry.slug.as_str()).collect();
+        actual.sort_unstable();
+        assert_eq!(actual, expected, "o pacote precisa trazer exatamente os mundos contratados");
         let entry = |slug: &str| entries.iter().find(|e| e.slug == slug).unwrap().clone();
         let mut app = App::build(AudioEngine::silent_for_test);
         let survival = entry("qa-texturas-no-mundo");
@@ -135,6 +141,22 @@ mod tests {
         assert_eq!(app.drops.iter().filter(|d| d.stack.item == crate::item::ITEM_PHANTOM_MEMBRANE).count(),1);
         assert_eq!(app.orbs.iter().map(|orb| orb.amount).sum::<u32>(),5);
         println!("GENERAL_PHANTOM_NATURAL_OK");
+        if has_cave {
+            let cave = entry("qa-caverna-profunda");
+            let bytes = fs::read(&cave.save_path).unwrap();
+            app.load_save_with_phantom_scope(&cave.save_path, Some(&root), None, Some(&root), true).unwrap();
+            assert_eq!(app.world.dimension, Dimension::Overworld);
+            assert_eq!(app.world.seed, 7);
+            assert_eq!(app.survival.mode, GameMode::Survival);
+            assert_eq!(app.player.pos, Vec3::new(-45.5, 26., 18.5));
+            assert_eq!(app.fall_peak_y, app.player.pos.y);
+            assert!(app.phantom_qa.is_none() && app.phantom_timing.is_none() && app.city_profile.is_none());
+            assert!(app.drops.is_empty() && app.orbs.is_empty());
+            let torch = app.held_stack().unwrap();
+            assert_eq!((torch.item, torch.count), (crate::item::ITEM_TORCH, 64));
+            assert_eq!(fs::read(&cave.save_path).unwrap(), bytes);
+            println!("GENERAL_DEEP_CAVE_SESSION_OK seed=7 y=-38");
+        }
         let ship = entry("qa-navio-do-end");
         app.load_save_with_phantom_scope(&ship.save_path, Some(&root), None, Some(&root), true).unwrap();
         app.current_world = Some(ship.clone());
