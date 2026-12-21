@@ -1,0 +1,36 @@
+name: "TechCraft: reuso da oclusão por canto na malha"
+on:
+  push:
+    branches: ['dot/qa-malha-ao-reuso']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  malha:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Conferir padrões de oclusão, malha e luz
+        shell: pwsh
+        run: |
+          cargo +stable test --locked --manifest-path jogo/Cargo.toml --features qa-mesh-ao --lib --test dot_remesh_luz --test dot_agua_java_render --test perf_visual
+          if ($LASTEXITCODE -ne 0) { throw 'Regressão de malha.' }
+      - name: Comparar posições e custos de CPU sem render ou FPS
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable run --locked --release --manifest-path jogo/Cargo.toml --features qa-mesh-ao --example dot_qa_mesh_ao)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^MESH_AO_EQUAL_OK snapshots=14 quads=[1-9][0-9]* min_quads=[1-9][0-9]* edits=[1-9][0-9]* transparent_indices=[1-9][0-9]*$') -or -not ($out -cmatch '^MESH_AO_CPU repeats=24 old_p50_us=[0-9]+ new_p50_us=[0-9]+ old_p95_us=[0-9]+ new_p95_us=[0-9]+$')) { throw 'Equivalência ou medição não confirmada.' }

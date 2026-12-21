@@ -17,6 +17,8 @@ path = "src/main.rs"
 [features]
 # Ensaio isolado de recorte conservador de entidades fora da vista.
 qa-entity-cull = []
+# Bancada A/B de malha; não muda o caminho padrão.
+qa-mesh-ao = []
 default = []
 # Atalho somente no executavel da previa do navio, nunca no jogo normal.
 qa-end-native = []
@@ -83,3 +85,7 @@ required-features = ["render"]
 name = "dot_qa_gato_arena"
 path = "examples/dot_qa_gato_arena.rs"
 required-features = ["qa-cat-arena"]
+
+[[example]]
+name = "dot_qa_mesh_ao"
+required-features = ["qa-mesh-ao"]

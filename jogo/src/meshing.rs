@@ -838,6 +838,59 @@ pub fn mesh_snapshot_sections_with_models(
         .collect()
 }
 
+/// Variante de bancada. O jogo continua usando o caminho de referência.
+#[cfg(feature = "qa-mesh-ao")]
+pub fn mesh_snapshot_sections_reuse_ao(
+    snapshot: &ChunkSnapshot,
+    registry: &BlockRegistry,
+    models: Option<&ModelBake>,
+) -> Vec<Mesh> {
+    let tint = TintCache::new(snapshot.tint_seed, snapshot.pos);
+    (0..SECTIONS_PER_CHUNK).map(|section| {
+        let y0 = section as i32 * SECTION_HEIGHT;
+        mesh_impl_ao::<true, _, _>(
+            snapshot.pos, registry, &|c| snapshot.get(c), &|c| snapshot.light(c),
+            y0, y0 + SECTION_HEIGHT, &tint, models, Some(&snapshot.summaries),
+            snapshot.river_columns.as_deref(), &snapshot.lit_furnaces,
+        )
+    }).collect()
+}
+
+#[cfg(test)]
+mod tests_face_ao {
+    use super::{face_ao_reference, face_ao_reuse};
+    use std::cell::Cell;
+
+    #[test]
+    fn ao_reusa_os_lados_sem_alterar_qualquer_canto() {
+        let n = [-1, 16, 16];
+        let (mut old_total, mut new_total) = (0, 0);
+        for axis in 0..3 {
+            let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+            for pattern in 0u16..=255 {
+                let calls = Cell::new(0);
+                let read = |p: [i32; 3]| {
+                    calls.set(calls.get() + 1);
+                    assert_eq!(p[axis], n[axis]);
+                    let du = p[u] - n[u];
+                    let dv = p[v] - n[v];
+                    assert_ne!((du, dv), (0, 0));
+                    let i = (du + 1) * 3 + dv + 1;
+                    pattern & (1 << if i < 4 { i } else { i - 1 }) != 0
+                };
+                let old = face_ao_reference(n, u, v, &read);
+                assert_eq!(calls.get(), 12);
+                old_total += calls.replace(0);
+                assert_eq!(face_ao_reuse(n, u, v, &read), old);
+                assert!((4..=8).contains(&calls.get()));
+                new_total += calls.get();
+            }
+        }
+        assert_eq!((old_total, new_total), (9216, 5376));
+        println!("MESH_AO_MASKS_OK orientations=3 masks=256 old={old_total} new={new_total}");
+    }
+}
+
 /// Seção cercada de opaco por todos os lados? Só as cascas de 1
 /// bloco ao redor importam (1.536 consultas contra ~28 mil da
 /// varredura completa da seção). Usa o mesmo `get` do meshing,
@@ -891,8 +944,80 @@ fn section_skippable<F: Fn([i32; 3]) -> BlockId>(
         && shell_all_opaque(get, y_min, y_max)
 }
 
+#[inline(always)]
+fn face_ao_reference(n: [i32; 3], u: usize, v: usize, occludes: &impl Fn([i32; 3]) -> bool) -> [u8; 4] {
+    let mut ao = [3u8; 4];
+    for (corner, &(cu, cv)) in
+        [(0, 0), (1, 0), (1, 1), (0, 1)].iter().enumerate()
+    {
+        let du_sign = if cu == 0 { -1 } else { 1 };
+        let dv_sign = if cv == 0 { -1 } else { 1 };
+        let mut side_u = n;
+        side_u[u] += du_sign;
+        let mut side_v = n;
+        side_v[v] += dv_sign;
+        let mut diag = n;
+        diag[u] += du_sign;
+        diag[v] += dv_sign;
+        let (su, sv, dg) =
+            (occludes(side_u), occludes(side_v), occludes(diag));
+        ao[corner] = if su && sv {
+            0
+        } else {
+            3 - (su as u8 + sv as u8 + dg as u8)
+        };
+    }
+    ao
+}
+
+#[inline(always)]
+fn face_ao_reuse(n: [i32; 3], u: usize, v: usize, occludes: &impl Fn([i32; 3]) -> bool) -> [u8; 4] {
+    let mut um = n;
+    um[u] -= 1;
+    let mut up = n;
+    up[u] += 1;
+    let mut vm = n;
+    vm[v] -= 1;
+    let mut vp = n;
+    vp[v] += 1;
+    let (um_blocked, up_blocked, vm_blocked, vp_blocked) =
+        (occludes(um), occludes(up), occludes(vm), occludes(vp));
+    let corner = |side_u: [i32; 3], v_offset, su, sv| {
+        if su && sv {
+            return 0;
+        }
+        let mut diagonal = side_u;
+        diagonal[v] += v_offset;
+        3 - (su as u8 + sv as u8 + occludes(diagonal) as u8)
+    };
+    [
+        corner(um, -1, um_blocked, vm_blocked),
+        corner(up, -1, up_blocked, vm_blocked),
+        corner(up, 1, up_blocked, vp_blocked),
+        corner(um, 1, um_blocked, vp_blocked),
+    ]
+}
+
 #[allow(clippy::too_many_arguments)]
 fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
+    pos: ChunkPos,
+    registry: &BlockRegistry,
+    get: &F,
+    light_at: &G,
+    y_min: i32,
+    y_max: i32,
+    tint: &TintCache,
+    models: Option<&ModelBake>,
+    summaries: Option<&[SectionSummary; SECTIONS_PER_CHUNK]>,
+    river_columns: Option<&crate::chunk::RiverColumns>,
+    lit_furnaces: &[[i32; 3]],
+) -> Mesh {
+    mesh_impl_ao::<false, _, _>(pos, registry, get, light_at, y_min, y_max,
+        tint, models, summaries, river_columns, lit_furnaces)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn mesh_impl_ao<const REUSE_AO: bool, F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
     pos: ChunkPos,
     registry: &BlockRegistry,
     get: &F,
@@ -1028,29 +1153,12 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                         if id == crate::block::WATER && tint.ramp(get, c) {
                             continue;
                         }
-                        // AO por canto: olha os 3 blocos ao redor de cada
-                        // canto no plano da face (lado u, lado v, diagonal).
-                        let mut ao = [3u8; 4];
-                        for (corner, &(cu, cv)) in
-                            [(0, 0), (1, 0), (1, 1), (0, 1)].iter().enumerate()
-                        {
-                            let du_sign = if cu == 0 { -1 } else { 1 };
-                            let dv_sign = if cv == 0 { -1 } else { 1 };
-                            let mut side_u = n;
-                            side_u[u] += du_sign;
-                            let mut side_v = n;
-                            side_v[v] += dv_sign;
-                            let mut diag = n;
-                            diag[u] += du_sign;
-                            diag[v] += dv_sign;
-                            let (su, sv, dg) =
-                                (occludes(side_u), occludes(side_v), occludes(diag));
-                            ao[corner] = if su && sv {
-                                0
-                            } else {
-                                3 - (su as u8 + sv as u8 + dg as u8)
-                            };
-                        }
+                        // A variante de bancada reutiliza os lados comuns a dois cantos.
+                        let ao = if REUSE_AO {
+                            face_ao_reuse(n, u, v, &occludes)
+                        } else {
+                            face_ao_reference(n, u, v, &occludes)
+                        };
                         // Luz da célula em frente à face (é ela que a
                         // face "enxerga"). Emissivo brilha pela própria
                         // emissão mesmo se o vizinho ainda não propagou.
