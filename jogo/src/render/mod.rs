@@ -4216,7 +4216,8 @@ impl App {
             }
             return;
         }
-        let result = self.fishing.reel(ctx, |p| crate::fishing::world_cell(&self.world,p));
+        let fish = crate::vanilla_data::global().and_then(|data| data.loot.fishing_fish.as_ref());
+        let result = self.fishing.reel_with_fish(ctx, |p| crate::fishing::world_cell(&self.world, p), fish);
         if matches!(result, Reel::Empty | Reel::Caught(_)) {
             self.fishing_use_elapsed = Some(0.0);
         }

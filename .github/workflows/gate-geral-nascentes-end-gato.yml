@@ -1,7 +1,7 @@
 name: "TechCraft: pacote único de nascentes, End e gato"
 on:
   push:
-    branches: ['dot/qa-geral-nascentes-end-gato', 'dot/previa-geral-8', 'dot/qa-end-travessia-menu', 'dot/qa-geral-reabertura-e-pesca']
+    branches: ['dot/qa-geral-nascentes-end-gato', 'dot/previa-geral-8', 'dot/qa-end-travessia-menu', 'dot/qa-geral-reabertura-e-pesca', 'dot/qa-geral-regioes-e-especies']
 permissions:
   contents: read
 env:
@@ -27,7 +27,7 @@ jobs:
         working-directory: jogo
         run: cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --lib --test dot_salmao --test dot_pesca --example dot_sonda_nascente_subterranea --test dot_rio_proveniencia --test pacote_texturas
       - name: Abrir o vizinho pelo menu com a travessia indisponível
-        if: github.ref == 'refs/heads/dot/qa-end-travessia-menu' || github.ref == 'refs/heads/dot/qa-geral-reabertura-e-pesca'
+        if: github.ref == 'refs/heads/dot/qa-end-travessia-menu' || github.ref == 'refs/heads/dot/qa-geral-reabertura-e-pesca' || github.ref == 'refs/heads/dot/qa-geral-regioes-e-especies'
         working-directory: jogo
         shell: pwsh
         run: |
@@ -38,7 +38,7 @@ jobs:
             throw 'O menu nao preservou os outros mundos.'
           }
       - name: Provar o interior regional sem acrescentar cenário ao pacote
-        if: github.ref == 'refs/heads/dot/qa-geral-reabertura-e-pesca'
+        if: github.ref == 'refs/heads/dot/qa-geral-reabertura-e-pesca' || github.ref == 'refs/heads/dot/qa-geral-regioes-e-especies'
         working-directory: jogo
         shell: pwsh
         run: |
@@ -63,7 +63,7 @@ jobs:
             throw 'A região de teste não reabriu no jogo combinado.'
           }
       - name: Verificar livro pescado e vara encantada no candidato
-        if: github.ref == 'refs/heads/dot/qa-geral-reabertura-e-pesca'
+        if: github.ref == 'refs/heads/dot/qa-geral-reabertura-e-pesca' || github.ref == 'refs/heads/dot/qa-geral-regioes-e-especies'
         working-directory: jogo
         shell: pwsh
         run: |
@@ -72,6 +72,35 @@ jobs:
           $out | Write-Output
           if ($status -ne 0 -or -not ($out -cmatch '^FISH_ROD_UNBREAKING_OK cases=256 ')) {
             throw 'O desgaste da vara encantada não foi verificado.'
+          }
+      - name: Verificar espécies locais e uma nascente em coordenada negativa
+        if: github.ref == 'refs/heads/dot/qa-geral-regioes-e-especies'
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --test dot_pesca --test dot_salmao -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          $fish = $out -cmatch '^FISH_LOCAL_SPECIES_OK draws=1024 '
+          $brew = $out -ccontains 'FISH_BREW_CHAIN_OK fish_spent=1 bottles=3 remaining=2 reopens=2 air_preserved=1'
+          $atlas = $out -ccontains 'FISH_LOCAL_ASSETS_OK textures=3 atlas_bytes=49152 names=3'
+          if ($status -ne 0 -or -not ($fish -and $brew -and $atlas)) {
+            throw 'As espécies, os recursos locais ou a cadeia pesca/poção não foram comprovados.'
+          }
+          $root = Join-Path $env:RUNNER_TEMP 'techcraft-regiao-negativa-candidata'
+          $out = @(cargo +stable run --locked --features qa-spring-probe --example dot_sonda_nascente_subterranea -- --world-regiao-anel $root 23 -1 0)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^SPRING_REGION_CLI_OK seed=23 tile_x=-1 tile_z=0 .* untouched_halo=75$')) {
+            throw 'A região candidata não manteve todo o anel intacto.'
+          }
+          $env:TECHCRAFT_TEST_REGION_WORLD = $root
+          $env:TECHCRAFT_TEST_REGION_SEED = '23'
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --lib nascente_regional_parametrizada_abre_e_reconstitui_o_mesmo_terreno -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'SPRING_REGION_PARAM_APP_OK seed=23 writes=69 visible=10 reopen_ticks=1200') {
+            throw 'A região não sobreviveu ao save no jogo combinado.'
           }
       - name: Compilar somente um jogo com os preparadores auxiliares
         working-directory: jogo

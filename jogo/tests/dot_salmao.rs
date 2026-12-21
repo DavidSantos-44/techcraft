@@ -2,10 +2,10 @@ use jogo_voxel::{
     block::CAMPFIRE_LIT,
     campfire::{Campfires, COOK_TICKS},
     hud::{creative_tab_offers, CreativeOffer, CreativeTab},
-    item::{Inventory, ItemRegistry, ItemStack, ITEM_COOKED_SALMON, ITEM_SALMON},
+    item::{Inventory, ItemRegistry, ItemStack, ITEM_COOKED_SALMON, ITEM_SALMON, ITEM_TROPICAL_FISH},
     math::IVec3,
     survival::GameMode,
-    texture::{generate_atlas, TILE_SIZE, TILE_SALMON, TILE_COOKED_SALMON, TILE_SMOKER_LIT},
+    texture::{generate_atlas, TILE_SIZE, TILE_SALMON, TILE_COOKED_SALMON, TILE_SMOKER_LIT, TILE_TROPICAL_FISH},
     world::World,
 };
 
@@ -32,19 +32,23 @@ fn salmao_na_fogueira_sai_uma_vez_e_nao_cozinha_de_novo() {
 }
 
 #[test]
-fn criativo_acha_as_duas_comidas_e_atlas_tem_fallback_proprio() {
+fn criativo_acha_os_peixes_e_atlas_tem_fallback_proprio() {
     let items = ItemRegistry::new();
     let atlas = generate_atlas();
     let bytes = (TILE_SIZE * TILE_SIZE * 4) as usize;
     assert_eq!(TILE_SALMON, TILE_SMOKER_LIT + 1);
     assert_eq!(TILE_COOKED_SALMON, TILE_SALMON + 1);
+    assert_eq!(TILE_TROPICAL_FISH, TILE_COOKED_SALMON + 1);
     let layer = |tile: u16| &atlas[usize::from(tile) * bytes..(usize::from(tile) + 1) * bytes];
     assert_ne!(layer(TILE_SALMON), layer(TILE_COOKED_SALMON));
-    for (id, tile) in [(ITEM_SALMON, TILE_SALMON), (ITEM_COOKED_SALMON, TILE_COOKED_SALMON)] {
+    assert_ne!(layer(TILE_TROPICAL_FISH), layer(TILE_SALMON));
+    for (id, tile, search) in [(ITEM_SALMON, TILE_SALMON, "salmao"),
+        (ITEM_COOKED_SALMON, TILE_COOKED_SALMON, "salmao"),
+        (ITEM_TROPICAL_FISH, TILE_TROPICAL_FISH, "peixe tropical")] {
         assert_eq!(items.get(id).unwrap().tile, tile);
         assert!(layer(tile).chunks_exact(4).any(|p| p[3] == 255));
         assert!(layer(tile).chunks_exact(4).any(|p| p[3] == 0));
-        for (tab, query) in [(CreativeTab::Food, ""), (CreativeTab::Search, "salmao")] {
+        for (tab, query) in [(CreativeTab::Food, ""), (CreativeTab::Search, search)] {
             let offers = creative_tab_offers(&items, tab, query, &str::trim);
             assert!(offers.contains(&CreativeOffer::Item(id)), "{query:?} não encontrou {id:?}");
         }
@@ -52,7 +56,7 @@ fn criativo_acha_as_duas_comidas_e_atlas_tem_fallback_proprio() {
 }
 
 #[test]
-fn pacote_local_sobrescreve_apenas_duas_camadas_de_peixe_e_le_o_idioma() {
+fn pacote_local_sobrescreve_apenas_tres_camadas_de_peixe_e_le_o_idioma() {
     use std::{fs, path::PathBuf, time::{SystemTime, UNIX_EPOCH}};
     struct Scratch(PathBuf);
     impl Drop for Scratch {
@@ -92,23 +96,27 @@ fn pacote_local_sobrescreve_apenas_duas_camadas_de_peixe_e_le_o_idioma() {
     };
     let raw = [210, 77, 32, 255];
     let cooked = [251, 143, 102, 255];
+    let tropical = [101, 55, 173, 255];
     fs::write(item.join("salmon.png"), png(raw)).unwrap();
     fs::write(item.join("cooked_salmon.png"), png(cooked)).unwrap();
-    fs::write(lang.join("pt_br.json"), r#"{"item.minecraft.salmon":"Peixe cru de teste","item.minecraft.cooked_salmon":"Peixe assado de teste"}"#).unwrap();
+    fs::write(item.join("tropical_fish.png"), png(tropical)).unwrap();
+    fs::write(lang.join("pt_br.json"), r#"{"item.minecraft.salmon":"Peixe cru de teste","item.minecraft.cooked_salmon":"Peixe assado de teste","item.minecraft.tropical_fish":"Tropical de teste"}"#).unwrap();
     let pack = jogo_voxel::texpack::load_from_path(&root.0).unwrap();
     let pack_data = jogo_voxel::vanilla_data::load_from_path(&root.0).unwrap();
     assert_eq!(pack_data.display_name("salmão cru"), Some("Peixe cru de teste"));
     assert_eq!(pack_data.display_name("salmão assado"), Some("Peixe assado de teste"));
+    assert_eq!(pack_data.display_name("peixe tropical"), Some("Tropical de teste"));
     let mut atlas = generate_atlas();
     let bytes = (TILE_SIZE * TILE_SIZE * 4) as usize;
     let prefix = atlas[..usize::from(TILE_SALMON) * bytes].to_vec();
     jogo_voxel::texpack::apply_pack_to_atlas(&pack, &mut atlas);
     assert_eq!(atlas[..prefix.len()], prefix);
-    for (name, tile, rgba) in [("salmão cru", TILE_SALMON, raw), ("salmão assado", TILE_COOKED_SALMON, cooked)] {
+    for (name, tile, rgba) in [("salmão cru", TILE_SALMON, raw), ("salmão assado", TILE_COOKED_SALMON, cooked), ("peixe tropical", TILE_TROPICAL_FISH, tropical)] {
         assert_eq!(pack.item_icon(name).unwrap().pixel(0, 0), rgba);
         assert_eq!(pack.inventory_icon(name).unwrap().pixel(0, 0), rgba);
         let at = usize::from(tile) * bytes;
         assert!(atlas[at..at+bytes].chunks_exact(4).all(|p| p == rgba));
     }
     println!("SALMON_LOCAL_ASSETS_OK textures=2 atlas_bytes={} names=2", 2 * bytes);
+    println!("FISH_LOCAL_ASSETS_OK textures=3 atlas_bytes={} names=3", 3 * bytes);
 }
