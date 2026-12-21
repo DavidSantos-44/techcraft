@@ -1,0 +1,45 @@
+name: "TechCraft: reflexo do aquífero no shader de mundo"
+on:
+  push:
+    branches: ['dot/qa-aquifero-pixels']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  pixels:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      WGPU_BACKEND: vulkan
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-linux-gpu-qa
+          save-if: 'false'
+      - name: Selecionar Vulkan de software
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers
+          shopt -s nullglob
+          drivers=(/usr/share/vulkan/icd.d/lvp_icd*.json)
+          [[ ${#drivers[@]} == 1 ]]
+          printf 'VK_DRIVER_FILES=%s\n' "${drivers[0]}" >> "$GITHUB_ENV"
+      - name: Comparar pixels da água iluminada por céu e por tocha
+        working-directory: jogo
+        shell: bash
+        run: |
+          set -euo pipefail
+          export XDG_RUNTIME_DIR="$(mktemp -d)"
+          trap 'rmdir "$XDG_RUNTIME_DIR"' EXIT
+          cargo +stable test --locked --features render --test dot_aquifero_gpu -- --ignored --nocapture | tee "$RUNNER_TEMP/aquifero-pixels.log"
+          grep -Fx 'AQUIFERO_SHADER_GPU_OK backend=Vulkan pixels=896 caverna=224 tocha=224 exterior=0 corrente=0' "$RUNNER_TEMP/aquifero-pixels.log"
