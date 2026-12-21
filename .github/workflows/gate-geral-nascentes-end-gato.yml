@@ -1,7 +1,7 @@
 name: "TechCraft: pacote único de nascentes, End e gato"
 on:
   push:
-    branches: ['dot/qa-geral-nascentes-end-gato', 'dot/previa-geral-8', 'dot/qa-end-travessia-menu', 'dot/qa-geral-reabertura-e-pesca', 'dot/qa-geral-regioes-e-especies', 'dot/qa-geral-sobrevivencia', 'dot/qa-geral-caverna', 'dot/previa-geral-9']
+    branches: ['dot/qa-geral-nascentes-end-gato', 'dot/previa-geral-8', 'dot/qa-end-travessia-menu', 'dot/qa-geral-reabertura-e-pesca', 'dot/qa-geral-regioes-e-especies', 'dot/qa-geral-sobrevivencia', 'dot/qa-geral-caverna', 'dot/previa-geral-9', 'dot/qa-geral-recipientes']
 permissions:
   contents: read
 env:
@@ -27,7 +27,7 @@ jobs:
         working-directory: jogo
         run: cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --lib --test dot_salmao --test dot_pesca --example dot_sonda_nascente_subterranea --test dot_rio_proveniencia --test pacote_texturas
       - name: Abrir o vizinho pelo menu com a travessia indisponível
-        if: github.ref == 'refs/heads/dot/qa-end-travessia-menu' || github.ref == 'refs/heads/dot/qa-geral-reabertura-e-pesca' || github.ref == 'refs/heads/dot/qa-geral-regioes-e-especies' || github.ref == 'refs/heads/dot/qa-geral-sobrevivencia' || (github.ref == 'refs/heads/dot/qa-geral-caverna' || github.ref == 'refs/heads/dot/previa-geral-9')
+        if: github.ref == 'refs/heads/dot/qa-end-travessia-menu' || github.ref == 'refs/heads/dot/qa-geral-reabertura-e-pesca' || github.ref == 'refs/heads/dot/qa-geral-regioes-e-especies' || github.ref == 'refs/heads/dot/qa-geral-sobrevivencia' || (github.ref == 'refs/heads/dot/qa-geral-caverna' || github.ref == 'refs/heads/dot/previa-geral-9' || github.ref == 'refs/heads/dot/qa-geral-recipientes')
         working-directory: jogo
         shell: pwsh
         run: |
@@ -38,7 +38,7 @@ jobs:
             throw 'O menu nao preservou os outros mundos.'
           }
       - name: Provar o interior regional sem acrescentar cenário ao pacote
-        if: github.ref == 'refs/heads/dot/qa-geral-reabertura-e-pesca' || github.ref == 'refs/heads/dot/qa-geral-regioes-e-especies' || github.ref == 'refs/heads/dot/qa-geral-sobrevivencia' || (github.ref == 'refs/heads/dot/qa-geral-caverna' || github.ref == 'refs/heads/dot/previa-geral-9')
+        if: github.ref == 'refs/heads/dot/qa-geral-reabertura-e-pesca' || github.ref == 'refs/heads/dot/qa-geral-regioes-e-especies' || github.ref == 'refs/heads/dot/qa-geral-sobrevivencia' || (github.ref == 'refs/heads/dot/qa-geral-caverna' || github.ref == 'refs/heads/dot/previa-geral-9' || github.ref == 'refs/heads/dot/qa-geral-recipientes')
         working-directory: jogo
         shell: pwsh
         run: |
@@ -63,7 +63,7 @@ jobs:
             throw 'A região de teste não reabriu no jogo combinado.'
           }
       - name: Verificar livro pescado e vara encantada no candidato
-        if: github.ref == 'refs/heads/dot/qa-geral-reabertura-e-pesca' || github.ref == 'refs/heads/dot/qa-geral-regioes-e-especies' || github.ref == 'refs/heads/dot/qa-geral-sobrevivencia' || (github.ref == 'refs/heads/dot/qa-geral-caverna' || github.ref == 'refs/heads/dot/previa-geral-9')
+        if: github.ref == 'refs/heads/dot/qa-geral-reabertura-e-pesca' || github.ref == 'refs/heads/dot/qa-geral-regioes-e-especies' || github.ref == 'refs/heads/dot/qa-geral-sobrevivencia' || (github.ref == 'refs/heads/dot/qa-geral-caverna' || github.ref == 'refs/heads/dot/previa-geral-9' || github.ref == 'refs/heads/dot/qa-geral-recipientes')
         working-directory: jogo
         shell: pwsh
         run: |
@@ -74,7 +74,7 @@ jobs:
             throw 'O desgaste da vara encantada não foi verificado.'
           }
       - name: Verificar espécies locais e uma nascente em coordenada negativa
-        if: github.ref == 'refs/heads/dot/qa-geral-regioes-e-especies' || github.ref == 'refs/heads/dot/qa-geral-sobrevivencia' || (github.ref == 'refs/heads/dot/qa-geral-caverna' || github.ref == 'refs/heads/dot/previa-geral-9')
+        if: github.ref == 'refs/heads/dot/qa-geral-regioes-e-especies' || github.ref == 'refs/heads/dot/qa-geral-sobrevivencia' || (github.ref == 'refs/heads/dot/qa-geral-caverna' || github.ref == 'refs/heads/dot/previa-geral-9' || github.ref == 'refs/heads/dot/qa-geral-recipientes')
         working-directory: jogo
         shell: pwsh
         run: |
@@ -103,7 +103,7 @@ jobs:
             throw 'A região não sobreviveu ao save no jogo combinado.'
           }
       - name: Conferir mudanças de Sobrevivência no mesmo jogo da prévia
-        if: github.ref == 'refs/heads/dot/qa-geral-sobrevivencia' || (github.ref == 'refs/heads/dot/qa-geral-caverna' || github.ref == 'refs/heads/dot/previa-geral-9')
+        if: github.ref == 'refs/heads/dot/qa-geral-sobrevivencia' || (github.ref == 'refs/heads/dot/qa-geral-caverna' || github.ref == 'refs/heads/dot/previa-geral-9' || github.ref == 'refs/heads/dot/qa-geral-recipientes')
         working-directory: jogo
         shell: pwsh
         run: |
@@ -120,6 +120,18 @@ jobs:
             if ($out -cnotcontains $marker) { throw "Faltou a validação: $marker" }
           }
           Write-Output 'GENERAL_SURVIVAL_CANDIDATE_OK checks=5'
+          if ($env:GITHUB_REF_NAME -ceq 'dot/qa-geral-recipientes') {
+            foreach ($marker in @(
+                'FURNACE_Q_DROP_OK ovens=2 drops_each=5 xp_each=3 comparator=0 reopened=2',
+                'BREW_Q_DROP_OK slots=4 drops=4 charges=17 reopened=1',
+                'SHULKER_Q_DROP_OK one=1 rest=7 comparator=0 reopened=1',
+                'BREW_SHIFT_BLAZE_OK fuel=64 ingredient=64 backpack=3 reopened=1',
+                'ANVIL_PT_BR_APP_OK chars=17 bytes=19 backspace=1 xp=1',
+                'ANVIL_PT_BR_SAVE_OK item=1 drafts=2 max_bytes=24')) {
+              if ($out -cnotcontains $marker) { throw "Faltou a integração: $marker" }
+            }
+            Write-Output 'GENERAL_CONTAINERS_OK checks=6 isolated=1'
+          }
       - name: Compilar somente um jogo com os preparadores auxiliares
         working-directory: jogo
         run: cargo +stable build --locked --release --features render,audio,qa-end-native,qa-cat-arena --bin jogo-voxel-david --example dot_qa_quatro_texturas --example dot_qa_navio_geral --example dot_qa_phantom --example dot_sonda_nascente_subterranea --example dot_qa_travessia_end --example dot_qa_gato_arena --example dot_qa_caverna_profunda
@@ -129,7 +141,7 @@ jobs:
           $fixture = Join-Path $env:RUNNER_TEMP 'end-pacote-fixture.jar'
           python ./jogo/qa/visual-b/cria-catalogo-navio-sintetico.py $fixture
           if ($LASTEXITCODE -ne 0) { throw 'Falhou o catálogo sintético.' }
-          $includeCave = $env:GITHUB_REF_NAME -cin @('dot/qa-geral-caverna','dot/previa-geral-9')
+          $includeCave = $env:GITHUB_REF_NAME -cin @('dot/qa-geral-caverna','dot/previa-geral-9','dot/qa-geral-recipientes')
           $out = @(./jogo/qa/visual-b/monta-previa-geral.ps1 -OutputRoot (Join-Path $env:RUNNER_TEMP 'TechCraft Previa Geral') -EndFixture $fixture -IncluirTravessia -IncluirDuasNascentes -IncluirGato -IncluirCaverna:$includeCave)
           $out | Write-Output
           foreach ($marker in @('GENERAL_CAT_PACKAGE_OK','GENERAL_PAIR_PACKAGE_OK','GENERAL_TRAIL_FALLBACK_OK','GENERAL_LAUNCHER_OK','GENERAL_PACKAGE_OK')) {
@@ -148,7 +160,7 @@ jobs:
             'cat_arena_app_do_pacote_geral_troca_sem_vazar_estado' = 'GENERAL_CAT_SESSION_OK vertices=396 fish_spent=1 neighbor_unchanged=1'
             'perola_caminhada_e_reabertura_do_navio_sem_f7' = '^END_APP_RETURN_AND_SAVE_OK seed=6 '
           }
-          if ($env:GITHUB_REF_NAME -cin @('dot/qa-geral-caverna','dot/previa-geral-9')) {
+          if ($env:GITHUB_REF_NAME -cin @('dot/qa-geral-caverna','dot/previa-geral-9','dot/qa-geral-recipientes')) {
             $scenes.Add('caverna_profunda_abre_do_menu_caminha_acende_e_reabre', '^DEEP_CAVE_APP_OK seed=7 y=-38 moved=[0-9]+[.][0-9]+ light=[1-9][0-9]* edited_blocks=1 health_preserved=1$')
           }
           foreach ($test in $scenes.Keys) {
