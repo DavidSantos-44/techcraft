@@ -1,0 +1,33 @@
+name: "TechCraft: malhas e fila do jogo"
+on:
+  push:
+    branches: ['dot/qa-malha-fila-app']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  app:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Verificar malha da fila real após edições e reentrada
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --manifest-path jogo/Cargo.toml --features render,audio,qa-mesh-sections --lib mesh_boundary_app_coalesces_light_and_disallows_old_residency -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'MESH_BOUNDARY_APP_OK initial=2 edits=3 coalesced=2 light_restored=1 stale_rejected=2 returned=1') {
+            throw 'A fila real não preservou a malha ou a residência.'
+          }

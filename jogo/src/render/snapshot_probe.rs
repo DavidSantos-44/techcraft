@@ -70,3 +70,127 @@ fn log_line(summary:&str) {
         let _=writeln!(log,"{summary}");
     }
 }
+
+#[cfg(all(test, feature = "qa-mesh-sections"))]
+mod mesh_boundary_tests {
+    use super::super::*;
+    use crate::block::{AIR, GLOWSTONE, STONE, WATER};
+    use crate::chunk::Chunk;
+    use crate::meshing::{Mesh, OwnedSectionBase};
+    use crate::streaming::STREAM_EST_FLOOR_MS;
+    use std::{sync::Arc, time::Duration};
+
+    const MID: ChunkPos = ChunkPos { x: 0, z: 0 };
+    const EAST: ChunkPos = ChunkPos { x: 1, z: 0 };
+    const EDGE: IVec3 = IVec3::new(15, 80, 8);
+    const HALO: IVec3 = IVec3::new(16, 80, 8);
+
+    fn add(app: &mut App, pos: ChunkPos) {
+        let mut chunk = Chunk::new(pos);
+        for x in 0..16 {
+            for z in 0..16 { chunk.set(x, 79, z, STONE); }
+        }
+        app.world.insert_chunk(chunk);
+        assert_eq!(app.streamer.prime(&mut app.world, pos, 0), vec![pos]);
+        app.queue_chunk_and_neighbors(pos);
+    }
+
+    fn submit_all(app: &mut App) {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while !app.mesh_queue.is_empty() || app.meshing.in_flight() > 0 {
+            assert!(Instant::now() < deadline, "fila de malha não avançou");
+            app.submit_snapshots(&mut FrameBudget::new([false, false, true], STREAM_EST_FLOOR_MS));
+            app.collect_mesh_results();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    fn complete(
+        app: &mut App, registry: &Arc<crate::block::BlockRegistry>,
+        bases: &mut HashMap<ChunkPos, (OwnedSectionBase, Vec<Mesh>)>,
+    ) -> usize {
+        let mut count = 0;
+        while let Some(r) = app.mesh_ready.pop_front() {
+            assert_eq!(r.epoch, app.stream_epoch);
+            assert_eq!(r.seq, app.mesh_version[&r.pos]);
+            let view = Arc::new(ChunkSnapshot::capture_world(
+                app.world.chunk(r.pos).unwrap(), &app.world, Some(app.base_seed),
+            ));
+            let previous = bases.remove(&r.pos);
+            let (base, edits) = OwnedSectionBase::build(
+                view, Arc::clone(registry), None, app.stream_epoch,
+                previous.as_ref().map(|(b, _)| b),
+            );
+            let effective = if let Some((_, mut old)) = previous {
+                for (slot, edit) in old.iter_mut().zip(edits) {
+                    if let Some(mesh) = edit { *slot = mesh; }
+                }
+                old
+            } else {
+                edits.into_iter().map(Option::unwrap).collect()
+            };
+            assert_eq!(effective, r.sections);
+            assert_eq!(base.total_quads(), r.quad_count);
+            assert!(bases.insert(r.pos, (base, effective)).is_none());
+            count += 1;
+        }
+        count
+    }
+
+    #[test]
+    fn mesh_boundary_app_coalesces_light_and_disallows_old_residency() {
+        let mut app = App::build(AudioEngine::silent_for_test);
+        app.snapshot_legacy = false;
+        app.config.load_budget = 0;
+        app.streamer = ChunkStreamer::new(StreamConfig { radius: 1, unload_margin: 1, load_budget: 0 });
+        app.world = World::new(7);
+        app.base_seed = 7;
+        app.player.pos = Vec3::new(8.0, 81.0, 8.0);
+        app.mesh_queue.clear();
+        app.mesh_queued.clear();
+        app.mesh_version.clear();
+        app.mesh_ready.clear();
+        let registry = Arc::new(app.world.registry.clone());
+        let mut bases = HashMap::new();
+        add(&mut app, MID);
+        add(&mut app, EAST);
+        submit_all(&mut app);
+        assert_eq!(complete(&mut app, &registry, &mut bases), 2);
+
+        app.world.set_block(EDGE, GLOWSTONE);
+        app.queue_affected(EDGE);
+        assert!(app.world.get_light(HALO).1 > 0);
+        app.world.set_block(EDGE, AIR);
+        app.queue_affected(EDGE);
+        assert_eq!(app.world.get_light(HALO).1, 0);
+        app.world.set_block(EDGE, WATER);
+        app.queue_affected(EDGE);
+        assert_eq!(app.mesh_queue.len(), 2, "três edições: um pedido por chunk");
+        assert_eq!(app.mesh_queued, HashSet::from([MID, EAST]));
+        submit_all(&mut app);
+        assert_eq!(complete(&mut app, &registry, &mut bases), 2);
+
+        app.world.set_block(EDGE, STONE);
+        app.queue_affected(EDGE);
+        submit_all(&mut app);
+        assert_eq!(app.mesh_ready.len(), 2);
+        let old_seq = app.mesh_version[&MID];
+        let epoch = app.stream_epoch;
+        app.player.pos.x += 1024.0;
+        app.plan_streaming();
+        assert!(!app.streamer.is_active(MID) && !app.streamer.is_active(EAST));
+        assert!(!app.mesh_version.contains_key(&MID) && !app.mesh_version.contains_key(&EAST));
+        bases.clear();
+
+        app.player.pos = Vec3::new(8.0, 81.0, 8.0);
+        add(&mut app, MID);
+        assert_eq!(app.stream_epoch, epoch);
+        assert!(app.mesh_version[&MID] > old_seq);
+        let uploaded = app.upload_ready(&mut FrameBudget::new([false, true, false], STREAM_EST_FLOOR_MS));
+        assert_eq!(uploaded, 0, "resultado da residência anterior não pode sair");
+        assert!(app.mesh_ready.is_empty());
+        submit_all(&mut app);
+        assert_eq!(complete(&mut app, &registry, &mut bases), 1);
+        println!("MESH_BOUNDARY_APP_OK initial=2 edits=3 coalesced=2 light_restored=1 stale_rejected=2 returned=1");
+    }
+}
