@@ -1,0 +1,36 @@
+name: "TechCraft: geometria da parede natural do aquífero"
+on:
+  push:
+    branches: ['dot/qa-aquifero-malha-natural']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  parede:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Comparar paredes naturais e distinguir ausência de corrente
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --example dot_qa_queda_aquifero --test dot_aquiferos_profundos --test dot_reflexo_aquifero --test dot_rio_proveniencia -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          foreach ($profile in @('original','profundo')) {
+            if ($status -ne 0 -or $out -cnotcontains "AQUIFERO_PAREDE_MESH_OK perfil=$profile seed=0 altura=4 sondas=60 buracos=0 corrente_vertical=0 controle_buraco=1") {
+              throw "A parede natural não foi verificada: $profile"
+            }
+          }

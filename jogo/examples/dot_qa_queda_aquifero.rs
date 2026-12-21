@@ -198,6 +198,91 @@ mod tests {
         verify_readonly_scene(Profile::Deep);
     }
 
+    #[test]
+    fn parede_natural_tem_faces_continuas_independente_do_escoamento() {
+        use jogo_voxel::{
+            block::BlockRegistry,
+            meshing::{mesh_snapshot_sections, ChunkSnapshot},
+            texture::TILE_WATER,
+        };
+        let registry = BlockRegistry::new();
+        for (profile, label) in [(Profile::Original, "original"), (Profile::Deep, "profundo")] {
+            let site = inspect(profile).unwrap();
+            let pos = ChunkPos::from_world(site.base.x, site.base.z);
+            let mut world = build_world(pos);
+            let capture = |world: &World| {
+                let chunk = world.chunk(pos).unwrap();
+                let snapshot = ChunkSnapshot::capture_tinted_resident(
+                    chunk, |p| world.get_block(p), |p| world.get_light(p),
+                    Some(SEED), |p| world.is_resident(p),
+                );
+                let mut faces = Vec::new();
+                let normal = Vec3::new(site.normal.x as f32, 0.0, site.normal.z as f32);
+                for section in mesh_snapshot_sections(&snapshot, &registry) {
+                    for tri in section.transparent_indices.chunks_exact(3) {
+                        let va = &section.transparent_vertices[tri[0] as usize];
+                        let [nx, ny, nz] = va.normal;
+                        if (va.tile & 0xffff) != u32::from(TILE_WATER)
+                            || Vec3::new(nx, ny, nz).dot(normal) < 0.999
+                        { continue; }
+                        let points = [tri[0], tri[1], tri[2]].map(|i| {
+                            let [x,y,z] = section.transparent_vertices[i as usize].position;
+                            Vec3::new(x,y,z)
+                        });
+                        let cross = (points[1]-points[0]).cross(points[2]-points[0]);
+                        faces.push((points, cross.dot(normal)));
+                    }
+                }
+                faces
+            };
+            let normal = Vec3::new(site.normal.x as f32, 0.0, site.normal.z as f32);
+            let tangent = Vec3::new(-normal.z, 0.0, normal.x);
+            let matches = |point: Vec3, faces: &[([Vec3; 3], f32)]| {
+                faces.iter().filter(|(points, winding)| {
+                    if *winding <= 1.0e-5 || (point-points[0]).dot(normal).abs() > 0.012 {
+                        return false;
+                    }
+                    // Teste ponto-em-triângulo no plano da face, depois
+                    // de confirmar normal, orientação e distância.
+                    (0..3).all(|i| {
+                        (points[(i+1)%3]-points[i]).cross(point-points[i]).dot(normal) >= -1.0e-5
+                    })
+                }).count()
+            };
+            let center = camera(site.base) + normal * 0.5;
+            let faces = capture(&world);
+            let mut probe_count = 0;
+            let mut descendo = 0;
+            for dy in 0..site.height {
+                let p = site.base + IVec3::new(0,dy,0);
+                descendo += usize::from(water_flow_direction(&world,p).y < -1e-6);
+                let heights: &[f32] = if dy == site.height - 1 {
+                    &[0.11,0.37,0.52]
+                } else {
+                    &[0.11,0.37,0.67,0.91]
+                };
+                for &h in heights {
+                    for offset in [-0.35, -0.12, 0.18, 0.34] {
+                        let sample = center + Vec3::new(0.0,dy as f32+h,0.0) + tangent*offset;
+                        assert!(matches(sample,&faces)>0,
+                            "{label}: buraco ou face invertida em {sample:?}");
+                        probe_count += 1;
+                    }
+                }
+            }
+            assert_eq!(descendo,0,"{label}: fonte parada não é uma nascente");
+            // Retirar uma célula (somente no teste) deve abrir um buraco
+            // na mesma face. O controle rejeita positivos por fundo/halo.
+            let middle = site.height / 2;
+            let removed = site.base + IVec3::new(0,middle,0);
+            world.set_block_quiet(removed,AIR);
+            let after = capture(&world);
+            let sample = center + Vec3::new(0.0,middle as f32+0.37,0.0) + tangent*0.18;
+            assert_eq!(matches(sample,&after),0, "{label}: o controle não detectou o buraco");
+            println!("AQUIFERO_PAREDE_MESH_OK perfil={label} seed={SEED} altura={} sondas={probe_count} buracos=0 corrente_vertical={descendo} controle_buraco=1", site.height);
+        }
+    }
+
     fn verify_readonly_scene(profile: Profile) {
         let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
         let out=std::env::temp_dir().join(format!("tc-parede-aquifero-{}-{stamp}",std::process::id()));
