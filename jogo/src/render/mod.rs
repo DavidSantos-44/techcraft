@@ -6928,7 +6928,7 @@ impl App {
                     power,
                     &self.items,
                 );
-                let Some(option) = options.get(index).copied() else { return };
+                let Some(option) = options.into_iter().find(|option| option.slot == index) else { return };
                 let mut state = state;
                 let creative = self.survival.mode.is_creative();
                 if apply_enchant_option(
@@ -12365,10 +12365,10 @@ impl ApplicationHandler for App {
                                 power,
                                 &self.items,
                             );
-                            for (i, option) in options.iter().enumerate() {
+                            for option in &options {
                                 let lapis_have =
                                     state.lapis.map(|l| l.count).unwrap_or(0);
-                                option_views[i] = Some(EnchantOptionView {
+                                option_views[option.slot] = Some(EnchantOptionView {
                                     label: format!(
                                         "{} {}",
                                         option.primary.def().short,

@@ -1,11 +1,10 @@
 //! Encantamentos orientados a dados + mesa de encantamento + bigorna.
 //!
 //! Modelo clássico contido: estantes ao redor da mesa sobem o poder
-//! (teto 15), três opções com requisito de nível crescente, custo de
-//! níveis + lápis igual à posição da opção (1/2/3), aleatoriedade
-//! determinística pela semente de encantamento do jogador (muda a cada
-//! uso, como o "xp seed" clássico) combinada com a posição da mesa e o
-//! item — recarregar o save não rerola a opção.
+//! (teto 15). O requisito de nível depende da semente do jogador e
+//! das estantes, e o custo de níveis + lápis depende da linha (1/2/3).
+//! A seleção de encantamentos ainda é simplificada; trocar de mesa com
+//! o mesmo poder ou reabrir o save não gera outra oferta.
 //!
 //! Efeitos são de verdade e moram onde são usados: Eficiência em
 //! `survival::break_time`, Inquebrável em `damage_held_tool`/armadura,
@@ -298,9 +297,42 @@ fn level_for(enchant: Enchantment, modified: u32) -> u8 {
 /// As três opções da mesa para este item, determinísticas por
 /// (semente do jogador, posição da mesa, item, poder). Sem item
 /// encantável, devolve vazio.
+/// Níveis exigidos nas três linhas, sem misturar posição da mesa ou
+/// ID do item. A semente de encantamento Java é um inteiro com sinal.
+/// Isto não seleciona os encantamentos; só define o requisito de XP.
+fn table_level_requirements(seed: u64, shelves: u32) -> [u32; 3] {
+    const MULT: u64 = 0x5deece66d;
+    const MASK: u64 = (1 << 48) - 1;
+    let mut state = ((seed as i32 as i64 as u64) ^ MULT) & MASK;
+    let mut below = |bound: u32| {
+        loop {
+            state = state.wrapping_mul(MULT).wrapping_add(11) & MASK;
+            let sample = (state >> 17) as u32;
+            if bound.is_power_of_two() {
+                break ((sample as u64 * bound as u64) >> 31) as u32;
+            }
+            // Ignora a sobra acima do último múltiplo completo.
+            let value = sample % bound;
+            if sample - value <= i32::MAX as u32 - (bound - 1) {
+                break value;
+            }
+        }
+    };
+    let shelves = shelves.min(15);
+    std::array::from_fn(|row| {
+        let base = 1 + below(8) + shelves / 2 + below(shelves + 1);
+        let requirement = match row {
+            0 => (base / 3).max(1),
+            1 => base * 2 / 3 + 1,
+            _ => base.max(2 * shelves),
+        };
+        if requirement >= row as u32 + 1 { requirement } else { 0 }
+    })
+}
+
 pub fn enchant_options(
     seed: u64,
-    table: IVec3,
+    _table: IVec3,
     stack: ItemStack,
     power: u32,
     registry: &ItemRegistry,
@@ -310,24 +342,15 @@ pub fn enchant_options(
     }
     let power = power.min(15);
     let mut options = Vec::with_capacity(3);
-    for slot in 0..3usize {
+    for (slot, requirement) in table_level_requirements(seed, power).into_iter().enumerate() {
+        if requirement == 0 {
+            continue;
+        }
         let mut rng = Rng(hash64(
-            seed ^ (table.x as i64 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
-                ^ (table.y as i64 as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
-                ^ (table.z as i64 as u64).wrapping_mul(0x1656_6679_19E3_779D)
-                ^ (stack.item.0 as u64).wrapping_mul(0x85EB_CA6B)
+            seed ^ (stack.item.0 as u64).wrapping_mul(0x85EB_CA6B)
                 ^ (slot as u64).wrapping_mul(0x27D4_EB2F)
                 ^ (power as u64).wrapping_mul(0x9FB2_1C65),
         ));
-        // Requisito clássico aproximado: base cresce com as estantes;
-        // opção 3 com 15 estantes pede 30.
-        let base = 1 + rng.below(8) + power / 2 + rng.below(power + 1);
-        let requirement = match slot {
-            0 => (base / 3).max(1),
-            1 => base * 2 / 3 + 1,
-            _ => base.max(power * 2),
-        }
-        .max(1);
         let modified = requirement + enchantability(stack, registry) / 2 + rng.below(6);
         // Candidatos aplicáveis que cabem no nível modificado.
         let candidates: Vec<&EnchantDef> = ENCHANT_DEFS
@@ -791,5 +814,69 @@ mod enchanted_book_tests {
         assert_eq!(out.output.enchants.level(Enchantment::Sharpness), 2);
         assert_eq!(out.level_cost, 2);
         assert!(out.output.durability.is_none());
+    }
+}
+
+#[cfg(test)]
+mod table_requirements_tests {
+    use super::*;
+    use crate::item::{ITEM_COBBLESTONE, ITEM_IRON_PICKAXE, ITEM_IRON_SWORD};
+
+    #[test]
+    fn mesa_ofertas_xp_por_semente_e_estantes() {
+        // Vetores gerados com java.util.Random do JDK, sem arquivos Mojang.
+        const ORACLE: [(i32, u32, [u32; 3]); 14] = [
+            (0, 0, [2,2,6]), (0, 15, [8,13,30]),
+            (1, 0, [2,3,0]), (1, 2, [2,4,4]),
+            (-1, 0, [1,0,6]), (-1, 1, [1,2,7]),
+            (42, 2, [2,7,5]), (42, 14, [5,19,28]),
+            (i32::MIN, 0, [1,3,5]), (i32::MIN, 15, [5,11,30]),
+            (i32::MAX, 7, [5,11,15]), (i32::MAX, 15, [8,19,30]),
+            (123456789, 10, [5,8,20]), (123456789, 14, [4,11,28]),
+        ];
+        let registry = ItemRegistry::new();
+        let sword = ItemStack::new(&registry, ITEM_IRON_SWORD, 1);
+        let pick = ItemStack::new(&registry, ITEM_IRON_PICKAXE, 1);
+        let stone = ItemStack::new(&registry, ITEM_COBBLESTONE, 1);
+        let a = IVec3::new(0, 42, 0);
+        let b = IVec3::new(113, 43, -17);
+        for (seed, power, expected) in ORACLE {
+            let seed = seed as u32 as u64;
+            assert_eq!(table_level_requirements(seed, power), expected);
+            let offers = enchant_options(seed, a, sword, power, &registry);
+            assert_eq!(offers, enchant_options(seed, b, sword, power, &registry));
+            for item in [sword, pick] {
+                let mut rows = [0; 3];
+                for offer in enchant_options(seed, b, item, power, &registry) {
+                    assert_eq!(offer.level_cost, offer.slot as u32 + 1);
+                    assert_eq!(offer.lapis_cost, offer.level_cost);
+                    rows[offer.slot] = offer.requirement;
+                }
+                assert_eq!(rows, expected);
+            }
+            assert!(enchant_options(seed, b, stone, power, &registry).is_empty());
+        }
+        assert_eq!(table_level_requirements(42, 15), table_level_requirements(42, 80));
+
+        // A linha intermediária vazia não deve baratear nem deslocar a terceira.
+        let mut seed = u32::MAX as u64;
+        let offers = enchant_options(seed, a, sword, 0, &registry);
+        assert_eq!(offers.iter().map(|o| o.slot).collect::<Vec<_>>(), [0, 2]);
+        let last = offers.iter().find(|o| o.slot == 2).unwrap();
+        let mut station = EnchantingState::new();
+        station.item = Some(sword);
+        station.lapis = Some(ItemStack::new(&registry, ITEM_LAPIS, 4));
+        let mut xp = Experience::default();
+        xp.level = 5;
+        assert!(apply_enchant_option(&mut station, last, &mut xp, &mut seed, false).is_none());
+        assert_eq!(station.item, Some(sword));
+        assert_eq!(station.lapis.unwrap().count, 4);
+        assert_eq!(seed, u32::MAX as u64);
+        xp.level = 6;
+        assert!(apply_enchant_option(&mut station, last, &mut xp, &mut seed, false).is_some());
+        assert_eq!(xp.level, 3);
+        assert_eq!(station.lapis.unwrap().count, 1);
+        assert_ne!(seed, u32::MAX as u64);
+        println!("ENCHANT_LEVEL_ROWS_OK jdk_cases=14 sparse_rows=1 stable_tables=1 survival_cost=3");
     }
 }
