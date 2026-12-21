@@ -92,10 +92,12 @@ mod tests {
         let has_cat = cfg!(feature = "qa-cat-arena") &&
             std::env::var_os("TECHCRAFT_TEST_GENERAL_CAT_ROOT").as_deref() == Some(root.as_os_str());
         let has_cave = std::env::var_os("TECHCRAFT_TEST_DEEP_CAVE_WORLD").as_deref() == Some(root.as_os_str());
+        let has_stations = std::env::var_os("TECHCRAFT_TEST_STATION_ROOM").as_deref() == Some(root.as_os_str());
         let mut expected = vec!["qa-arvores-na-neve", "qa-nascente-subterranea", "qa-navio-do-end",
             "qa-phantom-relogio", "qa-texturas-no-criativo", "qa-texturas-no-mundo"];
         for (enabled, slug) in [(has_trail, "qa-travessia-do-end"), (has_pair, "qa-duas-nascentes"),
-            (has_cat, "qa-gato"), (has_cave, "qa-caverna-profunda")] {
+            (has_cat, "qa-gato"), (has_cave, "qa-caverna-profunda"),
+            (has_stations, "qa-recipientes-e-bigorna")] {
             if enabled { expected.push(slug); }
         }
         expected.sort_unstable();
@@ -156,6 +158,18 @@ mod tests {
             assert_eq!((torch.item, torch.count), (crate::item::ITEM_TORCH, 64));
             assert_eq!(fs::read(&cave.save_path).unwrap(), bytes);
             println!("GENERAL_DEEP_CAVE_SESSION_OK seed=7 y=-38");
+        }
+        if has_stations {
+            let stations = entry("qa-recipientes-e-bigorna");
+            let original_stations = fs::read(&stations.save_path).unwrap();
+            app.load_save_with_phantom_scope(&stations.save_path, Some(&root), None, Some(&root), true).unwrap();
+            assert_eq!(app.world.dimension, Dimension::Overworld);
+            assert_eq!(app.world.seed, 42081);
+            assert_eq!(app.survival.mode, GameMode::Survival);
+            assert!(app.phantom_qa.is_none() && app.city_profile.is_none());
+            assert!(app.drops.is_empty() && app.orbs.is_empty());
+            assert_eq!(fs::read(&stations.save_path).unwrap(), original_stations);
+            println!("GENERAL_STATIONS_SESSION_OK");
         }
         let ship = entry("qa-navio-do-end");
         app.load_save_with_phantom_scope(&ship.save_path, Some(&root), None, Some(&root), true).unwrap();
