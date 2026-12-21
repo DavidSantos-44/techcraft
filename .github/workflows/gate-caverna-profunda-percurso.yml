@@ -1,0 +1,34 @@
+name: "TechCraft: percurso em caverna profunda gerada"
+on:
+  push:
+    branches: ['dot/qa-caverna-profunda-percurso']
+permissions:
+  contents: read
+jobs:
+  caverna:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      TECHCRAFT_UPDATE_URL: 'off'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Caminhar no trecho seco, salvar e repetir sem escavar
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --example dot_qa_caverna_profunda --test dot_aquiferos_profundos -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^DEEP_CAVE_WALK_OK seed=7 x=-?[0-9]+ y=-(2[4-9]|3[0-9]|4[0-4]) z=-?[0-9]+ cells=([89]|1[0-6]) ticks=[1-9][0-9]* edited=0$')) {
+            throw 'O percurso seco em ardósia não foi comprovado na reabertura.'
+          }
