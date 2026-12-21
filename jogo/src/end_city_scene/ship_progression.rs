@@ -110,7 +110,7 @@ fn gateway_world(
     base_seed: u64, proof: &VerifiedShipPlan,
     prepare_world: impl FnOnce(&mut World, crate::endgame::EndGatewayPair),
 ) -> Result<(World, Vec3, ItemFrame), String> {
-    use crate::{chunk::ChunkPos, endgame::{build_gateway, gateway_landing, EndGatewayPair}};
+    use crate::endgame::{build_gateway, gateway_landing, EndGatewayPair};
     use std::sync::Arc;
 
     let mut world = World::new_dimension(base_seed, Dimension::Final);
@@ -140,16 +140,24 @@ fn gateway_world(
         return Err("a estrutura externa ocupou o ponto de chegada".into());
     }
     gateway_landing(&mut world, inner_landing).ok_or("retorno interno sem piso seguro")?;
-    for x in -24..=24 {
-        for z in -24..=24 {
-            let pos = ChunkPos::new(x,z);
-            if plan.writes_in(pos) > 0 { world.ensure_chunk(pos); }
-        }
-    }
+    materialize_route_plan(&mut world, &plan);
     let frame = world.item_frames().first().copied().filter(|f| f.is_supported(&world))
         .ok_or("moldura não materializada no fluxo normal")?;
     Ok((world, arrival, frame))
 }
+
+fn materialize_route_plan(world: &mut World, plan: &EndCityWorkerPlan) {
+    // Usa o próprio plano, inclusive apoio de moldura que entra em
+    // outro chunk sem alterar seus blocos. Mantém ordem de coordenadas
+    // sem assumir um raio em torno da ilha central.
+    let mut positions: Vec<_> = plan.writes.keys().copied().chain(plan.marker_chunks()).collect();
+    positions.sort_unstable();
+    positions.dedup();
+    for at in positions {
+        world.ensure_chunk(at);
+    }
+}
+
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GatewayWalk {
@@ -205,9 +213,7 @@ pub(crate) fn walk_after_gateway(
     // Depois de reabrir na ilha, só o entorno do jogador está
     // residente. A cabine pode atravessar chunks fora desse entorno.
     // A sonda prepara a geometria pelo plano de streaming do próprio mundo.
-    for &at in proof.plan().writes.keys() {
-        world.ensure_chunk(at);
-    }
+    materialize_route_plan(world, proof.plan());
     let lo = ChunkPos::from_world(from.x.min(entry.x)-9, from.z.min(entry.z)-9);
     let hi = ChunkPos::from_world(from.x.max(entry.x)+9, from.z.max(entry.z)+9);
     for x in lo.x..=hi.x {
@@ -260,6 +266,37 @@ pub fn prepare_gateway_arrival_qa(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rota_carrega_geometria_e_apoio_fora_do_quadrado_legado() {
+        use crate::{block::PURPUR_BLOCK, chunk::ChunkPos, end_city_scene::{Foundation, QaCity}};
+        use std::sync::Arc;
+
+        let seed = 24;
+        let mut world = World::new_dimension(seed, Dimension::Final);
+        let at = IVec3::new(642, 200, -481);
+        let frame = ItemFrame::from_ship_marker(at, 2);
+        let support = frame.support();
+        let owner = ChunkPos::from_world(at.x, at.z);
+        let dependency = ChunkPos::from_world(support.x, support.z);
+        assert_ne!(owner, dependency);
+        let mut scene = QaCity::new(world.seed, Foundation { origin: at, fills: vec![] });
+        scene.add_fixture_block(support, PURPUR_BLOCK);
+        let mut plan = scene.chunk_index().worker_plan();
+        plan.frame_dependencies.insert(owner, vec![frame]);
+        plan.frame_dependencies.insert(dependency, vec![frame]);
+        assert_eq!(plan.writes_in(owner), 0);
+        let plan = Arc::new(plan);
+        assert!(world.bind_end_city_plan(Arc::clone(&plan)));
+
+        materialize_route_plan(&mut world, &plan);
+        assert_eq!(world.get_block(support), PURPUR_BLOCK);
+        assert_eq!(world.item_frames(), &[frame]);
+        assert_eq!(world.chunk_positions().len(), 2);
+        assert!(world.contains_chunk(owner));
+        assert!(world.contains_chunk(dependency));
+        assert!(!world.contains_chunk(ChunkPos::new(0, 0)));
+    }
 
     #[test]
     fn catalogo_incompleto_nao_promove_plano_nem_remove_recompensa_legada() {

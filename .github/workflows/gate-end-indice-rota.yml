@@ -1,0 +1,43 @@
+name: "TechCraft: índice de chunks da rota do End"
+on:
+  push:
+    branches: ['dot/qa-end-indice-rota']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  rota:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Exercitar o índice, a chegada, a moldura e o save
+        shell: pwsh
+        run: |
+          cargo +stable test --locked --manifest-path jogo/Cargo.toml --features render,audio,qa-end-native,experimental-end-new-world --lib
+          if ($LASTEXITCODE -ne 0) { throw 'Regressão na biblioteca.' }
+
+          $fixture = Join-Path $env:RUNNER_TEMP 'end-indice-rota-sintetico.jar'
+          python ./jogo/qa/visual-b/cria-catalogo-navio-sintetico.py $fixture
+          if ($LASTEXITCODE -ne 0) { throw 'Não criou o catálogo descartável.' }
+          $env:TECHCRAFT_TEST_END_FIXTURE = $fixture
+          $app = @(cargo +stable test --locked --manifest-path jogo/Cargo.toml --features render,audio,qa-end-native,experimental-end-new-world --lib perola_caminhada_e_reabertura_do_navio_sem_f7 -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $app | Write-Output
+          if ($status -ne 0 -or -not ($app -cmatch '^END_APP_GATEWAY_WALK_OK seed=6 approach=[1-9][0-9]* cabin=[1-9][0-9]* ticks=[1-9][0-9]*$')) { throw 'Pérola, percurso e saque não validados no App.' }
+
+          $audit = @(cargo +stable run --locked --release --manifest-path jogo/Cargo.toml --example dot_verifica_navio_normal -- $fixture 81 24 --menu)
+          $status = $LASTEXITCODE
+          $audit | Write-Output
+          if ($status -ne 0 -or $audit -cnotcontains 'END_PLAN_SUMMARY verificados=24 amostra=24' -or -not ($audit -cmatch '^END_GATEWAY_AUDIT chegadas=24 amostra=24 min=Some\(\d+\) max=Some\(\d+\)$')) { throw 'Chegadas não validadas na amostra.' }
