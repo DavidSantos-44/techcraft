@@ -85,6 +85,21 @@ impl App {
         if changed { self.redstone.notify_furnace_inventory(&self.world,pos); }
     }
 
+    pub(super) fn shulker_box_drop(&mut self,pos:IVec3,all:bool) -> Option<ItemStack> {
+        if self.world.get_block(pos)!=SHULKER_BOX_QA { self.close_ui(); return None; }
+        let (layout,_)=self.chest_layout_for(false);
+        match chest_hit_test(&layout,self.mouse_ndc)? {
+            ChestHit::Chest(slot) => {
+                let anchor=self.shulker_anchor(pos);
+                let chest=self.shulker_session.as_mut()?.boxes.placed_chest_mut(anchor)?;
+                let stack=take_for_drop(chest.slots.get_mut(slot)?,all)?;
+                self.redstone.notify_furnace_inventory(&self.world,pos);
+                Some(stack)
+            }
+            ChestHit::Inventory(slot) => take_for_drop(&mut self.survival.inventory.slots[slot],all),
+        }
+    }
+
     pub(super) fn expire_shulker_drops(&mut self,dt:f32) {
         let Some(session)=self.shulker_session.as_mut() else { return; };
         self.drops.retain(|drop| {
@@ -155,6 +170,83 @@ mod tests {
         save::shulker_box_profile::{self,QA_SLUG},
         shulker_box::ShulkerBoxes,
     };
+
+    #[test]
+    fn q_e_ctrl_q_na_caixa_removem_um_item_e_a_pilha_sem_duplicar() {
+        use std::{fs, time::{SystemTime, UNIX_EPOCH}};
+        struct Temp(std::path::PathBuf);
+        impl Drop for Temp {fn drop(&mut self) { let _=fs::remove_dir_all(&self.0); }}
+        let temp=Temp(std::env::temp_dir().join(format!("tc-shulker-q-{}-{}",std::process::id(),
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos())));
+        let dir=temp.0.join("mundos").join(QA_SLUG);
+        fs::create_dir_all(&dir).unwrap();
+        let path=dir.join(crate::shell::WORLD_SAVE_FILE);
+        let items=ItemRegistry::new();
+        let mut world=World::new(97);
+        let pos=IVec3::new(4,210,4);
+        let feet=Vec3::new(4.5,210.,7.5);
+        for x in 3..=7 {for z in 3..=9 {
+            world.set_block_quiet(IVec3::new(x,209,z),crate::block::STONE);
+        }}
+        let mut boxes=ShulkerBoxes::default();
+        let input_stack=ItemStack::new(&items,ITEM_DIAMOND,8);
+        let mut ingredients=[Some(ItemStack::new(&items,ITEM_SHULKER_SHELL,1)),
+            Some(ItemStack::new(&items,ITEM_CHEST,1)), Some(ItemStack::new(&items,ITEM_SHULKER_SHELL,1))];
+        let packed=boxes.craft_packed(&mut ingredients,&items).unwrap();
+        let id=packed.shulker_box.unwrap();
+        let anchor=BoxAnchor {dimension:world.dimension,pos};
+        boxes.place_from_slot(&mut world,pos,&mut Some(packed),&items).unwrap();
+        assert!(boxes.insert(anchor,input_stack,&items).is_none());
+        let cmp=pos+IVec3::new(-1,0,0);
+        world.set_block_quiet(cmp,crate::block::comparator_block(3,false,15));
+        let mut survival=SurvivalState::new();
+        let other=ItemStack::new(&items,ITEM_CHEST,3);
+        survival.inventory.slots[0]=Some(other);
+        let player=save::PlayerSave::new(feet,0.,-0.36,feet,survival);
+        let bytes=save::game_to_bytes(&world,Some(&player),&HashMap::new());
+        fs::write(&path,shulker_box_profile::seal(&bytes,&boxes,&[],&items).unwrap()).unwrap();
+
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.load_save_in_preview_scopes(&path,None,Some(&temp.0)).unwrap();
+        app.current_world=Some(WorldEntry {name:"QA Q na caixa".into(),slug:QA_SLUG.into(),dir,
+            save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None});
+        app.use_right(true);
+        assert_eq!(app.shulker_box_open,Some(pos));
+        let (l,b,r,t)=app.chest_layout_for(false).0.chest[0];
+        app.mouse_ndc=((l+r)*0.5,(b+t)*0.5);
+        let count=|app:&App|app.shulker_session.as_ref().unwrap().boxes.contents(id).unwrap()
+            .slots[0].map_or(0,|s|s.count);
+        let signal=|app:&mut App| {
+            for _ in 0..6 {let _=app.tick_scoped_redstone(0.1);}
+            crate::block::comparator_state(app.world.get_block(cmp)).unwrap().output
+        };
+        assert_eq!(signal(&mut app),1);
+        app.cursor_stack=Some(other);
+        app.drop_key();
+        assert_eq!(count(&app),8);
+        assert!(app.drops.is_empty());
+        app.cursor_stack=None;
+
+        app.drop_key();
+        assert_eq!(count(&app),7);
+        assert_eq!(app.drops.iter().map(|d|d.stack).collect::<Vec<_>>(),
+            vec![ItemStack {count:1,..input_stack}]);
+        app.keys.insert(KeyCode::ControlLeft);
+        app.drop_key();
+        app.drop_key(); // caixa vazia, nunca recai no slot 0 da mochila
+        app.keys.remove(&KeyCode::ControlLeft);
+        assert_eq!(count(&app),0);
+        assert_eq!(signal(&mut app),0);
+        assert_eq!(app.survival.inventory.slots[0],Some(other));
+        assert!(app.save_game());
+        app.load_save_in_preview_scopes(&path,None,Some(&temp.0)).unwrap();
+        assert_eq!(count(&app),0);
+        assert_eq!(app.world.get_block(pos),SHULKER_BOX_QA);
+        assert_eq!(app.drops.iter().map(|d|d.stack).collect::<Vec<_>>(),
+            vec![ItemStack {count:1,..input_stack},ItemStack {count:7,..input_stack}]);
+        assert_eq!(app.survival.inventory.slots[0],Some(other));
+        println!("SHULKER_Q_DROP_OK one=1 rest=7 comparator=0 reopened=1");
+    }
 
     #[test]
     fn app_caixa_abre_27_slots_quebra_recoloca_reabre_e_isola_mundo_real() {

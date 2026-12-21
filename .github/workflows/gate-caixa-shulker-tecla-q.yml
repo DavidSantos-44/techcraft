@@ -1,0 +1,35 @@
+name: "TechCraft: Q na caixa de shulker"
+on:
+  push:
+    branches: ['dot/qa-caixa-shulker-tecla-q']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  caixa:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Descartar um item e a pilha, verificar comparador e reabrir
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio --lib render::shulker_box_ui::tests -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'SHULKER_Q_DROP_OK one=1 rest=7 comparator=0 reopened=1') { throw 'Descarte da caixa não confirmado.' }
+      - name: Testar regressões do jogo-base
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio --lib

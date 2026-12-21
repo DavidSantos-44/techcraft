@@ -6305,12 +6305,8 @@ impl App {
             self.ender_chest_drop(pos, all)
         } else if let Some(pos)=self.hopper_qa_open {
             self.hopper_qa_drop(pos,all)
-        } else if self.shulker_box_open.is_some() {
-            let (layout,_)=self.chest_layout_for(false);
-            match chest_hit_test(&layout,self.mouse_ndc) {
-                Some(ChestHit::Inventory(slot)) => take_for_drop(&mut self.survival.inventory.slots[slot],all),
-                _ => None,
-            }
+        } else if let Some(pos) = self.shulker_box_open {
+            self.shulker_box_drop(pos, all)
         } else if let Some(pos) = self.chest_open {
             let Some(view) = world_chest_view(&self.world, pos) else { return };
             let (layout,_)=self.chest_layout_for(view.len()>27);
