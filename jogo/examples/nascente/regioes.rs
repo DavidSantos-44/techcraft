@@ -602,3 +602,7 @@ mod tests {
             candidate.spring.proof.checked,candidate.spring.proof.writes.len());
     }
 }
+
+#[cfg(test)]
+#[path = "regioes/stream.rs"]
+mod stream;
