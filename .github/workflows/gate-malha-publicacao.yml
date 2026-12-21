@@ -1,0 +1,33 @@
+name: "TechCraft: publicação segura de malhas parciais"
+on:
+  push:
+    branches: ['dot/qa-malha-publicacao']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  publicacao:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Conservar a base publicada em ordens adversas
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --manifest-path jogo/Cargo.toml --features qa-mesh-sections --lib mesh_publicacao -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'MESH_PUBLISH_ORDER_OK late=1 wrong_base=1 failed_upload=1 duplicate=1' -or $out -cnotcontains 'MESH_PUBLISH_WORLD_OK unload=1 device=1 dimension=1' -or $out -cnotcontains 'MESH_PUBLISH_EMPTY_OK replaced=2 stale=1 full_equivalent=1' -or $out -cnotcontains 'MESH_PUBLISH_CAP_OK cap=16 evicted=17 fallback=1') { throw 'Invalidação, reuso do vazio ou limite de bases não confirmado.' }
+      - name: Conferir malhas, luz, água e modelos do jogo-base
+        run: cargo +stable test --locked --manifest-path jogo/Cargo.toml --features qa-mesh-sections --lib --test dot_remesh_luz --test dot_agua_java_render --test modelos_bloco --test perf_visual
