@@ -1,7 +1,7 @@
 name: "TechCraft: cópia em lote das bordas do terreno"
 on:
   push:
-    branches: ['dot/qa-snapshot-bordas']
+    branches: ['dot/qa-snapshot-bordas', 'dot/qa-snapshot-bordas-app']
 permissions:
   contents: read
 jobs:
@@ -43,3 +43,16 @@ jobs:
           }
       - name: Conferir o caminho padrão sem o ensaio
         run: cargo +stable test --locked --lib meshing -- --nocapture
+      - name: Passar as duas versões pela fila e pelos workers do jogo
+        if: github.ref_name == 'dot/qa-snapshot-bordas-app'
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,qa-snapshot-rows --lib snapshot_rows_app_streaming -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^SNAPSHOT_ROWS_APP_OK accepted=[1-9][0-9]* obsolete=1 submitted=[1-9][0-9]*$')) {
+            throw 'A fila real de malhas não preservou o resultado.'
+          }
+      - name: Conferir que o renderer padrão compila sem a bancada
+        if: github.ref_name == 'dot/qa-snapshot-bordas-app'
+        run: cargo +stable check --locked --features render,audio
