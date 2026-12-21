@@ -1,7 +1,7 @@
 name: "TechCraft: drenagem de nascente regional"
 on:
   push:
-    branches: ['dot/qa-nascente-retirada-regional']
+    branches: ['dot/qa-nascente-retirada-regional', 'dot/qa-nascente-cadencia-reabrir']
 permissions:
   contents: read
 env:
@@ -30,4 +30,8 @@ jobs:
           $out | Write-Output
           if ($status -ne 0 -or -not ($out -cmatch '^SPRING_REGION_BUCKET_REOPEN_OK seed=7 sources=[12] footprint=[1-9][0-9]* chunks=49 .* original_preserved=1$')) {
             throw 'A retirada da nascente não preservou a área original.'
+          }
+          if ($env:GITHUB_REF_NAME -ceq 'dot/qa-nascente-cadencia-reabrir' -and
+              @($out -cmatch '^SPRING_REGION_DRAIN_TRACE cut=(5|10|17|22) ').Count -ne 4) {
+            throw 'Faltou comparar a cadência nos quatro instantes de reabertura.'
           }

@@ -359,65 +359,99 @@ mod tests {
         assert_eq!(ordered.len(), 49);
         assert!(!sources.is_empty());
 
-        let mut initial = loaded(seed, &ordered, 0);
-        let mut fluid = FluidSystem::new();
-        for &mouth in &sources {
-            assert_eq!(fill_bucket(&mut initial, mouth), Some(ITEM_WATER_BUCKET));
-            assert_eq!(fill_bucket(&mut initial, mouth), None, "a mesma boca não enche outro balde");
-            fluid.notify(mouth);
-        }
-        let mut first_changes = 0;
-        for _ in 0..10 {
-            let changes = fluid.tick(&mut initial, 0.05);
-            assert!(changes.iter().all(|p| footprint.contains(p)));
-            first_changes += changes.len();
-        }
-        assert!(first_changes > 0 && !fluid.spring_probe_quiescent(),
-            "a amostra deve ser gravada ainda drenando");
+        for cut in [5, 10, 17, 22] {
+            let mut initial = loaded(seed, &ordered, 0);
+            let mut fluid = FluidSystem::new();
+            for &mouth in &sources {
+                assert_eq!(fill_bucket(&mut initial, mouth), Some(ITEM_WATER_BUCKET));
+                assert_eq!(fill_bucket(&mut initial, mouth), None, "a mesma boca não enche outro balde");
+                fluid.notify(mouth);
+            }
+            let mut first_changes = 0;
+            for _ in 0..cut {
+                let changes = fluid.tick(&mut initial, 0.05);
+                assert!(changes.iter().all(|p| footprint.contains(p)));
+                first_changes += changes.len();
+            }
+            assert!(!fluid.spring_probe_quiescent(),
+                "a amostra deve ser gravada ainda drenando");
 
-        let bytes = world_to_bytes(&initial);
-        let mut reopened = world_from_bytes(&bytes).unwrap();
-        for c in ordered.iter().rev() {
-            if !reopened.contains_chunk(c.pos) {
-                assert!(reopened.insert_generated_chunk(generate_chunk(seed, c.pos)));
+            let bytes = world_to_bytes(&initial);
+            let mut reopened = world_from_bytes(&bytes).unwrap();
+            for c in ordered.iter().rev() {
+                if !reopened.contains_chunk(c.pos) {
+                    assert!(reopened.insert_generated_chunk(generate_chunk(seed, c.pos)));
+                }
             }
-        }
-        assert!(ordered.iter().all(|c| initial.chunk(c.pos).unwrap().blocks() ==
-            reopened.chunk(c.pos).unwrap().blocks()), "o save precisa começar do mesmo instante");
-        let mut resumed = FluidSystem::new();
-        for c in ordered.iter().rev() {
-            resumed.notify_primed_chunk_border(&reopened, c.pos);
-            resumed.notify_reopened_chunk_interior(&reopened, c.pos);
-        }
-        let mut movements = [0; 2];
-        let mut ticks = [0; 2];
-        for (run, (world, fs)) in [(&mut initial, &mut fluid), (&mut reopened, &mut resumed)]
-            .into_iter().enumerate()
-        {
-            while ticks[run] < STEPS && !fs.spring_probe_quiescent() {
-                let changes = fs.tick(world, 0.05);
-                assert!(changes.iter().all(|p| footprint.contains(p)),
-                    "drenagem alterou água antiga ou saiu da área comprovada");
-                ticks[run] += 1;
-                movements[run] += changes.len();
+            assert!(ordered.iter().all(|c| initial.chunk(c.pos).unwrap().blocks() ==
+                reopened.chunk(c.pos).unwrap().blocks()), "o save precisa começar do mesmo instante");
+            let mut resumed = FluidSystem::new();
+            for c in ordered.iter().rev() {
+                resumed.notify_primed_chunk_border(&reopened, c.pos);
+                resumed.notify_reopened_chunk_interior(&reopened, c.pos);
             }
-            assert!(fs.spring_probe_quiescent());
-        }
-        assert!(movements.into_iter().all(|n| n > 0), "reabertura não pode mascarar fila parada");
+            let mut movements = [0; 2];
+            let mut ticks = [0; 2];
+            let mut last_write = [0; 2];
+            let mut peak_pending = [fluid.pending(), resumed.pending()];
+            let mut events: [HashMap<IVec3, Vec<(usize, BlockId)>>;2] =
+                std::array::from_fn(|_| HashMap::new());
+            for (run, (world, fs)) in [(&mut initial, &mut fluid), (&mut reopened, &mut resumed)]
+                .into_iter().enumerate()
+            {
+                while ticks[run] < STEPS && !fs.spring_probe_quiescent() {
+                    let changes = fs.tick(world, 0.05);
+                    assert!(changes.iter().all(|p| footprint.contains(p)),
+                        "drenagem alterou água antiga ou saiu da área comprovada");
+                    ticks[run] += 1;
+                    movements[run] += changes.len();
+                    peak_pending[run] = peak_pending[run].max(fs.pending());
+                    if !changes.is_empty() { last_write[run] = ticks[run]; }
+                    for p in changes {
+                        events[run].entry(p).or_default().push((ticks[run], world.get_block(p)));
+                    }
+                }
+                assert!(fs.spring_probe_quiescent());
+            }
+            assert!(movements.into_iter().all(|n| n > 0), "reabertura não pode mascarar fila parada");
 
-        for c in &ordered {
-            let a = initial.chunk(c.pos).unwrap();
-            let b = reopened.chunk(c.pos).unwrap();
-            assert!(a.blocks() == b.blocks(), "reabertura mudou o destino da drenagem em {:?}", c.pos);
-            let (ox, oz) = c.pos.origin();
-            for (i, (&before, &after)) in original[&c.pos].blocks().iter().zip(b.blocks()).enumerate() {
-                let p = IVec3::new(ox + (i as i32 % 16), i as i32 / 256, oz + (i as i32 / 16) % 16);
-                let expected = if sources.contains(&p) { AIR } else { before };
-                assert_eq!(after, expected, "sobrou água nova ou mudou terreno original em {p:?}");
+            for c in &ordered {
+                let a = initial.chunk(c.pos).unwrap();
+                let b = reopened.chunk(c.pos).unwrap();
+                assert!(a.blocks() == b.blocks(), "reabertura mudou o destino da drenagem em {:?}", c.pos);
+                let (ox, oz) = c.pos.origin();
+                for (i, (&before, &after)) in original[&c.pos].blocks().iter().zip(b.blocks()).enumerate() {
+                    let p = IVec3::new(ox + (i as i32 % 16), i as i32 / 256, oz + (i as i32 / 16) % 16);
+                    let expected = if sources.contains(&p) { AIR } else { before };
+                    assert_eq!(after, expected, "sobrou água nova ou mudou terreno original em {p:?}");
+                }
+            }
+            let keys: HashSet<_> = events.iter().flat_map(|trace| trace.keys()).copied().collect();
+            let mut same_states = 0;
+            let mut same_times = 0;
+            let mut min_shift = i32::MAX;
+            let mut max_shift = i32::MIN;
+            for pos in &keys {
+                let (Some(a), Some(b)) = (events[0].get(pos), events[1].get(pos)) else { continue; };
+                if !a.iter().map(|e| e.1).eq(b.iter().map(|e| e.1)) { continue; }
+                same_states += 1;
+                if a == b { same_times += 1; }
+                for (without, reloaded) in a.iter().zip(b) {
+                    let shift = reloaded.0 as i32 - without.0 as i32;
+                    min_shift = min_shift.min(shift);
+                    max_shift = max_shift.max(shift);
+                }
+            }
+            let empty_shift = same_states == 0;
+            println!("SPRING_REGION_DRAIN_TRACE cut={cut} cells={} same_states={same_states} same_times={same_times} shift_defined={} shift_min={} shift_max={} last_writes={},{} quiet={},{} peak={},{}",
+                keys.len(), u8::from(!empty_shift), if empty_shift {0} else {min_shift},
+                if empty_shift {0} else {max_shift}, last_write[0], last_write[1],
+                ticks[0], ticks[1], peak_pending[0], peak_pending[1]);
+            if cut == 10 {
+                println!("SPRING_REGION_BUCKET_REOPEN_OK seed={seed} sources={} footprint={} chunks=49 before_moves={first_changes} after_moves={},{} drain_ticks={},{} original_preserved=1",
+                sources.len(), footprint.len(), movements[0], movements[1], ticks[0], ticks[1]);
             }
         }
-        println!("SPRING_REGION_BUCKET_REOPEN_OK seed={seed} sources={} footprint={} chunks=49 before_moves={first_changes} after_moves={},{} drain_ticks={},{} original_preserved=1",
-            sources.len(), footprint.len(), movements[0], movements[1], ticks[0], ticks[1]);
     }
 
     #[test]
