@@ -68,6 +68,11 @@ struct LightJob {
 pub struct FluidSystem {
     queue: VecDeque<(IVec3, u64)>,
     queued: HashSet<IVec3>,
+    /// Limite inferior do próximo vencimento. Exato após varrer a fila
+    /// inteira; conservador quando o orçamento para antes do fim.
+    earliest_due: Option<u64>,
+    #[cfg(test)]
+    inspected_future: usize,
     /// Alterações explícitas da casca (não movimentos do solver)
     /// nas faces. Se o outro lado está frio, reavalia aquele voxel
     /// quando esse vizinho entra; não acorda o lençol inteiro.
@@ -595,13 +600,19 @@ impl FluidSystem {
 
     fn enqueue(&mut self, pos: IVec3, delay: u64) {
         if self.queued.insert(pos) {
-            self.queue.push_back((pos, self.tick_count + delay));
+            let due = self.tick_count + delay;
+            self.queue.push_back((pos, due));
+            self.earliest_due = Some(self.earliest_due.map_or(due, |known| known.min(due)));
         }
     }
 
     /// Avança o relógio de fluidos. Devolve as posições que mudaram
     /// (para remesh/redstone/apoio na casca).
     pub fn tick(&mut self, world: &mut World, dt: f32) -> Vec<IVec3> {
+        self.tick_with_due_gate::<true>(world, dt)
+    }
+
+    fn tick_with_due_gate<const GATE: bool>(&mut self, world: &mut World, dt: f32) -> Vec<IVec3> {
         self.accumulator += dt.min(0.25);
         if self.accumulator >= 0.05 {
             self.scan_reopened_interior(world);
@@ -610,13 +621,22 @@ impl FluidSystem {
         while self.accumulator >= 0.05 {
             self.accumulator -= 0.05;
             self.tick_count += 1;
+            if GATE && self.earliest_due.is_none_or(|due| due > self.tick_count) {
+                continue;
+            }
             let mut budget = FLUID_BUDGET_PER_TICK;
+            let mut earliest_deferred = None;
             // Só processa o que venceu; o resto volta para a fila.
             let mut deferred = VecDeque::new();
             while budget > 0 {
                 let Some((pos, due)) = self.queue.pop_front() else { break };
                 if due > self.tick_count {
                     deferred.push_back((pos, due));
+                    if GATE {
+                        earliest_deferred = Some(earliest_deferred.map_or(due, |known: u64| known.min(due)));
+                    }
+                    #[cfg(test)]
+                    { self.inspected_future += 1; }
                     continue;
                 }
                 self.queued.remove(&pos);
@@ -625,6 +645,15 @@ impl FluidSystem {
                 }
                 budget -= 1;
                 self.update_cell(world, pos, &mut changed);
+            }
+            if GATE {
+                self.earliest_due = if self.queue.is_empty() {
+                    earliest_deferred
+                } else {
+                    // Sobrou um sufixo não examinado: pode haver vencidos
+                    // atrás de agendados. Nunca adie este sufixo por palpite.
+                    Some(self.tick_count)
+                };
             }
             // Devolvidos mantêm a ordem na frente da fila.
             for item in deferred.into_iter().rev() {
@@ -1622,5 +1651,147 @@ mod dot_aquifero_edicao {
         assert_eq!(wet.get_block(q),BlockId::AIR);
         assert!(ativa.tick(&mut wet,0.05).contains(&q));
         assert!(crate::block::is_water(wet.get_block(q)));
+    }
+}
+
+
+#[cfg(test)]
+mod due_gate {
+    use super::*;
+    use crate::{
+        block::{AIR, GLOWSTONE, LAVA, STONE, TALL_GRASS, WATER},
+        generation::generate_chunk,
+    };
+
+    #[test]
+    fn fluid_due_gate_preserva_cada_tick_inclusive_fronteira_e_edicao() {
+        let center = ChunkPos::new(10,4);
+        let mut worlds = (0..2).map(|_| {
+            let mut w = World::new(7);
+            w.insert_chunks_batch((-1..=1).flat_map(|z| (-1..=1)
+                .map(move |x| generate_chunk(7,center.offset(x,z)))).collect());
+            w
+        }).collect::<Vec<_>>();
+        let [first, second] = worlds.as_mut_slice() else { unreachable!() };
+        let (x,z) = center.origin();
+        // Ensaio num patamar acima do terreno, atravessando uma emenda.
+        let sources = [IVec3::new(x+14,201,z+8), IVec3::new(x+18,201,z+9)];
+        let mut legacy = FluidSystem::new();
+        let mut fast = FluidSystem::new();
+        for (w,f) in [(&mut *first,&mut legacy),(&mut *second,&mut fast)] {
+            for xx in x+8..x+24 {
+                for zz in z+4..z+14 { w.set_block_quiet(IVec3::new(xx,200,zz),STONE); }
+            }
+            let grass = sources[0] + IVec3::new(1,0,0);
+            w.set_block_quiet(grass,TALL_GRASS);
+            w.set_block_quiet(sources[0],WATER);
+            f.notify(sources[0]);
+            w.set_block_quiet(sources[1],LAVA);
+            f.notify(sources[1]);
+            // Sufixo maior que o orçamento intercalado com vencimentos.
+            for i in 0..(FLUID_BUDGET_PER_TICK as i32 + 13) {
+                f.enqueue(IVec3::new(x + 100 + i, 205, z), if i%3==0 { 45 } else { 0 });
+            }
+        }
+        let mut edits = 0;
+        for tick in 0..200 {
+            if matches!(tick,13|31|72) {
+                for (w,f) in [(&mut *first,&mut legacy),(&mut *second,&mut fast)] {
+                    let (p,b) = match tick {
+                        13 => (sources[0]+IVec3::new(1,-1,0), GLOWSTONE),
+                        31 => (sources[0]+IVec3::new(1,-1,0), AIR),
+                        _ => (sources[0], AIR),
+                    };
+                    w.set_block_quiet(p,b);
+                    f.notify(p);
+                }
+            }
+            let dt = if tick%17==0 { 0.25 } else if tick%2==0 { 0.019 } else { 0.081 };
+            let a=legacy.tick_with_due_gate::<false>(first,dt);
+            let b=fast.tick(second,dt);
+            assert_eq!(a,b,"ordem das mudanças no passo {tick}");
+            assert_eq!(legacy.queue,fast.queue,"fila no passo {tick}");
+            assert_eq!(legacy.queued,fast.queued);
+            let real_min = fast.queue.iter().map(|&(_,due)| due).min();
+            assert_eq!(fast.earliest_due.is_none(),real_min.is_none());
+            if let Some(min) = real_min { assert!(fast.earliest_due.unwrap()<=min); }
+            for p in a { assert_eq!(first.get_block(p),second.get_block(p)); edits+=1; }
+            assert_eq!(legacy.broken_plants,fast.broken_plants);
+            assert_eq!(legacy.light_pending,fast.light_pending);
+            assert_eq!(legacy.tick_count,fast.tick_count);
+        }
+        let mut chunks = 0;
+        for dz in -1..=1 {
+            for dx in -1..=1 {
+                let pos = center.offset(dx,dz);
+                assert_eq!(first.chunk(pos).unwrap().blocks(),second.chunk(pos).unwrap().blocks());
+                chunks += 1;
+            }
+        }
+        assert!(edits > 64 && fast.inspected_future < legacy.inspected_future);
+        println!("FLUID_DUE_GATE_OK chunks={chunks} steps=200 edits={edits} future_before={} future_after={}",
+            legacy.inspected_future,fast.inspected_future);
+    }
+
+    #[test]
+    fn fluid_due_gate_pula_somente_as_passagens_sem_eventos_vencidos() {
+        let mut w = World::new(0);
+        for n in [0,32,256,1024] {
+            let mut old = FluidSystem::new();
+            let mut new = FluidSystem::new();
+            for f in [&mut old,&mut new] {
+                for i in 0..n { f.enqueue(IVec3::new(i,20,0), 30); }
+            }
+            for _ in 0..29 {
+                assert!(old.tick_with_due_gate::<false>(&mut w,0.05).is_empty());
+                assert!(new.tick(&mut w,0.05).is_empty());
+                assert_eq!(old.queue,new.queue);
+            }
+            assert_eq!(old.inspected_future,29*n as usize);
+            assert_eq!(new.inspected_future,0);
+            // Inserção urgente atrás de eventos para um tick posterior:
+            // tem de invalidar o limite de repouso, mesmo no fim da fila.
+            for f in [&mut old,&mut new] {
+                f.enqueue(IVec3::new(-2,20,0),60);
+                f.enqueue(IVec3::new(-1,20,0),0);
+            }
+            while old.tick_count < 36 {
+                old.tick_with_due_gate::<false>(&mut w,0.05);
+                new.tick(&mut w,0.05);
+                assert_eq!(old.queue,new.queue);
+            }
+            assert_eq!(new.queue,VecDeque::from([(IVec3::new(-2,20,0),89)]));
+            assert_eq!(new.earliest_due,Some(89));
+        }
+    }
+
+    #[test]
+    #[ignore = "medição controlada da fila; executar isoladamente em release"]
+    fn fluid_due_gate_bancada_cpu() {
+        use std::{hint::black_box,time::Instant};
+        for count in [32,256,1024] {
+            let mut samples = [Vec::new(), Vec::new()];
+            let mut world = World::new(0);
+            for rep in 0..96 {
+                for candidate in [rep%2,1-rep%2] {
+                    let mut fluid=FluidSystem::new();
+                    for i in 0..count { fluid.enqueue(IVec3::new(i,20,0),30); }
+                    let start=Instant::now();
+                    for _ in 0..29 {
+                        let changes=if candidate==0 { fluid.tick_with_due_gate::<false>(&mut world,0.05) }
+                            else { fluid.tick(&mut world,0.05) };
+                        black_box(changes);
+                    }
+                    let elapsed=start.elapsed().as_nanos();
+                    assert_eq!(fluid.queue.len(),count as usize);
+                    assert_eq!(fluid.inspected_future,if candidate==0 {29*count as usize} else {0});
+                    if rep>=8 { samples[candidate].push(elapsed); }
+                }
+            }
+            for durations in &mut samples { durations.sort_unstable(); }
+            let n=samples[0].len();
+            println!("FLUID_DUE_GATE_CPU pending={count} ticks=29 reps={n} old_p50_ns={} new_p50_ns={} old_p95_ns={} new_p95_ns={}",
+                samples[0][n/2],samples[1][n/2],samples[0][n*95/100],samples[1][n*95/100]);
+        }
     }
 }

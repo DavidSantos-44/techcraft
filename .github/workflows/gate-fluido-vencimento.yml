@@ -1,0 +1,44 @@
+name: "TechCraft: fila de fluidos sem varrer eventos futuros"
+on:
+  push:
+    branches: ['dot/qa-fluido-vencimento']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  fila:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Conferir ordem exata, correnteza e reabertura de mundos
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features qa-spring-probe --lib --example dot_sonda_nascente_subterranea --test agua_vanilla --test dot_agua_gelo_juntos --test dot_fluido_fronteira_orfao --test dot_fluido_reabertura_interior --test dot_rio_continuidade --test dot_rio_margem_contida --test dot_rio_proveniencia -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^FLUID_DUE_GATE_OK chunks=9 steps=200 edits=[1-9][0-9]+ future_before=[1-9][0-9]+ future_after=[1-9][0-9]*$')) {
+            throw 'A equivalência da fila não foi confirmada.'
+          }
+      - name: Medir somente a espera da fila entre vencimentos
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --release --locked --lib fluid_due_gate_bancada_cpu -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or @($out -cmatch '^FLUID_DUE_GATE_CPU pending=(32|256|1024) ticks=29 reps=88 ').Count -ne 3) {
+            throw 'Faltou a medição em três tamanhos de fila.'
+          }
