@@ -330,11 +330,11 @@ fn camada_64(pixels16: &[[u8; 4]; 256]) -> Vec<u8> {
 /// (lido em runtime, nunca embutido), senão desenho próprio
 /// (ícone do dot/máquina/padrão procedural do HUD), senão o tile do
 /// item recortado do atlas já montado.
-fn sprite_do_item(def: &ItemDef, atlas: &[u8]) -> [[u8; 4]; 256] {
+fn sprite_do_item(def: &ItemDef, atlas: &[u8], pack: Option<&crate::texpack::TexturePack>) -> [[u8; 4]; 256] {
     // A carcaça da bússola usa a máscara do mesmo atlas dos frames
     // animados; a geometria não muda com a direção.
     if def.id != crate::item::ITEM_COMPASS {
-        if let Some(image) = crate::texpack::item_icon(def.name) {
+        if let Some(image) = pack.and_then(|pack| pack.item_icon(def.name)) {
             // Ícone de bloco isométrico do pacote não serve de sprite
             // plano; ele só existe para bloco cúbico (categoria Bloco,
             // que nem pede sprite). Para o resto é o desenho do item.
@@ -371,6 +371,10 @@ fn sprite_do_item(def: &ItemDef, atlas: &[u8]) -> [[u8; 4]; 256] {
 impl SpriteAtlas {
     /// Constrói a partir do atlas já montado (procedural + pacote).
     pub fn construir(atlas: &[u8]) -> Self {
+        Self::com_pacote(atlas, crate::texpack::global())
+    }
+
+    pub(crate) fn com_pacote(atlas: &[u8], pack: Option<&crate::texpack::TexturePack>) -> Self {
         let registry = ItemRegistry::new();
         let primeira_camada = crate::texture::ATLAS_LAYERS;
         let mut camadas = Vec::new();
@@ -381,7 +385,7 @@ impl SpriteAtlas {
             if cat == Categoria::Bloco {
                 continue; // modelo 3D usa os tiles do bloco
             }
-            let pixels = sprite_do_item(def, atlas);
+            let pixels = sprite_do_item(def, atlas, pack);
             let camada = primeira_camada + (camadas.len() / (64 * 64 * 4)) as u32;
             camadas.extend_from_slice(&camada_64(&pixels));
             let mascara = Mascara::de_pixels(&pixels, 16);
@@ -405,7 +409,7 @@ impl SpriteAtlas {
         );
         malhas_geradas += 1;
         let mut drop_layers = HashMap::new();
-        if let Some(pack) = crate::texpack::global() {
+        if let Some(pack) = pack {
             for (id, img) in &pack.drop_icons {
                 let layer = primeira_camada + (camadas.len() / (64 * 64 * 4)) as u32;
                 let Ok(layer) = u16::try_from(layer) else { break; };

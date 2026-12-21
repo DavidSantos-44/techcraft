@@ -127,6 +127,16 @@ impl App {
     }
 
     pub(super) fn campfire_food_vertices(&self,out:&mut Vec<GpuVertex>) {
+        // O atlas da mão já contém todos os sprites de alimento, inclusive
+        // quando as camadas opcionais de drops são limitadas pela GPU.
+        self.campfire_food_vertices_with(out, |id| {
+            crate::viewmodel::sprite_atlas().itens.get(&id)?.camada.try_into().ok()
+        });
+    }
+
+    fn campfire_food_vertices_with(
+        &self, out: &mut Vec<GpuVertex>, sprite: impl Fn(crate::item::ItemId) -> Option<u16>,
+    ) {
         if self.campfire_view.sites.is_empty() { return; }
         for pos in self.campfire_view.nearby(self.player.pos) {
             let p = Vec3::new(pos.x as f32+0.5,pos.y as f32+0.45,pos.z as f32+0.5);
@@ -136,12 +146,92 @@ impl App {
             let light = self.light_at(p+Vec3::new(0.0,0.10,0.0));
             for (i,slot) in slots.iter().enumerate() {
                 let Some(slot) = slot else { continue; };
-                let Some(def) = self.items.get(slot.input.item) else { continue; };
+                // ItemDef::tile pode ser um material reaproveitado, por
+                // exemplo baiacu para bacalhau. Use a arte do próprio item.
+                let Some(tile) = sprite(slot.input.item)
+                    .or_else(|| self.items.get(slot.input.item).map(|def| def.tile))
+                else { continue; };
                 let x = if i%2==0 {-0.24} else {0.24};
                 let z = if i/2==0 {-0.24} else {0.24};
                 push_box(out,p+Vec3::new(x,0.0,z),Vec3::new(-0.17,0.0,-0.17),Vec3::new(0.17,0.035,0.17),
-                    i as f32*std::f32::consts::FRAC_PI_2,def.tile,def.tile,[1.0;3],light);
+                    i as f32*std::f32::consts::FRAC_PI_2,tile,tile,[1.0;3],light);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        block::CAMPFIRE_LIT,
+        cat_qa::visual::tests::{png, Scratch},
+        item::{ItemStack, ITEM_COD, ITEM_POTATO, ITEM_RAW_BEEF, ITEM_SALMON},
+        texpack,
+        texture::{generate_atlas, TILE_SIZE},
+    };
+    use std::fs;
+
+    #[test]
+    fn campfire_preserva_sprite_local_e_camadas_da_mao() {
+        let tmp = Scratch::new("campfire-sprites");
+        let textures = tmp.0.join("assets/minecraft/textures/item");
+        fs::create_dir_all(&textures).unwrap();
+        let foods = [
+            (ITEM_COD, "cod", 191),
+            (ITEM_SALMON, "salmon", 208),
+            (ITEM_RAW_BEEF, "beef", 223),
+            (ITEM_POTATO, "potato", 255),
+        ];
+        for (_, name, alpha) in foods {
+            fs::write(textures.join(format!("{name}.png")), png(16, 16, alpha)).unwrap();
+        }
+        let pack = texpack::load_from_path(&tmp.0).unwrap();
+        let mut base = generate_atlas();
+        texpack::apply_pack_to_atlas(&pack, &mut base);
+        let atlas = crate::viewmodel::SpriteAtlas::com_pacote(&base, Some(&pack));
+
+        let pos = IVec3::new(4, 90, 4);
+        let mut app = App::build(crate::audio::AudioEngine::silent_for_test);
+        app.world = World::new(2);
+        app.player.pos = Vec3::new(4.5, 91.0, 6.0);
+        app.world.set_block(pos, CAMPFIRE_LIT);
+        app.campfire_view.refresh(&app.world, pos);
+        for (id, _, _) in foods {
+            let selected = app.survival.inventory.selected;
+            app.survival.inventory.slots[selected] = Some(ItemStack::new(&app.items, id, 1));
+            assert!(app.use_campfire(pos));
+            assert!(app.survival.inventory.held().is_none());
+        }
+        let choose = |id| atlas.itens.get(&id)?.camada.try_into().ok();
+        let mut vertices = Vec::new();
+        app.campfire_food_vertices_with(&mut vertices, choose);
+        assert_eq!(vertices.len(), 4 * 36);
+        let bytes = (TILE_SIZE * TILE_SIZE * 4) as usize;
+        for ((id, _, alpha), mesh) in foods.into_iter().zip(vertices.chunks_exact(36)) {
+            let layer = u32::from(choose(id).unwrap());
+            assert!(mesh.iter().all(|v| v.tile == layer));
+            assert_ne!(layer, u32::from(app.items.get(id).unwrap().tile));
+            assert!(layer < atlas.uv_debug_camada);
+            let start = (layer - atlas.primeira_camada) as usize * bytes;
+            let pixels = &atlas.camadas[start..start + bytes];
+            assert_eq!(pixels[3], alpha); // PNG local, não o material fallback.
+            assert_eq!(pixels.chunks_exact(4).filter(|px| px[3] == alpha).count(), bytes / 4);
+        }
+        // O caminho usado no quadro também aponta para o atlas da mão,
+        // sem depender de arquivos locais no ambiente dos testes.
+        let mut quadro = Vec::new();
+        app.campfire_food_vertices(&mut quadro);
+        assert_eq!(quadro.len(), vertices.len());
+        let hand = crate::viewmodel::sprite_atlas();
+        for ((id, _, _), mesh) in foods.into_iter().zip(quadro.chunks_exact(36)) {
+            assert!(mesh.iter().all(|v| v.tile == hand.itens[&id].camada));
+        }
+        // Sem uma fogueira ao alcance, não consulta o atlas.
+        app.player.pos.x += 60.0;
+        vertices.clear();
+        app.campfire_food_vertices_with(&mut vertices, |_| panic!("item fora da vista"));
+        assert!(vertices.is_empty());
+        println!("CAMPFIRE_LOCAL_SPRITES_OK slots=4 vertices=144 new_layers=0");
     }
 }
