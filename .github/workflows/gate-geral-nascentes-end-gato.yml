@@ -1,7 +1,7 @@
 name: "TechCraft: pacote único de nascentes, End e gato"
 on:
   push:
-    branches: ['dot/qa-geral-nascentes-end-gato', 'dot/previa-geral-8', 'dot/qa-end-travessia-menu', 'dot/qa-geral-reabertura-e-pesca', 'dot/qa-geral-regioes-e-especies']
+    branches: ['dot/qa-geral-nascentes-end-gato', 'dot/previa-geral-8', 'dot/qa-end-travessia-menu', 'dot/qa-geral-reabertura-e-pesca', 'dot/qa-geral-regioes-e-especies', 'dot/qa-geral-sobrevivencia']
 permissions:
   contents: read
 env:
@@ -27,7 +27,7 @@ jobs:
         working-directory: jogo
         run: cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --lib --test dot_salmao --test dot_pesca --example dot_sonda_nascente_subterranea --test dot_rio_proveniencia --test pacote_texturas
       - name: Abrir o vizinho pelo menu com a travessia indisponível
-        if: github.ref == 'refs/heads/dot/qa-end-travessia-menu' || github.ref == 'refs/heads/dot/qa-geral-reabertura-e-pesca' || github.ref == 'refs/heads/dot/qa-geral-regioes-e-especies'
+        if: github.ref == 'refs/heads/dot/qa-end-travessia-menu' || github.ref == 'refs/heads/dot/qa-geral-reabertura-e-pesca' || github.ref == 'refs/heads/dot/qa-geral-regioes-e-especies' || github.ref == 'refs/heads/dot/qa-geral-sobrevivencia'
         working-directory: jogo
         shell: pwsh
         run: |
@@ -38,7 +38,7 @@ jobs:
             throw 'O menu nao preservou os outros mundos.'
           }
       - name: Provar o interior regional sem acrescentar cenário ao pacote
-        if: github.ref == 'refs/heads/dot/qa-geral-reabertura-e-pesca' || github.ref == 'refs/heads/dot/qa-geral-regioes-e-especies'
+        if: github.ref == 'refs/heads/dot/qa-geral-reabertura-e-pesca' || github.ref == 'refs/heads/dot/qa-geral-regioes-e-especies' || github.ref == 'refs/heads/dot/qa-geral-sobrevivencia'
         working-directory: jogo
         shell: pwsh
         run: |
@@ -63,7 +63,7 @@ jobs:
             throw 'A região de teste não reabriu no jogo combinado.'
           }
       - name: Verificar livro pescado e vara encantada no candidato
-        if: github.ref == 'refs/heads/dot/qa-geral-reabertura-e-pesca' || github.ref == 'refs/heads/dot/qa-geral-regioes-e-especies'
+        if: github.ref == 'refs/heads/dot/qa-geral-reabertura-e-pesca' || github.ref == 'refs/heads/dot/qa-geral-regioes-e-especies' || github.ref == 'refs/heads/dot/qa-geral-sobrevivencia'
         working-directory: jogo
         shell: pwsh
         run: |
@@ -74,7 +74,7 @@ jobs:
             throw 'O desgaste da vara encantada não foi verificado.'
           }
       - name: Verificar espécies locais e uma nascente em coordenada negativa
-        if: github.ref == 'refs/heads/dot/qa-geral-regioes-e-especies'
+        if: github.ref == 'refs/heads/dot/qa-geral-regioes-e-especies' || github.ref == 'refs/heads/dot/qa-geral-sobrevivencia'
         working-directory: jogo
         shell: pwsh
         run: |
@@ -102,6 +102,23 @@ jobs:
           if ($status -ne 0 -or $out -cnotcontains 'SPRING_REGION_PARAM_APP_OK seed=23 writes=69 visible=10 reopen_ticks=1200') {
             throw 'A região não sobreviveu ao save no jogo combinado.'
           }
+      - name: Conferir mudanças de Sobrevivência no mesmo jogo da prévia
+        if: github.ref == 'refs/heads/dot/qa-geral-sobrevivencia'
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --lib --test dot_pesca --test dot_efeitos_expiracao --test dot_leite --test dot_defumador --test dot_fornalha_lava --test dot_fogueira -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0) { throw 'A bateria de Sobrevivência falhou.' }
+          foreach ($marker in @(
+              'CAMPFIRE_LOCAL_SPRITES_OK slots=4 vertices=144 new_layers=0',
+              'FISH_SOURCE_TREASURE_OK seeds=256 variants=4 open_treasures=13 invalid_treasures=0',
+              'EFFECT_EXPIRY_SAVE_OK poison=0 wither=1 regeneration=1',
+              'FURNACE_QUICK_MOVE_OK layouts=2 retained=2 recipes_unchanged=1')) {
+            if ($out -cnotcontains $marker) { throw "Faltou a validação: $marker" }
+          }
+          Write-Output 'GENERAL_SURVIVAL_CANDIDATE_OK checks=4'
       - name: Compilar somente um jogo com os preparadores auxiliares
         working-directory: jogo
         run: cargo +stable build --locked --release --features render,audio,qa-end-native,qa-cat-arena --bin jogo-voxel-david --example dot_qa_quatro_texturas --example dot_qa_navio_geral --example dot_qa_phantom --example dot_sonda_nascente_subterranea --example dot_qa_travessia_end --example dot_qa_gato_arena
