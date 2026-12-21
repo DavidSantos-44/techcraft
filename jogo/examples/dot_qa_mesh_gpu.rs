@@ -206,7 +206,7 @@ fn main() {
         world.set_block_quiet(pos, block);
     }
     world.set_block_quiet(IVec3::new(8, 80, 8), STONE);
-    let submit = |pool: &mut MeshPool, t, w, base| {
+    let submit = |pool: &mut MeshPool, t: Ticket, w: &World, base: Option<PartialBase>| {
         pool.submit_partial(t, Arc::new(capture(w)), Arc::clone(&registry), None, base)
             .unwrap()
     };
