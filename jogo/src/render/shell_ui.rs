@@ -2022,3 +2022,7 @@ mod tests_nascente_menu {
         println!("SPRING_MENU_REOPEN_OK seed=7 visible={in_view} water={} ticks=1200",initial.len());
     }
 }
+
+#[cfg(test)]
+#[path = "station_room_test.rs"]
+mod station_room_test;
