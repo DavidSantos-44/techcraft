@@ -1,7 +1,7 @@
 name: "TechCraft: comparação de nascentes no streaming comum"
 on:
   push:
-    branches: ['dot/qa-nascentes-stream-comum']
+    branches: ['dot/qa-nascentes-stream-comum', 'dot/qa-nascente-cachoeira-referencia']
 permissions:
   contents: read
 env:
@@ -30,6 +30,7 @@ jobs:
           $status = $LASTEXITCODE
           $out | Write-Output
           if ($status -ne 0 -or -not ($out -cmatch '^SPRING_NORMAL_STREAM_AUDIT cases=\d+ settled=\d+ divergent=0 baseline_changes=\d+ candidate_changes=\d+ footprint_changes=0$') -or $out -cnotcontains 'SPRING_NORMAL_STREAM_OUTSIDE_VETO_OK seed=23') { throw 'Comparação de streaming não concluída.' }
+          if ($env:GITHUB_REF -ceq 'refs/heads/dot/qa-nascente-cachoeira-referencia' -and $out -cnotcontains 'SPRING_WATERFALL_REFERENCE_OK schedules=8 active=4 surface_events=3152 footprint=89 rejected_core_tiles=2') { throw 'A comparação da cachoeira divergiu.' }
       - name: Compilar a biblioteca sem a bancada
         working-directory: jogo
         run: cargo +stable check --locked --no-default-features --lib
