@@ -37,6 +37,19 @@ fn bed_head(world: &World, assigned: IVec3, active: &impl Fn(ChunkPos) -> bool) 
     }
 }
 
+fn occupied_heads<'a>(
+    world: &'a World,
+    mobs: &'a [Mob],
+    active: &'a impl Fn(ChunkPos) -> bool,
+) -> impl Iterator<Item = IVec3> + 'a {
+    mobs.iter().filter_map(move |mob| {
+        if mob.kind != MobKind::Villager || !mob.health.is_finite() || mob.health <= 0.0 {
+            return None;
+        }
+        bed_head(world, mob.villager?.bed, active)
+    })
+}
+
 /// Conta as cabeças de cama válidas e únicas atribuídas a aldeões vivos.
 /// Uma cama livre não conta. Um aldeão pode ocupar seu lar mesmo longe
 /// dele; sua posição atual e a reserva temporária da rotina não contam.
@@ -56,20 +69,14 @@ pub fn occupied_homes(
         let sq = |a, b| (i128::from(a) - i128::from(b)).pow(2);
         sq(pos.x, center.x) + sq(pos.y, center.y) + sq(pos.z, center.z) <= limit
     };
-    let mut occupied = HashSet::new();
-    for mob in mobs {
-        if mob.kind != MobKind::Villager || !mob.health.is_finite() || mob.health <= 0.0 {
-            continue;
-        }
-        let Some(villager) = mob.villager else {
-            continue;
-        };
-        if let Some(head) = bed_head(world, villager.bed, &active).filter(|&p| within(p)) {
-            occupied.insert(head);
-        }
-    }
-    occupied.len()
+    occupied_heads(world, mobs, &active).filter(|&p| within(p))
+        .collect::<HashSet<_>>().len()
 }
+
+// Somente na bancada: nenhuma chamada no loop ou no gerador normal.
+#[cfg(feature = "qa-cat-arena")]
+#[path = "cat_village_world.rs"]
+pub mod loaded;
 
 #[cfg(test)]
 mod tests {

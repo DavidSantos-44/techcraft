@@ -1,0 +1,42 @@
+name: "TechCraft: tentativa de gato em vila carregada"
+on:
+  push:
+    branches: ['dot/qa-gato-vila-residente']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  vila:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Conferir relógio, terreno residente e vila gerada
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features qa-cat-arena --lib cat_ -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'CAT_LOADED_VILLAGE_OK homes=5 chunks=4 ticks=1200 y=80' -or $out -cnotcontains 'CAT_GENERATED_VILLAGE_OK seed=20261212 ordinary_homes=4 qa_homes=5') {
+            throw 'A bancada não comprovou a janela residente ou os lares da vila.'
+          }
+      - name: Validar aldeões e compilar o jogo sem a bancada
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          cargo +stable test --locked --test aldeoes ativacao_sem_duplicar_aldeao_nem_saque
+          if ($LASTEXITCODE -ne 0) { throw 'A ativação padrão de aldeões mudou.' }
+          cargo +stable check --locked --features render,audio
+          if ($LASTEXITCODE -ne 0) { throw 'O build padrão não compilou.' }
