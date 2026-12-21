@@ -90,6 +90,41 @@ pub struct FluidSystem {
     reopened_interior: VecDeque<ChunkPos>,
 }
 
+/// Estado volátil usado apenas para uma prova A/B sem mudar o formato
+/// do save. Não inclui luz, quedas de itens ou streaming em voo.
+#[cfg(feature = "qa-spring-probe")]
+#[doc(hidden)]
+pub struct SpringProbeSchedule {
+    seed: u64,
+    dimension: crate::dimension::Dimension,
+    queue: VecDeque<(IVec3, u64)>,
+    explicit_edge_edits: HashSet<IVec3>,
+    tick_count: u64,
+    accumulator: f32,
+}
+
+#[cfg(feature = "qa-spring-probe")]
+impl SpringProbeSchedule {
+    /// A bancada deve provar separadamente a igualdade do terreno.
+    /// Recusa qualquer pedido ainda sem um chunk residente.
+    pub fn restore(&self, world: &World) -> Option<FluidSystem> {
+        if world.seed != self.seed || world.dimension != self.dimension
+            || self.queue.iter().any(|(p, _)| !world.is_resident(*p))
+            || self.explicit_edge_edits.iter().any(|p| !world.is_resident(*p))
+        {
+            return None;
+        }
+        Some(FluidSystem {
+            queue: self.queue.clone(),
+            queued: self.queue.iter().map(|&(p, _)| p).collect(),
+            explicit_edge_edits: self.explicit_edge_edits.clone(),
+            tick_count: self.tick_count,
+            accumulator: self.accumulator,
+            ..FluidSystem::default()
+        })
+    }
+}
+
 impl FluidSystem {
     pub fn new() -> Self {
         Self::default()
@@ -105,6 +140,28 @@ impl FluidSystem {
     #[doc(hidden)]
     pub fn spring_probe_quiescent(&self) -> bool {
         self.queue.is_empty() && self.reopened_interior.is_empty()
+    }
+
+    #[cfg(feature = "qa-spring-probe")]
+    #[doc(hidden)]
+    pub fn spring_probe_capture_schedule(&self, world: &World) -> Option<SpringProbeSchedule> {
+        if !self.awaiting_edge_edits.is_empty()
+            || !self.reopened_interior.is_empty()
+            || !self.broken_plants.is_empty()
+            || self.queue.len() > 4096
+            || self.queue.iter().any(|(p, _)| !world.is_resident(*p))
+            || self.explicit_edge_edits.iter().any(|p| !world.is_resident(*p))
+        {
+            return None;
+        }
+        Some(SpringProbeSchedule {
+            seed: world.seed,
+            dimension: world.dimension,
+            queue: self.queue.clone(),
+            explicit_edge_edits: self.explicit_edge_edits.clone(),
+            tick_count: self.tick_count,
+            accumulator: self.accumulator,
+        })
     }
 
     /// Backlog do relight em unidades chunk-fase (2 por chunk:

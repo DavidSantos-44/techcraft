@@ -385,19 +385,38 @@ mod tests {
             }
             assert!(ordered.iter().all(|c| initial.chunk(c.pos).unwrap().blocks() ==
                 reopened.chunk(c.pos).unwrap().blocks()), "o save precisa começar do mesmo instante");
+            let snapshot = fluid.spring_probe_capture_schedule(&initial)
+                .expect("prova sem fila de streaming nem drops");
+            assert!(snapshot.restore(&World::new(seed + 1)).is_none());
+            assert!(snapshot.restore(&World::new(seed)).is_none());
+            let mut same_schedule = world_from_bytes(&bytes).unwrap();
+            for c in ordered.iter().rev() {
+                if !same_schedule.contains_chunk(c.pos) {
+                    assert!(same_schedule.insert_generated_chunk(generate_chunk(seed, c.pos)));
+                }
+            }
+            assert!(ordered.iter().all(|c| reopened.chunk(c.pos).unwrap().blocks() ==
+                same_schedule.chunk(c.pos).unwrap().blocks()));
+            // Sem revarrer o interior nesta comparação causal: as
+            // células pendentes e o relógio vêm do mesmo instante.
+            let mut restored_schedule = snapshot.restore(&same_schedule).unwrap();
             let mut resumed = FluidSystem::new();
             for c in ordered.iter().rev() {
                 resumed.notify_primed_chunk_border(&reopened, c.pos);
                 resumed.notify_reopened_chunk_interior(&reopened, c.pos);
             }
-            let mut movements = [0; 2];
-            let mut ticks = [0; 2];
-            let mut last_write = [0; 2];
-            let mut peak_pending = [fluid.pending(), resumed.pending()];
-            let mut events: [HashMap<IVec3, Vec<(usize, BlockId)>>;2] =
+            let mut movements = [0; 3];
+            let mut ticks = [0; 3];
+            let mut last_write = [0; 3];
+            let mut peak_pending = [fluid.pending(), resumed.pending(), restored_schedule.pending()];
+            let mut events: [HashMap<IVec3, Vec<(usize, BlockId)>>; 3] =
                 std::array::from_fn(|_| HashMap::new());
-            for (run, (world, fs)) in [(&mut initial, &mut fluid), (&mut reopened, &mut resumed)]
-                .into_iter().enumerate()
+            let mut trace: [Vec<(usize, IVec3, BlockId)>; 3] = std::array::from_fn(|_| Vec::new());
+            let mut queue_len: [Vec<usize>; 3] = std::array::from_fn(|_| Vec::new());
+            for (run, (world, fs)) in [
+                (&mut initial, &mut fluid), (&mut reopened, &mut resumed),
+                (&mut same_schedule, &mut restored_schedule),
+            ].into_iter().enumerate()
             {
                 while ticks[run] < STEPS && !fs.spring_probe_quiescent() {
                     let changes = fs.tick(world, 0.05);
@@ -406,17 +425,24 @@ mod tests {
                     ticks[run] += 1;
                     movements[run] += changes.len();
                     peak_pending[run] = peak_pending[run].max(fs.pending());
+                    queue_len[run].push(fs.pending());
                     if !changes.is_empty() { last_write[run] = ticks[run]; }
                     for p in changes {
-                        events[run].entry(p).or_default().push((ticks[run], world.get_block(p)));
+                        let id = world.get_block(p);
+                        events[run].entry(p).or_default().push((ticks[run], id));
+                        trace[run].push((ticks[run], p, id));
                     }
                 }
                 assert!(fs.spring_probe_quiescent());
             }
             assert!(movements.into_iter().all(|n| n > 0), "reabertura não pode mascarar fila parada");
 
+            assert_eq!(ticks[0], ticks[2], "tempo de fila não foi preservado em {cut}");
+            assert_eq!(queue_len[0], queue_len[2], "tamanho da fila divergiu em {cut}");
+            assert_eq!(trace[0], trace[2], "ordem ou cadência visível divergiu em {cut}");
             for c in &ordered {
                 let a = initial.chunk(c.pos).unwrap();
+                assert!(a.blocks() == same_schedule.chunk(c.pos).unwrap().blocks());
                 let b = reopened.chunk(c.pos).unwrap();
                 assert!(a.blocks() == b.blocks(), "reabertura mudou o destino da drenagem em {:?}", c.pos);
                 let (ox, oz) = c.pos.origin();
@@ -426,7 +452,9 @@ mod tests {
                     assert_eq!(after, expected, "sobrou água nova ou mudou terreno original em {p:?}");
                 }
             }
-            let keys: HashSet<_> = events.iter().flat_map(|trace| trace.keys()).copied().collect();
+            println!("SPRING_REGION_SCHEDULE_CAUSE_OK cut={cut} events={} ticks={} identical=1 bad_context_rejected=2",
+                trace[0].len(), ticks[0]);
+            let keys: HashSet<_> = events[..2].iter().flat_map(|trace| trace.keys()).copied().collect();
             let mut same_states = 0;
             let mut same_times = 0;
             let mut min_shift = i32::MAX;

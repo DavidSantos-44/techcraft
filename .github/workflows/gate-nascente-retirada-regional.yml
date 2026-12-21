@@ -1,7 +1,7 @@
 name: "TechCraft: drenagem de nascente regional"
 on:
   push:
-    branches: ['dot/qa-nascente-retirada-regional', 'dot/qa-nascente-cadencia-reabrir']
+    branches: ['dot/qa-nascente-retirada-regional', 'dot/qa-nascente-cadencia-reabrir', 'dot/qa-nascente-fila-exata']
 permissions:
   contents: read
 env:
@@ -34,4 +34,8 @@ jobs:
           if ($env:GITHUB_REF_NAME -ceq 'dot/qa-nascente-cadencia-reabrir' -and
               @($out -cmatch '^SPRING_REGION_DRAIN_TRACE cut=(5|10|17|22) ').Count -ne 4) {
             throw 'Faltou comparar a cadência nos quatro instantes de reabertura.'
+          }
+          if ($env:GITHUB_REF_NAME -ceq 'dot/qa-nascente-fila-exata' -and
+              @($out -cmatch '^SPRING_REGION_SCHEDULE_CAUSE_OK cut=(5|10|17|22) .* identical=1 bad_context_rejected=2$').Count -ne 4) {
+            throw 'Faltou reproduzir os ticks com a fila original.'
           }
