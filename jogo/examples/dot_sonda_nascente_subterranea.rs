@@ -235,8 +235,14 @@ fn halo_mouths(chunks:&[impl Borrow<Chunk>],seed:u64,owner:ChunkPos)->Vec<Mouth>
 fn halo_mouths_geometry_first(chunks:&[impl Borrow<Chunk>],seed:u64,owner:ChunkPos)
     ->(Vec<Mouth>,usize)
 {
-    let (ox,oz)=owner.origin();
-    let get=|p|halo_block(chunks,owner,p);
+    mouths_geometry_first(|p|halo_block(chunks,owner,p),seed,owner)
+}
+
+#[cfg(feature = "qa-spring-probe")]
+fn mouths_geometry_first(get:impl Fn(IVec3)->Option<BlockId> + Copy,seed:u64,center:ChunkPos)
+    ->(Vec<Mouth>,usize)
+{
+    let (ox,oz)=center.origin();
     let mut sites=Vec::new();
     let mut heights=0;
     for z in oz..oz+CHUNK_SIZE {

@@ -32,15 +32,28 @@ fn solve(seed: u64, owner: ChunkPos, base: &[Arc<Chunk>], sites: &[Mouth], order
     finish_proof(seed, owner, base, sites, checked, result, obs, ticks)
 }
 
+/// Varre o miolo com a mesma leitura do halo para todos os chunks.
+fn regional_mouths(seed:u64, owner:ChunkPos, base:&[Arc<Chunk>]) -> (Vec<Mouth>,usize) {
+    let read=|p| halo_block(base, owner, p);
+    let mut candidates=Vec::new();
+    let mut heights=0;
+    for z in -1..=1 {
+        for x in -1..=1 {
+            let (mouths,calls)=mouths_geometry_first(read,seed,owner.offset(x,z));
+            candidates.extend(mouths);
+            heights+=calls;
+        }
+    }
+    candidates.sort_unstable_by_key(|m|(-m.clear_drop,m.origin.y,m.origin.x,m.origin.z));
+    (candidates,heights)
+}
+
 fn tile_plan(seed: u64, tile: Tile, mut base: Vec<Arc<Chunk>>) -> Result<Option<RegionPlan>, ProofError> {
     let owner = tile.owner();
     sort_validated_halo(owner, &mut base)?;
-    let read = |p| halo_block(&base, owner, p);
     // Mantém só o miolo de 3×3; o próprio solver veta se qualquer
     // célula tocar o anel externo. Não tapamos saídas para caber.
-    let mut candidates: Vec<_> = (-1..=1).flat_map(|z| (-1..=1).map(move |x| owner.offset(x,z)))
-        .flat_map(|pos| volumes_from(read, seed, pos, 0)).collect();
-    candidates.sort_unstable_by_key(|m| (-m.clear_drop,m.origin.y,m.origin.x,m.origin.z));
+    let (candidates,_) = regional_mouths(seed,owner,&base);
     // Tentativas iniciais devem cobrir trechos diferentes da caverna.
     // Do contrário oito bocas vizinhas repetem a mesma queda recusada.
     let mut visited=HashSet::new();
@@ -316,6 +329,60 @@ fn make_scene_at(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn triagem_regional_preserva_bocas_e_ordem_inclusive_no_limite() {
+        use std::time::Instant;
+        let regions=[(0,2,0),(7,2,0),(23,0,1),(7,-2,-2),(8675309,-4,3),(1,0,0)];
+        let mut before=Vec::new();
+        let mut after=Vec::new();
+        let mut mouths=0;
+        let mut empty_regions=0;
+        let mut heights=0;
+        let mut crossing=0;
+        for (i,(seed,x,z)) in regions.into_iter().enumerate() {
+            let tile=Tile {x,z};
+            let owner=tile.owner();
+            let mut base=tile_base(seed,tile);
+            if i%2==1 {base.reverse();}
+            sort_validated_halo(owner,&mut base).unwrap();
+            let read=|p|halo_block(&base,owner,p);
+            for repeat in 0..5 {
+                let mut old=|| {
+                    let now=Instant::now();
+                    let mut mouths=Vec::new();
+                    for dz in -1..=1 {for dx in -1..=1 {
+                        mouths.extend(volumes_from(read,seed,owner.offset(dx,dz),0));
+                    }}
+                    mouths.sort_unstable_by_key(|m|(-m.clear_drop,m.origin.y,m.origin.x,m.origin.z));
+                    before.push(now.elapsed());
+                    mouths
+                };
+                let mut new=|| {
+                    let now=Instant::now();
+                    let result=regional_mouths(seed,owner,&base);
+                    after.push(now.elapsed());
+                    result
+                };
+                let (old,(new,calls))=if (i+repeat)%2==0 {(old(),new())} else {let n=new();(old(),n)};
+                assert_eq!(old,new,"seed={seed}, tile={tile:?}");
+                if repeat==0 {
+                    mouths+=old.len();
+                    heights+=calls;
+                    empty_regions+=usize::from(calls==0);
+                    crossing+=new.iter().filter(|m| ChunkPos::from_world(m.origin.x,m.origin.z)
+                        != ChunkPos::from_world(m.outlet.x,m.outlet.z)).count();
+                }
+            }
+        }
+        let baseline=regions.len()*9*(CHUNK_SIZE as usize).pow(2);
+        assert!(mouths>0 && crossing>0 && heights<baseline/2,
+            "mouths={mouths} crossing={crossing} heights={heights}");
+        before.sort_unstable();
+        after.sort_unstable();
+        println!("SPRING_REGION_SCAN_OK regions={} mouths={mouths} crossing={crossing} empty_regions={empty_regions} heights_before={baseline} heights_after={heights} old_p50_us={} new_p50_us={}",
+            regions.len(),before[before.len()/2].as_micros(),after[after.len()/2].as_micros());
+    }
 
     #[test]
     fn interior_de_save_nao_parece_estavel_antes_de_ser_varrido() {
