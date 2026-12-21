@@ -83,11 +83,24 @@ pub(super) fn native_city_qa_scope(worlds: &Path, root: &Path) -> bool {
     worlds.canonicalize().is_ok_and(|path| path == root.join(WORLDS_DIR))
 }
 
-fn end_ship_jar<'a>(
-    worlds: &Path, qa_root: Option<&Path>, jar: Option<&'a Path>, experimental: bool,
-) -> Option<&'a Path> {
-    let allowed = qa_root.map_or(experimental, |root| native_city_qa_scope(worlds, root));
-    jar.filter(|jar| allowed && jar.is_absolute())
+fn end_ship_jar(
+    worlds: &Path, qa_root: Option<&Path>, explicit: Option<&Path>, experimental: bool,
+    java_roots: impl FnOnce() -> Vec<PathBuf>,
+) -> Option<PathBuf> {
+    if let Some(root) = qa_root {
+        // A bancada continua dependendo da referência definida pelo lançador:
+        // recusar um caminho QA inválido, em vez de abrir a instalação local.
+        return explicit.filter(|jar| native_city_qa_scope(worlds, root) && jar.is_absolute())
+            .map(Path::to_owned);
+    }
+    if !experimental { return None; }
+    if let Some(path) = explicit {
+        // Um override inválido não autoriza trocar silenciosamente de fonte.
+        return path.is_absolute().then(|| path.to_owned());
+    }
+    java_roots().into_iter().filter(|root| root.is_absolute())
+        .map(|root| root.join("versions/1.21.1/1.21.1.jar"))
+        .find(|jar| jar.is_file())
 }
 
 fn prepare_end_ship(seed: u64, jar: &Path) -> Option<VerifiedShipPlan> {
@@ -559,9 +572,9 @@ impl App {
                 let worlds = Path::new(WORLDS_DIR);
                 if let Some(jar) = end_ship_jar(
                     worlds, qa_root.as_deref().map(Path::new),
-                    local_jar.as_deref().map(Path::new), experimental_new_world,
+                    local_jar.as_deref().map(Path::new), experimental_new_world, crate::texpack::java_roots,
                 ) {
-                    match start_end_ship_worker(seed, jar.to_owned()) {
+                    match start_end_ship_worker(seed, jar) {
                         Ok(result) => {
                             self.loading = Some(LoadingState {
                                 pending: PendingAction::CreateShip { name, seed, mode, result, worlds: worlds.to_owned() },
@@ -615,8 +628,8 @@ impl App {
         &mut self, worlds: &Path, name: &str, seed: u64, mode: GameMode,
         qa_root: Option<&Path>, local_jar: Option<&Path>, experimental_new_world: bool,
     ) -> Result<bool, String> {
-        let proof = end_ship_jar(worlds, qa_root, local_jar, experimental_new_world)
-            .and_then(|jar| prepare_end_ship(seed, jar));
+        let proof = end_ship_jar(worlds, qa_root, local_jar, experimental_new_world, Vec::new)
+            .and_then(|jar| prepare_end_ship(seed, &jar));
         self.create_world_with_proof(worlds, name, seed, mode, proof)
     }
 
@@ -1377,13 +1390,63 @@ mod tests_end_creation_worker {
     }
 
     #[test]
+    fn end_discovery_uses_local_reference_only_when_opted_in() {
+        let dir = Scratch::new();
+        let worlds = dir.0.join("mundos");
+        let first = dir.0.join("instalacao customizada");
+        let fallback = dir.0.join("instalacao padrao");
+        let release = |root: &Path, version: &str| {
+            root.join("versions").join(version).join(format!("{version}.jar"))
+        };
+        for path in [release(&first, "1.21.8"), release(&fallback, "1.21.1")] {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            // Marcador de descoberta; a validade do conteúdo é do worker.
+            std::fs::write(path, []).unwrap();
+        }
+        let roots = || vec![PathBuf::from("relative"), first.clone(), fallback.clone()];
+        let never = || panic!("descobriu instalação sem autorização");
+        assert!(end_ship_jar(&worlds, None, None, false, never).is_none());
+        assert!(end_ship_jar(&worlds, Some(&dir.0), None, true, never).is_none());
+        assert!(end_ship_jar(&worlds, None, Some(Path::new("relative.jar")), true, never).is_none());
+
+        let expected = release(&fallback, "1.21.1");
+        assert_eq!(end_ship_jar(&worlds, None, None, true, roots), Some(expected.clone()));
+        let override_path = release(&first, "1.21.8");
+        assert_eq!(end_ship_jar(&worlds, None, Some(&override_path), true, never),
+            Some(override_path.clone()));
+
+        let qa = dir.0.join(NATIVE_CITY_QA_DIR);
+        let qa_worlds = qa.join(WORLDS_DIR);
+        std::fs::create_dir_all(&qa_worlds).unwrap();
+        assert_eq!(end_ship_jar(&qa_worlds, Some(&qa), Some(&expected), false, never),
+            Some(expected.clone()));
+        assert!(end_ship_jar(&qa_worlds, Some(&qa), None, true, never).is_none());
+        assert!(end_ship_jar(&worlds, Some(&qa), Some(&expected), true, never).is_none());
+
+        std::fs::remove_file(&expected).unwrap();
+        assert!(end_ship_jar(&worlds, None, None, true, roots).is_none());
+        println!("END_LOCAL_DISCOVERY_OK opt_in=1 reference=1 no_other_version=1 isolated=1 explicit=1");
+    }
+
+    #[test]
     #[ignore = "precisa de TECHCRAFT_TEST_END_FIXTURE sintética"]
     fn end_worker_creates_a_native_save_from_the_loading_screen() {
         let jar = PathBuf::from(std::env::var_os("TECHCRAFT_TEST_END_FIXTURE").unwrap());
         let dir = Scratch::new();
         let worlds = dir.0.join("mundos");
-        let jar = end_ship_jar(&worlds, None, Some(&jar), true).unwrap();
-        let result = start_end_ship_worker(81, jar.to_owned()).unwrap();
+        let neighbor_dir = dir.0.join("legado").join(WORLDS_DIR);
+        let neighbor = crate::shell::create_world_entry(
+            &neighbor_dir, "Mundo anterior", 7, GameMode::Survival.name(),
+        ).unwrap();
+        crate::save::save_world(&World::new(7), &neighbor.save_path).unwrap();
+        let previous = std::fs::read(&neighbor.save_path).unwrap();
+        let install = dir.0.join("minecraft");
+        let installed = install.join("versions/1.21.1/1.21.1.jar");
+        std::fs::create_dir_all(installed.parent().unwrap()).unwrap();
+        std::fs::copy(jar, &installed).unwrap();
+        let jar = end_ship_jar(&worlds, None, None, true, || vec![install]).unwrap();
+        assert_eq!(jar, installed);
+        let result = start_end_ship_worker(81, jar).unwrap();
         let mut app = App::build(AudioEngine::silent_for_test);
         start_waiting(&mut app, &worlds, result);
         let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
@@ -1398,6 +1461,9 @@ mod tests_end_creation_worker {
         assert_eq!(loaded.player.unwrap().survival.mode, GameMode::Survival);
         assert_eq!(list_worlds(&worlds).len(), 1);
         println!("END_ASYNC_MENU_OK seed=81");
+        assert_eq!(std::fs::read(&neighbor.save_path).unwrap(), previous);
+        assert!(crate::save::load_game(&neighbor.save_path).is_ok());
+        println!("END_DISCOVERED_MENU_OK seed=81 native=1 legacy_unchanged=1");
     }
 }
 

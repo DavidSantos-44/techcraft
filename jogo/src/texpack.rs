@@ -1103,7 +1103,7 @@ fn nearby_dirs() -> Vec<PathBuf> {
     dirs
 }
 
-fn java_roots() -> Vec<PathBuf> {
+pub(crate) fn java_roots() -> Vec<PathBuf> {
     let mut roots = Vec::new();
     if let Some(root) = std::env::var_os("MINECRAFT_HOME").filter(|s| !s.is_empty()) {
         roots.push(PathBuf::from(root));
