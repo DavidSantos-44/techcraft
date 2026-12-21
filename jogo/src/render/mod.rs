@@ -6976,9 +6976,27 @@ impl App {
                 }
                 let creative = self.survival.mode.is_creative();
                 let mut state = self.anvils.remove(&pos).unwrap_or_default();
+                let quick_move = !right_button && ui_shift_pressed(self.mod_keys());
+                // Reserve a pilha inteira antes de gastar XP, entradas ou
+                // desgaste. A cópia só existe neste clique, nunca no frame.
+                let mut destination = None;
+                if quick_move {
+                    if let Some(preview) = state.preview(&self.items) {
+                        let mut inventory = self.survival.inventory.clone();
+                        if inventory.add(preview.output, &self.items).is_some() {
+                            self.anvils.insert(pos, state);
+                            return;
+                        }
+                        destination = Some(inventory);
+                    }
+                }
                 match state.apply(&mut self.survival.experience, creative, &self.items) {
                     Some(output) => {
-                        self.cursor_stack = Some(output);
+                        if let Some(inventory) = destination {
+                            self.survival.inventory = inventory;
+                        } else {
+                            self.cursor_stack = Some(output);
+                        }
                         // Desgaste clássico: 12% por uso.
                         let roll = (self.survival.use_counter.wrapping_mul(0x9E37_79B9) % 1000) as f32 / 1000.0;
                         self.survival.use_counter += 1;
@@ -17514,6 +17532,53 @@ mod tests_livro_encantado {
         assert!(saved.inventory.slots.contains(&Some(brewed)));
         assert_eq!(saved.inventory.count_item(ITEM_ENCHANTED_BOOK), 1);
         assert_eq!(saved.experience.level, xp - 2);
+    }
+
+    #[test]
+    fn bigorna_shift_saida_so_consome_com_destino_para_o_resultado() {
+        let mut app = App::build(AudioEngine::silent_for_test);
+        app.world = World::new(42);
+        app.survival = SurvivalState::new();
+        app.survival.experience.add(200);
+        app.survival.use_counter = 1;
+        let pos = IVec3::new(8, 81, 8);
+        app.player = Player::new(Vec3::new(8.5, 80., 11.5));
+        app.world.set_block_quiet(pos, crate::block::ANVIL);
+        app.use_right(true);
+        assert_eq!(app.anvil_open, Some(pos));
+        let (layout, _) = app.anvil_layout_for();
+        let filler = ItemStack::new(&app.items, crate::item::ITEM_STONE, 64);
+        app.survival.inventory.slots.fill(Some(filler));
+        let mut pick = ItemStack::new(&app.items, ITEM_IRON_PICKAXE, 1);
+        pick.durability = Some(137);
+        pick.name = crate::item::ItemName::new("Pico");
+        let mut book = ItemStack::new(&app.items, ITEM_ENCHANTED_BOOK, 1);
+        book.enchants.set(Enchantment::Efficiency, 2);
+        let input = AnvilState { left: Some(pick), right: Some(book), rename: String::new() };
+        let expected = input.preview(&app.items).unwrap();
+        app.anvils.insert(pos, input.clone());
+        let xp = app.survival.experience.clone();
+        app.keys.insert(KeyCode::ShiftLeft);
+        tap(&mut app, layout.output);
+        assert_eq!(app.anvils[&pos], input, "mochila cheia não deve consumir a operação");
+        assert_eq!(app.survival.experience, xp);
+        assert_eq!(app.survival.use_counter, 1);
+        assert_eq!(app.world.get_block(pos), crate::block::ANVIL);
+        assert!(app.cursor_stack.is_none() && app.drops.is_empty());
+        assert!(app.survival.inventory.slots.iter().all(|s| *s == Some(filler)));
+
+        app.survival.inventory.slots[35] = None;
+        tap(&mut app, layout.output);
+        assert_eq!(app.survival.inventory.slots[35], Some(expected.output));
+        assert_eq!(app.survival.experience.level, xp.level - expected.level_cost);
+        assert!(app.anvils[&pos].left.is_none() && app.anvils[&pos].right.is_none());
+        assert!(app.cursor_stack.is_none() && app.drops.is_empty());
+        assert_eq!(app.survival.use_counter, 2);
+        tap(&mut app, layout.output);
+        assert_eq!(app.survival.use_counter, 2);
+        assert_eq!(app.survival.inventory.count_item(ITEM_IRON_PICKAXE), 1);
+        assert_eq!(app.survival.inventory.slots[35], Some(expected.output));
+        println!("ANVIL_QUICK_MOVE_OK full_preserved=1 output=1 xp_cost={} cursor_empty=1", expected.level_cost);
     }
 
     #[test]
