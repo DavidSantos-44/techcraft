@@ -1,7 +1,7 @@
 name: "TechCraft: drenagem de nascente regional"
 on:
   push:
-    branches: ['dot/qa-nascente-retirada-regional', 'dot/qa-nascente-cadencia-reabrir', 'dot/qa-nascente-fila-exata']
+    branches: ['dot/qa-nascente-retirada-regional', 'dot/qa-nascente-cadencia-reabrir', 'dot/qa-nascente-fila-exata', 'dot/qa-nascente-fila-disco']
 permissions:
   contents: read
 env:
@@ -38,4 +38,8 @@ jobs:
           if ($env:GITHUB_REF_NAME -ceq 'dot/qa-nascente-fila-exata' -and
               @($out -cmatch '^SPRING_REGION_SCHEDULE_CAUSE_OK cut=(5|10|17|22) .* identical=1 bad_context_rejected=2$').Count -ne 4) {
             throw 'Faltou reproduzir os ticks com a fila original.'
+          }
+          if ($env:GITHUB_REF_NAME -ceq 'dot/qa-nascente-fila-disco' -and
+              @($out -cmatch '^SPRING_REGION_DISK_QUEUE_OK cut=(5|10|17|22) .* legacy_unchanged=1 trace_exact=1$').Count -ne 4) {
+            throw 'A prova em disco não repetiu os quatro traços ou não conservou o save normal.'
           }

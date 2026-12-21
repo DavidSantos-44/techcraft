@@ -389,7 +389,47 @@ mod tests {
                 .expect("prova sem fila de streaming nem drops");
             assert!(snapshot.restore(&World::new(seed + 1)).is_none());
             assert!(snapshot.restore(&World::new(seed)).is_none());
-            let mut same_schedule = world_from_bytes(&bytes).unwrap();
+            use jogo_voxel::fluid::SpringProbeSchedule;
+            let pending_bytes = snapshot.encode();
+            // Um pacote de teste separado guarda juntos o save original
+            // e a fila. O leitor do jogo não conhece este cabeçalho.
+            let scratch = std::env::temp_dir().join(format!(
+                "techcraft-fila-qa-{}-{cut}-{}", std::process::id(),
+                std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
+            ));
+            std::fs::create_dir(&scratch).unwrap();
+            let path = scratch.join("nascente.tcqa");
+            let mut envelope = b"FQA1".to_vec();
+            envelope.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+            envelope.extend_from_slice(&bytes);
+            envelope.extend_from_slice(&pending_bytes);
+            std::fs::write(&path, envelope).unwrap();
+            let read = std::fs::read(&path);
+            std::fs::remove_dir_all(&scratch).unwrap();
+            let read = read.unwrap();
+            assert_eq!(&read[..4], b"FQA1");
+            let world_len = u32::from_le_bytes(read[4..8].try_into().unwrap()) as usize;
+            let (world_disk, queue_disk) = read[8..].split_at_checked(world_len).unwrap();
+            assert_eq!(world_disk, bytes.as_slice(), "legado não recebe a fila");
+            assert!(world_from_bytes(&read).is_err(), "envelope não é um save do jogo");
+            let from_disk = SpringProbeSchedule::decode(queue_disk).unwrap();
+            assert_eq!(from_disk.encode(), pending_bytes, "codec deve preservar a ordem");
+            for size in 0..queue_disk.len() {
+                assert!(SpringProbeSchedule::decode(&queue_disk[..size]).is_none());
+            }
+            let mut broken = queue_disk.to_vec();
+            broken.push(0);
+            assert!(SpringProbeSchedule::decode(&broken).is_none());
+            broken.pop();
+            broken[3] = b'9';
+            assert!(SpringProbeSchedule::decode(&broken).is_none());
+            broken[3] = b'1';
+            let mut broken_count = broken.clone();
+            broken_count[25..29].copy_from_slice(&u32::MAX.to_le_bytes());
+            assert!(SpringProbeSchedule::decode(&broken_count).is_none());
+            broken[21..25].copy_from_slice(&f32::NAN.to_le_bytes());
+            assert!(SpringProbeSchedule::decode(&broken).is_none());
+            let mut same_schedule = world_from_bytes(world_disk).unwrap();
             for c in ordered.iter().rev() {
                 if !same_schedule.contains_chunk(c.pos) {
                     assert!(same_schedule.insert_generated_chunk(generate_chunk(seed, c.pos)));
@@ -399,7 +439,7 @@ mod tests {
                 same_schedule.chunk(c.pos).unwrap().blocks()));
             // Sem revarrer o interior nesta comparação causal: as
             // células pendentes e o relógio vêm do mesmo instante.
-            let mut restored_schedule = snapshot.restore(&same_schedule).unwrap();
+            let mut restored_schedule = from_disk.restore(&same_schedule).unwrap();
             let mut resumed = FluidSystem::new();
             for c in ordered.iter().rev() {
                 resumed.notify_primed_chunk_border(&reopened, c.pos);
@@ -454,6 +494,8 @@ mod tests {
             }
             println!("SPRING_REGION_SCHEDULE_CAUSE_OK cut={cut} events={} ticks={} identical=1 bad_context_rejected=2",
                 trace[0].len(), ticks[0]);
+            println!("SPRING_REGION_DISK_QUEUE_OK cut={cut} payload={} bad_inputs={} legacy_unchanged=1 trace_exact=1",
+                pending_bytes.len(), pending_bytes.len() + 4);
             let keys: HashSet<_> = events[..2].iter().flat_map(|trace| trace.keys()).copied().collect();
             let mut same_states = 0;
             let mut same_times = 0;

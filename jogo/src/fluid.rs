@@ -105,6 +105,94 @@ pub struct SpringProbeSchedule {
 
 #[cfg(feature = "qa-spring-probe")]
 impl SpringProbeSchedule {
+
+    const RECORD_LIMIT: usize = 4096;
+    const HEADER_LEN: usize = 33;
+
+    /// Formato exclusivo da bancada. Não é uma extensão do save do jogo.
+    pub fn encode(&self) -> Vec<u8> {
+        fn push_pos(out: &mut Vec<u8>, p: IVec3) {
+            for value in [p.x, p.y, p.z] {
+                out.extend_from_slice(&value.to_le_bytes());
+            }
+        }
+        let mut out = Vec::with_capacity(
+            Self::HEADER_LEN + 20 * self.queue.len() + 12 * self.explicit_edge_edits.len(),
+        );
+        out.extend_from_slice(b"FSQ1");
+        out.extend_from_slice(&self.seed.to_le_bytes());
+        out.push(self.dimension.id());
+        out.extend_from_slice(&self.tick_count.to_le_bytes());
+        out.extend_from_slice(&self.accumulator.to_le_bytes());
+        out.extend_from_slice(&(self.queue.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(self.explicit_edge_edits.len() as u32).to_le_bytes());
+        for &(pos, due) in &self.queue {
+            push_pos(&mut out, pos);
+            out.extend_from_slice(&due.to_le_bytes());
+        }
+        let mut edges: Vec<_> = self.explicit_edge_edits.iter().copied().collect();
+        edges.sort_unstable_by_key(|p| (p.x, p.y, p.z));
+        for pos in edges {
+            push_pos(&mut out, pos);
+        }
+        out
+    }
+
+    pub fn decode(bytes: &[u8]) -> Option<Self> {
+        fn take<const N: usize>(bytes: &mut &[u8]) -> Option<[u8; N]> {
+            let (head, rest) = bytes.split_at_checked(N)?;
+            *bytes = rest;
+            head.try_into().ok()
+        }
+        fn take_pos(bytes: &mut &[u8]) -> Option<IVec3> {
+            let p = IVec3::new(
+                i32::from_le_bytes(take(bytes)?),
+                i32::from_le_bytes(take(bytes)?),
+                i32::from_le_bytes(take(bytes)?),
+            );
+            let edge = crate::dimension::WORLD_LIMIT;
+            ((-edge..=edge).contains(&p.x)
+                && (-edge..=edge).contains(&p.z)
+                && (0..WORLD_HEIGHT).contains(&p.y))
+                .then_some(p)
+        }
+        let mut tail = bytes;
+        if &take::<4>(&mut tail)? != b"FSQ1" {
+            return None;
+        }
+        let seed = u64::from_le_bytes(take(&mut tail)?);
+        let dimension = crate::dimension::Dimension::from_id(take::<1>(&mut tail)?[0])?;
+        let tick_count = u64::from_le_bytes(take(&mut tail)?);
+        let accumulator = f32::from_le_bytes(take(&mut tail)?);
+        let pending = u32::from_le_bytes(take(&mut tail)?) as usize;
+        let edges = u32::from_le_bytes(take(&mut tail)?) as usize;
+        if pending > Self::RECORD_LIMIT
+            || edges > Self::RECORD_LIMIT
+            || tail.len() != 20 * pending + 12 * edges
+            || !(0.0..0.05).contains(&accumulator)
+            || tick_count > u64::MAX - LAVA_DELAY_TICKS - 4096
+        {
+            return None;
+        }
+        let mut queue = VecDeque::with_capacity(pending);
+        let mut seen = HashSet::with_capacity(pending);
+        for _ in 0..pending {
+            let pos = take_pos(&mut tail)?;
+            let due = u64::from_le_bytes(take(&mut tail)?);
+            if due > tick_count + LAVA_DELAY_TICKS || !seen.insert(pos) {
+                return None;
+            }
+            queue.push_back((pos, due));
+        }
+        let mut explicit_edge_edits = HashSet::with_capacity(edges);
+        for _ in 0..edges {
+            let pos = take_pos(&mut tail)?;
+            if !seen.contains(&pos) || !explicit_edge_edits.insert(pos) {
+                return None;
+            }
+        }
+        Some(Self { seed, dimension, queue, explicit_edge_edits, tick_count, accumulator })
+    }
     /// A bancada deve provar separadamente a igualdade do terreno.
     /// Recusa qualquer pedido ainda sem um chunk residente.
     pub fn restore(&self, world: &World) -> Option<FluidSystem> {
@@ -148,7 +236,8 @@ impl FluidSystem {
         if !self.awaiting_edge_edits.is_empty()
             || !self.reopened_interior.is_empty()
             || !self.broken_plants.is_empty()
-            || self.queue.len() > 4096
+            || self.queue.len() > SpringProbeSchedule::RECORD_LIMIT
+            || self.explicit_edge_edits.len() > SpringProbeSchedule::RECORD_LIMIT
             || self.queue.iter().any(|(p, _)| !world.is_resident(*p))
             || self.explicit_edge_edits.iter().any(|p| !world.is_resident(*p))
         {
