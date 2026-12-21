@@ -3,7 +3,7 @@
 use crate::math::{Aabb, IVec3, Vec3};
 use crate::physics::{PLAYER_HALF_WIDTH, PLAYER_HEIGHT};
 use crate::world::World;
-use std::collections::{HashMap, VecDeque};
+use std::{cmp::Reverse, collections::{BinaryHeap, HashMap, VecDeque}};
 
 type Pos = [i32; 3]; // pontos em quarto de bloco
 
@@ -50,6 +50,12 @@ impl Walker<'_> {
     fn ground(&mut self, p: Pos) -> bool {
         self.clear(p) && !self.clear([p[0], p[1] - 1, p[2]])
     }
+
+    fn edge(&mut self, from: Pos, to: Pos) -> bool {
+        self.ground(to)
+            && (to[1] <= from[1] || self.clear([from[0], to[1], from[2]]))
+            && (to[1] >= from[1] || (to[1] + 1..=from[1]).all(|y| self.clear([to[0], y, to[2]])))
+    }
 }
 
 pub fn walk(world: &World, entry: IVec3, target: IVec3) -> Option<Vec<Vec3>> {
@@ -87,20 +93,62 @@ pub fn walk(world: &World, entry: IVec3, target: IVec3) -> Option<Vec<Vec3>> {
                     || (n[0] - from[0]).abs() > 230
                     || (n[2] - from[2]).abs() > 230
                     || d.contains_key(&n)
-                    || !w.ground(n)
+                    || !w.edge(p, n)
                 {
-                    continue;
-                }
-                // Na subida cabe no ponto de partida elevado; na descida,
-                // os pés só baixam depois de sair da coluna anterior.
-                if dy > 0 && !w.clear([p[0], n[1], p[2]]) {
-                    continue;
-                }
-                if dy < 0 && !(n[1] + 1..=p[1]).all(|y| w.clear([n[0], y, n[2]])) {
                     continue;
                 }
                 d.insert(n, p);
                 todo.push_back(n);
+            }
+        }
+    }
+    None
+}
+
+/// Busca longa de bancada, só em chunks já residentes. Mantém o mesmo
+/// teste geométrico; a rota ainda precisa passar pelo replay da física.
+pub(super) fn walk_corridor(world: &World, entry: IVec3, target: IVec3) -> Option<Vec<Vec3>> {
+    const NODE_LIMIT: usize = 190_000;
+    let point = |p: IVec3| [p.x * 4 + 2, p.y * 4, p.z * 4 + 2];
+    let from = point(entry);
+    let goal = point(target);
+    let h = |p: Pos| (p[0] - goal[0]).abs() + (p[2] - goal[2]).abs();
+    let mut w = Walker { world, cache: HashMap::new() };
+    if !w.ground(from) || !w.ground(goal) {
+        return None;
+    }
+    let mut best = HashMap::from([(from, (0, from))]);
+    let mut open = BinaryHeap::from([Reverse((h(from), h(from), from))]);
+    while let Some(Reverse((f, estimate, p))) = open.pop() {
+        let g = f - estimate;
+        if best[&p].0 != g {
+            continue;
+        }
+        if p == goal {
+            let mut path = Vec::new();
+            let mut at = p;
+            while at != from {
+                let [x, y, z] = at.map(|n| n as f32 * 0.25);
+                path.push(Vec3::new(x, y, z));
+                at = best[&at].1;
+            }
+            path.reverse();
+            return Some(path);
+        }
+        for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            for dy in [0, 2, -2, 1, -1, 3, 4, -3, -4, -5, -6, -7, -8] {
+                let n = [p[0] + dx, p[1] + dy, p[2] + dz];
+                if (n[1] - from[1]).abs() > 80
+                    || best.get(&n).is_some_and(|(old, _)| *old <= g + 1)
+                    || !w.edge(p, n)
+                {
+                    continue;
+                }
+                if best.len() >= NODE_LIMIT && !best.contains_key(&n) {
+                    return None;
+                }
+                best.insert(n, (g + 1, p));
+                open.push(Reverse((g + 1 + h(n), h(n), n)));
             }
         }
     }
@@ -174,4 +222,36 @@ mod tests {
         assert!(walk(&world, start, goal).is_none());
         assert!(replay_player(&world, start, &path).is_err());
     }
+    #[test]
+    fn corredor_de_112_blocos_preserva_vazio_e_replay() {
+        let mut world = World::new_dimension(81, Dimension::Final);
+        // Inclui coordenadas/chunks negativos e fronteiras de seção.
+        for cx in -4..=3 {
+            let mut chunk = Chunk::new(ChunkPos::new(cx, -1));
+            for x in 0..16 {
+                for z in 6..=10 {
+                    chunk.set(x, 78, z, VOID_STONE);
+                }
+            }
+            world.insert_chunk(chunk);
+        }
+        let start = IVec3::new(-56, 79, -8);
+        let end = IVec3::new(56, 79, -8);
+        assert!(walk(&world, start, end).is_none());
+        let route = walk_corridor(&world, start, end).unwrap();
+        assert_eq!(route.len(), 448);
+        assert_eq!(walk_corridor(&world, start, end).unwrap(), route);
+        let (player, ticks) = replay_player(&world, start, &route).unwrap();
+        assert_eq!(player.pos.block_pos(), end);
+        assert!(player.on_ground);
+        for x in 0..5 {
+            for z in -10..=-6 {
+                world.set_block_quiet(IVec3::new(x, 78, z), AIR);
+            }
+        }
+        assert!(walk_corridor(&world, start, end).is_none());
+        assert!(replay_player(&world, start, &route).is_err());
+        println!("END_LONG_CORRIDOR_OK blocks=112 steps=448 ticks={ticks} void_rejected=1");
+    }
+
 }

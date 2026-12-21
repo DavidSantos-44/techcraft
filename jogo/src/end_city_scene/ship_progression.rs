@@ -181,8 +181,22 @@ pub enum GatewayWalk {
 pub fn audit_gateway_walk(
     base_seed: u64, proof: &VerifiedShipPlan,
 ) -> Result<GatewayWalk, String> {
+    audit_gateway_walk_mode(base_seed, proof, false)
+}
+
+/// Variante para a bancada de QA. Não altera critérios do menu nem
+/// posicionamento de portais; exige o mesmo replay e a mesma moldura.
+pub fn audit_gateway_walk_long(
+    base_seed: u64, proof: &VerifiedShipPlan,
+) -> Result<GatewayWalk, String> {
+    audit_gateway_walk_mode(base_seed, proof, true)
+}
+
+fn audit_gateway_walk_mode(
+    base_seed: u64, proof: &VerifiedShipPlan, allow_corridor: bool,
+) -> Result<GatewayWalk, String> {
     let (mut world, arrival, frame) = gateway_world(base_seed, proof, |_, _| {})?;
-    let (report, _) = walk_after_gateway(&mut world, proof, arrival, frame)?;
+    let (report, _) = walk_after_gateway_mode(&mut world, proof, arrival, frame, allow_corridor)?;
     if matches!(report, GatewayWalk::Proven { .. }) &&
         (!world.take_frame_elytra(frame.at) || world.take_frame_elytra(frame.at))
     {
@@ -196,6 +210,29 @@ pub fn audit_gateway_walk(
 pub(crate) fn walk_after_gateway(
     world: &mut World, proof: &VerifiedShipPlan, arrival: Vec3, frame: ItemFrame,
 ) -> Result<(GatewayWalk, Option<Player>), String> {
+    walk_after_gateway_mode(world, proof, arrival, frame, false)
+}
+
+fn walk_corridor_chunks(from: IVec3, entry: IVec3) -> std::collections::BTreeSet<crate::chunk::ChunkPos> {
+    use crate::chunk::ChunkPos;
+    let (dx, dz) = (entry.x - from.x, entry.z - from.z);
+    let count = dx.abs().max(dz.abs()).max(1);
+    let mut chunks = std::collections::BTreeSet::new();
+    for i in 0..=count {
+        let cp = ChunkPos::from_world(from.x + i * dx / count, from.z + i * dz / count);
+        for oz in -1..=1 {
+            for ox in -1..=1 {
+                chunks.insert(cp.offset(ox, oz));
+            }
+        }
+    }
+    chunks
+}
+
+fn walk_after_gateway_mode(
+    world: &mut World, proof: &VerifiedShipPlan, arrival: Vec3, frame: ItemFrame,
+    allow_corridor: bool,
+) -> Result<(GatewayWalk, Option<Player>), String> {
     use crate::chunk::ChunkPos;
     if !proof.plan().matches_seed(world.seed) || world.dimension != Dimension::Final {
         return Err("percurso não pertence a este End".into());
@@ -207,21 +244,32 @@ pub(crate) fn walk_after_gateway(
     // de todas as ilhas.
     let horizontal_max = (from.x - entry.x).abs().max((from.z - entry.z).abs());
     let height_delta = (from.y - entry.y).abs();
-    if horizontal_max > 48 || height_delta > 20 {
+    let long = allow_corridor && horizontal_max > 48;
+    let max_horizontal = if long { 448 } else { 48 };
+    if horizontal_max > max_horizontal || height_delta > 20 {
         return Ok((GatewayWalk::OutsideSearch { horizontal_max, height_delta }, None));
     }
     // Depois de reabrir na ilha, só o entorno do jogador está
     // residente. A cabine pode atravessar chunks fora desse entorno.
     // A sonda prepara a geometria pelo plano de streaming do próprio mundo.
     materialize_route_plan(world, proof.plan());
-    let lo = ChunkPos::from_world(from.x.min(entry.x)-9, from.z.min(entry.z)-9);
-    let hi = ChunkPos::from_world(from.x.max(entry.x)+9, from.z.max(entry.z)+9);
-    for x in lo.x..=hi.x {
-        for z in lo.z..=hi.z {
-            world.ensure_chunk(ChunkPos::new(x,z));
+    let approach = if long {
+        let chunks = walk_corridor_chunks(from, entry);
+        for at in chunks {
+            world.ensure_chunk(at);
         }
-    }
-    let Some(approach) = walk(world, from, entry) else {
+        super::walk::walk_corridor(world, from, entry)
+    } else {
+        let lo = ChunkPos::from_world(from.x.min(entry.x)-9, from.z.min(entry.z)-9);
+        let hi = ChunkPos::from_world(from.x.max(entry.x)+9, from.z.max(entry.z)+9);
+        for x in lo.x..=hi.x {
+            for z in lo.z..=hi.z {
+                world.ensure_chunk(ChunkPos::new(x,z));
+            }
+        }
+        walk(world, from, entry)
+    };
+    let Some(approach) = approach else {
         return Ok((GatewayWalk::NoPath, None));
     };
     let goal = frame.at + IVec3::new(0,-1,0);
@@ -266,6 +314,27 @@ pub fn prepare_gateway_arrival_qa(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn corredor_diagonal_materializa_faixa_e_nao_retangulo() {
+        use crate::chunk::ChunkPos;
+        let from = IVec3::new(-224, 160, 224);
+        let entry = IVec3::new(224, 160, -224);
+        let chunks = walk_corridor_chunks(from, entry);
+        for i in 0..=448 {
+            let mid = ChunkPos::from_world(from.x + i, from.z - i);
+            for oz in -1..=1 {
+                for ox in -1..=1 {
+                    assert!(chunks.contains(&mid.offset(ox, oz)));
+                }
+            }
+        }
+        assert!(!chunks.contains(&ChunkPos::from_world(entry.x, from.z)));
+        assert_eq!(chunks, walk_corridor_chunks(entry, from));
+        // Retângulo com halo: 31 * 31 chunks.
+        assert!(chunks.len() < 220);
+        println!("END_LONG_CHUNKS_OK corridor={} rectangle=961", chunks.len());
+    }
 
     #[test]
     fn rota_carrega_geometria_e_apoio_fora_do_quadrado_legado() {

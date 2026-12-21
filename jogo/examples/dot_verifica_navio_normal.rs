@@ -3,7 +3,7 @@
 use std::{collections::{BTreeMap, HashMap}, fs, path::PathBuf, time::{Instant, SystemTime}};
 use jogo_voxel::{dimension::Dimension, end_city::{load_baked_catalog, BakedPiece},
     chunk::ChunkPos,
-    end_city_scene::ship_progression::{audit_gateway_walk, audit_new_world_gateway, GatewayWalk, verify_new_world_ship, verify_reachable_new_world_ship, VerifiedShipPlan},
+    end_city_scene::ship_progression::{audit_gateway_walk, audit_gateway_walk_long, audit_new_world_gateway, GatewayWalk, verify_new_world_ship, verify_reachable_new_world_ship, VerifiedShipPlan},
     item_frame::FrameState,
     save::{
         end_city_profile::{CityProfile, NATIVE_VERSION},
@@ -130,13 +130,14 @@ mod tests {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
-    let local = PathBuf::from(args.next().ok_or("use <JAR local> <seed inicial> <quantidade até 64> [--menu|--trilha]")?);
+    let local = PathBuf::from(args.next().ok_or("use <JAR local> <seed inicial> <quantidade até 64> [--menu|--trilha|--trilha-longa]")?);
     let from: u64 = args.next().ok_or("seed inicial ausente")?.to_string_lossy().parse()?;
     let count: u64 = args.next().ok_or("quantidade ausente")?.to_string_lossy().parse()?;
-    let (menu, trail) = match args.next() {
-        None => (false, false),
-        Some(flag) if flag == "--menu" => (true, false),
-        Some(flag) if flag == "--trilha" => (true, true),
+    let (menu, trail, long) = match args.next() {
+        None => (false, false, false),
+        Some(flag) if flag == "--menu" => (true, false, false),
+        Some(flag) if flag == "--trilha" => (true, true, false),
+        Some(flag) if flag == "--trilha-longa" => (true, true, true),
         _ => return Err("argumentos inválidos".into()),
     };
     if !(1..=64).contains(&count) || args.next().is_some() { return Err("argumentos inválidos".into()); }
@@ -167,7 +168,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 if trail {
                     let before = Instant::now();
-                    let result = audit_gateway_walk(seed, &proof)?;
+                    let result = if long { audit_gateway_walk_long(seed, &proof)? } else { audit_gateway_walk(seed, &proof)? };
                     walk_counts[match result {
                         GatewayWalk::Proven { .. } => 0,
                         GatewayWalk::OutsideSearch { .. } => 1,

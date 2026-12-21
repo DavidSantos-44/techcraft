@@ -1,0 +1,43 @@
+name: "TechCraft: travessia longa do End em bancada"
+on:
+  push:
+    branches: ['dot/qa-end-corredor-longo']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+jobs:
+  corredor:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Validar busca longa, replay e vazio
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --manifest-path jogo/Cargo.toml --lib corredor -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^END_LONG_CORRIDOR_OK blocks=112 steps=448 ticks=[1-9][0-9]* void_rejected=1$') -or -not ($out -cmatch '^END_LONG_CHUNKS_OK corridor=[1-9][0-9]* rectangle=961$')) { throw 'Busca longa ou controle de vazio não confirmado.' }
+      - name: Preservar a rota curta e os controles na bancada antiga
+        shell: pwsh
+        run: |
+          $fixture = Join-Path $env:RUNNER_TEMP 'corredor-end-sintetico.jar'
+          python ./jogo/qa/visual-b/cria-catalogo-navio-sintetico.py $fixture
+          if ($LASTEXITCODE -ne 0) { throw 'Catálogo sintético não gerado.' }
+          $out = @(cargo +stable run --locked --manifest-path jogo/Cargo.toml --example dot_verifica_navio_normal -- $fixture 6 3 --trilha)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^END_TRAIL seed=6 check_ms=[0-9]+ resultado=Proven ') -or -not ($out -cmatch '^END_TRAIL seed=7 check_ms=[0-9]+ resultado=OutsideSearch ') -or -not ($out -cmatch '^END_TRAIL seed=8 check_ms=[0-9]+ resultado=NoPath$')) { throw 'Regressão na bancada de rota curta.' }
