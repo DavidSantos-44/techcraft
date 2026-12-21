@@ -1,0 +1,40 @@
+name: "TechCraft: reutilização exata de seções da malha"
+on:
+  push:
+    branches: ['dot/qa-malha-reuso-secoes']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  secoes:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Conferir fronteira diagonal, luz e época
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --manifest-path jogo/Cargo.toml --features qa-mesh-sections --lib section_reuse_probe -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'MESH_SECTION_GUARDS_OK diagonal=1 blocklight=1 epoch=1') { throw 'Controle de invalidação não confirmado.' }
+      - name: Comparar malhas no fluxo, relight e reinserção de vizinho
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable run --locked --release --manifest-path jogo/Cargo.toml --features qa-mesh-sections --example dot_qa_mesh_sections)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^MESH_SECTION_EQUAL_OK snapshots=18 checks=256 reused=[1-9][0-9]* active=[1-9][0-9]* reused_active=[1-9][0-9]* fluid_edits=[1-9][0-9]*$') -or -not ($out -cmatch '^MESH_SECTION_CPU batches=24 old_p50_us=[0-9]+ new_p50_us=[0-9]+ old_p95_us=[0-9]+ new_p95_us=[0-9]+$')) { throw 'Equivalência ou medição de malha não confirmada.' }
+      - name: Conferir regressões de malha e água
+        run: cargo +stable test --locked --manifest-path jogo/Cargo.toml --features qa-mesh-sections --lib --test dot_remesh_luz --test dot_agua_java_render --test perf_visual

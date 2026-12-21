@@ -19,6 +19,8 @@ path = "src/main.rs"
 qa-entity-cull = []
 # Bancada A/B de malha; não muda o caminho padrão.
 qa-mesh-ao = []
+# Bancada de reaproveitamento de seções; não participa do worker.
+qa-mesh-sections = []
 default = []
 # Atalho somente no executavel da previa do navio, nunca no jogo normal.
 qa-end-native = []
@@ -89,3 +91,7 @@ required-features = ["qa-cat-arena"]
 [[example]]
 name = "dot_qa_mesh_ao"
 required-features = ["qa-mesh-ao"]
+
+[[example]]
+name = "dot_qa_mesh_sections"
+required-features = ["qa-mesh-sections"]
