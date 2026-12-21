@@ -1,0 +1,61 @@
+name: "TechCraft: cópia em lote das bordas do terreno"
+on:
+  push:
+    branches: ['dot/qa-snapshot-bordas', 'dot/qa-snapshot-bordas-app', 'dot/qa-malha-rio-integrada']
+permissions:
+  contents: read
+jobs:
+  bordas:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: jogo
+    env:
+      TECHCRAFT_UPDATE_URL: 'off'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Medir CPU em release e conferir luz e geometria
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable run --locked --release --features qa-snapshot-rows --example dot_qa_snapshot_rows)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          $same = $out -cmatch '^SNAPSHOT_ROWS_EQUAL_OK snapshots=768 meshes=21 negative=3 quads=[1-9][0-9]*$'
+          $river = $out -cmatch '^SNAPSHOT_ROWS_RIVER_OK chunks=9 marked_vertices=[1-9][0-9]*$'
+          if ($status -ne 0 -or -not ($same -and $river)) {
+            throw 'O recorte não comprovou igualdade de blocos, luz, geometria e correnteza.'
+          }
+          foreach ($mode in @('full', 'streaming', 'no_rows')) {
+            if (-not ($out -cmatch ('^SNAPSHOT_ROWS_AB_OK mode=' + $mode + ' pairs=384 old=[1-9][0-9]* new=[1-9][0-9]* old_p95=[1-9][0-9]* new_p95=[1-9][0-9]* unit=ns$'))) {
+              throw "A medição do modo $mode não foi emitida."
+            }
+          }
+      - name: Conferir o caminho padrão sem o ensaio
+        run: cargo +stable test --locked --lib meshing -- --nocapture
+      - name: Passar as duas versões pela fila e pelos workers do jogo
+        if: github.ref_name != 'dot/qa-snapshot-bordas'
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,qa-snapshot-rows,qa-end-native,qa-cat-arena,experimental-end-new-world --lib snapshot_rows_app_streaming -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^SNAPSHOT_ROWS_APP_OK accepted=[1-9][0-9]* obsolete=1 submitted=[1-9][0-9]*$')) {
+            throw 'A fila real de malhas não preservou o resultado.'
+          }
+          if ($env:GITHUB_REF_NAME -ceq 'dot/qa-malha-rio-integrada' -and -not ($out -cmatch '^SNAPSHOT_ROWS_GENERATED_APP_OK accepted=[1-9][0-9]* marked=[1-9][0-9]*$')) {
+            throw 'O rio gerado e a edição na costura não foram validados juntos.'
+          }
+      - name: Conferir que o renderer padrão compila sem a bancada
+        if: github.ref_name != 'dot/qa-snapshot-bordas'
+        run: cargo +stable check --locked --features render,audio

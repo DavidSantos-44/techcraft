@@ -2002,6 +2002,8 @@ struct App {
     campfire_view: campfires_ui::CampfireView,
     cod: crate::cod::CodFleet,
     snapshot_legacy: bool,
+    #[cfg(feature = "qa-snapshot-rows")]
+    snapshot_rows: bool,
     relight_legacy_mesh: bool,
     snapshot_probe: Option<Box<snapshot_probe::Probe>>,
     terrain_probe: Option<Box<terrain_probe::Probe>>,
@@ -2234,6 +2236,10 @@ impl App {
     // A construção de estado pode ser exercitada sem ler saves,
     // inicializar serviço de atualização ou criar janela nos testes.
     fn build(make_audio: impl FnOnce() -> AudioEngine) -> Self {
+        #[cfg(feature = "qa-snapshot-rows")]
+        let snapshot_rows = std::env::var("TECHCRAFT_SNAPSHOT_LINHAS").as_deref() == Ok("1");
+        #[cfg(not(feature = "qa-snapshot-rows"))]
+        let snapshot_rows = false;
         crate::diag::set_stage("app: gerando mundo do panorama e estado inicial");
         let config = Config::default();
         let mut world = World::new(SEED);
@@ -2298,13 +2304,15 @@ impl App {
             campfire_view: campfires_ui::CampfireView::default(),
             cod: crate::cod::CodFleet::default(),
             snapshot_legacy: std::env::var("TECHCRAFT_SNAPSHOT_ANTIGO").as_deref() == Ok("1"),
+            #[cfg(feature = "qa-snapshot-rows")]
+            snapshot_rows,
             relight_legacy_mesh: std::env::var("TECHCRAFT_MALHA_LUZ_ANTIGA").as_deref() == Ok("1"),
             terrain_probe: terrain_probe::Mode::from_env().map(|mode| Box::new(terrain_probe::Probe::new(mode))),
             snapshot_probe: (std::env::var("TECHCRAFT_MEDIR_SNAPSHOT").as_deref() == Ok("1")).then(|| {
                 let light = match std::env::var("TECHCRAFT_MALHA_LUZ_ANTIGA").as_deref() {
                     Ok("1") => Some(true), Ok("0") => Some(false), _ => None,
                 };
-                Box::new(snapshot_probe::Probe::new(light))
+                Box::new(snapshot_probe::Probe::new(light, snapshot_rows))
             }),
             orbs: Vec::new(),
             stone_plates: crate::pressure_plate::StonePlates::default(),
@@ -2732,7 +2740,15 @@ impl App {
                 snapshot.copy_lit_furnaces_from(&self.world);
                 snapshot
             } else {
-                ChunkSnapshot::capture_world(chunk, &self.world, tint_seed)
+                #[cfg(feature = "qa-snapshot-rows")]
+                let capture = if self.snapshot_rows {
+                    ChunkSnapshot::capture_world_rows
+                } else {
+                    ChunkSnapshot::capture_world
+                };
+                #[cfg(not(feature = "qa-snapshot-rows"))]
+                let capture = ChunkSnapshot::capture_world;
+                capture(chunk, &self.world, tint_seed)
             };
             let measured = self.snapshot_probe.as_ref().map(|_|t.elapsed().as_secs_f32()*1000.0);
             let seq = self.mesh_version.get(&pos).copied().unwrap_or(0);
