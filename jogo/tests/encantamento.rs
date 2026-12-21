@@ -741,3 +741,48 @@ fn save_v5_encantamentos_armadura_e_migracao_v4() {
     assert_eq!(EnchantSet::unpack(set.pack()), set);
     let _ = BlockId::AIR;
 }
+
+#[test]
+fn nome_pt_br_aplicado_e_rascunho_reabrem_sem_cortar_utf8() {
+    use jogo_voxel::item::ItemName;
+    let text = "Guardião do Açude";
+    let items = ItemRegistry::new();
+    let mut item = stack(&items, ITEM_IRON_PICKAXE, 1);
+    item.durability = Some(117);
+    let mut anvil = AnvilState {
+        left: Some(item),
+        right: None,
+        rename: text.to_owned(),
+    };
+    let mut survival = SurvivalState::new();
+    survival.experience.add(7);
+    let mut player = PlayerSave::new(Vec3::new(0.5, 120.0, 0.5),0.,0.,Vec3::ZERO,survival);
+    let output = anvil.apply(&mut player.survival.experience, false, &items).unwrap();
+    assert_eq!(output.name.unwrap().as_str(),text);
+    assert_eq!(output.durability,Some(117));
+    assert_eq!(player.survival.experience.level,0);
+    player.survival.inventory.slots[0]=Some(output);
+
+    let partial = format!("{}ç", "a".repeat(23));
+    assert_eq!(ItemName::new(&partial).unwrap().as_str(),"a".repeat(23));
+    assert_eq!(ItemName::new("  Aço\n\t Ágil 🙂  ").unwrap().as_str(),"Aço Ágil");
+    let pos=IVec3::new(0,120,0);
+    let other=IVec3::new(1,120,0);
+    let anvils=HashMap::from([
+        (pos,AnvilState { left: Some(item),right:None,rename:partial }),
+        (other,AnvilState { left:Some(item),right:None,rename:"É".repeat(12) }),
+    ]);
+    let world=World::new(7);
+    let bytes=game_to_bytes_extras(&world,Some(&player),&SaveExtras {
+        furnaces:&HashMap::new(),chests:&HashMap::new(),button_timers:&HashMap::new(),
+        enchanting:&HashMap::new(),anvils:&anvils,tech:None,village:None,endgame:None,
+        structures:None,brewing:None,wither:None,beacons:None,
+    });
+    let reopened=game_from_bytes(&bytes).unwrap();
+    assert_eq!(reopened.anvils[&pos].rename,"a".repeat(23));
+    assert_eq!(reopened.anvils[&other].rename,"É".repeat(12));
+    let saved=reopened.player.unwrap().survival.inventory.slots[0].unwrap();
+    assert_eq!(saved,output);
+    assert_eq!(saved.name.unwrap().as_str(),text);
+    println!("ANVIL_PT_BR_SAVE_OK item=1 drafts=2 max_bytes=24");
+}

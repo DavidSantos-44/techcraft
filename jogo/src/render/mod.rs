@@ -6937,10 +6937,9 @@ impl App {
         if code == KeyCode::Backspace {
             state.rename.pop();
         } else if let Some(text) = text {
-            let available=24usize.saturating_sub(state.rename.len());
-            state.rename.extend(text.chars().filter(|c| c.is_ascii_graphic() || *c == ' ').take(available));
-        } else if state.rename.len() < 24 {
-            if let Some(ch) = key_char(code) { state.rename.push(ch.to_ascii_lowercase()); }
+            crate::item::append_item_name(&mut state.rename, text);
+        } else if let Some(ch) = key_char(code) {
+            crate::item::append_item_name(&mut state.rename, ch.to_ascii_lowercase().encode_utf8(&mut [0;4]));
         }
         true
     }
@@ -16411,6 +16410,35 @@ mod tests_livro_inventario {
         assert!(!app.enchanting[&pos].item.unwrap().enchants.is_empty());
         assert_eq!(app.enchanting[&pos].lapis.unwrap().count,2);
         assert_eq!(app.survival.experience.level,before-1);
+    }
+
+    #[test]
+    fn bigorna_pt_br_digita_apaga_e_aplica_por_clique_real() {
+        use crate::item::ITEM_IRON_SWORD;
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.screen=ShellScreen::Playing;
+        app.survival.mode=crate::survival::GameMode::Survival;
+        app.survival.experience.add(7);
+        app.survival.use_counter=1;
+        let pos=IVec3::new(0,120,0);
+        app.world.set_block_quiet(pos,crate::block::ANVIL);
+        let layout=crate::hud::java_anvil_layout(1280,720);
+        app.open_anvil(pos);
+        app.cursor_stack=Some(ItemStack::new(&app.items,ITEM_IRON_SWORD,1));
+        app.mouse_ndc=center(layout.left);
+        app.anvil_click_at(pos,&layout,false);
+        assert!(app.anvil_key(KeyCode::KeyG,Some("Guardião Á")));
+        assert!(app.anvil_key(KeyCode::Backspace,None));
+        assert_eq!(app.anvils[&pos].rename,"Guardião ");
+        assert!(app.anvil_key(KeyCode::KeyD,Some("do Açude")));
+        assert_eq!(app.anvils[&pos].rename,"Guardião do Açude");
+        for glyph in ['ã','ç','Á','é'] { assert!(crate::hud::glyph_has_ink(glyph)); }
+        app.mouse_ndc=center(layout.output);
+        app.anvil_click_at(pos,&layout,false);
+        assert_eq!(app.cursor_stack.unwrap().name.unwrap().as_str(),"Guardião do Açude");
+        assert_eq!(app.survival.experience.level,0);
+        assert!(app.anvils[&pos].left.is_none());
+        println!("ANVIL_PT_BR_APP_OK chars=17 bytes=19 backspace=1 xp=1");
     }
 
     #[test]

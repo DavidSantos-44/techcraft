@@ -1773,9 +1773,9 @@ for (pos, state) in anvil_list {
     }
     write_slot(out, state.left);
     write_slot(out, state.right);
-    let rename = state.rename.as_bytes();
-    out.push(rename.len().min(24) as u8);
-    out.extend_from_slice(&rename[..rename.len().min(24)]);
+    let rename = crate::item::item_name_prefix(&state.rename);
+    out.push(rename.len() as u8);
+    out.extend_from_slice(rename.as_bytes());
 }
 
 // Tech unificada (v7): máquinas e conduítes por posição, ordenados.

@@ -1422,26 +1422,50 @@ pub fn attack_damage(held: Option<ItemStack>, registry: &ItemRegistry) -> f32 {
     }
 }
 
-/// Nome personalizado da bigorna: texto curto em buffer fixo (Copy,
-/// sem alocação na pilha). Só ASCII imprimível, até 24 caracteres —
-/// a fonte bitmap da UI não tem acento.
+pub(crate) const ITEM_NAME_BYTES: usize = 24;
+
+fn item_name_chars(text: &str) -> impl Iterator<Item = char> + '_ {
+    text.chars().filter(|&c| {
+        c.is_ascii_graphic() || c == ' ' ||
+        matches!(c, 'Á'|'À'|'Â'|'Ã'|'Ä'|'É'|'Ê'|'Í'|'Ó'|'Ô'|'Õ'|'Ö'|'Ú'|'Ü'|'Ç'|'Ñ'
+                    |'á'|'à'|'â'|'ã'|'ä'|'é'|'ê'|'í'|'ó'|'ô'|'õ'|'ö'|'ú'|'ü'|'ç'|'ñ')
+    })
+}
+
+pub(crate) fn append_item_name(target: &mut String, text: &str) {
+    for c in item_name_chars(text) {
+        if target.len() + c.len_utf8() > ITEM_NAME_BYTES { break; }
+        target.push(c);
+    }
+}
+
+pub(crate) fn item_name_prefix(text: &str) -> &str {
+    let mut end = text.len().min(ITEM_NAME_BYTES);
+    while !text.is_char_boundary(end) { end -= 1; }
+    &text[..end]
+}
+
+/// Nome da bigorna em UTF-8, com os acentos que a fonte da UI cobre.
+/// O orçamento continua em 24 bytes para preservar o tamanho da pilha
+/// e o mesmo formato DVXL. Sem alocação ao calcular a prévia.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ItemName {
-    bytes: [u8; 24],
+    bytes: [u8; ITEM_NAME_BYTES],
     len: u8,
 }
 
 impl ItemName {
     pub fn new(text: &str) -> Option<Self> {
-        let clean: String = text
-            .chars()
-            .filter(|c| c.is_ascii_graphic() || *c == ' ')
-            .take(24)
-            .collect();
-        let clean = clean.trim();
-        if clean.is_empty() {
-            return None;
+        let mut buffer = [0; ITEM_NAME_BYTES];
+        let mut len = 0;
+        for c in item_name_chars(text) {
+            let end = len + c.len_utf8();
+            if end > buffer.len() { break; }
+            c.encode_utf8(&mut buffer[len..end]);
+            len = end;
         }
+        let clean = std::str::from_utf8(&buffer[..len]).ok()?.trim();
+        if clean.is_empty() { return None; }
         let mut name = Self::default();
         name.bytes[..clean.len()].copy_from_slice(clean.as_bytes());
         name.len = clean.len() as u8;
