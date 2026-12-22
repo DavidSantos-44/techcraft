@@ -26,9 +26,9 @@ jobs:
         working-directory: jogo
         shell: pwsh
         run: |
-          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --lib --test dot_fome_alimento --test dot_olho_aranha --test dot_efeitos_expiracao --test dot_leite --test pacote_texturas -- --nocapture)
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --lib --test dot_fome_alimento --test dot_olho_aranha --test dot_efeitos_expiracao --test dot_leite --test pacote_texturas --test dot_corrida_fome --test dot_cura_saturacao --test survival -- --nocapture)
           $status = $LASTEXITCODE
           $out | Write-Output
-          foreach ($marker in @('HUNGER_TICKS_OK hunger_i=600 exhaustion_i=3 hunger_iii=300 exhaustion_iii=4.5','HUNGER_SAVE_OK resumed=1 milk=1 creative=1','HUNGER_HUD_LOCAL_OK sprites=3 healthy_preserved=1','HUNGER_HUD_DRAW_OK states=3 fallback=1','SPIDER_EYE_FOOD_OK ticks=32 hunger=2 saturation=3.2 poison_ticks=100 hits=4')) {
+          foreach ($marker in @('HUNGER_TICKS_OK hunger_i=600 exhaustion_i=3 hunger_iii=300 exhaustion_iii=4.5','HUNGER_SAVE_OK resumed=1 milk=1 creative=1','EXHAUSTION_BAD_FOOTER_OK cases=6','EXHAUSTION_LEGACY_OK backup=1 reopens=2 rest=1','HUNGER_HUD_LOCAL_OK sprites=3 healthy_preserved=1','HUNGER_HUD_DRAW_OK states=3 fallback=1','SPIDER_EYE_FOOD_OK ticks=32 hunger=2 saturation=3.2 poison_ticks=100 hits=4')) {
             if ($status -ne 0 -or $out -cnotcontains $marker) { throw "Faltou $marker" }
           }

@@ -97,7 +97,8 @@ fn fome_reabre_em_meio_tick_leite_limpa_e_criativo_nao_drena() {
     let mut loaded=game_from_bytes(&game_to_bytes(&world,Some(&player),&Default::default()))
         .unwrap().player.unwrap().survival;
     assert_eq!(loaded.effects,p.effects);
-    for _ in 0..600 { p.tick(0.05); loaded.tick(0.05); assert_eq!(p.effects,loaded.effects); }
+    assert_eq!(loaded.exhaustion,p.exhaustion);
+    for _ in 0..600 { p.tick(0.05); loaded.tick(0.05); assert_eq!(p.effects,loaded.effects); assert_eq!(p.exhaustion,loaded.exhaustion); }
     assert!(!loaded.effects.has(EffectKind::Hunger));
     assert!((loaded.exhaustion-3.).abs()<0.001);
     assert_eq!(loaded.hunger,10.);
@@ -113,4 +114,45 @@ fn fome_reabre_em_meio_tick_leite_limpa_e_criativo_nao_drena() {
     assert_eq!(loaded.exhaustion,before);
     assert!(!loaded.effects.has(EffectKind::Hunger));
     println!("HUNGER_SAVE_OK resumed=1 milk=1 creative=1");
+}
+
+#[test]
+fn exaustao_sem_fome_persiste_com_backup_e_relogio() {
+    use jogo_voxel::save::{save_game,load_game,save_version_of,version_backup_path,SAVE_VERSION_FOOD_EXHAUSTION,SAVE_VERSION};
+    let world=World::new(19);
+    let pos=Vec3::new(0.5,90.,0.5);
+    let mut player=PlayerSave::new(pos,0.,0.,pos,SurvivalState::new());
+    let root=std::env::temp_dir().join(format!("techcraft-food-save-{}",std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let path=root.join("mundo.dvxl");
+    let extras=Default::default();
+    let legacy=game_to_bytes(&world,Some(&player),&extras);
+    assert_eq!(save_version_of(&legacy),Some(SAVE_VERSION));
+    std::fs::write(&path,&legacy).unwrap();
+    assert_eq!(load_game(&path).unwrap().player.unwrap().survival.exhaustion,0.0);
+    player.survival.add_exhaustion(3.9);
+    player.survival.phantom_rest.advance(600.);
+    save_game(&world,&player,&extras,&path).unwrap();
+    assert_eq!(std::fs::read(version_backup_path(&path,SAVE_VERSION)).unwrap(),legacy);
+    let first=std::fs::read(&path).unwrap();
+    assert_eq!(save_version_of(&first),Some(SAVE_VERSION_FOOD_EXHAUSTION));
+    let mut restored=load_game(&path).unwrap().player.unwrap();
+    assert_eq!(restored.survival.exhaustion,player.survival.exhaustion);
+    assert_eq!(restored.survival.phantom_rest,player.survival.phantom_rest);
+    restored.survival.saturation=0.;
+    restored.survival.add_exhaustion(0.2);
+    assert_eq!(restored.survival.hunger,19.);
+    save_game(&world,&restored,&extras,&path).unwrap();
+    let again=load_game(&path).unwrap().player.unwrap();
+    assert_eq!(again.survival.exhaustion,restored.survival.exhaustion);
+    assert_eq!(again.survival.hunger,19.);
+    assert_eq!(std::fs::read(version_backup_path(&path,SAVE_VERSION)).unwrap(),legacy);
+    // Fome ativa ainda exige leitor v49 antes do primeiro pulso.
+    let mut p=PlayerSave::new(pos,0.,0.,pos,SurvivalState::new());
+    p.survival.effects.apply(EffectKind::Hunger,0,30.);
+    let encoded=game_to_bytes(&world,Some(&p),&extras);
+    assert_eq!(save_version_of(&encoded),Some(SAVE_VERSION_FOOD_EXHAUSTION));
+    assert!(game_from_bytes(&encoded).unwrap().player.unwrap().survival.effects.has(EffectKind::Hunger));
+    std::fs::remove_dir_all(root).unwrap();
+    println!("EXHAUSTION_LEGACY_OK backup=1 reopens=2 rest=1");
 }
