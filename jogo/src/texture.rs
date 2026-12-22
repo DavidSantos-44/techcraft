@@ -486,7 +486,8 @@ pub const TILE_RABBIT_HIDE:u16=TILE_MOOSHROOM_BROWN_SHEET+1;
 pub const TILE_COOKED_COD:u16=TILE_RABBIT_HIDE+1;
 pub const TILE_CARROT_ON_A_STICK:u16=TILE_COOKED_COD+1;
 pub const TILE_PIG_SADDLE:u16=TILE_CARROT_ON_A_STICK+1;
-pub const ATLAS_LAYERS:u32=TILE_PIG_SADDLE as u32+1;
+pub const TILE_WOLF_SHEET:u16=TILE_PIG_SADDLE+1;
+pub const ATLAS_LAYERS:u32=TILE_WOLF_SHEET as u32+3;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -4120,7 +4121,7 @@ pub fn generate_atlas() -> Vec<u8> {
     // nosso); o pacote externo sobrescreve em texpack::apply_to_atlas.
     for sheet in crate::mob_model::EntitySheet::ALL {
         if matches!(sheet, crate::mob_model::EntitySheet::Creeper | crate::mob_model::EntitySheet::EnderChest
-            | crate::mob_model::EntitySheet::Squid | crate::mob_model::EntitySheet::GlowSquid | crate::mob_model::EntitySheet::SignOak | crate::mob_model::EntitySheet::Bee | crate::mob_model::EntitySheet::BeeNectar | crate::mob_model::EntitySheet::BeeAngry | crate::mob_model::EntitySheet::BeeAngryNectar | crate::mob_model::EntitySheet::MooshroomRed | crate::mob_model::EntitySheet::MooshroomBrown) {
+            | crate::mob_model::EntitySheet::Squid | crate::mob_model::EntitySheet::GlowSquid | crate::mob_model::EntitySheet::SignOak | crate::mob_model::EntitySheet::Bee | crate::mob_model::EntitySheet::BeeNectar | crate::mob_model::EntitySheet::BeeAngry | crate::mob_model::EntitySheet::BeeAngryNectar | crate::mob_model::EntitySheet::MooshroomRed | crate::mob_model::EntitySheet::MooshroomBrown | crate::mob_model::EntitySheet::WolfWild | crate::mob_model::EntitySheet::WolfTame | crate::mob_model::EntitySheet::WolfAngry) {
             continue; // camadas anexadas depois dos sprites legados
         }
         if sheet == crate::mob_model::EntitySheet::Skeleton {
@@ -4553,6 +4554,9 @@ pub fn generate_atlas() -> Vec<u8> {
     }}
     // Empty overlay without local art. No copied saddle image.
     out.resize(out.len()+tile_bytes,0);
+    for sheet in [crate::mob_model::EntitySheet::WolfWild,crate::mob_model::EntitySheet::WolfTame,crate::mob_model::EntitySheet::WolfAngry]{
+        out.extend_from_slice(&crate::mob_model::procedural_sheet(sheet));
+    }
     debug_assert_eq!(out.len(), (ATLAS_LAYERS * TILE_SIZE * TILE_SIZE * 4) as usize);
     out
 }

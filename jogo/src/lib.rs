@@ -23,6 +23,7 @@ pub mod sign;
 pub mod cat_spawn;
 pub mod cat_village;
 pub mod cat_qa;
+pub mod wolf;
 #[cfg(feature = "qa-cat-arena")]
 pub mod cat_arena;
 pub mod horse;

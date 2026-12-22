@@ -456,6 +456,27 @@ fn lulas_moldura_luminosa_e_seis_rodapes_juntos() {
         if let Some(ref prior)=first{assert_eq!(prior,&v73);}else{first=Some(v73);}
         world=loaded.world;
     }
+    // WLF1 is a genuinely independent envelope; exact inner v73
+    // can be restored and validated, all fifteen lower footers intact.
+    let inner73=first.as_ref().unwrap().clone();
+    let pet=jogo_voxel::wolf::WolfRecord{id:3011,rng:9,pos:Vec3::new(8.5,163.,8.5),yaw:0.,health:40.,anger:0.,tamed:true,sitting:true};
+    let wild=jogo_voxel::wolf::WolfRecord{id:3013,rng:11,health:7.,anger:12.,tamed:false,sitting:false,..pet};
+    let wolves=[pet,wild];assert!(world.set_wolf_records(&wolves));
+    for _ in 0..2{
+        let bytes=serialize(&world,villager.clone());assert_eq!(save_version_of(&bytes),Some(76));
+        let tail=bytes.len()-4;assert_eq!(&bytes[tail-4..tail],b"WLF1");
+        assert_eq!(u32::from_le_bytes(bytes[tail-8..tail-4].try_into().unwrap()),73);
+        let start=tail-12-u32::from_le_bytes(bytes[tail-12..tail-8].try_into().unwrap())as usize;
+        let mut stripped=bytes[..start].to_vec();stripped[4..8].copy_from_slice(&73u32.to_le_bytes());
+        let crc=jogo_voxel::texpack::crc32(&stripped).to_le_bytes();stripped.extend_from_slice(&crc);
+        assert_eq!(stripped,inner73);
+        let reopened=game_from_bytes(&bytes).unwrap();assert_eq!(reopened.versao,76);
+        assert_eq!(reopened.world.wolf_records(),&wolves);assert_eq!(reopened.world.farm_records(),animals);
+        assert_eq!(reopened.world.pig_saddle_ids(),&[3005]);
+        world=reopened.world;
+    }
+    assert!(world.set_wolf_records(&[]));assert_eq!(serialize(&world,villager.clone()),inner73);
+    println!("GENERAL_ANIMALS_SIXTEEN_FOOTERS_OK wolves=76 pig=73 mooshroom=66 prior_footers=13 animals=7 reopens=2 inner_bytes=1 legacy_restored=1");
     let mut wrong=first.unwrap();let n=wrong.len();
     wrong[n-12..n-8].copy_from_slice(&73u32.to_le_bytes());crc_fix(&mut wrong);
     assert!(game_from_bytes(&wrong).is_err());

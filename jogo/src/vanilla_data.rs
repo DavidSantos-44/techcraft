@@ -781,6 +781,7 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("porco-zumbi", &["entity.minecraft.zombified_piglin", "entity.minecraft.zombie_pigman"]),
     ("aranha", &["entity.minecraft.spider"]),
     ("coelho", &["entity.minecraft.rabbit"]),
+    ("lobo", &["entity.minecraft.wolf"]),
     ("esqueleto wither", &["entity.minecraft.wither_skeleton"]),
     ("esqueleto", &["entity.minecraft.skeleton"]),
     ("creeper", &["entity.minecraft.creeper"]),

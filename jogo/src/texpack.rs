@@ -2760,6 +2760,9 @@ fn sheet_specs() -> Vec<(crate::mob_model::EntitySheet, &'static str, &'static [
     use crate::mob_model::EntitySheet as S;
     vec![
         (S::Pig, "entity/pig/pig", &[]),
+        (S::WolfWild,"entity/wolf/wolf",&[]),
+        (S::WolfTame,"entity/wolf/wolf_tame",&[]),
+        (S::WolfAngry,"entity/wolf/wolf_angry",&[]),
         (S::Cow, "entity/cow/cow", &[]),
         (S::MooshroomRed,"entity/cow/red_mooshroom",&[]),
         (S::MooshroomBrown,"entity/cow/brown_mooshroom",&[]),
@@ -3477,4 +3480,28 @@ fn rabbit_hide_cod_rabbit_local_render_routes_distinct() {
     }
     std::fs::remove_dir_all(tmp).unwrap();
     println!("RABBIT_HIDE_COD_LOCAL_ART_OK tiles=3 icons=3 hand=2 drop=2 fallback_distinct=1");
+}
+
+#[cfg(test)]
+#[test]
+fn wolf_local_pale_sheets_are_distinct(){
+    use crate::mob_model::EntitySheet as S;
+    let tmp=std::env::temp_dir().join(format!("techcraft-wolf-art-{}",std::process::id()));
+    let cases=[
+        ("entity/wolf/wolf",S::WolfWild,[40,80,120,255],[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,208,8,168,248,15,0,3,132,1,240,105,106,22,91,0,0,0,0,73,69,78,68,174,66,96,130]),
+        ("entity/wolf/wolf_tame",S::WolfTame,[120,40,80,255],[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,168,208,8,248,15,0,3,252,1,240,211,132,238,114,0,0,0,0,73,69,78,68,174,66,96,130]),
+        ("entity/wolf/wolf_angry",S::WolfAngry,[80,120,40,255],[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,8,168,208,248,15,0,3,252,1,240,228,95,232,199,0,0,0,0,73,69,78,68,174,66,96,130]),
+    ];
+    for (name,_,_,bytes) in &cases{
+        let file=tmp.join(texture_rel(name));std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file,bytes).unwrap();
+    }
+    let pack=load_from_path(&tmp).unwrap();let mut atlas=tex::generate_atlas();let bytes=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;
+    apply_pack_to_atlas(&pack,&mut atlas);
+    for (_,sheet,rgba,_) in &cases{
+        assert_eq!(pack.sheet(*sheet).unwrap().pixel(0,0),*rgba);
+        let off=sheet.layer()as usize*bytes;assert_eq!(&atlas[off..off+4],rgba);
+    }
+    std::fs::remove_dir_all(tmp).unwrap();
+    println!("WOLF_LOCAL_ART_OK sheets=3");
 }
