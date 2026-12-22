@@ -12966,6 +12966,7 @@ impl ApplicationHandler for App {
                             self.survival.experience.level,
                             self.start.elapsed().as_secs_f32(),
                             self.survival.effects.has(EffectKind::Hunger),
+                            self.survival.absorption(),
                             Some(&mut split_hotbar),
                         );
                         if let Some(stack) = self.survival.offhand() {
@@ -18260,4 +18261,34 @@ fn clique_no_catalogo_criativo_pega_o_nivel_exibido_do_livro() {
     assert_eq!(book.count, 1);
     assert_eq!(book.enchants.level(Enchantment::Efficiency), 5);
     assert_eq!(book.enchants.level(Enchantment::Sharpness), 0);
+}
+
+#[cfg(test)]
+mod golden_apple_app_test {
+    use super::*;
+    use crate::{alchemy::EffectKind,eating::EAT_TICKS,item::ITEM_GOLDEN_APPLE};
+
+    #[test]
+    fn maca_dourada_no_app_consumida_com_barra_de_vida_cheia() {
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.world=World::new(8);
+        app.player.pos=Vec3::new(0.5,150.,0.5);
+        app.player.pitch=0.9;
+        app.grabbed=true; app.ui_open=false; app.mouse_right=true;
+        app.survival.mode=GameMode::Survival;
+        app.survival.inventory.selected=0;
+        app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_GOLDEN_APPLE,1));
+        app.use_right(true);
+        assert!(app.eating.is_active());
+        for _ in 1..EAT_TICKS {app.tick_eating(0.05);}
+        assert_eq!(app.survival.absorption(),0.);
+        app.tick_eating(0.05);
+        assert_eq!(app.survival.absorption(),4.);
+        assert!(app.survival.inventory.slots[0].is_none());
+        let _=app.survival.damage_reduced(3.,&app.items);
+        assert_eq!(app.survival.absorption(),1.);
+        assert_eq!(app.survival.health,20.);
+        assert!(app.survival.effects.has(EffectKind::Absorption));
+        println!("ABSORPTION_APP_OK ate=1 shield_after_hit=1 normal_health=20");
+    }
 }

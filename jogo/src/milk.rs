@@ -49,6 +49,6 @@ pub fn finish_drinking(player: &mut SurvivalState, registry: &ItemRegistry) -> B
     if player.mode == GameMode::Survival {
         inv.slots[slot] = Some(ItemStack::new(registry, ITEM_BUCKET, 1));
     }
-    player.effects.clear();
+    player.clear_effects();
     BucketUse::Applied
 }

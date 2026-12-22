@@ -65,6 +65,8 @@ pub struct SurvivalState {
     pub saturation: f32,
     /// Exaustão acumulada por atividade; a cada 4,0 consome saturação/fome.
     pub exhaustion: f32,
+    /// Pontos extras da absorção, separados da vida normal.
+    absorption: f32,
     pub inventory: Inventory,
     offhand: Option<ItemStack>,
     // Pertence ao jogador, não à dimensão nem a um bloco. Alocado quando usado.
@@ -108,6 +110,7 @@ impl SurvivalState {
             hunger: MAX_HUNGER,
             saturation: 5.0,
             exhaustion: 0.0,
+            absorption: 0.0,
             inventory: Inventory::new(),
             offhand: None,
             ender_storage: None,
@@ -189,6 +192,33 @@ impl SurvivalState {
         }
     }
 
+    /// Pontos de absorção ainda utilizáveis; efeito removido não deixa escudo.
+    pub fn absorption(&self) -> f32 {
+        if self.effects.has(EffectKind::Absorption) { self.absorption } else { 0.0 }
+    }
+
+    pub(crate) fn restore_absorption(&mut self, amount: f32) -> bool {
+        let Some(level) = self.effects.amplifier(EffectKind::Absorption) else { return false; };
+        let max = 4.0 * (f32::from(level) + 1.0);
+        if !(0.0..=max).contains(&amount) { return false; }
+        self.absorption = amount;
+        true
+    }
+
+    pub fn clear_effects(&mut self) {
+        self.effects.clear();
+        self.absorption = 0.0;
+    }
+
+    fn grant_golden_apple_absorption(&mut self) {
+        // Reaplicações repõem os quatro pontos, não somam quatro a cada maçã.
+        let before = self.absorption();
+        self.effects.apply(EffectKind::Absorption, 0, 120.0);
+        if self.effects.has(EffectKind::Absorption) {
+            self.absorption = before.max(4.0);
+        }
+    }
+
     /// Avança vida/fome por `dt` segundos. Criativo não drena nem morre.
     pub fn tick(&mut self, dt: f32) {
         if !dt.is_finite() || dt <= 0.0 || self.is_dead() {
@@ -199,6 +229,10 @@ impl SurvivalState {
         // não derruba abaixo de 1 de vida (clássico).
         let hunger_level = self.effects.amplifier(EffectKind::Hunger);
         for (kind, pulses) in self.effects.tick(dt) {
+            if kind == EffectKind::Absorption && self.absorption <= 0.0 {
+                // Java retira o efeito no primeiro tick após consumir o escudo.
+                self.effects.remove(EffectKind::Absorption);
+            }
             if self.mode.is_creative() {
                 continue;
             }
@@ -208,7 +242,8 @@ impl SurvivalState {
                 }
                 EffectKind::Poison => {
                     if self.health > 1.0 {
-                        self.health = (self.health - pulses as f32).max(1.0);
+                        self.damage(pulses as f32);
+                        self.health = self.health.max(1.0);
                     }
                 }
                 EffectKind::Hunger => {
@@ -218,11 +253,12 @@ impl SurvivalState {
                 }
                 EffectKind::Wither => {
                     // Murcha mata, diferente do veneno (clássico).
-                    self.health -= pulses as f32;
+                    self.damage(pulses as f32);
                 }
                 _ => {}
             }
         }
+        if !self.effects.has(EffectKind::Absorption) { self.absorption = 0.0; }
         if self.mode.is_creative() || self.is_dead() {
             return;
         }
@@ -255,7 +291,8 @@ impl SurvivalState {
             self.starve_timer += dt;
             if self.starve_timer >= 4.0 {
                 self.starve_timer = 0.0;
-                self.health = (self.health - 1.0).max(1.0);
+                self.damage(1.0);
+                self.health = self.health.max(1.0);
             }
         } else {
             self.starve_timer = 0.0;
@@ -267,7 +304,9 @@ impl SurvivalState {
         if self.mode.is_creative() || amount <= 0.0 || self.is_dead() {
             return false;
         }
-        self.health -= amount;
+        let absorbed = self.absorption().min(amount);
+        if absorbed > 0.0 { self.absorption -= absorbed; }
+        self.health -= amount - absorbed;
         self.is_dead()
     }
 
@@ -506,10 +545,14 @@ impl SurvivalState {
         }
         self.hunger = (self.hunger + food.hunger as f32).min(MAX_HUNGER);
         self.saturation = (self.saturation + food.saturation).min(self.hunger);
-        // Maçã dourada: regeneração curta (clássico; absorção fica
-        // para uma etapa futura, sem coração extra por enquanto).
+        // Java 1.21.1: regeneração II por 100 ticks, absorção I por 2400.
         if stack.item == crate::item::ITEM_GOLDEN_APPLE {
-            self.effects.apply(EffectKind::Regeneration, 1, 5.0);
+            let regen = EffectKind::Regeneration;
+            if self.effects.get(regen).is_none_or(|e| e.amplifier < 1 || (e.amplifier == 1 && e.remaining < 5.0)) {
+                // Duração inicial 100 é divisível pelo período de 25; pulso no tick 1.
+                self.effects.restore(regen, 1, 5.0, 1.2);
+            }
+            self.grant_golden_apple_absorption();
         }
         if stack.item == crate::item::ITEM_SPIDER_EYE {
             // Java 1.21.1: 100 ticks de veneno I, chance 100%.
@@ -597,7 +640,7 @@ impl SurvivalState {
         self.regen_timer = 0.0;
         self.starve_timer = 0.0;
         self.suffocation_cooldown = 0.0;
-        self.effects.clear();
+        self.clear_effects();
         drops
     }
 }

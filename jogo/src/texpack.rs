@@ -2196,6 +2196,8 @@ pub struct HudSprites {
     pub heart_container: Option<Image>,
     pub heart_full: Option<Image>,
     pub heart_half: Option<Image>,
+    pub heart_absorbing_full: Option<Image>,
+    pub heart_absorbing_half: Option<Image>,
     pub food_container: Option<Image>,
     pub food_full: Option<Image>,
     pub food_half: Option<Image>,
@@ -2210,10 +2212,12 @@ pub struct HudSprites {
 
 impl HudSprites {
     fn loaded_names(&self) -> Vec<&'static str> {
-        let all: [(&str, &Option<Image>); 13] = [
+        let all: [(&str, &Option<Image>); 15] = [
             ("coracao-fundo", &self.heart_container),
             ("coracao-cheio", &self.heart_full),
             ("coracao-metade", &self.heart_half),
+            ("coracao-absorção-cheio", &self.heart_absorbing_full),
+            ("coracao-absorção-metade", &self.heart_absorbing_half),
             ("fome-fundo", &self.food_container),
             ("fome-cheia", &self.food_full),
             ("fome-metade", &self.food_half),
@@ -2591,6 +2595,8 @@ fn load_hud_sprites(source: &Source, warnings: &mut Vec<String>) -> HudSprites {
         heart_container: sprite("gui/sprites/hud/heart/container", warnings),
         heart_full: sprite("gui/sprites/hud/heart/full", warnings),
         heart_half: sprite("gui/sprites/hud/heart/half", warnings),
+        heart_absorbing_full: sprite("gui/sprites/hud/heart/absorbing_full", warnings),
+        heart_absorbing_half: sprite("gui/sprites/hud/heart/absorbing_half", warnings),
         food_container: sprite("gui/sprites/hud/food_empty", warnings),
         food_full: sprite("gui/sprites/hud/food_full", warnings),
         food_half: sprite("gui/sprites/hud/food_half", warnings),

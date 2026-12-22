@@ -57,10 +57,12 @@ pub enum EffectKind {
     Levitation,
     /// Efeito de comida contaminada: exaustão por tick.
     Hunger,
+    /// Corações dourados adicionais, consumidos depois das reduções de dano.
+    Absorption,
 }
 
 impl EffectKind {
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::Healing,
         Self::Harming,
         Self::Regeneration,
@@ -79,6 +81,7 @@ impl EffectKind {
         Self::Resistance,
         Self::Levitation,
         Self::Hunger,
+        Self::Absorption,
     ];
 
     pub fn id(self) -> u8 {
@@ -108,6 +111,7 @@ impl EffectKind {
             Self::Resistance => "resistencia",
             Self::Levitation => "levitação",
             Self::Hunger => "fome",
+            Self::Absorption => "absorção",
         }
     }
 
@@ -131,6 +135,7 @@ impl EffectKind {
             Self::Resistance => [0.62, 0.70, 0.78],
             Self::Levitation => [0.72, 0.90, 0.82],
             Self::Hunger => [0.35, 0.46, 0.17],
+            Self::Absorption => [0.91, 0.70, 0.18],
         }
     }
 
@@ -251,8 +256,8 @@ impl EffectSet {
         }
         for slot in self.slots.iter_mut() {
             let Some(effect) = slot else { continue };
-            if effect.kind == EffectKind::Hunger {
-                // Fome tem pulso a cada tick (independente do nível).
+            if matches!(effect.kind, EffectKind::Hunger | EffectKind::Absorption) {
+                // Fome e absorção têm atualização por tick (independente do nível).
                 // Guarda duração em ticks inteiros e fração sub-tick,
                 // sem os erros cumulativos da subtração de segundos.
                 let remaining_ticks = (f64::from(effect.remaining) * 20.0 - 1e-4)
@@ -293,6 +298,12 @@ impl EffectSet {
             }
         }
         pulses
+    }
+
+    pub fn remove(&mut self, kind: EffectKind) {
+        if let Some(slot) = self.slots.iter_mut().find(|s| s.is_some_and(|e| e.kind == kind)) {
+            *slot = None;
+        }
     }
 
     pub fn clear(&mut self) {
@@ -432,7 +443,7 @@ impl PotionSpec {
     pub fn is_valid(self) -> bool {
         match self.kind {
             PotionKind::Water | PotionKind::Awkward => self.variant == PotionVariant::Base,
-            PotionKind::Effect(EffectKind::Hunger) => false,
+            PotionKind::Effect(EffectKind::Hunger | EffectKind::Absorption) => false,
             PotionKind::Effect(EffectKind::Healing | EffectKind::Harming) => {
                 self.variant != PotionVariant::Extended
             }
@@ -519,7 +530,7 @@ impl PotionSpec {
             // o braço só existe para o match fechar.
             (EffectKind::Wither | EffectKind::Haste | EffectKind::Resistance, _) => (0, 30.0),
             (EffectKind::Levitation, _) => (0, 10.0), // não é produzido na bancada
-            (EffectKind::Hunger, _) => return None,
+            (EffectKind::Hunger | EffectKind::Absorption, _) => return None,
         };
         Some((kind, amplifier, duration * splash_factor))
     }

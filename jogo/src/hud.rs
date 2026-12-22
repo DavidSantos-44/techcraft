@@ -2615,7 +2615,7 @@ struct HudSlotCache {
 
 #[derive(Default)]
 struct HudStatusCache {
-    key: Option<(f32, f32, f32, f32, u32, bool)>,
+    key: Option<(f32, f32, f32, f32, u32, bool, f32)>,
     vertices: Vec<HudVertex>,
 }
 
@@ -2625,11 +2625,11 @@ impl SurvivalHudCache {
         &mut self, aspect: f32, selected: usize, hotbar: [SlotView; 9],
         health: f32, hunger: f32, break_progress: Option<f32>, creative: bool,
         xp_fraction: f32, xp_level: u32, time_secs: f32, hunger_effect: bool,
-        split_backdrop: Option<&mut bool>,
+        absorption: f32, split_backdrop: Option<&mut bool>,
     ) -> Vec<HudVertex> {
         build_survival_hud_inner(aspect, selected, hotbar, health, hunger,
             break_progress, creative, xp_fraction, xp_level, time_secs,
-            hunger_effect, split_backdrop, Some(self))
+            hunger_effect, absorption, split_backdrop, Some(self))
     }
 }
 
@@ -2668,7 +2668,7 @@ pub(crate) fn build_survival_hud_layered(
 ) -> Vec<HudVertex> {
     build_survival_hud_inner(aspect, selected, hotbar, health, hunger,
         break_progress, creative, xp_fraction, xp_level, time_secs,
-        hunger_effect, split_backdrop, None)
+        hunger_effect, 0.0, split_backdrop, None)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2684,6 +2684,7 @@ fn build_survival_hud_inner(
     xp_level: u32,
     time_secs: f32,
     hunger_effect: bool,
+    absorption: f32,
     split_backdrop: Option<&mut bool>,
     mut cache: Option<&mut SurvivalHudCache>,
 ) -> Vec<HudVertex> {
@@ -2728,17 +2729,17 @@ fn build_survival_hud_inner(
 
     if !creative {
         if let Some(cache) = cache.as_deref_mut() {
-            let key = (aspect, health, hunger, xp_fraction, xp_level, hunger_effect);
+            let key = (aspect, health, hunger, xp_fraction, xp_level, hunger_effect, absorption);
             if cache.status.key != Some(key) {
                 cache.status.vertices.clear();
                 push_survival_status(&mut cache.status.vertices, aspect, health, hunger,
-                    xp_fraction, xp_level, hunger_effect, x_start, y_bottom, slot_h, total_w);
+                    xp_fraction, xp_level, hunger_effect, absorption, x_start, y_bottom, slot_h, total_w);
                 cache.status.key = Some(key);
             }
             v.extend_from_slice(&cache.status.vertices);
         } else {
             push_survival_status(&mut v, aspect, health, hunger, xp_fraction,
-                xp_level, hunger_effect, x_start, y_bottom, slot_h, total_w);
+                xp_level, hunger_effect, absorption, x_start, y_bottom, slot_h, total_w);
         }
     }
 
@@ -2761,7 +2762,7 @@ fn build_survival_hud_inner(
 #[allow(clippy::too_many_arguments)]
 fn push_survival_status(
     v: &mut Vec<HudVertex>, aspect: f32, health: f32, hunger: f32,
-    xp_fraction: f32, xp_level: u32, hunger_effect: bool,
+    xp_fraction: f32, xp_level: u32, hunger_effect: bool, absorption: f32,
     x_start: f32, y_bottom: f32, slot_h: f32, total_w: f32,
 ) {
     // Corações à esquerda, fome à direita, sobre a hotbar e acima
@@ -2790,6 +2791,10 @@ fn push_survival_status(
         let food_rect = (fx, y, fx + icon_w, y + icon_h);
         push_food_status_icon(v, food_rect, hunger_fill, hunger_effect, sprites);
     }
+
+    // Os corações de absorção têm uma segunda fileira à esquerda;
+    // as bolhas e a fome permanecem no lado direito.
+    push_absorption_hearts(v, aspect, absorption, sprites);
 
     // Barra de XP logo acima da hotbar, com o nível no centro.
     // Com pacote externo, fundo + progresso são os sprites
@@ -2828,6 +2833,53 @@ fn push_survival_status(
             color,
         );
     }
+}
+
+fn push_absorption_hearts(
+    v: &mut Vec<HudVertex>, aspect: f32, amount: f32,
+    sprites: Option<&crate::texpack::HudSprites>,
+) {
+    if !amount.is_finite() || amount <= 0.0 { return; }
+    let (x_start, _, _, slot_h, _) = hotbar_geometry(aspect);
+    let (icon_w, icon_h, step, y) = status_row_geometry(aspect);
+    let points = amount.ceil().min(20.0); // maçã normal: quatro pontos; encantada futura: 16.
+    let y = y + slot_h * (10.0 / 20.0);
+    for i in 0..(points / 2.0).ceil() as usize {
+        let fill = ((points - i as f32 * 2.0) / 2.0).clamp(0.0, 1.0);
+        let x = x_start + i as f32 * step;
+        let rect = (x, y, x + icon_w, y + icon_h);
+        let drawn = sprites.is_some_and(|s| {
+            let (Some(bg), Some(full), Some(half)) = (&s.heart_container, &s.heart_absorbing_full, &s.heart_absorbing_half) else { return false; };
+            push_pack_status_icon(v, rect, Some(bg), Some(full), Some(half), fill)
+        });
+        if !drawn { push_status_icon(v, &HEART, rect, fill, [1.0, 0.74, 0.10, 1.0]); }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn absorcao_hud_usa_sprites_locais_e_some_quando_zero() {
+    use crate::texpack::{HudSprites,Image};
+    let pixel = |r,g,b|Some(Image {width:1,height:1,rgba:vec![r,g,b,255]});
+    let sprites=HudSprites {
+        heart_container:pixel(30,20,10),heart_absorbing_full:pixel(240,180,10),
+        heart_absorbing_half:pixel(200,140,20),..Default::default()
+    };
+    let mut v=Vec::new();
+    let aspect=16./9.;
+    push_absorption_hearts(&mut v,aspect,0.,Some(&sprites));
+    assert!(v.is_empty());
+    push_absorption_hearts(&mut v,aspect,2.2,Some(&sprites)); // três pontos no HUD
+    assert_eq!(v.len(),24);
+    let (_, _, _, y)=status_row_geometry(aspect);
+    assert!(v.iter().all(|p|p.position[1]>y));
+    let rgb=|p:&HudVertex|p.color[..3].iter().map(|c|(c*255.).round() as u8).collect::<Vec<_>>();
+    assert_eq!(rgb(&v[6]),[240,180,10]);
+    assert_eq!(rgb(&v[18]),[200,140,20]);
+    v.clear();
+    push_absorption_hearts(&mut v,aspect,4.,None);
+    assert!(!v.is_empty() && v.iter().all(|p|p.position[1]>y));
+    println!("ABSORPTION_HUD_OK golden_hearts=2 half=1 zero=0 local=1 fallback=1");
 }
 
 /// HUD de survival sem relógio (brilhos em fase estática). Para
@@ -6858,7 +6910,7 @@ mod survival_hud_cache_bench {
         let mut split=false;
         let v= match cache {
             Some(cache)=>cache.build(f.aspect,f.selected,f.slots,f.health,f.hunger,f.progress,
-                f.creative,f.fraction,f.level,f.time,f.hunger_effect,Some(&mut split)),
+                f.creative,f.fraction,f.level,f.time,f.hunger_effect,0.0,Some(&mut split)),
             None=>build_survival_hud_layered(f.aspect,f.selected,f.slots,f.health,f.hunger,f.progress,
                 f.creative,f.fraction,f.level,f.time,f.hunger_effect,Some(&mut split)),
         };

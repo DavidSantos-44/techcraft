@@ -2156,3 +2156,21 @@ fn fome_hud_le_tres_sprites_do_jar_local() {
     std::fs::remove_dir_all(dir).unwrap();
     println!("HUNGER_HUD_LOCAL_OK sprites=3 healthy_preserved=1");
 }
+
+#[test]
+fn absorcao_hud_le_os_dois_sprites_do_cliente_java() {
+    let dir=temp_dir("hud-absorcao-local");
+    let jar=dir.join("absorcao.jar");
+    std::fs::write(&jar,encode_zip(&[
+        ("assets/minecraft/textures/gui/sprites/hud/heart/absorbing_full.png",0,solid_png(9,9,[240,180,10,255])),
+        ("assets/minecraft/textures/gui/sprites/hud/heart/absorbing_half.png",0,solid_png(9,9,[200,140,20,255])),
+        ("assets/minecraft/textures/gui/sprites/hud/heart/full.png",0,solid_png(9,9,[220,30,40,255])),
+    ])).unwrap();
+    let pack=load_from_path(&jar).unwrap();
+    let hud=pack.hud();
+    assert_eq!(hud.heart_absorbing_full.as_ref().unwrap().pixel(0,0),[240,180,10,255]);
+    assert_eq!(hud.heart_absorbing_half.as_ref().unwrap().pixel(0,0),[200,140,20,255]);
+    assert_eq!(hud.heart_full.as_ref().unwrap().pixel(0,0),[220,30,40,255]);
+    std::fs::remove_dir_all(dir).unwrap();
+    println!("ABSORPTION_HUD_LOCAL_OK sprites=2 healthy_preserved=1");
+}
