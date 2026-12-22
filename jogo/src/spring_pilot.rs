@@ -511,3 +511,7 @@ mod pilot_matrix {
         println!("SPRING_MATRIX_OK seeds={} admitted={admitted} rejected={rejected}",seeds.len());
     }
 }
+
+#[cfg(test)]
+#[path = "spring_provider_fixture.rs"]
+mod spring_provider_fixture;

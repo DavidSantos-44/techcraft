@@ -1,0 +1,46 @@
+name: "TechCraft: provider regional multi-tile isolado"
+on:
+  push:
+    branches: ['dot/nascentes-provider-fixture']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+jobs:
+  provider:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Pendência deduplicada, veto transitório e lease antigo
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --release --features experimental-natural-springs --lib provider_pendente_dedup_falha_transitoria_e_resultado_velho -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^SPRING_PROVIDER_LEASE_OK dedup=1 busy=1 stale=4 retry=2 no_publication=1$')) {throw 'Provider publicou pendência/lease inválido'}
+      - name: Matriz multi-tile de dez seeds, ordem inversa e controle editado
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --release --features experimental-natural-springs --lib provider_multi_tile_matriz_inversa_sem_publicacao_parcial -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or @($out | Where-Object { $_ -cmatch '^SPRING_PROVIDER_CASE ' }).Count -ne 10 -or -not ($out -cmatch '^SPRING_PROVIDER_MATRIX_OK seeds=10 ready=[0-9]+ veto=[0-9]+ pairs_two_plans=[1-9][0-9]* pairs_both_ready=[0-9]+ checks_forward=[0-9]+ cap=169 terminal_chunks=50 jobs=1 control_unchanged=10$')) {throw 'Matriz não provou os pares reais'}
+      - name: Perfil padrão não inclui provider
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          cargo +stable check --locked --lib
+          if ($LASTEXITCODE -ne 0) {throw 'Compilação padrão falhou'}
