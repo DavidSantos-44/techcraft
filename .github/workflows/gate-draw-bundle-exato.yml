@@ -1,0 +1,70 @@
+name: "TechCraft: mundo RenderBundle exato"
+on:
+  push:
+    branches: ['dot/qa-draw-bundle-exato']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TECHCRAFT_PERF_DRAW_BUNDLE: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Chave exata, malha parcial e 13 rodapés
+        run: |
+          $features='render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-world-draw-bundle'
+          $out=@(cargo +stable test --locked --features $features --lib --test dot_integracao_estado_puffer_moldura -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          $out=@($out | ForEach-Object { $_ -creplace '^test [^ ]+ \.\.\. ', '' })
+          foreach($marker in @('DRAW_BUNDLE_KEY_OK repeats=3 moved=1 mvp=1 rc_identity=1 version=1 no_visibility=1 invalidate=1','MESH_APP_PARTIAL_OK late=1 failed=1 full_retry=1 recreate=1 residence=1 dimensions=2 exact=1','GENERAL_THIRTEEN_FOOTERS_OK painting=63 restock=62 observer=59 inner_bytes=1 reopens=2 removal=1')){
+            if($status -ne 0 -or $out -cnotcontains $marker){throw "Faltou $marker"}
+          }
+      - name: Produto padrão sem bundle
+        run: cargo +stable check --locked --features render,audio --bin jogo-voxel-david
+  gpu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      WGPU_BACKEND: vulkan
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update -qq && sudo apt-get install -y mesa-vulkan-drivers libvulkan1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+      - name: Ordem de translucência, entidades/céu e pixels
+        working-directory: jogo
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo +stable test --locked --release --features render,audio,qa-world-draw-bundle --lib draw_bundle_pixels_direct_order_rebind -- --ignored --nocapture --test-threads=1 | tee /tmp/world-bundle-pixels.txt
+          sed -E 's/^test [^ ]+ \.\.\. //' /tmp/world-bundle-pixels.txt | grep -Fx 'DRAW_BUNDLE_GPU_OK pairs=2 order_observable=1 entity_rebind=1 sky=1 counters=1 pixels_equal=1'
+      - name: CPU de listas, encoder e submit release
+        working-directory: jogo
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo +stable test --locked --release --features render,audio,qa-world-draw-bundle --lib draw_bundle_cpu_encoding_ab -- --ignored --nocapture --test-threads=1 | tee /tmp/world-bundle-cpu.txt
+          for label in still moving mixed; do grep -E "DRAW_BUNDLE_CPU label=$label samples=240 opaque=400 transparent=100 " /tmp/world-bundle-cpu.txt; done
+      - name: Compilar Gfx com publicação parcial e bundle
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,experimental-mesh-sections-app,qa-world-draw-bundle --bin jogo-voxel-david

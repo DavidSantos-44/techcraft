@@ -129,6 +129,8 @@ impl Gfx {
             return false;
         }
         self.chunk_version=self.chunk_version.wrapping_add(1);
+        #[cfg(feature="qa-world-draw-bundle")]
+        self.invalidate_draw_bundle();
         self.shadow_cache.invalidate();
         true
     }

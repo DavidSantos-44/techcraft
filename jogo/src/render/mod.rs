@@ -20,6 +20,8 @@
 mod city_banner;
 mod phantom_qa;
 mod phantom_draw;
+#[cfg(feature="qa-world-draw-bundle")]
+mod draw_bundle;
 #[cfg(feature = "experimental-mesh-sections-app")]
 mod mesh_partial;
 #[cfg(feature = "experimental-mesh-sections-app")]
@@ -721,6 +723,8 @@ struct Gfx {
     /// Sobe a cada upload/remoção/limpeza de chunk: invalida o cache
     /// de occlusion e o shadow map (casters/conectividade mudaram).
     chunk_version: u64,
+    #[cfg(feature="qa-world-draw-bundle")]
+    draw_bundle_cache:Option<Box<draw_bundle::State>>,
     /// Cache do shadow map (ver perf::ShadowCache).
     shadow_cache: ShadowCache,
     hud_buffer: wgpu::Buffer,
@@ -1570,6 +1574,8 @@ impl Gfx {
             #[cfg(feature = "experimental-mesh-sections-app")]
             mesh_device_lost,
             chunk_version: 0,
+            #[cfg(feature="qa-world-draw-bundle")]
+            draw_bundle_cache:draw_bundle::enabled().then(||Box::new(draw_bundle::State::default())),
             shadow_cache: ShadowCache::default(),
             hud_buffer,
             hud_backdrop: None,
@@ -1671,6 +1677,8 @@ impl Gfx {
     /// nova (Leve = desligado, mantém uma textura mínima para o bind
     /// group continuar válido) e recria os samplers validados.
     fn apply_graphics_settings(&mut self, settings: GraphicsSettings) {
+        #[cfg(feature="qa-world-draw-bundle")]
+        self.invalidate_draw_bundle();
         // Preset novo: shadow map (resolução/distância) pode ter
         // mudado; força redesenho no próximo frame.
         self.shadow_cache.invalidate();
@@ -1756,6 +1764,8 @@ impl Gfx {
         if width == 0 || height == 0 {
             return;
         }
+        #[cfg(feature="qa-world-draw-bundle")]
+        self.invalidate_draw_bundle();
         self.config.width = width;
         self.config.height = height;
         self.surface.configure(&self.device, &self.config);
@@ -1812,6 +1822,8 @@ impl Gfx {
             sections, connectivity
         });
         self.chunk_version = self.chunk_version.wrapping_add(1);
+        #[cfg(feature="qa-world-draw-bundle")]
+        self.invalidate_draw_bundle();
         self.shadow_cache.invalidate();
     }
 
@@ -1830,8 +1842,15 @@ impl Gfx {
     fn remove_chunk(&mut self, pos: ChunkPos) {
         if self.chunks.remove(&pos).is_some() {
             self.chunk_version = self.chunk_version.wrapping_add(1);
+            #[cfg(feature="qa-world-draw-bundle")]
+            self.invalidate_draw_bundle();
             self.shadow_cache.invalidate();
         }
+    }
+
+    #[cfg(feature="qa-world-draw-bundle")]
+    fn invalidate_draw_bundle(&mut self){
+        if let Some(cache)=&mut self.draw_bundle_cache{cache.invalidate();}
     }
 
     fn clear_chunks(&mut self) {
@@ -1850,6 +1869,7 @@ impl Gfx {
         shadow_enabled: bool,
         shadow_redraw: bool,
         visible: Option<&HashSet<SectionPos>>,
+        #[cfg(feature="qa-world-draw-bundle")] visible_token:Option<&std::rc::Rc<HashSet<SectionPos>>>,
         sky_color: [f32; 3],
         camera: Vec3,
         hud: &[HudVertex],
@@ -1938,10 +1958,14 @@ impl Gfx {
         let frame = match self.surface.get_current_texture() {
             Ok(f) => f,
             Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
+                #[cfg(feature="qa-world-draw-bundle")]
+                self.invalidate_draw_bundle();
                 self.surface.configure(&self.device, &self.config);
                 return stats;
             }
             Err(e) => {
+                #[cfg(feature="qa-world-draw-bundle")]
+                self.invalidate_draw_bundle();
                 crate::diag::warn(&format!("erro de surface ao pegar o frame: {e}"));
                 return stats;
             }
@@ -2041,24 +2065,66 @@ impl Gfx {
             // overdraw cheio de fragmento com PCF/textura. Perto
             // primeiro, o depth test descarta o escondido cedo.
             pass.set_pipeline(&self.pipeline);
-            let sections = self.chunks.iter().flat_map(|(&pos, buffers)| {
-                buffers.sections.iter().enumerate().map(move |(section, sec)| {
-                    (pos, section, sec.quads, sec.opaque.as_ref(), sec.transparent.as_ref())
+            #[cfg(feature="qa-world-draw-bundle")]
+            let decision={
+                let version=self.chunk_version;
+                self.draw_bundle_cache.as_mut().map_or(draw_bundle::Decision::Direct,|cache|{
+                    let exact=match (visible,visible_token){
+                        (None,None)=>true,(Some(set),Some(rc))=>std::ptr::eq(set,&**rc),_=>false,
+                    };
+                    if !exact{cache.invalidate();draw_bundle::Decision::Direct}
+                    else{cache.observe(draw_bundle::Key::new(uniforms.mvp,camera,version,visible_token))}
                 })
-            });
-            let (mut opaque, mut transparent) = collect_world_draw_lists(sections, camera,
-                |sp, bounds| visible.is_none_or(|set| set.contains(&sp)) && frustum.intersects_aabb(bounds));
-            opaque.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-            let mut drawn_chunks: HashSet<ChunkPos> = HashSet::new();
-            for (_, pos, (vb, ib, count)) in opaque {
-                pass.set_vertex_buffer(0, vb.slice(..));
-                pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..*count, 0, 0..1);
-                stats.sections_drawn += 1;
-                stats.quads_drawn += (*count / 6) as usize;
-                drawn_chunks.insert(pos);
+            };
+            let collect=||{
+                let sections=self.chunks.iter().flat_map(|(&pos,buffers)|{
+                    buffers.sections.iter().enumerate().map(move |(section,sec)|{
+                        (pos,section,sec.quads,sec.opaque.as_ref(),sec.transparent.as_ref())
+                    })
+                });
+                collect_world_draw_lists(sections,camera,
+                    |sp,bounds|visible.is_none_or(|set|set.contains(&sp))&&frustum.intersects_aabb(bounds))
+            };
+            #[cfg(feature="qa-world-draw-bundle")]
+            let (mut opaque,mut transparent)=if decision==draw_bundle::Decision::Hit{(Vec::new(),Vec::new())}else{collect()};
+            #[cfg(not(feature="qa-world-draw-bundle"))]
+            let (mut opaque,mut transparent)=collect();
+            opaque.sort_by(|a,b|a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+            #[cfg(feature="qa-world-draw-bundle")]
+            if decision==draw_bundle::Decision::Build{
+                let cache=self.draw_bundle_cache.as_mut().expect("build exige cache");
+                if opaque.len()+transparent.len()>=32{
+                    transparent.sort_by(|a,b|b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+                    cache.install(draw_bundle::build(&self.device,self.config.format,&self.pipeline,
+                        &self.transparent_pipeline,&self.bind_group,&opaque,&transparent));
+                }else{cache.avoid_small();}
             }
-            stats.chunks_drawn = drawn_chunks.len();
+            #[cfg(feature="qa-world-draw-bundle")]
+            let cached=self.draw_bundle_cache.as_ref().and_then(|cache|cache.bundles());
+            #[cfg(feature="qa-world-draw-bundle")]
+            let uses_bundle=cached.is_some();
+            #[cfg(not(feature="qa-world-draw-bundle"))]
+            let uses_bundle=false;
+            if uses_bundle{
+                #[cfg(feature="qa-world-draw-bundle")]
+                if let Some(pair)=cached{
+                    draw_bundle::execute_opaque(&mut pass,pair,&self.pipeline,&self.bind_group);
+                    stats.sections_drawn+=pair.sections;
+                    stats.quads_drawn+=pair.opaque_quads;
+                    stats.chunks_drawn=pair.chunks;
+                }
+            }else{
+                let mut drawn_chunks: HashSet<ChunkPos> = HashSet::new();
+                for (_, pos, (vb, ib, count)) in opaque {
+                    pass.set_vertex_buffer(0, vb.slice(..));
+                    pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..*count, 0, 0..1);
+                    stats.sections_drawn += 1;
+                    stats.quads_drawn += (*count / 6) as usize;
+                    drawn_chunks.insert(pos);
+                }
+                stats.chunks_drawn=drawn_chunks.len();
+            }
 
             // 1b) Itens dropados: cubinhos com o mesmo pipeline do mundo.
             if entity_count > 0 {
@@ -2079,13 +2145,21 @@ impl Gfx {
 
             // 2) Translúcidos por seção, do mais longe para o mais perto
             //    (ordenação por seção; dentro dela ainda não ordena).
-            transparent.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
-            pass.set_pipeline(&self.transparent_pipeline);
-            for (_, (vb, ib, count)) in transparent {
-                pass.set_vertex_buffer(0, vb.slice(..));
-                pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..*count, 0, 0..1);
-                stats.quads_drawn += (*count / 6) as usize;
+            if uses_bundle{
+                #[cfg(feature="qa-world-draw-bundle")]
+                if let Some(pair)=cached{
+                    draw_bundle::execute_transparent(&mut pass,pair);
+                    stats.quads_drawn+=pair.transparent_quads;
+                }
+            }else{
+                transparent.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+                pass.set_pipeline(&self.transparent_pipeline);
+                for (_, (vb, ib, count)) in transparent {
+                    pass.set_vertex_buffer(0, vb.slice(..));
+                    pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..*count, 0, 0..1);
+                    stats.quads_drawn += (*count / 6) as usize;
+                }
             }
 
         }
@@ -13987,6 +14061,7 @@ impl ApplicationHandler for App {
                             shadow_enabled,
                             shadow_redraw,
                             visible.as_ref().map(|rc| &**rc),
+                            #[cfg(feature="qa-world-draw-bundle")] visible.as_ref(),
                             sky,
                             eye,
                             &hud,
