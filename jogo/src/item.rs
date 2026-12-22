@@ -102,6 +102,7 @@ pub const ITEM_HONEY_BOTTLE:ItemId=ItemId(723);
 pub const ITEM_BEE_NEST:ItemId=ItemId(724);
 pub const ITEM_BEEHIVE:ItemId=ItemId(725);
 pub const ITEM_HONEYCOMB_BLOCK:ItemId=ItemId(726);
+pub const ITEM_CHAIN:ItemId=ItemId(742);
 pub const ITEM_ITEM_FRAME: ItemId = ItemId(684);
 pub const ITEM_LEATHER: ItemId = ItemId(123);
 pub const ITEM_SUGAR: ItemId = ItemId(124);
@@ -727,6 +728,7 @@ impl ItemRegistry {
         add(ItemDef{places:Some(crate::bee::HIVE_FIRST),..material(ITEM_BEE_NEST,"ninho de abelhas",[0.85,0.65,0.36],tex::TILE_BEE_NEST_FRONT)});
         add(ItemDef{places:Some(crate::bee::HivePose{nest:false,facing:0,full:false}.id()),..material(ITEM_BEEHIVE,"colmeia",[0.83,0.58,0.24],tex::TILE_BEEHIVE_FRONT)});
         add(ItemDef{places:Some(crate::block::HONEYCOMB_BLOCK),..material(ITEM_HONEYCOMB_BLOCK,"bloco de favo de mel",[0.93,0.62,0.12],tex::TILE_HONEYCOMB_BLOCK)});
+        add(ItemDef{places:Some(crate::block::CHAIN_Y),..material(ITEM_CHAIN,"corrente de ferro",[0.35,0.37,0.39],tex::TILE_CHAIN_ITEM)});
         add(material(ITEM_ITEM_FRAME, "moldura de item", [0.68,0.48,0.28], tex::TILE_ITEM_FRAME));
         add(material(ITEM_SUGAR, "acucar", [0.96, 0.96, 0.94], tex::TILE_WOOL));
         add(material(ITEM_QUARTZ, "quartzo", [0.94, 0.90, 0.84], tex::TILE_QUARTZ_BLOCK));
@@ -1367,6 +1369,7 @@ impl ItemRegistry {
     /// em si). Vários itens podem colocar o mesmo bloco (variantes de
     /// voltagem); o canônico é o de menor ID, que é o comum.
     pub fn item_for_block(&self, block: BlockId) -> Option<ItemId> {
+        if crate::block::chain_axis(block).is_some(){return Some(ITEM_CHAIN);}
         if let Some(pose)=crate::bee::HivePose::from_id(block){return Some(if pose.nest{ITEM_BEE_NEST}else{ITEM_BEEHIVE});}
         if crate::block::is_ender_chest(block) { return Some(ITEM_ENDER_CHEST); }
         if crate::block::dragon_head_pose(block).is_some() { return Some(ITEM_DRAGON_HEAD); }

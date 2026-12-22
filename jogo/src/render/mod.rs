@@ -5482,6 +5482,8 @@ impl App {
                 } else if block == crate::block::PURPUR_STAIRS {
                     crate::end_city::purpur_stairs(facing, slab_placement(hit.normal.y, hit_frac_y) == 1,
                         crate::end_city::StairShape::Straight).unwrap_or(block)
+                } else if crate::block::chain_axis(block).is_some(){
+                    let Some(pose)=crate::block::chain_from_normal(hit.normal)else{return;};pose
                 } else if block == crate::block::PURPUR_PILLAR_Y {
                     if hit.normal.x != 0 { crate::block::PURPUR_PILLAR_X }
                     else if hit.normal.z != 0 { crate::block::PURPUR_PILLAR_Z }
@@ -5535,6 +5537,9 @@ impl App {
                     return;
                 }
                 let current = self.world.get_block(pos);
+                // Correntes waterlogged exigem coexistência de bloco/fluido;
+                // por ora recusamos sem consumir, jamais substituímos água.
+                if crate::block::chain_axis(placed).is_some()&&(!current.is_air()||!self.world.is_resident(pos)){return;}
                 if current.is_air() || is_fluid(current) {
                     if placed == crate::block::CHORUS_FLOWER
                         && (!current.is_air() || !crate::farming::chorus_flower_supported(&self.world,pos))
@@ -18771,4 +18776,39 @@ fn colmeia_toque_suave_qa_app_quebra_coleta_coloca_e_frame(){
     assert!(app.survival.hive_bundles.get(id).is_none());
     app.use_right(true);assert_eq!(app.world.bees.bees.len(),2);
     println!("HIVE_BUNDLE_APP_OK silk=1 collected=2 creative_frame=1 placed=1 bees=2 honey=4 no_anger=1 duplicate=0 dup_guard=1");
+}
+
+#[cfg(test)]
+#[test]
+fn corrente_qa_app_coloca_seis_faces_quebra_recupera_sem_agua(){
+    use crate::{block::{CHAIN_X,CHAIN_Y,CHAIN_Z,WATER,AIR},item::{ITEM_CHAIN,ITEM_IRON_PICKAXE}};
+    let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(65101);
+    let support=IVec3::new(8,160,8);app.world.set_block_quiet(support,STONE);
+    app.survival.mode=GameMode::Survival;app.screen=ShellScreen::Playing;
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_CHAIN,6));
+    let center=Vec3::new(8.5,160.5,8.5);
+    let aim=|a:&mut App,point:Vec3,n:IVec3|{
+        let dir=Vec3::new(n.x as f32,n.y as f32,n.z as f32);
+        a.player=Player::new(point+dir*3.3-Vec3::new(0.,1.62,0.));
+        let d=point-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2((d.x*d.x+d.z*d.z).sqrt());a.grabbed=true;
+    };
+    let faces=[(IVec3::new(1,0,0),CHAIN_X),(IVec3::new(-1,0,0),CHAIN_X),(IVec3::new(0,1,0),CHAIN_Y),
+        (IVec3::new(0,-1,0),CHAIN_Y),(IVec3::new(0,0,1),CHAIN_Z),(IVec3::new(0,0,-1),CHAIN_Z)];
+    for (n,id) in faces{aim(&mut app,center,n);app.use_right(true);assert_eq!(app.world.get_block(support+n),id,"face {n:?}");}
+    assert!(app.survival.inventory.held().is_none());app.world.set_block(support,AIR);app.pop_unsupported(support);
+    for (n,id) in faces{assert_eq!(app.world.get_block(support+n),id);}
+    let p=support+IVec3::new(1,0,0);let point=Vec3::new(p.x as f32+0.5,p.y as f32+0.5,p.z as f32+0.5);
+    aim(&mut app,point,IVec3::new(1,0,0));app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_IRON_PICKAXE,1));
+    app.mouse_left=true;for _ in 0..80{if app.world.get_block(p).is_air(){break;}app.break_tick(0.05);}
+    app.mouse_left=false;assert!(app.world.get_block(p).is_air());
+    assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_CHAIN).map(|d|d.stack.count as u32).sum::<u32>(),1);
+    // O suporte ao lado de água é atingido, mas não se sobrescreve
+    // o fluido enquanto o motor não tem estado waterlogged.
+    let wet=IVec3::new(12,160,8);app.world.set_block_quiet(wet,STONE);let normal=IVec3::new(1,0,0);
+    app.world.set_block_quiet(wet+normal,WATER);let q=Vec3::new(12.5,160.5,8.5);
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_CHAIN,2));aim(&mut app,q,normal);app.use_right(true);
+    assert_eq!(app.world.get_block(wet+normal),WATER);assert_eq!(app.survival.inventory.held().unwrap().count,2);
+    let bytes=save::world_to_bytes(&app.world);let w=save::game_from_bytes(&bytes).unwrap().world;
+    assert_eq!(w.get_block(p),AIR);assert_eq!(w.get_block(support+IVec3::new(0,1,0)),CHAIN_Y);
+    println!("CHAIN_APP_OK placed=6 recovered=1 support_free=1 water_refusal=1 reopen=1");
 }

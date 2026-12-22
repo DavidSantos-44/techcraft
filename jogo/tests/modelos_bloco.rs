@@ -395,7 +395,7 @@ fn fallback_inteiro_sem_equivalente() {
     // Baú/cama estão no fallback conhecido (entidade no vanilla).
     assert!(known_fallbacks().iter().any(|(id, _)| *id == CHEST));
     // Mapa tem cobertura ampla e determinística.
-    assert_eq!(block_mappings().len(), 161); // Inclui 16 poses energizadas da porta e o defumador.
+    assert_eq!(block_mappings().len(), 164); // Inclui 16 poses energizadas da porta e o defumador.
 }
 
 #[test]
@@ -595,4 +595,35 @@ fn aparelhos_apagados_mesmo_material_por_face_com_e_sem_modelo() {
             assert_eq!(counts,[4,4,4,12]);
         }
     }
+}
+
+#[test]
+fn corrente_modelo_local_eixos_textura_e_atlas(){
+    use jogo_voxel::{block::{CHAIN_X,CHAIN_Y,CHAIN_Z,BlockRegistry},texture as t,texpack::tile_for_texture_path};
+    let mut states=HashMap::new();
+    states.insert("chain".to_string(),json(r#"{"variants":{
+        "axis=y":{"model":"minecraft:block/chain"},
+        "axis=x":{"model":"minecraft:block/chain","x":90,"y":90},
+        "axis=z":{"model":"minecraft:block/chain","x":90}
+    }}"#));
+    let mut models=HashMap::new();
+    // Modelo sintético estreito; não distribui o JSON original.
+    models.insert("block/chain".to_string(),json(r##"{"textures":{"chain":"block/chain"},"elements":[
+        {"from":[6.5,0,6.5],"to":[9.5,16,9.5],"faces":{"north":{"texture":"#chain"},"south":{"texture":"#chain"},"west":{"texture":"#chain"},"east":{"texture":"#chain"},"up":{"texture":"#chain"},"down":{"texture":"#chain"}}}
+    ]}"##));
+    let reg=BlockRegistry::new();let bake=bake_models(&states,&models,reg.len());
+    for (axis,id) in [CHAIN_X,CHAIN_Y,CHAIN_Z].into_iter().enumerate(){
+        let q=bake.quads(id).expect("modelo local da corrente");
+        assert_eq!(q.len(),6);assert!(q.iter().all(|q|q.tile==t::TILE_CHAIN_BLOCK));
+        let (lo,hi)=bbox(q);for i in 0..3{let d=hi[i]-lo[i];assert!((d-if i==axis{1.}else{3./16.}).abs()<0.0001);}
+    }
+    assert_eq!(tile_for_texture_path("block/chain"),Some(t::TILE_CHAIN_BLOCK));
+    assert_eq!(tile_for_texture_path("item/chain"),Some(t::TILE_CHAIN_ITEM));
+    let atlas=t::generate_atlas();assert_eq!(atlas.len(),(t::ATLAS_LAYERS*t::TILE_SIZE*t::TILE_SIZE*4)as usize);
+    for tile in [t::TILE_CHAIN_BLOCK,t::TILE_CHAIN_ITEM]{
+        let offset=tile as usize*(t::TILE_SIZE*t::TILE_SIZE*4)as usize;
+        let bytes=&atlas[offset..offset+(t::TILE_SIZE*t::TILE_SIZE*4)as usize];
+        assert!(bytes.chunks_exact(4).any(|c|c[3]==0));assert!(bytes.chunks_exact(4).any(|c|c[3]==255));
+    }
+    println!("CHAIN_LOCAL_MODEL_OK axes=3 quads_each=6 tiles=2 alpha=1 atlas_append=1");
 }

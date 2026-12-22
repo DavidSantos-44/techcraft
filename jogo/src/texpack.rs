@@ -1654,6 +1654,8 @@ const EXTRA_EXACT_TILES: &[(u16, &str)] = &[
     (tex::TILE_HONEYCOMB,"item/honeycomb"),
     (tex::TILE_HONEY_BOTTLE,"item/honey_bottle"),
     (tex::TILE_HONEYCOMB_BLOCK,"block/honeycomb_block"),
+    (tex::TILE_CHAIN_BLOCK,"block/chain"),
+    (tex::TILE_CHAIN_ITEM,"item/chain"),
     (tex::TILE_DARK_OAK_LOG_TOP, "block/dark_oak_log_top"),
     (tex::TILE_PUMPKIN_SIDE, "block/pumpkin_side"),
     (tex::TILE_PUMPKIN_TOP, "block/pumpkin_top"),
@@ -1902,6 +1904,7 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
     i!("moldura de item", "item/item_frame"),
     i!("favo de mel","item/honeycomb"),
     i!("garrafa de mel","item/honey_bottle"),
+    i!("corrente de ferro","item/chain"),
     i!("foguete de papel", "item/firework_rocket"),
     i!("estrela do vazio", "item/nether_star"),
     ItemIconSpec {

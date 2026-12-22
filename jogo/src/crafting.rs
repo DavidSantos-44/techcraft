@@ -113,6 +113,8 @@ pub fn recipes() -> Vec<Recipe> {
     let ib = Some(ITEM_IRON_BLOCK);
     let n: Option<ItemId> = None;
     vec![
+        // Java: pepita, barra, pepita na mesma coluna da bancada.
+        Recipe::shaped("corrente de ferro",&[&[Some(ITEM_IRON_NUGGET)],&[Some(ITEM_IRON_INGOT)],&[Some(ITEM_IRON_NUGGET)]],crate::item::ITEM_CHAIN,1),
         Recipe::shaped("colmeia", &[&[p,p,p],&[Some(crate::item::ITEM_HONEYCOMB);3],&[p,p,p]],crate::item::ITEM_BEEHIVE,1),
         Recipe::shaped("bloco de favo de mel", &[&[Some(crate::item::ITEM_HONEYCOMB);2],&[Some(crate::item::ITEM_HONEYCOMB);2]],crate::item::ITEM_HONEYCOMB_BLOCK,1),
         Recipe::shaped("moldura de item", &[&[s,s,s], &[s,Some(ITEM_LEATHER),s], &[s,s,s]], crate::item::ITEM_ITEM_FRAME,1),

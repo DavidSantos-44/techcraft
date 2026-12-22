@@ -43,6 +43,9 @@ fn raycast_blocks(world: &World, origin: Vec3, dir: Vec3, max_dist: f32, trapdoo
             if half == 0 { shape.max.y -= 0.5; }
             else { shape.min.y += 0.5; }
             Some(shape)
+        } else if let Some((a,b))=crate::block::chain_bounds(id){
+            let off=Vec3::new(cell.x as f32,cell.y as f32,cell.z as f32);
+            Some(crate::math::Aabb{min:off+Vec3::new(a[0],a[1],a[2]),max:off+Vec3::new(b[0],b[1],b[2])})
         } else if trapdoor {
             crate::block::trapdoor_bounds(id).map(|(a,b)| {
                 let off = Vec3::new(cell.x as f32,cell.y as f32,cell.z as f32);

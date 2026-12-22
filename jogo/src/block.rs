@@ -444,6 +444,23 @@ pub const ENDER_CHEST_LAST: BlockId = BlockId(569);
 pub const DRAGON_HEAD: BlockId = BlockId(570);
 pub const DRAGON_HEAD_LAST: BlockId = BlockId(577);
 pub const HONEYCOMB_BLOCK:BlockId=BlockId(630);
+pub const CHAIN_X:BlockId=BlockId(646);
+pub const CHAIN_Y:BlockId=BlockId(647);
+pub const CHAIN_Z:BlockId=BlockId(648);
+/// Java 1.16.2 all orientations; ChainBlock 1.21.1 X/Y/Z shapes.
+pub fn chain_axis(id:BlockId)->Option<u8>{let n=id.0.checked_sub(CHAIN_X.0)?;(n<3).then_some(n as u8)}
+pub fn chain_block(axis:u8)->BlockId{BlockId(CHAIN_X.0+(axis.min(2)as u16))}
+pub fn chain_bounds(id:BlockId)->Option<([f32;3],[f32;3])>{
+    let axis=chain_axis(id)? as usize;
+    // ChainBlock.field_31054=6.5f, field_31055=9.5f (Yarn 1.21.1 build.3).
+    // https://maven.fabricmc.net/docs/yarn-1.21.1%2Bbuild.3/constant-values.html
+    let mut lo=[6.5/16.;3];let mut hi=[9.5/16.;3];lo[axis]=0.;hi[axis]=1.;Some((lo,hi))
+}
+pub fn chain_from_normal(normal:crate::math::IVec3)->Option<BlockId>{
+    match (normal.x,normal.y,normal.z){
+        (-1|1,0,0)=>Some(CHAIN_X),(0,-1|1,0)=>Some(CHAIN_Y),(0,0,-1|1)=>Some(CHAIN_Z),_=>None
+    }
+}
 pub fn beehive_front_tile(id:BlockId,axis:usize,sign:i32)->Option<u16>{
     let h=crate::bee::HivePose::from_id(id)?;
     let (x,z)=facing_offset(h.facing);
@@ -1227,6 +1244,7 @@ pub fn piston_block(state: u8, facing: u8) -> BlockId {
 /// a caixa unitária. É aqui que porta fina, laje, escada, cama e fio
 /// de redstone ganham corpo sem complicar o chunk (só o ID muda).
 pub fn shape_boxes(id: BlockId) -> Vec<([f32; 3], [f32; 3])> {
+    if let Some(bounds)=chain_bounds(id){return vec![bounds];}
     if repeater_state(id).is_some() || comparator_state(id).is_some() {
         return vec![([0.; 3], [1., 0.125, 1.])];
     }
@@ -1690,6 +1708,7 @@ const fn is_full_cube_reference(id: BlockId) -> bool {
         | 518..=563 // escadas purpur e varas do End
         | 566..=569 // orientações do baú do Ender
         | 570..=577 // cabeça no piso ou na parede
+        | 646..=648 // correntes de ferro, três eixos
         | 330..=361 // repetidor
         | 362..=489 // comparador
         | 214..=227 // grama alta, flor, culturas
@@ -2975,7 +2994,15 @@ impl BlockRegistry {
             add(d);
         }}}
         add(custom("bloco de favo de mel",[0.90,0.58,0.13],tex::TILE_HONEYCOMB_BLOCK,true).hardness(0.6).drop(it::ITEM_HONEYCOMB_BLOCK,1,1));
-        debug_assert_eq!(r.defs.len(),HONEYCOMB_BLOCK.0 as usize+1);
+        // 631..645 reservados ao mel/observador em frentes paralelas.
+        // Na integração, conservar IDs reais e remover estes placeholders.
+        for _ in 631..646{add(custom("reserva isolada", [0.,0.,0.],tex::TILE_STONE,false));}
+        for _ in 0..3{
+            // Dureza/tempo de quebra requer comparação no original.
+            add(custom("corrente de ferro",[0.35,0.37,0.39],tex::TILE_CHAIN_BLOCK,true)
+                .hardness(5.).tool(ToolKind::Pickaxe,1).drop(it::ITEM_CHAIN,1,1));
+        }
+        debug_assert_eq!(r.defs.len(),CHAIN_Z.0 as usize+1);
         r
     }
 

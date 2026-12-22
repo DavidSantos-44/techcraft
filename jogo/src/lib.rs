@@ -116,3 +116,6 @@ pub mod pressure_plate;
 pub mod bee;
 
 pub mod hive_bundle;
+
+// Provas de corrente seca por eixos, sem estado artificial.
+pub mod chain;
