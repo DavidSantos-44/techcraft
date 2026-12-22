@@ -2416,6 +2416,8 @@ fn advancement_screen_local_art_dimensions_and_labels(){
     }
     entries.push(("assets/minecraft/textures/gui/advancements/backgrounds/stone.png",0,solid_png(16,16,[81,61,41,255])));
     entries.push(("assets/minecraft/lang/pt_br.json",0,r#"{"gui.advancements":"Avanços","advancements.empty":"Nada a mostrar","unrelated.key":"Não mapear"}"#.as_bytes().to_vec()));
+    // Um catálogo de avanços local real contém regras além de rótulos.
+    entries.push(("data/minecraft/advancement/story/qa.json",0,br#"{"display":{"title":{"translate":"advancements.qa.title"}},"criteria":{"start":{"trigger":"minecraft:tick"}}}"#.to_vec()));
     std::fs::write(&jar,encode_zip(&entries)).unwrap();
     let pack=load_from_path(&jar).unwrap();
     let art=&pack.hud().advancement_screen;
