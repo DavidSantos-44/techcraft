@@ -106,6 +106,7 @@ pub const ITEM_ITEM_FRAME: ItemId = ItemId(684);
 pub const ITEM_INK_SAC: ItemId = ItemId(685);
 pub const ITEM_GLOW_INK_SAC: ItemId = ItemId(686);
 pub const ITEM_GLOW_ITEM_FRAME: ItemId=ItemId(687);
+pub const ITEM_ARMOR_STAND:ItemId=ItemId(771);
 pub const ITEM_OAK_SIGN:ItemId=ItemId(688);
 pub const ITEM_LEATHER: ItemId = ItemId(123);
 pub const ITEM_SUGAR: ItemId = ItemId(124);
@@ -735,6 +736,7 @@ impl ItemRegistry {
         add(material(ITEM_INK_SAC,"bolsa de tinta",[0.12,0.13,0.19],tex::TILE_INK_SAC));
         add(material(ITEM_GLOW_INK_SAC,"bolsa de tinta brilhante",[0.25,0.87,0.74],tex::TILE_GLOW_INK_SAC));
         add(material(ITEM_GLOW_ITEM_FRAME,"moldura brilhante",[0.76,0.68,0.38],tex::TILE_GLOW_ITEM_FRAME));
+        add(ItemDef{max_stack:16,..material(ITEM_ARMOR_STAND,"suporte de armadura",[0.66,0.48,0.25],tex::TILE_ARMOR_STAND_ITEM)});
         add(ItemDef{max_stack:16,places:Some(crate::block::OAK_SIGN_FIRST),..material(ITEM_OAK_SIGN,"placa de carvalho",[0.68,0.50,0.29],tex::TILE_OAK_SIGN)});
         add(material(ITEM_SUGAR, "acucar", [0.96, 0.96, 0.94], tex::TILE_WOOL));
         add(material(ITEM_QUARTZ, "quartzo", [0.94, 0.90, 0.84], tex::TILE_QUARTZ_BLOCK));

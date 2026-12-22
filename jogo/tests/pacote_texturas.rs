@@ -2355,3 +2355,21 @@ fn abelhas_importam_folhas_e_mel_local(){
     std::fs::remove_dir_all(dir).unwrap();
     println!("BEES_QA_LOCAL_ART_OK sheets=4 icons=2 honey_front=1");
 }
+
+#[test]
+fn suporte_armadura_qa_local_sheet_and_item(){
+    use jogo_voxel::mob_model::EntitySheet;
+    let dir=temp_dir("suporte-armadura-local");let jar=dir.join("armor-stand.jar");
+    std::fs::write(&jar,encode_zip(&[
+        ("assets/minecraft/textures/item/armor_stand.png",0,solid_png(16,16,[133,82,50,255])),
+        ("assets/minecraft/textures/entity/armorstand/wood.png",0,solid_png(64,64,[190,145,81,255])),
+    ])).unwrap();
+    let pack=load_from_path(&jar).unwrap();
+    assert_eq!(pack.item_icon("suporte de armadura").unwrap().pixel(0,0),[133,82,50,255]);
+    assert_eq!(pack.sheet(EntitySheet::ArmorStand).unwrap().pixel(0,0),[190,145,81,255]);
+    assert_eq!(tex::TILE_ARMOR_STAND_ITEM,tex::TILE_BEE_SHEET+4);
+    assert_eq!(EntitySheet::ArmorStand.layer(),tex::TILE_ARMOR_STAND_ITEM+1);
+    assert_eq!(tex::generate_atlas().len(),(tex::ATLAS_LAYERS*tex::TILE_SIZE*tex::TILE_SIZE*4)as usize);
+    std::fs::remove_dir_all(dir).unwrap();
+    println!("ARMOR_STAND_ART_QA_OK item=1 sheet=1 append=1");
+}

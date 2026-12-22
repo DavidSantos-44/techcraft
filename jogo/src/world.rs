@@ -99,6 +99,7 @@ pub struct World {
     falling_archive: Vec<crate::falling_blocks::FallRecord>,
     item_frames: Vec<crate::item_frame::ItemFrame>,
     sign_texts:HashMap<IVec3,crate::sign::SignText>,
+    armor_stands:Vec<crate::armor_stand::Stand>,
     ship_treasures: Vec<crate::ship_treasure::ShipTreasure>,
     // Revisões dos relights externos à fila de fluido. Uma ausência
     // tem None; reinserir nunca reutiliza a revisão do chunk anterior.
@@ -137,6 +138,7 @@ impl World {
             falling_archive: Vec::new(),
             item_frames: Vec::new(),
             sign_texts:HashMap::new(),
+            armor_stands:Vec::new(),
             ship_treasures: Vec::new(),
             external_light_revisions: HashMap::new(),
             next_light_revision: 0,
@@ -230,6 +232,23 @@ impl World {
         }
     }
 
+    pub fn armor_stands(&self)->&[crate::armor_stand::Stand]{&self.armor_stands}
+    pub fn armor_stands_mut(&mut self)->&mut Vec<crate::armor_stand::Stand>{&mut self.armor_stands}
+    pub fn place_armor_stand_qa(&mut self,s:crate::armor_stand::Stand,player:crate::math::Aabb)->bool{
+        let b=s.aabb();if !crate::armor_stand::qa_scope(self)||self.armor_stands.len()>=crate::armor_stand::MAX_STANDS
+            ||!crate::armor_stand::clear_box(self,b)||b.intersects(player)||self.armor_stands.iter().any(|a|a.aabb().intersects(b)){return false;}
+        self.armor_stands.push(s);true
+    }
+    pub fn restore_armor_stands(&mut self,rows:Vec<crate::armor_stand::Stand>,reg:&crate::item::ItemRegistry)->bool{
+        if rows.len()>crate::armor_stand::MAX_STANDS||rows.iter().any(|s|!s.valid(reg)){return false;}
+        self.armor_stands=rows;true
+    }
+    pub fn tick_armor_stands_qa(&mut self,dt:f32){
+        if self.armor_stands.is_empty(){return;}
+        let mut stands=std::mem::take(&mut self.armor_stands);
+        for s in &mut stands{if self.is_resident(s.pos.block_pos()){s.hit_window=s.hit_window.saturating_sub(1);s.tick_fall_qa(self,dt);}}
+        self.armor_stands=stands;
+    }
     pub fn sign_texts(&self)->&HashMap<IVec3,crate::sign::SignText>{&self.sign_texts}
     pub fn valid_sign_records(&self)->bool{
         self.sign_texts.len()<=crate::sign::MAX_SIGNS&&self.sign_texts.iter().all(|(p,t)|

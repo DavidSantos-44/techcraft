@@ -113,6 +113,7 @@ pub fn recipes() -> Vec<Recipe> {
     let ib = Some(ITEM_IRON_BLOCK);
     let n: Option<ItemId> = None;
     let mut result=vec![
+        Recipe::shaped("suporte de armadura",&[&[s,s,s],&[None,s,None],&[s,Some(crate::item::ITEM_STONE_SLAB),s]],crate::item::ITEM_ARMOR_STAND,1),
         Recipe::shapeless("moldura brilhante",vec![crate::item::ITEM_ITEM_FRAME,crate::item::ITEM_GLOW_INK_SAC],crate::item::ITEM_GLOW_ITEM_FRAME,1),
         Recipe::shaped("placa de carvalho",&[&[Some(ITEM_PLANKS);3],&[Some(ITEM_PLANKS);3],&[None,s,None]],crate::item::ITEM_OAK_SIGN,3),
         Recipe::shaped("colmeia", &[&[p,p,p],&[Some(crate::item::ITEM_HONEYCOMB);3],&[p,p,p]],crate::item::ITEM_BEEHIVE,1),

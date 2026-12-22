@@ -72,10 +72,10 @@ pub enum EntitySheet {
     Skeleton,
     Creeper,
     EnderChest,
-    Squid,GlowSquid,SignOak,Bee,BeeNectar,BeeAngry,BeeAngryNectar,
+    Squid,GlowSquid,SignOak,Bee,BeeNectar,BeeAngry,BeeAngryNectar,ArmorStand,
 }
 
-pub const ENTITY_SHEET_COUNT: u32 = 36;
+pub const ENTITY_SHEET_COUNT: u32 = 37;
 
 impl EntitySheet {
     pub const ALL: [EntitySheet; ENTITY_SHEET_COUNT as usize] = [
@@ -107,7 +107,7 @@ impl EntitySheet {
         EntitySheet::Chicken,
         EntitySheet::Skeleton,
         EntitySheet::Creeper,
-        EntitySheet::EnderChest,EntitySheet::Squid,EntitySheet::GlowSquid,EntitySheet::SignOak,EntitySheet::Bee,EntitySheet::BeeNectar,EntitySheet::BeeAngry,EntitySheet::BeeAngryNectar,
+        EntitySheet::EnderChest,EntitySheet::Squid,EntitySheet::GlowSquid,EntitySheet::SignOak,EntitySheet::Bee,EntitySheet::BeeNectar,EntitySheet::BeeAngry,EntitySheet::BeeAngryNectar,EntitySheet::ArmorStand,
     ];
 
     /// Tamanho clássico da folha em px (UV normaliza por ele; pacote
@@ -132,6 +132,7 @@ impl EntitySheet {
         if self==Self::Squid{tex::TILE_SQUID_SHEET}
         else if self==Self::GlowSquid{tex::TILE_GLOW_SQUID_SHEET}
         else if self==Self::SignOak{tex::TILE_OAK_SIGN_SHEET}
+        else if self==Self::ArmorStand{tex::TILE_ARMOR_STAND_SHEET}
         else if let Some(i)=[Self::Bee,Self::BeeNectar,Self::BeeAngry,Self::BeeAngryNectar].iter().position(|&x|x==self){
             tex::TILE_BEE_SHEET+i as u16
         }else if self == Self::EnderChest {
@@ -1826,6 +1827,18 @@ pub fn sign_parts(wall:bool)->Vec<MobPart>{
     }
     parts
 }
+/// Own default armless shape, using locally-installed stand sheet.
+pub fn armor_stand_parts_qa()->Vec<MobPart>{
+    let tex=tex::TILE_PLANKS;let sheet=EntitySheet::ArmorStand;
+    let mut v=vec![
+        MobPart::bx(0.,0.,0.,12.,1.,12.,tex::TILE_SMOOTH_STONE,tex::TILE_SMOOTH_STONE),
+        MobPart::bx(0.,13.,0.,3.,10.,3.,tex,tex).sheet(sheet,[0.,0.],[3.,10.,3.],false,[148,106,60],Feature::None),
+        MobPart::bx(0.,23.,0.,10.,3.,3.,tex,tex).sheet(sheet,[0.,16.],[10.,3.,3.],false,[148,106,60],Feature::None),
+        MobPart::bx(0.,26.,0.,2.,6.,2.,tex,tex).sheet(sheet,[28.,0.],[2.,6.,2.],false,[148,106,60],Feature::None),
+    ];
+    for sx in [-2.,2.]{v.push(MobPart::bx(sx,1.,0.,2.,12.,2.,tex,tex).sheet(sheet,[0.,30.],[2.,12.,2.],false,[148,106,60],Feature::None));}
+    v
+}
 /// Geometria independente em UV da folha Java local. Sem assets embutidos.
 pub fn bee_parts(sheet:EntitySheet,time:f32,stung:bool)->Vec<MobPart>{
     let tex=tex::TILE_HONEYCOMB;
@@ -1854,6 +1867,7 @@ pub fn procedural_sheet(sheet: EntitySheet) -> Vec<u8> {
         EntitySheet::Chest => chest_parts(),
         EntitySheet::EnderChest => ender_chest_parts(),
         EntitySheet::SignOak=>sign_parts(false),
+        EntitySheet::ArmorStand=>armor_stand_parts_qa(),
         EntitySheet::Bee|EntitySheet::BeeNectar|EntitySheet::BeeAngry|EntitySheet::BeeAngryNectar=>bee_parts(sheet,0.,false),
         EntitySheet::EndCrystal => crystal_parts(),
         EntitySheet::Dragon => dragon_parts(0.4),

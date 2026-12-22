@@ -2294,6 +2294,7 @@ struct App {
     farm_timer: f32,
     attack_cooldown: f32,
     frame_attack_locked: bool,
+    armor_stand_attack_locked:bool,
     frame_support_timer: f32,
     /// Animação da mão/item em primeira pessoa (balanço, golpe, pouso).
     viewmodel: ViewmodelAnim,
@@ -2589,6 +2590,7 @@ impl App {
             farm_timer: 0.0,
             attack_cooldown: 0.0,
             frame_attack_locked:false,
+            armor_stand_attack_locked:false,
             frame_support_timer:0.0,
             viewmodel: ViewmodelAnim::new(),
             particles: ParticleSystem::new(
@@ -3978,6 +3980,41 @@ impl App {
             || self.wither_ray_hit().is_some_and(|distance|distance<d){return None;}
         Some(f)
     }
+    fn armor_stand_hit_qa(&self,eye:Vec3,dir:Vec3,reach:f32)->Option<(usize,f32)>{
+        if self.world.armor_stands().is_empty()||!crate::armor_stand::qa_scope(&self.world){return None;}
+        let (i,d)=self.world.armor_stands().iter().enumerate().filter(|(_,s)|self.world.is_resident(s.pos.block_pos()))
+            .filter_map(|(i,s)|ray_hit_aabb(s.aabb(),eye,dir,reach).map(|d|(i,d))).min_by(|a,b|a.1.total_cmp(&b.1))?;
+        if raycast_selection(&self.world,eye,dir,reach).is_some_and(|h|h.distance<d)
+            ||nearest_mob_hit(&self.mobs,eye,dir,reach).is_some_and(|(_,t)|t<d){return None;}
+        Some((i,d))
+    }
+    fn use_armor_stand_qa(&mut self,eye:Vec3,dir:Vec3,initial_click:bool)->bool{
+        let reach=if self.survival.mode.is_creative(){5.}else{3.};
+        let Some((i,d))=self.armor_stand_hit_qa(eye,dir,reach)else{return false;};
+        if initial_click{
+            let height=(eye+dir*d).y-self.world.armor_stands()[i].pos.y;
+            let slot=self.survival.inventory.selected;let mut held=self.survival.inventory.slots[slot];
+            if self.world.armor_stands_mut()[i].interact_qa(&mut held,height,self.survival.mode.is_creative(),&self.items){
+                self.survival.inventory.slots[slot]=held;
+            }
+        }
+        true
+    }
+    fn attack_armor_stand_qa(&mut self,eye:Vec3,dir:Vec3)->bool{
+        let reach=if self.survival.mode.is_creative(){5.}else{3.};
+        let Some((i,_))=self.armor_stand_hit_qa(eye,dir,reach)else{return false;};
+        self.breaking.reset();if self.mouse_left&&self.armor_stand_attack_locked{return true;}
+        self.armor_stand_attack_locked=self.mouse_left;
+        let creative=self.survival.mode.is_creative();
+        if creative||self.world.armor_stands()[i].hit_window>0{
+            let s=self.world.armor_stands_mut().remove(i);
+            if !creative{
+                self.drops.push(DroppedItem::new(ItemStack::new(&self.items,crate::item::ITEM_ARMOR_STAND,1),s.pos,Vec3::new(0.,0.3,0.)));
+                for item in s.armor.into_iter().flatten(){self.drops.push(DroppedItem::new(item,s.pos+Vec3::new(0.,0.55,0.),Vec3::new(0.,0.3,0.)));}
+            }
+        }else{self.world.armor_stands_mut()[i].hit_window=5;}
+        true
+    }
     fn attack_ship_frame(&mut self, eye: Vec3, dir: Vec3) -> bool {
         let reach=if self.survival.mode.is_creative(){5.0}else{3.0};
         let Some(f)=self.frame_hit(eye,dir,reach) else{return false;};
@@ -4112,7 +4149,7 @@ impl App {
         self.attack_cooldown = (self.attack_cooldown - dt).max(0.0);
         if !self.mouse_left || !self.grabbed || self.ui_open {
             self.egg_attack_locked = false;
-            self.frame_attack_locked=false;
+            self.frame_attack_locked=false;self.armor_stand_attack_locked=false;
             self.breaking.reset();
             return;
         }
@@ -4125,7 +4162,7 @@ impl App {
             return;
         }
         if self.attack_shulker(eye,dir) || self.attack_ship_frame(eye,dir) { return; }
-        if self.attack_phantom_qa(eye,dir) || self.attack_bee_qa(eye,dir) { return; }
+        if self.attack_phantom_qa(eye,dir) || self.attack_bee_qa(eye,dir) || self.attack_armor_stand_qa(eye,dir) { return; }
         if let Some(wither_dist) = self.wither_ray_hit().filter(|d| *d <= 4.5) {
             let block_closer = raycast(&self.world, eye, dir, 6.0)
                 .map(|hit| hit.distance < wither_dist)
@@ -4705,7 +4742,23 @@ impl App {
         }
         if initial_click&&self.feed_bee_qa(eye,dir){return;}
         if self.use_item_frame(eye,dir,initial_click){return;}
+        if self.use_armor_stand_qa(eye,dir,initial_click){return;}
         let hit = raycast(&self.world, eye, dir, 6.0);
+        if self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_ARMOR_STAND){
+            if initial_click{
+                if let Some(h)=hit.filter(|h|h.normal==IVec3::new(0,1,0)&&h.distance<=if self.survival.mode.is_creative(){5.}else{4.5}){
+                    let p=h.place_pos();
+                    if let Some(st)=crate::armor_stand::Stand::new(Vec3::new(p.x as f32+0.5,p.y as f32,p.z as f32+0.5),self.player.yaw){
+                        let clear=self.mobs.iter().all(|m|!m.aabb().intersects(st.aabb()));
+                        if clear&&self.world.place_armor_stand_qa(st,self.player.aabb())&&self.survival.mode==GameMode::Survival{
+                            self.survival.inventory.consume_from(self.survival.inventory.selected,1);
+                        }
+                    }
+                }
+            }
+            return;
+        }
+
         // Control = agachar e modificador de mundo (forcar bloco,
         // filtro, tirar celula); sem Control o clique abre
         // comercio/tela. Ver crate::keys.
@@ -8976,7 +9029,7 @@ impl App {
                 self.refresh_piston_edits();
                 self.breaking.reset();
                 self.attack_cooldown = 0.0;
-                self.frame_attack_locked=false;
+                self.frame_attack_locked=false;self.armor_stand_attack_locked=false;
                 self.frame_support_timer=0.;
                 self.eco_iniciar(loaded.ecossistema.clone(), loaded.versao);
                 self.recipe_notice=None;
@@ -9495,6 +9548,7 @@ impl App {
             self.farm_acc -= 0.05;
             self.farm_clock = self.farm_clock.saturating_add(1);
             if !self.world.bees.bees.is_empty(){self.tick_bees_qa(targetable);}
+            self.world.tick_armor_stands_qa(0.05);
             if self.farm_active {
                 let particles = &mut self.particles;
                 self.farm_active = crate::breeding::advance_with_births(
@@ -11011,6 +11065,34 @@ impl App {
         if self.survival.mode==GameMode::Survival{damage_held_tool(&mut self.survival,&self.items);}
         true
     }
+    fn armor_stand_vertices_qa(&self,out:&mut Vec<GpuVertex>,view:Option<&Frustum>){
+        for stand in self.world.armor_stands(){
+            let center=stand.pos+Vec3::new(0.,1.,0.);
+            if !self.world.is_resident(stand.pos.block_pos())||(center-self.player.pos).length()>48.
+                ||view.is_some_and(|v|outside_entity_sides(v,center,1.2)){continue;}
+            let light=self.light_at(center);let(s,c)=stand.yaw().sin_cos();
+            let rot=|p:Vec3|Vec3::new(p.x*c+p.z*s,p.y,-p.x*s+p.z*c);
+            for part in crate::mob_model::armor_stand_parts_qa(){
+                for f in crate::mob_model::part_faces(&part){
+                    let n=rot(f.normal);
+                    for i in [0,1,2,0,2,3]{let p=stand.pos+rot(f.corners[i]);
+                        out.push(GpuVertex{position:[p.x,p.y,p.z],normal:[n.x,n.y,n.z],color:[f.shade,f.shade,f.shade,1.],uv:f.uvs[i],tile:f.tile as u32,light});}
+                }
+            }
+            // Armor silhouettes fall back to own colored 3D boxes. The
+            // inventory item texture is not the Java entity armor layer.
+            for (i,stack) in stand.armor.iter().enumerate().filter_map(|(i,v)|v.map(|s|(i,s))){
+                let Some(def)=self.items.get(stack.item)else{continue;};
+                let (lo,hi)=match i{
+                    0=>(Vec3::new(-0.25,1.5,-0.25),Vec3::new(0.25,1.99,0.25)),
+                    1=>(Vec3::new(-0.27,0.88,-0.16),Vec3::new(0.27,1.47,0.16)),
+                    2=>(Vec3::new(-0.23,0.38,-0.14),Vec3::new(0.23,0.90,0.14)),
+                    _=>(Vec3::new(-0.23,0.08,-0.15),Vec3::new(0.23,0.37,0.15)),
+                };
+                push_box(out,stand.pos,lo,hi,stand.yaw(),def.tile,def.tile,def.color,light);
+            }
+        }
+    }
     fn bee_vertices_qa(&self,out:&mut Vec<GpuVertex>,view:Option<&Frustum>){
         use crate::{bee::Phase,mob_model::EntitySheet};
         for b in &self.world.bees.bees{
@@ -11242,6 +11324,7 @@ impl App {
         self.cod_vertices(&mut out,time);
         self.ship_frame_vertices(&mut out,view);
         self.sign_vertices(&mut out,view);
+        self.armor_stand_vertices_qa(&mut out,view);
         self.bee_vertices_qa(&mut out,view);
         self.city_banners.append_visible(&self.world,self.player.pos,&mut out,|p| self.light_at(p));
         self.shulker_vertices(&mut out);
@@ -19743,4 +19826,35 @@ fn placa_estilo_qa_app_consumo_luz_faces_cera(){
     app.world.set_block_quiet(pose.support(at),STONE);assert!(app.world.place_sign(at,pose));
     assert!(!app.world.sign_texts()[&at].decorated());
     println!("SIGN_STYLE_APP_OK consumed=5 repeated=0 creative=1 faces=2 light_unchanged=1 outline=9 cache=1 wax_blocks=2 reopen=1 reset=1");
+}
+
+#[cfg(test)]
+#[test]
+fn suporte_armadura_qa_app_placement_armor_and_attack(){
+    use crate::{armor_stand::{QA_SEED,mark_arena},item::{ITEM_ARMOR_STAND,ITEM_IRON_HELMET,ITEM_IRON_CHESTPLATE}};
+    let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(QA_SEED);mark_arena(&mut app.world);
+    let support=IVec3::new(8,160,8);app.world.set_block_quiet(support,STONE);
+    app.world.set_block_quiet(IVec3::new(8,160,11),STONE);
+    app.survival.mode=GameMode::Survival;app.screen=ShellScreen::Playing;app.grabbed=true;
+    let aim=|a:&mut App,point:Vec3|{
+        a.player=Player::new(Vec3::new(8.5,161.,11.5));let d=point-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2((d.x*d.x+d.z*d.z).sqrt());a.grabbed=true;
+    };
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_ARMOR_STAND,1));
+    aim(&mut app,Vec3::new(8.5,161.,8.5));app.use_right(true);
+    assert_eq!(app.world.armor_stands().len(),1);assert!(app.survival.inventory.held().is_none());
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_IRON_HELMET,1));let helmet=app.survival.inventory.held();
+    aim(&mut app,Vec3::new(8.5,162.8,8.5));app.use_right(true);assert_eq!(app.world.armor_stands()[0].armor[0],helmet);assert!(app.survival.inventory.held().is_none());
+    app.use_right(true);assert_eq!(app.survival.inventory.held(),helmet);assert!(app.world.armor_stands()[0].armor[0].is_none());
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_IRON_CHESTPLATE,1));
+    aim(&mut app,Vec3::new(8.5,162.2,8.5));app.use_right(true);
+    assert!(app.world.armor_stands()[0].armor[1].is_some());
+    let bytes=save::world_to_bytes(&app.world);app.world=save::game_from_bytes(&bytes).unwrap().world;
+    assert!(app.world.armor_stands()[0].armor[1].is_some());
+    app.mouse_left=true;app.break_tick(0.05);assert_eq!(app.world.armor_stands().len(),1);
+    app.break_tick(0.05);assert_eq!(app.world.armor_stands().len(),1);
+    app.mouse_left=false;app.break_tick(0.05);app.mouse_left=true;app.break_tick(0.05);
+    assert!(app.world.armor_stands().is_empty());
+    assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_ARMOR_STAND).map(|d|d.stack.count as u32).sum::<u32>(),1);
+    assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_IRON_CHESTPLATE).map(|d|d.stack.count as u32).sum::<u32>(),1);
+    println!("ARMOR_STAND_APP_QA_OK placed=1 equip=2 retrieved=1 reopened=1 held_click=0 stand_drop=1 gear_drop=1");
 }
