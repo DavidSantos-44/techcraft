@@ -1146,13 +1146,19 @@ pub fn update_mobs_weather_with_plate_probe(
         mob.teleport_cooldown = (mob.teleport_cooldown - dt).max(0.0);
         mob.shoot_cooldown = (mob.shoot_cooldown - dt).max(0.0);
         // Efeitos de poção no mob: regeneração cura, veneno machuca
-        // (e pode matar, com drop pelo caminho normal de morte).
+        // mas, ao contrário da murcha, não pode matar.
         for (kind, pulses) in mob.effects.tick(dt) {
             match kind {
                 EffectKind::Regeneration => {
                     mob.health = (mob.health + pulses as f32).min(def.max_health);
                 }
-                EffectKind::Poison | EffectKind::Wither => {
+                EffectKind::Poison => {
+                    if mob.health > 1.0 {
+                        mob.health = (mob.health - pulses as f32).max(1.0);
+                        mob.hurt_timer = 0.35;
+                    }
+                }
+                EffectKind::Wither => {
                     mob.health -= pulses as f32;
                     mob.hurt_timer = 0.35;
                 }

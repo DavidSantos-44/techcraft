@@ -8,7 +8,7 @@ use crate::chunk::{Chunk, ChunkPos, CHUNK_SIZE, SECTION_HEIGHT, WORLD_HEIGHT};
 use crate::dimension::Dimension;
 use crate::end_city_scene::EndCityWorkerPlan;
 use crate::light;
-use crate::math::IVec3;
+use crate::math::{IVec3,Vec3};
 
 /// Mudança no mundo que invalida âncoras derivadas (copas de
 /// partículas ambientes): edição de bloco ou descarregamento de
@@ -301,12 +301,51 @@ impl World {
     // Retorno consistente: snapshot anterior ao golpe. Se cheio, retira
     // só conteúdo; se vazio, remove entidade mas conserva tombstone navio.
     pub fn attack_item_frame(&mut self,frame:crate::item_frame::ItemFrame)->Option<crate::item_frame::ItemFrame>{
+        self.damage_item_frame(frame,false)
+    }
+
+    /// Golpes não explosivos retiram apenas o conteúdo; a explosão
+    /// remove a entidade, mesmo quando o bloco de apoio segue intacto.
+    pub fn damage_item_frame(&mut self,frame:crate::item_frame::ItemFrame,explosive:bool)->Option<crate::item_frame::ItemFrame>{
         use crate::item_frame::FrameState;
         let index=self.frame_index(frame)?;
-        if frame.occupied(){self.item_frames[index].clear_content();}
-        else if frame.ship_marker{self.item_frames[index].state=FrameState::Removed;}
-        else {self.item_frames.remove(index);}
+        if frame.occupied()&&!explosive {self.item_frames[index].clear_content();}
+        else if frame.ship_marker{
+            self.item_frames[index].clear_content();
+            self.item_frames[index].state=FrameState::Removed;
+        }else{self.item_frames.remove(index);}
         Some(frame)
+    }
+
+    /// Mesmo AABB usado pelo golpe manual, sem descartar a colisão
+    /// lateral da flecha. O chamador limita o segmento ao primeiro bloco.
+    pub fn projectile_frame_hit(&self,origin:Vec3,dir:Vec3,reach:f32)->Option<(crate::item_frame::ItemFrame,f32)>{
+        self.item_frames.iter().copied()
+            .filter(|f|f.state!=crate::item_frame::FrameState::Removed)
+            .filter_map(|f|crate::endgame::ray_hit_aabb(f.bounds(),origin,dir,reach).map(|d|(f,d)))
+            .filter(|(f,_)|f.is_supported(self))
+            .min_by(|a,b|a.1.total_cmp(&b.1))
+    }
+
+    /// Dano direto da explosão, independente da destruição das células.
+    /// Cada snapshot é removido uma vez, inclusive o marcador do navio.
+    pub fn explode_item_frames(&mut self,center:Vec3,reach:f32,covered:bool)->Vec<crate::item_frame::ItemFrame>{
+        if !reach.is_finite()||reach<=0. {return Vec::new();}
+        let reached:Vec<_>=self.item_frames.iter().copied()
+            .filter(|f|f.state!=crate::item_frame::FrameState::Removed
+                && (f.center()-center).length()<=reach && f.is_supported(self))
+            .filter(|f|{
+                // O creeper do jogo usa três amostras de visibilidade.
+                // Mantém a mesma política, mas dentro da caixa fina
+                // da entidade; TNT/cristal/wither mantêm raio puro.
+                if !covered{return true;}
+                let (_,up)=f.plane();
+                [-0.25,0.,0.25].into_iter().any(|offset|{
+                    let p=f.center()+up*offset;let ray=p-center;
+                    crate::raycast::raycast_solid(self,center,ray,ray.length()).is_none()
+                })
+            }).collect();
+        reached.into_iter().filter_map(|f|self.damage_item_frame(f,true)).collect()
     }
 
     pub fn take_frame_elytra(&mut self, at: IVec3) -> bool {

@@ -547,22 +547,12 @@ impl SurvivalState {
         self.saturation = (self.saturation + food.saturation).min(self.hunger);
         // Java 1.21.1: regeneração II por 100 ticks, absorção I por 2400.
         if stack.item == crate::item::ITEM_GOLDEN_APPLE {
-            let regen = EffectKind::Regeneration;
-            if self.effects.get(regen).is_none_or(|e| e.amplifier < 1 || (e.amplifier == 1 && e.remaining < 5.0)) {
-                // Duração inicial 100 é divisível pelo período de 25; pulso no tick 1.
-                self.effects.restore(regen, 1, 5.0, 1.2);
-            }
+            self.effects.apply_java_periodic(EffectKind::Regeneration, 1, 100);
             self.grant_golden_apple_absorption();
         }
         if stack.item == crate::item::ITEM_SPIDER_EYE {
-            // Java 1.21.1: 100 ticks de veneno I, chance 100%.
-            // Com duração inicial divisível por 25, o primeiro pulso
-            // vence no próximo tick de efeito (e não após 25 ticks).
-            // Não encurta veneno mais forte ou de maior duração.
-            let poison = EffectKind::Poison;
-            if self.effects.get(poison).is_none_or(|e| e.amplifier == 0 && e.remaining < 5.0) {
-                self.effects.restore(poison, 0, 5.0, 1.2);
-            }
+            // Java 1.21.1: veneno I por 100 ticks, chance 100%.
+            self.effects.apply_java_periodic(EffectKind::Poison, 0, 100);
         }
         // Baiacu: três efeitos garantidos. Veneno II usa período Java de
         // 12 ticks; a duração de 1200 é divisível, pulso no primeiro tick.

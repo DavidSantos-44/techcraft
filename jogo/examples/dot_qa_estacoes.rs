@@ -9,7 +9,7 @@ use jogo_voxel::{
         ItemRegistry, ItemStack, ITEM_BLAZE_POWDER, ITEM_COAL, ITEM_COOKED_SALMON, ITEM_IRON_INGOT,
         ITEM_BOOK, ITEM_IRON_SWORD, ITEM_LAPIS, ITEM_RAW_IRON, ITEM_SALMON, ITEM_SUGAR, ITEM_WATER_BOTTLE,
         ITEM_ROTTEN_FLESH, ITEM_SPIDER_EYE, ITEM_MILK_BUCKET,
-        ITEM_GOLDEN_APPLE, ITEM_PUFFERFISH, ITEM_ITEM_FRAME, ITEM_STICK,
+        ITEM_GOLDEN_APPLE, ITEM_PUFFERFISH, ITEM_ITEM_FRAME, ITEM_STICK, ITEM_IRON_CHESTPLATE,
     },
     math::{IVec3, Vec3},
     physics::Player,
@@ -83,6 +83,7 @@ fn prepare(root: &Path) -> Result<(), Box<dyn Error>> {
         (ITEM_MILK_BUCKET, 1),
         (ITEM_ITEM_FRAME, 1),
         (ITEM_STICK, 2),
+        (ITEM_IRON_CHESTPLATE, 1),
     ]
     .into_iter()
     .enumerate()

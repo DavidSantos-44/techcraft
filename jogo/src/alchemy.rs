@@ -264,13 +264,28 @@ impl EffectSet {
     /// A cadência Java depende da duração restante divisível pelo
     /// período em ticks (veneno II: 25 >> 1 = 12, e não 12,5).
     pub fn apply_java_periodic(&mut self, kind: EffectKind, amplifier: u8, ticks: u32) {
-        if ticks == 0 || java_period(kind, amplifier).is_none() { return; }
+        if ticks == 0 || ticks > 1_000_000 || java_period(kind, amplifier).is_none() { return; }
         let duration = ticks as f32 / 20.0;
         if self.get(kind).is_some_and(|old| old.amplifier > amplifier ||
             (old.amplifier == amplifier && old.remaining >= duration)) { return; }
         self.apply(kind, amplifier, duration);
         if let Some(effect) = self.slots.iter_mut().flatten().find(|e| e.kind == kind) {
             effect.java_periodic = true;
+        }
+    }
+
+    /// Efeitos periódicos novos usam ticks inteiros; a fase antiga só
+    /// é restaurada a partir de saves anteriores. Os outros efeitos
+    /// conservam a aplicação existente, sem mudar suas durações.
+    pub fn apply_java_duration(&mut self, kind: EffectKind, amplifier: u8, duration: f32) {
+        if java_period(kind, amplifier).is_some() {
+            if !duration.is_finite() || duration <= 0.0 { return; }
+            let ticks = (f64::from(duration) * 20.0).round();
+            if ticks >= 1.0 && ticks <= 1_000_000.0 {
+                self.apply_java_periodic(kind, amplifier, ticks as u32);
+            }
+        } else {
+            self.apply(kind, amplifier, duration);
         }
     }
 
@@ -286,7 +301,7 @@ impl EffectSet {
                 let ticks = f64::from(e.remaining)*20.0;
                 if java_period(e.kind,e.amplifier).is_none()
                     || !(0.0..0.050001).contains(&e.tick_accum)
-                    || (ticks - ticks.round()).abs() > 0.001 || ticks < 1.0 { return false; }
+                    || (ticks - ticks.round()).abs() > (ticks * f64::from(f32::EPSILON)).max(0.001) || ticks < 1.0 || ticks > 1_000_001.0 { return false; }
                 e.java_periodic = true;
                 seen |= bit;
             }
@@ -308,8 +323,12 @@ impl EffectSet {
                 // Fome e absorção têm atualização por tick (independente do nível).
                 // Guarda duração em ticks inteiros e fração sub-tick,
                 // sem os erros cumulativos da subtração de segundos.
-                let remaining_ticks = (f64::from(effect.remaining) * 20.0 - 1e-4)
-                    .ceil().max(1.0) as u32;
+                let remaining = f64::from(effect.remaining) * 20.0;
+                let remaining_ticks = if effect.java_periodic {
+                    remaining.round().max(1.0) as u32
+                } else {
+                    (remaining - 1e-4).ceil().max(1.0) as u32
+                };
                 let total = (f64::from(effect.tick_accum) + f64::from(dt)).max(0.0);
                 let ticks = ((total * 20.0 + 1e-7).floor() as u32).min(remaining_ticks);
                 let left = remaining_ticks - ticks;
@@ -953,7 +972,7 @@ pub fn apply_potion_to_player(survival: &mut SurvivalState, spec: PotionSpec, fa
             _ => {}
         }
     } else {
-        survival.effects.apply(kind, amplifier, duration * factor.clamp(0.0, 1.0));
+        survival.effects.apply_java_duration(kind, amplifier, duration * factor.clamp(0.0, 1.0));
     }
 }
 
@@ -969,6 +988,34 @@ fn instant_health_delta(kind: EffectKind, amplifier: u8, factor: f32, undead: bo
     if heals { amount } else { -amount }
 }
 
+fn ignores_poison_and_regen(kind: MobKind, tags: Option<&crate::vanilla_data::TagBake>) -> bool {
+    tags.and_then(|t| t.get("entity_type", "ignores_poison_and_regen"))
+        .map_or_else(|| matches!(kind, MobKind::Zombie | MobKind::PigZombie |
+            MobKind::Skeleton | MobKind::WitherSkeleton), |tag| tag.mobs.contains(&kind))
+}
+
+#[cfg(test)]
+mod poison_regen_tag_test {
+    use super::*;
+    use crate::vanilla_data::{ResolvedTag,TagBake};
+    #[test]
+    fn tag_local_e_fallback_nao_releem_jar() {
+        for kind in [MobKind::Zombie,MobKind::PigZombie,MobKind::Skeleton,MobKind::WitherSkeleton] {
+            assert!(ignores_poison_and_regen(kind,None));
+        }
+        assert!(!ignores_poison_and_regen(MobKind::Cow,None));
+        let mut data=TagBake::default();
+        let mut tag=ResolvedTag::default();
+        tag.mobs.insert(MobKind::Cow);
+        data.by_key.insert("entity_type/ignores_poison_and_regen".into(),tag);
+        // Fixture sintética prova que a decisão é da tag carregada,
+        // e não um novo hardcode. Não representa a tag real da Mojang.
+        assert!(ignores_poison_and_regen(MobKind::Cow,Some(&data)));
+        assert!(!ignores_poison_and_regen(MobKind::Zombie,Some(&data)));
+        println!("JAVA_EFFECT_LOCAL_TAG_OK fallback=4 loaded_override=2");
+    }
+}
+
 /// Aplica o efeito de uma poção num mob (arremessável). Devolve true
 /// se o mob morreu do efeito instantâneo.
 pub fn apply_potion_to_mob(mob: &mut Mob, spec: PotionSpec, factor: f32) -> bool {
@@ -977,6 +1024,13 @@ pub fn apply_potion_to_mob(mob: &mut Mob, spec: PotionSpec, factor: f32) -> bool
     };
     if mob.health <= 0.0 {
         return false;
+    }
+    // Java 1.20.5+ usa a tag entity_type/ignores_poison_and_regen.
+    // Reutiliza a tag local já convertida, sem reler arquivos em jogo.
+    if matches!(kind, EffectKind::Poison | EffectKind::Regeneration) {
+        if ignores_poison_and_regen(mob.kind, crate::vanilla_data::global().map(|d| &d.tags)) {
+            return false;
+        }
     }
     if kind.is_instant() {
         let undead = matches!(mob.kind, MobKind::Zombie | MobKind::PigZombie |
@@ -989,7 +1043,7 @@ pub fn apply_potion_to_mob(mob: &mut Mob, spec: PotionSpec, factor: f32) -> bool
             mob.hurt(-delta, Vec3::ZERO)
         }
     } else {
-        mob.effects.apply(kind, amplifier, duration * factor.clamp(0.0, 1.0));
+        mob.effects.apply_java_duration(kind, amplifier, duration * factor.clamp(0.0, 1.0));
         false
     }
 }

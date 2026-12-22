@@ -82,6 +82,7 @@ impl BowDraw {
         let charge = draw.elapsed / FULL_DRAW_SECS;
         let power = (charge * charge + 2.0 * charge) / 3.0;
         let mut arrow = Projectile::new(ProjectileKind::PlayerArrow, eye, look * (30.0 * power / len), 1.0 + 8.0 * power);
+        arrow.creative_owner=mode.is_creative();
         if !mode.is_creative() {
             let slot = ammo_slot(inventory)?;
             if !inventory.consume_from(slot, 1) {
@@ -110,6 +111,7 @@ fn ammo_slot(inventory: &Inventory) -> Option<usize> {
 pub enum ArrowEvent {
     Flying,
     HitBlock { recoverable: bool },
+    HitItemFrame { frame: crate::item_frame::ItemFrame },
     HitCrystal { pos: IVec3 },
     HitChorusFlower { pos: IVec3, recoverable: bool },
     HitMob { index: usize, damage: f32 },
@@ -166,11 +168,15 @@ pub fn step_player_arrow_with_targets(
     }
     let dir = delta * len.recip();
     let block = raycast_collision(world, p.pos, dir, len);
-    let max = block.map_or(len, |b| b.distance);
+    let block_limit = block.map_or(len, |b| b.distance);
+    let frame = world.projectile_frame_hit(p.pos,dir,block_limit)
+        .filter(|(_,d)|block.is_none()||*d<block_limit);
+    let max = frame.map_or(block_limit,|(_,d)|d);
+    let obstructed=block.is_some()||frame.is_some();
     let hit = mobs.iter().enumerate().filter(|(_, m)| m.health > 0.0 && world.is_resident(m.pos.block_pos()))
         .filter_map(|(index, m)| {
             ray_hit_aabb(m.aabb(), p.pos, dir, max)
-                .filter(|&distance| block.is_none() || distance < max)
+                .filter(|&distance| !obstructed || distance < max)
                 .map(|d| (index, d))
         })
         .min_by(|a, b| a.1.total_cmp(&b.1));
@@ -180,7 +186,7 @@ pub fn step_player_arrow_with_targets(
             && d.health>0. && world.is_resident(d.pos.block_pos()))
             .and_then(|d|ray_hit_aabb(d.aabb(),p.pos,dir,vanilla_limit));
         let limit=dragon_distance.unwrap_or(vanilla_limit);
-        let free = hit.is_none() && block.is_none() && dragon_distance.is_none();
+        let free = hit.is_none() && !obstructed && dragon_distance.is_none();
         let first_new=sentries.iter().enumerate().filter(|(_,s)|s.health>0. && world.is_resident(s.pos))
             .filter_map(|(i,s)|ray_hit_aabb(s.bounds(),p.pos,dir,limit).map(|d|(false,i,d)))
             .chain(bolts.iter().enumerate().filter_map(|(i,b)|ray_hit_aabb(b.bounds(),p.pos,dir,limit).map(|d|(true,i,d))))
@@ -203,7 +209,7 @@ pub fn step_player_arrow_with_targets(
             && world.is_resident(dragon.pos.block_pos())
     }) {
         let limit = hit.map_or(max, |(_, distance)| distance);
-        let clear_end = block.is_none() && hit.is_none();
+        let clear_end = !obstructed && hit.is_none();
         if let Some(distance) = ray_hit_aabb(dragon.aabb(), p.pos, dir, limit)
             .filter(|&distance| clear_end || distance < limit)
         {
@@ -227,6 +233,11 @@ pub fn step_player_arrow_with_targets(
         p.pos = p.pos + dir * distance;
         p.age = p.lifetime; // impacto terminal mesmo se chamado de novo
         return ArrowEvent::HitMob { index, damage: p.damage };
+    }
+    if let Some((frame,distance))=frame {
+        p.pos=p.pos+dir*distance;
+        p.age=p.lifetime;
+        return ArrowEvent::HitItemFrame{frame};
     }
     if let Some(block) = block {
         let contact = p.pos + dir * block.distance;
@@ -259,4 +270,39 @@ pub fn step_player_arrow_with_targets(
     }
     p.pos = p.pos + delta;
     ArrowEvent::Flying
+}
+
+#[cfg(test)]
+mod frame_projectile_gate {
+    use super::*;
+    use crate::{block::STONE, item_frame::ItemFrame, mobs::MobKind};
+    #[test]
+    fn swept_frame_collision_has_block_mob_and_side_precedence(){
+        let mut world=World::new(81);
+        let support=IVec3::new(8,160,8);
+        world.set_block_quiet(support,STONE);
+        let frame=ItemFrame::placed(support+IVec3::new(0,0,1),IVec3::new(0,0,1)).unwrap();
+        assert!(world.place_item_frame(frame));
+        let anchor=frame.center();
+        let from=anchor+Vec3::new(0.,0.,3.);
+        let shot=||Projectile::new(ProjectileKind::PlayerArrow,from,Vec3::new(0.,0.,-75.),4.);
+        assert_eq!(step_player_arrow(&mut shot(),&world,&[],0.05),ArrowEvent::HitItemFrame{frame});
+        let wall=IVec3::new(8,160,10);
+        world.set_block_quiet(wall,STONE);
+        assert!(matches!(step_player_arrow(&mut shot(),&world,&[],0.05),ArrowEvent::HitBlock{..}));
+        world.set_block_quiet(wall,crate::block::AIR);
+        let mob=Mob::new(MobKind::Cow,Vec3::new(anchor.x,anchor.y-0.6,anchor.z+1.5),1);
+        assert!(matches!(step_player_arrow(&mut shot(),&world,&[mob],0.05),ArrowEvent::HitMob{index:0,..}));
+        let mut side=Projectile::new(ProjectileKind::PlayerArrow,anchor+Vec3::new(2.,0.,0.),Vec3::new(-50.,0.,0.),4.);
+        assert_eq!(step_player_arrow(&mut side,&world,&[],0.05),ArrowEvent::HitItemFrame{frame});
+        let mut egg=Projectile::new(ProjectileKind::Egg,from,Vec3::new(0.,0.,-75.),0.);
+        assert_eq!(crate::endgame::step_projectile(&mut egg,&world,Vec3::ZERO,false,0.05),
+            crate::endgame::ProjectileEvent::HitItemFrame(frame));
+        world.set_block_quiet(wall,STONE);
+        assert!(world.explode_item_frames(from,6.,true).is_empty());
+        assert_eq!(world.item_frames(),&[frame]);
+        assert_eq!(world.explode_item_frames(from,6.,false),vec![frame]);
+        assert!(world.item_frames().is_empty());
+        println!("FRAME_PROJECTILE_SWEEP_OK first_frame=1 wall=1 mob=1 side=1 egg=1 cover=1");
+    }
 }

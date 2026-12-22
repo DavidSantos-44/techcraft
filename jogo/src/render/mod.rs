@@ -3170,6 +3170,9 @@ impl App {
     }
 
     fn on_end_crystal_destroyed(&mut self, pos: IVec3) {
+        self.explode_crystal_from(pos,self.survival.mode.is_creative());
+    }
+    fn explode_crystal_from(&mut self,pos:IVec3,creative_attacker:bool){
         let was_linked = crystal_index_at(pos).is_some_and(|index| {
             let linked = self.endgame.crystal_link.linked() == Some(index);
             self.endgame.break_crystal(index) && linked
@@ -3179,6 +3182,7 @@ impl App {
             pos.y as f32 + 0.5,
             pos.z as f32 + 0.5,
         );
+        self.blast_item_frames(center,8.0,creative_attacker);
         let player_dist = (self.player.pos + Vec3::new(0.0, 0.9, 0.0) - center).length();
         let player_damage = crystal_explosion_damage(player_dist);
         if player_damage > 0.0 {
@@ -3295,11 +3299,13 @@ impl App {
     /// já aplicou o dano direto no jogador.
     /// Efeito comum das explosões de blocos do jogo. A fonte decide
     /// separadamente sobre dano/efeitos no jogador e nos mobs.
-    fn ground_blast(&mut self, center: Vec3, radius: i32) {
+    fn ground_blast(&mut self, center: Vec3, radius: i32, covered:bool) {
         if radius <= 0 { return; }
+        self.blast_item_frames_with_cover(center,(radius*2) as f32,false,covered);
         let (changed, destroyed) = crate::structures::explode_destroyed(
             &mut self.world, center.block_pos(), radius,
         );
+        self.frame_blast_chain(&destroyed,radius,false);
         self.explosion_drops(&destroyed, radius);
         self.queue_affected_many(&changed);
         for pos in changed {
@@ -3327,7 +3333,7 @@ impl App {
                 self.audio.play(Sound::Hurt, 0.65);
             }
         }
-        self.ground_blast(center, radius);
+        self.ground_blast(center, radius,true);
     }
 
     fn wither_explosion(&mut self, center: Vec3, radius: i32, hurt_player: bool) {
@@ -3335,7 +3341,7 @@ impl App {
             return;
         }
         self.audio.play(Sound::Explosion, 0.8);
-        self.ground_blast(center, radius);
+        self.ground_blast(center, radius,false);
         let reach = radius as f32 + 4.0;
         if hurt_player && self.survival.mode == GameMode::Survival && !self.survival.is_dead() {
             let player_center = self.player.pos + Vec3::new(0.0, 0.9, 0.0);
@@ -3345,7 +3351,7 @@ impl App {
                 let (applied, _) = self.survival.damage_reduced(damage, &self.items);
                 let dir = Vec3::new(player_center.x - center.x, 0.0, player_center.z - center.z).normalized();
                 self.player.knockback = self.player.knockback + dir * 7.0 + Vec3::new(0.0, 3.0, 0.0);
-                self.survival.effects.apply(EffectKind::Wither, 0, WITHER_EFFECT_SECS);
+                self.survival.effects.apply_java_duration(EffectKind::Wither, 0, WITHER_EFFECT_SECS);
                 println!("Explosao do wither: -{applied:.0} de vida e murcha ({:.0}/20)", self.survival.health);
             }
         }
@@ -3356,7 +3362,7 @@ impl App {
                 continue;
             }
             let damage = 12.0 * (1.0 - dist / reach);
-            self.mobs[index].effects.apply(EffectKind::Wither, 0, WITHER_EFFECT_SECS);
+            self.mobs[index].effects.apply_java_duration(EffectKind::Wither, 0, WITHER_EFFECT_SECS);
             let dir = Vec3::new(mob_center.x - center.x, 0.0, mob_center.z - center.z);
             if self.mobs[index].hurt(damage, dir) {
                 let mob = self.mobs.remove(index);
@@ -3464,9 +3470,9 @@ impl App {
             }
             if beacon_covers(level, pos, self.player.pos) {
                 let amplifier = beacon_amplifier(level, state.secondary_regen);
-                self.survival.effects.apply(effect, amplifier, beacon_duration(level));
+                self.survival.effects.apply_java_duration(effect, amplifier, beacon_duration(level));
                 if state.secondary_regen && level >= 4 {
-                    self.survival.effects.apply(EffectKind::Regeneration, 0, beacon_duration(level));
+                    self.survival.effects.apply_java_duration(EffectKind::Regeneration, 0, beacon_duration(level));
                 }
             }
         }
@@ -3680,7 +3686,7 @@ impl App {
 
     fn pop_unsupported(&mut self, below: IVec3) {
         let lost=self.world.update_frames_at_edit(below);
-        for f in lost { self.frame_break_drops(f); }
+        for f in lost { self.frame_break_drops(f,false); }
         self.notify_falling(below);
         self.prune_ladder_support(below);
         for delta in [IVec3::new(0,1,0),IVec3::new(0,0,-1),IVec3::new(0,0,1),
@@ -3786,15 +3792,40 @@ impl App {
     }
 
     fn drop_frame_stack(&mut self,f:crate::item_frame::ItemFrame,stack:ItemStack){
-        if self.survival.mode!=GameMode::Survival{return;}
         self.drops.push(DroppedItem::new(stack,f.center()+f.normal()*0.20,
             f.normal()*0.7+Vec3::new(0.,0.4,0.)));
     }
-    fn frame_break_drops(&mut self,f:crate::item_frame::ItemFrame){
-        if let Some(content)=f.stack(&self.items){self.drop_frame_stack(f,content);}
-        let frame=ItemStack::new(&self.items,crate::item::ITEM_ITEM_FRAME,1);
-        self.drop_frame_stack(f,frame);
+    fn frame_break_drops(&mut self,f:crate::item_frame::ItemFrame,creative_attacker:bool){
+        if !creative_attacker {
+            if let Some(content)=f.stack(&self.items){self.drop_frame_stack(f,content);}
+            let frame=ItemStack::new(&self.items,crate::item::ITEM_ITEM_FRAME,1);
+            self.drop_frame_stack(f,frame);
+        }
         self.notify_frame(f);
+    }
+    fn strike_item_frame(&mut self,f:crate::item_frame::ItemFrame,creative_attacker:bool)->bool{
+        let Some(previous)=self.world.attack_item_frame(f)else{return false;};
+        if let Some(content)=previous.stack(&self.items){
+            if !creative_attacker{self.drop_frame_stack(previous,content);}
+            self.notify_frame(previous);
+        }else{self.frame_break_drops(previous,creative_attacker);}
+        true
+    }
+    fn blast_item_frames(&mut self,center:Vec3,reach:f32,creative_attacker:bool){
+        self.blast_item_frames_with_cover(center,reach,creative_attacker,false);
+    }
+    fn blast_item_frames_with_cover(&mut self,center:Vec3,reach:f32,creative_attacker:bool,covered:bool){
+        for f in self.world.explode_item_frames(center,reach,covered){
+            self.frame_break_drops(f,creative_attacker);
+        }
+    }
+    fn frame_blast_chain(&mut self,destroyed:&[(IVec3,crate::block::BlockId)],radius:i32,creative_attacker:bool){
+        for &(pos,id) in destroyed {
+            if id==crate::block::TNT {
+                let p=Vec3::new(pos.x as f32+0.5,pos.y as f32+0.5,pos.z as f32+0.5);
+                self.blast_item_frames(p,(radius*2) as f32,creative_attacker);
+            }
+        }
     }
 
     fn frame_hit(&self,eye:Vec3,dir:Vec3,reach:f32)->Option<crate::item_frame::ItemFrame>{
@@ -3813,11 +3844,7 @@ impl App {
         let Some(f)=self.frame_hit(eye,dir,reach) else{return false;};
         self.breaking.reset();
         if !(self.mouse_left&&self.frame_attack_locked) {
-            if let Some(previous)=self.world.attack_item_frame(f){
-                if let Some(content)=previous.stack(&self.items){
-                    self.drop_frame_stack(previous,content);
-                    self.notify_frame(previous);
-                }else{self.frame_break_drops(previous);}
+            if self.strike_item_frame(f,self.survival.mode.is_creative()){
                 self.attack_cooldown=0.4;
                 self.frame_attack_locked=self.mouse_left;
             }
@@ -3843,7 +3870,7 @@ impl App {
     }
 
     fn prune_item_frame_support(&mut self){
-        for f in self.world.prune_item_frames(None){self.frame_break_drops(f);}
+        for f in self.world.prune_item_frames(None){self.frame_break_drops(f,false);}
     }
 
     fn update_shulker_sentries(&mut self,targetable:bool,dt:f32) {
@@ -4584,12 +4611,10 @@ impl App {
         // Pérola do vazio jogada: teleporta ao bater (dano de queda do
         // teleporte contido: 2 de vida no survival).
         if initial_click && self.held_stack().map(|st| st.item) == Some(ITEM_ENDER_PEARL) {
-            self.endgame.projectiles.push(Projectile::new(
-                ProjectileKind::Pearl,
-                eye + dir * 0.6,
-                dir * 18.0 + Vec3::new(0.0, 2.0, 0.0),
-                0.0,
-            ));
+            let mut pearl=Projectile::new(ProjectileKind::Pearl,eye+dir*0.6,
+                dir*18.0+Vec3::new(0.,2.,0.),0.);
+            pearl.creative_owner=self.survival.mode.is_creative();
+            self.endgame.projectiles.push(pearl);
             if self.survival.mode == GameMode::Survival {
                 let slot = self.survival.inventory.selected;
                 self.survival.inventory.consume_from(slot, 1);
@@ -4598,6 +4623,7 @@ impl App {
         }
         if initial_click && self.held_stack().is_some_and(|held| held.item == crate::item::ITEM_EGG) {
             let mut egg=Projectile::new(ProjectileKind::Egg,eye+dir*0.35,dir*18.0,0.0);
+            egg.creative_owner=self.survival.mode.is_creative();
             self.egg_nonce=self.egg_nonce.wrapping_add(1);
             egg.egg_roll=crate::eggs::hatch_roll(self.base_seed,self.egg_nonce);
             self.endgame.projectiles.push(egg);
@@ -7789,7 +7815,7 @@ impl App {
             if self.survival.mode == GameMode::Survival {
                 damage_held_tool(&mut self.survival, &self.items);
             }
-            self.detonate(hit.block);
+            self.detonate_from(hit.block,self.survival.mode.is_creative());
             return true;
         }
         // Células candidatas: onde o bloco iria e os vizinhos do bloco
@@ -7859,10 +7885,19 @@ impl App {
     /// Explosão contida de TNT (armadilha do templo ou isqueiro):
     /// remove blocos quebráveis em raio pequeno (baú/bedrock ficam),
     /// remesha, avisa redstone/fluido e machuca por distância.
-    fn detonate(&mut self, center: IVec3) {
+    fn detonate(&mut self,center:IVec3){
+        self.detonate_from(center,false);
+    }
+    fn detonate_from(&mut self, center: IVec3, creative_attacker:bool) {
         self.play_at_block(Sound::Explosion, center);
+        let center_pos=Vec3::new(center.x as f32+0.5,center.y as f32+0.5,center.z as f32+0.5);
+        self.blast_item_frames(center_pos,7.0,creative_attacker);
         let (changed, destroyed) =
             crate::structures::explode_destroyed(&mut self.world, center, 3);
+        self.frame_blast_chain(&destroyed,3,creative_attacker);
+        // Suporte destruído por uma cadeia pode ter eliminado a
+        // validação; remove o restante sem recontar os já explodidos.
+        for f in self.world.prune_item_frames(None){self.frame_break_drops(f,creative_attacker);}
         self.explosion_drops(&destroyed, 3);
         for &(pos,id) in &destroyed {
             if crate::campfire::is_campfire(id) { self.drop_campfire_contents(pos); }
@@ -9262,7 +9297,7 @@ impl App {
             );
         }
         if outcome.player_wither_secs > 0.0 && targetable && self.hostile_damage(1.0) > 0.0 {
-            self.survival.effects.apply(EffectKind::Wither, 0, outcome.player_wither_secs);
+            self.survival.effects.apply_java_duration(EffectKind::Wither, 0, outcome.player_wither_secs);
             println!("Esqueleto wither: murcha aplicada!");
         }
         for morte in outcome.deaths {
@@ -9366,7 +9401,7 @@ impl App {
                 );
                 self.player.knockback = self.player.knockback + outcome.player_knockback;
                 if outcome.player_wither_secs > 0.0 {
-                    self.survival.effects.apply(EffectKind::Wither, 0, outcome.player_wither_secs);
+                    self.survival.effects.apply_java_duration(EffectKind::Wither, 0, outcome.player_wither_secs);
                 }
                 println!("Chefe wither bateu: -{applied:.0} de vida e murcha ({:.0}/20)", self.survival.health);
             }
@@ -9437,6 +9472,9 @@ impl App {
                             if index<self.endgame.shulkers.bolts.len() { self.endgame.shulkers.bolts.swap_remove(index); }
                         }
                         ArrowEvent::Flying => self.endgame.projectiles.push(projectile),
+                        ArrowEvent::HitItemFrame{frame}=>{
+                            self.strike_item_frame(frame,projectile.creative_owner||self.survival.mode.is_creative());
+                        }
                         ArrowEvent::HitBlock { recoverable } => {
                             if recoverable {
                                 self.drops.push(DroppedItem::new(
@@ -9471,7 +9509,7 @@ impl App {
                                 self.world.set_block(pos, crate::block::AIR);
                                 self.particles.burst_break(pos, crate::texture::TILE_CRYSTAL);
                                 self.play_at_block(Sound::BlockBreak(material_for_block(crate::block::END_CRYSTAL)), pos);
-                                self.on_end_crystal_destroyed(pos);
+                                self.explode_crystal_from(pos,projectile.creative_owner||self.survival.mode.is_creative());
                                 self.queue_affected(pos);
                                 self.redstone.notify(pos);
                                 self.fluids.notify(pos);
@@ -9525,7 +9563,7 @@ impl App {
                     });
                     if let Some(index) = hit_index {
                         let dir = Vec3::new(projectile.vel.x, 0.0, projectile.vel.z);
-                        self.mobs[index].effects.apply(EffectKind::Wither, 0, WITHER_EFFECT_SECS);
+                        self.mobs[index].effects.apply_java_duration(EffectKind::Wither, 0, WITHER_EFFECT_SECS);
                         if self.mobs[index].hurt(projectile.damage, dir) {
                             let mob = self.mobs.remove(index);
                             let (kind, pos) = (mob.kind, mob.pos);
@@ -9549,7 +9587,12 @@ impl App {
                     if let Some(i)=target {
                         self.mobs[i].vel=self.mobs[i].vel+(projectile.vel*0.08);
                     }
-                    if target.is_some() || event==ProjectileEvent::HitBlock {
+                    if target.is_none(){
+                        if let ProjectileEvent::HitItemFrame(frame)=event{
+                            self.strike_item_frame(frame,projectile.creative_owner||self.survival.mode.is_creative());
+                        }
+                    }
+                    if target.is_some() || matches!(event,ProjectileEvent::HitBlock|ProjectileEvent::HitItemFrame(_)) {
                         if self.eco.is_none() {
                             self.farm_active |= crate::eggs::hatch(
                                 &mut self.mobs,&self.world,projectile.pos,projectile.egg_roll,self.farm_clock
@@ -9559,6 +9602,17 @@ impl App {
                     }
                 }
                 match (projectile.kind, event) {
+                    (ProjectileKind::SkeletonArrow|ProjectileKind::BlazeFireball,ProjectileEvent::HitItemFrame(frame))=>{
+                        self.strike_item_frame(frame,false);
+                    }
+                    (ProjectileKind::GhastFireball,ProjectileEvent::HitItemFrame(_))=>{
+                        self.blast_item_frames(projectile.pos,2.,false);
+                    }
+                    (ProjectileKind::WitherSkull,ProjectileEvent::HitItemFrame(frame))=>{
+                        let radius=wither_blast_radius(self.settings.difficulty,false);
+                        if radius>0{self.wither_explosion(projectile.pos,radius,true);}
+                        else {self.strike_item_frame(frame,false);}
+                    }
                     (_, ProjectileEvent::Flying) => self.endgame.projectiles.push(projectile),
                     (ProjectileKind::WitherSkull, ProjectileEvent::HitPlayer) => {
                         let (applied, _) = self.survival.damage_reduced(
@@ -9569,7 +9623,7 @@ impl App {
                         self.player.knockback =
                             self.player.knockback + dir * 6.0 + Vec3::new(0.0, 2.5, 0.0);
                         if self.hostile_damage(1.0) > 0.0 {
-                            self.survival.effects.apply(EffectKind::Wither, 0, WITHER_EFFECT_SECS);
+                            self.survival.effects.apply_java_duration(EffectKind::Wither, 0, WITHER_EFFECT_SECS);
                         }
                         println!("Cranio do wither: -{applied:.0} de vida e murcha ({:.0}/20)", self.survival.health);
                         let radius = wither_blast_radius(self.settings.difficulty, false);
@@ -9579,7 +9633,7 @@ impl App {
                         let radius = wither_blast_radius(self.settings.difficulty, false);
                         self.wither_explosion(projectile.pos, radius, true);
                     }
-                    (ProjectileKind::DragonFireball, ProjectileEvent::HitPlayer | ProjectileEvent::HitBlock) => {
+                    (ProjectileKind::DragonFireball, ProjectileEvent::HitPlayer | ProjectileEvent::HitBlock | ProjectileEvent::HitItemFrame(_)) => {
                         if self.world.dimension == Dimension::Final {
                             let delta = self.player.pos - projectile.pos;
                             let pos = if targetable && delta.dot(delta) < 16.0 {
@@ -9635,7 +9689,10 @@ impl App {
                     (ProjectileKind::Pearl, ProjectileEvent::HitGateway(at)) => {
                         self.try_end_gateway(at);
                     }
-                    (ProjectileKind::Pearl, _) => {
+                    (ProjectileKind::Pearl, event) => {
+                        if let ProjectileEvent::HitItemFrame(frame)=event{
+                            self.strike_item_frame(frame,projectile.creative_owner||self.survival.mode.is_creative());
+                        }
                         if projectile.pos.y > 1.0 {
                             self.swim_audio.reset();
                             self.player.pos = projectile.pos;
@@ -13094,6 +13151,8 @@ impl ApplicationHandler for App {
                             self.start.elapsed().as_secs_f32(),
                             self.survival.effects.has(EffectKind::Hunger),
                             self.survival.absorption(),
+                            self.survival.armor_points(&self.items),
+                            crate::hud::HeartStyle::for_effects(&self.survival.effects),
                             Some(&mut split_hotbar),
                         );
                         if let Some(stack) = self.survival.offhand() {
@@ -18558,5 +18617,159 @@ mod general_item_frame_app_test {
         assert!(app.world.item_frames().is_empty());
         assert!(app.drops.is_empty());
         println!("GENERAL_FRAME_CREATIVE_OK consumed=0 dropped=0 removed=1");
+    }
+}
+
+#[cfg(test)]
+mod armor_hud_app_test {
+    use super::*;
+    use crate::{item::ITEM_IRON_CHESTPLATE,hud::{HeartStyle,SurvivalHudCache}};
+    #[test]
+    fn armadura_vestida_no_app_alimenta_indicador_real() {
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.world=World::new(9);
+        app.goto(ShellScreen::Playing);
+        app.player.pos=Vec3::new(0.5,150.,0.5);
+        app.player.pitch=0.9;
+        app.grabbed=true;app.ui_open=false;app.survival.mode=GameMode::Survival;
+        app.survival.inventory.selected=0;
+        let mut cache=SurvivalHudCache::default();
+        let slots=[SlotView::default();9];
+        let draw=|cache:&mut SurvivalHudCache,app:&App|cache.build(16./9.,0,slots,app.survival.health,
+            app.survival.hunger,None,false,0.,0,0.,false,app.survival.absorption(),app.survival.armor_points(&app.items),
+            HeartStyle::for_effects(&app.survival.effects),None);
+        let before=draw(&mut cache,&app);
+        app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_IRON_CHESTPLATE,1));
+        app.use_right(true);
+        assert_eq!(app.survival.armor_points(&app.items),6);
+        assert!(app.survival.inventory.slots[0].is_none());
+        let dressed=draw(&mut cache,&app);assert!(dressed.len()>before.len());
+        app.survival.effects.apply(EffectKind::Poison,0,5.);
+        let poisoned=draw(&mut cache,&app);assert_ne!(dressed,poisoned);
+        app.survival.effects.clear();app.survival.armor=[None;4];
+        assert_eq!(draw(&mut cache,&app),before);
+        println!("ARMOR_HUD_APP_OK equipped=6 poison=1 removed=0 original_restored=1");
+    }
+}
+
+#[cfg(test)]
+mod item_frame_damage_app_test{
+    use super::*;
+    use crate::{item::{ITEM_BOW,ITEM_ARROW,ITEM_ITEM_FRAME,ITEM_STICK},item_frame::{FrameState,ItemFrame}};
+    fn fixture(mode:GameMode)->(App,ItemFrame,ItemStack){
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.world=World::new(24);
+        let support=IVec3::new(8,160,8);
+        app.world.set_block_quiet(support,crate::block::BEDROCK);
+        app.world.set_block_quiet(IVec3::new(2,159,2),STONE);
+        app.player=Player::new(Vec3::new(2.5,160.,2.5));
+        app.fall_peak_y=160.;
+        app.survival.mode=mode;app.screen=ShellScreen::Playing;
+        let frame=ItemFrame::placed(support+IVec3::new(0,0,1),IVec3::new(0,0,1)).unwrap();
+        assert!(app.world.place_item_frame(frame));
+        let mut stack=ItemStack::new(&app.items,ITEM_STICK,1);
+        stack.name=crate::item::ItemName::new("troféu");
+        assert!(app.world.insert_frame_item(frame,stack,&app.items));
+        (app,frame,stack)
+    }
+    fn fire(app:&mut App,frame:ItemFrame){
+        // Mesmo ciclo de munição/arco da interface; o ponto de
+        // lançamento isolado elimina mira/gravidade do fixture.
+        app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_BOW,1));
+        app.survival.inventory.slots[1]=Some(ItemStack::new(&app.items,ITEM_ARROW,3));
+        app.survival.inventory.selected=0;
+        let mut bow=crate::bow::BowDraw::default();
+        let inv=&mut app.survival.inventory;
+        let mode=app.survival.mode;
+        assert!(bow.begin(inv,mode));
+        bow.advance(1.,inv,mode);
+        let origin=frame.center()+frame.normal()*1.0;
+        let p=bow.release(inv,mode,origin,frame.normal()*-1.).unwrap();
+        assert_eq!(inv.slots[1].unwrap().count,if mode.is_creative(){3}else{2});
+        app.endgame.projectiles.push(p);
+        app.update(0.05);
+        assert!(app.endgame.projectiles.iter().all(|p|p.kind!=ProjectileKind::PlayerArrow));
+    }
+    #[test]
+    fn flecha_atinge_moldura_antes_bloco_e_dropa_um_por_golpe(){
+        let (mut app,frame,stack)=fixture(GameMode::Survival);
+        fire(&mut app,frame);
+        assert_eq!(app.world.item_frames()[0].state,FrameState::Empty);
+        assert_eq!(app.drops.len(),1);
+        assert_eq!(app.drops[0].stack,stack);
+        fire(&mut app,frame);
+        assert!(app.world.item_frames().is_empty());
+        assert_eq!(app.drops.len(),2);
+        assert_eq!(app.drops[1].stack.item,ITEM_ITEM_FRAME);
+        assert_eq!(app.world.get_block(frame.support()),crate::block::BEDROCK);
+        app.update(0.05);assert_eq!(app.drops.len(),2);
+        let dir=std::env::temp_dir().join(format!("techcraft-frame-damage-{}",std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let path=dir.join("mundo.dvxl");
+        app.current_world=Some(crate::shell::WorldEntry{name:"QA moldura".into(),slug:"qa-frame-damage".into(),dir:dir.clone(),
+            save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None});
+        assert!(app.save_game());
+        let mut reopened=App::build(AudioEngine::silent_for_test);
+        reopened.load_save_from(&path).unwrap();
+        assert!(reopened.world.item_frames().is_empty());
+        assert_eq!(reopened.drops.len(),2);
+        assert_eq!(reopened.drops[0].stack,stack);
+        assert_eq!(reopened.drops[1].stack.item,ITEM_ITEM_FRAME);
+        std::fs::remove_dir_all(dir).unwrap();
+        println!("FRAME_ARROW_APP_OK fired=2 content=1 frame=1 support=1 reopened=1 duplication=0");
+    }
+    #[test]
+    fn tnt_dano_direto_com_apoio_protegido_e_controle_criativo(){
+        for mode in [GameMode::Survival,GameMode::Creative]{
+            let (mut app,frame,stack)=fixture(mode);
+            let other_support=IVec3::new(14,160,2);
+            app.world.set_block_quiet(other_support,crate::block::BEDROCK);
+            let other=ItemFrame::placed(other_support+IVec3::new(0,0,1),IVec3::new(0,0,1)).unwrap();
+            assert!(app.world.place_item_frame(other));
+            let tnt=IVec3::new(8,160,11);
+            app.world.set_block_quiet(tnt,crate::block::TNT);
+            app.detonate_from(tnt,mode.is_creative());
+            assert_eq!(app.world.get_block(frame.support()),crate::block::BEDROCK);
+            assert_eq!(app.world.item_frames(),&[other]);
+            let drops=app.drops.iter().filter(|d|d.stack.item==ITEM_ITEM_FRAME||d.stack==stack).count();
+            assert_eq!(drops,if mode.is_creative(){0}else{2});
+            app.detonate_from(tnt,mode.is_creative());
+            assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_ITEM_FRAME||d.stack==stack).count(),drops);
+        }
+        let (mut sandbox,frame,_) = fixture(GameMode::Creative);
+        fire(&mut sandbox,frame);
+        assert!(sandbox.drops.is_empty());
+        assert_eq!(sandbox.world.item_frames()[0].state,FrameState::Empty);
+        fire(&mut sandbox,frame);assert!(sandbox.world.item_frames().is_empty());
+        assert!(sandbox.drops.is_empty());
+        println!("FRAME_BLAST_APP_OK protected_support=2 survival_drops=2 creative_drops=0 creative_arrows=2 repeat=0");
+    }
+    #[test]
+    fn explosao_navio_deixa_tombstone_e_esqueleto_nao_e_jogador_criativo(){
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.world=World::new_dimension(24,Dimension::Final);
+        let f=ItemFrame::from_ship_marker(IVec3::new(8,160,8),1);
+        app.world.set_block_quiet(f.support(),crate::block::BEDROCK);
+        assert!(app.world.register_ship_frame(f));
+        app.survival.mode=GameMode::Creative;app.screen=ShellScreen::Playing;
+        app.world.set_block_quiet(IVec3::new(2,159,2),STONE);
+        app.player=Player::new(Vec3::new(2.5,160.,2.5));app.fall_peak_y=160.;
+        let p=Projectile::new(ProjectileKind::SkeletonArrow,f.center()+f.normal()*1.,f.normal()*-30.,4.);
+        app.endgame.projectiles.push(p);
+        app.update(0.05);
+        assert_eq!(app.world.item_frames()[0].state,FrameState::Empty);
+        assert_eq!(app.drops.len(),1);assert_eq!(app.drops[0].stack.item,crate::item::ITEM_ELYTRA);
+        app.creeper_blast(f.center()+f.normal()*2.);
+        assert_eq!(app.world.get_block(f.support()),crate::block::BEDROCK);
+        assert_eq!(app.world.item_frames()[0].state,FrameState::Removed);
+        assert_eq!(app.drops.len(),2);assert_eq!(app.drops[1].stack.item,ITEM_ITEM_FRAME);
+        let mut reopened=save::game_from_bytes(&save::world_to_bytes(&app.world)).unwrap().world;
+        assert_eq!(reopened.item_frames()[0].state,FrameState::Removed);
+        assert!(!reopened.register_ship_frame(f));
+        let replacement=ItemFrame::placed(f.at,IVec3::new(f.at.x-f.support().x,f.at.y-f.support().y,f.at.z-f.support().z)).unwrap();
+        assert!(reopened.place_item_frame(replacement));
+        assert!(!reopened.take_frame_elytra(f.at));
+        assert_eq!(reopened.item_frames().iter().filter(|f|f.state==FrameState::Empty).count(),1);
+        println!("FRAME_HOSTILE_APP_OK skeleton=1 creeper=1 support=1 tombstone=1 replace=1 elytra_duplicate=0");
     }
 }

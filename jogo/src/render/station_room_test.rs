@@ -296,12 +296,20 @@ fn comida_contaminada_no_app_reabre_com_fome_e_leite_remove() {
     println!("GENERAL_FOOD_APP_OK ate=2 reopens=2 milk=1 exhaustion_preserved=1 source_unchanged=1");
     // Segundo grupo da mesma sala: alimentos mais efeitos de câmera e moldura
     // simultâneos, sem criar outro mundo de teste nem reutilizar o save original.
-    use crate::item::{ITEM_PUFFERFISH,ITEM_GOLDEN_APPLE,ITEM_ITEM_FRAME,ITEM_STICK};
+    use crate::item::{ITEM_PUFFERFISH,ITEM_GOLDEN_APPLE,ITEM_ITEM_FRAME,ITEM_STICK,ITEM_IRON_CHESTPLATE};
     use crate::item_frame::FrameState;
+    let armor_slot=app.survival.inventory.slots.iter().position(|s|s.is_some_and(|st|st.item==ITEM_IRON_CHESTPLATE)).unwrap();
+    app.survival.inventory.slots.swap(armor_slot,8);
+    app.survival.inventory.selected=8;
+    app.player.pitch=0.9;
+    app.use_right(true);
+    assert_eq!(app.survival.armor_points(&app.items),6);
+    assert!(app.survival.inventory.held().is_none());
     let projection=app.world_projection(16./9.,128.);
     consume(&mut app,ITEM_PUFFERFISH);
     for _ in 0..20 {app.tick_survival_effects(0.05);}
     assert!(app.survival.effects.has(EffectKind::Nausea));
+    assert_eq!(crate::hud::HeartStyle::for_effects(&app.survival.effects),crate::hud::HeartStyle::Poisoned);
     assert_ne!(app.world_projection(16./9.,128.),projection);
     consume(&mut app,ITEM_GOLDEN_APPLE);
     assert_eq!(app.survival.absorption(),4.);
@@ -367,4 +375,7 @@ fn comida_contaminada_no_app_reabre_com_fome_e_leite_remove() {
     assert_eq!(app.survival.inventory.count_item(ITEM_BUCKET),2);
     assert_eq!(fs::read(&source.save_path).unwrap(),original);
     println!("GENERAL_FOOD_FRAME_APP_OK puffer=1 apple=1 frames=1 rotation=1 recovered=2 milk=2 reopens=4 source_unchanged=1");
+    assert_eq!(app.survival.armor_points(&app.items),6);
+    assert_eq!(crate::hud::HeartStyle::for_effects(&app.survival.effects),crate::hud::HeartStyle::Normal);
+    println!("GENERAL_14_ARMOR_APP_OK equipped=6 poison=1 milk=2 kept=6 reopens=4");
 }

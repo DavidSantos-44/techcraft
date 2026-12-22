@@ -2615,7 +2615,7 @@ struct HudSlotCache {
 
 #[derive(Default)]
 struct HudStatusCache {
-    key: Option<(f32, f32, f32, f32, u32, bool, f32)>,
+    key: Option<(f32, f32, f32, f32, u32, bool, f32, u32, HeartStyle)>,
     vertices: Vec<HudVertex>,
 }
 
@@ -2625,11 +2625,11 @@ impl SurvivalHudCache {
         &mut self, aspect: f32, selected: usize, hotbar: [SlotView; 9],
         health: f32, hunger: f32, break_progress: Option<f32>, creative: bool,
         xp_fraction: f32, xp_level: u32, time_secs: f32, hunger_effect: bool,
-        absorption: f32, split_backdrop: Option<&mut bool>,
+        absorption: f32, armor_points: u32, heart_style: HeartStyle, split_backdrop: Option<&mut bool>,
     ) -> Vec<HudVertex> {
         build_survival_hud_inner(aspect, selected, hotbar, health, hunger,
             break_progress, creative, xp_fraction, xp_level, time_secs,
-            hunger_effect, absorption, split_backdrop, Some(self))
+            hunger_effect, absorption, armor_points, heart_style, split_backdrop, Some(self))
     }
 }
 
@@ -2668,7 +2668,7 @@ pub(crate) fn build_survival_hud_layered(
 ) -> Vec<HudVertex> {
     build_survival_hud_inner(aspect, selected, hotbar, health, hunger,
         break_progress, creative, xp_fraction, xp_level, time_secs,
-        hunger_effect, 0.0, split_backdrop, None)
+        hunger_effect, 0.0, 0, HeartStyle::Normal, split_backdrop, None)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2685,6 +2685,8 @@ fn build_survival_hud_inner(
     time_secs: f32,
     hunger_effect: bool,
     absorption: f32,
+    armor_points: u32,
+    heart_style: HeartStyle,
     split_backdrop: Option<&mut bool>,
     mut cache: Option<&mut SurvivalHudCache>,
 ) -> Vec<HudVertex> {
@@ -2729,17 +2731,17 @@ fn build_survival_hud_inner(
 
     if !creative {
         if let Some(cache) = cache.as_deref_mut() {
-            let key = (aspect, health, hunger, xp_fraction, xp_level, hunger_effect, absorption);
+            let key = (aspect, health, hunger, xp_fraction, xp_level, hunger_effect, absorption, armor_points, heart_style);
             if cache.status.key != Some(key) {
                 cache.status.vertices.clear();
                 push_survival_status(&mut cache.status.vertices, aspect, health, hunger,
-                    xp_fraction, xp_level, hunger_effect, absorption, x_start, y_bottom, slot_h, total_w);
+                    xp_fraction, xp_level, hunger_effect, absorption, armor_points, heart_style, x_start, y_bottom, slot_h, total_w);
                 cache.status.key = Some(key);
             }
             v.extend_from_slice(&cache.status.vertices);
         } else {
             push_survival_status(&mut v, aspect, health, hunger, xp_fraction,
-                xp_level, hunger_effect, absorption, x_start, y_bottom, slot_h, total_w);
+                xp_level, hunger_effect, absorption, armor_points, heart_style, x_start, y_bottom, slot_h, total_w);
         }
     }
 
@@ -2763,6 +2765,7 @@ fn build_survival_hud_inner(
 fn push_survival_status(
     v: &mut Vec<HudVertex>, aspect: f32, health: f32, hunger: f32,
     xp_fraction: f32, xp_level: u32, hunger_effect: bool, absorption: f32,
+    armor_points: u32, heart_style: HeartStyle,
     x_start: f32, y_bottom: f32, slot_h: f32, total_w: f32,
 ) {
     // Corações à esquerda, fome à direita, sobre a hotbar e acima
@@ -2773,19 +2776,7 @@ fn push_survival_status(
         let heart_fill = ((health - i as f32 * 2.0) / 2.0).clamp(0.0, 1.0);
         let hx = x_start + i as f32 * step;
         let heart_rect = (hx, y, hx + icon_w, y + icon_h);
-        let drew_heart = sprites.is_some_and(|s| {
-            push_pack_status_icon(
-                v,
-                heart_rect,
-                s.heart_container.as_ref(),
-                s.heart_full.as_ref(),
-                s.heart_half.as_ref(),
-                heart_fill,
-            )
-        });
-        if !drew_heart {
-            push_status_icon(v, &HEART, heart_rect, heart_fill, [0.92, 0.16, 0.20, 1.0]);
-        }
+        push_health_heart(v,heart_rect,heart_fill,heart_style,sprites);
         let hunger_fill = ((hunger - i as f32 * 2.0) / 2.0).clamp(0.0, 1.0);
         let fx = x_start + total_w - icon_w - i as f32 * step;
         let food_rect = (fx, y, fx + icon_w, y + icon_h);
@@ -2794,7 +2785,8 @@ fn push_survival_status(
 
     // Os corações de absorção têm uma segunda fileira à esquerda;
     // as bolhas e a fome permanecem no lado direito.
-    push_absorption_hearts(v, aspect, absorption, sprites);
+    push_absorption_hearts_styled(v, aspect, absorption, heart_style, sprites);
+    push_armor_row(v, aspect, armor_points, absorption, sprites);
 
     // Barra de XP logo acima da hotbar, com o nível no centro.
     // Com pacote externo, fundo + progresso são os sprites
@@ -2835,8 +2827,81 @@ fn push_survival_status(
     }
 }
 
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum HeartStyle { Normal, Poisoned, Withered }
+
+impl HeartStyle {
+    pub fn for_effects(effects:&crate::alchemy::EffectSet)->Self {
+        use crate::alchemy::EffectKind;
+        // A Java seleciona veneno antes de murcha quando ambos estão ativos.
+        if effects.has(EffectKind::Poison) {Self::Poisoned}
+        else if effects.has(EffectKind::Wither) {Self::Withered}
+        else {Self::Normal}
+    }
+}
+
+fn push_health_heart(
+    v:&mut Vec<HudVertex>,rect:Rect,fill:f32,style:HeartStyle,
+    sprites:Option<&crate::texpack::HudSprites>,
+) {
+    // A fileira saudável continua no caminho e cores anteriores.
+    let drew=sprites.is_some_and(|s|{
+        let (full,half)=match style {
+            HeartStyle::Normal=>(s.heart_full.as_ref(),s.heart_half.as_ref()),
+            HeartStyle::Poisoned=>(s.heart_poisoned_full.as_ref(),s.heart_poisoned_half.as_ref()),
+            HeartStyle::Withered=>(s.heart_withered_full.as_ref(),s.heart_withered_half.as_ref()),
+        };
+        if style!=HeartStyle::Normal && (full.is_none() || half.is_none()) {return false;}
+        push_pack_status_icon(v,rect,s.heart_container.as_ref(),full,half,fill)
+    });
+    if !drew {
+        let color=match style {
+            HeartStyle::Normal=>[0.92,0.16,0.20,1.],
+            HeartStyle::Poisoned=>[0.32,0.55,0.12,1.],
+            HeartStyle::Withered=>[0.20,0.20,0.23,1.],
+        };
+        push_status_icon(v,&HEART,rect,fill,color);
+    }
+}
+
+const ARMOR_HUD_ICON:[&str;9]=[
+    "..KK.KK..",".KLLKLLK.","KLLPPPLLK","KPPPpPPPK",".KPPpPPK.",
+    ".KPPpPPK.",".KpppppK.",".KpppppK.","..KKKKK.."
+];
+
+fn push_armor_row(
+    v:&mut Vec<HudVertex>,aspect:f32,points:u32,absorption:f32,
+    sprites:Option<&crate::texpack::HudSprites>,
+) {
+    if points==0 {return;}
+    let (x_start,_,_,slot_h,_)=hotbar_geometry(aspect);
+    let (icon_w,icon_h,step,y)=status_row_geometry(aspect);
+    // A fileira sobe acima dos corações dourados quando presentes;
+    // lado direito (ar/fome) mantém seu layout.
+    let row_height=slot_h*0.5;
+    let y=y+row_height*if absorption>0.0 {2.0}else{1.0};
+    for i in 0..10 {
+        let remaining=points.min(20).saturating_sub(i*2);
+        let x=x_start+i as f32*step;
+        let rect=(x,y,x+icon_w,y+icon_h);
+        let sprite=sprites.and_then(|s|match remaining {
+            0=>s.armor_empty.as_ref(),1=>s.armor_half.as_ref(),_=>s.armor_full.as_ref(),
+        });
+        if let Some(image)=sprite {push_image(v,rect,image);}
+        else {push_status_icon(v,&ARMOR_HUD_ICON,rect,(remaining as f32*0.5).min(1.),[0.79,0.83,0.88,1.]);}
+    }
+}
+
+#[cfg(test)]
 fn push_absorption_hearts(
     v: &mut Vec<HudVertex>, aspect: f32, amount: f32,
+    sprites: Option<&crate::texpack::HudSprites>,
+) {
+    push_absorption_hearts_styled(v,aspect,amount,HeartStyle::Normal,sprites);
+}
+
+fn push_absorption_hearts_styled(
+    v: &mut Vec<HudVertex>, aspect: f32, amount: f32, style:HeartStyle,
     sprites: Option<&crate::texpack::HudSprites>,
 ) {
     if !amount.is_finite() || amount <= 0.0 { return; }
@@ -2849,10 +2914,17 @@ fn push_absorption_hearts(
         let x = x_start + i as f32 * step;
         let rect = (x, y, x + icon_w, y + icon_h);
         let drawn = sprites.is_some_and(|s| {
-            let (Some(bg), Some(full), Some(half)) = (&s.heart_container, &s.heart_absorbing_full, &s.heart_absorbing_half) else { return false; };
-            push_pack_status_icon(v, rect, Some(bg), Some(full), Some(half), fill)
+            // Na Java a murcha também escurece os corações extras;
+            // veneno mantém a aparência dourada da absorção.
+            let (full,half)=if style==HeartStyle::Withered {(&s.heart_withered_full,&s.heart_withered_half)}
+                else {(&s.heart_absorbing_full,&s.heart_absorbing_half)};
+            let (Some(bg),Some(full),Some(half))=(&s.heart_container,full,half) else {return false;};
+            push_pack_status_icon(v,rect,Some(bg),Some(full),Some(half),fill)
         });
-        if !drawn { push_status_icon(v, &HEART, rect, fill, [1.0, 0.74, 0.10, 1.0]); }
+        if !drawn {
+            let color=if style==HeartStyle::Withered {[0.20,0.20,0.23,1.]}else{[1.0,0.74,0.10,1.0]};
+            push_status_icon(v,&HEART,rect,fill,color);
+        }
     }
 }
 
@@ -6910,7 +6982,7 @@ mod survival_hud_cache_bench {
         let mut split=false;
         let v= match cache {
             Some(cache)=>cache.build(f.aspect,f.selected,f.slots,f.health,f.hunger,f.progress,
-                f.creative,f.fraction,f.level,f.time,f.hunger_effect,0.0,Some(&mut split)),
+                f.creative,f.fraction,f.level,f.time,f.hunger_effect,0.0,0,HeartStyle::Normal,Some(&mut split)),
             None=>build_survival_hud_layered(f.aspect,f.selected,f.slots,f.health,f.hunger,f.progress,
                 f.creative,f.fraction,f.level,f.time,f.hunger_effect,Some(&mut split)),
         };
@@ -6953,5 +7025,86 @@ mod survival_hud_cache_bench {
             println!("SURVIVAL_HUD_CACHE_OK pack={} case={name} frames=240 vertices={vertices} old_p50_us={:.3} new_p50_us={:.3} old_p90_us={:.3} new_p90_us={:.3}",
                 pack as u8,samples[0][4],samples[1][4],samples[0][8],samples[1][8]);
         }
+    }
+}
+
+#[cfg(test)]
+mod armor_status_hud_tests {
+    use super::*;
+    use crate::{alchemy::{EffectKind,EffectSet},texpack::{HudSprites,Image}};
+
+    fn pixel(rgb:[u8;3])->Option<Image> {Some(Image {width:1,height:1,rgba:vec![rgb[0],rgb[1],rgb[2],255]})}
+    fn rgb(v:&HudVertex)->Vec<u8> {v.color[..3].iter().map(|c|(c*255.).round() as u8).collect()}
+    #[test]
+    fn armadura_meia_e_cheia_sobem_acima_da_absorcao() {
+        let sprites=HudSprites { armor_empty:pixel([45,45,45]),armor_half:pixel([120,120,120]),
+            armor_full:pixel([220,220,220]),..Default::default() };
+        let aspect=16./9.;
+        let mut v=Vec::new();
+        push_armor_row(&mut v,aspect,0,0.,Some(&sprites));
+        assert!(v.is_empty());
+        push_armor_row(&mut v,aspect,7,0.,Some(&sprites));
+        assert_eq!(v.len(),60);
+        for i in 0..10 {
+            let expect=if i<3 {[220,220,220]}else if i==3 {[120,120,120]}else{[45,45,45]};
+            assert_eq!(rgb(&v[6*i]),expect);
+        }
+        let first=v[0].position[1];
+        v.clear();
+        push_armor_row(&mut v,aspect,7,4.,Some(&sprites));
+        let (_,_,_,slot_h,_)=hotbar_geometry(aspect);
+        assert!((v[0].position[1]-first-slot_h*0.5).abs()<1e-6);
+        v.clear();
+        push_armor_row(&mut v,aspect,7,0.,None);
+        assert!(!v.is_empty());
+        println!("ARMOR_HUD_OK icons=10 full=3 half=1 empty=6 zero=0 raised=1");
+    }
+
+    #[test]
+    fn coracoes_status_usa_sprites_locais_e_mantem_saudavel() {
+        let sprites=HudSprites {
+            heart_container:pixel([30,30,30]),heart_full:pixel([220,20,20]),heart_half:pixel([180,15,15]),
+            heart_poisoned_full:pixel([50,140,20]),heart_poisoned_half:pixel([40,110,15]),
+            heart_withered_full:pixel([22,25,28]),heart_withered_half:pixel([35,38,42]),
+            ..Default::default()
+        };
+        let rect=(0.,0.,1.,1.);
+        let mut v=Vec::new();
+        for (style,full,half) in [(HeartStyle::Normal,[220,20,20],[180,15,15]),
+            (HeartStyle::Poisoned,[50,140,20],[40,110,15]),(HeartStyle::Withered,[22,25,28],[35,38,42])] {
+            push_health_heart(&mut v,rect,1.,style,Some(&sprites));
+            assert_eq!(rgb(v.last().unwrap()),full);
+            v.clear();
+            push_health_heart(&mut v,rect,0.5,style,Some(&sprites));
+            assert_eq!(rgb(v.last().unwrap()),half);
+            v.clear();
+        }
+        let mut effects=EffectSet::new();
+        assert_eq!(HeartStyle::for_effects(&effects),HeartStyle::Normal);
+        effects.apply(EffectKind::Poison,0,5.);
+        assert_eq!(HeartStyle::for_effects(&effects),HeartStyle::Poisoned);
+        effects.apply(EffectKind::Wither,0,5.);
+        assert_eq!(HeartStyle::for_effects(&effects),HeartStyle::Poisoned);
+        effects.remove(EffectKind::Poison);
+        assert_eq!(HeartStyle::for_effects(&effects),HeartStyle::Withered);
+        push_absorption_hearts_styled(&mut v,16./9.,2.,HeartStyle::Withered,Some(&sprites));
+        assert_eq!(rgb(v.last().unwrap()),[22,25,28]);
+        effects.clear();
+        assert_eq!(HeartStyle::for_effects(&effects),HeartStyle::Normal);
+        println!("HEART_STATUS_HUD_OK normal=1 poisoned=1 withered=1 halves=3 priority=1");
+    }
+
+    #[test]
+    fn cache_invalida_armadura_e_efeito_sem_trocar_hotbar() {
+        let mut cache=SurvivalHudCache::default();
+        let slots=[SlotView::default();9];
+        for (armor,health,abs,style) in [(0,20.,0.,HeartStyle::Normal),(7,13.,4.,HeartStyle::Poisoned),
+            (7,13.,4.,HeartStyle::Withered),(0,13.,0.,HeartStyle::Normal)]{
+            let mut split1=false;let mut split2=false;
+            let cached=cache.build(16./9.,0,slots,health,10.,None,false,0.,0,1.,false,abs,armor,style,Some(&mut split1));
+            let old=build_survival_hud_inner(16./9.,0,slots,health,10.,None,false,0.,0,1.,false,abs,armor,style,Some(&mut split2),None);
+            assert_eq!(split1,split2);assert_eq!(cached,old);
+        }
+        println!("ARMOR_STATUS_CACHE_OK changes=4 exact=1");
     }
 }

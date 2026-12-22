@@ -4,7 +4,7 @@ use jogo_voxel::{
     item::{ItemRegistry,ItemStack,ITEM_GOLDEN_APPLE,ITEM_MILK_BUCKET,ITEM_BUCKET},
     milk::{finish_drinking,BucketUse},
     survival::{SurvivalState,GameMode}, save::{game_to_bytes,game_from_bytes,save_version_of,
-        PlayerSave,SAVE_VERSION_FOOD_EXHAUSTION,SAVE_VERSION_ABSORPTION,SAVE_VERSION},
+        PlayerSave,SAVE_VERSION_FOOD_EXHAUSTION,SAVE_VERSION_ABSORPTION,SAVE_VERSION_EFFECT_PHASE,SAVE_VERSION},
     math::Vec3,world::World,
 };
 
@@ -133,10 +133,12 @@ fn save_preserva_absorcao_parcial_e_leite_tira_sem_dobrar() {
     assert_eq!(save_version_of(&old),Some(SAVE_VERSION));
     assert_eq!(game_from_bytes(&old).unwrap().player.unwrap().survival.absorption(),0.);
     let bytes=encode(p.clone());
-    assert_eq!(save_version_of(&bytes),Some(SAVE_VERSION_ABSORPTION));
+    assert_eq!(save_version_of(&bytes),Some(SAVE_VERSION_EFFECT_PHASE));
     let n=bytes.len();
-    assert_eq!(u32::from_le_bytes(bytes[n-12..n-8].try_into().unwrap()),SAVE_VERSION_FOOD_EXHAUSTION);
-    assert_eq!(&bytes[n-8..n-4],b"ABS1");
+    assert_eq!(u32::from_le_bytes(bytes[n-12..n-8].try_into().unwrap()),SAVE_VERSION_ABSORPTION);
+    assert_eq!(&bytes[n-8..n-4],b"EPH1");
+    assert_eq!(u32::from_le_bytes(bytes[n-24..n-20].try_into().unwrap()),SAVE_VERSION_FOOD_EXHAUSTION);
+    assert_eq!(&bytes[n-20..n-16],b"ABS1");
     let mut q=game_from_bytes(&bytes).unwrap().player.unwrap().survival;
     assert_eq!(q.absorption(),2.5);
     assert_eq!(q.effects,p.effects);
