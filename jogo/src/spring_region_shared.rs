@@ -45,58 +45,85 @@ fn regional_mouths(seed:u64, owner:ChunkPos, base:&[Arc<Chunk>]) -> (Vec<Mouth>,
     (candidates,heights)
 }
 
+#[derive(Clone,Copy,Debug,Default,PartialEq,Eq)]
+struct SelectionStats {
+    candidates:usize,
+    considered:usize,
+    solved:usize,
+    repeated_solves:usize,
+    current_veto:usize,
+    chosen:usize,
+}
+
 fn tile_plan(seed: u64, tile: Tile, base: Vec<Arc<Chunk>>) -> Result<Option<RegionPlan>, ProofError> {
-    region_plan(seed,tile.owner(),base).map(|plan| plan.map(|spring| RegionPlan {tile,spring}))
+    tile_plan_measured(seed,tile,base,false).map(|(plan,_)|plan)
+}
+fn tile_plan_measured(seed:u64,tile:Tile,base:Vec<Arc<Chunk>>,guard:bool)->Result<(Option<RegionPlan>,SelectionStats),ProofError> {
+    region_plan_measured(seed,tile.owner(),base,guard).map(|(plan,stats)|(plan.map(|spring|RegionPlan{tile,spring}),stats))
+}
+
+/// Pré-triagem conservadora de direção. A regra é exatamente a mesma
+/// da comparação final: água anterior fora do footprint, no raio 1
+/// que pode ler o novo bloco, não pode mudar vetor. Só vê halo puro;
+/// a prova de chegada real continua obrigatória e pode vetar depois.
+fn prior_current_veto(original:&World,trial:&World,writes:&[(i32,i32,i32,BlockId,BlockId)])->bool {
+    let footprint:HashSet<_>=writes.iter().map(|&(x,y,z,_,_)|IVec3::new(x,y,z)).collect();
+    let mut neighborhood=HashSet::new();
+    for &p in &footprint {for dy in -1..=1 {for dz in -1..=1 {for dx in -1..=1 {
+        let q=p+IVec3::new(dx,dy,dz);
+        if !footprint.contains(&q){neighborhood.insert(q);}
+    }}}}
+    neighborhood.into_iter().filter(|p|(0..WORLD_HEIGHT).contains(&p.y)).any(|p|!original.is_resident(p)||!trial.is_resident(p)
+        || (is_water(original.get_block(p)) && water_flow_direction(original,p)!=water_flow_direction(trial,p)))
 }
 
 /// Uma única região de mundo novo pode ser centrada no spawn sem
 /// alterar a ordem de prime. Não existe combinação de regiões sobrepostas.
-fn region_plan(seed:u64, owner:ChunkPos, mut base:Vec<Arc<Chunk>>)
+/// O piloto e as sondas existentes continuam com a seleção original.
+fn region_plan(seed:u64, owner:ChunkPos, base:Vec<Arc<Chunk>>)
     -> Result<Option<SpringPlan>,ProofError>
 {
-    sort_validated_halo(owner, &mut base)?;
-    // Mantém só o miolo de 3×3; o próprio solver veta se qualquer
-    // célula tocar o anel externo. Não tapamos saídas para caber.
-    let (candidates,_) = regional_mouths(seed,owner,&base);
-    // Tentativas iniciais devem cobrir trechos diferentes da caverna.
-    // Do contrário oito bocas vizinhas repetem a mesma queda recusada.
+    region_plan_measured(seed,owner,base,false).map(|(plan,_)|plan)
+}
+fn region_plan_measured(seed:u64,owner:ChunkPos,mut base:Vec<Arc<Chunk>>,guard:bool)
+    ->Result<(Option<SpringPlan>,SelectionStats),ProofError>
+{
+    sort_validated_halo(owner,&mut base)?;
+    let (candidates,_)=regional_mouths(seed,owner,&base);
+    let mut stats=SelectionStats {candidates:candidates.len(),..Default::default()};
+    // Só a variante nova cria essa leitura. Nunca World vivo ou save.
+    let original=guard.then(||World::spring_probe_from_chunks(seed,copy_in_order(&base,0)));
+    // Mesma ordenação total, mesmas 12 posições máximas e mesmo halo.
     let mut visited=HashSet::new();
     let (front,rest):(Vec<_>,Vec<_>)=candidates.into_iter().partition(|m|
         visited.insert((m.origin.x.div_euclid(6),m.origin.z.div_euclid(6))));
-
-    let mut selected: Option<SpringPlan> = None;
-    for (rank, candidate) in front.into_iter().chain(rest).take(TRY_BUDGET).enumerate() {
-        if selected.as_ref().is_some_and(|p| p.proof.sites.iter().any(|m|
-            m.origin.x.abs_diff(candidate.origin.x) + m.origin.y.abs_diff(candidate.origin.y)
-                + m.origin.z.abs_diff(candidate.origin.z) < 4))
-        {
-            continue;
+    let mut selected:Option<SpringPlan>=None;
+    for (rank,candidate) in front.into_iter().chain(rest).take(TRY_BUDGET).enumerate() {
+        stats.considered+=1;
+        if selected.as_ref().is_some_and(|p|p.proof.sites.iter().any(|m|
+            m.origin.x.abs_diff(candidate.origin.x)+m.origin.y.abs_diff(candidate.origin.y)+m.origin.z.abs_diff(candidate.origin.z)<4)) {continue;}
+        let mut together=selected.as_ref().map_or_else(Vec::new,|p|p.proof.sites.clone());together.push(candidate);
+        stats.solved+=1;
+        let Ok((normal,w))=solve(seed,owner,&base,&together,0,rank+1) else{continue;};
+        // Não alterar água existente para obter mais nascentes. Esta boca
+        // é recusada antes de repetir o solver; a busca segue dentro do
+        // limite já fixado e mantém a última combinação segura.
+        if original.as_ref().is_some_and(|old|prior_current_veto(old,&w,&normal.writes)) {
+            stats.current_veto+=1;continue;
         }
-        let mut together=selected.as_ref().map_or_else(Vec::new, |p| p.proof.sites.clone());
-        together.push(candidate);
-        let Ok((normal, w))=solve(seed,owner,&base,&together,0,rank+1) else { continue; };
-        // Prova de determinismo após ordens diferentes de notificação,
-        // sempre com TODAS as fontes da região no mesmo solver.
-        if ![1,2].into_iter().all(|order|
-            solve(seed,owner,&base,&together,order,rank+1).is_ok_and(|(other,_)| other==normal)) {
-            continue;
-        }
-        // Não sacrificar a primeira queda para encaixar a segunda.
-        if together.iter().any(|site| !(1..=site.clear_drop).any(|d|
-            water_flow_direction(&w, IVec3::new(site.outlet.x,site.outlet.y-d,site.outlet.z)).y < -1e-6))
-        {
-            continue;
-        }
-        // Detecta também o fluxo que parece estável antes da primeira
-        // recolocação de chunks editados. Em caso de veto preserva a
-        // última escolha estável e tenta outra boca no mesmo orçamento.
+        if ![1,2].into_iter().all(|order|{
+            stats.repeated_solves+=1;
+            solve(seed,owner,&base,&together,order,rank+1).is_ok_and(|(other,_)|other==normal)
+        }){continue;}
+        if together.iter().any(|site|!(1..=site.clear_drop).any(|d|
+            water_flow_direction(&w,IVec3::new(site.outlet.x,site.outlet.y-d,site.outlet.z)).y < -1e-6)) {continue;}
         let proposed=pack_plan(seed,base.clone(),normal,&w);
         let cache:HashMap<_,_>=base.iter().map(|c|(c.pos,Arc::clone(c))).collect();
-        if stage_single(seed,&cache,&proposed).is_err() { continue; }
-        selected=Some(proposed);
-        if together.len()==2 { break; }
+        if stage_single(seed,&cache,&proposed).is_err(){continue;}
+        selected=Some(proposed);stats.chosen=together.len();
+        if together.len()==2 {break;}
     }
-    Ok(selected)
+    Ok((selected,stats))
 }
 
 fn apply_regions(seed: u64, cache: &mut HashMap<ChunkPos, Arc<Chunk>>, plans: &[&RegionPlan])

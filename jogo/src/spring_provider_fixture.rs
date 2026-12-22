@@ -27,7 +27,7 @@ enum Decision {Ready,Veto(Veto)}
 #[derive(Clone)]
 struct Terminal {
     lease:Lease,key:PairKey,decision:Decision,planned:usize,sources:usize,writes:Vec<(i32,i32,i32,BlockId,BlockId)>,
-    chunks:Vec<Arc<Chunk>>,checks:usize,attempted:usize,stats:CacheStats,worker_ms:f64,
+    chunks:Vec<Arc<Chunk>>,checks:usize,attempted:usize,selection:Vec<(Tile,SelectionStats)>,stats:CacheStats,worker_ms:f64,
 }
 impl Terminal {
     fn chunk(&self,pos:ChunkPos)->Option<&Arc<Chunk>> {self.chunks.iter().find(|c|c.pos==pos)}
@@ -109,23 +109,30 @@ fn run_worker(lease:Lease,inverse:bool)->Result<Terminal,Failed> {
 // Seleção de tile apenas para diagnóstico de causa do veto, nunca usada
 // pelo provider. Mesmo halo, regras e prova; não procura outra boca.
 fn run_worker_selected(lease:Lease,inverse:bool,selected:Option<Tile>)->Result<Terminal,Failed> {
+    run_worker_guard(lease,inverse,selected,false)
+}
+fn run_worker_guard(lease:Lease,inverse:bool,selected:Option<Tile>,guard:bool)->Result<Terminal,Failed> {
     let start=Instant::now();let seed=lease.session.seed;let key=lease.key;
     let mut cache=RegionalTerrainCache::new(PureTerrainProfile::new(seed),169);
     let mut tiles=key.tiles();if inverse {tiles.reverse();}
-    let mut plans=Vec::new();let mut base=HashMap::new();
+    let mut plans=Vec::new();let mut selection=Vec::new();let mut base=HashMap::new();
     for tile in tiles {
         let chunks=cache.square(tile.owner(),2);
         for c in &chunks {if base.insert(c.pos,Arc::clone(c)).is_some(){return Err(Failed::Identity);}}
-        if selected.is_none_or(|s|s==tile) {if let Some(plan)=tile_plan(seed,tile,chunks).map_err(|_|Failed::InvalidHalo)? {plans.push(plan);}}
+        if selected.is_none_or(|s|s==tile) {
+            let (plan,stats)=tile_plan_measured(seed,tile,chunks,guard).map_err(|_|Failed::InvalidHalo)?;
+            selection.push((tile,stats));if let Some(plan)=plan{plans.push(plan);}
+        }
     }
     assert_eq!(base.len(),50);
     let planned=plans.len();let sources=plans.iter().map(|p|p.spring.proof.sites.len()).sum();
-    let attempted=plans.iter().map(|p|p.spring.proof.checked).sum::<usize>();
+    selection.sort_unstable_by_key(|(tile,_)|*tile);
+    let attempted=selection.iter().map(|(_,s)|s.considered).sum::<usize>();
     assert!(planned<=2&&sources<=4&&attempted<=24);
     // Guardar os 50 volumes de origem. Mesmo um veto guarda os 50
     // chunk handles puros para materializar o par sem reprogramar jobs.
     let mut output:Vec<_>=base.values().cloned().collect();output.sort_unstable_by_key(|c|c.pos);
-    let finish=|decision,checks,writes,chunks,stats|Terminal{lease,key,decision,planned,sources,writes,chunks,checks,attempted,stats,worker_ms:start.elapsed().as_secs_f64()*1000.};
+    let finish=|decision,checks,writes,chunks,stats|Terminal{lease,key,decision,planned,sources,writes,chunks,checks,attempted,selection:selection.clone(),stats,worker_ms:start.elapsed().as_secs_f64()*1000.};
     if plans.is_empty() {return Ok(finish(Decision::Veto(Veto::NoPlan),0,vec![],output,cache.stats()));}
     let mut writes:Vec<_>=plans.iter().flat_map(|p|p.spring.proof.writes.iter().copied()).collect();writes.sort_unstable_by_key(|&(x,y,z,_,_)|(x,y,z));
     let footprint:HashMap<_,_>=writes.iter().map(|&(x,y,z,_,id)|(IVec3::new(x,y,z),id)).collect();
@@ -188,7 +195,7 @@ fn provider_pendente_dedup_falha_transitoria_e_resultado_velho() {
     assert_ne!(first,second);assert!(!p.complete(first,Err(Failed::Worker)));
     p.abandon();assert!(!p.complete(second,Err(Failed::Worker)));
     let Request::Start(third)=p.request(east) else{panic!("retry cancelado")};assert_ne!(second,third);
-    let incomplete=Terminal{lease:third,key:third.key,decision:Decision::Veto(Veto::NoPlan),planned:0,sources:0,writes:vec![],chunks:vec![],checks:0,attempted:0,stats:CacheStats::default(),worker_ms:0.};
+    let incomplete=Terminal{lease:third,key:third.key,decision:Decision::Veto(Veto::NoPlan),planned:0,sources:0,writes:vec![],chunks:vec![],checks:0,attempted:0,selection:vec![],stats:CacheStats::default(),worker_ms:0.};
     assert!(!p.complete(third,Ok(incomplete)));assert_eq!(p.request(west),Request::Pending(third));
     assert!(p.chunk(west.owner()).is_none());
     println!("SPRING_PROVIDER_LEASE_OK dedup=1 busy=1 stale=4 retry=2 incomplete=1 no_publication=1");
@@ -299,4 +306,96 @@ fn provider_diagnostica_vetos_corrente_por_tile() {
         println!("SPRING_PROVIDER_ISOLATION_CASE seed={seed} pair=({},{}) combined={:?} west={:?} east={:?} west_checks={} east_checks={}",key.west,key.z,both.decision,a.decision,b.decision,a.checks,b.checks);
     }
     println!("SPRING_PROVIDER_ISOLATION_OK pairs=3 tiles_ready={each_ready} tiles_veto={each_veto} both_individual_ready={both_ready} combined_veto=3");
+}
+
+// Triagem experimental separada. O provider e o piloto normais deste
+// ramo ainda chamam guard=false; a alternativa só é exercitada aqui.
+#[test]
+fn guarda_corrente_negativo_e_boca_isolada() {
+    use crate::block::WATER_FLOWING;
+    let mut c=Chunk::new(ChunkPos::new(0,0));
+    let old_at=IVec3::new(8,42,8);let next=IVec3::new(9,42,8);
+    c.set(8,42,8,WATER);c.set(8,41,8,STONE);c.set(9,41,8,STONE);
+    let before=World::spring_probe_from_chunks(0,vec![c.clone()]);
+    c.set(9,42,8,WATER_FLOWING);let after=World::spring_probe_from_chunks(0,vec![c.clone()]);
+    assert_ne!(water_flow_direction(&before,old_at),water_flow_direction(&after,old_at));
+    assert!(prior_current_veto(&before,&after,&[(next.x,next.y,next.z,AIR,WATER_FLOWING)]));
+    c.set(9,42,8,AIR);c.set(13,42,13,WATER);let isolated=World::spring_probe_from_chunks(0,vec![c]);
+    assert_eq!(water_flow_direction(&before,old_at),water_flow_direction(&isolated,old_at));
+    assert!(!prior_current_veto(&before,&isolated,&[(13,42,13,AIR,WATER)]));
+    println!("SPRING_EARLY_GUARD_NEGATIVE_OK changed=1 isolated=1");
+}
+fn exact_terminal(a:&Terminal,b:&Terminal) {
+    assert_eq!((a.decision,a.planned,a.sources,a.checks,a.writes.as_slice()),(b.decision,b.planned,b.sources,b.checks,b.writes.as_slice()));
+    assert_eq!(a.chunks.len(),b.chunks.len());for (a,b) in a.chunks.iter().zip(&b.chunks){same_chunk(a,b);}
+}
+fn check_budget(t:&Terminal) {
+    assert!(t.selection.iter().all(|(_,s)|s.considered<=TRY_BUDGET&&s.solved<=s.considered&&s.repeated_solves<=2*s.solved&&s.current_veto<=s.solved));
+    assert!(t.stats.generated<=169&&t.stats.peak_entries<=169&&t.attempted<=24);
+    if t.decision==Decision::Ready {assert_eq!((t.stats.generated,t.checks),(169,6));assert!(t.valid_for(t.lease));}
+}
+fn show_stats(t:&Terminal)->(usize,usize,usize,usize,usize) {
+    t.selection.iter().fold((0,0,0,0,0),|(a,b,c,d,e),(_,s)|(a+s.candidates,b+s.considered,c+s.solved,d+s.repeated_solves,e+s.current_veto))
+}
+#[test]
+#[ignore="comparação de referências antiga/nova; não alterar piloto aprovado"]
+fn guarda_corrente_preserva_referencias_exatas() {
+    let seed=0;let spawn=find_dry_spawn(seed).expect("spawn referência");
+    let start=Instant::now();let (a,sa)=prepare_for_spawn_measured(seed,spawn,false).expect("piloto original");let old=start.elapsed().as_secs_f64()*1000.;
+    let start=Instant::now();let (b,sb)=prepare_for_spawn_measured(seed,spawn,true).expect("triagem preserva piloto");let new=start.elapsed().as_secs_f64()*1000.;
+    assert_eq!((a.seed(),a.spawn(),a.written_blocks(),a.source_count(),a.arrival_checks()),(b.seed(),b.spawn(),b.written_blocks(),b.source_count(),b.arrival_checks()));
+    assert_eq!(a.written_blocks().len(),93);assert_eq!(a.arrival_checks(),6);
+    for (x,y) in a.initial_chunks().iter().zip(b.initial_chunks()){same_chunk(x,y);}
+    assert!(sa.considered<=TRY_BUDGET&&sb.considered<=TRY_BUDGET);
+    println!("SPRING_EARLY_GUARD_REFERENCE_PILOT_OK seed=0 writes=93 checks=6 old_considered={} new_considered={} guard_veto={} old_ms={old:.3} new_ms={new:.3}",sa.considered,sb.considered,sb.current_veto);
+    for (i,(seed,key,writes)) in [(0,PairKey{west:2,z:0},59),(7,PairKey{west:2,z:0},21),((-1i64) as u64,PairKey{west:4,z:-1},24)].into_iter().enumerate() {
+        let lease=Lease{session:Session{world:102,seed,epoch:1},key,serial:1};
+        let (old,new)=if i%2==0 {(run_worker_guard(lease,false,None,false).unwrap(),run_worker_guard(lease,true,None,true).unwrap())}
+            else{let n=run_worker_guard(lease,false,None,true).unwrap();(run_worker_guard(lease,true,None,false).unwrap(),n)};
+        assert_eq!(old.decision,Decision::Ready);assert_eq!(old.writes.len(),writes);exact_terminal(&old,&new);check_budget(&old);check_budget(&new);
+        println!("SPRING_EARLY_GUARD_REFERENCE_PAIR_OK seed_signed={} writes={writes} checks=6 old_considered={} new_considered={} guard_veto={} old_ms={:.3} new_ms={:.3}",seed as i64,old.attempted,new.attempted,show_stats(&new).4,old.worker_ms,new.worker_ms);
+    }
+    println!("SPRING_EARLY_GUARD_REFERENCES_OK pilot=1 pairs=3 exact=4");
+}
+#[test]
+#[ignore="cinco vetos individuais conhecidos; mesma janela de 12 tentativas"]
+fn guarda_corrente_cinco_vetos_individuais_ab() {
+    let cases=[(5,PairKey{west:2,z:0},2),(5,PairKey{west:2,z:0},3),(23,PairKey{west:0,z:1},0),(23,PairKey{west:0,z:1},1),(123456789,PairKey{west:4,z:-2},5)];
+    let mut new_safe=0;let mut old_total=0.;let mut new_total=0.;let mut guard_veto=0;
+    struct Scratch(std::path::PathBuf);
+    impl Drop for Scratch {fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let root=Scratch(std::env::temp_dir().join(format!("tc-guard-spring-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos())));
+    std::fs::create_dir_all(&root.0).unwrap();
+    for (i,(seed,key,x)) in cases.into_iter().enumerate() {
+        let tile=Tile{x,z:key.z};let lease=Lease{session:Session{world:103,seed,epoch:1},key,serial:1};
+        let mut control=World::new(seed);let (ox,oz)=tile.owner().origin();control.set_block(IVec3::new(ox,55,oz),STONE);
+        let bytes=world_to_bytes(&control);let path=root.0.join(format!("controle-{i}.dvxl"));std::fs::write(&path,&bytes).unwrap();
+        let (old,new)=if i%2==0 {(run_worker_guard(lease,false,Some(tile),false).unwrap(),run_worker_guard(lease,false,Some(tile),true).unwrap())}
+            else{let new=run_worker_guard(lease,false,Some(tile),true).unwrap();(run_worker_guard(lease,false,Some(tile),false).unwrap(),new)};
+        assert_eq!(old.decision,Decision::Veto(Veto::Current));assert_eq!(old.planned,1);
+        check_budget(&old);check_budget(&new);
+        let inv=run_worker_guard(lease,true,Some(tile),true).unwrap();check_budget(&inv);exact_terminal(&new,&inv);assert_eq!(new.selection,inv.selection);
+        let (oc,ot,os,orr,_)=show_stats(&old);let (nc,nt,ns,nrr,nv)=show_stats(&new);assert_eq!(oc,nc);
+        assert!(ot<=TRY_BUDGET&&nt<=TRY_BUDGET);guard_veto+=nv;
+        if new.decision==Decision::Ready {new_safe+=1;assert_eq!(new.checks,6);assert!(!new.writes.is_empty());}
+        assert!(!control.insert_generated_chunk(new.chunk(tile.owner()).unwrap().as_ref().clone()));
+        assert_eq!(world_to_bytes(&control),bytes);assert_eq!(std::fs::read(&path).unwrap(),bytes);
+        old_total+=old.worker_ms;new_total+=new.worker_ms;
+        println!("SPRING_EARLY_GUARD_CASE seed={seed} tile=({x},{}) old={:?} new={:?} candidates={oc} considered_old={ot} considered_new={nt} solved_old={os} solved_new={ns} repeated_old={orr} repeated_new={nrr} early_veto={nv} new_writes={} new_checks={} old_ms={:.3} new_ms={:.3} inverse_ms={:.3}",key.z,old.decision,new.decision,new.writes.len(),new.checks,old.worker_ms,new.worker_ms,inv.worker_ms);
+    }
+    assert!(guard_veto>0,"a guarda não interceptou nenhuma proposta nos vetos conhecidos");
+    println!("SPRING_EARLY_GUARD_MATRIX_OK cases=5 new_safe={new_safe} early_veto={guard_veto} control_unchanged=5 inverse_exact=5 old_total_ms={old_total:.3} new_total_ms={new_total:.3}");
+}
+#[test]
+#[ignore="recomposição experimental dos mesmos três pares, sem escolher novas seeds"]
+fn guarda_corrente_tres_pares_reais_ab() {
+    let mut ready=0;let mut both_ready=0;
+    for (seed,key) in [(5,PairKey{west:2,z:0}),(23,PairKey{west:0,z:1}),(123456789,PairKey{west:4,z:-2})] {
+        let lease=Lease{session:Session{world:104,seed,epoch:1},key,serial:1};
+        let a=run_worker_guard(lease,false,None,true).unwrap();let b=run_worker_guard(lease,true,None,true).unwrap();
+        check_budget(&a);check_budget(&b);exact_terminal(&a,&b);assert_eq!(a.selection,b.selection);
+        if a.decision==Decision::Ready {ready+=1;both_ready+=usize::from(a.planned==2);}
+        println!("SPRING_EARLY_GUARD_PAIR seed={seed} old=Veto(Current) new={:?} plans={} sources={} writes={} checks={} considered={} early_veto={} worker_ms={:.3} inverse_ms={:.3}",a.decision,a.planned,a.sources,a.writes.len(),a.checks,a.attempted,show_stats(&a).4,a.worker_ms,b.worker_ms);
+    }
+    println!("SPRING_EARLY_GUARD_PAIRS_OK pairs=3 ready={ready} both_ready={both_ready} inverse_exact=3");
 }

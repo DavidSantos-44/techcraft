@@ -102,14 +102,17 @@ pub fn prepare_new_world(seed: u64) -> Result<PreparedSpringWorld, SpringPilotEr
 }
 
 fn prepare_for_spawn(seed: u64, spawn: (i32, i32, i32)) -> Result<PreparedSpringWorld, SpringPilotError> {
+    prepare_for_spawn_measured(seed,spawn,false).map(|(p,_)|p)
+}
+fn prepare_for_spawn_measured(seed:u64,spawn:(i32,i32,i32),guard:bool)->Result<(PreparedSpringWorld,SelectionStats),SpringPilotError> {
     let center = ChunkPos::from_world(spawn.0, spawn.2);
     let start=std::time::Instant::now();
     let base: Vec<_> = chunks_at(seed, center).into_iter().map(Arc::new).collect();
     let mut timing=SpringPilotTiming {base_generation_ms:start.elapsed().as_secs_f64()*1000.,..Default::default()};
     let start=std::time::Instant::now();
-    let plan = region_plan(seed, center, base.clone())
-        .map_err(|_| SpringPilotError::InvalidHalo)?
-        .ok_or(SpringPilotError::NoContainedSpring)?;
+    let (plan,selection)=region_plan_measured(seed,center,base.clone(),guard)
+        .map_err(|_|SpringPilotError::InvalidHalo)?;
+    let plan=plan.ok_or(SpringPilotError::NoContainedSpring)?;
     timing.solver_ms=start.elapsed().as_secs_f64()*1000.;
     let start=std::time::Instant::now();
     let mut original: HashMap<_, _> = base.into_iter().map(|c| (c.pos, c)).collect();
@@ -161,10 +164,10 @@ fn prepare_for_spawn(seed: u64, spawn: (i32, i32, i32)) -> Result<PreparedSpring
     // não se torna residente sem o streamer e não entra no save.
     let chunks=(-2..=2).flat_map(|dz|(-2..=2).map(move |dx| center.offset(dx,dz)))
         .map(|pos|ready[&pos].as_ref().clone()).collect();
-    Ok(PreparedSpringWorld {
+    Ok((PreparedSpringWorld {
         seed, spawn, chunks, writes:plan.proof.writes,
         sites:plan.proof.sites.len(), total_ticks:plan.proof.ticks, arrival_checks: count,timing
-    })
+    },selection))
 }
 
 fn compare_real_arrivals(

@@ -1,0 +1,71 @@
+name: "TechCraft: triagem antecipada de corrente nas bocas naturais"
+on:
+  push:
+    branches: ['dot/nascentes-triagem-corrente']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+jobs:
+  guard:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Guarda negativa de corrente sem tolerância
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --release --features experimental-natural-springs --lib guarda_corrente_negativo_e_boca_isolada -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^SPRING_EARLY_GUARD_NEGATIVE_OK changed=1 isolated=1$')) {throw 'Guarda não detecta mudança'}
+      - name: Referências previamente aprovadas bit a bit
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --release --features experimental-natural-springs --lib guarda_corrente_preserva_referencias_exatas -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^SPRING_EARLY_GUARD_REFERENCES_OK pilot=1 pairs=3 exact=4$')) {throw 'Guard não preserva referência, não promover'}
+      - name: Cinco vetos individuais A/B, orçamento e prova final
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --release --features experimental-natural-springs --lib guarda_corrente_cinco_vetos_individuais_ab -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or @($out | Where-Object { $_ -cmatch '^SPRING_EARLY_GUARD_CASE ' }).Count -ne 5 -or -not ($out -cmatch '^SPRING_EARLY_GUARD_MATRIX_OK cases=5 new_safe=[0-5] early_veto=[1-9][0-9]* control_unchanged=5 inverse_exact=5 ')) {throw 'Matriz incompleta'}
+          if ($out -cmatch '^SPRING_EARLY_GUARD_MATRIX_OK cases=5 new_safe=[1-5] ') {Write-Output 'SPRING_EARLY_GUARD_NEW_SAFE_CASES'} else {Write-Output 'SPRING_EARLY_GUARD_NOT_PROMOTABLE'}
+      - name: Recomposição dos mesmos três pares reais
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --release --features experimental-natural-springs --lib guarda_corrente_tres_pares_reais_ab -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or @($out | Where-Object { $_ -cmatch '^SPRING_EARLY_GUARD_PAIR seed=' }).Count -ne 3 -or -not ($out -cmatch '^SPRING_EARLY_GUARD_PAIRS_OK pairs=3 ready=[0-3] both_ready=[0-3] inverse_exact=3$')) {throw 'Composição não comprovada'}
+      - name: Prova histórica cachoeira preservada (guard=false)
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --release --features qa-spring-probe --example dot_sonda_nascente_subterranea -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^SPRING_WATERFALL_REFERENCE_OK schedules=8 active=4 surface_events=3152 footprint=89 rejected_core_tiles=2$')) {throw 'Regressão da referência antiga'}
+      - name: Compilação padrão sem triagem
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          cargo +stable check --locked --lib
+          if ($LASTEXITCODE -ne 0) {throw 'Compilação padrão falhou'}
