@@ -624,3 +624,27 @@ fn barrel_local_models_six_closed_faces(){
  assert_eq!(t::generate_atlas().len(),(t::ATLAS_LAYERS*t::TILE_SIZE*t::TILE_SIZE*4)as usize);
  println!("BARREL_LOCAL_MODEL_OK states=6 quads_each=6 tiles=3 atlas_append=1");
 }
+
+#[test]
+fn candle_local_models_all_eight_dry_states(){
+ use jogo_voxel::{candle::State,texture as t,texpack::tile_for_texture_path};
+ let mut models=fixture_models();let mut variants=Vec::new();
+ for count in 1..=4 {for lit in [false,true]{
+   let s=State{count,lit};let name=format!("block/test_candle_{count}_{lit}");
+   let tex=if lit{"candle_lit"}else{"candle"};
+   // Fixture de caixas e UV sintéticos, não modelo copiado.
+   let elements=(0..count).map(|i|format!(r#"{{"from":[{},0,5],"to":[{},6,7],"faces":{{"up":{{"texture":"block/{tex}"}}}}}}"#,3+i*2,5+i*2)).collect::<Vec<_>>().join(",");
+   models.insert(name.clone(),json(&format!(r#"{{"elements":[{elements}]}}"#)));
+   let props=s.props().iter().map(|(k,v)|format!("{k}={v}")).collect::<Vec<_>>().join(",");
+   variants.push(format!(r#""{props}":{{"model":"{name}"}}"#));
+ }}
+ let states=HashMap::from([("candle".into(),json(&format!(r#"{{"variants":{{{}}}}}"#,variants.join(","))))]);
+ let registry=BlockRegistry::new();let baked=bake_models(&states,&models,registry.len());
+ for count in 1..=4 {for lit in [false,true]{
+   let q=baked.quads(State{count,lit}.id()).unwrap();assert_eq!(q.len(),count as usize);
+   assert!(q.iter().all(|q|q.tile==if lit{t::TILE_CANDLE_LIT}else{t::TILE_CANDLE}));
+ }}
+ for (name,tile) in [("block/candle",t::TILE_CANDLE),("block/candle_lit",t::TILE_CANDLE_LIT),("item/candle",t::TILE_CANDLE_ITEM)]{assert_eq!(tile_for_texture_path(name),Some(tile));}
+ assert_eq!(t::generate_atlas().len(),(t::ATLAS_LAYERS*t::TILE_SIZE*t::TILE_SIZE*4)as usize);
+ println!("CANDLE_LOCAL_MODELS_OK dry_states=8 counts=4 lit_texture=1 item_texture=1");
+}

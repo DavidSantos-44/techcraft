@@ -449,6 +449,7 @@ pub const OAK_SIGN_LAST:BlockId=BlockId(597);
 pub const DANDELION:BlockId=crate::dye_palette::DANDELION_BLOCK;
 pub const HONEYCOMB_BLOCK:BlockId=BlockId(630);
 pub const BARREL:BlockId=BlockId(crate::barrel::FIRST);
+pub const CANDLE:BlockId=BlockId(crate::candle::FIRST);
 pub fn beehive_front_tile(id:BlockId,axis:usize,sign:i32)->Option<u16>{
     let h=crate::bee::HivePose::from_id(id)?;
     let (x,z)=facing_offset(h.facing);
@@ -1232,6 +1233,7 @@ pub fn piston_block(state: u8, facing: u8) -> BlockId {
 /// a caixa unitária. É aqui que porta fina, laje, escada, cama e fio
 /// de redstone ganham corpo sem complicar o chunk (só o ID muda).
 pub fn shape_boxes(id: BlockId) -> Vec<([f32; 3], [f32; 3])> {
+    if let Some(c)=crate::candle::State::from_id(id){return vec![c.selection()];}
     // A placa usa a mesma caixa fina da seleção. Sua definição não
     // é sólida, então collision_shape_boxes continua sem colisão.
     if let Some(pose)=crate::sign::SignPose::from_id(id) {
@@ -1700,6 +1702,7 @@ const fn is_full_cube_reference(id: BlockId) -> bool {
         | 518..=563 // escadas purpur e varas do End
         | 566..=569 // orientações do baú do Ender
         | 570..=577 // cabeça no piso ou na parede
+        | 803..=810 // velas secas QA
         | 578..=597 // placas finas não colidíveis
         | 613       // dente-de-leão, planta cruzada
         | 330..=361 // repetidor
@@ -3005,6 +3008,12 @@ impl BlockRegistry {
         for _ in 797..=802 {r.defs.push(convert(Def{tiles:[tex::TILE_BARREL_TOP,tex::TILE_BARREL_SIDE,tex::TILE_BARREL_BOTTOM],
             ..base("barril",[0.64,0.49,0.27],tex::TILE_BARREL_SIDE)}.hardness(2.5).tool(ToolKind::Axe,0).drop(it::ITEM_BARREL,1,1)));}
         debug_assert_eq!(r.defs.len(),crate::barrel::LAST as usize+1);
+        for id in crate::candle::FIRST..=crate::candle::LAST {
+            let c=crate::candle::State::from_id(BlockId(id)).unwrap();
+            r.defs.push(convert(Def{emission:c.emission(),..custom("vela",[0.89,0.73,0.42],if c.lit{tex::TILE_CANDLE_LIT}else{tex::TILE_CANDLE},false)
+                .hardness(0.1).drop(it::ITEM_CANDLE,c.count,c.count)}));
+        }
+        debug_assert_eq!(r.defs.len(),crate::candle::LAST as usize+1);
         r
     }
 

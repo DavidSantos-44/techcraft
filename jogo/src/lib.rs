@@ -127,3 +127,4 @@ pub mod dye_palette;
 pub mod bee;
 
 pub mod barrel;
+pub mod candle;

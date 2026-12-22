@@ -3886,7 +3886,7 @@ impl App {
             return;
         }
         let support = self.world.get_block(below);
-        let supported = if mushroom {
+        let supported = if crate::candle::is_candle(id){crate::candle::supported(&self.world,above)} else if mushroom {
             crate::farming::mushroom_has_support(&self.world, above)
         } else if let Some((base, _)) = crate::block::crop_stage(id) {
             if base == crate::block::NETHER_WART_0 {
@@ -5437,6 +5437,12 @@ impl App {
             // Sementes, cenoura, batata e melancia plantam na terra arada;
             // verruga infernal planta na areia de almas.
             let held_item = self.held_stack().map(|stack| stack.item);
+            if held_item==Some(crate::item::ITEM_CANDLE)||crate::candle::is_candle(hit.id)
+                && (held_item==Some(ITEM_FLINT_AND_STEEL)||held_item.is_none()&&use_block)
+            {
+                if initial_click{self.use_candle_qa(hit,sneaking);}
+                return;
+            }
             let planting = match held_item {
                 Some(ITEM_SEEDS) | Some(ITEM_CARROT) | Some(ITEM_MELON_SEEDS)
                 | Some(crate::item::ITEM_POTATO)
@@ -8051,6 +8057,32 @@ impl App {
             }
             Dimension::Infernal => {}
         }
+    }
+
+    fn use_candle_qa(&mut self,hit:crate::raycast::RayHit,sneaking:bool)->bool{
+        use crate::{candle, item::ITEM_CANDLE};
+        if !candle::qa_scope(&self.world)||self.world.get_block(hit.block)!=hit.id{return false;}
+        let held=self.held_stack().map(|s|s.item);
+        let at=hit.block;
+        let changed=match held{
+            Some(ITEM_CANDLE)=>{
+                let p=if !sneaking&&candle::State::from_id(hit.id).is_some_and(|c|c.count<4){at}else{hit.place_pos()};
+                if !candle::place(&mut self.world,p){return false;}
+                if self.survival.mode==GameMode::Survival{self.survival.inventory.consume_from(self.survival.inventory.selected,1);}
+                p
+            }
+            Some(ITEM_FLINT_AND_STEEL)=>{
+                if !candle::light(&mut self.world,at,true){return false;}
+                if self.survival.mode==GameMode::Survival{damage_held_tool(&mut self.survival,&self.items);}
+                at
+            }
+            None if self.survival.offhand().is_none()=>{
+                if !candle::light(&mut self.world,at,false){return false;}at
+            }
+            _=>return false
+        };
+        self.queue_affected(changed);self.fluids.notify(changed);self.redstone.notify(changed);
+        true
     }
 
     /// Isqueiro na mão mirando a moldura: acende o portal se houver
@@ -19818,4 +19850,38 @@ fn barrel_audio_qa_viewer_transitions_through_actual_menu(){
     app.open_chest(chest);app.close_ui();assert_eq!(app.audio.drain_test_events(),vec![Sound::Chest]);
     assert_eq!(save::world_to_bytes(&app.world),bytes);
     println!("BARREL_AUDIO_APP_OK open=2 close=2 duplicate=0 switch_order=1 no_local_voice=0 chest_unchanged=1 world_bytes_same=1");
+}
+
+#[cfg(test)]
+#[test]
+fn candle_qa_app_places_lights_saves_extinguishes_and_support_drop(){
+ use crate::{block::AIR,candle::{self,State,QA_SEED},item::ITEM_CANDLE};
+ let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(QA_SEED);candle::mark_arena(&mut app.world);
+ app.survival.mode=GameMode::Survival;app.eco=None;app.screen=ShellScreen::Playing;app.grabbed=true;app.ui_open=false;
+ let below=IVec3::new(8,149,8);let at=below+IVec3::new(0,1,0);
+ for x in 6..=10{for z in 6..=13{for y in 149..=154{app.world.set_block_quiet(IVec3::new(x,y,z),if y==149{STONE}else{AIR});}}}
+ app.player=Player::new(Vec3::new(8.5,150.,11.5));
+ let aim=|app:&mut App,p:Vec3|{let d=p-app.player.eye();app.player.yaw=(-d.x).atan2(-d.z);app.player.pitch=d.y.atan2(d.x.hypot(d.z));};
+ app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_CANDLE,5));app.survival.inventory.selected=0;
+ aim(&mut app,Vec3::new(8.5,150.,8.5));app.use_right(true);
+ assert_eq!(app.world.get_block(at),State{count:1,lit:false}.id());
+ aim(&mut app,Vec3::new(8.5,150.2,8.5));
+ for count in 2..=4{app.use_right(true);assert_eq!(app.world.get_block(at),State{count,lit:false}.id());}
+ assert_eq!(app.survival.inventory.held().unwrap().count,1);
+ // Clique no topo da cluster cheia: sem quinto item na mesma célula.
+ let hit=crate::raycast::RayHit{block:at,id:State{count:4,lit:false}.id(),normal:IVec3::new(0,1,0),distance:3.};
+ assert!(!app.use_candle_qa(hit,false));assert_eq!(app.survival.inventory.held().unwrap().count,1);
+ app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_FLINT_AND_STEEL,1));
+ app.use_right(true);assert_eq!(app.world.get_block(at),State{count:4,lit:true}.id());assert_eq!(app.world.get_light(at).1,12);
+ let worn=app.survival.inventory.held().unwrap();app.use_right(true);assert_eq!(app.survival.inventory.held(),Some(worn));
+ let dir=std::env::temp_dir().join(format!("tc-candle-app-{}",std::process::id()));std::fs::create_dir_all(&dir).unwrap();let path=dir.join("mundo.dvxl");
+ app.current_world=Some(crate::shell::WorldEntry{name:"QA Vela seca".into(),slug:"qa-vela-seca".into(),dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None});
+ assert!(app.save_game());app.load_save_from(&path).unwrap();app.eco=None;app.screen=ShellScreen::Playing;app.grabbed=true;
+ assert_eq!(app.world.get_block(at),State{count:4,lit:true}.id());
+ app.survival.inventory.slots[0]=None;aim(&mut app,Vec3::new(8.5,150.2,8.5));app.use_right(true);
+ assert_eq!(app.world.get_block(at),State{count:4,lit:false}.id());assert_eq!(app.world.get_light(at).1,0);
+ app.world.set_block(below,AIR);app.pop_unsupported(below);assert_eq!(app.world.get_block(at),AIR);
+ assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_CANDLE).map(|d|u32::from(d.stack.count)).sum::<u32>(),4);
+ std::fs::remove_dir_all(dir).unwrap();
+ println!("CANDLE_APP_QA_OK placed=4 fifth_refused=1 lit=12 repeated=0 reopened=1 off=0 support_drops=4");
 }

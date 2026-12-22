@@ -82,6 +82,7 @@ pub fn block_vanilla_id(block: BlockId) -> Option<&'static str> {
         b::SAPLING => "oak_sapling",
         id if b::is_chest(id) => "chest",
         id if crate::barrel::is_barrel(id) => "barrel",
+        id if crate::candle::is_candle(id) => "candle",
         b::WOOL => "white_wool",
         b::BOOKSHELF => "bookshelf",
         b::ENCHANTING_TABLE => "enchanting_table",
@@ -214,6 +215,7 @@ pub fn block_vanilla_map() -> Vec<(BlockId, &'static str)> {
 /// cama, metade da porta, tipo da laje, TNT não instável, camada
 /// de neve única, composteira vazia.
 pub fn block_state_props(block: BlockId) -> Vec<(&'static str, &'static str)> {
+    if let Some(c)=crate::candle::State::from_id(block){return c.props();}
     use crate::block as b;
     match block.0 {
         27..=29 => vec![("age", "0")],

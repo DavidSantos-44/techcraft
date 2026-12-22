@@ -38,7 +38,9 @@ fn raycast_blocks(world: &World, origin: Vec3, dir: Vec3, max_dist: f32, trapdoo
     let mut shape_normal = None;
     let mut hit = trace(world, origin, dir, max_dist, |cell, id, dir, entry, exit| {
         // As caixas de lajes e alçapões cabem na pilha.
-        let shape = if let Some(sign)=crate::sign::SignPose::from_id(id){
+        let shape = if let Some(c)=crate::candle::State::from_id(id){
+            let(a,b)=c.selection();let off=Vec3::new(cell.x as f32,cell.y as f32,cell.z as f32);Some(crate::math::Aabb{min:off+Vec3::new(a[0],a[1],a[2]),max:off+Vec3::new(b[0],b[1],b[2])})
+        }else if let Some(sign)=crate::sign::SignPose::from_id(id){
             let (a,b)=sign.selection();let off=Vec3::new(cell.x as f32,cell.y as f32,cell.z as f32);
             Some(crate::math::Aabb{min:off+Vec3::new(a[0],a[1],a[2]),max:off+Vec3::new(b[0],b[1],b[2])})
         }else if let Some(half @ 0..=1) = crate::block::slab_half(id) {

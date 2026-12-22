@@ -108,6 +108,7 @@ pub const ITEM_GLOW_INK_SAC: ItemId = ItemId(686);
 pub const ITEM_GLOW_ITEM_FRAME: ItemId=ItemId(687);
 pub const ITEM_OAK_SIGN:ItemId=ItemId(688);
 pub const ITEM_BARREL:ItemId=ItemId(776);
+pub const ITEM_CANDLE:ItemId=ItemId(780);
 pub const ITEM_LEATHER: ItemId = ItemId(123);
 pub const ITEM_SUGAR: ItemId = ItemId(124);
 pub const ITEM_BUCKET: ItemId = ItemId(125);
@@ -736,6 +737,7 @@ impl ItemRegistry {
         add(material(ITEM_INK_SAC,"bolsa de tinta",[0.12,0.13,0.19],tex::TILE_INK_SAC));
         add(material(ITEM_GLOW_INK_SAC,"bolsa de tinta brilhante",[0.25,0.87,0.74],tex::TILE_GLOW_INK_SAC));
         add(material(ITEM_GLOW_ITEM_FRAME,"moldura brilhante",[0.76,0.68,0.38],tex::TILE_GLOW_ITEM_FRAME));
+        add(ItemDef{places:Some(crate::block::CANDLE),..material(ITEM_CANDLE,"vela",[0.89,0.73,0.42],tex::TILE_CANDLE_ITEM)});
         add(ItemDef{places:Some(crate::block::BARREL),..material(ITEM_BARREL,"barril",[0.64,0.49,0.27],tex::TILE_BARREL_SIDE)});
         add(ItemDef{max_stack:16,places:Some(crate::block::OAK_SIGN_FIRST),..material(ITEM_OAK_SIGN,"placa de carvalho",[0.68,0.50,0.29],tex::TILE_OAK_SIGN)});
         add(material(ITEM_SUGAR, "acucar", [0.96, 0.96, 0.94], tex::TILE_WOOL));
@@ -1392,6 +1394,7 @@ impl ItemRegistry {
     /// em si). Vários itens podem colocar o mesmo bloco (variantes de
     /// voltagem); o canônico é o de menor ID, que é o comum.
     pub fn item_for_block(&self, block: BlockId) -> Option<ItemId> {
+        if crate::candle::is_candle(block){return Some(ITEM_CANDLE);}
         if crate::barrel::is_barrel(block){return Some(ITEM_BARREL);}
         if let Some(pose)=crate::bee::HivePose::from_id(block){return Some(if pose.nest{ITEM_BEE_NEST}else{ITEM_BEEHIVE});}
         if crate::block::is_ender_chest(block) { return Some(ITEM_ENDER_CHEST); }
@@ -1411,6 +1414,7 @@ impl ItemRegistry {
         if block.is_air() || b::fluid_info(block).is_some() { return None; }
         if let Some(id)=self.item_for_block(block) { return Some(id); }
         if b::is_chest(block) { return Some(ITEM_CHEST); }
+        if crate::candle::is_candle(block){return Some(ITEM_CANDLE);}
         if crate::barrel::is_barrel(block){return Some(ITEM_BARREL);}
         if b::is_bed(block) { return Some(ITEM_BED); }
         if b::is_anvil(block) { return Some(ITEM_ANVIL); }
