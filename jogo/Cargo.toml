@@ -17,6 +17,8 @@ path = "src/main.rs"
 [features]
 # Bancada de jukebox. Ativação somente no executável de prova.
 experimental-jukebox = []
+# Causa de loot por tipo/tag local, antes da ligação ao solver de projéteis.
+experimental-jukebox-loot = ["experimental-jukebox"]
 # Ensaio isolado de recorte conservador de entidades fora da vista.
 qa-entity-cull = []
 qa-entity-face-array = []
