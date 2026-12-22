@@ -198,6 +198,28 @@ impl ActiveEffect {
         Self { kind, amplifier, remaining, tick_accum: 0.0, java_periodic: false }
     }
 
+    #[cfg(feature="experimental-hidden-effects")]
+    pub(crate) fn hidden_projection(kind:EffectKind,amplifier:u8,ticks:u32,phase:f64)->Self{
+        let java_periodic=java_period(kind,amplifier).is_some();
+        let remaining=if java_periodic{f64::from(ticks)/20.}else{(f64::from(ticks)-phase)/20.};
+        Self{kind,amplifier,remaining:remaining as f32,tick_accum:if java_periodic{(phase/20.)as f32}else{0.},java_periodic}
+    }
+    #[cfg(feature="experimental-hidden-effects")]
+    pub(crate) fn hidden_clock(self)->Option<(u32,f64)>{
+        // Legacy periodic saves count a different phase; do not guess.
+        if java_period(self.kind,self.amplifier).is_some()&&!self.java_periodic{return None;}
+        let raw=f64::from(self.remaining)*20.;
+        if !raw.is_finite()||raw<=0.||raw>1_000_000.001{return None;}
+        let nearest=raw.round();
+        let aligned=(raw-nearest).abs()<=(raw*f64::from(f32::EPSILON)).max(0.00001);
+        let ticks=if aligned{nearest.max(1.)}else{raw.ceil()} as u32;
+        let phase=if self.java_periodic{
+            f64::from(self.tick_accum)*20.
+        }else if aligned{0.}else{f64::from(ticks)-raw};
+        if !phase.is_finite()||!(0.0..1.0).contains(&phase){return None;}
+        Some((ticks,phase))
+    }
+
     /// Intervalo entre pulsos de regeneração/veneno (clássico
     /// aproximado: regeneração I a cada 2,5 s, veneno I a cada 1,25 s;
     /// cada nível divide o intervalo por 2).
@@ -212,7 +234,7 @@ impl ActiveEffect {
     }
 }
 
-fn java_period(kind:EffectKind,amp:u8)->Option<u32> {
+pub(crate) fn java_period(kind:EffectKind,amp:u8)->Option<u32> {
     let base:u32=match kind {
         EffectKind::Poison=>25,EffectKind::Regeneration=>50,EffectKind::Wither=>40,_=>return None,
     };
@@ -340,12 +362,19 @@ impl EffectSet {
     /// venceram neste passo: (efeito, quantidade de pulsos). Quem
     /// chama aplica cura/dano no dono dos efeitos.
     pub fn tick(&mut self, dt: f32) -> Vec<(EffectKind, u32)> {
+        self.tick_using(dt, |_|None)
+    }
+    pub(crate) fn tick_using(&mut self,dt:f32,mut override_kind:impl FnMut(EffectKind)->Option<(Option<ActiveEffect>,u32)>)->Vec<(EffectKind,u32)> {
         let mut pulses = Vec::new();
         if !dt.is_finite() || dt <= 0.0 {
             return pulses;
         }
         for slot in self.slots.iter_mut() {
             let Some(effect) = slot else { continue };
+            if let Some((replacement,count))=override_kind(effect.kind){
+                if count!=0{pulses.push((effect.kind,count));}
+                *slot=replacement;continue;
+            }
             if effect.java_periodic || matches!(effect.kind, EffectKind::Hunger | EffectKind::Absorption | EffectKind::Nausea) {
                 // Fome e absorção têm atualização por tick (independente do nível).
                 // Guarda duração em ticks inteiros e fração sub-tick,
@@ -398,6 +427,11 @@ impl EffectSet {
         pulses
     }
 
+    #[cfg(feature="experimental-hidden-effects")]
+    pub(crate) fn replace_hidden_projection(&mut self,effect:ActiveEffect){
+        if let Some(slot)=self.slots.iter_mut().find(|s|s.is_some_and(|e|e.kind==effect.kind)){*slot=Some(effect);}
+        else if let Some(slot)=self.slots.iter_mut().find(|s|s.is_none()){*slot=Some(effect);}
+    }
     pub fn remove(&mut self, kind: EffectKind) {
         if let Some(slot) = self.slots.iter_mut().find(|s| s.is_some_and(|e| e.kind == kind)) {
             *slot = None;
@@ -999,7 +1033,7 @@ pub fn apply_potion_to_player(survival: &mut SurvivalState, spec: PotionSpec, fa
             _ => {}
         }
     } else {
-        survival.effects.apply_java_duration(kind, amplifier, duration * factor.clamp(0.0, 1.0));
+        survival.apply_player_effect(kind, amplifier, duration * factor.clamp(0.0, 1.0));
     }
 }
 

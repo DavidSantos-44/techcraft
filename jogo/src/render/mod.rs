@@ -3646,10 +3646,10 @@ impl App {
     }
     #[cfg(feature="experimental-beacon-parity")]
     fn beacon_tick(&mut self,dt:f32){
-        self.beacon_tick_with(dt,|effects,kind,amp,ticks|effects.apply_java_duration(kind,amp,ticks as f32/20.));
+        self.beacon_tick_with(dt,|survival,kind,amp,ticks|survival.apply_player_effect(kind,amp,ticks as f32/20.));
     }
     #[cfg(feature="experimental-beacon-parity")]
-    fn beacon_tick_with(&mut self,dt:f32,mut apply:impl FnMut(&mut crate::alchemy::EffectSet,EffectKind,u8,u32)){
+    fn beacon_tick_with(&mut self,dt:f32,mut apply:impl FnMut(&mut SurvivalState,EffectKind,u8,u32)){
         if !crate::beacon::advance_pulse(&mut self.beacon_timer,dt)||self.beacons.is_empty()||self.survival.is_dead(){return;}
         let player=self.player.aabb();
         self.beacons.retain(|pos,state|{
@@ -3661,8 +3661,8 @@ impl App {
             let level=beacon_level(&self.world,*pos);
             if !crate::beacon::covers_player(level,*pos,player){return true;}
             if let Some(pulse)=selection.pulse(level){
-                apply(&mut self.survival.effects,pulse.primary,pulse.amplifier,pulse.ticks);
-                if pulse.regeneration{apply(&mut self.survival.effects,EffectKind::Regeneration,0,pulse.ticks);}
+                apply(&mut self.survival,pulse.primary,pulse.amplifier,pulse.ticks);
+                if pulse.regeneration{apply(&mut self.survival,EffectKind::Regeneration,0,pulse.ticks);}
             }
             true
         });
@@ -20578,18 +20578,18 @@ fn beacon_overlap_app_real_pulse_potion_restoration(){
         // RED negative control on unmodified, real EffectSet application.
         let mut old=arena();
         if potion_first{old.survival.effects.apply_java_duration(kind,amp,seconds);}
-        old.beacon_tick(0.05);
+        old.beacon_tick_with(0.05,|survival,k,a,t|survival.effects.apply_java_duration(k,a,t as f32/20.));
         if !potion_first{old.survival.effects.apply_java_duration(kind,amp,seconds);}
         assert_eq!(old.survival.effects.amplifier(kind),Some(1));
         old.player.pos.x=1000.;
-        for _ in 0..341{old.beacon_tick(0.05);old.survival.effects.tick(0.05);}
+        for _ in 0..341{old.beacon_tick_with(0.05,|survival,k,a,t|survival.effects.apply_java_duration(k,a,t as f32/20.));old.survival.effects.tick(0.05);}
         assert_eq!(old.survival.effects.amplifier(kind),None);
 
         // GREEN proof adapter receives the same real App farol pulse
         // and project PotionSpec. No new save schema or ordinary activation.
         let mut app=arena();let mut overlay=BeaconOverlapAudit::default();
         if potion_first{app.survival.effects.apply_java_duration(kind,amp,seconds);}
-        app.beacon_tick_with(0.05,|effects,k,a,t|{assert!(overlay.offer(effects,k,a,t));});
+        app.beacon_tick_with(0.05,|survival,k,a,t|{assert!(overlay.offer(&mut survival.effects,k,a,t));});
         if !potion_first{assert!(overlay.offer(&mut app.survival.effects,kind,amp,potion_ticks));}
         assert_eq!(overlay.visible(kind),Some(Layer{amplifier:1,ticks:340}));
         assert_eq!(overlay.hidden_count(kind),1);assert_eq!(app.survival.effects.amplifier(kind),Some(1));
@@ -20611,4 +20611,83 @@ fn beacon_overlap_app_real_pulse_potion_restoration(){
         assert!(app.survival.effects.is_empty());
     }
     println!("BEACON_OVERLAP_APP_OK red=2 orders=2 real_pulses=2 restore_ticks=340 residual={} no_parallel=1 clear=2 fixture_only=1",potion_ticks-340);
+}
+
+#[cfg(all(test,feature="experimental-hidden-effects"))]
+#[test]
+fn hidden_effects_v92_app_drink_beacon_save_milk_death(){
+    use crate::{beacon::{BeaconSelection,BeaconSecondary},alchemy::{PotionKind,PotionSpec,PotionVariant},
+        block::{BEACON,IRON_BLOCK},item::{ITEM_IRON_INGOT,ITEM_GLASS_BOTTLE,ITEM_MILK_BUCKET,ITEM_BUCKET}};
+    let temp=std::env::temp_dir().join(format!("tc-hidden-v92-{}",std::process::id()));
+    std::fs::create_dir(&temp).unwrap();
+    struct Guard(std::path::PathBuf);impl Drop for Guard{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    let _guard=Guard(temp.clone());
+    let k=EffectKind::Speed;let spec=PotionSpec{kind:PotionKind::Effect(k),variant:PotionVariant::Base,splash:false};
+    let mut milk_checked=false;let mut death_checked=false;
+    for (i,potion_first) in [true,false].into_iter().enumerate(){
+        let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(83);app.base_seed=83;
+        app.screen=ShellScreen::Playing;app.survival.mode=GameMode::Survival;app.eco=None;
+        let pos=IVec3::new(8,190,8);
+        for depth in 1..=4{for x in -depth..=depth{for z in -depth..=depth{app.world.set_block_quiet(pos+IVec3::new(x,-depth,z),IRON_BLOCK);}}}
+        app.world.set_block_quiet(pos,BEACON);app.player=Player::new(Vec3::new(8.5,250.,8.5));
+        app.survival.inventory.selected=0;app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_IRON_INGOT,1));
+        assert!(app.commit_beacon_selection(pos,BeaconSelection{primary:k,secondary:BeaconSecondary::Upgrade}));
+        assert!(app.held_stack().is_none());app.beacon_timer=0.;
+        let drink=|a:&mut App|{
+            a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,spec.item_id(),1));
+            a.grabbed=true;a.mouse_right=true;a.ui_open=false;
+            assert!(a.use_potion());assert!(a.drink.is_some());
+            a.drink_tick(DRINK_SECS+0.01);assert!(a.drink.is_none());
+            assert_eq!(a.held_stack().unwrap().item,ITEM_GLASS_BOTTLE);
+            assert_eq!(a.survival.inventory.count_item(spec.item_id()),0);
+        };
+        if potion_first{drink(&mut app);}
+        app.beacon_tick(0.05);
+        if !potion_first{drink(&mut app);}
+        assert_eq!(app.survival.effects.amplifier(k),Some(1));assert!(app.survival.hidden_effects.is_some());
+        // Leave radius without teleporting to a different dimension; the
+        // isolated fixture starts far enough that subsequent pulses refuse.
+        app.player.pos=Vec3::new(15.5,100.,5.5);
+        app.world.set_block_quiet(IVec3::new(15,99,5),STONE);
+        app.survival.tick(0.025); // half tick persisted
+        let hidden=app.survival.hidden_effects.clone();
+        let path=temp.join(format!("mundo-{i}.dvxl"));
+        let entry=WorldEntry{name:"QA efeitos ocultos".into(),slug:format!("qa-ocultos-{i}"),dir:temp.clone(),
+            save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None};
+        app.current_world=Some(entry.clone());assert!(app.save_game(),"{}",app.error_message);
+        let saved_bytes=std::fs::read(&path).unwrap();
+        assert_eq!(crate::save::save_version_of(&saved_bytes),Some(92));
+        // Invalid phase must fail before replacement of the valid file.
+        app.survival.hidden_effects.as_mut().unwrap().tracks[0].phase=f64::NAN;
+        assert!(!app.save_game());assert_eq!(std::fs::read(&path).unwrap(),saved_bytes);
+        app.survival.hidden_effects=hidden.clone();
+        let mut loaded=App::build(AudioEngine::silent_for_test);loaded.load_save_from(&path).unwrap();loaded.eco=None;
+        assert_eq!(loaded.survival.hidden_effects,hidden);assert_eq!(loaded.survival.effects,app.survival.effects);
+        assert_eq!(loaded.held_stack().unwrap().item,ITEM_GLASS_BOTTLE);
+        loaded.survival.tick(0.025);
+        for _ in 0..338{loaded.survival.tick(0.05);}
+        assert_eq!(loaded.survival.effects.amplifier(k),Some(1));
+        loaded.survival.tick(0.05);
+        assert_eq!(loaded.survival.effects.amplifier(k),Some(0));assert!(loaded.survival.hidden_effects.is_none());
+        assert!((loaded.survival.effects.get(k).unwrap().remaining-163.).abs()<1e-4);
+        // Reopen the original file, test each clear route while layer is
+        // actually hidden, then save and prove V92 disappears.
+        loaded.load_save_from(&path).unwrap();loaded.eco=None;assert!(loaded.survival.hidden_effects.is_some());
+        if potion_first{
+            loaded.survival.inventory.selected=0;loaded.survival.inventory.slots[0]=Some(ItemStack::new(&loaded.items,ITEM_MILK_BUCKET,1));
+            loaded.grabbed=true;loaded.mouse_right=true;loaded.ui_open=false;
+            loaded.drink=Some((0,ITEM_MILK_BUCKET,DRINK_SECS));loaded.drink_tick(DRINK_SECS+0.01);
+            assert_eq!(loaded.held_stack().unwrap().item,ITEM_BUCKET);milk_checked=true;
+        }else{
+            loaded.survival.health=0.;loaded.on_player_death();death_checked=true;
+            assert_eq!(loaded.screen,ShellScreen::Death);
+        }
+        assert!(loaded.survival.effects.is_empty());assert!(loaded.survival.hidden_effects.is_none());
+        loaded.survival.tick(17.05);assert!(loaded.survival.effects.is_empty());
+        loaded.current_world=Some(entry);assert!(loaded.save_game(),"{}",loaded.error_message);
+        assert_eq!(crate::save::save_version_of(&std::fs::read(&path).unwrap()),Some(83));
+        loaded.load_save_from(&path).unwrap();assert!(loaded.survival.effects.is_empty());assert!(loaded.survival.hidden_effects.is_none());
+    }
+    assert!(milk_checked&&death_checked);
+    println!("HIDDEN_EFFECTS_APP_OK orders=2 drink=2 payment=2 phase=2 reopens=6 promotion=340 residual=3260 milk=1 respawn=1 no_resurrect=2 original_kept=2");
 }
