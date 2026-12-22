@@ -1,0 +1,46 @@
+name: "TechCraft: diagnóstico de relight nas chegadas de nascentes"
+on:
+  push:
+    branches: ['dot/nascentes-relight-probe']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+jobs:
+  relight:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Matriz 55 cenas reais seed7 (controle, agenda e relight diagnóstico)
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --release --features experimental-natural-springs --lib seed7_relight_cold_matriz_controles_e_unidades -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or @($out | Where-Object { $_ -cmatch '^SPRING_RELIGHT_CASE ' }).Count -ne 55 -or -not ($out -cmatch '^SPRING_RELIGHT_MATRIX_OK cases=55 ok=[0-9]+ light=[0-9]+ other=[0-9]+ no_spring_light=[0-9]+ identical_light=[0-9]+ outside=[0-9]+ canonical_equal=[0-9]+ canonical_diff=[0-9]+ edited=[1-9][0-9]*$')) {throw 'Diagnóstico incompleto'}
+      - name: Piloto original usa a agenda de parede e não foi trocado
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --release --features experimental-natural-springs --lib piloto_prepara_regiao_do_spawn_normal -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^SPRING_PILOT_NORMAL_OK seed=0 sources=2 writes=93 checks=6 chunks=25 edited=3$')) {throw 'Piloto original não preservado'}
+      - name: Compilação padrão sem diagnóstico
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          cargo +stable check --locked --lib
+          if ($LASTEXITCODE -ne 0) {throw 'Compilação padrão falhou'}

@@ -167,11 +167,51 @@ fn prepare_for_spawn(seed: u64, spawn: (i32, i32, i32)) -> Result<PreparedSpring
     })
 }
 
+// Caminho de admissão histórico: mesmo orçamento real de tempo de
+// parede por tick e mesma ordem. Configuração de ensaio é outra função.
 fn compare_real_arrivals(
     seed:u64, origin:ChunkPos, radius:i32, prime:ChunkPos,
     original:&HashMap<ChunkPos, Arc<Chunk>>,
     prepared:&HashMap<ChunkPos, Arc<Chunk>>,
     footprint:&HashMap<IVec3,BlockId>, reopened:bool, reverse:bool,
+)->Result<(),ArrivalFailure> {
+    compare_real_arrivals_probe(seed,origin,radius,prime,original,prepared,footprint,reopened,reverse,
+        RelightProbeConfig::default(),&mut RelightProbeMetrics::default())
+}
+
+#[derive(Clone,Copy,Debug,Default)]
+enum RelightProbeSchedule {#[default] Wall, Units{left:usize,right:usize}}
+#[derive(Clone,Copy,Debug,Default)]
+struct RelightProbeConfig {schedule:RelightProbeSchedule,archive_control:bool,capture:bool,canonical_on_difference:bool}
+#[derive(Clone,Copy,Debug)]
+struct RelightSurfaceWitness {at:IVec3,left:(u8,u8),right:(u8,u8),left_id:BlockId,right_id:BlockId}
+#[derive(Debug,Default)]
+struct RelightProbeMetrics {
+    ticks:usize,backlog_diff_ticks:usize,net_drain_diff_ticks:usize,left_peak:usize,right_peak:usize,
+    left_final:usize,right_final:usize,left_net_drain:i64,right_net_drain:i64,
+    surface_cells:usize,surface_sky:usize,surface_block:usize,witness:Option<RelightSurfaceWitness>,
+    canonical_cells:Option<usize>,
+}
+fn surface_probe(a:&World,b:&World,positions:&[ChunkPos])->(usize,usize,usize,Option<RelightSurfaceWitness>) {
+    let mut cells=0;let mut sky=0;let mut block=0;let mut first=None;
+    for &pos in positions {
+        let (Some(ca),Some(cb))=(a.chunk(pos),b.chunk(pos)) else{continue;};
+        let (ox,oz)=pos.origin();
+        for y in 112..WORLD_HEIGHT {for z in 0..CHUNK_SIZE {for x in 0..CHUNK_SIZE {
+            let l=ca.light(x,y,z);let r=cb.light(x,y,z);
+            if l!=r {cells+=1;sky+=usize::from(l.0!=r.0);block+=usize::from(l.1!=r.1);
+                if first.is_none(){first=Some(RelightSurfaceWitness{at:IVec3::new(ox+x,y,oz+z),left:l,right:r,left_id:ca.get(x,y,z),right_id:cb.get(x,y,z)});}
+            }
+        }}}
+    }
+    (cells,sky,block,first)
+}
+fn compare_real_arrivals_probe(
+    seed:u64, origin:ChunkPos, radius:i32, prime:ChunkPos,
+    original:&HashMap<ChunkPos, Arc<Chunk>>,
+    prepared:&HashMap<ChunkPos, Arc<Chunk>>,
+    footprint:&HashMap<IVec3,BlockId>, reopened:bool, reverse:bool,
+    config:RelightProbeConfig, metrics:&mut RelightProbeMetrics,
 )->Result<(),ArrivalFailure> {
     let initial:Vec<_>=(-2..=2).flat_map(|dz|(-2..=2).map(move |dx|prime.offset(dx,dz))).collect();
     if let Some(&pos)=initial.iter().find(|p|!original.contains_key(p) || !prepared.contains_key(p)) {
@@ -188,7 +228,7 @@ fn compare_real_arrivals(
         let mut w=World::new(seed);
         let mut fluid=FluidSystem::new();
         if reopened {
-            if candidate {
+            if candidate || config.archive_control {
                 let edited:Vec<_>=chunks.values().filter(|c|c.edited).map(|c|c.as_ref().clone()).collect();
                 if edited.is_empty() {return None;}
                 w=World::spring_probe_from_chunks(seed,edited);
@@ -248,9 +288,23 @@ fn compare_real_arrivals(
                 .or_else(||expected.get(actual.len()).or_else(||actual.get(expected.len())).copied());
             return Err(ArrivalFailure::History {tick,baseline:expected.len(),candidate:actual.len(),first});
         }
-        fa.process_light(&mut a,Some(prime));
-        fb.process_light(&mut b,Some(prime));
+        let prior=if config.capture{(fa.light_backlog(),fb.light_backlog())}else{(0,0)};
+        match config.schedule {
+            RelightProbeSchedule::Wall=>{fa.process_light(&mut a,Some(prime));fb.process_light(&mut b,Some(prime));}
+            RelightProbeSchedule::Units{left,right}=>{fa.process_light_units_for_mesh(&mut a,Some(prime),left);fb.process_light_units_for_mesh(&mut b,Some(prime),right);}
+        }
         count+=1;
+        if config.capture {
+            let post=(fa.light_backlog(),fb.light_backlog());
+            metrics.ticks=count;metrics.left_peak=metrics.left_peak.max(prior.0).max(post.0);metrics.right_peak=metrics.right_peak.max(prior.1).max(post.1);
+            metrics.left_final=post.0;metrics.right_final=post.1;
+            metrics.backlog_diff_ticks+=usize::from(post.0!=post.1);
+            // Drenagem líquida da fila, não contador de unidades executadas:
+            // invalidação de revisão pode devolver unidades ao backlog.
+            let net=(prior.0 as i64-post.0 as i64,prior.1 as i64-post.1 as i64);
+            metrics.left_net_drain+=net.0;metrics.right_net_drain+=net.1;
+            metrics.net_drain_diff_ticks+=usize::from(net.0!=net.1);
+        }
         if tick>=late.len()*5 && fa.spring_probe_quiescent() && fb.spring_probe_quiescent()
             && fa.light_backlog()==0 && fb.light_backlog()==0 {
             settled=true; break;
@@ -262,6 +316,19 @@ fn compare_real_arrivals(
             baseline_light:fa.light_backlog(),candidate_light:fb.light_backlog(),
             baseline_quiescent:fa.spring_probe_quiescent(),candidate_quiescent:fb.spring_probe_quiescent(),
         });
+    }
+    if config.capture {
+        let mut positions:Vec<_>=original.keys().copied().collect();positions.sort_unstable();
+        let (cells,sky,block,witness)=surface_probe(&a,&b,&positions);
+        metrics.surface_cells=cells;metrics.surface_sky=sky;metrics.surface_block=block;metrics.witness=witness;
+        // Diagnóstico apenas: cópias separadas. Nunca muda a/b que serão
+        // julgados pelo veto original, mesmo que a recomputação os iguale.
+        if cells>0 && config.canonical_on_difference {
+            let mut left=World::spring_probe_from_chunks(seed,a.chunks().cloned().collect());
+            let mut right=World::spring_probe_from_chunks(seed,b.chunks().cloned().collect());
+            left.relight_positions(&positions);right.relight_positions(&positions);
+            metrics.canonical_cells=Some(surface_probe(&left,&right,&positions).0);
+        }
     }
     for &pos in original.keys() {
         let ca=a.chunk(pos).ok_or(ArrivalFailure::MissingChunk(pos))?;
@@ -515,3 +582,7 @@ mod pilot_matrix {
 #[cfg(test)]
 #[path = "spring_provider_fixture.rs"]
 mod spring_provider_fixture;
+
+#[cfg(test)]
+#[path = "spring_relight_fixture.rs"]
+mod spring_relight_fixture;
