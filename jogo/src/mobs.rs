@@ -56,9 +56,12 @@ pub enum MobKind {
     Cow,
     /// Galinha do jogo-base (não derivada do ecossistema experimental).
     Chicken,
+    Squid,
+    GlowSquid,
 }
 
 impl MobKind {
+    pub fn is_squid(self)->bool{matches!(self,Self::Squid|Self::GlowSquid)}
     /// Morador de vila: persiste longe do jogador (congela a IA) em vez
     /// de dar despawn como mob comum.
     pub fn is_village_mob(self) -> bool {
@@ -95,6 +98,13 @@ pub struct MobDef {
 
 pub fn mob_def(kind: MobKind) -> MobDef {
     match kind {
+        MobKind::Squid|MobKind::GlowSquid=>MobDef{
+            kind,name:if kind==MobKind::Squid{"lula"}else{"lula brilhante"},
+            max_health:10.,speed:1.5,half_width:0.4,height:0.8,hostile:false,neutral:false,
+            home:Dimension::Overworld,damage:0.,attack_range:0.,attack_cooldown_secs:0.,aggro_range:0.,
+            burns_in_day:false,xp:(1,3),drop:(if kind==MobKind::Squid{crate::item::ITEM_INK_SAC}else{crate::item::ITEM_GLOW_INK_SAC},1,3),
+            extra_drop:None,
+        },
         MobKind::Pig => MobDef {
             kind,
             name: "porco",
@@ -459,6 +469,9 @@ pub struct Mob {
     egg_left_secs: f64,
     /// Fase da animação de andar (pernas), avança com o movimento.
     pub walk_phase: f32,
+    /// Tempo restante fora d'água antes de sufocar, apenas lulas.
+    pub(crate) squid_air:f32,
+    pub(crate) squid_ink_pending:bool,
     /// Dados de comércio/rotina, só para aldeão.
     pub villager: Option<VillagerData>,
     /// Centro da vila (aldeão/golem): âncora da rotina.
@@ -499,6 +512,7 @@ impl Mob {
             courtship_target: None,
             egg_left_secs: if kind == MobKind::Chicken { chicken_egg_delay(seed) } else { 0.0 },
             walk_phase: 0.0,
+            squid_air:15.,squid_ink_pending:false,
             villager: None,
             home_center: None,
             teleport_cooldown: 0.0,
@@ -509,6 +523,23 @@ impl Mob {
             sheared: false,
             rng: seed | 1,
         }
+    }
+
+    pub(crate) fn squid_record(&self)->Option<crate::squid::SquidRecord>{
+        self.kind.is_squid().then_some(crate::squid::SquidRecord{id:self.id,rng:self.rng,
+            glow:self.kind==MobKind::GlowSquid,ink_pending:self.squid_ink_pending,
+            data:[self.pos.x,self.pos.y,self.pos.z,self.vel.x,self.vel.y,self.vel.z,
+                self.wander_dir.x,self.wander_dir.y,self.wander_dir.z,self.yaw,self.health,self.age,
+                self.think_timer,self.walk_phase,self.squid_air,self.aggro_timer,self.hurt_timer]})
+    }
+    pub(crate) fn from_squid_record(r:crate::squid::SquidRecord)->Self{
+        let d=r.data;let kind=if r.glow{MobKind::GlowSquid}else{MobKind::Squid};
+        let mut m=Self::new(kind,Vec3::new(d[0],d[1],d[2]),r.rng);
+        m.id=r.id;m.rng=r.rng;m.vel=Vec3::new(d[3],d[4],d[5]);m.wander_dir=Vec3::new(d[6],d[7],d[8]);
+        m.yaw=d[9];m.health=d[10];m.age=d[11];m.think_timer=d[12];m.walk_phase=d[13];
+        m.squid_air=d[14];m.aggro_timer=d[15];m.hurt_timer=d[16];m.squid_ink_pending=r.ink_pending;
+        m.state=if m.aggro_timer>0.{MobState::Flee}else{MobState::Wander};
+        m
     }
 
     /// Sinal visual normalizado para a casca. Zero quando desarmado.
@@ -609,11 +640,58 @@ impl Mob {
             self.aggro_timer = 6.0;
             self.state = MobState::Flee;
         }
+        if self.kind.is_squid(){
+            self.aggro_timer=5.;
+            self.squid_ink_pending=true;
+            if knockback_dir.length()>1e-4{self.wander_dir=knockback_dir.normalized();}
+            self.think_timer=1.;
+            self.state=MobState::Flee;
+            return self.health<=0.;
+        }
         let kb = Vec3::new(knockback_dir.x, 0.0, knockback_dir.z).normalized();
         self.vel.x += kb.x * 6.0;
         self.vel.z += kb.z * 6.0;
         self.vel.y = self.vel.y.max(3.5);
         self.health <= 0.0
+    }
+
+    /// Nado contido da arena: não modifica blocos, fluxo, iluminação
+    /// nem spawn comum. Direção pseudoaleatória em 3D, propulsão em
+    /// pulsos de tentáculos, fuga e sufocamento fora d'água.
+    fn tick_squid(&mut self,world:&World,dt:f32){
+        let def=self.def();
+        let center=self.pos+Vec3::new(0.,def.height*0.5,0.);
+        let wet=crate::block::is_water(world.get_block(center.block_pos()));
+        if wet{
+            self.squid_air=15.;
+            self.think_timer-=dt;
+            if self.think_timer<=0.{
+                self.think_timer=1.+self.rand_f32()*2.;
+                let a=self.rand_f32()*std::f32::consts::TAU;
+                self.wander_dir=Vec3::new(a.cos(),self.rand_f32()-0.5,a.sin()).normalized();
+                self.state=MobState::Wander;
+            }
+            self.walk_phase=(self.walk_phase+dt*5.)%std::f32::consts::TAU;
+            let fuel=(self.walk_phase*0.5).sin().max(0.15);
+            let speed=def.speed*fuel*if self.aggro_timer>0.{1.7}else{1.};
+            let flow=crate::fluid::water_contact_body(world,self.pos,def.half_width,def.height);
+            self.vel=self.wander_dir*speed+flow;
+            if self.wander_dir.length()>1e-4{
+                self.yaw=(-self.wander_dir.x).atan2(-self.wander_dir.z);
+            }
+        }else{
+            self.squid_air-=dt;
+            if self.squid_air<=-1.{
+                self.squid_air=0.;self.health-=2.;self.hurt_timer=0.35;
+            }
+            self.vel.x*=0.75;self.vel.z*=0.75;
+            self.vel.y=(self.vel.y-32.*dt).max(-12.);
+        }
+        let next=self.pos+self.vel*dt;
+        if !world.is_resident(next.block_pos()){self.vel=Vec3::ZERO;return;}
+        let (p,v,_,hit)=move_aabb(world,self.pos,self.vel,def.half_width,def.height,dt,0.);
+        self.pos=p;self.vel=v;
+        if hit{self.think_timer=0.;}
     }
 
     /// Drop + XP da morte, sorteados pelo RNG do próprio mob.
@@ -657,7 +735,7 @@ impl Mob {
             } else {
                 def.xp.0
             };
-            return (stacks, xp);
+            return (stacks,if self.kind.is_squid()&&!killed_by_player{0}else{xp});
         }
         self.death_loot_own(registry, killed_by_player)
     }
@@ -704,7 +782,7 @@ impl Mob {
         } else {
             def.xp.0
         };
-        (stacks, xp)
+        (stacks,if self.kind.is_squid()&&!killed_by_player{0}else{xp})
     }
 }
 
@@ -774,6 +852,7 @@ pub struct MobOutcome {
     /// Centro da explosão voxel: a casca usa o sistema de blocos existente.
     /// O mob já foi removido, sem evento de morte nem drop.
     pub creeper_explosions: Vec<Vec3>,
+    pub squid_ink:Vec<(Vec3,bool)>,
 }
 
 impl MobOutcome {
@@ -1138,6 +1217,9 @@ pub fn update_mobs_weather_with_plate_probe(
         .collect();
 
     mobs.retain_mut(|mob| {
+        if mob.kind.is_squid()&&(!world.is_resident(mob.pos.block_pos())||(mob.pos-player_pos).length()>80.){
+            return true;
+        }
         let def = mob.def();
         mob.age += dt;
         mob.hurt_timer = (mob.hurt_timer - dt).max(0.0);
@@ -1207,17 +1289,30 @@ pub fn update_mobs_weather_with_plate_probe(
                 mob.vel.z = 0.0;
             }
         }
-        if mob.farm_kept && !world.is_resident(mob.pos.block_pos()) {
+        if (mob.farm_kept||mob.kind.is_squid()) && !world.is_resident(mob.pos.block_pos()) {
             return true; // o curral não some quando seu chunk sai do streaming
         }
-        if mob.kind.is_village_mob() || mob.farm_kept {
+        if mob.kind.is_village_mob() || mob.farm_kept || mob.kind.is_squid() {
             if dist_player > 80.0 {
                 return true; // longe: congela, mas não some
             }
-        } else if dist_player > DESPAWN_DIST {
+        } else if dist_player > DESPAWN_DIST && !mob.kind.is_squid(){
             return false; // longe demais: despawn sem drop
         }
 
+        if mob.kind.is_squid(){
+            if mob.squid_ink_pending{
+                outcome.squid_ink.push((mob.pos,mob.kind==MobKind::GlowSquid));
+                mob.squid_ink_pending=false;
+            }
+            if !world.is_resident(mob.pos.block_pos()){return true;}
+            mob.tick_squid(world,dt);
+            if mob.health<=0.{
+                outcome.deaths.push(MorteMob{juvenile:false,sheared:false,id:mob.id,eco_id:None,kind:mob.kind,pos:mob.pos});
+                return false;
+            }
+            return true;
+        }
         if mob.kind == MobKind::Creeper {
             let primed = mob.creeper_fuse_secs > 0.0;
             let reach = if primed { CREEPER_KEEP_RANGE } else { CREEPER_START_RANGE };
@@ -2125,7 +2220,7 @@ impl Spawner {
                         continue;
                     }
                 }
-                MobKind::PigZombie | MobKind::Villager | MobKind::Golem | MobKind::Blaze | MobKind::Ghast | MobKind::WitherSkeleton => {
+                MobKind::PigZombie | MobKind::Villager | MobKind::Golem | MobKind::Blaze | MobKind::Ghast | MobKind::WitherSkeleton | MobKind::Squid | MobKind::GlowSquid => {
                     // Não nasce pelo spawner comum (infernal/vila).
                     continue;
                 }

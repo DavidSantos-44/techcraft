@@ -2960,6 +2960,7 @@ impl App {
             MobKind::Pig => MobVoice::Pig,
             MobKind::Cow => MobVoice::Cow,
             MobKind::Chicken => MobVoice::Chicken,
+            MobKind::Squid=>MobVoice::Squid,MobKind::GlowSquid=>MobVoice::GlowSquid,
             MobKind::Sheep => MobVoice::Sheep,
             MobKind::Rabbit => MobVoice::Rabbit,
             MobKind::Zombie => MobVoice::Zombie,
@@ -8241,6 +8242,11 @@ impl App {
             self.show_error("NÃO DEU PARA SALVAR","Não foi possível gravar os peixes. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
             return false;
         }
+        if !self.world.set_squid_records(&crate::squid::snapshot(&self.mobs))
+            ||self.inactive.iter_mut().any(|d|!d.world.set_squid_records(&crate::squid::snapshot(&d.mobs))){
+            self.show_error("NÃO DEU PARA SALVAR","Não foi possível gravar lulas. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
+            return false;
+        }
         let now = self.farm_clock;
         let archive = |world: &mut World, mobs: &[Mob]| {
             world.set_farm_records(&crate::farm_save::snapshot(mobs, now))
@@ -8595,6 +8601,8 @@ impl App {
                         state.village = other.village_state;
                         state.mobs = other.village_mobs;
                         crate::farm_save::restore(&mut state.mobs, &state.world.farm_records(), 0);
+                        let ok=crate::squid::restore(&mut state.mobs,&state.world.take_squid_records());
+                        debug_assert!(ok);
                         state.endgame = other.endgame;
                         state.structures = other.structures;
                         state.wither = other.wither;
@@ -8664,6 +8672,7 @@ impl App {
                 // Aldeões/golem voltam do save; mob comum não persiste.
                 self.mobs = loaded.village_mobs;
                 crate::farm_save::restore(&mut self.mobs, &self.world.farm_records(), 0);
+                let ok=crate::squid::restore(&mut self.mobs,&self.world.take_squid_records());debug_assert!(ok);
                 self.farm_active = self.mobs.iter().any(|m| m.breeding != crate::breeding::AnimalAge::Adult);
                 self.orbs = self.world.take_orb_records();
                 if let Some(player) = loaded.player {
@@ -9222,6 +9231,9 @@ impl App {
         for &center in &outcome.creeper_ignited {
             let (listener, right) = (self.player.eye(), self.right_vec());
             self.audio.play_at(Sound::CreeperFuse, listener, right, center);
+        }
+        for &(pos,glow) in &outcome.squid_ink{
+            self.particles.burst_hit(pos,if glow{crate::texture::TILE_GLOW_INK_SAC}else{crate::texture::TILE_INK_SAC});
         }
         for &center in &outcome.creeper_explosions {
             self.creeper_blast(center);
@@ -11376,7 +11388,10 @@ impl App {
     /// prévia headless e testes usam as mesmas caixas); aqui só
     /// viramos as faces para vértices de GPU. Apanhou, pisca vermelho.
     fn mob_vertices(&self, out: &mut Vec<GpuVertex>, mob: &Mob) {
-        let light = self.light_at(mob.pos + Vec3::new(0.0, 0.5, 0.0));
+        let mut light = self.light_at(mob.pos + Vec3::new(0.0, 0.5, 0.0));
+        if mob.kind==MobKind::GlowSquid{
+            light[1]=light[1].max((1.-mob.aggro_timer/5.).clamp(0.,1.));
+        }
         let fuse = mob.creeper_fuse_progress();
         let tint = if fuse > 0.0 && (fuse * 12.0) as u32 % 2 == 1 {
             [1.70, 1.70, 1.70]
@@ -11416,7 +11431,7 @@ impl App {
             aggro: mob.aggro_timer > 0.0,
         };
         let scale = mob.visual_scale();
-        let base = mob.pos + Vec3::new(0.0, pose.body_y * scale, 0.0);
+        let base = if mob.kind.is_squid(){mob.pos}else{mob.pos + Vec3::new(0.0, pose.body_y * scale, 0.0)};
         let (sin, cos) = mob.yaw.sin_cos();
         let rotate_yaw = |v: Vec3| Vec3::new(v.x * cos + v.z * sin, v.y, -v.x * sin + v.z * cos);
         for part in crate::mob_model::live_mob_parts(mob, &params) {
@@ -18461,5 +18476,56 @@ mod general_item_frame_app_test {
         assert!(app.world.item_frames().is_empty());
         assert!(app.drops.is_empty());
         println!("GENERAL_FRAME_CREATIVE_OK consumed=0 dropped=0 removed=1");
+    }
+}
+
+#[cfg(test)]
+mod squid_app_candidate_tests{
+    use super::*;
+    use crate::{item::{ITEM_DIAMOND_SWORD,ITEM_INK_SAC,ITEM_GLOW_INK_SAC},mobs::MobKind};
+    #[test]
+    fn aquario_descartavel_lula_usa_combate_loot_e_reabre(){
+        let (world,mobs,start)=crate::squid::qa_arena();
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.world=world;app.mobs=mobs;app.screen=ShellScreen::Playing;
+        app.survival.mode=GameMode::Survival;app.spawn=start;
+        let normal=app.mobs[0];
+        let glow=app.mobs[1];
+        let mut v1=Vec::new();let mut v2=Vec::new();
+        app.mob_vertices(&mut v1,&normal);app.mob_vertices(&mut v2,&glow);
+        assert_eq!(v1.len(),9*36);assert_eq!(v2.len(),v1.len());
+        assert!(v1.iter().all(|v|v.tile==crate::texture::TILE_SQUID_SHEET as u32));
+        assert!(v2.iter().all(|v|v.tile==crate::texture::TILE_GLOW_SQUID_SHEET as u32&&v.light[1]==1.));
+        assert_eq!(app.world.get_light(glow.pos.block_pos()),(0,0));
+        let aim=|a:&mut App,kind:MobKind|{
+            let target=a.mobs.iter().find(|m|m.kind==kind).unwrap().pos+Vec3::new(0.,0.4,0.);
+            a.player=Player::new(Vec3::new(target.x,target.y-1.4,target.z+1.7));
+            let d=target-a.player.eye();
+            a.player.yaw=0.;
+            a.player.pitch=d.y.atan2(-d.z);
+            a.attack_cooldown=0.;
+        };
+        aim(&mut app,MobKind::Squid);
+        assert!(app.attack_tick());
+        assert_eq!(app.mobs.iter().find(|m|m.kind==MobKind::Squid).unwrap().health,9.);
+        app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_DIAMOND_SWORD,1));
+        for _ in 0..2{aim(&mut app,MobKind::Squid);assert!(app.attack_tick());}
+        assert_eq!(app.mobs.len(),1);assert_eq!(app.mobs[0].kind,MobKind::GlowSquid);
+        let ink=app.drops.iter().find(|d|d.stack.item==ITEM_INK_SAC).unwrap().stack;
+        assert!((1..=3).contains(&ink.count));
+        let dir=std::env::temp_dir().join(format!("techcraft-squid-app-{}",std::process::id()));
+        std::fs::create_dir(&dir).unwrap();let path=dir.join("mundo.dvxl");
+        app.current_world=Some(crate::shell::WorldEntry{name:"QA lulas".into(),slug:"qa-lulas".into(),dir:dir.clone(),
+            save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None});
+        assert!(app.save_game());
+        let mut restored=App::build(AudioEngine::silent_for_test);
+        restored.load_save_from(&path).unwrap();
+        assert_eq!(restored.mobs.iter().filter(|m|m.kind.is_squid()).count(),1);
+        assert_eq!(restored.drops.iter().filter(|d|d.stack.item==ITEM_INK_SAC).count(),1);
+        for _ in 0..2{aim(&mut restored,MobKind::GlowSquid);assert!(restored.attack_tick());}
+        assert_eq!(restored.mobs.iter().filter(|m|m.kind.is_squid()).count(),0);
+        assert!(restored.drops.iter().any(|d|d.stack.item==ITEM_GLOW_INK_SAC));
+        std::fs::remove_dir_all(dir).unwrap();
+        println!("SQUID_APP_OK ordinary=1 glowing=1 ink_types=2 vertices_each=324 reopened=1 darkness=1");
     }
 }

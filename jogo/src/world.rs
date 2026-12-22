@@ -93,6 +93,7 @@ pub struct World {
     horse_archive: Vec<crate::horse::HorseRecord>,
     cart_archive: Vec<crate::minecart::CartRecord>,
     cod_archive: Vec<crate::cod::CodRecord>,
+    squid_archive:Vec<crate::squid::SquidRecord>,
     campfire_archive: Vec<crate::campfire::CampfireRecord>,
     falling_archive: Vec<crate::falling_blocks::FallRecord>,
     item_frames: Vec<crate::item_frame::ItemFrame>,
@@ -128,6 +129,7 @@ impl World {
             horse_archive: Vec::new(),
             cart_archive: Vec::new(),
             cod_archive: Vec::new(),
+            squid_archive:Vec::new(),
             campfire_archive: Vec::new(),
             falling_archive: Vec::new(),
             item_frames: Vec::new(),
@@ -457,6 +459,13 @@ impl World {
     pub fn take_cart_records(&mut self) -> Vec<crate::minecart::CartRecord> {
         std::mem::take(&mut self.cart_archive)
     }
+
+    pub fn set_squid_records(&mut self,rows:&[crate::squid::SquidRecord])->bool{
+        if !crate::squid::validate(rows){return false;}
+        self.squid_archive=rows.to_vec();true
+    }
+    pub fn squid_records(&self)->&[crate::squid::SquidRecord]{&self.squid_archive}
+    pub fn take_squid_records(&mut self)->Vec<crate::squid::SquidRecord>{std::mem::take(&mut self.squid_archive)}
 
     pub fn set_cod_records(&mut self, rows:&[crate::cod::CodRecord])->bool {
         if !crate::cod::validate_records(rows) {return false;}

@@ -224,6 +224,9 @@ pub const SAVE_VERSION_FOOD_EXHAUSTION: u32 = 49;
 const FOOD_EXHAUSTION_FOOTER: &[u8;4] = b"FEX1";
 pub const SAVE_VERSION_GENERAL_ITEM_FRAME:u32=51;
 const GENERAL_ITEM_FRAME_FOOTER:&[u8;4]=b"IFM2";
+pub const SAVE_VERSION_SQUID:u32=53;
+const SQUID_FOOTER:&[u8;4]=b"SQI1";
+const SQUID_ARCHIVE:&[u8;4]=b"SQD1";
 const AQUIFER_FOOTER: &[u8;4] = b"AQF1";
 const PHANTOM_REST_FOOTER: &[u8;4] = b"RST1";
 const ELYTRA_REPAIR_FOOTER: &[u8; 4] = b"MEM1";
@@ -233,7 +236,7 @@ const ENDER_STORAGE_FOOTER: &[u8; 4] = b"END1";
 fn supported_save_version(version: u32) -> bool {
     (1..=SAVE_VERSION_DISCOVERY).contains(&version)
         || matches!(version, SAVE_VERSION_ENDER_STORAGE | SAVE_VERSION_DRAGON_TROPHY | SAVE_VERSION_CHORUS_FLOWER | SAVE_VERSION_ELYTRA_REPAIR | SAVE_VERSION_PHANTOM_REST)
-        || matches!(version, SAVE_VERSION_AQUIFER_PERIMETER | SAVE_VERSION_FOOD_EXHAUSTION | SAVE_VERSION_GENERAL_ITEM_FRAME)
+        || matches!(version, SAVE_VERSION_AQUIFER_PERIMETER | SAVE_VERSION_FOOD_EXHAUSTION | SAVE_VERSION_GENERAL_ITEM_FRAME | SAVE_VERSION_SQUID)
 }
 const DISCOVERY_FOOTER: &[u8;4] = b"RCP1";
 use crate::vanilla_data::recipe_discovery::DiscoverySave;
@@ -983,6 +986,18 @@ fn game_to_bytes_body(
         out.extend_from_slice(GENERAL_ITEM_FRAME_FOOTER);
         out[4..8].copy_from_slice(&SAVE_VERSION_GENERAL_ITEM_FRAME.to_le_bytes());
     }
+    let squid_item=[crate::item::ITEM_INK_SAC,crate::item::ITEM_GLOW_INK_SAC].into_iter().any(|item|
+        has_vanilla_item(item)||ender_storage.is_some_and(|c|c.slots.iter().any(|&s|saved_item_matches(s,item)))
+        ||std::iter::once(world).chain(others.iter().map(|(w,_)|*w)).any(|w|
+            w.item_frames().iter().any(|f|saved_item_matches(f.content,item))));
+    let sq_start=out.len();
+    write_ground_archives(&mut out,SQUID_ARCHIVE,world,others,World::squid_records,write_squid);
+    if out.len()!=sq_start||squid_item{
+        let size=(out.len()-sq_start)as u32;
+        let inner:[u8;4]=out[4..8].try_into().unwrap();
+        out.extend_from_slice(&size.to_le_bytes());out.extend_from_slice(&inner);out.extend_from_slice(SQUID_FOOTER);
+        out[4..8].copy_from_slice(&SAVE_VERSION_SQUID.to_le_bytes());
+    }
     let crc = crc32(&out);
     out.extend_from_slice(&crc.to_le_bytes());
     out
@@ -1353,6 +1368,26 @@ fn read_cart_archives(
             dest.set_cart_records(&carts).then_some(()).ok_or(SaveError::CorruptChunk)
         },
     )
+}
+
+fn write_squid(out:&mut Vec<u8>,r:&crate::squid::SquidRecord){
+    out.extend_from_slice(&r.id.to_le_bytes());out.extend_from_slice(&r.rng.to_le_bytes());
+    out.push(u8::from(r.glow));out.push(u8::from(r.ink_pending));
+    for f in r.data {out.extend_from_slice(&f.to_le_bytes());}
+}
+fn read_squid_archives(reader:&mut Reader<'_>,world:&mut World,others:&mut [DimensionSave])->Result<(),SaveError>{
+    const LEN:usize=86;
+    read_ground_archives(reader,world,others,crate::squid::ARCHIVE_CAP,LEN,LEN,|payload,count,dest|{
+        let mut rows=Vec::with_capacity(count);
+        for _ in 0..count{
+            let id=payload.u64()?;let rng=payload.u64()?;
+            let glow=payload.u8()?;let ink=payload.u8()?;
+            if glow>1||ink>1{return Err(SaveError::CorruptChunk);}
+            let mut data=[0.;17];for f in &mut data{*f=payload.f32()?;}
+            rows.push(crate::squid::SquidRecord{id,rng,glow:glow!=0,ink_pending:ink!=0,data});
+        }
+        dest.set_squid_records(&rows).then_some(()).ok_or(SaveError::CorruptChunk)
+    })
 }
 
 fn write_cod(out:&mut Vec<u8>, r:&crate::cod::CodRecord) {
@@ -2382,21 +2417,30 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
     if !supported_save_version(actual_version) {
         return Err(SaveError::UnsupportedVersion(actual_version));
     }
-    let general_frame_version=actual_version==SAVE_VERSION_GENERAL_ITEM_FRAME;
+    let (body,frame_version,squid_payload)=if actual_version==SAVE_VERSION_SQUID{
+        let footer=body.len().checked_sub(12).filter(|&i|i>=8).ok_or(SaveError::Truncated)?;
+        if &body[footer+8..]!=SQUID_FOOTER{return Err(SaveError::CorruptChunk);}
+        let size=u32::from_le_bytes(body[footer..footer+4].try_into().unwrap())as usize;
+        let inner=u32::from_le_bytes(body[footer+4..footer+8].try_into().unwrap());
+        if inner<SAVE_VERSION||inner==SAVE_VERSION_SQUID||!supported_save_version(inner){return Err(SaveError::CorruptChunk);}
+        let start=footer.checked_sub(size).filter(|&i|i>=8).ok_or(SaveError::Truncated)?;
+        (&body[..start],inner,Some(&body[start..footer]))
+    }else{(body,actual_version,None)};
+    let general_frame_version=frame_version==SAVE_VERSION_GENERAL_ITEM_FRAME;
     let (body, food_version)=if general_frame_version{
         let footer=body.len().checked_sub(8).filter(|&i|i>=8).ok_or(SaveError::Truncated)?;
         if &body[footer+4..]!=GENERAL_ITEM_FRAME_FOOTER{return Err(SaveError::CorruptChunk);}
         let inner=u32::from_le_bytes(body[footer..footer+4].try_into().unwrap());
-        if inner<SAVE_VERSION || inner==SAVE_VERSION_GENERAL_ITEM_FRAME || !supported_save_version(inner){return Err(SaveError::CorruptChunk);}
+        if inner<SAVE_VERSION || matches!(inner,SAVE_VERSION_GENERAL_ITEM_FRAME|SAVE_VERSION_SQUID) || !supported_save_version(inner){return Err(SaveError::CorruptChunk);}
         (&body[..footer],inner)
-    }else{(body,actual_version)};
+    }else{(body,frame_version)};
     let (body, aquifer_version, food_exhaustion) = if food_version == SAVE_VERSION_FOOD_EXHAUSTION {
         let footer = body.len().checked_sub(12).filter(|&at| at >= 8).ok_or(SaveError::Truncated)?;
         if &body[footer+8..] != FOOD_EXHAUSTION_FOOTER { return Err(SaveError::CorruptChunk); }
         let value = f32::from_le_bytes(body[footer..footer+4].try_into().unwrap());
         let inner = u32::from_le_bytes(body[footer+4..footer+8].try_into().unwrap());
         if !(0.0..4.0).contains(&value) || inner < SAVE_VERSION
-            || matches!(inner,SAVE_VERSION_FOOD_EXHAUSTION|SAVE_VERSION_GENERAL_ITEM_FRAME) || !supported_save_version(inner) {
+            || matches!(inner,SAVE_VERSION_FOOD_EXHAUSTION|SAVE_VERSION_GENERAL_ITEM_FRAME|SAVE_VERSION_SQUID) || !supported_save_version(inner) {
             return Err(SaveError::CorruptChunk);
         }
         (&body[..footer], inner, Some(value))
@@ -2406,7 +2450,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         if &body[footer+8..] != AQUIFER_FOOTER {return Err(SaveError::CorruptChunk);}
         let len=u32::from_le_bytes(body[footer..footer+4].try_into().unwrap()) as usize;
         let inner=u32::from_le_bytes(body[footer+4..footer+8].try_into().unwrap());
-        if len<30 || inner<SAVE_VERSION || matches!(inner, SAVE_VERSION_AQUIFER_PERIMETER | SAVE_VERSION_FOOD_EXHAUSTION | SAVE_VERSION_GENERAL_ITEM_FRAME) || !supported_save_version(inner) {
+        if len<30 || inner<SAVE_VERSION || matches!(inner, SAVE_VERSION_AQUIFER_PERIMETER | SAVE_VERSION_FOOD_EXHAUSTION | SAVE_VERSION_GENERAL_ITEM_FRAME | SAVE_VERSION_SQUID) || !supported_save_version(inner) {
             return Err(SaveError::CorruptChunk);
         }
         let start=footer.checked_sub(len).filter(|&at|at>=8).ok_or(SaveError::Truncated)?;
@@ -2417,7 +2461,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         if &body[footer+12..] != PHANTOM_REST_FOOTER { return Err(SaveError::CorruptChunk); }
         let ns=u64::from_le_bytes(body[footer..footer+8].try_into().unwrap());
         let inner=u32::from_le_bytes(body[footer+8..footer+12].try_into().unwrap());
-        if ns==0 || inner<SAVE_VERSION || matches!(inner, SAVE_VERSION_PHANTOM_REST | SAVE_VERSION_AQUIFER_PERIMETER | SAVE_VERSION_FOOD_EXHAUSTION | SAVE_VERSION_GENERAL_ITEM_FRAME) || !supported_save_version(inner) {
+        if ns==0 || inner<SAVE_VERSION || matches!(inner, SAVE_VERSION_PHANTOM_REST | SAVE_VERSION_AQUIFER_PERIMETER | SAVE_VERSION_FOOD_EXHAUSTION | SAVE_VERSION_GENERAL_ITEM_FRAME | SAVE_VERSION_SQUID) || !supported_save_version(inner) {
             return Err(SaveError::CorruptChunk);
         }
         let rest=crate::phantom_rest::RestClock::from_persisted(ns).ok_or(SaveError::CorruptChunk)?;
@@ -2780,7 +2824,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
     if (inner_version == SAVE_VERSION_DISCOVERY && player.is_none())
         || ((inner_version == SAVE_VERSION_DISCOVERY || ender_payload.is_some() || outer_version == SAVE_VERSION_DRAGON_TROPHY
             || chorus_version == SAVE_VERSION_CHORUS_FLOWER
-            || repair_version == SAVE_VERSION_ELYTRA_REPAIR || phantom_rest.is_some() || food_exhaustion.is_some() || general_frame_version) && r.at != body.len())
+            || repair_version == SAVE_VERSION_ELYTRA_REPAIR || phantom_rest.is_some() || food_exhaustion.is_some() || general_frame_version || squid_payload.is_some()) && r.at != body.len())
         || (outer_version != SAVE_VERSION_DRAGON_TROPHY && chunk_features & SAVE_FEATURE_DRAGON_TROPHY != 0)
         || (ender_payload.is_none() && chunk_features & SAVE_FEATURE_ENDER_CHEST != 0)
     {
@@ -2817,6 +2861,17 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         if exhaustion == 0.0 && !st.effects.has(EffectKind::Hunger) { return Err(SaveError::CorruptChunk); }
         st.exhaustion = exhaustion;
     }
+    if let Some(payload)=squid_payload.filter(|p|!p.is_empty()){
+        if !payload.starts_with(SQUID_ARCHIVE){return Err(SaveError::CorruptChunk);}
+        let mut r=Reader{data:payload,at:0};
+        read_squid_archives(&mut r,&mut world,&mut others)?;
+        if r.at!=payload.len(){return Err(SaveError::CorruptChunk);}
+        let unique=|w:&World,mobs:&[Mob]|!w.squid_records().iter().any(|r|
+            mobs.iter().any(|m|m.id==r.id)||w.farm_records().iter().any(|m|m.id==r.id));
+        if !unique(&world,&village_mobs)||others.iter().any(|d|!unique(&d.world,&d.village_mobs)){
+            return Err(SaveError::CorruptChunk);
+        }
+    }
     let frame_item=crate::item::ITEM_ITEM_FRAME;
     let active_frame_slots=VanillaSavedSlots { furnaces:&furnaces,chests:&chests,enchanting:&enchanting,
         anvils:&anvils,brewing:Some(&brewing) };
@@ -2830,6 +2885,16 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         ||others.iter().any(|d|VanillaSavedSlots{furnaces:&d.furnaces,chests:&d.chests,
             enchanting:&d.enchanting,anvils:&d.anvils,brewing:Some(&d.brewing)}.has_item(&d.world,frame_item));
     if general_frame_version!=(modern_frame_data||frame_item_present){return Err(SaveError::CorruptChunk);}
+    let has_squid_data=std::iter::once(&world).chain(others.iter().map(|d|&d.world)).any(|w|!w.squid_records().is_empty());
+    let has_squid_item=[crate::item::ITEM_INK_SAC,crate::item::ITEM_GLOW_INK_SAC].into_iter().any(|item|
+        player_save_has_item(player.as_ref(),item)
+        ||player.as_ref().and_then(|p|p.survival.ender_storage()).is_some_and(|c|c.slots.iter().any(|&s|saved_item_matches(s,item)))
+        ||active_frame_slots.has_item(&world,item)
+        ||others.iter().any(|d|VanillaSavedSlots{furnaces:&d.furnaces,chests:&d.chests,enchanting:&d.enchanting,
+            anvils:&d.anvils,brewing:Some(&d.brewing)}.has_item(&d.world,item))
+        ||std::iter::once(&world).chain(others.iter().map(|d|&d.world)).any(|w|
+            w.item_frames().iter().any(|f|saved_item_matches(f.content,item))));
+    if squid_payload.is_some()!=(has_squid_data||has_squid_item){return Err(SaveError::CorruptChunk);}
     Ok(SaveGame {
         base_seed,
         dimension,

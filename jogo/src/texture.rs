@@ -446,7 +446,11 @@ pub const TILE_TROPICAL_FISH: u16 = TILE_COOKED_SALMON + 1;
 pub const TILE_ITEM_FRAME: u16 = TILE_TROPICAL_FISH + 1;
 pub const TILE_ITEM_FRAME_BACK: u16 = TILE_ITEM_FRAME + 1;
 pub const TILE_ITEM_FRAME_WOOD: u16 = TILE_ITEM_FRAME_BACK + 1;
-pub const ATLAS_LAYERS: u32 = TILE_ITEM_FRAME_WOOD as u32 + 1;
+pub const TILE_INK_SAC:u16=TILE_ITEM_FRAME_WOOD+1;
+pub const TILE_GLOW_INK_SAC:u16=TILE_INK_SAC+1;
+pub const TILE_SQUID_SHEET:u16=TILE_GLOW_INK_SAC+1;
+pub const TILE_GLOW_SQUID_SHEET:u16=TILE_SQUID_SHEET+1;
+pub const ATLAS_LAYERS: u32 = TILE_GLOW_SQUID_SHEET as u32 + 1;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -1987,6 +1991,11 @@ fn pixel_legado16(tile: u16, x: i32, y: i32) -> [u8; 4] {
             } else {
                 [0, 0, 0, 0]
             }
+        }
+        TILE_INK_SAC | TILE_GLOW_INK_SAC=>{
+            let x=x-8;let y=y-8;
+            if x*x+y*y>35 || (y < -4 && x.abs()>2){[0;4]}
+            else{shade(if tile==TILE_INK_SAC{[0.12,0.15,0.23]}else{[0.18,0.8,0.73]},0.83+rand(tile,x+8,y+8,171)*0.27)}
         }
         TILE_ITEM_FRAME_WOOD => shade([0.72,0.57,0.36],0.85+0.15*rand(tile,x,y,172)),
         TILE_ITEM_FRAME | TILE_ITEM_FRAME_BACK => {
@@ -4054,7 +4063,8 @@ pub fn generate_atlas() -> Vec<u8> {
     // Folhas de entidade procedurais (layout clássico, desenho
     // nosso); o pacote externo sobrescreve em texpack::apply_to_atlas.
     for sheet in crate::mob_model::EntitySheet::ALL {
-        if matches!(sheet, crate::mob_model::EntitySheet::Creeper | crate::mob_model::EntitySheet::EnderChest) {
+        if matches!(sheet, crate::mob_model::EntitySheet::Creeper | crate::mob_model::EntitySheet::EnderChest
+            | crate::mob_model::EntitySheet::Squid | crate::mob_model::EntitySheet::GlowSquid) {
             continue; // camadas anexadas depois dos sprites legados
         }
         if sheet == crate::mob_model::EntitySheet::Skeleton {
@@ -4404,7 +4414,7 @@ pub fn generate_atlas() -> Vec<u8> {
             }
         }
     }
-    for tile in [TILE_SALMON, TILE_COOKED_SALMON, TILE_TROPICAL_FISH,TILE_ITEM_FRAME,TILE_ITEM_FRAME_BACK,TILE_ITEM_FRAME_WOOD] {
+    for tile in [TILE_SALMON, TILE_COOKED_SALMON, TILE_TROPICAL_FISH,TILE_ITEM_FRAME,TILE_ITEM_FRAME_BACK,TILE_ITEM_FRAME_WOOD,TILE_INK_SAC,TILE_GLOW_INK_SAC] {
         for y in 0..TILE_SIZE as i32 {
             for x in 0..TILE_SIZE as i32 {
                 let px = pixel_legado16(tile, x * 16 / TILE_SIZE as i32, y * 16 / TILE_SIZE as i32);
@@ -4412,6 +4422,8 @@ pub fn generate_atlas() -> Vec<u8> {
             }
         }
     }
+    out.extend_from_slice(&crate::mob_model::procedural_sheet(crate::mob_model::EntitySheet::Squid));
+    out.extend_from_slice(&crate::mob_model::procedural_sheet(crate::mob_model::EntitySheet::GlowSquid));
     debug_assert_eq!(out.len(), (ATLAS_LAYERS * TILE_SIZE * TILE_SIZE * 4) as usize);
     out
 }

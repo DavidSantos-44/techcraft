@@ -1642,6 +1642,8 @@ const EXTRA_EXACT_TILES: &[(u16, &str)] = &[
     (tex::TILE_ITEM_FRAME, "item/item_frame"),
     (tex::TILE_ITEM_FRAME_BACK, "block/item_frame"),
     (tex::TILE_ITEM_FRAME_WOOD, "block/birch_planks"),
+    (tex::TILE_INK_SAC,"item/ink_sac"),
+    (tex::TILE_GLOW_INK_SAC,"item/glow_ink_sac"),
     (tex::TILE_DARK_OAK_LOG_TOP, "block/dark_oak_log_top"),
     (tex::TILE_PUMPKIN_SIDE, "block/pumpkin_side"),
     (tex::TILE_PUMPKIN_TOP, "block/pumpkin_top"),
@@ -1888,6 +1890,8 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
     i!("elitros", "item/elytra"),
     i!("membrana de phantom", "item/phantom_membrane"),
     i!("moldura de item", "item/item_frame"),
+    i!("bolsa de tinta","item/ink_sac"),
+    i!("bolsa de tinta brilhante","item/glow_ink_sac"),
     i!("foguete de papel", "item/firework_rocket"),
     i!("estrela do vazio", "item/nether_star"),
     ItemIconSpec {
@@ -2645,6 +2649,8 @@ fn sheet_specs() -> Vec<(crate::mob_model::EntitySheet, &'static str, &'static [
     vec![
         (S::Pig, "entity/pig/pig", &[]),
         (S::Cow, "entity/cow/cow", &[]),
+        (S::Squid,"entity/squid/squid",&[]),
+        (S::GlowSquid,"entity/squid/glow_squid",&[]),
         (S::Chicken, "entity/chicken/chicken", &[]),
         (S::Sheep, "entity/sheep/sheep", &[]),
         (S::SheepFur, "entity/sheep/sheep_fur", &[]),

@@ -18,6 +18,7 @@ pub mod boat;
 mod vehicle;
 pub mod minecart;
 pub mod cod;
+pub mod squid;
 pub mod cat_spawn;
 pub mod cat_village;
 pub mod cat_qa;
