@@ -1,0 +1,159 @@
+//! Contained first Java pig riding slice. No boost or invented wear values.
+use super::*;
+use crate::item::{ITEM_CARROT_ON_A_STICK,ITEM_SADDLE};
+
+impl App {
+    fn pig_seat(mob:&Mob)->Vec3{mob.pos+Vec3::new(0.,mob.def().height,0.)}
+    pub(super) fn try_use_pig(&mut self,index:usize)->bool{
+        if self.eco.is_some()||self.player.seated||self.pig_mount.is_some()
+            ||self.mobs[index].kind!=MobKind::Pig{return false;}
+        let mob=&self.mobs[index];
+        if mob.is_juvenile()||mob.health<=0.||mob.eco_id.is_some(){return false;}
+        let held=self.held_stack();
+        if held.is_some_and(|s|crate::breeding::accepts_food(MobKind::Pig,s.item)){return false;}
+        if held.is_some_and(|s| s.item==ITEM_SADDLE){
+            if !mob.pig_saddled()&&self.mobs.iter().filter(|m|m.farm_kept).count()>=crate::farm_save::CAP&&!mob.farm_kept{return true;}
+            if self.mobs[index].saddle_pig()&&self.survival.mode==GameMode::Survival{
+                self.survival.inventory.consume_from(self.survival.inventory.selected,1);
+            }
+            return true;
+        }
+        if !mob.pig_saddled(){return false;}
+        let seat=Self::pig_seat(mob);
+        if !crate::vehicle::can_board(&self.world,seat,self.player.pos,4.){return true;}
+        self.pig_mount=Some(mob.id);
+        self.apply_vehicle_seat(seat);
+        true
+    }
+    pub(super) fn detach_pig(&mut self){
+        if let Some(id)=self.pig_mount.take(){
+            if let Some(m)=self.mobs.iter_mut().find(|m|m.id==id){m.pig_controlled=false;}
+            self.player.seated=false;
+        }
+    }
+    pub(super) fn clear_missing_pig(&mut self){
+        if self.pig_mount.is_some_and(|id|!self.mobs.iter().any(|m|m.id==id&&m.pig_saddled()&&m.health>0.)){
+            self.detach_pig();
+        }
+    }
+    pub(super) fn update_pig(&mut self,dt:f32)->bool{
+        self.clear_missing_pig();
+        let Some(id)=self.pig_mount else{return false;};
+        let i=self.mobs.iter().position(|m|m.id==id).unwrap();
+        let seat=Self::pig_seat(&self.mobs[i]);
+        let steer=self.grabbed&&!self.ui_open;
+        if steer&&sneak_pressed(self.mod_keys()){
+            let h=self.mobs[i].def().height;
+            if let Some(p)=crate::vehicle::dismount(&self.world,seat,&[-h,0.5-h,1.-h],|_|false){
+                self.detach_pig();self.player.pos=p;self.player.vel=Vec3::ZERO;self.fall_peak_y=p.y;
+                return true;
+            }
+        }
+        let rod=self.held_stack().is_some_and(|s|s.item==ITEM_CARROT_ON_A_STICK);
+        // Control direction by the camera, not keyboard. Without the rod,
+        // no directional input affects the pig.
+        self.mobs[i].steer_pig(&self.world,self.player.yaw,steer&&rod,dt);
+        let seat=Self::pig_seat(&self.mobs[i]);self.apply_vehicle_seat(seat);
+        true
+    }
+    pub(super) fn restore_pig_saddles(mobs:&mut [Mob],ids:&[u64]){
+        for m in mobs{m.restore_pig_saddle(ids.binary_search(&m.id).is_ok());}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn pig_saddle_mount_steer_wall_dismount_save_drop(){
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.world=World::new(101);
+        for x in 2..=14{for z in 2..=14{
+            app.world.set_block_quiet(IVec3::new(x,149,z),crate::block::GRASS);
+        }}
+        for y in 150..=153{for z in 3..=13{app.world.set_block_quiet(IVec3::new(12,y,z),STONE);}}
+        let p=Vec3::new(8.5,150.,8.5);
+        app.mobs=vec![Mob::new(MobKind::Pig,p,501)];
+        let aim=|app:&mut App,pos:Vec3|{
+            let d=pos-app.player.eye();app.player.yaw=(-d.x).atan2(-d.z);app.player.pitch=d.y.atan2(d.x.hypot(d.z));
+        };
+        app.player=Player::new(p+Vec3::new(0.,0.,2.5));aim(&mut app,p+Vec3::new(0.,0.4,0.));
+        app.screen=ShellScreen::Playing;app.grabbed=true;app.eco=None;app.ui_open=false;
+        app.survival.mode=GameMode::Survival;
+        app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_SADDLE,1));
+        app.survival.inventory.slots[1]=Some(ItemStack::new(&app.items,ITEM_SADDLE,1));
+        app.survival.inventory.slots[3]=Some(ItemStack::new(&app.items,ITEM_CARROT_ON_A_STICK,1));
+        app.survival.inventory.slots[4]=Some(ItemStack::new(&app.items,crate::item::ITEM_DIAMOND_SWORD,1));
+        let before=app.mobs[0];let mut bare=Vec::new();app.mob_vertices(&mut bare,&before);
+        app.survival.inventory.selected=0;app.use_right(true);
+        assert!(app.mobs[0].pig_saddled());assert!(app.held_stack().is_none());
+        let mut saddle_art=Vec::new();app.mob_vertices(&mut saddle_art,&app.mobs[0]);
+        assert_eq!(saddle_art.iter().filter(|v|v.tile==crate::texture::TILE_PIG_SADDLE as u32).count(),bare.len());
+        app.survival.inventory.selected=1;app.use_right(true);
+        assert_eq!(app.held_stack().unwrap().count,1);
+        app.survival.inventory.selected=2;app.use_right(true);
+        assert_eq!(app.pig_mount,Some(501));assert!(app.player.seated);
+        app.player.yaw=-std::f32::consts::FRAC_PI_2;
+        app.keys.insert(KeyCode::KeyW);
+        for _ in 0..20{app.update(0.05);}
+        assert!((app.mobs[0].pos.x-p.x).abs()<0.01);
+        app.survival.inventory.selected=3;
+        for _ in 0..90{app.update(0.05);}
+        assert!(app.mobs[0].pos.x>p.x+1.0&&app.mobs[0].pos.x<12.);
+        assert!(app.player.seated);assert_eq!(app.mobs[0].id,501);
+        let stopped=app.mobs[0].pos.x;
+        for _ in 0..15{app.update(0.05);}
+        assert!((app.mobs[0].pos.x-stopped).abs()<0.01);
+        app.keys.clear();app.keys.insert(KeyCode::ControlLeft);
+        assert!(app.update_pig(0.05));assert!(!app.player.seated&&app.pig_mount.is_none());
+        app.keys.clear();
+        let dir=std::env::temp_dir().join(format!("techcraft-pig-ride-{}",std::process::id()));
+        std::fs::create_dir(&dir).unwrap();let path=dir.join("mundo.dvxl");
+        app.current_world=Some(crate::shell::WorldEntry{name:"QA porco".into(),slug:"qa-porco".into(),dir:dir.clone(),
+            save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None});
+        assert!(app.save_game());let disk=save::load_game(&path).unwrap();
+        assert_eq!(disk.versao,73);assert_eq!(disk.world.pig_saddle_ids(),&[501]);
+        app.load_save_from(&path).unwrap();app.eco=None;
+        let i=app.mobs.iter().position(|m|m.id==501).unwrap();
+        assert!(app.mobs[i].pig_saddled());assert!(!app.player.seated&&app.pig_mount.is_none());
+        let p=app.mobs[i].pos;app.player=Player::new(p+Vec3::new(-2.,0.,0.));aim(&mut app,p+Vec3::new(0.,0.4,0.));
+        app.survival.inventory.selected=4;app.attack_cooldown=0.;app.mobs[i].health=1.;
+        assert!(app.attack_tick());
+        assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_SADDLE).map(|d|u32::from(d.stack.count)).sum::<u32>(),1);
+        assert!(app.save_game());app.load_save_from(&path).unwrap();
+        assert!(app.world.pig_saddle_ids().is_empty());
+        assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_SADDLE).count(),1);
+        std::fs::remove_dir_all(dir).unwrap();
+        println!("PIG_RIDE_APP_OK saddle=1 repeat=1 no_rod=1 steering=1 wall=1 dismount=1 death_drop=1 reopens=2");
+    }
+    #[test]
+    fn pig_local_art_routes_without_bundled_resources(){
+        let tmp=std::env::temp_dir().join(format!("techcraft-pig-local-art-{}",std::process::id()));
+        let bytes=[137,80,78,71,13,10,26,10,0,0,0,13,73,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,16,141,40,253,15,0,3,74,1,226,84,156,61,133,0,0,0,0,73,69,78,68,174,66,96,130];
+        for path in ["entity/pig/pig_saddle","item/carrot_on_a_stick"]{
+            let file=tmp.join(format!("assets/minecraft/textures/{path}.png"));
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();std::fs::write(file,bytes).unwrap();
+        }
+        let pack=crate::texpack::load_from_path(&tmp).unwrap();
+        for tile in [crate::texture::TILE_CARROT_ON_A_STICK,crate::texture::TILE_PIG_SADDLE]{
+            assert_eq!(pack.tile(tile).unwrap().pixel(0,0),[21,88,117,255]);
+        }
+        assert_eq!(pack.item_icon("cenoura no graveto").unwrap().pixel(0,0),[21,88,117,255]);
+        std::fs::remove_dir_all(tmp).unwrap();
+        println!("PIG_LOCAL_ART_OK saddle=1 rod=1");
+    }
+    #[test]
+    fn pig_reject_juvenile_and_creative_saddle_no_consume(){
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.world=World::new(102);let p=Vec3::new(8.5,150.,8.5);
+        app.mobs=vec![Mob::new(MobKind::Pig,p,503)];
+        app.mobs[0].breeding=crate::breeding::AnimalAge::Juvenile{until:24000};
+        app.survival.mode=GameMode::Creative;
+        app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_SADDLE,1));app.survival.inventory.selected=0;
+        assert!(!app.try_use_pig(0));assert!(!app.mobs[0].pig_saddled());
+        app.mobs[0].breeding=crate::breeding::AnimalAge::Adult;
+        assert!(app.try_use_pig(0));assert!(app.mobs[0].pig_saddled());
+        assert_eq!(app.held_stack().unwrap().count,1);
+        println!("PIG_SADDLE_RULES_OK juvenile=1 creative=1");
+    }
+}

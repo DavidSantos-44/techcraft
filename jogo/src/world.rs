@@ -86,6 +86,7 @@ pub struct World {
     // Cópia validada, atualizada só ao salvar/carregar curral.
     // Vazio para saves antigos e para mundo sem animais persistentes.
     farm_archive: Vec<u8>,
+    pig_saddle_ids: Vec<u64>,
     // Instantâneo do chão por dimensão, separado da lista viva da casca.
     drop_archive: Vec<crate::drops::DroppedItem>,
     orb_archive: Vec<crate::drops::XpOrb>,
@@ -125,6 +126,7 @@ impl World {
             end_city_plan: None,
             chorus_pending_support: HashMap::new(),
             farm_archive: Vec::new(),
+            pig_saddle_ids:Vec::new(),
             drop_archive: Vec::new(),
             orb_archive: Vec::new(),
             boat_archive: Vec::new(),
@@ -581,6 +583,15 @@ impl World {
             .expect("arquivo de curral previamente validado").0
     }
 
+    pub fn pig_saddle_ids(&self)->&[u64]{&self.pig_saddle_ids}
+    pub fn set_pig_saddle_ids(&mut self,ids:&[u64])->bool{
+        if ids.len()>crate::farm_save::CAP{return false;}
+        let mut ids=ids.to_vec();ids.sort_unstable();
+        if ids.windows(2).any(|p|p[0]==p[1]){return false;}
+        let farm=self.farm_records();
+        if ids.iter().any(|&id|!farm.binary_search_by_key(&id,|r|r.id).ok().is_some_and(|index|farm[index].kind==crate::mobs::MobKind::Pig&&farm[index].juvenile_ticks==0)){return false;}
+        self.pig_saddle_ids=ids;true
+    }
     pub(crate) fn farm_archive(&self) -> &[u8] {
         &self.farm_archive
     }

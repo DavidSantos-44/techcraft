@@ -1,0 +1,37 @@
+name: "TechCraft: montaria de porco"
+on:
+  push:
+    branches: ['dot/porco-montaria-qa']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  sheep:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Montaria, sela, render e saves
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs --lib --test dot_porco_montaria --test dot_tesoura --test dot_curral_codec --test dot_drops_save --test dot_postura_save --test dot_bacalhau --test dot_integracao_rio_tesoura --test dot_paleta_cores --test survival --test final -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          foreach ($marker in @('PIG_RIDE_APP_OK saddle=1 repeat=1 no_rod=1 steering=1 wall=1 dismount=1 death_drop=1 reopens=2','PIG_SADDLE_RULES_OK juvenile=1 creative=1','PIG_LOCAL_ART_OK saddle=1 rod=1','PIG_SADDLE_SAVE_OK v73=1 mixed_v58=1 legacy_bytes=1 invalid_ids=2 craft=1')) {
+            if ($status -ne 0 -or $out -cnotcontains $marker) {throw "Faltou $marker"}
+          }
+      - name: Compilação do restante dos alvos
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs --all-targets

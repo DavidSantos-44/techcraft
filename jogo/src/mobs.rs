@@ -487,6 +487,8 @@ pub struct Mob {
     /// ecossistema (chave de desenvolvimento); None = mob comum.
     pub eco_id: Option<u64>,
     sheared: bool,
+    pig_saddled: bool,
+    pub(crate) pig_controlled: bool,
     wool_color: crate::dye_palette::DyeColor,
     rng: u64,
 }
@@ -522,6 +524,7 @@ impl Mob {
             effects: EffectSet::new(),
             eco_id: None,
             sheared: false,
+            pig_saddled: false,pig_controlled:false,
             wool_color: crate::dye_palette::DyeColor::White,
             rng: seed | 1,
         }
@@ -593,6 +596,30 @@ impl Mob {
         }
     }
 
+    pub fn pig_saddled(&self)->bool{self.pig_saddled&&self.kind==MobKind::Pig}
+    pub(crate) fn restore_pig_saddle(&mut self,saddled:bool){
+        self.pig_saddled=saddled&&self.kind==MobKind::Pig&&!self.is_juvenile()&&self.eco_id.is_none();
+    }
+    pub(crate) fn saddle_pig(&mut self)->bool{
+        if self.kind!=MobKind::Pig||self.is_juvenile()||self.pig_saddled||self.health<=0.||self.eco_id.is_some(){return false;}
+        self.pig_saddled=true;self.farm_kept=true;true
+    }
+    pub(crate) fn steer_pig(&mut self,world:&World,yaw:f32,controlled:bool,dt:f32){
+        if !self.pig_saddled()||!dt.is_finite()||dt<=0.{return;}
+        let dt=dt.min(0.05);
+        // Use existing pig locomotion/collision; never interpret keys as horse movement.
+        // The ridden speed is not yet calibrated against Java nor boosted.
+        self.pig_controlled=true;
+        if controlled {self.yaw=yaw;self.vel.x=-yaw.sin()*self.def().speed;self.vel.z=-yaw.cos()*self.def().speed;}
+        else {self.vel.x=0.;self.vel.z=0.;}
+        self.vel.y=(self.vel.y-32.*dt).max(-55.);
+        let prior=self.pos;
+        let def=self.def();
+        let (pos,vel,_,_)=move_aabb(world,self.pos,self.vel,def.half_width.max(crate::physics::PLAYER_HALF_WIDTH),
+            def.height+crate::physics::PLAYER_HEIGHT,dt,0.6);
+        self.pos=pos;self.vel=vel;
+        let moved=self.pos-prior;self.walk_phase+=moved.x.hypot(moved.z)*2.2;
+    }
     pub fn wool_color(&self) -> crate::dye_palette::DyeColor { self.wool_color }
 
     pub(crate) fn restore_wool_color(&mut self, color: crate::dye_palette::DyeColor) {
@@ -741,6 +768,7 @@ impl Mob {
                     if crate::dye_palette::DyeColor::from_wool(stack.item).is_some() { stack.item = self.wool_color().wool(); }
                 }
             }
+            if self.pig_saddled(){stacks.push(ItemStack::new(registry,crate::item::ITEM_SADDLE,1));}
             let def = self.def();
             let xp = if def.xp.1 > def.xp.0 {
                 def.xp.0 + (self.next_rand() % (def.xp.1 - def.xp.0 + 1) as u64) as u32
@@ -790,6 +818,7 @@ impl Mob {
         if self.kind == MobKind::WitherSkeleton && self.next_rand() % 1000 < 25 {
             stacks.push(ItemStack::new(registry, crate::item::ITEM_WITHER_SKULL, 1));
         }
+        if self.pig_saddled(){stacks.push(ItemStack::new(registry,crate::item::ITEM_SADDLE,1));}
         let xp = if def.xp.1 > def.xp.0 {
             def.xp.0 + (self.next_rand() % (def.xp.1 - def.xp.0 + 1) as u64) as u32
         } else {
@@ -802,6 +831,7 @@ impl Mob {
 /// Morte de mob num passo de IA (identidade + tipo + posição).
 #[derive(Clone, Copy, Debug)]
 pub struct MorteMob {
+    pub pig_saddled:bool,
     pub wool_color: crate::dye_palette::DyeColor,
     pub sheared: bool,
     pub juvenile: bool,
@@ -1263,6 +1293,7 @@ pub fn update_mobs_weather_with_plate_probe(
         }
         if mob.health <= 0.0 {
             outcome.deaths.push(MorteMob {
+                pig_saddled:mob.pig_saddled(),
                 juvenile: mob.is_juvenile(),
                 sheared: mob.is_sheared(),
                 wool_color: mob.wool_color(),
@@ -1274,6 +1305,9 @@ pub fn update_mobs_weather_with_plate_probe(
             return false;
         }
 
+        if mob.pig_controlled&&mob.kind==MobKind::Pig{
+            plate_contact(mob);return true; // motion/seat already serviced once by App
+        }
         let to_player = player_pos - mob.pos;
         let dist_player = to_player.length();
         let courtship = mob.courtship_target.filter(|&target| {
@@ -1329,7 +1363,7 @@ pub fn update_mobs_weather_with_plate_probe(
             if !world.is_resident(mob.pos.block_pos()){return true;}
             mob.tick_squid(world,dt);
             if mob.health<=0.{
-                outcome.deaths.push(MorteMob{juvenile:false,wool_color:mob.wool_color(),sheared:false,id:mob.id,eco_id:None,kind:mob.kind,pos:mob.pos});
+                outcome.deaths.push(MorteMob{pig_saddled:mob.pig_saddled(),juvenile:false,wool_color:mob.wool_color(),sheared:false,id:mob.id,eco_id:None,kind:mob.kind,pos:mob.pos});
                 return false;
             }
             return true;
@@ -1371,6 +1405,7 @@ pub fn update_mobs_weather_with_plate_probe(
                     mob.hurt_timer = 0.35;
                     if mob.health <= 0.0 {
                         outcome.deaths.push(MorteMob {
+                pig_saddled:mob.pig_saddled(),
                 juvenile: mob.is_juvenile(),
                 sheared: mob.is_sheared(),
                 wool_color: mob.wool_color(),

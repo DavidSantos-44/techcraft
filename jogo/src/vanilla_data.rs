@@ -639,6 +639,7 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("olho de aranha", &["item.minecraft.spider_eye"]),
     ("olho de aranha fermentado", &["item.minecraft.fermented_spider_eye"]),
     ("pe de coelho", &["item.minecraft.rabbit_foot"]),
+    ("cenoura no graveto", &["item.minecraft.carrot_on_a_stick"]),
     ("vara de blaze", &["item.minecraft.blaze_rod"]),
     ("po de blaze", &["item.minecraft.blaze_powder"]),
     ("lagrima de ghast", &["item.minecraft.ghast_tear"]),

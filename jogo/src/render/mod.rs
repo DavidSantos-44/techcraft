@@ -186,6 +186,7 @@ mod ender_chest_ui;
 mod boats_ui;
 mod minecarts_ui;
 mod horses_ui;
+mod pigs_ui;
 mod horse_equipment_ui;
 mod campfires_ui;
 mod cod_ui;
@@ -2214,6 +2215,7 @@ struct App {
     boats: crate::boat::BoatFleet,
     carts: crate::minecart::CartFleet,
     horses: crate::horse::HorseFleet,
+    pig_mount:Option<u64>,
     campfires: crate::campfire::Campfires,
     campfire_view: campfires_ui::CampfireView,
     cod: crate::cod::CodFleet,
@@ -2528,6 +2530,7 @@ impl App {
             boats: crate::boat::BoatFleet::default(),
             carts: crate::minecart::CartFleet::default(),
             horses: crate::horse::HorseFleet::new(SEED),
+            pig_mount:None,
             campfires: crate::campfire::Campfires::default(),
             campfire_view: campfires_ui::CampfireView::default(),
             cod: crate::cod::CodFleet::default(),
@@ -4699,6 +4702,7 @@ impl App {
         let dir = self.player.look_dir();
         #[cfg(feature = "qa-cat-arena")]
         if initial_click && self.use_cat_qa(eye, dir) { return; }
+        if self.pig_mount.is_some(){return;} // no unverified boost/item use on the mount
         if initial_click && self.bottle_dragon_breath() { return; }
         if initial_click && (self.use_horse(eye, dir) || self.use_cart(eye, dir) || self.use_boat(eye, dir)) {
             return;
@@ -4878,6 +4882,7 @@ impl App {
             };
             if let Some((index, dist)) = target {
                 let block_closer = hit.map(|h| h.distance < dist).unwrap_or(false);
+                if !block_closer && self.try_use_pig(index){return;}
                 if !block_closer && self.eco.is_none() && self.mobs[index].kind == MobKind::Sheep
                     && self.held_stack().is_some_and(|item| crate::dye_palette::DyeColor::from_dye(item.item).is_some())
                 {
@@ -8534,7 +8539,10 @@ impl App {
         }
         let now = self.farm_clock;
         let archive = |world: &mut World, mobs: &[Mob]| {
-            world.set_farm_records(&crate::farm_save::snapshot(mobs, now))
+            world.set_farm_records(&crate::farm_save::snapshot(mobs, now))?;
+            let ids:Vec<_>=mobs.iter().filter(|m|m.health>0.&&m.pig_saddled()).map(|m|m.id).collect();
+            if !world.set_pig_saddle_ids(&ids){return Err(crate::farm_save::FarmCodecError::InvalidRecord);}
+            Ok(())
         };
         if archive(&mut self.world, &self.mobs).is_err()
             || self.inactive.iter_mut().any(|dim| archive(&mut dim.world, &dim.mobs).is_err())
@@ -8886,6 +8894,7 @@ impl App {
                         state.village = other.village_state;
                         state.mobs = other.village_mobs;
                         crate::farm_save::restore(&mut state.mobs, &state.world.farm_records(), 0);
+                        Self::restore_pig_saddles(&mut state.mobs,state.world.pig_saddle_ids());
                         let ok=crate::squid::restore(&mut state.mobs,&state.world.take_squid_records());
                         debug_assert!(ok);
                         state.endgame = other.endgame;
@@ -8958,6 +8967,7 @@ impl App {
                 self.nausea_camera = Default::default();
                 self.mobs = loaded.village_mobs;
                 crate::farm_save::restore(&mut self.mobs, &self.world.farm_records(), 0);
+                Self::restore_pig_saddles(&mut self.mobs,self.world.pig_saddle_ids());self.pig_mount=None;
                 let ok=crate::squid::restore(&mut self.mobs,&self.world.take_squid_records());debug_assert!(ok);
                 self.farm_active = self.mobs.iter().any(|m| m.breeding != crate::breeding::AnimalAge::Adult);
                 self.orbs = self.world.take_orb_records();
@@ -9205,10 +9215,11 @@ impl App {
         self.flush_cart_detectors();
         self.close_invalid_horse_equipment();
         let on_horse = self.update_horses(dt);
-        let ground_jump = !in_boat && !in_cart && !on_horse
+        let on_pig=self.update_pig(dt);
+        let ground_jump = !in_boat && !in_cart && !on_horse && !on_pig
             && self.player.update_with_jump_event(&self.world, wish, jump, down, dt);
         let moved = self.player.pos - before;
-        if !in_boat && !in_cart && !on_horse && !self.player.seated && !self.player.flying
+        if !in_boat && !in_cart && !on_horse && !on_pig && !self.player.seated && !self.player.flying
             && !self.survival.is_dead() {
             let paddling = !self.ui_open && (wish != Vec3::ZERO || jump || down);
             for event in self.swim_audio.advance(
@@ -9297,7 +9308,7 @@ impl App {
 
         // Dano de queda: acompanha o pico desde que saiu do chão.
         // Água ou agarrar uma escada interrompe a queda.
-        let water_cushions_fall = if !in_boat && !in_cart && !on_horse && !was_flying {
+        let water_cushions_fall = if !in_boat && !in_cart && !on_horse && !on_pig && !was_flying {
             self.player
                 .water_cushions_fall(&self.world, self.fall_peak_y - self.player.pos.y)
         } else {
@@ -9575,16 +9586,18 @@ impl App {
                 self.eco_projecao.esquecer(eco_id);
             }
             if !morte.juvenile {
-                let ghost = (morte.sheared || morte.wool_color != crate::dye_palette::DyeColor::White).then(|| {
+                let ghost = (morte.pig_saddled || morte.sheared || morte.wool_color != crate::dye_palette::DyeColor::White).then(|| {
                     let mut mob = Mob::new(morte.kind, morte.pos, morte.id);
                     mob.burn_timer = 0.5;
                     mob.restore_sheared(morte.sheared);
+                    mob.restore_pig_saddle(morte.pig_saddled);
                     mob.restore_wool_color(morte.wool_color);
                     mob
                 });
                 self.mob_loot(morte.kind, morte.pos, ghost, false);
             }
         }
+        self.clear_missing_pig();
         if self.eco.is_none() {
             for graze in outcome.wool_grazes {
                 if let Some(pos) = crate::shearing::apply_graze(&mut self.mobs, &mut self.world, graze) {
@@ -11904,7 +11917,8 @@ impl App {
         for part in crate::mob_model::live_mob_parts(mob, &params) {
             let color = crate::mob_model::wool_part_tint(mob, &part);
             let tint = std::array::from_fn::<_,3,_>(|i|tint[i]*color[i]);
-            for face in crate::mob_model::part_faces(&part) {
+            let faces=crate::mob_model::part_faces(&part);
+            for face in faces {
                 let n = orient(face.normal);
                 // UV de folha da face (retângulo exato na folha de
                 // entidade) ou tile inteiro p/ partes sem folha.
@@ -11925,6 +11939,22 @@ impl App {
                         tile: face.tile as u32,
                         light,
                     });
+                }
+            }
+            if mob.pig_saddled(){
+                // The installed saddle sheet is transparent around the actual
+                // straps. Match the original pig UV, just inflate the layer.
+                let mut layer=part;
+                layer.min=layer.min-Vec3::new(0.03125,0.03125,0.03125);
+                layer.max=layer.max+Vec3::new(0.03125,0.03125,0.03125);
+                for face in crate::mob_model::part_faces(&layer){
+                    let n=orient(face.normal);
+                    for &i in &[0usize,1,2,0,2,3]{
+                        let p=base+rotate_yaw(face.corners[i]*scale);
+                        out.push(GpuVertex{position:[p.x,p.y,p.z],normal:[n.x,n.y,n.z],
+                            color:[face.shade,face.shade,face.shade,1.],uv:face.uvs[i],
+                            tile:crate::texture::TILE_PIG_SADDLE as u32,light});
+                    }
                 }
             }
         }

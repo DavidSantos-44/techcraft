@@ -469,7 +469,9 @@ pub const TILE_HONEYCOMB:u16=TILE_BEEHIVE_FULL+1;
 pub const TILE_HONEY_BOTTLE:u16=TILE_HONEYCOMB+1;
 pub const TILE_HONEYCOMB_BLOCK:u16=TILE_HONEY_BOTTLE+1;
 pub const TILE_BEE_SHEET:u16=TILE_HONEYCOMB_BLOCK+1;
-pub const ATLAS_LAYERS:u32=TILE_BEE_SHEET as u32+4;
+pub const TILE_CARROT_ON_A_STICK:u16=TILE_BEE_SHEET+4;
+pub const TILE_PIG_SADDLE:u16=TILE_CARROT_ON_A_STICK+1;
+pub const ATLAS_LAYERS:u32=TILE_PIG_SADDLE as u32+1;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -4490,6 +4492,16 @@ pub fn generate_atlas() -> Vec<u8> {
     for sheet in [crate::mob_model::EntitySheet::Bee,crate::mob_model::EntitySheet::BeeNectar,crate::mob_model::EntitySheet::BeeAngry,crate::mob_model::EntitySheet::BeeAngryNectar]{
         out.extend_from_slice(&crate::mob_model::procedural_sheet(sheet));
     }
+    // Own neutral rod silhouette until local original is read at startup.
+    for y in 0..TILE_SIZE as i32{for x in 0..TILE_SIZE as i32{
+        let (x,y)=(x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32);
+        let px=if (x+y-15).abs()<=1&&(2..=11).contains(&x){[126,80,48,255]}
+            else if (11..=14).contains(&x)&&(1..=5).contains(&y){[205,115,38,255]}
+            else if x==13&&y==1{[70,125,45,255]}else{[0;4]};
+        out.extend_from_slice(&px);
+    }}
+    // Empty overlay without local art. No copied saddle image.
+    out.resize(out.len()+tile_bytes,0);
     debug_assert_eq!(out.len(), (ATLAS_LAYERS * TILE_SIZE * TILE_SIZE * 4) as usize);
     out
 }
