@@ -36,12 +36,23 @@ jobs:
             'DROPPER_SAVE_OK version=70 inner=59 pending=150000 corrupt=2 legacy=1',
             'DROPPER_DISPENSER_APP_OK slots=9 delay=4 blocked=1 chest=1 world_drop=1 bucket=2 reopens=2',
             'DROPPER_ART_OK tiles=4 distinct=4 atlas=1',
+            'DROPPER_MODEL_OK states=24 quads=144 fallback=24',
             'GENERAL_ELEVEN_FOOTERS_OK observer=59 sheep=58 ages=57 bees=56 signs=55 glow=54 squid=53 phase=52 frame=51 absorption=50 food=49 reopens=10 corrupt=2 legacy=1',
             'OBSERVER_BREW_APP_OK insert=2 drop=1 swap=0 fuel=0 ingredient=0 coalesced=0 reopened=1',
             'MESH_APP_PARTIAL_OK late=1 failed=1 full_retry=1 recreate=1 residence=1 dimensions=2 exact=1'
           )){
             if($status -ne 0 -or $out -cnotcontains $marker){throw "Gate falhou: $marker"}
           }
+      - name: Preparador descartável
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $path=Join-Path $env:RUNNER_TEMP ("dropper-"+[guid]::NewGuid())
+          $out=@(cargo +stable run --locked --example dot_qa_ejetor -- $path)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'DROPPER_PREPARE_OK horizontal=1 vertical=1 bucket=1 reopened=1'){throw "Preparador falhou"}
+          Remove-Item -Recurse -Force -LiteralPath $path
       - name: Outros alvos
         working-directory: jogo
         run: cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --all-targets
