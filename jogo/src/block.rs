@@ -1682,6 +1682,7 @@ const fn is_full_cube_reference(id: BlockId) -> bool {
         | 518..=563 // escadas purpur e varas do End
         | 566..=569 // orientações do baú do Ender
         | 570..=577 // cabeça no piso ou na parede
+        | 613       // dente-de-leão, planta cruzada
         | 330..=361 // repetidor
         | 362..=489 // comparador
         | 214..=227 // grama alta, flor, culturas

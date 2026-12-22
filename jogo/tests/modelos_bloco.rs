@@ -395,7 +395,10 @@ fn fallback_inteiro_sem_equivalente() {
     // Baú/cama estão no fallback conhecido (entidade no vanilla).
     assert!(known_fallbacks().iter().any(|(id, _)| *id == CHEST));
     // Mapa tem cobertura ampla e determinística.
-    assert_eq!(block_mappings().len(), 161); // Inclui 16 poses energizadas da porta e o defumador.
+    assert_eq!(block_mappings().len(), 161+16+1); // Inclui 16 lãs e dente-de-leão.
+    for color in jogo_voxel::dye_palette::DyeColor::ALL {
+        assert!(block_mappings().iter().any(|m|m.block==color.block()&&m.blockstate==color.art().block_id));
+    }
 }
 
 #[test]
