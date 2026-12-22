@@ -58,8 +58,8 @@ pub fn accepts_food(kind: MobKind, item: ItemId) -> bool {
         MobKind::Sheep | MobKind::Cow => item == ITEM_WHEAT,
         MobKind::Pig => item == ITEM_CARROT,
         MobKind::Chicken => matches!(item, crate::item::ITEM_SEEDS | crate::item::ITEM_MELON_SEEDS),
-        // No distinct dandelion item exists; generic ITEM_FLOWER is not one.
-        MobKind::Rabbit => matches!(item, ITEM_CARROT | ITEM_GOLDEN_CARROT),
+        // Generic ITEM_FLOWER is not a dandelion.
+        MobKind::Rabbit => matches!(item, ITEM_CARROT | ITEM_GOLDEN_CARROT | crate::dye_palette::DANDELION_ITEM),
         _ => false,
     }
 }
@@ -87,8 +87,23 @@ fn live_livestock(mob: &Mob) -> bool {
 /// The caller validates the actual slot/stack, interaction ray and click first.
 /// Rejected feeds do not prolong love, shorten maturity or consume an item.
 pub fn feed(mob: &mut Mob, item: ItemId, now: u64) -> bool {
-    if !live_livestock(mob) || !accepts_food(mob.kind, item) || age(mob, now) != AnimalAge::Adult {
+    if !live_livestock(mob) || !accepts_food(mob.kind, item) {
         return false;
+    }
+    match age(mob, now) {
+        AnimalAge::Adult => {}
+        // Java accepts all three rabbit foods when young. The ten-percent
+        // reduction is quantized to whole seconds, never resetting the timer.
+        AnimalAge::Juvenile { until } if mob.kind == MobKind::Rabbit => {
+            let seconds_left = (until - now) / 20;
+            let seconds_grown = ((seconds_left as f32) * 0.1_f32) as u64;
+            mob.breeding = AnimalAge::Juvenile {
+                until: until.saturating_sub(seconds_grown * 20),
+            };
+            mob.farm_kept = true;
+            return true;
+        }
+        _ => return false,
     }
     mob.farm_kept = true;
     mob.breeding = AnimalAge::InLove {
@@ -107,8 +122,12 @@ pub fn feed_with_hearts(
     if !feed(mob, item, now) {
         return false;
     }
-    let center = mob.pos + Vec3::new(0.0, mob.def().height + 0.16, 0.0);
-    particles.burst_hearts(center, crate::anim::HeartBurst::Fed);
+    // A young animal grows rather than entering love. Do not show hearts;
+    // the Java happy-villager growth particle is a separate visual gap.
+    if matches!(mob.breeding, AnimalAge::InLove { .. }) {
+        let center = mob.pos + Vec3::new(0.0, mob.def().height + 0.16, 0.0);
+        particles.burst_hearts(center, crate::anim::HeartBurst::Fed);
+    }
     true
 }
 
