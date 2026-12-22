@@ -950,6 +950,12 @@ pub fn recipes() -> Vec<Recipe> {
     ] {
         result.push(Recipe::shapeless(out.art().dye_name,inputs.into_iter().map(C::dye).collect(),out.dye(),count));
     }
+    #[cfg(feature="experimental-jukebox")]
+    {
+        let mut recipe=Recipe::shaped("toca-discos",&[&[p,p,p],&[p,d,p],&[p,p,p]],crate::jukebox::JUKEBOX_ITEM,1);
+        recipe.initial_planks=Some((true,true));
+        result.push(recipe);
+    }
     result
 }
 

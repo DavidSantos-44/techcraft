@@ -1,0 +1,105 @@
+name: "TechCraft: Geral17 + jukebox local v67, 14 rodapés"
+on:
+  push:
+    branches: ['dot/qa-geral17-jukebox']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  core:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Registro e transações World, IDs e atlas dos legados
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features experimental-jukebox --lib jukebox -- --nocapture)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'JUKEBOX_REGISTRY_OK block=649 item=743 discs=19 reserved_blocks=6 reserved_items=14 observer=12 prior_atlas=1 mixed_planks=1') {throw 'Registro legado comprometido'}
+      - name: 14 rodapés, remoção atômica, bytes originais
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features experimental-jukebox --test jukebox_world_save --test dot_integracao_estado_puffer_moldura -- --nocapture)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'GENERAL_THIRTEEN_FOOTERS_OK painting=63 restock=62 observer=59 inner_bytes=1 reopens=2 removal=1' -or $out -cnotcontains 'GENERAL_FOURTEEN_FOOTERS_OK jukebox=67 painting=63 prior=13 inner_bytes=1 reopens=2 elapsed=17 removal=1' -or $out -cnotcontains 'JUKEBOX_REMOVAL_SAVE_OK replacement_empty=1 pending_rejected=1 drop=1 duplicate=0') {throw 'Envelope misto incompleto'}
+      - name: Arte local e catálogo, abelhas/observador/quadros anteriores
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features experimental-jukebox --test dados_vanilla --test pacote_texturas -- --nocapture)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'JUKEBOX_LOCAL_ART_OK block_tiles=2 disc_tiles=19 icons=19 fixture_only=1' -or $out -cnotcontains 'OBSERVER_LOCAL_ART_OK tiles=5 distinct=5 atlas=1' -or $out -cnotcontains 'PAINTING_LOCAL_ART_OK variants=2 tag=1 back=1 item=1 prior_layers=1 rejected=2') {throw 'Arte local incompleta'}
+      - name: Preparar cena descartável, recusar substituir a mesma pasta
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $path=Join-Path $env:RUNNER_TEMP "tc-jukebox-$([Guid]::NewGuid())"
+          $out=@(cargo +stable run --locked --features experimental-jukebox --example dot_qa_jukebox -- $path)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'JUKEBOX_QA_PREPARE_OK boxes=1 comparator=1 lamp=1 discs=2 recipe=1 resources=runtime reopens=1') {throw 'Cena incompleta'}
+          $files=@(Get-ChildItem $path -Recurse -File -Filter mundo.dvxl)
+          if ($files.Count -ne 1) {throw 'Apenas um mundo descartável'}
+          $hash=(Get-FileHash $files[0].FullName -Algorithm SHA256).Hash
+          cargo +stable run --locked --features experimental-jukebox --example dot_qa_jukebox -- $path
+          if ($LASTEXITCODE -eq 0 -or $hash -ne (Get-FileHash $files[0].FullName -Algorithm SHA256).Hash) {throw 'Pasta existente não protegida'}
+          Write-Output 'JUKEBOX_QA_ISOLATION_OK existing_rejected=1 save_unchanged=1'
+          $global:LASTEXITCODE=0
+  app:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: 24 sons, PCM estéreo/pausa/ambiente
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --test sons_externos -- --nocapture)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'MUSIC_RECORD_PAUSE_OK first=1 paused_frames=4096 resumed=2 pcm_exact=1 ambient_kept=1 stopped=1') {throw 'Pausa PCM incompleta'}
+      - name: App clique, remoção antes do tick, menu e áudio estrito
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features audio,experimental-jukebox-audio --lib render::jukebox_ui::tests -- --nocapture)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'JUKEBOX_APP_OK placed=1 consumed=1 compare=7 stopped=50 drop=1 reopened=2 version=67' -or $out -cnotcontains 'JUKEBOX_REMOVAL_APP_OK creative=1 external=2 inactive=1 replacement_empty=2 menu=2 backup=1 duplicates=0' -or $out -cnotcontains 'JUKEBOX_AUDIO_APP_OK local=1 pause=1 same_pcm=1 clock=1 strict_resume_silent=1 menu_stop=1') {throw 'App jukebox incompleto'}
+      - name: App misto com as frentes anteriores
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features audio,experimental-jukebox-audio --lib sheep_color_app_dye_shear_regrow_reopen_death -- --nocapture)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'GENERAL_TWELVE_MIXED_APP_OK restock=62 observer=59 trades=2 days=2 reopens=2 cap=2 pulse=1 sheep=1 bees=1 signs=1' -or $out -cnotcontains 'GENERAL_JUKEBOX_MIXED_APP_OK jukebox=67 painting=63 prior=13 elapsed=17 reopens=2 drop=1') {throw 'App misto não comprovado'}
+      - name: Compilar jogo sem ativar jukebox/áudio local experimental
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio

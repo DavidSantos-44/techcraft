@@ -2416,3 +2416,30 @@ fn painting_catalog_local_tag_assets_e_atlas_sem_copiar_arte(){
     std::fs::remove_dir_all(root).unwrap();
     println!("PAINTING_LOCAL_ART_OK variants=2 tag=1 back=1 item=1 prior_layers=1 rejected=2");
 }
+
+#[cfg(feature="experimental-jukebox")]
+#[test]
+fn jukebox_local_21_camadas_arte_sintetica_de_prova(){
+    use jogo_voxel::jukebox::{DISC_NAMES,DISC_LABELS};
+    let dir=temp_dir("jukebox-local");
+    let jar=dir.join("jukebox-fixture.jar");
+    let mut entries=vec![
+        ("assets/minecraft/textures/block/jukebox_side.png".to_owned(),0u16,solid_png(16,16,[11,48,81,255])),
+        ("assets/minecraft/textures/block/jukebox_top.png".to_owned(),0u16,solid_png(16,16,[21,58,91,255])),
+    ];
+    for (i,name) in DISC_NAMES.iter().enumerate(){
+        entries.push((format!("assets/minecraft/textures/item/music_disc_{name}.png"),0,solid_png(16,16,[i as u8+1,55,222,255])));
+    }
+    let packed:Vec<_>=entries.iter().map(|(p,m,b)|(p.as_str(),*m,b.clone())).collect();
+    std::fs::write(&jar,encode_zip(&packed)).unwrap();
+    let pack=load_from_path(&jar).unwrap();
+    assert_eq!(pack.tile(tex::TILE_JUKEBOX_SIDE).unwrap().pixel(0,0),[11,48,81,255]);
+    assert_eq!(pack.tile(tex::TILE_JUKEBOX_TOP).unwrap().pixel(0,0),[21,58,91,255]);
+    assert!(pack.item_icon("toca-discos").is_some());
+    for (i,&label) in DISC_LABELS.iter().enumerate(){
+        assert_eq!(pack.tile(tex::TILE_JUKEBOX_DISC_FIRST+i as u16).unwrap().pixel(0,0),[i as u8+1,55,222,255]);
+        assert_eq!(pack.item_icon(label).unwrap().pixel(0,0),[i as u8+1,55,222,255]);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+    println!("JUKEBOX_LOCAL_ART_OK block_tiles=2 disc_tiles=19 icons=19 fixture_only=1");
+}

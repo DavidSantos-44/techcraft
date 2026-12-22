@@ -166,6 +166,8 @@ pub enum Material {
 }
 
 pub fn material_for_block(id: BlockId) -> Material {
+    #[cfg(feature="experimental-jukebox")]
+    if id==crate::jukebox::JUKEBOX_BLOCK{return Material::Wood;}
     if crate::block::is_chest(id)||crate::sign::SignPose::from_id(id).is_some() { return Material::Wood; }
     if crate::bee::HivePose::from_id(id).is_some(){return Material::Wood;}
     if id==crate::block::PUMPKIN || crate::pumpkin::face(id).is_some()
@@ -862,15 +864,36 @@ struct Voice {
     age: u64,
 }
 
+/// Âncora estável de uma faixa de disco; mundos e posições distintas
+/// não interferem. O App ainda precisa vincular ao jukebox real.
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub struct RecordKey{
+    pub dimension:crate::dimension::Dimension,
+    pub at:crate::math::IVec3,
+}
+struct RecordVoice{
+    key:RecordKey,
+    stream:crate::music_stream::MusicStream,
+    gain:[f32;2],
+    frames:u64,
+}
+pub const MAX_LOCAL_RECORDS:usize=4;
+fn safe_record_gain(gain:[f32;2])->[f32;2]{
+    gain.map(|v|if v.is_finite(){v.clamp(0.,1.)}else{0.})
+}
 pub struct Mixer {
+    records:Vec<RecordVoice>,
+    records_paused:bool,
     voices: Vec<Voice>,
     next_age: u64,
     pub sample_rate: u32,
+    local_music: Option<crate::music_stream::MusicStream>,
+    local_music_gain: f32,
 }
 
 impl Mixer {
     pub fn new(sample_rate: u32) -> Self {
-        Self { voices: Vec::new(), next_age: 0, sample_rate }
+        Self { records:Vec::new(), records_paused:false, voices: Vec::new(), next_age: 0, sample_rate, local_music:None, local_music_gain:0. }
     }
 
     pub fn active_voices(&self) -> usize {
@@ -953,6 +976,44 @@ impl Mixer {
         });
     }
 
+    /// Música local ocupa o lugar do loop procedural. A stream não
+    /// passa pelo pan mono de efeitos, preservando L/R.
+    pub fn set_local_music(&mut self,stream:crate::music_stream::MusicStream,gain:f32){
+        self.voices.retain(|v|v.kind!=VoiceKind::Music);
+        self.local_music=Some(stream);self.local_music_gain=gain;
+    }
+    pub fn local_music_state(&self)->Option<&crate::music_stream::StreamState>{
+        self.local_music.as_ref().map(|m|m.state())
+    }
+    pub fn local_music_gain(&mut self,gain:f32){self.local_music_gain=gain.clamp(0.,1.);}
+    pub fn stop_local_music(&mut self){self.local_music=None;}
+
+    /// Discos têm canais separados da música de fundo e dos efeitos.
+    /// Limite explícito da bancada; nunca rouba outro disco em silêncio.
+    /// Ganhos L/R vêm do chamador (espacialização Java será auditada).
+    pub fn start_record(&mut self,key:RecordKey,stream:crate::music_stream::MusicStream,gain:[f32;2])->bool{
+        if let Some(r)=self.records.iter_mut().find(|r|r.key==key){
+            *r=RecordVoice{key,stream,gain:safe_record_gain(gain),frames:0};return true;
+        }
+        if self.records.len()>=MAX_LOCAL_RECORDS{return false;}
+        self.records.push(RecordVoice{key,stream,gain:safe_record_gain(gain),frames:0});true
+    }
+    pub fn record_state(&self,key:RecordKey)->Option<&crate::music_stream::StreamState>{
+        self.records.iter().find(|r|r.key==key).map(|r|r.stream.state())
+    }
+    pub fn record_frames(&self,key:RecordKey)->Option<u64>{
+        self.records.iter().find(|r|r.key==key).map(|r|r.frames)
+    }
+    /// Congelar somente PCM de discos enquanto o relógio World está parado.
+    pub fn pause_records(&mut self,paused:bool){self.records_paused=paused;}
+    pub fn record_gain(&mut self,key:RecordKey,gain:[f32;2])->bool{
+        if let Some(r)=self.records.iter_mut().find(|r|r.key==key){r.gain=safe_record_gain(gain);true}else{false}
+    }
+    pub fn stop_record(&mut self,key:RecordKey)->bool{
+        let n=self.records.len();self.records.retain(|r|r.key!=key);n!=self.records.len()
+    }
+    pub fn stop_all_records(&mut self){self.records.clear();self.records_paused=false;}
+
     /// Renderiza `frames` quadros estéreo intercalados (L,R,L,R...).
     /// Soft-clip no fim: a soma nunca passa de 1.0 em módulo.
     pub fn render_stereo(&mut self, out: &mut [f32]) {
@@ -986,6 +1047,20 @@ impl Mixer {
                 out[frame * 2 + 1] += sample * right;
             }
         }
+        if let Some(music)=self.local_music.as_mut(){
+            for frame in out.chunks_exact_mut(2){
+                if let Some([l,r])=music.next_frame(){
+                    frame[0]+=l*self.local_music_gain;frame[1]+=r*self.local_music_gain;
+                }
+            }
+        }
+        if !self.records_paused {for record in &mut self.records {
+            for frame in out.chunks_exact_mut(2) {
+                if let Some([l,r])=record.stream.next_frame(){
+                    frame[0]+=l*record.gain[0];frame[1]+=r*record.gain[1];record.frames+=1;
+                }
+            }
+        }}
         self.voices.retain(|v| {
             v.looped && (v.target_gain > 0.001 || v.gain > 0.001)
                 || v.pos < v.samples.len()
@@ -1046,6 +1121,8 @@ pub struct AudioEngine {
     /// pacote ao lado do executável. Evento sem arquivo no pacote
     /// cai para a síntese procedural, como sempre.
     sound_pack: Option<crate::soundpack::SoundPack>,
+    #[cfg(feature="experimental-local-music")]
+    local_music_qa: bool,
 }
 
 impl AudioEngine {
@@ -1060,7 +1137,6 @@ impl AudioEngine {
         // vira log e o jogo segue sem som.
         let opened = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             engine.open_output();
-            engine.apply_music();
         }));
         if opened.is_err() {
             crate::diag::warn("audio: panic ao abrir a saida; jogo segue sem som");
@@ -1083,6 +1159,11 @@ impl AudioEngine {
                 "sons externos: panic ao carregar o pacote; usando audio procedural",
             ),
         }
+        #[cfg(feature="experimental-local-music")]
+        {engine.local_music_qa=std::env::var("TECHCRAFT_MUSICA_LOCAL_QA").as_deref()==Ok("1");}
+        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(||engine.apply_music())).is_err(){
+            crate::diag::warn("audio: panic ao iniciar música; jogo segue sem música");
+        }
         crate::diag::info(&format!(
             "audio: pronto (saida ativa: {}, {} Hz)",
             engine.output_active, engine.sample_rate
@@ -1101,6 +1182,8 @@ impl AudioEngine {
             _stream: None,
             output_active: false,
             sound_pack: None,
+            #[cfg(feature="experimental-local-music")]
+            local_music_qa:false,
         }
     }
 
@@ -1294,6 +1377,32 @@ impl AudioEngine {
         self.sound_pack.as_ref().map(|pack| pack.source())
     }
 
+    /// Transporte de disco local para o futuro App jukebox; nenhum
+    /// som procedural ou de outro item substitui disco ausente.
+    pub fn play_local_record(&mut self,key:RecordKey,event:&str,fallback_indexed:Option<&str>,gain:[f32;2])->Option<String>{
+        self.play_local_record_from(key,event,fallback_indexed,gain,0)
+    }
+    pub fn play_local_record_from(&mut self,key:RecordKey,event:&str,fallback_indexed:Option<&str>,gain:[f32;2],start_frame:u64)->Option<String>{
+        let(name,stream)=self.sound_pack.as_ref()?.stream_local_event_from(event,fallback_indexed,self.counter,start_frame)?;
+        self.mixer.lock().ok()?.start_record(key,stream,gain).then_some(name)
+    }
+    pub fn stop_local_record(&mut self,key:RecordKey)->bool{
+        self.mixer.lock().map(|mut m|m.stop_record(key)).unwrap_or(false)
+    }
+    pub fn set_local_record_gain(&mut self,key:RecordKey,gain:[f32;2])->bool{
+        self.mixer.lock().map(|mut m|m.record_gain(key,gain)).unwrap_or(false)
+    }
+    pub fn pause_local_records(&mut self,paused:bool){
+        if let Ok(mut m)=self.mixer.lock(){m.pause_records(paused);}
+    }
+    #[cfg(all(test,feature="render"))]
+    pub(crate) fn local_record_frames_for_test(&self,key:RecordKey)->Option<u64>{
+        self.mixer.lock().ok()?.record_frames(key)
+    }
+    pub fn stop_all_local_records(&mut self){
+        if let Ok(mut m)=self.mixer.lock(){m.stop_all_records();}
+    }
+
     /// Vozes tocando agora (diagnóstico/teste).
     pub fn active_voices(&self) -> usize {
         self.mixer.lock().map(|mixer| mixer.active_voices()).unwrap_or(0)
@@ -1301,10 +1410,24 @@ impl AudioEngine {
 
     fn apply_music(&mut self) {
         let gain = self.config.music_gain() * 0.8;
-        if let Ok(mut mixer) = self.mixer.lock() {
-            let samples = synth_music_loop(self.sample_rate, 0x5151_C0DE);
-            mixer.set_loop(false, samples, gain);
+        #[cfg(feature="experimental-local-music")]
+        if self.local_music_qa{
+            if let Ok(mut m)=self.mixer.lock(){
+                if m.local_music_state().is_some(){m.local_music_gain(gain);return;}
+                if gain<=0.001{return;}
+            }
+            if let Some((name,stream))=self.sound_pack.as_ref().and_then(|p|p.local_music(self.counter)){
+                crate::diag::info(&format!("QA música original local: {name}"));
+                if let Ok(mut m)=self.mixer.lock(){m.set_local_music(stream,gain);}
+                return;
+            }
+            crate::diag::warn("QA música: faixa local ausente; usando procedural");
         }
+        // Não sintetizar sob o lock do callback nem a cada mudança de
+        // volume. O estado antigo do loop e a síntese são idênticos.
+        let needs=gain>0.001&&self.mixer.lock().map(|m|!m.has_loop(false)).unwrap_or(false);
+        let samples=if needs{synth_music_loop(self.sample_rate,0x5151_C0DE)}else{Vec::new()};
+        if let Ok(mut m)=self.mixer.lock(){m.set_loop(false,samples,gain);}
     }
 
     /// Troca a configuração inteira de uma vez (tela de configurações

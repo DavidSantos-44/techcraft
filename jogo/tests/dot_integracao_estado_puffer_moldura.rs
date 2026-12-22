@@ -418,6 +418,59 @@ fn lulas_moldura_luminosa_e_seis_rodapes_juntos() {
         assert_eq!(reopened.village_mobs[0].villager.unwrap().daily_restock,Some(DailyRestock{day:8,count:2}));
         world=reopened.world;
     }
+
+    #[cfg(feature="experimental-jukebox")]
+    {
+        use jogo_voxel::{dimension::Dimension,item::ItemName,jukebox::{JUKEBOX_BLOCK,SongCatalog,disc_id},
+            save::game_to_bytes_with_discoveries,weather::Weather};
+        let serialize_jukebox=|w:&World,mob:Mob|{
+            let mobs=[mob];let state=VillageState::default();
+            let empty_extras=SaveExtras{furnaces:&Default::default(),chests:&Default::default(),button_timers:&Default::default(),
+                enchanting:&Default::default(),anvils:&Default::default(),tech:None,village:None,endgame:None,structures:None,brewing:None,wither:None,beacons:None};
+            let other_worlds:Vec<_>=Dimension::ALL.into_iter().filter(|d|*d!=w.dimension).map(|d|World::new_dimension(w.seed,d)).collect();
+            let others:Vec<_>=other_worlds.iter().map(|w|(w,&empty_extras)).collect();
+            game_to_bytes_with_discoveries(w.seed,w,&player,&SaveExtras{
+                furnaces:&Default::default(),chests:&Default::default(),button_timers:&Default::default(),
+                enchanting:&Default::default(),anvils:&Default::default(),brewing:None,tech:None,
+                village:Some(VillageSave{state:&state,mobs:&mobs}),endgame:None,structures:None,wither:None,beacons:None},
+                &others,&Weather::new(w.seed),None,&Default::default()).unwrap()
+        };
+        let painted=serialize(&world,villager.clone());
+        assert_eq!(serialize_jukebox(&world,villager.clone()),painted);
+        assert_eq!(save_version_of(&painted),Some(63));
+        let at=IVec3::new(1,170,1);assert!(world.is_resident(at));
+        let old=world.get_block(at);world.set_block_quiet(at,JUKEBOX_BLOCK);
+        let catalog=SongCatalog::from_local(&[("cat".into(),br#"{"sound_event":"qa:synthetic","description":"fixture","length_in_seconds":4,"comparator_output":9}"#.to_vec())]);
+        world.set_jukebox_catalog(&catalog);
+        let mut disc=ItemStack::new(&items,disc_id("cat").unwrap(),1);disc.name=ItemName::new("Açude misto");
+        assert!(world.jukebox_automation_insert(at,&mut Some(disc)).is_some());
+        for _ in 0..17{world.tick_jukeboxes(|_|true);}
+        let mut previous=None;
+        for _ in 0..2{
+            let bytes=serialize_jukebox(&world,villager.clone());
+            assert_eq!(save_version_of(&bytes),Some(67));
+            let split=jogo_voxel::jukebox_archive::split_game(&bytes).unwrap();
+            assert_eq!(save_version_of(split.base.as_ref()),Some(63));
+            assert_eq!(split.base.as_ref(),serialize(&world,villager.clone()).as_slice());
+            assert!(game_from_bytes(split.base.as_ref()).is_err(),"não aceitar conteúdo do disco sem envelope");
+            if let Some(ref prior)=previous{assert_eq!(prior,&bytes);}else{previous=Some(bytes.clone());}
+            let reopened=game_from_bytes(&bytes).unwrap();assert_eq!(reopened.versao,67);
+            assert_eq!(reopened.world.jukebox_record(at).unwrap().stack,disc);
+            assert_eq!(reopened.world.jukebox_record(at).unwrap().ticks,17);
+            assert_eq!(reopened.world.paintings(),&[painting.clone()]);
+            assert_eq!(reopened.world.farm_records(),colored);assert_eq!(reopened.world.bees,colony);
+            assert_eq!(reopened.world.get_block(obs),o::block(1,false));
+            assert_eq!(reopened.world.sign_texts()[&sign_at].sides,[front.clone(),back.clone()]);
+            assert_eq!(reopened.world.item_frames(),&expected);assert_eq!(reopened.world.squid_records(),&rows);
+            assert_eq!(reopened.village_mobs[0].villager.unwrap().daily_restock,Some(DailyRestock{day:8,count:2}));
+            assert_eq!(reopened.player.unwrap().survival,player.survival);
+            world=reopened.world;
+        }
+        assert_eq!(world.jukebox_eject(at).unwrap().stack,disc);
+        world.set_block_quiet(at,old);
+        assert_eq!(serialize_jukebox(&world,villager.clone()),painted);
+        println!("GENERAL_FOURTEEN_FOOTERS_OK jukebox=67 painting=63 prior=13 inner_bytes=1 reopens=2 elapsed=17 removal=1");
+    }
     assert_eq!(world.remove_painting(&painting),Some(painting));
     assert_eq!(serialize(&world,villager),baseline);
     println!("GENERAL_THIRTEEN_FOOTERS_OK painting=63 restock=62 observer=59 inner_bytes=1 reopens=2 removal=1");
