@@ -61,7 +61,11 @@ mod tests{
         app.use_right(true);assert!(app.mobs[0].wolf_tamed()&&app.mobs[0].wolf_sitting());
         assert_eq!(app.held_stack().unwrap().count,6);assert_eq!(app.mobs[0].health,40.);
         let mut sitting_art=Vec::new();app.mob_vertices(&mut sitting_art,&app.mobs[0]);
-        assert!(sitting_art.iter().all(|v|v.tile==crate::texture::wolf_collar_tile(crate::dye_palette::DyeColor::Red)as u32));
+        let expected=if cfg!(feature="qa-wolf-entity-atlas"){
+            crate::texture::entity_atlas_tile(crate::texture::TILE_WOLF_SHEET+1,
+                crate::wolf_variant::WolfVariant::Pale.entity_layer(crate::wolf_variant::WolfSkin::Tame,crate::dye_palette::DyeColor::Red))
+        }else{crate::texture::wolf_collar_tile(crate::dye_palette::DyeColor::Red)as u32};
+        assert!(sitting_art.iter().all(|v|v.tile==expected));
         app.survival.inventory.selected=1;app.use_right(true);assert!(!app.mobs[0].wolf_sitting());
         let start=app.mobs[0].pos;app.player=Player::new(Vec3::new(4.5,150.,8.5));
         for _ in 0..40{app.update(0.05);}
@@ -124,8 +128,11 @@ mod tests{
         for (a,b) in red.iter().zip(&blue){
             assert_eq!(a.position,b.position);assert_eq!(a.normal,b.normal);assert_eq!(a.uv,b.uv);
             assert_eq!(a.color,b.color);assert_eq!(a.light,b.light);
-            assert_eq!(a.tile,crate::texture::wolf_collar_tile(C::Red)as u32);
-            assert_eq!(b.tile,crate::texture::wolf_collar_tile(C::Blue)as u32);
+            let expected=|color|if cfg!(feature="qa-wolf-entity-atlas"){
+                crate::texture::entity_atlas_tile(crate::texture::TILE_WOLF_SHEET+1,
+                    crate::wolf_variant::WolfVariant::Pale.entity_layer(crate::wolf_variant::WolfSkin::Tame,color))
+            }else{crate::texture::wolf_collar_tile(color)as u32};
+            assert_eq!(a.tile,expected(C::Red));assert_eq!(b.tile,expected(C::Blue));
         }
         app.survival.mode=GameMode::Creative;app.survival.inventory.selected=2;
         app.use_right(true);assert_eq!(app.held_stack().unwrap().count,2);

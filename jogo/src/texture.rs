@@ -472,7 +472,13 @@ pub const TILE_BEE_SHEET:u16=TILE_HONEYCOMB_BLOCK+1;
 pub const TILE_WOLF_SHEET:u16=TILE_BEE_SHEET+4;
 /// The sixteen tamed skins are pre-composited at startup from the local mask.
 pub const TILE_WOLF_COLLAR_FIRST:u16=TILE_WOLF_SHEET+3;
+#[cfg(not(feature="qa-wolf-entity-atlas"))]
 pub const ATLAS_LAYERS:u32=TILE_WOLF_COLLAR_FIRST as u32+16;
+#[cfg(feature="qa-wolf-entity-atlas")]
+pub const ATLAS_LAYERS:u32=TILE_WOLF_COLLAR_FIRST as u32;
+/// Low 16 bits stay the original base tile; flow flags 20/21 remain untouched.
+pub const ENTITY_ATLAS_FLAG:u32=1<<23;
+pub const fn entity_atlas_tile(base:u16,layer:u8)->u32{base as u32|ENTITY_ATLAS_FLAG|((layer as u32)<<24)}
 pub const fn wolf_collar_tile(color:crate::dye_palette::DyeColor)->u16{TILE_WOLF_COLLAR_FIRST+color as u16}
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
@@ -4498,8 +4504,11 @@ pub fn generate_atlas() -> Vec<u8> {
         out.extend_from_slice(&crate::mob_model::procedural_sheet(sheet));
     }
     // If the player's local mask is unavailable, retain a neutral fallback.
-    let wolf=crate::mob_model::procedural_sheet(crate::mob_model::EntitySheet::WolfTame);
-    for _ in crate::dye_palette::DyeColor::ALL{out.extend_from_slice(&wolf);}
+    #[cfg(not(feature="qa-wolf-entity-atlas"))]
+    {
+        let wolf=crate::mob_model::procedural_sheet(crate::mob_model::EntitySheet::WolfTame);
+        for _ in crate::dye_palette::DyeColor::ALL{out.extend_from_slice(&wolf);}
+    }
     debug_assert_eq!(out.len(), (ATLAS_LAYERS * TILE_SIZE * TILE_SIZE * 4) as usize);
     out
 }

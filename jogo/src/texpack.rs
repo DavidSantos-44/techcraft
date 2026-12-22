@@ -3211,6 +3211,7 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
     report.inventory_models_loaded = inventory_models.len() - report.inventory_placement_icons;
 
     let sheets = load_sheets(&source, &mut report.warnings);
+    #[cfg(not(feature="qa-wolf-entity-atlas"))]
     if let Some(base)=sheets.get(&crate::mob_model::EntitySheet::WolfTame){
         // Transparent collar sheet from the local installation, never bundled.
         // Compose all 16 colors once. No overlay geometry or per-frame conversion.
@@ -3452,6 +3453,8 @@ fn wolf_local_pale_sheets_are_distinct(){
         assert_eq!(pack.sheet(*sheet).unwrap().pixel(0,0),*rgba);
         let off=sheet.layer()as usize*bytes;assert_eq!(&atlas[off..off+4],rgba);
     }
+    #[cfg(not(feature="qa-wolf-entity-atlas"))]
+    {
     for color in crate::dye_palette::DyeColor::ALL{
         let tile=tex::wolf_collar_tile(color);
         let [r,g,b]=color.art().rgb;
@@ -3463,12 +3466,13 @@ fn wolf_local_pale_sheets_are_distinct(){
         assert_eq!(&atlas[off+63*4..off+64*4],&[120,40,80,255]);
     }
     println!("WOLF_COLLAR_ART_OK colors=16 base_preserved=16 startup_only=1");
+    }
     std::fs::remove_dir_all(tmp).unwrap();
     println!("WOLF_LOCAL_ART_OK sheets=3");
 }
 
 /// Independent QA loader for the eventual entity-only texture array.
-/// Not called from the live App. Refuses an incomplete local Java catalogue
+/// Only called by the opt-in App QA feature. Refuses an incomplete local Java catalogue
 /// rather than replacing one variant with another. No third-party art bundled.
 pub fn load_wolf_variant_atlas_qa(path:&Path)->Result<Vec<Image>,String>{
     use crate::{dye_palette::DyeColor,wolf_variant::{WolfSkin,WolfVariant}};
