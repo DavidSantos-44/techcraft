@@ -129,14 +129,14 @@ mod tests {
     #[test]
     fn pig_local_art_routes_without_bundled_resources(){
         let tmp=std::env::temp_dir().join(format!("techcraft-pig-local-art-{}",std::process::id()));
-        let bytes=[137,80,78,71,13,10,26,10,0,0,0,13,73,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,16,141,40,253,15,0,3,74,1,226,84,156,61,133,0,0,0,0,73,69,78,68,174,66,96,130];
+        let bytes=[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,16,141,40,253,15,0,3,74,1,226,84,156,61,133,0,0,0,0,73,69,78,68,174,66,96,130];
         for path in ["entity/pig/pig_saddle","item/carrot_on_a_stick"]{
             let file=tmp.join(format!("assets/minecraft/textures/{path}.png"));
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();std::fs::write(file,bytes).unwrap();
         }
         let pack=crate::texpack::load_from_path(&tmp).unwrap();
         for tile in [crate::texture::TILE_CARROT_ON_A_STICK,crate::texture::TILE_PIG_SADDLE]{
-            assert_eq!(pack.tile(tile).unwrap().pixel(0,0),[21,88,117,255]);
+            assert_eq!(pack.tile(tile).unwrap_or_else(||panic!("missing local tile {tile}")).pixel(0,0),[21,88,117,255]);
         }
         assert_eq!(pack.item_icon("cenoura no graveto").unwrap().pixel(0,0),[21,88,117,255]);
         std::fs::remove_dir_all(tmp).unwrap();
