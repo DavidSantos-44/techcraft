@@ -63,9 +63,9 @@ mod follow {
     const N:usize=SIDE*SIDE;
     const CAP:usize=128;
     const CHECK_SECS:f32=0.5;
-    #[derive(Clone,Debug,Default)]
+    #[derive(Clone,Copy,Debug,Default)]
     pub(crate) struct Route {
-        pending:Vec<Vec3>,
+        pending:Option<Vec3>,
         check:f32,
         target:Option<IVec3>,
     }
@@ -131,13 +131,13 @@ mod follow {
             }
             self.check=(self.check-dt).max(0.);
             let target=to.block_pos();
-            if self.check<=0. || self.target!=Some(target){
+            let reached=self.pending.is_some_and(|p|(p-from).length()<0.22);
+            if self.check<=0. || self.target!=Some(target)||reached{
                 self.check=CHECK_SECS;self.target=Some(target);
-                self.pending=if direct(world,from,to,half,height){Vec::new()}
-                    else{plan(world,from,to,half,height)};
+                self.pending=if direct(world,from,to,half,height){None}
+                    else{plan(world,from,to,half,height).last().copied()};
             }
-            while self.pending.last().is_some_and(|p|(*p-from).length()<0.22){self.pending.pop();}
-            self.pending.last().copied().unwrap_or(to)
+            self.pending.unwrap_or(to)
         }
     }
 }

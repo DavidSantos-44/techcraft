@@ -494,7 +494,7 @@ pub struct Mob {
     pub eco_id: Option<u64>,
     sheared: bool,
     wolf_tamed:bool,wolf_sitting:bool,
-    wolf_route:Option<Box<crate::wolf::FollowRoute>>,
+    wolf_route:Option<crate::wolf::FollowRoute>,
     wool_color: crate::dye_palette::DyeColor,
     rng: u64,
 }
