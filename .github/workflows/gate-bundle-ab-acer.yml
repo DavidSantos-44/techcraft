@@ -33,7 +33,7 @@ jobs:
           $out|Write-Output
           $out=@($out | ForEach-Object {$_ -creplace '^test [^ ]+ \.\.\. ',''})
           if($code -ne 0){throw "regressao"}
-          foreach($marker in @('BUNDLE_AB_REPORT_OK modes=2 raw=120 warmup=60 wrong_flag=1','MESH_AB_SCENE_GUARD_OK fresh=1 existing_refused=1 marker_refused=1 updater_refused=1 report_refused=1 save_unchanged=1','MESH_AB_PROBE_OK stale=1 neighbor=1 exact_seq=1 empty_bytes=0','MESH_APP_PARTIAL_OK late=1 failed=1 full_retry=1 recreate=1 residence=1 dimensions=2 exact=1','MESH_APP_WRONG_GPU_OK need_full=1 retry=1')){
+          foreach($marker in @('BUNDLE_AB_PRESENT_OK modes=3 normal=1 matching=1 fallback=1','BUNDLE_AB_REPORT_OK modes=2 raw=120 warmup=60 wrong_flag=1','MESH_AB_SCENE_GUARD_OK fresh=1 existing_refused=1 marker_refused=1 updater_refused=1 report_refused=1 save_unchanged=1','MESH_AB_PROBE_OK stale=1 neighbor=1 exact_seq=1 empty_bytes=0','MESH_APP_PARTIAL_OK late=1 failed=1 full_retry=1 recreate=1 residence=1 dimensions=2 exact=1','MESH_APP_WRONG_GPU_OK need_full=1 retry=1')){
             if($out -cnotcontains $marker){throw "Faltou $marker"}
           }
           if(-not ($out -cmatch '^MESH_APP_BACKLOG_OK ready_cap=[0-9]+ cache_cap=16 evicted=1 full=1$')){throw "cap/cache"}

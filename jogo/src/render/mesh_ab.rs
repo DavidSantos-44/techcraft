@@ -82,6 +82,7 @@ impl Probe {
         Ok(Some(Self{root,entry,scene:Scene::new(),mode,began:Instant::now(),done:false,
             stamp:None,stable:0,pending:None,samples:Vec::with_capacity(ROUNDS),initial_draw:None,bundle:bundle.then(BundleRun::default)}))
     }
+    pub fn is_bundle(&self)->bool{self.bundle.is_some()}
     pub fn pending(&self)->bool {!self.done}
     fn matches_world(&self,app:&App)->bool {
         app.base_seed==scene::SEED && app.world.dimension==Dimension::Overworld
@@ -142,6 +143,11 @@ impl Probe {
             self.scene.camera,self.scene.yaw,self.scene.pitch);
         let _=writeln!(out,"Bonito raio 6 sombra 1280 | F3 pacifico claro | {:?} | inicial chunks/secoes/quads {:?}",
             self.stamp,self.initial_draw);
+        if let Some(bundle)=&self.bundle {
+            let uncapped=self.stamp.is_some_and(|(_,_,mode)|mode==wgpu::PresentMode::Immediate);
+            let _=writeln!(out,"uncapped={} (Immediate quando suportado; fallback explicito, nao compare FPS limitado pelo monitor)",uncapped as u8);
+            out.push_str(&bundle.report(self.mode,success,reason));
+        } else {
         let _=writeln!(out,"CPU: captura + worker + upload (inclui criação/guarda wgpu nesta máquina).");
         let _=writeln!(out,"Prazo edição até cena assentada + quadro seguinte: inclui relight, escalonamento e desenho; não é tempo GPU.");
         let _=writeln!(out,"i seq delta secoes bytes captura_ms worker_ms upload_ms assentada_ms pior_frame_ms over_180 frames stream_pico_ms");
@@ -151,9 +157,7 @@ impl Probe {
                 i+1,t.seq,t.delta as u8,t.sections,t.bytes,t.capture_ms,t.worker_ms,t.upload_ms,
                 s.settled_ms,s.worst,s.over,s.frames,s.stream_peak);
         }
-        if let Some(bundle)=&self.bundle {
-            out.push_str(&bundle.report(self.mode,success,reason));
-        } else if success {
+        if success {
             let p=|read:fn(&Sample)->f64,percent:usize| {
                 let mut v=self.samples.iter().map(read).collect::<Vec<_>>();v.sort_by(f64::total_cmp);
                 v[(v.len()*percent).div_ceil(100)-1]
@@ -168,6 +172,7 @@ impl Probe {
                 self.samples.iter().map(|s|s.frames).sum::<usize>());
             let _=writeln!(out,"MESH_AB_RUN_OK edits=12 final_air=1");
         } else {let _=writeln!(out,"MESH_AB_ABORT {reason}");}
+        }
         let written=OpenOptions::new().create_new(true).write(true).open(self.root.join(scene::REPORT))
             .and_then(|mut f|f.write_all(out.as_bytes()));
         if let Some(gfx)=&app.gfx {
@@ -283,6 +288,18 @@ mod tests {
             save_path:base.join("mundo.dvxl"),seed:Some(scene::SEED),mode:None,size_bytes:0,modified_unix:None};
         Probe{root:base,entry,scene:Scene::new(),mode:'B',began:Instant::now(),done:false,
             stamp:None,stable:0,pending:None,samples:Vec::new(),initial_draw:None,bundle:None}
+    }
+    #[test]
+    fn bundle_ab_present_authenticated_modes(){
+        let choose=super::super::terrain_probe::present_mode;
+        use wgpu::PresentMode::*;
+        let modes=[Fifo,AutoVsync,Immediate];
+        assert_eq!(choose(&modes,false),AutoVsync);
+        assert_eq!(choose(&modes,true),Immediate);
+        assert_eq!(choose(&modes,true),choose(&modes,true));
+        assert_eq!(choose(&[Fifo],true),Fifo);
+        assert_eq!(choose(&[AutoVsync],true),AutoVsync);
+        println!("BUNDLE_AB_PRESENT_OK modes=3 normal=1 matching=1 fallback=1");
     }
     #[test]
     fn bundle_ab_raw_report_counts_actual_draw_decisions() {

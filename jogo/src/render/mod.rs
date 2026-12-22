@@ -755,7 +755,7 @@ impl Gfx {
     /// falha (adapter, device, shader/pipeline no backend escolhido)
     /// derrubava o processo com a janela branca, sem chance de tentar
     /// o próximo backend nem de deixar rastro.
-    fn new(window: Arc<Window>) -> Result<Self, String> {
+    fn new(window: Arc<Window>, probe_qa:bool) -> Result<Self, String> {
         let attempts: [(&str, wgpu::Backends); 3] = [
             ("DX12", wgpu::Backends::DX12),
             ("Vulkan", wgpu::Backends::VULKAN),
@@ -768,7 +768,7 @@ impl Gfx {
             // Panic de driver/wgpu num backend nao pode impedir tentar
             // o proximo: captura, registra (o panic hook ja gravou) e segue.
             let attempt = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                Self::try_new(window_clone, name, backends)
+                Self::try_new(window_clone, name, backends,probe_qa)
             }));
             match attempt {
                 Ok(Ok(gfx)) => {
@@ -804,6 +804,7 @@ impl Gfx {
         window: Arc<Window>,
         backend_name: &str,
         backends: wgpu::Backends,
+        probe_qa:bool,
     ) -> Result<Self, String> {
         let size = window.inner_size();
         crate::diag::info(&format!(
@@ -924,7 +925,7 @@ impl Gfx {
             .first()
             .copied()
             .unwrap_or(wgpu::CompositeAlphaMode::Auto);
-        let present_mode = terrain_probe::present_mode(&caps.present_modes, terrain_probe::Mode::from_env().is_some());
+        let present_mode = terrain_probe::present_mode(&caps.present_modes, probe_qa);
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format,
@@ -12692,7 +12693,11 @@ impl ApplicationHandler for App {
             window.scale_factor()
         ));
         crate::diag::set_stage("gpu: inicializando (DX12, Vulkan, OpenGL/GL)");
-        let mut gfx = match Gfx::new(window) {
+        // Apenas uma bancada validada acima pode pedir Immediate.
+        let probe_qa=qa.is_some();
+        #[cfg(feature="experimental-mesh-sections-app")]
+        let probe_qa=probe_qa||self.mesh_ab_probe.as_ref().is_some_and(|p|p.is_bundle());
+        let mut gfx = match Gfx::new(window,probe_qa) {
             Ok(gfx) => gfx,
             Err(message) => {
                 crate::diag::error(&message);

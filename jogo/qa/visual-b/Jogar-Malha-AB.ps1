@@ -92,6 +92,13 @@ try {
     if($stampA.Count -ne 1 -or $stampB.Count -ne 1 -or $stampA[0] -cne $stampB[0]){
         throw 'As cenas iniciais, resolucao ou modo de apresentacao A/B divergiram. Nao compare os tempos.'
     }
+    if($Bundle){
+        $uncappedA=@(Get-Content -LiteralPath (Join-Path $a 'resultado-malha.txt') | Where-Object {$_ -like 'uncapped=*'})
+        $uncappedB=@(Get-Content -LiteralPath (Join-Path $b 'resultado-malha.txt') | Where-Object {$_ -like 'uncapped=*'})
+        if($uncappedA.Count -ne 1 -or $uncappedB.Count -ne 1 -or $uncappedA[0] -cne $uncappedB[0]){
+            throw 'Modo de apresentacao A/B divergente.'
+        }
+    }
     Write-Host "A/B pronto. Resultados: $pair"
     if($Bundle){Write-Output 'BUNDLE_AB_PAIR_OK completed=2'}else{Write-Output 'MESH_AB_PAIR_OK completed=2'}
     exit 0
