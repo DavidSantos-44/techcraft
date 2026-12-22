@@ -20279,3 +20279,46 @@ fn advancement_screen_app_signed_only_pause_and_keys(){
     std::fs::remove_dir_all(root).unwrap();
     println!("ADVANCEMENT_SCREEN_APP_OK signed=1 ordinary_refused=1 pause=1 q_refused=1 repeat=1 close=1 saved=1");
 }
+
+#[cfg(test)]
+#[test]
+#[ignore="requer cópia descartável da cena Geral18 de avanços"]
+fn advancement_prepared_scene_pickup_food_l_reopen(){
+    use crate::{advancement::{Advancement,Catalog,split_qa_save},vanilla_data::TagBake,
+        item::{ITEM_CRAFTING_TABLE,ITEM_BREAD}};
+    let root=std::path::PathBuf::from(std::env::var_os("TECHCRAFT_TEST_GENERAL18_ROOT").unwrap());
+    let entries=crate::shell::list_worlds(&root.join("mundos"));
+    let entry=entries.iter().find(|e|e.slug=="qa-avancos").unwrap().clone();
+    let control=entries.iter().find(|e|e.slug!="qa-avancos").map(|e|(e.save_path.clone(),std::fs::read(&e.save_path).unwrap()));
+    let original=std::fs::read(&entry.save_path).unwrap();
+    let mut app=App::build(AudioEngine::silent_for_test);app.advancement_scope=Some(root.clone());
+    app.current_world=Some(entry.clone());app.load_save_from(&entry.save_path).unwrap();
+    app.screen=ShellScreen::Playing;app.grabbed=true;app.eco=None;
+    let resolve=|id:&str|match id{"minecraft:crafting_table"=>Some(ITEM_CRAFTING_TABLE),"minecraft:bread"=>Some(ITEM_BREAD),_=>None};
+    let tags=TagBake::default();
+    let a=Advancement::from_local("story/root",br#"{"display":{"title":{"translate":"advancements.qa.story"}},"criteria":{"done":{"trigger":"minecraft:inventory_changed","conditions":{"items":[{"items":"minecraft:crafting_table"}]}}}}"#,&tags,resolve).unwrap();
+    let b=Advancement::from_local("husbandry/root",br#"{"display":{"title":{"translate":"advancements.qa.husbandry"}},"criteria":{"done":{"trigger":"minecraft:consume_item","conditions":{"item":{"items":"minecraft:bread"}}}}}"#,&tags,resolve).unwrap();
+    app.advancement_fixture=Some(Catalog::new(vec![a,b]).unwrap());
+    for _ in 0..45{app.update(0.05);}
+    assert_eq!(app.survival.inventory.count_item(ITEM_CRAFTING_TABLE),1);
+    assert_eq!(app.survival.inventory.count_item(ITEM_BREAD),2);
+    assert!(app.advancement_session.as_ref().unwrap().progress.obtained.contains_key("minecraft:story/root"));
+    let slot=app.survival.inventory.slots[..crate::item::HOTBAR_SLOTS].iter().position(|s|s.is_some_and(|s|s.item==ITEM_BREAD)).unwrap();
+    app.survival.inventory.set_selected(slot);app.player.pitch=1.2;app.mouse_right=true;app.use_right(true);
+    for _ in 0..crate::eating::EAT_TICKS{app.tick_eating(0.05);}
+    app.mouse_right=false;app.tick_eating(0.05);
+    assert_eq!(app.survival.inventory.count_item(ITEM_BREAD),1);
+    assert_eq!(app.advancement_session.as_ref().unwrap().progress.obtained.len(),2);
+    assert!(app.advancement_screen_key(KeyCode::KeyL,ElementState::Pressed,false));
+    assert_eq!(app.advancement_screen.as_ref().unwrap().tab_count(),2);
+    assert!(app.advancement_screen_key(KeyCode::Escape,ElementState::Pressed,false));
+    assert_eq!(std::fs::read(&entry.save_path).unwrap(),original);
+    assert!(app.save_game());
+    let (_,progress)=split_qa_save(&std::fs::read(&entry.save_path).unwrap()).unwrap();assert_eq!(progress.obtained.len(),2);
+    let mut reopen=App::build(AudioEngine::silent_for_test);
+    reopen.advancement_scope=Some(root);reopen.current_world=Some(entry.clone());reopen.load_save_from(&entry.save_path).unwrap();
+    assert_eq!(reopen.advancement_session.as_ref().unwrap().progress,progress);
+    assert_eq!(reopen.survival.inventory.count_item(ITEM_BREAD),1);
+    if let Some((path,bytes))=control{assert_eq!(std::fs::read(path).unwrap(),bytes);}
+    println!("GENERAL18_ADVANCEMENT_SCENE_OK pickup=1 food=1 tabs=2 key_l=1 reopen=1 source_before_save=1");
+}

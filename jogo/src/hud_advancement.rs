@@ -103,6 +103,8 @@ impl Screen{
         }
         Self{nodes,tabs,selected:0,drag:None,title:local(Some("gui.advancements")),empty:local(Some("advancements.empty"))}
     }
+    #[cfg(test)]
+    pub(crate) fn tab_count(&self)->usize{self.tabs.len()}
     fn tab_rect(i:usize)->[f32;4]{let x=i as f32*32.;[x,-28.,x+28.,4.]}
     pub(crate) fn press(&mut self,w:u32,h:u32,mouse:(f32,f32)){
         let p=Layout::new(w,h).point(mouse);self.drag=None;
