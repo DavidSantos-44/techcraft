@@ -2598,6 +2598,58 @@ pub fn build_survival_hud_timed(
         creative, xp_fraction, xp_level, time_secs, false, None)
 }
 
+/// Cache limitado à geometria estática dos nove conteúdos e da linha
+/// de estado. O brilho animado das molduras e as barras de quebra
+/// continuam sendo desenhados a cada quadro, sem diminuir a frequência.
+#[derive(Default)]
+pub struct SurvivalHudCache {
+    slots: [HudSlotCache; 9],
+    status: HudStatusCache,
+}
+
+#[derive(Default)]
+struct HudSlotCache {
+    key: Option<(Rect, SlotView, f32, bool)>,
+    vertices: Vec<HudVertex>,
+}
+
+#[derive(Default)]
+struct HudStatusCache {
+    key: Option<(f32, f32, f32, f32, u32, bool)>,
+    vertices: Vec<HudVertex>,
+}
+
+impl SurvivalHudCache {
+    #[allow(clippy::too_many_arguments)]
+    pub fn build(
+        &mut self, aspect: f32, selected: usize, hotbar: [SlotView; 9],
+        health: f32, hunger: f32, break_progress: Option<f32>, creative: bool,
+        xp_fraction: f32, xp_level: u32, time_secs: f32, hunger_effect: bool,
+        split_backdrop: Option<&mut bool>,
+    ) -> Vec<HudVertex> {
+        build_survival_hud_inner(aspect, selected, hotbar, health, hunger,
+            break_progress, creative, xp_fraction, xp_level, time_secs,
+            hunger_effect, split_backdrop, Some(self))
+    }
+}
+
+fn push_hotbar_slot(
+    v: &mut Vec<HudVertex>, rect: Rect, view: SlotView, aspect: f32, java_bar: bool,
+    cache: Option<&mut HudSlotCache>,
+) {
+    if let Some(cache) = cache {
+        let key = (rect, view, aspect, java_bar);
+        if cache.key != Some(key) {
+            cache.vertices.clear();
+            push_slot_contents_style(&mut cache.vertices, rect, view, aspect, java_bar);
+            cache.key = Some(key);
+        }
+        v.extend_from_slice(&cache.vertices);
+    } else {
+        push_slot_contents_style(v, rect, view, aspect, java_bar);
+    }
+}
+
 /// Com `split_backdrop`, só a barra estática vai para o buffer reaproveitado
 /// do renderer; a variante pública continua montando o HUD completo.
 pub(crate) fn build_survival_hud_layered(
@@ -2613,6 +2665,27 @@ pub(crate) fn build_survival_hud_layered(
     time_secs: f32,
     hunger_effect: bool,
     split_backdrop: Option<&mut bool>,
+) -> Vec<HudVertex> {
+    build_survival_hud_inner(aspect, selected, hotbar, health, hunger,
+        break_progress, creative, xp_fraction, xp_level, time_secs,
+        hunger_effect, split_backdrop, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_survival_hud_inner(
+    aspect: f32,
+    selected: usize,
+    hotbar: [SlotView; 9],
+    health: f32,
+    hunger: f32,
+    break_progress: Option<f32>,
+    creative: bool,
+    xp_fraction: f32,
+    xp_level: u32,
+    time_secs: f32,
+    hunger_effect: bool,
+    split_backdrop: Option<&mut bool>,
+    mut cache: Option<&mut SurvivalHudCache>,
 ) -> Vec<HudVertex> {
     let aspect = aspect.max(0.1);
     let mut v = Vec::with_capacity(8192);
@@ -2632,7 +2705,8 @@ pub(crate) fn build_survival_hud_layered(
         let bottom = y_bottom + slot_h / 20.0;
         for (i, slot) in hotbar.iter().enumerate() {
             let x = left + i as f32 * w;
-            push_slot_contents_style(&mut v, (x, bottom, x + w, bottom + slot_h), *slot, aspect, true);
+            push_hotbar_slot(&mut v, (x, bottom, x + w, bottom + slot_h), *slot, aspect, true,
+                cache.as_deref_mut().map(|cache| &mut cache.slots[i]));
         }
     } else {
         // Hotbar: moldura bevel + ícone detalhado + número/durabilidade.
@@ -2647,74 +2721,24 @@ pub(crate) fn build_survival_hud_layered(
                 SlotFrame::Normal
             };
             push_slot_frame(&mut v, rect, aspect, frame, true, time_secs);
-            push_slot_contents(&mut v, rect, *slot, aspect);
+            push_hotbar_slot(&mut v, rect, *slot, aspect, false,
+                cache.as_deref_mut().map(|cache| &mut cache.slots[i]));
         }
     }
 
     if !creative {
-        // Corações à esquerda, fome à direita, sobre a hotbar e acima
-        // da barra de XP (proporções vanilla, ver status_row_geometry).
-        let (icon_w, icon_h, step, y) = status_row_geometry(aspect);
-        let sprites = crate::texpack::hud_sprites();
-        for i in 0..10 {
-            let heart_fill = ((health - i as f32 * 2.0) / 2.0).clamp(0.0, 1.0);
-            let hx = x_start + i as f32 * step;
-            let heart_rect = (hx, y, hx + icon_w, y + icon_h);
-            let drew_heart = sprites.is_some_and(|s| {
-                push_pack_status_icon(
-                    &mut v,
-                    heart_rect,
-                    s.heart_container.as_ref(),
-                    s.heart_full.as_ref(),
-                    s.heart_half.as_ref(),
-                    heart_fill,
-                )
-            });
-            if !drew_heart {
-                push_status_icon(&mut v, &HEART, heart_rect, heart_fill, [0.92, 0.16, 0.20, 1.0]);
+        if let Some(cache) = cache.as_deref_mut() {
+            let key = (aspect, health, hunger, xp_fraction, xp_level, hunger_effect);
+            if cache.status.key != Some(key) {
+                cache.status.vertices.clear();
+                push_survival_status(&mut cache.status.vertices, aspect, health, hunger,
+                    xp_fraction, xp_level, hunger_effect, x_start, y_bottom, slot_h, total_w);
+                cache.status.key = Some(key);
             }
-            let hunger_fill = ((hunger - i as f32 * 2.0) / 2.0).clamp(0.0, 1.0);
-            let fx = x_start + total_w - icon_w - i as f32 * step;
-            let food_rect = (fx, y, fx + icon_w, y + icon_h);
-            push_food_status_icon(&mut v, food_rect, hunger_fill, hunger_effect, sprites);
-        }
-
-        // Barra de XP logo acima da hotbar, com o nível no centro.
-        // Com pacote externo, fundo + progresso são os sprites
-        // dele (progresso recortado na fração); sem, a barra
-        // procedural de sempre.
-        let bar_y = y_bottom + slot_h + 0.016;
-        let bar_rect = (x_start, bar_y, x_start + total_w, bar_y + 0.016);
-        let xp_sprites = crate::texpack::hud_sprites()
-            .and_then(|s| Some((s.xp_background.as_ref()?, s.xp_progress.as_ref()?)));
-        match xp_sprites {
-            Some((background, progress)) => {
-                push_image(&mut v, bar_rect, background);
-                let fraction = xp_fraction.clamp(0.0, 1.0);
-                if fraction > 0.0 {
-                    // Região 0..fração mapeada no retângulo inteiro:
-                    // a largura desenhada sai fração × largura total.
-                    push_image_region(&mut v, bar_rect, progress, 0.0, fraction, None);
-                }
-            }
-            None => push_bar(&mut v, bar_rect, aspect, xp_fraction, [0.45, 0.95, 0.30, 0.95], 18),
-        }
-        // Nível com contorno escuro (desenha deslocado atrás).
-        for (dx, dy, color) in [
-            (0.0018, 0.0, [0.0, 0.0, 0.0, 0.9]),
-            (-0.0018, 0.0, [0.0, 0.0, 0.0, 0.9]),
-            (0.0, 0.0018, [0.0, 0.0, 0.0, 0.9]),
-            (0.0, 0.0, [0.55, 1.0, 0.35, 1.0]),
-        ] {
-            push_number_centered(
-                &mut v,
-                xp_level,
-                dx / aspect,
-                bar_y + 0.022 + dy,
-                0.010,
-                aspect,
-                color,
-            );
+            v.extend_from_slice(&cache.status.vertices);
+        } else {
+            push_survival_status(&mut v, aspect, health, hunger, xp_fraction,
+                xp_level, hunger_effect, x_start, y_bottom, slot_h, total_w);
         }
     }
 
@@ -2732,6 +2756,78 @@ pub(crate) fn build_survival_hud_layered(
         );
     }
     v
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_survival_status(
+    v: &mut Vec<HudVertex>, aspect: f32, health: f32, hunger: f32,
+    xp_fraction: f32, xp_level: u32, hunger_effect: bool,
+    x_start: f32, y_bottom: f32, slot_h: f32, total_w: f32,
+) {
+    // Corações à esquerda, fome à direita, sobre a hotbar e acima
+    // da barra de XP (proporções vanilla, ver status_row_geometry).
+    let (icon_w, icon_h, step, y) = status_row_geometry(aspect);
+    let sprites = crate::texpack::hud_sprites();
+    for i in 0..10 {
+        let heart_fill = ((health - i as f32 * 2.0) / 2.0).clamp(0.0, 1.0);
+        let hx = x_start + i as f32 * step;
+        let heart_rect = (hx, y, hx + icon_w, y + icon_h);
+        let drew_heart = sprites.is_some_and(|s| {
+            push_pack_status_icon(
+                v,
+                heart_rect,
+                s.heart_container.as_ref(),
+                s.heart_full.as_ref(),
+                s.heart_half.as_ref(),
+                heart_fill,
+            )
+        });
+        if !drew_heart {
+            push_status_icon(v, &HEART, heart_rect, heart_fill, [0.92, 0.16, 0.20, 1.0]);
+        }
+        let hunger_fill = ((hunger - i as f32 * 2.0) / 2.0).clamp(0.0, 1.0);
+        let fx = x_start + total_w - icon_w - i as f32 * step;
+        let food_rect = (fx, y, fx + icon_w, y + icon_h);
+        push_food_status_icon(v, food_rect, hunger_fill, hunger_effect, sprites);
+    }
+
+    // Barra de XP logo acima da hotbar, com o nível no centro.
+    // Com pacote externo, fundo + progresso são os sprites
+    // dele (progresso recortado na fração); sem, a barra
+    // procedural de sempre.
+    let bar_y = y_bottom + slot_h + 0.016;
+    let bar_rect = (x_start, bar_y, x_start + total_w, bar_y + 0.016);
+    let xp_sprites = crate::texpack::hud_sprites()
+        .and_then(|s| Some((s.xp_background.as_ref()?, s.xp_progress.as_ref()?)));
+    match xp_sprites {
+        Some((background, progress)) => {
+            push_image(v, bar_rect, background);
+            let fraction = xp_fraction.clamp(0.0, 1.0);
+            if fraction > 0.0 {
+                // Região 0..fração mapeada no retângulo inteiro:
+                // a largura desenhada sai fração × largura total.
+                push_image_region(v, bar_rect, progress, 0.0, fraction, None);
+            }
+        }
+        None => push_bar(v, bar_rect, aspect, xp_fraction, [0.45, 0.95, 0.30, 0.95], 18),
+    }
+    // Nível com contorno escuro (desenha deslocado atrás).
+    for (dx, dy, color) in [
+        (0.0018, 0.0, [0.0, 0.0, 0.0, 0.9]),
+        (-0.0018, 0.0, [0.0, 0.0, 0.0, 0.9]),
+        (0.0, 0.0018, [0.0, 0.0, 0.0, 0.9]),
+        (0.0, 0.0, [0.55, 1.0, 0.35, 1.0]),
+    ] {
+        push_number_centered(
+            v,
+            xp_level,
+            dx / aspect,
+            bar_y + 0.022 + dy,
+            0.010,
+            aspect,
+            color,
+        );
+    }
 }
 
 /// HUD de survival sem relógio (brilhos em fase estática). Para
@@ -6715,4 +6811,95 @@ pub(crate) fn build_horse_equipment_ui(
     }
     push_cursor(&mut v, cursor, mouse_ndc, aspect);
     v
+}
+
+#[cfg(test)]
+mod survival_hud_cache_bench {
+    use super::*;
+    use std::{hint::black_box,time::Instant};
+
+    #[derive(Clone, Copy)]
+    struct Frame {
+        aspect:f32, selected:usize, slots:[SlotView;9], health:f32, hunger:f32,
+        progress:Option<f32>, creative:bool, fraction:f32, level:u32,
+        time:f32, hunger_effect:bool,
+    }
+    fn make_frames(case:usize) -> Vec<Frame> {
+        let names=["pedra","trilho","espada de ferro","cenoura","vara de pescar",
+            "pão","carne podre","areia","bússola"];
+        (0..240).map(|i| {
+            let mut slots=std::array::from_fn(|j| SlotView {
+                color:Some([0.2+j as f32*0.07,0.6,0.35,1.]),
+                count: if j==2 {1} else {64}, icon:if j==2 {IconKind::Sword} else {IconKind::Block},
+                tile:j as u16, name:Some(names[j]), enchanted:j==2,
+                durability_frac:if j==2 {Some(0.65)} else {None}, ..Default::default()
+            });
+            if case==1 {
+                slots[0].count=64-(i/13) as u8;
+                slots[2].durability_frac=Some(0.65-(i/17) as f32*0.025);
+                slots[8].tile=i as u16%32;
+                if i%61<4 { slots[4]=SlotView::default(); }
+            } else if case==2 {
+                for slot in &mut slots { slot.count=64-(i%63) as u8; }
+            }
+            Frame {
+                aspect:if case==1 && i/60%2==1 {4./3.} else {16./9.},
+                selected:(i/7)%9, slots, health:if case==0 {20.} else {20.-(i/30) as f32},
+                hunger:if case==0 {18.} else {18.-(i/25) as f32},
+                progress:(case!=0 && i%19<10).then_some((i%10) as f32/10.),
+                creative:case==1 && i/40%3==1,
+                fraction:if case==0 {0.43} else {(i/27%5) as f32/5.},
+                level:if case==0 {23} else {(i/27) as u32},
+                time:i as f32/180., hunger_effect:case!=0 && i/23%2==1,
+            }
+        }).collect()
+    }
+    fn draw(f:&Frame,cache:Option<&mut SurvivalHudCache>)->(bool,Vec<HudVertex>) {
+        let mut split=false;
+        let v= match cache {
+            Some(cache)=>cache.build(f.aspect,f.selected,f.slots,f.health,f.hunger,f.progress,
+                f.creative,f.fraction,f.level,f.time,f.hunger_effect,Some(&mut split)),
+            None=>build_survival_hud_layered(f.aspect,f.selected,f.slots,f.health,f.hunger,f.progress,
+                f.creative,f.fraction,f.level,f.time,f.hunger_effect,Some(&mut split)),
+        };
+        (split,v)
+    }
+    fn time(frames:&[Frame],cached:bool)->f64 {
+        let mut cache=SurvivalHudCache::default();
+        let _=draw(&frames[0],cached.then_some(&mut cache));
+        let begin=Instant::now();
+        for f in frames {
+            let result=draw(black_box(f),cached.then_some(&mut cache));
+            black_box(result);
+        }
+        begin.elapsed().as_secs_f64()*1e6/frames.len() as f64
+    }
+    #[test]
+    fn cache_hud_survival_preserva_geometria_e_mede_cpu() {
+        let pack=java_hotbar_sprites().is_some();
+        if std::env::var("TC_EXPECT_HUD_PACK").as_deref()==Ok("1") {
+            assert!(pack,"a bancada não carregou HUD de Java");
+            assert!(crate::texpack::item_icon("trilho").is_some(),"sem ícone local na bancada");
+        }
+        if std::env::var("TC_EXPECT_HUD_PACK").as_deref()==Ok("0") { assert!(!pack); }
+        for (case,name) in ["stable","mixed","all_slots"].into_iter().enumerate() {
+            let frames=make_frames(case);
+            let mut cache=SurvivalHudCache::default();
+            let mut vertices=0;
+            for f in &frames {
+                let (split,old)=draw(f,None);
+                let (split_fast,fast)=draw(f,Some(&mut cache));
+                assert_eq!(split,split_fast);
+                assert_eq!(old,fast,"{name}: t={}",f.time);
+                vertices+=old.len();
+            }
+            let mut samples=[Vec::new(),Vec::new()];
+            for round in 0..9 {
+                for j in [round%2,1-round%2] { samples[j].push(time(&frames,j==1)); }
+            }
+            for sample in &mut samples { sample.sort_by(f64::total_cmp); }
+            println!("SURVIVAL_HUD_CACHE_OK pack={} case={name} frames=240 vertices={vertices} old_p50_us={:.3} new_p50_us={:.3} old_p90_us={:.3} new_p90_us={:.3}",
+                pack as u8,samples[0][4],samples[1][4],samples[0][8],samples[1][8]);
+        }
+    }
 }

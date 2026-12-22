@@ -145,7 +145,7 @@ use crate::hud::{
     DebugOverlayCache, build_enchant_ui, build_furnace_ui,
     build_inventory_ui,
     brewing_hit_test, brewing_layout, build_boss_bar, build_brewing_ui, build_effect_hud,
-    build_air_hud, build_machine_ui, build_survival_hud_layered, build_terminal_ui,
+    build_air_hud, build_machine_ui, build_terminal_ui,
     build_trade_ui, chest_hit_test, chest_layout_sized, classify_icon,
     creative_clamp_page, creative_hit_test, CreativeOffer,
     creative_layout, creative_page_range, creative_pages,
@@ -2362,6 +2362,7 @@ struct App {
     /// Tela de debug F3 aberta.
     debug_open: bool,
     debug_overlay: DebugOverlayCache,
+    survival_hud_cache: crate::hud::SurvivalHudCache,
     /// Página atual da paleta do criativo (0 construção, 1 tech; tecla V).
     palette_page: usize,
     fps_meter: FpsMeter,
@@ -2619,6 +2620,7 @@ impl App {
             stream_scheduler: StreamScheduler::new(),
             debug_open: false,
             debug_overlay: DebugOverlayCache::default(),
+            survival_hud_cache: Default::default(),
             palette_page: 0,
             fps_meter: FpsMeter::default(),
             visible_cache: VisibleCache::default(),
@@ -12948,7 +12950,7 @@ impl ApplicationHandler for App {
                                 slot.accent = Some([c[0], c[1], c[2], 1.0]);
                             }
                         }
-                        let mut hud = build_survival_hud_layered(
+                        let mut hud = self.survival_hud_cache.build(
                             aspect,
                             self.survival.inventory.selected,
                             hotbar,
