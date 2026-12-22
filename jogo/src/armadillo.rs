@@ -1,0 +1,70 @@
+//! Isolated adult armadillo QA. Mojang Java 1.20.5: hiding head/feet after threat,
+ //! four clear seconds before unrolling, scute from brushing; range, HP,
+ //! exact brush wear, periodic shedding and breeding are not yet locally calibrated.
+use crate::{item::{ItemStack,ItemRegistry,ITEM_BRUSH,ITEM_ARMADILLO_SCUTE},math::{Aabb,Vec3},mobs::{Mob,MobKind},survival::SurvivalState};
+pub const CAP:usize=1024;
+pub const HEALTH:f32=12.; // candidate
+pub const CLEAR_SECS:f32=4.; // Java 1.20.5 changelog
+pub const THREAT_RANGE:f32=7.; // QA candidate; Yarn 1.21.1 unmapped range
+pub const BRUSH_DURABILITY:u16=64; // QA candidate, four brushes reported in Java snapshot
+pub const BRUSH_WEAR:u16=16;
+pub fn brush_held(mob:&Mob,state:&mut SurvivalState,registry:&ItemRegistry)->Option<ItemStack>{
+    let held=state.inventory.held()?;
+    if mob.kind!=MobKind::Armadillo||mob.eco_id.is_some()||mob.health<=0.||
+        held.item!=ITEM_BRUSH||held.count!=1||held.durability.unwrap_or(0)==0{return None;}
+    crate::survival::damage_held_tool_points(state,registry,BRUSH_WEAR);
+    Some(ItemStack::new(registry,ITEM_ARMADILLO_SCUTE,1))
+}
+#[derive(Clone,Copy,Debug,PartialEq)]
+pub struct ArmadilloRecord{
+    pub id:u64,pub rng:u64,pub pos:Vec3,pub yaw:f32,pub health:f32,pub roll_left:f32,
+}
+pub fn valid(rows:&[ArmadilloRecord])->bool{
+    let mut ids=std::collections::HashSet::new();
+    rows.len()<=CAP&&rows.iter().all(|r|r.id!=0&&r.rng!=0&&ids.insert(r.id)
+        &&r.pos.x.abs()<30_000_000.&&r.pos.z.abs()<30_000_000.
+        &&(0.0..crate::chunk::WORLD_HEIGHT as f32).contains(&r.pos.y)
+        &&r.yaw.is_finite()&&r.health.is_finite()&&r.health>0.&&r.health<=HEALTH
+        &&r.roll_left.is_finite()&&(0.0..=CLEAR_SECS).contains(&r.roll_left))
+}
+pub fn snapshot(mobs:&[Mob])->Vec<ArmadilloRecord>{mobs.iter().filter_map(Mob::armadillo_record).collect()}
+pub fn restore(mobs:&mut Vec<Mob>,rows:&[ArmadilloRecord])->bool{
+    if !valid(rows)||rows.iter().any(|r|mobs.iter().any(|m|m.id==r.id)){return false;}
+    mobs.extend(rows.iter().copied().map(Mob::from_armadillo_record));true
+}
+pub fn encode(rows:&[ArmadilloRecord])->Option<Vec<u8>>{
+    if !valid(rows){return None;}
+    let mut rows=rows.to_vec();rows.sort_unstable_by_key(|r|r.id);
+    let mut out=Vec::with_capacity(6+rows.len()*40);out.extend_from_slice(b"ARD1");out.extend_from_slice(&(rows.len()as u16).to_le_bytes());
+    for r in rows{for v in [r.id,r.rng]{out.extend_from_slice(&v.to_le_bytes());}
+        for v in [r.pos.x,r.pos.y,r.pos.z,r.yaw,r.health,r.roll_left]{out.extend_from_slice(&v.to_le_bytes());}}
+    Some(out)
+}
+pub fn decode(data:&[u8])->Option<Vec<ArmadilloRecord>>{
+    if data.get(..4)!=Some(b"ARD1"){return None;}
+    let n=u16::from_le_bytes(data.get(4..6)?.try_into().ok()?)as usize;if n>CAP||data.len()!=6+40*n{return None;}
+    let mut rows=Vec::with_capacity(n);let mut previous=0;
+    for row in data[6..].chunks_exact(40){
+        let id=u64::from_le_bytes(row[..8].try_into().ok()?);if id<=previous{return None;}previous=id;
+        let f=|i|f32::from_le_bytes(row[i..i+4].try_into().unwrap());
+        rows.push(ArmadilloRecord{id,rng:u64::from_le_bytes(row[8..16].try_into().ok()?),
+            pos:Vec3::new(f(16),f(20),f(24)),yaw:f(28),health:f(32),roll_left:f(36)});
+    }
+    valid(&rows).then_some(rows)
+}
+
+/// Called only by the real simulation; no new scan when the world has no tatu.
+pub fn update_threats(mobs:&mut [Mob],world:&crate::world::World,player_pos:Vec3,player_threat:bool,dt:f32){
+    if !mobs.iter().any(|m|m.kind==MobKind::Armadillo){return;}
+    let undead:Vec<Vec3>=mobs.iter().filter(|m|m.health>0.&&matches!(m.kind,
+        MobKind::Zombie|MobKind::PigZombie|MobKind::Skeleton|MobKind::WitherSkeleton)).map(|m|m.pos).collect();
+    for mob in mobs.iter_mut().filter(|m|m.kind==MobKind::Armadillo&&m.health>0.){
+        if !world.is_resident(mob.pos.block_pos())||(mob.pos-player_pos).length()>80.{continue;}
+        let bb=mob.aabb();let lower=Vec3::new(0.,0.1,0.);
+        let grounded=crate::physics::aabb_collides(world,Aabb{min:bb.min-lower,max:bb.max-lower})
+            &&!crate::block::is_water(world.get_block(mob.pos.block_pos()));
+        let near=|p:Vec3|(p-mob.pos).length()<=THREAT_RANGE;
+        let threat=mob.hurt_timer>0.||player_threat&&near(player_pos)||undead.iter().any(|&p|near(p));
+        mob.armadillo_threat_tick(threat,grounded,dt.min(0.05));
+    }
+}

@@ -305,6 +305,8 @@ pub const ITEM_DARK_OAK_LEAVES: ItemId = ItemId(601);
 pub const ITEM_FISHING_ROD: ItemId = ItemId(605);
 pub const ITEM_COD: ItemId = ItemId(606);
 pub const ITEM_COOKED_COD: ItemId = ItemId(607);
+pub const ITEM_ARMADILLO_SCUTE:ItemId=ItemId(777);
+pub const ITEM_BRUSH:ItemId=ItemId(778);
 pub const ITEM_SHEARS: ItemId = ItemId(608);
 pub const SHEARS_DURABILITY: u16 = 238;
 
@@ -858,6 +860,10 @@ impl ItemRegistry {
             color: [0.72, 0.73, 0.77],
             tile: tex::TILE_IRON_BLOCK,
         });
+        add(material(ITEM_ARMADILLO_SCUTE,"escama de tatu",[0.58,0.39,0.28],tex::TILE_ARMADILLO_SCUTE));
+        add(ItemDef{id:ITEM_BRUSH,name:"pincel",max_stack:1,places:None,
+            tool:Some(ToolDef{kind:ToolKind::Brush,tier:0,speed:1.,max_durability:crate::armadillo::BRUSH_DURABILITY,attack_damage:1.}),
+            armor:None,food:None,color:[0.68,0.44,0.24],tile:tex::TILE_BRUSH});
         // Baldes não empilham (clássico: balde cheio é 1; vazio empilha
         // 16 — aqui 16 também, para a troca na mão ser simples).
         for (id, name, max_stack, color, tile) in [

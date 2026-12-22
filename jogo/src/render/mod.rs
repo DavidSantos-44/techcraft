@@ -187,6 +187,7 @@ mod boats_ui;
 mod minecarts_ui;
 mod horses_ui;
 mod wolf_ui;
+mod armadillo_ui;
 mod horse_equipment_ui;
 mod campfires_ui;
 mod cod_ui;
@@ -3103,7 +3104,7 @@ impl App {
             MobKind::Squid=>MobVoice::Squid,MobKind::GlowSquid=>MobVoice::GlowSquid,
             MobKind::Sheep => MobVoice::Sheep,
             MobKind::Rabbit => MobVoice::Rabbit,
-            MobKind::Wolf=>MobVoice::Wolf,
+            MobKind::Wolf=>MobVoice::Wolf,MobKind::Armadillo=>MobVoice::Armadillo,
             MobKind::Zombie => MobVoice::Zombie,
             MobKind::Spider => MobVoice::Spider,
             MobKind::Enderman => MobVoice::Enderman,
@@ -4881,6 +4882,7 @@ impl App {
             if let Some((index, dist)) = target {
                 let block_closer = hit.map(|h| h.distance < dist).unwrap_or(false);
                 if !block_closer && self.use_wolf_qa(index){return;}
+                if !block_closer && self.use_armadillo_qa(index){return;}
                 if !block_closer && self.eco.is_none() && self.mobs[index].kind == MobKind::Sheep
                     && self.held_stack().is_some_and(|item| crate::dye_palette::DyeColor::from_dye(item.item).is_some())
                 {
@@ -8540,6 +8542,11 @@ impl App {
             self.show_error("NÃO DEU PARA SALVAR","Não foi possível gravar os lobos. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
             return false;
         }
+        if !self.world.set_armadillo_records(&crate::armadillo::snapshot(&self.mobs))
+            ||self.inactive.iter_mut().any(|d|!d.world.set_armadillo_records(&crate::armadillo::snapshot(&d.mobs))){
+            self.show_error("NÃO DEU PARA SALVAR","Não foi possível gravar tatus. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
+            return false;
+        }
         let now = self.farm_clock;
         let archive = |world: &mut World, mobs: &[Mob]| {
             world.set_farm_records(&crate::farm_save::snapshot(mobs, now))
@@ -8897,6 +8904,7 @@ impl App {
                         let ok=crate::squid::restore(&mut state.mobs,&state.world.take_squid_records());
                         debug_assert!(ok);
                         let ok=crate::wolf::restore(&mut state.mobs,&state.world.take_wolf_records());debug_assert!(ok);
+                        let ok=crate::armadillo::restore(&mut state.mobs,&state.world.take_armadillo_records());debug_assert!(ok);
                         state.endgame = other.endgame;
                         state.structures = other.structures;
                         state.wither = other.wither;
@@ -8969,6 +8977,7 @@ impl App {
                 crate::farm_save::restore(&mut self.mobs, &self.world.farm_records(), 0);
                 let ok=crate::squid::restore(&mut self.mobs,&self.world.take_squid_records());debug_assert!(ok);
                 let ok=crate::wolf::restore(&mut self.mobs,&self.world.take_wolf_records());debug_assert!(ok);
+                let ok=crate::armadillo::restore(&mut self.mobs,&self.world.take_armadillo_records());debug_assert!(ok);
                 self.farm_active = self.mobs.iter().any(|m| m.breeding != crate::breeding::AnimalAge::Adult);
                 self.orbs = self.world.take_orb_records();
                 if let Some(player) = loaded.player {
@@ -9522,6 +9531,8 @@ impl App {
         if self.settings.difficulty.hostile_cap() == 0 {
             self.mobs.retain(|mob| mob.kind != MobKind::Creeper);
         }
+        crate::armadillo::update_threats(&mut self.mobs,&self.world,self.player.pos,
+            self.player.sprinting||self.horses.ridden().is_some()||self.boats.ridden().is_some()||self.carts.ridden().is_some(),dt);
         let held_food = if self.survival.is_dead() {
             None
         } else {
@@ -10594,7 +10605,7 @@ impl App {
                                         ToolKindHint::Shovel
                                     }
                                     crate::block::ToolKind::Hoe => ToolKindHint::Hoe,
-                                    crate::block::ToolKind::Igniter | crate::block::ToolKind::Shears => {
+                                    crate::block::ToolKind::Igniter | crate::block::ToolKind::Shears | crate::block::ToolKind::Brush => {
                                         ToolKindHint::Other
                                     }
                                 }),

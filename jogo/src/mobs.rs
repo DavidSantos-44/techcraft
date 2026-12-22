@@ -58,7 +58,7 @@ pub enum MobKind {
     Chicken,
     Squid,
     GlowSquid,
-    Wolf,
+    Wolf,Armadillo,
 }
 
 impl MobKind {
@@ -106,6 +106,10 @@ pub fn mob_def(kind: MobKind) -> MobDef {
             burns_in_day:false,xp:(1,3),drop:(if kind==MobKind::Squid{crate::item::ITEM_INK_SAC}else{crate::item::ITEM_GLOW_INK_SAC},1,3),
             extra_drop:None,
         },
+        MobKind::Armadillo=>MobDef{kind,name:"tatu",max_health:crate::armadillo::HEALTH,speed:1.6,
+            half_width:0.35,height:0.65,hostile:false,neutral:false,home:Dimension::Overworld,
+            damage:0.,attack_range:0.,attack_cooldown_secs:0.,aggro_range:0.,burns_in_day:false,
+            xp:(1,3),drop:(crate::item::ITEM_ARMADILLO_SCUTE,0,0),extra_drop:None},
         MobKind::Wolf=>MobDef{kind,name:"lobo",max_health:crate::wolf::WILD_HEALTH,speed:2.0,
             half_width:0.3,height:0.85,hostile:false,neutral:true,home:Dimension::Overworld,
             damage:0.,attack_range:0.,attack_cooldown_secs:0.,aggro_range:16.,burns_in_day:false,
@@ -494,6 +498,7 @@ pub struct Mob {
     pub eco_id: Option<u64>,
     sheared: bool,
     wolf_tamed:bool,wolf_sitting:bool,
+    armadillo_roll_left:f32,
     wool_color: crate::dye_palette::DyeColor,
     rng: u64,
 }
@@ -529,7 +534,7 @@ impl Mob {
             effects: EffectSet::new(),
             eco_id: None,
             sheared: false,
-            wolf_tamed:false,wolf_sitting:false,
+            wolf_tamed:false,wolf_sitting:false,armadillo_roll_left:0.,
             wool_color: crate::dye_palette::DyeColor::White,
             rng: seed | 1,
         }
@@ -602,6 +607,23 @@ impl Mob {
         }
     }
 
+    pub fn armadillo_rolled(&self)->bool{self.kind==MobKind::Armadillo&&self.armadillo_roll_left>0.}
+    pub(crate) fn armadillo_record(&self)->Option<crate::armadillo::ArmadilloRecord>{
+        (self.kind==MobKind::Armadillo&&self.health>0.).then_some(crate::armadillo::ArmadilloRecord{
+            id:self.id,rng:self.rng,pos:self.pos,yaw:self.yaw,health:self.health,roll_left:self.armadillo_roll_left})
+    }
+    pub(crate) fn from_armadillo_record(r:crate::armadillo::ArmadilloRecord)->Self{
+        let mut m=Self::new(MobKind::Armadillo,r.pos,r.rng);m.id=r.id;m.rng=r.rng;m.yaw=r.yaw;
+        m.health=r.health;m.armadillo_roll_left=r.roll_left;m
+    }
+    pub(crate) fn armadillo_threat_tick(&mut self,threat:bool,grounded:bool,dt:f32){
+        if self.kind!=MobKind::Armadillo{return;}
+        if !grounded{self.armadillo_roll_left=0.;}
+        else if threat{self.armadillo_roll_left=crate::armadillo::CLEAR_SECS;}
+        else if self.armadillo_roll_left<=dt+1e-5{self.armadillo_roll_left=0.;}
+        else{self.armadillo_roll_left-=dt;}
+        if self.armadillo_rolled(){self.state=MobState::Idle;self.vel.x=0.;self.vel.z=0.;}
+    }
     pub fn wolf_tamed(&self)->bool{self.kind==MobKind::Wolf&&self.wolf_tamed}
     pub fn wolf_sitting(&self)->bool{self.wolf_tamed()&&self.wolf_sitting}
     pub fn wolf_angered(&self)->bool{self.kind==MobKind::Wolf&&!self.wolf_tamed&&self.aggro_timer>0.}
@@ -1236,7 +1258,7 @@ pub fn update_mobs_weather_with_plate_probe(
 ) -> MobOutcome {
     let dt = dt.min(0.05);
     let held_food = held_food.filter(|&item| {
-        crate::breeding::is_livestock_food(item)
+        (crate::breeding::is_livestock_food(item)||item==crate::item::ITEM_SPIDER_EYE)
             && player_pos.x.is_finite() && player_pos.y.is_finite() && player_pos.z.is_finite()
             && world.is_resident(player_pos.block_pos())
     });
@@ -1333,7 +1355,7 @@ pub fn update_mobs_weather_with_plate_probe(
                 && mob.aggro_timer <= 0.0
                 && dist_player <= FOOD_FOLLOW_RANGE
                 && to_player.y.abs() <= FOOD_FOLLOW_MAX_DY
-                && crate::breeding::accepts_food(mob.kind, item)
+                && (crate::breeding::accepts_food(mob.kind,item)||mob.kind==MobKind::Armadillo&&item==crate::item::ITEM_SPIDER_EYE&&!mob.armadillo_rolled())
                 && world.is_resident(mob.pos.block_pos())
         });
         if (mob.state == MobState::FollowFood && !follow_food)
@@ -1348,10 +1370,10 @@ pub fn update_mobs_weather_with_plate_probe(
                 mob.vel.z = 0.0;
             }
         }
-        if (mob.farm_kept||mob.kind.is_squid()||mob.kind==MobKind::Wolf) && !world.is_resident(mob.pos.block_pos()) {
+        if (mob.farm_kept||mob.kind.is_squid()||matches!(mob.kind,MobKind::Wolf|MobKind::Armadillo)) && !world.is_resident(mob.pos.block_pos()) {
             return true; // o curral não some quando seu chunk sai do streaming
         }
-        if mob.kind.is_village_mob() || mob.farm_kept || mob.kind.is_squid() || mob.kind==MobKind::Wolf {
+        if mob.kind.is_village_mob() || mob.farm_kept || mob.kind.is_squid() || matches!(mob.kind,MobKind::Wolf|MobKind::Armadillo) {
             if dist_player > 80.0 {
                 return true; // longe: congela, mas não some
             }
@@ -1436,7 +1458,8 @@ pub fn update_mobs_weather_with_plate_probe(
         let mut strike: Option<(u64, Vec3)> = None;
         let mut graze_probe = false;
 
-        if mob.wolf_tamed() {
+        if mob.armadillo_rolled(){mob.state=MobState::Idle;mob.vel.x=0.;mob.vel.z=0.;}
+        else if mob.wolf_tamed() {
             if mob.wolf_sitting(){
                 mob.state=MobState::Idle;
                 if mob.hurt_timer<=0.{mob.vel.x=0.;mob.vel.z=0.;}
@@ -2293,7 +2316,7 @@ impl Spawner {
                         continue;
                     }
                 }
-                MobKind::PigZombie | MobKind::Villager | MobKind::Golem | MobKind::Blaze | MobKind::Ghast | MobKind::WitherSkeleton | MobKind::Squid | MobKind::GlowSquid | MobKind::Wolf => {
+                MobKind::PigZombie | MobKind::Villager | MobKind::Golem | MobKind::Blaze | MobKind::Ghast | MobKind::WitherSkeleton | MobKind::Squid | MobKind::GlowSquid | MobKind::Wolf | MobKind::Armadillo => {
                     // Não nasce pelo spawner comum (infernal/vila).
                     continue;
                 }

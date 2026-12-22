@@ -470,7 +470,10 @@ pub const TILE_HONEY_BOTTLE:u16=TILE_HONEYCOMB+1;
 pub const TILE_HONEYCOMB_BLOCK:u16=TILE_HONEY_BOTTLE+1;
 pub const TILE_BEE_SHEET:u16=TILE_HONEYCOMB_BLOCK+1;
 pub const TILE_WOLF_SHEET:u16=TILE_BEE_SHEET+4;
-pub const ATLAS_LAYERS:u32=TILE_WOLF_SHEET as u32+3;
+pub const TILE_ARMADILLO_SCUTE:u16=TILE_WOLF_SHEET+3;
+pub const TILE_BRUSH:u16=TILE_ARMADILLO_SCUTE+1;
+pub const TILE_ARMADILLO_SHEET:u16=TILE_BRUSH+1;
+pub const ATLAS_LAYERS:u32=TILE_ARMADILLO_SHEET as u32+1;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -4096,7 +4099,7 @@ pub fn generate_atlas() -> Vec<u8> {
     // nosso); o pacote externo sobrescreve em texpack::apply_to_atlas.
     for sheet in crate::mob_model::EntitySheet::ALL {
         if matches!(sheet, crate::mob_model::EntitySheet::Creeper | crate::mob_model::EntitySheet::EnderChest
-            | crate::mob_model::EntitySheet::Squid | crate::mob_model::EntitySheet::GlowSquid | crate::mob_model::EntitySheet::SignOak | crate::mob_model::EntitySheet::Bee | crate::mob_model::EntitySheet::BeeNectar | crate::mob_model::EntitySheet::BeeAngry | crate::mob_model::EntitySheet::BeeAngryNectar | crate::mob_model::EntitySheet::WolfWild | crate::mob_model::EntitySheet::WolfTame | crate::mob_model::EntitySheet::WolfAngry) {
+            | crate::mob_model::EntitySheet::Squid | crate::mob_model::EntitySheet::GlowSquid | crate::mob_model::EntitySheet::SignOak | crate::mob_model::EntitySheet::Bee | crate::mob_model::EntitySheet::BeeNectar | crate::mob_model::EntitySheet::BeeAngry | crate::mob_model::EntitySheet::BeeAngryNectar | crate::mob_model::EntitySheet::WolfWild | crate::mob_model::EntitySheet::WolfTame | crate::mob_model::EntitySheet::WolfAngry | crate::mob_model::EntitySheet::Armadillo) {
             continue; // camadas anexadas depois dos sprites legados
         }
         if sheet == crate::mob_model::EntitySheet::Skeleton {
@@ -4494,6 +4497,22 @@ pub fn generate_atlas() -> Vec<u8> {
     for sheet in [crate::mob_model::EntitySheet::WolfWild,crate::mob_model::EntitySheet::WolfTame,crate::mob_model::EntitySheet::WolfAngry]{
         out.extend_from_slice(&crate::mob_model::procedural_sheet(sheet));
     }
+    // Project-authored neutral fallback icons; local original art overrides these.
+    for brush in [false,true]{
+        for y in 0..TILE_SIZE as i32{for x in 0..TILE_SIZE as i32{
+            let (x,y)=(x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32);
+            let rgba=if brush {
+                let d=x+y-15;
+                if d.abs()<=1&&x<10{[139,86,47,255]}
+                else if (10..=14).contains(&x)&&(1..=7).contains(&y)&&d.abs()<=3{[194,157,120,255]}
+                else{[0,0,0,0]}
+            }else if (3..=12).contains(&x)&&(3..=12).contains(&y)&&(x-7).abs()+(y-7).abs()<9{
+                [142,95,72,255]
+            }else{[0,0,0,0]};
+            out.extend_from_slice(&rgba);
+        }}
+    }
+    out.extend_from_slice(&crate::mob_model::procedural_sheet(crate::mob_model::EntitySheet::Armadillo));
     debug_assert_eq!(out.len(), (ATLAS_LAYERS * TILE_SIZE * TILE_SIZE * 4) as usize);
     out
 }

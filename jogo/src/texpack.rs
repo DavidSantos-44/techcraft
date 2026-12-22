@@ -1618,6 +1618,7 @@ pub const TILE_SPECS: &[TileSpec] = &[
 // Materiais importados em resolução nativa, acessíveis tanto no
 // atlas quanto no resolvedor de modelos (uma tabela, não dois mapas).
 const EXTRA_EXACT_TILES: &[(u16, &str)] = &[
+    (tex::TILE_ARMADILLO_SCUTE,"item/armadillo_scute"),(tex::TILE_BRUSH,"item/brush"),
     (tex::TILE_POTATO_CROP_0, "block/potatoes_stage0"),
     (tex::TILE_POTATO_CROP_0 + 1, "block/potatoes_stage1"),
     (tex::TILE_POTATO_CROP_0 + 2, "block/potatoes_stage2"),
@@ -1799,6 +1800,7 @@ macro_rules! ibh {
 }
 
 pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
+    i!("escama de tatu","item/armadillo_scute"),i!("pincel","item/brush"),
     i!("corante branco", "item/white_dye"),
     i!("corante laranja", "item/orange_dye"),
     i!("corante magenta", "item/magenta_dye"),
@@ -2743,6 +2745,7 @@ fn sheet_specs() -> Vec<(crate::mob_model::EntitySheet, &'static str, &'static [
     use crate::mob_model::EntitySheet as S;
     vec![
         (S::Pig, "entity/pig/pig", &[]),
+        (S::Armadillo,"entity/armadillo",&[]),
         (S::WolfWild,"entity/wolf/wolf",&[]),
         (S::WolfTame,"entity/wolf/wolf_tame",&[]),
         (S::WolfAngry,"entity/wolf/wolf_angry",&[]),
@@ -2799,6 +2802,7 @@ fn load_sheets(
                 return Err(error);
             }
             match sheet {
+                crate::mob_model::EntitySheet::Armadillo=>source.read_image(&texture_rel("entity/armadillo/armadillo")),
                 crate::mob_model::EntitySheet::Cow => source.read_image(&texture_rel("entity/cow/temperate_cow")),
                 crate::mob_model::EntitySheet::Chicken => source.read_image(&texture_rel("entity/chicken/temperate_chicken")),
                 _ => Err(error),
@@ -3441,4 +3445,23 @@ fn wolf_local_pale_sheets_are_distinct(){
     }
     std::fs::remove_dir_all(tmp).unwrap();
     println!("WOLF_LOCAL_ART_OK sheets=3");
+}
+
+#[cfg(test)]
+#[test]
+fn armadillo_local_sheet_and_item_sprites(){
+    let tmp=std::env::temp_dir().join(format!("techcraft-tatu-art-{}",std::process::id()));
+    let path=tmp.join(texture_rel("entity/armadillo"));std::fs::create_dir_all(path.parent().unwrap()).unwrap();std::fs::write(path,[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,208,8,168,248,15,0,3,132,1,240,105,106,22,91,0,0,0,0,73,69,78,68,174,66,96,130u8]).unwrap();
+    let path=tmp.join(texture_rel("item/brush"));std::fs::create_dir_all(path.parent().unwrap()).unwrap();std::fs::write(path,[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,112,75,105,250,15,0,4,76,2,44,160,157,71,181,0,0,0,0,73,69,78,68,174,66,96,130u8]).unwrap();
+    let path=tmp.join(texture_rel("item/armadillo_scute"));std::fs::create_dir_all(path.parent().unwrap()).unwrap();std::fs::write(path,[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,168,8,208,248,15,0,4,36,1,240,183,238,60,203,0,0,0,0,73,69,78,68,174,66,96,130u8]).unwrap();
+    let pack=load_from_path(&tmp).unwrap();
+    assert_eq!(pack.sheet(crate::mob_model::EntitySheet::Armadillo).unwrap().pixel(0,0),[40,80,120,255]);
+    assert_eq!(pack.tile(tex::TILE_BRUSH).unwrap().pixel(0,0),[70,100,130,255]);
+    assert_eq!(pack.tile(tex::TILE_ARMADILLO_SCUTE).unwrap().pixel(0,0),[120,80,40,255]);
+    let mut atlas=tex::generate_atlas();apply_pack_to_atlas(&pack,&mut atlas);
+    let n=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;
+    for (tile,rgba) in [(tex::TILE_ARMADILLO_SHEET,[40,80,120,255]),(tex::TILE_BRUSH,[70,100,130,255]),(tex::TILE_ARMADILLO_SCUTE,[120,80,40,255])]{
+        let off=tile as usize*n;assert_eq!(&atlas[off..off+4],&rgba);
+    }
+    std::fs::remove_dir_all(tmp).unwrap();println!("ARMADILLO_LOCAL_ART_OK sheet=1 sprites=2");
 }
