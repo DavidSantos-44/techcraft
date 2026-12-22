@@ -1,4 +1,4 @@
-param([switch]$CheckOnly, [switch]$PrepararSemAbrir)
+param([switch]$CheckOnly, [switch]$PrepararSemAbrir, [switch]$MundoNovo)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
@@ -171,6 +171,54 @@ try {
     $java = if ($env:TECHCRAFT_JAVA_REF) { Compatible $env:TECHCRAFT_JAVA_REF } else { Resolve-Java }
     if (-not $java -and $env:TECHCRAFT_JAVA_REF -and -not $CheckOnly) { $java = Resolve-Java }
     if (-not $java) { throw 'Nenhum JAR local de Minecraft Java foi encontrado.' }
+    if ($MundoNovo) {
+        # A mesma cópia do jogo, mas outro diretório. Nenhuma bancada
+        # ou atalho F7, e nenhum arquivo dentro dos mundos pessoais.
+        $normal = Join-Path $PSScriptRoot 'mundo-livre'
+        $normalWorlds = Join-Path $normal 'mundos'
+        $normalUpdater = Join-Path $normal 'atualizador.txt'
+        foreach ($directory in @($normal,$normalWorlds)) {
+            $existing = Get-Item -LiteralPath $directory -Force -ErrorAction SilentlyContinue
+            if ($existing -and (-not $existing.PSIsContainer -or ($existing.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+                throw 'O modo mundo novo precisa de pastas reais dentro da previa.'
+            }
+        }
+        $existing = Get-Item -LiteralPath $normalUpdater -Force -ErrorAction SilentlyContinue
+        if ($existing -and ($existing.PSIsContainer -or ($existing.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            (Get-Content -LiteralPath $normalUpdater -Raw).Trim() -cne 'off')) {
+            throw 'Atualizador do mundo livre precisa estar desligado.'
+        }
+        if (Test-Path -LiteralPath $normalWorlds -PathType Container) {
+            foreach ($world in (Get-ChildItem -LiteralPath $normalWorlds -Force)) {
+                if ($world.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Mundo livre nao aceita atalhos.' }
+                if ($world.PSIsContainer) {
+                    foreach ($file in (Get-ChildItem -LiteralPath $world.FullName -Force)) {
+                        if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Save do mundo livre nao aceita atalhos.' }
+                    }
+                }
+            }
+        }
+        if ($CheckOnly) { Write-Output 'GENERAL_NEW_WORLD_PREFLIGHT_OK'; exit 0 }
+        if (-not (Test-Path -LiteralPath $normalWorlds -PathType Container)) {
+            New-Item -ItemType Directory -Path $normalWorlds -Force | Out-Null
+        }
+        if (-not (Test-Path -LiteralPath $normalUpdater -PathType Leaf)) {
+            'off' | Set-Content -Encoding ascii -LiteralPath $normalUpdater
+        }
+        Get-ChildItem Env: | Where-Object { $_.Name -like 'TECHCRAFT_QA_*' } |
+            ForEach-Object { Remove-Item -LiteralPath ("Env:" + $_.Name) }
+        $env:TEXTURAS_MINECRAFT = $null
+        $env:TECHCRAFT_JAVA_REF = $java
+        $env:TECHCRAFT_END_NAVIO_NOVOS_MUNDOS = '1'
+        $env:TECHCRAFT_UPDATE_URL = 'off'
+        if ($PrepararSemAbrir) {
+            if (@(Get-ChildItem Env: | Where-Object { $_.Name -like 'TECHCRAFT_QA_*' }).Count -ne 0) { throw 'Bancada vazou no mundo novo.' }
+            Write-Output 'GENERAL_NEW_WORLD_MODE_OK qa=0 native=1 updater=off'
+            exit 0
+        }
+        $game = Start-Process -FilePath $exe -WorkingDirectory $normal -Wait -PassThru
+        exit $game.ExitCode
+    }
     & $phantom '--check-natural' $java $qa
     if ($LASTEXITCODE -ne 0) { throw 'A bancada do phantom nao reconheceu a textura da sua instalacao Java.' }
     if ($CheckOnly) { Write-Output 'GENERAL_PREFLIGHT_OK'; exit 0 }

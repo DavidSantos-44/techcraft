@@ -9,7 +9,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $geral11 = $IncluirEstacoes -and $IncluirCaverna -and $IncluirGato -and $IncluirDuasNascentes -and $IncluirTravessia -and $env:GITHUB_REF_NAME -ceq 'dot/previa-geral-11'
-$candidataLivro = $env:GITHUB_REF_NAME -ceq 'dot/qa-geral-livro-bigorna'
+$candidataMundoNovo = $env:GITHUB_REF_NAME -ceq 'dot/qa-geral-mundo-novo'
+$candidataLivro = $env:GITHUB_REF_NAME -ceq 'dot/qa-geral-livro-bigorna' -or $candidataMundoNovo
 if ((git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA) { throw 'Fonte diferente do CI.' }
 $build = 'jogo/target/release'
 New-Item -ItemType Directory -Path $OutputRoot | Out-Null
@@ -133,6 +134,37 @@ if ($LASTEXITCODE -ne 0 -or -not ($again -cmatch '^END_GENERAL_READY seed=') -or
     (Get-FileHash -LiteralPath $path).Hash -cne $hash) {
     throw 'O lancador mexeu no save anterior do navio.'
 }
+if ($candidataMundoNovo) {
+    $normal = Join-Path $copy 'mundo-livre'
+    $env:TECHCRAFT_QA_END_NATIVO_ROOT = 'controle-herdado'
+    $env:TECHCRAFT_QA_PHANTOM_ROOT = 'controle-herdado'
+    $normalCheck = @(powershell.exe -NoProfile -ExecutionPolicy Bypass -File $launcher -MundoNovo -CheckOnly)
+    if ($LASTEXITCODE -ne 0 -or $normalCheck -cnotcontains 'GENERAL_NEW_WORLD_PREFLIGHT_OK' -or (Test-Path -LiteralPath $normal)) {
+        throw 'Preflight do mundo livre criou dados ou falhou.'
+    }
+    $normalPrep = @(powershell.exe -NoProfile -ExecutionPolicy Bypass -File $launcher -MundoNovo -PrepararSemAbrir)
+    if ($LASTEXITCODE -ne 0 -or $normalPrep -cnotcontains 'GENERAL_NEW_WORLD_MODE_OK qa=0 native=1 updater=off') {
+        throw 'Modo livre nao isolou o ambiente.'
+    }
+    $env:TECHCRAFT_QA_END_NATIVO_ROOT = $null
+    $env:TECHCRAFT_QA_PHANTOM_ROOT = $null
+    $sentinel = Join-Path $normal 'mundos/controle.txt'
+    'preservado' | Set-Content -Encoding ascii -LiteralPath $sentinel
+    $sentinelHash = (Get-FileHash -LiteralPath $sentinel).Hash
+    $againNormal = @(powershell.exe -NoProfile -ExecutionPolicy Bypass -File $launcher -MundoNovo -PrepararSemAbrir)
+    if ($LASTEXITCODE -ne 0 -or $againNormal -cnotcontains 'GENERAL_NEW_WORLD_MODE_OK qa=0 native=1 updater=off' -or
+        (Get-FileHash -LiteralPath $sentinel).Hash -cne $sentinelHash -or (Get-FileHash -LiteralPath $path).Hash -cne $hash) {
+        throw 'Modo livre alterou dados existentes.'
+    }
+    $normalUpdater = Join-Path $normal 'atualizador.txt'
+    'on' | Set-Content -Encoding ascii -LiteralPath $normalUpdater
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $launcher -MundoNovo -PrepararSemAbrir
+    if ($LASTEXITCODE -eq 0 -or (Get-Content -LiteralPath $normalUpdater -Raw).Trim() -cne 'on') {
+        throw 'Modo livre aceitou ou sobrescreveu atualizador ativo.'
+    }
+    'off' | Set-Content -Encoding ascii -LiteralPath $normalUpdater
+    Write-Output 'GENERAL_NEW_WORLD_ISOLATION_OK launches=2 qa_save_unchanged=1 existing_save_unchanged=1 updater_rejected=1'
+}
 @("TECHCRAFT_TEST_GENERAL_ROOT=$(Join-Path $copy 'qa-end-nativo')",
   "TECHCRAFT_TEST_GENERAL_JAVA=$EndFixture",
   "TECHCRAFT_TEST_SPRING_ROOT=$(Join-Path $copy 'qa-end-nativo')") | Out-File -LiteralPath $env:GITHUB_ENV -Append
@@ -225,7 +257,7 @@ $geral9 = $IncluirCaverna -and $IncluirGato -and $IncluirDuasNascentes -and $Inc
 $geral10 = $IncluirEstacoes -and $IncluirCaverna -and $IncluirGato -and $IncluirDuasNascentes -and $IncluirTravessia -and $env:GITHUB_REF_NAME -ceq 'dot/previa-geral-10'
 $candidataNavio = $IncluirEstacoes -and $IncluirCaverna -and $IncluirGato -and $IncluirDuasNascentes -and $IncluirTravessia -and $env:GITHUB_REF_NAME -ceq 'dot/qa-geral-navio-opcional'
 if ($IncluirEstacoes -and -not ($geral10 -or $candidataNavio -or $candidataLivro -or $geral11)) { throw 'A sala de estações exige o pacote geral completo.' }
-$title = if ($geral11) { 'PREVIA GERAL 11 TECHCRAFT - MESA E BIGORNA' } elseif ($candidataLivro) { 'CANDIDATA TECHCRAFT - MESA E BIGORNA' } elseif ($geral10) { 'PREVIA GERAL 10 TECHCRAFT - RECIPIENTES E BIGORNA' } elseif ($candidataNavio) { 'CANDIDATA TECHCRAFT - NAVIO OPCIONAL' } elseif ($geral9) { 'PREVIA GERAL 9 TECHCRAFT - CAVERNA PROFUNDA E SOBREVIVENCIA' } elseif ($geral8) { 'PREVIA GERAL 8 TECHCRAFT - NASCENTES, END E GATO' } elseif ($IncluirGato) { 'CANDIDATA TECHCRAFT - NASCENTES, END E GATO' } elseif ($IncluirTravessia) { 'CANDIDATA TECHCRAFT - END E TERRENO' } else { 'PREVIA GERAL 7 TECHCRAFT - NASCENTE SUBTERRANEA' }
+$title = if ($candidataMundoNovo) { 'CANDIDATA TECHCRAFT - MUNDO NOVO E DESEMPENHO' } elseif ($geral11) { 'PREVIA GERAL 11 TECHCRAFT - MESA E BIGORNA' } elseif ($candidataLivro) { 'CANDIDATA TECHCRAFT - MESA E BIGORNA' } elseif ($geral10) { 'PREVIA GERAL 10 TECHCRAFT - RECIPIENTES E BIGORNA' } elseif ($candidataNavio) { 'CANDIDATA TECHCRAFT - NAVIO OPCIONAL' } elseif ($geral9) { 'PREVIA GERAL 9 TECHCRAFT - CAVERNA PROFUNDA E SOBREVIVENCIA' } elseif ($geral8) { 'PREVIA GERAL 8 TECHCRAFT - NASCENTES, END E GATO' } elseif ($IncluirGato) { 'CANDIDATA TECHCRAFT - NASCENTES, END E GATO' } elseif ($IncluirTravessia) { 'CANDIDATA TECHCRAFT - END E TERRENO' } else { 'PREVIA GERAL 7 TECHCRAFT - NASCENTE SUBTERRANEA' }
 $guide = @($title,
   'Extraia o ZIP em pasta nova e abra somente Jogar-Geral.cmd.',
   'Para trocar de teste: Esc > Salvar e sair para o menu > Jogar. Nao feche o jogo.',
@@ -292,9 +324,13 @@ if ($candidataLivro -or $geral11) {
         'Sem alterar mundos pessoais. Atualizador desligado. Recursos do Java lidos da instalacao local.'
     )
 }
+if ($candidataMundoNovo) {
+    $guide += 'No mesmo Jogar-Geral.cmd, T abre os testes e N abre um mundo novo isolado, sem atalho de QA.'
+    $guide += 'No modo N, crie mundo novo com a instalacao local do Java; o candidato tenta gerar navio e cidade do End. Mundos anteriores nao sao modificados.'
+}
 $guide | Set-Content -Encoding utf8 -LiteralPath (Join-Path $OutputRoot 'LEIA-TESTE.txt')
 $binaryHash = (Get-FileHash -LiteralPath (Join-Path $OutputRoot 'TechCraft-Visual-B.exe')).Hash
-$packageKind = if ($geral11) { 'previa-geral-11' } elseif ($candidataLivro) { 'candidata-livro-bigorna' } elseif ($geral10) { 'previa-geral-10' } elseif ($candidataNavio) { 'candidata-navio-opcional' } elseif ($geral9) { 'previa-geral-9' } elseif ($IncluirCaverna) { 'candidata-sobrevivencia-caverna' } elseif ($geral8) { 'previa-geral-8' } elseif ($IncluirGato) { 'candidata-nascentes-end-gato' } elseif ($IncluirTravessia) { 'candidata-end-terreno' } else { 'previa-geral-7-nascente' }
+$packageKind = if ($candidataMundoNovo) { 'candidata-mundo-novo' } elseif ($geral11) { 'previa-geral-11' } elseif ($candidataLivro) { 'candidata-livro-bigorna' } elseif ($geral10) { 'previa-geral-10' } elseif ($candidataNavio) { 'candidata-navio-opcional' } elseif ($geral9) { 'previa-geral-9' } elseif ($IncluirCaverna) { 'candidata-sobrevivencia-caverna' } elseif ($geral8) { 'previa-geral-8' } elseif ($IncluirGato) { 'candidata-nascentes-end-gato' } elseif ($IncluirTravessia) { 'candidata-end-terreno' } else { 'previa-geral-7-nascente' }
 @{tipo=$packageKind;fonte=$env:GITHUB_SHA;sha256=$binaryHash} |
     ConvertTo-Json | Set-Content -Encoding utf8 -LiteralPath (Join-Path $OutputRoot 'previa-manifesto.json')
 $expected = @('Jogar-Geral.cmd','Jogar-Geral.ps1','TechCraft-Visual-B.exe','Preparar-Navio.exe',
