@@ -115,6 +115,7 @@ pub fn try_sleep(day: &mut DayCycle, hostile_near: bool) -> SleepResult {
     if hostile_near {
         return SleepResult::MonstersNearby;
     }
+    day.day_index=day.day_index.saturating_add(1);
     day.time_of_day = WAKE_TIME;
     SleepResult::Slept
 }

@@ -194,4 +194,57 @@ fn lulas_moldura_luminosa_e_seis_rodapes_juntos() {
     w.set_farm_records(&[]).unwrap();
     assert_eq!(game_to_bytes(&w,Some(&player),&Default::default()),original);
     println!("GENERAL_TEN_FOOTERS_OK sheep=58 ages=57 bees=56 signs=55 glow=54 squid=53 phase=52 frame=51 absorption=50 food=49 reopens=7 corrupt=2 legacy=1");
+    use jogo_voxel::{village::{VillageState,VillagerData,Profession,execute_trade},
+        village_restock::{DayStamp,DailyRestock,tick_daily},save::{SaveExtras,VillageSave,game_to_bytes_extras},
+        item::{Inventory,ITEM_WHEAT},block::{AIR,COMPOSTER}};
+    w.set_farm_records(&colored).unwrap();
+    let work=IVec3::new(4,160,4);let vpos=Vec3::new(4.5,160.,6.5);
+    for x in 3..=5{for z in 3..=7{for y in 159..=162{
+        w.set_block_quiet(IVec3::new(x,y,z),if y==159{STONE}else{AIR});
+    }}}
+    w.set_block_quiet(work,COMPOSTER);
+    let mut d=VillagerData::new(Some(Profession::Farmer),work,work,work,work);
+    let mut mob=Mob::new(MobKind::Villager,vpos,701);
+    let trade=|d:&mut VillagerData|{
+        let mut inv=Inventory::new();inv.add(ItemStack::new(&items,ITEM_WHEAT,64),&items);
+        execute_trade(d,0,&mut inv,&items).unwrap();
+    };
+    let day=DayStamp::new(7,0.31).unwrap();w.restock_clock=Some(day);
+    trade(&mut d);assert!(tick_daily(&w,&mut d,vpos,161.,true,day));
+    trade(&mut d);assert!(tick_daily(&w,&mut d,vpos,161.,true,day));
+    trade(&mut d);assert!(!tick_daily(&w,&mut d,vpos,1000.,true,day));
+    let serialize=|w:&World,mob:Mob|{
+        let mobs=[mob];let state=VillageState::default();
+        game_to_bytes_extras(w,Some(&player),&SaveExtras{
+            furnaces:&Default::default(),chests:&Default::default(),button_timers:&Default::default(),
+            enchanting:&Default::default(),anvils:&Default::default(),brewing:None,tech:None,
+            village:Some(VillageSave{state:&state,mobs:&mobs}),endgame:None,structures:None,wither:None,beacons:None})
+    };
+    for (day,count) in [(7,2),(8,1)]{
+        mob.villager=Some(d);
+        let bytes=serialize(&w,mob.clone());assert_eq!(save_version_of(&bytes),Some(62));
+        let mut tail=bytes.len()-4;
+        for (magic,inner,variable) in [(b"VRC2",58,true),(b"SCF3",57,false),(b"BGR2",56,true),(b"BEE2",55,true),
+            (b"SGN1",54,true),(b"GFI1",53,true),(b"SQI1",52,true),(b"EPH1",51,false),(b"IFM2",50,false),(b"ABS1",49,false)]{
+            assert_eq!(&bytes[tail-4..tail],magic);
+            assert_eq!(u32::from_le_bytes(bytes[tail-8..tail-4].try_into().unwrap()),inner);
+            tail-=if variable{12+u32::from_le_bytes(bytes[tail-12..tail-8].try_into().unwrap())as usize}
+                else if matches!(magic,b"SCF3"|b"IFM2"){8}else{12};
+        }
+        assert_eq!(&bytes[tail-4..tail],b"FEX1");
+        let loaded=game_from_bytes(&bytes).unwrap();assert_eq!(loaded.versao,62);
+        assert_eq!(loaded.world.farm_records(),colored);assert_eq!(loaded.world.bees,colony);
+        assert_eq!(loaded.world.sign_texts()[&sign_at].sides,[front.clone(),back.clone()]);
+        assert_eq!(loaded.world.item_frames(),&expected);assert_eq!(loaded.world.squid_records(),&rows);
+        assert_eq!(loaded.player.unwrap().survival,player.survival);
+        w=loaded.world;d=loaded.village_mobs[0].villager.unwrap();
+        assert_eq!(d.daily_restock,Some(DailyRestock{day,count}));
+        assert_eq!(d.xp,6);
+        if day==7{
+            assert!(!tick_daily(&w,&mut d,vpos,1000.,true,w.restock_clock.unwrap()));
+            let morning=DayStamp::new(8,0.1).unwrap();w.restock_clock=Some(morning);
+            assert!(tick_daily(&w,&mut d,vpos,1.,true,morning));
+        }
+    }
+    println!("GENERAL_ELEVEN_FOOTERS_OK restock=62 sheep=58 ages=57 bees=56 signs=55 glow=54 squid=53 phase=52 frame=51 absorption=50 food=49 days=2 reopens=2 cap=2");
 }

@@ -6662,6 +6662,8 @@ pub struct TradeLayout {
     pub rows: [Rect; 10],
     pub cost: [Rect; 10],
     pub result: [Rect; 10],
+    pub input: [Rect;2],
+    pub output: Rect,
     pub inventory: [Rect; 36],
     pub panel: Rect,
 }
@@ -6669,56 +6671,42 @@ pub struct TradeLayout {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TradeHit {
     Offer(usize),
+    Input(usize),
+    Output,
     Inventory(usize),
 }
 
-/// Layout do comércio: título, 10 ofertas (2 por nível) e o inventário
-/// do jogador embaixo, igual às outras telas. Compacto para caber tudo
-/// sem rolagem (orçamento de tela e de clique).
+/// Duas colunas: lista de ofertas e estação de troca acima da mochila.
+/// Escala única para telas estreitas, sem sobrepor clique/ícone.
 pub fn trade_layout(aspect: f32) -> TradeLayout {
     let aspect = aspect.max(0.1);
-    let slot_h = 0.095;
-    let slot_w = slot_h / aspect;
-    let gap_x = 0.008 / aspect;
-    let gap_y = 0.007;
-    let grid_w = 9.0 * slot_w + 8.0 * gap_x;
-    let x_start = -grid_w / 2.0;
-
-    let title_h = 0.140;
-    let row_h = 0.078;
-    let rows_h = 10.0 * row_h + 9.0 * 0.004;
-    let inv_h = 4.0 * slot_h + 4.0 * gap_y;
-    let total_h = title_h + rows_h + 0.035 + inv_h;
-    let top = total_h / 2.0;
-
+    let scale=(aspect*1.90/1.97).min(1.0);
+    let sx=scale/aspect;
+    let sy=scale;
+    let xy=|(x0,y0,x1,y1):Rect|(x0*sx,y0*sy,x1*sx,y1*sy);
     let mut rows = [(0.0, 0.0, 0.0, 0.0); 10];
-    let mut cost = [(0.0, 0.0, 0.0, 0.0); 10];
-    let mut result = [(0.0, 0.0, 0.0, 0.0); 10];
-    let rows_top = top - title_h;
-    let mini_h = row_h * 0.82;
-    let mini_w = mini_h / aspect;
+    let mut cost = rows;
+    let mut result = rows;
     for i in 0..10 {
-        let y1 = rows_top - i as f32 * (row_h + 0.004);
-        rows[i] = (x_start, y1 - row_h, x_start + grid_w, y1);
-        let cy = y1 - row_h / 2.0;
-        cost[i] = (
-            x_start + 0.012 / aspect,
-            cy - mini_h / 2.0,
-            x_start + 0.012 / aspect + mini_w,
-            cy + mini_h / 2.0,
-        );
-        result[i] = (
-            x_start + grid_w - 0.012 / aspect - mini_w,
-            cy - mini_h / 2.0,
-            x_start + grid_w - 0.012 / aspect,
-            cy + mini_h / 2.0,
-        );
+        let y=0.36-i as f32*0.081;
+        rows[i]=xy((-0.95,y-0.076,-0.03,y));
+        cost[i]=xy((-0.936,y-0.069,-0.874,y-0.007));
+        result[i]=xy((-0.104,y-0.069,-0.042,y-0.007));
     }
-    let inv_top = rows_top - rows_h - 0.035;
-    let inventory = inventory_grid(x_start, inv_top, slot_w, slot_h, gap_x, gap_y);
-    let pad_x = 0.03 / aspect;
-    let panel = (x_start - pad_x, -top - 0.075, x_start + grid_w + pad_x, top + 0.025);
-    TradeLayout { rows, cost, result, inventory, panel }
+    let inventory=inventory_grid(0.018*sx,-0.065*sy,0.095*sx,0.095*sy,0.008*sx,0.007*sy);
+    TradeLayout {
+        rows,cost,result,inventory,
+        input:[xy((0.125,0.098,0.235,0.208)),xy((0.255,0.098,0.365,0.208))],
+        output:xy((0.625,0.098,0.735,0.208)),
+        panel:xy((-0.985,-0.62,0.985,0.58)),
+    }
+}
+
+#[derive(Clone,Copy,Debug,Default)]
+pub struct TradeSlotsView {
+    pub selected: Option<usize>,
+    pub input:[SlotView;2],
+    pub output:SlotView,
 }
 
 pub fn trade_hit_test(layout: &TradeLayout, mouse_ndc: (f32, f32)) -> Option<TradeHit> {
@@ -6727,6 +6715,10 @@ pub fn trade_hit_test(layout: &TradeLayout, mouse_ndc: (f32, f32)) -> Option<Tra
             return Some(TradeHit::Offer(i));
         }
     }
+    for (i,rect) in layout.input.iter().enumerate() {
+        if inside_rect(rect,mouse_ndc){return Some(TradeHit::Input(i));}
+    }
+    if inside_rect(&layout.output,mouse_ndc){return Some(TradeHit::Output);}
     for (i, rect) in layout.inventory.iter().enumerate() {
         if inside_rect(rect, mouse_ndc) {
             return Some(TradeHit::Inventory(i));
@@ -6765,6 +6757,15 @@ pub fn build_trade_ui_with_pack(
     mouse_ndc: (f32, f32),
     pack: Option<&crate::texpack::TexturePack>,
 ) -> Vec<HudVertex> {
+    build_merchant_ui_with_pack(aspect,layout,title,subtitle,offers,inventory,cursor,mouse_ndc,pack,TradeSlotsView::default())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_merchant_ui_with_pack(
+    aspect:f32,layout:&TradeLayout,title:&str,subtitle:&str,
+    offers:&[TradeOfferView],inventory:&[SlotView;36],cursor:Option<SlotView>,
+    mouse_ndc:(f32,f32),pack:Option<&crate::texpack::TexturePack>,trade:TradeSlotsView,
+)->Vec<HudVertex>{
     let aspect = aspect.max(0.1);
     let slot = |v: &mut Vec<HudVertex>, rect: Rect, view: SlotView, ready: bool| {
         let frame = if ready { SlotFrame::Highlight }
@@ -6790,7 +6791,9 @@ pub fn build_trade_ui_with_pack(
         // Linha com o acabamento dos botões do menu: contorno,
         // moldura por estado (dourada quando dá para trocar,
         // apagada quando trancada/esgotada) e bevel de luz.
-        let (bg, frame) = if offer.locked || sold_out {
+        let (bg, frame) = if trade.selected==Some(i) {
+            ([0.18,0.26,0.35,0.97],[1.0,0.84,0.42,1.0])
+        } else if offer.locked || sold_out {
             ([0.10, 0.11, 0.13, 0.95], [0.30, 0.33, 0.37, 0.90])
         } else if offer.affordable {
             ([0.13, 0.36, 0.20, 0.97], [1.0, 0.78, 0.25, 1.0])
@@ -6835,16 +6838,21 @@ pub fn build_trade_ui_with_pack(
     for (i, rect) in layout.inventory.iter().enumerate() {
         slot(&mut v, *rect, inventory[i], false);
     }
-    push_text_fitted(
-        &mut v,
-        "Clique na oferta para trocar - esmeralda é a moeda",
-        x,
-        p.1 + 0.055,
-        0.0075,
-        p.2 - x - 0.02 / aspect,
-        aspect,
-        [0.68, 0.82, 0.68, 1.0],
-    );
+    let scale=(aspect*1.90/1.97).min(1.0);
+    for (i,rect) in layout.input.iter().enumerate(){
+        slot(&mut v,*rect,trade.input[i],false);
+    }
+    slot(&mut v,layout.output,trade.output,trade.output.color.is_some());
+    let center_y=(layout.output.1+layout.output.3)*0.5;
+    let x1=layout.input[1].2+0.075*scale/aspect;
+    let x2=layout.output.0-0.075*scale/aspect;
+    push_quad(&mut v,x1,center_y-0.008*scale,x2,center_y+0.008*scale,[0.85,0.85,0.85,1.]);
+    push_quad(&mut v,x2-0.010*scale/aspect,center_y-0.032*scale,x2,center_y+0.032*scale,[0.85,0.85,0.85,1.]);
+    let x=layout.inventory[9].0;
+    push_text_fitted(&mut v,"Escolha a oferta / retire a saída",x,0.295*scale,0.009*scale,
+        p.2-x-0.02*scale/aspect,aspect,[0.90,0.92,0.90,1.0]);
+    push_text_fitted(&mut v,"Shift: lotes / Esc: devolver itens",x,-0.54*scale,0.0075*scale,
+        p.2-x-0.02*scale/aspect,aspect,[0.68,0.82,0.68,1.0]);
     push_cursor_with_icon(&mut v, cursor, mouse_ndc, aspect,
         |v, rect, view| push_menu_item_visual(v, rect, view, pack));
     v

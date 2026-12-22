@@ -78,6 +78,8 @@ pub struct World {
     /// Qual dimensão este mundo é (principal ou infernal).
     pub dimension: Dimension,
     pub registry: BlockRegistry,
+    /// Ativado só pela bancada que grava VRC2; mundo legado fica None.
+    pub restock_clock: Option<crate::village_restock::DayStamp>,
     chunks: HashMap<ChunkPos, Chunk>,
     // Estado visual derivado do combustível, não vai para o save.
     lit_furnace_cells: HashMap<ChunkPos, Vec<[i32; 3]>>,
@@ -120,6 +122,7 @@ impl World {
             seed: dimension.seed_for(base_seed),
             dimension,
             registry: BlockRegistry::new(),
+            restock_clock: None,
             chunks: HashMap::new(),
             lit_furnace_cells: HashMap::new(),
             end_city_plan: None,
