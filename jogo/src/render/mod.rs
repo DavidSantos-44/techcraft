@@ -89,9 +89,11 @@ use crate::endgame::{
     build_exit_portal, chorus_teleport_target, crystal_explosion_damage, crystal_index_at,
     crystal_positions, eye_throw_velocity, infernal_fortress_center, insert_eye, locator_hint,
     activate_outer_island_chests_with_chest_events, nearest_stronghold, player_in_final_portal, ray_hit_aabb,
-    step_projectile, update_dragon,
+    update_dragon,
     EndgameState, Projectile, ProjectileEvent, ProjectileKind, FINAL_ARRIVAL,
 };
+#[cfg(not(feature="experimental-jukebox-loot"))]
+use crate::endgame::step_projectile;
 use crate::mobs::{
     aggro_endermen_by_look, apply_mob_hits, nearest_mob_hit, update_mobs_weather_with_plate_probe, Mob, MobKind,
     Spawner,
@@ -187,6 +189,8 @@ mod ender_chest_ui;
 mod boats_ui;
 mod minecarts_ui;
 mod horses_ui;
+#[cfg(all(test,feature="experimental-jukebox-loot"))]
+mod jukebox_causal_app_tests;
 mod pigs_ui;
 mod wolf_ui;
 mod horse_equipment_ui;
@@ -3299,7 +3303,11 @@ impl App {
         // environmental attribution and cannot grant player-only XP.
         self.mob_loot_with_xp(kind,pos,mob,killed_by_player,true);
     }
-    fn mob_loot_with_xp(&mut self,kind:MobKind,pos:Vec3,mut mob:Option<Mob>,killed_by_player:bool,grant_xp:bool){
+    fn mob_loot_with_xp(&mut self,kind:MobKind,pos:Vec3,mob:Option<Mob>,killed_by_player:bool,grant_xp:bool){
+        self.mob_loot_with_context(kind,pos,mob,killed_by_player,grant_xp,None,crate::vanilla_data::global());
+    }
+    fn mob_loot_with_context(&mut self,kind:MobKind,pos:Vec3,mut mob:Option<Mob>,killed_by_player:bool,grant_xp:bool,
+        _cause:Option<crate::vanilla_loot::LootDamageCause>,data:Option<&crate::vanilla_data::VanillaData>){
         // Projeção do ecossistema que morreu: o registro regional
         // perde o indivíduo no ledger (jogador ou ambiente).
         if let Some(eco_id) = mob.as_ref().and_then(|m| m.eco_id) {
@@ -3315,21 +3323,40 @@ impl App {
             }
             self.eco_projecao.esquecer(eco_id);
         }
-        let data = crate::vanilla_data::global();
+        let roll=|m:&mut Mob|{
+            #[cfg(feature="experimental-jukebox-loot")]
+            if let Some(cause)=_cause{return m.death_loot_with_cause(data,&self.items,killed_by_player,cause);}
+            m.death_loot_with(data,&self.items,killed_by_player)
+        };
         let (stacks, xp) = match mob.as_mut() {
-            Some(m) => m.death_loot_with(data, &self.items, killed_by_player),
+            Some(m) => roll(m),
             None => {
                 // Morte sem o mob na mão (queimado no sol): sorteia
                 // igual, pegando fogo para o `furnace_smelt`.
                 let mut ghost = Mob::new(kind, pos, (pos.x as i64 as u64) ^ 0xD1E5);
                 ghost.burn_timer = 0.5;
-                ghost.death_loot_with(data, &self.items, killed_by_player)
+                roll(&mut ghost)
             }
         };
         for stack in stacks {
             self.drops.push(DroppedItem::new(stack, pos + Vec3::new(0.0, 0.5, 0.0), Vec3::new(0.0, 2.0, 0.0)));
         }
         if grant_xp{self.orbs.extend(split_xp_orbs(xp,pos+Vec3::new(0.,0.5,0.)));}
+    }
+
+    #[cfg(feature="experimental-jukebox-loot")]
+    fn hit_causal_arrow_mob(&mut self,index:usize,damage:f32,projectile:&Projectile,data:Option<&crate::vanilla_data::VanillaData>){
+        let Some(mob)=self.mobs.get_mut(index)else{return;};
+        let died=mob.hurt(damage,projectile.vel);
+        let (kind,pos)=(mob.kind,mob.pos);
+        let (listener,right)=(self.player.eye(),self.right_vec());
+        self.audio.play_at(Self::mob_voice(kind),listener,right,pos);
+        self.particles.burst_hit(projectile.pos,crate::texture::TILE_WOOL);
+        if died{
+            let mob=self.mobs.remove(index);
+            let (cause,credit)=crate::vanilla_loot::arrow_loot_cause(projectile.origin);
+            self.mob_loot_with_context(kind,pos,Some(mob),credit,credit,Some(cause),data);
+        }
     }
 
     /// Distância do raio do olhar até o chefe, se ele estiver na mira
@@ -9489,6 +9516,13 @@ impl App {
     }
 
     fn tick_projectiles(&mut self,dt:f32,targetable:bool){
+        #[cfg(feature="experimental-jukebox-loot")]
+        let data=if self.endgame.projectiles.is_empty(){None}else{crate::vanilla_data::global()};
+        #[cfg(not(feature="experimental-jukebox-loot"))]
+        let data=None;
+        self.tick_projectiles_with_loot(dt,targetable,data);
+    }
+    fn tick_projectiles_with_loot(&mut self,dt:f32,targetable:bool,_loot_data:Option<&crate::vanilla_data::VanillaData>){
         // Projéteis da dimensão (blaze/dragão/olho/pérola).
         if !self.endgame.projectiles.is_empty() {
             let mut projectiles = std::mem::take(&mut self.endgame.projectiles);
@@ -9497,9 +9531,13 @@ impl App {
             }
             for mut projectile in projectiles {
                 if matches!(projectile.kind,ProjectileKind::PlayerArrow|ProjectileKind::DispenserArrow) {
-                    let by_player=projectile.kind==ProjectileKind::PlayerArrow;
+                    let player_arrow=projectile.kind==ProjectileKind::PlayerArrow;
+                    #[cfg(feature="experimental-jukebox-loot")]
+                    let by_player=projectile.origin==crate::endgame::ProjectileOrigin::Player;
+                    #[cfg(not(feature="experimental-jukebox-loot"))]
+                    let by_player=player_arrow;
                     use crate::bow::ArrowEvent;
-                    let event=if by_player{
+                    let event=if player_arrow{
                         crate::bow::step_player_arrow_with_targets(&mut projectile,&self.world,&self.mobs,self.endgame.boss.as_ref(),
                             &self.endgame.shulkers.guards,&self.endgame.shulkers.bolts,dt)
                     }else{
@@ -9560,6 +9598,10 @@ impl App {
                             }
                         }
                         ArrowEvent::HitMob { index, damage } => {
+                            #[cfg(feature="experimental-jukebox-loot")]
+                            self.hit_causal_arrow_mob(index,damage,&projectile,_loot_data);
+                            #[cfg(not(feature="experimental-jukebox-loot"))]
+                            {
                             let mob = &mut self.mobs[index];
                             let died = mob.hurt(damage, projectile.vel);
                             let (kind, pos) = (mob.kind, mob.pos);
@@ -9569,6 +9611,7 @@ impl App {
                             if died {
                                 let mob = self.mobs.remove(index);
                                 self.mob_loot_with_xp(kind,pos,Some(mob),by_player,by_player);
+                            }
                             }
                         }
                         ArrowEvent::HitPlayer{damage}=>{
@@ -9672,6 +9715,9 @@ impl App {
                     }
                 }
                 let before=projectile.pos;
+                #[cfg(feature="experimental-jukebox-loot")]
+                let event=crate::endgame::step_projectile_skeleton_targets(&mut projectile,&self.world,self.player.pos,targetable,&self.mobs,dt);
+                #[cfg(not(feature="experimental-jukebox-loot"))]
                 let event = step_projectile(
                     &mut projectile,
                     &self.world,
@@ -9701,6 +9747,10 @@ impl App {
                     }
                 }
                 match (projectile.kind, event) {
+                    #[cfg(feature="experimental-jukebox-loot")]
+                    (ProjectileKind::SkeletonArrow,ProjectileEvent::HitMob(index))=>{
+                        self.hit_causal_arrow_mob(index,projectile.damage,&projectile,_loot_data);
+                    }
                     (ProjectileKind::SkeletonArrow|ProjectileKind::BlazeFireball,ProjectileEvent::HitPainting(index))=>self.strike_painting_index(index,false),
                     (ProjectileKind::GhastFireball,ProjectileEvent::HitPainting(_))=>self.blast_item_frames(projectile.pos,2.,false),
                     (ProjectileKind::WitherSkull,ProjectileEvent::HitPainting(index))=>{
@@ -17671,7 +17721,8 @@ mod dot_shulker_app {
         // Fora do alcance de visão para confirmar a colisão fechada.
         app.player.pos.x = 29.5;
         let arrow = Projectile::new(ProjectileKind::PlayerArrow,
-            center + Vec3::new(1., 0., 0.), Vec3::new(-40., 0., 0.), 100.);
+            center + Vec3::new(1., 0., 0.), Vec3::new(-40., 0., 0.), 100.)
+            .with_origin(crate::endgame::ProjectileOrigin::Player);
         app.endgame.projectiles.push(arrow);
         app.update(0.05);
         assert_eq!(app.endgame.shulkers.guards[0].health, 30.);

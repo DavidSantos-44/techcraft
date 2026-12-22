@@ -917,6 +917,8 @@ pub enum ProjectileEvent {
     Flying,
     HitBlock,
     HitPlayer,
+    #[cfg(feature="experimental-jukebox-loot")]
+    HitMob(usize),
     HitGateway(IVec3),
     HitItemFrame(crate::item_frame::ItemFrame),
     HitPainting(usize),
@@ -932,6 +934,20 @@ pub fn step_projectile(
     player_targetable: bool,
     dt: f32,
 ) -> ProjectileEvent {
+    step_projectile_inner(projectile,world,player_pos,player_targetable,&[],dt)
+}
+/// Same original flight and terminal collision calculation; the only
+/// new targets are live resident mobs in a known mob-owned skeleton
+/// arrow sweep. Unknown legacy shots are deliberately not attributed.
+#[cfg(feature="experimental-jukebox-loot")]
+pub fn step_projectile_skeleton_targets(projectile:&mut Projectile,world:&World,player_pos:Vec3,
+    player_targetable:bool,mobs:&[crate::mobs::Mob],dt:f32)->ProjectileEvent{
+    step_projectile_inner(projectile,world,player_pos,player_targetable,mobs,dt)
+}
+fn step_projectile_inner(
+    projectile:&mut Projectile,world:&World,player_pos:Vec3,player_targetable:bool,
+    _mobs:&[crate::mobs::Mob],dt:f32
+)->ProjectileEvent{
     if matches!(projectile.kind,ProjectileKind::PlayerArrow|ProjectileKind::DispenserArrow) {
         let result=if projectile.kind==ProjectileKind::DispenserArrow{
             let player=player_targetable.then(||Aabb{min:player_pos+Vec3::new(-0.30,0.,-0.30),max:player_pos+Vec3::new(0.30,1.8,0.30)});
@@ -992,17 +1008,33 @@ pub fn step_projectile(
         let frame=world.projectile_hanging_hit(projectile.pos,dir,block_limit)
             .filter(|(_,d)|block.is_none()||*d<block_limit);
         let limit=frame.map_or(block_limit,|(_,d)|d);
-        if player_targetable {
-            let target = Aabb {
-                min: player_pos + Vec3::new(-0.30, 0.0, -0.30),
-                max: player_pos + Vec3::new(0.30, 1.8, 0.30),
+        let player_hit=if player_targetable{
+            let target=Aabb{
+                min:player_pos+Vec3::new(-0.30,0.,-0.30),
+                max:player_pos+Vec3::new(0.30,1.8,0.30),
             };
-            if let Some(hit) = ray_hit_aabb(target, projectile.pos, dir, dist) {
-                if block.is_none() && frame.is_none() || hit<limit {
-                    projectile.pos = projectile.pos + dir * hit;
-                    return ProjectileEvent::HitPlayer;
-                }
+            ray_hit_aabb(target,projectile.pos,dir,dist)
+                .filter(|&hit|block.is_none()&&frame.is_none()||hit<limit)
+        }else{None};
+        #[cfg(feature="experimental-jukebox-loot")]
+        if let ProjectileOrigin::Mob{id,..}=projectile.origin{
+            let cutoff=player_hit.unwrap_or(limit);
+            let terminal=player_hit.is_some()||block.is_some()||frame.is_some();
+            let nearest=_mobs.iter().enumerate()
+                .filter(|(_,m)|m.id!=id&&m.health>0.)
+                .filter_map(|(index,m)|ray_hit_aabb(m.aabb(),projectile.pos,dir,cutoff)
+                    .filter(|&distance|(!terminal||distance<cutoff)&&world.is_resident(m.pos.block_pos()))
+                    .map(|d|(index,m.id,d)))
+                .min_by(|a,b|a.2.total_cmp(&b.2).then(a.1.cmp(&b.1)));
+            if let Some((index,_,hit))=nearest{
+                projectile.pos=projectile.pos+dir*hit;
+                projectile.age=projectile.lifetime; // terminal, never repeats
+                return ProjectileEvent::HitMob(index);
             }
+        }
+        if let Some(hit)=player_hit{
+            projectile.pos=projectile.pos+dir*hit;
+            return ProjectileEvent::HitPlayer;
         }
         if let Some((frame,hit))=frame{
             projectile.pos=projectile.pos+dir*hit;

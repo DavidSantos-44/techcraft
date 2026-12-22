@@ -1004,6 +1004,10 @@ pub struct ResolvedTag {
     pub mobs: HashSet<MobKind>,
     pub raw_ids: HashSet<String>,
     pub unmapped: usize,
+    /// Referência obrigatória ausente, namespace estranho, ciclo ou
+    /// teto truncou expansão. Não confundir com entidade sem mob
+    /// nosso (ex.: stray): o id cru dela continua válido.
+    pub incomplete: bool,
 }
 
 /// Resultado do bake de tags + contadores de cobertura.
@@ -1828,10 +1832,12 @@ fn resolve_tag(
 ) {
     if depth > MAX_TAG_DEPTH || visiting.iter().any(|k| k == key) {
         *cycles_cut += 1;
+        out.incomplete=true;
         return;
     }
     let Some(tag) = raw.get(key) else {
         out.unmapped += 1;
+        out.incomplete=true;
         return;
     };
     let registry = key.split('/').next().unwrap_or("");
@@ -1839,6 +1845,7 @@ fn resolve_tag(
     for (value, required) in &tag.values {
         if *budget == 0 {
             *cycles_cut += 1;
+            out.incomplete=true;
             break;
         }
         *budget -= 1;
@@ -1847,11 +1854,19 @@ fn resolve_tag(
             if reference.contains(':') {
                 if *required {
                     out.unmapped += 1;
+                    out.incomplete=true;
                 }
                 continue;
             }
+            let reference_key=format!("{registry}/{reference}");
+            if !*required&&!raw.contains_key(&reference_key){
+                // Mantém contador legado; ausência explicitamente
+                // opcional não torna a definição incompleta.
+                out.unmapped+=1;
+                continue;
+            }
             resolve_tag(
-                &format!("{registry}/{reference}"),
+                &reference_key,
                 raw,
                 resolver,
                 depth + 1,
@@ -1866,6 +1881,7 @@ fn resolve_tag(
         if id.contains(':') {
             if *required {
                 out.unmapped += 1;
+                out.incomplete=true;
             }
             continue;
         }
