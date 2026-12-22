@@ -41,8 +41,14 @@ jobs:
           $status = $LASTEXITCODE
           $out | Write-Output
           if($status -ne 0 -or $out -cnotcontains 'SQUID_PREPARE_OK ordinary=1 glowing=1 reopened=1 new_folder=1'){throw "Preparador falhou"}
-          cargo +stable run --locked --example dot_qa_lulas -- $dir
-          if($LASTEXITCODE -eq 0){throw "Não recusou pasta existente"}
+          $save = Get-ChildItem -Path $dir -Recurse -Filter 'mundo.dvxl' | Select-Object -First 1
+          if(!$save){throw "Não criou save descartável"}
+          $before = (Get-FileHash $save.FullName -Algorithm SHA256).Hash
+          $exe = (Resolve-Path 'target/debug/examples/dot_qa_lulas.exe').Path
+          $retry = Start-Process -FilePath $exe -ArgumentList ('"' + $dir + '"') -Wait -PassThru -NoNewWindow
+          if($retry.ExitCode -eq 0){throw "Não recusou pasta existente"}
+          if($before -ne (Get-FileHash $save.FullName -Algorithm SHA256).Hash){throw "Alterou save após recusa"}
+          Write-Output "SQUID_PREPARE_REFUSAL_OK previous_save_unchanged=1"
       - name: Compilar jogo e preparadores
         working-directory: jogo
         run: cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --all-targets
