@@ -1,0 +1,87 @@
+name: "TechCraft: uploads HUD por revisões exatas"
+on:
+  push:
+    branches: ['dot/qa-hud-revisoes-exatas']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TECHCRAFT_PERF_HUD_IDS: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Provar IDs no App e regressões
+        run: |
+          $features='render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-hud-range-ids'
+          $out=@(cargo +stable test --locked --features $features --lib --test dot_integracao_estado_puffer_moldura -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          $out=@($out | ForEach-Object { $_ -creplace '^test [^ ]+ \.\.\. ', '' })
+          foreach($marker in @('HUD_RANGE_PLAN_OK partial=1 shifted_dirty=1 invalid_full=1 recreate=1 shrink=1 grow=1 empty=1 cap=262144 exact=1','HUD_RANGE_RUNTIME_OK enabled=0 map=0 cache_heap_a=0','GENERAL_THIRTEEN_FOOTERS_OK painting=63 restock=62 observer=59 inner_bytes=1 reopens=2 removal=1')){
+            if($status -ne 0 -or $out -cnotcontains $marker){throw "Faltou $marker"}
+          }
+          if(-not ($out -cmatch '^HUD_RANGE_APP_OK frames=96 retained=[1-9][0-9]* old_bytes=[1-9][0-9]* new_bytes=[1-9][0-9]* exact=1 resize=1 untracked=1$')){throw 'App não comprovado'}
+      - name: Runtime B em processo separado
+        run: |
+          $features='render,audio,qa-hud-range-ids'
+          $env:TECHCRAFT_PERF_HUD_IDS='1'
+          $out=@(cargo +stable test --locked --features $features --lib hud_range_runtime_selection -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          $out=@($out | ForEach-Object { $_ -creplace '^test [^ ]+ \.\.\. ', '' })
+          if($status -ne 0 -or $out -cnotcontains 'HUD_RANGE_RUNTIME_OK enabled=1 map=1 cache_heap_a=0'){throw 'Runtime B não comprovado'}
+      - name: Produto padrão
+        run: cargo +stable check --locked --features render,audio --bin jogo-voxel-david
+  gpu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      WGPU_BACKEND: vulkan
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update -qq && sudo apt-get install -y mesa-vulkan-drivers libvulkan1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+      - name: Buffers e pixels reais, mesma ordem
+        working-directory: jogo
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo +stable test --locked --release --features render,audio,qa-hud-range-ids --lib hud_range_real_gpu_bytes_and_pixels -- --ignored --nocapture --test-threads=1 | tee /tmp/hud-range-gpu.txt
+          sed -E 's/^test [^ ]+ \.\.\. //' /tmp/hud-range-gpu.txt | grep -Ex 'HUD_RANGE_GPU_OK frames=12 old_bytes=[1-9][0-9]* new_bytes=[1-9][0-9]* covered=[1-9][0-9]* recreate=1 bytes_equal=1 pixels_equal=1'
+      - name: Medir staging real (CPU)
+        working-directory: jogo
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo +stable test --locked --release --features render,audio,qa-hud-range-ids --lib hud_range_cpu_submission_ab -- --ignored --nocapture --test-threads=1 | tee /tmp/hud-range-cpu.txt
+          for label in stable hotbar f3; do grep -E "HUD_RANGE_CPU label=$label samples=240 " /tmp/hud-range-cpu.txt; done
+      - name: Medir preparação e staging juntos
+        working-directory: jogo
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo +stable test --locked --release --features render,audio,qa-hud-range-ids --lib hud_range_cpu_full_app_ab -- --ignored --nocapture --test-threads=1 | tee /tmp/hud-range-full.txt
+          for label in hotbar f3; do grep -E "HUD_RANGE_FULL_CPU label=$label samples=240 " /tmp/hud-range-full.txt; done
+      - name: Compilar Gfx opt-in
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,qa-hud-range-ids --bin jogo-voxel-david

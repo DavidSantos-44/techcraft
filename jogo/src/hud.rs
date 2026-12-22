@@ -26,6 +26,8 @@ pub type Rect = (f32, f32, f32, f32);
 
 #[path="hud_effect_overlay.rs"]
 pub mod effect_overlay;
+#[cfg(feature="qa-hud-range-ids")]
+pub(crate) mod range_ids;
 
 fn push_quad(verts: &mut Vec<HudVertex>, x0: f32, y0: f32, x1: f32, y1: f32, color: [f32; 4]) {
     let corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y0), (x1, y1), (x0, y1)];
@@ -2614,12 +2616,16 @@ pub struct SurvivalHudCache {
 struct HudSlotCache {
     key: Option<(Rect, SlotView, f32, bool)>,
     vertices: Vec<HudVertex>,
+    #[cfg(feature="qa-hud-range-ids")]
+    revision:u64,
 }
 
 #[derive(Default)]
 struct HudStatusCache {
     key: Option<(f32, f32, f32, f32, u32, bool, f32, u32, HeartStyle)>,
     vertices: Vec<HudVertex>,
+    #[cfg(feature="qa-hud-range-ids")]
+    revision:u64,
 }
 
 impl SurvivalHudCache {
@@ -2630,15 +2636,28 @@ impl SurvivalHudCache {
         xp_fraction: f32, xp_level: u32, time_secs: f32, hunger_effect: bool,
         absorption: f32, armor_points: u32, heart_style: HeartStyle, split_backdrop: Option<&mut bool>,
     ) -> Vec<HudVertex> {
-        build_survival_hud_inner(aspect, selected, hotbar, health, hunger,
-            break_progress, creative, xp_fraction, xp_level, time_secs,
-            hunger_effect, absorption, armor_points, heart_style, split_backdrop, Some(self))
+        self.build_inner(aspect,selected,hotbar,health,hunger,break_progress,creative,
+            xp_fraction,xp_level,time_secs,hunger_effect,absorption,armor_points,heart_style,split_backdrop,
+            #[cfg(feature="qa-hud-range-ids")] None)
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn build_inner(
+        &mut self, aspect:f32,selected:usize,hotbar:[SlotView;9],
+        health:f32,hunger:f32,break_progress:Option<f32>,creative:bool,
+        xp_fraction:f32,xp_level:u32,time_secs:f32,hunger_effect:bool,absorption:f32,
+        armor_points:u32,heart_style:HeartStyle,split_backdrop:Option<&mut bool>,
+        #[cfg(feature="qa-hud-range-ids")] ranges:Option<&mut range_ids::Map>,
+    )->Vec<HudVertex>{
+        build_survival_hud_inner(aspect,selected,hotbar,health,hunger,break_progress,creative,
+            xp_fraction,xp_level,time_secs,hunger_effect,absorption,armor_points,heart_style,split_backdrop,Some(self),
+            #[cfg(feature="qa-hud-range-ids")] ranges)
     }
 }
 
 fn push_hotbar_slot(
     v: &mut Vec<HudVertex>, rect: Rect, view: SlotView, aspect: f32, java_bar: bool,
     cache: Option<&mut HudSlotCache>,
+    #[cfg(feature="qa-hud-range-ids")] ranges:Option<&mut range_ids::Map>,
 ) {
     if let Some(cache) = cache {
         let key = (rect, view, aspect, java_bar);
@@ -2646,6 +2665,13 @@ fn push_hotbar_slot(
             cache.vertices.clear();
             push_slot_contents_style(&mut cache.vertices, rect, view, aspect, java_bar);
             cache.key = Some(key);
+            #[cfg(feature="qa-hud-range-ids")]
+            {cache.revision=0;}
+        }
+        #[cfg(feature="qa-hud-range-ids")]
+        if let Some(map)=ranges{
+            if cache.revision==0{cache.revision=range_ids::fresh();}
+            map.record(v.len(),cache.vertices.len(),cache.revision);
         }
         v.extend_from_slice(&cache.vertices);
     } else {
@@ -2671,7 +2697,8 @@ pub(crate) fn build_survival_hud_layered(
 ) -> Vec<HudVertex> {
     build_survival_hud_inner(aspect, selected, hotbar, health, hunger,
         break_progress, creative, xp_fraction, xp_level, time_secs,
-        hunger_effect, 0.0, 0, HeartStyle::Normal, split_backdrop, None)
+        hunger_effect, 0.0, 0, HeartStyle::Normal, split_backdrop, None,
+        #[cfg(feature="qa-hud-range-ids")] None)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2692,6 +2719,7 @@ fn build_survival_hud_inner(
     heart_style: HeartStyle,
     split_backdrop: Option<&mut bool>,
     mut cache: Option<&mut SurvivalHudCache>,
+    #[cfg(feature="qa-hud-range-ids")] mut ranges:Option<&mut range_ids::Map>,
 ) -> Vec<HudVertex> {
     let aspect = aspect.max(0.1);
     let mut v = Vec::with_capacity(8192);
@@ -2712,7 +2740,8 @@ fn build_survival_hud_inner(
         for (i, slot) in hotbar.iter().enumerate() {
             let x = left + i as f32 * w;
             push_hotbar_slot(&mut v, (x, bottom, x + w, bottom + slot_h), *slot, aspect, true,
-                cache.as_deref_mut().map(|cache| &mut cache.slots[i]));
+                cache.as_deref_mut().map(|cache| &mut cache.slots[i]),
+                #[cfg(feature="qa-hud-range-ids")] ranges.as_deref_mut());
         }
     } else {
         // Hotbar: moldura bevel + ícone detalhado + número/durabilidade.
@@ -2728,7 +2757,8 @@ fn build_survival_hud_inner(
             };
             push_slot_frame(&mut v, rect, aspect, frame, true, time_secs);
             push_hotbar_slot(&mut v, rect, *slot, aspect, false,
-                cache.as_deref_mut().map(|cache| &mut cache.slots[i]));
+                cache.as_deref_mut().map(|cache| &mut cache.slots[i]),
+                #[cfg(feature="qa-hud-range-ids")] ranges.as_deref_mut());
         }
     }
 
@@ -2740,6 +2770,13 @@ fn build_survival_hud_inner(
                 push_survival_status(&mut cache.status.vertices, aspect, health, hunger,
                     xp_fraction, xp_level, hunger_effect, absorption, armor_points, heart_style, x_start, y_bottom, slot_h, total_w);
                 cache.status.key = Some(key);
+                #[cfg(feature="qa-hud-range-ids")]
+                {cache.status.revision=0;}
+            }
+            #[cfg(feature="qa-hud-range-ids")]
+            if let Some(map)=ranges.as_deref_mut(){
+                if cache.status.revision==0{cache.status.revision=range_ids::fresh();}
+                map.record(v.len(),cache.status.vertices.len(),cache.status.revision);
             }
             v.extend_from_slice(&cache.status.vertices);
         } else {
@@ -5704,6 +5741,8 @@ struct DebugOverlayLine {
     text: String,
     chars: usize,
     vertices: Vec<HudVertex>,
+    #[cfg(feature="qa-hud-range-ids")]
+    revision:u64,
 }
 
 /// Cache de geometria por linha, sem atrasar valores ou mudar a ordem
@@ -5716,10 +5755,14 @@ pub struct DebugOverlayCache {
 
 impl DebugOverlayCache {
     pub fn append(&mut self, v: &mut Vec<HudVertex>, aspect: f32, lines: &[String]) {
-        self.append_inner::<true>(v, aspect, lines);
+        self.append_with_ranges(v,aspect,lines,#[cfg(feature="qa-hud-range-ids")] None);
     }
-
-    fn append_inner<const FAST: bool>(&mut self, v: &mut Vec<HudVertex>, aspect: f32, lines: &[String]) {
+    pub(crate) fn append_with_ranges(&mut self,v:&mut Vec<HudVertex>,aspect:f32,lines:&[String],
+        #[cfg(feature="qa-hud-range-ids")] ranges:Option<&mut range_ids::Map>){
+        self.append_inner::<true>(v,aspect,lines,#[cfg(feature="qa-hud-range-ids")] ranges);
+    }
+    fn append_inner<const FAST: bool>(&mut self, v: &mut Vec<HudVertex>, aspect: f32, lines: &[String],
+        #[cfg(feature="qa-hud-range-ids")] mut ranges:Option<&mut range_ids::Map>) {
         let aspect = aspect.max(0.1);
         let resized = self.aspect_bits != aspect.to_bits();
         self.aspect_bits = aspect.to_bits();
@@ -5735,6 +5778,8 @@ impl DebugOverlayCache {
             }
             if resized || changed {
                 row.vertices.clear();
+                #[cfg(feature="qa-hud-range-ids")]
+                {row.revision=0;}
                 if FAST {
                     push_debug_line_cached(&mut row.vertices, aspect, i, line);
                 } else {
@@ -5746,7 +5791,12 @@ impl DebugOverlayCache {
         }
         v.reserve(vertices);
         push_debug_background(v, aspect, max_chars, self.rows.len());
-        for row in &self.rows {
+        for row in &mut self.rows {
+            #[cfg(feature="qa-hud-range-ids")]
+            if let Some(map)=ranges.as_deref_mut(){
+                if row.revision==0{row.revision=range_ids::fresh();}
+                map.record(v.len(),row.vertices.len(),row.revision);
+            }
             v.extend_from_slice(&row.vertices);
         }
     }
@@ -7113,7 +7163,8 @@ mod armor_status_hud_tests {
             (7,13.,4.,HeartStyle::Withered),(0,13.,0.,HeartStyle::Normal)]{
             let mut split1=false;let mut split2=false;
             let cached=cache.build(16./9.,0,slots,health,10.,None,false,0.,0,1.,false,abs,armor,style,Some(&mut split1));
-            let old=build_survival_hud_inner(16./9.,0,slots,health,10.,None,false,0.,0,1.,false,abs,armor,style,Some(&mut split2),None);
+            let old=build_survival_hud_inner(16./9.,0,slots,health,10.,None,false,0.,0,1.,false,abs,armor,style,Some(&mut split2),None,
+                #[cfg(feature="qa-hud-range-ids")] None);
             assert_eq!(split1,split2);assert_eq!(cached,old);
         }
         println!("ARMOR_STATUS_CACHE_OK changes=4 exact=1");

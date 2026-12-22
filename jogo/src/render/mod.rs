@@ -20,6 +20,8 @@
 mod city_banner;
 mod phantom_qa;
 mod phantom_draw;
+#[cfg(feature="qa-hud-range-ids")]
+mod hud_range_upload;
 #[cfg(feature = "experimental-mesh-sections-app")]
 mod mesh_partial;
 #[cfg(feature = "experimental-mesh-sections-app")]
@@ -724,6 +726,8 @@ struct Gfx {
     /// Cache do shadow map (ver perf::ShadowCache).
     shadow_cache: ShadowCache,
     hud_buffer: wgpu::Buffer,
+    #[cfg(feature="qa-hud-range-ids")]
+    hud_range_state:Option<Box<hud_range_upload::State>>,
     hud_backdrop: Option<(wgpu::Buffer, (u32, usize), u32)>,
     /// Cubos dos itens dropados, refeitos por frame (poucos, baratos).
     entity_buffer: wgpu::Buffer,
@@ -1572,6 +1576,8 @@ impl Gfx {
             chunk_version: 0,
             shadow_cache: ShadowCache::default(),
             hud_buffer,
+            #[cfg(feature="qa-hud-range-ids")]
+            hud_range_state:crate::hud::range_ids::enabled().then(||Box::new(hud_range_upload::State::default())),
             hud_backdrop: None,
             entity_buffer,
             frames_presented: 0,
@@ -1835,6 +1841,8 @@ impl Gfx {
     }
 
     fn clear_chunks(&mut self) {
+        #[cfg(feature="qa-hud-range-ids")]
+        if let Some(state)=&mut self.hud_range_state{state.invalidate();}
         self.chunks.clear();
         self.chunk_version = self.chunk_version.wrapping_add(1);
         self.shadow_cache.invalidate();
@@ -1853,6 +1861,7 @@ impl Gfx {
         sky_color: [f32; 3],
         camera: Vec3,
         hud: &[HudVertex],
+        #[cfg(feature="qa-hud-range-ids")] hud_ranges:Option<&crate::hud::range_ids::Map>,
         java_hotbar: Option<(f32, usize)>,
         menu_atlas_active: bool,
         entities: &[GpuVertex],
@@ -1899,6 +1908,13 @@ impl Gfx {
         };
         let hud_count = hud.len().min(HUD_CAPACITY);
         stats.hud_vertices = hud_count + backdrop.map_or(0, |(_, _, n)| *n as usize);
+        #[cfg(feature="qa-hud-range-ids")]
+        if let Some(state)=&mut self.hud_range_state{
+            state.upload(&self.queue,&self.hud_buffer,hud,hud_ranges);
+        }else{
+            hud_range_upload::full(&self.queue,&self.hud_buffer,hud);
+        }
+        #[cfg(not(feature="qa-hud-range-ids"))]
         if hud_count > 0 {
             self.queue.write_buffer(
                 &self.hud_buffer, 0, bytemuck::cast_slice(&hud[..hud_count]),
@@ -1938,10 +1954,14 @@ impl Gfx {
         let frame = match self.surface.get_current_texture() {
             Ok(f) => f,
             Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
+                #[cfg(feature="qa-hud-range-ids")]
+                if let Some(state)=&mut self.hud_range_state{state.invalidate();}
                 self.surface.configure(&self.device, &self.config);
                 return stats;
             }
             Err(e) => {
+                #[cfg(feature="qa-hud-range-ids")]
+                if let Some(state)=&mut self.hud_range_state{state.invalidate();}
                 crate::diag::warn(&format!("erro de surface ao pegar o frame: {e}"));
                 return stats;
             }
@@ -2396,6 +2416,8 @@ struct App {
     /// Tela de debug F3 aberta.
     debug_open: bool,
     debug_overlay: DebugOverlayCache,
+    #[cfg(feature="qa-hud-range-ids")]
+    hud_stable_ranges:Option<Box<crate::hud::range_ids::Map>>,
     survival_hud_cache: crate::hud::SurvivalHudCache,
     effect_overlay_cache:crate::hud::effect_overlay::EffectOverlayCache,
     /// Página atual da paleta do criativo (0 construção, 1 tech; tecla V).
@@ -2671,6 +2693,8 @@ impl App {
             stream_scheduler: StreamScheduler::new(),
             debug_open: false,
             debug_overlay: DebugOverlayCache::default(),
+            #[cfg(feature="qa-hud-range-ids")]
+            hud_stable_ranges:crate::hud::range_ids::enabled().then(||Box::new(crate::hud::range_ids::Map::default())),
             survival_hud_cache: Default::default(),
             effect_overlay_cache:Default::default(),
             palette_page: 0,
@@ -13268,6 +13292,8 @@ impl ApplicationHandler for App {
                     let t_hud = Instant::now();
                     let scene_before = t_hud.duration_since(t_scene);
                     let mut split_hotbar = false;
+                    #[cfg(feature="qa-hud-range-ids")]
+                    if let Some(map)=&mut self.hud_stable_ranges{map.clear();}
                     let mut hud = if self.screen != ShellScreen::Playing {
                         self.shell_hud(aspect)
                     } else if let Some(edit)=self.sign_edit.as_ref() {
@@ -13763,7 +13789,7 @@ impl ApplicationHandler for App {
                                 slot.accent = Some([c[0], c[1], c[2], 1.0]);
                             }
                         }
-                        let mut hud = self.survival_hud_cache.build(
+                        let mut hud = self.survival_hud_cache.build_inner(
                             aspect,
                             self.survival.inventory.selected,
                             hotbar,
@@ -13783,6 +13809,7 @@ impl ApplicationHandler for App {
                             self.survival.armor_points(&self.items),
                             crate::hud::HeartStyle::for_effects(&self.survival.effects),
                             Some(&mut split_hotbar),
+                            #[cfg(feature="qa-hud-range-ids")] self.hud_stable_ranges.as_deref_mut(),
                         );
                         if let Some(stack) = self.survival.offhand() {
                             crate::hud::push_offhand_slot(
@@ -13805,7 +13832,8 @@ impl ApplicationHandler for App {
                     };
                     if self.debug_open && self.screen == ShellScreen::Playing {
                         let info = self.debug_info();
-                        self.debug_overlay.append(&mut hud, aspect, &info.lines());
+                        self.debug_overlay.append_with_ranges(&mut hud, aspect, &info.lines(),
+                            #[cfg(feature="qa-hud-range-ids")] self.hud_stable_ranges.as_deref_mut());
                     } else {
                         self.debug_overlay.clear();
                     }
@@ -13990,6 +14018,7 @@ impl ApplicationHandler for App {
                             sky,
                             eye,
                             &hud,
+                            #[cfg(feature="qa-hud-range-ids")] self.hud_stable_ranges.as_deref(),
                             split_hotbar.then_some((aspect, self.survival.inventory.selected)),
                             self.screen==ShellScreen::Playing && self.ui_open,
                             &entities,
