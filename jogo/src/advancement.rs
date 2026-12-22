@@ -261,3 +261,78 @@ mod tests{
         println!("ADVANCEMENT_INVALID_OK requirements=1 duplicate=1 cycle=1");
     }
 }
+
+/// Envelope experimental por save (global entre dimensões). O leitor
+/// comum ainda recusa v69: a futura bancada do App precisa reconhecer
+/// explicitamente o envelope antes de abrir e de gravar, para nunca
+/// descartar progresso ao salvar através de uma UI que não o mantém.
+pub const QA_ADVANCEMENT_VERSION:u32=69;
+const PROGRESS_FOOTER:&[u8;4]=b"AVN1";
+pub fn wrap_qa_save(mut base:Vec<u8>,progress:&Progress)->Result<Vec<u8>,crate::save::SaveError>{
+    use crate::save::{SaveError,save_version_of,game_from_bytes};
+    if progress.obtained.is_empty(){game_from_bytes(&base)?;return Ok(base);}
+    let version=save_version_of(&base).ok_or(SaveError::CorruptChunk)?;
+    if version>=QA_ADVANCEMENT_VERSION||game_from_bytes(&base)?.player.is_none(){return Err(SaveError::CorruptChunk);}
+    let data=progress.encode().ok_or(SaveError::CorruptChunk)?;
+    base.truncate(base.len()-4);
+    base.extend_from_slice(&data);
+    base.extend_from_slice(&(data.len()as u32).to_le_bytes());
+    base.extend_from_slice(&version.to_le_bytes());
+    base.extend_from_slice(PROGRESS_FOOTER);
+    base[4..8].copy_from_slice(&QA_ADVANCEMENT_VERSION.to_le_bytes());
+    let crc=crate::texpack::crc32(&base).to_le_bytes();base.extend_from_slice(&crc);
+    Ok(base)
+}
+pub fn split_qa_save(bytes:&[u8])->Result<(Vec<u8>,Progress),crate::save::SaveError>{
+    use crate::save::{SaveError,save_version_of,game_from_bytes};
+    if save_version_of(bytes)!=Some(QA_ADVANCEMENT_VERSION){
+        game_from_bytes(bytes)?;
+        return Ok((bytes.to_vec(),Progress::default()));
+    }
+    if bytes.len()<24{return Err(SaveError::Truncated);}
+    let tail=bytes.len()-4;
+    if crate::texpack::crc32(&bytes[..tail])!=u32::from_le_bytes(bytes[tail..].try_into().unwrap()){
+        return Err(SaveError::ChecksumMismatch);
+    }
+    if &bytes[tail-4..tail]!=PROGRESS_FOOTER{return Err(SaveError::CorruptChunk);}
+    let inner=u32::from_le_bytes(bytes[tail-8..tail-4].try_into().unwrap());
+    if inner>=QA_ADVANCEMENT_VERSION{return Err(SaveError::CorruptChunk);}
+    let n=u32::from_le_bytes(bytes[tail-12..tail-8].try_into().unwrap())as usize;
+    let start=(tail-12).checked_sub(n).filter(|&i|i>=8).ok_or(SaveError::CorruptChunk)?;
+    let progress=Progress::decode(&bytes[start..tail-12]).ok_or(SaveError::CorruptChunk)?;
+    if progress.obtained.is_empty(){return Err(SaveError::CorruptChunk);}
+    let mut base=bytes[..start].to_vec();
+    base[4..8].copy_from_slice(&inner.to_le_bytes());
+    let crc=crate::texpack::crc32(&base).to_le_bytes();base.extend_from_slice(&crc);
+    if game_from_bytes(&base)?.player.is_none(){return Err(SaveError::CorruptChunk);}
+    Ok((base,progress))
+}
+
+#[cfg(test)]
+#[test]
+fn advancement_qa_envelope_preserva_save_real_e_recusa_leitor_comum(){
+    use crate::{world::World,math::{Vec3,IVec3},block::STONE,save::{game_to_bytes,game_from_bytes,save_version_of,PlayerSave},survival::SurvivalState};
+    let mut w=World::new(693);w.set_block_quiet(IVec3::new(4,160,4),STONE);
+    let p=Vec3::new(4.5,162.,4.5);let player=PlayerSave::new(p,0.,0.,p,SurvivalState::new());
+    let base=game_to_bytes(&w,Some(&player),&Default::default());
+    assert_eq!(wrap_qa_save(base.clone(),&Progress::default()).unwrap(),base);
+    let tags=TagBake::default();
+    let a=Advancement::from_local("story/root",br#"{"criteria":{"start":{"trigger":"minecraft:tick"}}}"#,&tags,|_|None).unwrap();
+    let cat=Catalog::new(vec![a]).unwrap();
+    let mut progress=Progress::default();assert_eq!(progress.observe(&cat,Event::Tick).len(),1);
+    let bytes=wrap_qa_save(base.clone(),&progress).unwrap();
+    assert_eq!(save_version_of(&bytes),Some(QA_ADVANCEMENT_VERSION));assert!(game_from_bytes(&bytes).is_err());
+    for _ in 0..2{
+        let (inner,mut got)=split_qa_save(&bytes).unwrap();assert_eq!(inner,base);assert_eq!(got,progress);
+        assert_eq!(game_from_bytes(&inner).unwrap().world.get_block(IVec3::new(4,160,4)),STONE);
+        assert!(got.observe(&cat,Event::Tick).is_empty());
+        assert_eq!(wrap_qa_save(inner,&got).unwrap(),bytes);
+    }
+    let fix=|bytes:&mut Vec<u8>|{let n=bytes.len()-4;let crc=crate::texpack::crc32(&bytes[..n]).to_le_bytes();bytes[n..].copy_from_slice(&crc);};
+    let mut corrupt=bytes.clone();let n=corrupt.len();corrupt[n-12..n-8].copy_from_slice(&69u32.to_le_bytes());fix(&mut corrupt);assert!(split_qa_save(&corrupt).is_err());
+    let mut corrupt=bytes.clone();corrupt[n-16..n-12].copy_from_slice(&u32::MAX.to_le_bytes());fix(&mut corrupt);assert!(split_qa_save(&corrupt).is_err());
+    let mut corrupt=bytes.clone();corrupt[n-8]^=1;fix(&mut corrupt);assert!(split_qa_save(&corrupt).is_err());
+    let mut corrupt=bytes.clone();corrupt[n-1]^=1;assert!(split_qa_save(&corrupt).is_err());
+    assert!(wrap_qa_save(crate::save::world_to_bytes(&w),&progress).is_err());
+    println!("ADVANCEMENT_QA_SAVE_OK version=69 inner_exact=1 reopens=2 ordinary_refusal=1 corrupt=4 no_player=1");
+}

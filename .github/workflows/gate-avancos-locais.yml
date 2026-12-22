@@ -16,10 +16,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Critérios AND/OR, eventos, arquivo estável e rejeições
         run: |
-          $out = cargo test --locked --lib advancement::tests -- --nocapture 2>&1 | ForEach-Object { "$_" }
+          $out = cargo test --locked --lib advancement:: -- --nocapture 2>&1 | ForEach-Object { "$_" }
           $status=$LASTEXITCODE
           $out | Write-Output
-          if($status -ne 0 -or $out -cnotcontains 'ADVANCEMENT_EVENT_OK rules=3 supported=4 complete=2 restored=2 duplicate=0 unsupported=1' -or $out -cnotcontains 'ADVANCEMENT_INVALID_OK requirements=1 duplicate=1 cycle=1'){throw 'Falhou avanço'}
+          if($status -ne 0 -or $out -cnotcontains 'ADVANCEMENT_EVENT_OK rules=3 supported=4 complete=2 restored=2 duplicate=0 unsupported=1' -or $out -cnotcontains 'ADVANCEMENT_INVALID_OK requirements=1 duplicate=1 cycle=1' -or $out -cnotcontains 'ADVANCEMENT_QA_SAVE_OK version=69 inner_exact=1 reopens=2 ordinary_refusal=1 corrupt=4 no_player=1'){throw 'Falhou avanço'}
       - name: Catálogo local separado de desbloqueios de receita
         run: |
           $out = cargo test --locked --test pacote_texturas advancement_local_loader_separa_receitas_e_avancos -- --nocapture 2>&1 | ForEach-Object { "$_" }
