@@ -41,7 +41,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     world.relight_positions(&[cp]);
-    let cow = FarmRecord { id:(1<<63)|5, kind:MobKind::Cow, pos:Vec3::new(8.5,(y+1) as f32,6.7), yaw:0., health:10., juvenile_ticks:0, cooldown_ticks:0, sheared: false, egg_seconds_left: None };
+    let cow = FarmRecord { id:(1<<63)|5, kind:MobKind::Cow, pos:Vec3::new(8.5,(y+1) as f32,6.7), yaw:0., health:10., juvenile_ticks:0, cooldown_ticks:0, sheared: false, wool_color: jogo_voxel::dye_palette::DyeColor::White, egg_seconds_left: None };
     let other = FarmRecord { id:cow.id+2, pos:Vec3::new(9.3,cow.pos.y,7.55), ..cow };
     world.set_farm_records(&[cow,other]).map_err(|e|format!("{e:?}"))?;
     let mut camera = Player::new(Vec3::new(8.5,cow.pos.y,8.55));

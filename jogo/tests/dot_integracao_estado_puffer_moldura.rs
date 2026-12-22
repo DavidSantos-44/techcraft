@@ -144,4 +144,54 @@ fn lulas_moldura_luminosa_e_seis_rodapes_juntos() {
     }
     println!("GENERAL_NINE_FOOTERS_OK ages=57 bees=56 signs=55 glow=54 squid=53 phase=52 frame=51 absorption=50 food=49 reopens=5");
 
+    // Ovelhas coloridas envolvem o save inteiro com SCF3: os nove
+    // rodapés anteriores conservam seus comprimentos e versões.
+    use jogo_voxel::{dye_palette::DyeColor as C,farm_save::FarmRecord};
+    let original=game_to_bytes(&w,Some(&player),&Default::default());
+    let colored=[
+        FarmRecord{id:2001,kind:MobKind::Sheep,pos:Vec3::new(9.5,162.,11.5),yaw:0.,health:8.,
+            juvenile_ticks:0,cooldown_ticks:0,sheared:true,wool_color:C::Blue,egg_seconds_left:None},
+        FarmRecord{id:2003,kind:MobKind::Sheep,pos:Vec3::new(10.5,162.,11.5),yaw:0.,health:8.,
+            juvenile_ticks:100,cooldown_ticks:0,sheared:false,wool_color:C::Orange,egg_seconds_left:None},
+    ];
+    w.set_farm_records(&colored).unwrap();
+    let mut first=None;
+    for _ in 0..2 {
+        let bytes=game_to_bytes(&w,Some(&player),&Default::default());
+        assert_eq!(save_version_of(&bytes),Some(jogo_voxel::save::SAVE_VERSION_SHEEP_COLORS));
+        let mut tail=bytes.len()-4;
+        for (magic,inner,variable) in [(b"SCF3",57,false),(b"BGR2",56,true),(b"BEE2",55,true),
+            (b"SGN1",54,true),(b"GFI1",53,true),(b"SQI1",52,true),(b"EPH1",51,false),
+            (b"IFM2",50,false),(b"ABS1",49,false)] {
+            assert_eq!(&bytes[tail-4..tail],magic);
+            assert_eq!(u32::from_le_bytes(bytes[tail-8..tail-4].try_into().unwrap()),inner);
+            tail-=if variable{12+u32::from_le_bytes(bytes[tail-12..tail-8].try_into().unwrap())as usize}
+                else if matches!(magic,b"SCF3"|b"IFM2"){8}else{12};
+        }
+        assert_eq!(&bytes[tail-4..tail],b"FEX1");
+        let reopened=game_from_bytes(&bytes).unwrap();
+        assert_eq!(reopened.versao,58);
+        assert_eq!(reopened.world.farm_records(),colored);
+        assert_eq!(reopened.world.bees,colony);
+        assert_eq!(reopened.world.sign_texts()[&sign_at].sides,[front.clone(),back.clone()]);
+        assert_eq!(reopened.world.item_frames(),&expected);
+        assert_eq!(reopened.world.squid_records(),&rows);
+        assert_eq!(reopened.player.unwrap().survival,player.survival);
+        if let Some(ref previous)=first {assert_eq!(previous,&bytes);}else{first=Some(bytes);}
+        w=reopened.world;
+    }
+    let valid=first.unwrap();
+    let crc_fix=|b:&mut Vec<u8>|{let n=b.len()-4;let crc=jogo_voxel::texpack::crc32(&b[..n]).to_le_bytes();b[n..].copy_from_slice(&crc);};
+    let mut wrong=valid.clone();
+    let at=wrong.len()-12;wrong[at..at+4].copy_from_slice(&58u32.to_le_bytes());crc_fix(&mut wrong);
+    assert!(game_from_bytes(&wrong).is_err());
+    let mut missing=valid.clone();let at=missing.len()-12;
+    missing.drain(at..at+8);missing[4..8].copy_from_slice(&57u32.to_le_bytes());crc_fix(&mut missing);
+    assert!(game_from_bytes(&missing).is_err()); // FAR3 cannot hide in v57.
+    let white=[FarmRecord{wool_color:C::White,..colored[0]},FarmRecord{wool_color:C::White,..colored[1]}];
+    w.set_farm_records(&white).unwrap();
+    assert_eq!(save_version_of(&game_to_bytes(&w,Some(&player),&Default::default())),Some(57));
+    w.set_farm_records(&[]).unwrap();
+    assert_eq!(game_to_bytes(&w,Some(&player),&Default::default()),original);
+    println!("GENERAL_TEN_FOOTERS_OK sheep=58 ages=57 bees=56 signs=55 glow=54 squid=53 phase=52 frame=51 absorption=50 food=49 reopens=7 corrupt=2 legacy=1");
 }

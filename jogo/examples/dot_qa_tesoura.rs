@@ -43,7 +43,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let a = FarmRecord {
         id: (1<<63)|1, kind: MobKind::Sheep,
         pos: Vec3::new(8.0,(y+1) as f32,7.05), yaw: 3.14,
-        health: 8., juvenile_ticks: 0, cooldown_ticks: 0, sheared: false, egg_seconds_left: None,
+        health: 8., juvenile_ticks: 0, cooldown_ticks: 0, sheared: false, wool_color: jogo_voxel::dye_palette::DyeColor::White, egg_seconds_left: None,
     };
     world.set_farm_records(&[a]).map_err(|e| format!("curral: {e:?}"))?;
     let mut camera = Player::new(Vec3::new(8.0,a.pos.y,8.35));

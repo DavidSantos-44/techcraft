@@ -148,6 +148,7 @@ fn save_cod1_preserva_hor1_cfi1_off1_far2_e_retorna_um_peixe() {
         kind: jogo_voxel::mobs::MobKind::Sheep,
         pos: Vec3::new(9.5, 81., 10.5), yaw: 0., health: 8.,
         juvenile_ticks: 0, cooldown_ticks: 0, egg_seconds_left: None, sheared: true,
+        wool_color: jogo_voxel::dye_palette::DyeColor::White,
     };
     w.set_farm_records(&[sheep]).unwrap();
     let mut player = SurvivalState::new();

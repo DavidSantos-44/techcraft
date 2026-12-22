@@ -275,6 +275,11 @@ fn birth_at_contact(
         }
         let mut baby = Mob::new(mobs[i].kind, mobs[i].pos, id);
         baby.id = id;
+        if baby.kind == MobKind::Sheep {
+            baby.restore_wool_color(crate::dye_palette::offspring(
+                mobs[i].wool_color(), mobs[j].wool_color(), (id >> 1) & 1 != 0,
+            ));
+        }
         baby.farm_kept = true;
         baby.breeding = AnimalAge::Juvenile {
             until: now.saturating_add(GROW_TICKS),

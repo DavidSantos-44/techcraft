@@ -1,0 +1,37 @@
+name: "TechCraft: Geral16 com ovelhas e cadeia v58"
+on:
+  push:
+    branches: ['dot/qa-geral16-ovelhas']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  integrated:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: App, colônia e dez rodapés de save
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs --lib --test dot_tesoura --test dot_curral_codec --test dot_drops_save --test dot_postura_save --test dot_bacalhau --test dot_integracao_rio_tesoura --test dot_paleta_cores --test dot_integracao_estado_puffer_moldura --test survival --test final -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          foreach ($marker in @('SHEEP_COLOR_APP_OK dyes=2 same=1 creative=1 shear=1 regrow=1 reopened=2 loot=1 fur_vertices=216','GENERAL_SHEEP_MIXED_APP_OK sheep=1 bees=1 ages=1 signs=1 squid=1 reopens=2','SHEEP_COLOR_SAVE_OK colors=16 rows=16 row_bytes=33 legacy=1 reopened=1','SHEEP_COLOR_LOOT_OK colors=16 shorn=16 restored=16','SHEEP_COLOR_BREED_OK parents=2 orange=1 reopened=1','GENERAL_TEN_FOOTERS_OK sheep=58 ages=57 bees=56 signs=55 glow=54 squid=53 phase=52 frame=51 absorption=50 food=49 reopens=7 corrupt=2 legacy=1','BEES_QA_APP_OK shears=1 comb=3 bottle=1 poison_only=1 duplicate=0 reopened=1','BEES_BREED_APP_OK fed=2 flowers_consumed=2 repeated=0 baby=1 reopened=1')) {
+            if ($status -ne 0 -or $out -cnotcontains $marker) {throw "Faltou $marker"}
+          }
+      - name: Demais alvos
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs --all-targets

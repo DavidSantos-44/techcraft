@@ -51,8 +51,46 @@ impl DyeColor {
         if id==WOOL {return Some(Self::White);}
         id.0.checked_sub(COLORED_WOOL_BLOCK_FIRST).and_then(|n|Self::ALL.get(n as usize+1)).copied()
     }
+    pub fn from_dye(item:ItemId)->Option<Self> {
+        item.0.checked_sub(DYE_FIRST).and_then(|n|Self::ALL.get(n as usize)).copied()
+    }
     pub fn from_wool(item:ItemId)->Option<Self> {
         if item==ITEM_WOOL {return Some(Self::White);}
         item.0.checked_sub(COLORED_WOOL_ITEM_FIRST).and_then(|n|Self::ALL.get(n as usize+1)).copied()
+    }
+}
+
+// Candidate inheritance in isolated branch: documented red+yellow mix and
+// identical parents; use existing two-dye shapeless recipe for other mixes.
+// Unmixable parent choice and exact Java random sequence still need audit.
+pub(crate) fn offspring(a:DyeColor,b:DyeColor,choose_b:bool)->DyeColor {
+    if a==b{return a;}
+    static MIX:std::sync::OnceLock<[[Option<DyeColor>;16];16]>=std::sync::OnceLock::new();
+    let mix=MIX.get_or_init(||{
+        let mut table=[[None;16];16];
+        for recipe in crate::crafting::recipes() {
+            if !recipe.is_shapeless() || recipe.ingredients.len()!=2 {continue;}
+            if let (Some(x),Some(y),Some(result))=(DyeColor::from_dye(recipe.ingredients[0]),
+                DyeColor::from_dye(recipe.ingredients[1]),DyeColor::from_dye(recipe.output)) {
+                table[x as usize][y as usize]=Some(result);
+                table[y as usize][x as usize]=Some(result);
+            }
+        }
+        table
+    });
+    if let Some(color)=mix[a as usize][b as usize]{return color;}
+    if choose_b{b}else{a}
+}
+
+#[cfg(test)]
+mod sheep_cross_tests {
+    use super::*;
+    #[test]
+    fn documented_cross_and_same_color(){
+        assert_eq!(offspring(DyeColor::Yellow,DyeColor::Red,false),DyeColor::Orange);
+        assert_eq!(offspring(DyeColor::Red,DyeColor::Yellow,true),DyeColor::Orange);
+        for c in DyeColor::ALL{assert_eq!(offspring(c,c,true),c);}
+        assert_eq!(offspring(DyeColor::Blue,DyeColor::Brown,false),DyeColor::Blue);
+        assert_eq!(offspring(DyeColor::Blue,DyeColor::Brown,true),DyeColor::Brown);
     }
 }
