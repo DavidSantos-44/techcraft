@@ -6903,3 +6903,55 @@ mod survival_hud_cache_bench {
         }
     }
 }
+
+/// Letras da placa em coordenadas locais do painel. O atlas da
+/// instalação já foi convertido em sprites; este resultado é cacheado
+/// por texto/face na casca, não rebakeado por frame.
+pub fn sign_line_mesh(text:&str)->Vec<[f32;2]>{
+    let font=crate::texpack::global().map(|p|&p.hud().inventory_font);
+    let px=0.008f32;
+    let width=crate::sign::line_width(text)as f32*px;
+    let mut x=-width*0.5;let mut out=Vec::new();
+    for ch in text.chars(){
+        if let Some(glyph)=font.and_then(|m|m.get(&ch)){
+            let mut v=Vec::new();
+            for r in &glyph.rects{
+                let [a,b,c,d]=r.xyxy;
+                push_quad(&mut v,x+a as f32*px,-(d as f32)*px,x+c as f32*px,-(b as f32)*px,[1.;4]);
+            }
+            out.extend(v.into_iter().map(|v|v.position));x+=(glyph.width+1)as f32*px;
+        }else{
+            let mut v=Vec::new();
+            let mut buf=[0;4];let text=ch.encode_utf8(&mut buf);
+            push_text_pass(&mut v,text,x,-0.016,px*7./5.,1.,[1.;4]);
+            out.extend(v.into_iter().map(|v|v.position));x+=6.*px;
+        }
+    }
+    out
+}
+pub const SIGN_DONE:Rect=(-0.27,-0.77,0.27,-0.61);
+/// Tela própria: quatro linhas e botão concluído, sem inventário
+/// nem cursor de item. A simulação do mundo continua.
+pub fn sign_edit_hud(edit:&crate::sign::EditSign,aspect:f32)->Vec<HudVertex>{
+    let mut out=Vec::new();
+    push_quad(&mut out,-1.,-1.,1.,1.,[0.,0.,0.,0.55]);
+    push_text_centered(&mut out,"Editar texto da placa",0.,0.68,0.04,aspect,[1.;4]);
+    let left=-0.48;let right=0.48;
+    push_quad(&mut out,left,-0.42,right,0.45,[0.61,0.43,0.24,1.]);
+    let font=crate::texpack::global().map(|p|&p.hud().inventory_font);
+    for i in 0..4{
+        let line=&edit.text[i];let top=0.32-i as f32*0.18;
+        if let Some(font)=font.filter(|f|inventory_font_width(line,f).is_some()){
+            let width=inventory_font_width(line,font).unwrap_or(0.)*0.009;
+            push_inventory_font(&mut out,line,(-width*0.5,top),(0.009,0.016),[0.04,0.02,0.01,1.],font);
+        }else{
+            push_text_centered(&mut out,line,0.,top,0.023,aspect,[0.04,0.02,0.01,1.]);
+        }
+        if edit.line==i{
+            push_quad(&mut out,left+0.02,top-0.12,right-0.02,top-0.117,[1.,1.,1.,0.8]);
+        }
+    }
+    push_quad(&mut out,SIGN_DONE.0,SIGN_DONE.1,SIGN_DONE.2,SIGN_DONE.3,[0.35,0.35,0.35,1.]);
+    push_text_centered(&mut out,"Concluído",0.,-0.632,0.026,aspect,[1.;4]);
+    out
+}

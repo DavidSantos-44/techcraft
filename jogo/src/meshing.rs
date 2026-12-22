@@ -1234,6 +1234,12 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                 // (lateral da cama de terra, baú liso: fotos do
                 // David, 2026-12-12). Colisão/raycast seguem
                 // `shape_boxes`.
+                if let Some(pose)=crate::sign::SignPose::from_id(id){
+                    let (sky,block)=light_at([x,y,z]);
+                    let parts=crate::mob_model::sign_parts(matches!(pose,crate::sign::SignPose::Wall(_)));
+                    push_entity_parts(&mut mesh,[ox+x,y,oz+z],&parts,pose.yaw(),[light_curve(sky),light_curve(block)]);
+                    continue;
+                }
                 if is_bed(id) || crate::block::is_chest(id) || crate::block::is_ender_chest(id)
                     || crate::block::dragon_head_pose(id).is_some() || id == WITHER_SKULL || id == END_CRYSTAL {
                     let def = registry.get(id);

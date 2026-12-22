@@ -48,6 +48,9 @@ use crate::vanilla_data::{parse_json, IdResolver, Json};
 /// ar/fluidos/portal/moldura (inquebráveis), tech/cinética/digital
 /// (drop próprio preservado), funil (cinética), caule de melancia.
 pub fn block_vanilla_id(block: BlockId) -> Option<&'static str> {
+    if let Some(p)=crate::sign::SignPose::from_id(block){
+        return Some(if matches!(p,crate::sign::SignPose::Wall(_)){"oak_wall_sign"}else{"oak_sign"});
+    }
     use crate::block as b;
     let id = match block {
         b::GRASS => "grass_block",

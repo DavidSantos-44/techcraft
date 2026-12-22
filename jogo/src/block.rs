@@ -443,6 +443,9 @@ pub const ENDER_CHEST: BlockId = BlockId(566);
 pub const ENDER_CHEST_LAST: BlockId = BlockId(569);
 pub const DRAGON_HEAD: BlockId = BlockId(570);
 pub const DRAGON_HEAD_LAST: BlockId = BlockId(577);
+pub const OAK_SIGN_FIRST:BlockId=BlockId(578);
+pub const OAK_WALL_SIGN_FIRST:BlockId=BlockId(594);
+pub const OAK_SIGN_LAST:BlockId=BlockId(597);
 
 pub fn door_powered(id: BlockId) -> bool {
     (POWERED_DOOR_FIRST.0..=POWERED_DOOR_LAST.0).contains(&id.0)
@@ -1681,6 +1684,7 @@ const fn is_full_cube_reference(id: BlockId) -> bool {
         | 518..=563 // escadas purpur e varas do End
         | 566..=569 // orientações do baú do Ender
         | 570..=577 // cabeça no piso ou na parede
+        | 578..=597 // placas finas não colidíveis
         | 330..=361 // repetidor
         | 362..=489 // comparador
         | 214..=227 // grama alta, flor, culturas
@@ -2954,7 +2958,11 @@ impl BlockRegistry {
             add(custom("cabeça de dragão",[0.23,0.16,0.28],tex::TILE_DRAGON_FACE,true)
                 .hardness(1.0).drop(it::ITEM_DRAGON_HEAD,1,1));
         }
-        debug_assert_eq!(r.defs.len(), DRAGON_HEAD_LAST.0 as usize + 1);
+        for _ in OAK_SIGN_FIRST.0..=OAK_SIGN_LAST.0{
+            add(custom("placa de carvalho",[0.68,0.50,0.29],tex::TILE_PLANKS,false)
+                .hardness(1.).tool(ToolKind::Axe,0).drop(it::ITEM_OAK_SIGN,1,1));
+        }
+        debug_assert_eq!(r.defs.len(), OAK_SIGN_LAST.0 as usize + 1);
         r
     }
 

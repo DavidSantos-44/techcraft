@@ -224,6 +224,9 @@ pub const SAVE_VERSION_FOOD_EXHAUSTION: u32 = 49;
 const FOOD_EXHAUSTION_FOOTER: &[u8;4] = b"FEX1";
 pub const SAVE_VERSION_GENERAL_ITEM_FRAME:u32=51;
 const GENERAL_ITEM_FRAME_FOOTER:&[u8;4]=b"IFM2";
+pub const SAVE_VERSION_SIGNS:u32=55;
+const SIGN_FOOTER:&[u8;4]=b"SGN1";
+const SIGN_ARCHIVE:&[u8;4]=b"SGT1";
 const AQUIFER_FOOTER: &[u8;4] = b"AQF1";
 const PHANTOM_REST_FOOTER: &[u8;4] = b"RST1";
 const ELYTRA_REPAIR_FOOTER: &[u8; 4] = b"MEM1";
@@ -233,7 +236,7 @@ const ENDER_STORAGE_FOOTER: &[u8; 4] = b"END1";
 fn supported_save_version(version: u32) -> bool {
     (1..=SAVE_VERSION_DISCOVERY).contains(&version)
         || matches!(version, SAVE_VERSION_ENDER_STORAGE | SAVE_VERSION_DRAGON_TROPHY | SAVE_VERSION_CHORUS_FLOWER | SAVE_VERSION_ELYTRA_REPAIR | SAVE_VERSION_PHANTOM_REST)
-        || matches!(version, SAVE_VERSION_AQUIFER_PERIMETER | SAVE_VERSION_FOOD_EXHAUSTION | SAVE_VERSION_GENERAL_ITEM_FRAME)
+        || matches!(version, SAVE_VERSION_AQUIFER_PERIMETER | SAVE_VERSION_FOOD_EXHAUSTION | SAVE_VERSION_GENERAL_ITEM_FRAME | SAVE_VERSION_SIGNS)
 }
 const DISCOVERY_FOOTER: &[u8;4] = b"RCP1";
 use crate::vanilla_data::recipe_discovery::DiscoverySave;
@@ -244,6 +247,7 @@ const SAVE_FEATURE_STONE_PLATE: u8 = 8;
 const SAVE_FEATURE_POWERED_DOOR: u8 = 16;
 const SAVE_FEATURE_ENDER_CHEST: u8 = 32;
 const SAVE_FEATURE_DRAGON_TROPHY: u8 = 64;
+const SAVE_FEATURE_SIGN:u8=128;
 
 /// Altura do mundo até a v15 (y interno 0..127).
 pub const LEGACY_WORLD_HEIGHT: i32 = crate::chunk::LEGACY_WORLD_HEIGHT;
@@ -983,6 +987,30 @@ fn game_to_bytes_body(
         out.extend_from_slice(GENERAL_ITEM_FRAME_FOOTER);
         out[4..8].copy_from_slice(&SAVE_VERSION_GENERAL_ITEM_FRAME.to_le_bytes());
     }
+    let sign_item=crate::item::ITEM_OAK_SIGN;
+    let sign_inventory=has_vanilla_item(sign_item)
+        ||ender_storage.is_some_and(|c|c.slots.iter().any(|&s|saved_item_matches(s,sign_item)))
+        ||std::iter::once(world).chain(others.iter().map(|(w,_)|*w)).any(|w|
+            w.item_frames().iter().any(|f|saved_item_matches(f.content,sign_item)));
+    let mut records:Vec<_>=std::iter::once(world).chain(others.iter().map(|(w,_)|*w))
+        .flat_map(|w|w.sign_texts().iter().map(|(&p,t)|(w.dimension.id(),p,w.get_block(p),t)))
+        .collect();
+    records.sort_unstable_by_key(|(d,p,_,_)|(*d,p.x,p.y,p.z));
+    if !records.is_empty()||sign_inventory||chunk_features&SAVE_FEATURE_SIGN!=0{
+        let start=out.len();out.extend_from_slice(SIGN_ARCHIVE);
+        out.extend_from_slice(&(records.len()as u16).to_le_bytes());
+        for (dim,pos,id,text) in records{
+            out.push(dim);for c in [pos.x,pos.y,pos.z]{out.extend_from_slice(&c.to_le_bytes());}
+            out.extend_from_slice(&id.0.to_le_bytes());
+            for line in text.sides.iter().flatten(){
+                out.extend_from_slice(&(line.len()as u16).to_le_bytes());out.extend_from_slice(line.as_bytes());
+            }
+        }
+        let size=(out.len()-start)as u32;
+        let inner:[u8;4]=out[4..8].try_into().unwrap();
+        out.extend_from_slice(&size.to_le_bytes());out.extend_from_slice(&inner);out.extend_from_slice(SIGN_FOOTER);
+        out[4..8].copy_from_slice(&SAVE_VERSION_SIGNS.to_le_bytes());
+    }
     let crc = crc32(&out);
     out.extend_from_slice(&crc.to_le_bytes());
     out
@@ -1709,6 +1737,7 @@ fn save_feature_bits(id:u16)->u8 {
     else if crate::block::door_powered(BlockId(id)) {SAVE_FEATURE_POWERED_DOOR}
     else if crate::block::is_ender_chest(BlockId(id)) {SAVE_FEATURE_ENDER_CHEST}
     else if crate::block::dragon_head_pose(BlockId(id)).is_some() {SAVE_FEATURE_DRAGON_TROPHY}
+    else if crate::sign::SignPose::from_id(BlockId(id)).is_some(){SAVE_FEATURE_SIGN}
     else {0}
 }
 
@@ -2382,21 +2411,33 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
     if !supported_save_version(actual_version) {
         return Err(SaveError::UnsupportedVersion(actual_version));
     }
-    let general_frame_version=actual_version==SAVE_VERSION_GENERAL_ITEM_FRAME;
+    let (body,frame_version,sign_payload)=if actual_version==SAVE_VERSION_SIGNS{
+        let footer=body.len().checked_sub(12).filter(|&i|i>=8).ok_or(SaveError::Truncated)?;
+        if &body[footer+8..]!=SIGN_FOOTER{return Err(SaveError::CorruptChunk);}
+        let size=u32::from_le_bytes(body[footer..footer+4].try_into().unwrap())as usize;
+        if size<6||size>6+3*crate::sign::MAX_SIGNS*(15+8*(2+crate::sign::MAX_LINE_BYTES)){
+            return Err(SaveError::CorruptChunk);
+        }
+        let inner=u32::from_le_bytes(body[footer+4..footer+8].try_into().unwrap());
+        if inner<SAVE_VERSION||inner==SAVE_VERSION_SIGNS||!supported_save_version(inner){return Err(SaveError::CorruptChunk);}
+        let start=footer.checked_sub(size).filter(|&i|i>=8).ok_or(SaveError::Truncated)?;
+        (&body[..start],inner,Some(&body[start..footer]))
+    }else{(body,actual_version,None)};
+    let general_frame_version=frame_version==SAVE_VERSION_GENERAL_ITEM_FRAME;
     let (body, food_version)=if general_frame_version{
         let footer=body.len().checked_sub(8).filter(|&i|i>=8).ok_or(SaveError::Truncated)?;
         if &body[footer+4..]!=GENERAL_ITEM_FRAME_FOOTER{return Err(SaveError::CorruptChunk);}
         let inner=u32::from_le_bytes(body[footer..footer+4].try_into().unwrap());
-        if inner<SAVE_VERSION || inner==SAVE_VERSION_GENERAL_ITEM_FRAME || !supported_save_version(inner){return Err(SaveError::CorruptChunk);}
+        if inner<SAVE_VERSION || matches!(inner,SAVE_VERSION_GENERAL_ITEM_FRAME|SAVE_VERSION_SIGNS) || !supported_save_version(inner){return Err(SaveError::CorruptChunk);}
         (&body[..footer],inner)
-    }else{(body,actual_version)};
+    }else{(body,frame_version)};
     let (body, aquifer_version, food_exhaustion) = if food_version == SAVE_VERSION_FOOD_EXHAUSTION {
         let footer = body.len().checked_sub(12).filter(|&at| at >= 8).ok_or(SaveError::Truncated)?;
         if &body[footer+8..] != FOOD_EXHAUSTION_FOOTER { return Err(SaveError::CorruptChunk); }
         let value = f32::from_le_bytes(body[footer..footer+4].try_into().unwrap());
         let inner = u32::from_le_bytes(body[footer+4..footer+8].try_into().unwrap());
         if !(0.0..4.0).contains(&value) || inner < SAVE_VERSION
-            || matches!(inner,SAVE_VERSION_FOOD_EXHAUSTION|SAVE_VERSION_GENERAL_ITEM_FRAME) || !supported_save_version(inner) {
+            || matches!(inner,SAVE_VERSION_FOOD_EXHAUSTION|SAVE_VERSION_GENERAL_ITEM_FRAME|SAVE_VERSION_SIGNS) || !supported_save_version(inner) {
             return Err(SaveError::CorruptChunk);
         }
         (&body[..footer], inner, Some(value))
@@ -2406,7 +2447,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         if &body[footer+8..] != AQUIFER_FOOTER {return Err(SaveError::CorruptChunk);}
         let len=u32::from_le_bytes(body[footer..footer+4].try_into().unwrap()) as usize;
         let inner=u32::from_le_bytes(body[footer+4..footer+8].try_into().unwrap());
-        if len<30 || inner<SAVE_VERSION || matches!(inner, SAVE_VERSION_AQUIFER_PERIMETER | SAVE_VERSION_FOOD_EXHAUSTION | SAVE_VERSION_GENERAL_ITEM_FRAME) || !supported_save_version(inner) {
+        if len<30 || inner<SAVE_VERSION || matches!(inner, SAVE_VERSION_AQUIFER_PERIMETER | SAVE_VERSION_FOOD_EXHAUSTION | SAVE_VERSION_GENERAL_ITEM_FRAME | SAVE_VERSION_SIGNS) || !supported_save_version(inner) {
             return Err(SaveError::CorruptChunk);
         }
         let start=footer.checked_sub(len).filter(|&at|at>=8).ok_or(SaveError::Truncated)?;
@@ -2417,7 +2458,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         if &body[footer+12..] != PHANTOM_REST_FOOTER { return Err(SaveError::CorruptChunk); }
         let ns=u64::from_le_bytes(body[footer..footer+8].try_into().unwrap());
         let inner=u32::from_le_bytes(body[footer+8..footer+12].try_into().unwrap());
-        if ns==0 || inner<SAVE_VERSION || matches!(inner, SAVE_VERSION_PHANTOM_REST | SAVE_VERSION_AQUIFER_PERIMETER | SAVE_VERSION_FOOD_EXHAUSTION | SAVE_VERSION_GENERAL_ITEM_FRAME) || !supported_save_version(inner) {
+        if ns==0 || inner<SAVE_VERSION || matches!(inner, SAVE_VERSION_PHANTOM_REST | SAVE_VERSION_AQUIFER_PERIMETER | SAVE_VERSION_FOOD_EXHAUSTION | SAVE_VERSION_GENERAL_ITEM_FRAME | SAVE_VERSION_SIGNS) || !supported_save_version(inner) {
             return Err(SaveError::CorruptChunk);
         }
         let rest=crate::phantom_rest::RestClock::from_persisted(ns).ok_or(SaveError::CorruptChunk)?;
@@ -2780,7 +2821,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
     if (inner_version == SAVE_VERSION_DISCOVERY && player.is_none())
         || ((inner_version == SAVE_VERSION_DISCOVERY || ender_payload.is_some() || outer_version == SAVE_VERSION_DRAGON_TROPHY
             || chorus_version == SAVE_VERSION_CHORUS_FLOWER
-            || repair_version == SAVE_VERSION_ELYTRA_REPAIR || phantom_rest.is_some() || food_exhaustion.is_some() || general_frame_version) && r.at != body.len())
+            || repair_version == SAVE_VERSION_ELYTRA_REPAIR || phantom_rest.is_some() || food_exhaustion.is_some() || general_frame_version || sign_payload.is_some()) && r.at != body.len())
         || (outer_version != SAVE_VERSION_DRAGON_TROPHY && chunk_features & SAVE_FEATURE_DRAGON_TROPHY != 0)
         || (ender_payload.is_none() && chunk_features & SAVE_FEATURE_ENDER_CHEST != 0)
     {
@@ -2830,6 +2871,49 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         ||others.iter().any(|d|VanillaSavedSlots{furnaces:&d.furnaces,chests:&d.chests,
             enchanting:&d.enchanting,anvils:&d.anvils,brewing:Some(&d.brewing)}.has_item(&d.world,frame_item));
     if general_frame_version!=(modern_frame_data||frame_item_present){return Err(SaveError::CorruptChunk);}
+    let sign_item=crate::item::ITEM_OAK_SIGN;
+    let sign_inventory=player_save_has_item(player.as_ref(),sign_item)
+        ||player.as_ref().and_then(|p|p.survival.ender_storage()).is_some_and(|c|c.slots.iter().any(|&s|saved_item_matches(s,sign_item)))
+        ||active_frame_slots.has_item(&world,sign_item)
+        ||others.iter().any(|d|VanillaSavedSlots{furnaces:&d.furnaces,chests:&d.chests,enchanting:&d.enchanting,
+            anvils:&d.anvils,brewing:Some(&d.brewing)}.has_item(&d.world,sign_item))
+        ||std::iter::once(&world).chain(others.iter().map(|d|&d.world)).any(|w|
+            w.item_frames().iter().any(|f|saved_item_matches(f.content,sign_item)));
+    if sign_payload.is_some()!=(sign_inventory||chunk_features&SAVE_FEATURE_SIGN!=0){return Err(SaveError::CorruptChunk);}
+    if let Some(payload)=sign_payload{
+        if !payload.starts_with(SIGN_ARCHIVE){return Err(SaveError::CorruptChunk);}
+        let mut r=Reader{data:payload,at:4};let count=r.u16()? as usize;
+        if count>3*crate::sign::MAX_SIGNS{return Err(SaveError::CorruptChunk);}
+        let mut maps:[HashMap<IVec3,crate::sign::SignText>;3]=Default::default();
+        let mut previous=None;
+        for _ in 0..count{
+            let dim=r.u8()?;let x=r.i32()?;let y=r.i32()?;let z=r.i32()?;let raw=BlockId(r.u16()?);
+            let key=(dim,x,y,z);
+            if previous.is_some_and(|last|last>=key){return Err(SaveError::CorruptChunk);}
+            previous=Some(key);
+            let d=Dimension::from_id(dim).ok_or(SaveError::CorruptChunk)?;
+            let p=IVec3::new(x,y,z);
+            let dest=if d==world.dimension{&world}else{&others.iter().find(|o|o.dimension==d).ok_or(SaveError::CorruptChunk)?.world};
+            if !dest.is_resident(p)||dest.get_block(p)!=raw||crate::sign::SignPose::from_id(raw).is_none(){return Err(SaveError::CorruptChunk);}
+            let mut text=crate::sign::SignText::default();
+            for line in text.sides.iter_mut().flatten(){
+                let len=r.u16()? as usize;
+                if len>crate::sign::MAX_LINE_BYTES{return Err(SaveError::CorruptChunk);}
+                let s=std::str::from_utf8(r.take(len)?).map_err(|_|SaveError::CorruptChunk)?;
+                if !crate::sign::valid_line(s){return Err(SaveError::CorruptChunk);}
+                *line=s.to_string();
+            }
+            maps[dim as usize].insert(p,text);
+        }
+        if r.at!=payload.len(){return Err(SaveError::CorruptChunk);}
+        for w in std::iter::once(&mut world).chain(others.iter_mut().map(|d|&mut d.world)){
+            // Somente em leitura de mundos com placas; nenhum custo
+            // na simulação/mundo legado. Todo bloco tem texto, mesmo vazio.
+            let total=w.chunks().flat_map(|c|c.blocks()).filter(|&&b|crate::sign::SignPose::from_id(b).is_some()).count();
+            let data=std::mem::take(&mut maps[w.dimension.id()as usize]);
+            if total!=data.len()||!w.restore_sign_texts(data){return Err(SaveError::CorruptChunk);}
+        }
+    }
     Ok(SaveGame {
         base_seed,
         dimension,

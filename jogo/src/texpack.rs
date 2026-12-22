@@ -1642,6 +1642,7 @@ const EXTRA_EXACT_TILES: &[(u16, &str)] = &[
     (tex::TILE_ITEM_FRAME, "item/item_frame"),
     (tex::TILE_ITEM_FRAME_BACK, "block/item_frame"),
     (tex::TILE_ITEM_FRAME_WOOD, "block/birch_planks"),
+    (tex::TILE_OAK_SIGN,"item/oak_sign"),
     (tex::TILE_DARK_OAK_LOG_TOP, "block/dark_oak_log_top"),
     (tex::TILE_PUMPKIN_SIDE, "block/pumpkin_side"),
     (tex::TILE_PUMPKIN_TOP, "block/pumpkin_top"),
@@ -1888,6 +1889,7 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
     i!("elitros", "item/elytra"),
     i!("membrana de phantom", "item/phantom_membrane"),
     i!("moldura de item", "item/item_frame"),
+    i!("placa de carvalho","item/oak_sign"),
     i!("foguete de papel", "item/firework_rocket"),
     i!("estrela do vazio", "item/nether_star"),
     ItemIconSpec {
@@ -2675,6 +2677,7 @@ fn sheet_specs() -> Vec<(crate::mob_model::EntitySheet, &'static str, &'static [
         (S::Bed, "entity/bed/red", &[]),
         (S::Chest, "entity/chest/normal", &[]),
         (S::EnderChest, "entity/chest/ender", &[]),
+        (S::SignOak,"entity/signs/oak",&[]),
         (S::EndCrystal, "entity/end_crystal/end_crystal", &[]),
     ]
 }

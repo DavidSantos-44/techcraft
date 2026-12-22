@@ -98,6 +98,7 @@ pub const ITEM_SALMON: ItemId = ItemId(681);
 pub const ITEM_COOKED_SALMON: ItemId = ItemId(682);
 pub const ITEM_TROPICAL_FISH: ItemId = ItemId(683);
 pub const ITEM_ITEM_FRAME: ItemId = ItemId(684);
+pub const ITEM_OAK_SIGN:ItemId=ItemId(688);
 pub const ITEM_LEATHER: ItemId = ItemId(123);
 pub const ITEM_SUGAR: ItemId = ItemId(124);
 pub const ITEM_BUCKET: ItemId = ItemId(125);
@@ -718,6 +719,7 @@ impl ItemRegistry {
         });
         add(material(ITEM_LEATHER, "couro", [0.58, 0.38, 0.24], tex::TILE_PLANKS));
         add(material(ITEM_ITEM_FRAME, "moldura de item", [0.68,0.48,0.28], tex::TILE_ITEM_FRAME));
+        add(ItemDef{max_stack:16,places:Some(crate::block::OAK_SIGN_FIRST),..material(ITEM_OAK_SIGN,"placa de carvalho",[0.68,0.50,0.29],tex::TILE_OAK_SIGN)});
         add(material(ITEM_SUGAR, "acucar", [0.96, 0.96, 0.94], tex::TILE_WOOL));
         add(material(ITEM_QUARTZ, "quartzo", [0.94, 0.90, 0.84], tex::TILE_QUARTZ_BLOCK));
         add(material(ITEM_GLOWSTONE_DUST, "po luminoso", [0.98, 0.78, 0.34], tex::TILE_GLOWSTONE));
@@ -1359,6 +1361,7 @@ impl ItemRegistry {
     pub fn item_for_block(&self, block: BlockId) -> Option<ItemId> {
         if crate::block::is_ender_chest(block) { return Some(ITEM_ENDER_CHEST); }
         if crate::block::dragon_head_pose(block).is_some() { return Some(ITEM_DRAGON_HEAD); }
+        if crate::sign::SignPose::from_id(block).is_some(){return Some(ITEM_OAK_SIGN);}
         self.defs
             .iter()
             .filter(|d| d.places == Some(block))

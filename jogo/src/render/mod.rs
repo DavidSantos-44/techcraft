@@ -2289,6 +2289,9 @@ struct App {
     break_cooldown: f32,
     /// Tela aberta: inventário (2x2), bancada (3x3) ou fornalha.
     ui_open: bool,
+    sign_edit:Option<crate::sign::EditSign>,
+    sign_cache:std::cell::RefCell<HashMap<IVec3,(Dimension,crate::block::BlockId,crate::sign::SignText,Vec<(usize,[f32;2])>)>>,
+    sign_support_timer:f32,
     /// Posição da fornalha aberta, se a tela atual for dela.
     furnace_open: Option<IVec3>,
     /// Posição do baú aberto, se a tela atual for dele.
@@ -2569,6 +2572,7 @@ impl App {
             place_timer: 0.0,
             break_cooldown: 0.0,
             ui_open: false,
+            sign_edit:None,sign_cache:Default::default(),sign_support_timer:0.,
             furnace_open: None,
             chest_open: None,
             enchant_open: None,
@@ -3679,6 +3683,7 @@ impl App {
     fn pop_unsupported(&mut self, below: IVec3) {
         let lost=self.world.update_frames_at_edit(below);
         for f in lost { self.frame_break_drops(f); }
+        self.prune_sign_support(Some(below));
         self.notify_falling(below);
         self.prune_ladder_support(below);
         for delta in [IVec3::new(0,1,0),IVec3::new(0,0,-1),IVec3::new(0,0,1),
@@ -3840,6 +3845,13 @@ impl App {
         true
     }
 
+    fn prune_sign_support(&mut self,edited:Option<IVec3>){
+        for p in self.world.unsupported_signs(edited){
+            self.world.set_block(p,crate::block::AIR);
+            self.queue_affected(p);self.redstone.notify(p);self.fluids.notify(p);
+            self.drops.push(DroppedItem::from_block(ItemStack::new(&self.items,crate::item::ITEM_OAK_SIGN,1),p));
+        }
+    }
     fn prune_item_frame_support(&mut self){
         for f in self.world.prune_item_frames(None){self.frame_break_drops(f);}
     }
@@ -4515,6 +4527,33 @@ impl App {
         // filtro, tirar celula); sem Control o clique abre
         // comercio/tela. Ver crate::keys.
         let sneaking = sneak_pressed(self.mod_keys());
+        if let Some(block)=hit.filter(|h|crate::sign::SignPose::from_id(h.id).is_some()){
+            if !sneaking {
+                if initial_click{
+                    let pose=crate::sign::SignPose::from_id(block.id).unwrap();
+                    self.open_sign(block.block,pose.side(block.block,eye));
+                }
+                return;
+            }
+        }
+        if self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_OAK_SIGN){
+            if initial_click{
+                if let Some(target)=hit.filter(|h|h.distance<=if self.survival.mode.is_creative(){5.}else{4.5}){
+                    if let Some(pose)=crate::sign::SignPose::from_click(target.normal,self.player.yaw){
+                        let at=target.place_pos();
+                        if self.world.place_sign(at,pose){
+                            if self.survival.mode==GameMode::Survival{
+                                self.survival.inventory.consume_from(self.survival.inventory.selected,1);
+                            }
+                            self.queue_affected(at);self.redstone.notify(at);self.fluids.notify(at);
+                            self.play_at_block(Sound::BlockPlace(material_for_block(pose.id())),at);
+                            self.open_sign(at,0);
+                        }
+                    }
+                }
+            }
+            return;
+        }
         if let Some(block) = hit.filter(|h|h.id==crate::block::HOPPER && !sneaking && self.shulker_session.is_some()) {
             if initial_click {self.open_hopper_qa(block.block);}
             return;
@@ -6325,6 +6364,24 @@ impl App {
         [state.item, state.lapis]
     }
 
+    fn open_sign(&mut self,at:IVec3,side:usize){
+        let Some(text)=self.world.sign_texts().get(&at).map(|s|s.sides[side].clone())else{return;};
+        if self.ui_open{self.close_ui();}
+        self.sign_edit=Some(crate::sign::EditSign{at,id:self.world.get_block(at),side,line:0,text});
+        self.ui_open=true;self.keys.clear();self.mouse_left=false;self.mouse_right=false;
+        self.set_grab(false);
+    }
+    fn sign_key(&mut self,code:KeyCode,text:Option<&str>)->bool{
+        let Some(edit)=self.sign_edit.as_mut()else{return false;};
+        match code{
+            KeyCode::Escape=>self.close_ui(),
+            KeyCode::ArrowUp=>edit.move_line(-1),
+            KeyCode::ArrowDown|KeyCode::Enter=>edit.move_line(1),
+            KeyCode::Backspace=>edit.backspace(),
+            _=>if let Some(text)=text{edit.insert(text);},
+        }
+        true
+    }
     fn close_ui_key(&mut self, key: KeyCode) -> bool {
         if !self.ui_open || !matches!(key, KeyCode::KeyE | KeyCode::Escape) {
             return false;
@@ -6347,6 +6404,9 @@ impl App {
             return;
         }
         self.ui_open = false;
+        if let Some(edit)=self.sign_edit.take(){
+            self.world.set_sign_text(edit.at,edit.id,edit.side,edit.text);
+        }
         self.recipe_book = Default::default();
         self.creative_search_focused = false;
         self.jump_double_tap.reset();
@@ -7349,6 +7409,11 @@ impl App {
 
     /// Clique na tela de inventário/crafting.
     fn ui_click(&mut self, right_button: bool) {
+        if self.sign_edit.is_some(){
+            let (x,y)=self.mouse_ndc;let p=crate::hud::SIGN_DONE;
+            if !right_button&&(p.0..=p.2).contains(&x)&&(p.1..=p.3).contains(&y){self.close_ui();}
+            return;
+        }
         self.audio.play(Sound::UiClick, 0.7);
         if let Some(id) = self.horse_equipment_open {
             self.horse_equipment_click(id, right_button);
@@ -8177,7 +8242,11 @@ impl App {
         // A grade e o cursor viram inventário ou drop antes do snapshot;
         // nenhum item é emprestado ao arquivo de um mundo carregado depois.
         self.close_ui();
-        self.prune_item_frame_support();
+        self.prune_item_frame_support();self.prune_sign_support(None);
+        if !self.world.valid_sign_records()||self.inactive.iter().any(|d|!d.world.valid_sign_records()){
+            self.show_error("NÃO DEU PARA SALVAR","Texto de placas inválido. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
+            return false;
+        }
         self.observe_recipe_discovery();
         let archive_falling=|world:&mut World,state:&crate::falling_blocks::FallingRuntime| {
             state.saved_records(world).is_some_and(|rows|world.set_falling_records(&rows))
@@ -8754,6 +8823,12 @@ impl App {
     }
 
     fn update(&mut self, dt: f32) {
+        if self.screen==ShellScreen::Playing&&!self.world.sign_texts().is_empty(){
+            self.sign_support_timer+=dt;
+            if self.sign_support_timer>=1.{
+                self.sign_support_timer=0.;self.prune_sign_support(None);
+            }
+        }
         if self.screen==ShellScreen::Playing && !self.world.item_frames().is_empty() {
             self.frame_support_timer+=dt;
             if self.frame_support_timer>=1.0 {
@@ -10558,6 +10633,35 @@ impl App {
         }
     }
 
+    fn sign_vertices(&self,out:&mut Vec<GpuVertex>,view:Option<&Frustum>){
+        if self.world.sign_texts().is_empty(){return;}
+        let mut cache=self.sign_cache.borrow_mut();
+        if cache.len()>256{cache.clear();}
+        for (&at,text) in self.world.sign_texts(){
+            let id=self.world.get_block(at);
+            let Some(pose)=crate::sign::SignPose::from_id(id)else{continue;};
+            let center=pose.center(at);
+            if (center-self.player.pos).length()>16.||view.is_some_and(|v|outside_entity_sides(v,center,0.8)){continue;}
+            let side=pose.side(at,self.player.eye());
+            let normal=pose.front()*if side==0{1.}else{-1.};
+            let right=Vec3::new(0.,1.,0.).cross(normal);
+            let row=cache.entry(at).or_insert_with(||(self.world.dimension,id,crate::sign::SignText::default(),Vec::new()));
+            if row.0!=self.world.dimension||row.1!=id||&row.2!=text{
+                row.0=self.world.dimension;row.1=id;row.2=text.clone();row.3.clear();
+                for (face,lines) in text.sides.iter().enumerate(){
+                    for (i,line) in lines.iter().enumerate(){
+                        row.3.extend(crate::hud::sign_line_mesh(line).into_iter().map(|v|(face,[v[0],v[1]+0.185-i as f32*0.096])));
+                    }
+                }
+            }
+            let light=self.light_at(center);
+            for &(_,xy) in row.3.iter().filter(|(face,_)|*face==side){
+                let p=center+normal*0.044+right*xy[0]+Vec3::new(0.,xy[1],0.);
+                out.push(GpuVertex{position:[p.x,p.y,p.z],normal:[normal.x,normal.y,normal.z],color:[0.018,0.012,0.007,1.],
+                    uv:[0.5,0.5],tile:crate::texture::TILE_WOOL as u32,light});
+            }
+        }
+    }
     fn ship_frame_vertices(&self,out:&mut Vec<GpuVertex>,view:Option<&Frustum>) {
         use crate::item_frame::FrameState;
         if self.world.item_frames().is_empty(){return;}
@@ -10769,6 +10873,7 @@ impl App {
         self.campfire_food_vertices(&mut out);
         self.cod_vertices(&mut out,time);
         self.ship_frame_vertices(&mut out,view);
+        self.sign_vertices(&mut out,view);
         self.city_banners.append_visible(&self.world,self.player.pos,&mut out,|p| self.light_at(p));
         self.shulker_vertices(&mut out);
         self.append_phantom_qa_vertices(&mut out,time);
@@ -12027,6 +12132,7 @@ impl ApplicationHandler for App {
                     }
                     match event.state {
                         ElementState::Pressed => {
+                            if self.sign_key(code,event.text.as_deref()){return;}
                             self.keys.insert(code);
                             if self.recipe_book_key(code,event.text.as_deref()) { return; }
                             // Inventário criativo: busca focada captura a
@@ -12582,6 +12688,8 @@ impl ApplicationHandler for App {
                     let mut split_hotbar = false;
                     let mut hud = if self.screen != ShellScreen::Playing {
                         self.shell_hud(aspect)
+                    } else if let Some(edit)=self.sign_edit.as_ref() {
+                        crate::hud::sign_edit_hud(edit,aspect)
                     } else if self.ui_open && self.trade_open.is_some() {
                         let villager_id = self.trade_open.expect("conferido acima");
                         let layout = trade_layout(aspect);
@@ -18461,5 +18569,63 @@ mod general_item_frame_app_test {
         assert!(app.world.item_frames().is_empty());
         assert!(app.drops.is_empty());
         println!("GENERAL_FRAME_CREATIVE_OK consumed=0 dropped=0 removed=1");
+    }
+}
+
+#[cfg(test)]
+mod sign_app_tests{
+    use super::*;
+    use crate::{item::ITEM_OAK_SIGN,sign::SignPose};
+    #[test]
+    fn placa_coloca_edita_duas_faces_renderiza_e_cai_ao_perder_apoio(){
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.world=World::new(185);
+        let support=IVec3::new(8,160,8);let at=support+IVec3::new(0,1,0);
+        app.world.set_block_quiet(support,STONE);
+        app.world.set_block_quiet(IVec3::new(8,160,10),STONE);
+        app.survival.mode=GameMode::Survival;app.screen=ShellScreen::Playing;app.grabbed=true;
+        app.player=Player::new(Vec3::new(8.5,161.,10.5));app.player.yaw=0.;
+        let eye=app.player.eye();
+        let tip=Vec3::new(8.5,161.,8.5)-eye;
+        app.player.pitch=tip.y.atan2(-tip.z);
+        app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_OAK_SIGN,2));
+        app.use_right(true);
+        assert!(app.sign_edit.is_some());assert!(SignPose::from_id(app.world.get_block(at)).is_some());
+        assert_eq!(app.survival.inventory.slots[0].unwrap().count,1);
+        assert!(app.sign_key(KeyCode::KeyT,Some("Guardião")));
+        assert!(app.sign_key(KeyCode::Enter,None));
+        assert!(app.sign_key(KeyCode::KeyA,Some("Açude")));
+        app.mouse_ndc=(0.,-0.68);app.ui_click(false);
+        assert!(app.sign_edit.is_none());
+        let pose=SignPose::from_id(app.world.get_block(at)).unwrap();
+        let center=pose.center(at);
+        let aim=|a:&mut App,side:usize|{
+            let dir=pose.front()*if side==0{1.}else{-1.};
+            let eye=center+dir*2.;
+            a.player=Player::new(eye-Vec3::new(0.,1.62,0.));
+            let d=center-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);
+            a.player.pitch=d.y.atan2((d.x*d.x+d.z*d.z).sqrt());
+            a.grabbed=true;
+        };
+        aim(&mut app,1);
+        app.use_right(true);assert_eq!(app.sign_edit.as_ref().unwrap().side,1);
+        app.sign_key(KeyCode::KeyC,Some("Costas"));
+        app.sign_key(KeyCode::Escape,None);
+        assert_eq!(app.world.sign_texts()[&at].sides[0][0],"Guardião");
+        assert_eq!(app.world.sign_texts()[&at].sides[1][0],"Costas");
+        aim(&mut app,0);
+        let mut front=Vec::new();app.sign_vertices(&mut front,None);
+        aim(&mut app,1);
+        let mut back=Vec::new();app.sign_vertices(&mut back,None);
+        assert!(!front.is_empty()&&!back.is_empty());assert_ne!(front.len(),back.len());
+        assert_eq!(app.sign_cache.borrow().len(),1);
+        let bytes=save::world_to_bytes(&app.world);
+        app.world=save::game_from_bytes(&bytes).unwrap().world;
+        assert_eq!(app.world.sign_texts()[&at].sides[0][1],"Açude");
+        app.world.set_block(support,crate::block::AIR);
+        app.prune_sign_support(Some(support));app.prune_sign_support(None);
+        assert!(app.world.sign_texts().is_empty());assert!(app.world.get_block(at).is_air());
+        assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_OAK_SIGN).count(),1);
+        println!("SIGN_APP_OK placed=1 edits=2 front=1 back=1 cache=1 reopened=1 support_drop=1");
     }
 }

@@ -2173,3 +2173,20 @@ fn moldura_usa_sprite_fundo_e_betula_locais(){
     std::fs::remove_dir_all(dir).unwrap();
     println!("GENERAL_FRAME_LOCAL_ART_OK item=1 back=1 wood=1");
 }
+
+#[test]
+fn placa_importa_modelo_e_icone_local_sem_alterar_camadas_antigas(){
+    use jogo_voxel::mob_model::EntitySheet;
+    let dir=temp_dir("placa-local");let jar=dir.join("sign.jar");
+    std::fs::write(&jar,encode_zip(&[
+        ("assets/minecraft/textures/item/oak_sign.png",0,solid_png(16,16,[144,96,64,255])),
+        ("assets/minecraft/textures/entity/signs/oak.png",0,solid_png(64,32,[200,155,91,255])),
+    ])).unwrap();
+    let pack=load_from_path(&jar).unwrap();
+    assert_eq!(pack.item_icon("placa de carvalho").unwrap().pixel(0,0),[144,96,64,255]);
+    assert_eq!(pack.sheet(EntitySheet::SignOak).unwrap().pixel(0,0),[200,155,91,255]);
+    assert_eq!(tex::TILE_OAK_SIGN,tex::TILE_ITEM_FRAME_WOOD+1);
+    assert_eq!(EntitySheet::SignOak.layer(),tex::TILE_OAK_SIGN+1);
+    std::fs::remove_dir_all(dir).unwrap();
+    println!("SIGN_LOCAL_ART_OK item=1 sheet=1 append=1");
+}
