@@ -362,6 +362,45 @@ mod tests {
         println!("MESH_APP_WRONG_GPU_OK need_full=1 retry=1");
     }
 
+    #[test]
+    fn mesh_app_partial_backlog_and_eviction_bound() {
+        let mut app=fixture(true,false);
+        let mut gpu=CpuGpu::default();
+        // Publique o alvo primeiro, depois outros 20 residentes: a GPU
+        // mantém o alvo, mas a base CPU deve ser expulsa do cache de 16.
+        next(&mut app,None);assert_eq!(upload(&mut app,&mut gpu,false),1);
+        let original=gpu.ticket(POS).unwrap();
+        for x in 1..=20 {
+            let pos=POS.offset(x,0);
+            let mut c=Chunk::new(pos);c.set(8,80,8,STONE);
+            app.world.insert_chunk(c);
+            assert_eq!(app.streamer.prime(&mut app.world,pos,0),vec![pos]);
+            app.queue_mesh(pos);
+        }
+        let cap=app.config.settings().mesh_in_flight;
+        while app.mesh_ready.len()<cap {
+            let n=app.submit_snapshots_impl(&mut FrameBudget::new([false,false,true],STREAM_EST_FLOOR_MS),|_,p|gpu.ticket(p));
+            assert!(n>0);drain(&mut app);
+            assert!(app.mesh_ready.len()+app.meshing.in_flight()<=cap);
+        }
+        assert_eq!(app.mesh_ready.len(),cap);
+        assert_eq!(app.submit_snapshots_impl(&mut FrameBudget::new([false,false,true],STREAM_EST_FLOOR_MS),|_,p|gpu.ticket(p)),0);
+        while !app.mesh_queue.is_empty() || !app.mesh_ready.is_empty() {
+            let uploaded=upload(&mut app,&mut gpu,false);
+            let submitted=app.submit_snapshots_impl(&mut FrameBudget::new([false,false,true],STREAM_EST_FLOOR_MS),|_,p|gpu.ticket(p));
+            assert!(uploaded+submitted>0);drain(&mut app);
+            assert!(app.mesh_ready.len()<=cap);
+        }
+        assert_eq!(gpu.chunks.len(),21);
+        assert_eq!(app.mesh_partial.as_ref().unwrap().gate.cached_bases(),16);
+        assert_eq!(gpu.ticket(POS),Some(original));
+        app.world.set_block_quiet(EDIT,GLASS);app.queue_mesh(POS);
+        next(&mut app,Some(original));
+        assert_eq!(app.mesh_ready.front().unwrap().partial.as_ref().unwrap().work,Work::Full);
+        assert_eq!(upload(&mut app,&mut gpu,false),1);gpu.check(&app);
+        println!("MESH_APP_BACKLOG_OK ready_cap={cap} cache_cap=16 evicted=1 full=1");
+    }
+
     fn readback(device:&wgpu::Device,queue:&wgpu::Queue,buffer:&wgpu::Buffer)->Vec<u8> {
         let dst=device.create_buffer(&wgpu::BufferDescriptor{label:Some("readback mesh app"),
             size:buffer.size(),usage:wgpu::BufferUsages::MAP_READ|wgpu::BufferUsages::COPY_DST,
@@ -434,7 +473,7 @@ mod tests {
     }
 
     fn percentile(mut ns:Vec<u128>,p:usize)->f64 {
-        ns.sort_unstable();ns[(ns.len()-1)*p/100] as f64/1_000_000.
+        ns.sort_unstable();ns[(ns.len()*p).div_ceil(100).saturating_sub(1).min(ns.len()-1)] as f64/1_000_000.
     }
     #[test]
     #[ignore="medição release CPU; sem GPU/driver/FPS"]

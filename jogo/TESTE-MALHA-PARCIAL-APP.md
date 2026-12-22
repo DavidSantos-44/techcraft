@@ -35,7 +35,9 @@ de visual, de preset, de mundo salvo ou de atualizador.
 
 1. App real: edição esparsa apaga opaco e água; cancelamento em voo,
    falha transacional, retry Full, recriação e ida/volta de residência
-   e dimensão. Oráculo completo de bytes CPU + conectividade.
+   e dimensão. Oráculo completo de bytes CPU + conectividade. A fila
+   ready+voo para ao atingir o teto; 21 chunks demonstram evicção do
+   cache de 16 bases e retorno obrigatório ao Full mesmo com GPU antiga.
 2. GPU offscreen: mesmas funções de App e staging do renderer, com
    leitura de buffers reais; identidade de uma seção não tocada,
    erro real de validação e rollback. WGPU software não é GPU Acer.
