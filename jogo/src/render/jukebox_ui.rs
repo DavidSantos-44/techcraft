@@ -12,14 +12,20 @@ impl App{
         self.world.set_jukebox_catalog(&catalog);
         for state in &mut self.inactive{state.world.set_jukebox_catalog(&catalog);}
         self.jukebox_tick_acc=0.;
-        self.jukebox_events.clear();self.jukebox_event_overflow=false;
+        // Nova sessão/world_id: o consumidor nunca reutiliza áudio
+        // de outro save nas mesmas coordenadas. O sinal de reconciliação
+        // implica stop_all antes de tratar eventos da sessão nova.
+        self.jukebox_events.clear();self.jukebox_event_overflow=true;
     }
     fn jukebox_anchor_of(event:Playback)->crate::jukebox::Anchor{
-        match event{Playback::Started{anchor,..}|Playback::Stopped{anchor,..}=>anchor}
+        match event{Playback::Started{anchor,..}|Playback::Resumed{anchor,..}|Playback::Stopped{anchor,..}=>anchor}
     }
     fn queue_jukebox_event(&mut self,event:Playback){
         let anchor=Self::jukebox_anchor_of(event);
         if let Some(existing)=self.jukebox_events.iter_mut().find(|e|Self::jukebox_anchor_of(**e)==anchor){
+            // Inserção real ainda não consumida pelo backend tem
+            // precedência sobre mero reset de streaming na mesma âncora.
+            if matches!((*existing,event),(Playback::Started{disc:a,..},Playback::Resumed{disc:b,..}) if a==b) {return;}
             *existing=event;return;
         }
         // Fila limitada. Consumidor de áudio reconcilia o mapa de
@@ -71,18 +77,26 @@ impl App{
         self.jukebox_tick_acc=0.;
     }
     pub(super) fn resume_jukebox_dimension_audio(&mut self){
-        let playing:Vec<_>=self.world.jukeboxes.occupied.iter().filter_map(|(&a,&r)|{
-            (r.playing&&self.world.jukebox_catalog.get(r.stack.item).is_some()
-                &&self.streamer.is_active(ChunkPos::from_world(a.pos.x,a.pos.z))).then_some((a,r.stack.item))
-        }).collect();
-        for (anchor,disc) in playing{self.queue_jukebox_event(Playback::Started{anchor,disc});}
+        let mut resident:Vec<_>=self.world.jukeboxes.occupied.iter()
+            .filter_map(|(&a,&r)|self.streamer.is_active(ChunkPos::from_world(a.pos.x,a.pos.z)).then_some((a,r))).collect();
+        resident.sort_unstable_by_key(|(a,_)|a.key());
+        for (anchor,r) in resident{
+            // Recalcular inclusive parado e dados locais ausentes;
+            // repor o chunk não pode conservar uma saída velha.
+            self.redstone.notify(anchor.pos);
+            if r.playing&&self.world.jukebox_catalog.get(r.stack.item).is_some(){
+                self.queue_jukebox_event(Playback::Resumed{anchor,disc:r.stack.item,elapsed_ticks:r.ticks});
+            }else{
+                self.queue_jukebox_event(Playback::Stopped{anchor,disc:r.stack.item});
+            }
+        }
     }
 }
 
 #[cfg(test)]
 mod tests{
     use super::*;
-    use crate::{jukebox::{JUKEBOX_ITEM,disc_id},item::ItemName,block::{comparator_block,comparator_state},save::save_version_of};
+    use crate::{jukebox::{JUKEBOX_ITEM,disc_id},item::ItemName,block::{AIR,comparator_block,comparator_state},save::save_version_of};
     use std::time::{SystemTime,UNIX_EPOCH};
 
     fn catalog()->SongCatalog{
@@ -109,6 +123,7 @@ mod tests{
         let mut app=App::build(AudioEngine::silent_for_test);
         assert!(app.create_world_from_menu(&folder.0,"Jukebox teste",0,GameMode::Survival,None,None,false).unwrap());
         app.screen=ShellScreen::Playing;app.grabbed=true;
+        let (scope_reset,events)=app.take_jukebox_events();assert!(scope_reset&&events.is_empty());
         let entry=app.current_world.clone().unwrap();
         let before=std::fs::read(&entry.save_path).unwrap();
         assert_ne!(save_version_of(&before),Some(67));
@@ -151,6 +166,10 @@ mod tests{
         // O CI não tem fonte Java; o relógio persiste, catálogo
         // ausente silencia. Reinstala a mesma fixture própria.
         reopened.world.set_jukebox_catalog(&catalog());
+        reopened.resume_jukebox_dimension_audio();
+        let (scope_reset,events)=reopened.take_jukebox_events();
+        assert!(scope_reset);
+        assert_eq!(events,vec![Playback::Resumed{anchor:reopened.world.jukebox_anchor(at),disc:disc.item,elapsed_ticks:17}]);
         reopened.current_world=Some(entry.clone());reopened.screen=ShellScreen::Playing;reopened.grabbed=true;
         assert_eq!(reopened.world.jukebox_record(at).unwrap().ticks,17);
         assert_eq!(reopened.world.jukebox_record(at).unwrap().stack,disc);
@@ -169,4 +188,31 @@ mod tests{
         assert_eq!(saved.versao,67);
         println!("JUKEBOX_APP_OK placed=1 consumed=1 compare=7 stopped=50 drop=1 reopened=2 version=67");
     }
+    #[test]
+    fn jukebox_eventos_sem_faixa_orfa_e_escopo_distinto(){
+        use crate::jukebox::Anchor;
+        let mut app=App::build(AudioEngine::silent_for_test);
+        let pos=IVec3::new(2,70,3);
+        let a=Anchor{dimension:Dimension::Overworld,pos};
+        let b=Anchor{dimension:Dimension::Final,pos};
+        let disc=disc_id("cat").unwrap();
+        let start=Playback::Started{anchor:a,disc};
+        let stop=Playback::Stopped{anchor:a,disc};
+        let resume=Playback::Resumed{anchor:a,disc,elapsed_ticks:0};
+        app.queue_jukebox_event(start);app.queue_jukebox_event(stop);
+        assert_eq!(app.take_jukebox_events(),(false,vec![stop]));
+        app.queue_jukebox_event(stop);app.queue_jukebox_event(start);app.queue_jukebox_event(resume);
+        let remote=Playback::Resumed{anchor:b,disc,elapsed_ticks:17};
+        app.queue_jukebox_event(remote);
+        assert_eq!(app.take_jukebox_events(),(false,vec![start,remote]));
+        for x in 0..257{
+            let anchor=Anchor{dimension:Dimension::Overworld,pos:IVec3::new(x,70,0)};
+            app.queue_jukebox_event(Playback::Started{anchor,disc});
+        }
+        let (reconcile,events)=app.take_jukebox_events();assert!(reconcile);assert_eq!(events.len(),256);
+        app.queue_jukebox_event(start);app.bind_jukebox_catalogs();
+        assert_eq!(app.take_jukebox_events(),(true,vec![]));
+        println!("JUKEBOX_EVENTS_OK coalesced=1 resume_distinct=1 dimensions=2 cap=256 scope_reset=1");
+    }
+
 }

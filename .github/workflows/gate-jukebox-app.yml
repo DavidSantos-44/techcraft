@@ -35,10 +35,10 @@ jobs:
         working-directory: jogo
         shell: pwsh
         run: |
-          $out = @(cargo +stable test --locked --features render,audio,experimental-jukebox --lib jukebox_app_coloca_toca_salva_reabre_ejeta_comparador -- --nocapture)
+          $out = @(cargo +stable test --locked --features render,audio,experimental-jukebox --lib render::jukebox_ui::tests -- --nocapture)
           $status = $LASTEXITCODE
           $out | Write-Output
-          if ($status -ne 0 -or $out -cnotcontains 'JUKEBOX_APP_OK placed=1 consumed=1 compare=7 stopped=50 drop=1 reopened=2 version=67') {throw 'Prova App/jukebox incompleta'}
+          if ($status -ne 0 -or $out -cnotcontains 'JUKEBOX_APP_OK placed=1 consumed=1 compare=7 stopped=50 drop=1 reopened=2 version=67' -or $out -cnotcontains 'JUKEBOX_EVENTS_OK coalesced=1 resume_distinct=1 dimensions=2 cap=256 scope_reset=1') {throw 'Prova App/jukebox incompleta'}
       - name: Compilação normal sem jukebox experimental
         working-directory: jogo
         run: cargo +stable check --locked --features render,audio

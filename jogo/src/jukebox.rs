@@ -121,7 +121,13 @@ impl Record {
     }
 }
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub enum Playback {Started{anchor:Anchor,disc:ItemId},Stopped{anchor:Anchor,disc:ItemId}}
+pub enum Playback {
+    Started{anchor:Anchor,disc:ItemId},
+    /// Entrou novamente no escopo de um registro já em andamento.
+    /// O transporte decide política de áudio; NÃO é uma nova inserção.
+    Resumed{anchor:Anchor,disc:ItemId,elapsed_ticks:u32},
+    Stopped{anchor:Anchor,disc:ItemId},
+}
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub struct Ejected {pub stack:ItemStack,pub playback:Option<Playback>}
 
@@ -181,7 +187,7 @@ impl Jukeboxes {
                 stopped.push(Playback::Stopped{anchor:a,disc:record.stack.item});
             }
         }
-        stopped.sort_by_key(|event|match event {Playback::Started{anchor,..}|Playback::Stopped{anchor,..}=>anchor.key()});
+        stopped.sort_by_key(|event|match event {Playback::Started{anchor,..}|Playback::Resumed{anchor,..}|Playback::Stopped{anchor,..}=>anchor.key()});
         stopped
     }
 }

@@ -43,3 +43,17 @@ comparador 7 enquanto disco armazenado, clique ejeta exatamente o
 disco nomeado, comparador 0, 2a reabertura prova drop único. Não
 testa GPU, áudio do Acer, catálogo real nem FPS. Feature não
 habilitada em main, pacote, mundo pessoal.
+
+## Reconciliação de sessão e retomada
+
+Evento Resumed distinto de Started e inclui elapsed_ticks, não
+impõe seek nem reinício. O backend escolhe política explícita; o
+tracker oficial MC-10436 e a duplicata MC-274113 (1.21) registram
+limitações de áudio ao entrar fora do raio ou reabrir mundo. Não
+reproduzimos áudio fantasma de MC-112245. Reconciliação de redstone
+notifica registros ativos mesmo se parados ou sem catálogo; nova
+sessão solicita stop_all antes de consumir eventos. Coalescência
+não deixa Stop ser descartado por clique rápido, e Started real tem
+prioridade sobre mero Resumed na mesma fila. Gate de eventos:
+duas dimensões nas mesmas coords, cap256, reset de escopo, estado
+final de Start/Stop. Sem transporte real nesta branch.
