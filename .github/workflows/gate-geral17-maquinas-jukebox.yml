@@ -28,7 +28,7 @@ jobs:
       - name: Quinze rodapés e funcionalidades integradas no mesmo App
         run: |
           $features='render,audio,experimental-jukebox-audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array'
-          $out = cargo test --locked --features $features --lib --test dot_integracao_estado_puffer_moldura --test pacote_texturas --test dot_altura_superficie --test modelos_bloco --test modelos_mobs --test dot_arco --test dot_escudo --test dot_ovos --test dot_galinha --test final --test dot_repetidor --test dot_redstone_solidos --test dot_comparador_bau --test dot_comparador_forno --test agua_vanilla --test dot_agua_gelo_juntos --test dot_agua_java_empurrao --test dot_agua_laminar_java --test dot_agua_java_referencia --test dot_fluido_fronteira_orfao --test dot_fluido_reabertura_interior --test dot_rio_continuidade --test biomas --test jukebox_world_save --test dados_vanilla --test sons_externos -- --nocapture --test-threads=1 2>&1 | ForEach-Object { "$_" }
+          $out = cargo test --locked --features $features --lib --test dot_integracao_estado_puffer_moldura --test pacote_texturas --test dot_altura_superficie --test modelos_bloco --test modelos_mobs --test dot_arco --test dot_escudo --test dot_ovos --test dot_galinha --test final --test dot_repetidor --test dot_redstone_solidos --test dot_comparador_bau --test dot_comparador_forno --test agua_vanilla --test dot_agua_gelo_juntos --test dot_agua_java_empurrao --test dot_agua_laminar_java --test dot_agua_java_referencia --test dot_fluido_fronteira_orfao --test dot_fluido_reabertura_interior --test dot_rio_continuidade --test biomas --test jukebox_world_save --test dados_vanilla -- --nocapture --test-threads=1 2>&1 | ForEach-Object { "$_" }
           $status=$LASTEXITCODE
           $out | Write-Output
           if($status -ne 0){throw 'Regressão cumulativa'}
@@ -43,7 +43,6 @@ jobs:
             'JUKEBOX_APP_OK placed=1 consumed=1 compare=7 stopped=50 drop=1 reopened=2 version=67',
             'JUKEBOX_REMOVAL_APP_OK creative=1 external=2 inactive=1 replacement_empty=2 menu=2 backup=1 duplicates=0',
             'JUKEBOX_AUDIO_APP_OK local=1 pause=1 same_pcm=1 clock=1 strict_resume_silent=1 menu_stop=1',
-            'MUSIC_RECORD_PAUSE_OK first=1 paused_frames=4096 resumed=2 pcm_exact=1 ambient_kept=1 stopped=1',
             'GENERAL_FOURTEEN_FOOTERS_OK dispenser=70 painting=63 restock=62 observer=59 pending=200000 reopens=2 corrupt=2 removal=1',
             'GENERAL_FOURTEEN_MIXED_APP_OK dispenser=70 painting=63 restock=62 observer=59 pending=1 drops=1 reopens=2 sheep=1 bees=1 signs=1',
             'GENERAL_MACHINE_PAINTING_CARRIER_OK dispenser=70 painting=63 observer=59 items=2',
@@ -72,6 +71,16 @@ jobs:
           )){
             if(-not ($out -cmatch ([regex]::Escape($marker)))){throw "Faltou $marker"}
           }
+      # External asset/PCM tests do not require a hardware output. The
+      # existing default-feature gate avoids a CPAL host crash on headless
+      # Windows runners (second AudioEngine::new, no output device).
+      # The cumulative App still tests jukebox audio with audio enabled.
+      - name: 24 sons externos e PCM independente do hardware
+        run: |
+          $out=@(cargo test --locked --test sons_externos -- --nocapture)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'MUSIC_RECORD_PAUSE_OK first=1 paused_frames=4096 resumed=2 pcm_exact=1 ambient_kept=1 stopped=1'){throw 'Pausa PCM incompleta'}
       - name: Preparador descartável ejetor
         run: |
           $path=Join-Path $env:RUNNER_TEMP ("geral17-machines-"+[guid]::NewGuid())
