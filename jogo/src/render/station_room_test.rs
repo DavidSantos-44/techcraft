@@ -200,3 +200,98 @@ fn estacoes_abre_caminha_descarta_renomeia_e_reabre() {
     assert_eq!(fs::read(&source.save_path).unwrap(), original);
     println!("STATION_BOOK_APP_OK stations=5 book_made=1 book_used=1 sword=1 lapis=2 reopened=2 source_unchanged=1");
 }
+
+#[test]
+#[ignore = "precisa da sala de estações com alimentos criada pelo pacote geral"]
+fn comida_contaminada_no_app_reabre_com_fome_e_leite_remove() {
+    use crate::{alchemy::EffectKind, eating::EAT_TICKS,
+        item::{ITEM_ROTTEN_FLESH, ITEM_SPIDER_EYE, ITEM_MILK_BUCKET, ITEM_BUCKET}};
+    use std::{fs,time::{SystemTime,UNIX_EPOCH}};
+    struct Temp(PathBuf);
+    impl Drop for Temp { fn drop(&mut self) { let _=fs::remove_dir_all(&self.0); } }
+    let fixture=PathBuf::from(std::env::var_os("TECHCRAFT_TEST_STATION_ROOM").unwrap());
+    let source=list_worlds(&fixture.join(WORLDS_DIR)).into_iter()
+        .find(|entry|entry.name=="QA Recipientes e Bigorna").unwrap();
+    let original=fs::read(&source.save_path).unwrap();
+    let nonce=SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+    let root=Temp(std::env::temp_dir().join(format!("tc-food-app-{}-{nonce}",std::process::id())));
+    fs::create_dir(&root.0).unwrap();
+    let worlds=root.0.join(WORLDS_DIR);
+    let entry=crate::shell::create_world_entry(&worlds,&source.name,42081,GameMode::Survival.name()).unwrap();
+    fs::copy(&source.save_path,&entry.save_path).unwrap();
+    let open=|app:&mut App| {
+        app.goto(ShellScreen::Worlds);
+        app.worlds=list_worlds(&worlds);
+        assert_eq!(app.worlds.len(),1);
+        app.world_selected=0;
+        assert!(!app.shell_key(KeyCode::Enter));
+        for _ in 0..8 { app.shell_after_draw(); }
+        assert_eq!(app.screen,ShellScreen::Playing,"{}",app.error_title);
+        assert_eq!(app.survival.mode,GameMode::Survival);
+        app.player.pitch=0.9;
+        app.grabbed=true; app.ui_open=false; app.mouse_right=false;
+    };
+    let mut app=App::build(AudioEngine::silent_for_test);
+    open(&mut app);
+    let consume=|app:&mut App,id| {
+        let slot=app.survival.inventory.slots.iter().position(|s|s.is_some_and(|st|st.item==id)).unwrap();
+        app.survival.inventory.slots.swap(slot,8);
+        app.survival.inventory.selected=8;
+        let before=app.survival.inventory.held();
+        app.mouse_right=true;
+        app.use_right(true);
+        assert!(app.eating.is_active(),"food {id:?}");
+        for _ in 1..EAT_TICKS { app.tick_eating(0.05); }
+        assert_eq!(app.survival.inventory.held(),before);
+        app.tick_eating(0.05);
+        assert!(app.survival.inventory.held().is_none());
+        app.mouse_right=false;
+        app.tick_eating(0.05);
+    };
+    assert_eq!(app.survival.hunger,10.);
+    consume(&mut app,ITEM_ROTTEN_FLESH);
+    assert_eq!(app.survival.effects.amplifier(EffectKind::Hunger),Some(0));
+    assert_eq!(app.survival.hunger,14.);
+    for _ in 0..11 { app.survival.tick(0.05); }
+    consume(&mut app,ITEM_SPIDER_EYE);
+    assert_eq!(app.survival.effects.amplifier(EffectKind::Poison),Some(0));
+    assert_eq!(app.survival.hunger,16.);
+    app.survival.tick(0.05);
+    let state=app.survival.clone();
+    assert!(state.exhaustion>0.);
+    assert!(state.health<20.);
+    let reopen=|app:&mut App| {
+        app.goto(ShellScreen::Paused);
+        assert!(!app.activate(ButtonId::SaveAndTitle));
+        assert_eq!(app.screen,ShellScreen::Title,"{}",app.error_title);
+        open(app);
+    };
+    reopen(&mut app);
+    assert_eq!(app.survival.effects,state.effects);
+    assert_eq!(app.survival.exhaustion,state.exhaustion);
+    assert_eq!(app.survival.hunger,state.hunger);
+    assert_eq!(app.survival.health,state.health);
+    assert_eq!(app.survival.inventory.slots,state.inventory.slots);
+    let milk=app.survival.inventory.slots.iter().position(|s|s.is_some_and(|st|st.item==ITEM_MILK_BUCKET)).unwrap();
+    app.survival.inventory.slots.swap(milk,8);
+    app.survival.inventory.selected=8;
+    app.mouse_right=true;
+    app.use_right(true);
+    assert!(app.drink.is_some());
+    for _ in 0..30 { app.drink_tick(0.05); }
+    assert!(app.survival.effects.has(EffectKind::Hunger));
+    assert!(app.survival.effects.has(EffectKind::Poison));
+    for _ in 0..4 { app.drink_tick(0.05); }
+    assert!(app.drink.is_none());
+    assert!(app.survival.effects.is_empty());
+    assert_eq!(app.survival.inventory.held().unwrap().item,ITEM_BUCKET);
+    app.mouse_right=false;
+    reopen(&mut app);
+    assert!(app.survival.effects.is_empty());
+    assert_eq!(app.survival.inventory.count_item(ITEM_BUCKET),1);
+    assert_eq!(app.survival.inventory.count_item(ITEM_ROTTEN_FLESH),0);
+    assert_eq!(app.survival.inventory.count_item(ITEM_SPIDER_EYE),0);
+    assert_eq!(app.survival.exhaustion,state.exhaustion);
+    assert_eq!(fs::read(&source.save_path).unwrap(),original);
+    println!("GENERAL_FOOD_APP_OK ate=2 reopens=2 milk=1 exhaustion_preserved=1 source_unchanged=1");
+}

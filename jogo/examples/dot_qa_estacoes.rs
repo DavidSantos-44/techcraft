@@ -8,6 +8,7 @@ use jogo_voxel::{
     item::{
         ItemRegistry, ItemStack, ITEM_BLAZE_POWDER, ITEM_COAL, ITEM_COOKED_SALMON, ITEM_IRON_INGOT,
         ITEM_BOOK, ITEM_IRON_SWORD, ITEM_LAPIS, ITEM_RAW_IRON, ITEM_SALMON, ITEM_SUGAR, ITEM_WATER_BOTTLE,
+        ITEM_ROTTEN_FLESH, ITEM_SPIDER_EYE, ITEM_MILK_BUCKET,
     },
     math::{IVec3, Vec3},
     physics::Player,
@@ -61,6 +62,9 @@ fn prepare(root: &Path) -> Result<(), Box<dyn Error>> {
     let mut state = SurvivalState::new();
     state.mode = GameMode::Survival;
     state.experience.add(55);
+    // Espaço para experimentar comida contaminada sem esperar perder fome.
+    state.hunger = 10.0;
+    state.saturation = 0.0;
     for (slot, (id, count)) in [
         (ITEM_IRON_SWORD, 1),
         (ITEM_RAW_IRON, 8),
@@ -70,6 +74,9 @@ fn prepare(root: &Path) -> Result<(), Box<dyn Error>> {
         (ITEM_BLAZE_POWDER, 6),
         (ITEM_BOOK, 1),
         (ITEM_LAPIS, 3),
+        (ITEM_ROTTEN_FLESH, 1),
+        (ITEM_SPIDER_EYE, 1),
+        (ITEM_MILK_BUCKET, 1),
     ]
     .into_iter()
     .enumerate()
@@ -79,10 +86,15 @@ fn prepare(root: &Path) -> Result<(), Box<dyn Error>> {
     // Só neste mundo de QA: escolhe uma oferta de Afiação reproduzível
     // para que o livro possa ser produzido da forma normal e usado na espada.
     state.enchant_seed = (0..256u64).find(|&seed| {
-        enchant_options(seed, STATIONS[4].0, stack(ITEM_BOOK, 1).unwrap(), 0, &items)
-            .into_iter().any(|o| o.slot == 0 && o.requirement <= 4
-                && (1..=2).contains(&o.result.level(Enchantment::Sharpness))
-                && o.result.iter().count() == 1)
+        let mut food_trial = state.clone();
+        food_trial.enchant_seed = seed;
+        food_trial.inventory.selected = 8;
+        food_trial.eat_selected(&items)
+            && food_trial.effects.has(jogo_voxel::alchemy::EffectKind::Hunger)
+            && enchant_options(seed, STATIONS[4].0, stack(ITEM_BOOK, 1).unwrap(), 0, &items)
+                .into_iter().any(|o| o.slot == 0 && o.requirement <= 4
+                    && (1..=2).contains(&o.result.level(Enchantment::Sharpness))
+                    && o.result.iter().count() == 1)
     }).ok_or("nenhuma oferta simples de Afiação para o mundo de QA")?;
     let spawn = Vec3::new(3.5, (FLOOR + 1) as f32, 8.5);
     let player = PlayerSave::new(spawn, 0., -0.28, spawn, state);
