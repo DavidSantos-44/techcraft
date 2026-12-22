@@ -311,6 +311,11 @@ impl DiscoverySession {
     }
 
     pub fn observe(&mut self,inventory:&Inventory)->bool {
+        self.observe_with_grants(inventory,|_|{})
+    }
+    /// Evento entregue somente para uma receita inédita realmente
+    /// armazenada; normal sem observador mantém a mesma semântica.
+    pub fn observe_with_grants(&mut self,inventory:&Inventory,mut on_grant:impl FnMut(&str))->bool{
         if self.rules.is_empty() { return false; }
         let signature=|slot:&Option<crate::item::ItemStack>|slot.as_ref()
             .map_or((ItemId::NONE,0),|stack|(stack.item,stack.count));
@@ -326,8 +331,9 @@ impl DiscoverySession {
             for id in recipes {
                 let size=id.len()+1;
                 if self.saved.known.len()<MAX_UNLOCKS && self.archived_bytes+size<=MAX_PROGRESS_BYTES
-                    && self.saved.known.insert(id)
+                    && self.saved.known.insert(id.clone())
                 {
+                    on_grant(&id);
                     self.archived_bytes+=size;
                     granted=true;
                 }

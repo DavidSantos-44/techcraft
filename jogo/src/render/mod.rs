@@ -7271,11 +7271,19 @@ impl App {
             }
         }
     }
+    fn observe_qa_inventory_advancements(&mut self,dt:f32,flush:bool){
+        let Some(session)=&mut self.advancement_session else{return;};
+        let changed=session.inventory_changes(&self.survival.inventory,dt,flush);
+        for stack in &changed{self.observe_qa_advancement(crate::advancement::Event::InventoryChanged(stack));}
+    }
     fn observe_recipe_discovery(&mut self) {
-        if !self.survival.mode.is_creative() && self.recipe_discovery.observe(&self.survival.inventory) {
-            self.recipe_book.invalidate();
-            self.recipe_notice=Some(Instant::now());
-        }
+        if self.survival.mode.is_creative(){return;}
+        let mut grants=Vec::new();
+        let granted=if self.advancement_session.is_some(){
+            self.recipe_discovery.observe_with_grants(&self.survival.inventory,|id|grants.push(id.to_owned()))
+        }else{self.recipe_discovery.observe(&self.survival.inventory)};
+        if granted{self.recipe_book.invalidate();self.recipe_notice=Some(Instant::now());}
+        for id in &grants{self.observe_qa_advancement(crate::advancement::Event::RecipeUnlocked(id));}
     }
 
     fn refresh_recipe_book(&mut self) {
@@ -8490,6 +8498,7 @@ impl App {
             self.show_error("NÃO DEU PARA SALVAR","Texto de placas inválido. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
             return false;
         }
+        self.observe_qa_inventory_advancements(0.,true);
         self.observe_recipe_discovery();
         let archive_falling=|world:&mut World,state:&crate::falling_blocks::FallingRuntime| {
             state.saved_records(world).is_some_and(|rows|world.set_falling_records(&rows))
@@ -10145,6 +10154,7 @@ impl App {
             &self.items,
             dt,
         );
+        self.observe_qa_inventory_advancements(dt,false);
         // Orbes de XP coletados somam pontos (e nível).
         let xp_gained = update_xp_orbs(&mut self.orbs, &self.world, self.player.pos, dt);
         if xp_gained > 0 {
@@ -19914,4 +19924,65 @@ fn advancement_qa_app_dimensao_xp_uma_vez_e_mundo_comum_intacto(){
     assert_eq!(std::fs::read(&control.save_path).unwrap(),control_bytes);
     std::fs::remove_dir_all(root).unwrap();
     println!("ADVANCEMENT_APP_QA_OK events=2 xp=10 travel=3 reopens=2 duplicate=0 unsupported=1 normal_unchanged=1");
+}
+
+#[cfg(test)]
+#[test]
+fn advancement_qa_inventory_pickup_e_receita_nova_sem_duplicar(){
+    use crate::{advancement::split_qa_save,advancement_qa,
+        item::{ITEM_DIAMOND,ITEM_LOG},save::PlayerSave};
+    let root=std::env::temp_dir().join(format!("tc-advance-inventory-{}-{}",std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    std::fs::create_dir(&root).unwrap();
+    let reference=root.join("fixture");
+    let recipe=reference.join("data/minecraft/recipe/qa_stick.json");
+    let discover=reference.join("data/minecraft/advancement/recipes/qa_stick.json");
+    let inv=reference.join("data/minecraft/advancement/story/qa_diamond.json");
+    let unlocked=reference.join("data/minecraft/advancement/story/qa_unlocked.json");
+    for p in [&recipe,&discover,&inv,&unlocked]{std::fs::create_dir_all(p.parent().unwrap()).unwrap();}
+    std::fs::write(recipe,br#"{"type":"minecraft:crafting_shaped","pattern":["A","A"],"key":{"A":"minecraft:oak_planks"},"result":{"id":"minecraft:stick","count":4}}"#).unwrap();
+    std::fs::write(discover,br#"{"criteria":{"log":{"trigger":"minecraft:inventory_changed","conditions":{"items":[{"items":"minecraft:oak_log"}]}}},"requirements":[["log"]],"rewards":{"recipes":["minecraft:qa_stick"]}}"#).unwrap();
+    std::fs::write(inv,br#"{"criteria":{"found":{"trigger":"minecraft:inventory_changed","conditions":{"items":[{"items":"minecraft:diamond","count":{"min":2}}]}}},"rewards":{"experience":4}}"#).unwrap();
+    std::fs::write(unlocked,br#"{"criteria":{"learned":{"trigger":"minecraft:recipe_unlocked","conditions":{"recipe":"minecraft:qa_stick"}}},"rewards":{"experience":2}}"#).unwrap();
+    let data=crate::vanilla_data::load_from_path(&reference).unwrap();
+    assert_eq!(data.advancements.entries.len(),2);
+    let entry=crate::shell::create_world_entry(&root.join("mundos"),"QA avanços inventário",694,GameMode::Survival.name()).unwrap();
+    let pos=Vec3::new(4.5,162.,4.5);
+    let mut w=World::new(694);w.set_block_quiet(IVec3::new(4,161,4),STONE);
+    save::save_game(&w,&PlayerSave::new(pos,0.,0.,pos,SurvivalState::new()),&Default::default(),&entry.save_path).unwrap();
+    advancement_qa::sign_new(&root,&entry.save_path).unwrap();
+    let mut app=App::build(AudioEngine::silent_for_test);app.advancement_scope=Some(root.clone());app.current_world=Some(entry.clone());
+    app.load_save_from(&entry.save_path).unwrap();
+    app.advancement_fixture=Some(data.advancements); // moved only after recipe bake
+    // Catalog and recipe rules are from the same local fixture; reload
+    // because only advancement ownership was moved into the test App.
+    let recipes=crate::vanilla_data::load_from_path(&reference).unwrap();
+    app.recipes=recipes.recipes.clone();
+    app.recipe_discovery=crate::vanilla_data::recipe_discovery::DiscoverySession::new(Some(&recipes),&app.recipes,Default::default());
+    app.screen=ShellScreen::Playing;app.grabbed=true;
+    for (item,count) in [(ITEM_DIAMOND,2),(ITEM_LOG,1)]{
+        let mut drop=crate::drops::DroppedItem::new(ItemStack::new(&app.items,item,count),pos,Vec3::ZERO);
+        drop.pickup_delay=0.;
+        app.drops.push(drop);
+    }
+    for _ in 0..4{app.update(0.05);}
+    assert_eq!(app.survival.inventory.count_item(ITEM_DIAMOND),2);
+    assert_eq!(app.survival.inventory.count_item(ITEM_LOG),1);
+    assert_eq!(app.survival.experience.total,6);
+    assert!(app.recipe_discovery.archived().known.contains("minecraft:qa_stick"));
+    assert!(app.save_game());
+    let (inner,progress)=split_qa_save(&std::fs::read(&entry.save_path).unwrap()).unwrap();
+    assert_eq!(progress.obtained.len(),2);
+    assert!(save::game_from_bytes(&inner).unwrap().recipe_discovery.known.contains("minecraft:qa_stick"));
+    let mut reopened=App::build(AudioEngine::silent_for_test);
+    reopened.advancement_scope=Some(root.clone());reopened.current_world=Some(entry.clone());
+    reopened.load_save_from(&entry.save_path).unwrap();
+    reopened.advancement_fixture=app.advancement_fixture.take();
+    reopened.screen=ShellScreen::Playing;reopened.grabbed=true;
+    for _ in 0..4{reopened.update(0.05);}
+    assert_eq!(reopened.survival.experience.total,6);
+    assert!(reopened.save_game());
+    assert_eq!(split_qa_save(&std::fs::read(&entry.save_path).unwrap()).unwrap().1,progress);
+    std::fs::remove_dir_all(root).unwrap();
+    println!("ADVANCEMENT_INVENTORY_APP_QA_OK pickups=2 recipe=1 xp=6 reopens=2 duplicate=0");
 }

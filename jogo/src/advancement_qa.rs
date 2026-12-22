@@ -29,6 +29,8 @@ pub struct Session {
     root:PathBuf,
     path:PathBuf,
     pub progress:Progress,
+    last_inventory:[Option<crate::item::ItemStack>;crate::item::INVENTORY_SLOTS],
+    inventory_acc:f32,
 }
 impl Session{
     pub fn open(root:&Path,path:&Path)->Result<(Self,SaveGame),SaveError>{
@@ -36,8 +38,22 @@ impl Session{
         let bytes=std::fs::read(path)?;
         let(base,progress)=split_qa_save(&bytes)?;
         let game=crate::save::game_from_bytes(&base)?;
-        if game.player.is_none(){return Err(SaveError::CorruptChunk);}
-        Ok((Self{root:root.canonicalize()?,path:path.canonicalize()?,progress},game))
+        let player=game.player.as_ref().ok_or(SaveError::CorruptChunk)?;
+        let last_inventory=player.survival.inventory.slots;
+        Ok((Self{root:root.canonicalize()?,path:path.canonicalize()?,progress,last_inventory,inventory_acc:0.},game))
+    }
+    /// Primeiro recorte do evento inventory_changed: pilhas que
+    /// realmente mudaram no inventário principal, amostradas a 20 Hz.
+    /// Armadura/offhand e mutações transitórias entre amostras ainda
+    /// não são uma reprodução comprovada dos listeners Java.
+    pub fn inventory_changes(&mut self,inventory:&crate::item::Inventory,dt:f32,flush:bool)->Vec<crate::item::ItemStack>{
+        if dt.is_finite()&&dt>0.{self.inventory_acc+=dt.min(0.25);}
+        if !flush&&self.inventory_acc<0.05{return Vec::new();}
+        self.inventory_acc=self.inventory_acc.rem_euclid(0.05);
+        let changes=inventory.slots.iter().zip(&self.last_inventory).filter_map(|(now,old)|
+            (now!=old).then_some(*now).flatten()).collect();
+        self.last_inventory=inventory.slots;
+        changes
     }
     pub fn persist(&self,path:&Path,base:Vec<u8>)->Result<(),SaveError>{
         if path.canonicalize()?!=self.path||!is_qa_save(&self.root,path){return Err(SaveError::CorruptChunk);}

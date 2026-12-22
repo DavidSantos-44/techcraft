@@ -20,6 +20,10 @@ jobs:
           $status=$LASTEXITCODE
           $out | Write-Output
           if($status -ne 0 -or $out -cnotcontains 'ADVANCEMENT_APP_QA_OK events=2 xp=10 travel=3 reopens=2 duplicate=0 unsupported=1 normal_unchanged=1'){throw 'Falhou App'}
+      - name: Recolher pilhas reais, descobrir receita e salvar XP
+        run: |
+          $out = cargo test --locked --features render,audio --lib advancement_qa_inventory_pickup_e_receita_nova_sem_duplicar -- --nocapture --test-threads=1 2>&1 | ForEach-Object { "$_" }
+          if($LASTEXITCODE -ne 0 -or $out -cnotcontains 'ADVANCEMENT_INVENTORY_APP_QA_OK pickups=2 recipe=1 xp=6 reopens=2 duplicate=0'){throw 'Falhou evento de inventário e receita'}
       - name: Toast de avanço, fonte local e cinco posições
         run: |
           $out = cargo test --locked --lib advancement_toast_queue_5_slots_5000ms_local_geometry -- --nocapture 2>&1 | ForEach-Object { "$_" }
