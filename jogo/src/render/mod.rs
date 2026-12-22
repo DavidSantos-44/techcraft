@@ -4672,8 +4672,11 @@ impl App {
             self.fishing_use_elapsed = Some(0.0);
         }
         let Reel::Caught(catch) = result else { return };
-        if let Some(left) = crate::fishing::award_catch(catch,&mut self.survival,&self.items) {
-            self.drops.push(crate::drops::DroppedItem::new(left, self.player.pos + Vec3::new(0.,0.6,0.), Vec3::ZERO));
+        if let Some(award) = crate::fishing::award_catch_report(catch,&mut self.survival,&self.items) {
+            if let Some(left)=award.leftover{
+                self.drops.push(crate::drops::DroppedItem::new(left, self.player.pos + Vec3::new(0.,0.6,0.), Vec3::ZERO));
+            }
+            self.observe_qa_advancement(crate::advancement::Event::FishingCaught(&award.reward));
         }
     }
 
@@ -20369,4 +20372,38 @@ fn advancement_enchant_app_real_button_and_save(){
         assert_eq!(reopen.survival.experience,xp);assert_eq!(reopen.advancement_session.as_ref().unwrap().progress,progress);assert!(reopen.survival.inventory.slots.contains(&Some(result)));
     }
     std::fs::remove_dir_all(temp).unwrap();println!("ADVANCEMENT_ENCHANT_APP_OK actions=2 book_converted=1 displayed=6 cost=3 denied=2 repeat=0 xp_reward_each=2 reopened=2");
+}
+
+#[cfg(test)]
+#[test]
+fn advancement_fishing_app_real_bite_full_inventory_and_save(){
+    use crate::block::WATER;
+    use crate::{advancement::{Advancement,Catalog,split_qa_save},advancement_qa,save::PlayerSave,vanilla_data::TagBake,fishing::{Phase,Fishing,MAX_WAIT},
+        item::{ITEM_FISHING_ROD,ITEM_COD,ITEM_SALMON,ITEM_PUFFERFISH,ITEM_TROPICAL_FISH,ITEM_STONE}};
+    let tags=TagBake::default();let resolve=|s:&str|match s{"minecraft:cod"=>Some(ITEM_COD),"minecraft:salmon"=>Some(ITEM_SALMON),"minecraft:pufferfish"=>Some(ITEM_PUFFERFISH),"minecraft:tropical_fish"=>Some(ITEM_TROPICAL_FISH),_=>None};
+    let criterion=br#"{"criteria":{"done":{"trigger":"minecraft:fishing_rod_hooked","conditions":{"item":{"items":["minecraft:cod","minecraft:salmon","minecraft:pufferfish","minecraft:tropical_fish"]}}}},"rewards":{"experience":2}}"#;
+    let a=Advancement::from_local("husbandry/qa_fishing",criterion,&tags,resolve).unwrap();assert_eq!(a.supported_criteria(),1);
+    let nonce=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();let root=std::env::temp_dir().join(format!("tc-adv-fish-{}-{nonce}",std::process::id()));std::fs::create_dir(&root).unwrap();
+    let entry=crate::shell::create_world_entry(&root.join("mundos"),"QA captura avanço",123,GameMode::Survival.name()).unwrap();
+    let pos=Vec3::new(3.5,41.5,8.5);let eye=Vec3::new(3.5,43.,8.5);let dir=Vec3::new(1.,-0.36,0.);let mut world=World::new(123);
+    for z in 3..14{for x in 6..15{world.set_block_quiet(IVec3::new(x,40,z),WATER);world.set_block_quiet(IVec3::new(x,39,z),WATER);}}
+    let mut survival=SurvivalState::new();let items=ItemRegistry::new();survival.inventory.slots.fill(Some(ItemStack::new(&items,ITEM_STONE,64)));survival.inventory.slots[0]=Some(ItemStack::new(&items,ITEM_FISHING_ROD,1));
+    save::save_game(&world,&PlayerSave::new(pos,0.,0.,pos,survival),&Default::default(),&entry.save_path).unwrap();advancement_qa::sign_new(&root,&entry.save_path).unwrap();
+    let mut app=App::build(AudioEngine::silent_for_test);app.advancement_scope=Some(root.clone());app.current_world=Some(entry.clone());app.load_save_from(&entry.save_path).unwrap();app.advancement_fixture=Some(Catalog::new(vec![a]).unwrap());app.screen=ShellScreen::Playing;app.fishing=Fishing::new(123);
+    let land=|a:&mut App|{a.use_fishing_rod(eye,dir);for _ in 0..40{a.tick_fishing(0.05);if a.fishing.phase()==Phase::Waiting{return;}}panic!("boia não pousou");};
+    land(&mut app);app.use_fishing_rod(eye,dir);assert!(app.drops.is_empty());assert_eq!(app.survival.experience.total,0);
+    let original_rod=app.survival.inventory.slots[0].unwrap();let mut tries=0;let mut captured=None;
+    for _ in 0..16{
+        land(&mut app);for _ in 0..MAX_WAIT{app.tick_fishing(0.05);if app.fishing.phase()==Phase::Biting{break;}}
+        assert_eq!(app.fishing.phase(),Phase::Biting);let xp=app.survival.experience.total;let before=app.drops.len();app.use_fishing_rod(eye,dir);tries+=1;
+        assert_eq!(app.drops.len(),before+1);let reward=app.drops.last().unwrap().stack;
+        if [ITEM_COD,ITEM_SALMON,ITEM_PUFFERFISH,ITEM_TROPICAL_FISH].contains(&reward.item){captured=Some(reward);assert_eq!(app.survival.experience.total,xp+3);break;}
+        assert_eq!(app.survival.experience.total,xp+1);assert!(app.advancement_session.as_ref().unwrap().progress.obtained.is_empty());
+    }
+    let fish=captured.unwrap();assert_eq!(app.survival.inventory.slots[0].unwrap().durability.unwrap(),original_rod.durability.unwrap()-tries as u16);
+    let progress=app.advancement_session.as_ref().unwrap().progress.clone();assert_eq!(progress.obtained.len(),1);assert!(app.save_game());let xp=app.survival.experience.total;
+    assert_eq!(split_qa_save(&std::fs::read(&entry.save_path).unwrap()).unwrap().1,progress);
+    let mut reopen=App::build(AudioEngine::silent_for_test);reopen.advancement_scope=Some(root.clone());reopen.current_world=Some(entry.clone());reopen.load_save_from(&entry.save_path).unwrap();
+    assert_eq!(reopen.survival.experience.total,xp);assert_eq!(reopen.advancement_session.as_ref().unwrap().progress,progress);assert!(reopen.drops.iter().any(|d|d.stack==fish));
+    std::fs::remove_dir_all(root).unwrap();println!("ADVANCEMENT_FISH_APP_OK early=1 full_inventory=1 real_bite=1 drop=1 xp_reward=2 reopen=1 tries={tries}");
 }
