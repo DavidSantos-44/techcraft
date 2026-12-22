@@ -284,7 +284,7 @@ impl World {
 
     pub fn insert_frame_item(&mut self, frame:crate::item_frame::ItemFrame, mut stack:crate::item::ItemStack, items:&crate::item::ItemRegistry)->bool {
         use crate::item_frame::FrameState;
-        if frame.state!=FrameState::Empty || stack.count==0 || stack.shulker_box.is_some(){return false;}
+        if frame.state!=FrameState::Empty || stack.count==0 || stack.shulker_box.is_some()||stack.hive_payload.is_some()&&stack.count!=1{return false;}
         stack.count=1;
         if !crate::item::persistable_stack(stack,items){return false;}
         let Some(index)=self.frame_index(frame) else {return false;};

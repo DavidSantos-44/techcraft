@@ -1088,7 +1088,7 @@ impl TechState {
                             if back.mode.can_extract() && back.accepts(buffer.item) {
                                 let room = match other.item_buffer {
                                     None => per_op,
-                                    Some(existing) if existing.item == buffer.item => {
+                                    Some(existing) if existing.item == buffer.item&&existing.hive_payload.is_none()&&buffer.hive_payload.is_none() => {
                                         (registry.max_stack(buffer.item)
                                             .saturating_sub(existing.count))
                                         .min(per_op)
@@ -1167,6 +1167,7 @@ impl TechState {
             // Puxa de um vizinho se o buffer tem espaço.
             let buffer_room = match conduit.item_buffer {
                 None => per_op,
+                Some(existing) if crate::hive_bundle::hive_item(existing.item)=>0,
                 Some(existing) => registry
                     .max_stack(existing.item)
                     .saturating_sub(existing.count)
@@ -1399,7 +1400,7 @@ pub fn insert_into_slot(
             *slot = Some(offer);
             offer.count
         }
-        Some(existing) if existing.item == offer.item && existing.durability.is_none() => {
+        Some(existing) if existing.item == offer.item && existing.durability.is_none()&&existing.hive_payload.is_none()&&offer.hive_payload.is_none() => {
             let moved = registry
                 .max_stack(offer.item)
                 .saturating_sub(existing.count)

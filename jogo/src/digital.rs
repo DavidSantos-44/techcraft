@@ -115,7 +115,7 @@ pub fn cell_tier_for_item(item: ItemId) -> Option<u8> {
 
 /// Pilha simples pode entrar na rede? (Sem metadado para perder.)
 pub fn is_storable(stack: &ItemStack) -> bool {
-    stack.item != crate::item::ITEM_SHULKER_BOX && stack.shulker_box.is_none()
+    stack.item != crate::item::ITEM_SHULKER_BOX && stack.shulker_box.is_none() && stack.hive_payload.is_none()
         && stack.durability.is_none() && stack.enchants.is_empty() && stack.name.is_none()
 }
 
@@ -1359,9 +1359,20 @@ impl DigitalState {
 
             // Buffer em trânsito primeiro: tenta entregar e liberar.
             if let Some(buffer) = interface.buffer {
-                let leftover = self.insert_into(network, buffer.item, buffer.count as u32);
-                interface.buffer = (leftover > 0)
-                    .then_some(ItemStack { count: leftover as u8, ..buffer });
+                if buffer.hive_payload.is_some(){
+                    // Colônia não vira contagem digital: se o retorno
+                    // anterior ficou bloqueado, conserva a identidade no buffer.
+                    for offset in FACE_OFFSETS {
+                        let target=pos+offset;
+                        if insert_into_endpoint(world,target,buffer,1,chests,furnaces,machines,registry)==1{
+                            interface.buffer=None;break;
+                        }
+                    }
+                }else{
+                    let leftover = self.insert_into(network, buffer.item, buffer.count as u32);
+                    interface.buffer = (leftover > 0)
+                        .then_some(ItemStack { count: leftover as u8, ..buffer });
+                }
             }
 
             if interface.buffer.is_none() && budget > 0 {

@@ -3696,6 +3696,7 @@ impl CreativeOffer {
         right_button: bool,
     ) -> Option<crate::item::ItemStack> {
         use crate::item::{ItemStack, ITEM_ENCHANTED_BOOK};
+        if cursor.is_some_and(|s|s.hive_payload.is_some()){return cursor;}
         match self {
             Self::Item(id) => creative_pick(cursor, items, id, right_button),
             Self::Book(enchant, level) => {
@@ -3762,6 +3763,7 @@ pub fn creative_pick(
     item: crate::item::ItemId,
     right_button: bool,
 ) -> Option<crate::item::ItemStack> {
+    if cursor.is_some_and(|s|s.hive_payload.is_some()){return cursor;}
     let max = registry.max_stack(item);
     match cursor {
         Some(mut held) if held.item == item => {

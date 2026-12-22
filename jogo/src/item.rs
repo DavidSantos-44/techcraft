@@ -1504,12 +1504,13 @@ pub struct ItemStack {
     /// Nome dado na bigorna, se houver.
     pub name: Option<ItemName>,
     pub shulker_box: Option<crate::shulker_box::BoxId>,
+    pub hive_payload:Option<crate::hive_bundle::HiveBundleId>,
 }
 
 impl ItemStack {
     pub fn new(registry: &ItemRegistry, item: ItemId, count: u8) -> Self {
         let durability = registry.get(item).and_then(ItemDef::max_durability);
-        Self { item, count, durability, enchants: EnchantSet::new(), name: None, shulker_box: None }
+        Self { item, count, durability, enchants: EnchantSet::new(), name: None, shulker_box: None, hive_payload:None }
     }
 
     /// Mesmos dados do item, sem comparar quantidade ou espaço disponível.
@@ -1517,6 +1518,7 @@ impl ItemStack {
         self.item == other.item
             && self.item != ITEM_SHULKER_BOX
             && self.shulker_box.is_none() && other.shulker_box.is_none()
+            && self.hive_payload.is_none()&&other.hive_payload.is_none()
             && self.durability.is_none()
             && other.durability.is_none()
             && self.enchants == other.enchants
@@ -1542,6 +1544,8 @@ pub(crate) fn persistable_stack(stack: ItemStack, registry: &ItemRegistry) -> bo
     (1..=def.max_stack).contains(&stack.count)
         && (stack.shulker_box.is_none() || (stack.item == ITEM_SHULKER_BOX
             && stack.count == 1 && stack.durability.is_none() && stack.enchants.is_empty()))
+        && (stack.hive_payload.is_none()||(crate::hive_bundle::hive_item(stack.item)&&stack.count==1
+            &&stack.durability.is_none()&&stack.shulker_box.is_none()&&stack.enchants.is_empty()))
         && !stack.name.is_some_and(|name| name.is_empty())
         && durable
 }
@@ -1628,6 +1632,7 @@ pub fn add_to_slots(
     if stack.count == 0 {
         return None;
     }
+    if stack.hive_payload.is_some()&&stack.count!=1{return Some(stack);}
     let max = registry.max_stack(stack.item);
     for slot in slots.iter_mut() {
         if stack.count == 0 {
@@ -1697,7 +1702,7 @@ impl Inventory {
             return true;
         }
         if found.is_none() && (!creative || desired.item == ITEM_SHULKER_BOX
-            || desired.shulker_box.is_some()) { return false; }
+            || desired.shulker_box.is_some()||desired.hive_payload.is_some()) { return false; }
         let current=self.selected.min(HOTBAR_SLOTS-1);
         let ordered=|| (0..HOTBAR_SLOTS).map(move |step|(current+step)%HOTBAR_SLOTS);
         let target=ordered().find(|i|self.slots[*i].is_none()).or_else(||
@@ -1771,7 +1776,7 @@ impl Inventory {
             .iter()
             .flatten()
             .filter(|s| {
-                s.item == item && s.durability.is_none() && s.enchants.is_empty() && s.name.is_none()
+                s.item == item && s.durability.is_none() && s.enchants.is_empty() && s.name.is_none()&&s.hive_payload.is_none()
             })
             .map(|s| s.count as u32)
             .sum()
@@ -1797,6 +1802,7 @@ impl Inventory {
                     && stack.durability.is_none()
                     && stack.enchants.is_empty()
                     && stack.name.is_none()
+                    && stack.hive_payload.is_none()
                 {
                     let take = (stack.count as u32).min(left);
                     stack.count -= take as u8;

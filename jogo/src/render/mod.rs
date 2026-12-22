@@ -3778,13 +3778,34 @@ impl App {
         self.pop_unsupported(above);
     }
 
+    /// Antes de mover uma identidade de colônia, confere todos os
+    /// portadores vivos, não uma cópia arquivada dos drops do último save.
+    fn live_hive_claims_valid(&self)->bool{
+        let mut claims=Vec::new();save::collect_survival_hive_claims(&self.survival,&mut claims);
+        let extras=save::SaveExtras{
+            furnaces:&self.furnaces,chests:&self.chests,button_timers:self.redstone.button_timers(),
+            enchanting:&self.enchanting,anvils:&self.anvils,brewing:Some(&self.brewing),tech:Some(&self.tech),
+            village:None,endgame:None,structures:None,wither:None,beacons:None};
+        save::collect_live_hive_dimension(&self.world,&extras,&self.drops,&mut claims);
+        for d in &self.inactive{
+            let extras=save::SaveExtras{furnaces:&d.furnaces,chests:&d.chests,button_timers:d.redstone.button_timers(),
+                enchanting:&d.enchanting,anvils:&d.anvils,brewing:Some(&d.brewing),tech:Some(&d.tech),
+                village:None,endgame:None,structures:None,wither:None,beacons:None};
+            save::collect_live_hive_dimension(&d.world,&extras,&d.drops,&mut claims);
+        }
+        if let Some(s)=&self.shulker_session{save::collect_shulker_hive_claims(&s.boxes,&mut claims);}
+        for slot in self.craft_grid.cells.iter().chain(&self.cpu_grid).copied().chain(std::iter::once(self.cursor_stack)){
+            if let Some(s)=slot.filter(|s|s.hive_payload.is_some()){claims.push(s);}
+        }
+        self.survival.hive_bundles.validate_claims(claims)
+    }
     fn notify_frame(&mut self,f:crate::item_frame::ItemFrame){
         self.redstone.notify(f.support());
         self.redstone.notify(f.at);
     }
 
     fn drop_frame_stack(&mut self,f:crate::item_frame::ItemFrame,stack:ItemStack){
-        if self.survival.mode!=GameMode::Survival{return;}
+        if self.survival.mode!=GameMode::Survival&&stack.hive_payload.is_none(){return;}
         self.drops.push(DroppedItem::new(stack,f.center()+f.normal()*0.20,
             f.normal()*0.7+Vec3::new(0.,0.4,0.)));
     }
@@ -3828,8 +3849,8 @@ impl App {
         if initial_click {
             let changed=if f.occupied(){self.world.rotate_frame_item(f)}
                 else if let Some(stack)=self.held_stack(){
-                    if self.world.insert_frame_item(f,stack,&self.items){
-                        if self.survival.mode==GameMode::Survival{
+                    if (stack.hive_payload.is_none()||self.live_hive_claims_valid())&&self.survival.hive_bundles.valid_claim(stack)&&self.world.insert_frame_item(f,stack,&self.items){
+                        if self.survival.mode==GameMode::Survival||stack.hive_payload.is_some(){
                             self.survival.inventory.consume_from(self.survival.inventory.selected,1);
                         }
                         true
@@ -4016,8 +4037,20 @@ impl App {
             return;
         }
         if crate::bee::HivePose::from_id(hit.id).is_some()&&held.is_some_and(|h|h.enchants.level(crate::enchant::Enchantment::SilkTouch)>0){
-            // Candidata: pilha de inventário ainda não representa minecraft:bees.
-            // Recusa sem destruir/duplicar uma colônia ocupada ou nível armazenado.
+            let scope=crate::hive_bundle::qa_scope(&self.world)||self.inactive.iter().any(|d|crate::hive_bundle::qa_scope(&d.world));
+            if self.survival.mode==GameMode::Survival&&scope{
+                if self.drops.len()>=crate::drops::DROP_ARCHIVE_LIMIT||!self.live_hive_claims_valid(){self.breaking.reset();return;}
+                if let Some(stack)=crate::hive_bundle::extract(&mut self.world,hit.block,&mut self.survival.hive_bundles,&self.items){
+                    self.play_at_block(Sound::BlockBreak(material_for_block(hit.id)),hit.block);
+                    self.particles.burst_break(hit.block,def.face_tile(0));
+                    self.drops.push(DroppedItem::from_block(stack,hit.block));self.queue_affected(hit.block);
+                    self.redstone.notify(hit.block);self.fluids.notify(hit.block);
+                    damage_held_tool(&mut self.survival,&self.items);self.survival.add_exhaustion(0.005);
+                    self.check_chorus_neighbors(hit.block);self.pop_unsupported(hit.block);
+                }
+                self.breaking.reset();return;
+            }
+            // Fora da candidata QA, mantém a recusa previamente existente.
             if self.world.bees.hives.get(&hit.block).is_some_and(|h|h.honey>0)||self.world.bees.bees.iter().any(|b|b.hive==Some(hit.block)&&b.phase==crate::bee::Phase::Inside){
                 self.breaking.reset();return;
             }
@@ -5489,6 +5522,18 @@ impl App {
                 if solid_at(self, pos, placed) {
                     return;
                 }
+                if let Some(stack)=self.held_stack().filter(|s|s.hive_payload.is_some()){
+                    // Identidade única também no Criativo: nunca clona ocupantes.
+                    if initial_click&&self.live_hive_claims_valid()&&crate::bee::HivePose::from_id(placed).is_some()&&crate::hive_bundle::place(
+                        &mut self.world,pos,facing^1,stack,&mut self.survival.hive_bundles){
+                        self.survival.inventory.consume_from(self.survival.inventory.selected,1);
+                        self.queue_affected(pos);self.redstone.notify(pos);self.fluids.notify(pos);
+                        self.play_at_block(Sound::BlockPlace(material_for_block(placed)),pos);
+                        self.particles.burst_place(pos,self.world.registry.get(self.world.get_block(pos)).face_tile(0));
+                        if !self.viewmodel.is_swinging(){self.viewmodel.trigger_swing();}
+                    }
+                    return;
+                }
                 let current = self.world.get_block(pos);
                 if current.is_air() || is_fluid(current) {
                     if placed == crate::block::CHORUS_FLOWER
@@ -5560,6 +5605,11 @@ impl App {
                         if let Some(other) = other { self.queue_affected(other); }
                     } else {
                         self.world.set_block(pos, placed);
+                        if crate::bee::HivePose::from_id(placed).is_some()&&(crate::hive_bundle::qa_scope(&self.world)||self.inactive.iter().any(|d|crate::hive_bundle::qa_scope(&d.world))){
+                            if let Some(name)=self.held_stack().and_then(|s|s.name){
+                                if self.world.bees.hives.contains_key(&pos){self.world.bees.hive_names.insert(pos,name);}
+                            }
+                        }
                     }
                     if matches!(placed,crate::block::SAND|crate::block::GRAVEL) {
                         self.notify_falling(pos);
@@ -18662,4 +18712,63 @@ fn abelhas_qa_app_feed_flower_uma_vez(){
     let bytes=save::world_to_bytes(&app.world);let opened=save::game_from_bytes(&bytes).unwrap().world;
     assert_eq!(opened.bees,app.world.bees);
     println!("BEES_BREED_APP_OK fed=2 flowers_consumed=2 repeated=0 baby=1 reopened=1");
+}
+
+#[cfg(test)]
+#[test]
+fn colmeia_toque_suave_qa_app_quebra_coleta_coloca_e_frame(){
+    use crate::{hive_bundle::{QA_SEED,mark_arena},bee::{HivePose,Phase},item::ITEM_IRON_AXE,enchant::Enchantment};
+    let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(QA_SEED);mark_arena(&mut app.world);
+    let p=IVec3::new(8,160,8);
+    app.world.set_block_quiet(p,HivePose{nest:true,facing:1,full:false}.id());
+    app.world.bees.hives.get_mut(&p).unwrap().honey=4;
+    for _ in 0..3{app.world.bees.add_inside_qa(p);}
+    // Duas dentro; a que estava fora não deve ficar agressiva.
+    app.world.bees.bees[2].phase=Phase::Seek;app.world.bees.bees[2].pos=Vec3::new(13.5,160.5,7.5);
+    app.world.bees.bees[0].nectar=true;app.world.bees.bees[0].timer=777;
+    app.survival=SurvivalState::new();app.screen=ShellScreen::Playing;app.grabbed=true;
+    let mut axe=ItemStack::new(&app.items,ITEM_IRON_AXE,1);axe.enchants.set(Enchantment::SilkTouch,1);
+    app.survival.inventory.slots[0]=Some(axe);
+    app.player=Player::new(Vec3::new(8.5,158.88,11.5));app.player.yaw=0.;app.player.pitch=0.;
+    app.mouse_left=true;
+    for _ in 0..40{app.break_tick(0.1);if app.world.get_block(p).is_air(){break;}}
+    app.mouse_left=false;
+    assert!(app.world.get_block(p).is_air());
+    assert_eq!(app.drops.len(),1);let stack=app.drops[0].stack;let id=stack.hive_payload.unwrap();
+    assert_eq!(app.survival.hive_bundles.get(id).unwrap().honey,4);
+    assert_eq!(app.survival.hive_bundles.get(id).unwrap().bees.len(),2);
+    assert_eq!(app.world.bees.bees.len(),1);assert_ne!(app.world.bees.bees[0].phase,Phase::Angry);
+    app.drops[0].pickup_delay=0.;let near=app.drops[0].pos-Vec3::new(0.,0.9,0.);
+    assert_eq!(crate::drops::update_drops(&mut app.drops,&app.world,near,&mut app.survival.inventory,&app.items,0.),1);
+    assert!(app.drops.is_empty());assert_eq!(app.survival.inventory.slots[1],Some(stack));
+    app.survival.inventory.selected=1;
+    // Moldura no Criativo não pode copiar uma identidade de colônia.
+    let support=IVec3::new(8,160,8);app.world.set_block_quiet(support,STONE);
+    let frame=crate::item_frame::ItemFrame::placed(support+IVec3::new(0,0,1),IVec3::new(0,0,1)).unwrap();
+    assert!(app.world.place_item_frame(frame));
+    app.survival.mode=GameMode::Creative;app.player=Player::new(Vec3::new(8.5,158.88,11.5));
+    // Uma referência repetida no próprio modelo é recusada antes de mover.
+    app.survival.inventory.slots[2]=Some(stack);
+    assert!(app.use_item_frame(app.player.eye(),app.player.look_dir(),true));
+    assert!(app.world.item_frames()[0].content.is_none());assert_eq!(app.survival.inventory.slots[1],Some(stack));
+    app.survival.inventory.slots[2]=None;
+    assert!(app.use_item_frame(app.player.eye(),app.player.look_dir(),true));
+    assert!(app.survival.inventory.slots[1].is_none());assert_eq!(app.world.item_frames()[0].content,Some(stack));
+    assert!(app.attack_ship_frame(app.player.eye(),app.player.look_dir()));
+    assert_eq!(app.drops.len(),1);assert_eq!(app.drops[0].stack,stack);
+    app.drops[0].pickup_delay=0.;let near=app.drops[0].pos-Vec3::new(0.,0.9,0.);
+    assert_eq!(crate::drops::update_drops(&mut app.drops,&app.world,near,&mut app.survival.inventory,&app.items,0.),1);
+    assert_eq!(app.survival.inventory.slots[1],Some(stack));app.survival.mode=GameMode::Survival;
+    // Recolocar no outro mundo (o registro acompanha o jogador).
+    app.world=World::new_dimension(QA_SEED,Dimension::Infernal);
+    app.world.set_block_quiet(support,STONE);
+    app.player=Player::new(Vec3::new(8.5,161.,11.5));app.player.yaw=0.;
+    let d=Vec3::new(8.5,161.,8.5)-app.player.eye();app.player.pitch=d.y.atan2(-d.z);
+    app.use_right(true);
+    let at=support+IVec3::new(0,1,0);
+    assert_eq!(app.world.bees.hives[&at].honey,4);assert_eq!(app.world.bees.bees.len(),2);
+    assert_eq!(app.world.bees.bees[0].timer,777);assert!(app.survival.inventory.slots[1].is_none());
+    assert!(app.survival.hive_bundles.get(id).is_none());
+    app.use_right(true);assert_eq!(app.world.bees.bees.len(),2);
+    println!("HIVE_BUNDLE_APP_OK silk=1 collected=2 creative_frame=1 placed=1 bees=2 honey=4 no_anger=1 duplicate=0 dup_guard=1");
 }
