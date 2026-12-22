@@ -1,0 +1,56 @@
+name: "TechCraft: reposição diária de aldeões"
+on:
+  push:
+    branches: ['dot/aldeao-reposicao-dia-qa']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  daily:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Relógio, acesso, save e IA real da vila
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio --lib --test dot_aldeao_restock_dia aldeao_restock -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          $out=@($out | ForEach-Object { $_ -creplace "^test [^ ]+ \.\.\. ", "" })
+          foreach($marker in @('RESTOCK_DAY_OK day_limit=2 third_blocked=1 night=1 missing=1 wall=1 cold=1 morning=1 sleep=1','RESTOCK_CODEC_OK v62=1 timer_exact=1 cap=2 dimensions=2 reopens=2 legacy=1 corruption=3','RESTOCK_AI_OK tick=1 work=1 count=1','RESTOCK_APP_OK save=2 reopen=2 cap=2 timer=1 sleep=1 next_day=1')){
+            if ($status -ne 0 -or $out -cnotcontains $marker){throw "Faltou $marker"}
+          }
+      - name: Save legado, aldeões, sol e construção
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs --lib --test aldeoes --test dot_aldeao_reposicao --test construcao --test visual_ceu --test dot_integracao_estado_puffer_moldura
+      - name: Verificar demais alvos e preparar cenário novo
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs --all-targets
+          if ($LASTEXITCODE -ne 0){throw 'Compilação falhou'}
+          $root=Join-Path $env:RUNNER_TEMP 'tc-restock-stage'
+          $out=@(cargo +stable run --locked --example dot_qa_restock_dia -- $root)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'RESTOCK_PREPARE_OK villagers=2 counts=1,2 bed=1 reopened=1'){throw 'Preparo falhou'}
+          $file=Get-ChildItem -Path $root -Recurse -Filter mundo.dvxl | Select-Object -First 1
+          if (!$file){throw 'Save ausente'}
+          $before=(Get-FileHash $file.FullName).Hash
+          cargo +stable run --locked --example dot_qa_restock_dia -- $root
+          if ($LASTEXITCODE -eq 0 -or (Get-FileHash $file.FullName).Hash -cne $before){throw 'Sobrescrita de save'}
+          Write-Output 'RESTOCK_PREPARE_REFUSAL_OK unchanged=1'
+          exit 0
