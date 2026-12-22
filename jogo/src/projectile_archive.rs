@@ -214,7 +214,12 @@ mod tests{
         let overworld=World::new_dimension(seed,Dimension::Overworld);
         let nether=World::new_dimension(seed,Dimension::Infernal);
         let mut end=World::new_dimension(seed,Dimension::Final);
+        // Use a real resident chunk and a persisted floor; writing AIR to
+        // already absent air is a no-op and cannot materialise a chunk.
+        end.insert_chunk(crate::chunk::Chunk::new(crate::chunk::ChunkPos::new(0,0)));
+        end.set_block_quiet(IVec3::new(2,149,6),crate::block::PURPUR_BLOCK);
         for x in 2..=3{end.set_block_quiet(IVec3::new(x,150,6),crate::block::AIR);}
+        assert!(end.is_resident(IVec3::new(2,150,6)));
         let mut a=EndgameState::default();let mut b=EndgameState::default();let mut c=EndgameState::default();
         let shots=fixtures();a.projectiles=shots[..5].to_vec();b.projectiles=shots[5..9].to_vec();c.projectiles=shots[9..].to_vec();
         assert!(c.shulkers.restore_projectiles(0.03125,vec![bolt()]));
@@ -237,6 +242,7 @@ mod tests{
         assert_eq!(gb.endgame.projectiles,b.projectiles);assert_eq!(gc.endgame.projectiles,c.projectiles);
         assert_eq!(gc.endgame.shulkers.bolts.as_slice(),&[bolt()]);assert_eq!(gc.endgame.shulkers.projectile_clock().to_bits(),0.03125f32.to_bits());
         let target=crate::math::Aabb{min:Vec3::new(2.68,150.4,6.1),max:Vec3::new(3.,150.8,6.4)};
+        assert!(gc.world.is_resident(IVec3::new(2,150,6)));
         let (mut direct,mut resumed)=(c.shulkers.clone(),gc.endgame.shulkers.clone());
         assert_eq!(direct.advance(&end,Some(target),0.01875),1);
         assert_eq!(resumed.advance(&gc.world,Some(target),0.01875),1);
