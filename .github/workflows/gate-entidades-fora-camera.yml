@@ -1,7 +1,7 @@
 name: "TechCraft: itens e XP fora da câmera"
 on:
   push:
-    branches: ['dot/qa-entidades-integrado']
+    branches: ['dot/qa-entidades-app-exato']
 permissions:
   contents: read
 env:
@@ -11,7 +11,7 @@ env:
 jobs:
   geometria:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -26,14 +26,16 @@ jobs:
         working-directory: jogo
         shell: pwsh
         run: |
-          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-entity-cull --lib entity_view_ -- --nocapture)
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,qa-entity-cull --lib entity_view_ -- --nocapture --test-threads=1)
           $status = $LASTEXITCODE
           $out | Write-Output
+          $out = @($out | ForEach-Object { $_ -creplace '^test [^ ]+ \.\.\. ', '' })
           if ($status -ne 0 -or -not ($out -cmatch '^ENTITY_VIEW_CLIP_OK cameras=108 omitted_triangles=[0-9]+$') -or
               -not ($out -cmatch '^ENTITY_VIEW_CAP_OK vertices=[0-9]+ cap=65536$')) {
             throw 'Falta a prova de recorte conservador ou de ordem no teto do upload.'
           }
           if (
+              -not ($out -cmatch '^ENTITY_VIEW_REAL_APP_OK phases=49 sign=1 frame=1 cap_same=1$') -or
               -not ($out -cmatch '^ENTITY_VIEW_PILOT_OK samples=12 bypasses=6 visible_vertices=36$')) {
             throw 'A amostra não preservou o caminho sem recorte.'
           }
@@ -41,16 +43,38 @@ jobs:
         working-directory: jogo
         shell: pwsh
         run: |
-          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-entity-cull --lib entity_view_cpu_ab -- --ignored --nocapture)
+          $out = @(cargo +stable test --locked --release --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,qa-entity-cull --lib entity_view_cpu_ab -- --ignored --nocapture --test-threads=1)
           $status = $LASTEXITCODE
           $out | Write-Output
+          $out = @($out | ForEach-Object { $_ -creplace '^test [^ ]+ \.\.\. ', '' })
           if ($status -ne 0 -or -not ($out -cmatch '^ENTITY_VIEW_CPU label=mixed ') -or
               -not ($out -cmatch '^ENTITY_VIEW_CPU label=all_front ')) {
             throw 'A comparação A/B não foi medida nas duas cenas.'
           }
       - name: Conferir pesca, reabertura e bigorna na compilação integrada
         working-directory: jogo
-        run: cargo +stable test --locked --features render,audio,qa-end-native,qa-entity-cull --lib fishing_use_tests
+        run: cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,qa-entity-cull --lib fishing_use_tests
       - name: Compilar perfil de jogo padrão (sem o ensaio)
         working-directory: jogo
         run: cargo +stable check --locked --features render,audio --bin jogo-voxel-david
+
+  pixels:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update -qq && sudo apt-get install -y mesa-vulkan-drivers libvulkan1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+      - name: Comparar cobertura com VS real e readback wgpu
+        working-directory: jogo
+        shell: bash
+        env:
+          WGPU_BACKEND: vulkan
+        run: |
+          set -o pipefail
+          cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,qa-entity-cull --lib entity_view_real_gpu_pixels -- --ignored --nocapture --test-threads=1 | tee /tmp/entity-pixels.txt
+          sed -E 's/^test [^ ]+ \.\.\. //' /tmp/entity-pixels.txt | grep -Ex 'ENTITY_VIEW_GPU_OK pairs=8 covered_pixels=[1-9][0-9]* omitted_vertices=[1-9][0-9]* diagnostic_fragment=1 identical=1'

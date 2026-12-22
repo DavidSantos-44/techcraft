@@ -11035,6 +11035,12 @@ impl App {
         None
     }
 
+    #[cfg(feature = "qa-entity-cull")]
+    fn take_entity_frame_for_camera(&mut self, time: f32, mvp: crate::math::Mat4, wind: f32) -> Vec<GpuVertex> {
+        let view = self.entity_view_for_frame(mvp, wind);
+        self.take_entity_frame_with_view(time, view.as_ref())
+    }
+
     fn take_entity_frame_with_view(&mut self, time: f32, view: Option<&Frustum>) -> Vec<GpuVertex> {
         let scratch = std::mem::take(&mut self.entity_scratch);
         if self.in_title_background() {
@@ -11094,8 +11100,10 @@ impl App {
         self.horse_vertices(&mut out);
         self.campfire_food_vertices(&mut out);
         self.cod_vertices(&mut out,time);
-        self.ship_frame_vertices(&mut out,view);
-        self.sign_vertices(&mut out,view);
+        // O ensaio só conhece os limites de drops simples e XP. Modelos locais
+        // de molduras e texto não têm limite contado em skipped_max.
+        self.ship_frame_vertices(&mut out,None);
+        self.sign_vertices(&mut out,None);
         self.city_banners.append_visible(&self.world,self.player.pos,&mut out,|p| self.light_at(p));
         self.shulker_vertices(&mut out);
         self.append_phantom_qa_vertices(&mut out,time);
@@ -13591,8 +13599,7 @@ impl ApplicationHandler for App {
                     let entities = {
                         // Usa o MVP real desta câmera e o limite da
                         // margem do shader: deslocamento 0.085 * 2.5.
-                        let view = self.entity_view_for_frame(uniforms.mvp, uniforms.anim_params[0]);
-                        self.take_entity_frame_with_view(time, view.as_ref())
+                        self.take_entity_frame_for_camera(time, uniforms.mvp, uniforms.anim_params[0])
                     };
                     #[cfg(not(feature = "qa-entity-cull"))]
                     let entities = self.take_entity_frame(time);
