@@ -102,3 +102,59 @@ A matriz desta frente não ativa recursos novos.
   imagem só na tela do Acer, preset Bonito, 180 FPS; não confundir VM release
   com FPS. Se fase comprometer streaming, manter perfil experimental e
   priorizar prova estrutural/cache antes de aumentar distribuição.
+
+## Primeiro resultado da matriz (Linux opt1)
+
+Branch matriz, base eb7ec377, 9 seeds fixas: somente seed 0 admitida,
+3 vetos `Current` (1, 5, 23, direção da água anterior) e 5
+`NoContainedSpring` (123456789, -1, -7, mínimo i64 e seed da cachoeira).
+Não é uma estimativa da distribuição vanilla. O veto de corrente é
+importante: não promovemos nem normalizamos a água anterior para aceitar
+mais regiões. Seed0: spawn (166,84,33), bocas (164,-5,60) e (170,-11,42)
+em Y exibido; 93 writes, 6 provas. Worker 15,609 s (Linux opt1
+em VM concorrida), recusas 0,116–0,763 s; admissão ocupa 13,859 s no
+caso aceito. Nenhuma dessas medições é FPS.
+
+Windows release run 50989824838/job 157417469048 (HEAD bec5315):
+mesmos 1 admitido e 8 vetos, 93 writes e coordenadas idênticas.
+Worker aceito 5,974 s: spawn 18,956 ms, base 109,715 ms,
+solver 83,108 ms, halo 567,553 ms, provas 5186,853 ms;
+vetos 86–704 ms, teste 24,68 s. Atenção: a primeira posição `Current`
+relatada para seeds 1 e 23 difere Linux/Windows por iteração do
+HashSet, mas a decisão de veto coincide. Em perfil persistente, testemunho
+canônico precisa ser ordenado antes de usá-lo em chave/metadado.
+
+### Auditoria inicial do ponto de entrada (base eb7ec377)
+
+`jobs.rs::GenerationPool::with_profile` hoje recebe `(Dimension,u64,ChunkPos)`
+e chama `EndCityWorkerPlan::generate_for`; retorno só etiqueta dimensão e
+seed. `world.rs::ensure_chunk` chama o mesmo `generate_for` diretamente,
+sem worker; `streaming.rs` tem dois pontos síncronos (`ensure_chunk`,
+linhas 320 e 456 desta base), incluindo prime; `dimension.rs` também
+materializa chunks numa área. O seam correto é um resolvedor comum,
+separado de `EndCityWorkerPlan` (que só trata Final), com identidade/época
+mais fortes. Para V1 a operação síncrona só pode materializar plano já
+pronto; preparação de spawn/teleporte/load exige worker e resultado
+antes de liberar jogador, e o streamer espera `Pending` (não gera base
+para esconder atraso). `save.rs` linha 2828 é geração de migração
+legada: continua exclusivamente Legacy, nunca V1. `World` já bloqueia
+substituição por `insert_generated_chunk` quando posição residente;
+a checagem adicional deve distinguir resultados de outra instância de
+mundo mesmo com seed e dimensão iguais.
+
+## Acesso seco de referência (Linux opt1)
+
+96 posições naturais secas distintas com visão geométrica de água
+descendente. A busca original não provou rota, pois revisitava a mesma
+coluna e cortava degraus anteriores. Após verificar os pisos ancestrais
+no A*, foi comprovado percurso de 140 passos, com 151 blocos escaváveis,
+entre spawn (166,84,33) e ponto natural (165,-15,40), que vê a cascata
+em (169,-14,42). Os dois blocos de altura ficaram livres e secos, todos
+os pisos permanecem sólidos, os cortes foram simulados em cópia
+descartável com a fila de fluidos até quiescência; os 93 writes da
+nascente intactos. Não é teste de movimento físico App e não é atalho
+de câmera; nada foi gravado. Coordenadas exibidas abaixo:
+
+```text
+[(166, 84, 33), (165, 84, 33), (164, 83, 33), (164, 83, 32), (164, 83, 31), (164, 82, 30), (164, 82, 29), (164, 81, 28), (163, 81, 28), (163, 81, 27), (163, 80, 26), (162, 80, 26), (162, 80, 25), (161, 79, 25), (160, 79, 25), (159, 79, 25), (158, 79, 25), (157, 79, 25), (156, 79, 25), (155, 78, 25), (155, 78, 24), (155, 78, 23), (155, 78, 22), (154, 77, 22), (154, 77, 21), (153, 77, 21), (152, 76, 21), (151, 75, 21), (151, 74, 22), (151, 73, 23), (151, 72, 24), (151, 71, 25), (151, 70, 26), (151, 69, 27), (152, 69, 27), (153, 68, 27), (154, 68, 27), (155, 67, 27), (156, 67, 27), (157, 67, 27), (158, 66, 27), (158, 65, 28), (159, 65, 28), (160, 64, 28), (160, 64, 29), (161, 63, 29), (161, 63, 30), (161, 63, 31), (161, 63, 32), (161, 63, 33), (161, 63, 34), (161, 63, 35), (161, 63, 36), (161, 63, 37), (161, 63, 38), (160, 63, 38), (159, 63, 38), (159, 63, 39), (159, 62, 40), (159, 61, 41), (159, 60, 42), (160, 59, 42), (161, 58, 42), (161, 57, 43), (160, 56, 43), (160, 55, 44), (160, 54, 45), (159, 53, 45), (159, 52, 46), (159, 51, 47), (159, 50, 48), (159, 49, 49), (159, 48, 50), (158, 47, 50), (158, 46, 49), (159, 45, 49), (159, 44, 50), (159, 43, 51), (160, 42, 51), (161, 41, 51), (162, 40, 51), (163, 39, 51), (163, 38, 52), (162, 37, 52), (162, 36, 53), (162, 35, 54), (161, 34, 54), (161, 33, 55), (160, 32, 55), (160, 31, 56), (159, 30, 56), (159, 29, 55), (160, 28, 55), (160, 27, 54), (161, 26, 54), (161, 25, 53), (161, 24, 52), (160, 23, 52), (159, 22, 52), (159, 21, 51), (159, 20, 50), (159, 19, 49), (158, 18, 49), (157, 17, 49), (156, 16, 49), (155, 15, 49), (155, 15, 48), (155, 15, 47), (155, 15, 46), (155, 15, 45), (155, 14, 44), (155, 13, 43), (155, 12, 42), (155, 11, 41), (155, 10, 40), (155, 9, 39), (154, 8, 39), (153, 7, 39), (152, 6, 39), (152, 5, 40), (153, 4, 40), (153, 3, 39), (153, 2, 38), (152, 1, 38), (152, 0, 39), (152, -1, 40), (153, -2, 40), (154, -3, 40), (155, -4, 40), (156, -5, 40), (157, -6, 40), (158, -7, 40), (159, -8, 40), (160, -9, 40), (161, -10, 40), (162, -11, 40), (163, -12, 40), (163, -13, 39), (164, -14, 39), (164, -14, 40), (165, -15, 40)]
+```

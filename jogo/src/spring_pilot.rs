@@ -407,28 +407,45 @@ mod pilot_matrix {
     }
     fn path(w:&World,spawn:IVec3,goal:IVec3)->Option<(Vec<IVec3>,HashSet<IVec3>)> {
         let mut open=BinaryHeap::new();let mut costs=HashMap::new();let mut prev=HashMap::new();
-        let heuristic=|p:IVec3|distance(p,goal).max((p.y-goal.y).abs()*2) as u32 / 2;
+        // Não procuramos custo ótimo; precisamos de uma rota geométrica
+        // que passe na prova. A heurística ponderada prioriza aproximar Y
+        // (mais de 90 degraus de profundidade na seed de referência).
+        let heuristic=|p:IVec3|5*((p.x-goal.x).abs()+(p.z-goal.z).abs()).max((p.y-goal.y).abs()) as u32;
         costs.insert(key(spawn),0u32);open.push(Reverse((heuristic(spawn),0,key(spawn))));
         let mut visits=0;
         while let Some(Reverse((_,g,pk)))=open.pop() {
             if costs.get(&pk)!=Some(&g) {continue;}
             let p=pt(pk); if p==goal {break;}
-            visits+=1;if visits>180_000 {return None;}
+            visits+=1;if visits>180_000 {println!("SPRING_MATRIX_ROUTE_SEARCH limit={visits} goal={:?}",shown(goal));return None;}
             for side in SIDES {for dy in [0,-1,1] {
                 let q=p+side+IVec3::new(0,dy,0);if q.y<3 || q.y>spawn.y+12 {continue;}
                 let Some(cuts)=transition(w,p,q) else{continue;};
                 let next=g+1+cuts.len() as u32*2;
                 if costs.get(&key(q)).is_some_and(|&c|c<=next) {continue;}
+                // O predecessor faz parte da viabilidade: não escavar
+                // nenhum degrau anterior nem apoiar o próximo passo numa
+                // célula já escavada. Verificador final ainda confirma a
+                // rota inteira caso um predecessor tenha sido relaxado.
+                let mut ancestor=p;let mut compatible=true;
+                loop {
+                    if cuts.contains(&(ancestor+DOWN)) {compatible=false;break;}
+                    let Some(&before)=prev.get(&key(ancestor)) else {break;};
+                    let parent=pt(before);
+                    if distance(ancestor,q)<=4 && transition(w,parent,ancestor)
+                        .is_some_and(|prior|prior.contains(&(q+DOWN))) {compatible=false;break;}
+                    ancestor=parent;
+                }
+                if !compatible {continue;}
                 costs.insert(key(q),next);prev.insert(key(q),pk);open.push(Reverse((next+heuristic(q),next,key(q))));
             }}
         }
-        if !costs.contains_key(&key(goal)) {return None;}
+        if !costs.contains_key(&key(goal)) {println!("SPRING_MATRIX_ROUTE_SEARCH exhausted={visits} goal={:?}",shown(goal));return None;}
         let mut route=vec![goal];let mut at=key(goal);
         while at!=key(spawn) {at=*prev.get(&at)?;route.push(pt(at));}route.reverse();
         let mut removed=HashSet::new();
         for edge in route.windows(2) {removed.extend(transition(w,edge[0],edge[1])?);}
         // Nenhum piso pode ter sido cortado em outra volta da mesma rota.
-        if route.iter().any(|&p|removed.contains(&(p+DOWN))) {return None;}
+        if route.iter().any(|&p|removed.contains(&(p+DOWN))) {println!("SPRING_MATRIX_ROUTE_SEARCH floor_conflict={visits} goal={:?}",shown(goal));return None;}
         Some((route,removed))
     }
     fn report_seed0(p:&PreparedSpringWorld) {
@@ -444,8 +461,8 @@ mod pilot_matrix {
             if dry_stance(&w,q)&&visible(&w,q,water) {viewpoints.push((q,water));}
         }}}}
         viewpoints.sort_by_key(|(q,water)|(distance(*q,spawn),distance(*q,*water),key(*q),key(*water)));
-        viewpoints.dedup_by_key(|(q,_)|*q);
-        println!("SPRING_MATRIX_SEED0_VIEWPOINTS dry_visible={}",viewpoints.len());
+        let mut unique=HashSet::new();viewpoints.retain(|(q,_)|unique.insert(*q));
+        println!("SPRING_MATRIX_SEED0_VIEWPOINTS dry_visible={} nearest={:?}",viewpoints.len(),viewpoints.iter().take(4).map(|(q,w)|(shown(*q),shown(*w))).collect::<Vec<_>>());
         for (look,water) in viewpoints.into_iter().take(8) {
             if let Some((route,cut))=path(&w,spawn,look) {
                 // Confirma a escavação em cópia descartável do mundo, não
@@ -467,6 +484,11 @@ mod pilot_matrix {
             }
         }
         println!("SPRING_MATRIX_SEED0_ROUTE_UNPROVEN");
+    }
+    #[test]
+    #[ignore="diagnóstico explícito da rota seca; nenhuma alteração do mapa"]
+    fn rota_seca_nascente_seed0() {
+        let p=prepare_new_world(0).expect("seed de referência");report_seed0(&p);
     }
     #[test]
     #[ignore="matriz diagnóstica explícita: mede 9 seeds, não roda nas suites comuns"]
