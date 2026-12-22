@@ -1,0 +1,56 @@
+name: "TechCraft: array direto de faces"
+on:
+  push:
+    branches: ['dot/qa-entidades-array-faces']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Provar campos e bytes do App e medir quatro modos
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --release --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,qa-entity-corners,qa-entity-face-array --lib entity_face_array_model_fields_and_app_four_modes_exact -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          $out=@($out | ForEach-Object { $_ -creplace '^test [^ ]+ \.\.\. ', '' })
+          if ($status -ne 0 -or -not ($out -cmatch '^ENTITY_FACE_ARRAY_APP_OK parts=[1-9][0-9]* fields=1 flat=1 mirror=1 boss=1 modes=4 frames=4 byte_equal=1$')){throw 'Prova de campos e bytes ausente'}
+          $out=@(cargo +stable test --locked --release --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,qa-entity-corners,qa-entity-face-array --lib entity_face_array_cpu_four_modes -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          $out=@($out | ForEach-Object { $_ -creplace '^test [^ ]+ \.\.\. ', '' })
+          if ($status -ne 0 -or -not ($out -cmatch '^ENTITY_FACE_ARRAY_CPU label=all_front samples=360 modes=old,corners,array,both ') -or -not ($out -cmatch '^ENTITY_FACE_ARRAY_CPU label=mixed samples=360 modes=old,corners,array,both ')){throw 'Medições quatro modos ausentes'}
+      - name: Compilar exclusivamente array (sem quatro cantos)
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,qa-entity-face-array --bin jogo-voxel-david
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+      - name: Equivalência e regressões
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,qa-entity-corners,qa-entity-face-array --lib -- --test-threads=1
+      - name: Compilar produto padrão sem nenhum ensaio
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio --bin jogo-voxel-david

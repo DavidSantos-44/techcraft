@@ -11,17 +11,28 @@ const KINDS:[MobKind;18]=[
     MobKind::Squid,MobKind::GlowSquid,
 ];
 
-struct ModeGuard { old_mode:bool, old_clock:Option<f32> }
+struct ModeGuard {
+    old_mode:bool, old_clock:Option<f32>,
+    #[cfg(feature="qa-entity-face-array")]
+    old_array:bool,
+}
 impl ModeGuard {
     fn new(reuse:bool,time:f32)->Self {
+        Self::profile(reuse,false,time)
+    }
+    fn profile(reuse:bool,_array:bool,time:f32)->Self{
         Self{old_mode:ENTITY_FOUR_CORNERS.with(|v|v.replace(reuse)),
-             old_clock:ENTITY_POSE_CLOCK.with(|v|v.replace(Some(time)))}
+             old_clock:ENTITY_POSE_CLOCK.with(|v|v.replace(Some(time))),
+             #[cfg(feature="qa-entity-face-array")]
+             old_array:crate::mob_model::qa_face_array_replace(_array)}
     }
 }
 impl Drop for ModeGuard {
     fn drop(&mut self) {
         ENTITY_FOUR_CORNERS.with(|v|v.set(self.old_mode));
         ENTITY_POSE_CLOCK.with(|v|v.set(self.old_clock));
+        #[cfg(feature="qa-entity-face-array")]
+        crate::mob_model::qa_face_array_replace(self.old_array);
     }
 }
 fn frame(app:&mut App,reuse:bool,time:f32)->Vec<GpuVertex>{
@@ -167,5 +178,87 @@ fn entity_corners_app_cpu_ab(){
         let p95=[series[0][REPEATS*95/100],series[1][REPEATS*95/100]];
         println!("ENTITY_CORNERS_CPU label={label} samples={REPEATS} bytes={},{} p50ns={},{} p95ns={},{}",
             count[0],count[1],median[0],median[1],p95[0],p95[1]);
+    }
+}
+
+#[cfg(feature="qa-entity-face-array")]
+fn profile_frame(app:&mut App,mode:usize,time:f32)->Vec<GpuVertex>{
+    let _guard=ModeGuard::profile(mode&1!=0,mode&2!=0,time);
+    app.take_entity_frame(time)
+}
+#[cfg(feature="qa-entity-face-array")]
+#[test]
+fn entity_face_array_model_fields_and_app_four_modes_exact(){
+    use crate::mob_model::{MobPart,MobFace,PartTex,EntitySheet,Feature};
+    let sig=|f:&MobFace|{
+        ([f.normal.x.to_bits(),f.normal.y.to_bits(),f.normal.z.to_bits()],
+        f.corners.map(|v|[v.x.to_bits(),v.y.to_bits(),v.z.to_bits()]),
+        f.tile,f.uvs.map(|v|v.map(f32::to_bits)),f.shade.to_bits())
+    };
+    let mut parts=vec![];
+    for time in [0.,0.25,1.2,7.1]{
+        parts.extend(crate::mob_model::dragon_parts(time));
+        parts.extend(crate::mob_model::wither_parts(time,EntitySheet::WitherBoss));
+        for tex in [PartTex::Tile{side:7,front:13},
+            PartTex::Sheet{sheet:EntitySheet::Chest,uv:[0.,0.],size:[16.,8.,16.],mirror:true},
+            PartTex::Flat{sheet:EntitySheet::Chest,rect:[1.,2.,7.,8.],mirror:false},
+            PartTex::Flat{sheet:EntitySheet::Chest,rect:[1.,2.,7.,8.],mirror:true}]{
+            parts.push(MobPart{
+                min:Vec3::new(-0.31,-0.,-0.17),max:Vec3::new(0.91,0.65,0.41),
+                tile:7,front_tile:13,tex,paint:[255;3],feature:Feature::None,
+                pivot:Vec3::new(0.22,-0.13,0.42),pitch:time*0.6,yaw:time*0.2,roll:time*0.3,
+            });
+        }
+    }
+    for p in &parts{
+        let make=|array|{
+            let _guard=ModeGuard::profile(false,array,0.);
+            crate::mob_model::part_faces(p).map(|f|sig(&f))
+        };
+        assert_eq!(make(false),make(true));
+    }
+    let mut app=scene(108,144,false);
+    let mut frames=0usize;
+    for time in [0.0,0.41,3.3,9.2]{
+        let baseline=profile_frame(&mut app,0,time);
+        for mode in 1..4{
+            let other=profile_frame(&mut app,mode,time);
+            assert_eq!(bytes(&baseline),bytes(&other));
+            app.recycle_entity_frame(other);
+        }
+        app.recycle_entity_frame(baseline);
+        frames+=1;
+    }
+    println!("ENTITY_FACE_ARRAY_APP_OK parts={} fields=1 flat=1 mirror=1 boss=1 modes=4 frames={frames} byte_equal=1",parts.len());
+}
+#[cfg(feature="qa-entity-face-array")]
+#[test]
+#[ignore="benchmark CPU quatro modos; não mede FPS"]
+fn entity_face_array_cpu_four_modes(){
+    const REPEATS:usize=360;
+    for (label,front) in [("all_front",true),("mixed",false)]{
+        let mut app=scene(90,144,front);
+        let mut samples:[Vec<u128>;4]=std::array::from_fn(|_|Vec::new());
+        let mut bytes=[0usize;4];
+        for i in 0..REPEATS+24{
+            let time=(i%120) as f32*0.031;
+            // Ordem latina balanceada; todos usam exatamente o mesmo
+            // fixture, pose, Vec reciclada e caminho real do App.
+            for offset in 0..4{
+                let mode=(i+offset)%4;
+                let start=Instant::now();
+                let v=profile_frame(&mut app,mode,black_box(time));
+                bytes[mode]=black_box(v.len()).min(ENTITY_CAPACITY)*std::mem::size_of::<GpuVertex>();
+                app.recycle_entity_frame(v);
+                let ns=start.elapsed().as_nanos();
+                if i>=24{samples[mode].push(ns);}
+            }
+        }
+        assert!(bytes.iter().all(|b|*b==bytes[0]));
+        for v in &mut samples{v.sort_unstable();}
+        let p50=samples.each_ref().map(|v|v[REPEATS/2]);
+        let p95=samples.each_ref().map(|v|v[REPEATS*95/100]);
+        println!("ENTITY_FACE_ARRAY_CPU label={label} samples={REPEATS} modes=old,corners,array,both bytes={} p50ns={},{},{},{} p95ns={},{},{},{}",
+            bytes[0],p50[0],p50[1],p50[2],p50[3],p95[0],p95[1],p95[2],p95[3]);
     }
 }
