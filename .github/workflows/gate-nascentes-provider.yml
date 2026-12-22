@@ -37,7 +37,21 @@ jobs:
           $out = @(cargo +stable test --locked --release --features experimental-natural-springs --lib provider_multi_tile_matriz_inversa_sem_publicacao_parcial -- --ignored --nocapture)
           $status = $LASTEXITCODE
           $out | Write-Output
-          if ($status -ne 0 -or @($out | Where-Object { $_ -cmatch '^SPRING_PROVIDER_CASE ' }).Count -ne 10 -or -not ($out -cmatch '^SPRING_PROVIDER_MATRIX_OK seeds=10 ready=[0-9]+ veto=[0-9]+ pairs_two_plans=[1-9][0-9]* pairs_both_ready=[0-9]+ checks_forward=[0-9]+ cap=169 terminal_chunks=50 jobs=1 control_unchanged=10$')) {throw 'Matriz não provou os pares reais'}
+          if ($status -ne 0 -or @($out | Where-Object { $_ -cmatch '^SPRING_PROVIDER_CASE ' }).Count -ne 10 -or -not ($out -cmatch '^SPRING_PROVIDER_MATRIX_OK seeds=10 ready=[0-9]+ veto=[0-9]+ pairs_two_plans=[1-9][0-9]* pairs_both_ready=[0-9]+ checks_forward=[0-9]+ cap=169 terminal_chunks=50 jobs=1 control_unchanged=10 profile_roundtrips=10 edited_roundtrips=[0-9]+$')) {throw 'Matriz não provou os pares reais'}
+      - name: Isolar os seis planos dos três pares vetados por corrente
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --release --features experimental-natural-springs --lib provider_diagnostica_vetos_corrente_por_tile -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or @($out | Where-Object { $_ -cmatch '^SPRING_PROVIDER_ISOLATION_CASE ' }).Count -ne 3 -or -not ($out -cmatch '^SPRING_PROVIDER_ISOLATION_OK pairs=3 tiles_ready=[0-9]+ tiles_veto=[0-9]+ both_individual_ready=[0-9]+ combined_veto=3$')) {throw 'Diagnóstico incompleto dos vetos'}
+      - name: Envelope original ainda rejeita perfil regional como spawn
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          cargo +stable test --locked --release --features experimental-natural-springs --lib envelope_perfil_negativos_e_interrupcao_antes_da_publicacao
+          if ($LASTEXITCODE -ne 0) {throw 'Regressão da prova do envelope'}
       - name: Perfil padrão não inclui provider
         working-directory: jogo
         shell: pwsh

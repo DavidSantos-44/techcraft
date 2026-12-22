@@ -3,6 +3,7 @@
 //! NÃO prova interação entre dois pares distintos nem integra App/save.
 use super::*;
 use crate::spring_terrain_cache::{PureTerrainProfile, RegionalTerrainCache, CacheStats};
+use crate::spring_profile_fixture::{FixtureSlot,ProfileIdentity,EnvelopeError};
 use std::time::Instant;
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq,Hash)]
@@ -103,6 +104,11 @@ fn same_chunk(a:&Chunk,b:&Chunk) {
     assert_eq!(a.river_columns(),b.river_columns());assert_eq!(a.aquifer_perimeter(),b.aquifer_perimeter());
 }
 fn run_worker(lease:Lease,inverse:bool)->Result<Terminal,Failed> {
+    run_worker_selected(lease,inverse,None)
+}
+// Seleção de tile apenas para diagnóstico de causa do veto, nunca usada
+// pelo provider. Mesmo halo, regras e prova; não procura outra boca.
+fn run_worker_selected(lease:Lease,inverse:bool,selected:Option<Tile>)->Result<Terminal,Failed> {
     let start=Instant::now();let seed=lease.session.seed;let key=lease.key;
     let mut cache=RegionalTerrainCache::new(PureTerrainProfile::new(seed),169);
     let mut tiles=key.tiles();if inverse {tiles.reverse();}
@@ -110,7 +116,7 @@ fn run_worker(lease:Lease,inverse:bool)->Result<Terminal,Failed> {
     for tile in tiles {
         let chunks=cache.square(tile.owner(),2);
         for c in &chunks {if base.insert(c.pos,Arc::clone(c)).is_some(){return Err(Failed::Identity);}}
-        if let Some(plan)=tile_plan(seed,tile,chunks).map_err(|_|Failed::InvalidHalo)? {plans.push(plan);}
+        if selected.is_none_or(|s|s==tile) {if let Some(plan)=tile_plan(seed,tile,chunks).map_err(|_|Failed::InvalidHalo)? {plans.push(plan);}}
     }
     assert_eq!(base.len(),50);
     let planned=plans.len();let sources=plans.iter().map(|p|p.spring.proof.sites.len()).sum();
@@ -207,7 +213,7 @@ fn provider_multi_tile_matriz_inversa_sem_publicacao_parcial() {
     impl Drop for Scratch {fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
     let root=Scratch(std::env::temp_dir().join(format!("tc-provider-fixture-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos())));
     std::fs::create_dir_all(&root.0).unwrap();
-    let mut ready=0;let mut veto=0;let mut two_plans=0;let mut both_ready=0;let mut checks=0;
+    let mut ready=0;let mut veto=0;let mut two_plans=0;let mut both_ready=0;let mut checks=0;let mut roundtrips=0;let mut edited_roundtrips=0;
     for seed in SEEDS {
         let key=sample_key(seed);let [west,east]=key.tiles();let session=Session{world:100,seed,epoch:1};
         let mut a=Provider::new(session);let mut b=Provider::new(session);
@@ -244,6 +250,20 @@ fn provider_multi_tile_matriz_inversa_sem_publicacao_parcial() {
         assert!(!control.insert_generated_chunk(a.chunk(pos).unwrap().as_ref().clone()));
         assert_eq!(world_to_bytes(&control),before);
         assert_eq!(std::fs::read(&control_path).unwrap(),before);
+        // Usa o envelope persistente real da bancada anterior, com um
+        // identificador de perfil distinto do piloto centrado no spawn.
+        // Nenhuma publicação de perfil no jogo: arquivo scratch apenas.
+        let dir=root.0.join(format!("par-{seed}")).join("mundo-nascentes-perfil-piloto");
+        std::fs::create_dir_all(&dir).unwrap();let identity=ProfileIdentity::pair(session.world,seed);
+        let slot=FixtureSlot::new(&dir,identity).unwrap();
+        let mut prepared_world=World::new(seed);prepared_world.insert_chunks_batch(terminal.chunks.iter().map(|c|c.as_ref().clone()).collect());
+        let payload=world_to_bytes(&prepared_world);slot.save(&payload).unwrap();
+        assert_eq!(slot.read().unwrap(),payload);
+        let wrong=FixtureSlot::new(&dir,ProfileIdentity::spawn(session.world,seed)).unwrap();assert_eq!(wrong.read(),Err(EnvelopeError::WrongIdentity));
+        let restored=world_from_bytes(&slot.read().unwrap()).unwrap();
+        let edited:Vec<_>=terminal.chunks.iter().filter(|c|c.edited).collect();assert_eq!(restored.chunk_count(),edited.len());
+        for c in edited {assert_eq!(restored.chunk(c.pos).unwrap().blocks(),c.blocks());edited_roundtrips+=1;}
+        roundtrips+=1;assert_eq!(std::fs::read(&control_path).unwrap(),before);
         // Oráculo independente do cache para publicação: todo chunk
         // vetado é terreno natural exato; no Ready só os writes mudam.
         let writes:HashMap<_,_>=terminal.writes.iter().map(|&(x,y,z,b,a)|(IVec3::new(x,y,z),(b,a))).collect();
@@ -258,5 +278,25 @@ fn provider_multi_tile_matriz_inversa_sem_publicacao_parcial() {
         }
     }
     assert_eq!(ready+veto,SEEDS.len());assert!(two_plans>0,"amostra precisa exercitar proposta de dois tiles reais");
-    println!("SPRING_PROVIDER_MATRIX_OK seeds={} ready={ready} veto={veto} pairs_two_plans={two_plans} pairs_both_ready={both_ready} checks_forward={checks} cap=169 terminal_chunks=50 jobs=1 control_unchanged=10",SEEDS.len());
+    println!("SPRING_PROVIDER_MATRIX_OK seeds={} ready={ready} veto={veto} pairs_two_plans={two_plans} pairs_both_ready={both_ready} checks_forward={checks} cap=169 terminal_chunks=50 jobs=1 control_unchanged=10 profile_roundtrips={roundtrips} edited_roundtrips={edited_roundtrips}",SEEDS.len());
+}
+
+#[test]
+#[ignore="diagnóstico dos três pares reais vetados com dois planos, sem selecionar novo plano"]
+fn provider_diagnostica_vetos_corrente_por_tile() {
+    let mut each_ready=0;let mut each_veto=0;let mut both_ready=0;
+    for (seed,key) in [(5,PairKey{west:2,z:0}),(23,PairKey{west:0,z:1}),(123456789,PairKey{west:4,z:-2})] {
+        let lease=Lease{session:Session{world:101,seed,epoch:1},key,serial:1};
+        // Primeiro reproduzir a recusa do par inteiro; depois só os
+        // mesmos dois planos individualmente, em terreno/base iguais.
+        let both=run_worker(lease,false).expect("par conhecido");
+        assert_eq!(both.planned,2);assert_eq!(both.decision,Decision::Veto(Veto::Current));
+        let [west,east]=key.tiles();let a=run_worker_selected(lease,false,Some(west)).expect("tile oeste");let b=run_worker_selected(lease,true,Some(east)).expect("tile leste");
+        assert_eq!(a.planned,1);assert_eq!(b.planned,1);assert_eq!(a.sources+b.sources,both.sources);
+        each_ready+=usize::from(a.decision==Decision::Ready)+usize::from(b.decision==Decision::Ready);
+        each_veto+=usize::from(a.decision!=Decision::Ready)+usize::from(b.decision!=Decision::Ready);
+        both_ready+=usize::from(a.decision==Decision::Ready&&b.decision==Decision::Ready);
+        println!("SPRING_PROVIDER_ISOLATION_CASE seed={seed} pair=({},{}) combined={:?} west={:?} east={:?} west_checks={} east_checks={}",key.west,key.z,both.decision,a.decision,b.decision,a.checks,b.checks);
+    }
+    println!("SPRING_PROVIDER_ISOLATION_OK pairs=3 tiles_ready={each_ready} tiles_veto={each_veto} both_individual_ready={both_ready} combined_veto=3");
 }

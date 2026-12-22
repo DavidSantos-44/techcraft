@@ -7,6 +7,7 @@ use std::{fs::{self,OpenOptions},io::Write,path::{Path,PathBuf}};
 const TAG:&[u8;4]=b"SPR1";
 const FORMAT:u8=1;
 const PROFILE:u8=1;
+const PROFILE_PAIR:u8=2; // fixture regional, não confundir com o recorte de spawn
 const BASE:&[u8;40]=b"eb7ec377b311c5f0084cee649a3bb7724ab0eeea";
 const SOLVER:u32=1;
 const HEADER:usize=4+1+1+40+4+16+8+8;
@@ -14,12 +15,14 @@ const DIGEST:usize=64;
 const MAX_PAYLOAD:usize=32*1024*1024; // limite desta bancada, não do jogo
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-struct ProfileIdentity {world_id:u128,seed:u64}
+pub(crate) struct ProfileIdentity {world_id:u128,seed:u64,kind:u8}
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-enum EnvelopeError {BadTag,UnknownVersion,UnknownProfile,UnknownRecipe,WrongIdentity,WrongWorld,Truncated,TooLarge,Checksum,Dvxl,Path,Io,Pending,Legacy}
+pub(crate) enum EnvelopeError {BadTag,UnknownVersion,UnknownProfile,UnknownRecipe,WrongIdentity,WrongWorld,Truncated,TooLarge,Checksum,Dvxl,Path,Io,Pending,Legacy}
 
 impl ProfileIdentity {
-    fn valid(self)->bool {self.world_id!=0}
+    fn valid(self)->bool {self.world_id!=0 && matches!(self.kind,PROFILE|PROFILE_PAIR)}
+    pub(crate) fn pair(world_id:u128,seed:u64)->Self {Self{world_id,seed,kind:PROFILE_PAIR}}
+    pub(crate) fn spawn(world_id:u128,seed:u64)->Self {Self{world_id,seed,kind:PROFILE}}
 }
 fn encode(profile:ProfileIdentity,payload:&[u8])->Result<Vec<u8>,EnvelopeError> {
     if !profile.valid(){return Err(EnvelopeError::WrongIdentity);}
@@ -27,7 +30,7 @@ fn encode(profile:ProfileIdentity,payload:&[u8])->Result<Vec<u8>,EnvelopeError> 
     let world=world_from_bytes(payload).map_err(|_|EnvelopeError::Dvxl)?;
     if world.seed!=profile.seed || world.dimension!=Dimension::Overworld{return Err(EnvelopeError::WrongWorld);}
     let mut out=Vec::with_capacity(HEADER+payload.len()+DIGEST);
-    out.extend_from_slice(TAG);out.push(FORMAT);out.push(PROFILE);out.extend_from_slice(BASE);
+    out.extend_from_slice(TAG);out.push(FORMAT);out.push(profile.kind);out.extend_from_slice(BASE);
     out.extend_from_slice(&SOLVER.to_le_bytes());out.extend_from_slice(&profile.world_id.to_le_bytes());out.extend_from_slice(&profile.seed.to_le_bytes());out.extend_from_slice(&(payload.len() as u64).to_le_bytes());
     assert_eq!(out.len(),HEADER);out.extend_from_slice(payload);
     out.extend_from_slice(sha256_hex(&out).as_bytes());Ok(out)
@@ -37,9 +40,9 @@ fn decode(bytes:&[u8],expected:ProfileIdentity)->Result<&[u8],EnvelopeError> {
     if bytes.len()<HEADER+DIGEST{return Err(EnvelopeError::Truncated);}
     if &bytes[..4]!=TAG{return Err(EnvelopeError::BadTag);}
     if bytes[4]!=FORMAT{return Err(EnvelopeError::UnknownVersion);}
-    if bytes[5]!=PROFILE{return Err(EnvelopeError::UnknownProfile);}
+    if !matches!(bytes[5],PROFILE|PROFILE_PAIR){return Err(EnvelopeError::UnknownProfile);}
     if &bytes[6..46]!=BASE || u32::from_le_bytes(bytes[46..50].try_into().unwrap())!=SOLVER{return Err(EnvelopeError::UnknownRecipe);}
-    let got=ProfileIdentity{world_id:u128::from_le_bytes(bytes[50..66].try_into().unwrap()),seed:u64::from_le_bytes(bytes[66..74].try_into().unwrap())};
+    let got=ProfileIdentity{world_id:u128::from_le_bytes(bytes[50..66].try_into().unwrap()),seed:u64::from_le_bytes(bytes[66..74].try_into().unwrap()),kind:bytes[5]};
     if !got.valid() || got!=expected{return Err(EnvelopeError::WrongIdentity);}
     let n=usize::try_from(u64::from_le_bytes(bytes[74..82].try_into().unwrap())).map_err(|_|EnvelopeError::TooLarge)?;
     if n>MAX_PAYLOAD{return Err(EnvelopeError::TooLarge);}
@@ -55,15 +58,15 @@ fn decode(bytes:&[u8],expected:ProfileIdentity)->Result<&[u8],EnvelopeError> {
 /// Arquivo experimental isolado; o protótipo não toca no slot DVXL.
 /// Preexistência de temporário é um estado de recuperação, não motivo
 /// para substituir o arquivo antigo ou apagar bytes automaticamente.
-struct FixtureSlot {path:PathBuf,tmp:PathBuf,profile:ProfileIdentity}
+pub(crate) struct FixtureSlot {path:PathBuf,tmp:PathBuf,profile:ProfileIdentity}
 impl FixtureSlot {
-    fn new(root:&Path,profile:ProfileIdentity)->Result<Self,EnvelopeError> {
+    pub(crate) fn new(root:&Path,profile:ProfileIdentity)->Result<Self,EnvelopeError> {
         let canon=root.canonicalize().map_err(|_|EnvelopeError::Path)?;
         if canon.file_name().and_then(|s|s.to_str())!=Some("mundo-nascentes-perfil-piloto")
             || !root.symlink_metadata().is_ok_and(|m|m.is_dir() && !m.file_type().is_symlink()) {return Err(EnvelopeError::Path);}
         Ok(Self{path:canon.join("world.spr1"),tmp:canon.join("world.spr1.pending"),profile})
     }
-    fn read(&self)->Result<Vec<u8>,EnvelopeError> {
+    pub(crate) fn read(&self)->Result<Vec<u8>,EnvelopeError> {
         // Recusa link simbólico final; a bancada usa apenas um writer e
         // caminho canônico. Não afirmar segurança contra writer malicioso.
         if !self.path.symlink_metadata().is_ok_and(|m|m.is_file() && !m.file_type().is_symlink()) {return Err(EnvelopeError::Path);}
@@ -93,7 +96,7 @@ impl FixtureSlot {
         // energia do sistema de arquivos/flush de diretório no Windows.
         fs::rename(&self.tmp,&self.path).map_err(|_|EnvelopeError::Io)
     }
-    fn save(&self,payload:&[u8])->Result<(),EnvelopeError>{self.stage(payload)?;self.publish()}
+    pub(crate) fn save(&self,payload:&[u8])->Result<(),EnvelopeError>{self.stage(payload)?;self.publish()}
 }
 
 /// Chave volátil de publicação. A época não é identidade persistente;
@@ -115,7 +118,7 @@ mod tests {
     impl Drop for Scratch {fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
     fn setup()->(Scratch,FixtureSlot,Vec<u8>) {
         let root=Scratch::new();let dir=root.0.join("mundo-nascentes-perfil-piloto");fs::create_dir_all(&dir).unwrap();
-        let profile=ProfileIdentity{world_id:42,seed:0};let slot=FixtureSlot::new(&dir,profile).unwrap();
+        let profile=ProfileIdentity::spawn(42,0);let slot=FixtureSlot::new(&dir,profile).unwrap();
         let legacy=world_to_bytes(&World::new(99));fs::write(root.0.join("controle.dvxl"),&legacy).unwrap();
         (root,slot,legacy)
     }
@@ -129,10 +132,11 @@ mod tests {
         // escreve seu conteúdo em outro perfil/gerador por conveniência.
         assert_eq!(decode(&legacy,profile),Err(EnvelopeError::Legacy));
         assert_eq!(encode(profile,&legacy),Err(EnvelopeError::WrongWorld));
-        let other=ProfileIdentity{world_id:43,seed:0};
+        let other=ProfileIdentity::spawn(43,0);
         slot.save(&first).unwrap();let original=fs::read(&slot.path).unwrap();
         assert_eq!(slot.read().unwrap(),first);
         assert_eq!(decode(&original,other),Err(EnvelopeError::WrongIdentity));
+        assert_eq!(decode(&original,ProfileIdentity::pair(profile.world_id,profile.seed)),Err(EnvelopeError::WrongIdentity));
         assert_eq!(world_from_bytes(&original).err().is_some(),true);
         // Falhas com digest válido para testar estritamente os campos.
         for (index,expected) in [(4,EnvelopeError::UnknownVersion),(5,EnvelopeError::UnknownProfile),(6,EnvelopeError::UnknownRecipe),(46,EnvelopeError::UnknownRecipe),(50,EnvelopeError::WrongIdentity)] {
@@ -194,7 +198,7 @@ mod tests {
                 assert!(!publish_chunk(&mut restored,current,current,c.clone()));blocked+=1;
                 fluid.notify_reopened_chunk_interior(&restored,c.pos);
             } else {
-                let other=ArrivalIdentity{profile:ProfileIdentity{world_id:43,seed:0},..current};
+                let other=ArrivalIdentity{profile:ProfileIdentity::spawn(43,0),..current};
                 let old=ArrivalIdentity{epoch:1,..current};
                 assert!(!publish_chunk(&mut restored,current,other,c.clone()));stale+=1;
                 assert!(!publish_chunk(&mut restored,current,old,c.clone()));stale+=1;

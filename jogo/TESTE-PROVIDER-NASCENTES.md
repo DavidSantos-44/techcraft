@@ -66,3 +66,26 @@ workers sequencialmente, não a carga simultânea do Acer.
 
 O envelope SPR1 anterior é prova separada de identidade e persistência,
 não se muda schema DVXL nem se grava decisão regional real nesta etapa.
+
+## Primeira prova Windows release (bf13f251)
+
+Run 50994732057/job157433377870 verde: dez seeds, três Ready (0:59
+writes, 7:21, -1:24; todas com um tile de plano), sete Veto (cinco
+Current, duas NoPlan), 18 checks forward +18 reverse. Três pares
+reais com dois planos (5,23,123456789) foram todos vetados em Current
+antes de publicação. `pairs_both_ready=0`, portanto não é prova de
+dois planos adjacentes simultaneamente nem de geografia global. Worker
+Ready 5,26–13,64s e veto 0,12–2,29s (Windows release, não FPS). O
+testemunho Current de coordenada pode variar por ordem do HashSet; a
+classe do veto coincide. Não sabemos ainda se cada plano sozinho já
+causa a divergência ou se ocorre somente juntos. A prova de isolamento
+roda os mesmos dois planos nos três pares com o mesmo halo/solver, sem
+selecionar alternativa; reporta o resultado individual.
+
+A próxima versão da bancada usa também o envelope SPR1 real da fixture
+persistente, agora com um código de perfil distinto para par regional
+(2) e piloto de spawn (1). Um não abre o outro mesmo com seed/world_id
+iguais. Roundtrip de todos os dez terminais em arquivos experimentais
+descartáveis, com codec DVXL e conteúdo de chunks editados preservados;
+controle DVXL original intacto. Nenhuma alteração do formato ou caminho
+de save usado pelo jogo.
