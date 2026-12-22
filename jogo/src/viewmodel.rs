@@ -368,6 +368,19 @@ fn sprite_do_item(def: &ItemDef, atlas: &[u8], pack: Option<&crate::texpack::Tex
     out
 }
 
+/// Mínimo de camadas que o atlas *de fato* precisa: tiles do mundo,
+/// todos os sprites da mão e UV de diagnóstico. Não inclui extras de
+/// drops/phantom/banner/gato, que já têm orçamento próprio. Conta o
+/// mesmo registry/categoria usado no bake, sem pedir margem fixa.
+pub(crate) fn required_atlas_layers()->u32{
+    let registry=ItemRegistry::new();
+    required_atlas_layers_for(crate::texture::ATLAS_LAYERS,&registry)
+}
+fn required_atlas_layers_for(base:u32,registry:&ItemRegistry)->u32{
+    base + u32::try_from(registry.all().iter().filter(|def|categoria(def)!=Categoria::Bloco).count())
+        .expect("registro de itens") + 1
+}
+
 impl SpriteAtlas {
     /// Constrói a partir do atlas já montado (procedural + pacote).
     pub fn construir(atlas: &[u8]) -> Self {
@@ -401,6 +414,7 @@ impl SpriteAtlas {
         }
         let uv_pixels = crate::icones::uv_debug_pixels();
         let uv_debug_camada = primeira_camada + (camadas.len() / (64 * 64 * 4)) as u32;
+        debug_assert_eq!(uv_debug_camada+1,required_atlas_layers_for(primeira_camada,&registry));
         camadas.extend_from_slice(&camada_64(&uv_pixels));
         let uv_debug_malha = extrudar(
             &Mascara::de_pixels(&uv_pixels, 16),
@@ -539,5 +553,32 @@ pub fn espada_na_mao(
     EspadaNaMao {
         centro,
         eixos: [base(Vec3::new(1.,0.,0.)), base(Vec3::new(0.,1.,0.)), base(Vec3::new(0.,0.,1.))],
+    }
+}
+
+
+#[cfg(test)]
+mod adapter_atlas_limit_tests{
+    use super::*;
+    #[test]
+    fn required_layers_match_exact_bake_and_future_base(){
+        let registry=ItemRegistry::new();
+        let base=crate::texture::ATLAS_LAYERS;
+        let data=crate::texture::generate_atlas();
+        let sprite=SpriteAtlas::com_pacote(&data,None);
+        let need=required_atlas_layers();
+        assert_eq!(need,sprite.uv_debug_camada+1);
+        assert_eq!(need,sprite.total_camadas()); // sem extras de drops
+        assert_eq!(need-base,sprite.itens.len() as u32+1);
+        let overhead=need-base;
+        let max=1024u32;
+        let simulated_base=max-overhead;
+        assert_eq!(required_atlas_layers_for(simulated_base,&registry),max);
+        assert_eq!(required_atlas_layers_for(simulated_base+1,&registry),max+1);
+        assert!(sprite.itens.values().all(|item|item.camada>=base&&item.camada<need));
+        // A diferença em relação à reserva fixa é resultado, não
+        // premissa: futuras categorias podem exigir mais camadas.
+        println!("ATLAS_REQUIRED_EXACT_OK base={base} sprites={} debug=1 required={need} legacy={} max1024_base_exact={simulated_base} identical_bake=1",
+            sprite.itens.len(),base+256);
     }
 }

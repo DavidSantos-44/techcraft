@@ -854,13 +854,15 @@ impl Gfx {
             adapter_limits.max_buffer_size,
             adapter_limits.max_bind_groups
         ));
-        if adapter_limits.max_texture_array_layers < crate::texture::ATLAS_LAYERS + 256 {
+        let minimum_atlas_layers=crate::viewmodel::required_atlas_layers();
+        if adapter_limits.max_texture_array_layers < minimum_atlas_layers {
             return Err(format!(
-                "adapter suporta so {} camadas de texture array; o atlas precisa de {}",
-                adapter_limits.max_texture_array_layers,
-                crate::texture::ATLAS_LAYERS
+                "adapter suporta so {} camadas de texture array; mundo + sprites da mao exigem exatamente {}",
+                adapter_limits.max_texture_array_layers,minimum_atlas_layers
             ));
         }
+        crate::diag::info(&format!("atlas: minimo exato {minimum_atlas_layers}, margem {} camadas",
+            adapter_limits.max_texture_array_layers-minimum_atlas_layers));
 
         // Limites do proprio adapter, nao os padroes do wgpu: pedir
         // limite acima do que um backend (ex.: GL) suporta faz o
@@ -1028,6 +1030,7 @@ impl Gfx {
         // do David aplicado), e anexadas depois das camadas normais.
         let sprite_atlas = crate::viewmodel::inicializar_sprite_atlas(&atlas_data);
         let max_layers = device.limits().max_texture_array_layers;
+        debug_assert_eq!(minimum_atlas_layers,sprite_atlas.uv_debug_camada+1);
         if sprite_atlas.uv_debug_camada >= max_layers {
             return Err(format!("atlas de itens exige {} camadas, adaptador suporta {max_layers}",
                 sprite_atlas.uv_debug_camada + 1));
