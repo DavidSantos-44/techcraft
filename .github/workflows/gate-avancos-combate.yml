@@ -1,0 +1,45 @@
+name: 'TechCraft: avanços por morte atribuída ao jogador'
+on:
+  push:
+    branches: [dot/qa-avancos-combate]
+permissions:
+  contents: read
+env:
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  TECHCRAFT_UPDATE_URL: 'off'
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Condição de vítima e dimensão, recusa de predicados complexos
+        run: |
+          $out=cargo test --locked --lib player_kill_criterion_local_type_dimension_and_refuse_damage_conditions -- --nocapture
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'ADVANCEMENT_KILL_RULE_OK supported=3 refused=5 dimension=1 repeat=0 xp=6')){throw 'Regra'}
+      - name: App mata por golpe real e persiste critérios
+        run: |
+          $out=cargo test --locked --features render,audio --lib advancement_kill_app_real_melee_environment_and_reopen -- --nocapture --test-threads=1
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'ADVANCEMENT_KILL_APP_OK partial=1 player=3 environmental=1 xp=5 reopens=1 repeated_reward=0')){throw 'App'}
+      - name: Regressões combate, End e avanços
+        run: |
+          cargo test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --lib --test final --test dot_picareta_combate --test dados_vanilla
+          if($LASTEXITCODE -ne 0){throw 'Regressão'}
+          cargo check --locked --all-targets --features render,audio
+          if($LASTEXITCODE -ne 0){throw 'Alvos'}
