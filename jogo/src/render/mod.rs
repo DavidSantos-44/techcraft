@@ -3331,12 +3331,18 @@ impl App {
     /// (com um respiro entre blocos); no survival respeita dureza/ferramenta,
     /// dropa o item no mundo e gasta durabilidade.
     /// Loot de um mob morto (drop + orbes de XP) na posição dele.
+    fn observe_qa_player_kill(&mut self,entity:&str){
+        self.observe_qa_advancement(crate::advancement::Event::PlayerKilledEntity{entity,dimension:self.world.dimension});
+    }
     fn mob_loot(&mut self,kind:MobKind,pos:Vec3,mob:Option<Mob>,killed_by_player:bool){
         // Keep existing callers' XP behavior. Dispenser has explicit
         // environmental attribution and cannot grant player-only XP.
         self.mob_loot_with_xp(kind,pos,mob,killed_by_player,true);
     }
     fn mob_loot_with_xp(&mut self,kind:MobKind,pos:Vec3,mut mob:Option<Mob>,killed_by_player:bool,grant_xp:bool){
+        if killed_by_player&&mob.as_ref().is_some_and(|m|m.health<=0.&&m.kind==kind){
+            self.observe_qa_player_kill(crate::advancement::mob_entity_key(kind));
+        }
         // Projeção do ecossistema que morreu: o registro regional
         // perde o indivíduo no ledger (jogador ou ambiente).
         if let Some(eco_id) = mob.as_ref().and_then(|m| m.eco_id) {
@@ -3730,6 +3736,7 @@ impl App {
                     self.survival.add_exhaustion(0.1);
                 }
                 if died {
+                    self.observe_qa_player_kill("minecraft:wither");
                     self.on_wither_death(pos);
                 }
                 return true;
@@ -3762,6 +3769,7 @@ impl App {
                     self.survival.add_exhaustion(0.1);
                 }
                 if died {
+                    self.observe_qa_player_kill("minecraft:ender_dragon");
                     self.on_dragon_death(pos);
                 }
                 return true;
@@ -4232,9 +4240,11 @@ impl App {
         let Some(guard) = self.endgame.shulkers.guards.get_mut(i) else { return; };
         if !guard.hurt(damage, arrow) || guard.health > 0. { return; }
         let pos = guard.center();
+        let loot_seed=guard.loot_seed(self.world.seed);
+        if by_player{self.observe_qa_player_kill("minecraft:shulker");}
         use crate::item::ITEM_SHULKER_SHELL;
         use crate::vanilla_loot::{LootContext, shulker_shell_fallback};
-        let mut ctx = LootContext::new(guard.loot_seed(self.world.seed));
+        let mut ctx = LootContext::new(loot_seed);
         ctx.killed_by_player = by_player;
         ctx.has_entity = true;
         let data = crate::vanilla_data::global();
@@ -9799,6 +9809,7 @@ impl App {
                             if let Some(boss) = self.endgame.boss.as_mut() {
                                 if boss.hurt(damage) {
                                     let pos = boss.pos;
+                                    if by_player{self.observe_qa_player_kill("minecraft:ender_dragon");}
                                     self.on_dragon_death(pos);
                                 }
                             }
@@ -22442,4 +22453,66 @@ fn advancement_stronghold_location_real_generated_app_and_reopen(){
     let mut reopen=App::build(AudioEngine::silent_for_test);reopen.advancement_scope=Some(root.clone());reopen.current_world=Some(entry.clone());reopen.load_save_from(&entry.save_path).unwrap();reopen.advancement_fixture=Some(make_catalog());reopen.screen=ShellScreen::Playing;reopen.eco=None;
     reopen.player.pos=pos(room);reopen.update(0.);assert_eq!(reopen.survival.experience.total,2);assert_eq!(reopen.advancement_session.as_ref().unwrap().progress,progress);
     std::fs::remove_dir_all(root).unwrap();println!("ADVANCEMENT_STRONGHOLD_APP_OK generated=1 outside_corner=1 other_dimension=1 cold=1 entry=1 reward=2 reopens=1 repeat=0");
+}
+
+#[cfg(test)]
+#[test]
+fn advancement_kill_app_real_melee_environment_and_reopen(){
+    use crate::{advancement::{Advancement,Catalog,split_qa_save},advancement_qa,save::PlayerSave,vanilla_data::TagBake};
+    let tags=TagBake::default();
+    let make=|id:&str,criteria:&str,requirements:&str,xp:u32|{
+        let json=format!(r#"{{"criteria":{criteria},"requirements":{requirements},"rewards":{{"experience":{xp}}}}}"#);
+        Advancement::from_local(id,json.as_bytes(),&tags,|_|None).unwrap()
+    };
+    let any=r#"{"kill":{"trigger":"minecraft:player_killed_entity"}}"#;
+    let zombie=r#"{"z":{"trigger":"minecraft:player_killed_entity","conditions":{"entity":[{"condition":"minecraft:entity_properties","entity":"this","predicate":{"type":"minecraft:zombie"}}]}}}"#;
+    let pair=r#"{"z":{"trigger":"minecraft:player_killed_entity","conditions":{"entity":[{"condition":"minecraft:entity_properties","entity":"this","predicate":{"type":"minecraft:zombie"}}]}},"c":{"trigger":"minecraft:player_killed_entity","conditions":{"entity":[{"condition":"minecraft:entity_properties","entity":"this","predicate":{"type":"minecraft:creeper"}}]}}}"#;
+    let catalog=||Catalog::new(vec![make("adventure/qa_root",any,r#"[["kill"]]"#,0),make("adventure/qa_zombie",zombie,r#"[["z"]]"#,2),make("adventure/qa_pair",pair,r#"[["z"],["c"]]"#,3)]).unwrap();
+    let seed=34;let player=Vec3::new(5.5,160.,7.5);let target=Vec3::new(5.5,160.,5.5);
+    let mut world=World::new(seed);
+    for x in 2..9{for z in 2..10{for y in 159..164{world.set_block_quiet(IVec3::new(x,y,z),if y==159{crate::block::STONE}else{crate::block::AIR});}}}
+    let nonce=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let root=std::env::temp_dir().join(format!("tc-adv-kill-{}-{nonce}",std::process::id()));std::fs::create_dir(&root).unwrap();
+    let entry=crate::shell::create_world_entry(&root.join("mundos"),"QA combate avanço",seed,GameMode::Survival.name()).unwrap();
+    let mut survival=SurvivalState::new();survival.mode=GameMode::Survival;
+    survival.inventory.slots[0]=Some(ItemStack::new(&ItemRegistry::new(),crate::item::ITEM_IRON_SWORD,1));
+    save::save_game(&world,&PlayerSave::new(player,0.,0.,player,survival),&Default::default(),&entry.save_path).unwrap();advancement_qa::sign_new(&root,&entry.save_path).unwrap();
+    let mut app=App::build(AudioEngine::silent_for_test);app.advancement_scope=Some(root.clone());app.current_world=Some(entry.clone());app.load_save_from(&entry.save_path).unwrap();app.advancement_fixture=Some(catalog());app.screen=ShellScreen::Playing;app.eco=None;app.mobs.clear();
+    let place=|app:&mut App,kind:MobKind,id:u64,health:f32|{let mut mob=Mob::new(kind,target,id);mob.health=health;app.mobs.push(mob);app.player=Player::new(player);app.attack_cooldown=0.;};
+    place(&mut app,MobKind::Zombie,11,8.);assert!(app.attack_tick());assert_eq!(app.mobs.len(),1);assert_eq!(app.survival.experience.total,0);
+    assert!(app.advancement_session.as_ref().unwrap().progress.obtained.is_empty());
+    app.attack_cooldown=0.;assert!(app.attack_tick());assert!(app.mobs.is_empty());assert_eq!(app.survival.experience.total,2);
+    let progress=app.advancement_session.as_ref().unwrap().progress.clone();assert_eq!(progress.obtained.len(),3);
+    let mut dead=Mob::new(MobKind::Creeper,target,12);dead.health=0.;app.mob_loot(MobKind::Creeper,target,Some(dead),false);
+    assert_eq!(app.advancement_session.as_ref().unwrap().progress,progress);assert_eq!(app.survival.experience.total,2);
+    // Projétil do dispensador atravessa o caminho real do App, sem
+    // atribuição ao jogador ou XP de conquista.
+    place(&mut app,MobKind::Creeper,15,1.);
+    let direction=(0..6).find(|&f|crate::observer::offset(f)==IVec3::new(0,0,1)).unwrap();
+    let shot=crate::dispenser::projectile(crate::item::ITEM_ARROW,IVec3::new(5,160,3),direction,0).unwrap();
+    app.endgame.projectiles.push(shot);
+    for _ in 0..12{app.tick_projectiles(0.05,false);if app.mobs.is_empty(){break;}}
+    assert!(app.mobs.is_empty());assert_eq!(app.advancement_session.as_ref().unwrap().progress,progress);
+    assert_eq!(app.survival.experience.total,2);
+    assert!(app.save_game());assert_eq!(split_qa_save(&std::fs::read(&entry.save_path).unwrap()).unwrap().1,progress);
+    let mut reopen=App::build(AudioEngine::silent_for_test);reopen.advancement_scope=Some(root.clone());reopen.current_world=Some(entry.clone());reopen.load_save_from(&entry.save_path).unwrap();reopen.advancement_fixture=Some(catalog());reopen.screen=ShellScreen::Playing;reopen.eco=None;reopen.mobs.clear();
+    place(&mut reopen,MobKind::Creeper,13,1.);
+    reopen.survival.inventory.slots[1]=Some(ItemStack::new(&reopen.items,crate::item::ITEM_BOW,1));
+    reopen.survival.inventory.slots[2]=Some(ItemStack::new(&reopen.items,crate::item::ITEM_ARROW,2));
+    reopen.survival.inventory.selected=1;
+    assert!(reopen.bow_draw.begin(&reopen.survival.inventory,GameMode::Survival));
+    reopen.bow_draw.advance(1.,&reopen.survival.inventory,GameMode::Survival);
+    let eye=reopen.player.eye();let aim=target+Vec3::new(0.,0.9,0.)-eye;
+    let shot=reopen.bow_draw.release(&mut reopen.survival.inventory,GameMode::Survival,eye,aim).unwrap();
+    assert_eq!(reopen.survival.inventory.slots[2].unwrap().count,1);
+    reopen.endgame.projectiles.push(shot);
+    for _ in 0..12{reopen.tick_projectiles(0.05,false);if reopen.mobs.is_empty(){break;}}
+    assert!(reopen.mobs.is_empty());assert_eq!(reopen.survival.experience.total,5);
+    reopen.survival.inventory.selected=0;
+    println!("ADVANCEMENT_KILL_ORIGIN_OK dispenser=1 player_arrow=1 cost=1");
+    place(&mut reopen,MobKind::Zombie,14,1.);assert!(reopen.attack_tick());assert_eq!(reopen.survival.experience.total,5);
+    let completed=reopen.advancement_session.as_ref().unwrap().progress.clone();assert!(reopen.save_game());
+    assert_eq!(split_qa_save(&std::fs::read(&entry.save_path).unwrap()).unwrap().1,completed);
+    std::fs::remove_dir_all(root).unwrap();
+    println!("ADVANCEMENT_KILL_APP_OK partial=1 player=3 environmental=1 xp=5 reopens=1 repeated_reward=0");
 }

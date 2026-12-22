@@ -100,13 +100,14 @@ enum Criterion{
     Enchanted(Option<crate::vanilla_data::recipe_discovery::Predicate>,CountRange),
     Fishing(crate::vanilla_data::recipe_discovery::Predicate),
     StrongholdLocation,
+    KilledEntity{entity:Option<String>,dimension:Option<Dimension>},
     Unsupported,
 }
 #[derive(Clone,Debug)]
-pub enum Event<'a>{ Tick, InventoryChanged{changed:Option<&'a ItemStack>,inventory:&'a InventorySnapshot}, ChangedDimension{from:Dimension,to:Dimension}, RecipeUnlocked(&'a str), Consumed(&'a ItemStack), Slept, RecipeCrafted(&'a str), Enchanted{item:&'a ItemStack,levels:u32}, FishingCaught(&'a ItemStack), EnteredStronghold }
-impl Event<'_>{fn index(&self)->usize{match self{Self::Tick=>0,Self::InventoryChanged{..}=>1,Self::ChangedDimension{..}=>2,Self::RecipeUnlocked(_)=>3,Self::Consumed(_)=>4,Self::Slept=>5,Self::RecipeCrafted(_)=>6,Self::Enchanted{..}=>7,Self::FishingCaught(_)=>8,Self::EnteredStronghold=>9}}}
+pub enum Event<'a>{ Tick, InventoryChanged{changed:Option<&'a ItemStack>,inventory:&'a InventorySnapshot}, ChangedDimension{from:Dimension,to:Dimension}, RecipeUnlocked(&'a str), Consumed(&'a ItemStack), Slept, RecipeCrafted(&'a str), Enchanted{item:&'a ItemStack,levels:u32}, FishingCaught(&'a ItemStack), EnteredStronghold, PlayerKilledEntity{entity:&'a str,dimension:Dimension} }
+impl Event<'_>{fn index(&self)->usize{match self{Self::Tick=>0,Self::InventoryChanged{..}=>1,Self::ChangedDimension{..}=>2,Self::RecipeUnlocked(_)=>3,Self::Consumed(_)=>4,Self::Slept=>5,Self::RecipeCrafted(_)=>6,Self::Enchanted{..}=>7,Self::FishingCaught(_)=>8,Self::EnteredStronghold=>9,Self::PlayerKilledEntity{..}=>10}}}
 impl Criterion{
-    fn index(&self)->Option<usize>{match self{Self::Tick=>Some(0),Self::Inventory(_)=>Some(1),Self::Dimension(..)=>Some(2),Self::Recipe(_)=>Some(3),Self::Consume(_)=>Some(4),Self::Slept=>Some(5),Self::Crafted(_)=>Some(6),Self::Enchanted(..)=>Some(7),Self::Fishing(_)=>Some(8),Self::StrongholdLocation=>Some(9),Self::Unsupported=>None}}
+    fn index(&self)->Option<usize>{match self{Self::Tick=>Some(0),Self::Inventory(_)=>Some(1),Self::Dimension(..)=>Some(2),Self::Recipe(_)=>Some(3),Self::Consume(_)=>Some(4),Self::Slept=>Some(5),Self::Crafted(_)=>Some(6),Self::Enchanted(..)=>Some(7),Self::Fishing(_)=>Some(8),Self::StrongholdLocation=>Some(9),Self::KilledEntity{..}=>Some(10),Self::Unsupported=>None}}
     fn matches(&self,event:&Event<'_>)->bool{match (self,event){
         (Self::Tick,Event::Tick)=>true,
         (Self::Inventory(p),Event::InventoryChanged{changed,inventory})=>p.matches(*changed,inventory),
@@ -120,6 +121,8 @@ impl Criterion{
             &&levels.matches(*spent as usize)&&p.as_ref().is_none_or(|p|p.matches_stack(item)),
         (Self::Fishing(p),Event::FishingCaught(s))=>s.count>0&&p.matches_stack(s),
         (Self::StrongholdLocation,Event::EnteredStronghold)=>true,
+        (Self::KilledEntity{entity,dimension},Event::PlayerKilledEntity{entity:actual,dimension:at})=>
+            entity.as_deref().is_none_or(|e|e==*actual)&&dimension.is_none_or(|d|d==*at),
         _=>false
     }}
 }
@@ -137,6 +140,43 @@ fn stronghold_location(c:&Json)->Option<Criterion>{
     let location=predicate.get("location")?;
     if !fields(location,&["structures"]){return None;}
     (location.get("structures")?.as_str()?=="minecraft:stronghold").then_some(Criterion::StrongholdLocation)
+}
+/// Mapeamento somente das entidades realmente representadas nesta versão.
+pub fn mob_entity_key(kind:crate::mobs::MobKind)->&'static str{
+    use crate::mobs::MobKind::*;
+    match kind{
+        Pig=>"minecraft:pig",Sheep=>"minecraft:sheep",Zombie=>"minecraft:zombie",
+        PigZombie=>"minecraft:zombified_piglin",Villager=>"minecraft:villager",Golem=>"minecraft:iron_golem",
+        Enderman=>"minecraft:enderman",Blaze=>"minecraft:blaze",Spider=>"minecraft:spider",
+        Rabbit=>"minecraft:rabbit",Ghast=>"minecraft:ghast",WitherSkeleton=>"minecraft:wither_skeleton",
+        Skeleton=>"minecraft:skeleton",Creeper=>"minecraft:creeper",Cow=>"minecraft:cow",
+        Chicken=>"minecraft:chicken",Squid=>"minecraft:squid",GlowSquid=>"minecraft:glow_squid",
+        MooshroomRed|MooshroomBrown=>"minecraft:mooshroom",Wolf=>"minecraft:wolf",
+    }
+}
+fn known_entity(entity:&str)->bool{
+    use crate::mobs::MobKind::*;
+    [Pig,Sheep,Zombie,PigZombie,Villager,Golem,Enderman,Blaze,Spider,Rabbit,Ghast,
+        WitherSkeleton,Skeleton,Creeper,Cow,Chicken,Squid,GlowSquid,MooshroomRed,MooshroomBrown,Wolf].into_iter().any(|k|mob_entity_key(k)==entity)
+        ||matches!(entity,"minecraft:ender_dragon"|"minecraft:wither"|"minecraft:shulker")
+}
+/// OnKilledCriterion 1.21.1: somente identidade e dimensão da vítima
+/// sem condições adicionais. Distância, equipamento, tags, killing_blow,
+/// predicados do jogador e entidades não representadas ficam pendentes.
+fn killed_entity(c:&Json)->Option<Criterion>{
+    if !fields(c,&["entity"]){return None;}
+    let Some(raw)=c.get("entity")else{return Some(Criterion::KilledEntity{entity:None,dimension:None});};
+    let [p]=raw.as_arr()? else{return None;};
+    if !fields(p,&["condition","entity","predicate"])||p.get("condition")?.as_str()? != "minecraft:entity_properties"
+        ||p.get("entity")?.as_str()? != "this"{return None;}
+    let predicate=p.get("predicate")?;
+    if !fields(predicate,&["type","location"]){return None;}
+    let entity=key(predicate.get("type")?.as_str()?)?;
+    if !known_entity(&entity){return None;}
+    let dimension=match predicate.get("location"){
+        None=>None,Some(loc)=>{if !fields(loc,&["dimension"]){return None;}Some(dim(loc.get("dimension")?)?)}
+    };
+    Some(Criterion::KilledEntity{entity:Some(entity),dimension})
 }
 fn criterion(j:&Json,tags:&TagBake,resolve:&impl Fn(&str)->Option<ItemId>)->Option<Criterion>{
     if !fields(j,&["trigger","conditions"]){return None;}
@@ -172,6 +212,7 @@ fn criterion(j:&Json,tags:&TagBake,resolve:&impl Fn(&str)->Option<ItemId>)->Opti
         "minecraft:fishing_rod_hooked" if fields(c,&["item"])=>Some(Criterion::Fishing(
             crate::vanilla_data::recipe_discovery::predicate(c.get("item")?,tags,resolve)?)),
         "minecraft:location"=>stronghold_location(c),
+        "minecraft:player_killed_entity"=>killed_entity(c),
         _=>None
     }
 }
@@ -259,7 +300,7 @@ impl Advancement{
 #[derive(Debug,Default)]
 pub struct Catalog{
     pub entries:Vec<Advancement>,
-    indices:[Vec<(usize,usize)>;10],
+    indices:[Vec<(usize,usize)>;11],
 }
 impl Catalog{
     pub fn new(mut entries:Vec<Advancement>)->Option<Self>{
@@ -273,7 +314,7 @@ impl Catalog{
             let mut seen=BTreeSet::new();let mut next=a.parent.as_ref();
             while let Some(p)=next{if !seen.insert(p)||p==&a.id{return None;}next=index.get(p).and_then(|a|a.parent.as_ref());}
         }
-        let mut indices:[Vec<(usize,usize)>;10]=Default::default();
+        let mut indices:[Vec<(usize,usize)>;11]=Default::default();
         for (i,a) in entries.iter().enumerate(){for (j,(_,c)) in a.criteria.iter().enumerate(){if let Some(kind)=c.index(){indices[kind].push((i,j));}}}
         Some(Self{entries,indices})
     }
@@ -590,4 +631,36 @@ fn location_stronghold_exact_predicate_rejects_other_conditions(){
     assert_eq!(complete[0].id,"minecraft:story/exact");assert_eq!(xp.total,2);
     assert!(progress.observe_xp(&catalog,Event::EnteredStronghold,&mut xp).is_empty());assert_eq!(xp.total,2);
     println!("ADVANCEMENT_STRONGHOLD_RULE_OK supported=1 refused=3 tick_refused=1 xp=2 repeat=0");
+}
+
+#[cfg(test)]
+#[test]
+fn player_kill_criterion_local_type_dimension_and_refuse_damage_conditions(){
+    let tags=TagBake::default();
+    let make=|id:&str,conditions:&str|{
+        let json=format!(r#"{{"criteria":{{"event":{{"trigger":"minecraft:player_killed_entity","conditions":{conditions}}}}},"rewards":{{"experience":2}}}}"#);
+        Advancement::from_local(id,json.as_bytes(),&tags,|_|None).unwrap()
+    };
+    let any=make("adventure/qa_any","{}");
+    let zombie=make("adventure/qa_zombie",r#"{"entity":[{"condition":"minecraft:entity_properties","entity":"this","predicate":{"type":"minecraft:zombie"}}]}"#);
+    let ghast=make("adventure/qa_ghast",r#"{"entity":[{"condition":"minecraft:entity_properties","entity":"this","predicate":{"type":"minecraft:ghast","location":{"dimension":"minecraft:overworld"}}}]}"#);
+    let bad=[
+        r#"{"entity":[{"condition":"minecraft:entity_properties","entity":"this","predicate":{"type":"minecraft:zombie","distance":{"horizontal":{"min":50}}}}]}"#,
+        r#"{"entity":[{"condition":"minecraft:entity_properties","entity":"this","predicate":{"type":"minecraft:ghast"}}],"killing_blow":{}}"#,
+        r##"{"entity":[{"condition":"minecraft:entity_properties","entity":"this","predicate":{"type":"#minecraft:raiders"}}]}"##,
+        r#"{"entity":[{"condition":"minecraft:entity_properties","entity":"this","predicate":{"type":"minecraft:breeze"}}]}"#,
+        r#"{"player":{} }"#,
+    ];
+    for (i,c) in bad.iter().enumerate(){assert_eq!(make(&format!("adventure/qa_bad_{i}"),c).supported_criteria(),0);}
+    let catalog=Catalog::new(vec![any,zombie,ghast]).unwrap();
+    let mut p=Progress::default();let mut xp=crate::experience::Experience::default();
+    assert!(p.observe_xp(&catalog,Event::Tick,&mut xp).is_empty());
+    let event=|entity,dimension|Event::PlayerKilledEntity{entity,dimension};
+    assert_eq!(p.observe_xp(&catalog,event("minecraft:ghast",Dimension::Infernal),&mut xp).len(),1);
+    assert_eq!(p.observe_xp(&catalog,event("minecraft:zombie",Dimension::Overworld),&mut xp).len(),1);
+    assert_eq!(p.observe_xp(&catalog,event("minecraft:ghast",Dimension::Overworld),&mut xp).len(),1);
+    assert!(p.observe_xp(&catalog,event("minecraft:ghast",Dimension::Overworld),&mut xp).is_empty());
+    assert_eq!(xp.total,6);
+    assert_eq!(Progress::decode(&p.encode().unwrap()).unwrap(),p);
+    println!("ADVANCEMENT_KILL_RULE_OK supported=3 refused=5 dimension=1 repeat=0 xp=6");
 }
