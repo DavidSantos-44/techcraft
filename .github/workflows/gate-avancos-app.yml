@@ -1,0 +1,35 @@
+name: "TechCraft: avanços por portal, XP e save isolado"
+on:
+  push:
+    branches: [dot/qa-avancos-app]
+permissions:
+  contents: read
+jobs:
+  advancement_app:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: App, viagem real, XP e reabertura assinada
+        run: |
+          $out = cargo test --locked --features render,audio --lib advancement_qa_app_dimensao_xp_uma_vez_e_mundo_comum_intacto -- --nocapture --test-threads=1 2>&1 | ForEach-Object { "$_" }
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'ADVANCEMENT_APP_QA_OK events=2 xp=10 travel=3 reopens=2 duplicate=0 unsupported=1 normal_unchanged=1'){throw 'Falhou App'}
+      - name: Codec, catálogo e regressões
+        run: |
+          cargo test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --lib --test pacote_texturas
+          if($LASTEXITCODE -ne 0){throw 'Regressão'}
+      - name: Preparar sala descartável, sem incorporar catálogo local
+        run: |
+          $dst=Join-Path $env:RUNNER_TEMP 'techcraft-qa-avancos'
+          $out = cargo run --locked --example dot_qa_avancos -- $dst 2>&1 | ForEach-Object { "$_" }
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'ADVANCEMENT_QA_PREPARE_OK portal=1 signed=1 empty=1'){throw 'Preparação'}
+          cargo check --locked --all-targets --features render,audio
+          if($LASTEXITCODE -ne 0){throw 'Compilação'}

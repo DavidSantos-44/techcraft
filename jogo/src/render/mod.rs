@@ -2346,6 +2346,10 @@ struct App {
     craft_grid: CraftingGrid,
     recipe_book: crate::crafting::book::BookSession,
     recipe_discovery: crate::vanilla_data::recipe_discovery::DiscoverySession,
+    advancement_scope:Option<std::path::PathBuf>,
+    advancement_session:Option<crate::advancement_qa::Session>,
+    #[cfg(test)]
+    advancement_fixture:Option<crate::advancement::Catalog>,
     recipe_notice: Option<Instant>,
     cursor_stack: Option<ItemStack>,
     mouse_ndc: (f32, f32),
@@ -2630,6 +2634,10 @@ impl App {
             craft_grid: CraftingGrid::new(2, 2),
             recipe_book: Default::default(),
             recipe_discovery: Default::default(),
+            advancement_scope:std::env::var_os(crate::advancement_qa::ROOT_ENV).map(std::path::PathBuf::from),
+            advancement_session:None,
+            #[cfg(test)]
+            advancement_fixture:None,
             recipe_notice: None,
             cursor_stack: None,
             mouse_ndc: (0.0, 0.0),
@@ -7246,6 +7254,18 @@ impl App {
         Some(crate::hud::recipe_book::recipe_book_layout(w,base,self.recipe_book.open))
     }
 
+    fn observe_qa_advancement(&mut self,event:crate::advancement::Event<'_>){
+        let Some(session)=&mut self.advancement_session else{return;};
+        let live=crate::vanilla_data::global().map(|data|&data.advancements);
+        #[cfg(test)]
+        let live=self.advancement_fixture.as_ref().or(live);
+        let Some(catalog)=live else{return;};
+        for a in session.progress.observe_xp(catalog,event,&mut self.survival.experience){
+            // Não é a notificação visual vanilla ainda; log identifica
+            // evento real enquanto a futura tela/toast é implementada.
+            crate::diag::info(&format!("QA avanço completo: {}",a.id));
+        }
+    }
     fn observe_recipe_discovery(&mut self) {
         if !self.survival.mode.is_creative() && self.recipe_discovery.observe(&self.survival.inventory) {
             self.recipe_book.invalidate();
@@ -7976,6 +7996,7 @@ impl App {
         self.queue_affected_many(&changed);
         self.breaking.reset();
         self.close_ui();
+        self.observe_qa_advancement(crate::advancement::Event::ChangedDimension{from,to:target});
     }
 
     /// Viagem pelo portal de obsidiana: destino na escala 8:1, acha o
@@ -8656,6 +8677,11 @@ impl App {
                 &others,&self.weather,self.eco_texto.as_deref(),self.recipe_discovery.archived())
                 .and_then(|base| timing.persist(&save_path, base, self.phantom_qa.as_deref(), self.day.time_of_day))
                 .map_err(|e| e.to_string())
+        } else if let Some(session)=&self.advancement_session {
+            save::game_to_bytes_with_discoveries(self.base_seed,&self.world,&player,&extras,
+                &others,&self.weather,self.eco_texto.as_deref(),self.recipe_discovery.archived())
+                .and_then(|base|session.persist(&save_path,base))
+                .map_err(|e| e.to_string())
         } else {
             save::save_game_with_discoveries(self.base_seed,&self.world,&player,&extras,
                 &others,&self.weather,self.eco_texto.as_deref(),self.recipe_discovery.archived(),&save_path)
@@ -8749,6 +8775,7 @@ impl App {
         let mut timing_session = None;
         let mut natural_encounter = None;
         let mut natural_day_fraction = None;
+        let mut advancement_session=None;
         let loaded=if let Some(scoped)=phantom_root.filter(|p| self.phantom_timing_opt_in
             && crate::phantom_arena::is_clock_save(path,p))
         {
@@ -8776,6 +8803,11 @@ impl App {
         } else if root.is_some_and(|root|save::end_city_profile::is_qa_city_save(path,root)) {
             save::end_city_profile::CityProfile::open(path.parent().expect("diretório QA validado"))
                 .map(|(profile,game)|(Some(profile),None,game)).map_err(|e|e.to_string())
+        } else if let Some(scope)=self.advancement_scope.as_ref().filter(|root|crate::advancement_qa::is_qa_save(root,path)){
+            crate::advancement_qa::Session::open(scope,path).map(|(session,game)|{
+                advancement_session=Some(session);
+                (None,None,game)
+            }).map_err(|e|e.to_string())
         } else {
             match save::load_game(path) {
                 Ok(game) => Ok((None,None,game)),
@@ -8833,6 +8865,7 @@ impl App {
                 self.compass_time = 0.0;
                 self.replace_city_profile(profile);
                 self.shulker_session=shulker_session;
+                self.advancement_session=advancement_session;
                 self.shulker_box_open=None;
                 self.hopper_qa_open=None;
                 self.world = loaded.world;
@@ -9077,6 +9110,9 @@ impl App {
                 self.frame_support_timer=0.;
                 self.prune_item_frame_support();
             }
+        }
+        if self.advancement_session.is_some() && self.screen==ShellScreen::Playing && !self.survival.is_dead() {
+            self.observe_qa_advancement(crate::advancement::Event::Tick);
         }
         if self.track_phantom_rest && self.screen==ShellScreen::Playing && !self.survival.is_dead() {
             self.survival.phantom_rest.advance(dt);
@@ -19803,4 +19839,69 @@ mod sheep_color_app_tests {
         println!("SHEEP_COLOR_APP_OK dyes=2 same=1 creative=1 shear=1 regrow=1 reopened=2 loot=1 fur_vertices=216");
         println!("GENERAL_SHEEP_MIXED_APP_OK sheep=1 bees=1 ages=1 signs=1 squid=1 reopens=2");
     }
+}
+
+#[cfg(test)]
+#[test]
+fn advancement_qa_app_dimensao_xp_uma_vez_e_mundo_comum_intacto(){
+    use crate::{advancement::{Advancement,Catalog,QA_ADVANCEMENT_VERSION,split_qa_save},
+        vanilla_data::TagBake,advancement_qa};
+    let root=std::env::temp_dir().join(format!("tc-advance-app-{}-{}",std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    std::fs::create_dir(&root).unwrap();
+    let entry=crate::shell::create_world_entry(&root.join("mundos"),"QA avanços",693,GameMode::Survival.name()).unwrap();
+    let control=crate::shell::create_world_entry(&root.join("mundos"),"Controle",694,GameMode::Survival.name()).unwrap();
+    let player=PlayerSave::new(Vec3::new(4.5,162.,4.5),0.,0.,Vec3::new(4.5,162.,4.5),SurvivalState::new());
+    let mut w=World::new(693);w.set_block_quiet(IVec3::new(4,161,4),STONE);
+    save::save_game(&w,&player,&Default::default(),&entry.save_path).unwrap();
+    save::save_game(&World::new(694),&player,&Default::default(),&control.save_path).unwrap();
+    advancement_qa::sign_new(&root,&entry.save_path).unwrap();
+    let control_bytes=std::fs::read(&control.save_path).unwrap();
+    let make_catalog=||{
+        let tags=TagBake::default();
+        let tick=Advancement::from_local("story/qa_tick",br#"{"criteria":{"tick":{"trigger":"minecraft:tick"}},"rewards":{"experience":7}}"#,&tags,|_|None).unwrap();
+        let dimension=Advancement::from_local("nether/qa_enter",br#"{"criteria":{"enter":{"trigger":"minecraft:changed_dimension","conditions":{"from":"minecraft:overworld","to":"minecraft:the_nether"}}},"rewards":{"experience":3}}"#,&tags,|_|None).unwrap();
+        let unsupported=Advancement::from_local("story/qa_unsupported",br#"{"criteria":{"tick":{"trigger":"minecraft:tick"}},"rewards":{"loot":["minecraft:chests/qa"]}}"#,&tags,|_|None).unwrap();
+        Catalog::new(vec![tick,dimension,unsupported]).unwrap()
+    };
+    let mut app=App::build(AudioEngine::silent_for_test);
+    app.advancement_scope=Some(root.clone());app.advancement_fixture=Some(make_catalog());
+    app.current_world=Some(entry.clone());
+    app.load_save_from(&entry.save_path).unwrap();
+    app.screen=ShellScreen::Playing;app.grabbed=true;
+    app.update(0.05);
+    assert_eq!(app.survival.experience.total,7);
+    app.update(0.05);assert_eq!(app.survival.experience.total,7);
+    // Usa a rotina real de viagem e a troca de dimensão, não concede
+    // um critério manualmente.
+    app.travel_through_portal();
+    assert_eq!(app.world.dimension,Dimension::Infernal);
+    assert_eq!(app.survival.experience.total,10);
+    assert!(app.save_game());
+    let bytes=std::fs::read(&entry.save_path).unwrap();
+    assert_eq!(save::save_version_of(&bytes),Some(QA_ADVANCEMENT_VERSION));
+    assert!(save::game_from_bytes(&bytes).is_err());
+    let(inner,progress)=split_qa_save(&bytes).unwrap();
+    assert_eq!(progress.obtained.len(),2);
+    assert_eq!(save::game_from_bytes(&inner).unwrap().player.unwrap().survival.experience.total,10);
+    let mut reopened=App::build(AudioEngine::silent_for_test);
+    reopened.advancement_scope=Some(root.clone());reopened.advancement_fixture=Some(make_catalog());
+    reopened.current_world=Some(entry.clone());reopened.load_save_from(&entry.save_path).unwrap();
+    assert_eq!(reopened.world.dimension,Dimension::Infernal);
+    reopened.screen=ShellScreen::Playing;reopened.grabbed=true;reopened.update(0.05);
+    assert_eq!(reopened.survival.experience.total,10);
+    reopened.travel_through_portal();reopened.travel_through_portal();
+    assert_eq!(reopened.survival.experience.total,10);
+    assert!(reopened.save_game());
+    let (_,after)=split_qa_save(&std::fs::read(&entry.save_path).unwrap()).unwrap();
+    assert_eq!(after,progress);
+    // Um save comum, mesmo no diretório de QA, sem sua própria
+    // assinatura não herda progresso, XP ou envelope.
+    reopened.current_world=Some(control.clone());reopened.load_save_from(&control.save_path).unwrap();
+    assert!(reopened.advancement_session.is_none());
+    reopened.screen=ShellScreen::Playing;reopened.grabbed=true;reopened.update(0.05);
+    assert_eq!(reopened.survival.experience.total,0);
+    assert_eq!(std::fs::read(&control.save_path).unwrap(),control_bytes);
+    std::fs::remove_dir_all(root).unwrap();
+    println!("ADVANCEMENT_APP_QA_OK events=2 xp=10 travel=3 reopens=2 duplicate=0 unsupported=1 normal_unchanged=1");
 }

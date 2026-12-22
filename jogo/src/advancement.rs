@@ -154,10 +154,21 @@ impl Progress{
     /// avanço que acabou de completar requisitos uma única vez. O chamador
     /// futuro deve aplicar recompensa como parte da mesma transação de save.
     pub fn observe<'a>(&mut self,catalog:&'a Catalog,event:Event<'_>)->Vec<&'a Advancement>{
+        self.observe_inner(catalog,event,false)
+    }
+    /// Primeira integração: XP simples apenas, aplicado na mesma
+    /// mutação do jogador (outros tipos de recompensa não são simulados).
+    pub fn observe_xp<'a>(&mut self,catalog:&'a Catalog,event:Event<'_>,xp:&mut crate::experience::Experience)->Vec<&'a Advancement>{
+        let completed=self.observe_inner(catalog,event,true);
+        for a in &completed{if let Some(amount)=a.experience{xp.add(amount);}}
+        completed
+    }
+    fn observe_inner<'a>(&mut self,catalog:&'a Catalog,event:Event<'_>,xp_only:bool)->Vec<&'a Advancement>{
         let mut completed=Vec::new();
         let mut archive_size=None;
         for &(i,j) in &catalog.indices[event.index()]{
             let a=&catalog.entries[i];let (n,c)=&a.criteria[j];
+            if xp_only&&a.unsupported_rewards{continue;}
             if a.done(self.obtained.get(&a.id))||!c.matches(&event){continue;}
             if !self.obtained.contains_key(&a.id)&&self.obtained.len()>=MAX_RULES{continue;}
             if self.obtained.get(&a.id).is_some_and(|keys|keys.len()>=MAX_CRITERIA||keys.contains(n)){continue;}
