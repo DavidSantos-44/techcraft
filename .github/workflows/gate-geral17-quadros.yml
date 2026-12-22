@@ -21,7 +21,7 @@ jobs:
           $out | Write-Output
           if($status -ne 0){throw 'Falhou regressão'}
           foreach($marker in @('GENERAL_PAINTING_ELEVEN_FOOTERS_OK painting=63 sheep=58 inner_bytes=1 reopens=2 corrupt=1 removal=1','PAINTING_APP_OK place=1 duplicate=0 front_quads=4 creative_drop=0 arrow_drop=1 reopens=2','PAINTING_WALL_SAVE_OK orientations=4 max_fit=1 collision=0 overlap=1 unload_preserved=1 drops_once=1 crc=4','PAINTING_LOCAL_ART_OK variants=2 tag=1 back=1 item=1 prior_layers=1 rejected=2','GENERAL_SHEEP_MIXED_APP_OK sheep=1 bees=1 ages=1 signs=1 squid=1 reopens=2','BEES_QA_LOCAL_ART_OK sheets=4 icons=2 honey_front=1')){
-            if($out -cnotmatch [regex]::Escape($marker)){throw "Faltou $marker"}
+            if(-not ($out -cmatch ([regex]::Escape($marker)))){throw "Faltou $marker"}
           }
       - name: Todos os alvos e cenário descartável
         run: |
