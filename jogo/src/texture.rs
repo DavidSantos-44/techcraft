@@ -459,7 +459,10 @@ pub const TILE_HONEYCOMB:u16=TILE_BEEHIVE_FULL+1;
 pub const TILE_HONEY_BOTTLE:u16=TILE_HONEYCOMB+1;
 pub const TILE_HONEYCOMB_BLOCK:u16=TILE_HONEY_BOTTLE+1;
 pub const TILE_BEE_SHEET:u16=TILE_HONEYCOMB_BLOCK+1;
-pub const ATLAS_LAYERS:u32=TILE_BEE_SHEET as u32+4;
+pub const TILE_HONEY_BLOCK_TOP:u16=TILE_BEE_SHEET+4;
+pub const TILE_HONEY_BLOCK_SIDE:u16=TILE_HONEY_BLOCK_TOP+1;
+pub const TILE_HONEY_BLOCK_BOTTOM:u16=TILE_HONEY_BLOCK_SIDE+1;
+pub const ATLAS_LAYERS:u32=TILE_HONEY_BLOCK_BOTTOM as u32+1;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -2007,6 +2010,9 @@ fn pixel_legado16(tile: u16, x: i32, y: i32) -> [u8; 4] {
             else{shade([0.78,0.57,0.24],0.82+0.15*rand(tile,x,y,173))}
         },
         TILE_HONEYCOMB|TILE_HONEY_BOTTLE|TILE_HONEYCOMB_BLOCK=>shade([0.94,0.59,0.08],0.85+0.12*rand(tile,x,y,174)),
+        TILE_HONEY_BLOCK_TOP|TILE_HONEY_BLOCK_SIDE|TILE_HONEY_BLOCK_BOTTOM=>{
+            let mut c=shade([0.98,0.68,0.12],0.82+0.12*rand(tile,x,y,175));c[3]=200;c
+        },
         TILE_ITEM_FRAME_WOOD => shade([0.72,0.57,0.36],0.85+0.15*rand(tile,x,y,172)),
         TILE_ITEM_FRAME | TILE_ITEM_FRAME_BACK => {
             let frame = tile == TILE_ITEM_FRAME;
@@ -4433,6 +4439,11 @@ pub fn generate_atlas() -> Vec<u8> {
     }
     for sheet in [crate::mob_model::EntitySheet::Bee,crate::mob_model::EntitySheet::BeeNectar,crate::mob_model::EntitySheet::BeeAngry,crate::mob_model::EntitySheet::BeeAngryNectar]{
         out.extend_from_slice(&crate::mob_model::procedural_sheet(sheet));
+    }
+    for tile in [TILE_HONEY_BLOCK_TOP,TILE_HONEY_BLOCK_SIDE,TILE_HONEY_BLOCK_BOTTOM]{
+        for y in 0..TILE_SIZE as i32{for x in 0..TILE_SIZE as i32{
+            out.extend_from_slice(&pixel_legado16(tile,x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32));
+        }}
     }
     debug_assert_eq!(out.len(), (ATLAS_LAYERS * TILE_SIZE * TILE_SIZE * 4) as usize);
     out

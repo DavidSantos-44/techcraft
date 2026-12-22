@@ -28,6 +28,7 @@ pub struct Player {
     pub pitch: f32, // radianos; positivo = olhando para cima
     pub on_ground: bool,
     pub on_ladder: bool,
+    pub on_honey_slide:bool,
     /// Câmera mais baixa quando sentado no barco.
     pub seated: bool,
     pub flying: bool,
@@ -73,6 +74,7 @@ impl Player {
             pitch: 0.0,
             on_ground: false,
             on_ladder: false,
+            on_honey_slide:false,
             seated: false,
             flying: false,
             in_water: false,
@@ -226,6 +228,7 @@ impl Player {
         profile: Option<crate::slow_fall::DescentProfile>,
     ) -> bool {
         let mut ground_jump = false;
+        self.on_honey_slide=false;
         let dt = dt.min(0.05); // trava de segurança contra travada longa
         let body = self.fluid_at(world, 0.4);
         let (in_water, flow) = crate::fluid::water_contact(world, self.aabb(), !self.flying);
@@ -261,6 +264,8 @@ impl Player {
         if !self.flying {
             speed *= self.speed_multiplier;
         }
+        let honey_top=!self.flying&&!swimming&&self.on_ground&&crate::honey::top_contact(world,self.aabb()).is_some();
+        if honey_top{speed*=crate::honey::SPEED_QA;}
         let wish = Vec3::new(wish.x, 0.0, wish.z);
         let wish = if wish.length() > 1.0 {
             wish.normalized()
@@ -340,7 +345,7 @@ impl Player {
                 self.vel.y = self.vel.y.max(-55.0); // velocidade terminal
             }
             if jump && self.on_ground {
-                self.vel.y = JUMP_SPEED + self.jump_bonus;
+                self.vel.y = (JUMP_SPEED + self.jump_bonus)*if honey_top{crate::honey::JUMP_QA}else{1.};
                 self.on_ground = false;
                 ground_jump = true;
             }
@@ -356,6 +361,10 @@ impl Player {
         self.move_axis(world, 0, delta.x);
         self.move_axis(world, 2, delta.z);
         let mut dy = delta.y;
+        if can_climb&&ladder.is_none()&&self.vel.y < -crate::honey::SLIDE_QA
+            &&crate::honey::side_contact(world,self.aabb()){
+            self.on_honey_slide=true;self.vel.y=-crate::honey::SLIDE_QA;dy=self.vel.y*dt;
+        }
         let mut caught = false;
         // A física pode cair mais de uma célula em um frame. Varra
         // só a coluna local da queda rápida, usando a posição X/Z resolvida.

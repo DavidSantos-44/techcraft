@@ -1008,6 +1008,7 @@ impl World {
         if !self.registry.get(id).solid {
             return Vec::new();
         }
+        if id==crate::block::HONEY_BLOCK&&crate::honey::qa_scope(self){return vec![crate::honey::shape_qa(p)];}
         // Cerca/muro/portão fechado colidem até 1,5 (ver
         // `collision_shape_boxes`); os vizinhos decidem os braços.
         let mut neighbors = [crate::block::AIR; 4];

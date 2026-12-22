@@ -395,7 +395,7 @@ fn fallback_inteiro_sem_equivalente() {
     // Baú/cama estão no fallback conhecido (entidade no vanilla).
     assert!(known_fallbacks().iter().any(|(id, _)| *id == CHEST));
     // Mapa tem cobertura ampla e determinística.
-    assert_eq!(block_mappings().len(), 161); // Inclui 16 poses energizadas da porta e o defumador.
+    assert_eq!(block_mappings().len(), 162); // Inclui 16 poses energizadas da porta e o defumador.
 }
 
 #[test]
@@ -595,4 +595,29 @@ fn aparelhos_apagados_mesmo_material_por_face_com_e_sem_modelo() {
             assert_eq!(counts,[4,4,4,12]);
         }
     }
+}
+
+#[test]
+fn mel_modelo_local_duas_camadas_e_tiles_relativos(){
+    use jogo_voxel::{block::{HONEY_BLOCK,BlockRegistry},texture as t,texpack::tile_for_texture_path};
+    let mut states=HashMap::new();states.insert("honey_block".to_string(),json(r#"{"variants":{"":{"model":"minecraft:block/honey_block"}}}"#));
+    let mut models=HashMap::new();
+    // Fixture própria, sem extrair assets: prova que o loader conserva
+    // os dois elementos de um modelo translúcido e todas as faces.
+    models.insert("block/honey_block".to_string(),json(r##"{
+        "textures":{"top":"block/honey_block_top","side":"block/honey_block_side","bottom":"block/honey_block_bottom"},
+        "elements":[
+            {"from":[0,0,0],"to":[16,16,16],"faces":{"up":{"texture":"#top"},"down":{"texture":"#bottom"},"north":{"texture":"#side"},"south":{"texture":"#side"},"east":{"texture":"#side"},"west":{"texture":"#side"}}},
+            {"from":[2,1,2],"to":[14,15,14],"faces":{"up":{"texture":"#top"},"down":{"texture":"#bottom"},"north":{"texture":"#side"},"south":{"texture":"#side"},"east":{"texture":"#side"},"west":{"texture":"#side"}}}
+        ]}"##));
+    let reg=BlockRegistry::new();let baked=bake_models(&states,&models,reg.len());
+    let q=baked.quads(HONEY_BLOCK).expect("modelo de mel carregado");assert_eq!(q.len(),12);
+    assert!(q.iter().any(|q|q.tile==t::TILE_HONEY_BLOCK_TOP));assert!(q.iter().any(|q|q.tile==t::TILE_HONEY_BLOCK_BOTTOM));
+    assert_eq!(tile_for_texture_path("block/honey_block_side"),Some(t::TILE_HONEY_BLOCK_SIDE));
+    assert_eq!(reg.get(HONEY_BLOCK).tiles,[t::TILE_HONEY_BLOCK_TOP,t::TILE_HONEY_BLOCK_SIDE,t::TILE_HONEY_BLOCK_BOTTOM]);
+    assert!(reg.get(HONEY_BLOCK).alpha<1.&&!reg.get(HONEY_BLOCK).opaque&&reg.get(HONEY_BLOCK).solid);
+    let atlas=t::generate_atlas();assert_eq!(atlas.len(),(t::ATLAS_LAYERS*t::TILE_SIZE*t::TILE_SIZE*4)as usize);
+    let offset=t::TILE_HONEY_BLOCK_TOP as usize*(t::TILE_SIZE*t::TILE_SIZE*4)as usize;
+    assert!(atlas[offset+3]>0&&atlas[offset+3]<255);
+    println!("HONEY_LOCAL_MODEL_OK layers=2 quads=12 tiles=3 alpha=1 atlas_append=1");
 }

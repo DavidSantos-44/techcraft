@@ -444,6 +444,7 @@ pub const ENDER_CHEST_LAST: BlockId = BlockId(569);
 pub const DRAGON_HEAD: BlockId = BlockId(570);
 pub const DRAGON_HEAD_LAST: BlockId = BlockId(577);
 pub const HONEYCOMB_BLOCK:BlockId=BlockId(630);
+pub const HONEY_BLOCK:BlockId=BlockId(631);
 pub fn beehive_front_tile(id:BlockId,axis:usize,sign:i32)->Option<u16>{
     let h=crate::bee::HivePose::from_id(id)?;
     let (x,z)=facing_offset(h.facing);
@@ -2975,7 +2976,10 @@ impl BlockRegistry {
             add(d);
         }}}
         add(custom("bloco de favo de mel",[0.90,0.58,0.13],tex::TILE_HONEYCOMB_BLOCK,true).hardness(0.6).drop(it::ITEM_HONEYCOMB_BLOCK,1,1));
-        debug_assert_eq!(r.defs.len(),HONEYCOMB_BLOCK.0 as usize+1);
+        add(Def{tiles:[tex::TILE_HONEY_BLOCK_TOP,tex::TILE_HONEY_BLOCK_SIDE,tex::TILE_HONEY_BLOCK_BOTTOM],alpha:0.999,
+            ..custom("bloco de mel",[0.95,0.62,0.10],tex::TILE_HONEY_BLOCK_SIDE,true)}
+            .hardness(0.5).drop(it::ITEM_HONEY_BLOCK,1,1));
+        debug_assert_eq!(r.defs.len(),HONEY_BLOCK.0 as usize+1);
         r
     }
 

@@ -3586,6 +3586,17 @@ impl App {
 
     fn refresh_piston_edits(&mut self) {
         let edits = self.redstone.piston_edits().to_vec();
+        // Apenas o candidato QA de mel informa poses deslocadas. Um
+        // jogador apoiado acompanha uma única vez, se o destino não colidir.
+        for (source,dest) in self.redstone.take_honey_moves(){
+            if !self.player.flying&&!self.player.seated&&crate::honey::qa_scope(&self.world)
+                &&crate::honey::riding_at(source,self.player.aabb()){
+                let delta=Vec3::new((dest.x-source.x) as f32,(dest.y-source.y) as f32,(dest.z-source.z) as f32);
+                let old=self.player.pos;self.player.pos=self.player.pos+delta;
+                if crate::physics::aabb_collides(&self.world,self.player.aabb()){self.player.pos=old;}
+                break;
+            }
+        }
         for pos in self.redstone.take_piston_eggs() {
             let item = ItemStack::new(&self.items, crate::item::ITEM_DRAGON_EGG, 1);
             self.drops.push(DroppedItem::from_block(item,pos));
@@ -9069,7 +9080,7 @@ impl App {
         } else {
             self.player.in_water
         };
-        if water_cushions_fall || self.player.on_ladder || self.player.levitation_speed > 0.0 {
+        if water_cushions_fall || self.player.on_ladder || (!in_boat&&!in_cart&&!on_horse&&self.player.on_honey_slide) || self.player.levitation_speed > 0.0 {
             self.fall_peak_y = self.player.pos.y;
         }
         if self.player.on_ground {
@@ -9108,6 +9119,7 @@ impl App {
                 } else {
                     fall_damage((distance - cushion).max(0.0))
                 };
+                let damage=if !was_gliding&&!in_boat&&!in_cart&&!on_horse{crate::honey::reduce_fall_qa(&self.world,self.player.aabb(),damage)}else{damage};
                 if damage > 0.0 {
                     println!("Queda de {distance:.1} blocos: -{damage:.0} de vida");
                     self.survival.damage(damage);
@@ -18771,4 +18783,57 @@ fn colmeia_toque_suave_qa_app_quebra_coleta_coloca_e_frame(){
     assert!(app.survival.hive_bundles.get(id).is_none());
     app.use_right(true);assert_eq!(app.world.bees.bees.len(),2);
     println!("HIVE_BUNDLE_APP_OK silk=1 collected=2 creative_frame=1 placed=1 bees=2 honey=4 no_anger=1 duplicate=0 dup_guard=1");
+}
+
+#[cfg(test)]
+#[test]
+fn bloco_mel_qa_app_craft_aderencia_pistao_e_transporte(){
+    use crate::{honey::{self,QA_SEED,TOP_QA},item::{ITEM_HONEY_BOTTLE,ITEM_HONEY_BLOCK,ITEM_GLASS_BOTTLE,ITEM_STONE},block::{HONEY_BLOCK,piston_block,piston_info,LEVER_ON,LEVER_OFF,CHEST}};
+    let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(QA_SEED);honey::mark_arena(&mut app.world);
+    app.open_ui(2,2);app.survival=SurvivalState::new();app.drops.clear();app.keys.clear();app.keys.insert(KeyCode::ShiftLeft);
+    let rect=inventory_layout(16./9.,2,2).output;app.mouse_ndc=((rect.0+rect.2)/2.,(rect.1+rect.3)/2.);
+    app.survival.inventory.slots.fill(Some(ItemStack::new(&app.items,ITEM_STONE,64)));
+    app.craft_grid.cells.fill(Some(ItemStack::new(&app.items,ITEM_HONEY_BOTTLE,1)));
+    let before=app.craft_grid.clone();app.ui_click(false);assert_eq!(app.craft_grid,before);assert!(app.drops.is_empty());
+    app.survival.inventory.slots[35]=None;app.ui_click(false);
+    assert_eq!(app.survival.inventory.count_item(ITEM_HONEY_BLOCK),1);
+    assert!(app.craft_grid.cells.iter().all(|s|s.is_some_and(|s|s.item==ITEM_GLASS_BOTTLE&&s.count==1)));
+    app.close_ui();app.close_ui();
+    assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_GLASS_BOTTLE).map(|d|d.stack.count as u32).sum::<u32>(),4);
+    // Pistão apoiado no ar: mel carrega um bloco lateral, sem tocar água.
+    let h=IVec3::new(8,160,8);let base=h+IVec3::new(-1,0,0);let lateral=h+IVec3::new(0,0,1);
+    let step=IVec3::new(1,0,0);let lever=base+IVec3::new(0,0,-1);let obstacle=lateral+step;
+    app.world.set_block_quiet(base,piston_block(0,2));app.world.set_block_quiet(h,HONEY_BLOCK);app.world.set_block_quiet(lateral,STONE);
+    app.world.set_block_quiet(obstacle,CHEST);app.world.set_block_quiet(lever,LEVER_ON);
+    app.player=Player::new(Vec3::new(8.5,160.+TOP_QA,8.5));app.player.on_ground=true;
+    let before=app.player.pos;app.redstone.notify(base);app.redstone.tick(&mut app.world,0.05);app.refresh_piston_edits();
+    assert_eq!(app.world.get_block(h),HONEY_BLOCK);assert_eq!(app.world.get_block(lateral),STONE);assert_eq!(app.world.get_block(obstacle),CHEST);assert_eq!(app.player.pos,before);
+    app.world.set_block_quiet(obstacle,crate::block::AIR);app.redstone.notify(obstacle);app.redstone.tick(&mut app.world,0.05);app.refresh_piston_edits();app.refresh_piston_edits();
+    assert_eq!(piston_info(app.world.get_block(h)),Some((2,2)));assert_eq!(app.world.get_block(h+step),HONEY_BLOCK);assert_eq!(app.world.get_block(lateral+step),STONE);
+    assert_eq!(app.world.get_block(lateral),crate::block::AIR);
+    assert_eq!(app.player.pos,before+Vec3::new(1.,0.,0.));
+    app.world.set_block_quiet(lever,LEVER_OFF);app.redstone.notify(lever);app.redstone.tick(&mut app.world,0.05);app.refresh_piston_edits();
+    assert_eq!(app.world.get_block(h+step),HONEY_BLOCK);assert_eq!(app.world.get_block(lateral+step),STONE);
+    let bytes=save::world_to_bytes(&app.world);let w=save::game_from_bytes(&bytes).unwrap().world;
+    assert_eq!(w.get_block(h+step),HONEY_BLOCK);
+    println!("HONEY_APP_QA_OK craft=1 bottles=4 full_refusal=1 moved=2 blocked_atomic=1 retry=1 player_carried=1 duplicate=0 reopen=1");
+}
+
+#[cfg(test)]
+#[test]
+fn bloco_mel_qa_app_impacto_reduz_vida(){
+    use crate::{honey::{self,QA_SEED,TOP_QA},block::HONEY_BLOCK};
+    let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(QA_SEED);honey::mark_arena(&mut app.world);
+    app.world.set_block_quiet(IVec3::new(5,160,8),STONE);app.world.set_block_quiet(IVec3::new(8,160,8),HONEY_BLOCK);
+    app.screen=ShellScreen::Playing;app.grabbed=true;app.keys.clear();
+    let land=|a:&mut App,x:f32,top:f32|{
+        a.survival=SurvivalState::new();a.survival.mode=GameMode::Survival;
+        a.player=Player::new(Vec3::new(x,top+0.2,8.5));a.player.vel.y=-6.;
+        a.was_on_ground=false;a.fall_peak_y=top+10.;
+        a.update(0.05);assert!(a.player.on_ground);
+        20.-a.survival.health
+    };
+    let stone=land(&mut app,5.5,161.);let honey=land(&mut app,8.5,160.+TOP_QA);
+    assert!(stone>0.&&honey>0.&&honey<stone);
+    println!("HONEY_APP_FALL_QA_OK stone={} honey={} less=1",stone,honey);
 }

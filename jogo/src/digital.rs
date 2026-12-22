@@ -297,7 +297,9 @@ impl Pattern {
         let mut inputs: Vec<(ItemId, u32)> = Vec::new();
         for item in grid.iter().flatten() {
             let def = registry.get(*item)?;
-            if def.tool.is_some() || def.armor.is_some() {
+            if def.tool.is_some() || def.armor.is_some() || *item==crate::item::ITEM_HONEY_BOTTLE {
+                // A CPU agrega quantidades e ainda não tem retorno de frascos.
+                // Não oferece converter uma garrafa cheia em perda de recipiente.
                 return None;
             }
             match inputs.iter_mut().find(|(i, _)| i == item) {
@@ -590,6 +592,9 @@ impl Planner<'_> {
         depth: usize,
         path: &mut Vec<ItemId>,
     ) -> Result<(), CraftPlanError> {
+        if pattern.inputs.iter().any(|(item,_)|*item==crate::item::ITEM_HONEY_BOTTLE){
+            return Err(CraftPlanError::NoPattern);
+        }
         self.total_batches = self.total_batches.saturating_add(batches);
         if self.total_batches > MAX_CRAFT_BATCHES {
             return Err(CraftPlanError::TooComplex);
@@ -622,6 +627,7 @@ impl CpuState {
     /// Grava/substitui o padrão desta saída. False se cheio de padrões
     /// diferentes (apague um antes).
     pub fn add_pattern(&mut self, pattern: Pattern) -> bool {
+        if pattern.inputs.iter().any(|(item,_)|*item==crate::item::ITEM_HONEY_BOTTLE){return false;}
         if let Some(existing) = self.patterns.iter_mut().find(|p| p.output == pattern.output) {
             *existing = pattern;
             return true;

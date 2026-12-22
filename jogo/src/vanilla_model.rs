@@ -342,6 +342,7 @@ pub fn block_mappings() -> Vec<BlockMapping> {
 
     // Estações e blocos de forma especial.
     push(CRAFTING_TABLE, "crafting_table", vec![]);
+    push(crate::block::HONEY_BLOCK,"honey_block",vec![]);
     // Fornalha sem estado de direção nosso: frente para o norte,
     // como o modelo sem rotação. Lado/topo param de repetir a frente.
     push(FURNACE, "furnace", vec![("facing", "north"), ("lit", "false")]);

@@ -102,6 +102,7 @@ pub const ITEM_HONEY_BOTTLE:ItemId=ItemId(723);
 pub const ITEM_BEE_NEST:ItemId=ItemId(724);
 pub const ITEM_BEEHIVE:ItemId=ItemId(725);
 pub const ITEM_HONEYCOMB_BLOCK:ItemId=ItemId(726);
+pub const ITEM_HONEY_BLOCK:ItemId=ItemId(727);
 pub const ITEM_ITEM_FRAME: ItemId = ItemId(684);
 pub const ITEM_LEATHER: ItemId = ItemId(123);
 pub const ITEM_SUGAR: ItemId = ItemId(124);
@@ -489,6 +490,7 @@ impl ItemRegistry {
     pub fn crafting_remainder(&self, ingredient: ItemId) -> Option<ItemId> {
         match ingredient {
             ITEM_MILK_BUCKET => Some(ITEM_BUCKET),
+            ITEM_HONEY_BOTTLE=>Some(ITEM_GLASS_BOTTLE),
             _ => None,
         }
     }
@@ -727,6 +729,7 @@ impl ItemRegistry {
         add(ItemDef{places:Some(crate::bee::HIVE_FIRST),..material(ITEM_BEE_NEST,"ninho de abelhas",[0.85,0.65,0.36],tex::TILE_BEE_NEST_FRONT)});
         add(ItemDef{places:Some(crate::bee::HivePose{nest:false,facing:0,full:false}.id()),..material(ITEM_BEEHIVE,"colmeia",[0.83,0.58,0.24],tex::TILE_BEEHIVE_FRONT)});
         add(ItemDef{places:Some(crate::block::HONEYCOMB_BLOCK),..material(ITEM_HONEYCOMB_BLOCK,"bloco de favo de mel",[0.93,0.62,0.12],tex::TILE_HONEYCOMB_BLOCK)});
+        add(ItemDef{places:Some(crate::block::HONEY_BLOCK),..material(ITEM_HONEY_BLOCK,"bloco de mel",[0.95,0.62,0.10],tex::TILE_HONEY_BLOCK_SIDE)});
         add(material(ITEM_ITEM_FRAME, "moldura de item", [0.68,0.48,0.28], tex::TILE_ITEM_FRAME));
         add(material(ITEM_SUGAR, "acucar", [0.96, 0.96, 0.94], tex::TILE_WOOL));
         add(material(ITEM_QUARTZ, "quartzo", [0.94, 0.90, 0.84], tex::TILE_QUARTZ_BLOCK));

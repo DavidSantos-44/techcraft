@@ -116,3 +116,6 @@ pub mod pressure_plate;
 pub mod bee;
 
 pub mod hive_bundle;
+
+// Física QA de bloco de mel.
+pub mod honey;

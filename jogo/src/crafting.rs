@@ -115,6 +115,9 @@ pub fn recipes() -> Vec<Recipe> {
     vec![
         Recipe::shaped("colmeia", &[&[p,p,p],&[Some(crate::item::ITEM_HONEYCOMB);3],&[p,p,p]],crate::item::ITEM_BEEHIVE,1),
         Recipe::shaped("bloco de favo de mel", &[&[Some(crate::item::ITEM_HONEYCOMB);2],&[Some(crate::item::ITEM_HONEYCOMB);2]],crate::item::ITEM_HONEYCOMB_BLOCK,1),
+        Recipe::shaped("bloco de mel", &[&[Some(crate::item::ITEM_HONEY_BOTTLE);2],&[Some(crate::item::ITEM_HONEY_BOTTLE);2]],crate::item::ITEM_HONEY_BLOCK,1),
+        Recipe::shapeless("garrafas de mel",vec![crate::item::ITEM_HONEY_BLOCK,ITEM_GLASS_BOTTLE,ITEM_GLASS_BOTTLE,ITEM_GLASS_BOTTLE,ITEM_GLASS_BOTTLE],crate::item::ITEM_HONEY_BOTTLE,4),
+        Recipe::shapeless("acucar de mel",vec![crate::item::ITEM_HONEY_BOTTLE],ITEM_SUGAR,3),
         Recipe::shaped("moldura de item", &[&[s,s,s], &[s,Some(ITEM_LEATHER),s], &[s,s,s]], crate::item::ITEM_ITEM_FRAME,1),
         Recipe::shaped(
             "defumador",
