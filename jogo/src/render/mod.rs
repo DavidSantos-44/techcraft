@@ -6878,11 +6878,11 @@ impl App {
 
     fn enchant_option_views(
         &self, pos: IVec3, state: EnchantingState,
-    ) -> [Option<EnchantOptionView>; 3] {
+    ) -> ([Option<EnchantOptionView>; 3], u32) {
         let mut views = [None, None, None];
-        let Some(item) = state.item else { return views };
-        let lapis_have = state.lapis.filter(|s| s.item == ITEM_LAPIS).map_or(0, |s| s.count);
         let power = bookshelf_power(&self.world, pos);
+        let Some(item) = state.item else { return (views,power) };
+        let lapis_have = state.lapis.filter(|s| s.item == ITEM_LAPIS).map_or(0, |s| s.count);
         for option in enchant_options(self.survival.enchant_seed, pos, item, power, &self.items) {
             views[option.slot] = Some(EnchantOptionView {
                 label: format!("{} {}", option.primary.def().short, option.primary_level),
@@ -6893,7 +6893,7 @@ impl App {
                         && lapis_have as u32 >= option.lapis_cost),
             });
         }
-        views
+        (views,power)
     }
 
     fn enchant_click(&mut self, pos: IVec3, right_button: bool) {
@@ -12375,7 +12375,7 @@ impl ApplicationHandler for App {
                         let inventory_views: [SlotView; 36] =
                             self.survival.inventory.slots.map(|s| self.slot_view(s));
                         let state = self.enchanting.get(&pos).copied().unwrap_or_default();
-                        let option_views = self.enchant_option_views(pos, state);
+                        let (option_views,power) = self.enchant_option_views(pos, state);
                         let item=self.slot_view(state.item);
                         let lapis=self.slot_view(state.lapis);
                         let cursor=self.cursor_stack.map(|s| self.slot_view(Some(s)));
@@ -14355,7 +14355,8 @@ mod tests_mesa_encanto {
             press(&mut app,layout.inventory[1]);
             press(&mut app,layout.lapis);
             assert!(app.cursor_stack.is_none());
-            let views = app.enchant_option_views(TABLE, app.enchanting[&TABLE]);
+            let (views, power) = app.enchant_option_views(TABLE, app.enchanting[&TABLE]);
+            assert_eq!(power, 0);
             assert_eq!(views[0].as_ref().unwrap().requirement, 1);
             assert!(views[1].is_none(), "a linha intermediária fica vazia");
             let last = views[2].as_ref().unwrap();
@@ -14372,7 +14373,7 @@ mod tests_mesa_encanto {
             assert_eq!(app.survival.experience.level, 6);
             press(&mut app,layout.options[1]);
             assert_eq!(app.enchanting[&TABLE].item, Some(pick));
-            assert!(app.enchant_option_views(TABLE, app.enchanting[&TABLE])[2].as_ref().unwrap().affordable);
+            assert!(app.enchant_option_views(TABLE, app.enchanting[&TABLE]).0[2].as_ref().unwrap().affordable);
             press(&mut app,layout.options[2]);
             let result = app.enchanting[&TABLE].item.unwrap();
             assert!(!result.enchants.is_empty());
@@ -17878,6 +17879,13 @@ mod tests_livro_encantado {
                 tap(&mut app, layout.inventory[i]);
             }
         }
+        // A bancada escolhe um estado conhecido do jogador, não injeta
+        // o livro: ele precisa sair da própria mesa e entrar na bigorna.
+        let plain = app.enchanting[&pos].item.unwrap();
+        app.survival.enchant_seed = (0..256u64).find(|&seed| {
+            enchant_options(seed,pos,plain,0,&app.items).iter()
+                .any(|option| option.slot == 0 && option.result.level(Enchantment::Efficiency) > 0)
+        }).expect("uma oferta de Eficiência para o livro de QA");
         let before = app.survival.experience.level;
         tap(&mut app, layout.options[0]);
         let brewed = app.enchanting[&pos].item.unwrap();
@@ -17894,32 +17902,34 @@ mod tests_livro_encantado {
         let mut pick = ItemStack::new(&app.items, ITEM_IRON_PICKAXE, 1);
         pick.durability = Some(137);
         pick.name = crate::item::ItemName::new("Pico");
-        let mut book = ItemStack::new(&app.items, ITEM_ENCHANTED_BOOK, 1);
-        book.enchants.set(Enchantment::Efficiency, 2);
+        let book_slot = app.survival.inventory.slots.iter().position(|s| *s == Some(brewed)).unwrap();
+        assert_ne!(book_slot, 5);
+        let efficiency = brewed.enchants.level(Enchantment::Efficiency);
+        assert!(efficiency > 0);
         app.survival.inventory.slots[5] = Some(pick);
-        app.survival.inventory.slots[6] = Some(book);
         app.use_right(true);
         assert_eq!(app.anvil_open, Some(pos));
         let (layout, _) = app.anvil_layout_for();
-        for (index, slot) in [(5, layout.left), (6, layout.right)] {
+        for (index, slot) in [(5, layout.left), (book_slot, layout.right)] {
             tap(&mut app, layout.inventory[index]);
             tap(&mut app, slot);
         }
-        assert_eq!(app.anvils[&pos].preview(&app.items).unwrap().level_cost, 2);
+        let recipe = app.anvils[&pos].preview(&app.items).unwrap();
+        assert!(recipe.level_cost > 0);
         let xp = app.survival.experience.level;
         tap(&mut app, layout.output);
         let out = app.cursor_stack.unwrap();
-        assert_eq!(out.enchants.level(Enchantment::Efficiency), 2);
+        assert_eq!(out.enchants.level(Enchantment::Efficiency), efficiency);
         assert_eq!(out.durability, Some(137));
         assert_eq!(out.name, pick.name);
-        assert_eq!(app.survival.experience.level, xp - 2);
+        assert_eq!(app.survival.experience.level, xp - recipe.level_cost);
         assert!(app.anvils[&pos].left.is_none());
         assert!(app.anvils[&pos].right.is_none());
         // Segundo clique não tem resultado para consumir.
         tap(&mut app, layout.inventory[5]);
         tap(&mut app, layout.output);
         assert!(app.cursor_stack.is_none());
-        assert_eq!(app.survival.experience.level, xp - 2);
+        assert_eq!(app.survival.experience.level, xp - recipe.level_cost);
         assert!(app.close_ui_key(KeyCode::Escape));
 
         let player = crate::save::PlayerSave::new(
@@ -17934,9 +17944,11 @@ mod tests_livro_encantado {
         );
         let saved = crate::save::game_from_bytes(&saves).unwrap().player.unwrap().survival;
         assert_eq!(saved.inventory.slots[5], Some(out));
-        assert!(saved.inventory.slots.contains(&Some(brewed)));
-        assert_eq!(saved.inventory.count_item(ITEM_ENCHANTED_BOOK), 1);
-        assert_eq!(saved.experience.level, xp - 2);
+        assert_eq!(saved.inventory.count_item(ITEM_ENCHANTED_BOOK), 0);
+        assert_eq!(saved.inventory.count_item(ITEM_BOOK), 2);
+        assert_eq!(saved.inventory.count_item(ITEM_IRON_PICKAXE), 1);
+        assert_eq!(saved.experience.level, xp - recipe.level_cost);
+        println!("ENCHANT_BOOK_CHAIN_OK book_made=1 book_used=1 book_left=0 tool=1 reopened=1");
     }
 
     #[test]

@@ -40,4 +40,13 @@ jobs:
           if ($status -ne 0 -or -not ($out -cmatch '^ENCHANT_ROWS_APP_OK layouts=2 empty_row=1 xp=3 lapis=1 reopened=2$')) {
             throw 'A App não preservou as linhas ou o resultado no save.'
           }
+      - name: Encantar o livro na mesa e consumir o mesmo exemplar na bigorna
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --manifest-path jogo/Cargo.toml --features render --lib mesa_encanta_um_livro_e_bigorna_aplica_um_livro_sem_perder_dados -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^ENCHANT_BOOK_CHAIN_OK book_made=1 book_used=1 book_left=0 tool=1 reopened=1$')) {
+            throw 'O livro da mesa não passou corretamente pela bigorna.'
+          }
       - run: cargo +stable test --locked --manifest-path jogo/Cargo.toml --features render --no-fail-fast
