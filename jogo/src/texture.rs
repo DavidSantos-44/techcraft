@@ -480,6 +480,11 @@ pub const TILE_OBSERVER_TOP:u16=TILE_OBSERVER_SIDE+1;
 pub const TILE_PAINTING_FIRST:u16=TILE_OBSERVER_TOP+1;
 pub const TILE_PAINTING_BACK:u16=TILE_PAINTING_FIRST+crate::painting::MAX_VARIANTS as u16;
 pub const TILE_PAINTING_ITEM:u16=TILE_PAINTING_BACK+1;
+#[cfg(feature="experimental-totem")]
+pub const TILE_TOTEM_ITEM:u16=TILE_PAINTING_ITEM+1;
+#[cfg(feature="experimental-totem")]
+pub const ATLAS_LAYERS:u32=TILE_TOTEM_ITEM as u32+1;
+#[cfg(not(feature="experimental-totem"))]
 pub const ATLAS_LAYERS: u32 = TILE_PAINTING_ITEM as u32 + 1;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
@@ -4522,6 +4527,8 @@ pub fn generate_atlas() -> Vec<u8> {
             out.extend_from_slice(&rgb);
         }}
     }
+    #[cfg(feature="experimental-totem")]
+    {out.resize(out.len()+(TILE_SIZE*TILE_SIZE*4) as usize,0);} // absent local art: transparent QA placeholder
     debug_assert_eq!(out.len(), (ATLAS_LAYERS * TILE_SIZE * TILE_SIZE * 4) as usize);
     out
 }

@@ -502,6 +502,8 @@ pub enum SaveError {
     Truncated,
     ChecksumMismatch,
     CorruptChunk,
+    #[cfg(feature="experimental-totem")]
+    QaTotemPending,
 }
 
 impl fmt::Display for SaveError {
@@ -513,6 +515,8 @@ impl fmt::Display for SaveError {
             Self::Truncated => write!(f, "save truncado/corrompido"),
             Self::ChecksumMismatch => write!(f, "checksum do save não confere (corrompido)"),
             Self::CorruptChunk => write!(f, "chunk corrompido no save"),
+            #[cfg(feature="experimental-totem")]
+            Self::QaTotemPending=>write!(f,"Totem de QA ainda presente; persistência do item não habilitada"),
         }
     }
 }
@@ -813,7 +817,10 @@ pub fn game_to_bytes_with_discoveries(
 ) -> Result<Vec<u8>,SaveError> {
     let encoded=if progress.known.is_empty() && progress.criteria.is_empty() { None }
         else { Some(progress.encode().ok_or(SaveError::CorruptChunk)?) };
-    Ok(game_to_bytes_body(base_seed,world,Some(player),extras,others,weather,ecossistema,encoded.as_deref()))
+    let bytes=game_to_bytes_body(base_seed,world,Some(player),extras,others,weather,ecossistema,encoded.as_deref());
+    #[cfg(feature="experimental-totem")]
+    {game_from_bytes(&bytes)?;} // signed callers also refuse legacy saves with the QA-only item
+    Ok(bytes)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2581,6 +2588,8 @@ impl<'a> Reader<'a> {
         if item.is_none() || count == 0 {
             return Ok(None);
         }
+        #[cfg(feature="experimental-totem")]
+        if item==crate::item::ITEM_TOTEM{return Err(SaveError::QaTotemPending);}
         Ok(Some(ItemStack {
             item,
             count,
@@ -2597,6 +2606,8 @@ impl<'a> Reader<'a> {
             let item = ItemId(self.u16()?);
             let amount = self.u32()?;
             if !item.is_none() && amount > 0 {
+                #[cfg(feature="experimental-totem")]
+                if item==crate::item::ITEM_TOTEM{return Err(SaveError::QaTotemPending);}
                 out.push((item, amount));
             }
         }
@@ -3434,6 +3445,10 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         }
     }
     if painting_payload.is_some()!=(painting_inventory||count>0){return Err(SaveError::CorruptChunk);}
+    #[cfg(feature="experimental-totem")]
+    if tech_references_item(&tech,crate::item::ITEM_TOTEM)||others.iter().any(|d|tech_references_item(&d.tech,crate::item::ITEM_TOTEM)){
+        return Err(SaveError::QaTotemPending);
+    }
     Ok(SaveGame {
         base_seed,
         dimension,
@@ -4057,6 +4072,8 @@ pub fn version_backup_path(path: &Path, version: u32) -> std::path::PathBuf {
 }
 
 fn checked_save_write(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
+    #[cfg(feature="experimental-totem")]
+    {game_from_bytes(bytes)?;} // refuse an unconsumed totem before backup/rename
     // Valida o novo envelope antes de renomear; formato de mundo comum intacto.
     if matches!(save_version_of(bytes),Some(SAVE_VERSION_BEES|SAVE_VERSION_BEE_AGES|SAVE_VERSION_SHEEP_COLORS|SAVE_VERSION_VILLAGER_RESTOCK|SAVE_VERSION_PAINTINGS)){game_from_bytes(bytes)?;}
     checked_save_write_in_scope(path, bytes, &[])
@@ -4987,4 +5004,27 @@ mod observer_save_extra_tests {
         }
         println!("OBSERVER_TECH_SAVE_OK carriers=5 v59=5");
     }
+}
+
+#[cfg(all(test,feature="experimental-totem"))]
+#[test]
+fn totem_qa_legacy_refuses_item_carriers_before_write(){
+    use crate::{item::{ITEM_TOTEM,ItemRegistry},math::Vec3,storage::ChestState};
+    let r=ItemRegistry::new();let stack=ItemStack::new(&r,ITEM_TOTEM,1);
+    let mut w=World::new(779);let mut s=SurvivalState::new();
+    let f=HashMap::new();let b=HashMap::new();let e=HashMap::new();let a=HashMap::new();let mut chests=HashMap::new();
+    let player=|state|PlayerSave::new(Vec3::new(8.5,190.,8.5),0.,0.,Vec3::new(8.5,190.,8.5),state);
+    s.inventory.slots[0]=Some(stack);
+    assert!(matches!(game_from_bytes(&game_to_bytes(&w,Some(&player(s.clone())),&f)),Err(SaveError::QaTotemPending)));
+    s.inventory.slots[0]=None;s.set_offhand(Some(stack),&r).unwrap();
+    assert!(matches!(game_from_bytes(&game_to_bytes(&w,Some(&player(s.clone())),&f)),Err(SaveError::QaTotemPending)));
+    s.set_offhand(None,&r).unwrap();
+    w.set_drop_records(&[crate::drops::DroppedItem::new(stack,Vec3::new(8.5,190.,8.5),Vec3::ZERO)],&r).unwrap();
+    assert!(matches!(game_from_bytes(&game_to_bytes(&w,Some(&player(s.clone())),&f)),Err(SaveError::QaTotemPending)));
+    w.set_drop_records(&[],&r).unwrap();
+    let p=IVec3::new(8,190,8);w.set_block_quiet(p,crate::block::CHEST);
+    let mut chest=ChestState::new();chest.slots[0]=Some(stack);chests.insert(p,chest);
+    let extras=SaveExtras{furnaces:&f,chests:&chests,button_timers:&b,enchanting:&e,anvils:&a,tech:None,village:None,endgame:None,structures:None,brewing:None,wither:None,beacons:None};
+    assert!(matches!(game_from_bytes(&game_to_bytes_extras(&w,Some(&player(s)),&extras)),Err(SaveError::QaTotemPending)));
+    println!("TOTEM_QA_SAVE_GUARD_OK hand=1 offhand=1 ground=1 chest=1 schema=0");
 }

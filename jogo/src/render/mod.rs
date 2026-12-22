@@ -10108,6 +10108,9 @@ impl App {
                 self.player.vel = Vec3::ZERO;
                 self.fall_peak_y = self.player.pos.y;
             } else {
+                #[cfg(feature="experimental-totem")]
+                self.survival.damage_with_cause(8.0*dt.min(0.1),crate::totem::DamageCause::Void);
+                #[cfg(not(feature="experimental-totem"))]
                 self.survival.damage(8.0 * dt.min(0.1));
             }
         }
@@ -20441,4 +20444,42 @@ fn painting_app_placement_rotation_wall_hit_arrow_and_save(){
     assert_eq!(reopened.world.drop_records().iter().filter(|d|d.stack.item==ITEM_PAINTING).count(),1);
     std::fs::remove_dir_all(path).unwrap();
     println!("PAINTING_APP_OK place=1 duplicate=0 front_quads=4 creative_drop=0 arrow_drop=1 reopens=2");
+}
+
+#[cfg(all(test,feature="experimental-totem"))]
+#[test]
+fn totem_qa_app_explosion_save_only_after_consumption(){
+    use crate::{item::ITEM_TOTEM,totem::{fixture_profile,HandOrder,TotemHand}};
+    let mut app=App::build(AudioEngine::silent_for_test);
+    app.world=World::new(779);app.screen=ShellScreen::Playing;app.survival=SurvivalState::new();
+    let pos=IVec3::new(8,190,8);app.world.set_block_quiet(pos,crate::block::END_CRYSTAL);
+    app.player=Player::new(Vec3::new(8.5,189.6,8.5));
+    let folder=std::env::temp_dir().join(format!("tc-totem-qa-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    std::fs::create_dir(&folder).unwrap();let path=folder.join("mundo.dvxl");
+    app.current_world=Some(crate::shell::WorldEntry{name:"QA totem".into(),slug:"qa-totem".into(),dir:folder.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None});
+    assert!(app.save_game());let before=std::fs::read(&path).unwrap();
+    app.survival.set_qa_totem_profile(Some(fixture_profile(HandOrder::OffhandFirst)));
+    app.survival.set_offhand(Some(ItemStack::new(&app.items,ITEM_TOTEM,1)),&app.items).unwrap();
+    assert!(!app.save_game());assert_eq!(std::fs::read(&path).unwrap(),before);
+    assert_eq!(app.survival.offhand().unwrap().item,ITEM_TOTEM);
+    app.screen=ShellScreen::Playing;app.survival.health=1.;
+    app.survival.effects.apply(EffectKind::Poison,0,30.);
+    // Same production blast entry used when a crystal was destroyed.
+    app.world.set_block_quiet(pos,crate::block::AIR);
+    app.on_end_crystal_destroyed(pos);
+    assert_eq!(app.survival.take_totem_activation(),Some(TotemHand::Offhand));
+    assert_eq!(app.survival.health,2.5);assert_eq!(app.survival.absorption(),8.);
+    assert!(app.survival.offhand().is_none());assert!(!app.survival.effects.has(EffectKind::Poison));
+    assert!(app.save_game());let mut loaded=App::build(AudioEngine::silent_for_test);
+    loaded.load_save_from(&path).unwrap();
+    assert_eq!(loaded.survival.health,2.5);assert_eq!(loaded.survival.absorption(),8.);
+    assert!(loaded.survival.offhand().is_none());assert_eq!(loaded.survival.take_totem_activation(),None);
+    assert_eq!(loaded.survival.effects.get(EffectKind::Regeneration).unwrap().remaining,137./20.);
+    assert_eq!(loaded.survival.effects.get(EffectKind::Absorption).unwrap().remaining,61./20.);
+    assert_eq!(loaded.survival.effects.get(EffectKind::FireResistance).unwrap().remaining,93./20.);
+    // No injected profile survives the file: no unverified rules loaded.
+    loaded.survival.set_offhand(Some(ItemStack::new(&loaded.items,ITEM_TOTEM,1)),&loaded.items).unwrap();
+    assert!(loaded.survival.damage(100.));assert!(loaded.survival.offhand().is_some());
+    std::fs::remove_dir_all(folder).unwrap();
+    println!("TOTEM_QA_APP_OK blast=1 pending_save_refused=1 original_kept=1 consumed=1 reopened=1 effects=3 profile_not_saved=1");
 }

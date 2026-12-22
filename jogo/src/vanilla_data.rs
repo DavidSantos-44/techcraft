@@ -682,6 +682,8 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("membrana de phantom", &["item.minecraft.phantom_membrane"]),
     ("moldura de item", &["item.minecraft.item_frame"]),
     ("quadro",&["item.minecraft.painting"]),
+    #[cfg(feature="experimental-totem")]
+    ("totem da imortalidade",&["item.minecraft.totem_of_undying"]),
     ("moldura brilhante", &["item.minecraft.glow_item_frame"]),
     ("bolsa de tinta", &["item.minecraft.ink_sac"]),
     ("bolsa de tinta brilhante", &["item.minecraft.glow_ink_sac"]),
@@ -1356,6 +1358,8 @@ impl IdResolver {
 
     pub(crate) fn item(&self, vanilla_id: &str) -> Option<ItemId> {
         let id = vanilla_id.strip_prefix("minecraft:").unwrap_or(vanilla_id);
+        // The temporary QA item has no recipe or natural acquisition.
+        if id=="totem_of_undying" {return None;}
         if id.contains(':') {
             return None; // outro namespace: sem equivalente nosso
         }

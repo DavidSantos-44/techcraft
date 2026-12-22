@@ -56,6 +56,8 @@ fn apply_hoppers(model:&mut SaveGame,rows:&[HopperExtension],items:&ItemRegistry
         return Err(corrupt());
     }
     for entry in rows {
+        #[cfg(feature="experimental-totem")]
+        if entry.tail.iter().flatten().any(|s|s.item==crate::item::ITEM_TOTEM){return Err(SaveError::QaTotemPending);}
         if entry.tail.iter().all(Option::is_none)
             || entry.tail.iter().flatten().any(|&stack|!crate::shulker_box::valid_contents(stack,items)) {
             return Err(corrupt());

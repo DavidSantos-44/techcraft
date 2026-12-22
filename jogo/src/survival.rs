@@ -86,6 +86,12 @@ pub struct SurvivalState {
     pub use_counter: u64,
     /// Efeitos de poção ativos (persistem no save v14 com o tempo restante).
     pub effects: EffectSet,
+    #[cfg(feature="experimental-totem")]
+    totem_profile:Option<crate::totem::QaTotemProfile>,
+    #[cfg(feature="experimental-totem")]
+    totem_last:Option<crate::totem::TotemHand>,
+    #[cfg(feature="experimental-totem")]
+    totem_epoch:u64,
     /// Temporizadores internos de regeneração/fome (segundos).
     regen_timer: f64,
     starve_timer: f32,
@@ -122,6 +128,12 @@ impl SurvivalState {
             air_timer: MAX_AIR_SECONDS,
             use_counter: 0,
             effects: EffectSet::new(),
+            #[cfg(feature="experimental-totem")]
+            totem_profile:None,
+            #[cfg(feature="experimental-totem")]
+            totem_last:None,
+            #[cfg(feature="experimental-totem")]
+            totem_epoch:0,
             regen_timer: 0.0,
             starve_timer: 0.0,
             lava_timer: 0.0,
@@ -228,6 +240,8 @@ impl SurvivalState {
         // mas pulso de regeneração/veneno só age no survival. Veneno
         // não derruba abaixo de 1 de vida (clássico).
         let hunger_level = self.effects.amplifier(EffectKind::Hunger);
+        #[cfg(feature="experimental-totem")]
+        let initial_totem_epoch=self.totem_epoch;
         for (kind, pulses) in self.effects.tick(dt) {
             if kind == EffectKind::Absorption && self.absorption <= 0.0 {
                 // Java retira o efeito no primeiro tick após consumir o escudo.
@@ -242,6 +256,9 @@ impl SurvivalState {
                 }
                 EffectKind::Poison => {
                     if self.health > 1.0 {
+                        #[cfg(feature="experimental-totem")]
+                        self.damage_with_cause(pulses as f32,crate::totem::DamageCause::Nonlethal);
+                        #[cfg(not(feature="experimental-totem"))]
                         self.damage(pulses as f32);
                         self.health = self.health.max(1.0);
                     }
@@ -257,6 +274,8 @@ impl SurvivalState {
                 }
                 _ => {}
             }
+            #[cfg(feature="experimental-totem")]
+            if self.totem_epoch!=initial_totem_epoch{break;} // old queued effects are cleared
         }
         if !self.effects.has(EffectKind::Absorption) { self.absorption = 0.0; }
         if self.mode.is_creative() || self.is_dead() {
@@ -291,6 +310,9 @@ impl SurvivalState {
             self.starve_timer += dt;
             if self.starve_timer >= 4.0 {
                 self.starve_timer = 0.0;
+                #[cfg(feature="experimental-totem")]
+                self.damage_with_cause(1.0,crate::totem::DamageCause::Nonlethal);
+                #[cfg(not(feature="experimental-totem"))]
                 self.damage(1.0);
                 self.health = self.health.max(1.0);
             }
@@ -300,6 +322,7 @@ impl SurvivalState {
     }
 
     /// Dano direto. Devolve true se morreu com esse dano.
+    #[cfg(not(feature="experimental-totem"))]
     pub fn damage(&mut self, amount: f32) -> bool {
         if self.mode.is_creative() || amount <= 0.0 || self.is_dead() {
             return false;
@@ -308,6 +331,56 @@ impl SurvivalState {
         if absorbed > 0.0 { self.absorption -= absorbed; }
         self.health -= amount - absorbed;
         self.is_dead()
+    }
+
+    #[cfg(feature="experimental-totem")]
+    pub fn damage(&mut self,amount:f32)->bool{
+        self.damage_with_cause(amount,crate::totem::DamageCause::Ordinary)
+    }
+    #[cfg(feature="experimental-totem")]
+    pub fn set_qa_totem_profile(&mut self,profile:Option<crate::totem::QaTotemProfile>){
+        self.totem_profile=profile;self.totem_last=None;
+    }
+    #[cfg(feature="experimental-totem")]
+    pub fn take_totem_activation(&mut self)->Option<crate::totem::TotemHand>{self.totem_last.take()}
+    #[cfg(feature="experimental-totem")]
+    pub fn damage_with_cause(&mut self,amount:f32,cause:crate::totem::DamageCause)->bool{
+        use crate::totem::DamageCause;
+        if self.mode.is_creative()||!amount.is_finite()||amount<=0.||self.is_dead(){return false;}
+        let before=self.health;
+        let absorbed=self.absorption().min(amount);
+        if absorbed>0.{self.absorption-=absorbed;}
+        self.health-=amount-absorbed;
+        if cause==DamageCause::Nonlethal{
+            self.health=self.health.max(before.min(1.));return false;
+        }
+        if self.is_dead()&&cause==DamageCause::Ordinary{self.try_totem_transaction();}
+        self.is_dead()
+    }
+    #[cfg(feature="experimental-totem")]
+    fn try_totem_transaction(&mut self)->bool{
+        use crate::totem::TotemHand;
+        let Some(profile)=self.totem_profile else{return false;};
+        let valid=|slot:Option<ItemStack>|slot.is_some_and(|s|s.item==crate::item::ITEM_TOTEM&&s.count==1&&s.durability.is_none()&&s.shulker_box.is_none());
+        let hand=profile.hands().into_iter().find(|hand|match hand{
+            TotemHand::Main=>valid(self.inventory.held()),
+            TotemHand::Offhand=>valid(self.offhand),
+        });
+        let Some(hand)=hand else{return false;};
+        match hand{
+            TotemHand::Main=>{if !self.inventory.consume_from(self.inventory.selected,1){return false;}},
+            TotemHand::Offhand=>{self.offhand=None;},
+        }
+        self.clear_effects();
+        self.health=profile.health();
+        self.effects.apply_java_periodic(EffectKind::Regeneration,1,profile.regeneration_ticks());
+        self.effects.apply_java_duration(EffectKind::FireResistance,0,profile.fire_ticks() as f32/20.);
+        self.effects.apply_java_duration(EffectKind::Absorption,1,profile.absorption_ticks() as f32/20.);
+        // The existing Absorption effect model grants four health points
+        // per level. The profile controls time, not effect strength.
+        self.restore_absorption(8.);
+        self.totem_last=Some(hand);self.totem_epoch=self.totem_epoch.wrapping_add(1);
+        true
     }
 
     /// Pontos de armadura vestidos (0..20).
@@ -343,6 +416,8 @@ impl SurvivalState {
     /// Gasta durabilidade das peças vestidas (Inquebrável pode poupar).
     /// Devolve (dano aplicado, morreu?).
     pub fn damage_reduced(&mut self, amount: f32, registry: &ItemRegistry) -> (f32, bool) {
+        #[cfg(feature="experimental-totem")]
+        if !amount.is_finite(){return (0.,false);}
         if self.mode.is_creative() || amount <= 0.0 || self.is_dead() {
             return (0.0, false);
         }
@@ -434,6 +509,8 @@ impl SurvivalState {
             self.fire_timer = 15.0;
             self.lava_timer += dt;
             while self.lava_timer >= 0.5 {
+                #[cfg(feature="experimental-totem")]
+                if self.effects.has(EffectKind::FireResistance){self.fire_timer=0.;self.lava_timer=0.;break;}
                 self.lava_timer -= 0.5;
                 applied += self.damage_reduced(4.0, registry).0;
             }
@@ -443,6 +520,8 @@ impl SurvivalState {
                 self.fire_timer = (self.fire_timer - dt).max(0.0);
                 self.burn_timer += dt;
                 while self.burn_timer >= 1.0 {
+                    #[cfg(feature="experimental-totem")]
+                    if self.effects.has(EffectKind::FireResistance){self.fire_timer=0.;self.burn_timer=0.;break;}
                     self.burn_timer -= 1.0;
                     applied += self.damage_reduced(1.0, registry).0;
                 }
@@ -638,6 +717,8 @@ impl SurvivalState {
         self.starve_timer = 0.0;
         self.suffocation_cooldown = 0.0;
         self.clear_effects();
+        #[cfg(feature="experimental-totem")]
+        {self.totem_last=None;}
         drops
     }
 }

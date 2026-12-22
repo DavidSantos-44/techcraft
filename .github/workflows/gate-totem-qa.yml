@@ -1,0 +1,44 @@
+name: "TechCraft: totem QA - transação sem perfil numérico padrão"
+on:
+  push:
+    branches: ['dot/qa-totem-transaction']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  totem:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Lethal transaction, exclusions, environment, App and safe save
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio,experimental-totem --lib totem -- --nocapture)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'TOTEM_QA_TRANSACTION_OK fixture=1 lethal=3 nonlethal=2 hand_orders=2 effects=3 clear=2 final_death=1' -or $out -cnotcontains 'TOTEM_QA_GUARDS_OK bypass=2 backpack=1 profile_missing=1 nonlethal=3 creative=1 invalid_profile=2' -or $out -cnotcontains 'TOTEM_QA_ENVIRONMENT_OK reduced=1 lava_activation=1 second_held=1' -or $out -cnotcontains 'TOTEM_QA_SAVE_GUARD_OK hand=1 offhand=1 ground=1 chest=1 schema=0' -or $out -cnotcontains 'TOTEM_QA_BOX_GUARD_OK box=1 sealed=0' -or $out -cnotcontains 'TOTEM_QA_APP_OK blast=1 pending_save_refused=1 original_kept=1 consumed=1 reopened=1 effects=3 profile_not_saved=1') {throw 'Central transaction incomplete'}
+      - name: Local art and survival regressions
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features experimental-totem --test pacote_texturas --test dados_vanilla --test alquimia --test dot_secundaria -- --nocapture)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'TOTEM_QA_LOCAL_ART_OK item=779 stack=1 tile=1 icon=1 menu=1 name=1 hidden=1 fallback_transparent=1 fixture_only=1') {throw 'Totem local art or legacy regression'}
+      - name: Default compile and base survival regression
+        working-directory: jogo
+        run: cargo +stable test --locked --test alquimia --test dot_secundaria

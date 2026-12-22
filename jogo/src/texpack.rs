@@ -1681,6 +1681,8 @@ const EXTRA_EXACT_TILES: &[(u16, &str)] = &[
     (tex::TILE_HONEY_BOTTLE,"item/honey_bottle"),
     (tex::TILE_HONEYCOMB_BLOCK,"block/honeycomb_block"),
     (tex::TILE_PAINTING_ITEM,"item/painting"),
+    #[cfg(feature="experimental-totem")]
+    (tex::TILE_TOTEM_ITEM,"item/totem_of_undying"),
     (tex::TILE_DARK_OAK_LOG_TOP, "block/dark_oak_log_top"),
     (tex::TILE_PUMPKIN_SIDE, "block/pumpkin_side"),
     (tex::TILE_PUMPKIN_TOP, "block/pumpkin_top"),
@@ -1952,6 +1954,8 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
     i!("favo de mel","item/honeycomb"),
     i!("garrafa de mel","item/honey_bottle"),
     i!("quadro","item/painting"),
+    #[cfg(feature="experimental-totem")]
+    i!("totem da imortalidade","item/totem_of_undying"),
     i!("foguete de papel", "item/firework_rocket"),
     i!("estrela do vazio", "item/nether_star"),
     ItemIconSpec {
@@ -2117,6 +2121,8 @@ const MENU_FLAT_ICONS: &[(&str, &str)] = &[
     ("sopa de beterraba", "item/beetroot_soup"),
     ("repetidor de redstone", "item/repeater"),
     ("comparador de redstone", "item/comparator"),
+    #[cfg(feature="experimental-totem")]
+    ("totem da imortalidade","item/totem_of_undying"),
 ];
 
 // Arte plana para a entidade do item, nunca para o bloco colocado
@@ -2136,6 +2142,8 @@ const DROP_ITEM_ASSETS: &[(crate::item::ItemId, &str)] = {
         (ITEM_COMPARATOR, "item/comparator"),
         (ITEM_CAMPFIRE, "item/campfire"),
         (ITEM_LANTERN, "item/lantern"),
+        #[cfg(feature="experimental-totem")]
+        (ITEM_TOTEM,"item/totem_of_undying"),
         (ITEM_SHULKER_BOX, "entity/shulker/shulker"),
     ]
 };

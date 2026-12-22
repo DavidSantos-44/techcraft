@@ -19,6 +19,8 @@ pub fn encode(boxes: &ShulkerBoxes, claims: impl IntoIterator<Item=(BoxId,BoxOwn
     -> Result<Vec<u8>,SaveError>
 {
     if !boxes.validate_claims(claims) { return Err(SaveError::CorruptChunk); }
+    #[cfg(feature="experimental-totem")]
+    if boxes.records.values().any(|row|row.chest.slots.iter().flatten().any(|s|s.item==crate::item::ITEM_TOTEM)){return Err(SaveError::QaTotemPending);}
     // Sem caixas, nenhum byte / nenhum aumento de versão no envelope futuro.
     if boxes.records.is_empty() && boxes.next == 1 { return Ok(Vec::new()); }
     let mut out = Vec::new();
@@ -138,4 +140,15 @@ mod tests {
             assert!(matches!(decode(&bytes,[(id,BoxOwner::Packed)],&items),Err(SaveError::CorruptChunk)));
         }
     }
+}
+
+#[cfg(all(test,feature="experimental-totem"))]
+#[test]
+fn totem_qa_refuses_box_payload_before_seal(){
+    let items=ItemRegistry::new();
+    let id=BoxId::new(1).unwrap();let mut chest=ChestState::new();
+    chest.slots[0]=Some(crate::item::ItemStack::new(&items,crate::item::ITEM_TOTEM,1));
+    let boxes=ShulkerBoxes::restore(2,BTreeMap::from([(id,BoxRecord{owner:BoxOwner::Packed,chest})]),&items).unwrap();
+    assert!(matches!(encode(&boxes,[(id,BoxOwner::Packed)]),Err(SaveError::QaTotemPending)));
+    println!("TOTEM_QA_BOX_GUARD_OK box=1 sealed=0");
 }

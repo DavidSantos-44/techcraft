@@ -31,6 +31,8 @@ qa-spring-probe = []
 experimental-natural-springs = ["qa-spring-probe"]
 # Ensaio: opt-in para mundo novo normal; não liga debug/F7.
 experimental-end-new-world = []
+# Totem: transação QA sem perfil de números não verificados.
+experimental-totem = []
 # Janela + GPU. O núcleo (mundo, física, meshing, save) não depende disto,
 # então `cargo test` roda rápido e sem GPU em qualquer máquina.
 render = ["dep:winit", "dep:wgpu", "dep:bytemuck", "dep:pollster"]

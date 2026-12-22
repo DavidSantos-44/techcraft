@@ -88,6 +88,8 @@ pub mod phantom_attempt;
 pub mod phantom_flight;
 pub mod phantom_rest;
 pub mod survival;
+#[cfg(feature="experimental-totem")]
+pub mod totem;
 pub mod slow_fall;
 pub mod shulker;
 pub mod shulker_box;

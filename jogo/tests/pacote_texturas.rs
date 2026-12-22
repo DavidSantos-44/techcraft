@@ -2416,3 +2416,31 @@ fn painting_catalog_local_tag_assets_e_atlas_sem_copiar_arte(){
     std::fs::remove_dir_all(root).unwrap();
     println!("PAINTING_LOCAL_ART_OK variants=2 tag=1 back=1 item=1 prior_layers=1 rejected=2");
 }
+
+#[cfg(feature="experimental-totem")]
+#[test]
+fn totem_qa_local_visual_name_no_acquisition(){
+    use jogo_voxel::item::ITEM_TOTEM;
+    let dir=temp_dir("totem-qa-local");
+    let jar=dir.join("fixture.jar");
+    let color=[71,92,113,255];
+    std::fs::write(&jar,encode_zip(&[
+        ("assets/minecraft/textures/item/totem_of_undying.png",0,solid_png(16,16,color)),
+        ("assets/minecraft/lang/pt_br.json",0,br#"{"item.minecraft.totem_of_undying":"Totem de Teste"}"#.to_vec()),
+    ])).unwrap();
+    let pack=load_from_path(&jar).unwrap();
+    let registry=ItemRegistry::new();assert_eq!(ITEM_TOTEM.0,779);let item=registry.get(ITEM_TOTEM).unwrap();
+    assert_eq!(item.max_stack,1);assert_eq!(item.tile,tex::TILE_TOTEM_ITEM);
+    assert_eq!(tex::TILE_TOTEM_ITEM,tex::TILE_PAINTING_ITEM+1);
+    assert_eq!(&pack.tile(item.tile).unwrap().rgba[..4],&color);
+    assert_eq!(&pack.item_icon(item.name).unwrap().rgba[..4],&color);
+    assert!(pack.inventory_model_sprite(item.name).is_some());
+    let local=jogo_voxel::vanilla_data::load_from_path(&jar).unwrap();
+    assert_eq!(local.display_name(item.name),Some("Totem de Teste"));
+    assert!(!jogo_voxel::hud::creative_catalog(&registry).contains(&ITEM_TOTEM));
+    let original=generate_atlas();let bytes=(TILE_SIZE*TILE_SIZE*4)as usize;
+    let start=item.tile as usize*bytes;assert!(original[start..start+bytes].iter().all(|&b|b==0));
+    assert_eq!(original.len(),tex::ATLAS_LAYERS as usize*bytes);
+    std::fs::remove_dir_all(dir).unwrap();
+    println!("TOTEM_QA_LOCAL_ART_OK item=779 stack=1 tile=1 icon=1 menu=1 name=1 hidden=1 fallback_transparent=1 fixture_only=1");
+}
