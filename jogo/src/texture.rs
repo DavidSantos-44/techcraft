@@ -4096,7 +4096,7 @@ pub fn generate_atlas() -> Vec<u8> {
     // nosso); o pacote externo sobrescreve em texpack::apply_to_atlas.
     for sheet in crate::mob_model::EntitySheet::ALL {
         if matches!(sheet, crate::mob_model::EntitySheet::Creeper | crate::mob_model::EntitySheet::EnderChest
-            | crate::mob_model::EntitySheet::Squid | crate::mob_model::EntitySheet::GlowSquid | crate::mob_model::EntitySheet::SignOak | crate::mob_model::EntitySheet::Bee | crate::mob_model::EntitySheet::BeeNectar | crate::mob_model::EntitySheet::BeeAngry | crate::mob_model::EntitySheet::BeeAngryNectar) {
+            | crate::mob_model::EntitySheet::Squid | crate::mob_model::EntitySheet::GlowSquid | crate::mob_model::EntitySheet::SignOak | crate::mob_model::EntitySheet::Bee | crate::mob_model::EntitySheet::BeeNectar | crate::mob_model::EntitySheet::BeeAngry | crate::mob_model::EntitySheet::BeeAngryNectar | crate::mob_model::EntitySheet::WolfWild | crate::mob_model::EntitySheet::WolfTame | crate::mob_model::EntitySheet::WolfAngry) {
             continue; // camadas anexadas depois dos sprites legados
         }
         if sheet == crate::mob_model::EntitySheet::Skeleton {
