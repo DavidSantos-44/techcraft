@@ -94,6 +94,15 @@ try {
     if($stampA.Count -ne 1 -or $stampB.Count -ne 1 -or $stampA[0] -cne $stampB[0]){
         throw 'As cenas iniciais, resolucao ou modo de apresentacao A/B divergiram. Nao compare os tempos.'
     }
+    $gpuA=@(Get-Content -LiteralPath (Join-Path $a 'resultado-malha.txt') | Where-Object {$_ -cmatch '^GPU_AB_IDENTITY '})
+    $gpuB=@(Get-Content -LiteralPath (Join-Path $b 'resultado-malha.txt') | Where-Object {$_ -cmatch '^GPU_AB_IDENTITY '})
+    if($gpuA.Count -ne 1 -or $gpuB.Count -ne 1 -or $gpuA[0] -cne $gpuB[0]){
+        throw 'Adaptador, driver ou atlas A/B divergiram ou não foram registrados. Não compare os tempos.'
+    }
+    $limits=[regex]::Match($gpuA[0],' max_layers=(\d+) required_layers=(\d+) allocated_layers=(\d+)$')
+    if(-not $limits.Success -or [int]$limits.Groups[2].Value -gt [int]$limits.Groups[3].Value -or
+       [int]$limits.Groups[3].Value -gt [int]$limits.Groups[1].Value){throw 'Limite de atlas inconsistente.'}
+    Write-Host $gpuA[0]
     Write-Host "A/B pronto. Resultados: $pair"
     Write-Output 'MESH_AB_PAIR_OK completed=2'
     exit 0

@@ -480,7 +480,43 @@ pub const TILE_OBSERVER_TOP:u16=TILE_OBSERVER_SIDE+1;
 pub const TILE_PAINTING_FIRST:u16=TILE_OBSERVER_TOP+1;
 pub const TILE_PAINTING_BACK:u16=TILE_PAINTING_FIRST+crate::painting::MAX_VARIANTS as u16;
 pub const TILE_PAINTING_ITEM:u16=TILE_PAINTING_BACK+1;
-pub const ATLAS_LAYERS: u32 = TILE_PAINTING_ITEM as u32 + 1;
+pub const TILE_HONEY_BLOCK_TOP:u16=TILE_PAINTING_ITEM+1;
+pub const TILE_HONEY_BLOCK_SIDE:u16=TILE_HONEY_BLOCK_TOP+1;
+pub const TILE_HONEY_BLOCK_BOTTOM:u16=TILE_HONEY_BLOCK_SIDE+1;
+pub const TILE_CHAIN_BLOCK:u16=TILE_HONEY_BLOCK_BOTTOM+1;
+pub const TILE_CHAIN_ITEM:u16=TILE_CHAIN_BLOCK+1;
+pub const TILE_STRIPPED_OAK_SIDE:u16=TILE_CHAIN_ITEM+1;
+pub const TILE_STRIPPED_OAK_TOP:u16=TILE_STRIPPED_OAK_SIDE+1;
+pub const TILE_HANGING_OAK_ITEM:u16=TILE_STRIPPED_OAK_TOP+1;
+pub const TILE_HANGING_OAK_SHEET:u16=TILE_HANGING_OAK_ITEM+1;
+pub const TILE_ARMOR_STAND_ITEM:u16=TILE_HANGING_OAK_SHEET+1;
+pub const TILE_ARMOR_STAND_SHEET:u16=TILE_ARMOR_STAND_ITEM+1;
+pub const TILE_FLOWER_POT:u16=TILE_ARMOR_STAND_SHEET+1;
+pub const TILE_FLOWER_POT_ITEM:u16=TILE_FLOWER_POT+1;
+pub const TILE_CLAY:u16=TILE_FLOWER_POT_ITEM+1;
+pub const TILE_CLAY_BALL:u16=TILE_CLAY+1;
+pub const TILE_BRICK_ITEM:u16=TILE_CLAY_BALL+1;
+pub const TILE_MOOSHROOM_RED_SHEET:u16=TILE_BRICK_ITEM+1;
+pub const TILE_MOOSHROOM_BROWN_SHEET:u16=TILE_MOOSHROOM_RED_SHEET+1;
+pub const TILE_RABBIT_HIDE:u16=TILE_MOOSHROOM_BROWN_SHEET+1;
+pub const TILE_COOKED_COD:u16=TILE_RABBIT_HIDE+1;
+pub const TILE_CARROT_ON_A_STICK:u16=TILE_COOKED_COD+1;
+pub const TILE_PIG_SADDLE:u16=TILE_CARROT_ON_A_STICK+1;
+pub const TILE_WOLF_SHEET:u16=TILE_PIG_SADDLE+1;
+#[cfg(feature="experimental-jukebox")]
+pub const TILE_JUKEBOX_SIDE:u16=TILE_WOLF_SHEET+3;
+#[cfg(feature="experimental-jukebox")]
+pub const TILE_JUKEBOX_TOP:u16=TILE_JUKEBOX_SIDE+1;
+#[cfg(feature="experimental-jukebox")]
+pub const TILE_JUKEBOX_DISC_FIRST:u16=TILE_JUKEBOX_TOP+1;
+#[cfg(feature="experimental-jukebox")]
+pub const TILE_DROPPER_FRONT:u16=TILE_JUKEBOX_DISC_FIRST+crate::jukebox::DISC_NAMES.len() as u16;
+#[cfg(not(feature="experimental-jukebox"))]
+pub const TILE_DROPPER_FRONT:u16=TILE_WOLF_SHEET+3;
+pub const TILE_DROPPER_VERTICAL:u16=TILE_DROPPER_FRONT+1;
+pub const TILE_DISPENSER_FRONT:u16=TILE_DROPPER_VERTICAL+1;
+pub const TILE_DISPENSER_VERTICAL:u16=TILE_DISPENSER_FRONT+1;
+pub const ATLAS_LAYERS: u32 = TILE_DISPENSER_VERTICAL as u32 + 1;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -2027,6 +2063,11 @@ fn pixel_legado16(tile: u16, x: i32, y: i32) -> [u8; 4] {
             if x*x+y*y>35 || (y < -4 && x.abs()>2){[0;4]}
             else{shade(if tile==TILE_INK_SAC{[0.12,0.15,0.23]}else{[0.18,0.8,0.73]},0.83+rand(tile,x+8,y+8,171)*0.27)}
         }
+        TILE_DROPPER_FRONT | TILE_DROPPER_VERTICAL | TILE_DISPENSER_FRONT | TILE_DISPENSER_VERTICAL=>{
+            let center=if matches!(tile,TILE_DROPPER_VERTICAL|TILE_DISPENSER_VERTICAL){8}else{9};
+            if (5..=10).contains(&x)&&(center-3..=center+2).contains(&y){[30,30,30,255]}
+            else {stone_pixel(tile,x,y,[0.45,0.45,0.45])}
+        }
         TILE_OBSERVER_FRONT | TILE_OBSERVER_BACK | TILE_OBSERVER_BACK_ON | TILE_OBSERVER_SIDE | TILE_OBSERVER_TOP=>{
             // Fallback procedural próprio. Arte do Java somente lida
             // do pacote local pelo texpack na inicialização.
@@ -2035,6 +2076,20 @@ fn pixel_legado16(tile: u16, x: i32, y: i32) -> [u8; 4] {
                 if tile==TILE_OBSERVER_BACK_ON{[230,32,18,255]}else{[80,34,34,255]}
             } else {grain(tile,x,y,[0.43,0.43,0.45],0.20)}
         }
+        TILE_ARMOR_STAND_ITEM=>{
+            if y>=13&&(2..14).contains(&x){[135,135,135,255]}else if (x==7||x==8)||(y==5&&(3..13).contains(&x))||((y>8)&&(x==5||x==10)){[152,108,58,255]}else{[0,0,0,0]}
+        },
+        TILE_FLOWER_POT=>shade([0.69,0.36,0.22],0.83+0.17*rand(tile,x,y,192)),
+        TILE_CLAY=>shade([0.64,0.67,0.71],0.86+0.14*rand(tile,x,y,193)),
+        TILE_FLOWER_POT_ITEM=>{
+            if (3..13).contains(&x)&&(5..7).contains(&y)||(4..12).contains(&x)&&(7..14).contains(&y){shade([0.69,0.36,0.22],0.82+0.18*rand(tile,x,y,194))}else{[0,0,0,0]}
+        },
+        TILE_CLAY_BALL=>{
+            let d=(x-8)*(x-8)+(y-8)*(y-8);if d<26{shade([0.64,0.67,0.71],0.90+0.10*rand(tile,x,y,195))}else{[0,0,0,0]}
+        },
+        TILE_BRICK_ITEM=>{
+            if (3..13).contains(&x)&&(6..12).contains(&y){shade([0.69,0.36,0.22],0.85+0.15*rand(tile,x,y,196))}else{[0,0,0,0]}
+        },
         TILE_OAK_SIGN=>{
             if (1..=14).contains(&x)&&(2..=9).contains(&y)||(7..=8).contains(&x)&&(10..=15).contains(&y){
                 shade([0.70,0.52,0.30],0.86+rand(tile,x,y,175)*0.19)
@@ -2046,6 +2101,29 @@ fn pixel_legado16(tile: u16, x: i32, y: i32) -> [u8; 4] {
             else{shade([0.78,0.57,0.24],0.82+0.15*rand(tile,x,y,173))}
         },
         TILE_HONEYCOMB|TILE_HONEY_BOTTLE|TILE_HONEYCOMB_BLOCK=>shade([0.94,0.59,0.08],0.85+0.12*rand(tile,x,y,174)),
+        TILE_HONEY_BLOCK_TOP|TILE_HONEY_BLOCK_SIDE|TILE_HONEY_BLOCK_BOTTOM=>{
+            let mut c=shade([0.98,0.68,0.12],0.82+0.12*rand(tile,x,y,175));c[3]=200;c
+        },
+        TILE_HANGING_OAK_ITEM=>{
+            if (3..13).contains(&x)&&(7..14).contains(&y){shade([0.72,0.58,0.34],0.9+0.1*rand(tile,x,y,183))}
+            else if (2..7).contains(&y)&&(x==5||x==10){[108,112,118,255]}else{[0,0,0,0]}
+        },
+        TILE_STRIPPED_OAK_SIDE=>{
+            let vein=if x.rem_euclid(5)==1{0.89}else{1.};
+            shade([0.76,0.61,0.37],vein*(0.94+0.06*rand(tile,x,y,178)))
+        },
+        TILE_STRIPPED_OAK_TOP=>{
+            let d=((x-8)*(x-8)+(y-8)*(y-8)) as f32;
+            shade([0.76,0.61,0.37],if (d.sqrt()as i32)%3==1{0.86}else{0.98})
+        },
+        TILE_CHAIN_BLOCK|TILE_CHAIN_ITEM=>{
+            // Fallback de elos, arte própria; o pacote local precede.
+            let w=if tile==TILE_CHAIN_ITEM{4}else{8};
+            let cx=(x-8).abs();let py=y.rem_euclid(8);
+            if cx<=w&&(cx>=w-1||py<=1||py>=6){
+                if cx==w||py==7{[70,77,85,255]}else{[145,153,161,255]}
+            }else{[0,0,0,0]}
+        },
         TILE_ITEM_FRAME_WOOD => shade([0.72,0.57,0.36],0.85+0.15*rand(tile,x,y,172)),
         TILE_ITEM_FRAME | TILE_ITEM_FRAME_BACK | TILE_GLOW_ITEM_FRAME | TILE_GLOW_FRAME_BACK => {
             let frame = matches!(tile,TILE_ITEM_FRAME|TILE_GLOW_ITEM_FRAME);
@@ -4114,7 +4192,7 @@ pub fn generate_atlas() -> Vec<u8> {
     // nosso); o pacote externo sobrescreve em texpack::apply_to_atlas.
     for sheet in crate::mob_model::EntitySheet::ALL {
         if matches!(sheet, crate::mob_model::EntitySheet::Creeper | crate::mob_model::EntitySheet::EnderChest
-            | crate::mob_model::EntitySheet::Squid | crate::mob_model::EntitySheet::GlowSquid | crate::mob_model::EntitySheet::SignOak | crate::mob_model::EntitySheet::Bee | crate::mob_model::EntitySheet::BeeNectar | crate::mob_model::EntitySheet::BeeAngry | crate::mob_model::EntitySheet::BeeAngryNectar) {
+            | crate::mob_model::EntitySheet::Squid | crate::mob_model::EntitySheet::GlowSquid | crate::mob_model::EntitySheet::SignOak | crate::mob_model::EntitySheet::HangingSignOak | crate::mob_model::EntitySheet::ArmorStand | crate::mob_model::EntitySheet::Bee | crate::mob_model::EntitySheet::BeeNectar | crate::mob_model::EntitySheet::BeeAngry | crate::mob_model::EntitySheet::BeeAngryNectar | crate::mob_model::EntitySheet::MooshroomRed | crate::mob_model::EntitySheet::MooshroomBrown | crate::mob_model::EntitySheet::WolfWild | crate::mob_model::EntitySheet::WolfTame | crate::mob_model::EntitySheet::WolfAngry) {
             continue; // camadas anexadas depois dos sprites legados
         }
         if sheet == crate::mob_model::EntitySheet::Skeleton {
@@ -4520,6 +4598,71 @@ pub fn generate_atlas() -> Vec<u8> {
             let edge=x<4||y<4||x>=TILE_SIZE as usize-4||y>=TILE_SIZE as usize-4;
             let rgb=if tile==TILE_PAINTING_BACK||edge{[125,89,49,255]}else{[222,215,195,255]};
             out.extend_from_slice(&rgb);
+        }}
+    }
+    for tile in TILE_HONEY_BLOCK_TOP..=TILE_HANGING_OAK_ITEM{
+        for y in 0..TILE_SIZE as i32{for x in 0..TILE_SIZE as i32{
+            out.extend_from_slice(&pixel_legado16(tile,x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32));
+        }}
+    }
+    out.extend_from_slice(&crate::mob_model::procedural_sheet(crate::mob_model::EntitySheet::HangingSignOak));
+    for y in 0..TILE_SIZE as i32{for x in 0..TILE_SIZE as i32{out.extend_from_slice(&pixel_legado16(TILE_ARMOR_STAND_ITEM,x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32));}}
+    out.extend_from_slice(&crate::mob_model::procedural_sheet(crate::mob_model::EntitySheet::ArmorStand));
+    for tile in TILE_FLOWER_POT..=TILE_BRICK_ITEM{for y in 0..TILE_SIZE as i32{for x in 0..TILE_SIZE as i32{
+        out.extend_from_slice(&pixel_legado16(tile,x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32));
+    }}}
+    for sheet in [crate::mob_model::EntitySheet::MooshroomRed,crate::mob_model::EntitySheet::MooshroomBrown]{
+        out.extend_from_slice(&crate::mob_model::procedural_sheet(sheet));
+    }
+    // Own neutral placeholders; the local runtime resource pack replaces both.
+    for y in 0..TILE_SIZE as i32 {for x in 0..TILE_SIZE as i32 {
+        let (x,y)=(x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32);
+        let body=(4..=11).contains(&x)&&(3..=12).contains(&y);
+        let lobes=(2..=13).contains(&x)&&(5..=10).contains(&y);
+        let px=if body||lobes {shade([0.68,0.48,0.35],0.85+0.15*rand(TILE_RABBIT_HIDE,x,y,173))}else{[0,0,0,0]};
+        out.extend_from_slice(&px);
+    }}
+    let cod=crate::icones::icone_plano_do_nome("bacalhau assado").expect("existing own icon").pixels();
+    for y in 0..TILE_SIZE as usize {for x in 0..TILE_SIZE as usize {
+        out.extend_from_slice(&cod[(y*16/TILE_SIZE as usize)*16+x*16/TILE_SIZE as usize]);
+    }}
+    // Own neutral rod silhouette until local original is read at startup.
+    for y in 0..TILE_SIZE as i32{for x in 0..TILE_SIZE as i32{
+        let (x,y)=(x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32);
+        let px=if (x+y-15).abs()<=1&&(2..=11).contains(&x){[126,80,48,255]}
+            else if (11..=14).contains(&x)&&(1..=5).contains(&y){[205,115,38,255]}
+            else if x==13&&y==1{[70,125,45,255]}else{[0;4]};
+        out.extend_from_slice(&px);
+    }}
+    // Empty overlay without local art. No copied saddle image.
+    out.resize(out.len()+tile_bytes,0);
+    for sheet in [crate::mob_model::EntitySheet::WolfWild,crate::mob_model::EntitySheet::WolfTame,crate::mob_model::EntitySheet::WolfAngry]{
+        out.extend_from_slice(&crate::mob_model::procedural_sheet(sheet));
+    }
+    #[cfg(feature="experimental-jukebox")]
+    {
+        // Marcadores cinza neutros de QA, NÃO textura original.
+        // A fonte local substitui as 21 camadas uma vez ao abrir.
+        for top in [false,true]{
+            for y in 0..TILE_SIZE {for x in 0..TILE_SIZE {
+                let edge=x==0||y==0||x==TILE_SIZE-1||y==TILE_SIZE-1;
+                let value=if edge{90}else if top{155}else{120};
+                out.extend_from_slice(&[value,value,value,255]);
+            }}
+        }
+        for _ in crate::jukebox::DISC_NAMES{
+            for y in 0..TILE_SIZE {for x in 0..TILE_SIZE{
+                let dx=x as f32+0.5-TILE_SIZE as f32/2.;
+                let dy=y as f32+0.5-TILE_SIZE as f32/2.;
+                let d=dx*dx+dy*dy;
+                let value=if d<(TILE_SIZE as f32*0.12).powi(2){155}else{70};
+                out.extend_from_slice(&[value,value,value,if d<(TILE_SIZE as f32*0.44).powi(2){255}else{0}]);
+            }}
+        }
+    }
+    for tile in TILE_DROPPER_FRONT..=TILE_DISPENSER_VERTICAL {
+        for y in 0..TILE_SIZE as i32{for x in 0..TILE_SIZE as i32{
+            out.extend_from_slice(&pixel_legado16(tile,x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32));
         }}
     }
     debug_assert_eq!(out.len(), (ATLAS_LAYERS * TILE_SIZE * TILE_SIZE * 4) as usize);

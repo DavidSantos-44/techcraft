@@ -410,11 +410,27 @@ pub fn world_cell(world: &World, p: IVec3) -> WaterCell {
 
 /// Recompensa com inventário real. Retorna a pilha que deve virar
 /// drop se não couber; o chamador só chama depois de Reel::Caught.
+#[derive(Clone, Copy, Debug)]
+pub struct CatchAward {
+    pub reward: crate::item::ItemStack,
+    pub leftover: Option<crate::item::ItemStack>,
+}
+
 pub fn award_catch(
     catch: Catch,
     state: &mut crate::survival::SurvivalState,
     items: &crate::item::ItemRegistry,
 ) -> Option<crate::item::ItemStack> {
+    award_catch_report(catch,state,items).and_then(|award|award.leftover)
+}
+
+/// Mesmo pagamento e desgaste: o resultado transacional informa a pilha
+/// real de loot, inclusive se o inventário cheio exigir drop no chão.
+pub fn award_catch_report(
+    catch: Catch,
+    state: &mut crate::survival::SurvivalState,
+    items: &crate::item::ItemRegistry,
+) -> Option<CatchAward> {
     use crate::item::{ItemStack, ITEM_COD, ITEM_ENCHANTED_BOOK, ITEM_FISHING_ROD, ITEM_LEATHER, ITEM_PUFFERFISH, ITEM_SALMON, ITEM_TROPICAL_FISH};
     let slot = state.inventory.slots.get_mut(state.inventory.selected)?;
     if !slot.is_some_and(|s| s.item == ITEM_FISHING_ROD) {
@@ -457,7 +473,8 @@ pub fn award_catch(
         }
         state.experience.add(1);
     }
-    state.inventory.add(reward, items)
+    let leftover=state.inventory.add(reward, items);
+    Some(CatchAward{reward,leftover})
 }
 
 #[cfg(test)]

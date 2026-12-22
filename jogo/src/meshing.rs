@@ -1236,7 +1236,7 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                 // `shape_boxes`.
                 if let Some(pose)=crate::sign::SignPose::from_id(id){
                     let (sky,block)=light_at([x,y,z]);
-                    let parts=crate::mob_model::sign_parts(matches!(pose,crate::sign::SignPose::Wall(_)));
+                    let parts=match pose{crate::sign::SignPose::Hanging(h)=>crate::mob_model::hanging_sign_parts(h),_=>crate::mob_model::sign_parts(matches!(pose,crate::sign::SignPose::Wall(_)))};
                     push_entity_parts(&mut mesh,[ox+x,y,oz+z],&parts,pose.yaw(),[light_curve(sky),light_curve(block)]);
                     continue;
                 }
@@ -1387,6 +1387,23 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                     if id==crate::block::CAMPFIRE_LIT {
                         push_cross_plant(&mut mesh,registry,id,cell,[0.11,0.,0.11],
                             [0.89,0.91,0.89],light,[32;3]);
+                    }
+                    continue;
+                }
+                if let Some(pot)=crate::flower_pot::Pot::from_id(id){
+                    let cell=[ox+x,y,oz+z];
+                    for (min,max) in [
+                        ([5./16.,0.,5./16.],[11./16.,1./16.,11./16.]),
+                        ([5./16.,1./16.,5./16.],[6./16.,6./16.,11./16.]),
+                        ([10./16.,1./16.,5./16.],[11./16.,6./16.,11./16.]),
+                        ([6./16.,1./16.,5./16.],[10./16.,6./16.,6./16.]),
+                        ([6./16.,1./16.,10./16.],[10./16.,6./16.,11./16.]),
+                    ]{push_shape_box(&mut mesh,registry,id,cell,min,max,light,[32;3],get);}
+                    if let Some(tile)=pot.tile(){
+                        push_shape_box(&mut mesh,registry,crate::block::DIRT,cell,[6./16.,1./16.,6./16.],[10./16.,5./16.,10./16.],light,[32;3],get);
+                        if pot.plant()==Some(crate::item::ITEM_CACTUS){
+                            push_shape_box(&mut mesh,registry,crate::block::CACTUS,cell,[6./16.,5./16.,6./16.],[10./16.,13./16.,10./16.],light,[32;3],get);
+                        } else {push_pot_cross(&mut mesh,cell,tile,light);}
                     }
                     continue;
                 }
@@ -1933,12 +1950,12 @@ fn push_shape_box_with_tile<F: Fn([i32; 3]) -> BlockId>(
                 continue;
             }
         }
-        let mut tile = tile_override.unwrap_or_else(|| def.face_tile(if axis == 1 { sign } else { 0 })) as u32;
+        let mut tile = tile_override.or_else(||crate::block::oak_axis_tile(id,axis)).unwrap_or_else(|| def.face_tile(if axis == 1 { sign } else { 0 })) as u32;
         if axis == 0 && sign < 0 && crate::block::cake_bites(id).is_some_and(|n| n > 0) {
             tile = crate::texture::TILE_CAKE_INNER as u32;
         }
         // Frente do pistão/cabeça usa o tile próprio.
-        if let Some(t)=crate::observer::face_tile(id,axis,sign){tile=u32::from(t);}
+        if let Some(t)=crate::dispenser::face_tile(id,axis,sign).or_else(||crate::observer::face_tile(id,axis,sign)){tile=u32::from(t);}
         if let Some((_, facing)) = piston_info(id) {
             let (dx, dz) = crate::block::facing_offset(facing);
             if (axis == 0 && sign == dx && dx != 0) || (axis == 2 && sign == dz && dz != 0) {
@@ -1985,6 +2002,7 @@ fn push_shape_box_with_tile<F: Fn([i32; 3]) -> BlockId>(
                     _ => [corner[0], 1.0 - corner[1]],
                 }
             };
+            let uv=crate::block::oak_grain_uv(id,axis,corner).unwrap_or(uv);
             vertices.push(Vertex {
                 position: [
                     cell[0] as f32 + corner[0],
@@ -2040,6 +2058,20 @@ fn push_cauldron_water(
 /// pelo alpha da textura, com escrita de profundidade — nada de
 /// blend sem depth, que sobrepunha os planos quadriculando a planta.
 #[allow(clippy::too_many_arguments)]
+fn push_pot_cross(mesh:&mut Mesh,cell:[i32;3],tile:u16,light:[f32;2]){
+    for (x0,x1) in [(0.26,0.74),(0.74,0.26)]{
+        let corners=[[x0,0.3125,0.26],[x1,0.3125,0.74],[x1,0.91,0.74],[x0,0.91,0.26]];
+        let uv=[[0.,1.],[1.,1.],[1.,0.],[0.,0.]];
+        for reversed in [false,true]{
+            let base=mesh.vertices.len()as u32;
+            for (c,uv) in corners.into_iter().zip(uv){
+                mesh.vertices.push(Vertex{position:[cell[0]as f32+c[0],cell[1]as f32+c[1],cell[2]as f32+c[2]],normal:[0.,1.,0.],color:[1.;4],uv,tile:tile as u32,light});
+            }
+            if reversed{mesh.indices.extend_from_slice(&[base,base+2,base+1,base,base+3,base+2]);}
+            else{mesh.indices.extend_from_slice(&[base,base+1,base+2,base,base+2,base+3]);}
+        }
+    }
+}
 fn push_cross_plant(
     mesh: &mut Mesh,
     registry: &BlockRegistry,
@@ -2149,7 +2181,7 @@ fn push_quad(
     normal[axis] = sign as f32;
 
     let def = registry.get(key.id);
-    let material = crate::observer::face_tile(key.id,axis,sign).or_else(||crate::pumpkin::front_tile(key.id,axis,sign)).or_else(|| crate::block::beehive_front_tile(key.id,axis,sign)).or_else(|| crate::block::furnace_front_tile(key.id, axis, sign)).or_else(|| crate::end_city::pillar_tile(key.id, axis)).unwrap_or_else(|| def.face_tile(if axis == 1 { sign } else { 0 }));
+    let material = crate::dispenser::face_tile(key.id,axis,sign).or_else(||crate::observer::face_tile(key.id,axis,sign)).or_else(||crate::block::oak_axis_tile(key.id,axis)).or_else(||crate::pumpkin::front_tile(key.id,axis,sign)).or_else(|| crate::block::beehive_front_tile(key.id,axis,sign)).or_else(|| crate::block::furnace_front_tile(key.id, axis, sign)).or_else(|| crate::end_city::pillar_tile(key.id, axis)).unwrap_or_else(|| def.face_tile(if axis == 1 { sign } else { 0 }));
     let mut tile = furnace_face_material(material, key.furnace_lit) as u32
         | u32::from(key.current) << 16;
     if axis != 1 && key.id == crate::block::WATER {
@@ -2194,7 +2226,7 @@ fn push_quad(
                 b * key.tint[2] as f32 / 32.0,
                 def.alpha,
             ],
-            uv: uvs[corner],
+            uv:crate::block::oak_grain_uv(key.id,axis,position).unwrap_or(uvs[corner]),
             tile,
             light,
         });

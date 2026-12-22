@@ -16,6 +16,12 @@ pub const POI_RADIUS:i32=48;
 // Limite de busca nesta adaptação. O retry/backoff e a agenda Java
 // completa ainda não foram portados; não é a duração de um turno.
 const SEARCH_DELAY:f32=2.0;
+// Quem não chegou a ser examinado retorna antes dos pedidos já
+// atendidos; evita que IDs prioritários sem caminho monopolizem a fila.
+const BUDGET_RETRY:f32=0.25;
+pub const MAX_POI_SEARCHES_PER_TICK:u32=4;
+pub const MAX_POI_CELLS_PER_TICK:u32=32_768;
+const MAX_CANDIDATES:usize=8;
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub enum Probe<T>{Valid(T),Missing,Cold}
@@ -61,6 +67,8 @@ pub struct Claims {
     beds:HashMap<IVec3,u64>,
     work:HashMap<IVec3,(u64,u32)>,
     pub search:SearchStats,
+    pub searches:u32,
+    pub nav:crate::village_nav::NavBudget,
 }
 impl Claims {
     pub fn bed_owner(&self,head:IVec3)->Option<u64>{self.beds.get(&head).copied()}
@@ -95,15 +103,22 @@ fn matches_search(id:BlockId,search:Search)->bool{
 /// conservadora: IDs obsoletos só causam leitura extra, nunca falso
 /// candidato. O resultado é revalidado do bloco real antes da reserva.
 /// Desempate espacial determinístico da adaptação, não o pathfinding Java.
-fn nearest(world:&World,center:IVec3,search:Search,claims:&Claims)->(Option<(IVec3,BlockId)>,SearchStats){
+fn candidates(world:&World,center:IVec3,search:Search,claims:&Claims)->(Vec<(IVec3,BlockId)>,SearchStats){
     let min=ChunkPos::from_world(center.x.saturating_sub(POI_RADIUS),center.z.saturating_sub(POI_RADIUS));
     let max=ChunkPos::from_world(center.x.saturating_add(POI_RADIUS),center.z.saturating_add(POI_RADIUS));
     let low=(center.y.saturating_sub(POI_RADIUS)).max(0);
     let high=(center.y.saturating_add(POI_RADIUS)).min(WORLD_HEIGHT-1);
-    let mut stats=SearchStats::default();let mut best:Option<((i64,i32,i32,i32),IVec3,BlockId)>=None;
-    if low>high{return (None,stats);}
+    let mut stats=SearchStats::default();let mut best:Vec<((i64,i32,i32,i32),IVec3,BlockId)>=Vec::with_capacity(MAX_CANDIDATES);
+    let cells_left=MAX_POI_CELLS_PER_TICK.saturating_sub(claims.search.cells_scanned);
+    if low>high||cells_left==0{return (Vec::new(),stats);}
+    let center_chunk=ChunkPos::from_world(center.x,center.z);
+    let mut chunks=Vec::new();
     for cz in min.z..=max.z{for cx in min.x..=max.x{
-        let Some(chunk)=world.chunk(ChunkPos::new(cx,cz))else{continue;};
+        if world.chunk(ChunkPos::new(cx,cz)).is_some(){chunks.push(ChunkPos::new(cx,cz));}
+    }}
+    chunks.sort_unstable_by_key(|p|((i64::from(p.x)-i64::from(center_chunk.x)).pow(2)+(i64::from(p.z)-i64::from(center_chunk.z)).pow(2),p.x,p.z));
+    'scan: for cp in chunks{
+        let Some(chunk)=world.chunk(cp)else{continue;};
         let(ox,oz)=chunk.pos.origin();
         for sy in (low/SECTION_HEIGHT)..=(high/SECTION_HEIGHT){
             stats.sections_considered+=1;
@@ -111,6 +126,7 @@ fn nearest(world:&World,center:IVec3,search:Search,claims:&Claims)->(Option<(IVe
             stats.sections_scanned+=1;
             for y in (sy*SECTION_HEIGHT).max(low)..=((sy+1)*SECTION_HEIGHT-1).min(high){
                 for z in 0..CHUNK_SIZE{for x in 0..CHUNK_SIZE{
+                    if stats.cells_scanned>=cells_left{break 'scan;}
                     stats.cells_scanned+=1;
                     let id=chunk.get(x,y,z);if !matches_search(id,search){continue;}
                     let p=IVec3::new(ox+x,y,oz+z);let dist=distance_sq(center,p);
@@ -121,12 +137,14 @@ fn nearest(world:&World,center:IVec3,search:Search,claims:&Claims)->(Option<(IVe
                     };
                     if !available{continue;}
                     let key=(dist,p.x,p.y,p.z);
-                    if best.is_none_or(|b|key<b.0){best=Some((key,p,id));}
+                    if best.len()<MAX_CANDIDATES||best.last().is_some_and(|b|key<b.0){
+                        best.push((key,p,id));best.sort_unstable_by_key(|b|b.0);best.truncate(MAX_CANDIDATES);
+                    }
                 }}
             }
         }
-    }}
-    (best.map(|(_,p,id)|(p,id)),stats)
+    }
+    (best.into_iter().map(|(_,p,id)|(p,id)).collect(),stats)
 }
 fn add_stats(total:&mut SearchStats,x:SearchStats){
     total.sections_considered=total.sections_considered.saturating_add(x.sections_considered);
@@ -170,21 +188,34 @@ pub fn reconcile(world:&World,mobs:&mut[Mob],player:Vec3,is_day:bool,dt:f32)->Cl
     pending.sort_unstable_by(|a,b|b.3.cmp(&a.3).then_with(||a.4.cmp(&b.4)));
     for (i,need_bed,need_work,_,id) in pending{
         let m=&mut mobs[i];let d=m.villager.as_mut().unwrap();let center=m.pos.block_pos();
-        if need_bed{
-            let (candidate,s)=nearest(world,center,Search::Bed,&claims);add_stats(&mut claims.search,s);
-            if let Some((p,_))=candidate{d.bed=p;claims.beds.insert(p,id);}
-        }
+        use crate::village_nav::{plan,Purpose,Plan};
+        let mut budget_deferred=false;
+        if need_bed&&claims.searches<MAX_POI_SEARCHES_PER_TICK&&!claims.nav.exhausted()&&claims.search.cells_scanned<MAX_POI_CELLS_PER_TICK{
+            claims.searches+=1;
+            let (candidate,s)=candidates(world,center,Search::Bed,&claims);add_stats(&mut claims.search,s);
+            let points:Vec<_>=candidate.iter().map(|(p,_)|*p).collect();
+            if let Plan::Found(route)=plan(world,m.pos,&points,Purpose::Bed,&mut claims.nav){
+                d.bed=route.target;claims.beds.insert(route.target,id);
+                if !is_day{d.poi_route=Some(route);d.poi_route_retry=0.;}
+            }
+        }else if need_bed{budget_deferred=true;}
         if need_work{
             if d.xp==0{
                 d.profession=None;d.uses=[0;OFFERS_PER_PROFESSION];d.restock_timer=0.;
             }
-            let (candidate,s)=nearest(world,center,Search::Work(d.profession),&claims);add_stats(&mut claims.search,s);
-            if let Some((p,block))=candidate{
-                d.profession=Profession::from_workstation(block);d.workstation=p;
-                claims.work.insert(p,(id,d.xp));
-            }
+            if claims.searches<MAX_POI_SEARCHES_PER_TICK&&!claims.nav.exhausted()&&claims.search.cells_scanned<MAX_POI_CELLS_PER_TICK{
+                claims.searches+=1;
+                let (candidate,s)=candidates(world,center,Search::Work(d.profession),&claims);add_stats(&mut claims.search,s);
+                let points:Vec<_>=candidate.iter().map(|(p,_)|*p).collect();
+                if let Plan::Found(route)=plan(world,m.pos,&points,Purpose::Work,&mut claims.nav){
+                    d.profession=Profession::from_workstation(world.get_block(route.target));d.workstation=route.target;
+                    claims.work.insert(route.target,(id,d.xp));
+                    d.poi_route=Some(route);d.poi_route_retry=0.;
+                }
+            }else{budget_deferred=true;}
             d.target=None;
         }
+        if budget_deferred{d.claim_timer=BUDGET_RETRY;}
     }
     claims
 }

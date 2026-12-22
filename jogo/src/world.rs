@@ -88,6 +88,8 @@ pub struct World {
     // Cópia validada, atualizada só ao salvar/carregar curral.
     // Vazio para saves antigos e para mundo sem animais persistentes.
     farm_archive: Vec<u8>,
+    pig_saddle_ids: Vec<u64>,
+    wolf_archive:Vec<crate::wolf::WolfRecord>,
     // Instantâneo do chão por dimensão, separado da lista viva da casca.
     drop_archive: Vec<crate::drops::DroppedItem>,
     orb_archive: Vec<crate::drops::XpOrb>,
@@ -103,6 +105,14 @@ pub struct World {
     paintings: Vec<crate::painting::Painting>,
     sign_texts:HashMap<IVec3,crate::sign::SignText>,
     pub(crate) observers:crate::observer::ObserverQueue,
+    armor_stands:Vec<crate::armor_stand::Stand>,
+    pub(crate) dispensers:crate::dispenser::Machines,
+    #[cfg(feature="experimental-jukebox")]
+    pub(crate) jukeboxes:crate::jukebox::Jukeboxes,
+    #[cfg(feature="experimental-jukebox")]
+    pub(crate) jukebox_catalog:crate::jukebox::SongCatalog,
+    #[cfg(feature="experimental-jukebox")]
+    jukebox_removals:Vec<(IVec3,crate::jukebox::Ejected)>,
     ship_treasures: Vec<crate::ship_treasure::ShipTreasure>,
     // Revisões dos relights externos à fila de fluido. Uma ausência
     // tem None; reinserir nunca reutiliza a revisão do chunk anterior.
@@ -130,6 +140,8 @@ impl World {
             end_city_plan: None,
             chorus_pending_support: HashMap::new(),
             farm_archive: Vec::new(),
+            pig_saddle_ids:Vec::new(),
+            wolf_archive:Vec::new(),
             drop_archive: Vec::new(),
             orb_archive: Vec::new(),
             boat_archive: Vec::new(),
@@ -144,6 +156,14 @@ impl World {
             paintings: Vec::new(),
             sign_texts:HashMap::new(),
             observers:Default::default(),
+            armor_stands:Vec::new(),
+            dispensers:Default::default(),
+            #[cfg(feature="experimental-jukebox")]
+            jukeboxes:Default::default(),
+            #[cfg(feature="experimental-jukebox")]
+            jukebox_catalog:Default::default(),
+            #[cfg(feature="experimental-jukebox")]
+            jukebox_removals:Vec::new(),
             ship_treasures: Vec::new(),
             external_light_revisions: HashMap::new(),
             next_light_revision: 0,
@@ -237,19 +257,45 @@ impl World {
         }
     }
 
+    pub fn armor_stands(&self)->&[crate::armor_stand::Stand]{&self.armor_stands}
+    pub fn armor_stands_mut(&mut self)->&mut Vec<crate::armor_stand::Stand>{&mut self.armor_stands}
+    pub fn place_armor_stand_qa(&mut self,s:crate::armor_stand::Stand,player:crate::math::Aabb)->bool{
+        let b=s.aabb();if !crate::armor_stand::qa_scope(self)||self.armor_stands.len()>=crate::armor_stand::MAX_STANDS
+            ||!crate::armor_stand::clear_box(self,b)||b.intersects(player)||self.armor_stands.iter().any(|a|a.aabb().intersects(b)){return false;}
+        self.armor_stands.push(s);true
+    }
+    pub fn restore_armor_stands(&mut self,rows:Vec<crate::armor_stand::Stand>,reg:&crate::item::ItemRegistry)->bool{
+        if rows.len()>crate::armor_stand::MAX_STANDS||rows.iter().any(|s|!s.valid(reg)){return false;}
+        self.armor_stands=rows;true
+    }
+    pub fn tick_armor_stands_qa(&mut self,dt:f32){
+        if self.armor_stands.is_empty(){return;}
+        let mut stands=std::mem::take(&mut self.armor_stands);
+        for s in &mut stands{if self.is_resident(s.pos.block_pos()){s.hit_window=s.hit_window.saturating_sub(1);s.tick_fall_qa(self,dt);}}
+        self.armor_stands=stands;
+    }
     pub fn sign_texts(&self)->&HashMap<IVec3,crate::sign::SignText>{&self.sign_texts}
     pub fn valid_sign_records(&self)->bool{
         self.sign_texts.len()<=crate::sign::MAX_SIGNS&&self.sign_texts.iter().all(|(p,t)|
             self.is_resident(*p)&&crate::sign::SignPose::from_id(self.get_block(*p)).is_some()&&t.valid())
     }
     pub fn place_sign(&mut self,at:IVec3,pose:crate::sign::SignPose)->bool{
+        if matches!(pose,crate::sign::SignPose::Hanging(_))&&!crate::hanging_sign::qa_scope(self){return false;}
         if self.sign_texts.len()>=crate::sign::MAX_SIGNS||!self.is_resident(at)||!self.get_block(at).is_air()||!pose.supported(self,at){return false;}
         self.set_block(at,pose.id());true
     }
     pub fn set_sign_text(&mut self,at:IVec3,id:BlockId,side:usize,text:[String;4])->bool{
         if side>1||self.get_block(at)!=id||crate::sign::SignPose::from_id(id).is_none()
             ||!text.iter().all(|s|crate::sign::valid_line(s)){return false;}
-        if let Some(sign)=self.sign_texts.get_mut(&at){sign.sides[side]=text;true}else{false}
+        if let Some(sign)=self.sign_texts.get_mut(&at){if sign.waxed{return false;}sign.sides[side]=text;true}else{false}
+    }
+    pub fn apply_sign_style(&mut self,at:IVec3,side:usize,action:crate::sign::StyleAction)->bool{
+        if !self.is_resident(at)||crate::sign::SignPose::from_id(self.get_block(at)).is_none(){return false;}
+        self.sign_texts.get_mut(&at).is_some_and(|s|s.apply(side,action))
+    }
+    pub(crate) fn restore_sign_style(&mut self,at:IVec3,styles:[crate::sign::SignStyle;2],waxed:bool)->bool{
+        let Some(s)=self.sign_texts.get_mut(&at)else{return false;};
+        s.styles=styles;s.waxed=waxed;true
     }
     pub(crate) fn restore_sign_texts(&mut self,texts:HashMap<IVec3,crate::sign::SignText>)->bool{
         if texts.len()>crate::sign::MAX_SIGNS||texts.iter().any(|(p,t)|
@@ -259,6 +305,7 @@ impl World {
     pub fn unsupported_signs(&self,edited:Option<IVec3>)->Vec<IVec3>{
         self.sign_texts.keys().copied().filter(|p|{
             let Some(pose)=crate::sign::SignPose::from_id(self.get_block(*p))else{return false;};
+            if let crate::sign::SignPose::Hanging(h)=pose{return h.lost_support_qa(self,*p,edited);}
             !edited.is_some_and(|e|e!=pose.support(*p))&&self.is_resident(pose.support(*p))&&!pose.supported(self,*p)
         }).collect()
     }
@@ -362,7 +409,7 @@ impl World {
 
     pub fn insert_frame_item(&mut self, frame:crate::item_frame::ItemFrame, mut stack:crate::item::ItemStack, items:&crate::item::ItemRegistry)->bool {
         use crate::item_frame::FrameState;
-        if frame.state!=FrameState::Empty || stack.count==0 || stack.shulker_box.is_some(){return false;}
+        if frame.state!=FrameState::Empty || stack.count==0 || stack.shulker_box.is_some()||stack.hive_payload.is_some()&&stack.count!=1{return false;}
         stack.count=1;
         if !crate::item::persistable_stack(stack,items){return false;}
         let Some(index)=self.frame_index(frame) else {return false;};
@@ -628,6 +675,13 @@ impl World {
         std::mem::take(&mut self.campfire_archive)
     }
 
+    pub fn set_wolf_records(&mut self,records:&[crate::wolf::WolfRecord])->bool{
+        if !crate::wolf::valid(records){return false;}
+        self.wolf_archive=records.to_vec();true
+    }
+    pub fn wolf_records(&self)->&[crate::wolf::WolfRecord]{&self.wolf_archive}
+    pub fn take_wolf_records(&mut self)->Vec<crate::wolf::WolfRecord>{std::mem::take(&mut self.wolf_archive)}
+
     pub fn set_farm_records(&mut self, records: &[crate::farm_save::FarmRecord])
         -> Result<(), crate::farm_save::FarmCodecError> {
         self.farm_archive = crate::farm_save::encode(records)?;
@@ -640,6 +694,15 @@ impl World {
             .expect("arquivo de curral previamente validado").0
     }
 
+    pub fn pig_saddle_ids(&self)->&[u64]{&self.pig_saddle_ids}
+    pub fn set_pig_saddle_ids(&mut self,ids:&[u64])->bool{
+        if ids.len()>crate::farm_save::CAP{return false;}
+        let mut ids=ids.to_vec();ids.sort_unstable();
+        if ids.windows(2).any(|p|p[0]==p[1]){return false;}
+        let farm=self.farm_records();
+        if ids.iter().any(|&id|!farm.binary_search_by_key(&id,|r|r.id).ok().is_some_and(|index|farm[index].kind==crate::mobs::MobKind::Pig&&farm[index].juvenile_ticks==0)){return false;}
+        self.pig_saddle_ids=ids;true
+    }
     pub(crate) fn farm_archive(&self) -> &[u8] {
         &self.farm_archive
     }
@@ -1106,6 +1169,8 @@ impl World {
             if !self.bees.place(p){return old;}
             if crate::bee::HivePose::from_id(id).is_some_and(|h|h.full){self.bees.hives.get_mut(&p).unwrap().honey=crate::bee::HONEY_MAX;}
         }
+        #[cfg(feature="experimental-jukebox")]
+        self.jukebox_block_replaced(p,old);
         if crate::sign::SignPose::from_id(old).is_some(){self.sign_texts.remove(&p);}
         if crate::sign::SignPose::from_id(id).is_some(){self.sign_texts.entry(p).or_default();}
         if matches!(old, crate::block::FURNACE | crate::block::SMOKER) {
@@ -1118,6 +1183,7 @@ impl World {
         let chunk = self.chunks.entry(cp).or_insert_with(|| Chunk::new(cp));
         chunk.set(p.x.rem_euclid(CHUNK_SIZE), p.y, p.z.rem_euclid(CHUNK_SIZE), id);
         chunk.edited = true;
+        self.dispensers.edit(p,old,id);
         self.observer_edit(p,old,id);
         self.registrar(MudancaMundo::Edicao(p));
         // Luz localizada: chunks afetados + vizinhos deles (a luz anda no
@@ -1151,6 +1217,8 @@ impl World {
             if !self.bees.place(p){return old;}
             if crate::bee::HivePose::from_id(id).is_some_and(|h|h.full){self.bees.hives.get_mut(&p).unwrap().honey=crate::bee::HONEY_MAX;}
         }
+        #[cfg(feature="experimental-jukebox")]
+        self.jukebox_block_replaced(p,old);
         if crate::sign::SignPose::from_id(old).is_some(){self.sign_texts.remove(&p);}
         if crate::sign::SignPose::from_id(id).is_some(){self.sign_texts.entry(p).or_default();}
         if matches!(old, crate::block::FURNACE | crate::block::SMOKER) {
@@ -1163,6 +1231,7 @@ impl World {
         let chunk = self.chunks.entry(cp).or_insert_with(|| Chunk::new(cp));
         chunk.set(p.x.rem_euclid(CHUNK_SIZE), p.y, p.z.rem_euclid(CHUNK_SIZE), id);
         chunk.edited = true;
+        self.dispensers.edit(p,old,id);
         self.observer_edit(p,old,id);
         self.registrar(MudancaMundo::Edicao(p));
         old
@@ -1233,6 +1302,7 @@ impl World {
         if !self.registry.get(id).solid {
             return Vec::new();
         }
+        if id==crate::block::HONEY_BLOCK&&crate::honey::qa_scope(self){return vec![crate::honey::shape_qa(p)];}
         // Cerca/muro/portão fechado colidem até 1,5 (ver
         // `collision_shape_boxes`); os vizinhos decidem os braços.
         let mut neighbors = [crate::block::AIR; 4];
@@ -1270,5 +1340,74 @@ impl World {
         let lx = x.rem_euclid(CHUNK_SIZE);
         let lz = z.rem_euclid(CHUNK_SIZE);
         chunk.surface_height(lx,lz,&self.registry)
+    }
+}
+
+
+#[cfg(feature="experimental-jukebox")]
+impl World {
+    pub fn set_jukebox_catalog(&mut self,catalog:&crate::jukebox::SongCatalog){
+        self.jukebox_catalog=catalog.clone();
+    }
+    pub fn jukebox_anchor(&self,pos:IVec3)->crate::jukebox::Anchor{
+        crate::jukebox::Anchor{dimension:self.dimension,pos}
+    }
+    pub fn jukebox_record(&self,pos:IVec3)->Option<crate::jukebox::Record>{
+        self.jukeboxes.record(self.jukebox_anchor(pos))
+    }
+    pub fn jukebox_redstone(&self,pos:IVec3)->u8{
+        if self.get_block(pos)!=crate::jukebox::JUKEBOX_BLOCK{return 0;}
+        self.jukeboxes.redstone(self.jukebox_anchor(pos),&self.jukebox_catalog)
+    }
+    pub fn jukebox_comparator(&self,pos:IVec3)->u8{
+        if self.get_block(pos)!=crate::jukebox::JUKEBOX_BLOCK{return 0;}
+        self.jukeboxes.comparator(self.jukebox_anchor(pos),&self.jukebox_catalog)
+    }
+    pub fn jukebox_insert(&mut self,pos:IVec3,slot:&mut Option<crate::item::ItemStack>,mode:crate::survival::GameMode)->Option<crate::jukebox::Playback>{
+        if !self.is_resident(pos)||self.get_block(pos)!=crate::jukebox::JUKEBOX_BLOCK{return None;}
+        let anchor=self.jukebox_anchor(pos);
+        let event=self.jukeboxes.insert_player(anchor,slot,&self.jukebox_catalog,mode);
+        if event.is_some(){self.observer_sensor_edit(pos);}event
+    }
+    pub fn jukebox_automation_insert(&mut self,pos:IVec3,slot:&mut Option<crate::item::ItemStack>)->Option<crate::jukebox::Playback>{
+        if !self.is_resident(pos)||self.get_block(pos)!=crate::jukebox::JUKEBOX_BLOCK{return None;}
+        let a=self.jukebox_anchor(pos);
+        let event=self.jukeboxes.insert_automation(a,slot,&self.jukebox_catalog);
+        if event.is_some(){self.observer_sensor_edit(pos);}event
+    }
+    pub fn jukebox_automation_extract(&mut self,pos:IVec3,slots:&mut [Option<crate::item::ItemStack>])->bool{
+        if !self.is_resident(pos)||self.get_block(pos)!=crate::jukebox::JUKEBOX_BLOCK{return false;}
+        let a=self.jukebox_anchor(pos);
+        let extracted=self.jukeboxes.extract_automation(a,slots,&self.jukebox_catalog);
+        if extracted{self.observer_sensor_edit(pos);}extracted
+    }
+    /// Ejeção/remoção de bloco. Chamador é responsável por um drop,
+    /// atualização de redstone e notificar transportador de áudio.
+    pub fn jukebox_eject(&mut self,pos:IVec3)->Option<crate::jukebox::Ejected>{
+        let a=self.jukebox_anchor(pos);let record=self.jukeboxes.eject(a);
+        if record.is_some(){self.observer_sensor_edit(pos);}record
+    }
+    /// Tirar o bloco transfere o disco atomicamente, antes de outra
+    /// jukebox ocupar a mesma posição. Não altera loot de explosão:
+    /// é o conteúdo de um block entity, não o drop do bloco.
+    fn jukebox_block_replaced(&mut self,pos:IVec3,old:BlockId){
+        if old!=crate::jukebox::JUKEBOX_BLOCK{return;}
+        if let Some(record)=self.jukebox_eject(pos){self.jukebox_removals.push((pos,record));}
+    }
+    pub fn has_jukebox_removals(&self)->bool{!self.jukebox_removals.is_empty()}
+    pub fn take_jukebox_removals(&mut self)->Vec<(IVec3,crate::jukebox::Ejected)>{
+        std::mem::take(&mut self.jukebox_removals)
+    }
+    pub fn tick_jukeboxes(&mut self,active:impl Fn(ChunkPos)->bool)->Vec<crate::jukebox::Playback>{
+        let chunks=&self.chunks;
+        self.jukeboxes.tick(self.dimension,&self.jukebox_catalog,|p|{
+            let cp=ChunkPos::from_world(p.x,p.z);
+            active(cp)&&chunks.get(&cp).is_some_and(|c|c.get(p.x.rem_euclid(CHUNK_SIZE),p.y,p.z.rem_euclid(CHUNK_SIZE))==crate::jukebox::JUKEBOX_BLOCK)
+        })
+    }
+    pub(crate) fn jukebox_orphans(&self)->Vec<IVec3>{
+        let mut rows:Vec<_>=self.jukeboxes.occupied.keys().filter_map(|a|{
+            (self.is_resident(a.pos)&&self.get_block(a.pos)!=crate::jukebox::JUKEBOX_BLOCK).then_some(a.pos)
+        }).collect();rows.sort_unstable_by_key(|p|(p.x,p.y,p.z));rows
     }
 }

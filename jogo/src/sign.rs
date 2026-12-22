@@ -9,37 +9,40 @@ pub const MAX_SIGNS:usize=4096;
 pub const MAX_LINE_BYTES:usize=256;
 pub const LINE_WIDTH:u32=90;
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub enum SignPose{Standing(u8),Wall(u8)}
+pub enum SignPose{Standing(u8),Wall(u8),Hanging(crate::hanging_sign::HangingPose)}
 impl SignPose{
     pub fn from_id(id:BlockId)->Option<Self>{
+        if let Some(pose)=crate::hanging_sign::HangingPose::from_raw(id.0){return Some(Self::Hanging(pose));}
         let n=id.0.checked_sub(OAK_SIGN_FIRST.0)?;
         if n<16{Some(Self::Standing(n as u8))}
         else if id.0<=OAK_SIGN_LAST.0{Some(Self::Wall((id.0-OAK_WALL_SIGN_FIRST.0)as u8))}
         else{None}
     }
     pub fn id(self)->BlockId{match self{Self::Standing(r)=>BlockId(OAK_SIGN_FIRST.0+(r%16)as u16),
-        Self::Wall(f)=>BlockId(OAK_WALL_SIGN_FIRST.0+(f%4)as u16)}}
+        Self::Wall(f)=>BlockId(OAK_WALL_SIGN_FIRST.0+(f%4)as u16),Self::Hanging(h)=>BlockId(h.raw().expect("pose suspensa válida"))}}
     pub fn from_click(normal:IVec3,yaw:f32)->Option<Self>{
         if normal==IVec3::new(0,1,0)&&yaw.is_finite(){
             Some(Self::Standing((((yaw+std::f32::consts::PI)*16./std::f32::consts::TAU).round() as i32).rem_euclid(16)as u8))
         }else{(0..4).find(|&f|{let(x,z)=crate::block::facing_offset(f);normal==IVec3::new(x,0,z)}).map(Self::Wall)}
     }
     pub fn yaw(self)->f32{match self{Self::Standing(r)=>r as f32*std::f32::consts::TAU/16.,
-        Self::Wall(f)=>[0.,std::f32::consts::PI,-std::f32::consts::FRAC_PI_2,std::f32::consts::FRAC_PI_2][f as usize]}}
+        Self::Wall(f)=>[0.,std::f32::consts::PI,-std::f32::consts::FRAC_PI_2,std::f32::consts::FRAC_PI_2][f as usize],Self::Hanging(h)=>h.yaw().unwrap_or_default()}}
     pub fn front(self)->Vec3{let(s,c)=self.yaw().sin_cos();Vec3::new(-s,0.,-c)}
     pub fn center(self,at:IVec3)->Vec3{
-        let (height,offset)=match self{Self::Standing(_)=>(0.75,0.),Self::Wall(_)=>(0.5,0.4375)};
+        let (height,offset)=match self{Self::Standing(_)=>(0.75,0.),Self::Wall(_)=>(0.5,0.4375),Self::Hanging(_)=>(0.28,0.)};
         Vec3::new(at.x as f32+0.5,at.y as f32+height,at.z as f32+0.5)-self.front()*offset
     }
     pub fn support(self,at:IVec3)->IVec3{match self{Self::Standing(_)=>at+IVec3::new(0,-1,0),
-        Self::Wall(f)=>{let(x,z)=crate::block::facing_offset(f);at+IVec3::new(-x,0,-z)}}}
+        Self::Wall(f)=>{let(x,z)=crate::block::facing_offset(f);at+IVec3::new(-x,0,-z)},Self::Hanging(h)=>h.supports(at)[0]}}
     pub fn supported(self,w:&World,at:IVec3)->bool{
+        if let Self::Hanging(h)=self{return h.supported(w,at);}
         let p=self.support(at);
         w.is_resident(p)&&w.registry.get(w.get_block(p)).solid
     }
     pub fn selection(self)->([f32;3],[f32;3]){
         match self{
             Self::Standing(_)=>([0.25,0.,0.25],[0.75,1.,0.75]),
+            Self::Hanging(h)=>h.selection_qa(),
             Self::Wall(f)=>match f{
                 0=>([0.,0.25,0.875],[1.,0.75,1.]),
                 1=>([0.,0.25,0.],[1.,0.75,0.125]),
@@ -53,10 +56,53 @@ impl SignPose{
     }
 }
 
+/// Cada face conserva seu corante e brilho independentes. A cera trava ambas.
+/// https://feedback.minecraft.net/hc/en-us/articles/16499677456781-Minecraft-Java-Edition-1-20-Trails-Tales
+/// https://feedback.minecraft.net/hc/en-us/articles/4402626897165-Minecraft-Caves-Cliffs-Part-1-1-17-Java
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub struct SignStyle{pub color:crate::dye_palette::DyeColor,pub glowing:bool}
+impl Default for SignStyle{
+    fn default()->Self{Self{color:crate::dye_palette::DyeColor::Black,glowing:false}}
+}
+impl SignStyle{
+    /// Paleta existente compartilhada; calibração exata das cores de texto
+    /// e escala do contorno Java ainda dependem de comparação visual.
+    pub fn rgb(self)->[f32;3]{
+        if self.color==crate::dye_palette::DyeColor::Black{return [0.018,0.012,0.007];}
+        let c=self.color.rgb();c.map(|v|if self.glowing{v}else{0.4*v})
+    }
+    pub fn outline(self)->[f32;3]{
+        if self.color==crate::dye_palette::DyeColor::Black{[0.75;3]}else{self.color.rgb().map(|v|v*0.4)}
+    }
+}
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum StyleAction{Dye(crate::dye_palette::DyeColor),Glow(bool),Wax}
+impl StyleAction{
+    pub fn from_item(item:crate::item::ItemId)->Option<Self>{
+        match item{
+            crate::item::ITEM_HONEYCOMB=>Some(Self::Wax),
+            crate::item::ITEM_GLOW_INK_SAC=>Some(Self::Glow(true)),
+            crate::item::ITEM_INK_SAC=>Some(Self::Glow(false)),
+            _=>crate::dye_palette::DyeColor::ALL.into_iter().find(|&c|c.dye()==item).map(Self::Dye)
+        }
+    }
+}
 #[derive(Clone,Debug,Default,PartialEq,Eq)]
-pub struct SignText{pub sides:[[String;4];2]}
+pub struct SignText{pub sides:[[String;4];2],pub styles:[SignStyle;2],pub waxed:bool}
 impl SignText{
     pub fn valid(&self)->bool{self.sides.iter().flatten().all(|s|valid_line(s))}
+    pub fn decorated(&self)->bool{self.waxed||self.styles!=[SignStyle::default();2]}
+    pub fn apply(&mut self,side:usize,action:StyleAction)->bool{
+        if self.waxed||side>=2{return false;}
+        // Sem texto, não consome corante/tinta. Cera bloqueia até placas vazias.
+        match action{
+            StyleAction::Wax=>{self.waxed=true;true},
+            _ if !self.sides[side].iter().any(|s|!s.is_empty())=>false,
+            StyleAction::Dye(c) if self.styles[side].color!=c=>{self.styles[side].color=c;true},
+            StyleAction::Glow(g) if self.styles[side].glowing!=g=>{self.styles[side].glowing=g;true},
+            _=>false,
+        }
+    }
 }
 pub fn line_width(s:&str)->u32{
     // O mapa bitmap local é convertido uma única vez no pack. O
@@ -70,17 +116,18 @@ pub fn valid_line(s:&str)->bool{
         // Limita os bytes e a quantidade de caracteres, UI usa pixels.
         &&s.chars().count()<=90
 }
-pub fn append_line(line:&mut String,input:&str){
+pub fn append_line(line:&mut String,input:&str){append_line_limit(line,input,LINE_WIDTH);}
+pub fn append_line_limit(line:&mut String,input:&str,width:u32){
     for ch in input.chars().filter(|c|!c.is_control()){
         if line.len()+ch.len_utf8()>MAX_LINE_BYTES{break;}
         line.push(ch);
-        if !valid_line(line)||line_width(line)>LINE_WIDTH{line.pop();break;}
+        if !valid_line(line)||line_width(line)>width{line.pop();break;}
     }
 }
 #[derive(Clone,Debug)]
-pub struct EditSign{pub at:IVec3,pub id:BlockId,pub side:usize,pub line:usize,pub text:[String;4]}
+pub struct EditSign{pub at:IVec3,pub id:BlockId,pub side:usize,pub line:usize,pub text:[String;4],pub style:SignStyle}
 impl EditSign{
-    pub fn insert(&mut self,s:&str){append_line(&mut self.text[self.line],s);}
+    pub fn insert(&mut self,s:&str){let width=if matches!(SignPose::from_id(self.id),Some(SignPose::Hanging(_))){crate::hanging_sign::TEXT_WIDTH}else{LINE_WIDTH};append_line_limit(&mut self.text[self.line],s,width);}
     pub fn backspace(&mut self){self.text[self.line].pop();}
     pub fn move_line(&mut self,offset:i32){self.line=(self.line as i32+offset).rem_euclid(4)as usize;}
 }
@@ -135,4 +182,66 @@ mod tests{
         assert_eq!(restored.sign_texts()[&p],SignText::default());
         println!("SIGN_STATE_OK poses=20 sides=2 utf8=1 nested=1 reopens=1 malformed=1 text_reset=1");
     }
+}
+
+#[cfg(test)]
+#[test]
+fn placa_estilo_qa_duas_faces_cera_formato_legado_e_reabertura(){
+    use crate::{block::{STONE,AIR},dye_palette::DyeColor as C,save::{world_to_bytes,game_from_bytes,save_version_of,SAVE_VERSION_SIGNS,SAVE_VERSION_SIGN_STYLE}};
+    let p=IVec3::new(8,160,8);let pose=SignPose::Standing(0);
+    let mut world=World::new(61101);world.set_block_quiet(pose.support(p),STONE);assert!(world.place_sign(p,pose));
+    let id=pose.id();assert!(!world.apply_sign_style(p,0,StyleAction::Dye(C::Red)));
+    assert!(world.set_sign_text(p,id,0,["Lado A".into(),"Água".into(),String::new(),String::new()]));
+    assert!(world.set_sign_text(p,id,1,["Lado B".into(),String::new(),String::new(),String::new()]));
+    let legacy=world_to_bytes(&world);assert_eq!(save_version_of(&legacy),Some(SAVE_VERSION_SIGNS));
+    let mut world=game_from_bytes(&legacy).unwrap().world;assert!(!world.sign_texts()[&p].decorated());
+    assert_eq!(world_to_bytes(&world),legacy);
+    for c in C::ALL{
+        assert_eq!(StyleAction::from_item(c.dye()),Some(StyleAction::Dye(c)));
+        let old=world.sign_texts()[&p].styles[0].color;assert_eq!(world.apply_sign_style(p,0,StyleAction::Dye(c)),old!=c);
+    }
+    assert!(world.apply_sign_style(p,0,StyleAction::Dye(C::Red)));
+    assert!(world.apply_sign_style(p,1,StyleAction::Dye(C::Blue)));
+    assert!(world.apply_sign_style(p,0,StyleAction::Glow(true)));
+    assert!(!world.apply_sign_style(p,0,StyleAction::Glow(true)));
+    assert!(!world.sign_texts()[&p].styles[1].glowing);
+    assert!(world.apply_sign_style(p,0,StyleAction::Glow(false)));
+    assert!(world.apply_sign_style(p,1,StyleAction::Glow(true)));
+    assert!(world.apply_sign_style(p,0,StyleAction::Wax));
+    assert!(!world.apply_sign_style(p,1,StyleAction::Glow(false)));
+    assert!(!world.apply_sign_style(p,1,StyleAction::Wax));
+    assert!(!world.set_sign_text(p,id,1,Default::default()));
+    let bytes=world_to_bytes(&world);assert_eq!(save_version_of(&bytes),Some(SAVE_VERSION_SIGN_STYLE));
+    let copy=game_from_bytes(&bytes).unwrap().world;assert_eq!(world.sign_texts(),copy.sign_texts());
+    let mut bad=bytes.clone();let i=bad.windows(4).position(|b|b==b"SGS1").unwrap();
+    bad[i+22]=16;let end=bad.len()-4;let crc=crate::texpack::crc32(&bad[..end]).to_le_bytes();bad[end..].copy_from_slice(&crc);
+    assert!(game_from_bytes(&bad).is_err());
+    let mut copy=copy;copy.set_block_quiet(p,AIR);assert!(copy.place_sign(p,pose));assert_eq!(copy.sign_texts()[&p],SignText::default());
+    println!("SIGN_STYLE_CORE_OK dyes=16 faces=2 wax=1 glow_toggle=1 legacy=55 version=61 reopen=1 malformed=1 reset=1");
+}
+
+#[cfg(test)]
+#[test]
+fn placa_estilo_qa_nested_dimensoes_e_colonia(){
+    use crate::{bee::{BeeAge,HivePose},breeding::AnimalAge,block::STONE,dimension::Dimension,dye_palette::DyeColor as C,save::{self,SaveExtras,SAVE_VERSION_SIGN_STYLE}};
+    let mut world=World::new(61101);let mut nether=World::new_dimension(61101,Dimension::Infernal);
+    let at=IVec3::new(8,160,8);let pose=SignPose::Standing(0);
+    for w in [&mut world,&mut nether]{
+        w.set_block_quiet(pose.support(at),STONE);assert!(w.place_sign(at,pose));
+        assert!(w.set_sign_text(at,pose.id(),0,["Portal".into(),String::new(),String::new(),String::new()]));
+    }
+    assert!(world.apply_sign_style(at,0,StyleAction::Dye(C::Green)));
+    assert!(nether.apply_sign_style(at,0,StyleAction::Glow(true)));
+    assert!(nether.apply_sign_style(at,0,StyleAction::Wax));
+    let hive=IVec3::new(4,160,4);world.set_block_quiet(hive,HivePose{nest:true,facing:0,full:false}.id());
+    assert!(world.bees.add_inside_qa(hive));let id=world.bees.bees[0].id;
+    world.bees.ages.insert(id,BeeAge{clock:0,state:AnimalAge::Juvenile{until:24000}});
+    let f=std::collections::HashMap::new();let ch=std::collections::HashMap::new();let buttons=std::collections::HashMap::new();let enc=std::collections::HashMap::new();let anv=std::collections::HashMap::new();
+    let extra=SaveExtras{furnaces:&f,chests:&ch,button_timers:&buttons,enchanting:&enc,anvils:&anv,tech:None,village:None,endgame:None,structures:None,brewing:None,wither:None,beacons:None};
+    let bytes=save::game_to_bytes_dimensions(61101,&world,None,&extra,&[(&nether,&extra)]);
+    assert_eq!(save::save_version_of(&bytes),Some(SAVE_VERSION_SIGN_STYLE));
+    let back=save::game_from_bytes(&bytes).unwrap();
+    assert_eq!(back.world.sign_texts(),world.sign_texts());assert_eq!(back.others[0].world.sign_texts(),nether.sign_texts());
+    assert_eq!(back.world.bees,world.bees);
+    println!("SIGN_STYLE_NESTED_OK dims=2 sign_records=2 bees=1 ages=1");
 }

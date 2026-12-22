@@ -1,0 +1,12 @@
+# QA: acesso real aos pontos de interesse de aldeões
+
+Base Java 1.21.1: [FindPointOfInterestTask (Yarn)](https://maven.fabricmc.net/docs/yarn-1.21.1+build.3/net/minecraft/entity/ai/brain/task/FindPointOfInterestTask.html), busca de POI para entidade com navegação; [constantes Yarn](https://maven.fabricmc.net/docs/yarn-1.21.1+build.3/constant-values.html), raio de ordenação de POIs 48. Não é uma alegação de reprodução integral do pathfinder vanilla ou da agenda da aldeia.
+
+- A aquisição de cama/estação exige caminho até contato seguro e desobstruído. Candidato mais próximo sem caminho encontrado não se sobrepõe ao acessível. Uma reivindicação prévia válida é mantida quando há bloqueio temporário ou chunk frio.
+- A rota usa somente chunks residentes, AABB e colisões reais, degrau de aldeão e altura de apoio a cada 1/4 de bloco. Porta fechada válida pode ser planejada na forma aberta; o movimento espera o evento de abertura real. Sem teleporte, sem geração de terreno. A cama exige aproximação real, mas pose deitado ainda não está incluída.
+- Cada passo de IA: até 4 buscas de candidatos (8 candidatos, raio 48), 32.768 células examinadas por máscaras de seções; até 192 nós e 4.096 sondas AABB compartilhadas para navegação. Cada pedido limita 96 nós e 2.048 sondas. O prefixo de 10 movimentos não fica no save; replaneja a partir da posição persistida. Atingir limite adia a busca; não prova inexistência de rota.
+- O estoque anterior preserva intervalo e raio de acesso, agora também usa linha de visão (inclusive save legado). Não modifica tabelas, quantidade de ofertas, reputação, agenda ou codec.
+- Ensaio Linux: cama e estação mais próximas seladas; alternativas alcançáveis; desvio de 129 ticks até sono e 95 até trabalho real, sem deslocamento instantâneo. Porta: evento de abertura real único e chegada. Chunk frio e reativação, 24 aldeões: 4 buscas, 5 nós, 98 sondas e 8.192 células examinadas no primeiro passo. Não são FPS/medidas do Acer.
+- Windows valida regressão, save V62 reaberto durante percurso (prefixo transitório), replanejamento, sono e segunda reabertura. Cenário sintético; nenhum asset de terceiros ou pacote alterado.
+
+- Justiça do escalonamento: pedidos não examinados pelo teto tentam novamente em 0,25 s; pedidos examinados continuam em 2 s (adaptação de orçamento, não tempo Java). Teste 24 aldeões, 23 enclausurados e último ao lado da estação: sem o mecanismo o 24º ainda não tinha acesso após 160 passos; o novo teste exige aquisição em até 160, e mede o número real, sem aumentar os tetos.

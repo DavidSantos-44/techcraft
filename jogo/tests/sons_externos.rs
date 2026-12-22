@@ -282,7 +282,7 @@ fn layout_pasta_sounds_variantes_e_cobertura() {
     // quebrar/colocar pedra, vidro e metal (6); step/grass cobre
     // bater/pisar terra e folhas (4); mais o clique legado
     // random/click = 11 dos eventos totais, sem contar chuva.
-    assert_eq!(pack.events_total(), 76);
+    assert_eq!(pack.events_total(), 79);
     assert_eq!(pack.events_covered(), 11);
     assert!(!pack.has_rain());
 
@@ -826,7 +826,7 @@ fn candidato_parcial_nao_cala_o_completo() {
 #[test]
 fn pacote_moderno_completo_cobre_todos_os_eventos() {
     // Um arquivo de cada tronco primário real do vanilla
-    // 1.21.1: cobertura tem que ser 76/76 (antes: clique UI
+    // 1.21.1: cobertura tem que ser 79/79 (antes: clique UI
     // caía no procedural por procurar random/click, e mob era
     // só porco/zumbi genéricos).
     let dir = TempDir::new("completo");
@@ -876,6 +876,7 @@ fn pacote_moderno_completo_cobre_todos_os_eventos() {
         "sons/sounds/mob/creeper/say1.ogg",
         "sons/sounds/mob/cow/say1.ogg",
         "sons/sounds/mob/chicken/say1.ogg",
+        "sons/sounds/mob/wolf/bark1.ogg",
         "sons/sounds/item/bucket/fill1.ogg",
         "sons/sounds/item/bucket/empty1.ogg",
         "sons/sounds/item/bucket/fill_lava1.ogg",
@@ -885,15 +886,17 @@ fn pacote_moderno_completo_cobre_todos_os_eventos() {
         "sons/sounds/liquid/swim1.ogg",
         "sons/sounds/ambient/underwater/enter1.ogg",
         "sons/sounds/ambient/underwater/exit1.ogg",
+        "sons/sounds/mob/squid/ambient1.ogg",
+        "sons/sounds/mob/glow_squid/ambient1.ogg",
     ] {
         dir.write(rel, FIXTURE_OGG);
     }
     let pack = load_from_path(&dir.path().join("sons"), RATE).unwrap();
     assert_eq!(pack.events_covered(), pack.events_total());
-    assert_eq!(pack.events_total(), 76);
+    assert_eq!(pack.events_total(), 79);
     assert!(pack.has_rain());
     let report = pack.procedural_report().join("\n");
-    assert!(report.contains("todos os 76 eventos"), "{report}");
+    assert!(report.contains("todos os 79 eventos"), "{report}");
 }
 
 #[test]
@@ -926,4 +929,218 @@ fn audio_balde_asset_cache_e_fallback_sem_terceiros() {
     engine.attach_sound_pack(partial);
     engine.play(Sound::BucketFill(FluidKind::Water), 1.0);
     assert_eq!(engine.active_voices(), 1, "usa fallback procedural");
+}
+
+#[test]
+fn musica_local_vorbis_fila_pasta_zip_e_mixer(){
+    use jogo_voxel::{music_stream::{StreamState,BLOCK_FRAMES,QUEUE_BLOCKS},audio::Mixer};
+    let dir=TempDir::new("music-local");
+    dir.write("pack/sounds/music/game/own-sine.ogg",FIXTURE_OGG);
+    dir.write("pack/sounds/music/menu/ignore.ogg",b"not ogg");
+    dir.write("pack/sounds/random/click.ogg",FIXTURE_OGG);
+    let zip=make_zip(&[("assets/minecraft/sounds/music/game/own-sine.ogg",FIXTURE_OGG),("assets/minecraft/sounds/music/menu/ignore.ogg",b"not ogg")]);
+    dir.write("pack.zip",&zip);
+    let mut results=Vec::new();
+    for path in [dir.path().join("pack"),dir.path().join("pack.zip")]{
+        let pack=load_from_path(&path,RATE).unwrap();
+        let(name,mut music)=pack.local_music(12345).unwrap();
+        assert_eq!(name,"sounds/music/game/own-sine.ogg");
+        // O fio possui a origem, inclusive Arc do ZIP; não depende
+        // do catálogo ou do cache de efeitos depois de iniciado.
+        drop(pack);
+        let mut frames=Vec::new();
+        let deadline=std::time::Instant::now()+std::time::Duration::from_secs(10);
+        loop{
+            if let Some(f)=music.next_frame(){assert_eq!(f[0].to_bits(),f[1].to_bits());frames.push(f);}
+            else{match music.state(){
+                StreamState::Ended=>break,
+                StreamState::Failed(e)=>panic!("{e}"),
+                _=>std::thread::yield_now(),
+            }}
+            assert!(std::time::Instant::now()<deadline);
+        }
+        assert!((7500..=10000).contains(&frames.len()));
+        results.push(frames);
+    }
+    assert_eq!(results[0],results[1]);
+    let pack=load_from_path(&dir.path().join("pack"),RATE).unwrap();
+    let(_,stream)=pack.local_music(0).unwrap();
+    let mut mixer=Mixer::new(RATE);mixer.set_loop(false,vec![0.25;16],1.);
+    mixer.set_local_music(stream,1.);
+    assert!(!mixer.has_loop(false));
+    let mut output=Vec::new();let deadline=std::time::Instant::now()+std::time::Duration::from_secs(10);
+    loop{
+        let mut f=[0.;2];mixer.render_stereo(&mut f);
+        match mixer.local_music_state().unwrap(){
+            StreamState::Ended=>break,
+            StreamState::Playing=>output.push(f),
+            StreamState::Failed(e)=>panic!("{e}"),
+            StreamState::Waiting=>std::thread::yield_now(),
+        }
+        assert!(std::time::Instant::now()<deadline);
+    }
+    assert_eq!(output.len(),results[0].len());
+    for(f,source)in output.iter().zip(&results[0]){
+        for ch in 0..2{
+            let x=source[ch];assert_eq!(f[ch].to_bits(),(x/(1.+x.abs())*1.5).clamp(-1.,1.).to_bits());
+        }
+    }
+    mixer.stop_local_music();assert!(mixer.local_music_state().is_none());
+    println!("MUSIC_LOCAL_PACK_MIXER_OK sources=2 frames={} queue={} block={} prior_loop=0",output.len(),QUEUE_BLOCKS,BLOCK_FRAMES);
+}
+
+/// Sinal próprio, 61,25s: ffmpeg -f lavfi -i
+/// 'aevalsrc=0.35*sin(2*PI*440*t)|0.2*sin(2*PI*660*t):s=8000:d=61.25'
+/// -c:a libvorbis -q:a -1. Não faz parte de pacotes do jogo.
+#[test]
+fn musica_original_nao_trunca_60s_e_preserva_estereo_real(){
+    use jogo_voxel::music_stream::{MusicStream,StreamState};
+    const STEREO:&[u8]=include_bytes!("fixtures/music_own_stereo_61s.ogg");
+    let mut oracle=lewton::inside_ogg::OggStreamReader::new(std::io::Cursor::new(STEREO)).unwrap();
+    assert_eq!(oracle.ident_hdr.audio_sample_rate,8000);
+    assert_eq!(oracle.ident_hdr.audio_channels,2);
+    let mut music=MusicStream::start(||Ok(STEREO.to_vec()),8000).unwrap();
+    let deadline=std::time::Instant::now()+std::time::Duration::from_secs(20);
+    let mut count=0usize;let mut different=0usize;
+    while let Some(packet)=oracle.read_dec_packet_itl().unwrap(){
+        for frame in packet.chunks_exact(2){
+            let actual=loop{
+                if let Some(f)=music.next_frame(){break f;}
+                assert_eq!(music.state(),&StreamState::Waiting);
+                assert!(std::time::Instant::now()<deadline);
+                std::thread::yield_now();
+            };
+            assert_eq!(actual[0].to_bits(),(frame[0]as f32/32768.).to_bits());
+            assert_eq!(actual[1].to_bits(),(frame[1]as f32/32768.).to_bits());
+            count+=1;different+=usize::from(frame[0]!=frame[1]);
+        }
+    }
+    loop{
+        assert!(music.next_frame().is_none());
+        if music.state()==&StreamState::Ended{break;}
+        assert_eq!(music.state(),&StreamState::Waiting);
+        assert!(std::time::Instant::now()<deadline);
+        std::thread::yield_now();
+    }
+    assert!(count>480000);
+    assert!(different>count*9/10);
+    println!("MUSIC_LONG_STEREO_OK frames={count} distinct={different} rate=8000");
+}
+
+#[test]
+fn jukebox_stream_event_indexado_canais_independentes(){
+    use jogo_voxel::{audio::{Mixer,RecordKey,MAX_LOCAL_RECORDS},dimension::Dimension,math::IVec3,music_stream::StreamState};
+    let dir=TempDir::new("record-stream");
+    dir.write("pack/assets/minecraft/sounds/records/own-one.ogg",FIXTURE_OGG);
+    dir.write("pack/assets/minecraft/sounds/records/own-two.ogg",FIXTURE_OGG);
+    dir.write("pack/assets/minecraft/sounds.json",br#"{"music_disc.qa":{"sounds":[{"name":"minecraft:records/own-two","stream":true}]}}"#);
+    let pack=load_from_path(&dir.path().join("pack"),RATE).unwrap();
+    let (name,a)=pack.stream_local_event("minecraft:music_disc.qa",Some("sounds/records/own-one.ogg"),0).unwrap();
+    assert_eq!(name,"sounds/records/own-two.ogg");
+    let (name,b)=pack.stream_local_event("music_disc.other",Some("sounds/records/own-one.ogg"),0).unwrap();
+    assert_eq!(name,"sounds/records/own-one.ogg");
+    assert!(pack.stream_local_event("music_disc.missing",Some("../secret.ogg"),0).is_none());
+    assert!(pack.stream_local_event("other:music",None,0).is_none());
+    let k=RecordKey{dimension:Dimension::Overworld,at:IVec3::new(1,160,1)};
+    let other=RecordKey{dimension:Dimension::Infernal,..k};
+    let mut mixer=Mixer::new(RATE);
+    mixer.set_loop(false,vec![0.1;16],1.); // música de fundo existente
+    assert!(mixer.start_record(k,a,[0.5,0.7]));
+    assert!(mixer.start_record(other,b,[0.3,0.2]));
+    assert!(mixer.has_loop(false));assert!(mixer.record_gain(k,[0.4,0.4]));
+    let deadline=std::time::Instant::now()+std::time::Duration::from_secs(10);
+    let mut played=[false;2];
+    while !played.iter().all(|v|*v){
+        let mut out=[0.;2];mixer.render_stereo(&mut out);
+        for (i,key) in [k,other].into_iter().enumerate(){
+            match mixer.record_state(key).unwrap(){
+                StreamState::Playing=>played[i]=true,
+                StreamState::Failed(e)=>panic!("{e}"),
+                _=>{}
+            }
+        }
+        assert!(std::time::Instant::now()<deadline);std::thread::yield_now();
+    }
+    assert!(mixer.stop_record(k));assert!(!mixer.stop_record(k));
+    assert!(mixer.record_state(other).is_some());assert!(mixer.has_loop(false));
+    let mut keys=vec![other];
+    for i in 0..MAX_LOCAL_RECORDS{
+        let key=RecordKey{at:IVec3::new(i as i32+10,160,1),..k};
+        let (_,stream)=pack.stream_local_event("music_disc.qa",None,0).unwrap();
+        let accepted=mixer.start_record(key,stream,[0.5,0.5]);
+        assert_eq!(accepted,i+1<MAX_LOCAL_RECORDS);
+        if accepted{keys.push(key);}
+    }
+    let(_,replacement)=pack.stream_local_event("music_disc.qa",None,0).unwrap();
+    assert!(mixer.start_record(other,replacement,[0.2,0.2]));
+    mixer.stop_all_records();
+    for key in keys{assert!(mixer.record_state(key).is_none());}
+    assert!(mixer.has_loop(false));
+    println!("MUSIC_RECORD_STREAM_OK json=1 fallback=1 dimensions=2 stopped=1 cap=4 replace=1 ambient_kept=1 missing=2");
+}
+
+#[test]
+fn musica_retomada_fase_exata_e_fim_sem_pcm_inventado(){
+    use jogo_voxel::music_stream::{MusicStream,StreamState};
+    fn drain(mut stream:MusicStream)->Vec<[f32;2]>{
+        let mut frames=Vec::new();let deadline=std::time::Instant::now()+std::time::Duration::from_secs(15);
+        loop{
+            if let Some(f)=stream.next_frame(){frames.push(f);}
+            else{match stream.state(){
+                StreamState::Ended=>break,
+                StreamState::Failed(e)=>panic!("{e}"),
+                _=>std::thread::yield_now(),
+            }}
+            assert!(std::time::Instant::now()<deadline);
+        }
+        frames
+    }
+    const STEREO:&[u8]=include_bytes!("fixtures/music_own_stereo_61s.ogg");
+    let full=drain(MusicStream::start(||Ok(STEREO.to_vec()),8000).unwrap());
+    let tail=drain(MusicStream::start_at(||Ok(STEREO.to_vec()),8000,400003).unwrap());
+    assert_eq!(tail,full[400003..]);assert_eq!(tail.len(),89997);
+    let all=drain(MusicStream::start(||Ok(FIXTURE_OGG.to_vec()),44100).unwrap());
+    let resampled=drain(MusicStream::start_at(||Ok(FIXTURE_OGG.to_vec()),44100,137).unwrap());
+    assert_eq!(resampled,all[137..]);
+    assert!(drain(MusicStream::start_at(||Ok(FIXTURE_OGG.to_vec()),44100,30000).unwrap()).is_empty());
+    assert!(MusicStream::start_at(||Ok(FIXTURE_OGG.to_vec()),44100,u64::MAX).is_err());
+    println!("MUSIC_RESUME_OK long_skip=400003 long_tail=89997 resample_offset=137 beyond_end=0 oversized_rejected=1");
+}
+
+#[test]
+fn jukebox_pause_preserva_pcm_e_nao_congela_ambiente(){
+    use jogo_voxel::{audio::{Mixer,RecordKey},dimension::Dimension,math::IVec3,music_stream::MusicStream};
+    const STEREO:&[u8]=include_bytes!("fixtures/music_own_stereo_61s.ogg");
+    let mut oracle=lewton::inside_ogg::OggStreamReader::new(std::io::Cursor::new(STEREO)).unwrap();
+    let mut expected=Vec::new();
+    while expected.len()<2{
+        let samples=oracle.read_dec_packet_itl().unwrap().unwrap();
+        for f in samples.chunks_exact(2){
+            expected.push([f[0],f[1]].map(|v|{let x=v as f32/32768.;(x/(1.+x.abs())*1.5).clamp(-1.,1.)}));
+        }
+    }
+    let key=RecordKey{dimension:Dimension::Overworld,at:IVec3::new(1,160,1)};
+    let mut mixer=Mixer::new(8000);
+    assert!(mixer.start_record(key,MusicStream::start(||Ok(STEREO.to_vec()),8000).unwrap(),[1.,1.]));
+    let deadline=std::time::Instant::now()+std::time::Duration::from_secs(10);
+    let mut first=[0.;2];
+    while mixer.record_frames(key)==Some(0){
+        mixer.render_stereo(&mut first);assert!(std::time::Instant::now()<deadline);
+        std::thread::yield_now();
+    }
+    assert_eq!(first,expected[0]);assert_eq!(mixer.record_frames(key),Some(1));
+    mixer.pause_records(true);
+    let mut paused=vec![1.;8192];mixer.render_stereo(&mut paused);
+    assert!(paused.iter().all(|&f|f==0.));assert_eq!(mixer.record_frames(key),Some(1));
+    mixer.pause_records(false);
+    let mut second=[0.;2];mixer.render_stereo(&mut second);
+    assert_eq!(second,expected[1]);assert_eq!(mixer.record_frames(key),Some(2));
+    // Ambiente continua seu próprio tempo e ganho durante a pausa.
+    mixer.set_loop(false,vec![0.1;16],1.);
+    mixer.pause_records(true);
+    mixer.render_stereo(&mut paused);
+    assert!(paused.iter().any(|&f|f!=0.));assert_eq!(mixer.record_frames(key),Some(2));
+    assert!(mixer.has_loop(false));mixer.stop_all_records();
+    assert_eq!(mixer.record_frames(key),None);assert!(mixer.has_loop(false));
+    println!("MUSIC_RECORD_PAUSE_OK first=1 paused_frames=4096 resumed=2 pcm_exact=1 ambient_kept=1 stopped=1");
 }

@@ -10,6 +10,7 @@ pub mod anim;
 pub mod audio;
 pub mod advancement;
 pub mod advancement_qa;
+pub mod advancement_view;
 pub mod swim_audio;
 pub mod beacon;
 pub mod biome;
@@ -25,6 +26,7 @@ pub mod sign;
 pub mod cat_spawn;
 pub mod cat_village;
 pub mod cat_qa;
+pub mod wolf;
 #[cfg(feature = "qa-cat-arena")]
 pub mod cat_arena;
 pub mod horse;
@@ -76,12 +78,14 @@ pub mod pumpkin;
 pub mod raycast;
 pub mod redstone;
 pub mod observer;
+pub mod dispenser;
 pub mod save;
 pub mod shaders;
 pub mod shell;
 pub mod sky;
 pub mod shearing;
 pub mod soundpack;
+pub mod music_stream;
 pub mod storage;
 pub mod structures;
 pub mod streaming;
@@ -100,6 +104,10 @@ pub mod updater;
 pub mod texture;
 pub mod texpack;
 pub mod vanilla_data;
+pub mod jukebox;
+#[cfg(feature="experimental-jukebox")]
+pub mod jukebox_text;
+pub mod jukebox_archive;
 pub mod viewmodel;
 pub mod vanilla_loot;
 pub mod vanilla_model;
@@ -108,6 +116,7 @@ pub mod village;
 pub mod merchant;
 pub mod village_restock;
 pub mod village_claims;
+pub mod village_nav;
 pub mod weather;
 pub mod wither;
 pub mod world;
@@ -116,6 +125,7 @@ pub mod world;
 pub mod render;
 
 pub mod milk;
+pub mod mooshroom;
 
 pub mod eggs;
 pub mod bow;
@@ -132,3 +142,14 @@ pub mod spring_pilot;
 
 pub mod dye_palette;
 pub mod bee;
+
+pub mod hive_bundle;
+
+// Física QA de bloco de mel.
+pub mod honey;
+// Provas de corrente seca por eixos, sem estado artificial.
+pub mod chain;
+pub mod oak_strip;
+pub mod hanging_sign;
+pub mod armor_stand;
+pub mod flower_pot;

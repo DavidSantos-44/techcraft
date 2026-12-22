@@ -364,6 +364,7 @@ fn mob_stems(voice: MobVoice) -> &'static [&'static str] {
         MobVoice::GlowSquid=>&["mob/glow_squid/ambient"],
         MobVoice::Sheep => &["mob/sheep/say"],
         MobVoice::Rabbit => &["mob/rabbit/idle"],
+        MobVoice::Wolf => &["mob/wolf/bark","mob/wolf/pant"],
         MobVoice::Zombie => &["mob/zombie/say"],
         MobVoice::Spider => &["mob/spider/say"],
         MobVoice::Enderman => &["mob/endermen/idle"],
@@ -478,6 +479,7 @@ fn mob_events(voice: MobVoice) -> &'static [&'static str] {
         MobVoice::GlowSquid=>&["entity.glow_squid.ambient"],
         MobVoice::Sheep => &["entity.sheep.ambient"],
         MobVoice::Rabbit => &["entity.rabbit.ambient"],
+        MobVoice::Wolf => &["entity.wolf.ambient"],
         MobVoice::Zombie => &["entity.zombie.ambient"],
         MobVoice::Spider => &["entity.spider.ambient"],
         MobVoice::Enderman => &["entity.enderman.ambient"],
@@ -1051,7 +1053,7 @@ pub struct SoundPack {
     /// Caminho lógico `sounds/…ogg` → onde ler.
     files: HashMap<String, FileRef>,
     /// Bytes + entradas do zip, quando a fonte é zip.
-    zip: Option<(Vec<u8>, Vec<ZipEntry>)>,
+    zip: Option<(Arc<Vec<u8>>, Vec<ZipEntry>)>,
     /// `sounds.json` do pacote, quando presente.
     sounds_json: SoundsJson,
     /// Cache de decodificação: `None` = arquivo quebrado (fallback
@@ -1788,7 +1790,7 @@ pub fn load_from_path(path: &Path, sample_rate: u32) -> Result<SoundPack, String
     let mut builder = IndexBuilder::new();
     let mut warnings: Vec<String> = Vec::new();
     let mut diagnostics: Vec<String> = Vec::new();
-    let mut zip: Option<(Vec<u8>, Vec<ZipEntry>)> = None;
+    let mut zip: Option<(Arc<Vec<u8>>, Vec<ZipEntry>)> = None;
     let mut source = path.display().to_string();
     if path.is_dir() {
         if let Some(assets_root) = install_assets_root(path) {
@@ -1834,7 +1836,7 @@ pub fn load_from_path(path: &Path, sample_rate: u32) -> Result<SoundPack, String
         if let Some(description) = description {
             source = format!("{} ({description})", path.display());
         }
-        zip = Some((bytes, entries));
+        zip = Some((Arc::new(bytes), entries));
     }
     let (files, sounds_json_bytes) = builder.finish();
     let sounds_json = match sounds_json_bytes {
@@ -2098,6 +2100,54 @@ impl SoundPack {
     pub fn chosen_file(&self, sound: Sound, seed: u64) -> Option<String> {
         self.pick(vanilla_events(sound), candidate_stems(sound), seed)
             .map(|pick| pick.logical)
+    }
+
+    /// Uma faixa de música já indexada. Abre e decodifica fora do
+    /// mixer; não usa o cache mono de efeitos curtos. A seleção é
+    /// experimental (não é o calendário/bioma do Minecraft).
+    pub fn local_music(&self, seed:u64)->Option<(String, crate::music_stream::MusicStream)>{
+        let mut picks=self.picks_all(&["music.game"],&[],seed);
+        if picks.is_empty(){
+            let mut names:Vec<_>=self.files.keys().filter(|p|p.starts_with("sounds/music/game/")&&p.ends_with(".ogg")).cloned().collect();
+            names.sort();
+            if !names.is_empty(){let i=(seed%names.len()as u64)as usize;names.rotate_left(i);}
+            picks=names.into_iter().map(|logical|Pick{logical,volume:1.,pitch:1.}).collect();
+        }
+        self.open_local_stream(picks.into_iter().next()?.logical,0)
+    }
+    /// Evento proveniente do catálogo local (ex.: disco da jukebox).
+    /// O fallback é apenas uma chave já indexada no pacote; nunca
+    /// caminho arbitrário no disco. Sem evento/arquivo retorna None.
+    pub fn stream_local_event(&self,event:&str,fallback_indexed:Option<&str>,seed:u64)
+        ->Option<(String,crate::music_stream::MusicStream)>{
+        self.stream_local_event_from(event,fallback_indexed,seed,0)
+    }
+    pub fn stream_local_event_from(&self,event:&str,fallback_indexed:Option<&str>,seed:u64,start_frame:u64)
+        ->Option<(String,crate::music_stream::MusicStream)>{
+        let event=event.strip_prefix("minecraft:").unwrap_or(event);
+        if event.is_empty()||event.len()>128||!event.bytes().all(|b|b.is_ascii_lowercase()||b.is_ascii_digit()||matches!(b,b'_'|b'-'|b'.'|b'/')){return None;}
+        let logical=self.picks_all(&[event],&[],seed).into_iter().next().map(|p|p.logical)
+            .or_else(||fallback_indexed.filter(|name|self.files.contains_key(*name)).map(str::to_owned))?;
+        self.open_local_stream(logical,start_frame)
+    }
+    fn open_local_stream(&self,logical:String,start_frame:u64)->Option<(String,crate::music_stream::MusicStream)>{
+        let source=self.files.get(&logical)?.clone();
+        let rate=self.sample_rate;
+        let stream=match source{
+            FileRef::Disk(path)=>crate::music_stream::MusicStream::start_at(move||{
+                use std::io::Read;
+                let mut f=std::fs::File::open(&path).map_err(|e|e.to_string())?;
+                let mut bytes=Vec::new();
+                f.by_ref().take(crate::music_stream::MAX_ENCODED_BYTES as u64+1).read_to_end(&mut bytes).map_err(|e|e.to_string())?;
+                Ok(bytes)
+            },rate,start_frame),
+            FileRef::Zip(index)=>{
+                let (bytes,entries)=self.zip.as_ref()?;
+                let bytes=Arc::clone(bytes);let entry=entries.get(index)?.clone();
+                crate::music_stream::MusicStream::start_at(move||extract_zip_entry(&bytes,&entry),rate,start_frame)
+            }
+        }.ok()?;
+        Some((logical,stream))
     }
 
     /// Lê os bytes crus de um arquivo lógico indexado.

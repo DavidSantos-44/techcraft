@@ -287,6 +287,19 @@ try {
     $env:TECHCRAFT_QA_PHANTOM_NATURAL = '1'
     $env:TECHCRAFT_QA_END_NATIVO_ROOT = $qa
     $env:TECHCRAFT_QA_CAT_ROOT = if ($cat) { $qa } else { $null }
+    # Só T recebe a raiz assinada de avanços; M/N/S já removem QA_*.
+    $advanceRootMarker=Join-Path $qa 'qa-avancos-root.txt'
+    $advanceWorldMarker=Join-Path $worlds 'qa-avancos/qa-avancos-world.txt'
+    $advanceWorld=Join-Path $worlds 'qa-avancos'
+    if (Test-Path -LiteralPath $advanceWorld) {
+        foreach($marker in @($advanceRootMarker,$advanceWorldMarker,(Join-Path $advanceWorld 'mundo.dvxl'),(Join-Path $advanceWorld 'meta.cfg'))){
+            $file=Get-Item -LiteralPath $marker -Force
+            if($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Cena de avanços fora da raiz QA.'}
+        }
+        if((Get-Content -LiteralPath $advanceRootMarker -Raw).Trim() -cne 'TECHCRAFT QA AVANCOS ROOT 1' -or
+            (Get-Content -LiteralPath $advanceWorldMarker -Raw).Trim() -cne 'TECHCRAFT QA AVANCOS WORLD 1'){throw 'Marcadores de avanços não conferem.'}
+        $env:TECHCRAFT_QA_AVANCOS=$qa
+    }else{$env:TECHCRAFT_QA_AVANCOS=$null}
     $env:TECHCRAFT_UPDATE_URL = 'off'
     $env:TECHCRAFT_QA_ICONES = '1'
     $game = Start-Process -FilePath $exe -WorkingDirectory $qa -Wait -PassThru

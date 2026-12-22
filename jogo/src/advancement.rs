@@ -97,13 +97,15 @@ enum Criterion{
     Consume(Option<crate::vanilla_data::recipe_discovery::Predicate>),
     Slept,
     Crafted(String),
+    Enchanted(Option<crate::vanilla_data::recipe_discovery::Predicate>,CountRange),
+    Fishing(crate::vanilla_data::recipe_discovery::Predicate),
     Unsupported,
 }
 #[derive(Clone,Debug)]
-pub enum Event<'a>{ Tick, InventoryChanged{changed:Option<&'a ItemStack>,inventory:&'a InventorySnapshot}, ChangedDimension{from:Dimension,to:Dimension}, RecipeUnlocked(&'a str), Consumed(&'a ItemStack), Slept, RecipeCrafted(&'a str) }
-impl Event<'_>{fn index(&self)->usize{match self{Self::Tick=>0,Self::InventoryChanged{..}=>1,Self::ChangedDimension{..}=>2,Self::RecipeUnlocked(_)=>3,Self::Consumed(_)=>4,Self::Slept=>5,Self::RecipeCrafted(_)=>6}}}
+pub enum Event<'a>{ Tick, InventoryChanged{changed:Option<&'a ItemStack>,inventory:&'a InventorySnapshot}, ChangedDimension{from:Dimension,to:Dimension}, RecipeUnlocked(&'a str), Consumed(&'a ItemStack), Slept, RecipeCrafted(&'a str), Enchanted{item:&'a ItemStack,levels:u32}, FishingCaught(&'a ItemStack) }
+impl Event<'_>{fn index(&self)->usize{match self{Self::Tick=>0,Self::InventoryChanged{..}=>1,Self::ChangedDimension{..}=>2,Self::RecipeUnlocked(_)=>3,Self::Consumed(_)=>4,Self::Slept=>5,Self::RecipeCrafted(_)=>6,Self::Enchanted{..}=>7,Self::FishingCaught(_)=>8}}}
 impl Criterion{
-    fn index(&self)->Option<usize>{match self{Self::Tick=>Some(0),Self::Inventory(_)=>Some(1),Self::Dimension(..)=>Some(2),Self::Recipe(_)=>Some(3),Self::Consume(_)=>Some(4),Self::Slept=>Some(5),Self::Crafted(_)=>Some(6),Self::Unsupported=>None}}
+    fn index(&self)->Option<usize>{match self{Self::Tick=>Some(0),Self::Inventory(_)=>Some(1),Self::Dimension(..)=>Some(2),Self::Recipe(_)=>Some(3),Self::Consume(_)=>Some(4),Self::Slept=>Some(5),Self::Crafted(_)=>Some(6),Self::Enchanted(..)=>Some(7),Self::Fishing(_)=>Some(8),Self::Unsupported=>None}}
     fn matches(&self,event:&Event<'_>)->bool{match (self,event){
         (Self::Tick,Event::Tick)=>true,
         (Self::Inventory(p),Event::InventoryChanged{changed,inventory})=>p.matches(*changed,inventory),
@@ -112,6 +114,10 @@ impl Criterion{
         (Self::Consume(p),Event::Consumed(s))=>s.count>0&&p.as_ref().is_none_or(|p|p.matches_stack(s)),
         (Self::Slept,Event::Slept)=>true,
         (Self::Crafted(id),Event::RecipeCrafted(r))=>id.as_str()==*r,
+        (Self::Enchanted(p,levels),Event::Enchanted{item,levels:spent})=>
+            (1..=3).contains(spent)&&item.count==1&&!item.enchants.is_empty()
+            &&levels.matches(*spent as usize)&&p.as_ref().is_none_or(|p|p.matches_stack(item)),
+        (Self::Fishing(p),Event::FishingCaught(s))=>s.count>0&&p.matches_stack(s),
         _=>false
     }}
 }
@@ -138,6 +144,16 @@ fn criterion(j:&Json,tags:&TagBake,resolve:&impl Fn(&str)->Option<ItemId>)->Opti
         // Ingredientes/componentes exigem a pilha transacional de cada
         // célula; neste recorte só a chave local única está comprovada.
         "minecraft:recipe_crafted" if fields(c,&["recipe_id"])=>Some(Criterion::Crafted(key(c.get("recipe_id")?.as_str()?)?)),
+        // O servidor Java 1.21.1 emite a pilha já encantada (livro
+        // convertido) e o custo do botão 1/2/3, não o nível exibido.
+        "minecraft:enchanted_item" if fields(c,&["item","levels"])=>{
+            let item=match c.get("item"){Some(v)=>Some(crate::vanilla_data::recipe_discovery::predicate(v,tags,resolve)?),None=>None};
+            Some(Criterion::Enchanted(item,CountRange::parse(c.get("levels"))?))
+        }
+        // Os quatro critérios de pesca 1.21.1 usam só a pilha de loot.
+        // Entidade fisgada/vara requer evento distinto ainda não integrado.
+        "minecraft:fishing_rod_hooked" if fields(c,&["item"])=>Some(Criterion::Fishing(
+            crate::vanilla_data::recipe_discovery::predicate(c.get("item")?,tags,resolve)?)),
         _=>None
     }
 }
@@ -150,6 +166,10 @@ pub struct Advancement{
     pub parent:Option<String>,
     pub title_key:Option<String>,
     pub description_key:Option<String>,
+    pub has_display:bool,
+    pub hidden:bool,
+    /// Chave válida do recurso original, nunca bytes incorporados.
+    pub background:Option<String>,
     pub toast:bool,
     pub frame:Frame,
     pub icon:Option<ItemId>,
@@ -183,6 +203,19 @@ impl Advancement{
         let parent=match j.get("parent"){Some(p)=>Some(key(p.as_str()?)?),None=>None};
         if parent.as_ref()==Some(&id){return None;}
         let display=j.get("display");
+        if display.is_some_and(|d|d.as_obj().is_none()){return None;}
+        let has_display=display.is_some();
+        let hidden=match display.and_then(|d|d.get("hidden")){
+            Some(v)=>v.as_bool()?,None=>false,
+        };
+        let background=display.and_then(|d|d.get("background")).and_then(Json::as_str)
+            .and_then(|raw|{
+                let path=raw.strip_prefix("minecraft:").unwrap_or(raw);
+                (path.len()<=200&&path.starts_with("textures/")&&path.ends_with(".png")
+                    &&path.split('/').all(|p|!p.is_empty()&&p!="."&&p!=".."
+                        &&p.bytes().all(|c|c.is_ascii_lowercase()||c.is_ascii_digit()||matches!(c,b'_'|b'-'|b'.'))))
+                    .then(||format!("minecraft:{path}"))
+            });
         let text=|k:&str|display.and_then(|d|d.get(k)).and_then(|v|v.get("translate")).and_then(Json::as_str).filter(|s|name(s)).map(str::to_owned);
         let toast=display.is_some_and(|d|d.get("show_toast").and_then(Json::as_bool).unwrap_or(true));
         let frame=match display.and_then(|d|d.get("frame")).and_then(Json::as_str){
@@ -195,7 +228,7 @@ impl Advancement{
         let exp=j.get("rewards").and_then(|r|r.get("experience"));
         let experience=exp.and_then(Json::as_f64).filter(|n|n.fract()==0.&&(0. ..=u32::MAX as f64).contains(n)).map(|n|n as u32);
         let unsupported_rewards=j.get("rewards").is_some_and(|r|!fields(r,&["experience"]))||(exp.is_some()&&experience.is_none());
-        Some(Self{id,parent,title_key:text("title"),description_key:text("description"),toast,frame,icon,experience,unsupported_rewards,criteria,requirements})
+        Some(Self{id,parent,title_key:text("title"),description_key:text("description"),has_display,hidden,background,toast,frame,icon,experience,unsupported_rewards,criteria,requirements})
     }
     fn done(&self,keys:Option<&BTreeSet<String>>)->bool{
         keys.is_some_and(|keys|self.requirements.iter().all(|row|row.iter().any(|&i|keys.contains(&self.criteria[i].0))))
@@ -205,7 +238,7 @@ impl Advancement{
 #[derive(Debug,Default)]
 pub struct Catalog{
     pub entries:Vec<Advancement>,
-    indices:[Vec<(usize,usize)>;7],
+    indices:[Vec<(usize,usize)>;9],
 }
 impl Catalog{
     pub fn new(mut entries:Vec<Advancement>)->Option<Self>{
@@ -219,7 +252,7 @@ impl Catalog{
             let mut seen=BTreeSet::new();let mut next=a.parent.as_ref();
             while let Some(p)=next{if !seen.insert(p)||p==&a.id{return None;}next=index.get(p).and_then(|a|a.parent.as_ref());}
         }
-        let mut indices:[Vec<(usize,usize)>;7]=Default::default();
+        let mut indices:[Vec<(usize,usize)>;9]=Default::default();
         for (i,a) in entries.iter().enumerate(){for (j,(_,c)) in a.criteria.iter().enumerate(){if let Some(kind)=c.index(){indices[kind].push((i,j));}}}
         Some(Self{entries,indices})
     }
@@ -263,6 +296,13 @@ impl Progress{
         completed
     }
     pub fn completed(&self,a:&Advancement)->bool{a.done(self.obtained.get(&a.id))}
+    /// Requisitos OR dentro da linha, AND entre linhas: a barra não
+    /// conta critérios alternativos duas vezes.
+    pub fn requirement_progress(&self,a:&Advancement)->(usize,usize){
+        let done=self.obtained.get(&a.id).map_or(0,|keys|
+            a.requirements.iter().filter(|row|row.iter().any(|&i|keys.contains(&a.criteria[i].0))).count());
+        (done,a.requirements.len())
+    }
     // Archive de chaves independente do índice/ordem do catálogo. Ainda não
     // anexado ao DVXL: nenhuma versão global foi alterada.
     pub fn encode(&self)->Option<Vec<u8>>{
@@ -466,4 +506,51 @@ fn advancement_qa_envelope_preserva_save_real_e_recusa_leitor_comum(){
     println!("ADVANCEMENT_ENVELOPE_TYPE_GUARD_OK unknown=1 nested=1");
     assert!(wrap_qa_save(crate::save::world_to_bytes(&w),&progress).is_err());
     println!("ADVANCEMENT_QA_SAVE_OK version=69 inner_exact=1 reopens=2 ordinary_refusal=1 corrupt=4 no_player=1");
+}
+
+#[cfg(test)]
+#[test]
+fn enchanted_item_rules_post_transaction_no_level_requirement_confusion(){
+    use crate::{item::{ItemRegistry,ITEM_BOOK,ITEM_ENCHANTED_BOOK},enchant::Enchantment};
+    let items=ItemRegistry::new();let tags=TagBake::default();
+    let resolve=|id:&str|match id{"minecraft:book"=>Some(ITEM_BOOK),"minecraft:enchanted_book"=>Some(ITEM_ENCHANTED_BOOK),_=>None};
+    let mut rules=Vec::new();
+    for (name,conditions) in [("any","{}"),("exact",r#"{"levels":3,"item":{"items":"minecraft:enchanted_book"}}"#),
+        ("range",r#"{"levels":{"min":2,"max":3}}"#),("required",r#"{"levels":6}"#),("before",r#"{"item":{"items":"minecraft:book"}}"#),
+        ("unsupported",r#"{"item":{"components":{"minecraft:custom_name":"não"}}}"#),("bad",r#"{"levels":{"min":4,"max":3}}"#)]{
+        let data=format!(r#"{{"criteria":{{"done":{{"trigger":"minecraft:enchanted_item","conditions":{conditions}}}}},"rewards":{{"experience":1}}}}"#);
+        rules.push(Advancement::from_local(&format!("story/{name}"),data.as_bytes(),&tags,resolve).unwrap());
+    }
+    assert_eq!(rules.iter().map(|a|a.supported_criteria()).sum::<usize>(),5);
+    let catalog=Catalog::new(rules).unwrap();let mut progress=Progress::default();let mut xp=crate::experience::Experience::new();
+    let book=ItemStack::new(&items,ITEM_BOOK,1);
+    assert!(progress.observe_xp(&catalog,Event::Enchanted{item:&book,levels:3},&mut xp).is_empty());
+    let mut result=ItemStack::new(&items,ITEM_ENCHANTED_BOOK,1);result.enchants.set(Enchantment::Sharpness,1);
+    for level in [0,6,u32::MAX]{assert!(progress.observe_xp(&catalog,Event::Enchanted{item:&result,levels:level},&mut xp).is_empty());}
+    let ids=progress.observe_xp(&catalog,Event::Enchanted{item:&result,levels:3},&mut xp).into_iter().map(|a|a.id.as_str()).collect::<Vec<_>>();
+    assert_eq!(ids,["minecraft:story/any","minecraft:story/exact","minecraft:story/range"]);assert_eq!(xp.total,3);
+    assert!(progress.observe_xp(&catalog,Event::Enchanted{item:&result,levels:3},&mut xp).is_empty());
+    assert_eq!(xp.total,3);assert_eq!(Progress::decode(&progress.encode().unwrap()),Some(progress));
+    println!("ADVANCEMENT_ENCHANT_RULE_OK post_item=1 cost=3 rejected=4 unsupported=2 xp=3 repeat=0");
+}
+
+#[cfg(test)]
+#[test]
+fn fishing_item_or_rows_no_other_cause(){
+    use crate::item::{ItemRegistry,ITEM_COD,ITEM_SALMON,ITEM_PUFFERFISH,ITEM_TROPICAL_FISH,ITEM_LEATHER,ITEM_ENCHANTED_BOOK};
+    let items=ItemRegistry::new();let tags=TagBake::default();
+    let resolve=|s:&str|match s{"minecraft:cod"=>Some(ITEM_COD),"minecraft:salmon"=>Some(ITEM_SALMON),"minecraft:pufferfish"=>Some(ITEM_PUFFERFISH),"minecraft:tropical_fish"=>Some(ITEM_TROPICAL_FISH),_=>None};
+    // Fixture própria, uma linha OR com 4 espécies e critérios recusados.
+    let rule=br#"{"criteria":{"a":{"trigger":"minecraft:fishing_rod_hooked","conditions":{"item":{"items":"minecraft:cod"}}},"b":{"trigger":"minecraft:fishing_rod_hooked","conditions":{"item":{"items":"minecraft:salmon"}}},"c":{"trigger":"minecraft:fishing_rod_hooked","conditions":{"item":{"items":"minecraft:pufferfish"}}},"d":{"trigger":"minecraft:fishing_rod_hooked","conditions":{"item":{"items":"minecraft:tropical_fish"}}}},"requirements":[["a","b","c","d"]],"rewards":{"experience":2}}"#;
+    let good=Advancement::from_local("husbandry/qa_fish",rule,&tags,resolve).unwrap();
+    let bad=Advancement::from_local("husbandry/qa_other",br#"{"criteria":{"a":{"trigger":"minecraft:fishing_rod_hooked","conditions":{"entity":[],"item":{"items":"minecraft:cod"}}}}}"#,&tags,resolve).unwrap();
+    assert_eq!((good.supported_criteria(),bad.supported_criteria()),(4,0));let catalog=Catalog::new(vec![good,bad]).unwrap();
+    for id in [ITEM_COD,ITEM_SALMON,ITEM_PUFFERFISH,ITEM_TROPICAL_FISH]{
+        let mut p=Progress::default();let mut xp=crate::experience::Experience::new();let fish=ItemStack::new(&items,id,1);
+        for wrong in [ITEM_LEATHER,ITEM_ENCHANTED_BOOK]{let wrong=ItemStack::new(&items,wrong,1);assert!(p.observe_xp(&catalog,Event::FishingCaught(&wrong),&mut xp).is_empty());}
+        assert!(p.observe_xp(&catalog,Event::Consumed(&fish),&mut xp).is_empty());
+        assert_eq!(p.observe_xp(&catalog,Event::FishingCaught(&fish),&mut xp).len(),1);
+        assert!(p.observe_xp(&catalog,Event::FishingCaught(&fish),&mut xp).is_empty());assert_eq!(xp.total,2);
+    }
+    println!("ADVANCEMENT_FISH_RULE_OK fish=4 alternatives=1 other_items=2 consume_refused=1 entity_unsupported=1 repeat=0");
 }

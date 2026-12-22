@@ -910,6 +910,8 @@ impl App {
             DimensionState::new(seed, Dimension::Infernal),
             DimensionState::new(seed, Dimension::Final),
         ];
+        #[cfg(feature="experimental-jukebox")]
+        self.bind_jukebox_catalogs();
         self.portal_travel = PortalTravel::default();
         self.streamer = ChunkStreamer::new(StreamConfig {
             radius: self.config.radius,
@@ -937,6 +939,7 @@ impl App {
         self.drops.clear();
         self.falling=crate::falling_blocks::FallingRuntime::default();
         self.orbs.clear();
+        self.detach_pig();
         self.mobs.clear();
         self.farm_clock = 0;
         self.farm_acc = 0.0;
@@ -999,7 +1002,7 @@ impl App {
         );
     }
 
-    fn save_and_title(&mut self) {
+    pub(super) fn save_and_title(&mut self) {
         if self.screen == ShellScreen::Death {
             // Salva já renascido no spawn, não morto no lugar da morte.
             self.apply_respawn_position();

@@ -1,0 +1,60 @@
+name: "TechCraft: árvore de avanços, tela local e entrada real QA"
+on:
+  push:
+    branches: [dot/qa-avancos-cena]
+permissions:
+  contents: read
+env:
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  TECHCRAFT_UPDATE_URL: 'off'
+jobs:
+  view:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Regra de visibilidade e layout sem rearranjar
+        run: |
+          $out=cargo test --locked --lib advancement_view::tests -- --nocapture 2>&1 | ForEach-Object { "$_" }
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          foreach($marker in @('ADVANCEMENT_VISIBILITY_OK depth=2 hidden=1 descendant=1 orphan=1 transparent=1 tabs=1','ADVANCEMENT_PROGRESS_UI_OK groups=2 alternative=1 complete=1 background=1 traversal_refused=1','ADVANCEMENT_TIDY_TREE_OK forests=128 nodes_per=64 no_overlap=1 midpoint=1 hidden_stable=1')){
+            if($status -ne 0 -or -not ($out -cmatch ([regex]::Escape($marker)))){throw $marker}
+          }
+          $out=cargo test --locked --lib advancement_screen_tabs_drag_clamps_and_releases -- --nocapture 2>&1 | ForEach-Object { "$_" }
+          if($LASTEXITCODE -ne 0 -or -not ($out -cmatch 'ADVANCEMENT_SCREEN_INPUT_OK tabs=2 drag=1 clamp=1 release=1 separate_offsets=1')){throw 'Arraste'}
+      - name: Arte do JAR local de prova e nenhuma textura incorporada
+        run: |
+          $out=cargo test --locked --test pacote_texturas advancement_screen_local_art_dimensions_and_labels -- --nocapture 2>&1 | ForEach-Object { "$_" }
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'ADVANCEMENT_SCREEN_ART_OK window=252x140 hole=1 frames=6 tabs=2 background=1 labels=2')){throw 'Arte'}
+      - name: App abre L apenas no mundo QA, pausa e recaptura
+        run: |
+          $out=cargo test --locked --features render,audio --lib advancement_screen_app_signed_only_pause_and_keys -- --nocapture 2>&1 | ForEach-Object { "$_" }
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'ADVANCEMENT_SCREEN_APP_OK signed=1 ordinary_refused=1 pause=1 q_refused=1 repeat=1 close=1 saved=1')){throw 'App'}
+      - name: Eventos anteriores, codec, local e compilação
+        run: |
+          cargo test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --lib --test pacote_texturas
+          if($LASTEXITCODE -ne 0){throw 'Regressão'}
+          cargo check --locked --all-targets --features render,audio
+          if($LASTEXITCODE -ne 0){throw 'Compilação'}
+      - name: Cena descartável com coleta, refeição, L e reabertura
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP 'qa-avancos-cena'
+          $out=cargo run --locked --example dot_qa_avancos -- $root
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'ADVANCEMENT_SCREEN_SCENE_OK drops=3 units=9 table=1 bread=2 hunger=12 progress=0')){throw 'Cena'}
+          $env:TECHCRAFT_TEST_GENERAL18_ROOT=$root
+          $out=cargo test --locked --features render,audio --lib advancement_prepared_scene_pickup_food_l_reopen -- --ignored --nocapture --test-threads=1
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'GENERAL18_ADVANCEMENT_SCENE_OK pickup=1 food=1 tabs=2 key_l=1 reopen=1 source_before_save=1')){throw 'App da cena'}

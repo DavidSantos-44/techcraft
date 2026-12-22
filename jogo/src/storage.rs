@@ -293,6 +293,13 @@ pub fn world_chest_view(world:&crate::world::World, pos:IVec3)->Option<ChestView
     })
 }
 
+/// Transferência automática não requer abrir a tampa.
+pub(crate) fn automation_chest_view(world:&crate::world::World,pos:IVec3)->Option<ChestView>{
+    let Opened{view,own}=resolve_pair(pos,&|p|chest_pose(world.get_block(p)))?;
+    if chest_mate_offset(own).is_some_and(|d|!world.is_resident(pos+d)){return None;}
+    Some(view)
+}
+
 /// Redstone lê o recipiente, não tenta abrir sua tampa. Uma metade sem
 /// vizinho residente não pode ser medida como se fosse um baú simples.
 pub fn chest_analog_signal(world: &crate::world::World, pos: IVec3,

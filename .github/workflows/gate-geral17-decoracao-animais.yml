@@ -1,0 +1,149 @@
+name: "TechCraft: Geral17 decoração e animais, 24 rodapés"
+on:
+  push:
+    branches: ['dot/geral17-decoracao-animais']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  integrated:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: App, formato, alimentos, arte e regressão Geral17
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs --lib --test dot_integracao_estado_puffer_moldura --test dot_lobo --test audio --test dados_vanilla --test dot_mooshroom --test dot_coelho_dente_leao --test dot_pele_coelho --test dot_porco_montaria --test dot_curral_codec --test dot_coracoes --test dot_tesoura --test dot_drops_save --test dot_postura_save --test dot_bacalhau --test dot_integracao_rio_tesoura --test dot_paleta_cores --test modelos_mobs --test telas_chefes --test pacote_texturas --test loot_tags_receitas --test dot_pesca_itens --test survival --test final --test modelos_bloco --test arvores_vanilla --test cinetica --test tech --test dot_pistao_cadeia --test dot_redstone_solidos --test digital --test dot_caixa_shulker --test dot_shulker_perfil --test dot_altura_superficie -- --nocapture)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          foreach($marker in @(
+            'DECO_ANIMAL_ALL_SAVE_OK envelopes=24 previous=13 deco=8 animal=3 exact_inner=2 exact_reencode=1 legacy_restored=1 corrupt=1 ids=1 v76=1',
+            'DECO_ALL_MIXED_SAVE_OK envelopes=21 previous=13 new=8 exact_reencode=1 v75=1',
+            'HANGING_QA_CORE_OK recipe6=1 wrong_log=0 ceiling=2 wall=1 ground=0 wet=0 ordinary=0 text_width=60 sides=2 wax=1 version=72 reopened=1 downgrade_refused=1',
+            'HANGING_QA_APP_OK placed=1 text=1 reopened=1 recovered=1',
+            'HANGING_QA_ART_OK item=1 sheet=1 append=1',
+            'HANGING_CODEC_OK dry=36 forbidden_waterlogged=36 invalid_rejected=2',
+            'ARMOR_STAND_TX_QA_OK equip=1 swap=1 retrieve=1 hand_refused=1 creative=1 preserved=1',
+            'ARMOR_STAND_CORE_QA_OK recipe=1 wrong_slab=0 overlap=0 fall=3 helmet=1 version=74 reopened=1 exact_reencode=1',
+            'ARMOR_STAND_ART_QA_OK item=1 sheet=1 append=1',
+            'ARMOR_STAND_APP_QA_OK placed=1 equip=2 retrieved=1 reopened=1 held_click=0 stand_drop=1 gear_drop=1',
+            'FLOWER_POT_CORE_QA_OK clay_drop4=1 silk=1 clay_craft=1 brick_smelt=1 recipe=1 wrong_brick=0 plants=8 recover=8 wet=0 ordinary=0 version=75 reopened=1 downgrade_refused=1',
+            'FLOWER_POT_APP_QA_OK placed=1 planted=2 removed=1 reopened=1 pot_drop=1 plant_drop=1',
+            'FLOWER_POT_LOCAL_MODEL_QA_OK states=9 empty_quads=6 filled_quads=8 clay=1 atlas_append=1',
+            'FLOWER_POT_ART_QA_OK icons=3',
+            'DECO_MIXED_SAVE_OK envelopes=18 previous=13 new=5 exact_reencode=1 v68=1',
+            'HANGING_PREREQS_SAVE_OK styles=1 hive=1 honey=1 chain=1 oak=1 version=68 exact_reencode=1',
+            'SIGN_STYLE_APP_OK consumed=5 repeated=0 creative=1 faces=2 light_unchanged=1 outline=9 cache=1 wax_blocks=2 reopen=1 reset=1',
+            'HONEY_LOCAL_MODEL_OK layers=2 quads=12 tiles=3 alpha=1 atlas_append=1',
+            'OAK_CORE_OK axes=6 recipe=1 generation_new_ids=0 old_log_unchanged=1',
+            'OAK_APP_OK placed=3 stripped=3 wear=3 repeated=0 recovered=1 reopened=1',
+            'OAK_LOCAL_MODEL_OK states=5 quads_each=6 distinct_end_side=1 old_log_unmapped=1 atlas_append=1',
+            'OAK_SAVE_OK version=68 carriers=6 tech_only=1 dims=2 nested_v60=1 downgrade_refused=1 ordinary_unchanged=1',
+            'OAK_EXTERNAL_OK shulker=1 hopper_tail=1 unknown_refused=2',
+            'CHAIN_CORE_OK recipe=1 reverse=0 axes=3 faces=6 shape_3_16=1 support_free=1 version=65 reopen=1 downgrade_refused=1 ordinary_unchanged=1',
+            'CHAIN_RAY_OK miss=1 hit=1 face=1 exact_depth=1',
+            'CHAIN_APP_OK placed=6 recovered=1 support_free=1 water_refusal=1 reopen=1',
+            'CHAIN_LOCAL_MODEL_OK axes=3 quads_each=6 tiles=2 alpha=1 atlas_append=1',
+            'CHAIN_SAVE_OK version=65 carriers=6 tech_only=1 dims=2 nested_v60=1 downgrade_refused=1 ordinary_unchanged=1',
+            'CHAIN_EXTERNAL_OK shulker=1 hopper_tail=1 unknown_refused=2',
+            'HIVE_BUNDLE_APP_OK silk=1 collected=2 creative_frame=1 placed=1 bees=2 honey=4 no_anger=1 duplicate=0 dup_guard=1',
+            'GENERAL_THIRTEEN_FOOTERS_OK painting=63 restock=62 observer=59 inner_bytes=1 reopens=2 removal=1',
+            'GENERAL_ANIMALS_FIFTEEN_FOOTERS_OK pig=73 mooshroom=66 prior_footers=13 animals=5 reopens=2 inner_bytes=1 corrupt=1 legacy_restored=1',
+            'GENERAL_ANIMALS_SIXTEEN_FOOTERS_OK wolves=76 pig=73 mooshroom=66 prior_footers=13 animals=7 reopens=2 inner_bytes=1 legacy_restored=1',
+            'WOLF_APP_OK angry_rejected=1 failed=1 tamed=1 health=40 sit=1 follow=1 owner_damage_no_aggro=1 reopened=1',
+            'WOLF_LOCAL_ART_OK sheets=3',
+            'WOLF_SAVE_OK rows=2 row_bytes=41 v76=1 colored_v58=1 legacy_bytes=1 invalid=3',
+            'MOOSHROOM_APP_OK variants=2 stews=2 milks=2 shears_uses=2 mushrooms_red=5 mushrooms_brown=5 cows=3 wheat=1 reopens=2 version_conditional=1',
+            'RABBIT_DANDELION_APP_OK attraction=3 generic_rejected=1 adults=2 baby=1 survival_growth=1 creative_growth=1 reopened=1',
+            'FARM_FOODS_APP_OK species=2 new_foods=4 old_foods=3 rejected=4 births=2 reopened=2',
+            'RABBIT_HIDE_APP_OK hides=4 dropped=1 reopened=1',
+            'RABBIT_HIDE_COD_LOCAL_ART_OK tiles=3 icons=3 hand=2 drop=2 fallback_distinct=1',
+            'PIG_RIDE_APP_OK saddle=1 repeat=1 no_rod=1 steering=1 wall=1 dismount=1 death_drop=1 reopens=2',
+            'PIG_LOCAL_ART_OK saddle=1 rod=1')){
+            if($status -ne 0 -or $out -cnotcontains $marker){throw "Faltou $marker"}
+          }
+      - name: Preparar cenas descartáveis sem mexer no pacote
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $cows=Join-Path $env:RUNNER_TEMP 'general17-coguvacas'
+          $pigs=Join-Path $env:RUNNER_TEMP 'general17-porco'
+          $foods=Join-Path $env:RUNNER_TEMP 'general17-alimentos'
+          $wolves=Join-Path $env:RUNNER_TEMP 'general17-lobos'
+          $a=@(cargo +stable run --locked --example dot_qa_coguvaca -- $cows)
+          $status=$LASTEXITCODE
+          $a|Write-Output
+          if($status -ne 0 -or $a -cnotcontains 'MOOSHROOM_PREPARE_OK red=1 brown=1 cow=1 reach=3 version=66'){throw 'Coguvacas'}
+          $b=@(cargo +stable run --locked --example dot_qa_porco_montaria -- $pigs)
+          $status=$LASTEXITCODE
+          $b|Write-Output
+          if($status -ne 0 -or $b -cnotcontains 'GENERAL_PIG_PREPARE_OK adult=1 saddles=2 rod=1 wall=1 reopened=1 source_unchanged=1'){throw 'Porco'}
+          $env:TECHCRAFT_TEST_GENERAL_PIG_ROOT=$pigs
+          $out=@(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs --lib pig_ride_prepared_app -- --ignored --nocapture)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'GENERAL_PIG_PREPARED_APP_OK saddle=1 no_rod=1 steer=1 wall=1 dismount=1 reopened=1 before_save_unchanged=1'){throw 'App cenário de porco'}
+          $c=@(cargo +stable run --locked --example dot_qa_alimentos_curral -- $foods)
+          $status=$LASTEXITCODE
+          $c|Write-Output
+          if($status -ne 0 -or $c -cnotcontains 'GENERAL_FARM_FOODS_PREPARE_OK species=3 adults=6 gates=3 reach=6 reopened=1 source_unchanged=1'){throw 'Alimentos'}
+          $env:TECHCRAFT_TEST_GENERAL_FARM_FOOD_ROOT=$foods
+          $out=@(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs --lib farm_foods_prepared_app_three_species -- --ignored --nocapture)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'GENERAL_FARM_FOODS_PREPARED_APP_OK gates=3 species=3 parents=6 babies=3 reopened=1 before_save_unchanged=1'){throw 'App alimentos'}
+          $d=@(cargo +stable run --locked --example dot_qa_lobo -- $wolves)
+          $status=$LASTEXITCODE
+          $d|Write-Output
+          if($status -ne 0 -or $d -cnotcontains 'GENERAL_WOLF_PREPARE_OK adult=1 bones=12 reach=1 version=76 reopened=1 source_unchanged=1'){throw 'Lobo'}
+          $env:TECHCRAFT_TEST_GENERAL_WOLF_ROOT=$wolves
+          $out=@(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs --lib wolf_prepared_app_tame_and_reopen -- --ignored --nocapture)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'GENERAL_WOLF_PREPARED_APP_OK failed=1 tamed=1 follow=1 sit=1 health=40 reopened=1 before_save_unchanged=1'){throw 'App lobo'}
+      - name: Preparador sem sobrescrita
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $qa = Join-Path $env:RUNNER_TEMP "tc-oak-$env:GITHUB_RUN_ID"
+          $out = @(cargo +stable run --locked --example dot_qa_carvalho_descascado -- $qa)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'OAK_PREPARE_OK states=6 version=68 reopened=1'){throw 'Falha ao criar arena'}
+          $save = @(Get-ChildItem $qa -File -Recurse | Where-Object {$_.Extension -eq '.dvxl'})
+          if($save.Count -ne 1){throw 'Save não identificado'}
+          $hash = (Get-FileHash $save[0].FullName -Algorithm SHA256).Hash
+          $refusal = Start-Process -FilePath (Resolve-Path target/debug/examples/dot_qa_carvalho_descascado.exe) -ArgumentList @('"' + $qa + '"') -Wait -PassThru -NoNewWindow
+          if($refusal.ExitCode -eq 0 -or (Get-FileHash $save[0].FullName -Algorithm SHA256).Hash -cne $hash){throw 'Sobrescrita indevida'}
+          Write-Output 'OAK_PREPARE_REFUSAL_OK unchanged=1'
+      - name: Preparar três arenas sem sobrescrita
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          foreach($example in @('dot_qa_placa_suspensa','dot_qa_suporte_armadura','dot_qa_vaso_flor')){
+            $qa = Join-Path $env:RUNNER_TEMP "tc-deco-$example-$env:GITHUB_RUN_ID"
+            cargo +stable run --locked --example $example -- $qa
+            if($LASTEXITCODE -ne 0){throw "Falha $example"}
+            $save = @(Get-ChildItem $qa -File -Recurse | Where-Object {$_.Extension -eq '.dvxl'})
+            if($save.Count -ne 1){throw "Save não identificado $example"}
+            $hash = (Get-FileHash $save[0].FullName -Algorithm SHA256).Hash
+            $refusal = Start-Process -FilePath (Resolve-Path "target/debug/examples/$example.exe") -ArgumentList @('"' + $qa + '"') -Wait -PassThru -NoNewWindow
+            if($refusal.ExitCode -eq 0 -or (Get-FileHash $save[0].FullName -Algorithm SHA256).Hash -cne $hash){throw "Sobrescrita indevida $example"}
+            Write-Output "DECO_PREPARE_REFUSAL_OK $example unchanged=1"
+          }
+      - name: Compilar demais alvos
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs --all-targets

@@ -102,13 +102,24 @@ pub const ITEM_HONEY_BOTTLE:ItemId=ItemId(723);
 pub const ITEM_BEE_NEST:ItemId=ItemId(724);
 pub const ITEM_BEEHIVE:ItemId=ItemId(725);
 pub const ITEM_HONEYCOMB_BLOCK:ItemId=ItemId(726);
+pub const ITEM_HONEY_BLOCK:ItemId=ItemId(727);
+pub const ITEM_CHAIN:ItemId=ItemId(742);
+pub const ITEM_STRIPPED_OAK_LOG:ItemId=ItemId(765);
+pub const ITEM_OAK_HANGING_SIGN:ItemId=ItemId(crate::hanging_sign::ITEM);
 pub const ITEM_ITEM_FRAME: ItemId = ItemId(684);
 pub const ITEM_INK_SAC: ItemId = ItemId(685);
 pub const ITEM_GLOW_INK_SAC: ItemId = ItemId(686);
 pub const ITEM_GLOW_ITEM_FRAME: ItemId=ItemId(687);
+pub const ITEM_ARMOR_STAND:ItemId=ItemId(771);
 pub const ITEM_OAK_SIGN:ItemId=ItemId(688);
 pub const ITEM_OBSERVER:ItemId=ItemId(740);
 pub const ITEM_PAINTING:ItemId=ItemId(741);
+pub const ITEM_FLOWER_POT:ItemId=ItemId(772);
+pub const ITEM_BRICK:ItemId=ItemId(773);
+pub const ITEM_CLAY_BALL:ItemId=ItemId(774);
+pub const ITEM_CLAY:ItemId=ItemId(775);
+pub const ITEM_DROPPER:ItemId=ItemId(766);
+pub const ITEM_DISPENSER:ItemId=ItemId(767);
 pub const ITEM_LEATHER: ItemId = ItemId(123);
 pub const ITEM_SUGAR: ItemId = ItemId(124);
 pub const ITEM_BUCKET: ItemId = ItemId(125);
@@ -255,7 +266,9 @@ pub const ITEM_FERMENTED_SPIDER_EYE: ItemId = ItemId(471);
 pub const ITEM_GHAST_TEAR: ItemId = ItemId(472);
 pub const ITEM_GLISTENING_MELON: ItemId = ItemId(473);
 pub const ITEM_GOLDEN_CARROT: ItemId = ItemId(474);
+pub const ITEM_CARROT_ON_A_STICK:ItemId=ItemId(770);
 pub const ITEM_RABBIT_FOOT: ItemId = ItemId(475);
+pub const ITEM_RABBIT_HIDE: ItemId = ItemId(768);
 pub const ITEM_CARROT: ItemId = ItemId(476);
 pub const ITEM_MELON_SLICE: ItemId = ItemId(477);
 pub const ITEM_MELON_SEEDS: ItemId = ItemId(478);
@@ -495,6 +508,7 @@ impl ItemRegistry {
     pub fn crafting_remainder(&self, ingredient: ItemId) -> Option<ItemId> {
         match ingredient {
             ITEM_MILK_BUCKET => Some(ITEM_BUCKET),
+            ITEM_HONEY_BOTTLE=>Some(ITEM_GLASS_BOTTLE),
             _ => None,
         }
     }
@@ -733,10 +747,19 @@ impl ItemRegistry {
         add(ItemDef{places:Some(crate::bee::HIVE_FIRST),..material(ITEM_BEE_NEST,"ninho de abelhas",[0.85,0.65,0.36],tex::TILE_BEE_NEST_FRONT)});
         add(ItemDef{places:Some(crate::bee::HivePose{nest:false,facing:0,full:false}.id()),..material(ITEM_BEEHIVE,"colmeia",[0.83,0.58,0.24],tex::TILE_BEEHIVE_FRONT)});
         add(ItemDef{places:Some(crate::block::HONEYCOMB_BLOCK),..material(ITEM_HONEYCOMB_BLOCK,"bloco de favo de mel",[0.93,0.62,0.12],tex::TILE_HONEYCOMB_BLOCK)});
+        add(ItemDef{places:Some(crate::block::HONEY_BLOCK),..material(ITEM_HONEY_BLOCK,"bloco de mel",[0.95,0.62,0.10],tex::TILE_HONEY_BLOCK_SIDE)});
+        add(ItemDef{places:Some(crate::block::CHAIN_Y),..material(ITEM_CHAIN,"corrente de ferro",[0.35,0.37,0.39],tex::TILE_CHAIN_ITEM)});
+        add(ItemDef{places:Some(crate::block::STRIPPED_OAK_Y),..material(ITEM_STRIPPED_OAK_LOG,"tronco de carvalho descascado",[0.72,0.58,0.34],tex::TILE_STRIPPED_OAK_SIDE)});
         add(material(ITEM_ITEM_FRAME, "moldura de item", [0.68,0.48,0.28], tex::TILE_ITEM_FRAME));
         add(material(ITEM_INK_SAC,"bolsa de tinta",[0.12,0.13,0.19],tex::TILE_INK_SAC));
         add(material(ITEM_GLOW_INK_SAC,"bolsa de tinta brilhante",[0.25,0.87,0.74],tex::TILE_GLOW_INK_SAC));
         add(material(ITEM_GLOW_ITEM_FRAME,"moldura brilhante",[0.76,0.68,0.38],tex::TILE_GLOW_ITEM_FRAME));
+        add(ItemDef{max_stack:16,places:Some(crate::block::HANGING_OAK_FIRST),..material(ITEM_OAK_HANGING_SIGN,"placa suspensa de carvalho",[0.68,0.50,0.29],tex::TILE_HANGING_OAK_ITEM)});
+        add(ItemDef{max_stack:16,..material(ITEM_ARMOR_STAND,"suporte de armadura",[0.66,0.48,0.25],tex::TILE_ARMOR_STAND_ITEM)});
+        add(ItemDef{places:Some(crate::block::FLOWER_POT),..material(ITEM_FLOWER_POT,"vaso de flor",[0.70,0.40,0.25],tex::TILE_FLOWER_POT_ITEM)});
+        add(material(ITEM_BRICK,"tijolo",[0.70,0.34,0.20],tex::TILE_BRICK_ITEM));
+        add(material(ITEM_CLAY_BALL,"bola de argila",[0.65,0.68,0.70],tex::TILE_CLAY_BALL));
+        add(ItemDef{places:Some(crate::block::CLAY),..material(ITEM_CLAY,"argila",[0.62,0.66,0.70],tex::TILE_CLAY)});
         add(ItemDef{max_stack:16,places:Some(crate::block::OAK_SIGN_FIRST),..material(ITEM_OAK_SIGN,"placa de carvalho",[0.68,0.50,0.29],tex::TILE_OAK_SIGN)});
         add(material(ITEM_SUGAR, "acucar", [0.96, 0.96, 0.94], tex::TILE_WOOL));
         add(material(ITEM_QUARTZ, "quartzo", [0.94, 0.90, 0.84], tex::TILE_QUARTZ_BLOCK));
@@ -1156,7 +1179,9 @@ impl ItemRegistry {
             (ITEM_FERMENTED_SPIDER_EYE, "olho de aranha fermentado", 64, [0.55, 0.30, 0.55], tex::TILE_FERMENTED_SPIDER_EYE),
             (ITEM_GHAST_TEAR, "lagrima de ghast", 64, [0.88, 0.94, 0.98], tex::TILE_GHAST_TEAR),
             (ITEM_GLISTENING_MELON, "fatia de melancia reluzente", 64, [0.92, 0.40, 0.30], tex::TILE_GLISTENING_MELON),
+            (ITEM_CARROT_ON_A_STICK, "cenoura no graveto", 1, [0.75,0.45,0.16], tex::TILE_CARROT_ON_A_STICK),
             (ITEM_RABBIT_FOOT, "pe de coelho", 64, [0.88, 0.82, 0.74], tex::TILE_RABBIT_FOOT),
+            (ITEM_RABBIT_HIDE, "pele de coelho", 64, [0.68, 0.48, 0.35], tex::TILE_RABBIT_HIDE),
             (ITEM_PUMPKIN_SEEDS, "sementes de abobora", 64, [0.66, 0.60, 0.36], tex::TILE_PUMPKIN_SEEDS),
             (ITEM_MELON_SEEDS, "sementes de melancia", 64, [0.22, 0.18, 0.12], tex::TILE_MELON_SEEDS),
             (ITEM_MAGMA_CREAM, "creme de magma", 64, [0.92, 0.44, 0.14], tex::TILE_MAGMA_CREAM),
@@ -1186,7 +1211,7 @@ impl ItemRegistry {
         });
         for (id, name, hunger, saturation, color, tile) in [
             (ITEM_COD, "bacalhau cru", 2, 0.4, [0.62, 0.66, 0.7], tex::TILE_PUFFERFISH),
-            (ITEM_COOKED_COD, "bacalhau assado", 5, 6.0, [0.76, 0.57, 0.38], tex::TILE_COOKED_RABBIT),
+            (ITEM_COOKED_COD, "bacalhau assado", 5, 6.0, [0.76, 0.57, 0.38], tex::TILE_COOKED_COD),
             (ITEM_SALMON, "salmão cru", 2, 0.4, [0.72, 0.34, 0.32], tex::TILE_SALMON),
             (ITEM_COOKED_SALMON, "salmão assado", 6, 9.6, [0.77, 0.46, 0.31], tex::TILE_COOKED_SALMON),
             (ITEM_TROPICAL_FISH, "peixe tropical", 1, 0.2, [0.87, 0.42, 0.18], tex::TILE_TROPICAL_FISH),
@@ -1374,7 +1399,19 @@ impl ItemRegistry {
         add(ItemDef{places:Some(crate::block::DANDELION),..material(crate::dye_palette::DANDELION_ITEM,
             "dente-de-leao",[0.82,0.74,0.16],tex::TILE_DANDELION)});
         add(material(crate::dye_palette::COCOA_BEANS_ITEM,"graos de cacau",[0.48,0.28,0.12],tex::TILE_WOOL));
+        #[cfg(feature="experimental-jukebox")]
+        {
+            add(ItemDef{places:Some(crate::jukebox::JUKEBOX_BLOCK),..material(
+                crate::jukebox::JUKEBOX_ITEM,"toca-discos",[0.55,0.43,0.33],tex::TILE_JUKEBOX_TOP)});
+            for (i,&label) in crate::jukebox::DISC_LABELS.iter().enumerate(){
+                add(ItemDef{max_stack:1,..material(ItemId(crate::jukebox::DISC_FIRST+i as u16),
+                    label,[0.25,0.25,0.25],tex::TILE_JUKEBOX_DISC_FIRST+i as u16)});
+            }
+        }
 
+        for (kind,name,tile) in [(crate::dispenser::Kind::Dropper,"ejetor",tex::TILE_DROPPER_FRONT),(crate::dispenser::Kind::Dispenser,"dispensador",tex::TILE_DISPENSER_FRONT)]{
+            add(ItemDef{places:Some(crate::dispenser::block(crate::dispenser::State{kind,facing:0,triggered:false})),..material(crate::dispenser::item(kind),name,[0.5;3],tile)});
+        }
         add(ItemDef{places:Some(crate::observer::FIRST),..material(ITEM_OBSERVER,"observador",[0.48,0.48,0.49],tex::TILE_OBSERVER_FRONT)});
         add(material(ITEM_PAINTING,"quadro",[0.67,0.49,0.31],tex::TILE_PAINTING_ITEM));
         Self { defs }
@@ -1394,10 +1431,14 @@ impl ItemRegistry {
     /// em si). Vários itens podem colocar o mesmo bloco (variantes de
     /// voltagem); o canônico é o de menor ID, que é o comum.
     pub fn item_for_block(&self, block: BlockId) -> Option<ItemId> {
+        if crate::block::chain_axis(block).is_some(){return Some(ITEM_CHAIN);}
+        if let Some((stripped,_))=crate::block::oak_log_state(block){return Some(if stripped{ITEM_STRIPPED_OAK_LOG}else{ITEM_LOG});}
         if let Some(pose)=crate::bee::HivePose::from_id(block){return Some(if pose.nest{ITEM_BEE_NEST}else{ITEM_BEEHIVE});}
         if crate::block::is_ender_chest(block) { return Some(ITEM_ENDER_CHEST); }
         if crate::block::dragon_head_pose(block).is_some() { return Some(ITEM_DRAGON_HEAD); }
+        if crate::hanging_sign::HangingPose::from_raw(block.0).is_some(){return Some(ITEM_OAK_HANGING_SIGN);}
         if crate::sign::SignPose::from_id(block).is_some(){return Some(ITEM_OAK_SIGN);}
+        if let Some(s)=crate::dispenser::state(block){return Some(crate::dispenser::item(s.kind));}
         if crate::observer::state(block).is_some(){return Some(ITEM_OBSERVER);}
         self.defs
             .iter()
@@ -1411,6 +1452,7 @@ impl ItemRegistry {
     pub fn pick_item_for_block(&self, block: BlockId) -> Option<ItemId> {
         use crate::block as b;
         if block.is_air() || b::fluid_info(block).is_some() { return None; }
+        if let Some(pot)=crate::flower_pot::Pot::from_id(block){return Some(pot.pick());}
         if let Some(id)=self.item_for_block(block) { return Some(id); }
         if b::is_chest(block) { return Some(ITEM_CHEST); }
         if b::is_bed(block) { return Some(ITEM_BED); }
@@ -1533,12 +1575,13 @@ pub struct ItemStack {
     /// Nome dado na bigorna, se houver.
     pub name: Option<ItemName>,
     pub shulker_box: Option<crate::shulker_box::BoxId>,
+    pub hive_payload:Option<crate::hive_bundle::HiveBundleId>,
 }
 
 impl ItemStack {
     pub fn new(registry: &ItemRegistry, item: ItemId, count: u8) -> Self {
         let durability = registry.get(item).and_then(ItemDef::max_durability);
-        Self { item, count, durability, enchants: EnchantSet::new(), name: None, shulker_box: None }
+        Self { item, count, durability, enchants: EnchantSet::new(), name: None, shulker_box: None, hive_payload:None }
     }
 
     /// Mesmos dados do item, sem comparar quantidade ou espaço disponível.
@@ -1546,6 +1589,7 @@ impl ItemStack {
         self.item == other.item
             && self.item != ITEM_SHULKER_BOX
             && self.shulker_box.is_none() && other.shulker_box.is_none()
+            && self.hive_payload.is_none()&&other.hive_payload.is_none()
             && self.durability.is_none()
             && other.durability.is_none()
             && self.enchants == other.enchants
@@ -1571,6 +1615,8 @@ pub(crate) fn persistable_stack(stack: ItemStack, registry: &ItemRegistry) -> bo
     (1..=def.max_stack).contains(&stack.count)
         && (stack.shulker_box.is_none() || (stack.item == ITEM_SHULKER_BOX
             && stack.count == 1 && stack.durability.is_none() && stack.enchants.is_empty()))
+        && (stack.hive_payload.is_none()||(crate::hive_bundle::hive_item(stack.item)&&stack.count==1
+            &&stack.durability.is_none()&&stack.shulker_box.is_none()&&stack.enchants.is_empty()))
         && !stack.name.is_some_and(|name| name.is_empty())
         && durable
 }
@@ -1657,6 +1703,7 @@ pub fn add_to_slots(
     if stack.count == 0 {
         return None;
     }
+    if stack.hive_payload.is_some()&&stack.count!=1{return Some(stack);}
     let max = registry.max_stack(stack.item);
     for slot in slots.iter_mut() {
         if stack.count == 0 {
@@ -1726,7 +1773,7 @@ impl Inventory {
             return true;
         }
         if found.is_none() && (!creative || desired.item == ITEM_SHULKER_BOX
-            || desired.shulker_box.is_some()) { return false; }
+            || desired.shulker_box.is_some()||desired.hive_payload.is_some()) { return false; }
         let current=self.selected.min(HOTBAR_SLOTS-1);
         let ordered=|| (0..HOTBAR_SLOTS).map(move |step|(current+step)%HOTBAR_SLOTS);
         let target=ordered().find(|i|self.slots[*i].is_none()).or_else(||
@@ -1800,7 +1847,7 @@ impl Inventory {
             .iter()
             .flatten()
             .filter(|s| {
-                s.item == item && s.durability.is_none() && s.enchants.is_empty() && s.name.is_none()
+                s.item == item && s.durability.is_none() && s.enchants.is_empty() && s.name.is_none()&&s.hive_payload.is_none()
             })
             .map(|s| s.count as u32)
             .sum()
@@ -1826,6 +1873,7 @@ impl Inventory {
                     && stack.durability.is_none()
                     && stack.enchants.is_empty()
                     && stack.name.is_none()
+                    && stack.hive_payload.is_none()
                 {
                     let take = (stack.count as u32).min(left);
                     stack.count -= take as u8;

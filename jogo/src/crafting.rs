@@ -113,10 +113,19 @@ pub fn recipes() -> Vec<Recipe> {
     let ib = Some(ITEM_IRON_BLOCK);
     let n: Option<ItemId> = None;
     let mut result=vec![
+        Recipe::shaped("suporte de armadura",&[&[s,s,s],&[None,s,None],&[s,Some(crate::item::ITEM_STONE_SLAB),s]],crate::item::ITEM_ARMOR_STAND,1),
+        Recipe::shaped("vaso de flor",&[&[Some(crate::item::ITEM_BRICK),None,Some(crate::item::ITEM_BRICK)],&[None,Some(crate::item::ITEM_BRICK),None]],crate::item::ITEM_FLOWER_POT,1),
+        Recipe::shaped("argila",&[&[Some(crate::item::ITEM_CLAY_BALL);2],&[Some(crate::item::ITEM_CLAY_BALL);2]],crate::item::ITEM_CLAY,1),
         Recipe::shapeless("moldura brilhante",vec![crate::item::ITEM_ITEM_FRAME,crate::item::ITEM_GLOW_INK_SAC],crate::item::ITEM_GLOW_ITEM_FRAME,1),
         Recipe::shaped("placa de carvalho",&[&[Some(ITEM_PLANKS);3],&[Some(ITEM_PLANKS);3],&[None,s,None]],crate::item::ITEM_OAK_SIGN,3),
+        Recipe::shaped("placa suspensa de carvalho",&[&[Some(crate::item::ITEM_CHAIN),None,Some(crate::item::ITEM_CHAIN)],&[Some(crate::item::ITEM_STRIPPED_OAK_LOG);3],&[Some(crate::item::ITEM_STRIPPED_OAK_LOG);3]],crate::item::ITEM_OAK_HANGING_SIGN,6),
+        // Java: pepita, barra, pepita na mesma coluna da bancada.
+        Recipe::shaped("corrente de ferro",&[&[Some(ITEM_IRON_NUGGET)],&[Some(ITEM_IRON_INGOT)],&[Some(ITEM_IRON_NUGGET)]],crate::item::ITEM_CHAIN,1),
         Recipe::shaped("colmeia", &[&[p,p,p],&[Some(crate::item::ITEM_HONEYCOMB);3],&[p,p,p]],crate::item::ITEM_BEEHIVE,1),
         Recipe::shaped("bloco de favo de mel", &[&[Some(crate::item::ITEM_HONEYCOMB);2],&[Some(crate::item::ITEM_HONEYCOMB);2]],crate::item::ITEM_HONEYCOMB_BLOCK,1),
+        Recipe::shaped("bloco de mel", &[&[Some(crate::item::ITEM_HONEY_BOTTLE);2],&[Some(crate::item::ITEM_HONEY_BOTTLE);2]],crate::item::ITEM_HONEY_BLOCK,1),
+        Recipe::shapeless("garrafas de mel",vec![crate::item::ITEM_HONEY_BLOCK,ITEM_GLASS_BOTTLE,ITEM_GLASS_BOTTLE,ITEM_GLASS_BOTTLE,ITEM_GLASS_BOTTLE],crate::item::ITEM_HONEY_BOTTLE,4),
+        Recipe::shapeless("acucar de mel",vec![crate::item::ITEM_HONEY_BOTTLE],ITEM_SUGAR,3),
         Recipe::shaped("moldura de item", &[&[s,s,s], &[s,Some(ITEM_LEATHER),s], &[s,s,s]], crate::item::ITEM_ITEM_FRAME,1),
         Recipe::shaped(
             "defumador",
@@ -125,7 +134,10 @@ pub fn recipes() -> Vec<Recipe> {
               &[n, Some(ITEM_LOG), n]],
             crate::item::ITEM_SMOKER, 1,
         ),
+        Recipe::shapeless("couro de pele de coelho", vec![crate::item::ITEM_RABBIT_HIDE;4], ITEM_LEATHER, 1),
+        Recipe::shaped("cenoura no graveto",&[&[Some(crate::item::ITEM_FISHING_ROD),None],&[None,Some(crate::item::ITEM_CARROT)]],crate::item::ITEM_CARROT_ON_A_STICK,1),
         Recipe::shapeless("tabuas", vec![ITEM_LOG], ITEM_PLANKS, 4),
+        Recipe::shapeless("tabuas de tronco descascado", vec![crate::item::ITEM_STRIPPED_OAK_LOG], ITEM_PLANKS, 4),
         // Madeiras de bioma: pinheiro tem tábua própria (navio/templo);
         // selva/acácia viram tábuas comuns nesta etapa.
         Recipe::shapeless("tabuas de pinheiro", vec![ITEM_SPRUCE_LOG], ITEM_SPRUCE_PLANKS, 4),
@@ -274,6 +286,8 @@ pub fn recipes() -> Vec<Recipe> {
             &[Some(ITEM_REDSTONE_TORCH), Some(crate::item::ITEM_QUARTZ), Some(ITEM_REDSTONE_TORCH)],
             &[Some(ITEM_STONE), Some(ITEM_STONE), Some(ITEM_STONE)],
         ], crate::item::ITEM_COMPARATOR, 1),
+        Recipe::shaped("ejetor",&[&[c,c,c],&[c,None,c],&[c,r,c]],crate::item::ITEM_DROPPER,1),
+        Recipe::shaped("dispensador",&[&[c,c,c],&[c,Some(crate::item::ITEM_BOW),c],&[c,r,c]],crate::item::ITEM_DISPENSER,1),
         Recipe::shaped("observador", &[
             &[c,c,c],
             &[r,r,Some(crate::item::ITEM_QUARTZ)],
@@ -949,6 +963,12 @@ pub fn recipes() -> Vec<Recipe> {
         (vec![C::Blue,C::Red,C::Red,C::White],C::Magenta,4),
     ] {
         result.push(Recipe::shapeless(out.art().dye_name,inputs.into_iter().map(C::dye).collect(),out.dye(),count));
+    }
+    #[cfg(feature="experimental-jukebox")]
+    {
+        let mut recipe=Recipe::shaped("toca-discos",&[&[p,p,p],&[p,d,p],&[p,p,p]],crate::jukebox::JUKEBOX_ITEM,1);
+        recipe.initial_planks=Some((true,true));
+        result.push(recipe);
     }
     result
 }

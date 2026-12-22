@@ -98,6 +98,7 @@ impl App {
         self.boats.detach();
         self.carts.detach();
         self.horses.detach();
+        self.detach_pig();
         self.player.seated = false;
     }
 

@@ -28,7 +28,7 @@ pub fn assert_winding(parts: &[MobPart], label: &str) {
             let c = face.corners;
             for tri in [[0usize, 1, 2], [0, 2, 3]] {
                 let geo = (c[tri[1]] - c[tri[0]]).cross(c[tri[2]] - c[tri[0]]);
-                if matches!(part.tex, PartTex::Flat { .. }) && fi > 1 {
+                if (matches!(part.tex, PartTex::Flat { .. }) && fi > 1) || (matches!(part.tex,PartTex::CrossPlant{..}) && fi>3) {
                     assert!(
                         geo.length() < 1e-9,
                         "{label} parte {pi} face {fi}: lateral de membrana deveria ser degenerada"

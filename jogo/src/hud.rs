@@ -24,6 +24,9 @@ pub struct HudVertex {
 /// Retângulo NDC `(x0, y0, x1, y1)` (y0 embaixo, y1 em cima).
 pub type Rect = (f32, f32, f32, f32);
 
+#[path="hud_advancement.rs"]
+pub(crate) mod advancement_screen;
+
 #[path="hud_effect_overlay.rs"]
 pub mod effect_overlay;
 
@@ -3578,27 +3581,35 @@ fn push_java_inventory_item(v: &mut Vec<HudVertex>, rect: Rect, view: SlotView, 
 fn push_java_item_tooltip(v:&mut Vec<HudVertex>,panel:Rect,panel_h:f32,
     mouse:(f32,f32),view:SlotView,pack:&crate::texpack::TexturePack,aspect:f32)
 {
+    push_java_item_tooltip_with_data(v,panel,panel_h,mouse,view,&pack.hud().inventory_font,aspect,crate::vanilla_data::global());
+}
+
+fn push_java_item_tooltip_with_data(v:&mut Vec<HudVertex>,panel:Rect,panel_h:f32,
+    mouse:(f32,f32),view:SlotView,font:&std::collections::HashMap<char,crate::texpack::HudSpriteMesh>,aspect:f32,data:Option<&crate::vanilla_data::VanillaData>)
+{
     if view.color.is_none() { return; }
     let custom=view.custom_name;
     let label=if let Some(label)=custom.as_ref().filter(|label|!label.is_empty()) { label.as_str() }
         else {
             let Some(name)=view.name.or_else(||(view.icon==IconKind::Compass).then_some("bussola")) else { return; };
-            crate::vanilla_data::global().map(|data|data.display_name_or(name))
+            data.map(|data|data.display_name_or(name))
                 .unwrap_or_else(||crate::vanilla_data::own_display_name(name).unwrap_or(name))
         };
-    let data=crate::vanilla_data::global();
+    #[cfg(feature="experimental-jukebox")]
+    let lore=view.name.and_then(|name|data.and_then(|d|d.jukebox_texts.description_for_label(name)));
+    #[cfg(not(feature="experimental-jukebox"))]
+    let lore:Option<&str>=None;
     let enchantments=view.enchantments.iter().map(|(e,level)| {
         let name=data.and_then(|data|data.display_name(e.translation_key())).unwrap_or(e.def().name);
         let level=match level { 1=>"I",2=>"II",3=>"III",4=>"IV",5=>"V",_=>"?" };
         format!("{name} {level}")
     }).collect::<Vec<_>>();
-    let font=&pack.hud().inventory_font;
     let px=(panel.2-panel.0)/176.;
     let py=(panel.3-panel.1)/panel_h;
     if !(px>0. && py>0. && mouse.0.is_finite() && mouse.1.is_finite()) { return; }
     let measure=|text:&str|inventory_font_width(text,font).unwrap_or(text.chars().count() as f32*6.);
-    let max=enchantments.iter().map(|s|measure(s)).fold(measure(label),f32::max);
-    let logical_height=14.+9.*enchantments.len() as f32;
+    let max=enchantments.iter().map(|s|measure(s)).chain(lore.map(measure)).fold(measure(label),f32::max);
+    let logical_height=14.+9.*(enchantments.len()+usize::from(lore.is_some())) as f32;
     let Some(rect)=java_tooltip_rect_height(mouse,(px,py),max,logical_height) else { return; };
     let (l,b,r,t)=rect;
     let dy=py.min((t-b)/logical_height);
@@ -3617,8 +3628,9 @@ fn push_java_item_tooltip(v:&mut Vec<HudVertex>,panel:Rect,panel_h:f32,
         }
     };
     line(label,0.,[1.;4]);
+    if let Some(lore)=lore{line(lore,9.,[0.68,0.68,0.68,1.]);}
     for (i,enchant) in enchantments.iter().enumerate() {
-        line(enchant,9.*(i+1) as f32,[0.68,0.68,0.68,1.]);
+        line(enchant,9.*(i+1+usize::from(lore.is_some())) as f32,[0.68,0.68,0.68,1.]);
     }
 }
 
@@ -3837,6 +3849,7 @@ impl CreativeOffer {
         right_button: bool,
     ) -> Option<crate::item::ItemStack> {
         use crate::item::{ItemStack, ITEM_ENCHANTED_BOOK};
+        if cursor.is_some_and(|s|s.hive_payload.is_some()){return cursor;}
         match self {
             Self::Item(id) => creative_pick(cursor, items, id, right_button),
             Self::Book(enchant, level) => {
@@ -3903,6 +3916,7 @@ pub fn creative_pick(
     item: crate::item::ItemId,
     right_button: bool,
 ) -> Option<crate::item::ItemStack> {
+    if cursor.is_some_and(|s|s.hive_payload.is_some()){return cursor;}
     let max = registry.max_stack(item);
     match cursor {
         Some(mut held) if held.item == item => {
@@ -4303,6 +4317,15 @@ pub fn build_creative_tabbed_ui(
         let rx = x+half/aspect;
         push_catalog_item(&mut v,(x-half/aspect,y-half,rx,y+half),view,pack);
         push_number(&mut v,view.count,rx,y-half,0.0075,aspect,[1.,1.,1.,0.98]);
+    }
+    #[cfg(feature="experimental-jukebox")]
+    if cursor.is_none(){
+        if let Some(pack)=pack{
+            let hovered=layout.catalog.iter().zip(catalog_page).chain(layout.inventory.iter().zip(inventory)).find(|(rect,_)|contains_slot(**rect,mouse_ndc)).map(|(_,v)|*v);
+            if let Some(view)=hovered.filter(|v|v.name.is_some_and(|n|crate::jukebox::DISC_LABELS.contains(&n))){
+                push_java_item_tooltip(&mut v,layout.panel,166.,mouse_ndc,view,pack,aspect);
+            }
+        }
     }
     v
 }
@@ -5124,6 +5147,15 @@ pub(crate) fn java_hopper_layout(width:u32,height:u32)->ChestLayout {
     }
 }
 
+pub(crate) fn dispenser_layout(width:u32,height:u32)->ChestLayout{
+    let (w,h)=(width.max(1),height.max(1));let panel_h=166.;
+    let scale=((w/320).min(h/240).max(1)as f32).min(w as f32/176.).min(h as f32/panel_h);
+    let (dx,dy)=(2.*scale/w as f32,2.*scale/h as f32);
+    let rect=|x,y,w,h|((x-88.)*dx,(panel_h*0.5-y-h)*dy,(x+w-88.)*dx,(panel_h*0.5-y)*dy);
+    let slot=|x,y|rect(x,y,16.,16.);
+    ChestLayout{chest:std::array::from_fn(|i|if i<9{slot(62.+(i%3)as f32*18.,17.+(i/3)as f32*18.)}else{(0.,0.,0.,0.)}),
+        chest_len:9,inventory:std::array::from_fn(|i|slot(8.+(i%9)as f32*18.,if i<9{142.}else{84.+((i-9)/9)as f32*18.})),panel:rect(0.,0.,176.,panel_h)}
+}
 pub fn build_java_chest_ui(
     aspect:f32,layout:&ChestLayout,chest:&[SlotView],inventory:&[SlotView;36],cursor:Option<SlotView>,
     mouse:(f32,f32),pack:&crate::texpack::TexturePack,
@@ -5136,7 +5168,7 @@ pub(crate) fn build_java_named_chest_ui(
     aspect:f32,layout:&ChestLayout,chest:&[SlotView],inventory:&[SlotView;36],cursor:Option<SlotView>,
     mouse:(f32,f32),pack:&crate::texpack::TexturePack,title:&str,
 )->Option<Vec<HudVertex>> {
-    let art=if layout.chest_len==5 {pack.hud().hopper_panel.as_ref()}
+    let art=if layout.chest_len==9 {pack.hud().dispenser_panel.as_ref()}else if layout.chest_len==5 {pack.hud().hopper_panel.as_ref()}
         else {pack.hud().chest_panels[usize::from(layout.chest_len>27)].as_ref()}?;
     let mut v=Vec::with_capacity(art.rects.len()*6+2048);
     push_screen_veil(&mut v);
@@ -5574,6 +5606,22 @@ pub fn push_text_centered_fitted(
     let px_h = fit_px_h(text, max_width, px_h_max, aspect);
     push_text_centered(verts, text, center_x, top_y, px_h, aspect, color);
     px_h
+}
+
+/// Local record title, transient HUD text. The caller owns the timer;
+/// no translation lookup or formatting occurs in the draw loop.
+#[cfg(feature="experimental-jukebox-audio")]
+pub fn push_record_notice(v:&mut Vec<HudVertex>,label:&str,aspect:f32,alpha:f32){
+    if let Some(font)=crate::texpack::hud_sprites().map(|s|&s.inventory_font){
+        if let Some(w)=inventory_font_width(label,font){
+            let py=0.00575_f32;let px=(py/aspect.max(0.1)).min(1.6/w.max(1.));
+            let left=-w*px/2.;
+            push_inventory_font(v,label,(left+px,-0.65-py),(px,py),[0.12,0.12,0.12,alpha],font);
+            push_inventory_font(v,label,(left,-0.65),(px,py),[1.,1.,1.,alpha],font);
+            return;
+        }
+    }
+    push_text_centered_fitted(v,label,0.,-0.65,0.010,1.6,aspect,[1.,1.,1.,alpha]);
 }
 
 /// Barra do chefe (dragão do vazio) no topo da tela: nome + vida.
@@ -6899,6 +6947,27 @@ mod tests_inventory_text_bounds {
     use super::*;
     use crate::texpack::{HudSpriteMesh, SpriteRect};
 
+    #[cfg(feature="experimental-jukebox")]
+    #[test]
+    fn jukebox_lore_tooltip_custom_name_and_bounds(){
+        let songs=crate::jukebox::SongCatalog::from_local(&[("cat".into(),br#"{"sound_event":"qa:disc","description":"Fixture longer lore","length_in_seconds":1,"comparator_output":1}"#.to_vec())]);
+        let mut data=crate::vanilla_data::VanillaData::default();
+        data.jukebox_texts=crate::jukebox_text::JukeboxTextCatalog::bake(&songs,&Default::default());
+        let view=SlotView{name:Some("disco cat"),custom_name:crate::item::ItemName::new("QA"),color:Some([1.;4]),..Default::default()};
+        let font=std::collections::HashMap::new();let panel=(-0.5,-0.7,0.5,0.7);
+        let draw=|data,mouse|{
+            let mut v=Vec::new();push_java_item_tooltip_with_data(&mut v,panel,166.,mouse,view,&font,16./9.,data);v
+        };
+        for mouse in [(0.,0.),(0.99,0.99),(-0.99,-0.99)]{
+            let plain=draw(None,mouse);let lore=draw(Some(&data),mouse);
+            assert!(lore.len()>plain.len());
+            assert!(lore.iter().any(|v|v.color==[0.68,0.68,0.68,1.]));
+            assert!(lore.iter().all(|v|v.position.iter().all(|x|x.is_finite()&&x.abs()<=1.)));
+            assert!(!plain.iter().any(|v|v.color==[0.68,0.68,0.68,1.]));
+        }
+        println!("JUKEBOX_LORE_HUD_OK corners=3 custom_name=1 missing=1 gray=1");
+    }
+
     #[test]
     fn titulo_local_e_fallback_cabem_antes_da_grade() {
         for (width,height) in [(1280,720),(1920,1080),(650,900),(320,240)] {
@@ -7187,17 +7256,20 @@ pub const SIGN_DONE:Rect=(-0.27,-0.77,0.27,-0.61);
 pub fn sign_edit_hud(edit:&crate::sign::EditSign,aspect:f32)->Vec<HudVertex>{
     let mut out=Vec::new();
     push_quad(&mut out,-1.,-1.,1.,1.,[0.,0.,0.,0.55]);
-    push_text_centered(&mut out,"Editar texto da placa",0.,0.68,0.04,aspect,[1.;4]);
+    let hanging=matches!(crate::sign::SignPose::from_id(edit.id),Some(crate::sign::SignPose::Hanging(_)));
+    push_text_centered(&mut out,if hanging{"Editar placa suspensa"}else{"Editar texto da placa"},0.,0.68,0.04,aspect,[1.;4]);
     let left=-0.48;let right=0.48;
     push_quad(&mut out,left,-0.42,right,0.45,[0.61,0.43,0.24,1.]);
     let font=crate::texpack::global().map(|p|&p.hud().inventory_font);
+    let rgb=if edit.style==crate::sign::SignStyle::default(){[0.04,0.02,0.01]}else{edit.style.rgb()};
+    let color=[rgb[0],rgb[1],rgb[2],1.];
     for i in 0..4{
         let line=&edit.text[i];let top=0.32-i as f32*0.18;
         if let Some(font)=font.filter(|f|inventory_font_width(line,f).is_some()){
             let width=inventory_font_width(line,font).unwrap_or(0.)*0.009;
-            push_inventory_font(&mut out,line,(-width*0.5,top),(0.009,0.016),[0.04,0.02,0.01,1.],font);
+            push_inventory_font(&mut out,line,(-width*0.5,top),(0.009,0.016),color,font);
         }else{
-            push_text_centered(&mut out,line,0.,top,0.023,aspect,[0.04,0.02,0.01,1.]);
+            push_text_centered(&mut out,line,0.,top,0.023,aspect,color);
         }
         if edit.line==i{
             push_quad(&mut out,left+0.02,top-0.12,right-0.02,top-0.117,[1.,1.,1.,0.8]);

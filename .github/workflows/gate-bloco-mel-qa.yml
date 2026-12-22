@@ -1,0 +1,52 @@
+name: "TechCraft: bloco de mel, recipientes, física QA e save seguro"
+on:
+  push:
+    branches: ['dot/bloco-mel-vanilla-qa']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  honey:
+    runs-on: windows-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Provar crafting atômico, física QA, pistão, registro e regressões
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --lib --test final --test survival --test pacote_texturas --test modelos_bloco --test dot_pistao_cadeia --test dot_redstone_solidos --test digital --test dot_caixa_shulker --test dot_shulker_perfil -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          foreach($marker in @('HONEY_CRAFT_OK forward=1 reverse=4 sugar=3 bottles=4 overflow=4 full_unchanged=1 cpu_refusal=1','HONEY_PHYSICS_QA_OK speed_slower=1 jump_lower=1 slide=1 no_attraction=1 cushioned=1 ordinary_unchanged=1','HONEY_APP_QA_OK craft=1 bottles=4 full_refusal=1 moved=2 blocked_atomic=1 retry=1 player_carried=1 duplicate=0 reopen=1','HONEY_APP_FALL_QA_OK','HONEY_LOCAL_MODEL_OK layers=2 quads=12 tiles=3 alpha=1 atlas_append=1','HONEY_SAVE_OK version=64 carriers=6 tech_only=1 dims=2 nested_v60=1 downgrade_refused=1 ordinary_unchanged=1','HONEY_EXTERNAL_OK shulker=1 hopper_tail=1 unknown_refused=2','HIVE_BUNDLE_APP_OK silk=1 collected=2 creative_frame=1 placed=1 bees=2 honey=4 no_anger=1 duplicate=0 dup_guard=1')){
+            if ($status -ne 0 -or -not ($out | Where-Object { $_.Contains($marker) })){throw "Faltou $marker"}
+          }
+      - name: Preparador sem sobrescrita
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $qa = Join-Path $env:RUNNER_TEMP "tc-honey-$env:GITHUB_RUN_ID"
+          $out = @(cargo +stable run --locked --example dot_qa_bloco_mel -- $qa)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'HONEY_PREPARE_OK honey=23 craft=1 piston=1 version=64 reopened=1'){throw 'Falha ao criar arena'}
+          $save = @(Get-ChildItem $qa -File -Recurse | Where-Object {$_.Extension -eq '.dvxl'})
+          if($save.Count -ne 1){throw 'Save não identificado'}
+          $hash = (Get-FileHash $save[0].FullName -Algorithm SHA256).Hash
+          $refusal = Start-Process -FilePath (Resolve-Path target/debug/examples/dot_qa_bloco_mel.exe) -ArgumentList @('"' + $qa + '"') -Wait -PassThru -NoNewWindow
+          if($refusal.ExitCode -eq 0 -or (Get-FileHash $save[0].FullName -Algorithm SHA256).Hash -cne $hash){throw 'Sobrescrita indevida'}
+          Write-Output 'HONEY_PREPARE_REFUSAL_OK unchanged=1'
+      - name: Compilar jogo e preparadores
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --all-targets

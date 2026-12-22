@@ -1,0 +1,33 @@
+name: 'TechCraft: identificação do adaptador nas duas medições'
+on:
+  push:
+    branches: [dot/qa-geral18-gpu-identidade]
+permissions:
+  contents: read
+env:
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  TECHCRAFT_UPDATE_URL: 'off'
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Identidade do adaptador e percentis exatos
+        run: |
+          $out=cargo test --locked --features render,audio,experimental-mesh-sections-app --lib mesh_ab_ -- --nocapture
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'MESH_AB_GPU_IDENTITY_OK actual=1 backend=1 driver=1 atlas=1 escaped=1') -or -not ($out -cmatch 'MESH_AB_STEADY_HUD_OK warmup=60 samples=120')){throw 'Identidade/percentis'}
+      - name: Sintaxe do comparador de adaptador, sem abrir o jogo
+        run: |
+          $tokens=$null;$errs=$null
+          [System.Management.Automation.Language.Parser]::ParseFile((Join-Path (Get-Location) 'qa/visual-b/Jogar-Malha-AB.ps1'),[ref]$tokens,[ref]$errs) | Out-Null
+          if($errs.Count){$errs | Out-String | Write-Output;throw 'PowerShell'}
+          cargo check --locked --all-targets --features render,audio
+          if($LASTEXITCODE -ne 0){throw 'Alvos'}

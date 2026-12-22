@@ -181,14 +181,19 @@ mod shell_ui;
 #[cfg(feature = "qa-end-native")]
 mod qa_end_native;
 mod shulker_box_ui;
+mod dispenser_ui;
 mod hopper_ui;
 mod ender_chest_ui;
 mod boats_ui;
 mod minecarts_ui;
 mod horses_ui;
+mod pigs_ui;
+mod wolf_ui;
 mod horse_equipment_ui;
 mod campfires_ui;
 mod cod_ui;
+#[cfg(feature="experimental-jukebox")]
+mod jukebox_ui;
 mod snapshot_probe;
 mod terrain_probe;
 use shell_ui::{LoadingState, PendingAction, ShellScreen};
@@ -679,6 +684,8 @@ struct Gfx {
     device: wgpu::Device,
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
+    #[cfg(feature = "experimental-mesh-sections-app")]
+    qa_gpu_identity: String,
     pipeline: wgpu::RenderPipeline,
     transparent_pipeline: wgpu::RenderPipeline,
     hud_pipeline: wgpu::RenderPipeline,
@@ -854,13 +861,15 @@ impl Gfx {
             adapter_limits.max_buffer_size,
             adapter_limits.max_bind_groups
         ));
-        if adapter_limits.max_texture_array_layers < crate::texture::ATLAS_LAYERS + 256 {
+        let minimum_atlas_layers=crate::viewmodel::required_atlas_layers();
+        if adapter_limits.max_texture_array_layers < minimum_atlas_layers {
             return Err(format!(
-                "adapter suporta so {} camadas de texture array; o atlas precisa de {}",
-                adapter_limits.max_texture_array_layers,
-                crate::texture::ATLAS_LAYERS
+                "adapter suporta so {} camadas de texture array; mundo + sprites da mao exigem exatamente {}",
+                adapter_limits.max_texture_array_layers,minimum_atlas_layers
             ));
         }
+        crate::diag::info(&format!("atlas: minimo exato {minimum_atlas_layers}, margem {} camadas",
+            adapter_limits.max_texture_array_layers-minimum_atlas_layers));
 
         // Limites do proprio adapter, nao os padroes do wgpu: pedir
         // limite acima do que um backend (ex.: GL) suporta faz o
@@ -1028,6 +1037,7 @@ impl Gfx {
         // do David aplicado), e anexadas depois das camadas normais.
         let sprite_atlas = crate::viewmodel::inicializar_sprite_atlas(&atlas_data);
         let max_layers = device.limits().max_texture_array_layers;
+        debug_assert_eq!(minimum_atlas_layers,sprite_atlas.uv_debug_camada+1);
         if sprite_atlas.uv_debug_camada >= max_layers {
             return Err(format!("atlas de itens exige {} camadas, adaptador suporta {max_layers}",
                 sprite_atlas.uv_debug_camada + 1));
@@ -1540,6 +1550,8 @@ impl Gfx {
             device,
             queue,
             config,
+            #[cfg(feature = "experimental-mesh-sections-app")]
+            qa_gpu_identity: mesh_ab::gpu_stamp(&info, max_layers, sprite_atlas.uv_debug_camada+1, total_layers+banner_layers),
             pipeline,
             transparent_pipeline,
             hud_pipeline,
@@ -2181,6 +2193,18 @@ struct App {
     startup_error: Option<String>,
     config: Config,
     world: World,
+    #[cfg(feature="experimental-jukebox")]
+    jukebox_tick_acc:f32,
+    #[cfg(feature="experimental-jukebox")]
+    jukebox_events:Vec<crate::jukebox::Playback>,
+    #[cfg(feature="experimental-jukebox")]
+    jukebox_event_overflow:bool,
+    #[cfg(feature="experimental-jukebox-audio")]
+    jukebox_audio_active:Vec<(crate::audio::RecordKey,crate::item::ItemId)>,
+    #[cfg(feature="experimental-jukebox-audio")]
+    jukebox_audio_paused:bool,
+    #[cfg(feature="experimental-jukebox-audio")]
+    jukebox_notice:jukebox_ui::RecordNotice,
     /// Seed base do save (a de cada dimensão é derivada dela).
     base_seed: u64,
     fishing: crate::fishing::Fishing,
@@ -2216,6 +2240,7 @@ struct App {
     boats: crate::boat::BoatFleet,
     carts: crate::minecart::CartFleet,
     horses: crate::horse::HorseFleet,
+    pig_mount:Option<u64>,
     campfires: crate::campfire::Campfires,
     campfire_view: campfires_ui::CampfireView,
     cod: crate::cod::CodFleet,
@@ -2297,6 +2322,7 @@ struct App {
     attack_cooldown: f32,
     frame_attack_locked: bool,
     painting_nonce:u64,
+    armor_stand_attack_locked:bool,
     frame_support_timer: f32,
     /// Animação da mão/item em primeira pessoa (balanço, golpe, pouso).
     viewmodel: ViewmodelAnim,
@@ -2316,12 +2342,13 @@ struct App {
     /// Tela aberta: inventário (2x2), bancada (3x3) ou fornalha.
     ui_open: bool,
     sign_edit:Option<crate::sign::EditSign>,
-    sign_cache:std::cell::RefCell<HashMap<IVec3,(Dimension,crate::block::BlockId,crate::sign::SignText,Vec<(usize,[f32;2])>)>>,
+    sign_cache:std::cell::RefCell<HashMap<IVec3,(Dimension,crate::block::BlockId,crate::sign::SignText,Vec<(usize,[f32;2],bool)>)>>,
     sign_support_timer:f32,
     /// Posição da fornalha aberta, se a tela atual for dela.
     furnace_open: Option<IVec3>,
     /// Posição do baú aberto, se a tela atual for dele.
     chest_open: Option<IVec3>,
+    dispenser_open:Option<IVec3>,
     enchant_open: Option<IVec3>,
     anvil_open: Option<IVec3>,
     brewing_open: Option<IVec3>,
@@ -2353,6 +2380,7 @@ struct App {
     advancement_scope:Option<std::path::PathBuf>,
     advancement_session:Option<crate::advancement_qa::Session>,
     advancement_toasts:crate::hud::recipe_book::AdvancementToasts,
+    advancement_screen:Option<crate::hud::advancement_screen::Screen>,
     #[cfg(test)]
     advancement_fixture:Option<crate::advancement::Catalog>,
     #[cfg(test)]
@@ -2541,6 +2569,7 @@ impl App {
             boats: crate::boat::BoatFleet::default(),
             carts: crate::minecart::CartFleet::default(),
             horses: crate::horse::HorseFleet::new(SEED),
+            pig_mount:None,
             campfires: crate::campfire::Campfires::default(),
             campfire_view: campfires_ui::CampfireView::default(),
             cod: crate::cod::CodFleet::default(),
@@ -2576,6 +2605,18 @@ impl App {
             brewing: HashMap::new(),
             fluids: FluidSystem::new(),
             redstone: Redstone::new(),
+            #[cfg(feature="experimental-jukebox")]
+            jukebox_tick_acc:0.,
+            #[cfg(feature="experimental-jukebox")]
+            jukebox_events:Vec::new(),
+            #[cfg(feature="experimental-jukebox")]
+            jukebox_event_overflow:false,
+            #[cfg(feature="experimental-jukebox-audio")]
+            jukebox_audio_active:Vec::new(),
+            #[cfg(feature="experimental-jukebox-audio")]
+            jukebox_audio_paused:false,
+            #[cfg(feature="experimental-jukebox-audio")]
+            jukebox_notice:Default::default(),
             tech: TechState::new(),
             village: VillageState::default(),
             endgame: EndgameState::default(),
@@ -2603,6 +2644,7 @@ impl App {
             attack_cooldown: 0.0,
             frame_attack_locked:false,
             painting_nonce:0,
+            armor_stand_attack_locked:false,
             frame_support_timer:0.0,
             viewmodel: ViewmodelAnim::new(),
             particles: ParticleSystem::new(
@@ -2624,6 +2666,7 @@ impl App {
             sign_edit:None,sign_cache:Default::default(),sign_support_timer:0.,
             furnace_open: None,
             chest_open: None,
+            dispenser_open:None,
             enchant_open: None,
             anvil_open: None,
             brewing_open: None,
@@ -2648,6 +2691,7 @@ impl App {
             advancement_scope:std::env::var_os(crate::advancement_qa::ROOT_ENV).map(std::path::PathBuf::from),
             advancement_session:None,
             advancement_toasts:Default::default(),
+            advancement_screen:None,
             #[cfg(test)]
             advancement_fixture:None,
             #[cfg(test)]
@@ -3119,11 +3163,12 @@ impl App {
     fn mob_voice(kind: MobKind) -> Sound {
         Sound::MobAmbient(match kind {
             MobKind::Pig => MobVoice::Pig,
-            MobKind::Cow => MobVoice::Cow,
+            MobKind::Cow | MobKind::MooshroomRed | MobKind::MooshroomBrown => MobVoice::Cow,
             MobKind::Chicken => MobVoice::Chicken,
             MobKind::Squid=>MobVoice::Squid,MobKind::GlowSquid=>MobVoice::GlowSquid,
             MobKind::Sheep => MobVoice::Sheep,
             MobKind::Rabbit => MobVoice::Rabbit,
+            MobKind::Wolf=>MobVoice::Wolf,
             MobKind::Zombie => MobVoice::Zombie,
             MobKind::Spider => MobVoice::Spider,
             MobKind::Enderman => MobVoice::Enderman,
@@ -3216,6 +3261,7 @@ impl App {
     }
 
     fn scroll_wheel(&mut self, delta: MouseScrollDelta) {
+        if self.advancement_screen.is_some(){return;}
         let vertical = match delta {
             MouseScrollDelta::LineDelta(_, y) => -f64::from(y),
             MouseScrollDelta::PixelDelta(p) => -p.y / 40.0,
@@ -3285,13 +3331,12 @@ impl App {
     /// (com um respiro entre blocos); no survival respeita dureza/ferramenta,
     /// dropa o item no mundo e gasta durabilidade.
     /// Loot de um mob morto (drop + orbes de XP) na posição dele.
-    fn mob_loot(
-        &mut self,
-        kind: MobKind,
-        pos: Vec3,
-        mut mob: Option<Mob>,
-        killed_by_player: bool,
-    ) {
+    fn mob_loot(&mut self,kind:MobKind,pos:Vec3,mob:Option<Mob>,killed_by_player:bool){
+        // Keep existing callers' XP behavior. Dispenser has explicit
+        // environmental attribution and cannot grant player-only XP.
+        self.mob_loot_with_xp(kind,pos,mob,killed_by_player,true);
+    }
+    fn mob_loot_with_xp(&mut self,kind:MobKind,pos:Vec3,mut mob:Option<Mob>,killed_by_player:bool,grant_xp:bool){
         // Projeção do ecossistema que morreu: o registro regional
         // perde o indivíduo no ledger (jogador ou ambiente).
         if let Some(eco_id) = mob.as_ref().and_then(|m| m.eco_id) {
@@ -3321,7 +3366,7 @@ impl App {
         for stack in stacks {
             self.drops.push(DroppedItem::new(stack, pos + Vec3::new(0.0, 0.5, 0.0), Vec3::new(0.0, 2.0, 0.0)));
         }
-        self.orbs.extend(split_xp_orbs(xp, pos + Vec3::new(0.0, 0.5, 0.0)));
+        if grant_xp{self.orbs.extend(split_xp_orbs(xp,pos+Vec3::new(0.,0.5,0.)));}
     }
 
     /// Distância do raio do olhar até o chefe, se ele estiver na mira
@@ -3759,6 +3804,17 @@ impl App {
 
     fn refresh_piston_edits(&mut self) {
         let edits = self.redstone.piston_edits().to_vec();
+        // Apenas o candidato QA de mel informa poses deslocadas. Um
+        // jogador apoiado acompanha uma única vez, se o destino não colidir.
+        for (source,dest) in self.redstone.take_honey_moves(){
+            if !self.player.flying&&!self.player.seated&&crate::honey::qa_scope(&self.world)
+                &&crate::honey::riding_at(source,self.player.aabb()){
+                let delta=Vec3::new((dest.x-source.x) as f32,(dest.y-source.y) as f32,(dest.z-source.z) as f32);
+                let old=self.player.pos;self.player.pos=self.player.pos+delta;
+                if crate::physics::aabb_collides(&self.world,self.player.aabb()){self.player.pos=old;}
+                break;
+            }
+        }
         for pos in self.redstone.take_piston_eggs() {
             let item = ItemStack::new(&self.items, crate::item::ITEM_DRAGON_EGG, 1);
             self.drops.push(DroppedItem::from_block(item,pos));
@@ -3906,6 +3962,13 @@ impl App {
         }
         let above = IVec3::new(below.x, below.y + 1, below.z);
         let id = self.world.get_block(above);
+        if let Some(pot)=crate::flower_pot::Pot::from_id(id){
+            if crate::flower_pot::qa_scope(&self.world)&&self.world.is_resident(below)&&!crate::flower_pot::Pot::support(&self.world,above){
+                self.world.set_block(above,crate::block::AIR);self.queue_affected(above);self.redstone.notify(above);self.fluids.notify(above);
+                if self.survival.mode==GameMode::Survival{for stack in pot.drops(&self.items){self.drops.push(DroppedItem::from_block(stack,above));}}
+            }
+            return;
+        }
         let mushroom = crate::block::is_small_mushroom(id);
         if !mushroom && !needs_support(id) && !needs_floor_support(id)
             && crate::block::cake_bites(id).is_none()
@@ -3952,6 +4015,27 @@ impl App {
         self.pop_unsupported(above);
     }
 
+    /// Antes de mover uma identidade de colônia, confere todos os
+    /// portadores vivos, não uma cópia arquivada dos drops do último save.
+    fn live_hive_claims_valid(&self)->bool{
+        let mut claims=Vec::new();save::collect_survival_hive_claims(&self.survival,&mut claims);
+        let extras=save::SaveExtras{
+            furnaces:&self.furnaces,chests:&self.chests,button_timers:self.redstone.button_timers(),
+            enchanting:&self.enchanting,anvils:&self.anvils,brewing:Some(&self.brewing),tech:Some(&self.tech),
+            village:None,endgame:None,structures:None,wither:None,beacons:None};
+        save::collect_live_hive_dimension(&self.world,&extras,&self.drops,&mut claims);
+        for d in &self.inactive{
+            let extras=save::SaveExtras{furnaces:&d.furnaces,chests:&d.chests,button_timers:d.redstone.button_timers(),
+                enchanting:&d.enchanting,anvils:&d.anvils,brewing:Some(&d.brewing),tech:Some(&d.tech),
+                village:None,endgame:None,structures:None,wither:None,beacons:None};
+            save::collect_live_hive_dimension(&d.world,&extras,&d.drops,&mut claims);
+        }
+        if let Some(s)=&self.shulker_session{save::collect_shulker_hive_claims(&s.boxes,&mut claims);}
+        for slot in self.craft_grid.cells.iter().chain(&self.cpu_grid).copied().chain(std::iter::once(self.cursor_stack)){
+            if let Some(s)=slot.filter(|s|s.hive_payload.is_some()){claims.push(s);}
+        }
+        self.survival.hive_bundles.validate_claims(claims)
+    }
     fn notify_frame(&mut self,f:crate::item_frame::ItemFrame){
         self.redstone.notify(f.support());
         self.redstone.notify(f.at);
@@ -3962,8 +4046,13 @@ impl App {
             f.normal()*0.7+Vec3::new(0.,0.4,0.)));
     }
     fn frame_break_drops(&mut self,f:crate::item_frame::ItemFrame,creative_attacker:bool){
+        // A causa do dano, não o modo atual do jogador, decide o drop.
+        // Portador de colônia única deve sobreviver mesmo ao atacante
+        // criativo: não criar cópia nem descartar a identidade.
+        if let Some(content)=f.stack(&self.items){
+            if !creative_attacker||content.hive_payload.is_some(){self.drop_frame_stack(f,content);}
+        }
         if !creative_attacker {
-            if let Some(content)=f.stack(&self.items){self.drop_frame_stack(f,content);}
             let frame=ItemStack::new(&self.items,f.item_id(),1);
             self.drop_frame_stack(f,frame);
         }
@@ -3972,7 +4061,7 @@ impl App {
     fn strike_item_frame(&mut self,f:crate::item_frame::ItemFrame,creative_attacker:bool)->bool{
         let Some(previous)=self.world.attack_item_frame(f)else{return false;};
         if let Some(content)=previous.stack(&self.items){
-            if !creative_attacker{self.drop_frame_stack(previous,content);}
+            if !creative_attacker||content.hive_payload.is_some(){self.drop_frame_stack(previous,content);}
             self.notify_frame(previous);
         }else{self.frame_break_drops(previous,creative_attacker);}
         true
@@ -4041,6 +4130,41 @@ impl App {
         if self.survival.mode==GameMode::Survival{self.survival.inventory.consume_from(self.survival.inventory.selected,1);}
         true
     }
+    fn armor_stand_hit_qa(&self,eye:Vec3,dir:Vec3,reach:f32)->Option<(usize,f32)>{
+        if self.world.armor_stands().is_empty()||!crate::armor_stand::qa_scope(&self.world){return None;}
+        let (i,d)=self.world.armor_stands().iter().enumerate().filter(|(_,s)|self.world.is_resident(s.pos.block_pos()))
+            .filter_map(|(i,s)|ray_hit_aabb(s.aabb(),eye,dir,reach).map(|d|(i,d))).min_by(|a,b|a.1.total_cmp(&b.1))?;
+        if raycast_selection(&self.world,eye,dir,reach).is_some_and(|h|h.distance<d)
+            ||nearest_mob_hit(&self.mobs,eye,dir,reach).is_some_and(|(_,t)|t<d){return None;}
+        Some((i,d))
+    }
+    fn use_armor_stand_qa(&mut self,eye:Vec3,dir:Vec3,initial_click:bool)->bool{
+        let reach=if self.survival.mode.is_creative(){5.}else{3.};
+        let Some((i,d))=self.armor_stand_hit_qa(eye,dir,reach)else{return false;};
+        if initial_click{
+            let height=(eye+dir*d).y-self.world.armor_stands()[i].pos.y;
+            let slot=self.survival.inventory.selected;let mut held=self.survival.inventory.slots[slot];
+            if self.world.armor_stands_mut()[i].interact_qa(&mut held,height,self.survival.mode.is_creative(),&self.items){
+                self.survival.inventory.slots[slot]=held;
+            }
+        }
+        true
+    }
+    fn attack_armor_stand_qa(&mut self,eye:Vec3,dir:Vec3)->bool{
+        let reach=if self.survival.mode.is_creative(){5.}else{3.};
+        let Some((i,_))=self.armor_stand_hit_qa(eye,dir,reach)else{return false;};
+        self.breaking.reset();if self.mouse_left&&self.armor_stand_attack_locked{return true;}
+        self.armor_stand_attack_locked=self.mouse_left;
+        let creative=self.survival.mode.is_creative();
+        if creative||self.world.armor_stands()[i].hit_window>0{
+            let s=self.world.armor_stands_mut().remove(i);
+            if !creative{
+                self.drops.push(DroppedItem::new(ItemStack::new(&self.items,crate::item::ITEM_ARMOR_STAND,1),s.pos,Vec3::new(0.,0.3,0.)));
+                for item in s.armor.into_iter().flatten(){self.drops.push(DroppedItem::new(item,s.pos+Vec3::new(0.,0.55,0.),Vec3::new(0.,0.3,0.)));}
+            }
+        }else{self.world.armor_stands_mut()[i].hit_window=5;}
+        true
+    }
     fn attack_ship_frame(&mut self, eye: Vec3, dir: Vec3) -> bool {
         let reach=if self.survival.mode.is_creative(){5.0}else{3.0};
         let Some(f)=self.frame_hit(eye,dir,reach) else{return false;};
@@ -4059,8 +4183,8 @@ impl App {
         if initial_click {
             let changed=if f.occupied(){self.world.rotate_frame_item(f)}
                 else if let Some(stack)=self.held_stack(){
-                    if self.world.insert_frame_item(f,stack,&self.items){
-                        if self.survival.mode==GameMode::Survival{
+                    if (stack.hive_payload.is_none()||self.live_hive_claims_valid())&&self.survival.hive_bundles.valid_claim(stack)&&self.world.insert_frame_item(f,stack,&self.items){
+                        if self.survival.mode==GameMode::Survival||stack.hive_payload.is_some(){
                             self.survival.inventory.consume_from(self.survival.inventory.selected,1);
                         }
                         true
@@ -4073,9 +4197,10 @@ impl App {
 
     fn prune_sign_support(&mut self,edited:Option<IVec3>){
         for p in self.world.unsupported_signs(edited){
+            let item=self.items.item_for_block(self.world.get_block(p));
             self.world.set_block(p,crate::block::AIR);
             self.queue_affected(p);self.redstone.notify(p);self.fluids.notify(p);
-            self.drops.push(DroppedItem::from_block(ItemStack::new(&self.items,crate::item::ITEM_OAK_SIGN,1),p));
+            if let Some(id)=item{self.drops.push(DroppedItem::from_block(ItemStack::new(&self.items,id,1),p));}
         }
     }
     fn prune_item_frame_support(&mut self){
@@ -4101,13 +4226,16 @@ impl App {
     // Apenas o golpe que muda vida de positiva para zero entrega a
     // recompensa. Um registro derrotado carregado nunca roda sorteio.
     fn apply_shulker_player_hit(&mut self, i: usize, damage: f32, arrow: bool) {
+        self.apply_shulker_hit(i,damage,arrow,true);
+    }
+    fn apply_shulker_hit(&mut self,i:usize,damage:f32,arrow:bool,by_player:bool){
         let Some(guard) = self.endgame.shulkers.guards.get_mut(i) else { return; };
         if !guard.hurt(damage, arrow) || guard.health > 0. { return; }
         let pos = guard.center();
         use crate::item::ITEM_SHULKER_SHELL;
         use crate::vanilla_loot::{LootContext, shulker_shell_fallback};
         let mut ctx = LootContext::new(guard.loot_seed(self.world.seed));
-        ctx.killed_by_player = true;
+        ctx.killed_by_player = by_player;
         ctx.has_entity = true;
         let data = crate::vanilla_data::global();
         if let Some((data, table)) = data.and_then(|d| d.loot.shulker.as_ref().map(|t| (d, t))) {
@@ -4119,7 +4247,7 @@ impl App {
             let stack = ItemStack::new(&self.items, ITEM_SHULKER_SHELL, 1);
             self.drops.push(DroppedItem::new(stack, pos, Vec3::new(0., 2., 0.)));
         }
-        self.orbs.extend(split_xp_orbs(crate::shulker::PLAYER_DEATH_XP, pos));
+        if by_player{self.orbs.extend(split_xp_orbs(crate::shulker::PLAYER_DEATH_XP,pos));}
     }
 
     fn attack_shulker(&mut self,eye:Vec3,dir:Vec3)->bool {
@@ -4176,7 +4304,7 @@ impl App {
         self.attack_cooldown = (self.attack_cooldown - dt).max(0.0);
         if !self.mouse_left || !self.grabbed || self.ui_open {
             self.egg_attack_locked = false;
-            self.frame_attack_locked=false;
+            self.frame_attack_locked=false;self.armor_stand_attack_locked=false;
             self.breaking.reset();
             return;
         }
@@ -4189,7 +4317,7 @@ impl App {
             return;
         }
         if self.attack_shulker(eye,dir) || self.attack_painting(eye,dir)||self.attack_ship_frame(eye,dir) { return; }
-        if self.attack_phantom_qa(eye,dir) || self.attack_bee_qa(eye,dir) { return; }
+        if self.attack_phantom_qa(eye,dir) || self.attack_bee_qa(eye,dir) || self.attack_armor_stand_qa(eye,dir) { return; }
         if let Some(wither_dist) = self.wither_ray_hit().filter(|d| *d <= 4.5) {
             let block_closer = raycast(&self.world, eye, dir, 6.0)
                 .map(|hit| hit.distance < wither_dist)
@@ -4255,8 +4383,20 @@ impl App {
             return;
         }
         if crate::bee::HivePose::from_id(hit.id).is_some()&&held.is_some_and(|h|h.enchants.level(crate::enchant::Enchantment::SilkTouch)>0){
-            // Candidata: pilha de inventário ainda não representa minecraft:bees.
-            // Recusa sem destruir/duplicar uma colônia ocupada ou nível armazenado.
+            let scope=crate::hive_bundle::qa_scope(&self.world)||self.inactive.iter().any(|d|crate::hive_bundle::qa_scope(&d.world));
+            if self.survival.mode==GameMode::Survival&&scope{
+                if self.drops.len()>=crate::drops::DROP_ARCHIVE_LIMIT||!self.live_hive_claims_valid(){self.breaking.reset();return;}
+                if let Some(stack)=crate::hive_bundle::extract(&mut self.world,hit.block,&mut self.survival.hive_bundles,&self.items){
+                    self.play_at_block(Sound::BlockBreak(material_for_block(hit.id)),hit.block);
+                    self.particles.burst_break(hit.block,def.face_tile(0));
+                    self.drops.push(DroppedItem::from_block(stack,hit.block));self.queue_affected(hit.block);
+                    self.redstone.notify(hit.block);self.fluids.notify(hit.block);
+                    damage_held_tool(&mut self.survival,&self.items);self.survival.add_exhaustion(0.005);
+                    self.check_chorus_neighbors(hit.block);self.pop_unsupported(hit.block);
+                }
+                self.breaking.reset();return;
+            }
+            // Fora da candidata QA, mantém a recusa previamente existente.
             if self.world.bees.hives.get(&hit.block).is_some_and(|h|h.honey>0)||self.world.bees.bees.iter().any(|b|b.hive==Some(hit.block)&&b.phase==crate::bee::Phase::Inside){
                 self.breaking.reset();return;
             }
@@ -4270,6 +4410,12 @@ impl App {
         self.particles.burst_break(hit.block, def.face_tile(0));
         if crate::block::is_ender_chest(hit.id) && self.ender_chest_open == Some(hit.block) {
             self.close_ui();
+        }
+        if crate::dispenser::state(hit.id).is_some(){
+            if let Some(inv)=self.world.dispensers.inventories.get_mut(&hit.block){
+                for stack in inv.slots.iter_mut().filter_map(Option::take){self.drops.push(DroppedItem::from_block(stack,hit.block));}
+            }
+            if self.dispenser_open==Some(hit.block){self.close_ui();}
         }
         // Só o lado quebrado dropa seu inventário; o parceiro vira simples.
         if crate::block::is_chest(hit.id) {
@@ -4414,6 +4560,8 @@ impl App {
                 self.drops.push(DroppedItem::new(stack, center, Vec3::new(0.0, 2.0, 0.0)));
             }
         }
+        #[cfg(feature="experimental-jukebox")]
+        if hit.id==crate::jukebox::JUKEBOX_BLOCK{self.eject_jukebox(hit.block);}
         self.world.set_block(hit.block, crate::block::AIR);
         if hit.id == crate::block::END_CRYSTAL {
             self.on_end_crystal_destroyed(hit.block);
@@ -4719,8 +4867,11 @@ impl App {
             self.fishing_use_elapsed = Some(0.0);
         }
         let Reel::Caught(catch) = result else { return };
-        if let Some(left) = crate::fishing::award_catch(catch,&mut self.survival,&self.items) {
-            self.drops.push(crate::drops::DroppedItem::new(left, self.player.pos + Vec3::new(0.,0.6,0.), Vec3::ZERO));
+        if let Some(award) = crate::fishing::award_catch_report(catch,&mut self.survival,&self.items) {
+            if let Some(left)=award.leftover{
+                self.drops.push(crate::drops::DroppedItem::new(left, self.player.pos + Vec3::new(0.,0.6,0.), Vec3::ZERO));
+            }
+            self.observe_qa_advancement(crate::advancement::Event::FishingCaught(&award.reward));
         }
     }
 
@@ -4771,6 +4922,7 @@ impl App {
         let dir = self.player.look_dir();
         #[cfg(feature = "qa-cat-arena")]
         if initial_click && self.use_cat_qa(eye, dir) { return; }
+        if self.pig_mount.is_some(){return;} // no unverified boost/item use on the mount
         if initial_click && self.bottle_dragon_breath() { return; }
         if initial_click && (self.use_horse(eye, dir) || self.use_cart(eye, dir) || self.use_boat(eye, dir)) {
             return;
@@ -4778,19 +4930,60 @@ impl App {
         if initial_click&&self.feed_bee_qa(eye,dir){return;}
         if self.use_item_frame(eye,dir,initial_click){return;}
         if self.painting_hit(eye,dir,if self.survival.mode.is_creative(){5.}else{3.}).is_some(){return;}
+        if self.use_armor_stand_qa(eye,dir,initial_click){return;}
         let hit = raycast(&self.world, eye, dir, 6.0);
+        if self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_ARMOR_STAND){
+            if initial_click{
+                if let Some(h)=hit.filter(|h|h.normal==IVec3::new(0,1,0)&&h.distance<=if self.survival.mode.is_creative(){5.}else{4.5}){
+                    let p=h.place_pos();
+                    if let Some(st)=crate::armor_stand::Stand::new(Vec3::new(p.x as f32+0.5,p.y as f32,p.z as f32+0.5),self.player.yaw){
+                        let clear=self.mobs.iter().all(|m|!m.aabb().intersects(st.aabb()));
+                        if clear&&self.world.place_armor_stand_qa(st,self.player.aabb())&&self.survival.mode==GameMode::Survival{
+                            self.survival.inventory.consume_from(self.survival.inventory.selected,1);
+                        }
+                    }
+                }
+            }
+            return;
+        }
+
         // Control = agachar e modificador de mundo (forcar bloco,
         // filtro, tirar celula); sem Control o clique abre
         // comercio/tela. Ver crate::keys.
         let sneaking = sneak_pressed(self.mod_keys());
+        #[cfg(feature="experimental-jukebox")]
+        if let Some(block)=hit.filter(|h|h.id==crate::jukebox::JUKEBOX_BLOCK&&!sneaking){
+            if initial_click{self.jukebox_interact(block.block);}
+            return;
+        }
         if let Some(block)=hit.filter(|h|crate::sign::SignPose::from_id(h.id).is_some()){
-            if !sneaking {
+            if !sneaking && !(self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_OAK_HANGING_SIGN)&&matches!(crate::sign::SignPose::from_id(block.id),Some(crate::sign::SignPose::Hanging(_)))&&block.normal.y<0) {
                 if initial_click{
                     let pose=crate::sign::SignPose::from_id(block.id).unwrap();
-                    self.open_sign(block.block,pose.side(block.block,eye));
+                    let side=pose.side(block.block,eye);
+                    if let Some(action)=self.held_stack().and_then(|s|crate::sign::StyleAction::from_item(s.item)){
+                        if self.world.apply_sign_style(block.block,side,action)&&self.survival.mode==GameMode::Survival{
+                            self.survival.inventory.consume_from(self.survival.inventory.selected,1);
+                        }
+                    }else{self.open_sign(block.block,side);}
                 }
                 return;
             }
+        }
+        if self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_OAK_HANGING_SIGN){
+            if initial_click {
+                if let Some(target)=hit.filter(|h|h.distance<=if self.survival.mode.is_creative(){5.}else{4.5}){
+                    if let Some(h)=crate::hanging_sign::HangingPose::from_click_qa(&self.world,target.block,target.normal,self.player.yaw,sneaking){
+                        let at=target.place_pos();let pose=crate::sign::SignPose::Hanging(h);
+                        if self.world.place_sign(at,pose){
+                            if self.survival.mode==GameMode::Survival{self.survival.inventory.consume_from(self.survival.inventory.selected,1);}
+                            self.queue_affected(at);self.redstone.notify(at);self.fluids.notify(at);
+                            self.play_at_block(Sound::BlockPlace(material_for_block(pose.id())),at);self.open_sign(at,0);
+                        }
+                    }
+                }
+            }
+            return;
         }
         if self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_OAK_SIGN){
             if initial_click{
@@ -4925,7 +5118,7 @@ impl App {
             let obstruction = hit.map_or(4.0, |h| h.distance.min(4.0));
             let target = if regular.is_some_and(|(_, d)| d <= obstruction)
                 || !self.held_stack().is_some_and(|st| {
-                    matches!(st.item, crate::item::ITEM_BUCKET | crate::item::ITEM_WHEAT)
+                    matches!(st.item, crate::item::ITEM_BUCKET | crate::item::ITEM_WHEAT | crate::item::ITEM_BOWL | crate::item::ITEM_SHEARS)
                 })
             {
                 regular
@@ -4935,7 +5128,7 @@ impl App {
                 let mut visible = None;
                 let time = self.start.elapsed().as_secs_f32();
                 for (index, mob) in self.mobs.iter().enumerate() {
-                    if mob.kind != MobKind::Cow || mob.is_juvenile()
+                    if !mob.kind.is_bovine() || mob.is_juvenile()
                         || mob.health <= 0.0 || mob.eco_id.is_some() {
                         continue;
                     }
@@ -4951,6 +5144,8 @@ impl App {
             };
             if let Some((index, dist)) = target {
                 let block_closer = hit.map(|h| h.distance < dist).unwrap_or(false);
+                if !block_closer && self.try_use_pig(index){return;}
+                if !block_closer && self.use_wolf_qa(index){return;}
                 if !block_closer && self.eco.is_none() && self.mobs[index].kind == MobKind::Sheep
                     && self.held_stack().is_some_and(|item| crate::dye_palette::DyeColor::from_dye(item.item).is_some())
                 {
@@ -4979,7 +5174,27 @@ impl App {
                     }
                     return;
                 }
-                if !block_closer && self.mobs[index].kind == MobKind::Cow
+                if !block_closer && self.eco.is_none() && self.mobs[index].kind.is_mooshroom()
+                    && self.held_stack().is_some_and(|st|st.item==crate::item::ITEM_BOWL){
+                    match crate::mooshroom::stew(&self.mobs[index],&mut self.survival,&self.items){
+                        crate::milk::BucketUse::Drop(item)=>self.drop_stack(item,0.),
+                        crate::milk::BucketUse::Applied=>self.audio.play(Sound::UiClick,0.6),
+                        crate::milk::BucketUse::Rejected=>{},
+                    }
+                    return;
+                }
+                if !block_closer && self.eco.is_none() && self.mobs[index].kind.is_mooshroom()
+                    && self.held_stack().is_some_and(|st|st.item==crate::item::ITEM_SHEARS){
+                    let has_space=self.mobs[index].farm_kept||self.mobs.iter().filter(|m|m.farm_kept).count()<crate::farm_save::CAP;
+                    if has_space{
+                        let mob=&mut self.mobs[index];
+                        if let Some(stack)=crate::mooshroom::shear(mob,&mut self.survival,&self.items){
+                            self.drops.push(DroppedItem::new(stack,mob.pos+Vec3::new(0.,0.6,0.),Vec3::new(0.,2.,0.)));
+                        }
+                    }
+                    return;
+                }
+                if !block_closer && self.mobs[index].kind.is_bovine()
                     && self.held_stack().is_some_and(|st| st.item == crate::item::ITEM_BUCKET)
                 {
                     let cow = &self.mobs[index];
@@ -5022,13 +5237,58 @@ impl App {
         // Entidades acima e recipientes abaixo conservam a mira
         // anterior. Só refina o raio de seleção se ele terminou na
         // célula do alçapão; o caso normal não faz um segundo DDA.
-        let hit = if hit.is_some_and(|h| crate::block::is_trapdoor(h.id))
+        let hit = if hit.is_some_and(|h| crate::block::is_trapdoor(h.id)||crate::flower_pot::Pot::from_id(h.id).is_some())
             && !matches!(self.held_stack().map(|s| s.item),
                 Some(ITEM_BUCKET | ITEM_WATER_BUCKET | ITEM_LAVA_BUCKET | crate::item::ITEM_COD_BUCKET
                     | ITEM_GLASS_BOTTLE | crate::item::ITEM_WATER_BOTTLE)) {
             raycast_selection(&self.world, eye, dir, 6.0)
         } else { hit };
+        // Flower pot state has no separate inventory. Transactional use
+        // before generic block placement, scoped to the disposable arena.
+        if let Some(h)=hit.filter(|h|crate::flower_pot::Pot::from_id(h.id).is_some()){
+            if initial_click&&!sneaking{
+                let slot=self.survival.inventory.selected;let mut stack=self.survival.inventory.slots[slot];
+                if crate::flower_pot::interact_qa(&mut self.world,h.block,&mut stack,self.survival.mode.is_creative(),&self.items){
+                    self.survival.inventory.slots[slot]=stack;self.queue_affected(h.block);self.redstone.notify(h.block);self.fluids.notify(h.block);
+                    self.viewmodel.trigger_swing();
+                }
+            }
+            return;
+        }
+        if self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_FLOWER_POT){
+            if initial_click{
+                if let Some(h)=hit.filter(|h|h.normal==IVec3::new(0,1,0)&&h.distance<=if self.survival.mode.is_creative(){5.}else{4.5}){
+                    let at=h.place_pos();
+                    let (lo,hi)=crate::flower_pot::Pot::EMPTY.bounds_qa();let q=Vec3::new(at.x as f32,at.y as f32,at.z as f32);
+                    let bounds=crate::math::Aabb{min:q+Vec3::new(lo[0],lo[1],lo[2]),max:q+Vec3::new(hi[0],hi[1],hi[2])};
+                    if !bounds.intersects(self.player.aabb())&&crate::flower_pot::place_qa(&mut self.world,at){
+                        if self.survival.mode==GameMode::Survival{self.survival.inventory.consume_from(self.survival.inventory.selected,1);}
+                        self.queue_affected(at);self.redstone.notify(at);self.fluids.notify(at);
+                        self.play_at_block(Sound::BlockPlace(material_for_block(crate::block::FLOWER_POT)),at);self.viewmodel.trigger_swing();
+                    }
+                }
+            }
+            return;
+        }
         if let Some(hit) = hit {
+            // Java 1.13: machado remove casca preservando o eixo real.
+            // Apenas carvalho; troncos já gerados não são migrados.
+            if initial_click&&self.held_stack().and_then(|st|self.items.get(st.item)).and_then(|d|d.tool)
+                .is_some_and(|tool|tool.kind==crate::block::ToolKind::Axe)
+            {
+                if let Some((false,axis))=crate::block::oak_log_state(hit.id){
+                    let reach=if self.survival.mode.is_creative(){5.}else{4.5};
+                    if hit.distance<=reach&&self.world.is_resident(hit.block)&&self.world.get_block(hit.block)==hit.id{
+                        let stripped=crate::block::oak_log_block(true,axis).unwrap();
+                        self.world.set_block(hit.block,stripped);
+                        damage_held_tool(&mut self.survival,&self.items);
+                        self.queue_affected(hit.block);self.redstone.notify(hit.block);self.fluids.notify(hit.block);
+                        self.play_at_block(Sound::BlockPlace(material_for_block(stripped)),hit.block);
+                        self.viewmodel.trigger_swing();
+                    }
+                    return;
+                }
+            }
             if initial_click && !sneaking && crate::campfire::is_campfire(hit.id)
                 && self.use_campfire(hit.block) { return; }
             if initial_click && !sneaking
@@ -5408,6 +5668,7 @@ impl App {
                     self.open_ender_chest(hit.block);
                     return;
                 }
+                if crate::dispenser::state(hit.id).is_some(){self.open_dispenser(hit.block);return;}
                 if crate::block::is_chest(hit.id) {
                     self.open_chest(hit.block);
                     return;
@@ -5745,6 +6006,11 @@ impl App {
                 } else if block == crate::block::PURPUR_STAIRS {
                     crate::end_city::purpur_stairs(facing, slab_placement(hit.normal.y, hit_frac_y) == 1,
                         crate::end_city::StairShape::Straight).unwrap_or(block)
+                } else if let Some((stripped,_))=crate::block::oak_log_state(block){
+                    let Some(axis)=crate::block::oak_axis_from_normal(hit.normal)else{return;};
+                    crate::block::oak_log_block(stripped,axis).unwrap()
+                } else if crate::block::chain_axis(block).is_some(){
+                    let Some(pose)=crate::block::chain_from_normal(hit.normal)else{return;};pose
                 } else if block == crate::block::PURPUR_PILLAR_Y {
                     if hit.normal.x != 0 { crate::block::PURPUR_PILLAR_X }
                     else if hit.normal.z != 0 { crate::block::PURPUR_PILLAR_Z }
@@ -5761,6 +6027,8 @@ impl App {
                     trapdoor_placement(hit.normal, hit_frac_y, facing)
                 } else if crate::block::comparator_state(block).is_some() {
                     crate::block::comparator_block(facing,false,0)
+                } else if crate::dispenser::state(block).is_some(){
+                    crate::dispenser::placement(block,dir)
                 } else if crate::observer::state(block).is_some() {
                     crate::observer::placement(dir)
                 } else if crate::block::repeater_state(block).is_some() {
@@ -5787,7 +6055,22 @@ impl App {
                 if solid_at(self, pos, placed) {
                     return;
                 }
+                if let Some(stack)=self.held_stack().filter(|s|s.hive_payload.is_some()){
+                    // Identidade única também no Criativo: nunca clona ocupantes.
+                    if initial_click&&self.live_hive_claims_valid()&&crate::bee::HivePose::from_id(placed).is_some()&&crate::hive_bundle::place(
+                        &mut self.world,pos,facing^1,stack,&mut self.survival.hive_bundles){
+                        self.survival.inventory.consume_from(self.survival.inventory.selected,1);
+                        self.queue_affected(pos);self.redstone.notify(pos);self.fluids.notify(pos);
+                        self.play_at_block(Sound::BlockPlace(material_for_block(placed)),pos);
+                        self.particles.burst_place(pos,self.world.registry.get(self.world.get_block(pos)).face_tile(0));
+                        if !self.viewmodel.is_swinging(){self.viewmodel.trigger_swing();}
+                    }
+                    return;
+                }
                 let current = self.world.get_block(pos);
+                // Correntes waterlogged exigem coexistência de bloco/fluido;
+                // por ora recusamos sem consumir, jamais substituímos água.
+                if crate::block::chain_axis(placed).is_some()&&(!current.is_air()||!self.world.is_resident(pos)){return;}
                 if current.is_air() || is_fluid(current) {
                     if placed == crate::block::CHORUS_FLOWER
                         && (!current.is_air() || !crate::farming::chorus_flower_supported(&self.world,pos))
@@ -5858,6 +6141,11 @@ impl App {
                         if let Some(other) = other { self.queue_affected(other); }
                     } else {
                         self.world.set_block(pos, placed);
+                        if crate::bee::HivePose::from_id(placed).is_some()&&(crate::hive_bundle::qa_scope(&self.world)||self.inactive.iter().any(|d|crate::hive_bundle::qa_scope(&d.world))){
+                            if let Some(name)=self.held_stack().and_then(|s|s.name){
+                                if self.world.bees.hives.contains_key(&pos){self.world.bees.hive_names.insert(pos,name);}
+                            }
+                        }
                     }
                     if matches!(placed,crate::block::SAND|crate::block::GRAVEL) {
                         self.notify_falling(pos);
@@ -6058,11 +6346,38 @@ impl App {
         }
     }
 
+    // Só a sala QA assinada habilita avanços por enquanto. O atalho
+    // padrão L abre a tela e Esc/L fecham, sem interferir em outras UIs.
+    fn open_advancement_screen(&mut self)->bool{
+        if self.screen!=ShellScreen::Playing||self.ui_open||self.survival.is_dead(){return false;}
+        let Some(session)=&self.advancement_session else{return false;};
+        let data=crate::vanilla_data::global();
+        #[cfg(test)]
+        let data=self.advancement_recipe_fixture.as_ref().or(data);
+        let catalog=data.map(|d|&d.advancements);
+        #[cfg(test)]
+        let catalog=self.advancement_fixture.as_ref().or(catalog);
+        let Some(catalog)=catalog else{return false;};
+        let view=crate::hud::advancement_screen::Screen::new(catalog,&session.progress,data,crate::texpack::global(),&self.items);
+        self.open_ui(2,2);
+        self.advancement_screen=Some(view);
+        true
+    }
+    fn advancement_screen_key(&mut self,code:KeyCode,state:ElementState,repeat:bool)->bool{
+        if self.advancement_screen.is_some(){
+            if state==ElementState::Pressed&&!repeat&&matches!(code,KeyCode::Escape|KeyCode::KeyL){self.close_ui();}
+            if state==ElementState::Released{self.keys.remove(&code);}
+            return true;
+        }
+        state==ElementState::Pressed&&!repeat&&code==KeyCode::KeyL&&self.open_advancement_screen()
+    }
+
     fn open_ui(&mut self, craft_width: usize, craft_height: usize) {
         self.close_ui();
         self.craft_grid = CraftingGrid::new(craft_width, craft_height);
         self.furnace_open = None;
         self.chest_open = None;
+        self.dispenser_open=None;
         self.enchant_open = None;
         self.anvil_open = None;
         self.brewing_open = None;
@@ -6090,6 +6405,7 @@ impl App {
         self.redstone.notify_furnace_inventory(&self.world,pos);
         self.furnace_open = Some(pos);
         self.chest_open = None;
+        self.dispenser_open=None;
         self.enchant_open = None;
         self.anvil_open = None;
         self.brewing_open = None;
@@ -6151,6 +6467,7 @@ impl App {
         self.enchant_open = Some(pos);
         self.furnace_open = None;
         self.chest_open = None;
+        self.dispenser_open=None;
         self.anvil_open = None;
         self.brewing_open = None;
         self.ui_open = true;
@@ -6167,6 +6484,7 @@ impl App {
         self.anvil_open = Some(pos);
         self.furnace_open = None;
         self.chest_open = None;
+        self.dispenser_open=None;
         self.enchant_open = None;
         self.brewing_open = None;
         self.ui_open = true;
@@ -6184,6 +6502,7 @@ impl App {
         self.brewing_open = Some(pos);
         self.furnace_open = None;
         self.chest_open = None;
+        self.dispenser_open=None;
         self.enchant_open = None;
         self.anvil_open = None;
         self.machine_open = None;
@@ -6205,6 +6524,7 @@ impl App {
         self.cpu_open = None;
         self.furnace_open = None;
         self.chest_open = None;
+        self.dispenser_open=None;
         self.enchant_open = None;
         self.anvil_open = None;
         self.brewing_open = None;
@@ -6224,6 +6544,7 @@ impl App {
         self.terminal_scroll = TerminalScroll::new();
         self.furnace_open = None;
         self.chest_open = None;
+        self.dispenser_open=None;
         self.enchant_open = None;
         self.anvil_open = None;
         self.brewing_open = None;
@@ -6243,6 +6564,7 @@ impl App {
         self.cpu_open = Some(pos);
         self.furnace_open = None;
         self.chest_open = None;
+        self.dispenser_open=None;
         self.enchant_open = None;
         self.anvil_open = None;
         self.brewing_open = None;
@@ -6562,6 +6884,7 @@ impl App {
         debug_assert!(self.trade_session.inputs.iter().all(Option::is_none));
         self.furnace_open = None;
         self.chest_open = None;
+        self.dispenser_open=None;
         self.enchant_open = None;
         self.anvil_open = None;
         self.brewing_open = None;
@@ -6697,9 +7020,9 @@ impl App {
     }
 
     fn open_sign(&mut self,at:IVec3,side:usize){
-        let Some(text)=self.world.sign_texts().get(&at).map(|s|s.sides[side].clone())else{return;};
+        let Some((text,style))=self.world.sign_texts().get(&at).filter(|s|!s.waxed&&side<2).map(|s|(s.sides[side].clone(),s.styles[side]))else{return;};
         if self.ui_open{self.close_ui();}
-        self.sign_edit=Some(crate::sign::EditSign{at,id:self.world.get_block(at),side,line:0,text});
+        self.sign_edit=Some(crate::sign::EditSign{at,id:self.world.get_block(at),side,line:0,text,style});
         self.ui_open=true;self.keys.clear();self.mouse_left=false;self.mouse_right=false;
         self.set_grab(false);
     }
@@ -6736,6 +7059,7 @@ impl App {
             return;
         }
         self.ui_open = false;
+        self.advancement_screen=None;
         if let Some(edit)=self.sign_edit.take(){
             self.world.set_sign_text(edit.at,edit.id,edit.side,edit.text);
         }
@@ -6744,6 +7068,7 @@ impl App {
         self.jump_double_tap.reset();
         self.furnace_open = None;
         self.chest_open = None;
+        self.dispenser_open=None;
         self.shulker_box_open = None;
         self.hopper_qa_open = None;
         self.horse_equipment_open = None;
@@ -6779,6 +7104,7 @@ impl App {
             && self.craft_grid.height == 2
             && self.furnace_open.is_none()
             && self.chest_open.is_none()
+            && self.dispenser_open.is_none()
             && self.shulker_box_open.is_none()
             && self.hopper_qa_open.is_none()
             && self.ender_chest_open.is_none()
@@ -6949,6 +7275,8 @@ impl App {
             self.horse_equipment_drop(id, all)
         } else if let Some(pos) = self.ender_chest_open {
             self.ender_chest_drop(pos, all)
+        } else if let Some(pos)=self.dispenser_open {
+            self.dispenser_drop(pos,all)
         } else if let Some(pos)=self.hopper_qa_open {
             self.hopper_qa_drop(pos,all)
         } else if let Some(pos) = self.shulker_box_open {
@@ -7672,6 +8000,11 @@ impl App {
                         option.lapis_cost
                     );
                     self.enchanting.insert(pos, state);
+                    if let Some(item)=state.item{
+                        self.observe_qa_advancement(crate::advancement::Event::Enchanted{
+                            item:&item,levels:option.level_cost,
+                        });
+                    }
                 } else {
                     println!(
                         "Sem nivel/lapis: precisa nivel {} e {} lapis (voce: nivel {}).",
@@ -7797,6 +8130,13 @@ impl App {
 
     /// Clique na tela de inventário/crafting.
     fn ui_click(&mut self, right_button: bool) {
+        if let Some(screen)=&mut self.advancement_screen{
+            if !right_button{
+                let (w,h)=self.gfx.as_ref().map_or((1280,720),|g|(g.config.width,g.config.height));
+                screen.press(w,h,self.mouse_ndc);
+            }
+            return;
+        }
         if self.sign_edit.is_some(){
             let (x,y)=self.mouse_ndc;let p=crate::hud::SIGN_DONE;
             if !right_button&&(p.0..=p.2).contains(&x)&&(p.1..=p.3).contains(&y){self.close_ui();}
@@ -7811,6 +8151,7 @@ impl App {
             self.ender_chest_click(pos, right_button);
             return;
         }
+        if let Some(pos)=self.dispenser_open {self.dispenser_click(pos,right_button);return;}
         if let Some(pos) = self.hopper_qa_open {
             self.hopper_qa_click(pos,right_button);
             return;
@@ -8051,6 +8392,8 @@ impl App {
         if let Some(profile)=&self.city_profile {
             profile.accept_resident_sentries(&self.world,&mut self.endgame);
         }
+        #[cfg(feature="experimental-jukebox")]
+        self.resume_jukebox_dimension_audio();
     }
 
     fn replace_city_profile(&mut self, profile: Option<save::end_city_profile::CityProfile>) {
@@ -8127,6 +8470,8 @@ impl App {
         self.detach_vehicle();
         self.stone_plates.release_where(&mut self.world,&mut self.redstone,|_,_|true);
         self.stone_plate_acc=0.0;
+        #[cfg(feature="experimental-jukebox")]
+        {self.prune_jukeboxes();self.stop_jukebox_dimension_audio();}
         let from = self.world.dimension;
         // Garante o destino e guarda o estado atual como inativo dele:
         // troca campo a campo com o estado do destino e renomeia esse
@@ -8347,6 +8692,7 @@ impl App {
         // validação; remove o restante sem recontar os já explodidos.
         for f in self.world.prune_item_frames(None){self.frame_break_drops(f,creative_attacker);}
         self.explosion_drops(&destroyed, 3);
+        self.drain_dispenser_orphans();
         for &(pos,id) in &destroyed {
             if crate::campfire::is_campfire(id) { self.drop_campfire_contents(pos); }
         }
@@ -8664,8 +9010,18 @@ impl App {
         self.close_ui();
         self.sync_villager_restock_day();
         self.prune_item_frame_support();self.prune_sign_support(None);
+        self.drain_dispenser_orphans();
         self.world.flush_observer_brewing();
-        for dim in &mut self.inactive{dim.world.flush_observer_brewing();}
+        for dim in &mut self.inactive{
+            dim.world.flush_observer_brewing();
+            dim.drops.extend(std::mem::take(&mut dim.world.dispensers.orphaned).into_iter().map(|(p,s)|DroppedItem::from_block(s,p)));
+        }
+        if !self.world.dispensers.valid(&self.world,&self.items)||self.inactive.iter().any(|d|!d.world.dispensers.valid(&d.world,&self.items)){
+            self.show_error("NÃO DEU PARA SALVAR","Inventário do ejetor/dispensador inválido. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
+            return false;
+        }
+        #[cfg(feature="experimental-jukebox")]
+        {self.prune_jukeboxes();self.prune_inactive_jukeboxes();}
         if !self.world.valid_sign_records()||self.inactive.iter().any(|d|!d.world.valid_sign_records()){
             self.show_error("NÃO DEU PARA SALVAR","Texto de placas inválido. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
             return false;
@@ -8744,9 +9100,17 @@ impl App {
             self.show_error("NÃO DEU PARA SALVAR","Não foi possível gravar lulas. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
             return false;
         }
+        if !self.world.set_wolf_records(&crate::wolf::snapshot(&self.mobs))
+            ||self.inactive.iter_mut().any(|d|!d.world.set_wolf_records(&crate::wolf::snapshot(&d.mobs))){
+            self.show_error("NÃO DEU PARA SALVAR","Não foi possível gravar os lobos. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
+            return false;
+        }
         let now = self.farm_clock;
         let archive = |world: &mut World, mobs: &[Mob]| {
-            world.set_farm_records(&crate::farm_save::snapshot(mobs, now))
+            world.set_farm_records(&crate::farm_save::snapshot(mobs, now))?;
+            let ids:Vec<_>=mobs.iter().filter(|m|m.health>0.&&m.pig_saddled()).map(|m|m.id).collect();
+            if !world.set_pig_saddle_ids(&ids){return Err(crate::farm_save::FarmCodecError::InvalidRecord);}
+            Ok(())
         };
         if archive(&mut self.world, &self.mobs).is_err()
             || self.inactive.iter_mut().any(|dim| archive(&mut dim.world, &dim.mobs).is_err())
@@ -9058,6 +9422,7 @@ impl App {
                 self.shulker_session=shulker_session;
                 self.advancement_session=advancement_session;
                 self.advancement_toasts.clear();
+                self.advancement_screen=None;
                 self.shulker_box_open=None;
                 self.hopper_qa_open=None;
                 self.world = loaded.world;
@@ -9111,8 +9476,10 @@ impl App {
                         state.village = other.village_state;
                         state.mobs = other.village_mobs;
                         crate::farm_save::restore(&mut state.mobs, &state.world.farm_records(), 0);
+                        Self::restore_pig_saddles(&mut state.mobs,state.world.pig_saddle_ids());
                         let ok=crate::squid::restore(&mut state.mobs,&state.world.take_squid_records());
                         debug_assert!(ok);
+                        let ok=crate::wolf::restore(&mut state.mobs,&state.world.take_wolf_records());debug_assert!(ok);
                         state.endgame = other.endgame;
                         state.structures = other.structures;
                         state.wither = other.wither;
@@ -9141,6 +9508,8 @@ impl App {
                         self.inactive.push(state);
                     }
                 }
+                #[cfg(feature="experimental-jukebox")]
+                self.bind_jukebox_catalogs();
                 self.furnaces = loaded.furnaces;
                 self.world.restore_furnace_lights(&self.furnaces);
                 self.furnace_clock.reset();
@@ -9183,7 +9552,9 @@ impl App {
                 self.nausea_camera = Default::default();
                 self.mobs = loaded.village_mobs;
                 crate::farm_save::restore(&mut self.mobs, &self.world.farm_records(), 0);
+                Self::restore_pig_saddles(&mut self.mobs,self.world.pig_saddle_ids());self.pig_mount=None;
                 let ok=crate::squid::restore(&mut self.mobs,&self.world.take_squid_records());debug_assert!(ok);
+                let ok=crate::wolf::restore(&mut self.mobs,&self.world.take_wolf_records());debug_assert!(ok);
                 self.farm_active = self.mobs.iter().any(|m| m.breeding != crate::breeding::AnimalAge::Adult);
                 self.orbs = self.world.take_orb_records();
                 if let Some(player) = loaded.player {
@@ -9207,7 +9578,7 @@ impl App {
                 self.refresh_piston_edits();
                 self.breaking.reset();
                 self.attack_cooldown = 0.0;
-                self.frame_attack_locked=false;
+                self.frame_attack_locked=false;self.armor_stand_attack_locked=false;
                 self.frame_support_timer=0.;
                 self.eco_iniciar(loaded.ecossistema.clone(), loaded.versao);
                 self.recipe_notice=None;
@@ -9296,663 +9667,7 @@ impl App {
             self.survival.effects.has(EffectKind::Nausea),1.0)
     }
 
-    fn update(&mut self, dt: f32) {
-        if self.screen==ShellScreen::Playing&&!self.world.sign_texts().is_empty(){
-            self.sign_support_timer+=dt;
-            if self.sign_support_timer>=1.{
-                self.sign_support_timer=0.;self.prune_sign_support(None);
-            }
-        }
-        if self.screen==ShellScreen::Playing && (!self.world.item_frames().is_empty()||!self.world.paintings().is_empty()) {
-            self.frame_support_timer+=dt;
-            if self.frame_support_timer>=1.0 {
-                self.frame_support_timer=0.;
-                self.prune_item_frame_support();
-            }
-        }
-        if self.advancement_session.is_some() && self.screen==ShellScreen::Playing && !self.survival.is_dead() {
-            self.observe_qa_advancement(crate::advancement::Event::Tick);
-        }
-        if self.track_phantom_rest && self.screen==ShellScreen::Playing && !self.survival.is_dead() {
-            self.survival.phantom_rest.advance(dt);
-        }
-        if self.phantom_timing.is_some() {
-            self.tick_phantom_timing_trial(dt);
-        }
-        if self.phantom_clock_trial.is_some() {
-            self.tick_phantom_clock_trial(dt);
-        }
-        if self.screen==ShellScreen::Playing && self.phantom_qa.is_some() {
-            self.tick_phantom_qa(dt);
-        }
-        if self.ender_chest_open.is_some_and(|pos| !self.ender_chest_accessible(pos)) {
-            self.close_ui();
-        }
-        self.observe_recipe_discovery();
-        if self.endgame.gateway_cooldown > 0.0 {
-            let next = self.endgame.gateway_cooldown - dt;
-            self.endgame.gateway_cooldown = if next > 1e-5 { next } else { 0.0 };
-        }
-        self.tick_fishing(dt);
-        self.compass_time += f64::from(dt);
-        if self.mouse_right && self.grabbed && !self.ui_open && !self.survival.is_dead() {
-            self.bow_draw.advance(dt, &self.survival.inventory, self.survival.mode);
-        } else {
-            self.bow_draw.cancel();
-        }
-        self.tick_eating(dt);
-        self.update_campfires(dt);
-        self.update_cod(dt);
-        let drawing_bow = self.bow_draw.is_drawing();
-        if self.mouse_right && self.grabbed && !self.ui_open && !self.survival.is_dead() {
-            self.shield.advance_hands(&self.survival, dt);
-        } else {
-            self.shield.cancel();
-        }
-        let using_held = drawing_bow || self.eating.is_active()
-            || self.shield.is_active_in_hands(&self.survival);
-        let (sy, cy) = self.player.yaw.sin_cos();
-        let forward = Vec3::new(-sy, 0.0, -cy);
-        let right = Vec3::new(cy, 0.0, -sy);
-        let mut wish = Vec3::ZERO;
-        if !self.ui_open {
-            if self.keys.contains(&KeyCode::KeyW) {
-                wish = wish + forward;
-            }
-            if self.keys.contains(&KeyCode::KeyS) {
-                wish = wish - forward;
-            }
-            if self.keys.contains(&KeyCode::KeyD) {
-                wish = wish + right;
-            }
-            if self.keys.contains(&KeyCode::KeyA) {
-                wish = wish - right;
-            }
-        }
-        let jump = !self.ui_open && !self.player.seated && self.keys.contains(&KeyCode::Space);
-        // Shift = correr; Control = agachar (no chao anda devagar,
-        // voando/nadando desce). Agachado nao corre junto.
-        let sneak_key = !self.ui_open && sneak_pressed(self.mod_keys());
-        let down = sneak_key;
-        self.player.sneaking = sneak_key;
-        self.player.sprinting = !self.ui_open
-            && !using_held
-            && !sneak_key
-            && sprint_pressed(self.mod_keys())
-            && wish != Vec3::ZERO
-            && self.survival.can_sprint();
-        // Élitros: pulo (aperto novo) no ar abre as asas; tirar os
-        // élitros ou eles quebrarem fecha. Criativo voando não plana.
-        let jump_pressed = jump && !self.jump_was_down;
-        self.jump_was_down = jump;
-        // Voo criativo estilo vanilla: toque duplo de espaço alterna
-        // (janela generosa em keys.rs). O primeiro toque pula normal,
-        // o segundo no ar liga o voo; dois toques novos desligam.
-        // Só no criativo — sobrevivência/élitros intactos. A tecla F
-        // continua como atalho alternativo.
-        let mut toggled_flight = false;
-        if jump_pressed && self.survival.mode.is_creative() && self.horses.ridden().is_none() {
-            let now = self.start.elapsed().as_secs_f32();
-            if self.jump_double_tap.press(now) {
-                self.player.flying = !self.player.flying;
-                self.player.vel.y = 0.0;
-                self.player.gliding = false;
-                self.player.rocket_timer = 0.0;
-                self.fall_peak_y = self.player.pos.y;
-                toggled_flight = true;
-                println!(
-                    "Voo {} (toque duplo de espaço alterna; espaço sobe, Control desce)",
-                    if self.player.flying { "ligado" } else { "desligado" }
-                );
-            }
-        }
-        if self.player.gliding && !self.elytra_equipped_usable() {
-            self.player.gliding = false;
-            self.player.rocket_timer = 0.0;
-        }
-        if jump_pressed
-            && !toggled_flight
-            && self.horses.ridden().is_none()
-            && !self.player.on_ground
-            && !self.player.flying
-            && !self.player.in_water
-            && !self.player.gliding
-            && self.player.vel.y <= 0.5
-            && self.elytra_equipped_usable()
-        {
-            self.player.gliding = true;
-            self.fall_peak_y = self.player.pos.y;
-            println!("Elitros abertos: olhe para onde quer planar; foguete de papel no botao direito da empurrao.");
-        }
-        let before = self.player.pos;
-        let was_flying = self.player.flying;
-        let was_gliding = self.player.gliding;
-        let pre_vel_y = self.player.vel.y;
-        // Efeitos de poção no corpo: velocidade/lentidão e salto.
-        self.player.speed_multiplier = self.survival.effects.speed_multiplier()
-            * if using_held && !self.player.flying && !self.player.gliding { crate::bow::DRAW_MOVE_FACTOR } else { 1.0 };
-        self.player.jump_bonus = self.survival.effects.jump_bonus();
-        self.player.levitation_speed = self.survival.effects.amplifier(EffectKind::Levitation)
-            .map_or(0., |amp| f32::from(amp)+1.);
-        if self.player.levitation_speed > 0.0 { self.player.gliding=false; }
-        let in_boat = self.update_boats(dt);
-        let in_cart = self.update_carts(dt);
-        self.flush_cart_detectors();
-        self.close_invalid_horse_equipment();
-        let on_horse = self.update_horses(dt);
-        let ground_jump = !in_boat && !in_cart && !on_horse
-            && self.player.update_with_jump_event(&self.world, wish, jump, down, dt);
-        let moved = self.player.pos - before;
-        if !in_boat && !in_cart && !on_horse && !self.player.seated && !self.player.flying
-            && !self.survival.is_dead() {
-            let paddling = !self.ui_open && (wish != Vec3::ZERO || jump || down);
-            for event in self.swim_audio.advance(
-                &self.world, self.player.pos, self.player.eye(), moved, paddling, dt
-            ).into_iter().flatten() {
-                let gain = match event {
-                    Sound::WaterSplash => 0.52,
-                    Sound::SwimStroke => 0.35,
-                    _ => 0.42,
-                };
-                self.audio.play(event, gain);
-            }
-        } else {
-            self.swim_audio.reset();
-        }
-
-        let horizontal = (moved.x * moved.x + moved.z * moved.z).sqrt();
-        // Animação da mão/item + partículas (tetos do preset).
-        let settings_now = self.config.settings();
-        if self.particles.cap() != settings_now.particle_cap {
-            self.particles.set_cap(settings_now.particle_cap);
-            self.particles.set_density(match self.config.preset {
-                GraphicsPreset::Leve => 0.5,
-                GraphicsPreset::Bonito => 1.0,
-                GraphicsPreset::Ultra => 1.5,
-            });
-        }
-        let speed_h = if dt > 0.0 { horizontal / dt } else { 0.0 };
-        self.viewmodel.update(dt, speed_h, self.player.on_ground);
-        if self.survival.inventory.selected != self.prev_selected_slot {
-            self.prev_selected_slot = self.survival.inventory.selected;
-            self.viewmodel.trigger_equip();
-        }
-        if self.mouse_left && self.grabbed && !self.ui_open && !self.viewmodel.is_swinging() {
-            self.viewmodel.trigger_swing();
-        }
-        // Poeira correndo/andando rápido no chão.
-        self.particle_step_timer -= dt;
-        if self.player.on_ground && speed_h > 3.2 && self.particle_step_timer <= 0.0 {
-            self.particle_step_timer = 0.22;
-            let below = IVec3::new(
-                self.player.pos.x.floor() as i32,
-                (self.player.pos.y - 0.5).floor() as i32,
-                self.player.pos.z.floor() as i32,
-            );
-            let tile = self
-                .world
-                .registry
-                .get(self.world.get_block(below))
-                .face_tile(1);
-            let dir = Vec3::new(moved.x, 0.0, moved.z).normalized();
-            self.particles.burst_step(self.player.pos, tile, dir);
-        }
-        {
-            let world = &self.world;
-            self.particles.update_with_ground(dt, |pos| {
-                let cell = IVec3::new(
-                    pos.x.floor() as i32,
-                    pos.y.floor() as i32,
-                    pos.z.floor() as i32,
-                );
-                if world.is_solid(cell) {
-                    Some(cell.y as f32 + 1.0)
-                } else {
-                    None
-                }
-            });
-        }
-
-        if !was_flying && !self.player.seated {
-            if self.player.in_water || self.player.in_lava || self.player.on_ladder || was_gliding {
-                // Conserva o custo existente fora da locomoção seca.
-                if horizontal > 0.0 {
-                    let per_block = if self.player.sprinting { 0.1 } else { 0.01 };
-                    self.survival.add_exhaustion(horizontal * per_block);
-                }
-                if jump && self.was_on_ground && self.player.vel.y > 0.0 {
-                    self.survival.add_exhaustion(0.05);
-                }
-            } else {
-                self.survival.record_land_movement(
-                    horizontal, self.player.sprinting, self.player.on_ground, ground_jump,
-                );
-            }
-        }
-
-        // Dano de queda: acompanha o pico desde que saiu do chão.
-        // Água ou agarrar uma escada interrompe a queda.
-        let water_cushions_fall = if !in_boat && !in_cart && !on_horse && !was_flying {
-            self.player
-                .water_cushions_fall(&self.world, self.fall_peak_y - self.player.pos.y)
-        } else {
-            self.player.in_water
-        };
-        if water_cushions_fall || self.player.on_ladder || self.player.levitation_speed > 0.0 {
-            self.fall_peak_y = self.player.pos.y;
-        }
-        if self.player.on_ground {
-            if !self.was_on_ground && !was_flying {
-                let distance = self.fall_peak_y - self.player.pos.y;
-                if distance > 0.8 {
-                    self.viewmodel
-                        .trigger_land((distance / 6.0).clamp(0.15, 1.0));
-                    let below = IVec3::new(
-                        self.player.pos.x.floor() as i32,
-                        (self.player.pos.y - 0.5).floor() as i32,
-                        self.player.pos.z.floor() as i32,
-                    );
-                    let tile = self
-                        .world
-                        .registry
-                        .get(self.world.get_block(below))
-                        .face_tile(1);
-                    self.particles.burst_land(
-                        self.player.pos,
-                        tile,
-                        (distance / 5.0).clamp(0.2, 1.0),
-                    );
-                }
-                // Salto amortece a queda: -1 bloco efetivo por nível.
-                let cushion = self
-                    .survival
-                    .effects
-                    .amplifier(EffectKind::Leaping)
-                    .map(|amp| amp as f32 + 1.0)
-                    .unwrap_or(0.0);
-                // Pouso planando é seguro; só mergulho rápido demais
-                // machuca (pelo impacto, não pela altura do voo).
-                let damage = if was_gliding {
-                    if pre_vel_y < -12.0 { (-pre_vel_y - 12.0) * 0.5 } else { 0.0 }
-                } else {
-                    fall_damage((distance - cushion).max(0.0))
-                };
-                if damage > 0.0 {
-                    println!("Queda de {distance:.1} blocos: -{damage:.0} de vida");
-                    self.survival.damage(damage);
-                }
-            }
-            self.fall_peak_y = self.player.pos.y;
-        } else {
-            self.fall_peak_y = self.fall_peak_y.max(self.player.pos.y);
-        }
-        self.was_on_ground = self.player.on_ground;
-        // Durabilidade dos élitros: 1 por segundo planando (survival).
-        if self.player.gliding && self.survival.mode == GameMode::Survival {
-            self.elytra_wear_timer += dt;
-            while self.elytra_wear_timer >= 1.0 {
-                self.elytra_wear_timer -= 1.0;
-                if let Some(stack) = self.survival.armor[1].as_mut().filter(|st| st.item == ITEM_ELYTRA) {
-                    if let Some(durability) = stack.durability.as_mut() {
-                        *durability = durability.saturating_sub(1);
-                        if *durability <= 1 {
-                            self.player.gliding = false;
-                            self.player.rocket_timer = 0.0;
-                            println!("Elitros gastos demais para planar (durabilidade 1).");
-                        }
-                    }
-                }
-            }
-        } else {
-            self.elytra_wear_timer = 0.0;
-        }
-        self.beacon_tick(dt);
-
-        // Mobs: spawn por distância/luz e IA leve (orçamento em mobs.rs).
-        // Fora do principal não há sol nem ciclo: elevação 0 sempre.
-        let sun = if self.world.dimension != Dimension::Overworld {
-            0.0
-        } else {
-            self.day.sun_elevation()
-        };
-        // Clima regional do campo ambiental (v11): frentes móveis
-        // determinísticas; raio quando o núcleo de tempestade passa.
-        self.amb_tick(dt);
-        self.weather.flash = (self.weather.flash - dt * 3.5).max(0.0);
-        if self.world.dimension == Dimension::Overworld
-            && self.weather.kind == WeatherKind::Thunder
-        {
-            let t = self.start.elapsed().as_secs_f32();
-            if (t * 0.37).fract() < dt * 0.12 * self.amb_env.tempestade {
-                let angle = t * 2.39996;
-                let dist = 24.0 + (t * 7.0).fract() * 36.0;
-                self.lightning_pos = Some(Vec3::new(
-                    self.player.pos.x + angle.cos() * dist,
-                    self.player.pos.y,
-                    self.player.pos.z + angle.sin() * dist,
-                ));
-                self.weather.flash = 1.0;
-                // Trovão com atraso pela distância (v11): ~343 m/s
-                // comprimido para caber no jogo; volume/pan idem.
-                let gain = (1.2 - dist / 60.0).clamp(0.35, 1.0);
-                self.audio.play_panned(Sound::Thunder, gain, angle.sin() * 0.7);
-            }
-        }
-        // Tempestade escurece o dia: hostil nasce como se fosse noite.
-        let spawn_sun = if self.weather.kind == WeatherKind::Thunder
-            && self.world.dimension == Dimension::Overworld
-        {
-            sun * (1.0 - self.weather.intensity * 0.9)
-        } else {
-            sun
-        };
-        // A transição para a tela de morte acontece depois deste ponto
-        // do frame. No Nether, um corpo já morto não ativa o gerador.
-        if self.world.dimension != Dimension::Infernal || !self.survival.is_dead() {
-            if let Some(mob) = self.spawner.tick_difficulty_passivos(&self.world, &self.mobs, self.player.pos, spawn_sun, dt, self.settings.difficulty.hostile_cap(), self.eco.is_none()) {
-                self.mobs.push(mob);
-            }
-        }
-        // Vila: materializa aldeões/golem/saque perto do jogador, uma
-        // vez só por casa/baú (estado persiste no save). ~1x por segundo.
-        self.village_timer -= dt;
-        if self.village_timer <= 0.0 {
-            self.village_timer = 1.0;
-            let report = activate_villages_with_chest_events(
-                self.base_seed,
-                &self.world,
-                &mut self.village,
-                &mut self.mobs,
-                &mut self.chests,
-                self.player.pos,
-                &self.items,
-                |pos| self.redstone.notify_chest_inventory(&self.world, pos),
-            );
-            // Estruturas de bioma: saque do templo/navio entra uma vez.
-            if self.world.dimension == Dimension::Overworld {
-                activate_structures_with_chest_events(
-                    self.base_seed,
-                    &self.world,
-                    &mut self.chests,
-                    &mut self.structures,
-                    &self.items,
-                    self.player.pos.x,
-                    self.player.pos.z,
-                    |pos| self.redstone.notify_chest_inventory(&self.world, pos),
-                );
-            }
-            // Baús de ilha externa (élitros): saque único perto do jogador.
-            if self.world.dimension == Dimension::Final {
-                let delivered = activate_outer_island_chests_with_chest_events(
-                    Dimension::Final.seed_for(self.base_seed),
-                    &self.world,
-                    &mut self.chests,
-                    &mut self.structures.delivered,
-                    &self.items,
-                    self.player.pos,
-                    |pos| self.redstone.notify_chest_inventory(&self.world, pos),
-                );
-                if delivered > 0 {
-                    println!("Bau de ilha externa por perto: dentro tem elitros e foguetes de papel.");
-                }
-            }
-            if report.villagers_spawned > 0 || report.golems_spawned > 0 {
-                println!(
-                    "Vila por perto: {} aldeao(oes) e {} golem. Botao direito num aldeao abre o comercio (esmeralda e a moeda).",
-                    report.villagers_spawned, report.golems_spawned
-                );
-            }
-        }
-        // Comércio aberto com aldeão que morreu/sumiu/foi longe: fecha.
-        if let Some(villager_id) = self.trade_open {
-            let valid=self.trade_mob_index(villager_id).is_some();
-            if !valid {
-                self.close_ui();
-            }
-        }
-        let targetable = self.survival.mode == GameMode::Survival && !self.survival.is_dead();
-        self.update_shulker_sentries(targetable,dt);
-        // Olhar nos olhos do enderman agride (antes da IA andar).
-        if targetable
-            && aggro_endermen_by_look(
-                &mut self.mobs,
-                &self.world,
-                self.player.eye(),
-                self.player.look_dir(),
-            ) > 0
-        {
-            println!("Enderman irritado: voce olhou nos olhos dele.");
-        }
-        let precipitating = self.world.dimension == Dimension::Overworld
-            && self.weather.kind.is_precipitating()
-            && self.weather.intensity > 0.35;
-        self.farm_acc += dt.min(0.1);
-        while self.farm_acc >= 0.05 {
-            self.farm_acc -= 0.05;
-            self.farm_clock = self.farm_clock.saturating_add(1);
-            if !self.world.bees.bees.is_empty(){self.tick_bees_qa(targetable);}
-            if self.farm_active {
-                let particles = &mut self.particles;
-                self.farm_active = crate::breeding::advance_with_births(
-                    &mut self.mobs, &self.world, self.farm_clock, self.eco.is_none(),
-                    |pos| { particles.burst_hearts(pos, crate::anim::HeartBurst::Birth); },
-                );
-            }
-        }
-        if self.settings.difficulty.hostile_cap() == 0 {
-            self.mobs.retain(|mob| mob.kind != MobKind::Creeper);
-        }
-        let held_food = if self.survival.is_dead() {
-            None
-        } else {
-            self.held_stack().filter(|s| s.count > 0).map(|s| s.item)
-        };
-        self.stone_plate_acc += dt.min(0.1);
-        let plate_ticks = (self.stone_plate_acc / crate::pressure_plate::SAMPLE_SECS) as u64;
-        self.stone_plate_acc -= plate_ticks as f32 * crate::pressure_plate::SAMPLE_SECS;
-        let mut plate_contacts = HashSet::new();
-        // DayCycle (o mesmo sol usado pelo renderer) é a autoridade.
-        // Atualizar antes da IA também cobre amanhecer após dormir.
-        self.sync_villager_restock_day();
-        let active = |p: IVec3| self.streamer.is_active(ChunkPos::from_world(p.x,p.z));
-        let mut outcome = update_mobs_weather_with_plate_probe(
-            &mut self.mobs,
-            &self.world,
-            self.player.pos,
-            targetable,
-            sun,
-            dt,
-            precipitating,
-            held_food,
-            |mob| if plate_ticks>0 && active(mob.pos.block_pos()) {
-                crate::pressure_plate::contacts(&self.world,mob.aabb(),|cell| {
-                    if active(cell) { plate_contacts.insert(cell); }
-                });
-            },
-        );
-        for &center in &outcome.creeper_ignited {
-            let (listener, right) = (self.player.eye(), self.right_vec());
-            self.audio.play_at(Sound::CreeperFuse, listener, right, center);
-        }
-        for &(pos,glow) in &outcome.squid_ink{
-            self.particles.burst_hit(pos,if glow{crate::texture::TILE_GLOW_INK_SAC}else{crate::texture::TILE_INK_SAC});
-        }
-        for &center in &outcome.creeper_explosions {
-            self.creeper_blast(center);
-        }
-        if self.shield.is_blocking_in_hands(&self.survival) && !self.survival.is_dead() {
-            outcome.filter_player_strikes(|hit| self.try_shield_block(
-                hit.source - self.player.pos,
-                self.hostile_damage(hit.damage),
-            ));
-        }
-        if outcome.player_damage > 0.0 {
-            let (applied, _) = self
-                .survival
-                .damage_reduced(self.hostile_damage(outcome.player_damage), &self.items);
-            self.player.knockback = self.player.knockback + outcome.player_knockback;
-            println!(
-                "Zumbi bateu: -{applied:.0} de vida ({:.0}/20)",
-                self.survival.health
-            );
-        }
-        if outcome.player_wither_secs > 0.0 && targetable && self.hostile_damage(1.0) > 0.0 {
-            self.survival.effects.apply_java_duration(EffectKind::Wither, 0, outcome.player_wither_secs);
-            println!("Esqueleto wither: murcha aplicada!");
-        }
-        for morte in outcome.deaths {
-            if let Some(eco_id) = morte.eco_id {
-                if let Some(eco) = &self.eco {
-                    eco.remover_animal(eco_id, EcoCause::Ambiente);
-                }
-                self.eco_projecao.esquecer(eco_id);
-            }
-            if !morte.juvenile {
-                let ghost = (morte.sheared || morte.wool_color != crate::dye_palette::DyeColor::White).then(|| {
-                    let mut mob = Mob::new(morte.kind, morte.pos, morte.id);
-                    mob.burn_timer = 0.5;
-                    mob.restore_sheared(morte.sheared);
-                    mob.restore_wool_color(morte.wool_color);
-                    mob
-                });
-                self.mob_loot(morte.kind, morte.pos, ghost, false);
-            }
-        }
-        if self.eco.is_none() {
-            for graze in outcome.wool_grazes {
-                if let Some(pos) = crate::shearing::apply_graze(&mut self.mobs, &mut self.world, graze) {
-                    self.queue_affected(pos);
-                }
-            }
-        }
-        // Bolas de fogo do blaze entram na lista de projéteis da dimensão.
-        self.endgame.projectiles.extend(outcome.projectiles);
-        // Golpes mob→mob (golem em hostil, zumbi em aldeão) e portas
-        // que aldeão/golem pediu para abrir no caminho.
-        for (eco_id, _kind, pos, stacks, xp) in
-            apply_mob_hits(&mut self.mobs, &outcome.mob_hits, &self.items)
-        {
-            if let Some(eco_id) = eco_id {
-                if let Some(eco) = &self.eco {
-                    eco.remover_animal(eco_id, EcoCause::Ambiente);
-                }
-                self.eco_projecao.esquecer(eco_id);
-            }
-            for stack in stacks {
-                self.drops.push(DroppedItem::new(
-                    stack,
-                    pos + Vec3::new(0.0, 0.5, 0.0),
-                    Vec3::new(0.0, 2.0, 0.0),
-                ));
-            }
-            self.orbs.extend(split_xp_orbs(xp, pos + Vec3::new(0.0, 0.5, 0.0)));
-        }
-        for egg in outcome.eggs_laid {
-            if egg.is_live(&self.mobs) && self.world.is_resident(egg.pos.block_pos()) {
-                let stack = ItemStack::new(&self.items, crate::item::ITEM_EGG, 1);
-                self.drops.push(DroppedItem::new(
-                    stack,
-                    egg.pos + Vec3::new(0.0, 0.18, 0.0),
-                    Vec3::new(0.0, 0.8, 0.0),
-                ));
-            }
-        }
-        for door in outcome.door_toggles {
-            let id = self.world.get_block(door);
-            if crate::block::door_info(id).map(|(_, open, _)| !open).unwrap_or(false)
-                && toggle_door(&mut self.world, door).is_some()
-            {
-                self.queue_affected(door);
-                self.queue_affected(IVec3::new(door.x, door.y + 1, door.z));
-            }
-        }
-
-        // Chefe wither: voa atrás do alvo mais próximo entre jogador,
-        // aldeão e golem; no pacífico paira sem atacar nem quebrar.
-        if let Some(mut boss) = self.wither.take() {
-            let peaceful = self.hostile_damage(1.0) <= 0.0;
-            let mut candidates: Vec<WitherTarget> = Vec::new();
-            if targetable && !peaceful {
-                candidates.push(WitherTarget { pos: self.player.pos + Vec3::new(0.0, 0.9, 0.0), is_player: true });
-            }
-            if !peaceful {
-                for mob in &self.mobs {
-                    if matches!(mob.kind, MobKind::Villager | MobKind::Golem) {
-                        candidates.push(WitherTarget {
-                            pos: mob.pos + Vec3::new(0.0, mob.def().height * 0.5, 0.0),
-                            is_player: false,
-                        });
-                    }
-                }
-            }
-            let target = pick_target(boss.pos, &candidates);
-            let outcome = update_wither(&mut boss, target, self.settings.difficulty, dt);
-            let boss_pos = boss.pos;
-            self.wither = Some(boss);
-            if let Some(radius) = outcome.initial_blast_radius {
-                if radius > 0 {
-                    println!("O chefe wither terminou de carregar e explodiu!");
-                }
-                self.wither_explosion(boss_pos, radius, true);
-            }
-            if outcome.player_damage > 0.0 && targetable {
-                let (applied, _) = self.survival.damage_reduced(
-                    self.hostile_damage(outcome.player_damage),
-                    &self.items,
-                );
-                self.player.knockback = self.player.knockback + outcome.player_knockback;
-                if outcome.player_wither_secs > 0.0 {
-                    self.survival.effects.apply_java_duration(EffectKind::Wither, 0, outcome.player_wither_secs);
-                }
-                println!("Chefe wither bateu: -{applied:.0} de vida e murcha ({:.0}/20)", self.survival.health);
-            }
-            if let Some(projectile) = outcome.projectile {
-                self.endgame.projectiles.push(projectile);
-            }
-        }
-        // Chefe da dimensão final: voo/cura/contato/tiro em lógica pura.
-        if self.world.dimension == Dimension::Final {
-            // Avança nuvens existentes antes de criar as deste quadro.
-            let body = (targetable && self.settings.difficulty != crate::shell::Difficulty::Peaceful)
-                .then(|| self.player.aabb());
-            let magic = self.endgame.dragon_breath.tick_player(dt, body);
-            if magic > 0.0 {
-                self.survival.damage(magic);
-                self.audio.play(Sound::Hurt, 0.55);
-            }
-            self.endgame.ensure_boss();
-            if let Some(mut boss) = self.endgame.boss.take() {
-                let healing_pulses = self.endgame.crystal_link.advance(
-                    &boss, self.endgame.crystal_mask, self.base_seed, dt,
-                    |pos| self.world.is_resident(pos) && self.world.get_block(pos) == crate::block::END_CRYSTAL,
-                );
-                let was_perched = boss.phase == crate::endgame::DragonPhase::Perched;
-                let outcome = update_dragon(&mut boss, healing_pulses, self.player.pos, targetable, dt);
-                if was_perched && boss.phase != crate::endgame::DragonPhase::Perched {
-                    self.endgame.dragon_breath.stop_perched();
-                }
-                if let Some(from) = outcome.perched_breath {
-                    let pos = from.block_pos();
-                    let y = ((pos.y - 16)..=pos.y).rev()
-                        .find(|&y| self.world.is_solid(IVec3::new(pos.x, y, pos.z)))
-                        .map_or(from.y, |y| y as f32 + 1.0);
-                    self.endgame.dragon_breath.emit(crate::breath::BreathSource::PerchedFlame,
-                        Vec3::new(from.x, y, from.z));
-                }
-                if outcome.player_damage > 0.0 {
-                    let (applied, _) = self.survival.damage_reduced(
-                        self.hostile_damage(outcome.player_damage),
-                        &self.items,
-                    );
-                    self.player.knockback = self.player.knockback + outcome.player_knockback;
-                    println!("Dragao bateu: -{applied:.0} de vida ({:.0}/20)", self.survival.health);
-                }
-                if let Some(projectile) = outcome.projectile {
-                    self.endgame.projectiles.push(projectile);
-                }
-                self.endgame.boss = Some(boss);
-            }
-        }
+    fn tick_projectiles(&mut self,dt:f32,targetable:bool){
         // Projéteis da dimensão (blaze/dragão/olho/pérola).
         if !self.endgame.projectiles.is_empty() {
             let mut projectiles = std::mem::take(&mut self.endgame.projectiles);
@@ -9960,23 +9675,28 @@ impl App {
                 projectiles.drain(..projectiles.len() - 64);
             }
             for mut projectile in projectiles {
-                if projectile.kind == ProjectileKind::PlayerArrow {
+                if matches!(projectile.kind,ProjectileKind::PlayerArrow|ProjectileKind::DispenserArrow) {
+                    let by_player=projectile.kind==ProjectileKind::PlayerArrow;
                     use crate::bow::ArrowEvent;
-                    match crate::bow::step_player_arrow_with_targets(
-                        &mut projectile, &self.world, &self.mobs, self.endgame.boss.as_ref(),
-                        &self.endgame.shulkers.guards, &self.endgame.shulkers.bolts, dt,
-                    ) {
+                    let event=if by_player{
+                        crate::bow::step_player_arrow_with_targets(&mut projectile,&self.world,&self.mobs,self.endgame.boss.as_ref(),
+                            &self.endgame.shulkers.guards,&self.endgame.shulkers.bolts,dt)
+                    }else{
+                        crate::bow::step_dispenser_arrow(&mut projectile,&self.world,&self.mobs,self.endgame.boss.as_ref(),
+                            &self.endgame.shulkers.guards,&self.endgame.shulkers.bolts,targetable.then(||self.player.aabb()),dt)
+                    };
+                    match event {
                         ArrowEvent::HitShulker {index,damage} => {
-                            self.apply_shulker_player_hit(index, damage, true);
+                            self.apply_shulker_hit(index,damage,true,by_player);
                         }
                         ArrowEvent::HitShulkerBolt {index} => {
                             if index<self.endgame.shulkers.bolts.len() { self.endgame.shulkers.bolts.swap_remove(index); }
                         }
                         ArrowEvent::Flying => self.endgame.projectiles.push(projectile),
                         ArrowEvent::HitItemFrame{frame}=>{
-                            self.strike_item_frame(frame,projectile.creative_owner||self.survival.mode.is_creative());
+                            self.strike_item_frame(frame,by_player&&(projectile.creative_owner||self.survival.mode.is_creative()));
                         }
-                        ArrowEvent::HitPainting{index}=>self.strike_painting_index(index,projectile.creative_owner||self.survival.mode.is_creative()),
+                        ArrowEvent::HitPainting{index}=>self.strike_painting_index(index,by_player&&(projectile.creative_owner||self.survival.mode.is_creative())),
                         ArrowEvent::HitBlock { recoverable } => {
                             if recoverable {
                                 self.drops.push(DroppedItem::new(
@@ -10011,7 +9731,7 @@ impl App {
                                 self.world.set_block(pos, crate::block::AIR);
                                 self.particles.burst_break(pos, crate::texture::TILE_CRYSTAL);
                                 self.play_at_block(Sound::BlockBreak(material_for_block(crate::block::END_CRYSTAL)), pos);
-                                self.explode_crystal_from(pos,projectile.creative_owner||self.survival.mode.is_creative());
+                                self.explode_crystal_from(pos,by_player&&(projectile.creative_owner||self.survival.mode.is_creative()));
                                 self.queue_affected(pos);
                                 self.redstone.notify(pos);
                                 self.fluids.notify(pos);
@@ -10027,7 +9747,25 @@ impl App {
                             self.particles.burst_hit(projectile.pos, crate::texture::TILE_WOOL);
                             if died {
                                 let mob = self.mobs.remove(index);
-                                self.mob_loot(kind, pos, Some(mob), true);
+                                self.mob_loot_with_xp(kind,pos,Some(mob),by_player,by_player);
+                            }
+                        }
+                        ArrowEvent::HitPlayer{damage}=>{
+                            debug_assert!(!by_player);
+                            // A block is not a hostile mob: no difficulty
+                            // multiplier and no player ownership/XP.
+                            if self.try_shield_block(projectile.vel*-1.,damage){
+                                let direction=projectile.vel.normalized();
+                                projectile.pos=projectile.pos-direction*0.06;
+                                projectile.vel=projectile.vel*-0.10;
+                                projectile.age=0.;projectile.lifetime=1.;
+                                self.endgame.projectiles.push(projectile);
+                            }else{
+                                let (applied,_)=self.survival.damage_reduced(damage,&self.items);
+                                if applied>0.{
+                                    self.player.knockback=self.player.knockback+Vec3::new(projectile.vel.x,0.,projectile.vel.z).normalized()*1.8;
+                                    self.audio.play(Sound::Hurt,0.55);
+                                }
                             }
                         }
                         ArrowEvent::HitDragon { damage } => {
@@ -10039,6 +9777,42 @@ impl App {
                             }
                         }
                         ArrowEvent::Expired => {}
+                    }
+                    continue;
+                }
+                if matches!(projectile.kind,ProjectileKind::DispenserEgg|ProjectileKind::DispenserSnowball){
+                    use crate::dispenser::ThrownEvent;
+                    let event=crate::dispenser::step_thrown(&mut projectile,&self.world,&self.mobs,targetable.then(||self.player.aabb()),dt);
+                    if event==ThrownEvent::Flying{self.endgame.projectiles.push(projectile);continue;}
+                    if event!=ThrownEvent::Expired{
+                        if let ThrownEvent::Mob(index)=event{
+                            let mob=&mut self.mobs[index];
+                            if projectile.kind==ProjectileKind::DispenserSnowball&&mob.kind==MobKind::Blaze{
+                                if mob.hurt(3.,projectile.vel){
+                                    let mob=self.mobs.remove(index);let (kind,pos)=(mob.kind,mob.pos);
+                                    self.mob_loot_with_xp(kind,pos,Some(mob),false,false);
+                                }
+                            }else{
+                                mob.vel=mob.vel+projectile.vel*0.08;
+                            }
+                        }else if let ThrownEvent::Frame(frame)=event{self.strike_item_frame(frame,false);}
+                        else if let ThrownEvent::Painting(index)=event{self.strike_painting_index(index,false);}
+                        else if let ThrownEvent::Crystal(pos)=event{
+                            if self.world.get_block(pos)==crate::block::END_CRYSTAL{
+                                self.world.set_block(pos,crate::block::AIR);
+                                self.particles.burst_break(pos,crate::texture::TILE_CRYSTAL);
+                                self.play_at_block(Sound::BlockBreak(material_for_block(crate::block::END_CRYSTAL)),pos);
+                                self.explode_crystal_from(pos,false);self.queue_affected(pos);
+                                self.redstone.notify(pos);self.fluids.notify(pos);self.pop_unsupported(pos);
+                            }
+                        }
+                        // Egg has exactly one hatch attempt on collision,
+                        // including unowned hit against the player.
+                        if projectile.kind==ProjectileKind::DispenserEgg&&self.eco.is_none(){
+                            self.farm_active|=crate::eggs::hatch(&mut self.mobs,&self.world,projectile.pos,projectile.egg_roll,self.farm_clock)>0;
+                        }
+                        let item=if projectile.kind==ProjectileKind::DispenserEgg{crate::item::ITEM_EGG}else{crate::item::ITEM_SNOWBALL};
+                        if let Some(def)=self.items.get(item){self.particles.burst_hit(projectile.pos,def.tile);}
                     }
                     continue;
                 }
@@ -10220,6 +9994,679 @@ impl App {
                 }
             }
         }
+    }
+
+    fn update(&mut self, dt: f32) {
+        // Avanços é tela de pausa do jogo solo. Não avançar fome, tempo
+        // ou progressão enquanto o painel está aberto.
+        if self.advancement_screen.is_some(){return;}
+        #[cfg(feature="experimental-jukebox-audio")]
+        if self.screen==ShellScreen::Playing{self.jukebox_notice.advance(dt);}
+        #[cfg(feature="experimental-jukebox")]
+        if self.screen==ShellScreen::Playing{self.tick_jukeboxes(dt);}
+        if self.screen==ShellScreen::Playing&&!self.world.sign_texts().is_empty(){
+            self.sign_support_timer+=dt;
+            if self.sign_support_timer>=1.{
+                self.sign_support_timer=0.;self.prune_sign_support(None);
+            }
+        }
+        if self.screen==ShellScreen::Playing && (!self.world.item_frames().is_empty()||!self.world.paintings().is_empty()) {
+            self.frame_support_timer+=dt;
+            if self.frame_support_timer>=1.0 {
+                self.frame_support_timer=0.;
+                self.prune_item_frame_support();
+            }
+        }
+        if self.advancement_session.is_some() && self.screen==ShellScreen::Playing && !self.survival.is_dead() {
+            self.observe_qa_advancement(crate::advancement::Event::Tick);
+        }
+        if self.track_phantom_rest && self.screen==ShellScreen::Playing && !self.survival.is_dead() {
+            self.survival.phantom_rest.advance(dt);
+        }
+        if self.phantom_timing.is_some() {
+            self.tick_phantom_timing_trial(dt);
+        }
+        if self.phantom_clock_trial.is_some() {
+            self.tick_phantom_clock_trial(dt);
+        }
+        if self.screen==ShellScreen::Playing && self.phantom_qa.is_some() {
+            self.tick_phantom_qa(dt);
+        }
+        if self.dispenser_open.is_some_and(|p|crate::dispenser::state(self.world.get_block(p)).is_none()){self.close_ui();}
+        if self.ender_chest_open.is_some_and(|pos| !self.ender_chest_accessible(pos)) {
+            self.close_ui();
+        }
+        self.observe_recipe_discovery();
+        if self.endgame.gateway_cooldown > 0.0 {
+            let next = self.endgame.gateway_cooldown - dt;
+            self.endgame.gateway_cooldown = if next > 1e-5 { next } else { 0.0 };
+        }
+        self.tick_fishing(dt);
+        self.compass_time += f64::from(dt);
+        if self.mouse_right && self.grabbed && !self.ui_open && !self.survival.is_dead() {
+            self.bow_draw.advance(dt, &self.survival.inventory, self.survival.mode);
+        } else {
+            self.bow_draw.cancel();
+        }
+        self.tick_eating(dt);
+        self.update_campfires(dt);
+        self.update_cod(dt);
+        let drawing_bow = self.bow_draw.is_drawing();
+        if self.mouse_right && self.grabbed && !self.ui_open && !self.survival.is_dead() {
+            self.shield.advance_hands(&self.survival, dt);
+        } else {
+            self.shield.cancel();
+        }
+        let using_held = drawing_bow || self.eating.is_active()
+            || self.shield.is_active_in_hands(&self.survival);
+        let (sy, cy) = self.player.yaw.sin_cos();
+        let forward = Vec3::new(-sy, 0.0, -cy);
+        let right = Vec3::new(cy, 0.0, -sy);
+        let mut wish = Vec3::ZERO;
+        if !self.ui_open {
+            if self.keys.contains(&KeyCode::KeyW) {
+                wish = wish + forward;
+            }
+            if self.keys.contains(&KeyCode::KeyS) {
+                wish = wish - forward;
+            }
+            if self.keys.contains(&KeyCode::KeyD) {
+                wish = wish + right;
+            }
+            if self.keys.contains(&KeyCode::KeyA) {
+                wish = wish - right;
+            }
+        }
+        let jump = !self.ui_open && !self.player.seated && self.keys.contains(&KeyCode::Space);
+        // Shift = correr; Control = agachar (no chao anda devagar,
+        // voando/nadando desce). Agachado nao corre junto.
+        let sneak_key = !self.ui_open && sneak_pressed(self.mod_keys());
+        let down = sneak_key;
+        self.player.sneaking = sneak_key;
+        self.player.sprinting = !self.ui_open
+            && !using_held
+            && !sneak_key
+            && sprint_pressed(self.mod_keys())
+            && wish != Vec3::ZERO
+            && self.survival.can_sprint();
+        // Élitros: pulo (aperto novo) no ar abre as asas; tirar os
+        // élitros ou eles quebrarem fecha. Criativo voando não plana.
+        let jump_pressed = jump && !self.jump_was_down;
+        self.jump_was_down = jump;
+        // Voo criativo estilo vanilla: toque duplo de espaço alterna
+        // (janela generosa em keys.rs). O primeiro toque pula normal,
+        // o segundo no ar liga o voo; dois toques novos desligam.
+        // Só no criativo — sobrevivência/élitros intactos. A tecla F
+        // continua como atalho alternativo.
+        let mut toggled_flight = false;
+        if jump_pressed && self.survival.mode.is_creative() && self.horses.ridden().is_none() {
+            let now = self.start.elapsed().as_secs_f32();
+            if self.jump_double_tap.press(now) {
+                self.player.flying = !self.player.flying;
+                self.player.vel.y = 0.0;
+                self.player.gliding = false;
+                self.player.rocket_timer = 0.0;
+                self.fall_peak_y = self.player.pos.y;
+                toggled_flight = true;
+                println!(
+                    "Voo {} (toque duplo de espaço alterna; espaço sobe, Control desce)",
+                    if self.player.flying { "ligado" } else { "desligado" }
+                );
+            }
+        }
+        if self.player.gliding && !self.elytra_equipped_usable() {
+            self.player.gliding = false;
+            self.player.rocket_timer = 0.0;
+        }
+        if jump_pressed
+            && !toggled_flight
+            && self.horses.ridden().is_none()
+            && !self.player.on_ground
+            && !self.player.flying
+            && !self.player.in_water
+            && !self.player.gliding
+            && self.player.vel.y <= 0.5
+            && self.elytra_equipped_usable()
+        {
+            self.player.gliding = true;
+            self.fall_peak_y = self.player.pos.y;
+            println!("Elitros abertos: olhe para onde quer planar; foguete de papel no botao direito da empurrao.");
+        }
+        let before = self.player.pos;
+        let was_flying = self.player.flying;
+        let was_gliding = self.player.gliding;
+        let pre_vel_y = self.player.vel.y;
+        // Efeitos de poção no corpo: velocidade/lentidão e salto.
+        self.player.speed_multiplier = self.survival.effects.speed_multiplier()
+            * if using_held && !self.player.flying && !self.player.gliding { crate::bow::DRAW_MOVE_FACTOR } else { 1.0 };
+        self.player.jump_bonus = self.survival.effects.jump_bonus();
+        self.player.levitation_speed = self.survival.effects.amplifier(EffectKind::Levitation)
+            .map_or(0., |amp| f32::from(amp)+1.);
+        if self.player.levitation_speed > 0.0 { self.player.gliding=false; }
+        let in_boat = self.update_boats(dt);
+        let in_cart = self.update_carts(dt);
+        self.flush_cart_detectors();
+        self.close_invalid_horse_equipment();
+        let on_horse = self.update_horses(dt);
+        let on_pig=self.update_pig(dt);
+        let ground_jump = !in_boat && !in_cart && !on_horse && !on_pig
+            && self.player.update_with_jump_event(&self.world, wish, jump, down, dt);
+        let moved = self.player.pos - before;
+        if !in_boat && !in_cart && !on_horse && !on_pig && !self.player.seated && !self.player.flying
+            && !self.survival.is_dead() {
+            let paddling = !self.ui_open && (wish != Vec3::ZERO || jump || down);
+            for event in self.swim_audio.advance(
+                &self.world, self.player.pos, self.player.eye(), moved, paddling, dt
+            ).into_iter().flatten() {
+                let gain = match event {
+                    Sound::WaterSplash => 0.52,
+                    Sound::SwimStroke => 0.35,
+                    _ => 0.42,
+                };
+                self.audio.play(event, gain);
+            }
+        } else {
+            self.swim_audio.reset();
+        }
+
+        let horizontal = (moved.x * moved.x + moved.z * moved.z).sqrt();
+        // Animação da mão/item + partículas (tetos do preset).
+        let settings_now = self.config.settings();
+        if self.particles.cap() != settings_now.particle_cap {
+            self.particles.set_cap(settings_now.particle_cap);
+            self.particles.set_density(match self.config.preset {
+                GraphicsPreset::Leve => 0.5,
+                GraphicsPreset::Bonito => 1.0,
+                GraphicsPreset::Ultra => 1.5,
+            });
+        }
+        let speed_h = if dt > 0.0 { horizontal / dt } else { 0.0 };
+        self.viewmodel.update(dt, speed_h, self.player.on_ground);
+        if self.survival.inventory.selected != self.prev_selected_slot {
+            self.prev_selected_slot = self.survival.inventory.selected;
+            self.viewmodel.trigger_equip();
+        }
+        if self.mouse_left && self.grabbed && !self.ui_open && !self.viewmodel.is_swinging() {
+            self.viewmodel.trigger_swing();
+        }
+        // Poeira correndo/andando rápido no chão.
+        self.particle_step_timer -= dt;
+        if self.player.on_ground && speed_h > 3.2 && self.particle_step_timer <= 0.0 {
+            self.particle_step_timer = 0.22;
+            let below = IVec3::new(
+                self.player.pos.x.floor() as i32,
+                (self.player.pos.y - 0.5).floor() as i32,
+                self.player.pos.z.floor() as i32,
+            );
+            let tile = self
+                .world
+                .registry
+                .get(self.world.get_block(below))
+                .face_tile(1);
+            let dir = Vec3::new(moved.x, 0.0, moved.z).normalized();
+            self.particles.burst_step(self.player.pos, tile, dir);
+        }
+        {
+            let world = &self.world;
+            self.particles.update_with_ground(dt, |pos| {
+                let cell = IVec3::new(
+                    pos.x.floor() as i32,
+                    pos.y.floor() as i32,
+                    pos.z.floor() as i32,
+                );
+                if world.is_solid(cell) {
+                    Some(cell.y as f32 + 1.0)
+                } else {
+                    None
+                }
+            });
+        }
+
+        if !was_flying && !self.player.seated {
+            if self.player.in_water || self.player.in_lava || self.player.on_ladder || was_gliding {
+                // Conserva o custo existente fora da locomoção seca.
+                if horizontal > 0.0 {
+                    let per_block = if self.player.sprinting { 0.1 } else { 0.01 };
+                    self.survival.add_exhaustion(horizontal * per_block);
+                }
+                if jump && self.was_on_ground && self.player.vel.y > 0.0 {
+                    self.survival.add_exhaustion(0.05);
+                }
+            } else {
+                self.survival.record_land_movement(
+                    horizontal, self.player.sprinting, self.player.on_ground, ground_jump,
+                );
+            }
+        }
+
+        // Dano de queda: acompanha o pico desde que saiu do chão.
+        // Água ou agarrar uma escada interrompe a queda.
+        let water_cushions_fall = if !in_boat && !in_cart && !on_horse && !on_pig && !was_flying {
+            self.player
+                .water_cushions_fall(&self.world, self.fall_peak_y - self.player.pos.y)
+        } else {
+            self.player.in_water
+        };
+        if water_cushions_fall || self.player.on_ladder || (!in_boat&&!in_cart&&!on_horse&&self.player.on_honey_slide) || self.player.levitation_speed > 0.0 {
+            self.fall_peak_y = self.player.pos.y;
+        }
+        if self.player.on_ground {
+            if !self.was_on_ground && !was_flying {
+                let distance = self.fall_peak_y - self.player.pos.y;
+                if distance > 0.8 {
+                    self.viewmodel
+                        .trigger_land((distance / 6.0).clamp(0.15, 1.0));
+                    let below = IVec3::new(
+                        self.player.pos.x.floor() as i32,
+                        (self.player.pos.y - 0.5).floor() as i32,
+                        self.player.pos.z.floor() as i32,
+                    );
+                    let tile = self
+                        .world
+                        .registry
+                        .get(self.world.get_block(below))
+                        .face_tile(1);
+                    self.particles.burst_land(
+                        self.player.pos,
+                        tile,
+                        (distance / 5.0).clamp(0.2, 1.0),
+                    );
+                }
+                // Salto amortece a queda: -1 bloco efetivo por nível.
+                let cushion = self
+                    .survival
+                    .effects
+                    .amplifier(EffectKind::Leaping)
+                    .map(|amp| amp as f32 + 1.0)
+                    .unwrap_or(0.0);
+                // Pouso planando é seguro; só mergulho rápido demais
+                // machuca (pelo impacto, não pela altura do voo).
+                let damage = if was_gliding {
+                    if pre_vel_y < -12.0 { (-pre_vel_y - 12.0) * 0.5 } else { 0.0 }
+                } else {
+                    fall_damage((distance - cushion).max(0.0))
+                };
+                let damage=if !was_gliding&&!in_boat&&!in_cart&&!on_horse{crate::honey::reduce_fall_qa(&self.world,self.player.aabb(),damage)}else{damage};
+                if damage > 0.0 {
+                    println!("Queda de {distance:.1} blocos: -{damage:.0} de vida");
+                    self.survival.damage(damage);
+                }
+            }
+            self.fall_peak_y = self.player.pos.y;
+        } else {
+            self.fall_peak_y = self.fall_peak_y.max(self.player.pos.y);
+        }
+        self.was_on_ground = self.player.on_ground;
+        // Durabilidade dos élitros: 1 por segundo planando (survival).
+        if self.player.gliding && self.survival.mode == GameMode::Survival {
+            self.elytra_wear_timer += dt;
+            while self.elytra_wear_timer >= 1.0 {
+                self.elytra_wear_timer -= 1.0;
+                if let Some(stack) = self.survival.armor[1].as_mut().filter(|st| st.item == ITEM_ELYTRA) {
+                    if let Some(durability) = stack.durability.as_mut() {
+                        *durability = durability.saturating_sub(1);
+                        if *durability <= 1 {
+                            self.player.gliding = false;
+                            self.player.rocket_timer = 0.0;
+                            println!("Elitros gastos demais para planar (durabilidade 1).");
+                        }
+                    }
+                }
+            }
+        } else {
+            self.elytra_wear_timer = 0.0;
+        }
+        self.beacon_tick(dt);
+
+        // Mobs: spawn por distância/luz e IA leve (orçamento em mobs.rs).
+        // Fora do principal não há sol nem ciclo: elevação 0 sempre.
+        let sun = if self.world.dimension != Dimension::Overworld {
+            0.0
+        } else {
+            self.day.sun_elevation()
+        };
+        // Clima regional do campo ambiental (v11): frentes móveis
+        // determinísticas; raio quando o núcleo de tempestade passa.
+        self.amb_tick(dt);
+        self.weather.flash = (self.weather.flash - dt * 3.5).max(0.0);
+        if self.world.dimension == Dimension::Overworld
+            && self.weather.kind == WeatherKind::Thunder
+        {
+            let t = self.start.elapsed().as_secs_f32();
+            if (t * 0.37).fract() < dt * 0.12 * self.amb_env.tempestade {
+                let angle = t * 2.39996;
+                let dist = 24.0 + (t * 7.0).fract() * 36.0;
+                self.lightning_pos = Some(Vec3::new(
+                    self.player.pos.x + angle.cos() * dist,
+                    self.player.pos.y,
+                    self.player.pos.z + angle.sin() * dist,
+                ));
+                self.weather.flash = 1.0;
+                // Trovão com atraso pela distância (v11): ~343 m/s
+                // comprimido para caber no jogo; volume/pan idem.
+                let gain = (1.2 - dist / 60.0).clamp(0.35, 1.0);
+                self.audio.play_panned(Sound::Thunder, gain, angle.sin() * 0.7);
+            }
+        }
+        // Tempestade escurece o dia: hostil nasce como se fosse noite.
+        let spawn_sun = if self.weather.kind == WeatherKind::Thunder
+            && self.world.dimension == Dimension::Overworld
+        {
+            sun * (1.0 - self.weather.intensity * 0.9)
+        } else {
+            sun
+        };
+        // A transição para a tela de morte acontece depois deste ponto
+        // do frame. No Nether, um corpo já morto não ativa o gerador.
+        if self.world.dimension != Dimension::Infernal || !self.survival.is_dead() {
+            if let Some(mob) = self.spawner.tick_difficulty_passivos(&self.world, &self.mobs, self.player.pos, spawn_sun, dt, self.settings.difficulty.hostile_cap(), self.eco.is_none()) {
+                self.mobs.push(mob);
+            }
+        }
+        // Vila: materializa aldeões/golem/saque perto do jogador, uma
+        // vez só por casa/baú (estado persiste no save). ~1x por segundo.
+        self.village_timer -= dt;
+        if self.village_timer <= 0.0 {
+            self.village_timer = 1.0;
+            let report = activate_villages_with_chest_events(
+                self.base_seed,
+                &self.world,
+                &mut self.village,
+                &mut self.mobs,
+                &mut self.chests,
+                self.player.pos,
+                &self.items,
+                |pos| self.redstone.notify_chest_inventory(&self.world, pos),
+            );
+            // Estruturas de bioma: saque do templo/navio entra uma vez.
+            if self.world.dimension == Dimension::Overworld {
+                activate_structures_with_chest_events(
+                    self.base_seed,
+                    &self.world,
+                    &mut self.chests,
+                    &mut self.structures,
+                    &self.items,
+                    self.player.pos.x,
+                    self.player.pos.z,
+                    |pos| self.redstone.notify_chest_inventory(&self.world, pos),
+                );
+            }
+            // Baús de ilha externa (élitros): saque único perto do jogador.
+            if self.world.dimension == Dimension::Final {
+                let delivered = activate_outer_island_chests_with_chest_events(
+                    Dimension::Final.seed_for(self.base_seed),
+                    &self.world,
+                    &mut self.chests,
+                    &mut self.structures.delivered,
+                    &self.items,
+                    self.player.pos,
+                    |pos| self.redstone.notify_chest_inventory(&self.world, pos),
+                );
+                if delivered > 0 {
+                    println!("Bau de ilha externa por perto: dentro tem elitros e foguetes de papel.");
+                }
+            }
+            if report.villagers_spawned > 0 || report.golems_spawned > 0 {
+                println!(
+                    "Vila por perto: {} aldeao(oes) e {} golem. Botao direito num aldeao abre o comercio (esmeralda e a moeda).",
+                    report.villagers_spawned, report.golems_spawned
+                );
+            }
+        }
+        // Comércio aberto com aldeão que morreu/sumiu/foi longe: fecha.
+        if let Some(villager_id) = self.trade_open {
+            let valid=self.trade_mob_index(villager_id).is_some();
+            if !valid {
+                self.close_ui();
+            }
+        }
+        let targetable = self.survival.mode == GameMode::Survival && !self.survival.is_dead();
+        self.update_shulker_sentries(targetable,dt);
+        // Olhar nos olhos do enderman agride (antes da IA andar).
+        if targetable
+            && aggro_endermen_by_look(
+                &mut self.mobs,
+                &self.world,
+                self.player.eye(),
+                self.player.look_dir(),
+            ) > 0
+        {
+            println!("Enderman irritado: voce olhou nos olhos dele.");
+        }
+        let precipitating = self.world.dimension == Dimension::Overworld
+            && self.weather.kind.is_precipitating()
+            && self.weather.intensity > 0.35;
+        self.farm_acc += dt.min(0.1);
+        while self.farm_acc >= 0.05 {
+            self.farm_acc -= 0.05;
+            self.farm_clock = self.farm_clock.saturating_add(1);
+            if !self.world.bees.bees.is_empty(){self.tick_bees_qa(targetable);}
+            self.world.tick_armor_stands_qa(0.05);
+            if self.farm_active {
+                let particles = &mut self.particles;
+                self.farm_active = crate::breeding::advance_with_births(
+                    &mut self.mobs, &self.world, self.farm_clock, self.eco.is_none(),
+                    |pos| { particles.burst_hearts(pos, crate::anim::HeartBurst::Birth); },
+                );
+            }
+        }
+        if self.settings.difficulty.hostile_cap() == 0 {
+            self.mobs.retain(|mob| mob.kind != MobKind::Creeper);
+        }
+        let held_food = if self.survival.is_dead() {
+            None
+        } else {
+            self.held_stack().filter(|s| s.count > 0).map(|s| s.item)
+        };
+        self.stone_plate_acc += dt.min(0.1);
+        let plate_ticks = (self.stone_plate_acc / crate::pressure_plate::SAMPLE_SECS) as u64;
+        self.stone_plate_acc -= plate_ticks as f32 * crate::pressure_plate::SAMPLE_SECS;
+        let mut plate_contacts = HashSet::new();
+        // DayCycle (o mesmo sol usado pelo renderer) é a autoridade.
+        // Atualizar antes da IA também cobre amanhecer após dormir.
+        self.sync_villager_restock_day();
+        let active = |p: IVec3| self.streamer.is_active(ChunkPos::from_world(p.x,p.z));
+        let mut outcome = update_mobs_weather_with_plate_probe(
+            &mut self.mobs,
+            &self.world,
+            self.player.pos,
+            targetable,
+            sun,
+            dt,
+            precipitating,
+            held_food,
+            |mob| if plate_ticks>0 && active(mob.pos.block_pos()) {
+                crate::pressure_plate::contacts(&self.world,mob.aabb(),|cell| {
+                    if active(cell) { plate_contacts.insert(cell); }
+                });
+            },
+        );
+        for &center in &outcome.creeper_ignited {
+            let (listener, right) = (self.player.eye(), self.right_vec());
+            self.audio.play_at(Sound::CreeperFuse, listener, right, center);
+        }
+        for &(pos,glow) in &outcome.squid_ink{
+            self.particles.burst_hit(pos,if glow{crate::texture::TILE_GLOW_INK_SAC}else{crate::texture::TILE_INK_SAC});
+        }
+        for &center in &outcome.creeper_explosions {
+            self.creeper_blast(center);
+        }
+        if self.shield.is_blocking_in_hands(&self.survival) && !self.survival.is_dead() {
+            outcome.filter_player_strikes(|hit| self.try_shield_block(
+                hit.source - self.player.pos,
+                self.hostile_damage(hit.damage),
+            ));
+        }
+        if outcome.player_damage > 0.0 {
+            let (applied, _) = self
+                .survival
+                .damage_reduced(self.hostile_damage(outcome.player_damage), &self.items);
+            self.player.knockback = self.player.knockback + outcome.player_knockback;
+            println!(
+                "Zumbi bateu: -{applied:.0} de vida ({:.0}/20)",
+                self.survival.health
+            );
+        }
+        if outcome.player_wither_secs > 0.0 && targetable && self.hostile_damage(1.0) > 0.0 {
+            self.survival.effects.apply_java_duration(EffectKind::Wither, 0, outcome.player_wither_secs);
+            println!("Esqueleto wither: murcha aplicada!");
+        }
+        for morte in outcome.deaths {
+            if let Some(eco_id) = morte.eco_id {
+                if let Some(eco) = &self.eco {
+                    eco.remover_animal(eco_id, EcoCause::Ambiente);
+                }
+                self.eco_projecao.esquecer(eco_id);
+            }
+            if !morte.juvenile {
+                let ghost = (morte.pig_saddled || morte.sheared || morte.wool_color != crate::dye_palette::DyeColor::White).then(|| {
+                    let mut mob = Mob::new(morte.kind, morte.pos, morte.id);
+                    mob.burn_timer = 0.5;
+                    mob.restore_sheared(morte.sheared);
+                    mob.restore_pig_saddle(morte.pig_saddled);
+                    mob.restore_wool_color(morte.wool_color);
+                    mob
+                });
+                self.mob_loot(morte.kind, morte.pos, ghost, false);
+            }
+        }
+        self.clear_missing_pig();
+        if self.eco.is_none() {
+            for graze in outcome.wool_grazes {
+                if let Some(pos) = crate::shearing::apply_graze(&mut self.mobs, &mut self.world, graze) {
+                    self.queue_affected(pos);
+                }
+            }
+        }
+        // Bolas de fogo do blaze entram na lista de projéteis da dimensão.
+        self.endgame.projectiles.extend(outcome.projectiles);
+        // Golpes mob→mob (golem em hostil, zumbi em aldeão) e portas
+        // que aldeão/golem pediu para abrir no caminho.
+        for (eco_id, _kind, pos, stacks, xp) in
+            apply_mob_hits(&mut self.mobs, &outcome.mob_hits, &self.items)
+        {
+            if let Some(eco_id) = eco_id {
+                if let Some(eco) = &self.eco {
+                    eco.remover_animal(eco_id, EcoCause::Ambiente);
+                }
+                self.eco_projecao.esquecer(eco_id);
+            }
+            for stack in stacks {
+                self.drops.push(DroppedItem::new(
+                    stack,
+                    pos + Vec3::new(0.0, 0.5, 0.0),
+                    Vec3::new(0.0, 2.0, 0.0),
+                ));
+            }
+            self.orbs.extend(split_xp_orbs(xp, pos + Vec3::new(0.0, 0.5, 0.0)));
+        }
+        for egg in outcome.eggs_laid {
+            if egg.is_live(&self.mobs) && self.world.is_resident(egg.pos.block_pos()) {
+                let stack = ItemStack::new(&self.items, crate::item::ITEM_EGG, 1);
+                self.drops.push(DroppedItem::new(
+                    stack,
+                    egg.pos + Vec3::new(0.0, 0.18, 0.0),
+                    Vec3::new(0.0, 0.8, 0.0),
+                ));
+            }
+        }
+        for door in outcome.door_toggles {
+            let id = self.world.get_block(door);
+            if crate::block::door_info(id).map(|(_, open, _)| !open).unwrap_or(false)
+                && toggle_door(&mut self.world, door).is_some()
+            {
+                self.queue_affected(door);
+                self.queue_affected(IVec3::new(door.x, door.y + 1, door.z));
+            }
+        }
+
+        // Chefe wither: voa atrás do alvo mais próximo entre jogador,
+        // aldeão e golem; no pacífico paira sem atacar nem quebrar.
+        if let Some(mut boss) = self.wither.take() {
+            let peaceful = self.hostile_damage(1.0) <= 0.0;
+            let mut candidates: Vec<WitherTarget> = Vec::new();
+            if targetable && !peaceful {
+                candidates.push(WitherTarget { pos: self.player.pos + Vec3::new(0.0, 0.9, 0.0), is_player: true });
+            }
+            if !peaceful {
+                for mob in &self.mobs {
+                    if matches!(mob.kind, MobKind::Villager | MobKind::Golem) {
+                        candidates.push(WitherTarget {
+                            pos: mob.pos + Vec3::new(0.0, mob.def().height * 0.5, 0.0),
+                            is_player: false,
+                        });
+                    }
+                }
+            }
+            let target = pick_target(boss.pos, &candidates);
+            let outcome = update_wither(&mut boss, target, self.settings.difficulty, dt);
+            let boss_pos = boss.pos;
+            self.wither = Some(boss);
+            if let Some(radius) = outcome.initial_blast_radius {
+                if radius > 0 {
+                    println!("O chefe wither terminou de carregar e explodiu!");
+                }
+                self.wither_explosion(boss_pos, radius, true);
+            }
+            if outcome.player_damage > 0.0 && targetable {
+                let (applied, _) = self.survival.damage_reduced(
+                    self.hostile_damage(outcome.player_damage),
+                    &self.items,
+                );
+                self.player.knockback = self.player.knockback + outcome.player_knockback;
+                if outcome.player_wither_secs > 0.0 {
+                    self.survival.effects.apply_java_duration(EffectKind::Wither, 0, outcome.player_wither_secs);
+                }
+                println!("Chefe wither bateu: -{applied:.0} de vida e murcha ({:.0}/20)", self.survival.health);
+            }
+            if let Some(projectile) = outcome.projectile {
+                self.endgame.projectiles.push(projectile);
+            }
+        }
+        // Chefe da dimensão final: voo/cura/contato/tiro em lógica pura.
+        if self.world.dimension == Dimension::Final {
+            // Avança nuvens existentes antes de criar as deste quadro.
+            let body = (targetable && self.settings.difficulty != crate::shell::Difficulty::Peaceful)
+                .then(|| self.player.aabb());
+            let magic = self.endgame.dragon_breath.tick_player(dt, body);
+            if magic > 0.0 {
+                self.survival.damage(magic);
+                self.audio.play(Sound::Hurt, 0.55);
+            }
+            self.endgame.ensure_boss();
+            if let Some(mut boss) = self.endgame.boss.take() {
+                let healing_pulses = self.endgame.crystal_link.advance(
+                    &boss, self.endgame.crystal_mask, self.base_seed, dt,
+                    |pos| self.world.is_resident(pos) && self.world.get_block(pos) == crate::block::END_CRYSTAL,
+                );
+                let was_perched = boss.phase == crate::endgame::DragonPhase::Perched;
+                let outcome = update_dragon(&mut boss, healing_pulses, self.player.pos, targetable, dt);
+                if was_perched && boss.phase != crate::endgame::DragonPhase::Perched {
+                    self.endgame.dragon_breath.stop_perched();
+                }
+                if let Some(from) = outcome.perched_breath {
+                    let pos = from.block_pos();
+                    let y = ((pos.y - 16)..=pos.y).rev()
+                        .find(|&y| self.world.is_solid(IVec3::new(pos.x, y, pos.z)))
+                        .map_or(from.y, |y| y as f32 + 1.0);
+                    self.endgame.dragon_breath.emit(crate::breath::BreathSource::PerchedFlame,
+                        Vec3::new(from.x, y, from.z));
+                }
+                if outcome.player_damage > 0.0 {
+                    let (applied, _) = self.survival.damage_reduced(
+                        self.hostile_damage(outcome.player_damage),
+                        &self.items,
+                    );
+                    self.player.knockback = self.player.knockback + outcome.player_knockback;
+                    println!("Dragao bateu: -{applied:.0} de vida ({:.0}/20)", self.survival.health);
+                }
+                if let Some(projectile) = outcome.projectile {
+                    self.endgame.projectiles.push(projectile);
+                }
+                self.endgame.boss = Some(boss);
+            }
+        }
+        self.tick_projectiles(dt,targetable);
         // Vazio abaixo da ilha final (e de qualquer mundo): dano contínuo
         // no survival; criativo volta para a chegada/spawn.
         if self.player.pos.y < -8.0 {
@@ -11249,14 +11696,28 @@ impl App {
                 row.0=self.world.dimension;row.1=id;row.2=text.clone();row.3.clear();
                 for (face,lines) in text.sides.iter().enumerate(){
                     for (i,line) in lines.iter().enumerate(){
-                        row.3.extend(crate::hud::sign_line_mesh(line).into_iter().map(|v|(face,[v[0],v[1]+0.185-i as f32*0.096])));
+                        let mesh=crate::hud::sign_line_mesh(line);
+                        let hanging=matches!(pose,crate::sign::SignPose::Hanging(_));
+                        let top=if hanging{0.15-i as f32*0.09}else{0.185-i as f32*0.096};
+                        if text.styles[face].glowing{
+                            // Oito deslocamentos de um pixel, construídos só
+                            // quando texto/estilo muda e não por frame.
+                            for y in -1..=1{for x in -1..=1{if x!=0||y!=0{
+                                row.3.extend(mesh.iter().map(|v|(face,[v[0]+x as f32*0.008,v[1]+top+y as f32*0.008],true)));
+                            }}}
+                        }
+                        row.3.extend(mesh.into_iter().map(|v|(face,[v[0],v[1]+top],false)));
                     }
                 }
             }
-            let light=self.light_at(center);
-            for &(_,xy) in row.3.iter().filter(|(face,_)|*face==side){
-                let p=center+normal*0.044+right*xy[0]+Vec3::new(0.,xy[1],0.);
-                out.push(GpuVertex{position:[p.x,p.y,p.z],normal:[normal.x,normal.y,normal.z],color:[0.018,0.012,0.007,1.],
+            let style=text.styles[side];
+            let light=if style.glowing{[1.,1.]}else{self.light_at(center)};
+            let fill=style.rgb();let outline=style.outline();
+            for &(_,xy,border) in row.3.iter().filter(|(face,_,_)|*face==side){
+                let hanging=matches!(pose,crate::sign::SignPose::Hanging(_));
+                let (depth,color)=if hanging{if border{(0.064,outline)}else{(0.065,fill)}}else if border{(0.043,outline)}else{(0.044,fill)};
+                let p=center+normal*depth+right*xy[0]+Vec3::new(0.,xy[1],0.);
+                out.push(GpuVertex{position:[p.x,p.y,p.z],normal:[normal.x,normal.y,normal.z],color:[color[0],color[1],color[2],1.],
                     uv:[0.5,0.5],tile:crate::texture::TILE_WOOL as u32,light});
             }
         }
@@ -11335,6 +11796,34 @@ impl App {
         self.attack_cooldown=0.6;self.viewmodel.trigger_swing();
         if self.survival.mode==GameMode::Survival{damage_held_tool(&mut self.survival,&self.items);}
         true
+    }
+    fn armor_stand_vertices_qa(&self,out:&mut Vec<GpuVertex>,view:Option<&Frustum>){
+        for stand in self.world.armor_stands(){
+            let center=stand.pos+Vec3::new(0.,1.,0.);
+            if !self.world.is_resident(stand.pos.block_pos())||(center-self.player.pos).length()>48.
+                ||view.is_some_and(|v|outside_entity_sides(v,center,1.2)){continue;}
+            let light=self.light_at(center);let(s,c)=stand.yaw().sin_cos();
+            let rot=|p:Vec3|Vec3::new(p.x*c+p.z*s,p.y,-p.x*s+p.z*c);
+            for part in crate::mob_model::armor_stand_parts_qa(){
+                for f in crate::mob_model::part_faces(&part){
+                    let n=rot(f.normal);
+                    for i in [0,1,2,0,2,3]{let p=stand.pos+rot(f.corners[i]);
+                        out.push(GpuVertex{position:[p.x,p.y,p.z],normal:[n.x,n.y,n.z],color:[f.shade,f.shade,f.shade,1.],uv:f.uvs[i],tile:f.tile as u32,light});}
+                }
+            }
+            // Armor silhouettes fall back to own colored 3D boxes. The
+            // inventory item texture is not the Java entity armor layer.
+            for (i,stack) in stand.armor.iter().enumerate().filter_map(|(i,v)|v.map(|s|(i,s))){
+                let Some(def)=self.items.get(stack.item)else{continue;};
+                let (lo,hi)=match i{
+                    0=>(Vec3::new(-0.25,1.5,-0.25),Vec3::new(0.25,1.99,0.25)),
+                    1=>(Vec3::new(-0.27,0.88,-0.16),Vec3::new(0.27,1.47,0.16)),
+                    2=>(Vec3::new(-0.23,0.38,-0.14),Vec3::new(0.23,0.90,0.14)),
+                    _=>(Vec3::new(-0.23,0.08,-0.15),Vec3::new(0.23,0.37,0.15)),
+                };
+                push_box(out,stand.pos,lo,hi,stand.yaw(),def.tile,def.tile,def.color,light);
+            }
+        }
     }
     fn bee_vertices_qa(&self,out:&mut Vec<GpuVertex>,view:Option<&Frustum>){
         use crate::{bee::Phase,mob_model::EntitySheet};
@@ -11603,6 +12092,7 @@ impl App {
         self.ship_frame_vertices(&mut out,view);
         self.painting_vertices(&mut out);
         self.sign_vertices(&mut out,view);
+        self.armor_stand_vertices_qa(&mut out,view);
         self.bee_vertices_qa(&mut out,view);
         self.city_banners.append_visible(&self.world,self.player.pos,&mut out,|p| self.light_at(p));
         self.shulker_vertices(&mut out);
@@ -11677,8 +12167,9 @@ impl App {
             let tile = match projectile.kind {
                 ProjectileKind::Eye => crate::texture::TILE_EYE_OF_ENDER,
                 ProjectileKind::Pearl => crate::texture::TILE_ENDER_PEARL,
-                ProjectileKind::Egg => self.items.get(crate::item::ITEM_EGG).map_or(crate::texture::TILE_SAND,|def|def.tile),
-                ProjectileKind::SkeletonArrow | ProjectileKind::PlayerArrow => crate::texture::TILE_ARROW,
+                ProjectileKind::Egg | ProjectileKind::DispenserEgg => self.items.get(crate::item::ITEM_EGG).map_or(crate::texture::TILE_SAND,|def|def.tile),
+                ProjectileKind::DispenserSnowball=>self.items.get(crate::item::ITEM_SNOWBALL).map_or(crate::texture::TILE_SNOW,|def|def.tile),
+                ProjectileKind::SkeletonArrow | ProjectileKind::PlayerArrow | ProjectileKind::DispenserArrow => crate::texture::TILE_ARROW,
                 ProjectileKind::WitherSkull => crate::texture::TILE_WITHER_SKULL,
                 ProjectileKind::SplashPotion => projectile
                     .item
@@ -11687,6 +12178,11 @@ impl App {
                     .unwrap_or(crate::texture::TILE_GLOWSTONE),
                 _ => crate::texture::TILE_GLOWSTONE,
             };
+            if projectile.kind==ProjectileKind::DispenserArrow{
+                let dir=projectile.vel.normalized();let yaw=(-dir.x).atan2(-dir.z);let pitch=dir.y.atan2(dir.x.hypot(dir.z));
+                push_box_rot(&mut out,projectile.pos,Vec3::new(-0.024,-0.024,-0.24),Vec3::new(0.024,0.024,0.20),yaw,pitch,0.,
+                    tile,tile,[1.,1.,1.],self.light_at(projectile.pos));continue;
+            }
             if matches!(projectile.kind, ProjectileKind::SkeletonArrow | ProjectileKind::PlayerArrow) {
                 let dir = projectile.vel.normalized();
                 let yaw = (-dir.x).atan2(-dir.z);
@@ -11697,7 +12193,7 @@ impl App {
                 );
                 continue;
             }
-            let half = if projectile.kind == ProjectileKind::Egg {
+            let half = if matches!(projectile.kind,ProjectileKind::Egg|ProjectileKind::DispenserEgg|ProjectileKind::DispenserSnowball) {
                 0.085
             } else if projectile.kind == ProjectileKind::GhastFireball {
                 0.30
@@ -12274,7 +12770,8 @@ impl App {
         for part in crate::mob_model::live_mob_parts(mob, &params) {
             let color = crate::mob_model::wool_part_tint(mob, &part);
             let tint = std::array::from_fn::<_,3,_>(|i|tint[i]*color[i]);
-            for face in crate::mob_model::part_faces(&part) {
+            let faces=crate::mob_model::part_faces(&part);
+            for face in faces {
                 let n = orient(face.normal);
                 // UV de folha da face (retângulo exato na folha de
                 // entidade) ou tile inteiro p/ partes sem folha.
@@ -12295,6 +12792,22 @@ impl App {
                         tile: face.tile as u32,
                         light,
                     });
+                }
+            }
+            if mob.pig_saddled(){
+                // The installed saddle sheet is transparent around the actual
+                // straps. Match the original pig UV, just inflate the layer.
+                let mut layer=part;
+                layer.min=layer.min-Vec3::new(0.03125,0.03125,0.03125);
+                layer.max=layer.max+Vec3::new(0.03125,0.03125,0.03125);
+                for face in crate::mob_model::part_faces(&layer){
+                    let n=orient(face.normal);
+                    for &i in &[0usize,1,2,0,2,3]{
+                        let p=base+rotate_yaw(face.corners[i]*scale);
+                        out.push(GpuVertex{position:[p.x,p.y,p.z],normal:[n.x,n.y,n.z],
+                            color:[face.shade,face.shade,face.shade,1.],uv:face.uvs[i],
+                            tile:crate::texture::TILE_PIG_SADDLE as u32,light});
+                    }
                 }
             }
         }
@@ -12868,6 +13381,7 @@ impl ApplicationHandler for App {
                 event_loop.exit();
             }
             WindowEvent::Focused(focused) => {
+                if !focused{if let Some(screen)=&mut self.advancement_screen{screen.release();}}
                 // Alt-tab: perder o foco solta o ponteiro (cursor
                 // visível fora do jogo); recuperar o foco jogando sem
                 // tela aberta recaptura sozinho, sem esperar clique.
@@ -12885,6 +13399,7 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::Resized(size) => {
+                if let Some(screen)=&mut self.advancement_screen{screen.release();}
                 if let Some(gfx) = &mut self.gfx {
                     gfx.resize(size.width, size.height);
                 }
@@ -12914,6 +13429,7 @@ impl ApplicationHandler for App {
                         }
                         return;
                     }
+                    if self.advancement_screen_key(code,event.state,event.repeat){return;}
                     match event.state {
                         ElementState::Pressed => {
                             if self.sign_key(code,event.text.as_deref()){return;}
@@ -13152,6 +13668,9 @@ impl ApplicationHandler for App {
                         1.0 - position.y as f32 / h * 2.0,
                     );
                     self.trade_scroll_drag();
+                    if let Some(screen)=&mut self.advancement_screen{
+                        screen.move_mouse(w as u32,h as u32,self.mouse_ndc);
+                    }
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => self.scroll_wheel(delta),
@@ -13189,6 +13708,7 @@ impl ApplicationHandler for App {
                 ElementState::Released => match button {
                     MouseButton::Left => {
                         self.trade_session.scrolling=false;
+                        if let Some(screen)=&mut self.advancement_screen{screen.release();}
                         self.mouse_left = false;
                         self.egg_attack_locked = false;
                         self.breaking.reset();
@@ -13260,6 +13780,8 @@ impl ApplicationHandler for App {
                 } else {
                     self.audio.update(dt);
                 }
+                #[cfg(feature="experimental-jukebox-audio")]
+                self.sync_jukebox_audio(frozen);
                 let cpu_update_ms = t_update.elapsed().as_secs_f32() * 1000.0;
                 let t_stream = Instant::now();
                 if !frozen {
@@ -13485,6 +14007,9 @@ impl ApplicationHandler for App {
                     let mut was_hotbar=false;
                     let mut hud = if self.screen != ShellScreen::Playing {
                         self.shell_hud(aspect)
+                    } else if let Some(screen)=self.advancement_screen.as_ref(){
+                        let (width,height)=self.gfx.as_ref().map_or((1280,720),|g|(g.config.width,g.config.height));
+                        screen.draw(width,height,self.mouse_ndc,crate::texpack::global())
                     } else if let Some(edit)=self.sign_edit.as_ref() {
                         crate::hud::sign_edit_hud(edit,aspect)
                     } else if self.ui_open && self.trade_open.is_some() {
@@ -13732,6 +14257,8 @@ impl ApplicationHandler for App {
                         self.ender_chest_vertices()
                     } else if self.ui_open && self.horse_equipment_open.is_some() {
                         self.horse_equipment_vertices()
+                    } else if self.ui_open && self.dispenser_open.is_some(){
+                        self.dispenser_vertices()
                     } else if self.ui_open && self.hopper_qa_open.is_some() {
                         self.hopper_qa_vertices()
                     } else if self.ui_open && self.shulker_box_open.is_some() {
@@ -13975,6 +14502,10 @@ impl ApplicationHandler for App {
                         self.debug_overlay.append(&mut hud, aspect, &info.lines());
                     } else {
                         self.debug_overlay.clear();
+                    }
+                    #[cfg(feature="experimental-jukebox-audio")]
+                    if self.screen==ShellScreen::Playing&&!self.ui_open{
+                        self.jukebox_notice.append(&mut hud,aspect);
                     }
                     // Barra do chefe (wither em qualquer dimensão;
                     // dragão na final).
@@ -19111,6 +19642,8 @@ mod hud_scratch_test;
 mod entity_face_array_test;
 #[cfg(test)]
 mod sheep_scene_tests;
+#[cfg(test)]
+mod mooshroom_tests;
 
 #[cfg(test)]
 mod rain_cpu_compare;
@@ -20287,6 +20820,172 @@ mod sheep_color_app_tests {
         assert_eq!(app.mobs[index].wool_color(),C::Blue);
         println!("GENERAL_MERCHANT_MIXED_APP_OK trades=2 days=2 reopens=2 cap=2 sheep=1 bees=1 signs=1");
         println!("GENERAL_TWELVE_MIXED_APP_OK restock=62 observer=59 trades=2 days=2 reopens=2 cap=2 pulse=1 sheep=1 bees=1 signs=1");
+
+        #[cfg(feature="experimental-jukebox")]
+        {
+            use crate::jukebox::{JUKEBOX_BLOCK,SongCatalog,disc_id};
+            let at=IVec3::new(2,170,2);let support=IVec3::new(2,170,5);
+            let face=IVec3::new(0,0,1);let paint_at=support+face;
+            let old=app.world.get_block(at);let old_support=app.world.get_block(support);
+            let old_paint=app.world.get_block(paint_at);
+            app.world.set_block_quiet(at,JUKEBOX_BLOCK);
+            app.world.set_block_quiet(support,STONE);app.world.set_block_quiet(paint_at,crate::block::AIR);
+            let painting=crate::painting::Painting::new(paint_at,face,&crate::painting::Variant{id:"test_own".into(),width:1,height:1}).unwrap();
+            assert!(app.world.place_painting(painting.clone()));
+            let catalog=SongCatalog::from_local(&[("cat".into(),br#"{"sound_event":"qa:synthetic","description":"fixture","length_in_seconds":4,"comparator_output":9}"#.to_vec())]);
+            app.world.set_jukebox_catalog(&catalog);
+            let disc=ItemStack::new(&app.items,disc_id("cat").unwrap(),1);
+            let slot=app.survival.inventory.slots[8];let selected=app.survival.inventory.selected;
+            app.survival.inventory.slots[8]=Some(disc);app.survival.inventory.selected=8;
+            app.jukebox_interact(at);assert!(app.survival.inventory.slots[8].is_none());
+            app.survival.inventory.slots[8]=slot;app.survival.inventory.selected=selected;
+            for _ in 0..17{app.tick_jukeboxes(0.05);}
+            assert_eq!(app.world.jukebox_record(at).unwrap().ticks,17);
+            assert!(app.save_game(),"{}",app.error_message);
+            let bytes=std::fs::read(&path).unwrap();assert_eq!(save::save_version_of(&bytes),Some(67));
+            let split=crate::jukebox_archive::split_game(&bytes).unwrap();
+            assert_eq!(save::save_version_of(split.base.as_ref()),Some(63));
+            app.load_save_from(&path).unwrap();app.eco=None;
+            assert_eq!(app.world.jukebox_record(at).unwrap().ticks,17);
+            assert_eq!(app.world.jukebox_record(at).unwrap().stack,disc);
+            assert_eq!(app.world.paintings(),&[painting.clone()]);
+            assert_eq!(app.world.bees,colony);assert_eq!(app.world.sign_texts(),&signs);
+            assert_eq!(app.world.get_block(observer),crate::observer::block(1,false));
+            assert_eq!(app.mobs.iter().find(|m|m.id==7001).unwrap().villager.unwrap().daily_restock,Some(DailyRestock{day:8,count:1}));
+            app.world.set_jukebox_catalog(&catalog);app.jukebox_interact(at);
+            assert!(app.world.jukebox_record(at).is_none());
+            assert_eq!(app.drops.iter().filter(|d|d.stack==disc).count(),1);
+            assert!(app.save_game(),"{}",app.error_message);
+            app.load_save_from(&path).unwrap();app.eco=None;
+            assert_eq!(app.drops.iter().filter(|d|d.stack==disc).count(),1);
+            assert!(app.world.jukebox_record(at).is_none());
+            assert_eq!(app.world.paintings(),&[painting.clone()]);
+            assert_eq!(app.world.bees,colony);assert_eq!(app.world.sign_texts(),&signs);
+            app.drops.retain(|d|d.stack!=disc);
+            assert_eq!(app.world.remove_painting(&painting),Some(painting));
+            app.world.set_block_quiet(at,old);app.world.set_block_quiet(support,old_support);app.world.set_block_quiet(paint_at,old_paint);
+            assert!(app.save_game(),"{}",app.error_message);
+            assert_eq!(save::load_game(&path).unwrap().versao,62);
+            println!("GENERAL_JUKEBOX_MIXED_APP_OK jukebox=67 painting=63 prior=13 elapsed=17 reopens=2 drop=1");
+        }
+        // The same App save now contains a real painting and pending
+        // ejetor. Reload resumes its two remaining ticks with no duplicate.
+        let support=IVec3::new(6,150,6);app.world.set_block_quiet(support,STONE);
+        let painting=crate::painting::Painting::new(support+IVec3::new(0,0,1),IVec3::new(0,0,1),
+            &crate::painting::Variant{id:"test_own".into(),width:1,height:1}).unwrap();
+        assert!(app.world.place_painting(painting.clone()));
+        let machine=IVec3::new(3,151,11);let control=machine+IVec3::new(0,0,-1);
+        use crate::dispenser::{self as m,Kind,State};
+        app.world.set_block_quiet(machine,m::block(State{kind:Kind::Dropper,facing:2,triggered:false}));
+        app.world.set_block_quiet(control,crate::block::LEVER_OFF);
+        app.world.dispensers.inventories.get_mut(&machine).unwrap().slots[0]=Some(ItemStack::new(&app.items,crate::item::ITEM_STONE,2));
+        let count=|a:&App|a.drops.iter().filter(|d|d.stack.item==crate::item::ITEM_STONE).map(|d|u32::from(d.stack.count)).sum::<u32>();
+        let before=count(&app);assert_eq!(app.redstone.toggle_lever(&mut app.world,control),Some(true));
+        app.tick_scoped_redstone(0.);app.tick_scoped_redstone(0.05);app.tick_scoped_redstone(0.05);
+        assert_eq!(count(&app),before);
+        assert!(app.save_game());assert_eq!(save::load_game(&path).unwrap().versao,70);
+        app.load_save_from(&path).unwrap();app.eco=None;
+        app.tick_scoped_redstone(0.05);assert_eq!(count(&app),before);
+        app.tick_scoped_redstone(0.05);assert_eq!(count(&app),before+1);
+        for _ in 0..5{app.tick_scoped_redstone(0.05);}
+        assert_eq!(count(&app),before+1);assert_eq!(app.world.dispensers.inventories[&machine].slots[0].unwrap().count,1);
+        assert!(app.save_game());app.load_save_from(&path).unwrap();app.eco=None;
+        assert_eq!(count(&app),before+1);assert_eq!(app.world.paintings(),&[painting]);
+        assert_eq!(app.world.bees,colony);assert_eq!(app.world.sign_texts(),&signs);
+        assert_eq!(app.mobs.iter().find(|m|m.id==7001).unwrap().villager.unwrap().daily_restock,Some(DailyRestock{day:8,count:1}));
+        assert_eq!(app.world.get_block(observer),crate::observer::block(1,false));
+        let index=app.mobs.iter().position(|m|m.id==37).unwrap();
+        assert_eq!(app.mobs[index].wool_color(),C::Blue);
+        println!("GENERAL_FOURTEEN_MIXED_APP_OK dispenser=70 painting=63 restock=62 observer=59 pending=1 drops=1 reopens=2 sheep=1 bees=1 signs=1");
+
+        #[cfg(feature="experimental-jukebox")]
+        {
+            use crate::jukebox::{JUKEBOX_BLOCK,SongCatalog,disc_id,Playback};
+            let target=machine+IVec3::new(1,0,0);let sensor=target+IVec3::new(0,0,1);
+            app.world.set_block_quiet(target,JUKEBOX_BLOCK);
+            app.world.set_block_quiet(sensor,crate::observer::block(0,false));
+            let catalog=SongCatalog::from_local(&[("cat".into(),br#"{"sound_event":"qa:synthetic","description":"fixture","length_in_seconds":4,"comparator_output":9}"#.to_vec())]);
+            app.world.set_jukebox_catalog(&catalog);
+            let mut disc=ItemStack::new(&app.items,disc_id("cat").unwrap(),1);disc.name=crate::item::ItemName::new("Ejetor do Açude");
+            app.world.dispensers.inventories.get_mut(&machine).unwrap().slots[0]=Some(disc);
+            assert_eq!(app.redstone.toggle_lever(&mut app.world,control),Some(false));app.tick_scoped_redstone(0.);
+            assert_eq!(app.redstone.toggle_lever(&mut app.world,control),Some(true));app.tick_scoped_redstone(0.);
+            for _ in 0..2{app.tick_scoped_redstone(0.05);}
+            assert!(app.world.jukebox_record(target).is_none());assert_eq!(app.world.dispensers.inventories[&machine].slots[0],Some(disc));
+            assert!(app.save_game(),"{}",app.error_message);
+            assert_eq!(save::load_game(&path).unwrap().versao,70);
+            app.load_save_from(&path).unwrap();app.eco=None;app.world.set_jukebox_catalog(&catalog);
+            let _=app.take_jukebox_events();
+            app.tick_scoped_redstone(0.05);assert!(app.world.jukebox_record(target).is_none());
+            app.tick_scoped_redstone(0.05);
+            assert_eq!(app.world.jukebox_record(target).unwrap().stack,disc);assert!(app.world.dispensers.inventories[&machine].slots[0].is_none());
+            let (_,events)=app.take_jukebox_events();
+            assert_eq!(events,vec![Playback::Started{anchor:app.world.jukebox_anchor(target),disc:disc.item}]);
+            assert_eq!(app.world.get_block(sensor),crate::observer::block(0,false));
+            app.tick_scoped_redstone(0.05);assert_eq!(app.world.get_block(sensor),crate::observer::block(0,false));
+            app.tick_scoped_redstone(0.05);assert_eq!(app.world.get_block(sensor),crate::observer::block(0,true));
+            app.tick_scoped_redstone(0.1);assert_eq!(app.world.get_block(sensor),crate::observer::block(0,false));
+            // Occupied recipient cannot consume a second disc: stop music,
+            // release the receiver's 15-power lock and pulse again.
+            assert_eq!(app.redstone.toggle_lever(&mut app.world,control),Some(false));
+            for _ in 0..80{app.tick_jukeboxes(0.05);app.tick_scoped_redstone(0.05);}
+            assert!(!app.world.jukebox_record(target).unwrap().playing);
+            assert_eq!(app.world.get_block(sensor),crate::observer::block(0,false));
+            app.world.dispensers.inventories.get_mut(&machine).unwrap().slots[0]=Some(disc);
+            assert_eq!(app.redstone.toggle_lever(&mut app.world,control),Some(true));app.tick_scoped_redstone(0.);
+            for _ in 0..4{app.tick_scoped_redstone(0.05);}
+            assert_eq!(app.world.dispensers.inventories[&machine].slots[0],Some(disc));
+            assert!(!app.drops.iter().any(|d|d.stack==disc));
+            assert_eq!(app.world.jukebox_record(target).unwrap().stack,disc);
+            assert!(app.save_game(),"{}",app.error_message);app.load_save_from(&path).unwrap();app.eco=None;app.world.set_jukebox_catalog(&catalog);
+            assert_eq!(app.world.dispensers.inventories[&machine].slots[0],Some(disc));
+            assert_eq!(app.world.jukebox_record(target).unwrap().stack,disc);
+            assert_eq!(app.world.get_block(sensor),crate::observer::block(0,false));
+            app.jukebox_interact(target);
+            assert_eq!(app.drops.iter().filter(|d|d.stack==disc).count(),1);
+            assert!(app.world.jukebox_record(target).is_none());
+            app.tick_scoped_redstone(0.05);assert_eq!(app.world.get_block(sensor),crate::observer::block(0,false));
+            app.tick_scoped_redstone(0.05);assert_eq!(app.world.get_block(sensor),crate::observer::block(0,true));
+            app.tick_scoped_redstone(0.1);assert_eq!(app.world.get_block(sensor),crate::observer::block(0,false));
+            assert_eq!(app.world.dispensers.inventories[&machine].slots[0],Some(disc));
+            assert_eq!(app.world.bees,colony);assert_eq!(app.world.sign_texts(),&signs);
+            assert_eq!(app.mobs.iter().find(|m|m.id==7001).unwrap().villager.unwrap().daily_restock,Some(DailyRestock{day:8,count:1}));
+            println!("GENERAL_MACHINE_JUKEBOX_APP_OK delay=4 occupied=1 observer=2 stopped=1 reopens=2 drop=1 duplicate=0");
+
+            // The same App now uses a native outer v76 (not numerically
+            // lower than the machine/jukebox envelopes). A unique bee
+            // bundle crosses the actual machine UI and survives reopen.
+            let honey=IVec3::new(9,170,7);let hive_at=honey+IVec3::new(1,0,0);
+            app.world.set_block_quiet(honey,crate::block::HONEY_BLOCK);
+            app.world.set_block_quiet(hive_at,crate::bee::HivePose{nest:true,facing:0,full:false}.id());
+            assert!(app.world.bees.add_inside_qa(hive_at));
+            let hive=crate::hive_bundle::extract(&mut app.world,hive_at,&mut app.survival.hive_bundles,&app.items).unwrap();
+            assert!(hive.hive_payload.is_some());
+            app.open_dispenser(machine);let layout=crate::hud::dispenser_layout(1280,720);
+            app.cursor_stack=Some(hive);let r=layout.chest[1];
+            app.mouse_ndc=((r.0+r.2)*0.5,(r.1+r.3)*0.5);app.ui_click(false);
+            assert_eq!(app.world.dispensers.inventories[&machine].slots[1],Some(hive));assert!(app.cursor_stack.is_none());
+            app.close_ui();assert!(app.live_hive_claims_valid());
+            let wolf_id=3011;let mut wolf=Mob::new(MobKind::Wolf,Vec3::new(8.5,171.,8.5),wolf_id);wolf.id=wolf_id;
+            app.mobs.push(wolf);
+            assert!(app.save_game(),"{}",app.error_message);
+            let bytes=std::fs::read(&path).unwrap();assert_eq!(save::save_version_of(&bytes),Some(70));
+            let f=bytes.len()-4-12;assert_eq!(&bytes[f+8..f+12],b"DPT1");assert_eq!(u32::from_le_bytes(bytes[f+4..f+8].try_into().unwrap()),67);
+            let start=f-u32::from_le_bytes(bytes[f..f+4].try_into().unwrap())as usize;
+            let mut inner=bytes[..start].to_vec();inner[4..8].copy_from_slice(&67u32.to_le_bytes());
+            let crc=crate::texpack::crc32(&inner);inner.extend_from_slice(&crc.to_le_bytes());
+            assert_eq!(save::save_version_of(crate::jukebox_archive::split_game(&inner).unwrap().base.as_ref()),Some(76));
+            app.load_save_from(&path).unwrap();app.eco=None;app.world.set_jukebox_catalog(&catalog);
+            assert_eq!(app.world.get_block(honey),crate::block::HONEY_BLOCK);
+            assert!(app.mobs.iter().any(|m|m.id==wolf_id&&m.kind==MobKind::Wolf));
+            assert_eq!(app.world.dispensers.inventories[&machine].slots[1],Some(hive));
+            assert_eq!(app.world.dispensers.inventories[&machine].slots[0],Some(disc));
+            assert_eq!(app.drops.iter().filter(|d|d.stack==disc).count(),1);
+            assert!(app.live_hive_claims_valid());assert!(app.survival.hive_bundles.valid_claim(hive));
+            println!("NATIVE_MACHINE_JUKEBOX_APP_OK outer=70 jukebox=67 native=76 wolf=1 honey=1 hive_ui=1 unique_claim=1 reopens=1");
+        }
+
+        let index=app.mobs.iter().position(|m|m.id==37).unwrap();
         app.survival.inventory.selected=3;
         app.attack_cooldown=0.; app.mobs[index].health=1.;
         assert!(app.attack_tick());
@@ -20672,6 +21371,205 @@ fn advancement_qa_app_dimensao_xp_uma_vez_e_mundo_comum_intacto(){
 
 #[cfg(test)]
 #[test]
+fn placa_estilo_qa_app_consumo_luz_faces_cera(){
+    use crate::{sign::{SignPose,SignStyle},dye_palette::DyeColor as C,item::{ITEM_HONEYCOMB,ITEM_GLOW_INK_SAC,ITEM_INK_SAC},save};
+    let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(61101);
+    let at=IVec3::new(8,160,8);let pose=SignPose::Standing(0);
+    app.world.set_block_quiet(pose.support(at),STONE);assert!(app.world.place_sign(at,pose));
+    app.world.set_sign_text(at,pose.id(),0,["Frente".into(),String::new(),String::new(),String::new()]);
+    app.world.set_sign_text(at,pose.id(),1,["Costas".into(),String::new(),String::new(),String::new()]);
+    app.survival.mode=GameMode::Survival;app.screen=ShellScreen::Playing;
+    let center=pose.center(at);
+    let aim=|a:&mut App,side:usize|{
+        let dir=pose.front()*if side==0{1.}else{-1.};
+        a.player=Player::new(center+dir*2.-Vec3::new(0.,1.62,0.));
+        let d=center-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2((d.x*d.x+d.z*d.z).sqrt());a.grabbed=true;
+    };
+    let hold=|a:&mut App,item|{a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,item,2));};
+    aim(&mut app,0);hold(&mut app,C::Red.dye());app.use_right(true);app.use_right(true);
+    assert_eq!(app.survival.inventory.held().unwrap().count,1);
+    let mut normal=Vec::new();app.sign_vertices(&mut normal,None);assert!(!normal.is_empty());
+    let light=app.world.get_light(at);
+    hold(&mut app,ITEM_GLOW_INK_SAC);app.use_right(true);app.use_right(true);
+    assert_eq!(app.survival.inventory.held().unwrap().count,1);
+    let mut bright=Vec::new();app.sign_vertices(&mut bright,None);
+    assert_eq!(bright.len(),9*normal.len());assert!(bright.iter().all(|v|v.light==[1.,1.]));
+    assert_eq!(app.world.get_light(at),light);
+    let cache_len=app.sign_cache.borrow()[&at].3.len();bright.clear();app.sign_vertices(&mut bright,None);
+    assert_eq!(app.sign_cache.borrow()[&at].3.len(),cache_len);
+    aim(&mut app,1);hold(&mut app,C::Blue.dye());app.use_right(true);
+    assert_eq!(app.survival.inventory.held().unwrap().count,1);
+    let mut back=Vec::new();app.sign_vertices(&mut back,None);assert!(!back.is_empty());
+    assert_eq!(app.world.sign_texts()[&at].styles[1],SignStyle{color:C::Blue,glowing:false});
+    aim(&mut app,0);hold(&mut app,ITEM_INK_SAC);app.use_right(true);
+    assert_eq!(app.survival.inventory.held().unwrap().count,1);assert!(!app.world.sign_texts()[&at].styles[0].glowing);
+    app.survival.inventory.slots[0]=None;app.use_right(true);assert!(app.sign_edit.is_some());
+    assert_eq!(app.sign_edit.as_ref().unwrap().style.color,C::Red);app.close_ui();
+    app.survival.mode=GameMode::Creative;hold(&mut app,ITEM_GLOW_INK_SAC);app.use_right(true);
+    assert_eq!(app.survival.inventory.held().unwrap().count,2);
+    app.survival.mode=GameMode::Survival;hold(&mut app,ITEM_HONEYCOMB);app.use_right(true);app.use_right(true);
+    assert_eq!(app.survival.inventory.held().unwrap().count,1);
+    aim(&mut app,1);hold(&mut app,ITEM_GLOW_INK_SAC);app.use_right(true);
+    assert_eq!(app.survival.inventory.held().unwrap().count,2);
+    app.survival.inventory.slots[0]=None;app.use_right(true);assert!(app.sign_edit.is_none());
+    let bytes=save::world_to_bytes(&app.world);let saved=app.world.sign_texts()[&at].clone();app.world=save::game_from_bytes(&bytes).unwrap().world;
+    assert_eq!(app.world.sign_texts()[&at],saved);app.use_right(true);assert!(app.sign_edit.is_none());
+    app.world.set_block(pose.support(at),crate::block::AIR);app.prune_sign_support(Some(pose.support(at)));
+    assert!(app.world.get_block(at).is_air());assert_eq!(app.drops.iter().filter(|d|d.stack.item==crate::item::ITEM_OAK_SIGN).count(),1);
+    app.world.set_block_quiet(pose.support(at),STONE);assert!(app.world.place_sign(at,pose));
+    assert!(!app.world.sign_texts()[&at].decorated());
+    println!("SIGN_STYLE_APP_OK consumed=5 repeated=0 creative=1 faces=2 light_unchanged=1 outline=9 cache=1 wax_blocks=2 reopen=1 reset=1");
+}
+
+#[cfg(test)]
+#[test]
+fn colmeia_toque_suave_qa_app_quebra_coleta_coloca_e_frame(){
+    use crate::{hive_bundle::{QA_SEED,mark_arena},bee::{HivePose,Phase},item::ITEM_IRON_AXE,enchant::Enchantment};
+    let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(QA_SEED);mark_arena(&mut app.world);
+    let p=IVec3::new(8,160,8);
+    app.world.set_block_quiet(p,HivePose{nest:true,facing:1,full:false}.id());
+    app.world.bees.hives.get_mut(&p).unwrap().honey=4;
+    for _ in 0..3{app.world.bees.add_inside_qa(p);}
+    // Duas dentro; a que estava fora não deve ficar agressiva.
+    app.world.bees.bees[2].phase=Phase::Seek;app.world.bees.bees[2].pos=Vec3::new(13.5,160.5,7.5);
+    app.world.bees.bees[0].nectar=true;app.world.bees.bees[0].timer=777;
+    app.survival=SurvivalState::new();app.screen=ShellScreen::Playing;app.grabbed=true;
+    let mut axe=ItemStack::new(&app.items,ITEM_IRON_AXE,1);axe.enchants.set(Enchantment::SilkTouch,1);
+    app.survival.inventory.slots[0]=Some(axe);
+    app.player=Player::new(Vec3::new(8.5,158.88,11.5));app.player.yaw=0.;app.player.pitch=0.;
+    app.mouse_left=true;
+    for _ in 0..40{app.break_tick(0.1);if app.world.get_block(p).is_air(){break;}}
+    app.mouse_left=false;
+    assert!(app.world.get_block(p).is_air());
+    assert_eq!(app.drops.len(),1);let stack=app.drops[0].stack;let id=stack.hive_payload.unwrap();
+    assert_eq!(app.survival.hive_bundles.get(id).unwrap().honey,4);
+    assert_eq!(app.survival.hive_bundles.get(id).unwrap().bees.len(),2);
+    assert_eq!(app.world.bees.bees.len(),1);assert_ne!(app.world.bees.bees[0].phase,Phase::Angry);
+    app.drops[0].pickup_delay=0.;let near=app.drops[0].pos-Vec3::new(0.,0.9,0.);
+    assert_eq!(crate::drops::update_drops(&mut app.drops,&app.world,near,&mut app.survival.inventory,&app.items,0.),1);
+    assert!(app.drops.is_empty());assert_eq!(app.survival.inventory.slots[1],Some(stack));
+    app.survival.inventory.selected=1;
+    // Moldura no Criativo não pode copiar uma identidade de colônia.
+    let support=IVec3::new(8,160,8);app.world.set_block_quiet(support,STONE);
+    let frame=crate::item_frame::ItemFrame::placed(support+IVec3::new(0,0,1),IVec3::new(0,0,1)).unwrap();
+    assert!(app.world.place_item_frame(frame));
+    app.survival.mode=GameMode::Creative;app.player=Player::new(Vec3::new(8.5,158.88,11.5));
+    // Uma referência repetida no próprio modelo é recusada antes de mover.
+    app.survival.inventory.slots[2]=Some(stack);
+    assert!(app.use_item_frame(app.player.eye(),app.player.look_dir(),true));
+    assert!(app.world.item_frames()[0].content.is_none());assert_eq!(app.survival.inventory.slots[1],Some(stack));
+    app.survival.inventory.slots[2]=None;
+    assert!(app.use_item_frame(app.player.eye(),app.player.look_dir(),true));
+    assert!(app.survival.inventory.slots[1].is_none());assert_eq!(app.world.item_frames()[0].content,Some(stack));
+    assert!(app.attack_ship_frame(app.player.eye(),app.player.look_dir()));
+    assert_eq!(app.drops.len(),1);assert_eq!(app.drops[0].stack,stack);
+    app.drops[0].pickup_delay=0.;let near=app.drops[0].pos-Vec3::new(0.,0.9,0.);
+    assert_eq!(crate::drops::update_drops(&mut app.drops,&app.world,near,&mut app.survival.inventory,&app.items,0.),1);
+    assert_eq!(app.survival.inventory.slots[1],Some(stack));app.survival.mode=GameMode::Survival;
+    // Recolocar no outro mundo (o registro acompanha o jogador).
+    app.world=World::new_dimension(QA_SEED,Dimension::Infernal);
+    app.world.set_block_quiet(support,STONE);
+    app.player=Player::new(Vec3::new(8.5,161.,11.5));app.player.yaw=0.;
+    let d=Vec3::new(8.5,161.,8.5)-app.player.eye();app.player.pitch=d.y.atan2(-d.z);
+    app.use_right(true);
+    let at=support+IVec3::new(0,1,0);
+    assert_eq!(app.world.bees.hives[&at].honey,4);assert_eq!(app.world.bees.bees.len(),2);
+    assert_eq!(app.world.bees.bees[0].timer,777);assert!(app.survival.inventory.slots[1].is_none());
+    assert!(app.survival.hive_bundles.get(id).is_none());
+    app.use_right(true);assert_eq!(app.world.bees.bees.len(),2);
+    println!("HIVE_BUNDLE_APP_OK silk=1 collected=2 creative_frame=1 placed=1 bees=2 honey=4 no_anger=1 duplicate=0 dup_guard=1");
+}
+
+#[cfg(test)]
+#[test]
+fn bloco_mel_qa_app_craft_aderencia_pistao_e_transporte(){
+    use crate::{honey::{self,QA_SEED,TOP_QA},item::{ITEM_HONEY_BOTTLE,ITEM_HONEY_BLOCK,ITEM_GLASS_BOTTLE,ITEM_STONE},block::{HONEY_BLOCK,piston_block,piston_info,LEVER_ON,LEVER_OFF,CHEST}};
+    let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(QA_SEED);honey::mark_arena(&mut app.world);
+    app.open_ui(2,2);app.survival=SurvivalState::new();app.drops.clear();app.keys.clear();app.keys.insert(KeyCode::ShiftLeft);
+    let rect=inventory_layout(16./9.,2,2).output;app.mouse_ndc=((rect.0+rect.2)/2.,(rect.1+rect.3)/2.);
+    app.survival.inventory.slots.fill(Some(ItemStack::new(&app.items,ITEM_STONE,64)));
+    app.craft_grid.cells.fill(Some(ItemStack::new(&app.items,ITEM_HONEY_BOTTLE,1)));
+    let before=app.craft_grid.clone();app.ui_click(false);assert_eq!(app.craft_grid,before);assert!(app.drops.is_empty());
+    app.survival.inventory.slots[35]=None;app.ui_click(false);
+    assert_eq!(app.survival.inventory.count_item(ITEM_HONEY_BLOCK),1);
+    assert!(app.craft_grid.cells.iter().all(|s|s.is_some_and(|s|s.item==ITEM_GLASS_BOTTLE&&s.count==1)));
+    app.close_ui();app.close_ui();
+    assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_GLASS_BOTTLE).map(|d|d.stack.count as u32).sum::<u32>(),4);
+    // Pistão apoiado no ar: mel carrega um bloco lateral, sem tocar água.
+    let h=IVec3::new(8,160,8);let base=h+IVec3::new(-1,0,0);let lateral=h+IVec3::new(0,0,1);
+    let step=IVec3::new(1,0,0);let lever=base+IVec3::new(0,0,-1);let obstacle=lateral+step;
+    app.world.set_block_quiet(base,piston_block(0,2));app.world.set_block_quiet(h,HONEY_BLOCK);app.world.set_block_quiet(lateral,STONE);
+    app.world.set_block_quiet(obstacle,CHEST);app.world.set_block_quiet(lever,LEVER_ON);
+    app.player=Player::new(Vec3::new(8.5,160.+TOP_QA,8.5));app.player.on_ground=true;
+    let before=app.player.pos;app.redstone.notify(base);app.redstone.tick(&mut app.world,0.05);app.refresh_piston_edits();
+    assert_eq!(app.world.get_block(h),HONEY_BLOCK);assert_eq!(app.world.get_block(lateral),STONE);assert_eq!(app.world.get_block(obstacle),CHEST);assert_eq!(app.player.pos,before);
+    app.world.set_block_quiet(obstacle,crate::block::AIR);app.redstone.notify(obstacle);app.redstone.tick(&mut app.world,0.05);app.refresh_piston_edits();app.refresh_piston_edits();
+    assert_eq!(piston_info(app.world.get_block(h)),Some((2,2)));assert_eq!(app.world.get_block(h+step),HONEY_BLOCK);assert_eq!(app.world.get_block(lateral+step),STONE);
+    assert_eq!(app.world.get_block(lateral),crate::block::AIR);
+    assert_eq!(app.player.pos,before+Vec3::new(1.,0.,0.));
+    app.world.set_block_quiet(lever,LEVER_OFF);app.redstone.notify(lever);app.redstone.tick(&mut app.world,0.05);app.refresh_piston_edits();
+    assert_eq!(app.world.get_block(h+step),HONEY_BLOCK);assert_eq!(app.world.get_block(lateral+step),STONE);
+    let bytes=save::world_to_bytes(&app.world);let w=save::game_from_bytes(&bytes).unwrap().world;
+    assert_eq!(w.get_block(h+step),HONEY_BLOCK);
+    println!("HONEY_APP_QA_OK craft=1 bottles=4 full_refusal=1 moved=2 blocked_atomic=1 retry=1 player_carried=1 duplicate=0 reopen=1");
+}
+
+#[cfg(test)]
+#[test]
+fn corrente_qa_app_coloca_seis_faces_quebra_recupera_sem_agua(){
+    use crate::{block::{CHAIN_X,CHAIN_Y,CHAIN_Z,WATER,AIR},item::{ITEM_CHAIN,ITEM_IRON_PICKAXE}};
+    let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(65101);
+    let support=IVec3::new(8,160,8);app.world.set_block_quiet(support,STONE);
+    app.survival.mode=GameMode::Survival;app.screen=ShellScreen::Playing;
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_CHAIN,6));
+    let center=Vec3::new(8.5,160.5,8.5);
+    let aim=|a:&mut App,point:Vec3,n:IVec3|{
+        let dir=Vec3::new(n.x as f32,n.y as f32,n.z as f32);
+        a.player=Player::new(point+dir*3.3-Vec3::new(0.,1.62,0.));
+        let d=point-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2((d.x*d.x+d.z*d.z).sqrt());a.grabbed=true;
+    };
+    let faces=[(IVec3::new(1,0,0),CHAIN_X),(IVec3::new(-1,0,0),CHAIN_X),(IVec3::new(0,1,0),CHAIN_Y),
+        (IVec3::new(0,-1,0),CHAIN_Y),(IVec3::new(0,0,1),CHAIN_Z),(IVec3::new(0,0,-1),CHAIN_Z)];
+    for (n,id) in faces{aim(&mut app,center,n);app.use_right(true);assert_eq!(app.world.get_block(support+n),id,"face {n:?}");}
+    assert!(app.survival.inventory.held().is_none());app.world.set_block(support,AIR);app.pop_unsupported(support);
+    for (n,id) in faces{assert_eq!(app.world.get_block(support+n),id);}
+    let p=support+IVec3::new(1,0,0);let point=Vec3::new(p.x as f32+0.5,p.y as f32+0.5,p.z as f32+0.5);
+    aim(&mut app,point,IVec3::new(1,0,0));app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_IRON_PICKAXE,1));
+    app.mouse_left=true;for _ in 0..80{if app.world.get_block(p).is_air(){break;}app.break_tick(0.05);}
+    app.mouse_left=false;assert!(app.world.get_block(p).is_air());
+    assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_CHAIN).map(|d|d.stack.count as u32).sum::<u32>(),1);
+    // O suporte ao lado de água é atingido, mas não se sobrescreve
+    // o fluido enquanto o motor não tem estado waterlogged.
+    let wet=IVec3::new(12,160,8);app.world.set_block_quiet(wet,STONE);let normal=IVec3::new(1,0,0);
+    app.world.set_block_quiet(wet+normal,WATER);let q=Vec3::new(12.5,160.5,8.5);
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_CHAIN,2));aim(&mut app,q,normal);app.use_right(true);
+    assert_eq!(app.world.get_block(wet+normal),WATER);assert_eq!(app.survival.inventory.held().unwrap().count,2);
+    let bytes=save::world_to_bytes(&app.world);let w=save::game_from_bytes(&bytes).unwrap().world;
+    assert_eq!(w.get_block(p),AIR);assert_eq!(w.get_block(support+IVec3::new(0,1,0)),CHAIN_Y);
+    println!("CHAIN_APP_OK placed=6 recovered=1 support_free=1 water_refusal=1 reopen=1");
+}
+
+#[cfg(test)]
+#[test]
+fn bloco_mel_qa_app_impacto_reduz_vida(){
+    use crate::{honey::{self,QA_SEED,TOP_QA},block::HONEY_BLOCK};
+    let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(QA_SEED);honey::mark_arena(&mut app.world);
+    app.world.set_block_quiet(IVec3::new(5,160,8),STONE);app.world.set_block_quiet(IVec3::new(8,160,8),HONEY_BLOCK);
+    app.screen=ShellScreen::Playing;app.grabbed=true;app.keys.clear();
+    let land=|a:&mut App,x:f32,top:f32|{
+        a.survival=SurvivalState::new();a.survival.mode=GameMode::Survival;
+        a.player=Player::new(Vec3::new(x,top+0.2,8.5));a.player.vel.y=-6.;
+        a.was_on_ground=false;a.fall_peak_y=top+10.;
+        a.update(0.05);assert!(a.player.on_ground);
+        20.-a.survival.health
+    };
+    let stone=land(&mut app,5.5,161.);let honey=land(&mut app,8.5,160.+TOP_QA);
+    assert!(stone>0.&&honey>0.&&honey<stone);
+    println!("HONEY_APP_FALL_QA_OK stone={} honey={} less=1",stone,honey);
+}
+
+#[cfg(test)]
+#[test]
 fn painting_app_placement_rotation_wall_hit_arrow_and_save(){
     use crate::{painting::Variant,item::ITEM_PAINTING};
     let mut app=App::build(AudioEngine::silent_for_test);
@@ -20807,6 +21705,42 @@ mod villager_claims_app_tests{
 
 #[cfg(test)]
 #[test]
+fn carvalho_descascado_qa_app_coloca_descasca_e_quebra(){
+    use crate::{block::{LOG,OAK_LOG_X,OAK_LOG_Z,STRIPPED_OAK_X,STRIPPED_OAK_Y,STRIPPED_OAK_Z,AIR},item::{ITEM_LOG,ITEM_IRON_AXE,ITEM_STRIPPED_OAK_LOG}};
+    let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(68101);
+    let support=IVec3::new(8,160,8);app.world.set_block_quiet(support,STONE);
+    app.survival.mode=GameMode::Survival;app.screen=ShellScreen::Playing;
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_LOG,3));
+    let center=Vec3::new(8.5,160.5,8.5);
+    let aim=|a:&mut App,point:Vec3,n:IVec3|{
+        let dir=Vec3::new(n.x as f32,n.y as f32,n.z as f32);
+        a.player=Player::new(point+dir*3.3-Vec3::new(0.,1.62,0.));
+        let d=point-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2((d.x*d.x+d.z*d.z).sqrt());a.grabbed=true;
+    };
+    let faces=[(IVec3::new(1,0,0),OAK_LOG_X,STRIPPED_OAK_X),(IVec3::new(0,1,0),LOG,STRIPPED_OAK_Y),(IVec3::new(0,0,1),OAK_LOG_Z,STRIPPED_OAK_Z)];
+    for (n,id,_) in faces{aim(&mut app,center,n);app.use_right(true);assert_eq!(app.world.get_block(support+n),id,"face {n:?}");}
+    assert!(app.survival.inventory.held().is_none());
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_IRON_AXE,1));
+    let initial=app.survival.inventory.held().unwrap().durability.unwrap();
+    for (n,_,id) in faces{
+        let point=center+Vec3::new(n.x as f32,n.y as f32,n.z as f32);
+        aim(&mut app,point,n);let before=app.survival.inventory.held().unwrap().durability.unwrap();
+        app.use_right(true);assert_eq!(app.world.get_block(support+n),id);
+        let after=app.survival.inventory.held().unwrap().durability.unwrap();assert_eq!(after,before-1);
+        app.use_right(true);assert_eq!(app.survival.inventory.held().unwrap().durability,Some(after));
+    }
+    assert_eq!(app.survival.inventory.held().unwrap().durability,Some(initial-3));
+    let (n,_,_)=faces[0];let p=support+n;aim(&mut app,center+Vec3::new(1.,0.,0.),n);
+    app.mouse_left=true;for _ in 0..80{if app.world.get_block(p).is_air(){break;}app.break_tick(0.05);}
+    app.mouse_left=false;assert_eq!(app.world.get_block(p),AIR);
+    assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_STRIPPED_OAK_LOG).map(|d|d.stack.count as u32).sum::<u32>(),1);
+    let bytes=save::world_to_bytes(&app.world);let w=save::game_from_bytes(&bytes).unwrap().world;
+    assert_eq!(w.get_block(support+faces[1].0),STRIPPED_OAK_Y);assert_eq!(w.get_block(support+faces[2].0),STRIPPED_OAK_Z);
+    println!("OAK_APP_OK placed=3 stripped=3 wear=3 repeated=0 recovered=1 reopened=1");
+}
+
+#[cfg(test)]
+#[test]
 fn advancement_qa_inventory_pickup_e_receita_nova_sem_duplicar(){
     use crate::{advancement::split_qa_save,advancement_qa,
         item::{ITEM_DIAMOND,ITEM_LOG},save::PlayerSave};
@@ -20888,6 +21822,28 @@ fn advancement_qa_inventory_pickup_e_receita_nova_sem_duplicar(){
 
 #[cfg(test)]
 #[test]
+fn placa_suspensa_qa_app_teto_apoio_edição(){
+    use crate::{hanging_sign::{QA_SEED,mark_arena,HangingPose},item::ITEM_OAK_HANGING_SIGN,block::AIR};
+    let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(QA_SEED);mark_arena(&mut app.world);
+    let support=IVec3::new(8,164,8);app.world.set_block_quiet(support,STONE);
+    app.world.set_block_quiet(IVec3::new(8,160,8),STONE);
+    app.survival.mode=GameMode::Survival;app.screen=ShellScreen::Playing;app.grabbed=true;
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_OAK_HANGING_SIGN,2));
+    let point=Vec3::new(8.5,164.5,8.5);let n=Vec3::new(0.,-1.,0.);
+    app.player=Player::new(point+n*3.3-Vec3::new(0.,1.62,0.));app.player.pitch=std::f32::consts::FRAC_PI_2;
+    app.use_right(true);
+    let at=support+IVec3::new(0,-1,0);assert!(HangingPose::from_raw(app.world.get_block(at).0).is_some());
+    assert_eq!(app.survival.inventory.held().unwrap().count,1);assert!(app.sign_edit.is_some());
+    assert!(app.sign_key(KeyCode::KeyA,Some("Açude")));app.mouse_ndc=(0.,-0.68);app.ui_click(false);assert_eq!(app.world.sign_texts()[&at].sides[0][0],"Açude");
+    let saved=save::world_to_bytes(&app.world);app.world=save::game_from_bytes(&saved).unwrap().world;
+    assert_eq!(app.world.sign_texts()[&at].sides[0][0],"Açude");
+    app.world.set_block(support,AIR);app.prune_sign_support(Some(support));assert_eq!(app.world.get_block(at),AIR);
+    assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_OAK_HANGING_SIGN).map(|d|d.stack.count as u32).sum::<u32>(),1);
+    println!("HANGING_QA_APP_OK placed=1 text=1 reopened=1 recovered=1");
+}
+
+#[cfg(test)]
+#[test]
 fn advancement_qa_consumption_sleep_real_finish_only(){
     use crate::{advancement::{Advancement,Catalog,split_qa_save},advancement_qa,
         vanilla_data::TagBake,save::PlayerSave,item::{ITEM_APPLE,ITEM_MILK_BUCKET,ITEM_HONEY_BOTTLE,ITEM_WATER_BOTTLE,ITEM_BUCKET,ITEM_GLASS_BOTTLE}};
@@ -20958,6 +21914,37 @@ fn advancement_qa_consumption_sleep_real_finish_only(){
 
 #[cfg(test)]
 #[test]
+fn suporte_armadura_qa_app_placement_armor_and_attack(){
+    use crate::{armor_stand::{QA_SEED,mark_arena},item::{ITEM_ARMOR_STAND,ITEM_IRON_HELMET,ITEM_IRON_CHESTPLATE}};
+    let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(QA_SEED);mark_arena(&mut app.world);
+    let support=IVec3::new(8,160,8);app.world.set_block_quiet(support,STONE);
+    app.world.set_block_quiet(IVec3::new(8,160,11),STONE);
+    app.survival.mode=GameMode::Survival;app.screen=ShellScreen::Playing;app.grabbed=true;
+    let aim=|a:&mut App,point:Vec3|{
+        a.player=Player::new(Vec3::new(8.5,161.,11.5));let d=point-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2((d.x*d.x+d.z*d.z).sqrt());a.grabbed=true;
+    };
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_ARMOR_STAND,1));
+    aim(&mut app,Vec3::new(8.5,161.,8.5));app.use_right(true);
+    assert_eq!(app.world.armor_stands().len(),1);assert!(app.survival.inventory.held().is_none());
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_IRON_HELMET,1));let helmet=app.survival.inventory.held();
+    aim(&mut app,Vec3::new(8.5,162.8,8.5));app.use_right(true);assert_eq!(app.world.armor_stands()[0].armor[0],helmet);assert!(app.survival.inventory.held().is_none());
+    app.use_right(true);assert_eq!(app.survival.inventory.held(),helmet);assert!(app.world.armor_stands()[0].armor[0].is_none());
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_IRON_CHESTPLATE,1));
+    aim(&mut app,Vec3::new(8.5,162.2,8.5));app.use_right(true);
+    assert!(app.world.armor_stands()[0].armor[1].is_some());
+    let bytes=save::world_to_bytes(&app.world);app.world=save::game_from_bytes(&bytes).unwrap().world;
+    assert!(app.world.armor_stands()[0].armor[1].is_some());
+    app.mouse_left=true;app.break_tick(0.05);assert_eq!(app.world.armor_stands().len(),1);
+    app.break_tick(0.05);assert_eq!(app.world.armor_stands().len(),1);
+    app.mouse_left=false;app.break_tick(0.05);app.mouse_left=true;app.break_tick(0.05);
+    assert!(app.world.armor_stands().is_empty());
+    assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_ARMOR_STAND).map(|d|d.stack.count as u32).sum::<u32>(),1);
+    assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_IRON_CHESTPLATE).map(|d|d.stack.count as u32).sum::<u32>(),1);
+    println!("ARMOR_STAND_APP_QA_OK placed=1 equip=2 retrieved=1 reopened=1 held_click=0 stand_drop=1 gear_drop=1");
+}
+
+#[cfg(test)]
+#[test]
 fn advancement_qa_craft_actual_recipe_keys_not_output(){
     use crate::{advancement::split_qa_save,advancement_qa,save::PlayerSave,
         item::{ItemId,ITEM_STICK,ITEM_PLANKS,ITEM_LOG,ITEM_TORCH,ITEM_STONE}};
@@ -21021,4 +22008,243 @@ fn advancement_qa_craft_actual_recipe_keys_not_output(){
     assert_eq!(split_qa_save(&std::fs::read(&entry.save_path).unwrap()).unwrap().1,progress);
     std::fs::remove_dir_all(root).unwrap();
     println!("ADVANCEMENT_RECIPE_CRAFTED_APP_OK keys=3 same_output=2 batches=2 blocked=1 ambiguous=2 xp=6 reopens=2 duplicate=0");
+}
+
+#[cfg(test)]
+#[test]
+fn vaso_qa_app_coloca_insere_remove_quebra(){
+    use crate::{flower_pot::{QA_SEED,mark_arena,Pot},item::{ITEM_FLOWER_POT,ITEM_FLOWER}};
+    let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(QA_SEED);mark_arena(&mut app.world);
+    let support=IVec3::new(8,160,8);let at=support+IVec3::new(0,1,0);app.world.set_block_quiet(support,STONE);
+    app.world.set_block_quiet(IVec3::new(8,160,11),STONE);
+    app.survival.mode=GameMode::Survival;app.screen=ShellScreen::Playing;app.grabbed=true;
+    let aim=|a:&mut App,point:Vec3|{a.player=Player::new(Vec3::new(8.5,161.,11.5));let d=point-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2((d.x*d.x+d.z*d.z).sqrt());a.grabbed=true;};
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_FLOWER_POT,1));
+    aim(&mut app,Vec3::new(8.5,161.,8.5));app.use_right(true);
+    assert_eq!(app.world.get_block(at),Pot::EMPTY.id());assert!(app.survival.inventory.held().is_none());
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_FLOWER,1));
+    aim(&mut app,Vec3::new(8.5,161.18,8.5));app.use_right(true);
+    assert!(app.survival.inventory.held().is_none());assert_eq!(Pot::from_id(app.world.get_block(at)).unwrap().plant(),Some(ITEM_FLOWER));
+    app.use_right(true);assert_eq!(app.survival.inventory.held().unwrap().item,ITEM_FLOWER);assert_eq!(app.world.get_block(at),Pot::EMPTY.id());
+    app.use_right(true);assert!(app.survival.inventory.held().is_none());
+    let bytes=save::world_to_bytes(&app.world);app.world=save::game_from_bytes(&bytes).unwrap().world;
+    assert_eq!(Pot::from_id(app.world.get_block(at)).unwrap().plant(),Some(ITEM_FLOWER));
+    app.mouse_left=true;for _ in 0..4{if app.world.get_block(at).is_air(){break;}app.break_tick(0.05);}app.mouse_left=false;
+    assert!(app.world.get_block(at).is_air());assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_FLOWER_POT).map(|d|d.stack.count as u32).sum::<u32>(),1);
+    assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_FLOWER).map(|d|d.stack.count as u32).sum::<u32>(),1);
+    println!("FLOWER_POT_APP_QA_OK placed=1 planted=2 removed=1 reopened=1 pot_drop=1 plant_drop=1");
+}
+
+#[cfg(test)]
+#[test]
+fn advancement_screen_app_signed_only_pause_and_keys(){
+    use crate::{advancement::{Advancement,Catalog},advancement_qa,save::PlayerSave,vanilla_data::TagBake};
+    let mut app=App::build(AudioEngine::silent_for_test);
+    app.screen=ShellScreen::Playing;app.grabbed=true;
+    assert!(!app.advancement_screen_key(KeyCode::KeyL,ElementState::Pressed,false));
+    assert!(!app.ui_open);
+    let root=std::env::temp_dir().join(format!("tc-advance-screen-{}-{}",std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    std::fs::create_dir(&root).unwrap();
+    let entry=crate::shell::create_world_entry(&root.join("mundos"),"QA árvore de avanços",697,GameMode::Survival.name()).unwrap();
+    let pos=Vec3::new(4.5,162.,4.5);let mut world=World::new(697);world.set_block_quiet(IVec3::new(4,161,4),STONE);
+    let mut player=SurvivalState::new();
+    player.inventory.slots[0]=Some(ItemStack::new(&app.items,crate::item::ITEM_STICK,3));
+    save::save_game(&world,&PlayerSave::new(pos,0.,0.,pos,player),&Default::default(),&entry.save_path).unwrap();
+    advancement_qa::sign_new(&root,&entry.save_path).unwrap();
+    app.advancement_scope=Some(root.clone());app.current_world=Some(entry.clone());app.load_save_from(&entry.save_path).unwrap();
+    let a=Advancement::from_local("story/root",br#"{"display":{"title":{"translate":"advancements.qa.title"}},"criteria":{"done":{"trigger":"minecraft:tick"}}}"#,&TagBake::default(),|_|None).unwrap();
+    app.advancement_fixture=Some(Catalog::new(vec![a]).unwrap());
+    app.screen=ShellScreen::Playing;app.grabbed=true;app.update(0.05);
+    assert!(app.advancement_session.as_ref().unwrap().progress.obtained.contains_key("minecraft:story/root"));
+    assert!(app.advancement_screen_key(KeyCode::KeyL,ElementState::Pressed,false));
+    assert!(app.ui_open&&!app.grabbed&&app.advancement_screen.is_some());
+    let day=app.day.time_of_day;let health=app.survival.health;let stack=app.held_stack().unwrap();
+    for _ in 0..20{app.update(0.05);}
+    assert_eq!(day,app.day.time_of_day);assert_eq!(health,app.survival.health);
+    assert!(app.advancement_screen_key(KeyCode::KeyQ,ElementState::Pressed,false));
+    assert_eq!(app.held_stack(),Some(stack));assert!(app.drops.is_empty());
+    assert!(app.advancement_screen_key(KeyCode::KeyL,ElementState::Pressed,true));assert!(app.ui_open);
+    assert!(app.advancement_screen_key(KeyCode::Escape,ElementState::Pressed,false));
+    assert!(!app.ui_open&&app.advancement_screen.is_none()&&app.grabbed);
+    assert!(app.save_game());
+    std::fs::remove_dir_all(root).unwrap();
+    println!("ADVANCEMENT_SCREEN_APP_OK signed=1 ordinary_refused=1 pause=1 q_refused=1 repeat=1 close=1 saved=1");
+}
+
+#[cfg(test)]
+#[test]
+#[ignore="requer cópia descartável da cena Geral18 de avanços"]
+fn advancement_prepared_scene_pickup_food_l_reopen(){
+    use crate::{advancement::{Advancement,Catalog,split_qa_save},vanilla_data::TagBake,
+        item::{ITEM_CRAFTING_TABLE,ITEM_BREAD}};
+    let root=std::path::PathBuf::from(std::env::var_os("TECHCRAFT_TEST_GENERAL18_ROOT").unwrap());
+    let entries=crate::shell::list_worlds(&root.join("mundos"));
+    let entry=entries.iter().find(|e|e.slug=="qa-avancos").unwrap().clone();
+    let control=entries.iter().find(|e|e.slug!="qa-avancos").map(|e|(e.save_path.clone(),std::fs::read(&e.save_path).unwrap()));
+    let original=std::fs::read(&entry.save_path).unwrap();
+    let mut app=App::build(AudioEngine::silent_for_test);app.advancement_scope=Some(root.clone());
+    app.current_world=Some(entry.clone());app.load_save_from(&entry.save_path).unwrap();
+    app.screen=ShellScreen::Playing;app.grabbed=true;app.eco=None;
+    let resolve=|id:&str|match id{"minecraft:crafting_table"=>Some(ITEM_CRAFTING_TABLE),"minecraft:bread"=>Some(ITEM_BREAD),_=>None};
+    let tags=TagBake::default();
+    let a=Advancement::from_local("story/root",br#"{"display":{"title":{"translate":"advancements.qa.story"}},"criteria":{"done":{"trigger":"minecraft:inventory_changed","conditions":{"items":[{"items":"minecraft:crafting_table"}]}}}}"#,&tags,resolve).unwrap();
+    let b=Advancement::from_local("husbandry/root",br#"{"display":{"title":{"translate":"advancements.qa.husbandry"}},"criteria":{"done":{"trigger":"minecraft:consume_item","conditions":{"item":{"items":"minecraft:bread"}}}}}"#,&tags,resolve).unwrap();
+    app.advancement_fixture=Some(Catalog::new(vec![a,b]).unwrap());
+    for _ in 0..45{app.update(0.05);}
+    assert_eq!(app.survival.inventory.count_item(ITEM_CRAFTING_TABLE),1);
+    assert_eq!(app.survival.inventory.count_item(ITEM_BREAD),2);
+    assert!(app.advancement_session.as_ref().unwrap().progress.obtained.contains_key("minecraft:story/root"));
+    let slot=app.survival.inventory.slots[..crate::item::HOTBAR_SLOTS].iter().position(|s|s.is_some_and(|s|s.item==ITEM_BREAD)).unwrap();
+    app.survival.inventory.set_selected(slot);app.player.pitch=1.2;app.mouse_right=true;app.use_right(true);
+    for _ in 0..crate::eating::EAT_TICKS{app.tick_eating(0.05);}
+    app.mouse_right=false;app.tick_eating(0.05);
+    assert_eq!(app.survival.inventory.count_item(ITEM_BREAD),1);
+    assert_eq!(app.advancement_session.as_ref().unwrap().progress.obtained.len(),2);
+    assert!(app.advancement_screen_key(KeyCode::KeyL,ElementState::Pressed,false));
+    assert_eq!(app.advancement_screen.as_ref().unwrap().tab_count(),2);
+    assert!(app.advancement_screen_key(KeyCode::Escape,ElementState::Pressed,false));
+    assert_eq!(std::fs::read(&entry.save_path).unwrap(),original);
+    assert!(app.save_game());
+    let (_,progress)=split_qa_save(&std::fs::read(&entry.save_path).unwrap()).unwrap();assert_eq!(progress.obtained.len(),2);
+    let mut reopen=App::build(AudioEngine::silent_for_test);
+    reopen.advancement_scope=Some(root);reopen.current_world=Some(entry.clone());reopen.load_save_from(&entry.save_path).unwrap();
+    assert_eq!(reopen.advancement_session.as_ref().unwrap().progress,progress);
+    assert_eq!(reopen.survival.inventory.count_item(ITEM_BREAD),1);
+    if let Some((path,bytes))=control{assert_eq!(std::fs::read(path).unwrap(),bytes);}
+    println!("GENERAL18_ADVANCEMENT_SCENE_OK pickup=1 food=1 tabs=2 key_l=1 reopen=1 source_before_save=1");
+}
+
+#[cfg(test)]
+mod villager_poi_route_app_tests{
+    use super::*;
+    use crate::{village::{Profession,VillagerData},village_claims::{bed_head,Probe},village_restock::DayStamp};
+    #[test]
+    fn villager_poi_route_app_reopens_midwalk_no_teleport(){
+        use std::{fs,time::{SystemTime,UNIX_EPOCH}};
+        let stamp=SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        struct Scratch(std::path::PathBuf);
+        impl Drop for Scratch{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
+        let root=Scratch(std::env::temp_dir().join(format!("tc-villager-poi-route-{}-{stamp}",std::process::id())));
+        fs::create_dir(&root.0).unwrap();let path=root.0.join(crate::shell::WORLD_SAVE_FILE);
+        let mut a=App::build(AudioEngine::silent_for_test);a.world=World::new(8101);a.base_seed=8101;
+        a.screen=ShellScreen::Playing;a.eco=None;
+        a.current_world=Some(WorldEntry{name:"QA rota leito".into(),slug:"qa-rota-leito".into(),dir:root.0.clone(),
+            save_path:path.clone(),seed:Some(8101),mode:None,size_bytes:0,modified_unix:None});
+        let start=Vec3::new(5.5,160.,8.5);let bed=IVec3::new(11,160,8);
+        let work=IVec3::new(11,160,10);
+        for x in 1..=14{for z in 1..=14{for y in 159..=164{
+            a.world.set_block_quiet(IVec3::new(x,y,z),if y==159{STONE}else{crate::block::AIR});
+        }}}
+        for z in 1..=11{for y in 160..=163{a.world.set_block_quiet(IVec3::new(8,y,z),STONE);}}
+        assert!(crate::building::place_bed(&mut a.world,bed,0));a.world.set_block_quiet(work,crate::block::COMPOSTER);
+        let Probe::Valid(head)=bed_head(&a.world,bed)else{panic!("bed");};
+        a.player=Player::new(start);a.spawn=start;
+        a.survival=SurvivalState::new();a.survival.mode=GameMode::Survival;
+        a.day.day_index=5;a.day.time_of_day=0.75;a.world.restock_clock=DayStamp::new(5,0.75);
+        let mut m=Mob::new(MobKind::Villager,start,91);m.id=91;
+        m.villager=Some(VillagerData::new(Some(Profession::Farmer),bed,bed,work,bed));a.mobs.push(m);
+        for _ in 0..45{
+            let before=a.mobs[0].pos;
+            crate::mobs::update_mobs(&mut a.mobs,&a.world,a.player.pos,false,-0.8,0.05);
+            assert!((a.mobs[0].pos-before).length()<0.5);
+        }
+        let checkpoint=a.mobs[0].pos;
+        assert!((checkpoint-start).length()>0.35);assert_ne!(a.mobs[0].state,crate::mobs::MobState::Sleep);
+        assert!(a.mobs[0].villager.unwrap().poi_route.is_some());
+        assert!(a.save_game());assert_eq!(save::load_game(&path).unwrap().versao,62);
+        a.load_save_from(&path).unwrap();a.eco=None;
+        assert_eq!(a.mobs[0].pos,checkpoint);assert!(a.mobs[0].villager.unwrap().poi_route.is_none());
+        let mut detour=checkpoint.z>=12.0;let mut ticks=0;let mut slept=false;
+        for _ in 0..1000{
+            let before=a.mobs[0].pos;
+            crate::mobs::update_mobs(&mut a.mobs,&a.world,a.player.pos,false,-0.8,0.05);ticks+=1;
+            assert!((a.mobs[0].pos-before).length()<0.5);
+            detour|=a.mobs[0].pos.z>=12.0;
+            if a.mobs[0].state==crate::mobs::MobState::Sleep{slept=true;break;}
+        }
+        assert!(slept&&detour,"route after reopen {:?}",a.mobs[0].pos);
+        assert!(crate::village_nav::at_access(&a.world,a.mobs[0].pos,head,crate::village_nav::Purpose::Bed));
+        assert!(a.save_game());a.load_save_from(&path).unwrap();
+        assert_eq!(a.mobs.len(),1);assert_eq!(a.mobs[0].villager.unwrap().bed,bed);
+        assert_eq!(a.mobs[0].villager.unwrap().workstation,work);
+        println!("VILLAGER_POI_ROUTE_APP_OK moving_saved=1 hint_transient=1 detour=1 sleep=1 no_teleport=1 reopens=2 v62=1 ticks={}",ticks);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn advancement_enchant_app_real_button_and_save(){
+    use crate::{advancement::{Advancement,Catalog,split_qa_save},advancement_qa,save::PlayerSave,vanilla_data::TagBake,
+        item::{ITEM_IRON_PICKAXE,ITEM_BOOK,ITEM_ENCHANTED_BOOK,ITEM_LAPIS}};
+    let nonce=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let temp=std::env::temp_dir().join(format!("tc-adv-enchant-{}-{nonce}",std::process::id()));std::fs::create_dir(&temp).unwrap();
+    let table=IVec3::new(8,81,8);let pos=Vec3::new(8.5,80.,11.5);let tags=TagBake::default();
+    let resolve=|id:&str|match id{"minecraft:iron_pickaxe"=>Some(ITEM_IRON_PICKAXE),"minecraft:book"=>Some(ITEM_BOOK),"minecraft:enchanted_book"=>Some(ITEM_ENCHANTED_BOOK),_=>None};
+    for (i,input,outcome,key) in [(0,ITEM_IRON_PICKAXE,ITEM_IRON_PICKAXE,"iron_pickaxe"),(1,ITEM_BOOK,ITEM_ENCHANTED_BOOK,"enchanted_book")]{
+        let root=temp.join(format!("world-{i}"));std::fs::create_dir(&root).unwrap();
+        let entry=crate::shell::create_world_entry(&root.join("mundos"),"QA mesa avanço",42,GameMode::Survival.name()).unwrap();
+        let mut world=World::new(42);world.set_block_quiet(table,ENCHANTING_TABLE);world.set_block_quiet(IVec3::new(8,79,11),STONE);
+        let mut survival=SurvivalState::new();let items=ItemRegistry::new();
+        survival.inventory.slots[0]=Some(ItemStack::new(&items,input,1));survival.inventory.slots[1]=Some(ItemStack::new(&items,ITEM_LAPIS,4));
+        survival.enchant_seed=u32::MAX as u64;survival.experience.add(55);
+        save::save_game(&world,&PlayerSave::new(pos,0.,0.,pos,survival),&Default::default(),&entry.save_path).unwrap();advancement_qa::sign_new(&root,&entry.save_path).unwrap();
+        let mut rules=Vec::new();
+        let outcome_condition=format!(r#"{{"levels":3,"item":{{"items":"minecraft:{key}"}}}}"#);
+        for (name,conditions) in [("any","{}"),("cost",outcome_condition.as_str()),("requirement",r#"{"levels":6}"#),("before",r#"{"item":{"items":"minecraft:book"}}"#)]{
+            let data=format!(r#"{{"criteria":{{"done":{{"trigger":"minecraft:enchanted_item","conditions":{conditions}}}}},"rewards":{{"experience":1}}}}"#);
+            rules.push(Advancement::from_local(&format!("story/{name}"),data.as_bytes(),&tags,resolve).unwrap());
+        }
+        let mut app=App::build(AudioEngine::silent_for_test);app.advancement_scope=Some(root.clone());app.current_world=Some(entry.clone());app.load_save_from(&entry.save_path).unwrap();
+        app.advancement_fixture=Some(Catalog::new(rules).unwrap());app.screen=ShellScreen::Playing;app.use_right(true);assert_eq!(app.enchant_open,Some(table));
+        let layout=crate::hud::java_enchant_layout(1280,720);
+        let press=|a:&mut App,r:crate::hud::Rect|{a.mouse_ndc=((r.0+r.2)*0.5,(r.1+r.3)*0.5);a.enchant_click_at(table,&layout,false);};
+        press(&mut app,layout.inventory[0]);press(&mut app,layout.item);press(&mut app,layout.inventory[1]);press(&mut app,layout.lapis);
+        let item=app.enchanting[&table].item.unwrap();assert_eq!(item.item,input);
+        let views=app.enchant_option_views(table,app.enchanting[&table]).0;let third=views[2].as_ref().unwrap();assert_eq!((third.requirement,third.cost,third.affordable),(6,3,false));
+        press(&mut app,layout.options[2]);assert_eq!(app.enchanting[&table].item,Some(item));assert!(app.advancement_session.as_ref().unwrap().progress.obtained.is_empty());
+        app.survival.experience.add(17);press(&mut app,layout.options[2]);
+        let result=app.enchanting[&table].item.unwrap();assert_eq!(result.item,outcome);assert!(!result.enchants.is_empty());
+        assert_eq!(app.enchanting[&table].lapis.unwrap().count,1);assert_eq!(app.survival.experience.level,3);assert_eq!(app.survival.experience.points,2);
+        let progress=app.advancement_session.as_ref().unwrap().progress.clone();assert_eq!(progress.obtained.keys().map(|s|s.as_str()).collect::<Vec<_>>(),["minecraft:story/any","minecraft:story/cost"]);
+        let xp=app.survival.experience;press(&mut app,layout.options[2]);assert_eq!(app.survival.experience,xp);assert_eq!(app.advancement_session.as_ref().unwrap().progress,progress);
+        app.close_ui();assert!(app.save_game());assert_eq!(split_qa_save(&std::fs::read(&entry.save_path).unwrap()).unwrap().1,progress);
+        let mut reopen=App::build(AudioEngine::silent_for_test);reopen.advancement_scope=Some(root);reopen.current_world=Some(entry.clone());reopen.load_save_from(&entry.save_path).unwrap();
+        assert_eq!(reopen.survival.experience,xp);assert_eq!(reopen.advancement_session.as_ref().unwrap().progress,progress);assert!(reopen.survival.inventory.slots.contains(&Some(result)));
+    }
+    std::fs::remove_dir_all(temp).unwrap();println!("ADVANCEMENT_ENCHANT_APP_OK actions=2 book_converted=1 displayed=6 cost=3 denied=2 repeat=0 xp_reward_each=2 reopened=2");
+}
+
+#[cfg(test)]
+#[test]
+fn advancement_fishing_app_real_bite_full_inventory_and_save(){
+    use crate::block::WATER;
+    use crate::{advancement::{Advancement,Catalog,split_qa_save},advancement_qa,save::PlayerSave,vanilla_data::TagBake,fishing::{Phase,Fishing,MAX_WAIT},
+        item::{ITEM_FISHING_ROD,ITEM_COD,ITEM_SALMON,ITEM_PUFFERFISH,ITEM_TROPICAL_FISH,ITEM_STONE}};
+    let tags=TagBake::default();let resolve=|s:&str|match s{"minecraft:cod"=>Some(ITEM_COD),"minecraft:salmon"=>Some(ITEM_SALMON),"minecraft:pufferfish"=>Some(ITEM_PUFFERFISH),"minecraft:tropical_fish"=>Some(ITEM_TROPICAL_FISH),_=>None};
+    let criterion=br#"{"criteria":{"done":{"trigger":"minecraft:fishing_rod_hooked","conditions":{"item":{"items":["minecraft:cod","minecraft:salmon","minecraft:pufferfish","minecraft:tropical_fish"]}}}},"rewards":{"experience":2}}"#;
+    let a=Advancement::from_local("husbandry/qa_fishing",criterion,&tags,resolve).unwrap();assert_eq!(a.supported_criteria(),1);
+    let nonce=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();let root=std::env::temp_dir().join(format!("tc-adv-fish-{}-{nonce}",std::process::id()));std::fs::create_dir(&root).unwrap();
+    let entry=crate::shell::create_world_entry(&root.join("mundos"),"QA captura avanço",123,GameMode::Survival.name()).unwrap();
+    let pos=Vec3::new(3.5,41.5,8.5);let eye=Vec3::new(3.5,43.,8.5);let dir=Vec3::new(1.,-0.36,0.);let mut world=World::new(123);
+    for z in 3..14{for x in 6..15{world.set_block_quiet(IVec3::new(x,40,z),WATER);world.set_block_quiet(IVec3::new(x,39,z),WATER);}}
+    let mut survival=SurvivalState::new();let items=ItemRegistry::new();survival.inventory.slots.fill(Some(ItemStack::new(&items,ITEM_STONE,64)));survival.inventory.slots[0]=Some(ItemStack::new(&items,ITEM_FISHING_ROD,1));
+    save::save_game(&world,&PlayerSave::new(pos,0.,0.,pos,survival),&Default::default(),&entry.save_path).unwrap();advancement_qa::sign_new(&root,&entry.save_path).unwrap();
+    let mut app=App::build(AudioEngine::silent_for_test);app.advancement_scope=Some(root.clone());app.current_world=Some(entry.clone());app.load_save_from(&entry.save_path).unwrap();app.advancement_fixture=Some(Catalog::new(vec![a]).unwrap());app.screen=ShellScreen::Playing;app.fishing=Fishing::new(123);
+    let land=|a:&mut App|{a.use_fishing_rod(eye,dir);for _ in 0..40{a.tick_fishing(0.05);if a.fishing.phase()==Phase::Waiting{return;}}panic!("boia não pousou");};
+    land(&mut app);app.use_fishing_rod(eye,dir);assert!(app.drops.is_empty());assert_eq!(app.survival.experience.total,0);
+    let original_rod=app.survival.inventory.slots[0].unwrap();let mut tries=0;let mut captured=None;
+    for _ in 0..16{
+        land(&mut app);for _ in 0..MAX_WAIT{app.tick_fishing(0.05);if app.fishing.phase()==Phase::Biting{break;}}
+        assert_eq!(app.fishing.phase(),Phase::Biting);let xp=app.survival.experience.total;let before=app.drops.len();app.use_fishing_rod(eye,dir);tries+=1;
+        assert_eq!(app.drops.len(),before+1);let reward=app.drops.last().unwrap().stack;
+        if [ITEM_COD,ITEM_SALMON,ITEM_PUFFERFISH,ITEM_TROPICAL_FISH].contains(&reward.item){captured=Some(reward);assert_eq!(app.survival.experience.total,xp+3);break;}
+        assert_eq!(app.survival.experience.total,xp+1);assert!(app.advancement_session.as_ref().unwrap().progress.obtained.is_empty());
+    }
+    let fish=captured.unwrap();assert_eq!(app.survival.inventory.slots[0].unwrap().durability.unwrap(),original_rod.durability.unwrap()-tries as u16);
+    let progress=app.advancement_session.as_ref().unwrap().progress.clone();assert_eq!(progress.obtained.len(),1);assert!(app.save_game());let xp=app.survival.experience.total;
+    assert_eq!(split_qa_save(&std::fs::read(&entry.save_path).unwrap()).unwrap().1,progress);
+    let mut reopen=App::build(AudioEngine::silent_for_test);reopen.advancement_scope=Some(root.clone());reopen.current_world=Some(entry.clone());reopen.load_save_from(&entry.save_path).unwrap();
+    assert_eq!(reopen.survival.experience.total,xp);assert_eq!(reopen.advancement_session.as_ref().unwrap().progress,progress);assert!(reopen.drops.iter().any(|d|d.stack==fish));
+    std::fs::remove_dir_all(root).unwrap();println!("ADVANCEMENT_FISH_APP_OK early=1 full_inventory=1 real_bite=1 drop=1 xp_reward=2 reopen=1 tries={tries}");
 }

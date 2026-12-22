@@ -543,7 +543,11 @@ fn tabelas_de_mapeamento_sao_consistentes() {
         let appended_model = (tex::TILE_DARK_OAK_LOG_TOP..=tex::TILE_SMOKER_TOP).contains(&spec.tile);
         let appended_palette=(tex::TILE_COLORED_WOOL_FIRST..=tex::TILE_DANDELION).contains(&spec.tile);
         let appended_observer=(tex::TILE_OBSERVER_FRONT..=tex::TILE_OBSERVER_TOP).contains(&spec.tile);
-        assert!((spec.tile as u32) < TILE_BASE_COUNT || appended_model || appended_palette || appended_observer,
+        #[cfg(feature="experimental-jukebox")]
+        let appended_jukebox=(tex::TILE_JUKEBOX_SIDE..=tex::TILE_JUKEBOX_DISC_FIRST+jogo_voxel::jukebox::DISC_NAMES.len() as u16-1).contains(&spec.tile);
+        #[cfg(not(feature="experimental-jukebox"))]
+        let appended_jukebox=false;
+        assert!((spec.tile as u32) < TILE_BASE_COUNT || appended_model || appended_palette || appended_observer || appended_jukebox || (tex::TILE_HONEY_BLOCK_TOP..=tex::TILE_WOLF_SHEET+2).contains(&spec.tile) || (tex::TILE_DROPPER_FRONT..=tex::TILE_DISPENSER_VERTICAL).contains(&spec.tile),
             "tile não pertence a uma faixa importável: {}", spec.tile);
         assert!(tiles.insert(spec.tile), "tile duplicado no mapeamento: {}", spec.tile);
         assert!(!spec.paths.is_empty());
@@ -553,6 +557,13 @@ fn tabelas_de_mapeamento_sao_consistentes() {
         .filter(|tile|tiles.contains(tile)).count();
     assert_eq!(colors,16,"cada lâmina nova deve ter uma origem local exclusiva");
     assert_eq!((tex::TILE_OBSERVER_FRONT..=tex::TILE_OBSERVER_TOP).filter(|t|tiles.contains(t)).count(),5);
+    #[cfg(feature="experimental-jukebox")]
+    {
+        assert_eq!(tex::TILE_JUKEBOX_SIDE,tex::TILE_WOLF_SHEET+3);
+        let end=tex::TILE_JUKEBOX_DISC_FIRST+jogo_voxel::jukebox::DISC_NAMES.len() as u16-1;
+        assert_eq!((tex::TILE_JUKEBOX_SIDE..=end).filter(|t|tiles.contains(t)).count(),21);
+        assert_eq!(end+1,tex::TILE_DROPPER_FRONT);
+    }
 
 
     // Todo nome de ícone existe de verdade no registro de itens
@@ -2488,4 +2499,166 @@ fn advancement_local_loader_separa_receitas_e_avancos(){
     std::fs::remove_dir_all(root).unwrap();
     println!("ADVANCEMENT_LOCAL_CATALOG_OK sources=2 vanilla=1 recipe=1 foreign=0 locale=2");
     println!("ADVANCEMENT_TOAST_LOCAL_ART_OK width=160 height=32 local=1");
+}
+
+#[test]
+fn placa_suspensa_qa_arte_local_append(){
+    use jogo_voxel::mob_model::EntitySheet;
+    let dir=temp_dir("placa-suspensa-local");let jar=dir.join("hanging-sign.jar");
+    std::fs::write(&jar,encode_zip(&[
+        ("assets/minecraft/textures/item/oak_hanging_sign.png",0,solid_png(16,16,[133,82,50,255])),
+        ("assets/minecraft/textures/entity/signs/hanging/oak.png",0,solid_png(64,32,[190,145,81,255])),
+    ])).unwrap();
+    let pack=load_from_path(&jar).unwrap();
+    assert_eq!(pack.item_icon("placa suspensa de carvalho").unwrap().pixel(0,0),[133,82,50,255]);
+    assert_eq!(pack.sheet(EntitySheet::HangingSignOak).unwrap().pixel(0,0),[190,145,81,255]);
+    assert_eq!(tex::TILE_HANGING_OAK_ITEM,tex::TILE_STRIPPED_OAK_TOP+1);
+    assert_eq!(EntitySheet::HangingSignOak.layer(),tex::TILE_HANGING_OAK_ITEM+1);
+    assert_eq!(tex::generate_atlas().len(),(tex::ATLAS_LAYERS*tex::TILE_SIZE*tex::TILE_SIZE*4)as usize);
+    std::fs::remove_dir_all(dir).unwrap();
+    println!("HANGING_QA_ART_OK item=1 sheet=1 append=1");
+}
+
+#[test]
+fn suporte_armadura_qa_local_sheet_and_item(){
+    use jogo_voxel::mob_model::EntitySheet;
+    let dir=temp_dir("suporte-armadura-local");let jar=dir.join("armor-stand.jar");
+    std::fs::write(&jar,encode_zip(&[
+        ("assets/minecraft/textures/item/armor_stand.png",0,solid_png(16,16,[133,82,50,255])),
+        ("assets/minecraft/textures/entity/armorstand/wood.png",0,solid_png(64,64,[190,145,81,255])),
+    ])).unwrap();
+    let pack=load_from_path(&jar).unwrap();
+    assert_eq!(pack.item_icon("suporte de armadura").unwrap().pixel(0,0),[133,82,50,255]);
+    assert_eq!(pack.sheet(EntitySheet::ArmorStand).unwrap().pixel(0,0),[190,145,81,255]);
+    assert_eq!(tex::TILE_ARMOR_STAND_ITEM,tex::TILE_HANGING_OAK_SHEET+1);
+    assert_eq!(EntitySheet::ArmorStand.layer(),tex::TILE_ARMOR_STAND_ITEM+1);
+    assert_eq!(tex::generate_atlas().len(),(tex::ATLAS_LAYERS*tex::TILE_SIZE*tex::TILE_SIZE*4)as usize);
+    std::fs::remove_dir_all(dir).unwrap();
+    println!("ARMOR_STAND_ART_QA_OK item=1 sheet=1 append=1");
+}
+
+#[test]
+fn vaso_qa_arte_local_ingredientes(){
+    let dir=temp_dir("vaso-flor-local");let jar=dir.join("pot.jar");
+    std::fs::write(&jar,encode_zip(&[
+        ("assets/minecraft/textures/item/flower_pot.png",0,solid_png(16,16,[140,80,40,255])),
+        ("assets/minecraft/textures/item/clay_ball.png",0,solid_png(16,16,[160,170,180,255])),
+        ("assets/minecraft/textures/item/brick.png",0,solid_png(16,16,[190,95,50,255])),
+    ])).unwrap();
+    let pack=load_from_path(&jar).unwrap();
+    assert_eq!(pack.item_icon("vaso de flor").unwrap().pixel(0,0),[140,80,40,255]);
+    assert_eq!(pack.item_icon("bola de argila").unwrap().pixel(0,0),[160,170,180,255]);
+    assert_eq!(pack.item_icon("tijolo").unwrap().pixel(0,0),[190,95,50,255]);
+    std::fs::remove_dir_all(dir).unwrap();println!("FLOWER_POT_ART_QA_OK icons=3");
+}
+
+#[test]
+fn coguvaca_importa_duas_folhas_e_cogumelos_locais(){
+    use jogo_voxel::{mob_model::EntitySheet,texture::{TILE_RED_MUSHROOM,TILE_BROWN_MUSHROOM}};
+    let dir=temp_dir("mooshroom_local");
+    let root=dir.join("assets/minecraft/textures");
+    let entities=root.join("entity/cow");let blocks=root.join("block");
+    std::fs::create_dir_all(&entities).unwrap();std::fs::create_dir_all(&blocks).unwrap();
+    std::fs::write(entities.join("red_mooshroom.png"),solid_png(64,32,[175,34,40,255])).unwrap();
+    std::fs::write(entities.join("brown_mooshroom.png"),solid_png(64,32,[115,64,32,255])).unwrap();
+    std::fs::write(blocks.join("red_mushroom.png"),solid_png(16,16,[185,20,31,255])).unwrap();
+    std::fs::write(blocks.join("brown_mushroom.png"),solid_png(16,16,[115,76,43,255])).unwrap();
+    let pack=load_from_path(&dir).unwrap();
+    assert_eq!(pack.sheet(EntitySheet::MooshroomRed).unwrap().pixel(11,22),[175,34,40,255]);
+    assert_eq!(pack.sheet(EntitySheet::MooshroomBrown).unwrap().pixel(11,22),[115,64,32,255]);
+    assert_eq!(pack.tile(TILE_RED_MUSHROOM).unwrap().pixel(8,8),[185,20,31,255]);
+    assert_eq!(pack.tile(TILE_BROWN_MUSHROOM).unwrap().pixel(8,8),[115,76,43,255]);
+    std::fs::remove_dir_all(&dir).unwrap();
+    println!("MOOSHROOM_LOCAL_ART_OK sheets=2 mushroom_tiles_reused=2");
+}
+
+#[test]
+fn advancement_screen_local_art_dimensions_and_labels(){
+    let root=temp_dir("advance-screen-local");let jar=root.join("local.jar");
+    let mut entries=Vec::new();
+    let window=encode_png_rgba(256,256,|x,y|if x>=9&&x<243&&y>=18&&y<131{[0,0,0,0]}else{[61,57,53,255]},&[0]);
+    entries.push(("assets/minecraft/textures/gui/advancements/window.png",0,window));
+    for (i,path) in [
+        "assets/minecraft/textures/gui/sprites/advancements/task_frame_unobtained.png",
+        "assets/minecraft/textures/gui/sprites/advancements/task_frame_obtained.png",
+        "assets/minecraft/textures/gui/sprites/advancements/goal_frame_unobtained.png",
+        "assets/minecraft/textures/gui/sprites/advancements/goal_frame_obtained.png",
+        "assets/minecraft/textures/gui/sprites/advancements/challenge_frame_unobtained.png",
+        "assets/minecraft/textures/gui/sprites/advancements/challenge_frame_obtained.png",
+    ].into_iter().enumerate(){entries.push((path,0,solid_png(26,26,[21+i as u8,80,120,255])));}
+    for path in ["assets/minecraft/textures/gui/sprites/advancements/tab_above_left.png",
+        "assets/minecraft/textures/gui/sprites/advancements/tab_above_left_selected.png"]{
+        entries.push((path,0,solid_png(28,32,[11,58,76,255])));
+    }
+    entries.push(("assets/minecraft/textures/gui/advancements/backgrounds/stone.png",0,solid_png(16,16,[81,61,41,255])));
+    entries.push(("assets/minecraft/lang/pt_br.json",0,r#"{"gui.advancements":"Avanços","advancements.empty":"Nada a mostrar","unrelated.key":"Não mapear"}"#.as_bytes().to_vec()));
+    // Um catálogo de avanços local real contém regras além de rótulos.
+    entries.push(("data/minecraft/advancement/story/qa.json",0,br#"{"display":{"title":{"translate":"advancements.qa.title"}},"criteria":{"start":{"trigger":"minecraft:tick"}}}"#.to_vec()));
+    std::fs::write(&jar,encode_zip(&entries)).unwrap();
+    let pack=load_from_path(&jar).unwrap();
+    let art=&pack.hud().advancement_screen;
+    let win=art.window.as_ref().unwrap();assert_eq!((win.width,win.height),(252,140));
+    assert!(win.rects.iter().all(|r|r.xyxy[2]<=252&&r.xyxy[3]<=140));
+    assert!(!win.rects.iter().any(|r|r.xyxy[0]<=12&&r.xyxy[2]>12&&r.xyxy[1]<=22&&r.xyxy[3]>22));
+    for i in 0..3{for j in 0..2{
+        let m=art.frames[i][j].as_ref().unwrap();
+        assert_eq!((m.width,m.height),(26,26));assert_eq!(m.rects[0].color,[21+(i*2+j)as u8,80,120,255]);
+    }}
+    assert_eq!(art.tabs[0][1].as_ref().unwrap().height,32);
+    assert_eq!(art.background("minecraft:textures/gui/advancements/backgrounds/stone.png").unwrap().rects[0].color,[81,61,41,255]);
+    assert!(art.background("minecraft:textures/../stone.png").is_none());
+    let data=jogo_voxel::vanilla_data::load_from_path(&jar).unwrap();
+    assert_eq!(data.display_name("gui.advancements"),Some("Avanços"));
+    assert_eq!(data.display_name("advancements.empty"),Some("Nada a mostrar"));
+    assert_eq!(data.display_name("unrelated.key"),None);
+    std::fs::remove_dir_all(root).unwrap();
+    println!("ADVANCEMENT_SCREEN_ART_OK window=252x140 hole=1 frames=6 tabs=2 background=1 labels=2");
+}
+
+#[test]
+fn ejetor_dispensador_textura_local_quatro_laminas(){
+    #[cfg(not(feature="experimental-jukebox"))]
+    assert_eq!(tex::TILE_DROPPER_FRONT,tex::TILE_WOLF_SHEET+3);
+    #[cfg(feature="experimental-jukebox")]
+    assert_eq!(tex::TILE_DROPPER_FRONT,tex::TILE_JUKEBOX_DISC_FIRST+jogo_voxel::jukebox::DISC_NAMES.len() as u16);
+    let dir=temp_dir("ejetor-local");let jar=dir.join("dropper.jar");
+    let paths=["assets/minecraft/textures/block/dropper_front.png",
+        "assets/minecraft/textures/block/dropper_front_vertical.png",
+        "assets/minecraft/textures/block/dispenser_front.png",
+        "assets/minecraft/textures/block/dispenser_front_vertical.png"];
+    let entries:Vec<_>=paths.iter().enumerate().map(|(i,&p)|(p,0u16,solid_png(16,16,[41+i as u8,108,192,255]))).collect();
+    std::fs::write(&jar,encode_zip(&entries)).unwrap();
+    let pack=load_from_path(&jar).unwrap();
+    for (i,tile) in (tex::TILE_DROPPER_FRONT..=tex::TILE_DISPENSER_VERTICAL).enumerate(){
+        assert_eq!(pack.tile(tile).unwrap().pixel(0,0),[41+i as u8,108,192,255]);
+    }
+    assert_eq!(tex::generate_atlas().len(),(tex::ATLAS_LAYERS*tex::TILE_SIZE*tex::TILE_SIZE*4)as usize);
+    std::fs::remove_dir_all(dir).unwrap();println!("DROPPER_ART_OK tiles=4 distinct=4 atlas=1");
+}
+
+#[cfg(feature="experimental-jukebox")]
+#[test]
+fn jukebox_local_21_camadas_arte_sintetica_de_prova(){
+    use jogo_voxel::jukebox::{DISC_NAMES,DISC_LABELS};
+    let dir=temp_dir("jukebox-local");
+    let jar=dir.join("jukebox-fixture.jar");
+    let mut entries=vec![
+        ("assets/minecraft/textures/block/jukebox_side.png".to_owned(),0u16,solid_png(16,16,[11,48,81,255])),
+        ("assets/minecraft/textures/block/jukebox_top.png".to_owned(),0u16,solid_png(16,16,[21,58,91,255])),
+    ];
+    for (i,name) in DISC_NAMES.iter().enumerate(){
+        entries.push((format!("assets/minecraft/textures/item/music_disc_{name}.png"),0,solid_png(16,16,[i as u8+1,55,222,255])));
+    }
+    let packed:Vec<_>=entries.iter().map(|(p,m,b)|(p.as_str(),*m,b.clone())).collect();
+    std::fs::write(&jar,encode_zip(&packed)).unwrap();
+    let pack=load_from_path(&jar).unwrap();
+    assert_eq!(pack.tile(tex::TILE_JUKEBOX_SIDE).unwrap().pixel(0,0),[11,48,81,255]);
+    assert_eq!(pack.tile(tex::TILE_JUKEBOX_TOP).unwrap().pixel(0,0),[21,58,91,255]);
+    assert!(pack.item_icon("toca-discos").is_some());
+    for (i,&label) in DISC_LABELS.iter().enumerate(){
+        assert_eq!(pack.tile(tex::TILE_JUKEBOX_DISC_FIRST+i as u16).unwrap().pixel(0,0),[i as u8+1,55,222,255]);
+        assert_eq!(pack.item_icon(label).unwrap().pixel(0,0),[i as u8+1,55,222,255]);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+    println!("JUKEBOX_LOCAL_ART_OK block_tiles=2 disc_tiles=19 icons=19 fixture_only=1");
 }

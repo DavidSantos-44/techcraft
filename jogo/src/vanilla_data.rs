@@ -417,6 +417,46 @@ fn utf8_len(first: u8) -> usize {
 // ------------------------------------------------------------------
 
 pub const NAME_MAP: &[(&str, &[&str])] = &[
+    #[cfg(feature="experimental-jukebox")]
+    ("toca-discos",&["block.minecraft.jukebox"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco 13",&["item.minecraft.music_disc_13"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco cat",&["item.minecraft.music_disc_cat"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco blocks",&["item.minecraft.music_disc_blocks"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco chirp",&["item.minecraft.music_disc_chirp"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco far",&["item.minecraft.music_disc_far"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco mall",&["item.minecraft.music_disc_mall"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco mellohi",&["item.minecraft.music_disc_mellohi"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco stal",&["item.minecraft.music_disc_stal"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco strad",&["item.minecraft.music_disc_strad"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco ward",&["item.minecraft.music_disc_ward"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco 11",&["item.minecraft.music_disc_11"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco wait",&["item.minecraft.music_disc_wait"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco pigstep",&["item.minecraft.music_disc_pigstep"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco otherside",&["item.minecraft.music_disc_otherside"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco 5",&["item.minecraft.music_disc_5"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco relic",&["item.minecraft.music_disc_relic"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco creator",&["item.minecraft.music_disc_creator"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco creator music box",&["item.minecraft.music_disc_creator_music_box"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco precipice",&["item.minecraft.music_disc_precipice"]),
     ("tijolos de pedra do End", &["block.minecraft.end_stone_bricks"]),
     ("bloco de purpur", &["block.minecraft.purpur_block"]),
     ("pilar de purpur", &["block.minecraft.purpur_pillar"]),
@@ -639,6 +679,8 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("olho de aranha", &["item.minecraft.spider_eye"]),
     ("olho de aranha fermentado", &["item.minecraft.fermented_spider_eye"]),
     ("pe de coelho", &["item.minecraft.rabbit_foot"]),
+    ("pele de coelho", &["item.minecraft.rabbit_hide"]),
+    ("cenoura no graveto", &["item.minecraft.carrot_on_a_stick"]),
     ("vara de blaze", &["item.minecraft.blaze_rod"]),
     ("po de blaze", &["item.minecraft.blaze_powder"]),
     ("lagrima de ghast", &["item.minecraft.ghast_tear"]),
@@ -687,9 +729,18 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("bolsa de tinta brilhante", &["item.minecraft.glow_ink_sac"]),
     ("lula", &["entity.minecraft.squid"]),
     ("lula brilhante", &["entity.minecraft.glow_squid"]),
+    ("placa suspensa de carvalho",&["block.minecraft.oak_hanging_sign","item.minecraft.oak_hanging_sign"]),
+    ("suporte de armadura",&["item.minecraft.armor_stand"]),
+    ("vaso de flor",&["block.minecraft.flower_pot","item.minecraft.flower_pot"]),
+    ("argila",&["block.minecraft.clay"]),
+    ("bola de argila",&["item.minecraft.clay_ball"]),
+    ("tijolo",&["item.minecraft.brick"]),
     ("placa de carvalho", &["item.minecraft.oak_sign","block.minecraft.oak_sign"]),
     ("favo de mel",&["item.minecraft.honeycomb"]),
     ("garrafa de mel",&["item.minecraft.honey_bottle"]),
+    ("bloco de mel",&["block.minecraft.honey_block"]),
+    ("corrente de ferro",&["block.minecraft.chain","item.minecraft.chain"]),
+    ("tronco de carvalho descascado",&["block.minecraft.stripped_oak_log"]),
     ("ninho de abelhas",&["block.minecraft.bee_nest"]),
     ("colmeia",&["block.minecraft.beehive"]),
     ("bloco de favo de mel",&["block.minecraft.honeycomb_block"]),
@@ -718,6 +769,8 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("beterraba", &["item.minecraft.beetroot"]),
     ("comparador de redstone", &["block.minecraft.comparator"]),
     ("observador", &["block.minecraft.observer"]),
+    ("ejetor", &["block.minecraft.dropper"]),
+    ("dispensador", &["block.minecraft.dispenser"]),
     ("repetidor de redstone", &["block.minecraft.repeater"]),
     ("fogueira", &["block.minecraft.campfire"]),
     ("sopa de beterraba", &["item.minecraft.beetroot_soup"]),
@@ -779,6 +832,7 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("porco-zumbi", &["entity.minecraft.zombified_piglin", "entity.minecraft.zombie_pigman"]),
     ("aranha", &["entity.minecraft.spider"]),
     ("coelho", &["entity.minecraft.rabbit"]),
+    ("lobo", &["entity.minecraft.wolf"]),
     ("esqueleto wither", &["entity.minecraft.wither_skeleton"]),
     ("esqueleto", &["entity.minecraft.skeleton"]),
     ("creeper", &["entity.minecraft.creeper"]),
@@ -822,7 +876,7 @@ const RECIPE_ID_ALIASES: &[(&str, &str)] = &[
     ("warped_stem", "tronco carmesim"),
     ("warped_hyphae", "tronco carmesim"),
     ("warped_planks", "tabuas"),
-    ("stripped_oak_log", "tronco"),
+    ("stripped_oak_log", "tronco de carvalho descascado"),
     ("stripped_spruce_log", "tronco de pinheiro"),
     ("stripped_jungle_log", "tronco de selva"),
     ("stripped_acacia_log", "tronco de acacia"),
@@ -1015,6 +1069,10 @@ pub struct VanillaData {
     pub lang_keys_total: usize,
     /// Receitas shaped/shapeless convertidas (deduplicadas).
     pub recipes: Vec<Recipe>,
+    /// Música da jukebox no datapack local; nenhum dado de disco embutido.
+    pub jukebox_songs: crate::jukebox::SongCatalog,
+    #[cfg(feature="experimental-jukebox")]
+    pub jukebox_texts: crate::jukebox_text::JukeboxTextCatalog,
     /// Regras de descoberta importadas uma vez, cada uma com chave estável.
     /// O jogo ainda não aplica progresso no save.
     pub recipe_discoveries: Vec<(String, recipe_discovery::RecipeDiscoveries)>,
@@ -1078,6 +1136,7 @@ impl VanillaData {
     pub fn is_empty(&self) -> bool {
         self.names_by_our.is_empty()
             && self.recipes.is_empty()
+            && self.jukebox_songs.is_empty()
             && self.recipe_discoveries.is_empty()
             && self.advancements.entries.is_empty()
             && self.smelting.is_empty()
@@ -1233,6 +1292,8 @@ fn bake_lang(data: &mut VanillaData, bytes: &[u8]) -> Result<usize, String> {
             by_key.insert(key.as_str(), text);
         }
     }
+    #[cfg(feature="experimental-jukebox")]
+    {data.jukebox_texts=crate::jukebox_text::JukeboxTextCatalog::bake(&data.jukebox_songs,&by_key);}
     let mut resolved = 0;
     for (our_name, keys) in NAME_MAP {
         for key in *keys {
@@ -1269,7 +1330,9 @@ fn bake_lang(data: &mut VanillaData, bytes: &[u8]) -> Result<usize, String> {
     // Avanços e faixa de notificação: texto vem do lang pt-BR local,
     // não de cópia de textos de jogo no projeto. Limite por chave/valor.
     let mut advancement_keys:Vec<_>=by_key.keys().copied().filter(|k|
-        k.len()<=160&&k.starts_with("advancements.")&&(k.ends_with(".title")||k.ends_with(".description")||k.starts_with("advancements.toast."))).collect();
+        k.len()<=160&&((k.starts_with("advancements.")&&(k.ends_with(".title")
+            ||k.ends_with(".description")||k.starts_with("advancements.toast.")))
+            ||matches!(*k,"gui.advancements"|"advancements.empty"|"advancements.sad_label"))).collect();
     advancement_keys.sort_unstable();
     for k in advancement_keys.into_iter().take(1024){
         let raw=by_key[k];if raw.len()>1024{continue;}
@@ -1838,6 +1901,8 @@ fn resolve_tag(
             }),
             "entity_type" => resolver.mob(id).map(|mob| {
                 out.mobs.insert(mob);
+                // Um único id Java representa ambas as variantes.
+                if mob==MobKind::MooshroomRed{out.mobs.insert(MobKind::MooshroomBrown);}
             }),
             _ => None,
         };
@@ -1980,6 +2045,7 @@ const MAX_CENTRAL_DIR_BYTES: u64 = 64 * 1024 * 1024;
 struct RawPieces {
     lang: Option<Vec<u8>>,
     recipes: Vec<(String, Vec<u8>)>,
+    jukebox_songs: Vec<(String, Vec<u8>)>,
     recipe_discoveries: Vec<(String, Vec<u8>)>,
     advancements: Vec<(String, Vec<u8>)>,
     /// Chave `blocks/diamond_ore`, `entities/pig`, `chests/...`.
@@ -1996,6 +2062,7 @@ impl RawPieces {
     fn is_empty(&self) -> bool {
         self.lang.is_none()
             && self.recipes.is_empty()
+            && self.jukebox_songs.is_empty()
             && self.recipe_discoveries.is_empty()
             && self.advancements.is_empty()
             && self.loot.is_empty()
@@ -2356,6 +2423,8 @@ fn folder_pieces(path: &Path) -> RawPieces {
             }
         }
     }
+    pieces.jukebox_songs = load_data_dir(&roots, &["data/minecraft/jukebox_song","minecraft/jukebox_song","jukebox_song"]);
+    pieces.jukebox_songs.retain(|(name,_)|crate::jukebox::disc_id(name).is_some());
     pieces.recipe_discoveries = load_data_dir(&roots, DISCOVERY_RELDIRS);
     pieces.advancements = load_data_dir_filtered(&roots,ADVANCEMENT_RELDIRS,true);
     pieces.loot = load_data_dir(&roots, LOOT_RELDIRS);
@@ -2391,6 +2460,7 @@ enum DataKind {
     Recipe,
     RecipeDiscovery,
     Advancement,
+    JukeboxSong,
     Loot,
     Tag,
 }
@@ -2441,6 +2511,7 @@ fn classify_zip_path(name: &str) -> Option<PieceKind> {
         let (kind, canonical) = match parts[i] {
             "recipe" => (DataKind::Recipe, true),
             "recipes" => (DataKind::Recipe, false),
+            "jukebox_song" => (DataKind::JukeboxSong, true),
             "advancement" if parts.get(i+1)==Some(&"recipes") => (DataKind::RecipeDiscovery,true),
             "advancements" if parts.get(i+1)==Some(&"recipes") => (DataKind::RecipeDiscovery,false),
             "advancement" => (DataKind::Advancement,true),
@@ -2698,6 +2769,7 @@ fn zip_pieces(path: &Path) -> Result<RawPieces, String> {
                 {
                     continue;
                 }
+                if data_kind==DataKind::JukeboxSong && crate::jukebox::disc_id(&stem).is_none(){continue;}
                 let key = (data_kind, stem);
                 let replace = data
                     .get(&key)
@@ -2714,7 +2786,7 @@ fn zip_pieces(path: &Path) -> Result<RawPieces, String> {
     if let Some((_, entry)) = best_lang {
         pieces.lang = Some(extract_zip_entry(&mut file, &entry, MAX_LANG_BYTES)?);
     }
-    for data_kind in [DataKind::Recipe, DataKind::RecipeDiscovery, DataKind::Advancement, DataKind::Loot, DataKind::Tag] {
+    for data_kind in [DataKind::Recipe, DataKind::RecipeDiscovery, DataKind::Advancement, DataKind::JukeboxSong, DataKind::Loot, DataKind::Tag] {
         let mut stems: Vec<String> = data
             .keys()
             .filter(|(kind, _)| *kind == data_kind)
@@ -2738,6 +2810,7 @@ fn zip_pieces(path: &Path) -> Result<RawPieces, String> {
             DataKind::Recipe => pieces.recipes = loaded,
             DataKind::RecipeDiscovery => pieces.recipe_discoveries = loaded,
             DataKind::Advancement => pieces.advancements = loaded,
+            DataKind::JukeboxSong => pieces.jukebox_songs = loaded,
             DataKind::Loot => pieces.loot = loaded,
             DataKind::Tag => pieces.tags = loaded,
         }
@@ -2865,6 +2938,7 @@ fn load_from_paths_with_visual(paths: &[PathBuf], visual: Option<&Path>) -> Opti
     let started = std::time::Instant::now();
     let mut lang: Option<(String, Vec<u8>)> = None;
     let mut recipes: Option<(String, Vec<(String, Vec<u8>)>)> = None;
+    let mut jukebox_songs: Option<(String,Vec<(String,Vec<u8>)>)> = None;
     let mut recipe_discoveries: Option<(String, Vec<(String, Vec<u8>)>)> = None;
     let mut advancements: Option<(String, Vec<(String, Vec<u8>)>)> = None;
     let mut loot: Option<(String, Vec<(String, Vec<u8>)>)> = None;
@@ -2888,6 +2962,7 @@ fn load_from_paths_with_visual(paths: &[PathBuf], visual: Option<&Path>) -> Opti
     for path in paths {
         if lang.is_some()
             && recipes.is_some()
+            && jukebox_songs.is_some()
             && recipe_discoveries.is_some()
             && advancements.is_some()
             && loot.is_some()
@@ -2919,6 +2994,9 @@ fn load_from_paths_with_visual(paths: &[PathBuf], visual: Option<&Path>) -> Opti
                 if recipes.is_none() && !pieces.recipes.is_empty() {
                     recipes = Some((label.clone(), pieces.recipes));
                 }
+                if jukebox_songs.is_none()&&!pieces.jukebox_songs.is_empty(){
+                    jukebox_songs=Some((label.clone(),pieces.jukebox_songs));
+                }
                 if recipe_discoveries.is_none() && !pieces.recipe_discoveries.is_empty() {
                     recipe_discoveries = Some((label.clone(), pieces.recipe_discoveries));
                 }
@@ -2940,6 +3018,7 @@ fn load_from_paths_with_visual(paths: &[PathBuf], visual: Option<&Path>) -> Opti
     }
     if lang.is_none()
         && recipes.is_none()
+        && jukebox_songs.is_none()
         && recipe_discoveries.is_none()
         && advancements.is_none()
         && loot.is_none()
@@ -2950,6 +3029,13 @@ fn load_from_paths_with_visual(paths: &[PathBuf], visual: Option<&Path>) -> Opti
     }
     let mut data = VanillaData { warnings, ..VanillaData::default() };
     let mut source_parts: Vec<String> = Vec::new();
+    let mut jukebox_source=None;
+    if let Some((label,files))=jukebox_songs{
+        data.jukebox_songs=crate::jukebox::SongCatalog::from_local(&files);
+        #[cfg(feature="experimental-jukebox")]
+        {data.jukebox_texts=crate::jukebox_text::JukeboxTextCatalog::bake(&data.jukebox_songs,&HashMap::new());}
+        if !data.jukebox_songs.is_empty(){jukebox_source=Some(format!("jukebox songs de {label}"));}
+    }
     if let Some((label, bytes)) = lang {
         match bake_lang(&mut data, &bytes) {
             Ok(_) => source_parts.push(format!("lang pt_br de {label}")),
@@ -2958,6 +3044,7 @@ fn load_from_paths_with_visual(paths: &[PathBuf], visual: Option<&Path>) -> Opti
                 .push(format!("lang de {label} quebrado ({error}); nomes próprios")),
         }
     }
+    if let Some(label)=jukebox_source{source_parts.push(label);}
     // Ordem do bake: tags primeiro (receita/loot resolvem por elas),
     // depois receitas, depois loot. Tudo uma vez, na abertura.
     let base_resolver = IdResolver::new();

@@ -227,6 +227,8 @@ pub fn block_mappings() -> Vec<BlockMapping> {
     push(SAPLING, "oak_sapling", vec![]);
     push(TALL_GRASS, "short_grass", vec![]);
     push(FLOWER, "poppy", vec![]);
+    for n in 0..=8u8{let pot=crate::flower_pot::Pot(n);push(pot.id(),pot.model(),vec![]);}
+    push(crate::block::CLAY,"clay",vec![]);
     push(crate::block::DANDELION,"dandelion",vec![]);
     for face in 0..6 {
         let name=match face{4=>"up",5=>"down",_=>facing_name(face)};
@@ -234,6 +236,12 @@ pub fn block_mappings() -> Vec<BlockMapping> {
             push(crate::observer::block(face,powered),"observer",vec![
                 ("facing",name),("powered",if powered{"true"}else{"false"})]);
         }
+    }
+    for raw in crate::dispenser::FIRST.0..=crate::dispenser::LAST.0{
+        let id=BlockId(raw);let s=crate::dispenser::state(id).unwrap();
+        let face=match s.facing{4=>"up",5=>"down",_=>facing_name(s.facing)};
+        push(id,if s.kind==crate::dispenser::Kind::Dropper{"dropper"}else{"dispenser"},
+             vec![("facing",face),("triggered",if s.triggered{"true"}else{"false"})]);
     }
     for c in crate::dye_palette::DyeColor::ALL {
         push(c.block(),c.art().block_id,vec![]);
@@ -357,6 +365,17 @@ pub fn block_mappings() -> Vec<BlockMapping> {
 
     // Estações e blocos de forma especial.
     push(CRAFTING_TABLE, "crafting_table", vec![]);
+    push(crate::block::HONEY_BLOCK,"honey_block",vec![]);
+    // LOG/Y legado continua greedy; apenas estados que o jogador cria.
+    for (id,axis) in [(crate::block::OAK_LOG_X,"x"),(crate::block::OAK_LOG_Z,"z")]{
+        push(id,"oak_log",vec![("axis",axis)]);
+    }
+    for (id,axis) in [(crate::block::STRIPPED_OAK_X,"x"),(crate::block::STRIPPED_OAK_Y,"y"),(crate::block::STRIPPED_OAK_Z,"z")]{
+        push(id,"stripped_oak_log",vec![("axis",axis)]);
+    }
+    for (id,axis) in [(crate::block::CHAIN_X,"x"),(crate::block::CHAIN_Y,"y"),(crate::block::CHAIN_Z,"z")]{
+        push(id,"chain",vec![("axis",axis),("waterlogged","false")]);
+    }
     // Fornalha sem estado de direção nosso: frente para o norte,
     // como o modelo sem rotação. Lado/topo param de repetir a frente.
     push(FURNACE, "furnace", vec![("facing", "north"), ("lit", "false")]);
@@ -1235,7 +1254,16 @@ pub fn bake_models(
             for application in applied {
                 let resolved = resolve_model(models, &application.model, &no_overrides)?;
                 let mut part = elements_to_quads(&resolved)?;
-                apply_blockstate_rotation(&mut part, application.x, application.y, application.uvlock);
+                if matches!(mapping.blockstate,"chain"|"oak_log"|"stripped_oak_log"){
+                    // Pillar/chain: inclina o eixo Y pelo X, e então
+                    // orienta horizontal pelo Y. O caminho legado Y→X
+                    // fazia axis=x (90,90) aparecer com o corpo em Z.
+                    // Não mexemos nos modelos já aprovados de outros blocos.
+                    apply_blockstate_rotation(&mut part,application.x,0,false);
+                    apply_blockstate_rotation(&mut part,0,application.y,application.uvlock);
+                }else{
+                    apply_blockstate_rotation(&mut part, application.x, application.y, application.uvlock);
+                }
                 quads.extend(part);
             }
             if quads.len() > MAX_QUADS_PER_BLOCK {

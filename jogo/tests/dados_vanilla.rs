@@ -755,3 +755,93 @@ fn tooltip_pode_exibir_nome_de_encantamento_do_lang_local() {
     assert_eq!(data.display_name(key),Some("Proteção de Teste"));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn jukebox_catalogo_pasta_e_jar_sinteticos_sem_fallback() {
+    use jogo_voxel::jukebox::{DISC_NAMES,disc_id};
+    let root=temp_dir("jukebox");
+    let mut raw=Vec::new();
+    for (i,name) in DISC_NAMES.iter().enumerate(){
+        let path=format!("data/minecraft/jukebox_song/{name}.json");
+        let body=format!(r#"{{"sound_event":"qa:disc_{i}","description":"Sintético","length_in_seconds":{},"comparator_output":{}}}"#,i+1,i%16);
+        write(&root.join(&path),&body);
+        raw.push((path,body));
+    }
+    // Nome de versão posterior e namespace não pertencem ao catálogo.
+    write(&root.join("data/minecraft/jukebox_song/tears.json"),&raw[0].1);
+    let jar=root.join("fixture.jar");
+    let entries:Vec<_>=raw.iter().map(|(path,body)|(path.as_str(),body.as_bytes(),true)).collect();
+    std::fs::write(&jar,build_zip(&entries)).unwrap();
+    let from_dir=load_from_path(&root).expect("dados da pasta");
+    let from_jar=load_from_path(&jar).expect("dados do jar");
+    assert_eq!(from_dir.jukebox_songs.len(),19);assert_eq!(from_jar.jukebox_songs.len(),19);
+    for (i,name) in DISC_NAMES.iter().enumerate(){
+        let id=disc_id(name).unwrap();
+        let a=from_dir.jukebox_songs.get(id).unwrap();let b=from_jar.jukebox_songs.get(id).unwrap();
+        assert_eq!(a,b);
+        assert_eq!(a.duration_ticks(),(i as u32+1)*20);
+        assert_eq!(a.comparator_output,(i%16) as u8);
+    }
+    let empty=temp_dir("jukebox-empty");assert!(load_from_path(&empty).is_err());std::fs::remove_dir_all(empty).unwrap();
+    std::fs::remove_dir_all(&root).unwrap();
+    println!("JUKEBOX_LOCAL_DATA_OK discs=19 sources=2 fixture_only=1 fallback=0");
+}
+
+/// A referência deve ser uma instalação existente e explicitamente
+/// fornecida; CI não baixa nem retém dados da Mojang.
+#[test]
+#[ignore="requer TECHCRAFT_TEST_JUKEBOX_JAR de uma instalação local já existente"]
+fn jukebox_auditoria_instalacao_java_local(){
+    use jogo_voxel::jukebox::{DISC_NAMES,disc_id};
+    let path=PathBuf::from(std::env::var_os("TECHCRAFT_TEST_JUKEBOX_JAR").expect("caminho local"));
+    assert!(path.is_absolute()&&path.is_file());
+    let data=load_from_path(&path).expect("dados locais");
+    assert_eq!(data.jukebox_songs.len(),19,"catálogo 1.21.1 incompleto");
+    for name in DISC_NAMES{
+        let song=data.jukebox_songs.get(disc_id(name).unwrap()).unwrap();
+        println!("JUKEBOX_REFERENCE disc={name} duration_ticks={} comparator={} sound={}",song.duration_ticks(),song.comparator_output,song.sound_event);
+    }
+    println!("JUKEBOX_REFERENCE_LOCAL_OK discs=19");
+}
+
+#[cfg(feature="experimental-jukebox")]
+#[test]
+fn jukebox_texto_local_pasta_jar_e_lang_separado(){
+    use jogo_voxel::jukebox::disc_id;
+    let root=temp_dir("jukebox-local-text");
+    let catalog=root.join("catalog");let lang=root.join("lang");
+    let path="data/minecraft/jukebox_song/cat.json";
+    let body=r#"{"sound_event":"fixture:sound","description":{"translate":"fixture.desc","with":[{"text":"42"}]},"length_in_seconds":1,"comparator_output":1}"#;
+    write(&catalog.join(path),body);
+    let lang_path=lang.join("assets/minecraft/lang/pt_br.json");
+    write(&lang_path,r#"{"fixture.desc":"Teste %s","record.nowPlaying":"Faixa QA: %1$s"}"#);
+    let jar=root.join("fixture.jar");
+    std::fs::write(&jar,build_zip(&[(path,body.as_bytes(),true)])).unwrap();
+    let id=disc_id("cat").unwrap();
+    for base in [catalog,jar]{
+        let no_lang=jogo_voxel::vanilla_data::load_from_paths(&[base.clone()]).unwrap();
+        assert_eq!(no_lang.jukebox_texts.description(id),None);
+        let data=jogo_voxel::vanilla_data::load_from_paths(&[base,lang_path.clone()]).unwrap();
+        assert_eq!(data.jukebox_texts.description(id),Some("Teste 42"));
+        assert_eq!(data.jukebox_texts.now_playing(id),Some("Faixa QA: Teste 42"));
+    }
+    std::fs::remove_dir_all(root).unwrap();
+    println!("JUKEBOX_TEXT_DATA_OK sources=2 separated_lang=1 missing=2 fixture_only=1");
+}
+
+#[cfg(feature="experimental-jukebox")]
+#[test]
+#[ignore="requer instalação Java 1.21.1 já existente: TECHCRAFT_TEST_JUKEBOX_JAR e TECHCRAFT_TEST_JUKEBOX_LANG"]
+fn jukebox_texto_auditoria_local_pt_br(){
+    let jar=PathBuf::from(std::env::var_os("TECHCRAFT_TEST_JUKEBOX_JAR").expect("jar local"));
+    let lang=PathBuf::from(std::env::var_os("TECHCRAFT_TEST_JUKEBOX_LANG").expect("path assets ou pt_br.json local"));
+    assert!(jar.is_absolute()&&jar.is_file()&&lang.is_absolute()&&lang.exists());
+    let data=jogo_voxel::vanilla_data::load_from_paths(&[jar,lang]).unwrap();
+    for name in jogo_voxel::jukebox::DISC_NAMES{
+        let id=jogo_voxel::jukebox::disc_id(name).unwrap();
+        let desc=data.jukebox_texts.description(id).expect("description component traduzido");
+        let overlay=data.jukebox_texts.now_playing(id).expect("record.nowPlaying no lang");
+        assert!(overlay.contains(desc));
+    }
+    println!("JUKEBOX_TEXT_REFERENCE_LOCAL_OK discs=19 descriptions=19 overlays=19");
+}

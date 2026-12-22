@@ -395,7 +395,7 @@ fn fallback_inteiro_sem_equivalente() {
     // Baú/cama estão no fallback conhecido (entidade no vanilla).
     assert!(known_fallbacks().iter().any(|(id, _)| *id == CHEST));
     // Mapa tem cobertura ampla e determinística.
-    assert_eq!(block_mappings().len(), 161+16+1+12); // Paleta, dente-de-leão, observador.
+    assert_eq!(block_mappings().len(), 161+16+1+12+1+3+5+10+24); // Paleta, dente-de-leão, observador.
     for color in jogo_voxel::dye_palette::DyeColor::ALL {
         assert!(block_mappings().iter().any(|m|m.block==color.block()&&m.blockstate==color.art().block_id));
     }
@@ -645,4 +645,142 @@ fn observer_maps_all_twelve_local_states_with_correct_faces(){
         }
     }
     println!("OBSERVER_MODEL_MESH_OK states=12 quads=144 fallback=12");
+}
+
+#[test]
+fn mel_modelo_local_duas_camadas_e_tiles_relativos(){
+    use jogo_voxel::{block::{HONEY_BLOCK,BlockRegistry},texture as t,texpack::tile_for_texture_path};
+    let mut states=HashMap::new();states.insert("honey_block".to_string(),json(r#"{"variants":{"":{"model":"minecraft:block/honey_block"}}}"#));
+    let mut models=HashMap::new();
+    // Fixture própria, sem extrair assets: prova que o loader conserva
+    // os dois elementos de um modelo translúcido e todas as faces.
+    models.insert("block/honey_block".to_string(),json(r##"{
+        "textures":{"top":"block/honey_block_top","side":"block/honey_block_side","bottom":"block/honey_block_bottom"},
+        "elements":[
+            {"from":[0,0,0],"to":[16,16,16],"faces":{"up":{"texture":"#top"},"down":{"texture":"#bottom"},"north":{"texture":"#side"},"south":{"texture":"#side"},"east":{"texture":"#side"},"west":{"texture":"#side"}}},
+            {"from":[2,1,2],"to":[14,15,14],"faces":{"up":{"texture":"#top"},"down":{"texture":"#bottom"},"north":{"texture":"#side"},"south":{"texture":"#side"},"east":{"texture":"#side"},"west":{"texture":"#side"}}}
+        ]}"##));
+    let reg=BlockRegistry::new();let baked=bake_models(&states,&models,reg.len());
+    let q=baked.quads(HONEY_BLOCK).expect("modelo de mel carregado");assert_eq!(q.len(),12);
+    assert!(q.iter().any(|q|q.tile==t::TILE_HONEY_BLOCK_TOP));assert!(q.iter().any(|q|q.tile==t::TILE_HONEY_BLOCK_BOTTOM));
+    assert_eq!(tile_for_texture_path("block/honey_block_side"),Some(t::TILE_HONEY_BLOCK_SIDE));
+    assert_eq!(reg.get(HONEY_BLOCK).tiles,[t::TILE_HONEY_BLOCK_TOP,t::TILE_HONEY_BLOCK_SIDE,t::TILE_HONEY_BLOCK_BOTTOM]);
+    assert!(reg.get(HONEY_BLOCK).alpha<1.&&!reg.get(HONEY_BLOCK).opaque&&reg.get(HONEY_BLOCK).solid);
+    let atlas=t::generate_atlas();assert_eq!(atlas.len(),(t::ATLAS_LAYERS*t::TILE_SIZE*t::TILE_SIZE*4)as usize);
+    let offset=t::TILE_HONEY_BLOCK_TOP as usize*(t::TILE_SIZE*t::TILE_SIZE*4)as usize;
+    assert!(atlas[offset+3]>0&&atlas[offset+3]<255);
+    println!("HONEY_LOCAL_MODEL_OK layers=2 quads=12 tiles=3 alpha=1 atlas_append=1");
+}
+
+#[test]
+fn corrente_modelo_local_eixos_textura_e_atlas(){
+    use jogo_voxel::{block::{CHAIN_X,CHAIN_Y,CHAIN_Z,BlockRegistry},texture as t,texpack::tile_for_texture_path};
+    let mut states=HashMap::new();
+    states.insert("chain".to_string(),json(r#"{"variants":{
+        "axis=y":{"model":"minecraft:block/chain"},
+        "axis=x":{"model":"minecraft:block/chain","x":90,"y":90},
+        "axis=z":{"model":"minecraft:block/chain","x":90}
+    }}"#));
+    let mut models=HashMap::new();
+    // Modelo sintético estreito; não distribui o JSON original.
+    models.insert("block/chain".to_string(),json(r##"{"textures":{"chain":"block/chain"},"elements":[
+        {"from":[6.5,0,6.5],"to":[9.5,16,9.5],"faces":{"north":{"texture":"#chain"},"south":{"texture":"#chain"},"west":{"texture":"#chain"},"east":{"texture":"#chain"},"up":{"texture":"#chain"},"down":{"texture":"#chain"}}}
+    ]}"##));
+    let reg=BlockRegistry::new();let bake=bake_models(&states,&models,reg.len());
+    for (axis,id) in [CHAIN_X,CHAIN_Y,CHAIN_Z].into_iter().enumerate(){
+        let q=bake.quads(id).expect("modelo local da corrente");
+        assert_eq!(q.len(),6);assert!(q.iter().all(|q|q.tile==t::TILE_CHAIN_BLOCK));
+        let (lo,hi)=bbox(q);println!("axis={axis} lo={lo:?} hi={hi:?}");for i in 0..3{let d=hi[i]-lo[i];assert!((d-if i==axis{1.}else{3./16.}).abs()<0.0001);}
+    }
+    assert_eq!(tile_for_texture_path("block/chain"),Some(t::TILE_CHAIN_BLOCK));
+    assert_eq!(tile_for_texture_path("item/chain"),Some(t::TILE_CHAIN_ITEM));
+    let atlas=t::generate_atlas();assert_eq!(atlas.len(),(t::ATLAS_LAYERS*t::TILE_SIZE*t::TILE_SIZE*4)as usize);
+    for tile in [t::TILE_CHAIN_BLOCK,t::TILE_CHAIN_ITEM]{
+        let offset=tile as usize*(t::TILE_SIZE*t::TILE_SIZE*4)as usize;
+        let bytes=&atlas[offset..offset+(t::TILE_SIZE*t::TILE_SIZE*4)as usize];
+        assert!(bytes.chunks_exact(4).any(|c|c[3]==0));assert!(bytes.chunks_exact(4).any(|c|c[3]==255));
+    }
+    println!("CHAIN_LOCAL_MODEL_OK axes=3 quads_each=6 tiles=2 alpha=1 atlas_append=1");
+}
+
+#[test]
+fn carvalho_descascado_modelo_local_eixos(){
+    use jogo_voxel::{block::{LOG,OAK_LOG_X,OAK_LOG_Z,STRIPPED_OAK_X,STRIPPED_OAK_Y,STRIPPED_OAK_Z,BlockRegistry},texture as t,texpack::tile_for_texture_path};
+    let mut states=HashMap::new();let mut models=HashMap::new();
+    for name in ["oak_log","stripped_oak_log"] {
+        states.insert(name.to_string(),json(&format!(r#"{{"variants":{{"axis=y":{{"model":"minecraft:block/{name}"}},"axis=x":{{"model":"minecraft:block/{name}","x":90,"y":90}},"axis=z":{{"model":"minecraft:block/{name}","x":90}}}}}}"#)));
+        models.insert(format!("block/{name}"),json(&format!(r##"{{"textures":{{"side":"block/{name}","end":"block/{name}_top"}},"elements":[{{"from":[4,0,4],"to":[12,16,12],"faces":{{"north":{{"texture":"#side"}},"south":{{"texture":"#side"}},"west":{{"texture":"#side"}},"east":{{"texture":"#side"}},"up":{{"texture":"#end"}},"down":{{"texture":"#end"}}}}}}]}}"##)));
+    }
+    let bake=bake_models(&states,&models,BlockRegistry::new().len());assert!(bake.quads(LOG).is_none());
+    for (axis,id,top,side) in [(0,OAK_LOG_X,t::TILE_LOG_TOP,t::TILE_LOG_SIDE),(2,OAK_LOG_Z,t::TILE_LOG_TOP,t::TILE_LOG_SIDE),(0,STRIPPED_OAK_X,t::TILE_STRIPPED_OAK_TOP,t::TILE_STRIPPED_OAK_SIDE),(1,STRIPPED_OAK_Y,t::TILE_STRIPPED_OAK_TOP,t::TILE_STRIPPED_OAK_SIDE),(2,STRIPPED_OAK_Z,t::TILE_STRIPPED_OAK_TOP,t::TILE_STRIPPED_OAK_SIDE)] {
+        let q=bake.quads(id).unwrap();assert_eq!(q.len(),6);
+        assert_eq!(q.iter().filter(|q|q.tile==top).count(),2);assert_eq!(q.iter().filter(|q|q.tile==side).count(),4);
+        let (lo,hi)=bbox(q);for i in 0..3{assert!(((hi[i]-lo[i])-if i==axis{1.}else{0.5}).abs()<0.0001);}
+    }
+    assert_eq!(tile_for_texture_path("block/stripped_oak_log"),Some(t::TILE_STRIPPED_OAK_SIDE));
+    assert_eq!(tile_for_texture_path("block/stripped_oak_log_top"),Some(t::TILE_STRIPPED_OAK_TOP));
+    assert_eq!(t::generate_atlas().len(),(t::ATLAS_LAYERS*t::TILE_SIZE*t::TILE_SIZE*4)as usize);
+    println!("OAK_LOCAL_MODEL_OK states=5 quads_each=6 distinct_end_side=1 old_log_unmapped=1 atlas_append=1");
+}
+
+#[test]
+fn vaso_qa_modelos_locais_variantes(){
+    use jogo_voxel::{block::{BlockRegistry,CLAY},flower_pot::Pot,texture as t,texpack::tile_for_texture_path};
+    let mut states=HashMap::new();let mut models=HashMap::new();
+    for n in 0..=8u8{let p=Pot(n);let name=p.model();
+        states.insert(name.to_string(),json(&format!(r#"{{"variants":{{"":{{"model":"minecraft:block/{name}"}}}}}}"#)));
+        // Synthetic fixture; no Minecraft JSON/assets stored.
+        let plant=if n==0{""}else{r##",{"from":[7,6,7],"to":[9,14,9],"faces":{"north":{"texture":"#plant"},"south":{"texture":"#plant"}}}"##};
+        models.insert(format!("block/{name}"),json(&format!(r##"{{"textures":{{"pot":"block/flower_pot","plant":"block/poppy"}},"elements":[{{"from":[5,0,5],"to":[11,6,11],"faces":{{"north":{{"texture":"#pot"}},"south":{{"texture":"#pot"}},"west":{{"texture":"#pot"}},"east":{{"texture":"#pot"}},"up":{{"texture":"#pot"}},"down":{{"texture":"#pot"}}}}}}{plant}]}}"##)));
+    }
+    let bake=bake_models(&states,&models,BlockRegistry::new().len());
+    for n in 0..=8u8{let q=bake.quads(Pot(n).id()).unwrap();assert_eq!(q.len(),if n==0{6}else{8});assert_eq!(q.iter().filter(|q|q.tile==t::TILE_FLOWER_POT).count(),6);}
+    assert_eq!(tile_for_texture_path("block/flower_pot"),Some(t::TILE_FLOWER_POT));
+    assert_eq!(tile_for_texture_path("block/clay"),Some(t::TILE_CLAY));
+    assert!(BlockRegistry::new().get(CLAY).solid);
+    assert_eq!(t::generate_atlas().len(),(t::ATLAS_LAYERS*t::TILE_SIZE*t::TILE_SIZE*4)as usize);
+    println!("FLOWER_POT_LOCAL_MODEL_QA_OK states=9 empty_quads=6 filled_quads=8 clay=1 atlas_append=1");
+}
+
+#[test]
+fn dropper_dispenser_all_24_local_states_and_fallback(){
+    use jogo_voxel::{dispenser as d,texture::*};
+    let mut models=fixture_models();let mut states=HashMap::new();
+    let names=["north","south","east","west","up","down"];
+    let normals=[(2,-1),(2,1),(0,1),(0,-1),(1,1),(1,-1)];
+    let kinds=[(d::Kind::Dropper,"dropper"),(d::Kind::Dispenser,"dispenser")];
+    for (kind,base) in kinds{
+        let mut variants=Vec::new();
+        for facing in 0..6{for triggered in [false,true]{
+            let id=d::block(d::State{kind,facing,triggered});let name=format!("block/test_{}_{}_{}",base,facing,triggered);
+            let tex_names=normals.iter().map(|&(axis,sign)|match d::face_tile(id,axis,sign).unwrap(){
+                TILE_DROPPER_FRONT=>"dropper_front",TILE_DROPPER_VERTICAL=>"dropper_front_vertical",
+                TILE_DISPENSER_FRONT=>"dispenser_front",TILE_DISPENSER_VERTICAL=>"dispenser_front_vertical",
+                TILE_FURNACE_TOP=>"furnace_top",_=>"furnace_side",
+            }).collect::<Vec<_>>();
+            let textures=names.iter().zip(tex_names).map(|(side,t)|format!(r#""{side}":"block/{t}""#)).collect::<Vec<_>>().join(",");
+            models.insert(name.clone(),json(&format!(r#"{{"parent":"block/cube","textures":{{{textures}}}}}"#)));
+            variants.push(format!(r#""facing={},triggered={triggered}":{{"model":"{name}"}}"#,names[facing as usize]));
+        }}
+        states.insert(base.to_string(),json(&format!(r#"{{"variants":{{{}}}}}"#,variants.join(","))));
+    }
+    let registry=BlockRegistry::new();let baked=bake_models(&states,&models,registry.len());
+    for (kind,_) in kinds{for facing in 0..6{for triggered in [false,true]{
+        let id=d::block(d::State{kind,facing,triggered});
+        let quads=baked.quads(id).unwrap();assert_eq!(quads.len(),6);
+        for q in quads{
+            let axis=q.normal.iter().position(|n|n.abs()>0.5).unwrap();
+            assert_eq!(q.tile,d::face_tile(id,axis,q.normal[axis]as i32).unwrap());
+        }
+        let mut chunk=Chunk::new(ChunkPos::new(0,0));chunk.set(8,150,8,id);
+        for models in [None,Some(&baked)]{
+            let m=mesh_chunk_with_models(&chunk,&registry,|_|jogo_voxel::block::AIR,|_|(15,0),models);
+            assert_eq!(m.vertices.len(),24);
+            for v in m.vertices{
+                let axis=v.normal.iter().position(|n|n.abs()>0.5).unwrap();
+                assert_eq!(v.tile,u32::from(d::face_tile(id,axis,v.normal[axis]as i32).unwrap()));
+            }
+        }
+    }}}
+    println!("DROPPER_MODEL_OK states=24 quads=144 fallback=24");
 }
