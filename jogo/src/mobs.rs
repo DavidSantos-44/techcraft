@@ -1218,7 +1218,7 @@ pub fn update_mobs_weather_with_plate_probe(
         .collect();
     // Camas/estações são reivindicações duráveis derivadas da memória
     // dos aldeões; novos donos reservam no mesmo passo, não no próximo.
-    let claims=crate::village_claims::reconcile(world,mobs,player_pos,is_day,dt);
+    let mut claims=crate::village_claims::reconcile(world,mobs,player_pos,is_day,dt);
     // POIs já reservados neste passo (v13): (tipo, posição, dono).
     // A decisão da rotina confere a capacidade antes de reservar —
     // dois aldeões não disputam a mesma vaga de plantação/mercado.
@@ -1437,12 +1437,8 @@ pub fn update_mobs_weather_with_plate_probe(
                 if let Some(clock)=world.restock_clock{
                     crate::village_restock::tick_daily(world,data,pos,dt,is_day&&own_work,clock);
                 }else{
-                    tick_restock_when(data, dt, is_day, |work| {
-                        own_work&&work.profession.is_some_and(|profession|
-                            world.is_resident(work.workstation)
-                                && (block_center(work.workstation) - pos).length() < 4.5
-                                && world.get_block(work.workstation) == profession.workstation())
-                    });
+                    tick_restock_when(data,dt,is_day,|work|
+                        own_work&&crate::village_restock::can_access(world,work,pos));
                 }
                 // Reserva de POI expira (v13): vaga volta para outro.
                 if data.poi_timer > 0.0 {
@@ -1461,6 +1457,7 @@ pub fn update_mobs_weather_with_plate_probe(
             };
             if let Some(threat) = flee_from {
                 mob.state = MobState::Flee;
+                if let Some(d)=mob.villager.as_mut(){d.poi_route=None;}
                 let (away, _) = toward(threat, mob.pos);
                 // Foge para longe da ameaça, com viés para a vila/casa.
                 let home = mob
@@ -1475,27 +1472,29 @@ pub fn update_mobs_weather_with_plate_probe(
                 };
                 speed_scale = 1.45;
             } else if !is_day {
-                // Só uma cama verdadeira, completa e reivindicada pode
-                // receber descanso. A proximidade também verifica altura
-                // (não dormir abaixo de uma cama no andar superior).
+                // Rota real até o leito reivindicado; usar a direção
+                // do próximo waypoint, nunca teleportar o aldeão.
                 if let Some(head)=mob.villager.as_ref().and_then(|d|claims.bed_for(world,mob.id,d)){
-                    let bed=block_center(head);
-                    let (dir, _)=toward(mob.pos,bed);
-                    if (mob.pos-bed).length()<1.4&&(mob.pos.y-bed.y).abs()<=0.75{
-                        mob.state=MobState::Sleep;
-                        mob.vel.x=0.;mob.vel.z=0.;
-                    }else{
-                        mob.state=MobState::Home;wish=dir;
+                    let d=mob.villager.as_mut().unwrap();
+                    match crate::village_nav::follow(world,mob.pos,head,crate::village_nav::Purpose::Bed,
+                        &mut d.poi_route,&mut d.poi_route_retry,dt,&mut claims.nav){
+                        crate::village_nav::Follow::Arrived=>{mob.state=MobState::Sleep;mob.vel.x=0.;mob.vel.z=0.;}
+                        crate::village_nav::Follow::Move(dir)=>{mob.state=MobState::Home;wish=dir;}
+                        crate::village_nav::Follow::OpenDoor(door)=>{mob.state=MobState::Home;mob.vel.x=0.;mob.vel.z=0.;if !outcome.door_toggles.contains(&door){outcome.door_toggles.push(door);}}
+                        crate::village_nav::Follow::Wait=>{mob.state=MobState::Home;mob.vel.x=0.;mob.vel.z=0.;}
                     }
                 }else{
-                    mob.state=MobState::Idle;
-                    if let Some(d)=mob.villager.as_mut(){d.target=None;}
+                    mob.state=MobState::Idle;mob.vel.x=0.;mob.vel.z=0.;
+                    if let Some(d)=mob.villager.as_mut(){d.target=None;d.poi_route=None;}
                 }
             } else {
                 // Dia: decisão por temporizador — passear pela vila,
                 // visitar a estação ou ficar parado.
                 mob.think_timer -= dt;
-                if mob.think_timer <= 0.0 {
+                // Não abandona o caminho a cada curto timer de passeio.
+                let going_to_work=mob.state==MobState::Work&&own_work&&mob.villager.as_ref()
+                    .is_some_and(|d|!crate::village_nav::at_access(world,mob.pos,d.workstation,crate::village_nav::Purpose::Work));
+                if mob.think_timer <= 0.0&&!going_to_work {
                     mob.think_timer = 2.5 + mob.rand_f32() * 3.5;
                     // Aquisição e perda de estação já foram conciliadas
                     // antes da IA, preservando prioridade e exclusividade.
@@ -1566,16 +1565,18 @@ pub fn update_mobs_weather_with_plate_probe(
                         }
                     }
                 }
-                if let Some(target) = mob.villager.and_then(|v| v.target) {
-                    let (dir, dist) = toward(mob.pos, target);
-                    let arrive = if mob.state == MobState::Work { 1.8 } else { 1.2 };
-                    if dist > arrive {
-                        wish = dir;
-                    } else if mob.state == MobState::Work {
-                        // Na estação: fica por perto (descanso acontece).
-                    } else {
-                        mob.state = MobState::Idle;
+                if mob.state==MobState::Work&&own_work{
+                    let d=mob.villager.as_mut().unwrap();
+                    match crate::village_nav::follow(world,mob.pos,d.workstation,crate::village_nav::Purpose::Work,
+                        &mut d.poi_route,&mut d.poi_route_retry,dt,&mut claims.nav){
+                        crate::village_nav::Follow::Move(dir)=>wish=dir,
+                        crate::village_nav::Follow::OpenDoor(door)=>{mob.vel.x=0.;mob.vel.z=0.;if !outcome.door_toggles.contains(&door){outcome.door_toggles.push(door);}},
+                        crate::village_nav::Follow::Arrived|crate::village_nav::Follow::Wait=>{mob.vel.x=0.;mob.vel.z=0.;}
                     }
+                }else if let Some(target)=mob.villager.and_then(|v|v.target){
+                    if let Some(d)=mob.villager.as_mut(){d.poi_route=None;}
+                    let (dir,dist)=toward(mob.pos,target);
+                    if dist>1.2{wish=dir;}else{mob.state=MobState::Idle;}
                 }
             }
         } else if mob.kind == MobKind::Golem {

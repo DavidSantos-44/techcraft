@@ -3848,6 +3848,8 @@ if version >= 7 {
                     poi: None,
                     poi_timer: 0.0,
                     claim_timer:0.0,
+                    poi_route:None,
+                    poi_route_retry:0.,
                 });
             }
             if mob.health > 0.0 {

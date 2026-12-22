@@ -20360,3 +20360,60 @@ mod villager_claims_app_tests{
         println!("VILLAGER_CLAIMS_APP_OK trade=3 winner=91 loser_stock=1 stations=2 beds=2 sleepers=2 reopened=2 v62=1 emerald=3");
     }
 }
+
+#[cfg(test)]
+mod villager_poi_route_app_tests{
+    use super::*;
+    use crate::{village::{Profession,VillagerData},village_claims::{bed_head,Probe},village_restock::DayStamp};
+    #[test]
+    fn villager_poi_route_app_reopens_midwalk_no_teleport(){
+        use std::{fs,time::{SystemTime,UNIX_EPOCH}};
+        let stamp=SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        struct Scratch(std::path::PathBuf);
+        impl Drop for Scratch{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
+        let root=Scratch(std::env::temp_dir().join(format!("tc-villager-poi-route-{}-{stamp}",std::process::id())));
+        fs::create_dir(&root.0).unwrap();let path=root.0.join(crate::shell::WORLD_SAVE_FILE);
+        let mut a=App::build(AudioEngine::silent_for_test);a.world=World::new(8101);a.base_seed=8101;
+        a.screen=ShellScreen::Playing;a.eco=None;
+        a.current_world=Some(WorldEntry{name:"QA rota leito".into(),slug:"qa-rota-leito".into(),dir:root.0.clone(),
+            save_path:path.clone(),seed:Some(8101),mode:None,size_bytes:0,modified_unix:None});
+        let start=Vec3::new(5.5,160.,8.5);let bed=IVec3::new(11,160,8);
+        let work=IVec3::new(11,160,10);
+        for x in 1..=14{for z in 1..=14{for y in 159..=164{
+            a.world.set_block_quiet(IVec3::new(x,y,z),if y==159{STONE}else{crate::block::AIR});
+        }}}
+        for z in 1..=11{for y in 160..=163{a.world.set_block_quiet(IVec3::new(8,y,z),STONE);}}
+        assert!(crate::building::place_bed(&mut a.world,bed,0));a.world.set_block_quiet(work,crate::block::COMPOSTER);
+        let Probe::Valid(head)=bed_head(&a.world,bed)else{panic!("bed");};
+        a.player=Player::new(start);a.spawn=start;
+        a.survival=SurvivalState::new();a.survival.mode=GameMode::Survival;
+        a.day.day_index=5;a.day.time_of_day=0.75;a.world.restock_clock=DayStamp::new(5,0.75);
+        let mut m=Mob::new(MobKind::Villager,start,91);m.id=91;
+        m.villager=Some(VillagerData::new(Some(Profession::Farmer),bed,bed,work,bed));a.mobs.push(m);
+        for _ in 0..45{
+            let before=a.mobs[0].pos;
+            crate::mobs::update_mobs(&mut a.mobs,&a.world,a.player.pos,false,-0.8,0.05);
+            assert!((a.mobs[0].pos-before).length()<0.5);
+        }
+        let checkpoint=a.mobs[0].pos;
+        assert!((checkpoint-start).length()>0.35);assert_ne!(a.mobs[0].state,crate::mobs::MobState::Sleep);
+        assert!(a.mobs[0].villager.unwrap().poi_route.is_some());
+        assert!(a.save_game());assert_eq!(save::load_game(&path).unwrap().versao,62);
+        a.load_save_from(&path).unwrap();a.eco=None;
+        assert_eq!(a.mobs[0].pos,checkpoint);assert!(a.mobs[0].villager.unwrap().poi_route.is_none());
+        let mut detour=checkpoint.z>=12.0;let mut ticks=0;let mut slept=false;
+        for _ in 0..1000{
+            let before=a.mobs[0].pos;
+            crate::mobs::update_mobs(&mut a.mobs,&a.world,a.player.pos,false,-0.8,0.05);ticks+=1;
+            assert!((a.mobs[0].pos-before).length()<0.5);
+            detour|=a.mobs[0].pos.z>=12.0;
+            if a.mobs[0].state==crate::mobs::MobState::Sleep{slept=true;break;}
+        }
+        assert!(slept&&detour,"route after reopen {:?}",a.mobs[0].pos);
+        assert!(crate::village_nav::at_access(&a.world,a.mobs[0].pos,head,crate::village_nav::Purpose::Bed));
+        assert!(a.save_game());a.load_save_from(&path).unwrap();
+        assert_eq!(a.mobs.len(),1);assert_eq!(a.mobs[0].villager.unwrap().bed,bed);
+        assert_eq!(a.mobs[0].villager.unwrap().workstation,work);
+        println!("VILLAGER_POI_ROUTE_APP_OK moving_saved=1 hint_transient=1 detour=1 sleep=1 no_teleport=1 reopens=2 v62=1 ticks={}",ticks);
+    }
+}
