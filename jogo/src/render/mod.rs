@@ -4718,6 +4718,17 @@ impl App {
             if let Some((index, dist)) = target {
                 let block_closer = hit.map(|h| h.distance < dist).unwrap_or(false);
                 if !block_closer && self.eco.is_none() && self.mobs[index].kind == MobKind::Sheep
+                    && self.held_stack().is_some_and(|item| crate::dye_palette::DyeColor::from_dye(item.item).is_some())
+                {
+                    let has_space = self.mobs[index].farm_kept
+                        || self.mobs.iter().filter(|m| m.farm_kept).count() < crate::farm_save::CAP;
+                    if has_space && crate::shearing::dye_held(&mut self.mobs[index], &mut self.survival) {
+                        self.farm_active = true;
+                        self.audio.play(Sound::UiClick, 0.6);
+                    }
+                    return;
+                }
+                if !block_closer && self.eco.is_none() && self.mobs[index].kind == MobKind::Sheep
                     && self.held_stack().is_some_and(|item| item.item == crate::item::ITEM_SHEARS)
                 {
                     let has_space = self.mobs[index].farm_kept
@@ -9397,10 +9408,11 @@ impl App {
                 self.eco_projecao.esquecer(eco_id);
             }
             if !morte.juvenile {
-                let ghost = morte.sheared.then(|| {
+                let ghost = (morte.sheared || morte.wool_color != crate::dye_palette::DyeColor::White).then(|| {
                     let mut mob = Mob::new(morte.kind, morte.pos, morte.id);
                     mob.burn_timer = 0.5;
-                    mob.restore_sheared(true);
+                    mob.restore_sheared(morte.sheared);
+                    mob.restore_wool_color(morte.wool_color);
                     mob
                 });
                 self.mob_loot(morte.kind, morte.pos, ghost, false);
@@ -11629,6 +11641,8 @@ impl App {
         let orient=|v:Vec3|if is_squid{rotate_yaw(Vec3::new(v.x,v.y*pc-v.z*ps,v.y*ps+v.z*pc))}else{rotate_yaw(v)};
         let pivot=if mob.kind.is_squid(){Vec3::new(0.,0.4,0.)}else{Vec3::ZERO};
         for part in crate::mob_model::live_mob_parts(mob, &params) {
+            let color = crate::mob_model::wool_part_tint(mob, &part);
+            let tint = std::array::from_fn::<_,3,_>(|i|tint[i]*color[i]);
             for face in crate::mob_model::part_faces(&part) {
                 let n = orient(face.normal);
                 // UV de folha da face (retângulo exato na folha de
@@ -19201,5 +19215,94 @@ mod dyed_wool_app_test {
         assert_eq!(app.drops.iter().filter(|d|d.stack.item==DyeColor::Red.wool()).count(),1);
         assert_eq!(app.drops.iter().filter(|d|d.stack.item==crate::item::ITEM_WOOL).count(),0);
         println!("DYE_WOOL_APP_OK placed=1 reopened=1 drop_red=1 white=0 support=1");
+    }
+}
+
+#[cfg(test)]
+mod sheep_color_app_tests {
+    use super::*;
+    use crate::{dye_palette::DyeColor as C, item::{ITEM_DIAMOND_SWORD, ITEM_SHEARS}};
+    #[test]
+    fn sheep_color_app_dye_shear_regrow_reopen_death() {
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.world=World::new(94);
+        let pos=Vec3::new(8.5,150.,8.5);
+        for x in 5..=11 {for z in 5..=12 {app.world.set_block_quiet(IVec3::new(x,149,z),crate::block::GRASS);}}
+        app.player=Player::new(Vec3::new(8.5,150.,11.1));
+        let target=pos+Vec3::new(0.,0.8,0.)-app.player.eye();
+        app.player.yaw=(-target.x).atan2(-target.z);
+        app.player.pitch=target.y.atan2(target.x.hypot(target.z));
+        app.screen=ShellScreen::Playing; app.grabbed=true;app.eco=None;app.ui_open=false;
+        app.survival.mode=GameMode::Survival;
+        app.mobs=vec![Mob::new(MobKind::Sheep,pos,37)];
+        let white=app.mobs[0];
+        app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,C::Red.dye(),2));
+        app.survival.inventory.slots[1]=Some(ItemStack::new(&app.items,ITEM_SHEARS,1));
+        app.survival.inventory.slots[2]=Some(ItemStack::new(&app.items,C::Blue.dye(),2));
+        app.survival.inventory.slots[3]=Some(ItemStack::new(&app.items,ITEM_DIAMOND_SWORD,1));
+        app.survival.inventory.selected=0;
+        app.use_right(true);
+        assert_eq!(app.mobs[0].wool_color(),C::Red);
+        assert_eq!(app.survival.inventory.held().unwrap().count,1);
+        app.use_right(true);
+        assert_eq!(app.survival.inventory.held().unwrap().count,1);
+        // Actual render vertex streams: only the existing fur vertices receive tint.
+        let mut a=Vec::new();let mut b=Vec::new();
+        app.mob_vertices(&mut a,&white);app.mob_vertices(&mut b,&app.mobs[0]);
+        assert_eq!(a.len(),b.len());let mut fur=0;
+        for (x,y) in a.iter().zip(&b){
+            assert_eq!(x.tile,y.tile);assert_eq!(x.uv,y.uv);assert_eq!(x.light,y.light);
+            // Idle pose may depend on the wall clock, so geometry comparison uses parts below.
+            if x.tile==crate::mob_model::EntitySheet::SheepFur.layer() as u32 {
+                fur+=1;assert_ne!(x.color,y.color);
+            }else{assert_eq!(x.color,y.color);}
+        }
+        assert_eq!(fur,6*36);
+        let p=crate::mob_model::MobModelParams::idle();
+        assert_eq!(crate::mob_model::live_mob_parts(&white,&p),crate::mob_model::live_mob_parts(&app.mobs[0],&p));
+        app.survival.inventory.selected=2;app.survival.mode=GameMode::Creative;
+        app.use_right(true);assert_eq!(app.mobs[0].wool_color(),C::Blue);
+        assert_eq!(app.survival.inventory.held().unwrap().count,2);
+        app.survival.mode=GameMode::Survival;app.survival.inventory.selected=1;
+        app.use_right(true);assert!(app.mobs[0].is_sheared());
+        assert_eq!(app.drops.len(),1);let harvested=app.drops[0].stack;
+        assert_eq!(harvested.item,C::Blue.wool());assert!((1..=3).contains(&harvested.count));
+        app.use_right(true);assert_eq!(app.drops.len(),1);
+        app.survival.inventory.selected=0;
+        app.use_right(true);assert_eq!(app.mobs[0].wool_color(),C::Blue);
+        assert_eq!(app.survival.inventory.held().unwrap().count,1);
+        let dir=std::env::temp_dir().join(format!("techcraft-sheep-color-{}",std::process::id()));
+        std::fs::create_dir(&dir).unwrap();let path=dir.join("mundo.dvxl");
+        app.current_world=Some(crate::shell::WorldEntry{name:"QA ovelhas".into(),slug:"qa-ovelhas".into(),dir:dir.clone(),
+            save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None});
+        assert!(app.save_game());
+        assert_eq!(save::load_game(&path).unwrap().versao,58);
+        app.load_save_from(&path).unwrap();app.eco=None;
+        let index=app.mobs.iter().position(|m|m.id==37).unwrap();
+        assert_eq!(app.mobs[index].wool_color(),C::Blue);assert!(app.mobs[index].is_sheared());
+        // Replay real AI decisions on stationary grass until one requests grazing;
+        // then apply the same world-edit path used by App::update.
+        let mut grazed=false;
+        for _ in 0..160{
+            app.mobs[index].think_timer=0.;
+            let result=crate::mobs::update_mobs(&mut app.mobs,&app.world,pos,true,0.,0.);
+            if let Some(req)=result.wool_grazes.first(){
+                let at=crate::shearing::apply_graze(&mut app.mobs,&mut app.world,*req).unwrap();
+                assert_eq!(at,IVec3::new(8,149,8));grazed=true;break;
+            }
+        }
+        assert!(grazed);assert!(!app.mobs[index].is_sheared());
+        assert_eq!(app.mobs[index].wool_color(),C::Blue);
+        assert!(app.save_game());app.load_save_from(&path).unwrap();
+        let index=app.mobs.iter().position(|m|m.id==37).unwrap();
+        assert!(!app.mobs[index].is_sheared());assert_eq!(app.mobs[index].wool_color(),C::Blue);
+        app.survival.inventory.selected=3;
+        app.attack_cooldown=0.; app.mobs[index].health=1.;
+        assert!(app.attack_tick());
+        assert!(!app.mobs.iter().any(|m|m.id==37));
+        assert_eq!(app.drops.iter().filter(|d|d.stack.item==C::Blue.wool()).count(),2);
+        assert!(!app.drops.iter().any(|d|d.stack.item==C::White.wool()));
+        std::fs::remove_dir_all(dir).unwrap();
+        println!("SHEEP_COLOR_APP_OK dyes=2 same=1 creative=1 shear=1 regrow=1 reopened=2 loot=1 fur_vertices=216");
     }
 }

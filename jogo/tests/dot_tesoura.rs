@@ -190,6 +190,7 @@ fn modelo_e_arquivo_trocam_so_a_camada_de_la() {
     let a = FarmRecord {
         id: 11, kind: MobKind::Sheep, pos: POS, yaw: 0.0,
         health: 8.0, juvenile_ticks: 0, cooldown_ticks: 0, egg_seconds_left: None, sheared: false,
+        wool_color: jogo_voxel::dye_palette::DyeColor::White,
     };
     let prior = encode(&[a]).unwrap();
     assert_eq!(&prior[..4], b"FAR1");
@@ -208,4 +209,49 @@ fn modelo_e_arquivo_trocam_so_a_camada_de_la() {
     let full = live_mob_parts(&mobs[0], &MobModelParams::idle());
     assert_eq!(full.len() - shorn.len(), 6); // corpo, capuz e quatro pernas
     assert!(icone_plano_do_nome("tesoura").is_some());
+}
+
+#[test]
+fn as_16_cores_tingem_tosquiam_e_dao_loot_sem_duplicar() {
+    use jogo_voxel::{dye_palette::DyeColor as C,shearing::dye_held};
+    let reg=ItemRegistry::new();
+    let mut p=player(&reg);
+    for color in C::ALL {
+        let mut m=Mob::new(MobKind::Sheep,POS,37);
+        p.inventory.slots[0]=Some(ItemStack::new(&reg,C::Black.dye(),2));
+        assert!(dye_held(&mut m,&mut p));
+        p.inventory.slots[0]=Some(ItemStack::new(&reg,color.dye(),2));
+        assert_eq!(dye_held(&mut m,&mut p),color!=C::Black);
+        assert!(!dye_held(&mut m,&mut p));
+        assert_eq!(m.wool_color(),color);
+        p.inventory.slots[0]=Some(ItemStack::new(&reg,ITEM_SHEARS,1));
+        let harvest=shear_held(&mut m,&mut p,&reg).unwrap();
+        assert_eq!(harvest.wool.item,color.wool());
+        assert!(shear_held(&mut m,&mut p,&reg).is_none());
+        assert!(!m.death_loot_all(&reg).0.iter().any(|s|C::from_wool(s.item).is_some()));
+        m.restore_sheared(false);
+        let drops=m.death_loot_all(&reg).0;
+        assert_eq!(drops.iter().filter(|s|C::from_wool(s.item).is_some()).map(|s|(s.item,s.count)).collect::<Vec<_>>(),vec![(color.wool(),1)]);
+    }
+    println!("SHEEP_COLOR_LOOT_OK colors=16 shorn=16 restored=16");
+}
+
+#[test]
+fn casal_vermelho_amarelo_nasce_laranja_e_reabre() {
+    use jogo_voxel::{dye_palette::DyeColor as C,shearing::dye_held,farm_save::{snapshot,restore},save::{world_to_bytes,game_from_bytes}};
+    let reg=ItemRegistry::new();let mut p=player(&reg);
+    let mut world=World::new(1);world.set_block_quiet(FLOOR,GRASS);
+    let mut mobs=vec![Mob::new(MobKind::Sheep,POS,1),Mob::new(MobKind::Sheep,POS,3)];
+    for (mob,color) in mobs.iter_mut().zip([C::Red,C::Yellow]){
+        p.inventory.slots[0]=Some(ItemStack::new(&reg,color.dye(),1));
+        assert!(dye_held(mob,&mut p));assert!(breeding::feed(mob,ITEM_WHEAT,0));
+    }
+    assert_eq!(breeding::tick(&mut mobs,&world,COURTSHIP_TICKS),1);
+    assert!(mobs[2].is_juvenile());assert_eq!(mobs[2].wool_color(),C::Orange);
+    world.set_farm_records(&snapshot(&mobs,COURTSHIP_TICKS)).unwrap();
+    let game=game_from_bytes(&world_to_bytes(&world)).unwrap();
+    let mut reopened=Vec::new();restore(&mut reopened,&game.world.farm_records(),0);
+    let young=reopened.iter().find(|m|m.is_juvenile()).unwrap();
+    assert_eq!(young.wool_color(),C::Orange);
+    println!("SHEEP_COLOR_BREED_OK parents=2 orange=1 reopened=1");
 }

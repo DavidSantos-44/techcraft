@@ -1,0 +1,37 @@
+name: "TechCraft: ovelhas coloridas, tosquia e save"
+on:
+  push:
+    branches: ['dot/ovelhas-cor-vanilla']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  sheep:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Ovelhas, curral, render e saves
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs --lib --test dot_tesoura --test dot_curral_codec --test dot_drops_save --test dot_postura_save --test dot_bacalhau --test dot_integracao_rio_tesoura --test dot_paleta_cores --test survival --test final -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          foreach ($marker in @('SHEEP_COLOR_APP_OK dyes=2 same=1 creative=1 shear=1 regrow=1 reopened=2 loot=1 fur_vertices=216','SHEEP_COLOR_SAVE_OK colors=16 rows=16 row_bytes=33 legacy=1 reopened=1','SHEEP_COLOR_LOOT_OK colors=16 shorn=16 restored=16','SHEEP_COLOR_BREED_OK parents=2 orange=1 reopened=1')) {
+            if ($status -ne 0 -or $out -cnotcontains $marker) {throw "Faltou $marker"}
+          }
+      - name: Compilação do restante dos alvos
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs --all-targets

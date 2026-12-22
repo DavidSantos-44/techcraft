@@ -8,6 +8,8 @@ pub(crate) const CAP: usize = 4096;
 const ROW_BYTES: usize = 33;
 const MAGIC: &[u8; 4] = b"FAR1";
 const MAGIC_FUR: &[u8; 4] = b"FAR2";
+pub(crate) const MAGIC_COLOR: &[u8; 4] = b"FAR3";
+use crate::dye_palette::DyeColor;
 const SHORN: u8 = 0x80;
 const LAYING: &[u8; 4] = b"LAY1";
 const LAYING_ROW_BYTES: usize = 10;
@@ -22,6 +24,7 @@ pub struct FarmRecord {
     pub juvenile_ticks: u16,
     pub cooldown_ticks: u16,
     pub sheared: bool,
+    pub wool_color: DyeColor,
     /// Segundos de mundo ativo até a próxima postura, ou o fallback legado.
     pub egg_seconds_left: Option<f64>,
 }
@@ -55,6 +58,7 @@ fn valid(r: FarmRecord) -> bool {
         && r.yaw.is_finite()
         && (0.0..=mob_def(r.kind).max_health).contains(&r.health)
         && r.health > 0.0
+        && (r.kind == MobKind::Sheep || r.wool_color == DyeColor::White)
         && (!r.sheared || (r.kind == MobKind::Sheep && r.juvenile_ticks == 0))
         && r.egg_seconds_left.is_none_or(|s| r.kind == MobKind::Chicken
             && s > 0.0 && s <= crate::mobs::CHICKEN_EGG_MAX_SECS)
@@ -85,13 +89,14 @@ pub fn encode(rows: &[FarmRecord]) -> Result<Vec<u8>, FarmCodecError> {
         return Err(FarmCodecError::Duplicate);
     }
     let mut out = Vec::with_capacity(6 + ordered.len() * ROW_BYTES);
-    out.extend_from_slice(if ordered.iter().any(|r| r.sheared) { MAGIC_FUR } else { MAGIC });
+    let color_format = ordered.iter().any(|r| r.wool_color != DyeColor::White);
+    out.extend_from_slice(if color_format { MAGIC_COLOR } else if ordered.iter().any(|r| r.sheared) { MAGIC_FUR } else { MAGIC });
     out.extend_from_slice(&(ordered.len() as u16).to_le_bytes());
     for &r in &ordered {
         if !valid(r) {
             return Err(FarmCodecError::InvalidRecord);
         }
-        out.push(encode_kind(r.kind).unwrap() | if r.sheared { SHORN } else { 0 });
+        out.push(encode_kind(r.kind).unwrap() | (r.wool_color as u8) << 3 | if r.sheared { SHORN } else { 0 });
         out.extend_from_slice(&r.id.to_le_bytes());
         for v in [r.pos.x, r.pos.y, r.pos.z, r.yaw, r.health] {
             out.extend_from_slice(&v.to_le_bytes());
@@ -118,9 +123,10 @@ pub fn encode(rows: &[FarmRecord]) -> Result<Vec<u8>, FarmCodecError> {
 /// Devolve a quantidade consumida para o save continuar lendo seções
 /// irmãs, como os metadados de correnteza RIV1.
 pub fn decode(data: &[u8]) -> Result<(Vec<FarmRecord>, usize), FarmCodecError> {
-    let fur_format = match data.get(..4) {
-        Some(magic) if magic == MAGIC => false,
-        Some(magic) if magic == MAGIC_FUR => true,
+    let (fur_format,color_format) = match data.get(..4) {
+        Some(magic) if magic == MAGIC => (false,false),
+        Some(magic) if magic == MAGIC_FUR => (true,false),
+        Some(magic) if magic == MAGIC_COLOR => (true,true),
         _ => return Err(FarmCodecError::BadMagic),
     };
     let count = u16::from_le_bytes(
@@ -137,7 +143,7 @@ pub fn decode(data: &[u8]) -> Result<(Vec<FarmRecord>, usize), FarmCodecError> {
     let mut out = Vec::with_capacity(count);
     let mut prev = 0;
     for row in body.chunks_exact(ROW_BYTES) {
-        let tag = if fur_format { row[0] & !SHORN } else { row[0] };
+        let tag = if color_format { row[0] & 7 } else if fur_format { row[0] & !SHORN } else { row[0] };
         let kind = decode_kind(tag).ok_or(FarmCodecError::InvalidRecord)?;
         let id = u64::from_le_bytes(row[1..9].try_into().unwrap());
         let f32_at = |i: usize| f32::from_le_bytes(row[i..i + 4].try_into().unwrap());
@@ -151,6 +157,7 @@ pub fn decode(data: &[u8]) -> Result<(Vec<FarmRecord>, usize), FarmCodecError> {
             juvenile_ticks: u16_at(29),
             cooldown_ticks: u16_at(31),
             sheared: fur_format && row[0] & SHORN != 0,
+            wool_color: if color_format { DyeColor::ALL[((row[0] >> 3) & 15) as usize] } else { DyeColor::White },
             egg_seconds_left: None,
         };
         if !valid(r) {
@@ -162,6 +169,7 @@ pub fn decode(data: &[u8]) -> Result<(Vec<FarmRecord>, usize), FarmCodecError> {
         prev = id;
         out.push(r);
     }
+    if color_format && !out.iter().any(|r|r.wool_color!=DyeColor::White) { return Err(FarmCodecError::InvalidRecord); }
     let suffix = &data[len..];
     if !suffix.starts_with(LAYING) {
         return Ok((out, len));
@@ -213,6 +221,7 @@ pub fn snapshot(mobs: &[crate::mobs::Mob], now: u64) -> Vec<FarmRecord> {
                 juvenile_ticks,
                 cooldown_ticks,
                 sheared: mob.is_sheared(),
+                wool_color: mob.wool_color(),
                 egg_seconds_left: mob.egg_remaining_secs(),
             })
         })
@@ -233,6 +242,7 @@ pub fn restore(mobs: &mut Vec<crate::mobs::Mob>, records: &[FarmRecord], now: u6
         mob.id = r.id;
         mob.farm_kept = true;
         mob.restore_sheared(r.sheared);
+        mob.restore_wool_color(r.wool_color);
         mob.yaw = r.yaw;
         mob.health = r.health;
         if let Some(left) = r.egg_seconds_left { mob.restore_egg_remaining(left); }

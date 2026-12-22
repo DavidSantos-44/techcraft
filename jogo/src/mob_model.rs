@@ -783,6 +783,13 @@ pub fn live_mob_parts(mob: &crate::mobs::Mob, params: &MobModelParams) -> Vec<Mo
     parts
 }
 
+/// Only the existing wool overlay is tinted, leaving skin, pose and UVs unchanged.
+pub fn wool_part_tint(mob: &crate::mobs::Mob, part: &MobPart) -> [f32;3] {
+    if matches!(part.tex, PartTex::Sheet { sheet: EntitySheet::SheepFur, .. })
+        && mob.wool_color() != crate::dye_palette::DyeColor::White
+    { mob.wool_color().rgb() } else { [1.;3] }
+}
+
 /// O modelo completo de um mob, em coordenadas locais.
 pub fn mob_parts(kind: MobKind, params: &MobModelParams) -> Vec<MobPart> {
     use MobKind::*;

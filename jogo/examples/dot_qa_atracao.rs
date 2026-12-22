@@ -31,7 +31,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         w.set_block_quiet(IVec3::new(x,y+3,z),AIR);
     }}
     w.relight_positions(&[cp]);
-    let sheep=FarmRecord{id:(1<<63)|3,kind:MobKind::Sheep,pos:Vec3::new(6.35,(y+1) as f32,5.0),yaw:0.,health:8.,juvenile_ticks:0,cooldown_ticks:0,sheared:false,egg_seconds_left:None};
+    let sheep=FarmRecord{id:(1<<63)|3,kind:MobKind::Sheep,pos:Vec3::new(6.35,(y+1) as f32,5.0),yaw:0.,health:8.,juvenile_ticks:0,cooldown_ticks:0,sheared:false,wool_color:jogo_voxel::dye_palette::DyeColor::White,egg_seconds_left:None};
     let pig=FarmRecord{id:sheep.id+2,kind:MobKind::Pig,pos:Vec3::new(9.4,sheep.pos.y,5.5),health:10.,..sheep};
     w.set_farm_records(&[sheep,pig]).map_err(|e|format!("{e:?}"))?;
     let pos=Vec3::new(8.,sheep.pos.y,10.3);

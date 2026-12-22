@@ -49,6 +49,7 @@ fn rio_natural_e_ovelha_tosquiada_preservam_seus_estados_no_mesmo_save() {
         cooldown_ticks: 0,
         egg_seconds_left: None,
         sheared: sheep.is_sheared(),
+        wool_color: jogo_voxel::dye_palette::DyeColor::White,
     }])
     .unwrap();
     let player = PlayerSave::new(p, 0., 0., p, state);

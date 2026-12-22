@@ -487,6 +487,7 @@ pub struct Mob {
     /// ecossistema (chave de desenvolvimento); None = mob comum.
     pub eco_id: Option<u64>,
     sheared: bool,
+    wool_color: crate::dye_palette::DyeColor,
     rng: u64,
 }
 
@@ -521,6 +522,7 @@ impl Mob {
             effects: EffectSet::new(),
             eco_id: None,
             sheared: false,
+            wool_color: crate::dye_palette::DyeColor::White,
             rng: seed | 1,
         }
     }
@@ -589,6 +591,12 @@ impl Mob {
                 self.pos.z + def.half_width,
             ),
         }
+    }
+
+    pub fn wool_color(&self) -> crate::dye_palette::DyeColor { self.wool_color }
+
+    pub(crate) fn restore_wool_color(&mut self, color: crate::dye_palette::DyeColor) {
+        if self.kind == MobKind::Sheep && self.eco_id.is_none() { self.wool_color = color; }
     }
 
     pub fn is_sheared(&self) -> bool {
@@ -727,7 +735,11 @@ impl Mob {
             ctx.on_fire = self.burn_timer > 0.0;
             let mut stacks = data.unwrap().roll_loot(table, &ctx, registry);
             if self.sheared {
-                stacks.retain(|stack| stack.item != ITEM_WOOL);
+                stacks.retain(|stack| crate::dye_palette::DyeColor::from_wool(stack.item).is_none());
+            } else if self.kind == MobKind::Sheep {
+                for stack in &mut stacks {
+                    if crate::dye_palette::DyeColor::from_wool(stack.item).is_some() { stack.item = self.wool_color().wool(); }
+                }
             }
             let def = self.def();
             let xp = if def.xp.1 > def.xp.0 {
@@ -762,6 +774,7 @@ impl Mob {
                 min
             };
             if count > 0 {
+                let item = if self.kind == MobKind::Sheep && item == ITEM_WOOL { self.wool_color().wool() } else { item };
                 stacks.push(ItemStack::new(registry, item, count));
             }
         }
@@ -789,6 +802,7 @@ impl Mob {
 /// Morte de mob num passo de IA (identidade + tipo + posição).
 #[derive(Clone, Copy, Debug)]
 pub struct MorteMob {
+    pub wool_color: crate::dye_palette::DyeColor,
     pub sheared: bool,
     pub juvenile: bool,
     pub id: u64,
@@ -1251,6 +1265,7 @@ pub fn update_mobs_weather_with_plate_probe(
             outcome.deaths.push(MorteMob {
                 juvenile: mob.is_juvenile(),
                 sheared: mob.is_sheared(),
+                wool_color: mob.wool_color(),
                 id: mob.id,
                 eco_id: mob.eco_id,
                 kind: mob.kind,
@@ -1314,7 +1329,7 @@ pub fn update_mobs_weather_with_plate_probe(
             if !world.is_resident(mob.pos.block_pos()){return true;}
             mob.tick_squid(world,dt);
             if mob.health<=0.{
-                outcome.deaths.push(MorteMob{juvenile:false,sheared:false,id:mob.id,eco_id:None,kind:mob.kind,pos:mob.pos});
+                outcome.deaths.push(MorteMob{juvenile:false,wool_color:mob.wool_color(),sheared:false,id:mob.id,eco_id:None,kind:mob.kind,pos:mob.pos});
                 return false;
             }
             return true;
@@ -1358,6 +1373,7 @@ pub fn update_mobs_weather_with_plate_probe(
                         outcome.deaths.push(MorteMob {
                 juvenile: mob.is_juvenile(),
                 sheared: mob.is_sheared(),
+                wool_color: mob.wool_color(),
                 id: mob.id,
                 eco_id: mob.eco_id,
                 kind: mob.kind,

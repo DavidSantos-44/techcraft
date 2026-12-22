@@ -1,7 +1,7 @@
 //! Wool harvest uses the player's real held tool and regrows only after
 //! an actual world edit requested by the existing sheep grazing decision.
 use crate::block::{BlockId, AIR, DIRT, GRASS, TALL_GRASS};
-use crate::item::{ItemRegistry, ItemStack, ITEM_SHEARS, ITEM_WOOL};
+use crate::item::{ItemRegistry, ItemStack, ITEM_SHEARS};
 use crate::math::{IVec3, Vec3};
 use crate::mobs::{Mob, MobKind, MobState};
 use crate::survival::{damage_held_tool, SurvivalState};
@@ -27,9 +27,26 @@ pub fn shear_held(
     let count = mob.take_wool()?;
     let tool_broke = damage_held_tool(player, registry);
     Some(Shearing {
-        wool: ItemStack::new(registry, ITEM_WOOL, count),
+        wool: ItemStack::new(registry, mob.wool_color().wool(), count),
         tool_broke,
     })
+}
+
+/// Apply dye to a live, wool-bearing sheep after the interaction ray selects it.
+/// A sheared or already matching sheep is a no-op; creative keeps the dye.
+pub fn dye_held(mob: &mut Mob, player: &mut SurvivalState) -> bool {
+    let Some(held) = player.inventory.held() else { return false };
+    let Some(color) = crate::dye_palette::DyeColor::from_dye(held.item) else { return false };
+    if mob.kind != MobKind::Sheep || mob.eco_id.is_some() || mob.is_sheared()
+        || !mob.health.is_finite() || mob.health <= 0.0 || mob.wool_color() == color
+        || held.count == 0
+    { return false; }
+    if !player.mode.is_creative() && !player.inventory.consume_from(player.inventory.selected, 1) {
+        return false;
+    }
+    mob.restore_wool_color(color);
+    mob.farm_kept = true;
+    true
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

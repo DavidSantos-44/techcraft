@@ -11,7 +11,7 @@ fn sheep(id: u64) -> FarmRecord {
         yaw: -1.,
         health: 4.,
         juvenile_ticks: 23999,
-        cooldown_ticks: 0, sheared: false, egg_seconds_left: None,
+        cooldown_ticks: 0, sheared: false, wool_color: jogo_voxel::dye_palette::DyeColor::White, egg_seconds_left: None,
     }
 }
 #[test]
@@ -129,4 +129,34 @@ fn far2_aceita_apenas_flag_ovelha_adulta_e_far1_nao_carreia_flag() {
     assert_eq!(encode(&[FarmRecord { kind:MobKind::Cow, ..shorn }]),Err(FarmCodecError::InvalidRecord));
     far2[..4].copy_from_slice(b"FAR1");
     assert_eq!(decode(&far2),Err(FarmCodecError::InvalidRecord));
+}
+
+#[test]
+fn cores_do_curral_ficam_no_registro_sem_mudar_tamanho_legado() {
+    use jogo_voxel::{dye_palette::DyeColor as C, save::{game_from_bytes,world_to_bytes},world::World};
+    let a=sheep(2);
+    let old=encode(&[a]).unwrap();
+    assert_eq!(&old[..4],b"FAR1");
+    assert_eq!(old[6],1);
+    assert_eq!(decode(&old).unwrap().0[0].wool_color,C::White);
+    let mut world=World::new(33);world.set_farm_records(&[a]).unwrap();
+    let old_bytes=world_to_bytes(&world);
+    assert_eq!(world_to_bytes(&game_from_bytes(&old_bytes).unwrap().world),old_bytes);
+    let mut colors=Vec::new();
+    for color in C::ALL{
+        colors.push(FarmRecord{id:10+color as u64,juvenile_ticks:0,sheared:color!=C::White,wool_color:color,..a});
+    }
+    let data=encode(&colors).unwrap();
+    assert_eq!(&data[..4],b"FAR3");
+    assert_eq!(data.len(),6+16*33);
+    assert_eq!(decode(&data),Ok((colors.clone(),data.len())));
+    world.set_farm_records(&colors).unwrap();
+    let new=world_to_bytes(&world);assert_eq!(u32::from_le_bytes(new[4..8].try_into().unwrap()),58);
+    let reopened=game_from_bytes(&new).unwrap();assert_eq!(reopened.versao,58);
+    assert_eq!(reopened.world.farm_records(),colors);
+    assert_eq!(world_to_bytes(&reopened.world),new);
+    assert_eq!(encode(&[FarmRecord{kind:MobKind::Cow,wool_color:C::Red,..a}]),Err(FarmCodecError::InvalidRecord));
+    let mut invalid=data.clone();invalid[6+33]=2|8;
+    assert_eq!(decode(&invalid),Err(FarmCodecError::InvalidRecord));
+    println!("SHEEP_COLOR_SAVE_OK colors=16 rows=16 row_bytes=33 legacy=1 reopened=1");
 }
