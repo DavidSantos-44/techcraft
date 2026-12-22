@@ -19239,7 +19239,7 @@ mod merchant_app_tests {
         a.player=Player::new(Vec3::new(8.5,160.0,11.5));
         a.player.yaw=0.0;a.player.pitch=0.0;
         let p=IVec3::new(8,160,8);
-        a.world.set_block_quiet(p-IVec3::new(0,1,0),crate::block::STONE);
+        a.world.set_block_quiet(p+IVec3::new(0,-1,0),crate::block::STONE);
         let mut m=Mob::new(MobKind::Villager,Vec3::new(8.5,160.,8.5),61);
         m.villager=Some(VillagerData::new(Some(Profession::Farmer),p,p,p,p));
         a.mobs.push(m);a
@@ -19327,6 +19327,41 @@ mod merchant_app_tests {
         assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM_EMERALD).map(|d|d.stack.count as u32).sum::<u32>(),1);
         assert_eq!(a.drops.iter().filter(|d|d.stack.item==ITEM_WHEAT).map(|d|d.stack.count as u32).sum::<u32>(),4);
         println!("MERCHANT_APP_OK radio=1 selected_no_trade=1 full_preserved=1 shift_paid=3 q_input=1 q_result=1 close_drop=1 saved_pending=1 reopens=1 uses=4 xp=8");
+    }
+
+    #[test]
+    fn merchant_manual_slots_and_cursor_preserve_inputs_when_switch_blocked(){
+        let mut a=app();
+        a.use_right(true);
+        assert!(a.trade_open.is_some());
+        let l=trade_layout(a.aspect());
+        let wheat=ItemStack::new(&a.items,ITEM_WHEAT,21);
+        let book=ItemStack::new(&a.items,ITEM_BOOK,1);
+        a.survival.inventory.slots[0]=Some(wheat);
+        a.survival.inventory.slots[1]=Some(book);
+        click(&mut a,l.inventory[0],false);click(&mut a,l.input[1],false);
+        click(&mut a,l.inventory[1],false);click(&mut a,l.input[0],false);
+        // Duas pilhas não são uma oferta de um custo.
+        assert!(a.trade_session.output(&a.mobs[0].villager.unwrap(),&a.items).is_none());
+        click(&mut a,l.input[0],false);click(&mut a,l.inventory[1],false);
+        assert_eq!(a.trade_session.output(&a.mobs[0].villager.unwrap(),&a.items).unwrap().item,ITEM_EMERALD);
+        // Pagamento manual invertido e resultado no cursor.
+        click(&mut a,l.output,true);
+        assert_eq!(a.cursor_stack.unwrap().item,ITEM_EMERALD);
+        assert_eq!(a.trade_session.inputs[1].unwrap().count,1);
+        assert_eq!(a.mobs[0].villager.unwrap().uses[0],1);
+        // Q não atua enquanto cursor ocupado.
+        a.mouse_ndc=point(l.input[1]);a.drop_key();assert_eq!(a.trade_session.inputs[1].unwrap().count,1);
+        click(&mut a,l.inventory[2],false);
+        a.survival.inventory.slots.fill(Some(ItemStack::new(&a.items,ITEM_STONE,64)));
+        let before=(a.trade_session.clone(),a.survival.inventory.clone());
+        click(&mut a,l.rows[1],false);
+        assert_eq!((a.trade_session.clone(),a.survival.inventory.clone()),before);
+        // E fecha e devolve o excedente exato, sem tocar a saída.
+        assert!(a.close_ui_key(KeyCode::KeyE));
+        assert_eq!(a.drops.len(),1);
+        assert_eq!(a.drops[0].stack,ItemStack{count:1,..wheat});
+        println!("MERCHANT_MANUAL_OK reversed=1 second_blocks=1 cursor_paid=1 cursor_q_blocked=1 switch_full=1 close=1");
     }
 
     #[test]
