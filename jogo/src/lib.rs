@@ -12,6 +12,8 @@ pub mod swim_audio;
 pub mod beacon;
 #[cfg(feature="experimental-beacon-parity")]
 pub mod beacon_session;
+#[cfg(feature="experimental-beacon-overlap")]
+pub mod beacon_overlap;
 pub mod biome;
 pub mod block;
 pub mod building;

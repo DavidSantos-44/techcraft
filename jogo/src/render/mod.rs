@@ -3646,6 +3646,10 @@ impl App {
     }
     #[cfg(feature="experimental-beacon-parity")]
     fn beacon_tick(&mut self,dt:f32){
+        self.beacon_tick_with(dt,|effects,kind,amp,ticks|effects.apply_java_duration(kind,amp,ticks as f32/20.));
+    }
+    #[cfg(feature="experimental-beacon-parity")]
+    fn beacon_tick_with(&mut self,dt:f32,mut apply:impl FnMut(&mut crate::alchemy::EffectSet,EffectKind,u8,u32)){
         if !crate::beacon::advance_pulse(&mut self.beacon_timer,dt)||self.beacons.is_empty()||self.survival.is_dead(){return;}
         let player=self.player.aabb();
         self.beacons.retain(|pos,state|{
@@ -3657,9 +3661,8 @@ impl App {
             let level=beacon_level(&self.world,*pos);
             if !crate::beacon::covers_player(level,*pos,player){return true;}
             if let Some(pulse)=selection.pulse(level){
-                let duration=pulse.ticks as f32/20.;
-                self.survival.effects.apply_java_duration(pulse.primary,pulse.amplifier,duration);
-                if pulse.regeneration{self.survival.effects.apply_java_duration(EffectKind::Regeneration,0,duration);}
+                apply(&mut self.survival.effects,pulse.primary,pulse.amplifier,pulse.ticks);
+                if pulse.regeneration{apply(&mut self.survival.effects,EffectKind::Regeneration,0,pulse.ticks);}
             }
             true
         });
@@ -20549,4 +20552,63 @@ fn beacon_parity_app_payment_pulse_and_save(){
     let state=crate::save::load_game(&save).unwrap();assert!(state.beacons.is_empty());
     std::fs::remove_dir_all(path).unwrap();
     println!("BEACON_PARITY_APP_OK payments=3 creative=1 rejections=4 primary=1 upgraded=1 high_y=1 cold_preserved=1 reopens=2 removal=1");
+}
+
+
+#[cfg(all(test,feature="experimental-beacon-overlap"))]
+#[test]
+fn beacon_overlap_app_real_pulse_potion_restoration(){
+    use crate::{beacon::{BeaconSelection,BeaconSecondary},beacon_overlap::{BeaconOverlapAudit,Layer},
+        alchemy::{PotionKind,PotionSpec,PotionVariant},block::{BEACON,IRON_BLOCK},item::ITEM_IRON_INGOT};
+    fn arena()->App{
+        let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(83);
+        app.screen=ShellScreen::Playing;app.survival.mode=GameMode::Survival;app.eco=None;
+        let pos=IVec3::new(8,190,8);
+        for depth in 1..=4{for x in -depth..=depth{for z in -depth..=depth{
+            app.world.set_block_quiet(pos+IVec3::new(x,-depth,z),IRON_BLOCK);
+        }}}
+        app.world.set_block_quiet(pos,BEACON);app.player=Player::new(Vec3::new(8.5,250.,8.5));
+        app.survival.inventory.selected=0;app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_IRON_INGOT,1));
+        assert!(app.commit_beacon_selection(pos,BeaconSelection{primary:EffectKind::Speed,secondary:BeaconSecondary::Upgrade}));
+        assert!(app.held_stack().is_none());app.beacon_timer=0.;app
+    }
+    let (kind,amp,seconds)=PotionSpec{kind:PotionKind::Effect(EffectKind::Speed),variant:PotionVariant::Base,splash:false}.effect().unwrap();
+    let potion_ticks=(seconds*20.).round() as u32;assert!(potion_ticks>340);assert_eq!(amp,0);
+    for potion_first in [true,false]{
+        // RED negative control on unmodified, real EffectSet application.
+        let mut old=arena();
+        if potion_first{old.survival.effects.apply_java_duration(kind,amp,seconds);}
+        old.beacon_tick(0.05);
+        if !potion_first{old.survival.effects.apply_java_duration(kind,amp,seconds);}
+        assert_eq!(old.survival.effects.amplifier(kind),Some(1));
+        old.player.pos.x=1000.;
+        for _ in 0..341{old.beacon_tick(0.05);old.survival.effects.tick(0.05);}
+        assert_eq!(old.survival.effects.amplifier(kind),None);
+
+        // GREEN proof adapter receives the same real App farol pulse
+        // and project PotionSpec. No new save schema or ordinary activation.
+        let mut app=arena();let mut overlay=BeaconOverlapAudit::default();
+        if potion_first{app.survival.effects.apply_java_duration(kind,amp,seconds);}
+        app.beacon_tick_with(0.05,|effects,k,a,t|{assert!(overlay.offer(effects,k,a,t));});
+        if !potion_first{assert!(overlay.offer(&mut app.survival.effects,kind,amp,potion_ticks));}
+        assert_eq!(overlay.visible(kind),Some(Layer{amplifier:1,ticks:340}));
+        assert_eq!(overlay.hidden_count(kind),1);assert_eq!(app.survival.effects.amplifier(kind),Some(1));
+        assert!((app.survival.effects.speed_multiplier()-1.4).abs()<1e-6);
+        app.player.pos.x=1000.;
+        for _ in 0..339{
+            app.beacon_tick_with(0.05,|_,_,_,_|panic!("out of range pulse"));
+            overlay.tick(&mut app.survival.effects);
+        }
+        assert_eq!(overlay.visible(kind),Some(Layer{amplifier:1,ticks:1}));
+        assert_eq!(app.survival.effects.amplifier(kind),Some(1));
+        overlay.tick(&mut app.survival.effects);
+        assert_eq!(overlay.visible(kind),Some(Layer{amplifier:0,ticks:potion_ticks-340}));
+        assert_eq!(app.survival.effects.amplifier(kind),Some(0));
+        assert!((app.survival.effects.speed_multiplier()-1.2).abs()<1e-6);
+        assert_eq!(overlay.hidden_count(kind),0);
+        // Explicit clear contract: a later tick must not resurrect.
+        overlay.clear(&mut app.survival.effects);overlay.tick(&mut app.survival.effects);
+        assert!(app.survival.effects.is_empty());
+    }
+    println!("BEACON_OVERLAP_APP_OK red=2 orders=2 real_pulses=2 restore_ticks=340 residual={} no_parallel=1 clear=2 fixture_only=1",potion_ticks-340);
 }

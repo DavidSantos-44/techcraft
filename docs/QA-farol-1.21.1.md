@@ -78,3 +78,11 @@ Ainda conferir na instalação Java a seleção de secundário antes do primári
 a troca de primário depois de escolher o nível II e os gestos completos da
 interface. Os testes atuais comprovam conservação de itens e consistência
 interna, não equivalência visual nem todas as bordas da interface.
+
+## Sobreposição de efeitos (experimento separado)
+
+A API documentada de Yarn 1.21.1, [StatusEffectInstance.hiddenEffect](https://maven.fabricmc.net/docs/yarn-1.21.1%2Bbuild.3/net/minecraft/entity/effect/StatusEffectInstance.html#hiddenEffect), descreve que um efeito mais fraco encoberto continua perdendo duração e retorna quando o efeito mais forte, de menor duração, termina. O EffectSet atual descarta esse efeito. A fatia QA demonstra o problema com farol de nível 4, Velocidade II e a duração de uma poção Velocidade I do cadastro TechCraft, nas duas ordens de aplicação.
+
+experimental-beacon-overlap implementa a fronteira de duração/força em ticks inteiros, finitos, para as seis famílias de efeito do farol. A prova exercita 2.058 ordens/combinações discretas contra oráculo independente e a rotina real de pulsos de Regeneração. O adaptador App usa a mesma seleção, pagamento, verificação de distância e emissão de pulsos de farol que o candidato anterior. Duração e amplificador da poção são os do cadastro do projeto; não constituem medição do cliente Java. Após sair do alcance, a camada inferior reaparece com o tempo já transcorrido; não há cura de ambas as camadas em paralelo.
+
+É um adaptador explicitamente usado só pelo teste App: não altera a aplicação normal de poções, o relógio de Survival, os mobs, o save v83 ou o jogo padrão. A integração futura deve centralizar todos os produtores e clear/remove, e persistir a fila oculta por entidade de forma limitada, com coordenação de formato. Não serializar uma prova parcialmente restaurável: enquanto esse estado não estiver integrado ao codec, não há cena jogável nem alegação de fidelidade total. Efeitos infinitos, visibilidade/ambient/partículas e validação de fase em instalação Java original continuam de fora.
