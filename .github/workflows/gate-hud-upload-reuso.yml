@@ -1,0 +1,38 @@
+name: "TechCraft: evitar upload idêntico do HUD"
+on:
+  push:
+    branches: ['dot/qa-hud-upload-reuso']
+permissions:
+  contents: read
+jobs:
+  hud:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      TECHCRAFT_UPDATE_URL: 'off'
+      TEXTURAS_MINECRAFT: 'off'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Medir bytes de upload e proxy de cópia da CPU
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --release --lib hud_upload_reuso_compara_todos_os_bytes_e_mede_copia -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          foreach ($case in @('stable','mixed','debug','all_slots')) {
+            if ($status -ne 0 -or -not ($out -cmatch "^HUD_UPLOAD_CACHE_OK case=$case frames=120 uploads_old=120 ")) { throw "Faltou $case" }
+          }
+      - name: Regressões do App
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --lib

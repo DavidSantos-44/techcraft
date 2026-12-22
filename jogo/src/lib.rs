@@ -48,6 +48,7 @@ pub mod furnace;
 pub mod generation;
 pub mod geography;
 pub mod hud;
+pub mod hud_upload;
 pub mod icones;
 pub mod item;
 pub mod item_frame;

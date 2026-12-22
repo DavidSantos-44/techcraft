@@ -709,6 +709,7 @@ struct Gfx {
     /// Cache do shadow map (ver perf::ShadowCache).
     shadow_cache: ShadowCache,
     hud_buffer: wgpu::Buffer,
+    hud_upload_cache: crate::hud_upload::HudUploadCache,
     hud_backdrop: Option<(wgpu::Buffer, (u32, usize), u32)>,
     /// Cubos dos itens dropados, refeitos por frame (poucos, baratos).
     entity_buffer: wgpu::Buffer,
@@ -1549,6 +1550,7 @@ impl Gfx {
             chunk_version: 0,
             shadow_cache: ShadowCache::default(),
             hud_buffer,
+            hud_upload_cache: Default::default(),
             hud_backdrop: None,
             entity_buffer,
             frames_presented: 0,
@@ -1877,10 +1879,9 @@ impl Gfx {
         };
         let hud_count = hud.len().min(HUD_CAPACITY);
         stats.hud_vertices = hud_count + backdrop.map_or(0, |(_, _, n)| *n as usize);
-        if hud_count > 0 {
-            self.queue.write_buffer(
-                &self.hud_buffer, 0, bytemuck::cast_slice(&hud[..hud_count]),
-            );
+        let hud_bytes = bytemuck::cast_slice(&hud[..hud_count]);
+        if self.hud_upload_cache.should_upload(hud_bytes) {
+            self.queue.write_buffer(&self.hud_buffer, 0, hud_bytes);
         }
         let entity_count = entities.len().min(ENTITY_CAPACITY);
         stats.entity_vertices = entity_count;
