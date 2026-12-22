@@ -448,6 +448,8 @@ pub const OAK_WALL_SIGN_FIRST:BlockId=BlockId(594);
 pub const OAK_SIGN_LAST:BlockId=BlockId(597);
 pub const DANDELION:BlockId=crate::dye_palette::DANDELION_BLOCK;
 pub const HONEYCOMB_BLOCK:BlockId=BlockId(630);
+pub const FLOWER_POT:BlockId=BlockId(crate::flower_pot::FIRST);
+pub const CLAY:BlockId=BlockId(796);
 pub fn beehive_front_tile(id:BlockId,axis:usize,sign:i32)->Option<u16>{
     let h=crate::bee::HivePose::from_id(id)?;
     let (x,z)=facing_offset(h.facing);
@@ -1231,6 +1233,7 @@ pub fn piston_block(state: u8, facing: u8) -> BlockId {
 /// a caixa unitária. É aqui que porta fina, laje, escada, cama e fio
 /// de redstone ganham corpo sem complicar o chunk (só o ID muda).
 pub fn shape_boxes(id: BlockId) -> Vec<([f32; 3], [f32; 3])> {
+    if let Some(pot)=crate::flower_pot::Pot::from_id(id){return vec![pot.bounds_qa()];}
     // A placa usa a mesma caixa fina da seleção. Sua definição não
     // é sólida, então collision_shape_boxes continua sem colisão.
     if let Some(pose)=crate::sign::SignPose::from_id(id) {
@@ -1701,6 +1704,7 @@ const fn is_full_cube_reference(id: BlockId) -> bool {
         | 570..=577 // cabeça no piso ou na parede
         | 578..=597 // placas finas não colidíveis
         | 613       // dente-de-leão, planta cruzada
+        | 756..=764 // vasos de flor secos
         | 330..=361 // repetidor
         | 362..=489 // comparador
         | 214..=227 // grama alta, flor, culturas
@@ -2999,7 +3003,11 @@ impl BlockRegistry {
             r.defs.push(convert(d));
         }}}
         r.defs.push(convert(custom("bloco de favo de mel",[0.90,0.58,0.13],tex::TILE_HONEYCOMB_BLOCK,true).hardness(0.6).drop(it::ITEM_HONEYCOMB_BLOCK,1,1)));
-        debug_assert_eq!(r.defs.len(),HONEYCOMB_BLOCK.0 as usize+1);
+        for _ in 631..756 {r.defs.push(convert(custom("reserva isolada",[0.,0.,0.],tex::TILE_STONE,false)));}
+        for _ in 756..=764{r.defs.push(convert(custom("vaso de flor",[0.70,0.40,0.25],tex::TILE_FLOWER_POT,true).hardness(0.).drop(it::ITEM_FLOWER_POT,1,1)));}
+        for _ in 765..796{r.defs.push(convert(custom("reserva isolada",[0.,0.,0.],tex::TILE_STONE,false)));}
+        r.defs.push(convert(base("argila",[0.62,0.66,0.70],tex::TILE_CLAY).hardness(0.6).tool(ToolKind::Shovel,0).drop(it::ITEM_CLAY_BALL,4,4)));
+        debug_assert_eq!(r.defs.len(),CLAY.0 as usize+1);
         r
     }
 

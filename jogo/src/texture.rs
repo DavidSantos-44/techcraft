@@ -469,7 +469,12 @@ pub const TILE_HONEYCOMB:u16=TILE_BEEHIVE_FULL+1;
 pub const TILE_HONEY_BOTTLE:u16=TILE_HONEYCOMB+1;
 pub const TILE_HONEYCOMB_BLOCK:u16=TILE_HONEY_BOTTLE+1;
 pub const TILE_BEE_SHEET:u16=TILE_HONEYCOMB_BLOCK+1;
-pub const ATLAS_LAYERS:u32=TILE_BEE_SHEET as u32+4;
+pub const TILE_FLOWER_POT:u16=TILE_BEE_SHEET+4;
+pub const TILE_FLOWER_POT_ITEM:u16=TILE_FLOWER_POT+1;
+pub const TILE_CLAY:u16=TILE_FLOWER_POT_ITEM+1;
+pub const TILE_CLAY_BALL:u16=TILE_CLAY+1;
+pub const TILE_BRICK_ITEM:u16=TILE_CLAY_BALL+1;
+pub const ATLAS_LAYERS:u32=TILE_BRICK_ITEM as u32+1;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -2016,6 +2021,17 @@ fn pixel_legado16(tile: u16, x: i32, y: i32) -> [u8; 4] {
             if x*x+y*y>35 || (y < -4 && x.abs()>2){[0;4]}
             else{shade(if tile==TILE_INK_SAC{[0.12,0.15,0.23]}else{[0.18,0.8,0.73]},0.83+rand(tile,x+8,y+8,171)*0.27)}
         }
+        TILE_FLOWER_POT=>shade([0.69,0.36,0.22],0.83+0.17*rand(tile,x,y,192)),
+        TILE_CLAY=>shade([0.64,0.67,0.71],0.86+0.14*rand(tile,x,y,193)),
+        TILE_FLOWER_POT_ITEM=>{
+            if (3..13).contains(&x)&&(5..7).contains(&y)||(4..12).contains(&x)&&(7..14).contains(&y){shade([0.69,0.36,0.22],0.82+0.18*rand(tile,x,y,194))}else{[0,0,0,0]}
+        },
+        TILE_CLAY_BALL=>{
+            let d=(x-8)*(x-8)+(y-8)*(y-8);if d<26{shade([0.64,0.67,0.71],0.90+0.10*rand(tile,x,y,195))}else{[0,0,0,0]}
+        },
+        TILE_BRICK_ITEM=>{
+            if (3..13).contains(&x)&&(6..12).contains(&y){shade([0.69,0.36,0.22],0.85+0.15*rand(tile,x,y,196))}else{[0,0,0,0]}
+        },
         TILE_OAK_SIGN=>{
             if (1..=14).contains(&x)&&(2..=9).contains(&y)||(7..=8).contains(&x)&&(10..=15).contains(&y){
                 shade([0.70,0.52,0.30],0.86+rand(tile,x,y,175)*0.19)
@@ -4490,6 +4506,9 @@ pub fn generate_atlas() -> Vec<u8> {
     for sheet in [crate::mob_model::EntitySheet::Bee,crate::mob_model::EntitySheet::BeeNectar,crate::mob_model::EntitySheet::BeeAngry,crate::mob_model::EntitySheet::BeeAngryNectar]{
         out.extend_from_slice(&crate::mob_model::procedural_sheet(sheet));
     }
+    for tile in TILE_FLOWER_POT..=TILE_BRICK_ITEM{for y in 0..TILE_SIZE as i32{for x in 0..TILE_SIZE as i32{
+        out.extend_from_slice(&pixel_legado16(tile,x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32));
+    }}}
     debug_assert_eq!(out.len(), (ATLAS_LAYERS * TILE_SIZE * TILE_SIZE * 4) as usize);
     out
 }

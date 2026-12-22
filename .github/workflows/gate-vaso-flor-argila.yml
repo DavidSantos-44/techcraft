@@ -1,0 +1,52 @@
+name: "TechCraft: argila, tijolo e vaso de flor QA"
+on:
+  push:
+    branches: ['dot/vaso-flor-argila-qa']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  flower_pot:
+    runs-on: windows-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Provar receita, eixos, colisão, suporte livre, registro e regressões
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --lib --test final --test survival --test pacote_texturas --test modelos_bloco --test arvores_vanilla --test dot_pistao_cadeia --test dot_redstone_solidos --test digital --test dot_caixa_shulker --test dot_shulker_perfil -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          foreach($marker in @('FLOWER_POT_CORE_QA_OK clay_drop4=1 silk=1 clay_craft=1 brick_smelt=1 recipe=1 wrong_brick=0 plants=8 recover=8 wet=0 ordinary=0 version=75 reopened=1 downgrade_refused=1','FLOWER_POT_APP_QA_OK placed=1 planted=2 removed=1 reopened=1 pot_drop=1 plant_drop=1','FLOWER_POT_LOCAL_MODEL_QA_OK states=9 empty_quads=6 filled_quads=8 clay=1 atlas_append=1','FLOWER_POT_ART_QA_OK icons=3')){
+            if ($status -ne 0 -or -not ($out | Where-Object { $_.Contains($marker) })){throw "Faltou $marker"}
+          }
+      - name: Preparador sem sobrescrita
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $qa = Join-Path $env:RUNNER_TEMP "tc-flower-pot-$env:GITHUB_RUN_ID"
+          $out = @(cargo +stable run --locked --example dot_qa_vaso_flor -- $qa)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'FLOWER_POT_PREPARE_QA_OK pots=9 clay=4 furnace=1 version=75 reopened=1'){throw 'Falha ao criar arena'}
+          $save = @(Get-ChildItem $qa -File -Recurse | Where-Object {$_.Extension -eq '.dvxl'})
+          if($save.Count -ne 1){throw 'Save não identificado'}
+          $hash = (Get-FileHash $save[0].FullName -Algorithm SHA256).Hash
+          $refusal = Start-Process -FilePath (Resolve-Path target/debug/examples/dot_qa_vaso_flor.exe) -ArgumentList @('"' + $qa + '"') -Wait -PassThru -NoNewWindow
+          if($refusal.ExitCode -eq 0 -or (Get-FileHash $save[0].FullName -Algorithm SHA256).Hash -cne $hash){throw 'Sobrescrita indevida'}
+          Write-Output 'FLOWER_POT_PREPARE_REFUSAL_OK unchanged=1'
+      - name: Compilar jogo e preparadores
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --all-targets

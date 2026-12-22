@@ -2355,3 +2355,18 @@ fn abelhas_importam_folhas_e_mel_local(){
     std::fs::remove_dir_all(dir).unwrap();
     println!("BEES_QA_LOCAL_ART_OK sheets=4 icons=2 honey_front=1");
 }
+
+#[test]
+fn vaso_qa_arte_local_ingredientes(){
+    let dir=temp_dir("vaso-flor-local");let jar=dir.join("pot.jar");
+    std::fs::write(&jar,encode_zip(&[
+        ("assets/minecraft/textures/item/flower_pot.png",0,solid_png(16,16,[140,80,40,255])),
+        ("assets/minecraft/textures/item/clay_ball.png",0,solid_png(16,16,[160,170,180,255])),
+        ("assets/minecraft/textures/item/brick.png",0,solid_png(16,16,[190,95,50,255])),
+    ])).unwrap();
+    let pack=load_from_path(&jar).unwrap();
+    assert_eq!(pack.item_icon("vaso de flor").unwrap().pixel(0,0),[140,80,40,255]);
+    assert_eq!(pack.item_icon("bola de argila").unwrap().pixel(0,0),[160,170,180,255]);
+    assert_eq!(pack.item_icon("tijolo").unwrap().pixel(0,0),[190,95,50,255]);
+    std::fs::remove_dir_all(dir).unwrap();println!("FLOWER_POT_ART_QA_OK icons=3");
+}

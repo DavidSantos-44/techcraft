@@ -3879,6 +3879,13 @@ impl App {
         }
         let above = IVec3::new(below.x, below.y + 1, below.z);
         let id = self.world.get_block(above);
+        if let Some(pot)=crate::flower_pot::Pot::from_id(id){
+            if crate::flower_pot::qa_scope(&self.world)&&self.world.is_resident(below)&&!crate::flower_pot::Pot::support(&self.world,above){
+                self.world.set_block(above,crate::block::AIR);self.queue_affected(above);self.redstone.notify(above);self.fluids.notify(above);
+                if self.survival.mode==GameMode::Survival{for stack in pot.drops(&self.items){self.drops.push(DroppedItem::from_block(stack,above));}}
+            }
+            return;
+        }
         let mushroom = crate::block::is_small_mushroom(id);
         if !mushroom && !needs_support(id) && !needs_floor_support(id)
             && crate::block::cake_bites(id).is_none()
@@ -4943,12 +4950,39 @@ impl App {
         // Entidades acima e recipientes abaixo conservam a mira
         // anterior. Só refina o raio de seleção se ele terminou na
         // célula do alçapão; o caso normal não faz um segundo DDA.
-        let hit = if hit.is_some_and(|h| crate::block::is_trapdoor(h.id))
+        let hit = if hit.is_some_and(|h| crate::block::is_trapdoor(h.id)||crate::flower_pot::Pot::from_id(h.id).is_some())
             && !matches!(self.held_stack().map(|s| s.item),
                 Some(ITEM_BUCKET | ITEM_WATER_BUCKET | ITEM_LAVA_BUCKET | crate::item::ITEM_COD_BUCKET
                     | ITEM_GLASS_BOTTLE | crate::item::ITEM_WATER_BOTTLE)) {
             raycast_selection(&self.world, eye, dir, 6.0)
         } else { hit };
+        // Flower pot state has no separate inventory. Transactional use
+        // before generic block placement, scoped to the disposable arena.
+        if let Some(h)=hit.filter(|h|crate::flower_pot::Pot::from_id(h.id).is_some()){
+            if initial_click&&!sneaking{
+                let slot=self.survival.inventory.selected;let mut stack=self.survival.inventory.slots[slot];
+                if crate::flower_pot::interact_qa(&mut self.world,h.block,&mut stack,self.survival.mode.is_creative(),&self.items){
+                    self.survival.inventory.slots[slot]=stack;self.queue_affected(h.block);self.redstone.notify(h.block);self.fluids.notify(h.block);
+                    self.viewmodel.trigger_swing();
+                }
+            }
+            return;
+        }
+        if self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_FLOWER_POT){
+            if initial_click{
+                if let Some(h)=hit.filter(|h|h.normal==IVec3::new(0,1,0)&&h.distance<=if self.survival.mode.is_creative(){5.}else{4.5}){
+                    let at=h.place_pos();
+                    let (lo,hi)=crate::flower_pot::Pot::EMPTY.bounds_qa();let q=Vec3::new(at.x as f32,at.y as f32,at.z as f32);
+                    let bounds=crate::math::Aabb{min:q+Vec3::new(lo[0],lo[1],lo[2]),max:q+Vec3::new(hi[0],hi[1],hi[2])};
+                    if !bounds.intersects(self.player.aabb())&&crate::flower_pot::place_qa(&mut self.world,at){
+                        if self.survival.mode==GameMode::Survival{self.survival.inventory.consume_from(self.survival.inventory.selected,1);}
+                        self.queue_affected(at);self.redstone.notify(at);self.fluids.notify(at);
+                        self.play_at_block(Sound::BlockPlace(material_for_block(crate::block::FLOWER_POT)),at);self.viewmodel.trigger_swing();
+                    }
+                }
+            }
+            return;
+        }
         if let Some(hit) = hit {
             if initial_click && !sneaking && crate::campfire::is_campfire(hit.id)
                 && self.use_campfire(hit.block) { return; }
@@ -19743,4 +19777,29 @@ fn placa_estilo_qa_app_consumo_luz_faces_cera(){
     app.world.set_block_quiet(pose.support(at),STONE);assert!(app.world.place_sign(at,pose));
     assert!(!app.world.sign_texts()[&at].decorated());
     println!("SIGN_STYLE_APP_OK consumed=5 repeated=0 creative=1 faces=2 light_unchanged=1 outline=9 cache=1 wax_blocks=2 reopen=1 reset=1");
+}
+
+#[cfg(test)]
+#[test]
+fn vaso_qa_app_coloca_insere_remove_quebra(){
+    use crate::{flower_pot::{QA_SEED,mark_arena,Pot},item::{ITEM_FLOWER_POT,ITEM_FLOWER}};
+    let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(QA_SEED);mark_arena(&mut app.world);
+    let support=IVec3::new(8,160,8);let at=support+IVec3::new(0,1,0);app.world.set_block_quiet(support,STONE);
+    app.world.set_block_quiet(IVec3::new(8,160,11),STONE);
+    app.survival.mode=GameMode::Survival;app.screen=ShellScreen::Playing;app.grabbed=true;
+    let aim=|a:&mut App,point:Vec3|{a.player=Player::new(Vec3::new(8.5,161.,11.5));let d=point-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2((d.x*d.x+d.z*d.z).sqrt());a.grabbed=true;};
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_FLOWER_POT,1));
+    aim(&mut app,Vec3::new(8.5,161.,8.5));app.use_right(true);
+    assert_eq!(app.world.get_block(at),Pot::EMPTY.id());assert!(app.survival.inventory.held().is_none());
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_FLOWER,1));
+    aim(&mut app,Vec3::new(8.5,161.18,8.5));app.use_right(true);
+    assert!(app.survival.inventory.held().is_none());assert_eq!(Pot::from_id(app.world.get_block(at)).unwrap().plant(),Some(ITEM_FLOWER));
+    app.use_right(true);assert_eq!(app.survival.inventory.held().unwrap().item,ITEM_FLOWER);assert_eq!(app.world.get_block(at),Pot::EMPTY.id());
+    app.use_right(true);assert!(app.survival.inventory.held().is_none());
+    let bytes=save::world_to_bytes(&app.world);app.world=save::game_from_bytes(&bytes).unwrap().world;
+    assert_eq!(Pot::from_id(app.world.get_block(at)).unwrap().plant(),Some(ITEM_FLOWER));
+    app.mouse_left=true;for _ in 0..4{if app.world.get_block(at).is_air(){break;}app.break_tick(0.05);}app.mouse_left=false;
+    assert!(app.world.get_block(at).is_air());assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_FLOWER_POT).map(|d|d.stack.count as u32).sum::<u32>(),1);
+    assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_FLOWER).map(|d|d.stack.count as u32).sum::<u32>(),1);
+    println!("FLOWER_POT_APP_QA_OK placed=1 planted=2 removed=1 reopened=1 pot_drop=1 plant_drop=1");
 }

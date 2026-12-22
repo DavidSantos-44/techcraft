@@ -1143,6 +1143,7 @@ pub fn block_drops_with(
         let (item,count)=if silk{(crate::item::ITEM_CAMPFIRE,1)}else{(crate::item::ITEM_CHARCOAL,2)};
         return vec![ItemStack::new(registry,item,count)];
     }
+    if let Some(pot)=crate::flower_pot::Pot::from_id(block){return pot.drops(registry);}
     // Fallback próprio completo (comportamento anterior à v-dados).
     let mut out = Vec::new();
     if let Some((crate::block::BEETROOT_0,stage))=crate::block::crop_stage(block) {

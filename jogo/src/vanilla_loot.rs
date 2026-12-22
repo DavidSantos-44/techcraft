@@ -48,6 +48,8 @@ use crate::vanilla_data::{parse_json, IdResolver, Json};
 /// ar/fluidos/portal/moldura (inquebráveis), tech/cinética/digital
 /// (drop próprio preservado), funil (cinética), caule de melancia.
 pub fn block_vanilla_id(block: BlockId) -> Option<&'static str> {
+    if let Some(pot)=crate::flower_pot::Pot::from_id(block){return Some(pot.model());}
+    if block==crate::block::CLAY{return Some("clay");}
     if let Some(p)=crate::sign::SignPose::from_id(block){
         return Some(if matches!(p,crate::sign::SignPose::Wall(_)){"oak_wall_sign"}else{"oak_sign"});
     }
