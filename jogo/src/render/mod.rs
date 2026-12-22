@@ -20280,3 +20280,80 @@ mod villager_restock_app_tests{
         println!("RESTOCK_APP_OK save=2 reopen=2 cap=2 timer=1 sleep=1 next_day=1");
     }
 }
+
+#[cfg(test)]
+mod villager_claims_app_tests{
+    use super::*;
+    use crate::{village::{Profession,VillagerData},village_restock::DayStamp,village_claims::{reconcile,bed_head,Probe}};
+    #[test]
+    fn villager_claims_app_reopen_trade_bed_and_work_no_duplicates(){
+        use std::{fs,time::{SystemTime,UNIX_EPOCH}};
+        let stamp=SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        struct Scratch(std::path::PathBuf);
+        impl Drop for Scratch{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
+        let root=Scratch(std::env::temp_dir().join(format!("tc-villager-claims-{}-{stamp}",std::process::id())));
+        fs::create_dir(&root.0).unwrap();let path=root.0.join(crate::shell::WORLD_SAVE_FILE);
+        let mut a=App::build(AudioEngine::silent_for_test);a.world=World::new(7401);a.base_seed=7401;
+        a.screen=ShellScreen::Playing;a.eco=None;
+        a.current_world=Some(WorldEntry{name:"QA reivindicações".into(),slug:"qa-reivindicacoes".into(),dir:root.0.clone(),
+            save_path:path.clone(),seed:Some(7401),mode:None,size_bytes:0,modified_unix:None});
+        let work=IVec3::new(8,160,7);let bed=IVec3::new(8,160,10);let other_work=IVec3::new(12,160,7);let other_bed=IVec3::new(12,160,10);
+        for x in 5..=14{for z in 5..=14{for y in 159..=163{
+            a.world.set_block_quiet(IVec3::new(x,y,z),if y==159{STONE}else{crate::block::AIR});
+        }}}
+        a.world.set_block_quiet(work,crate::block::COMPOSTER);
+        assert!(crate::building::place_bed(&mut a.world,bed,0));
+        let Probe::Valid(head)=bed_head(&a.world,bed)else{panic!("bed");};
+        a.day.day_index=5;a.day.time_of_day=0.25;a.world.restock_clock=DayStamp::new(5,0.25);
+        a.player=Player::new(Vec3::new(8.5,160.,11.5));a.player.yaw=0.;a.player.pitch=0.;a.spawn=a.player.pos;
+        a.survival=SurvivalState::new();a.survival.mode=GameMode::Survival;
+        for (id,x,b) in [(91,8.5,bed),(92,10.5,head)]{
+            let mut m=Mob::new(MobKind::Villager,Vec3::new(x,160.,8.5),id);m.id=id;
+            m.villager=Some(VillagerData::new(Some(Profession::Farmer),b,b,work,b));a.mobs.push(m);
+        }
+        let point=|r:crate::hud::Rect|((r.0+r.2)*0.5,(r.1+r.3)*0.5);
+        let l=trade_layout(a.aspect());
+        a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,crate::item::ITEM_WHEAT,40));
+        a.use_right(true);assert_eq!(a.trade_open,Some(91));
+        a.mouse_ndc=point(l.rows[0]);a.ui_click(false);
+        a.keys.insert(KeyCode::ShiftLeft);a.mouse_ndc=point(l.output);a.ui_click(false);a.keys.clear();
+        assert!(a.close_ui_key(KeyCode::Escape));
+        a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,crate::item::ITEM_WHEAT,20));
+        a.open_trade(92);a.mouse_ndc=point(l.rows[0]);a.ui_click(false);
+        a.keys.insert(KeyCode::ShiftLeft);a.mouse_ndc=point(l.output);a.ui_click(false);a.keys.clear();
+        assert!(a.close_ui_key(KeyCode::Escape));
+        assert_eq!(a.survival.inventory.count_item(crate::item::ITEM_EMERALD),3);
+        assert_eq!(a.survival.inventory.count_item(crate::item::ITEM_WHEAT),0);
+        for m in &mut a.mobs{m.villager.as_mut().unwrap().restock_timer=0.;}
+        // Um save legado pode guardar as duas memórias iguais; nenhuma
+        // nova versão nem livro transitório de reservas é necessário.
+        assert!(a.save_game());a.load_save_from(&path).unwrap();a.eco=None;
+        let data=|mobs:&[Mob],id|mobs.iter().find(|m|m.id==id).unwrap().villager.unwrap();
+        assert_eq!(data(&a.mobs,91).xp,4);assert_eq!(data(&a.mobs,92).xp,2);
+        assert_eq!(save::load_game(&path).unwrap().versao,62);
+        crate::mobs::update_mobs(&mut a.mobs,&a.world,a.player.pos,false,1.,0.05);
+        assert_eq!(data(&a.mobs,91).uses[0],0);assert_eq!(data(&a.mobs,92).uses[0],1);
+        assert_eq!(data(&a.mobs,91).daily_restock.unwrap().count,1);
+        assert!(data(&a.mobs,92).daily_restock.is_none());
+        a.world.set_block_quiet(other_work,crate::block::COMPOSTER);
+        assert!(crate::building::place_bed(&mut a.world,other_bed,0));
+        for m in &mut a.mobs{m.villager.as_mut().unwrap().claim_timer=0.;}
+        let c=reconcile(&a.world,&mut a.mobs,a.player.pos,true,0.);
+        assert_eq!(c.work_owner(work),Some(91));assert_eq!(c.work_owner(other_work),Some(92));
+        let beds=[c.bed_for(&a.world,91,&data(&a.mobs,91)).unwrap(),c.bed_for(&a.world,92,&data(&a.mobs,92)).unwrap()];
+        assert_ne!(beds[0],beds[1]);
+        for (id,b) in [(91,beds[0]),(92,beds[1])]{let m=a.mobs.iter_mut().find(|m|m.id==id).unwrap();
+            m.pos=Vec3::new(b.x as f32+0.5,b.y as f32,b.z as f32+0.5);m.vel=Vec3::ZERO;}
+        crate::mobs::update_mobs(&mut a.mobs,&a.world,a.player.pos,false,-0.8,0.);
+        assert!(a.mobs.iter().all(|m|m.state==crate::mobs::MobState::Sleep));
+        assert!(a.save_game());a.load_save_from(&path).unwrap();a.eco=None;
+        let c=reconcile(&a.world,&mut a.mobs,a.player.pos,true,0.);
+        assert_eq!(c.work_owner(work),Some(91));assert_eq!(c.work_owner(other_work),Some(92));
+        assert_eq!(c.bed_for(&a.world,91,&data(&a.mobs,91)),Some(beds[0]));
+        assert_eq!(c.bed_for(&a.world,92,&data(&a.mobs,92)),Some(beds[1]));
+        assert_eq!(a.survival.inventory.count_item(crate::item::ITEM_EMERALD),3);
+        assert_eq!(a.survival.inventory.count_item(crate::item::ITEM_WHEAT),0);
+        assert_eq!(data(&a.mobs,91).xp,4);assert_eq!(data(&a.mobs,92).xp,2);
+        println!("VILLAGER_CLAIMS_APP_OK trade=3 winner=91 loser_stock=1 stations=2 beds=2 sleepers=2 reopened=2 v62=1 emerald=3");
+    }
+}

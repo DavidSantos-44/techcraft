@@ -320,6 +320,7 @@ fn rotina_dia_noite_fuga_e_golem() {
     let reg = ItemRegistry::new();
     let mut world = flat_world();
     world.set_block(IVec3::new(9, 41, 7), COMPOSTER);
+    assert!(jogo_voxel::building::place_bed(&mut world,IVec3::new(7,41,7),0));
     let player = Vec3::new(30.5, 41.0, 30.5);
 
     // Noite: aldeão longe da cama volta para casa; perto, dorme.
