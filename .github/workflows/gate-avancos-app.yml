@@ -1,7 +1,7 @@
 name: "TechCraft: avanços por portal, XP e save isolado"
 on:
   push:
-    branches: [dot/qa-avancos-app]
+    branches: [dot/qa-avancos-app, dot/qa-avancos-inventario-slots]
 permissions:
   contents: read
 jobs:
@@ -23,7 +23,11 @@ jobs:
       - name: Recolher pilhas reais, descobrir receita e salvar XP
         run: |
           $out = cargo test --locked --features render,audio --lib advancement_qa_inventory_pickup_e_receita_nova_sem_duplicar -- --nocapture --test-threads=1 2>&1 | ForEach-Object { "$_" }
-          if($LASTEXITCODE -ne 0 -or $out -cnotcontains 'ADVANCEMENT_INVENTORY_APP_QA_OK pickups=2 recipe=1 xp=6 reopens=2 duplicate=0'){throw 'Falhou evento de inventário e receita'}
+          if($LASTEXITCODE -ne 0 -or $out -cnotcontains 'ADVANCEMENT_INVENTORY_APP_QA_OK pickups=2 recipe=1 xp=6 reopens=2 duplicate=0' -or $out -cnotcontains 'ADVANCEMENT_INVENTORY_SLOTS_APP_OK multi=1 clear=1 persisted=4 no_extra_xp=1'){throw 'Falhou evento de inventário e receita'}
+      - name: Predicados de inventário e contagem de slots
+        run: |
+          $out = cargo test --locked --lib inventory_changed_slots_multiple_and_single_changed_stack -- --nocapture 2>&1 | ForEach-Object { "$_" }
+          if($LASTEXITCODE -ne 0 -or $out -cnotcontains 'ADVANCEMENT_INVENTORY_RULES_OK slots=41 full=1 multi=3 shared_stack=1 single_changed=1 removal=1 refused=1'){throw 'Predicados'}
       - name: Toast de avanço, fonte local e cinco posições
         run: |
           $out = cargo test --locked --lib advancement_toast_queue_5_slots_5000ms_local_geometry -- --nocapture 2>&1 | ForEach-Object { "$_" }

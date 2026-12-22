@@ -29,7 +29,7 @@ pub struct Session {
     root:PathBuf,
     path:PathBuf,
     pub progress:Progress,
-    last_inventory:[Option<crate::item::ItemStack>;crate::item::INVENTORY_SLOTS],
+    last_inventory:[Option<crate::item::ItemStack>;crate::advancement::PLAYER_INVENTORY_SLOTS],
     inventory_acc:f32,
 }
 impl Session{
@@ -39,21 +39,21 @@ impl Session{
         let(base,progress)=split_qa_save(&bytes)?;
         let game=crate::save::game_from_bytes(&base)?;
         let player=game.player.as_ref().ok_or(SaveError::CorruptChunk)?;
-        let last_inventory=player.survival.inventory.slots;
+        let last_inventory=crate::advancement::InventorySnapshot::player_slots(&player.survival);
         Ok((Self{root:root.canonicalize()?,path:path.canonicalize()?,progress,last_inventory,inventory_acc:0.},game))
     }
-    /// Primeiro recorte do evento inventory_changed: pilhas que
-    /// realmente mudaram no inventário principal, amostradas a 20 Hz.
-    /// Armadura/offhand e mutações transitórias entre amostras ainda
-    /// não são uma reprodução comprovada dos listeners Java.
-    pub fn inventory_changes(&mut self,inventory:&crate::item::Inventory,dt:f32,flush:bool)->Vec<crate::item::ItemStack>{
+    /// Detecta mudanças incluindo esvaziar e equipamento, a 20 Hz.
+    /// Mutações transitórias entre amostras ainda não são listeners Java.
+    pub fn inventory_changes(&mut self,player:&crate::survival::SurvivalState,registry:&crate::item::ItemRegistry,dt:f32,flush:bool)
+        ->Option<(crate::advancement::InventorySnapshot,u64)>{
         if dt.is_finite()&&dt>0.{self.inventory_acc+=dt.min(0.25);}
-        if !flush&&self.inventory_acc<0.05{return Vec::new();}
+        if !flush&&self.inventory_acc<0.05{return None;}
         self.inventory_acc=self.inventory_acc.rem_euclid(0.05);
-        let changes=inventory.slots.iter().zip(&self.last_inventory).filter_map(|(now,old)|
-            (now!=old).then_some(*now).flatten()).collect();
-        self.last_inventory=inventory.slots;
-        changes
+        let slots=crate::advancement::InventorySnapshot::player_slots(player);
+        let changed=slots.iter().zip(&self.last_inventory).enumerate().fold(0u64,|mask,(i,(now,old))|mask|(((now!=old)as u64)<<i));
+        if changed==0{return None;}
+        self.last_inventory=slots;
+        Some((crate::advancement::InventorySnapshot::new(slots,registry),changed))
     }
     pub fn persist(&self,path:&Path,base:Vec<u8>)->Result<(),SaveError>{
         if path.canonicalize()?!=self.path||!is_qa_save(&self.root,path){return Err(SaveError::CorruptChunk);}

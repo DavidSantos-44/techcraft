@@ -1,7 +1,9 @@
-//! Primeiro núcleo de progressão Java 1.21.1 (não é a tela de avanços).
+//! Núcleo de progressão Java 1.21.1 (não é a tela de avanços).
 //! Dados vêm da instalação local, critérios são convertidos na abertura.
 //! Referência: Yarn AdvancementRequirements, AdvancementProgress e
-//! InventoryChangedCriterion.Conditions para 1.21.1. Predicados não
+//! InventoryChangedCriterion.Conditions para 1.21.1, inclusive leitura
+//! temporária do comportamento do client oficial (SHA-1 30c73b1c5da787909b2f73340419fdf13b9def88).
+//! Predicados não
 //! implementados não podem conceder avanços. Nenhuma recompensa é aplicada
 //! ao jogo antes da integração do App/save.
 use crate::{dimension::Dimension,item::{ItemId,ItemStack},vanilla_data::{Json,TagBake,parse_json}};
@@ -19,22 +21,89 @@ fn fields(j:&Json,allowed:&[&str])->bool{
     j.as_obj().is_some_and(|rows|rows.iter().all(|(k,_)|allowed.contains(&k.as_str()))&&rows.iter().map(|(k,_)|k).collect::<BTreeSet<_>>().len()==rows.len())
 }
 fn dim(j:&Json)->Option<Dimension>{match j.as_str()?{"minecraft:overworld"=>Some(Dimension::Overworld),"minecraft:the_nether"=>Some(Dimension::Infernal),"minecraft:the_end"=>Some(Dimension::Final),_=>None}}
+/// 36 slots principais, quatro peças e mão secundária; não inclui cursor,
+/// grade de fabricação ou recipientes. O máximo usa o registro do item.
+pub const PLAYER_INVENTORY_SLOTS:usize=crate::item::INVENTORY_SLOTS+5;
+#[derive(Clone,Debug)]
+pub struct InventorySnapshot {
+    pub slots:[Option<ItemStack>;PLAYER_INVENTORY_SLOTS],
+    full:usize, occupied:usize,
+}
+impl InventorySnapshot {
+    pub fn new(slots:[Option<ItemStack>;PLAYER_INVENTORY_SLOTS],reg:&crate::item::ItemRegistry)->Self{
+        let occupied=slots.iter().flatten().filter(|s|s.count>0).count();
+        let full=slots.iter().flatten().filter(|s|s.count>0&&s.count>=reg.max_stack(s.item)).count();
+        Self{slots,full,occupied}
+    }
+    pub fn player_slots(player:&crate::survival::SurvivalState)->[Option<ItemStack>;PLAYER_INVENTORY_SLOTS]{
+        let mut slots=[None;PLAYER_INVENTORY_SLOTS];
+        slots[..crate::item::INVENTORY_SLOTS].copy_from_slice(&player.inventory.slots);
+        slots[crate::item::INVENTORY_SLOTS..PLAYER_INVENTORY_SLOTS-1].copy_from_slice(&player.armor);
+        slots[PLAYER_INVENTORY_SLOTS-1]=player.offhand();slots
+    }
+}
+#[derive(Clone,Copy,Debug)]
+struct CountRange{i:i32,j:i32}
+impl CountRange{
+    fn any()->Self{Self{i:i32::MIN,j:i32::MAX}}
+    fn parse(raw:Option<&Json>)->Option<Self>{
+        let integer=|v:&Json|v.as_f64().filter(|n|n.fract()==0.&&(*n>=i32::MIN as f64)&&(*n<=i32::MAX as f64)).map(|n|n as i32);
+        let Some(raw)=raw else{return Some(Self::any());};
+        if fields(raw,&["min","max"]){
+            let i=match raw.get("min"){Some(x)=>integer(x)?,None=>i32::MIN};
+            let j=match raw.get("max"){Some(x)=>integer(x)?,None=>i32::MAX};
+            (i<=j).then_some(Self{i,j})
+        }else{let n=integer(raw)?;Some(Self{i:n,j:n})}
+    }
+    fn matches(self,n:usize)->bool{(self.i..=self.j).contains(&(n as i32))}
+}
+#[derive(Clone,Debug)]
+struct InventoryRule{
+    items:Vec<crate::vanilla_data::recipe_discovery::Predicate>,
+    full:CountRange,empty:CountRange,occupied:CountRange,
+}
+impl InventoryRule{
+    fn parse(c:&Json,tags:&TagBake,resolve:&impl Fn(&str)->Option<ItemId>)->Option<Self>{
+        let items=match c.get("items"){
+            None=>Vec::new(),
+            Some(v)=>{let arr=v.as_arr()?;if arr.len()>64{return None;}
+                arr.iter().map(|p|crate::vanilla_data::recipe_discovery::predicate(p,tags,resolve)).collect::<Option<Vec<_>>>()?}
+        };
+        let slots=c.get("slots");
+        if slots.is_some_and(|s|!fields(s,&["full","empty","occupied"])){return None;}
+        Some(Self{items,full:CountRange::parse(slots.and_then(|s|s.get("full")))?,
+            occupied:CountRange::parse(slots.and_then(|s|s.get("occupied")))?,
+            empty:CountRange::parse(slots.and_then(|s|s.get("empty")))?})
+    }
+    fn matches(&self,changed:Option<&ItemStack>,inventory:&InventorySnapshot)->bool{
+        if !self.full.matches(inventory.full)||!self.occupied.matches(inventory.occupied)
+            ||!self.empty.matches(PLAYER_INVENTORY_SLOTS-inventory.occupied){return false;}
+        // Java usa a pilha alterada quando há um predicado; quando há
+        // vários, cada slot pode satisfazer mais de um predicado. Não é
+        // uma atribuição de pilhas distintas.
+        match self.items.as_slice(){
+            []=>true,
+            [one]=>changed.is_some_and(|s|s.count>0&&one.matches_stack(s)),
+            many=>many.iter().all(|p|inventory.slots.iter().flatten().any(|s|s.count>0&&p.matches_stack(s))),
+        }
+    }
+}
 #[derive(Clone,Debug)]
 enum Criterion{
     Tick,
-    Inventory(crate::vanilla_data::recipe_discovery::Predicate),
+    Inventory(InventoryRule),
     Dimension(Option<Dimension>,Option<Dimension>),
     Recipe(String),
     Unsupported,
 }
 #[derive(Clone,Debug)]
-pub enum Event<'a>{ Tick, InventoryChanged(&'a ItemStack), ChangedDimension{from:Dimension,to:Dimension}, RecipeUnlocked(&'a str) }
-impl Event<'_>{fn index(&self)->usize{match self{Self::Tick=>0,Self::InventoryChanged(_)=>1,Self::ChangedDimension{..}=>2,Self::RecipeUnlocked(_)=>3}}}
+pub enum Event<'a>{ Tick, InventoryChanged{changed:Option<&'a ItemStack>,inventory:&'a InventorySnapshot}, ChangedDimension{from:Dimension,to:Dimension}, RecipeUnlocked(&'a str) }
+impl Event<'_>{fn index(&self)->usize{match self{Self::Tick=>0,Self::InventoryChanged{..}=>1,Self::ChangedDimension{..}=>2,Self::RecipeUnlocked(_)=>3}}}
 impl Criterion{
     fn index(&self)->Option<usize>{match self{Self::Tick=>Some(0),Self::Inventory(_)=>Some(1),Self::Dimension(..)=>Some(2),Self::Recipe(_)=>Some(3),Self::Unsupported=>None}}
     fn matches(&self,event:&Event<'_>)->bool{match (self,event){
         (Self::Tick,Event::Tick)=>true,
-        (Self::Inventory(p),Event::InventoryChanged(s))=>p.matches_stack(s),
+        (Self::Inventory(p),Event::InventoryChanged{changed,inventory})=>p.matches(*changed,inventory),
         (Self::Dimension(a,b),Event::ChangedDimension{from,to})=>from!=to&&a.is_none_or(|d|d==*from)&&b.is_none_or(|d|d==*to),
         (Self::Recipe(id),Event::RecipeUnlocked(r))=>id.as_str()==*r,
         _=>false
@@ -46,12 +115,8 @@ fn criterion(j:&Json,tags:&TagBake,resolve:&impl Fn(&str)->Option<ItemId>)->Opti
     let c=j.get("conditions").unwrap_or(&empty);
     match j.get("trigger")?.as_str()?{
         "minecraft:tick" if fields(c,&[])=>Some(Criterion::Tick),
-        "minecraft:inventory_changed" if fields(c,&["items"])=>{
-            // Só um predicado sem slots, componentes ou jogador. O App
-            // terá de entregar a pilha que efetivamente mudou.
-            let items=c.get("items")?.as_arr()?;
-            if items.len()!=1{return None;}
-            Some(Criterion::Inventory(crate::vanilla_data::recipe_discovery::predicate(&items[0],tags,resolve)?))
+        "minecraft:inventory_changed" if fields(c,&["items","slots"])=>{
+            Some(Criterion::Inventory(InventoryRule::parse(c,tags,resolve)?))
         }
         "minecraft:changed_dimension" if fields(c,&["from","to"])=>{
             let from=match c.get("from"){Some(d)=>Some(dim(d)?),None=>None};
@@ -242,14 +307,15 @@ mod tests{
         assert_eq!(a.experience,Some(7));assert!(!a.unsupported_rewards);assert!(a.toast);assert_eq!(a.frame,Frame::Challenge);assert_eq!(a.icon,Some(ITEM_DIAMOND));
         assert_eq!(a.title_key.as_deref(),Some("advancements.qa.mixed.title"));
         let tick=Advancement::from_local("story/root",br#"{"criteria":{"start":{"trigger":"minecraft:tick"}}}"#,&tags,resolve).unwrap();
-        let unsupported=Advancement::from_local("story/unsupported",br#"{"criteria":{"blocked":{"trigger":"minecraft:inventory_changed","conditions":{"slots":{"full":32},"items":[{"items":"minecraft:diamond"}]}}}}"#,&tags,resolve).unwrap();
+        let unsupported=Advancement::from_local("story/unsupported",br#"{"criteria":{"blocked":{"trigger":"minecraft:inventory_changed","conditions":{"items":[{"items":"minecraft:diamond","components":{"minecraft:custom_name":"x"}}]}}}}"#,&tags,resolve).unwrap();
         let catalog=Catalog::new(vec![a,tick,unsupported]).unwrap();let mut p=Progress::default();
         assert_eq!(p.observe(&catalog,Event::Tick)[0].id,"minecraft:story/root");
         assert!(p.observe(&catalog,Event::Tick).is_empty());
         let one=ItemStack::new(&reg,ITEM_DIAMOND,1);let two=ItemStack::new(&reg,ITEM_DIAMOND,2);
-        assert!(p.observe(&catalog,Event::InventoryChanged(&one)).is_empty());
+        let mut slots=[None;PLAYER_INVENTORY_SLOTS];slots[0]=Some(one);let snap=InventorySnapshot::new(slots,&reg);
+        assert!(p.observe(&catalog,Event::InventoryChanged{changed:Some(&one),inventory:&snap}).is_empty());
         assert!(p.observe(&catalog,Event::ChangedDimension{from:Dimension::Infernal,to:Dimension::Overworld}).is_empty());
-        assert!(p.observe(&catalog,Event::InventoryChanged(&two)).is_empty());
+        assert!(p.observe(&catalog,Event::InventoryChanged{changed:Some(&two),inventory:&snap}).is_empty());
         assert!(p.observe(&catalog,Event::ChangedDimension{from:Dimension::Overworld,to:Dimension::Infernal}).is_empty());
         let saved=p.encode().unwrap();
         let mut reopened=Progress::decode(&saved).unwrap();assert_eq!(reopened,p);
@@ -260,6 +326,39 @@ mod tests{
         assert!(!again.completed(catalog.entries.iter().find(|a|a.id.ends_with("/unsupported")).unwrap()));
         let mut invalid=saved;invalid.push(0);assert!(Progress::decode(&invalid).is_none());
         println!("ADVANCEMENT_EVENT_OK rules=3 supported=4 complete=2 restored=2 duplicate=0 unsupported=1");
+    }
+    #[test]
+    fn inventory_changed_slots_multiple_and_single_changed_stack(){
+        let tags=TagBake::default();let reg=ItemRegistry::new();
+        let bake=|id,d:&[u8]|Advancement::from_local(id,d,&tags,resolve).unwrap();
+        let single=bake("story/single",br#"{"criteria":{"a":{"trigger":"minecraft:inventory_changed","conditions":{"items":[{"items":"minecraft:diamond"}]}}}}"#);
+        let multiple=bake("story/multi",br#"{"criteria":{"a":{"trigger":"minecraft:inventory_changed","conditions":{"slots":{"occupied":2,"empty":39,"full":1},"items":[{"items":"minecraft:diamond"},{"items":["minecraft:diamond","minecraft:stick"],"count":{"min":2}},{"items":"minecraft:stick"}]}}}}"#);
+        let emptied=bake("story/empty",br#"{"criteria":{"a":{"trigger":"minecraft:inventory_changed","conditions":{"slots":{"empty":41,"occupied":{"max":0},"full":0}}}}}"#);
+        let unsupported=bake("story/bad",br#"{"criteria":{"a":{"trigger":"minecraft:inventory_changed","conditions":{"slots":{"full":{"min":2,"max":1}}}}}}"#);
+        assert_eq!(unsupported.supported_criteria(),0);
+        let catalog=Catalog::new(vec![single,multiple,emptied,unsupported]).unwrap();
+        let mut p=Progress::default();let mut slots=[None;PLAYER_INVENTORY_SLOTS];
+        slots[0]=Some(ItemStack::new(&reg,ITEM_DIAMOND,64));
+        slots[PLAYER_INVENTORY_SLOTS-1]=Some(ItemStack::new(&reg,ITEM_STICK,1));
+        let mut player=crate::survival::SurvivalState::new();
+        player.inventory.slots[0]=slots[0];
+        player.set_offhand(slots[PLAYER_INVENTORY_SLOTS-1],&reg).unwrap();
+        assert_eq!(InventorySnapshot::player_slots(&player),slots);
+        player.armor[0]=Some(ItemStack::new(&reg,crate::item::ITEM_IRON_HELMET,1));
+        let equipment=InventorySnapshot::new(InventorySnapshot::player_slots(&player),&reg);
+        assert_eq!((equipment.occupied,equipment.full),(3,2));
+        let snapshot=InventorySnapshot::new(slots,&reg);
+        // Mudança só na mão secundária. O diamante preexistente não
+        // libera a regra de um item, mas satisfaz duas regras simultâneas.
+        let completed=p.observe(&catalog,Event::InventoryChanged{changed:slots[PLAYER_INVENTORY_SLOTS-1].as_ref(),inventory:&snapshot});
+        assert_eq!(completed.len(),1);assert!(completed[0].id.ends_with("/multi"));
+        let completed=p.observe(&catalog,Event::InventoryChanged{changed:slots[0].as_ref(),inventory:&snapshot});
+        assert_eq!(completed.len(),1);assert!(completed[0].id.ends_with("/single"));
+        let empty=InventorySnapshot::new([None;PLAYER_INVENTORY_SLOTS],&reg);
+        assert_eq!(p.observe(&catalog,Event::InventoryChanged{changed:None,inventory:&empty})[0].id,"minecraft:story/empty");
+        assert!(p.observe(&catalog,Event::InventoryChanged{changed:None,inventory:&empty}).is_empty());
+        assert_eq!(p.obtained.len(),3);
+        println!("ADVANCEMENT_INVENTORY_RULES_OK slots=41 full=1 multi=3 shared_stack=1 single_changed=1 removal=1 refused=1");
     }
     #[test]
     fn catalog_rejects_unknown_requirements_duplicate_cycle(){

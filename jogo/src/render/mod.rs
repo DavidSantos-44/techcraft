@@ -7273,8 +7273,11 @@ impl App {
     }
     fn observe_qa_inventory_advancements(&mut self,dt:f32,flush:bool){
         let Some(session)=&mut self.advancement_session else{return;};
-        let changed=session.inventory_changes(&self.survival.inventory,dt,flush);
-        for stack in &changed{self.observe_qa_advancement(crate::advancement::Event::InventoryChanged(stack));}
+        let Some((inventory,mut changed))=session.inventory_changes(&self.survival,&self.items,dt,flush)else{return;};
+        while changed!=0{
+            let i=changed.trailing_zeros()as usize;changed&=changed-1;
+            self.observe_qa_advancement(crate::advancement::Event::InventoryChanged{changed:inventory.slots[i].as_ref(),inventory:&inventory});
+        }
     }
     fn observe_recipe_discovery(&mut self) {
         if self.survival.mode.is_creative(){return;}
@@ -19939,13 +19942,17 @@ fn advancement_qa_inventory_pickup_e_receita_nova_sem_duplicar(){
     let discover=reference.join("data/minecraft/advancement/recipes/qa_stick.json");
     let inv=reference.join("data/minecraft/advancement/story/qa_diamond.json");
     let unlocked=reference.join("data/minecraft/advancement/story/qa_unlocked.json");
-    for p in [&recipe,&discover,&inv,&unlocked]{std::fs::create_dir_all(p.parent().unwrap()).unwrap();}
+    let multi=reference.join("data/minecraft/advancement/story/qa_multi.json");
+    let empty=reference.join("data/minecraft/advancement/story/qa_empty.json");
+    for p in [&recipe,&discover,&inv,&unlocked,&multi,&empty]{std::fs::create_dir_all(p.parent().unwrap()).unwrap();}
     std::fs::write(recipe,br#"{"type":"minecraft:crafting_shaped","pattern":["A","A"],"key":{"A":"minecraft:oak_planks"},"result":{"id":"minecraft:stick","count":4}}"#).unwrap();
     std::fs::write(discover,br#"{"criteria":{"log":{"trigger":"minecraft:inventory_changed","conditions":{"items":[{"items":"minecraft:oak_log"}]}}},"requirements":[["log"]],"rewards":{"recipes":["minecraft:qa_stick"]}}"#).unwrap();
     std::fs::write(inv,br#"{"criteria":{"found":{"trigger":"minecraft:inventory_changed","conditions":{"items":[{"items":"minecraft:diamond","count":{"min":2}}]}}},"rewards":{"experience":4}}"#).unwrap();
     std::fs::write(unlocked,br#"{"criteria":{"learned":{"trigger":"minecraft:recipe_unlocked","conditions":{"recipe":"minecraft:qa_stick"}}},"rewards":{"experience":2}}"#).unwrap();
+    std::fs::write(multi,br#"{"criteria":{"both":{"trigger":"minecraft:inventory_changed","conditions":{"slots":{"occupied":2,"empty":39},"items":[{"items":"minecraft:diamond"},{"items":"minecraft:oak_log"}]}}}}"#).unwrap();
+    std::fs::write(empty,br#"{"criteria":{"clear":{"trigger":"minecraft:inventory_changed","conditions":{"slots":{"occupied":0,"empty":41}}}}}"#).unwrap();
     let data=crate::vanilla_data::load_from_path(&reference).unwrap();
-    assert_eq!(data.advancements.entries.len(),2);
+    assert_eq!(data.advancements.entries.len(),4);
     let entry=crate::shell::create_world_entry(&root.join("mundos"),"QA avanços inventário",694,GameMode::Survival.name()).unwrap();
     let pos=Vec3::new(4.5,162.,4.5);
     let mut w=World::new(694);w.set_block_quiet(IVec3::new(4,161,4),STONE);
@@ -19972,7 +19979,8 @@ fn advancement_qa_inventory_pickup_e_receita_nova_sem_duplicar(){
     assert!(app.recipe_discovery.archived().known.contains("minecraft:qa_stick"));
     assert!(app.save_game());
     let (inner,progress)=split_qa_save(&std::fs::read(&entry.save_path).unwrap()).unwrap();
-    assert_eq!(progress.obtained.len(),2);
+    assert_eq!(progress.obtained.len(),3);
+    assert!(progress.obtained.contains_key("minecraft:story/qa_multi"));
     assert!(save::game_from_bytes(&inner).unwrap().recipe_discovery.known.contains("minecraft:qa_stick"));
     let mut reopened=App::build(AudioEngine::silent_for_test);
     reopened.advancement_scope=Some(root.clone());reopened.current_world=Some(entry.clone());
@@ -19983,6 +19991,21 @@ fn advancement_qa_inventory_pickup_e_receita_nova_sem_duplicar(){
     assert_eq!(reopened.survival.experience.total,6);
     assert!(reopened.save_game());
     assert_eq!(split_qa_save(&std::fs::read(&entry.save_path).unwrap()).unwrap().1,progress);
+    // Retirar as duas pilhas passa por uma mudança de slot vazio, não
+    // pode exigir a presença de uma pilha "fantasma" para disparar.
+    for item in [ITEM_DIAMOND,ITEM_LOG]{
+        let slot=reopened.survival.inventory.slots[..crate::item::HOTBAR_SLOTS].iter()
+            .position(|s|s.is_some_and(|s|s.item==item)).unwrap();
+        reopened.survival.inventory.set_selected(slot);
+        reopened.drop_selected(true);
+    }
+    assert_eq!(reopened.drops.len(),2);
+    assert!(reopened.save_game()); // flush antes de serializar
+    let (_,cleared)=split_qa_save(&std::fs::read(&entry.save_path).unwrap()).unwrap();
+    assert_eq!(cleared.obtained.len(),4);
+    assert!(cleared.obtained.contains_key("minecraft:story/qa_empty"));
+    assert_eq!(reopened.survival.experience.total,6);
     std::fs::remove_dir_all(root).unwrap();
     println!("ADVANCEMENT_INVENTORY_APP_QA_OK pickups=2 recipe=1 xp=6 reopens=2 duplicate=0");
+    println!("ADVANCEMENT_INVENTORY_SLOTS_APP_OK multi=1 clear=1 persisted=4 no_extra_xp=1");
 }
