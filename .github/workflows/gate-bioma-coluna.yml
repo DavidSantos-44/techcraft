@@ -1,0 +1,37 @@
+name: "TechCraft: cache exato de bioma do jogador"
+on:
+  push:
+    branches: ['dot/qa-bioma-coluna']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  column:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Comparar seis consultas por frame e F3 real
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio --lib player_column_cache -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          foreach ($pattern in @('^PLAYER_COLUMN_CACHE_OK columns=8 frames=256 biome_queries=[0-9]+ exact=1 old_p50_ns=[0-9]+ new_p50_ns=[0-9]+ old_p95_ns=[0-9]+ new_p95_ns=[0-9]+$','^PLAYER_COLUMN_APP_OK seeds=2 positions=3 frames=9 dimension=1$')) {
+            if ($status -ne 0 -or -not ($out -cmatch $pattern)) { throw "Faltou $pattern" }
+          }
+      - name: Regressões de biomas, geografia, F3 e streaming
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs --lib --test biomas --test geografia_v8 --test dot_altura_superficie --test perf_streaming_v15

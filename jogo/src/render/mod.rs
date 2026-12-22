@@ -2374,6 +2374,7 @@ struct App {
     /// Tempos de CPU por etapa do frame, para o F3.
     cpu_stages: CpuStages,
     f3_locations: std::cell::RefCell<crate::perf::F3SpatialCache>,
+    player_column: crate::biome::PlayerColumnCache,
     /// Áudio procedural (silencioso sem feature/dispositivo).
     audio: AudioEngine,
     /// Vida do frame anterior: queda de vida vira som de dano.
@@ -2632,6 +2633,7 @@ impl App {
             visible_cache: VisibleCache::default(),
             cpu_stages: CpuStages::default(),
             f3_locations: Default::default(),
+            player_column: Default::default(),
             audio: make_audio(),
             audio_prev_health: 20.0,
             audio_step_acc: 0.0,
@@ -9728,7 +9730,7 @@ impl App {
         // Ambiente: lava/fogo queimam, água e chuva apagam, submerso
         // gasta ar, cacto espeta.
         let player_block = self.player.pos.block_pos();
-        let player_biome = crate::biome::biome_at(
+        let player_biome = self.player_column.biome(
             self.base_seed,
             player_block.x,
             player_block.z,
@@ -10117,8 +10119,8 @@ impl App {
         } else if self.world.dimension == Dimension::Final {
             "DIMENSAO FINAL".to_string()
         } else {
-            let climate = crate::biome::climate_at(self.base_seed, bx, bz);
-            let name = crate::biome::biome_at(self.base_seed, bx, bz).name();
+            let climate = self.player_column.climate(self.base_seed, bx, bz);
+            let name = self.player_column.biome(self.base_seed, bx, bz).name();
             if pos.y < surface_y as f32 - 3.0 && sky_light < 8 {
                 format!("{name} (SUBSOLO)")
             } else {
@@ -10217,7 +10219,7 @@ impl App {
             weather: if self.world.dimension != Dimension::Overworld {
                 String::new()
             } else {
-                let biome = crate::biome::biome_at(
+                let biome = self.player_column.biome(
                     self.base_seed,
                     pos.x.floor() as i32,
                     pos.z.floor() as i32,
@@ -11063,7 +11065,7 @@ impl App {
             && self.weather.intensity > 0.2
         {
             let eye = self.player.eye();
-            let biome = crate::biome::biome_at(
+            let biome = self.player_column.biome(
                 self.base_seed,
                 eye.x.floor() as i32,
                 eye.z.floor() as i32,
@@ -11278,7 +11280,7 @@ impl App {
         // posições analíticas ancoradas no mundo.
         if self.world.dimension == Dimension::Overworld {
             let eye_p = self.player.eye();
-            let biome_p = crate::biome::biome_at(self.base_seed, eye_p.x.floor() as i32, eye_p.z.floor() as i32);
+            let biome_p = self.player_column.biome(self.base_seed, eye_p.x.floor() as i32, eye_p.z.floor() as i32);
             let ctx = crate::ambience::ContextoParticulas {
                 vento: self.amb_env.vento,
                 chuva: self.amb_env.chuva,
@@ -12494,7 +12496,7 @@ impl ApplicationHandler for App {
                     // intensidade (sem corte seco).
                     let mut weather_fog = 1.0f32;
                     if self.world.dimension == Dimension::Overworld {
-                        let biome = crate::biome::biome_at(
+                        let biome = self.player_column.biome(
                             self.base_seed,
                             eye.x.floor() as i32,
                             eye.z.floor() as i32,
@@ -18771,5 +18773,44 @@ mod item_frame_damage_app_test{
         assert!(!reopened.take_frame_elytra(f.at));
         assert_eq!(reopened.item_frames().iter().filter(|f|f.state==FrameState::Empty).count(),1);
         println!("FRAME_HOSTILE_APP_OK skeleton=1 creeper=1 support=1 tombstone=1 replace=1 elytra_duplicate=0");
+    }
+}
+
+#[cfg(test)]
+mod player_column_app_test {
+    use super::*;
+    use crate::biome::{biome_at,climate_at};
+
+    #[test]
+    fn player_column_cache_app_f3_and_weather_survive_teleport_seed_and_dimension() {
+        let mut app=App::build(AudioEngine::silent_for_test);
+        for (seed,x,z) in [(7,-1,-1),(7,16,16),(10972397103727567392,379,-231)] {
+            app.base_seed=seed;
+            app.world=World::new(seed);
+            app.player.pos=Vec3::new(x as f32+0.5,235.,z as f32+0.5);
+            app.weather.kind=crate::weather::WeatherKind::Rain;
+            let direct=biome_at(seed,x,z);
+            let c=climate_at(seed,x,z);
+            let expected=format!("{} T{:.2} U{:.2}",direct.name(),c.temperature,c.humidity);
+            let precip=match precipitation_at(app.weather.kind,direct) {
+                Precipitation::Rain=>"CHOVENDO AQUI",
+                Precipitation::Snow=>"NEVANDO AQUI",
+                Precipitation::None=>"SECO AQUI (DESERTO)",
+            };
+            // Mesmo texto e clima de jogo em quadro repetido; nenhuma
+            // dependência de resolução, textura, configuração ou câmera.
+            for _ in 0..3 {
+                let info=app.debug_info();
+                assert_eq!(info.biome,expected);
+                assert!(info.weather.contains(precip));
+                assert_eq!(app.player_column.biome(seed,x,z),direct);
+            }
+        }
+        // A dimensão não deve herdar a etiqueta do Overworld.
+        app.world.dimension=Dimension::Final;
+        let info=app.debug_info();
+        assert_eq!(info.biome,"DIMENSAO FINAL");
+        assert!(info.weather.is_empty());
+        println!("PLAYER_COLUMN_APP_OK seeds=2 positions=3 frames=9 dimension=1");
     }
 }
