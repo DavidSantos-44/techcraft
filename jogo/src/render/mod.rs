@@ -2452,6 +2452,15 @@ struct App {
     updater: crate::updater::UpdateInbox,
 }
 
+impl App{
+    fn update_armadillo_threats_qa(&mut self,dt:f32){
+        let world=&self.world;
+        let extra=self.wither.iter().filter(|w|w.health>0.&&world.is_resident(w.pos.block_pos())).map(|w|w.pos)
+            .chain(self.phantom_qa.iter().flat_map(|e|e.undead_threat_positions(world)));
+        crate::armadillo::update_threats_with_extra(&mut self.mobs,world,self.player.pos,
+            self.player.sprinting||self.horses.ridden().is_some()||self.boats.ridden().is_some()||self.carts.ridden().is_some(),dt,extra);
+    }
+}
 impl App {
     fn new() -> Self {
         let mut app = Self::build(|| AudioEngine::new(std::path::PathBuf::from("audio.cfg")));
@@ -9531,8 +9540,7 @@ impl App {
         if self.settings.difficulty.hostile_cap() == 0 {
             self.mobs.retain(|mob| mob.kind != MobKind::Creeper);
         }
-        crate::armadillo::update_threats(&mut self.mobs,&self.world,self.player.pos,
-            self.player.sprinting||self.horses.ridden().is_some()||self.boats.ridden().is_some()||self.carts.ridden().is_some(),dt);
+        self.update_armadillo_threats_qa(dt);
         let held_food = if self.survival.is_dead() {
             None
         } else {

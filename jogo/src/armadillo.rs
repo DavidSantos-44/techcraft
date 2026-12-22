@@ -55,9 +55,15 @@ pub fn decode(data:&[u8])->Option<Vec<ArmadilloRecord>>{
 
 /// Called only by the real simulation; no new scan when the world has no tatu.
 pub fn update_threats(mobs:&mut [Mob],world:&crate::world::World,player_pos:Vec3,player_threat:bool,dt:f32){
+    update_threats_with_extra(mobs,world,player_pos,player_threat,dt,std::iter::empty());
+}
+/// Vanilla 1.21.1 undead tag includes Wither and Phantom in addition
+/// to the skeletons/zombies tags. Those two live in separate App systems.
+/// Keep the existing QA scan radius and cadence; no new numeric claims.
+pub fn update_threats_with_extra(mobs:&mut [Mob],world:&crate::world::World,player_pos:Vec3,player_threat:bool,dt:f32,extra:impl IntoIterator<Item=Vec3>){
     if !mobs.iter().any(|m|m.kind==MobKind::Armadillo){return;}
     let undead:Vec<Vec3>=mobs.iter().filter(|m|m.health>0.&&matches!(m.kind,
-        MobKind::Zombie|MobKind::PigZombie|MobKind::Skeleton|MobKind::WitherSkeleton)).map(|m|m.pos).collect();
+        MobKind::Zombie|MobKind::PigZombie|MobKind::Skeleton|MobKind::WitherSkeleton)).map(|m|m.pos).chain(extra).collect();
     for mob in mobs.iter_mut().filter(|m|m.kind==MobKind::Armadillo&&m.health>0.){
         if !world.is_resident(mob.pos.block_pos())||(mob.pos-player_pos).length()>80.{continue;}
         let bb=mob.aabb();let lower=Vec3::new(0.,0.1,0.);

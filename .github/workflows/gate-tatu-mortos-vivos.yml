@@ -1,0 +1,35 @@
+name: "TechCraft: tatu ameaça de mortos-vivos QA"
+on:
+  push:
+    branches: ['dot/tatu-mortos-vivos-qa']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: App, phantom, wither e regressões
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena --lib --test dot_armadillo -- --nocapture)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not (($out -join "`n").Contains('ARMADILLO_UNDEAD_APP_OK phantom=1 wither=1 skeleton=1 dead_excluded=2 creeper_excluded=1 unchanged_clear_ticks=80'))){throw "ameaças"}
+      - name: Todos os alvos
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena --all-targets

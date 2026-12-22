@@ -149,6 +149,11 @@ impl Encounter {
         })
     }
 
+    /// Only resident living members in the active matching world;
+    /// the armadillo scanner does not modify or wake the encounter.
+    pub(super) fn undead_threat_positions<'a>(&'a self,world:&'a World)->impl Iterator<Item=Vec3>+'a{
+        self.members.iter().filter_map(move|m|(m.health>0.&&self.matches(world)&&world.is_resident(m.flight.center.block_pos())).then_some(m.flight.center))
+    }
     pub(super) fn is_natural(&self) -> bool {
         matches!(self.scope, EncounterScope::NaturalPreview)
     }
@@ -487,6 +492,30 @@ mod tests {
         let d = point - app.player.eye();
         app.player.yaw = (-d.x).atan2(-d.z);
         app.player.pitch = d.y.atan2((d.x * d.x + d.z * d.z).sqrt());
+    }
+
+    #[test]
+    fn armadillo_scans_resident_living_phantoms_and_wither(){
+        let mut app=arena();
+        app.eco=None;
+        let p=Vec3::new(8.5,97.,8.5);
+        app.mobs=vec![crate::mobs::Mob::new(crate::mobs::MobKind::Armadillo,p,901)];
+        app.phantom_qa=Encounter::for_fixture(&app.world,p+Vec3::new(0.,2.,0.),0);
+        assert!(app.phantom_qa.is_some());
+        app.update_armadillo_threats_qa(0.05);assert!(app.mobs[0].armadillo_rolled());
+        app.phantom_qa.as_mut().unwrap().members[0].health=0.;
+        for _ in 0..80{app.update_armadillo_threats_qa(0.05);}
+        assert!(!app.mobs[0].armadillo_rolled());
+        app.wither=Some(crate::wither::WitherBoss::new(p+Vec3::new(0.,3.,0.)));
+        app.update_armadillo_threats_qa(0.05);assert!(app.mobs[0].armadillo_rolled());
+        app.wither.as_mut().unwrap().health=0.;
+        for _ in 0..80{app.update_armadillo_threats_qa(0.05);}
+        assert!(!app.mobs[0].armadillo_rolled());
+        app.mobs.push(crate::mobs::Mob::new(crate::mobs::MobKind::Creeper,p+Vec3::new(2.,0.,0.),902));
+        app.update_armadillo_threats_qa(0.05);assert!(!app.mobs[0].armadillo_rolled());
+        app.mobs.push(crate::mobs::Mob::new(crate::mobs::MobKind::Skeleton,p+Vec3::new(2.,0.,0.),903));
+        app.update_armadillo_threats_qa(0.05);assert!(app.mobs[0].armadillo_rolled());
+        println!("ARMADILLO_UNDEAD_APP_OK phantom=1 wither=1 skeleton=1 dead_excluded=2 creeper_excluded=1 unchanged_clear_ticks=80");
     }
 
     #[test]
