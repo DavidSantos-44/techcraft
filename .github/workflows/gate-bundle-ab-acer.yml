@@ -1,0 +1,70 @@
+name: "TechCraft: bancada A/B bundle do próximo pacote geral"
+on:
+  push:
+    branches: ['dot/qa-bundle-ab-acer']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  DADOS_MINECRAFT: 'off'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Cena descartável, captura e regressão da malha
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-mesh-sections-app,qa-world-draw-bundle --lib --test perf_visual -- --nocapture --test-threads=1)
+          $code=$LASTEXITCODE
+          $out|Write-Output
+          $out=@($out | ForEach-Object {$_ -creplace '^test [^ ]+ \.\.\. ',''})
+          if($code -ne 0){throw "regressao"}
+          foreach($marker in @('BUNDLE_AB_REPORT_OK modes=2 raw=120 warmup=60 wrong_flag=1','MESH_AB_SCENE_GUARD_OK fresh=1 existing_refused=1 marker_refused=1 updater_refused=1 report_refused=1 save_unchanged=1','MESH_AB_PROBE_OK stale=1 neighbor=1 exact_seq=1 empty_bytes=0','MESH_APP_PARTIAL_OK late=1 failed=1 full_retry=1 recreate=1 residence=1 dimensions=2 exact=1','MESH_APP_WRONG_GPU_OK need_full=1 retry=1')){
+            if($out -cnotcontains $marker){throw "Faltou $marker"}
+          }
+          if(-not ($out -cmatch '^MESH_APP_BACKLOG_OK ready_cap=[0-9]+ cache_cap=16 evicted=1 full=1$')){throw "cap/cache"}
+      - name: Preparar e copiar o mesmo save A e B com o auxiliar do pacote
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          cargo +stable build --locked --features experimental-mesh-sections-app --example dot_qa_malha_ab
+          if($LASTEXITCODE -ne 0){throw "preparador"}
+          $pkg=Join-Path $env:RUNNER_TEMP ('malha-ab-pkg-'+[guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $pkg|Out-Null
+          Copy-Item target/debug/examples/dot_qa_malha_ab.exe (Join-Path $pkg 'prepara-malha.exe')
+          # PrepareOnly não abre jogo nem usa JAR; controle próprio de identidade.
+          Copy-Item (Join-Path $pkg 'prepara-malha.exe') (Join-Path $pkg 'jogo.exe')
+          'controle sintetico sem assets'|Set-Content -LiteralPath (Join-Path $pkg 'local.jar') -Encoding ascii
+          Copy-Item qa/visual-b/Jogar-Malha-AB.ps1 $pkg
+          $outside=Join-Path $env:RUNNER_TEMP ('fora-'+[guid]::NewGuid().ToString('N')+'.exe')
+          Copy-Item (Join-Path $pkg 'jogo.exe') $outside
+          $reject=@(powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $pkg 'Jogar-Malha-AB.ps1') -GameExe $outside -SceneExe (Join-Path $pkg 'prepara-malha.exe') -JavaJar (Join-Path $pkg 'local.jar') -PrepararSemAbrir -Bundle)
+          if($LASTEXITCODE -eq 0 -or @(Get-ChildItem $pkg -Directory).Count -ne 0){throw "aceitou fora do pacote"}
+          $out=@(powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $pkg 'Jogar-Malha-AB.ps1') -GameExe (Join-Path $pkg 'jogo.exe') -SceneExe (Join-Path $pkg 'prepara-malha.exe') -JavaJar (Join-Path $pkg 'local.jar') -PrepararSemAbrir)
+          $code=$LASTEXITCODE
+          $out|Write-Output
+          if($code -ne 0 -or $out -cnotcontains 'MESH_AB_COPY_OK identical=1 fresh=2 updater=off'){throw "copia"}
+          $pair=@(Get-ChildItem $pkg -Directory)
+          if($pair.Count -ne 1){throw "par"}
+          $a=@(Get-ChildItem (Join-Path $pair[0].FullName 'A') -Recurse -Filter mundo.dvxl)
+          $b=@(Get-ChildItem (Join-Path $pair[0].FullName 'B') -Recurse -Filter mundo.dvxl)
+          if($a.Count -ne 1 -or $b.Count -ne 1 -or (Get-FileHash $a[0].FullName).Hash -cne (Get-FileHash $b[0].FullName).Hash){throw "save A/B"}
+          if(@(Get-ChildItem $pair[0].FullName -Recurse -Filter resultado-malha.txt).Count -ne 0){throw "abriu ou inventou resultado"}
+          Write-Output 'MESH_AB_LAUNCHER_OK identical=1 outside_rejected=1 gameplay_not_started=1'
+      - name: Compilação normal sem a bancada
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio --all-targets

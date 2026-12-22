@@ -20,13 +20,55 @@ pub(super) struct Probe {
     root:PathBuf,pub entry:WorldEntry,scene:Scene,mode:char,began:Instant,done:bool,
     stamp:Option<(u32,u32,wgpu::PresentMode)>,stable:usize,pending:Option<Pending>,
     samples:Vec<Sample>,initial_draw:Option<(usize,usize,usize)>,
+    bundle:Option<BundleRun>,
 }
 
+#[derive(Default)]
+struct BundleRun {
+    warm:usize, warm_hits:usize, warm_builds:usize,
+    samples:Vec<(f64,f64,bool,bool)>,
+}
+impl BundleRun {
+    fn started(&self)->bool {self.warm>=60}
+    fn observe(&mut self,enabled:bool,frame:f64,draw:f64,hit:bool,build:bool)->Result<bool,&'static str>{
+        if !frame.is_finite()||frame<=0.||!draw.is_finite()||draw<0.||(!enabled&&(hit||build))||(hit&&build){
+            return Err("amostra ou modo bundle invalido");
+        }
+        if self.warm<60{self.warm+=1;self.warm_hits+=hit as usize;self.warm_builds+=build as usize;return Ok(false)}
+        if self.samples.len()>=120{return Err("amostras bundle excedidas")}
+        self.samples.push((frame,draw,hit,build));
+        Ok(self.samples.len()==120)
+    }
+    fn report(&self,mode:char,success:bool,reason:&str)->String {
+        use std::fmt::Write as _;
+        let mut out=String::new();
+        let _=writeln!(out,"bundle={} warmup={} warm_hits={} warm_builds={}",(mode=='B') as u8,self.warm,self.warm_hits,self.warm_builds);
+        let _=writeln!(out,"i frame_ms cpu_draw_ms hit build");
+        for (i,(frame,draw,hit,build)) in self.samples.iter().enumerate(){let _=writeln!(out,"{} {:.6} {:.6} {} {}",i+1,frame,draw,*hit as u8,*build as u8);}
+        if success && self.samples.len()==120 {
+            let p=|i:usize,n:usize|{let mut v:Vec<_>=self.samples.iter().map(|s|if i==0{s.0}else{s.1}).collect();v.sort_by(f64::total_cmp);v[(v.len()*n).div_ceil(100)-1]};
+            let hits=self.samples.iter().filter(|s|s.2).count();let builds=self.samples.iter().filter(|s|s.3).count();
+            let _=writeln!(out,"CPU draw P50 {:.6} P95 {:.6} | frame P50 {:.6} P95 {:.6} | hits {} builds {} (não mede GPU)",p(1,50),p(1,95),p(0,50),p(0,95),hits,builds);
+            let _=writeln!(out,"BUNDLE_AB_RUN_OK samples=120 warmup=60");
+        }else{let _=writeln!(out,"BUNDLE_AB_ABORT {reason}");}
+        out
+    }
+}
 impl Probe {
     pub fn from_env(partial:bool)->Result<Option<Self>,String> {
         let Some(root)=std::env::var_os("TECHCRAFT_QA_MALHA_AB_ROOT") else{return Ok(None);};
+        let bundle=std::env::var_os("TECHCRAFT_QA_BUNDLE_AB").as_deref()==Some(std::ffi::OsStr::new("1"));
+        #[cfg(feature="qa-world-draw-bundle")]
+        let bundle_enabled=super::draw_bundle::enabled();
+        #[cfg(not(feature="qa-world-draw-bundle"))]
+        let bundle_enabled=false;
+        if bundle && (partial || !cfg!(feature="qa-world-draw-bundle")) {
+            return Err("Bancada bundle exige malha completa e feature bundle".into());
+        }
+        if !bundle && bundle_enabled {return Err("Bancada malha exige bundle desligado".into());}
+        let selected=if bundle {bundle_enabled}else{partial};
         let mode=match std::env::var("TECHCRAFT_QA_MALHA_AB_MODE").as_deref() {
-            Ok("A") if !partial=>'A',Ok("B") if partial=>'B',
+            Ok("A") if !selected=>'A',Ok("B") if selected=>'B',
             _=>return Err("Modo A/B e opção de malha não coincidem".into()),
         };
         let (root,entry)=scene::checked_root(&PathBuf::from(root))?;
@@ -38,7 +80,7 @@ impl Probe {
             return Err("O App A/B só abre na própria raiz descartável".into());
         }
         Ok(Some(Self{root,entry,scene:Scene::new(),mode,began:Instant::now(),done:false,
-            stamp:None,stable:0,pending:None,samples:Vec::with_capacity(ROUNDS),initial_draw:None}))
+            stamp:None,stable:0,pending:None,samples:Vec::with_capacity(ROUNDS),initial_draw:None,bundle:bundle.then(BundleRun::default)}))
     }
     pub fn pending(&self)->bool {!self.done}
     fn matches_world(&self,app:&App)->bool {
@@ -109,7 +151,9 @@ impl Probe {
                 i+1,t.seq,t.delta as u8,t.sections,t.bytes,t.capture_ms,t.worker_ms,t.upload_ms,
                 s.settled_ms,s.worst,s.over,s.frames,s.stream_peak);
         }
-        if success {
+        if let Some(bundle)=&self.bundle {
+            out.push_str(&bundle.report(self.mode,success,reason));
+        } else if success {
             let p=|read:fn(&Sample)->f64,percent:usize| {
                 let mut v=self.samples.iter().map(read).collect::<Vec<_>>();v.sort_by(f64::total_cmp);
                 v[(v.len()*percent).div_ceil(100)-1]
@@ -127,7 +171,7 @@ impl Probe {
         let written=OpenOptions::new().create_new(true).write(true).open(self.root.join(scene::REPORT))
             .and_then(|mut f|f.write_all(out.as_bytes()));
         if let Some(gfx)=&app.gfx {
-            gfx.window.set_title(if success&&written.is_ok(){"Medicao malha pronta — F3 e feche o jogo"}
+            gfx.window.set_title(if success&&written.is_ok(){if self.bundle.is_some(){"Medicao bundle pronta — feche o jogo"}else{"Medicao malha pronta — F3 e feche o jogo"}}
                 else{"Bancada malha interrompida — veja resultado-malha.txt"});
         }
         if let Err(error)=written {crate::diag::error(&format!("bancada malha: {error}"));}
@@ -171,6 +215,29 @@ impl Probe {
         let ready=app.streamer.pending_count()==0&&app.generation.in_flight()==0
             && app.mesh_queue.is_empty()&&app.mesh_ready.is_empty()&&app.meshing.in_flight()==0
             && app.fluids.light_backlog()==0&&gfx.chunks.contains_key(&POS)&&app.last_draw.quads_drawn>0;
+        if self.bundle.is_some() {
+            if app.world.get_block(self.scene.edit)!=AIR {
+                self.write_report(app,false,"bloco inicial bundle inesperado");return;
+            }
+            if !ready {if self.bundle.as_ref().unwrap().started(){self.write_report(app,false,"streaming voltou durante as amostras");}else{*self.bundle.as_mut().unwrap()=BundleRun::default();self.initial_draw=None;}return;}
+            if self.initial_draw.is_none(){self.initial_draw=Some((app.last_draw.chunks_drawn,app.last_draw.sections_drawn,app.last_draw.quads_drawn));}
+            let draw=(app.last_draw.chunks_drawn,app.last_draw.sections_drawn,app.last_draw.quads_drawn);
+            if Some(draw)!=self.initial_draw {
+                self.write_report(app,false,"contagem de geometria bundle mudou");return;
+            }
+            #[cfg(feature="qa-world-draw-bundle")]
+            let (hit,build)=(app.last_draw.bundle_hit,app.last_draw.bundle_build);
+            #[cfg(not(feature="qa-world-draw-bundle"))]
+            let (hit,build)=(false,false);
+            let enabled=self.mode=='B';
+            let run=self.bundle.as_mut().unwrap();
+            match run.observe(enabled, dt_ms, f64::from(cpu.draw_ms),hit,build) {
+                Err(reason)=>self.write_report(app,false,reason),
+                Ok(true)=>self.write_report(app,true,""),
+                Ok(false)=>{},
+            }
+            return;
+        }
         if let Some(e)=&mut self.pending {
             if app.world.get_block(self.scene.edit)!=e.want || e.start.elapsed()>Duration::from_secs(20) {
                 self.write_report(app,false,"edicao nao assentou ou bloco alterado fora do roteiro");return;
@@ -215,7 +282,23 @@ mod tests {
         let entry=WorldEntry{name:scene::NAME.into(),slug:"qa-malha-ab".into(),dir:base.clone(),
             save_path:base.join("mundo.dvxl"),seed:Some(scene::SEED),mode:None,size_bytes:0,modified_unix:None};
         Probe{root:base,entry,scene:Scene::new(),mode:'B',began:Instant::now(),done:false,
-            stamp:None,stable:0,pending:None,samples:Vec::new(),initial_draw:None}
+            stamp:None,stable:0,pending:None,samples:Vec::new(),initial_draw:None,bundle:None}
+    }
+    #[test]
+    fn bundle_ab_raw_report_counts_actual_draw_decisions() {
+        for enabled in [false,true] {
+            let mut run=BundleRun::default();
+            for i in 0..60 {assert!(!run.observe(enabled,6.,2.,enabled&&i>2,enabled&&i==2).unwrap());}
+            for i in 0..120 {assert_eq!(run.observe(enabled,6.+i as f64/100.,2.+i as f64/100.,enabled,false).unwrap(),i==119);}
+            let report=run.report(if enabled{'B'}else{'A'},true,"");
+            assert!(report.contains("CPU draw P50 2.590000 P95 3.130000"));
+            assert!(report.contains(&format!("hits {} builds 0",if enabled{120}else{0})));
+            assert_eq!(report.lines().filter(|l|l.as_bytes().first().is_some_and(u8::is_ascii_digit)).count(),120);
+            assert!(report.contains("BUNDLE_AB_RUN_OK samples=120 warmup=60"));
+            assert!(run.observe(enabled,6.,2.,false,false).is_err());
+        }
+        assert!(BundleRun::default().observe(false,6.,2.,true,false).is_err());
+        println!("BUNDLE_AB_REPORT_OK modes=2 raw=120 warmup=60 wrong_flag=1");
     }
     #[test]
     fn mesh_ab_exact_12_edits_only_complete_latest_published_frame() {
@@ -249,7 +332,7 @@ mod tests {
         let mut p=Probe{root:base,entry,scene:Scene::new(),mode:'B',began:Instant::now(),done:false,
             stamp:None,stable:0,pending:Some(Pending{start:Instant::now(),want:GLASS,submitted:None,
                 published:None,worst:0.,over:0,frames:0,stream_peak:0.,ready_once:false}),
-            samples:Vec::new(),initial_draw:None};
+            samples:Vec::new(),initial_draw:None,bundle:None};
         p.capture(POS,11,0.25);p.capture(POS,12,0.30);
         p.upload(POS,11,1.,2.,100,5,true);
         assert!(p.pending.as_ref().unwrap().published.is_none());

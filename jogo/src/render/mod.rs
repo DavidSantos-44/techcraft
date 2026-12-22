@@ -673,6 +673,10 @@ struct DrawStats {
     shadow_quads: usize,
     hud_vertices: usize,
     entity_vertices: usize,
+    #[cfg(feature="qa-world-draw-bundle")]
+    bundle_hit: bool,
+    #[cfg(feature="qa-world-draw-bundle")]
+    bundle_build: bool,
 }
 
 struct Gfx {
@@ -2095,6 +2099,7 @@ impl Gfx {
                 let cache=self.draw_bundle_cache.as_mut().expect("build exige cache");
                 if opaque.len()+transparent.len()>=32{
                     transparent.sort_by(|a,b|b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+                    stats.bundle_build=true;
                     cache.install(draw_bundle::build(&self.device,self.config.format,&self.pipeline,
                         &self.transparent_pipeline,&self.bind_group,&opaque,&transparent));
                 }else{cache.avoid_small();}
@@ -2103,6 +2108,8 @@ impl Gfx {
             let cached=self.draw_bundle_cache.as_ref().and_then(|cache|cache.bundles());
             #[cfg(feature="qa-world-draw-bundle")]
             let uses_bundle=cached.is_some();
+            #[cfg(feature="qa-world-draw-bundle")]
+            {stats.bundle_hit=uses_bundle&&decision==draw_bundle::Decision::Hit;}
             #[cfg(not(feature="qa-world-draw-bundle"))]
             let uses_bundle=false;
             if uses_bundle{
