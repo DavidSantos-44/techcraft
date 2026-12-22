@@ -50,7 +50,7 @@ jobs:
           workspaces: jogo
       - name: Equivalência e regressões de modelos
         working-directory: jogo
-        run: cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,qa-entity-face-array --lib --test-threads=1
+        run: cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,qa-entity-face-array --lib -- --test-threads=1
       - name: Compilar array de produção
         working-directory: jogo
         run: cargo +stable check --locked --features render,audio,qa-entity-face-array --bin jogo-voxel-david
