@@ -1,0 +1,47 @@
+name: "TechCraft: estrelas exatas End CPU"
+on:
+  push:
+    branches: ['dot/qa-end-stars-exact']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  DADOS_MINECRAFT: 'off'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  exact:
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - run: |
+          $out=@(cargo +stable test --locked --features render,audio,qa-end-stars --lib -- --nocapture --test-threads=1)
+          $code=$LASTEXITCODE
+          $out|Write-Output
+          if($code -ne 0){throw 'regressao End'}
+          $out=@($out | ForEach-Object {$_ -creplace '^test [^ ]+ \.\.\. ',''})
+          if(-not ($out -cmatch '^END_STARS_APP_EXACT_OK frames=128 stars=180 vertices=6480 bytes=[0-9]+ other_dimension=1$')){throw 'vertices'}
+          cargo +stable check --locked --features render,audio --all-targets
+          if($LASTEXITCODE -ne 0){throw 'default'}
+      - run: |
+          $out=@(cargo +stable test --locked --release --features render,audio,qa-end-stars --lib end_stars_app_cpu -- --ignored --nocapture --test-threads=1)
+          $code=$LASTEXITCODE
+          $out|Write-Output
+          if($code -ne 0){throw 'bench'}
+          $out=@($out | ForEach-Object {$_ -creplace '^test [^ ]+ \.\.\. ',''})
+          if(@($out|Where-Object {$_ -cmatch '^END_STARS_APP_CPU mixed='}).Count -ne 2){throw 'medicoes'}

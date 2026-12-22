@@ -20,6 +20,7 @@
 mod city_banner;
 mod phantom_qa;
 mod phantom_draw;
+mod end_stars;
 #[cfg(feature = "experimental-mesh-sections-app")]
 mod mesh_partial;
 #[cfg(feature = "experimental-mesh-sections-app")]
@@ -11512,29 +11513,7 @@ impl App {
         // feixes de cura dos cristais vivos até ele.
         if self.world.dimension == Dimension::Final {
             let eye = self.player.eye();
-            for i in 0..180u64 {
-                let h = i.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0x57A2_2026;
-                let yaw = (h % 6283) as f32 / 1000.0;
-                let pitch = ((h >> 16) % 2000) as f32 / 1000.0 - 0.35;
-                let dir = Vec3::new(
-                    yaw.cos() * pitch.cos(),
-                    pitch.sin(),
-                    yaw.sin() * pitch.cos(),
-                );
-                let center = eye + dir * 120.0;
-                let size = if i % 7 == 0 { 0.55 } else { 0.32 };
-                push_box(
-                    &mut out,
-                    center,
-                    Vec3::new(-size, -size, -size),
-                    Vec3::new(size, size, size),
-                    0.0,
-                    crate::texture::TILE_STAR,
-                    crate::texture::TILE_STAR,
-                    [1.0, 1.0, 1.0],
-                    [1.0, 1.0],
-                );
-            }
+            end_stars::append(&mut out,eye);
             if let Some(boss) = &self.endgame.boss {
                 self.dragon_vertices(&mut out, boss, time);
                 // Só o cristal que está curando desenha feixe.
