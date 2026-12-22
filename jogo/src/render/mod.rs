@@ -19627,7 +19627,7 @@ mod player_column_app_test {
 #[test]
 #[ignore = "precisa do cenário Geral de abelhas preparado"]
 fn geral_abelhas_coleta_e_cria_mesmo_save() {
-    use std::fs;
+    use std::{fs,path::PathBuf};
     use crate::{bee::Phase,item::{ITEM_HONEYCOMB,ITEM_HONEY_BOTTLE}};
     let root=PathBuf::from(std::env::var_os("TECHCRAFT_TEST_GENERAL_BEES_ROOT").unwrap());
     let entry=crate::shell::list_worlds(&root.join("mundos")).into_iter()
