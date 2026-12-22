@@ -480,7 +480,13 @@ pub const TILE_OBSERVER_TOP:u16=TILE_OBSERVER_SIDE+1;
 pub const TILE_PAINTING_FIRST:u16=TILE_OBSERVER_TOP+1;
 pub const TILE_PAINTING_BACK:u16=TILE_PAINTING_FIRST+crate::painting::MAX_VARIANTS as u16;
 pub const TILE_PAINTING_ITEM:u16=TILE_PAINTING_BACK+1;
-pub const ATLAS_LAYERS: u32 = TILE_PAINTING_ITEM as u32 + 1;
+pub const TILE_MOOSHROOM_RED_SHEET:u16=TILE_PAINTING_ITEM+1;
+pub const TILE_MOOSHROOM_BROWN_SHEET:u16=TILE_MOOSHROOM_RED_SHEET+1;
+pub const TILE_RABBIT_HIDE:u16=TILE_MOOSHROOM_BROWN_SHEET+1;
+pub const TILE_COOKED_COD:u16=TILE_RABBIT_HIDE+1;
+pub const TILE_CARROT_ON_A_STICK:u16=TILE_COOKED_COD+1;
+pub const TILE_PIG_SADDLE:u16=TILE_CARROT_ON_A_STICK+1;
+pub const ATLAS_LAYERS:u32=TILE_PIG_SADDLE as u32+1;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -4114,7 +4120,7 @@ pub fn generate_atlas() -> Vec<u8> {
     // nosso); o pacote externo sobrescreve em texpack::apply_to_atlas.
     for sheet in crate::mob_model::EntitySheet::ALL {
         if matches!(sheet, crate::mob_model::EntitySheet::Creeper | crate::mob_model::EntitySheet::EnderChest
-            | crate::mob_model::EntitySheet::Squid | crate::mob_model::EntitySheet::GlowSquid | crate::mob_model::EntitySheet::SignOak | crate::mob_model::EntitySheet::Bee | crate::mob_model::EntitySheet::BeeNectar | crate::mob_model::EntitySheet::BeeAngry | crate::mob_model::EntitySheet::BeeAngryNectar) {
+            | crate::mob_model::EntitySheet::Squid | crate::mob_model::EntitySheet::GlowSquid | crate::mob_model::EntitySheet::SignOak | crate::mob_model::EntitySheet::Bee | crate::mob_model::EntitySheet::BeeNectar | crate::mob_model::EntitySheet::BeeAngry | crate::mob_model::EntitySheet::BeeAngryNectar | crate::mob_model::EntitySheet::MooshroomRed | crate::mob_model::EntitySheet::MooshroomBrown) {
             continue; // camadas anexadas depois dos sprites legados
         }
         if sheet == crate::mob_model::EntitySheet::Skeleton {
@@ -4522,6 +4528,31 @@ pub fn generate_atlas() -> Vec<u8> {
             out.extend_from_slice(&rgb);
         }}
     }
+    for sheet in [crate::mob_model::EntitySheet::MooshroomRed,crate::mob_model::EntitySheet::MooshroomBrown]{
+        out.extend_from_slice(&crate::mob_model::procedural_sheet(sheet));
+    }
+    // Own neutral placeholders; the local runtime resource pack replaces both.
+    for y in 0..TILE_SIZE as i32 {for x in 0..TILE_SIZE as i32 {
+        let (x,y)=(x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32);
+        let body=(4..=11).contains(&x)&&(3..=12).contains(&y);
+        let lobes=(2..=13).contains(&x)&&(5..=10).contains(&y);
+        let px=if body||lobes {shade([0.68,0.48,0.35],0.85+0.15*rand(TILE_RABBIT_HIDE,x,y,173))}else{[0,0,0,0]};
+        out.extend_from_slice(&px);
+    }}
+    let cod=crate::icones::icone_plano_do_nome("bacalhau assado").expect("existing own icon").pixels();
+    for y in 0..TILE_SIZE as usize {for x in 0..TILE_SIZE as usize {
+        out.extend_from_slice(&cod[(y*16/TILE_SIZE as usize)*16+x*16/TILE_SIZE as usize]);
+    }}
+    // Own neutral rod silhouette until local original is read at startup.
+    for y in 0..TILE_SIZE as i32{for x in 0..TILE_SIZE as i32{
+        let (x,y)=(x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32);
+        let px=if (x+y-15).abs()<=1&&(2..=11).contains(&x){[126,80,48,255]}
+            else if (11..=14).contains(&x)&&(1..=5).contains(&y){[205,115,38,255]}
+            else if x==13&&y==1{[70,125,45,255]}else{[0;4]};
+        out.extend_from_slice(&px);
+    }}
+    // Empty overlay without local art. No copied saddle image.
+    out.resize(out.len()+tile_bytes,0);
     debug_assert_eq!(out.len(), (ATLAS_LAYERS * TILE_SIZE * TILE_SIZE * 4) as usize);
     out
 }

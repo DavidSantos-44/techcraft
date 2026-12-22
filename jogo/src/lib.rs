@@ -113,6 +113,7 @@ pub mod world;
 pub mod render;
 
 pub mod milk;
+pub mod mooshroom;
 
 pub mod eggs;
 pub mod bow;

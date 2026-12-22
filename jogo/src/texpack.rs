@@ -1659,6 +1659,10 @@ const EXTRA_EXACT_TILES: &[(u16, &str)] = &[
     (tex::TILE_COD_BUCKET, "item/cod_bucket"),
     (tex::TILE_SALMON, "item/salmon"),
     (tex::TILE_COOKED_SALMON, "item/cooked_salmon"),
+    (tex::TILE_COOKED_COD, "item/cooked_cod"),
+    (tex::TILE_RABBIT_HIDE, "item/rabbit_hide"),
+    (tex::TILE_CARROT_ON_A_STICK, "item/carrot_on_a_stick"),
+    (tex::TILE_PIG_SADDLE, "entity/pig/pig_saddle"),
     (tex::TILE_TROPICAL_FISH, "item/tropical_fish"),
     (tex::TILE_ITEM_FRAME, "item/item_frame"),
     (tex::TILE_ITEM_FRAME_BACK, "block/item_frame"),
@@ -1911,6 +1915,7 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
     i!("linha", "item/string"),
     i!("tesoura", "item/shears"),
     i!("vara de pesca", "item/fishing_rod"),
+    i!("cenoura no graveto", "item/carrot_on_a_stick"),
     i!("bacalhau cru", "item/cod"),
     i!("bacalhau assado", "item/cooked_cod"),
     i!("salmão cru", "item/salmon"),
@@ -1933,6 +1938,7 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
     i!("olho de aranha fermentado", "item/fermented_spider_eye"),
     i!("creme de magma", "item/magma_cream"),
     i!("pe de coelho", "item/rabbit_foot"),
+    i!("pele de coelho", "item/rabbit_hide"),
     i!("verruga infernal", "item/nether_wart"),
     i!("isqueiro", "item/flint_and_steel"),
     i!("balde", "item/bucket"),
@@ -2131,6 +2137,9 @@ const DROP_ITEM_ASSETS: &[(crate::item::ItemId, &str)] = {
         (ITEM_BEETROOT_SOUP, "item/beetroot_soup"),
         (ITEM_SADDLE, "item/saddle"),
         (ITEM_COD_BUCKET, "item/cod_bucket"),
+        (ITEM_COOKED_COD, "item/cooked_cod"),
+        (ITEM_RABBIT_HIDE, "item/rabbit_hide"),
+        (ITEM_CARROT_ON_A_STICK, "item/carrot_on_a_stick"),
         (ITEM_DRAGON_BREATH, "item/dragon_breath"),
         (ITEM_REPEATER, "item/repeater"),
         (ITEM_COMPARATOR, "item/comparator"),
@@ -2752,6 +2761,8 @@ fn sheet_specs() -> Vec<(crate::mob_model::EntitySheet, &'static str, &'static [
     vec![
         (S::Pig, "entity/pig/pig", &[]),
         (S::Cow, "entity/cow/cow", &[]),
+        (S::MooshroomRed,"entity/cow/red_mooshroom",&[]),
+        (S::MooshroomBrown,"entity/cow/brown_mooshroom",&[]),
         (S::Squid,"entity/squid/squid",&[]),
         (S::GlowSquid,"entity/squid/glow_squid",&[]),
         (S::Chicken, "entity/chicken/chicken", &[]),
@@ -3425,4 +3436,45 @@ mod ender_chest_art_tests {
         assert_eq!(&atlas[ender+bytes..], following);
         std::fs::remove_dir_all(tmp).unwrap();
     }
+}
+
+
+#[cfg(test)]
+#[test]
+fn rabbit_hide_cod_rabbit_local_render_routes_distinct() {
+    use crate::item::{ITEM_RABBIT_HIDE,ITEM_COOKED_COD,ITEM_COOKED_RABBIT,ItemRegistry};
+    let tmp=std::env::temp_dir().join(format!("techcraft-hide-art-{}",std::process::id()));
+    let cases=[
+        ("item/rabbit_hide","pele de coelho",tex::TILE_RABBIT_HIDE,ITEM_RABBIT_HIDE,[30,80,110,255],[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,144,11,200,251,15,0,3,72,1,220,133,51,148,223,0,0,0,0,73,69,78,68,174,66,96,130]),
+        ("item/cooked_cod","bacalhau assado",tex::TILE_COOKED_COD,ITEM_COOKED_COD,[190,70,40,255],[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,216,231,166,241,31,0,5,30,2,44,109,81,226,41,0,0,0,0,73,69,78,68,174,66,96,130]),
+        ("item/cooked_rabbit","coelho assado",tex::TILE_COOKED_RABBIT,ITEM_COOKED_RABBIT,[80,190,50,255],[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,8,216,103,244,31,0,4,226,2,64,103,154,202,207,0,0,0,0,73,69,78,68,174,66,96,130]),
+    ];
+    for (path,_,_,_,_,bytes) in &cases{
+        let file=tmp.join(texture_rel(path));std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file,bytes).unwrap();
+    }
+    let reg=ItemRegistry::new();
+    let mut atlas=tex::generate_atlas();
+    let bytes=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;
+    let slice=|tile:u16|tile as usize*bytes..(tile as usize+1)*bytes;
+    assert_ne!(atlas[slice(tex::TILE_COOKED_COD)],atlas[slice(tex::TILE_COOKED_RABBIT)]);
+    let pack=load_from_path(&tmp).unwrap();
+    apply_pack_to_atlas(&pack,&mut atlas);
+    for (_,name,tile,item,rgba,_) in &cases{
+        assert_eq!(reg.get(*item).unwrap().tile,*tile);
+        assert_eq!(pack.item_icon(name).unwrap().pixel(0,0),*rgba);
+        assert_eq!(pack.tile(*tile).unwrap().pixel(0,0),*rgba);
+        assert_eq!(&atlas[slice(*tile).start..slice(*tile).start+4],rgba);
+    }
+    let sprites=crate::viewmodel::SpriteAtlas::com_pacote(&atlas,Some(&pack));
+    for (_,_,_,item,rgba,_) in &cases[..2]{
+        let hand=sprites.itens[item].camada;
+        let start=(hand-sprites.primeira_camada)as usize*bytes;
+        assert_eq!(&sprites.camadas[start..start+4],rgba);
+        let drop=sprites.drop_layers[item]as u32;
+        let start=(drop-sprites.primeira_camada)as usize*bytes;
+        assert_eq!(&sprites.camadas[start..start+4],rgba);
+    }
+    std::fs::remove_dir_all(tmp).unwrap();
+    println!("RABBIT_HIDE_COD_LOCAL_ART_OK tiles=3 icons=3 hand=2 drop=2 fallback_distinct=1");
 }

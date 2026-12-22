@@ -937,6 +937,7 @@ impl App {
         self.drops.clear();
         self.falling=crate::falling_blocks::FallingRuntime::default();
         self.orbs.clear();
+        self.detach_pig();
         self.mobs.clear();
         self.farm_clock = 0;
         self.farm_acc = 0.0;

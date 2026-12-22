@@ -55,17 +55,18 @@ pub fn age(mob: &Mob, now: u64) -> AnimalAge {
 
 pub fn accepts_food(kind: MobKind, item: ItemId) -> bool {
     match kind {
-        MobKind::Sheep | MobKind::Cow => item == ITEM_WHEAT,
-        MobKind::Pig => item == ITEM_CARROT,
-        MobKind::Chicken => matches!(item, crate::item::ITEM_SEEDS | crate::item::ITEM_MELON_SEEDS),
-        // No distinct dandelion item exists; generic ITEM_FLOWER is not one.
-        MobKind::Rabbit => matches!(item, ITEM_CARROT | ITEM_GOLDEN_CARROT),
+        MobKind::Sheep | MobKind::Cow | MobKind::MooshroomRed | MobKind::MooshroomBrown => item == ITEM_WHEAT,
+        MobKind::Pig => matches!(item, ITEM_CARROT | crate::item::ITEM_POTATO | crate::item::ITEM_BEETROOT),
+        MobKind::Chicken => matches!(item, crate::item::ITEM_SEEDS | crate::item::ITEM_MELON_SEEDS
+            | crate::item::ITEM_PUMPKIN_SEEDS | crate::item::ITEM_BEETROOT_SEEDS),
+        // Generic ITEM_FLOWER is not a dandelion.
+        MobKind::Rabbit => matches!(item, ITEM_CARROT | ITEM_GOLDEN_CARROT | crate::dye_palette::DANDELION_ITEM),
         _ => false,
     }
 }
 
-const LIVESTOCK_KINDS: [MobKind; 5] = [
-    MobKind::Pig, MobKind::Sheep, MobKind::Rabbit, MobKind::Cow, MobKind::Chicken,
+const LIVESTOCK_KINDS: [MobKind; 7] = [
+    MobKind::Pig, MobKind::Sheep, MobKind::Rabbit, MobKind::Cow, MobKind::Chicken,MobKind::MooshroomRed,MobKind::MooshroomBrown,
 ];
 
 /// Prefiltro único para não sondar o chunk do jogador nem a atração em
@@ -73,6 +74,8 @@ const LIVESTOCK_KINDS: [MobKind; 5] = [
 pub fn is_livestock_food(item: ItemId) -> bool {
     LIVESTOCK_KINDS.into_iter().any(|kind| accepts_food(kind, item))
 }
+
+fn same_species(a:MobKind,b:MobKind)->bool{a==b||(a.is_mooshroom()&&b.is_mooshroom())}
 
 fn live_livestock(mob: &Mob) -> bool {
     mob.health.is_finite() && mob.health > 0.0
@@ -87,8 +90,23 @@ fn live_livestock(mob: &Mob) -> bool {
 /// The caller validates the actual slot/stack, interaction ray and click first.
 /// Rejected feeds do not prolong love, shorten maturity or consume an item.
 pub fn feed(mob: &mut Mob, item: ItemId, now: u64) -> bool {
-    if !live_livestock(mob) || !accepts_food(mob.kind, item) || age(mob, now) != AnimalAge::Adult {
+    if !live_livestock(mob) || !accepts_food(mob.kind, item) {
         return false;
+    }
+    match age(mob, now) {
+        AnimalAge::Adult => {}
+        // Java accepts all three rabbit foods when young. The ten-percent
+        // reduction is quantized to whole seconds, never resetting the timer.
+        AnimalAge::Juvenile { until } if mob.kind == MobKind::Rabbit => {
+            let seconds_left = (until - now) / 20;
+            let seconds_grown = ((seconds_left as f32) * 0.1_f32) as u64;
+            mob.breeding = AnimalAge::Juvenile {
+                until: until.saturating_sub(seconds_grown * 20),
+            };
+            mob.farm_kept = true;
+            return true;
+        }
+        _ => return false,
     }
     mob.farm_kept = true;
     mob.breeding = AnimalAge::InLove {
@@ -107,8 +125,12 @@ pub fn feed_with_hearts(
     if !feed(mob, item, now) {
         return false;
     }
-    let center = mob.pos + Vec3::new(0.0, mob.def().height + 0.16, 0.0);
-    particles.burst_hearts(center, crate::anim::HeartBurst::Fed);
+    // A young animal grows rather than entering love. Do not show hearts;
+    // the Java happy-villager growth particle is a separate visual gap.
+    if matches!(mob.breeding, AnimalAge::InLove { .. }) {
+        let center = mob.pos + Vec3::new(0.0, mob.def().height + 0.16, 0.0);
+        particles.burst_hearts(center, crate::anim::HeartBurst::Fed);
+    }
     true
 }
 
@@ -252,7 +274,7 @@ fn birth_at_contact(
         let mut nearest = PAIR_RANGE * PAIR_RANGE;
         for j in grid.nearby(a.pos).filter(|&j| j > i) {
             let b = &mobs[j];
-            if a.id == b.id || b.kind != a.kind || !b.breeding.ready(now) {
+            if a.id == b.id || !same_species(a.kind,b.kind) || !b.breeding.ready(now) {
                 continue;
             }
             let delta = b.pos - a.pos;
@@ -273,7 +295,10 @@ fn birth_at_contact(
         while mobs.iter().any(|mob| mob.id == id) {
             id = id.wrapping_add(2) | (1 << 63);
         }
-        let mut baby = Mob::new(mobs[i].kind, mobs[i].pos, id);
+        let child_kind=if mobs[i].kind.is_mooshroom(){
+            crate::mooshroom::child_kind(mobs[i].kind,mobs[j].kind,id)
+        }else{mobs[i].kind};
+        let mut baby = Mob::new(child_kind, mobs[i].pos, id);
         baby.id = id;
         if baby.kind == MobKind::Sheep {
             baby.restore_wool_color(crate::dye_palette::offspring(
@@ -314,7 +339,7 @@ fn steer_courtship(mobs: &mut [Mob], grid: &LoveGrid) {
         let mut nearest = COURT_APPROACH_RANGE * COURT_APPROACH_RANGE;
         for j in grid.nearby(a.pos) {
             let b = &mobs[j];
-            if a.id == b.id || a.kind != b.kind || !matches!(b.breeding, AnimalAge::InLove { .. })
+            if a.id == b.id || !same_species(a.kind,b.kind) || !matches!(b.breeding, AnimalAge::InLove { .. })
                 || b.courtship_target.is_some() || b.hurt_timer > 0.0
             {
                 continue;

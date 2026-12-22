@@ -1,0 +1,65 @@
+name: "TechCraft: Geral17 animais integrados e quinze rodapés"
+on:
+  push:
+    branches: ['dot/qa-geral17-animais']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  integrated:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: App, formato, alimentos, arte e regressão Geral17
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs --lib --test dot_integracao_estado_puffer_moldura --test dot_mooshroom --test dot_coelho_dente_leao --test dot_pele_coelho --test dot_porco_montaria --test dot_curral_codec --test dot_coracoes --test dot_tesoura --test dot_drops_save --test dot_postura_save --test dot_bacalhau --test dot_integracao_rio_tesoura --test dot_paleta_cores --test modelos_mobs --test telas_chefes --test pacote_texturas --test loot_tags_receitas --test dot_pesca_itens --test survival --test final -- --nocapture)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          foreach($marker in @(
+            'GENERAL_THIRTEEN_FOOTERS_OK painting=63 restock=62 observer=59 inner_bytes=1 reopens=2 removal=1',
+            'GENERAL_ANIMALS_FIFTEEN_FOOTERS_OK pig=73 mooshroom=66 prior_footers=13 animals=5 reopens=2 inner_bytes=1 corrupt=1 legacy_restored=1',
+            'MOOSHROOM_APP_OK variants=2 stews=2 milks=2 shears_uses=2 mushrooms_red=5 mushrooms_brown=5 cows=3 wheat=1 reopens=2 version_conditional=1',
+            'RABBIT_DANDELION_APP_OK attraction=3 generic_rejected=1 adults=2 baby=1 survival_growth=1 creative_growth=1 reopened=1',
+            'FARM_FOODS_APP_OK species=2 new_foods=4 old_foods=3 rejected=4 births=2 reopened=2',
+            'RABBIT_HIDE_APP_OK hides=4 dropped=1 reopened=1',
+            'RABBIT_HIDE_COD_LOCAL_ART_OK tiles=3 icons=3 hand=2 drop=2 fallback_distinct=1',
+            'PIG_RIDE_APP_OK saddle=1 repeat=1 no_rod=1 steering=1 wall=1 dismount=1 death_drop=1 reopens=2',
+            'PIG_LOCAL_ART_OK saddle=1 rod=1')){
+            if($status -ne 0 -or $out -cnotcontains $marker){throw "Faltou $marker"}
+          }
+      - name: Preparar cenas descartáveis sem mexer no pacote
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $cows=Join-Path $env:RUNNER_TEMP 'general17-coguvacas'
+          $pigs=Join-Path $env:RUNNER_TEMP 'general17-porco'
+          $a=@(cargo +stable run --locked --example dot_qa_coguvaca -- $cows)
+          $status=$LASTEXITCODE
+          $a|Write-Output
+          if($status -ne 0 -or $a -cnotcontains 'MOOSHROOM_PREPARE_OK red=1 brown=1 cow=1 reach=3 version=66'){throw 'Coguvacas'}
+          $b=@(cargo +stable run --locked --example dot_qa_porco_montaria -- $pigs)
+          $status=$LASTEXITCODE
+          $b|Write-Output
+          if($status -ne 0 -or $b -cnotcontains 'GENERAL_PIG_PREPARE_OK adult=1 saddles=2 rod=1 wall=1 reopened=1 source_unchanged=1'){throw 'Porco'}
+          $env:TECHCRAFT_TEST_GENERAL_PIG_ROOT=$pigs
+          $out=@(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs --lib pig_ride_prepared_app -- --ignored --nocapture)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'GENERAL_PIG_PREPARED_APP_OK saddle=1 no_rod=1 steer=1 wall=1 dismount=1 reopened=1 before_save_unchanged=1'){throw 'App cenário de porco'}
+      - name: Compilar demais alvos
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs --all-targets

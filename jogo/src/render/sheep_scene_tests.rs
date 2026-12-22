@@ -98,3 +98,199 @@ fn geral_ovelhas_cores_preparadas_app() {
     assert_eq!(wool_units,u32::from(wool.count));
     println!("GENERAL_SHEEP_PREPARED_APP_OK dye=1 shears=1 wool=1 gate_walk=1 wheat=2 orange=1 reopens=2 before_save_unchanged=1");
 }
+
+// Shared livestock App test module, exercising the same curral input path.
+#[test]
+fn rabbit_dandelion_app_attract_breed_grow_reopen() {
+    use crate::{breeding::{self,AnimalAge},dye_palette::DANDELION_ITEM,
+        item::{ITEM_CARROT,ITEM_GOLDEN_CARROT,ITEM_FLOWER},mobs::MobState};
+    let mut app=App::build(AudioEngine::silent_for_test);
+    app.world=World::new(95);
+    for x in 3..=13 {for z in 3..=13 {
+        app.world.set_block_quiet(IVec3::new(x,149,z),crate::block::GRASS);
+    }}
+    app.screen=ShellScreen::Playing;app.grabbed=true;app.eco=None;app.ui_open=false;
+    app.survival.mode=GameMode::Survival;
+    app.player=Player::new(Vec3::new(8.5,150.,11.0));
+    let a=Vec3::new(7.8,150.,8.5);let b=Vec3::new(9.2,150.,8.5);
+    app.mobs=vec![Mob::new(MobKind::Rabbit,a,117),Mob::new(MobKind::Rabbit,b,119)];
+    for (slot,food) in [DANDELION_ITEM,ITEM_CARROT,ITEM_GOLDEN_CARROT,ITEM_FLOWER].into_iter().enumerate(){
+        app.survival.inventory.slots[slot]=Some(ItemStack::new(&app.items,food,4));
+    }
+    for (slot,food) in [DANDELION_ITEM,ITEM_CARROT,ITEM_GOLDEN_CARROT,ITEM_FLOWER].into_iter().enumerate(){
+        let mut animals=app.mobs.clone();
+        let initial=(animals[0].pos-app.player.pos).length();
+        for _ in 0..10{
+            crate::mobs::update_mobs_weather_with_plate_probe(&mut animals,&app.world,app.player.pos,true,1.,0.05,false,Some(food),|_|{});
+        }
+        assert_eq!(animals[0].state==MobState::FollowFood,slot!=3);
+        if slot!=3 {assert!((animals[0].pos-app.player.pos).length()<initial);}
+    }
+    let aim=|app:&mut App,id:u64|{
+        let mob=app.mobs.iter().find(|m|m.id==id).unwrap();
+        let p=mob.pos+Vec3::new(0.,mob.def().height*0.5,0.);
+        let v=p-app.player.eye();
+        app.player.yaw=(-v.x).atan2(-v.z);app.player.pitch=v.y.atan2(v.x.hypot(v.z));
+        assert_eq!(nearest_mob_hit(&app.mobs,app.player.eye(),app.player.look_dir(),4.).map(|(i,_)|app.mobs[i].id),Some(id));
+    };
+    app.survival.inventory.selected=0;
+    aim(&mut app,117);app.use_right(true);app.use_right(true);
+    aim(&mut app,119);app.use_right(true);app.use_right(true);
+    assert_eq!(app.held_stack().unwrap().count,2);
+    app.survival.inventory.selected=3;
+    for _ in 0..180 {
+        app.update(0.05);
+        if app.mobs.iter().any(|m|m.kind==MobKind::Rabbit&&m.is_juvenile()){break;}
+    }
+    let babies:Vec<_>=app.mobs.iter().filter(|m|m.kind==MobKind::Rabbit&&m.is_juvenile()).collect();
+    assert_eq!(babies.len(),1);
+    let baby_id=babies[0].id;
+    // Birth starts at a parent's feet. Keep updating AI with no food lure
+    // until the young animal has an unobstructed interaction ray.
+    let mut clear=false;
+    'wait: for _ in 0..240 {
+        let pos=app.mobs.iter().find(|m|m.id==baby_id).unwrap().pos;
+        for (dx,dz) in [(0.,1.6),(1.6,0.),(0.,-1.6),(-1.6,0.)] {
+            app.player=Player::new(pos+Vec3::new(dx,0.,dz));
+            let d=pos+Vec3::new(0.,0.15,0.)-app.player.eye();
+            app.player.yaw=(-d.x).atan2(-d.z);app.player.pitch=d.y.atan2(d.x.hypot(d.z));
+            if nearest_mob_hit(&app.mobs,app.player.eye(),app.player.look_dir(),4.)
+                .is_some_and(|(i,d)|app.mobs[i].id==baby_id &&
+                    raycast(&app.world,app.player.eye(),app.player.look_dir(),6.).is_none_or(|h|h.distance>=d)){
+                clear=true;break 'wait;
+            }
+        }
+        app.update(0.05);
+    }
+    assert!(clear);
+    app.survival.inventory.selected=0;
+    let left=|app:&App|match breeding::age(app.mobs.iter().find(|m|m.id==baby_id).unwrap(),app.farm_clock){
+        AnimalAge::Juvenile{until}=>until-app.farm_clock,_=>panic!("not juvenile")
+    };
+    let before=left(&app);app.use_right(true);
+    let after=left(&app);
+    assert_eq!(before-after,((before/20)as f32*0.1)as u64*20);
+    assert_eq!(app.held_stack().unwrap().count,1);
+    app.survival.mode=GameMode::Creative;app.use_right(true);
+    assert_eq!(app.held_stack().unwrap().count,1);
+    assert!(left(&app)<after);
+    app.survival.mode=GameMode::Survival;
+    let remaining=left(&app);
+    let dir=std::env::temp_dir().join(format!("techcraft-rabbit-dandelion-{}",std::process::id()));
+    std::fs::create_dir(&dir).unwrap();let path=dir.join("mundo.dvxl");
+    app.current_world=Some(crate::shell::WorldEntry{name:"QA coelhos".into(),slug:"qa-coelhos".into(),dir:dir.clone(),
+        save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None});
+    assert!(app.save_game());app.load_save_from(&path).unwrap();
+    assert_eq!(left(&app),remaining);
+    assert_eq!(app.survival.inventory.count_item(DANDELION_ITEM),1);
+    assert_eq!(app.mobs.iter().filter(|m|m.kind==MobKind::Rabbit&&m.is_juvenile()).count(),1);
+    std::fs::remove_dir_all(dir).unwrap();
+    println!("RABBIT_DANDELION_APP_OK attraction=3 generic_rejected=1 adults=2 baby=1 survival_growth=1 creative_growth=1 reopened=1");
+}
+
+#[test]
+fn farm_new_foods_app_pig_chicken() {
+    use crate::{breeding::{self,AnimalAge},item::{ITEM_CARROT,ITEM_POTATO,ITEM_BEETROOT,
+        ITEM_SEEDS,ITEM_MELON_SEEDS,ITEM_PUMPKIN_SEEDS,ITEM_BEETROOT_SEEDS,ITEM_WHEAT},
+        mobs::MobState};
+    let mut pairs=0;
+    for (kind,first,second,old,wrong) in [
+        (MobKind::Pig,ITEM_POTATO,ITEM_BEETROOT,vec![ITEM_CARROT],ITEM_BEETROOT_SEEDS),
+        (MobKind::Chicken,ITEM_PUMPKIN_SEEDS,ITEM_BEETROOT_SEEDS,vec![ITEM_SEEDS,ITEM_MELON_SEEDS],ITEM_BEETROOT),
+    ]{
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.world=World::new(96);
+        for x in 3..=13 {for z in 3..=13 {
+            app.world.set_block_quiet(IVec3::new(x,149,z),crate::block::GRASS);
+        }}
+        app.screen=ShellScreen::Playing;app.grabbed=true;app.eco=None;app.ui_open=false;
+        app.survival.mode=GameMode::Survival;
+        app.player=Player::new(Vec3::new(8.5,150.,11.0));
+        let a=Vec3::new(7.8,150.,8.5);let b=Vec3::new(9.2,150.,8.5);
+        app.mobs=vec![Mob::new(kind,a,217),Mob::new(kind,b,219)];
+        let accepted=std::iter::once(first).chain(std::iter::once(second)).chain(old);
+        for food in accepted.chain([wrong,ITEM_WHEAT]){
+            let expects=food!=wrong&&food!=ITEM_WHEAT;
+            assert_eq!(breeding::accepts_food(kind,food),expects);
+            let mut animals=app.mobs.clone();
+            for _ in 0..10{
+                crate::mobs::update_mobs_weather_with_plate_probe(&mut animals,&app.world,app.player.pos,true,1.,0.05,false,Some(food),|_|{});
+            }
+            assert_eq!(animals[0].state==MobState::FollowFood,expects);
+            if expects {assert!((animals[0].pos-app.player.pos).length()<(a-app.player.pos).length());}
+        }
+        app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,first,3));
+        app.survival.inventory.slots[1]=Some(ItemStack::new(&app.items,second,3));
+        app.survival.inventory.slots[2]=Some(ItemStack::new(&app.items,wrong,3));
+        let aim=|app:&mut App,id:u64|{
+            let mob=app.mobs.iter().find(|m|m.id==id).unwrap();
+            let target=mob.pos+Vec3::new(0.,mob.def().height*0.5,0.)-app.player.eye();
+            app.player.yaw=(-target.x).atan2(-target.z);
+            app.player.pitch=target.y.atan2(target.x.hypot(target.z));
+            assert_eq!(nearest_mob_hit(&app.mobs,app.player.eye(),app.player.look_dir(),4.).map(|(i,_)|app.mobs[i].id),Some(id));
+        };
+        app.survival.inventory.selected=0;
+        aim(&mut app,217);app.use_right(true);app.use_right(true);
+        assert_eq!(app.held_stack().unwrap().count,2);
+        app.survival.inventory.selected=1;
+        aim(&mut app,219);app.use_right(true);app.use_right(true);
+        assert_eq!(app.held_stack().unwrap().count,2);
+        app.survival.inventory.selected=2;
+        for _ in 0..180{
+            app.update(0.05);
+            if app.mobs.iter().any(|m|m.kind==kind&&m.is_juvenile()){break;}
+        }
+        assert_eq!(app.mobs.iter().filter(|m|m.kind==kind&&m.is_juvenile()).count(),1);
+        assert!(app.mobs.iter().filter(|m|m.kind==kind&&!m.is_juvenile()).all(|m|matches!(m.breeding,AnimalAge::Cooldown{..})));
+        let dir=std::env::temp_dir().join(format!("techcraft-farm-foods-{}-{pairs}",std::process::id()));
+        std::fs::create_dir(&dir).unwrap();let path=dir.join("mundo.dvxl");
+        app.current_world=Some(crate::shell::WorldEntry{name:"QA alimentos".into(),slug:"qa-alimentos".into(),dir:dir.clone(),
+            save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None});
+        assert!(app.save_game());app.load_save_from(&path).unwrap();
+        assert_eq!(app.survival.inventory.count_item(first),2);
+        assert_eq!(app.survival.inventory.count_item(second),2);
+        assert_eq!(app.mobs.iter().filter(|m|m.kind==kind&&m.is_juvenile()).count(),1);
+        std::fs::remove_dir_all(dir).unwrap();
+        pairs+=1;
+    }
+    println!("FARM_FOODS_APP_OK species=2 new_foods=4 old_foods=3 rejected=4 births=2 reopened=2");
+}
+
+#[test]
+fn rabbit_hide_app_combat_drop_and_reopen() {
+    use crate::item::{ITEM_RABBIT_HIDE,ITEM_DIAMOND_SWORD,ITEM_RAW_RABBIT};
+    let mut app=App::build(AudioEngine::silent_for_test);
+    app.world=World::new(97);
+    let pos=Vec3::new(8.5,150.,8.5);
+    for x in 5..=11{for z in 5..=12{
+        app.world.set_block_quiet(IVec3::new(x,149,z),crate::block::GRASS);
+    }}
+    app.player=Player::new(Vec3::new(8.5,150.,11.1));
+    let target=pos+Vec3::new(0.,0.25,0.)-app.player.eye();
+    app.player.yaw=(-target.x).atan2(-target.z);app.player.pitch=target.y.atan2(target.x.hypot(target.z));
+    app.screen=ShellScreen::Playing;app.grabbed=true;app.eco=None;app.ui_open=false;
+    app.survival.mode=GameMode::Survival;
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_DIAMOND_SWORD,1));
+    app.survival.inventory.selected=0;
+    let mut kills=0;let mut hides=0;
+    // Deterministic seeds, actual attack route, not fabricated dropped items.
+    for seed in 100..164{
+        let mut rabbit=Mob::new(MobKind::Rabbit,pos,seed);rabbit.health=1.;
+        app.mobs=vec![rabbit];app.attack_cooldown=0.;
+        assert!(app.attack_tick());assert!(app.mobs.is_empty());
+        kills+=1;
+        hides=app.drops.iter().filter(|d|d.stack.item==ITEM_RABBIT_HIDE).map(|d|u32::from(d.stack.count)).sum::<u32>();
+        if hides>=4{break;}
+    }
+    assert_eq!(hides,4);
+    assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_RAW_RABBIT).map(|d|u32::from(d.stack.count)).sum::<u32>(),kills);
+    let dir=std::env::temp_dir().join(format!("techcraft-hide-app-{}",std::process::id()));
+    std::fs::create_dir(&dir).unwrap();let path=dir.join("mundo.dvxl");
+    app.current_world=Some(crate::shell::WorldEntry{name:"QA pele".into(),slug:"qa-pele".into(),dir:dir.clone(),
+        save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None});
+    assert!(app.save_game());app.load_save_from(&path).unwrap();
+    let hides_after=app.drops.iter().filter(|d|d.stack.item==ITEM_RABBIT_HIDE).map(|d|u32::from(d.stack.count)).sum::<u32>();
+    assert_eq!(hides_after,4);
+    std::fs::remove_dir_all(dir).unwrap();
+    println!("RABBIT_HIDE_APP_OK hides=4 dropped=1 reopened=1");
+}

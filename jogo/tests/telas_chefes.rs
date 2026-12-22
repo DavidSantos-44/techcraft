@@ -196,7 +196,7 @@ fn dragao_proporcoes_e_uv_dentro_da_folha() {
                 assert!(rect[0] >= 0.0 && rect[1] >= 0.0);
                 assert!(rect[0] + rect[2] <= sw && rect[1] + rect[3] <= sh);
             }
-            PartTex::Tile { .. } => panic!("dragão com tile legado, esperado folha"),
+            PartTex::Tile { .. } | PartTex::CrossPlant{..} => panic!("dragão com tile legado, esperado folha"),
         }
         for face in part_faces(part) {
             assert_eq!(face.tile, EntitySheet::Dragon.layer());
