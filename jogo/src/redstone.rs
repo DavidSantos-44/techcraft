@@ -154,7 +154,7 @@ fn comparator_target(world:&World,pos:IVec3,state:ComparatorState,ctx:Comparator
         }).unwrap_or(0)
     } else if crate::furnace::FurnaceKind::from_block(id).is_some() {
         ctx.and_then(|c| c.furnaces.get(&rear).map(|f| f.analog_signal(c.items))).unwrap_or(0)
-    } else if crate::block::is_chest(id) {
+    } else if crate::block::is_chest(id)||crate::barrel::is_barrel(id) {
         ctx.and_then(|c| Some(crate::storage::chest_analog_signal(world, rear, c.chests?, c.items)))
             .unwrap_or(0)
     } else if source_output_to(id,rear,pos) {15} else if conductor(world,id) {solid_power(world,rear,true)}

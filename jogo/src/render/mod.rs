@@ -4208,9 +4208,9 @@ impl App {
             self.close_ui();
         }
         // Só o lado quebrado dropa seu inventário; o parceiro vira simples.
-        if crate::block::is_chest(hit.id) {
+        if crate::block::is_chest(hit.id)||crate::barrel::is_barrel(hit.id) {
             self.redstone.notify_chest_inventory(&self.world, hit.block);
-            let other = crate::storage::detach_chest(&mut self.world, hit.block);
+            let other = if crate::barrel::is_barrel(hit.id){None}else{crate::storage::detach_chest(&mut self.world, hit.block)};
             if let Some(other) = other { self.queue_affected(other); }
             if let Some(mut chest) = self.chests.remove(&hit.block) {
                 let center = Vec3::new(hit.block.x as f32 + 0.5, hit.block.y as f32 + 0.5, hit.block.z as f32 + 0.5);
@@ -5329,7 +5329,8 @@ impl App {
                     self.open_ender_chest(hit.block);
                     return;
                 }
-                if crate::block::is_chest(hit.id) {
+                if crate::block::is_chest(hit.id)||crate::barrel::is_barrel(hit.id) {
+                    if crate::barrel::is_barrel(hit.id)&&!crate::barrel::qa_scope(&self.world){return;}
                     self.open_chest(hit.block);
                     return;
                 }
@@ -5755,6 +5756,12 @@ impl App {
                     } else if placed == crate::block::ENDER_CHEST {
                         placed = crate::storage::ender_chest_block(ChestFacing::from_look(dir));
                         self.world.set_block(pos, placed);
+                    } else if crate::barrel::is_barrel(placed){
+                        if !crate::barrel::qa_scope(&self.world)||crate::block::is_fluid(self.world.get_block(pos)){return;}
+                        let Some(facing)=crate::barrel::Facing::from_look_qa(dir)else{return;};
+                        placed=facing.id();self.world.set_block(pos,placed);
+                        self.chests.entry(pos).or_default();
+                        self.redstone.notify_chest_inventory(&self.world,pos);
                     } else if placed == CHEST {
                         let mode = if !sneaking { ChestJoinMode::Auto }
                             else if crate::block::is_chest(hit.id) { ChestJoinMode::Against(hit.block) }
@@ -6006,7 +6013,7 @@ impl App {
 
     fn open_chest_with_loot(&mut self, pos:IVec3, mut roll:impl FnMut(u64,&ItemRegistry)->Option<Vec<ItemStack>>) {
         let Some(view)=world_chest_view(&self.world,pos) else {return;};
-        if !self.world.ship_treasures().is_empty() {
+        if !crate::barrel::is_barrel(self.world.get_block(pos))&&!self.world.ship_treasures().is_empty() {
             let (first,second)=view.halves();
             for half in std::iter::once(first).chain(second) {
                 use crate::ship_treasure::{open_ship_treasure,Outcome};
@@ -10126,6 +10133,10 @@ impl App {
             let report = if let Some(session)=&mut self.shulker_session {
                 tech.tick_shulker_qa(&self.world,&mut self.chests,&mut session.boxes,dt.min(0.1),&self.items,
                     |cp|self.streamer.is_active(cp))
+            } else if crate::barrel::qa_scope(&self.world) {
+                let mut no_boxes=crate::shulker_box::ShulkerBoxes::default();
+                tech.tick_shulker_qa(&self.world,&mut self.chests,&mut no_boxes,dt.min(0.1),&self.items,
+                    |cp|self.streamer.is_active(cp))
             } else {
                 tech.tick(&mut self.world,&mut self.chests,&mut self.furnaces,dt.min(0.1),&self.items)
             };
@@ -13364,8 +13375,9 @@ impl ApplicationHandler for App {
                             }
                             let inventory_views=self.survival.inventory.slots.map(|s|self.slot_view(s));
                             let cursor=self.cursor_stack.map(|s|self.slot_view(Some(s)));
-                            pack.and_then(|pack|crate::hud::build_java_chest_ui(
-                                aspect,&layout,&chest_views,&inventory_views,cursor,self.mouse_ndc,pack,
+                            let title=if crate::barrel::is_barrel(self.world.get_block(pos)){"Barril"}else if view.len()>27{"Baú grande"}else{"Baú"};
+                            pack.and_then(|pack|crate::hud::build_java_named_chest_ui(
+                                aspect,&layout,&chest_views,&inventory_views,cursor,self.mouse_ndc,pack,title,
                             )).unwrap_or_else(||build_chest_ui(
                                 aspect,&layout,&chest_views,&inventory_views,cursor,self.mouse_ndc,
                             ))
@@ -19743,4 +19755,38 @@ fn placa_estilo_qa_app_consumo_luz_faces_cera(){
     app.world.set_block_quiet(pose.support(at),STONE);assert!(app.world.place_sign(at,pose));
     assert!(!app.world.sign_texts()[&at].decorated());
     println!("SIGN_STYLE_APP_OK consumed=5 repeated=0 creative=1 faces=2 light_unchanged=1 outline=9 cache=1 wax_blocks=2 reopen=1 reset=1");
+}
+
+#[cfg(test)]
+#[test]
+fn barrel_qa_app_places_opens_covered_saves_and_breaks(){
+ use crate::{block::AIR,barrel::{QA_SEED,mark_arena,Facing},item::{ITEM_BARREL,ITEM_DIAMOND,ITEM_IRON_AXE}};
+ let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(QA_SEED);mark_arena(&mut app.world);
+ app.survival.mode=GameMode::Survival;app.eco=None;app.screen=ShellScreen::Playing;app.grabbed=true;app.ui_open=false;
+ let support=IVec3::new(8,150,7);let at=support+IVec3::new(0,0,1);
+ for x in 6..=10{for z in 6..=13{for y in 149..=155{app.world.set_block_quiet(IVec3::new(x,y,z),if y==149{STONE}else{AIR});}}}
+ app.world.set_block_quiet(support,STONE);app.player=Player::new(Vec3::new(8.5,150.,11.5));
+ let aim=|app:&mut App,p:Vec3|{let d=p-app.player.eye();app.player.yaw=(-d.x).atan2(-d.z);app.player.pitch=d.y.atan2(d.x.hypot(d.z));};
+ aim(&mut app,Vec3::new(8.5,150.5,8.0));
+ app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_BARREL,1));app.survival.inventory.selected=0;
+ app.use_right(true);assert_eq!(app.world.get_block(at),Facing(1).id());assert!(app.survival.inventory.held().is_none());
+ app.world.set_block_quiet(at+IVec3::new(0,1,0),STONE);
+ aim(&mut app,Vec3::new(8.5,150.5,9.0));app.use_right(true);
+ assert_eq!(app.chest_open,Some(at));let view=world_chest_view(&app.world,at).unwrap();assert_eq!(view.len(),27);
+ let (layout,_)=app.chest_layout_for(false);app.cursor_stack=Some(ItemStack::new(&app.items,ITEM_DIAMOND,3));
+ let rect=layout.chest[0];app.mouse_ndc=((rect.0+rect.2)*0.5,(rect.1+rect.3)*0.5);app.ui_click(false);
+ assert!(app.cursor_stack.is_none());assert_eq!(app.chests[&at].slots[0].unwrap().count,3);
+ assert!(app.close_ui_key(KeyCode::Escape));
+ let dir=std::env::temp_dir().join(format!("tc-barrel-app-{}",std::process::id()));std::fs::create_dir_all(&dir).unwrap();let path=dir.join("mundo.dvxl");
+ app.current_world=Some(crate::shell::WorldEntry{name:"QA Barril".into(),slug:"qa-barril".into(),dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None});
+ assert!(app.save_game());app.load_save_from(&path).unwrap();app.eco=None;app.screen=ShellScreen::Playing;app.grabbed=true;
+ assert_eq!(app.chests[&at].slots[0].unwrap().count,3);assert_eq!(app.world.get_block(at),Facing(1).id());
+ app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_IRON_AXE,1));
+ aim(&mut app,Vec3::new(8.5,150.5,9.0));app.mouse_left=true;
+ for _ in 0..120{if app.world.get_block(at).is_air(){break;}app.break_tick(0.05);}
+ assert_eq!(app.world.get_block(at),AIR);assert!(!app.chests.contains_key(&at));
+ assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_DIAMOND).map(|d|u32::from(d.stack.count)).sum::<u32>(),3);
+ assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_BARREL).map(|d|u32::from(d.stack.count)).sum::<u32>(),1);
+ std::fs::remove_dir_all(dir).unwrap();
+ println!("BARREL_APP_QA_OK placed=1 covered=1 slots=27 inserted=3 reopened=1 barrel_drop=1 content_drop=3");
 }

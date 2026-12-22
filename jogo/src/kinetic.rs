@@ -1171,7 +1171,7 @@ fn shulker_hopper_endpoint<'a>(
     let block=world.get_block(pos);
     if block==crate::block::SHULKER_BOX_QA {
         boxes.placed_chest_mut(crate::shulker_box::BoxAnchor {dimension:world.dimension,pos})
-    } else if crate::block::is_chest(block) {
+    } else if crate::block::is_chest(block)||crate::barrel::is_barrel(block) {
         Some(chests.entry(pos).or_default())
     } else { None }
 }

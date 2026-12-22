@@ -448,6 +448,7 @@ pub const OAK_WALL_SIGN_FIRST:BlockId=BlockId(594);
 pub const OAK_SIGN_LAST:BlockId=BlockId(597);
 pub const DANDELION:BlockId=crate::dye_palette::DANDELION_BLOCK;
 pub const HONEYCOMB_BLOCK:BlockId=BlockId(630);
+pub const BARREL:BlockId=BlockId(crate::barrel::FIRST);
 pub fn beehive_front_tile(id:BlockId,axis:usize,sign:i32)->Option<u16>{
     let h=crate::bee::HivePose::from_id(id)?;
     let (x,z)=facing_offset(h.facing);
@@ -3000,6 +3001,10 @@ impl BlockRegistry {
         }}}
         r.defs.push(convert(custom("bloco de favo de mel",[0.90,0.58,0.13],tex::TILE_HONEYCOMB_BLOCK,true).hardness(0.6).drop(it::ITEM_HONEYCOMB_BLOCK,1,1)));
         debug_assert_eq!(r.defs.len(),HONEYCOMB_BLOCK.0 as usize+1);
+        for _ in 631..797 {r.defs.push(convert(custom("reserva isolada",[0.,0.,0.],tex::TILE_STONE,false)));}
+        for _ in 797..=802 {r.defs.push(convert(Def{tiles:[tex::TILE_BARREL_TOP,tex::TILE_BARREL_SIDE,tex::TILE_BARREL_BOTTOM],
+            ..base("barril",[0.64,0.49,0.27],tex::TILE_BARREL_SIDE)}.hardness(2.5).tool(ToolKind::Axe,0).drop(it::ITEM_BARREL,1,1)));}
+        debug_assert_eq!(r.defs.len(),crate::barrel::LAST as usize+1);
         r
     }
 

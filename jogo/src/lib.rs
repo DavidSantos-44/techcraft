@@ -125,3 +125,5 @@ pub mod spring_pilot;
 
 pub mod dye_palette;
 pub mod bee;
+
+pub mod barrel;

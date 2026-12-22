@@ -139,7 +139,7 @@ pub fn is_fuel(item: ItemId) -> bool {
 pub const LAVA_BUCKET_BURN_SECS: f32 = 100.0 * COOK_SECS;
 
 pub fn furnace_fuel_burn_secs(item: ItemId) -> f32 {
-    if item == crate::item::ITEM_LAVA_BUCKET {
+    if item==crate::item::ITEM_BARREL {1.5*COOK_SECS} else if item == crate::item::ITEM_LAVA_BUCKET {
         LAVA_BUCKET_BURN_SECS
     } else {
         fuel_burn_secs(item)
