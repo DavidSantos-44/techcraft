@@ -299,6 +299,58 @@ pub fn biome_at(seed: u64, x: i32, z: i32) -> Biome {
     biome_from(climate_at_height(seed, x, z, height), height)
 }
 
+/// Amostra determinística da coluna do jogador. A altura usada aqui é a
+/// gerada, não a altura editável do World. Cache pequeno e exato (seed e
+/// coordenadas inteiras), sem aproximar fronteiras de rio/bioma nem alterar
+/// mundo, relight, clima ou a frequência de atualização.
+#[derive(Clone, Copy)]
+struct PlayerColumn {
+    key: (u64, i32, i32),
+    height: i32,
+    water: Option<Biome>,
+    climate: Option<Climate>,
+}
+
+#[derive(Default)]
+pub struct PlayerColumnCache(std::cell::Cell<Option<PlayerColumn>>);
+
+impl PlayerColumnCache {
+    fn column(&self, seed: u64, x: i32, z: i32) -> PlayerColumn {
+        let key = (seed, x, z);
+        if let Some(column) = self.0.get().filter(|c| c.key == key) {
+            return column;
+        }
+        let column = PlayerColumn {
+            key,
+            height: crate::generation::terrain_height(seed, x, z),
+            water: crate::generation::water_body_at(seed, x, z),
+            climate: None,
+        };
+        self.0.set(Some(column));
+        column
+    }
+
+    fn fill_climate(&self, mut column: PlayerColumn) -> Climate {
+        if let Some(climate) = column.climate {
+            return climate;
+        }
+        let (seed, x, z) = column.key;
+        let climate = climate_at_height(seed, x, z, column.height);
+        column.climate = Some(climate);
+        self.0.set(Some(column));
+        climate
+    }
+
+    pub fn biome(&self, seed: u64, x: i32, z: i32) -> Biome {
+        let column = self.column(seed, x, z);
+        column.water.unwrap_or_else(|| biome_from(self.fill_climate(column), column.height))
+    }
+
+    pub fn climate(&self, seed: u64, x: i32, z: i32) -> Climate {
+        self.fill_climate(self.column(seed, x, z))
+    }
+}
+
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t.clamp(0.0, 1.0)
 }
@@ -352,5 +404,92 @@ pub fn water_tint(climate: Climate, surface_height: i32) -> [f32; 3] {
         lerp3(cold, temperate, climate.temperature / 0.45)
     } else {
         lerp3(temperate, hot, (climate.temperature - 0.45) / 0.55)
+    }
+}
+
+#[cfg(test)]
+mod player_column_cache_tests {
+    use super::*;
+    use std::{hint::black_box, time::Instant};
+
+    // A mesma sequência de consultas do App: sobrevivência, neblina, F3
+    // (clima, bioma e precipitação), partículas de chuva e ambiente.
+    fn legacy(seed:u64, x:i32, z:i32, debug:bool) -> (Vec<Biome>, Option<Climate>) {
+        let mut biomes = vec![biome_at(seed,x,z), biome_at(seed,x,z)];
+        let climate = if debug {
+            let c = climate_at(seed,x,z);
+            biomes.push(biome_at(seed,x,z));
+            biomes.push(biome_at(seed,x,z));
+            Some(c)
+        } else {None};
+        biomes.push(biome_at(seed,x,z));
+        biomes.push(biome_at(seed,x,z));
+        (biomes,climate)
+    }
+
+    fn cached(cache:&PlayerColumnCache, seed:u64, x:i32, z:i32, debug:bool)
+        -> (Vec<Biome>, Option<Climate>) {
+        let mut biomes = vec![cache.biome(seed,x,z),cache.biome(seed,x,z)];
+        let climate = if debug {
+            let c = cache.climate(seed,x,z);
+            biomes.push(cache.biome(seed,x,z));
+            biomes.push(cache.biome(seed,x,z));
+            Some(c)
+        } else {None};
+        biomes.push(cache.biome(seed,x,z));
+        biomes.push(cache.biome(seed,x,z));
+        (biomes,climate)
+    }
+
+    #[test]
+    fn player_column_cache_exact_across_seeds_boundaries_and_repeated_frames() {
+        let cache=PlayerColumnCache::default();
+        // Cruza bordas negativas, muda de seed e retorna a uma coluna antiga.
+        let paths=[
+            (7,(-1,-1)),(7,(0,0)),(7,(15,15)),(7,(16,16)),
+            (10972397103727567392,(336,-247)),(10972397103727567392,(379,-231)),
+            (10972397103727567392,(380,-232)),(7,(-1,-1)),
+        ];
+        let mut frames=0;
+        let mut queries=0;
+        let mut old=Vec::new();
+        let mut new=Vec::new();
+        for (seed,(x,z)) in paths {
+            // Aquecer o gerador compartilhado, sem aquecer o cache do App.
+            black_box(biome_at(seed,x,z));
+            for frame in 0..32 {
+                let debug=frame%3==0;
+                let start=Instant::now();
+                let a=black_box(legacy(seed,x,z,debug));
+                old.push(start.elapsed().as_nanos());
+                let start=Instant::now();
+                let b=black_box(cached(&cache,seed,x,z,debug));
+                new.push(start.elapsed().as_nanos());
+                assert_eq!(a,b,"{seed} {x} {z} frame {frame}");
+                if let (Some(a),Some(b))=(a.1,b.1) {
+                    let bits=|c:Climate| [c.temperature.to_bits(),c.humidity.to_bits(),
+                        c.continentalness.to_bits(),c.erosion.to_bits(),c.weirdness.to_bits()];
+                    assert_eq!(bits(a),bits(b));
+                }
+                frames+=1;
+                queries+=a.0.len();
+                assert_eq!(cache.0.get().unwrap().key,(seed,x,z));
+            }
+        }
+        old.sort_unstable();new.sort_unstable();
+        println!("PLAYER_COLUMN_CACHE_OK columns=8 frames={frames} biome_queries={queries} exact=1 old_p50_ns={} new_p50_ns={} old_p95_ns={} new_p95_ns={}",
+            old[frames/2],new[frames/2],old[frames*95/100],new[frames*95/100]);
+        // Coluna seca e aquática: clima é preguiçoso mas resultado jamais
+        // usa uma amostra vizinha (inclusive no rio).
+        let seed=10972397103727567392;
+        let found=(-250..=-220).flat_map(|z|(365..=390).map(move |x|(x,z)))
+            .find(|&(x,z)|crate::generation::water_body_at(seed,x,z).is_some())
+            .expect("cachoeira de referência");
+        let (x,z)=found;
+        let wet=PlayerColumnCache::default();
+        assert_eq!(wet.biome(seed,x,z),biome_at(seed,x,z));
+        assert!(wet.0.get().unwrap().climate.is_none());
+        assert_eq!(wet.climate(seed,x,z),climate_at(seed,x,z));
+        assert!(wet.0.get().unwrap().climate.is_some());
     }
 }

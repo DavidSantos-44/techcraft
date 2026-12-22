@@ -1797,8 +1797,7 @@ impl BlockRegistry {
     pub fn new() -> Self {
         use crate::texture as tex;
         let mut r = Self { defs: Vec::new() };
-        let mut add = |d: Def| {
-            r.defs.push(BlockDef {
+        let convert = |d: Def| BlockDef {
                 name: d.name,
                 solid: d.solid,
                 opaque: d.opaque,
@@ -1813,8 +1812,8 @@ impl BlockRegistry {
                 min_tool_tier: d.min_tool_tier,
                 drop: d.drop,
                 xp_drop: d.xp_drop,
-            });
         };
+        let mut add = |d: Def| r.defs.push(convert(d));
 
         // Dureza/ferramenta/drop seguem o modelo clássico do gênero:
         // pedra e minérios pedem picareta (tier mínimo por minério),
@@ -2997,9 +2996,9 @@ impl BlockRegistry {
             let mut d=custom(name,[0.86,0.64,0.30],side,true).hardness(0.6).tool(ToolKind::Axe,0);
             d.tiles=[top,side,bottom];
             if !nest {d=d.drop(item,1,1);}
-            add(d);
+            r.defs.push(convert(d));
         }}}
-        add(custom("bloco de favo de mel",[0.90,0.58,0.13],tex::TILE_HONEYCOMB_BLOCK,true).hardness(0.6).drop(it::ITEM_HONEYCOMB_BLOCK,1,1));
+        r.defs.push(convert(custom("bloco de favo de mel",[0.90,0.58,0.13],tex::TILE_HONEYCOMB_BLOCK,true).hardness(0.6).drop(it::ITEM_HONEYCOMB_BLOCK,1,1)));
         debug_assert_eq!(r.defs.len(),HONEYCOMB_BLOCK.0 as usize+1);
         r
     }

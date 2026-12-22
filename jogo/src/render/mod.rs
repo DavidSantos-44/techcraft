@@ -2404,6 +2404,7 @@ struct App {
     /// Tempos de CPU por etapa do frame, para o F3.
     cpu_stages: CpuStages,
     f3_locations: std::cell::RefCell<crate::perf::F3SpatialCache>,
+    player_column: crate::biome::PlayerColumnCache,
     /// Áudio procedural (silencioso sem feature/dispositivo).
     audio: AudioEngine,
     /// Vida do frame anterior: queda de vida vira som de dano.
@@ -2673,6 +2674,7 @@ impl App {
             visible_cache: VisibleCache::default(),
             cpu_stages: CpuStages::default(),
             f3_locations: Default::default(),
+            player_column: Default::default(),
             audio: make_audio(),
             audio_prev_health: 20.0,
             audio_step_acc: 0.0,
@@ -9982,7 +9984,7 @@ impl App {
         // Ambiente: lava/fogo queimam, água e chuva apagam, submerso
         // gasta ar, cacto espeta.
         let player_block = self.player.pos.block_pos();
-        let player_biome = crate::biome::biome_at(
+        let player_biome = self.player_column.biome(
             self.base_seed,
             player_block.x,
             player_block.z,
@@ -10371,8 +10373,8 @@ impl App {
         } else if self.world.dimension == Dimension::Final {
             "DIMENSAO FINAL".to_string()
         } else {
-            let climate = crate::biome::climate_at(self.base_seed, bx, bz);
-            let name = crate::biome::biome_at(self.base_seed, bx, bz).name();
+            let climate = self.player_column.climate(self.base_seed, bx, bz);
+            let name = self.player_column.biome(self.base_seed, bx, bz).name();
             if pos.y < surface_y as f32 - 3.0 && sky_light < 8 {
                 format!("{name} (SUBSOLO)")
             } else {
@@ -10471,7 +10473,7 @@ impl App {
             weather: if self.world.dimension != Dimension::Overworld {
                 String::new()
             } else {
-                let biome = crate::biome::biome_at(
+                let biome = self.player_column.biome(
                     self.base_seed,
                     pos.x.floor() as i32,
                     pos.z.floor() as i32,
@@ -11442,7 +11444,7 @@ impl App {
             && self.weather.intensity > 0.2
         {
             let eye = self.player.eye();
-            let biome = crate::biome::biome_at(
+            let biome = self.player_column.biome(
                 self.base_seed,
                 eye.x.floor() as i32,
                 eye.z.floor() as i32,
@@ -11657,7 +11659,7 @@ impl App {
         // posições analíticas ancoradas no mundo.
         if self.world.dimension == Dimension::Overworld {
             let eye_p = self.player.eye();
-            let biome_p = crate::biome::biome_at(self.base_seed, eye_p.x.floor() as i32, eye_p.z.floor() as i32);
+            let biome_p = self.player_column.biome(self.base_seed, eye_p.x.floor() as i32, eye_p.z.floor() as i32);
             let ctx = crate::ambience::ContextoParticulas {
                 vento: self.amb_env.vento,
                 chuva: self.amb_env.chuva,
@@ -12930,7 +12932,7 @@ impl ApplicationHandler for App {
                     // intensidade (sem corte seco).
                     let mut weather_fog = 1.0f32;
                     if self.world.dimension == Dimension::Overworld {
-                        let biome = crate::biome::biome_at(
+                        let biome = self.player_column.biome(
                             self.base_seed,
                             eye.x.floor() as i32,
                             eye.z.floor() as i32,
@@ -19580,4 +19582,96 @@ fn abelhas_qa_app_feed_flower_uma_vez(){
     let bytes=save::world_to_bytes(&app.world);let opened=save::game_from_bytes(&bytes).unwrap().world;
     assert_eq!(opened.bees,app.world.bees);
     println!("BEES_BREED_APP_OK fed=2 flowers_consumed=2 repeated=0 baby=1 reopened=1");
+}
+
+#[cfg(test)]
+mod player_column_app_test {
+    use super::*;
+    use crate::biome::{biome_at,climate_at};
+
+    #[test]
+    fn player_column_cache_app_f3_and_weather_survive_teleport_seed_and_dimension() {
+        let mut app=App::build(AudioEngine::silent_for_test);
+        for (seed,x,z) in [(7,-1,-1),(7,16,16),(10972397103727567392,379,-231)] {
+            app.base_seed=seed;
+            app.world=World::new(seed);
+            app.player.pos=Vec3::new(x as f32+0.5,235.,z as f32+0.5);
+            app.weather.kind=crate::weather::WeatherKind::Rain;
+            let direct=biome_at(seed,x,z);
+            let c=climate_at(seed,x,z);
+            let expected=format!("{} T{:.2} U{:.2}",direct.name(),c.temperature,c.humidity);
+            let precip=match precipitation_at(app.weather.kind,direct) {
+                Precipitation::Rain=>"CHOVENDO AQUI",
+                Precipitation::Snow=>"NEVANDO AQUI",
+                Precipitation::None=>"SECO AQUI (DESERTO)",
+            };
+            // Mesmo texto e clima de jogo em quadro repetido; nenhuma
+            // dependência de resolução, textura, configuração ou câmera.
+            for _ in 0..3 {
+                let info=app.debug_info();
+                assert_eq!(info.biome,expected);
+                assert!(info.weather.contains(precip));
+                assert_eq!(app.player_column.biome(seed,x,z),direct);
+            }
+        }
+        // A dimensão não deve herdar a etiqueta do Overworld.
+        app.world.dimension=Dimension::Final;
+        let info=app.debug_info();
+        assert_eq!(info.biome,"DIMENSAO FINAL");
+        assert!(info.weather.is_empty());
+        println!("PLAYER_COLUMN_APP_OK seeds=2 positions=3 frames=9 dimension=1");
+    }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "precisa do cenário Geral de abelhas preparado"]
+fn geral_abelhas_coleta_e_cria_mesmo_save() {
+    use std::fs;
+    use crate::{bee::Phase,item::{ITEM_HONEYCOMB,ITEM_HONEY_BOTTLE}};
+    let root=PathBuf::from(std::env::var_os("TECHCRAFT_TEST_GENERAL_BEES_ROOT").unwrap());
+    let entry=crate::shell::list_worlds(&root.join("mundos")).into_iter()
+        .find(|e|e.slug=="qa-abelhas-coleta-e-cria").unwrap();
+    let original=fs::read(&entry.save_path).unwrap();
+    let mut app=App::build(AudioEngine::silent_for_test);
+    app.load_save_in_preview_scope(&entry.save_path,None).unwrap();
+    app.current_world=Some(entry.clone());
+    app.screen=ShellScreen::Playing;app.grabbed=true;app.ui_open=false;
+    assert_eq!(app.world.bees.bees.len(),2);
+    assert_eq!(app.world.bees.hives.len(),3);
+    let aim=|app:&mut App,to:Vec3,feet:Vec3|{
+        app.player=Player::new(feet);
+        let d=to-app.player.eye();
+        app.player.yaw=(-d.x).atan2(-d.z);app.player.pitch=d.y.atan2(d.x.hypot(d.z));
+    };
+    for (i,x) in [5,10].into_iter().enumerate(){
+        app.survival.inventory.selected=i;
+        aim(&mut app,Vec3::new(x as f32+0.5,145.5,5.5),Vec3::new(x as f32+0.5,143.,8.5));
+        app.use_right(true);app.use_right(true);
+        assert_eq!(app.world.bees.hives[&IVec3::new(x,145,5)].honey,0);
+    }
+    assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_HONEYCOMB).map(|d|u32::from(d.stack.count)).sum::<u32>(),3);
+    assert_eq!(app.survival.inventory.count_item(ITEM_HONEY_BOTTLE),1);
+    app.survival.inventory.selected=2;
+    let positions:Vec<_>=app.world.bees.bees.iter().map(|b|b.pos).collect();
+    for p in positions{
+        aim(&mut app,p,Vec3::new(p.x,143.,11.));
+        app.use_right(true);app.use_right(true);
+    }
+    assert_eq!(app.survival.inventory.slots[2].unwrap().count,6);
+    assert_eq!(app.world.bees.ages.len(),2);
+    let mut colony=std::mem::take(&mut app.world.bees);
+    for _ in 0..80{colony.tick_qa(&mut app.world,true,true,None);}
+    app.world.bees=colony;
+    assert_eq!(app.world.bees.bees.len(),3);
+    assert_eq!(app.world.bees.bees.iter().filter(|b|app.world.bees.juvenile(b.id)).count(),1);
+    assert!(app.world.bees.bees.iter().any(|b|b.phase!=Phase::Inside));
+    assert_eq!(fs::read(&entry.save_path).unwrap(),original);
+    assert!(app.save_game());
+    app.load_save_in_preview_scope(&entry.save_path,None).unwrap();
+    assert_eq!(app.world.bees.bees.len(),3);
+    assert_eq!(app.world.bees.bees.iter().filter(|b|app.world.bees.juvenile(b.id)).count(),1);
+    assert_eq!(app.survival.inventory.count_item(ITEM_HONEY_BOTTLE),1);
+    assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_HONEYCOMB).map(|d|u32::from(d.stack.count)).sum::<u32>(),3);
+    println!("GENERAL_BEES_APP_OK full=2 comb=3 honey=1 fed=2 baby=1 reopen=1 before_save_unchanged=1");
 }
