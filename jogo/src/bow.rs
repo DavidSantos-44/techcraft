@@ -5,7 +5,7 @@ use crate::{
     block::{is_water, END_CRYSTAL},
     endgame::{ray_hit_aabb, DragonBoss, DragonPhase, Projectile, ProjectileKind},
     item::{Inventory, ItemStack, BOW_MAX_DURABILITY, ITEM_ARROW, ITEM_BOW},
-    math::{IVec3, Vec3},
+    math::{IVec3, Vec3, Aabb},
     mobs::Mob,
     raycast::raycast_collision,
     survival::GameMode,
@@ -115,6 +115,7 @@ pub enum ArrowEvent {
     HitCrystal { pos: IVec3 },
     HitChorusFlower { pos: IVec3, recoverable: bool },
     HitMob { index: usize, damage: f32 },
+    HitPlayer { damage:f32 },
     HitDragon { damage: f32 },
     HitShulker { index: usize, damage: f32 },
     HitShulkerBolt { index: usize },
@@ -146,7 +147,24 @@ pub fn step_player_arrow_with_targets(
     p:&mut Projectile, world:&World, mobs:&[Mob], dragon:Option<&DragonBoss>,
     sentries:&[crate::shulker::Sentry], bolts:&[crate::shulker::Bolt], dt:f32,
 )->ArrowEvent {
-    if p.kind != ProjectileKind::PlayerArrow || p.age >= p.lifetime {
+    if p.kind!=ProjectileKind::PlayerArrow{return ArrowEvent::Expired;}
+    step_arrow_with_targets(p,world,mobs,dragon,sentries,bolts,None,dt)
+}
+
+/// Same nearest-contact sweep as player arrows, but an ownerless arrow
+/// can collide with the player and never grants player attribution.
+pub fn step_dispenser_arrow(
+    p:&mut Projectile,world:&World,mobs:&[Mob],dragon:Option<&DragonBoss>,
+    sentries:&[crate::shulker::Sentry],bolts:&[crate::shulker::Bolt],player:Option<Aabb>,dt:f32,
+)->ArrowEvent{
+    if p.kind!=ProjectileKind::DispenserArrow{return ArrowEvent::Expired;}
+    step_arrow_with_targets(p,world,mobs,dragon,sentries,bolts,player,dt)
+}
+fn step_arrow_with_targets(
+    p:&mut Projectile,world:&World,mobs:&[Mob],dragon:Option<&DragonBoss>,
+    sentries:&[crate::shulker::Sentry],bolts:&[crate::shulker::Bolt],player:Option<Aabb>,dt:f32,
+)->ArrowEvent{
+    if p.age >= p.lifetime {
         return ArrowEvent::Expired;
     }
     if !dt.is_finite() || dt <= 0.0 {
@@ -159,8 +177,14 @@ pub fn step_player_arrow_with_targets(
     }
     if is_water(world.get_block(p.pos.block_pos())) {
         p.vel = p.vel * 0.6_f32.powf(dt * 20.0);
+    }else if p.kind==ProjectileKind::DispenserArrow {
+        p.vel=p.vel*0.99_f32.powf(dt*20.0);
     }
     p.vel.y += p.gravity() * dt;
+    if p.kind==ProjectileKind::DispenserArrow{
+        // Arrow start damage is velocity-dependent; engine uses blocks/s.
+        p.damage=(p.vel.length()*0.1).ceil();
+    }
     let delta = p.vel * dt;
     let len = delta.length();
     if !len.is_finite() || len <= 1e-6 {
@@ -173,13 +197,19 @@ pub fn step_player_arrow_with_targets(
         .filter(|(_,d)|block.is_none()||*d<block_limit);
     let max = frame.map_or(block_limit,|(_,d)|d);
     let obstructed=block.is_some()||frame.is_some();
-    let hit = mobs.iter().enumerate().filter(|(_, m)| m.health > 0.0 && world.is_resident(m.pos.block_pos()))
+    let mut hit = mobs.iter().enumerate().filter(|(_, m)| m.health > 0.0 && world.is_resident(m.pos.block_pos()))
         .filter_map(|(index, m)| {
             ray_hit_aabb(m.aabb(), p.pos, dir, max)
                 .filter(|&distance| !obstructed || distance < max)
                 .map(|d| (index, d))
         })
         .min_by(|a, b| a.1.total_cmp(&b.1));
+    // Sentinel is never used to index mobs; all existing target-order
+    // comparisons remain identical when there is no player collider.
+    if let Some(distance)=player.and_then(|bb|ray_hit_aabb(bb,p.pos,dir,max))
+        .filter(|&d|(!obstructed||d<max)&&hit.is_none_or(|(_,m)|d<m)){
+        hit=Some((usize::MAX,distance));
+    }
     if !sentries.is_empty() || !bolts.is_empty() {
         let vanilla_limit=hit.map_or(max,|(_,d)|d);
         let dragon_distance=dragon.filter(|d|world.dimension==crate::dimension::Dimension::Final
@@ -232,7 +262,7 @@ pub fn step_player_arrow_with_targets(
     if let Some((index, distance)) = hit {
         p.pos = p.pos + dir * distance;
         p.age = p.lifetime; // impacto terminal mesmo se chamado de novo
-        return ArrowEvent::HitMob { index, damage: p.damage };
+        return if index==usize::MAX{ArrowEvent::HitPlayer{damage:p.damage}}else{ArrowEvent::HitMob { index, damage: p.damage }};
     }
     if let Some((frame,distance))=frame {
         p.pos=p.pos+dir*distance;

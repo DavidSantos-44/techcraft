@@ -148,7 +148,19 @@ impl App{
                 Kind::Dispenser=>{
                     // Verified bucket behavior uses existing fluid implementation.
                     // Do not consume a special item whose behavior is not yet implemented.
-                    if matches!(one.item,ITEM_WATER_BUCKET|ITEM_LAVA_BUCKET){
+                    if let Some(mut shot)=dispenser::projectile(one.item,p,state.facing,random){
+                        if self.endgame.projectiles.len()>=64{
+                            // Existing engine cap: leave the item in place
+                            // rather than silently consume a lost projectile.
+                            false
+                        }else{
+                            if shot.kind==ProjectileKind::DispenserEgg{
+                                self.egg_nonce=self.egg_nonce.wrapping_add(1);
+                                shot.egg_roll=crate::eggs::hatch_roll(self.base_seed^random,self.egg_nonce);
+                            }
+                            self.endgame.projectiles.push(shot);true
+                        }
+                    }else if matches!(one.item,ITEM_WATER_BUCKET|ITEM_LAVA_BUCKET){
                         if crate::block::cauldron_level(self.world.get_block(target)).is_none()&&crate::fluid::pour_bucket(&mut self.world,target,one.item).is_some(){
                             replacement=Some(ITEM_BUCKET);self.queue_affected(target);self.fluids.notify(target);self.redstone.notify(target);
                             true
@@ -383,5 +395,110 @@ mod recipient_tests{
         assert_eq!(app.world.dispensers.inventories[&source(hp)].slots[0].unwrap().count,1);
         assert_eq!(app.world.dispensers.inventories[&source(bx)].slots[0].unwrap().count,1);
         println!("DROPPER_RECIPIENTS_QA_OK hopper_slot=5 shulker=1 bottles=3 reagent=2 fuel=1 full=2 observer=1 pending=1 reopens=2 drops=0");
+    }
+}
+
+#[cfg(test)]
+mod projectile_app_tests{
+    use super::*;
+    use crate::{item::{ITEM_ARROW,ITEM_EGG,ITEM_SNOWBALL},block::{LEVER_OFF,AIR}};
+    #[test]
+    fn dispenser_projectiles_real_app_consumption_target_and_reopen(){
+        let mut a=App::build(AudioEngine::silent_for_test);a.world=World::new(92);
+        a.screen=ShellScreen::Playing;a.survival.mode=GameMode::Survival;a.grabbed=true;
+        a.settings.difficulty=crate::shell::Difficulty::Peaceful;
+        for x in 2..=14{for z in 2..=14{a.world.set_block_quiet(IVec3::new(x,149,z),STONE);}}
+        a.player=Player::new(Vec3::new(12.5,150.,2.5));
+        let p=IVec3::new(4,150,4);
+        let install=|a:&mut App,p:IVec3,kind:Kind,facing:u8,item:crate::item::ItemId,n:u8|{
+            a.world.set_block_quiet(p,dispenser::block(dispenser::State{kind,facing,triggered:false}));
+            let lever=p+IVec3::new(0,0,-1);a.world.set_block_quiet(lever,LEVER_OFF);
+            a.world.dispensers.inventories.get_mut(&p).unwrap().slots[0]=Some(ItemStack::new(&a.items,item,n));
+            lever
+        };
+        let lever=install(&mut a,p,Kind::Dispenser,2,ITEM_ARROW,2);
+        for y in 150..=152{for z in 3..=5{a.world.set_block_quiet(IVec3::new(8,y,z),STONE);}}
+        let power=|a:&mut App,lever:IVec3,on:bool|{
+            assert_eq!(a.redstone.toggle_lever(&mut a.world,lever),Some(on));a.tick_scoped_redstone(0.);
+        };
+        let charge=|a:&mut App,lever:IVec3|{
+            power(a,lever,true);
+            for _ in 0..3{a.tick_scoped_redstone(0.05);assert!(a.endgame.projectiles.is_empty());}
+            a.tick_scoped_redstone(0.05);
+        };
+        let settle=|a:&mut App,targetable:bool|{
+            for _ in 0..24{if a.endgame.projectiles.is_empty(){break;}a.tick_projectiles(0.05,targetable);}
+            assert!(a.endgame.projectiles.is_empty());
+        };
+        charge(&mut a,lever);
+        assert_eq!(a.endgame.projectiles.len(),1);
+        assert_eq!(a.world.dispensers.inventories[&p].slots[0].unwrap().count,1);
+        assert_eq!(a.endgame.projectiles[0].kind,ProjectileKind::DispenserArrow);
+        assert!(a.endgame.projectiles[0].vel.x>0.);
+        for _ in 0..8{a.tick_scoped_redstone(0.05);assert_eq!(a.endgame.projectiles.len(),1);}
+        settle(&mut a,false);
+        let arrows=|a:&App|a.drops.iter().filter(|d|d.stack.item==ITEM_ARROW).map(|d|u32::from(d.stack.count)).sum::<u32>();
+        assert_eq!(arrows(&a),1);
+        power(&mut a,lever,false);power(&mut a,lever,true);
+        for _ in 0..2{a.tick_scoped_redstone(0.05);}
+        assert!(a.endgame.projectiles.is_empty());
+        let dir=std::env::temp_dir().join(format!("tc-dispenser-projectiles-{}",std::process::id()));
+        struct Guard(std::path::PathBuf);impl Drop for Guard{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+        std::fs::create_dir(&dir).unwrap();let _g=Guard(dir.clone());let path=dir.join("mundo.dvxl");
+        let entry=WorldEntry{name:"QA".into(),slug:"qa-projeteis-dispensador".into(),dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None};
+        a.current_world=Some(entry.clone());assert!(a.save_game());
+        let mut a=App::build(AudioEngine::silent_for_test);a.load_save_in_preview_scope(&path,None).unwrap();
+        a.settings.difficulty=crate::shell::Difficulty::Peaceful;
+        a.player=Player::new(Vec3::new(5.8,150.,4.5));
+        let hp=a.survival.health;
+        assert_eq!(arrows(&a),1);
+        a.tick_scoped_redstone(0.05);assert!(a.endgame.projectiles.is_empty());
+        a.tick_scoped_redstone(0.05);assert_eq!(a.endgame.projectiles.len(),1);
+        assert!(a.world.dispensers.inventories[&p].slots[0].is_none());
+        settle(&mut a,true);
+        assert!(a.survival.health<hp);assert_eq!(arrows(&a),1);
+        power(&mut a,lever,false);
+        // Ambient arrow kills a mob, but no player-credit XP.
+        let p2=IVec3::new(4,150,8);let l2=install(&mut a,p2,Kind::Dispenser,2,ITEM_ARROW,1);
+        let mut pig=Mob::new(MobKind::Pig,Vec3::new(5.9,150.,8.5),2);pig.health=1.;
+        a.mobs=vec![pig];charge(&mut a,l2);settle(&mut a,false);
+        assert!(a.mobs.is_empty());assert!(a.orbs.is_empty());assert_eq!(arrows(&a),1);
+        power(&mut a,l2,false);
+        // Egg hits an actual mob, not an item drop. Existing hatch
+        // resolver decides 0/1/4; no second attempt on later ticks.
+        let pe=IVec3::new(4,150,11);let le=install(&mut a,pe,Kind::Dispenser,2,ITEM_EGG,1);
+        a.mobs=vec![Mob::new(MobKind::Pig,Vec3::new(5.9,150.,11.5),3)];
+        let pig_hp=a.mobs[0].health;charge(&mut a,le);
+        assert_eq!(a.endgame.projectiles[0].kind,ProjectileKind::DispenserEgg);
+        let expected=usize::from(crate::eggs::hatch_count(a.endgame.projectiles[0].egg_roll));
+        settle(&mut a,false);assert_eq!(a.mobs[0].health,pig_hp);assert!(a.mobs[0].vel.length()>0.);
+        assert_eq!(a.mobs.iter().filter(|m|m.kind==MobKind::Chicken).count(),expected);
+        for _ in 0..4{a.tick_projectiles(0.05,false);}
+        assert_eq!(a.mobs.iter().filter(|m|m.kind==MobKind::Chicken).count(),expected);
+        assert!(a.drops.iter().all(|d|d.stack.item!=ITEM_EGG));power(&mut a,le,false);
+        // Snowball uses a real projectile: Blaze loses health, the
+        // ordinary target is merely knocked back. No item is ejected.
+        let ps=IVec3::new(10,150,11);let ls=install(&mut a,ps,Kind::Dispenser,2,ITEM_SNOWBALL,2);
+        a.mobs=vec![Mob::new(MobKind::Blaze,Vec3::new(11.9,150.,11.5),4)];
+        let blaze_hp=a.mobs[0].health;charge(&mut a,ls);
+        assert_eq!(a.endgame.projectiles[0].kind,ProjectileKind::DispenserSnowball);
+        settle(&mut a,false);assert_eq!(a.mobs[0].health,blaze_hp-3.);power(&mut a,ls,false);
+        a.mobs=vec![Mob::new(MobKind::Pig,Vec3::new(11.9,150.,11.5),5)];
+        let pig_hp=a.mobs[0].health;charge(&mut a,ls);settle(&mut a,false);
+        assert_eq!(a.mobs[0].health,pig_hp);assert!(a.mobs[0].vel.length()>0.);
+        assert!(a.world.dispensers.inventories[&ps].slots[0].is_none());
+        assert!(a.drops.iter().all(|d|d.stack.item!=ITEM_SNOWBALL));power(&mut a,ls,false);
+        // Same consumable in a dropper is always a grounded item.
+        let pd=IVec3::new(10,150,5);let ld=install(&mut a,pd,Kind::Dropper,2,ITEM_ARROW,1);
+        power(&mut a,ld,true);for _ in 0..4{a.tick_scoped_redstone(0.05);}
+        assert!(a.endgame.projectiles.is_empty());assert_eq!(arrows(&a),2);
+        assert!(a.world.dispensers.inventories[&pd].slots[0].is_none());
+        power(&mut a,ld,false);
+        a.mobs.clear();a.current_world=Some(entry);assert!(a.save_game());
+        a.load_save_in_preview_scope(&path,None).unwrap();
+        assert_eq!(arrows(&a),2);assert!(a.endgame.projectiles.is_empty());
+        for _ in 0..8{a.tick_scoped_redstone(0.05);a.tick_projectiles(0.05,true);}
+        assert_eq!(arrows(&a),2);assert!(a.world.dispensers.inventories[&p].slots[0].is_none());
+        let _=AIR;println!("DISPENSER_PROJECTILE_APP_OK arrow_wall=1 player=1 ambient_mob=1 egg=1 snowball=2 dropper=1 delay=4 pending=1 reopens=2 duplicate=0");
     }
 }

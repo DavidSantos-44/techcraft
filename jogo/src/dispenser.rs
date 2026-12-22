@@ -156,3 +156,108 @@ mod registry_tests{
         println!("DROPPER_REGISTRY_OK states=24 facings=6 comparator=15 random_slots=3");
     }
 }
+
+/// Dispenser-native projectile; never converted into a generic dropped
+/// item. The six directions share one launch path, without a player owner.
+pub fn projectile(item:ItemId,p:IVec3,facing:u8,random:u64)->Option<crate::endgame::Projectile>{
+    use crate::{endgame::{Projectile,ProjectileKind},item::{ITEM_ARROW,ITEM_EGG,ITEM_SNOWBALL}};
+    let kind=match item{ITEM_ARROW=>ProjectileKind::DispenserArrow,ITEM_EGG=>ProjectileKind::DispenserEgg,
+        ITEM_SNOWBALL=>ProjectileKind::DispenserSnowball,_=>return None};
+    let delta=crate::observer::offset(facing);
+    let direction=Vec3::new(delta.x as f32,delta.y as f32,delta.z as f32);
+    let center=Vec3::new(p.x as f32+0.5,p.y as f32+0.5,p.z as f32+0.5);
+    // Classic dispenser launch estimate: default directional power and
+    // triangular spread. Java private initialization is not distributed;
+    // calibration against the installed 1.21.1 is a separate visual gate.
+    let triangular=|axis:u64|{
+        let a=crate::eggs::hatch_roll(random,axis*2+1);
+        let b=crate::eggs::hatch_roll(random,axis*2+2);
+        let unit=|bits:u64|(bits>>40)as f32/(1u32<<24)as f32;
+        (unit(a)-unit(b))*0.0172275*6.
+    };
+    let launch=(direction+Vec3::new(0.,0.1,0.)).normalized()+Vec3::new(triangular(0),triangular(1),triangular(2));
+    let mut shot=Projectile::new(kind,center+direction*0.7,launch*22.,if kind==ProjectileKind::DispenserArrow{3.}else{0.});
+    shot.recoverable=kind==ProjectileKind::DispenserArrow;
+    // The owner is a block, never a creative player.
+    shot.creative_owner=false;
+    Some(shot)
+}
+#[derive(Clone,Copy,Debug,PartialEq)]
+pub enum ThrownEvent{
+    Flying,Expired,Block,Crystal(IVec3),Player,Mob(usize),Frame(crate::item_frame::ItemFrame),
+}
+/// Nearest-contact solver for ownerless thrown egg/snowball. Block
+/// wins ties; unlike player egg, the player may be an actual target.
+pub fn step_thrown(
+    p:&mut crate::endgame::Projectile,world:&crate::world::World,mobs:&[crate::mobs::Mob],
+    player:Option<crate::math::Aabb>,dt:f32,
+)->ThrownEvent{
+    use crate::endgame::{ProjectileKind,ray_hit_aabb};
+    if !matches!(p.kind,ProjectileKind::DispenserEgg|ProjectileKind::DispenserSnowball)||p.age>=p.lifetime{return ThrownEvent::Expired;}
+    if !dt.is_finite()||dt<=0.{return ThrownEvent::Flying;}
+    let dt=dt.min(0.05);p.age+=dt;
+    if p.age>=p.lifetime{return ThrownEvent::Expired;}
+    let drag=if crate::block::is_water(world.get_block(p.pos.block_pos())){0.8_f32}else{0.99_f32};
+    p.vel=p.vel*drag.powf(dt*20.0);p.vel.y+=p.gravity()*dt;
+    let delta=p.vel*dt;let len=delta.length();
+    if !len.is_finite()||len<=1e-6{return ThrownEvent::Flying;}
+    let dir=delta*len.recip();
+    let block=crate::raycast::raycast_collision(world,p.pos,dir,len);
+    let mut max=block.map_or(len,|hit|hit.distance);
+    let mut event=if let Some(hit)=block{
+        if hit.id==crate::block::END_CRYSTAL&&world.is_resident(hit.block){ThrownEvent::Crystal(hit.block)}else{ThrownEvent::Block}
+    }else{ThrownEvent::Flying};
+    if let Some((frame,distance))=world.projectile_frame_hit(p.pos,dir,max)
+        .filter(|(_,d)|block.is_none()||*d<max){
+        max=distance;event=ThrownEvent::Frame(frame);
+    }
+    for (i,mob) in mobs.iter().enumerate().filter(|(_,m)|m.health>0.&&world.is_resident(m.pos.block_pos())){
+        if let Some(d)=ray_hit_aabb(mob.aabb(),p.pos,dir,max).filter(|&d|event==ThrownEvent::Flying||d<max){
+            max=d;event=ThrownEvent::Mob(i);
+        }
+    }
+    if let Some(d)=player.and_then(|bb|ray_hit_aabb(bb,p.pos,dir,max)).filter(|&d|event==ThrownEvent::Flying||d<max){
+        max=d;event=ThrownEvent::Player;
+    }
+    p.pos=p.pos+dir*max;
+    if event!=ThrownEvent::Flying{p.age=p.lifetime;}
+    event
+}
+
+#[cfg(test)]
+mod projectile_tests{
+    use super::*;
+    use crate::{endgame::ProjectileKind,item::{ITEM_ARROW,ITEM_EGG,ITEM_SNOWBALL},world::World,block::STONE,mobs::{Mob,MobKind},bow::ArrowEvent,math::Aabb};
+    #[test]
+    fn six_faces_real_projectiles_and_first_contact(){
+        let p=IVec3::new(8,150,8);let center=Vec3::new(8.5,150.5,8.5);
+        for (item,kind) in [(ITEM_ARROW,ProjectileKind::DispenserArrow),(ITEM_EGG,ProjectileKind::DispenserEgg),(ITEM_SNOWBALL,ProjectileKind::DispenserSnowball)]{
+            for face in 0..6{
+                let q=crate::observer::offset(face);let d=Vec3::new(q.x as f32,q.y as f32,q.z as f32);
+                for roll in 0..16{
+                    let shot=projectile(item,p,face,roll).unwrap();
+                    assert_eq!(shot.kind,kind);assert!((shot.pos-center-d*0.7).length()<0.0001);
+                    assert!(shot.vel.normalized().dot(d)>0.95);assert_eq!(shot.recoverable,item==ITEM_ARROW);assert!(!shot.creative_owner);
+                }
+            }
+        }
+        // All terminal contacts are single-use. A solid wall excludes a
+        // nearer-than-other-mob player when it is behind that wall.
+        let mut w=World::new(8);w.set_block_quiet(IVec3::new(11,150,8),STONE);
+        let mob=Mob::new(MobKind::Cow,Vec3::new(12.5,150.,8.5),1);
+        let player=Aabb{min:Vec3::new(10.0,150.,8.2),max:Vec3::new(10.6,151.8,8.8)};
+        let mut arrow=projectile(ITEM_ARROW,p,2,0).unwrap();
+        let mut hit=ArrowEvent::Flying;
+        for _ in 0..6{
+            hit=crate::bow::step_dispenser_arrow(&mut arrow,&w,std::slice::from_ref(&mob),None,&[],&[],Some(player),0.05);
+            if hit!=ArrowEvent::Flying{break;}
+        }
+        assert!(matches!(hit,ArrowEvent::HitPlayer{damage}if damage>0.));
+        assert_eq!(crate::bow::step_dispenser_arrow(&mut arrow,&w,&[],None,&[],&[],Some(player),0.05),ArrowEvent::Expired);
+        let mut egg=projectile(ITEM_EGG,p,2,0).unwrap();let mut event=ThrownEvent::Flying;
+        let behind=Aabb{min:Vec3::new(12.2,150.,8.2),max:Vec3::new(12.8,151.8,8.8)};
+        for _ in 0..6{event=step_thrown(&mut egg,&w,std::slice::from_ref(&mob),Some(behind),0.05);if event!=ThrownEvent::Flying{break;}}
+        assert_eq!(event,ThrownEvent::Block);assert_eq!(step_thrown(&mut egg,&w,&[],Some(behind),0.05),ThrownEvent::Expired);
+        println!("DISPENSER_PROJECTILE_DIRECTIONS_OK kinds=3 faces=6 samples=288 nearest_player=1 wall=1 terminal=2");
+    }
+}

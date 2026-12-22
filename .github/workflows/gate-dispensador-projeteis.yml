@@ -1,0 +1,61 @@
+name: "TechCraft: dispensador projéteis reais (QA)"
+on:
+  push:
+    branches: ['dot/dispensador-projeteis-qa']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  core:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: App, slots, persistência, arte e regressões
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --lib --test dot_integracao_estado_puffer_moldura --test pacote_texturas --test modelos_bloco --test dot_comparador_bau --test dot_comparador_forno --test dot_repetidor --test dot_redstone_solidos --test dot_arco --test dot_escudo --test dot_ovos --test dot_galinha --test final --test agua_vanilla --test dot_agua_gelo_juntos --test dot_agua_java_referencia --test dot_agua_java_empurrao --test dot_agua_laminar_java -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          $out=@($out | ForEach-Object { $_ -creplace "^test [^ ]+ \.\.\. ", "" })
+          foreach($marker in @(
+            'DROPPER_QUEUE_OK delay=4 duplicate=0 broken=0',
+            'DROPPER_REGISTRY_OK states=24 facings=6 comparator=15 random_slots=3',
+            'DROPPER_SAVE_OK version=70 inner=59 pending=150000 corrupt=2 legacy=1',
+            'DROPPER_DISPENSER_APP_OK slots=9 delay=4 blocked=1 chest=1 world_drop=1 bucket=2 reopens=2',
+            'DROPPER_ART_OK tiles=4 distinct=4 atlas=1',
+            'DROPPER_MODEL_OK states=24 quads=144 fallback=24',
+            'DROPPER_RECIPIENTS_QA_OK hopper_slot=5 shulker=1 bottles=3 reagent=2 fuel=1 full=2 observer=1 pending=1 reopens=2 drops=0',
+            'DISPENSER_PROJECTILE_DIRECTIONS_OK kinds=3 faces=6 samples=288 nearest_player=1 wall=1 terminal=2',
+            'DISPENSER_PROJECTILE_APP_OK arrow_wall=1 player=1 ambient_mob=1 egg=1 snowball=2 dropper=1 delay=4 pending=1 reopens=2 duplicate=0',
+            'GENERAL_ELEVEN_FOOTERS_OK observer=59 sheep=58 ages=57 bees=56 signs=55 glow=54 squid=53 phase=52 frame=51 absorption=50 food=49 reopens=10 corrupt=2 legacy=1',
+            'OBSERVER_BREW_APP_OK insert=2 drop=1 swap=0 fuel=0 ingredient=0 coalesced=0 reopened=1',
+            'MESH_APP_PARTIAL_OK late=1 failed=1 full_retry=1 recreate=1 residence=1 dimensions=2 exact=1'
+          )){
+            if($status -ne 0 -or $out -cnotcontains $marker){throw "Gate falhou: $marker"}
+          }
+      - name: Preparador descartável
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $path=Join-Path $env:RUNNER_TEMP ("dropper-"+[guid]::NewGuid())
+          $out=@(cargo +stable run --locked --example dot_qa_ejetor -- $path)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'DROPPER_PREPARE_OK horizontal=1 vertical=1 bucket=1 reopened=1'){throw "Preparador falhou"}
+          Remove-Item -Recurse -Force -LiteralPath $path
+      - name: Outros alvos
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --all-targets

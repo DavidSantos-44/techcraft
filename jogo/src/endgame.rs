@@ -818,6 +818,11 @@ pub enum ProjectileKind {
     SkeletonArrow,
     /// Flecha do jogador deste mundo singleplayer; nunca colide com o dono.
     PlayerArrow,
+    /// Ambiental: disparada por dispensador, recuperável no mundo.
+    DispenserArrow,
+    /// Arremessáveis sem jogador-dono, compartilham solver de contato.
+    DispenserEgg,
+    DispenserSnowball,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -841,7 +846,7 @@ impl Projectile {
     pub fn new(kind: ProjectileKind, pos: Vec3, vel: Vec3, damage: f32) -> Self {
         let lifetime = match kind {
             ProjectileKind::Eye => 3.5,
-            ProjectileKind::Pearl | ProjectileKind::SplashPotion | ProjectileKind::Egg => 5.0,
+            ProjectileKind::Pearl | ProjectileKind::SplashPotion | ProjectileKind::Egg | ProjectileKind::DispenserEgg | ProjectileKind::DispenserSnowball => 5.0,
             _ => 6.0,
         };
         Self { kind, pos, vel, damage, age: 0.0, lifetime, item: None, egg_roll: 0, recoverable: false, creative_owner:false }
@@ -883,6 +888,8 @@ impl Projectile {
         match self.kind {
             ProjectileKind::Eye => -4.0,
             ProjectileKind::SkeletonArrow | ProjectileKind::PlayerArrow => -12.0,
+            ProjectileKind::DispenserArrow => -20.0,
+            ProjectileKind::DispenserEgg | ProjectileKind::DispenserSnowball => -12.0,
             ProjectileKind::Pearl | ProjectileKind::SplashPotion | ProjectileKind::Egg => -18.0,
             _ => 0.0,
         }
@@ -908,12 +915,26 @@ pub fn step_projectile(
     player_targetable: bool,
     dt: f32,
 ) -> ProjectileEvent {
-    if projectile.kind == ProjectileKind::PlayerArrow {
-        return match crate::bow::step_player_arrow(projectile, world, &[], dt) {
+    if matches!(projectile.kind,ProjectileKind::PlayerArrow|ProjectileKind::DispenserArrow) {
+        let result=if projectile.kind==ProjectileKind::DispenserArrow{
+            let player=player_targetable.then(||Aabb{min:player_pos+Vec3::new(-0.30,0.,-0.30),max:player_pos+Vec3::new(0.30,1.8,0.30)});
+            crate::bow::step_dispenser_arrow(projectile,world,&[],None,&[],&[],player,dt)
+        }else{crate::bow::step_player_arrow(projectile,world,&[],dt)};
+        return match result {
             crate::bow::ArrowEvent::Flying => ProjectileEvent::Flying,
+            crate::bow::ArrowEvent::HitPlayer {..}=>ProjectileEvent::HitPlayer,
             crate::bow::ArrowEvent::HitItemFrame{frame} => ProjectileEvent::HitItemFrame(frame),
             crate::bow::ArrowEvent::HitBlock { .. } | crate::bow::ArrowEvent::HitCrystal { .. } => ProjectileEvent::HitBlock,
             _ => ProjectileEvent::Expired,
+        };
+    }
+    if matches!(projectile.kind,ProjectileKind::DispenserEgg|ProjectileKind::DispenserSnowball){
+        let player=player_targetable.then(||Aabb{min:player_pos+Vec3::new(-0.30,0.,-0.30),max:player_pos+Vec3::new(0.30,1.8,0.30)});
+        use crate::dispenser::ThrownEvent;
+        return match crate::dispenser::step_thrown(projectile,world,&[],player,dt){
+            ThrownEvent::Flying=>ProjectileEvent::Flying,ThrownEvent::Block|ThrownEvent::Crystal(_)=>ProjectileEvent::HitBlock,
+            ThrownEvent::Player=>ProjectileEvent::HitPlayer,ThrownEvent::Frame(frame)=>ProjectileEvent::HitItemFrame(frame),
+            _=>ProjectileEvent::Expired,
         };
     }
     let dt = dt.min(0.05);
