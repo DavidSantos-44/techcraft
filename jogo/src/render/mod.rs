@@ -189,6 +189,8 @@ mod horses_ui;
 mod horse_equipment_ui;
 mod campfires_ui;
 mod cod_ui;
+#[cfg(feature="experimental-jukebox")]
+mod jukebox_ui;
 mod snapshot_probe;
 mod terrain_probe;
 use shell_ui::{LoadingState, PendingAction, ShellScreen};
@@ -2181,6 +2183,12 @@ struct App {
     startup_error: Option<String>,
     config: Config,
     world: World,
+    #[cfg(feature="experimental-jukebox")]
+    jukebox_tick_acc:f32,
+    #[cfg(feature="experimental-jukebox")]
+    jukebox_events:Vec<crate::jukebox::Playback>,
+    #[cfg(feature="experimental-jukebox")]
+    jukebox_event_overflow:bool,
     /// Seed base do save (a de cada dimensão é derivada dela).
     base_seed: u64,
     fishing: crate::fishing::Fishing,
@@ -2562,6 +2570,12 @@ impl App {
             brewing: HashMap::new(),
             fluids: FluidSystem::new(),
             redstone: Redstone::new(),
+            #[cfg(feature="experimental-jukebox")]
+            jukebox_tick_acc:0.,
+            #[cfg(feature="experimental-jukebox")]
+            jukebox_events:Vec::new(),
+            #[cfg(feature="experimental-jukebox")]
+            jukebox_event_overflow:false,
             tech: TechState::new(),
             village: VillageState::default(),
             endgame: EndgameState::default(),
@@ -4341,6 +4355,8 @@ impl App {
                 self.drops.push(DroppedItem::new(stack, center, Vec3::new(0.0, 2.0, 0.0)));
             }
         }
+        #[cfg(feature="experimental-jukebox")]
+        if hit.id==crate::jukebox::JUKEBOX_BLOCK{self.eject_jukebox(hit.block);}
         self.world.set_block(hit.block, crate::block::AIR);
         if hit.id == crate::block::END_CRYSTAL {
             self.on_end_crystal_destroyed(hit.block);
@@ -4688,6 +4704,11 @@ impl App {
         // filtro, tirar celula); sem Control o clique abre
         // comercio/tela. Ver crate::keys.
         let sneaking = sneak_pressed(self.mod_keys());
+        #[cfg(feature="experimental-jukebox")]
+        if let Some(block)=hit.filter(|h|h.id==crate::jukebox::JUKEBOX_BLOCK&&!sneaking){
+            if initial_click{self.jukebox_interact(block.block);}
+            return;
+        }
         if let Some(block)=hit.filter(|h|crate::sign::SignPose::from_id(h.id).is_some()){
             if !sneaking {
                 if initial_click{
@@ -7803,6 +7824,8 @@ impl App {
         if let Some(profile)=&self.city_profile {
             profile.accept_resident_sentries(&self.world,&mut self.endgame);
         }
+        #[cfg(feature="experimental-jukebox")]
+        self.resume_jukebox_dimension_audio();
     }
 
     fn replace_city_profile(&mut self, profile: Option<save::end_city_profile::CityProfile>) {
@@ -7879,6 +7902,8 @@ impl App {
         self.detach_vehicle();
         self.stone_plates.release_where(&mut self.world,&mut self.redstone,|_,_|true);
         self.stone_plate_acc=0.0;
+        #[cfg(feature="experimental-jukebox")]
+        self.stop_jukebox_dimension_audio();
         let from = self.world.dimension;
         // Garante o destino e guarda o estado atual como inativo dele:
         // troca campo a campo com o estado do destino e renomeia esse
@@ -8414,6 +8439,8 @@ impl App {
         // nenhum item é emprestado ao arquivo de um mundo carregado depois.
         self.close_ui();
         self.prune_item_frame_support();self.prune_sign_support(None);
+        #[cfg(feature="experimental-jukebox")]
+        self.prune_jukeboxes();
         if !self.world.valid_sign_records()||self.inactive.iter().any(|d|!d.world.valid_sign_records()){
             self.show_error("NÃO DEU PARA SALVAR","Texto de placas inválido. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
             return false;
@@ -8870,6 +8897,8 @@ impl App {
                         self.inactive.push(state);
                     }
                 }
+                #[cfg(feature="experimental-jukebox")]
+                self.bind_jukebox_catalogs();
                 self.furnaces = loaded.furnaces;
                 self.world.restore_furnace_lights(&self.furnaces);
                 self.furnace_clock.reset();
@@ -9019,6 +9048,8 @@ impl App {
     }
 
     fn update(&mut self, dt: f32) {
+        #[cfg(feature="experimental-jukebox")]
+        if self.screen==ShellScreen::Playing{self.tick_jukeboxes(dt);}
         if self.screen==ShellScreen::Playing&&!self.world.sign_texts().is_empty(){
             self.sign_support_timer+=dt;
             if self.sign_support_timer>=1.{

@@ -1,0 +1,45 @@
+# Jukebox experimental: jogo e save real
+
+Continuação da registry opt-in, feature experimental-jukebox default
+off. Registros e relógios pertencem ao World por dimensão, o catálogo
+é carregado uma vez do datapack local pelo App. Nenhuma música de
+terceiros embutida, nenhum som procedural de música. Eventos Start/
+Stop coalescidos por âncora, buffer limitado, overflow solicita
+reconciliação ao futuro transporte. A chegada/saída de dimensão
+não zera relógio salvo; eventos de escopo informam transporte.
+
+A colocação usa o item de bloco real. Clique na jukebox vazia com
+disco usa uma pilha, e clicar na ocupada ejeta um drop, não insere
+segundo disco. Quebrar/alterar suporte ejeta conteúdo de âncora
+residente, sem perder conteúdo frio. Clock 20Hz, filtro de chunk
+ativo. Comparator lê catálogo do World, redstone 15 durante toque.
+Nenhum trabalho de I/O por frame. Não afirmar borda exata de
+shouldStopPlaying, Creative consume e pós-toque até Java local.
+
+Wrapper v67 integrado ao writer game_to_bytes_with_discoveries,
+mesmo caminho do App, preserva bytes e versão anterior se nenhum
+conteúdo novo. Detecta jukebox de chunk editado, item/disco em
+player/offhand/ender storage, contenção vanilla, frames, chão,
+máquinas/cinética/digital, registros por dimensão. Reader restaura
+inner DVXL+CRC e rejeita v67 vazio/orphan/corrupt/duplicado; leitor
+antigo sem feature não abre v67. Não ativar em perfis especiais
+até provar os archives de shulker e outros wrappers.
+
+Gate World: bloco real, transação de destino unidade, destino cheio
+no núcleo, fonte não-jukebox rejeita, comparador físico muda 6→0,
+sinal de fonte 15 enquanto toca. Isso é a **transação de container**,
+não o ejetor de redstone: base não tem Dropper registrado e o HOPPER
+legacy de cinética não tem orientação/power/cadência vanilla
+provenientes. Não inventar novo comportamento de automação ou
+distribuir um ejetor fictício. As APIs World insert/extract ficam
+prontas para o sistema real de funil/ejetor posteriormente.
+
+Gate App: criação observável de mundo descartável pelo menu,
+plataforma própria de teste, raycast/colocação e clique real em
+Survival, 1 disco com nome consumido, comparador físico 7 e
+redstone15, 17 ticks de reprodução, salvar e reabrir DVXL67, catálogo
+sintético reinserido (CI não tem Java), completar 50 ticks da fixture,
+comparador 7 enquanto disco armazenado, clique ejeta exatamente o
+disco nomeado, comparador 0, 2a reabertura prova drop único. Não
+testa GPU, áudio do Acer, catálogo real nem FPS. Feature não
+habilitada em main, pacote, mundo pessoal.

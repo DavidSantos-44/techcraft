@@ -910,6 +910,8 @@ impl App {
             DimensionState::new(seed, Dimension::Infernal),
             DimensionState::new(seed, Dimension::Final),
         ];
+        #[cfg(feature="experimental-jukebox")]
+        self.bind_jukebox_catalogs();
         self.portal_travel = PortalTravel::default();
         self.streamer = ChunkStreamer::new(StreamConfig {
             radius: self.config.radius,

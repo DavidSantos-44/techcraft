@@ -1,0 +1,44 @@
+name: "TechCraft: jukebox real World, App e DVXL v67"
+on:
+  push:
+    branches: ['dot/jukebox-app']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  app:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Bloco, origem/destino unitário e circuito World
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features experimental-jukebox --lib jukebox -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'JUKEBOX_WORLD_OK source=1 dest=1 comparator=6 final=0 redstone=15') {throw 'Prova World ausente'}
+      - name: Colocação e clique App, redstone, save e retorno
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,experimental-jukebox --lib jukebox_app_coloca_toca_salva_reabre_ejeta_comparador -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'JUKEBOX_APP_OK placed=1 consumed=1 compare=7 stopped=50 drop=1 reopened=2 version=67') {throw 'Prova App/jukebox incompleta'}
+      - name: Compilação normal sem jukebox experimental
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio
