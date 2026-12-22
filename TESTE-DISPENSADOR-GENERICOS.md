@@ -1,0 +1,106 @@
+# Ejeção padrão verificada do dispensador (QA isolada)
+
+Referência Java 1.21.1: [DispenserBehavior.registerDefaults](https://maven.fabricmc.net/docs/yarn-1.21.1%2Bbuild.3/net/minecraft/block/dispenser/DispenserBehavior.html). Auditoria temporária do JAR Mojang (SHA1 30c73b1c5da787909b2f73340419fdf13b9def88) e mapeamentos oficiais (SHA1 2244b6f072256667bcd9a73df124d6c58de77992), sem distribuir nenhum arquivo ou trecho de código. A tabela abaixo classifica apenas os IDs do projeto para os quais a tabela de registro padrão não referencia o item e a construção usa Item básico ou helper de BlockItem verificado (inclusive variante de propriedades). Os construtores de Item e BlockItem foram inspecionados e não registram comportamento. As seis permissões antigas são preservadas; redstone é a única com classe ItemNameBlockItem não incluída nas novas. Não se infere comportamento pela ausência de registro para classes especiais nem se introduz uma regra genérica para todos os IDs.
+
+Controles negativos confirmados na tabela real: mel em favo (`honeycomb`), baú (`chest`), frasco vazio, farinha, tesoura, baldes, pederneira, foguete, ovo e bola de neve têm registro específico. Não usar fallback para um especial ainda não implementado. O ejetor continua aceitando transferência para inventário alvo e ejetando na ausência dele; o dispensador de um item comum sempre realiza a ejeção existente e não insere no baú frontal. Sem novo formato, ativos ou atualização de pacote.
+
+| TechCraft | Java | Classificação |
+|---|---|---|
+| ITEM_COAL | minecraft:coal | ordinary_item |
+| ITEM_CHARCOAL | minecraft:charcoal | ordinary_item |
+| ITEM_RAW_COPPER | minecraft:raw_copper | ordinary_item |
+| ITEM_RAW_IRON | minecraft:raw_iron | ordinary_item |
+| ITEM_RAW_GOLD | minecraft:raw_gold | ordinary_item |
+| ITEM_LAPIS | minecraft:lapis_lazuli | ordinary_item |
+| ITEM_DIAMOND | minecraft:diamond | ordinary_item |
+| ITEM_IRON_INGOT | minecraft:iron_ingot | ordinary_item |
+| ITEM_COPPER_INGOT | minecraft:copper_ingot | ordinary_item |
+| ITEM_GOLD_INGOT | minecraft:gold_ingot | ordinary_item |
+| ITEM_FLINT | minecraft:flint | ordinary_item |
+| ITEM_WHEAT | minecraft:wheat | ordinary_item |
+| ITEM_PAPER | minecraft:paper | ordinary_item |
+| ITEM_SALMON | minecraft:salmon | ordinary_item |
+| ITEM_COOKED_SALMON | minecraft:cooked_salmon | ordinary_item |
+| ITEM_TROPICAL_FISH | minecraft:tropical_fish | ordinary_item |
+| ITEM_LEATHER | minecraft:leather | ordinary_item |
+| ITEM_SUGAR | minecraft:sugar | ordinary_item |
+| ITEM_BRICK | minecraft:brick | ordinary_item |
+| ITEM_CLAY_BALL | minecraft:clay_ball | ordinary_item |
+| ITEM_EMERALD | minecraft:emerald | ordinary_item |
+| ITEM_QUARTZ | minecraft:quartz | ordinary_item |
+| ITEM_GLOWSTONE_DUST | minecraft:glowstone_dust | ordinary_item |
+| ITEM_BLAZE_POWDER | minecraft:blaze_powder | ordinary_item |
+| ITEM_BLAZE_ROD | minecraft:blaze_rod | ordinary_item |
+| ITEM_GHAST_TEAR | minecraft:ghast_tear | ordinary_item |
+| ITEM_MAGMA_CREAM | minecraft:magma_cream | ordinary_item |
+| ITEM_SPIDER_EYE | minecraft:spider_eye | ordinary_item |
+| ITEM_FERMENTED_SPIDER_EYE | minecraft:fermented_spider_eye | ordinary_item |
+| ITEM_RABBIT_HIDE | minecraft:rabbit_hide | ordinary_item |
+| ITEM_RABBIT_FOOT | minecraft:rabbit_foot | ordinary_item |
+| ITEM_PHANTOM_MEMBRANE | minecraft:phantom_membrane | ordinary_item |
+| ITEM_BONE | minecraft:bone | ordinary_item |
+| ITEM_FEATHER | minecraft:feather | ordinary_item |
+| ITEM_GUNPOWDER | minecraft:gunpowder | ordinary_item |
+| ITEM_APPLE | minecraft:apple | ordinary_item |
+| ITEM_GOLDEN_APPLE | minecraft:golden_apple | ordinary_item |
+| ITEM_BREAD | minecraft:bread | ordinary_item |
+| ITEM_RAW_BEEF | minecraft:beef | ordinary_item |
+| ITEM_COOKED_BEEF | minecraft:cooked_beef | ordinary_item |
+| ITEM_RAW_PORK | minecraft:porkchop | ordinary_item |
+| ITEM_COOKED_PORK | minecraft:cooked_porkchop | ordinary_item |
+| ITEM_RAW_CHICKEN | minecraft:chicken | ordinary_item |
+| ITEM_COOKED_CHICKEN | minecraft:cooked_chicken | ordinary_item |
+| ITEM_RAW_MUTTON | minecraft:mutton | ordinary_item |
+| ITEM_COOKED_MUTTON | minecraft:cooked_mutton | ordinary_item |
+| ITEM_RAW_RABBIT | minecraft:rabbit | ordinary_item |
+| ITEM_COOKED_RABBIT | minecraft:cooked_rabbit | ordinary_item |
+| ITEM_BAKED_POTATO | minecraft:baked_potato | ordinary_item |
+| ITEM_BEETROOT | minecraft:beetroot | ordinary_item |
+| ITEM_COD | minecraft:cod | ordinary_item |
+| ITEM_COOKED_COD | minecraft:cooked_cod | ordinary_item |
+| ITEM_PUFFERFISH | minecraft:pufferfish | ordinary_item |
+| ITEM_MELON_SLICE | minecraft:melon_slice | ordinary_item |
+| ITEM_STICK | minecraft:stick | ordinary_item |
+| ITEM_GRASS | minecraft:grass_block | blockitem_helper |
+| ITEM_DIRT | minecraft:dirt | blockitem_helper |
+| ITEM_STONE | minecraft:stone | blockitem_helper |
+| ITEM_SAND | minecraft:sand | blockitem_helper |
+| ITEM_LOG | minecraft:oak_log | blockitem_helper |
+| ITEM_LEAVES | minecraft:oak_leaves | blockitem_helper |
+| ITEM_PLANKS | minecraft:oak_planks | blockitem_helper |
+| ITEM_GLASS | minecraft:glass | blockitem_helper |
+| ITEM_COBBLESTONE | minecraft:cobblestone | blockitem_helper |
+| ITEM_DEEPSLATE | minecraft:deepslate | blockitem_helper |
+| ITEM_GRAVEL | minecraft:gravel | blockitem_helper |
+| ITEM_CRAFTING_TABLE | minecraft:crafting_table | blockitem_helper |
+| ITEM_SMOOTH_STONE | minecraft:smooth_stone | blockitem_helper |
+| ITEM_WOOL | minecraft:white_wool | blockitem_helper |
+| ITEM_WOOD_SLAB | minecraft:oak_slab | blockitem_helper |
+| ITEM_STONE_SLAB | minecraft:stone_slab | blockitem_helper |
+| ITEM_WOOD_STAIRS | minecraft:oak_stairs | blockitem_helper |
+| ITEM_STONE_STAIRS | minecraft:stone_stairs | blockitem_helper |
+| ITEM_SAPLING | minecraft:oak_sapling | blockitem_helper |
+| ITEM_LEVER | minecraft:lever | blockitem_helper |
+| ITEM_STONE_BUTTON | minecraft:stone_button | blockitem_helper |
+| ITEM_REDSTONE_LAMP | minecraft:redstone_lamp | blockitem_helper |
+| ITEM_PISTON | minecraft:piston | blockitem_helper |
+| ITEM_BOOKSHELF | minecraft:bookshelf | blockitem_helper |
+| ITEM_ENCHANTING_TABLE | minecraft:enchanting_table | blockitem_helper |
+| ITEM_ANVIL | minecraft:anvil | blockitem_helper |
+| ITEM_OBSIDIAN | minecraft:obsidian | blockitem_helper |
+| ITEM_SUGAR_CANE | minecraft:sugar_cane | blockitem_helper |
+| ITEM_IRON_BLOCK | minecraft:iron_block | blockitem_helper |
+| ITEM_COAL_ORE | minecraft:coal_ore | blockitem_helper |
+| ITEM_HONEYCOMB_BLOCK | minecraft:honeycomb_block | blockitem_helper |
+| ITEM_HONEY_BLOCK | minecraft:honey_block | blockitem_helper |
+| ITEM_CHAIN | minecraft:chain | blockitem_helper |
+| ITEM_STRIPPED_OAK_LOG | minecraft:stripped_oak_log | blockitem_helper |
+| ITEM_OBSERVER | minecraft:observer | blockitem_helper |
+| ITEM_FLOWER_POT | minecraft:flower_pot | blockitem_helper |
+| ITEM_CLAY | minecraft:clay | blockitem_helper |
+| ITEM_REDSTONE | minecraft:redstone | legacy_approved_itemnameblockitem |
+| ITEM_FURNACE | minecraft:furnace | blockitem_helper_properties |
+| ITEM_DROPPER | minecraft:dropper | blockitem_helper_properties |
+| ITEM_DISPENSER | minecraft:dispenser | blockitem_helper_properties |
+
+Gate App: 96 itens catalogados (90 novos), ambos modos de máquina, seis facings (16 por lado), cada pulso de quatro ticks consome exatamente uma unidade; comparação exata com a função existente de origem/velocidade da ejeção, pilha nomeada intacta, 19 controles fora do fallback. Segundo teste usa baú, prova o dispensador ejetando e ejetor inserindo, preserva favo especial, salva no atraso e reabre duas vezes sem duplicação. Nenhuma mudança na geometria/velocidade de ejeção já existente; não é uma prova de paridade dos vetores aleatórios com Java.

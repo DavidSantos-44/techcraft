@@ -1,0 +1,39 @@
+name: 'TechCraft: fallback auditado de itens comuns'
+on:
+  push:
+    branches: ['dot/qa-dispensador-genericos']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  app:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Catálogo 96, seis faces, pilha e receptor
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo test --locked --features render,audio,experimental-jukebox-audio --lib audited_generic_dispenser_tests -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'DISPENSER_GENERIC_CATALOG_OK verified=96 new=90 special_refused=19 faces=6 one_per_pulse=96 exact_stack_origin=96') -or -not ($out -cmatch 'DISPENSER_GENERIC_RECEIVER_OK dispenser_drop=1 dropper_insert=1 special_retained=1 named=1 pending=1 reopens=2 duplicate=0')){throw 'Ejeção padrão inválida'}
+      - name: Regressão das máquinas e itens persistidos
+        working-directory: jogo
+        run: |
+          cargo test --locked --features render,audio,experimental-jukebox-audio --lib dispenser -- --test-threads=1
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          cargo test --locked --test dot_drops_save --test dot_postura_save --test dot_paleta_cores --test dados_vanilla
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
