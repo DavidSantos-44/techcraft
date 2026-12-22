@@ -2156,3 +2156,20 @@ fn fome_hud_le_tres_sprites_do_jar_local() {
     std::fs::remove_dir_all(dir).unwrap();
     println!("HUNGER_HUD_LOCAL_OK sprites=3 healthy_preserved=1");
 }
+
+#[test]
+fn moldura_usa_sprite_fundo_e_betula_locais(){
+    let dir=temp_dir("moldura-local");
+    let jar=dir.join("frame.jar");
+    std::fs::write(&jar,encode_zip(&[
+        ("assets/minecraft/textures/item/item_frame.png",0,solid_png(16,16,[201,180,90,255])),
+        ("assets/minecraft/textures/block/item_frame.png",0,solid_png(16,16,[100,55,20,255])),
+        ("assets/minecraft/textures/block/birch_planks.png",0,solid_png(16,16,[222,202,140,255])),
+    ])).unwrap();
+    let pack=load_from_path(&jar).unwrap();
+    assert_eq!(pack.item_icon("moldura de item").unwrap().pixel(0,0),[201,180,90,255]);
+    assert_eq!(pack.tile(tex::TILE_ITEM_FRAME_BACK).unwrap().pixel(0,0),[100,55,20,255]);
+    assert_eq!(pack.tile(tex::TILE_ITEM_FRAME_WOOD).unwrap().pixel(0,0),[222,202,140,255]);
+    std::fs::remove_dir_all(dir).unwrap();
+    println!("GENERAL_FRAME_LOCAL_ART_OK item=1 back=1 wood=1");
+}

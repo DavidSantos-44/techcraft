@@ -279,8 +279,7 @@ impl EndCityWorkerPlan {
             .map(|frame| (frame.at.x, frame.at.y, frame.at.z, frame.facing)).collect();
         if frames.len() != 1 { return false; }
         let (x,y,z,facing) = *frames.iter().next().unwrap();
-        let frame = crate::item_frame::ItemFrame { at: IVec3::new(x,y,z), facing,
-            state: crate::item_frame::FrameState::Elytra };
+        let frame = crate::item_frame::ItemFrame::legacy(IVec3::new(x,y,z),facing,crate::item_frame::FrameState::Elytra);
         let block = |p: IVec3| {
             let at = ChunkPos::from_world(p.x,p.z);
             let (x,z) = (p.x.rem_euclid(CHUNK_SIZE),p.z.rem_euclid(CHUNK_SIZE));

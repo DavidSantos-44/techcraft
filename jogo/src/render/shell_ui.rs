@@ -1593,6 +1593,8 @@ mod tests_end_creation_worker {
         assert_eq!(from_end.world.item_frames().len(), 1);
         assert_eq!(from_end.world.item_frames()[0].state, crate::item_frame::FrameState::Empty);
         assert!(from_end.attack_ship_frame(frame.center() + frame.normal() * 0.80, frame.normal() * -1.));
+        assert_eq!(from_end.world.item_frames()[0].state,crate::item_frame::FrameState::Removed);
+        assert_eq!(from_end.drops.iter().filter(|d| d.stack.item == crate::item::ITEM_ITEM_FRAME).count(),1);
         assert_eq!(from_end.drops.iter().filter(|d| d.stack.item == ITEM_ELYTRA).count(), 1);
         assert_eq!(std::fs::read(&neighbor.save_path).unwrap(), previous);
         println!("END_ORDINARY_REOPEN_OK seed=81 reopens=2 frame=1 elytra=1 legacy_unchanged=1");
@@ -2246,7 +2248,10 @@ pub(super) fn test_end_return_without_shortcut(scoped_qa: bool) {
         assert!(app.attack_ship_frame(app.player.eye(), app.player.look_dir()));
         assert_eq!(app.world.item_frames()[0].state, FrameState::Empty);
         app.attack_cooldown = 0.;
+        app.mouse_left=false; // novo golpe explícito, não botão mantido
         assert!(app.attack_ship_frame(app.player.eye(), app.player.look_dir()));
+        assert_eq!(app.world.item_frames()[0].state,FrameState::Removed);
+        assert_eq!(app.drops.iter().filter(|d|d.stack.item==crate::item::ITEM_ITEM_FRAME).count(),1);
         assert_eq!(app.drops.iter().filter(|d| d.stack.item == ITEM_ELYTRA).count(), 1);
         assert!(app.save_game());
         if scoped_qa {
@@ -2255,7 +2260,7 @@ pub(super) fn test_end_return_without_shortcut(scoped_qa: bool) {
             app.open_world(entry.clone());
             assert_eq!(app.screen, ShellScreen::Playing, "{}", app.error_message);
         }
-        assert_eq!(app.world.item_frames()[0].state, FrameState::Empty);
+        assert_eq!(app.world.item_frames()[0].state, FrameState::Removed);
         assert_eq!(app.drops.iter().filter(|d| d.stack.item == ITEM_ELYTRA).count(), 1);
         println!("END_APP_GATEWAY_WALK_OK seed={seed} approach={approach_steps} cabin={cabin_steps} ticks={ticks}");
 
@@ -2338,7 +2343,7 @@ pub(super) fn test_end_return_without_shortcut(scoped_qa: bool) {
         }
         end.world.ensure_chunk(ChunkPos::from_world(pair.outer.x, pair.outer.z));
         assert_eq!(end.world.item_frames().len(), 1);
-        assert_eq!(end.world.item_frames()[0].state, FrameState::Empty);
+        assert_eq!(end.world.item_frames()[0].state, FrameState::Removed);
         assert!(end.drops.iter().all(|drop| drop.stack.item != ITEM_ELYTRA));
         assert_eq!(end.world.get_block(pair.outer), crate::block::END_GATEWAY);
         assert!(end.endgame.boss_defeated && end.endgame.exit_portal_built);

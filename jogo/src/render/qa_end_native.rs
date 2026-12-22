@@ -178,6 +178,7 @@ mod tests {
         assert_eq!(app.attack_cooldown,0.0);
         app.qa_end_native_arrive(&root).unwrap();
         assert_eq!(app.world.dimension, Dimension::Final);
+        app.survival.mode=GameMode::Survival; // F7 só posiciona; a recompensa é de Survival
         assert!(app.attack_ship_frame(app.player.eye(),app.player.look_dir()));
         assert_eq!(app.drops.iter().filter(|d| d.stack.item == ITEM_ELYTRA).count(), 1);
         assert!(app.save_game());
@@ -332,6 +333,7 @@ mod tests {
         app.qa_end_native_arrive(&root).unwrap();
         assert_eq!(app.world.dimension,Dimension::Final);
         let (eye,ray)=(app.player.eye(),app.player.look_dir());
+        app.survival.mode=GameMode::Survival;
         assert!(app.attack_ship_frame(eye,ray));
         assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_ELYTRA).count(),1);
         assert!(app.save_game());

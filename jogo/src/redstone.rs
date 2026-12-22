@@ -159,6 +159,12 @@ fn comparator_target(world:&World,pos:IVec3,state:ComparatorState,ctx:Comparator
             .unwrap_or(0)
     } else if source_output_to(id,rear,pos) {15} else if conductor(world,id) {solid_power(world,rear,true)}
     else {wire_power(id).unwrap_or_else(||diode_output_to(id,rear,pos))};
+    let rear_power=if rear_power<15 && conductor(world,id) {
+        let behind=IVec3::new(rear.x-dx,rear.y,rear.z-dz);
+        if world.get_block(behind).is_air() {
+            rear_power.max(world.frame_analog_facing(behind,state.facing^1).unwrap_or(0))
+        }else{rear_power}
+    }else{rear_power};
     let lateral=|side| {
         let p=IVec3::new(pos.x+side*dz,pos.y,pos.z-side*dx);
         let id=world.get_block(p);
@@ -1260,5 +1266,31 @@ mod box_comparator_tests {
         assert_eq!(comparator_state(world.get_block(cmp)).unwrap().output,0);
         assert!(boxes.contents(boxes.at(anchor).unwrap()).unwrap().is_empty());
         assert_eq!(chests[&sink].slots[0].unwrap().count,1);
+    }
+}
+
+#[cfg(test)]
+mod item_frame_signal_test{
+    use super::*;
+    use crate::{item_frame::ItemFrame,item::{ItemRegistry,ItemStack,ITEM_STICK},block::{STONE,comparator_block,comparator_state}};
+    #[test]
+    fn comparador_moldura_atras_do_bloco(){
+        let mut world=World::new(2);
+        let items=ItemRegistry::new();
+        let pos=IVec3::new(8,160,8);
+        let rear=pos+IVec3::new(0,0,-1);
+        world.set_block_quiet(rear,STONE);
+        let frame=ItemFrame::placed(rear+IVec3::new(0,0,-1),IVec3::new(0,0,-1)).unwrap();
+        assert!(world.place_item_frame(frame));
+        let state=comparator_state(comparator_block(1,false,0)).unwrap();
+        assert_eq!(comparator_target(&world,pos,state,None),0);
+        assert!(world.insert_frame_item(frame,ItemStack::new(&items,ITEM_STICK,1),&items));
+        for n in 1..=8{
+            assert_eq!(comparator_target(&world,pos,state,None),n);
+            assert!(world.rotate_frame_item(world.item_frames()[0]));
+        }
+        assert!(world.attack_item_frame(world.item_frames()[0]).is_some());
+        assert_eq!(comparator_target(&world,pos,state,None),0);
+        println!("GENERAL_FRAME_COMPARATOR_OK empty=0 levels=8 removed=0");
     }
 }

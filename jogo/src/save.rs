@@ -222,6 +222,8 @@ pub const SAVE_VERSION_AQUIFER_PERIMETER: u32 = 46;
 // 47 e 48 são envelopes experimentais do relógio/phantom.
 pub const SAVE_VERSION_FOOD_EXHAUSTION: u32 = 49;
 const FOOD_EXHAUSTION_FOOTER: &[u8;4] = b"FEX1";
+pub const SAVE_VERSION_GENERAL_ITEM_FRAME:u32=51;
+const GENERAL_ITEM_FRAME_FOOTER:&[u8;4]=b"IFM2";
 const AQUIFER_FOOTER: &[u8;4] = b"AQF1";
 const PHANTOM_REST_FOOTER: &[u8;4] = b"RST1";
 const ELYTRA_REPAIR_FOOTER: &[u8; 4] = b"MEM1";
@@ -231,7 +233,7 @@ const ENDER_STORAGE_FOOTER: &[u8; 4] = b"END1";
 fn supported_save_version(version: u32) -> bool {
     (1..=SAVE_VERSION_DISCOVERY).contains(&version)
         || matches!(version, SAVE_VERSION_ENDER_STORAGE | SAVE_VERSION_DRAGON_TROPHY | SAVE_VERSION_CHORUS_FLOWER | SAVE_VERSION_ELYTRA_REPAIR | SAVE_VERSION_PHANTOM_REST)
-        || matches!(version, SAVE_VERSION_AQUIFER_PERIMETER | SAVE_VERSION_FOOD_EXHAUSTION)
+        || matches!(version, SAVE_VERSION_AQUIFER_PERIMETER | SAVE_VERSION_FOOD_EXHAUSTION | SAVE_VERSION_GENERAL_ITEM_FRAME)
 }
 const DISCOVERY_FOOTER: &[u8;4] = b"RCP1";
 use crate::vanilla_data::recipe_discovery::DiscoverySave;
@@ -877,7 +879,14 @@ fn game_to_bytes_body(
     write_ground_archives(&mut out, CAMPFIRE_ARCHIVES, world, others, World::campfire_records, write_campfire);
     write_ground_archives(&mut out, COD_ARCHIVES, world, others, World::cod_records, write_cod);
     write_ground_archives(&mut out, FALL_ARCHIVES, world, others, World::falling_records, write_fall);
-    write_ground_archives(&mut out, ITEM_FRAME_ARCHIVE, world, others, World::item_frames, write_item_frame);
+    let modern_frames=std::iter::once(world).chain(others.iter().map(|(w,_)|*w))
+        .any(|w|w.item_frames().len()>crate::item_frame::MAX_LEGACY_FRAMES
+            || w.item_frames().iter().any(|&f|!f.legacy_compatible()));
+    if modern_frames {
+        write_ground_archives(&mut out, GENERAL_ITEM_FRAME_ARCHIVE, world, others, World::item_frames, write_general_item_frame);
+    }else{
+        write_ground_archives(&mut out, ITEM_FRAME_ARCHIVE, world, others, World::item_frames, write_item_frame);
+    }
     write_ground_archives(&mut out, SHIP_TREASURE_ARCHIVE, world, others, World::ship_treasures, write_ship_treasure);
     if let Some(sentries) = sentries { write_shulkers(&mut out, sentries); }
     if let Some(w) = river_world { write_river_surface(&mut out,w); }
@@ -966,6 +975,14 @@ fn game_to_bytes_body(
         out.extend_from_slice(FOOD_EXHAUSTION_FOOTER);
         out[4..8].copy_from_slice(&SAVE_VERSION_FOOD_EXHAUSTION.to_le_bytes());
     }
+    let frame_item=crate::item::ITEM_ITEM_FRAME;
+    if modern_frames || has_vanilla_item(frame_item)
+        || ender_storage.is_some_and(|c|c.slots.iter().any(|&s|saved_item_matches(s,frame_item))) {
+        let inner:[u8;4]=out[4..8].try_into().unwrap();
+        out.extend_from_slice(&inner);
+        out.extend_from_slice(GENERAL_ITEM_FRAME_FOOTER);
+        out[4..8].copy_from_slice(&SAVE_VERSION_GENERAL_ITEM_FRAME.to_le_bytes());
+    }
     let crc = crc32(&out);
     out.extend_from_slice(&crc.to_le_bytes());
     out
@@ -976,6 +993,7 @@ const COD_ARCHIVES: &[u8;4] = b"COD1";
 const FALL_ARCHIVES: &[u8;4] = b"FAL1";
 const CAMPFIRE_ARCHIVES: &[u8;4] = b"CFI1";
 const ITEM_FRAME_ARCHIVE: &[u8;4] = b"FRM1";
+const GENERAL_ITEM_FRAME_ARCHIVE:&[u8;4]=b"FRM2";
 const SHULKER_ARCHIVE: &[u8; 4] = b"SHK1";
 const SHIP_TREASURE_ARCHIVE: &[u8;4] = b"SHP1";
 const CAMPFIRE_MIN:usize = 13 + 6 + SLOT_MIN_BYTES;
@@ -1459,14 +1477,42 @@ fn write_item_frame(out: &mut Vec<u8>, frame: &crate::item_frame::ItemFrame) {
 }
 
 fn read_item_frame_archive(reader:&mut Reader<'_>,world:&mut World,others:&mut [DimensionSave])->Result<(),SaveError> {
-    use crate::item_frame::{FrameState,ItemFrame,MAX_FRAMES};
-    read_ground_archives(reader,world,others,MAX_FRAMES,14,14,|payload,count,dest|{
+    use crate::item_frame::{FrameState,ItemFrame,MAX_LEGACY_FRAMES};
+    read_ground_archives(reader,world,others,MAX_LEGACY_FRAMES,14,14,|payload,count,dest|{
         let mut frames=Vec::with_capacity(count);
         for _ in 0..count {
             let at=IVec3::new(payload.i32()?,payload.i32()?,payload.i32()?);
             let facing=payload.u8()?;
             let state=FrameState::from_id(payload.u8()?).ok_or(SaveError::CorruptChunk)?;
-            frames.push(ItemFrame{at,facing,state});
+            if state==FrameState::Displayed {return Err(SaveError::CorruptChunk);}
+            frames.push(ItemFrame::legacy(at,facing,state));
+        }
+        dest.restore_item_frames(frames).then_some(()).ok_or(SaveError::CorruptChunk)
+    })
+}
+
+fn write_general_item_frame(out:&mut Vec<u8>,frame:&crate::item_frame::ItemFrame){
+    write_item_frame(out,frame);
+    out.extend_from_slice(&[u8::from(frame.ship_marker),frame.rotation]);
+    write_slot(out,frame.content);
+}
+
+fn read_general_item_frames(reader:&mut Reader<'_>,world:&mut World,others:&mut [DimensionSave])->Result<(),SaveError>{
+    use crate::item_frame::{FrameState,ItemFrame,MAX_FRAMES};
+    read_ground_archives(reader,world,others,MAX_FRAMES,16+SLOT_MIN_BYTES,16+SLOT_MAX_BYTES,|payload,count,dest|{
+        let mut frames=Vec::with_capacity(count);
+        let mut canonical=Vec::with_capacity(SLOT_MAX_BYTES);
+        for _ in 0..count{
+            let at=IVec3::new(payload.i32()?,payload.i32()?,payload.i32()?);
+            let facing=payload.u8()?;
+            let state=FrameState::from_id(payload.u8()?).ok_or(SaveError::CorruptChunk)?;
+            let ship_marker=match payload.u8()?{0=>false,1=>true,_=>return Err(SaveError::CorruptChunk)};
+            let rotation=payload.u8()?;
+            let start=payload.at;
+            let content=payload.slot(5)?;
+            canonical.clear();write_slot(&mut canonical,content);
+            if canonical.as_slice()!=&payload.data[start..payload.at]{return Err(SaveError::CorruptChunk);}
+            frames.push(ItemFrame{at,facing,state,ship_marker,rotation,content});
         }
         dest.restore_item_frames(frames).then_some(()).ok_or(SaveError::CorruptChunk)
     })
@@ -2336,23 +2382,31 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
     if !supported_save_version(actual_version) {
         return Err(SaveError::UnsupportedVersion(actual_version));
     }
-    let (body, aquifer_version, food_exhaustion) = if actual_version == SAVE_VERSION_FOOD_EXHAUSTION {
+    let general_frame_version=actual_version==SAVE_VERSION_GENERAL_ITEM_FRAME;
+    let (body, food_version)=if general_frame_version{
+        let footer=body.len().checked_sub(8).filter(|&i|i>=8).ok_or(SaveError::Truncated)?;
+        if &body[footer+4..]!=GENERAL_ITEM_FRAME_FOOTER{return Err(SaveError::CorruptChunk);}
+        let inner=u32::from_le_bytes(body[footer..footer+4].try_into().unwrap());
+        if inner<SAVE_VERSION || inner==SAVE_VERSION_GENERAL_ITEM_FRAME || !supported_save_version(inner){return Err(SaveError::CorruptChunk);}
+        (&body[..footer],inner)
+    }else{(body,actual_version)};
+    let (body, aquifer_version, food_exhaustion) = if food_version == SAVE_VERSION_FOOD_EXHAUSTION {
         let footer = body.len().checked_sub(12).filter(|&at| at >= 8).ok_or(SaveError::Truncated)?;
         if &body[footer+8..] != FOOD_EXHAUSTION_FOOTER { return Err(SaveError::CorruptChunk); }
         let value = f32::from_le_bytes(body[footer..footer+4].try_into().unwrap());
         let inner = u32::from_le_bytes(body[footer+4..footer+8].try_into().unwrap());
         if !(0.0..4.0).contains(&value) || inner < SAVE_VERSION
-            || inner == SAVE_VERSION_FOOD_EXHAUSTION || !supported_save_version(inner) {
+            || matches!(inner,SAVE_VERSION_FOOD_EXHAUSTION|SAVE_VERSION_GENERAL_ITEM_FRAME) || !supported_save_version(inner) {
             return Err(SaveError::CorruptChunk);
         }
         (&body[..footer], inner, Some(value))
-    } else { (body, actual_version, None) };
+    } else { (body, food_version, None) };
     let (body, rest_version, aquifer_payload) = if aquifer_version == SAVE_VERSION_AQUIFER_PERIMETER {
         let footer=body.len().checked_sub(12).filter(|&at|at>=8).ok_or(SaveError::Truncated)?;
         if &body[footer+8..] != AQUIFER_FOOTER {return Err(SaveError::CorruptChunk);}
         let len=u32::from_le_bytes(body[footer..footer+4].try_into().unwrap()) as usize;
         let inner=u32::from_le_bytes(body[footer+4..footer+8].try_into().unwrap());
-        if len<30 || inner<SAVE_VERSION || matches!(inner, SAVE_VERSION_AQUIFER_PERIMETER | SAVE_VERSION_FOOD_EXHAUSTION) || !supported_save_version(inner) {
+        if len<30 || inner<SAVE_VERSION || matches!(inner, SAVE_VERSION_AQUIFER_PERIMETER | SAVE_VERSION_FOOD_EXHAUSTION | SAVE_VERSION_GENERAL_ITEM_FRAME) || !supported_save_version(inner) {
             return Err(SaveError::CorruptChunk);
         }
         let start=footer.checked_sub(len).filter(|&at|at>=8).ok_or(SaveError::Truncated)?;
@@ -2363,7 +2417,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         if &body[footer+12..] != PHANTOM_REST_FOOTER { return Err(SaveError::CorruptChunk); }
         let ns=u64::from_le_bytes(body[footer..footer+8].try_into().unwrap());
         let inner=u32::from_le_bytes(body[footer+8..footer+12].try_into().unwrap());
-        if ns==0 || inner<SAVE_VERSION || matches!(inner, SAVE_VERSION_PHANTOM_REST | SAVE_VERSION_AQUIFER_PERIMETER | SAVE_VERSION_FOOD_EXHAUSTION) || !supported_save_version(inner) {
+        if ns==0 || inner<SAVE_VERSION || matches!(inner, SAVE_VERSION_PHANTOM_REST | SAVE_VERSION_AQUIFER_PERIMETER | SAVE_VERSION_FOOD_EXHAUSTION | SAVE_VERSION_GENERAL_ITEM_FRAME) || !supported_save_version(inner) {
             return Err(SaveError::CorruptChunk);
         }
         let rest=crate::phantom_rest::RestClock::from_persisted(ns).ok_or(SaveError::CorruptChunk)?;
@@ -2644,6 +2698,10 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
                 if version < SAVE_VERSION_SHIP_TREASURE || ship_treasures { return Err(SaveError::CorruptChunk); }
                 read_ship_treasure_archive(&mut r,&mut world,&mut others)?;
                 ship_treasures=true;
+            } else if tail.starts_with(GENERAL_ITEM_FRAME_ARCHIVE) {
+                if !general_frame_version||version<SAVE_VERSION_ITEM_FRAME||frames{return Err(SaveError::CorruptChunk);}
+                read_general_item_frames(&mut r,&mut world,&mut others)?;
+                frames=true;
             } else if tail.starts_with(ITEM_FRAME_ARCHIVE) {
                 if version < SAVE_VERSION_ITEM_FRAME || frames { return Err(SaveError::CorruptChunk); }
                 read_item_frame_archive(&mut r,&mut world,&mut others)?;
@@ -2666,7 +2724,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
                 || BOAT_ARCHIVES.starts_with(tail) || CART_ARCHIVES.starts_with(tail)
                 || HORSE_ARCHIVES.starts_with(tail) || HORSE_ARMOR_ARCHIVES.starts_with(tail) || OFFHAND_ARCHIVE.starts_with(tail)
                 || CAMPFIRE_ARCHIVES.starts_with(tail) || COD_ARCHIVES.starts_with(tail)
-                || RIVER_SURFACE_TAG.starts_with(tail) || FALL_ARCHIVES.starts_with(tail) || ITEM_FRAME_ARCHIVE.starts_with(tail) || SHIP_TREASURE_ARCHIVE.starts_with(tail) || SHULKER_ARCHIVE.starts_with(tail) {
+                || RIVER_SURFACE_TAG.starts_with(tail) || FALL_ARCHIVES.starts_with(tail) || ITEM_FRAME_ARCHIVE.starts_with(tail) || GENERAL_ITEM_FRAME_ARCHIVE.starts_with(tail) || SHIP_TREASURE_ARCHIVE.starts_with(tail) || SHULKER_ARCHIVE.starts_with(tail) {
                 return Err(SaveError::Truncated);
             } else if drops || orbs || boats || carts || horses || version >= SAVE_VERSION_OFFHAND {
                 return Err(SaveError::CorruptChunk);
@@ -2722,7 +2780,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
     if (inner_version == SAVE_VERSION_DISCOVERY && player.is_none())
         || ((inner_version == SAVE_VERSION_DISCOVERY || ender_payload.is_some() || outer_version == SAVE_VERSION_DRAGON_TROPHY
             || chorus_version == SAVE_VERSION_CHORUS_FLOWER
-            || repair_version == SAVE_VERSION_ELYTRA_REPAIR || phantom_rest.is_some() || food_exhaustion.is_some()) && r.at != body.len())
+            || repair_version == SAVE_VERSION_ELYTRA_REPAIR || phantom_rest.is_some() || food_exhaustion.is_some() || general_frame_version) && r.at != body.len())
         || (outer_version != SAVE_VERSION_DRAGON_TROPHY && chunk_features & SAVE_FEATURE_DRAGON_TROPHY != 0)
         || (ender_payload.is_none() && chunk_features & SAVE_FEATURE_ENDER_CHEST != 0)
     {
