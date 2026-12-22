@@ -481,7 +481,8 @@ pub const TILE_PAINTING_FIRST:u16=TILE_OBSERVER_TOP+1;
 pub const TILE_PAINTING_BACK:u16=TILE_PAINTING_FIRST+crate::painting::MAX_VARIANTS as u16;
 pub const TILE_PAINTING_ITEM:u16=TILE_PAINTING_BACK+1;
 pub const TILE_RABBIT_STEW:u16=TILE_PAINTING_ITEM+1;
-pub const ATLAS_LAYERS: u32 = TILE_RABBIT_STEW as u32 + 1;
+pub const TILE_PUMPKIN_PIE:u16=TILE_RABBIT_STEW+1;
+pub const ATLAS_LAYERS: u32 = TILE_PUMPKIN_PIE as u32 + 1;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -4528,6 +4529,14 @@ pub fn generate_atlas() -> Vec<u8> {
         let (x,y)=(x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32);let d=(x-7).abs();
         let rgba=if (5..=12).contains(&y)&&d<=(15-y).min(6){
             if y<=7&&d<6{[184,123,66,255]}else{[121,76,37,255]}
+        }else{[0,0,0,0]};
+        out.extend_from_slice(&rgba);
+    }}
+    // Neutral project-authored fallback for pie, distinct from soup.
+    for y in 0..TILE_SIZE as i32{for x in 0..TILE_SIZE as i32{
+        let (x,y)=(x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32);
+        let rgba=if (3..=12).contains(&y)&&(3..=12).contains(&x)&&(x-7).abs()+(y-7).abs()<9{
+            if y>=10||x==3||x==12{[166,99,37,255]}else{[226,134,37,255]}
         }else{[0,0,0,0]};
         out.extend_from_slice(&rgba);
     }}

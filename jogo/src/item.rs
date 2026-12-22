@@ -264,6 +264,7 @@ pub const ITEM_PUFFERFISH: ItemId = ItemId(480);
 pub const ITEM_RAW_RABBIT: ItemId = ItemId(481);
 pub const ITEM_COOKED_RABBIT: ItemId = ItemId(482);
 pub const ITEM_RABBIT_STEW:ItemId=ItemId(783);
+pub const ITEM_PUMPKIN_PIE:ItemId=ItemId(784);
 pub const ITEM_STRING: ItemId = ItemId(483);
 pub const ITEM_MELON_BLOCK: ItemId = ItemId(484);
 // Chefe wither/farol/voo (485..493; poções começam em 500).
@@ -665,6 +666,9 @@ impl ItemRegistry {
         add(ItemDef{id:ITEM_RABBIT_STEW,name:"ensopado de coelho",max_stack:1,
             places:None,tool:None,armor:None,food:Some(FoodDef{hunger:10,saturation:12.}),
             color:[0.76,0.48,0.27],tile:tex::TILE_RABBIT_STEW});
+        add(ItemDef{id:ITEM_PUMPKIN_PIE,name:"torta de abobora",max_stack:64,
+            places:None,tool:None,armor:None,food:Some(FoodDef{hunger:8,saturation:4.8}),
+            color:[0.86,0.48,0.16],tile:tex::TILE_PUMPKIN_PIE});
         add(ItemDef {
             id: ITEM_MUSHROOM_STEW, name: "ensopado de cogumelos", max_stack: 1,
             places: None, tool: None, armor: None,

@@ -730,6 +730,7 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("bussola", &["item.minecraft.compass"]),
     ("ensopado de cogumelos", &["item.minecraft.mushroom_stew"]),
     ("ensopado de coelho",&["item.minecraft.rabbit_stew"]),
+    ("torta de abobora",&["item.minecraft.pumpkin_pie"]),
     ("ovo", &["item.minecraft.egg"]),
     ("carne bovina crua", &["item.minecraft.beef"]),
     ("bife", &["item.minecraft.cooked_beef"]),

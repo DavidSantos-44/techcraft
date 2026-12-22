@@ -64,3 +64,51 @@ fn rabbit_stew_app_crafts_eats_reopens_full_inventory(){
     std::fs::remove_dir_all(dir).unwrap();
     println!("RABBIT_STEW_APP_OK recipes=2 ingredients_each=5 raw_refused=1 full_craft_refused=1 nutrition=10 saturation=12 bowl=1 full_inventory=1 reopens=2 same_save_version=1");
 }
+
+#[test]
+fn pumpkin_pie_app_shapeless_eat_stack_save(){
+    use crate::item::{ITEM_PUMPKIN_PIE,ITEM_PUMPKIN,ITEM_CARVED_PUMPKIN,ITEM_SUGAR,ITEM_EGG};
+    let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(118);
+    app.world.set_block_quiet(IVec3::new(8,149,8),crate::block::GRASS);
+    app.player=Player::new(Vec3::new(8.5,150.,8.5));app.player.pitch=0.9;
+    app.eco=None;app.screen=ShellScreen::Playing;app.grabbed=true;app.ui_open=false;
+    app.survival.mode=GameMode::Survival;
+    // All 24 placements of three distinct ingredients in the 2x2 grid.
+    let mut placements=0;
+    for a in 0..4{for b in 0..4{for c in 0..4{
+        if a==b||a==c||b==c{continue;}
+        let mut grid=crate::crafting::CraftingGrid::new(2,2);
+        for (slot,id) in [(a,ITEM_PUMPKIN),(b,ITEM_SUGAR),(c,ITEM_EGG)]{
+            grid.cells[slot]=Some(ItemStack::new(&app.items,id,1));
+        }
+        assert_eq!(grid.craft_once(&app.recipes,&app.items).unwrap(),ItemStack::new(&app.items,ITEM_PUMPKIN_PIE,1));
+        assert!(grid.cells.iter().all(Option::is_none));placements+=1;
+    }}}
+    assert_eq!(placements,24);
+    let mut bad=crate::crafting::CraftingGrid::new(2,2);
+    for (i,id) in [ITEM_CARVED_PUMPKIN,ITEM_SUGAR,ITEM_EGG].into_iter().enumerate(){bad.cells[i]=Some(ItemStack::new(&app.items,id,1));}
+    assert!(bad.preview(&app.recipes,&app.items).is_none());
+    assert_eq!(app.items.max_stack(ITEM_PUMPKIN_PIE),64);
+    assert!(app.items.food_remainder(ITEM_PUMPKIN_PIE).is_none());
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_PUMPKIN_PIE,2));app.survival.inventory.selected=0;
+    app.survival.hunger=20.;app.mouse_right=true;app.use_right(true);assert!(!app.eating.is_active());
+    app.mouse_right=false;app.survival.hunger=3.;app.survival.saturation=0.;
+    let dir=std::env::temp_dir().join(format!("techcraft-torta-abobora-{}",std::process::id()));
+    std::fs::create_dir(&dir).unwrap();let path=dir.join("mundo.dvxl");
+    app.current_world=Some(crate::shell::WorldEntry{name:"QA torta abobora".into(),slug:"qa-torta-abobora".into(),dir:dir.clone(),
+        save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None});
+    assert!(app.save_game());let version=save::load_game(&path).unwrap().versao;
+    app.load_save_from(&path).unwrap();app.screen=ShellScreen::Playing;app.grabbed=true;app.ui_open=false;
+    assert_eq!(app.held_stack().unwrap().count,2);
+    app.mouse_right=true;app.use_right(true);assert!(app.eating.is_active());
+    for _ in 1..EAT_TICKS{app.tick_eating(0.05);}
+    assert_eq!(app.held_stack().unwrap().count,2);app.tick_eating(0.05);app.mouse_right=false;
+    assert_eq!(app.held_stack().unwrap().count,1);
+    assert_eq!(app.survival.hunger,11.);assert!((app.survival.saturation-4.8).abs()<1e-6);
+    assert!(app.save_game());assert_eq!(save::load_game(&path).unwrap().versao,version);
+    app.load_save_from(&path).unwrap();assert_eq!(app.held_stack().unwrap().count,1);
+    assert_eq!(app.held_stack().unwrap().item,ITEM_PUMPKIN_PIE);assert_eq!(app.survival.hunger,11.);
+    assert!((app.survival.saturation-4.8).abs()<1e-6);assert_eq!(app.survival.inventory.count_item(ITEM_BOWL),0);
+    std::fs::remove_dir_all(dir).unwrap();
+    println!("PUMPKIN_PIE_APP_OK placements_2x2=24 carved_refused=1 full_hunger_refused=1 nutrition=8 saturation=4.8 stack=64 consumed=1 reopens=2 same_save_version=1");
+}

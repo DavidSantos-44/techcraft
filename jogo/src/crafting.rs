@@ -209,6 +209,8 @@ pub fn recipes() -> Vec<Recipe> {
         Recipe::shaped("escada de mao", &[&[s, n, s], &[s, s, s], &[s, n, s]], crate::item::ITEM_LADDER, 3),
         Recipe::shaped("fogueira", &[&[n, s, n], &[s, Some(ITEM_COAL), s], &[Some(ITEM_LOG);3]], crate::item::ITEM_CAMPFIRE, 1),
         Recipe::shaped("tigelas", &[&[p, n, p], &[n, p, n]], crate::item::ITEM_BOWL, 4),
+        // Java 1.21.1 pumpkin_pie is shapeless, including the 2x2 grid.
+        Recipe::shapeless("torta de abobora",vec![crate::item::ITEM_PUMPKIN,ITEM_SUGAR,crate::item::ITEM_EGG],crate::item::ITEM_PUMPKIN_PIE,1),
         // Java 1.21.1 recipes rabbit_stew_from_brown/red_mushroom.
         Recipe::shapeless("ensopado de coelho (marrom)",vec![crate::item::ITEM_BAKED_POTATO,crate::item::ITEM_COOKED_RABBIT,
             crate::item::ITEM_BOWL,crate::item::ITEM_CARROT,crate::item::ITEM_BROWN_MUSHROOM],crate::item::ITEM_RABBIT_STEW,1),
