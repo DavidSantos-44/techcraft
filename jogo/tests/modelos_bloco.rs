@@ -615,7 +615,7 @@ fn corrente_modelo_local_eixos_textura_e_atlas(){
     for (axis,id) in [CHAIN_X,CHAIN_Y,CHAIN_Z].into_iter().enumerate(){
         let q=bake.quads(id).expect("modelo local da corrente");
         assert_eq!(q.len(),6);assert!(q.iter().all(|q|q.tile==t::TILE_CHAIN_BLOCK));
-        let (lo,hi)=bbox(q);for i in 0..3{let d=hi[i]-lo[i];assert!((d-if i==axis{1.}else{3./16.}).abs()<0.0001);}
+        let (lo,hi)=bbox(q);println!("axis={axis} lo={lo:?} hi={hi:?}");for i in 0..3{let d=hi[i]-lo[i];assert!((d-if i==axis{1.}else{3./16.}).abs()<0.0001);}
     }
     assert_eq!(tile_for_texture_path("block/chain"),Some(t::TILE_CHAIN_BLOCK));
     assert_eq!(tile_for_texture_path("item/chain"),Some(t::TILE_CHAIN_ITEM));

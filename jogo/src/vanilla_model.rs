@@ -1222,7 +1222,16 @@ pub fn bake_models(
             for application in applied {
                 let resolved = resolve_model(models, &application.model, &no_overrides)?;
                 let mut part = elements_to_quads(&resolved)?;
-                apply_blockstate_rotation(&mut part, application.x, application.y, application.uvlock);
+                if mapping.blockstate=="chain"{
+                    // Pillar/chain: inclina o eixo Y pelo X, e então
+                    // orienta horizontal pelo Y. O caminho legado Y→X
+                    // fazia axis=x (90,90) aparecer com o corpo em Z.
+                    // Não mexemos nos modelos já aprovados de outros blocos.
+                    apply_blockstate_rotation(&mut part,application.x,0,false);
+                    apply_blockstate_rotation(&mut part,0,application.y,application.uvlock);
+                }else{
+                    apply_blockstate_rotation(&mut part, application.x, application.y, application.uvlock);
+                }
                 quads.extend(part);
             }
             if quads.len() > MAX_QUADS_PER_BLOCK {
