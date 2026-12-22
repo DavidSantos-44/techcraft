@@ -19845,7 +19845,7 @@ mod sheep_color_app_tests {
 #[test]
 fn advancement_qa_app_dimensao_xp_uma_vez_e_mundo_comum_intacto(){
     use crate::{advancement::{Advancement,Catalog,QA_ADVANCEMENT_VERSION,split_qa_save},
-        vanilla_data::TagBake,advancement_qa};
+        vanilla_data::TagBake,advancement_qa,save::PlayerSave};
     let root=std::env::temp_dir().join(format!("tc-advance-app-{}-{}",std::process::id(),
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
     std::fs::create_dir(&root).unwrap();
