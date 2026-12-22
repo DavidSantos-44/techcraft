@@ -82,6 +82,8 @@ pub struct World {
     pub restock_clock: Option<crate::village_restock::DayStamp>,
     chunks: HashMap<ChunkPos, Chunk>,
     // Estado visual derivado do combustível, não vai para o save.
+    // Único visualizador local; estado derivado, nunca serializado.
+    open_barrel: Option<IVec3>,
     lit_furnace_cells: HashMap<ChunkPos, Vec<[i32; 3]>>,
     end_city_plan: Option<Arc<EndCityWorkerPlan>>,
     chorus_pending_support: HashMap<ChunkPos,Vec<IVec3>>,
@@ -136,6 +138,7 @@ impl World {
             registry: BlockRegistry::new(),
             restock_clock: None,
             chunks: HashMap::new(),
+            open_barrel: None,
             lit_furnace_cells: HashMap::new(),
             end_city_plan: None,
             chorus_pending_support: HashMap::new(),
@@ -1022,6 +1025,7 @@ impl World {
     pub fn remove_chunk(&mut self, pos: ChunkPos) -> Option<Chunk> {
         let removido = self.chunks.remove(&pos);
         if removido.is_some() {
+            if self.open_barrel.is_some_and(|p| ChunkPos::from_world(p.x,p.z)==pos){self.open_barrel=None;}
             self.next_light_revision += 1;
             self.external_light_revisions.remove(&pos);
             if !self.observers.is_empty() {
@@ -1163,6 +1167,7 @@ impl World {
         if old == id {
             return old;
         }
+        if self.open_barrel==Some(p){self.open_barrel=None;}
         if crate::bee::HivePose::from_id(old).is_some() && crate::bee::HivePose::from_id(id).is_none(){
             let mut bees=std::mem::take(&mut self.bees);bees.remove(self,p,true);self.bees=bees;
         }else if crate::bee::HivePose::from_id(old).is_none() && crate::bee::HivePose::from_id(id).is_some(){
@@ -1211,6 +1216,7 @@ impl World {
         if old == id {
             return old;
         }
+        if self.open_barrel==Some(p){self.open_barrel=None;}
         if crate::bee::HivePose::from_id(old).is_some() && crate::bee::HivePose::from_id(id).is_none(){
             let mut bees=std::mem::take(&mut self.bees);bees.remove(self,p,true);self.bees=bees;
         }else if crate::bee::HivePose::from_id(old).is_none() && crate::bee::HivePose::from_id(id).is_some(){
@@ -1235,6 +1241,20 @@ impl World {
         self.observer_edit(p,old,id);
         self.registrar(MudancaMundo::Edicao(p));
         old
+    }
+
+    pub(crate) fn set_open_barrel(&mut self, at: Option<IVec3>) -> bool {
+        let next = at.filter(|&p| self.is_resident(p) && crate::barrel::is_barrel(self.get_block(p)));
+        if self.open_barrel == next { return false; }
+        self.open_barrel = next;
+        true
+    }
+
+    pub(crate) fn open_barrel_cell(&self, cp: ChunkPos) -> Option<[i32;3]> {
+        let p = self.open_barrel?;
+        if ChunkPos::from_world(p.x,p.z)!=cp || !self.is_resident(p) || !crate::barrel::is_barrel(self.get_block(p)){return None;}
+        let (ox,oz)=cp.origin();
+        Some([p.x-ox,p.y,p.z-oz])
     }
 
     pub(crate) fn set_furnace_lit(&mut self, p: IVec3, lit: bool) {

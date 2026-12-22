@@ -506,6 +506,7 @@ pub fn chain_from_normal(normal:crate::math::IVec3)->Option<BlockId>{
 }
 pub const FLOWER_POT:BlockId=BlockId(crate::flower_pot::FIRST);
 pub const CLAY:BlockId=BlockId(796);
+pub const BARREL:BlockId=BlockId(crate::barrel::FIRST);
 pub fn beehive_front_tile(id:BlockId,axis:usize,sign:i32)->Option<u16>{
     let h=crate::bee::HivePose::from_id(id)?;
     let (x,z)=facing_offset(h.facing);
@@ -3120,6 +3121,10 @@ impl BlockRegistry {
                 hardness:3.5,preferred_tool:Some(ToolKind::Pickaxe),min_tool_tier:1,
                 drop:Some((crate::dispenser::item(s.kind),1,1)),xp_drop:(0,0),..stone};
         }
+        debug_assert_eq!(r.defs.len(),797);
+        for _ in 797..=802 {r.defs.push(convert(Def{tiles:[tex::TILE_BARREL_TOP,tex::TILE_BARREL_SIDE,tex::TILE_BARREL_BOTTOM],
+            ..base("barril",[0.64,0.49,0.27],tex::TILE_BARREL_SIDE)}.hardness(2.5).tool(ToolKind::Axe,0).drop(it::ITEM_BARREL,1,1)));}
+        debug_assert_eq!(r.defs.len(),crate::barrel::LAST as usize+1);
         r
     }
 

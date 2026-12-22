@@ -127,6 +127,7 @@ impl RailShapes {
 pub struct ModelBake {
     /// Quads por `BlockId` (índice = id); `None` = fallback próprio.
     by_block: Vec<Option<Vec<BakedQuad>>>,
+    barrel_open: [Option<Vec<BakedQuad>>;6],
     // Geometria sem vizinhos dos itens, independente do blockstate.
     connector_drops: [Vec<BakedQuad>; 2],
     /// Entidade de moldura, bakeada do modelo local e não de blockstate.
@@ -181,6 +182,8 @@ impl ModelBake {
         (!self.item_frame.is_empty()).then_some(self.item_frame.as_slice())
     }
 
+    pub fn barrel_open(&self,id:BlockId)->Option<&[BakedQuad]>{self.barrel_open[crate::barrel::Facing::from_id(id)?.0 as usize].as_deref()}
+
     pub fn has_model(&self, id: BlockId) -> bool {
         self.quads(id).is_some()
     }
@@ -229,6 +232,7 @@ pub fn block_mappings() -> Vec<BlockMapping> {
     push(FLOWER, "poppy", vec![]);
     for n in 0..=8u8{let pot=crate::flower_pot::Pot(n);push(pot.id(),pot.model(),vec![]);}
     push(crate::block::CLAY,"clay",vec![]);
+    for i in 0..6 {let f=crate::barrel::Facing(i);push(f.id(),"barrel",vec![("facing",f.name()),("open","false")]);}
     push(crate::block::DANDELION,"dandelion",vec![]);
     for face in 0..6 {
         let name=match face{4=>"up",5=>"down",_=>facing_name(face)};
@@ -1285,6 +1289,27 @@ pub fn bake_models(
                     mapping.block.0, mapping.blockstate
                 ));
             }
+        }
+    }
+    // OPEN é uma variante visual, não um novo BlockId serializável.
+    // Só aceitamos se o estado fechado também converteu; mantém os
+    // critérios de culling/skip do cubo e fallback fechado.
+    if let Some(state)=blockstates.get("barrel"){
+        for i in 0..6 {
+            let f=crate::barrel::Facing(i);
+            if !bake.has_model(f.id()){continue;}
+            let result=(||->Result<Vec<BakedQuad>,String>{
+                let mut quads=Vec::new();
+                for app in select_applied(state,&[("facing",f.name()),("open","true")])?{
+                    let model=resolve_model(models,&app.model,&no_overrides)?;
+                    let mut part=elements_to_quads(&model)?;
+                    apply_blockstate_rotation(&mut part,app.x,app.y,app.uvlock);
+                    quads.extend(part);
+                }
+                if quads.len()>MAX_QUADS_PER_BLOCK || !quads.iter().any(|q|q.tile==crate::texture::TILE_BARREL_OPEN){return Err("modelo aberto sem tampa local".into());}
+                Ok(quads)
+            })();
+            if let Ok(quads)=result{bake.barrel_open[i as usize]=Some(quads);}
         }
     }
     // Braços do fio: modelo lateral do multipart, girado para cada

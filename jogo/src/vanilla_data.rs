@@ -735,6 +735,7 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("argila",&["block.minecraft.clay"]),
     ("bola de argila",&["item.minecraft.clay_ball"]),
     ("tijolo",&["item.minecraft.brick"]),
+    ("barril",&["block.minecraft.barrel"]),
     ("placa de carvalho", &["item.minecraft.oak_sign","block.minecraft.oak_sign"]),
     ("favo de mel",&["item.minecraft.honeycomb"]),
     ("garrafa de mel",&["item.minecraft.honey_bottle"]),

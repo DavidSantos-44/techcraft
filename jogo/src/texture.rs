@@ -516,7 +516,11 @@ pub const TILE_DROPPER_FRONT:u16=TILE_WOLF_SHEET+3;
 pub const TILE_DROPPER_VERTICAL:u16=TILE_DROPPER_FRONT+1;
 pub const TILE_DISPENSER_FRONT:u16=TILE_DROPPER_VERTICAL+1;
 pub const TILE_DISPENSER_VERTICAL:u16=TILE_DISPENSER_FRONT+1;
-pub const ATLAS_LAYERS: u32 = TILE_DISPENSER_VERTICAL as u32 + 1;
+pub const TILE_BARREL_TOP:u16=TILE_DISPENSER_VERTICAL+1;
+pub const TILE_BARREL_SIDE:u16=TILE_BARREL_TOP+1;
+pub const TILE_BARREL_BOTTOM:u16=TILE_BARREL_SIDE+1;
+pub const TILE_BARREL_OPEN:u16=TILE_BARREL_BOTTOM+1;
+pub const ATLAS_LAYERS:u32=TILE_BARREL_OPEN as u32+1;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -2090,6 +2094,11 @@ fn pixel_legado16(tile: u16, x: i32, y: i32) -> [u8; 4] {
         TILE_BRICK_ITEM=>{
             if (3..13).contains(&x)&&(6..12).contains(&y){shade([0.69,0.36,0.22],0.85+0.15*rand(tile,x,y,196))}else{[0,0,0,0]}
         },
+        TILE_BARREL_TOP|TILE_BARREL_BOTTOM|TILE_BARREL_SIDE=>{
+            if tile==TILE_BARREL_SIDE&&(y<=2||y>=13){grain(tile,x,y,[0.34,0.28,0.20],0.18)}
+            else if tile==TILE_BARREL_TOP&&(6..=9).contains(&x)&&(6..=9).contains(&y){[86,64,42,255]}
+            else {grain(tile,x,y,[0.63,0.47,0.26],0.22)}
+        }
         TILE_OAK_SIGN=>{
             if (1..=14).contains(&x)&&(2..=9).contains(&y)||(7..=8).contains(&x)&&(10..=15).contains(&y){
                 shade([0.70,0.52,0.30],0.86+rand(tile,x,y,175)*0.19)
@@ -4665,6 +4674,13 @@ pub fn generate_atlas() -> Vec<u8> {
             out.extend_from_slice(&pixel_legado16(tile,x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32));
         }}
     }
+    for tile in TILE_BARREL_TOP..=TILE_BARREL_BOTTOM{for y in 0..TILE_SIZE as i32{for x in 0..TILE_SIZE as i32{
+        out.extend_from_slice(&pixel_legado16(tile,x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32));
+    }}}
+    // Sem arte local OPEN, duplica exatamente a tampa fechada.
+    let tile_bytes=(TILE_SIZE*TILE_SIZE*4) as usize;
+    let start=TILE_BARREL_TOP as usize*tile_bytes;
+    out.extend_from_within(start..start+tile_bytes);
     debug_assert_eq!(out.len(), (ATLAS_LAYERS * TILE_SIZE * TILE_SIZE * 4) as usize);
     out
 }
