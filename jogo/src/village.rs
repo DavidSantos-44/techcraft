@@ -393,6 +393,8 @@ pub struct VillagerData {
     pub poi: Option<Poi>,
     /// Segundos restantes da reserva do POI.
     pub poi_timer: f32,
+    /// Cadência transitória para recuperar POIs ausentes; não gravada.
+    pub claim_timer: f32,
 }
 
 impl VillagerData {
@@ -417,6 +419,7 @@ impl VillagerData {
             target: None,
             poi: None,
             poi_timer: 0.0,
+            claim_timer:0.0,
         }
     }
 }

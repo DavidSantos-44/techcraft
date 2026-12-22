@@ -1,5 +1,5 @@
 use jogo_voxel::{block::{AIR,STONE,COMPOSTER,OAK_FENCE},chunk::ChunkPos,generation::generate_chunk,
-    item::{ItemRegistry,ItemStack,ITEM_WHEAT},math::{IVec3,Vec3},mobs::{Mob,MobKind},
+    item::{ItemRegistry,ItemStack,ITEM_WHEAT,ITEM_EMERALD},math::{IVec3,Vec3},mobs::{Mob,MobKind},
     save::{save_game_extras,load_game,PlayerSave,SaveExtras,VillageSave},shell::create_world_entry,
     survival::{GameMode,SurvivalState},village::{VillagerData,VillageState,Profession,trade_offers},
     village_restock::{DayStamp,DailyRestock},world::World};
@@ -24,7 +24,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         let mut d=VillagerData::new(Some(Profession::Farmer),p,p,work,p);
         d.daily_restock=Some(DailyRestock{day:12,count});
         d.uses[0]=trade_offers(Profession::Farmer)[0].max_uses;
-        d.xp=32;d.level=3;d.restock_timer=if count==1{5.0}else{0.};
+        d.xp=if count==1{32}else{250};d.level=if count==1{3}else{5};d.restock_timer=if count==1{5.0}else{0.};
         m.villager=Some(d);rows.push(m);
     }
     assert!(jogo_voxel::building::place_bed(&mut w,IVec3::new(8,141,12),0));
@@ -32,6 +32,7 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     w.relight_chunk(cp);
     let village=VillageState::default();let mut s=SurvivalState::new();s.mode=GameMode::Survival;
     let r=ItemRegistry::new();s.inventory.slots[0]=Some(ItemStack::new(&r,ITEM_WHEAT,64));
+    s.inventory.slots[1]=Some(ItemStack::new(&r,ITEM_EMERALD,3));
     let p=Vec3::new(8.5,141.,10.5);
     let e=create_world_entry(&out.join("mundos"),"QA reposição diária",seed,GameMode::Survival.name())?;
     let furnaces=HashMap::new();let chests=HashMap::new();let timers=HashMap::new();
@@ -43,6 +44,9 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     let back=load_game(&e.save_path)?;
     assert_eq!(back.world.restock_clock,w.restock_clock);
     assert_eq!(back.village_mobs.iter().filter_map(|m|m.villager.and_then(|v|v.daily_restock).map(|d|d.count)).collect::<Vec<_>>(),[1,2]);
+    assert_eq!(back.village_mobs[1].villager.unwrap().level,5);
+    assert_eq!(back.player.as_ref().unwrap().survival.inventory.count_item(ITEM_EMERALD),3);
+    println!("MERCHANT_SCROLL_SCENE_OK master=1 emerald=3 reopens=1");
     println!("RESTOCK_PREPARE_OK villagers=2 counts=1,2 bed=1 reopened=1");
     Ok(())
 }

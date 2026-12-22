@@ -3918,6 +3918,7 @@ if version >= 7 {
                     target: None,
                     poi: None,
                     poi_timer: 0.0,
+                    claim_timer:0.0,
                 });
             }
             if mob.health > 0.0 {

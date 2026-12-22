@@ -3218,6 +3218,11 @@ impl App {
                 let page = self.creative_page as i32 + lines.signum();
                 self.creative_page = creative_clamp_page(page.max(0) as usize, total);
             }
+        } else if let Some(id)=self.trade_open {
+            self.hotbar_scroll_remainder=0.;
+            if let Some(data)=self.trade_mob_index(id).and_then(|i|self.mobs[i].villager){
+                self.trade_session.scroll_by(&data,lines);
+            }
         } else if let Some(pos) = self.terminal_open {
             self.hotbar_scroll_remainder = 0.0;
             if lines != 0 {
@@ -6569,6 +6574,14 @@ impl App {
             &&(m.pos-self.player.pos).length()<8.0)
     }
 
+    fn trade_scroll_drag(&mut self){
+        if !self.trade_session.scrolling{return;}
+        let Some(data)=self.trade_open.and_then(|id|self.trade_mob_index(id)).and_then(|i|self.mobs[i].villager)else{
+            self.trade_session.scrolling=false;return;
+        };
+        let fraction=crate::hud::trade_scroll_fraction(&trade_layout(self.aspect()),self.mouse_ndc.1);
+        self.trade_session.scroll_fraction(&data,fraction);
+    }
     /// A oferta selecionada só movimenta itens. O resultado é virtual
     /// até a transação completa; nenhum caminho consome a mochila por
     /// fora dos dois slots de comércio.
@@ -6578,8 +6591,15 @@ impl App {
         let Some(hit)=trade_hit_test(&trade_layout(self.aspect()),self.mouse_ndc)else{return;};
         let shift=!right&&ui_shift_pressed(self.mod_keys())&&self.cursor_stack.is_none();
         match hit{
-            TradeHit::Offer(index)=>{
-                self.trade_session.select(&data,index,&mut self.survival.inventory,&self.items);
+            TradeHit::Offer(row)=>{
+                if let Some(index)=self.trade_session.offer_at(&data,row){
+                    self.trade_session.select(&data,index,&mut self.survival.inventory,&self.items);
+                }
+            }
+            TradeHit::Scrollbar=>{
+                if !right&&crate::merchant::MerchantSession::limit(&data)>0{
+                    self.trade_session.scrolling=true;self.trade_scroll_drag();
+                }
             }
             TradeHit::Inventory(slot)=>{
                 if shift{
@@ -6635,7 +6655,7 @@ impl App {
                 self.trade_receipt(at,receipt);
                 Some(stack)
             }
-            TradeHit::Offer(_)=>None,
+            TradeHit::Offer(_)|TradeHit::Scrollbar=>None,
         }
     }
 
@@ -12669,8 +12689,9 @@ impl ApplicationHandler for App {
                     ) {
                         self.set_grab(true);
                     }
-                } else if self.grabbed {
-                    self.set_grab(false);
+                } else {
+                    self.trade_session.scrolling=false;
+                    if self.grabbed{self.set_grab(false);}
                 }
             }
             WindowEvent::Resized(size) => {
@@ -12940,6 +12961,7 @@ impl ApplicationHandler for App {
                         position.x as f32 / w * 2.0 - 1.0,
                         1.0 - position.y as f32 / h * 2.0,
                     );
+                    self.trade_scroll_drag();
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => self.scroll_wheel(delta),
@@ -12976,6 +12998,7 @@ impl ApplicationHandler for App {
                 }
                 ElementState::Released => match button {
                     MouseButton::Left => {
+                        self.trade_session.scrolling=false;
                         self.mouse_left = false;
                         self.egg_attack_locked = false;
                         self.breaking.reset();
@@ -13286,10 +13309,11 @@ impl ApplicationHandler for App {
                             Some(data) => match data.profession {
                                 Some(profession) => {
                                     let offers = trade_offers(profession);
-                                    let views: Vec<TradeOfferView> = offers
-                                        .iter()
-                                        .enumerate()
-                                        .map(|(i, offer)| {
+                                    let views: Vec<TradeOfferView> = offers.iter().enumerate()
+                                        .filter(|(_,offer)|offer.level<=data.level)
+                                        .skip(self.trade_session.offset(&data))
+                                        .take(crate::merchant::VISIBLE_OFFERS)
+                                        .map(|(i,offer)| {
                                             let cost = effective_cost(&data, i, offer);
                                             let cost_name = self
                                                 .items
@@ -13354,7 +13378,9 @@ impl ApplicationHandler for App {
                             None => ("ALDEAO".to_string(), String::new(), Vec::new()),
                         };
                         let trade=TradeSlotsView{
-                            selected:self.trade_session.selected,
+                            selected:data.and_then(|d|self.trade_session.selected_row(&d)),
+                            scroll_offset:data.map_or(0,|d|self.trade_session.offset(&d)),
+                            offer_total:data.map_or(0,|d|crate::merchant::MerchantSession::available(&d)),
                             input:self.trade_session.inputs.map(|s|self.slot_view(s)),
                             output:self.slot_view(data.and_then(|d|self.trade_session.output(&d,&self.items))),
                         };
@@ -20320,6 +20346,38 @@ mod merchant_app_tests {
     }
 
     #[test]
+    fn merchant_scroll_app_preserves_selected_quote_and_real_indices(){
+        let mut a=app();a.use_right(true);
+        let l=trade_layout(a.aspect());let hotbar=a.survival.inventory.selected;
+        let mut d=a.mobs[0].villager.unwrap();
+        assert_eq!(crate::merchant::MerchantSession::available(&d),2);
+        // A linha vazia (nível trancado) não executa nem seleciona.
+        click(&mut a,l.rows[6],false);assert!(a.trade_session.selected.is_none());
+        a.scroll_wheel(MouseScrollDelta::LineDelta(0.,-7.));
+        assert_eq!(a.trade_session.scroll_offset,0);
+        d.level=5;a.mobs[0].villager=Some(d);
+        a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,ITEM_EMERALD,3));
+        a.scroll_wheel(MouseScrollDelta::LineDelta(0.,-3.));
+        assert_eq!(a.trade_session.scroll_offset,3);assert_eq!(a.survival.inventory.selected,hotbar);
+        click(&mut a,l.rows[6],false);assert_eq!(a.trade_session.selected,Some(9));
+        assert_eq!(a.trade_session.inputs[0].unwrap().count,3);
+        let before=(a.trade_session.inputs,a.mobs[0].villager,a.survival.inventory.clone());
+        a.scroll_wheel(MouseScrollDelta::LineDelta(0.,3.));
+        assert_eq!(a.trade_session.scroll_offset,0);assert_eq!(a.trade_session.selected_row(&d),None);
+        assert_eq!((a.trade_session.inputs,a.mobs[0].villager,a.survival.inventory.clone()),before);
+        // Arrasto pela mesma geometria desenhada, também por baixo da barra.
+        a.mouse_ndc=((l.scroll_track.0+l.scroll_track.2)*0.5,l.scroll_track.3-0.001);
+        a.ui_click(false);assert!(a.trade_session.scrolling);
+        a.mouse_ndc.1=l.scroll_track.1-0.02;a.trade_scroll_drag();
+        assert_eq!(a.trade_session.scroll_offset,3);assert_eq!(a.trade_session.selected_row(&d),Some(6));
+        click(&mut a,l.output,false);
+        assert_eq!(a.mobs[0].villager.unwrap().uses[9],1);
+        assert_eq!(a.mobs[0].villager.unwrap().uses[..9],[0;9]);
+        assert!(a.close_ui_key(KeyCode::Escape));
+        assert_eq!(a.trade_session.scroll_offset,0);assert!(!a.trade_session.scrolling);
+        println!("MERCHANT_SCROLL_APP_OK visible=7 novice=2 master=10 wheel=1 drag=1 index=9 costs=3 hotbar=1");
+    }
+    #[test]
     fn merchant_geometry_slots_distinct_and_on_screen(){
         for aspect in [16./9.,4./3.,650./900.,320./240.]{
             let l=trade_layout(aspect);
@@ -20441,4 +20499,84 @@ fn painting_app_placement_rotation_wall_hit_arrow_and_save(){
     assert_eq!(reopened.world.drop_records().iter().filter(|d|d.stack.item==ITEM_PAINTING).count(),1);
     std::fs::remove_dir_all(path).unwrap();
     println!("PAINTING_APP_OK place=1 duplicate=0 front_quads=4 creative_drop=0 arrow_drop=1 reopens=2");
+}
+
+#[cfg(test)]
+mod villager_claims_app_tests{
+    use super::*;
+    use crate::{village::{Profession,VillagerData},village_restock::DayStamp,village_claims::{reconcile,bed_head,Probe}};
+    #[test]
+    fn villager_claims_app_reopen_trade_bed_and_work_no_duplicates(){
+        use std::{fs,time::{SystemTime,UNIX_EPOCH}};
+        let stamp=SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        struct Scratch(std::path::PathBuf);
+        impl Drop for Scratch{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
+        let root=Scratch(std::env::temp_dir().join(format!("tc-villager-claims-{}-{stamp}",std::process::id())));
+        fs::create_dir(&root.0).unwrap();let path=root.0.join(crate::shell::WORLD_SAVE_FILE);
+        let mut a=App::build(AudioEngine::silent_for_test);a.world=World::new(7401);a.base_seed=7401;
+        a.screen=ShellScreen::Playing;a.eco=None;
+        a.current_world=Some(WorldEntry{name:"QA reivindicações".into(),slug:"qa-reivindicacoes".into(),dir:root.0.clone(),
+            save_path:path.clone(),seed:Some(7401),mode:None,size_bytes:0,modified_unix:None});
+        let work=IVec3::new(8,160,7);let bed=IVec3::new(8,160,10);let other_work=IVec3::new(12,160,7);let other_bed=IVec3::new(12,160,10);
+        for x in 5..=14{for z in 5..=14{for y in 159..=163{
+            a.world.set_block_quiet(IVec3::new(x,y,z),if y==159{STONE}else{crate::block::AIR});
+        }}}
+        a.world.set_block_quiet(work,crate::block::COMPOSTER);
+        assert!(crate::building::place_bed(&mut a.world,bed,0));
+        let Probe::Valid(head)=bed_head(&a.world,bed)else{panic!("bed");};
+        a.day.day_index=5;a.day.time_of_day=0.25;a.world.restock_clock=DayStamp::new(5,0.25);
+        a.player=Player::new(Vec3::new(8.5,160.,11.5));a.player.yaw=0.;a.player.pitch=0.;a.spawn=a.player.pos;
+        a.survival=SurvivalState::new();a.survival.mode=GameMode::Survival;
+        for (id,x,b) in [(91,8.5,bed),(92,10.5,head)]{
+            let mut m=Mob::new(MobKind::Villager,Vec3::new(x,160.,8.5),id);m.id=id;
+            m.villager=Some(VillagerData::new(Some(Profession::Farmer),b,b,work,b));a.mobs.push(m);
+        }
+        let point=|r:crate::hud::Rect|((r.0+r.2)*0.5,(r.1+r.3)*0.5);
+        let l=trade_layout(a.aspect());
+        a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,crate::item::ITEM_WHEAT,40));
+        a.use_right(true);assert_eq!(a.trade_open,Some(91));
+        a.mouse_ndc=point(l.rows[0]);a.ui_click(false);
+        a.keys.insert(KeyCode::ShiftLeft);a.mouse_ndc=point(l.output);a.ui_click(false);a.keys.clear();
+        assert!(a.close_ui_key(KeyCode::Escape));
+        assert_eq!(a.survival.inventory.count_item(crate::item::ITEM_EMERALD),2);
+        // Não sobrescrever o resultado da primeira troca no slot livre
+        // que a mochila acabou de preencher; o segundo lote é separado.
+        a.survival.inventory.slots[20]=Some(ItemStack::new(&a.items,crate::item::ITEM_WHEAT,20));
+        a.open_trade(92);a.mouse_ndc=point(l.rows[0]);a.ui_click(false);
+        a.keys.insert(KeyCode::ShiftLeft);a.mouse_ndc=point(l.output);a.ui_click(false);a.keys.clear();
+        assert!(a.close_ui_key(KeyCode::Escape));
+        assert_eq!(a.survival.inventory.count_item(crate::item::ITEM_EMERALD),3);
+        assert_eq!(a.survival.inventory.count_item(crate::item::ITEM_WHEAT),0);
+        for m in &mut a.mobs{m.villager.as_mut().unwrap().restock_timer=0.;}
+        // Um save legado pode guardar as duas memórias iguais; nenhuma
+        // nova versão nem livro transitório de reservas é necessário.
+        assert!(a.save_game());a.load_save_from(&path).unwrap();a.eco=None;
+        let data=|mobs:&[Mob],id|mobs.iter().find(|m|m.id==id).unwrap().villager.unwrap();
+        assert_eq!(data(&a.mobs,91).xp,4);assert_eq!(data(&a.mobs,92).xp,2);
+        assert_eq!(save::load_game(&path).unwrap().versao,62);
+        crate::mobs::update_mobs(&mut a.mobs,&a.world,a.player.pos,false,1.,0.05);
+        assert_eq!(data(&a.mobs,91).uses[0],0);assert_eq!(data(&a.mobs,92).uses[0],1);
+        assert_eq!(data(&a.mobs,91).daily_restock.unwrap().count,1);
+        assert!(data(&a.mobs,92).daily_restock.is_none());
+        a.world.set_block_quiet(other_work,crate::block::COMPOSTER);
+        assert!(crate::building::place_bed(&mut a.world,other_bed,0));
+        for m in &mut a.mobs{m.villager.as_mut().unwrap().claim_timer=0.;}
+        let c=reconcile(&a.world,&mut a.mobs,a.player.pos,true,0.);
+        assert_eq!(c.work_owner(work),Some(91));assert_eq!(c.work_owner(other_work),Some(92));
+        let beds=[c.bed_for(&a.world,91,&data(&a.mobs,91)).unwrap(),c.bed_for(&a.world,92,&data(&a.mobs,92)).unwrap()];
+        assert_ne!(beds[0],beds[1]);
+        for (id,b) in [(91,beds[0]),(92,beds[1])]{let m=a.mobs.iter_mut().find(|m|m.id==id).unwrap();
+            m.pos=Vec3::new(b.x as f32+0.5,b.y as f32,b.z as f32+0.5);m.vel=Vec3::ZERO;}
+        crate::mobs::update_mobs(&mut a.mobs,&a.world,a.player.pos,false,-0.8,0.);
+        assert!(a.mobs.iter().all(|m|m.state==crate::mobs::MobState::Sleep));
+        assert!(a.save_game());a.load_save_from(&path).unwrap();a.eco=None;
+        let c=reconcile(&a.world,&mut a.mobs,a.player.pos,true,0.);
+        assert_eq!(c.work_owner(work),Some(91));assert_eq!(c.work_owner(other_work),Some(92));
+        assert_eq!(c.bed_for(&a.world,91,&data(&a.mobs,91)),Some(beds[0]));
+        assert_eq!(c.bed_for(&a.world,92,&data(&a.mobs,92)),Some(beds[1]));
+        assert_eq!(a.survival.inventory.count_item(crate::item::ITEM_EMERALD),3);
+        assert_eq!(a.survival.inventory.count_item(crate::item::ITEM_WHEAT),0);
+        assert_eq!(data(&a.mobs,91).xp,4);assert_eq!(data(&a.mobs,92).xp,2);
+        println!("VILLAGER_CLAIMS_APP_OK trade=3 winner=91 loser_stock=1 stations=2 beds=2 sleepers=2 reopened=2 v62=1 emerald=3");
+    }
 }
