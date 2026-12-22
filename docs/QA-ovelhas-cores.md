@@ -25,3 +25,15 @@ e precisa da tela de David para comparar o efeito sobre o arquivo local Java.
 
 Nenhum merge/publicação. Herança candidata mantida nesta branch enquanto falta
 auditoria fiel de Java 1.21.1. O atualizador não muda.
+
+## Cena Geral16
+
+`cargo run --locked --example dot_qa_ovelhas_cores -- <pasta-nova>` prepara
+`mundos/qa-ovelhas-e-cores`. Abre em Survival já diante da ovelha branca,
+com corante azul no primeiro slot, tesoura no segundo e trigo no terceiro.
+Atrás do portão interno estão uma ovelha vermelha e uma amarela; os 16
+corantes estão disponíveis no inventário. A entrada permanece dentro da
+cerca; a cena não lê nem copia mundos pessoais.
+
+Checklist único: tingir a branca de azul, tosquiar e cruzar a vermelha com
+a amarela para obter cria laranja; salvar e verificar as cores ao reabrir.

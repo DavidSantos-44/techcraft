@@ -1,0 +1,45 @@
+name: "TechCraft: cenário jogável Geral16 de ovelhas"
+on:
+  push:
+    branches: ['dot/qa-geral16-ovelhas-cena']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  prepared:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Preparar, copiar e testar a mesma cena pelo App
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $source = Join-Path $env:RUNNER_TEMP 'techcraft-ovelhas-geral-source'
+          $copy = Join-Path $env:RUNNER_TEMP 'techcraft-ovelhas-geral-copy'
+          $out=@(cargo +stable run --locked --example dot_qa_ovelhas_cores -- $source)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'GENERAL_SHEEP_PREPARE_OK adults=3 colors=3 dyes=16 gate_pass=1 reopened=1 source_unchanged=1'){throw 'Falhou preparador de ovelhas'}
+          $file='mundos/qa-ovelhas-e-cores/mundo.dvxl'
+          $hash=(Get-FileHash -LiteralPath (Join-Path $source $file)).Hash
+          Copy-Item -LiteralPath $source -Destination $copy -Recurse
+          $env:TECHCRAFT_TEST_GENERAL_SHEEP_ROOT=$copy
+          $out=@(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs --lib geral_ovelhas_cores_preparadas_app -- --ignored --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          $out=@($out|ForEach-Object {$_ -creplace "^test [^ ]+ \.\.\. ", ""})
+          if($status -ne 0 -or $out -cnotcontains 'GENERAL_SHEEP_PREPARED_APP_OK dye=1 shears=1 wool=1 gate_walk=1 wheat=2 orange=1 reopens=2 before_save_unchanged=1'){throw 'Cena de ovelhas não passou'}
+          if((Get-FileHash -LiteralPath (Join-Path $source $file)).Hash -cne $hash){throw 'Fonte alterada'}
+          Write-Output 'GENERAL_SHEEP_SOURCE_OK unchanged=1'
