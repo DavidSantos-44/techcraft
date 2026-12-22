@@ -2981,6 +2981,17 @@ impl BlockRegistry {
         assert_eq!(r.defs.len(),DANDELION.0 as usize);
         r.defs.push(BlockDef{name:"dente-de-leao",colors:[[0.82,0.74,0.16];3],
             tiles:[tex::TILE_DANDELION;3],drop:Some((crate::dye_palette::DANDELION_ITEM,1,1)),..flower});
+        // Lacuna reservada à frente independente de abelhas (614–633).
+        // Sem itens/geração; o merge preenche estes lugares, sem mover ID.
+        let reserved=r.defs[AIR.0 as usize];
+        while r.defs.len()<crate::observer::FIRST.0 as usize{r.defs.push(reserved);}
+        let stone=r.defs[STONE.0 as usize];
+        for _ in crate::observer::FIRST.0..=crate::observer::LAST.0 {
+            r.defs.push(BlockDef{name:"observador",colors:[[0.48,0.48,0.49];3],
+                tiles:[tex::TILE_OBSERVER_TOP,tex::TILE_OBSERVER_SIDE,tex::TILE_OBSERVER_TOP],
+                hardness:3.,preferred_tool:Some(ToolKind::Pickaxe),min_tool_tier:1,
+                drop:Some((it::ITEM_OBSERVER,1,1)),xp_drop:(0,0),..stone});
+        }
         r
     }
 

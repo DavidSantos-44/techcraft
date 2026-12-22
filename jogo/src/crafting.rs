@@ -272,6 +272,11 @@ pub fn recipes() -> Vec<Recipe> {
             &[Some(ITEM_REDSTONE_TORCH), Some(crate::item::ITEM_QUARTZ), Some(ITEM_REDSTONE_TORCH)],
             &[Some(ITEM_STONE), Some(ITEM_STONE), Some(ITEM_STONE)],
         ], crate::item::ITEM_COMPARATOR, 1),
+        Recipe::shaped("observador", &[
+            &[c,c,c],
+            &[r,r,Some(crate::item::ITEM_QUARTZ)],
+            &[c,c,c],
+        ],crate::item::ITEM_OBSERVER,1),
         Recipe::shaped("repetidor de redstone", &[
             &[Some(ITEM_REDSTONE_TORCH), Some(ITEM_REDSTONE), Some(ITEM_REDSTONE_TORCH)],
             &[Some(ITEM_STONE), Some(ITEM_STONE), Some(ITEM_STONE)],

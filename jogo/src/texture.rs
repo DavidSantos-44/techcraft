@@ -456,7 +456,13 @@ pub const TILE_OAK_SIGN:u16=TILE_GLOW_FRAME_BACK+1;
 pub const TILE_OAK_SIGN_SHEET:u16=TILE_OAK_SIGN+1;
 pub const TILE_COLORED_WOOL_FIRST:u16=TILE_OAK_SIGN_SHEET+1;
 pub const TILE_DANDELION:u16=TILE_COLORED_WOOL_FIRST+15;
-pub const ATLAS_LAYERS: u32 = TILE_DANDELION as u32 + 1;
+// Camadas próprias relativas; integração coloca depois dos tiles de abelha.
+pub const TILE_OBSERVER_FRONT:u16=TILE_DANDELION+1;
+pub const TILE_OBSERVER_BACK:u16=TILE_OBSERVER_FRONT+1;
+pub const TILE_OBSERVER_BACK_ON:u16=TILE_OBSERVER_BACK+1;
+pub const TILE_OBSERVER_SIDE:u16=TILE_OBSERVER_BACK_ON+1;
+pub const TILE_OBSERVER_TOP:u16=TILE_OBSERVER_SIDE+1;
+pub const ATLAS_LAYERS: u32 = TILE_OBSERVER_TOP as u32 + 1;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -2002,6 +2008,14 @@ fn pixel_legado16(tile: u16, x: i32, y: i32) -> [u8; 4] {
             let x=x-8;let y=y-8;
             if x*x+y*y>35 || (y < -4 && x.abs()>2){[0;4]}
             else{shade(if tile==TILE_INK_SAC{[0.12,0.15,0.23]}else{[0.18,0.8,0.73]},0.83+rand(tile,x+8,y+8,171)*0.27)}
+        }
+        TILE_OBSERVER_FRONT | TILE_OBSERVER_BACK | TILE_OBSERVER_BACK_ON | TILE_OBSERVER_SIDE | TILE_OBSERVER_TOP=>{
+            // Fallback procedural próprio. Arte do Java somente lida
+            // do pacote local pelo texpack na inicialização.
+            if tile==TILE_OBSERVER_FRONT && (3..=5).contains(&y) && ((3..=5).contains(&x)||(10..=12).contains(&x)){[28,28,30,255]}
+            else if matches!(tile,TILE_OBSERVER_BACK|TILE_OBSERVER_BACK_ON)&&(6..=9).contains(&x)&&(6..=9).contains(&y){
+                if tile==TILE_OBSERVER_BACK_ON{[230,32,18,255]}else{[80,34,34,255]}
+            } else {grain(tile,x,y,[0.43,0.43,0.45],0.20)}
         }
         TILE_OAK_SIGN=>{
             if (1..=14).contains(&x)&&(2..=9).contains(&y)||(7..=8).contains(&x)&&(10..=15).contains(&y){
@@ -4462,6 +4476,11 @@ pub fn generate_atlas() -> Vec<u8> {
         let mut px=[out[begin+i*4],out[begin+i*4+1],out[begin+i*4+2],out[begin+i*4+3]];
         if px[0]>px[1].saturating_add(25) {px[1]=(px[0] as u16*4/5) as u8;px[2]=px[2]/3;}
         out.extend_from_slice(&px);
+    }
+    for tile in TILE_OBSERVER_FRONT..=TILE_OBSERVER_TOP {
+        for y in 0..TILE_SIZE as i32{for x in 0..TILE_SIZE as i32{
+            out.extend_from_slice(&pixel_legado16(tile,x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32));
+        }}
     }
     debug_assert_eq!(out.len(), (ATLAS_LAYERS * TILE_SIZE * TILE_SIZE * 4) as usize);
     out

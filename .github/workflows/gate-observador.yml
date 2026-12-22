@@ -1,0 +1,47 @@
+name: "TechCraft: observador, pulso e seis faces"
+on:
+  push:
+    branches: ['dot/observador-vanilla']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  observer:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Pulso, faces, App, saves e regressões de redstone e arte
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs --lib --test pacote_texturas --test dados_vanilla --test loot_tags_receitas --test livro_receitas --test progressao --test survival --test modelos_bloco --test biomas --test dot_repetidor --test dot_redstone_solidos --test dot_comparador_bau --test dot_comparador_forno --test dot_porta_redstone -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          foreach ($marker in @('OBSERVER_TIMING_OK faces=6 delay=2 pulse=2 coalesce=1 no_false=1','OBSERVER_STRONG_OK faces=6 break=6 wire=15','OBSERVER_SAVE_OK wait=1 on=1 idle=1 cold=2 legacy=1','OBSERVER_REGISTRY_OK variants=12 recipe=1 faces=72 local_models=12','OBSERVER_APP_OK place=1 edits=1 reopen=2 pulse=1 item=1','OBSERVER_LOCAL_ART_OK tiles=5 distinct=5 atlas=1')) {
+            if ($status -ne 0 -or $out -cnotcontains $marker) {throw "Faltou $marker"}
+          }
+      - name: Preparar cena descartável a partir do executável
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $path=Join-Path $env:RUNNER_TEMP ("obs-"+[guid]::NewGuid())
+          $out=@(cargo +stable run --locked --example dot_qa_observador -- $path)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'OBSERVER_PREPARE_OK horizontal=1 vertical=1 unloaded=0 reopened=1') {throw 'Cena não validada'}
+          Remove-Item -Recurse -Force -LiteralPath $path
+      - name: Compilação dos outros alvos
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs --all-targets

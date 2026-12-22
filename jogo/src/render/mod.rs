@@ -5505,6 +5505,8 @@ impl App {
                     trapdoor_placement(hit.normal, hit_frac_y, facing)
                 } else if crate::block::comparator_state(block).is_some() {
                     crate::block::comparator_block(facing,false,0)
+                } else if crate::observer::state(block).is_some() {
+                    crate::observer::placement(dir)
                 } else if crate::block::repeater_state(block).is_some() {
                     crate::block::repeater_block(facing, 1, false)
                 } else if let Some((lit,_))=crate::pumpkin::face(block) {
@@ -8285,6 +8287,11 @@ impl App {
         self.prune_item_frame_support();self.prune_sign_support(None);
         if !self.world.valid_sign_records()||self.inactive.iter().any(|d|!d.world.valid_sign_records()){
             self.show_error("NÃO DEU PARA SALVAR","Texto de placas inválido. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
+            return false;
+        }
+        if !self.world.observers.valid(|p|self.world.get_block(p))||
+            self.inactive.iter().any(|d|!d.world.observers.valid(|p|d.world.get_block(p))){
+            self.show_error("NÃO DEU PARA SALVAR","Prazo de observador inválido; o arquivo anterior foi mantido.".into(),ShellScreen::Paused);
             return false;
         }
         self.observe_recipe_discovery();
@@ -19201,5 +19208,66 @@ mod dyed_wool_app_test {
         assert_eq!(app.drops.iter().filter(|d|d.stack.item==DyeColor::Red.wool()).count(),1);
         assert_eq!(app.drops.iter().filter(|d|d.stack.item==crate::item::ITEM_WOOL).count(),0);
         println!("DYE_WOOL_APP_OK placed=1 reopened=1 drop_red=1 white=0 support=1");
+    }
+}
+
+#[cfg(test)]
+mod observer_app_tests {
+    use super::*;
+    use crate::{observer as o,item::{ITEM_OBSERVER,ITEM_STONE}};
+    #[test]
+    fn observer_app_clicks_save_pending_power_and_pick(){
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.world=World::new(83);
+        let support=IVec3::new(8,150,8);let placed=support+o::offset(1);
+        app.world.set_block_quiet(support,crate::block::REDSTONE_LAMP_OFF);
+        for x in 7..=9{for z in 10..=12{app.world.set_block_quiet(IVec3::new(x,148,z),STONE);}}
+        app.player=Player::new(Vec3::new(8.5,149.,11.8));
+        let aim=|app:&mut App,target:IVec3|{
+            let d=Vec3::new(target.x as f32+0.5,target.y as f32+0.5,target.z as f32+0.5)-app.player.eye();
+            app.player.yaw=(-d.x).atan2(-d.z);app.player.pitch=d.y.atan2(d.x.hypot(d.z));
+        };
+        aim(&mut app,support);
+        app.survival.mode=GameMode::Survival;app.screen=ShellScreen::Playing;
+        app.grabbed=true;app.ui_open=false;app.survival.inventory.selected=0;
+        app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_OBSERVER,2));
+        app.use_right(true);
+        assert_eq!(app.world.get_block(placed),o::block(1,false));
+        assert_eq!(app.survival.inventory.held().unwrap().count,1);
+        // Mira no observador e coloca na face sensora, pelo caminho de
+        // interação normal. Nenhum disparo injetado diretamente.
+        app.survival.inventory.slots[1]=Some(ItemStack::new(&app.items,ITEM_STONE,2));
+        app.survival.inventory.selected=1;
+        aim(&mut app,placed);app.use_right(true);
+        let front=placed+o::offset(1);
+        assert_eq!(app.world.get_block(front),STONE);
+        app.tick_scoped_redstone(0.05);
+        assert_eq!(app.world.get_block(placed),o::block(1,false));
+        let dir=std::env::temp_dir().join(format!("techcraft-observer-app-{}",std::process::id()));
+        struct Guard(std::path::PathBuf);
+        impl Drop for Guard{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+        std::fs::create_dir(&dir).unwrap();let _guard=Guard(dir.clone());
+        let path=dir.join("mundo.dvxl");let entry=crate::shell::WorldEntry{name:"QA observador".into(),slug:"qa-observador".into(),
+            dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None};
+        app.current_world=Some(entry.clone());assert!(app.save_game());
+        let mut app=App::build(AudioEngine::silent_for_test);app.load_save_in_preview_scope(&path,None).unwrap();
+        assert_eq!(app.world.get_block(placed),o::block(1,false));
+        app.tick_scoped_redstone(0.05);
+        assert_eq!(app.world.get_block(placed),o::block(1,true));
+        assert_eq!(app.world.get_block(support),crate::block::REDSTONE_LAMP_ON);
+        app.tick_scoped_redstone(0.05);
+        app.current_world=Some(entry);assert!(app.save_game());
+        let mut app=App::build(AudioEngine::silent_for_test);app.load_save_in_preview_scope(&path,None).unwrap();
+        assert_eq!(app.world.get_block(placed),o::block(1,true));
+        app.tick_scoped_redstone(0.05);
+        assert_eq!(app.world.get_block(placed),o::block(1,false));
+        assert_eq!(app.world.get_block(support),crate::block::REDSTONE_LAMP_OFF);
+        assert_eq!(app.survival.inventory.slots[0].unwrap().count,1);
+        // A variante ligada e a desligada são o mesmo item, inclusive
+        // pelo pick e por loot de picareta. Não multiplicar no save.
+        assert_eq!(app.items.pick_item_for_block(o::block(1,true)),Some(ITEM_OBSERVER));
+        assert_eq!(app.items.pick_item_for_block(o::block(1,false)),Some(ITEM_OBSERVER));
+        assert_eq!(app.world.registry.get(o::block(1,false)).drop.unwrap().0,ITEM_OBSERVER);
+        println!("OBSERVER_APP_OK place=1 edits=1 reopen=2 pulse=1 item=1");
     }
 }
