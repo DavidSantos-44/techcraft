@@ -2337,6 +2337,7 @@ struct App {
     /// Aldeão com a tela de comércio aberta (id estável), se houver.
     trade_open: Option<u64>,
     trade_session: crate::merchant::MerchantSession,
+    trade_visual:crate::villager_offer_visual::OfferVisual,
     /// Busca/página do inventário criativo (grade de todos os itens).
     creative_search: String,
     creative_search_focused: bool,
@@ -2623,6 +2624,7 @@ impl App {
             cpu_grid: [None; 9],
             trade_open: None,
             trade_session: Default::default(),
+            trade_visual:Default::default(),
             creative_search: String::new(),
             creative_search_focused: false,
             creative_page: 0,
@@ -5930,6 +5932,28 @@ impl App {
         }
     }
 
+    /// Mostra oferta somente quando o mercador está na mira/NÃO
+    /// obstruído pelo mesmo raio de interação existente (4 blocos).
+    /// Não inventa uma agenda nem alcance social mais amplo.
+    fn tick_villager_offer_visual(&mut self){
+        let held=self.held_stack();
+        if self.screen!=ShellScreen::Playing||self.ui_open||self.survival.is_dead()
+            ||!held.is_some_and(|s|crate::villager_offer_visual::is_possible_cost(s.item)){
+            self.trade_visual.clear();return;
+        }
+        let eye=self.player.eye();let dir=self.player.look_dir();
+        let block=raycast(&self.world,eye,dir,4.);
+        let target=nearest_mob_hit(&self.mobs,eye,dir,4.).and_then(|(i,dist)|{
+            if block.is_some_and(|h|h.distance<dist){return None;}
+            let m=&self.mobs[i];
+            if m.kind!=MobKind::Villager||m.is_juvenile()||m.health<=0.
+                ||matches!(m.state,crate::mobs::MobState::Sleep|crate::mobs::MobState::Home|crate::mobs::MobState::Flee)
+                ||!self.world.is_resident(m.pos.block_pos()){return None;}
+            m.villager.as_ref().map(|d|(m.id,d))
+        });
+        self.trade_visual.step(target,held);
+    }
+
     fn tick_villager_breed(&mut self,is_day:bool)->crate::villager_breed::BreedReport{
         let Some(mut state)=self.world.villager_breed.take()else{return crate::villager_breed::BreedReport::default();};
         let Some(mut farm)=self.world.villager_farm.take()else{
@@ -6651,6 +6675,7 @@ impl App {
     /// título/configurações chamam set_grab(false) por cima, e fora
     /// do Playing nem recaptura (mouse livre nos menus).
     fn close_ui(&mut self) {
+        self.trade_visual.clear();
         if !self.ui_open {
             return;
         }
@@ -9578,6 +9603,7 @@ impl App {
         while self.farm_acc >= 0.05 {
             self.farm_acc -= 0.05;
             self.farm_clock = self.farm_clock.saturating_add(1);
+            self.tick_villager_offer_visual();
             if self.world.villager_breed.is_some(){self.tick_villager_breed(sun>0.02);}
             if !self.world.bees.bees.is_empty(){self.tick_bees_qa(targetable);}
             if self.farm_active {
@@ -12010,6 +12036,18 @@ impl App {
                         light,
                     });
                 }
+            }
+        }
+        // Reúso da arte do item dropado, sem criar entidade de item
+        // ou ItemStack. Âncora na frente das mãos cruzadas, com mesma
+        // rotação/bob do corpo. Nenhum carregamento de textura por frame.
+        if self.screen==ShellScreen::Playing&&!self.ui_open {
+            if let Some(shown)=self.trade_visual.shown().filter(|s|s.villager==mob.id){
+                let center=base+rotate_yaw(Vec3::new(0.,1.04,-0.35)*scale);
+                let def=self.items.get(shown.result);
+                let models=def.and_then(|d|d.places).and_then(|_|crate::vanilla_data::global().map(|d|&d.models));
+                let limit=self.gfx.as_ref().map_or(u32::MAX,|g|g.drop_layer_limit);
+                push_dropped_item_bounded(out,def,&self.world.registry,models,center,mob.yaw,light,limit);
             }
         }
     }
@@ -20577,5 +20615,67 @@ mod villager_breed_app_tests{
         assert_eq!(a.mobs.len(),3);
         assert_eq!(a.world.villager_breed.as_ref().unwrap().life(child).age,-23880);
         println!("VILLAGER_BREED_APP_OK outside_qa=0 courtship_reopen=1 birth=1 food=6 baby=1 reopens=2 age_delta=120 duplicate=0");
+    }
+}
+
+#[cfg(test)]
+mod villager_offer_visual_app_tests{
+    use super::*;
+    #[test]
+    fn villager_offer_visual_app_reuses_item_art_without_transaction(){
+        use std::{fs,time::{SystemTime,UNIX_EPOCH}};
+        let stamp=SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        struct Scratch(std::path::PathBuf);
+        impl Drop for Scratch{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
+        let root=Scratch(std::env::temp_dir().join(format!("tc-offer-visual-{}-{stamp}",std::process::id())));
+        fs::create_dir(&root.0).unwrap();let path=root.0.join(crate::shell::WORLD_SAVE_FILE);
+        let mut a=App::build(AudioEngine::silent_for_test);a.world=World::new(92101);a.base_seed=92101;a.eco=None;
+        a.screen=ShellScreen::Playing;a.ui_open=false;
+        a.current_world=Some(WorldEntry{name:"QA comércio visual".into(),slug:"qa-comercio-visual".into(),dir:root.0.clone(),
+            save_path:path.clone(),seed:Some(92101),mode:None,size_bytes:0,modified_unix:None});
+        for x in 1..=14{for z in 1..=14{for y in 159..=163{a.world.set_block_quiet(IVec3::new(x,y,z),if y==159{STONE}else{crate::block::AIR});}}}
+        let at=Vec3::new(8.5,160.,8.5);let work=IVec3::new(11,160,8);
+        a.world.set_block_quiet(work,crate::block::COMPOSTER);
+        let mut m=Mob::new(MobKind::Villager,at,91);m.id=91;
+        let mut data=crate::village::VillagerData::new(Some(crate::village::Profession::Farmer),work,work,work,work);
+        data.level=2;data.xp=10;m.villager=Some(data);a.mobs.push(m);
+        a.player=Player::new(Vec3::new(8.5,160.,11.5));a.spawn=a.player.pos;
+        let aim=at+Vec3::new(0.,1.0,0.)-a.player.eye();
+        a.player.yaw=(-aim.x).atan2(-aim.z);a.player.pitch=aim.y.atan2(aim.x.hypot(aim.z));
+        a.survival=SurvivalState::new();a.survival.mode=GameMode::Survival;
+        a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,crate::item::ITEM_EMERALD,5));
+        a.survival.inventory.slots[1]=Some(ItemStack::new(&a.items,crate::item::ITEM_WHEAT,1));
+        let inv=a.survival.inventory.slots;
+        let mut idle=Vec::new();a.mob_vertices(&mut idle,&a.mobs[0]);
+        a.tick_villager_offer_visual();
+        let first=a.trade_visual.shown().unwrap();assert_eq!(first.result,crate::item::ITEM_BREAD);
+        let mut shown=Vec::new();a.mob_vertices(&mut shown,&a.mobs[0]);
+        let def=a.items.get(first.result);let mut expected=Vec::new();
+        push_dropped_item_bounded(&mut expected,def,&a.world.registry,None,Vec3::ZERO,a.mobs[0].yaw,[1.;2],u32::MAX);
+        assert!(shown.len()>idle.len());assert_eq!(shown.len()-idle.len(),expected.len());
+        for(v,e)in shown[idle.len()..].iter().zip(&expected){
+            assert_eq!(v.tile,e.tile);assert_eq!(v.uv,e.uv);
+            assert!((v.position[1]-at.y).abs()<1.5);
+        }
+        for _ in 0..40{a.tick_villager_offer_visual();}
+        assert_eq!(a.trade_visual.shown().unwrap().result,crate::item::ITEM_CARROT);
+        assert_eq!(a.survival.inventory.slots,inv);assert_eq!(a.mobs[0].villager.unwrap().xp,10);
+        assert_eq!(a.mobs[0].villager.unwrap().uses,[0;10]);assert!(a.drops.is_empty()&&a.orbs.is_empty());
+        let wall=IVec3::new(8,161,10);a.world.set_block_quiet(wall,STONE);
+        a.tick_villager_offer_visual();assert!(a.trade_visual.shown().is_none());
+        a.world.set_block_quiet(wall,crate::block::AIR);
+        a.tick_villager_offer_visual();assert!(a.trade_visual.shown().is_some());
+        let near=a.player.pos;a.player.pos.z=13.3;
+        a.tick_villager_offer_visual();assert!(a.trade_visual.shown().is_none());
+        a.player.pos=near;a.tick_villager_offer_visual();assert!(a.trade_visual.shown().is_some());
+        a.open_trade(91);assert!(a.trade_visual.shown().is_none());a.tick_villager_offer_visual();
+        assert!(a.trade_visual.shown().is_none());a.close_ui();a.tick_villager_offer_visual();
+        assert!(a.trade_visual.shown().is_some());
+        assert!(a.save_game());a.load_save_from(&path).unwrap();a.eco=None;assert!(a.trade_visual.shown().is_none());
+        assert_eq!(a.survival.inventory.slots,inv);assert_eq!(a.mobs[0].villager.unwrap().uses,[0;10]);
+        assert!(a.drops.is_empty()&&a.orbs.is_empty());
+        a.tick_villager_offer_visual();assert_eq!(a.trade_visual.shown().unwrap().result,crate::item::ITEM_BREAD);
+        a.survival.inventory.selected=1;a.tick_villager_offer_visual();assert_eq!(a.trade_visual.shown().unwrap().result,crate::item::ITEM_EMERALD);
+        println!("VILLAGER_OFFER_VISUAL_APP_OK cycles=2 wall=1 out_of_interaction=1 ui_clear=1 reopen=1 local_item_path=1 vertices={} inventory=unchanged uses=0 xp=10 drops=0",expected.len());
     }
 }

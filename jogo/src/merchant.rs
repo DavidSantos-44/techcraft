@@ -21,7 +21,7 @@ pub struct MerchantQuote {
     pub order: [usize;2],
 }
 
-fn plain(s:ItemStack,item:ItemId)->bool{
+pub(crate) fn plain(s:ItemStack,item:ItemId)->bool{
     s.item==item&&s.name.is_none()&&s.enchants.is_empty()&&s.durability.is_none()&&s.shulker_box.is_none()
 }
 

@@ -1,0 +1,59 @@
+name: "TechCraft: comércio visual de aldeão sem transação"
+on:
+  push:
+    branches: ['dot/qa-aldeao-comercio-visual']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  offer_visual:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: 40 ticks, seleção, arte, parede, save e App
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio --lib --test dot_villager_offer_visual villager_offer_visual -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          $out=@($out|ForEach-Object {$_ -creplace "^test [^ ]+ \.\.\. ", ""})
+          foreach($marker in @(
+            '^VILLAGER_OFFER_VISUAL_CYCLE_OK interval=40 choices=2 sold_out=1 xp_unchanged=1 item_unchanged=1$',
+            '^VILLAGER_OFFER_VISUAL_GUARDS_OK customer_reset=1 held_reset=1 locked=1 metadata=1 no_target=1 unemployed=1 count_unchanged=1$',
+            '^VILLAGER_OFFER_VISUAL_APP_OK cycles=2 wall=1 out_of_interaction=1 ui_clear=1 reopen=1 local_item_path=1 vertices=[0-9]+ inventory=unchanged uses=0 xp=10 drops=0$'
+          )){
+            if($status -ne 0 -or -not ($out -cmatch $marker)){throw "Faltou $marker"}
+          }
+      - name: Regressões de comércio, modelos, itens e save
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --lib --test aldeoes --test dot_aldeao_reivindicacoes --test dot_aldeao_restock_dia --test modelos_mobs --test dot_integracao_estado_puffer_moldura
+      - name: Mundo descartável e recusa de sobrescrita
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $p=Join-Path $env:RUNNER_TEMP 'comercio-visual'
+          cargo +stable run --locked --profile test --example dot_qa_villager_offer_visual -- $p
+          if($LASTEXITCODE -ne 0){throw "Falha no preparador"}
+          $save=Get-ChildItem $p -Recurse -Filter mundo.dvxl
+          if(@($save).Count -ne 1){throw "Save ausente"}
+          $hash=(Get-FileHash $save.FullName).Hash
+          cargo +stable run --locked --profile test --example dot_qa_villager_offer_visual -- $p
+          if($LASTEXITCODE -eq 0 -or (Get-FileHash $save.FullName).Hash -ne $hash){throw "Sobrescrita"}
+          Write-Output "VILLAGER_OFFER_VISUAL_PREPARE_REFUSAL_OK unchanged=1"
+          exit 0
+      - name: Demais alvos
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --all-targets

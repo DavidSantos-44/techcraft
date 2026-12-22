@@ -103,6 +103,7 @@ pub mod vanilla_model;
 pub mod vanilla_structure;
 pub mod village;
 pub mod merchant;
+pub mod villager_offer_visual;
 pub mod village_restock;
 pub mod village_claims;
 pub mod village_nav;
