@@ -3211,6 +3211,17 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
     report.inventory_models_loaded = inventory_models.len() - report.inventory_placement_icons;
 
     let sheets = load_sheets(&source, &mut report.warnings);
+    if let Some(base)=sheets.get(&crate::mob_model::EntitySheet::WolfTame){
+        // Transparent collar sheet from the local installation, never bundled.
+        // Compose all 16 colors once. No overlay geometry or per-frame conversion.
+        let mask=source.read_image(&texture_rel("entity/wolf/wolf_collar")).ok()
+            .map(|image|image.first_frame().scaled_nearest(tex::TILE_SIZE,tex::TILE_SIZE));
+        if mask.is_none(){report.warnings.push("máscara local da coleira do lobo ausente".into());}
+        for color in crate::dye_palette::DyeColor::ALL{
+            let image=mask.as_ref().map_or_else(||base.clone(),|mask|base.composite(&mask.tinted(color.art().rgb)));
+            tiles.insert(tex::wolf_collar_tile(color),image);
+        }
+    }
     if let Some(ender) = sheets.get(&crate::mob_model::EntitySheet::EnderChest) {
         item_icons.insert("baú do Ender", chest_icon(ender));
     }
@@ -3433,12 +3444,25 @@ fn wolf_local_pale_sheets_are_distinct(){
         let file=tmp.join(texture_rel(name));std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(file,bytes).unwrap();
     }
+    let mask=tmp.join(texture_rel("entity/wolf/wolf_collar"));
+    std::fs::write(mask,[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,2,0,0,0,1,8,6,0,0,0,244,34,127,138,0,0,0,14,73,68,65,84,120,156,99,248,15,4,12,64,0,0,25,239,3,253,108,200,148,8,0,0,0,0,73,69,78,68,174,66,96,130u8]).unwrap();
     let pack=load_from_path(&tmp).unwrap();let mut atlas=tex::generate_atlas();let bytes=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;
     apply_pack_to_atlas(&pack,&mut atlas);
     for (_,sheet,rgba,_) in &cases{
         assert_eq!(pack.sheet(*sheet).unwrap().pixel(0,0),*rgba);
         let off=sheet.layer()as usize*bytes;assert_eq!(&atlas[off..off+4],rgba);
     }
+    for color in crate::dye_palette::DyeColor::ALL{
+        let tile=tex::wolf_collar_tile(color);
+        let [r,g,b]=color.art().rgb;
+        let image=pack.tile(tile).unwrap();
+        assert_eq!(image.pixel(0,0),[r,g,b,255]);
+        assert_eq!(image.pixel(63,0),[120,40,80,255]);
+        let off=tile as usize*bytes;
+        assert_eq!(&atlas[off..off+4],&[r,g,b,255]);
+        assert_eq!(&atlas[off+63*4..off+64*4],&[120,40,80,255]);
+    }
+    println!("WOLF_COLLAR_ART_OK colors=16 base_preserved=16 startup_only=1");
     std::fs::remove_dir_all(tmp).unwrap();
     println!("WOLF_LOCAL_ART_OK sheets=3");
 }

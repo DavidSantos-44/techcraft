@@ -11916,6 +11916,7 @@ impl App {
             let tint = std::array::from_fn::<_,3,_>(|i|tint[i]*color[i]);
             for face in crate::mob_model::part_faces(&part) {
                 let n = orient(face.normal);
+                let tile=if mob.wolf_tamed()&&face.tile==crate::texture::TILE_WOLF_SHEET+1{crate::texture::wolf_collar_tile(mob.wolf_collar())}else{face.tile};
                 // UV de folha da face (retângulo exato na folha de
                 // entidade) ou tile inteiro p/ partes sem folha.
                 let uvs = face.uvs;
@@ -11932,7 +11933,7 @@ impl App {
                             1.0,
                         ],
                         uv: uvs[i],
-                        tile: face.tile as u32,
+                        tile:tile as u32,
                         light,
                     });
                 }

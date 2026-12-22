@@ -470,7 +470,10 @@ pub const TILE_HONEY_BOTTLE:u16=TILE_HONEYCOMB+1;
 pub const TILE_HONEYCOMB_BLOCK:u16=TILE_HONEY_BOTTLE+1;
 pub const TILE_BEE_SHEET:u16=TILE_HONEYCOMB_BLOCK+1;
 pub const TILE_WOLF_SHEET:u16=TILE_BEE_SHEET+4;
-pub const ATLAS_LAYERS:u32=TILE_WOLF_SHEET as u32+3;
+/// The sixteen tamed skins are pre-composited at startup from the local mask.
+pub const TILE_WOLF_COLLAR_FIRST:u16=TILE_WOLF_SHEET+3;
+pub const ATLAS_LAYERS:u32=TILE_WOLF_COLLAR_FIRST as u32+16;
+pub const fn wolf_collar_tile(color:crate::dye_palette::DyeColor)->u16{TILE_WOLF_COLLAR_FIRST+color as u16}
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -4494,6 +4497,9 @@ pub fn generate_atlas() -> Vec<u8> {
     for sheet in [crate::mob_model::EntitySheet::WolfWild,crate::mob_model::EntitySheet::WolfTame,crate::mob_model::EntitySheet::WolfAngry]{
         out.extend_from_slice(&crate::mob_model::procedural_sheet(sheet));
     }
+    // If the player's local mask is unavailable, retain a neutral fallback.
+    let wolf=crate::mob_model::procedural_sheet(crate::mob_model::EntitySheet::WolfTame);
+    for _ in crate::dye_palette::DyeColor::ALL{out.extend_from_slice(&wolf);}
     debug_assert_eq!(out.len(), (ATLAS_LAYERS * TILE_SIZE * TILE_SIZE * 4) as usize);
     out
 }

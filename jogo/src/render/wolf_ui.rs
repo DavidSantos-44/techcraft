@@ -6,6 +6,12 @@ impl App{
         let mob=&self.mobs[index];
         if mob.kind!=MobKind::Wolf||mob.health<=0.||mob.eco_id.is_some(){return false;}
         let held=self.held_stack();
+        if let Some(color)=held.and_then(|s|crate::dye_palette::DyeColor::from_dye(s.item)){
+            if !mob.wolf_tamed()||mob.wolf_collar()==color{return true;}
+            if self.survival.mode==GameMode::Survival&&!self.survival.inventory.consume_from(self.survival.inventory.selected,1){return true;}
+            self.mobs[index].set_wolf_collar(color);
+            return true;
+        }
         let result=if held.is_some_and(|s|s.item==crate::item::ITEM_BONE){
             if !mob.wolf_can_tame(){return true;}
             if self.survival.mode==GameMode::Survival&&!self.survival.inventory.consume_from(self.survival.inventory.selected,1){
@@ -55,7 +61,7 @@ mod tests{
         app.use_right(true);assert!(app.mobs[0].wolf_tamed()&&app.mobs[0].wolf_sitting());
         assert_eq!(app.held_stack().unwrap().count,6);assert_eq!(app.mobs[0].health,40.);
         let mut sitting_art=Vec::new();app.mob_vertices(&mut sitting_art,&app.mobs[0]);
-        assert!(sitting_art.iter().all(|v|v.tile==crate::texture::TILE_WOLF_SHEET as u32+1));
+        assert!(sitting_art.iter().all(|v|v.tile==crate::texture::wolf_collar_tile(crate::dye_palette::DyeColor::Red)as u32));
         app.survival.inventory.selected=1;app.use_right(true);assert!(!app.mobs[0].wolf_sitting());
         let start=app.mobs[0].pos;app.player=Player::new(Vec3::new(4.5,150.,8.5));
         for _ in 0..40{app.update(0.05);}
@@ -89,6 +95,54 @@ mod tests{
         assert_eq!(app.survival.inventory.count_item(ITEM_BONE),6);
         std::fs::remove_dir_all(dir).unwrap();
         println!("WOLF_APP_OK angry_rejected=1 failed=1 tamed=1 health=40 sit=1 follow=1 owner_damage_no_aggro=1 reopened=1");
+    }
+    #[test]
+    fn wolf_collar_app_dye_save_without_geometry_change(){
+        use crate::dye_palette::DyeColor as C;
+        let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(113);
+        for x in 1..=14{for z in 1..=14{app.world.set_block_quiet(IVec3::new(x,149,z),crate::block::GRASS);}}
+        let p=Vec3::new(8.5,150.,8.5);
+        app.mobs=vec![Mob::new(MobKind::Wolf,p,9)];
+        app.screen=ShellScreen::Playing;app.grabbed=true;app.eco=None;app.ui_open=false;
+        app.survival.mode=GameMode::Survival;
+        app.player=Player::new(p+Vec3::new(0.,0.,2.5));
+        let d=p+Vec3::new(0.,0.4,0.)-app.player.eye();
+        app.player.yaw=(-d.x).atan2(-d.z);app.player.pitch=d.y.atan2(d.x.hypot(d.z));
+        app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,C::Blue.dye(),3));
+        app.survival.inventory.slots[1]=Some(ItemStack::new(&app.items,ITEM_BONE,3));
+        app.survival.inventory.slots[2]=Some(ItemStack::new(&app.items,C::Green.dye(),2));
+        app.survival.inventory.selected=0;
+        app.use_right(true);assert_eq!(app.held_stack().unwrap().count,3);
+        assert!(!app.mobs[0].wolf_tamed());
+        app.survival.inventory.selected=1;app.use_right(true);app.use_right(true);
+        assert!(app.mobs[0].wolf_tamed()&&app.mobs[0].wolf_sitting());assert_eq!(app.mobs[0].wolf_collar(),C::Red);
+        let mut red=Vec::new();app.mob_vertices(&mut red,&app.mobs[0]);
+        app.survival.inventory.selected=0;app.use_right(true);assert_eq!(app.held_stack().unwrap().count,2);
+        assert_eq!(app.mobs[0].wolf_collar(),C::Blue);
+        app.use_right(true);assert_eq!(app.held_stack().unwrap().count,2);
+        let mut blue=Vec::new();app.mob_vertices(&mut blue,&app.mobs[0]);assert_eq!(red.len(),blue.len());
+        for (a,b) in red.iter().zip(&blue){
+            assert_eq!(a.position,b.position);assert_eq!(a.normal,b.normal);assert_eq!(a.uv,b.uv);
+            assert_eq!(a.color,b.color);assert_eq!(a.light,b.light);
+            assert_eq!(a.tile,crate::texture::wolf_collar_tile(C::Red)as u32);
+            assert_eq!(b.tile,crate::texture::wolf_collar_tile(C::Blue)as u32);
+        }
+        app.survival.mode=GameMode::Creative;app.survival.inventory.selected=2;
+        app.use_right(true);assert_eq!(app.held_stack().unwrap().count,2);
+        assert_eq!(app.mobs[0].wolf_collar(),C::Green);
+        app.survival.mode=GameMode::Survival;
+        let dir=std::env::temp_dir().join(format!("techcraft-wolf-collar-{}",std::process::id()));
+        std::fs::create_dir(&dir).unwrap();let path=dir.join("mundo.dvxl");
+        app.current_world=Some(crate::shell::WorldEntry{name:"QA coleira".into(),slug:"qa-coleira".into(),dir:dir.clone(),
+            save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None});
+        assert!(app.save_game());assert_eq!(save::load_game(&path).unwrap().versao,79);
+        app.load_save_from(&path).unwrap();
+        let wolf=app.mobs.iter().find(|m|m.id==9).unwrap();
+        assert_eq!(wolf.wolf_collar(),C::Green);assert!(wolf.wolf_sitting());
+        assert_eq!(app.survival.inventory.count_item(C::Blue.dye()),2);
+        assert_eq!(app.survival.inventory.count_item(C::Green.dye()),2);
+        std::fs::remove_dir_all(dir).unwrap();
+        println!("WOLF_COLLAR_APP_OK wild=1 survival=1 same=1 creative=1 geometry_exact=1 reopened=1");
     }
     #[test]
     fn wolf_rolls_and_creative_preserve_bones(){
