@@ -1,0 +1,46 @@
+name: "TechCraft: protótipo persistente isolado de perfil de nascentes"
+on:
+  push:
+    branches: ['dot/nascentes-perfil-fixture']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+jobs:
+  profile:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Envelope experimental, negativos e publicação interrompida
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --release --features experimental-natural-springs --lib envelope_perfil_negativos_e_interrupcao_antes_da_publicacao -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^SPRING_PROFILE_ENVELOPE_OK unknown=5 corrupt=2 truncated=1 too_large=1 interrupted=1 pending=1 wrong_world=1 legacy_unchanged=1$')) {throw 'Envelope experimental falhou'}
+      - name: Remoção da fonte, save durante drenagem, reabertura e resposta velha
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --release --features experimental-natural-springs --lib perfil_nascente_reabre_edicao_precede_geracao_e_epoca -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^SPRING_PROFILE_DRAIN_OK seed=0 sources_removed=2 edited_wins=3 arrived=22 stale_rejected=44 reopens=3 drain_ticks=[0-9]+ legacy_unchanged=1$')) {throw 'Fonte removida ou edição não preservada'}
+      - name: Leitura normal DVXL continua sem feature
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          cargo +stable check --locked --lib
+          if ($LASTEXITCODE -ne 0) {throw 'Compilação padrão falhou'}
