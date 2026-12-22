@@ -1149,6 +1149,17 @@ impl AudioEngine {
                 "sons externos: panic ao carregar o pacote; usando audio procedural",
             ),
         }
+        #[cfg(feature="experimental-audio-prewarm")]
+        if std::env::var("TECHCRAFT_AUDIO_PREWARM_QA").as_deref()==Ok("1"){
+            if let Some(pack)=engine.sound_pack.as_mut(){
+                let start=std::time::Instant::now();
+                match std::panic::catch_unwind(std::panic::AssertUnwindSafe(||pack.prewarm_effects(crate::soundpack::PREWARM_PCM_BUDGET))){
+                    Ok(stats)=>crate::diag::info(&format!("QA preparo áudio: {}ms planejados={} prontos={} falhas={} cache={} pendentes={} pcm_bytes={}",
+                        start.elapsed().as_millis(),stats.planned,stats.warmed,stats.failed,stats.cached,stats.deferred,stats.pcm_bytes)),
+                    Err(_)=>crate::diag::warn("QA preparo áudio interrompido; jogo mantém cache já válido e segue"),
+                }
+            }
+        }
         #[cfg(feature="experimental-local-music")]
         {engine.local_music_qa=std::env::var("TECHCRAFT_MUSICA_LOCAL_QA").as_deref()==Ok("1");}
         if std::panic::catch_unwind(std::panic::AssertUnwindSafe(||engine.apply_music())).is_err(){

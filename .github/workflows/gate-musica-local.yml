@@ -28,10 +28,10 @@ jobs:
           $out = cargo test --locked --test sons_externos -- --nocapture 2>&1 | ForEach-Object { "$_" }
           $status=$LASTEXITCODE
           $out | Write-Output
-          if($status -ne 0 -or -not ($out -cmatch '^MUSIC_LOCAL_PACK_MIXER_OK sources=2 frames=[0-9]+ queue=4 block=4096 prior_loop=0$') -or -not ($out -cmatch '^MUSIC_LONG_STEREO_OK frames=[0-9]+ distinct=[0-9]+ rate=8000$') -or $out -cnotcontains 'MUSIC_RECORD_STREAM_OK json=1 fallback=1 dimensions=2 stopped=1 cap=4 replace=1 ambient_kept=1 missing=2' -or $out -cnotcontains 'MUSIC_RESUME_OK long_skip=400003 long_tail=89997 resample_offset=137 beyond_end=0 oversized_rejected=1'){throw 'Falhou o mixer'}
+          if($status -ne 0 -or -not ($out -cmatch '^MUSIC_LOCAL_PACK_MIXER_OK sources=2 frames=[0-9]+ queue=4 block=4096 prior_loop=0$') -or -not ($out -cmatch '^MUSIC_LONG_STEREO_OK frames=[0-9]+ distinct=[0-9]+ rate=8000$') -or $out -cnotcontains 'MUSIC_RECORD_STREAM_OK json=1 fallback=1 dimensions=2 stopped=1 cap=4 replace=1 ambient_kept=1 missing=2' -or $out -cnotcontains 'MUSIC_RESUME_OK long_skip=400003 long_tail=89997 resample_offset=137 beyond_end=0 oversized_rejected=1' -or -not ($out -cmatch '^AUDIO_PREWARM_OK files=6 warm=5 corrupt=1 calls=37 pcm_bytes=[0-9]+ budget_deferred=6 disk_after=0 exact=1$')){throw 'Falhou o mixer'}
       - name: Regressões de jogo e integração opt-in
         run: |
-          cargo test --locked --lib --features experimental-local-music
+          cargo test --locked --lib --features experimental-local-music,experimental-audio-prewarm
           if($LASTEXITCODE -ne 0){throw 'Falhou regressão'}
-          cargo check --locked --all-targets --features render,audio,experimental-local-music
+          cargo check --locked --all-targets --features render,audio,experimental-local-music,experimental-audio-prewarm
           if($LASTEXITCODE -ne 0){throw 'Falhou integração'}

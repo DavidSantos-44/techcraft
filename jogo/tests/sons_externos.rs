@@ -1105,3 +1105,37 @@ fn musica_retomada_fase_exata_e_fim_sem_pcm_inventado(){
     assert!(MusicStream::start_at(||Ok(FIXTURE_OGG.to_vec()),44100,u64::MAX).is_err());
     println!("MUSIC_RESUME_OK long_skip=400003 long_tail=89997 resample_offset=137 beyond_end=0 oversized_rejected=1");
 }
+
+#[test]
+fn audio_preparo_efeitos_mesmos_samples_sem_arquivo_no_toque(){
+    let dir=TempDir::new("prewarm");
+    for name in ["dig/stone1","dig/stone2","step/grass1","random/click","ambient/weather/rain1"]{
+        dir.write(&format!("pack/sounds/{name}.ogg"),FIXTURE_OGG);
+    }
+    dir.write("pack/sounds/dig/stone3.ogg",b"corrupted");
+    // Música não faz parte do cache mono, deve permanecer fora.
+    dir.write("pack/sounds/music/game/own.ogg",FIXTURE_OGG);
+    let root=dir.path().join("pack");
+    let mut lazy=load_from_path(&root,RATE).unwrap();
+    let mut warmed=load_from_path(&root,RATE).unwrap();
+    let sounds=[Sound::BlockBreak(Material::Stone),Sound::Step(Material::Earth),Sound::UiClick];
+    let mut expected=Vec::new();
+    for sound in sounds{for seed in 0..12{expected.push(lazy.samples_for(sound,seed).unwrap());}}
+    let expected_rain=lazy.rain_samples(0).unwrap();
+    let stats=warmed.prewarm_effects(64*1024*1024);
+    assert_eq!(stats.planned,6);assert_eq!(stats.warmed,5);assert_eq!(stats.failed,1);assert_eq!(stats.deferred,0);
+    assert!(stats.pcm_bytes>0&&stats.pcm_bytes<=64*1024*1024);
+    let again=warmed.prewarm_effects(64*1024*1024);
+    assert_eq!(again.cached,6);assert_eq!(again.warmed,0);assert_eq!(again.pcm_bytes,stats.pcm_bytes);
+    let mut small=load_from_path(&root,RATE).unwrap();
+    let budget=small.prewarm_effects(0);
+    assert_eq!(budget.deferred,6);assert_eq!(budget.pcm_bytes,0);
+    assert!(small.samples_for(Sound::UiClick,0).is_some()); // pendente continua possível
+    std::fs::remove_dir_all(&root).unwrap();
+    let mut actual=Vec::new();
+    for sound in sounds{for seed in 0..12{actual.push(warmed.samples_for(sound,seed).unwrap());}}
+    assert_eq!(actual,expected);
+    assert_eq!(warmed.rain_samples(0).unwrap(),expected_rain);
+    assert_eq!(warmed.decode_failures().len(),1);
+    println!("AUDIO_PREWARM_OK files=6 warm=5 corrupt=1 calls=37 pcm_bytes={} budget_deferred=6 disk_after=0 exact=1",stats.pcm_bytes);
+}

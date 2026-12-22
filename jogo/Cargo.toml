@@ -23,6 +23,7 @@ experimental-mesh-sections-app = ["qa-mesh-sections", "render"]
 default = []
 # Transporte original local; ativação apenas na bancada.
 experimental-local-music = []
+experimental-audio-prewarm = []
 # Atalho somente no executavel da previa do navio, nunca no jogo normal.
 qa-end-native = []
 # Cena assinada e descartável; nenhuma geração no jogo padrão.

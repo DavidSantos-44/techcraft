@@ -1877,8 +1877,11 @@ pub fn decode_ogg(bytes: &[u8], target_rate: u32) -> Result<Vec<f32>, String> {
     }
     let mut reader = lewton::inside_ogg::OggStreamReader::new(std::io::Cursor::new(bytes))
         .map_err(|e| format!("ogg invalido: {e}"))?;
-    let native_rate = reader.ident_hdr.audio_sample_rate.max(1);
-    let channels = (reader.ident_hdr.audio_channels as usize).max(1);
+    let native_rate = reader.ident_hdr.audio_sample_rate;
+    let channels = reader.ident_hdr.audio_channels as usize;
+    if !(8_000..=192_000).contains(&native_rate)||!(1..=8).contains(&channels)||target_rate>192_000 {
+        return Err("efeito Vorbis: taxa/canais fora do limite".into());
+    }
     let max_frames = native_rate as usize * MAX_OGG_SECONDS;
     let mut mono: Vec<f32> = Vec::new();
     loop {
@@ -2079,7 +2082,52 @@ fn coverage_count(has: &dyn Fn(&str) -> bool, sounds_json: &SoundsJson) -> usize
         .count()
 }
 
+/// Resultado de preparo antes da entrada no jogo. PCM contado pela
+/// capacidade alocada, não tamanho nominal do .ogg; metadados e memória
+/// transitória do decoder estão fora deste total.
+#[derive(Debug,Default,Clone,Copy,PartialEq,Eq)]
+pub struct PrewarmStats{
+    pub planned:usize,pub warmed:usize,pub failed:usize,pub cached:usize,pub deferred:usize,pub pcm_bytes:usize,
+}
+pub const PREWARM_PCM_BUDGET:usize=64*1024*1024;
 impl SoundPack {
+    /// Converte somente os arquivos alcançáveis pelos efeitos de jogo
+    /// reconhecidos, incluindo alternativas e chuva. Determinístico:
+    /// ordem dos eventos e variantes, deduplicação sem reordenar. Não
+    /// modifica seed/ganho/pitch e não inclui música ou discos.
+    /// Se exceder o teto, deixa candidatos não preparados no caminho
+    /// antigo (diagnóstico explícito; nenhum som válido é silenciado).
+    pub fn prewarm_effects(&mut self,budget:usize)->PrewarmStats{
+        let mut seen=std::collections::HashSet::new();
+        let mut selected:Vec<(String,String)>=Vec::new();
+        for sound in mappable_sounds(){
+            let label=sound_label(sound);
+            for p in self.picks_all(vanilla_events(sound),candidate_stems(sound),0){
+                if seen.insert(p.logical.clone()){selected.push((p.logical,label.clone()));}
+            }
+        }
+        for pick in self.picks_all(RAIN_EVENTS,RAIN_STEMS,0){
+            if seen.insert(pick.logical.clone()){selected.push((pick.logical,"chuva".into()));}
+        }
+        let mut stats=PrewarmStats{planned:selected.len(),pcm_bytes:self.cache.values().filter_map(|v|v.as_ref()).map(|v|v.capacity()*std::mem::size_of::<f32>()).sum(),..Default::default()};
+        for (logical,label) in selected{
+            if self.cache.contains_key(&logical){stats.cached+=1;continue;}
+            if stats.pcm_bytes>=budget{stats.deferred+=1;continue;}
+            // decoded() também marca falhas uma única vez. Um arquivo
+            // válido que não coube não recebe falso marcador de erro.
+            match self.decoded(&logical,&label){
+                None=>stats.failed+=1,
+                Some(pcm)=>{
+                    let size=pcm.capacity()*std::mem::size_of::<f32>();
+                    if size>budget-stats.pcm_bytes{
+                        self.cache.remove(&logical);stats.deferred+=1;
+                    }else{stats.warmed+=1;stats.pcm_bytes+=size;}
+                }
+            }
+        }
+        stats
+    }
+
     fn picks_all(&self, events: &[&str], stems: &[&str], seed: u64) -> Vec<Pick> {
         picks_all_in(
             &|logical| self.files.contains_key(logical),
