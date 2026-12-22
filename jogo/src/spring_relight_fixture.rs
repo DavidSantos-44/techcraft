@@ -69,8 +69,8 @@ fn one(r:&Reference,case:Case,reopened:bool,cold:bool,reverse:bool,schedule:Reli
     let outcome=compare_real_arrivals_probe(7,r.center,6,prime,a,b,footprint,reopened,reverse,
         RelightProbeConfig{schedule,archive_control,capture:true,canonical_on_difference:true},&mut metrics);
     let ms=start.elapsed().as_secs_f64()*1000.;
-    println!("SPRING_RELIGHT_CASE case={case:?} reopen={reopened} cold={cold} reverse={reverse} budget={} rep={repetition} outcome={outcome:?} ticks={} backlog_diff={} net_diff={} peak={}/{} final={}/{} net_drain={}/{} surface_cells={} sky={} block={} witness={:?} canonical_cells={:?} ms={ms:.3}",
-        label(schedule),metrics.ticks,metrics.backlog_diff_ticks,metrics.net_drain_diff_ticks,metrics.left_peak,metrics.right_peak,metrics.left_final,metrics.right_final,metrics.left_net_drain,metrics.right_net_drain,metrics.surface_cells,metrics.surface_sky,metrics.surface_block,metrics.witness,metrics.canonical_cells);
+    println!("SPRING_RELIGHT_CASE case={case:?} reopen={reopened} cold={cold} reverse={reverse} budget={} rep={repetition} outcome={outcome:?} ticks={} backlog_diff={} net_diff={} peak={}/{} final={}/{} net_drain={}/{} surface_cells={} sky={} block={} witness={:?} canonical_cells={:?} units={}/{} light_ms={:.3}/{:.3} arrival_ms={:.3}/{:.3} ms={ms:.3}",
+        label(schedule),metrics.ticks,metrics.backlog_diff_ticks,metrics.net_drain_diff_ticks,metrics.left_peak,metrics.right_peak,metrics.left_final,metrics.right_final,metrics.left_net_drain,metrics.right_net_drain,metrics.surface_cells,metrics.surface_sky,metrics.surface_block,metrics.witness,metrics.canonical_cells,metrics.left_units,metrics.right_units,metrics.left_light_ms,metrics.right_light_ms,metrics.left_arrival_ms,metrics.right_arrival_ms);
     (outcome,metrics)
 }
 #[test]
@@ -78,9 +78,11 @@ fn one(r:&Reference,case:Case,reopened:bool,cold:bool,reverse:bool,schedule:Reli
 fn seed7_relight_cold_matriz_controles_e_unidades() {
     let r=reference();let mut total=0;let mut ok=0;let mut light=0;let mut other=0;let mut no_spring_light=0;let mut identical_light=0;
     let mut canonical_equal=0;let mut canonical_diff=0;
-    let mut witness_outside=0;
+    let mut witness_outside=0;let mut backlog_nonzero=0;let mut units=0u64;let mut light_ms=0.;let mut arrival_ms=0.;
     let mut classify=|case:Case,outcome:Result<(),ArrivalFailure>,m:RelightProbeMetrics| {
         total+=1;
+        backlog_nonzero+=usize::from(m.left_final!=0||m.right_final!=0);
+        units+=m.left_units+m.right_units;light_ms+=m.left_light_ms+m.right_light_ms;arrival_ms+=m.left_arrival_ms+m.right_arrival_ms;
         match outcome {
             Ok(())=>{ok+=1;assert_eq!(m.surface_cells,0);}
             Err(ArrivalFailure::SurfaceLight{at})=>{
@@ -110,4 +112,26 @@ fn seed7_relight_cold_matriz_controles_e_unidades() {
     }
     assert_eq!(total,55);assert_eq!(ok+light+other,total);assert_eq!(canonical_equal+canonical_diff,light);
     println!("SPRING_RELIGHT_MATRIX_OK cases={total} ok={ok} light={light} other={other} no_spring_light={no_spring_light} identical_light={identical_light} outside={witness_outside} canonical_equal={canonical_equal} canonical_diff={canonical_diff} edited={}",r.edited);
+    println!("SPRING_RELIGHT_COST cases={total} units={units} light_cpu_ms={light_ms:.3} arrival_cpu_ms={arrival_ms:.3} backlog_nonzero={backlog_nonzero}");
+}
+
+#[test]
+#[ignore="reprodução dirigida dos oito cenários RED de agenda assimétrica"]
+fn seed7_reluz_oito_cenarios_assimetricos() {
+    let r=reference();let mut ok=0;let mut light=0;let mut other=0;let mut backlog=0;
+    for case in [Case::Spring,Case::ArchivedNatural,Case::IdenticalArchived] {
+        for schedule in [RelightProbeSchedule::Units{left:1,right:4},RelightProbeSchedule::Units{left:4,right:1}] {
+            let (result,m)=one(&r,case,true,true,true,schedule,0);
+            backlog+=usize::from(m.left_final!=0||m.right_final!=0);
+            match result{Ok(())=>ok+=1,Err(ArrivalFailure::SurfaceLight{..})=>light+=1,Err(_)=>other+=1}
+            if matches!(case,Case::Spring){let (result,m)=one(&r,case,false,false,true,schedule,0);
+                backlog+=usize::from(m.left_final!=0||m.right_final!=0);
+                match result{Ok(())=>ok+=1,Err(ArrivalFailure::SurfaceLight{..})=>light+=1,Err(_)=>other+=1}
+            }
+        }
+    }
+    assert_eq!(ok+light+other,8);
+    println!("SPRING_RELIGHT_TARGET_OK cases=8 ok={ok} light={light} other={other} backlog_nonzero={backlog}");
+    if cfg!(feature="qa-relight-seams"){assert_eq!((ok,light,other,backlog),(8,0,0,0));}
+    else {assert_eq!((ok,light,other,backlog),(0,8,0,0));}
 }

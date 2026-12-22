@@ -189,6 +189,7 @@ struct RelightSurfaceWitness {at:IVec3,left:(u8,u8),right:(u8,u8),left_id:BlockI
 struct RelightProbeMetrics {
     ticks:usize,backlog_diff_ticks:usize,net_drain_diff_ticks:usize,left_peak:usize,right_peak:usize,
     left_final:usize,right_final:usize,left_net_drain:i64,right_net_drain:i64,
+    left_units:u64,right_units:u64,left_light_ms:f64,right_light_ms:f64,left_arrival_ms:f64,right_arrival_ms:f64,
     surface_cells:usize,surface_sky:usize,surface_block:usize,witness:Option<RelightSurfaceWitness>,
     canonical_cells:Option<usize>,
 }
@@ -271,8 +272,14 @@ fn compare_real_arrivals_probe(
     for tick in 0..horizon {
         if tick%5==0 {
             if let Some(&pos)=late.get(tick/5) {
-                arrive(&mut a,&mut fa,original,pos);
-                arrive(&mut b,&mut fb,prepared,pos);
+                if config.capture {
+                    let start=std::time::Instant::now();arrive(&mut a,&mut fa,original,pos);
+                    metrics.left_arrival_ms+=start.elapsed().as_secs_f64()*1000.;
+                    let start=std::time::Instant::now();arrive(&mut b,&mut fb,prepared,pos);
+                    metrics.right_arrival_ms+=start.elapsed().as_secs_f64()*1000.;
+                }else{
+                    arrive(&mut a,&mut fa,original,pos);arrive(&mut b,&mut fb,prepared,pos);
+                }
             }
         }
         let left=fa.tick(&mut a,0.05);
@@ -289,15 +296,24 @@ fn compare_real_arrivals_probe(
             return Err(ArrivalFailure::History {tick,baseline:expected.len(),candidate:actual.len(),first});
         }
         let prior=if config.capture{(fa.light_backlog(),fb.light_backlog())}else{(0,0)};
-        match config.schedule {
-            RelightProbeSchedule::Wall=>{fa.process_light(&mut a,Some(prime));fb.process_light(&mut b,Some(prime));}
-            RelightProbeSchedule::Units{left,right}=>{fa.process_light_units_for_mesh(&mut a,Some(prime),left);fb.process_light_units_for_mesh(&mut b,Some(prime),right);}
+        if config.capture {
+            let start=std::time::Instant::now();
+            match config.schedule{RelightProbeSchedule::Wall=>{fa.process_light(&mut a,Some(prime));},RelightProbeSchedule::Units{left,..}=>{fa.process_light_units_for_mesh(&mut a,Some(prime),left);}}
+            metrics.left_light_ms+=start.elapsed().as_secs_f64()*1000.;
+            let start=std::time::Instant::now();
+            match config.schedule{RelightProbeSchedule::Wall=>{fb.process_light(&mut b,Some(prime));},RelightProbeSchedule::Units{right,..}=>{fb.process_light_units_for_mesh(&mut b,Some(prime),right);}}
+            metrics.right_light_ms+=start.elapsed().as_secs_f64()*1000.;
+        }else{
+            match config.schedule {
+                RelightProbeSchedule::Wall=>{fa.process_light(&mut a,Some(prime));fb.process_light(&mut b,Some(prime));}
+                RelightProbeSchedule::Units{left,right}=>{fa.process_light_units_for_mesh(&mut a,Some(prime),left);fb.process_light_units_for_mesh(&mut b,Some(prime),right);}
+            }
         }
         count+=1;
         if config.capture {
             let post=(fa.light_backlog(),fb.light_backlog());
             metrics.ticks=count;metrics.left_peak=metrics.left_peak.max(prior.0).max(post.0);metrics.right_peak=metrics.right_peak.max(prior.1).max(post.1);
-            metrics.left_final=post.0;metrics.right_final=post.1;
+            metrics.left_final=post.0;metrics.right_final=post.1;metrics.left_units=fa.light_probe_units();metrics.right_units=fb.light_probe_units();
             metrics.backlog_diff_ticks+=usize::from(post.0!=post.1);
             // Drenagem líquida da fila, não contador de unidades executadas:
             // invalidação de revisão pode devolver unidades ao backlog.

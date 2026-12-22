@@ -84,6 +84,8 @@ pub struct FluidSystem {
     light_queued: HashSet<ChunkPos>,
     light_active: Option<LightJob>,
     last_mesh_epoch: Option<u64>,
+    #[cfg(feature = "qa-spring-probe")]
+    light_probe_units: u64,
     /// Somente chunks do save já ativados pelo streamer. Um tick que
     /// pode atualizar fluido também recupera até 784 voxels de um
     /// interior e adiciona no máximo 64 candidatos à fila normal.
@@ -111,6 +113,9 @@ impl FluidSystem {
     /// rascunho + final), incluindo o grupo em andamento. É o
     /// número que diz se a luz está atrasando: com o orçamento por frame ele
     /// tem que voltar a zero entre um espalhamento e outro.
+    #[cfg(feature = "qa-spring-probe")]
+    pub fn light_probe_units(&self) -> u64 { self.light_probe_units }
+
     pub fn light_backlog(&self) -> usize {
         let active = self.light_active.as_ref().map_or(0, |job| {
             let done = (job.phase as usize - 1) * job.positions.len() + job.next;
@@ -182,7 +187,24 @@ impl FluidSystem {
         }) {
             if let Some(job) = self.light_active.take() {
                 self.last_mesh_epoch = None;
+                #[cfg(feature = "qa-relight-seams")]
+                let mut changed_dependencies: Vec<_> = job.revisions.iter()
+                    .filter_map(|&(pos, rev)| (world.external_light_revision(pos) != rev).then_some(pos))
+                    .collect();
+                #[cfg(feature = "qa-relight-seams")]
+                changed_dependencies.sort_unstable();
                 for pos in job.positions {
+                    if world.contains_chunk(pos) && self.light_queued.insert(pos) {
+                        self.light_pending.push_back(pos);
+                    }
+                }
+                // Um vizinho externo pode ter semeado luz de um grupo
+                // parcialmente publicado em fase 2 antes de invalidá-lo.
+                // Reconciliar também dependências residentes que tiveram
+                // revisão externa alterada, em ordem fixa. Mantém o mesmo
+                // orçamento do frame e nenhuma varredura global.
+                #[cfg(feature = "qa-relight-seams")]
+                for pos in changed_dependencies {
                     if world.contains_chunk(pos) && self.light_queued.insert(pos) {
                         self.light_pending.push_back(pos);
                     }
@@ -227,6 +249,8 @@ impl FluidSystem {
             }
             job.next += 1;
             units += 1;
+            #[cfg(feature = "qa-spring-probe")]
+            { self.light_probe_units += 1; }
             if job.phase == 1 {
                 if let Some(result) = world.relight_chunk_phase1(pos, &job.group) {
                     job.phase1.insert(pos, result);

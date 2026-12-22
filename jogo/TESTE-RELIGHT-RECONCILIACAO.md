@@ -1,0 +1,47 @@
+# Candidato de reconciliação local de relight interrompido
+
+Base 7d6825 (diagnóstico verde, **não correção**): 55 casos, 47 iguais,
+8 divergências de luz com agendas assimétricas em ordem inversa. Quatro
+sem nascente, duas com arquivos/IDs idênticos nos dois braços; sempre uma
+célula AIR (159,173,-17) local(15,15), sky0↔1, block0, filas0/0. Relight
+canônico em cópia igualou 8/8. O problema independe do solver de nascente.
+
+## Hipótese e candidato 1
+
+Chegada síncrona pode consumir luz parcialmente publicada de um grupo
+async; se uma revisão externa invalida a fase 2, o código anterior
+re-enfileira apenas `job.positions`, mas os vizinhos de dependência que
+mudaram sua revisão também podem ter consumido o estado intermediário.
+Candidato `qa-relight-seams` (off por padrão) inclui essas dependências
+residentes alteradas na mesma fila, deduplicadas e em ordem fixa. Não
+reagenda ausentes ou chunks globais. **Mesmo orçamento real de parede
+`LIGHT_BUDGET_MS`**, mesmo solver, mesmo número de fases, somente uma
+correção local de dependência invalidada. O caminho legado permanece
+quando feature off. Se o candidato não corrigir oito casos, não promover;
+identificar condição que resta sem ampliar arbitrariamente cobertura.
+
+## Critério antes da execução
+
+- RED sem feature experimental, oito casos assimétricos dirigidos devem
+  reproduzir oito Veto SurfaceLight e filas0/0. Matriz55 baseline mede
+  unidades reais enfileiradas/executadas por hook QA, tempo gasto em
+  funções `process_light` e chegada/relight síncrono (elapsed CPU na VM,
+  não CPU clock, não FPS). Capturas diagnósticas e relight canônico
+  separados desses tempos; não substituem veto.
+- GREEN feature experimental, exatamente os mesmos oito e os 55 casos:
+  55/55 iguais, zero Light/Other e todos backlog0/0. Nenhum relight
+  canônico de cópia necessário na aceitação. Identidade de blocks e
+  corrente anterior, save frio e história por tick mantidos.
+- Fonte de canto com 14 adjacente: iniciar grupo orçado, publicar fase
+  parcial, inserir chunk diagonal, remover fonte, drenar unidade a
+  unidade, 14→0 sem ressuscitar (inclusive diagonal), todo entorno sem
+  emissão e igual após relight local de referência. Preservar regressões
+  existentes de rascunho/luz/mesh/fluido, rios/cascata ativos, save real
+  e piloto seed0 93 writes/6 provas. Compile padrão sem feature.
+- Comparar no mesmo Windows runner total de unidades e tempo scoped
+  RED/GREEN, além de filas finais. Aumento eventual deve ser informado;
+  não mexer no limite real, não prometer FPS. Só considerar promoção após
+  todas as provas, não reduzir visual ou enfileirar reconstrução global.
+
+Sem ativação de produção. A triagem de bocas fica em outro ramo até o
+relight estar estável. Nenhum save pessoal alterado.

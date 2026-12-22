@@ -24,6 +24,8 @@ qa-end-native = []
 qa-cat-arena = []
 # Bancada isolada de fluidos sem iluminação; não incluída na prévia.
 qa-spring-probe = []
+# Candidato isolado para recomposição de fronteiras do relight; padrão off.
+qa-relight-seams = ["qa-spring-probe"]
 experimental-natural-springs = ["qa-spring-probe"]
 # Ensaio: opt-in para mundo novo normal; não liga debug/F7.
 experimental-end-new-world = []

@@ -1,0 +1,77 @@
+name: "TechCraft: reconciliação local da luz interrompida RED GREEN"
+on:
+  push:
+    branches: ['dot/nascentes-relight-fix']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+jobs:
+  seams:
+    runs-on: windows-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: RED orçamento assimétrico original, matriz e custo
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --release --features experimental-natural-springs --lib seed7_reluz_oito_cenarios_assimetricos -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^SPRING_RELIGHT_TARGET_OK cases=8 ok=0 light=8 other=0 backlog_nonzero=0$')) {throw 'RED não reproduzido'}
+          $out = @(cargo +stable test --locked --release --features experimental-natural-springs --lib seed7_relight_cold_matriz_controles_e_unidades -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^SPRING_RELIGHT_COST cases=55 units=[0-9]+ light_cpu_ms=[0-9.]+ arrival_cpu_ms=[0-9.]+ backlog_nonzero=0$')) {throw 'Custo RED incompleto'}
+      - name: GREEN dirigido aos oito casos com feature experimental
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --release --features experimental-natural-springs,qa-relight-seams --lib seed7_reluz_oito_cenarios_assimetricos -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^SPRING_RELIGHT_TARGET_OK cases=8 ok=8 light=0 other=0 backlog_nonzero=0$')) {throw 'Candidato não estabilizou os oito RED'}
+      - name: GREEN matriz completa, custo e filas zero
+        if: always()
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --release --features experimental-natural-springs,qa-relight-seams --lib seed7_relight_cold_matriz_controles_e_unidades -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or @($out | Where-Object { $_ -cmatch '^SPRING_RELIGHT_CASE ' }).Count -ne 55 -or -not ($out -cmatch '^SPRING_RELIGHT_MATRIX_OK cases=55 ok=55 light=0 other=0 no_spring_light=0 identical_light=0 outside=0 canonical_equal=0 canonical_diff=0 edited=2$') -or -not ($out -cmatch '^SPRING_RELIGHT_COST cases=55 units=[0-9]+ light_cpu_ms=[0-9.]+ arrival_cpu_ms=[0-9.]+ backlog_nonzero=0$')) {throw 'Candidato não comprovou 55/55'}
+      - name: Remoção de luz, rascunhos, malha e água existente
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          cargo +stable test --locked --release --features qa-relight-seams --test dot_reluz_canto_interrompido --test dot_gravidade_runtime --test dot_remesh_luz --test dot_reluz_bordas --test dot_reluz_rascunho --test agua_vanilla --test dot_aquiferos_profundos --test dot_rio_proveniencia --test dot_fluido_fronteira_orfao --test dot_fluido_reabertura_interior --test dot_agua_laminar_java --test dot_agua_java_empurrao --test dot_agua_gelo_juntos -- --nocapture
+          if ($LASTEXITCODE -ne 0) {throw 'Regressão de luz ou água'}
+      - name: Cascata histórica preservada e piloto save real
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --release --features qa-relight-seams --example dot_sonda_nascente_subterranea -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^SPRING_WATERFALL_REFERENCE_OK schedules=8 active=4 surface_events=3152 footprint=89 rejected_core_tiles=2$')) {throw 'Regressão cascata'}
+          $out = @(cargo +stable test --locked --release --features experimental-natural-springs,qa-relight-seams --lib piloto_prepara_regiao_do_spawn_normal -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^SPRING_PILOT_NORMAL_OK seed=0 sources=2 writes=93 checks=6 chunks=25 edited=3$')) {throw 'Regressão piloto'}
+      - name: Compilação padrão sem feature
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          cargo +stable check --locked --lib
+          if ($LASTEXITCODE -ne 0) {throw 'Compilação padrão falhou'}
