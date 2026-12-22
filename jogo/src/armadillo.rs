@@ -10,7 +10,7 @@ pub const BRUSH_DURABILITY:u16=64; // QA candidate, four brushes reported in Jav
 pub const BRUSH_WEAR:u16=16;
 pub fn brush_held(mob:&Mob,state:&mut SurvivalState,registry:&ItemRegistry)->Option<ItemStack>{
     let held=state.inventory.held()?;
-    if mob.kind!=MobKind::Armadillo||mob.eco_id.is_some()||mob.health<=0.||
+    if mob.kind!=MobKind::Armadillo||mob.eco_id.is_some()||mob.health<=0.||mob.is_juvenile()||
         held.item!=ITEM_BRUSH||held.count!=1||held.durability.unwrap_or(0)==0{return None;}
     crate::survival::damage_held_tool_points(state,registry,BRUSH_WEAR);
     Some(ItemStack::new(registry,ITEM_ARMADILLO_SCUTE,1))

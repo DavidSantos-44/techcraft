@@ -49,6 +49,13 @@ fn armadillo_age_codec_exact_downgrade(){
     assert!(armadillo::encode(&[ArmadilloRecord{juvenile_ticks:1,cooldown_ticks:1,..adult}]).is_none());
     assert!(armadillo::encode(&[ArmadilloRecord{juvenile_ticks:24001,..adult}]).is_none());
     assert!(armadillo::encode(&[ArmadilloRecord{cooldown_ticks:6001,..adult}]).is_none());
+    let registry=ItemRegistry::new();let mut state=jogo_voxel::survival::SurvivalState::new();
+    state.mode=jogo_voxel::survival::GameMode::Survival;
+    state.inventory.slots[0]=Some(ItemStack::new(&registry,ITEM_BRUSH,1));
+    let child=mobs.iter().find(|m|m.is_juvenile()).unwrap();
+    assert!(armadillo::brush_held(child,&mut state,&registry).is_none());
+    assert_eq!(state.inventory.held().unwrap().durability,Some(64));
+    println!("ARMADILLO_CHILD_BRUSH_QA_REFUSED durability=64 drops=0");
     println!("ARMADILLO_BREED_CODEC_OK v85=1 prior_v81=1 age_bytes=44 grow=24000 cooldown=6000 downgrade_exact=1 invalid=3");
 }
 
