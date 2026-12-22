@@ -543,7 +543,11 @@ fn tabelas_de_mapeamento_sao_consistentes() {
         let appended_model = (tex::TILE_DARK_OAK_LOG_TOP..=tex::TILE_SMOKER_TOP).contains(&spec.tile);
         let appended_palette=(tex::TILE_COLORED_WOOL_FIRST..=tex::TILE_DANDELION).contains(&spec.tile);
         let appended_observer=(tex::TILE_OBSERVER_FRONT..=tex::TILE_OBSERVER_TOP).contains(&spec.tile);
-        assert!((spec.tile as u32) < TILE_BASE_COUNT || appended_model || appended_palette || appended_observer,
+        #[cfg(feature="experimental-jukebox")]
+        let appended_jukebox=(tex::TILE_JUKEBOX_SIDE..=tex::TILE_JUKEBOX_DISC_FIRST+jogo_voxel::jukebox::DISC_NAMES.len() as u16-1).contains(&spec.tile);
+        #[cfg(not(feature="experimental-jukebox"))]
+        let appended_jukebox=false;
+        assert!((spec.tile as u32) < TILE_BASE_COUNT || appended_model || appended_palette || appended_observer || appended_jukebox,
             "tile não pertence a uma faixa importável: {}", spec.tile);
         assert!(tiles.insert(spec.tile), "tile duplicado no mapeamento: {}", spec.tile);
         assert!(!spec.paths.is_empty());
@@ -553,6 +557,13 @@ fn tabelas_de_mapeamento_sao_consistentes() {
         .filter(|tile|tiles.contains(tile)).count();
     assert_eq!(colors,16,"cada lâmina nova deve ter uma origem local exclusiva");
     assert_eq!((tex::TILE_OBSERVER_FRONT..=tex::TILE_OBSERVER_TOP).filter(|t|tiles.contains(t)).count(),5);
+    #[cfg(feature="experimental-jukebox")]
+    {
+        assert_eq!(tex::TILE_JUKEBOX_SIDE,tex::TILE_PAINTING_ITEM+1);
+        let end=tex::TILE_JUKEBOX_DISC_FIRST+jogo_voxel::jukebox::DISC_NAMES.len() as u16-1;
+        assert_eq!((tex::TILE_JUKEBOX_SIDE..=end).filter(|t|tiles.contains(t)).count(),21);
+        assert_eq!(u32::from(end)+1,tex::ATLAS_LAYERS);
+    }
 
 
     // Todo nome de ícone existe de verdade no registro de itens
