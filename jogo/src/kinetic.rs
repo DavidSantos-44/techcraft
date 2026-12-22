@@ -859,7 +859,7 @@ impl KineticState {
                 .get(&pos)
                 .map(|n| match n.hopper_buffer {
                     None => true,
-                    Some(b) => b.count < registry.max_stack(b.item),
+                    Some(b) => !crate::hive_bundle::hive_item(b.item)&&b.count < registry.max_stack(b.item),
                 })
                 .unwrap_or(false);
             if buffer_room {

@@ -1125,3 +1125,25 @@ fn autocrafting_ciclo_e_profundidade_recusam_sem_consumir() {
     assert_eq!(net.count(ITEM_DIRT), 10, "nada consumido na recusa");
     assert!(net.tech.digital.cpus.get(&net.cpu).unwrap().job.is_none());
 }
+
+#[test]
+fn colmeia_payload_nao_entra_em_contagem_digital_apos_buffer_bloqueado(){
+    use jogo_voxel::{bee::HivePose,hive_bundle::{self,HiveBundles},item::{ITEM_BEE_NEST,ITEM_DIRT}};
+    let reg=ItemRegistry::new();let mut net=build_net(&reg);
+    let p=IVec3::new(11,42,2);
+    net.world.set_block(p,HivePose{nest:true,facing:1,full:false}.id());
+    net.world.bees.add_inside_qa(p);let mut bundles=HiveBundles::default();
+    let payload=hive_bundle::extract(&mut net.world,p,&mut bundles,&reg).unwrap();
+    assert!(payload.hive_payload.is_some());
+    for slot in &mut net.chests.get_mut(&net.chest).unwrap().slots{*slot=Some(stack(&reg,ITEM_DIRT,64));}
+    let interface=net.tech.digital.interfaces.get_mut(&net.interface).unwrap();
+    interface.mode=InterfaceMode::Export;interface.filter=None;interface.buffer=Some(payload);
+    net.tick(&reg,100);assert_eq!(net.count(ITEM_BEE_NEST),0);
+    assert_eq!(net.tech.digital.interfaces[&net.interface].buffer,Some(payload));
+    net.chests.get_mut(&net.chest).unwrap().slots[0]=None;
+    net.tick(&reg,100);
+    assert_eq!(net.tech.digital.interfaces[&net.interface].buffer,None);
+    assert_eq!(net.chests[&net.chest].slots[0],Some(payload));
+    assert_eq!(net.count(ITEM_BEE_NEST),0);
+    println!("HIVE_BUNDLE_DIGITAL_OK blocked=1 returned=1 aggregate=0");
+}

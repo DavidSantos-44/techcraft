@@ -115,8 +115,13 @@ pub fn recipes() -> Vec<Recipe> {
     let mut result=vec![
         Recipe::shapeless("moldura brilhante",vec![crate::item::ITEM_ITEM_FRAME,crate::item::ITEM_GLOW_INK_SAC],crate::item::ITEM_GLOW_ITEM_FRAME,1),
         Recipe::shaped("placa de carvalho",&[&[Some(ITEM_PLANKS);3],&[Some(ITEM_PLANKS);3],&[None,s,None]],crate::item::ITEM_OAK_SIGN,3),
+        // Java: pepita, barra, pepita na mesma coluna da bancada.
+        Recipe::shaped("corrente de ferro",&[&[Some(ITEM_IRON_NUGGET)],&[Some(ITEM_IRON_INGOT)],&[Some(ITEM_IRON_NUGGET)]],crate::item::ITEM_CHAIN,1),
         Recipe::shaped("colmeia", &[&[p,p,p],&[Some(crate::item::ITEM_HONEYCOMB);3],&[p,p,p]],crate::item::ITEM_BEEHIVE,1),
         Recipe::shaped("bloco de favo de mel", &[&[Some(crate::item::ITEM_HONEYCOMB);2],&[Some(crate::item::ITEM_HONEYCOMB);2]],crate::item::ITEM_HONEYCOMB_BLOCK,1),
+        Recipe::shaped("bloco de mel", &[&[Some(crate::item::ITEM_HONEY_BOTTLE);2],&[Some(crate::item::ITEM_HONEY_BOTTLE);2]],crate::item::ITEM_HONEY_BLOCK,1),
+        Recipe::shapeless("garrafas de mel",vec![crate::item::ITEM_HONEY_BLOCK,ITEM_GLASS_BOTTLE,ITEM_GLASS_BOTTLE,ITEM_GLASS_BOTTLE,ITEM_GLASS_BOTTLE],crate::item::ITEM_HONEY_BOTTLE,4),
+        Recipe::shapeless("acucar de mel",vec![crate::item::ITEM_HONEY_BOTTLE],ITEM_SUGAR,3),
         Recipe::shaped("moldura de item", &[&[s,s,s], &[s,Some(ITEM_LEATHER),s], &[s,s,s]], crate::item::ITEM_ITEM_FRAME,1),
         Recipe::shaped(
             "defumador",
@@ -126,6 +131,7 @@ pub fn recipes() -> Vec<Recipe> {
             crate::item::ITEM_SMOKER, 1,
         ),
         Recipe::shapeless("tabuas", vec![ITEM_LOG], ITEM_PLANKS, 4),
+        Recipe::shapeless("tabuas de tronco descascado", vec![crate::item::ITEM_STRIPPED_OAK_LOG], ITEM_PLANKS, 4),
         // Madeiras de bioma: pinheiro tem tábua própria (navio/templo);
         // selva/acácia viram tábuas comuns nesta etapa.
         Recipe::shapeless("tabuas de pinheiro", vec![ITEM_SPRUCE_LOG], ITEM_SPRUCE_PLANKS, 4),

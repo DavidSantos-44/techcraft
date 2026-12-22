@@ -56,6 +56,10 @@ pub fn block_vanilla_id(block: BlockId) -> Option<&'static str> {
     use crate::block as b;
     let id = match block {
         b::HONEYCOMB_BLOCK=>"honeycomb_block",
+        b::HONEY_BLOCK=>"honey_block",
+        b::CHAIN_X|b::CHAIN_Y|b::CHAIN_Z=>"chain",
+        b::OAK_LOG_X|b::OAK_LOG_Z=>"oak_log",
+        b::STRIPPED_OAK_X|b::STRIPPED_OAK_Y|b::STRIPPED_OAK_Z=>"stripped_oak_log",
         b::GRASS => "grass_block",
         b::DIRT => "dirt",
         b::STONE => "stone",
