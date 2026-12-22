@@ -1,7 +1,7 @@
 name: "TechCraft: causas da fila do aquífero sem alterar solver"
 on:
   push:
-    branches: [dot/qa-aquifero-causa]
+    branches: [dot/qa-aquifero-causa, dot/qa-aquifero-matriz-causa]
 permissions:
   contents: read
 env:
@@ -29,21 +29,49 @@ jobs:
           cargo build --locked --release --features qa-spring-probe --example dot_aquifero_stream_gate
           if($LASTEXITCODE -ne 0){throw 'Compilação'}
           $exe='target/release/examples/dot_aquifero_stream_gate.exe'
-          $env:AQUIFERO_INTERVAL='5'
           $env:AQUIFERO_VERIFY=$null
           $env:JAVA_WATER_VERIFY=$null
+          $failures=@()
+          $natural=0
+          $active=0
           foreach($case in @('agua','caverna','vazamento','costa','cachoeira','neve')){
-            $env:AQUIFERO_CASE=$case
+            foreach($interval in @(0,1,2,5,10)){
+              $env:AQUIFERO_INTERVAL="$interval"
+              $env:AQUIFERO_CASE=$case
+              $env:AQUIFERO_BUCKET_CONTROL=$null
+              $env:AQUIFERO_TRACE=$null
+              $a=@(& $exe)
+              if($LASTEXITCODE -ne 0){throw "Controle $case/$interval"}
+              $env:AQUIFERO_TRACE='1'
+              $b=@(& $exe)
+              if($LASTEXITCODE -ne 0){throw "Rastro $case/$interval"}
+              $b | Write-Output
+              $comparable=@($b | Where-Object {$_ -cnotmatch '^AQUIFERO_WAKE_'})
+              if(($a -join [Environment]::NewLine) -cne ($comparable -join [Environment]::NewLine) -or -not ($b -cmatch '^AQUIFERO_WAKE_TRACE case=')){throw "Estado divergente $case/$interval"}
+              if(-not ($b -cmatch '^AQUIFERO_WAKE_TRACE .* unique_dry_births=0 retained=0 roots=0$') -or -not ($b -cmatch "^$case spread=0 .* drain=Some\(")){
+                $failures += "$case/$interval"
+              }
+              $natural++
+            }
+          }
+          $env:AQUIFERO_CASE='cachoeira'
+          $env:AQUIFERO_BUCKET_CONTROL='1'
+          foreach($interval in @(1,2,5,10)){
+            $env:AQUIFERO_INTERVAL="$interval"
             $env:AQUIFERO_TRACE=$null
             $a=@(& $exe)
-            if($LASTEXITCODE -ne 0){throw "Controle $case"}
+            if($LASTEXITCODE -ne 0){throw "Controle de balde $interval"}
             $env:AQUIFERO_TRACE='1'
             $b=@(& $exe)
-            if($LASTEXITCODE -ne 0){throw "Rastro $case"}
+            if($LASTEXITCODE -ne 0){throw "Rastro de balde $interval"}
             $b | Write-Output
             $comparable=@($b | Where-Object {$_ -cnotmatch '^AQUIFERO_WAKE_'})
-            if(($a -join [Environment]::NewLine) -cne ($comparable -join [Environment]::NewLine) -or -not ($b -cmatch '^AQUIFERO_WAKE_TRACE case=')){throw "Estado divergente $case"}
+            if(($a -join [Environment]::NewLine) -cne ($comparable -join [Environment]::NewLine) -or -not ($b -cmatch '^AQUIFERO_BUCKET_CONTROL_OK .* falling=[1-9][0-9]* after_removal=[1-9][0-9]* .* source_removed=1$')){
+              throw "Balde de controle divergiu $interval"
+            }
+            $active++
           }
-          Write-Output 'AQUIFERO_WAKE_CAUSE_GATE_OK cases=6 interval=5 exact_histories=6'
+          if($failures.Count -ne 0){throw "Regiões com mudança profunda natural: $($failures -join ',')"}
+          Write-Output "AQUIFERO_WAKE_CAUSE_MATRIX_OK natural=$natural active=$active exact_histories=$($natural+$active) deep_natural_births=0"
       - name: Solver sem instrumentação continua compilando
         run: cargo check --locked --lib

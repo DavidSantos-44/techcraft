@@ -14,6 +14,15 @@ fn execute(seed:u64,x:i32,z:i32,interval:usize,reverse:bool,tag:&str) {
     let mut initial: HashMap<_,_>=positions.iter().copied().map(|p|(p,generate_chunk(seed,p))).collect();
     let mut w=World::new(seed);
     w.insert_chunks_batch(positions[..9].iter().map(|p|initial[p].clone()).collect());
+    let bucket=if tag=="cachoeira"&&std::env::var_os("AQUIFERO_BUCKET_CONTROL").is_some(){
+        let down=IVec3::new(0,-1,0);
+        let sides=[IVec3::new(0,0,1),IVec3::new(0,0,-1),IVec3::new(1,0,0),IVec3::new(-1,0,0)];
+        Some((146..=215).rev().find_map(|y|{
+            (x-6..=x+6).flat_map(move |x|(z-6..=z+6).map(move |z|IVec3::new(x,y,z)))
+                .find(|&p|w.get_block(p)==AIR&&matches!(w.get_block(p+down),block::STONE|block::DEEPSLATE|block::DIRT|block::SNOW_BLOCK)
+                    &&sides.iter().any(|&d|w.get_block(p+d)==AIR&&w.get_block(p+d+down)==AIR&&w.get_block(p+d+down+down)==AIR))
+        }).expect("abertura para queda de teste ao lado da cascata"))
+    }else{None};
     let mut fluids=FluidSystem::new();
     #[cfg(feature="qa-spring-probe")]
     let tracing=std::env::var_os("AQUIFERO_TRACE").is_some();
@@ -47,6 +56,13 @@ fn execute(seed:u64,x:i32,z:i32,interval:usize,reverse:bool,tag:&str) {
                 next+=1;
                 w.insert_chunk(initial[&p].clone());
                 fluids.notify_chunk_border(&w,p);
+            }
+        }
+        if let Some(at)=bucket{
+            match t{
+                10=>{assert_eq!(w.get_block(at),AIR);w.set_block_quiet(at,block::WATER);fluids.notify(at);}
+                180=>{assert_eq!(w.get_block(at),block::WATER);w.set_block_quiet(at,AIR);fluids.notify(at);}
+                _=>{}
             }
         }
         peak=peak.max(fluids.pending());
@@ -86,7 +102,7 @@ fn execute(seed:u64,x:i32,z:i32,interval:usize,reverse:bool,tag:&str) {
                 outputs.push((t,p.x,p.y,p.z,id.0));
             }
         }
-        if next==positions.len()&&fluids.pending()==0 {
+        if next==positions.len()&&fluids.pending()==0 && (bucket.is_none()||t>180) {
             t_drain=Some(t);
             break;
         }
@@ -176,6 +192,13 @@ fn execute(seed:u64,x:i32,z:i32,interval:usize,reverse:bool,tag:&str) {
         if tag=="neve" {
             assert_eq!((outputs.len(),final_hash),(0,0xd2ccd3b04e7af617));
         }
+    }
+    if let Some(at)=bucket{
+        let falling=outputs.iter().filter(|(t,_,y,_,id)|*t<180&&*y<at.y&&block::is_water(block::BlockId(*id))).count();
+        let drain_events=outputs.iter().filter(|(t,_,_,_,_)|*t>=180).count();
+        assert!(falling>0&&drain_events>0,"controle não escoou ou não reagiu à retirada");
+        println!("AQUIFERO_BUCKET_CONTROL_OK at={},{},{} falling={falling} after_removal={drain_events} deep_births={} source_removed={}",
+            at.x,at.y,at.z,sites.len(),(w.get_block(at)!=block::WATER)as u8);
     }
     if let Some((tick,x,y,z,id))=first_deep_flow {
         println!("AQUIFERO_FIRST_FLOW case={tag} interval={interval} reverse={reverse} tick={tick} at={x},{y},{z} id={id}");
