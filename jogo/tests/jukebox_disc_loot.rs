@@ -10,9 +10,12 @@ use std::{path::{Path,PathBuf},time::{SystemTime,UNIX_EPOCH},collections::HashMa
 struct Scratch(PathBuf);
 impl Scratch{
     fn new()->Self{
-        let p=std::env::temp_dir().join(format!("tc-disc-loot-{}-{}",std::process::id(),
+        static NEXT:std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(0);
+        let serial=NEXT.fetch_add(1,std::sync::atomic::Ordering::Relaxed);
+        let p=std::env::temp_dir().join(format!("tc-disc-loot-{}-{}-{serial}",std::process::id(),
             SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
-        std::fs::create_dir_all(&p).unwrap();Self(p)
+        // Recusar colisão, nunca compartilhar diretório entre testes.
+        std::fs::create_dir(&p).unwrap();Self(p)
     }
     fn write(&self,path:&str,data:&str){
         let p=self.0.join(Path::new(path));std::fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -141,9 +144,13 @@ fn loot_tag_incompleta_ou_item_sem_equivalente_nega_tabela(){
         (ACTOR_TAG,r#"{"values":["minecraft:music_disc_cat","minecraft:unknown_disc_qa"]}"#),
         (ACTOR_TAG,r##"{"values":["minecraft:music_disc_cat","#minecraft:qa_discs"]}"##),
     ];
-    for (entity,item) in bad{
+    for (case,(entity,item)) in bad.into_iter().enumerate(){
         let data=fixture(ATTACKER,entity,item,EXPANDED);
-        assert!(data.mob_loot(MobKind::Creeper).is_none());
+        let et=data.tags.get("entity_type","qa_attackers").unwrap();
+        let it=data.tags.get("item","qa_discs").unwrap();
+        assert!(data.mob_loot(MobKind::Creeper).is_none(),
+            "case={case} entity_incomplete={} entity_unmapped={} item_incomplete={} item_unmapped={} entity_ids={:?} item_ids={:?}",
+            et.incomplete,et.unmapped,it.incomplete,it.unmapped,et.raw_ids,it.raw_ids);
         let mut mob=Mob::new(MobKind::Creeper,Vec3::new(0.,160.,0.),7);
         let (drops,xp)=mob.death_loot_with_cause(Some(&data),&reg,false,skeleton());
         assert_eq!(xp,0);assert!(drops.iter().all(|s|disc_name(s.item).is_none()));
@@ -153,4 +160,28 @@ fn loot_tag_incompleta_ou_item_sem_equivalente_nega_tabela(){
     let (drops,xp)=mob.death_loot_with_cause(None,&reg,false,skeleton());
     assert_eq!(xp,0);assert!(drops.iter().all(|s|disc_name(s.item).is_none()));
     println!("JUKEBOX_LOOT_FAIL_CLOSED_OK invalid=4 no_installation=1 fallback_disc=0");
+}
+
+#[test]
+#[ignore = "requer JAR Java 1.21.1 já instalado, TECHCRAFT_TEST_JUKEBOX_JAR"]
+fn loot_disco_auditoria_data_pack_local_1211(){
+    let path=PathBuf::from(std::env::var_os("TECHCRAFT_TEST_JUKEBOX_JAR").expect("informe caminho de JAR local já existente"));
+    assert!(path.is_file(),"arquivo local ausente; este teste nunca baixa recursos");
+    let data=load_from_path(&path).expect("dados locais inválidos");
+    let tag=data.tags.get("item","creeper_drop_music_discs").expect("tag 1.21.1 ausente");
+    assert!(!tag.incomplete&&tag.unmapped==0&&!tag.items.is_empty(),"tag de discos não resolvida por inteiro");
+    let table=data.mob_loot(MobKind::Creeper).unwrap_or_else(||panic!("loot de creeper não convertido; motivos {:?}",data.loot.fallback_reasons));
+    let registry=ItemRegistry::new();
+    for seed in 0..256{
+        let mut context=LootContext::new(seed);context.damage=skeleton();
+        let stacks=data.roll_loot(table,&context,&registry);
+        let discs:Vec<_>=stacks.iter().filter(|s|disc_name(s.item).is_some()).collect();
+        assert_eq!(discs.len(),1,"seed {seed}");assert_eq!(discs[0].count,1);assert!(tag.items.contains(&discs[0].item));
+        for damage in [LootDamageCause::default(),source(Some(LootActor::Player),Some(LootActor::Arrow))]{
+            context.damage=damage;
+            let stacks=data.roll_loot(table,&context,&registry);
+            assert!(stacks.iter().all(|s|disc_name(s.item).is_none()),"seed {seed}");
+        }
+    }
+    println!("JUKEBOX_LOOT_LOCAL_REAL_OK tag_members={} skeleton=256 controls=512",tag.items.len());
 }
