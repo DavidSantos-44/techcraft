@@ -15,6 +15,12 @@ fn execute(seed:u64,x:i32,z:i32,interval:usize,reverse:bool,tag:&str) {
     let mut w=World::new(seed);
     w.insert_chunks_batch(positions[..9].iter().map(|p|initial[p].clone()).collect());
     let mut fluids=FluidSystem::new();
+    #[cfg(feature="qa-spring-probe")]
+    let tracing=std::env::var_os("AQUIFERO_TRACE").is_some();
+    #[cfg(feature="qa-spring-probe")]
+    if tracing{assert!(fluids.enable_wake_trace());}
+    #[cfg(feature="qa-spring-probe")]
+    let mut traced=std::collections::BTreeMap::<(i32,i32,i32),jogo_voxel::fluid::FluidChangeTrace>::new();
     let mut outputs=Vec::new();
     let mut next=9;
     let mut arrival_tick=None;
@@ -47,6 +53,17 @@ fn execute(seed:u64,x:i32,z:i32,interval:usize,reverse:bool,tag:&str) {
         let st=std::time::Instant::now();
         let mut changed=fluids.tick(&mut w,0.05);
         tick_cpu_micros.push(st.elapsed().as_nanos());
+        #[cfg(feature="qa-spring-probe")]
+        if tracing{
+            for &event in fluids.wake_trace_changes(){
+                let p=event.at;
+                if (10..=48).contains(&p.y)&&block::is_water(event.next)
+                    && initial.get(&ChunkPos::from_world(p.x,p.z)).is_some_and(|base|
+                        base.get(p.x.rem_euclid(16),p.y,p.z.rem_euclid(16))==AIR){
+                    traced.entry((p.x,p.y,p.z)).or_insert(event);
+                }
+            }
+        }
         tail_bins[(t/500).min(11)] += changed.len();
         if !changed.is_empty(){t_last=t;changes+=changed.len();}
         changed.sort_by_key(|p|(p.x,p.y,p.z)); changed.dedup();
@@ -72,6 +89,30 @@ fn execute(seed:u64,x:i32,z:i32,interval:usize,reverse:bool,tag:&str) {
         if next==positions.len()&&fluids.pending()==0 {
             t_drain=Some(t);
             break;
+        }
+    }
+    #[cfg(feature="qa-spring-probe")]
+    if tracing{
+        let initial_id=|p:IVec3|initial.get(&ChunkPos::from_world(p.x,p.z))
+            .map(|c|c.get(p.x.rem_euclid(16),p.y,p.z.rem_euclid(16)).0).unwrap_or(u16::MAX);
+        let mut roots=std::collections::BTreeMap::<(i32,i32,i32),(usize,usize,u64)>::new();
+        for event in traced.values(){
+            let root=event.root_wakeup;let k=(root.x,root.y,root.z);
+            let entry=roots.entry(k).or_insert((0,0,event.tick));
+            entry.0+=1;entry.1+=usize::from(block::is_water(w.get_block(event.at)));entry.2=entry.2.min(event.tick);
+        }
+        let mut rank:Vec<_>=roots.into_iter().collect();
+        rank.sort_by_key(|(p,(total,_,tick))|(std::cmp::Reverse(*total),*tick,*p));
+        println!("AQUIFERO_WAKE_TRACE case={tag} interval={interval} reverse={reverse} unique_dry_births={} retained={} roots={}",traced.len(),
+            traced.values().filter(|event|block::is_water(w.get_block(event.at))).count(),rank.len());
+        for ((x,y,z),(total,retained,tick)) in rank.iter().take(10){
+            let root=IVec3::new(*x,*y,*z);
+            println!("AQUIFERO_WAKE_ROOT at={x},{y},{z} initial_id={} births={total} retained={retained} tick={tick}",initial_id(root));
+        }
+        if let Some(e)=traced.values().min_by_key(|e|e.tick){
+            println!("AQUIFERO_WAKE_FIRST tick={} at={},{},{} donor={},{},{} donor_initial={} root={},{},{} root_initial={}",
+                e.tick,e.at.x,e.at.y,e.at.z,e.donor.x,e.donor.y,e.donor.z,initial_id(e.donor),
+                e.root_wakeup.x,e.root_wakeup.y,e.root_wakeup.z,initial_id(e.root_wakeup));
         }
     }
     for (q,base) in initial.drain() {
@@ -155,7 +196,9 @@ fn main() {
         if let Some(selected)=selected.as_deref() {
             if tag!=selected {continue;}
         } else if std::env::var_os("AQUIFERO_HORIZON").is_some() && tag!="cachoeira" {continue;}
+        let only_interval=std::env::var("AQUIFERO_INTERVAL").ok().map(|s|s.parse::<usize>().expect("intervalo"));
         for (i,r) in [(0,false),(1,false),(2,true),(5,false),(10,true)] {
+        if only_interval.is_some_and(|value|value!=i){continue;}
         execute(seed,x,z,i,r,tag);
     }}
 }

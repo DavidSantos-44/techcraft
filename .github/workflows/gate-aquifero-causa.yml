@@ -1,0 +1,49 @@
+name: "TechCraft: causas da fila do aquífero sem alterar solver"
+on:
+  push:
+    branches: [dot/qa-aquifero-causa]
+permissions:
+  contents: read
+env:
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  TECHCRAFT_UPDATE_URL: 'off'
+jobs:
+  trace:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Mesma fila e voxels com diagnóstico desligado e ligado
+        run: |
+          $out=cargo test --locked --features qa-spring-probe --lib wake_trace_preserves_due_order_blocks_and_first_cause -- --nocapture 2>&1 | ForEach-Object { "$_" }
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or -not ($out -cmatch '^AQUIFERO_WAKE_TRACE_TEST_OK root=1 order=1 trace_events=[0-9]+ due=1 final=1$')){throw 'Rastreamento'}
+      - name: Seis regiões do jogo, mesmo registro e mesma cadência
+        run: |
+          cargo build --locked --release --features qa-spring-probe --example dot_aquifero_stream_gate
+          if($LASTEXITCODE -ne 0){throw 'Compilação'}
+          $exe='target/release/examples/dot_aquifero_stream_gate.exe'
+          $env:AQUIFERO_INTERVAL='5'
+          $env:AQUIFERO_VERIFY=$null
+          $env:JAVA_WATER_VERIFY=$null
+          foreach($case in @('agua','caverna','vazamento','costa','cachoeira','neve')){
+            $env:AQUIFERO_CASE=$case
+            $env:AQUIFERO_TRACE=$null
+            $a=@(& $exe)
+            if($LASTEXITCODE -ne 0){throw "Controle $case"}
+            $env:AQUIFERO_TRACE='1'
+            $b=@(& $exe)
+            if($LASTEXITCODE -ne 0){throw "Rastro $case"}
+            $b | Write-Output
+            $comparable=@($b | Where-Object {$_ -cnotmatch '^AQUIFERO_WAKE_'})
+            if(($a -join [Environment]::NewLine) -cne ($comparable -join [Environment]::NewLine) -or -not ($b -cmatch '^AQUIFERO_WAKE_TRACE case=')){throw "Estado divergente $case"}
+          }
+          Write-Output 'AQUIFERO_WAKE_CAUSE_GATE_OK cases=6 interval=5 exact_histories=6'
+      - name: Solver sem instrumentação continua compilando
+        run: cargo check --locked --lib

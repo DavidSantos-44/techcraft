@@ -64,6 +64,23 @@ struct LightJob {
     phase2_draft: (Vec<u8>, Vec<u8>),
 }
 
+// Somente diagnóstico opt-in: acompanha a causa do primeiro aviso
+// aceito pela fila. Não afirma origem hidrológica (um vizinho pode
+// alimentar o voxel depois que a fila o acordou).
+#[cfg(feature="qa-spring-probe")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FluidChangeTrace {
+    pub tick:u64, pub at:IVec3, pub previous:BlockId,pub next:BlockId,
+    pub donor:IVec3,pub root_wakeup:IVec3,
+}
+#[cfg(feature="qa-spring-probe")]
+#[derive(Default)]
+struct WakeTrace {
+    seeds:HashMap<IVec3,IVec3>,
+    current:Option<(IVec3,IVec3)>,
+    changes:Vec<FluidChangeTrace>,
+}
+
 #[derive(Default)]
 pub struct FluidSystem {
     queue: VecDeque<(IVec3, u64)>,
@@ -88,6 +105,8 @@ pub struct FluidSystem {
     /// pode atualizar fluido também recupera até 784 voxels de um
     /// interior e adiciona no máximo 64 candidatos à fila normal.
     reopened_interior: VecDeque<ChunkPos>,
+    #[cfg(feature="qa-spring-probe")]
+    wake_trace:Option<Box<WakeTrace>>,
 }
 
 impl FluidSystem {
@@ -97,6 +116,18 @@ impl FluidSystem {
 
     pub fn pending(&self) -> usize {
         self.queue.len()
+    }
+
+    #[cfg(feature="qa-spring-probe")]
+    #[doc(hidden)]
+    pub fn enable_wake_trace(&mut self)->bool{
+        if !self.queue.is_empty()||self.wake_trace.is_some(){return false;}
+        self.wake_trace=Some(Box::default());true
+    }
+    #[cfg(feature="qa-spring-probe")]
+    #[doc(hidden)]
+    pub fn wake_trace_changes(&self)->&[FluidChangeTrace]{
+        self.wake_trace.as_ref().map_or(&[],|t|t.changes.as_slice())
     }
 
     /// Só para provas de fluidos num mapa fechado: uma fila de
@@ -597,6 +628,11 @@ impl FluidSystem {
 
     fn enqueue(&mut self, pos: IVec3, delay: u64) {
         if self.queued.insert(pos) {
+            #[cfg(feature="qa-spring-probe")]
+            if let Some(trace)=&mut self.wake_trace{
+                let root=trace.current.map_or(pos,|(_,root)|root);
+                trace.seeds.insert(pos,root);
+            }
             self.queue.push_back((pos, self.tick_count + delay));
         }
     }
@@ -604,6 +640,8 @@ impl FluidSystem {
     /// Avança o relógio de fluidos. Devolve as posições que mudaram
     /// (para remesh/redstone/apoio na casca).
     pub fn tick(&mut self, world: &mut World, dt: f32) -> Vec<IVec3> {
+        #[cfg(feature="qa-spring-probe")]
+        if let Some(trace)=&mut self.wake_trace{trace.changes.clear();}
         self.accumulator += dt.min(0.25);
         if self.accumulator >= 0.05 {
             self.scan_reopened_interior(world);
@@ -626,7 +664,14 @@ impl FluidSystem {
                     self.remember_cold_edge_edit(world, pos);
                 }
                 budget -= 1;
+                #[cfg(feature="qa-spring-probe")]
+                if let Some(trace)=&mut self.wake_trace{
+                    let root=trace.seeds.remove(&pos).unwrap_or(pos);
+                    trace.current=Some((pos,root));
+                }
                 self.update_cell(world, pos, &mut changed);
+                #[cfg(feature="qa-spring-probe")]
+                if let Some(trace)=&mut self.wake_trace{trace.current=None;}
             }
             // Devolvidos mantêm a ordem na frente da fila.
             for item in deferred.into_iter().rev() {
@@ -661,6 +706,12 @@ impl FluidSystem {
             != (new_def.opaque, new_def.emission, new_def.light_attenuation)
         {
             self.queue_light(world, pos);
+        }
+        #[cfg(feature="qa-spring-probe")]
+        if let Some(trace)=&mut self.wake_trace{
+            if let Some((donor,root_wakeup))=trace.current{
+                trace.changes.push(FluidChangeTrace{tick:self.tick_count,at:pos,previous:old,next:id,donor,root_wakeup});
+            }
         }
         world.set_block_quiet(pos, id);
         changed.push(pos);
@@ -1699,5 +1750,44 @@ mod high_id_border_bench {
         old_times.sort_by(f64::total_cmp);new_times.sort_by(f64::total_cmp);
         println!("SECTION_FLUID_BORDER_AB_OK worlds=4 cases=40 exact_queue=1 scans_old={total_old} scans_new={total_new} p50_old_ms={:.4} p50_new_ms={:.4}",
             old_times[old_times.len()/2],new_times[new_times.len()/2]);
+    }
+}
+
+#[cfg(all(test,feature="qa-spring-probe"))]
+mod wake_trace_tests {
+    use super::*;
+    use crate::block::STONE;
+    #[test]
+    fn wake_trace_preserves_due_order_blocks_and_first_cause(){
+        fn scene()->(World,FluidSystem){
+            let mut w=World::new(919);
+            for z in 3..=13{for x in 3..=13{w.set_block_quiet(IVec3::new(x,30,z),STONE);}}
+            w.set_block_quiet(IVec3::new(8,33,8),WATER);
+            (w,FluidSystem::new())
+        }
+        let (mut a,mut fa)=scene();let (mut b,mut fb)=scene();
+        assert!(fb.enable_wake_trace());assert!(!fb.enable_wake_trace());
+        let source=IVec3::new(8,33,8);fa.notify(source);fb.notify(source);
+        assert!(!fa.enable_wake_trace());
+        let mut traced=0usize;let mut first=None;let mut changes=0usize;
+        for _ in 0..120{
+            let x=fa.tick(&mut a,0.05);let y=fb.tick(&mut b,0.05);
+            assert_eq!(x,y);assert_eq!(fa.pending(),fb.pending());
+            changes+=x.len();
+            let trace=fb.wake_trace_changes();
+            assert_eq!(trace.len(),y.len());
+            for (t,p) in trace.iter().zip(y){
+                assert_eq!(t.at,p);assert_eq!(t.root_wakeup,source);
+                if first.is_none(){first=Some((t.at,t.donor,t.tick));}
+                traced+=1;
+            }
+        }
+        assert_eq!(first.unwrap().0,source+IVec3::new(0,-1,0));
+        assert_eq!(first.unwrap().1,source);
+        assert_eq!(traced,changes);assert!(traced>20);
+        for y in 24..38{for z in 0..16{for x in 0..16{
+            let p=IVec3::new(x,y,z);assert_eq!(a.get_block(p),b.get_block(p));
+        }}}
+        println!("AQUIFERO_WAKE_TRACE_TEST_OK root=1 order=1 trace_events={traced} due=1 final=1");
     }
 }
