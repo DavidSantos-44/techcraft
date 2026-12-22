@@ -4683,7 +4683,7 @@ impl App {
                 eye + dir * 0.6,
                 dir * 18.0 + Vec3::new(0.0, 2.0, 0.0),
                 held.item,
-            ));
+            ).with_origin(crate::endgame::ProjectileOrigin::Player));
             if self.survival.mode == GameMode::Survival {
                 let slot = self.survival.inventory.selected;
                 self.survival.inventory.consume_from(slot, 1);
@@ -5023,7 +5023,7 @@ impl App {
                     eye + dir * 0.6,
                     vel,
                     0.0,
-                ));
+                ).with_origin(crate::endgame::ProjectileOrigin::Player));
                 if self.survival.mode == GameMode::Survival {
                     let slot = self.survival.inventory.selected;
                     self.survival.inventory.consume_from(slot, 1);
@@ -5036,7 +5036,7 @@ impl App {
         // teleporte contido: 2 de vida no survival).
         if initial_click && self.held_stack().map(|st| st.item) == Some(ITEM_ENDER_PEARL) {
             let mut pearl=Projectile::new(ProjectileKind::Pearl,eye+dir*0.6,
-                dir*18.0+Vec3::new(0.,2.,0.),0.);
+                dir*18.0+Vec3::new(0.,2.,0.),0.).with_origin(crate::endgame::ProjectileOrigin::Player);
             pearl.creative_owner=self.survival.mode.is_creative();
             self.endgame.projectiles.push(pearl);
             if self.survival.mode == GameMode::Survival {
@@ -5046,7 +5046,7 @@ impl App {
             return;
         }
         if initial_click && self.held_stack().is_some_and(|held| held.item == crate::item::ITEM_EGG) {
-            let mut egg=Projectile::new(ProjectileKind::Egg,eye+dir*0.35,dir*18.0,0.0);
+            let mut egg=Projectile::new(ProjectileKind::Egg,eye+dir*0.35,dir*18.0,0.0).with_origin(crate::endgame::ProjectileOrigin::Player);
             egg.creative_owner=self.survival.mode.is_creative();
             self.egg_nonce=self.egg_nonce.wrapping_add(1);
             egg.egg_roll=crate::eggs::hatch_roll(self.base_seed,self.egg_nonce);

@@ -39,7 +39,9 @@ fn fire(inv: &mut Inventory, mode: GameMode, charge: f32) -> Option<Projectile> 
         return None;
     }
     d.advance(charge, inv, mode);
-    d.release(inv, mode, EYE, AIM)
+    let shot=d.release(inv, mode, EYE, AIM);
+    if let Some(p)=shot{assert_eq!(p.origin,jogo_voxel::endgame::ProjectileOrigin::Player);}
+    shot
 }
 
 fn flat() -> World {

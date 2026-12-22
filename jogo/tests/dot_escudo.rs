@@ -263,6 +263,7 @@ fn bloqueio_de_flecha_ricocheteia_sem_dano_duplo_ou_drop() {
     assert!(shot.vel.dot(NORTH)>0.);
     assert!((shot.vel.length()-incoming.length()*0.1).abs()<1e-4);
     assert_eq!(shot.kind,ProjectileKind::PlayerArrow);
+    assert_eq!(shot.origin,jogo_voxel::endgame::ProjectileOrigin::Player);
     assert!(!shot.deflect_skeleton_arrow(),"mesmo projétil não ricocheteia duas vezes");
     // Mesmo com a vítima na posição inicial e ainda targetable,
     // segue o caminho outbound de flecha do jogador.

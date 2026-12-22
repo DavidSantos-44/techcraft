@@ -265,7 +265,7 @@ pub fn update_wither(
                 boss.pos + Vec3::new(0.0, 0.6, 0.0),
                 vel,
                 8.0,
-            ));
+            ).with_origin(crate::endgame::ProjectileOrigin::Wither));
         }
     }
     outcome

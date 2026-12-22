@@ -543,3 +543,78 @@ mod general_machine_painting_tests{
         println!("GENERAL_MACHINE_PAINTING_HIT_OK arrow=1 snowball=1 drops=2 support=1 creative_owner=0");
     }
 }
+
+#[cfg(test)]
+mod projectile_persistence_app_tests{
+    use super::*;
+    use crate::{endgame::ProjectileOrigin,item::{ITEM_ARROW,ITEM_EGG},save::save_version_of};
+    #[test]
+    fn flight_v78_real_dispenser_arrow_and_egg_resume_without_duplicate(){
+        let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(92);
+        app.screen=ShellScreen::Playing;app.survival.mode=GameMode::Survival;app.grabbed=true;
+        app.settings.difficulty=crate::shell::Difficulty::Peaceful;
+        app.player=Player::new(Vec3::new(12.5,150.,2.5));app.eco=None;
+        for x in 2..=14{for z in 2..=14{app.world.set_block_quiet(IVec3::new(x,149,z),STONE);for y in 150..=153{app.world.set_block_quiet(IVec3::new(x,y,z),crate::block::AIR);}}}
+        for y in 150..=152{for z in 3..=10{app.world.set_block_quiet(IVec3::new(8,y,z),STONE);}}
+        let install=|a:&mut App,p:IVec3,item|{
+            a.world.set_block_quiet(p,dispenser::block(dispenser::State{kind:Kind::Dispenser,facing:2,triggered:false}));
+            let lever=p+IVec3::new(0,0,-1);a.world.set_block_quiet(lever,LEVER_OFF);
+            a.world.dispensers.inventories.get_mut(&p).unwrap().slots[0]=Some(ItemStack::new(&a.items,item,1));
+            assert_eq!(a.redstone.toggle_lever(&mut a.world,lever),Some(true));a.tick_scoped_redstone(0.);
+            for _ in 0..3{a.tick_scoped_redstone(0.05);assert!(a.endgame.projectiles.is_empty());}
+            lever
+        };
+        let settle=|a:&mut App|{
+            for _ in 0..24{if a.endgame.projectiles.is_empty(){break;}a.tick_projectiles(0.05,false);}
+            assert!(a.endgame.projectiles.is_empty());
+        };
+        let arrows=|a:&App|a.drops.iter().filter(|d|d.stack.item==ITEM_ARROW).map(|d|u32::from(d.stack.count)).sum::<u32>();
+        let p=IVec3::new(4,150,4);let _lever=install(&mut app,p,ITEM_ARROW);
+        app.tick_scoped_redstone(0.05);assert_eq!(app.endgame.projectiles.len(),1);
+        assert!(app.world.dispensers.inventories[&p].slots[0].is_none());
+        app.tick_projectiles(0.05,false);assert_eq!(app.endgame.projectiles.len(),1);
+        let shot=app.endgame.projectiles[0];assert_eq!(shot.origin,ProjectileOrigin::Dispenser{pos:p});assert!(shot.age>0.);
+        let dir=std::env::temp_dir().join(format!("tc-v78-flight-{}",std::process::id()));
+        struct Guard(std::path::PathBuf);impl Drop for Guard{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+        std::fs::create_dir(&dir).unwrap();let _guard=Guard(dir.clone());let path=dir.join("mundo.dvxl");
+        let entry=WorldEntry{name:"QA".into(),slug:"qa-flight-v78".into(),dir:dir.clone(),save_path:path.clone(),
+            seed:None,mode:None,size_bytes:0,modified_unix:None};
+        app.current_world=Some(entry.clone());assert!(app.save_game(),"{}",app.error_message);
+        let bytes=std::fs::read(&path).unwrap();assert_eq!(save_version_of(&bytes),Some(78));
+        let (inner,_)=crate::projectile_archive::split_game(&bytes).unwrap();assert_eq!(save_version_of(&inner),Some(70));
+        settle(&mut app);assert_eq!(arrows(&app),1);
+        let expected_drop=app.drops.iter().find(|d|d.stack.item==ITEM_ARROW).unwrap().pos;
+        let mut reopened=App::build(AudioEngine::silent_for_test);reopened.load_save_in_preview_scope(&path,None).unwrap();reopened.eco=None;
+        assert_eq!(reopened.endgame.projectiles.as_slice(),&[shot]);assert_eq!(arrows(&reopened),0);
+        settle(&mut reopened);assert_eq!(arrows(&reopened),1);
+        assert_eq!(reopened.drops.iter().find(|d|d.stack.item==ITEM_ARROW).unwrap().pos,expected_drop);
+        reopened.current_world=Some(entry.clone());assert!(reopened.save_game(),"{}",reopened.error_message);
+        assert_eq!(save_version_of(&std::fs::read(&path).unwrap()),Some(70));
+        reopened.load_save_in_preview_scope(&path,None).unwrap();reopened.eco=None;
+        for _ in 0..8{reopened.tick_scoped_redstone(0.05);reopened.tick_projectiles(0.05,false);}
+        assert_eq!(arrows(&reopened),1);assert!(reopened.world.dispensers.inventories[&p].slots[0].is_none());
+        // Keep the real egg launch random result; choose a fixture nonce
+        // that produces exactly one chick, without changing its flight.
+        let egg_at=IVec3::new(4,150,8);let _egg_lever=install(&mut reopened,egg_at,ITEM_EGG);
+        let mut prospective=reopened.world.dispensers.clone();prospective.advance(0.05);
+        let random=prospective.random(reopened.world.seed,egg_at);
+        let nonce=(1..=1024).find(|&n|crate::eggs::hatch_count(crate::eggs::hatch_roll(reopened.base_seed^random,n))==1).unwrap();
+        reopened.egg_nonce=nonce-1;reopened.tick_scoped_redstone(0.05);
+        assert_eq!(reopened.endgame.projectiles.len(),1);let egg=reopened.endgame.projectiles[0];
+        assert_eq!(crate::eggs::hatch_count(egg.egg_roll),1);assert_eq!(egg.origin,ProjectileOrigin::Dispenser{pos:egg_at});
+        reopened.tick_projectiles(0.05,false);let mid=reopened.endgame.projectiles[0];
+        reopened.current_world=Some(entry.clone());assert!(reopened.save_game(),"{}",reopened.error_message);
+        assert_eq!(save_version_of(&std::fs::read(&path).unwrap()),Some(78));
+        reopened.load_save_in_preview_scope(&path,None).unwrap();reopened.eco=None;
+        assert_eq!(reopened.endgame.projectiles.as_slice(),&[mid]);settle(&mut reopened);
+        let chicks=|a:&App|a.mobs.iter().filter(|m|m.kind==MobKind::Chicken).count();
+        assert_eq!(chicks(&reopened),1);assert!(reopened.drops.iter().all(|d|d.stack.item!=ITEM_EGG));
+        reopened.current_world=Some(entry);assert!(reopened.save_game(),"{}",reopened.error_message);
+        assert_eq!(save_version_of(&std::fs::read(&path).unwrap()),Some(70));
+        reopened.load_save_in_preview_scope(&path,None).unwrap();reopened.eco=None;
+        for _ in 0..8{reopened.tick_scoped_redstone(0.05);reopened.tick_projectiles(0.05,false);}
+        assert_eq!(chicks(&reopened),1);assert_eq!(arrows(&reopened),1);
+        assert!(reopened.world.dispensers.inventories[&egg_at].slots[0].is_none());
+        println!("PROJECTILE_FLIGHT_APP_OK arrow=1 egg=1 exact_drop=1 origin=2 reopens=4 duplicate=0 legacy=2");
+    }
+}

@@ -1796,7 +1796,7 @@ pub fn update_mobs_weather_with_plate_probe(
                             && crate::raycast::raycast_solid(world, from, sight, sight.length()).is_none()
                         {
                             mob.shoot_cooldown = 1.5;
-                            outcome.projectiles.push(Projectile::skeleton_arrow(from, target));
+                            outcome.projectiles.push(Projectile::skeleton_arrow(from, target).with_origin(crate::endgame::ProjectileOrigin::Mob{kind:mob.kind,id:mob.id}));
                         }
                     }
                 } else if mob.kind == MobKind::Ghast {
@@ -1819,7 +1819,7 @@ pub fn update_mobs_weather_with_plate_probe(
                             from,
                             (target - from).normalized() * 11.0,
                             6.0,
-                        ));
+                        ).with_origin(crate::endgame::ProjectileOrigin::Mob{kind:mob.kind,id:mob.id}));
                     }
                 } else if mob.kind == MobKind::Blaze {
                     // Blaze mantém distância de tiro e strafes devagar.
@@ -1840,7 +1840,7 @@ pub fn update_mobs_weather_with_plate_probe(
                             from,
                             (target - from).normalized() * 14.0,
                             5.0,
-                        ));
+                        ).with_origin(crate::endgame::ProjectileOrigin::Mob{kind:mob.kind,id:mob.id}));
                     }
                 } else if mob.kind == MobKind::Enderman {
                     wish = toward_player;

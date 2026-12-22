@@ -825,9 +825,22 @@ pub enum ProjectileKind {
     DispenserSnowball,
 }
 
-#[derive(Clone, Copy, Debug)]
+/// Origem congelada no disparo; não depende de o atacante continuar
+/// carregado no mundo. O código de persistência não usa discriminantes Rust.
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum ProjectileOrigin {
+    Unknown,
+    Player,
+    Mob { kind: crate::mobs::MobKind, id: u64 },
+    Dispenser { pos: IVec3 },
+    Dragon,
+    Wither,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Projectile {
     pub kind: ProjectileKind,
+    pub origin: ProjectileOrigin,
     pub pos: Vec3,
     pub vel: Vec3,
     pub damage: f32,
@@ -849,8 +862,10 @@ impl Projectile {
             ProjectileKind::Pearl | ProjectileKind::SplashPotion | ProjectileKind::Egg | ProjectileKind::DispenserEgg | ProjectileKind::DispenserSnowball => 5.0,
             _ => 6.0,
         };
-        Self { kind, pos, vel, damage, age: 0.0, lifetime, item: None, egg_roll: 0, recoverable: false, creative_owner:false }
+        Self { kind, origin:ProjectileOrigin::Unknown, pos, vel, damage, age: 0.0, lifetime, item: None, egg_roll: 0, recoverable: false, creative_owner:false }
     }
+
+    pub fn with_origin(mut self,origin:ProjectileOrigin)->Self{self.origin=origin;self}
 
     /// Poção arremessável com o item que define o efeito.
     pub fn splash(pos: Vec3, vel: Vec3, item: crate::item::ItemId) -> Self {
@@ -876,6 +891,7 @@ impl Projectile {
             return false;
         }
         self.kind = ProjectileKind::PlayerArrow;
+        self.origin=ProjectileOrigin::Player;
         self.vel = self.vel * -0.10;
         self.damage = 1.0;
         self.recoverable = false;
@@ -1306,7 +1322,7 @@ pub fn update_dragon(
                 boss.pos + Vec3::new(0.0, -0.5, 0.0),
                 vel,
                 0.0, // dano vem da nuvem, não do contato
-            ));
+            ).with_origin(ProjectileOrigin::Dragon));
         }
     }
     outcome
