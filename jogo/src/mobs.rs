@@ -494,6 +494,7 @@ pub struct Mob {
     pub eco_id: Option<u64>,
     sheared: bool,
     wolf_tamed:bool,wolf_sitting:bool,
+    wolf_route:Option<Box<crate::wolf::FollowRoute>>,
     wool_color: crate::dye_palette::DyeColor,
     rng: u64,
 }
@@ -529,7 +530,7 @@ impl Mob {
             effects: EffectSet::new(),
             eco_id: None,
             sheared: false,
-            wolf_tamed:false,wolf_sitting:false,
+            wolf_tamed:false,wolf_sitting:false,wolf_route:None,
             wool_color: crate::dye_palette::DyeColor::White,
             rng: seed | 1,
         }
@@ -1438,16 +1439,18 @@ pub fn update_mobs_weather_with_plate_probe(
 
         if mob.wolf_tamed() {
             if mob.wolf_sitting(){
+                mob.wolf_route=None;
                 mob.state=MobState::Idle;
                 if mob.hurt_timer<=0.{mob.vel.x=0.;mob.vel.z=0.;}
             }else{
                 // Reuse the existing movement/collision path rather than
                 // teleporting across walls. Distances are a QA candidate.
-                let (dir,horizontal)=toward(mob.pos,player_pos);
+                let (_,horizontal)=toward(mob.pos,player_pos);
                 mob.state=MobState::FollowOwner;
                 if horizontal>FOOD_FOLLOW_STOP_DISTANCE{
-                    wish=dir;mob.yaw=(-dir.x).atan2(-dir.z);
-                }else{mob.vel.x=0.;mob.vel.z=0.;}
+                    let target=mob.wolf_route.get_or_insert_with(Default::default).waypoint(world,mob.pos,player_pos,def.half_width,def.height,dt);
+                    wish=toward(mob.pos,target).0;mob.yaw=(-wish.x).atan2(-wish.z);
+                }else{mob.wolf_route=None;mob.vel.x=0.;mob.vel.z=0.;}
             }
         } else if let Some(target) = courtship {
             mob.state = MobState::Courtship;

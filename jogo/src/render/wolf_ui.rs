@@ -91,6 +91,43 @@ mod tests{
         println!("WOLF_APP_OK angry_rejected=1 failed=1 tamed=1 health=40 sit=1 follow=1 owner_damage_no_aggro=1 reopened=1");
     }
     #[test]
+    fn wolf_app_routes_around_wall_without_teleport(){
+        let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(111);
+        for x in 1..=14{for z in 1..=14{app.world.set_block_quiet(IVec3::new(x,149,z),crate::block::GRASS);}}
+        for y in 150..=153{for z in 5..=10{
+            app.world.set_block_quiet(IVec3::new(8,y,z),crate::block::STONE);
+        }}
+        let p=Vec3::new(5.5,150.,8.5);
+        app.mobs=vec![Mob::new(MobKind::Wolf,p,9)];
+        assert_eq!(app.mobs[0].wolf_attempt_tame(),WolfUse::Failed);
+        assert_eq!(app.mobs[0].wolf_attempt_tame(),WolfUse::Tamed);
+        assert_eq!(app.mobs[0].wolf_toggle_sit(),WolfUse::OrderedSit(false));
+        app.screen=ShellScreen::Playing;app.grabbed=true;app.eco=None;app.ui_open=false;
+        app.survival.mode=GameMode::Survival;
+        app.player=Player::new(Vec3::new(11.5,150.,8.5));
+        let mut prev=p;let mut detour=false;let mut arrived=false;
+        for _ in 0..240{
+            app.update(0.05);
+            let mob=app.mobs.iter().find(|m|m.id==9).unwrap();
+            let pos=mob.pos;
+            assert!((pos-prev).length()<0.35,"jump/teleport {:?} {:?}",prev,pos);
+            assert!(!crate::physics::aabb_collides(&app.world,mob.aabb()),"collision at {pos:?}");
+            assert!(pos.y<151.5,"must walk around rather than climb the four-block wall");
+            detour|=pos.z>10.5||pos.z<4.5;
+            prev=pos;
+            if pos.x>9.4&&(pos-app.player.pos).length()<2.1{arrived=true;break;}
+        }
+        assert!(detour&&arrived,"no route: pos={prev:?}");
+        let wolf=app.mobs.iter_mut().find(|m|m.id==9).unwrap();
+        assert_eq!(wolf.wolf_toggle_sit(),WolfUse::OrderedSit(true));
+        let seated=wolf.pos;
+        app.player=Player::new(Vec3::new(3.5,150.,8.5));
+        for _ in 0..40{app.update(0.05);}
+        let wolf=app.mobs.iter().find(|m|m.id==9).unwrap();
+        assert!((wolf.pos-seated).length()<0.05);
+        println!("WOLF_ROUTE_APP_OK wall=4 detour=1 teleport=0 collision=0 seated=1");
+    }
+    #[test]
     fn wolf_rolls_and_creative_preserve_bones(){
         let mut wins=0;
         for seed in 1..=3000{
