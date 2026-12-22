@@ -1148,7 +1148,7 @@ impl ItemRegistry {
                 places: None,
                 tool: None,
                 armor: None,
-                food: None,
+                food: (id == ITEM_SPIDER_EYE).then_some(FoodDef { hunger: 2, saturation: 3.2 }),
                 color,
                 tile,
             });

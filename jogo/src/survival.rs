@@ -206,7 +206,9 @@ impl SurvivalState {
                     self.health = (self.health + pulses as f32).min(MAX_HEALTH);
                 }
                 EffectKind::Poison => {
-                    self.health = (self.health - pulses as f32).max(1.0);
+                    if self.health > 1.0 {
+                        self.health = (self.health - pulses as f32).max(1.0);
+                    }
                 }
                 EffectKind::Wither => {
                     // Murcha mata, diferente do veneno (clássico).
@@ -502,6 +504,16 @@ impl SurvivalState {
         // para uma etapa futura, sem coração extra por enquanto).
         if stack.item == crate::item::ITEM_GOLDEN_APPLE {
             self.effects.apply(EffectKind::Regeneration, 1, 5.0);
+        }
+        if stack.item == crate::item::ITEM_SPIDER_EYE {
+            // Java 1.21.1: 100 ticks de veneno I, chance 100%.
+            // Com duração inicial divisível por 25, o primeiro pulso
+            // vence no próximo tick de efeito (e não após 25 ticks).
+            // Não encurta veneno mais forte ou de maior duração.
+            let poison = EffectKind::Poison;
+            if self.effects.get(poison).is_none_or(|e| e.amplifier == 0 && e.remaining < 5.0) {
+                self.effects.restore(poison, 0, 5.0, 1.2);
+            }
         }
         true
     }
