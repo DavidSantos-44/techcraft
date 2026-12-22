@@ -11737,8 +11737,12 @@ impl App {
         } else {
             None
         };
-        let pose = mob_pose_phase(
-            self.start.elapsed().as_secs_f32(),
+        #[cfg(all(test,feature="qa-entity-face-array"))]
+        let animation_time=entity_face_array_test::clock().unwrap_or_else(||self.start.elapsed().as_secs_f32());
+        #[cfg(not(all(test,feature="qa-entity-face-array")))]
+        let animation_time=self.start.elapsed().as_secs_f32();
+        let pose=mob_pose_phase(
+            animation_time,
             mob.walk_phase,
             speed,
             mob.id,
@@ -18565,6 +18569,8 @@ mod fishing_use_tests;
 mod entity_scratch_test;
 #[cfg(all(test, feature = "qa-entity-cull"))]
 mod entity_view_test;
+#[cfg(all(test,feature="qa-entity-face-array"))]
+mod entity_face_array_test;
 
 #[cfg(test)]
 mod rain_cpu_compare;
