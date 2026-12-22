@@ -222,3 +222,31 @@ fn aviso_de_descoberta_aparece_no_canto_e_expira() {
     push_recipe_notice(&mut vertices,16./9.,f32::NAN,None);
     assert!(vertices.is_empty());
 }
+
+#[test]
+fn livro_aceita_vara_nova_sem_consumir_usada_nomeada_ou_encantada(){
+    use jogo_voxel::crafting::book::{BookSession,replace_max};
+    let reg=ItemRegistry::new();let recipes=crafting::recipes();
+    let i=recipes.iter().position(|r|r.output==ITEM_CARROT_ON_A_STICK).unwrap();let recipe=&recipes[i];
+    let mut inv=Inventory::new();let fresh=ItemStack::new(&reg,ITEM_FISHING_ROD,1);
+    assert!(fresh.durability.is_some());
+    let mut used=fresh;used.durability=Some(fresh.durability.unwrap()-1);
+    inv.slots[0]=Some(used);inv.slots[1]=Some(ItemStack::new(&reg,ITEM_CARROT,2));
+    let mut named=fresh;named.name=ItemName::new("Vara reservada");inv.slots[4]=Some(named);
+    let mut enchanted=fresh;enchanted.enchants.set(jogo_voxel::enchant::Enchantment::Unbreaking,1);inv.slots[5]=Some(enchanted);
+    let mut grid=CraftingGrid::new(2,2);let untouched=inv.slots;
+    assert_eq!(place_once(recipe,&mut grid,&mut inv,&reg),Err(PlaceError::MissingMaterials));
+    assert_eq!(inv.slots,untouched);
+    let mut session=BookSession::default();session.refresh(&recipes,&inv,&grid,&reg,None);assert!(!session.craftable.contains(&i));
+    inv.slots[2]=Some(fresh);inv.slots[3]=Some(fresh);
+    session.refresh(&recipes,&inv,&grid,&reg,None);assert!(session.craftable.contains(&i));
+    assert_eq!(replace_max(recipe,&mut grid,&mut inv,&reg),Ok(1));
+    assert!(grid.cells.contains(&Some(fresh)));assert_eq!(inv.slots[0],Some(used));assert_eq!(inv.count_item(ITEM_FISHING_ROD),4);
+    assert_eq!(grid.craft_once(&recipes,&reg).unwrap().item,ITEM_CARROT_ON_A_STICK);
+    assert_eq!(inv.slots[0],Some(used));
+    assert_eq!(place_once(recipe,&mut grid,&mut inv,&reg),Ok(()));
+    assert_eq!(grid.craft_once(&recipes,&reg).unwrap().item,ITEM_CARROT_ON_A_STICK);
+    assert_eq!(inv.slots[0],Some(used));
+    assert_eq!(inv.slots[4],Some(named));assert_eq!(inv.slots[5],Some(enchanted));
+    println!("RECIPE_BOOK_DURABLE_INPUT_OK fresh=2 used_preserved=1 named=1 enchanted=1 max=1 craft=2");
+}

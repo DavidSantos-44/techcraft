@@ -10,14 +10,39 @@ pub enum PlaceError { NotInGrid, GridOccupied, MissingMaterials, InventoryFull }
 /// pode usar o mesmo plano para indicar se a receita está disponível.
 /// Não sobrescreve a grade, nem consome pilhas especiais por engano.
 pub fn placement(
-    recipe: &Recipe, width: usize, height: usize, inventory: &Inventory,
+    recipe: &Recipe, width: usize, height: usize, inventory: &Inventory, registry:&ItemRegistry,
 ) -> Result<Vec<Option<ItemId>>, PlaceError> {
-    placement_amount(recipe,width,height,inventory,1,None)
+    placement_amount(recipe,width,height,inventory,1,registry)
 }
 
+// O livro pode consumir uma ferramenta nova, não uma usada, nomeada,
+// encantada ou com conteúdo próprio. Comparar com a pilha de fábrica
+// preserva todos os componentes e não altera as regras do comércio.
+// Referência: RecipeMatcher.addUnenchantedInput, Java 1.21.1.
+fn eligible(s:ItemStack,registry:&ItemRegistry)->bool{
+    registry.get(s.item).is_some()&&s.count>0&&s.count<=registry.max_stack(s.item)
+        &&ItemStack{count:1,..s}==ItemStack::new(registry,s.item,1)
+}
+fn count_eligible(inv:&Inventory,id:ItemId,registry:&ItemRegistry)->u32{
+    inv.slots.iter().flatten().filter(|s|s.item==id&&eligible(**s,registry)).map(|s|u32::from(s.count)).sum()
+}
+fn remove_eligible(inv:&mut Inventory,id:ItemId,count:u32,registry:&ItemRegistry)->bool{
+    if count_eligible(inv,id,registry)<count{return false;}
+    let mut left=count;
+    for slot in &mut inv.slots{
+        if left==0{break;}
+        if let Some(s)=slot.as_mut(){
+            if s.item==id&&eligible(*s,registry){
+                let n=left.min(u32::from(s.count));left-=n;s.count-=n as u8;
+                if s.count==0{*slot=None;}
+            }
+        }
+    }
+    left==0
+}
 fn placement_amount(
     recipe: &Recipe, width: usize, height: usize, inventory: &Inventory,
-    amount: u8, registry: Option<&ItemRegistry>,
+    amount: u8, registry: &ItemRegistry,
 ) -> Result<Vec<Option<ItemId>>, PlaceError> {
     if !matches!((width,height), (2,2)|(3,3)) { return Err(PlaceError::NotInGrid); }
     let mut required = vec![None; width*height];
@@ -41,8 +66,8 @@ fn placement_amount(
     // Cada célula recebe uma única variante. A quantidade cabe naquela
     // pilha, inclusive para ingredientes com limite menor que 64.
     let mut amounts: Vec<_> = items.iter().map(|id| {
-        if registry.is_some_and(|r| r.max_stack(*id)<amount) { 0 }
-        else { inventory.count_plain_item(*id)/u32::from(amount) }
+        if registry.max_stack(*id)<amount { 0 }
+        else { count_eligible(inventory,*id,registry)/u32::from(amount) }
     }).collect();
     let mut matches = required.iter().enumerate().filter_map(|(cell,&wanted)| {
         let wanted = wanted?;
@@ -78,11 +103,11 @@ pub fn place_once(
 ) -> Result<(), PlaceError> {
     if grid.cells.len()!=grid.width.saturating_mul(grid.height) { return Err(PlaceError::NotInGrid); }
     if grid.cells.iter().any(Option::is_some) { return Err(PlaceError::GridOccupied); }
-    let plan = placement(recipe,grid.width,grid.height,inventory)?;
+    let plan = placement(recipe,grid.width,grid.height,inventory,registry)?;
     // Stage inventory: either all ingredients are placed, or neither side changes.
     let mut staged = inventory.clone();
     for id in plan.iter().copied().flatten() {
-        if !staged.remove_plain_item(id,1) { return Err(PlaceError::MissingMaterials); }
+        if !remove_eligible(&mut staged,id,1,registry) { return Err(PlaceError::MissingMaterials); }
     }
     for (slot,id) in grid.cells.iter_mut().zip(plan) {
         *slot = id.map(|id| ItemStack::new(registry,id,1));
@@ -184,7 +209,7 @@ impl BookSession {
                 if !crate::hud::normalize_search(display).contains(&query)
                     && !crate::hud::normalize_search(recipe.name).contains(&query) { continue; }
             }
-            let ready=can_clear && placement(recipe,grid.width,grid.height,&combined).is_ok();
+            let ready=can_clear && placement(recipe,grid.width,grid.height,&combined,registry).is_ok();
             if ready { self.craftable.insert(i); }
             if ready || !self.only_craftable {
                 // Recolorações compartilham uma entrada de livro por
@@ -220,18 +245,18 @@ pub fn replace_max(
     }
     // Valida formato e viabilidade sem modificar estado. Acima do
     // máximo de uma quantidade viável também é inviável.
-    let mut best=placement_amount(recipe,grid.width,grid.height,&staged,1,Some(registry))?;
+    let mut best=placement_amount(recipe,grid.width,grid.height,&staged,1,registry)?;
     let (mut low,mut high)=(1,65);
     while high-low>1 {
         let mid=(high+low)/2;
-        match placement_amount(recipe,grid.width,grid.height,&staged,mid,Some(registry)) {
+        match placement_amount(recipe,grid.width,grid.height,&staged,mid,registry) {
             Ok(plan)=>{ best=plan; low=mid; }
             Err(PlaceError::MissingMaterials)=>high=mid,
             Err(error)=>return Err(error),
         }
     }
     for id in best.iter().copied().flatten() {
-        if !staged.remove_plain_item(id,u32::from(low)) { return Err(PlaceError::MissingMaterials); }
+        if !remove_eligible(&mut staged,id,u32::from(low),registry) { return Err(PlaceError::MissingMaterials); }
     }
     for (cell,id) in grid.cells.iter_mut().zip(best) {
         *cell=id.map(|id|ItemStack::new(registry,id,low));

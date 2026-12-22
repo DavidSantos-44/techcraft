@@ -127,7 +127,8 @@ jobs:
           # O libtest pode escrever seu prefixo de teste na mesma linha do marcador.
           $out = @($out | ForEach-Object { $_ -creplace '^test [^ ]+ \.\.\. ', '' })
           if ($status -ne 0) { throw 'A bateria de Sobrevivência falhou.' }
-          if (-not ($out -cmatch '^RABBIT_FOOT_CAUSE_REGRESSION_OK player=[0-9]+ environmental=0 samples=200$')){throw 'Causa do pé de coelho não comprovada'}
+          if (-not ($out -cmatch 'RABBIT_FOOT_CAUSE_REGRESSION_OK player=[0-9]+ environmental=0 samples=200$')){throw 'Causa do pé de coelho não comprovada'}
+          if (-not ($out -cmatch 'RECIPE_BOOK_DURABLE_INPUT_OK fresh=2 used_preserved=1 named=1 enchanted=1 max=1 craft=2')){throw 'Vara nova e especiais não comprovados'}
           foreach ($marker in @(
               'CAMPFIRE_LOCAL_SPRITES_OK slots=4 vertices=144 new_layers=0',
               'FISH_SOURCE_TREASURE_OK seeds=256 variants=4 open_treasures=13 invalid_treasures=0',
