@@ -31,6 +31,8 @@ jobs:
           $out=@(cargo +stable test --locked --features $features --lib -- --nocapture --test-threads=1)
           $status=$LASTEXITCODE
           $out | Write-Output
+          # libtest serial output prefixes the first println of a test.
+          $out=@($out | ForEach-Object { $_ -creplace '^test [^\r\n]*? \.\.\. ', '' })
           if ($status -ne 0 -or $out -cnotcontains 'JUKEBOX_CAUSAL_APP_OK owner_excluded=1 absent_owner=1 v78=1 reopens=2 disc=1 gunpowder=1 xp=0 exact_impact=1 duplicate=0 fixture_only=1' -or $out -cnotcontains 'JUKEBOX_CAUSAL_APP_CONTROLS_OK player=1 unknown=1 dispenser=1 missing_data=1 discs=0 xp_player_only=1' -or $out -cnotcontains 'PROJECTILE_FLIGHT_APP_OK arrow=1 egg=1 exact_drop=1 origin=2 reopens=4 duplicate=0 legacy=2') {throw 'Causal App or v78 regression'}
   core:
     runs-on: windows-latest
