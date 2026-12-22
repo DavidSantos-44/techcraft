@@ -245,6 +245,9 @@ const CHORUS_FLOWER_FOOTER: &[u8; 4] = b"CHR1";
 const DRAGON_TROPHY_FOOTER: &[u8; 4] = b"HED1";
 const ENDER_STORAGE_FOOTER: &[u8; 4] = b"END1";
 fn supported_save_version(version: u32) -> bool {
+    #[cfg(feature="experimental-jukebox")]
+    if version==crate::jukebox_archive::VERSION{return true;}
+
     (1..=SAVE_VERSION_DISCOVERY).contains(&version)
         || matches!(version, SAVE_VERSION_ENDER_STORAGE | SAVE_VERSION_DRAGON_TROPHY | SAVE_VERSION_CHORUS_FLOWER | SAVE_VERSION_ELYTRA_REPAIR | SAVE_VERSION_PHANTOM_REST)
         || matches!(version, SAVE_VERSION_AQUIFER_PERIMETER | SAVE_VERSION_FOOD_EXHAUSTION | SAVE_VERSION_ABSORPTION | SAVE_VERSION_GENERAL_ITEM_FRAME | SAVE_VERSION_EFFECT_PHASE | SAVE_VERSION_SQUID | SAVE_VERSION_GLOW_FRAME | SAVE_VERSION_SIGNS)
@@ -756,6 +759,52 @@ impl VanillaSavedSlots<'_> {
 }
 
 
+
+#[cfg(feature="experimental-jukebox")]
+fn jukebox_item(id:ItemId)->bool{id==crate::jukebox::JUKEBOX_ITEM||crate::jukebox::disc_name(id).is_some()}
+#[cfg(feature="experimental-jukebox")]
+fn jukebox_slot(s:Option<ItemStack>)->bool{s.is_some_and(|s|s.count>0&&jukebox_item(s.item))}
+#[cfg(feature="experimental-jukebox")]
+fn jukebox_player_content(player:Option<&PlayerSave>)->bool{
+    player.is_some_and(|p|{
+        let s=&p.survival;
+        jukebox_slot(s.offhand())||s.inventory.slots.iter().chain(&s.armor).copied().any(jukebox_slot)
+            ||s.ender_storage().is_some_and(|c|c.slots.iter().copied().any(jukebox_slot))
+    })
+}
+#[cfg(feature="experimental-jukebox")]
+fn jukebox_tech_content(tech:&TechState)->bool{
+    tech.machines.values().any(|n|[n.input,n.fuel,n.output].into_iter().any(jukebox_slot))
+        ||tech.conduits.values().any(|n|jukebox_slot(n.item_buffer)||n.faces.iter().any(|f|f.filter.is_some_and(jukebox_item)))
+        ||tech.kinetic.nodes.values().any(|n|[n.input,n.output,n.hopper_buffer].into_iter().any(jukebox_slot)
+            ||n.hopper_slots_qa().into_iter().any(jukebox_slot)
+            ||n.progress_item.is_some_and(jukebox_item)
+            ||n.belt_items.iter().any(|b|jukebox_slot(Some(b.stack))))
+        ||tech.digital.drives.values().any(|d|d.cells.iter().any(|c|c.contents.keys().copied().any(jukebox_item)))
+        ||tech.digital.interfaces.values().any(|i|i.filter.is_some_and(jukebox_item)||jukebox_slot(i.buffer))
+        ||tech.digital.cpus.values().any(|cpu|{
+            let entries=|v:&[(ItemId,u32)]|v.iter().any(|(id,_)|jukebox_item(*id));
+            cpu.patterns.iter().any(|p|jukebox_item(p.output)||entries(&p.inputs))
+                ||cpu.job.as_ref().is_some_and(|j|jukebox_item(j.output)||entries(&j.inputs)||entries(&j.reserved)||entries(&j.missing)
+                    ||j.output_buffer.is_some_and(|(id,_)|jukebox_item(id))
+                    ||j.steps.iter().any(|s|jukebox_item(s.output)||entries(&s.inputs)||entries(&s.reserved)||s.output_buffer.is_some_and(|(id,_)|jukebox_item(id))))
+        })
+}
+#[cfg(feature="experimental-jukebox")]
+fn jukebox_world_content(world:&World,slots:VanillaSavedSlots<'_>,tech:Option<&TechState>)->bool{
+    if !world.jukeboxes.is_empty()||world.chunks().filter(|c|c.edited).any(|c|c.blocks().contains(&crate::jukebox::JUKEBOX_BLOCK))
+        ||world.item_frames().iter().any(|f|jukebox_slot(f.content))||tech.is_some_and(jukebox_tech_content){return true;}
+    (crate::jukebox::JUKEBOX_ITEM.0..=crate::jukebox::DISC_LAST).any(|id|slots.has_item(world,ItemId(id)))
+}
+#[cfg(feature="experimental-jukebox")]
+fn jukebox_loaded_content(g:&SaveGame)->bool{
+    if jukebox_player_content(g.player.as_ref()){return true;}
+    let slots=VanillaSavedSlots{furnaces:&g.furnaces,chests:&g.chests,enchanting:&g.enchanting,anvils:&g.anvils,brewing:Some(&g.brewing)};
+    jukebox_world_content(&g.world,slots,Some(&g.tech))||g.others.iter().any(|d|{
+        let slots=VanillaSavedSlots{furnaces:&d.furnaces,chests:&d.chests,enchanting:&d.enchanting,anvils:&d.anvils,brewing:Some(&d.brewing)};
+        jukebox_world_content(&d.world,slots,Some(&d.tech))
+    })
+}
 /// Como a de cima, com o snapshot do ecossistema: com estado, grava
 /// v17 (seção depois do clima); sem estado, grava v16 idêntico ao da
 /// v9. É o que mantém a chave desligada sem efeito no formato.
@@ -779,7 +828,25 @@ pub fn game_to_bytes_with_discoveries(
 ) -> Result<Vec<u8>,SaveError> {
     let encoded=if progress.known.is_empty() && progress.criteria.is_empty() { None }
         else { Some(progress.encode().ok_or(SaveError::CorruptChunk)?) };
-    Ok(game_to_bytes_body(base_seed,world,Some(player),extras,others,weather,ecossistema,encoded.as_deref()))
+    let base=game_to_bytes_body(base_seed,world,Some(player),extras,others,weather,ecossistema,encoded.as_deref());
+    #[cfg(feature="experimental-jukebox")]
+    {
+        use crate::jukebox::Jukeboxes;
+        let mut boxes=Jukeboxes::default();
+        let mut content=jukebox_player_content(Some(player));
+        for (w,e) in std::iter::once((world,extras)).chain(others.iter().copied()){
+            content |= jukebox_world_content(w,VanillaSavedSlots::from(e),e.tech);
+            for (&a,&r) in &w.jukeboxes.occupied{
+                if a.dimension!=w.dimension||boxes.occupied.insert(a,r).is_some(){return Err(SaveError::CorruptChunk);}
+            }
+        }
+        return crate::jukebox_archive::wrap_game(base,&boxes,content,|a|{
+            std::iter::once(world).chain(others.iter().map(|(w,_)|*w)).any(|w|
+                w.dimension==a.dimension&&w.is_resident(a.pos)&&w.get_block(a.pos)==crate::jukebox::JUKEBOX_BLOCK)
+        }).map_err(|_|SaveError::CorruptChunk);
+    }
+    #[cfg(not(feature="experimental-jukebox"))]
+    Ok(base)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2479,7 +2546,34 @@ pub fn world_from_bytes(data: &[u8]) -> Result<World, SaveError> {
     Ok(game_from_bytes(data)?.world)
 }
 
-pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
+pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
+    #[cfg(feature="experimental-jukebox")]
+    {
+        if save_version_of(data)==Some(crate::jukebox_archive::VERSION){
+            let split=crate::jukebox_archive::split_game(data).map_err(|_|SaveError::CorruptChunk)?;
+            let mut loaded=game_from_bytes_inner(split.base.as_ref())?;
+            let records=crate::jukebox_archive::decode(split.base.as_ref(),split.archive,|a|{
+                std::iter::once(&loaded.world).chain(loaded.others.iter().map(|d|&d.world)).any(|w|
+                    w.dimension==a.dimension&&w.is_resident(a.pos)&&w.get_block(a.pos)==crate::jukebox::JUKEBOX_BLOCK)
+            }).map_err(|_|SaveError::CorruptChunk)?;
+            for (a,record) in records.occupied{
+                let w=if a.dimension==loaded.world.dimension{&mut loaded.world}else{
+                    &mut loaded.others.iter_mut().find(|d|d.dimension==a.dimension).ok_or(SaveError::CorruptChunk)?.world
+                };
+                if w.jukeboxes.occupied.insert(a,record).is_some(){return Err(SaveError::CorruptChunk);}
+            }
+            if !jukebox_loaded_content(&loaded){return Err(SaveError::CorruptChunk);}
+            loaded.versao=crate::jukebox_archive::VERSION;
+            return Ok(loaded);
+        }
+        let loaded=game_from_bytes_inner(data)?;
+        if jukebox_loaded_content(&loaded){return Err(SaveError::CorruptChunk);}
+        return Ok(loaded);
+    }
+    #[cfg(not(feature="experimental-jukebox"))]
+    game_from_bytes_inner(data)
+}
+fn game_from_bytes_inner(data: &[u8]) -> Result<SaveGame, SaveError> {
     if data.len() < 4 + 4 {
         return Err(SaveError::Truncated);
     }

@@ -98,6 +98,10 @@ pub struct World {
     falling_archive: Vec<crate::falling_blocks::FallRecord>,
     item_frames: Vec<crate::item_frame::ItemFrame>,
     sign_texts:HashMap<IVec3,crate::sign::SignText>,
+    #[cfg(feature="experimental-jukebox")]
+    pub(crate) jukeboxes:crate::jukebox::Jukeboxes,
+    #[cfg(feature="experimental-jukebox")]
+    pub(crate) jukebox_catalog:crate::jukebox::SongCatalog,
     ship_treasures: Vec<crate::ship_treasure::ShipTreasure>,
     // Revisões dos relights externos à fila de fluido. Uma ausência
     // tem None; reinserir nunca reutiliza a revisão do chunk anterior.
@@ -135,6 +139,10 @@ impl World {
             falling_archive: Vec::new(),
             item_frames: Vec::new(),
             sign_texts:HashMap::new(),
+            #[cfg(feature="experimental-jukebox")]
+            jukeboxes:Default::default(),
+            #[cfg(feature="experimental-jukebox")]
+            jukebox_catalog:Default::default(),
             ship_treasures: Vec::new(),
             external_light_revisions: HashMap::new(),
             next_light_revision: 0,
@@ -1131,5 +1139,59 @@ impl World {
             }
         }
         -1
+    }
+}
+
+
+#[cfg(feature="experimental-jukebox")]
+impl World {
+    pub fn set_jukebox_catalog(&mut self,catalog:&crate::jukebox::SongCatalog){
+        self.jukebox_catalog=catalog.clone();
+    }
+    pub fn jukebox_anchor(&self,pos:IVec3)->crate::jukebox::Anchor{
+        crate::jukebox::Anchor{dimension:self.dimension,pos}
+    }
+    pub fn jukebox_record(&self,pos:IVec3)->Option<crate::jukebox::Record>{
+        self.jukeboxes.record(self.jukebox_anchor(pos))
+    }
+    pub fn jukebox_redstone(&self,pos:IVec3)->u8{
+        if self.get_block(pos)!=crate::jukebox::JUKEBOX_BLOCK{return 0;}
+        self.jukeboxes.redstone(self.jukebox_anchor(pos),&self.jukebox_catalog)
+    }
+    pub fn jukebox_comparator(&self,pos:IVec3)->u8{
+        if self.get_block(pos)!=crate::jukebox::JUKEBOX_BLOCK{return 0;}
+        self.jukeboxes.comparator(self.jukebox_anchor(pos),&self.jukebox_catalog)
+    }
+    pub fn jukebox_insert(&mut self,pos:IVec3,slot:&mut Option<crate::item::ItemStack>,mode:crate::survival::GameMode)->Option<crate::jukebox::Playback>{
+        if !self.is_resident(pos)||self.get_block(pos)!=crate::jukebox::JUKEBOX_BLOCK{return None;}
+        let anchor=self.jukebox_anchor(pos);
+        self.jukeboxes.insert_player(anchor,slot,&self.jukebox_catalog,mode)
+    }
+    pub fn jukebox_automation_insert(&mut self,pos:IVec3,slot:&mut Option<crate::item::ItemStack>)->Option<crate::jukebox::Playback>{
+        if !self.is_resident(pos)||self.get_block(pos)!=crate::jukebox::JUKEBOX_BLOCK{return None;}
+        let a=self.jukebox_anchor(pos);
+        self.jukeboxes.insert_automation(a,slot,&self.jukebox_catalog)
+    }
+    pub fn jukebox_automation_extract(&mut self,pos:IVec3,slots:&mut [Option<crate::item::ItemStack>])->bool{
+        if !self.is_resident(pos)||self.get_block(pos)!=crate::jukebox::JUKEBOX_BLOCK{return false;}
+        let a=self.jukebox_anchor(pos);
+        self.jukeboxes.extract_automation(a,slots,&self.jukebox_catalog)
+    }
+    /// Ejeção/remoção de bloco. Chamador é responsável por um drop,
+    /// atualização de redstone e notificar transportador de áudio.
+    pub fn jukebox_eject(&mut self,pos:IVec3)->Option<crate::jukebox::Ejected>{
+        let a=self.jukebox_anchor(pos);self.jukeboxes.eject(a)
+    }
+    pub fn tick_jukeboxes(&mut self,active:impl Fn(ChunkPos)->bool)->Vec<crate::jukebox::Playback>{
+        let chunks=&self.chunks;
+        self.jukeboxes.tick(self.dimension,&self.jukebox_catalog,|p|{
+            let cp=ChunkPos::from_world(p.x,p.z);
+            active(cp)&&chunks.get(&cp).is_some_and(|c|c.get(p.x.rem_euclid(CHUNK_SIZE),p.y,p.z.rem_euclid(CHUNK_SIZE))==crate::jukebox::JUKEBOX_BLOCK)
+        })
+    }
+    pub(crate) fn jukebox_orphans(&self)->Vec<IVec3>{
+        let mut rows:Vec<_>=self.jukeboxes.occupied.keys().filter_map(|a|{
+            (self.is_resident(a.pos)&&self.get_block(a.pos)!=crate::jukebox::JUKEBOX_BLOCK).then_some(a.pos)
+        }).collect();rows.sort_unstable_by_key(|p|(p.x,p.y,p.z));rows
     }
 }

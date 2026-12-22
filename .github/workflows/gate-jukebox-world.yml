@@ -1,0 +1,44 @@
+name: "TechCraft: jukebox World, circuito e persistência v67 real"
+on:
+  push:
+    branches: ['dot/jukebox-world']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  world:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Registro e transação World/circuito
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features experimental-jukebox --lib jukebox -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'JUKEBOX_WORLD_OK source=1 dest=1 comparator=6 final=0 redstone=15') {throw 'Prova World ausente'}
+      - name: SaveGame duas dimensões, relógio e itens
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features experimental-jukebox --test jukebox_world_save -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'JUKEBOX_SAVEGAME_OK dimensions=2 elapsed=17 stopped=80 inventory_only=67 reopens=2 legacy=1 missing_footer_rejected=1') {throw 'Persistência real incompleta'}
+      - name: Leitor e escritor ordinários sem feature
+        working-directory: jogo
+        run: cargo +stable check --locked --lib

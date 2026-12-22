@@ -269,3 +269,36 @@ fn registro_opt_in_receita_real_e_ids_reservados(){
     grid[8]=None;assert!(find_recipe(&recipes,&grid,3,3).is_none());
     println!("JUKEBOX_REGISTRY_OK block=649 item=743 discs=19 reserved_blocks=18 reserved_items=16 mixed_planks=1");
 }
+
+#[cfg(all(test,feature="experimental-jukebox"))]
+#[test]
+fn world_jukebox_automacao_comparador_e_sinal_real(){
+    use crate::{world::World,block::{STONE,comparator_block,comparator_state},redstone::{Redstone,power_at},item::ItemRegistry};
+    use std::collections::HashMap;
+    let mut w=World::new(0);let mut redstone=Redstone::new();let items=ItemRegistry::new();
+    let at=IVec3::new(8,180,8);let comp=at+IVec3::new(1,0,0);let down=IVec3::new(0,-1,0);
+    for y in 0..=1 {for z in -1..=1 {for x in -1..=3{
+        w.set_block_quiet(at+IVec3::new(x,y,z),crate::block::AIR);
+    }}}
+    w.set_block_quiet(at+down,STONE);w.set_block_quiet(comp+down,STONE);
+    w.set_block_quiet(at,JUKEBOX_BLOCK);w.set_block_quiet(comp,comparator_block(2,false,0));
+    w.set_jukebox_catalog(&SongCatalog::from_local(&[("cat".into(),br#"{"sound_event":"qa:a","description":"fixture","length_in_seconds":1,"comparator_output":6}"#.to_vec())]));
+    let disc=ItemStack::new(&items,disc_id("cat").unwrap(),1);
+    let mut source=Some(disc);let mut target=[None;5];
+    assert!(w.jukebox_automation_insert(at+down,&mut source).is_none());assert_eq!(source,Some(disc));
+    assert!(w.jukebox_automation_insert(at,&mut source).is_some());assert!(source.is_none());
+    assert!(!w.jukebox_automation_extract(at,&mut target));
+    redstone.notify(at);redstone.notify(comp);
+    let mut step=|w:&mut World,n|{for _ in 0..n{redstone.tick_for_containers(w,0.05,&HashMap::new(),&HashMap::new(),&items);} };
+    step(&mut w,5);
+    assert_eq!(comparator_state(w.get_block(comp)).unwrap().output,6);
+    assert_eq!(power_at(&w,at+IVec3::new(-1,0,0)),15);
+    for _ in 0..20 {w.tick_jukeboxes(|_|true);}
+    assert_eq!(w.jukebox_redstone(at),0);
+    assert!(w.jukebox_automation_extract(at,&mut target));assert_eq!(target[0],Some(disc));
+    assert!(!w.jukebox_automation_extract(at,&mut target));
+    // A operação de extração notifica vizinhos pelo consumidor real.
+    drop(step);redstone.notify(at);for _ in 0..5{redstone.tick_for_containers(&mut w,0.05,&HashMap::new(),&HashMap::new(),&items);}
+    assert_eq!(comparator_state(w.get_block(comp)).unwrap().output,0);
+    println!("JUKEBOX_WORLD_OK source=1 dest=1 comparator=6 final=0 redstone=15");
+}
