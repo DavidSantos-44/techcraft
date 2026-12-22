@@ -181,3 +181,71 @@ fn rabbit_dandelion_app_attract_breed_grow_reopen() {
     std::fs::remove_dir_all(dir).unwrap();
     println!("RABBIT_DANDELION_APP_OK attraction=3 generic_rejected=1 adults=2 baby=1 survival_growth=1 creative_growth=1 reopened=1");
 }
+
+#[test]
+fn farm_new_foods_app_pig_chicken() {
+    use crate::{breeding::{self,AnimalAge},item::{ITEM_CARROT,ITEM_POTATO,ITEM_BEETROOT,
+        ITEM_SEEDS,ITEM_MELON_SEEDS,ITEM_PUMPKIN_SEEDS,ITEM_BEETROOT_SEEDS,ITEM_WHEAT},
+        mobs::MobState};
+    let mut pairs=0;
+    for (kind,first,second,old,wrong) in [
+        (MobKind::Pig,ITEM_POTATO,ITEM_BEETROOT,vec![ITEM_CARROT],ITEM_BEETROOT_SEEDS),
+        (MobKind::Chicken,ITEM_PUMPKIN_SEEDS,ITEM_BEETROOT_SEEDS,vec![ITEM_SEEDS,ITEM_MELON_SEEDS],ITEM_BEETROOT),
+    ]{
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.world=World::new(96);
+        for x in 3..=13 {for z in 3..=13 {
+            app.world.set_block_quiet(IVec3::new(x,149,z),crate::block::GRASS);
+        }}
+        app.screen=ShellScreen::Playing;app.grabbed=true;app.eco=None;app.ui_open=false;
+        app.survival.mode=GameMode::Survival;
+        app.player=Player::new(Vec3::new(8.5,150.,11.0));
+        let a=Vec3::new(7.8,150.,8.5);let b=Vec3::new(9.2,150.,8.5);
+        app.mobs=vec![Mob::new(kind,a,217),Mob::new(kind,b,219)];
+        let accepted=std::iter::once(first).chain(std::iter::once(second)).chain(old);
+        for food in accepted.chain([wrong,ITEM_WHEAT]){
+            let expects=food!=wrong&&food!=ITEM_WHEAT;
+            assert_eq!(breeding::accepts_food(kind,food),expects);
+            let mut animals=app.mobs.clone();
+            for _ in 0..10{
+                crate::mobs::update_mobs_weather_with_plate_probe(&mut animals,&app.world,app.player.pos,true,1.,0.05,false,Some(food),|_|{});
+            }
+            assert_eq!(animals[0].state==MobState::FollowFood,expects);
+            if expects {assert!((animals[0].pos-app.player.pos).length()<(a-app.player.pos).length());}
+        }
+        app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,first,3));
+        app.survival.inventory.slots[1]=Some(ItemStack::new(&app.items,second,3));
+        app.survival.inventory.slots[2]=Some(ItemStack::new(&app.items,wrong,3));
+        let aim=|app:&mut App,id:u64|{
+            let mob=app.mobs.iter().find(|m|m.id==id).unwrap();
+            let target=mob.pos+Vec3::new(0.,mob.def().height*0.5,0.)-app.player.eye();
+            app.player.yaw=(-target.x).atan2(-target.z);
+            app.player.pitch=target.y.atan2(target.x.hypot(target.z));
+            assert_eq!(nearest_mob_hit(&app.mobs,app.player.eye(),app.player.look_dir(),4.).map(|(i,_)|app.mobs[i].id),Some(id));
+        };
+        app.survival.inventory.selected=0;
+        aim(&mut app,217);app.use_right(true);app.use_right(true);
+        assert_eq!(app.held_stack().unwrap().count,2);
+        app.survival.inventory.selected=1;
+        aim(&mut app,219);app.use_right(true);app.use_right(true);
+        assert_eq!(app.held_stack().unwrap().count,2);
+        app.survival.inventory.selected=2;
+        for _ in 0..180{
+            app.update(0.05);
+            if app.mobs.iter().any(|m|m.kind==kind&&m.is_juvenile()){break;}
+        }
+        assert_eq!(app.mobs.iter().filter(|m|m.kind==kind&&m.is_juvenile()).count(),1);
+        assert!(app.mobs.iter().filter(|m|m.kind==kind&&!m.is_juvenile()).all(|m|matches!(m.breeding,AnimalAge::Cooldown{..})));
+        let dir=std::env::temp_dir().join(format!("techcraft-farm-foods-{}-{pairs}",std::process::id()));
+        std::fs::create_dir(&dir).unwrap();let path=dir.join("mundo.dvxl");
+        app.current_world=Some(crate::shell::WorldEntry{name:"QA alimentos".into(),slug:"qa-alimentos".into(),dir:dir.clone(),
+            save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None});
+        assert!(app.save_game());app.load_save_from(&path).unwrap();
+        assert_eq!(app.survival.inventory.count_item(first),2);
+        assert_eq!(app.survival.inventory.count_item(second),2);
+        assert_eq!(app.mobs.iter().filter(|m|m.kind==kind&&m.is_juvenile()).count(),1);
+        std::fs::remove_dir_all(dir).unwrap();
+        pairs+=1;
+    }
+    println!("FARM_FOODS_APP_OK species=2 new_foods=4 old_foods=3 rejected=4 births=2 reopened=2");
+}

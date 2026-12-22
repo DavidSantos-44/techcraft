@@ -56,8 +56,9 @@ pub fn age(mob: &Mob, now: u64) -> AnimalAge {
 pub fn accepts_food(kind: MobKind, item: ItemId) -> bool {
     match kind {
         MobKind::Sheep | MobKind::Cow => item == ITEM_WHEAT,
-        MobKind::Pig => item == ITEM_CARROT,
-        MobKind::Chicken => matches!(item, crate::item::ITEM_SEEDS | crate::item::ITEM_MELON_SEEDS),
+        MobKind::Pig => matches!(item, ITEM_CARROT | crate::item::ITEM_POTATO | crate::item::ITEM_BEETROOT),
+        MobKind::Chicken => matches!(item, crate::item::ITEM_SEEDS | crate::item::ITEM_MELON_SEEDS
+            | crate::item::ITEM_PUMPKIN_SEEDS | crate::item::ITEM_BEETROOT_SEEDS),
         // Generic ITEM_FLOWER is not a dandelion.
         MobKind::Rabbit => matches!(item, ITEM_CARROT | ITEM_GOLDEN_CARROT | crate::dye_palette::DANDELION_ITEM),
         _ => false,
