@@ -20129,7 +20129,7 @@ fn advancement_qa_consumption_sleep_real_finish_only(){
 #[test]
 fn advancement_qa_craft_actual_recipe_keys_not_output(){
     use crate::{advancement::split_qa_save,advancement_qa,save::PlayerSave,
-        item::{ITEM_STICK,ITEM_PLANKS,ITEM_LOG,ITEM_TORCH,ITEM_STONE}};
+        item::{ItemId,ITEM_STICK,ITEM_PLANKS,ITEM_LOG,ITEM_TORCH,ITEM_STONE}};
     let root=std::env::temp_dir().join(format!("tc-advance-craft-{}-{}",std::process::id(),
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
     std::fs::create_dir(&root).unwrap();
