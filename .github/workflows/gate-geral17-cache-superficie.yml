@@ -23,7 +23,7 @@ jobs:
       - name: Regressões integradas com abelhas e ovelhas
         run: |
           $out = @()
-          cargo test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --lib -- --nocapture --test-threads=1 2>&1 | ForEach-Object { $out+= "$_"; Write-Output $_ }
+          cargo test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --lib --test dot_integracao_estado_puffer_moldura -- --nocapture --test-threads=1 2>&1 | ForEach-Object { $out+= "$_"; Write-Output $_ }
           if($LASTEXITCODE -ne 0 -or -not ($out -cmatch '^GENERAL_TEN_FOOTERS_OK sheep=58 ages=57 bees=56 signs=55 glow=54 squid=53 phase=52 frame=51 absorption=50 food=49 reopens=7 corrupt=2 legacy=1$')){throw 'Regressões não passaram'}
       - name: Geração de referência
         run: |
