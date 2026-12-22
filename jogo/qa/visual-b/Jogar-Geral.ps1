@@ -210,6 +210,7 @@ try {
         $env:TEXTURAS_MINECRAFT = $null
         $env:TECHCRAFT_JAVA_REF = $java
         $env:TECHCRAFT_END_NAVIO_NOVOS_MUNDOS = '1'
+        $env:TECHCRAFT_END_NAVIO_EXIGIR = '1'
         $env:TECHCRAFT_UPDATE_URL = 'off'
         if ($PrepararSemAbrir) {
             if (@(Get-ChildItem Env: | Where-Object { $_.Name -like 'TECHCRAFT_QA_*' }).Count -ne 0) { throw 'Bancada vazou no mundo novo.' }
@@ -245,6 +246,7 @@ try {
     $env:TECHCRAFT_QA_CIDADE_STREAMING_ROOT = $null
     $env:TECHCRAFT_QA_SHULKER_ROOT = $null
     $env:TECHCRAFT_END_NAVIO_NOVOS_MUNDOS = $null
+    $env:TECHCRAFT_END_NAVIO_EXIGIR = $null
     $env:TECHCRAFT_QA_PHANTOM_ROOT = $qa
     $env:TECHCRAFT_QA_PHANTOM_TIMING = '1'
     $env:TECHCRAFT_QA_PHANTOM_NATURAL = '1'

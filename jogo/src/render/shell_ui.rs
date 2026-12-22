@@ -30,6 +30,7 @@ pub(super) const WORLDS_DIR: &str = "mundos";
 pub(super) const NATIVE_CITY_QA_ROOT_ENV: &str = "TECHCRAFT_QA_END_NATIVO_ROOT";
 pub(super) const NATIVE_CITY_QA_DIR: &str = "qa-end-nativo";
 const EXPERIMENTAL_SHIP_ENV: &str = "TECHCRAFT_END_NAVIO_NOVOS_MUNDOS";
+const REQUIRE_SHIP_ENV: &str = "TECHCRAFT_END_NAVIO_EXIGIR";
 /// Configurações persistidas (preset, raio, áudio, mouse, FOV,
 /// dificuldade). O `audio.cfg` antigo continua sendo lido na primeira
 /// vez e mantido em sincronia.
@@ -57,6 +58,7 @@ pub(super) enum PendingAction {
         mode: GameMode,
         result: Receiver<Option<VerifiedShipPlan>>,
         worlds: PathBuf,
+        require_ship: bool,
     },
     /// Troca de dimensão já feita: só mostra o carregamento e volta.
     Dimension,
@@ -577,6 +579,8 @@ impl App {
                 let experimental_new_world = cfg!(feature = "experimental-end-new-world")
                     && std::env::var(EXPERIMENTAL_SHIP_ENV).as_deref() == Ok("1");
                 let worlds = Path::new(WORLDS_DIR);
+                let require_ship = experimental_new_world && qa_root.is_none() &&
+                    std::env::var(REQUIRE_SHIP_ENV).as_deref() == Ok("1");
                 if let Some(jar) = end_ship_jar(
                     worlds, qa_root.as_deref().map(Path::new),
                     local_jar.as_deref().map(Path::new), experimental_new_world, crate::texpack::java_roots,
@@ -584,7 +588,7 @@ impl App {
                     match start_end_ship_worker(seed, jar) {
                         Ok(result) => {
                             self.loading = Some(LoadingState {
-                                pending: PendingAction::CreateShip { name, seed, mode, result, worlds: worlds.to_owned() },
+                                pending: PendingAction::CreateShip { name, seed, mode, result, worlds: worlds.to_owned(), require_ship },
                                 ..loading
                             });
                             return;
@@ -592,16 +596,28 @@ impl App {
                         Err(err) => eprintln!("End nativo: mantendo a recompensa legada ({err})"),
                     }
                 }
-                self.publish_world_creation(worlds, &name, seed, mode, None);
+                if require_ship {
+                    self.show_error("NAVIO NÃO PREPARADO",
+                        "O catálogo local não pôde ser aberto. Nenhum mundo foi criado. Confira a instalação Java e tente novamente.".into(),
+                        ShellScreen::Create);
+                } else {
+                    self.publish_world_creation(worlds, &name, seed, mode, None);
+                }
             }
-            PendingAction::CreateShip { name, seed, mode, result, worlds } => {
+            PendingAction::CreateShip { name, seed, mode, result, worlds, require_ship } => {
                 match result.try_recv() {
+                    Ok(None) if require_ship => self.show_error("NAVIO NÃO PREPARADO",
+                        "Não foi confirmado um navio com o catálogo local nesta seed. Nenhum mundo foi criado. Tente outra seed ou confira o Java 1.21.1.".into(),
+                        ShellScreen::Create),
                     Ok(proof) => self.publish_world_creation(&worlds, &name, seed, mode, proof),
                     Err(TryRecvError::Empty) => {
                         self.loading = Some(LoadingState {
-                            pending: PendingAction::CreateShip { name, seed, mode, result, worlds },
+                            pending: PendingAction::CreateShip { name, seed, mode, result, worlds, require_ship },
                             ..loading
                         });
+                    }
+                    Err(TryRecvError::Disconnected) if require_ship => {
+                        self.show_error("NAVIO NÃO PREPARADO", "A preparação foi interrompida. Nenhum mundo foi criado. Tente novamente.".into(), ShellScreen::Create);
                     }
                     Err(TryRecvError::Disconnected) => {
                         eprintln!("End nativo: mantendo a recompensa legada (worker encerrado)");
@@ -1322,7 +1338,7 @@ mod tests_end_creation_worker {
     fn start_waiting(app: &mut App, worlds: &Path, result: Receiver<Option<VerifiedShipPlan>>) {
         app.start_loading("Criando teste", PendingAction::CreateShip {
             name: "Teste End".into(), seed: 81, mode: GameMode::Survival,
-            worlds: worlds.to_owned(), result,
+            worlds: worlds.to_owned(), result, require_ship: false,
         });
     }
 
@@ -1430,6 +1446,36 @@ mod tests_end_creation_worker {
         assert!(app.loading.is_none() && app.city_profile.is_none());
         assert_eq!(list_worlds(&worlds).len(), 1);
         assert!(app.current_world.as_ref().unwrap().save_path.is_file());
+    }
+
+    #[test]
+    fn mundo_livre_exigindo_navio_recusa_falhas_sem_criar_ou_tocar_saves() {
+        for disconnected in [false, true] {
+            let dir = Scratch::new();
+            let worlds = dir.0.join(WORLDS_DIR);
+            let neighbor = crate::shell::create_world_entry(
+                &worlds, "Controle existente", 7, GameMode::Survival.name()).unwrap();
+            crate::save::save_world(&World::new(7), &neighbor.save_path).unwrap();
+            let bytes = std::fs::read(&neighbor.save_path).unwrap();
+            let (producer, result) = mpsc::channel();
+            let mut app = App::build(AudioEngine::silent_for_test);
+            app.start_loading("Criando teste", PendingAction::CreateShip {
+                name: "Novo".into(), seed: 81, mode: GameMode::Survival,
+                worlds: worlds.clone(), result, require_ship: true,
+            });
+            for _ in 0..12 { app.shell_after_draw(); }
+            assert_eq!(app.screen, ShellScreen::Loading);
+            if !disconnected { producer.send(None).unwrap(); }
+            drop(producer);
+            for _ in 0..8 { app.shell_after_draw(); }
+            assert_eq!(app.screen, ShellScreen::Error);
+            assert_eq!(app.error_return, ShellScreen::Create);
+            assert!(app.error_message.contains("Nenhum mundo foi criado"));
+            assert!(app.current_world.is_none());
+            assert_eq!(list_worlds(&worlds).len(), 1);
+            assert_eq!(std::fs::read(&neighbor.save_path).unwrap(), bytes);
+        }
+        println!("END_REQUIRED_FAIL_CLOSED_OK cases=2 new_worlds=0 unchanged=2");
     }
 
     #[test]

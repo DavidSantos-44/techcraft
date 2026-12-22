@@ -1,7 +1,7 @@
 name: "TechCraft: navio em mundo novo sem ferramentas de QA"
 on:
   push:
-    branches: ['dot/qa-end-travessia-normal']
+    branches: ['dot/qa-end-mundo-novo-sem-fallback']
 permissions:
   contents: read
 env:
@@ -69,3 +69,11 @@ jobs:
           if ($status -ne 0 -or -not ($out -cmatch '^END_ROUTE_MATRIX_OK seeds=16 ')) {
             throw 'Não foi possível registrar os limites reais das rotas.'
           }
+      - name: Recusar criação silenciosa sem navio no modo livre
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,experimental-end-new-world --lib mundo_livre_exigindo_navio_recusa_falhas_sem_criar_ou_tocar_saves -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'END_REQUIRED_FAIL_CLOSED_OK cases=2 new_worlds=0 unchanged=2') { throw 'Falha criou ou alterou um mundo.' }
