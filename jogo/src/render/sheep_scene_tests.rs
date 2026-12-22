@@ -277,9 +277,11 @@ fn farm_foods_prepared_app_three_species(){
         let gate=IVec3::new(cx.floor()as i32,y as i32,8);
         aim(&mut app,Vec3::new(cx,y+0.8,8.5));app.use_right(true);
         assert_eq!(crate::block::gate_info(app.world.get_block(gate)),Some((true,0)));
-        app.player.yaw=0.;app.player.pitch=0.;app.keys.insert(KeyCode::KeyW);
-        for _ in 0..60{app.update(0.05);if app.player.pos.z<7.4{break;}}
-        app.keys.clear();assert!(app.player.pos.z<7.4);
+        app.player.yaw=0.;app.player.pitch=0.;
+        // The real Player collision/update walks through the open gate.
+        // Only the App's animal clock is deferred until all pens have food.
+        for _ in 0..60{app.player.update(&app.world,Vec3::new(0.,0.,-1.),false,false,0.05);if app.player.pos.z<7.4{break;}}
+        assert!(app.player.pos.z<7.4);
         let ids:Vec<_>=app.mobs.iter().filter(|m|m.kind==kind&&m.farm_kept&&!m.is_juvenile()).map(|m|m.id).collect();
         assert_eq!(ids.len(),2);
         for (id,slot) in ids.into_iter().zip(slots){
@@ -307,10 +309,16 @@ fn farm_foods_prepared_app_three_species(){
             assert_eq!(app.held_stack().unwrap().count,count-1);parents+=1;
         }
         app.survival.inventory.selected=8;
-        for _ in 0..180{app.update(0.05);if app.mobs.iter().any(|m|m.kind==kind&&m.is_juvenile()&&m.farm_kept){break;}}
-        assert_eq!(app.mobs.iter().filter(|m|m.kind==kind&&m.is_juvenile()&&m.farm_kept).count(),1);
     }
     assert_eq!(parents,6);
+    app.player=Player::new(Vec3::new(8.5,y,10.5));app.survival.inventory.selected=8;
+    for _ in 0..180{
+        app.update(0.05);
+        if app.mobs.iter().filter(|m|m.is_juvenile()&&m.farm_kept).count()==3{break;}
+    }
+    for kind in [MobKind::Rabbit,MobKind::Pig,MobKind::Chicken]{
+        assert_eq!(app.mobs.iter().filter(|m|m.kind==kind&&m.is_juvenile()&&m.farm_kept).count(),1);
+    }
     assert_eq!(std::fs::read(&entry.save_path).unwrap(),original);
     assert!(app.save_game());app.load_save_in_preview_scope(&entry.save_path,None).unwrap();
     for kind in [MobKind::Rabbit,MobKind::Pig,MobKind::Chicken]{
