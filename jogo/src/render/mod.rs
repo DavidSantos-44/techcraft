@@ -20548,8 +20548,15 @@ mod villager_breed_app_tests{
         let step=|app:&mut App|{
             let before:Vec<_>=app.mobs.iter().map(|m|(m.id,m.pos)).collect();
             let report=app.tick_villager_breed(true);
+            // Reprodução não deve mover nenhum aldeão já existente.
+            // A física independente pode subir degrau de 1,02 ou cair
+            // mais que 0,5 no tick (limite antigo artificial).
+            for &(id,p)in &before{let m=app.mobs.iter().find(|m|m.id==id).unwrap();assert_eq!(m.pos,p,"teleporte no cortejo {id}");}
             crate::mobs::update_mobs(&mut app.mobs,&app.world,app.player.pos,false,1.,0.05);
-            for (id,p)in before{if let Some(m)=app.mobs.iter().find(|m|m.id==id){assert!((m.pos-p).length()<0.5);}}
+            for (id,p)in before{if let Some(m)=app.mobs.iter().find(|m|m.id==id){
+                let d=m.pos-p;assert!(d.x*d.x+d.z*d.z<0.5*0.5,"deslocamento horizontal {id}: {p:?}->{:?}",m.pos);
+                if d.y.abs()>=0.5{println!("VILLAGER_BREED_PHYSICS_STEP id={id} vertical={:.3} y0={:.3} y1={:.3}",d.y,p.y,m.pos.y);}
+            }}
             report
         };
         for _ in 0..100{assert!(step(&mut a).births.is_empty());}
