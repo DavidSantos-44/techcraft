@@ -2111,8 +2111,20 @@ impl SoundPack {
             if !names.is_empty(){let i=(seed%names.len()as u64)as usize;names.rotate_left(i);}
             picks=names.into_iter().map(|logical|Pick{logical,volume:1.,pitch:1.}).collect();
         }
-        let pick=picks.into_iter().next()?;
-        let logical=pick.logical;
+        self.open_local_stream(picks.into_iter().next()?.logical)
+    }
+    /// Evento proveniente do catálogo local (ex.: disco da jukebox).
+    /// O fallback é apenas uma chave já indexada no pacote; nunca
+    /// caminho arbitrário no disco. Sem evento/arquivo retorna None.
+    pub fn stream_local_event(&self,event:&str,fallback_indexed:Option<&str>,seed:u64)
+        ->Option<(String,crate::music_stream::MusicStream)>{
+        let event=event.strip_prefix("minecraft:").unwrap_or(event);
+        if event.is_empty()||event.len()>128||!event.bytes().all(|b|b.is_ascii_lowercase()||b.is_ascii_digit()||matches!(b,b'_'|b'-'|b'.'|b'/')){return None;}
+        let logical=self.picks_all(&[event],&[],seed).into_iter().next().map(|p|p.logical)
+            .or_else(||fallback_indexed.filter(|name|self.files.contains_key(*name)).map(str::to_owned))?;
+        self.open_local_stream(logical)
+    }
+    fn open_local_stream(&self,logical:String)->Option<(String,crate::music_stream::MusicStream)>{
         let source=self.files.get(&logical)?.clone();
         let rate=self.sample_rate;
         let stream=match source{

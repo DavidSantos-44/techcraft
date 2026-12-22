@@ -1025,3 +1025,55 @@ fn musica_original_nao_trunca_60s_e_preserva_estereo_real(){
     assert!(different>count*9/10);
     println!("MUSIC_LONG_STEREO_OK frames={count} distinct={different} rate=8000");
 }
+
+#[test]
+fn jukebox_stream_event_indexado_canais_independentes(){
+    use jogo_voxel::{audio::{Mixer,RecordKey,MAX_LOCAL_RECORDS},dimension::Dimension,math::IVec3,music_stream::StreamState};
+    let dir=TempDir::new("record-stream");
+    dir.write("pack/assets/minecraft/sounds/records/own-one.ogg",FIXTURE_OGG);
+    dir.write("pack/assets/minecraft/sounds/records/own-two.ogg",FIXTURE_OGG);
+    dir.write("pack/assets/minecraft/sounds.json",br#"{"music_disc.qa":{"sounds":[{"name":"minecraft:records/own-two","stream":true}]}}"#);
+    let pack=load_from_path(&dir.path().join("pack"),RATE).unwrap();
+    let (name,a)=pack.stream_local_event("minecraft:music_disc.qa",Some("sounds/records/own-one.ogg"),0).unwrap();
+    assert_eq!(name,"sounds/records/own-two.ogg");
+    let (name,b)=pack.stream_local_event("music_disc.other",Some("sounds/records/own-one.ogg"),0).unwrap();
+    assert_eq!(name,"sounds/records/own-one.ogg");
+    assert!(pack.stream_local_event("music_disc.missing",Some("../secret.ogg"),0).is_none());
+    assert!(pack.stream_local_event("other:music",None,0).is_none());
+    let k=RecordKey{dimension:Dimension::Overworld,at:IVec3::new(1,160,1)};
+    let other=RecordKey{dimension:Dimension::Infernal,..k};
+    let mut mixer=Mixer::new(RATE);
+    mixer.set_loop(false,vec![0.1;16],1.); // música de fundo existente
+    assert!(mixer.start_record(k,a,[0.5,0.7]));
+    assert!(mixer.start_record(other,b,[0.3,0.2]));
+    assert!(mixer.has_loop(false));assert!(mixer.record_gain(k,[0.4,0.4]));
+    let deadline=std::time::Instant::now()+std::time::Duration::from_secs(10);
+    let mut played=[false;2];
+    while !played.iter().all(|v|*v){
+        let mut out=[0.;2];mixer.render_stereo(&mut out);
+        for (i,key) in [k,other].into_iter().enumerate(){
+            match mixer.record_state(key).unwrap(){
+                StreamState::Playing=>played[i]=true,
+                StreamState::Failed(e)=>panic!("{e}"),
+                _=>{}
+            }
+        }
+        assert!(std::time::Instant::now()<deadline);std::thread::yield_now();
+    }
+    assert!(mixer.stop_record(k));assert!(!mixer.stop_record(k));
+    assert!(mixer.record_state(other).is_some());assert!(mixer.has_loop(false));
+    let mut keys=vec![other];
+    for i in 0..MAX_LOCAL_RECORDS{
+        let key=RecordKey{at:IVec3::new(i as i32+10,160,1),..k};
+        let (_,stream)=pack.stream_local_event("music_disc.qa",None,0).unwrap();
+        let accepted=mixer.start_record(key,stream,[0.5,0.5]);
+        assert_eq!(accepted,i+1<MAX_LOCAL_RECORDS);
+        if accepted{keys.push(key);}
+    }
+    let(_,replacement)=pack.stream_local_event("music_disc.qa",None,0).unwrap();
+    assert!(mixer.start_record(other,replacement,[0.2,0.2]));
+    mixer.stop_all_records();
+    for key in keys{assert!(mixer.record_state(key).is_none());}
+    assert!(mixer.has_loop(false));
+    println!("MUSIC_RECORD_STREAM_OK json=1 fallback=1 dimensions=2 stopped=1 cap=4 replace=1 ambient_kept=1 missing=2");
+}

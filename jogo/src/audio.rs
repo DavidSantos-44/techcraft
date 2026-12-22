@@ -861,7 +861,24 @@ struct Voice {
     age: u64,
 }
 
+/// Âncora estável de uma faixa de disco; mundos e posições distintas
+/// não interferem. O App ainda precisa vincular ao jukebox real.
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub struct RecordKey{
+    pub dimension:crate::dimension::Dimension,
+    pub at:crate::math::IVec3,
+}
+struct RecordVoice{
+    key:RecordKey,
+    stream:crate::music_stream::MusicStream,
+    gain:[f32;2],
+}
+pub const MAX_LOCAL_RECORDS:usize=4;
+fn safe_record_gain(gain:[f32;2])->[f32;2]{
+    gain.map(|v|if v.is_finite(){v.clamp(0.,1.)}else{0.})
+}
 pub struct Mixer {
+    records:Vec<RecordVoice>,
     voices: Vec<Voice>,
     next_age: u64,
     pub sample_rate: u32,
@@ -871,7 +888,7 @@ pub struct Mixer {
 
 impl Mixer {
     pub fn new(sample_rate: u32) -> Self {
-        Self { voices: Vec::new(), next_age: 0, sample_rate, local_music:None, local_music_gain:0. }
+        Self { records:Vec::new(), voices: Vec::new(), next_age: 0, sample_rate, local_music:None, local_music_gain:0. }
     }
 
     pub fn active_voices(&self) -> usize {
@@ -966,6 +983,27 @@ impl Mixer {
     pub fn local_music_gain(&mut self,gain:f32){self.local_music_gain=gain.clamp(0.,1.);}
     pub fn stop_local_music(&mut self){self.local_music=None;}
 
+    /// Discos têm canais separados da música de fundo e dos efeitos.
+    /// Limite explícito da bancada; nunca rouba outro disco em silêncio.
+    /// Ganhos L/R vêm do chamador (espacialização Java será auditada).
+    pub fn start_record(&mut self,key:RecordKey,stream:crate::music_stream::MusicStream,gain:[f32;2])->bool{
+        if let Some(r)=self.records.iter_mut().find(|r|r.key==key){
+            *r=RecordVoice{key,stream,gain:safe_record_gain(gain)};return true;
+        }
+        if self.records.len()>=MAX_LOCAL_RECORDS{return false;}
+        self.records.push(RecordVoice{key,stream,gain:safe_record_gain(gain)});true
+    }
+    pub fn record_state(&self,key:RecordKey)->Option<&crate::music_stream::StreamState>{
+        self.records.iter().find(|r|r.key==key).map(|r|r.stream.state())
+    }
+    pub fn record_gain(&mut self,key:RecordKey,gain:[f32;2])->bool{
+        if let Some(r)=self.records.iter_mut().find(|r|r.key==key){r.gain=safe_record_gain(gain);true}else{false}
+    }
+    pub fn stop_record(&mut self,key:RecordKey)->bool{
+        let n=self.records.len();self.records.retain(|r|r.key!=key);n!=self.records.len()
+    }
+    pub fn stop_all_records(&mut self){self.records.clear();}
+
     /// Renderiza `frames` quadros estéreo intercalados (L,R,L,R...).
     /// Soft-clip no fim: a soma nunca passa de 1.0 em módulo.
     pub fn render_stereo(&mut self, out: &mut [f32]) {
@@ -1003,6 +1041,13 @@ impl Mixer {
             for frame in out.chunks_exact_mut(2){
                 if let Some([l,r])=music.next_frame(){
                     frame[0]+=l*self.local_music_gain;frame[1]+=r*self.local_music_gain;
+                }
+            }
+        }
+        for record in &mut self.records {
+            for frame in out.chunks_exact_mut(2) {
+                if let Some([l,r])=record.stream.next_frame(){
+                    frame[0]+=l*record.gain[0];frame[1]+=r*record.gain[1];
                 }
             }
         }
@@ -1320,6 +1365,22 @@ impl AudioEngine {
     /// De onde vieram os sons externos, se houver pacote.
     pub fn sound_pack_source(&self) -> Option<&str> {
         self.sound_pack.as_ref().map(|pack| pack.source())
+    }
+
+    /// Transporte de disco local para o futuro App jukebox; nenhum
+    /// som procedural ou de outro item substitui disco ausente.
+    pub fn play_local_record(&mut self,key:RecordKey,event:&str,fallback_indexed:Option<&str>,gain:[f32;2])->Option<String>{
+        let(name,stream)=self.sound_pack.as_ref()?.stream_local_event(event,fallback_indexed,self.counter)?;
+        self.mixer.lock().ok()?.start_record(key,stream,gain).then_some(name)
+    }
+    pub fn stop_local_record(&mut self,key:RecordKey)->bool{
+        self.mixer.lock().map(|mut m|m.stop_record(key)).unwrap_or(false)
+    }
+    pub fn set_local_record_gain(&mut self,key:RecordKey,gain:[f32;2])->bool{
+        self.mixer.lock().map(|mut m|m.record_gain(key,gain)).unwrap_or(false)
+    }
+    pub fn stop_all_local_records(&mut self){
+        if let Ok(mut m)=self.mixer.lock(){m.stop_all_records();}
     }
 
     /// Vozes tocando agora (diagnóstico/teste).
