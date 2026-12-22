@@ -395,7 +395,11 @@ fn fallback_inteiro_sem_equivalente() {
     // Baú/cama estão no fallback conhecido (entidade no vanilla).
     assert!(known_fallbacks().iter().any(|(id, _)| *id == CHEST));
     // Mapa tem cobertura ampla e determinística.
-    assert_eq!(block_mappings().len(), 161+16+1+12); // Paleta, dente-de-leão, observador.
+    assert_eq!(block_mappings().len(), 161+16+1+12+4); // Paleta, dente-de-leão, observador e sino.
+    for (facing,name) in ["north","south","east","west"].into_iter().enumerate(){
+        assert!(block_mappings().iter().any(|m|m.block==jogo_voxel::bell::block(facing as u8)
+            &&m.blockstate=="bell"&&m.state==vec![("attachment","floor"),("facing",name),("powered","false")]));
+    }
     for color in jogo_voxel::dye_palette::DyeColor::ALL {
         assert!(block_mappings().iter().any(|m|m.block==color.block()&&m.blockstate==color.art().block_id));
     }
