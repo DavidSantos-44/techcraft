@@ -540,6 +540,8 @@ impl FluidSystem {
                 {
                     continue;
                 }
+                #[cfg(test)]
+                BORDER_SCAN_COUNT.with(|count|count.set(count.get()+1));
                 for y in section as i32 * SECTION_HEIGHT..(section as i32 + 1) * SECTION_HEIGHT {
                     let row = (y * CHUNK_SIZE * CHUNK_SIZE) as usize;
                     for i in 0..CHUNK_SIZE {
@@ -1622,5 +1624,80 @@ mod dot_aquifero_edicao {
         assert_eq!(wet.get_block(q),BlockId::AIR);
         assert!(ativa.tick(&mut wet,0.05).contains(&q));
         assert!(crate::block::is_water(wet.get_block(q)));
+    }
+}
+
+
+#[cfg(test)]
+thread_local! {
+    static BORDER_SCAN_COUNT:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};
+}
+
+#[cfg(test)]
+mod high_id_border_bench {
+    use super::*;
+    use crate::{chunk::with_legacy_id_mask,block::{MAGENTA_GLASS,DRAGON_HEAD,fluid_block,FluidKind},
+        generation::generate_chunk,world::World};
+    use std::{hint::black_box,time::Instant};
+
+    fn scene(seed:u64,high:bool)->World{
+        let mut world=World::new(seed);
+        for z in -1..=1 {for x in -1..=1 {
+            let pos=ChunkPos::new(x,z);
+            world.insert_chunk(generate_chunk(seed,pos));
+        }}
+        for z in -1..=1 {for x in -1..=1 {
+            // Same ordinary terrain, with real high-ID placed materials
+            // scattered across dry high sections, not synthetic IDs.
+            for y in [176,192,208,224,240]{
+                if high {
+                    world.set_block_quiet(IVec3::new(x*16+8,y,z*16+8),MAGENTA_GLASS);
+                    world.set_block_quiet(IVec3::new(x*16+6,y,z*16+6),DRAGON_HEAD);
+                }
+            }
+        }}
+        // Known flowing water on a resident seam, to guard real work.
+        world.set_block_quiet(IVec3::new(15,180,8),fluid_block(FluidKind::Water,2,false));
+        world
+    }
+
+    fn run(world:&World,legacy:bool,primed:bool)->(VecDeque<(IVec3,u64)>,usize,f64){
+        BORDER_SCAN_COUNT.with(|n|n.set(0));
+        let t=Instant::now();
+        let f=with_legacy_id_mask(legacy,||{
+            let mut f=FluidSystem::new();
+            for z in -1..=1 {for x in -1..=1 {
+                let p=ChunkPos::new(x,z);
+                if primed {f.notify_primed_chunk_border(black_box(world),p);}
+                else {f.notify_chunk_border(black_box(world),p);}
+            }}
+            f
+        });
+        let ms=t.elapsed().as_secs_f64()*1000.;
+        let scans=BORDER_SCAN_COUNT.with(std::cell::Cell::get);
+        (f.queue,scans,ms)
+    }
+
+    #[test]
+    fn border_scanning_same_queue_with_high_ids(){
+        let mut total_old=0;let mut total_new=0;
+        let mut old_times=Vec::new();let mut new_times=Vec::new();
+        for seed in [7,23] {for high in [false,true] {
+            let world=scene(seed,high);
+            for primed in [false,true] {
+                for round in 0..5{
+                    let (a,b)=if round%2==0{(run(&world,true,primed),run(&world,false,primed))}
+                        else {let b=run(&world,false,primed);let a=run(&world,true,primed);(a,b)};
+                    assert_eq!(a.0,b.0,"seed={seed}, high={high}, primed={primed}");
+                    assert!(b.1<=a.1);
+                    if high{total_old+=a.1;total_new+=b.1;old_times.push(a.2);new_times.push(b.2);}
+                    else{assert_eq!(a.1,b.1);}
+                }
+            }
+        }}
+        assert!(total_new<total_old);
+        old_times.sort_by(f64::total_cmp);new_times.sort_by(f64::total_cmp);
+        println!("SECTION_FLUID_BORDER_AB_OK worlds=4 cases=40 exact_queue=1 scans_old={total_old} scans_new={total_new} p50_old_ms={:.4} p50_new_ms={:.4}",
+            old_times[old_times.len()/2],new_times[new_times.len()/2]);
     }
 }

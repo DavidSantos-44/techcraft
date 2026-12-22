@@ -91,7 +91,7 @@ pub(crate) fn classify(table: &[BlockClass], id: BlockId) -> BlockClass {
 /// contar por ID); ela só é recalculada do zero em `from_blocks`.
 /// Quem usa a máscara para pular trabalho (ex.: "nenhum bloco com
 /// modelo nesta seção") fica conservador com bit velho: no pior
-/// caso não pula, nunca pula errado. IDs ≥ 512 não cabem na
+/// caso não pula, nunca pula errado. IDs ≥ 1024 não cabem na
 /// máscara e ligam `has_unknown_id`, que também bloqueia o skip.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SectionSummary {
@@ -107,8 +107,10 @@ pub struct SectionSummary {
     /// e que, cercadas de opaco, não geram face nenhuma.
     pub opaque_full_cube: u16,
     /// Superconjunto dos IDs que já estiveram na seção (ver acima).
-    pub id_mask: [u64; 8],
-    /// Algum ID ≥ 512 já passou pela seção (fora da máscara).
+    pub id_mask: [u64; 16],
+    /// Maior palavra que já recebeu algum ID; evita percorrer cauda vazia.
+    max_id_word:u8,
+    /// Algum ID ≥ 1024 já passou pela seção (fora da máscara).
     pub has_unknown_id: bool,
 }
 
@@ -133,7 +135,13 @@ impl SectionSummary {
         if self.has_unknown_id {
             return true;
         }
-        for (word, bits) in self.id_mask.iter().enumerate() {
+        #[cfg(test)]
+        let legacy=LEGACY_ID_MASK.with(std::cell::Cell::get);
+        #[cfg(not(test))]
+        let legacy=false;
+        if legacy && self.id_mask[8..].iter().any(|&v|v!=0) {return true;}
+        let end=if legacy {8}else{usize::from(self.max_id_word)+1};
+        for (word, bits) in self.id_mask[..end].iter().enumerate() {
             let mut bits = *bits;
             while bits != 0 {
                 let bit = bits.trailing_zeros() as usize;
@@ -160,13 +168,31 @@ impl SectionSummary {
         bump(&mut self.full_cube, full && !id.is_air());
         bump(&mut self.opaque_full_cube, class.opaque && full);
         if delta > 0 {
-            if (id.0 as usize) < 512 {
-                self.id_mask[id.0 as usize / 64] |= 1u64 << (id.0 % 64);
+            let word=id.0 as usize/64;
+            if word<self.id_mask.len() {
+                self.id_mask[word] |= 1u64 << (id.0 % 64);
+                self.max_id_word=self.max_id_word.max(word as u8);
             } else {
                 self.has_unknown_id = true;
             }
         }
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    static LEGACY_ID_MASK:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};
+}
+
+/// Test-only: exact conservative behavior of the old 512-ID summary.
+#[cfg(test)]
+pub(crate) fn with_legacy_id_mask<R>(legacy:bool,f:impl FnOnce()->R)->R {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self){LEGACY_ID_MASK.with(|x|x.set(self.0));}
+    }
+    let _restore=Restore(LEGACY_ID_MASK.with(|x|x.replace(legacy)));
+    f()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -508,5 +534,32 @@ mod dot_aquifero_perimetro {
         assert!(c.generated_aquifer_border(0,23,1));
         assert!(!Chunk::from_blocks(c.pos,c.blocks().to_vec()).unwrap()
             .generated_aquifer_border(0,23,1));
+    }
+}
+
+
+#[cfg(test)]
+mod high_id_summary_tests {
+    use super::*;
+    use crate::block::{MAGENTA_GLASS,STONE,WATER,BlockId};
+    #[test]
+    fn high_ids_known_until_1024_without_false_negative() {
+        let mut c=Chunk::new(ChunkPos::new(0,0));
+        c.set(1,32,1,MAGENTA_GLASS);
+        let summary=c.section_summary(2);
+        assert!(!summary.has_unknown_id);
+        assert!(summary.any_id(|id|id==MAGENTA_GLASS));
+        assert!(!summary.any_id(|id|id==WATER));
+        assert!(with_legacy_id_mask(true,||summary.any_id(|id|id==WATER)));
+        c.set(2,32,1,WATER);
+        c.set(2,32,1,STONE);
+        assert!(c.section_summary(2).any_id(|id|id==WATER)); // super-set until rebuild
+        let rebuilt=Chunk::from_blocks(c.pos,c.blocks().to_vec()).unwrap();
+        assert!(!rebuilt.section_summary(2).any_id(|id|id==WATER));
+        c.set(1,33,1,BlockId(1024));
+        let unknown=c.section_summary(2);
+        assert!(unknown.has_unknown_id);
+        assert!(unknown.any_id(|_|false)); // fail-conservative outside mask.
+        println!("SECTION_ID_MASK_OK known=1024 stale=1 rebuilt=1 unknown=1 bytes={}",std::mem::size_of::<SectionSummary>());
     }
 }
