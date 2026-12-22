@@ -1440,7 +1440,7 @@ mod frame_local_bake_test{
     fn moldura_modelo_parent_local_preserva_medidas_uv_e_texturas(){
         let child=crate::vanilla_data::parse_json(br#"{"parent":"minecraft:block/fixture_frame","textures":{"wood":"minecraft:block/birch_planks","back":"minecraft:block/item_frame"}}"#).unwrap();
         // Fixture criada para este teste; não é o JSON da Mojang.
-        let parent=crate::vanilla_data::parse_json(br#"{"elements":[{"from":[3,4,12],"to":[13,12,14],"faces":{"south":{"texture":"#back","uv":[2,3,12,11]},"north":{"texture":"#wood"}}}]}"#).unwrap();
+        let parent=crate::vanilla_data::parse_json(br##"{"elements":[{"from":[3,4,12],"to":[13,12,14],"faces":{"south":{"texture":"#back","uv":[2,3,12,11]},"north":{"texture":"#wood"}}}]}"##).unwrap();
         let mut models=HashMap::from([(ITEM_FRAME_MODEL.to_string(),child),("block/fixture_frame".into(),parent)]);
         let quads=bake_item_frame(&models).unwrap();
         assert_eq!(quads.len(),2);

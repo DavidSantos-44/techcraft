@@ -374,3 +374,48 @@ mod general_recipe_save_validation {
         println!("GENERAL_FRAME_RECIPE_SAVE_OK sticks=8 leather=1 corruption_cases=3 nested_exhaustion=1");
     }
 }
+
+#[cfg(test)]
+mod frame_streaming_and_dimensions {
+    use super::*;
+    use crate::{block::{STONE,AIR},chunk::{Chunk,ChunkPos},dimension::Dimension,save::{game_from_bytes,game_to_bytes_dimensions,SaveExtras,SAVE_VERSION_GENERAL_ITEM_FRAME}};
+    #[test]
+    fn moldura_seam_ausente_espera_reinsercao_e_save_multidimensao(){
+        let mut surface=World::new(18);
+        let mut infernal=World::new_dimension(18,Dimension::Infernal);
+        let support=IVec3::new(15,155,8);
+        surface.set_block_quiet(support,STONE);
+        let at=IVec3::new(16,155,8);
+        let seam=ChunkPos::from_world(at.x,at.z);
+        surface.insert_chunk(Chunk::new(seam));
+        // Guarda a célula vazia de borda como editada para recuperar
+        // o mesmo cenário no save sem depender da geração natural.
+        surface.set_block_quiet(at+IVec3::new(3,0,0),STONE);
+        let frame=ItemFrame::placed(at,IVec3::new(1,0,0)).unwrap();
+        assert!(surface.place_item_frame(frame));
+        let backing=IVec3::new(5,180,5);
+        infernal.set_block_quiet(backing,crate::block::NETHERRACK);
+        let other=ItemFrame::placed(backing+IVec3::new(0,-1,0),IVec3::new(0,-1,0)).unwrap();
+        assert!(infernal.place_item_frame(other));
+        let (f,c,t,e,a)=(Default::default(),Default::default(),Default::default(),Default::default(),Default::default());
+        let ext=SaveExtras{furnaces:&f,chests:&c,button_timers:&t,enchanting:&e,anvils:&a,
+            tech:None,village:None,endgame:None,structures:None,brewing:None,wither:None,beacons:None};
+        let encoded=game_to_bytes_dimensions(18,&surface,None,&ext,&[(&infernal,&ext)]);
+        let loaded=game_from_bytes(&encoded).unwrap();
+        assert_eq!(loaded.versao,SAVE_VERSION_GENERAL_ITEM_FRAME);
+        assert_eq!(loaded.world.item_frames(),&[frame]);
+        assert_eq!(loaded.others[0].world.item_frames(),&[other]);
+        let mut w=loaded.world;
+        let support_chunk=ChunkPos::from_world(support.x,support.z);
+        let mut unloaded=w.remove_chunk(support_chunk).unwrap();
+        assert!(w.is_resident(at));
+        assert!(!w.is_resident(support));
+        assert!(w.prune_item_frames(None).is_empty());
+        assert_eq!(w.item_frames(),&[frame]);
+        unloaded.set(support.x.rem_euclid(16),support.y,support.z.rem_euclid(16),AIR);
+        w.insert_chunk(unloaded);
+        assert_eq!(w.prune_item_frames(None),vec![frame]);
+        assert!(w.prune_item_frames(None).is_empty());
+        println!("GENERAL_FRAME_SEAM_OK dimensions=2 cold_survives=1 loss_after_reload=1 duplicate=0");
+    }
+}

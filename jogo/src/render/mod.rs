@@ -10558,7 +10558,7 @@ impl App {
         }
     }
 
-    fn ship_frame_vertices(&self,out:&mut Vec<GpuVertex>) {
+    fn ship_frame_vertices(&self,out:&mut Vec<GpuVertex>,view:Option<&Frustum>) {
         use crate::item_frame::FrameState;
         if self.world.item_frames().is_empty(){return;}
         let models=crate::vanilla_data::global().map(|data|&data.models);
@@ -10567,6 +10567,7 @@ impl App {
             if f.state==FrameState::Removed || (f.center()-self.player.pos).length()>48.0
                 || !f.is_supported(&self.world){continue;}
             let center=f.center();
+            if view.is_some_and(|view|outside_entity_sides(view,center,0.90)){continue;}
             let light=self.light_at(center);
             let wood=crate::texture::TILE_ITEM_FRAME_WOOD;
             let back=crate::texture::TILE_ITEM_FRAME_BACK;
@@ -10767,7 +10768,7 @@ impl App {
         self.horse_vertices(&mut out);
         self.campfire_food_vertices(&mut out);
         self.cod_vertices(&mut out,time);
-        self.ship_frame_vertices(&mut out);
+        self.ship_frame_vertices(&mut out,view);
         self.city_banners.append_visible(&self.world,self.player.pos,&mut out,|p| self.light_at(p));
         self.shulker_vertices(&mut out);
         self.append_phantom_qa_vertices(&mut out,time);
@@ -18392,6 +18393,9 @@ mod general_item_frame_app_test {
         app.use_right(true);
         assert_eq!(app.world.item_frames(),&[frame]);
         assert_eq!(app.survival.inventory.slots[0].unwrap().count,1);
+        let mut empty_geometry=Vec::new();
+        app.ship_frame_vertices(&mut empty_geometry,None);
+        assert!(!empty_geometry.is_empty());
         let mut stick=ItemStack::new(&app.items,ITEM_STICK,11);
         stick.name=crate::item::ItemName::new("quadro");
         app.survival.inventory.slots[0]=Some(stick);
@@ -18399,10 +18403,19 @@ mod general_item_frame_app_test {
         assert_eq!(app.survival.inventory.slots[0].unwrap().count,10);
         stick.count=1;
         assert_eq!(app.world.item_frames()[0].content,Some(stick));
+        let geometry=|app:&App|{
+            let mut v=Vec::new();app.ship_frame_vertices(&mut v,None);
+            v.into_iter().map(|v|(v.position.map(f32::to_bits),v.tile)).collect::<Vec<_>>()
+        };
+        let initial=geometry(&app);
+        assert!(initial.len()>empty_geometry.len());
         for rot in 1..=8 {
             app.use_right(true);
             assert_eq!(app.world.item_frames()[0].rotation,rot%8);
+            if rot==1{assert_ne!(geometry(&app),initial);}
         }
+        assert_eq!(geometry(&app),initial);
+        println!("GENERAL_FRAME_APP_GEOM_OK content=1 rotation=1 cycle=1");
         let bytes=save::world_to_bytes(&app.world);
         app.world=save::game_from_bytes(&bytes).unwrap().world;
         assert_eq!(app.world.item_frames()[0].content,Some(stick));

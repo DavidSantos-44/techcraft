@@ -2817,6 +2817,19 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         if exhaustion == 0.0 && !st.effects.has(EffectKind::Hunger) { return Err(SaveError::CorruptChunk); }
         st.exhaustion = exhaustion;
     }
+    let frame_item=crate::item::ITEM_ITEM_FRAME;
+    let active_frame_slots=VanillaSavedSlots { furnaces:&furnaces,chests:&chests,enchanting:&enchanting,
+        anvils:&anvils,brewing:Some(&brewing) };
+    let modern_frame_data=std::iter::once(&world).chain(others.iter().map(|d|&d.world))
+        .any(|w|w.item_frames().len()>crate::item_frame::MAX_LEGACY_FRAMES
+            || w.item_frames().iter().any(|&f|!f.legacy_compatible()));
+    let frame_item_present=player_save_has_item(player.as_ref(),frame_item)
+        ||player.as_ref().and_then(|p|p.survival.ender_storage()).is_some_and(|chest|
+            chest.slots.iter().any(|&slot|saved_item_matches(slot,frame_item)))
+        ||active_frame_slots.has_item(&world,frame_item)
+        ||others.iter().any(|d|VanillaSavedSlots{furnaces:&d.furnaces,chests:&d.chests,
+            enchanting:&d.enchanting,anvils:&d.anvils,brewing:Some(&d.brewing)}.has_item(&d.world,frame_item));
+    if general_frame_version!=(modern_frame_data||frame_item_present){return Err(SaveError::CorruptChunk);}
     Ok(SaveGame {
         base_seed,
         dimension,
