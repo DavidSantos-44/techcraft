@@ -96,6 +96,8 @@ pub mod updater;
 pub mod texture;
 pub mod texpack;
 pub mod vanilla_data;
+pub mod jukebox;
+pub mod jukebox_archive;
 pub mod viewmodel;
 pub mod vanilla_loot;
 pub mod vanilla_model;

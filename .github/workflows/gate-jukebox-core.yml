@@ -1,0 +1,46 @@
+name: "TechCraft: jukebox catálogo local e transações de núcleo"
+on:
+  push:
+    branches: ['dot/jukebox-core']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  core:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Relógio, receita, funil/ejetor, comparador e archive JBX1
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --lib jukebox -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          foreach ($marker in @('JUKEBOX_CORE_OK ticks=50 inventory=1 occupied=0 duplicate=0','JUKEBOX_ARCHIVE_OK dimensions=2 elapsed=17 stop=80 legacy_unchanged=1 nickname=1','JUKEBOX_ARCHIVE_NEGATIVE_OK world=1 orphan=1 truncated=1 corrupt=1 duplicate=1')) {
+            if ($status -ne 0 -or $out -cnotcontains $marker) {throw "Faltou $marker"}
+          }
+      - name: Fonte local pasta e JAR com fixtures próprias
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --test dados_vanilla jukebox_catalogo_pasta_e_jar_sinteticos_sem_fallback -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'JUKEBOX_LOCAL_DATA_OK discs=19 sources=2 fixture_only=1 fallback=0') {throw 'Catálogo incompleto'}
+      - name: Regressão dados vanilla sem fonte e sem som
+        working-directory: jogo
+        run: cargo +stable test --locked --test dados_vanilla
