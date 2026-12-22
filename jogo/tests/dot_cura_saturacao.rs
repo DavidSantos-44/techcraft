@@ -1,6 +1,6 @@
 use jogo_voxel::{
     item::{ItemRegistry,ItemStack,ITEM_COOKED_BEEF},
-    math::Vec3, save::{game_from_bytes,game_to_bytes,PlayerSave},
+    math::Vec3, save::{game_from_bytes,game_to_bytes,PlayerSave,SAVE_VERSION_FOOD_EXHAUSTION},
     survival::{GameMode,SurvivalState}, world::World,
 };
 fn paced(p:&mut SurvivalState,n:usize,hz:f32){
@@ -52,7 +52,7 @@ fn parcela_de_saturacao_custa_proporcionalmente_e_ramo_lento_nao_acelera(){
     assert_eq!((creative.health,creative.saturation,creative.exhaustion),(10.,5.,0.));
 }
 #[test]
-fn estado_da_comida_e_cura_reabre_sem_versao_nova(){
+fn estado_da_comida_e_cura_reabre_preservando_exaustao(){
     let w=World::new(17);
     let mut p=injured(20.0,8.0);
     p.tick(0.5);
@@ -60,14 +60,16 @@ fn estado_da_comida_e_cura_reabre_sem_versao_nova(){
     let saved=PlayerSave::new(at,0.,0.,at,p);
     let bytes=game_to_bytes(&w,Some(&saved),&Default::default());
     let back=game_from_bytes(&bytes).unwrap();
+    assert_eq!(back.versao,SAVE_VERSION_FOOD_EXHAUSTION);
     let mut loaded=back.player.unwrap();
     assert_eq!(game_to_bytes(&back.world,Some(&loaded),&Default::default()),bytes);
     let p=&mut loaded.survival;
-    // Vida, fome e saturação persistem. O resto de exaustão e o
-    // temporizador de pulso já eram transitórios no save atual.
-    assert_eq!((p.health,p.hunger,p.saturation,p.exhaustion),(11.,20.,7.,0.));
+    // Exaustão parcial agora persiste junto com vida, fome e saturação.
+    // Próximo pulso custa seis pontos; os dois já acumulados completam oito.
+    assert_eq!((p.health,p.hunger,p.saturation,p.exhaustion),(11.,20.,7.,2.));
     p.tick(0.5);
-    assert_eq!((p.health,p.hunger,p.saturation,p.exhaustion),(12.,20.,6.,2.));
+    assert_eq!((p.health,p.hunger,p.saturation,p.exhaustion),(12.,20.,5.,0.));
+    println!("REGEN_EXHAUSTION_REOPEN_OK pending=2 saturation_after=5 exhaustion_after=0");
 }
 
 #[test]
