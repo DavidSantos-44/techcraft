@@ -282,7 +282,7 @@ fn layout_pasta_sounds_variantes_e_cobertura() {
     // quebrar/colocar pedra, vidro e metal (6); step/grass cobre
     // bater/pisar terra e folhas (4); mais o clique legado
     // random/click = 11 dos eventos totais, sem contar chuva.
-    assert_eq!(pack.events_total(), 78);
+    assert_eq!(pack.events_total(), 79);
     assert_eq!(pack.events_covered(), 11);
     assert!(!pack.has_rain());
 
@@ -826,7 +826,7 @@ fn candidato_parcial_nao_cala_o_completo() {
 #[test]
 fn pacote_moderno_completo_cobre_todos_os_eventos() {
     // Um arquivo de cada tronco primário real do vanilla
-    // 1.21.1: cobertura tem que ser 78/78 (antes: clique UI
+    // 1.21.1: cobertura tem que ser 79/79 (antes: clique UI
     // caía no procedural por procurar random/click, e mob era
     // só porco/zumbi genéricos).
     let dir = TempDir::new("completo");
@@ -876,6 +876,7 @@ fn pacote_moderno_completo_cobre_todos_os_eventos() {
         "sons/sounds/mob/creeper/say1.ogg",
         "sons/sounds/mob/cow/say1.ogg",
         "sons/sounds/mob/chicken/say1.ogg",
+        "sons/sounds/mob/wolf/bark1.ogg",
         "sons/sounds/item/bucket/fill1.ogg",
         "sons/sounds/item/bucket/empty1.ogg",
         "sons/sounds/item/bucket/fill_lava1.ogg",
@@ -892,10 +893,10 @@ fn pacote_moderno_completo_cobre_todos_os_eventos() {
     }
     let pack = load_from_path(&dir.path().join("sons"), RATE).unwrap();
     assert_eq!(pack.events_covered(), pack.events_total());
-    assert_eq!(pack.events_total(), 78);
+    assert_eq!(pack.events_total(), 79);
     assert!(pack.has_rain());
     let report = pack.procedural_report().join("\n");
-    assert!(report.contains("todos os 78 eventos"), "{report}");
+    assert!(report.contains("todos os 79 eventos"), "{report}");
 }
 
 #[test]
