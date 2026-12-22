@@ -58,3 +58,27 @@ dependências residentes cuja revisão de fato mudou entram na fila.
 Mesmo orçamento, mesmo algoritmo de duas fases. Essa alteração se
 baseia no canto local(15,15) e alcance horizontal até15; ainda exige
 RED/GREEN completo.
+
+## Candidato2 local também não basta / candidato3
+
+Observação diagonal da revisão (a309e3c): alvo local Linux opt1
+novamente 6/8, fresh reverse dois Light no mesmo canto, filas0/0.
+O problema não se resolve só incluindo mais revisões observadas.
+
+Candidato3 mantém revisão diagonal e muda apenas reconciliação de grupo
+que efetivamente foi interrompido (ou continuação de reparo). Reusa
+`relight_chunk_phase2_compare` e canais descartados por `exchange_light`
+quando houve mudança, compara faces exatas antigas/novas e a entrada
+lida pelo vizinho (fase1 se vizinho no grupo, anterior se fora).
+Enfileira somente vizinho residente cuja face de entrada **realmente**
+mudou, após concluir grupo; se revisão interromper de novo, preserva
+esses avisos. A nova fila continua no mesmo orçamento de parede. Sem
+fase 3 global nem reconstrução de mundo; continua com duas fases por
+lote, trabalho adicional apenas fronteira modificada em reparo.
+
+Se fase2 publicou luz parcial e outro chunk semeou essa fronteira, isso
+permite reconciliar a dependência que faltava. A marca de reparo não
+ativa em grupos normais sem interrupção, preservando a cadência atual.
+A matriz agora registra histórico do ponto de canto específico após
+chegada e drenagem para localizar a transição divergente, sem alterar
+resultado. Ainda exige RED/GREEN55, filas zero, fonte removida e custos.

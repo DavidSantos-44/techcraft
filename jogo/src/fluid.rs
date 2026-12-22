@@ -62,6 +62,10 @@ struct LightJob {
     /// não houve edições/carga/saída desde o grupo anterior.
     can_skip_mesh: bool,
     phase2_draft: (Vec<u8>, Vec<u8>),
+    #[cfg(feature = "qa-relight-seams")]
+    repair: bool,
+    #[cfg(feature = "qa-relight-seams")]
+    reconcile: HashSet<ChunkPos>,
 }
 
 #[derive(Default)]
@@ -86,10 +90,37 @@ pub struct FluidSystem {
     last_mesh_epoch: Option<u64>,
     #[cfg(feature = "qa-spring-probe")]
     light_probe_units: u64,
+    #[cfg(feature = "qa-relight-seams")]
+    repair_pending: bool,
     /// Somente chunks do save já ativados pelo streamer. Um tick que
     /// pode atualizar fluido também recupera até 784 voxels de um
     /// interior e adiciona no máximo 64 candidatos à fila normal.
     reopened_interior: VecDeque<ChunkPos>,
+}
+
+// Somente o trabalho de reconciliação de uma fase interrompida observa
+// as faces que *realmente* mudaram. Fora do grupo, o vizinho pode ter
+// consumido a face antiga; dentro do grupo, a fase2 leu a face da fase1.
+// Não marcar por geometria aproximada e não marcar se a luz já era igual.
+#[cfg(feature = "qa-relight-seams")]
+fn changed_repair_faces(world:&World,pos:ChunkPos,old:&(Vec<u8>,Vec<u8>),
+    group:&HashSet<ChunkPos>,phase1:&HashMap<ChunkPos,(Vec<u8>,Vec<u8>)>)->Vec<ChunkPos> {
+    let Some(c)=world.chunk(pos) else{return vec![];};
+    let mut out=Vec::new();let sky=c.sky_light();let block=c.block_light();
+    for (dx,dz) in [(1,0),(-1,0),(0,1),(0,-1)] {
+        let neighbor=pos.offset(dx,dz);if !world.contains_chunk(neighbor){continue;}
+        let previously_read=if group.contains(&neighbor){phase1.get(&pos)}else{Some(old)};
+        let Some(read)=previously_read else{continue;};
+        let mut changed=false;
+        for y in 0..WORLD_HEIGHT {for t in 0..CHUNK_SIZE {
+            let (x,z)=if dx!=0{(if dx>0{CHUNK_SIZE-1}else{0},t)}else{(t,if dz>0{CHUNK_SIZE-1}else{0})};
+            let i=Chunk::cell_index(x,y,z);
+            changed|=(old.0[i],old.1[i])!=(sky[i],block[i]) && (read.0[i],read.1[i])!=(sky[i],block[i]);
+            if changed{break;}
+        }if changed{break;}}
+        if changed{out.push(neighbor);}
+    }
+    out
 }
 
 impl FluidSystem {
@@ -192,7 +223,7 @@ impl FluidSystem {
                     .filter_map(|&(pos, rev)| (world.external_light_revision(pos) != rev).then_some(pos))
                     .collect();
                 #[cfg(feature = "qa-relight-seams")]
-                changed_dependencies.sort_unstable();
+                { changed_dependencies.extend(job.reconcile.iter().copied());changed_dependencies.sort_unstable();changed_dependencies.dedup();self.repair_pending=true; }
                 for pos in job.positions {
                     if world.contains_chunk(pos) && self.light_queued.insert(pos) {
                         self.light_pending.push_back(pos);
@@ -220,6 +251,8 @@ impl FluidSystem {
                     .filter(|&pos| world.contains_chunk(pos)).collect();
                 if positions.is_empty() {
                     self.light_queued.clear();
+                    #[cfg(feature = "qa-relight-seams")]
+                    { self.repair_pending=false; }
                     break;
                 }
                 self.light_queued.clear();
@@ -247,6 +280,10 @@ impl FluidSystem {
                     next: 0,
                     can_skip_mesh: FOR_MESH && self.last_mesh_epoch == Some(world.external_light_epoch()),
                     phase2_draft: (Vec::new(), Vec::new()),
+                    #[cfg(feature = "qa-relight-seams")]
+                    repair: std::mem::take(&mut self.repair_pending),
+                    #[cfg(feature = "qa-relight-seams")]
+                    reconcile: HashSet::new(),
                 });
             }
             let job = self.light_active.as_mut().expect("grupo ativo");
@@ -262,12 +299,20 @@ impl FluidSystem {
                 if let Some(result) = world.relight_chunk_phase1(pos, &job.group) {
                     job.phase1.insert(pos, result);
                 }
-            } else if FOR_MESH && job.can_skip_mesh {
-                if world.relight_chunk_phase2_compare(pos, &job.phase1, &mut job.phase2_draft) {
-                    job.can_skip_mesh = false;
-                }
             } else {
-                world.relight_chunk_phase2(pos, &job.phase1);
+                #[cfg(feature = "qa-relight-seams")]
+                let repair=job.repair;
+                #[cfg(not(feature = "qa-relight-seams"))]
+                let repair=false;
+                if repair || (FOR_MESH && job.can_skip_mesh) {
+                    if world.relight_chunk_phase2_compare(pos,&job.phase1,&mut job.phase2_draft) {
+                        job.can_skip_mesh=false;
+                        // A troca devolve no rascunho os canais anteriores.
+                        // Não ler buffer quando não houve troca.
+                        #[cfg(feature = "qa-relight-seams")]
+                        if repair {job.reconcile.extend(changed_repair_faces(world,pos,&job.phase2_draft,&job.group,&job.phase1));}
+                    }
+                }else{world.relight_chunk_phase2(pos,&job.phase1);}
             }
             if job.next == job.positions.len() {
                 if job.phase == 1 {
@@ -281,6 +326,13 @@ impl FluidSystem {
                         done.extend(job.positions.iter().copied());
                     }
                     self.last_mesh_epoch = Some(epoch);
+                    #[cfg(feature = "qa-relight-seams")]
+                    if !job.reconcile.is_empty() {
+                        let mut next:Vec<_>=job.reconcile.drain().collect();next.sort_unstable();
+                        let mut enqueued=false;
+                        for p in next {if world.contains_chunk(p)&&self.light_queued.insert(p){self.light_pending.push_back(p);enqueued=true;}}
+                        if enqueued || !self.light_pending.is_empty(){self.repair_pending=true;}
+                    }
                     self.light_active = None;
                 }
             }

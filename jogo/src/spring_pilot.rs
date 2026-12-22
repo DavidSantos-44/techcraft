@@ -192,6 +192,14 @@ struct RelightProbeMetrics {
     left_units:u64,right_units:u64,left_light_ms:f64,right_light_ms:f64,left_arrival_ms:f64,right_arrival_ms:f64,
     surface_cells:usize,surface_sky:usize,surface_block:usize,witness:Option<RelightSurfaceWitness>,
     canonical_cells:Option<usize>,
+    target_trace:Vec<(usize,&'static str,Option<ChunkPos>,Option<(u8,u8)>,Option<(u8,u8)>)>,
+}
+fn trace_corner(metrics:&mut RelightProbeMetrics,a:&World,b:&World,tick:usize,action:&'static str,arrived:Option<ChunkPos>) {
+    let at=IVec3::new(159,173,-17);
+    let left=a.is_resident(at).then(||a.get_light(at));let right=b.is_resident(at).then(||b.get_light(at));
+    if metrics.target_trace.last().is_none_or(|e|e.3!=left || e.4!=right) {
+        metrics.target_trace.push((tick,action,arrived,left,right));
+    }
 }
 fn surface_probe(a:&World,b:&World,positions:&[ChunkPos])->(usize,usize,usize,Option<RelightSurfaceWitness>) {
     let mut cells=0;let mut sky=0;let mut block=0;let mut first=None;
@@ -264,6 +272,7 @@ fn compare_real_arrivals_probe(
     };
     let mut settled=false;
     let mut count=0;
+    if config.capture {trace_corner(metrics,&a,&b,0,"prime",None);}
     // O limite da prova original (1.200 ticks) começa depois da
     // última chegada. No recorte frio, 144 regiões entram em ~720
     // ticks; usar 1.200 totais encurtava a janela de estabilização
@@ -277,6 +286,7 @@ fn compare_real_arrivals_probe(
                     metrics.left_arrival_ms+=start.elapsed().as_secs_f64()*1000.;
                     let start=std::time::Instant::now();arrive(&mut b,&mut fb,prepared,pos);
                     metrics.right_arrival_ms+=start.elapsed().as_secs_f64()*1000.;
+                    trace_corner(metrics,&a,&b,tick,"arrival",Some(pos));
                 }else{
                     arrive(&mut a,&mut fa,original,pos);arrive(&mut b,&mut fb,prepared,pos);
                 }
@@ -314,6 +324,7 @@ fn compare_real_arrivals_probe(
             let post=(fa.light_backlog(),fb.light_backlog());
             metrics.ticks=count;metrics.left_peak=metrics.left_peak.max(prior.0).max(post.0);metrics.right_peak=metrics.right_peak.max(prior.1).max(post.1);
             metrics.left_final=post.0;metrics.right_final=post.1;metrics.left_units=fa.light_probe_units();metrics.right_units=fb.light_probe_units();
+            trace_corner(metrics,&a,&b,tick,"relight",None);
             metrics.backlog_diff_ticks+=usize::from(post.0!=post.1);
             // Drenagem líquida da fila, não contador de unidades executadas:
             // invalidação de revisão pode devolver unidades ao backlog.

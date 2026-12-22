@@ -71,6 +71,9 @@ fn one(r:&Reference,case:Case,reopened:bool,cold:bool,reverse:bool,schedule:Reli
     let ms=start.elapsed().as_secs_f64()*1000.;
     println!("SPRING_RELIGHT_CASE case={case:?} reopen={reopened} cold={cold} reverse={reverse} budget={} rep={repetition} outcome={outcome:?} ticks={} backlog_diff={} net_diff={} peak={}/{} final={}/{} net_drain={}/{} surface_cells={} sky={} block={} witness={:?} canonical_cells={:?} units={}/{} light_ms={:.3}/{:.3} arrival_ms={:.3}/{:.3} ms={ms:.3}",
         label(schedule),metrics.ticks,metrics.backlog_diff_ticks,metrics.net_drain_diff_ticks,metrics.left_peak,metrics.right_peak,metrics.left_final,metrics.right_final,metrics.left_net_drain,metrics.right_net_drain,metrics.surface_cells,metrics.surface_sky,metrics.surface_block,metrics.witness,metrics.canonical_cells,metrics.left_units,metrics.right_units,metrics.left_light_ms,metrics.right_light_ms,metrics.left_arrival_ms,metrics.right_arrival_ms);
+    if matches!(outcome,Err(ArrivalFailure::SurfaceLight{..})) || (matches!(case,Case::Spring)&&!reopened&&reverse&&matches!(schedule,RelightProbeSchedule::Units{left:1,right:4}|RelightProbeSchedule::Units{left:4,right:1})) {
+        println!("SPRING_RELIGHT_CORNER_TRACE case={case:?} reopen={reopened} cold={cold} reverse={reverse} budget={} transitions={:?}",label(schedule),metrics.target_trace);
+    }
     (outcome,metrics)
 }
 #[test]
