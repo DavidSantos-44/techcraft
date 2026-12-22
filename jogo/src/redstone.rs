@@ -883,6 +883,9 @@ impl Redstone {
     fn tick_observers(&mut self,world:&mut World,dt:f32,changed:&mut Vec<IVec3>)->usize{
         use crate::observer as o;
         world.observers.advance(dt);
+        // A ocupação dos frascos atualiza no tick de simulação; uma
+        // troca ida/volta antes dele não mudou o estado observado.
+        world.flush_observer_brewing();
         let mut used=0;
         while used<self.budget_per_tick {
             let Some(p)=world.observers.take_due()else{break;};used+=1;

@@ -67,6 +67,9 @@ pub(crate) struct ObserverQueue {
     // voxels de água/terreno que não têm observador algum perto.
     watching:HashMap<IVec3,u8>,
     pub(crate) dirty_outputs:HashSet<IVec3>,
+    // Propriedades do bloco virtualizadas em entidade de bloco. Agrupa
+    // a ocupação de frascos dentro do mesmo tick, não alterações de item.
+    pub(crate) brewing_edits:HashMap<IVec3,(u8,u8)>,
     pending: HashMap<IVec3,u64>,
     deadlines: BTreeSet<(u64,i32,i32,i32)>,
     seconds:f64,

@@ -6732,19 +6732,31 @@ impl App {
         (layout,pack)
     }
 
+    fn brewing_observer_mask(&self,pos:IVec3)->u8{
+        self.brewing.get(&pos).map_or(0,|b|b.bottles.iter().enumerate()
+            .fold(0,|mask,(i,slot)|mask|(u8::from(slot.is_some())<<i)))
+    }
+    fn notify_brewing_observer_mask(&mut self,pos:IVec3,before:u8){
+        let after=self.brewing_observer_mask(pos);
+        self.world.note_observer_brewing(pos,before,after);
+    }
+
     fn brewing_drop(&mut self, pos: IVec3, all: bool) -> Option<ItemStack> {
         if self.world.get_block(pos) != crate::block::BREWING_STAND {
             self.close_ui();
             return None;
         }
         let (layout, _) = self.brewing_layout_for();
+        let before=self.brewing_observer_mask(pos);
         let slot = match brewing_hit_test(&layout, self.mouse_ndc)? {
             BrewingHit::Inventory(i) => &mut self.survival.inventory.slots[i],
             BrewingHit::Ingredient => &mut self.brewing.get_mut(&pos)?.ingredient,
             BrewingHit::Fuel => &mut self.brewing.get_mut(&pos)?.fuel,
             BrewingHit::Bottle(i) => &mut self.brewing.get_mut(&pos)?.bottles[i],
         };
-        take_for_drop(slot, all)
+        let stack=take_for_drop(slot, all);
+        self.notify_brewing_observer_mask(pos,before);
+        stack
     }
 
     fn brewing_click(&mut self, pos: IVec3, right_button: bool) {
@@ -6756,6 +6768,7 @@ impl App {
         let Some(hit) = brewing_hit_test(layout, self.mouse_ndc) else {
             return;
         };
+        let before=self.brewing_observer_mask(pos);
         let shift = ui_shift_pressed(self.mod_keys());
         match hit {
             BrewingHit::Inventory(slot) => {
@@ -6867,6 +6880,7 @@ impl App {
                 self.brewing.insert(pos, state);
             }
         }
+        self.notify_brewing_observer_mask(pos,before);
     }
 
     /// Clique na tela da fornalha, com regra de entrada/combustível/saída.
@@ -8285,6 +8299,8 @@ impl App {
         // nenhum item é emprestado ao arquivo de um mundo carregado depois.
         self.close_ui();
         self.prune_item_frame_support();self.prune_sign_support(None);
+        self.world.flush_observer_brewing();
+        for dim in &mut self.inactive{dim.world.flush_observer_brewing();}
         if !self.world.valid_sign_records()||self.inactive.iter().any(|d|!d.world.valid_sign_records()){
             self.show_error("NÃO DEU PARA SALVAR","Texto de placas inválido. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
             return false;
@@ -15356,6 +15372,59 @@ mod tests_pocao_ciclo {
         assert!(state.bottles.iter().all(|b| b.is_some_and(|s|s.item==awkward)));
         assert_eq!(state.fuel_charges,BREWS_PER_BLAZE_POWDER-1);
         assert!(state.ingredient.is_none());
+    }
+
+    #[test]
+    fn observer_brewing_occupancy_ui_and_save_only_real_changes(){
+        use crate::observer as o;
+        let mut app=player_world();
+        app.world.set_block_quiet(STAND,BREWING_STAND);
+        let sensor=STAND+o::offset(3);
+        app.world.set_block_quiet(sensor,o::block(2,false));
+        app.player.pitch=-0.15;
+        stock(&mut app,0,ITEM_WATER_BOTTLE,1);stock(&mut app,1,ITEM_GLASS_BOTTLE,1);
+        stock(&mut app,2,ITEM_BLAZE_POWDER,1);stock(&mut app,3,ITEM_NETHER_WART,1);
+        let layout=open_stand(&mut app);
+        let on=|a:&App|o::state(a.world.get_block(sensor)).unwrap().powered;
+        let step=|a:&mut App,n|{for _ in 0..n{a.tick_scoped_redstone(0.05);}};
+        click(&mut app,layout.inventory[0]);click(&mut app,layout.bottles[0]);
+        // A alteração do bloco virtual acontece no tick, não no GUI.
+        assert!(!on(&app));step(&mut app,1);assert!(!on(&app));
+        step(&mut app,1);assert!(!on(&app));step(&mut app,1);assert!(on(&app));
+        step(&mut app,2);assert!(!on(&app));
+        // Troca de vidro por água no mesmo encaixe, combustível e
+        // ingrediente não mudam as propriedades HAS_BOTTLE.
+        click(&mut app,layout.inventory[1]);click(&mut app,layout.bottles[0]);
+        click(&mut app,layout.inventory[1]);
+        click(&mut app,layout.inventory[2]);click(&mut app,layout.fuel);
+        click(&mut app,layout.inventory[3]);click(&mut app,layout.ingredient);
+        assert!(app.cursor_stack.is_none());step(&mut app,5);assert!(!on(&app));
+        // Q na célula real esvazia o encaixe e solta um item.
+        let (l,b,r,t)=layout.bottles[0];app.mouse_ndc=((l+r)*0.5,(b+t)*0.5);
+        app.drop_key();assert_eq!(app.drops.len(),1);assert!(app.brewing[&STAND].bottles[0].is_none());
+        step(&mut app,3);assert!(on(&app));step(&mut app,2);assert!(!on(&app));
+        // Ida/volta antes do próximo tick não altera estado do bloco.
+        click(&mut app,layout.inventory[1]);click(&mut app,layout.bottles[1]);
+        click(&mut app,layout.bottles[1]);click(&mut app,layout.inventory[1]);
+        step(&mut app,5);assert!(!on(&app));
+        // Salvar logo após recolocar frasco conserva a alteração pendente,
+        // embora o ciclo da Redstone ainda não tenha sido chamado.
+        click(&mut app,layout.inventory[1]);click(&mut app,layout.bottles[0]);
+        let dir=std::env::temp_dir().join(format!("techcraft-observer-brew-{}",std::process::id()));
+        struct Guard(std::path::PathBuf);
+        impl Drop for Guard{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+        std::fs::create_dir(&dir).unwrap();let _guard=Guard(dir.clone());
+        let path=dir.join(crate::shell::WORLD_SAVE_FILE);
+        app.current_world=Some(WorldEntry{name:"QA observador poções".into(),slug:"qa-observador-pocoes".into(),
+            dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None});
+        assert!(app.save_game());
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.load_save_in_preview_scope(&path,None).unwrap();
+        assert_eq!(app.brewing[&STAND].bottles[0].unwrap().item,ITEM_WATER_BOTTLE);
+        step(&mut app,1);assert!(!on(&app));step(&mut app,1);assert!(on(&app));
+        step(&mut app,2);assert!(!on(&app));step(&mut app,5);assert!(!on(&app));
+        assert_eq!(app.drops.len(),1);
+        println!("OBSERVER_BREW_APP_OK insert=2 drop=1 swap=0 fuel=0 ingredient=0 coalesced=0 reopened=1");
     }
 
     #[test]

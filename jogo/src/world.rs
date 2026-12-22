@@ -972,6 +972,7 @@ impl World {
         use crate::observer as o;
         let before=o::state(old);
         let after=o::state(id);
+        if old==crate::block::BREWING_STAND{self.observers.brewing_edits.remove(&p);}
         // Mudanças de saída avisam também os receptores de um cubo
         // conduzido, inclusive quando quebramos o observador ligado.
         if before!=after{
@@ -999,6 +1000,25 @@ impl World {
             if o::state(self.get_block(candidate)).is_some_and(|s|s.facing==face&&!s.powered){
                 self.observers.schedule(candidate);
             }
+        }
+    }
+
+    /// HAS_BOTTLE_0/1/2 são estados booleanos do suporte vanilla. A
+    /// troca de inventário permanece separada da atualização do bloco.
+    #[cfg(feature="render")]
+    pub(crate) fn note_observer_brewing(&mut self,p:IVec3,before:u8,after:u8){
+        if before==after||self.get_block(p)!=crate::block::BREWING_STAND{return;}
+        let pending=self.observers.brewing_edits.entry(p).or_insert((before,after));
+        pending.1=after;
+        if pending.0==pending.1{self.observers.brewing_edits.remove(&p);}
+    }
+
+    pub(crate) fn flush_observer_brewing(&mut self){
+        if self.observers.brewing_edits.is_empty(){return;}
+        let mut changes:Vec<_>=std::mem::take(&mut self.observers.brewing_edits).into_keys().collect();
+        changes.sort_unstable_by_key(|p|(p.x,p.y,p.z));
+        for p in changes{
+            if self.get_block(p)==crate::block::BREWING_STAND{self.observer_sensor_edit(p);}
         }
     }
 
