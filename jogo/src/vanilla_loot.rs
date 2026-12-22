@@ -255,6 +255,7 @@ pub fn mob_vanilla_id(kind: MobKind) -> &'static str {
     match kind {
         MobKind::Pig => "pig",
         MobKind::Cow => "cow",
+        MobKind::MooshroomRed|MobKind::MooshroomBrown=>"mooshroom",
         MobKind::Chicken => "chicken",
         MobKind::Sheep => "sheep",
         MobKind::Zombie => "zombie",
@@ -279,6 +280,7 @@ pub fn mob_for_vanilla_id(id: &str) -> Option<MobKind> {
     Some(match id {
         "pig" => MobKind::Pig,
         "cow" => MobKind::Cow,
+        "mooshroom"=>MobKind::MooshroomRed,
         "chicken" => MobKind::Chicken,
         "sheep" => MobKind::Sheep,
         "zombie" => MobKind::Zombie,
@@ -299,7 +301,7 @@ pub fn mob_for_vanilla_id(id: &str) -> Option<MobKind> {
     })
 }
 
-pub const ALL_MOBS: [MobKind; 18] = [
+pub const ALL_MOBS: [MobKind; 20] = [
     MobKind::Pig,
     MobKind::Sheep,
     MobKind::Zombie,
@@ -316,7 +318,7 @@ pub const ALL_MOBS: [MobKind; 18] = [
     MobKind::Chicken,
     MobKind::Skeleton,
     MobKind::Creeper,
-    MobKind::Squid,MobKind::GlowSquid,
+    MobKind::Squid,MobKind::GlowSquid,MobKind::MooshroomRed,MobKind::MooshroomBrown,
 ];
 
 /// Baús de estrutura nossos e a tabela vanilla correspondente.

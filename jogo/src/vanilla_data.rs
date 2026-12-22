@@ -1822,6 +1822,8 @@ fn resolve_tag(
             }),
             "entity_type" => resolver.mob(id).map(|mob| {
                 out.mobs.insert(mob);
+                // Um único id Java representa ambas as variantes.
+                if mob==MobKind::MooshroomRed{out.mobs.insert(MobKind::MooshroomBrown);}
             }),
             _ => None,
         };

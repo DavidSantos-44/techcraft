@@ -1,6 +1,6 @@
 //! Mecânica do balde de leite, separada da seleção de entidade e do botão.
 //! Referência: https://www.minecraft.net/en-us/article/taking-inventory--milk-bucket
-use crate::item::{ItemRegistry, ItemStack, ITEM_BUCKET, ITEM_MILK_BUCKET};
+use crate::item::{ItemId, ItemRegistry, ItemStack, ITEM_BUCKET, ITEM_MILK_BUCKET};
 use crate::survival::{GameMode, SurvivalState};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -13,11 +13,17 @@ pub enum BucketUse {
 /// Chamar só depois do raycast confirmar uma vaca adulta viva à frente
 /// do bloco. Retira exatamente um balde em Sobrevivência.
 pub fn collect(player: &mut SurvivalState, registry: &ItemRegistry) -> BucketUse {
+    collect_container(player,registry,ITEM_BUCKET,ITEM_MILK_BUCKET)
+}
+
+/// Transação compartilhada de recipientes: uma unidade em Survival,
+/// sem consumir/duplicar a pilha de resultado em Creative.
+pub(crate) fn collect_container(player:&mut SurvivalState,registry:&ItemRegistry,empty:ItemId,result:ItemId)->BucketUse{
     let inv = &mut player.inventory;
     let slot = inv.selected;
     let Some(held) = inv.held() else { return BucketUse::Rejected; };
-    if held.item != ITEM_BUCKET || held.count == 0 { return BucketUse::Rejected; }
-    let filled = ItemStack::new(registry, ITEM_MILK_BUCKET, 1);
+    if held.item != empty || held.count == 0 { return BucketUse::Rejected; }
+    let filled = ItemStack::new(registry, result, 1);
     match player.mode {
         GameMode::Survival => {
             if !inv.consume_from(slot, 1) { return BucketUse::Rejected; }
@@ -30,7 +36,7 @@ pub fn collect(player: &mut SurvivalState, registry: &ItemRegistry) -> BucketUse
         }
         GameMode::Creative => {
             // Criativo: sem consumir, duplicar leite ou jogar no mundo.
-            if !inv.slots.iter().flatten().any(|it| it.item == ITEM_MILK_BUCKET) {
+            if !inv.slots.iter().flatten().any(|it| it.item == result) {
                 inv.add(filled, registry);
             }
             BucketUse::Applied

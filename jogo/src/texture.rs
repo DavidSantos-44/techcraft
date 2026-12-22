@@ -469,7 +469,10 @@ pub const TILE_HONEYCOMB:u16=TILE_BEEHIVE_FULL+1;
 pub const TILE_HONEY_BOTTLE:u16=TILE_HONEYCOMB+1;
 pub const TILE_HONEYCOMB_BLOCK:u16=TILE_HONEY_BOTTLE+1;
 pub const TILE_BEE_SHEET:u16=TILE_HONEYCOMB_BLOCK+1;
-pub const ATLAS_LAYERS:u32=TILE_BEE_SHEET as u32+4;
+// A frente Coguvaca só anexa ao fim; remapear constantes ao integrar novos tiles.
+pub const TILE_MOOSHROOM_RED_SHEET:u16=TILE_BEE_SHEET+4;
+pub const TILE_MOOSHROOM_BROWN_SHEET:u16=TILE_MOOSHROOM_RED_SHEET+1;
+pub const ATLAS_LAYERS:u32=TILE_MOOSHROOM_BROWN_SHEET as u32+1;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -4095,7 +4098,7 @@ pub fn generate_atlas() -> Vec<u8> {
     // nosso); o pacote externo sobrescreve em texpack::apply_to_atlas.
     for sheet in crate::mob_model::EntitySheet::ALL {
         if matches!(sheet, crate::mob_model::EntitySheet::Creeper | crate::mob_model::EntitySheet::EnderChest
-            | crate::mob_model::EntitySheet::Squid | crate::mob_model::EntitySheet::GlowSquid | crate::mob_model::EntitySheet::SignOak | crate::mob_model::EntitySheet::Bee | crate::mob_model::EntitySheet::BeeNectar | crate::mob_model::EntitySheet::BeeAngry | crate::mob_model::EntitySheet::BeeAngryNectar) {
+            | crate::mob_model::EntitySheet::Squid | crate::mob_model::EntitySheet::GlowSquid | crate::mob_model::EntitySheet::SignOak | crate::mob_model::EntitySheet::Bee | crate::mob_model::EntitySheet::BeeNectar | crate::mob_model::EntitySheet::BeeAngry | crate::mob_model::EntitySheet::BeeAngryNectar | crate::mob_model::EntitySheet::MooshroomRed | crate::mob_model::EntitySheet::MooshroomBrown) {
             continue; // camadas anexadas depois dos sprites legados
         }
         if sheet == crate::mob_model::EntitySheet::Skeleton {
@@ -4488,6 +4491,9 @@ pub fn generate_atlas() -> Vec<u8> {
         }}
     }
     for sheet in [crate::mob_model::EntitySheet::Bee,crate::mob_model::EntitySheet::BeeNectar,crate::mob_model::EntitySheet::BeeAngry,crate::mob_model::EntitySheet::BeeAngryNectar]{
+        out.extend_from_slice(&crate::mob_model::procedural_sheet(sheet));
+    }
+    for sheet in [crate::mob_model::EntitySheet::MooshroomRed,crate::mob_model::EntitySheet::MooshroomBrown]{
         out.extend_from_slice(&crate::mob_model::procedural_sheet(sheet));
     }
     debug_assert_eq!(out.len(), (ATLAS_LAYERS * TILE_SIZE * TILE_SIZE * 4) as usize);

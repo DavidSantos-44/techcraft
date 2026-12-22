@@ -3097,7 +3097,7 @@ impl App {
     fn mob_voice(kind: MobKind) -> Sound {
         Sound::MobAmbient(match kind {
             MobKind::Pig => MobVoice::Pig,
-            MobKind::Cow => MobVoice::Cow,
+            MobKind::Cow | MobKind::MooshroomRed | MobKind::MooshroomBrown => MobVoice::Cow,
             MobKind::Chicken => MobVoice::Chicken,
             MobKind::Squid=>MobVoice::Squid,MobKind::GlowSquid=>MobVoice::GlowSquid,
             MobKind::Sheep => MobVoice::Sheep,
@@ -4852,7 +4852,7 @@ impl App {
             let obstruction = hit.map_or(4.0, |h| h.distance.min(4.0));
             let target = if regular.is_some_and(|(_, d)| d <= obstruction)
                 || !self.held_stack().is_some_and(|st| {
-                    matches!(st.item, crate::item::ITEM_BUCKET | crate::item::ITEM_WHEAT)
+                    matches!(st.item, crate::item::ITEM_BUCKET | crate::item::ITEM_WHEAT | crate::item::ITEM_BOWL | crate::item::ITEM_SHEARS)
                 })
             {
                 regular
@@ -4862,7 +4862,7 @@ impl App {
                 let mut visible = None;
                 let time = self.start.elapsed().as_secs_f32();
                 for (index, mob) in self.mobs.iter().enumerate() {
-                    if mob.kind != MobKind::Cow || mob.is_juvenile()
+                    if !mob.kind.is_bovine() || mob.is_juvenile()
                         || mob.health <= 0.0 || mob.eco_id.is_some() {
                         continue;
                     }
@@ -4906,7 +4906,27 @@ impl App {
                     }
                     return;
                 }
-                if !block_closer && self.mobs[index].kind == MobKind::Cow
+                if !block_closer && self.eco.is_none() && self.mobs[index].kind.is_mooshroom()
+                    && self.held_stack().is_some_and(|st|st.item==crate::item::ITEM_BOWL){
+                    match crate::mooshroom::stew(&self.mobs[index],&mut self.survival,&self.items){
+                        crate::milk::BucketUse::Drop(item)=>self.drop_stack(item,0.),
+                        crate::milk::BucketUse::Applied=>self.audio.play(Sound::UiClick,0.6),
+                        crate::milk::BucketUse::Rejected=>{},
+                    }
+                    return;
+                }
+                if !block_closer && self.eco.is_none() && self.mobs[index].kind.is_mooshroom()
+                    && self.held_stack().is_some_and(|st|st.item==crate::item::ITEM_SHEARS){
+                    let has_space=self.mobs[index].farm_kept||self.mobs.iter().filter(|m|m.farm_kept).count()<crate::farm_save::CAP;
+                    if has_space{
+                        let mob=&mut self.mobs[index];
+                        if let Some(stack)=crate::mooshroom::shear(mob,&mut self.survival,&self.items){
+                            self.drops.push(DroppedItem::new(stack,mob.pos+Vec3::new(0.,0.6,0.),Vec3::new(0.,2.,0.)));
+                        }
+                    }
+                    return;
+                }
+                if !block_closer && self.mobs[index].kind.is_bovine()
                     && self.held_stack().is_some_and(|st| st.item == crate::item::ITEM_BUCKET)
                 {
                     let cow = &self.mobs[index];
@@ -18704,6 +18724,8 @@ mod entity_scratch_test;
 mod entity_view_test;
 #[cfg(test)]
 mod sheep_scene_tests;
+#[cfg(test)]
+mod mooshroom_tests;
 
 #[cfg(test)]
 mod rain_cpu_compare;

@@ -2744,6 +2744,8 @@ fn sheet_specs() -> Vec<(crate::mob_model::EntitySheet, &'static str, &'static [
     vec![
         (S::Pig, "entity/pig/pig", &[]),
         (S::Cow, "entity/cow/cow", &[]),
+        (S::MooshroomRed,"entity/cow/red_mooshroom",&[]),
+        (S::MooshroomBrown,"entity/cow/brown_mooshroom",&[]),
         (S::Squid,"entity/squid/squid",&[]),
         (S::GlowSquid,"entity/squid/glow_squid",&[]),
         (S::Chicken, "entity/chicken/chicken", &[]),

@@ -1,0 +1,46 @@
+name: "TechCraft: coguvacas vermelha e marrom"
+on:
+  push:
+    branches: ['dot/coguvacas-vanilla-qa']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  mooshroom:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: App, variantes, currais e arte local
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs --lib --test dot_mooshroom --test modelos_mobs --test telas_chefes --test pacote_texturas --test dot_vaca --test dot_tesoura --test dot_curral_codec --test dot_integracao_estado_puffer_moldura --test survival --test final -- --nocapture)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          foreach($marker in @('MOOSHROOM_INTERACTIONS_OK variants=2 filled_slot=2 full_drop=2 creative=2 creative_shear=2 converted=2 mushrooms_each=5 no_repeat=1','MOOSHROOM_SAVE_OK v66=1 mixed_v58=1 row_bytes=33 variants=2 malformed=2 legacy=1','MOOSHROOM_BREED_QA_OK parents=2 baby=1 cross_cow=0 juvenile_harvest=0 restored=1','MOOSHROOM_MODEL_OK sheets=2 mushrooms_each=3 cross_planes=2 doubled=1','MOOSHROOM_LOCAL_ART_OK sheets=2 mushroom_tiles_reused=2','MOOSHROOM_APP_OK variants=2 stews=2 milks=2 shears_uses=2 mushrooms_red=5 mushrooms_brown=5 cows=3 wheat=1 reopens=2 version_conditional=1','GENERAL_TEN_FOOTERS_OK sheep=58 ages=57 bees=56 signs=55 glow=54 squid=53 phase=52 frame=51 absorption=50 food=49 reopens=7 corrupt=2 legacy=1')){
+            if($status -ne 0 -or $out -cnotcontains $marker){throw "Faltou $marker"}
+          }
+      - name: Preparar cena descartável
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $dir=Join-Path $env:RUNNER_TEMP 'techcraft-qa-coguvaca-source'
+          $out=@(cargo +stable run --locked --example dot_qa_coguvaca -- $dir)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'MOOSHROOM_PREPARE_OK red=1 brown=1 cow=1 reach=3 version=66'){throw 'Preparador não passou'}
+      - name: Demais alvos
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs --all-targets

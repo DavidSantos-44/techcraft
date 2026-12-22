@@ -58,10 +58,14 @@ pub enum MobKind {
     Chicken,
     Squid,
     GlowSquid,
+    MooshroomRed,
+    MooshroomBrown,
 }
 
 impl MobKind {
     pub fn is_squid(self)->bool{matches!(self,Self::Squid|Self::GlowSquid)}
+    pub fn is_mooshroom(self)->bool{matches!(self,Self::MooshroomRed|Self::MooshroomBrown)}
+    pub fn is_bovine(self)->bool{self==Self::Cow||self.is_mooshroom()}
     /// Morador de vila: persiste longe do jogador (congela a IA) em vez
     /// de dar despawn como mob comum.
     pub fn is_village_mob(self) -> bool {
@@ -143,9 +147,9 @@ pub fn mob_def(kind: MobKind) -> MobDef {
             drop: (ITEM_RAW_CHICKEN, 1, 1),
             extra_drop: Some((ITEM_FEATHER, 0, 2)),
         },
-        MobKind::Cow => MobDef {
+        MobKind::Cow | MobKind::MooshroomRed | MobKind::MooshroomBrown => MobDef {
             kind,
-            name: "vaca",
+            name: match kind{MobKind::MooshroomRed=>"coguvaca vermelha",MobKind::MooshroomBrown=>"coguvaca marrom",_=>"vaca"},
             max_health: 10.0,
             speed: 1.5,
             half_width: 0.45,
@@ -2169,7 +2173,7 @@ impl Spawner {
         if world.dimension == Dimension::Final {
             return self.tick_final(world, mobs, player_pos, hostile_cap);
         }
-        let passive = mobs.iter().filter(|m| matches!(m.kind, MobKind::Pig | MobKind::Sheep | MobKind::Rabbit | MobKind::Cow | MobKind::Chicken)).count();
+        let passive = mobs.iter().filter(|m| matches!(m.kind, MobKind::Pig | MobKind::Sheep | MobKind::Rabbit | MobKind::Cow | MobKind::Chicken | MobKind::MooshroomRed | MobKind::MooshroomBrown)).count();
         let hostile = mobs
             .iter()
             .filter(|m| m.def().hostile || m.kind == MobKind::Enderman)
@@ -2242,7 +2246,7 @@ impl Spawner {
                         continue;
                     }
                 }
-                MobKind::PigZombie | MobKind::Villager | MobKind::Golem | MobKind::Blaze | MobKind::Ghast | MobKind::WitherSkeleton | MobKind::Squid | MobKind::GlowSquid => {
+                MobKind::PigZombie | MobKind::Villager | MobKind::Golem | MobKind::Blaze | MobKind::Ghast | MobKind::WitherSkeleton | MobKind::Squid | MobKind::GlowSquid | MobKind::MooshroomRed | MobKind::MooshroomBrown => {
                     // Não nasce pelo spawner comum (infernal/vila).
                     continue;
                 }

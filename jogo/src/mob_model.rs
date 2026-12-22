@@ -72,10 +72,10 @@ pub enum EntitySheet {
     Skeleton,
     Creeper,
     EnderChest,
-    Squid,GlowSquid,SignOak,Bee,BeeNectar,BeeAngry,BeeAngryNectar,
+    Squid,GlowSquid,SignOak,Bee,BeeNectar,BeeAngry,BeeAngryNectar,MooshroomRed,MooshroomBrown,
 }
 
-pub const ENTITY_SHEET_COUNT: u32 = 36;
+pub const ENTITY_SHEET_COUNT: u32 = 38;
 
 impl EntitySheet {
     pub const ALL: [EntitySheet; ENTITY_SHEET_COUNT as usize] = [
@@ -107,7 +107,7 @@ impl EntitySheet {
         EntitySheet::Chicken,
         EntitySheet::Skeleton,
         EntitySheet::Creeper,
-        EntitySheet::EnderChest,EntitySheet::Squid,EntitySheet::GlowSquid,EntitySheet::SignOak,EntitySheet::Bee,EntitySheet::BeeNectar,EntitySheet::BeeAngry,EntitySheet::BeeAngryNectar,
+        EntitySheet::EnderChest,EntitySheet::Squid,EntitySheet::GlowSquid,EntitySheet::SignOak,EntitySheet::Bee,EntitySheet::BeeNectar,EntitySheet::BeeAngry,EntitySheet::BeeAngryNectar,EntitySheet::MooshroomRed,EntitySheet::MooshroomBrown,
     ];
 
     /// Tamanho clássico da folha em px (UV normaliza por ele; pacote
@@ -116,7 +116,7 @@ impl EntitySheet {
         use EntitySheet::*;
         match self {
             Chicken | Cow | Pig | Sheep | SheepFur | Rabbit | Enderman | Spider | Blaze | Ghast
-            | WitherSkeleton | Skeleton | Creeper | Squid | GlowSquid | SignOak => (64.0, 32.0),
+            | WitherSkeleton | Skeleton | Creeper | Squid | GlowSquid | SignOak | MooshroomRed | MooshroomBrown => (64.0, 32.0),
             // Golem: folha clássica 128x128 REEMPACOTADA em 64x64
             // (ver GOLEM_REPACK) — UV normaliza pelo destino.
             Golem => (64.0, 64.0),
@@ -132,6 +132,8 @@ impl EntitySheet {
         if self==Self::Squid{tex::TILE_SQUID_SHEET}
         else if self==Self::GlowSquid{tex::TILE_GLOW_SQUID_SHEET}
         else if self==Self::SignOak{tex::TILE_OAK_SIGN_SHEET}
+        else if self==Self::MooshroomRed{tex::TILE_MOOSHROOM_RED_SHEET}
+        else if self==Self::MooshroomBrown{tex::TILE_MOOSHROOM_BROWN_SHEET}
         else if let Some(i)=[Self::Bee,Self::BeeNectar,Self::BeeAngry,Self::BeeAngryNectar].iter().position(|&x|x==self){
             tex::TILE_BEE_SHEET+i as u16
         }else if self == Self::EnderChest {
@@ -194,6 +196,8 @@ pub fn repack_golem_sheet(folha128: &[u8]) -> Vec<u8> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PartTex {
     Tile { side: u16, front: u16 },
+    /// Planta cruzada de bloco sobre entidade, duas diagonais com verso.
+    CrossPlant { tile:u16 },
     Sheet {
         sheet: EntitySheet,
         /// Offset UV em px da folha.
@@ -503,6 +507,17 @@ pub struct MobFace {
 
 pub fn part_faces(part: &MobPart) -> [MobFace; 6] {
     let c = part.corners();
+    if let PartTex::CrossPlant{tile}=part.tex{
+        // Mesma textura e dois planos cruzados do meshing de plantas,
+        // aqui acompanhando pose/rotação da entidade.
+        let faces=[[0,2,7,5],[5,7,2,0],[4,6,3,1],[1,3,6,4],[0;4],[0;4]];
+        let uvs=[[0.,1.],[0.,0.],[1.,0.],[1.,1.]];
+        return std::array::from_fn(|i|{
+            let corners=faces[i].map(|idx|c[idx]);
+            let normal=if i<4{(corners[1]-corners[0]).cross(corners[2]-corners[0]).normalized()}else{Vec3::new(0.,1.,0.)};
+            MobFace{normal,corners,tile,uvs,shade:if i<2{1.}else{0.86}}
+        });
+    }
     // Ordem: topo, fundo, frente (-Z), trás (+Z), oeste (-X), leste (+X).
     // Winding CCW visto de fora em TODAS as faces (pipeline do mundo
     // é FrontFace::Ccw + cull de costas): a normal geométrica dos
@@ -536,6 +551,7 @@ pub fn part_faces(part: &MobPart) -> [MobFace; 6] {
             [[0.0, 1.0], [0.0, 0.0], [1.0, 0.0], [1.0, 1.0]]
         };
         let (tile, uvs) = match part.tex {
+            PartTex::CrossPlant{..}=>unreachable!("plantas são despachadas antes"),
             PartTex::Tile { side, front } => {
                 (if face_idx == 2 { front } else { side }, base)
             }
@@ -784,6 +800,9 @@ pub fn live_mob_parts(mob: &crate::mobs::Mob, params: &MobModelParams) -> Vec<Mo
     if mob.is_sheared() {
         parts.retain(|part| !matches!(part.tex, PartTex::Sheet { sheet: EntitySheet::SheepFur, .. }));
     }
+    if mob.kind.is_mooshroom() && mob.is_juvenile(){
+        parts.retain(|part|!matches!(part.tex,PartTex::CrossPlant{..}));
+    }
     parts
 }
 
@@ -883,10 +902,14 @@ pub fn mob_parts(kind: MobKind, params: &MobModelParams) -> Vec<MobPart> {
             }
             parts
         }
-        Cow => {
-            let sheet = EntitySheet::Cow;
+        Cow | MooshroomRed | MooshroomBrown => {
+            let (sheet,coat) = match kind{
+                MooshroomRed=>(EntitySheet::MooshroomRed,[184,40,34]),
+                MooshroomBrown=>(EntitySheet::MooshroomBrown,[124,83,54]),
+                _=>(EntitySheet::Cow,[87,61,50]),
+            };
             let tile = tex::TILE_DIRT;
-            let coat = [87, 61, 50];
+            let mushroom=match kind {MooshroomRed=>Some(tex::TILE_RED_MUSHROOM),MooshroomBrown=>Some(tex::TILE_BROWN_MUSHROOM),_=>None};
             // Volume horizontal e quatro pernas em fase diagonal. As caixas
             // e a paleta procedural são próprias; UV segue a folha 64×32.
             let mut parts = vec![quad_body(
@@ -911,6 +934,17 @@ pub fn mob_parts(kind: MobKind, params: &MobModelParams) -> Vec<MobPart> {
             let udder = MobPart::bx(0.0, 8.0, 4.0, 4.0, 2.0, 5.0, tile, tile)
                 .sheet(sheet, [52.0, 0.0], [4.0, 6.0, 1.0], false, [191, 139, 133], Feature::None);
             parts.push(udder);
+            if let Some(mushroom)=mushroom{
+                let plant=|x,y,z|{
+                    let mut p=MobPart::bx(x,y,z,7.,7.,7.,tile,tile);
+                    p.tex=PartTex::CrossPlant{tile:mushroom};p
+                };
+                // Duas plantas sobre o corpo e uma acompanhando a cabeça.
+                parts.push(plant(-2.,19.,1.));
+                parts.push(plant(2.,19.,6.));
+                parts.extend(head_parts(vec![plant(0.,20.,-10.)],
+                    [0.,16.,-7.],params,-0.45));
+            }
             parts
         }
         Sheep => {
@@ -1512,7 +1546,7 @@ pub fn crystal_parts() -> Vec<MobPart> {
     ]
 }
 
-pub const ALL_MOBS: [MobKind; 18] = [
+pub const ALL_MOBS: [MobKind; 20] = [
     MobKind::Pig,
     MobKind::Sheep,
     MobKind::Rabbit,
@@ -1528,7 +1562,7 @@ pub const ALL_MOBS: [MobKind; 18] = [
     MobKind::Cow,
     MobKind::Chicken,
     MobKind::Skeleton,
-    MobKind::Creeper,MobKind::Squid,MobKind::GlowSquid,
+    MobKind::Creeper,MobKind::Squid,MobKind::GlowSquid,MobKind::MooshroomRed,MobKind::MooshroomBrown,
 ];
 
 
@@ -1871,6 +1905,8 @@ pub fn procedural_sheet(sheet: EntitySheet) -> Vec<u8> {
             let (kind, profession) = match sheet {
                 EntitySheet::Pig => (MobKind::Pig, None),
                 EntitySheet::Cow => (MobKind::Cow, None),
+                EntitySheet::MooshroomRed=>(MobKind::MooshroomRed,None),
+                EntitySheet::MooshroomBrown=>(MobKind::MooshroomBrown,None),
                 EntitySheet::Chicken => (MobKind::Chicken, None),
                 EntitySheet::Skeleton => (MobKind::Skeleton, None),
                 EntitySheet::Creeper => (MobKind::Creeper, None),
