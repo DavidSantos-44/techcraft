@@ -1,0 +1,56 @@
+name: "TechCraft: reduzir compilação das prévias sem mudar mundos"
+on:
+  push:
+    branches: [dot/qa-preparadores-rapidos]
+permissions:
+  contents: read
+jobs:
+  prep:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Aquecer bibliotecas dos dois perfis (fora da medição)
+        run: |
+          $features='render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app'
+          foreach($profile in @('debug','release')){
+            $args=@('build','--locked','--features',$features,'--lib')
+            if($profile -ceq 'release'){$args+='--release'}
+            cargo @args
+            if($LASTEXITCODE -ne 0){throw 'Falhou biblioteca'}
+          }
+      - name: Comparar construção e cenários byte a byte
+        run: |
+          $features='render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app'
+          $build=@{};$prepare=@{};$hashes=@{}
+          foreach($profile in @('release','debug')){
+            $args=@('build','--locked','--features',$features,'--example','dot_qa_abelhas_geral','--example','dot_qa_ovelhas_cores','--example','dot_sonda_nascente_subterranea')
+            if($profile -ceq 'release'){$args+='--release'}
+            $timer=[Diagnostics.Stopwatch]::StartNew()
+            cargo @args
+            if($LASTEXITCODE -ne 0){throw 'Falhou preparadores'}
+            $timer.Stop();$build[$profile]=$timer.ElapsedMilliseconds
+            $target=Join-Path $env:RUNNER_TEMP ("techcraft-prep-ab-"+$profile)
+            New-Item -ItemType Directory -Path $target | Out-Null
+            $timer.Restart()
+            & "target/$profile/examples/dot_qa_abelhas_geral.exe" (Join-Path $target 'bees')
+            if($LASTEXITCODE -ne 0){throw 'Falhou abelhas'}
+            & "target/$profile/examples/dot_qa_ovelhas_cores.exe" (Join-Path $target 'sheep')
+            if($LASTEXITCODE -ne 0){throw 'Falhou ovelhas'}
+            & "target/$profile/examples/dot_sonda_nascente_subterranea.exe" '--world-pair' (Join-Path $target 'springs')
+            if($LASTEXITCODE -ne 0){throw 'Falhou nascentes'}
+            $timer.Stop();$prepare[$profile]=$timer.ElapsedMilliseconds
+            $hashes[$profile]=@(Get-ChildItem -LiteralPath $target -Recurse -Filter mundo.dvxl | Sort-Object FullName | ForEach-Object {
+              $relative=$_.FullName.Substring($target.Length+1)
+              $hash=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
+              "$relative=$hash"
+            })
+            if($hashes[$profile].Count -ne 3){throw 'Mundos incompletos'}
+            $hashes[$profile] | Write-Output
+          }
+          if(Compare-Object $hashes['release'] $hashes['debug'] -CaseSensitive){throw 'Mundos divergentes'}
+          Write-Output "PREPARER_BUILD_AB_OK worlds=3 exact=1 release_build_ms=$($build['release']) debug_build_ms=$($build['debug']) release_prepare_ms=$($prepare['release']) debug_prepare_ms=$($prepare['debug'])"
