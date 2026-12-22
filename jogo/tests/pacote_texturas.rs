@@ -2416,3 +2416,54 @@ fn painting_catalog_local_tag_assets_e_atlas_sem_copiar_arte(){
     std::fs::remove_dir_all(root).unwrap();
     println!("PAINTING_LOCAL_ART_OK variants=2 tag=1 back=1 item=1 prior_layers=1 rejected=2");
 }
+
+#[test]
+fn placa_suspensa_qa_arte_local_append(){
+    use jogo_voxel::mob_model::EntitySheet;
+    let dir=temp_dir("placa-suspensa-local");let jar=dir.join("hanging-sign.jar");
+    std::fs::write(&jar,encode_zip(&[
+        ("assets/minecraft/textures/item/oak_hanging_sign.png",0,solid_png(16,16,[133,82,50,255])),
+        ("assets/minecraft/textures/entity/signs/hanging/oak.png",0,solid_png(64,32,[190,145,81,255])),
+    ])).unwrap();
+    let pack=load_from_path(&jar).unwrap();
+    assert_eq!(pack.item_icon("placa suspensa de carvalho").unwrap().pixel(0,0),[133,82,50,255]);
+    assert_eq!(pack.sheet(EntitySheet::HangingSignOak).unwrap().pixel(0,0),[190,145,81,255]);
+    assert_eq!(tex::TILE_HANGING_OAK_ITEM,tex::TILE_STRIPPED_OAK_TOP+1);
+    assert_eq!(EntitySheet::HangingSignOak.layer(),tex::TILE_HANGING_OAK_ITEM+1);
+    assert_eq!(tex::generate_atlas().len(),(tex::ATLAS_LAYERS*tex::TILE_SIZE*tex::TILE_SIZE*4)as usize);
+    std::fs::remove_dir_all(dir).unwrap();
+    println!("HANGING_QA_ART_OK item=1 sheet=1 append=1");
+}
+
+#[test]
+fn suporte_armadura_qa_local_sheet_and_item(){
+    use jogo_voxel::mob_model::EntitySheet;
+    let dir=temp_dir("suporte-armadura-local");let jar=dir.join("armor-stand.jar");
+    std::fs::write(&jar,encode_zip(&[
+        ("assets/minecraft/textures/item/armor_stand.png",0,solid_png(16,16,[133,82,50,255])),
+        ("assets/minecraft/textures/entity/armorstand/wood.png",0,solid_png(64,64,[190,145,81,255])),
+    ])).unwrap();
+    let pack=load_from_path(&jar).unwrap();
+    assert_eq!(pack.item_icon("suporte de armadura").unwrap().pixel(0,0),[133,82,50,255]);
+    assert_eq!(pack.sheet(EntitySheet::ArmorStand).unwrap().pixel(0,0),[190,145,81,255]);
+    assert_eq!(tex::TILE_ARMOR_STAND_ITEM,tex::TILE_HANGING_OAK_SHEET+1);
+    assert_eq!(EntitySheet::ArmorStand.layer(),tex::TILE_ARMOR_STAND_ITEM+1);
+    assert_eq!(tex::generate_atlas().len(),(tex::ATLAS_LAYERS*tex::TILE_SIZE*tex::TILE_SIZE*4)as usize);
+    std::fs::remove_dir_all(dir).unwrap();
+    println!("ARMOR_STAND_ART_QA_OK item=1 sheet=1 append=1");
+}
+
+#[test]
+fn vaso_qa_arte_local_ingredientes(){
+    let dir=temp_dir("vaso-flor-local");let jar=dir.join("pot.jar");
+    std::fs::write(&jar,encode_zip(&[
+        ("assets/minecraft/textures/item/flower_pot.png",0,solid_png(16,16,[140,80,40,255])),
+        ("assets/minecraft/textures/item/clay_ball.png",0,solid_png(16,16,[160,170,180,255])),
+        ("assets/minecraft/textures/item/brick.png",0,solid_png(16,16,[190,95,50,255])),
+    ])).unwrap();
+    let pack=load_from_path(&jar).unwrap();
+    assert_eq!(pack.item_icon("vaso de flor").unwrap().pixel(0,0),[140,80,40,255]);
+    assert_eq!(pack.item_icon("bola de argila").unwrap().pixel(0,0),[160,170,180,255]);
+    assert_eq!(pack.item_icon("tijolo").unwrap().pixel(0,0),[190,95,50,255]);
+    std::fs::remove_dir_all(dir).unwrap();println!("FLOWER_POT_ART_QA_OK icons=3");
+}

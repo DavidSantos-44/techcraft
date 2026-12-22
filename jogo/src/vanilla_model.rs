@@ -227,6 +227,8 @@ pub fn block_mappings() -> Vec<BlockMapping> {
     push(SAPLING, "oak_sapling", vec![]);
     push(TALL_GRASS, "short_grass", vec![]);
     push(FLOWER, "poppy", vec![]);
+    for n in 0..=8u8{let pot=crate::flower_pot::Pot(n);push(pot.id(),pot.model(),vec![]);}
+    push(crate::block::CLAY,"clay",vec![]);
     push(crate::block::DANDELION,"dandelion",vec![]);
     for face in 0..6 {
         let name=match face{4=>"up",5=>"down",_=>facing_name(face)};

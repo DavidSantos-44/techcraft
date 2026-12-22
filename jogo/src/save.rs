@@ -235,6 +235,9 @@ pub const SAVE_VERSION_SIGN_STYLE:u32=61;
 pub const SAVE_VERSION_HONEY_BLOCK:u32=64;
 pub const SAVE_VERSION_CHAINS:u32=65;
 pub const SAVE_VERSION_OAK_AXES:u32=68;
+pub const SAVE_VERSION_HANGING_SIGNS:u32=72;
+pub const SAVE_VERSION_ARMOR_STANDS:u32=74;
+pub const SAVE_VERSION_CLAY_POTS:u32=75;
 const GENERAL_ITEM_FRAME_FOOTER:&[u8;4]=b"IFM2";
 pub const SAVE_VERSION_SQUID:u32=53;
 const SQUID_FOOTER:&[u8;4]=b"SQI1";
@@ -265,7 +268,7 @@ const ENDER_STORAGE_FOOTER: &[u8; 4] = b"END1";
 fn supported_save_version(version: u32) -> bool {
     (1..=SAVE_VERSION_DISCOVERY).contains(&version)
         || matches!(version, SAVE_VERSION_ENDER_STORAGE | SAVE_VERSION_DRAGON_TROPHY | SAVE_VERSION_CHORUS_FLOWER | SAVE_VERSION_ELYTRA_REPAIR | SAVE_VERSION_PHANTOM_REST)
-        || matches!(version, SAVE_VERSION_AQUIFER_PERIMETER | SAVE_VERSION_FOOD_EXHAUSTION | SAVE_VERSION_ABSORPTION | SAVE_VERSION_GENERAL_ITEM_FRAME | SAVE_VERSION_EFFECT_PHASE | SAVE_VERSION_SQUID | SAVE_VERSION_GLOW_FRAME | SAVE_VERSION_SIGNS | SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SHEEP_COLORS | SAVE_VERSION_OBSERVER | SAVE_VERSION_VILLAGER_RESTOCK | SAVE_VERSION_PAINTINGS | SAVE_VERSION_SIGN_STYLE | SAVE_VERSION_HIVE_BUNDLES | SAVE_VERSION_HONEY_BLOCK | SAVE_VERSION_CHAINS | SAVE_VERSION_OAK_AXES)
+        || matches!(version, SAVE_VERSION_AQUIFER_PERIMETER | SAVE_VERSION_FOOD_EXHAUSTION | SAVE_VERSION_ABSORPTION | SAVE_VERSION_GENERAL_ITEM_FRAME | SAVE_VERSION_EFFECT_PHASE | SAVE_VERSION_SQUID | SAVE_VERSION_GLOW_FRAME | SAVE_VERSION_SIGNS | SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SHEEP_COLORS | SAVE_VERSION_OBSERVER | SAVE_VERSION_VILLAGER_RESTOCK | SAVE_VERSION_PAINTINGS | SAVE_VERSION_SIGN_STYLE | SAVE_VERSION_HIVE_BUNDLES | SAVE_VERSION_HONEY_BLOCK | SAVE_VERSION_CHAINS | SAVE_VERSION_OAK_AXES | SAVE_VERSION_HANGING_SIGNS | SAVE_VERSION_ARMOR_STANDS|SAVE_VERSION_CLAY_POTS)
 }
 const DISCOVERY_FOOTER: &[u8;4] = b"RCP1";
 use crate::vanilla_data::recipe_discovery::DiscoverySave;
@@ -756,6 +759,9 @@ fn saved_item_matches(slot: Option<ItemStack>, item: ItemId) -> bool {
     slot.is_some_and(|stack| stack.item == item && stack.count > 0)
 }
 
+
+
+
 /// Resumo conservador antes de olhar os voxels. IDs acima da
 /// máscara sinalizam "talvez"; o trecho real ainda é a prova.
 fn world_references_honey_block(world:&World)->bool{
@@ -790,6 +796,12 @@ pub(crate) fn tech_references_item(tech:&TechState,item:ItemId)->bool{
                 ||amounts(&j.missing)||buffer(j.output_buffer)||j.steps.iter().any(|s|s.output==item
                     ||amounts(&s.inputs)||amounts(&s.reserved)||buffer(s.output_buffer))))
 }
+fn world_references_clay_pots(w:&World)->bool{
+    let valid=|id:BlockId|id==crate::block::CLAY||crate::flower_pot::Pot::from_id(id).is_some();
+    w.chunks().any(|c|c.section_summaries().iter().enumerate().any(|(n,sum)|
+        sum.any_id(valid)&&c.blocks()[n*crate::chunk::SECTION_VOLUME..(n+1)*crate::chunk::SECTION_VOLUME].iter().any(|&id|valid(id))))
+}
+
 
 fn player_save_has_item(player: Option<&PlayerSave>, item: ItemId) -> bool {
     player.is_some_and(|p| {
@@ -1366,11 +1378,64 @@ fn game_to_bytes_body(
         let inner:[u8;4]=out[4..8].try_into().unwrap();out.extend_from_slice(&inner);out.extend_from_slice(b"OAX1");
         out[4..8].copy_from_slice(&SAVE_VERSION_OAK_AXES.to_le_bytes());
     }
+    let hanging=crate::item::ITEM_OAK_HANGING_SIGN;
+    let hanging_refs=has_vanilla_item(hanging)
+        ||ender_storage.is_some_and(|c|c.slots.iter().any(|&s|saved_item_matches(s,hanging)))
+        ||std::iter::once((world,extras)).chain(others.iter().copied()).any(|(w,e)|
+            w.sign_texts().keys().any(|&p|crate::hanging_sign::HangingPose::from_raw(w.get_block(p).0).is_some())
+            ||w.item_frames().iter().any(|f|saved_item_matches(f.content,hanging))
+            ||w.campfire_records().iter().any(|c|c.slots.iter().flatten().any(|s|s.input.item==hanging))
+            ||e.tech.is_some_and(|t|tech_references_item(t,hanging)));
+    if hanging_refs{
+        let inner:[u8;4]=out[4..8].try_into().unwrap();out.extend_from_slice(&inner);out.extend_from_slice(b"HSG1");
+        out[4..8].copy_from_slice(&SAVE_VERSION_HANGING_SIGNS.to_le_bytes());
+    }
+    let stand_item=crate::item::ITEM_ARMOR_STAND;
+    let stand_inventory=has_vanilla_item(stand_item)
+        ||ender_storage.is_some_and(|c|c.slots.iter().any(|&s|saved_item_matches(s,stand_item)))
+        ||std::iter::once((world,extras)).chain(others.iter().copied()).any(|(w,e)|
+            w.item_frames().iter().any(|f|saved_item_matches(f.content,stand_item))
+            ||w.campfire_records().iter().any(|c|c.slots.iter().flatten().any(|s|s.input.item==stand_item))
+            ||e.tech.is_some_and(|t|tech_references_item(t,stand_item)));
+    let start=out.len();
+    write_ground_archives(&mut out,ARMOR_STAND_ARCHIVE,world,others,World::armor_stands,write_armor_stand);
+    if out.len()!=start||stand_inventory{
+        let inner:[u8;4]=out[4..8].try_into().unwrap();let size=(out.len()-start)as u32;
+        out.extend_from_slice(&size.to_le_bytes());out.extend_from_slice(&inner);out.extend_from_slice(b"AST2");
+        out[4..8].copy_from_slice(&SAVE_VERSION_ARMOR_STANDS.to_le_bytes());
+    }
+    let clay_items=[crate::item::ITEM_FLOWER_POT,crate::item::ITEM_BRICK,crate::item::ITEM_CLAY_BALL,crate::item::ITEM_CLAY];
+    let clay_refs=clay_items.into_iter().any(|item|has_vanilla_item(item)
+        ||ender_storage.is_some_and(|c|c.slots.iter().any(|&s|saved_item_matches(s,item)))
+        ||std::iter::once((world,extras)).chain(others.iter().copied()).any(|(w,e)|
+            w.item_frames().iter().any(|f|saved_item_matches(f.content,item))
+            ||w.campfire_records().iter().any(|c|c.slots.iter().flatten().any(|s|s.input.item==item))
+            ||e.tech.is_some_and(|t|tech_references_item(t,item))))
+        ||std::iter::once(world).chain(others.iter().map(|(w,_)|*w)).any(world_references_clay_pots);
+    if clay_refs{let inner:[u8;4]=out[4..8].try_into().unwrap();out.extend_from_slice(&inner);out.extend_from_slice(b"POT1");out[4..8].copy_from_slice(&SAVE_VERSION_CLAY_POTS.to_le_bytes());}
     let crc = crc32(&out);
     out.extend_from_slice(&crc.to_le_bytes());
     out
 }
 
+const ARMOR_STAND_ARCHIVE:&[u8;4]=b"AST1";
+fn write_armor_stand(out:&mut Vec<u8>,stand:&crate::armor_stand::Stand){
+    for n in [stand.pos.x,stand.pos.y,stand.pos.z,stand.vertical]{out.extend_from_slice(&n.to_le_bytes());}
+    out.push(stand.rotation);out.push(stand.hit_window);
+    for slot in stand.armor{write_slot(out,slot);}
+}
+fn read_armor_stands(reader:&mut Reader<'_>,world:&mut World,others:&mut [DimensionSave])->Result<(),SaveError>{
+    let reg=crate::item::ItemRegistry::new();
+    read_ground_archives(reader,world,others,crate::armor_stand::MAX_STANDS,58,58+4*crate::item::ITEM_NAME_BYTES,|r,count,w|{
+        let mut rows=Vec::with_capacity(count);
+        for _ in 0..count{
+            let pos=Vec3::new(r.f32()?,r.f32()?,r.f32()?);let vertical=r.f32()?;let rotation=r.u8()?;let hit_window=r.u8()?;
+            let mut armor=[None;4];for slot in &mut armor{*slot=r.slot(5)?;}
+            rows.push(crate::armor_stand::Stand{pos,vertical,rotation,hit_window,armor});
+        }
+        if !w.restore_armor_stands(rows,&reg){return Err(SaveError::CorruptChunk);}Ok(())
+    })
+}
 const FARM_ARCHIVES: &[u8;4] = b"FAC1";
 const COD_ARCHIVES: &[u8;4] = b"COD1";
 const FALL_ARCHIVES: &[u8;4] = b"FAL1";
@@ -2792,20 +2857,45 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         return Err(SaveError::UnsupportedVersion(actual_version));
     }
     let outermost_version=actual_version;
-    let oak_version=actual_version==SAVE_VERSION_OAK_AXES;
+    let clay_version=actual_version==SAVE_VERSION_CLAY_POTS;
+    let (body,version_before_pots)=if clay_version{
+        let f=body.len().checked_sub(8).filter(|&i|i>=8).ok_or(SaveError::Truncated)?;
+        if &body[f+4..]!=b"POT1"{return Err(SaveError::CorruptChunk);}
+        let inner=u32::from_le_bytes(body[f..f+4].try_into().unwrap());
+        if inner==SAVE_VERSION_CLAY_POTS||!supported_save_version(inner){return Err(SaveError::CorruptChunk);}
+        (&body[..f],inner)
+    }else{(body,actual_version)};
+    let (body,version_before_stands,stand_payload)=if version_before_pots==SAVE_VERSION_ARMOR_STANDS{
+        let f=body.len().checked_sub(12).filter(|&i|i>=8).ok_or(SaveError::Truncated)?;
+        if &body[f+8..]!=b"AST2"{return Err(SaveError::CorruptChunk);}
+        let len=u32::from_le_bytes(body[f..f+4].try_into().unwrap())as usize;
+        let inner=u32::from_le_bytes(body[f+4..f+8].try_into().unwrap());
+        if matches!(inner,SAVE_VERSION_ARMOR_STANDS|SAVE_VERSION_CLAY_POTS)||!supported_save_version(inner){return Err(SaveError::CorruptChunk);}
+        let start=f.checked_sub(len).filter(|&i|i>=8).ok_or(SaveError::CorruptChunk)?;
+        (&body[..start],inner,Some(&body[start..f]))
+    }else{(body,version_before_pots,None)};
+    let hanging_version=version_before_stands==SAVE_VERSION_HANGING_SIGNS;
+    let (body,version_before_hanging)=if hanging_version{
+        let f=body.len().checked_sub(8).filter(|&i|i>=8).ok_or(SaveError::Truncated)?;
+        if &body[f+4..]!=b"HSG1"{return Err(SaveError::CorruptChunk);}
+        let inner=u32::from_le_bytes(body[f..f+4].try_into().unwrap());
+        if matches!(inner,SAVE_VERSION_HANGING_SIGNS|SAVE_VERSION_ARMOR_STANDS|SAVE_VERSION_CLAY_POTS)||!supported_save_version(inner){return Err(SaveError::CorruptChunk);}
+        (&body[..f],inner)
+    }else{(body,version_before_stands)};
+    let oak_version=version_before_hanging==SAVE_VERSION_OAK_AXES;
     let (body,version_before_oak)=if oak_version{
         let f=body.len().checked_sub(8).filter(|&i|i>=8).ok_or(SaveError::Truncated)?;
         if &body[f+4..]!=b"OAX1"{return Err(SaveError::CorruptChunk);}
         let inner=u32::from_le_bytes(body[f..f+4].try_into().unwrap());
-        if inner==SAVE_VERSION_OAK_AXES||!supported_save_version(inner){return Err(SaveError::CorruptChunk);}
+        if matches!(inner,SAVE_VERSION_OAK_AXES|SAVE_VERSION_HANGING_SIGNS|SAVE_VERSION_ARMOR_STANDS|SAVE_VERSION_CLAY_POTS)||!supported_save_version(inner){return Err(SaveError::CorruptChunk);}
         (&body[..f],inner)
-    }else{(body,actual_version)};
+    }else{(body,version_before_hanging)};
     let chain_version=version_before_oak==SAVE_VERSION_CHAINS;
     let (body,version_before_chains)=if chain_version{
         let f=body.len().checked_sub(8).filter(|&i|i>=8).ok_or(SaveError::Truncated)?;
         if &body[f+4..]!=b"CHN1"{return Err(SaveError::CorruptChunk);}
         let inner=u32::from_le_bytes(body[f..f+4].try_into().unwrap());
-        if matches!(inner,SAVE_VERSION_CHAINS|SAVE_VERSION_OAK_AXES)||!supported_save_version(inner){return Err(SaveError::CorruptChunk);}
+        if matches!(inner,SAVE_VERSION_CHAINS|SAVE_VERSION_OAK_AXES | SAVE_VERSION_HANGING_SIGNS|SAVE_VERSION_ARMOR_STANDS|SAVE_VERSION_CLAY_POTS)||!supported_save_version(inner){return Err(SaveError::CorruptChunk);}
         (&body[..f],inner)
     }else{(body,version_before_oak)};
     let honey_version=version_before_chains==SAVE_VERSION_HONEY_BLOCK;
@@ -2813,7 +2903,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         let f=body.len().checked_sub(8).filter(|&i|i>=8).ok_or(SaveError::Truncated)?;
         if &body[f+4..]!=b"HNY1"{return Err(SaveError::CorruptChunk);}
         let inner=u32::from_le_bytes(body[f..f+4].try_into().unwrap());
-        if matches!(inner,SAVE_VERSION_HONEY_BLOCK|SAVE_VERSION_CHAINS|SAVE_VERSION_OAK_AXES)||!supported_save_version(inner){return Err(SaveError::CorruptChunk);}
+        if matches!(inner,SAVE_VERSION_HONEY_BLOCK|SAVE_VERSION_CHAINS|SAVE_VERSION_OAK_AXES | SAVE_VERSION_HANGING_SIGNS|SAVE_VERSION_ARMOR_STANDS|SAVE_VERSION_CLAY_POTS)||!supported_save_version(inner){return Err(SaveError::CorruptChunk);}
         (&body[..f],inner)
     }else{(body,version_before_chains)};
     let (body,version_before_style,style_payload)=if version_before_honey==SAVE_VERSION_SIGN_STYLE{
@@ -2821,7 +2911,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         if &body[f+8..]!=b"SGS2"{return Err(SaveError::CorruptChunk);}
         let len=u32::from_le_bytes(body[f..f+4].try_into().unwrap())as usize;
         let inner=u32::from_le_bytes(body[f+4..f+8].try_into().unwrap());
-        if !supported_save_version(inner)||matches!(inner,SAVE_VERSION_SIGN_STYLE|SAVE_VERSION_HONEY_BLOCK|SAVE_VERSION_CHAINS|SAVE_VERSION_OAK_AXES){return Err(SaveError::CorruptChunk);}
+        if !supported_save_version(inner)||matches!(inner,SAVE_VERSION_SIGN_STYLE|SAVE_VERSION_HONEY_BLOCK|SAVE_VERSION_CHAINS|SAVE_VERSION_OAK_AXES | SAVE_VERSION_HANGING_SIGNS){return Err(SaveError::CorruptChunk);}
         if len<26||len>6+3*crate::sign::MAX_SIGNS*20{return Err(SaveError::CorruptChunk);}
         let start=f.checked_sub(len).filter(|&i|i>=8).ok_or(SaveError::CorruptChunk)?;
         (&body[..start],inner,Some(&body[start..f]))
@@ -2832,7 +2922,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         if &body[f+8..]!=b"HVB2"{return Err(SaveError::CorruptChunk);}
         let len=u32::from_le_bytes(body[f..f+4].try_into().unwrap())as usize;
         let inner=u32::from_le_bytes(body[f+4..f+8].try_into().unwrap());
-        if matches!(inner,SAVE_VERSION_HIVE_BUNDLES|SAVE_VERSION_SIGN_STYLE|SAVE_VERSION_HONEY_BLOCK|SAVE_VERSION_CHAINS|SAVE_VERSION_OAK_AXES)||!supported_save_version(inner){return Err(SaveError::CorruptChunk);}
+        if matches!(inner,SAVE_VERSION_HIVE_BUNDLES|SAVE_VERSION_SIGN_STYLE|SAVE_VERSION_HONEY_BLOCK|SAVE_VERSION_CHAINS|SAVE_VERSION_OAK_AXES | SAVE_VERSION_HANGING_SIGNS|SAVE_VERSION_ARMOR_STANDS|SAVE_VERSION_CLAY_POTS)||!supported_save_version(inner){return Err(SaveError::CorruptChunk);}
         let start=f.checked_sub(len).filter(|&i|i>=8).ok_or(SaveError::CorruptChunk)?;
         (&body[..start],inner,Some(&body[start..f]))
     }else{(body,version_before_style,None)};
@@ -2843,7 +2933,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         let size=u32::from_le_bytes(body[footer..footer+4].try_into().unwrap())as usize;
         if size<8||size>8+3*crate::painting::MAX_PAINTINGS*(17+crate::painting::MAX_PAINTING_ID){return Err(SaveError::CorruptChunk);}
         let inner=u32::from_le_bytes(body[footer+4..footer+8].try_into().unwrap());
-        if inner<SAVE_VERSION||inner>=SAVE_VERSION_PAINTINGS||matches!(inner,SAVE_VERSION_SIGN_STYLE | SAVE_VERSION_HIVE_BUNDLES | SAVE_VERSION_HONEY_BLOCK | SAVE_VERSION_CHAINS | SAVE_VERSION_OAK_AXES)||!supported_save_version(inner){return Err(SaveError::CorruptChunk);}
+        if inner<SAVE_VERSION||inner>=SAVE_VERSION_PAINTINGS||matches!(inner,SAVE_VERSION_SIGN_STYLE | SAVE_VERSION_HIVE_BUNDLES | SAVE_VERSION_HONEY_BLOCK | SAVE_VERSION_CHAINS | SAVE_VERSION_OAK_AXES|SAVE_VERSION_HANGING_SIGNS|SAVE_VERSION_ARMOR_STANDS|SAVE_VERSION_CLAY_POTS)||!supported_save_version(inner){return Err(SaveError::CorruptChunk);}
         let start=footer.checked_sub(size).filter(|&i|i>=8).ok_or(SaveError::Truncated)?;
         (&body[..start],inner,Some(&body[start..footer]))
     }else{(body,actual_version,None)};
@@ -2852,7 +2942,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         if &body[f+8..]!=VILLAGER_RESTOCK_FOOTER{return Err(SaveError::CorruptChunk);}
         let n=u32::from_le_bytes(body[f..f+4].try_into().unwrap())as usize;
         let inner=u32::from_le_bytes(body[f+4..f+8].try_into().unwrap());
-        if n<22||inner<SAVE_VERSION||inner>=SAVE_VERSION_VILLAGER_RESTOCK||matches!(inner,SAVE_VERSION_SIGN_STYLE | SAVE_VERSION_HIVE_BUNDLES | SAVE_VERSION_HONEY_BLOCK | SAVE_VERSION_CHAINS | SAVE_VERSION_OAK_AXES)||!supported_save_version(inner){return Err(SaveError::CorruptChunk);}
+        if n<22||inner<SAVE_VERSION||inner>=SAVE_VERSION_VILLAGER_RESTOCK||matches!(inner,SAVE_VERSION_SIGN_STYLE | SAVE_VERSION_HIVE_BUNDLES | SAVE_VERSION_HONEY_BLOCK | SAVE_VERSION_CHAINS | SAVE_VERSION_OAK_AXES|SAVE_VERSION_HANGING_SIGNS|SAVE_VERSION_ARMOR_STANDS|SAVE_VERSION_CLAY_POTS)||!supported_save_version(inner){return Err(SaveError::CorruptChunk);}
         let start=f.checked_sub(n).filter(|&i|i>=8).ok_or(SaveError::Truncated)?;
         (&body[..start],inner,Some(&body[start..f]))
     }else{(body,actual_version,None)};
@@ -2862,7 +2952,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         let size=u32::from_le_bytes(body[footer..footer+4].try_into().unwrap())as usize;
         if size<8||size>8+19*crate::observer::MAX_RECORDS{return Err(SaveError::CorruptChunk);}
         let inner=u32::from_le_bytes(body[footer+4..footer+8].try_into().unwrap());
-        if inner<SAVE_VERSION||inner>=SAVE_VERSION_OBSERVER||matches!(inner,SAVE_VERSION_SIGN_STYLE | SAVE_VERSION_HIVE_BUNDLES | SAVE_VERSION_HONEY_BLOCK | SAVE_VERSION_CHAINS | SAVE_VERSION_OAK_AXES)||!supported_save_version(inner){return Err(SaveError::CorruptChunk);}
+        if inner<SAVE_VERSION||inner>=SAVE_VERSION_OBSERVER||matches!(inner,SAVE_VERSION_SIGN_STYLE | SAVE_VERSION_HIVE_BUNDLES | SAVE_VERSION_HONEY_BLOCK | SAVE_VERSION_CHAINS | SAVE_VERSION_OAK_AXES|SAVE_VERSION_HANGING_SIGNS|SAVE_VERSION_ARMOR_STANDS|SAVE_VERSION_CLAY_POTS)||!supported_save_version(inner){return Err(SaveError::CorruptChunk);}
         let start=footer.checked_sub(size).filter(|&i|i>=8).ok_or(SaveError::Truncated)?;
         (&body[..start],inner,Some(&body[start..footer]))
     }else{(body,actual_version,None)};
@@ -2871,7 +2961,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         let footer=body.len().checked_sub(8).filter(|&i|i>=8).ok_or(SaveError::Truncated)?;
         if &body[footer+4..]!=SHEEP_COLOR_FOOTER{return Err(SaveError::CorruptChunk);}
         let inner=u32::from_le_bytes(body[footer..footer+4].try_into().unwrap());
-        if inner<SAVE_VERSION||inner>=SAVE_VERSION_SHEEP_COLORS||matches!(inner,SAVE_VERSION_SIGN_STYLE | SAVE_VERSION_HIVE_BUNDLES | SAVE_VERSION_HONEY_BLOCK | SAVE_VERSION_CHAINS | SAVE_VERSION_OAK_AXES)||!supported_save_version(inner){return Err(SaveError::CorruptChunk);}
+        if inner<SAVE_VERSION||inner>=SAVE_VERSION_SHEEP_COLORS||matches!(inner,SAVE_VERSION_SIGN_STYLE | SAVE_VERSION_HIVE_BUNDLES | SAVE_VERSION_HONEY_BLOCK | SAVE_VERSION_CHAINS | SAVE_VERSION_OAK_AXES|SAVE_VERSION_HANGING_SIGNS|SAVE_VERSION_ARMOR_STANDS|SAVE_VERSION_CLAY_POTS)||!supported_save_version(inner){return Err(SaveError::CorruptChunk);}
         (&body[..footer],inner)
     }else{(body,actual_version)};
     let bee_ages_version=inner_version==SAVE_VERSION_BEE_AGES;
@@ -2902,7 +2992,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
             return Err(SaveError::CorruptChunk);
         }
         let inner=u32::from_le_bytes(body[footer+4..footer+8].try_into().unwrap());
-        if inner<SAVE_VERSION||matches!(inner,SAVE_VERSION_SIGNS|SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SHEEP_COLORS | SAVE_VERSION_OBSERVER | SAVE_VERSION_VILLAGER_RESTOCK | SAVE_VERSION_PAINTINGS | SAVE_VERSION_SIGN_STYLE | SAVE_VERSION_HIVE_BUNDLES | SAVE_VERSION_HONEY_BLOCK | SAVE_VERSION_CHAINS | SAVE_VERSION_OAK_AXES)||!supported_save_version(inner){return Err(SaveError::CorruptChunk);}
+        if inner<SAVE_VERSION||matches!(inner,SAVE_VERSION_SIGNS|SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SHEEP_COLORS | SAVE_VERSION_OBSERVER | SAVE_VERSION_VILLAGER_RESTOCK | SAVE_VERSION_PAINTINGS | SAVE_VERSION_SIGN_STYLE | SAVE_VERSION_HIVE_BUNDLES | SAVE_VERSION_HONEY_BLOCK | SAVE_VERSION_CHAINS | SAVE_VERSION_OAK_AXES | SAVE_VERSION_HANGING_SIGNS|SAVE_VERSION_ARMOR_STANDS|SAVE_VERSION_CLAY_POTS)||!supported_save_version(inner){return Err(SaveError::CorruptChunk);}
         let start=footer.checked_sub(size).filter(|&i|i>=8).ok_or(SaveError::Truncated)?;
         (&body[..start],inner,Some(&body[start..footer]))
     }else{(body,sign_version,None)};
@@ -2912,7 +3002,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         let size=u32::from_le_bytes(body[footer..footer+4].try_into().unwrap())as usize;
         if size<6||size>6+14*crate::item_frame::MAX_FRAMES*3{return Err(SaveError::CorruptChunk);}
         let inner=u32::from_le_bytes(body[footer+4..footer+8].try_into().unwrap());
-        if inner<SAVE_VERSION||matches!(inner,SAVE_VERSION_GLOW_FRAME|SAVE_VERSION_SIGNS | SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SHEEP_COLORS | SAVE_VERSION_OBSERVER | SAVE_VERSION_VILLAGER_RESTOCK | SAVE_VERSION_PAINTINGS | SAVE_VERSION_SIGN_STYLE | SAVE_VERSION_HIVE_BUNDLES | SAVE_VERSION_HONEY_BLOCK | SAVE_VERSION_CHAINS | SAVE_VERSION_OAK_AXES)||!supported_save_version(inner){return Err(SaveError::CorruptChunk);}
+        if inner<SAVE_VERSION||matches!(inner,SAVE_VERSION_GLOW_FRAME|SAVE_VERSION_SIGNS | SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SHEEP_COLORS | SAVE_VERSION_OBSERVER | SAVE_VERSION_VILLAGER_RESTOCK | SAVE_VERSION_PAINTINGS | SAVE_VERSION_SIGN_STYLE | SAVE_VERSION_HIVE_BUNDLES | SAVE_VERSION_HONEY_BLOCK | SAVE_VERSION_CHAINS | SAVE_VERSION_OAK_AXES | SAVE_VERSION_HANGING_SIGNS|SAVE_VERSION_ARMOR_STANDS|SAVE_VERSION_CLAY_POTS)||!supported_save_version(inner){return Err(SaveError::CorruptChunk);}
         let start=footer.checked_sub(size).filter(|&i|i>=8).ok_or(SaveError::Truncated)?;
         (&body[..start],inner,Some(&body[start..footer]))
     }else{(body,glow_version,None)};
@@ -2921,7 +3011,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         if &body[footer+8..]!=SQUID_FOOTER{return Err(SaveError::CorruptChunk);}
         let size=u32::from_le_bytes(body[footer..footer+4].try_into().unwrap())as usize;
         let inner=u32::from_le_bytes(body[footer+4..footer+8].try_into().unwrap());
-        if inner<SAVE_VERSION||matches!(inner,SAVE_VERSION_SQUID|SAVE_VERSION_GLOW_FRAME|SAVE_VERSION_SIGNS | SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SHEEP_COLORS | SAVE_VERSION_OBSERVER | SAVE_VERSION_VILLAGER_RESTOCK | SAVE_VERSION_PAINTINGS | SAVE_VERSION_SIGN_STYLE | SAVE_VERSION_HIVE_BUNDLES | SAVE_VERSION_HONEY_BLOCK | SAVE_VERSION_CHAINS | SAVE_VERSION_OAK_AXES)||!supported_save_version(inner){return Err(SaveError::CorruptChunk);}
+        if inner<SAVE_VERSION||matches!(inner,SAVE_VERSION_SQUID|SAVE_VERSION_GLOW_FRAME|SAVE_VERSION_SIGNS | SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SHEEP_COLORS | SAVE_VERSION_OBSERVER | SAVE_VERSION_VILLAGER_RESTOCK | SAVE_VERSION_PAINTINGS | SAVE_VERSION_SIGN_STYLE | SAVE_VERSION_HIVE_BUNDLES | SAVE_VERSION_HONEY_BLOCK | SAVE_VERSION_CHAINS | SAVE_VERSION_OAK_AXES | SAVE_VERSION_HANGING_SIGNS|SAVE_VERSION_ARMOR_STANDS|SAVE_VERSION_CLAY_POTS)||!supported_save_version(inner){return Err(SaveError::CorruptChunk);}
         let start=footer.checked_sub(size).filter(|&i|i>=8).ok_or(SaveError::Truncated)?;
         (&body[..start],inner,Some(&body[start..footer]))
     }else{(body,squid_version,None)};
@@ -2930,7 +3020,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         if &body[footer+8..] != EFFECT_PHASE_FOOTER {return Err(SaveError::CorruptChunk);}
         let mask = u32::from_le_bytes(body[footer..footer+4].try_into().unwrap());
         let inner = u32::from_le_bytes(body[footer+4..footer+8].try_into().unwrap());
-        if inner < SAVE_VERSION || matches!(inner,SAVE_VERSION_EFFECT_PHASE | SAVE_VERSION_SQUID | SAVE_VERSION_GLOW_FRAME | SAVE_VERSION_SIGNS | SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SHEEP_COLORS | SAVE_VERSION_OBSERVER | SAVE_VERSION_VILLAGER_RESTOCK | SAVE_VERSION_PAINTINGS | SAVE_VERSION_SIGN_STYLE | SAVE_VERSION_HIVE_BUNDLES | SAVE_VERSION_HONEY_BLOCK | SAVE_VERSION_CHAINS | SAVE_VERSION_OAK_AXES) || !supported_save_version(inner) {
+        if inner < SAVE_VERSION || matches!(inner,SAVE_VERSION_EFFECT_PHASE | SAVE_VERSION_SQUID | SAVE_VERSION_GLOW_FRAME | SAVE_VERSION_SIGNS | SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SHEEP_COLORS | SAVE_VERSION_OBSERVER | SAVE_VERSION_VILLAGER_RESTOCK | SAVE_VERSION_PAINTINGS | SAVE_VERSION_SIGN_STYLE | SAVE_VERSION_HIVE_BUNDLES | SAVE_VERSION_HONEY_BLOCK | SAVE_VERSION_CHAINS | SAVE_VERSION_OAK_AXES | SAVE_VERSION_HANGING_SIGNS|SAVE_VERSION_ARMOR_STANDS|SAVE_VERSION_CLAY_POTS) || !supported_save_version(inner) {
             return Err(SaveError::CorruptChunk);
         }
         (&body[..footer],inner,Some(mask))
@@ -2940,7 +3030,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         let footer=body.len().checked_sub(8).filter(|&i|i>=8).ok_or(SaveError::Truncated)?;
         if &body[footer+4..]!=GENERAL_ITEM_FRAME_FOOTER{return Err(SaveError::CorruptChunk);}
         let inner=u32::from_le_bytes(body[footer..footer+4].try_into().unwrap());
-        if inner<SAVE_VERSION || matches!(inner,SAVE_VERSION_GENERAL_ITEM_FRAME|SAVE_VERSION_EFFECT_PHASE|SAVE_VERSION_SQUID | SAVE_VERSION_GLOW_FRAME | SAVE_VERSION_SIGNS | SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SHEEP_COLORS | SAVE_VERSION_OBSERVER | SAVE_VERSION_VILLAGER_RESTOCK | SAVE_VERSION_PAINTINGS | SAVE_VERSION_SIGN_STYLE | SAVE_VERSION_HIVE_BUNDLES | SAVE_VERSION_HONEY_BLOCK | SAVE_VERSION_CHAINS | SAVE_VERSION_OAK_AXES) || !supported_save_version(inner){return Err(SaveError::CorruptChunk);}
+        if inner<SAVE_VERSION || matches!(inner,SAVE_VERSION_GENERAL_ITEM_FRAME|SAVE_VERSION_EFFECT_PHASE|SAVE_VERSION_SQUID | SAVE_VERSION_GLOW_FRAME | SAVE_VERSION_SIGNS | SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SHEEP_COLORS | SAVE_VERSION_OBSERVER | SAVE_VERSION_VILLAGER_RESTOCK | SAVE_VERSION_PAINTINGS | SAVE_VERSION_SIGN_STYLE | SAVE_VERSION_HIVE_BUNDLES | SAVE_VERSION_HONEY_BLOCK | SAVE_VERSION_CHAINS | SAVE_VERSION_OAK_AXES | SAVE_VERSION_HANGING_SIGNS|SAVE_VERSION_ARMOR_STANDS|SAVE_VERSION_CLAY_POTS) || !supported_save_version(inner){return Err(SaveError::CorruptChunk);}
         (&body[..footer],inner)
     }else{(body,frame_outer_version)};
     let (body, food_version, absorption) = if absorption_version == SAVE_VERSION_ABSORPTION {
@@ -2949,7 +3039,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         let amount = f32::from_le_bytes(body[footer..footer+4].try_into().unwrap());
         let inner = u32::from_le_bytes(body[footer+4..footer+8].try_into().unwrap());
         if !(0.0..=1024.0).contains(&amount) || inner < SAVE_VERSION
-            || matches!(inner,SAVE_VERSION_ABSORPTION | SAVE_VERSION_GENERAL_ITEM_FRAME | SAVE_VERSION_EFFECT_PHASE | SAVE_VERSION_SQUID | SAVE_VERSION_GLOW_FRAME | SAVE_VERSION_SIGNS | SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SHEEP_COLORS | SAVE_VERSION_OBSERVER | SAVE_VERSION_VILLAGER_RESTOCK | SAVE_VERSION_PAINTINGS | SAVE_VERSION_SIGN_STYLE | SAVE_VERSION_HIVE_BUNDLES | SAVE_VERSION_HONEY_BLOCK | SAVE_VERSION_CHAINS | SAVE_VERSION_OAK_AXES) || !supported_save_version(inner) { return Err(SaveError::CorruptChunk); }
+            || matches!(inner,SAVE_VERSION_ABSORPTION | SAVE_VERSION_GENERAL_ITEM_FRAME | SAVE_VERSION_EFFECT_PHASE | SAVE_VERSION_SQUID | SAVE_VERSION_GLOW_FRAME | SAVE_VERSION_SIGNS | SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SHEEP_COLORS | SAVE_VERSION_OBSERVER | SAVE_VERSION_VILLAGER_RESTOCK | SAVE_VERSION_PAINTINGS | SAVE_VERSION_SIGN_STYLE | SAVE_VERSION_HIVE_BUNDLES | SAVE_VERSION_HONEY_BLOCK | SAVE_VERSION_CHAINS | SAVE_VERSION_OAK_AXES | SAVE_VERSION_HANGING_SIGNS|SAVE_VERSION_ARMOR_STANDS|SAVE_VERSION_CLAY_POTS) || !supported_save_version(inner) { return Err(SaveError::CorruptChunk); }
         (&body[..footer], inner, Some(amount))
     } else { (body, absorption_version, None) };
     let (body, aquifer_version, food_exhaustion) = if food_version == SAVE_VERSION_FOOD_EXHAUSTION {
@@ -2958,7 +3048,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         let value = f32::from_le_bytes(body[footer..footer+4].try_into().unwrap());
         let inner = u32::from_le_bytes(body[footer+4..footer+8].try_into().unwrap());
         if !(0.0..4.0).contains(&value) || inner < SAVE_VERSION
-            || matches!(inner, SAVE_VERSION_FOOD_EXHAUSTION | SAVE_VERSION_ABSORPTION | SAVE_VERSION_GENERAL_ITEM_FRAME | SAVE_VERSION_EFFECT_PHASE | SAVE_VERSION_SQUID | SAVE_VERSION_GLOW_FRAME | SAVE_VERSION_SIGNS | SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SHEEP_COLORS | SAVE_VERSION_OBSERVER | SAVE_VERSION_VILLAGER_RESTOCK | SAVE_VERSION_PAINTINGS | SAVE_VERSION_SIGN_STYLE | SAVE_VERSION_HIVE_BUNDLES | SAVE_VERSION_HONEY_BLOCK | SAVE_VERSION_CHAINS | SAVE_VERSION_OAK_AXES) || !supported_save_version(inner) {
+            || matches!(inner, SAVE_VERSION_FOOD_EXHAUSTION | SAVE_VERSION_ABSORPTION | SAVE_VERSION_GENERAL_ITEM_FRAME | SAVE_VERSION_EFFECT_PHASE | SAVE_VERSION_SQUID | SAVE_VERSION_GLOW_FRAME | SAVE_VERSION_SIGNS | SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SHEEP_COLORS | SAVE_VERSION_OBSERVER | SAVE_VERSION_VILLAGER_RESTOCK | SAVE_VERSION_PAINTINGS | SAVE_VERSION_SIGN_STYLE | SAVE_VERSION_HIVE_BUNDLES | SAVE_VERSION_HONEY_BLOCK | SAVE_VERSION_CHAINS | SAVE_VERSION_OAK_AXES | SAVE_VERSION_HANGING_SIGNS|SAVE_VERSION_ARMOR_STANDS|SAVE_VERSION_CLAY_POTS) || !supported_save_version(inner) {
             return Err(SaveError::CorruptChunk);
         }
         (&body[..footer], inner, Some(value))
@@ -2968,7 +3058,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         if &body[footer+8..] != AQUIFER_FOOTER {return Err(SaveError::CorruptChunk);}
         let len=u32::from_le_bytes(body[footer..footer+4].try_into().unwrap()) as usize;
         let inner=u32::from_le_bytes(body[footer+4..footer+8].try_into().unwrap());
-        if len<30 || inner<SAVE_VERSION || matches!(inner, SAVE_VERSION_AQUIFER_PERIMETER | SAVE_VERSION_FOOD_EXHAUSTION | SAVE_VERSION_ABSORPTION | SAVE_VERSION_GENERAL_ITEM_FRAME | SAVE_VERSION_EFFECT_PHASE | SAVE_VERSION_SQUID | SAVE_VERSION_GLOW_FRAME | SAVE_VERSION_SIGNS | SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SHEEP_COLORS | SAVE_VERSION_OBSERVER | SAVE_VERSION_VILLAGER_RESTOCK | SAVE_VERSION_PAINTINGS | SAVE_VERSION_SIGN_STYLE | SAVE_VERSION_HIVE_BUNDLES | SAVE_VERSION_HONEY_BLOCK | SAVE_VERSION_CHAINS | SAVE_VERSION_OAK_AXES) || !supported_save_version(inner) {
+        if len<30 || inner<SAVE_VERSION || matches!(inner, SAVE_VERSION_AQUIFER_PERIMETER | SAVE_VERSION_FOOD_EXHAUSTION | SAVE_VERSION_ABSORPTION | SAVE_VERSION_GENERAL_ITEM_FRAME | SAVE_VERSION_EFFECT_PHASE | SAVE_VERSION_SQUID | SAVE_VERSION_GLOW_FRAME | SAVE_VERSION_SIGNS | SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SHEEP_COLORS | SAVE_VERSION_OBSERVER | SAVE_VERSION_VILLAGER_RESTOCK | SAVE_VERSION_PAINTINGS | SAVE_VERSION_SIGN_STYLE | SAVE_VERSION_HIVE_BUNDLES | SAVE_VERSION_HONEY_BLOCK | SAVE_VERSION_CHAINS | SAVE_VERSION_OAK_AXES | SAVE_VERSION_HANGING_SIGNS|SAVE_VERSION_ARMOR_STANDS|SAVE_VERSION_CLAY_POTS) || !supported_save_version(inner) {
             return Err(SaveError::CorruptChunk);
         }
         let start=footer.checked_sub(len).filter(|&at|at>=8).ok_or(SaveError::Truncated)?;
@@ -2979,7 +3069,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         if &body[footer+12..] != PHANTOM_REST_FOOTER { return Err(SaveError::CorruptChunk); }
         let ns=u64::from_le_bytes(body[footer..footer+8].try_into().unwrap());
         let inner=u32::from_le_bytes(body[footer+8..footer+12].try_into().unwrap());
-        if ns==0 || inner<SAVE_VERSION || matches!(inner, SAVE_VERSION_PHANTOM_REST | SAVE_VERSION_AQUIFER_PERIMETER | SAVE_VERSION_FOOD_EXHAUSTION | SAVE_VERSION_ABSORPTION | SAVE_VERSION_GENERAL_ITEM_FRAME | SAVE_VERSION_EFFECT_PHASE | SAVE_VERSION_SQUID | SAVE_VERSION_GLOW_FRAME | SAVE_VERSION_SIGNS | SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SHEEP_COLORS | SAVE_VERSION_OBSERVER | SAVE_VERSION_VILLAGER_RESTOCK | SAVE_VERSION_PAINTINGS | SAVE_VERSION_SIGN_STYLE | SAVE_VERSION_HIVE_BUNDLES | SAVE_VERSION_HONEY_BLOCK | SAVE_VERSION_CHAINS | SAVE_VERSION_OAK_AXES) || !supported_save_version(inner) {
+        if ns==0 || inner<SAVE_VERSION || matches!(inner, SAVE_VERSION_PHANTOM_REST | SAVE_VERSION_AQUIFER_PERIMETER | SAVE_VERSION_FOOD_EXHAUSTION | SAVE_VERSION_ABSORPTION | SAVE_VERSION_GENERAL_ITEM_FRAME | SAVE_VERSION_EFFECT_PHASE | SAVE_VERSION_SQUID | SAVE_VERSION_GLOW_FRAME | SAVE_VERSION_SIGNS | SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SHEEP_COLORS | SAVE_VERSION_OBSERVER | SAVE_VERSION_VILLAGER_RESTOCK | SAVE_VERSION_PAINTINGS | SAVE_VERSION_SIGN_STYLE | SAVE_VERSION_HIVE_BUNDLES | SAVE_VERSION_HONEY_BLOCK | SAVE_VERSION_CHAINS | SAVE_VERSION_OAK_AXES | SAVE_VERSION_HANGING_SIGNS|SAVE_VERSION_ARMOR_STANDS|SAVE_VERSION_CLAY_POTS) || !supported_save_version(inner) {
             return Err(SaveError::CorruptChunk);
         }
         let rest=crate::phantom_rest::RestClock::from_persisted(ns).ok_or(SaveError::CorruptChunk)?;
@@ -3711,6 +3801,41 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         ||others.iter().any(|d|VanillaSavedSlots{furnaces:&d.furnaces,chests:&d.chests,enchanting:&d.enchanting,anvils:&d.anvils,brewing:Some(&d.brewing)}.has_item(&d.world,oak)
             ||oak_world(&d.world)||tech_references_item(&d.tech,oak));
     if oak_version!=oak_refs{return Err(SaveError::CorruptChunk);}
+    let hanging=crate::item::ITEM_OAK_HANGING_SIGN;
+    let hanging_world=|w:&World|w.sign_texts().keys().any(|&p|crate::hanging_sign::HangingPose::from_raw(w.get_block(p).0).is_some())
+        ||w.item_frames().iter().any(|f|saved_item_matches(f.content,hanging))
+        ||w.campfire_records().iter().any(|c|c.slots.iter().flatten().any(|s|s.input.item==hanging));
+    let hanging_refs=player_save_has_item(player.as_ref(),hanging)
+        ||player.as_ref().and_then(|p|p.survival.ender_storage()).is_some_and(|c|c.slots.iter().any(|&s|saved_item_matches(s,hanging)))
+        ||active_frame_slots.has_item(&world,hanging)||hanging_world(&world)||tech_references_item(&tech,hanging)
+        ||others.iter().any(|d|VanillaSavedSlots{furnaces:&d.furnaces,chests:&d.chests,enchanting:&d.enchanting,anvils:&d.anvils,brewing:Some(&d.brewing)}.has_item(&d.world,hanging)
+            ||hanging_world(&d.world)||tech_references_item(&d.tech,hanging));
+    if hanging_version!=hanging_refs{return Err(SaveError::CorruptChunk);}
+
+    if let Some(payload)=stand_payload.filter(|p|!p.is_empty()){
+        if !payload.starts_with(ARMOR_STAND_ARCHIVE){return Err(SaveError::CorruptChunk);}
+        let mut r=Reader{data:payload,at:0};read_armor_stands(&mut r,&mut world,&mut others)?;
+        if r.at!=payload.len(){return Err(SaveError::CorruptChunk);}
+    }
+    let stand_item=crate::item::ITEM_ARMOR_STAND;
+    let contains_stand=|w:&World|!w.armor_stands().is_empty()||w.item_frames().iter().any(|f|saved_item_matches(f.content,stand_item))
+        ||w.campfire_records().iter().any(|c|c.slots.iter().flatten().any(|s|s.input.item==stand_item));
+    let stand_refs=player_save_has_item(player.as_ref(),stand_item)
+        ||player.as_ref().and_then(|p|p.survival.ender_storage()).is_some_and(|c|c.slots.iter().any(|&s|saved_item_matches(s,stand_item)))
+        ||active_frame_slots.has_item(&world,stand_item)||contains_stand(&world)||tech_references_item(&tech,stand_item)
+        ||others.iter().any(|d|VanillaSavedSlots{furnaces:&d.furnaces,chests:&d.chests,enchanting:&d.enchanting,anvils:&d.anvils,brewing:Some(&d.brewing)}.has_item(&d.world,stand_item)
+            ||contains_stand(&d.world)||tech_references_item(&d.tech,stand_item));
+    if stand_payload.is_some()!=stand_refs{return Err(SaveError::CorruptChunk);}
+    let clay_ids=[crate::item::ITEM_FLOWER_POT,crate::item::ITEM_BRICK,crate::item::ITEM_CLAY_BALL,crate::item::ITEM_CLAY];
+    let contains=|w:&World,item|w.item_frames().iter().any(|f|saved_item_matches(f.content,item))
+        ||w.campfire_records().iter().any(|c|c.slots.iter().flatten().any(|s|s.input.item==item));
+    let clay_refs=clay_ids.into_iter().any(|item|player_save_has_item(player.as_ref(),item)
+        ||player.as_ref().and_then(|p|p.survival.ender_storage()).is_some_and(|c|c.slots.iter().any(|&s|saved_item_matches(s,item)))
+        ||active_frame_slots.has_item(&world,item)||contains(&world,item)||tech_references_item(&tech,item)
+        ||others.iter().any(|d|VanillaSavedSlots{furnaces:&d.furnaces,chests:&d.chests,enchanting:&d.enchanting,anvils:&d.anvils,brewing:Some(&d.brewing)}.has_item(&d.world,item)
+            ||contains(&d.world,item)||tech_references_item(&d.tech,item)))
+        ||std::iter::once(&world).chain(others.iter().map(|d|&d.world)).any(world_references_clay_pots);
+    if clay_version!=clay_refs{return Err(SaveError::CorruptChunk);}
     let result=SaveGame {
         base_seed,
         dimension,
@@ -4340,7 +4465,7 @@ pub fn version_backup_path(path: &Path, version: u32) -> std::path::PathBuf {
 
 fn checked_save_write(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
     // Valida o novo envelope antes de renomear; formato de mundo comum intacto.
-    if matches!(save_version_of(bytes),Some(SAVE_VERSION_BEES|SAVE_VERSION_BEE_AGES|SAVE_VERSION_SHEEP_COLORS|SAVE_VERSION_VILLAGER_RESTOCK|SAVE_VERSION_PAINTINGS|SAVE_VERSION_SIGN_STYLE | SAVE_VERSION_HIVE_BUNDLES | SAVE_VERSION_HONEY_BLOCK | SAVE_VERSION_CHAINS | SAVE_VERSION_OAK_AXES)){game_from_bytes(bytes)?;}
+    if matches!(save_version_of(bytes),Some(SAVE_VERSION_BEES|SAVE_VERSION_BEE_AGES|SAVE_VERSION_SHEEP_COLORS|SAVE_VERSION_VILLAGER_RESTOCK|SAVE_VERSION_PAINTINGS|SAVE_VERSION_SIGN_STYLE | SAVE_VERSION_HIVE_BUNDLES | SAVE_VERSION_HONEY_BLOCK | SAVE_VERSION_CHAINS | SAVE_VERSION_OAK_AXES | SAVE_VERSION_HANGING_SIGNS|SAVE_VERSION_ARMOR_STANDS|SAVE_VERSION_CLAY_POTS)){game_from_bytes(bytes)?;}
     checked_save_write_in_scope(path, bytes, &[])
 }
 
@@ -5336,4 +5461,65 @@ fn decoracao_mixed_envelopes_all_eighteen(){
     assert_eq!(st.survival.absorption(),3.);
     assert_eq!(game_to_bytes(&back.world,Some(&st),&Default::default()),bytes);
     println!("DECO_MIXED_SAVE_OK envelopes=18 previous=13 new=5 exact_reencode=1 v68=1");
+}
+
+#[cfg(test)]
+#[test]
+fn decoracao_mixed_envelopes_all_twenty_one(){
+    use crate::{block::{STONE,AIR,HONEY_BLOCK,CHAIN_X,STRIPPED_OAK_Z,WATER,DIRT},
+        math::Vec3,item::{ItemStack,ItemRegistry,ITEM_CHAIN,ITEM_FLOWER,ITEM_STONE},
+        sign::{SignPose,StyleAction},dye_palette::DyeColor,mobs::{Mob,MobKind}};
+    let mut w=World::new(68101);
+    let items=ItemRegistry::new();let mut s=crate::survival::SurvivalState::new();
+    s.mode=crate::survival::GameMode::Survival;s.add_exhaustion(1.25);
+    s.effects.apply(EffectKind::Absorption,0,90.);assert!(s.restore_absorption(3.));
+    s.effects.apply_java_periodic(EffectKind::Poison,1,1200);
+    let at=IVec3::new(8,160,8);let pose=SignPose::Standing(3);
+    w.set_block_quiet(pose.support(at),STONE);assert!(w.place_sign(at,pose));
+    assert!(w.set_sign_text(at,pose.id(),0,["Açude".into(),String::new(),String::new(),String::new()]));
+    assert!(w.apply_sign_style(at,0,StyleAction::Dye(DyeColor::Blue)));
+    assert!(w.apply_sign_style(at,0,StyleAction::Glow(true)));assert!(w.apply_sign_style(at,0,StyleAction::Wax));
+    for (i,id) in [HONEY_BLOCK,CHAIN_X,STRIPPED_OAK_Z].into_iter().enumerate(){
+        w.set_block_quiet(IVec3::new(3+i as i32*2,160,4),id);
+    }
+    let hive=IVec3::new(12,160,8);w.set_block_quiet(hive,crate::bee::HivePose{nest:true,facing:0,full:false}.id());
+    assert!(w.bees.add_inside_qa(hive));s.inventory.slots[3]=Some(crate::hive_bundle::extract(&mut w,hive,&mut s.hive_bundles,&items).unwrap());
+    let hive=IVec3::new(12,160,4);w.set_block_quiet(hive,crate::bee::HivePose{nest:true,facing:0,full:false}.id());
+    assert!(w.bees.add_inside_qa(hive));let bee=w.bees.bees.last_mut().unwrap();
+    bee.phase=crate::bee::Phase::Seek;bee.pos=Vec3::new(12.5,160.5,3.5);let id=bee.id;
+    assert!(w.bees.feed_qa(id,ITEM_FLOWER));
+    let f=crate::item_frame::ItemFrame::placed_variant(IVec3::new(11,160,11),IVec3::new(0,0,1),true).unwrap();
+    w.set_block_quiet(f.support(),STONE);w.set_block_quiet(f.at,AIR);assert!(w.place_item_frame(f));
+    assert!(w.insert_frame_item(f,ItemStack::new(&items,ITEM_CHAIN,1),&items));
+    let p=crate::painting::Painting{at:IVec3::new(4,160,11),facing:1,variant:"test_fixture".into(),width:1,height:1};
+    w.set_block_quiet(p.at+IVec3::new(0,0,-1),STONE);w.set_block_quiet(p.at,AIR);assert!(w.place_painting(p));
+    let squid_pos=Vec3::new(6.5,150.5,6.5);w.set_block_quiet(squid_pos.block_pos(),WATER);
+    let squid=Mob::new(MobKind::Squid,squid_pos,1001);assert!(w.set_squid_records(&crate::squid::snapshot(&[squid])));
+    let sheep=crate::farm_save::FarmRecord{id:1212,kind:MobKind::Sheep,pos:Vec3::new(5.5,161.,9.5),yaw:0.,health:6.,juvenile_ticks:0,cooldown_ticks:0,sheared:false,wool_color:DyeColor::Blue,egg_seconds_left:None};
+    w.set_farm_records(&[sheep]).unwrap();
+    let o=IVec3::new(2,160,10);w.set_block_quiet(o,crate::observer::block(0,false));w.set_block_quiet(o+crate::observer::offset(0),DIRT);
+    crate::redstone::Redstone::new().tick(&mut w,0.05);
+    w.restock_clock=crate::village_restock::DayStamp::new(7,0.31);
+    s.inventory.slots[0]=Some(ItemStack::new(&items,ITEM_STONE,5));
+    let pos=Vec3::new(8.5,161.,11.5);let p=PlayerSave::new(pos,0.,0.,pos,s);
+    let mut p=p;
+    p.survival.inventory.slots[4]=Some(ItemStack::new(&items,crate::item::ITEM_OAK_HANGING_SIGN,2));
+    p.survival.inventory.slots[5]=Some(ItemStack::new(&items,crate::item::ITEM_ARMOR_STAND,1));
+    p.survival.inventory.slots[6]=Some(ItemStack::new(&items,crate::item::ITEM_FLOWER_POT,1));
+    let stand=crate::armor_stand::Stand::new(Vec3::new(14.5,161.,13.5),0.).unwrap();
+    assert!(w.restore_armor_stands(vec![stand],&items));
+    let pot_at=IVec3::new(6,160,12);w.set_block_quiet(pot_at,crate::flower_pot::Pot(2).id());
+    let bytes=game_to_bytes(&w,Some(&p),&Default::default());
+    for magic in [b"FEX1",b"ABS1",b"IFM2",b"EPH1",b"SQI1",b"GFI1",b"SGN1",b"BEE2",b"BGR2",b"SCF3",b"OBS1",b"VRC2",b"PNF1",b"HVB2",b"SGS2",b"HNY1",b"CHN1",b"OAX1",b"HSG1",b"AST2",b"POT1"]{
+        assert!(bytes.windows(4).any(|x|x==magic),"{magic:?}");
+    }
+    let back=game_from_bytes(&bytes).unwrap();assert_eq!(back.versao,75);assert_eq!(w.armor_stands(),back.world.armor_stands());assert_eq!(back.world.get_block(pot_at),crate::flower_pot::Pot(2).id());
+    assert_eq!(w.sign_texts(),back.world.sign_texts());assert_eq!(w.bees,back.world.bees);
+    assert_eq!(w.paintings(),back.world.paintings());assert_eq!(w.item_frames(),back.world.item_frames());
+    assert_eq!(w.farm_records(),back.world.farm_records());assert_eq!(w.squid_records(),back.world.squid_records());
+    assert_eq!(w.restock_clock,back.world.restock_clock);
+    let st=back.player.unwrap();assert_eq!(st.survival.hive_bundles,p.survival.hive_bundles);
+    assert_eq!(st.survival.absorption(),3.);
+    assert_eq!(game_to_bytes(&back.world,Some(&st),&Default::default()),bytes);
+    println!("DECO_ALL_MIXED_SAVE_OK envelopes=21 previous=13 new=8 exact_reencode=1 v75=1");
 }

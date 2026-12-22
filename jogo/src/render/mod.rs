@@ -2295,6 +2295,7 @@ struct App {
     attack_cooldown: f32,
     frame_attack_locked: bool,
     painting_nonce:u64,
+    armor_stand_attack_locked:bool,
     frame_support_timer: f32,
     /// Animação da mão/item em primeira pessoa (balanço, golpe, pouso).
     viewmodel: ViewmodelAnim,
@@ -2592,6 +2593,7 @@ impl App {
             attack_cooldown: 0.0,
             frame_attack_locked:false,
             painting_nonce:0,
+            armor_stand_attack_locked:false,
             frame_support_timer:0.0,
             viewmodel: ViewmodelAnim::new(),
             particles: ParticleSystem::new(
@@ -3894,6 +3896,13 @@ impl App {
         }
         let above = IVec3::new(below.x, below.y + 1, below.z);
         let id = self.world.get_block(above);
+        if let Some(pot)=crate::flower_pot::Pot::from_id(id){
+            if crate::flower_pot::qa_scope(&self.world)&&self.world.is_resident(below)&&!crate::flower_pot::Pot::support(&self.world,above){
+                self.world.set_block(above,crate::block::AIR);self.queue_affected(above);self.redstone.notify(above);self.fluids.notify(above);
+                if self.survival.mode==GameMode::Survival{for stack in pot.drops(&self.items){self.drops.push(DroppedItem::from_block(stack,above));}}
+            }
+            return;
+        }
         let mushroom = crate::block::is_small_mushroom(id);
         if !mushroom && !needs_support(id) && !needs_floor_support(id)
             && crate::block::cake_bites(id).is_none()
@@ -4055,6 +4064,41 @@ impl App {
         if self.survival.mode==GameMode::Survival{self.survival.inventory.consume_from(self.survival.inventory.selected,1);}
         true
     }
+    fn armor_stand_hit_qa(&self,eye:Vec3,dir:Vec3,reach:f32)->Option<(usize,f32)>{
+        if self.world.armor_stands().is_empty()||!crate::armor_stand::qa_scope(&self.world){return None;}
+        let (i,d)=self.world.armor_stands().iter().enumerate().filter(|(_,s)|self.world.is_resident(s.pos.block_pos()))
+            .filter_map(|(i,s)|ray_hit_aabb(s.aabb(),eye,dir,reach).map(|d|(i,d))).min_by(|a,b|a.1.total_cmp(&b.1))?;
+        if raycast_selection(&self.world,eye,dir,reach).is_some_and(|h|h.distance<d)
+            ||nearest_mob_hit(&self.mobs,eye,dir,reach).is_some_and(|(_,t)|t<d){return None;}
+        Some((i,d))
+    }
+    fn use_armor_stand_qa(&mut self,eye:Vec3,dir:Vec3,initial_click:bool)->bool{
+        let reach=if self.survival.mode.is_creative(){5.}else{3.};
+        let Some((i,d))=self.armor_stand_hit_qa(eye,dir,reach)else{return false;};
+        if initial_click{
+            let height=(eye+dir*d).y-self.world.armor_stands()[i].pos.y;
+            let slot=self.survival.inventory.selected;let mut held=self.survival.inventory.slots[slot];
+            if self.world.armor_stands_mut()[i].interact_qa(&mut held,height,self.survival.mode.is_creative(),&self.items){
+                self.survival.inventory.slots[slot]=held;
+            }
+        }
+        true
+    }
+    fn attack_armor_stand_qa(&mut self,eye:Vec3,dir:Vec3)->bool{
+        let reach=if self.survival.mode.is_creative(){5.}else{3.};
+        let Some((i,_))=self.armor_stand_hit_qa(eye,dir,reach)else{return false;};
+        self.breaking.reset();if self.mouse_left&&self.armor_stand_attack_locked{return true;}
+        self.armor_stand_attack_locked=self.mouse_left;
+        let creative=self.survival.mode.is_creative();
+        if creative||self.world.armor_stands()[i].hit_window>0{
+            let s=self.world.armor_stands_mut().remove(i);
+            if !creative{
+                self.drops.push(DroppedItem::new(ItemStack::new(&self.items,crate::item::ITEM_ARMOR_STAND,1),s.pos,Vec3::new(0.,0.3,0.)));
+                for item in s.armor.into_iter().flatten(){self.drops.push(DroppedItem::new(item,s.pos+Vec3::new(0.,0.55,0.),Vec3::new(0.,0.3,0.)));}
+            }
+        }else{self.world.armor_stands_mut()[i].hit_window=5;}
+        true
+    }
     fn attack_ship_frame(&mut self, eye: Vec3, dir: Vec3) -> bool {
         let reach=if self.survival.mode.is_creative(){5.0}else{3.0};
         let Some(f)=self.frame_hit(eye,dir,reach) else{return false;};
@@ -4087,9 +4131,10 @@ impl App {
 
     fn prune_sign_support(&mut self,edited:Option<IVec3>){
         for p in self.world.unsupported_signs(edited){
+            let item=self.items.item_for_block(self.world.get_block(p));
             self.world.set_block(p,crate::block::AIR);
             self.queue_affected(p);self.redstone.notify(p);self.fluids.notify(p);
-            self.drops.push(DroppedItem::from_block(ItemStack::new(&self.items,crate::item::ITEM_OAK_SIGN,1),p));
+            if let Some(id)=item{self.drops.push(DroppedItem::from_block(ItemStack::new(&self.items,id,1),p));}
         }
     }
     fn prune_item_frame_support(&mut self){
@@ -4190,7 +4235,7 @@ impl App {
         self.attack_cooldown = (self.attack_cooldown - dt).max(0.0);
         if !self.mouse_left || !self.grabbed || self.ui_open {
             self.egg_attack_locked = false;
-            self.frame_attack_locked=false;
+            self.frame_attack_locked=false;self.armor_stand_attack_locked=false;
             self.breaking.reset();
             return;
         }
@@ -4203,7 +4248,7 @@ impl App {
             return;
         }
         if self.attack_shulker(eye,dir) || self.attack_painting(eye,dir)||self.attack_ship_frame(eye,dir) { return; }
-        if self.attack_phantom_qa(eye,dir) || self.attack_bee_qa(eye,dir) { return; }
+        if self.attack_phantom_qa(eye,dir) || self.attack_bee_qa(eye,dir) || self.attack_armor_stand_qa(eye,dir) { return; }
         if let Some(wither_dist) = self.wither_ray_hit().filter(|d| *d <= 4.5) {
             let block_closer = raycast(&self.world, eye, dir, 6.0)
                 .map(|hit| hit.distance < wither_dist)
@@ -4799,13 +4844,29 @@ impl App {
         if initial_click&&self.feed_bee_qa(eye,dir){return;}
         if self.use_item_frame(eye,dir,initial_click){return;}
         if self.painting_hit(eye,dir,if self.survival.mode.is_creative(){5.}else{3.}).is_some(){return;}
+        if self.use_armor_stand_qa(eye,dir,initial_click){return;}
         let hit = raycast(&self.world, eye, dir, 6.0);
+        if self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_ARMOR_STAND){
+            if initial_click{
+                if let Some(h)=hit.filter(|h|h.normal==IVec3::new(0,1,0)&&h.distance<=if self.survival.mode.is_creative(){5.}else{4.5}){
+                    let p=h.place_pos();
+                    if let Some(st)=crate::armor_stand::Stand::new(Vec3::new(p.x as f32+0.5,p.y as f32,p.z as f32+0.5),self.player.yaw){
+                        let clear=self.mobs.iter().all(|m|!m.aabb().intersects(st.aabb()));
+                        if clear&&self.world.place_armor_stand_qa(st,self.player.aabb())&&self.survival.mode==GameMode::Survival{
+                            self.survival.inventory.consume_from(self.survival.inventory.selected,1);
+                        }
+                    }
+                }
+            }
+            return;
+        }
+
         // Control = agachar e modificador de mundo (forcar bloco,
         // filtro, tirar celula); sem Control o clique abre
         // comercio/tela. Ver crate::keys.
         let sneaking = sneak_pressed(self.mod_keys());
         if let Some(block)=hit.filter(|h|crate::sign::SignPose::from_id(h.id).is_some()){
-            if !sneaking {
+            if !sneaking && !(self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_OAK_HANGING_SIGN)&&matches!(crate::sign::SignPose::from_id(block.id),Some(crate::sign::SignPose::Hanging(_)))&&block.normal.y<0) {
                 if initial_click{
                     let pose=crate::sign::SignPose::from_id(block.id).unwrap();
                     let side=pose.side(block.block,eye);
@@ -4817,6 +4878,21 @@ impl App {
                 }
                 return;
             }
+        }
+        if self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_OAK_HANGING_SIGN){
+            if initial_click {
+                if let Some(target)=hit.filter(|h|h.distance<=if self.survival.mode.is_creative(){5.}else{4.5}){
+                    if let Some(h)=crate::hanging_sign::HangingPose::from_click_qa(&self.world,target.block,target.normal,self.player.yaw,sneaking){
+                        let at=target.place_pos();let pose=crate::sign::SignPose::Hanging(h);
+                        if self.world.place_sign(at,pose){
+                            if self.survival.mode==GameMode::Survival{self.survival.inventory.consume_from(self.survival.inventory.selected,1);}
+                            self.queue_affected(at);self.redstone.notify(at);self.fluids.notify(at);
+                            self.play_at_block(Sound::BlockPlace(material_for_block(pose.id())),at);self.open_sign(at,0);
+                        }
+                    }
+                }
+            }
+            return;
         }
         if self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_OAK_SIGN){
             if initial_click{
@@ -5048,12 +5124,39 @@ impl App {
         // Entidades acima e recipientes abaixo conservam a mira
         // anterior. Só refina o raio de seleção se ele terminou na
         // célula do alçapão; o caso normal não faz um segundo DDA.
-        let hit = if hit.is_some_and(|h| crate::block::is_trapdoor(h.id))
+        let hit = if hit.is_some_and(|h| crate::block::is_trapdoor(h.id)||crate::flower_pot::Pot::from_id(h.id).is_some())
             && !matches!(self.held_stack().map(|s| s.item),
                 Some(ITEM_BUCKET | ITEM_WATER_BUCKET | ITEM_LAVA_BUCKET | crate::item::ITEM_COD_BUCKET
                     | ITEM_GLASS_BOTTLE | crate::item::ITEM_WATER_BOTTLE)) {
             raycast_selection(&self.world, eye, dir, 6.0)
         } else { hit };
+        // Flower pot state has no separate inventory. Transactional use
+        // before generic block placement, scoped to the disposable arena.
+        if let Some(h)=hit.filter(|h|crate::flower_pot::Pot::from_id(h.id).is_some()){
+            if initial_click&&!sneaking{
+                let slot=self.survival.inventory.selected;let mut stack=self.survival.inventory.slots[slot];
+                if crate::flower_pot::interact_qa(&mut self.world,h.block,&mut stack,self.survival.mode.is_creative(),&self.items){
+                    self.survival.inventory.slots[slot]=stack;self.queue_affected(h.block);self.redstone.notify(h.block);self.fluids.notify(h.block);
+                    self.viewmodel.trigger_swing();
+                }
+            }
+            return;
+        }
+        if self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_FLOWER_POT){
+            if initial_click{
+                if let Some(h)=hit.filter(|h|h.normal==IVec3::new(0,1,0)&&h.distance<=if self.survival.mode.is_creative(){5.}else{4.5}){
+                    let at=h.place_pos();
+                    let (lo,hi)=crate::flower_pot::Pot::EMPTY.bounds_qa();let q=Vec3::new(at.x as f32,at.y as f32,at.z as f32);
+                    let bounds=crate::math::Aabb{min:q+Vec3::new(lo[0],lo[1],lo[2]),max:q+Vec3::new(hi[0],hi[1],hi[2])};
+                    if !bounds.intersects(self.player.aabb())&&crate::flower_pot::place_qa(&mut self.world,at){
+                        if self.survival.mode==GameMode::Survival{self.survival.inventory.consume_from(self.survival.inventory.selected,1);}
+                        self.queue_affected(at);self.redstone.notify(at);self.fluids.notify(at);
+                        self.play_at_block(Sound::BlockPlace(material_for_block(crate::block::FLOWER_POT)),at);self.viewmodel.trigger_swing();
+                    }
+                }
+            }
+            return;
+        }
         if let Some(hit) = hit {
             // Java 1.13: machado remove casca preservando o eixo real.
             // Apenas carvalho; troncos já gerados não são migrados.
@@ -9182,7 +9285,7 @@ impl App {
                 self.refresh_piston_edits();
                 self.breaking.reset();
                 self.attack_cooldown = 0.0;
-                self.frame_attack_locked=false;
+                self.frame_attack_locked=false;self.armor_stand_attack_locked=false;
                 self.frame_support_timer=0.;
                 self.eco_iniciar(loaded.ecossistema.clone(), loaded.versao);
                 self.recipe_notice=None;
@@ -9704,6 +9807,7 @@ impl App {
             self.farm_acc -= 0.05;
             self.farm_clock = self.farm_clock.saturating_add(1);
             if !self.world.bees.bees.is_empty(){self.tick_bees_qa(targetable);}
+            self.world.tick_armor_stands_qa(0.05);
             if self.farm_active {
                 let particles = &mut self.particles;
                 self.farm_active = crate::breeding::advance_with_births(
@@ -11138,7 +11242,8 @@ impl App {
                 for (face,lines) in text.sides.iter().enumerate(){
                     for (i,line) in lines.iter().enumerate(){
                         let mesh=crate::hud::sign_line_mesh(line);
-                        let top=0.185-i as f32*0.096;
+                        let hanging=matches!(pose,crate::sign::SignPose::Hanging(_));
+                        let top=if hanging{0.15-i as f32*0.09}else{0.185-i as f32*0.096};
                         if text.styles[face].glowing{
                             // Oito deslocamentos de um pixel, construídos só
                             // quando texto/estilo muda e não por frame.
@@ -11154,7 +11259,8 @@ impl App {
             let light=if style.glowing{[1.,1.]}else{self.light_at(center)};
             let fill=style.rgb();let outline=style.outline();
             for &(_,xy,border) in row.3.iter().filter(|(face,_,_)|*face==side){
-                let (depth,color)=if border{(0.043,outline)}else{(0.044,fill)};
+                let hanging=matches!(pose,crate::sign::SignPose::Hanging(_));
+                let (depth,color)=if hanging{if border{(0.064,outline)}else{(0.065,fill)}}else if border{(0.043,outline)}else{(0.044,fill)};
                 let p=center+normal*depth+right*xy[0]+Vec3::new(0.,xy[1],0.);
                 out.push(GpuVertex{position:[p.x,p.y,p.z],normal:[normal.x,normal.y,normal.z],color:[color[0],color[1],color[2],1.],
                     uv:[0.5,0.5],tile:crate::texture::TILE_WOOL as u32,light});
@@ -11235,6 +11341,34 @@ impl App {
         self.attack_cooldown=0.6;self.viewmodel.trigger_swing();
         if self.survival.mode==GameMode::Survival{damage_held_tool(&mut self.survival,&self.items);}
         true
+    }
+    fn armor_stand_vertices_qa(&self,out:&mut Vec<GpuVertex>,view:Option<&Frustum>){
+        for stand in self.world.armor_stands(){
+            let center=stand.pos+Vec3::new(0.,1.,0.);
+            if !self.world.is_resident(stand.pos.block_pos())||(center-self.player.pos).length()>48.
+                ||view.is_some_and(|v|outside_entity_sides(v,center,1.2)){continue;}
+            let light=self.light_at(center);let(s,c)=stand.yaw().sin_cos();
+            let rot=|p:Vec3|Vec3::new(p.x*c+p.z*s,p.y,-p.x*s+p.z*c);
+            for part in crate::mob_model::armor_stand_parts_qa(){
+                for f in crate::mob_model::part_faces(&part){
+                    let n=rot(f.normal);
+                    for i in [0,1,2,0,2,3]{let p=stand.pos+rot(f.corners[i]);
+                        out.push(GpuVertex{position:[p.x,p.y,p.z],normal:[n.x,n.y,n.z],color:[f.shade,f.shade,f.shade,1.],uv:f.uvs[i],tile:f.tile as u32,light});}
+                }
+            }
+            // Armor silhouettes fall back to own colored 3D boxes. The
+            // inventory item texture is not the Java entity armor layer.
+            for (i,stack) in stand.armor.iter().enumerate().filter_map(|(i,v)|v.map(|s|(i,s))){
+                let Some(def)=self.items.get(stack.item)else{continue;};
+                let (lo,hi)=match i{
+                    0=>(Vec3::new(-0.25,1.5,-0.25),Vec3::new(0.25,1.99,0.25)),
+                    1=>(Vec3::new(-0.27,0.88,-0.16),Vec3::new(0.27,1.47,0.16)),
+                    2=>(Vec3::new(-0.23,0.38,-0.14),Vec3::new(0.23,0.90,0.14)),
+                    _=>(Vec3::new(-0.23,0.08,-0.15),Vec3::new(0.23,0.37,0.15)),
+                };
+                push_box(out,stand.pos,lo,hi,stand.yaw(),def.tile,def.tile,def.color,light);
+            }
+        }
     }
     fn bee_vertices_qa(&self,out:&mut Vec<GpuVertex>,view:Option<&Frustum>){
         use crate::{bee::Phase,mob_model::EntitySheet};
@@ -11503,6 +11637,7 @@ impl App {
         self.ship_frame_vertices(&mut out,view);
         self.painting_vertices(&mut out);
         self.sign_vertices(&mut out,view);
+        self.armor_stand_vertices_qa(&mut out,view);
         self.bee_vertices_qa(&mut out,view);
         self.city_banners.append_visible(&self.world,self.player.pos,&mut out,|p| self.light_at(p));
         self.shulker_vertices(&mut out);
@@ -20786,4 +20921,82 @@ fn carvalho_descascado_qa_app_coloca_descasca_e_quebra(){
     let bytes=save::world_to_bytes(&app.world);let w=save::game_from_bytes(&bytes).unwrap().world;
     assert_eq!(w.get_block(support+faces[1].0),STRIPPED_OAK_Y);assert_eq!(w.get_block(support+faces[2].0),STRIPPED_OAK_Z);
     println!("OAK_APP_OK placed=3 stripped=3 wear=3 repeated=0 recovered=1 reopened=1");
+}
+
+#[cfg(test)]
+#[test]
+fn placa_suspensa_qa_app_teto_apoio_edição(){
+    use crate::{hanging_sign::{QA_SEED,mark_arena,HangingPose},item::ITEM_OAK_HANGING_SIGN,block::AIR};
+    let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(QA_SEED);mark_arena(&mut app.world);
+    let support=IVec3::new(8,164,8);app.world.set_block_quiet(support,STONE);
+    app.world.set_block_quiet(IVec3::new(8,160,8),STONE);
+    app.survival.mode=GameMode::Survival;app.screen=ShellScreen::Playing;app.grabbed=true;
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_OAK_HANGING_SIGN,2));
+    let point=Vec3::new(8.5,164.5,8.5);let n=Vec3::new(0.,-1.,0.);
+    app.player=Player::new(point+n*3.3-Vec3::new(0.,1.62,0.));app.player.pitch=std::f32::consts::FRAC_PI_2;
+    app.use_right(true);
+    let at=support+IVec3::new(0,-1,0);assert!(HangingPose::from_raw(app.world.get_block(at).0).is_some());
+    assert_eq!(app.survival.inventory.held().unwrap().count,1);assert!(app.sign_edit.is_some());
+    assert!(app.sign_key(KeyCode::KeyA,Some("Açude")));app.mouse_ndc=(0.,-0.68);app.ui_click(false);assert_eq!(app.world.sign_texts()[&at].sides[0][0],"Açude");
+    let saved=save::world_to_bytes(&app.world);app.world=save::game_from_bytes(&saved).unwrap().world;
+    assert_eq!(app.world.sign_texts()[&at].sides[0][0],"Açude");
+    app.world.set_block(support,AIR);app.prune_sign_support(Some(support));assert_eq!(app.world.get_block(at),AIR);
+    assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_OAK_HANGING_SIGN).map(|d|d.stack.count as u32).sum::<u32>(),1);
+    println!("HANGING_QA_APP_OK placed=1 text=1 reopened=1 recovered=1");
+}
+
+#[cfg(test)]
+#[test]
+fn suporte_armadura_qa_app_placement_armor_and_attack(){
+    use crate::{armor_stand::{QA_SEED,mark_arena},item::{ITEM_ARMOR_STAND,ITEM_IRON_HELMET,ITEM_IRON_CHESTPLATE}};
+    let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(QA_SEED);mark_arena(&mut app.world);
+    let support=IVec3::new(8,160,8);app.world.set_block_quiet(support,STONE);
+    app.world.set_block_quiet(IVec3::new(8,160,11),STONE);
+    app.survival.mode=GameMode::Survival;app.screen=ShellScreen::Playing;app.grabbed=true;
+    let aim=|a:&mut App,point:Vec3|{
+        a.player=Player::new(Vec3::new(8.5,161.,11.5));let d=point-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2((d.x*d.x+d.z*d.z).sqrt());a.grabbed=true;
+    };
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_ARMOR_STAND,1));
+    aim(&mut app,Vec3::new(8.5,161.,8.5));app.use_right(true);
+    assert_eq!(app.world.armor_stands().len(),1);assert!(app.survival.inventory.held().is_none());
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_IRON_HELMET,1));let helmet=app.survival.inventory.held();
+    aim(&mut app,Vec3::new(8.5,162.8,8.5));app.use_right(true);assert_eq!(app.world.armor_stands()[0].armor[0],helmet);assert!(app.survival.inventory.held().is_none());
+    app.use_right(true);assert_eq!(app.survival.inventory.held(),helmet);assert!(app.world.armor_stands()[0].armor[0].is_none());
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_IRON_CHESTPLATE,1));
+    aim(&mut app,Vec3::new(8.5,162.2,8.5));app.use_right(true);
+    assert!(app.world.armor_stands()[0].armor[1].is_some());
+    let bytes=save::world_to_bytes(&app.world);app.world=save::game_from_bytes(&bytes).unwrap().world;
+    assert!(app.world.armor_stands()[0].armor[1].is_some());
+    app.mouse_left=true;app.break_tick(0.05);assert_eq!(app.world.armor_stands().len(),1);
+    app.break_tick(0.05);assert_eq!(app.world.armor_stands().len(),1);
+    app.mouse_left=false;app.break_tick(0.05);app.mouse_left=true;app.break_tick(0.05);
+    assert!(app.world.armor_stands().is_empty());
+    assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_ARMOR_STAND).map(|d|d.stack.count as u32).sum::<u32>(),1);
+    assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_IRON_CHESTPLATE).map(|d|d.stack.count as u32).sum::<u32>(),1);
+    println!("ARMOR_STAND_APP_QA_OK placed=1 equip=2 retrieved=1 reopened=1 held_click=0 stand_drop=1 gear_drop=1");
+}
+
+#[cfg(test)]
+#[test]
+fn vaso_qa_app_coloca_insere_remove_quebra(){
+    use crate::{flower_pot::{QA_SEED,mark_arena,Pot},item::{ITEM_FLOWER_POT,ITEM_FLOWER}};
+    let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(QA_SEED);mark_arena(&mut app.world);
+    let support=IVec3::new(8,160,8);let at=support+IVec3::new(0,1,0);app.world.set_block_quiet(support,STONE);
+    app.world.set_block_quiet(IVec3::new(8,160,11),STONE);
+    app.survival.mode=GameMode::Survival;app.screen=ShellScreen::Playing;app.grabbed=true;
+    let aim=|a:&mut App,point:Vec3|{a.player=Player::new(Vec3::new(8.5,161.,11.5));let d=point-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2((d.x*d.x+d.z*d.z).sqrt());a.grabbed=true;};
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_FLOWER_POT,1));
+    aim(&mut app,Vec3::new(8.5,161.,8.5));app.use_right(true);
+    assert_eq!(app.world.get_block(at),Pot::EMPTY.id());assert!(app.survival.inventory.held().is_none());
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_FLOWER,1));
+    aim(&mut app,Vec3::new(8.5,161.18,8.5));app.use_right(true);
+    assert!(app.survival.inventory.held().is_none());assert_eq!(Pot::from_id(app.world.get_block(at)).unwrap().plant(),Some(ITEM_FLOWER));
+    app.use_right(true);assert_eq!(app.survival.inventory.held().unwrap().item,ITEM_FLOWER);assert_eq!(app.world.get_block(at),Pot::EMPTY.id());
+    app.use_right(true);assert!(app.survival.inventory.held().is_none());
+    let bytes=save::world_to_bytes(&app.world);app.world=save::game_from_bytes(&bytes).unwrap().world;
+    assert_eq!(Pot::from_id(app.world.get_block(at)).unwrap().plant(),Some(ITEM_FLOWER));
+    app.mouse_left=true;for _ in 0..4{if app.world.get_block(at).is_air(){break;}app.break_tick(0.05);}app.mouse_left=false;
+    assert!(app.world.get_block(at).is_air());assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_FLOWER_POT).map(|d|d.stack.count as u32).sum::<u32>(),1);
+    assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_FLOWER).map(|d|d.stack.count as u32).sum::<u32>(),1);
+    println!("FLOWER_POT_APP_QA_OK placed=1 planted=2 removed=1 reopened=1 pot_drop=1 plant_drop=1");
 }

@@ -103,6 +103,7 @@ pub struct World {
     paintings: Vec<crate::painting::Painting>,
     sign_texts:HashMap<IVec3,crate::sign::SignText>,
     pub(crate) observers:crate::observer::ObserverQueue,
+    armor_stands:Vec<crate::armor_stand::Stand>,
     ship_treasures: Vec<crate::ship_treasure::ShipTreasure>,
     // Revisões dos relights externos à fila de fluido. Uma ausência
     // tem None; reinserir nunca reutiliza a revisão do chunk anterior.
@@ -144,6 +145,7 @@ impl World {
             paintings: Vec::new(),
             sign_texts:HashMap::new(),
             observers:Default::default(),
+            armor_stands:Vec::new(),
             ship_treasures: Vec::new(),
             external_light_revisions: HashMap::new(),
             next_light_revision: 0,
@@ -237,12 +239,30 @@ impl World {
         }
     }
 
+    pub fn armor_stands(&self)->&[crate::armor_stand::Stand]{&self.armor_stands}
+    pub fn armor_stands_mut(&mut self)->&mut Vec<crate::armor_stand::Stand>{&mut self.armor_stands}
+    pub fn place_armor_stand_qa(&mut self,s:crate::armor_stand::Stand,player:crate::math::Aabb)->bool{
+        let b=s.aabb();if !crate::armor_stand::qa_scope(self)||self.armor_stands.len()>=crate::armor_stand::MAX_STANDS
+            ||!crate::armor_stand::clear_box(self,b)||b.intersects(player)||self.armor_stands.iter().any(|a|a.aabb().intersects(b)){return false;}
+        self.armor_stands.push(s);true
+    }
+    pub fn restore_armor_stands(&mut self,rows:Vec<crate::armor_stand::Stand>,reg:&crate::item::ItemRegistry)->bool{
+        if rows.len()>crate::armor_stand::MAX_STANDS||rows.iter().any(|s|!s.valid(reg)){return false;}
+        self.armor_stands=rows;true
+    }
+    pub fn tick_armor_stands_qa(&mut self,dt:f32){
+        if self.armor_stands.is_empty(){return;}
+        let mut stands=std::mem::take(&mut self.armor_stands);
+        for s in &mut stands{if self.is_resident(s.pos.block_pos()){s.hit_window=s.hit_window.saturating_sub(1);s.tick_fall_qa(self,dt);}}
+        self.armor_stands=stands;
+    }
     pub fn sign_texts(&self)->&HashMap<IVec3,crate::sign::SignText>{&self.sign_texts}
     pub fn valid_sign_records(&self)->bool{
         self.sign_texts.len()<=crate::sign::MAX_SIGNS&&self.sign_texts.iter().all(|(p,t)|
             self.is_resident(*p)&&crate::sign::SignPose::from_id(self.get_block(*p)).is_some()&&t.valid())
     }
     pub fn place_sign(&mut self,at:IVec3,pose:crate::sign::SignPose)->bool{
+        if matches!(pose,crate::sign::SignPose::Hanging(_))&&!crate::hanging_sign::qa_scope(self){return false;}
         if self.sign_texts.len()>=crate::sign::MAX_SIGNS||!self.is_resident(at)||!self.get_block(at).is_air()||!pose.supported(self,at){return false;}
         self.set_block(at,pose.id());true
     }
@@ -267,6 +287,7 @@ impl World {
     pub fn unsupported_signs(&self,edited:Option<IVec3>)->Vec<IVec3>{
         self.sign_texts.keys().copied().filter(|p|{
             let Some(pose)=crate::sign::SignPose::from_id(self.get_block(*p))else{return false;};
+            if let crate::sign::SignPose::Hanging(h)=pose{return h.lost_support_qa(self,*p,edited);}
             !edited.is_some_and(|e|e!=pose.support(*p))&&self.is_resident(pose.support(*p))&&!pose.supported(self,*p)
         }).collect()
     }

@@ -395,7 +395,7 @@ fn fallback_inteiro_sem_equivalente() {
     // Baú/cama estão no fallback conhecido (entidade no vanilla).
     assert!(known_fallbacks().iter().any(|(id, _)| *id == CHEST));
     // Mapa tem cobertura ampla e determinística.
-    assert_eq!(block_mappings().len(), 161+16+1+12+1+3+5); // Paleta, dente-de-leão, observador.
+    assert_eq!(block_mappings().len(), 161+16+1+12+1+3+5+10); // Paleta, dente-de-leão, observador.
     for color in jogo_voxel::dye_palette::DyeColor::ALL {
         assert!(block_mappings().iter().any(|m|m.block==color.block()&&m.blockstate==color.art().block_id));
     }
@@ -721,4 +721,23 @@ fn carvalho_descascado_modelo_local_eixos(){
     assert_eq!(tile_for_texture_path("block/stripped_oak_log_top"),Some(t::TILE_STRIPPED_OAK_TOP));
     assert_eq!(t::generate_atlas().len(),(t::ATLAS_LAYERS*t::TILE_SIZE*t::TILE_SIZE*4)as usize);
     println!("OAK_LOCAL_MODEL_OK states=5 quads_each=6 distinct_end_side=1 old_log_unmapped=1 atlas_append=1");
+}
+
+#[test]
+fn vaso_qa_modelos_locais_variantes(){
+    use jogo_voxel::{block::{BlockRegistry,CLAY},flower_pot::Pot,texture as t,texpack::tile_for_texture_path};
+    let mut states=HashMap::new();let mut models=HashMap::new();
+    for n in 0..=8u8{let p=Pot(n);let name=p.model();
+        states.insert(name.to_string(),json(&format!(r#"{{"variants":{{"":{{"model":"minecraft:block/{name}"}}}}}}"#)));
+        // Synthetic fixture; no Minecraft JSON/assets stored.
+        let plant=if n==0{""}else{r##",{"from":[7,6,7],"to":[9,14,9],"faces":{"north":{"texture":"#plant"},"south":{"texture":"#plant"}}}"##};
+        models.insert(format!("block/{name}"),json(&format!(r##"{{"textures":{{"pot":"block/flower_pot","plant":"block/poppy"}},"elements":[{{"from":[5,0,5],"to":[11,6,11],"faces":{{"north":{{"texture":"#pot"}},"south":{{"texture":"#pot"}},"west":{{"texture":"#pot"}},"east":{{"texture":"#pot"}},"up":{{"texture":"#pot"}},"down":{{"texture":"#pot"}}}}}}{plant}]}}"##)));
+    }
+    let bake=bake_models(&states,&models,BlockRegistry::new().len());
+    for n in 0..=8u8{let q=bake.quads(Pot(n).id()).unwrap();assert_eq!(q.len(),if n==0{6}else{8});assert_eq!(q.iter().filter(|q|q.tile==t::TILE_FLOWER_POT).count(),6);}
+    assert_eq!(tile_for_texture_path("block/flower_pot"),Some(t::TILE_FLOWER_POT));
+    assert_eq!(tile_for_texture_path("block/clay"),Some(t::TILE_CLAY));
+    assert!(BlockRegistry::new().get(CLAY).solid);
+    assert_eq!(t::generate_atlas().len(),(t::ATLAS_LAYERS*t::TILE_SIZE*t::TILE_SIZE*4)as usize);
+    println!("FLOWER_POT_LOCAL_MODEL_QA_OK states=9 empty_quads=6 filled_quads=8 clay=1 atlas_append=1");
 }

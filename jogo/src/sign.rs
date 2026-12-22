@@ -9,37 +9,40 @@ pub const MAX_SIGNS:usize=4096;
 pub const MAX_LINE_BYTES:usize=256;
 pub const LINE_WIDTH:u32=90;
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub enum SignPose{Standing(u8),Wall(u8)}
+pub enum SignPose{Standing(u8),Wall(u8),Hanging(crate::hanging_sign::HangingPose)}
 impl SignPose{
     pub fn from_id(id:BlockId)->Option<Self>{
+        if let Some(pose)=crate::hanging_sign::HangingPose::from_raw(id.0){return Some(Self::Hanging(pose));}
         let n=id.0.checked_sub(OAK_SIGN_FIRST.0)?;
         if n<16{Some(Self::Standing(n as u8))}
         else if id.0<=OAK_SIGN_LAST.0{Some(Self::Wall((id.0-OAK_WALL_SIGN_FIRST.0)as u8))}
         else{None}
     }
     pub fn id(self)->BlockId{match self{Self::Standing(r)=>BlockId(OAK_SIGN_FIRST.0+(r%16)as u16),
-        Self::Wall(f)=>BlockId(OAK_WALL_SIGN_FIRST.0+(f%4)as u16)}}
+        Self::Wall(f)=>BlockId(OAK_WALL_SIGN_FIRST.0+(f%4)as u16),Self::Hanging(h)=>BlockId(h.raw().expect("pose suspensa válida"))}}
     pub fn from_click(normal:IVec3,yaw:f32)->Option<Self>{
         if normal==IVec3::new(0,1,0)&&yaw.is_finite(){
             Some(Self::Standing((((yaw+std::f32::consts::PI)*16./std::f32::consts::TAU).round() as i32).rem_euclid(16)as u8))
         }else{(0..4).find(|&f|{let(x,z)=crate::block::facing_offset(f);normal==IVec3::new(x,0,z)}).map(Self::Wall)}
     }
     pub fn yaw(self)->f32{match self{Self::Standing(r)=>r as f32*std::f32::consts::TAU/16.,
-        Self::Wall(f)=>[0.,std::f32::consts::PI,-std::f32::consts::FRAC_PI_2,std::f32::consts::FRAC_PI_2][f as usize]}}
+        Self::Wall(f)=>[0.,std::f32::consts::PI,-std::f32::consts::FRAC_PI_2,std::f32::consts::FRAC_PI_2][f as usize],Self::Hanging(h)=>h.yaw().unwrap_or_default()}}
     pub fn front(self)->Vec3{let(s,c)=self.yaw().sin_cos();Vec3::new(-s,0.,-c)}
     pub fn center(self,at:IVec3)->Vec3{
-        let (height,offset)=match self{Self::Standing(_)=>(0.75,0.),Self::Wall(_)=>(0.5,0.4375)};
+        let (height,offset)=match self{Self::Standing(_)=>(0.75,0.),Self::Wall(_)=>(0.5,0.4375),Self::Hanging(_)=>(0.28,0.)};
         Vec3::new(at.x as f32+0.5,at.y as f32+height,at.z as f32+0.5)-self.front()*offset
     }
     pub fn support(self,at:IVec3)->IVec3{match self{Self::Standing(_)=>at+IVec3::new(0,-1,0),
-        Self::Wall(f)=>{let(x,z)=crate::block::facing_offset(f);at+IVec3::new(-x,0,-z)}}}
+        Self::Wall(f)=>{let(x,z)=crate::block::facing_offset(f);at+IVec3::new(-x,0,-z)},Self::Hanging(h)=>h.supports(at)[0]}}
     pub fn supported(self,w:&World,at:IVec3)->bool{
+        if let Self::Hanging(h)=self{return h.supported(w,at);}
         let p=self.support(at);
         w.is_resident(p)&&w.registry.get(w.get_block(p)).solid
     }
     pub fn selection(self)->([f32;3],[f32;3]){
         match self{
             Self::Standing(_)=>([0.25,0.,0.25],[0.75,1.,0.75]),
+            Self::Hanging(h)=>h.selection_qa(),
             Self::Wall(f)=>match f{
                 0=>([0.,0.25,0.875],[1.,0.75,1.]),
                 1=>([0.,0.25,0.],[1.,0.75,0.125]),
@@ -113,17 +116,18 @@ pub fn valid_line(s:&str)->bool{
         // Limita os bytes e a quantidade de caracteres, UI usa pixels.
         &&s.chars().count()<=90
 }
-pub fn append_line(line:&mut String,input:&str){
+pub fn append_line(line:&mut String,input:&str){append_line_limit(line,input,LINE_WIDTH);}
+pub fn append_line_limit(line:&mut String,input:&str,width:u32){
     for ch in input.chars().filter(|c|!c.is_control()){
         if line.len()+ch.len_utf8()>MAX_LINE_BYTES{break;}
         line.push(ch);
-        if !valid_line(line)||line_width(line)>LINE_WIDTH{line.pop();break;}
+        if !valid_line(line)||line_width(line)>width{line.pop();break;}
     }
 }
 #[derive(Clone,Debug)]
 pub struct EditSign{pub at:IVec3,pub id:BlockId,pub side:usize,pub line:usize,pub text:[String;4],pub style:SignStyle}
 impl EditSign{
-    pub fn insert(&mut self,s:&str){append_line(&mut self.text[self.line],s);}
+    pub fn insert(&mut self,s:&str){let width=if matches!(SignPose::from_id(self.id),Some(SignPose::Hanging(_))){crate::hanging_sign::TEXT_WIDTH}else{LINE_WIDTH};append_line_limit(&mut self.text[self.line],s,width);}
     pub fn backspace(&mut self){self.text[self.line].pop();}
     pub fn move_line(&mut self,offset:i32){self.line=(self.line as i32+offset).rem_euclid(4)as usize;}
 }
