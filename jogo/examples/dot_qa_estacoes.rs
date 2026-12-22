@@ -1,13 +1,13 @@
 //! Cozinha descartável para testar os recipientes e a bigorna sem montar a cena.
 use jogo_voxel::{
     alchemy::BrewingStandState,
-    block::{ANVIL, BREWING_STAND, FURNACE, GLOWSTONE, SMOKER, STONE},
+    block::{ANVIL, BREWING_STAND, ENCHANTING_TABLE, FURNACE, GLOWSTONE, SMOKER, STONE},
     chunk::{Chunk, ChunkPos},
-    enchant::AnvilState,
+    enchant::{enchant_options, AnvilState, Enchantment},
     furnace::FurnaceState,
     item::{
         ItemRegistry, ItemStack, ITEM_BLAZE_POWDER, ITEM_COAL, ITEM_COOKED_SALMON, ITEM_IRON_INGOT,
-        ITEM_IRON_SWORD, ITEM_RAW_IRON, ITEM_SALMON, ITEM_SUGAR, ITEM_WATER_BOTTLE,
+        ITEM_BOOK, ITEM_IRON_SWORD, ITEM_LAPIS, ITEM_RAW_IRON, ITEM_SALMON, ITEM_SUGAR, ITEM_WATER_BOTTLE,
     },
     math::{IVec3, Vec3},
     physics::Player,
@@ -22,11 +22,12 @@ use std::{collections::HashMap, error::Error, fs, path::Path};
 const SEED: u64 = 42081;
 const FLOOR: i32 = 150;
 const NAME: &str = "QA Recipientes e Bigorna";
-const STATIONS: [(IVec3, jogo_voxel::block::BlockId); 4] = [
+const STATIONS: [(IVec3, jogo_voxel::block::BlockId); 5] = [
     (IVec3::new(3, FLOOR + 1, 4), FURNACE),
     (IVec3::new(6, FLOOR + 1, 4), SMOKER),
     (IVec3::new(9, FLOOR + 1, 4), BREWING_STAND),
     (IVec3::new(12, FLOOR + 1, 4), ANVIL),
+    (IVec3::new(13, FLOOR + 1, 4), ENCHANTING_TABLE),
 ];
 
 fn prepare(root: &Path) -> Result<(), Box<dyn Error>> {
@@ -67,12 +68,22 @@ fn prepare(root: &Path) -> Result<(), Box<dyn Error>> {
         (ITEM_SALMON, 8),
         (ITEM_WATER_BOTTLE, 1),
         (ITEM_BLAZE_POWDER, 6),
+        (ITEM_BOOK, 1),
+        (ITEM_LAPIS, 3),
     ]
     .into_iter()
     .enumerate()
     {
         state.inventory.slots[slot] = stack(id, count);
     }
+    // Só neste mundo de QA: escolhe uma oferta de Afiação reproduzível
+    // para que o livro possa ser produzido da forma normal e usado na espada.
+    state.enchant_seed = (0..256u64).find(|&seed| {
+        enchant_options(seed, STATIONS[4].0, stack(ITEM_BOOK, 1).unwrap(), 0, &items)
+            .into_iter().any(|o| o.slot == 0 && o.requirement <= 4
+                && (1..=2).contains(&o.result.level(Enchantment::Sharpness))
+                && o.result.iter().count() == 1)
+    }).ok_or("nenhuma oferta simples de Afiação para o mundo de QA")?;
     let spawn = Vec3::new(3.5, (FLOOR + 1) as f32, 8.5);
     let player = PlayerSave::new(spawn, 0., -0.28, spawn, state);
     let furnaces = HashMap::from([
@@ -146,7 +157,7 @@ fn prepare(root: &Path) -> Result<(), Box<dyn Error>> {
             Some(pos)
         );
     }
-    println!("CONTAINER_ROOM_OK seed={SEED} stations=4 chunks=1 steps={steps}");
+    println!("CONTAINER_ROOM_OK seed={SEED} stations=5 chunks=1 steps={steps}");
     Ok(())
 }
 
@@ -163,7 +174,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 mod tests {
     use super::*;
     #[test]
-    fn gerador_protege_pasta_existente_e_reabre_as_quatro_estacoes() {
+    fn gerador_protege_pasta_existente_e_reabre_as_cinco_estacoes() {
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()

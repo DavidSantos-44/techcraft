@@ -6,7 +6,8 @@ use super::*;
 fn estacoes_abre_caminha_descarta_renomeia_e_reabre() {
     use crate::{
         furnace::FurnaceKind,
-        item::{ITEM_IRON_SWORD, ITEM_SUGAR},
+        enchant::Enchantment,
+        item::{ITEM_BOOK, ITEM_ENCHANTED_BOOK, ITEM_IRON_SWORD, ITEM_LAPIS, ITEM_SUGAR},
         math::IVec3,
     };
     use std::{
@@ -58,11 +59,10 @@ fn estacoes_abre_caminha_descarta_renomeia_e_reabre() {
     let center = |(l, b, r, t): (f32, f32, f32, f32)| ((l + r) / 2., (b + t) / 2.);
     let interact = |app: &mut App, x: i32| {
         for _ in 0..20 {
-            if app.player.pos.x >= x as f32 + 0.35 {
-                break;
-            }
+            let dx = x as f32 + 0.5 - app.player.pos.x;
+            if dx.abs() < 0.16 { break; }
             app.player
-                .update(&app.world, Vec3::new(1., 0., 0.), false, false, 0.05);
+                .update(&app.world, Vec3::new(dx.signum(), 0., 0.), false, false, 0.05);
         }
         assert!((app.player.pos.x - (x as f32 + 0.5)).abs() < 0.18);
         assert!((app.player.pos.y - 151.).abs() < 0.02);
@@ -139,4 +139,64 @@ fn estacoes_abre_caminha_descarta_renomeia_e_reabre() {
     assert_eq!(app.brewing[&brew].fuel_charges, 17);
     assert_eq!(fs::read(&source.save_path).unwrap(), original);
     println!("STATION_ROOM_APP_OK stations=4 drops=3 furnace_xp=6 anvil_cost=1 reopened=1 source_unchanged=1");
+    let table = interact(&mut app, 13);
+    assert_eq!(app.enchant_open, Some(table));
+    let layout = app.enchant_layout_for().0;
+    let select = |app: &mut App, rect| {
+        app.mouse_ndc = center(rect);
+        app.ui_click(false);
+    };
+    let slot_of = |app: &App, id| app.survival.inventory.slots.iter()
+        .position(|s| s.is_some_and(|stack| stack.item == id)).unwrap();
+    for (id, destination) in [(ITEM_BOOK, layout.item), (ITEM_LAPIS, layout.lapis)] {
+        let slot = slot_of(&app, id);
+        select(&mut app, layout.inventory[slot]);
+        select(&mut app, destination);
+    }
+    assert!(app.cursor_stack.is_none());
+    let before = app.survival.experience.level;
+    select(&mut app, layout.options[0]);
+    let made = app.enchanting[&table].item.unwrap();
+    assert_eq!(made.item, ITEM_ENCHANTED_BOOK);
+    let sharpness = made.enchants.level(Enchantment::Sharpness);
+    assert!((1..=2).contains(&sharpness));
+    assert_eq!(made.enchants.iter().count(), 1);
+    assert_eq!(app.survival.experience.level, before - 1);
+    app.close_ui();
+
+    let at = interact(&mut app, 12);
+    assert_eq!(app.anvil_open, Some(at));
+    let layout = app.anvil_layout_for().0;
+    let old = app.survival.inventory.slots[slot_of(&app, ITEM_IRON_SWORD)].unwrap();
+    for (id, destination) in [(ITEM_IRON_SWORD, layout.left), (ITEM_ENCHANTED_BOOK, layout.right)] {
+        let slot = slot_of(&app, id);
+        select(&mut app, layout.inventory[slot]);
+        select(&mut app, destination);
+    }
+    let preview = app.anvils[&at].preview(&app.items).unwrap();
+    assert_eq!(preview.output.enchants.level(Enchantment::Sharpness), sharpness);
+    assert_eq!(preview.output.durability, old.durability);
+    assert_eq!(preview.output.name, old.name);
+    let xp = app.survival.experience.level;
+    app.keys.insert(KeyCode::ShiftLeft);
+    select(&mut app, layout.output);
+    select(&mut app, layout.output); // não pode cobrar ou gerar outro
+    app.keys.remove(&KeyCode::ShiftLeft);
+    assert!(app.cursor_stack.is_none());
+    assert_eq!(app.survival.experience.level, xp - preview.level_cost);
+    app.close_ui();
+
+    app.goto(ShellScreen::Paused);
+    assert!(!app.activate(ButtonId::SaveAndTitle));
+    assert_eq!(app.screen, ShellScreen::Title, "{}", app.error_title);
+    open(&mut app, &worlds);
+    assert_eq!(app.survival.experience.level, xp - preview.level_cost);
+    assert_eq!(app.survival.inventory.count_item(ITEM_LAPIS), 2);
+    assert_eq!(app.survival.inventory.count_item(ITEM_ENCHANTED_BOOK), 0);
+    assert_eq!(app.survival.inventory.count_item(ITEM_BOOK), 0);
+    assert_eq!(app.survival.inventory.count_item(ITEM_IRON_SWORD), 1);
+    assert!(app.survival.inventory.slots.contains(&Some(preview.output)));
+    assert_eq!(app.drops.iter().map(|drop| drop.stack).collect::<Vec<_>>(), drops);
+    assert_eq!(fs::read(&source.save_path).unwrap(), original);
+    println!("STATION_BOOK_APP_OK stations=5 book_made=1 book_used=1 sword=1 lapis=2 reopened=2 source_unchanged=1");
 }
