@@ -11434,14 +11434,25 @@ impl App {
         let base = if mob.kind.is_squid(){mob.pos}else{mob.pos + Vec3::new(0.0, pose.body_y * scale, 0.0)};
         let (sin, cos) = mob.yaw.sin_cos();
         let rotate_yaw = |v: Vec3| Vec3::new(v.x * cos + v.z * sin, v.y, -v.x * sin + v.z * cos);
+        // O corpo da lula se inclina na direção do jato; a
+        // rotação é da entidade inteira, não altera hitbox/malha.
+        let (ps,pc)=if mob.kind.is_squid(){
+            let d=mob.wander_dir;
+            let horizontal=(d.x*d.x+d.z*d.z).sqrt();
+            (-(horizontal.atan2(d.y))).sin_cos()
+        }else{(0.,1.)};
+        let is_squid=mob.kind.is_squid();
+        let orient=|v:Vec3|if is_squid{rotate_yaw(Vec3::new(v.x,v.y*pc-v.z*ps,v.y*ps+v.z*pc))}else{rotate_yaw(v)};
+        let pivot=if mob.kind.is_squid(){Vec3::new(0.,0.4,0.)}else{Vec3::ZERO};
         for part in crate::mob_model::live_mob_parts(mob, &params) {
             for face in crate::mob_model::part_faces(&part) {
-                let n = rotate_yaw(face.normal);
+                let n = orient(face.normal);
                 // UV de folha da face (retângulo exato na folha de
                 // entidade) ou tile inteiro p/ partes sem folha.
                 let uvs = face.uvs;
                 for &i in &[0usize, 1, 2, 0, 2, 3] {
-                    let p = base + rotate_yaw(face.corners[i] * scale);
+                    let p = if is_squid{base+pivot+orient(face.corners[i]*scale-pivot)}
+                        else{base+rotate_yaw(face.corners[i]*scale)};
                     out.push(GpuVertex {
                         position: [p.x, p.y, p.z],
                         normal: [n.x, n.y, n.z],
@@ -18499,7 +18510,7 @@ mod squid_app_candidate_tests{
         assert_eq!(app.world.get_light(glow.pos.block_pos()),(0,0));
         let aim=|a:&mut App,kind:MobKind|{
             let target=a.mobs.iter().find(|m|m.kind==kind).unwrap().pos+Vec3::new(0.,0.4,0.);
-            a.player=Player::new(Vec3::new(target.x,target.y-1.4,target.z+1.7));
+            a.player=Player::new(Vec3::new(target.x,target.y-0.8,target.z+1.7));
             let d=target-a.player.eye();
             a.player.yaw=0.;
             a.player.pitch=d.y.atan2(-d.z);

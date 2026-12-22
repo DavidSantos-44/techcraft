@@ -64,6 +64,12 @@ pub fn qa_arena()->(World,Vec<Mob>,Vec3){
         let stone=y<=140||basin&&shell&&(2..=13).contains(&z)&&(141..=144).contains(&y)||cave;
         world.set_block_quiet(IVec3::new(x,y,z),if water{WATER}else if stone{STONE}else{AIR});
     }}}
+    // O tanque comum precisa de céu real, não do relevo aleatório
+    // acima desta bancada. A cobertura do tanque escuro fica intacta.
+    for x in 2..=7{for z in 2..=13{for y in 147..crate::chunk::WORLD_HEIGHT{
+        world.set_block_quiet(IVec3::new(x,y,z),AIR);
+    }}}
+    world.set_block_quiet(IVec3::new(7,142,6),crate::block::GLOWSTONE);
     world.relight_chunk(cp);
     let normal=Vec3::new(4.5,141.4,6.5);
     let glow=Vec3::new(11.5,141.4,8.5);
@@ -113,5 +119,41 @@ mod tests{
         for _ in 0..22{update_mobs(&mut stranded,&world,start,true,0.5,0.05);}
         assert_eq!(stranded[0].health,8.);
         println!("SQUID_BEHAVIOR_OK kinds=2 ink=1 motion=1 light_unchanged=1 dry_damage=2 reopened=1");
+    }
+}
+
+#[cfg(test)]
+mod save_compat_tests{
+    use super::*;
+    use crate::{item::{ItemRegistry,ItemStack,ITEM_GLOW_INK_SAC},save::{game_to_bytes,game_from_bytes,save_version_of,PlayerSave},
+        item_frame::ItemFrame,math::IVec3,survival::SurvivalState,block::STONE};
+    #[test]
+    fn v53_apenas_quando_necessario_e_aninhado_com_moldura_exaustao(){
+        let mut w=World::new(8);
+        let pos=Vec3::new(3.5,160.,3.5);
+        let mut st=SurvivalState::new();st.exhaustion=1.;
+        let player=PlayerSave::new(pos,0.,0.,pos,st);
+        let old=game_to_bytes(&w,Some(&player),&Default::default());
+        assert_eq!(save_version_of(&old),Some(crate::save::SAVE_VERSION_FOOD_EXHAUSTION));
+        let old_loaded=game_from_bytes(&old).unwrap();
+        assert!(old_loaded.world.squid_records().is_empty());
+        w.set_block_quiet(IVec3::new(8,160,8),STONE);
+        let backing=IVec3::new(8,160,8);let frame=ItemFrame::placed(backing+IVec3::new(0,0,1),IVec3::new(0,0,1)).unwrap();
+        assert!(w.place_item_frame(frame));
+        let items=ItemRegistry::new();let ink=ItemStack::new(&items,ITEM_GLOW_INK_SAC,1);
+        assert!(w.insert_frame_item(frame,ink,&items));
+        let bytes=game_to_bytes(&w,Some(&player),&Default::default());
+        assert_eq!(save_version_of(&bytes),Some(crate::save::SAVE_VERSION_SQUID));
+        let loaded=game_from_bytes(&bytes).unwrap();
+        assert_eq!(loaded.player.unwrap().survival.exhaustion,1.);
+        assert_eq!(loaded.world.item_frames()[0].content,Some(ink));
+        assert!(loaded.world.squid_records().is_empty());
+        // Mutilação do envelope com CRC coerente: não aceita
+        // um item novo escondido num save anunciado como legado.
+        let mut bad=bytes.clone();let end=bad.len()-4;
+        bad[end-12..end-8].copy_from_slice(&1u32.to_le_bytes());
+        let crc=crate::texpack::crc32(&bad[..end]).to_le_bytes();bad[end..].copy_from_slice(&crc);
+        assert!(game_from_bytes(&bad).is_err());
+        println!("SQUID_SAVE_OK old=49 nested=53 frame_ink=1 corruption=1");
     }
 }

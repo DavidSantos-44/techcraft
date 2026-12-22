@@ -29,7 +29,7 @@ jobs:
           $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --lib --test pacote_texturas --test modelos_mobs --test visual_v7 --test dados_vanilla --test final --test survival -- --nocapture)
           $status = $LASTEXITCODE
           $out | Write-Output
-          foreach($marker in @('SQUID_BEHAVIOR_OK kinds=2 ink=1 motion=1 light_unchanged=1 dry_damage=2 reopened=1','SQUID_APP_OK ordinary=1 glowing=1 ink_types=2 vertices_each=324 reopened=1 darkness=1')){
+          foreach($marker in @('SQUID_BEHAVIOR_OK kinds=2 ink=1 motion=1 light_unchanged=1 dry_damage=2 reopened=1','SQUID_APP_OK ordinary=1 glowing=1 ink_types=2 vertices_each=324 reopened=1 darkness=1','SQUID_SAVE_OK old=49 nested=53 frame_ink=1 corruption=1','SQUID_LOCAL_ART_OK sheets=2 icons=2 prior_layers=1')){
             if($status -ne 0 -or $out -cnotcontains $marker){throw "Faltou $marker"}
           }
       - name: Preparador descartável

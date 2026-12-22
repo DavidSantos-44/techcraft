@@ -2173,3 +2173,26 @@ fn moldura_usa_sprite_fundo_e_betula_locais(){
     std::fs::remove_dir_all(dir).unwrap();
     println!("GENERAL_FRAME_LOCAL_ART_OK item=1 back=1 wood=1");
 }
+
+#[test]
+fn lulas_e_tintas_importam_as_quatro_folhas_locais_sem_deslocar_moldura(){
+    use jogo_voxel::mob_model::EntitySheet;
+    let dir=temp_dir("lulas-local");
+    let jar=dir.join("squid.jar");
+    std::fs::write(&jar,encode_zip(&[
+        ("assets/minecraft/textures/item/ink_sac.png",0,solid_png(16,16,[12,44,66,255])),
+        ("assets/minecraft/textures/item/glow_ink_sac.png",0,solid_png(16,16,[80,210,190,255])),
+        ("assets/minecraft/textures/entity/squid/squid.png",0,solid_png(64,32,[8,60,110,255])),
+        ("assets/minecraft/textures/entity/squid/glow_squid.png",0,solid_png(64,32,[25,215,177,255])),
+    ])).unwrap();
+    let pack=load_from_path(&jar).unwrap();
+    assert_eq!(pack.item_icon("bolsa de tinta").unwrap().pixel(0,0),[12,44,66,255]);
+    assert_eq!(pack.item_icon("bolsa de tinta brilhante").unwrap().pixel(0,0),[80,210,190,255]);
+    assert_eq!(pack.sheet(EntitySheet::Squid).unwrap().pixel(0,0),[8,60,110,255]);
+    assert_eq!(pack.sheet(EntitySheet::GlowSquid).unwrap().pixel(0,0),[25,215,177,255]);
+    assert_eq!(tex::TILE_INK_SAC,tex::TILE_ITEM_FRAME_WOOD+1);
+    assert_eq!(EntitySheet::Squid.layer(),tex::TILE_GLOW_INK_SAC+1);
+    assert_eq!(EntitySheet::GlowSquid.layer(),EntitySheet::Squid.layer()+1);
+    std::fs::remove_dir_all(dir).unwrap();
+    println!("SQUID_LOCAL_ART_OK sheets=2 icons=2 prior_layers=1");
+}
