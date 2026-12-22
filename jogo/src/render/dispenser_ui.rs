@@ -214,6 +214,23 @@ impl App{
                         if let Some(item)=(crate::block::cauldron_level(self.world.get_block(target)).is_none()).then(||crate::fluid::fill_bucket(&mut self.world,target)).flatten(){
                             replacement=Some(item);self.queue_affected(target);self.fluids.notify(target);self.redstone.notify(target);true
                         }else{self.drops.push(dispenser::ejection(one,p,state.facing,random));true}
+                    }else if one.item==crate::item::ITEM_GLASS_BOTTLE{
+                        if crate::bee::HivePose::from_id(self.world.get_block(target)).is_some_and(|h|h.full){
+                            let mut colony=std::mem::take(&mut self.world.bees);
+                            let harvested=colony.harvest_dispenser(&mut self.world,target);self.world.bees=colony;
+                            if harvested{
+                                replacement=Some(crate::item::ITEM_HONEY_BOTTLE);
+                                self.queue_affected(target);self.redstone.notify(target);true
+                            }else{false}
+                        }else if crate::block::is_water(self.world.get_block(target)){
+                            // Fluids in the water tag, including moving water,
+                            // fill bottles without draining any voxel.
+                            replacement=Some(crate::item::ITEM_WATER_BOTTLE);true
+                        }else{
+                            // Java's unsuccessful bottle action falls back
+                            // to ordinary ejection, unlike bone meal/shears.
+                            self.drops.push(dispenser::ejection(one,p,state.facing,random));true
+                        }
                     }else if one.item==crate::item::ITEM_SHEARS{
                         worn_tool=self.dispense_shears(target,one,random);worn_tool.is_some()
                     }else if matches!(one.item,ITEM_STONE|ITEM_COBBLESTONE|ITEM_DIRT|ITEM_DIAMOND|ITEM_REDSTONE|ITEM_STICK){
@@ -660,5 +677,56 @@ mod shears_dispenser_tests{
         assert_eq!(a.redstone.toggle_lever(&mut a.world,lever),Some(true));a.tick_scoped_redstone(0.);for _ in 0..4{a.tick_scoped_redstone(0.05);}
         assert_eq!(a.world.dispensers.inventories[&p].slots[0],Some(ItemStack{durability:Some(3),..tool}));assert_eq!(a.drops.len(),1);
         println!("DISPENSER_HIVE_SHEARS_OK combs=3 bees=2 emergency=1 angry=0 precedence=1 nectar=1 ineffective_wear=0");
+    }
+}
+
+#[cfg(test)]
+mod bottle_dispenser_tests{
+    use super::*;
+    use crate::{block::{WATER,WATER_FLOWING,STONE,LAVA},item::{ITEM_GLASS_BOTTLE,ITEM_WATER_BOTTLE,ITEM_HONEY_BOTTLE},bee::{HivePose,Phase}};
+    #[test]
+    fn machine_bottles_water_hive_fallback_and_overflow_reopen(){
+        let mut a=App::build(AudioEngine::silent_for_test);a.world=World::new(95);
+        a.screen=ShellScreen::Playing;a.grabbed=true;a.survival.mode=GameMode::Creative;
+        a.player=Player::new(Vec3::new(12.5,151.,2.5));a.eco=None;
+        let p=IVec3::new(4,150,4);let flow=IVec3::new(8,150,4);let overflow=IVec3::new(12,150,4);
+        let stone=IVec3::new(4,150,8);let lava=IVec3::new(8,150,8);let dropper=IVec3::new(12,150,8);
+        let hive=IVec3::new(4,150,12);let face=IVec3::new(1,0,0);let control=IVec3::new(0,0,-1);
+        let pose=HivePose{nest:false,facing:2,full:true};
+        for (at,kind,block,count) in [(p,Kind::Dispenser,WATER,1),(flow,Kind::Dispenser,WATER_FLOWING,2),(overflow,Kind::Dispenser,WATER,2),
+            (stone,Kind::Dispenser,STONE,1),(lava,Kind::Dispenser,LAVA,1),(dropper,Kind::Dropper,WATER,1),(hive,Kind::Dispenser,pose.id(),1)]{
+            a.world.set_block_quiet(at+face,block);a.world.set_block_quiet(at+control,LEVER_OFF);
+            a.world.set_block_quiet(at,dispenser::block(dispenser::State{kind,facing:2,triggered:false}));
+            let slots=&mut a.world.dispensers.inventories.get_mut(&at).unwrap().slots;
+            slots[0]=Some(ItemStack::new(&a.items,ITEM_GLASS_BOTTLE,count));
+            if at==overflow{*slots=[Some(ItemStack::new(&a.items,ITEM_GLASS_BOTTLE,2));9];}
+        }
+        assert!(a.world.bees.add_inside_qa(hive+face));
+        let pulse=|a:&mut App,at|{assert_eq!(a.redstone.toggle_lever(&mut a.world,at+control),Some(true));a.tick_scoped_redstone(0.);for _ in 0..4{a.tick_scoped_redstone(0.05);}};
+        let count=|a:&App,at,item|a.world.dispensers.inventories[&at].slots.iter().flatten().filter(|s|s.item==item).map(|s|s.count).sum::<u8>();
+        for at in [p,flow,overflow,stone,lava,dropper]{pulse(&mut a,at);}
+        assert_eq!(count(&a,p,ITEM_WATER_BOTTLE),1);assert_eq!(count(&a,p,ITEM_GLASS_BOTTLE),0);
+        assert_eq!(count(&a,flow,ITEM_WATER_BOTTLE),1);assert_eq!(count(&a,flow,ITEM_GLASS_BOTTLE),1);
+        assert_eq!(count(&a,overflow,ITEM_WATER_BOTTLE),0);assert_eq!(count(&a,overflow,ITEM_GLASS_BOTTLE),17);
+        let total=|a:&App,item|a.drops.iter().filter(|d|d.stack.item==item).map(|d|d.stack.count).sum::<u8>();
+        assert_eq!(total(&a,ITEM_WATER_BOTTLE),1);assert_eq!(total(&a,ITEM_GLASS_BOTTLE),3);
+        for at in [stone,lava,dropper]{assert_eq!(count(&a,at,ITEM_GLASS_BOTTLE),0);}
+        assert_eq!(a.world.get_block(p+face),WATER);assert_eq!(a.world.get_block(flow+face),WATER_FLOWING);assert_eq!(a.world.get_block(dropper+face),WATER);
+        // Save in the middle of the honey pulse; no premature bottle or anger.
+        assert_eq!(a.redstone.toggle_lever(&mut a.world,hive+control),Some(true));a.tick_scoped_redstone(0.);for _ in 0..2{a.tick_scoped_redstone(0.05);}
+        assert_eq!(a.world.bees.hives[&(hive+face)].honey,5);assert_eq!(a.world.bees.bees[0].phase,Phase::Inside);
+        let dir=std::env::temp_dir().join(format!("tc-qa-bottle-dispenser-{}",std::process::id()));
+        struct Guard(std::path::PathBuf);impl Drop for Guard{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+        std::fs::create_dir(&dir).unwrap();let _guard=Guard(dir.clone());let path=dir.join("mundo.dvxl");
+        let entry=WorldEntry{name:"QA".into(),slug:"qa-bottle-dispenser".into(),dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None};
+        a.current_world=Some(entry.clone());assert!(a.save_game(),"{}",a.error_message);a.load_save_in_preview_scope(&path,None).unwrap();
+        a.tick_scoped_redstone(0.05);assert_eq!(count(&a,hive,ITEM_GLASS_BOTTLE),1);a.tick_scoped_redstone(0.05);
+        assert_eq!(count(&a,hive,ITEM_HONEY_BOTTLE),1);assert_eq!(count(&a,hive,ITEM_GLASS_BOTTLE),0);
+        assert_eq!(a.world.bees.hives[&(hive+face)].honey,0);assert_eq!(a.world.bees.bees[0].phase,Phase::Seek);
+        for _ in 0..8{a.tick_scoped_redstone(0.05);}assert_eq!(count(&a,hive,ITEM_HONEY_BOTTLE),1);assert_eq!(total(&a,ITEM_HONEY_BOTTLE),0);
+        a.current_world=Some(entry);assert!(a.save_game(),"{}",a.error_message);a.load_save_in_preview_scope(&path,None).unwrap();
+        assert_eq!(count(&a,p,ITEM_WATER_BOTTLE),1);assert_eq!(count(&a,flow,ITEM_WATER_BOTTLE),1);assert_eq!(count(&a,overflow,ITEM_GLASS_BOTTLE),17);
+        assert_eq!(total(&a,ITEM_WATER_BOTTLE),1);assert_eq!(total(&a,ITEM_GLASS_BOTTLE),3);assert_eq!(count(&a,hive,ITEM_HONEY_BOTTLE),1);
+        println!("DISPENSER_BOTTLE_APP_OK source=1 flowing=1 honey=1 split=1 overflow=1 fallback=2 dropper=1 reopens=2 anger=0 duplicate=0");
     }
 }

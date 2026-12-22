@@ -1,0 +1,39 @@
+name: 'TechCraft: dispensador frascos'
+on:
+  push:
+    branches: ['dot/qa-dispensador-frasco']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  app:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Frasco de água, mel, excesso e fallback real
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo test --locked --features render,audio,experimental-jukebox-audio --lib bottle_dispenser_tests -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or -not ($out -cmatch 'DISPENSER_BOTTLE_APP_OK source=1 flowing=1 honey=1 split=1 overflow=1 fallback=2 dropper=1 reopens=2 anger=0 duplicate=0')){throw 'Frascos App inválidos'}
+      - name: Regressões de máquinas e recipientes
+        working-directory: jogo
+        run: |
+          cargo test --locked --features render,audio,experimental-jukebox-audio --lib dispenser -- --test-threads=1
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          cargo test --locked --test agua_vanilla --test dot_agua_laminar_java
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}

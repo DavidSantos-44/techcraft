@@ -1,0 +1,5 @@
+# Frasco automático (QA isolada sobre tesoura)
+
+Referência [Minecraft Java 19w34a](https://feedback.minecraft.net/hc/en-us/articles/360032831011-Minecraft-Java-Edition-Snapshot-19W34A) e auditoria temporária do JAR 1.21.1 com SHA1 oficial validado (30c73b1c5da787909b2f73340419fdf13b9def88): comportamento do frasco registrado separadamente. Primeiro tenta colher mel de colmeia cheia com liberação de emergência e jogador nulo, senão tenta fluido com tag de água, senão ejeta o frasco vazio. Reutiliza os IDs e a transação de substituição/estoque da máquina. Não retira água da fonte ou correnteza. Uma unidade por pulso; se restarem frascos, saída procura espaço, e se não houver, ejeta apenas o frasco cheio. Ejetor continua sem executar essas ações.
+
+Teste App: água fonte/corrente, pilha dividida, estoque completamente cheio, lava e pedra como fallback, ejetor, mel salvo a 2/4 ticks e duas reaberturas, sem duplicação ou irritação de abelhas atribuída ao jogador. Sem pacote, assets ou novos IDs. Depende da fatia tesoura (harvest_dispenser), aguardando seu gate.
