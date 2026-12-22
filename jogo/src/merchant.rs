@@ -6,10 +6,14 @@
 use crate::item::{Inventory,ItemId,ItemRegistry,ItemStack};
 use crate::village::{VillagerData,TradeOffer,TradeReceipt,TradeError,trade_quote,record_trade,OFFERS_PER_PROFESSION};
 
+pub const VISIBLE_OFFERS:usize=7;
+
 #[derive(Clone,Debug,Default,PartialEq)]
 pub struct MerchantSession {
     pub selected: Option<usize>,
     pub inputs: [Option<ItemStack>;2],
+    pub scroll_offset:usize,
+    pub scrolling:bool,
 }
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
@@ -39,6 +43,29 @@ fn consume(slot:&mut Option<ItemStack>,count:u8){
 }
 
 impl MerchantSession {
+    pub fn available(data:&VillagerData)->usize{
+        data.profession.map_or(0,|p|trade_offers(p).iter().filter(|offer|offer.level<=data.level).count())
+    }
+    pub fn limit(data:&VillagerData)->usize{Self::available(data).saturating_sub(VISIBLE_OFFERS)}
+    pub fn offset(&self,data:&VillagerData)->usize{self.scroll_offset.min(Self::limit(data))}
+    pub fn scroll_by(&mut self,data:&VillagerData,lines:i32){
+        self.scroll_offset=(self.offset(data) as i32).saturating_add(lines).clamp(0,Self::limit(data) as i32) as usize;
+    }
+    pub fn scroll_fraction(&mut self,data:&VillagerData,fraction:f32){
+        if fraction.is_finite(){self.scroll_offset=(fraction.clamp(0.,1.)*Self::limit(data) as f32).round() as usize;}
+    }
+    pub fn offer_at(&self,data:&VillagerData,row:usize)->Option<usize>{
+        if row>=VISIBLE_OFFERS{return None;}
+        let p=data.profession?;
+        trade_offers(p).iter().enumerate().filter(|(_,offer)|offer.level<=data.level)
+            .nth(self.offset(data)+row).map(|(index,_)|index)
+    }
+    pub fn selected_row(&self,data:&VillagerData)->Option<usize>{
+        let selection=self.selected?;
+        let p=data.profession?;
+        trade_offers(p).iter().enumerate().filter(|(_,offer)|offer.level<=data.level)
+            .skip(self.offset(data)).take(VISIBLE_OFFERS).position(|(index,_)|index==selection)
+    }
     /// A lista escolhe e preenche; não efetua nenhuma troca. Se a
     /// devolução das entradas anteriores não cabe, não altera a sessão.
     pub fn select(&mut self, data:&VillagerData,index:usize,inventory:&mut Inventory,registry:&ItemRegistry)->bool{
@@ -119,7 +146,7 @@ impl MerchantSession {
     }
 
     pub fn take_inputs(&mut self)->[Option<ItemStack>;2]{
-        self.selected=None;
+        self.selected=None;self.scroll_offset=0;self.scrolling=false;
         std::mem::take(&mut self.inputs)
     }
 }
@@ -128,6 +155,34 @@ impl MerchantSession {
 mod tests{
     use super::*;
     use crate::{item::{ITEM_WHEAT,ITEM_BOOK,ITEM_EMERALD},math::IVec3,village::{Profession,trade_offers}};
+    #[test]
+    fn merchant_scroll_rows_real_offer_indices(){
+        use crate::hud::{trade_layout,trade_hit_test,trade_scroll_fraction,TradeHit};
+        let mut data=VillagerData::new(Some(Profession::Farmer),IVec3::new(0,0,0),IVec3::new(0,0,0),IVec3::new(0,0,0),IVec3::new(0,0,0));
+        let mut session=MerchantSession::default();
+        assert_eq!(MerchantSession::available(&data),2);
+        assert_eq!(session.offer_at(&data,0),Some(0));assert_eq!(session.offer_at(&data,2),None);
+        session.scroll_by(&data,i32::MAX);assert_eq!(session.scroll_offset,0);
+        data.level=5;
+        assert_eq!(MerchantSession::available(&data),10);
+        session.scroll_fraction(&data,1.);
+        assert_eq!(session.scroll_offset,3);assert_eq!(session.offer_at(&data,6),Some(9));
+        assert_eq!(session.offer_at(&data,7),None);
+        session.selected=Some(0);assert_eq!(session.selected_row(&data),None);
+        session.scroll_by(&data,i32::MIN);assert_eq!(session.scroll_offset,0);
+        assert_eq!(session.selected_row(&data),Some(0));
+        for aspect in [16./9.,4./3.,650./900.,320./240.]{
+            let l=trade_layout(aspect);let t=l.scroll_track;
+            let x=(t.0+t.2)*0.5;
+            assert_eq!(trade_hit_test(&l,(x,(t.1+t.3)*0.5)),Some(TradeHit::Scrollbar));
+            assert_eq!(trade_scroll_fraction(&l,t.3),0.);assert_eq!(trade_scroll_fraction(&l,t.1),1.);
+            for (i,r) in l.rows.iter().enumerate(){
+                assert_eq!(trade_hit_test(&l,((r.0+r.2)*0.5,(r.1+r.3)*0.5)),Some(TradeHit::Offer(i)));
+                assert!(((r.2-r.0)/(r.3-r.1)*aspect-88./20.).abs()<0.001);
+            }
+        }
+        println!("MERCHANT_SCROLL_ROWS_OK visible=7 novice=2 master=10 clamp=2 aspects=4");
+    }
     #[test]
     fn merchant_duas_entradas_aceita_ordem_invertida_e_exige_ambas(){
         let r=ItemRegistry::new();
@@ -140,7 +195,7 @@ mod tests{
         assert!(!matches_costs(&[Some(a),None],offer,20,[0,1]));
         let mut simulated=VillagerData::new(Some(Profession::Farmer),IVec3::new(0,0,0),
             IVec3::new(0,0,0),IVec3::new(0,0,0),IVec3::new(0,0,0));
-        let mut two=MerchantSession{selected:Some(0),inputs:[Some(b),Some(a)]};
+        let mut two=MerchantSession{selected:Some(0),inputs:[Some(b),Some(a)],..Default::default()};
         let receipt=two.commit(&mut simulated,MerchantQuote{index:0,offer,cost:20,order:[1,0]});
         assert!(two.inputs.iter().all(Option::is_none));
         assert_eq!(receipt.result_item,ITEM_EMERALD);

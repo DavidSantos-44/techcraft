@@ -1806,6 +1806,39 @@ fn trocas_mantem_o_sprite_atual_nos_slots_e_no_mouse_sem_tocar_a_barra() {
 }
 
 #[test]
+fn merchant_scroll_local_art_baked_at_load_and_fallback(){
+    use jogo_voxel::hud::{build_merchant_ui_with_pack,trade_layout,TradeSlotsView,SlotView};
+    let dir=temp_dir("local-comercio-scroll");let jar=dir.join("local.jar");
+    let enabled=[121,17,231,255];let disabled=[92,41,165,255];
+    let files=[
+        ("assets/minecraft/textures/gui/container/inventory.png",0,solid_png(256,256,[91;4])),
+        ("assets/minecraft/textures/gui/sprites/container/villager/scroller.png",0,solid_png(12,54,enabled)),
+        ("assets/minecraft/textures/gui/sprites/container/villager/scroller_disabled.png",0,solid_png(6,27,disabled)),
+    ];
+    std::fs::write(&jar,encode_zip(&files)).unwrap();
+    let pack=load_from_path(&jar).unwrap();
+    for sprite in &pack.hud().merchant_scroller{
+        let sprite=sprite.as_ref().unwrap();assert_eq!((sprite.width,sprite.height),(6,27));
+    }
+    let layout=trade_layout(16./9.);let t=layout.scroll_track;
+    let build=|p,total,offset|build_merchant_ui_with_pack(16./9.,&layout,"Trocas","",&[],&[SlotView::default();36],
+        None,(0.,0.),p,TradeSlotsView{offer_total:total,scroll_offset:offset,..Default::default()});
+    for (total,offset,color) in [(2,0,disabled),(10,3,enabled)]{
+        let vertices=build(Some(&pack),total,offset);
+        let c=color.map(|x|x as f32/255.);
+        let matching:Vec<_>=vertices.iter().filter(|v|v.color==c).collect();
+        assert!(!matching.is_empty());
+        assert!(matching.iter().all(|v|v.position[0]>=t.0-0.0001&&v.position[0]<=t.2+0.0001
+            &&v.position[1]>=t.1-0.0001&&v.position[1]<=t.3+0.0001));
+        assert!(build(None,total,offset).iter().all(|v|v.color!=c));
+    }
+    std::fs::write(&jar,encode_zip(&files[..1])).unwrap();
+    let absent=load_from_path(&jar).unwrap();assert!(absent.hud().merchant_scroller.iter().all(Option::is_none));
+    std::fs::remove_dir_all(dir).unwrap();
+    println!("MERCHANT_SCROLL_LOCAL_ART_OK loaded=2 enabled=1 disabled=1 missing=1");
+}
+
+#[test]
 fn criativo_audita_todos_os_ids_e_resolve_modelos_sem_painel_pessoal() {
     use jogo_voxel::{
         hud::creative_catalog,
