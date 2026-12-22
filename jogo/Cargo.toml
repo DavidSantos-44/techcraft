@@ -31,6 +31,8 @@ qa-spring-probe = []
 experimental-natural-springs = ["qa-spring-probe"]
 # Ensaio: opt-in para mundo novo normal; não liga debug/F7.
 experimental-end-new-world = []
+# Ensaio do farol: regras, transação e estado explícitos separados do legado.
+experimental-beacon-parity = []
 # Janela + GPU. O núcleo (mundo, física, meshing, save) não depende disto,
 # então `cargo test` roda rápido e sem GPU em qualquer máquina.
 render = ["dep:winit", "dep:wgpu", "dep:bytemuck", "dep:pollster"]

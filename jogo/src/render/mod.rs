@@ -97,10 +97,9 @@ use crate::mobs::{
     Spawner,
 };
 use crate::ecossistema::{Ambiente, Cause as EcoCause, ClienteEco, Projecao};
-use crate::beacon::{
-    beacon_amplifier, beacon_covers, beacon_duration, beacon_effect_min_level, beacon_level,
-    beacon_range, is_beacon_payment, BeaconState, BEACON_EFFECTS,
-};
+use crate::beacon::{beacon_level,BeaconState};
+#[cfg(not(feature="experimental-beacon-parity"))]
+use crate::beacon::{beacon_amplifier, beacon_covers, beacon_duration, beacon_effect_min_level,beacon_range,is_beacon_payment,BEACON_EFFECTS};
 use crate::flight::{elytra_usable, ROCKET_BOOST_SECS};
 use crate::structures::{activate_structures_with_chest_events, StructureState};
 use crate::wither::{
@@ -3537,6 +3536,7 @@ impl App {
     /// com item de pagamento na mão, consome 1 e gira para a próxima
     /// escolha liberada pela pirâmide (no nível 4 inclui as opções
     /// com regeneração secundária). Control força colocar bloco.
+    #[cfg(not(feature="experimental-beacon-parity"))]
     fn use_beacon(&mut self, pos: IVec3) {
         let level = beacon_level(&self.world, pos);
         let state = *self.beacons.entry(pos).or_default();
@@ -3589,6 +3589,7 @@ impl App {
 
     /// Pulso dos faróis (1x/s): reaplica o efeito escolhido em quem
     /// está no alcance da pirâmide completa.
+    #[cfg(not(feature="experimental-beacon-parity"))]
     fn beacon_tick(&mut self, dt: f32) {
         self.beacon_timer -= dt;
         if self.beacon_timer > 0.0 {
@@ -3618,6 +3619,48 @@ impl App {
                 }
             }
         }
+    }
+
+    #[cfg(feature="experimental-beacon-parity")]
+    fn commit_beacon_selection(&mut self,pos:IVec3,selection:crate::beacon::BeaconSelection)->bool{
+        // Same explicit transaction will be called by the real GUI. At
+        // present use_beacon is only a cycling QA transport.
+        let slot=self.survival.inventory.selected;
+        let Some(state)=crate::beacon::pay_selection(&self.world,pos,selection,&mut self.survival.inventory,slot)else{return false;};
+        self.beacons.insert(pos,state);
+        self.audio.play(Sound::UiClick,0.8);
+        true
+    }
+    #[cfg(feature="experimental-beacon-parity")]
+    fn use_beacon(&mut self,pos:IVec3){
+        let level=beacon_level(&self.world,pos);
+        let current=self.beacons.get(&pos).and_then(|state|state.selection());
+        let mut choices=crate::beacon::available_selections(level).peekable();
+        let first=choices.peek().copied();
+        let next=current.and_then(|current|choices.find(|s|*s==current).and_then(|_|choices.next())).or(first);
+        if let Some(next)=next{
+            if self.commit_beacon_selection(pos,next){println!("Farol nível {level}: {} {:?}",next.primary.name(),next.secondary);}
+        }
+    }
+    #[cfg(feature="experimental-beacon-parity")]
+    fn beacon_tick(&mut self,dt:f32){
+        if !crate::beacon::advance_pulse(&mut self.beacon_timer,dt)||self.beacons.is_empty()||self.survival.is_dead(){return;}
+        let player=self.player.aabb();
+        self.beacons.retain(|pos,state|{
+            // A cold, unloaded location is not air. Keep the selection
+            // for reload and do not apply effects on missing terrain.
+            if !self.world.is_resident(*pos){return true;}
+            if self.world.get_block(*pos)!=crate::block::BEACON{return false;}
+            let Some(selection)=state.selection()else{return true;};
+            let level=beacon_level(&self.world,*pos);
+            if !crate::beacon::covers_player(level,*pos,player){return true;}
+            if let Some(pulse)=selection.pulse(level){
+                let duration=pulse.ticks as f32/20.;
+                self.survival.effects.apply_java_duration(pulse.primary,pulse.amplifier,duration);
+                if pulse.regeneration{self.survival.effects.apply_java_duration(EffectKind::Regeneration,0,duration);}
+            }
+            true
+        });
     }
 
     fn elytra_equipped_usable(&self) -> bool {
@@ -5877,6 +5920,9 @@ impl App {
                     self.check_chorus_neighbors(pos);
                     consume(self);
                     if placed == crate::block::BEACON {
+                        #[cfg(feature="experimental-beacon-parity")]
+                        {self.beacons.insert(pos,BeaconState::default());}
+                        #[cfg(not(feature="experimental-beacon-parity"))]
                         self.beacons.entry(pos).or_default();
                         println!("Farol colocado: monte a piramide mineral embaixo, pague com barra/diamante/esmeralda clicando nele.");
                     }
@@ -8554,6 +8600,11 @@ impl App {
         // A grade e o cursor viram inventário ou drop antes do snapshot;
         // nenhum item é emprestado ao arquivo de um mundo carregado depois.
         self.close_ui();
+        #[cfg(feature="experimental-beacon-parity")]
+        {
+            self.beacons.retain(|p,_|!self.world.is_resident(*p)||self.world.get_block(*p)==crate::block::BEACON);
+            for d in &mut self.inactive {d.beacons.retain(|p,_|!d.world.is_resident(*p)||d.world.get_block(*p)==crate::block::BEACON);}
+        }
         self.sync_villager_restock_day();
         self.prune_item_frame_support();self.prune_sign_support(None);
         self.world.flush_observer_brewing();
@@ -20441,4 +20492,59 @@ fn painting_app_placement_rotation_wall_hit_arrow_and_save(){
     assert_eq!(reopened.world.drop_records().iter().filter(|d|d.stack.item==ITEM_PAINTING).count(),1);
     std::fs::remove_dir_all(path).unwrap();
     println!("PAINTING_APP_OK place=1 duplicate=0 front_quads=4 creative_drop=0 arrow_drop=1 reopens=2");
+}
+
+#[cfg(all(test,feature="experimental-beacon-parity"))]
+#[test]
+fn beacon_parity_app_payment_pulse_and_save(){
+    use crate::{beacon::{BeaconSelection,BeaconSecondary,BeaconState}, item::{ITEM_IRON_INGOT,ITEM_GLASS},block::{BEACON,IRON_BLOCK}};
+    let mut app=App::build(AudioEngine::silent_for_test);
+    app.world=World::new(83);app.screen=ShellScreen::Playing;app.survival.mode=GameMode::Survival;
+    let pos=IVec3::new(8,190,8);
+    for layer in 1..=4{for x in -layer..=layer{for z in -layer..=layer{
+        app.world.set_block_quiet(pos+IVec3::new(x,-layer,z),IRON_BLOCK);
+    }}}
+    app.world.set_block_quiet(pos,BEACON);
+    for y in 191..crate::chunk::WORLD_HEIGHT{app.world.set_block_quiet(IVec3::new(8,y,8),crate::block::AIR);}
+    app.player=Player::new(Vec3::new(8.5,250.,8.5));
+    let primary=BeaconSelection{primary:EffectKind::Leaping,secondary:BeaconSecondary::None};
+    let secondary=BeaconSelection{primary:EffectKind::Leaping,secondary:BeaconSecondary::Upgrade};
+    assert_eq!(beacon_level(&app.world,pos),4);
+    app.survival.inventory.selected=0;app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_GLASS,2));
+    assert!(!app.commit_beacon_selection(pos,primary));
+    assert_eq!(app.held_stack().unwrap().count,2);assert!(app.beacons.is_empty());
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_IRON_INGOT,3));
+    let invalid=BeaconSelection{primary:EffectKind::Regeneration,secondary:BeaconSecondary::None};
+    assert!(!app.commit_beacon_selection(pos,invalid));assert_eq!(app.held_stack().unwrap().count,3);
+    let missing=pos+IVec3::new(4,-4,4);app.world.set_block_quiet(missing,STONE);
+    assert_eq!(beacon_level(&app.world,pos),3);
+    assert!(!app.commit_beacon_selection(pos,secondary));assert_eq!(app.held_stack().unwrap().count,3);
+    app.world.set_block_quiet(missing,IRON_BLOCK);
+    assert!(app.commit_beacon_selection(pos,primary));assert_eq!(app.held_stack().unwrap().count,2);
+    app.beacon_timer=0.;app.beacon_tick(0.05);
+    assert_eq!(app.survival.effects.amplifier(EffectKind::Leaping),Some(0));
+    assert!(app.commit_beacon_selection(pos,secondary));assert_eq!(app.held_stack().unwrap().count,1);
+    app.beacon_tick(0.05);assert_eq!(app.survival.effects.amplifier(EffectKind::Leaping),Some(0));
+    app.beacon_tick(4.0);assert_eq!(app.survival.effects.amplifier(EffectKind::Leaping),Some(1));
+    app.survival.mode=GameMode::Creative;
+    assert!(app.commit_beacon_selection(pos,primary));assert!(app.held_stack().is_none());
+    assert!(!app.commit_beacon_selection(pos,secondary));
+    let path=std::env::temp_dir().join(format!("tc-beacon-app-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    std::fs::create_dir(&path).unwrap();
+    let save=path.join("mundo.dvxl");
+    app.current_world=Some(crate::shell::WorldEntry{name:"QA farol".into(),slug:"qa-farol".into(),dir:path.clone(),save_path:save.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None});
+    assert!(app.save_game());assert_eq!(crate::save::save_version_of(&std::fs::read(&save).unwrap()),Some(83));
+    let mut loaded=App::build(AudioEngine::silent_for_test);loaded.load_save_from(&save).unwrap();
+    assert_eq!(loaded.beacons.get(&pos),Some(&BeaconState::selected(primary)));
+    // Same column no longer resident: absence must not erase the selection.
+    let cp=ChunkPos::from_world(pos.x,pos.z);let chunk=loaded.world.remove_chunk(cp).unwrap();
+    loaded.beacon_timer=0.;loaded.beacon_tick(0.05);assert!(loaded.beacons.contains_key(&pos));
+    loaded.world.insert_chunk(chunk);
+    // Replacement before next four-second pulse cannot write an orphan.
+    loaded.current_world=app.current_world.clone();
+    loaded.world.set_block_quiet(pos,crate::block::AIR);assert!(loaded.save_game());
+    assert_ne!(crate::save::save_version_of(&std::fs::read(&save).unwrap()),Some(83));
+    let state=crate::save::load_game(&save).unwrap();assert!(state.beacons.is_empty());
+    std::fs::remove_dir_all(path).unwrap();
+    println!("BEACON_PARITY_APP_OK payments=3 creative=1 rejections=4 primary=1 upgraded=1 high_y=1 cold_preserved=1 reopens=2 removal=1");
 }

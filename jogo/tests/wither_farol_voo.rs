@@ -362,6 +362,16 @@ fn farol_piramide_alcance_efeito_e_ceu() {
     world.set_block(IVec3::new(8, 200, 8), jogo_voxel::block::AIR);
     assert_eq!(beacon_level(&world, beacon), 4);
 
+    #[cfg(feature="experimental-beacon-parity")]
+    {
+        // Bedrock is the explicit sky-column exception; ordinary opaque
+        // mineral blocks still stop the beam.
+        let p=IVec3::new(8,200,8);
+        world.set_block(p,jogo_voxel::block::BEDROCK);
+        assert_eq!(beacon_level(&world,beacon),4);
+        world.set_block(p,STONE);assert_eq!(beacon_level(&world,beacon),0);
+        world.set_block(p,jogo_voxel::block::AIR);
+    }
     // Efeitos e níveis mínimos + pagamento.
     assert_eq!(BEACON_EFFECTS.len(), 5);
     assert_eq!(beacon_effect_min_level(EffectKind::Speed), 1);
@@ -469,7 +479,7 @@ fn save_v15_chefe_farol_e_migracao_v14() {
     let mut beacons = HashMap::new();
     beacons.insert(
         IVec3::new(8, 80, 8),
-        BeaconState { effect: Some(EffectKind::Haste), secondary_regen: true },
+        BeaconState { effect: Some(EffectKind::Haste), secondary_regen: true, #[cfg(feature="experimental-beacon-parity")] explicit_secondary:None },
     );
     beacons.insert(IVec3::new(9, 80, 8), BeaconState::default());
     let furnaces = HashMap::new();
@@ -523,7 +533,7 @@ fn save_v15_chefe_farol_e_migracao_v14() {
     assert_eq!(loaded_boss.vel, Vec3::new(1.0, 0.5, -2.0));
     assert_eq!(
         loaded.beacons.get(&IVec3::new(8, 80, 8)),
-        Some(&BeaconState { effect: Some(EffectKind::Haste), secondary_regen: true })
+        Some(&BeaconState { effect: Some(EffectKind::Haste), secondary_regen: true, #[cfg(feature="experimental-beacon-parity")] explicit_secondary:None })
     );
     assert_eq!(loaded.beacons.get(&IVec3::new(9, 80, 8)), Some(&BeaconState::default()));
     let loaded_player = loaded.player.expect("jogador persiste");
