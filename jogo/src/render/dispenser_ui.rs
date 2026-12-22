@@ -548,7 +548,7 @@ mod general_machine_painting_tests{
 #[cfg(test)]
 mod audited_generic_dispenser_tests{
     use super::*;
-    use crate::{block::{AIR,CHEST},item::{ItemId,ITEM_PAPER,ITEM_HONEYCOMB,ITEM_CHEST,ITEM_FLINT_AND_STEEL,ITEM_FIREWORK_ROCKET,ITEM_BONE_MEAL,ITEM_SHEARS,ITEM_GLASS_BOTTLE,ITEM_ARMOR_STAND,ITEM_OAK_BOAT,ITEM_MINECART,ITEM_ELYTRA,ITEM_SADDLE,ITEM_TNT}};
+    use crate::{block::{AIR,CHEST},item::{ItemId,ITEM_PAPER,ITEM_HONEYCOMB,ITEM_CHEST,ITEM_FLINT_AND_STEEL,ITEM_FIREWORK_ROCKET,ITEM_BONE_MEAL,ITEM_SHEARS,ITEM_GLASS_BOTTLE,ITEM_ARMOR_STAND,ITEM_OAK_BOAT,ITEM_MINECART,ITEM_ELYTRA,ITEM_SADDLE,ITEM_TNT,ITEM_ARROW}};
     #[test]
     fn all_audited_generics_use_exact_one_item_and_six_exit_origins(){
         let mut a=App::build(AudioEngine::silent_for_test);a.world=World::new(96);
