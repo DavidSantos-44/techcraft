@@ -29,9 +29,10 @@ jobs:
           $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs --lib --test pacote_texturas --test dados_vanilla --test loot_tags_receitas --test livro_receitas --test progressao --test survival --test modelos_bloco --test biomas --test dot_repetidor --test dot_redstone_solidos --test dot_comparador_bau --test dot_comparador_forno --test dot_porta_redstone -- --nocapture)
           $status = $LASTEXITCODE
           $out | Write-Output
-          foreach ($marker in @('OBSERVER_TIMING_OK faces=6 delay=2 pulse=2 coalesce=1 no_false=1','OBSERVER_STRONG_OK faces=6 break=6 wire=15','OBSERVER_SAVE_OK wait=1 on=1 idle=1 cold=2 legacy=1','OBSERVER_REGISTRY_OK variants=12 recipe=1 faces=72 local_models=12','OBSERVER_APP_OK place=1 edits=1 reopen=2 pulse=1 item=1','OBSERVER_LOCAL_ART_OK tiles=5 distinct=5 atlas=1','OBSERVER_MODEL_MESH_OK states=12 quads=144 fallback=12','OBSERVER_CORRUPT_OK crc=5 powered_missing=1','OBSERVER_TECH_SAVE_OK carriers=5 v59=5')) {
+          foreach ($marker in @('OBSERVER_TIMING_OK faces=6 delay=2 pulse=2 coalesce=1 no_false=1','OBSERVER_STRONG_OK faces=6 break=6 wire=15','OBSERVER_SAVE_OK wait=1 on=1 idle=1 cold=2 legacy=1','OBSERVER_REGISTRY_OK variants=12 recipe=1 faces=72 local_models=12','OBSERVER_APP_OK place=1 edits=1 reopen=2 pulse=1 item=1','OBSERVER_LOCAL_ART_OK tiles=5 distinct=5 atlas=1','OBSERVER_MODEL_MESH_OK states=12 quads=144 fallback=12','OBSERVER_CORRUPT_OK crc=5 powered_missing=1','OBSERVER_TECH_SAVE_OK carriers=5 v59=5','OBSERVER_PAIR_OK ticks=40 ongoing=1 bounded=1','OBSERVER_FURNACE_OK real=1 restore=0 repeat=0')) {
             if ($status -ne 0 -or $out -cnotcontains $marker) {throw "Faltou $marker"}
           }
+          if (-not ($out -cmatch '^OBSERVER_WATCH_INDEX_OK cases=14054 exact=1 old_lookups=84324 new_lookups=14054 old_p50_ms=[0-9.]+ new_p50_ms=[0-9.]+$')) {throw 'Índice reverso não validado'}
       - name: Preparar cena descartável a partir do executável
         working-directory: jogo
         shell: pwsh

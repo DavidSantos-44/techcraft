@@ -48,20 +48,24 @@ pub fn face_tile(id:BlockId,axis:usize,sign:i32)->Option<u16> {
 
 /// A carga consulta somente as seções com IDs possivelmente novos. Nada
 /// é enfileirado; o save fornece os prazos pendentes separadamente.
-pub(crate) fn positions(chunk:&Chunk)->impl Iterator<Item=IVec3>+'_ {
+pub(crate) fn positions(chunk:&Chunk)->impl Iterator<Item=(IVec3,State)>+'_ {
     let (ox,oz)=chunk.pos.origin();
     chunk.section_summaries().iter().enumerate().filter(|(_,s)|s.has_unknown_id || s.id_mask.get(9).is_some_and(|w|w&(!0u64<<58)!=0) || s.id_mask.get(10).is_some_and(|w|w&0x3f!=0))
         .flat_map(move |(sec,_)|{
             let y0=sec as i32*SECTION_HEIGHT;
             (y0..(y0+SECTION_HEIGHT).min(WORLD_HEIGHT)).flat_map(move |y|
                 (0..CHUNK_SIZE).flat_map(move |z|
-                    (0..CHUNK_SIZE).filter_map(move |x|state(chunk.get(x,y,z)).map(|_|IVec3::new(ox+x,y,oz+z)))))
+                    (0..CHUNK_SIZE).filter_map(move |x|state(chunk.get(x,y,z)).map(|s|(IVec3::new(ox+x,y,oz+z),s)))))
         })
 }
 
 #[derive(Default,Debug)]
 pub(crate) struct ObserverQueue {
-    poses: HashSet<IVec3>,
+    poses: HashMap<IVec3,u8>,
+    // Índice reverso: por célula observada, quais faces de até seis
+    // vizinhos realmente a leem. Não consulta vizinhos nos milhares de
+    // voxels de água/terreno que não têm observador algum perto.
+    watching:HashMap<IVec3,u8>,
     pub(crate) dirty_outputs:HashSet<IVec3>,
     pending: HashMap<IVec3,u64>,
     deadlines: BTreeSet<(u64,i32,i32,i32)>,
@@ -69,10 +73,25 @@ pub(crate) struct ObserverQueue {
 }
 impl ObserverQueue {
     pub fn is_empty(&self)->bool {self.poses.is_empty()}
-    pub fn contains(&self,p:IVec3)->bool {self.poses.contains(&p)}
+    pub fn contains(&self,p:IVec3)->bool {self.poses.contains_key(&p)}
+    pub fn watched_faces(&self,source:IVec3)->u8{self.watching.get(&source).copied().unwrap_or(0)}
     fn now(&self)->u64 {(self.seconds*1_000_000.).round() as u64}
-    pub fn insert(&mut self,p:IVec3){self.poses.insert(p);}
-    pub fn remove(&mut self,p:IVec3){self.poses.remove(&p);self.cancel(p);}
+    pub fn insert(&mut self,p:IVec3,facing:u8){
+        if self.poses.get(&p)==Some(&facing){return;}
+        self.remove(p);
+        self.poses.insert(p,facing);
+        *self.watching.entry(p+offset(facing)).or_default()|=1<<facing;
+    }
+    pub fn remove(&mut self,p:IVec3){
+        if let Some(face)=self.poses.remove(&p){
+            let source=p+offset(face);
+            if let Some(bits)=self.watching.get_mut(&source){
+                *bits&=!(1<<face);
+                if *bits==0{self.watching.remove(&source);}
+            }
+        }
+        self.cancel(p);
+    }
     fn cancel(&mut self,p:IVec3){
         if let Some(at)=self.pending.remove(&p){self.deadlines.remove(&(at,p.x,p.y,p.z));}
     }
@@ -104,7 +123,8 @@ impl ObserverQueue {
         self.pending.insert(p,at);self.deadlines.insert((at,p.x,p.y,p.z));true
     }
     pub fn valid(&self,get:impl Fn(IVec3)->BlockId)->bool{
-        self.pending.len()<=MAX_RECORDS&&self.poses.iter().all(|&p|state(get(p)).is_some_and(|s|!s.powered||self.pending.contains_key(&p)))
+        self.pending.len()<=MAX_RECORDS&&self.poses.iter().all(|(&p,&facing)|state(get(p)).is_some_and(|s|s.facing==facing&&(!s.powered||self.pending.contains_key(&p)))
+            &&self.watched_faces(p+offset(facing))&(1<<facing)!=0)
     }
 }
 
@@ -114,6 +134,53 @@ mod tests {
     use crate::{block::{AIR,STONE,DIRT,REDSTONE_LAMP_OFF,REDSTONE_LAMP_ON,wire_block},redstone::{Redstone,power_at},world::World};
     fn powered(w:&World,p:IVec3)->bool{state(w.get_block(p)).unwrap().powered}
     fn t(r:&mut Redstone,w:&mut World){r.tick(w,0.05);}
+
+    #[test]
+    fn observer_reverse_index_exact_and_bounded(){
+        use std::{time::Instant,hint::black_box};
+        let mut q=ObserverQueue::default();
+        let source=IVec3::new(0,150,0);
+        for f in 0..6{q.insert(source+offset(f^1),f);}
+        assert_eq!(q.watched_faces(source),0x3f);
+        let changed=source+offset(1);q.remove(changed);assert_eq!(q.watched_faces(source),0x3e);
+        q.insert(changed,2);assert_eq!(q.watched_faces(source),0x3e);
+        assert_eq!(q.watched_faces(changed+offset(2)),4);
+        q.remove(changed);assert_eq!(q.watched_faces(changed+offset(2)),0);
+        q.insert(changed,0);assert_eq!(q.watched_faces(source),0x3f);
+        // Muitos observadores conhecidos, mas a maior parte do terreno
+        // editará células sem nenhum sensor. Compare a referência de
+        // seis consultas com a nova consulta única, bit por bit.
+        for i in 0..2048{
+            let p=IVec3::new(100+i*3,150+(i%32),-17);
+            q.insert(p,(i%6)as u8);
+        }
+        let mut edits:Vec<_>=(0..12000).map(|i|IVec3::new(-i*3,100+(i%64),80)).collect();
+        let mut sources:Vec<_>=q.poses.iter().map(|(&p,&f)|p+offset(f)).collect();
+        sources.sort_unstable_by_key(|p|(p.x,p.y,p.z));
+        edits.extend(sources);
+        let old=|source|{
+            let mut mask=0u8;
+            for f in 0..6{
+                if q.poses.get(&(source+offset(f^1)))==Some(&f){mask|=1<<f;}
+            }
+            mask
+        };
+        let new=|p|q.watched_faces(p);
+        let baseline:Vec<_>=edits.iter().map(|&p|old(p)).collect();
+        assert_eq!(baseline,edits.iter().map(|&p|new(p)).collect::<Vec<_>>());
+        assert!(baseline.iter().any(|b|*b!=0));
+        let run=|f:&dyn Fn(IVec3)->u8|->f64{
+            let mut values=Vec::new();
+            for _ in 0..7{
+                let start=Instant::now();let mut sum=0u64;
+                for &p in &edits {sum+=u64::from(f(black_box(p)));}
+                black_box(sum);values.push(start.elapsed().as_secs_f64()*1000.);
+            }
+            values.sort_by(f64::total_cmp);values[3]
+        };
+        let old_ms=run(&old);let new_ms=run(&new);
+        println!("OBSERVER_WATCH_INDEX_OK cases={} exact=1 old_lookups={} new_lookups={} old_p50_ms={old_ms:.4} new_p50_ms={new_ms:.4}",edits.len(),edits.len()*6,edits.len());
+    }
 
     #[test]
     fn observer_six_faces_exact_edges_and_coalescing(){
@@ -173,6 +240,41 @@ mod tests {
         t(&mut r,&mut w);t(&mut r,&mut w);
         assert_eq!(crate::block::wire_power(w.get_block(wire)),Some(15));
         println!("OBSERVER_STRONG_OK faces=6 break=6 wire=15");
+    }
+
+    #[test]
+    fn observer_pair_keeps_pulsing_and_is_bounded_per_tick(){
+        let mut w=World::new(92);let mut r=Redstone::new();
+        let a=IVec3::new(7,150,8);let b=IVec3::new(8,150,8);
+        w.set_block_quiet(a,block(2,false));
+        w.set_block_quiet(b,block(3,false));
+        let mut transitions=[0usize;2];
+        for _ in 0..40{
+            let changed=r.tick(&mut w,0.05);
+            for (i,p) in [a,b].into_iter().enumerate(){
+                let n=changed.iter().filter(|&&q|q==p).count();
+                assert!(n<=1);transitions[i]+=n;
+            }
+        }
+        assert!(transitions.iter().all(|&n|n>=4));
+        println!("OBSERVER_PAIR_OK ticks=40 ongoing=1 bounded=1");
+    }
+    #[cfg(feature="render")]
+    #[test]
+    fn observer_furnace_real_transition_not_cache_restore(){
+        let mut w=World::new(31);let mut r=Redstone::new();
+        let p=IVec3::new(8,150,8);let f=p+offset(0);
+        w.set_block_quiet(f,crate::block::FURNACE);w.set_block_quiet(p,block(0,false));
+        let mut state=crate::furnace::FurnaceState::new();state.burn_remaining=3.;
+        w.restore_furnace_lights(&HashMap::from([(f,state)]));
+        for _ in 0..4{t(&mut r,&mut w)}assert!(!powered(&w,p));
+        w.set_furnace_lit(f,false);t(&mut r,&mut w);t(&mut r,&mut w);
+        assert!(powered(&w,p));t(&mut r,&mut w);t(&mut r,&mut w);
+        assert!(!powered(&w,p));
+        // Atualizar duas vezes o mesmo estado não dispara.
+        w.set_furnace_lit(f,false);
+        for _ in 0..4{t(&mut r,&mut w)}assert!(!powered(&w,p));
+        println!("OBSERVER_FURNACE_OK real=1 restore=0 repeat=0");
     }
 
     #[test]

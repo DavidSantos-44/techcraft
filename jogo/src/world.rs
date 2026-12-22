@@ -903,7 +903,7 @@ impl World {
             self.next_light_revision += 1;
             self.external_light_revisions.remove(&pos);
             if !self.observers.is_empty() {
-                if let Some(c)=&removido {for p in crate::observer::positions(c){self.observers.remove(p);}}
+                if let Some(c)=&removido {for (p,_) in crate::observer::positions(c){self.observers.remove(p);}}
             }
             self.registrar(MudancaMundo::ChunkDescarregado(pos));
         }
@@ -981,7 +981,7 @@ impl World {
         if before.map(|s|s.facing)!=after.map(|s|s.facing){
             if before.is_some(){self.observers.remove(p);}
             if let Some(s)=after{
-                self.observers.insert(p);
+                self.observers.insert(p,s.facing);
                 if s.powered{self.observers.schedule(p);}
             }
         }
@@ -992,10 +992,11 @@ impl World {
     fn observer_sensor_edit(&mut self,p:IVec3){
         use crate::observer as o;
         if self.observers.is_empty(){return;}
-        for face in 0..6 {
+        let mut watched=self.observers.watched_faces(p);
+        while watched!=0{
+            let face=watched.trailing_zeros()as u8;watched&=watched-1;
             let candidate=p+o::offset(face^1);
-            if self.observers.contains(candidate)
-                && o::state(self.get_block(candidate)).is_some_and(|s|s.facing==face&&!s.powered){
+            if o::state(self.get_block(candidate)).is_some_and(|s|s.facing==face&&!s.powered){
                 self.observers.schedule(candidate);
             }
         }
@@ -1004,10 +1005,10 @@ impl World {
     fn replace_observer_chunk(&mut self,chunk:&Chunk){
         if let Some(old)=self.chunks.get(&chunk.pos){
             if !self.observers.is_empty(){
-                for p in crate::observer::positions(old){self.observers.remove(p);}
+                for (p,_) in crate::observer::positions(old){self.observers.remove(p);}
             }
         }
-        for p in crate::observer::positions(chunk){self.observers.insert(p);}
+        for (p,s) in crate::observer::positions(chunk){self.observers.insert(p,s.facing);}
     }
 
     /// Coloca bloco; cria o chunk (vazio, sem geração) se ainda não existir,
