@@ -9,7 +9,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $geral11 = $IncluirEstacoes -and $IncluirCaverna -and $IncluirGato -and $IncluirDuasNascentes -and $IncluirTravessia -and $env:GITHUB_REF_NAME -ceq 'dot/previa-geral-11'
-$candidataMundoNovo = $env:GITHUB_REF_NAME -ceq 'dot/qa-geral-mundo-novo'
+$candidataMundoNovo = $env:GITHUB_REF_NAME -cin @('dot/qa-geral-mundo-novo','dot/qa-geral-mundo-novo-estrito')
 $candidataLivro = $env:GITHUB_REF_NAME -ceq 'dot/qa-geral-livro-bigorna' -or $candidataMundoNovo
 if ((git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA) { throw 'Fonte diferente do CI.' }
 $build = 'jogo/target/release'
@@ -143,7 +143,7 @@ if ($candidataMundoNovo) {
         throw 'Preflight do mundo livre criou dados ou falhou.'
     }
     $normalPrep = @(powershell.exe -NoProfile -ExecutionPolicy Bypass -File $launcher -MundoNovo -PrepararSemAbrir)
-    if ($LASTEXITCODE -ne 0 -or $normalPrep -cnotcontains 'GENERAL_NEW_WORLD_MODE_OK qa=0 native=1 updater=off') {
+    if ($LASTEXITCODE -ne 0 -or $normalPrep -cnotcontains 'GENERAL_NEW_WORLD_MODE_OK qa=0 native=1 strict=1 updater=off') {
         throw 'Modo livre nao isolou o ambiente.'
     }
     $env:TECHCRAFT_QA_END_NATIVO_ROOT = $null
@@ -152,7 +152,7 @@ if ($candidataMundoNovo) {
     'preservado' | Set-Content -Encoding ascii -LiteralPath $sentinel
     $sentinelHash = (Get-FileHash -LiteralPath $sentinel).Hash
     $againNormal = @(powershell.exe -NoProfile -ExecutionPolicy Bypass -File $launcher -MundoNovo -PrepararSemAbrir)
-    if ($LASTEXITCODE -ne 0 -or $againNormal -cnotcontains 'GENERAL_NEW_WORLD_MODE_OK qa=0 native=1 updater=off' -or
+    if ($LASTEXITCODE -ne 0 -or $againNormal -cnotcontains 'GENERAL_NEW_WORLD_MODE_OK qa=0 native=1 strict=1 updater=off' -or
         (Get-FileHash -LiteralPath $sentinel).Hash -cne $sentinelHash -or (Get-FileHash -LiteralPath $path).Hash -cne $hash) {
         throw 'Modo livre alterou dados existentes.'
     }
@@ -326,7 +326,8 @@ if ($candidataLivro -or $geral11) {
 }
 if ($candidataMundoNovo) {
     $guide += 'No mesmo Jogar-Geral.cmd, T abre os testes e N abre um mundo novo isolado, sem atalho de QA.'
-    $guide += 'No modo N, crie mundo novo com a instalacao local do Java; o candidato tenta gerar navio e cidade do End. Mundos anteriores nao sao modificados.'
+    $guide += 'No modo N, crie mundo novo com a instalacao local do Java. Se o navio nao puder ser preparado, a criacao avisa sem fabricar um mundo com o bau antigo.'
+    $guide += 'Olho de aranha: com fome, segure botao direito; apos comer, deve envenenar e o leite remove o efeito.'
 }
 $guide | Set-Content -Encoding utf8 -LiteralPath (Join-Path $OutputRoot 'LEIA-TESTE.txt')
 $binaryHash = (Get-FileHash -LiteralPath (Join-Path $OutputRoot 'TechCraft-Visual-B.exe')).Hash

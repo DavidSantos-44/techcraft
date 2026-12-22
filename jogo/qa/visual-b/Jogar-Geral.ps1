@@ -213,8 +213,10 @@ try {
         $env:TECHCRAFT_END_NAVIO_EXIGIR = '1'
         $env:TECHCRAFT_UPDATE_URL = 'off'
         if ($PrepararSemAbrir) {
-            if (@(Get-ChildItem Env: | Where-Object { $_.Name -like 'TECHCRAFT_QA_*' }).Count -ne 0) { throw 'Bancada vazou no mundo novo.' }
-            Write-Output 'GENERAL_NEW_WORLD_MODE_OK qa=0 native=1 updater=off'
+            if (@(Get-ChildItem Env: | Where-Object { $_.Name -like 'TECHCRAFT_QA_*' }).Count -ne 0 -or
+                $env:TECHCRAFT_END_NAVIO_NOVOS_MUNDOS -cne '1' -or $env:TECHCRAFT_END_NAVIO_EXIGIR -cne '1' -or
+                $env:TECHCRAFT_UPDATE_URL -cne 'off') { throw 'Ambiente do mundo novo incorreto.' }
+            Write-Output 'GENERAL_NEW_WORLD_MODE_OK qa=0 native=1 strict=1 updater=off'
             exit 0
         }
         $game = Start-Process -FilePath $exe -WorkingDirectory $normal -Wait -PassThru
