@@ -56,6 +56,7 @@ pub mod keys;
 pub mod kinetic;
 pub mod light;
 pub mod math;
+pub mod nausea_view;
 pub mod meshing;
 pub mod mob_model;
 pub mod mobs;

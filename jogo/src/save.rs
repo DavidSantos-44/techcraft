@@ -224,6 +224,9 @@ pub const SAVE_VERSION_FOOD_EXHAUSTION: u32 = 49;
 const FOOD_EXHAUSTION_FOOTER: &[u8;4] = b"FEX1";
 pub const SAVE_VERSION_ABSORPTION: u32 = 50;
 const ABSORPTION_FOOTER: &[u8;4] = b"ABS1";
+// v51 reservado para molduras genéricas na frente paralela.
+pub const SAVE_VERSION_EFFECT_PHASE: u32 = 52;
+const EFFECT_PHASE_FOOTER: &[u8;4] = b"EPH1";
 const AQUIFER_FOOTER: &[u8;4] = b"AQF1";
 const PHANTOM_REST_FOOTER: &[u8;4] = b"RST1";
 const ELYTRA_REPAIR_FOOTER: &[u8; 4] = b"MEM1";
@@ -233,7 +236,7 @@ const ENDER_STORAGE_FOOTER: &[u8; 4] = b"END1";
 fn supported_save_version(version: u32) -> bool {
     (1..=SAVE_VERSION_DISCOVERY).contains(&version)
         || matches!(version, SAVE_VERSION_ENDER_STORAGE | SAVE_VERSION_DRAGON_TROPHY | SAVE_VERSION_CHORUS_FLOWER | SAVE_VERSION_ELYTRA_REPAIR | SAVE_VERSION_PHANTOM_REST)
-        || matches!(version, SAVE_VERSION_AQUIFER_PERIMETER | SAVE_VERSION_FOOD_EXHAUSTION | SAVE_VERSION_ABSORPTION)
+        || matches!(version, SAVE_VERSION_AQUIFER_PERIMETER | SAVE_VERSION_FOOD_EXHAUSTION | SAVE_VERSION_ABSORPTION | SAVE_VERSION_EFFECT_PHASE)
 }
 const DISCOVERY_FOOTER: &[u8;4] = b"RCP1";
 use crate::vanilla_data::recipe_discovery::DiscoverySave;
@@ -974,6 +977,16 @@ fn game_to_bytes_body(
         out.extend_from_slice(&inner);
         out.extend_from_slice(ABSORPTION_FOOTER);
         out[4..8].copy_from_slice(&SAVE_VERSION_ABSORPTION.to_le_bytes());
+    }
+    if let Some(st) = player.map(|p| &p.survival) {
+        let mask = st.effects.java_periodic_mask();
+        if mask != 0 || st.effects.has(EffectKind::Nausea) {
+            let inner: [u8;4] = out[4..8].try_into().unwrap();
+            out.extend_from_slice(&mask.to_le_bytes());
+            out.extend_from_slice(&inner);
+            out.extend_from_slice(EFFECT_PHASE_FOOTER);
+            out[4..8].copy_from_slice(&SAVE_VERSION_EFFECT_PHASE.to_le_bytes());
+        }
     }
     let crc = crc32(&out);
     out.extend_from_slice(&crc.to_le_bytes());
@@ -2345,22 +2358,32 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
     if !supported_save_version(actual_version) {
         return Err(SaveError::UnsupportedVersion(actual_version));
     }
-    let (body, food_version, absorption) = if actual_version == SAVE_VERSION_ABSORPTION {
+    let (body, absorption_version, java_mask) = if actual_version == SAVE_VERSION_EFFECT_PHASE {
+        let footer = body.len().checked_sub(12).filter(|&at| at >= 8).ok_or(SaveError::Truncated)?;
+        if &body[footer+8..] != EFFECT_PHASE_FOOTER {return Err(SaveError::CorruptChunk);}
+        let mask = u32::from_le_bytes(body[footer..footer+4].try_into().unwrap());
+        let inner = u32::from_le_bytes(body[footer+4..footer+8].try_into().unwrap());
+        if inner < SAVE_VERSION || inner == SAVE_VERSION_EFFECT_PHASE || !supported_save_version(inner) {
+            return Err(SaveError::CorruptChunk);
+        }
+        (&body[..footer],inner,Some(mask))
+    } else { (body,actual_version,None) };
+    let (body, food_version, absorption) = if absorption_version == SAVE_VERSION_ABSORPTION {
         let footer = body.len().checked_sub(12).filter(|&at| at >= 8).ok_or(SaveError::Truncated)?;
         if &body[footer+8..] != ABSORPTION_FOOTER { return Err(SaveError::CorruptChunk); }
         let amount = f32::from_le_bytes(body[footer..footer+4].try_into().unwrap());
         let inner = u32::from_le_bytes(body[footer+4..footer+8].try_into().unwrap());
         if !(0.0..=1024.0).contains(&amount) || inner < SAVE_VERSION
-            || inner == SAVE_VERSION_ABSORPTION || !supported_save_version(inner) { return Err(SaveError::CorruptChunk); }
+            || matches!(inner,SAVE_VERSION_ABSORPTION | SAVE_VERSION_EFFECT_PHASE) || !supported_save_version(inner) { return Err(SaveError::CorruptChunk); }
         (&body[..footer], inner, Some(amount))
-    } else { (body, actual_version, None) };
+    } else { (body, absorption_version, None) };
     let (body, aquifer_version, food_exhaustion) = if food_version == SAVE_VERSION_FOOD_EXHAUSTION {
         let footer = body.len().checked_sub(12).filter(|&at| at >= 8).ok_or(SaveError::Truncated)?;
         if &body[footer+8..] != FOOD_EXHAUSTION_FOOTER { return Err(SaveError::CorruptChunk); }
         let value = f32::from_le_bytes(body[footer..footer+4].try_into().unwrap());
         let inner = u32::from_le_bytes(body[footer+4..footer+8].try_into().unwrap());
         if !(0.0..4.0).contains(&value) || inner < SAVE_VERSION
-            || matches!(inner, SAVE_VERSION_FOOD_EXHAUSTION | SAVE_VERSION_ABSORPTION) || !supported_save_version(inner) {
+            || matches!(inner, SAVE_VERSION_FOOD_EXHAUSTION | SAVE_VERSION_ABSORPTION | SAVE_VERSION_EFFECT_PHASE) || !supported_save_version(inner) {
             return Err(SaveError::CorruptChunk);
         }
         (&body[..footer], inner, Some(value))
@@ -2370,7 +2393,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         if &body[footer+8..] != AQUIFER_FOOTER {return Err(SaveError::CorruptChunk);}
         let len=u32::from_le_bytes(body[footer..footer+4].try_into().unwrap()) as usize;
         let inner=u32::from_le_bytes(body[footer+4..footer+8].try_into().unwrap());
-        if len<30 || inner<SAVE_VERSION || matches!(inner, SAVE_VERSION_AQUIFER_PERIMETER | SAVE_VERSION_FOOD_EXHAUSTION | SAVE_VERSION_ABSORPTION) || !supported_save_version(inner) {
+        if len<30 || inner<SAVE_VERSION || matches!(inner, SAVE_VERSION_AQUIFER_PERIMETER | SAVE_VERSION_FOOD_EXHAUSTION | SAVE_VERSION_ABSORPTION | SAVE_VERSION_EFFECT_PHASE) || !supported_save_version(inner) {
             return Err(SaveError::CorruptChunk);
         }
         let start=footer.checked_sub(len).filter(|&at|at>=8).ok_or(SaveError::Truncated)?;
@@ -2381,7 +2404,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         if &body[footer+12..] != PHANTOM_REST_FOOTER { return Err(SaveError::CorruptChunk); }
         let ns=u64::from_le_bytes(body[footer..footer+8].try_into().unwrap());
         let inner=u32::from_le_bytes(body[footer+8..footer+12].try_into().unwrap());
-        if ns==0 || inner<SAVE_VERSION || matches!(inner, SAVE_VERSION_PHANTOM_REST | SAVE_VERSION_AQUIFER_PERIMETER | SAVE_VERSION_FOOD_EXHAUSTION | SAVE_VERSION_ABSORPTION) || !supported_save_version(inner) {
+        if ns==0 || inner<SAVE_VERSION || matches!(inner, SAVE_VERSION_PHANTOM_REST | SAVE_VERSION_AQUIFER_PERIMETER | SAVE_VERSION_FOOD_EXHAUSTION | SAVE_VERSION_ABSORPTION | SAVE_VERSION_EFFECT_PHASE) || !supported_save_version(inner) {
             return Err(SaveError::CorruptChunk);
         }
         let rest=crate::phantom_rest::RestClock::from_persisted(ns).ok_or(SaveError::CorruptChunk)?;
@@ -2505,6 +2528,9 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
                 let remaining = r.f32()?;
                 let tick_accum = r.f32()?;
                 if let Some(kind) = kind {
+                    if java_mask.is_some_and(|mask|mask & (1u32 << kind.id()) != 0)
+                        && (!(0.0..0.050001).contains(&tick_accum) || !remaining.is_finite() || remaining <= 0.0)
+                    { return Err(SaveError::CorruptChunk); }
                     if remaining > 0.0 && !kind.is_instant() {
                         survival
                             .effects
@@ -2740,7 +2766,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
     if (inner_version == SAVE_VERSION_DISCOVERY && player.is_none())
         || ((inner_version == SAVE_VERSION_DISCOVERY || ender_payload.is_some() || outer_version == SAVE_VERSION_DRAGON_TROPHY
             || chorus_version == SAVE_VERSION_CHORUS_FLOWER
-            || repair_version == SAVE_VERSION_ELYTRA_REPAIR || phantom_rest.is_some() || food_exhaustion.is_some() || absorption.is_some()) && r.at != body.len())
+            || repair_version == SAVE_VERSION_ELYTRA_REPAIR || phantom_rest.is_some() || food_exhaustion.is_some() || absorption.is_some() || java_mask.is_some()) && r.at != body.len())
         || (outer_version != SAVE_VERSION_DRAGON_TROPHY && chunk_features & SAVE_FEATURE_DRAGON_TROPHY != 0)
         || (ender_payload.is_none() && chunk_features & SAVE_FEATURE_ENDER_CHEST != 0)
     {
@@ -2781,6 +2807,14 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         let st = &mut player.as_mut().ok_or(SaveError::CorruptChunk)?.survival;
         if !st.restore_absorption(amount) { return Err(SaveError::CorruptChunk); }
     } else if player.as_ref().is_some_and(|p| p.survival.effects.has(EffectKind::Absorption)) {
+        return Err(SaveError::CorruptChunk);
+    }
+    if let Some(mask) = java_mask {
+        let st = &mut player.as_mut().ok_or(SaveError::CorruptChunk)?.survival;
+        if (mask == 0 && !st.effects.has(EffectKind::Nausea)) || !st.effects.restore_java_periodic_mask(mask) {
+            return Err(SaveError::CorruptChunk);
+        }
+    } else if player.as_ref().is_some_and(|p|p.survival.effects.has(EffectKind::Nausea)) {
         return Err(SaveError::CorruptChunk);
     }
     Ok(SaveGame {
@@ -4252,5 +4286,28 @@ mod absorption_footer_test {
         b.extend_from_slice(&crc32(&b).to_le_bytes());
         assert!(game_from_bytes(&b).is_err());
         println!("ABSORPTION_BAD_FOOTER_OK cases=5");
+    }
+}
+
+#[cfg(test)]
+mod exact_effect_phase_save_tests {
+    use super::*;
+    #[test]
+    fn mascara_de_fases_invalida_com_crc_correto_falha() {
+        let mut p=crate::survival::SurvivalState::new();
+        p.effects.apply_java_periodic(EffectKind::Poison,1,1200);
+        let pos=crate::math::Vec3::new(0.5,90.,0.5);
+        let bytes=game_to_bytes(&World::new(7),Some(&PlayerSave::new(pos,0.,0.,pos,p)),&HashMap::new());
+        assert_eq!(save_version_of(&bytes),Some(SAVE_VERSION_EFFECT_PHASE));
+        let at=bytes.len()-16;
+        for mask in [0,1u32 << EffectKind::Hunger.id(),1u32 << 31] {
+            let mut b=bytes.clone();
+            b[at..at+4].copy_from_slice(&mask.to_le_bytes());
+            let n=b.len()-4;
+            let crc=crc32(&b[..n]).to_le_bytes();
+            b[n..].copy_from_slice(&crc);
+            assert!(game_from_bytes(&b).is_err());
+        }
+        println!("EFFECT_PHASE_BAD_FOOTER_OK cases=3");
     }
 }

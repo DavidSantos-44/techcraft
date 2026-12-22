@@ -1148,7 +1148,11 @@ impl ItemRegistry {
                 places: None,
                 tool: None,
                 armor: None,
-                food: (id == ITEM_SPIDER_EYE).then_some(FoodDef { hunger: 2, saturation: 3.2 }),
+                food: match id {
+                    ITEM_SPIDER_EYE => Some(FoodDef { hunger: 2, saturation: 3.2 }),
+                    ITEM_PUFFERFISH => Some(FoodDef { hunger: 1, saturation: 0.2 }),
+                    _ => None,
+                },
                 color,
                 tile,
             });

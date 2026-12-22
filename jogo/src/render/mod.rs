@@ -2173,6 +2173,7 @@ struct App {
     player: Player,
     /// Survival completo: modo, vida/fome e inventário (hotbar = slots 0..9).
     survival: SurvivalState,
+    nausea_camera: crate::nausea_view::NauseaView,
     track_phantom_rest: bool,
     phantom_qa: Option<Box<phantom_qa::Encounter>>,
     #[cfg(feature = "qa-cat-arena")]
@@ -2464,6 +2465,7 @@ impl App {
             streamer,
             player: Player::new(spawn),
             survival: SurvivalState::new(),
+            nausea_camera: Default::default(),
             track_phantom_rest: std::env::var("TECHCRAFT_QA_INSONIA").as_deref()==Ok("1"),
             phantom_qa: None,
             #[cfg(feature = "qa-cat-arena")]
@@ -8604,6 +8606,7 @@ impl App {
                     }
                 }
                 // Aldeões/golem voltam do save; mob comum não persiste.
+                self.nausea_camera = Default::default();
                 self.mobs = loaded.village_mobs;
                 crate::farm_save::restore(&mut self.mobs, &self.world.farm_records(), 0);
                 self.farm_active = self.mobs.iter().any(|m| m.breeding != crate::breeding::AnimalAge::Adult);
@@ -8691,6 +8694,22 @@ impl App {
             changed_flames.dedup();
             for cp in changed_flames { self.queue_mesh(cp); }
         }
+    }
+
+    fn tick_survival_effects(&mut self, dt:f32) {
+        let nausea_ticks=|st:&SurvivalState|st.effects.get(EffectKind::Nausea)
+            .map_or(0,|e|(f64::from(e.remaining)*20.0-1e-4).ceil().max(0.0) as u32);
+        let before=nausea_ticks(&self.survival);
+        self.survival.tick(dt);
+        let after=nausea_ticks(&self.survival);
+        self.nausea_camera.advance_frame(dt,before,after);
+    }
+
+    fn world_projection(&self,aspect:f32,far:f32)->crate::math::Mat4 {
+        let projection=perspective(self.settings.fov_deg.to_radians(),aspect,0.1,far);
+        if self.in_title_background() {return projection;}
+        self.nausea_camera.apply(projection,self.nausea_camera.interpolation(),
+            self.survival.effects.has(EffectKind::Nausea),1.0)
     }
 
     fn update(&mut self, dt: f32) {
@@ -9663,7 +9682,7 @@ impl App {
                 }
             }
         }
-        self.survival.tick(dt);
+        self.tick_survival_effects(dt);
         if self.survival.is_dead() {
             // Tela de morte: drops/XP caem, mundo para, ele decide
             // renascer ou salvar e sair (shell_ui::on_player_death).
@@ -12417,7 +12436,7 @@ impl ApplicationHandler for App {
                     };
                     let uniforms = Uniforms {
                         mvp: mat_mul(
-                            perspective(self.settings.fov_deg.to_radians(), aspect, 0.1, camera_far),
+                            self.world_projection(aspect,camera_far),
                             view_matrix(eye, look_dir),
                         ),
                         light_mvp,
@@ -13096,6 +13115,9 @@ impl ApplicationHandler for App {
                             .cross(Vec3::new(0.0, 1.0, 0.0))
                             .normalized();
                         let up = right.cross(forward);
+                        let (right,up,forward)=if self.in_title_background() {(right,up,forward)}
+                            else {self.nausea_camera.sky_basis(right,up,forward,self.nausea_camera.interpolation(),
+                                self.survival.effects.has(EffectKind::Nausea),1.0)};
                         let overcast = self.weather.darkness().clamp(0.0, 1.0);
                         let coverage = (settings.cloud_amount
                             + overcast * 0.45)
@@ -18290,5 +18312,49 @@ mod golden_apple_app_test {
         assert_eq!(app.survival.health,20.);
         assert!(app.survival.effects.has(EffectKind::Absorption));
         println!("ABSORPTION_APP_OK ate=1 shield_after_hit=1 normal_health=20");
+    }
+}
+
+#[cfg(test)]
+mod pufferfish_app_test {
+    use super::*;
+    use crate::{alchemy::EffectKind,eating::EAT_TICKS,item::{ITEM_PUFFERFISH,ITEM_MILK_BUCKET,ITEM_BUCKET}};
+    #[test]
+    fn baiacu_no_app_distorce_cena_e_leite_retorna_a_projecao() {
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.world=World::new(7);
+        app.goto(ShellScreen::Playing);
+        app.player.pos=Vec3::new(0.5,150.,0.5);
+        app.player.pitch=0.9;
+        app.grabbed=true; app.ui_open=false; app.mouse_right=true;
+        app.survival.mode=GameMode::Survival;
+        app.survival.hunger=10.;
+        app.survival.saturation=0.;
+        app.survival.inventory.selected=0;
+        app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_PUFFERFISH,1));
+        let before=app.world_projection(16./9.,128.);
+        let pos=app.player.pos;let dir=app.player.look_dir();
+        app.use_right(true);
+        assert!(app.eating.is_active());
+        for _ in 1..EAT_TICKS {app.tick_eating(0.05);}
+        assert!(app.survival.effects.is_empty());
+        app.tick_eating(0.05);
+        assert!(app.survival.inventory.slots[0].is_none());
+        assert!(app.survival.effects.has(EffectKind::Nausea));
+        for _ in 0..150 {app.tick_survival_effects(0.05);}
+        assert_ne!(app.world_projection(16./9.,128.),before);
+        assert_eq!(app.player.pos,pos);
+        assert_eq!(app.player.look_dir(),dir);
+        assert!(app.survival.health<20.);
+        app.mouse_right=false;
+        app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_MILK_BUCKET,1));
+        app.mouse_right=true;
+        app.use_right(true);
+        for _ in 0..34 {app.drink_tick(0.05);}
+        assert_eq!(app.survival.inventory.slots[0].unwrap().item,ITEM_BUCKET);
+        assert!(app.survival.effects.is_empty());
+        for _ in 0..21 {app.tick_survival_effects(0.05);}
+        assert_eq!(app.world_projection(16./9.,128.),before);
+        println!("PUFFER_APP_OK ate=1 warped=1 milk=1 projection_restored=1 physics_unchanged=1");
     }
 }

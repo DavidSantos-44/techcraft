@@ -564,6 +564,13 @@ impl SurvivalState {
                 self.effects.restore(poison, 0, 5.0, 1.2);
             }
         }
+        // Baiacu: três efeitos garantidos. Veneno II usa período Java de
+        // 12 ticks; a duração de 1200 é divisível, pulso no primeiro tick.
+        if stack.item == crate::item::ITEM_PUFFERFISH {
+            self.effects.apply_java_periodic(EffectKind::Poison, 1, 1200);
+            self.effects.apply(EffectKind::Hunger, 2, 15.0);
+            self.effects.apply(EffectKind::Nausea, 0, 15.0);
+        }
         // Java 1.21.1: frango cru 30%, carne podre 80%, ambos
         // com Fome I por 600 ticks. Só sortear após consumo confirmado.
         let hunger_chance = match stack.item {

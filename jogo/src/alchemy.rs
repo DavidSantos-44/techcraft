@@ -59,10 +59,11 @@ pub enum EffectKind {
     Hunger,
     /// Corações dourados adicionais, consumidos depois das reduções de dano.
     Absorption,
+    Nausea,
 }
 
 impl EffectKind {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 19] = [
         Self::Healing,
         Self::Harming,
         Self::Regeneration,
@@ -82,6 +83,7 @@ impl EffectKind {
         Self::Levitation,
         Self::Hunger,
         Self::Absorption,
+        Self::Nausea,
     ];
 
     pub fn id(self) -> u8 {
@@ -112,6 +114,7 @@ impl EffectKind {
             Self::Levitation => "levitação",
             Self::Hunger => "fome",
             Self::Absorption => "absorção",
+            Self::Nausea => "náusea",
         }
     }
 
@@ -136,6 +139,7 @@ impl EffectKind {
             Self::Levitation => [0.72, 0.90, 0.82],
             Self::Hunger => [0.35, 0.46, 0.17],
             Self::Absorption => [0.91, 0.70, 0.18],
+            Self::Nausea => [0.33, 0.14, 0.29],
         }
     }
 
@@ -144,7 +148,7 @@ impl EffectKind {
     }
 
     pub fn is_harmful(self) -> bool {
-        matches!(self, Self::Harming | Self::Weakness | Self::Poison | Self::Slowness | Self::Wither | Self::Levitation | Self::Hunger)
+        matches!(self, Self::Harming | Self::Weakness | Self::Poison | Self::Slowness | Self::Wither | Self::Levitation | Self::Hunger | Self::Nausea)
     }
 }
 
@@ -157,11 +161,14 @@ pub struct ActiveEffect {
     pub amplifier: u8,
     pub remaining: f32,
     pub tick_accum: f32,
+    // O leitor histórico preserva a fase em segundos; efeitos Java novos
+    // contam a duração em ticks inteiros (sem drift e sem fase duplicada).
+    java_periodic: bool,
 }
 
 impl ActiveEffect {
     pub fn new(kind: EffectKind, amplifier: u8, remaining: f32) -> Self {
-        Self { kind, amplifier, remaining, tick_accum: 0.0 }
+        Self { kind, amplifier, remaining, tick_accum: 0.0, java_periodic: false }
     }
 
     /// Intervalo entre pulsos de regeneração/veneno (clássico
@@ -178,11 +185,18 @@ impl ActiveEffect {
     }
 }
 
+fn java_period(kind:EffectKind,amp:u8)->Option<u32> {
+    let base:u32=match kind {
+        EffectKind::Poison=>25,EffectKind::Regeneration=>50,EffectKind::Wither=>40,_=>return None,
+    };
+    Some(base.checked_shr(u32::from(amp)).unwrap_or(0).max(1))
+}
+
 /// Coleção pequena de efeitos ativos (jogador ou mob). Array fixo
 /// sem alocação: mob continua `Copy` e o custo por frame é nulo.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EffectSet {
-    slots: [Option<ActiveEffect>; 16],
+    slots: [Option<ActiveEffect>; 17],
 }
 
 impl Default for EffectSet {
@@ -193,7 +207,7 @@ impl Default for EffectSet {
 
 impl EffectSet {
     pub fn new() -> Self {
-        Self { slots: [None; 16] }
+        Self { slots: [None; 17] }
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &ActiveEffect> {
@@ -236,6 +250,7 @@ impl EffectSet {
                         existing.amplifier = amplifier;
                         existing.remaining = duration;
                         existing.tick_accum = 0.0;
+                        existing.java_periodic = false;
                     }
                     return;
                 }
@@ -244,6 +259,39 @@ impl EffectSet {
         if let Some(slot) = self.slots.iter_mut().find(|s| s.is_none()) {
             *slot = Some(ActiveEffect::new(kind, amplifier, duration));
         }
+    }
+
+    /// A cadência Java depende da duração restante divisível pelo
+    /// período em ticks (veneno II: 25 >> 1 = 12, e não 12,5).
+    pub fn apply_java_periodic(&mut self, kind: EffectKind, amplifier: u8, ticks: u32) {
+        if ticks == 0 || java_period(kind, amplifier).is_none() { return; }
+        let duration = ticks as f32 / 20.0;
+        if self.get(kind).is_some_and(|old| old.amplifier > amplifier ||
+            (old.amplifier == amplifier && old.remaining >= duration)) { return; }
+        self.apply(kind, amplifier, duration);
+        if let Some(effect) = self.slots.iter_mut().flatten().find(|e| e.kind == kind) {
+            effect.java_periodic = true;
+        }
+    }
+
+    pub(crate) fn java_periodic_mask(&self) -> u32 {
+        self.iter().filter(|e| e.java_periodic).fold(0, |bits,e|bits | (1u32 << e.kind.id()))
+    }
+
+    pub(crate) fn restore_java_periodic_mask(&mut self, mask: u32) -> bool {
+        let mut seen = 0;
+        for e in self.slots.iter_mut().flatten() {
+            let bit = 1u32 << e.kind.id();
+            if mask & bit != 0 {
+                let ticks = f64::from(e.remaining)*20.0;
+                if java_period(e.kind,e.amplifier).is_none()
+                    || !(0.0..0.050001).contains(&e.tick_accum)
+                    || (ticks - ticks.round()).abs() > 0.001 || ticks < 1.0 { return false; }
+                e.java_periodic = true;
+                seen |= bit;
+            }
+        }
+        seen == mask
     }
 
     /// Avança os temporizadores e devolve os pulsos periódicos que
@@ -256,7 +304,7 @@ impl EffectSet {
         }
         for slot in self.slots.iter_mut() {
             let Some(effect) = slot else { continue };
-            if matches!(effect.kind, EffectKind::Hunger | EffectKind::Absorption) {
+            if effect.java_periodic || matches!(effect.kind, EffectKind::Hunger | EffectKind::Absorption | EffectKind::Nausea) {
                 // Fome e absorção têm atualização por tick (independente do nível).
                 // Guarda duração em ticks inteiros e fração sub-tick,
                 // sem os erros cumulativos da subtração de segundos.
@@ -264,8 +312,12 @@ impl EffectSet {
                     .ceil().max(1.0) as u32;
                 let total = (f64::from(effect.tick_accum) + f64::from(dt)).max(0.0);
                 let ticks = ((total * 20.0 + 1e-7).floor() as u32).min(remaining_ticks);
-                if ticks != 0 { pulses.push((effect.kind, ticks)); }
                 let left = remaining_ticks - ticks;
+                let pulses_due = if effect.java_periodic {
+                    let period = java_period(effect.kind,effect.amplifier).unwrap();
+                    remaining_ticks / period - left / period
+                } else if effect.kind == EffectKind::Nausea { 0 } else { ticks };
+                if pulses_due != 0 { pulses.push((effect.kind, pulses_due)); }
                 if left == 0 {
                     *slot = None;
                 } else {
@@ -307,7 +359,7 @@ impl EffectSet {
     }
 
     pub fn clear(&mut self) {
-        self.slots = [None; 16];
+        self.slots = [None; 17];
     }
 
     /// Restaura um efeito vindo do save, incluindo o resto do pulso
@@ -322,6 +374,7 @@ impl EffectSet {
             amplifier,
             remaining,
             tick_accum: if tick_accum.is_finite() { tick_accum.max(0.0) } else { 0.0 },
+            java_periodic: false,
         };
         for slot in self.slots.iter_mut() {
             if slot.map(|e| e.kind) == Some(kind) {
@@ -443,7 +496,7 @@ impl PotionSpec {
     pub fn is_valid(self) -> bool {
         match self.kind {
             PotionKind::Water | PotionKind::Awkward => self.variant == PotionVariant::Base,
-            PotionKind::Effect(EffectKind::Hunger | EffectKind::Absorption) => false,
+            PotionKind::Effect(EffectKind::Hunger | EffectKind::Absorption | EffectKind::Nausea) => false,
             PotionKind::Effect(EffectKind::Healing | EffectKind::Harming) => {
                 self.variant != PotionVariant::Extended
             }
@@ -530,7 +583,7 @@ impl PotionSpec {
             // o braço só existe para o match fechar.
             (EffectKind::Wither | EffectKind::Haste | EffectKind::Resistance, _) => (0, 30.0),
             (EffectKind::Levitation, _) => (0, 10.0), // não é produzido na bancada
-            (EffectKind::Hunger | EffectKind::Absorption, _) => return None,
+            (EffectKind::Hunger | EffectKind::Absorption | EffectKind::Nausea, _) => return None,
         };
         Some((kind, amplifier, duration * splash_factor))
     }

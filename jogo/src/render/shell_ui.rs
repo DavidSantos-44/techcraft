@@ -823,6 +823,7 @@ impl App {
         self.swim_audio.reset();
         self.player = Player::new(spawn);
         self.survival = SurvivalState::new();
+        self.nausea_camera = Default::default();
         self.survival.mode = mode;
         self.survival.enchant_seed = seed ^ 0xE7C4_2026_1212;
         self.breaking = Breaking::default();
@@ -951,6 +952,7 @@ impl App {
     /// morte espera a decisão (renascer ou salvar e sair). O mundo
     /// para enquanto a tela está aberta.
     pub(super) fn on_player_death(&mut self) {
+        self.nausea_camera = Default::default();
         self.detach_vehicle();
         self.player.on_ladder = false;
         self.drink = None;
