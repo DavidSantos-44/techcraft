@@ -461,7 +461,9 @@ pub const TILE_HONEYCOMB_BLOCK:u16=TILE_HONEY_BOTTLE+1;
 pub const TILE_BEE_SHEET:u16=TILE_HONEYCOMB_BLOCK+1;
 pub const TILE_CHAIN_BLOCK:u16=TILE_BEE_SHEET+4;
 pub const TILE_CHAIN_ITEM:u16=TILE_CHAIN_BLOCK+1;
-pub const ATLAS_LAYERS:u32=TILE_CHAIN_ITEM as u32+1;
+pub const TILE_STRIPPED_OAK_SIDE:u16=TILE_CHAIN_ITEM+1;
+pub const TILE_STRIPPED_OAK_TOP:u16=TILE_STRIPPED_OAK_SIDE+1;
+pub const ATLAS_LAYERS:u32=TILE_STRIPPED_OAK_TOP as u32+1;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -2009,6 +2011,14 @@ fn pixel_legado16(tile: u16, x: i32, y: i32) -> [u8; 4] {
             else{shade([0.78,0.57,0.24],0.82+0.15*rand(tile,x,y,173))}
         },
         TILE_HONEYCOMB|TILE_HONEY_BOTTLE|TILE_HONEYCOMB_BLOCK=>shade([0.94,0.59,0.08],0.85+0.12*rand(tile,x,y,174)),
+        TILE_STRIPPED_OAK_SIDE=>{
+            let vein=if x.rem_euclid(5)==1{0.89}else{1.};
+            shade([0.76,0.61,0.37],vein*(0.94+0.06*rand(tile,x,y,178)))
+        },
+        TILE_STRIPPED_OAK_TOP=>{
+            let d=((x-8)*(x-8)+(y-8)*(y-8)) as f32;
+            shade([0.76,0.61,0.37],if (d.sqrt()as i32)%3==1{0.86}else{0.98})
+        },
         TILE_CHAIN_BLOCK|TILE_CHAIN_ITEM=>{
             // Fallback de elos, arte própria; o pacote local precede.
             let w=if tile==TILE_CHAIN_ITEM{4}else{8};
@@ -4444,7 +4454,7 @@ pub fn generate_atlas() -> Vec<u8> {
     for sheet in [crate::mob_model::EntitySheet::Bee,crate::mob_model::EntitySheet::BeeNectar,crate::mob_model::EntitySheet::BeeAngry,crate::mob_model::EntitySheet::BeeAngryNectar]{
         out.extend_from_slice(&crate::mob_model::procedural_sheet(sheet));
     }
-    for tile in [TILE_CHAIN_BLOCK,TILE_CHAIN_ITEM]{
+    for tile in [TILE_CHAIN_BLOCK,TILE_CHAIN_ITEM,TILE_STRIPPED_OAK_SIDE,TILE_STRIPPED_OAK_TOP]{
         for y in 0..TILE_SIZE as i32{for x in 0..TILE_SIZE as i32{
             out.extend_from_slice(&pixel_legado16(tile,x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32));
         }}

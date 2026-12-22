@@ -447,6 +447,42 @@ pub const HONEYCOMB_BLOCK:BlockId=BlockId(630);
 pub const CHAIN_X:BlockId=BlockId(646);
 pub const CHAIN_Y:BlockId=BlockId(647);
 pub const CHAIN_Z:BlockId=BlockId(648);
+pub const STRIPPED_OAK_X:BlockId=BlockId(650);
+pub const STRIPPED_OAK_Y:BlockId=BlockId(651);
+pub const STRIPPED_OAK_Z:BlockId=BlockId(652);
+pub const OAK_LOG_X:BlockId=BlockId(653);
+pub const OAK_LOG_Z:BlockId=BlockId(654);
+/// O carvalho já existente (LOG) é Y, sem migração dos troncos gerados.
+pub fn oak_log_state(id:BlockId)->Option<(bool,u8)>{
+    match id{LOG=>Some((false,1)),OAK_LOG_X=>Some((false,0)),OAK_LOG_Z=>Some((false,2)),
+        STRIPPED_OAK_X=>Some((true,0)),STRIPPED_OAK_Y=>Some((true,1)),STRIPPED_OAK_Z=>Some((true,2)),_=>None}
+}
+pub fn oak_log_block(stripped:bool,axis:u8)->Option<BlockId>{
+    Some(match (stripped,axis){
+        (false,0)=>OAK_LOG_X,(false,1)=>LOG,(false,2)=>OAK_LOG_Z,
+        (true,0)=>STRIPPED_OAK_X,(true,1)=>STRIPPED_OAK_Y,(true,2)=>STRIPPED_OAK_Z,_=>return None,
+    })
+}
+pub fn oak_axis_from_normal(n:crate::math::IVec3)->Option<u8>{
+    match (n.x,n.y,n.z){(-1|1,0,0)=>Some(0),(0,-1|1,0)=>Some(1),(0,0,-1|1)=>Some(2),_=>None}
+}
+/// Somente IDs novos; LOG/Y continua na via antiga do mesher.
+pub fn oak_axis_tile(id:BlockId,face_axis:usize)->Option<u16>{
+    if !(650..=654).contains(&id.0){return None;}
+    let (stripped,axis)=oak_log_state(id)?;
+    Some(match (stripped,face_axis==axis as usize){
+        (false,true)=>crate::texture::TILE_LOG_TOP,(false,false)=>crate::texture::TILE_LOG_SIDE,
+        (true,true)=>crate::texture::TILE_STRIPPED_OAK_TOP,(true,false)=>crate::texture::TILE_STRIPPED_OAK_SIDE,
+    })
+}
+/// No fallback, o V segue a fibra no eixo horizontal do tronco.
+/// Os modelos Java locais fornecem UV exato quando disponíveis.
+pub fn oak_grain_uv(id:BlockId,face_axis:usize,p:[f32;3])->Option<[f32;2]>{
+    if !(650..=654).contains(&id.0){return None;}
+    let (_,axis)=oak_log_state(id)?;let axis=axis as usize;
+    if axis==1||axis==face_axis{return None;}
+    let other=3-axis-face_axis;Some([p[other],-p[axis]])
+}
 /// Java 1.16.2 all orientations; ChainBlock 1.21.1 X/Y/Z shapes.
 pub fn chain_axis(id:BlockId)->Option<u8>{let n=id.0.checked_sub(CHAIN_X.0)?;(n<3).then_some(n as u8)}
 pub fn chain_block(axis:u8)->BlockId{BlockId(CHAIN_X.0+(axis.min(2)as u16))}
@@ -972,7 +1008,7 @@ pub fn is_leaves(id: BlockId) -> bool {
 }
 /// Tronco de qualquer árvore (receita de tábuas aceita todos).
 pub fn is_log(id: BlockId) -> bool {
-    id == LOG || id == SPRUCE_LOG || id == JUNGLE_LOG || id == ACACIA_LOG || id == DARK_OAK_LOG
+    id == LOG || id == SPRUCE_LOG || id == JUNGLE_LOG || id == ACACIA_LOG || id == DARK_OAK_LOG || matches!(id,STRIPPED_OAK_X|STRIPPED_OAK_Y|STRIPPED_OAK_Z|OAK_LOG_X|OAK_LOG_Z)
 }
 
 pub fn is_final_frame(id: BlockId) -> bool {
@@ -3002,7 +3038,20 @@ impl BlockRegistry {
             add(custom("corrente de ferro",[0.35,0.37,0.39],tex::TILE_CHAIN_BLOCK,true)
                 .hardness(5.).tool(ToolKind::Pickaxe,1).drop(it::ITEM_CHAIN,1,1));
         }
-        debug_assert_eq!(r.defs.len(),CHAIN_Z.0 as usize+1);
+        // ID649 jukebox reservado a outra frente. LOG/Y original ficou intacto.
+        add(custom("reserva isolada", [0.,0.,0.],tex::TILE_STONE,false));
+        for _axis in 0..3{
+            add(Def{tiles:[tex::TILE_STRIPPED_OAK_TOP,tex::TILE_STRIPPED_OAK_SIDE,tex::TILE_STRIPPED_OAK_TOP],
+                ..base("tronco de carvalho descascado",[0.72,0.58,0.34],tex::TILE_STRIPPED_OAK_SIDE)}
+                .hardness(2.).tool(ToolKind::Axe,0).drop(it::ITEM_STRIPPED_OAK_LOG,1,1));
+        }
+        for _ in 0..2{
+            add(Def{colors:[[0.62,0.50,0.30],[0.42,0.32,0.18],[0.62,0.50,0.30]],
+                tiles:[tex::TILE_LOG_TOP,tex::TILE_LOG_SIDE,tex::TILE_LOG_TOP],
+                ..base("tronco",[0.42,0.32,0.18],tex::TILE_LOG_SIDE)}
+                .hardness(2.).tool(ToolKind::Axe,0).drop(it::ITEM_LOG,1,1));
+        }
+        debug_assert_eq!(r.defs.len(),OAK_LOG_Z.0 as usize+1);
         r
     }
 

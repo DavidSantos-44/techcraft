@@ -4777,6 +4777,24 @@ impl App {
             raycast_selection(&self.world, eye, dir, 6.0)
         } else { hit };
         if let Some(hit) = hit {
+            // Java 1.13: machado remove casca preservando o eixo real.
+            // Apenas carvalho; troncos já gerados não são migrados.
+            if initial_click&&self.held_stack().and_then(|st|self.items.get(st.item)).and_then(|d|d.tool)
+                .is_some_and(|tool|tool.kind==crate::block::ToolKind::Axe)
+            {
+                if let Some((false,axis))=crate::block::oak_log_state(hit.id){
+                    let reach=if self.survival.mode.is_creative(){5.}else{4.5};
+                    if hit.distance<=reach&&self.world.is_resident(hit.block)&&self.world.get_block(hit.block)==hit.id{
+                        let stripped=crate::block::oak_log_block(true,axis).unwrap();
+                        self.world.set_block(hit.block,stripped);
+                        damage_held_tool(&mut self.survival,&self.items);
+                        self.queue_affected(hit.block);self.redstone.notify(hit.block);self.fluids.notify(hit.block);
+                        self.play_at_block(Sound::BlockPlace(material_for_block(stripped)),hit.block);
+                        self.viewmodel.trigger_swing();
+                    }
+                    return;
+                }
+            }
             if initial_click && !sneaking && crate::campfire::is_campfire(hit.id)
                 && self.use_campfire(hit.block) { return; }
             if initial_click && !sneaking
@@ -5482,6 +5500,9 @@ impl App {
                 } else if block == crate::block::PURPUR_STAIRS {
                     crate::end_city::purpur_stairs(facing, slab_placement(hit.normal.y, hit_frac_y) == 1,
                         crate::end_city::StairShape::Straight).unwrap_or(block)
+                } else if let Some((stripped,_))=crate::block::oak_log_state(block){
+                    let Some(axis)=crate::block::oak_axis_from_normal(hit.normal)else{return;};
+                    crate::block::oak_log_block(stripped,axis).unwrap()
                 } else if crate::block::chain_axis(block).is_some(){
                     let Some(pose)=crate::block::chain_from_normal(hit.normal)else{return;};pose
                 } else if block == crate::block::PURPUR_PILLAR_Y {
@@ -18811,4 +18832,40 @@ fn corrente_qa_app_coloca_seis_faces_quebra_recupera_sem_agua(){
     let bytes=save::world_to_bytes(&app.world);let w=save::game_from_bytes(&bytes).unwrap().world;
     assert_eq!(w.get_block(p),AIR);assert_eq!(w.get_block(support+IVec3::new(0,1,0)),CHAIN_Y);
     println!("CHAIN_APP_OK placed=6 recovered=1 support_free=1 water_refusal=1 reopen=1");
+}
+
+#[cfg(test)]
+#[test]
+fn carvalho_descascado_qa_app_coloca_descasca_e_quebra(){
+    use crate::{block::{LOG,OAK_LOG_X,OAK_LOG_Z,STRIPPED_OAK_X,STRIPPED_OAK_Y,STRIPPED_OAK_Z,AIR},item::{ITEM_LOG,ITEM_IRON_AXE,ITEM_STRIPPED_OAK_LOG}};
+    let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(68101);
+    let support=IVec3::new(8,160,8);app.world.set_block_quiet(support,STONE);
+    app.survival.mode=GameMode::Survival;app.screen=ShellScreen::Playing;
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_LOG,3));
+    let center=Vec3::new(8.5,160.5,8.5);
+    let aim=|a:&mut App,point:Vec3,n:IVec3|{
+        let dir=Vec3::new(n.x as f32,n.y as f32,n.z as f32);
+        a.player=Player::new(point+dir*3.3-Vec3::new(0.,1.62,0.));
+        let d=point-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2((d.x*d.x+d.z*d.z).sqrt());a.grabbed=true;
+    };
+    let faces=[(IVec3::new(1,0,0),OAK_LOG_X,STRIPPED_OAK_X),(IVec3::new(0,1,0),LOG,STRIPPED_OAK_Y),(IVec3::new(0,0,1),OAK_LOG_Z,STRIPPED_OAK_Z)];
+    for (n,id,_) in faces{aim(&mut app,center,n);app.use_right(true);assert_eq!(app.world.get_block(support+n),id,"face {n:?}");}
+    assert!(app.survival.inventory.held().is_none());
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_IRON_AXE,1));
+    let initial=app.survival.inventory.held().unwrap().durability.unwrap();
+    for (n,_,id) in faces{
+        let point=center+Vec3::new(n.x as f32,n.y as f32,n.z as f32);
+        aim(&mut app,point,n);let before=app.survival.inventory.held().unwrap().durability.unwrap();
+        app.use_right(true);assert_eq!(app.world.get_block(support+n),id);
+        let after=app.survival.inventory.held().unwrap().durability.unwrap();assert_eq!(after,before-1);
+        app.use_right(true);assert_eq!(app.survival.inventory.held().unwrap().durability,Some(after));
+    }
+    assert_eq!(app.survival.inventory.held().unwrap().durability,Some(initial-3));
+    let (n,_,_)=faces[0];let p=support+n;aim(&mut app,center+Vec3::new(1.,0.,0.),n);
+    app.mouse_left=true;for _ in 0..80{if app.world.get_block(p).is_air(){break;}app.break_tick(0.05);}
+    app.mouse_left=false;assert_eq!(app.world.get_block(p),AIR);
+    assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_STRIPPED_OAK_LOG).map(|d|d.stack.count as u32).sum::<u32>(),1);
+    let bytes=save::world_to_bytes(&app.world);let w=save::game_from_bytes(&bytes).unwrap().world;
+    assert_eq!(w.get_block(support+faces[1].0),STRIPPED_OAK_Y);assert_eq!(w.get_block(support+faces[2].0),STRIPPED_OAK_Z);
+    println!("OAK_APP_OK placed=3 stripped=3 wear=3 repeated=0 recovered=1 reopened=1");
 }

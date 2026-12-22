@@ -126,6 +126,7 @@ pub fn recipes() -> Vec<Recipe> {
             crate::item::ITEM_SMOKER, 1,
         ),
         Recipe::shapeless("tabuas", vec![ITEM_LOG], ITEM_PLANKS, 4),
+        Recipe::shapeless("tabuas de tronco descascado", vec![crate::item::ITEM_STRIPPED_OAK_LOG], ITEM_PLANKS, 4),
         // Madeiras de bioma: pinheiro tem tábua própria (navio/templo);
         // selva/acácia viram tábuas comuns nesta etapa.
         Recipe::shapeless("tabuas de pinheiro", vec![ITEM_SPRUCE_LOG], ITEM_SPRUCE_PLANKS, 4),

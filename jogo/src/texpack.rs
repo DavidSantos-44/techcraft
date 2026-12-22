@@ -1656,6 +1656,8 @@ const EXTRA_EXACT_TILES: &[(u16, &str)] = &[
     (tex::TILE_HONEYCOMB_BLOCK,"block/honeycomb_block"),
     (tex::TILE_CHAIN_BLOCK,"block/chain"),
     (tex::TILE_CHAIN_ITEM,"item/chain"),
+    (tex::TILE_STRIPPED_OAK_SIDE,"block/stripped_oak_log"),
+    (tex::TILE_STRIPPED_OAK_TOP,"block/stripped_oak_log_top"),
     (tex::TILE_DARK_OAK_LOG_TOP, "block/dark_oak_log_top"),
     (tex::TILE_PUMPKIN_SIDE, "block/pumpkin_side"),
     (tex::TILE_PUMPKIN_TOP, "block/pumpkin_top"),

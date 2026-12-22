@@ -119,3 +119,4 @@ pub mod hive_bundle;
 
 // Provas de corrente seca por eixos, sem estado artificial.
 pub mod chain;
+pub mod oak_strip;

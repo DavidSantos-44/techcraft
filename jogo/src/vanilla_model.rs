@@ -342,6 +342,13 @@ pub fn block_mappings() -> Vec<BlockMapping> {
 
     // Estações e blocos de forma especial.
     push(CRAFTING_TABLE, "crafting_table", vec![]);
+    // LOG/Y legado continua greedy; apenas estados que o jogador cria.
+    for (id,axis) in [(crate::block::OAK_LOG_X,"x"),(crate::block::OAK_LOG_Z,"z")]{
+        push(id,"oak_log",vec![("axis",axis)]);
+    }
+    for (id,axis) in [(crate::block::STRIPPED_OAK_X,"x"),(crate::block::STRIPPED_OAK_Y,"y"),(crate::block::STRIPPED_OAK_Z,"z")]{
+        push(id,"stripped_oak_log",vec![("axis",axis)]);
+    }
     for (id,axis) in [(crate::block::CHAIN_X,"x"),(crate::block::CHAIN_Y,"y"),(crate::block::CHAIN_Z,"z")]{
         push(id,"chain",vec![("axis",axis),("waterlogged","false")]);
     }
@@ -1222,7 +1229,7 @@ pub fn bake_models(
             for application in applied {
                 let resolved = resolve_model(models, &application.model, &no_overrides)?;
                 let mut part = elements_to_quads(&resolved)?;
-                if mapping.blockstate=="chain"{
+                if matches!(mapping.blockstate,"chain"|"oak_log"|"stripped_oak_log"){
                     // Pillar/chain: inclina o eixo Y pelo X, e então
                     // orienta horizontal pelo Y. O caminho legado Y→X
                     // fazia axis=x (90,90) aparecer com o corpo em Z.

@@ -395,7 +395,7 @@ fn fallback_inteiro_sem_equivalente() {
     // Baú/cama estão no fallback conhecido (entidade no vanilla).
     assert!(known_fallbacks().iter().any(|(id, _)| *id == CHEST));
     // Mapa tem cobertura ampla e determinística.
-    assert_eq!(block_mappings().len(), 164); // Inclui 16 poses energizadas da porta e o defumador.
+    assert_eq!(block_mappings().len(), 169); // Inclui 16 poses energizadas da porta e o defumador.
 }
 
 #[test]
@@ -626,4 +626,24 @@ fn corrente_modelo_local_eixos_textura_e_atlas(){
         assert!(bytes.chunks_exact(4).any(|c|c[3]==0));assert!(bytes.chunks_exact(4).any(|c|c[3]==255));
     }
     println!("CHAIN_LOCAL_MODEL_OK axes=3 quads_each=6 tiles=2 alpha=1 atlas_append=1");
+}
+
+#[test]
+fn carvalho_descascado_modelo_local_eixos(){
+    use jogo_voxel::{block::{LOG,OAK_LOG_X,OAK_LOG_Z,STRIPPED_OAK_X,STRIPPED_OAK_Y,STRIPPED_OAK_Z,BlockRegistry},texture as t,texpack::tile_for_texture_path};
+    let mut states=HashMap::new();let mut models=HashMap::new();
+    for name in ["oak_log","stripped_oak_log"] {
+        states.insert(name.to_string(),json(&format!(r#"{{"variants":{{"axis=y":{{"model":"minecraft:block/{name}"}},"axis=x":{{"model":"minecraft:block/{name}","x":90,"y":90}},"axis=z":{{"model":"minecraft:block/{name}","x":90}}}}}}"#)));
+        models.insert(format!("block/{name}"),json(&format!(r##"{{"textures":{{"side":"block/{name}","end":"block/{name}_top"}},"elements":[{{"from":[4,0,4],"to":[12,16,12],"faces":{{"north":{{"texture":"#side"}},"south":{{"texture":"#side"}},"west":{{"texture":"#side"}},"east":{{"texture":"#side"}},"up":{{"texture":"#end"}},"down":{{"texture":"#end"}}}}}}]}}"##)));
+    }
+    let bake=bake_models(&states,&models,BlockRegistry::new().len());assert!(bake.quads(LOG).is_none());
+    for (axis,id,top,side) in [(0,OAK_LOG_X,t::TILE_LOG_TOP,t::TILE_LOG_SIDE),(2,OAK_LOG_Z,t::TILE_LOG_TOP,t::TILE_LOG_SIDE),(0,STRIPPED_OAK_X,t::TILE_STRIPPED_OAK_TOP,t::TILE_STRIPPED_OAK_SIDE),(1,STRIPPED_OAK_Y,t::TILE_STRIPPED_OAK_TOP,t::TILE_STRIPPED_OAK_SIDE),(2,STRIPPED_OAK_Z,t::TILE_STRIPPED_OAK_TOP,t::TILE_STRIPPED_OAK_SIDE)] {
+        let q=bake.quads(id).unwrap();assert_eq!(q.len(),6);
+        assert_eq!(q.iter().filter(|q|q.tile==top).count(),2);assert_eq!(q.iter().filter(|q|q.tile==side).count(),4);
+        let (lo,hi)=bbox(q);for i in 0..3{assert!(((hi[i]-lo[i])-if i==axis{1.}else{0.5}).abs()<0.0001);}
+    }
+    assert_eq!(tile_for_texture_path("block/stripped_oak_log"),Some(t::TILE_STRIPPED_OAK_SIDE));
+    assert_eq!(tile_for_texture_path("block/stripped_oak_log_top"),Some(t::TILE_STRIPPED_OAK_TOP));
+    assert_eq!(t::generate_atlas().len(),(t::ATLAS_LAYERS*t::TILE_SIZE*t::TILE_SIZE*4)as usize);
+    println!("OAK_LOCAL_MODEL_OK states=5 quads_each=6 distinct_end_side=1 old_log_unmapped=1 atlas_append=1");
 }
