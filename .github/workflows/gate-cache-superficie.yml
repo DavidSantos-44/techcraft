@@ -34,3 +34,60 @@ jobs:
       - name: Regressões de mundo, geografia, streaming e malha
         working-directory: jogo
         run: cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs --lib --test geografia_v8 --test perf_streaming_v15 --test dot_agua_laminar_java --test modelos_bloco
+
+  generation_ab:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ed3ebf163110b21482ada2491318cde66f7c6ed5
+          path: baseline
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            candidate/jogo
+            baseline/jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Compilar duas gerações sem diferença de perfil
+        shell: pwsh
+        run: |
+          $example='examples/dot_bench_custo_cache_superficie.rs'
+          Copy-Item -LiteralPath "candidate/jogo/$example" -Destination "baseline/jogo/$example"
+          $env:CARGO_TARGET_DIR=Join-Path $env:RUNNER_TEMP 'surface-gen-target'
+          foreach($side in @('baseline','candidate')) {
+            Push-Location "$side/jogo"
+            cargo +stable build --locked --release --example dot_bench_custo_cache_superficie
+            if($LASTEXITCODE -ne 0){throw "Build $side falhou"}
+            Pop-Location
+            Copy-Item -LiteralPath (Join-Path $env:CARGO_TARGET_DIR 'release/examples/dot_bench_custo_cache_superficie.exe') -Destination (Join-Path $env:RUNNER_TEMP "$side-surface.exe")
+          }
+      - name: Sete pares de geração real intercalados e células idênticas
+        shell: pwsh
+        run: |
+          $old=@();$new=@();$dig=$null
+          for($i=0;$i -lt 7;$i++){
+            $order=if($i%2 -eq 0){@('baseline','candidate')}else{@('candidate','baseline')}
+            foreach($side in $order) {
+              $line=@(& (Join-Path $env:RUNNER_TEMP "$side-surface.exe"))
+              $status=$LASTEXITCODE
+              $line|Write-Output
+              if($status -ne 0 -or -not ($line -cmatch '^SURFACE_GENERATION_OK chunks=27 ns=([0-9]+) digest=([0-9a-f]{16})$')){throw "Medição inválida $side"}
+              $text=($line -cmatch '^SURFACE_GENERATION_OK chunks=27 ns=([0-9]+) digest=([0-9a-f]{16})$')[0]
+              $m=[regex]::Match($text,'^SURFACE_GENERATION_OK chunks=27 ns=([0-9]+) digest=([0-9a-f]{16})$')
+              if(-not $m.Success){throw 'Linha inválida'}
+              $ns=[long]$m.Groups[1].Value;$digest=$m.Groups[2].Value
+              if($null -eq $dig){$dig=$digest}
+              if($digest -cne $dig){throw 'Geração alterou as células'}
+              if($side -eq 'baseline'){$old+=$ns}else{$new+=$ns}
+            }
+          }
+          $old=@($old|Sort-Object);$new=@($new|Sort-Object)
+          Write-Output "SURFACE_GENERATION_AB_OK pairs=7 chunks=27 digest=$dig baseline_p50_ns=$($old[3]) candidate_p50_ns=$($new[3])"
