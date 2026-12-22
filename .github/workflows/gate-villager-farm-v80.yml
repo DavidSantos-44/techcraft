@@ -1,0 +1,75 @@
+name: "TechCraft: lavoura e inventário privado v80 da vila"
+on:
+  push:
+    branches: ['dot/qa-aldeao-lavoura-v80']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  villager_farm:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Oito slots, três culturas, App, save e corrupção
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio --lib --test dot_villager_farm villager_farm -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          $out=@($out|ForEach-Object {$_ -creplace "^test [^ ]+ \.\.\. ", ""})
+          foreach($marker in @(
+            '^VILLAGER_FARM_SLOTS_OK slots=8 inserted=1 remainder=3 full=512 metadata=1$',
+            '^VILLAGER_FARM_CROPS_OK crops=3 harvest=3 replant=3 consumed=3 immature=3 conserved=1$',
+            '^VILLAGER_FARM_GUARDS_OK night=1 wall=1 no_seed=1 full_drop=4$',
+            '^VILLAGER_FARM_DROP_FAIR_OK villagers=24 drops=384 picked=1 steps=[0-9]+$',
+            '^VILLAGER_FARM_OWNER_OK cold_retained=1 dead_removed=1 duplicate=0$',
+            '^VILLAGER_FARM_MULTI_OK villagers=24 harvest=1 plant=1 duplicate=0 workers=[0-9]+ cells=[0-9]+ drops=[0-9]+$',
+            '^VILLAGER_FARM_V80_OK slots=8 reopens=2 named=1 drops=4 restock62=1 dimension=1 corrupt=4 legacy=1$',
+            '^VILLAGER_FARM_APP_OK harvest=1 planted=1 consumed=1 conserved=1 reopens=2 v80=1$'
+          )){
+            if($status -ne 0 -or -not ($out -cmatch $marker)){throw "Faltou $marker"}
+          }
+      - name: Treze rodapés, bytes internos e duas reaberturas
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --test dot_integracao_estado_puffer_moldura -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          $out=@($out|ForEach-Object {$_ -creplace "^test [^ ]+ \.\.\. ", ""})
+          if($status -ne 0 -or $out -cnotcontains 'VILLAGER_FARM_MIXED_FOOTERS_OK inventory=80 restock=62 observer=59 inner_bytes=1 reopens=2'){throw 'Rodapés V80'}
+      - name: Regressões de aldeões, agricultura, inventário e rodapés
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --lib --test dot_aldeao_reivindicacoes --test dot_villager_poi_route --test aldeoes --test dot_aldeao_reposicao --test dot_aldeao_restock_dia --test vilas_v13 --test dot_integracao_estado_puffer_moldura
+      - name: Preparar mundo de teste novo sem sobrescrever
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP 'tc-villager-farm-v80'
+          $out=@(cargo +stable run --locked --example dot_qa_villager_farm -- $root)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'VILLAGER_FARM_PREPARE_OK villagers=2 mature=3 empty=3 held=3 ground=1 v80=1 reopened=1'){throw 'Preparo falhou'}
+          $file=Get-ChildItem -Path $root -Recurse -Filter mundo.dvxl | Select-Object -First 1
+          if(!$file){throw 'Save ausente'}
+          $before=(Get-FileHash $file.FullName).Hash
+          cargo +stable run --locked --example dot_qa_villager_farm -- $root
+          if($LASTEXITCODE -eq 0 -or (Get-FileHash $file.FullName).Hash -cne $before){throw 'Sobrescrita'}
+          Write-Output 'VILLAGER_FARM_PREPARE_REFUSAL_OK unchanged=1'
+          exit 0
+      - name: Demais alvos
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --all-targets

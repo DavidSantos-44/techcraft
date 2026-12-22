@@ -6304,6 +6304,15 @@ impl App {
         }
     }
 
+    /// Lavoura QA opt-in, após atualização das entidades de item.
+    fn tick_villager_farm(&mut self,dt:f32,is_day:bool)->crate::villager_farm::FarmReport{
+        let Some(mut state)=self.world.villager_farm.take()else{return crate::villager_farm::FarmReport::default();};
+        let report=state.tick(&mut self.world,&self.mobs,&mut self.drops,&self.items,self.player.pos,is_day,dt);
+        self.world.villager_farm=Some(state);
+        for &p in &report.changed{self.queue_affected(p);}
+        report
+    }
+
     /// Dormir na cama mirado: só à noite, sem monstro perto; define o
     /// spawn e pula para a manhã.
     fn try_sleep_in_bed(&mut self, bed_pos: IVec3) {
@@ -9009,6 +9018,10 @@ impl App {
         // nenhum item é emprestado ao arquivo de um mundo carregado depois.
         self.close_ui();
         self.sync_villager_restock_day();
+        if let Some(state)=self.world.villager_farm.as_mut(){state.cleanup(&self.mobs);}
+        for dim in &mut self.inactive{
+            if let Some(state)=dim.world.villager_farm.as_mut(){state.cleanup(&dim.mobs);}
+        }
         self.prune_item_frame_support();self.prune_sign_support(None);
         self.drain_dispenser_orphans();
         self.world.flush_observer_brewing();
@@ -10795,6 +10808,7 @@ impl App {
             dt,
         );
         self.observe_qa_inventory_advancements(dt,false);
+        self.tick_villager_farm(dt,sun>0.02);
         // Orbes de XP coletados somam pontos (e nível).
         let xp_gained = update_xp_orbs(&mut self.orbs, &self.world, self.player.pos, dt);
         if xp_gained > 0 {
@@ -22247,4 +22261,67 @@ fn advancement_fishing_app_real_bite_full_inventory_and_save(){
     let mut reopen=App::build(AudioEngine::silent_for_test);reopen.advancement_scope=Some(root.clone());reopen.current_world=Some(entry.clone());reopen.load_save_from(&entry.save_path).unwrap();
     assert_eq!(reopen.survival.experience.total,xp);assert_eq!(reopen.advancement_session.as_ref().unwrap().progress,progress);assert!(reopen.drops.iter().any(|d|d.stack==fish));
     std::fs::remove_dir_all(root).unwrap();println!("ADVANCEMENT_FISH_APP_OK early=1 full_inventory=1 real_bite=1 drop=1 xp_reward=2 reopen=1 tries={tries}");
+}
+
+#[cfg(test)]
+mod villager_farm_app_tests{
+    use super::*;
+    use crate::item::ItemId;
+    #[test]
+    fn villager_farm_app_harvest_drop_save_collect_and_replant(){
+        use std::{fs,time::{SystemTime,UNIX_EPOCH}};
+        let stamp=SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        struct Scratch(std::path::PathBuf);
+        impl Drop for Scratch{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
+        let root=Scratch(std::env::temp_dir().join(format!("tc-villager-farm-{}-{stamp}",std::process::id())));
+        fs::create_dir(&root.0).unwrap();let path=root.0.join(crate::shell::WORLD_SAVE_FILE);
+        let mut a=App::build(AudioEngine::silent_for_test);
+        a.world=World::new(80101);a.base_seed=80101;a.screen=ShellScreen::Playing;a.eco=None;
+        a.current_world=Some(WorldEntry{name:"QA lavoura".into(),slug:"qa-lavoura".into(),dir:root.0.clone(),
+            save_path:path.clone(),seed:Some(80101),mode:None,size_bytes:0,modified_unix:None});
+        for x in 2..=14{for z in 2..=14{for y in 159..=164{
+            a.world.set_block_quiet(IVec3::new(x,y,z),if y==159{STONE}else{crate::block::AIR});
+        }}}
+        let crop=IVec3::new(8,160,8);
+        a.world.set_block_quiet(crop+IVec3::new(0,-1,0),FARMLAND);
+        a.world.set_block_quiet(crop,crate::block::wheat_block(3));
+        let farm=crate::villager_farm::FarmState::default();a.world.villager_farm=Some(farm);
+        let start=Vec3::new(8.5,160.,8.5);let player=Vec3::new(5.5,160.,5.5);
+        a.player=Player::new(player);a.spawn=player;
+        a.survival=SurvivalState::new();a.survival.mode=GameMode::Survival;
+        a.day.day_index=5;a.day.time_of_day=0.25;a.world.restock_clock=crate::village_restock::DayStamp::new(5,0.25);
+        let mut m=Mob::new(MobKind::Villager,start,91);m.id=91;
+        m.villager=Some(crate::village::VillagerData::new(Some(crate::village::Profession::Farmer),crop,crop,crop,crop));
+        m.state=crate::mobs::MobState::Work;m.think_timer=1000.;a.mobs.push(m);
+        let n=a.tick_villager_farm(0.05,true);assert_eq!((n.harvested,n.planted),(1,0));
+        assert_eq!(a.world.get_block(crop),crate::block::AIR);
+        let ground=|rows:&[DroppedItem],id:ItemId|rows.iter().filter(|d|d.stack.item==id).map(|d|u32::from(d.stack.count)).sum::<u32>();
+        let wheat=ground(&a.drops,crate::item::ITEM_WHEAT);let seeds=ground(&a.drops,crate::item::ITEM_SEEDS);
+        assert!(wheat>0&&seeds>0);assert!(a.world.villager_farm.as_ref().unwrap().inventories.is_empty());
+        assert!(a.save_game());assert_eq!(save::load_game(&path).unwrap().versao,80);
+        a.load_save_from(&path).unwrap();a.eco=None;
+        assert_eq!(ground(&a.drops,crate::item::ITEM_WHEAT),wheat);
+        assert_eq!(ground(&a.drops,crate::item::ITEM_SEEDS),seeds);
+        assert!(a.world.villager_farm.as_ref().unwrap().inventories.is_empty());
+        a.mobs[0].state=crate::mobs::MobState::Work;a.mobs[0].think_timer=1000.;
+        let mut planted=0;
+        for _ in 0..300{
+            update_drops(&mut a.drops,&a.world,a.player.pos,&mut a.survival.inventory,&a.items,0.05);
+            let n=a.tick_villager_farm(0.05,true);planted+=n.planted;
+            assert_eq!(n.harvested,0);
+            if planted==1{break;}
+        }
+        assert_eq!(planted,1,"fazendeiro não plantou sementes reais");
+        assert_eq!(a.world.get_block(crop),crate::block::wheat_block(0));
+        let count=|app:&App,id:ItemId|app.world.villager_farm.as_ref().unwrap().inventories.get(&91).map(|v|v.count(id)).unwrap_or(0)
+            +ground(&app.drops,id)+app.survival.inventory.count_item(id);
+        assert_eq!(count(&a,crate::item::ITEM_WHEAT),wheat);
+        assert_eq!(count(&a,crate::item::ITEM_SEEDS)+1,seeds);
+        assert!(a.save_game());a.load_save_from(&path).unwrap();a.eco=None;
+        assert_eq!(a.world.get_block(crop),crate::block::wheat_block(0));
+        assert_eq!(count(&a,crate::item::ITEM_WHEAT),wheat);
+        assert_eq!(count(&a,crate::item::ITEM_SEEDS)+1,seeds);
+        assert_eq!(a.mobs.len(),1);
+        println!("VILLAGER_FARM_APP_OK harvest=1 planted=1 consumed=1 conserved=1 reopens=2 v80=1");
+    }
 }

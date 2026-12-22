@@ -399,6 +399,23 @@ fn lulas_moldura_luminosa_e_seis_rodapes_juntos() {
     let loaded=game_from_bytes(&mixed).unwrap();
     let mut world=loaded.world;let villager=loaded.village_mobs[0].clone();
     let baseline=serialize(&world,villager.clone());assert_eq!(save_version_of(&baseline),Some(62));
+    // Preserve the original V80+12 footer proof on the same real villager.
+    let mut farm=jogo_voxel::villager_farm::FarmState::default();
+    let mut inv=jogo_voxel::villager_farm::PrivateInventory::default();
+    inv.slots[0]=Some(ItemStack::new(&items,jogo_voxel::item::ITEM_SEEDS,4));
+    farm.inventories.insert(villager.id,inv.clone());world.villager_farm=Some(farm);
+    for _ in 0..2{
+        let bytes=serialize(&world,villager.clone());assert_eq!(save_version_of(&bytes),Some(80));
+        let f=bytes.len()-4-12;assert_eq!(&bytes[f+8..f+12],b"VIN8");
+        assert_eq!(u32::from_le_bytes(bytes[f+4..f+8].try_into().unwrap()),62);
+        let size=u32::from_le_bytes(bytes[f..f+4].try_into().unwrap())as usize;
+        let mut inner=bytes[..f-size].to_vec();inner[4..8].copy_from_slice(&62u32.to_le_bytes());
+        let crc=jogo_voxel::texpack::crc32(&inner);inner.extend_from_slice(&crc.to_le_bytes());assert_eq!(inner,baseline);
+        let got=game_from_bytes(&bytes).unwrap();assert_eq!(got.world.villager_farm.as_ref().unwrap().inventories[&villager.id],inv);
+        assert_eq!(got.versao,80);world=got.world;
+    }
+    world.villager_farm=None;assert_eq!(serialize(&world,villager.clone()),baseline);
+    println!("VILLAGER_FARM_MIXED_FOOTERS_OK inventory=80 restock=62 observer=59 inner_bytes=1 reopens=2");
     let painting=jogo_voxel::painting::Painting::new(normal_support+IVec3::new(0,0,1),IVec3::new(0,0,1),
         &jogo_voxel::painting::Variant{id:"test_own".into(),width:1,height:1}).unwrap();
     assert!(world.place_painting(painting.clone()));

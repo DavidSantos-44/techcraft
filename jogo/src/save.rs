@@ -253,6 +253,9 @@ pub const SAVE_VERSION_WOLVES:u32=76;
 const MOOSHROOM_FOOTER:&[u8;4]=b"MCF4";
 const SHEEP_COLOR_FOOTER:&[u8;4]=b"SCF3";
 pub const SAVE_VERSION_VILLAGER_RESTOCK:u32=62;
+pub const SAVE_VERSION_VILLAGER_INVENTORY:u32=80;
+const VILLAGER_INVENTORY_FOOTER:&[u8;4]=b"VIN8";
+const VILLAGER_INVENTORY_ARCHIVE:&[u8;4]=b"VIN1";
 const VILLAGER_RESTOCK_FOOTER:&[u8;4]=b"VRC2";
 const VILLAGER_RESTOCK_ARCHIVE:&[u8;4]=b"VRC1";
 pub const SAVE_VERSION_PAINTINGS:u32=63;
@@ -281,6 +284,11 @@ fn supported_save_version(version:u32)->bool{
     #[cfg(feature="experimental-jukebox")]
     if version==crate::jukebox_archive::VERSION{return true;}
     native_save_version(version)||version==SAVE_VERSION_DISPENSER
+}
+// V80 surrounds the entire ordinary game (including the existing
+// 70→67→76 chain), never an inner native/machine/jukebox payload.
+fn supported_outer_save_version(version:u32)->bool{
+    supported_save_version(version)||version==SAVE_VERSION_VILLAGER_INVENTORY
 }
 const DISCOVERY_FOOTER: &[u8;4] = b"RCP1";
 use crate::vanilla_data::recipe_discovery::DiscoverySave;
@@ -583,7 +591,7 @@ pub fn wrap_experimental_timing(
     occupied: &crate::phantom_attempt::JavaChunkOccupation,
 ) -> Result<Vec<u8>,SaveError> {
     let (body, inner) = timing_body(&bytes)?;
-    if !supported_save_version(inner) { return Err(SaveError::UnsupportedVersion(inner)); }
+    if !supported_outer_save_version(inner) { return Err(SaveError::UnsupportedVersion(inner)); }
     let timing = crate::phantom_attempt::encode_java_world_timing(clock, occupied)
         .ok_or(SaveError::CorruptChunk)?;
     bytes.truncate(body.len());
@@ -607,7 +615,7 @@ pub fn split_experimental_timing(
     if &body[foot+8..] != EXPERIMENTAL_TIMING_TAG { return Err(SaveError::CorruptChunk); }
     let len = u32::from_le_bytes(body[foot..foot+4].try_into().unwrap()) as usize;
     let inner = u32::from_le_bytes(body[foot+4..foot+8].try_into().unwrap());
-    if !supported_save_version(inner) { return Err(SaveError::UnsupportedVersion(inner)); }
+    if !supported_outer_save_version(inner) { return Err(SaveError::UnsupportedVersion(inner)); }
     let start = foot.checked_sub(len).filter(|&at| at >= 8).ok_or(SaveError::Truncated)?;
     let (clock, occupied) = crate::phantom_attempt::decode_java_world_timing(&body[start..foot])
         .ok_or(SaveError::CorruptChunk)?;
@@ -972,7 +980,8 @@ pub fn game_to_bytes_dimensions_weather_ecossistema(
     weather: &Weather,
     ecossistema: Option<&str>,
 ) -> Vec<u8> {
-    game_to_bytes_body(base_seed,world,player,extras,others,weather,ecossistema,None)
+    let base=game_to_bytes_body(base_seed,world,player,extras,others,weather,ecossistema,None);
+    wrap_villager_inventory(base,world,others)
 }
 
 // The v70 machine payload remains outermost. The v67 digest is over the
@@ -1004,6 +1013,33 @@ fn wrap_machine_payload(mut base:Vec<u8>,payload:&[u8])->Result<Vec<u8>,SaveErro
     let crc=crc32(&base);base.extend_from_slice(&crc.to_le_bytes());Ok(base)
 }
 
+/// Preserve the existing VIN1/VIN8 encoding. The base is the complete
+/// byte-exact game, including machine/jukebox when enabled; no older
+/// native envelope may wrap V80 or accept V80 as an inner version.
+fn wrap_villager_inventory(mut base:Vec<u8>,world:&World,others:&[(&World,&SaveExtras)])->Vec<u8>{
+    let farms:Vec<_>=std::iter::once(world).chain(others.iter().map(|(w,_)|*w))
+        .filter(|w|w.villager_farm.is_some()).collect();
+    if farms.is_empty(){return base;}
+    let inner:[u8;4]=base[4..8].try_into().unwrap();
+    base.truncate(base.len()-4);let start=base.len();base.extend_from_slice(VILLAGER_INVENTORY_ARCHIVE);
+    base.push(farms.len()as u8);
+    for w in farms{
+        base.push(w.dimension.id());
+        let state=w.villager_farm.as_ref().unwrap();
+        let mut records:Vec<_>=state.inventories.iter().filter(|(_,v)|!v.is_empty()).collect();
+        records.sort_unstable_by_key(|(id,_)|**id);
+        base.extend_from_slice(&(records.len()as u32).to_le_bytes());
+        for (id,inv) in records{
+            base.extend_from_slice(&id.to_le_bytes());
+            for slot in inv.slots{write_slot(&mut base,slot);}
+        }
+    }
+    let size=(base.len()-start)as u32;
+    base.extend_from_slice(&size.to_le_bytes());base.extend_from_slice(&inner);base.extend_from_slice(VILLAGER_INVENTORY_FOOTER);
+    base[4..8].copy_from_slice(&SAVE_VERSION_VILLAGER_INVENTORY.to_le_bytes());
+    let crc=crc32(&base);base.extend_from_slice(&crc.to_le_bytes());base
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn game_to_bytes_with_discoveries(
     base_seed:u64, world:&World, player:&PlayerSave, extras:&SaveExtras,
@@ -1027,19 +1063,19 @@ pub fn game_to_bytes_with_discoveries(
                 if a.dimension!=w.dimension||boxes.occupied.insert(a,r).is_some(){return Err(SaveError::CorruptChunk);}
             }
         }
-        if !content&&boxes.is_empty(){return Ok(base);}
+        if !content&&boxes.is_empty(){return Ok(wrap_villager_inventory(base,world,others));}
         let wrap=|bytes|crate::jukebox_archive::wrap_game(bytes,&boxes,content,|a|{
             std::iter::once(world).chain(others.iter().map(|(w,_)|*w)).any(|w|
                 w.dimension==a.dimension&&w.is_resident(a.pos)&&w.get_block(a.pos)==crate::jukebox::JUKEBOX_BLOCK)
         }).map_err(|_|SaveError::CorruptChunk);
         if save_version_of(&base)==Some(SAVE_VERSION_DISPENSER){
             let (inner,payload)=split_machine_outer(&base)?;
-            return wrap_machine_payload(wrap(inner)?,payload);
+            return wrap_machine_payload(wrap(inner)?,payload).map(|base|wrap_villager_inventory(base,world,others));
         }
-        return wrap(base);
+        return wrap(base).map(|base|wrap_villager_inventory(base,world,others));
     }
     #[cfg(not(feature="experimental-jukebox"))]
-    Ok(base)
+    Ok(wrap_villager_inventory(base,world,others))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3020,7 +3056,63 @@ pub fn world_from_bytes(data: &[u8]) -> Result<World, SaveError> {
     Ok(game_from_bytes(data)?.world)
 }
 
+fn split_villager_inventory(data:&[u8])->Result<(Vec<u8>,&[u8]),SaveError>{
+    let (body,outer)=timing_body(data)?;
+    if outer!=SAVE_VERSION_VILLAGER_INVENTORY{return Err(SaveError::CorruptChunk);}
+    let f=body.len().checked_sub(12).filter(|&i|i>=8).ok_or(SaveError::Truncated)?;
+    if &body[f+8..]!=VILLAGER_INVENTORY_FOOTER{return Err(SaveError::CorruptChunk);}
+    let n=u32::from_le_bytes(body[f..f+4].try_into().unwrap())as usize;
+    let inner=u32::from_le_bytes(body[f+4..f+8].try_into().unwrap());
+    // supported_save_version excludes V80, all signed QA types and unknown
+    // versions; do not recurse through nested or reversed farm envelopes.
+    if n<10||inner<SAVE_VERSION||!supported_save_version(inner){return Err(SaveError::CorruptChunk);}
+    let start=f.checked_sub(n).filter(|&i|i>=8).ok_or(SaveError::CorruptChunk)?;
+    let mut base=body[..start].to_vec();base[4..8].copy_from_slice(&inner.to_le_bytes());
+    let crc=crc32(&base);base.extend_from_slice(&crc.to_le_bytes());Ok((base,&body[start..f]))
+}
+fn apply_villager_inventory(loaded:&mut SaveGame,payload:&[u8])->Result<(),SaveError>{
+    use crate::villager_farm::{FarmState,PrivateInventory,SLOTS};
+    if !payload.starts_with(VILLAGER_INVENTORY_ARCHIVE){return Err(SaveError::CorruptChunk);}
+    let mut r=Reader{data:payload,at:4};
+    if r.u8()?!=1||r.u8()?!=Dimension::Overworld.id(){return Err(SaveError::CorruptChunk);}
+    let(surface,mobs)=if loaded.world.dimension==Dimension::Overworld{(&mut loaded.world,&loaded.village_mobs)}
+    else{let d=loaded.others.iter_mut().find(|d|d.dimension==Dimension::Overworld).ok_or(SaveError::CorruptChunk)?;
+        (&mut d.world,&d.village_mobs)};
+    let count=r.u32()? as usize;
+    if count>mobs.len()||count>(payload.len().saturating_sub(10))/(8+SLOTS*10){return Err(SaveError::CorruptChunk);}
+    let mut ids=std::collections::HashSet::new();
+    for m in mobs.iter().filter(|m|m.kind==MobKind::Villager&&m.villager.is_some()&&m.health>0.){
+        if !ids.insert(m.id){return Err(SaveError::CorruptChunk);}
+    }
+    let mut state=FarmState::default();let mut previous=None;
+    for _ in 0..count{
+        let id=r.u64()?;
+        if previous.is_some_and(|p|p>=id)||!ids.contains(&id){return Err(SaveError::CorruptChunk);}
+        previous=Some(id);
+        let mut inv=PrivateInventory::default();
+        for slot in &mut inv.slots{
+            let start=r.at;let s=r.slot(SAVE_VERSION_VILLAGER_INVENTORY)?;
+            // Reject non-canonical empty records or discarded invalid
+            // metadata rather than silently losing a stack.
+            let mut canonical=Vec::new();write_slot(&mut canonical,s);
+            if canonical!=payload[start..r.at]{return Err(SaveError::CorruptChunk);}
+            *slot=s;
+        }
+        if inv.is_empty()||!inv.valid(){return Err(SaveError::CorruptChunk);}
+        state.inventories.insert(id,inv);
+    }
+    if r.at!=payload.len(){return Err(SaveError::CorruptChunk);}
+    surface.villager_farm=Some(state);
+    Ok(())
+}
 pub fn game_from_bytes(data:&[u8])->Result<SaveGame,SaveError>{
+    if save_version_of(data)==Some(SAVE_VERSION_VILLAGER_INVENTORY){
+        let (base,payload)=split_villager_inventory(data)?;
+        let mut loaded=game_from_bytes(&base)?;
+        apply_villager_inventory(&mut loaded,payload)?;
+        loaded.versao=SAVE_VERSION_VILLAGER_INVENTORY;
+        return Ok(loaded);
+    }
     #[cfg(feature="experimental-jukebox")]
     {
         let machine=if save_version_of(data)==Some(SAVE_VERSION_DISPENSER)
@@ -4803,7 +4895,7 @@ pub fn version_backup_path(path: &Path, version: u32) -> std::path::PathBuf {
 
 fn checked_save_write(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
     // Valida o novo envelope antes de renomear; formato de mundo comum intacto.
-    if matches!(save_version_of(bytes),Some(SAVE_VERSION_BEES|SAVE_VERSION_BEE_AGES|SAVE_VERSION_SHEEP_COLORS|SAVE_VERSION_VILLAGER_RESTOCK|SAVE_VERSION_PAINTINGS|SAVE_VERSION_SIGN_STYLE | SAVE_VERSION_HIVE_BUNDLES | SAVE_VERSION_HONEY_BLOCK | SAVE_VERSION_CHAINS | SAVE_VERSION_OAK_AXES | SAVE_VERSION_HANGING_SIGNS|SAVE_VERSION_ARMOR_STANDS|SAVE_VERSION_CLAY_POTS|SAVE_VERSION_MOOSHROOM|SAVE_VERSION_PIG_SADDLE|SAVE_VERSION_WOLVES|SAVE_VERSION_DISPENSER)){game_from_bytes(bytes)?;}
+    if matches!(save_version_of(bytes),Some(SAVE_VERSION_BEES|SAVE_VERSION_BEE_AGES|SAVE_VERSION_SHEEP_COLORS|SAVE_VERSION_VILLAGER_RESTOCK|SAVE_VERSION_PAINTINGS|SAVE_VERSION_SIGN_STYLE | SAVE_VERSION_HIVE_BUNDLES | SAVE_VERSION_HONEY_BLOCK | SAVE_VERSION_CHAINS | SAVE_VERSION_OAK_AXES | SAVE_VERSION_HANGING_SIGNS|SAVE_VERSION_ARMOR_STANDS|SAVE_VERSION_CLAY_POTS|SAVE_VERSION_MOOSHROOM|SAVE_VERSION_PIG_SADDLE|SAVE_VERSION_WOLVES|SAVE_VERSION_DISPENSER|SAVE_VERSION_VILLAGER_INVENTORY)){game_from_bytes(bytes)?;}
     #[cfg(feature="experimental-jukebox")]
     if save_version_of(bytes)==Some(crate::jukebox_archive::VERSION){game_from_bytes(bytes)?;}
     checked_save_write_in_scope(path, bytes, &[])
@@ -4814,7 +4906,7 @@ fn checked_save_write_in_scope(path: &Path, bytes: &[u8], experimental: &[u32]) 
     use std::io::{self, ErrorKind, Read, Seek, SeekFrom};
 
     let next = save_version_of(bytes).ok_or(SaveError::BadMagic)?;
-    if !supported_save_version(next) && !experimental.contains(&next) {
+    if !supported_outer_save_version(next) && !experimental.contains(&next) {
         return Err(SaveError::UnsupportedVersion(next));
     }
     match File::open(path) {
@@ -4822,7 +4914,7 @@ fn checked_save_write_in_scope(path: &Path, bytes: &[u8], experimental: &[u32]) 
             let mut header = [0u8; 8];
             old.read_exact(&mut header)?;
             let previous = save_version_of(&header).ok_or(SaveError::BadMagic)?;
-            if !supported_save_version(previous) && !experimental.contains(&previous) {
+            if !supported_outer_save_version(previous) && !experimental.contains(&previous) {
                 return Err(SaveError::UnsupportedVersion(previous));
             }
             if previous != next {
@@ -6063,6 +6155,44 @@ fn decoracao_animais_mixed_envelopes_all_twenty_four(){
             assert_eq!(got.world.farm_records(),w.farm_records());
             let loaded=got.player.unwrap();assert_eq!(loaded.survival.hive_bundles,p.survival.hive_bundles);
             w=got.world;p=loaded;
+        }
+        // V80 is the outermost gameplay envelope. All 26 previous
+        // wrappers remain exact, including both jukebox and machine.
+        {
+            use crate::villager_farm::{FarmState,PrivateInventory};
+            use crate::village::{Profession,VillagerData};
+            let mut farmer=Mob::new(MobKind::Villager,Vec3::new(8.5,161.,10.5),80901);
+            let home=IVec3::new(8,160,9);farmer.villager=Some(VillagerData::new(Some(Profession::Farmer),home,home,home,home));
+            let state=VillageState::default();
+            let serialize_farm=|w:&World,p:&PlayerSave,mob:&Mob|{
+                let plain=SaveExtras{furnaces:&Default::default(),chests:&Default::default(),button_timers:&Default::default(),
+                    enchanting:&Default::default(),anvils:&Default::default(),brewing:None,tech:None,village:None,endgame:None,structures:None,wither:None,beacons:None};
+                let e=SaveExtras{village:Some(VillageSave{state:&state,mobs:std::slice::from_ref(mob)}),..plain};
+                let worlds:Vec<_>=Dimension::ALL.into_iter().filter(|d|*d!=w.dimension).map(|d|World::new_dimension(w.seed,d)).collect();
+                let others:Vec<_>=worlds.iter().map(|w|(w,&plain)).collect();
+                game_to_bytes_with_discoveries(w.seed,w,p,&e,&others,&Weather::new(w.seed),None,&Default::default())
+            };
+            let prior=serialize_farm(&w,&p,&farmer).unwrap();assert_eq!(save_version_of(&prior),Some(70));
+            let mut stock=PrivateInventory::default();stock.slots[0]=Some(ItemStack::new(&items,crate::item::ITEM_SEEDS,5));
+            let mut farm=FarmState::default();farm.inventories.insert(farmer.id,stock.clone());w.villager_farm=Some(farm);
+            for _ in 0..2{
+                let bytes=serialize_farm(&w,&p,&farmer).unwrap();assert_eq!(save_version_of(&bytes),Some(80));
+                let (inner,payload)=split_villager_inventory(&bytes).unwrap();assert_eq!(inner,prior);assert!(payload.starts_with(b"VIN1"));
+                let avn=crate::advancement::wrap_qa_save(bytes.clone(),&progress).unwrap();assert_eq!(save_version_of(&avn),Some(69));
+                let (recovered,got_progress)=crate::advancement::split_qa_save(&avn).unwrap();assert_eq!(recovered,bytes);assert_eq!(got_progress,progress);
+                assert!(game_from_bytes(&avn).is_err());
+                // Old machine/jukebox cannot claim the new outer version as inner.
+                let (_,machine_payload)=split_machine_outer(&prior).unwrap();assert!(wrap_machine_payload(bytes.clone(),machine_payload).is_err());
+                assert!(crate::jukebox_archive::wrap_game(bytes.clone(),&Default::default(),true,|_|true).is_err());
+                let mut bad=bytes.clone();let n=bad.len();bad[n-12..n-8].copy_from_slice(&80u32.to_le_bytes());let crc=crc32(&bad[..n-4]);bad[n-4..].copy_from_slice(&crc.to_le_bytes());assert!(game_from_bytes(&bad).is_err());
+                let got=game_from_bytes(&bytes).unwrap();assert_eq!(got.versao,80);assert_eq!(got.world.villager_farm.as_ref().unwrap().inventories[&farmer.id],stock);
+                assert_eq!(got.village_mobs[0].id,farmer.id);assert_eq!(got.world.jukebox_record(jb).unwrap().ticks,17);
+                assert_eq!(got.world.dispensers.inventories[&machine].slots[0],Some(hive));
+                assert_eq!(serialize_farm(&got.world,got.player.as_ref().unwrap(),&got.village_mobs[0]).unwrap(),bytes);
+                w=got.world;p=got.player.unwrap();farmer=got.village_mobs[0].clone();
+            }
+            w.villager_farm=None;assert_eq!(serialize_farm(&w,&p,&farmer).unwrap(),prior);
+            println!("GENERAL_VILLAGER_FARM_28_FOOTERS_OK advancement=69 farm=80 machine=70 jukebox=67 native=76 prior=26 exact=1 reopens=2 reordered=2 corrupt=1 removal=1");
         }
         p.survival.inventory.slots[3]=Some(hive);
         assert!(serialize_new(&w,&p).is_err(),"duplicate hive claim must fail");
