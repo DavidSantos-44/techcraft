@@ -501,6 +501,24 @@ pub struct MobFace {
     pub shade: f32,
 }
 
+// Candidato separado: só remove a Vec transitória das seis faces.
+// O cálculo de cada face (incluindo UV de membrana degenerada) é
+// compartilhado e a ordem continua a mesma.
+#[cfg(all(test, feature="qa-entity-face-array"))]
+thread_local!{
+    static PART_FACES_DIRECT_ARRAY:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};
+}
+#[cfg(all(test, feature="qa-entity-face-array"))]
+pub(crate) fn qa_face_array_replace(on:bool)->bool{
+    PART_FACES_DIRECT_ARRAY.with(|v|v.replace(on))
+}
+#[inline]
+fn part_faces_direct_array()->bool{
+    #[cfg(all(test,feature="qa-entity-face-array"))]
+    {PART_FACES_DIRECT_ARRAY.with(|v|v.get())}
+    #[cfg(not(all(test,feature="qa-entity-face-array")))]
+    {cfg!(feature="qa-entity-face-array")}
+}
 pub fn part_faces(part: &MobPart) -> [MobFace; 6] {
     let c = part.corners();
     // Ordem: topo, fundo, frente (-Z), trás (+Z), oeste (-X), leste (+X).
@@ -525,8 +543,7 @@ pub fn part_faces(part: &MobPart) -> [MobFace; 6] {
         (Vec3::new(-1.0, 0.0, 0.0), [4, 6, 2, 0], 0.68),
         (Vec3::new(1.0, 0.0, 0.0), [1, 3, 7, 5], 0.62),
     ];
-    let mut faces = Vec::with_capacity(6);
-    for (face_idx, (normal, idx, shade)) in defs.into_iter().enumerate() {
+    let make_face = |face_idx:usize, (normal,idx,shade):(Vec3,[usize;4],f32)| {
         // UV base por canto; o fundo tem eixo trocado no desdobramento.
         // Cantos do fundo [4, 5, 1, 0] com o mesmo UV por canto de
         // antes da correção de winding (só a ordem mudou).
@@ -582,15 +599,21 @@ pub fn part_faces(part: &MobPart) -> [MobFace; 6] {
         } else {
             [c[idx[0]], c[idx[1]], c[idx[2]], c[idx[3]]]
         };
-        faces.push(MobFace {
+        MobFace {
             normal: rotate(normal, part.pitch, part.yaw, part.roll),
             corners,
             tile,
             uvs,
             shade,
-        });
+        }
+    };
+    if part_faces_direct_array() {
+        std::array::from_fn(|i|make_face(i,defs[i]))
+    } else {
+        let mut faces=Vec::with_capacity(6);
+        for (i,def) in defs.into_iter().enumerate(){faces.push(make_face(i,def));}
+        faces.try_into().unwrap_or_else(|_|unreachable!())
     }
-    faces.try_into().unwrap_or_else(|_| unreachable!())
 }
 
 pub fn model_bounds(parts: &[MobPart]) -> (Vec3, Vec3) {

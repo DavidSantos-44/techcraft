@@ -108,6 +108,7 @@ pub const ITEM_GLOW_INK_SAC: ItemId = ItemId(686);
 pub const ITEM_GLOW_ITEM_FRAME: ItemId=ItemId(687);
 pub const ITEM_OAK_SIGN:ItemId=ItemId(688);
 pub const ITEM_OBSERVER:ItemId=ItemId(740);
+pub const ITEM_PAINTING:ItemId=ItemId(741);
 pub const ITEM_LEATHER: ItemId = ItemId(123);
 pub const ITEM_SUGAR: ItemId = ItemId(124);
 pub const ITEM_BUCKET: ItemId = ItemId(125);
@@ -1375,6 +1376,7 @@ impl ItemRegistry {
         add(material(crate::dye_palette::COCOA_BEANS_ITEM,"graos de cacau",[0.48,0.28,0.12],tex::TILE_WOOL));
 
         add(ItemDef{places:Some(crate::observer::FIRST),..material(ITEM_OBSERVER,"observador",[0.48,0.48,0.49],tex::TILE_OBSERVER_FRONT)});
+        add(material(ITEM_PAINTING,"quadro",[0.67,0.49,0.31],tex::TILE_PAINTING_ITEM));
         Self { defs }
     }
 

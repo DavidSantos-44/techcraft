@@ -681,6 +681,7 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("elitros", &["item.minecraft.elytra"]),
     ("membrana de phantom", &["item.minecraft.phantom_membrane"]),
     ("moldura de item", &["item.minecraft.item_frame"]),
+    ("quadro",&["item.minecraft.painting"]),
     ("moldura brilhante", &["item.minecraft.glow_item_frame"]),
     ("bolsa de tinta", &["item.minecraft.ink_sac"]),
     ("bolsa de tinta brilhante", &["item.minecraft.glow_ink_sac"]),
@@ -2490,6 +2491,33 @@ fn extract_zip_entry(
         return Err("CRC da entrada do zip não confere".into());
     }
     Ok(data)
+}
+
+/// Lê apenas as definições, tag placeable e PNGs de quadros da mesma
+/// instalação selecionada pelo texpack. Nada é distribuído.
+pub fn painting_catalog_from_local(path:&Path)->Result<crate::painting::Catalog,String>{
+    if path.is_dir(){
+        let root=path.canonicalize().map_err(|e|e.to_string())?;
+        crate::painting::bake_from_local(|rel|{
+            let file=root.join(rel).canonicalize().ok()?;
+            if !file.starts_with(&root){return None;}
+            let meta=file.metadata().ok()?;
+            if !meta.is_file()||meta.len()>4*1024*1024{return None;}
+            std::fs::read(file).ok()
+        })
+    }else{
+        let (mut file,entries)=zip_index(path)?;
+        let mut map=HashMap::new();
+        for (name,entry) in entries{
+            let n=name.trim_start_matches("./").trim_start_matches('/');
+            let rel=["data/minecraft/painting_variant/","data/minecraft/tags/painting_variant/","assets/minecraft/textures/painting/"]
+                .iter().find_map(|prefix|n.find(prefix).filter(|&i|i==0||n.as_bytes()[i-1]==b'/').map(|i|&n[i..]));
+            if let Some(rel)=rel{
+                if map.insert(rel.to_owned(),entry).is_some(){return Err("entrada de quadro duplicada".into());}
+            }
+        }
+        crate::painting::bake_from_local(|rel|map.get(rel).and_then(|e|extract_zip_entry(&mut file,e,4*1024*1024).ok()))
+    }
 }
 
 /// Índice do zip: nome + referência de cada entrada (sem extrair).

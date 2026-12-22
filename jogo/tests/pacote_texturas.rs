@@ -2378,3 +2378,41 @@ fn observador_usa_cinco_camadas_locais_distintas() {
     std::fs::remove_dir_all(dir).unwrap();
     println!("OBSERVER_LOCAL_ART_OK tiles=5 distinct=5 atlas=1");
 }
+
+#[test]
+fn painting_catalog_local_tag_assets_e_atlas_sem_copiar_arte(){
+    let root=temp_dir("painting-local");let jar=root.join("painting.jar");
+    std::fs::write(&jar,encode_zip(&[
+        ("data/minecraft/tags/painting_variant/placeable.json",0,br##"{"values":["minecraft:wide","#minecraft:other"]}"##.to_vec()),
+        ("data/minecraft/tags/painting_variant/other.json",0,br#"{"values":["minecraft:small"]}"#.to_vec()),
+        ("data/minecraft/painting_variant/small.json",0,br#"{"width":1,"height":1,"asset_id":"minecraft:small"}"#.to_vec()),
+        ("data/minecraft/painting_variant/wide.json",0,br#"{"width":2,"height":1,"asset_id":"minecraft:wide"}"#.to_vec()),
+        ("data/minecraft/painting_variant/unplaced.json",0,br#"{"width":1,"height":1,"asset_id":"minecraft:bad"}"#.to_vec()),
+        ("assets/minecraft/textures/painting/small.png",0,solid_png(16,16,[19,82,113,255])),
+        ("assets/minecraft/textures/painting/wide.png",0,solid_png(32,16,[172,81,48,255])),
+        ("assets/minecraft/textures/painting/back.png",0,solid_png(16,16,[111,72,41,255])),
+        ("assets/minecraft/textures/item/painting.png",0,solid_png(16,16,[34,63,92,255])),
+    ])).unwrap();
+    let pack=load_from_path(&jar).unwrap();
+    assert_eq!(pack.paintings.variants.len(),2);
+    assert_eq!(pack.paintings.slot("small"),Some(tex::TILE_PAINTING_FIRST));
+    assert_eq!(pack.paintings.slot("wide"),Some(tex::TILE_PAINTING_FIRST+1));
+    assert_eq!(pack.paintings.slot("unplaced"),None);
+    assert!(pack.paintings.images.is_empty(),"bake mantém só uma cópia da arte");
+    assert_eq!(pack.tile(tex::TILE_PAINTING_FIRST).unwrap().pixel(0,0),[19,82,113,255]);
+    assert_eq!(pack.tile(tex::TILE_PAINTING_FIRST+1).unwrap().pixel(0,0),[172,81,48,255]);
+    assert_eq!(pack.tile(tex::TILE_PAINTING_BACK).unwrap().pixel(0,0),[111,72,41,255]);
+    assert_eq!(pack.item_icon("quadro").unwrap().pixel(0,0),[34,63,92,255]);
+    let mut atlas=tex::generate_atlas();
+    let old=atlas[..tex::TILE_PAINTING_FIRST as usize*(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize].to_vec();
+    jogo_voxel::texpack::apply_pack_to_atlas(&pack,&mut atlas);
+    assert_eq!(&atlas[..old.len()],old.as_slice());
+    let layer=tex::TILE_PAINTING_FIRST as usize*(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;
+    assert_eq!(&atlas[layer..layer+4],&[19,82,113,255]);
+    // Tag inválido, ciclo ou asset inseguro não vira acesso a disco.
+    for json in [br##"{"values":["#minecraft:placeable"]}"##.as_slice(),br#"{"values":["minecraft:../bad"]}"#.as_slice()]{
+        assert!(jogo_voxel::painting::bake_from_local(|p|p.ends_with("placeable.json").then(||json.to_vec())).is_err());
+    }
+    std::fs::remove_dir_all(root).unwrap();
+    println!("PAINTING_LOCAL_ART_OK variants=2 tag=1 back=1 item=1 prior_layers=1 rejected=2");
+}

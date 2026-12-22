@@ -1680,6 +1680,7 @@ const EXTRA_EXACT_TILES: &[(u16, &str)] = &[
     (tex::TILE_HONEYCOMB,"item/honeycomb"),
     (tex::TILE_HONEY_BOTTLE,"item/honey_bottle"),
     (tex::TILE_HONEYCOMB_BLOCK,"block/honeycomb_block"),
+    (tex::TILE_PAINTING_ITEM,"item/painting"),
     (tex::TILE_DARK_OAK_LOG_TOP, "block/dark_oak_log_top"),
     (tex::TILE_PUMPKIN_SIDE, "block/pumpkin_side"),
     (tex::TILE_PUMPKIN_TOP, "block/pumpkin_top"),
@@ -1950,6 +1951,7 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
     i!("placa de carvalho","item/oak_sign"),
     i!("favo de mel","item/honeycomb"),
     i!("garrafa de mel","item/honey_bottle"),
+    i!("quadro","item/painting"),
     i!("foguete de papel", "item/firework_rocket"),
     i!("estrela do vazio", "item/nether_star"),
     ItemIconSpec {
@@ -2376,6 +2378,7 @@ pub struct TexturePack {
     compass_hud: Vec<HudSpriteMesh>,
     hud: HudSprites,
     sheets: HashMap<crate::mob_model::EntitySheet, Image>,
+    pub paintings: crate::painting::Catalog,
 }
 
 // Padding transparente de 1 px evita cruzar células no limite
@@ -3112,6 +3115,9 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
             tiles.insert(crate::compass::tile(frame as u8), image.scaled_nearest(tex::TILE_SIZE, tex::TILE_SIZE));
         }
     }
+    let mut paintings=crate::vanilla_data::painting_catalog_from_local(path).unwrap_or_default();
+    for (i,image) in paintings.images.drain(..).enumerate(){tiles.insert(tex::TILE_PAINTING_FIRST+i as u16,image);}
+    if let Some(image)=paintings.back.take(){tiles.insert(tex::TILE_PAINTING_BACK,image);}
     report.tiles_loaded = tiles.len();
 
     let mut item_icons: HashMap<&'static str, Image> = HashMap::new();
@@ -3242,7 +3248,7 @@ pub fn load_from_path(path: &Path) -> Result<TexturePack, String> {
     report.warnings.dedup();
     report.warnings.truncate(8);
 
-    Ok(TexturePack { report, source_path: path.to_path_buf(), tiles, item_icons, drop_icons, inventory_cubes, inventory_models, menu_icon_atlas, compass_hud, hud, sheets })
+    Ok(TexturePack { report, source_path: path.to_path_buf(), tiles, item_icons, drop_icons, inventory_cubes, inventory_models, menu_icon_atlas, compass_hud, hud, sheets, paintings })
 }
 
 static GLOBAL: OnceLock<Option<TexturePack>> = OnceLock::new();

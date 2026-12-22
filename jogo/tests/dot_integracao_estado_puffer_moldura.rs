@@ -188,6 +188,40 @@ fn lulas_moldura_luminosa_e_seis_rodapes_juntos() {
     let mut missing=valid.clone();let at=missing.len()-12;
     missing.drain(at..at+8);missing[4..8].copy_from_slice(&57u32.to_le_bytes());crc_fix(&mut missing);
     assert!(game_from_bytes(&missing).is_err()); // FAR3 cannot hide in v57.
+    // Quadros externos v63 não reserializam os dez rodapés internos.
+    let painting=jogo_voxel::painting::Painting::new(
+        normal_support+IVec3::new(0,0,1),IVec3::new(0,0,1),
+        &jogo_voxel::painting::Variant{id:"test_own".into(),width:1,height:1}).unwrap();
+    assert!(w.place_painting(painting.clone()));
+    let mut combined=None;
+    for _ in 0..2 {
+        let bytes=game_to_bytes(&w,Some(&player),&Default::default());
+        assert_eq!(save_version_of(&bytes),Some(jogo_voxel::save::SAVE_VERSION_PAINTINGS));
+        let tail=bytes.len()-4;
+        assert_eq!(&bytes[tail-4..tail],b"PNF1");
+        assert_eq!(u32::from_le_bytes(bytes[tail-8..tail-4].try_into().unwrap()),58);
+        let start=tail-12-u32::from_le_bytes(bytes[tail-12..tail-8].try_into().unwrap())as usize;
+        let mut unwrapped=bytes[..start].to_vec();
+        unwrapped[4..8].copy_from_slice(&58u32.to_le_bytes());
+        let crc=jogo_voxel::texpack::crc32(&unwrapped).to_le_bytes();unwrapped.extend_from_slice(&crc);
+        assert_eq!(unwrapped,valid);
+        let reopened=game_from_bytes(&bytes).unwrap();
+        assert_eq!(reopened.world.paintings(),&[painting.clone()]);
+        assert_eq!(reopened.world.farm_records(),colored);
+        assert_eq!(reopened.world.bees,colony);
+        assert_eq!(reopened.world.item_frames(),&expected);
+        assert_eq!(reopened.world.squid_records(),&rows);
+        assert_eq!(reopened.world.sign_texts()[&sign_at].sides,[front.clone(),back.clone()]);
+        assert_eq!(reopened.player.unwrap().survival,player.survival);
+        if let Some(ref previous)=combined{assert_eq!(previous,&bytes);}else{combined=Some(bytes);}
+        w=reopened.world;
+    }
+    let mut malformed=combined.unwrap();let n=malformed.len();
+    malformed[n-12..n-8].copy_from_slice(&63u32.to_le_bytes());crc_fix(&mut malformed);
+    assert!(game_from_bytes(&malformed).is_err());
+    assert_eq!(w.remove_painting(&painting),Some(painting));
+    assert_eq!(game_to_bytes(&w,Some(&player),&Default::default()),valid);
+    println!("GENERAL_PAINTING_ELEVEN_FOOTERS_OK painting=63 sheep=58 inner_bytes=1 reopens=2 corrupt=1 removal=1");
     let white=[FarmRecord{wool_color:C::White,..colored[0]},FarmRecord{wool_color:C::White,..colored[1]}];
     w.set_farm_records(&white).unwrap();
     assert_eq!(save_version_of(&game_to_bytes(&w,Some(&player),&Default::default())),Some(57));
@@ -359,5 +393,34 @@ fn lulas_moldura_luminosa_e_seis_rodapes_juntos() {
         assert!(game_from_bytes(&corrupt).is_err());
     }
     println!("GENERAL_TWELVE_FOOTERS_OK restock=62 observer=59 sheep=58 ages=57 bees=56 signs=55 glow=54 squid=53 phase=52 frame=51 absorption=50 food=49 days=2 reopens=2 cap=2 pulse=1 corrupt=2");
+    // Inclui quadro no save com os 12 rodapés, inclusive estoque
+    // diário e relógio pendente do observador. Remove só o quadro
+    // e prova que todos os bytes de baixo continuam iguais.
+    let loaded=game_from_bytes(&mixed).unwrap();
+    let mut world=loaded.world;let villager=loaded.village_mobs[0].clone();
+    let baseline=serialize(&world,villager.clone());assert_eq!(save_version_of(&baseline),Some(62));
+    let painting=jogo_voxel::painting::Painting::new(normal_support+IVec3::new(0,0,1),IVec3::new(0,0,1),
+        &jogo_voxel::painting::Variant{id:"test_own".into(),width:1,height:1}).unwrap();
+    assert!(world.place_painting(painting.clone()));
+    for _ in 0..2{
+        let bytes=serialize(&world,villager.clone());assert_eq!(save_version_of(&bytes),Some(63));
+        let tail=bytes.len()-4;assert_eq!(&bytes[tail-4..tail],b"PNF1");
+        assert_eq!(u32::from_le_bytes(bytes[tail-8..tail-4].try_into().unwrap()),62);
+        let start=tail-12-u32::from_le_bytes(bytes[tail-12..tail-8].try_into().unwrap())as usize;
+        let mut stripped=bytes[..start].to_vec();stripped[4..8].copy_from_slice(&62u32.to_le_bytes());
+        let crc=jogo_voxel::texpack::crc32(&stripped).to_le_bytes();stripped.extend_from_slice(&crc);
+        assert_eq!(stripped,baseline);
+        let reopened=game_from_bytes(&bytes).unwrap();assert_eq!(reopened.versao,63);
+        assert_eq!(reopened.world.paintings(),&[painting.clone()]);
+        assert_eq!(reopened.world.farm_records(),colored);
+        assert_eq!(reopened.world.bees,colony);
+        assert_eq!(reopened.world.get_block(obs),o::block(1,false));
+        assert_eq!(reopened.village_mobs[0].villager.unwrap().daily_restock,Some(DailyRestock{day:8,count:2}));
+        world=reopened.world;
+    }
+    assert_eq!(world.remove_painting(&painting),Some(painting));
+    assert_eq!(serialize(&world,villager),baseline);
+    println!("GENERAL_THIRTEEN_FOOTERS_OK painting=63 restock=62 observer=59 inner_bytes=1 reopens=2 removal=1");
+
     }
 }
