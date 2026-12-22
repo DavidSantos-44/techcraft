@@ -417,6 +417,46 @@ fn utf8_len(first: u8) -> usize {
 // ------------------------------------------------------------------
 
 pub const NAME_MAP: &[(&str, &[&str])] = &[
+    #[cfg(feature="experimental-jukebox")]
+    ("toca-discos",&["block.minecraft.jukebox"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco 13",&["item.minecraft.music_disc_13"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco cat",&["item.minecraft.music_disc_cat"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco blocks",&["item.minecraft.music_disc_blocks"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco chirp",&["item.minecraft.music_disc_chirp"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco far",&["item.minecraft.music_disc_far"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco mall",&["item.minecraft.music_disc_mall"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco mellohi",&["item.minecraft.music_disc_mellohi"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco stal",&["item.minecraft.music_disc_stal"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco strad",&["item.minecraft.music_disc_strad"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco ward",&["item.minecraft.music_disc_ward"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco 11",&["item.minecraft.music_disc_11"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco wait",&["item.minecraft.music_disc_wait"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco pigstep",&["item.minecraft.music_disc_pigstep"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco otherside",&["item.minecraft.music_disc_otherside"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco 5",&["item.minecraft.music_disc_5"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco relic",&["item.minecraft.music_disc_relic"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco creator",&["item.minecraft.music_disc_creator"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco creator music box",&["item.minecraft.music_disc_creator_music_box"]),
+    #[cfg(feature="experimental-jukebox")]
+    ("disco precipice",&["item.minecraft.music_disc_precipice"]),
     ("tijolos de pedra do End", &["block.minecraft.end_stone_bricks"]),
     ("bloco de purpur", &["block.minecraft.purpur_block"]),
     ("pilar de purpur", &["block.minecraft.purpur_pillar"]),

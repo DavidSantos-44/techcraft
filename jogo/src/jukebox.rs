@@ -20,6 +20,12 @@ pub const DISC_NAMES: [&str;19] = [
     "ward","11","wait","pigstep","otherside","5","relic","creator",
     "creator_music_box","precipice",
 ];
+pub const DISC_LABELS:[&str;19]=[
+    "disco 13","disco cat","disco blocks","disco chirp","disco far",
+    "disco mall","disco mellohi","disco stal","disco strad","disco ward",
+    "disco 11","disco wait","disco pigstep","disco otherside","disco 5",
+    "disco relic","disco creator","disco creator music box","disco precipice",
+];
 pub const DISC_FIRST:u16=744;
 pub const DISC_LAST:u16=DISC_FIRST+DISC_NAMES.len() as u16-1;
 pub fn disc_id(name:&str)->Option<ItemId> {
@@ -241,4 +247,25 @@ mod tests {
         assert_eq!((boxes.redstone(a,&absent),boxes.comparator(a,&absent)),(0,0));
         assert!(boxes.eject(a).is_some());
     }
+}
+
+#[cfg(all(test,feature="experimental-jukebox"))]
+#[test]
+fn registro_opt_in_receita_real_e_ids_reservados(){
+    use crate::{block::{BlockId,BlockRegistry,AIR},item::{ItemRegistry,ITEM_PLANKS,ITEM_SPRUCE_PLANKS},
+        crafting::{recipes,find_recipe},vanilla_loot::block_vanilla_id};
+    let items=ItemRegistry::new();let blocks=BlockRegistry::new();
+    assert_eq!(items.get(JUKEBOX_ITEM).unwrap().places,Some(JUKEBOX_BLOCK));
+    assert!(blocks.get(JUKEBOX_BLOCK).solid&&blocks.get(JUKEBOX_BLOCK).opaque);
+    assert_eq!(block_vanilla_id(JUKEBOX_BLOCK),Some("jukebox"));
+    for id in 631..649 {assert_eq!(blocks.get(BlockId(id)),blocks.get(AIR));}
+    for id in 727..743 {assert!(items.get(ItemId(id)).is_none());}
+    for id in DISC_FIRST..=DISC_LAST{
+        let d=items.get(ItemId(id)).unwrap();assert_eq!(d.max_stack,1);assert!(d.places.is_none());
+    }
+    assert!(items.get(ItemId(763)).is_none());
+    let recipes=recipes();let mut grid=[Some(ITEM_PLANKS);9];grid[0]=Some(ITEM_SPRUCE_PLANKS);grid[8]=Some(ITEM_SPRUCE_PLANKS);grid[4]=Some(ITEM_DIAMOND);
+    assert_eq!(find_recipe(&recipes,&grid,3,3).unwrap().output,JUKEBOX_ITEM);
+    grid[8]=None;assert!(find_recipe(&recipes,&grid,3,3).is_none());
+    println!("JUKEBOX_REGISTRY_OK block=649 item=743 discs=19 reserved_blocks=18 reserved_items=16 mixed_planks=1");
 }

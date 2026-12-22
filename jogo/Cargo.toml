@@ -15,6 +15,8 @@ name = "jogo-voxel-david"
 path = "src/main.rs"
 
 [features]
+# Bancada de jukebox. Ativação somente no executável de prova.
+experimental-jukebox = []
 # Ensaio isolado de recorte conservador de entidades fora da vista.
 qa-entity-cull = []
 # Ensaio de malha: o caminho do App exige também TECHCRAFT_MALHA_PARCIAL=1.

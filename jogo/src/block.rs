@@ -2981,6 +2981,17 @@ impl BlockRegistry {
         assert_eq!(r.defs.len(),DANDELION.0 as usize);
         r.defs.push(BlockDef{name:"dente-de-leao",colors:[[0.82,0.74,0.16];3],
             tiles:[tex::TILE_DANDELION;3],drop:Some((crate::dye_palette::DANDELION_ITEM,1,1)),..flower});
+        #[cfg(feature="experimental-jukebox")]
+        {
+            // Ramo isolado antes de reunir os 631–648. A consulta de
+            // IDs não registrados já devolvia o mesmo Def de ar.
+            // Nenhum item, geração ou conteúdo para estes slots.
+            assert!(r.defs.len()<=crate::jukebox::JUKEBOX_BLOCK.0 as usize);
+            let unknown=r.defs[0];r.defs.resize(crate::jukebox::JUKEBOX_BLOCK.0 as usize,unknown);
+            r.defs.push(Def{tiles:[tex::TILE_JUKEBOX_TOP,tex::TILE_JUKEBOX_SIDE,tex::TILE_JUKEBOX_SIDE],
+                ..base("toca-discos",[0.55,0.43,0.33],tex::TILE_JUKEBOX_SIDE)}
+                .hardness(2.).tool(ToolKind::Axe,0).drop(crate::jukebox::JUKEBOX_ITEM,1,1));
+        }
         r
     }
 

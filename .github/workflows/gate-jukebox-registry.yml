@@ -1,0 +1,46 @@
+name: "TechCraft: registro experimental jukebox e arte local"
+on:
+  push:
+    branches: ['dot/jukebox-registry']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  registry:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: IDs reservados, receita real, catálogo e wrapper
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features experimental-jukebox --lib jukebox -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          foreach ($marker in @('JUKEBOX_REGISTRY_OK block=649 item=743 discs=19 reserved_blocks=18 reserved_items=16 mixed_planks=1','JUKEBOX_WRAPPER_OK v=67 legacy_identical=1 empty_content=1 occupied=1 checksum=1 nested_rejected=1')) {
+            if ($status -ne 0 -or $out -cnotcontains $marker) {throw "Faltou $marker"}
+          }
+      - name: 21 camadas local e 19 ícones de disco
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features experimental-jukebox --test pacote_texturas jukebox_local_21_camadas_arte_sintetica_de_prova -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'JUKEBOX_LOCAL_ART_OK block_tiles=2 disc_tiles=19 icons=19 fixture_only=1') {throw 'Arte local incompleta'}
+      - name: Compilação normal sem registro experimental
+        working-directory: jogo
+        run: cargo +stable check --locked --lib
