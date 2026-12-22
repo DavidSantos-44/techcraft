@@ -12963,6 +12963,7 @@ impl ApplicationHandler for App {
                             self.survival.experience.fraction(),
                             self.survival.experience.level,
                             self.start.elapsed().as_secs_f32(),
+                            self.survival.effects.has(EffectKind::Hunger),
                             Some(&mut split_hotbar),
                         );
                         if let Some(stack) = self.survival.offhand() {

@@ -55,10 +55,12 @@ pub enum EffectKind {
     /// Resistência do farol: corta dano recebido.
     Resistance,
     Levitation,
+    /// Efeito de comida contaminada: exaustão por tick.
+    Hunger,
 }
 
 impl EffectKind {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::Healing,
         Self::Harming,
         Self::Regeneration,
@@ -76,6 +78,7 @@ impl EffectKind {
         Self::Haste,
         Self::Resistance,
         Self::Levitation,
+        Self::Hunger,
     ];
 
     pub fn id(self) -> u8 {
@@ -104,6 +107,7 @@ impl EffectKind {
             Self::Haste => "pressa",
             Self::Resistance => "resistencia",
             Self::Levitation => "levitação",
+            Self::Hunger => "fome",
         }
     }
 
@@ -126,6 +130,7 @@ impl EffectKind {
             Self::Haste => [0.98, 0.82, 0.30],
             Self::Resistance => [0.62, 0.70, 0.78],
             Self::Levitation => [0.72, 0.90, 0.82],
+            Self::Hunger => [0.35, 0.46, 0.17],
         }
     }
 
@@ -134,7 +139,7 @@ impl EffectKind {
     }
 
     pub fn is_harmful(self) -> bool {
-        matches!(self, Self::Harming | Self::Weakness | Self::Poison | Self::Slowness | Self::Wither | Self::Levitation)
+        matches!(self, Self::Harming | Self::Weakness | Self::Poison | Self::Slowness | Self::Wither | Self::Levitation | Self::Hunger)
     }
 }
 
@@ -246,6 +251,24 @@ impl EffectSet {
         }
         for slot in self.slots.iter_mut() {
             let Some(effect) = slot else { continue };
+            if effect.kind == EffectKind::Hunger {
+                // Fome tem pulso a cada tick (independente do nível).
+                // Guarda duração em ticks inteiros e fração sub-tick,
+                // sem os erros cumulativos da subtração de segundos.
+                let remaining_ticks = (f64::from(effect.remaining) * 20.0 - 1e-4)
+                    .ceil().max(1.0) as u32;
+                let total = (f64::from(effect.tick_accum) + f64::from(dt)).max(0.0);
+                let ticks = ((total * 20.0 + 1e-7).floor() as u32).min(remaining_ticks);
+                if ticks != 0 { pulses.push((effect.kind, ticks)); }
+                let left = remaining_ticks - ticks;
+                if left == 0 {
+                    *slot = None;
+                } else {
+                    effect.remaining = left as f32 / 20.0;
+                    effect.tick_accum = (total - f64::from(ticks) * 0.05).max(0.0) as f32;
+                }
+                continue;
+            }
             // A parte do quadro depois da expiração não pode causar
             // cura ou dano. Mantém o pulso que cai no fim exato do efeito.
             let active = dt.min(effect.remaining);
@@ -409,6 +432,7 @@ impl PotionSpec {
     pub fn is_valid(self) -> bool {
         match self.kind {
             PotionKind::Water | PotionKind::Awkward => self.variant == PotionVariant::Base,
+            PotionKind::Effect(EffectKind::Hunger) => false,
             PotionKind::Effect(EffectKind::Healing | EffectKind::Harming) => {
                 self.variant != PotionVariant::Extended
             }
@@ -495,6 +519,7 @@ impl PotionSpec {
             // o braço só existe para o match fechar.
             (EffectKind::Wither | EffectKind::Haste | EffectKind::Resistance, _) => (0, 30.0),
             (EffectKind::Levitation, _) => (0, 10.0), // não é produzido na bancada
+            (EffectKind::Hunger, _) => return None,
         };
         Some((kind, amplifier, duration * splash_factor))
     }

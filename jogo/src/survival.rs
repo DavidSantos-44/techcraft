@@ -79,8 +79,8 @@ pub struct SurvivalState {
     pub fire_timer: f32,
     /// Segundos de ar. Negativo: sem bolhas, contando para o próximo dano.
     pub air_timer: f32,
-    /// Contador de usos de ferramenta/armadura: alimenta o sorteio
-    /// determinístico do Inquebrável sem RNG global.
+    /// Contador persistente de usos: alimenta os sorteios
+    /// determinísticos de Inquebrável e comida de risco, sem RNG global.
     pub use_counter: u64,
     /// Efeitos de poção ativos (persistem no save v14 com o tempo restante).
     pub effects: EffectSet,
@@ -197,6 +197,7 @@ impl SurvivalState {
         // Efeitos de poção: temporizador corre também no criativo,
         // mas pulso de regeneração/veneno só age no survival. Veneno
         // não derruba abaixo de 1 de vida (clássico).
+        let hunger_level = self.effects.amplifier(EffectKind::Hunger);
         for (kind, pulses) in self.effects.tick(dt) {
             if self.mode.is_creative() {
                 continue;
@@ -208,6 +209,11 @@ impl SurvivalState {
                 EffectKind::Poison => {
                     if self.health > 1.0 {
                         self.health = (self.health - pulses as f32).max(1.0);
+                    }
+                }
+                EffectKind::Hunger => {
+                    if let Some(level) = hunger_level {
+                        self.add_exhaustion(0.005 * (f32::from(level) + 1.0) * pulses as f32);
                     }
                 }
                 EffectKind::Wither => {
@@ -513,6 +519,27 @@ impl SurvivalState {
             let poison = EffectKind::Poison;
             if self.effects.get(poison).is_none_or(|e| e.amplifier == 0 && e.remaining < 5.0) {
                 self.effects.restore(poison, 0, 5.0, 1.2);
+            }
+        }
+        // Java 1.21.1: frango cru 30%, carne podre 80%, ambos
+        // com Fome I por 600 ticks. Só sortear após consumo confirmado.
+        let hunger_chance = match stack.item {
+            crate::item::ITEM_RAW_CHICKEN => 30,
+            crate::item::ITEM_ROTTEN_FLESH => 80,
+            _ => 0,
+        };
+        if hunger_chance != 0 {
+            // Aleatoriedade determinística por uso, com sal separado
+            // de ferramentas/armaduras; o contador já é salvo.
+            let mut bits = self.enchant_seed
+                ^ self.use_counter.wrapping_add(0x46A8_315D_A1D3_8AE7)
+                ^ u64::from(stack.item.0).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            self.use_counter = self.use_counter.wrapping_add(1);
+            bits = (bits ^ (bits >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            bits = (bits ^ (bits >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            bits ^= bits >> 31;
+            if (bits % 100) < hunger_chance {
+                self.effects.apply(EffectKind::Hunger, 0, 30.0);
             }
         }
         true

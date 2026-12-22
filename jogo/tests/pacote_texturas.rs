@@ -2136,3 +2136,23 @@ fn cranio_no_inventario_renderiza_topo_e_faces_da_folha_local() {
     assert_eq!(skull.width,32);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn fome_hud_le_tres_sprites_do_jar_local() {
+    let dir=temp_dir("hud-fome-local");
+    let jar=dir.join("fome.jar");
+    std::fs::write(&jar,encode_zip(&[
+        ("assets/minecraft/textures/gui/sprites/hud/food_empty_hunger.png",0,solid_png(9,9,[22,40,11,255])),
+        ("assets/minecraft/textures/gui/sprites/hud/food_full_hunger.png",0,solid_png(9,9,[33,200,44,255])),
+        ("assets/minecraft/textures/gui/sprites/hud/food_half_hunger.png",0,solid_png(9,9,[55,150,66,255])),
+        ("assets/minecraft/textures/gui/sprites/hud/food_full.png",0,solid_png(9,9,[210,140,70,255])),
+    ])).unwrap();
+    let pack=load_from_path(&jar).unwrap();
+    let hud=pack.hud();
+    assert_eq!(hud.food_hunger_container.as_ref().unwrap().pixel(0,0),[22,40,11,255]);
+    assert_eq!(hud.food_hunger_full.as_ref().unwrap().pixel(0,0),[33,200,44,255]);
+    assert_eq!(hud.food_hunger_half.as_ref().unwrap().pixel(0,0),[55,150,66,255]);
+    assert_eq!(hud.food_full.as_ref().unwrap().pixel(0,0),[210,140,70,255]);
+    std::fs::remove_dir_all(dir).unwrap();
+    println!("HUNGER_HUD_LOCAL_OK sprites=3 healthy_preserved=1");
+}

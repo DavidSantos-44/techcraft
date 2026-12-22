@@ -2199,6 +2199,9 @@ pub struct HudSprites {
     pub food_container: Option<Image>,
     pub food_full: Option<Image>,
     pub food_half: Option<Image>,
+    pub food_hunger_container: Option<Image>,
+    pub food_hunger_full: Option<Image>,
+    pub food_hunger_half: Option<Image>,
     pub air: Option<Image>,
     pub air_bursting: Option<Image>,
     pub xp_background: Option<Image>,
@@ -2207,13 +2210,16 @@ pub struct HudSprites {
 
 impl HudSprites {
     fn loaded_names(&self) -> Vec<&'static str> {
-        let all: [(&str, &Option<Image>); 10] = [
+        let all: [(&str, &Option<Image>); 13] = [
             ("coracao-fundo", &self.heart_container),
             ("coracao-cheio", &self.heart_full),
             ("coracao-metade", &self.heart_half),
             ("fome-fundo", &self.food_container),
             ("fome-cheia", &self.food_full),
             ("fome-metade", &self.food_half),
+            ("fome-efeito-fundo", &self.food_hunger_container),
+            ("fome-efeito-cheia", &self.food_hunger_full),
+            ("fome-efeito-metade", &self.food_hunger_half),
             ("ar", &self.air),
             ("ar-estourando", &self.air_bursting),
             ("xp-fundo", &self.xp_background),
@@ -2588,6 +2594,9 @@ fn load_hud_sprites(source: &Source, warnings: &mut Vec<String>) -> HudSprites {
         food_container: sprite("gui/sprites/hud/food_empty", warnings),
         food_full: sprite("gui/sprites/hud/food_full", warnings),
         food_half: sprite("gui/sprites/hud/food_half", warnings),
+        food_hunger_container: sprite("gui/sprites/hud/food_empty_hunger", warnings),
+        food_hunger_full: sprite("gui/sprites/hud/food_full_hunger", warnings),
+        food_hunger_half: sprite("gui/sprites/hud/food_half_hunger", warnings),
         air: sprite("gui/sprites/hud/air", warnings),
         air_bursting: sprite("gui/sprites/hud/air_bursting", warnings),
         xp_background: sprite("gui/sprites/hud/experience_bar_background", warnings),

@@ -2480,6 +2480,57 @@ fn push_pack_status_icon(
     true
 }
 
+fn push_food_status_icon(
+    v: &mut Vec<HudVertex>, rect: Rect, fill: f32, hunger_effect: bool,
+    sprites: Option<&crate::texpack::HudSprites>,
+) {
+    let drawn = sprites.is_some_and(|s| {
+        if hunger_effect {
+            let (Some(empty), Some(full), Some(half)) = (&s.food_hunger_container, &s.food_hunger_full, &s.food_hunger_half) else {
+                return false;
+            };
+            push_pack_status_icon(v, rect, Some(empty), Some(full), Some(half), fill)
+        } else {
+            push_pack_status_icon(v, rect, s.food_container.as_ref(), s.food_full.as_ref(), s.food_half.as_ref(), fill)
+        }
+    });
+    if !drawn {
+        let color = if hunger_effect { [0.43, 0.54, 0.26, 1.0] } else { [0.85, 0.52, 0.22, 1.0] };
+        push_status_icon(v, &DRUMSTICK, rect, fill, color);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn fome_hud_seleciona_sprites_locais_sem_trocar_hud_saudavel() {
+    use crate::texpack::{HudSprites,Image};
+    let pixel = |r,g,b| Some(Image {width:1,height:1,rgba:vec![r,g,b,255]});
+    let mut sprites = HudSprites { food_container: pixel(30,20,10), food_full: pixel(200,100,50),
+        food_half: pixel(180,90,40), food_hunger_container: pixel(20,30,10),
+        food_hunger_full: pixel(50,200,100), food_hunger_half: pixel(40,180,90),
+        ..Default::default() };
+    let rect = (0.,0.,1.,1.);
+    for (fill, healthy, sick) in [(0.,[30,20,10],[20,30,10]), (0.5,[180,90,40],[40,180,90]), (1.,[200,100,50],[50,200,100])] {
+        let mut normal=Vec::new();
+        let mut hungry=Vec::new();
+        push_food_status_icon(&mut normal,rect,fill,false,Some(&sprites));
+        push_food_status_icon(&mut hungry,rect,fill,true,Some(&sprites));
+        assert_eq!(normal.len(),hungry.len());
+        for (a,b) in normal.iter().zip(&hungry) { assert_eq!(a.position,b.position); }
+        let rgb = |v:&[HudVertex]| v.last().unwrap().color[..3].iter().map(|c|(c*255.).round() as u8).collect::<Vec<_>>();
+        assert_eq!(rgb(&normal),healthy);
+        assert_eq!(rgb(&hungry),sick);
+    }
+    // Uma textura ausente não deixa meia barra invisível.
+    sprites.food_hunger_half=None;
+    let mut fallback=Vec::new();
+    let mut expected=Vec::new();
+    push_food_status_icon(&mut fallback,rect,0.5,true,Some(&sprites));
+    push_food_status_icon(&mut expected,rect,0.5,true,None);
+    assert_eq!(fallback,expected);
+    println!("HUNGER_HUD_DRAW_OK states=3 fallback=1");
+}
+
 /// Bolhas de ar (submerso): 10 bolhas acima da fileira da fome,
 /// alinhadas à direita como ela. `air_points` 0..20 (como vida/fome;
 /// ímpar = meia bolha apagada à direita). Quem chama só inclui
@@ -2544,7 +2595,7 @@ pub fn build_survival_hud_timed(
     time_secs: f32,
 ) -> Vec<HudVertex> {
     build_survival_hud_layered(aspect, selected, hotbar, health, hunger, break_progress,
-        creative, xp_fraction, xp_level, time_secs, None)
+        creative, xp_fraction, xp_level, time_secs, false, None)
 }
 
 /// Com `split_backdrop`, só a barra estática vai para o buffer reaproveitado
@@ -2560,6 +2611,7 @@ pub(crate) fn build_survival_hud_layered(
     xp_fraction: f32,
     xp_level: u32,
     time_secs: f32,
+    hunger_effect: bool,
     split_backdrop: Option<&mut bool>,
 ) -> Vec<HudVertex> {
     let aspect = aspect.max(0.1);
@@ -2624,19 +2676,7 @@ pub(crate) fn build_survival_hud_layered(
             let hunger_fill = ((hunger - i as f32 * 2.0) / 2.0).clamp(0.0, 1.0);
             let fx = x_start + total_w - icon_w - i as f32 * step;
             let food_rect = (fx, y, fx + icon_w, y + icon_h);
-            let drew_food = sprites.is_some_and(|s| {
-                push_pack_status_icon(
-                    &mut v,
-                    food_rect,
-                    s.food_container.as_ref(),
-                    s.food_full.as_ref(),
-                    s.food_half.as_ref(),
-                    hunger_fill,
-                )
-            });
-            if !drew_food {
-                push_status_icon(&mut v, &DRUMSTICK, food_rect, hunger_fill, [0.85, 0.52, 0.22, 1.0]);
-            }
+            push_food_status_icon(&mut v, food_rect, hunger_fill, hunger_effect, sprites);
         }
 
         // Barra de XP logo acima da hotbar, com o nível no centro.
