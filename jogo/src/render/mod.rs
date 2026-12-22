@@ -3963,13 +3963,17 @@ impl App {
     }
 
     fn drop_frame_stack(&mut self,f:crate::item_frame::ItemFrame,stack:ItemStack){
-        if self.survival.mode!=GameMode::Survival&&stack.hive_payload.is_none(){return;}
         self.drops.push(DroppedItem::new(stack,f.center()+f.normal()*0.20,
             f.normal()*0.7+Vec3::new(0.,0.4,0.)));
     }
     fn frame_break_drops(&mut self,f:crate::item_frame::ItemFrame,creative_attacker:bool){
+        // A causa do dano, não o modo atual do jogador, decide o drop.
+        // Portador de colônia única deve sobreviver mesmo ao atacante
+        // criativo: não criar cópia nem descartar a identidade.
+        if let Some(content)=f.stack(&self.items){
+            if !creative_attacker||content.hive_payload.is_some(){self.drop_frame_stack(f,content);}
+        }
         if !creative_attacker {
-            if let Some(content)=f.stack(&self.items){self.drop_frame_stack(f,content);}
             let frame=ItemStack::new(&self.items,f.item_id(),1);
             self.drop_frame_stack(f,frame);
         }
@@ -3978,7 +3982,7 @@ impl App {
     fn strike_item_frame(&mut self,f:crate::item_frame::ItemFrame,creative_attacker:bool)->bool{
         let Some(previous)=self.world.attack_item_frame(f)else{return false;};
         if let Some(content)=previous.stack(&self.items){
-            if !creative_attacker{self.drop_frame_stack(previous,content);}
+            if !creative_attacker||content.hive_payload.is_some(){self.drop_frame_stack(previous,content);}
             self.notify_frame(previous);
         }else{self.frame_break_drops(previous,creative_attacker);}
         true
