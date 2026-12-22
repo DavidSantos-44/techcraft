@@ -1,0 +1,37 @@
+name: "TechCraft: dano em molduras, projéteis e explosão"
+on:
+  push:
+    branches: ['dot/moldura-dano-vanilla']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  frame:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Provar estados, App, persistência, receita, redstone e arte local
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --lib --test pacote_texturas --test final --test survival --test dot_arco --test dot_escudo -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          foreach($marker in @('GENERAL_FRAME_STATE_OK faces=6 rotations=48 reopens=1 lost=6 duplicate=0','GENERAL_FRAME_TOMBSTONE_OK reopens=1 ship_claim=1 new_frame=1 elytra_duplicate=0','GENERAL_FRAME_APP_OK placed=1 inserted=1 rotations=8 held_attack_no_repeat=1 reopens=1 recovered=2','GENERAL_FRAME_COMPARATOR_OK empty=0 levels=8 removed=0','GENERAL_FRAME_RECIPE_SAVE_OK sticks=8 leather=1 corruption_cases=3 nested_exhaustion=1','GENERAL_FRAME_LOCAL_ART_OK item=1 back=1 wood=1','GENERAL_FRAME_CREATIVE_OK consumed=0 dropped=0 removed=1','GENERAL_FRAME_LOCAL_MODEL_OK quads=2 parent=1 uv=1 missing_fallback=1','GENERAL_FRAME_SEAM_OK dimensions=2 cold_survives=1 loss_after_reload=1 duplicate=0','GENERAL_FRAME_APP_GEOM_OK content=1 rotation=1 cycle=1','FRAME_PROJECTILE_SWEEP_OK first_frame=1 wall=1 mob=1 side=1 egg=1','FRAME_ARROW_APP_OK fired=2 content=1 frame=1 support=1 reopened=1 duplication=0','FRAME_BLAST_APP_OK protected_support=2 survival_drops=2 creative_drops=0 creative_arrows=2 repeat=0','FRAME_HOSTILE_APP_OK skeleton=1 creeper=1 support=1 tombstone=1 replace=1 elytra_duplicate=0')){
+            if ($status -ne 0 -or $out -cnotcontains $marker){throw "Faltou $marker"}
+          }
+      - name: Manter compilação do jogo e preparadores 
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --all-targets

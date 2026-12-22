@@ -832,6 +832,9 @@ pub struct Projectile {
     pub item: Option<crate::item::ItemId>,
     pub egg_roll: u64,
     pub recoverable: bool,
+    /// A autoria criativa fica no disparo: alterar modo enquanto a
+    /// flecha voa não converte munição nem recompensa.
+    pub creative_owner: bool,
 }
 
 impl Projectile {
@@ -841,7 +844,7 @@ impl Projectile {
             ProjectileKind::Pearl | ProjectileKind::SplashPotion | ProjectileKind::Egg => 5.0,
             _ => 6.0,
         };
-        Self { kind, pos, vel, damage, age: 0.0, lifetime, item: None, egg_roll: 0, recoverable: false }
+        Self { kind, pos, vel, damage, age: 0.0, lifetime, item: None, egg_roll: 0, recoverable: false, creative_owner:false }
     }
 
     /// Poção arremessável com o item que define o efeito.
@@ -892,6 +895,7 @@ pub enum ProjectileEvent {
     HitBlock,
     HitPlayer,
     HitGateway(IVec3),
+    HitItemFrame(crate::item_frame::ItemFrame),
     Expired,
 }
 
@@ -907,6 +911,7 @@ pub fn step_projectile(
     if projectile.kind == ProjectileKind::PlayerArrow {
         return match crate::bow::step_player_arrow(projectile, world, &[], dt) {
             crate::bow::ArrowEvent::Flying => ProjectileEvent::Flying,
+            crate::bow::ArrowEvent::HitItemFrame{frame} => ProjectileEvent::HitItemFrame(frame),
             crate::bow::ArrowEvent::HitBlock { .. } | crate::bow::ArrowEvent::HitCrystal { .. } => ProjectileEvent::HitBlock,
             _ => ProjectileEvent::Expired,
         };
@@ -924,6 +929,11 @@ pub fn step_projectile(
             let dir = delta * (1.0 / dist);
             if let Some(hit) = crate::raycast::raycast_pearl(world, projectile.pos, dir, dist) {
                 if hit.id == crate::block::END_GATEWAY {
+                    if let Some((frame,distance))=world.projectile_frame_hit(projectile.pos,dir,hit.distance)
+                        .filter(|(_,d)|*d<hit.distance){
+                        projectile.pos=projectile.pos+dir*distance;
+                        return ProjectileEvent::HitItemFrame(frame);
+                    }
                     projectile.pos = projectile.pos + dir * hit.distance;
                     return ProjectileEvent::HitGateway(hit.block);
                 }
@@ -938,17 +948,25 @@ pub fn step_projectile(
         }
         let dir = delta * (1.0 / dist);
         let block = crate::raycast::raycast_solid(world, projectile.pos, dir, dist);
+        let block_limit=block.map_or(dist,|b|b.distance);
+        let frame=world.projectile_frame_hit(projectile.pos,dir,block_limit)
+            .filter(|(_,d)|block.is_none()||*d<block_limit);
+        let limit=frame.map_or(block_limit,|(_,d)|d);
         if player_targetable {
             let target = Aabb {
                 min: player_pos + Vec3::new(-0.30, 0.0, -0.30),
                 max: player_pos + Vec3::new(0.30, 1.8, 0.30),
             };
             if let Some(hit) = ray_hit_aabb(target, projectile.pos, dir, dist) {
-                if block.is_none_or(|b| hit < b.distance) {
+                if block.is_none() && frame.is_none() || hit<limit {
                     projectile.pos = projectile.pos + dir * hit;
                     return ProjectileEvent::HitPlayer;
                 }
             }
+        }
+        if let Some((frame,hit))=frame{
+            projectile.pos=projectile.pos+dir*hit;
+            return ProjectileEvent::HitItemFrame(frame);
         }
         if let Some(block) = block {
             projectile.pos = projectile.pos + dir * block.distance;
@@ -960,7 +978,27 @@ pub fn step_projectile(
     // Subpassos para projétil rápido não atravessar parede fina.
     let steps = 4;
     for _ in 0..steps {
-        projectile.pos = projectile.pos + projectile.vel * (dt / steps as f32);
+        let delta=projectile.vel*(dt/steps as f32);
+        if !world.item_frames().is_empty() && projectile.kind!=ProjectileKind::Eye{
+            let len=delta.length();
+            if len.is_finite()&&len>1e-6{
+                let dir=delta*(1./len);
+                // Só consulta DDA se este segmento cruza moldura.
+                // O resto da física dos projéteis não muda.
+                if let Some((frame,hit))=world.projectile_frame_hit(projectile.pos,dir,len){
+                    let blocked=crate::raycast::raycast_collision(world,projectile.pos,dir,hit).is_some_and(|h|h.distance<=hit);
+                    let player_first=player_targetable&&matches!(projectile.kind,
+                        ProjectileKind::BlazeFireball|ProjectileKind::DragonFireball|ProjectileKind::GhastFireball|ProjectileKind::WitherSkull)
+                        &&ray_hit_aabb(Aabb{min:player_pos+Vec3::new(-0.3,0.,-0.3),max:player_pos+Vec3::new(0.3,1.8,0.3)},
+                            projectile.pos,dir,hit).is_some_and(|d|d<hit);
+                    if !blocked && !player_first{
+                        projectile.pos=projectile.pos+dir*hit;
+                        return ProjectileEvent::HitItemFrame(frame);
+                    }
+                }
+            }
+        }
+        projectile.pos = projectile.pos + delta;
         if player_targetable
             && matches!(projectile.kind, ProjectileKind::BlazeFireball | ProjectileKind::DragonFireball | ProjectileKind::GhastFireball | ProjectileKind::WitherSkull)
         {
