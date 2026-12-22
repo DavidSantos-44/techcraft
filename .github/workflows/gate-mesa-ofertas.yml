@@ -31,4 +31,13 @@ jobs:
           if ($status -ne 0 -or -not ($out -cmatch '^ENCHANT_LEVEL_ROWS_OK jdk_cases=14 sparse_rows=1 stable_tables=1 survival_cost=3$')) {
             throw 'Falha na correspondência das linhas da mesa.'
           }
+      - name: Testar cliques da mesa e reabrir o save na mesma App
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --manifest-path jogo/Cargo.toml --features render --lib mesa_linha_vazia_app_mexeu_so_na_terceira_e_reabriu -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^ENCHANT_ROWS_APP_OK layouts=2 empty_row=1 xp=3 lapis=1 reopened=2$')) {
+            throw 'A App não preservou as linhas ou o resultado no save.'
+          }
       - run: cargo +stable test --locked --manifest-path jogo/Cargo.toml --features render --no-fail-fast

@@ -6875,6 +6875,27 @@ impl App {
         (layout,pack)
     }
 
+
+    fn enchant_option_views(
+        &self, pos: IVec3, state: EnchantingState,
+    ) -> [Option<EnchantOptionView>; 3] {
+        let mut views = [None, None, None];
+        let Some(item) = state.item else { return views };
+        let lapis_have = state.lapis.filter(|s| s.item == ITEM_LAPIS).map_or(0, |s| s.count);
+        let power = bookshelf_power(&self.world, pos);
+        for option in enchant_options(self.survival.enchant_seed, pos, item, power, &self.items) {
+            views[option.slot] = Some(EnchantOptionView {
+                label: format!("{} {}", option.primary.def().short, option.primary_level),
+                requirement: option.requirement,
+                cost: option.level_cost,
+                affordable: self.survival.mode.is_creative()
+                    || (self.survival.experience.level >= option.requirement
+                        && lapis_have as u32 >= option.lapis_cost),
+            });
+        }
+        views
+    }
+
     fn enchant_click(&mut self, pos: IVec3, right_button: bool) {
         let (layout,_) = self.enchant_layout_for();
         self.enchant_click_at(pos,&layout,right_button);
@@ -12354,35 +12375,7 @@ impl ApplicationHandler for App {
                         let inventory_views: [SlotView; 36] =
                             self.survival.inventory.slots.map(|s| self.slot_view(s));
                         let state = self.enchanting.get(&pos).copied().unwrap_or_default();
-                        let power = bookshelf_power(&self.world, pos);
-                        let mut option_views: [Option<EnchantOptionView>; 3] =
-                            [None, None, None];
-                        if let Some(item) = state.item {
-                            let options = enchant_options(
-                                self.survival.enchant_seed,
-                                pos,
-                                item,
-                                power,
-                                &self.items,
-                            );
-                            for option in &options {
-                                let lapis_have =
-                                    state.lapis.map(|l| l.count).unwrap_or(0);
-                                option_views[option.slot] = Some(EnchantOptionView {
-                                    label: format!(
-                                        "{} {}",
-                                        option.primary.def().short,
-                                        option.primary_level
-                                    ),
-                                    requirement: option.requirement,
-                                    cost: option.level_cost,
-                                    affordable: self.survival.mode.is_creative()
-                                        || (self.survival.experience.level
-                                            >= option.requirement
-                                            && lapis_have as u32 >= option.lapis_cost),
-                                });
-                            }
-                        }
+                        let option_views = self.enchant_option_views(pos, state);
                         let item=self.slot_view(state.item);
                         let lapis=self.slot_view(state.lapis);
                         let cursor=self.cursor_stack.map(|s| self.slot_view(Some(s)));
@@ -14312,6 +14305,92 @@ mod tests_mesa_encanto {
         click(app,layout.inventory[1]);
         click(app,layout.lapis);
         assert!(app.cursor_stack.is_none());
+    }
+
+
+    #[test]
+    fn mesa_linha_vazia_app_mexeu_so_na_terceira_e_reabriu() {
+        use std::{fs, time::{SystemTime, UNIX_EPOCH}};
+        struct Scratch(std::path::PathBuf);
+        impl Drop for Scratch {
+            fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+        }
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let temp = Scratch(std::env::temp_dir().join(format!("tc-mesa-linhas-{}-{nonce}", std::process::id())));
+        fs::create_dir(&temp.0).unwrap();
+
+        for java_layout in [false, true] {
+            let mut app = new_app();
+            let dir = temp.0.join(if java_layout { "java" } else { "base" });
+            fs::create_dir(&dir).unwrap();
+            let path = dir.join(crate::shell::WORLD_SAVE_FILE);
+            app.current_world = Some(WorldEntry {
+                name: "QA Linhas da mesa".into(), slug: "qa-mesa-linhas".into(),
+                dir, save_path: path.clone(), seed: Some(42), mode: None,
+                size_bytes: 0, modified_unix: None,
+            });
+            app.screen = ShellScreen::Playing;
+            app.world.set_block_quiet(TABLE, ENCHANTING_TABLE);
+            let pick = stack(&app, ITEM_IRON_PICKAXE, 1);
+            let lapis = stack(&app, ITEM_LAPIS, 4);
+            app.survival.inventory.slots[0] = Some(pick);
+            app.survival.inventory.slots[1] = Some(lapis);
+            app.survival.enchant_seed = u32::MAX as u64;
+            app.survival.experience.add(55); // nível 5, requisito da terceira é 6.
+            assert_eq!(app.survival.experience.level, 5);
+            face_station(&mut app);
+            let layout = if java_layout { crate::hud::java_enchant_layout(1280,720) }
+                else { app.enchant_layout_for().0 };
+            let press = |app: &mut App, rect| {
+                if java_layout {
+                    let (l,b,r,t): (f32,f32,f32,f32) = rect;
+                    app.mouse_ndc = ((l+r)*0.5,(b+t)*0.5);
+                    app.enchant_click_at(TABLE,&layout,false);
+                } else {
+                    click(app,rect);
+                }
+            };
+            press(&mut app,layout.inventory[0]);
+            press(&mut app,layout.item);
+            press(&mut app,layout.inventory[1]);
+            press(&mut app,layout.lapis);
+            assert!(app.cursor_stack.is_none());
+            let views = app.enchant_option_views(TABLE, app.enchanting[&TABLE]);
+            assert_eq!(views[0].as_ref().unwrap().requirement, 1);
+            assert!(views[1].is_none(), "a linha intermediária fica vazia");
+            let last = views[2].as_ref().unwrap();
+            assert_eq!((last.requirement, last.cost, last.affordable), (6,3,false));
+
+            press(&mut app,layout.options[1]);
+            press(&mut app,layout.options[2]);
+            assert_eq!(app.enchanting[&TABLE].item, Some(pick));
+            assert_eq!(app.enchanting[&TABLE].lapis, Some(lapis));
+            assert_eq!(app.survival.experience.level, 5);
+            assert_eq!(app.survival.enchant_seed, u32::MAX as u64);
+
+            app.survival.experience.add(17); // nível 6
+            assert_eq!(app.survival.experience.level, 6);
+            press(&mut app,layout.options[1]);
+            assert_eq!(app.enchanting[&TABLE].item, Some(pick));
+            assert!(app.enchant_option_views(TABLE, app.enchanting[&TABLE])[2].as_ref().unwrap().affordable);
+            press(&mut app,layout.options[2]);
+            let result = app.enchanting[&TABLE].item.unwrap();
+            assert!(!result.enchants.is_empty());
+            assert_eq!(app.enchanting[&TABLE].lapis.unwrap().count, 1);
+            assert_eq!(app.survival.experience.level, 3);
+            let new_seed = app.survival.enchant_seed;
+            assert_ne!(new_seed, u32::MAX as u64);
+            assert!(app.close_ui_key(KeyCode::Escape));
+            assert!(app.save_game());
+            app.load_save_from(&path).unwrap();
+            assert_eq!(app.survival.experience.level,3);
+            assert_eq!(app.survival.enchant_seed,new_seed);
+            assert_eq!(app.survival.inventory.count_item(ITEM_LAPIS),1);
+            assert_eq!(app.survival.inventory.count_item(ITEM_IRON_PICKAXE),1);
+            assert!(app.survival.inventory.slots.contains(&Some(result)));
+            assert!(app.drops.is_empty());
+        }
+        println!("ENCHANT_ROWS_APP_OK layouts=2 empty_row=1 xp=3 lapis=1 reopened=2");
     }
 
     #[test]
