@@ -395,7 +395,7 @@ fn fallback_inteiro_sem_equivalente() {
     // Baú/cama estão no fallback conhecido (entidade no vanilla).
     assert!(known_fallbacks().iter().any(|(id, _)| *id == CHEST));
     // Mapa tem cobertura ampla e determinística.
-    assert_eq!(block_mappings().len(), 169+16+1); // Inclui 16 lãs e dente-de-leão.
+    assert_eq!(block_mappings().len(), 161+16+1+1+3+5); // 16 lãs, dente-de-leão, mel, correntes e cinco carvalhos.
     for color in jogo_voxel::dye_palette::DyeColor::ALL {
         assert!(block_mappings().iter().any(|m|m.block==color.block()&&m.blockstate==color.art().block_id));
     }
