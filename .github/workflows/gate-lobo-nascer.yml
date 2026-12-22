@@ -1,0 +1,37 @@
+name: "TechCraft: tabela spawn de lobo QA"
+on:
+  push:
+    branches: ['dot/lobo-spawn-natural-qa']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Distribuição exata, grupos QA e persistência
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena --lib --test dot_lobo_spawn --test dot_lobo_variantes --test dot_lobo -- --nocapture)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          foreach($marker in @('WOLF_SPAWN_TABLE_OK forest=5/45 snowy=8/60 groups=4 unsupported=11 surfaces=3','WOLF_SPAWN_PACK_QA_OK biomes=2 groups=2 wolves=8 rejected_each=7 reopened=2 duplicates=0 scheduler=off')){
+            if($status -ne 0 -or -not (($out -join "`n").Contains($marker))){throw "spawn QA $marker"}
+          }
+      - name: Todos os alvos
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena --all-targets
