@@ -2191,3 +2191,27 @@ fn moldura_usa_sprite_fundo_e_betula_locais(){
     std::fs::remove_dir_all(dir).unwrap();
     println!("GENERAL_FRAME_LOCAL_ART_OK item=1 back=1 wood=1");
 }
+
+#[test]
+fn las_corantes_e_flor_amarela_tem_arte_local_distinta() {
+    use jogo_voxel::dye_palette::DyeColor;
+    let dir=temp_dir("paleta-local");
+    let jar=dir.join("paleta.jar");
+    let mut entries=Vec::new();
+    for (i,c) in DyeColor::ALL.into_iter().enumerate(){
+        let a=c.art();
+        entries.push((format!("assets/minecraft/textures/block/{}.png",a.block_id),0u16,solid_png(16,16,[i as u8+1,44,55,255])));
+        entries.push((format!("assets/minecraft/textures/item/{}.png",a.dye_id),0u16,solid_png(16,16,[i as u8+1,88,99,255])));
+    }
+    entries.push(("assets/minecraft/textures/block/dandelion.png".into(),0,solid_png(16,16,[255,200,0,255])));
+    let packed:Vec<_>=entries.iter().map(|(p,m,b)|(p.as_str(),*m,b.clone())).collect();
+    std::fs::write(&jar,encode_zip(&packed)).unwrap();
+    let pack=load_from_path(&jar).unwrap();
+    for (i,c) in DyeColor::ALL.into_iter().enumerate(){
+        assert_eq!(pack.tile(c.tile()).unwrap().pixel(0,0),[i as u8+1,44,55,255]);
+        assert_eq!(pack.item_icon(c.art().dye_name).unwrap().pixel(0,0),[i as u8+1,88,99,255]);
+    }
+    assert_eq!(pack.tile(tex::TILE_DANDELION).unwrap().pixel(0,0),[255,200,0,255]);
+    std::fs::remove_dir_all(dir).unwrap();
+    println!("DYE_LOCAL_ART_OK wool=16 dye=16 flower=1");
+}

@@ -443,6 +443,7 @@ pub const ENDER_CHEST: BlockId = BlockId(566);
 pub const ENDER_CHEST_LAST: BlockId = BlockId(569);
 pub const DRAGON_HEAD: BlockId = BlockId(570);
 pub const DRAGON_HEAD_LAST: BlockId = BlockId(577);
+pub const DANDELION:BlockId=crate::dye_palette::DANDELION_BLOCK;
 
 pub fn door_powered(id: BlockId) -> bool {
     (POWERED_DOOR_FIRST.0..=POWERED_DOOR_LAST.0).contains(&id.0)
@@ -911,7 +912,7 @@ pub fn is_crop(id: BlockId) -> bool {
 
 /// Planta fina sem colisão (arbusto seco, grama alta, flor).
 pub fn is_plant(id: BlockId) -> bool {
-    id == DEAD_BUSH || id == TALL_GRASS || id == FLOWER || is_small_mushroom(id)
+    id == DEAD_BUSH || id == TALL_GRASS || id == FLOWER || id == DANDELION || is_small_mushroom(id)
 }
 
 pub fn is_small_mushroom(id: BlockId) -> bool {
@@ -2955,6 +2956,22 @@ impl BlockRegistry {
                 .hardness(1.0).drop(it::ITEM_DRAGON_HEAD,1,1));
         }
         debug_assert_eq!(r.defs.len(), DRAGON_HEAD_LAST.0 as usize + 1);
+        // Faixa reservada para placas (578..597); candidato isolado
+        // preenche com ar enquanto a frente de placas não é integrada.
+        // Na integração as placas reais devem ocupar o intervalo.
+        let air=r.defs[AIR.0 as usize];
+        let wool=r.defs[WOOL.0 as usize];
+        let flower=r.defs[FLOWER.0 as usize];
+        assert!(r.defs.len()<=crate::dye_palette::COLORED_WOOL_BLOCK_FIRST as usize);
+        r.defs.resize(crate::dye_palette::COLORED_WOOL_BLOCK_FIRST as usize,air);
+        for color in crate::dye_palette::DyeColor::ALL.into_iter().skip(1) {
+            assert_eq!(r.defs.len(),color.block().0 as usize);
+            r.defs.push(BlockDef{name:color.art().wool_name,colors:[color.rgb();3],
+                tiles:[color.tile();3],drop:Some((color.wool(),1,1)),..wool});
+        }
+        assert_eq!(r.defs.len(),DANDELION.0 as usize);
+        r.defs.push(BlockDef{name:"dente-de-leao",colors:[[0.82,0.74,0.16];3],
+            tiles:[tex::TILE_DANDELION;3],drop:Some((crate::dye_palette::DANDELION_ITEM,1,1)),..flower});
         r
     }
 

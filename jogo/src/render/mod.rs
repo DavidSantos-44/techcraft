@@ -18560,3 +18560,43 @@ mod general_item_frame_app_test {
         println!("GENERAL_FRAME_CREATIVE_OK consumed=0 dropped=0 removed=1");
     }
 }
+
+#[cfg(test)]
+mod dyed_wool_app_test {
+    use super::*;
+    use crate::dye_palette::DyeColor;
+    #[test]
+    fn la_tingida_coloca_quebra_e_reabre_sem_voltar_a_branca(){
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.world=World::new(44);
+        let support=IVec3::new(8,150,8);
+        for x in 7..=9{for z in 10..=12 {app.world.set_block_quiet(IVec3::new(x,148,z),STONE);}}
+        app.world.set_block_quiet(support,STONE);
+        app.player=Player::new(Vec3::new(8.5,149.,11.5));
+        let aim=Vec3::new(8.5,150.5,8.5)-app.player.eye();
+        app.player.yaw=(-aim.x).atan2(-aim.z);
+        app.player.pitch=aim.y.atan2(aim.x.hypot(aim.z));
+        app.survival.mode=GameMode::Survival;app.screen=ShellScreen::Playing;
+        app.grabbed=true;app.ui_open=false;
+        app.survival.inventory.selected=0;
+        app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,DyeColor::Red.wool(),2));
+        app.use_right(true);
+        let placed=IVec3::new(8,150,9);
+        assert_eq!(app.world.get_block(placed),DyeColor::Red.block());
+        assert_eq!(app.survival.inventory.held().unwrap().count,1);
+        app.world=save::game_from_bytes(&save::world_to_bytes(&app.world)).unwrap().world;
+        assert_eq!(app.world.get_block(placed),DyeColor::Red.block());
+        app.survival.inventory.slots[1]=Some(ItemStack::new(&app.items,crate::item::ITEM_SHEARS,1));
+        app.survival.inventory.selected=1;app.mouse_left=true;
+        for _ in 0..80 {
+            app.break_tick(0.05);
+            if app.world.get_block(placed)==crate::block::AIR {break;}
+        }
+        assert_eq!(app.world.get_block(placed),crate::block::AIR);
+        assert_eq!(app.world.get_block(support),STONE);
+        app.mouse_left=false;app.break_tick(0.05);
+        assert_eq!(app.drops.iter().filter(|d|d.stack.item==DyeColor::Red.wool()).count(),1);
+        assert_eq!(app.drops.iter().filter(|d|d.stack.item==crate::item::ITEM_WOOL).count(),0);
+        println!("DYE_WOOL_APP_OK placed=1 reopened=1 drop_red=1 white=0 support=1");
+    }
+}

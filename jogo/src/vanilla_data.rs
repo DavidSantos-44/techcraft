@@ -444,6 +444,40 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("pedra lisa", &["block.minecraft.smooth_stone"]),
     ("bau", &["block.minecraft.chest"]),
     ("la", &["block.minecraft.white_wool"]),
+    ("corante branco", &["item.minecraft.white_dye"]),
+    ("la laranja", &["block.minecraft.orange_wool"]),
+    ("corante laranja", &["item.minecraft.orange_dye"]),
+    ("la magenta", &["block.minecraft.magenta_wool"]),
+    ("corante magenta", &["item.minecraft.magenta_dye"]),
+    ("la azul-clara", &["block.minecraft.light_blue_wool"]),
+    ("corante azul-claro", &["item.minecraft.light_blue_dye"]),
+    ("la amarela", &["block.minecraft.yellow_wool"]),
+    ("corante amarelo", &["item.minecraft.yellow_dye"]),
+    ("la verde-limao", &["block.minecraft.lime_wool"]),
+    ("corante verde-limao", &["item.minecraft.lime_dye"]),
+    ("la rosa", &["block.minecraft.pink_wool"]),
+    ("corante rosa", &["item.minecraft.pink_dye"]),
+    ("la cinza", &["block.minecraft.gray_wool"]),
+    ("corante cinza", &["item.minecraft.gray_dye"]),
+    ("la cinza-clara", &["block.minecraft.light_gray_wool"]),
+    ("corante cinza-claro", &["item.minecraft.light_gray_dye"]),
+    ("la ciano", &["block.minecraft.cyan_wool"]),
+    ("corante ciano", &["item.minecraft.cyan_dye"]),
+    ("la roxa", &["block.minecraft.purple_wool"]),
+    ("corante roxo", &["item.minecraft.purple_dye"]),
+    ("la azul", &["block.minecraft.blue_wool"]),
+    ("corante azul", &["item.minecraft.blue_dye"]),
+    ("la marrom", &["block.minecraft.brown_wool"]),
+    ("corante marrom", &["item.minecraft.brown_dye"]),
+    ("la verde", &["block.minecraft.green_wool"]),
+    ("corante verde", &["item.minecraft.green_dye"]),
+    ("la vermelha", &["block.minecraft.red_wool"]),
+    ("corante vermelho", &["item.minecraft.red_dye"]),
+    ("la preta", &["block.minecraft.black_wool"]),
+    ("corante preto", &["item.minecraft.black_dye"]),
+    ("flor", &["block.minecraft.poppy"]),
+    ("dente-de-leao", &["block.minecraft.dandelion"]),
+    ("graos de cacau", &["item.minecraft.cocoa_beans"]),
     ("cama", &["block.minecraft.red_bed"]),
     ("porta de madeira", &["block.minecraft.oak_door"]),
     ("laje de madeira", &["block.minecraft.oak_slab"]),
@@ -794,10 +828,6 @@ const RECIPE_ID_ALIASES: &[(&str, &str)] = &[
     ("acacia_door", "porta de madeira"),
     ("birch_door", "porta de madeira"),
     ("white_bed", "cama"),
-    ("light_gray_wool", "la"),
-    ("gray_wool", "la"),
-    ("black_wool", "la"),
-    ("red_wool", "la"),
     // Variantes de ardósia têm bloco/item próprios (não colapsam
     // mais no minério de pedra): alias explícito além do NAME_MAP.
     ("deepslate_coal_ore", "minerio de carvao de ardosia"),
@@ -824,21 +854,9 @@ const RECIPE_ID_ALIASES: &[(&str, &str)] = &[
     ("birch_sapling", "muda"),
     ("dark_oak_sapling", "muda"),
     ("poppy", "flor"),
-    ("dandelion", "flor"),
     ("snow", "bola de neve"),
     ("chipped_anvil", "bigorna"),
     ("damaged_anvil", "bigorna"),
-    ("orange_wool", "la"),
-    ("magenta_wool", "la"),
-    ("light_blue_wool", "la"),
-    ("yellow_wool", "la"),
-    ("lime_wool", "la"),
-    ("pink_wool", "la"),
-    ("cyan_wool", "la"),
-    ("purple_wool", "la"),
-    ("blue_wool", "la"),
-    ("brown_wool", "la"),
-    ("green_wool", "la"),
     ("orange_bed", "cama"),
     ("magenta_bed", "cama"),
     ("light_blue_bed", "cama"),
@@ -3687,4 +3705,23 @@ fn leitor_local_moldura_segue_parent_sem_blockstate(){
     assert!(states.is_empty());
     assert_eq!(models.into_iter().map(|(name,_)|name).collect::<Vec<_>>(),
         ["block/fixture_frame","block/item_frame"]);
+}
+
+#[cfg(test)]
+mod dye_resolution_test {
+    use super::*;
+    #[test]
+    fn paleta_nao_colapsa_las_ou_flores_no_resolvedor() {
+        use crate::dye_palette::{DyeColor,DANDELION_ITEM,DANDELION_BLOCK};
+        let resolver=IdResolver::new();
+        for c in DyeColor::ALL {
+            assert_eq!(resolver.item(c.art().block_id),Some(c.wool()));
+            assert_eq!(resolver.item(c.art().dye_id),Some(c.dye()));
+            assert_eq!(resolver.blocks(c.art().block_id),Some([c.block()].as_slice()));
+        }
+        assert_eq!(resolver.item("poppy"),Some(crate::item::ITEM_FLOWER));
+        assert_eq!(resolver.item("dandelion"),Some(DANDELION_ITEM));
+        assert_eq!(resolver.blocks("dandelion"),Some([DANDELION_BLOCK].as_slice()));
+        println!("DYE_RESOLVER_OK wool=16 dyes=16 distinct_flowers=2");
+    }
 }

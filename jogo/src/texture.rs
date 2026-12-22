@@ -446,7 +446,9 @@ pub const TILE_TROPICAL_FISH: u16 = TILE_COOKED_SALMON + 1;
 pub const TILE_ITEM_FRAME: u16 = TILE_TROPICAL_FISH + 1;
 pub const TILE_ITEM_FRAME_BACK: u16 = TILE_ITEM_FRAME + 1;
 pub const TILE_ITEM_FRAME_WOOD: u16 = TILE_ITEM_FRAME_BACK + 1;
-pub const ATLAS_LAYERS: u32 = TILE_ITEM_FRAME_WOOD as u32 + 1;
+pub const TILE_COLORED_WOOL_FIRST:u16=TILE_ITEM_FRAME_WOOD+1;
+pub const TILE_DANDELION:u16=TILE_COLORED_WOOL_FIRST+15;
+pub const ATLAS_LAYERS: u32 = TILE_DANDELION as u32 + 1;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -4411,6 +4413,24 @@ pub fn generate_atlas() -> Vec<u8> {
                 out.extend_from_slice(&px);
             }
         }
+    }
+    // Fallback próprio com a mesma textura de tecido, sem converter
+    // nenhum asset da Mojang até o carregamento de runtime.
+    for color in crate::dye_palette::DyeColor::ALL.into_iter().skip(1) {
+        let begin=usize::from(TILE_WOOL)*tile_bytes;
+        let rgb=color.art().rgb;
+        for i in 0..tile_bytes/4 {
+            let px=[out[begin+i*4],out[begin+i*4+1],out[begin+i*4+2],out[begin+i*4+3]];
+            let light=(u16::from(px[0])+u16::from(px[1])+u16::from(px[2]))/3;
+            out.extend_from_slice(&[(light*u16::from(rgb[0])/255) as u8,
+                (light*u16::from(rgb[1])/255) as u8,(light*u16::from(rgb[2])/255) as u8,px[3]]);
+        }
+    }
+    let begin=usize::from(TILE_FLOWER)*tile_bytes;
+    for i in 0..tile_bytes/4 {
+        let mut px=[out[begin+i*4],out[begin+i*4+1],out[begin+i*4+2],out[begin+i*4+3]];
+        if px[0]>px[1].saturating_add(25) {px[1]=(px[0] as u16*4/5) as u8;px[2]=px[2]/3;}
+        out.extend_from_slice(&px);
     }
     debug_assert_eq!(out.len(), (ATLAS_LAYERS * TILE_SIZE * TILE_SIZE * 4) as usize);
     out

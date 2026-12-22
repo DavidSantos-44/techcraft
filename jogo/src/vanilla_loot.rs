@@ -48,6 +48,8 @@ use crate::vanilla_data::{parse_json, IdResolver, Json};
 /// ar/fluidos/portal/moldura (inquebráveis), tech/cinética/digital
 /// (drop próprio preservado), funil (cinética), caule de melancia.
 pub fn block_vanilla_id(block: BlockId) -> Option<&'static str> {
+    if let Some(c)=crate::dye_palette::DyeColor::from_block(block) {return Some(c.art().block_id);}
+    if block==crate::block::DANDELION {return Some("dandelion");}
     use crate::block as b;
     let id = match block {
         b::GRASS => "grass_block",

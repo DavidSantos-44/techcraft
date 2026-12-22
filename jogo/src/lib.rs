@@ -116,3 +116,5 @@ pub mod pressure_plate;
 
 #[cfg(feature = "experimental-natural-springs")]
 pub mod spring_pilot;
+
+pub mod dye_palette;

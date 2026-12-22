@@ -168,6 +168,7 @@ impl BookSession {
         let mut combined=inventory.clone();
         let can_clear=grid.cells.iter().copied().flatten().all(|stack|combined.add(stack,registry).is_none());
         let query=crate::hud::normalize_search(self.search.trim());
+        let mut wool_groups=[None::<usize>;16];
         for (i,recipe) in recipes.iter().enumerate() {
             let fits=if recipe.is_shapeless() { recipe.ingredients.len()<=grid.cells.len() }
                 else { recipe.width<=grid.width && recipe.height<=grid.height };
@@ -185,7 +186,22 @@ impl BookSession {
             }
             let ready=can_clear && placement(recipe,grid.width,grid.height,&combined).is_ok();
             if ready { self.craftable.insert(i); }
-            if ready || !self.only_craftable { self.available.push(i); }
+            if ready || !self.only_craftable {
+                // Recolorações compartilham uma entrada de livro por
+                // cor de destino; se houver uma variante fabricável
+                // ela representa o grupo. As receitas individuais
+                // continuam disponíveis na grade e na descoberta.
+                let group=crate::dye_palette::DyeColor::from_wool(recipe.output).filter(|c|
+                    recipe.is_shapeless() && recipe.ingredients.len()==2 &&
+                    recipe.ingredients.contains(&c.dye()) &&
+                    recipe.ingredients.iter().any(|&v|crate::dye_palette::DyeColor::from_wool(v).is_some()));
+                if let Some(color)=group {
+                    let slot=&mut wool_groups[color as usize];
+                    if let Some(at)=*slot {
+                        if ready && !self.craftable.contains(&self.available[at]) {self.available[at]=i;}
+                    } else { *slot=Some(self.available.len());self.available.push(i); }
+                } else {self.available.push(i);}
+            }
         }
     }
 }

@@ -1344,6 +1344,17 @@ impl ItemRegistry {
 
         add(material(ITEM_IRON_NUGGET, "pepita de ferro", [0.85, 0.85, 0.88], tex::TILE_STONE));
 
+        for color in crate::dye_palette::DyeColor::ALL {
+            let art=color.art();
+            add(material(color.dye(),art.dye_name,color.rgb(),color.tile()));
+            if color!=crate::dye_palette::DyeColor::White {
+                add(ItemDef{places:Some(color.block()),..material(color.wool(),art.wool_name,color.rgb(),color.tile())});
+            }
+        }
+        add(ItemDef{places:Some(crate::block::DANDELION),..material(crate::dye_palette::DANDELION_ITEM,
+            "dente-de-leao",[0.82,0.74,0.16],tex::TILE_DANDELION)});
+        add(material(crate::dye_palette::COCOA_BEANS_ITEM,"graos de cacau",[0.48,0.28,0.12],tex::TILE_WOOL));
+
         Self { defs }
     }
 

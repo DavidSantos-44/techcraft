@@ -223,6 +223,10 @@ pub fn block_mappings() -> Vec<BlockMapping> {
     push(SAPLING, "oak_sapling", vec![]);
     push(TALL_GRASS, "short_grass", vec![]);
     push(FLOWER, "poppy", vec![]);
+    push(crate::block::DANDELION,"dandelion",vec![]);
+    for c in crate::dye_palette::DyeColor::ALL {
+        push(c.block(),c.art().block_id,vec![]);
+    }
     push(DEAD_BUSH, "dead_bush", vec![]);
     push(SUGAR_CANE, "sugar_cane", vec![]);
     push(INFERNAL_FUNGUS, "crimson_fungus", vec![]);
