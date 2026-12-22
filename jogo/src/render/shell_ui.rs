@@ -2614,4 +2614,150 @@ mod natural_spring_menu_tests {
         assert_eq!(list_worlds(&worlds).len(),2);
         println!("SPRING_PILOT_APP_OK seed={seed} writes={} edited={} reopens=2 cold=1 control_unchanged=1",writes.len(),expected.len());
     }
+
+    // Usa a criação comum e a mesma coluna do roteiro S já comprovada.
+    // O teste não injeta túnel, câmera ou fonte: voa a partir do spawn,
+    // mira para baixo e aciona break_tick do Criativo em cada bloco.
+    #[test]
+    #[ignore="prova explícita de acesso pelo App, sem GPU nem teleporte"]
+    fn piloto_acesso_poco_com_clique_e_fisica_app() {
+        use crate::{block::{AIR,is_water},chunk::{WORLD_MIN_Y,CHUNK_SIZE,WORLD_HEIGHT},
+            fluid::water_flow_direction,raycast::{raycast_selection,raycast_solid}};
+        let scratch=Scratch(std::env::temp_dir().join(format!("tc-piloto-acesso-app-{}-{}",std::process::id(),
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos())));
+        let worlds=scratch.0.join("mundo-nascentes-piloto").join(WORLDS_DIR);
+        std::fs::create_dir_all(&worlds).unwrap();
+        let previous=crate::shell::create_world_entry(&worlds,"Controle existente",99,GameMode::Survival.name()).unwrap();
+        crate::save::save_world(&World::new(99),&previous.save_path).unwrap();
+        let control=std::fs::read(&previous.save_path).unwrap();
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.start_spring_creation(&worlds,"Acesso natural S",0,GameMode::Creative,None);
+        let begin=Instant::now();
+        while app.screen==ShellScreen::Loading {
+            app.shell_after_draw();
+            assert!(begin.elapsed()<Duration::from_secs(180),"timeout worker");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(app.screen,ShellScreen::Playing,"{}",app.error_message);
+        assert_eq!(app.survival.mode,GameMode::Creative);
+        assert_eq!(app.world.chunk_count(),25);
+        let spawn=app.player.pos;
+        assert_eq!(spawn.block_pos(),IVec3::new(166,84-WORLD_MIN_Y,33));
+        let top=IVec3::new(165,91-WORLD_MIN_Y,52);
+        let bottom=IVec3::new(165,-15-WORLD_MIN_Y,52);
+        let water=IVec3::new(164,-15-WORLD_MIN_Y,56);
+        let mut plan=std::collections::HashSet::new();
+        for y in bottom.y..top.y {
+            let q=IVec3::new(top.x,y,top.z);
+            let id=app.world.get_block(q);
+            if id!=AIR {
+                assert!(!is_water(id)&&app.world.registry.get(id).breakable);
+                plan.insert(q);
+            }
+        }
+        assert_eq!(plan.len(),64);
+        let mut before=std::collections::BTreeMap::new();
+        let mut wet=Vec::new();
+        for c in app.world.chunks() {
+            let natural=crate::generation::generate_chunk(0,c.pos);
+            let (ox,oz)=c.pos.origin();
+            for y in 0..WORLD_HEIGHT {for z in 0..CHUNK_SIZE {for x in 0..CHUNK_SIZE {
+                let id=c.get(x,y,z);
+                if natural.get(x,y,z)!=id {
+                    let pos=IVec3::new(ox+x,y,oz+z);
+                    assert!(is_water(id)&&!plan.contains(&pos));wet.push((pos,id));
+                }
+            }}}
+            before.insert(c.pos,c.blocks().to_vec());
+        }
+        assert_eq!(wet.len(),93);
+        assert!(water_flow_direction(&app.world,water).y< -1e-6);
+        let entry=app.current_world.clone().unwrap();
+
+        // Mesmo estado da tecla F do Criativo. Pos nunca é atribuído;
+        // todo movimento usa a colisão e integração real Player.update.
+        app.player.flying=true;app.player.vel.y=0.;
+        let safe_y=top.y as f32+24.;
+        let mut ticks=0usize;
+        for _ in 0..160 {
+            if app.player.pos.y>=safe_y{break;}
+            app.player.update(&app.world,Vec3::ZERO,true,false,0.05);ticks+=1;
+            assert!(!app.player.in_water&&!app.player.in_lava);
+        }
+        assert!(app.player.pos.y>=safe_y);
+        let center=Vec3::new(top.x as f32+0.5,safe_y,top.z as f32+0.5);
+        for _ in 0..160{
+            let delta=center-app.player.pos;
+            if Vec3::new(delta.x,0.,delta.z).length()<0.04{break;}
+            app.player.update(&app.world,Vec3::new(delta.x,0.,delta.z)*4.,false,false,0.05);ticks+=1;
+            assert!(!app.player.in_water&&!app.player.in_lava);
+        }
+        assert!((app.player.pos.x-center.x).abs()<0.04&&(app.player.pos.z-center.z).abs()<0.04);
+        // Vista vertical real da coluna, clique em bloco selecionado.
+        app.player.pitch=-std::f32::consts::FRAC_PI_2;
+        app.player.yaw=0.;app.grabbed=true;
+        let mut broken=std::collections::HashSet::new();
+        for _ in 0..1200 {
+            if app.player.pos.y<=bottom.y as f32+0.05&&broken.len()==plan.len(){break;}
+            let selected=raycast_selection(&app.world,app.player.eye(),app.player.look_dir(),6.);
+            app.mouse_left=selected.is_some_and(|hit|plan.contains(&hit.block)&&!broken.contains(&hit.block));
+            app.break_tick(0.05);
+            if let Some(hit)=selected {
+                if plan.contains(&hit.block)&&app.world.get_block(hit.block)==AIR {broken.insert(hit.block);}
+            }
+            let down=app.player.pos.y>bottom.y as f32+0.02;
+            app.player.update(&app.world,Vec3::ZERO,false,down,0.05);ticks+=1;
+            app.fluids.tick(&mut app.world,0.05);
+            app.fluids.process_light_units(&mut app.world,Some(ChunkPos::from_world(top.x,top.z)),4);
+            assert!(!app.player.in_water&&!app.player.head_in_water&&!app.player.in_lava);
+        }
+        app.mouse_left=false;app.player.flying=false;app.player.vel.y=0.;
+        for _ in 0..4 {app.player.update(&app.world,Vec3::ZERO,false,false,0.05);ticks+=1;}
+        assert_eq!(broken,plan,"nem todos os cliques reais concluíram");
+        assert!(app.player.on_ground);
+        assert_eq!(app.player.pos.block_pos(),bottom);
+        for _ in 0..1200 {
+            app.fluids.tick(&mut app.world,0.05);
+            app.fluids.process_light_units(&mut app.world,Some(ChunkPos::from_world(top.x,top.z)),4);
+        }
+        assert!(app.fluids.spring_probe_quiescent());assert_eq!(app.fluids.light_backlog(),0);
+        // Confirma todos os IDs do prime, e não só a água do alvo.
+        let verify=|app:&App|{
+            for (cp,blocks) in &before{
+                let generated;
+                let c=if let Some(c)=app.world.chunk(*cp){c}else{
+                    assert!(plan.iter().all(|q|ChunkPos::from_world(q.x,q.z)!=*cp));
+                    assert!(wet.iter().all(|(q,_)|ChunkPos::from_world(q.x,q.z)!=*cp));
+                    generated=crate::generation::generate_chunk(0,*cp);&generated
+                };
+                let (ox,oz)=cp.origin();
+                for y in 0..WORLD_HEIGHT {for z in 0..CHUNK_SIZE{for x in 0..CHUNK_SIZE{
+                    let q=IVec3::new(ox+x,y,oz+z);
+                    let expected=if plan.contains(&q){AIR}else{blocks[crate::chunk::Chunk::cell_index(x,y,z)]};
+                    assert_eq!(c.get(x,y,z),expected,"{q:?}");
+                }}}
+            }
+            assert!(wet.iter().all(|&(p,id)|app.world.get_block(p)==id));
+            let target=Vec3::new(water.x as f32+0.5,water.y as f32+0.5,water.z as f32+0.5);
+            let delta=target-app.player.eye();
+            assert!(delta.length()<=5.&&raycast_solid(&app.world,app.player.eye(),delta.normalized(),delta.length()).is_none());
+        };
+        verify(&app);
+        let pose=app.player.pos;
+        assert!(app.save_game(),"{}",app.error_message);
+        drop(app);
+        let mut reopened=App::build(AudioEngine::silent_for_test);
+        reopened.open_world(entry);
+        assert_eq!(reopened.screen,ShellScreen::Playing,"{}",reopened.error_message);
+        assert!((reopened.player.pos-pose).length()<0.01);
+        for _ in 0..1200{
+            reopened.fluids.tick(&mut reopened.world,0.05);
+            reopened.fluids.process_light_units(&mut reopened.world,Some(ChunkPos::from_world(top.x,top.z)),4);
+        }
+        verify(&reopened);
+        assert!(reopened.fluids.spring_probe_quiescent());assert_eq!(reopened.fluids.light_backlog(),0);
+        assert_eq!(std::fs::read(&previous.save_path).unwrap(),control);
+        println!("SPRING_ACCESS_APP_OK seed=0 cuts={} ticks={ticks} dry=1 writes_preserved={} reopens=1 control_unchanged=1",broken.len(),wet.len());
+    }
+
 }
