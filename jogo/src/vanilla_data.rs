@@ -718,6 +718,8 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("beterraba", &["item.minecraft.beetroot"]),
     ("comparador de redstone", &["block.minecraft.comparator"]),
     ("observador", &["block.minecraft.observer"]),
+    ("ejetor", &["block.minecraft.dropper"]),
+    ("dispensador", &["block.minecraft.dispenser"]),
     ("repetidor de redstone", &["block.minecraft.repeater"]),
     ("fogueira", &["block.minecraft.campfire"]),
     ("sopa de beterraba", &["item.minecraft.beetroot_soup"]),

@@ -181,6 +181,7 @@ mod shell_ui;
 #[cfg(feature = "qa-end-native")]
 mod qa_end_native;
 mod shulker_box_ui;
+mod dispenser_ui;
 mod hopper_ui;
 mod ender_chest_ui;
 mod boats_ui;
@@ -2320,6 +2321,7 @@ struct App {
     furnace_open: Option<IVec3>,
     /// Posição do baú aberto, se a tela atual for dele.
     chest_open: Option<IVec3>,
+    dispenser_open:Option<IVec3>,
     enchant_open: Option<IVec3>,
     anvil_open: Option<IVec3>,
     brewing_open: Option<IVec3>,
@@ -2613,6 +2615,7 @@ impl App {
             sign_edit:None,sign_cache:Default::default(),sign_support_timer:0.,
             furnace_open: None,
             chest_open: None,
+            dispenser_open:None,
             enchant_open: None,
             anvil_open: None,
             brewing_open: None,
@@ -3262,13 +3265,12 @@ impl App {
     /// (com um respiro entre blocos); no survival respeita dureza/ferramenta,
     /// dropa o item no mundo e gasta durabilidade.
     /// Loot de um mob morto (drop + orbes de XP) na posição dele.
-    fn mob_loot(
-        &mut self,
-        kind: MobKind,
-        pos: Vec3,
-        mut mob: Option<Mob>,
-        killed_by_player: bool,
-    ) {
+    fn mob_loot(&mut self,kind:MobKind,pos:Vec3,mob:Option<Mob>,killed_by_player:bool){
+        // Keep existing callers' XP behavior. Dispenser has explicit
+        // environmental attribution and cannot grant player-only XP.
+        self.mob_loot_with_xp(kind,pos,mob,killed_by_player,true);
+    }
+    fn mob_loot_with_xp(&mut self,kind:MobKind,pos:Vec3,mut mob:Option<Mob>,killed_by_player:bool,grant_xp:bool){
         // Projeção do ecossistema que morreu: o registro regional
         // perde o indivíduo no ledger (jogador ou ambiente).
         if let Some(eco_id) = mob.as_ref().and_then(|m| m.eco_id) {
@@ -3298,7 +3300,7 @@ impl App {
         for stack in stacks {
             self.drops.push(DroppedItem::new(stack, pos + Vec3::new(0.0, 0.5, 0.0), Vec3::new(0.0, 2.0, 0.0)));
         }
-        self.orbs.extend(split_xp_orbs(xp, pos + Vec3::new(0.0, 0.5, 0.0)));
+        if grant_xp{self.orbs.extend(split_xp_orbs(xp,pos+Vec3::new(0.,0.5,0.)));}
     }
 
     /// Distância do raio do olhar até o chefe, se ele estiver na mira
@@ -4078,13 +4080,16 @@ impl App {
     // Apenas o golpe que muda vida de positiva para zero entrega a
     // recompensa. Um registro derrotado carregado nunca roda sorteio.
     fn apply_shulker_player_hit(&mut self, i: usize, damage: f32, arrow: bool) {
+        self.apply_shulker_hit(i,damage,arrow,true);
+    }
+    fn apply_shulker_hit(&mut self,i:usize,damage:f32,arrow:bool,by_player:bool){
         let Some(guard) = self.endgame.shulkers.guards.get_mut(i) else { return; };
         if !guard.hurt(damage, arrow) || guard.health > 0. { return; }
         let pos = guard.center();
         use crate::item::ITEM_SHULKER_SHELL;
         use crate::vanilla_loot::{LootContext, shulker_shell_fallback};
         let mut ctx = LootContext::new(guard.loot_seed(self.world.seed));
-        ctx.killed_by_player = true;
+        ctx.killed_by_player = by_player;
         ctx.has_entity = true;
         let data = crate::vanilla_data::global();
         if let Some((data, table)) = data.and_then(|d| d.loot.shulker.as_ref().map(|t| (d, t))) {
@@ -4096,7 +4101,7 @@ impl App {
             let stack = ItemStack::new(&self.items, ITEM_SHULKER_SHELL, 1);
             self.drops.push(DroppedItem::new(stack, pos, Vec3::new(0., 2., 0.)));
         }
-        self.orbs.extend(split_xp_orbs(crate::shulker::PLAYER_DEATH_XP, pos));
+        if by_player{self.orbs.extend(split_xp_orbs(crate::shulker::PLAYER_DEATH_XP,pos));}
     }
 
     fn attack_shulker(&mut self,eye:Vec3,dir:Vec3)->bool {
@@ -4247,6 +4252,12 @@ impl App {
         self.particles.burst_break(hit.block, def.face_tile(0));
         if crate::block::is_ender_chest(hit.id) && self.ender_chest_open == Some(hit.block) {
             self.close_ui();
+        }
+        if crate::dispenser::state(hit.id).is_some(){
+            if let Some(inv)=self.world.dispensers.inventories.get_mut(&hit.block){
+                for stack in inv.slots.iter_mut().filter_map(Option::take){self.drops.push(DroppedItem::from_block(stack,hit.block));}
+            }
+            if self.dispenser_open==Some(hit.block){self.close_ui();}
         }
         // Só o lado quebrado dropa seu inventário; o parceiro vira simples.
         if crate::block::is_chest(hit.id) {
@@ -5380,6 +5391,7 @@ impl App {
                     self.open_ender_chest(hit.block);
                     return;
                 }
+                if crate::dispenser::state(hit.id).is_some(){self.open_dispenser(hit.block);return;}
                 if crate::block::is_chest(hit.id) {
                     self.open_chest(hit.block);
                     return;
@@ -5733,6 +5745,8 @@ impl App {
                     trapdoor_placement(hit.normal, hit_frac_y, facing)
                 } else if crate::block::comparator_state(block).is_some() {
                     crate::block::comparator_block(facing,false,0)
+                } else if crate::dispenser::state(block).is_some(){
+                    crate::dispenser::placement(block,dir)
                 } else if crate::observer::state(block).is_some() {
                     crate::observer::placement(dir)
                 } else if crate::block::repeater_state(block).is_some() {
@@ -6030,6 +6044,7 @@ impl App {
         self.craft_grid = CraftingGrid::new(craft_width, craft_height);
         self.furnace_open = None;
         self.chest_open = None;
+        self.dispenser_open=None;
         self.enchant_open = None;
         self.anvil_open = None;
         self.brewing_open = None;
@@ -6057,6 +6072,7 @@ impl App {
         self.redstone.notify_furnace_inventory(&self.world,pos);
         self.furnace_open = Some(pos);
         self.chest_open = None;
+        self.dispenser_open=None;
         self.enchant_open = None;
         self.anvil_open = None;
         self.brewing_open = None;
@@ -6118,6 +6134,7 @@ impl App {
         self.enchant_open = Some(pos);
         self.furnace_open = None;
         self.chest_open = None;
+        self.dispenser_open=None;
         self.anvil_open = None;
         self.brewing_open = None;
         self.ui_open = true;
@@ -6134,6 +6151,7 @@ impl App {
         self.anvil_open = Some(pos);
         self.furnace_open = None;
         self.chest_open = None;
+        self.dispenser_open=None;
         self.enchant_open = None;
         self.brewing_open = None;
         self.ui_open = true;
@@ -6151,6 +6169,7 @@ impl App {
         self.brewing_open = Some(pos);
         self.furnace_open = None;
         self.chest_open = None;
+        self.dispenser_open=None;
         self.enchant_open = None;
         self.anvil_open = None;
         self.machine_open = None;
@@ -6172,6 +6191,7 @@ impl App {
         self.cpu_open = None;
         self.furnace_open = None;
         self.chest_open = None;
+        self.dispenser_open=None;
         self.enchant_open = None;
         self.anvil_open = None;
         self.brewing_open = None;
@@ -6191,6 +6211,7 @@ impl App {
         self.terminal_scroll = TerminalScroll::new();
         self.furnace_open = None;
         self.chest_open = None;
+        self.dispenser_open=None;
         self.enchant_open = None;
         self.anvil_open = None;
         self.brewing_open = None;
@@ -6210,6 +6231,7 @@ impl App {
         self.cpu_open = Some(pos);
         self.furnace_open = None;
         self.chest_open = None;
+        self.dispenser_open=None;
         self.enchant_open = None;
         self.anvil_open = None;
         self.brewing_open = None;
@@ -6529,6 +6551,7 @@ impl App {
         debug_assert!(self.trade_session.inputs.iter().all(Option::is_none));
         self.furnace_open = None;
         self.chest_open = None;
+        self.dispenser_open=None;
         self.enchant_open = None;
         self.anvil_open = None;
         self.brewing_open = None;
@@ -6696,6 +6719,7 @@ impl App {
         self.jump_double_tap.reset();
         self.furnace_open = None;
         self.chest_open = None;
+        self.dispenser_open=None;
         self.shulker_box_open = None;
         self.hopper_qa_open = None;
         self.horse_equipment_open = None;
@@ -6731,6 +6755,7 @@ impl App {
             && self.craft_grid.height == 2
             && self.furnace_open.is_none()
             && self.chest_open.is_none()
+            && self.dispenser_open.is_none()
             && self.shulker_box_open.is_none()
             && self.hopper_qa_open.is_none()
             && self.ender_chest_open.is_none()
@@ -6901,6 +6926,8 @@ impl App {
             self.horse_equipment_drop(id, all)
         } else if let Some(pos) = self.ender_chest_open {
             self.ender_chest_drop(pos, all)
+        } else if let Some(pos)=self.dispenser_open {
+            self.dispenser_drop(pos,all)
         } else if let Some(pos)=self.hopper_qa_open {
             self.hopper_qa_drop(pos,all)
         } else if let Some(pos) = self.shulker_box_open {
@@ -7724,6 +7751,7 @@ impl App {
             self.ender_chest_click(pos, right_button);
             return;
         }
+        if let Some(pos)=self.dispenser_open {self.dispenser_click(pos,right_button);return;}
         if let Some(pos) = self.hopper_qa_open {
             self.hopper_qa_click(pos,right_button);
             return;
@@ -8239,6 +8267,7 @@ impl App {
         // validação; remove o restante sem recontar os já explodidos.
         for f in self.world.prune_item_frames(None){self.frame_break_drops(f,creative_attacker);}
         self.explosion_drops(&destroyed, 3);
+        self.drain_dispenser_orphans();
         for &(pos,id) in &destroyed {
             if crate::campfire::is_campfire(id) { self.drop_campfire_contents(pos); }
         }
@@ -8556,8 +8585,16 @@ impl App {
         self.close_ui();
         self.sync_villager_restock_day();
         self.prune_item_frame_support();self.prune_sign_support(None);
+        self.drain_dispenser_orphans();
         self.world.flush_observer_brewing();
-        for dim in &mut self.inactive{dim.world.flush_observer_brewing();}
+        for dim in &mut self.inactive{
+            dim.world.flush_observer_brewing();
+            dim.drops.extend(std::mem::take(&mut dim.world.dispensers.orphaned).into_iter().map(|(p,s)|DroppedItem::from_block(s,p)));
+        }
+        if !self.world.dispensers.valid(&self.world,&self.items)||self.inactive.iter().any(|d|!d.world.dispensers.valid(&d.world,&self.items)){
+            self.show_error("NÃO DEU PARA SALVAR","Inventário do ejetor/dispensador inválido. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
+            return false;
+        }
         if !self.world.valid_sign_records()||self.inactive.iter().any(|d|!d.world.valid_sign_records()){
             self.show_error("NÃO DEU PARA SALVAR","Texto de placas inválido. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
             return false;
@@ -9174,6 +9211,335 @@ impl App {
             self.survival.effects.has(EffectKind::Nausea),1.0)
     }
 
+    fn tick_projectiles(&mut self,dt:f32,targetable:bool){
+        // Projéteis da dimensão (blaze/dragão/olho/pérola).
+        if !self.endgame.projectiles.is_empty() {
+            let mut projectiles = std::mem::take(&mut self.endgame.projectiles);
+            if projectiles.len() > 64 {
+                projectiles.drain(..projectiles.len() - 64);
+            }
+            for mut projectile in projectiles {
+                if matches!(projectile.kind,ProjectileKind::PlayerArrow|ProjectileKind::DispenserArrow) {
+                    let by_player=projectile.kind==ProjectileKind::PlayerArrow;
+                    use crate::bow::ArrowEvent;
+                    let event=if by_player{
+                        crate::bow::step_player_arrow_with_targets(&mut projectile,&self.world,&self.mobs,self.endgame.boss.as_ref(),
+                            &self.endgame.shulkers.guards,&self.endgame.shulkers.bolts,dt)
+                    }else{
+                        crate::bow::step_dispenser_arrow(&mut projectile,&self.world,&self.mobs,self.endgame.boss.as_ref(),
+                            &self.endgame.shulkers.guards,&self.endgame.shulkers.bolts,targetable.then(||self.player.aabb()),dt)
+                    };
+                    match event {
+                        ArrowEvent::HitShulker {index,damage} => {
+                            self.apply_shulker_hit(index,damage,true,by_player);
+                        }
+                        ArrowEvent::HitShulkerBolt {index} => {
+                            if index<self.endgame.shulkers.bolts.len() { self.endgame.shulkers.bolts.swap_remove(index); }
+                        }
+                        ArrowEvent::Flying => self.endgame.projectiles.push(projectile),
+                        ArrowEvent::HitItemFrame{frame}=>{
+                            self.strike_item_frame(frame,by_player&&(projectile.creative_owner||self.survival.mode.is_creative()));
+                        }
+                        ArrowEvent::HitPainting{index}=>self.strike_painting_index(index,by_player&&(projectile.creative_owner||self.survival.mode.is_creative())),
+                        ArrowEvent::HitBlock { recoverable } => {
+                            if recoverable {
+                                self.drops.push(DroppedItem::new(
+                                    ItemStack::new(&self.items, crate::item::ITEM_ARROW, 1),
+                                    projectile.pos, Vec3::ZERO,
+                                ));
+                            }
+                        }
+                        ArrowEvent::HitChorusFlower { pos, recoverable } => {
+                            if self.world.get_block(pos) == crate::block::CHORUS_FLOWER {
+                                let def=*self.world.registry.get(crate::block::CHORUS_FLOWER);
+                                self.world.set_block(pos,crate::block::AIR);
+                                self.particles.burst_break(pos,def.face_tile(0));
+                                self.play_at_block(Sound::BlockBreak(material_for_block(crate::block::CHORUS_FLOWER)),pos);
+                                for stack in block_drops(crate::block::CHORUS_FLOWER,&def,pos,None,&self.items,None,true) {
+                                    self.drops.push(DroppedItem::from_block(stack,pos));
+                                }
+                                self.queue_affected(pos);
+                                self.redstone.notify(pos);
+                                self.fluids.notify(pos);
+                                self.pop_unsupported(pos);
+                            }
+                            if recoverable {
+                                let arrow=ItemStack::new(&self.items,crate::item::ITEM_ARROW,1);
+                                self.drops.push(DroppedItem::new(arrow,projectile.pos,Vec3::ZERO));
+                            }
+                        }
+                        ArrowEvent::HitCrystal { pos } => {
+                            // Um segundo projétil no mesmo frame pode chegar
+                            // depois da remoção feita pela primeira flecha.
+                            if self.world.get_block(pos) == crate::block::END_CRYSTAL {
+                                self.world.set_block(pos, crate::block::AIR);
+                                self.particles.burst_break(pos, crate::texture::TILE_CRYSTAL);
+                                self.play_at_block(Sound::BlockBreak(material_for_block(crate::block::END_CRYSTAL)), pos);
+                                self.explode_crystal_from(pos,by_player&&(projectile.creative_owner||self.survival.mode.is_creative()));
+                                self.queue_affected(pos);
+                                self.redstone.notify(pos);
+                                self.fluids.notify(pos);
+                                self.pop_unsupported(pos);
+                            }
+                        }
+                        ArrowEvent::HitMob { index, damage } => {
+                            let mob = &mut self.mobs[index];
+                            let died = mob.hurt(damage, projectile.vel);
+                            let (kind, pos) = (mob.kind, mob.pos);
+                            let (listener, right) = (self.player.eye(), self.right_vec());
+                            self.audio.play_at(Self::mob_voice(kind), listener, right, pos);
+                            self.particles.burst_hit(projectile.pos, crate::texture::TILE_WOOL);
+                            if died {
+                                let mob = self.mobs.remove(index);
+                                self.mob_loot_with_xp(kind,pos,Some(mob),by_player,by_player);
+                            }
+                        }
+                        ArrowEvent::HitPlayer{damage}=>{
+                            debug_assert!(!by_player);
+                            // A block is not a hostile mob: no difficulty
+                            // multiplier and no player ownership/XP.
+                            if self.try_shield_block(projectile.vel*-1.,damage){
+                                let direction=projectile.vel.normalized();
+                                projectile.pos=projectile.pos-direction*0.06;
+                                projectile.vel=projectile.vel*-0.10;
+                                projectile.age=0.;projectile.lifetime=1.;
+                                self.endgame.projectiles.push(projectile);
+                            }else{
+                                let (applied,_)=self.survival.damage_reduced(damage,&self.items);
+                                if applied>0.{
+                                    self.player.knockback=self.player.knockback+Vec3::new(projectile.vel.x,0.,projectile.vel.z).normalized()*1.8;
+                                    self.audio.play(Sound::Hurt,0.55);
+                                }
+                            }
+                        }
+                        ArrowEvent::HitDragon { damage } => {
+                            if let Some(boss) = self.endgame.boss.as_mut() {
+                                if boss.hurt(damage) {
+                                    let pos = boss.pos;
+                                    self.on_dragon_death(pos);
+                                }
+                            }
+                        }
+                        ArrowEvent::Expired => {}
+                    }
+                    continue;
+                }
+                if matches!(projectile.kind,ProjectileKind::DispenserEgg|ProjectileKind::DispenserSnowball){
+                    use crate::dispenser::ThrownEvent;
+                    let event=crate::dispenser::step_thrown(&mut projectile,&self.world,&self.mobs,targetable.then(||self.player.aabb()),dt);
+                    if event==ThrownEvent::Flying{self.endgame.projectiles.push(projectile);continue;}
+                    if event!=ThrownEvent::Expired{
+                        if let ThrownEvent::Mob(index)=event{
+                            let mob=&mut self.mobs[index];
+                            if projectile.kind==ProjectileKind::DispenserSnowball&&mob.kind==MobKind::Blaze{
+                                if mob.hurt(3.,projectile.vel){
+                                    let mob=self.mobs.remove(index);let (kind,pos)=(mob.kind,mob.pos);
+                                    self.mob_loot_with_xp(kind,pos,Some(mob),false,false);
+                                }
+                            }else{
+                                mob.vel=mob.vel+projectile.vel*0.08;
+                            }
+                        }else if let ThrownEvent::Frame(frame)=event{self.strike_item_frame(frame,false);}
+                        else if let ThrownEvent::Painting(index)=event{self.strike_painting_index(index,false);}
+                        else if let ThrownEvent::Crystal(pos)=event{
+                            if self.world.get_block(pos)==crate::block::END_CRYSTAL{
+                                self.world.set_block(pos,crate::block::AIR);
+                                self.particles.burst_break(pos,crate::texture::TILE_CRYSTAL);
+                                self.play_at_block(Sound::BlockBreak(material_for_block(crate::block::END_CRYSTAL)),pos);
+                                self.explode_crystal_from(pos,false);self.queue_affected(pos);
+                                self.redstone.notify(pos);self.fluids.notify(pos);self.pop_unsupported(pos);
+                            }
+                        }
+                        // Egg has exactly one hatch attempt on collision,
+                        // including unowned hit against the player.
+                        if projectile.kind==ProjectileKind::DispenserEgg&&self.eco.is_none(){
+                            self.farm_active|=crate::eggs::hatch(&mut self.mobs,&self.world,projectile.pos,projectile.egg_roll,self.farm_clock)>0;
+                        }
+                        let item=if projectile.kind==ProjectileKind::DispenserEgg{crate::item::ITEM_EGG}else{crate::item::ITEM_SNOWBALL};
+                        if let Some(def)=self.items.get(item){self.particles.burst_hit(projectile.pos,def.tile);}
+                    }
+                    continue;
+                }
+                // Arremessável também quebra ao bater num mob.
+                if projectile.kind == ProjectileKind::SplashPotion && projectile.age > 0.15 {
+                    let hit_mob = self.mobs.iter().any(|mob| {
+                        let center = mob.pos + Vec3::new(0.0, mob.def().height * 0.5, 0.0);
+                        (center - projectile.pos).length() < 0.9 + mob.def().half_width
+                    });
+                    if hit_mob {
+                        if let Some(item) = projectile.item {
+                            self.splash_impact(projectile.pos, item);
+                        }
+                        continue;
+                    }
+                }
+                // Crânio do wither também acerta aldeão/golem (alvos dele).
+                if projectile.kind == ProjectileKind::WitherSkull && projectile.age > 0.15 {
+                    let hit_index = self.mobs.iter().position(|mob| {
+                        matches!(mob.kind, MobKind::Villager | MobKind::Golem) && {
+                            let center = mob.pos + Vec3::new(0.0, mob.def().height * 0.5, 0.0);
+                            (center - projectile.pos).length() < 0.9 + mob.def().half_width
+                        }
+                    });
+                    if let Some(index) = hit_index {
+                        let dir = Vec3::new(projectile.vel.x, 0.0, projectile.vel.z);
+                        self.mobs[index].effects.apply_java_duration(EffectKind::Wither, 0, WITHER_EFFECT_SECS);
+                        if self.mobs[index].hurt(projectile.damage, dir) {
+                            let mob = self.mobs.remove(index);
+                            let (kind, pos) = (mob.kind, mob.pos);
+                            self.mob_loot(kind, pos, Some(mob), false);
+                        }
+                        let radius = wither_blast_radius(self.settings.difficulty, false);
+                        self.wither_explosion(projectile.pos, radius, true);
+                        continue;
+                    }
+                }
+                let before=projectile.pos;
+                let event = step_projectile(
+                    &mut projectile,
+                    &self.world,
+                    self.player.pos,
+                    targetable,
+                    dt,
+                );
+                if projectile.kind==ProjectileKind::Egg && event!=ProjectileEvent::Expired {
+                    let target=crate::eggs::struck_mob(&self.mobs,&self.world,before,projectile.pos);
+                    if let Some(i)=target {
+                        self.mobs[i].vel=self.mobs[i].vel+(projectile.vel*0.08);
+                    }
+                    if target.is_none(){
+                        match event {
+                            ProjectileEvent::HitItemFrame(frame)=>{self.strike_item_frame(frame,projectile.creative_owner||self.survival.mode.is_creative());},
+                            ProjectileEvent::HitPainting(index)=>self.strike_painting_index(index,projectile.creative_owner||self.survival.mode.is_creative()),
+                            _=>{}
+                        }
+                    }
+                    if target.is_some() || matches!(event,ProjectileEvent::HitBlock|ProjectileEvent::HitItemFrame(_)|ProjectileEvent::HitPainting(_)) {
+                        if self.eco.is_none() {
+                            self.farm_active |= crate::eggs::hatch(
+                                &mut self.mobs,&self.world,projectile.pos,projectile.egg_roll,self.farm_clock
+                            )>0;
+                        }
+                        continue;
+                    }
+                }
+                match (projectile.kind, event) {
+                    (ProjectileKind::SkeletonArrow|ProjectileKind::BlazeFireball,ProjectileEvent::HitPainting(index))=>self.strike_painting_index(index,false),
+                    (ProjectileKind::GhastFireball,ProjectileEvent::HitPainting(_))=>self.blast_item_frames(projectile.pos,2.,false),
+                    (ProjectileKind::WitherSkull,ProjectileEvent::HitPainting(index))=>{
+                        let radius=wither_blast_radius(self.settings.difficulty,false);
+                        if radius>0{self.wither_explosion(projectile.pos,radius,true);}else{self.strike_painting_index(index,false);}
+                    }
+                    (ProjectileKind::SkeletonArrow|ProjectileKind::BlazeFireball,ProjectileEvent::HitItemFrame(frame))=>{
+                        self.strike_item_frame(frame,false);
+                    }
+                    (ProjectileKind::GhastFireball,ProjectileEvent::HitItemFrame(_))=>{
+                        self.blast_item_frames(projectile.pos,2.,false);
+                    }
+                    (ProjectileKind::WitherSkull,ProjectileEvent::HitItemFrame(frame))=>{
+                        let radius=wither_blast_radius(self.settings.difficulty,false);
+                        if radius>0{self.wither_explosion(projectile.pos,radius,true);}
+                        else {self.strike_item_frame(frame,false);}
+                    }
+                    (_, ProjectileEvent::Flying) => self.endgame.projectiles.push(projectile),
+                    (ProjectileKind::WitherSkull, ProjectileEvent::HitPlayer) => {
+                        let (applied, _) = self.survival.damage_reduced(
+                            self.hostile_damage(projectile.damage),
+                            &self.items,
+                        );
+                        let dir = Vec3::new(projectile.vel.x, 0.0, projectile.vel.z).normalized();
+                        self.player.knockback =
+                            self.player.knockback + dir * 6.0 + Vec3::new(0.0, 2.5, 0.0);
+                        if self.hostile_damage(1.0) > 0.0 {
+                            self.survival.effects.apply_java_duration(EffectKind::Wither, 0, WITHER_EFFECT_SECS);
+                        }
+                        println!("Cranio do wither: -{applied:.0} de vida e murcha ({:.0}/20)", self.survival.health);
+                        let radius = wither_blast_radius(self.settings.difficulty, false);
+                        self.wither_explosion(projectile.pos, radius, false);
+                    }
+                    (ProjectileKind::WitherSkull, ProjectileEvent::HitBlock) => {
+                        let radius = wither_blast_radius(self.settings.difficulty, false);
+                        self.wither_explosion(projectile.pos, radius, true);
+                    }
+                    (ProjectileKind::DragonFireball, ProjectileEvent::HitPlayer | ProjectileEvent::HitBlock | ProjectileEvent::HitItemFrame(_)) => {
+                        if self.world.dimension == Dimension::Final {
+                            let delta = self.player.pos - projectile.pos;
+                            let pos = if targetable && delta.dot(delta) < 16.0 {
+                                self.player.pos
+                            } else {
+                                // A amostra de colisão já pode estar dentro da parede.
+                                projectile.pos - projectile.vel.normalized() * 0.26
+                            };
+                            self.endgame.dragon_breath.emit(crate::breath::BreathSource::Fireball, pos);
+                        }
+                    }
+                    (ProjectileKind::BlazeFireball | ProjectileKind::GhastFireball, ProjectileEvent::HitPlayer) => {
+                        let (applied, _) = self.survival.damage_reduced(
+                            self.hostile_damage(projectile.damage),
+                            &self.items,
+                        );
+                        let dir = Vec3::new(projectile.vel.x, 0.0, projectile.vel.z).normalized();
+                        self.player.knockback =
+                            self.player.knockback + dir * 6.0 + Vec3::new(0.0, 2.5, 0.0);
+                        println!("Bola de fogo: -{applied:.0} de vida ({:.0}/20)", self.survival.health);
+                    }
+                    (ProjectileKind::SkeletonArrow, ProjectileEvent::HitPlayer) => {
+                        if self.try_shield_block(projectile.vel * -1.0, self.hostile_damage(projectile.damage)) {
+                            if projectile.deflect_skeleton_arrow() {
+                                self.endgame.projectiles.push(projectile);
+                            }
+                            continue;
+                        }
+                        let (applied, _) = self.survival.damage_reduced(
+                            self.hostile_damage(projectile.damage), &self.items,
+                        );
+                        if applied > 0.0 {
+                            let dir = Vec3::new(projectile.vel.x,0.0,projectile.vel.z).normalized();
+                            self.player.knockback = self.player.knockback + dir * 1.8;
+                            self.audio.play(Sound::Hurt, 0.55);
+                        }
+                    }
+                    (ProjectileKind::SplashPotion, _) => {
+                        if let Some(item) = projectile.item {
+                            self.splash_impact(projectile.pos, item);
+                        }
+                    }
+                    (ProjectileKind::Eye, _) => {
+                        // Olho cai como item de volta (sem quebrar nesta
+                        // fase contida: localizar não consome o olho).
+                        let stack = ItemStack::new(&self.items, ITEM_EYE_OF_ENDER, 1);
+                        self.drops.push(DroppedItem::new(
+                            stack,
+                            projectile.pos,
+                            Vec3::new(0.0, 1.0, 0.0),
+                        ));
+                    }
+                    (ProjectileKind::Pearl, ProjectileEvent::HitGateway(at)) => {
+                        self.try_end_gateway(at);
+                    }
+                    (ProjectileKind::Pearl, event) => {
+                        match event {
+                            ProjectileEvent::HitItemFrame(frame)=>{self.strike_item_frame(frame,projectile.creative_owner||self.survival.mode.is_creative());},
+                            ProjectileEvent::HitPainting(index)=>self.strike_painting_index(index,projectile.creative_owner||self.survival.mode.is_creative()),
+                            _=>{}
+                        }
+                        if projectile.pos.y > 1.0 {
+                            self.swim_audio.reset();
+                            self.player.pos = projectile.pos;
+                            self.player.vel = Vec3::ZERO;
+                            self.fall_peak_y = projectile.pos.y;
+                            if self.survival.mode == GameMode::Survival {
+                                self.survival.damage(2.0);
+                            }
+                            println!("Perola do vazio: teleportou.");
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
     fn update(&mut self, dt: f32) {
         if self.screen==ShellScreen::Playing&&!self.world.sign_texts().is_empty(){
             self.sign_support_timer+=dt;
@@ -9200,6 +9566,7 @@ impl App {
         if self.screen==ShellScreen::Playing && self.phantom_qa.is_some() {
             self.tick_phantom_qa(dt);
         }
+        if self.dispenser_open.is_some_and(|p|crate::dispenser::state(self.world.get_block(p)).is_none()){self.close_ui();}
         if self.ender_chest_open.is_some_and(|pos| !self.ender_chest_accessible(pos)) {
             self.close_ui();
         }
@@ -9828,273 +10195,7 @@ impl App {
                 self.endgame.boss = Some(boss);
             }
         }
-        // Projéteis da dimensão (blaze/dragão/olho/pérola).
-        if !self.endgame.projectiles.is_empty() {
-            let mut projectiles = std::mem::take(&mut self.endgame.projectiles);
-            if projectiles.len() > 64 {
-                projectiles.drain(..projectiles.len() - 64);
-            }
-            for mut projectile in projectiles {
-                if projectile.kind == ProjectileKind::PlayerArrow {
-                    use crate::bow::ArrowEvent;
-                    match crate::bow::step_player_arrow_with_targets(
-                        &mut projectile, &self.world, &self.mobs, self.endgame.boss.as_ref(),
-                        &self.endgame.shulkers.guards, &self.endgame.shulkers.bolts, dt,
-                    ) {
-                        ArrowEvent::HitShulker {index,damage} => {
-                            self.apply_shulker_player_hit(index, damage, true);
-                        }
-                        ArrowEvent::HitShulkerBolt {index} => {
-                            if index<self.endgame.shulkers.bolts.len() { self.endgame.shulkers.bolts.swap_remove(index); }
-                        }
-                        ArrowEvent::Flying => self.endgame.projectiles.push(projectile),
-                        ArrowEvent::HitItemFrame{frame}=>{
-                            self.strike_item_frame(frame,projectile.creative_owner||self.survival.mode.is_creative());
-                        }
-                        ArrowEvent::HitPainting{index}=>self.strike_painting_index(index,projectile.creative_owner||self.survival.mode.is_creative()),
-                        ArrowEvent::HitBlock { recoverable } => {
-                            if recoverable {
-                                self.drops.push(DroppedItem::new(
-                                    ItemStack::new(&self.items, crate::item::ITEM_ARROW, 1),
-                                    projectile.pos, Vec3::ZERO,
-                                ));
-                            }
-                        }
-                        ArrowEvent::HitChorusFlower { pos, recoverable } => {
-                            if self.world.get_block(pos) == crate::block::CHORUS_FLOWER {
-                                let def=*self.world.registry.get(crate::block::CHORUS_FLOWER);
-                                self.world.set_block(pos,crate::block::AIR);
-                                self.particles.burst_break(pos,def.face_tile(0));
-                                self.play_at_block(Sound::BlockBreak(material_for_block(crate::block::CHORUS_FLOWER)),pos);
-                                for stack in block_drops(crate::block::CHORUS_FLOWER,&def,pos,None,&self.items,None,true) {
-                                    self.drops.push(DroppedItem::from_block(stack,pos));
-                                }
-                                self.queue_affected(pos);
-                                self.redstone.notify(pos);
-                                self.fluids.notify(pos);
-                                self.pop_unsupported(pos);
-                            }
-                            if recoverable {
-                                let arrow=ItemStack::new(&self.items,crate::item::ITEM_ARROW,1);
-                                self.drops.push(DroppedItem::new(arrow,projectile.pos,Vec3::ZERO));
-                            }
-                        }
-                        ArrowEvent::HitCrystal { pos } => {
-                            // Um segundo projétil no mesmo frame pode chegar
-                            // depois da remoção feita pela primeira flecha.
-                            if self.world.get_block(pos) == crate::block::END_CRYSTAL {
-                                self.world.set_block(pos, crate::block::AIR);
-                                self.particles.burst_break(pos, crate::texture::TILE_CRYSTAL);
-                                self.play_at_block(Sound::BlockBreak(material_for_block(crate::block::END_CRYSTAL)), pos);
-                                self.explode_crystal_from(pos,projectile.creative_owner||self.survival.mode.is_creative());
-                                self.queue_affected(pos);
-                                self.redstone.notify(pos);
-                                self.fluids.notify(pos);
-                                self.pop_unsupported(pos);
-                            }
-                        }
-                        ArrowEvent::HitMob { index, damage } => {
-                            let mob = &mut self.mobs[index];
-                            let died = mob.hurt(damage, projectile.vel);
-                            let (kind, pos) = (mob.kind, mob.pos);
-                            let (listener, right) = (self.player.eye(), self.right_vec());
-                            self.audio.play_at(Self::mob_voice(kind), listener, right, pos);
-                            self.particles.burst_hit(projectile.pos, crate::texture::TILE_WOOL);
-                            if died {
-                                let mob = self.mobs.remove(index);
-                                self.mob_loot(kind, pos, Some(mob), true);
-                            }
-                        }
-                        ArrowEvent::HitDragon { damage } => {
-                            if let Some(boss) = self.endgame.boss.as_mut() {
-                                if boss.hurt(damage) {
-                                    let pos = boss.pos;
-                                    self.on_dragon_death(pos);
-                                }
-                            }
-                        }
-                        ArrowEvent::Expired => {}
-                    }
-                    continue;
-                }
-                // Arremessável também quebra ao bater num mob.
-                if projectile.kind == ProjectileKind::SplashPotion && projectile.age > 0.15 {
-                    let hit_mob = self.mobs.iter().any(|mob| {
-                        let center = mob.pos + Vec3::new(0.0, mob.def().height * 0.5, 0.0);
-                        (center - projectile.pos).length() < 0.9 + mob.def().half_width
-                    });
-                    if hit_mob {
-                        if let Some(item) = projectile.item {
-                            self.splash_impact(projectile.pos, item);
-                        }
-                        continue;
-                    }
-                }
-                // Crânio do wither também acerta aldeão/golem (alvos dele).
-                if projectile.kind == ProjectileKind::WitherSkull && projectile.age > 0.15 {
-                    let hit_index = self.mobs.iter().position(|mob| {
-                        matches!(mob.kind, MobKind::Villager | MobKind::Golem) && {
-                            let center = mob.pos + Vec3::new(0.0, mob.def().height * 0.5, 0.0);
-                            (center - projectile.pos).length() < 0.9 + mob.def().half_width
-                        }
-                    });
-                    if let Some(index) = hit_index {
-                        let dir = Vec3::new(projectile.vel.x, 0.0, projectile.vel.z);
-                        self.mobs[index].effects.apply_java_duration(EffectKind::Wither, 0, WITHER_EFFECT_SECS);
-                        if self.mobs[index].hurt(projectile.damage, dir) {
-                            let mob = self.mobs.remove(index);
-                            let (kind, pos) = (mob.kind, mob.pos);
-                            self.mob_loot(kind, pos, Some(mob), false);
-                        }
-                        let radius = wither_blast_radius(self.settings.difficulty, false);
-                        self.wither_explosion(projectile.pos, radius, true);
-                        continue;
-                    }
-                }
-                let before=projectile.pos;
-                let event = step_projectile(
-                    &mut projectile,
-                    &self.world,
-                    self.player.pos,
-                    targetable,
-                    dt,
-                );
-                if projectile.kind==ProjectileKind::Egg && event!=ProjectileEvent::Expired {
-                    let target=crate::eggs::struck_mob(&self.mobs,&self.world,before,projectile.pos);
-                    if let Some(i)=target {
-                        self.mobs[i].vel=self.mobs[i].vel+(projectile.vel*0.08);
-                    }
-                    if target.is_none(){
-                        match event {
-                            ProjectileEvent::HitItemFrame(frame)=>{self.strike_item_frame(frame,projectile.creative_owner||self.survival.mode.is_creative());},
-                            ProjectileEvent::HitPainting(index)=>self.strike_painting_index(index,projectile.creative_owner||self.survival.mode.is_creative()),
-                            _=>{}
-                        }
-                    }
-                    if target.is_some() || matches!(event,ProjectileEvent::HitBlock|ProjectileEvent::HitItemFrame(_)|ProjectileEvent::HitPainting(_)) {
-                        if self.eco.is_none() {
-                            self.farm_active |= crate::eggs::hatch(
-                                &mut self.mobs,&self.world,projectile.pos,projectile.egg_roll,self.farm_clock
-                            )>0;
-                        }
-                        continue;
-                    }
-                }
-                match (projectile.kind, event) {
-                    (ProjectileKind::SkeletonArrow|ProjectileKind::BlazeFireball,ProjectileEvent::HitPainting(index))=>self.strike_painting_index(index,false),
-                    (ProjectileKind::GhastFireball,ProjectileEvent::HitPainting(_))=>self.blast_item_frames(projectile.pos,2.,false),
-                    (ProjectileKind::WitherSkull,ProjectileEvent::HitPainting(index))=>{
-                        let radius=wither_blast_radius(self.settings.difficulty,false);
-                        if radius>0{self.wither_explosion(projectile.pos,radius,true);}else{self.strike_painting_index(index,false);}
-                    }
-                    (ProjectileKind::SkeletonArrow|ProjectileKind::BlazeFireball,ProjectileEvent::HitItemFrame(frame))=>{
-                        self.strike_item_frame(frame,false);
-                    }
-                    (ProjectileKind::GhastFireball,ProjectileEvent::HitItemFrame(_))=>{
-                        self.blast_item_frames(projectile.pos,2.,false);
-                    }
-                    (ProjectileKind::WitherSkull,ProjectileEvent::HitItemFrame(frame))=>{
-                        let radius=wither_blast_radius(self.settings.difficulty,false);
-                        if radius>0{self.wither_explosion(projectile.pos,radius,true);}
-                        else {self.strike_item_frame(frame,false);}
-                    }
-                    (_, ProjectileEvent::Flying) => self.endgame.projectiles.push(projectile),
-                    (ProjectileKind::WitherSkull, ProjectileEvent::HitPlayer) => {
-                        let (applied, _) = self.survival.damage_reduced(
-                            self.hostile_damage(projectile.damage),
-                            &self.items,
-                        );
-                        let dir = Vec3::new(projectile.vel.x, 0.0, projectile.vel.z).normalized();
-                        self.player.knockback =
-                            self.player.knockback + dir * 6.0 + Vec3::new(0.0, 2.5, 0.0);
-                        if self.hostile_damage(1.0) > 0.0 {
-                            self.survival.effects.apply_java_duration(EffectKind::Wither, 0, WITHER_EFFECT_SECS);
-                        }
-                        println!("Cranio do wither: -{applied:.0} de vida e murcha ({:.0}/20)", self.survival.health);
-                        let radius = wither_blast_radius(self.settings.difficulty, false);
-                        self.wither_explosion(projectile.pos, radius, false);
-                    }
-                    (ProjectileKind::WitherSkull, ProjectileEvent::HitBlock) => {
-                        let radius = wither_blast_radius(self.settings.difficulty, false);
-                        self.wither_explosion(projectile.pos, radius, true);
-                    }
-                    (ProjectileKind::DragonFireball, ProjectileEvent::HitPlayer | ProjectileEvent::HitBlock | ProjectileEvent::HitItemFrame(_)) => {
-                        if self.world.dimension == Dimension::Final {
-                            let delta = self.player.pos - projectile.pos;
-                            let pos = if targetable && delta.dot(delta) < 16.0 {
-                                self.player.pos
-                            } else {
-                                // A amostra de colisão já pode estar dentro da parede.
-                                projectile.pos - projectile.vel.normalized() * 0.26
-                            };
-                            self.endgame.dragon_breath.emit(crate::breath::BreathSource::Fireball, pos);
-                        }
-                    }
-                    (ProjectileKind::BlazeFireball | ProjectileKind::GhastFireball, ProjectileEvent::HitPlayer) => {
-                        let (applied, _) = self.survival.damage_reduced(
-                            self.hostile_damage(projectile.damage),
-                            &self.items,
-                        );
-                        let dir = Vec3::new(projectile.vel.x, 0.0, projectile.vel.z).normalized();
-                        self.player.knockback =
-                            self.player.knockback + dir * 6.0 + Vec3::new(0.0, 2.5, 0.0);
-                        println!("Bola de fogo: -{applied:.0} de vida ({:.0}/20)", self.survival.health);
-                    }
-                    (ProjectileKind::SkeletonArrow, ProjectileEvent::HitPlayer) => {
-                        if self.try_shield_block(projectile.vel * -1.0, self.hostile_damage(projectile.damage)) {
-                            if projectile.deflect_skeleton_arrow() {
-                                self.endgame.projectiles.push(projectile);
-                            }
-                            continue;
-                        }
-                        let (applied, _) = self.survival.damage_reduced(
-                            self.hostile_damage(projectile.damage), &self.items,
-                        );
-                        if applied > 0.0 {
-                            let dir = Vec3::new(projectile.vel.x,0.0,projectile.vel.z).normalized();
-                            self.player.knockback = self.player.knockback + dir * 1.8;
-                            self.audio.play(Sound::Hurt, 0.55);
-                        }
-                    }
-                    (ProjectileKind::SplashPotion, _) => {
-                        if let Some(item) = projectile.item {
-                            self.splash_impact(projectile.pos, item);
-                        }
-                    }
-                    (ProjectileKind::Eye, _) => {
-                        // Olho cai como item de volta (sem quebrar nesta
-                        // fase contida: localizar não consome o olho).
-                        let stack = ItemStack::new(&self.items, ITEM_EYE_OF_ENDER, 1);
-                        self.drops.push(DroppedItem::new(
-                            stack,
-                            projectile.pos,
-                            Vec3::new(0.0, 1.0, 0.0),
-                        ));
-                    }
-                    (ProjectileKind::Pearl, ProjectileEvent::HitGateway(at)) => {
-                        self.try_end_gateway(at);
-                    }
-                    (ProjectileKind::Pearl, event) => {
-                        match event {
-                            ProjectileEvent::HitItemFrame(frame)=>{self.strike_item_frame(frame,projectile.creative_owner||self.survival.mode.is_creative());},
-                            ProjectileEvent::HitPainting(index)=>self.strike_painting_index(index,projectile.creative_owner||self.survival.mode.is_creative()),
-                            _=>{}
-                        }
-                        if projectile.pos.y > 1.0 {
-                            self.swim_audio.reset();
-                            self.player.pos = projectile.pos;
-                            self.player.vel = Vec3::ZERO;
-                            self.fall_peak_y = projectile.pos.y;
-                            if self.survival.mode == GameMode::Survival {
-                                self.survival.damage(2.0);
-                            }
-                            println!("Perola do vazio: teleportou.");
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
+        self.tick_projectiles(dt,targetable);
         // Vazio abaixo da ilha final (e de qualquer mundo): dano contínuo
         // no survival; criativo volta para a chegada/spawn.
         if self.player.pos.y < -8.0 {
@@ -11467,8 +11568,9 @@ impl App {
             let tile = match projectile.kind {
                 ProjectileKind::Eye => crate::texture::TILE_EYE_OF_ENDER,
                 ProjectileKind::Pearl => crate::texture::TILE_ENDER_PEARL,
-                ProjectileKind::Egg => self.items.get(crate::item::ITEM_EGG).map_or(crate::texture::TILE_SAND,|def|def.tile),
-                ProjectileKind::SkeletonArrow | ProjectileKind::PlayerArrow => crate::texture::TILE_ARROW,
+                ProjectileKind::Egg | ProjectileKind::DispenserEgg => self.items.get(crate::item::ITEM_EGG).map_or(crate::texture::TILE_SAND,|def|def.tile),
+                ProjectileKind::DispenserSnowball=>self.items.get(crate::item::ITEM_SNOWBALL).map_or(crate::texture::TILE_SNOW,|def|def.tile),
+                ProjectileKind::SkeletonArrow | ProjectileKind::PlayerArrow | ProjectileKind::DispenserArrow => crate::texture::TILE_ARROW,
                 ProjectileKind::WitherSkull => crate::texture::TILE_WITHER_SKULL,
                 ProjectileKind::SplashPotion => projectile
                     .item
@@ -11477,6 +11579,11 @@ impl App {
                     .unwrap_or(crate::texture::TILE_GLOWSTONE),
                 _ => crate::texture::TILE_GLOWSTONE,
             };
+            if projectile.kind==ProjectileKind::DispenserArrow{
+                let dir=projectile.vel.normalized();let yaw=(-dir.x).atan2(-dir.z);let pitch=dir.y.atan2(dir.x.hypot(dir.z));
+                push_box_rot(&mut out,projectile.pos,Vec3::new(-0.024,-0.024,-0.24),Vec3::new(0.024,0.024,0.20),yaw,pitch,0.,
+                    tile,tile,[1.,1.,1.],self.light_at(projectile.pos));continue;
+            }
             if matches!(projectile.kind, ProjectileKind::SkeletonArrow | ProjectileKind::PlayerArrow) {
                 let dir = projectile.vel.normalized();
                 let yaw = (-dir.x).atan2(-dir.z);
@@ -11487,7 +11594,7 @@ impl App {
                 );
                 continue;
             }
-            let half = if projectile.kind == ProjectileKind::Egg {
+            let half = if matches!(projectile.kind,ProjectileKind::Egg|ProjectileKind::DispenserEgg|ProjectileKind::DispenserSnowball) {
                 0.085
             } else if projectile.kind == ProjectileKind::GhastFireball {
                 0.30
@@ -13514,6 +13621,8 @@ impl ApplicationHandler for App {
                         self.ender_chest_vertices()
                     } else if self.ui_open && self.horse_equipment_open.is_some() {
                         self.horse_equipment_vertices()
+                    } else if self.ui_open && self.dispenser_open.is_some(){
+                        self.dispenser_vertices()
                     } else if self.ui_open && self.hopper_qa_open.is_some() {
                         self.hopper_qa_vertices()
                     } else if self.ui_open && self.shulker_box_open.is_some() {
@@ -20102,6 +20211,36 @@ mod sheep_color_app_tests {
         assert_eq!(app.mobs[index].wool_color(),C::Blue);
         println!("GENERAL_MERCHANT_MIXED_APP_OK trades=2 days=2 reopens=2 cap=2 sheep=1 bees=1 signs=1");
         println!("GENERAL_TWELVE_MIXED_APP_OK restock=62 observer=59 trades=2 days=2 reopens=2 cap=2 pulse=1 sheep=1 bees=1 signs=1");
+        // The same App save now contains a real painting and pending
+        // ejetor. Reload resumes its two remaining ticks with no duplicate.
+        let support=IVec3::new(6,150,6);app.world.set_block_quiet(support,STONE);
+        let painting=crate::painting::Painting::new(support+IVec3::new(0,0,1),IVec3::new(0,0,1),
+            &crate::painting::Variant{id:"test_own".into(),width:1,height:1}).unwrap();
+        assert!(app.world.place_painting(painting.clone()));
+        let machine=IVec3::new(3,151,11);let control=machine+IVec3::new(0,0,-1);
+        use crate::dispenser::{self as m,Kind,State};
+        app.world.set_block_quiet(machine,m::block(State{kind:Kind::Dropper,facing:2,triggered:false}));
+        app.world.set_block_quiet(control,crate::block::LEVER_OFF);
+        app.world.dispensers.inventories.get_mut(&machine).unwrap().slots[0]=Some(ItemStack::new(&app.items,crate::item::ITEM_STONE,2));
+        let count=|a:&App|a.drops.iter().filter(|d|d.stack.item==crate::item::ITEM_STONE).map(|d|u32::from(d.stack.count)).sum::<u32>();
+        let before=count(&app);assert_eq!(app.redstone.toggle_lever(&mut app.world,control),Some(true));
+        app.tick_scoped_redstone(0.);app.tick_scoped_redstone(0.05);app.tick_scoped_redstone(0.05);
+        assert_eq!(count(&app),before);
+        assert!(app.save_game());assert_eq!(save::load_game(&path).unwrap().versao,70);
+        app.load_save_from(&path).unwrap();app.eco=None;
+        app.tick_scoped_redstone(0.05);assert_eq!(count(&app),before);
+        app.tick_scoped_redstone(0.05);assert_eq!(count(&app),before+1);
+        for _ in 0..5{app.tick_scoped_redstone(0.05);}
+        assert_eq!(count(&app),before+1);assert_eq!(app.world.dispensers.inventories[&machine].slots[0].unwrap().count,1);
+        assert!(app.save_game());app.load_save_from(&path).unwrap();app.eco=None;
+        assert_eq!(count(&app),before+1);assert_eq!(app.world.paintings(),&[painting]);
+        assert_eq!(app.world.bees,colony);assert_eq!(app.world.sign_texts(),&signs);
+        assert_eq!(app.mobs.iter().find(|m|m.id==7001).unwrap().villager.unwrap().daily_restock,Some(DailyRestock{day:8,count:1}));
+        assert_eq!(app.world.get_block(observer),crate::observer::block(1,false));
+        let index=app.mobs.iter().position(|m|m.id==37).unwrap();
+        assert_eq!(app.mobs[index].wool_color(),C::Blue);
+        println!("GENERAL_FOURTEEN_MIXED_APP_OK dispenser=70 painting=63 restock=62 observer=59 pending=1 drops=1 reopens=2 sheep=1 bees=1 signs=1");
+
         app.survival.inventory.selected=3;
         app.attack_cooldown=0.; app.mobs[index].health=1.;
         assert!(app.attack_tick());

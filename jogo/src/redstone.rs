@@ -127,7 +127,7 @@ fn comparator_target(world:&World,pos:IVec3,state:ComparatorState,ctx:Comparator
     let (dx,dz)=facing_offset(state.facing);
     let rear=IVec3::new(pos.x-dx,pos.y,pos.z-dz);
     let id=world.get_block(rear);
-    let rear_power=if crate::bee::HivePose::from_id(id).is_some(){world.bees.hives.get(&rear).map_or(0,|h|h.honey)}else if id==crate::block::SHULKER_BOX_QA {
+    let rear_power=if crate::dispenser::state(id).is_some(){ctx.and_then(|c|world.dispensers.inventories.get(&rear).map(|v|v.analog(c.items))).unwrap_or(0)}else if crate::bee::HivePose::from_id(id).is_some(){world.bees.hives.get(&rear).map_or(0,|h|h.honey)}else if id==crate::block::SHULKER_BOX_QA {
         ctx.and_then(|c| {
             let shulker = c.shulker?;
             let from=ChunkPos::from_world(rear.x,rear.z);
@@ -200,7 +200,7 @@ pub fn repeater_locked(world: &World, pos: IVec3) -> bool {
 
 fn conductor(world: &World, id: BlockId) -> bool {
     let def = world.registry.get(id);
-    def.solid && def.opaque && crate::block::is_full_cube(id) && !can_read_redstone(id)&&crate::observer::state(id).is_none()
+    def.solid && def.opaque && crate::block::is_full_cube(id) && (!can_read_redstone(id)||crate::dispenser::state(id).is_some())&&crate::observer::state(id).is_none()
 }
 
 fn connected_wire_side(world: &World, pos: IVec3, facing: u8) -> bool {
@@ -261,7 +261,7 @@ fn solid_power(world: &World, pos: IVec3, allow_weak: bool) -> u8 {
 fn can_read_redstone(id: BlockId) -> bool {
     is_wire(id) || repeater_state(id).is_some() || comparator_state(id).is_some() || powered_rail_state(id).is_some()
         || activator_rail_state(id).is_some() || piston_info(id).is_some()
-        || door_info(id).is_some() || torch_lit(id).is_some() || matches!(id, REDSTONE_LAMP_OFF | REDSTONE_LAMP_ON)
+        || crate::dispenser::state(id).is_some() || door_info(id).is_some() || torch_lit(id).is_some() || matches!(id, REDSTONE_LAMP_OFF | REDSTONE_LAMP_ON)
 }
 
 /// Sinal que uma posição recebe dos vizinhos (0–15): maior fonte/fio
@@ -430,6 +430,7 @@ pub struct Redstone {
     piston_waiting_on: HashMap<IVec3, Vec<IVec3>>,
     piston_edits: Vec<IVec3>,
     piston_eggs: Vec<IVec3>,
+    dispense_events:Vec<(IVec3,crate::dispenser::Kind)>,
 }
 
 impl Default for Redstone {
@@ -457,6 +458,7 @@ impl Redstone {
             piston_waiting_on: HashMap::new(),
             piston_edits: Vec::new(),
             piston_eggs: Vec::new(),
+            dispense_events:Vec::new(),
         }
     }
 
@@ -881,14 +883,14 @@ impl Redstone {
     ) -> Vec<IVec3> {
         self.tick_inner(world,dt,Some(ComparatorInventories {furnaces,chests:Some(chests),items,shulker}))
     }
-    fn tick_observers(&mut self,world:&mut World,dt:f32,changed:&mut Vec<IVec3>)->usize{
+    fn tick_observers(&mut self,world:&mut World,dt:f32,changed:&mut Vec<IVec3>,budget:usize)->usize{
         use crate::observer as o;
         world.observers.advance(dt);
         // A ocupação dos frascos atualiza no tick de simulação; uma
         // troca ida/volta antes dele não mudou o estado observado.
         world.flush_observer_brewing();
         let mut used=0;
-        while used<self.budget_per_tick {
+        while used<budget {
             let Some(p)=world.observers.take_due()else{break;};used+=1;
             let Some(s)=o::state(world.get_block(p))else{continue;};
             // O evento aguarda dois ticks de jogo, e não muda seu prazo
@@ -909,10 +911,19 @@ impl Redstone {
 
     fn tick_inner(&mut self,world:&mut World,dt:f32,ctx:ComparatorContext<'_>)->Vec<IVec3> {
         let mut changed = Vec::new();
+        self.dispense_events.clear();
+        world.dispensers.advance(dt);
+        let mut machine_work=0;
+        while machine_work<self.budget_per_tick {
+            let Some((p,kind))=world.dispensers.take_due()else{break;};machine_work+=1;
+            if crate::dispenser::state(world.get_block(p)).is_some_and(|s|s.kind==kind) {
+                self.dispense_events.push((p,kind));
+            }
+        }
         self.piston_edits.clear();
         self.tick_detector_timers(world, dt, &mut changed);
-        let observer_work=self.tick_observers(world,dt,&mut changed);
-        let repeater_work = self.tick_repeaters(world, dt, &mut changed,ctx,self.budget_per_tick-observer_work);
+        let observer_work=self.tick_observers(world,dt,&mut changed,self.budget_per_tick-machine_work);
+        let repeater_work = self.tick_repeaters(world, dt, &mut changed,ctx,self.budget_per_tick.saturating_sub(observer_work+machine_work));
         // Botões vencidos desligam.
         let expired: Vec<IVec3> = self
             .button_timers
@@ -935,7 +946,7 @@ impl Redstone {
             }
         }
 
-        let mut budget = self.budget_per_tick - repeater_work - observer_work;
+        let mut budget = self.budget_per_tick.saturating_sub(repeater_work+observer_work+machine_work);
         while budget > 0 {
             let Some(pos) = self.queue.pop_front() else {
                 break;
@@ -949,6 +960,8 @@ impl Redstone {
         }
         changed
     }
+
+    pub(crate) fn take_dispense_events(&mut self)->Vec<(IVec3,crate::dispenser::Kind)>{std::mem::take(&mut self.dispense_events)}
 
     /// Apenas eventos do pistão deste tick, para reavaliar fluido e apoio
     /// sem avisar a cada estágio de intensidade de um fio.
@@ -1009,6 +1022,15 @@ impl Redstone {
         let id = world.get_block(pos);
         if !self.piston_blocked.is_empty() && piston_info(id).is_none() {
             self.clear_piston_watch(pos);
+        }
+        if let Some(mut s)=crate::dispenser::state(id) {
+            let upper=pos+IVec3::new(0,1,0);
+            let powered=power_at(world,pos)>0||power_at(world,upper)>0;
+            if powered!=s.triggered && (powered||door_inputs_resident(world,pos)&&door_inputs_resident(world,upper)){
+                if powered{world.dispensers.schedule(pos,s.kind);}
+                s.triggered=powered;world.set_block_quiet(pos,crate::dispenser::block(s));changed.push(pos);
+            }
+            return false;
         }
         if let Some((upper, open, facing)) = door_info(id) {
             let lower = if upper { pos + IVec3::new(0,-1,0) } else { pos };

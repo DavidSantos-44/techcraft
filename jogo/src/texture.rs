@@ -480,7 +480,11 @@ pub const TILE_OBSERVER_TOP:u16=TILE_OBSERVER_SIDE+1;
 pub const TILE_PAINTING_FIRST:u16=TILE_OBSERVER_TOP+1;
 pub const TILE_PAINTING_BACK:u16=TILE_PAINTING_FIRST+crate::painting::MAX_VARIANTS as u16;
 pub const TILE_PAINTING_ITEM:u16=TILE_PAINTING_BACK+1;
-pub const ATLAS_LAYERS: u32 = TILE_PAINTING_ITEM as u32 + 1;
+pub const TILE_DROPPER_FRONT:u16=TILE_PAINTING_ITEM+1;
+pub const TILE_DROPPER_VERTICAL:u16=TILE_DROPPER_FRONT+1;
+pub const TILE_DISPENSER_FRONT:u16=TILE_DROPPER_VERTICAL+1;
+pub const TILE_DISPENSER_VERTICAL:u16=TILE_DISPENSER_FRONT+1;
+pub const ATLAS_LAYERS: u32 = TILE_DISPENSER_VERTICAL as u32 + 1;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -2026,6 +2030,11 @@ fn pixel_legado16(tile: u16, x: i32, y: i32) -> [u8; 4] {
             let x=x-8;let y=y-8;
             if x*x+y*y>35 || (y < -4 && x.abs()>2){[0;4]}
             else{shade(if tile==TILE_INK_SAC{[0.12,0.15,0.23]}else{[0.18,0.8,0.73]},0.83+rand(tile,x+8,y+8,171)*0.27)}
+        }
+        TILE_DROPPER_FRONT | TILE_DROPPER_VERTICAL | TILE_DISPENSER_FRONT | TILE_DISPENSER_VERTICAL=>{
+            let center=if matches!(tile,TILE_DROPPER_VERTICAL|TILE_DISPENSER_VERTICAL){8}else{9};
+            if (5..=10).contains(&x)&&(center-3..=center+2).contains(&y){[30,30,30,255]}
+            else {stone_pixel(tile,x,y,[0.45,0.45,0.45])}
         }
         TILE_OBSERVER_FRONT | TILE_OBSERVER_BACK | TILE_OBSERVER_BACK_ON | TILE_OBSERVER_SIDE | TILE_OBSERVER_TOP=>{
             // Fallback procedural próprio. Arte do Java somente lida
@@ -4520,6 +4529,11 @@ pub fn generate_atlas() -> Vec<u8> {
             let edge=x<4||y<4||x>=TILE_SIZE as usize-4||y>=TILE_SIZE as usize-4;
             let rgb=if tile==TILE_PAINTING_BACK||edge{[125,89,49,255]}else{[222,215,195,255]};
             out.extend_from_slice(&rgb);
+        }}
+    }
+    for tile in TILE_DROPPER_FRONT..=TILE_DISPENSER_VERTICAL {
+        for y in 0..TILE_SIZE as i32{for x in 0..TILE_SIZE as i32{
+            out.extend_from_slice(&pixel_legado16(tile,x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32));
         }}
     }
     debug_assert_eq!(out.len(), (ATLAS_LAYERS * TILE_SIZE * TILE_SIZE * 4) as usize);

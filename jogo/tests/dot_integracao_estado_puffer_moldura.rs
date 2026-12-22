@@ -418,6 +418,49 @@ fn lulas_moldura_luminosa_e_seis_rodapes_juntos() {
         assert_eq!(reopened.village_mobs[0].villager.unwrap().daily_restock,Some(DailyRestock{day:8,count:2}));
         world=reopened.world;
     }
+    // v70 is outermost; all thirteen prior wrappers and their clocks
+    // remain untouched. Schedule without advancing the existing observer.
+    use jogo_voxel::dispenser::{self as machine,Kind,State};
+    let baseline63=serialize(&world,villager.clone());assert_eq!(save_version_of(&baseline63),Some(63));
+    let at=IVec3::new(12,161,13);let control=at+IVec3::new(1,0,0);
+    for q in [at,control]{assert_eq!(world.get_block(q),AIR);}
+    let id=machine::block(State{kind:Kind::Dropper,facing:1,triggered:false});
+    world.set_block_quiet(at,id);world.set_block_quiet(control,jogo_voxel::block::LEVER_OFF);
+    let mut redstone=Redstone::new();assert_eq!(redstone.toggle_lever(&mut world,control),Some(true));redstone.tick(&mut world,0.);
+    let triggered=machine::block(State{kind:Kind::Dropper,facing:1,triggered:true});
+    assert_eq!(world.get_block(at),triggered);
+    let mut first70=None;
+    for _ in 0..2{
+        let bytes=serialize(&world,villager.clone());assert_eq!(save_version_of(&bytes),Some(70));
+        let mut tail=bytes.len()-4;
+        for (magic,inner,variable) in [(b"DPT1",63,true),(b"PNF1",62,true),(b"VRC2",59,true),(b"OBS1",58,true),
+            (b"SCF3",57,false),(b"BGR2",56,true),(b"BEE2",55,true),(b"SGN1",54,true),(b"GFI1",53,true),
+            (b"SQI1",52,true),(b"EPH1",51,false),(b"IFM2",50,false),(b"ABS1",49,false)]{
+            assert_eq!(&bytes[tail-4..tail],magic);assert_eq!(u32::from_le_bytes(bytes[tail-8..tail-4].try_into().unwrap()),inner);
+            tail-=if variable{12+u32::from_le_bytes(bytes[tail-12..tail-8].try_into().unwrap())as usize}
+                else if matches!(magic,b"SCF3"|b"IFM2"){8}else{12};
+        }
+        assert_eq!(&bytes[tail-4..tail],b"FEX1");
+        let f=bytes.len()-4-12;let start=f-u32::from_le_bytes(bytes[f..f+4].try_into().unwrap())as usize;
+        assert_eq!(&bytes[start..start+4],b"DPR1");
+        assert_eq!(u32::from_le_bytes(bytes[start+4..start+8].try_into().unwrap()),1);
+        assert_eq!(u32::from_le_bytes(bytes[start+23..start+27].try_into().unwrap()),200000);
+        if let Some(ref first)=first70{assert_eq!(first,&bytes);}else{first70=Some(bytes.clone());}
+        let got=game_from_bytes(&bytes).unwrap();assert_eq!(got.versao,70);
+        assert_eq!(got.world.get_block(at),triggered);
+        assert_eq!(got.world.paintings(),&[painting.clone()]);
+        assert_eq!(got.world.farm_records(),colored);assert_eq!(got.world.bees,colony);
+        assert_eq!(got.world.get_block(obs),o::block(1,false));
+        assert_eq!(got.village_mobs[0].villager.unwrap().daily_restock,Some(DailyRestock{day:8,count:2}));
+        world=got.world;
+    }
+    let bytes=first70.unwrap();let f=bytes.len()-4-12;
+    let mut bad=bytes.clone();bad[f+4..f+8].copy_from_slice(&70u32.to_le_bytes());crc_fix(&mut bad);assert!(game_from_bytes(&bad).is_err());
+    let start=f-u32::from_le_bytes(bytes[f..f+4].try_into().unwrap())as usize;
+    let mut bad=bytes.clone();bad.drain(start..f+12);bad[4..8].copy_from_slice(&63u32.to_le_bytes());crc_fix(&mut bad);assert!(game_from_bytes(&bad).is_err());
+    world.set_block_quiet(at,AIR);world.set_block_quiet(control,AIR);
+    assert_eq!(serialize(&world,villager.clone()),baseline63);
+    println!("GENERAL_FOURTEEN_FOOTERS_OK dispenser=70 painting=63 restock=62 observer=59 pending=200000 reopens=2 corrupt=2 removal=1");
     assert_eq!(world.remove_painting(&painting),Some(painting));
     assert_eq!(serialize(&world,villager),baseline);
     println!("GENERAL_THIRTEEN_FOOTERS_OK painting=63 restock=62 observer=59 inner_bytes=1 reopens=2 removal=1");

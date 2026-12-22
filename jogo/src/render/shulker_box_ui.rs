@@ -7,7 +7,9 @@ impl App {
         let scoped=self.shulker_session.as_ref().map(|s|crate::redstone::BoxComparator {
             boxes:&s.boxes,kinetic:Some(&self.tech.kinetic),active:&active,
         });
-        self.redstone.tick_with_shulker_boxes(&mut self.world,dt,&self.furnaces,&self.chests,&self.items,scoped)
+        let changed=self.redstone.tick_with_shulker_boxes(&mut self.world,dt,&self.furnaces,&self.chests,&self.items,scoped);
+        self.perform_dispense_events();
+        changed
     }
 
     fn shulker_anchor(&self,pos:IVec3) -> BoxAnchor { BoxAnchor {dimension:self.world.dimension,pos} }

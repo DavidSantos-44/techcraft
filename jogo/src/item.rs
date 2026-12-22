@@ -109,6 +109,8 @@ pub const ITEM_GLOW_ITEM_FRAME: ItemId=ItemId(687);
 pub const ITEM_OAK_SIGN:ItemId=ItemId(688);
 pub const ITEM_OBSERVER:ItemId=ItemId(740);
 pub const ITEM_PAINTING:ItemId=ItemId(741);
+pub const ITEM_DROPPER:ItemId=ItemId(766);
+pub const ITEM_DISPENSER:ItemId=ItemId(767);
 pub const ITEM_LEATHER: ItemId = ItemId(123);
 pub const ITEM_SUGAR: ItemId = ItemId(124);
 pub const ITEM_BUCKET: ItemId = ItemId(125);
@@ -1375,6 +1377,9 @@ impl ItemRegistry {
             "dente-de-leao",[0.82,0.74,0.16],tex::TILE_DANDELION)});
         add(material(crate::dye_palette::COCOA_BEANS_ITEM,"graos de cacau",[0.48,0.28,0.12],tex::TILE_WOOL));
 
+        for (kind,name,tile) in [(crate::dispenser::Kind::Dropper,"ejetor",tex::TILE_DROPPER_FRONT),(crate::dispenser::Kind::Dispenser,"dispensador",tex::TILE_DISPENSER_FRONT)]{
+            add(ItemDef{places:Some(crate::dispenser::block(crate::dispenser::State{kind,facing:0,triggered:false})),..material(crate::dispenser::item(kind),name,[0.5;3],tile)});
+        }
         add(ItemDef{places:Some(crate::observer::FIRST),..material(ITEM_OBSERVER,"observador",[0.48,0.48,0.49],tex::TILE_OBSERVER_FRONT)});
         add(material(ITEM_PAINTING,"quadro",[0.67,0.49,0.31],tex::TILE_PAINTING_ITEM));
         Self { defs }
@@ -1398,6 +1403,7 @@ impl ItemRegistry {
         if crate::block::is_ender_chest(block) { return Some(ITEM_ENDER_CHEST); }
         if crate::block::dragon_head_pose(block).is_some() { return Some(ITEM_DRAGON_HEAD); }
         if crate::sign::SignPose::from_id(block).is_some(){return Some(ITEM_OAK_SIGN);}
+        if let Some(s)=crate::dispenser::state(block){return Some(crate::dispenser::item(s.kind));}
         if crate::observer::state(block).is_some(){return Some(ITEM_OBSERVER);}
         self.defs
             .iter()
