@@ -86,3 +86,7 @@ required-features = ["render"]
 name = "dot_qa_gato_arena"
 path = "examples/dot_qa_gato_arena.rs"
 required-features = ["qa-cat-arena"]
+
+[[example]]
+name = "dot_qa_malha_ab"
+required-features = ["experimental-mesh-sections-app"]

@@ -22,6 +22,8 @@ mod phantom_qa;
 mod phantom_draw;
 #[cfg(feature = "experimental-mesh-sections-app")]
 mod mesh_partial;
+#[cfg(feature = "experimental-mesh-sections-app")]
+mod mesh_ab;
 #[cfg(feature = "qa-cat-arena")]
 mod cat_arena;
 
@@ -2369,6 +2371,8 @@ struct App {
     mesh_ready: VecDeque<MeshJobResult>,
     #[cfg(feature = "experimental-mesh-sections-app")]
     mesh_partial: Option<mesh_partial::State>,
+    #[cfg(feature = "experimental-mesh-sections-app")]
+    mesh_ab_probe: Option<mesh_ab::Probe>,
     /// Threads de geração e de meshing de chunks.
     generation: GenerationPool,
     city_profile: Option<save::end_city_profile::CityProfile>,
@@ -2635,6 +2639,8 @@ impl App {
             mesh_ready: VecDeque::new(),
             #[cfg(feature = "experimental-mesh-sections-app")]
             mesh_partial: None,
+            #[cfg(feature = "experimental-mesh-sections-app")]
+            mesh_ab_probe: None,
             // 3 + 3 threads no Ryzen 5600H (6 núcleos/12 threads):
             // sobra folga para a thread principal e o SO.
             generation: GenerationPool::new(3),
@@ -2912,6 +2918,17 @@ impl App {
             {
                 continue; // ficou obsoleto esperando o upload
             }
+            #[cfg(feature = "experimental-mesh-sections-app")]
+            let ab_metrics = if result.pos == crate::mesh_ab_scene::POS
+                && self.mesh_ab_probe.as_ref().is_some_and(|p|p.pending()) {
+                if let Some(p)=&result.partial {
+                    Some((p.sections.iter().flatten().map(mesh_ab::mesh_bytes).sum::<usize>(),
+                        p.sections.iter().flatten().count(),
+                        matches!(p.work,crate::mesh_publication_probe::Work::Delta{..})))
+                }else{
+                    Some((result.sections.iter().map(mesh_ab::mesh_bytes).sum::<usize>(),result.sections.len(),false))
+                }
+            }else{None};
             let t = Instant::now();
             #[cfg(feature = "experimental-mesh-sections-app")]
             let result = {
@@ -2922,7 +2939,13 @@ impl App {
                     let outcome=partial_upload(self,partial);
                     budget.spend(StreamQueue::Upload,t.elapsed().as_secs_f32()*1000.0);
                     upload_budget-=1;
-                    if matches!(outcome,Outcome::Published) { uploaded+=1; }
+                    if matches!(outcome,Outcome::Published) {
+                        uploaded+=1;
+                        if let (Some(probe),Some((bytes,sections,delta)))=(&mut self.mesh_ab_probe,ab_metrics) {
+                            probe.upload(result.pos,result.seq,result.worker_elapsed.as_secs_f64()*1000.,
+                                t.elapsed().as_secs_f64()*1000.,bytes,sections,delta);
+                        }
+                    }
                     else if outcome==Outcome::NeedFull || (was_delta && outcome==Outcome::UploadFailed) {
                         self.queue_mesh(result.pos); // base invalidada: uma tentativa Full
                     } else if outcome==Outcome::UploadFailed {
@@ -2937,6 +2960,11 @@ impl App {
             };
             if let Some(gfx) = &mut self.gfx {
                 gfx.upload_chunk(result.pos, &result.sections, result.connectivity);
+                #[cfg(feature = "experimental-mesh-sections-app")]
+                if let (Some(probe),Some((bytes,sections,delta)))=(&mut self.mesh_ab_probe,ab_metrics) {
+                    probe.upload(result.pos,result.seq,result.worker_elapsed.as_secs_f64()*1000.,
+                        t.elapsed().as_secs_f64()*1000.,bytes,sections,delta);
+                }
             }
             budget.spend(StreamQueue::Upload, t.elapsed().as_secs_f32() * 1000.0);
             upload_budget -= 1;
@@ -3031,6 +3059,10 @@ impl App {
             #[cfg(not(feature = "experimental-mesh-sections-app"))]
             self.meshing.submit(self.stream_epoch,seq,snapshot,self.world.registry.clone());
             budget.spend(StreamQueue::Snapshot, t.elapsed().as_secs_f32() * 1000.0);
+            #[cfg(feature = "experimental-mesh-sections-app")]
+            if let Some(probe)=&mut self.mesh_ab_probe {
+                probe.capture(pos,seq,t.elapsed().as_secs_f64()*1000.);
+            }
             if let (Some(probe),Some(ms)) = (&mut self.snapshot_probe,measured) {
                 probe.record(ms,self.snapshot_legacy); // uma captura enviada ao pool
             }
@@ -11905,6 +11937,33 @@ impl ApplicationHandler for App {
             self.settings = Settings::default();
             self.apply_settings(false);
         }
+        #[cfg(feature = "experimental-mesh-sections-app")]
+        match mesh_ab::Probe::from_env(self.mesh_partial.is_some()) {
+            Ok(None)=>{},
+            Ok(Some(probe))=>{
+                let expected=std::env::var_os("TECHCRAFT_JAVA_REF")
+                    .and_then(|p|std::fs::canonicalize(p).ok());
+                let valid=expected.as_ref().is_some_and(|expected|crate::texpack::global().is_some_and(|pack|{
+                    use crate::texture as t;
+                    std::fs::canonicalize(&pack.source_path).ok().as_ref()==Some(expected)
+                        && [t::TILE_STONE,t::TILE_DIRT,t::TILE_GRASS_TOP,t::TILE_WATER]
+                            .into_iter().all(|tile|pack.tile(tile).is_some())
+                }));
+                if qa.is_some()||!valid {
+                    self.startup_error=Some("Bancada malha exige a mesma referência Java local (sem outra QA)".into());
+                    event_loop.exit();return;
+                }
+                qa_entry=Some(probe.entry.clone());
+                self.settings=Settings::default();
+                self.settings.difficulty=crate::shell::Difficulty::Peaceful;
+                self.apply_settings(false);
+                self.mesh_ab_probe=Some(probe);
+            }
+            Err(error)=>{
+                self.startup_error=Some(error);
+                event_loop.exit();return;
+            }
+        }
         crate::diag::set_stage("janela: criando janela 1280x720");
         // Tela cheia persistida ja nasce aplicada (borderless no
         // monitor atual); F11/linha TELA CHEIA alternam depois.
@@ -11952,6 +12011,10 @@ impl ApplicationHandler for App {
         // reaplicar ate o jogador alternar (F11 ou configuracoes).
         self.fullscreen_applied = Some(self.settings.fullscreen);
         if let Some(entry) = qa_entry {
+            #[cfg(feature = "experimental-mesh-sections-app")]
+            if self.mesh_ab_probe.is_some() {
+                if let Some(gfx)=&self.gfx {gfx.window.set_title("Malha A/B: preparando e aquecendo");}
+            }
             self.start_loading("Preparando a mesma cena de terreno", shell_ui::PendingAction::Open(entry));
         }
         if let Some(gfx) = &self.gfx {
@@ -12345,6 +12408,15 @@ impl ApplicationHandler for App {
                 if self.screen == ShellScreen::Playing {
                     self.update(dt);
                     if self.terrain_probe.is_some() { self.day.time_of_day = 0.32; }
+                    #[cfg(feature = "experimental-mesh-sections-app")]
+                    if self.mesh_ab_probe.as_ref().is_some_and(|p|p.pending()
+                        && self.current_world.as_ref().is_some_and(|w|w.slug==p.entry.slug&&w.name==p.entry.name)) {
+                        self.day.time_of_day=0.32;
+                        self.weather.kind=WeatherKind::Clear;
+                        self.weather.remaining=360.;
+                        self.weather.intensity=0.;
+                        self.weather.flash=0.;
+                    }
                 } else if self.in_title_background() {
                     self.day.advance(dt.min(0.1) * 0.25);
                     self.audio.set_rain(0.0);
@@ -13307,6 +13379,11 @@ impl ApplicationHandler for App {
                                 crate::diag::info(&summary);
                             }
                         }
+                    }
+                    #[cfg(feature = "experimental-mesh-sections-app")]
+                    if let Some(mut probe)=self.mesh_ab_probe.take() {
+                        probe.frame(self,f64::from(dt)*1000.,cpu_sample);
+                        self.mesh_ab_probe=Some(probe);
                     }
                     // Carregamento: a tela já desenhou; agora executa
                     // abrir/criar mundo (ou volta da dimensão).

@@ -59,6 +59,8 @@ pub mod math;
 pub mod meshing;
 #[cfg(feature = "qa-mesh-sections")]
 pub mod mesh_publication_probe;
+#[cfg(feature = "experimental-mesh-sections-app")]
+pub mod mesh_ab_scene;
 pub mod mob_model;
 pub mod mobs;
 pub mod occlusion;
