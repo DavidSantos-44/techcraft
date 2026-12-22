@@ -219,9 +219,14 @@ pub fn advance_pulse(timer:&mut f32,dt:f32)->bool{
 }
 #[cfg(feature="experimental-beacon-parity")]
 pub fn pay_selection(world:&World,pos:IVec3,selection:BeaconSelection,inventory:&mut crate::item::Inventory,slot:usize)->Option<BeaconState>{
+    pay_selection_slot(world,pos,selection,inventory.slots.get_mut(slot)?)
+}
+#[cfg(feature="experimental-beacon-parity")]
+pub(crate) fn pay_selection_slot(world:&World,pos:IVec3,selection:BeaconSelection,payment:&mut Option<crate::item::ItemStack>)->Option<BeaconState>{
     if world.get_block(pos)!=crate::block::BEACON||!selection.valid_at(beacon_level(world,pos)){return None;}
-    let payment=inventory.slots.get(slot).copied().flatten()?;
-    if !is_beacon_payment(payment.item)||!inventory.consume_from(slot,1){return None;}
+    let stack=payment.as_mut()?;
+    if stack.count==0||!is_beacon_payment(stack.item){return None;}
+    stack.count-=1;if stack.count==0{*payment=None;}
     Some(BeaconState::selected(selection))
 }
 

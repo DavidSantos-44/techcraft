@@ -188,6 +188,8 @@ mod horses_ui;
 mod horse_equipment_ui;
 mod campfires_ui;
 mod cod_ui;
+#[cfg(feature="experimental-beacon-parity")]
+mod beacon_session_ui;
 mod snapshot_probe;
 mod terrain_probe;
 use shell_ui::{LoadingState, PendingAction, ShellScreen};

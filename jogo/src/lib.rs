@@ -10,6 +10,8 @@ pub mod anim;
 pub mod audio;
 pub mod swim_audio;
 pub mod beacon;
+#[cfg(feature="experimental-beacon-parity")]
+pub mod beacon_session;
 pub mod biome;
 pub mod block;
 pub mod building;

@@ -52,3 +52,29 @@ A instalação Java 1.21.1 local não estava conectada; nenhum desses resultados
 A UI deste candidato ainda transporta a transação por escolha cíclica de QA;
 não é a GUI original. Cor do feixe por vidro, Netherite e apresentação de
 partículas não fazem parte desta fatia.
+
+## Sessão transitória candidata (sem layout ativo)
+
+O [BeaconScreen Java 1.21.1](https://maven.fabricmc.net/docs/yarn-1.21.1%2Bbuild.3/net/minecraft/client/gui/screen/ingame/BeaconScreen.html)
+descreve os widgets de escolha primária/secundária, nível II e confirmar/cancelar.
+A [PaymentSlot](https://maven.fabricmc.net/docs/yarn-1.21.1%2Bbuild.1/net/minecraft/screen/BeaconScreenHandler.PaymentSlot.html)
+é separada do inventário comum. Os métodos públicos não mostram as coordenadas.
+A instalação local continua indisponível; não desenhamos uma substituição
+arbitrária nem incorporamos a arte. A sessão e o adaptador App ficam
+inativos até a futura integração com layout medido.
+
+A sessão tem um único item de pagamento real, seleção provisória, validação
+da dimensão/posição/bloco/nível atual na confirmação e custo de um item.
+Shift devolve ao inventário se houver espaço, sem consumir ou duplicar.
+Fechar/cancelar restitui o pagamento; com inventário cheio o App deixa uma
+única pilha recuperável. Q e Ctrl+Q retiram no máximo um (capacidade do slot)
+e não atuam com cursor ocupado. A confirmação fecha a sessão, sem cobrar
+duas vezes; o v83 não muda. A sessão é descartável e precisa ser fechada
+na troca de mundo/dimensão/abertura de outra tela e quando o bloco for
+removido; a futura UI deve ligar esses pontos, não manter um rascunho
+vivo entre a substituição e a re-colocação de um farol.
+
+Ainda conferir na instalação Java a seleção de secundário antes do primário,
+a troca de primário depois de escolher o nível II e os gestos completos da
+interface. Os testes atuais comprovam conservação de itens e consistência
+interna, não equivalência visual nem todas as bordas da interface.
