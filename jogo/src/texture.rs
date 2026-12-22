@@ -469,7 +469,9 @@ pub const TILE_HONEYCOMB:u16=TILE_BEEHIVE_FULL+1;
 pub const TILE_HONEY_BOTTLE:u16=TILE_HONEYCOMB+1;
 pub const TILE_HONEYCOMB_BLOCK:u16=TILE_HONEY_BOTTLE+1;
 pub const TILE_BEE_SHEET:u16=TILE_HONEYCOMB_BLOCK+1;
-pub const ATLAS_LAYERS:u32=TILE_BEE_SHEET as u32+4;
+pub const TILE_RABBIT_HIDE:u16=TILE_BEE_SHEET+4;
+pub const TILE_COOKED_COD:u16=TILE_RABBIT_HIDE+1;
+pub const ATLAS_LAYERS:u32=TILE_COOKED_COD as u32+1;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -4490,6 +4492,18 @@ pub fn generate_atlas() -> Vec<u8> {
     for sheet in [crate::mob_model::EntitySheet::Bee,crate::mob_model::EntitySheet::BeeNectar,crate::mob_model::EntitySheet::BeeAngry,crate::mob_model::EntitySheet::BeeAngryNectar]{
         out.extend_from_slice(&crate::mob_model::procedural_sheet(sheet));
     }
+    // Own neutral placeholders; the local runtime resource pack replaces both.
+    for y in 0..TILE_SIZE as i32 {for x in 0..TILE_SIZE as i32 {
+        let (x,y)=(x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32);
+        let body=(4..=11).contains(&x)&&(3..=12).contains(&y);
+        let lobes=(2..=13).contains(&x)&&(5..=10).contains(&y);
+        let px=if body||lobes {shade([0.68,0.48,0.35],0.85+0.15*rand(TILE_RABBIT_HIDE,x,y,173))}else{[0,0,0,0]};
+        out.extend_from_slice(&px);
+    }}
+    let cod=crate::icones::icone_plano_do_nome("bacalhau assado").expect("existing own icon").pixels();
+    for y in 0..TILE_SIZE as usize {for x in 0..TILE_SIZE as usize {
+        out.extend_from_slice(&cod[(y*16/TILE_SIZE as usize)*16+x*16/TILE_SIZE as usize]);
+    }}
     debug_assert_eq!(out.len(), (ATLAS_LAYERS * TILE_SIZE * TILE_SIZE * 4) as usize);
     out
 }

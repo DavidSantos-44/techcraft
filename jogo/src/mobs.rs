@@ -336,7 +336,7 @@ pub fn mob_def(kind: MobKind) -> MobDef {
             aggro_range: 0.0,
             burns_in_day: false,
             xp: (1, 3),
-            drop: (crate::item::ITEM_RAW_RABBIT, 0, 1),
+            drop: (crate::item::ITEM_RAW_RABBIT, 1, 1),
             // Pé raro: sorteio especial em death_loot_all (10%).
             extra_drop: Some((crate::item::ITEM_RABBIT_FOOT, 1, 1)),
         },
@@ -764,7 +764,7 @@ impl Mob {
             // Pé de coelho é raro (10%), não metade das mortes.
             if self.kind == MobKind::Rabbit
                 && item == crate::item::ITEM_RABBIT_FOOT
-                && self.next_rand() % 100 >= 10
+                && (!killed_by_player || self.next_rand() % 100 >= 10)
             {
                 continue;
             }
@@ -774,9 +774,17 @@ impl Mob {
                 min
             };
             if count > 0 {
-                let item = if self.kind == MobKind::Sheep && item == ITEM_WOOL { self.wool_color().wool() } else { item };
+                let item = if self.kind == MobKind::Sheep && item == ITEM_WOOL { self.wool_color().wool() }
+                    else if self.kind == MobKind::Rabbit && item == crate::item::ITEM_RAW_RABBIT && self.burn_timer>0. {
+                        crate::item::ITEM_COOKED_RABBIT
+                    } else { item };
                 stacks.push(ItemStack::new(registry, item, count));
             }
+        }
+        // Candidate fallback, independent of meat cooking. Runtime Java loot
+        // still takes precedence and is not supplemented here.
+        if self.kind==MobKind::Rabbit && self.next_rand()%2==0 {
+            stacks.push(ItemStack::new(registry,crate::item::ITEM_RABBIT_HIDE,1));
         }
         // Pool vanilla de zumbi: 2,5% sem Saque, uma das três
         // entradas equiprováveis. Só neste fallback, nunca soma

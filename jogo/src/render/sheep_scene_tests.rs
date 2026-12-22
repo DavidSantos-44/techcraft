@@ -98,3 +98,42 @@ fn geral_ovelhas_cores_preparadas_app() {
     assert_eq!(wool_units,u32::from(wool.count));
     println!("GENERAL_SHEEP_PREPARED_APP_OK dye=1 shears=1 wool=1 gate_walk=1 wheat=2 orange=1 reopens=2 before_save_unchanged=1");
 }
+
+#[test]
+fn rabbit_hide_app_combat_drop_and_reopen() {
+    use crate::item::{ITEM_RABBIT_HIDE,ITEM_DIAMOND_SWORD,ITEM_RAW_RABBIT};
+    let mut app=App::build(AudioEngine::silent_for_test);
+    app.world=World::new(97);
+    let pos=Vec3::new(8.5,150.,8.5);
+    for x in 5..=11{for z in 5..=12{
+        app.world.set_block_quiet(IVec3::new(x,149,z),crate::block::GRASS);
+    }}
+    app.player=Player::new(Vec3::new(8.5,150.,11.1));
+    let target=pos+Vec3::new(0.,0.25,0.)-app.player.eye();
+    app.player.yaw=(-target.x).atan2(-target.z);app.player.pitch=target.y.atan2(target.x.hypot(target.z));
+    app.screen=ShellScreen::Playing;app.grabbed=true;app.eco=None;app.ui_open=false;
+    app.survival.mode=GameMode::Survival;
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_DIAMOND_SWORD,1));
+    app.survival.inventory.selected=0;
+    let mut kills=0;let mut hides=0;
+    // Deterministic seeds, actual attack route, not fabricated dropped items.
+    for seed in 100..164{
+        let mut rabbit=Mob::new(MobKind::Rabbit,pos,seed);rabbit.health=1.;
+        app.mobs=vec![rabbit];app.attack_cooldown=0.;
+        assert!(app.attack_tick());assert!(app.mobs.is_empty());
+        kills+=1;
+        hides=app.drops.iter().filter(|d|d.stack.item==ITEM_RABBIT_HIDE).map(|d|u32::from(d.stack.count)).sum::<u32>();
+        if hides>=4{break;}
+    }
+    assert_eq!(hides,4);
+    assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_RAW_RABBIT).map(|d|u32::from(d.stack.count)).sum::<u32>(),kills);
+    let dir=std::env::temp_dir().join(format!("techcraft-hide-app-{}",std::process::id()));
+    std::fs::create_dir(&dir).unwrap();let path=dir.join("mundo.dvxl");
+    app.current_world=Some(crate::shell::WorldEntry{name:"QA pele".into(),slug:"qa-pele".into(),dir:dir.clone(),
+        save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None});
+    assert!(app.save_game());app.load_save_from(&path).unwrap();
+    let hides_after=app.drops.iter().filter(|d|d.stack.item==ITEM_RABBIT_HIDE).map(|d|u32::from(d.stack.count)).sum::<u32>();
+    assert_eq!(hides_after,4);
+    std::fs::remove_dir_all(dir).unwrap();
+    println!("RABBIT_HIDE_APP_OK hides=4 dropped=1 reopened=1");
+}
