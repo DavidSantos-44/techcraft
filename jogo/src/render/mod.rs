@@ -3341,7 +3341,7 @@ impl App {
                 let (applied, _) = self.survival.damage_reduced(damage, &self.items);
                 let dir = Vec3::new(player_center.x - center.x, 0.0, player_center.z - center.z).normalized();
                 self.player.knockback = self.player.knockback + dir * 7.0 + Vec3::new(0.0, 3.0, 0.0);
-                self.survival.effects.apply(EffectKind::Wither, 0, WITHER_EFFECT_SECS);
+                self.survival.effects.apply_java_duration(EffectKind::Wither, 0, WITHER_EFFECT_SECS);
                 println!("Explosao do wither: -{applied:.0} de vida e murcha ({:.0}/20)", self.survival.health);
             }
         }
@@ -3352,7 +3352,7 @@ impl App {
                 continue;
             }
             let damage = 12.0 * (1.0 - dist / reach);
-            self.mobs[index].effects.apply(EffectKind::Wither, 0, WITHER_EFFECT_SECS);
+            self.mobs[index].effects.apply_java_duration(EffectKind::Wither, 0, WITHER_EFFECT_SECS);
             let dir = Vec3::new(mob_center.x - center.x, 0.0, mob_center.z - center.z);
             if self.mobs[index].hurt(damage, dir) {
                 let mob = self.mobs.remove(index);
@@ -3460,9 +3460,9 @@ impl App {
             }
             if beacon_covers(level, pos, self.player.pos) {
                 let amplifier = beacon_amplifier(level, state.secondary_regen);
-                self.survival.effects.apply(effect, amplifier, beacon_duration(level));
+                self.survival.effects.apply_java_duration(effect, amplifier, beacon_duration(level));
                 if state.secondary_regen && level >= 4 {
-                    self.survival.effects.apply(EffectKind::Regeneration, 0, beacon_duration(level));
+                    self.survival.effects.apply_java_duration(EffectKind::Regeneration, 0, beacon_duration(level));
                 }
             }
         }
@@ -9195,7 +9195,7 @@ impl App {
             );
         }
         if outcome.player_wither_secs > 0.0 && targetable && self.hostile_damage(1.0) > 0.0 {
-            self.survival.effects.apply(EffectKind::Wither, 0, outcome.player_wither_secs);
+            self.survival.effects.apply_java_duration(EffectKind::Wither, 0, outcome.player_wither_secs);
             println!("Esqueleto wither: murcha aplicada!");
         }
         for morte in outcome.deaths {
@@ -9299,7 +9299,7 @@ impl App {
                 );
                 self.player.knockback = self.player.knockback + outcome.player_knockback;
                 if outcome.player_wither_secs > 0.0 {
-                    self.survival.effects.apply(EffectKind::Wither, 0, outcome.player_wither_secs);
+                    self.survival.effects.apply_java_duration(EffectKind::Wither, 0, outcome.player_wither_secs);
                 }
                 println!("Chefe wither bateu: -{applied:.0} de vida e murcha ({:.0}/20)", self.survival.health);
             }
@@ -9458,7 +9458,7 @@ impl App {
                     });
                     if let Some(index) = hit_index {
                         let dir = Vec3::new(projectile.vel.x, 0.0, projectile.vel.z);
-                        self.mobs[index].effects.apply(EffectKind::Wither, 0, WITHER_EFFECT_SECS);
+                        self.mobs[index].effects.apply_java_duration(EffectKind::Wither, 0, WITHER_EFFECT_SECS);
                         if self.mobs[index].hurt(projectile.damage, dir) {
                             let mob = self.mobs.remove(index);
                             let (kind, pos) = (mob.kind, mob.pos);
@@ -9502,7 +9502,7 @@ impl App {
                         self.player.knockback =
                             self.player.knockback + dir * 6.0 + Vec3::new(0.0, 2.5, 0.0);
                         if self.hostile_damage(1.0) > 0.0 {
-                            self.survival.effects.apply(EffectKind::Wither, 0, WITHER_EFFECT_SECS);
+                            self.survival.effects.apply_java_duration(EffectKind::Wither, 0, WITHER_EFFECT_SECS);
                         }
                         println!("Cranio do wither: -{applied:.0} de vida e murcha ({:.0}/20)", self.survival.health);
                         let radius = wither_blast_radius(self.settings.difficulty, false);

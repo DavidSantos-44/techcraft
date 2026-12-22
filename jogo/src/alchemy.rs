@@ -264,13 +264,28 @@ impl EffectSet {
     /// A cadência Java depende da duração restante divisível pelo
     /// período em ticks (veneno II: 25 >> 1 = 12, e não 12,5).
     pub fn apply_java_periodic(&mut self, kind: EffectKind, amplifier: u8, ticks: u32) {
-        if ticks == 0 || java_period(kind, amplifier).is_none() { return; }
+        if ticks == 0 || ticks > 1_000_000 || java_period(kind, amplifier).is_none() { return; }
         let duration = ticks as f32 / 20.0;
         if self.get(kind).is_some_and(|old| old.amplifier > amplifier ||
             (old.amplifier == amplifier && old.remaining >= duration)) { return; }
         self.apply(kind, amplifier, duration);
         if let Some(effect) = self.slots.iter_mut().flatten().find(|e| e.kind == kind) {
             effect.java_periodic = true;
+        }
+    }
+
+    /// Efeitos periódicos novos usam ticks inteiros; a fase antiga só
+    /// é restaurada a partir de saves anteriores. Os outros efeitos
+    /// conservam a aplicação existente, sem mudar suas durações.
+    pub fn apply_java_duration(&mut self, kind: EffectKind, amplifier: u8, duration: f32) {
+        if java_period(kind, amplifier).is_some() {
+            if !duration.is_finite() || duration <= 0.0 { return; }
+            let ticks = (f64::from(duration) * 20.0).round();
+            if ticks >= 1.0 && ticks <= 1_000_000.0 {
+                self.apply_java_periodic(kind, amplifier, ticks as u32);
+            }
+        } else {
+            self.apply(kind, amplifier, duration);
         }
     }
 
@@ -286,7 +301,7 @@ impl EffectSet {
                 let ticks = f64::from(e.remaining)*20.0;
                 if java_period(e.kind,e.amplifier).is_none()
                     || !(0.0..0.050001).contains(&e.tick_accum)
-                    || (ticks - ticks.round()).abs() > 0.001 || ticks < 1.0 { return false; }
+                    || (ticks - ticks.round()).abs() > (ticks * f64::from(f32::EPSILON)).max(0.001) || ticks < 1.0 || ticks > 1_000_001.0 { return false; }
                 e.java_periodic = true;
                 seen |= bit;
             }
@@ -308,8 +323,12 @@ impl EffectSet {
                 // Fome e absorção têm atualização por tick (independente do nível).
                 // Guarda duração em ticks inteiros e fração sub-tick,
                 // sem os erros cumulativos da subtração de segundos.
-                let remaining_ticks = (f64::from(effect.remaining) * 20.0 - 1e-4)
-                    .ceil().max(1.0) as u32;
+                let remaining = f64::from(effect.remaining) * 20.0;
+                let remaining_ticks = if effect.java_periodic {
+                    remaining.round().max(1.0) as u32
+                } else {
+                    (remaining - 1e-4).ceil().max(1.0) as u32
+                };
                 let total = (f64::from(effect.tick_accum) + f64::from(dt)).max(0.0);
                 let ticks = ((total * 20.0 + 1e-7).floor() as u32).min(remaining_ticks);
                 let left = remaining_ticks - ticks;
@@ -953,7 +972,7 @@ pub fn apply_potion_to_player(survival: &mut SurvivalState, spec: PotionSpec, fa
             _ => {}
         }
     } else {
-        survival.effects.apply(kind, amplifier, duration * factor.clamp(0.0, 1.0));
+        survival.effects.apply_java_duration(kind, amplifier, duration * factor.clamp(0.0, 1.0));
     }
 }
 
@@ -989,7 +1008,7 @@ pub fn apply_potion_to_mob(mob: &mut Mob, spec: PotionSpec, factor: f32) -> bool
             mob.hurt(-delta, Vec3::ZERO)
         }
     } else {
-        mob.effects.apply(kind, amplifier, duration * factor.clamp(0.0, 1.0));
+        mob.effects.apply_java_duration(kind, amplifier, duration * factor.clamp(0.0, 1.0));
         false
     }
 }

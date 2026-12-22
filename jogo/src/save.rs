@@ -4267,6 +4267,8 @@ mod absorption_footer_test {
         let mut st=crate::survival::SurvivalState::new();
         st.inventory.slots[0]=Some(crate::item::ItemStack::new(&items,crate::item::ITEM_GOLDEN_APPLE,1));
         assert!(st.eat_selected(&items));
+        // Exercita exclusivamente o footer v50: v52 é testado abaixo.
+        st.effects.remove(crate::alchemy::EffectKind::Regeneration);
         let pos=crate::math::Vec3::new(0.5,90.,0.5);
         let p=PlayerSave::new(pos,0.,0.,pos,st);
         let bytes=game_to_bytes(&World::new(7),Some(&p),&HashMap::new());
