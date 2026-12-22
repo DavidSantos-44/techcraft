@@ -1,7 +1,7 @@
 //! Transporte de música original local: Vorbis estéreo, fio de decode
 //! separado, fila limitada e leitura não bloqueante no mixer. Não escolhe
 //! a música por bioma nem implementa o calendário de músicas do Java.
-use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
+use std::sync::{Arc,atomic::{AtomicBool,Ordering},mpsc::{self, Receiver, SyncSender, TryRecvError}};
 
 pub const BLOCK_FRAMES: usize = 4096;
 // Fila 128 KiB PCM, mais blocos em produção/consumo (até 192 KiB).
@@ -25,18 +25,29 @@ pub struct MusicStream {
     block: Vec<Stereo>,
     offset: usize,
     state: StreamState,
+    cancelled:Arc<AtomicBool>,
+}
+impl Drop for MusicStream{
+    fn drop(&mut self){self.cancelled.store(true,Ordering::Relaxed);}
 }
 impl MusicStream {
     /// A leitura do arquivo/ZIP e o decode acontecem apenas no fio de
     /// trabalho; o chamador entrega uma closure com sua fonte indexada.
     pub fn start(load: impl FnOnce() -> Result<Vec<u8>,String> + Send + 'static, rate:u32) -> Result<Self,String>{
-        if !(8_000..=192_000).contains(&rate){return Err("taxa de saída inválida".into());}
+        Self::start_at(load,rate,0)
+    }
+    /// Posição solicitada em frames da taxa de saída. Descarte ocorre
+    /// no produtor mantendo a fase de reamostragem (sem guardar PCM
+    /// anterior). Não determina quando o jogo deve retomar um disco.
+    pub fn start_at(load:impl FnOnce()->Result<Vec<u8>,String>+Send+'static,rate:u32,skip:u64)->Result<Self,String>{
+        if !(8_000..=192_000).contains(&rate)||skip>rate as u64*MAX_SECONDS{return Err("taxa/posição de saída inválida".into());}
         let(tx,rx)=mpsc::sync_channel(QUEUE_BLOCKS);
+        let cancelled=Arc::new(AtomicBool::new(false));let worker_cancelled=Arc::clone(&cancelled);
         std::thread::Builder::new().name("techcraft-music".into()).spawn(move || {
-            let result=load().and_then(|bytes|decode(bytes,rate,&tx));
+            let result=load().and_then(|bytes|decode(bytes,rate,skip,&tx,&worker_cancelled));
             let _=tx.send(Message::End(result));
         }).map_err(|e|format!("fio de música: {e}"))?;
-        Ok(Self{rx,block:Vec::new(),offset:0,state:StreamState::Waiting})
+        Ok(Self{rx,block:Vec::new(),offset:0,state:StreamState::Waiting,cancelled})
     }
     pub fn state(&self)->&StreamState{&self.state}
     /// Retorna rapidamente em underrun (silêncio do mixer). Somente o
@@ -77,7 +88,7 @@ impl Resample {
         Ok(())
     }
 }
-fn decode(bytes:Vec<u8>,rate:u32,tx:&SyncSender<Message>)->Result<(),String>{
+fn decode(bytes:Vec<u8>,rate:u32,mut skip:u64,tx:&SyncSender<Message>,cancelled:&AtomicBool)->Result<(),String>{
     if bytes.len()>MAX_ENCODED_BYTES{return Err("música grande demais".into());}
     let mut reader=lewton::inside_ogg::OggStreamReader::new(std::io::Cursor::new(bytes)).map_err(|e|format!("música Vorbis: {e}"))?;
     let from=reader.ident_hdr.audio_sample_rate;
@@ -86,6 +97,7 @@ fn decode(bytes:Vec<u8>,rate:u32,tx:&SyncSender<Message>)->Result<(),String>{
     let mut rs=Resample::new(from,rate);
     let mut block=Vec::with_capacity(BLOCK_FRAMES);
     let mut emit=|frame|{
+        if skip>0{skip-=1;return Ok(());}
         block.push(frame);
         if block.len()==BLOCK_FRAMES{
             tx.send(Message::Samples(std::mem::replace(&mut block,Vec::with_capacity(BLOCK_FRAMES)))).map_err(|_|"música cancelada".to_owned())?;
@@ -93,6 +105,7 @@ fn decode(bytes:Vec<u8>,rate:u32,tx:&SyncSender<Message>)->Result<(),String>{
         Ok(())
     };
     while let Some(packet)=reader.read_dec_packet_itl().map_err(|e|format!("pacote Vorbis: {e}"))?{
+        if cancelled.load(Ordering::Relaxed){return Err("música cancelada".into());}
         if packet.len()%channels!=0{return Err("música: pacote desalinhado".into());}
         for f in packet.chunks_exact(channels){
             if rs.input>=from as u64*MAX_SECONDS{return Err("música excede duração máxima".into());}

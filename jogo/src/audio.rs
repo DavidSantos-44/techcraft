@@ -1370,7 +1370,10 @@ impl AudioEngine {
     /// Transporte de disco local para o futuro App jukebox; nenhum
     /// som procedural ou de outro item substitui disco ausente.
     pub fn play_local_record(&mut self,key:RecordKey,event:&str,fallback_indexed:Option<&str>,gain:[f32;2])->Option<String>{
-        let(name,stream)=self.sound_pack.as_ref()?.stream_local_event(event,fallback_indexed,self.counter)?;
+        self.play_local_record_from(key,event,fallback_indexed,gain,0)
+    }
+    pub fn play_local_record_from(&mut self,key:RecordKey,event:&str,fallback_indexed:Option<&str>,gain:[f32;2],start_frame:u64)->Option<String>{
+        let(name,stream)=self.sound_pack.as_ref()?.stream_local_event_from(event,fallback_indexed,self.counter,start_frame)?;
         self.mixer.lock().ok()?.start_record(key,stream,gain).then_some(name)
     }
     pub fn stop_local_record(&mut self,key:RecordKey)->bool{

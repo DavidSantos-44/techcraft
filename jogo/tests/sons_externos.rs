@@ -1077,3 +1077,31 @@ fn jukebox_stream_event_indexado_canais_independentes(){
     assert!(mixer.has_loop(false));
     println!("MUSIC_RECORD_STREAM_OK json=1 fallback=1 dimensions=2 stopped=1 cap=4 replace=1 ambient_kept=1 missing=2");
 }
+
+#[test]
+fn musica_retomada_fase_exata_e_fim_sem_pcm_inventado(){
+    use jogo_voxel::music_stream::{MusicStream,StreamState};
+    fn drain(mut stream:MusicStream)->Vec<[f32;2]>{
+        let mut frames=Vec::new();let deadline=std::time::Instant::now()+std::time::Duration::from_secs(15);
+        loop{
+            if let Some(f)=stream.next_frame(){frames.push(f);}
+            else{match stream.state(){
+                StreamState::Ended=>break,
+                StreamState::Failed(e)=>panic!("{e}"),
+                _=>std::thread::yield_now(),
+            }}
+            assert!(std::time::Instant::now()<deadline);
+        }
+        frames
+    }
+    const STEREO:&[u8]=include_bytes!("fixtures/music_own_stereo_61s.ogg");
+    let full=drain(MusicStream::start(||Ok(STEREO.to_vec()),8000).unwrap());
+    let tail=drain(MusicStream::start_at(||Ok(STEREO.to_vec()),8000,400003).unwrap());
+    assert_eq!(tail,full[400003..]);assert_eq!(tail.len(),89997);
+    let all=drain(MusicStream::start(||Ok(FIXTURE_OGG.to_vec()),44100).unwrap());
+    let resampled=drain(MusicStream::start_at(||Ok(FIXTURE_OGG.to_vec()),44100,137).unwrap());
+    assert_eq!(resampled,all[137..]);
+    assert!(drain(MusicStream::start_at(||Ok(FIXTURE_OGG.to_vec()),44100,30000).unwrap()).is_empty());
+    assert!(MusicStream::start_at(||Ok(FIXTURE_OGG.to_vec()),44100,u64::MAX).is_err());
+    println!("MUSIC_RESUME_OK long_skip=400003 long_tail=89997 resample_offset=137 beyond_end=0 oversized_rejected=1");
+}
