@@ -4,7 +4,7 @@
 //! TradeOffer (Yarn Java 1.21.1). Não copia código nem assets Mojang.
 
 use crate::item::{Inventory,ItemId,ItemRegistry,ItemStack};
-use crate::village::{VillagerData,TradeOffer,TradeReceipt,TradeError,trade_quote,record_trade,OFFERS_PER_PROFESSION};
+use crate::village::{VillagerData,TradeOffer,TradeReceipt,TradeError,trade_quote,trade_offers,record_trade,OFFERS_PER_PROFESSION};
 
 pub const VISIBLE_OFFERS:usize=7;
 
