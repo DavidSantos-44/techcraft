@@ -68,7 +68,9 @@ pub fn update_threats_with_extra(mobs:&mut [Mob],world:&crate::world::World,play
         if !world.is_resident(mob.pos.block_pos())||(mob.pos-player_pos).length()>80.{continue;}
         let bb=mob.aabb();let lower=Vec3::new(0.,0.1,0.);
         let grounded=crate::physics::aabb_collides(world,Aabb{min:bb.min-lower,max:bb.max-lower})
-            &&!crate::block::is_water(world.get_block(mob.pos.block_pos()));
+            // Same bounded fluid surface/AABB query as the player, not just
+            // the cell containing the center of its feet; no flow computed.
+            &&!crate::fluid::water_contact(world,bb,false).0;
         let near=|p:Vec3|(p-mob.pos).length()<=THREAT_RANGE;
         let threat=mob.hurt_timer>0.||player_threat&&near(player_pos)||undead.iter().any(|&p|near(p));
         mob.armadillo_threat_tick(threat,grounded,dt.min(0.05));

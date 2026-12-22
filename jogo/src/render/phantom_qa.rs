@@ -519,6 +519,25 @@ mod tests {
     }
 
     #[test]
+    fn armadillo_body_water_contact_and_air_refuse_roll(){
+        let mut app=arena();app.eco=None;
+        let p=Vec3::new(8.8,97.,8.5);
+        app.mobs=vec![crate::mobs::Mob::new(crate::mobs::MobKind::Armadillo,p,901),
+            crate::mobs::Mob::new(crate::mobs::MobKind::Skeleton,p+Vec3::new(2.,0.,0.),903)];
+        app.update_armadillo_threats_qa(0.05);assert!(app.mobs[0].armadillo_rolled());
+        let water=IVec3::new(9,97,8);
+        app.world.set_block_quiet(water,crate::block::WATER);
+        assert!(!crate::block::is_water(app.world.get_block(p.block_pos())));
+        assert!(crate::fluid::water_contact(&app.world,app.mobs[0].aabb(),false).0);
+        app.update_armadillo_threats_qa(0.05);assert!(!app.mobs[0].armadillo_rolled());
+        app.world.set_block_quiet(water,crate::block::AIR);
+        app.update_armadillo_threats_qa(0.05);assert!(app.mobs[0].armadillo_rolled());
+        app.mobs[0].pos.y+=1.;
+        app.update_armadillo_threats_qa(0.05);assert!(!app.mobs[0].armadillo_rolled());
+        println!("ARMADILLO_WATER_AABB_OK dry=2 lateral_water=1 center_dry=1 airborne=1 no_flow_calc=1");
+    }
+
+    #[test]
     fn encontro_de_qa_mergulha_e_aplica_dano_uma_vez_antes_do_recuo() {
         let mut app = arena();
         let center = (app.player.aabb().min + app.player.aabb().max) * 0.5;
