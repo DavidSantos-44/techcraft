@@ -97,13 +97,14 @@ enum Criterion{
     Consume(Option<crate::vanilla_data::recipe_discovery::Predicate>),
     Slept,
     Crafted(String),
+    Enchanted(Option<crate::vanilla_data::recipe_discovery::Predicate>,CountRange),
     Unsupported,
 }
 #[derive(Clone,Debug)]
-pub enum Event<'a>{ Tick, InventoryChanged{changed:Option<&'a ItemStack>,inventory:&'a InventorySnapshot}, ChangedDimension{from:Dimension,to:Dimension}, RecipeUnlocked(&'a str), Consumed(&'a ItemStack), Slept, RecipeCrafted(&'a str) }
-impl Event<'_>{fn index(&self)->usize{match self{Self::Tick=>0,Self::InventoryChanged{..}=>1,Self::ChangedDimension{..}=>2,Self::RecipeUnlocked(_)=>3,Self::Consumed(_)=>4,Self::Slept=>5,Self::RecipeCrafted(_)=>6}}}
+pub enum Event<'a>{ Tick, InventoryChanged{changed:Option<&'a ItemStack>,inventory:&'a InventorySnapshot}, ChangedDimension{from:Dimension,to:Dimension}, RecipeUnlocked(&'a str), Consumed(&'a ItemStack), Slept, RecipeCrafted(&'a str), Enchanted{item:&'a ItemStack,levels:u32} }
+impl Event<'_>{fn index(&self)->usize{match self{Self::Tick=>0,Self::InventoryChanged{..}=>1,Self::ChangedDimension{..}=>2,Self::RecipeUnlocked(_)=>3,Self::Consumed(_)=>4,Self::Slept=>5,Self::RecipeCrafted(_)=>6,Self::Enchanted{..}=>7}}}
 impl Criterion{
-    fn index(&self)->Option<usize>{match self{Self::Tick=>Some(0),Self::Inventory(_)=>Some(1),Self::Dimension(..)=>Some(2),Self::Recipe(_)=>Some(3),Self::Consume(_)=>Some(4),Self::Slept=>Some(5),Self::Crafted(_)=>Some(6),Self::Unsupported=>None}}
+    fn index(&self)->Option<usize>{match self{Self::Tick=>Some(0),Self::Inventory(_)=>Some(1),Self::Dimension(..)=>Some(2),Self::Recipe(_)=>Some(3),Self::Consume(_)=>Some(4),Self::Slept=>Some(5),Self::Crafted(_)=>Some(6),Self::Enchanted(..)=>Some(7),Self::Unsupported=>None}}
     fn matches(&self,event:&Event<'_>)->bool{match (self,event){
         (Self::Tick,Event::Tick)=>true,
         (Self::Inventory(p),Event::InventoryChanged{changed,inventory})=>p.matches(*changed,inventory),
@@ -112,6 +113,9 @@ impl Criterion{
         (Self::Consume(p),Event::Consumed(s))=>s.count>0&&p.as_ref().is_none_or(|p|p.matches_stack(s)),
         (Self::Slept,Event::Slept)=>true,
         (Self::Crafted(id),Event::RecipeCrafted(r))=>id.as_str()==*r,
+        (Self::Enchanted(p,levels),Event::Enchanted{item,levels:spent})=>
+            (1..=3).contains(spent)&&item.count==1&&!item.enchants.is_empty()
+            &&levels.matches(*spent as usize)&&p.as_ref().is_none_or(|p|p.matches_stack(item)),
         _=>false
     }}
 }
@@ -138,6 +142,12 @@ fn criterion(j:&Json,tags:&TagBake,resolve:&impl Fn(&str)->Option<ItemId>)->Opti
         // Ingredientes/componentes exigem a pilha transacional de cada
         // célula; neste recorte só a chave local única está comprovada.
         "minecraft:recipe_crafted" if fields(c,&["recipe_id"])=>Some(Criterion::Crafted(key(c.get("recipe_id")?.as_str()?)?)),
+        // O servidor Java 1.21.1 emite a pilha já encantada (livro
+        // convertido) e o custo do botão 1/2/3, não o nível exibido.
+        "minecraft:enchanted_item" if fields(c,&["item","levels"])=>{
+            let item=match c.get("item"){Some(v)=>Some(crate::vanilla_data::recipe_discovery::predicate(v,tags,resolve)?),None=>None};
+            Some(Criterion::Enchanted(item,CountRange::parse(c.get("levels"))?))
+        }
         _=>None
     }
 }
@@ -222,7 +232,7 @@ impl Advancement{
 #[derive(Debug,Default)]
 pub struct Catalog{
     pub entries:Vec<Advancement>,
-    indices:[Vec<(usize,usize)>;7],
+    indices:[Vec<(usize,usize)>;8],
 }
 impl Catalog{
     pub fn new(mut entries:Vec<Advancement>)->Option<Self>{
@@ -236,7 +246,7 @@ impl Catalog{
             let mut seen=BTreeSet::new();let mut next=a.parent.as_ref();
             while let Some(p)=next{if !seen.insert(p)||p==&a.id{return None;}next=index.get(p).and_then(|a|a.parent.as_ref());}
         }
-        let mut indices:[Vec<(usize,usize)>;7]=Default::default();
+        let mut indices:[Vec<(usize,usize)>;8]=Default::default();
         for (i,a) in entries.iter().enumerate(){for (j,(_,c)) in a.criteria.iter().enumerate(){if let Some(kind)=c.index(){indices[kind].push((i,j));}}}
         Some(Self{entries,indices})
     }
@@ -483,4 +493,30 @@ fn advancement_qa_envelope_preserva_save_real_e_recusa_leitor_comum(){
     let mut corrupt=bytes.clone();corrupt[n-1]^=1;assert!(split_qa_save(&corrupt).is_err());
     assert!(wrap_qa_save(crate::save::world_to_bytes(&w),&progress).is_err());
     println!("ADVANCEMENT_QA_SAVE_OK version=69 inner_exact=1 reopens=2 ordinary_refusal=1 corrupt=4 no_player=1");
+}
+
+#[cfg(test)]
+#[test]
+fn enchanted_item_rules_post_transaction_no_level_requirement_confusion(){
+    use crate::{item::{ItemRegistry,ITEM_BOOK,ITEM_ENCHANTED_BOOK},enchant::Enchantment};
+    let items=ItemRegistry::new();let tags=TagBake::default();
+    let resolve=|id:&str|match id{"minecraft:book"=>Some(ITEM_BOOK),"minecraft:enchanted_book"=>Some(ITEM_ENCHANTED_BOOK),_=>None};
+    let mut rules=Vec::new();
+    for (name,conditions) in [("any","{}"),("exact",r#"{"levels":3,"item":{"items":"minecraft:enchanted_book"}}"#),
+        ("range",r#"{"levels":{"min":2,"max":3}}"#),("required",r#"{"levels":6}"#),("before",r#"{"item":{"items":"minecraft:book"}}"#),
+        ("unsupported",r#"{"item":{"components":{"minecraft:custom_name":"não"}}}"#),("bad",r#"{"levels":{"min":4,"max":3}}"#)]{
+        let data=format!(r#"{{"criteria":{{"done":{{"trigger":"minecraft:enchanted_item","conditions":{conditions}}}}},"rewards":{{"experience":1}}}}"#);
+        rules.push(Advancement::from_local(&format!("story/{name}"),data.as_bytes(),&tags,resolve).unwrap());
+    }
+    assert_eq!(rules.iter().map(|a|a.supported_criteria()).sum::<usize>(),5);
+    let catalog=Catalog::new(rules).unwrap();let mut progress=Progress::default();let mut xp=crate::experience::Experience::new();
+    let book=ItemStack::new(&items,ITEM_BOOK,1);
+    assert!(progress.observe_xp(&catalog,Event::Enchanted{item:&book,levels:3},&mut xp).is_empty());
+    let mut result=ItemStack::new(&items,ITEM_ENCHANTED_BOOK,1);result.enchants.set(Enchantment::Sharpness,1);
+    for level in [0,6,u32::MAX]{assert!(progress.observe_xp(&catalog,Event::Enchanted{item:&result,levels:level},&mut xp).is_empty());}
+    let ids=progress.observe_xp(&catalog,Event::Enchanted{item:&result,levels:3},&mut xp).into_iter().map(|a|a.id.as_str()).collect::<Vec<_>>();
+    assert_eq!(ids,["minecraft:story/any","minecraft:story/exact","minecraft:story/range"]);assert_eq!(xp.total,3);
+    assert!(progress.observe_xp(&catalog,Event::Enchanted{item:&result,levels:3},&mut xp).is_empty());
+    assert_eq!(xp.total,3);assert_eq!(Progress::decode(&progress.encode().unwrap()),Some(progress));
+    println!("ADVANCEMENT_ENCHANT_RULE_OK post_item=1 cost=3 rejected=4 unsupported=2 xp=3 repeat=0");
 }

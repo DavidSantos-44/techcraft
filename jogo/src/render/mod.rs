@@ -7583,6 +7583,11 @@ impl App {
                         option.lapis_cost
                     );
                     self.enchanting.insert(pos, state);
+                    if let Some(item)=state.item{
+                        self.observe_qa_advancement(crate::advancement::Event::Enchanted{
+                            item:&item,levels:option.level_cost,
+                        });
+                    }
                 } else {
                     println!(
                         "Sem nivel/lapis: precisa nivel {} e {} lapis (voce: nivel {}).",
@@ -20321,4 +20326,47 @@ fn advancement_prepared_scene_pickup_food_l_reopen(){
     assert_eq!(reopen.survival.inventory.count_item(ITEM_BREAD),1);
     if let Some((path,bytes))=control{assert_eq!(std::fs::read(path).unwrap(),bytes);}
     println!("GENERAL18_ADVANCEMENT_SCENE_OK pickup=1 food=1 tabs=2 key_l=1 reopen=1 source_before_save=1");
+}
+
+#[cfg(test)]
+#[test]
+fn advancement_enchant_app_real_button_and_save(){
+    use crate::{advancement::{Advancement,Catalog,split_qa_save},advancement_qa,save::PlayerSave,vanilla_data::TagBake,
+        item::{ITEM_IRON_PICKAXE,ITEM_BOOK,ITEM_ENCHANTED_BOOK,ITEM_LAPIS}};
+    let nonce=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let temp=std::env::temp_dir().join(format!("tc-adv-enchant-{}-{nonce}",std::process::id()));std::fs::create_dir(&temp).unwrap();
+    let table=IVec3::new(8,81,8);let pos=Vec3::new(8.5,80.,11.5);let tags=TagBake::default();
+    let resolve=|id:&str|match id{"minecraft:iron_pickaxe"=>Some(ITEM_IRON_PICKAXE),"minecraft:book"=>Some(ITEM_BOOK),"minecraft:enchanted_book"=>Some(ITEM_ENCHANTED_BOOK),_=>None};
+    for (i,input,outcome,key) in [(0,ITEM_IRON_PICKAXE,ITEM_IRON_PICKAXE,"iron_pickaxe"),(1,ITEM_BOOK,ITEM_ENCHANTED_BOOK,"enchanted_book")]{
+        let root=temp.join(format!("world-{i}"));std::fs::create_dir(&root).unwrap();
+        let entry=crate::shell::create_world_entry(&root.join("mundos"),"QA mesa avanço",42,GameMode::Survival.name()).unwrap();
+        let mut world=World::new(42);world.set_block_quiet(table,ENCHANTING_TABLE);world.set_block_quiet(IVec3::new(8,79,11),STONE);
+        let mut survival=SurvivalState::new();let items=ItemRegistry::new();
+        survival.inventory.slots[0]=Some(ItemStack::new(&items,input,1));survival.inventory.slots[1]=Some(ItemStack::new(&items,ITEM_LAPIS,4));
+        survival.enchant_seed=u32::MAX as u64;survival.experience.add(55);
+        save::save_game(&world,&PlayerSave::new(pos,0.,0.,pos,survival),&Default::default(),&entry.save_path).unwrap();advancement_qa::sign_new(&root,&entry.save_path).unwrap();
+        let mut rules=Vec::new();
+        let outcome_condition=format!(r#"{{"levels":3,"item":{{"items":"minecraft:{key}"}}}}"#);
+        for (name,conditions) in [("any","{}"),("cost",outcome_condition.as_str()),("requirement",r#"{"levels":6}"#),("before",r#"{"item":{"items":"minecraft:book"}}"#)]{
+            let data=format!(r#"{{"criteria":{{"done":{{"trigger":"minecraft:enchanted_item","conditions":{conditions}}}}},"rewards":{{"experience":1}}}}"#);
+            rules.push(Advancement::from_local(&format!("story/{name}"),data.as_bytes(),&tags,resolve).unwrap());
+        }
+        let mut app=App::build(AudioEngine::silent_for_test);app.advancement_scope=Some(root.clone());app.current_world=Some(entry.clone());app.load_save_from(&entry.save_path).unwrap();
+        app.advancement_fixture=Some(Catalog::new(rules).unwrap());app.screen=ShellScreen::Playing;app.use_right(true);assert_eq!(app.enchant_open,Some(table));
+        let layout=crate::hud::java_enchant_layout(1280,720);
+        let press=|a:&mut App,r:crate::hud::Rect|{a.mouse_ndc=((r.0+r.2)*0.5,(r.1+r.3)*0.5);a.enchant_click_at(table,&layout,false);};
+        press(&mut app,layout.inventory[0]);press(&mut app,layout.item);press(&mut app,layout.inventory[1]);press(&mut app,layout.lapis);
+        let item=app.enchanting[&table].item.unwrap();assert_eq!(item.item,input);
+        let views=app.enchant_option_views(table,app.enchanting[&table]).0;let third=views[2].as_ref().unwrap();assert_eq!((third.requirement,third.cost,third.affordable),(6,3,false));
+        press(&mut app,layout.options[2]);assert_eq!(app.enchanting[&table].item,Some(item));assert!(app.advancement_session.as_ref().unwrap().progress.obtained.is_empty());
+        app.survival.experience.add(17);press(&mut app,layout.options[2]);
+        let result=app.enchanting[&table].item.unwrap();assert_eq!(result.item,outcome);assert!(!result.enchants.is_empty());
+        assert_eq!(app.enchanting[&table].lapis.unwrap().count,1);assert_eq!(app.survival.experience.level,3);assert_eq!(app.survival.experience.points,2);
+        let progress=app.advancement_session.as_ref().unwrap().progress.clone();assert_eq!(progress.obtained.keys().map(|s|s.as_str()).collect::<Vec<_>>(),["minecraft:story/any","minecraft:story/cost"]);
+        let xp=app.survival.experience;press(&mut app,layout.options[2]);assert_eq!(app.survival.experience,xp);assert_eq!(app.advancement_session.as_ref().unwrap().progress,progress);
+        app.close_ui();assert!(app.save_game());assert_eq!(split_qa_save(&std::fs::read(&entry.save_path).unwrap()).unwrap().1,progress);
+        let mut reopen=App::build(AudioEngine::silent_for_test);reopen.advancement_scope=Some(root);reopen.current_world=Some(entry.clone());reopen.load_save_from(&entry.save_path).unwrap();
+        assert_eq!(reopen.survival.experience,xp);assert_eq!(reopen.advancement_session.as_ref().unwrap().progress,progress);assert!(reopen.survival.inventory.slots.contains(&Some(result)));
+    }
+    std::fs::remove_dir_all(temp).unwrap();println!("ADVANCEMENT_ENCHANT_APP_OK actions=2 book_converted=1 displayed=6 cost=3 denied=2 repeat=0 xp_reward_each=2 reopened=2");
 }
