@@ -24,6 +24,7 @@ qa-end-native = []
 qa-cat-arena = []
 # Bancada isolada de fluidos sem iluminação; não incluída na prévia.
 qa-spring-probe = []
+experimental-natural-springs = ["qa-spring-probe"]
 # Ensaio: opt-in para mundo novo normal; não liga debug/F7.
 experimental-end-new-world = []
 # Janela + GPU. O núcleo (mundo, física, meshing, save) não depende disto,

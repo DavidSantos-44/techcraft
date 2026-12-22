@@ -228,12 +228,25 @@ impl World {
         &self.item_frames
     }
 
-    /// Só inicializa marcador novo. Vazio ou removido são persistentes.
+    /// Marcador do navio: nunca recria loot após retirar ou quebrar.
     pub fn register_ship_frame(&mut self, frame: crate::item_frame::ItemFrame) -> bool {
         use crate::item_frame::{FrameState,MAX_FRAMES};
-        if self.dimension != Dimension::Final || !frame.valid() || frame.state != FrameState::Elytra
-            || self.item_frames.len() >= MAX_FRAMES
-            || !frame.is_supported(self) || self.item_frames.iter().any(|f| f.at==frame.at) {
+        if self.dimension != Dimension::Final || !frame.valid() || !frame.ship_marker
+            || frame.state != FrameState::Elytra || self.item_frames.len() >= MAX_FRAMES
+            || !frame.is_supported(self)
+            || self.item_frames.iter().any(|f| f.ship_marker&&f.at==frame.at
+                || f.state!=FrameState::Removed&&f.bounds().intersects(frame.bounds())) {
+            return false;
+        }
+        self.item_frames.push(frame);
+        true
+    }
+
+    pub fn place_item_frame(&mut self, frame:crate::item_frame::ItemFrame)->bool {
+        use crate::item_frame::{FrameState,MAX_FRAMES};
+        if frame.ship_marker || frame.state!=FrameState::Empty || !frame.valid()
+            || self.item_frames.len()>=MAX_FRAMES || !frame.is_supported(self)
+            || self.item_frames.iter().any(|f|f.state!=FrameState::Removed&&f.bounds().intersects(frame.bounds())){
             return false;
         }
         self.item_frames.push(frame);
@@ -241,38 +254,103 @@ impl World {
     }
 
     pub(crate) fn restore_item_frames(&mut self, frames: Vec<crate::item_frame::ItemFrame>) -> bool {
-        use crate::item_frame::MAX_FRAMES;
-        let mut positions=std::collections::HashSet::new();
-        if self.dimension != Dimension::Final || frames.len()>MAX_FRAMES
-            || !frames.iter().all(|f|f.valid() && positions.insert(f.at)) {
+        use crate::item_frame::{MAX_FRAMES,FrameState};
+        let mut active=std::collections::HashSet::new();
+        let mut ship_markers=std::collections::HashSet::new();
+        let registry=crate::item::ItemRegistry::new();
+        if frames.len()>MAX_FRAMES || !frames.iter().all(|f|f.valid()
+            && (!f.ship_marker || self.dimension==Dimension::Final&&ship_markers.insert(f.at))
+            && (f.state==FrameState::Removed || active.insert((f.at,f.facing)))
+            && f.content.is_none_or(|stack|crate::item::persistable_stack(stack,&registry))) {
             return false;
+        }
+        // Molduras na mesma célula só podem ocupar faces sem interseção.
+        let mut per_cell:std::collections::HashMap<IVec3,Vec<crate::item_frame::ItemFrame>>=std::collections::HashMap::new();
+        for &frame in &frames {
+            if frame.state==FrameState::Removed {continue;}
+            let cell=per_cell.entry(frame.at).or_default();
+            if cell.iter().any(|f|f.bounds().intersects(frame.bounds())) {return false;}
+            cell.push(frame);
         }
         self.item_frames=frames;
         true
     }
 
-    pub fn take_frame_elytra(&mut self, at: IVec3) -> bool {
+    fn frame_index(&self, frame:crate::item_frame::ItemFrame)->Option<usize> {
+        self.item_frames.iter().position(|&f|f==frame && f.state!=crate::item_frame::FrameState::Removed && f.is_supported(self))
+    }
+
+    pub fn insert_frame_item(&mut self, frame:crate::item_frame::ItemFrame, mut stack:crate::item::ItemStack, items:&crate::item::ItemRegistry)->bool {
         use crate::item_frame::FrameState;
-        let Some(frame)=self.item_frames.iter().find(|f|f.at==at).copied() else { return false };
-        if frame.state!=FrameState::Elytra || !frame.is_supported(self) { return false; }
-        self.item_frames.iter_mut().find(|f|f.at==at).unwrap().state=FrameState::Empty;
+        if frame.state!=FrameState::Empty || stack.count==0 || stack.shulker_box.is_some(){return false;}
+        stack.count=1;
+        if !crate::item::persistable_stack(stack,items){return false;}
+        let Some(index)=self.frame_index(frame) else {return false;};
+        self.item_frames[index].state=FrameState::Displayed;
+        self.item_frames[index].content=Some(stack);
         true
     }
 
-    /// Uma edição explícita derrubou a moldura. Chunks ausentes nunca
-    /// matam a entidade: descarregar e religar é parte do streaming.
-    pub fn update_frames_at_edit(&mut self, at: IVec3) -> Vec<crate::item_frame::ItemFrame> {
+    pub fn rotate_frame_item(&mut self,frame:crate::item_frame::ItemFrame)->bool {
+        if !frame.occupied(){return false;}
+        let Some(index)=self.frame_index(frame) else {return false;};
+        self.item_frames[index].rotation=(frame.rotation+1)%8;
+        true
+    }
+
+    // Retorno consistente: snapshot anterior ao golpe. Se cheio, retira
+    // só conteúdo; se vazio, remove entidade mas conserva tombstone navio.
+    pub fn attack_item_frame(&mut self,frame:crate::item_frame::ItemFrame)->Option<crate::item_frame::ItemFrame>{
         use crate::item_frame::FrameState;
-        if self.item_frames.is_empty() { return Vec::new(); }
-        let mut drops=Vec::new();
-        for i in 0..self.item_frames.len() {
+        let index=self.frame_index(frame)?;
+        if frame.occupied(){self.item_frames[index].clear_content();}
+        else if frame.ship_marker{self.item_frames[index].state=FrameState::Removed;}
+        else {self.item_frames.remove(index);}
+        Some(frame)
+    }
+
+    pub fn take_frame_elytra(&mut self, at: IVec3) -> bool {
+        use crate::item_frame::FrameState;
+        let Some(frame)=self.item_frames.iter().find(|f|f.at==at&&f.state==FrameState::Elytra).copied() else {return false;};
+        self.attack_item_frame(frame).is_some()
+    }
+
+    /// Uma edição explícita derruba a moldura. Chunk ausente não mata
+    /// a entidade; a perda de apoio é avaliada com ambos residentes.
+    pub fn update_frames_at_edit(&mut self, at: IVec3) -> Vec<crate::item_frame::ItemFrame> {
+        self.prune_item_frames(Some(at))
+    }
+
+    pub fn prune_item_frames(&mut self, edited:Option<IVec3>)->Vec<crate::item_frame::ItemFrame>{
+        use crate::item_frame::FrameState;
+        let mut lost=Vec::new();
+        let mut i=0;
+        while i<self.item_frames.len(){
             let f=self.item_frames[i];
-            if f.state==FrameState::Removed || (f.at!=at && f.support()!=at)
-                || !self.is_resident(f.at) || !self.is_resident(f.support()) || f.is_supported(self) {continue;}
-            if f.state==FrameState::Elytra { drops.push(f); }
-            self.item_frames[i].state=FrameState::Removed;
+            if f.state==FrameState::Removed || edited.is_some_and(|at|f.at!=at&&f.support()!=at
+                &&f.at+IVec3::new(0,-1,0)!=at)
+                || !self.is_resident(f.at)||!self.is_resident(f.support())||f.is_supported(self){
+                i+=1;continue;
+            }
+            lost.push(f);
+            if f.ship_marker{
+                self.item_frames[i].clear_content();
+                self.item_frames[i].state=FrameState::Removed;
+                i+=1;
+            }else{self.item_frames.remove(i);}
         }
-        drops
+        lost
+    }
+
+    pub fn frame_analog_facing(&self,at:IVec3,facing:u8)->Option<u8>{
+        if !self.is_resident(at){return None;}
+        let mut hit=None;
+        for &frame in &self.item_frames {
+            if frame.at!=at||frame.facing!=facing||frame.state==crate::item_frame::FrameState::Removed||!frame.is_supported(self){continue;}
+            if hit.is_some(){return None;}
+            hit=Some(frame.analog_signal());
+        }
+        hit
     }
 
     pub fn falling_records(&self)->&[crate::falling_blocks::FallRecord] {&self.falling_archive}

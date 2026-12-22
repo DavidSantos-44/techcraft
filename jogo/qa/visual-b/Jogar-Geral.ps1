@@ -1,4 +1,4 @@
-param([switch]$CheckOnly, [switch]$PrepararSemAbrir, [switch]$MundoNovo)
+param([switch]$CheckOnly, [switch]$PrepararSemAbrir, [switch]$MundoNovo, [switch]$NascentesPiloto)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
@@ -171,10 +171,11 @@ try {
     $java = if ($env:TECHCRAFT_JAVA_REF) { Compatible $env:TECHCRAFT_JAVA_REF } else { Resolve-Java }
     if (-not $java -and $env:TECHCRAFT_JAVA_REF -and -not $CheckOnly) { $java = Resolve-Java }
     if (-not $java) { throw 'Nenhum JAR local de Minecraft Java foi encontrado.' }
-    if ($MundoNovo) {
+    if ($MundoNovo -and $NascentesPiloto) { throw "Escolha um modo de mundo por vez." }
+    if ($MundoNovo -or $NascentesPiloto) {
         # A mesma cópia do jogo, mas outro diretório. Nenhuma bancada
         # ou atalho F7, e nenhum arquivo dentro dos mundos pessoais.
-        $normal = Join-Path $PSScriptRoot 'mundo-livre'
+        $normal = Join-Path $PSScriptRoot $(if ($NascentesPiloto) { 'mundo-nascentes-piloto' } else { 'mundo-livre' })
         $normalWorlds = Join-Path $normal 'mundos'
         $normalUpdater = Join-Path $normal 'atualizador.txt'
         foreach ($directory in @($normal,$normalWorlds)) {
@@ -198,7 +199,9 @@ try {
                 }
             }
         }
-        if ($CheckOnly) { Write-Output 'GENERAL_NEW_WORLD_PREFLIGHT_OK'; exit 0 }
+        if ($CheckOnly) {
+            if ($NascentesPiloto) { Write-Output 'GENERAL_SPRING_PILOT_PREFLIGHT_OK' } else { Write-Output 'GENERAL_NEW_WORLD_PREFLIGHT_OK' }; exit 0
+        }
         if (-not (Test-Path -LiteralPath $normalWorlds -PathType Container)) {
             New-Item -ItemType Directory -Path $normalWorlds -Force | Out-Null
         }
@@ -209,14 +212,20 @@ try {
             ForEach-Object { Remove-Item -LiteralPath ("Env:" + $_.Name) }
         $env:TEXTURAS_MINECRAFT = $null
         $env:TECHCRAFT_JAVA_REF = $java
-        $env:TECHCRAFT_END_NAVIO_NOVOS_MUNDOS = '1'
-        $env:TECHCRAFT_END_NAVIO_EXIGIR = '1'
+        $env:TECHCRAFT_END_NAVIO_NOVOS_MUNDOS = if ($NascentesPiloto) { $null } else { '1' }
+        $env:TECHCRAFT_END_NAVIO_EXIGIR = if ($NascentesPiloto) { $null } else { '1' }
+        $env:TECHCRAFT_NASCENTES_NOVO_MUNDO = if ($NascentesPiloto) { '1' } else { $null }
         $env:TECHCRAFT_UPDATE_URL = 'off'
         if ($PrepararSemAbrir) {
             if (@(Get-ChildItem Env: | Where-Object { $_.Name -like 'TECHCRAFT_QA_*' }).Count -ne 0 -or
-                $env:TECHCRAFT_END_NAVIO_NOVOS_MUNDOS -cne '1' -or $env:TECHCRAFT_END_NAVIO_EXIGIR -cne '1' -or
                 $env:TECHCRAFT_UPDATE_URL -cne 'off') { throw 'Ambiente do mundo novo incorreto.' }
-            Write-Output 'GENERAL_NEW_WORLD_MODE_OK qa=0 native=1 strict=1 updater=off'
+            if ($NascentesPiloto) {
+                if ($env:TECHCRAFT_NASCENTES_NOVO_MUNDO -cne '1' -or $env:TECHCRAFT_END_NAVIO_NOVOS_MUNDOS -or $env:TECHCRAFT_END_NAVIO_EXIGIR) { throw 'Piloto de nascentes nao isolado.' }
+                Write-Output 'GENERAL_SPRING_PILOT_MODE_OK qa=0 pilot=1 native=0 updater=off'
+            } else {
+                if ($env:TECHCRAFT_END_NAVIO_NOVOS_MUNDOS -cne '1' -or $env:TECHCRAFT_END_NAVIO_EXIGIR -cne '1' -or $env:TECHCRAFT_NASCENTES_NOVO_MUNDO) { throw 'Modo livre nao isolado.' }
+                Write-Output 'GENERAL_NEW_WORLD_MODE_OK qa=0 native=1 strict=1 updater=off'
+            }
             exit 0
         }
         $game = Start-Process -FilePath $exe -WorkingDirectory $normal -Wait -PassThru
@@ -249,6 +258,7 @@ try {
     $env:TECHCRAFT_QA_SHULKER_ROOT = $null
     $env:TECHCRAFT_END_NAVIO_NOVOS_MUNDOS = $null
     $env:TECHCRAFT_END_NAVIO_EXIGIR = $null
+    $env:TECHCRAFT_NASCENTES_NOVO_MUNDO = $null
     $env:TECHCRAFT_QA_PHANTOM_ROOT = $qa
     $env:TECHCRAFT_QA_PHANTOM_TIMING = '1'
     $env:TECHCRAFT_QA_PHANTOM_NATURAL = '1'

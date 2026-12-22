@@ -294,4 +294,77 @@ fn comida_contaminada_no_app_reabre_com_fome_e_leite_remove() {
     assert_eq!(app.survival.exhaustion,state.exhaustion);
     assert_eq!(fs::read(&source.save_path).unwrap(),original);
     println!("GENERAL_FOOD_APP_OK ate=2 reopens=2 milk=1 exhaustion_preserved=1 source_unchanged=1");
+    // Segundo grupo da mesma sala: alimentos mais efeitos de câmera e moldura
+    // simultâneos, sem criar outro mundo de teste nem reutilizar o save original.
+    use crate::item::{ITEM_PUFFERFISH,ITEM_GOLDEN_APPLE,ITEM_ITEM_FRAME,ITEM_STICK};
+    use crate::item_frame::FrameState;
+    let projection=app.world_projection(16./9.,128.);
+    consume(&mut app,ITEM_PUFFERFISH);
+    for _ in 0..20 {app.tick_survival_effects(0.05);}
+    assert!(app.survival.effects.has(EffectKind::Nausea));
+    assert_ne!(app.world_projection(16./9.,128.),projection);
+    consume(&mut app,ITEM_GOLDEN_APPLE);
+    assert_eq!(app.survival.absorption(),4.);
+    // Parede oeste da sala: mesma altura dos olhos, a cerca de 1,5 bloco.
+    app.player.yaw=std::f32::consts::FRAC_PI_2;
+    app.player.pitch=0.;
+    let slot_of=|app:&App,id|app.survival.inventory.slots.iter().position(|s|s.is_some_and(|st|st.item==id)).unwrap();
+    let slot=slot_of(&app,ITEM_ITEM_FRAME);
+    app.survival.inventory.slots.swap(slot,8);
+    app.survival.inventory.selected=8;
+    app.use_right(true);
+    assert!(app.survival.inventory.held().is_none());
+    assert_eq!(app.world.item_frames().len(),1);
+    let frame=app.world.item_frames()[0];
+    assert_eq!(frame.state,FrameState::Empty);
+    // Mire na moldura, não no bloco de fundo.
+    let aim=frame.center()-app.player.eye();
+    app.player.yaw=(-aim.x).atan2(-aim.z);
+    app.player.pitch=aim.y.atan2(aim.x.hypot(aim.z));
+    let slot=slot_of(&app,ITEM_STICK);
+    app.survival.inventory.slots.swap(slot,8);
+    app.use_right(true);
+    assert_eq!(app.survival.inventory.held().unwrap().count,1);
+    app.use_right(true);
+    let frame=app.world.item_frames()[0];
+    assert_eq!(frame.rotation,1);
+    assert_eq!(frame.content.unwrap().item,ITEM_STICK);
+    let state=app.survival.clone();
+    reopen(&mut app);
+    assert_eq!(app.world.item_frames(),&[frame]);
+    assert_eq!(app.survival.effects,state.effects);
+    assert_eq!(app.survival.absorption(),state.absorption());
+    assert_eq!(app.survival.exhaustion,state.exhaustion);
+    for _ in 0..20 {app.tick_survival_effects(0.05);}
+    assert_ne!(app.world_projection(16./9.,128.),projection);
+    let aim=frame.center()-app.player.eye();
+    app.player.yaw=(-aim.x).atan2(-aim.z);
+    app.player.pitch=aim.y.atan2(aim.x.hypot(aim.z));
+    app.attack_cooldown=0.;
+    assert!(app.attack_ship_frame(app.player.eye(),app.player.look_dir()));
+    assert_eq!(app.world.item_frames()[0].state,FrameState::Empty);
+    assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_STICK).count(),1);
+    app.attack_cooldown=0.;
+    assert!(app.attack_ship_frame(app.player.eye(),app.player.look_dir()));
+    assert!(app.world.item_frames().is_empty());
+    assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_ITEM_FRAME).count(),1);
+    app.player.pitch=0.9;
+    let slot=slot_of(&app,ITEM_MILK_BUCKET);
+    app.survival.inventory.slots.swap(slot,8);
+    app.mouse_right=true;
+    app.use_right(true);
+    for _ in 0..34 {app.drink_tick(0.05);}
+    app.mouse_right=false;
+    assert!(app.survival.effects.is_empty());
+    assert_eq!(app.survival.absorption(),0.);
+    for _ in 0..21 {app.tick_survival_effects(0.05);}
+    assert_eq!(app.world_projection(16./9.,128.),projection);
+    reopen(&mut app);
+    assert!(app.world.item_frames().is_empty());
+    assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_STICK).count(),1);
+    assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_ITEM_FRAME).count(),1);
+    assert!(app.survival.effects.is_empty());
+    assert_eq!(app.survival.inventory.count_item(ITEM_BUCKET),2);
+    assert_eq!(fs::read(&source.save_path).unwrap(),original);
+    println!("GENERAL_FOOD_FRAME_APP_OK puffer=1 apple=1 frames=1 rotation=1 recovered=2 milk=2 reopens=4 source_unchanged=1");
 }

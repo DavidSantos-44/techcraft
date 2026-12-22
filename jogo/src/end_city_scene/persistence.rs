@@ -6,7 +6,7 @@ use super::{
     BlockId, ChunkPos, EndCityWorkerPlan, IVec3, PreparedWrite, SentryPlacement, CHUNK_SIZE,
 };
 use crate::endgame::outer_islands;
-use crate::item_frame::{FrameState, ItemFrame, MAX_FRAMES};
+use crate::item_frame::{FrameState, ItemFrame, MAX_LEGACY_FRAMES as MAX_FRAMES};
 use crate::ship_treasure::MAX_SHIP_TREASURES;
 use crate::texpack::crc32;
 use std::collections::{BTreeMap, BTreeSet};
@@ -272,11 +272,7 @@ impl EndCityWorkerPlan {
                 i32::from_le_bytes(r.take()?),
             );
             let key = (at.x, at.y, at.z);
-            let frame = ItemFrame {
-                at,
-                facing: r.take::<1>()?[0],
-                state: FrameState::Elytra,
-            };
+            let frame = ItemFrame::legacy(at,r.take::<1>()?[0],FrameState::Elytra);
             if !frame.valid() || last_frame.is_some_and(|p| p >= key) {
                 return Err(CityPlanError::InvalidRecord);
             }

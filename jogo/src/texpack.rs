@@ -1639,6 +1639,9 @@ const EXTRA_EXACT_TILES: &[(u16, &str)] = &[
     (tex::TILE_SALMON, "item/salmon"),
     (tex::TILE_COOKED_SALMON, "item/cooked_salmon"),
     (tex::TILE_TROPICAL_FISH, "item/tropical_fish"),
+    (tex::TILE_ITEM_FRAME, "item/item_frame"),
+    (tex::TILE_ITEM_FRAME_BACK, "block/item_frame"),
+    (tex::TILE_ITEM_FRAME_WOOD, "block/birch_planks"),
     (tex::TILE_DARK_OAK_LOG_TOP, "block/dark_oak_log_top"),
     (tex::TILE_PUMPKIN_SIDE, "block/pumpkin_side"),
     (tex::TILE_PUMPKIN_TOP, "block/pumpkin_top"),
@@ -1884,6 +1887,7 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
     i!("bola de neve", "item/snowball"),
     i!("elitros", "item/elytra"),
     i!("membrana de phantom", "item/phantom_membrane"),
+    i!("moldura de item", "item/item_frame"),
     i!("foguete de papel", "item/firework_rocket"),
     i!("estrela do vazio", "item/nether_star"),
     ItemIconSpec {

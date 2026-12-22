@@ -129,6 +129,8 @@ pub struct ModelBake {
     by_block: Vec<Option<Vec<BakedQuad>>>,
     // Geometria sem vizinhos dos itens, independente do blockstate.
     connector_drops: [Vec<BakedQuad>; 2],
+    /// Entidade de moldura, bakeada do modelo local e não de blockstate.
+    item_frame:Vec<BakedQuad>,
     /// Braços do fio, se o modelo do fio converteu.
     pub wire_arms: Option<WireArms>,
     /// Braços de cerca/muro, se os modelos laterais converteram.
@@ -169,6 +171,10 @@ impl ModelBake {
         };
         let quads = &self.connector_drops[index];
         (!quads.is_empty()).then_some(quads.as_slice())
+    }
+
+    pub fn item_frame(&self)->Option<&[BakedQuad]>{
+        (!self.item_frame.is_empty()).then_some(self.item_frame.as_slice())
     }
 
     pub fn has_model(&self, id: BlockId) -> bool {
@@ -1171,6 +1177,7 @@ pub fn needed_blockstates() -> Vec<&'static str> {
 /// Modelos dedicados dos dois itens no Java 1.21.1. O bloco colocado
 /// carrega multipart por vizinho e não substitui estes modelos.
 pub(crate) const CONNECTOR_DROP_MODELS: [&str; 2] = ["item/oak_fence", "item/cobblestone_wall"];
+pub(crate) const ITEM_FRAME_MODEL:&str="block/item_frame";
 pub(crate) const MAX_CONNECTOR_DROP_QUADS: usize = 36;
 
 /// Bakeia todos os blocos do mapa a partir dos JSON crus:
@@ -1264,6 +1271,10 @@ pub fn bake_models(
             }
         }
     }
+    if let Ok(quads)=bake_item_frame(models){
+        bake.quads_total+=quads.len();
+        bake.item_frame=quads;
+    }
     bake.rail_shapes = blockstates
         .get("rail")
         .and_then(|blockstate| bake_rail_shapes(blockstate, models).ok());
@@ -1277,6 +1288,46 @@ pub fn bake_models(
         }
     }
     bake
+}
+
+/// Resolve a moldura inteira pelo parent local. O lado revestido de
+/// couro identifica a normal para fora; não presume a orientação Z
+/// do arquivo. Mantém UVs/medidas, mas centraliza no AABB da entidade.
+fn bake_item_frame(models:&HashMap<String,Json>)->Result<Vec<BakedQuad>,String>{
+    let resolved=resolve_model(models,ITEM_FRAME_MODEL,&HashMap::new())?;
+    let mut quads=elements_to_quads(&resolved)?;
+    if quads.is_empty()||quads.len()>MAX_QUADS_PER_BLOCK{return Err("geometria de moldura inválida".into());}
+    let mut min=[f32::INFINITY;3];let mut max=[f32::NEG_INFINITY;3];
+    for q in &quads{
+        for p in q.corners{
+            for axis in 0..3{
+                if !p[axis].is_finite(){return Err("vértice de moldura inválido".into());}
+                min[axis]=min[axis].min(p[axis]);max[axis]=max[axis].max(p[axis]);
+            }
+        }
+    }
+    if max[0]-min[0]>1.0||max[1]-min[1]>1.0||max[2]-min[2]>0.25{
+        return Err("moldura sem plano reconhecido".into());
+    }
+    let mut front=0.;let mut inset=f32::NEG_INFINITY;
+    for q in quads.iter().filter(|q|q.tile==crate::texture::TILE_ITEM_FRAME_BACK&&q.normal[2].abs()>0.99){
+        let sign=q.normal[2].signum();
+        let depth=if sign>0.{max[2]-q.corners[0][2]}else{q.corners[0][2]-min[2]};
+        // Se a textura cobre ambos os lados, a frente é o fundo
+        // recuado em relação ao aro, não a face externa do suporte.
+        if depth>inset+1e-6{front=sign;inset=depth;}
+        else if (depth-inset).abs()<=1e-6&&front!=sign{front=0.;}
+    }
+    if front==0.{return Err("sem face frontal inequívoca do couro".into());}
+    let center_x=(min[0]+max[0])*0.5;let center_y=(min[1]+max[1])*0.5;
+    let back=if front>0.{min[2]}else{max[2]};
+    for q in &mut quads{
+        for p in &mut q.corners{
+            *p=[front*(p[0]-center_x),p[1]-center_y,front*(p[2]-back)-1./32.];
+        }
+        q.normal=[front*q.normal[0],q.normal[1],front*q.normal[2]];
+    }
+    Ok(quads)
 }
 
 /// Gira um modelo lateral (braço norte) para as 4 direções, na
@@ -1379,5 +1430,31 @@ mod tests {
         assert_eq!(quads.len(), 6);
         assert!(quads.iter().all(|q| q.tile == crate::texture::TILE_STONE));
         assert!(quads.iter().all(|q| q.cull.is_some()));
+    }
+}
+
+#[cfg(test)]
+mod frame_local_bake_test{
+    use super::*;
+    #[test]
+    fn moldura_modelo_parent_local_preserva_medidas_uv_e_texturas(){
+        let child=crate::vanilla_data::parse_json(br#"{"parent":"minecraft:block/fixture_frame","textures":{"wood":"minecraft:block/birch_planks","back":"minecraft:block/item_frame"}}"#).unwrap();
+        // Fixture criada para este teste; não é o JSON da Mojang.
+        let parent=crate::vanilla_data::parse_json(br##"{"elements":[{"from":[3,4,12],"to":[13,12,14],"faces":{"south":{"texture":"#back","uv":[2,3,12,11]},"north":{"texture":"#wood"}}}]}"##).unwrap();
+        let mut models=HashMap::from([(ITEM_FRAME_MODEL.to_string(),child),("block/fixture_frame".into(),parent)]);
+        let quads=bake_item_frame(&models).unwrap();
+        assert_eq!(quads.len(),2);
+        let front=quads.iter().find(|q|q.tile==crate::texture::TILE_ITEM_FRAME_BACK).unwrap();
+        assert_eq!(front.normal,[0.,0.,1.]);
+        assert!(front.corners.iter().all(|p|p[2]==0.09375));
+        assert!(front.uv.iter().any(|uv|uv[0]==2./16.));
+        assert!(front.uv.iter().any(|uv|uv[0]==12./16.));
+        assert_eq!(quads.iter().filter(|q|q.tile==crate::texture::TILE_ITEM_FRAME_WOOD).count(),1);
+        let bake=bake_models(&HashMap::new(),&models,0);
+        assert_eq!(bake.item_frame(),Some(quads.as_slice()));
+        models.remove("block/fixture_frame");
+        assert!(bake_item_frame(&models).is_err());
+        assert!(bake_models(&HashMap::new(),&models,0).item_frame().is_none());
+        println!("GENERAL_FRAME_LOCAL_MODEL_OK quads=2 parent=1 uv=1 missing_fallback=1");
     }
 }

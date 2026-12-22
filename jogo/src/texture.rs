@@ -443,7 +443,10 @@ pub const TILE_SMOKER_LIT: u16 = TILE_FURNACE_LIT + 1;
 pub const TILE_SALMON: u16 = TILE_SMOKER_LIT + 1;
 pub const TILE_COOKED_SALMON: u16 = TILE_SALMON + 1;
 pub const TILE_TROPICAL_FISH: u16 = TILE_COOKED_SALMON + 1;
-pub const ATLAS_LAYERS: u32 = TILE_TROPICAL_FISH as u32 + 1;
+pub const TILE_ITEM_FRAME: u16 = TILE_TROPICAL_FISH + 1;
+pub const TILE_ITEM_FRAME_BACK: u16 = TILE_ITEM_FRAME + 1;
+pub const TILE_ITEM_FRAME_WOOD: u16 = TILE_ITEM_FRAME_BACK + 1;
+pub const ATLAS_LAYERS: u32 = TILE_ITEM_FRAME_WOOD as u32 + 1;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -1984,6 +1987,13 @@ fn pixel_legado16(tile: u16, x: i32, y: i32) -> [u8; 4] {
             } else {
                 [0, 0, 0, 0]
             }
+        }
+        TILE_ITEM_FRAME_WOOD => shade([0.72,0.57,0.36],0.85+0.15*rand(tile,x,y,172)),
+        TILE_ITEM_FRAME | TILE_ITEM_FRAME_BACK => {
+            let frame = tile == TILE_ITEM_FRAME;
+            if frame && !(2..=13).contains(&x) || frame && !(2..=13).contains(&y) { [0,0,0,0] }
+            else if frame && (x<4 || x>11 || y<4 || y>11) {shade([0.67,0.47,0.27],1.)}
+            else {shade([0.45,0.28,0.15],0.9+0.15*rand(tile,x,y,173))}
         }
         TILE_SALMON | TILE_COOKED_SALMON | TILE_TROPICAL_FISH => {
             // Desenho próprio só no fallback sem a instalação local.
@@ -4394,7 +4404,7 @@ pub fn generate_atlas() -> Vec<u8> {
             }
         }
     }
-    for tile in [TILE_SALMON, TILE_COOKED_SALMON, TILE_TROPICAL_FISH] {
+    for tile in [TILE_SALMON, TILE_COOKED_SALMON, TILE_TROPICAL_FISH,TILE_ITEM_FRAME,TILE_ITEM_FRAME_BACK,TILE_ITEM_FRAME_WOOD] {
         for y in 0..TILE_SIZE as i32 {
             for x in 0..TILE_SIZE as i32 {
                 let px = pixel_legado16(tile, x * 16 / TILE_SIZE as i32, y * 16 / TILE_SIZE as i32);

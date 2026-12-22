@@ -1,7 +1,7 @@
 name: "TechCraft: pacote único de nascentes, End e gato"
 on:
   push:
-    branches: ['dot/qa-geral-nascentes-end-gato', 'dot/previa-geral-8', 'dot/qa-end-travessia-menu', 'dot/qa-geral-reabertura-e-pesca', 'dot/qa-geral-regioes-e-especies', 'dot/qa-geral-sobrevivencia', 'dot/qa-geral-caverna', 'dot/previa-geral-9', 'dot/qa-geral-recipientes', 'dot/previa-geral-10', 'dot/qa-geral-navio-opcional','dot/qa-geral-livro-bigorna','dot/previa-geral-11','dot/qa-geral-mundo-novo','dot/qa-geral-mundo-novo-estrito','dot/previa-geral-12']
+    branches: ['dot/qa-geral-nascentes-end-gato', 'dot/previa-geral-8', 'dot/qa-end-travessia-menu', 'dot/qa-geral-reabertura-e-pesca', 'dot/qa-geral-regioes-e-especies', 'dot/qa-geral-sobrevivencia', 'dot/qa-geral-caverna', 'dot/previa-geral-9', 'dot/qa-geral-recipientes', 'dot/previa-geral-10', 'dot/qa-geral-navio-opcional','dot/qa-geral-livro-bigorna','dot/previa-geral-11','dot/qa-geral-mundo-novo','dot/qa-geral-mundo-novo-estrito','dot/previa-geral-13']
 permissions:
   contents: read
 env:
@@ -25,20 +25,20 @@ jobs:
           save-if: 'false'
       - name: Validar a combinação de código e as cenas fora do pacote
         working-directory: jogo
-        run: cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --lib --test dot_salmao --test dot_pesca --example dot_sonda_nascente_subterranea --test dot_rio_proveniencia --test pacote_texturas
+        run: cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs --test dot_salmao --test dot_pesca --example dot_sonda_nascente_subterranea --test dot_rio_proveniencia --test pacote_texturas
       - name: Abrir o vizinho pelo menu com a travessia indisponível
-        if: github.ref == 'refs/heads/dot/qa-end-travessia-menu' || github.ref == 'refs/heads/dot/qa-geral-reabertura-e-pesca' || github.ref == 'refs/heads/dot/qa-geral-regioes-e-especies' || github.ref == 'refs/heads/dot/qa-geral-sobrevivencia' || (github.ref == 'refs/heads/dot/qa-geral-caverna' || github.ref == 'refs/heads/dot/previa-geral-9' || github.ref == 'refs/heads/dot/qa-geral-recipientes' || github.ref == 'refs/heads/dot/previa-geral-10') || github.ref == 'refs/heads/dot/qa-geral-livro-bigorna' || (github.ref == 'refs/heads/dot/previa-geral-11' || (github.ref == 'refs/heads/dot/qa-geral-mundo-novo' || (github.ref == 'refs/heads/dot/qa-geral-mundo-novo-estrito' || github.ref == 'refs/heads/dot/previa-geral-12')))
+        if: github.ref == 'refs/heads/dot/qa-end-travessia-menu' || github.ref == 'refs/heads/dot/qa-geral-reabertura-e-pesca' || github.ref == 'refs/heads/dot/qa-geral-regioes-e-especies' || github.ref == 'refs/heads/dot/qa-geral-sobrevivencia' || (github.ref == 'refs/heads/dot/qa-geral-caverna' || github.ref == 'refs/heads/dot/previa-geral-9' || github.ref == 'refs/heads/dot/qa-geral-recipientes' || github.ref == 'refs/heads/dot/previa-geral-10') || github.ref == 'refs/heads/dot/qa-geral-livro-bigorna' || (github.ref == 'refs/heads/dot/previa-geral-11' || (github.ref == 'refs/heads/dot/qa-geral-mundo-novo' || (github.ref == 'refs/heads/dot/qa-geral-mundo-novo-estrito' || github.ref == 'refs/heads/dot/previa-geral-13')))
         working-directory: jogo
         shell: pwsh
         run: |
-          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --lib travessia_recusada_some_so_do_menu_qa_e_reaparece_sem_apagar_o_save -- --nocapture)
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs --lib travessia_recusada_some_so_do_menu_qa_e_reaparece_sem_apagar_o_save -- --nocapture)
           $status = $LASTEXITCODE
           $out | Write-Output
           if ($status -ne 0 -or -not ($out -cmatch '^END_TRAIL_MENU_FALLBACK_OK hidden=1 other_open=1 outside_unchanged=1 reappears=1$')) {
             throw 'O menu nao preservou os outros mundos.'
           }
       - name: Provar o interior regional sem acrescentar cenário ao pacote
-        if: github.ref == 'refs/heads/dot/qa-geral-reabertura-e-pesca' || github.ref == 'refs/heads/dot/qa-geral-regioes-e-especies' || github.ref == 'refs/heads/dot/qa-geral-sobrevivencia' || (github.ref == 'refs/heads/dot/qa-geral-caverna' || github.ref == 'refs/heads/dot/previa-geral-9' || github.ref == 'refs/heads/dot/qa-geral-recipientes' || github.ref == 'refs/heads/dot/previa-geral-10') || github.ref == 'refs/heads/dot/qa-geral-livro-bigorna' || (github.ref == 'refs/heads/dot/previa-geral-11' || (github.ref == 'refs/heads/dot/qa-geral-mundo-novo' || (github.ref == 'refs/heads/dot/qa-geral-mundo-novo-estrito' || github.ref == 'refs/heads/dot/previa-geral-12')))
+        if: github.ref == 'refs/heads/dot/qa-geral-reabertura-e-pesca' || github.ref == 'refs/heads/dot/qa-geral-regioes-e-especies' || github.ref == 'refs/heads/dot/qa-geral-sobrevivencia' || (github.ref == 'refs/heads/dot/qa-geral-caverna' || github.ref == 'refs/heads/dot/previa-geral-9' || github.ref == 'refs/heads/dot/qa-geral-recipientes' || github.ref == 'refs/heads/dot/previa-geral-10') || github.ref == 'refs/heads/dot/qa-geral-livro-bigorna' || (github.ref == 'refs/heads/dot/previa-geral-11' || (github.ref == 'refs/heads/dot/qa-geral-mundo-novo' || (github.ref == 'refs/heads/dot/qa-geral-mundo-novo-estrito' || github.ref == 'refs/heads/dot/previa-geral-13')))
         working-directory: jogo
         shell: pwsh
         run: |
@@ -46,7 +46,7 @@ jobs:
           $out = @(cargo +stable test --locked --features qa-spring-probe --example dot_sonda_nascente_subterranea -- --nocapture)
           $status = $LASTEXITCODE
           $out | Write-Output
-          if ($status -ne 0 -or -not ($out -cmatch '^SPRING_REGION_DRAIN_OK old_changes=0 true_changes=1 ')) {
+          if ($status -ne 0 -or -not ($out -cmatch '^SPRING_REGION_DRAIN_OK old_changes=0 true_changes=1 ') -or -not ($out -cmatch '^SPRING_WATERFALL_REFERENCE_OK schedules=8 active=4 surface_events=3152 footprint=89 rejected_core_tiles=2$')) {
             throw 'A retomada interna não foi testada.'
           }
           $out = @(cargo +stable run --locked --features qa-spring-probe --example dot_sonda_nascente_subterranea -- --world-regiao $root)
@@ -56,14 +56,14 @@ jobs:
             throw 'A região de teste não ficou pronta.'
           }
           $env:TECHCRAFT_TEST_REGION_WORLD = $root
-          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --lib nascente_regional_abre_salva_e_mantem_bocas_alternativas -- --ignored --nocapture)
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs --lib nascente_regional_abre_salva_e_mantem_bocas_alternativas -- --ignored --nocapture)
           $status = $LASTEXITCODE
           $out | Write-Output
           if ($status -ne 0 -or -not ($out -cmatch '^SPRING_REGION_APP_OK seed=7 sources=2 ')) {
             throw 'A região de teste não reabriu no jogo combinado.'
           }
       - name: Verificar livro pescado e vara encantada no candidato
-        if: github.ref == 'refs/heads/dot/qa-geral-reabertura-e-pesca' || github.ref == 'refs/heads/dot/qa-geral-regioes-e-especies' || github.ref == 'refs/heads/dot/qa-geral-sobrevivencia' || (github.ref == 'refs/heads/dot/qa-geral-caverna' || github.ref == 'refs/heads/dot/previa-geral-9' || github.ref == 'refs/heads/dot/qa-geral-recipientes' || github.ref == 'refs/heads/dot/previa-geral-10') || github.ref == 'refs/heads/dot/qa-geral-livro-bigorna' || (github.ref == 'refs/heads/dot/previa-geral-11' || (github.ref == 'refs/heads/dot/qa-geral-mundo-novo' || (github.ref == 'refs/heads/dot/qa-geral-mundo-novo-estrito' || github.ref == 'refs/heads/dot/previa-geral-12')))
+        if: github.ref == 'refs/heads/dot/qa-geral-reabertura-e-pesca' || github.ref == 'refs/heads/dot/qa-geral-regioes-e-especies' || github.ref == 'refs/heads/dot/qa-geral-sobrevivencia' || (github.ref == 'refs/heads/dot/qa-geral-caverna' || github.ref == 'refs/heads/dot/previa-geral-9' || github.ref == 'refs/heads/dot/qa-geral-recipientes' || github.ref == 'refs/heads/dot/previa-geral-10') || github.ref == 'refs/heads/dot/qa-geral-livro-bigorna' || (github.ref == 'refs/heads/dot/previa-geral-11' || (github.ref == 'refs/heads/dot/qa-geral-mundo-novo' || (github.ref == 'refs/heads/dot/qa-geral-mundo-novo-estrito' || github.ref == 'refs/heads/dot/previa-geral-13')))
         working-directory: jogo
         shell: pwsh
         run: |
@@ -74,7 +74,7 @@ jobs:
             throw 'O desgaste da vara encantada não foi verificado.'
           }
       - name: Verificar espécies locais e uma nascente em coordenada negativa
-        if: github.ref == 'refs/heads/dot/qa-geral-regioes-e-especies' || github.ref == 'refs/heads/dot/qa-geral-sobrevivencia' || (github.ref == 'refs/heads/dot/qa-geral-caverna' || github.ref == 'refs/heads/dot/previa-geral-9' || github.ref == 'refs/heads/dot/qa-geral-recipientes' || github.ref == 'refs/heads/dot/previa-geral-10') || github.ref == 'refs/heads/dot/qa-geral-livro-bigorna' || (github.ref == 'refs/heads/dot/previa-geral-11' || (github.ref == 'refs/heads/dot/qa-geral-mundo-novo' || (github.ref == 'refs/heads/dot/qa-geral-mundo-novo-estrito' || github.ref == 'refs/heads/dot/previa-geral-12')))
+        if: github.ref == 'refs/heads/dot/qa-geral-regioes-e-especies' || github.ref == 'refs/heads/dot/qa-geral-sobrevivencia' || (github.ref == 'refs/heads/dot/qa-geral-caverna' || github.ref == 'refs/heads/dot/previa-geral-9' || github.ref == 'refs/heads/dot/qa-geral-recipientes' || github.ref == 'refs/heads/dot/previa-geral-10') || github.ref == 'refs/heads/dot/qa-geral-livro-bigorna' || (github.ref == 'refs/heads/dot/previa-geral-11' || (github.ref == 'refs/heads/dot/qa-geral-mundo-novo' || (github.ref == 'refs/heads/dot/qa-geral-mundo-novo-estrito' || github.ref == 'refs/heads/dot/previa-geral-13')))
         working-directory: jogo
         shell: pwsh
         run: |
@@ -96,18 +96,18 @@ jobs:
           }
           $env:TECHCRAFT_TEST_REGION_WORLD = $root
           $env:TECHCRAFT_TEST_REGION_SEED = '23'
-          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --lib nascente_regional_parametrizada_abre_e_reconstitui_o_mesmo_terreno -- --ignored --nocapture)
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs --lib nascente_regional_parametrizada_abre_e_reconstitui_o_mesmo_terreno -- --ignored --nocapture)
           $status = $LASTEXITCODE
           $out | Write-Output
           if ($status -ne 0 -or $out -cnotcontains 'SPRING_REGION_PARAM_APP_OK seed=23 writes=69 visible=10 reopen_ticks=1200') {
             throw 'A região não sobreviveu ao save no jogo combinado.'
           }
       - name: Conferir mudanças de Sobrevivência no mesmo jogo da prévia
-        if: github.ref == 'refs/heads/dot/qa-geral-sobrevivencia' || (github.ref == 'refs/heads/dot/qa-geral-caverna' || github.ref == 'refs/heads/dot/previa-geral-9' || github.ref == 'refs/heads/dot/qa-geral-recipientes' || github.ref == 'refs/heads/dot/previa-geral-10') || github.ref == 'refs/heads/dot/qa-geral-livro-bigorna' || (github.ref == 'refs/heads/dot/previa-geral-11' || (github.ref == 'refs/heads/dot/qa-geral-mundo-novo' || (github.ref == 'refs/heads/dot/qa-geral-mundo-novo-estrito' || github.ref == 'refs/heads/dot/previa-geral-12')))
+        if: github.ref == 'refs/heads/dot/qa-geral-sobrevivencia' || (github.ref == 'refs/heads/dot/qa-geral-caverna' || github.ref == 'refs/heads/dot/previa-geral-9' || github.ref == 'refs/heads/dot/qa-geral-recipientes' || github.ref == 'refs/heads/dot/previa-geral-10') || github.ref == 'refs/heads/dot/qa-geral-livro-bigorna' || (github.ref == 'refs/heads/dot/previa-geral-11' || (github.ref == 'refs/heads/dot/qa-geral-mundo-novo' || (github.ref == 'refs/heads/dot/qa-geral-mundo-novo-estrito' || github.ref == 'refs/heads/dot/previa-geral-13')))
         working-directory: jogo
         shell: pwsh
         run: |
-          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --lib --test dot_pesca --test dot_efeitos_expiracao --test dot_leite --test dot_defumador --test dot_fornalha_lava --test dot_fogueira --test encantamento -- --nocapture)
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs --lib --test dot_pesca --test dot_efeitos_expiracao --test dot_leite --test dot_defumador --test dot_fornalha_lava --test dot_fogueira --test encantamento --test dot_baiacu --test dot_maca_absorcao --test dot_integracao_estado_puffer_moldura --test final -- --nocapture)
           $status = $LASTEXITCODE
           $out | Write-Output
           if ($status -ne 0) { throw 'A bateria de Sobrevivência falhou.' }
@@ -119,7 +119,7 @@ jobs:
               'ANVIL_QUICK_MOVE_OK full_preserved=1 output=1 xp_cost=2 cursor_empty=1')) {
             if ($out -cnotcontains $marker) { throw "Faltou a validação: $marker" }
           }
-          if ($env:GITHUB_REF_NAME -cin @('dot/qa-geral-livro-bigorna','dot/previa-geral-11','dot/qa-geral-mundo-novo','dot/qa-geral-mundo-novo-estrito','dot/previa-geral-12')) {
+          if ($env:GITHUB_REF_NAME -cin @('dot/qa-geral-livro-bigorna','dot/previa-geral-11','dot/qa-geral-mundo-novo','dot/qa-geral-mundo-novo-estrito','dot/previa-geral-13')) {
             foreach ($marker in @(
               'ENCHANT_ROWS_APP_OK layouts=2 empty_row=1 xp=3 lapis=1 reopened=2',
               'ENCHANT_BOOK_CHAIN_OK book_made=1 book_used=1 book_left=0 tool=1 reopened=1',
@@ -128,7 +128,31 @@ jobs:
             }
           }
           Write-Output 'GENERAL_SURVIVAL_CANDIDATE_OK checks=5'
-          if ($env:GITHUB_REF_NAME -cin @('dot/qa-geral-recipientes','dot/previa-geral-10','dot/qa-geral-navio-opcional','dot/qa-geral-livro-bigorna','dot/previa-geral-11','dot/qa-geral-mundo-novo','dot/qa-geral-mundo-novo-estrito','dot/previa-geral-12')) {
+          if ($env:GITHUB_REF_NAME -ceq 'dot/previa-geral-13') {
+            foreach ($marker in @(
+                'GENERAL_FOUR_FOOTERS_OK phase=52 frame=51 absorption=50 food=49 reopens=1',
+                'PUFFER_POISON_TICKS_OK period=12 duration=1200 pulses=100 first=1 last=1189',
+                'PUFFER_APP_OK ate=1 warped=1 milk=1 projection_restored=1 physics_unchanged=1',
+                'PUFFER_SAVE_OK reopens=2 subtick=1 trace_exact=1 milk=1',
+                'ABSORPTION_APP_OK ate=1 shield_after_hit=1 normal_health=20',
+                'ABSORPTION_EXPIRES_OK ticks=2400 reapplied=2 max_points=4',
+                'GENERAL_FRAME_STATE_OK faces=6 rotations=48 reopens=1 lost=6 duplicate=0',
+                'GENERAL_FRAME_APP_OK placed=1 inserted=1 rotations=8 held_attack_no_repeat=1 reopens=1 recovered=2',
+                'GENERAL_FRAME_LOCAL_MODEL_OK quads=2 parent=1 uv=1 missing_fallback=1',
+                'GENERAL_FRAME_SEAM_OK dimensions=2 cold_survives=1 loss_after_reload=1 duplicate=0',
+                'GENERAL_FRAME_APP_GEOM_OK content=1 rotation=1 cycle=1',
+                'SPRING_PILOT_FAIL_CLOSED_OK cases=2 pending_polls=64 new_worlds=0 control_unchanged=1')) {
+              if ($out -cnotcontains $marker) { throw "Faltou $marker" }
+            }
+            foreach ($pattern in @(
+                '^SPRING_PILOT_NORMAL_OK seed=0 sources=2 writes=93 checks=6 chunks=25 edited=3',
+                '^SPRING_PILOT_COLD_AB_OK seed=0 chunks=169 writes=93 reopens=1 orders=2$',
+                '^SPRING_PILOT_APP_OK seed=0 writes=93 edited=3 reopens=2 cold=1 control_unchanged=1$')) {
+              if (-not ($out -cmatch $pattern)) { throw "Faltou $pattern" }
+            }
+            Write-Output 'GENERAL_13_SYSTEMS_OK food=1 frame=1 spring=1 legacy_save=1'
+          }
+          if ($env:GITHUB_REF_NAME -cin @('dot/qa-geral-recipientes','dot/previa-geral-10','dot/qa-geral-navio-opcional','dot/qa-geral-livro-bigorna','dot/previa-geral-11','dot/qa-geral-mundo-novo','dot/qa-geral-mundo-novo-estrito','dot/previa-geral-13')) {
             foreach ($marker in @(
                 'FURNACE_Q_DROP_OK ovens=2 drops_each=5 xp_each=3 comparator=0 reopened=2',
                 'BREW_Q_DROP_OK slots=4 drops=4 charges=17 reopened=1',
@@ -141,33 +165,33 @@ jobs:
             Write-Output 'GENERAL_CONTAINERS_OK checks=6 isolated=1'
           }
       - name: Validar alimento e recusa de navio no candidato
-        if: (github.ref == 'refs/heads/dot/qa-geral-mundo-novo-estrito' || github.ref == 'refs/heads/dot/previa-geral-12')
+        if: (github.ref == 'refs/heads/dot/qa-geral-mundo-novo-estrito' || github.ref == 'refs/heads/dot/previa-geral-13')
         working-directory: jogo
         shell: pwsh
         run: |
-          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --test dot_olho_aranha --test dot_efeitos_expiracao --test dot_leite -- --nocapture)
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs --test dot_olho_aranha --test dot_efeitos_expiracao --test dot_leite -- --nocapture)
           $status = $LASTEXITCODE
           $out | Write-Output
           foreach ($marker in @('SPIDER_EYE_FOOD_OK ticks=32 hunger=2 saturation=3.2 poison_ticks=100 hits=4','SPIDER_EYE_SAVE_OK reopened=1 milk=1 health_preserved=1','EFFECT_EXPIRY_SAVE_OK poison=0 wither=1 regeneration=1')) {
             if ($status -ne 0 -or $out -cnotcontains $marker) { throw "Faltou $marker" }
           }
-          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --lib mundo_livre_exigindo_navio_recusa_falhas_sem_criar_ou_tocar_saves -- --nocapture)
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs --lib mundo_livre_exigindo_navio_recusa_falhas_sem_criar_ou_tocar_saves -- --nocapture)
           $status = $LASTEXITCODE
           $out | Write-Output
           if ($status -ne 0 -or $out -cnotcontains 'END_REQUIRED_FAIL_CLOSED_OK cases=2 new_worlds=0 unchanged=2') { throw 'Falha do modo livre alterou o mundo.' }
       - name: Verificar fome, exaustão persistida e HUD local
-        if: github.ref == 'refs/heads/dot/previa-geral-12'
+        if: github.ref == 'refs/heads/dot/previa-geral-13'
         working-directory: jogo
         shell: pwsh
         run: |
-          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --test dot_fome_alimento --test dot_corrida_fome --test dot_cura_saturacao --test survival --test pacote_texturas -- --nocapture)
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs --test dot_fome_alimento --test dot_corrida_fome --test dot_cura_saturacao --test survival --test pacote_texturas -- --nocapture)
           $status = $LASTEXITCODE
           $out | Write-Output
           foreach ($marker in @('HUNGER_TICKS_OK hunger_i=600 exhaustion_i=3 hunger_iii=300 exhaustion_iii=4.5','HUNGER_SAVE_OK resumed=1 milk=1 creative=1','EXHAUSTION_LEGACY_OK backup=1 reopens=2 rest=1','HUNGER_HUD_LOCAL_OK sprites=3 healthy_preserved=1')) {
             if ($status -ne 0 -or $out -cnotcontains $marker) { throw "Faltou $marker" }
           }
       - name: Conferir HUD e footer sem alterar o save antigo
-        if: github.ref == 'refs/heads/dot/previa-geral-12'
+        if: github.ref == 'refs/heads/dot/previa-geral-13'
         working-directory: jogo
         shell: pwsh
         run: |
@@ -176,29 +200,39 @@ jobs:
             'exaustao_footer_invalido_nao_e_aceito_mesmo_com_crc_correto' = 'EXHAUSTION_BAD_FOOTER_OK cases=6'
           }
           foreach ($test in $checks.Keys) {
-            $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --lib $test -- --nocapture)
+            $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs --lib $test -- --nocapture)
             $status = $LASTEXITCODE
             $out | Write-Output
             if ($status -ne 0 -or $out -cnotcontains $checks[$test]) { throw "Faltou $($checks[$test])" }
           }
+      - name: Regressões de água e compilação integrada
+        if: github.ref == 'refs/heads/dot/previa-geral-13'
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          cargo +stable test --locked --features qa-spring-probe --test dot_aquiferos_profundos --test dot_rio_proveniencia --test dot_fluido_fronteira_orfao --test dot_fluido_reabertura_interior --test dot_agua_laminar_java --test dot_agua_java_empurrao --test dot_agua_gelo_juntos
+          if ($LASTEXITCODE -ne 0) { throw 'Regressao de agua.' }
+          cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs --all-targets
+          if ($LASTEXITCODE -ne 0) { throw 'Compilacao integrada falhou.' }
       - name: Compilar somente um jogo com os preparadores auxiliares
         working-directory: jogo
-        run: cargo +stable build --locked --release --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --bin jogo-voxel-david --example dot_qa_quatro_texturas --example dot_qa_navio_geral --example dot_qa_phantom --example dot_sonda_nascente_subterranea --example dot_qa_travessia_end --example dot_qa_gato_arena --example dot_qa_caverna_profunda --example dot_qa_estacoes
+        run: cargo +stable build --locked --release --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs --bin jogo-voxel-david --example dot_qa_quatro_texturas --example dot_qa_navio_geral --example dot_qa_phantom --example dot_sonda_nascente_subterranea --example dot_qa_travessia_end --example dot_qa_gato_arena --example dot_qa_caverna_profunda --example dot_qa_estacoes
       - name: Ensaiar a montagem, o lançador único e a lista fechada de arquivos
         shell: pwsh
         run: |
           $fixture = Join-Path $env:RUNNER_TEMP 'end-pacote-fixture.jar'
           python ./jogo/qa/visual-b/cria-catalogo-navio-sintetico.py $fixture
           if ($LASTEXITCODE -ne 0) { throw 'Falhou o catálogo sintético.' }
-          $includeCave = $env:GITHUB_REF_NAME -cin @('dot/qa-geral-caverna','dot/previa-geral-9','dot/qa-geral-recipientes','dot/previa-geral-10','dot/qa-geral-navio-opcional','dot/qa-geral-livro-bigorna','dot/previa-geral-11','dot/qa-geral-mundo-novo','dot/qa-geral-mundo-novo-estrito','dot/previa-geral-12')
-          $includeStations = $env:GITHUB_REF_NAME -cin @('dot/previa-geral-10','dot/qa-geral-navio-opcional','dot/qa-geral-livro-bigorna','dot/previa-geral-11','dot/qa-geral-mundo-novo','dot/qa-geral-mundo-novo-estrito','dot/previa-geral-12')
+          $includeCave = $env:GITHUB_REF_NAME -cin @('dot/qa-geral-caverna','dot/previa-geral-9','dot/qa-geral-recipientes','dot/previa-geral-10','dot/qa-geral-navio-opcional','dot/qa-geral-livro-bigorna','dot/previa-geral-11','dot/qa-geral-mundo-novo','dot/qa-geral-mundo-novo-estrito','dot/previa-geral-13')
+          $includeStations = $env:GITHUB_REF_NAME -cin @('dot/previa-geral-10','dot/qa-geral-navio-opcional','dot/qa-geral-livro-bigorna','dot/previa-geral-11','dot/qa-geral-mundo-novo','dot/qa-geral-mundo-novo-estrito','dot/previa-geral-13')
           $out = @(./jogo/qa/visual-b/monta-previa-geral.ps1 -OutputRoot (Join-Path $env:RUNNER_TEMP 'TechCraft Previa Geral') -EndFixture $fixture -IncluirTravessia -IncluirDuasNascentes -IncluirGato -IncluirCaverna:$includeCave -IncluirEstacoes:$includeStations)
           $out | Write-Output
           foreach ($marker in @('GENERAL_CAT_PACKAGE_OK','GENERAL_PAIR_PACKAGE_OK','GENERAL_TRAIL_FALLBACK_OK','GENERAL_LAUNCHER_OK','GENERAL_PACKAGE_OK')) {
             if ($out -cnotcontains $marker) { throw "Faltou a validação: $marker" }
           }
           if ($includeCave -and $out -cnotcontains 'GENERAL_DEEP_CAVE_PACKAGE_OK') { throw 'A caverna não passou pelo lançador.' }
-          if ($env:GITHUB_REF_NAME -cin @('dot/qa-geral-mundo-novo','dot/qa-geral-mundo-novo-estrito','dot/previa-geral-12') -and $out -cnotcontains 'GENERAL_NEW_WORLD_ISOLATION_OK launches=2 qa_save_unchanged=1 existing_save_unchanged=1 updater_rejected=1') { throw 'Isolamento do mundo livre nao confirmado.' }
+          if ($env:GITHUB_REF_NAME -cin @('dot/qa-geral-mundo-novo','dot/qa-geral-mundo-novo-estrito','dot/previa-geral-13') -and $out -cnotcontains 'GENERAL_NEW_WORLD_ISOLATION_OK launches=2 qa_save_unchanged=1 existing_save_unchanged=1 updater_rejected=1') { throw 'Isolamento do mundo livre nao confirmado.' }
+          if ($env:GITHUB_REF_NAME -ceq 'dot/previa-geral-13' -and $out -cnotcontains 'GENERAL_SPRING_PILOT_ISOLATION_OK launches=2 qa_save_unchanged=1 normal_unchanged=1 pilot_unchanged=1 updater_rejected=1') { throw 'Isolamento do piloto nao confirmado.' }
           if ($includeStations -and ($out -cnotcontains 'GENERAL_STATIONS_PACKAGE_OK' -or $out -cnotcontains 'GENERAL_SHIP_FALLBACK_OK')) {
             throw 'A sala ou o caminho alternativo do navio não passou pelo lançador.'
           }
@@ -214,21 +248,21 @@ jobs:
             'cat_arena_app_do_pacote_geral_troca_sem_vazar_estado' = 'GENERAL_CAT_SESSION_OK vertices=396 fish_spent=1 neighbor_unchanged=1'
             'perola_caminhada_e_reabertura_do_navio_sem_f7' = '^END_APP_RETURN_AND_SAVE_OK seed=6 '
           }
-          if ($env:GITHUB_REF_NAME -cin @('dot/qa-geral-caverna','dot/previa-geral-9','dot/qa-geral-recipientes','dot/previa-geral-10','dot/qa-geral-navio-opcional','dot/qa-geral-livro-bigorna','dot/previa-geral-11','dot/qa-geral-mundo-novo','dot/qa-geral-mundo-novo-estrito','dot/previa-geral-12')) {
+          if ($env:GITHUB_REF_NAME -cin @('dot/qa-geral-caverna','dot/previa-geral-9','dot/qa-geral-recipientes','dot/previa-geral-10','dot/qa-geral-navio-opcional','dot/qa-geral-livro-bigorna','dot/previa-geral-11','dot/qa-geral-mundo-novo','dot/qa-geral-mundo-novo-estrito','dot/previa-geral-13')) {
             $scenes.Add('caverna_profunda_abre_do_menu_caminha_acende_e_reabre', '^DEEP_CAVE_APP_OK seed=7 y=-38 moved=[0-9]+[.][0-9]+ light=[1-9][0-9]* edited_blocks=1 health_preserved=1$')
           }
-          if ($env:GITHUB_REF_NAME -cin @('dot/previa-geral-10','dot/qa-geral-navio-opcional','dot/qa-geral-livro-bigorna','dot/previa-geral-11','dot/qa-geral-mundo-novo','dot/qa-geral-mundo-novo-estrito','dot/previa-geral-12')) {
+          if ($env:GITHUB_REF_NAME -cin @('dot/previa-geral-10','dot/qa-geral-navio-opcional','dot/qa-geral-livro-bigorna','dot/previa-geral-11','dot/qa-geral-mundo-novo','dot/qa-geral-mundo-novo-estrito','dot/previa-geral-13')) {
             $scenes.Add('navio_recusado_mantem_estacoes_e_nascentes_no_menu', 'END_SHIP_MENU_FALLBACK_OK hidden=1 other_open=2 trail_visible=1 outside_visible=1 reappears=1')
             $scenes.Add('estacoes_abre_caminha_descarta_renomeia_e_reabre', '^STATION_BOOK_APP_OK stations=5 book_made=1 book_used=1 sword=1 lapis=2 reopened=2 source_unchanged=1$')
           }
-          if ($env:GITHUB_REF_NAME -cin @('dot/qa-geral-mundo-novo-estrito','dot/previa-geral-12')) {
+          if ($env:GITHUB_REF_NAME -cin @('dot/qa-geral-mundo-novo-estrito','dot/previa-geral-13')) {
             $scenes.Add('perola_e_retorno_no_mundo_normal_sem_qa', '^END_ORDINARY_RETURN_OK seed=6 reopens=3 pearls=2 elytra=1 walked=[1-9][0-9]*$')
           }
-          if ($env:GITHUB_REF_NAME -ceq 'dot/previa-geral-12') {
-            $scenes.Add('comida_contaminada_no_app_reabre_com_fome_e_leite_remove', 'GENERAL_FOOD_APP_OK ate=2 reopens=2 milk=1 exhaustion_preserved=1 source_unchanged=1')
+          if ($env:GITHUB_REF_NAME -ceq 'dot/previa-geral-13') {
+            $scenes.Add('comida_contaminada_no_app_reabre_com_fome_e_leite_remove', 'GENERAL_FOOD_FRAME_APP_OK puffer=1 apple=1 frames=1 rotation=1 recovered=2 milk=2 reopens=4 source_unchanged=1')
           }
           foreach ($test in $scenes.Keys) {
-            $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --lib $test -- --ignored --nocapture)
+            $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs --lib $test -- --ignored --nocapture)
             $status = $LASTEXITCODE
             $out | Write-Output
             if ($status -ne 0 -or -not ($out -cmatch $scenes[$test])) {
@@ -334,8 +368,8 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      - name: Conferir identidade da Prévia Geral 12
-        if: github.ref == 'refs/heads/dot/previa-geral-12'
+      - name: Conferir identidade da Prévia Geral 13
+        if: github.ref == 'refs/heads/dot/previa-geral-13'
         shell: pwsh
         run: |
           $root = Join-Path $env:RUNNER_TEMP 'TechCraft Previa Geral'
@@ -345,18 +379,18 @@ jobs:
           $files = @(Get-ChildItem -LiteralPath $root -Recurse -File -Force)
           $included = @(Get-ChildItem -LiteralPath (Join-Path $root 'qa-end-nativo/mundos') -Directory).Count
           $guide = Get-Content -Raw -LiteralPath (Join-Path $root 'LEIA-TESTE.txt')
-          if ($manifest.tipo -cne 'previa-geral-12' -or $manifest.fonte -cne $env:GITHUB_SHA -or
+          if ($manifest.tipo -cne 'previa-geral-13' -or $manifest.fonte -cne $env:GITHUB_SHA -or
               $manifest.sha256 -cne $hash -or $updater.Trim() -cne 'off' -or
-              $files.Count -ne 27 -or $included -ne 9 -or $guide -cnotmatch '^PREVIA GERAL 12 TECHCRAFT' -or
-              $guide -cnotmatch 'carne podre do slot 9' -or $guide -cnotmatch 'N: crie mundo novo') {
-            throw 'Identidade, roteiro ou isolamento da Geral 12 não confere.'
+              $files.Count -ne 27 -or $included -ne 9 -or $guide -cnotmatch '^PREVIA GERAL 13 TECHCRAFT' -or
+              $guide -cnotmatch 'maca dourada' -or $guide -cnotmatch 'S: crie mundo novo com seed 0') {
+            throw 'Identidade, roteiro ou isolamento da Geral 13 não confere.'
           }
-          Write-Output "GENERAL_12_IDENTITY_OK files=27 prepared_worlds=9 updater=off sha256=$hash"
-      - name: Disponibilizar somente a Prévia Geral 12 verificada
-        if: github.ref == 'refs/heads/dot/previa-geral-12' && contains(github.event.head_commit.message, '[previa-geral]')
+          Write-Output "GENERAL_13_IDENTITY_OK files=27 prepared_worlds=9 updater=off sha256=$hash"
+      - name: Disponibilizar somente a Prévia Geral 13 verificada
+        if: github.ref == 'refs/heads/dot/previa-geral-13' && contains(github.event.head_commit.message, '[previa-geral]')
         uses: actions/upload-artifact@v4
         with:
-          name: TechCraft-Previa-Geral-12
+          name: TechCraft-Previa-Geral-13
           path: ${{ runner.temp }}/TechCraft Previa Geral/
           if-no-files-found: error
           retention-days: 7

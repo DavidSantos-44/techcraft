@@ -2271,6 +2271,8 @@ struct App {
     farm_rng: FarmRng,
     farm_timer: f32,
     attack_cooldown: f32,
+    frame_attack_locked: bool,
+    frame_support_timer: f32,
     /// Animação da mão/item em primeira pessoa (balanço, golpe, pouso).
     viewmodel: ViewmodelAnim,
     /// Partículas (quebrar/colocar/pousar/correr/golpe), teto do preset.
@@ -2550,6 +2552,8 @@ impl App {
             farm_rng: FarmRng::new(SEED),
             farm_timer: 0.0,
             attack_cooldown: 0.0,
+            frame_attack_locked:false,
+            frame_support_timer:0.0,
             viewmodel: ViewmodelAnim::new(),
             particles: ParticleSystem::new(
                 GraphicsPreset::default().settings().particle_cap,
@@ -3676,9 +3680,7 @@ impl App {
 
     fn pop_unsupported(&mut self, below: IVec3) {
         let lost=self.world.update_frames_at_edit(below);
-        if self.survival.mode==GameMode::Survival {
-            for f in lost { self.drop_frame_elytra(f); }
-        }
+        for f in lost { self.frame_break_drops(f); }
         self.notify_falling(below);
         self.prune_ladder_support(below);
         for delta in [IVec3::new(0,1,0),IVec3::new(0,0,-1),IVec3::new(0,0,1),
@@ -3778,34 +3780,70 @@ impl App {
         self.pop_unsupported(above);
     }
 
-    fn drop_frame_elytra(&mut self, f: crate::item_frame::ItemFrame) {
-        let drop=ItemStack::new(&self.items,ITEM_ELYTRA,1);
-        self.drops.push(DroppedItem::new(drop,f.center()+f.normal()*0.20,
-            f.normal()*0.7+Vec3::new(0.,0.4,0.)));
+    fn notify_frame(&mut self,f:crate::item_frame::ItemFrame){
+        self.redstone.notify(f.support());
+        self.redstone.notify(f.at);
     }
 
-    fn attack_ship_frame(&mut self, eye: Vec3, dir: Vec3) -> bool {
-        if self.world.item_frames().is_empty() { return false; }
-        let reach=if self.survival.mode.is_creative() {5.0} else {3.0};
-        let Some((f,d))=self.world.item_frames().iter().copied()
+    fn drop_frame_stack(&mut self,f:crate::item_frame::ItemFrame,stack:ItemStack){
+        if self.survival.mode!=GameMode::Survival{return;}
+        self.drops.push(DroppedItem::new(stack,f.center()+f.normal()*0.20,
+            f.normal()*0.7+Vec3::new(0.,0.4,0.)));
+    }
+    fn frame_break_drops(&mut self,f:crate::item_frame::ItemFrame){
+        if let Some(content)=f.stack(&self.items){self.drop_frame_stack(f,content);}
+        let frame=ItemStack::new(&self.items,crate::item::ITEM_ITEM_FRAME,1);
+        self.drop_frame_stack(f,frame);
+        self.notify_frame(f);
+    }
+
+    fn frame_hit(&self,eye:Vec3,dir:Vec3,reach:f32)->Option<crate::item_frame::ItemFrame>{
+        let (f,d)=self.world.item_frames().iter().copied()
             .filter_map(|f|f.hit(eye,dir,reach).map(|d|(f,d)))
             .filter(|(f,_)|f.is_supported(&self.world))
-            .min_by(|a,b|a.1.total_cmp(&b.1)) else { return false; };
+            .min_by(|a,b|a.1.total_cmp(&b.1))?;
         if crate::raycast::raycast_selection(&self.world,eye,dir,reach).is_some_and(|h|h.distance<d)
-            || nearest_mob_hit(&self.mobs,eye,dir,3.8).is_some_and(|(_,distance)|distance<d)
+            || nearest_mob_hit(&self.mobs,eye,dir,reach).is_some_and(|(_,distance)|distance<d)
             || self.dragon_ray_hit().is_some_and(|distance|distance<d)
-            || self.wither_ray_hit().is_some_and(|distance|distance<d) {
-            return false;
-        }
+            || self.wither_ray_hit().is_some_and(|distance|distance<d){return None;}
+        Some(f)
+    }
+    fn attack_ship_frame(&mut self, eye: Vec3, dir: Vec3) -> bool {
+        let reach=if self.survival.mode.is_creative(){5.0}else{3.0};
+        let Some(f)=self.frame_hit(eye,dir,reach) else{return false;};
         self.breaking.reset();
-        if self.attack_cooldown<=0.0 && self.world.take_frame_elytra(f.at) {
-            self.drop_frame_elytra(f);
-            self.attack_cooldown=0.4;
+        if !(self.mouse_left&&self.frame_attack_locked) {
+            if let Some(previous)=self.world.attack_item_frame(f){
+                if let Some(content)=previous.stack(&self.items){
+                    self.drop_frame_stack(previous,content);
+                    self.notify_frame(previous);
+                }else{self.frame_break_drops(previous);}
+                self.attack_cooldown=0.4;
+                self.frame_attack_locked=self.mouse_left;
+            }
         }
-        // A moldura vazia tem alvo mas não duplica e não deixa minerar
-        // a parede através dela. Interação geral e remoção pelo jogador
-        // são uma frente separada.
         true
+    }
+    fn use_item_frame(&mut self,eye:Vec3,dir:Vec3,initial_click:bool)->bool{
+        let reach=if self.survival.mode.is_creative(){5.0}else{3.0};
+        let Some(f)=self.frame_hit(eye,dir,reach) else{return false;};
+        if initial_click {
+            let changed=if f.occupied(){self.world.rotate_frame_item(f)}
+                else if let Some(stack)=self.held_stack(){
+                    if self.world.insert_frame_item(f,stack,&self.items){
+                        if self.survival.mode==GameMode::Survival{
+                            self.survival.inventory.consume_from(self.survival.inventory.selected,1);
+                        }
+                        true
+                    }else{false}
+                }else{false};
+            if changed{self.notify_frame(f);}
+        }
+        true
+    }
+
+    fn prune_item_frame_support(&mut self){
+        for f in self.world.prune_item_frames(None){self.frame_break_drops(f);}
     }
 
     fn update_shulker_sentries(&mut self,targetable:bool,dt:f32) {
@@ -3901,6 +3939,7 @@ impl App {
         self.attack_cooldown = (self.attack_cooldown - dt).max(0.0);
         if !self.mouse_left || !self.grabbed || self.ui_open {
             self.egg_attack_locked = false;
+            self.frame_attack_locked=false;
             self.breaking.reset();
             return;
         }
@@ -4472,6 +4511,7 @@ impl App {
         if initial_click && (self.use_horse(eye, dir) || self.use_cart(eye, dir) || self.use_boat(eye, dir)) {
             return;
         }
+        if self.use_item_frame(eye,dir,initial_click){return;}
         let hit = raycast(&self.world, eye, dir, 6.0);
         // Control = agachar e modificador de mundo (forcar bloco,
         // filtro, tirar celula); sem Control o clique abre
@@ -5220,6 +5260,22 @@ impl App {
             }
             if initial_click && self.survival.equip_held_armor(&self.items) {
                 println!("Armadura vestida ({} pontos).", self.survival.armor_points(&self.items));
+                return;
+            }
+            if self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_ITEM_FRAME){
+                if initial_click{
+                    let reach=if self.survival.mode.is_creative(){5.0}else{4.5};
+                    if let Some(target)=crate::raycast::raycast_selection(&self.world,eye,dir,reach){
+                        if let Some(frame)=crate::item_frame::ItemFrame::placed(target.place_pos(),target.normal){
+                            if self.world.place_item_frame(frame){
+                                if self.survival.mode==GameMode::Survival{
+                                    self.survival.inventory.consume_from(self.survival.inventory.selected,1);
+                                }
+                                self.notify_frame(frame);
+                            }
+                        }
+                    }
+                }
                 return;
             }
             // Bloco canônico a colocar (item da mão ou paleta do criativo).
@@ -7775,6 +7831,7 @@ impl App {
     /// vanilla convertida (`survives_explosion`/`explosion_decay`
     /// decidem); sem arquivo, explosão continua sem drop.
     fn explosion_drops(&mut self, destroyed: &[(IVec3, crate::block::BlockId)], radius: i32) {
+        self.prune_item_frame_support();
         if self.survival.mode != GameMode::Survival {
             return;
         }
@@ -8122,6 +8179,7 @@ impl App {
         // A grade e o cursor viram inventário ou drop antes do snapshot;
         // nenhum item é emprestado ao arquivo de um mundo carregado depois.
         self.close_ui();
+        self.prune_item_frame_support();
         self.observe_recipe_discovery();
         let archive_falling=|world:&mut World,state:&crate::falling_blocks::FallingRuntime| {
             state.saved_records(world).is_some_and(|rows|world.set_falling_records(&rows))
@@ -8632,6 +8690,8 @@ impl App {
                 self.refresh_piston_edits();
                 self.breaking.reset();
                 self.attack_cooldown = 0.0;
+                self.frame_attack_locked=false;
+                self.frame_support_timer=0.;
                 self.eco_iniciar(loaded.ecossistema.clone(), loaded.versao);
                 self.recipe_notice=None;
                 self.recipe_discovery=crate::vanilla_data::recipe_discovery::DiscoverySession::new(
@@ -8713,6 +8773,13 @@ impl App {
     }
 
     fn update(&mut self, dt: f32) {
+        if self.screen==ShellScreen::Playing && !self.world.item_frames().is_empty() {
+            self.frame_support_timer+=dt;
+            if self.frame_support_timer>=1.0 {
+                self.frame_support_timer=0.;
+                self.prune_item_frame_support();
+            }
+        }
         if self.track_phantom_rest && self.screen==ShellScreen::Playing && !self.survival.is_dead() {
             self.survival.phantom_rest.advance(dt);
         }
@@ -10510,30 +10577,71 @@ impl App {
         }
     }
 
-    fn ship_frame_vertices(&self,out:&mut Vec<GpuVertex>) {
+    fn ship_frame_vertices(&self,out:&mut Vec<GpuVertex>,view:Option<&Frustum>) {
         use crate::item_frame::FrameState;
+        if self.world.item_frames().is_empty(){return;}
+        let models=crate::vanilla_data::global().map(|data|&data.models);
+        let drop_layer_limit=self.gfx.as_ref().map_or(u32::MAX,|gfx|gfx.drop_layer_limit);
         for f in self.world.item_frames() {
             if f.state==FrameState::Removed || (f.center()-self.player.pos).length()>48.0
-                || !f.is_supported(&self.world) { continue; }
+                || !f.is_supported(&self.world){continue;}
             let center=f.center();
+            if view.is_some_and(|view|outside_entity_sides(view,center,0.90)){continue;}
             let light=self.light_at(center);
-            let wood=crate::texture::TILE_PLANKS;
-            let yaw=if f.normal().x==0. {0.0} else {std::f32::consts::FRAC_PI_2};
-            // Montante e fundo finos, sem colisão na célula.
-            push_box(out,center,Vec3::new(-0.25,-0.25,-0.03125),Vec3::new(0.25,0.25,0.03125),
-                yaw,wood,wood,[0.68,0.49,0.34],light);
-            if f.state!=FrameState::Elytra { continue; }
-            let n=f.normal();
-            let up=Vec3::new(0.,1.,0.);
-            let right=up.cross(n);
-            let p=center+n*0.033;
-            let sz=0.21;
-            let points=[p-right*sz-up*sz,p+right*sz-up*sz,p+right*sz+up*sz,p-right*sz+up*sz];
-            let uv=[[0.,1.],[1.,1.],[1.,0.],[0.,0.]];
-            for i in [0usize,1,2,0,2,3] {
-                let q=points[i];
-                out.push(GpuVertex {position:[q.x,q.y,q.z],normal:[n.x,n.y,n.z],
-                    color:[1.0;4], uv:uv[i],tile:crate::texture::TILE_ELYTRA as u32,light});
+            let wood=crate::texture::TILE_ITEM_FRAME_WOOD;
+            let back=crate::texture::TILE_ITEM_FRAME_BACK;
+            let n=f.normal();let(right,up)=f.plane();
+            let transform=|v:[f32;3]|right*v[0]+up*v[1]+n*v[2];
+            let mut surface=0.0f32;
+            if let Some(quads)=models.and_then(|m|m.item_frame()){
+                for q in quads{
+                    if q.tile==back && q.normal[2]>0.99{
+                        surface=surface.max(q.corners[0][2]);
+                    }
+                    let normal=transform(q.normal);
+                    for i in [0usize,1,2,0,2,3]{
+                        let p=center+transform(q.corners[i]);
+                        out.push(GpuVertex{position:[p.x,p.y,p.z],normal:[normal.x,normal.y,normal.z],
+                            color:[q.shade,q.shade,q.shade,1.],uv:q.uv[i],tile:u32::from(q.tile),light});
+                    }
+                }
+            }else{
+            let start=out.len();
+            // Aro de bétula e fundo separado. Coordenadas no plano
+            // local, inclusive teto e piso; não cria bloco colidível.
+            const H:f32=0.375;
+            const I:f32=0.3125;
+            const Z:f32=1./32.;
+            let local=Vec3::ZERO;
+            for (min,max) in [
+                (Vec3::new(-H,-H,-Z),Vec3::new(-I,H,Z)),
+                (Vec3::new(I,-H,-Z),Vec3::new(H,H,Z)),
+                (Vec3::new(-I,-H,-Z),Vec3::new(I,-I,Z)),
+                (Vec3::new(-I,I,-Z),Vec3::new(I,H,Z)),
+            ]{push_box(out,local,min,max,0.,wood,wood,[1.;3],light);}
+            push_box(out,local,Vec3::new(-I,-I,-Z),Vec3::new(I,I,0.),0.,back,back,[1.;3],light);
+            for vert in &mut out[start..]{
+                let p=center+transform(vert.position);
+                let normal=transform(vert.normal);
+                vert.position=[p.x,p.y,p.z];vert.normal=[normal.x,normal.y,normal.z];
+            }
+            }
+            let Some(stack)=f.stack(&self.items)else{continue;};
+            let Some(def)=self.items.get(stack.item)else{continue;};
+            let start=out.len();
+            push_dropped_item_bounded(out,Some(def),&self.world.registry,models,
+                Vec3::ZERO,0.,light,drop_layer_limit);
+            let (sin,cos)=((f.rotation as f32)*std::f32::consts::FRAC_PI_4).sin_cos();
+            let rotate=|v:[f32;3]|transform([v[0]*cos+v[1]*sin,-v[0]*sin+v[1]*cos,v[2]]);
+            // Blocos mantêm volume do modelo local; itens planos
+            // ganham a mesma textura do drop/ícone do jogador.
+            let scale=if def.places.is_some(){1.0}else{1.6};
+            let near=out[start..].iter().map(|v|v.position[2]).fold(0.0f32,f32::min);
+            let offset=surface+0.01-near*scale;
+            for vert in &mut out[start..]{
+                let p=center+n*offset+rotate(vert.position)*scale;
+                let normal=rotate(vert.normal);
+                vert.position=[p.x,p.y,p.z];vert.normal=[normal.x,normal.y,normal.z];
             }
         }
     }
@@ -10679,7 +10787,7 @@ impl App {
         self.horse_vertices(&mut out);
         self.campfire_food_vertices(&mut out);
         self.cod_vertices(&mut out,time);
-        self.ship_frame_vertices(&mut out);
+        self.ship_frame_vertices(&mut out,view);
         self.city_banners.append_visible(&self.world,self.player.pos,&mut out,|p| self.light_at(p));
         self.shulker_vertices(&mut out);
         self.append_phantom_qa_vertices(&mut out,time);
@@ -16212,6 +16320,7 @@ mod dot_moldura_navio_app {
         app.current_world=Some(WorldEntry {name:"QA Navio do End".into(),slug:QA_CITY_SLUG.into(),dir,
             save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None});
         app.screen=ShellScreen::Playing;
+        app.survival.mode=GameMode::Survival;
         app.grabbed=true;
         app.ui_open=false;
         app.mouse_left=true;
@@ -17257,6 +17366,7 @@ mod dot_cidade_streaming_app {
         assert_eq!(app.world.ship_treasures().len(),2);
         let frame = app.world.item_frames()[0];
         app.endgame.boss_defeated = true;
+        app.survival.mode=GameMode::Survival;
         assert!(app.attack_ship_frame(frame.center()+frame.normal()*0.80,frame.normal()*-1.));
         assert_eq!(app.world.item_frames()[0].state,FrameState::Empty);
         assert_eq!(app.drops.iter().filter(|d| d.stack.item==ITEM_ELYTRA).count(),1);
@@ -18356,5 +18466,97 @@ mod pufferfish_app_test {
         for _ in 0..21 {app.tick_survival_effects(0.05);}
         assert_eq!(app.world_projection(16./9.,128.),before);
         println!("PUFFER_APP_OK ate=1 warped=1 milk=1 projection_restored=1 physics_unchanged=1");
+    }
+}
+
+#[cfg(test)]
+mod general_item_frame_app_test {
+    use super::*;
+    use crate::{item::{ITEM_ITEM_FRAME,ITEM_STICK},item_frame::{ItemFrame,FrameState}};
+    #[test]
+    fn moldura_geral_cliques_consumo_rotacao_golpe_e_save(){
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.world=World::new(22);
+        let support=IVec3::new(8,160,8);
+        app.world.set_block_quiet(support,STONE);
+        let frame=ItemFrame::placed(support+IVec3::new(0,0,1),IVec3::new(0,0,1)).unwrap();
+        app.player=Player::new(Vec3::new(8.5,159.,11.5));
+        let diff=frame.center()-app.player.eye();
+        app.player.yaw=0.;
+        app.player.pitch=diff.y.atan2(diff.z.abs());
+        app.survival.mode=GameMode::Survival;
+        app.screen=ShellScreen::Playing;app.grabbed=true;app.ui_open=false;
+        app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_ITEM_FRAME,2));
+        app.use_right(true);
+        assert_eq!(app.world.item_frames(),&[frame]);
+        assert_eq!(app.survival.inventory.slots[0].unwrap().count,1);
+        let mut empty_geometry=Vec::new();
+        app.ship_frame_vertices(&mut empty_geometry,None);
+        assert!(!empty_geometry.is_empty());
+        let mut stick=ItemStack::new(&app.items,ITEM_STICK,11);
+        stick.name=crate::item::ItemName::new("quadro");
+        app.survival.inventory.slots[0]=Some(stick);
+        app.use_right(true);
+        assert_eq!(app.survival.inventory.slots[0].unwrap().count,10);
+        stick.count=1;
+        assert_eq!(app.world.item_frames()[0].content,Some(stick));
+        let geometry=|app:&App|{
+            let mut v=Vec::new();app.ship_frame_vertices(&mut v,None);
+            v.into_iter().map(|v|(v.position.map(f32::to_bits),v.tile)).collect::<Vec<_>>()
+        };
+        let initial=geometry(&app);
+        assert!(initial.len()>empty_geometry.len());
+        for rot in 1..=8 {
+            app.use_right(true);
+            assert_eq!(app.world.item_frames()[0].rotation,rot%8);
+            if rot==1{assert_ne!(geometry(&app),initial);}
+        }
+        assert_eq!(geometry(&app),initial);
+        println!("GENERAL_FRAME_APP_GEOM_OK content=1 rotation=1 cycle=1");
+        let bytes=save::world_to_bytes(&app.world);
+        app.world=save::game_from_bytes(&bytes).unwrap().world;
+        assert_eq!(app.world.item_frames()[0].content,Some(stick));
+        app.mouse_left=true;
+        app.break_tick(0.05);
+        assert_eq!(app.world.item_frames()[0].state,FrameState::Empty);
+        assert_eq!(app.drops.len(),1);
+        assert_eq!(app.drops[0].stack,stick);
+        app.break_tick(0.5); // manter botão não quebra moldura vazia
+        assert_eq!(app.drops.len(),1);
+        app.mouse_left=false;app.break_tick(0.05);
+        app.mouse_left=true;app.break_tick(0.05);
+        assert!(app.world.item_frames().is_empty());
+        assert_eq!(app.drops.len(),2);
+        assert_eq!(app.drops[1].stack.item,ITEM_ITEM_FRAME);
+        println!("GENERAL_FRAME_APP_OK placed=1 inserted=1 rotations=8 held_attack_no_repeat=1 reopens=1 recovered=2");
+    }
+
+    #[test]
+    fn moldura_criativo_nao_consumir_nem_dropar(){
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.world=World::new(22);
+        let support=IVec3::new(8,160,8);
+        app.world.set_block_quiet(support,STONE);
+        let frame=ItemFrame::placed(support+IVec3::new(0,0,1),IVec3::new(0,0,1)).unwrap();
+        app.player=Player::new(Vec3::new(8.5,159.,11.5));
+        let diff=frame.center()-app.player.eye();
+        app.player.yaw=0.;app.player.pitch=diff.y.atan2(diff.z.abs());
+        app.survival.mode=GameMode::Creative;
+        app.screen=ShellScreen::Playing;app.grabbed=true;app.ui_open=false;
+        app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_ITEM_FRAME,2));
+        app.use_right(true);
+        assert_eq!(app.world.item_frames(),&[frame]);
+        assert_eq!(app.survival.inventory.slots[0].unwrap().count,2);
+        app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_STICK,11));
+        app.use_right(true);
+        assert_eq!(app.survival.inventory.slots[0].unwrap().count,11);
+        assert_eq!(app.world.item_frames()[0].content.unwrap().count,1);
+        assert!(app.attack_ship_frame(app.player.eye(),app.player.look_dir()));
+        assert_eq!(app.world.item_frames()[0].state,FrameState::Empty);
+        app.attack_cooldown=0.;
+        assert!(app.attack_ship_frame(app.player.eye(),app.player.look_dir()));
+        assert!(app.world.item_frames().is_empty());
+        assert!(app.drops.is_empty());
+        println!("GENERAL_FRAME_CREATIVE_OK consumed=0 dropped=0 removed=1");
     }
 }
