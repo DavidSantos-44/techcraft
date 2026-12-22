@@ -6,6 +6,13 @@ impl App{
         let mob=&self.mobs[index];
         if mob.kind!=MobKind::Wolf||mob.health<=0.||mob.eco_id.is_some(){return false;}
         let held=self.held_stack();
+        if held.is_some_and(|s|crate::wolf::wolf_food(s.item)){
+            // A wounded tamed wolf is the intended feeding target, not
+            // the player's meal. Fail closed while heal amount is not proven.
+            // No consumption, HP or courtship state change in this QA step.
+            return mob.wolf_tamed()&&mob.health<crate::wolf::TAMED_HEALTH;
+        }
+
         let result=if held.is_some_and(|s|s.item==crate::item::ITEM_BONE){
             if !mob.wolf_can_tame(){return true;}
             if self.survival.mode==GameMode::Survival&&!self.survival.inventory.consume_from(self.survival.inventory.selected,1){
@@ -107,4 +114,30 @@ mod tests{
         println!("WOLF_RULES_OK rolls=3000 creative=1");
         println!("wolf tame successes={wins}/3000");
     }
+}
+
+#[cfg(test)]
+#[test]
+fn wolf_food_tag_refuses_nonmeat_and_preserves_unverified_heal(){
+    use crate::item::*;
+    let choices=[ITEM_RAW_BEEF,ITEM_RAW_CHICKEN,ITEM_COOKED_BEEF,ITEM_COOKED_CHICKEN,
+        ITEM_COOKED_MUTTON,ITEM_COOKED_PORK,ITEM_COOKED_RABBIT,ITEM_RAW_MUTTON,
+        ITEM_RAW_PORK,ITEM_RAW_RABBIT,ITEM_ROTTEN_FLESH];
+    let refused=[ITEM_COD,ITEM_COOKED_COD,ITEM_SALMON,ITEM_COOKED_SALMON,ITEM_TROPICAL_FISH,
+        ITEM_PUFFERFISH,ITEM_MUSHROOM_STEW,ITEM_BEETROOT_SOUP,ITEM_CARROT,ITEM_BREAD,ITEM_WHEAT];
+    let mut app=App::build(AudioEngine::silent_for_test);
+    let p=Vec3::new(8.5,150.,8.5);app.mobs=vec![Mob::new(MobKind::Wolf,p,9)];app.survival.mode=GameMode::Survival;
+    app.mobs[0].wolf_attempt_tame();app.mobs[0].wolf_attempt_tame();assert!(app.mobs[0].wolf_tamed());
+    app.mobs[0].health=12.;app.survival.inventory.selected=0;
+    for item in refused{
+        assert!(!crate::wolf::wolf_food(item));
+        app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,item,1));
+        assert!(!app.use_wolf_qa(0));assert_eq!(app.mobs[0].health,12.);assert_eq!(app.held_stack().unwrap().count,1);
+    }
+    for (item,nutrition) in choices.into_iter().zip([3,2,8,6,6,8,5,2,3,3,4]){
+        assert!(crate::wolf::wolf_food(item));assert_eq!(app.items.get(item).unwrap().food.unwrap().hunger,nutrition);
+        app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,item,1));
+        assert!(app.use_wolf_qa(0));assert_eq!(app.mobs[0].health,12.);assert_eq!(app.held_stack().unwrap().count,1);
+    }
+    println!("WOLF_FOOD_TAG_OK meat=11 rejected=11 nutrition_existing=11 heal_disabled=1 consumed=0");
 }

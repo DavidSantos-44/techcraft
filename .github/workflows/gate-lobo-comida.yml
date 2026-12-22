@@ -1,0 +1,35 @@
+name: "TechCraft: tag wolf_food 1.21.1 QA"
+on:
+  push:
+    branches: ['dot/lobo-comida-tag-qa']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Comidas App real, regressão domesticação
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena --lib --test dot_lobo -- --nocapture)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or -not (($out -join "`n").Contains('WOLF_FOOD_TAG_OK meat=11 rejected=11 nutrition_existing=11 heal_disabled=1 consumed=0'))){throw "tag wolf_food"}
+      - name: Todos os alvos
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena --all-targets

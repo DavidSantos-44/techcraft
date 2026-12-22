@@ -4,6 +4,17 @@ use crate::{math::Vec3,mobs::Mob};
 pub const CAP:usize=1024;
 pub const WILD_HEALTH:f32=8.; // candidate, not measured against local Java
 pub const TAMED_HEALTH:f32=40.; // Mojang Java 1.20.5 release
+/// Exact vanilla Java 1.21.1 wolf_food tag expands to minecraft:meat.
+/// Generated game data (mirrored mcmeta 1.21.1-data); do not include fish
+/// (added to wolves in Java 1.21.2) or stews, even if they restore player food.
+/// The numeric heal function and breeding are deliberately not enabled.
+pub fn wolf_food(item:crate::item::ItemId)->bool{
+    use crate::item::*;
+    matches!(item,ITEM_RAW_BEEF|ITEM_RAW_CHICKEN|ITEM_COOKED_BEEF|ITEM_COOKED_CHICKEN|
+        ITEM_COOKED_MUTTON|ITEM_COOKED_PORK|ITEM_COOKED_RABBIT|ITEM_RAW_MUTTON|ITEM_RAW_PORK|
+        ITEM_RAW_RABBIT|ITEM_ROTTEN_FLESH)
+}
+
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub enum WolfUse{Ignored,Failed,Tamed,OrderedSit(bool)}
 #[derive(Clone,Copy,Debug,PartialEq)]
