@@ -574,4 +574,117 @@ mod pilot_matrix {
         panic!("Nenhum poço vertical seco comprovado na shortlist; preservar rota de 140 passos.");
     }
 
+
+    // Depois do acesso S, verificar se existe um caminho aéreo seco
+    // até uma plataforma natural de coleta da fonte. Sem remover
+    // barreira, sem plataforma artificial, sem mirar por paredes.
+    #[test]
+    #[ignore="prova explícita de acesso às duas bocas naturais, após roteiro S"]
+    fn seed0_bocas_alcancaveis_pela_caverna_do_poco() {
+        use crate::{bucket::{source_in_sight,use_selected,BucketAction},
+            item::{Inventory,ItemRegistry,ItemStack,ITEM_BUCKET,ITEM_WATER_BUCKET},survival::GameMode,
+            physics::Player};
+        use std::collections::VecDeque;
+        let p=prepare_new_world(0).expect("seed0");
+        let mut base=World::new(0);base.insert_chunks_batch(p.chunks.clone());
+        let bottom=IVec3::new(165,-15-WORLD_MIN_Y,52);
+        assert!(dry_stance(&base,bottom));
+        let mut sources:Vec<_>=p.writes.iter().filter_map(|&(x,y,z,b,a)|(matches!(b,STONE|DEEPSLATE)&&a==WATER).then_some(IVec3::new(x,y,z))).collect();
+        sources.sort_unstable_by_key(|&q|key(q));assert_eq!(sources.len(),2);
+        let footprint:HashSet<_>=p.writes.iter().map(|&(x,y,z,_,_)|IVec3::new(x,y,z)).collect();
+        let mut collectible=0;let mut unreachable=0;let mut rejected=0;
+        for source in sources.iter().copied() {
+            // Cada caso parte do mesmo mapa original; não retirar uma
+            // fonte só para fabricar acesso à outra. O poço já provado
+            // abre até bottom, aqui só a caverna natural é percorrida.
+            let mut world=World::new(0);world.insert_chunks_batch(p.chunks.clone());
+            let mut goals=HashSet::new();
+            for dy in -5..=5 {for dz in -5..=5 {for dx in -5..=5{
+                let pos=source+IVec3::new(dx,dy,dz);
+                if !dry_stance(&world,pos){continue;}
+                let eye=Vec3::new(pos.x as f32+0.5,pos.y as f32+1.62,pos.z as f32+0.5);
+                let aim=Vec3::new(source.x as f32+0.5,source.y as f32+0.5,source.z as f32+0.5)-eye;
+                if source_in_sight(&world,eye,aim.normalized()).is_some_and(|hit|hit.pos==source){goals.insert(pos);}
+            }}}
+            let mut queue=VecDeque::from([bottom]);let mut parents=HashMap::from([(bottom,bottom)]);
+            let mut found=None;let mut visited=0;
+            while let Some(q)=queue.pop_front(){
+                visited+=1;if visited>50_000{break;}
+                if goals.contains(&q){found=Some(q);break;}
+                for d in SIDES.into_iter().chain([UP,DOWN]){
+                    let n=q+d;if parents.contains_key(&n){continue;}
+                    if ![n,n+UP].into_iter().all(|c|world.is_resident(c)&&world.get_block(c)==AIR){continue;}
+                    parents.insert(n,q);queue.push_back(n);
+                }
+            }
+            let Some(found)=found else {
+                unreachable+=1;
+                println!("SPRING_SOURCE_ACCESS source={:?} status={} goals={} visited={visited}",shown(source),if visited>50_000{"Bound"}else{"NoPath"},goals.len());
+                continue;
+            };
+            let mut route=vec![found];let mut at=found;while at!=bottom{at=parents[&at];route.push(at);}route.reverse();
+            let feet=|q:IVec3|Vec3::new(q.x as f32+0.5,q.y as f32,q.z as f32+0.5);
+            let mut player=Player::new(feet(bottom));player.flying=true;
+            let mut ticks=0;let mut success=true;
+            for &target in route.iter().skip(1) {
+                let mut reached=false;
+                for _ in 0..48 {
+                    let d=feet(target)-player.pos;
+                    player.update(&world,Vec3::new(d.x,0.,d.z)*4.,d.y>0.10,d.y< -0.10,0.05);ticks+=1;
+                    if player.in_water||player.head_in_water||player.in_lava||!world.is_resident(player.pos.block_pos()){break;}
+                    if (feet(target)-player.pos).length()<0.15 && player.vel.length()<0.5 {reached=true;break;}
+                }
+                if !reached {success=false;break;}
+            }
+            player.flying=false;player.vel.y=0.;
+            for _ in 0..8{player.update(&world,Vec3::ZERO,false,false,0.05);}
+            let aim=Vec3::new(source.x as f32+0.5,source.y as f32+0.5,source.z as f32+0.5)-player.eye();
+            success &= player.on_ground && !player.in_water && !player.in_lava
+                && source_in_sight(&world,player.eye(),aim.normalized()).is_some_and(|hit|hit.pos==source);
+            if !success {
+                rejected+=1;println!("SPRING_SOURCE_ACCESS source={:?} status=ReplayRejected goals={} visited={visited} steps={} ticks={ticks}",shown(source),goals.len(),route.len()-1);continue;
+            }
+            let items=ItemRegistry::default();let mut inv=Inventory::default();
+            inv.slots[inv.selected]=Some(ItemStack::new(&items,ITEM_BUCKET,1));
+            let hit=source_in_sight(&world,player.eye(),aim.normalized()).unwrap();
+            let result=use_selected(&mut world,&mut inv,&items,GameMode::Survival,BucketAction::Collect(hit.pos)).expect("coleta pelo recipiente do jogo");
+            assert_eq!(result.changed,Some(source));assert_eq!(world.get_block(source),AIR);
+            assert_eq!(inv.count_item(ITEM_WATER_BUCKET),1);assert_eq!(inv.count_item(ITEM_BUCKET),0);
+            let other=*sources.iter().find(|&&q|q!=source).unwrap();
+            let mut fluid=FluidSystem::new();fluid.notify(source);
+            let mut changed=0usize;
+            for _ in 0..20 {
+                for q in fluid.tick(&mut world,0.05){assert!(footprint.contains(&q));changed+=1;}
+            }
+            let mid=world_to_bytes(&world);
+            let saved=world_from_bytes(&mid).expect("codec DVXL");
+            let chunks:Vec<_>=p.chunks.iter().map(|c|saved.chunk(c.pos).cloned().unwrap_or_else(||c.clone())).collect();
+            let mut restored=World::new(0);restored.insert_chunks_batch(chunks);
+            let mut resumed=FluidSystem::new();
+            for cp in restored.chunk_positions(){
+                resumed.notify_chunk_border(&restored,cp);
+                if saved.contains_chunk(cp){resumed.notify_reopened_chunk_interior(&restored,cp);}
+            }
+            for _ in 20..STEPS {
+                for q in resumed.tick(&mut restored,0.05){assert!(footprint.contains(&q));changed+=1;}
+                resumed.process_light_units(&mut restored,None,4);
+            }
+            assert!(resumed.spring_probe_quiescent());assert_eq!(resumed.light_backlog(),0);
+            assert_eq!(restored.get_block(source),AIR);assert_eq!(restored.get_block(other),WATER);
+            let remaining=p.writes.iter().filter(|&&(x,y,z,_,_)|is_water(restored.get_block(IVec3::new(x,y,z)))).count();
+            assert!(remaining>0&&remaining<p.writes.len());
+            for chunk in &p.chunks {
+                let c=restored.chunk(chunk.pos).unwrap();let (ox,oz)=chunk.pos.origin();
+                for y in 0..WORLD_HEIGHT{for z in 0..CHUNK_SIZE{for x in 0..CHUNK_SIZE{
+                    let q=IVec3::new(ox+x,y,oz+z);
+                    if !footprint.contains(&q){assert_eq!(c.get(x,y,z),chunk.get(x,y,z));}
+                }}}
+            }
+            collectible+=1;
+            println!("SPRING_SOURCE_ACCESS source={:?} status=Collected view={:?} steps={} ticks={ticks} remaining={remaining} changes={changed} distance={:.2} reopens=1 other_source=1",shown(source),shown(found),route.len()-1,aim.length());
+        }
+        assert_eq!(collectible+unreachable+rejected,2);
+        println!("SPRING_SOURCE_ACCESS_MATRIX_OK seed=0 sources=2 collected={collectible} unreachable={unreachable} replay_rejected={rejected}");
+    }
+
 }

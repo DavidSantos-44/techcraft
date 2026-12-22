@@ -1,0 +1,31 @@
+name: "TechCraft: fontes naturais ao alcance do balde após acesso S"
+on:
+  push:
+    branches: ['dot/nascentes-bocas-acesso']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+jobs:
+  sources:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Rotas naturais de ambas as fontes, balde real e drenagem
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --release --features experimental-natural-springs --lib seed0_bocas_alcancaveis_pela_caverna_do_poco -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or @($out | Where-Object { $_ -cmatch '^SPRING_SOURCE_ACCESS source=' }).Count -ne 2 -or -not ($out -cmatch '^SPRING_SOURCE_ACCESS_MATRIX_OK seed=0 sources=2 collected=[0-2] unreachable=[0-2] replay_rejected=[0-2]$')) {throw 'Diagnóstico de acesso incompleto'}
