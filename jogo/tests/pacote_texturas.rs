@@ -2335,7 +2335,7 @@ fn las_corantes_e_flor_amarela_tem_arte_local_distinta() {
 fn painting_catalog_local_tag_assets_e_atlas_sem_copiar_arte(){
     let root=temp_dir("painting-local");let jar=root.join("painting.jar");
     std::fs::write(&jar,encode_zip(&[
-        ("data/minecraft/tags/painting_variant/placeable.json",0,br#"{"values":["minecraft:wide","#minecraft:other"]}"#.to_vec()),
+        ("data/minecraft/tags/painting_variant/placeable.json",0,br##"{"values":["minecraft:wide","#minecraft:other"]}"##.to_vec()),
         ("data/minecraft/tags/painting_variant/other.json",0,br#"{"values":["minecraft:small"]}"#.to_vec()),
         ("data/minecraft/painting_variant/small.json",0,br#"{"width":1,"height":1,"asset_id":"minecraft:small"}"#.to_vec()),
         ("data/minecraft/painting_variant/wide.json",0,br#"{"width":2,"height":1,"asset_id":"minecraft:wide"}"#.to_vec()),
@@ -2362,7 +2362,7 @@ fn painting_catalog_local_tag_assets_e_atlas_sem_copiar_arte(){
     let layer=tex::TILE_PAINTING_FIRST as usize*(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;
     assert_eq!(&atlas[layer..layer+4],&[19,82,113,255]);
     // Tag inválido, ciclo ou asset inseguro não vira acesso a disco.
-    for json in [br#"{"values":["#minecraft:placeable"]}"#.as_slice(),br#"{"values":["minecraft:../bad"]}"#.as_slice()]{
+    for json in [br##"{"values":["#minecraft:placeable"]}"##.as_slice(),br#"{"values":["minecraft:../bad"]}"#.as_slice()]{
         assert!(jogo_voxel::painting::bake_from_local(|p|p.ends_with("placeable.json").then(||json.to_vec())).is_err());
     }
     std::fs::remove_dir_all(root).unwrap();
