@@ -2,8 +2,13 @@ use super::*;
 impl App{
     pub(super) fn use_armadillo_qa(&mut self,index:usize)->bool{
         if self.mobs[index].kind!=MobKind::Armadillo{return false;}
-        // Attraction is enabled; feeding/breeding are not yet implemented. Do not eat the eye while targeting it.
-        if self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_SPIDER_EYE){return true;}
+        // While curled or at the archival cap do not eat. Otherwise let the
+        // existing livestock ray/courtship transaction handle adult feeding.
+        // Juvenile acceleration needs an exact Java amount before enabling.
+        if self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_SPIDER_EYE){
+            return self.mobs[index].armadillo_rolled()||
+                self.mobs.iter().filter(|m|m.kind==MobKind::Armadillo&&m.health>0.).count()>=crate::armadillo::CAP;
+        }
         if !self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_BRUSH){return false;}
         if let Some(scute)=crate::armadillo::brush_held(&self.mobs[index],&mut self.survival,&self.items){
             let p=self.mobs[index].pos+Vec3::new(0.,0.45,0.);
@@ -69,4 +74,49 @@ mod tests{
         std::fs::remove_dir_all(dir).unwrap();
         println!("ARMADILLO_APP_OK eye=1 rolled_ticks=80 hidden_parts=1 survival_scutes=4 durability=64:32:16:0 creative=1 reopened=1");
     }
+}
+
+#[cfg(test)]
+#[test]
+fn tatu_app_breeds_after_uncurl_and_preserves_ages(){
+    use crate::item::ITEM_SPIDER_EYE;
+    let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(114);
+    for x in 1..=14{for z in 1..=14{app.world.set_block_quiet(IVec3::new(x,149,z),crate::block::GRASS);}}
+    let p=Vec3::new(7.5,150.,8.5);let q=Vec3::new(9.2,150.,8.5);
+    app.mobs=vec![Mob::new(MobKind::Armadillo,p,901),Mob::new(MobKind::Armadillo,q,903)];
+    app.screen=ShellScreen::Playing;app.grabbed=true;app.eco=None;app.ui_open=false;
+    app.survival.mode=GameMode::Survival;
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_SPIDER_EYE,3));
+    app.survival.inventory.selected=0;
+    let aim=|a:&mut App,target:Vec3|{
+        a.player=Player::new(target+Vec3::new(0.,0.,2.5));
+        let d=target+Vec3::new(0.,0.35,0.)-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2(d.x.hypot(d.z));
+    };
+    aim(&mut app,p);app.keys.insert(KeyCode::ShiftLeft);app.keys.insert(KeyCode::KeyW);app.update(0.05);app.keys.clear();
+    assert!(app.mobs.iter().all(Mob::armadillo_rolled));
+    aim(&mut app,p);app.use_right(true);assert_eq!(app.held_stack().unwrap().count,3);
+    for _ in 0..80{app.update(0.05);}
+    assert!(app.mobs.iter().all(|m|!m.armadillo_rolled()));
+    let a=app.mobs.iter().find(|m|m.id==901).unwrap().pos;aim(&mut app,a);app.use_right(true);
+    let b=app.mobs.iter().find(|m|m.id==903).unwrap().pos;aim(&mut app,b);app.use_right(true);
+    assert_eq!(app.held_stack().unwrap().count,1);
+    app.survival.inventory.selected=1;app.player=Player::new(Vec3::new(13.,150.,13.));
+    for _ in 0..100{app.update(0.05);}
+    let rows=crate::armadillo::snapshot(&app.mobs,app.farm_clock);assert_eq!(rows.len(),3);
+    assert_eq!(rows.iter().filter(|r|r.juvenile_ticks>0).count(),1);
+    assert_eq!(rows.iter().filter(|r|r.cooldown_ticks>0).count(),2);
+    assert!(rows.iter().any(|r|r.juvenile_ticks>23900&&r.juvenile_ticks<=24000));
+    assert!(rows.iter().filter(|r|r.cooldown_ticks>0).all(|r|r.cooldown_ticks>5900&&r.cooldown_ticks<=6000));
+    assert!(crate::farm_save::snapshot(&app.mobs,app.farm_clock).is_empty(),"no FAR duplicates");
+    let dir=std::env::temp_dir().join(format!("techcraft-tatu-cria-{}",std::process::id()));
+    std::fs::create_dir(&dir).unwrap();let path=dir.join("mundo.dvxl");
+    app.current_world=Some(crate::shell::WorldEntry{name:"QA cria tatu".into(),slug:"qa-cria-tatu".into(),dir:dir.clone(),
+        save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None});
+    assert!(app.save_game());assert_eq!(save::load_game(&path).unwrap().versao,85);
+    app.load_save_from(&path).unwrap();
+    let mut before=rows;before.sort_by_key(|r|r.id);
+    let mut after=crate::armadillo::snapshot(&app.mobs,app.farm_clock);after.sort_by_key(|r|r.id);
+    assert_eq!(before,after);assert_eq!(app.survival.inventory.count_item(ITEM_SPIDER_EYE),1);
+    std::fs::remove_dir_all(dir).unwrap();
+    println!("ARMADILLO_BREED_APP_OK rolled_refused=1 parents=2 baby=1 eyes=2 cooldown=2 reopened=1 far_duplicates=0");
 }

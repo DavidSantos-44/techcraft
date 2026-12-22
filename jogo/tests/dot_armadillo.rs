@@ -3,7 +3,7 @@ use jogo_voxel::{armadillo::{self,ArmadilloRecord},wolf::WolfRecord,world::World
 #[test]
 fn armadillo_nested_save_and_brush_recipe(){
     let mut world=World::new(114);
-    let r=ArmadilloRecord{id:901,rng:901,pos:Vec3::new(8.5,150.,8.5),yaw:0.,health:12.,roll_left:2.5};
+    let r=ArmadilloRecord{id:901,rng:901,pos:Vec3::new(8.5,150.,8.5),yaw:0.,health:12.,roll_left:2.5,juvenile_ticks:0,cooldown_ticks:0};
     let w=WolfRecord{id:903,rng:903,pos:r.pos,yaw:0.,health:40.,anger:0.,tamed:true,sitting:true};
     assert!(world.set_wolf_records(&[w]));
     let legacy=save::game_to_bytes(&world,None,&std::collections::HashMap::new());
@@ -14,7 +14,7 @@ fn armadillo_nested_save_and_brush_recipe(){
     let saved=save::game_to_bytes(&world,None,&std::collections::HashMap::new());
     let loaded=save::game_from_bytes(&saved).unwrap();assert_eq!(loaded.versao,81);
     assert_eq!(loaded.world.armadillo_records(),&[r]);assert_eq!(loaded.world.wolf_records(),&[w]);
-    let mut mobs=Vec::new();assert!(armadillo::restore(&mut mobs,&[r]));assert_eq!(armadillo::snapshot(&mobs),vec![r]);
+    let mut mobs=Vec::new();assert!(armadillo::restore(&mut mobs,&[r],0));assert_eq!(armadillo::snapshot(&mobs,0),vec![r]);
     assert!(world.set_armadillo_records(&[]));
     assert_eq!(save::game_to_bytes(&world,None,&std::collections::HashMap::new()),legacy);
     let registry=ItemRegistry::new();
@@ -25,4 +25,47 @@ fn armadillo_nested_save_and_brush_recipe(){
     let brush=grid.craft_once(&crafting::recipes(),&registry).unwrap();
     assert_eq!(brush.item,ITEM_BRUSH);assert_eq!(brush.durability,Some(64));assert!(grid.cells.iter().all(Option::is_none));
     println!("ARMADILLO_SAVE_RECIPE_OK v81=1 prior_v76=1 record_bytes=40 inner_exact=1 recipe=1 invalid=2");
+}
+
+#[test]
+fn armadillo_age_codec_exact_downgrade(){
+    let mut world=World::new(115);
+    let adult=ArmadilloRecord{id:901,rng:901,pos:Vec3::new(8.5,150.,8.5),yaw:0.,health:12.,roll_left:0.,juvenile_ticks:0,cooldown_ticks:0};
+    let second=ArmadilloRecord{id:903,rng:903,..adult};
+    assert!(world.set_armadillo_records(&[adult,second]));
+    let old=save::game_to_bytes(&world,None,&std::collections::HashMap::new());
+    assert_eq!(save::game_from_bytes(&old).unwrap().versao,81);
+    let rows=[ArmadilloRecord{cooldown_ticks:6000,..adult},ArmadilloRecord{juvenile_ticks:24000,..second}];
+    let encoded=armadillo::encode(&rows).unwrap();assert_eq!(encoded.len(),6+44*2);
+    assert_eq!(armadillo::decode(&encoded).unwrap(),rows);
+    assert!(world.set_armadillo_records(&rows));
+    let saved=save::game_to_bytes(&world,None,&std::collections::HashMap::new());
+    let loaded=save::game_from_bytes(&saved).unwrap();assert_eq!(loaded.versao,85);
+    assert_eq!(loaded.world.armadillo_records(),&rows);
+    let mut mobs=vec![];assert!(armadillo::restore(&mut mobs,&rows,700));
+    assert_eq!(armadillo::snapshot(&mobs,700),vec![rows[0],rows[1]]);
+    assert!(world.set_armadillo_records(&[adult,second]));
+    assert_eq!(save::game_to_bytes(&world,None,&std::collections::HashMap::new()),old);
+    assert!(armadillo::encode(&[ArmadilloRecord{juvenile_ticks:1,cooldown_ticks:1,..adult}]).is_none());
+    assert!(armadillo::encode(&[ArmadilloRecord{juvenile_ticks:24001,..adult}]).is_none());
+    assert!(armadillo::encode(&[ArmadilloRecord{cooldown_ticks:6001,..adult}]).is_none());
+    println!("ARMADILLO_BREED_CODEC_OK v85=1 prior_v81=1 age_bytes=44 grow=24000 cooldown=6000 downgrade_exact=1 invalid=3");
+}
+
+#[test]
+fn armadillos_in_love_do_not_birth_while_rolled(){
+    use jogo_voxel::{breeding,mobs::{Mob,MobKind},math::IVec3,item::ITEM_SPIDER_EYE,block::GRASS};
+    let mut world=World::new(117);
+    for x in 4..=12{for z in 4..=12{world.set_block_quiet(IVec3::new(x,149,z),GRASS);}}
+    let p=Vec3::new(8.5,150.,8.5);let q=p+Vec3::new(1.5,0.,0.);
+    let mut mobs=vec![Mob::new(MobKind::Armadillo,p,901),Mob::new(MobKind::Armadillo,q,903)];
+    for m in &mut mobs{assert!(breeding::feed(m,ITEM_SPIDER_EYE,0));}
+    armadillo::update_threats(&mut mobs,&world,p,true,0.05);
+    assert!(mobs.iter().all(Mob::armadillo_rolled));
+    assert_eq!(breeding::tick(&mut mobs,&world,60),0);
+    for _ in 0..80{armadillo::update_threats(&mut mobs,&world,p,false,0.05);}
+    assert!(mobs.iter().all(|m|!m.armadillo_rolled()));
+    assert_eq!(breeding::tick(&mut mobs,&world,140),1);assert_eq!(mobs.len(),3);
+    assert_eq!(breeding::tick(&mut mobs,&world,141),0);
+    println!("ARMADILLO_BREED_THREAT_OK rolled_births=0 clear_births=1 duplicates=0");
 }

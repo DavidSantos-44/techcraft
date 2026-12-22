@@ -608,13 +608,23 @@ impl Mob {
     }
 
     pub fn armadillo_rolled(&self)->bool{self.kind==MobKind::Armadillo&&self.armadillo_roll_left>0.}
-    pub(crate) fn armadillo_record(&self)->Option<crate::armadillo::ArmadilloRecord>{
+    pub(crate) fn armadillo_record(&self,now:u64)->Option<crate::armadillo::ArmadilloRecord>{
+        let left=|until:u64|until.saturating_sub(now).min(u16::MAX as u64)as u16;
+        let (juvenile_ticks,cooldown_ticks)=match crate::breeding::age(self,now){
+            crate::breeding::AnimalAge::Juvenile{until}=>(left(until),0),
+            crate::breeding::AnimalAge::Cooldown{until}=>(0,left(until)),
+            _=>(0,0),
+        };
         (self.kind==MobKind::Armadillo&&self.health>0.).then_some(crate::armadillo::ArmadilloRecord{
-            id:self.id,rng:self.rng,pos:self.pos,yaw:self.yaw,health:self.health,roll_left:self.armadillo_roll_left})
+            id:self.id,rng:self.rng,pos:self.pos,yaw:self.yaw,health:self.health,roll_left:self.armadillo_roll_left,juvenile_ticks,cooldown_ticks})
     }
-    pub(crate) fn from_armadillo_record(r:crate::armadillo::ArmadilloRecord)->Self{
+    pub(crate) fn from_armadillo_record(r:crate::armadillo::ArmadilloRecord,now:u64)->Self{
         let mut m=Self::new(MobKind::Armadillo,r.pos,r.rng);m.id=r.id;m.rng=r.rng;m.yaw=r.yaw;
-        m.health=r.health;m.armadillo_roll_left=r.roll_left;m
+        m.health=r.health;m.armadillo_roll_left=r.roll_left;
+        m.breeding=if r.juvenile_ticks>0{crate::breeding::AnimalAge::Juvenile{until:now.saturating_add(u64::from(r.juvenile_ticks))}}
+            else if r.cooldown_ticks>0{crate::breeding::AnimalAge::Cooldown{until:now.saturating_add(u64::from(r.cooldown_ticks))}}
+            else{crate::breeding::AnimalAge::Adult};
+        m.farm_kept=m.breeding!=crate::breeding::AnimalAge::Adult;m
     }
     pub(crate) fn armadillo_threat_tick(&mut self,threat:bool,grounded:bool,dt:f32){
         if self.kind!=MobKind::Armadillo{return;}
@@ -1258,7 +1268,7 @@ pub fn update_mobs_weather_with_plate_probe(
 ) -> MobOutcome {
     let dt = dt.min(0.05);
     let held_food = held_food.filter(|&item| {
-        (crate::breeding::is_livestock_food(item)||item==crate::item::ITEM_SPIDER_EYE)
+        crate::breeding::is_livestock_food(item)
             && player_pos.x.is_finite() && player_pos.y.is_finite() && player_pos.z.is_finite()
             && world.is_resident(player_pos.block_pos())
     });
@@ -1355,7 +1365,7 @@ pub fn update_mobs_weather_with_plate_probe(
                 && mob.aggro_timer <= 0.0
                 && dist_player <= FOOD_FOLLOW_RANGE
                 && to_player.y.abs() <= FOOD_FOLLOW_MAX_DY
-                && (crate::breeding::accepts_food(mob.kind,item)||mob.kind==MobKind::Armadillo&&item==crate::item::ITEM_SPIDER_EYE&&!mob.armadillo_rolled())
+                && crate::breeding::accepts_food(mob.kind,item)&&!mob.armadillo_rolled()
                 && world.is_resident(mob.pos.block_pos())
         });
         if (mob.state == MobState::FollowFood && !follow_food)

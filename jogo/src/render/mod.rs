@@ -8542,8 +8542,9 @@ impl App {
             self.show_error("NÃO DEU PARA SALVAR","Não foi possível gravar os lobos. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
             return false;
         }
-        if !self.world.set_armadillo_records(&crate::armadillo::snapshot(&self.mobs))
-            ||self.inactive.iter_mut().any(|d|!d.world.set_armadillo_records(&crate::armadillo::snapshot(&d.mobs))){
+        let arm_clock=self.farm_clock;
+        if !self.world.set_armadillo_records(&crate::armadillo::snapshot(&self.mobs,arm_clock))
+            ||self.inactive.iter_mut().any(|d|!d.world.set_armadillo_records(&crate::armadillo::snapshot(&d.mobs,arm_clock))){
             self.show_error("NÃO DEU PARA SALVAR","Não foi possível gravar tatus. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
             return false;
         }
@@ -8904,7 +8905,7 @@ impl App {
                         let ok=crate::squid::restore(&mut state.mobs,&state.world.take_squid_records());
                         debug_assert!(ok);
                         let ok=crate::wolf::restore(&mut state.mobs,&state.world.take_wolf_records());debug_assert!(ok);
-                        let ok=crate::armadillo::restore(&mut state.mobs,&state.world.take_armadillo_records());debug_assert!(ok);
+                        let ok=crate::armadillo::restore(&mut state.mobs,&state.world.take_armadillo_records(),0);debug_assert!(ok);
                         state.endgame = other.endgame;
                         state.structures = other.structures;
                         state.wither = other.wither;
@@ -8977,7 +8978,7 @@ impl App {
                 crate::farm_save::restore(&mut self.mobs, &self.world.farm_records(), 0);
                 let ok=crate::squid::restore(&mut self.mobs,&self.world.take_squid_records());debug_assert!(ok);
                 let ok=crate::wolf::restore(&mut self.mobs,&self.world.take_wolf_records());debug_assert!(ok);
-                let ok=crate::armadillo::restore(&mut self.mobs,&self.world.take_armadillo_records());debug_assert!(ok);
+                let ok=crate::armadillo::restore(&mut self.mobs,&self.world.take_armadillo_records(),0);debug_assert!(ok);
                 self.farm_active = self.mobs.iter().any(|m| m.breeding != crate::breeding::AnimalAge::Adult);
                 self.orbs = self.world.take_orb_records();
                 if let Some(player) = loaded.player {
@@ -9515,6 +9516,8 @@ impl App {
         let precipitating = self.world.dimension == Dimension::Overworld
             && self.weather.kind.is_precipitating()
             && self.weather.intensity > 0.35;
+        crate::armadillo::update_threats(&mut self.mobs,&self.world,self.player.pos,
+            self.player.sprinting||self.horses.ridden().is_some()||self.boats.ridden().is_some()||self.carts.ridden().is_some(),dt);
         self.farm_acc += dt.min(0.1);
         while self.farm_acc >= 0.05 {
             self.farm_acc -= 0.05;
@@ -9531,8 +9534,6 @@ impl App {
         if self.settings.difficulty.hostile_cap() == 0 {
             self.mobs.retain(|mob| mob.kind != MobKind::Creeper);
         }
-        crate::armadillo::update_threats(&mut self.mobs,&self.world,self.player.pos,
-            self.player.sprinting||self.horses.ridden().is_some()||self.boats.ridden().is_some()||self.carts.ridden().is_some(),dt);
         let held_food = if self.survival.is_dead() {
             None
         } else {

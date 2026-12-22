@@ -17,7 +17,7 @@ pub fn brush_held(mob:&Mob,state:&mut SurvivalState,registry:&ItemRegistry)->Opt
 }
 #[derive(Clone,Copy,Debug,PartialEq)]
 pub struct ArmadilloRecord{
-    pub id:u64,pub rng:u64,pub pos:Vec3,pub yaw:f32,pub health:f32,pub roll_left:f32,
+    pub id:u64,pub rng:u64,pub pos:Vec3,pub yaw:f32,pub health:f32,pub roll_left:f32,pub juvenile_ticks:u16,pub cooldown_ticks:u16,
 }
 pub fn valid(rows:&[ArmadilloRecord])->bool{
     let mut ids=std::collections::HashSet::new();
@@ -25,32 +25,37 @@ pub fn valid(rows:&[ArmadilloRecord])->bool{
         &&r.pos.x.abs()<30_000_000.&&r.pos.z.abs()<30_000_000.
         &&(0.0..crate::chunk::WORLD_HEIGHT as f32).contains(&r.pos.y)
         &&r.yaw.is_finite()&&r.health.is_finite()&&r.health>0.&&r.health<=HEALTH
-        &&r.roll_left.is_finite()&&(0.0..=CLEAR_SECS).contains(&r.roll_left))
+        &&r.roll_left.is_finite()&&(0.0..=CLEAR_SECS).contains(&r.roll_left)
+        &&!(r.juvenile_ticks>0&&r.cooldown_ticks>0)&&u64::from(r.juvenile_ticks)<=crate::breeding::GROW_TICKS
+        &&u64::from(r.cooldown_ticks)<=crate::breeding::COOLDOWN_TICKS)
 }
-pub fn snapshot(mobs:&[Mob])->Vec<ArmadilloRecord>{mobs.iter().filter_map(Mob::armadillo_record).collect()}
-pub fn restore(mobs:&mut Vec<Mob>,rows:&[ArmadilloRecord])->bool{
+pub fn snapshot(mobs:&[Mob],now:u64)->Vec<ArmadilloRecord>{mobs.iter().filter_map(|m|m.armadillo_record(now)).collect()}
+pub fn restore(mobs:&mut Vec<Mob>,rows:&[ArmadilloRecord],now:u64)->bool{
     if !valid(rows)||rows.iter().any(|r|mobs.iter().any(|m|m.id==r.id)){return false;}
-    mobs.extend(rows.iter().copied().map(Mob::from_armadillo_record));true
+    mobs.extend(rows.iter().copied().map(|r|Mob::from_armadillo_record(r,now)));true
 }
 pub fn encode(rows:&[ArmadilloRecord])->Option<Vec<u8>>{
     if !valid(rows){return None;}
     let mut rows=rows.to_vec();rows.sort_unstable_by_key(|r|r.id);
-    let mut out=Vec::with_capacity(6+rows.len()*40);out.extend_from_slice(b"ARD1");out.extend_from_slice(&(rows.len()as u16).to_le_bytes());
+    let ages=rows.iter().any(|r|r.juvenile_ticks>0||r.cooldown_ticks>0);
+    let mut out=Vec::with_capacity(6+rows.len()*if ages{44}else{40});out.extend_from_slice(if ages{b"ARD2"}else{b"ARD1"});out.extend_from_slice(&(rows.len()as u16).to_le_bytes());
     for r in rows{for v in [r.id,r.rng]{out.extend_from_slice(&v.to_le_bytes());}
-        for v in [r.pos.x,r.pos.y,r.pos.z,r.yaw,r.health,r.roll_left]{out.extend_from_slice(&v.to_le_bytes());}}
+        for v in [r.pos.x,r.pos.y,r.pos.z,r.yaw,r.health,r.roll_left]{out.extend_from_slice(&v.to_le_bytes());}
+        if ages{out.extend_from_slice(&r.juvenile_ticks.to_le_bytes());out.extend_from_slice(&r.cooldown_ticks.to_le_bytes());}}
     Some(out)
 }
 pub fn decode(data:&[u8])->Option<Vec<ArmadilloRecord>>{
-    if data.get(..4)!=Some(b"ARD1"){return None;}
-    let n=u16::from_le_bytes(data.get(4..6)?.try_into().ok()?)as usize;if n>CAP||data.len()!=6+40*n{return None;}
+    let ages=match data.get(..4)?{b"ARD1"=>false,b"ARD2"=>true,_=>return None};let len=if ages{44}else{40};
+    let n=u16::from_le_bytes(data.get(4..6)?.try_into().ok()?)as usize;if n>CAP||data.len()!=6+len*n{return None;}
     let mut rows=Vec::with_capacity(n);let mut previous=0;
-    for row in data[6..].chunks_exact(40){
+    for row in data[6..].chunks_exact(len){
         let id=u64::from_le_bytes(row[..8].try_into().ok()?);if id<=previous{return None;}previous=id;
         let f=|i|f32::from_le_bytes(row[i..i+4].try_into().unwrap());
         rows.push(ArmadilloRecord{id,rng:u64::from_le_bytes(row[8..16].try_into().ok()?),
-            pos:Vec3::new(f(16),f(20),f(24)),yaw:f(28),health:f(32),roll_left:f(36)});
+            pos:Vec3::new(f(16),f(20),f(24)),yaw:f(28),health:f(32),roll_left:f(36),juvenile_ticks:if ages{u16::from_le_bytes(row[40..42].try_into().ok()?)}else{0},
+            cooldown_ticks:if ages{u16::from_le_bytes(row[42..44].try_into().ok()?)}else{0}});
     }
-    valid(&rows).then_some(rows)
+    (valid(&rows)&&ages==rows.iter().any(|r|r.juvenile_ticks>0||r.cooldown_ticks>0)).then_some(rows)
 }
 
 /// Called only by the real simulation; no new scan when the world has no tatu.
