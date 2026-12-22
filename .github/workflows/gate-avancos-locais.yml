@@ -25,7 +25,7 @@ jobs:
           $out = cargo test --locked --test pacote_texturas advancement_local_loader_separa_receitas_e_avancos -- --nocapture 2>&1 | ForEach-Object { "$_" }
           $status=$LASTEXITCODE
           $out | Write-Output
-          if($status -ne 0 -or $out -cnotcontains 'ADVANCEMENT_LOCAL_CATALOG_OK sources=2 vanilla=1 recipe=1 foreign=0'){throw 'Catálogo não passou'}
+          if($status -ne 0 -or $out -cnotcontains 'ADVANCEMENT_LOCAL_CATALOG_OK sources=2 vanilla=1 recipe=1 foreign=0 locale=2'){throw 'Catálogo não passou'}
       - name: Regressão de dados, receitas e jogo integrado
         run: |
           cargo test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --lib

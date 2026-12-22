@@ -2363,23 +2363,28 @@ fn advancement_local_loader_separa_receitas_e_avancos(){
     let jar=root.join("local.jar");
     let json=br#"{"display":{"title":{"translate":"advancements.qa.title"}},"criteria":{"start":{"trigger":"minecraft:tick"}}}"#;
     let recipe=br#"{"criteria":{"x":{"trigger":"minecraft:tick"}},"requirements":[["x"]],"rewards":{"recipes":["minecraft:stick"]}}"#;
+    let lang=r#"{"advancements.qa.title":"Teste de avanço","advancements.qa.description":"Descrição própria","unrelated.test":"Não guardar"}"#.as_bytes();
     std::fs::write(&jar,encode_zip(&[
         ("data/minecraft/advancement/story/qa.json",0,json.to_vec()),
         ("data/minecraft/advancement/recipes/qa.json",0,recipe.to_vec()),
         ("data/other/advancement/story/alien.json",0,json.to_vec()),
+        ("assets/minecraft/lang/pt_br.json",0,lang.to_vec()),
     ])).unwrap();
     let folder=root.join("folder");
-    for (path,bytes) in [("data/minecraft/advancement/story/qa.json",json.as_slice()),("data/minecraft/advancement/recipes/qa.json",recipe.as_slice())]{
+    for (path,bytes) in [("data/minecraft/advancement/story/qa.json",json.as_slice()),("data/minecraft/advancement/recipes/qa.json",recipe.as_slice()),("assets/minecraft/lang/pt_br.json",lang)]{
         let dst=folder.join(path);std::fs::create_dir_all(dst.parent().unwrap()).unwrap();std::fs::write(dst,bytes).unwrap();
     }
     for path in [&jar,&folder]{
         let data=jogo_voxel::vanilla_data::load_from_path(path).unwrap();
         assert_eq!(data.advancements.entries.len(),1);
         assert_eq!(data.recipe_discoveries.len(),1);
+        assert_eq!(data.display_name(data.advancements.entries[0].title_key.as_deref().unwrap()),Some("Teste de avanço"));
+        assert_eq!(data.display_name("advancements.qa.description"),Some("Descrição própria"));
+        assert_eq!(data.display_name("unrelated.test"),None);
         let mut p=Progress::default();
         assert_eq!(p.observe(&data.advancements,Event::Tick)[0].id,"minecraft:story/qa");
         assert!(p.observe(&data.advancements,Event::Tick).is_empty());
     }
     std::fs::remove_dir_all(root).unwrap();
-    println!("ADVANCEMENT_LOCAL_CATALOG_OK sources=2 vanilla=1 recipe=1 foreign=0");
+    println!("ADVANCEMENT_LOCAL_CATALOG_OK sources=2 vanilla=1 recipe=1 foreign=0 locale=2");
 }

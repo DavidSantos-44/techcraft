@@ -1264,6 +1264,16 @@ fn bake_lang(data: &mut VanillaData, bytes: &[u8]) -> Result<usize, String> {
             if !clean.is_empty() { data.names_by_key.insert(key.to_string(),clean); }
         }
     }
+    // Avanços e faixa de notificação: texto vem do lang pt-BR local,
+    // não de cópia de textos de jogo no projeto. Limite por chave/valor.
+    let mut advancement_keys:Vec<_>=by_key.keys().copied().filter(|k|
+        k.len()<=160&&k.starts_with("advancements.")&&(k.ends_with(".title")||k.ends_with(".description")||k.starts_with("advancements.toast."))).collect();
+    advancement_keys.sort_unstable();
+    for k in advancement_keys.into_iter().take(1024){
+        let raw=by_key[k];if raw.len()>1024{continue;}
+        let clean=clean_lang_value(raw);
+        if !clean.is_empty(){data.names_by_key.insert(k.to_owned(),clean);}
+    }
     Ok(resolved)
 }
 

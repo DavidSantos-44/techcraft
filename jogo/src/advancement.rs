@@ -62,6 +62,9 @@ fn criterion(j:&Json,tags:&TagBake,resolve:&impl Fn(&str)->Option<ItemId>)->Opti
         _=>None
     }
 }
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum Frame {Task,Goal,Challenge}
+
 #[derive(Clone,Debug)]
 pub struct Advancement{
     pub id:String,
@@ -69,6 +72,8 @@ pub struct Advancement{
     pub title_key:Option<String>,
     pub description_key:Option<String>,
     pub toast:bool,
+    pub frame:Frame,
+    pub icon:Option<ItemId>,
     // Somente XP simples é convertida; o App não aplica nesta etapa.
     pub experience:Option<u32>,
     pub unsupported_rewards:bool,
@@ -101,10 +106,17 @@ impl Advancement{
         let display=j.get("display");
         let text=|k:&str|display.and_then(|d|d.get(k)).and_then(|v|v.get("translate")).and_then(Json::as_str).filter(|s|name(s)).map(str::to_owned);
         let toast=display.is_some_and(|d|d.get("show_toast").and_then(Json::as_bool).unwrap_or(true));
+        let frame=match display.and_then(|d|d.get("frame")).and_then(Json::as_str){
+            Some("goal")=>Frame::Goal,Some("challenge")=>Frame::Challenge,
+            Some("task")|None=>Frame::Task,Some(_)=>return None,
+        };
+        let icon=display.and_then(|d|d.get("icon")).filter(|i|fields(i,&["id","count"]))
+            .and_then(|i|i.get("id")).and_then(Json::as_str).and_then(|id|key(id)).and_then(|id|resolve(&id));
+
         let exp=j.get("rewards").and_then(|r|r.get("experience"));
         let experience=exp.and_then(Json::as_f64).filter(|n|n.fract()==0.&&(0. ..=u32::MAX as f64).contains(n)).map(|n|n as u32);
         let unsupported_rewards=j.get("rewards").is_some_and(|r|!fields(r,&["experience"]))||(exp.is_some()&&experience.is_none());
-        Some(Self{id,parent,title_key:text("title"),description_key:text("description"),toast,experience,unsupported_rewards,criteria,requirements})
+        Some(Self{id,parent,title_key:text("title"),description_key:text("description"),toast,frame,icon,experience,unsupported_rewards,criteria,requirements})
     }
     fn done(&self,keys:Option<&BTreeSet<String>>)->bool{
         keys.is_some_and(|keys|self.requirements.iter().all(|row|row.iter().any(|&i|keys.contains(&self.criteria[i].0))))
@@ -200,7 +212,7 @@ mod tests{
     use crate::item::{ItemRegistry,ITEM_DIAMOND,ITEM_STICK};
     const MIXED:&[u8]=br#"{
       "parent":"minecraft:story/root",
-      "display":{"title":{"translate":"advancements.qa.mixed.title"},"description":{"translate":"advancements.qa.mixed.description"},"show_toast":true},
+      "display":{"title":{"translate":"advancements.qa.mixed.title"},"description":{"translate":"advancements.qa.mixed.description"},"show_toast":true,"frame":"challenge","icon":{"id":"minecraft:diamond"}},
       "criteria":{
         "found":{"trigger":"minecraft:inventory_changed","conditions":{"items":[{"items":"minecraft:diamond","count":{"min":2}}]}},
         "entered":{"trigger":"minecraft:changed_dimension","conditions":{"from":"minecraft:overworld","to":"minecraft:the_nether"}},
@@ -216,7 +228,7 @@ mod tests{
         let tags=TagBake::default();let reg=ItemRegistry::new();
         let a=Advancement::from_local("story/qa",MIXED,&tags,resolve).unwrap();
         assert_eq!(a.supported_criteria(),3);
-        assert_eq!(a.experience,Some(7));assert!(!a.unsupported_rewards);assert!(a.toast);
+        assert_eq!(a.experience,Some(7));assert!(!a.unsupported_rewards);assert!(a.toast);assert_eq!(a.frame,Frame::Challenge);assert_eq!(a.icon,Some(ITEM_DIAMOND));
         assert_eq!(a.title_key.as_deref(),Some("advancements.qa.mixed.title"));
         let tick=Advancement::from_local("story/root",br#"{"criteria":{"start":{"trigger":"minecraft:tick"}}}"#,&tags,resolve).unwrap();
         let unsupported=Advancement::from_local("story/unsupported",br#"{"criteria":{"blocked":{"trigger":"minecraft:inventory_changed","conditions":{"slots":{"full":32},"items":[{"items":"minecraft:diamond"}]}}}}"#,&tags,resolve).unwrap();
