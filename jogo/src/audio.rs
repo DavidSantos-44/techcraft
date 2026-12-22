@@ -1181,6 +1181,16 @@ impl AudioEngine {
         engine
     }
 
+    /// Motor com mixer/configuração normais, opt-in sem backend nem
+    /// descoberta global. As provas de pacotes injetam seus próprios
+    /// recursos: não dependem de WASAPI/ALSA ou do dispositivo do host.
+    /// O caminho de produção `new` continua abrindo a saída real.
+    #[doc(hidden)]
+    pub fn without_output_for_qa(config_path: std::path::PathBuf) -> Self {
+        let config=AudioConfig::load(&config_path);
+        Self::with_config(config_path,config)
+    }
+
     fn with_config(config_path: std::path::PathBuf, config: AudioConfig) -> Self {
         Self {
             config,

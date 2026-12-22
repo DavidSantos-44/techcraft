@@ -529,7 +529,9 @@ fn motor_usa_externo_e_mantem_fallback() {
     dir.write("sons/sounds/ambient/weather/rain1.ogg", FIXTURE_OGG);
     let pack = load_from_path(&dir.path().join("sons"), RATE).unwrap();
 
-    let mut engine = AudioEngine::new(dir.path().join("audio.cfg"));
+    // Prova o motor/mixer real, sem depender de saída física do executor.
+    let mut engine = AudioEngine::without_output_for_qa(dir.path().join("audio.cfg"));
+    assert!(!engine.output_active);
     engine.attach_sound_pack(pack);
     assert!(engine.sound_pack_source().is_some());
 
@@ -927,7 +929,9 @@ fn audio_balde_asset_cache_e_fallback_sem_terceiros() {
     dir.write("parcial/sounds/random/click.ogg", FIXTURE_OGG);
     let mut partial = load_from_path(&dir.path().join("parcial"), RATE).unwrap();
     assert!(partial.samples_for(Sound::BucketFill(FluidKind::Water), 17).is_none());
-    let mut engine = AudioEngine::new(dir.path().join("audio.cfg"));
+    // Prova o motor/mixer real, sem depender de saída física do executor.
+    let mut engine = AudioEngine::without_output_for_qa(dir.path().join("audio.cfg"));
+    assert!(!engine.output_active);
     engine.attach_sound_pack(partial);
     engine.play(Sound::BucketFill(FluidKind::Water), 1.0);
     assert_eq!(engine.active_voices(), 1, "usa fallback procedural");
