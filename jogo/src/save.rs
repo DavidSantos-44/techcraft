@@ -3918,6 +3918,7 @@ if version >= 7 {
                     target: None,
                     poi: None,
                     poi_timer: 0.0,
+                    claim_timer:0.0,
                 });
             }
             if mob.health > 0.0 {
@@ -4172,6 +4173,17 @@ pub fn save_clock_trial_timing(
     load_clock_trial_timing(path, root)?;
     let bytes = wrap_experimental_timing(base, clock, occupied)?;
     checked_save_write_in_scope(path, &bytes, &[EXPERIMENTAL_TIMING_VERSION])
+}
+
+/// Escrita de avanço experimental confinada a uma sala assinada.
+pub(crate) fn save_advancement_qa(root:&Path,path:&Path,base:Vec<u8>,
+    progress:&crate::advancement::Progress)->Result<(),SaveError>{
+    if !crate::advancement_qa::is_qa_save(root,path){return Err(SaveError::CorruptChunk);}
+    let old=std::fs::read(path)?;
+    crate::advancement::split_qa_save(&old)?;
+    let bytes=crate::advancement::wrap_qa_save(base,progress)?;
+    crate::advancement::split_qa_save(&bytes)?;
+    checked_save_write_in_scope(path,&bytes,&[crate::advancement::QA_ADVANCEMENT_VERSION])
 }
 
 pub fn save_world(world: &World, path: &Path) -> Result<(), SaveError> {

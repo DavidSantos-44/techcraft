@@ -1,0 +1,63 @@
+name: "TechCraft: reivindicação exclusiva de cama e estação"
+on:
+  push:
+    branches: ['dot/qa-aldeao-reivindicacoes']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  claims:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Propriedade exclusiva, competição, cama, App e save
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio --lib --test dot_aldeao_reivindicacoes claims -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          $out=@($out|ForEach-Object {$_ -creplace "^test [^ ]+ \.\.\. ", ""})
+          foreach($marker in @(
+            'VILLAGER_CLAIMS_XP_OK winner=99 loser_stock=1 new_station=1 traded_locked=1 untraded_reassigned=1',
+            'VILLAGER_CLAIMS_COLD_SLEEP_OK cold_retained=1 missing_changed=1 one_sleeper=1 vertical=1 broken=1 wake=1',
+            'VILLAGER_CLAIMS_RELEASE_OK border_cold=1 owner=5 dead_release=1 successor=6 sleepers=1',
+            'VILLAGER_CLAIMS_APP_OK trade=3 winner=91 loser_stock=1 stations=2 beds=2 sleepers=2 reopened=2 v62=1 emerald=3'
+          )){
+            if($status -ne 0 -or $out -cnotcontains $marker){throw "Faltou $marker"}
+          }
+          if(-not ($out -cmatch '^VILLAGER_CLAIMS_SAME_TICK_OK stations=2 beds=2 no_duplicates=1 canonical=1 sections_considered=[0-9]+ sections_scanned=[0-9]+ cells=[0-9]+ naive=[0-9]+$')){throw "Faltou exclusividade e medida"}
+      - name: Regressões de aldeões, vilas, cama, comércio e doze rodapés
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --lib --test aldeoes --test dot_aldeao_reposicao --test dot_aldeao_restock_dia --test vilas_v13 --test construcao --test modelos_mobs --test dot_integracao_estado_puffer_moldura
+      - name: Demais alvos
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --all-targets
+      - name: Preparar cenário descartável de uma estação e uma cama
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP 'tc-villager-claims'
+          $out=@(cargo +stable run --locked --example dot_qa_villager_claims -- $root)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'VILLAGER_CLAIMS_PREPARE_OK villagers=2 xp=6,2 station=1 bed=1 items=2 reopened=1'){throw 'Preparo falhou'}
+          $file=Get-ChildItem -Path $root -Recurse -Filter mundo.dvxl | Select-Object -First 1
+          if(!$file){throw 'Save ausente'}
+          $before=(Get-FileHash $file.FullName).Hash
+          cargo +stable run --locked --example dot_qa_villager_claims -- $root
+          if($LASTEXITCODE -eq 0 -or (Get-FileHash $file.FullName).Hash -cne $before){throw 'Sobrescrita'}
+          Write-Output 'VILLAGER_CLAIMS_PREPARE_REFUSAL_OK unchanged=1'
+          exit 0

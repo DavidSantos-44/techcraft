@@ -1158,12 +1158,18 @@ impl CraftingGrid {
         self.cells.iter().map(|c| c.map(|s| s.item)).collect()
     }
 
-    /// O que sairia agora, sem consumir nada.
-    pub fn preview(&self, recipes: &[Recipe], registry: &ItemRegistry) -> Option<ItemStack> {
+    /// A receita que efetivamente corresponde à grade, não apenas
+    /// seu item de saída (receitas diferentes podem produzir o mesmo).
+    pub fn matched_recipe<'a>(&self, recipes: &'a [Recipe]) -> Option<&'a Recipe> {
         if self.cells.iter().flatten().any(|stack| stack.count == 0) {
             return None;
         }
-        let recipe = find_recipe(recipes, &self.item_grid(), self.width, self.height)?;
+        find_recipe(recipes, &self.item_grid(), self.width, self.height)
+    }
+
+    /// O que sairia agora, sem consumir nada.
+    pub fn preview(&self, recipes: &[Recipe], registry: &ItemRegistry) -> Option<ItemStack> {
+        let recipe = self.matched_recipe(recipes)?;
         Some(ItemStack::new(registry, recipe.output, recipe.output_count))
     }
 
@@ -1221,9 +1227,19 @@ impl CraftingGrid {
         recipes: &[Recipe],
         registry: &ItemRegistry,
     ) -> Vec<ItemStack> {
+        self.quick_move_output_observed(inventory,recipes,registry,|_|{})
+    }
+
+    /// Observador chamado depois do consumo e entrega reais, nunca pelo
+    /// preview ou por clique recusado. Sem observador, a rota é a mesma.
+    pub fn quick_move_output_observed(
+        &mut self,inventory:&mut Inventory,recipes:&[Recipe],registry:&ItemRegistry,
+        mut on_craft:impl FnMut(&Recipe),
+    )->Vec<ItemStack>{
         let mut drops = Vec::new();
         let mut first = None;
-        while let Some(preview) = self.preview(recipes, registry) {
+        while let Some(recipe) = self.matched_recipe(recipes) {
+            let preview=ItemStack::new(registry,recipe.output,recipe.output_count);
             if *first.get_or_insert(preview.item) != preview.item
                 || inventory.room_for(&preview, registry) == 0
             {
@@ -1236,6 +1252,7 @@ impl CraftingGrid {
                     drops.push(left);
                 }
             }
+            on_craft(recipe);
             if let Some(left) = partial {
                 drops.push(left);
                 break;

@@ -1,0 +1,50 @@
+name: "TechCraft: convergência Geral18 de progresso, vila e HUD"
+on:
+  push:
+    branches: [dot/qa-geral18-progresso-vila-hud]
+permissions:
+  contents: read
+env:
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  TECHCRAFT_UPDATE_URL: 'off'
+jobs:
+  cumulative:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Todos os avanços, aldeões, HUD e rodapés coexistem
+        run: |
+          $features='render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch'
+          $out=cargo test --locked --features $features --lib --test dot_integracao_estado_puffer_moldura --test pacote_texturas --test dot_altura_superficie --test dot_aldeao_reivindicacoes --test aldeoes -- --nocapture --test-threads=1 2>&1 | ForEach-Object { "$_" }
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0){throw 'Regressão combinada'}
+          foreach($marker in @(
+            'GENERAL_THIRTEEN_FOOTERS_OK painting=63 restock=62 observer=59 inner_bytes=1 reopens=2 removal=1',
+            'GENERAL_ADVANCEMENT_FOURTEEN_FOOTERS_OK progress=69 painting=63 inner_exact=1 reopens=2 ordinary_refusal=1',
+            'GENERAL_TWELVE_MIXED_APP_OK restock=62 observer=59 trades=2 days=2 reopens=2 cap=2 pulse=1 sheep=1 bees=1 signs=1',
+            'ADVANCEMENT_APP_QA_OK events=2 xp=10 travel=3 reopens=2 duplicate=0 unsupported=1 normal_unchanged=1',
+            'ADVANCEMENT_INVENTORY_SLOTS_APP_OK multi=1 clear=1 persisted=4 no_extra_xp=1',
+            'ADVANCEMENT_CONSUME_SLEEP_APP_OK food=1 drinks=3 canceled=4 sleep=1 refused_sleep=2 xp=15 reopens=2 duplicate=0',
+            'ADVANCEMENT_RECIPE_CRAFTED_APP_OK keys=3 same_output=2 batches=2 blocked=1 ambiguous=2 xp=6 reopens=2 duplicate=0',
+            'VILLAGER_CLAIMS_APP_OK trade=3 winner=91 loser_stock=1 stations=2 beds=2 sleepers=2 reopened=2 v62=1 emerald=3',
+            'MERCHANT_SCROLL_APP_OK',
+            'HUD_EXACT_CONVERGENCE_OK frames=64 region=1 scratch=1 bytes_equal=1 control_memory=0',
+            'MESH_AB_STEADY_HUD_OK warmup=60 samples=120 reset=2 raw=1 p50=60 p95=114 frozen=1',
+            'PAINTING_APP_OK place=1 duplicate=0 front_quads=4 creative_drop=0 arrow_drop=1 reopens=2'
+          )){
+            if(-not ($out -cmatch ([regex]::Escape($marker)))){throw "Faltou $marker"}
+          }
+      - name: Preparadores sem assets e compilação combinada
+        run: |
+          $dst=Join-Path $env:RUNNER_TEMP 'techcraft-qa-avancos-combo'
+          $out=cargo run --locked --example dot_qa_avancos -- $dst 2>&1 | ForEach-Object { "$_" }
+          if($LASTEXITCODE -ne 0 -or -not ($out -cmatch 'ADVANCEMENT_QA_PREPARE_OK portal=1 signed=1 empty=1')){throw 'Preparador avanços'}
+          cargo check --locked --all-targets --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch
+          if($LASTEXITCODE -ne 0){throw 'Compilação'}

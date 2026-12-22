@@ -1,0 +1,16 @@
+# QA: reivindicações da vila, Java 1.21.1
+
+**Critério de pronto:** uma estação e uma cama válida têm um dono vivo; duas aquisições no mesmo passo não duplicam a reivindicação; estação disputada prioriza XP de comércio; aldeão que já negociou conserva profissão e procura só estação compatível; aldeão sem troca pode mudar quando a estação desaparece. Chunk ausente não é AIR. A reserva de cama é canônica pela cabeça, confere os pés/orientação e impede Sleep em cama que foi quebrada, pertence a outro ou está em outro andar. Estado de comércio e coordenadas sobrevivem a duas reaberturas sem duplicar recurso. Sem formato/ID novo.
+
+Referências primárias:
+- [Mojang Java Village & Pillage](https://www.minecraft.net/en-us/article/village---pillage-out-java-): cada aldeão procura seu próprio leito e estação, profissão corresponde ao bloco de trabalho.
+- [Mojang Java Snapshot 20w22a](https://www.minecraft.net/pt-br/article/minecraft-snapshot-20w22a): o aldeão mais experiente da profissão correspondente ganha a estação próxima adicionada.
+- [Yarn Java 1.21.1 WorkStationCompetitionTask](https://maven.fabricmc.net/docs/yarn-1.21.1+build.3/net/minecraft/entity/ai/brain/task/WorkStationCompetitionTask.html): disputa por estação e prioridade do mais experiente.
+- [Yarn Java 1.21.1 PointOfInterest](https://maven.fabricmc.net/docs/yarn-1.21.1+build.3/net/minecraft/world/poi/PointOfInterest.html): reserva/liberação de tickets, disponibilidade.
+- [Yarn 1.21.1 constantes FindPointOfInterestTask](https://maven.fabricmc.net/docs/yarn-1.21.1+build.3/constant-values.html#net.minecraft.entity.ai.brain.task.FindPointOfInterestTask.POI_SORTING_RADIUS): raio 48. Regras de perda XP=0/retém se negociou já existiam no TechCraft, preservadas.
+
+Implementação: a propriedade é reconstruída dos campos já gravados, com disputa por XP e ID determinístico da adaptação em caso de empate. Quem ganha nova vaga a reserva no próprio passo, antes do próximo candidato. Estado se mantém por coordenadas existentes; timer transitório de busca limita a consulta a cada 2 s se faltou vaga (não representa agenda de Minecraft). Busca residente até raio 48 consulta máscaras de seção e verifica blocos reais só nas seções possíveis, sem carregar chunk. O comparativo de custo é contra varredura ingênua do mesmo raio, não contra o raio menor anterior e não mede FPS.
+
+Limites explicitados: a agenda dia/noite preexistente e o horário exato de trabalhar/dormir não foram alterados; a busca do Java inclui pathfinding que o motor atual ainda não reproduz. O teste não certifica posição corporal horizontal de sono, ocupação visual do leito ou alcance exato para subir/descer andares; só bloqueia sono em leito inválido ou fora de proximidade 3D; o amanhecer abandona Sleep sem aguardar o passeio. Quatro profissões e tabelas anteriores inalteradas. Nenhuma distribuição de asset.
+
+Cena descartável `dot_qa_villager_claims <pasta-nova>`: dois agricultores ao lado de uma composteira, XP 6/2, ofertas de trigo esgotadas; só o mais experiente repõe. Coloque a segunda composteira e uma cama a partir do inventário, espere a busca; dois aldeões podem então reabastecer e usar camas distintas. Salve e reabra; não sobrescreve uma pasta pré-existente.

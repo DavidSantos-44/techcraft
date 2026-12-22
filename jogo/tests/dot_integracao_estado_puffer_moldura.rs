@@ -402,8 +402,20 @@ fn lulas_moldura_luminosa_e_seis_rodapes_juntos() {
     let painting=jogo_voxel::painting::Painting::new(normal_support+IVec3::new(0,0,1),IVec3::new(0,0,1),
         &jogo_voxel::painting::Variant{id:"test_own".into(),width:1,height:1}).unwrap();
     assert!(world.place_painting(painting.clone()));
+    use jogo_voxel::advancement::{Advancement,Catalog,Event,Progress,wrap_qa_save,split_qa_save};
+    let achievement=Advancement::from_local("story/qa_mixed",br#"{"criteria":{"tick":{"trigger":"minecraft:tick"}}}"#,
+        &jogo_voxel::vanilla_data::TagBake::default(),|_|None).unwrap();
+    let catalog=Catalog::new(vec![achievement]).unwrap();
+    let mut advancement=Progress::default();
+    assert_eq!(advancement.observe(&catalog,Event::Tick).len(),1);
     for _ in 0..2{
         let bytes=serialize(&world,villager.clone());assert_eq!(save_version_of(&bytes),Some(63));
+        let wrapped=wrap_qa_save(bytes.clone(),&advancement).unwrap();
+        assert_eq!(save_version_of(&wrapped),Some(69));
+        assert!(game_from_bytes(&wrapped).is_err());
+        let (inner,progress)=split_qa_save(&wrapped).unwrap();
+        assert_eq!(inner,bytes);assert_eq!(progress,advancement);
+        assert_eq!(wrap_qa_save(inner,&progress).unwrap(),wrapped);
         let tail=bytes.len()-4;assert_eq!(&bytes[tail-4..tail],b"PNF1");
         assert_eq!(u32::from_le_bytes(bytes[tail-8..tail-4].try_into().unwrap()),62);
         let start=tail-12-u32::from_le_bytes(bytes[tail-12..tail-8].try_into().unwrap())as usize;
@@ -421,6 +433,7 @@ fn lulas_moldura_luminosa_e_seis_rodapes_juntos() {
     assert_eq!(world.remove_painting(&painting),Some(painting));
     assert_eq!(serialize(&world,villager),baseline);
     println!("GENERAL_THIRTEEN_FOOTERS_OK painting=63 restock=62 observer=59 inner_bytes=1 reopens=2 removal=1");
+    println!("GENERAL_ADVANCEMENT_FOURTEEN_FOOTERS_OK progress=69 painting=63 inner_exact=1 reopens=2 ordinary_refusal=1");
 
     }
 }

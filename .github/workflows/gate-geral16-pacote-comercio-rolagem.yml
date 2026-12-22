@@ -1,0 +1,83 @@
+name: "TechCraft: rolagem de comércio sobre pacote Geral16"
+on:
+  push:
+    branches: ['dot/qa-geral16-pacote-comercio-rolagem']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  scroll:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Preservar arquivos de pacote e cenário
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD:jogo/qa/visual-b/monta-previa-geral.ps1).Trim() -cne '1ccbfbb06d6391f9e737dcaa8a3a1ce1b232589a'){throw 'Launcher alterado'}
+          if ((git rev-parse HEAD:jogo/examples/dot_qa_ovelhas_cores.rs).Trim() -cne 'e31c78afd675bc2f88364164bf07ba25dd2a2cf7'){throw 'Cena ovelhas alterada'}
+          if ((git rev-parse HEAD:jogo/src/render/sheep_scene_tests.rs).Trim() -cne '37da14c6f69823e3ec4a5bbf522b60501e727473'){throw 'Teste de cena alterado'}
+          if (@(Select-String -Path jogo/src/save.rs -Pattern "fn tech_references_item\(").Count -ne 1){throw 'Helper duplicado'}
+          Write-Output 'GERAL16_SCROLL_BASE_OK launcher=1 sheep_scene=1 unchanged=1'
+      - name: Rolagem real, layout e transações anteriores
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --lib --test pacote_texturas merchant -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          $out=@($out | ForEach-Object { $_ -creplace "^test [^ ]+ \.\.\. ", "" })
+          foreach($marker in @('MERCHANT_SCROLL_LOCAL_ART_OK loaded=2 enabled=1 disabled=1 missing=1','MERCHANT_SCROLL_ROWS_OK visible=7 novice=2 master=10 clamp=2 aspects=4','MERCHANT_SCROLL_APP_OK visible=7 novice=2 master=10 wheel=1 drag=1 index=9 costs=3 hotbar=1','MERCHANT_INPUTS_OK slots=2 reversed=1 selected_no_trade=1 paid=3 rejected_cursor=1','MERCHANT_APP_OK radio=1 selected_no_trade=1 full_preserved=1 shift_paid=3 q_input=1 q_result=1 close_drop=1 saved_pending=1 reopens=1 uses=4 xp=8','MERCHANT_LAYOUT_OK aspects=4 real_slots=39 overlap=0','MERCHANT_MANUAL_OK reversed=1 second_blocks=1 cursor_paid=1 cursor_q_blocked=1 switch_full=1 close=1')){
+            if ($status -ne 0 -or $out -cnotcontains $marker){throw "Faltou $marker"}
+          }
+      - name: Doze rodapés e App misto no mesmo pacote
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --test dot_integracao_estado_puffer_moldura --test dot_aldeao_restock_dia -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0){throw 'Codec falhou'}
+          $app=@(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --lib sheep_color_app_dye_shear_regrow_reopen_death -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $app|Write-Output
+          if($status -ne 0){throw 'App misto falhou'}
+          $all=@(($out+$app)|ForEach-Object {$_ -creplace "^test [^ ]+ \.\.\. ", ""})
+          foreach($marker in @(
+            'GENERAL_TWELVE_FOOTERS_OK restock=62 observer=59 sheep=58 ages=57 bees=56 signs=55 glow=54 squid=53 phase=52 frame=51 absorption=50 food=49 days=2 reopens=2 cap=2 pulse=1 corrupt=2',
+            'GENERAL_TWELVE_MIXED_APP_OK restock=62 observer=59 trades=2 days=2 reopens=2 cap=2 pulse=1 sheep=1 bees=1 signs=1',
+            'RESTOCK_CODEC_OK v62=1 timer_exact=1 cap=2 dimensions=2 reopens=2 legacy=1 corruption=3'
+          )){
+            if($all -cnotcontains $marker){throw "Faltou $marker"}
+          }
+      - name: Demais alvos
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --all-targets
+
+      - name: Preparar mesmo cenário mestre e reposição
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $root=Join-Path $env:RUNNER_TEMP 'tc-merchant-scroll'
+          $out=@(cargo +stable run --locked --example dot_qa_restock_dia -- $root)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'MERCHANT_SCROLL_SCENE_OK master=1 emerald=3 reopens=1' -or $out -cnotcontains 'RESTOCK_PREPARE_OK villagers=2 counts=1,2 bed=1 reopened=1'){throw 'Preparo falhou'}
+          $file=Get-ChildItem -Path $root -Recurse -Filter mundo.dvxl | Select-Object -First 1
+          if (!$file){throw 'Save ausente'}
+          $hash=(Get-FileHash $file.FullName).Hash
+          cargo +stable run --locked --example dot_qa_restock_dia -- $root
+          if ($LASTEXITCODE -eq 0 -or (Get-FileHash $file.FullName).Hash -cne $hash){throw 'Sobrescrita'}
+          Write-Output 'MERCHANT_SCROLL_SCENE_REFUSAL_OK unchanged=1'
+          exit 0

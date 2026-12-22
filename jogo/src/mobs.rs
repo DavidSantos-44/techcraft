@@ -1216,12 +1216,9 @@ pub fn update_mobs_weather_with_plate_probe(
         .filter(|m| m.kind == MobKind::Villager)
         .map(|m| (m.id, m.pos))
         .collect();
-    let claimed_workstations: Vec<IVec3> = mobs
-        .iter()
-        .filter_map(|m| m.villager)
-        .filter(|v| v.profession.is_some())
-        .map(|v| v.workstation)
-        .collect();
+    // Camas/estações são reivindicações duráveis derivadas da memória
+    // dos aldeões; novos donos reservam no mesmo passo, não no próximo.
+    let claims=crate::village_claims::reconcile(world,mobs,player_pos,is_day,dt);
     // POIs já reservados neste passo (v13): (tipo, posição, dono).
     // A decisão da rotina confere a capacidade antes de reservar —
     // dois aldeões não disputam a mesma vaga de plantação/mercado.
@@ -1425,15 +1422,25 @@ pub fn update_mobs_weather_with_plate_probe(
                 mob.vel.z = 0.0;
             }
         } else if mob.kind == MobKind::Villager {
+            let own_work=mob.villager.as_ref().is_some_and(|d|claims.owns_work(mob.id,d));
+            if is_day&&matches!(mob.state,MobState::Sleep|MobState::Home){
+                mob.state=MobState::Idle;mob.think_timer=0.;
+                if let Some(d)=mob.villager.as_mut(){d.target=None;}
+            }
+            if mob.state==MobState::Work&&!own_work{
+                mob.state=MobState::Idle;
+                if let Some(d)=mob.villager.as_mut(){d.target=None;}
+            }
             if let Some(data) = mob.villager.as_mut() {
                 // Descanso das trocas (relógio + condição dia/estação).
                 let pos = mob.pos;
                 if let Some(clock)=world.restock_clock{
-                    crate::village_restock::tick_daily(world,data,pos,dt,is_day,clock);
+                    crate::village_restock::tick_daily(world,data,pos,dt,is_day&&own_work,clock);
                 }else{
                     tick_restock_when(data, dt, is_day, |work| {
-                        work.profession.is_some_and(|profession|
-                            (block_center(work.workstation) - pos).length() < 4.5
+                        own_work&&work.profession.is_some_and(|profession|
+                            world.is_resident(work.workstation)
+                                && (block_center(work.workstation) - pos).length() < 4.5
                                 && world.get_block(work.workstation) == profession.workstation())
                     });
                 }
@@ -1468,17 +1475,21 @@ pub fn update_mobs_weather_with_plate_probe(
                 };
                 speed_scale = 1.45;
             } else if !is_day {
-                // Noite: volta para a cama e dorme perto dela.
-                let bed = mob
-                    .villager
-                    .map(|v| block_center(v.bed))
-                    .unwrap_or(mob.pos);
-                let (dir, dist) = toward(mob.pos, bed);
-                if dist < 1.4 {
-                    mob.state = MobState::Sleep;
-                } else {
-                    mob.state = MobState::Home;
-                    wish = dir;
+                // Só uma cama verdadeira, completa e reivindicada pode
+                // receber descanso. A proximidade também verifica altura
+                // (não dormir abaixo de uma cama no andar superior).
+                if let Some(head)=mob.villager.as_ref().and_then(|d|claims.bed_for(world,mob.id,d)){
+                    let bed=block_center(head);
+                    let (dir, _)=toward(mob.pos,bed);
+                    if (mob.pos-bed).length()<1.4&&(mob.pos.y-bed.y).abs()<=0.75{
+                        mob.state=MobState::Sleep;
+                        mob.vel.x=0.;mob.vel.z=0.;
+                    }else{
+                        mob.state=MobState::Home;wish=dir;
+                    }
+                }else{
+                    mob.state=MobState::Idle;
+                    if let Some(d)=mob.villager.as_mut(){d.target=None;}
                 }
             } else {
                 // Dia: decisão por temporizador — passear pela vila,
@@ -1486,46 +1497,8 @@ pub fn update_mobs_weather_with_plate_probe(
                 mob.think_timer -= dt;
                 if mob.think_timer <= 0.0 {
                     mob.think_timer = 2.5 + mob.rand_f32() * 3.5;
-                    // Profissão: sem estação e sem comércio feito, perde
-                    // a profissão; sem profissão, procura estação livre
-                    // por perto e assume (modelo clássico contido).
-                    if let Some(data) = mob.villager.as_mut() {
-                        if let Some(profession) = data.profession {
-                            if data.xp == 0
-                                && world.get_block(data.workstation)
-                                    != profession.workstation()
-                            {
-                                data.profession = None;
-                                data.uses = [0; crate::village::OFFERS_PER_PROFESSION];
-                            }
-                        }
-                        if data.profession.is_none() {
-                            let center = mob.pos.block_pos();
-                            'search: for dy in -2..=2 {
-                                for dz in -6..=6 {
-                                    for dx in -6..=6 {
-                                        let pos = IVec3::new(
-                                            center.x + dx,
-                                            center.y + dy,
-                                            center.z + dz,
-                                        );
-                                        if claimed_workstations.contains(&pos) {
-                                            continue;
-                                        }
-                                        if let Some(profession) =
-                                            Profession::from_workstation(
-                                                world.get_block(pos),
-                                            )
-                                        {
-                                            data.profession = Some(profession);
-                                            data.workstation = pos;
-                                            break 'search;
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    // Aquisição e perda de estação já foram conciliadas
+                    // antes da IA, preservando prioridade e exclusividade.
                     let roll = mob.rand_f32();
                     let wander_angle = mob.rand_f32() * std::f32::consts::TAU;
                     let wander_radius = 4.0 + mob.rand_f32() * 14.0;
@@ -1584,7 +1557,7 @@ pub fn update_mobs_weather_with_plate_probe(
                                 center.z + wander_angle.sin() * wander_radius,
                             ));
                             mob.state = MobState::Wander;
-                        } else if roll < 0.75 && data.profession.is_some() {
+                        } else if roll < 0.75 && own_work {
                             data.target = Some(block_center(data.workstation));
                             mob.state = MobState::Work;
                         } else {
