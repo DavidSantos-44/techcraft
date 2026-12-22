@@ -794,6 +794,41 @@ pub fn wool_part_tint(mob: &crate::mobs::Mob, part: &MobPart) -> [f32;3] {
     { mob.wool_color().rgb() } else { [1.;3] }
 }
 
+/// Pose visual de sono em cama válida. A referência Java 1.21.1 usa o
+/// centro da cabeceira em y+11/16 e gira o corpo 90 graus, de face
+/// para cima. O sistema local já tem origem nos pés e eixo vertical +Y,
+/// então as três bases abaixo são a mesma rotação nessa convenção.
+/// Não altera entidade física, IA, save, hitbox nem o modelo/textura.
+#[derive(Clone, Copy, Debug)]
+pub struct VillagerSleepVisual {
+    pub anchor: Vec3,
+    pub direction: Vec3,
+    pub origin: Vec3,
+}
+impl VillagerSleepVisual {
+    pub fn for_bed(world: &crate::world::World, mob: &crate::mobs::Mob) -> Option<Self> {
+        use crate::{block::{bed_facing,facing_offset},village_claims::{bed_head,Probe}};
+        if mob.kind != MobKind::Villager || mob.state != MobState::Sleep { return None; }
+        let Probe::Valid(head) = bed_head(world, mob.villager.as_ref()?.bed) else { return None; };
+        let center = Vec3::new(head.x as f32+0.5,head.y as f32,head.z as f32+0.5);
+        let delta=mob.pos-center;
+        if delta.dot(delta)>=1.4*1.4 || delta.y.abs()>0.75 { return None; }
+        let anchor=center+Vec3::new(0.,11./16.,0.);
+        let (dx,dz)=facing_offset(bed_facing(world.get_block(head)));
+        let direction=Vec3::new(dx as f32,0.,dz as f32);
+        // EntityType de Java 1.21.1: 0,6 x 1,95, olhos 1,62.
+        // LivingEntityRenderer: deslocamento oposto à cama = olhos−0,1.
+        let eye=1.62*mob.visual_scale();
+        let origin=anchor-direction*(eye-0.1);
+        Some(Self{anchor,direction,origin})
+    }
+    /// Transformação ortonormal, preserva área, winding e normais.
+    pub fn orient(self, p:Vec3)->Vec3 {
+        Vec3::new(self.direction.z*p.x+self.direction.x*p.y,-p.z,
+            -self.direction.x*p.x+self.direction.z*p.y)
+    }
+}
+
 /// O modelo completo de um mob, em coordenadas locais.
 pub fn mob_parts(kind: MobKind, params: &MobModelParams) -> Vec<MobPart> {
     use MobKind::*;
@@ -1079,34 +1114,33 @@ pub fn mob_parts(kind: MobKind, params: &MobModelParams) -> Vec<MobPart> {
                 Some(Profession::Cleric) => (EntitySheet::VillagerCleric, [104, 62, 96], tex::TILE_VILLAGER_CLERIC),
                 None => (EntitySheet::VillagerNone, C_ROBE, tex::TILE_VILLAGER_ROBE),
             };
-            let drop: f32 = if params.state == MobState::Sleep { -9.0 } else { 0.0 };
             let mut parts = Vec::new();
             for (cx, swing, mirror) in [
                 (-2.0, params.pose.leg_l, false),
                 (2.0, params.pose.leg_r, true),
             ] {
-                let leg = MobPart::bx(cx, drop.max(-3.0), 0.0, 4.0, 12.0, 4.0, tex::TILE_VILLAGER_LEGS, tex::TILE_VILLAGER_LEGS)
+                let leg = MobPart::bx(cx, 0.0, 0.0, 4.0, 12.0, 4.0, tex::TILE_VILLAGER_LEGS, tex::TILE_VILLAGER_LEGS)
                     .sheet(sheet, [0.0, 22.0], [4.0, 12.0, 4.0], mirror, [96, 74, 54], Feature::None);
                 parts.push(if params.state == MobState::Sleep { leg } else { leg.limb(swing) });
             }
             parts.push(
-                MobPart::bx(0.0, 12.0 + drop, 0.0, 8.0, 12.0, 6.0, clothes_tile, clothes_tile)
+                MobPart::bx(0.0, 12.0, 0.0, 8.0, 12.0, 6.0, clothes_tile, clothes_tile)
                     .sheet(sheet, [16.0, 20.0], [8.0, 12.0, 6.0], false, robe, Feature::None),
             );
             // Avental/saia: camada inflada da túnica até perto do chão.
             parts.push(
-                MobPart::bx(0.0, 4.0 + drop, 0.0, 9.0, 18.0, 7.0, clothes_tile, clothes_tile)
+                MobPart::bx(0.0, 4.0, 0.0, 9.0, 18.0, 7.0, clothes_tile, clothes_tile)
                     .sheet(sheet, [0.0, 38.0], [8.0, 18.0, 6.0], false, robe, Feature::None),
             );
             // Braços cruzados na frente do peito.
             parts.push(
-                MobPart::bx(0.0, 16.0 + drop, -3.6, 8.0, 4.0, 4.0, clothes_tile, clothes_tile)
+                MobPart::bx(0.0, 16.0, -3.6, 8.0, 4.0, 4.0, clothes_tile, clothes_tile)
                     .sheet(sheet, [40.0, 24.0], [8.0, 4.0, 4.0], false, robe, Feature::None),
             );
             let mut head = vec![
-                MobPart::bx(0.0, 24.0 + drop, 0.0, 8.0, 10.0, 8.0, tex::TILE_VILLAGER_SKIN, tex::TILE_VILLAGER_FACE)
+                MobPart::bx(0.0, 24.0, 0.0, 8.0, 10.0, 8.0, tex::TILE_VILLAGER_SKIN, tex::TILE_VILLAGER_FACE)
                     .sheet(sheet, [0.0, 0.0], [8.0, 10.0, 8.0], false, C_VILLAGER, Feature::Face),
-                MobPart::bx(0.0, 25.0 + drop, -5.0, 2.0, 4.0, 2.0, tex::TILE_VILLAGER_SKIN, tex::TILE_VILLAGER_SKIN)
+                MobPart::bx(0.0, 25.0, -5.0, 2.0, 4.0, 2.0, tex::TILE_VILLAGER_SKIN, tex::TILE_VILLAGER_SKIN)
                     .sheet(sheet, [24.0, 0.0], [2.0, 4.0, 2.0], false, C_VILLAGER, Feature::None),
             ];
             // Camada de chapéu só onde a folha da profissão pinta
@@ -1119,17 +1153,17 @@ pub fn mob_parts(kind: MobKind, params: &MobModelParams) -> Vec<MobPart> {
                 Some(Profession::Farmer | Profession::Librarian | Profession::Cleric)
             ) {
                 head.push(
-                    MobPart::bx(0.0, 23.5 + drop, 0.0, 9.0, 11.0, 9.0, clothes_tile, clothes_tile)
+                    MobPart::bx(0.0, 23.5, 0.0, 9.0, 11.0, 9.0, clothes_tile, clothes_tile)
                         .sheet(sheet, [32.0, 0.0], [8.0, 10.0, 8.0], false, robe, Feature::Layer),
                 );
             }
             if params.profession == Some(Profession::Farmer) {
-                head.push(MobPart::bx(0.0, 33.0 + drop, 0.0, 15.0, 1.0, 15.0, tex::TILE_STRAW, tex::TILE_STRAW));
+                head.push(MobPart::bx(0.0, 33.0, 0.0, 15.0, 1.0, 15.0, tex::TILE_STRAW, tex::TILE_STRAW));
             }
-            parts.extend(head_parts(head, [0.0, 24.0 + drop, 0.0], params, 0.0));
+            parts.extend(head_parts(head, [0.0, 24.0, 0.0], params, 0.0));
             // 34px = 2,13 blocos (hitbox 1,95): cabeça/túnica liam
             // grandes demais. 0,92 -> ~1,96 com chapéu de palha.
-            // Dormindo (drop) escala junto, sem quebrar a pose.
+            // Dormindo, o render gira o modelo inteiro sem esmagar a malha.
             scale_parts(&mut parts, 0.92);
             parts
         }
@@ -2159,4 +2193,47 @@ pub fn procedural_sheet(sheet: EntitySheet) -> Vec<u8> {
     }
 
     canvas
+}
+
+#[cfg(test)]
+mod villager_sleep_visual_geometry_tests {
+    use super::*;
+    use crate::{block::{AIR,STONE,facing_offset},math::IVec3,mobs::Mob,world::World};
+    #[test]
+    fn villager_sleep_visual_retains_geometry_and_collision(){
+        let mut world=World::new(84103);
+        for x in 3..=11{for z in 3..=11{for y in 159..=163{
+            world.set_block_quiet(IVec3::new(x,y,z),if y==159{STONE}else{AIR});
+        }}}
+        let idle=MobModelParams::idle();
+        let mut sleep=MobModelParams::idle();sleep.state=MobState::Sleep;
+        let a=mob_parts(MobKind::Villager,&idle);let b=mob_parts(MobKind::Villager,&sleep);
+        assert_eq!(model_bounds(&a),model_bounds(&b)); // não encolhe pernas/cabeça
+        let (min,max)=model_bounds(&b);let length=max.y-min.y;
+        for face in 0..4{
+            let foot=IVec3::new(7,160,7);assert!(crate::building::place_bed(&mut world,foot,face));
+            let (dx,dz)=facing_offset(face);let head=IVec3::new(7+dx,160,7+dz);
+            let p=Vec3::new(head.x as f32+0.5+dz as f32,160.,head.z as f32+0.5-dx as f32);
+            let mut m=Mob::new(MobKind::Villager,p,91);m.state=MobState::Sleep;
+            m.villager=Some(crate::village::VillagerData::new(None,foot,foot,foot,foot));
+            for baby in [false,true]{
+                m.villager_baby=baby;let bb=m.aabb();let visual=VillagerSleepVisual::for_bed(&world,&m).unwrap();
+                assert_eq!(visual.anchor,Vec3::new(head.x as f32+0.5,160.6875,head.z as f32+0.5));
+                let x=visual.orient(Vec3::new(1.,0.,0.));let y=visual.orient(Vec3::new(0.,1.,0.));let z=visual.orient(Vec3::new(0.,0.,1.));
+                assert_eq!(y,Vec3::new(dx as f32,0.,dz as f32));assert_eq!(z,Vec3::new(0.,-1.,0.));
+                assert_eq!(x.cross(y),z);
+                assert!((visual.anchor-visual.origin-visual.direction*(1.62*m.visual_scale()-0.1)).length()<1e-5);
+                let upper=visual.origin+visual.orient(Vec3::new(0.,max.y,0.)*m.visual_scale());
+                let lower=visual.origin+visual.orient(Vec3::new(0.,min.y,0.)*m.visual_scale());
+                assert!(((upper-lower).length()-length*m.visual_scale()).abs()<1e-5);
+                assert_eq!(bb,m.aabb());
+                assert!((m.def().height-1.95*if baby{0.55}else{1.}).abs()<1e-6);
+                assert_eq!(m.visual_scale(),if baby{0.5}else{1.});
+            }
+            world.set_block_quiet(foot,AIR);
+            assert!(VillagerSleepVisual::for_bed(&world,&m).is_none());
+            world.set_block_quiet(head,AIR);
+        }
+        println!("VILLAGER_SLEEP_GEOMETRY_OK poses=8 visual_adult_length={length:.4} visual_baby_length={:.4} anchor_y=0.6875 eye_adult=1.62 aabb_unchanged=1",length*0.5);
+    }
 }

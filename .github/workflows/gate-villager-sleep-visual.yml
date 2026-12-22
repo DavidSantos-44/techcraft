@@ -1,0 +1,44 @@
+name: "TechCraft: pose visual de sono e escala de aldeões"
+on:
+  push:
+    branches: ['dot/qa-aldeao-sono-visual']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  sleep_visual:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Posição, escala, caixa física, malha real, UVs e normais
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio --lib villager_sleep -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          $out=@($out|ForEach-Object {$_ -creplace "^test [^ ]+ \.\.\. ", ""})
+          foreach($marker in @(
+            '^VILLAGER_SLEEP_GEOMETRY_OK poses=8 visual_adult_length=[0-9.]+ visual_baby_length=[0-9.]+ anchor_y=0.6875 eye_adult=1.62 aabb_unchanged=1$',
+            '^VILLAGER_SLEEP_RENDER_OK orientations=4 ages=2 poses=8 vertices=2016 vertices_uv_exact=1 static=1 aabb_unchanged=1 broken_bed=1 far=1$'
+          )){
+            if($status -ne 0 -or -not ($out -cmatch $marker)){throw "Faltou $marker"}
+          }
+      - name: Regressões de modelo, rota, lavoura, reprodução e save
+        working-directory: jogo
+        run: cargo +stable test --locked --features render,audio --lib --test modelos_mobs --test dot_villager_breed --test dot_villager_farm --test dot_villager_poi_route --test dot_aldeao_reivindicacoes --test dot_integracao_estado_puffer_moldura
+      - name: Demais alvos
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app --all-targets

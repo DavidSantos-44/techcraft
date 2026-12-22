@@ -11929,7 +11929,8 @@ impl App {
     /// prévia headless e testes usam as mesmas caixas); aqui só
     /// viramos as faces para vértices de GPU. Apanhou, pisca vermelho.
     fn mob_vertices(&self, out: &mut Vec<GpuVertex>, mob: &Mob) {
-        let mut light = self.light_at(mob.pos + Vec3::new(0.0, 0.5, 0.0));
+        let sleep=crate::mob_model::VillagerSleepVisual::for_bed(&self.world,mob);
+        let mut light = self.light_at(sleep.map(|s|s.anchor).unwrap_or(mob.pos + Vec3::new(0.0, 0.5, 0.0)));
         if mob.kind==MobKind::GlowSquid{
             light[1]=light[1].max((1.-mob.aggro_timer/5.).clamp(0.,1.));
         }
@@ -11963,10 +11964,11 @@ impl App {
             arm_raise,
             attack,
         );
+        let pose=if sleep.is_some(){crate::mob_model::MobModelParams::idle().pose}else{pose};
         let params = crate::mob_model::MobModelParams {
             pose,
             swing: mob.walk_phase.sin() * 0.14,
-            state: mob.state,
+            state: if mob.state==crate::mobs::MobState::Sleep&&sleep.is_none(){crate::mobs::MobState::Idle}else{mob.state},
             profession: mob.villager.and_then(|v| v.profession),
             age: mob.age,
             aggro: mob.aggro_timer > 0.0,
@@ -11983,7 +11985,7 @@ impl App {
             (-(horizontal.atan2(d.y))).sin_cos()
         }else{(0.,1.)};
         let is_squid=mob.kind.is_squid();
-        let orient=|v:Vec3|if is_squid{rotate_yaw(Vec3::new(v.x,v.y*pc-v.z*ps,v.y*ps+v.z*pc))}else{rotate_yaw(v)};
+        let orient=|v:Vec3|if let Some(s)=sleep{s.orient(v)}else if is_squid{rotate_yaw(Vec3::new(v.x,v.y*pc-v.z*ps,v.y*ps+v.z*pc))}else{rotate_yaw(v)};
         let pivot=if mob.kind.is_squid(){Vec3::new(0.,0.4,0.)}else{Vec3::ZERO};
         for part in crate::mob_model::live_mob_parts(mob, &params) {
             let color = crate::mob_model::wool_part_tint(mob, &part);
@@ -11994,7 +11996,8 @@ impl App {
                 // entidade) ou tile inteiro p/ partes sem folha.
                 let uvs = face.uvs;
                 for &i in &[0usize, 1, 2, 0, 2, 3] {
-                    let p = if is_squid{base+pivot+orient(face.corners[i]*scale-pivot)}
+                    let p = if let Some(s)=sleep{s.origin+orient(face.corners[i]*scale)}
+                        else if is_squid{base+pivot+orient(face.corners[i]*scale-pivot)}
                         else{base+rotate_yaw(face.corners[i]*scale)};
                     out.push(GpuVertex {
                         position: [p.x, p.y, p.z],
@@ -20577,5 +20580,60 @@ mod villager_breed_app_tests{
         assert_eq!(a.mobs.len(),3);
         assert_eq!(a.world.villager_breed.as_ref().unwrap().life(child).age,-23880);
         println!("VILLAGER_BREED_APP_OK outside_qa=0 courtship_reopen=1 birth=1 food=6 baby=1 reopens=2 age_delta=120 duplicate=0");
+    }
+}
+
+#[cfg(test)]
+mod villager_sleep_visual_tests{
+    use super::*;
+    #[test]
+    fn villager_sleep_vertices_match_bed_in_four_directions(){
+        use crate::{mobs::MobState,mob_model::{MobModelParams,VillagerSleepVisual,live_mob_parts,part_faces},block::facing_offset};
+        let mut a=App::build(AudioEngine::silent_for_test);
+        a.world=World::new(84102);a.eco=None;
+        for x in 1..=14{for z in 1..=14{for y in 159..=163{
+            a.world.set_block_quiet(IVec3::new(x,y,z),if y==159{STONE}else{crate::block::AIR});
+        }}}
+        let mut tested=0;let mut vertices=0;
+        for facing in 0..4{
+            let foot=IVec3::new(7,160,7);
+            assert!(crate::building::place_bed(&mut a.world,foot,facing));
+            let (dx,dz)=facing_offset(facing);
+            let head=IVec3::new(foot.x+dx,foot.y,foot.z+dz);
+            for baby in [false,true]{
+                let p=Vec3::new(head.x as f32+0.5+dz as f32,160.,head.z as f32+0.5-dx as f32);
+                let mut m=Mob::new(MobKind::Villager,p,91);m.state=MobState::Sleep;m.villager_baby=baby;
+                m.villager=Some(crate::village::VillagerData::new(None,foot,foot,foot,foot));
+                m.walk_phase=9.;m.yaw=2.;m.vel=Vec3::ZERO;
+                let scale=if baby{0.5}else{1.};
+                assert_eq!(m.visual_scale(),scale);
+                let before=m.aabb();
+                assert!((before.max.y-before.min.y-1.95*if baby{0.55}else{1.}).abs()<1e-5);
+                let sleep=VillagerSleepVisual::for_bed(&a.world,&m).unwrap();
+                assert_eq!(sleep.anchor,Vec3::new(head.x as f32+0.5,160.6875,head.z as f32+0.5));
+                assert_eq!(sleep.orient(Vec3::new(0.,1.,0.)),Vec3::new(dx as f32,0.,dz as f32));
+                assert_eq!(sleep.orient(Vec3::new(0.,0.,-1.)),Vec3::new(0.,1.,0.));
+                let parts=live_mob_parts(&m,&MobModelParams::idle());
+                let expected:Vec<_>=parts.iter().flat_map(part_faces).flat_map(|f|[0usize,1,2,0,2,3].map(move |i|(sleep.origin+sleep.orient(f.corners[i]*scale),sleep.orient(f.normal),f.uvs[i],f.tile))).collect();
+                let mut gpu=Vec::new();a.mob_vertices(&mut gpu,&m);
+                assert_eq!(gpu.len(),expected.len());vertices+=gpu.len();
+                for(v,(p,n,uv,tile))in gpu.iter().zip(expected){
+                    assert_eq!(v.position,[p.x,p.y,p.z]);assert_eq!(v.normal,[n.x,n.y,n.z]);
+                    assert_eq!(v.uv,uv);assert_eq!(v.tile,tile as u32);
+                }
+                m.yaw=-1.;m.walk_phase=2.;let mut second=Vec::new();a.mob_vertices(&mut second,&m);
+                assert_eq!(gpu.iter().map(|v|v.position).collect::<Vec<_>>(),second.iter().map(|v|v.position).collect::<Vec<_>>());
+                assert_eq!(m.pos,p);assert_eq!(m.aabb().min,before.min);assert_eq!(m.aabb().max,before.max);
+                m.pos=p+Vec3::new(8.,0.,0.);assert!(VillagerSleepVisual::for_bed(&a.world,&m).is_none());
+                m.pos=p;m.state=MobState::Idle;assert!(VillagerSleepVisual::for_bed(&a.world,&m).is_none());
+                m.state=MobState::Sleep;
+                tested+=1;
+            }
+            a.world.set_block_quiet(foot,crate::block::AIR);a.world.set_block_quiet(head,crate::block::AIR);
+            let mut stale=Mob::new(MobKind::Villager,Vec3::new(7.5,160.,7.5),91);
+            stale.villager=Some(crate::village::VillagerData::new(None,foot,foot,foot,foot));stale.state=MobState::Sleep;
+            assert!(VillagerSleepVisual::for_bed(&a.world,&stale).is_none());
+        }
+        println!("VILLAGER_SLEEP_RENDER_OK orientations=4 ages=2 poses={tested} vertices={vertices} vertices_uv_exact=1 static=1 aabb_unchanged=1 broken_bed=1 far=1");
     }
 }

@@ -575,12 +575,13 @@ impl Mob {
     }
 
     pub fn visual_scale(&self) -> f32 {
-        if self.is_juvenile() { 0.55 } else { 1.0 }
+        if self.villager_baby { 0.5 } else if self.is_juvenile() { 0.55 } else { 1.0 }
     }
 
     pub fn def(&self) -> MobDef {
         let mut def = mob_def(self.kind);
-        let scale = self.visual_scale();
+        // Este candidato altera apenas a escala desenhada; colisão anterior intacta.
+        let scale = if self.is_juvenile() { 0.55 } else { 1.0 };
         def.half_width *= scale;
         def.height *= scale;
         def
