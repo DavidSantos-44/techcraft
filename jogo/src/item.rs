@@ -263,6 +263,7 @@ pub const ITEM_MAGMA_CREAM: ItemId = ItemId(479);
 pub const ITEM_PUFFERFISH: ItemId = ItemId(480);
 pub const ITEM_RAW_RABBIT: ItemId = ItemId(481);
 pub const ITEM_COOKED_RABBIT: ItemId = ItemId(482);
+pub const ITEM_RABBIT_STEW:ItemId=ItemId(783);
 pub const ITEM_STRING: ItemId = ItemId(483);
 pub const ITEM_MELON_BLOCK: ItemId = ItemId(484);
 // Chefe wither/farol/voo (485..493; poções começam em 500).
@@ -486,7 +487,7 @@ impl ItemRegistry {
     /// Recipiente devolvido após ingerir uma comida de recipiente único.
     pub fn food_remainder(&self, item: ItemId) -> Option<ItemId> {
         match item {
-            ITEM_MUSHROOM_STEW | ITEM_BEETROOT_SOUP => Some(ITEM_BOWL),
+            ITEM_MUSHROOM_STEW | ITEM_BEETROOT_SOUP | ITEM_RABBIT_STEW => Some(ITEM_BOWL),
             _ => None,
         }
     }
@@ -659,6 +660,11 @@ impl ItemRegistry {
                 id, name, max_stack: 64, places: Some(block), tool: None, armor: None, food: None, color, tile,
             });
         }
+        // Vanilla Java 1.21.1 item components: one bowl, nutrition 10,
+        // saturation 12.0, consuming it returns the same empty bowl.
+        add(ItemDef{id:ITEM_RABBIT_STEW,name:"ensopado de coelho",max_stack:1,
+            places:None,tool:None,armor:None,food:Some(FoodDef{hunger:10,saturation:12.}),
+            color:[0.76,0.48,0.27],tile:tex::TILE_RABBIT_STEW});
         add(ItemDef {
             id: ITEM_MUSHROOM_STEW, name: "ensopado de cogumelos", max_stack: 1,
             places: None, tool: None, armor: None,

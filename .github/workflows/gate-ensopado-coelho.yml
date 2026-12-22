@@ -1,0 +1,37 @@
+name: "TechCraft: ensopado de coelho QA"
+on:
+  push:
+    branches: ['dot/ensopado-coelho-qa']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: App, receita, alimentação, arte local e saves
+        shell: pwsh
+        working-directory: jogo
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena --lib --test survival --test pacote_texturas --test dados_vanilla -- --nocapture)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          foreach($marker in @('RABBIT_STEW_APP_OK recipes=2 ingredients_each=5 raw_refused=1 full_craft_refused=1 nutrition=10 saturation=12 bowl=1 full_inventory=1 reopens=2 same_save_version=1','RABBIT_STEW_ART_OK tile=1 hotbar=1 inventory=1 creative=1 drop=1 name=1')){
+            if($status -ne 0 -or -not (($out -join "`n").Contains($marker))){throw "ensopado $marker"}
+          }
+      - name: Todos os alvos
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena --all-targets

@@ -1,0 +1,66 @@
+use super::*;
+use crate::item::{ITEM_RABBIT_STEW,ITEM_COOKED_RABBIT,ITEM_RAW_RABBIT,ITEM_BAKED_POTATO,ITEM_BOWL,ITEM_CARROT,ITEM_BROWN_MUSHROOM,ITEM_RED_MUSHROOM,ITEM_STONE};
+use crate::eating::EAT_TICKS;
+
+#[test]
+fn rabbit_stew_app_crafts_eats_reopens_full_inventory(){
+    let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(118);
+    app.world.set_block_quiet(IVec3::new(8,149,8),crate::block::GRASS);
+    app.player=Player::new(Vec3::new(8.5,150.,8.5));app.player.pitch=0.9;
+    app.eco=None;app.screen=ShellScreen::Playing;app.grabbed=true;app.ui_open=false;
+    app.survival.mode=GameMode::Survival;
+    let setup=|mushroom|[ITEM_BOWL,ITEM_CARROT,mushroom,ITEM_BAKED_POTATO,ITEM_COOKED_RABBIT];
+    for mushroom in [ITEM_BROWN_MUSHROOM,ITEM_RED_MUSHROOM]{
+        let mut grid=crate::crafting::CraftingGrid::new(3,3);
+        for (i,id) in [0usize,2,4,6,8].into_iter().zip(setup(mushroom)){
+            grid.cells[i]=Some(ItemStack::new(&app.items,id,1));
+        }
+        let out=grid.craft_once(&app.recipes,&app.items).unwrap();
+        assert_eq!(out,ItemStack::new(&app.items,ITEM_RABBIT_STEW,1));
+        assert!(grid.cells.iter().all(Option::is_none));
+    }
+    let mut wrong=crate::crafting::CraftingGrid::new(3,3);
+    for (i,id) in [0usize,2,4,6,8].into_iter().zip(setup(ITEM_RED_MUSHROOM)){
+        wrong.cells[i]=Some(ItemStack::new(&app.items,id,1));
+    }
+    wrong.cells[8]=Some(ItemStack::new(&app.items,ITEM_RAW_RABBIT,1));
+    assert!(wrong.preview(&app.recipes,&app.items).is_none());
+    app.craft_grid=crate::crafting::CraftingGrid::new(3,3);
+    for (i,id) in [0usize,2,4,6,8].into_iter().zip(setup(ITEM_BROWN_MUSHROOM)){
+        app.craft_grid.cells[i]=Some(ItemStack::new(&app.items,id,1));
+    }
+    let stone=ItemStack::new(&app.items,ITEM_STONE,64);
+    app.survival.inventory.slots.fill(Some(stone));
+    let before=app.craft_grid.clone();
+    assert!(app.craft_grid.quick_move_output(&mut app.survival.inventory,&app.recipes,&app.items).is_empty());
+    assert_eq!(app.craft_grid,before);
+    app.survival.inventory.selected=0;app.survival.inventory.slots[0]=None;
+    assert!(app.craft_grid.quick_move_output(&mut app.survival.inventory,&app.recipes,&app.items).is_empty());
+    assert!(app.craft_grid.cells.iter().all(Option::is_none));
+    assert_eq!(app.held_stack().unwrap().item,ITEM_RABBIT_STEW);
+    assert_eq!(app.items.max_stack(ITEM_RABBIT_STEW),1);
+    app.survival.hunger=5.;app.survival.saturation=0.;
+    let dir=std::env::temp_dir().join(format!("techcraft-ensopado-coelho-{}",std::process::id()));
+    std::fs::create_dir(&dir).unwrap();let path=dir.join("mundo.dvxl");
+    app.current_world=Some(crate::shell::WorldEntry{name:"QA ensopado coelho".into(),slug:"qa-ensopado-coelho".into(),dir:dir.clone(),
+        save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None});
+    assert!(app.save_game());let version=save::load_game(&path).unwrap().versao;
+    app.load_save_from(&path).unwrap();assert_eq!(app.held_stack().unwrap().item,ITEM_RABBIT_STEW);
+    app.screen=ShellScreen::Playing;app.grabbed=true;app.ui_open=false;
+    let original=app.survival.inventory.slots;
+    app.mouse_right=true;app.use_right(true);assert!(app.eating.is_active());
+    for _ in 1..EAT_TICKS{app.tick_eating(0.05);}
+    assert_eq!(app.survival.inventory.slots,original);assert_eq!(app.survival.hunger,5.);
+    app.tick_eating(0.05);app.mouse_right=false;
+    assert_eq!(app.held_stack(),Some(ItemStack::new(&app.items,ITEM_BOWL,1)));
+    assert_eq!(app.survival.hunger,15.);assert_eq!(app.survival.saturation,12.);
+    assert!(app.survival.inventory.slots[1..].iter().all(|s|*s==Some(stone)));
+    assert!(app.drops.is_empty());assert!(app.save_game());assert_eq!(save::load_game(&path).unwrap().versao,version);
+    app.load_save_from(&path).unwrap();assert_eq!(app.held_stack().unwrap().item,ITEM_BOWL);
+    assert_eq!((app.survival.hunger,app.survival.saturation),(15.,12.));
+    assert_eq!(app.survival.inventory.count_item(ITEM_RABBIT_STEW),0);
+    assert_eq!(app.survival.inventory.count_item(ITEM_BOWL),1);
+    assert!(app.survival.inventory.slots[1..].iter().all(|s|*s==Some(stone)));
+    std::fs::remove_dir_all(dir).unwrap();
+    println!("RABBIT_STEW_APP_OK recipes=2 ingredients_each=5 raw_refused=1 full_craft_refused=1 nutrition=10 saturation=12 bowl=1 full_inventory=1 reopens=2 same_save_version=1");
+}

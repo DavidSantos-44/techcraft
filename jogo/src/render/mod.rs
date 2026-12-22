@@ -20442,3 +20442,6 @@ fn painting_app_placement_rotation_wall_hit_arrow_and_save(){
     std::fs::remove_dir_all(path).unwrap();
     println!("PAINTING_APP_OK place=1 duplicate=0 front_quads=4 creative_drop=0 arrow_drop=1 reopens=2");
 }
+
+#[cfg(test)]
+mod rabbit_stew_tests;

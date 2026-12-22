@@ -1633,6 +1633,7 @@ const EXTRA_EXACT_TILES: &[(u16, &str)] = &[
     (tex::TILE_RED_MUSHROOM, "block/red_mushroom"),
     (tex::TILE_BOWL, "item/bowl"),
     (tex::TILE_MUSHROOM_STEW, "item/mushroom_stew"),
+    (tex::TILE_RABBIT_STEW,"item/rabbit_stew"),
     (tex::TILE_POWERED_RAIL_OFF, "block/powered_rail"),
     (tex::TILE_POWERED_RAIL_ON, "block/powered_rail_on"),
     (tex::TILE_DETECTOR_RAIL_OFF, "block/detector_rail"),
@@ -1869,6 +1870,7 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
     i!("cogumelo vermelho", "block/red_mushroom"),
     i!("tigela", "item/bowl"),
     i!("ensopado de cogumelos", "item/mushroom_stew"),
+    i!("ensopado de coelho","item/rabbit_stew"),
     i!("carne bovina crua", "item/beef"),
     i!("bife", "item/cooked_beef"),
     i!("balde de leite", "item/milk_bucket"),
@@ -2109,6 +2111,7 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
 // These sprites patch the two inventory menus only. The atlas and
 // item_icons used by the approved hotbar and held items stay unchanged.
 const MENU_FLAT_ICONS: &[(&str, &str)] = &[
+    ("ensopado de coelho","item/rabbit_stew"),
     ("barco de carvalho", "item/oak_boat"),
     ("carrinho de mina", "item/minecart"),
     ("sela", "item/saddle"),
@@ -2124,6 +2127,7 @@ const MENU_FLAT_ICONS: &[(&str, &str)] = &[
 const DROP_ITEM_ASSETS: &[(crate::item::ItemId, &str)] = {
     use crate::item::*;
     &[
+        (ITEM_RABBIT_STEW,"item/rabbit_stew"),
         (ITEM_OAK_BOAT, "item/oak_boat"),
         (ITEM_MINECART, "item/minecart"),
         (ITEM_BEETROOT, "item/beetroot"),
@@ -3425,4 +3429,25 @@ mod ender_chest_art_tests {
         assert_eq!(&atlas[ender+bytes..], following);
         std::fs::remove_dir_all(tmp).unwrap();
     }
+}
+
+#[cfg(test)]
+#[test]
+fn rabbit_stew_local_item_all_five_paths(){
+    use crate::item::ITEM_RABBIT_STEW;
+    let tmp=std::env::temp_dir().join(format!("techcraft-coelho-ensopado-art-{}",std::process::id()));
+    let path=tmp.join(texture_rel("item/rabbit_stew"));std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    // Project-generated synthetic one-pixel PNG; no external artwork in tests.
+    std::fs::write(path,[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,208,8,168,248,15,0,3,132,1,240,105,106,22,91,0,0,0,0,73,69,78,68,174,66,96,130u8]).unwrap();
+    let pack=load_from_path(&tmp).unwrap();let rgba=[40,80,120,255];let n=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;
+    let mut atlas=tex::generate_atlas();apply_pack_to_atlas(&pack,&mut atlas);
+    let off=tex::TILE_RABBIT_STEW as usize*n;
+    assert_eq!(&atlas[off..off+4],&rgba);
+    assert_eq!(pack.item_icon("ensopado de coelho").unwrap().pixel(0,0),rgba);
+    assert_eq!(pack.inventory_model_sprite("ensopado de coelho").unwrap().rects[0].color,rgba);
+    assert_eq!(pack.creative_model_sprite("ensopado de coelho").unwrap().rects[0].color,rgba);
+    assert_eq!(pack.drop_icons.iter().find(|(i,_)|*i==ITEM_RABBIT_STEW).unwrap().1.pixel(0,0),rgba);
+    assert_eq!(crate::vanilla_data::vanilla_keys_for("ensopado de coelho"),Some(&["item.minecraft.rabbit_stew"][..]));
+    std::fs::remove_dir_all(tmp).unwrap();
+    println!("RABBIT_STEW_ART_OK tile=1 hotbar=1 inventory=1 creative=1 drop=1 name=1");
 }
