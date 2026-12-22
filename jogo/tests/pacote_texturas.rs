@@ -2174,3 +2174,24 @@ fn absorcao_hud_le_os_dois_sprites_do_cliente_java() {
     std::fs::remove_dir_all(dir).unwrap();
     println!("ABSORPTION_HUD_LOCAL_OK sprites=2 healthy_preserved=1");
 }
+
+#[test]
+fn armadura_e_status_hud_le_os_sete_sprites_locais() {
+    let dir=temp_dir("hud-armadura-vida-local");
+    let jar=dir.join("status.jar");
+    let base="assets/minecraft/textures/gui/sprites/hud/";
+    let entries=[
+        ("armor_empty", [40,41,42,255]),("armor_half",[110,111,112,255]),("armor_full",[220,221,222,255]),
+        ("heart/poisoned_full",[60,140,20,255]),("heart/poisoned_half",[50,120,15,255]),
+        ("heart/withered_full",[20,30,40,255]),("heart/withered_half",[25,35,45,255])
+    ];
+    let names:Vec<_>=entries.iter().map(|(n,_)|format!("{base}{n}.png")).collect();
+    let packed:Vec<_>=names.iter().zip(entries).map(|(n,(_,c))|(n.as_str(),0,solid_png(9,9,c))).collect();
+    std::fs::write(&jar,encode_zip(&packed)).unwrap();
+    let pack=load_from_path(&jar).unwrap();
+    let h=pack.hud();
+    let found=[&h.armor_empty,&h.armor_half,&h.armor_full,&h.heart_poisoned_full,&h.heart_poisoned_half,&h.heart_withered_full,&h.heart_withered_half];
+    for (sprite,(_,color)) in found.into_iter().zip(entries) {assert_eq!(sprite.as_ref().unwrap().pixel(0,0),color);}
+    std::fs::remove_dir_all(dir).unwrap();
+    println!("ARMOR_STATUS_LOCAL_OK sprites=7");
+}

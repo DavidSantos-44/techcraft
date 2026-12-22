@@ -12986,6 +12986,8 @@ impl ApplicationHandler for App {
                             self.start.elapsed().as_secs_f32(),
                             self.survival.effects.has(EffectKind::Hunger),
                             self.survival.absorption(),
+                            self.survival.armor_points(&self.items),
+                            crate::hud::HeartStyle::for_effects(&self.survival.effects),
                             Some(&mut split_hotbar),
                         );
                         if let Some(stack) = self.survival.offhand() {
@@ -18356,5 +18358,37 @@ mod pufferfish_app_test {
         for _ in 0..21 {app.tick_survival_effects(0.05);}
         assert_eq!(app.world_projection(16./9.,128.),before);
         println!("PUFFER_APP_OK ate=1 warped=1 milk=1 projection_restored=1 physics_unchanged=1");
+    }
+}
+
+#[cfg(test)]
+mod armor_hud_app_test {
+    use super::*;
+    use crate::{item::ITEM_IRON_CHESTPLATE,hud::{HeartStyle,SurvivalHudCache}};
+    #[test]
+    fn armadura_vestida_no_app_alimenta_indicador_real() {
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.world=World::new(9);
+        app.goto(ShellScreen::Playing);
+        app.player.pos=Vec3::new(0.5,150.,0.5);
+        app.player.pitch=0.9;
+        app.grabbed=true;app.ui_open=false;app.survival.mode=GameMode::Survival;
+        app.survival.inventory.selected=0;
+        let mut cache=SurvivalHudCache::default();
+        let slots=[SlotView::default();9];
+        let draw=|cache:&mut SurvivalHudCache,app:&App|cache.build(16./9.,0,slots,app.survival.health,
+            app.survival.hunger,None,false,0.,0,0.,false,app.survival.absorption(),app.survival.armor_points(&app.items),
+            HeartStyle::for_effects(&app.survival.effects),None);
+        let before=draw(&mut cache,&app);
+        app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_IRON_CHESTPLATE,1));
+        app.use_right(true);
+        assert_eq!(app.survival.armor_points(&app.items),6);
+        assert!(app.survival.inventory.slots[0].is_none());
+        let dressed=draw(&mut cache,&app);assert!(dressed.len()>before.len());
+        app.survival.effects.apply(EffectKind::Poison,0,5.);
+        let poisoned=draw(&mut cache,&app);assert_ne!(dressed,poisoned);
+        app.survival.effects.clear();app.survival.armor=[None;4];
+        assert_eq!(draw(&mut cache,&app),before);
+        println!("ARMOR_HUD_APP_OK equipped=6 poison=1 removed=0 original_restored=1");
     }
 }
