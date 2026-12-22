@@ -1507,6 +1507,49 @@ mod tests_end_creation_worker {
         assert_eq!(std::fs::read(&neighbor.save_path).unwrap(), previous);
         assert!(crate::save::load_game(&neighbor.save_path).is_ok());
         println!("END_DISCOVERED_MENU_OK seed=81 native=1 legacy_unchanged=1");
+
+        // Uma nova sessão, sem o catálogo na instalação e sem F7,
+        // deve abrir pelo mesmo menu que abre os mundos legados.
+        let entry = entry.clone();
+        let encoded = profile.plan().to_persisted_bytes().unwrap();
+        std::fs::remove_file(installed).unwrap();
+        let mut reopened = App::build(AudioEngine::silent_for_test);
+        reopened.open_world(entry.clone());
+        assert_eq!(reopened.screen, ShellScreen::Playing, "{}", reopened.error_message);
+        let plan = reopened.city_profile.as_ref().unwrap().plan();
+        assert_eq!(plan.to_persisted_bytes().unwrap(), encoded);
+        assert_eq!(reopened.world.dimension, Dimension::Overworld);
+        assert!(reopened.world.item_frames().is_empty());
+        reopened.travel_through_final_portal();
+        assert_eq!(reopened.world.dimension, Dimension::Final);
+        let chunks: Vec<_> = plan.marker_chunks().collect();
+        assert!(!chunks.is_empty());
+        for &chunk in &chunks {
+            reopened.world.ensure_chunk(chunk);
+        }
+        assert_eq!(reopened.world.item_frames().len(), 1);
+        let frame = reopened.world.item_frames()[0];
+        assert!(frame.is_supported(&reopened.world));
+        assert_eq!(frame.state, crate::item_frame::FrameState::Elytra);
+        // Esta sonda testa persistência e recompensa, não mede o percurso
+        // até a cabine. A bancada da travessia cobre a caminhada.
+        assert!(reopened.attack_ship_frame(frame.center() + frame.normal() * 0.80, frame.normal() * -1.));
+        assert_eq!(reopened.world.item_frames()[0].state, crate::item_frame::FrameState::Empty);
+        assert_eq!(reopened.drops.iter().filter(|d| d.stack.item == ITEM_ELYTRA).count(), 1);
+        assert!(reopened.save_game(), "{}", reopened.error_message);
+        let mut from_end = App::build(AudioEngine::silent_for_test);
+        from_end.open_world(entry);
+        assert_eq!(from_end.screen, ShellScreen::Playing, "{}", from_end.error_message);
+        assert_eq!(from_end.world.dimension, Dimension::Final);
+        for chunk in chunks {
+            from_end.world.ensure_chunk(chunk);
+        }
+        assert_eq!(from_end.world.item_frames().len(), 1);
+        assert_eq!(from_end.world.item_frames()[0].state, crate::item_frame::FrameState::Empty);
+        assert!(from_end.attack_ship_frame(frame.center() + frame.normal() * 0.80, frame.normal() * -1.));
+        assert_eq!(from_end.drops.iter().filter(|d| d.stack.item == ITEM_ELYTRA).count(), 1);
+        assert_eq!(std::fs::read(&neighbor.save_path).unwrap(), previous);
+        println!("END_ORDINARY_REOPEN_OK seed=81 reopens=2 frame=1 elytra=1 legacy_unchanged=1");
     }
 }
 

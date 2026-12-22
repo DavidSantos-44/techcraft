@@ -1,0 +1,41 @@
+name: "TechCraft: navio em mundo novo sem ferramentas de QA"
+on:
+  push:
+    branches: ['dot/qa-end-mundo-normal-reabre']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  end:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Criar catálogo sintético fora do jogo e do repositório
+        shell: pwsh
+        run: |
+          $fixture = Join-Path $env:RUNNER_TEMP 'native-end-local.jar'
+          python ./jogo/qa/visual-b/cria-catalogo-navio-sintetico.py $fixture
+          if ($LASTEXITCODE -ne 0) { throw 'Catálogo sintético não criado.' }
+          "TECHCRAFT_TEST_END_FIXTURE=$fixture" | Out-File -LiteralPath $env:GITHUB_ENV -Append
+      - name: Verificar criação e duas reaberturas sem feature qa-end-native
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,experimental-end-new-world --lib end_worker_creates_a_native_save_from_the_loading_screen -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'END_ORDINARY_REOPEN_OK seed=81 reopens=2 frame=1 elytra=1 legacy_unchanged=1') {
+            throw 'Mundo normal não preservou o navio e a recompensa.'
+          }
