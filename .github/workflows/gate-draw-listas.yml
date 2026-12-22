@@ -30,3 +30,13 @@ jobs:
               @($out -cmatch '^DRAW_LIST_CPU_NS scene=[012] ').Count -ne 3) {
             throw 'A ordem dos passes ou a comparação de CPU não foi comprovada.'
           }
+      - name: Reproduzir trajeto com terreno e conectividade reais
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --release --manifest-path jogo/Cargo.toml --features render --lib draw_lists_keep_real_terrain_order_on_a_camera_trace -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^DRAW_REAL_TERRAIN_OK worlds=2 radius=6 views=48 ' ) -or
+              -not ($out -cmatch '^DRAW_REAL_TERRAIN_CPU_NS samples=480 ')) {
+            throw 'O caminho com terreno gerado não passou.'
+          }

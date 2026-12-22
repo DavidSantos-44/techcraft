@@ -488,6 +488,88 @@ mod draw_collection_tests {
         lists.1.sort_by(|a,b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
     }
 
+
+    #[test]
+    fn draw_lists_keep_real_terrain_order_on_a_camera_trace() {
+        use crate::{
+            generation::{generate_chunk, terrain_height},
+            meshing::mesh_snapshot_sections,
+            occlusion::chunk_connectivity,
+        };
+        let scenes = [(10972397103727567392u64,379,-231), (17,0,0)];
+        let mut checks = [0usize;2];
+        let mut draws = [0usize;2];
+        let mut timings = [Vec::new(),Vec::new()];
+        let mut views = 0;
+        for (seed,x,z) in scenes {
+            let mut world = World::new(seed);
+            let center = ChunkPos::from_world(x,z);
+            let mut active = HashSet::new();
+            for dz in -6..=6 { for dx in -6..=6 {
+                let pos = center.offset(dx,dz);
+                active.insert(pos);
+                world.insert_chunk(generate_chunk(seed,pos));
+            }}
+            let mut positions: Vec<_> = active.iter().copied().collect();
+            positions.sort_unstable_by_key(|cp| (cp.x,cp.z));
+            let mut connectivity = HashMap::new();
+            let mut input = Vec::new();
+            let mut index_counts = Vec::new();
+            for cp in positions {
+                let chunk = world.chunk(cp).unwrap();
+                let snapshot = ChunkSnapshot::capture_world(chunk,&world,Some(seed));
+                let meshes = mesh_snapshot_sections(&snapshot,&world.registry);
+                let connections = chunk_connectivity(chunk,&world.registry);
+                for (i,mesh) in meshes.into_iter().enumerate() {
+                    let id = index_counts.len() as u32;
+                    connectivity.insert(SectionPos::new(cp,i),connections[i]);
+                    index_counts.push([mesh.indices.len(),mesh.transparent_indices.len()]);
+                    input.push((cp,i,mesh.quad_count(), (!mesh.indices.is_empty()).then_some(id),
+                        (!mesh.transparent_indices.is_empty()).then_some(id)));
+                }
+            }
+            assert_eq!(active.len(), 169);
+            for frame in 0..24 {
+                let px = x + (frame % 8)-4;
+                let pz = z + frame/4 - 3;
+                let y = terrain_height(seed,px,pz) as f32 + 4. + (frame % 5) as f32;
+                let eye = Vec3::new(px as f32+0.5,y,pz as f32+0.5);
+                let angle = frame as f32 * std::f32::consts::TAU / 24.;
+                let direction = Vec3::new(angle.sin(), -0.27, angle.cos()).normalized();
+                let frustum = Frustum::from_view_proj(mat_mul(perspective(1.22,16./9.,0.1,175.),
+                    view_matrix(eye,direction)));
+                let visible = visible_sections(eye,&connectivity,&active);
+                let check = |sp,bounds| visible.contains(&sp) && frustum.intersects_aabb(bounds);
+                let mut base = old(&input, eye, |sp,b| { checks[0]+=1; check(sp,b) });
+                let mut cand = fresh(&input, eye, |sp,b| { checks[1]+=1; check(sp,b) });
+                ordered(&mut base);
+                ordered(&mut cand);
+                assert_eq!(base,cand,"câmera real seed={seed} frame={frame}");
+                draws[0] += base.0.iter().map(|row| index_counts[*row.2 as usize][0] / 6).sum::<usize>();
+                draws[1] += base.1.iter().map(|row| index_counts[*row.1 as usize][1] / 6).sum::<usize>();
+                for repeat in 0..10 {
+                    for candidate in [repeat % 2 != 0, repeat % 2 == 0] {
+                        let start = Instant::now();
+                        let mut rows = if candidate { fresh(black_box(&input),eye,check) }
+                                       else { old(black_box(&input),eye,check) };
+                        ordered(&mut rows);
+                        black_box(rows);
+                        timings[usize::from(candidate)].push(start.elapsed().as_nanos());
+                    }
+                }
+                views += 1;
+            }
+        }
+        assert!(draws.into_iter().all(|n| n > 0));
+        assert!(checks[1] < checks[0]);
+        for samples in &mut timings { samples.sort_unstable(); }
+        let n = timings[0].len();
+        println!("DRAW_REAL_TERRAIN_OK worlds=2 radius=6 views={views} opaque_quads={} transparent_quads={} old_checks={} new_checks={}",
+            draws[0],draws[1],checks[0],checks[1]);
+        println!("DRAW_REAL_TERRAIN_CPU_NS samples={n} before_p50={} after_p50={} before_p95={} after_p95={}",
+            timings[0][n/2],timings[1][n/2],timings[0][n*95/100],timings[1][n*95/100]);
+    }
+
     #[test]
     fn draw_lists_agree_including_equal_distances_and_water() {
         let mut scenes: Vec<Vec<Input>> = vec![Vec::new(), Vec::new(), Vec::new()];
