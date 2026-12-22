@@ -4973,6 +4973,19 @@ impl App {
                 }
                 return;
             }
+            if crate::candle::qa_scope(&self.world)&&!sneaking&&hit.id==crate::block::CAKE
+                &&self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_CANDLE)
+            {
+                if initial_click&&crate::candle_cake::decorate(&mut self.world,hit.block){
+                    if self.survival.mode==GameMode::Survival{self.survival.inventory.consume_from(self.survival.inventory.selected,1);}
+                    self.queue_affected(hit.block);self.redstone.notify(hit.block);self.fluids.notify(hit.block);
+                }
+                return;
+            }
+            if crate::candle_cake::is_candle_cake(hit.id){
+                if initial_click{self.use_candle_cake_qa(hit,eye+dir*hit.distance,sneaking);}
+                return;
+            }
             if !sneaking && crate::block::cake_bites(hit.id).is_some() {
                 if initial_click && crate::cake::eat(&mut self.world, &mut self.survival, hit.block) {
                     self.queue_affected(hit.block);
@@ -8057,6 +8070,28 @@ impl App {
             }
             Dimension::Infernal => {}
         }
+    }
+
+    fn use_candle_cake_qa(&mut self,hit:crate::raycast::RayHit,point:Vec3,sneaking:bool)->bool{
+        use crate::candle_cake as cake;
+        if !crate::candle::qa_scope(&self.world)||self.world.get_block(hit.block)!=hit.id{return false;}
+        let held=self.held_stack().map(|s|s.item);
+        let p=hit.block;
+        let changed=if held==Some(ITEM_FLINT_AND_STEEL){
+            if !cake::set_lit(&mut self.world,p,true){return false;}
+            if self.survival.mode==GameMode::Survival{damage_held_tool(&mut self.survival,&self.items);}
+            true
+        }else if held.is_none()&&self.survival.offhand().is_none()
+            &&cake::lit(hit.id)==Some(true)&&point.y-p.y as f32>0.5{
+            cake::set_lit(&mut self.world,p,false)
+        }else if !sneaking&&held!=Some(crate::item::ITEM_CANDLE)
+            &&cake::eat(&mut self.world,&mut self.survival,p){
+            let stack=ItemStack::new(&self.items,crate::item::ITEM_CANDLE,1);
+            self.drops.push(DroppedItem::from_block(stack,p));self.audio.play(Sound::Eat,0.8);
+            true
+        }else{false};
+        if changed{self.queue_affected(p);self.redstone.notify(p);self.fluids.notify(p);}
+        changed
     }
 
     fn use_candle_qa(&mut self,hit:crate::raycast::RayHit,sneaking:bool)->bool{
@@ -19894,4 +19929,42 @@ fn candle_qa_app_places_lights_saves_extinguishes_and_support_drop(){
  assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_CANDLE).map(|d|u32::from(d.stack.count)).sum::<u32>(),4);
  std::fs::remove_dir_all(dir).unwrap();
  println!("CANDLE_APP_QA_OK placed=4 fifth_refused=1 lit=12 repeated=0 reopened=1 off=0 support_stays=1 float_light=1 manual_drops=4");
+}
+
+#[cfg(test)]
+#[test]
+fn candle_cake_qa_app_attaches_lights_reopens_and_eats_returns_candle(){
+ use crate::{block::{AIR,CAKE,cake_block},candle::{self,QA_SEED},candle_cake as cake,item::ITEM_CANDLE};
+ let mut app=App::build(AudioEngine::silent_for_test);app.base_seed=QA_SEED;app.world=World::new(QA_SEED);candle::mark_arena(&mut app.world);
+ app.survival.mode=GameMode::Survival;app.survival.hunger=14.;app.survival.saturation=2.;app.eco=None;app.screen=ShellScreen::Playing;app.grabbed=true;app.ui_open=false;
+ let below=IVec3::new(8,149,8);let at=below+IVec3::new(0,1,0);
+ for x in 6..=10{for z in 6..=13{for y in 149..=154{app.world.set_block_quiet(IVec3::new(x,y,z),if y==149{STONE}else{AIR});}}}
+ app.world.set_block_quiet(at,CAKE);app.player=Player::new(Vec3::new(8.5,150.,11.5));
+ let aim=|app:&mut App,p:Vec3|{let d=p-app.player.eye();app.player.yaw=(-d.x).atan2(-d.z);app.player.pitch=d.y.atan2(d.x.hypot(d.z));};
+ let base=Vec3::new(8.5,150.25,8.5);let tip=Vec3::new(8.5,150.75,8.5);
+ app.survival.inventory.selected=0;app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_CANDLE,2));
+ aim(&mut app,base);app.use_right(true);
+ assert_eq!(app.world.get_block(at),cake::id(false));assert_eq!(app.survival.inventory.held().unwrap().count,1);assert_eq!(app.survival.hunger,14.);
+ app.use_right(true);assert_eq!(app.survival.inventory.held().unwrap().count,1);assert_eq!(app.world.get_block(at),cake::id(false));
+ app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_FLINT_AND_STEEL,1));
+ aim(&mut app,tip);app.use_right(true);assert_eq!(app.world.get_block(at),cake::id(true));assert_eq!(app.world.get_light(at).1,3);
+ let dir=std::env::temp_dir().join(format!("tc-candle-cake-app-{}",std::process::id()));std::fs::create_dir_all(&dir).unwrap();let path=dir.join("mundo.dvxl");
+ app.current_world=Some(crate::shell::WorldEntry{name:"QA bolo com vela".into(),slug:"qa-bolo-vela".into(),dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None});
+ assert!(app.save_game());app.load_save_from(&path).unwrap();app.eco=None;app.screen=ShellScreen::Playing;app.grabbed=true;
+ assert!(candle::qa_scope(&app.world));assert_eq!(app.world.get_block(at),cake::id(true));
+ app.survival.inventory.selected=0;app.survival.inventory.slots[0]=None;
+ aim(&mut app,tip);app.use_right(true);assert_eq!(app.world.get_block(at),cake::id(false));assert_eq!(app.survival.hunger,14.);
+ app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_FLINT_AND_STEEL,1));app.use_right(true);
+ assert_eq!(app.world.get_block(at),cake::id(true));
+ app.survival.inventory.slots[0]=None;aim(&mut app,base);app.use_right(true);
+ assert_eq!(app.world.get_block(at),cake_block(1).unwrap());assert_eq!(app.survival.hunger,16.);assert_eq!(app.world.get_light(at).1,0);
+ let dropped=|a:&App|a.drops.iter().filter(|d|d.stack.item==ITEM_CANDLE).map(|d|u32::from(d.stack.count)).sum::<u32>();
+ assert_eq!(dropped(&app),1);assert!(!app.drops.iter().any(|d|d.stack.item==crate::item::ITEM_CAKE));
+ // A próxima fatia segue a rotina de bolo já aprovada.
+ app.use_right(true);assert_eq!(app.world.get_block(at),cake_block(2).unwrap());assert_eq!(dropped(&app),1);
+ app.world.set_block_quiet(at,CAKE);assert!(cake::decorate(&mut app.world,at));assert!(cake::set_lit(&mut app.world,at,true));
+ app.world.set_block(below,AIR);app.pop_unsupported(below);assert_eq!(app.world.get_block(at),AIR);assert_eq!(dropped(&app),2);
+ assert!(!app.drops.iter().any(|d|d.stack.item==crate::item::ITEM_CAKE));
+ std::fs::remove_dir_all(dir).unwrap();
+ println!("CANDLE_CAKE_APP_QA_OK attach=1 duplicate=0 reopened=1 extinguish=1 bite=1 remaining=1 candle_drop=1 no_duplicate=1 support_drop=1 cake_drop=0");
 }

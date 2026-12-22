@@ -38,7 +38,13 @@ fn raycast_blocks(world: &World, origin: Vec3, dir: Vec3, max_dist: f32, trapdoo
     let mut shape_normal = None;
     let mut hit = trace(world, origin, dir, max_dist, |cell, id, dir, entry, exit| {
         // As caixas de lajes e alçapões cabem na pilha.
-        let shape = if let Some(c)=crate::candle::State::from_id(id){
+        let shape = if crate::candle_cake::is_candle_cake(id){
+            let off=Vec3::new(cell.x as f32,cell.y as f32,cell.z as f32);
+            Some(crate::candle_cake::boxes().into_iter().filter_map(|(a,b)|{
+                let shape=crate::math::Aabb{min:off+Vec3::new(a[0],a[1],a[2]),max:off+Vec3::new(b[0],b[1],b[2])};
+                crate::endgame::ray_hit_aabb(shape,origin,dir,max_dist).filter(|d|*d>=entry-1e-5&&*d<=exit+1e-5).map(|d|(d,shape))
+            }).min_by(|a,b|a.0.total_cmp(&b.0)).map(|(_,s)|s)?)
+        }else if let Some(c)=crate::candle::State::from_id(id){
             let(a,b)=c.selection();let off=Vec3::new(cell.x as f32,cell.y as f32,cell.z as f32);Some(crate::math::Aabb{min:off+Vec3::new(a[0],a[1],a[2]),max:off+Vec3::new(b[0],b[1],b[2])})
         }else if let Some(sign)=crate::sign::SignPose::from_id(id){
             let (a,b)=sign.selection();let off=Vec3::new(cell.x as f32,cell.y as f32,cell.z as f32);

@@ -233,6 +233,7 @@ pub const SAVE_VERSION_BEE_AGES:u32=57;
 pub const SAVE_VERSION_SIGN_STYLE:u32=61;
 pub const SAVE_VERSION_BARREL:u32=77;
 pub const SAVE_VERSION_CANDLE:u32=87;
+pub const SAVE_VERSION_CANDLE_CAKE:u32=90;
 const GENERAL_ITEM_FRAME_FOOTER:&[u8;4]=b"IFM2";
 pub const SAVE_VERSION_SQUID:u32=53;
 const SQUID_FOOTER:&[u8;4]=b"SQI1";
@@ -252,7 +253,7 @@ const ENDER_STORAGE_FOOTER: &[u8; 4] = b"END1";
 fn supported_save_version(version: u32) -> bool {
     (1..=SAVE_VERSION_DISCOVERY).contains(&version)
         || matches!(version, SAVE_VERSION_ENDER_STORAGE | SAVE_VERSION_DRAGON_TROPHY | SAVE_VERSION_CHORUS_FLOWER | SAVE_VERSION_ELYTRA_REPAIR | SAVE_VERSION_PHANTOM_REST)
-        || matches!(version, SAVE_VERSION_AQUIFER_PERIMETER | SAVE_VERSION_FOOD_EXHAUSTION | SAVE_VERSION_ABSORPTION | SAVE_VERSION_GENERAL_ITEM_FRAME | SAVE_VERSION_EFFECT_PHASE | SAVE_VERSION_SQUID | SAVE_VERSION_GLOW_FRAME | SAVE_VERSION_SIGNS | SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SIGN_STYLE|SAVE_VERSION_BARREL|SAVE_VERSION_CANDLE)
+        || matches!(version, SAVE_VERSION_AQUIFER_PERIMETER | SAVE_VERSION_FOOD_EXHAUSTION | SAVE_VERSION_ABSORPTION | SAVE_VERSION_GENERAL_ITEM_FRAME | SAVE_VERSION_EFFECT_PHASE | SAVE_VERSION_SQUID | SAVE_VERSION_GLOW_FRAME | SAVE_VERSION_SIGNS | SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SIGN_STYLE|SAVE_VERSION_BARREL|SAVE_VERSION_CANDLE|SAVE_VERSION_CANDLE_CAKE)
 }
 const DISCOVERY_FOOTER: &[u8;4] = b"RCP1";
 use crate::vanilla_data::recipe_discovery::DiscoverySave;
@@ -739,6 +740,11 @@ fn saved_item_matches(slot: Option<ItemStack>, item: ItemId) -> bool {
     slot.is_some_and(|stack| stack.item == item && stack.count > 0)
 }
 
+fn world_references_candle_cake(w:&World)->bool{
+    w.chunks().any(|c|c.section_summaries().iter().enumerate().filter(|(_,s)|s.any_id(crate::candle_cake::is_candle_cake)).any(|(n,_)|
+        c.blocks()[n*crate::chunk::SECTION_VOLUME..(n+1)*crate::chunk::SECTION_VOLUME].iter().any(|&id|crate::candle_cake::is_candle_cake(id))))
+}
+
 fn world_references_candle(w:&World)->bool{
     w.chunks().any(|c|c.section_summaries().iter().enumerate().filter(|(_,s)|s.any_id(crate::candle::is_candle)).any(|(n,_)|
         c.blocks()[n*crate::chunk::SECTION_VOLUME..(n+1)*crate::chunk::SECTION_VOLUME].iter().any(|&id|crate::candle::is_candle(id))))
@@ -1166,6 +1172,10 @@ fn game_to_bytes_body(
     if candle_refs{
         let inner:[u8;4]=out[4..8].try_into().unwrap();out.extend_from_slice(&inner);out.extend_from_slice(b"CND1");
         out[4..8].copy_from_slice(&SAVE_VERSION_CANDLE.to_le_bytes());
+    }
+    if std::iter::once(world).chain(others.iter().map(|(w,_)|*w)).any(world_references_candle_cake){
+        let inner:[u8;4]=out[4..8].try_into().unwrap();out.extend_from_slice(&inner);out.extend_from_slice(b"CNC1");
+        out[4..8].copy_from_slice(&SAVE_VERSION_CANDLE_CAKE.to_le_bytes());
     }
     let crc = crc32(&out);
     out.extend_from_slice(&crc.to_le_bytes());
@@ -2587,20 +2597,28 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
     if !supported_save_version(actual_version) {
         return Err(SaveError::UnsupportedVersion(actual_version));
     }
-    let candle_version=actual_version==SAVE_VERSION_CANDLE;
+    let cake_version=actual_version==SAVE_VERSION_CANDLE_CAKE;
+    let (body,version_before_cake)=if cake_version{
+        let f=body.len().checked_sub(8).filter(|&i|i>=8).ok_or(SaveError::Truncated)?;
+        if &body[f+4..]!=b"CNC1"{return Err(SaveError::CorruptChunk);}
+        let inner=u32::from_le_bytes(body[f..f+4].try_into().unwrap());
+        if inner==SAVE_VERSION_CANDLE_CAKE||!supported_save_version(inner){return Err(SaveError::CorruptChunk);}
+        (&body[..f],inner)
+    }else{(body,actual_version)};
+    let candle_version=version_before_cake==SAVE_VERSION_CANDLE;
     let (body,version_before_candle)=if candle_version{
         let f=body.len().checked_sub(8).filter(|&i|i>=8).ok_or(SaveError::Truncated)?;
         if &body[f+4..]!=b"CND1"{return Err(SaveError::CorruptChunk);}
         let inner=u32::from_le_bytes(body[f..f+4].try_into().unwrap());
-        if inner==SAVE_VERSION_CANDLE||!supported_save_version(inner){return Err(SaveError::CorruptChunk);}
+        if matches!(inner,SAVE_VERSION_CANDLE|SAVE_VERSION_CANDLE_CAKE)||!supported_save_version(inner){return Err(SaveError::CorruptChunk);}
         (&body[..f],inner)
-    }else{(body,actual_version)};
+    }else{(body,version_before_cake)};
     let barrel_version=version_before_candle==SAVE_VERSION_BARREL;
     let (body,version_before_barrel)=if barrel_version{
         let f=body.len().checked_sub(8).filter(|&i|i>=8).ok_or(SaveError::Truncated)?;
         if &body[f+4..]!=b"BAR1"{return Err(SaveError::CorruptChunk);}
         let inner=u32::from_le_bytes(body[f..f+4].try_into().unwrap());
-        if matches!(inner,SAVE_VERSION_BARREL|SAVE_VERSION_CANDLE)||!supported_save_version(inner){return Err(SaveError::CorruptChunk);}
+        if matches!(inner,SAVE_VERSION_BARREL|SAVE_VERSION_CANDLE|SAVE_VERSION_CANDLE_CAKE)||!supported_save_version(inner){return Err(SaveError::CorruptChunk);}
         (&body[..f],inner)
     }else{(body,version_before_candle)};
     let (body,version_before_style,style_payload)=if version_before_barrel==SAVE_VERSION_SIGN_STYLE{
@@ -2608,7 +2626,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         if &body[f+8..]!=b"SGS2"{return Err(SaveError::CorruptChunk);}
         let len=u32::from_le_bytes(body[f..f+4].try_into().unwrap())as usize;
         let inner=u32::from_le_bytes(body[f+4..f+8].try_into().unwrap());
-        if !supported_save_version(inner)||matches!(inner,SAVE_VERSION_SIGN_STYLE|SAVE_VERSION_BARREL|SAVE_VERSION_CANDLE){return Err(SaveError::CorruptChunk);}
+        if !supported_save_version(inner)||matches!(inner,SAVE_VERSION_SIGN_STYLE|SAVE_VERSION_BARREL|SAVE_VERSION_CANDLE|SAVE_VERSION_CANDLE_CAKE){return Err(SaveError::CorruptChunk);}
         if len<26||len>6+3*crate::sign::MAX_SIGNS*20{return Err(SaveError::CorruptChunk);}
         let start=f.checked_sub(len).filter(|&i|i>=8).ok_or(SaveError::CorruptChunk)?;
         (&body[..start],inner,Some(&body[start..f]))
@@ -2629,7 +2647,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         if &body[footer+8..]!=b"BEE2"{return Err(SaveError::CorruptChunk);}
         let len=u32::from_le_bytes(body[footer..footer+4].try_into().unwrap()) as usize;
         let inner=u32::from_le_bytes(body[footer+4..footer+8].try_into().unwrap());
-        if matches!(inner,SAVE_VERSION_BEES|SAVE_VERSION_BEE_AGES | SAVE_VERSION_SIGN_STYLE|SAVE_VERSION_BARREL|SAVE_VERSION_CANDLE)||!supported_save_version(inner){return Err(SaveError::CorruptChunk);}
+        if matches!(inner,SAVE_VERSION_BEES|SAVE_VERSION_BEE_AGES | SAVE_VERSION_SIGN_STYLE|SAVE_VERSION_BARREL|SAVE_VERSION_CANDLE|SAVE_VERSION_CANDLE_CAKE)||!supported_save_version(inner){return Err(SaveError::CorruptChunk);}
         let start=footer.checked_sub(len).filter(|&i|i>=8).ok_or(SaveError::CorruptChunk)?;
         (&body[..start],inner,Some(&body[start..footer]))
     }else{(body,outer_bee_version,None)};
@@ -2641,7 +2659,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
             return Err(SaveError::CorruptChunk);
         }
         let inner=u32::from_le_bytes(body[footer+4..footer+8].try_into().unwrap());
-        if inner<SAVE_VERSION||matches!(inner,SAVE_VERSION_SIGNS|SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SIGN_STYLE|SAVE_VERSION_BARREL|SAVE_VERSION_CANDLE)||!supported_save_version(inner){return Err(SaveError::CorruptChunk);}
+        if inner<SAVE_VERSION||matches!(inner,SAVE_VERSION_SIGNS|SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SIGN_STYLE|SAVE_VERSION_BARREL|SAVE_VERSION_CANDLE|SAVE_VERSION_CANDLE_CAKE)||!supported_save_version(inner){return Err(SaveError::CorruptChunk);}
         let start=footer.checked_sub(size).filter(|&i|i>=8).ok_or(SaveError::Truncated)?;
         (&body[..start],inner,Some(&body[start..footer]))
     }else{(body,sign_version,None)};
@@ -2651,7 +2669,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         let size=u32::from_le_bytes(body[footer..footer+4].try_into().unwrap())as usize;
         if size<6||size>6+14*crate::item_frame::MAX_FRAMES*3{return Err(SaveError::CorruptChunk);}
         let inner=u32::from_le_bytes(body[footer+4..footer+8].try_into().unwrap());
-        if inner<SAVE_VERSION||matches!(inner,SAVE_VERSION_GLOW_FRAME|SAVE_VERSION_SIGNS | SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SIGN_STYLE|SAVE_VERSION_BARREL|SAVE_VERSION_CANDLE)||!supported_save_version(inner){return Err(SaveError::CorruptChunk);}
+        if inner<SAVE_VERSION||matches!(inner,SAVE_VERSION_GLOW_FRAME|SAVE_VERSION_SIGNS | SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SIGN_STYLE|SAVE_VERSION_BARREL|SAVE_VERSION_CANDLE|SAVE_VERSION_CANDLE_CAKE)||!supported_save_version(inner){return Err(SaveError::CorruptChunk);}
         let start=footer.checked_sub(size).filter(|&i|i>=8).ok_or(SaveError::Truncated)?;
         (&body[..start],inner,Some(&body[start..footer]))
     }else{(body,glow_version,None)};
@@ -2660,7 +2678,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         if &body[footer+8..]!=SQUID_FOOTER{return Err(SaveError::CorruptChunk);}
         let size=u32::from_le_bytes(body[footer..footer+4].try_into().unwrap())as usize;
         let inner=u32::from_le_bytes(body[footer+4..footer+8].try_into().unwrap());
-        if inner<SAVE_VERSION||matches!(inner,SAVE_VERSION_SQUID|SAVE_VERSION_GLOW_FRAME|SAVE_VERSION_SIGNS | SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SIGN_STYLE|SAVE_VERSION_BARREL|SAVE_VERSION_CANDLE)||!supported_save_version(inner){return Err(SaveError::CorruptChunk);}
+        if inner<SAVE_VERSION||matches!(inner,SAVE_VERSION_SQUID|SAVE_VERSION_GLOW_FRAME|SAVE_VERSION_SIGNS | SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SIGN_STYLE|SAVE_VERSION_BARREL|SAVE_VERSION_CANDLE|SAVE_VERSION_CANDLE_CAKE)||!supported_save_version(inner){return Err(SaveError::CorruptChunk);}
         let start=footer.checked_sub(size).filter(|&i|i>=8).ok_or(SaveError::Truncated)?;
         (&body[..start],inner,Some(&body[start..footer]))
     }else{(body,squid_version,None)};
@@ -2669,7 +2687,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         if &body[footer+8..] != EFFECT_PHASE_FOOTER {return Err(SaveError::CorruptChunk);}
         let mask = u32::from_le_bytes(body[footer..footer+4].try_into().unwrap());
         let inner = u32::from_le_bytes(body[footer+4..footer+8].try_into().unwrap());
-        if inner < SAVE_VERSION || matches!(inner,SAVE_VERSION_EFFECT_PHASE | SAVE_VERSION_SQUID | SAVE_VERSION_GLOW_FRAME | SAVE_VERSION_SIGNS | SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SIGN_STYLE|SAVE_VERSION_BARREL|SAVE_VERSION_CANDLE) || !supported_save_version(inner) {
+        if inner < SAVE_VERSION || matches!(inner,SAVE_VERSION_EFFECT_PHASE | SAVE_VERSION_SQUID | SAVE_VERSION_GLOW_FRAME | SAVE_VERSION_SIGNS | SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SIGN_STYLE|SAVE_VERSION_BARREL|SAVE_VERSION_CANDLE|SAVE_VERSION_CANDLE_CAKE) || !supported_save_version(inner) {
             return Err(SaveError::CorruptChunk);
         }
         (&body[..footer],inner,Some(mask))
@@ -2679,7 +2697,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         let footer=body.len().checked_sub(8).filter(|&i|i>=8).ok_or(SaveError::Truncated)?;
         if &body[footer+4..]!=GENERAL_ITEM_FRAME_FOOTER{return Err(SaveError::CorruptChunk);}
         let inner=u32::from_le_bytes(body[footer..footer+4].try_into().unwrap());
-        if inner<SAVE_VERSION || matches!(inner,SAVE_VERSION_GENERAL_ITEM_FRAME|SAVE_VERSION_EFFECT_PHASE|SAVE_VERSION_SQUID | SAVE_VERSION_GLOW_FRAME | SAVE_VERSION_SIGNS | SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SIGN_STYLE|SAVE_VERSION_BARREL|SAVE_VERSION_CANDLE) || !supported_save_version(inner){return Err(SaveError::CorruptChunk);}
+        if inner<SAVE_VERSION || matches!(inner,SAVE_VERSION_GENERAL_ITEM_FRAME|SAVE_VERSION_EFFECT_PHASE|SAVE_VERSION_SQUID | SAVE_VERSION_GLOW_FRAME | SAVE_VERSION_SIGNS | SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SIGN_STYLE|SAVE_VERSION_BARREL|SAVE_VERSION_CANDLE|SAVE_VERSION_CANDLE_CAKE) || !supported_save_version(inner){return Err(SaveError::CorruptChunk);}
         (&body[..footer],inner)
     }else{(body,frame_outer_version)};
     let (body, food_version, absorption) = if absorption_version == SAVE_VERSION_ABSORPTION {
@@ -2688,7 +2706,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         let amount = f32::from_le_bytes(body[footer..footer+4].try_into().unwrap());
         let inner = u32::from_le_bytes(body[footer+4..footer+8].try_into().unwrap());
         if !(0.0..=1024.0).contains(&amount) || inner < SAVE_VERSION
-            || matches!(inner,SAVE_VERSION_ABSORPTION | SAVE_VERSION_GENERAL_ITEM_FRAME | SAVE_VERSION_EFFECT_PHASE | SAVE_VERSION_SQUID | SAVE_VERSION_GLOW_FRAME | SAVE_VERSION_SIGNS | SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SIGN_STYLE|SAVE_VERSION_BARREL|SAVE_VERSION_CANDLE) || !supported_save_version(inner) { return Err(SaveError::CorruptChunk); }
+            || matches!(inner,SAVE_VERSION_ABSORPTION | SAVE_VERSION_GENERAL_ITEM_FRAME | SAVE_VERSION_EFFECT_PHASE | SAVE_VERSION_SQUID | SAVE_VERSION_GLOW_FRAME | SAVE_VERSION_SIGNS | SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SIGN_STYLE|SAVE_VERSION_BARREL|SAVE_VERSION_CANDLE|SAVE_VERSION_CANDLE_CAKE) || !supported_save_version(inner) { return Err(SaveError::CorruptChunk); }
         (&body[..footer], inner, Some(amount))
     } else { (body, absorption_version, None) };
     let (body, aquifer_version, food_exhaustion) = if food_version == SAVE_VERSION_FOOD_EXHAUSTION {
@@ -2697,7 +2715,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         let value = f32::from_le_bytes(body[footer..footer+4].try_into().unwrap());
         let inner = u32::from_le_bytes(body[footer+4..footer+8].try_into().unwrap());
         if !(0.0..4.0).contains(&value) || inner < SAVE_VERSION
-            || matches!(inner, SAVE_VERSION_FOOD_EXHAUSTION | SAVE_VERSION_ABSORPTION | SAVE_VERSION_GENERAL_ITEM_FRAME | SAVE_VERSION_EFFECT_PHASE | SAVE_VERSION_SQUID | SAVE_VERSION_GLOW_FRAME | SAVE_VERSION_SIGNS | SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SIGN_STYLE|SAVE_VERSION_BARREL|SAVE_VERSION_CANDLE) || !supported_save_version(inner) {
+            || matches!(inner, SAVE_VERSION_FOOD_EXHAUSTION | SAVE_VERSION_ABSORPTION | SAVE_VERSION_GENERAL_ITEM_FRAME | SAVE_VERSION_EFFECT_PHASE | SAVE_VERSION_SQUID | SAVE_VERSION_GLOW_FRAME | SAVE_VERSION_SIGNS | SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SIGN_STYLE|SAVE_VERSION_BARREL|SAVE_VERSION_CANDLE|SAVE_VERSION_CANDLE_CAKE) || !supported_save_version(inner) {
             return Err(SaveError::CorruptChunk);
         }
         (&body[..footer], inner, Some(value))
@@ -2707,7 +2725,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         if &body[footer+8..] != AQUIFER_FOOTER {return Err(SaveError::CorruptChunk);}
         let len=u32::from_le_bytes(body[footer..footer+4].try_into().unwrap()) as usize;
         let inner=u32::from_le_bytes(body[footer+4..footer+8].try_into().unwrap());
-        if len<30 || inner<SAVE_VERSION || matches!(inner, SAVE_VERSION_AQUIFER_PERIMETER | SAVE_VERSION_FOOD_EXHAUSTION | SAVE_VERSION_ABSORPTION | SAVE_VERSION_GENERAL_ITEM_FRAME | SAVE_VERSION_EFFECT_PHASE | SAVE_VERSION_SQUID | SAVE_VERSION_GLOW_FRAME | SAVE_VERSION_SIGNS | SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SIGN_STYLE|SAVE_VERSION_BARREL|SAVE_VERSION_CANDLE) || !supported_save_version(inner) {
+        if len<30 || inner<SAVE_VERSION || matches!(inner, SAVE_VERSION_AQUIFER_PERIMETER | SAVE_VERSION_FOOD_EXHAUSTION | SAVE_VERSION_ABSORPTION | SAVE_VERSION_GENERAL_ITEM_FRAME | SAVE_VERSION_EFFECT_PHASE | SAVE_VERSION_SQUID | SAVE_VERSION_GLOW_FRAME | SAVE_VERSION_SIGNS | SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SIGN_STYLE|SAVE_VERSION_BARREL|SAVE_VERSION_CANDLE|SAVE_VERSION_CANDLE_CAKE) || !supported_save_version(inner) {
             return Err(SaveError::CorruptChunk);
         }
         let start=footer.checked_sub(len).filter(|&at|at>=8).ok_or(SaveError::Truncated)?;
@@ -2718,7 +2736,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         if &body[footer+12..] != PHANTOM_REST_FOOTER { return Err(SaveError::CorruptChunk); }
         let ns=u64::from_le_bytes(body[footer..footer+8].try_into().unwrap());
         let inner=u32::from_le_bytes(body[footer+8..footer+12].try_into().unwrap());
-        if ns==0 || inner<SAVE_VERSION || matches!(inner, SAVE_VERSION_PHANTOM_REST | SAVE_VERSION_AQUIFER_PERIMETER | SAVE_VERSION_FOOD_EXHAUSTION | SAVE_VERSION_ABSORPTION | SAVE_VERSION_GENERAL_ITEM_FRAME | SAVE_VERSION_EFFECT_PHASE | SAVE_VERSION_SQUID | SAVE_VERSION_GLOW_FRAME | SAVE_VERSION_SIGNS | SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SIGN_STYLE|SAVE_VERSION_BARREL|SAVE_VERSION_CANDLE) || !supported_save_version(inner) {
+        if ns==0 || inner<SAVE_VERSION || matches!(inner, SAVE_VERSION_PHANTOM_REST | SAVE_VERSION_AQUIFER_PERIMETER | SAVE_VERSION_FOOD_EXHAUSTION | SAVE_VERSION_ABSORPTION | SAVE_VERSION_GENERAL_ITEM_FRAME | SAVE_VERSION_EFFECT_PHASE | SAVE_VERSION_SQUID | SAVE_VERSION_GLOW_FRAME | SAVE_VERSION_SIGNS | SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SIGN_STYLE|SAVE_VERSION_BARREL|SAVE_VERSION_CANDLE|SAVE_VERSION_CANDLE_CAKE) || !supported_save_version(inner) {
             return Err(SaveError::CorruptChunk);
         }
         let rest=crate::phantom_rest::RestClock::from_persisted(ns).ok_or(SaveError::CorruptChunk)?;
@@ -3320,6 +3338,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         ||others.iter().any(|d|VanillaSavedSlots{furnaces:&d.furnaces,chests:&d.chests,enchanting:&d.enchanting,anvils:&d.anvils,brewing:Some(&d.brewing)}.has_item(&d.world,candle)
             ||candle_world(&d.world)||tech_references_item(&d.tech,candle));
     if candle_version!=candle_refs{return Err(SaveError::CorruptChunk);}
+    if cake_version!=std::iter::once(&world).chain(others.iter().map(|d|&d.world)).any(world_references_candle_cake){return Err(SaveError::CorruptChunk);}
     Ok(SaveGame {
         base_seed,
         dimension,
@@ -3943,7 +3962,7 @@ pub fn version_backup_path(path: &Path, version: u32) -> std::path::PathBuf {
 
 fn checked_save_write(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
     // Valida o novo envelope antes de renomear; formato de mundo comum intacto.
-    if matches!(save_version_of(bytes),Some(SAVE_VERSION_BEES|SAVE_VERSION_BEE_AGES | SAVE_VERSION_SIGN_STYLE|SAVE_VERSION_BARREL|SAVE_VERSION_CANDLE)){game_from_bytes(bytes)?;}
+    if matches!(save_version_of(bytes),Some(SAVE_VERSION_BEES|SAVE_VERSION_BEE_AGES | SAVE_VERSION_SIGN_STYLE|SAVE_VERSION_BARREL|SAVE_VERSION_CANDLE|SAVE_VERSION_CANDLE_CAKE)){game_from_bytes(bytes)?;}
     checked_save_write_in_scope(path, bytes, &[])
 }
 
@@ -4872,4 +4891,20 @@ fn candle_item_only_v87_player_container_ground_and_tech(){
     let empty_chests=HashMap::new();let extra=SaveExtras{chests:&empty_chests,tech:Some(&tech),..extra};
     let bytes=game_to_bytes_extras(&w,None,&extra);assert_eq!(save_version_of(&bytes),Some(87));assert_eq!(game_from_bytes(&bytes).unwrap().tech.kinetic.nodes[&hopper].hopper_buffer,Some(stack));
     println!("CANDLE_ITEM_SAVE_OK player=1 chest=1 ground=1 hopper=1");
+}
+
+#[cfg(test)]
+#[test]
+fn candle_cake_save_v90_over_v87_exact_and_old_refusal(){
+ let mut w=World::new(90);let at=IVec3::new(8,160,8);let dry=IVec3::new(9,160,8);
+ w.set_block_quiet(dry,crate::candle::State{count:3,lit:true}.id());w.set_block_quiet(at,crate::block::CAKE);
+ let old=world_to_bytes(&w);assert_eq!(save_version_of(&old),Some(87));
+ for lit in [false,true]{
+   w.set_block_quiet(at,crate::candle_cake::id(lit));let bytes=world_to_bytes(&w);assert_eq!(save_version_of(&bytes),Some(90));
+   let f=bytes.len()-12;assert_eq!(&bytes[f+4..f+8],b"CNC1");assert_eq!(u32::from_le_bytes(bytes[f..f+4].try_into().unwrap()),87);
+   let back=game_from_bytes(&bytes).unwrap();assert_eq!(world_to_bytes(&back.world),bytes);assert_eq!(back.world.get_block(at),crate::candle_cake::id(lit));
+   let mut forged=bytes[..f].to_vec();forged[4..8].copy_from_slice(&87u32.to_le_bytes());forged.extend_from_slice(&crc32(&forged).to_le_bytes());assert!(game_from_bytes(&forged).is_err());
+ }
+ w.set_block_quiet(at,crate::block::CAKE);assert_eq!(world_to_bytes(&w),old);
+ println!("CANDLE_CAKE_SAVE_OK version=90 inner=87 exact=2 downgrade_refused=2 old_restored=1");
 }

@@ -24,6 +24,13 @@ pub fn place(world: &mut World, pos: IVec3) -> bool {
 /// One accepted interaction creates one bite. The world itself is authoritative;
 /// a stale targeting result cannot supply old cake state or overwrite a block.
 pub fn eat(world: &mut World, player: &mut SurvivalState, pos: IVec3) -> bool {
+    let current=world.get_block(pos);
+    let Some(bites)=cake_bites(current) else{return false;};
+    consume_slice(world,player,pos,current,bites)
+}
+
+pub(crate) fn consume_slice(world:&mut World,player:&mut SurvivalState,pos:IVec3,current:crate::block::BlockId,bites:u8)->bool{
+    if world.get_block(pos)!=current||bites>=SLICES{return false;}
     if player.mode.is_creative()
         || !player.health.is_finite()
         || player.health <= 0.0
@@ -33,10 +40,6 @@ pub fn eat(world: &mut World, player: &mut SurvivalState, pos: IVec3) -> bool {
     {
         return false;
     }
-    let current = world.get_block(pos);
-    let Some(bites) = cake_bites(current) else {
-        return false;
-    };
     let next = cake_block(bites + 1).unwrap_or(AIR);
     let src = world.registry.get(current);
     let dst = world.registry.get(next);

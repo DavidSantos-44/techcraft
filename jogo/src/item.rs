@@ -1394,7 +1394,7 @@ impl ItemRegistry {
     /// em si). Vários itens podem colocar o mesmo bloco (variantes de
     /// voltagem); o canônico é o de menor ID, que é o comum.
     pub fn item_for_block(&self, block: BlockId) -> Option<ItemId> {
-        if crate::candle::is_candle(block){return Some(ITEM_CANDLE);}
+        if crate::candle_cake::is_candle_cake(block)||crate::candle::is_candle(block){return Some(ITEM_CANDLE);}
         if crate::barrel::is_barrel(block){return Some(ITEM_BARREL);}
         if let Some(pose)=crate::bee::HivePose::from_id(block){return Some(if pose.nest{ITEM_BEE_NEST}else{ITEM_BEEHIVE});}
         if crate::block::is_ender_chest(block) { return Some(ITEM_ENDER_CHEST); }
@@ -1414,6 +1414,7 @@ impl ItemRegistry {
         if block.is_air() || b::fluid_info(block).is_some() { return None; }
         if let Some(id)=self.item_for_block(block) { return Some(id); }
         if b::is_chest(block) { return Some(ITEM_CHEST); }
+        if crate::candle_cake::is_candle_cake(block){return Some(ITEM_CAKE);}
         if crate::candle::is_candle(block){return Some(ITEM_CANDLE);}
         if crate::barrel::is_barrel(block){return Some(ITEM_BARREL);}
         if b::is_bed(block) { return Some(ITEM_BED); }

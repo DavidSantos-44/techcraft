@@ -1233,6 +1233,7 @@ pub fn piston_block(state: u8, facing: u8) -> BlockId {
 /// a caixa unitária. É aqui que porta fina, laje, escada, cama e fio
 /// de redstone ganham corpo sem complicar o chunk (só o ID muda).
 pub fn shape_boxes(id: BlockId) -> Vec<([f32; 3], [f32; 3])> {
+    if crate::candle_cake::is_candle_cake(id){return crate::candle_cake::boxes();}
     if let Some(c)=crate::candle::State::from_id(id){return vec![c.selection()];}
     // A placa usa a mesma caixa fina da seleção. Sua definição não
     // é sólida, então collision_shape_boxes continua sem colisão.
@@ -1702,7 +1703,7 @@ const fn is_full_cube_reference(id: BlockId) -> bool {
         | 518..=563 // escadas purpur e varas do End
         | 566..=569 // orientações do baú do Ender
         | 570..=577 // cabeça no piso ou na parede
-        | 803..=810 // velas secas QA
+        | 803..=812 // velas secas e bolo com vela QA
         | 578..=597 // placas finas não colidíveis
         | 613       // dente-de-leão, planta cruzada
         | 330..=361 // repetidor
@@ -3014,6 +3015,12 @@ impl BlockRegistry {
                 .hardness(0.1).drop(it::ITEM_CANDLE,c.count,c.count)}));
         }
         debug_assert_eq!(r.defs.len(),crate::candle::LAST as usize+1);
+        let cake=r.defs[CAKE.0 as usize];
+        for lit in [false,true]{
+            r.defs.push(BlockDef{name:"bolo com vela",emission:if lit{3}else{0},
+                 drop:Some((it::ITEM_CANDLE,1,1)),..cake});
+        }
+        debug_assert_eq!(r.defs.len(),crate::candle_cake::LAST as usize+1);
         r
     }
 

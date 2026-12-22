@@ -227,6 +227,7 @@ pub fn block_mappings() -> Vec<BlockMapping> {
     push(SAPLING, "oak_sapling", vec![]);
     push(TALL_GRASS, "short_grass", vec![]);
     push(FLOWER, "poppy", vec![]);
+    for lit in [false,true]{push(crate::candle_cake::id(lit),"candle_cake",vec![("lit",if lit{"true"}else{"false"})]);}
     for id in crate::candle::FIRST..=crate::candle::LAST{let c=crate::candle::State::from_id(BlockId(id)).unwrap();push(c.id(),"candle",c.props());}
     for i in 0..6 {let f=crate::barrel::Facing(i);push(f.id(),"barrel",vec![("facing",f.name()),("open","false")]);}
     push(crate::block::DANDELION,"dandelion",vec![]);

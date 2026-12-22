@@ -1,0 +1,52 @@
+name: "TechCraft: bolo com vela local QA"
+on:
+  push:
+    branches: ['dot/bolo-vela-local-qa']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  candle:
+    runs-on: windows-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Provar receita, luz, apoio, UI, registro e regressões
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --lib --test final --test survival --test pacote_texturas --test modelos_bloco --test arvores_vanilla --test dot_pistao_cadeia --test dot_redstone_solidos --test digital --test dot_caixa_shulker --test dot_shulker_perfil -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          foreach($marker in @('CANDLE_CAKE_CORE_OK attach=1 duplicate=0 light=3 full_hunger_refusal=1 bite=1 hunger=2 saturation=0.4 comparator=14_to_12 remnant=1 normal_refused=1','CANDLE_CAKE_SAVE_OK version=90 inner=87 exact=2 downgrade_refused=2 old_restored=1','CANDLE_CAKE_APP_QA_OK attach=1 duplicate=0 reopened=1 extinguish=1 bite=1 remaining=1 candle_drop=1 no_duplicate=1 support_drop=1 cake_drop=0','CANDLE_CAKE_LOCAL_MODELS_OK lit_states=2 existing_layers=1 new_layers=0','CANDLE_ITEM_SAVE_OK player=1 chest=1 ground=1 hopper=1','CANDLE_CORE_QA_OK recipe=1 count=4 light=3,6,9,12 ray_neighbor=2,5,8,11 off=0 glow=15 support=3 ordinary_refused=1','CANDLE_SAVE_OK version=87 nested_barrel=77 exact_reencode=4 downgrade_refused=4 original_restored=1','CANDLE_APP_QA_OK placed=4 fifth_refused=1 lit=12 repeated=0 reopened=1 off=0 support_stays=1 float_light=1 manual_drops=4','CANDLE_LOCAL_MODELS_OK dry_states=8 counts=4 lit_texture=1 item_texture=1','BARREL_CORE_QA_OK recipe=1 faces=6 fuel=15 covered=1 adjacent_single=1 hopper_in=1 hopper_out=1 comparator=1_to_0 version=77 reopened=1','BARREL_SAVE_OK version=77 exact_reencode=1 downgrade_refused=1','BARREL_APP_QA_OK placed=1 covered=1 slots=27 inserted=3 reopened=1 barrel_drop=1 content_drop=3','BARREL_LOCAL_MODEL_OK states=6 quads_each=6 tiles=3 atlas_append=1' )){
+            if ($status -ne 0 -or -not ($out | Where-Object { $_.Contains($marker) })){throw "Faltou $marker"}
+          }
+      - name: Preparador sem sobrescrita
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $qa = Join-Path $env:RUNNER_TEMP "tc-candle-cake-$env:GITHUB_RUN_ID"
+          $out = @(cargo +stable run --locked --example dot_qa_bolo_vela -- $qa)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'CANDLE_CAKE_PREPARE_OK variants=4 inventory=3 version=90 reopened=1'){throw 'Falha ao criar arena'}
+          $save = @(Get-ChildItem $qa -File -Recurse | Where-Object {$_.Extension -eq '.dvxl'})
+          if($save.Count -ne 1){throw 'Save não identificado'}
+          $hash = (Get-FileHash $save[0].FullName -Algorithm SHA256).Hash
+          $refusal = Start-Process -FilePath (Resolve-Path target/debug/examples/dot_qa_bolo_vela.exe) -ArgumentList @('"' + $qa + '"') -Wait -PassThru -NoNewWindow
+          if($refusal.ExitCode -eq 0 -or (Get-FileHash $save[0].FullName -Algorithm SHA256).Hash -cne $hash){throw 'Sobrescrita indevida'}
+          Write-Output 'CANDLE_CAKE_PREPARE_REFUSAL_OK unchanged=1'
+      - name: Compilar jogo e preparadores
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --all-targets

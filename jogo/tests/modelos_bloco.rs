@@ -395,7 +395,7 @@ fn fallback_inteiro_sem_equivalente() {
     // Baú/cama estão no fallback conhecido (entidade no vanilla).
     assert!(known_fallbacks().iter().any(|(id, _)| *id == CHEST));
     // Mapa tem cobertura ampla e determinística.
-    assert_eq!(block_mappings().len(), 161+16+1+6+8); // Acrescenta oito estados secos da vela.
+    assert_eq!(block_mappings().len(), 161+16+1+6+8+2); // Acrescenta oito estados secos da vela.
     for color in jogo_voxel::dye_palette::DyeColor::ALL {
         assert!(block_mappings().iter().any(|m|m.block==color.block()&&m.blockstate==color.art().block_id));
     }
@@ -647,4 +647,23 @@ fn candle_local_models_all_eight_dry_states(){
  for (name,tile) in [("block/candle",t::TILE_CANDLE),("block/candle_lit",t::TILE_CANDLE_LIT),("item/candle",t::TILE_CANDLE_ITEM)]{assert_eq!(tile_for_texture_path(name),Some(tile));}
  assert_eq!(t::generate_atlas().len(),(t::ATLAS_LAYERS*t::TILE_SIZE*t::TILE_SIZE*4)as usize);
  println!("CANDLE_LOCAL_MODELS_OK dry_states=8 counts=4 lit_texture=1 item_texture=1");
+}
+
+#[test]
+fn candle_cake_local_lit_and_unlit_models_use_existing_layers(){
+ use jogo_voxel::{candle_cake as c,texture as t};
+ let mut models=fixture_models();let mut variants=Vec::new();
+ for lit in [false,true]{
+   let name=format!("block/test_candle_cake_{lit}");let tex=if lit{"candle_lit"}else{"candle"};
+   models.insert(name.clone(),json(&format!(r#"{{"elements":[{{"from":[1,0,1],"to":[15,8,15],"faces":{{"up":{{"texture":"block/cake_top"}}}}}},{{"from":[7,8,7],"to":[9,15,9],"faces":{{"up":{{"texture":"block/{tex}"}}}}}}]}}"#)));
+   variants.push(format!(r#""lit={lit}":{{"model":"{name}"}}"#));
+ }
+ let blockstates=HashMap::from([("candle_cake".into(),json(&format!(r#"{{"variants":{{{}}}}}"#,variants.join(","))))]);
+ let registry=BlockRegistry::new();let bake=bake_models(&blockstates,&models,registry.len());
+ for lit in [false,true]{
+   let q=bake.quads(c::id(lit)).unwrap();assert_eq!(q.len(),2);
+   assert!(q.iter().any(|q|q.tile==t::TILE_CAKE_TOP));
+   assert!(q.iter().any(|q|q.tile==if lit{t::TILE_CANDLE_LIT}else{t::TILE_CANDLE}));
+ }
+ println!("CANDLE_CAKE_LOCAL_MODELS_OK lit_states=2 existing_layers=1 new_layers=0");
 }

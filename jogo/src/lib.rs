@@ -128,3 +128,4 @@ pub mod bee;
 
 pub mod barrel;
 pub mod candle;
+pub mod candle_cake;
