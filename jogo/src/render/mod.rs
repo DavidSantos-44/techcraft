@@ -18702,6 +18702,8 @@ mod fishing_use_tests;
 mod entity_scratch_test;
 #[cfg(all(test, feature = "qa-entity-cull"))]
 mod entity_view_test;
+#[cfg(test)]
+mod sheep_scene_tests;
 
 #[cfg(test)]
 mod rain_cpu_compare;
