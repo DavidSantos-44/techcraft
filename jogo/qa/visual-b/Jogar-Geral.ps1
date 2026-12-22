@@ -114,7 +114,7 @@ function Try-Prepare-Ship([string]$Tool, [string]$Java, [string]$QaRoot) {
 }
 
 try {
-    $malhaFlags=@('TECHCRAFT_MALHA_PARCIAL','TECHCRAFT_QA_MALHA_AB_ROOT','TECHCRAFT_QA_MALHA_AB_MODE')
+    $malhaFlags=@('TECHCRAFT_MALHA_PARCIAL','TECHCRAFT_ENTITY_FACE_ARRAY','TECHCRAFT_QA_MALHA_AB_ROOT','TECHCRAFT_QA_MALHA_AB_MODE')
     foreach ($flag in $malhaFlags) { Remove-Item -LiteralPath ("Env:" + $flag) -ErrorAction SilentlyContinue }
     if (-not $MalhaAB) {
         if (@($malhaFlags | Where-Object {Test-Path -LiteralPath ("Env:" + $_)}).Count -ne 0) { throw 'Malha parcial herdada fora da bancada.' }

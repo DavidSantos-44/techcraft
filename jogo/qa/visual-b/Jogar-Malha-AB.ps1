@@ -73,12 +73,15 @@ try {
         $env:TECHCRAFT_QA_MALHA_AB_ROOT=$root
         $env:TECHCRAFT_QA_MALHA_AB_MODE=$mode
         $env:TECHCRAFT_MALHA_PARCIAL=if($mode -ceq 'B'){'1'}else{$null}
+        $env:TECHCRAFT_ENTITY_FACE_ARRAY=if($mode -ceq 'B'){'1'}else{$null}
         Write-Host "Bancada ${mode}: aguarde as 12 edicoes automaticas. Nao mova a camera. Feche o jogo quando o titulo indicar medicao pronta."
         $game=Start-Process -FilePath $exe -WorkingDirectory $root -Wait -PassThru
         if($game.ExitCode -ne 0){throw "Bancada $mode encerrou com erro."}
         $report=Join-Path $root 'resultado-malha.txt'
+        $arrayExpected=if($mode -ceq 'B'){'faces_array=1'}else{'faces_array=0'}
         if(-not (Test-Path -LiteralPath $report -PathType Leaf) -or
-            -not ((Get-Content -LiteralPath $report) -ccontains 'MESH_AB_RUN_OK edits=12 final_air=1')) {
+            -not ((Get-Content -LiteralPath $report) -ccontains 'MESH_AB_RUN_OK edits=12 final_air=1') -or
+            -not ((Get-Content -LiteralPath $report) -ccontains $arrayExpected)) {
             throw "Bancada $mode nao terminou as 12 edicoes. Nenhum resultado parcial sera comparado."
         }
     }

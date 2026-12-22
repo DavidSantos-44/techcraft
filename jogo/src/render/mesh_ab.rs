@@ -100,6 +100,7 @@ impl Probe {
             self.scene.camera,self.scene.yaw,self.scene.pitch);
         let _=writeln!(out,"Bonito raio 6 sombra 1280 | F3 pacifico claro | {:?} | inicial chunks/secoes/quads {:?}",
             self.stamp,self.initial_draw);
+        let _=writeln!(out,"faces_array={}",crate::mob_model::part_faces_direct_array() as u8);
         let _=writeln!(out,"CPU: captura + worker + upload (inclui criação/guarda wgpu nesta máquina).");
         let _=writeln!(out,"Prazo edição até cena assentada + quadro seguinte: inclui relight, escalonamento e desenho; não é tempo GPU.");
         let _=writeln!(out,"i seq delta secoes bytes captura_ms worker_ms upload_ms assentada_ms pior_frame_ms over_180 frames stream_pico_ms");

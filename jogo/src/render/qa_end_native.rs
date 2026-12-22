@@ -97,6 +97,7 @@ mod tests {
         let has_sign=std::env::var_os("TECHCRAFT_TEST_GENERAL_SIGN_ROOT").as_deref()==Some(root.as_os_str());
         let has_bees=std::env::var_os("TECHCRAFT_TEST_GENERAL_BEES_ROOT").as_deref()==Some(root.as_os_str());
         let has_sheep=std::env::var_os("TECHCRAFT_TEST_GENERAL_SHEEP_ROOT").as_deref()==Some(root.as_os_str());
+        let has_geral17=std::env::var_os("TECHCRAFT_TEST_GENERAL17_ROOT").as_deref()==Some(root.as_os_str());
         let mut expected = vec!["qa-arvores-na-neve", "qa-nascente-subterranea", "qa-navio-do-end",
             "qa-phantom-relogio", "qa-texturas-no-criativo", "qa-texturas-no-mundo"];
         for (enabled, slug) in [(has_trail, "qa-travessia-do-end"), (has_pair, "qa-duas-nascentes"),
@@ -104,6 +105,7 @@ mod tests {
             (has_stations, "qa-recipientes-e-bigorna"),(has_squid,"qa-lulas-e-tinta"),(has_sign,"qa-placas-escreviveis"),(has_bees,"qa-abelhas-coleta-e-cria"),(has_sheep,"qa-ovelhas-e-cores")] {
             if enabled { expected.push(slug); }
         }
+        if has_geral17{expected.extend(["qa-observador","qa-reposicao-diaria","qa-quadros-decorativos"]);}
         expected.sort_unstable();
         let mut actual: Vec<_> = entries.iter().map(|entry| entry.slug.as_str()).collect();
         actual.sort_unstable();
@@ -300,6 +302,33 @@ mod tests {
             assert!(!app.mobs.iter().any(|m|m.id==((1u64<<63)|101)||m.id==((1u64<<63)|103)||m.id==((1u64<<63)|105)));
             assert_eq!(fs::read(&sheep.save_path).unwrap(),bytes);
             println!("GENERAL_SHEEP_MENU_OK adults=3 switch=2 source_unchanged=1");
+        }
+
+        if has_geral17 {
+            let observer=entry("qa-observador");
+            let restock=entry("qa-reposicao-diaria");
+            let paintings=entry("qa-quadros-decorativos");
+            let sources=[&observer,&restock,&paintings].map(|e|fs::read(&e.save_path).unwrap());
+            app.load_save_with_phantom_scope(&observer.save_path,Some(&root),None,Some(&root),true).unwrap();
+            for (p,facing) in [(IVec3::new(6,141,7),1),(IVec3::new(11,143,7),4),(IVec3::new(4,141,9),1)]{
+                assert_eq!(app.world.get_block(p),crate::observer::block(facing,false));
+            }
+            assert_eq!(app.survival.inventory.count_item(crate::item::ITEM_OBSERVER),8);
+            app.load_save_with_phantom_scope(&restock.save_path,Some(&root),None,Some(&root),true).unwrap();
+            assert!(app.world.restock_clock.is_some());
+            let mut counts:Vec<_>=app.mobs.iter().filter_map(|m|m.villager.and_then(|v|v.daily_restock).map(|d|d.count)).collect();
+            counts.sort_unstable();assert_eq!(counts,vec![1,2]);
+            assert_eq!(app.survival.inventory.count_item(crate::item::ITEM_OBSERVER),0);
+            app.load_save_with_phantom_scope(&paintings.save_path,Some(&root),None,Some(&root),true).unwrap();
+            assert!(app.world.restock_clock.is_none());
+            assert_eq!(app.survival.inventory.count_item(crate::item::ITEM_PAINTING),8);
+            assert!(app.world.paintings().is_empty());
+            app.load_save_with_phantom_scope(&snow.save_path,Some(&root),None,Some(&root),true).unwrap();
+            assert_eq!(app.survival.inventory.count_item(crate::item::ITEM_PAINTING),0);
+            for (e,source) in [&observer,&restock,&paintings].into_iter().zip(sources){
+                assert_eq!(fs::read(&e.save_path).unwrap(),source);
+            }
+            println!("GENERAL17_SCENES_MENU_OK observers=3 villagers=2 paintings=8 switch=4 source_unchanged=3");
         }
 
         // O arquivo que passou pelo lançador também é decodificado de verdade.

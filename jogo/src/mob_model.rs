@@ -513,12 +513,19 @@ pub(crate) fn qa_face_array_replace(on:bool)->bool{
     PART_FACES_DIRECT_ARRAY.with(|v|v.replace(on))
 }
 #[inline]
-fn part_faces_direct_array()->bool{
+pub(crate) fn part_faces_direct_array()->bool{
     #[cfg(all(test,feature="qa-entity-face-array"))]
     {PART_FACES_DIRECT_ARRAY.with(|v|v.get())}
-    #[cfg(not(all(test,feature="qa-entity-face-array")))]
-    {cfg!(feature="qa-entity-face-array")}
+    #[cfg(all(not(test),feature="qa-entity-face-array"))]
+    {
+        static ENABLED:std::sync::OnceLock<bool>=std::sync::OnceLock::new();
+        *ENABLED.get_or_init(||std::env::var_os("TECHCRAFT_ENTITY_FACE_ARRAY").as_deref()==Some(std::ffi::OsStr::new("1")))
+    }
+    #[cfg(not(feature="qa-entity-face-array"))]
+    {false}
 }
+#[doc(hidden)]
+pub fn qa_face_array_enabled()->bool{part_faces_direct_array()}
 pub fn part_faces(part: &MobPart) -> [MobFace; 6] {
     let c = part.corners();
     // Ordem: topo, fundo, frente (-Z), trás (+Z), oeste (-X), leste (+X).

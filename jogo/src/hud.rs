@@ -6659,9 +6659,10 @@ pub struct TradeOfferView {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct TradeLayout {
-    pub rows: [Rect; 10],
-    pub cost: [Rect; 10],
-    pub result: [Rect; 10],
+    pub rows: [Rect; crate::merchant::VISIBLE_OFFERS],
+    pub cost: [Rect; crate::merchant::VISIBLE_OFFERS],
+    pub result: [Rect; crate::merchant::VISIBLE_OFFERS],
+    pub scroll_track:Rect,
     pub input: [Rect;2],
     pub output: Rect,
     pub inventory: [Rect; 36],
@@ -6671,6 +6672,7 @@ pub struct TradeLayout {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TradeHit {
     Offer(usize),
+    Scrollbar,
     Input(usize),
     Output,
     Inventory(usize),
@@ -6684,32 +6686,42 @@ pub fn trade_layout(aspect: f32) -> TradeLayout {
     let sx=scale/aspect;
     let sy=scale;
     let xy=|(x0,y0,x1,y1):Rect|(x0*sx,y0*sy,x1*sx,y1*sy);
-    let mut rows = [(0.0, 0.0, 0.0, 0.0); 10];
-    let mut cost = rows;
-    let mut result = rows;
-    for i in 0..10 {
-        let y=0.36-i as f32*0.081;
-        rows[i]=xy((-0.95,y-0.076,-0.03,y));
-        cost[i]=xy((-0.936,y-0.069,-0.874,y-0.007));
-        result[i]=xy((-0.104,y-0.069,-0.042,y-0.007));
+    // 7 × 88×20; offsets e proporção do scroll segundo as
+    // constantes públicas MerchantScreen, Java 1.21.1.
+    let mut rows=[(0.,0.,0.,0.);crate::merchant::VISIBLE_OFFERS];
+    let mut cost=rows;let mut result=rows;
+    let pixel=0.82/88.;let top=0.60;let left=-0.95;
+    for i in 0..rows.len(){
+        let y=top-i as f32*20.*pixel;
+        rows[i]=xy((left,top-(i+1) as f32*20.*pixel,left+88.*pixel,y));
+        cost[i]=xy((left+5.*pixel,y-18.*pixel,left+21.*pixel,y-2.*pixel));
+        result[i]=xy((left+68.*pixel,y-18.*pixel,left+84.*pixel,y-2.*pixel));
     }
+    let scroll_track=xy((left+94.*pixel,top-141.*pixel,left+100.*pixel,top-2.*pixel));
     let inventory=inventory_grid(0.018*sx,-0.065*sy,0.095*sx,0.095*sy,0.008*sx,0.007*sy);
     TradeLayout {
-        rows,cost,result,inventory,
+        rows,cost,result,inventory,scroll_track,
         input:[xy((0.125,0.098,0.235,0.208)),xy((0.255,0.098,0.365,0.208))],
         output:xy((0.625,0.098,0.735,0.208)),
-        panel:xy((-0.985,-0.62,0.985,0.58)),
+        panel:xy((-0.985,-0.79,0.985,0.82)),
     }
 }
 
 #[derive(Clone,Copy,Debug,Default)]
 pub struct TradeSlotsView {
     pub selected: Option<usize>,
+    pub scroll_offset:usize,
+    pub offer_total:usize,
     pub input:[SlotView;2],
     pub output:SlotView,
 }
 
+pub fn trade_scroll_fraction(layout:&TradeLayout,mouse_y:f32)->f32{
+    let t=layout.scroll_track;let height=t.3-t.1;let thumb=height*27./139.;
+    ((t.3-thumb*0.5-mouse_y)/(height-thumb)).clamp(0.,1.)
+}
 pub fn trade_hit_test(layout: &TradeLayout, mouse_ndc: (f32, f32)) -> Option<TradeHit> {
+    if inside_rect(&layout.scroll_track,mouse_ndc){return Some(TradeHit::Scrollbar);}
     for (i, rect) in layout.rows.iter().enumerate() {
         if inside_rect(rect, mouse_ndc) {
             return Some(TradeHit::Offer(i));
@@ -6757,7 +6769,7 @@ pub fn build_trade_ui_with_pack(
     mouse_ndc: (f32, f32),
     pack: Option<&crate::texpack::TexturePack>,
 ) -> Vec<HudVertex> {
-    build_merchant_ui_with_pack(aspect,layout,title,subtitle,offers,inventory,cursor,mouse_ndc,pack,TradeSlotsView::default())
+    build_merchant_ui_with_pack(aspect,layout,title,subtitle,offers,inventory,cursor,mouse_ndc,pack,TradeSlotsView{offer_total:offers.len(),..Default::default()})
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -6834,6 +6846,16 @@ pub fn build_merchant_ui_with_pack(
             aspect,
             text_color,
         );
+    }
+    let t=layout.scroll_track;let max=trade.offer_total.saturating_sub(crate::merchant::VISIBLE_OFFERS);
+    let h=(t.3-t.1)*27./139.;
+    let f=if max>0{trade.scroll_offset.min(max) as f32/max as f32}else{0.};
+    let y=t.3-(t.3-t.1-h)*f;
+    push_quad(&mut v,t.0,t.1,t.2,t.3,[0.18,0.19,0.20,1.]);
+    if let Some(sprite)=pack.and_then(|p|p.hud().merchant_scroller[if max>0{1}else{0}].as_ref()){
+        push_baked_hud_sprite(&mut v,(t.0,y-h,t.2,y),sprite);
+    }else{
+        push_quad(&mut v,t.0,y-h,t.2,y,if max>0{[0.74,0.75,0.76,1.]}else{[0.36,0.37,0.38,1.]});
     }
     for (i, rect) in layout.inventory.iter().enumerate() {
         slot(&mut v, *rect, inventory[i], false);
