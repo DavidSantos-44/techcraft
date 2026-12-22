@@ -49,6 +49,14 @@ jobs:
           $status = $LASTEXITCODE
           $out | Write-Output
           if ($status -ne 0 -or -not ($out -cmatch '^SPRING_PILOT_APP_OK seed=[0-9]+ writes=[1-9][0-9]* edited=[1-9] reopens=2 cold=1 control_unchanged=1$')) { throw 'Prova App incompleta' }
+      - name: Worker pendente, veto e desconexão sem gravação
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,experimental-natural-springs --lib piloto_worker_pendente_ou_recusado_nao_publica_arquivo -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'SPRING_PILOT_FAIL_CLOSED_OK cases=2 pending_polls=64 new_worlds=0 control_unchanged=1') { throw 'Veto criou ou alterou um mundo' }
       - name: Regressão de água e compilação sem piloto
         working-directory: jogo
         shell: pwsh

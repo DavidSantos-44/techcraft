@@ -638,8 +638,11 @@ impl App {
             PendingAction::CreateSpring {name,seed,mode,result,worlds,ship} => {
                 match result.try_recv() {
                     Ok(Ok(prepared)) => self.publish_spring_world(&worlds,&name,seed,mode,ship,prepared),
-                    Ok(Err(err)) => self.show_error("NASCENTE NÃO PREPARADA",
-                        format!("O piloto não confirmou uma nascente confinada nesta região ({err:?}). Nenhum mundo foi criado. Tente outra seed."),ShellScreen::Create),
+                    Ok(Err(err)) => {
+                        eprintln!("Piloto de nascente: {err:?}");
+                        self.show_error("NASCENTE NÃO PREPARADA",
+                            format!("{err} Nenhum mundo foi criado. Tente outra seed."),ShellScreen::Create);
+                    }
                     Err(TryRecvError::Empty) => self.loading=Some(LoadingState {
                         pending:PendingAction::CreateSpring {name,seed,mode,result,worlds,ship}, ..loading
                     }),
@@ -669,7 +672,7 @@ impl App {
         resolved.file_name().and_then(|name|name.to_str())==Some(WORLDS_DIR)
             && parent.file_name().and_then(|name|name.to_str())==Some("mundo-nascentes-piloto")
             && worlds.symlink_metadata().is_ok_and(|m|m.is_dir() && !m.file_type().is_symlink())
-            && worlds.parent().and_then(|p|if p.as_os_str().is_empty(){std::env::current_dir().ok()}else{p.canonicalize().ok()})
+            && worlds.parent().and_then(|p|if p.as_os_str().is_empty(){std::env::current_dir().ok().and_then(|p|p.canonicalize().ok())}else{p.canonicalize().ok()})
                 .is_some_and(|p|p==parent)
     }
 
@@ -2465,6 +2468,38 @@ mod natural_spring_menu_tests {
     struct Scratch(PathBuf);
     impl Drop for Scratch {
         fn drop(&mut self) { let _=std::fs::remove_dir_all(&self.0); }
+    }
+
+    #[test]
+    fn piloto_worker_pendente_ou_recusado_nao_publica_arquivo() {
+        let root=Scratch(std::env::temp_dir().join(format!("tc-piloto-veto-{}-{}",std::process::id(),
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos())));
+        let worlds=root.0.join("mundo-nascentes-piloto").join(WORLDS_DIR);
+        std::fs::create_dir_all(&worlds).unwrap();
+        let previous=crate::shell::create_world_entry(&worlds,"Controle existente",99,GameMode::Survival.name()).unwrap();
+        crate::save::save_world(&World::new(99),&previous.save_path).unwrap();
+        let control=std::fs::read(&previous.save_path).unwrap();
+        for disconnected in [false,true] {
+            let (producer,result)=mpsc::channel();
+            let mut app=App::build(AudioEngine::silent_for_test);
+            app.start_loading("Preparando",PendingAction::CreateSpring {
+                name:"Novo".into(),seed:7,mode:GameMode::Survival,result,worlds:worlds.clone(),ship:None,
+            });
+            for _ in 0..32 {app.shell_after_draw();}
+            assert_eq!(app.screen,ShellScreen::Loading);
+            assert!(app.current_world.is_none());
+            assert_eq!(list_worlds(&worlds).len(),1);
+            if !disconnected {
+                assert!(producer.send(Err(crate::spring_pilot::SpringPilotError::NoContainedSpring)).is_ok());
+            }
+            drop(producer);
+            for _ in 0..8 {app.shell_after_draw();}
+            assert_eq!(app.screen,ShellScreen::Error);
+            assert!(app.current_world.is_none());
+            assert_eq!(list_worlds(&worlds).len(),1);
+            assert_eq!(std::fs::read(&previous.save_path).unwrap(),control);
+        }
+        println!("SPRING_PILOT_FAIL_CLOSED_OK cases=2 pending_polls=64 new_worlds=0 control_unchanged=1");
     }
 
     #[test]

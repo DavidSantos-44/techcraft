@@ -28,6 +28,19 @@ pub enum SpringPilotError {
     ArrivalVeto { reopened: bool, reverse: bool, reason: ArrivalFailure },
 }
 
+impl std::fmt::Display for SpringPilotError {
+    fn fmt(&self, f:&mut std::fmt::Formatter<'_>)->std::fmt::Result {
+        let reason=match self {
+            Self::NoDrySpawn=>"Não foi encontrado um ponto de início seco e seguro.",
+            Self::NoContainedSpring=>"Não foi encontrada uma nascente subterrânea confinada no trecho inicial.",
+            Self::InvalidHalo=>"A região de dependências do terreno é inválida.",
+            Self::SurroundingVeto=>"A água da região vizinha não permaneceu estável na prova.",
+            Self::ArrivalVeto {..}=>"A prova de carregamento ou reabertura detectou diferença no terreno, luz ou escoamento.",
+        };
+        f.write_str(reason)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ArrivalFailure {
     MissingChunk(ChunkPos),
@@ -36,6 +49,8 @@ pub enum ArrivalFailure {
     History { tick: usize, baseline: usize, candidate: usize, first: Option<(i32,i32,i32,u16)> },
     Pending,
     SurfaceLight { at: IVec3 },
+    WaterMetadata { chunk: ChunkPos },
+    Current { at: IVec3 },
     FinalBlock { at: IVec3 },
 }
 
@@ -215,6 +230,12 @@ fn compare_real_arrivals(
         let ca=a.chunk(pos).ok_or(ArrivalFailure::MissingChunk(pos))?;
         let cb=b.chunk(pos).ok_or(ArrivalFailure::MissingChunk(pos))?;
         let (ox,oz)=pos.origin();
+        // As correntes de rios naturais e a proveniência das bordas
+        // não são IDs de blocos: precisam sobreviver inclusive ao codec.
+        if ca.river_columns().unwrap_or(&[0;256])!=cb.river_columns().unwrap_or(&[0;256])
+            || ca.aquifer_perimeter().unwrap_or(&[0;60])!=cb.aquifer_perimeter().unwrap_or(&[0;60]) {
+            return Err(ArrivalFailure::WaterMetadata {chunk:pos});
+        }
         // A nascente está abaixo do Y interno 60. Preserva inclusive
         // a luz que chega à água de superfície e ao relevo (SEA_LEVEL=127).
         for y in 112..WORLD_HEIGHT { for z in 0..CHUNK_SIZE { for x in 0..CHUNK_SIZE {
@@ -228,6 +249,22 @@ fn compare_real_arrivals(
             } else if x!=y {
                 return Err(ArrivalFailure::FinalBlock {at:p});
             }
+        }
+    }
+    // O vetor de fluxo lê vizinhos laterais, diagonais e acima/abaixo.
+    // Fora da vizinhança da proposta, terreno e metadados iguais já
+    // tornam os vetores iguais. Aqui cobrimos também a água anterior
+    // que talvez pudesse ter uma direção diferente sem mudar o bloco.
+    let mut neighborhood=HashSet::new();
+    for &p in footprint.keys() {
+        for dy in -1..=1 {for dz in -1..=1 {for dx in -1..=1 {
+            neighborhood.insert(p+IVec3::new(dx,dy,dz));
+        }}}
+    }
+    for at in neighborhood {
+        if !footprint.contains_key(&at) && is_water(a.get_block(at))
+            && water_flow_direction(&a,at)!=water_flow_direction(&b,at) {
+            return Err(ArrivalFailure::Current {at});
         }
     }
     Ok(())
