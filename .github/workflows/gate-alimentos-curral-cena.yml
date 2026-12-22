@@ -1,0 +1,43 @@
+name: "TechCraft: cena conjunta de alimentos do curral"
+on:
+  push:
+    branches: ['dot/qa-alimentos-curral-cena']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  farm:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Preparar e conferir cena única
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP "farm-foods-curral"
+          $out = @(cargo +stable run --locked --example dot_qa_alimentos_curral -- $root)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'GENERAL_FARM_FOODS_PREPARE_OK species=3 adults=6 gates=3 reach=6 reopened=1 source_unchanged=1'){throw 'preparo falhou'}
+          $env:TECHCRAFT_TEST_GENERAL_FARM_FOOD_ROOT=$root
+      - name: App joga no save preparado
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $env:TECHCRAFT_TEST_GENERAL_FARM_FOOD_ROOT=Join-Path $env:RUNNER_TEMP "farm-foods-curral"
+          $out=@(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs --lib farm_foods_prepared_app_three_species -- --ignored --nocapture)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'GENERAL_FARM_FOODS_PREPARED_APP_OK gates=3 species=3 parents=6 babies=3 reopened=1 before_save_unchanged=1'){throw 'App falhou'}
