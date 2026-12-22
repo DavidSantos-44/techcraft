@@ -19,6 +19,7 @@ path = "src/main.rs"
 qa-entity-cull = []
 qa-entity-face-array = []
 qa-light-linear = []
+qa-light-bound = ["qa-light-linear"]
 # Ensaio de malha: o caminho do App exige também TECHCRAFT_MALHA_PARCIAL=1.
 qa-mesh-sections = []
 experimental-mesh-sections-app = ["qa-mesh-sections", "render"]

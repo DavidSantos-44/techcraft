@@ -122,6 +122,11 @@ fn compute_light_into<F: Fn(IVec3) -> (BlockId, u8, u8)>(
     ambient_sky: Option<u8>,
     reset: bool,
 ) {
+    #[cfg(feature="qa-light-bound")]
+    if bound_enabled() {
+        if linear_enabled(){return compute_light_queued::<_,LinearBoundQueue>(chunk,summaries,(ox,oz),border,ambient_sky,reset);}
+        return compute_light_queued::<_,BoundQueue>(chunk,summaries,(ox,oz),border,ambient_sky,reset);
+    }
     #[cfg(feature="qa-light-linear")]
     if linear_enabled() {
         return compute_light_queued::<_,LinearQueue>(chunk,summaries,(ox,oz),border,ambient_sky,reset);
@@ -135,6 +140,19 @@ fn linear_enabled()->bool {
     *FLAG.get_or_init(||std::env::var_os("TECHCRAFT_PERF_LIGHT_LINEAR").as_deref()==Some(std::ffi::OsStr::new("1")))
 }
 
+#[cfg(feature="qa-light-bound")]
+fn bound_enabled()->bool {
+    static FLAG:std::sync::OnceLock<bool>=std::sync::OnceLock::new();
+    *FLAG.get_or_init(||std::env::var_os("TECHCRAFT_PERF_LIGHT_BOUND").as_deref()==Some(std::ffi::OsStr::new("1")))
+}
+#[cfg(feature="qa-light-bound")]
+#[derive(Default)]
+struct BoundQueue(Vec<(i32,i32,i32)>);
+#[cfg(feature="qa-light-bound")]
+impl LightQueue for BoundQueue {
+    #[inline] fn push(&mut self,cell:(i32,i32,i32)){self.0.push(cell);}
+    fn propagate(&mut self,chunk:&mut LightTarget<'_>,sky:bool){propagate_bound(chunk,&mut self.0,sky);}
+}
 trait LightQueue:Default {
     fn push(&mut self,cell:(i32,i32,i32));
     fn propagate(&mut self,chunk:&mut LightTarget<'_>,sky:bool);
@@ -145,9 +163,13 @@ impl LightQueue for Vec<(i32,i32,i32)> {
 }
 #[cfg(feature="qa-light-linear")]
 #[derive(Default)]
-struct LinearQueue(Vec<u32>);
+struct LinearQueueImpl<const EARLY:bool>(Vec<u32>);
 #[cfg(feature="qa-light-linear")]
-impl LightQueue for LinearQueue {
+type LinearQueue=LinearQueueImpl<false>;
+#[cfg(feature="qa-light-bound")]
+type LinearBoundQueue=LinearQueueImpl<true>;
+#[cfg(feature="qa-light-linear")]
+impl<const EARLY:bool> LightQueue for LinearQueueImpl<EARLY> {
     #[inline] fn push(&mut self,(x,y,z):(i32,i32,i32)){self.0.push(Chunk::cell_index(x,y,z) as u32)}
     fn propagate(&mut self,chunk:&mut LightTarget<'_>,sky:bool){
         const SIDE:usize=CHUNK_SIZE as usize;
@@ -162,6 +184,10 @@ impl LightQueue for LinearQueue {
             // Mesmo sentido e ordem da pilha antiga: +X,-X,+Y,-Y,+Z,-Z.
             // Não criar índice fora da dimensão, incluindo os quatro cantos.
             let mut visit=|ni:usize,down:bool|{
+                if EARLY {
+                    let upper=if sky&&down&&level==MAX_LIGHT{MAX_LIGHT}else{level-1};
+                    if light[ni]>=upper{return;}
+                }
                 let nclass=classify(table,blocks[ni]);
                 if nclass.opaque{return;}
                 let next=if sky&&down&&level==MAX_LIGHT{MAX_LIGHT}else{level.saturating_sub(nclass.light_attenuation.max(1))};
@@ -497,6 +523,45 @@ fn propagate(chunk: &mut LightTarget<'_>, queue: &mut Vec<(i32, i32, i32)>, sky:
     }
 }
 
+#[cfg(feature="qa-light-bound")]
+fn propagate_bound(chunk: &mut LightTarget<'_>, queue: &mut Vec<(i32, i32, i32)>, sky: bool) {
+    let table = class_table();
+    let (blocks, light) = chunk.blocks_and_light_mut(sky);
+    while let Some((x, y, z)) = queue.pop() {
+        let i = Chunk::cell_index(x, y, z);
+        let level = light[i];
+        if level <= 1 {
+            continue;
+        }
+        for (dx, dy, dz) in DIRS {
+            let (nx, ny, nz) = (x + dx, y + dy, z + dz);
+            if !Chunk::in_bounds(nx, ny, nz) {
+                continue;
+            }
+            let ni=Chunk::cell_index(nx,ny,nz);
+            // Se nem a melhor atenuação possível melhora a luz existente,
+            // classificação/atenuação não pode causar push ou escrita.
+            let upper=if sky&&dy==-1&&level==MAX_LIGHT{MAX_LIGHT}else{level-1};
+            if light[ni]>=upper{continue;}
+            let nclass = classify(table, blocks[ni]);
+            if nclass.opaque {
+                continue;
+            }
+            // Luz do céu descendo com 15 não perde nível (regra clássica);
+            // todo o resto perde a atenuação do bloco de destino.
+            let next = if sky && dy == -1 && level == MAX_LIGHT {
+                MAX_LIGHT
+            } else {
+                level.saturating_sub(nclass.light_attenuation.max(1))
+            };
+            if next > light[ni] {
+                light[ni] = next;
+                queue.push((nx, ny, nz));
+            }
+        }
+    }
+}
+
 /// Brilho final de uma face a partir dos níveis de luz da célula em frente
 /// a ela. `daylight` (0–1) é o quanto o céu está aceso na hora do dia:
 /// de noite a luz do céu some, mas a de tocha/lava continua — é isso que
@@ -588,6 +653,50 @@ mod linear_tests {
         c.run::<Vec<(i32,i32,i32)>>(&mut a,None);c.run::<LinearQueue>(&mut b,None);
         assert_eq!(a,b);assert_eq!(b.1[near],0);
         println!("LIGHT_LINEAR_EXACT_OK cases=10 removal=1 water=1 dimensions=3 border_calls={calls} matched_bytes={matched}");
+    }
+    #[cfg(feature="qa-light-bound")]
+    #[test]
+    fn bound_light_exact_four_modes(){
+        let mut cases=cases();let mut bytes=0;let mut count=0;
+        for pass in 0..2{
+            if pass==1{cases.last_mut().unwrap().chunk.set(15,38,8,AIR);}
+            for c in &cases{
+                let (mut a,mut b,mut d,mut e)=(c.pair(),c.pair(),c.pair(),c.pair());
+                c.run::<Vec<(i32,i32,i32)>>(&mut a,None);
+                c.run::<LinearQueue>(&mut b,None);
+                c.run::<BoundQueue>(&mut d,None);
+                c.run::<LinearBoundQueue>(&mut e,None);
+                assert_eq!(a,b);assert_eq!(a,d);assert_eq!(a,e);
+                bytes+=a.0.len()*2;count+=1;
+                if pass==1&&count==20{assert_eq!(e.1[Chunk::cell_index(14,38,8)],0);}
+            }
+        }
+        println!("LIGHT_BOUND_FOUR_EXACT_OK cases={count} modes=4 bytes={bytes} removal=1");
+    }
+    #[cfg(feature="qa-light-bound")]
+    #[test]
+    #[ignore="release CPU benchmark"]
+    fn bound_light_bench_real_four(){
+        let cases=cases();
+        fn time<Q:LightQueue>(c:&Case,b:&mut Pair)->f64 {
+            let t=Instant::now();c.run::<Q>(b,None);black_box(b);t.elapsed().as_secs_f64()*1000.
+        }
+        for (i,c) in cases.iter().enumerate(){
+            let mut pairs=std::array::from_fn::<_,4,_>(|_|c.pair());
+            let mut samples=std::array::from_fn::<_,4,_>(|_|Vec::new());
+            for j in 0..44{
+                for k in 0..4{
+                    let n=(j+k)%4;
+                    let ms=match n{0=>time::<Vec<(i32,i32,i32)>>(c,&mut pairs[n]),1=>time::<LinearQueue>(c,&mut pairs[n]),2=>time::<BoundQueue>(c,&mut pairs[n]),_=>time::<LinearBoundQueue>(c,&mut pairs[n])};
+                    if j>=4{samples[n].push(ms);}
+                }
+                for n in 1..4{assert_eq!(pairs[0],pairs[n]);}
+            }
+            for (n,v) in samples.iter_mut().enumerate(){
+                v.sort_by(f64::total_cmp);
+                println!("LIGHT_BOUND_CPU case={i} mode={n} p50={:.4} p95={:.4}",v[19],v[37]);
+            }
+        }
     }
     #[test]
     #[ignore="release CPU benchmark"]
