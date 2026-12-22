@@ -79,9 +79,47 @@ impl App{
             if ok{self.redstone.notify_furnace_inventory(&self.world,p);}
             let _=kind;return Some(ok);
         }
-        // Other known block inventories must not be treated as empty air.
-        // Their sided insertion rules require a later integration.
-        if id==crate::block::HOPPER||id==crate::block::SHULKER_BOX_QA||id==crate::block::BREWING_STAND{return Some(false);}
+        if id==crate::block::HOPPER{
+            // Five-slot hopper currently exists only in the signed QA profile.
+            // Receiving from another block is independent of the hopper's
+            // own redstone lock (which stops its pull/push).
+            if self.shulker_session.is_none()||!self.streamer.is_active(ChunkPos::from_world(p.x,p.z))
+                ||!crate::shulker_box::valid_contents(one,&self.items){return Some(false);}
+            self.tech.ensure_kinetic(p);
+            let node=self.tech.kinetic.nodes.get_mut(&p).unwrap();
+            let mut slots=node.hopper_slots_qa();let empty=slots.iter().all(Option::is_none);
+            if !slots.iter_mut().any(|slot|dispenser::insert_one(slot,one,&self.items)){return Some(false);}
+            node.store_hopper_slots_qa(slots);
+            if empty&&node.hopper_cooldown<=8{node.hopper_cooldown=8;}
+            self.redstone.notify_furnace_inventory(&self.world,p);
+            return Some(true);
+        }
+        if id==crate::block::SHULKER_BOX_QA{
+            if !self.streamer.is_active(ChunkPos::from_world(p.x,p.z))||!crate::shulker_box::valid_contents(one,&self.items){return Some(false);}
+            let Some(session)=self.shulker_session.as_mut()else{return Some(false);};
+            let anchor=crate::shulker_box::BoxAnchor{dimension:self.world.dimension,pos:p};
+            let Some(chest)=session.boxes.placed_chest_mut(anchor)else{return Some(false);};
+            let ok=chest.slots.iter_mut().any(|slot|dispenser::insert_one(slot,one,&self.items));
+            if ok{self.redstone.notify_furnace_inventory(&self.world,p);}
+            return Some(ok);
+        }
+        if id==crate::block::BREWING_STAND{
+            // Top: reagent. Horizontal: bottles and fuel. Bottom exposes
+            // bottles and reagent, not fuel. Bottles accept one at most,
+            // including stackable empty glass bottles.
+            let before=self.brewing_observer_mask(p);
+            let stand=self.brewing.entry(p).or_default();
+            let top=from.y>p.y;let bottom=from.y<p.y;
+            let ok=if !top&&crate::alchemy::is_bottle(one.item){
+                stand.bottles.iter_mut().find(|slot|slot.is_none()).is_some_and(|slot|{*slot=Some(one);true})
+            }else if (top||bottom)&&crate::alchemy::is_brewing_ingredient(one.item){
+                dispenser::insert_one(&mut stand.ingredient,one,&self.items)
+            }else if !top&&!bottom&&one.item==crate::item::ITEM_BLAZE_POWDER{
+                dispenser::insert_one(&mut stand.fuel,one,&self.items)
+            }else{false};
+            if ok{self.notify_brewing_observer_mask(p,before);self.redstone.notify_furnace_inventory(&self.world,p);}
+            return Some(ok);
+        }
         None
     }
     pub(super) fn drain_dispenser_orphans(&mut self){
@@ -212,5 +250,138 @@ mod tests{
         assert_eq!(app.world.dispensers.inventories[&d].slots[0].unwrap().item,ITEM_WATER_BUCKET);
         assert_eq!(app.drops.len(),1);
         println!("DROPPER_DISPENSER_APP_OK slots=9 delay=4 blocked=1 chest=1 world_drop=1 bucket=2 reopens=2");
+    }
+}
+
+#[cfg(test)]
+mod recipient_tests{
+    use super::*;
+    use crate::{item::{ITEM_CHEST,ITEM_SHULKER_SHELL,ITEM_WATER_BOTTLE,ITEM_GLASS_BOTTLE,
+        ITEM_NETHER_WART,ITEM_BLAZE_POWDER},save::shulker_box_profile::{self,QA_SLUG},
+        shulker_box::{ShulkerBoxes,BoxAnchor},block::{HOPPER,LEVER_OFF,BREWING_STAND}};
+    #[test]
+    fn dropper_recipients_qa_faces_observer_pending_and_save(){
+        let root=std::env::temp_dir().join(format!("tc-dropper-recipient-{}",std::process::id()));
+        struct Guard(std::path::PathBuf);impl Drop for Guard{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+        std::fs::create_dir(&root).unwrap();let _g=Guard(root.clone());
+        let dir=root.join("mundos").join(QA_SLUG);std::fs::create_dir_all(&dir).unwrap();
+        let path=dir.join(crate::shell::WORLD_SAVE_FILE);
+        let items=ItemRegistry::new();let mut world=World::new(781);
+        for x in 2..=13{for z in 2..=13{world.set_block_quiet(IVec3::new(x,149,z),STONE);}}
+        let hp=IVec3::new(4,150,4);let bx=IVec3::new(12,150,4);let brew=IVec3::new(8,150,11);
+        world.set_block_quiet(hp,HOPPER);world.set_block_quiet(brew,BREWING_STAND);
+        let observe=brew+IVec3::new(0,0,-1);
+        world.set_block_quiet(observe,crate::observer::block(1,false));
+        let mut boxes=ShulkerBoxes::default();let mut craft=[Some(ItemStack::new(&items,ITEM_SHULKER_SHELL,1)),
+            Some(ItemStack::new(&items,ITEM_CHEST,1)),Some(ItemStack::new(&items,ITEM_SHULKER_SHELL,1))];
+        let mut box_stack=Some(boxes.craft_packed(&mut craft,&items).unwrap());
+        let box_id=boxes.place_from_slot(&mut world,bx,&mut box_stack,&items).unwrap();
+        let source=|p:IVec3|p+IVec3::new(0,0,1);
+        let controls=[source(hp)+IVec3::new(-1,0,0),source(bx)+IVec3::new(1,0,0),source(brew)+IVec3::new(1,0,0)];
+        for (p,item) in [(hp,ITEM_STONE),(bx,ITEM_DIAMOND),(brew,ITEM_WATER_BOTTLE)]{
+            let at=source(p);world.set_block_quiet(at,dispenser::block(dispenser::State{kind:Kind::Dropper,facing:0,triggered:false}));
+            world.dispensers.inventories.get_mut(&at).unwrap().slots[0]=Some(ItemStack::new(&items,item,if p==brew{1}else{2}));
+        }
+        for p in controls{world.set_block_quiet(p,LEVER_OFF);}
+        let feet=Vec3::new(8.5,150.,8.5);
+        let player=save::PlayerSave::new(feet,0.,-0.1,feet,SurvivalState::new());
+        let inner=save::game_to_bytes(&world,Some(&player),&HashMap::new());
+        assert_eq!(save::save_version_of(&inner),Some(70));
+        let file=shulker_box_profile::seal(&inner,&boxes,&[],&items).unwrap();
+        assert_eq!(save::save_version_of(&file),Some(36));std::fs::write(&path,file).unwrap();
+        let entry=WorldEntry{name:"QA".into(),slug:QA_SLUG.into(),dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None};
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.load_save_in_preview_scopes(&path,None,Some(&root)).unwrap();app.current_world=Some(entry.clone());
+        assert!(app.streamer.is_active(ChunkPos::from_world(hp.x,hp.z)));
+        app.tech.ensure_kinetic(hp);
+        // Four occupied physical slots force insertion into the fifth
+        // (stored by the existing QA hopper extension, v37).
+        let full=Some(ItemStack::new(&app.items,ITEM_DIAMOND,64));
+        app.tech.kinetic.nodes.get_mut(&hp).unwrap().store_hopper_slots_qa([full,full,full,full,None]);
+        let pulse=|a:&mut App,p:IVec3|{
+            assert_eq!(a.redstone.toggle_lever(&mut a.world,p),Some(true));a.tick_scoped_redstone(0.);
+            for _ in 0..4{a.tick_scoped_redstone(0.05);}
+            assert_eq!(a.redstone.toggle_lever(&mut a.world,p),Some(false));a.tick_scoped_redstone(0.);
+        };
+        pulse(&mut app,controls[0]);
+        assert_eq!(app.tech.kinetic.nodes[&hp].hopper_slots_qa()[4].unwrap().count,1);
+        assert_eq!(app.world.dispensers.inventories[&source(hp)].slots[0].unwrap().count,1);
+        let full_stone=Some(ItemStack::new(&app.items,ITEM_STONE,64));
+        app.tech.kinetic.nodes.get_mut(&hp).unwrap().store_hopper_slots_qa([full,full,full,full,full_stone]);
+        pulse(&mut app,controls[0]);assert_eq!(app.world.dispensers.inventories[&source(hp)].slots[0].unwrap().count,1);
+        // Restore only the test's synthetic filler, keep the actual inserted item.
+        app.tech.kinetic.nodes.get_mut(&hp).unwrap().store_hopper_slots_qa([full,full,full,full,Some(ItemStack::new(&app.items,ITEM_STONE,1))]);
+        pulse(&mut app,controls[1]);
+        let anchor=BoxAnchor{dimension:app.world.dimension,pos:bx};
+        assert_eq!(app.shulker_session.as_ref().unwrap().boxes.contents(box_id).unwrap().slots[0].unwrap().count,1);
+        assert_eq!(app.world.dispensers.inventories[&source(bx)].slots[0].unwrap().count,1);
+        app.shulker_session.as_mut().unwrap().boxes.placed_chest_mut(anchor).unwrap().slots.fill(full);
+        pulse(&mut app,controls[1]);assert_eq!(app.world.dispensers.inventories[&source(bx)].slots[0].unwrap().count,1);
+        let shulker=app.shulker_session.as_mut().unwrap().boxes.placed_chest_mut(anchor).unwrap();
+        shulker.slots=[None;27];shulker.slots[0]=Some(ItemStack::new(&app.items,ITEM_DIAMOND,1));
+        pulse(&mut app,controls[2]);
+        assert_eq!(app.brewing[&brew].bottles[0].unwrap().item,ITEM_WATER_BOTTLE);
+        assert!(app.world.dispensers.inventories[&source(brew)].slots[0].is_none());
+        // The real bottle property change reaches the observer once.
+        assert_eq!(app.world.get_block(observe),crate::observer::block(1,false));
+        app.tick_scoped_redstone(0.05);app.tick_scoped_redstone(0.05);
+        assert_eq!(app.world.get_block(observe),crate::observer::block(1,true));
+        app.tick_scoped_redstone(0.1);assert_eq!(app.world.get_block(observe),crate::observer::block(1,false));
+        let above=brew+IVec3::new(0,1,0);let below=brew+IVec3::new(0,-1,0);let side=source(brew);
+        let wart=ItemStack::new(&app.items,ITEM_NETHER_WART,1);
+        let bottle=ItemStack::new(&app.items,ITEM_GLASS_BOTTLE,1);
+        let powder=ItemStack::new(&app.items,ITEM_BLAZE_POWDER,1);
+        let top_lever=above+IVec3::new(-1,0,0);
+        let bottom_lever=below+IVec3::new(-1,0,0);
+        for (pos,facing,lever) in [(above,5,top_lever),(below,4,bottom_lever)]{
+            app.world.set_block_quiet(pos,dispenser::block(dispenser::State{kind:Kind::Dropper,facing,triggered:false}));
+            app.world.set_block_quiet(lever,LEVER_OFF);
+        }
+        let fill=|a:&mut App,pos:IVec3,stack:ItemStack|{
+            a.world.dispensers.inventories.get_mut(&pos).unwrap().slots[0]=Some(stack);
+        };
+        // Positive and negative tests use physically placed emitters in
+        // each of the three faces, not synthetic direction flags.
+        fill(&mut app,above,bottle);pulse(&mut app,top_lever);
+        assert_eq!(app.world.dispensers.inventories[&above].slots[0],Some(bottle));
+        fill(&mut app,side,wart);pulse(&mut app,controls[2]);
+        assert_eq!(app.world.dispensers.inventories[&side].slots[0],Some(wart));
+        fill(&mut app,above,wart);pulse(&mut app,top_lever);
+        assert!(app.world.dispensers.inventories[&above].slots[0].is_none());
+        fill(&mut app,below,wart);pulse(&mut app,bottom_lever);
+        assert!(app.world.dispensers.inventories[&below].slots[0].is_none());
+        fill(&mut app,below,powder);pulse(&mut app,bottom_lever);
+        assert_eq!(app.world.dispensers.inventories[&below].slots[0],Some(powder));
+        fill(&mut app,below,bottle);pulse(&mut app,bottom_lever);
+        assert!(app.world.dispensers.inventories[&below].slots[0].is_none());
+        fill(&mut app,side,bottle);pulse(&mut app,controls[2]);
+        assert!(app.world.dispensers.inventories[&side].slots[0].is_none());
+        fill(&mut app,side,bottle);pulse(&mut app,controls[2]);
+        assert_eq!(app.world.dispensers.inventories[&side].slots[0],Some(bottle));
+        assert_eq!(app.brewing[&brew].ingredient.unwrap().count,2);
+        assert_eq!(app.brewing[&brew].bottles.iter().flatten().count(),3);
+        app.tick_scoped_redstone(0.);app.tick_scoped_redstone(0.1);app.tick_scoped_redstone(0.1);
+        assert_eq!(app.world.get_block(observe),crate::observer::block(1,false));
+        // Save the pending fuel transfer before the deadline; the observer
+        // must not pulse when only fuel changes after reloading.
+        app.world.dispensers.inventories.get_mut(&source(brew)).unwrap().slots[0]=Some(powder);
+        assert_eq!(app.redstone.toggle_lever(&mut app.world,controls[2]),Some(true));app.tick_scoped_redstone(0.);
+        app.tick_scoped_redstone(0.05);app.tick_scoped_redstone(0.05);
+        assert!(app.brewing[&brew].fuel.is_none());assert!(app.save_game());
+        assert_eq!(save::save_version_of(&std::fs::read(&path).unwrap()),Some(37));
+        let mut app=App::build(AudioEngine::silent_for_test);app.load_save_in_preview_scopes(&path,None,Some(&root)).unwrap();
+        app.current_world=Some(entry);
+        assert_eq!(app.tech.kinetic.nodes[&hp].hopper_slots_qa()[4].unwrap().count,1);
+        assert_eq!(app.shulker_session.as_ref().unwrap().boxes.contents(box_id).unwrap().slots[0].unwrap().count,1);
+        app.tick_scoped_redstone(0.05);assert!(app.brewing[&brew].fuel.is_none());
+        app.tick_scoped_redstone(0.05);assert_eq!(app.brewing[&brew].fuel.unwrap().item,ITEM_BLAZE_POWDER);
+        assert!(app.world.dispensers.inventories[&source(brew)].slots[0].is_none());
+        for _ in 0..4{app.tick_scoped_redstone(0.05);assert_eq!(app.world.get_block(observe),crate::observer::block(1,false));}
+        assert!(app.drops.is_empty());assert!(app.save_game());
+        app.load_save_in_preview_scopes(&path,None,Some(&root)).unwrap();
+        assert_eq!(app.brewing[&brew].fuel.unwrap().count,1);
+        assert_eq!(app.world.dispensers.inventories[&source(hp)].slots[0].unwrap().count,1);
+        assert_eq!(app.world.dispensers.inventories[&source(bx)].slots[0].unwrap().count,1);
+        println!("DROPPER_RECIPIENTS_QA_OK hopper_slot=5 shulker=1 bottles=3 reagent=2 fuel=1 full=2 observer=1 pending=1 reopens=2 drops=0");
     }
 }
