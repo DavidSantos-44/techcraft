@@ -392,7 +392,7 @@ pub fn mesh_chunk<F: Fn(IVec3) -> BlockId, G: Fn(IVec3) -> (u8, u8)>(
             neighbor_light(IVec3::new(ox + c[0], c[1], oz + c[2]))
         }
     };
-    mesh_impl(chunk.pos, registry, &get, &light, 0, WORLD_HEIGHT, &TintCache::new(None, chunk.pos), global_models(), Some(chunk.section_summaries()), chunk.river_columns(), &[])
+    mesh_impl(chunk.pos, registry, &get, &light, 0, WORLD_HEIGHT, &TintCache::new(None, chunk.pos), global_models(), Some(chunk.section_summaries()), chunk.river_columns(), &[], None)
 }
 
 /// Como `mesh_chunk`, com tint de bioma da seed (dimensão principal).
@@ -418,7 +418,7 @@ pub fn mesh_chunk_tinted<F: Fn(IVec3) -> BlockId, G: Fn(IVec3) -> (u8, u8)>(
             neighbor_light(IVec3::new(ox + c[0], c[1], oz + c[2]))
         }
     };
-    mesh_impl(chunk.pos, registry, &get, &light, 0, WORLD_HEIGHT, &TintCache::new(Some(seed), chunk.pos), global_models(), Some(chunk.section_summaries()), chunk.river_columns(), &[])
+    mesh_impl(chunk.pos, registry, &get, &light, 0, WORLD_HEIGHT, &TintCache::new(Some(seed), chunk.pos), global_models(), Some(chunk.section_summaries()), chunk.river_columns(), &[], None)
 }
 
 /// Mesh dividida nas 16 seções de 16 de altura do chunk, para o
@@ -451,7 +451,7 @@ pub fn mesh_chunk_sections<F: Fn(IVec3) -> BlockId, G: Fn(IVec3) -> (u8, u8)>(
     (0..SECTIONS_PER_CHUNK)
         .map(|section| {
             let y0 = section as i32 * SECTION_HEIGHT;
-            mesh_impl(chunk.pos, registry, &get, &light, y0, y0 + SECTION_HEIGHT, &tint, global_models(), Some(chunk.section_summaries()), chunk.river_columns(), &[])
+            mesh_impl(chunk.pos, registry, &get, &light, y0, y0 + SECTION_HEIGHT, &tint, global_models(), Some(chunk.section_summaries()), chunk.river_columns(), &[], None)
         })
         .collect()
 }
@@ -514,6 +514,7 @@ pub struct ChunkSnapshot {
     summaries: [SectionSummary; SECTIONS_PER_CHUNK],
     river_columns: Option<Box<crate::chunk::RiverColumns>>,
     lit_furnaces: Vec<[i32; 3]>,
+    open_barrel: Option<[i32;3]>,
 }
 
 const PAD: i32 = CHUNK_SIZE + 2;
@@ -613,6 +614,7 @@ impl ChunkSnapshot {
     }
 
     pub(crate) fn copy_lit_furnaces_from(&mut self, world: &crate::world::World) {
+        self.open_barrel=world.open_barrel_cell(self.pos);
         self.lit_furnaces.clear();
         self.lit_furnaces.extend_from_slice(world.lit_furnace_cells(self.pos));
     }
@@ -636,6 +638,7 @@ impl ChunkSnapshot {
             summaries: *chunk.section_summaries(),
             river_columns: chunk.river_columns().map(|c|Box::new(*c)),
             lit_furnaces: Vec::new(),
+            open_barrel: None,
         };
         // Interior: cada linha (y, z) do chunk é contígua nos dois
         // layouts, então copia com memcpy em vez de célula a célula.
@@ -737,7 +740,7 @@ pub fn mesh_snapshot(snapshot: &ChunkSnapshot, registry: &BlockRegistry) -> Mesh
         WORLD_HEIGHT,
         &TintCache::new(snapshot.tint_seed, snapshot.pos),
         global_models(),
-        Some(&snapshot.summaries), snapshot.river_columns.as_deref(), &snapshot.lit_furnaces,
+        Some(&snapshot.summaries), snapshot.river_columns.as_deref(), &snapshot.lit_furnaces, snapshot.open_barrel,
     )
 }
 
@@ -756,7 +759,7 @@ pub fn mesh_snapshot_sections(snapshot: &ChunkSnapshot, registry: &BlockRegistry
                 y0 + SECTION_HEIGHT,
                 &tint,
                 global_models(),
-                Some(&snapshot.summaries), snapshot.river_columns.as_deref(), &snapshot.lit_furnaces,
+                Some(&snapshot.summaries), snapshot.river_columns.as_deref(), &snapshot.lit_furnaces, snapshot.open_barrel,
             )
         })
         .collect()
@@ -778,7 +781,7 @@ pub(crate) fn mesh_inventory_block(id: BlockId, registry: &BlockRegistry) -> Mes
     let pos = ChunkPos::new(0, 0);
     let get = |p| if p == POS { id } else { BlockId::AIR };
     let mut mesh = mesh_impl(pos, registry, &get, &|_| (15,0), 1, 2,
-        &TintCache::new(None, pos), None, None, None, &[]);
+        &TintCache::new(None, pos), None, None, None, &[], None);
     for v in mesh.vertices.iter_mut().chain(mesh.transparent_vertices.iter_mut()) {
         v.position[1] -= POS[1] as f32;
     }
@@ -809,7 +812,7 @@ pub fn mesh_chunk_with_models<F: Fn(IVec3) -> BlockId, G: Fn(IVec3) -> (u8, u8)>
             neighbor_light(IVec3::new(ox + c[0], c[1], oz + c[2]))
         }
     };
-    mesh_impl(chunk.pos, registry, &get, &light, 0, WORLD_HEIGHT, &TintCache::new(None, chunk.pos), models, Some(chunk.section_summaries()), chunk.river_columns(), &[])
+    mesh_impl(chunk.pos, registry, &get, &light, 0, WORLD_HEIGHT, &TintCache::new(None, chunk.pos), models, Some(chunk.section_summaries()), chunk.river_columns(), &[], None)
 }
 
 /// Como `mesh_snapshot_sections`, com modelos explícitos (bench
@@ -832,7 +835,7 @@ pub fn mesh_snapshot_sections_with_models(
                 y0 + SECTION_HEIGHT,
                 &tint,
                 models,
-                Some(&snapshot.summaries), snapshot.river_columns.as_deref(), &snapshot.lit_furnaces,
+                Some(&snapshot.summaries), snapshot.river_columns.as_deref(), &snapshot.lit_furnaces, snapshot.open_barrel,
             )
         })
         .collect()
@@ -904,6 +907,7 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
     summaries: Option<&[SectionSummary; SECTIONS_PER_CHUNK]>,
     river_columns: Option<&crate::chunk::RiverColumns>,
     lit_furnaces: &[[i32; 3]],
+    open_barrel: Option<[i32;3]>,
 ) -> Mesh {
     // Skip de seção inteira (o caminho quente é por seção): céu
     // vazio e subsolo selado retornam antes até do tint de bioma.
@@ -1148,7 +1152,9 @@ fn mesh_impl<F: Fn([i32; 3]) -> BlockId, G: Fn([i32; 3]) -> (u8, u8)>(
                     push_rail(&mut mesh, [ox + x, y, oz + z], shape, id, light);
                     continue;
                 }
-                if let Some(quads) = models.and_then(|m| m.quads(id)) {
+                if let Some(quads) = models.and_then(|m| {
+                    if open_barrel==Some([x,y,z]) {m.barrel_open(id).or_else(||m.quads(id))}else{m.quads(id)}
+                }) {
                     let shape_tint = match tint_grid {
                         Some(grid) => grid.tint(id, 1, 1, ox + x, y, oz + z),
                         None => [32, 32, 32],
@@ -2342,3 +2348,45 @@ mod furnace_faces_tests {
 mod section_reuse_probe;
 #[cfg(feature = "qa-mesh-sections")]
 pub use section_reuse_probe::{OwnedSectionBase, SectionReuseProbe};
+
+#[cfg(test)]
+#[test]
+fn barrel_open_snapshot_changes_only_local_top_and_restores(){
+    use std::collections::HashMap;
+    use crate::{barrel::Facing,texture::{TILE_BARREL_TOP,TILE_BARREL_OPEN},vanilla_data::{parse_json,Json},vanilla_model::bake_models,world::World};
+    let json=|s:&str|parse_json(s.as_bytes()).unwrap();
+    // Fixture geométrica própria, não contém modelo nem textura Mojang.
+    let mut models:HashMap<String,Json>=HashMap::new();
+    models.insert("block/top_closed".into(),json(r#"{"elements":[{"from":[0,0,0],"to":[16,16,16],"faces":{"up":{"texture":"block/barrel_top","cullface":"up"}}}]}"#));
+    models.insert("block/top_open".into(),json(r#"{"elements":[{"from":[0,0,0],"to":[16,16,16],"faces":{"up":{"texture":"block/barrel_top_open","cullface":"up"}}}]}"#));
+    let states=HashMap::from([("barrel".into(),json(r#"{"variants":{"facing=up,open=false":{"model":"block/top_closed"},"facing=up,open=true":{"model":"block/top_open"}}}"#))]);
+    let mut w=World::new(0);let cp=ChunkPos::new(-1,0);
+    let a=IVec3::new(-16,160,0);let b=IVec3::new(-15,160,0);
+    for p in [a,b]{w.set_block_quiet(p,Facing(4).id());}
+    let bake=bake_models(&states,&models,w.registry.len());
+    let capture=|w:&World|ChunkSnapshot::capture_world(w.chunk(cp).unwrap(),w,None);
+    let snapshot_closed=capture(&w);
+    let pre=mesh_snapshot_sections_with_models(&snapshot_closed,&w.registry,Some(&bake));
+    assert!(w.set_open_barrel(Some(a)));
+    let snapshot_open=capture(&w);
+    assert_eq!(snapshot_open.open_barrel,Some([0,160,0]));
+    let now=mesh_snapshot_sections_with_models(&snapshot_open,&w.registry,Some(&bake));
+    let count=|mesh:&Mesh,tile:u16|mesh.vertices.iter().filter(|v|v.tile==tile as u32).count();
+    let k=(a.y/SECTION_HEIGHT) as usize;
+    assert_eq!(count(&pre[k],TILE_BARREL_TOP),8);
+    assert_eq!(count(&now[k],TILE_BARREL_TOP),4);
+    assert_eq!(count(&now[k],TILE_BARREL_OPEN),4);
+    assert!(now[k].vertices.iter().filter(|v|v.tile==TILE_BARREL_OPEN as u32).all(|v|v.position[0]>=-16.&&v.position[0]<=-15.));
+    assert_eq!(pre[k].vertices.len(),now[k].vertices.len());
+    for i in 0..SECTIONS_PER_CHUNK{if i!=k{assert_eq!(pre[i],now[i]);}}
+    assert!(w.set_open_barrel(None));
+    let restored=mesh_snapshot_sections_with_models(&capture(&w),&w.registry,Some(&bake));
+    assert_eq!(count(&restored[k],TILE_BARREL_TOP),8);assert_eq!(count(&restored[k],TILE_BARREL_OPEN),0);assert_eq!(pre,restored);
+    // Snapshot in flight retains former OPEN; publication queue versions
+    // invalidate it, and missing models retain the closed greedy path.
+    let old=mesh_snapshot_sections_with_models(&snapshot_open,&w.registry,Some(&bake));
+    assert_eq!(count(&old[k],TILE_BARREL_OPEN),4);
+    let fallback=mesh_snapshot_sections_with_models(&snapshot_open,&w.registry,None);
+    assert_eq!(count(&fallback[k],TILE_BARREL_OPEN),0);
+    println!("BARREL_OPEN_MESH_OK closed=8 mixed_closed=4 open=4 restored=8 isolated=1 fallback=1 stale_snapshot=1");
+}

@@ -6030,7 +6030,10 @@ impl App {
         if barrel&&self.ui_open&&self.chest_open==Some(pos){return;}
         if !barrel{self.play_at_block(Sound::Chest,pos);}
         self.close_ui();
-        if barrel{self.play_at_block(Sound::BarrelOpen,pos);}
+        if barrel{
+            self.play_at_block(Sound::BarrelOpen,pos);
+            if self.world.set_open_barrel(Some(pos)){self.queue_mesh(ChunkPos::from_world(pos.x,pos.z));}
+        }
         self.chests.entry(pos).or_insert_with(ChestState::new);
         self.redstone.notify_chest_inventory(&self.world, pos);
         self.chest_open = Some(pos);
@@ -6624,6 +6627,7 @@ impl App {
         self.furnace_open = None;
         if let Some(p)=self.chest_open.filter(|&p|crate::barrel::is_barrel(self.world.get_block(p))){
             self.play_at_block(Sound::BarrelClose,p);
+            if self.world.set_open_barrel(None){self.queue_mesh(ChunkPos::from_world(p.x,p.z));}
         }
         self.chest_open = None;
         self.shulker_box_open = None;
@@ -19818,4 +19822,33 @@ fn barrel_audio_qa_viewer_transitions_through_actual_menu(){
     app.open_chest(chest);app.close_ui();assert_eq!(app.audio.drain_test_events(),vec![Sound::Chest]);
     assert_eq!(save::world_to_bytes(&app.world),bytes);
     println!("BARREL_AUDIO_APP_OK open=2 close=2 duplicate=0 switch_order=1 no_local_voice=0 chest_unchanged=1 world_bytes_same=1");
+}
+
+
+#[cfg(test)]
+#[test]
+fn barrel_open_visual_qa_remesh_only_on_viewer_transitions(){
+    use crate::{barrel::{QA_SEED,mark_arena,Facing},block::AIR};
+    let mut app=App::build(AudioEngine::silent_for_test);
+    app.world=World::new(QA_SEED);mark_arena(&mut app.world);app.eco=None;app.screen=ShellScreen::Playing;
+    let at=IVec3::new(8,150,8);let next=IVec3::new(9,150,8);
+    let cp=ChunkPos::from_world(at.x,at.z);assert!(app.streamer.is_active(cp));
+    app.world.set_block_quiet(at,Facing(1).id());app.world.set_block_quiet(next,Facing(4).id());
+    let bytes=save::world_to_bytes(&app.world);
+    let seq=app.mesh_next_seq;
+    app.open_chest(at);assert_eq!(app.world.open_barrel_cell(cp),Some([8,150,8]));
+    assert_eq!(app.mesh_next_seq,seq+1);
+    app.open_chest(at);assert_eq!(app.mesh_next_seq,seq+1);
+    app.open_chest(next);assert_eq!(app.world.open_barrel_cell(cp),Some([9,150,8]));
+    assert_eq!(app.mesh_next_seq,seq+3);
+    app.close_ui();app.close_ui();assert_eq!(app.mesh_next_seq,seq+4);
+    assert_eq!(app.world.open_barrel_cell(cp),None);
+    assert_eq!(save::world_to_bytes(&app.world),bytes);
+    app.open_chest(at);assert!(app.world.open_barrel_cell(cp).is_some());
+    let saved_open=save::world_to_bytes(&app.world);assert_eq!(saved_open,bytes);
+    let reopened=save::world_from_bytes(&saved_open).unwrap();assert_eq!(reopened.open_barrel_cell(cp),None);
+    app.world.set_block_quiet(at,AIR);app.world.set_block_quiet(at,Facing(1).id());assert_eq!(app.world.open_barrel_cell(cp),None);
+    app.close_ui();app.open_chest(at);assert!(app.world.open_barrel_cell(cp).is_some());
+    let chunk=app.world.remove_chunk(cp).unwrap();assert_eq!(app.world.open_barrel_cell(cp),None);drop(chunk);
+    println!("BARREL_OPEN_TRANSITIONS_OK requests=4 idle=0 duplicate=0 switched=2 same_bytes=1 reopened_closed=1 replaced=1 unload=1");
 }

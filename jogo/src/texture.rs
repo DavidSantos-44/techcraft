@@ -472,7 +472,8 @@ pub const TILE_BEE_SHEET:u16=TILE_HONEYCOMB_BLOCK+1;
 pub const TILE_BARREL_TOP:u16=TILE_BEE_SHEET+4;
 pub const TILE_BARREL_SIDE:u16=TILE_BARREL_TOP+1;
 pub const TILE_BARREL_BOTTOM:u16=TILE_BARREL_SIDE+1;
-pub const ATLAS_LAYERS:u32=TILE_BARREL_BOTTOM as u32+1;
+pub const TILE_BARREL_OPEN:u16=TILE_BARREL_BOTTOM+1;
+pub const ATLAS_LAYERS:u32=TILE_BARREL_OPEN as u32+1;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -4501,6 +4502,10 @@ pub fn generate_atlas() -> Vec<u8> {
     for tile in TILE_BARREL_TOP..=TILE_BARREL_BOTTOM{for y in 0..TILE_SIZE as i32{for x in 0..TILE_SIZE as i32{
         out.extend_from_slice(&pixel_legado16(tile,x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32));
     }}}
+    // Sem arte local OPEN, duplica exatamente a tampa fechada.
+    let tile_bytes=(TILE_SIZE*TILE_SIZE*4) as usize;
+    let start=TILE_BARREL_TOP as usize*tile_bytes;
+    out.extend_from_within(start..start+tile_bytes);
     debug_assert_eq!(out.len(), (ATLAS_LAYERS * TILE_SIZE * TILE_SIZE * 4) as usize);
     out
 }

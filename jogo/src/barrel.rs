@@ -1,6 +1,6 @@
 //! Barril Java: 27 slots, seis orientações, receitas e acesso pela tampa
 //! mesmo sob bloco sólido. Ativado somente na bancada assinada; rotação
-//! exata e estado visual OPEN precisam confronto com o original.
+//! exata e visual OPEN precisam confronto do usuário com o original.
 //! https://www.minecraft.net/en-us/article/block-week--barrel
 use crate::{block::BlockId,math::{IVec3,Vec3},world::World,dimension::Dimension};
 pub const FIRST:u16=797;

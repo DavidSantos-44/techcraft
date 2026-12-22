@@ -56,7 +56,7 @@ fn trace(
         models,
         Some(&snapshot.summaries),
         snapshot.river_columns.as_deref(),
-        &snapshot.lit_furnaces,
+        &snapshot.lit_furnaces, snapshot.open_barrel,
     );
     (Reads { blocks: blocks.get(), light: light.get() }, mesh)
 }
@@ -77,6 +77,7 @@ fn same_columns(old: &ChunkSnapshot, next: &ChunkSnapshot) -> bool {
         && old.tint_seed == next.tint_seed
         && old.river_columns == next.river_columns
         && old.lit_furnaces == next.lit_furnaces
+        && old.open_barrel == next.open_barrel
 }
 
 /// Base sem malhas nem referências a dados do App. O worker empresta os
