@@ -72,10 +72,10 @@ impl Screen{
     pub(crate) fn new(catalog:&Catalog,progress:&Progress,data:Option<&VanillaData>,pack:Option<&TexturePack>,items:&ItemRegistry)->Self{
         let forest=Forest::new(catalog);let visible=forest.visibility(catalog,progress);
         let local=|key:Option<&str>|key.and_then(|key|data.and_then(|d|d.display_name(key))).unwrap_or("").to_string();
-        let icon=|id:Option<crate::item::ItemId>|id.and_then(|id|items.get(id)).and_then(|d|pack.and_then(|p|{
+        let icon=|a:&crate::advancement::Advancement|a.icon.and_then(|id|items.get(id)).and_then(|d|pack.and_then(|p|{
             p.inventory_model_sprite(d.name).cloned()
                 .or_else(||p.item_icon(d.name).map(|img|HudSpriteMesh::bake(&img.scaled_nearest(16,16))))
-        }));
+        })).or_else(||a.icon_key.as_deref().and_then(|key|data.and_then(|d|d.advancement_visual(key))).cloned());
         let mut nodes=vec![None;catalog.entries.len()];
         for n in &forest.positions{
             if !visible[n.advancement]{continue;}
@@ -83,7 +83,7 @@ impl Screen{
             nodes[n.advancement]=Some(VisualNode{parent:n.parent,root:n.root,
                 x:(f32::from(n.column)*28.).floor(),y:(n.row*27.).floor(),frame:a.frame,
                 progress:progress.requirement_progress(a),title:local(a.title_key.as_deref()),desc:local(a.description_key.as_deref()),
-                icon:icon(a.icon)});
+                icon:icon(a)});
         }
         let mut tabs=Vec::new();
         // Java original tem cinco abas vanilla, na barra superior. Esta
@@ -99,7 +99,7 @@ impl Screen{
             if !bounds[0].is_finite(){continue;}
             let center=[(IN_W-bounds[0]-bounds[2])*0.5,(IN_H-bounds[1]-bounds[3])*0.5];
             tabs.push(Tab{root,offset:Tab::offset_for(bounds,center),bounds,title:local(a.title_key.as_deref()),
-                background:a.background.clone(),icon:icon(a.icon)});
+                background:a.background.clone(),icon:icon(a)});
         }
         Self{nodes,tabs,selected:0,drag:None,title:local(Some("gui.advancements")),empty:local(Some("advancements.empty"))}
     }

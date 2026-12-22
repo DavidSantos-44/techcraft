@@ -173,6 +173,8 @@ pub struct Advancement{
     pub toast:bool,
     pub frame:Frame,
     pub icon:Option<ItemId>,
+    /// Identidade visual local mesmo de item ainda não implementado no jogo.
+    pub icon_key:Option<String>,
     // Somente XP simples é convertida; o App não aplica nesta etapa.
     pub experience:Option<u32>,
     pub unsupported_rewards:bool,
@@ -222,13 +224,14 @@ impl Advancement{
             Some("goal")=>Frame::Goal,Some("challenge")=>Frame::Challenge,
             Some("task")|None=>Frame::Task,Some(_)=>return None,
         };
-        let icon=display.and_then(|d|d.get("icon")).filter(|i|fields(i,&["id","count"]))
-            .and_then(|i|i.get("id")).and_then(Json::as_str).and_then(|id|key(id)).and_then(|id|resolve(&id));
+        let icon_key=display.and_then(|d|d.get("icon")).filter(|i|fields(i,&["id","count"]))
+            .and_then(|i|i.get("id")).and_then(Json::as_str).and_then(key);
+        let icon=icon_key.as_deref().and_then(&resolve);
 
         let exp=j.get("rewards").and_then(|r|r.get("experience"));
         let experience=exp.and_then(Json::as_f64).filter(|n|n.fract()==0.&&(0. ..=u32::MAX as f64).contains(n)).map(|n|n as u32);
         let unsupported_rewards=j.get("rewards").is_some_and(|r|!fields(r,&["experience"]))||(exp.is_some()&&experience.is_none());
-        Some(Self{id,parent,title_key:text("title"),description_key:text("description"),has_display,hidden,background,toast,frame,icon,experience,unsupported_rewards,criteria,requirements})
+        Some(Self{id,parent,title_key:text("title"),description_key:text("description"),has_display,hidden,background,toast,frame,icon,icon_key,experience,unsupported_rewards,criteria,requirements})
     }
     fn done(&self,keys:Option<&BTreeSet<String>>)->bool{
         keys.is_some_and(|keys|self.requirements.iter().all(|row|row.iter().any(|&i|keys.contains(&self.criteria[i].0))))

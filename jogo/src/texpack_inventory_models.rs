@@ -539,6 +539,24 @@ fn special_name(id: crate::item::ItemId, name: &str) -> &'static str {
     }
 }
 
+/// Art-only local render; no ItemRegistry allocation, no block placement
+/// fallback, no substitute for missing resources. The same GUI geometry
+/// and generated layers as registered item icons are used.
+pub(super) fn bake_advancement_icons(source:&Source,keys:&[String])->HashMap<String,HudSpriteMesh>{
+    let mut models=HashMap::new();let mut missing=HashSet::new();let mut images=HashMap::new();let mut out=HashMap::new();
+    for key in keys.iter().take(128){
+        let Some(id)=key.strip_prefix("minecraft:").and_then(minecraft_reference) else{continue;};
+        if out.contains_key(key){continue;}
+        let sprite=item_reference(source,id,None,&mut images).and_then(|(reference,tints)|{
+            read_model_chain(source,&reference,&mut models,&mut missing)?;
+            render(source,&models,&reference,tints[0],&mut images)
+                .or_else(||generated_item(source,&models,&reference,tints,&mut images))
+        });
+        if let Some(sprite)=sprite{out.insert(key.clone(),sprite.inventory);}
+    }
+    out
+}
+
 pub(super) fn bake(source: &Source, tiles: &HashMap<u16,Image>) -> InventoryBake {
     let mut models = HashMap::new();
     let mut missing = HashSet::new();
