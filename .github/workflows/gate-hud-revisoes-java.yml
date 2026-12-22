@@ -1,0 +1,39 @@
+name: "TechCraft: revisões HUD com fixture Java sintética"
+on:
+  push:
+    branches: ['dot/qa-hud-revisoes-java']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  WGPU_BACKEND: vulkan
+jobs:
+  gpu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update -qq && sudo apt-get install -y mesa-vulkan-drivers libvulkan1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+      - name: Fixture próprio projeto e A/B no mesmo adapter
+        working-directory: jogo
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 qa/visual-b/cria-hud-cache-sintetico.py /tmp/hud-java-fixture.zip
+          for pack in 0 1; do
+            if [ "$pack" = 0 ]; then export TEXTURAS_MINECRAFT=off; else export TEXTURAS_MINECRAFT=/tmp/hud-java-fixture.zip; fi
+            export TC_EXPECT_HUD_PACK="$pack"
+            cargo +stable test --locked --release --features render,audio,qa-hud-range-ids --lib hud_range_ids_app_cached_content_and_shift_exact -- --nocapture --test-threads=1 | tee "/tmp/hud-java-app-$pack.txt"
+            grep -E 'HUD_RANGE_APP_OK frames=96 .*exact=1' "/tmp/hud-java-app-$pack.txt"
+            cargo +stable test --locked --release --features render,audio,qa-hud-range-ids --lib hud_range_cpu_submission_ab -- --ignored --nocapture --test-threads=1 | tee "/tmp/hud-java-upload-$pack.txt"
+            grep -F "HUD_RANGE_JAVA_FIXTURE pack=$pack" "/tmp/hud-java-upload-$pack.txt"
+            for label in stable hotbar f3; do grep -E "HUD_RANGE_CPU label=$label samples=240 " "/tmp/hud-java-upload-$pack.txt"; done
+            cargo +stable test --locked --release --features render,audio,qa-hud-range-ids --lib hud_range_cpu_full_app_ab -- --ignored --nocapture --test-threads=1 | tee "/tmp/hud-java-full-$pack.txt"
+            grep -F "HUD_RANGE_JAVA_FIXTURE pack=$pack" "/tmp/hud-java-full-$pack.txt"
+            for label in hotbar f3; do grep -E "HUD_RANGE_FULL_CPU label=$label samples=240 " "/tmp/hud-java-full-$pack.txt"; done
+          done

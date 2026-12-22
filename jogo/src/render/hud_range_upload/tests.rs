@@ -50,6 +50,9 @@ fn frame(app:&mut App,i:usize,f3:bool,aspect:f32,mut map:Option<&mut Map>)->Vec<
         app.survival.experience.level,i as f32*0.025,false,app.survival.absorption(),
         app.survival.armor_points(&app.items),crate::hud::HeartStyle::for_effects(&app.survival.effects),
         Some(&mut split),map.as_deref_mut());
+    if let Ok(expect)=std::env::var("TC_EXPECT_HUD_PACK"){
+        assert_eq!(split,expect=="1","a fixture deve usar o layout Java solicitado");
+    }
     if f3{
         let info=app.debug_info();
         app.debug_overlay.append_with_ranges(&mut v,aspect,&info.lines(),map);
@@ -258,6 +261,7 @@ fn hud_range_real_gpu_bytes_and_pixels(){
 #[test]
 #[ignore="mede CPU do staging/write_buffer/submit offscreen; não FPS nem tempo GPU"]
 fn hud_range_cpu_submission_ab(){
+    println!("HUD_RANGE_JAVA_FIXTURE pack={}",usize::from(crate::hud::build_java_hotbar_backdrop(16./9.,0).is_some()));
     let (device,queue)=device();
     let a=buffer(&device);let b=buffer(&device);
     for label in ["stable","hotbar","f3"]{
@@ -305,6 +309,7 @@ fn hud_range_runtime_selection(){
 #[test]
 #[ignore="CPU de preparação e staging real juntas; não FPS/GPU"]
 fn hud_range_cpu_full_app_ab(){
+    println!("HUD_RANGE_JAVA_FIXTURE pack={}",usize::from(crate::hud::build_java_hotbar_backdrop(16./9.,0).is_some()));
     let (device,queue)=device();let buffers=[buffer(&device),buffer(&device)];
     for (label,f3) in [("hotbar",false),("f3",true)]{
         let mut apps=[fixture(),fixture()];let mut state=State::default();let mut map=Map::default();
