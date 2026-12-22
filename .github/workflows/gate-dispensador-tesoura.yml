@@ -1,0 +1,39 @@
+name: 'TechCraft: dispensador tesoura'
+on:
+  push:
+    branches: ['dot/qa-dispensador-tesoura']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  app:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Uma entidade, precedência de colmeia, desgaste e save real
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo test --locked --features render,audio,experimental-jukebox-audio --lib shears_dispenser_tests -- --nocapture --test-threads=1)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'DISPENSER_SHEARS_APP_OK sheep=1 mooshroom=1 wool_color=1 tool_broke=1 juvenile=0 outside=0 ineffective_wear=0 player_unchanged=1 reopens=2 duplicate=0' -or $out -cnotcontains 'DISPENSER_HIVE_SHEARS_OK combs=3 bees=2 emergency=1 angry=0 precedence=1 nectar=1 ineffective_wear=0'){throw 'Tesoura App inválida'}
+      - name: Regressões de animais e máquinas
+        working-directory: jogo
+        run: |
+          cargo test --locked --features render,audio,experimental-jukebox-audio --lib dispenser -- --test-threads=1
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          cargo test --locked --test dot_tesoura --test dot_mooshroom --test dot_paleta_cores
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}

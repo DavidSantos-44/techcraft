@@ -134,6 +134,41 @@ impl App{
     pub(super) fn drain_dispenser_orphans(&mut self){
         self.drops.extend(std::mem::take(&mut self.world.dispensers.orphaned).into_iter().map(|(p,s)|DroppedItem::from_block(s,p)));
     }
+    // Machine-owned tool transaction reuses the approved animal interactions
+    // (including Unbreaking). The temporary inventory is not the player and
+    // the random ticket comes from the already persisted dispenser sequence.
+    fn dispense_shears(&mut self,target:IVec3,tool:ItemStack,random:u64)->Option<Option<ItemStack>>{
+        if tool.count!=1||tool.durability.unwrap_or(0)==0{return None;}
+        let mut carrier=SurvivalState::new();carrier.mode=GameMode::Survival;
+        carrier.use_counter=random>>1;carrier.inventory.slots[0]=Some(tool);carrier.inventory.selected=0;
+        // The audited Java 1.21.1 activation tries the hive before a living
+        // entity, and gives emergency release no player attacker.
+        if crate::bee::HivePose::from_id(self.world.get_block(target)).is_some_and(|h|h.full){
+            let mut colony=std::mem::take(&mut self.world.bees);
+            let harvested=colony.harvest_dispenser(&mut self.world,target);self.world.bees=colony;
+            if !harvested{return None;}
+            damage_held_tool(&mut carrier,&self.items);
+            self.drops.push(DroppedItem::from_block(ItemStack::new(&self.items,crate::item::ITEM_HONEYCOMB,crate::bee::QA_SHEAR_COUNT),target));
+            self.queue_affected(target);self.redstone.notify(target);
+            return Some(carrier.inventory.slots[0]);
+        }
+        if self.eco.is_some(){return None;}
+        let min=Vec3::new(target.x as f32,target.y as f32,target.z as f32);
+        let box_=crate::math::Aabb{min,max:min+Vec3::new(1.,1.,1.)};
+        let capacity=self.mobs.iter().filter(|m|m.farm_kept).count()<crate::farm_save::CAP;
+        for mob in &mut self.mobs{
+            if !(mob.farm_kept||capacity)||!mob.aabb().intersects(box_){continue;}
+            let loot=if mob.kind==MobKind::Sheep{
+                crate::shearing::shear_held(mob,&mut carrier,&self.items).map(|c|c.wool)
+            }else if mob.kind.is_mooshroom(){crate::mooshroom::shear(mob,&mut carrier,&self.items)}else{None};
+            if let Some(loot)=loot{
+                mob.farm_kept=true;self.farm_active=true;
+                self.drops.push(DroppedItem::new(loot,mob.pos+Vec3::new(0.,0.6,0.),Vec3::new(0.,2.,0.)));
+                return Some(carrier.inventory.slots[0]);
+            }
+        }
+        None
+    }
     pub(super) fn perform_dispense_events(&mut self){
         self.drain_dispenser_orphans();
         for (p,kind) in self.redstone.take_dispense_events(){
@@ -150,6 +185,7 @@ impl App{
             })else{continue;};
             if one.shulker_box.is_some(){continue;}
             let mut replacement=None;
+            let mut worn_tool=None;
             let used=match kind{
                 Kind::Dropper=>match self.dropper_insert(target,p,one){
                     Some(ok)=>ok,None=>{self.drops.push(dispenser::ejection(one,p,state.facing,random));true}
@@ -178,6 +214,8 @@ impl App{
                         if let Some(item)=(crate::block::cauldron_level(self.world.get_block(target)).is_none()).then(||crate::fluid::fill_bucket(&mut self.world,target)).flatten(){
                             replacement=Some(item);self.queue_affected(target);self.fluids.notify(target);self.redstone.notify(target);true
                         }else{self.drops.push(dispenser::ejection(one,p,state.facing,random));true}
+                    }else if one.item==crate::item::ITEM_SHEARS{
+                        worn_tool=self.dispense_shears(target,one,random);worn_tool.is_some()
                     }else if matches!(one.item,ITEM_STONE|ITEM_COBBLESTONE|ITEM_DIRT|ITEM_DIAMOND|ITEM_REDSTONE|ITEM_STICK){
                         self.drops.push(dispenser::ejection(one,p,state.facing,random));true
                     }else{false}
@@ -185,7 +223,7 @@ impl App{
             };
             if used{
                 let inv=self.world.dispensers.inventories.get_mut(&p).unwrap();
-                inv.consume(slot);
+                if let Some(tool)=worn_tool{inv.slots[slot]=tool;}else{inv.consume(slot);}
                 if let Some(item)=replacement{
                     let stack=ItemStack::new(&self.items,item,1);
                     if inv.slots[slot].is_none(){inv.slots[slot]=Some(stack);}
@@ -541,5 +579,86 @@ mod general_machine_painting_tests{
             assert_eq!(app.redstone.toggle_lever(&mut app.world,lever),Some(false));app.tick_scoped_redstone(0.);
         }
         println!("GENERAL_MACHINE_PAINTING_HIT_OK arrow=1 snowball=1 drops=2 support=1 creative_owner=0");
+    }
+}
+
+#[cfg(test)]
+mod shears_dispenser_tests{
+    use super::*;
+    use crate::{item::{ITEM_SHEARS,ITEM_RED_MUSHROOM},dye_palette::DyeColor,breeding::AnimalAge};
+    #[test]
+    fn machine_shears_one_adult_in_front_and_persists_tool(){
+        let mut a=App::build(AudioEngine::silent_for_test);a.world=World::new(93);
+        a.screen=ShellScreen::Playing;a.grabbed=true;a.survival.mode=GameMode::Creative;
+        a.player=Player::new(Vec3::new(12.5,151.,2.5));a.eco=None;
+        let p=IVec3::new(4,150,4);let lever=p+IVec3::new(0,0,-1);
+        a.world.set_block_quiet(p,dispenser::block(dispenser::State{kind:Kind::Dispenser,facing:2,triggered:false}));
+        a.world.set_block_quiet(lever,LEVER_OFF);
+        let original=ItemStack{durability:Some(2),name:crate::item::ItemName::new("Tesoura QA"),..ItemStack::new(&a.items,ITEM_SHEARS,1)};
+        a.world.dispensers.inventories.get_mut(&p).unwrap().slots[0]=Some(original);
+        let player=ItemStack::new(&a.items,ITEM_SHEARS,1);a.survival.inventory.slots[0]=Some(player);
+        let mut baby=Mob::new(MobKind::Sheep,Vec3::new(5.5,150.,4.5),91);
+        baby.breeding=AnimalAge::Juvenile{until:1000};baby.farm_kept=true;let babyid=baby.id;
+        let mut sheep=Mob::new(MobKind::Sheep,Vec3::new(5.5,150.,4.5),93);sheep.restore_wool_color(DyeColor::Blue);let sheepid=sheep.id;
+        let mushroom=Mob::new(MobKind::MooshroomRed,Vec3::new(5.5,150.,4.5),95);let mushroomid=mushroom.id;
+        let mut outside=Mob::new(MobKind::Sheep,Vec3::new(7.5,150.,4.5),97);outside.farm_kept=true;let outid=outside.id;
+        a.mobs=vec![baby,sheep,mushroom,outside];
+        let pulse=|a:&mut App|{assert_eq!(a.redstone.toggle_lever(&mut a.world,lever),Some(true));a.tick_scoped_redstone(0.);for _ in 0..4{a.tick_scoped_redstone(0.05);}};
+        let unpower=|a:&mut App|{assert_eq!(a.redstone.toggle_lever(&mut a.world,lever),Some(false));a.tick_scoped_redstone(0.);};
+        pulse(&mut a);assert_eq!(a.world.dispensers.inventories[&p].slots[0],Some(ItemStack{durability:Some(1),..original}));
+        assert!(a.mobs[1].is_sheared());assert_eq!(a.mobs[2].kind,MobKind::MooshroomRed);assert!(!a.mobs[0].is_sheared()&&!a.mobs[3].is_sheared());
+        assert_eq!(a.drops.len(),1);assert_eq!(a.drops[0].stack.item,DyeColor::Blue.wool());assert!((1..=3).contains(&a.drops[0].stack.count));let wool=a.drops[0].stack.count;
+        for _ in 0..8{a.tick_scoped_redstone(0.05);}assert_eq!(a.drops.len(),1);assert_eq!(a.survival.inventory.slots[0],Some(player));
+        // Pending second pulse is saved halfway through its four-tick delay.
+        unpower(&mut a);assert_eq!(a.redstone.toggle_lever(&mut a.world,lever),Some(true));a.tick_scoped_redstone(0.);
+        for _ in 0..2{a.tick_scoped_redstone(0.05);}a.mobs[2].farm_kept=true;
+        let dir=std::env::temp_dir().join(format!("tc-qa-shears-dispenser-{}",std::process::id()));
+        struct Guard(std::path::PathBuf);impl Drop for Guard{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+        std::fs::create_dir(&dir).unwrap();let _guard=Guard(dir.clone());let path=dir.join("mundo.dvxl");
+        let entry=WorldEntry{name:"QA".into(),slug:"qa-shears-dispenser".into(),dir:dir.clone(),save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None};
+        a.current_world=Some(entry.clone());assert!(a.save_game(),"{}",a.error_message);a.load_save_in_preview_scope(&path,None).unwrap();a.eco=None;
+        assert!(a.mobs.iter().find(|m|m.id==sheepid).unwrap().is_sheared());
+        a.tick_scoped_redstone(0.05);assert_eq!(a.world.dispensers.inventories[&p].slots[0],Some(ItemStack{durability:Some(1),..original}));
+        a.tick_scoped_redstone(0.05);assert!(a.world.dispensers.inventories[&p].slots[0].is_none());
+        assert_eq!(a.mobs.iter().find(|m|m.id==mushroomid).unwrap().kind,MobKind::Cow);
+        for id in [babyid,outid]{assert!(!a.mobs.iter().find(|m|m.id==id).unwrap().is_sheared());}
+        let total=|a:&App,i|a.drops.iter().filter(|d|d.stack.item==i).map(|d|d.stack.count).sum::<u8>();
+        assert_eq!(total(&a,ITEM_RED_MUSHROOM),5);assert_eq!(total(&a,DyeColor::Blue.wool()),wool);
+        // A new tool should not wear if only a juvenile, shorn sheep, cow or outside animal remains.
+        a.world.dispensers.inventories.get_mut(&p).unwrap().slots[0]=Some(original);
+        unpower(&mut a);pulse(&mut a);assert_eq!(a.world.dispensers.inventories[&p].slots[0],Some(original));
+        a.current_world=Some(entry);assert!(a.save_game(),"{}",a.error_message);a.load_save_in_preview_scope(&path,None).unwrap();
+        for _ in 0..8{a.tick_scoped_redstone(0.05);}assert_eq!(total(&a,ITEM_RED_MUSHROOM),5);assert_eq!(total(&a,DyeColor::Blue.wool()),wool);
+        assert_eq!(a.world.dispensers.inventories[&p].slots[0],Some(original));assert_eq!(a.survival.inventory.slots[0],Some(player));
+        println!("DISPENSER_SHEARS_APP_OK sheep=1 mooshroom=1 wool_color=1 tool_broke=1 juvenile=0 outside=0 ineffective_wear=0 player_unchanged=1 reopens=2 duplicate=0");
+    }
+    #[test]
+    fn machine_shears_full_hive_before_animal_without_anger(){
+        use crate::bee::{HivePose,Phase};
+        let mut a=App::build(AudioEngine::silent_for_test);a.world=World::new(94);
+        a.screen=ShellScreen::Playing;a.grabbed=true;a.survival.mode=GameMode::Creative;
+        a.player=Player::new(Vec3::new(12.5,151.,2.5));a.eco=None;
+        let p=IVec3::new(6,150,6);let hive=p+IVec3::new(1,0,0);let lever=p+IVec3::new(0,0,-1);
+        let pose=HivePose{nest:false,facing:2,full:true};a.world.set_block_quiet(hive,pose.id());
+        assert!(a.world.bees.add_inside_qa(hive));assert!(a.world.bees.add_inside_qa(hive));
+        a.world.bees.bees[0].nectar=true;
+        // A nearby sheep overlaps the target cube's broad phase; full hive wins.
+        let sheep=Mob::new(MobKind::Sheep,Vec3::new(7.5,150.,6.5),71);a.mobs.push(sheep);
+        a.world.set_block_quiet(p,dispenser::block(dispenser::State{kind:Kind::Dispenser,facing:2,triggered:false}));a.world.set_block_quiet(lever,LEVER_OFF);
+        let tool=ItemStack{durability:Some(4),..ItemStack::new(&a.items,ITEM_SHEARS,1)};
+        a.world.dispensers.inventories.get_mut(&p).unwrap().slots[0]=Some(tool);
+        assert_eq!(a.redstone.toggle_lever(&mut a.world,lever),Some(true));a.tick_scoped_redstone(0.);for _ in 0..4{a.tick_scoped_redstone(0.05);}
+        assert_eq!(a.world.get_block(hive),HivePose{full:false,..pose}.id());assert_eq!(a.world.bees.hives[&hive].honey,0);
+        assert_eq!(a.world.bees.bees.len(),2);assert!(a.world.bees.bees.iter().all(|b|b.phase==Phase::Seek&&b.hive==Some(hive)));
+        assert!(a.world.bees.bees[0].nectar);assert!(!a.mobs[0].is_sheared());
+        assert_eq!(a.world.dispensers.inventories[&p].slots[0],Some(ItemStack{durability:Some(3),..tool}));
+        assert_eq!(a.drops.len(),1);assert_eq!(a.drops[0].stack.item,crate::item::ITEM_HONEYCOMB);assert_eq!(a.drops[0].stack.count,3);
+        // Holding high does not cut another time, and a low-honey hive without
+        // a valid living target does not consume durability on the next pulse.
+        a.mobs.clear();for _ in 0..8{a.tick_scoped_redstone(0.05);}
+        assert_eq!(a.redstone.toggle_lever(&mut a.world,lever),Some(false));a.tick_scoped_redstone(0.);
+        assert_eq!(a.redstone.toggle_lever(&mut a.world,lever),Some(true));a.tick_scoped_redstone(0.);for _ in 0..4{a.tick_scoped_redstone(0.05);}
+        assert_eq!(a.world.dispensers.inventories[&p].slots[0],Some(ItemStack{durability:Some(3),..tool}));assert_eq!(a.drops.len(),1);
+        println!("DISPENSER_HIVE_SHEARS_OK combs=3 bees=2 emergency=1 angry=0 precedence=1 nectar=1 ineffective_wear=0");
     }
 }
