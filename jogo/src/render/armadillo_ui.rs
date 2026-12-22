@@ -120,3 +120,37 @@ fn tatu_app_breeds_after_uncurl_and_preserves_ages(){
     std::fs::remove_dir_all(dir).unwrap();
     println!("ARMADILLO_BREED_APP_OK rolled_refused=1 parents=2 baby=1 eyes=2 cooldown=2 reopened=1 far_duplicates=0");
 }
+
+#[cfg(test)]
+#[test]
+#[ignore="requires disposable world prepared by dot_qa_tatu_cria"]
+fn tatu_breed_prepared_app_and_reload(){
+    use crate::item::ITEM_SPIDER_EYE;
+    let root=std::path::PathBuf::from(std::env::var_os("TECHCRAFT_TEST_GENERAL_ARMADILLO_BREED_ROOT").unwrap());
+    let entry=crate::shell::list_worlds(&root.join("mundos")).into_iter().find(|e|e.slug=="qa-tatu-e-filhote").unwrap();
+    let original=std::fs::read(&entry.save_path).unwrap();
+    let mut app=App::build(AudioEngine::silent_for_test);app.load_save_in_preview_scope(&entry.save_path,None).unwrap();
+    app.current_world=Some(entry.clone());app.eco=None;app.screen=ShellScreen::Playing;app.grabbed=true;app.ui_open=false;
+    let first=(1u64<<63)|501;let second=first+2;
+    assert_eq!(app.survival.inventory.count_item(ITEM_SPIDER_EYE),8);
+    // Prepared initial camera aims at first adult. Move normally for the second.
+    app.use_right(true);
+    let q=app.mobs.iter().find(|m|m.id==second).unwrap().pos;
+    app.player=Player::new(q+Vec3::new(0.,0.,2.5));
+    let d=q+Vec3::new(0.,0.35,0.)-app.player.eye();app.player.yaw=(-d.x).atan2(-d.z);app.player.pitch=d.y.atan2(d.x.hypot(d.z));
+    app.use_right(true);assert_eq!(app.held_stack().unwrap().count,6);
+    assert!(app.mobs.iter().any(|m|m.id==first));
+    app.survival.inventory.selected=3;
+    app.player=Player::new(Vec3::new(13.,q.y,13.));
+    for _ in 0..100{app.update(0.05);}
+    let mut before=crate::armadillo::snapshot(&app.mobs,app.farm_clock);before.sort_by_key(|r|r.id);
+    assert_eq!(before.len(),3);assert_eq!(before.iter().filter(|r|r.juvenile_ticks>0).count(),1);
+    assert_eq!(before.iter().filter(|r|r.cooldown_ticks>0).count(),2);
+    assert!(crate::farm_save::snapshot(&app.mobs,app.farm_clock).is_empty());
+    assert_eq!(std::fs::read(&entry.save_path).unwrap(),original);
+    assert!(app.save_game());assert_eq!(save::load_game(&entry.save_path).unwrap().versao,85);
+    app.load_save_from(&entry.save_path).unwrap();
+    let mut after=crate::armadillo::snapshot(&app.mobs,app.farm_clock);after.sort_by_key(|r|r.id);
+    assert_eq!(after,before);assert_eq!(app.survival.inventory.count_item(ITEM_SPIDER_EYE),6);
+    println!("GENERAL_ARMADILLO_BREED_APP_OK adults=2 baby=1 eyes=2 cooldown=2 reopened=1 source_before_save_unchanged=1 far_duplicates=0");
+}
