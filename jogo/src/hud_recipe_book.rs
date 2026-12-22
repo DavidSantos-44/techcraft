@@ -228,7 +228,8 @@ impl AdvancementToast{
         let label=data.display_name(label_key)?.to_string();
         let title=data.display_name(a.title_key.as_deref()?)?.to_string();
         let icon=a.icon.and_then(|id|items.get(id)).and_then(|d|pack.item_icon(d.name))
-            .map(|image|crate::texpack::HudSpriteMesh::bake(&image.scaled_nearest(16,16)));
+            .map(|image|crate::texpack::HudSpriteMesh::bake(&image.scaled_nearest(16,16)))
+            .or_else(||a.icon_key.as_deref().and_then(|key|data.advancement_visual(key)).cloned());
         Some(Self{label,title,icon,challenge:a.frame==Frame::Challenge})
     }
 }

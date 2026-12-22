@@ -1079,6 +1079,7 @@ pub struct VanillaData {
     /// Avanços de jogo (não os desbloqueios de receitas), dados locais
     /// convertidos ao abrir. App/save ainda não ativam nesta etapa.
     pub advancements: crate::advancement::Catalog,
+    advancement_visuals: HashMap<String,crate::texpack::HudSpriteMesh>,
     recipe_keys_by_signature: HashMap<String, Vec<String>>,
     recipe_categories: HashMap<String, Option<RecipeBookCategory>>,
     /// Fundições convertidas: entrada -> saída/XP.
@@ -1116,6 +1117,14 @@ pub struct VanillaData {
 }
 
 impl VanillaData {
+    /// Resolve icons whose item is absent from the playable registry.
+    /// Opt-in startup operation on the same local pack as the UI.
+    pub fn bake_advancement_visuals(&mut self,path:&Path){
+        let keys:std::collections::BTreeSet<_>=self.advancements.entries.iter().filter(|a|a.icon.is_none())
+            .filter_map(|a|a.icon_key.clone()).collect();
+        self.advancement_visuals=crate::texpack::bake_advancement_icons(path,&keys.into_iter().collect::<Vec<_>>());
+    }
+    pub fn advancement_visual(&self,key:&str)->Option<&crate::texpack::HudSpriteMesh>{self.advancement_visuals.get(key)}
     /// Liga a chave de descoberta ao molde com saída e quantidade
     /// iguais; não confunde receita homônima ou conflito da mescla.
     pub fn local_recipe_keys(&self, recipe: &Recipe) -> &[String] {
@@ -3182,7 +3191,10 @@ pub fn global() -> Option<&'static VanillaData> {
                 return None;
             }
             match load() {
-                Some(data) => {
+                Some(mut data) => {
+                    if std::env::var_os(crate::advancement_qa::ROOT_ENV).is_some(){
+                        if let Some(pack)=crate::texpack::global(){data.bake_advancement_visuals(&pack.source_path);}
+                    }
                     crate::diag::info(&format!(
                         "dados vanilla: {}: {}/{} nomes pt_br resolvidos ({} chaves no arquivo), \
                          {} receitas + {} fundicoes convertidas ({} arquivos vistos, {} pulados), \

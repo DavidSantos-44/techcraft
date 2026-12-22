@@ -2662,3 +2662,30 @@ fn jukebox_local_21_camadas_arte_sintetica_de_prova(){
     std::fs::remove_dir_all(dir).unwrap();
     println!("JUKEBOX_LOCAL_ART_OK block_tiles=2 disc_tiles=19 icons=19 fixture_only=1");
 }
+
+#[test]
+fn advancement_unregistered_icon_uses_only_local_model_art(){
+    let root=temp_dir("adv-unknown-art");let jar=root.join("local.jar");
+    let mut entries=Vec::new();
+    let rule=|id:&str|format!(r#"{{"display":{{"icon":{{"id":"{id}"}},"title":{{"translate":"advancements.qa.title"}}}},"criteria":{{"done":{{"trigger":"minecraft:tick"}}}}}}"#).into_bytes();
+    entries.push(("data/minecraft/advancement/story/qa_a.json",0,rule("minecraft:qa_unregistered")));
+    entries.push(("data/minecraft/advancement/story/qa_b.json",0,rule("minecraft:qa_missing")));
+    entries.push(("data/minecraft/advancement/story/qa_c.json",0,rule("minecraft:../outside")));
+    entries.push(("assets/minecraft/models/item/generated.json",0,br#"{"parent":"builtin/generated"}"#.to_vec()));
+    entries.push(("assets/minecraft/models/item/qa_unregistered.json",0,br#"{"parent":"minecraft:item/generated","textures":{"layer0":"minecraft:item/qa_art"}}"#.to_vec()));
+    entries.push(("assets/minecraft/textures/item/qa_art.png",0,solid_png(16,16,[51,120,213,255])));
+    // A stray PNG without a real model must not be guessed as an icon.
+    entries.push(("assets/minecraft/textures/item/qa_missing.png",0,solid_png(16,16,[230,19,2,255])));
+    std::fs::write(&jar,encode_zip(&entries)).unwrap();
+    let mut data=jogo_voxel::vanilla_data::load_from_path(&jar).unwrap();
+    assert_eq!(data.advancements.entries.len(),3);assert!(data.advancements.entries.iter().all(|a|a.icon.is_none()));
+    assert!(data.advancements.entries.iter().find(|a|a.id.ends_with("qa_c")).unwrap().icon_key.is_none());
+    assert!(data.advancement_visual("minecraft:qa_unregistered").is_none());
+    data.bake_advancement_visuals(&jar);
+    let art=data.advancement_visual("minecraft:qa_unregistered").unwrap();
+    assert_eq!((art.width,art.height),(16,16));assert!(!art.rects.is_empty());
+    assert!(art.rects.iter().all(|r|r.color==[51,120,213,255]));
+    assert!(data.advancement_visual("minecraft:qa_missing").is_none());assert!(data.advancement_visual("minecraft:../outside").is_none());
+    assert!(data.advancements.entries.iter().all(|a|a.icon.is_none()),"visual-only não registra item");
+    std::fs::remove_dir_all(root).unwrap();println!("ADVANCEMENT_UNREGISTERED_ICON_OK local_model=1 missing=1 traversal=1 registry_unchanged=1");
+}

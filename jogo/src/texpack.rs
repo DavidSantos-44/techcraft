@@ -3547,6 +3547,13 @@ pub fn global() -> Option<&'static TexturePack> {
 }
 
 /// Ícone de item do pacote global, pelo nome PT (HUD).
+/// Read art only during advancement QA setup. No mutation of the world
+/// atlas, no ItemRegistry addition, and no lookup while drawing frames.
+pub(crate) fn bake_advancement_icons(path:&Path,keys:&[String])->HashMap<String,HudSpriteMesh>{
+    if keys.is_empty(){return HashMap::new();}
+    Source::open(path).map(|source|inventory_models::bake_advancement_icons(&source,keys)).unwrap_or_default()
+}
+
 pub fn item_icon(name: &str) -> Option<&'static Image> {
     global()?.item_icon(name)
 }
