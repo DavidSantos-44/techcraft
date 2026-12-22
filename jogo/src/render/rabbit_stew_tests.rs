@@ -112,3 +112,45 @@ fn pumpkin_pie_app_shapeless_eat_stack_save(){
     std::fs::remove_dir_all(dir).unwrap();
     println!("PUMPKIN_PIE_APP_OK placements_2x2=24 carved_refused=1 full_hunger_refused=1 nutrition=8 saturation=4.8 stack=64 consumed=1 reopens=2 same_save_version=1");
 }
+
+#[test]
+fn poisonous_potato_app_effect_and_saved_counter(){
+    use crate::{item::ITEM_POISONOUS_POTATO,alchemy::EffectKind,survival::SurvivalState};
+    let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(118);
+    app.world.set_block_quiet(IVec3::new(8,149,8),crate::block::GRASS);
+    app.player=Player::new(Vec3::new(8.5,150.,8.5));app.player.pitch=0.9;
+    app.eco=None;app.screen=ShellScreen::Playing;app.grabbed=true;app.ui_open=false;
+    app.survival.mode=GameMode::Survival;app.survival.hunger=3.;app.survival.saturation=0.;
+    let mut poison_count=0;let mut example=None;
+    for seed in 1..=1024{
+        let mut st=SurvivalState::new();st.mode=GameMode::Survival;st.hunger=3.;st.saturation=0.;
+        st.enchant_seed=seed;st.use_counter=0;
+        st.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_POISONOUS_POTATO,1));st.inventory.selected=0;
+        assert!(st.eat_selected(&app.items));assert_eq!(st.use_counter,1);
+        assert_eq!(st.hunger,5.);assert!((st.saturation-1.2).abs()<1e-6);
+        if let Some(effect)=st.effects.get(EffectKind::Poison){
+            assert_eq!(effect.amplifier,0);assert!((effect.remaining-5.).abs()<1e-6);
+            poison_count+=1;example.get_or_insert(seed);
+        }
+    }
+    assert!((540..680).contains(&poison_count),"observed {poison_count}/1024");
+    app.survival.enchant_seed=example.unwrap();app.survival.use_counter=0;
+    app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_POISONOUS_POTATO,2));app.survival.inventory.selected=0;
+    app.mouse_right=true;app.use_right(true);assert!(app.eating.is_active());
+    for _ in 1..EAT_TICKS{app.tick_eating(0.05);}
+    assert_eq!(app.survival.use_counter,0);assert!(!app.survival.effects.has(EffectKind::Poison));
+    app.tick_eating(0.05);app.mouse_right=false;
+    assert_eq!(app.held_stack().unwrap().count,1);assert_eq!(app.survival.use_counter,1);
+    let effect=app.survival.effects.get(EffectKind::Poison).unwrap();assert_eq!(effect.amplifier,0);assert!((effect.remaining-5.).abs()<1e-6);
+    let dir=std::env::temp_dir().join(format!("techcraft-batata-venenosa-{}",std::process::id()));
+    std::fs::create_dir(&dir).unwrap();let path=dir.join("mundo.dvxl");
+    app.current_world=Some(crate::shell::WorldEntry{name:"QA batata venenosa".into(),slug:"qa-batata-venenosa".into(),dir:dir.clone(),
+        save_path:path.clone(),seed:None,mode:None,size_bytes:0,modified_unix:None});
+    assert!(app.save_game());app.load_save_from(&path).unwrap();
+    assert_eq!(app.held_stack().unwrap().item,ITEM_POISONOUS_POTATO);assert_eq!(app.held_stack().unwrap().count,1);
+    assert_eq!(app.survival.use_counter,1);assert_eq!(app.survival.hunger,5.);
+    assert_eq!(app.survival.effects.amplifier(EffectKind::Poison),Some(0));
+    assert!((app.survival.effects.get(EffectKind::Poison).unwrap().remaining-5.).abs()<1e-6);
+    std::fs::remove_dir_all(dir).unwrap();
+    println!("POISONOUS_POTATO_APP_OK nutrition=2 saturation=1.2 poison_ticks=100 chance=60 own_rng_samples=1024 counter_saved=1 reopened=1");
+}

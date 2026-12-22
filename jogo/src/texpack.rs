@@ -1635,6 +1635,7 @@ const EXTRA_EXACT_TILES: &[(u16, &str)] = &[
     (tex::TILE_MUSHROOM_STEW, "item/mushroom_stew"),
     (tex::TILE_RABBIT_STEW,"item/rabbit_stew"),
     (tex::TILE_PUMPKIN_PIE,"item/pumpkin_pie"),
+    (tex::TILE_POISONOUS_POTATO,"item/poisonous_potato"),
     (tex::TILE_POWERED_RAIL_OFF, "block/powered_rail"),
     (tex::TILE_POWERED_RAIL_ON, "block/powered_rail_on"),
     (tex::TILE_DETECTOR_RAIL_OFF, "block/detector_rail"),
@@ -1873,6 +1874,7 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
     i!("ensopado de cogumelos", "item/mushroom_stew"),
     i!("ensopado de coelho","item/rabbit_stew"),
     i!("torta de abobora","item/pumpkin_pie"),
+    i!("batata venenosa","item/poisonous_potato"),
     i!("carne bovina crua", "item/beef"),
     i!("bife", "item/cooked_beef"),
     i!("balde de leite", "item/milk_bucket"),
@@ -2113,7 +2115,7 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
 // These sprites patch the two inventory menus only. The atlas and
 // item_icons used by the approved hotbar and held items stay unchanged.
 const MENU_FLAT_ICONS: &[(&str, &str)] = &[
-    ("ensopado de coelho","item/rabbit_stew"),("torta de abobora","item/pumpkin_pie"),
+    ("ensopado de coelho","item/rabbit_stew"),("torta de abobora","item/pumpkin_pie"),("batata venenosa","item/poisonous_potato"),
     ("barco de carvalho", "item/oak_boat"),
     ("carrinho de mina", "item/minecart"),
     ("sela", "item/saddle"),
@@ -2129,7 +2131,7 @@ const MENU_FLAT_ICONS: &[(&str, &str)] = &[
 const DROP_ITEM_ASSETS: &[(crate::item::ItemId, &str)] = {
     use crate::item::*;
     &[
-        (ITEM_RABBIT_STEW,"item/rabbit_stew"),(ITEM_PUMPKIN_PIE,"item/pumpkin_pie"),
+        (ITEM_RABBIT_STEW,"item/rabbit_stew"),(ITEM_PUMPKIN_PIE,"item/pumpkin_pie"),(ITEM_POISONOUS_POTATO,"item/poisonous_potato"),
         (ITEM_OAK_BOAT, "item/oak_boat"),
         (ITEM_MINECART, "item/minecart"),
         (ITEM_BEETROOT, "item/beetroot"),
@@ -3472,4 +3474,24 @@ fn pumpkin_pie_local_item_all_five_paths(){
     assert_eq!(crate::vanilla_data::vanilla_keys_for("torta de abobora"),Some(&["item.minecraft.pumpkin_pie"][..]));
     std::fs::remove_dir_all(tmp).unwrap();
     println!("PUMPKIN_PIE_ART_OK tile=1 hotbar=1 inventory=1 creative=1 drop=1 name=1");
+}
+
+#[cfg(test)]
+#[test]
+fn poisonous_potato_local_item_all_five_paths(){
+    use crate::item::ITEM_POISONOUS_POTATO;
+    let tmp=std::env::temp_dir().join(format!("techcraft-batata-venenosa-art-{}",std::process::id()));
+    let path=tmp.join(texture_rel("item/poisonous_potato"));std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path,[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,6,0,0,0,31,21,196,137,0,0,0,13,73,68,65,84,120,156,99,8,168,208,248,15,0,3,252,1,240,228,95,232,199,0,0,0,0,73,69,78,68,174,66,96,130u8]).unwrap();
+    let pack=load_from_path(&tmp).unwrap();let rgba=[80,120,40,255];let n=(tex::TILE_SIZE*tex::TILE_SIZE*4)as usize;
+    let mut atlas=tex::generate_atlas();apply_pack_to_atlas(&pack,&mut atlas);
+    let off=tex::TILE_POISONOUS_POTATO as usize*n;
+    assert_eq!(&atlas[off..off+4],&rgba);
+    assert_eq!(pack.item_icon("batata venenosa").unwrap().pixel(0,0),rgba);
+    assert_eq!(pack.inventory_model_sprite("batata venenosa").unwrap().rects[0].color,rgba);
+    assert_eq!(pack.creative_model_sprite("batata venenosa").unwrap().rects[0].color,rgba);
+    assert_eq!(pack.drop_icons.iter().find(|(i,_)|*i==ITEM_POISONOUS_POTATO).unwrap().1.pixel(0,0),rgba);
+    assert_eq!(crate::vanilla_data::vanilla_keys_for("batata venenosa"),Some(&["item.minecraft.poisonous_potato"][..]));
+    std::fs::remove_dir_all(tmp).unwrap();
+    println!("POISONOUS_POTATO_ART_OK tile=1 hotbar=1 inventory=1 creative=1 drop=1 name=1");
 }

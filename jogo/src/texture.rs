@@ -482,7 +482,8 @@ pub const TILE_PAINTING_BACK:u16=TILE_PAINTING_FIRST+crate::painting::MAX_VARIAN
 pub const TILE_PAINTING_ITEM:u16=TILE_PAINTING_BACK+1;
 pub const TILE_RABBIT_STEW:u16=TILE_PAINTING_ITEM+1;
 pub const TILE_PUMPKIN_PIE:u16=TILE_RABBIT_STEW+1;
-pub const ATLAS_LAYERS: u32 = TILE_PUMPKIN_PIE as u32 + 1;
+pub const TILE_POISONOUS_POTATO:u16=TILE_PUMPKIN_PIE+1;
+pub const ATLAS_LAYERS: u32 = TILE_POISONOUS_POTATO as u32 + 1;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -4539,6 +4540,13 @@ pub fn generate_atlas() -> Vec<u8> {
             if y>=10||x==3||x==12{[166,99,37,255]}else{[226,134,37,255]}
         }else{[0,0,0,0]};
         out.extend_from_slice(&rgba);
+    }}
+    // Own neutral fallback, original food sprite imported from local pack.
+    for y in 0..TILE_SIZE as i32{for x in 0..TILE_SIZE as i32{
+        let (x,y)=(x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32);
+        let rgba=if (3..=12).contains(&x)&&(4..=11).contains(&y)&&(x-7).abs()+(y-7).abs()<8{
+            if (x+2*y)%5==0{[96,119,43,255]}else{[155,163,63,255]}
+        }else{[0,0,0,0]};out.extend_from_slice(&rgba);
     }}
     debug_assert_eq!(out.len(), (ATLAS_LAYERS * TILE_SIZE * TILE_SIZE * 4) as usize);
     out
