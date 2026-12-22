@@ -202,6 +202,21 @@ mod tests{
             assert_eq!(save_version_of(&bytes),Some(SAVE_VERSION_PAINTINGS));
             let mut loaded=game_from_bytes(&bytes).unwrap().world;
             assert_eq!(loaded.paintings(),&[selected.clone()]);
+            // O save grava somente chunks editados. Em uma orientação,
+            // a célula de ar do quadro cruza para um chunk vazio não
+            // editado; simule sua chegada pelo streaming antes de quebrar.
+            let n=selected.offset();
+            for cell in selected.cells(){
+                for q in [cell,IVec3::new(cell.x-n.x,cell.y,cell.z-n.z)]{
+                    let cp=ChunkPos::from_world(q.x,q.z);
+                    if !loaded.contains_chunk(cp){
+                        assert!(loaded.prune_paintings().is_empty());
+                        assert!(w.chunks().find(|c|c.pos==cp).is_some_and(|c|!c.edited));
+                        loaded.insert_chunk(crate::chunk::Chunk::new(cp));
+                    }
+                }
+            }
+            assert!(selected.supported(&loaded));
             let support=IVec3::new(at.x-normal.x,at.y,at.z-normal.z);
             let cp=ChunkPos::from_world(support.x,support.z);
             let removed=loaded.remove_chunk(cp).unwrap();
