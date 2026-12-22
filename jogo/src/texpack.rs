@@ -1644,6 +1644,8 @@ const EXTRA_EXACT_TILES: &[(u16, &str)] = &[
     (tex::TILE_ITEM_FRAME_WOOD, "block/birch_planks"),
     (tex::TILE_INK_SAC,"item/ink_sac"),
     (tex::TILE_GLOW_INK_SAC,"item/glow_ink_sac"),
+    (tex::TILE_GLOW_ITEM_FRAME,"item/glow_item_frame"),
+    (tex::TILE_GLOW_FRAME_BACK,"block/glow_item_frame"),
     (tex::TILE_DARK_OAK_LOG_TOP, "block/dark_oak_log_top"),
     (tex::TILE_PUMPKIN_SIDE, "block/pumpkin_side"),
     (tex::TILE_PUMPKIN_TOP, "block/pumpkin_top"),
@@ -1892,6 +1894,7 @@ pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
     i!("moldura de item", "item/item_frame"),
     i!("bolsa de tinta","item/ink_sac"),
     i!("bolsa de tinta brilhante","item/glow_ink_sac"),
+    i!("moldura brilhante","item/glow_item_frame"),
     i!("foguete de papel", "item/firework_rocket"),
     i!("estrela do vazio", "item/nether_star"),
     ItemIconSpec {

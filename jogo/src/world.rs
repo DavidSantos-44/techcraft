@@ -229,6 +229,14 @@ impl World {
     pub fn item_frames(&self) -> &[crate::item_frame::ItemFrame] {
         &self.item_frames
     }
+    /// Aplica a variante do envelope v54 a um único registro FRM2.
+    /// Recusa marcadores do navio, duplicações e identidades ausentes.
+    pub(crate) fn restore_glow_frame(&mut self,at:IVec3,facing:u8)->bool{
+        if let Some(f)=self.item_frames.iter_mut().find(|f|f.at==at&&f.facing==facing&&!f.ship_marker&&!f.glow){
+            f.glow=true;return true;
+        }
+        false
+    }
 
     /// Marcador do navio: nunca recria loot após retirar ou quebrar.
     pub fn register_ship_frame(&mut self, frame: crate::item_frame::ItemFrame) -> bool {

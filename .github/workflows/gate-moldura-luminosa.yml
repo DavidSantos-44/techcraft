@@ -1,0 +1,37 @@
+name: "TechCraft: moldura luminosa, tinta local e save"
+on:
+  push:
+    branches: ['dot/moldura-luminosa-vanilla']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  glow:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Provar moldura, lulas e regressões
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --lib --test pacote_texturas --test final --test survival -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          foreach($marker in @('GLOW_FRAME_STATE_OK recipe=2 faces=2 rotations=16 reopens=1 corrupted=1 nested=3','GLOW_FRAME_APP_OK placed=2 normal_dark=1 item_full_light=1 chunk_light_unchanged=1 reopened=1 drops=2','GLOW_FRAME_LOCAL_MODEL_OK parent=1 variants=2 quads=2 uv_equal=1','GLOW_FRAME_LOCAL_ART_OK glow_item=1 glow_back=1 ordinary_back=1','SQUID_BEHAVIOR_OK kinds=2 ink=1 motion=1 light_unchanged=1 dry_damage=2 reopened=1','GENERAL_FRAME_APP_OK placed=1 inserted=1 rotations=8 held_attack_no_repeat=1 reopens=1 recovered=2')){
+            if($status -ne 0 -or $out -cnotcontains $marker){throw "Faltou $marker"}
+          }
+      - name: Compilar jogo e preparadores
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --all-targets

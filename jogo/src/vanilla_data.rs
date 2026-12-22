@@ -647,6 +647,7 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("elitros", &["item.minecraft.elytra"]),
     ("membrana de phantom", &["item.minecraft.phantom_membrane"]),
     ("moldura de item", &["item.minecraft.item_frame"]),
+    ("moldura brilhante", &["item.minecraft.glow_item_frame"]),
     ("bolsa de tinta", &["item.minecraft.ink_sac"]),
     ("bolsa de tinta brilhante", &["item.minecraft.glow_ink_sac"]),
     ("lula", &["entity.minecraft.squid"]),
@@ -2201,6 +2202,7 @@ fn read_model_pieces<F: FnMut(&str) -> Option<Vec<u8>>>(
     }
     // Entidade: não há blockstate da moldura no Java.
     queue.push(crate::vanilla_model::ITEM_FRAME_MODEL.to_string());
+    queue.push(crate::vanilla_model::GLOW_FRAME_MODEL.to_string());
     let mut models: Vec<(String, Vec<u8>)> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     while let Some(reference) = queue.pop() {

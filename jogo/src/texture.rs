@@ -450,7 +450,9 @@ pub const TILE_INK_SAC:u16=TILE_ITEM_FRAME_WOOD+1;
 pub const TILE_GLOW_INK_SAC:u16=TILE_INK_SAC+1;
 pub const TILE_SQUID_SHEET:u16=TILE_GLOW_INK_SAC+1;
 pub const TILE_GLOW_SQUID_SHEET:u16=TILE_SQUID_SHEET+1;
-pub const ATLAS_LAYERS: u32 = TILE_GLOW_SQUID_SHEET as u32 + 1;
+pub const TILE_GLOW_ITEM_FRAME:u16=TILE_GLOW_SQUID_SHEET+1;
+pub const TILE_GLOW_FRAME_BACK:u16=TILE_GLOW_ITEM_FRAME+1;
+pub const ATLAS_LAYERS: u32 = TILE_GLOW_FRAME_BACK as u32+1;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -1998,11 +2000,12 @@ fn pixel_legado16(tile: u16, x: i32, y: i32) -> [u8; 4] {
             else{shade(if tile==TILE_INK_SAC{[0.12,0.15,0.23]}else{[0.18,0.8,0.73]},0.83+rand(tile,x+8,y+8,171)*0.27)}
         }
         TILE_ITEM_FRAME_WOOD => shade([0.72,0.57,0.36],0.85+0.15*rand(tile,x,y,172)),
-        TILE_ITEM_FRAME | TILE_ITEM_FRAME_BACK => {
-            let frame = tile == TILE_ITEM_FRAME;
+        TILE_ITEM_FRAME | TILE_ITEM_FRAME_BACK | TILE_GLOW_ITEM_FRAME | TILE_GLOW_FRAME_BACK => {
+            let frame = matches!(tile,TILE_ITEM_FRAME|TILE_GLOW_ITEM_FRAME);
+            let bright=matches!(tile,TILE_GLOW_ITEM_FRAME|TILE_GLOW_FRAME_BACK);
             if frame && !(2..=13).contains(&x) || frame && !(2..=13).contains(&y) { [0,0,0,0] }
             else if frame && (x<4 || x>11 || y<4 || y>11) {shade([0.67,0.47,0.27],1.)}
-            else {shade([0.45,0.28,0.15],0.9+0.15*rand(tile,x,y,173))}
+            else {shade(if bright{[0.45,0.55,0.36]}else{[0.45,0.28,0.15]},0.9+0.15*rand(tile,x,y,173))}
         }
         TILE_SALMON | TILE_COOKED_SALMON | TILE_TROPICAL_FISH => {
             // Desenho próprio só no fallback sem a instalação local.
@@ -4424,6 +4427,11 @@ pub fn generate_atlas() -> Vec<u8> {
     }
     out.extend_from_slice(&crate::mob_model::procedural_sheet(crate::mob_model::EntitySheet::Squid));
     out.extend_from_slice(&crate::mob_model::procedural_sheet(crate::mob_model::EntitySheet::GlowSquid));
+    for tile in [TILE_GLOW_ITEM_FRAME,TILE_GLOW_FRAME_BACK]{
+        for y in 0..TILE_SIZE as i32{for x in 0..TILE_SIZE as i32{
+            out.extend_from_slice(&pixel_legado16(tile,x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32));
+        }}
+    }
     debug_assert_eq!(out.len(), (ATLAS_LAYERS * TILE_SIZE * TILE_SIZE * 4) as usize);
     out
 }

@@ -2196,3 +2196,21 @@ fn lulas_e_tintas_importam_as_quatro_folhas_locais_sem_deslocar_moldura(){
     std::fs::remove_dir_all(dir).unwrap();
     println!("SQUID_LOCAL_ART_OK sheets=2 icons=2 prior_layers=1");
 }
+
+#[test]
+fn glow_frame_importa_fundo_e_icone_local_preservando_quadro_normal(){
+    let dir=temp_dir("glow-frame-local");
+    let jar=dir.join("glow-frame.jar");
+    std::fs::write(&jar,encode_zip(&[
+        ("assets/minecraft/textures/item/glow_item_frame.png",0,solid_png(16,16,[78,213,160,255])),
+        ("assets/minecraft/textures/block/glow_item_frame.png",0,solid_png(16,16,[34,150,88,255])),
+        ("assets/minecraft/textures/block/item_frame.png",0,solid_png(16,16,[95,40,20,255])),
+    ])).unwrap();
+    let pack=load_from_path(&jar).unwrap();
+    assert_eq!(pack.item_icon("moldura brilhante").unwrap().pixel(0,0),[78,213,160,255]);
+    assert_eq!(pack.tile(tex::TILE_GLOW_FRAME_BACK).unwrap().pixel(0,0),[34,150,88,255]);
+    assert_eq!(pack.tile(tex::TILE_ITEM_FRAME_BACK).unwrap().pixel(0,0),[95,40,20,255]);
+    assert_eq!(tex::TILE_GLOW_ITEM_FRAME,tex::TILE_GLOW_SQUID_SHEET+1);
+    std::fs::remove_dir_all(dir).unwrap();
+    println!("GLOW_FRAME_LOCAL_ART_OK glow_item=1 glow_back=1 ordinary_back=1");
+}

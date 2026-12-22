@@ -3791,7 +3791,7 @@ impl App {
     }
     fn frame_break_drops(&mut self,f:crate::item_frame::ItemFrame){
         if let Some(content)=f.stack(&self.items){self.drop_frame_stack(f,content);}
-        let frame=ItemStack::new(&self.items,crate::item::ITEM_ITEM_FRAME,1);
+        let frame=ItemStack::new(&self.items,f.item_id(),1);
         self.drop_frame_stack(f,frame);
         self.notify_frame(f);
     }
@@ -5261,11 +5261,11 @@ impl App {
                 println!("Armadura vestida ({} pontos).", self.survival.armor_points(&self.items));
                 return;
             }
-            if self.held_stack().is_some_and(|s|s.item==crate::item::ITEM_ITEM_FRAME){
+            if let Some(held_frame)=self.held_stack().filter(|s|matches!(s.item,crate::item::ITEM_ITEM_FRAME|crate::item::ITEM_GLOW_ITEM_FRAME)){
                 if initial_click{
                     let reach=if self.survival.mode.is_creative(){5.0}else{4.5};
                     if let Some(target)=crate::raycast::raycast_selection(&self.world,eye,dir,reach){
-                        if let Some(frame)=crate::item_frame::ItemFrame::placed(target.place_pos(),target.normal){
+                        if let Some(frame)=crate::item_frame::ItemFrame::placed_variant(target.place_pos(),target.normal,held_frame.item==crate::item::ITEM_GLOW_ITEM_FRAME){
                             if self.world.place_item_frame(frame){
                                 if self.survival.mode==GameMode::Survival{
                                     self.survival.inventory.consume_from(self.survival.inventory.selected,1);
@@ -10580,13 +10580,14 @@ impl App {
                 || !f.is_supported(&self.world){continue;}
             let center=f.center();
             if view.is_some_and(|view|outside_entity_sides(view,center,0.90)){continue;}
-            let light=self.light_at(center);
+            let mut light=self.light_at(center);
+            if f.glow{light[1]=light[1].max(5./15.);}
             let wood=crate::texture::TILE_ITEM_FRAME_WOOD;
-            let back=crate::texture::TILE_ITEM_FRAME_BACK;
+            let back=if f.glow{crate::texture::TILE_GLOW_FRAME_BACK}else{crate::texture::TILE_ITEM_FRAME_BACK};
             let n=f.normal();let(right,up)=f.plane();
             let transform=|v:[f32;3]|right*v[0]+up*v[1]+n*v[2];
             let mut surface=0.0f32;
-            if let Some(quads)=models.and_then(|m|m.item_frame()){
+            if let Some(quads)=models.and_then(|m|if f.glow{m.glow_frame()}else{m.item_frame()}){
                 for q in quads{
                     if q.tile==back && q.normal[2]>0.99{
                         surface=surface.max(q.corners[0][2]);
@@ -10623,7 +10624,7 @@ impl App {
             let Some(def)=self.items.get(stack.item)else{continue;};
             let start=out.len();
             push_dropped_item_bounded(out,Some(def),&self.world.registry,models,
-                Vec3::ZERO,0.,light,drop_layer_limit);
+                Vec3::ZERO,0.,if f.glow{[1.,1.]}else{light},drop_layer_limit);
             let (sin,cos)=((f.rotation as f32)*std::f32::consts::FRAC_PI_4).sin_cos();
             let rotate=|v:[f32;3]|transform([v[0]*cos+v[1]*sin,-v[0]*sin+v[1]*cos,v[2]]);
             // Blocos mantêm volume do modelo local; itens planos
@@ -18538,5 +18539,61 @@ mod squid_app_candidate_tests{
         assert!(restored.drops.iter().any(|d|d.stack.item==ITEM_GLOW_INK_SAC));
         std::fs::remove_dir_all(dir).unwrap();
         println!("SQUID_APP_OK ordinary=1 glowing=1 ink_types=2 vertices_each=324 reopened=1 darkness=1");
+    }
+}
+
+#[cfg(test)]
+mod glow_frame_app_tests{
+    use super::*;
+    use crate::{item::{ITEM_GLOW_ITEM_FRAME,ITEM_ITEM_FRAME,ITEM_STICK},item_frame::ItemFrame};
+    #[test]
+    fn moldura_luminosa_coloca_roda_e_ilumina_so_entidade(){
+        let mut app=App::build(AudioEngine::silent_for_test);
+        app.world=World::new(63);
+        let support=IVec3::new(8,160,8);
+        app.world.set_block_quiet(support,STONE);
+        app.world.set_block_quiet(support+IVec3::new(2,0,0),STONE);
+        let n=IVec3::new(0,0,1);
+        let glow=ItemFrame::placed_variant(support+n,n,true).unwrap();
+        let normal=ItemFrame::placed(support+IVec3::new(2,0,0)+n,n).unwrap();
+        app.survival.mode=GameMode::Survival;app.screen=ShellScreen::Playing;app.grabbed=true;app.ui_open=false;
+        let aim=|a:&mut App,f:ItemFrame|{
+            let p=f.center();
+            a.player=Player::new(Vec3::new(p.x,159.,p.z+2.));
+            let v=p-a.player.eye();
+            a.player.yaw=0.;a.player.pitch=v.y.atan2(-v.z);
+        };
+        for f in [glow,normal]{
+            aim(&mut app,f);
+            app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,f.item_id(),1));
+            app.use_right(true);assert!(app.survival.inventory.slots[0].is_none());
+            app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_STICK,2));
+            app.use_right(true);assert_eq!(app.survival.inventory.slots[0].unwrap().count,1);
+            app.use_right(true);
+        }
+        assert_eq!(app.world.item_frames().len(),2);
+        let probes=[glow.at,glow.support(),normal.at,normal.support()];
+        let before=probes.map(|p|app.world.get_light(p));
+        let mut verts=Vec::new();app.ship_frame_vertices(&mut verts,None);
+        assert!(verts.iter().any(|v|v.tile==crate::texture::TILE_GLOW_FRAME_BACK as u32));
+        assert!(verts.iter().any(|v|v.tile==crate::texture::TILE_ITEM_FRAME_BACK as u32));
+        let bright=verts.iter().filter(|v|v.position[0]<9.5).collect::<Vec<_>>();
+        let dark=verts.iter().filter(|v|v.position[0]>9.5).collect::<Vec<_>>();
+        assert!(!bright.is_empty()&&!dark.is_empty());
+        assert!(bright.iter().any(|v|v.light==[1.,1.]));
+        assert!(dark.iter().all(|v|v.light!=[1.,1.]));
+        assert_eq!(before,probes.map(|p|app.world.get_light(p)));
+        let bytes=save::world_to_bytes(&app.world);
+        app.world=save::game_from_bytes(&bytes).unwrap().world;
+        aim(&mut app,glow);
+        assert!(app.attack_ship_frame(app.player.eye(),app.player.look_dir()));
+        app.attack_cooldown=0.;
+        assert!(app.attack_ship_frame(app.player.eye(),app.player.look_dir()));
+        assert_eq!(app.drops.len(),2);
+        assert_eq!(app.drops[0].stack.item,ITEM_STICK);
+        assert_eq!(app.drops[1].stack.item,ITEM_GLOW_ITEM_FRAME);
+        assert_ne!(app.drops[1].stack.item,ITEM_ITEM_FRAME);
+        assert_eq!(app.world.item_frames().len(),1);
+        println!("GLOW_FRAME_APP_OK placed=2 normal_dark=1 item_full_light=1 chunk_light_unchanged=1 reopened=1 drops=2");
     }
 }
