@@ -122,6 +122,14 @@ fn compute_light_into<F: Fn(IVec3) -> (BlockId, u8, u8)>(
     ambient_sky: Option<u8>,
     reset: bool,
 ) {
+    #[cfg(all(test,feature="qa-light-bound"))]
+    if let Some(mode)=APP_LIGHT_MODE.with(|c|c.get()){
+        return match mode {
+            0=>compute_light_queued::<_,Vec<(i32,i32,i32)>>(chunk,summaries,(ox,oz),border,ambient_sky,reset),
+            3=>compute_light_queued::<_,LinearBoundQueue>(chunk,summaries,(ox,oz),border,ambient_sky,reset),
+            _=>unreachable!("modo QA luz"),
+        };
+    }
     #[cfg(feature="qa-light-bound")]
     if bound_enabled() {
         if linear_enabled(){return compute_light_queued::<_,LinearBoundQueue>(chunk,summaries,(ox,oz),border,ambient_sky,reset);}
@@ -134,6 +142,10 @@ fn compute_light_into<F: Fn(IVec3) -> (BlockId, u8, u8)>(
     compute_light_queued::<_,Vec<(i32,i32,i32)>>(chunk,summaries,(ox,oz),border,ambient_sky,reset);
 }
 
+#[cfg(all(test,feature="qa-light-bound"))]
+thread_local!{static APP_LIGHT_MODE:std::cell::Cell<Option<u8>>=const{std::cell::Cell::new(None)};}
+#[cfg(all(test,feature="qa-light-bound"))]
+pub(crate) fn qa_replace_light_mode(mode:Option<u8>)->Option<u8>{APP_LIGHT_MODE.with(|c|c.replace(mode))}
 #[cfg(feature="qa-light-linear")]
 fn linear_enabled()->bool {
     static FLAG:std::sync::OnceLock<bool>=std::sync::OnceLock::new();

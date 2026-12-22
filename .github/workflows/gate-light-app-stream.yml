@@ -1,0 +1,55 @@
+name: "TechCraft: relight App e streaming A/B"
+on:
+  push:
+    branches: ['dot/qa-light-app-stream']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  DADOS_MINECRAFT: 'off'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  exact:
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          save-if: 'false'
+      - name: Ordem de publicação e regressão real
+        run: |
+          $env:TECHCRAFT_PERF_LIGHT_LINEAR='1'
+          $env:TECHCRAFT_PERF_LIGHT_BOUND='1'
+          $out=@(cargo +stable test --locked --features render,audio,experimental-mesh-sections-app,qa-light-bound --lib --test dot_reluz_bordas --test dot_reluz_rascunho --test dot_remesh_luz --test agua_vanilla -- --nocapture --test-threads=1)
+          $code=$LASTEXITCODE
+          $out|Write-Output
+          if($code -ne 0){throw 'regressao luz App'}
+          $out=@($out | ForEach-Object {$_ -creplace '^test [^ ]+ \.\.\. ',''})
+          if(-not ($out -cmatch '^LIGHT_APP_ORDER_OK dims=2 edits=16 inserts=32 units=[0-9]+ bytes=[0-9]+ glowstone=1 stale=1$')){throw 'oracle App'}
+          cargo +stable check --locked --features render,audio --all-targets
+          if($LASTEXITCODE -ne 0){throw 'default'}
+      - name: CPU release 120 pares por dimensão e cenário
+        run: |
+          $out=@(cargo +stable test --locked --release --features render,audio,qa-light-bound --lib light_app_bench_stream_budget -- --ignored --nocapture --test-threads=1)
+          $code=$LASTEXITCODE
+          $out|Write-Output
+          if($code -ne 0){throw 'bench'}
+          $out=@($out | ForEach-Object {$_ -creplace '^test [^ ]+ \.\.\. ',''})
+          if(@($out|Where-Object {$_ -cmatch '^LIGHT_APP_CPU dim='}).Count -ne 6){throw 'medicoes incompletas'}
+          foreach($dim in @('Overworld','Infernal')){
+            if($out -cnotcontains "LIGHT_APP_STREAM dim=$dim samples=120 exact=1 order=1"){throw "stream $dim"}
+            if(-not ($out -cmatch "^LIGHT_APP_BUDGET dim=$dim edits=120 frames_a=[0-9]+ frames_b=[0-9]+ exact=1$")){throw "budget $dim"}
+          }

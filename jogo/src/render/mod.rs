@@ -2856,26 +2856,7 @@ impl App {
             }
             let pos = chunk.pos;
             if self.streamer.complete_load(pos) {
-                let t = Instant::now();
-                // Um gateway pode ter preparado o terreno enquanto a
-                // geração assíncrona estava em voo. Preserve o residente.
-                self.world.insert_generated_chunk(chunk);
-                self.check_chorus_support_on_arrival(pos);
-                if let Some(profile)=&self.city_profile {
-                    profile.accept_sentries(pos,&self.world,&mut self.endgame);
-                }
-                self.falling.loaded(&self.world,pos);
-                self.horses.spawn_chunk(&self.world, pos);
-                self.campfire_view.load(&self.world,pos);
-                self.cod.spawn_chunk(&self.world,pos);
-                // Fluido congelado na fronteira retoma ao carregar.
-                self.fluids.notify_chunk_border(&self.world, pos);
-                self.carts.refresh_detector_chunk(&self.world, pos);
-                self.flush_cart_detectors();
-                self.redstone.revalidate_detector_chunk(&self.world, pos);
-                self.redstone.revalidate_powered_rails(&self.world, pos);
-                budget.spend(StreamQueue::Insert, t.elapsed().as_secs_f32() * 1000.0);
-                self.queue_chunk_and_neighbors(pos);
+                self.publish_streamed_chunk(chunk,budget);
                 inserted += 1;
             } else {
                 discarded += 1;
@@ -2884,6 +2865,54 @@ impl App {
             // Pedido cancelado (jogador foi embora): descarta o chunk.
         }
         inserted
+    }
+
+    /// Publicação residente de um resultado aceito pelo streamer; o orçamento
+    /// mede o mesmo grupo indivisível de luz e demais notificações.
+    fn publish_streamed_chunk(&mut self,chunk:crate::chunk::Chunk,budget:&mut FrameBudget) {
+        let pos=chunk.pos;
+        let t = Instant::now();
+        // Um gateway pode ter preparado o terreno enquanto a
+        // geração assíncrona estava em voo. Preserve o residente.
+        self.world.insert_generated_chunk(chunk);
+        self.check_chorus_support_on_arrival(pos);
+        if let Some(profile)=&self.city_profile {
+            profile.accept_sentries(pos,&self.world,&mut self.endgame);
+        }
+        self.falling.loaded(&self.world,pos);
+        self.horses.spawn_chunk(&self.world, pos);
+        self.campfire_view.load(&self.world,pos);
+        self.cod.spawn_chunk(&self.world,pos);
+        // Fluido congelado na fronteira retoma ao carregar.
+        self.fluids.notify_chunk_border(&self.world, pos);
+        self.carts.refresh_detector_chunk(&self.world, pos);
+        self.flush_cart_detectors();
+        self.redstone.revalidate_detector_chunk(&self.world, pos);
+        self.redstone.revalidate_powered_rails(&self.world, pos);
+        budget.spend(StreamQueue::Insert, t.elapsed().as_secs_f32() * 1000.0);
+        self.queue_chunk_and_neighbors(pos);
+    }
+
+    fn publish_fluid_relight(&mut self,relit:&[ChunkPos]) {
+        for &pos in relit { self.queue_chunk_and_neighbors(pos); }
+    }
+    fn drain_fluid_relight(&mut self)->Vec<ChunkPos> {
+        let center = ChunkPos::from_world(
+            self.player.pos.x.floor() as i32,
+            self.player.pos.z.floor() as i32,
+        );
+        let mut fluids = std::mem::replace(&mut self.fluids, FluidSystem::new());
+        let relit = if self.relight_legacy_mesh {
+            fluids.process_light_legacy_mesh(&mut self.world, Some(center))
+        } else {
+            fluids.process_light(&mut self.world, Some(center))
+        };
+        self.fluids = fluids;
+        if let Some(probe) = &mut self.snapshot_probe {
+            probe.records_relight(relit.len());
+        }
+        self.publish_fluid_relight(&relit);
+        relit
     }
 
     fn queue_chunk_and_neighbors(&mut self, pos: ChunkPos) {
@@ -10313,23 +10342,7 @@ impl App {
             // frame: chunk que terminou pede remesh com a luz nova.
             // Roda todo frame (não só com mudança) para o backlog
             // drenar entre um espalhamento e outro.
-            let center = ChunkPos::from_world(
-                self.player.pos.x.floor() as i32,
-                self.player.pos.z.floor() as i32,
-            );
-            let mut fluids = std::mem::replace(&mut self.fluids, FluidSystem::new());
-            let relit = if self.relight_legacy_mesh {
-                fluids.process_light_legacy_mesh(&mut self.world, Some(center))
-            } else {
-                fluids.process_light(&mut self.world, Some(center))
-            };
-            self.fluids = fluids;
-            if let Some(probe) = &mut self.snapshot_probe {
-                probe.records_relight(relit.len());
-            }
-            for pos in relit {
-                self.queue_chunk_and_neighbors(pos);
-            }
+            let _=self.drain_fluid_relight();
         }
         // Agricultura: random tick ao redor do jogador (principal e infernal,
         // onde a verruga cresce na areia de almas).
@@ -18924,6 +18937,8 @@ mod entity_scratch_test;
 mod entity_view_test;
 #[cfg(all(test,feature="qa-entity-face-array"))]
 mod entity_face_array_test;
+#[cfg(all(test,feature="qa-light-bound"))]
+mod relight_app_test;
 #[cfg(test)]
 mod sheep_scene_tests;
 
