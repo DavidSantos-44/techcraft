@@ -803,3 +803,45 @@ fn jukebox_auditoria_instalacao_java_local(){
     }
     println!("JUKEBOX_REFERENCE_LOCAL_OK discs=19");
 }
+
+#[cfg(feature="experimental-jukebox")]
+#[test]
+fn jukebox_texto_local_pasta_jar_e_lang_separado(){
+    use jogo_voxel::jukebox::disc_id;
+    let root=temp_dir("jukebox-local-text");
+    let catalog=root.join("catalog");let lang=root.join("lang");
+    let path="data/minecraft/jukebox_song/cat.json";
+    let body=r#"{"sound_event":"fixture:sound","description":{"translate":"fixture.desc","with":[{"text":"42"}]},"length_in_seconds":1,"comparator_output":1}"#;
+    write(&catalog.join(path),body);
+    let lang_path=lang.join("assets/minecraft/lang/pt_br.json");
+    write(&lang_path,r#"{"fixture.desc":"Teste %s","record.nowPlaying":"Faixa QA: %1$s"}"#);
+    let jar=root.join("fixture.jar");
+    std::fs::write(&jar,build_zip(&[(path,body.as_bytes(),true)])).unwrap();
+    let id=disc_id("cat").unwrap();
+    for base in [catalog,jar]{
+        let no_lang=jogo_voxel::vanilla_data::load_from_paths(&[base.clone()]).unwrap();
+        assert_eq!(no_lang.jukebox_texts.description(id),None);
+        let data=jogo_voxel::vanilla_data::load_from_paths(&[base,lang_path.clone()]).unwrap();
+        assert_eq!(data.jukebox_texts.description(id),Some("Teste 42"));
+        assert_eq!(data.jukebox_texts.now_playing(id),Some("Faixa QA: Teste 42"));
+    }
+    std::fs::remove_dir_all(root).unwrap();
+    println!("JUKEBOX_TEXT_DATA_OK sources=2 separated_lang=1 missing=2 fixture_only=1");
+}
+
+#[cfg(feature="experimental-jukebox")]
+#[test]
+#[ignore="requer instalação Java 1.21.1 já existente: TECHCRAFT_TEST_JUKEBOX_JAR e TECHCRAFT_TEST_JUKEBOX_LANG"]
+fn jukebox_texto_auditoria_local_pt_br(){
+    let jar=PathBuf::from(std::env::var_os("TECHCRAFT_TEST_JUKEBOX_JAR").expect("jar local"));
+    let lang=PathBuf::from(std::env::var_os("TECHCRAFT_TEST_JUKEBOX_LANG").expect("path assets ou pt_br.json local"));
+    assert!(jar.is_absolute()&&jar.is_file()&&lang.is_absolute()&&lang.exists());
+    let data=jogo_voxel::vanilla_data::load_from_paths(&[jar,lang]).unwrap();
+    for name in jogo_voxel::jukebox::DISC_NAMES{
+        let id=jogo_voxel::jukebox::disc_id(name).unwrap();
+        let desc=data.jukebox_texts.description(id).expect("description component traduzido");
+        let overlay=data.jukebox_texts.now_playing(id).expect("record.nowPlaying no lang");
+        assert!(overlay.contains(desc));
+    }
+    println!("JUKEBOX_TEXT_REFERENCE_LOCAL_OK discs=19 descriptions=19 overlays=19");
+}

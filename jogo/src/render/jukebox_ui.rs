@@ -6,6 +6,31 @@ use crate::jukebox::{Playback,JUKEBOX_BLOCK};
 #[cfg(test)]
 use crate::jukebox::SongCatalog;
 
+#[cfg(feature="experimental-jukebox-audio")]
+#[derive(Default)]
+pub(super) struct RecordNotice{
+    active:Option<(crate::audio::RecordKey,&'static str,f32)>,
+}
+#[cfg(feature="experimental-jukebox-audio")]
+impl RecordNotice{
+    fn start(&mut self,key:crate::audio::RecordKey,text:Option<&'static str>){
+        self.active=text.map(|text|(key,text,3.0));
+    }
+    fn stop(&mut self,key:crate::audio::RecordKey){
+        if self.active.is_some_and(|(k,_,_)|k==key){self.active=None;}
+    }
+    pub(super) fn advance(&mut self,dt:f32){
+        if let Some((_,_,remaining))=&mut self.active{
+            *remaining-=dt.max(0.);
+            if *remaining<=0.{self.active=None;}
+        }
+    }
+    pub(super) fn append(&self,hud:&mut Vec<crate::hud::HudVertex>,aspect:f32){
+        if let Some((_,label,remaining))=self.active{
+            crate::hud::push_record_notice(hud,label,aspect,remaining.min(1.));
+        }
+    }
+}
 impl App{
     pub(super) fn bind_jukebox_catalogs(&mut self){
         let catalog=crate::vanilla_data::global().map(|data|data.jukebox_songs.clone()).unwrap_or_default();
@@ -130,6 +155,7 @@ impl App{
         [gain*(1.-pan.max(0.)),gain*(1.+pan.min(0.))]
     }
     fn stop_all_jukebox_audio(&mut self){
+        self.jukebox_notice.active=None;
         if !self.jukebox_audio_active.is_empty()||self.jukebox_audio_paused{
             self.audio.stop_all_local_records();
             self.jukebox_audio_active.clear();
@@ -160,6 +186,7 @@ impl App{
             // reinicia nem busca a faixa: política estrita até auditoria
             // da versão Java 1.21.1 na instalação do jogador.
             self.audio.stop_local_record(key);
+            self.jukebox_notice.stop(key);
             self.jukebox_audio_active.retain(|(a,_)|*a!=key);
             let Playback::Started{disc,..}=event else{continue;};
             if key.dimension!=self.world.dimension||!self.streamer.is_active(ChunkPos::from_world(key.at.x,key.at.z))||self.jukebox_audio_active.len()>=crate::audio::MAX_LOCAL_RECORDS{continue;}
@@ -169,6 +196,7 @@ impl App{
             let gain=self.jukebox_record_gain(key.at);
             if self.audio.play_local_record(key,&song.sound_event,fallback.as_deref(),gain).is_some(){
                 self.jukebox_audio_active.push((key,disc));
+                self.jukebox_notice.start(key,crate::vanilla_data::global().and_then(|data|data.jukebox_texts.now_playing(disc)));
             }
         }
         // No máximo quatro chaves locais. Evitar faixa órfã mesmo se
@@ -178,7 +206,7 @@ impl App{
         while i<self.jukebox_audio_active.len(){
             let (key,disc)=self.jukebox_audio_active[i];
             if key.dimension!=self.world.dimension||!self.streamer.is_active(ChunkPos::from_world(key.at.x,key.at.z))||!self.world.jukebox_record(key.at).is_some_and(|r|r.playing&&r.stack.item==disc){
-                self.audio.stop_local_record(key);self.jukebox_audio_active.swap_remove(i);continue;
+                self.audio.stop_local_record(key);self.jukebox_notice.stop(key);self.jukebox_audio_active.swap_remove(i);continue;
             }
             let gain=self.jukebox_record_gain(key.at);
             self.audio.set_local_record_gain(key,gain);
@@ -311,6 +339,21 @@ mod tests{
 
     #[cfg(feature="experimental-jukebox-audio")]
     #[test]
+    fn jukebox_notice_cancels_by_anchor_expires_without_fabrication(){
+        let a=crate::audio::RecordKey{dimension:Dimension::Overworld,at:IVec3::new(0,70,0)};
+        let b=crate::audio::RecordKey{dimension:Dimension::Final,at:a.at};
+        let mut notice=RecordNotice::default();
+        notice.start(a,None);assert!(notice.active.is_none());
+        notice.start(a,Some("Fixture only"));notice.advance(0.5);notice.stop(b);
+        assert_eq!(notice.active,Some((a,"Fixture only",2.5)));
+        let mut hud=Vec::new();notice.append(&mut hud,16./9.);
+        assert!(!hud.is_empty());assert!(hud.iter().all(|v|v.position.iter().all(|x|x.is_finite()&&x.abs()<=1.)));
+        notice.stop(a);assert!(notice.active.is_none());
+        notice.start(b,Some("Fixture two"));notice.advance(3.0);assert!(notice.active.is_none());
+        println!("JUKEBOX_NOTICE_OK missing=1 different_dimension=1 hud=1 cancellation=1 expiration=1");
+    }
+    #[cfg(feature="experimental-jukebox-audio")]
+    #[test]
     fn jukebox_audio_app_local_pausa_retorno_estrito_menu(){
         struct Scratch(std::path::PathBuf);
         impl Drop for Scratch{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
@@ -340,6 +383,8 @@ mod tests{
         app.sync_jukebox_audio(false);
         let key=crate::audio::RecordKey{dimension:app.world.dimension,at};
         assert_eq!(app.jukebox_audio_active,vec![(key,disc)]);
+        // Synthetic local label tests the exact UI lifetime, independent of the global installed lang.
+        app.jukebox_notice.start(key,Some("Fixture notice"));
         let deadline=std::time::Instant::now()+std::time::Duration::from_secs(10);
         loop{
             app.audio.update(0.01);
@@ -353,11 +398,13 @@ mod tests{
         for _ in 0..10{app.audio.update(0.02);}
         assert_eq!(app.audio.local_record_frames_for_test(key),Some(played));
         assert_eq!(app.world.jukebox_record(at).unwrap().ticks,ticks);
+        assert_eq!(app.jukebox_notice.active,Some((key,"Fixture notice",3.0)));
         app.screen=ShellScreen::Playing;app.sync_jukebox_audio(false);app.audio.update(0.01);
         assert!(app.audio.local_record_frames_for_test(key).unwrap()>played);
         app.tick_jukeboxes(0.05);
         assert_eq!(app.world.jukebox_record(at).unwrap().ticks,ticks+1);
         app.resume_jukebox_dimension_audio();app.sync_jukebox_audio(false);
+        assert!(app.jukebox_notice.active.is_none());
         assert_eq!(app.audio.local_record_frames_for_test(key),None);
         assert!(app.world.jukebox_record(at).unwrap().playing);
         // Protege política estrita: Resumed não aciona áudio novamente.
@@ -365,9 +412,11 @@ mod tests{
         app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,disc,1));
         app.jukebox_interact(at);app.sync_jukebox_audio(false);
         assert_eq!(app.audio.local_record_frames_for_test(key),Some(0));
+        app.jukebox_notice.start(key,Some("Fixture notice"));
         app.screen=ShellScreen::Title;app.sync_jukebox_audio(false);
         assert_eq!(app.audio.local_record_frames_for_test(key),None);
         assert!(app.jukebox_audio_active.is_empty());
+        assert!(app.jukebox_notice.active.is_none());
         println!("JUKEBOX_AUDIO_APP_OK local=1 pause=1 same_pcm=1 clock=1 strict_resume_silent=1 menu_stop=1");
     }
     #[test]

@@ -2193,6 +2193,8 @@ struct App {
     jukebox_audio_active:Vec<(crate::audio::RecordKey,crate::item::ItemId)>,
     #[cfg(feature="experimental-jukebox-audio")]
     jukebox_audio_paused:bool,
+    #[cfg(feature="experimental-jukebox-audio")]
+    jukebox_notice:jukebox_ui::RecordNotice,
     /// Seed base do save (a de cada dimensão é derivada dela).
     base_seed: u64,
     fishing: crate::fishing::Fishing,
@@ -2587,6 +2589,8 @@ impl App {
             jukebox_audio_active:Vec::new(),
             #[cfg(feature="experimental-jukebox-audio")]
             jukebox_audio_paused:false,
+            #[cfg(feature="experimental-jukebox-audio")]
+            jukebox_notice:Default::default(),
             tech: TechState::new(),
             village: VillageState::default(),
             endgame: EndgameState::default(),
@@ -9212,6 +9216,8 @@ impl App {
     }
 
     fn update(&mut self, dt: f32) {
+        #[cfg(feature="experimental-jukebox-audio")]
+        if self.screen==ShellScreen::Playing{self.jukebox_notice.advance(dt);}
         #[cfg(feature="experimental-jukebox")]
         if self.screen==ShellScreen::Playing{self.tick_jukeboxes(dt);}
         if self.screen==ShellScreen::Playing&&!self.world.sign_texts().is_empty(){
@@ -13849,6 +13855,10 @@ impl ApplicationHandler for App {
                         self.debug_overlay.append(&mut hud, aspect, &info.lines());
                     } else {
                         self.debug_overlay.clear();
+                    }
+                    #[cfg(feature="experimental-jukebox-audio")]
+                    if self.screen==ShellScreen::Playing&&!self.ui_open{
+                        self.jukebox_notice.append(&mut hud,aspect);
                     }
                     // Barra do chefe (wither em qualquer dimensão;
                     // dragão na final).

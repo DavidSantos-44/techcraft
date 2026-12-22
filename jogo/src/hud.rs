@@ -3564,27 +3564,35 @@ fn push_java_inventory_item(v: &mut Vec<HudVertex>, rect: Rect, view: SlotView, 
 fn push_java_item_tooltip(v:&mut Vec<HudVertex>,panel:Rect,panel_h:f32,
     mouse:(f32,f32),view:SlotView,pack:&crate::texpack::TexturePack,aspect:f32)
 {
+    push_java_item_tooltip_with_data(v,panel,panel_h,mouse,view,&pack.hud().inventory_font,aspect,crate::vanilla_data::global());
+}
+
+fn push_java_item_tooltip_with_data(v:&mut Vec<HudVertex>,panel:Rect,panel_h:f32,
+    mouse:(f32,f32),view:SlotView,font:&std::collections::HashMap<char,crate::texpack::HudSpriteMesh>,aspect:f32,data:Option<&crate::vanilla_data::VanillaData>)
+{
     if view.color.is_none() { return; }
     let custom=view.custom_name;
     let label=if let Some(label)=custom.as_ref().filter(|label|!label.is_empty()) { label.as_str() }
         else {
             let Some(name)=view.name.or_else(||(view.icon==IconKind::Compass).then_some("bussola")) else { return; };
-            crate::vanilla_data::global().map(|data|data.display_name_or(name))
+            data.map(|data|data.display_name_or(name))
                 .unwrap_or_else(||crate::vanilla_data::own_display_name(name).unwrap_or(name))
         };
-    let data=crate::vanilla_data::global();
+    #[cfg(feature="experimental-jukebox")]
+    let lore=view.name.and_then(|name|data.and_then(|d|d.jukebox_texts.description_for_label(name)));
+    #[cfg(not(feature="experimental-jukebox"))]
+    let lore:Option<&str>=None;
     let enchantments=view.enchantments.iter().map(|(e,level)| {
         let name=data.and_then(|data|data.display_name(e.translation_key())).unwrap_or(e.def().name);
         let level=match level { 1=>"I",2=>"II",3=>"III",4=>"IV",5=>"V",_=>"?" };
         format!("{name} {level}")
     }).collect::<Vec<_>>();
-    let font=&pack.hud().inventory_font;
     let px=(panel.2-panel.0)/176.;
     let py=(panel.3-panel.1)/panel_h;
     if !(px>0. && py>0. && mouse.0.is_finite() && mouse.1.is_finite()) { return; }
     let measure=|text:&str|inventory_font_width(text,font).unwrap_or(text.chars().count() as f32*6.);
-    let max=enchantments.iter().map(|s|measure(s)).fold(measure(label),f32::max);
-    let logical_height=14.+9.*enchantments.len() as f32;
+    let max=enchantments.iter().map(|s|measure(s)).chain(lore.map(measure)).fold(measure(label),f32::max);
+    let logical_height=14.+9.*(enchantments.len()+usize::from(lore.is_some())) as f32;
     let Some(rect)=java_tooltip_rect_height(mouse,(px,py),max,logical_height) else { return; };
     let (l,b,r,t)=rect;
     let dy=py.min((t-b)/logical_height);
@@ -3603,8 +3611,9 @@ fn push_java_item_tooltip(v:&mut Vec<HudVertex>,panel:Rect,panel_h:f32,
         }
     };
     line(label,0.,[1.;4]);
+    if let Some(lore)=lore{line(lore,9.,[0.68,0.68,0.68,1.]);}
     for (i,enchant) in enchantments.iter().enumerate() {
-        line(enchant,9.*(i+1) as f32,[0.68,0.68,0.68,1.]);
+        line(enchant,9.*(i+1+usize::from(lore.is_some())) as f32,[0.68,0.68,0.68,1.]);
     }
 }
 
@@ -4289,6 +4298,15 @@ pub fn build_creative_tabbed_ui(
         let rx = x+half/aspect;
         push_catalog_item(&mut v,(x-half/aspect,y-half,rx,y+half),view,pack);
         push_number(&mut v,view.count,rx,y-half,0.0075,aspect,[1.,1.,1.,0.98]);
+    }
+    #[cfg(feature="experimental-jukebox")]
+    if cursor.is_none(){
+        if let Some(pack)=pack{
+            let hovered=layout.catalog.iter().zip(catalog_page).chain(layout.inventory.iter().zip(inventory)).find(|(rect,_)|contains_slot(**rect,mouse_ndc)).map(|(_,v)|*v);
+            if let Some(view)=hovered.filter(|v|v.name.is_some_and(|n|crate::jukebox::DISC_LABELS.contains(&n))){
+                push_java_item_tooltip(&mut v,layout.panel,166.,mouse_ndc,view,pack,aspect);
+            }
+        }
     }
     v
 }
@@ -5560,6 +5578,22 @@ pub fn push_text_centered_fitted(
     let px_h = fit_px_h(text, max_width, px_h_max, aspect);
     push_text_centered(verts, text, center_x, top_y, px_h, aspect, color);
     px_h
+}
+
+/// Local record title, transient HUD text. The caller owns the timer;
+/// no translation lookup or formatting occurs in the draw loop.
+#[cfg(feature="experimental-jukebox-audio")]
+pub fn push_record_notice(v:&mut Vec<HudVertex>,label:&str,aspect:f32,alpha:f32){
+    if let Some(font)=crate::texpack::hud_sprites().map(|s|&s.inventory_font){
+        if let Some(w)=inventory_font_width(label,font){
+            let py=0.00575_f32;let px=(py/aspect.max(0.1)).min(1.6/w.max(1.));
+            let left=-w*px/2.;
+            push_inventory_font(v,label,(left+px,-0.65-py),(px,py),[0.12,0.12,0.12,alpha],font);
+            push_inventory_font(v,label,(left,-0.65),(px,py),[1.,1.,1.,alpha],font);
+            return;
+        }
+    }
+    push_text_centered_fitted(v,label,0.,-0.65,0.010,1.6,aspect,[1.,1.,1.,alpha]);
 }
 
 /// Barra do chefe (dragão do vazio) no topo da tela: nome + vida.
@@ -6862,6 +6896,27 @@ pub fn build_merchant_ui_with_pack(
 mod tests_inventory_text_bounds {
     use super::*;
     use crate::texpack::{HudSpriteMesh, SpriteRect};
+
+    #[cfg(feature="experimental-jukebox")]
+    #[test]
+    fn jukebox_lore_tooltip_custom_name_and_bounds(){
+        let songs=crate::jukebox::SongCatalog::from_local(&[("cat".into(),br#"{"sound_event":"qa:disc","description":"Fixture longer lore","length_in_seconds":1,"comparator_output":1}"#.to_vec())]);
+        let mut data=crate::vanilla_data::VanillaData::default();
+        data.jukebox_texts=crate::jukebox_text::JukeboxTextCatalog::bake(&songs,&Default::default());
+        let view=SlotView{name:Some("disco cat"),custom_name:crate::item::ItemName::new("QA"),color:Some([1.;4]),..Default::default()};
+        let font=std::collections::HashMap::new();let panel=(-0.5,-0.7,0.5,0.7);
+        let draw=|data,mouse|{
+            let mut v=Vec::new();push_java_item_tooltip_with_data(&mut v,panel,166.,mouse,view,&font,16./9.,data);v
+        };
+        for mouse in [(0.,0.),(0.99,0.99),(-0.99,-0.99)]{
+            let plain=draw(None,mouse);let lore=draw(Some(&data),mouse);
+            assert!(lore.len()>plain.len());
+            assert!(lore.iter().any(|v|v.color==[0.68,0.68,0.68,1.]));
+            assert!(lore.iter().all(|v|v.position.iter().all(|x|x.is_finite()&&x.abs()<=1.)));
+            assert!(!plain.iter().any(|v|v.color==[0.68,0.68,0.68,1.]));
+        }
+        println!("JUKEBOX_LORE_HUD_OK corners=3 custom_name=1 missing=1 gray=1");
+    }
 
     #[test]
     fn titulo_local_e_fallback_cabem_antes_da_grade() {

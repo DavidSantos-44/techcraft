@@ -100,6 +100,8 @@ pub mod texture;
 pub mod texpack;
 pub mod vanilla_data;
 pub mod jukebox;
+#[cfg(feature="experimental-jukebox")]
+pub mod jukebox_text;
 pub mod jukebox_archive;
 pub mod viewmodel;
 pub mod vanilla_loot;

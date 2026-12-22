@@ -1057,6 +1057,8 @@ pub struct VanillaData {
     pub recipes: Vec<Recipe>,
     /// Música da jukebox no datapack local; nenhum dado de disco embutido.
     pub jukebox_songs: crate::jukebox::SongCatalog,
+    #[cfg(feature="experimental-jukebox")]
+    pub jukebox_texts: crate::jukebox_text::JukeboxTextCatalog,
     /// Regras de descoberta importadas uma vez, cada uma com chave estável.
     /// O jogo ainda não aplica progresso no save.
     pub recipe_discoveries: Vec<(String, recipe_discovery::RecipeDiscoveries)>,
@@ -1272,6 +1274,8 @@ fn bake_lang(data: &mut VanillaData, bytes: &[u8]) -> Result<usize, String> {
             by_key.insert(key.as_str(), text);
         }
     }
+    #[cfg(feature="experimental-jukebox")]
+    {data.jukebox_texts=crate::jukebox_text::JukeboxTextCatalog::bake(&data.jukebox_songs,&by_key);}
     let mut resolved = 0;
     for (our_name, keys) in NAME_MAP {
         for key in *keys {
@@ -2969,6 +2973,13 @@ fn load_from_paths_with_visual(paths: &[PathBuf], visual: Option<&Path>) -> Opti
     }
     let mut data = VanillaData { warnings, ..VanillaData::default() };
     let mut source_parts: Vec<String> = Vec::new();
+    let mut jukebox_source=None;
+    if let Some((label,files))=jukebox_songs{
+        data.jukebox_songs=crate::jukebox::SongCatalog::from_local(&files);
+        #[cfg(feature="experimental-jukebox")]
+        {data.jukebox_texts=crate::jukebox_text::JukeboxTextCatalog::bake(&data.jukebox_songs,&HashMap::new());}
+        if !data.jukebox_songs.is_empty(){jukebox_source=Some(format!("jukebox songs de {label}"));}
+    }
     if let Some((label, bytes)) = lang {
         match bake_lang(&mut data, &bytes) {
             Ok(_) => source_parts.push(format!("lang pt_br de {label}")),
@@ -2977,10 +2988,7 @@ fn load_from_paths_with_visual(paths: &[PathBuf], visual: Option<&Path>) -> Opti
                 .push(format!("lang de {label} quebrado ({error}); nomes próprios")),
         }
     }
-    if let Some((label,files))=jukebox_songs{
-        data.jukebox_songs=crate::jukebox::SongCatalog::from_local(&files);
-        if !data.jukebox_songs.is_empty(){source_parts.push(format!("jukebox songs de {label}"));}
-    }
+    if let Some(label)=jukebox_source{source_parts.push(label);}
     // Ordem do bake: tags primeiro (receita/loot resolvem por elas),
     // depois receitas, depois loot. Tudo uma vez, na abertura.
     let base_resolver = IdResolver::new();

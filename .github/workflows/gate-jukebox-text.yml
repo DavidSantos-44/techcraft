@@ -1,0 +1,44 @@
+name: "TechCraft: títulos e lore local de discos"
+on:
+  push:
+    branches: ['dot/qa-jukebox-tooltip']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  text:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Song component, pt-BR local and HUD bounds
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features audio,experimental-jukebox-audio --lib jukebox -- --nocapture)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'JUKEBOX_LOCAL_TEXT_OK translated=1 positional=1 escaped=1 missing=1 malformed=3 fixture_only=1' -or $out -cnotcontains 'JUKEBOX_LORE_HUD_OK corners=3 custom_name=1 missing=1 gray=1' -or $out -cnotcontains 'JUKEBOX_NOTICE_OK missing=1 different_dimension=1 hud=1 cancellation=1 expiration=1' -or $out -cnotcontains 'JUKEBOX_AUDIO_APP_OK local=1 pause=1 same_pcm=1 clock=1 strict_resume_silent=1 menu_stop=1') {throw 'Disc text or playback regressions'}
+      - name: Local sources, legacy texture and tooltip geometry
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features experimental-jukebox --test dados_vanilla --test pacote_texturas -- --nocapture)
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'JUKEBOX_TEXT_DATA_OK sources=2 separated_lang=1 missing=2 fixture_only=1') {throw 'Local language sources incomplete'}
+      - name: Default compile without opt-in
+        working-directory: jogo
+        run: cargo +stable check --locked --lib
