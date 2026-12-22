@@ -121,12 +121,13 @@ jobs:
         working-directory: jogo
         shell: pwsh
         run: |
-          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio --lib --test dot_villager_poi_route --test dot_pesca --test dot_efeitos_expiracao --test dot_leite --test dot_defumador --test dot_fornalha_lava --test dot_fogueira --test encantamento --test dot_baiacu --test dot_maca_absorcao --test dot_integracao_estado_puffer_moldura --test dot_efeitos_java --test alquimia --test dot_arco --test dot_escudo --test perf_visual --test dot_paleta_cores --test dot_altura_superficie --test pacote_texturas --test modelos_bloco --test modelos_mobs --test livro_receitas --test dados_vanilla --test loot_tags_receitas --test visual_hud --test final -- --nocapture --test-threads=1)
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world,experimental-natural-springs,experimental-mesh-sections-app,qa-entity-face-array,qa-f3-region-cache,qa-hud-scratch,experimental-jukebox-audio --no-fail-fast --lib --test dot_villager_poi_route --test dot_pesca --test dot_efeitos_expiracao --test dot_leite --test dot_defumador --test dot_fornalha_lava --test dot_fogueira --test encantamento --test dot_baiacu --test dot_maca_absorcao --test dot_integracao_estado_puffer_moldura --test dot_efeitos_java --test alquimia --test dot_arco --test dot_escudo --test perf_visual --test dot_paleta_cores --test dot_altura_superficie --test pacote_texturas --test modelos_bloco --test modelos_mobs --test livro_receitas --test dados_vanilla --test loot_tags_receitas --test visual_hud --test final -- --nocapture --test-threads=1)
           $status = $LASTEXITCODE
           $out | Write-Output
           # O libtest pode escrever seu prefixo de teste na mesma linha do marcador.
           $out = @($out | ForEach-Object { $_ -creplace '^test [^ ]+ \.\.\. ', '' })
           if ($status -ne 0) { throw 'A bateria de Sobrevivência falhou.' }
+          if (-not ($out -cmatch '^RABBIT_FOOT_CAUSE_REGRESSION_OK player=[0-9]+ environmental=0 samples=200$')){throw 'Causa do pé de coelho não comprovada'}
           foreach ($marker in @(
               'CAMPFIRE_LOCAL_SPRITES_OK slots=4 vertices=144 new_layers=0',
               'FISH_SOURCE_TREASURE_OK seeds=256 variants=4 open_treasures=13 invalid_treasures=0',

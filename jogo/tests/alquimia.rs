@@ -510,16 +510,21 @@ fn mobs_novos_drops_e_ghast_atirando() {
     let mut ghast = Mob::new(MobKind::Ghast, Vec3::ZERO, 12);
     let (loot, _) = ghast.death_loot_all(&reg);
     assert!(loot.iter().any(|s| s.item == ITEM_GHAST_TEAR && s.count == 1));
-    // Pé de coelho é raro: em 200 mortes, bem menos que metade.
-    let mut feet = 0;
+    // O pé raro exige morte atribuída ao jogador. O ensaio antigo
+    // chamava death_loot_all, cujo contexto é explicitamente não-jogador.
+    // Testar ambos os contextos e manter o limite original de raridade.
+    let (mut feet,mut environmental) = (0,0);
     for seed in 0..200u64 {
         let mut rabbit = Mob::new(MobKind::Rabbit, Vec3::ZERO, seed * 7919 + 1);
-        let (loot, _) = rabbit.death_loot_all(&reg);
-        if loot.iter().any(|s| s.item == ITEM_RABBIT_FOOT) {
-            feet += 1;
-        }
+        let mut natural=rabbit.clone();
+        let (loot, _) = rabbit.death_loot_with(None,&reg,true);
+        if loot.iter().any(|s| s.item == ITEM_RABBIT_FOOT) {feet+=1;}
+        let (loot, _)=natural.death_loot_with(None,&reg,false);
+        if loot.iter().any(|s|s.item==ITEM_RABBIT_FOOT){environmental+=1;}
     }
     assert!(feet > 0 && feet < 60, "pé de coelho raro: {feet}/200");
+    assert_eq!(environmental,0,"pé não é drop de morte ambiental");
+    println!("RABBIT_FOOT_CAUSE_REGRESSION_OK player={feet} environmental=0 samples=200");
     // Ghast voa e atira bola de fogo no jogador.
     let mut world = World::new_dimension(SEED, Dimension::Infernal);
     world.generate_area(ChunkPos::new(0, 0), 1);
