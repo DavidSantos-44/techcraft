@@ -113,7 +113,7 @@ fn split_entity_array_wgpu_samples_and_cost(){
         BindGroupEntry{binding:4,resource:output.as_entire_binding()},
     ]});
     let pl=device.create_pipeline_layout(&PipelineLayoutDescriptor{label:None,bind_group_layouts:&[&layout],push_constant_ranges:&[]});
-    let shader=|separate:bool,mixed:bool|{
+    let shader=|separate:bool,mode:u32,offset:u32,count:u32|{
         let r=r#"
 @group(0) @binding(0) var integrated: texture_2d_array<f32>;
 @group(0) @binding(1) var world: texture_2d_array<f32>;
@@ -121,10 +121,12 @@ fn split_entity_array_wgpu_samples_and_cost(){
 @group(0) @binding(3) var samp: sampler;
 @group(0) @binding(4) var<storage,read_write> output: array<vec4<u32>>;
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id:vec3<u32>) {
-    let n=id.x;
-    if (n>=239616u) { return; }
+    let n=id.x+OFFSETu;
+    if (id.x>=COUNTu) { return; }
     var k=n%18u;
-    if (MIXED) { k=select(n%2u,2u+(n/16u)%16u,n%16u==0u); }
+    if (MODEu==1u) { k=select(n%2u,2u+(n/16u)%16u,n%16u==0u); }
+    if (MODEu==2u) { k=n%2u; }
+    if (MODEu==3u) { k=select(n%2u,2u+(n/4u)%16u,n%4u==0u); }
     let q=n/18u;
     let lod=f32(q/1024u)*0.5;
     let uv=(vec2<f32>(f32(q%32u)*2.0+f32(k%2u),f32((q/32u)%32u)*2.0+f32((k/2u)%2u))+vec2<f32>(0.5))/64.0;
@@ -139,8 +141,8 @@ fn split_entity_array_wgpu_samples_and_cost(){
     }
     output[n]=bitcast<vec4<u32>>(px);
 }
-"#.replace("239616u",&format!("{SAMPLES}u")).replace("SEPARATE",if separate{"true"}else{"false"})
-            .replace("MIXED",if mixed{"true"}else{"false"}).replace("STONEu",&format!("{}u",texture::TILE_STONE))
+"#.replace("OFFSETu",&format!("{offset}u")).replace("COUNTu",&format!("{count}u")).replace("MODEu",&format!("{mode}u"))
+            .replace("SEPARATE",if separate{"true"}else{"false"}).replace("STONEu",&format!("{}u",texture::TILE_STONE))
             .replace("GRASSu",&format!("{}u",texture::TILE_GRASS_TOP)).replace("FIRSTu",&format!("{}u",FIRST));
         let module=device.create_shader_module(ShaderModuleDescriptor{label:None,source:ShaderSource::Wgsl(r.into())});
         device.create_compute_pipeline(&ComputePipelineDescriptor{label:None,layout:Some(&pl),module:&module,entry_point:"main",compilation_options:Default::default(),cache:None})
@@ -159,7 +161,7 @@ fn split_entity_array_wgpu_samples_and_cost(){
         let out=dst.slice(..).get_mapped_range().to_vec();dst.unmap();out
     };
     for mixed in [false,true]{
-        let a=shader(false,mixed);let b=shader(true,mixed);
+        let mode=u32::from(mixed);let a=shader(false,mode,0,SAMPLES);let b=shader(true,mode,0,SAMPLES);
         run(&a);let expected=readback();run(&b);assert_eq!(readback(),expected,"GPU color bits differ mixed={mixed}");
         let mut old=vec![];let mut new=vec![];
         for trial in 0..11{for separate in if trial%2==0{[false,true]}else{[true,false]}{
@@ -168,5 +170,29 @@ fn split_entity_array_wgpu_samples_and_cost(){
         println!("ENTITY_ATLAS_GPU_COST mixed_terrain={mixed} mono_p50_ms={:.3} split_p50_ms={:.3} mono_p95_ms={:.3} split_p95_ms={:.3}",
             percentile(old.clone(),50),percentile(new.clone(),50),percentile(old,95),percentile(new,95));
     }
+    // Keep the exact terrain pipeline in both arms. The existing entity
+    // draw is already separate in the App; only its pipeline needs the
+    // extra sampler branch. No new draw, vertex reorder or terrain branch.
+    // Compute proxy: both arms submit two dispatches in the same pass.
+    let ground=SAMPLES*95/100;let entities=SAMPLES-ground;
+    let terrain_pipeline=shader(false,2,0,ground);
+    let old_entity=shader(false,3,ground,entities);
+    let split_entity=shader(true,3,ground,entities);
+    let pair=|entity:&ComputePipeline|{
+        let start=Instant::now();let mut encoder=device.create_command_encoder(&Default::default());
+        {let mut pass=encoder.begin_compute_pass(&ComputePassDescriptor{label:None,timestamp_writes:None});
+            pass.set_pipeline(&terrain_pipeline);pass.set_bind_group(0,&group,&[]);
+            pass.dispatch_workgroups(ground.div_ceil(64),1,1);
+            pass.set_pipeline(entity);pass.dispatch_workgroups(entities.div_ceil(64),1,1);}
+        queue.submit([encoder.finish()]);device.poll(Maintain::Wait);start.elapsed().as_nanos()
+    };
+    pair(&old_entity);let expected=readback();pair(&split_entity);assert_eq!(readback(),expected);
+    let mut old=vec![];let mut new=vec![];
+    for trial in 0..21{for separate in if trial%2==0{[false,true]}else{[true,false]}{
+        let ns=pair(if separate{&split_entity}else{&old_entity});
+        if trial>0{if separate{new.push(ns)}else{old.push(ns)}}
+    }}
+    println!("ENTITY_ATLAS_PIPELINE_GPU_OK ground={} entities={} sample_bits_exact=1 dispatches_each=2 unchanged_ground_pipeline=1 mono_p50_ms={:.3} split_p50_ms={:.3} mono_p95_ms={:.3} split_p95_ms={:.3}",
+        ground,entities,percentile(old.clone(),50),percentile(new.clone(),50),percentile(old,95),percentile(new,95));
     println!("ENTITY_ATLAS_GPU_OK samples={} lods=13 color_bits_exact=1 terrain_control=1 array_limit={} main_need={} integrated_need={} sampled_texture_limit={} bind_group_limit={} bindings_limit={} backend={:?} device={:?}",SAMPLES*2,caps.max_texture_array_layers,FIRST+256,need,caps.max_sampled_textures_per_shader_stage,caps.max_bind_groups,caps.max_bindings_per_bind_group,info.backend,info.device_type);
 }
