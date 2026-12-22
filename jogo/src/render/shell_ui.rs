@@ -2112,3 +2112,197 @@ mod tests_nascente_menu {
 #[cfg(test)]
 #[path = "station_room_test.rs"]
 mod station_room_test;
+
+#[cfg(test)]
+pub(super) fn test_end_return_without_shortcut(scoped_qa: bool) {
+        use crate::end_city::load_baked_catalog;
+        use crate::end_city_scene::ship_progression::{
+            verify_reachable_new_world_ship, walk_after_gateway, GatewayWalk,
+        };
+        use crate::endgame::EndGatewayPair;
+        use crate::item_frame::FrameState;
+
+        struct Tmp(PathBuf);
+        impl Drop for Tmp {
+            fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
+        }
+
+        let jar = PathBuf::from(std::env::var_os("TECHCRAFT_TEST_END_FIXTURE").unwrap());
+        let catalog = load_baked_catalog(&jar).unwrap();
+        let seed = 6;
+        let (proof, _) = verify_reachable_new_world_ship(seed, &catalog).unwrap();
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("tc-end-trilha-{}-{stamp}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let dir = Tmp(dir);
+        let root = dir.0.join(if scoped_qa { NATIVE_CITY_QA_DIR } else { "mundos-novos" });
+        let worlds = root.join(WORLDS_DIR);
+        std::fs::create_dir_all(&worlds).unwrap();
+        let mut app = App::build(AudioEngine::silent_for_test);
+        let scope = scoped_qa.then_some(root.as_path());
+        let name = if scoped_qa { "QA Travessia End" } else { "Novo mundo de sobrevivencia" };
+        assert!(app.create_world_from_menu(&worlds, name, seed,
+            GameMode::Survival, scope, Some(&jar), !scoped_qa).unwrap());
+        let entry = app.current_world.clone().unwrap();
+        let saved_plan = app.city_profile.as_ref().unwrap().plan().to_persisted_bytes().unwrap();
+        assert_eq!(saved_plan, proof.plan().to_persisted_bytes().unwrap());
+        app.travel_through_final_portal();
+        assert_eq!(app.world.dimension, Dimension::Final);
+        app.settings.difficulty = crate::shell::Difficulty::Peaceful;
+
+        // O cenário começa depois do dragão, com um apoio temporário
+        // antes da abertura. O outro lado não ganha ponte nem plataforma.
+        app.on_dragon_death(app.player.pos);
+        let pair = EndGatewayPair::for_seed(app.world.seed);
+        assert_eq!(app.world.get_block(pair.inner), crate::block::END_GATEWAY);
+        let foot = pair.inner + IVec3::new(-3, -1, 0);
+        app.world.ensure_chunk(ChunkPos::from_world(foot.x, foot.z));
+        app.world.set_block_quiet(foot + IVec3::new(0, -1, 0), crate::block::STONE);
+        app.player = Player::new(Vec3::new(foot.x as f32 + 0.5, foot.y as f32, foot.z as f32 + 0.5));
+        app.player.yaw = -std::f32::consts::FRAC_PI_2;
+        app.player.pitch = -0.07;
+        app.fall_peak_y = app.player.pos.y;
+        app.survival.inventory.slots[0] = Some(ItemStack::new(&app.items, ITEM_ENDER_PEARL, 2));
+        app.use_right(true);
+        assert_eq!(app.endgame.projectiles.len(), 1);
+        for _ in 0..5 {
+            app.update(0.05);
+            if app.endgame.projectiles.is_empty() { break; }
+        }
+        assert!(app.endgame.projectiles.is_empty());
+        assert_eq!(app.survival.inventory.count_item(ITEM_ENDER_PEARL), 1);
+        assert_eq!(app.world.get_block(pair.outer), crate::block::END_GATEWAY);
+        let arrival = app.player.pos;
+        assert_eq!(arrival.block_pos(), IVec3::new(-45, 164, 166));
+        assert!(app.save_game());
+        if scoped_qa {
+            app.load_save_in_preview_scope(&entry.save_path, scope).unwrap();
+        } else {
+            app.open_world(entry.clone());
+            assert_eq!(app.screen, ShellScreen::Playing, "{}", app.error_message);
+        }
+        assert_eq!(app.player.pos, arrival);
+        assert_eq!(app.world.get_block(pair.outer), crate::block::END_GATEWAY);
+
+        let plan = app.city_profile.as_ref().unwrap().plan();
+        for at in plan.marker_chunks() {
+            app.world.ensure_chunk(at);
+        }
+        let frame = app.world.item_frames()[0];
+        assert_eq!(frame.state, FrameState::Elytra);
+        let (report, pose) = walk_after_gateway(&mut app.world, &proof, arrival, frame).unwrap();
+        let GatewayWalk::Proven { approach_steps, cabin_steps, ticks, .. } = report
+            else { panic!("sem caminho da chegada real: {report:?}") };
+        assert!(approach_steps > 0 && cabin_steps > 0);
+        assert_eq!(app.player.pos, arrival, "sonda não deve mover a sessão");
+        // A física de passos chegou a esta pose, sem voo ou atalho.
+        app.player = pose.unwrap();
+        assert!(app.attack_ship_frame(app.player.eye(), app.player.look_dir()));
+        assert_eq!(app.world.item_frames()[0].state, FrameState::Empty);
+        app.attack_cooldown = 0.;
+        assert!(app.attack_ship_frame(app.player.eye(), app.player.look_dir()));
+        assert_eq!(app.drops.iter().filter(|d| d.stack.item == ITEM_ELYTRA).count(), 1);
+        assert!(app.save_game());
+        if scoped_qa {
+            app.load_save_in_preview_scope(&entry.save_path, scope).unwrap();
+        } else {
+            app.open_world(entry.clone());
+            assert_eq!(app.screen, ShellScreen::Playing, "{}", app.error_message);
+        }
+        assert_eq!(app.world.item_frames()[0].state, FrameState::Empty);
+        assert_eq!(app.drops.iter().filter(|d| d.stack.item == ITEM_ELYTRA).count(), 1);
+        println!("END_APP_GATEWAY_WALK_OK seed={seed} approach={approach_steps} cabin={cabin_steps} ticks={ticks}");
+
+        // A recompensa precisa chegar à mochila pelo próprio update do
+        // jogo. Não insira o item por teste nem remova o drop manualmente.
+        assert_eq!(app.survival.inventory.count_item(ITEM_ELYTRA), 0);
+        let mut collect_ticks = 0;
+        for tick in 1..=30 {
+            app.update(0.05);
+            if app.survival.inventory.count_item(ITEM_ELYTRA) == 1 {
+                collect_ticks = tick;
+                break;
+            }
+        }
+        assert!(collect_ticks > 0, "drop não recolhido da pose alcançada a pé");
+        assert!(app.drops.iter().all(|drop| drop.stack.item != ITEM_ELYTRA));
+
+        // Simule a última laje de uma ponte do jogador como na ida. A
+        // sonda não prova que haja escada pronta até o portal suspenso.
+        let foot = pair.outer + IVec3::new(-3, -1, 0);
+        let support = foot + IVec3::new(0, -1, 0);
+        app.world.ensure_chunk(ChunkPos::from_world(foot.x, foot.z));
+        assert_eq!(app.world.get_block(support), crate::block::AIR);
+        app.world.set_block_quiet(support, crate::block::STONE);
+        app.player = Player::new(Vec3::new(foot.x as f32 + 0.5, foot.y as f32, foot.z as f32 + 0.5));
+        app.player.yaw = -std::f32::consts::FRAC_PI_2;
+        app.player.pitch = -0.07;
+        app.fall_peak_y = app.player.pos.y;
+        assert_eq!(app.survival.inventory.count_item(ITEM_ENDER_PEARL), 1);
+        assert_eq!(app.endgame.gateway_cooldown, 0.);
+        let health = app.survival.health;
+        app.use_right(true);
+        assert_eq!(app.endgame.projectiles.len(), 1);
+        let mut return_ticks = 0;
+        for tick in 1..=5 {
+            app.update(0.05);
+            if app.endgame.projectiles.is_empty() {
+                return_ticks = tick;
+                break;
+            }
+        }
+        assert!(return_ticks > 0);
+        assert_eq!(app.world.dimension, Dimension::Final);
+        assert_eq!(app.survival.inventory.count_item(ITEM_ENDER_PEARL), 0);
+        let returned = app.player.pos.block_pos();
+        assert!((returned.x - pair.inner_landing.x).abs() <= 5);
+        assert!((returned.z - pair.inner_landing.z).abs() <= 5);
+        assert_eq!(app.world.get_block(returned + IVec3::new(0, -1, 0)), crate::block::VOID_STONE);
+        assert!(!crate::physics::aabb_collides(&app.world, app.player.aabb()));
+        assert_eq!(app.survival.health, health);
+
+        // Só o último passo no portal central é simulado, não todo o
+        // percurso entre o portal de volta e o centro da ilha.
+        app.world.ensure_chunk(ChunkPos::new(0, 0));
+        app.world.ensure_chunk(ChunkPos::new(0, -1));
+        app.player = Player::new(Vec3::new(1.5, 161., -1.08));
+        app.player.yaw = std::f32::consts::PI;
+        app.fall_peak_y = app.player.pos.y;
+        assert!(!player_in_final_portal(&app.world, app.player.pos));
+        assert!(!app.portal_travel.needs_exit);
+        app.keys.insert(KeyCode::KeyW);
+        app.update(0.05);
+        app.keys.clear();
+        assert_eq!(app.world.dimension, Dimension::Overworld);
+        assert_eq!(app.player.pos, app.spawn);
+        assert_eq!(app.survival.inventory.count_item(ITEM_ELYTRA), 1);
+        assert!(app.save_game());
+        if scoped_qa {
+            app.load_save_in_preview_scope(&entry.save_path, scope).unwrap();
+        } else {
+            app.open_world(entry.clone());
+            assert_eq!(app.screen, ShellScreen::Playing, "{}", app.error_message);
+        }
+        assert_eq!(app.world.dimension, Dimension::Overworld);
+        assert_eq!(app.survival.inventory.count_item(ITEM_ELYTRA), 1);
+        let markers: Vec<_> = app.city_profile.as_ref().unwrap().plan().marker_chunks().collect();
+        let end = app.inactive_mut(Dimension::Final);
+        for chunk in markers {
+            end.world.ensure_chunk(chunk);
+        }
+        end.world.ensure_chunk(ChunkPos::from_world(pair.outer.x, pair.outer.z));
+        assert_eq!(end.world.item_frames().len(), 1);
+        assert_eq!(end.world.item_frames()[0].state, FrameState::Empty);
+        assert!(end.drops.iter().all(|drop| drop.stack.item != ITEM_ELYTRA));
+        assert_eq!(end.world.get_block(pair.outer), crate::block::END_GATEWAY);
+        assert!(end.endgame.boss_defeated && end.endgame.exit_portal_built);
+        println!("END_APP_RETURN_AND_SAVE_OK seed={seed} collect_ticks={collect_ticks} return_ticks={return_ticks} elytra=1");
+        if !scoped_qa { println!("END_ORDINARY_RETURN_OK seed={seed} reopens=3 pearls=2 elytra=1 walked={ticks}"); }
+    }
+
+#[cfg(test)]
+#[test]
+#[ignore = "precisa de TECHCRAFT_TEST_END_FIXTURE sintética"]
+fn perola_e_retorno_no_mundo_normal_sem_qa() {
+    test_end_return_without_shortcut(false);
+}

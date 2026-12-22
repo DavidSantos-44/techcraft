@@ -341,4 +341,40 @@ mod tests {
         println!("END_GATEWAY_FALLBACK_OK seed={seed} attempts={attempts}");
     }
 
+    // Não exige que cada ilha esteja ligada por terra: no vanilla
+    // a travessia externa também pode precisar de pontes e pérolas.
+    #[test]
+    #[ignore = "precisa de TECHCRAFT_TEST_END_FIXTURE sintética"]
+    fn matriz_portais_e_navios_sem_atalho() {
+        let jar = std::path::PathBuf::from(std::env::var_os("TECHCRAFT_TEST_END_FIXTURE").unwrap());
+        let catalog = crate::end_city::load_baked_catalog(&jar).unwrap();
+        let (mut admitted, mut walked, mut outside, mut no_path, mut rejected, mut failed) = (0, 0, 0, 0, 0, 0);
+        for seed in 0..16 {
+            match verify_reachable_new_world_ship(seed, &catalog) {
+                Ok((proof, distance)) => {
+                    admitted += 1;
+                    assert_eq!(audit_new_world_gateway(seed, &proof).unwrap(), distance);
+                    let report = audit_gateway_walk(seed, &proof).unwrap();
+                    match report {
+                        GatewayWalk::Proven { .. } => walked += 1,
+                        GatewayWalk::OutsideSearch { .. } => outside += 1,
+                        GatewayWalk::NoPath => no_path += 1,
+                        GatewayWalk::ReplayRejected => rejected += 1,
+                    }
+                    println!("END_ROUTE_MATRIX seed={seed} distance={distance} report={report:?}");
+                    if seed == 6 { assert!(matches!(report, GatewayWalk::Proven { .. })); }
+                }
+                Err(err) => {
+                    failed += 1;
+                    assert_ne!(seed, 6, "{err}");
+                    println!("END_ROUTE_MATRIX_FALLBACK seed={seed} error={err}");
+                }
+            }
+        }
+        assert_eq!(admitted + failed, 16);
+        assert_eq!(walked + outside + no_path + rejected, admitted);
+        assert!(walked > 0);
+        println!("END_ROUTE_MATRIX_OK seeds=16 admitted={admitted} walked={walked} outside={outside} no_path={no_path} replay_rejected={rejected} fallback={failed}");
+    }
+
 }

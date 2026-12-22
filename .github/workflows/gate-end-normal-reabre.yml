@@ -1,7 +1,7 @@
 name: "TechCraft: navio em mundo novo sem ferramentas de QA"
 on:
   push:
-    branches: ['dot/qa-end-mundo-normal-reabre']
+    branches: ['dot/qa-end-travessia-normal']
 permissions:
   contents: read
 env:
@@ -38,4 +38,34 @@ jobs:
           $out | Write-Output
           if ($status -ne 0 -or $out -cnotcontains 'END_ORDINARY_REOPEN_OK seed=81 reopens=2 frame=1 elytra=1 legacy_unchanged=1') {
             throw 'Mundo normal não preservou o navio e a recompensa.'
+          }
+      - name: Percorrer e voltar do End em mundo normal sem F7
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,experimental-end-new-world --lib perola_e_retorno_no_mundo_normal_sem_qa -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^END_ORDINARY_RETURN_OK seed=6 reopens=3 pearls=2 elytra=1 walked=[1-9][0-9]*$')) {
+            throw 'Não foi comprovado o caminho normal até o navio e a volta.'
+          }
+      - name: Preservar a travessia do mesmo cenário em QA
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,experimental-end-new-world --lib perola_caminhada_e_reabertura_do_navio_sem_f7 -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^END_APP_RETURN_AND_SAVE_OK seed=6 ')) {
+            throw 'Quebrou o caminho de QA que já existia.'
+          }
+      - name: Medir rotas em 16 seeds sem prometer ponte natural
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --lib matriz_portais_e_navios_sem_atalho -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^END_ROUTE_MATRIX_OK seeds=16 ')) {
+            throw 'Não foi possível registrar os limites reais das rotas.'
           }
