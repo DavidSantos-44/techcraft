@@ -3886,7 +3886,7 @@ impl App {
             return;
         }
         let support = self.world.get_block(below);
-        let supported = if crate::candle::is_candle(id){crate::candle::supported(&self.world,above)} else if mushroom {
+        let supported = if mushroom {
             crate::farming::mushroom_has_support(&self.world, above)
         } else if let Some((base, _)) = crate::block::crop_stage(id) {
             if base == crate::block::NETHER_WART_0 {
@@ -19881,8 +19881,17 @@ fn candle_qa_app_places_lights_saves_extinguishes_and_support_drop(){
  assert!(candle::qa_scope(&app.world),"fixture precisa preservar assinatura após menu");
  app.survival.inventory.selected=0;app.survival.inventory.slots[0]=None;assert!(app.held_stack().is_none()&&app.survival.offhand().is_none());aim(&mut app,Vec3::new(8.5,150.2,8.5));app.use_right(true);
  assert_eq!(app.world.get_block(at),State{count:4,lit:false}.id());assert_eq!(app.world.get_light(at).1,0);
- app.world.set_block(below,AIR);app.pop_unsupported(below);assert_eq!(app.world.get_block(at),AIR);
+ // Regra oficial Java: o apoio é necessário ao colocar, mas a
+ // vela já existente permanece quando o apoio é retirado.
+ app.world.set_block(below,AIR);app.pop_unsupported(below);
+ assert_eq!(app.world.get_block(at),State{count:4,lit:false}.id());assert!(app.drops.is_empty());
+ app.survival.inventory.slots[0]=Some(ItemStack::new(&app.items,ITEM_FLINT_AND_STEEL,1));
+ app.use_right(true);assert_eq!(app.world.get_block(at),State{count:4,lit:true}.id());assert_eq!(app.world.get_light(at).1,12);
+ app.survival.inventory.slots[0]=None;app.use_right(true);
+ assert_eq!(app.world.get_block(at),State{count:4,lit:false}.id());assert_eq!(app.world.get_light(at).1,0);
+ app.mouse_left=true;for _ in 0..30{if app.world.get_block(at).is_air(){break;}app.break_tick(0.05);}
+ assert_eq!(app.world.get_block(at),AIR);
  assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_CANDLE).map(|d|u32::from(d.stack.count)).sum::<u32>(),4);
  std::fs::remove_dir_all(dir).unwrap();
- println!("CANDLE_APP_QA_OK placed=4 fifth_refused=1 lit=12 repeated=0 reopened=1 off=0 support_drops=4");
+ println!("CANDLE_APP_QA_OK placed=4 fifth_refused=1 lit=12 repeated=0 reopened=1 off=0 support_stays=1 float_light=1 manual_drops=4");
 }

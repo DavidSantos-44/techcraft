@@ -1,5 +1,7 @@
 //! Vela seca comum, bancada QA isolada. Sem água/bolo/corantes/partículas.
 //! Mojang: https://www.minecraft.net/en-us/article/taking-inventory--candle
+//! Java 1.17 changelog: exige suporte ao colocar, conserva após removê-lo.
+//! https://feedback.minecraft.net/hc/en-us/articles/4402626897165-Minecraft-Caves-Cliffs-Part-1-1-17-Java
 //! Yarn 1.21.1 CandleBlock: CANDLES, LIT, WATERLOGGED, STATE_TO_LUMINANCE.
 //! A geometria visível usa o modelo local; hitbox/apoio parcial são
 //! candidatos conservadores até auditoria das formas Java sem JAR.
@@ -40,7 +42,8 @@ pub fn place(w:&mut World,p:IVec3)->bool{
  true
 }
 pub fn light(w:&mut World,p:IVec3,lit:bool)->bool{
- if !qa_scope(w)||!w.is_resident(p)||!supported(w,p){return false;}
+ // CanBeLit recebe apenas BlockState na Java 1.21.1; apoio é regra de colocação.
+ if !qa_scope(w)||!w.is_resident(p){return false;}
  let Some(mut s)=State::from_id(w.get_block(p))else{return false;};
  if s.lit==lit{return false;}s.lit=lit;w.set_block(p,s.id());true
 }
