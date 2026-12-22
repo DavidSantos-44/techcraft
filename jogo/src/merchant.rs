@@ -65,6 +65,7 @@ impl MerchantSession {
     /// A saída só existe para a oferta elegível cujos dois custos
     /// correspondem às entradas efetivas (sem consultar a mochila).
     pub fn quote(&self,data:&VillagerData)->Option<MerchantQuote>{
+        if self.inputs.iter().all(Option::is_none){return None;}
         for index in self.selected.into_iter().chain((0..OFFERS_PER_PROFESSION).filter(|i|self.selected!=Some(*i))){
             let Ok((offer,cost))=trade_quote(data,index)else{continue;};
             for order in [[0,1],[1,0]]{
@@ -137,6 +138,13 @@ mod tests{
         assert!(matches_costs(&[Some(a),Some(b)],offer,20,[0,1]));
         assert!(matches_costs(&[Some(b),Some(a)],offer,20,[1,0]));
         assert!(!matches_costs(&[Some(a),None],offer,20,[0,1]));
+        let mut simulated=VillagerData::new(Some(Profession::Farmer),IVec3::new(0,0,0),
+            IVec3::new(0,0,0),IVec3::new(0,0,0),IVec3::new(0,0,0));
+        let mut two=MerchantSession{selected:Some(0),inputs:[Some(b),Some(a)]};
+        let receipt=two.commit(&mut simulated,MerchantQuote{index:0,offer,cost:20,order:[1,0]});
+        assert!(two.inputs.iter().all(Option::is_none));
+        assert_eq!(receipt.result_item,ITEM_EMERALD);
+        assert_eq!(simulated.uses[0],1);
         let mut v=VillagerData::new(Some(Profession::Farmer),IVec3::new(0,0,0),IVec3::new(0,0,0),IVec3::new(0,0,0),IVec3::new(0,0,0));
         let mut s=MerchantSession::default();let mut inv=Inventory::new();
         inv.slots[0]=Some(ItemStack::new(&r,ITEM_WHEAT,64));

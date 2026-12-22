@@ -53,3 +53,4 @@ jobs:
           cargo +stable run --locked --example dot_qa_comercio -- $root
           if ($LASTEXITCODE -eq 0 -or (Get-FileHash $file.FullName).Hash -cne $before){throw 'Sobrescrita de save'}
           Write-Output 'MERCHANT_PREPARE_REFUSAL_OK unchanged=1'
+          exit 0
