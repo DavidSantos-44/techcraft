@@ -12897,6 +12897,8 @@ impl ApplicationHandler for App {
                         let base=self.personal_inventory_base_layout();
                         let book=self.recipe_book_geometry(&base);
                         let layout=book.as_ref().map(|(layout,_)|layout).unwrap_or(&base);
+                        let effect_panel=layout.panel;
+                        let effect_personal=!layout.java_crafting;
                         let inventory_views: [SlotView; 36] =
                             self.survival.inventory.slots.map(|s| self.slot_view(s));
                         let craft_views: Vec<SlotView> =
@@ -12954,9 +12956,9 @@ impl ApplicationHandler for App {
                                 }
                             }
                         }
-                        if !covered && !layout.java_crafting {
+                        if !covered && effect_personal {
                             if let Some(ui)=crate::texpack::hud_sprites().filter(|s|s.effect_icons.iter().any(Option::is_some)) {
-                                crate::hud::effect_overlay::push_inventory_effects(&mut vertices,layout.panel,aspect,
+                                crate::hud::effect_overlay::push_inventory_effects(&mut vertices,effect_panel,aspect,
                                     &self.survival.effects,self.mouse_ndc,ui);
                             }
                         }
