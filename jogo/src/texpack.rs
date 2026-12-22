@@ -2255,6 +2255,8 @@ pub struct HudSprites {
     pub anvil_panel: Option<HudSpriteMesh>,
     pub anvil_name_fields: [Option<HudSpriteMesh>; 2],
     pub anvil_error: Option<HudSpriteMesh>,
+    /// Barra de comércio Java (desabilitada, habilitada), preparada apenas na leitura local.
+    pub merchant_scroller: [Option<HudSpriteMesh>;2],
     pub chest_panels: [Option<HudSpriteMesh>;2],
     pub hopper_panel: Option<HudSpriteMesh>,
     pub inventory_font: HashMap<char, HudSpriteMesh>,
@@ -2667,6 +2669,11 @@ fn load_hud_sprites(source: &Source, warnings: &mut Vec<String>) -> HudSprites {
                 .map(|image| HudSpriteMesh::bake(&image.scaled_nearest(110, 16)))),
         anvil_error: sprite("gui/sprites/container/anvil/error", warnings)
             .map(|image| HudSpriteMesh::bake(&image.scaled_nearest(28, 21))),
+        merchant_scroller: ["scroller_disabled","scroller"].map(|name|
+            sprite(&format!("gui/sprites/container/villager/{name}"),warnings)
+                .filter(|image|image.width>=6&&image.width%6==0&&image.height==image.width/6*27)
+                .map(|image|HudSpriteMesh::bake(&image.scaled_nearest(6,27)))
+                .filter(|mesh|!mesh.rects.is_empty())),
         chest_panels: chest_panels(source),
         hopper_panel: source.read_image(&texture_rel("gui/container/hopper")).ok()
             .filter(|sheet|sheet.width>=256 && sheet.width==sheet.height)
