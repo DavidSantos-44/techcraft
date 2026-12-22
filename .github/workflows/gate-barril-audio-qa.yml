@@ -1,0 +1,37 @@
+name: "TechCraft: barril áudio local OPEN/CLOSE QA"
+on:
+  push:
+    branches: ['dot/barril-audio-local-qa']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  signed:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Sons locais, transição real e regressões
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out=@(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --lib --test audio --test sons_externos --test final --test survival --test modelos_bloco -- --nocapture)
+          $status=$LASTEXITCODE
+          $out|Write-Output
+          foreach($marker in @('BARREL_AUDIO_APP_OK open=2 close=2 duplicate=0 switch_order=1 no_local_voice=0 chest_unchanged=1 world_bytes_same=1','BARREL_LOCAL_AUDIO_OK open=1 close=1 chest_unchanged=1 volume=2 direct_stem=1 missing_close=1 silence=2','BARREL_CORE_QA_OK recipe=1 faces=6 fuel=15 covered=1 adjacent_single=1 hopper_in=1 hopper_out=1 comparator=1_to_0 version=77 reopened=1','BARREL_APP_QA_OK placed=1 covered=1 slots=27 inserted=3 reopened=1 barrel_drop=1 content_drop=3','BARREL_SAVE_OK version=77 exact_reencode=1 downgrade_refused=1','BARREL_LOCAL_MODEL_OK states=6 quads_each=6 tiles=3 atlas_append=1')){
+             if($status -ne 0 -or -not ($out | Where-Object { $_.Contains($marker) })){throw "Faltou $marker"}
+          }
+      - name: Compilar alvos
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --all-targets

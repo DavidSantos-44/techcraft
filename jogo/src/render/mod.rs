@@ -6025,8 +6025,12 @@ impl App {
                 }
             }
         }
-        self.play_at_block(Sound::Chest, pos);
+        let barrel=crate::barrel::is_barrel(self.world.get_block(pos));
+        // Singleplayer: o mesmo visualizador não reabre nem repete o som.
+        if barrel&&self.ui_open&&self.chest_open==Some(pos){return;}
+        if !barrel{self.play_at_block(Sound::Chest,pos);}
         self.close_ui();
+        if barrel{self.play_at_block(Sound::BarrelOpen,pos);}
         self.chests.entry(pos).or_insert_with(ChestState::new);
         self.redstone.notify_chest_inventory(&self.world, pos);
         self.chest_open = Some(pos);
@@ -6618,6 +6622,9 @@ impl App {
         self.creative_search_focused = false;
         self.jump_double_tap.reset();
         self.furnace_open = None;
+        if let Some(p)=self.chest_open.filter(|&p|crate::barrel::is_barrel(self.world.get_block(p))){
+            self.play_at_block(Sound::BarrelClose,p);
+        }
         self.chest_open = None;
         self.shulker_box_open = None;
         self.hopper_qa_open = None;
@@ -19789,4 +19796,26 @@ fn barrel_qa_app_places_opens_covered_saves_and_breaks(){
  assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_BARREL).map(|d|u32::from(d.stack.count)).sum::<u32>(),1);
  std::fs::remove_dir_all(dir).unwrap();
  println!("BARREL_APP_QA_OK placed=1 covered=1 slots=27 inserted=3 reopened=1 barrel_drop=1 content_drop=3");
+}
+
+#[cfg(test)]
+#[test]
+fn barrel_audio_qa_viewer_transitions_through_actual_menu(){
+    use crate::{barrel::{QA_SEED,mark_arena,Facing},block::{AIR,CHEST}};
+    let mut app=App::build(AudioEngine::silent_for_test);
+    app.world=World::new(QA_SEED);mark_arena(&mut app.world);app.eco=None;app.screen=ShellScreen::Playing;
+    let at=IVec3::new(8,150,8);let next=IVec3::new(9,150,8);let chest=IVec3::new(10,150,8);
+    app.world.set_block_quiet(at,Facing(1).id());app.world.set_block_quiet(next,Facing(4).id());app.world.set_block_quiet(chest,CHEST);
+    app.world.set_block_quiet(chest+IVec3::new(0,1,0),AIR);
+    app.player=Player::new(Vec3::new(8.5,150.,11.5));
+    let _=app.audio.drain_test_events();let voices=app.audio.active_voices();let bytes=save::world_to_bytes(&app.world);
+    app.open_chest(at);app.open_chest(at);assert_eq!(app.chest_open,Some(at));
+    assert_eq!(app.audio.drain_test_events(),vec![Sound::BarrelOpen]);
+    app.open_chest(next);assert_eq!(app.chest_open,Some(next));
+    assert_eq!(app.audio.drain_test_events(),vec![Sound::BarrelClose,Sound::BarrelOpen]);
+    app.close_ui();app.close_ui();assert_eq!(app.audio.drain_test_events(),vec![Sound::BarrelClose]);
+    assert_eq!(app.audio.active_voices(),voices,"sem recurso local, não inventa áudio");
+    app.open_chest(chest);app.close_ui();assert_eq!(app.audio.drain_test_events(),vec![Sound::Chest]);
+    assert_eq!(save::world_to_bytes(&app.world),bytes);
+    println!("BARREL_AUDIO_APP_OK open=2 close=2 duplicate=0 switch_order=1 no_local_voice=0 chest_unchanged=1 world_bytes_same=1");
 }

@@ -333,6 +333,8 @@ pub fn candidate_stems(sound: Sound) -> &'static [&'static str] {
             "random/door_close",
         ],
         Sound::Chest => &["block/chest/open", "random/chestopen"],
+        Sound::BarrelOpen=>&["block/barrel/open"],
+        Sound::BarrelClose=>&["block/barrel/close"],
         Sound::Thunder => &["ambient/weather/thunder"],
         Sound::Portal => &["portal/portal", "portal/travel"],
         Sound::Explosion => &["random/explode"],
@@ -451,6 +453,10 @@ fn vanilla_events(sound: Sound) -> &'static [&'static str] {
         Sound::UiClick => &["ui.button.click"],
         Sound::Door => &["block.wooden_door.open", "block.wooden_door.close"],
         Sound::Chest => &["block.chest.open", "block.chest.close"],
+        // Yarn Java 1.21.1 SoundEvents: BLOCK_BARREL_OPEN/CLOSE.
+        // https://maven.fabricmc.net/docs/yarn-1.21.1%2Bbuild.3/net/minecraft/sound/SoundEvents.html
+        Sound::BarrelOpen=>&["block.barrel.open"],
+        Sound::BarrelClose=>&["block.barrel.close"],
         Sound::Thunder => &["entity.lightning_bolt.thunder", "ambient.weather.thunder"],
         Sound::Portal => &["block.portal.ambient", "block.portal.travel"],
         Sound::Explosion => &["entity.generic.explode"],
@@ -571,6 +577,8 @@ pub fn sound_label(sound: Sound) -> String {
         Sound::UiClick => "clique UI".into(),
         Sound::Door => "porta".into(),
         Sound::Chest => "bau".into(),
+        Sound::BarrelOpen=>"barril abrindo".into(),
+        Sound::BarrelClose=>"barril fechando".into(),
         Sound::MachineHum => "maquina".into(),
         Sound::Thunder => "trovao".into(),
         Sound::AmbientDay => "ambiente dia".into(),
@@ -634,6 +642,8 @@ fn mappable_sounds() -> Vec<Sound> {
         Sound::UiClick,
         Sound::Door,
         Sound::Chest,
+        Sound::BarrelOpen,
+        Sound::BarrelClose,
         Sound::Thunder,
         Sound::Portal,
         Sound::Explosion,
@@ -1095,11 +1105,13 @@ impl SoundPack {
         let mut sem_arquivo: Vec<String> = Vec::new();
         let mut json_sem_evento: Vec<String> = Vec::new();
         let mut json_arquivo_ausente: Vec<String> = Vec::new();
+        let mut silencio_sem_recurso: Vec<String> = Vec::new();
         for sound in mappable_sounds() {
             if self.chosen_file(sound, 0).is_some() {
                 continue;
             }
             let label = sound_label(sound);
+            if matches!(sound,Sound::BarrelOpen|Sound::BarrelClose){silencio_sem_recurso.push(label);continue;}
             if self.sounds_json.is_empty() {
                 sem_arquivo.push(label);
             } else if vanilla_events(sound)
@@ -1115,6 +1127,7 @@ impl SoundPack {
         if sem_arquivo.is_empty()
             && json_sem_evento.is_empty()
             && json_arquivo_ausente.is_empty()
+            && silencio_sem_recurso.is_empty()
         {
             lines.push(format!(
                 "todos os {} eventos mapeaveis tem arquivo no pacote",
@@ -1145,6 +1158,7 @@ impl SoundPack {
                 json_sem_evento.join(", ")
             ));
         }
+        if !silencio_sem_recurso.is_empty(){lines.push(format!("silencio por falta de recurso local ({}): {}",silencio_sem_recurso.len(),silencio_sem_recurso.join(", ")));}
         lines.push(format!(
             "procedural por desenho (sem equivalente honesto no \
              vanilla): ambiente dia, ambiente noite, maquina e \
@@ -1154,7 +1168,7 @@ impl SoundPack {
         lines.push(
             "cobertura acima = arquivo presente no pacote; o decode \
              e sob demanda e, se um arquivo estiver quebrado, o \
-             aviso nomeia evento e arquivo e o som volta ao procedural"
+             aviso nomeia evento e arquivo e o som usa o fallback definido pelo evento"
                 .to_string(),
         );
         lines
@@ -2143,7 +2157,7 @@ impl SoundPack {
                 let failure = format!("{label} ({logical}): {error}");
                 crate::diag::warn(&format!(
                     "sons externos: decode falhou para {failure}; \
-                     tentando outra variante/tronco, senao procedural"
+                     tentando outra variante/tronco, senao fallback do evento"
                 ));
                 self.decode_failures.push(failure);
                 self.cache.insert(logical.to_string(), None);
@@ -2153,10 +2167,10 @@ impl SoundPack {
     }
 
     /// Amostras prontas para o mixer + fator de ganho deste toque,
-    /// ou `None` para o chamador usar a síntese procedural. A
+    /// ou `None` para o chamador usar o fallback do evento. A
     /// variação de pitch/volume por seed imita o vanilla (nunca
     /// dois toques idênticos). Variante quebrada cai para a
-    /// próxima da lista antes de desistir para o procedural.
+    /// próxima da lista antes de desistir para o fallback do evento.
     pub fn samples_for(&mut self, sound: Sound, seed: u64) -> Option<(Vec<f32>, f32)> {
         let label = sound_label(sound);
         for pick in self.picks_all(vanilla_events(sound), candidate_stems(sound), seed) {

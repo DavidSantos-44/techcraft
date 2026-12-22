@@ -308,6 +308,9 @@ pub enum Sound {
     UiClick,
     Door,
     Chest,
+    /// Eventos Java separados, somente com recurso local; ausência fica silenciosa.
+    BarrelOpen,
+    BarrelClose,
     /// Fornalha/máquina trabalhando por perto (zumbido discreto).
     MachineHum,
     Thunder,
@@ -575,6 +578,7 @@ pub fn synth(sound: Sound, sample_rate: u32, seed: u64) -> Vec<f32> {
             s.noise_burst(&mut out, 0.30, 0.07, 0.35, 0.30, 50.0);
             out
         }
+        Sound::BarrelOpen|Sound::BarrelClose=>Vec::new(),
         Sound::MachineHum => {
             // Zumbido discreto de 1 s (tocado em loop espaçado, baixo).
             let mut out = s.buffer(1.0);
@@ -1044,8 +1048,10 @@ pub struct AudioEngine {
     pub output_active: bool,
     /// Sons externos locais do David (`soundpack.rs`), se houver
     /// pacote ao lado do executável. Evento sem arquivo no pacote
-    /// cai para a síntese procedural, como sempre.
+    /// cai no fallback definido pelo evento (barril: silêncio).
     sound_pack: Option<crate::soundpack::SoundPack>,
+    #[cfg(test)]
+    test_events:Vec<Sound>,
 }
 
 impl AudioEngine {
@@ -1101,6 +1107,8 @@ impl AudioEngine {
             _stream: None,
             output_active: false,
             sound_pack: None,
+            #[cfg(test)]
+            test_events:Vec::new(),
         }
     }
 
@@ -1211,9 +1219,13 @@ impl AudioEngine {
         if total <= 0.001 {
             return;
         }
+        #[cfg(test)] {
+            if self.test_events.len()==64{self.test_events.remove(0);}
+            self.test_events.push(sound);
+        }
         let seed = self.next_seed();
         // Som externo do David se o pacote tiver o evento; senão
-        // (ou arquivo quebrado) a síntese procedural de sempre.
+        // (ou arquivo quebrado) o fallback definido pelo evento.
         // Volume/mudo/pan/atenuação são os mesmos nos dois caminhos.
         let external = self
             .sound_pack
@@ -1295,6 +1307,9 @@ impl AudioEngine {
     }
 
     /// Vozes tocando agora (diagnóstico/teste).
+    #[cfg(test)]
+    pub(crate) fn drain_test_events(&mut self)->Vec<Sound>{std::mem::take(&mut self.test_events)}
+
     pub fn active_voices(&self) -> usize {
         self.mixer.lock().map(|mixer| mixer.active_voices()).unwrap_or(0)
     }
