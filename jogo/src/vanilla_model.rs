@@ -235,6 +235,12 @@ pub fn block_mappings() -> Vec<BlockMapping> {
                 ("facing",name),("powered",if powered{"true"}else{"false"})]);
         }
     }
+    for raw in crate::dispenser::FIRST.0..=crate::dispenser::LAST.0{
+        let id=BlockId(raw);let s=crate::dispenser::state(id).unwrap();
+        let face=match s.facing{4=>"up",5=>"down",_=>facing_name(s.facing)};
+        push(id,if s.kind==crate::dispenser::Kind::Dropper{"dropper"}else{"dispenser"},
+             vec![("facing",face),("triggered",if s.triggered{"true"}else{"false"})]);
+    }
     for c in crate::dye_palette::DyeColor::ALL {
         push(c.block(),c.art().block_id,vec![]);
     }

@@ -475,7 +475,11 @@ pub const TILE_OBSERVER_BACK:u16=TILE_OBSERVER_FRONT+1;
 pub const TILE_OBSERVER_BACK_ON:u16=TILE_OBSERVER_BACK+1;
 pub const TILE_OBSERVER_SIDE:u16=TILE_OBSERVER_BACK_ON+1;
 pub const TILE_OBSERVER_TOP:u16=TILE_OBSERVER_SIDE+1;
-pub const ATLAS_LAYERS: u32 = TILE_OBSERVER_TOP as u32 + 1;
+pub const TILE_DROPPER_FRONT:u16=TILE_OBSERVER_TOP+1;
+pub const TILE_DROPPER_VERTICAL:u16=TILE_DROPPER_FRONT+1;
+pub const TILE_DISPENSER_FRONT:u16=TILE_DROPPER_VERTICAL+1;
+pub const TILE_DISPENSER_VERTICAL:u16=TILE_DISPENSER_FRONT+1;
+pub const ATLAS_LAYERS: u32 = TILE_DISPENSER_VERTICAL as u32 + 1;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -2021,6 +2025,11 @@ fn pixel_legado16(tile: u16, x: i32, y: i32) -> [u8; 4] {
             let x=x-8;let y=y-8;
             if x*x+y*y>35 || (y < -4 && x.abs()>2){[0;4]}
             else{shade(if tile==TILE_INK_SAC{[0.12,0.15,0.23]}else{[0.18,0.8,0.73]},0.83+rand(tile,x+8,y+8,171)*0.27)}
+        }
+        TILE_DROPPER_FRONT | TILE_DROPPER_VERTICAL | TILE_DISPENSER_FRONT | TILE_DISPENSER_VERTICAL=>{
+            let center=if matches!(tile,TILE_DROPPER_VERTICAL|TILE_DISPENSER_VERTICAL){8}else{9};
+            if (5..=10).contains(&x)&&(center-3..=center+2).contains(&y){[30,30,30,255]}
+            else {stone_pixel(tile,x,y,[0.45,0.45,0.45])}
         }
         TILE_OBSERVER_FRONT | TILE_OBSERVER_BACK | TILE_OBSERVER_BACK_ON | TILE_OBSERVER_SIDE | TILE_OBSERVER_TOP=>{
             // Fallback procedural próprio. Arte do Java somente lida
@@ -4504,7 +4513,7 @@ pub fn generate_atlas() -> Vec<u8> {
     for sheet in [crate::mob_model::EntitySheet::Bee,crate::mob_model::EntitySheet::BeeNectar,crate::mob_model::EntitySheet::BeeAngry,crate::mob_model::EntitySheet::BeeAngryNectar]{
         out.extend_from_slice(&crate::mob_model::procedural_sheet(sheet));
     }
-    for tile in TILE_OBSERVER_FRONT..=TILE_OBSERVER_TOP {
+    for tile in TILE_OBSERVER_FRONT..=TILE_DISPENSER_VERTICAL {
         for y in 0..TILE_SIZE as i32{for x in 0..TILE_SIZE as i32{
             out.extend_from_slice(&pixel_legado16(tile,x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32));
         }}

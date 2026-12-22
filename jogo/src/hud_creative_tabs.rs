@@ -99,7 +99,7 @@ fn belongs(tab: CreativeTab, def: &ItemDef) -> bool {
         || is_block && has(|k| k.ends_with("_ore") || k.ends_with("_leaves")
             || k.ends_with("_sapling") || k.starts_with("raw_") && k.ends_with("_block"));
     let redstone = matches!(id, ITEM_REDSTONE | ITEM_REDSTONE_TORCH | ITEM_LEVER | ITEM_STONE_BUTTON
-        | ITEM_REDSTONE_LAMP | ITEM_PISTON | ITEM_REPEATER | ITEM_COMPARATOR | ITEM_OBSERVER | ITEM_HOPPER
+        | ITEM_REDSTONE_LAMP | ITEM_PISTON | ITEM_REPEATER | ITEM_COMPARATOR | ITEM_OBSERVER | ITEM_DROPPER | ITEM_DISPENSER | ITEM_HOPPER
         | ITEM_TNT | ITEM_PRESSURE_PLATE | ITEM_POWERED_RAIL | ITEM_DETECTOR_RAIL | ITEM_ACTIVATOR_RAIL
         | ITEM_WOODEN_DOOR | ITEM_OAK_TRAPDOOR | ITEM_OAK_FENCE_GATE | ITEM_RAIL);
     let utility = def.tool.is_some_and(|t| t.kind != ToolKind::Sword)

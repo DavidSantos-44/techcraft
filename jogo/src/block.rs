@@ -3011,6 +3011,14 @@ impl BlockRegistry {
                 hardness:3.,preferred_tool:Some(ToolKind::Pickaxe),min_tool_tier:1,
                 drop:Some((it::ITEM_OBSERVER,1,1)),xp_drop:(0,0),..stone});
         }
+        while r.defs.len()<crate::dispenser::FIRST.0 as usize{r.defs.push(reserved);}
+        for raw in crate::dispenser::FIRST.0..=crate::dispenser::LAST.0 {
+            let s=crate::dispenser::state(BlockId(raw)).unwrap();
+            r.defs.push(BlockDef{name:if s.kind==crate::dispenser::Kind::Dropper{"ejetor"}else{"dispensador"},colors:[[0.5,0.5,0.5];3],
+                tiles:[tex::TILE_FURNACE_TOP,tex::TILE_FURNACE_SIDE,tex::TILE_FURNACE_TOP],
+                hardness:3.5,preferred_tool:Some(ToolKind::Pickaxe),min_tool_tier:1,
+                drop:Some((crate::dispenser::item(s.kind),1,1)),xp_drop:(0,0),..stone});
+        }
         r
     }
 

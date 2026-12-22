@@ -1389,6 +1389,10 @@ pub const TILE_SPECS: &[TileSpec] = &[
     t!(tex::TILE_OBSERVER_BACK_ON, "block/observer_back_on"),
     t!(tex::TILE_OBSERVER_SIDE, "block/observer_side"),
     t!(tex::TILE_OBSERVER_TOP, "block/observer_top"),
+    t!(tex::TILE_DROPPER_FRONT, "block/dropper_front"),
+    t!(tex::TILE_DROPPER_VERTICAL, "block/dropper_front_vertical"),
+    t!(tex::TILE_DISPENSER_FRONT, "block/dispenser_front"),
+    t!(tex::TILE_DISPENSER_VERTICAL, "block/dispenser_front_vertical"),
     t!(tex::TILE_CAKE_TOP, "block/cake_top"),
     t!(tex::TILE_CAKE_SIDE, "block/cake_side"),
     t!(tex::TILE_CAKE_BOTTOM, "block/cake_bottom"),
@@ -2257,6 +2261,7 @@ pub struct HudSprites {
     pub anvil_error: Option<HudSpriteMesh>,
     pub chest_panels: [Option<HudSpriteMesh>;2],
     pub hopper_panel: Option<HudSpriteMesh>,
+    pub dispenser_panel:Option<HudSpriteMesh>,
     pub inventory_font: HashMap<char, HudSpriteMesh>,
     pub equipment_placeholders: [Option<HudSpriteMesh>; 5],
     pub heart_container: Option<Image>,
@@ -2673,6 +2678,10 @@ fn load_hud_sprites(source: &Source, warnings: &mut Vec<String>) -> HudSprites {
             .map(|sheet|sheet.crop_frac([0.,0.,176./256.,133./256.]).scaled_nearest(176,133))
             .map(|panel|HudSpriteMesh::bake(&panel))
             .filter(|mesh|!mesh.rects.is_empty()),
+        dispenser_panel:source.read_image(&texture_rel("gui/container/dispenser")).ok()
+            .filter(|sheet|sheet.width>=256&&sheet.width==sheet.height)
+            .map(|sheet|sheet.crop_frac([0.,0.,176./256.,166./256.]).scaled_nearest(176,166))
+            .map(|panel|HudSpriteMesh::bake(&panel)).filter(|mesh|!mesh.rects.is_empty()),
         inventory_font: load_inventory_font(source),
         equipment_placeholders: ["helmet", "chestplate", "leggings", "boots", "shield"]
             .map(|name| sprite(&format!("item/empty_armor_slot_{name}"), warnings)

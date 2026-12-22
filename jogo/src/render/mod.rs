@@ -181,6 +181,7 @@ mod shell_ui;
 #[cfg(feature = "qa-end-native")]
 mod qa_end_native;
 mod shulker_box_ui;
+mod dispenser_ui;
 mod hopper_ui;
 mod ender_chest_ui;
 mod boats_ui;
@@ -2319,6 +2320,7 @@ struct App {
     furnace_open: Option<IVec3>,
     /// Posição do baú aberto, se a tela atual for dele.
     chest_open: Option<IVec3>,
+    dispenser_open:Option<IVec3>,
     enchant_open: Option<IVec3>,
     anvil_open: Option<IVec3>,
     brewing_open: Option<IVec3>,
@@ -2610,6 +2612,7 @@ impl App {
             sign_edit:None,sign_cache:Default::default(),sign_support_timer:0.,
             furnace_open: None,
             chest_open: None,
+            dispenser_open:None,
             enchant_open: None,
             anvil_open: None,
             brewing_open: None,
@@ -4207,6 +4210,12 @@ impl App {
         if crate::block::is_ender_chest(hit.id) && self.ender_chest_open == Some(hit.block) {
             self.close_ui();
         }
+        if crate::dispenser::state(hit.id).is_some(){
+            if let Some(inv)=self.world.dispensers.inventories.get_mut(&hit.block){
+                for stack in inv.slots.iter_mut().filter_map(Option::take){self.drops.push(DroppedItem::from_block(stack,hit.block));}
+            }
+            if self.dispenser_open==Some(hit.block){self.close_ui();}
+        }
         // Só o lado quebrado dropa seu inventário; o parceiro vira simples.
         if crate::block::is_chest(hit.id) {
             self.redstone.notify_chest_inventory(&self.world, hit.block);
@@ -5335,6 +5344,7 @@ impl App {
                     self.open_ender_chest(hit.block);
                     return;
                 }
+                if crate::dispenser::state(hit.id).is_some(){self.open_dispenser(hit.block);return;}
                 if crate::block::is_chest(hit.id) {
                     self.open_chest(hit.block);
                     return;
@@ -5677,6 +5687,8 @@ impl App {
                     trapdoor_placement(hit.normal, hit_frac_y, facing)
                 } else if crate::block::comparator_state(block).is_some() {
                     crate::block::comparator_block(facing,false,0)
+                } else if crate::dispenser::state(block).is_some(){
+                    crate::dispenser::placement(block,dir)
                 } else if crate::observer::state(block).is_some() {
                     crate::observer::placement(dir)
                 } else if crate::block::repeater_state(block).is_some() {
@@ -5964,6 +5976,7 @@ impl App {
         self.craft_grid = CraftingGrid::new(craft_width, craft_height);
         self.furnace_open = None;
         self.chest_open = None;
+        self.dispenser_open=None;
         self.enchant_open = None;
         self.anvil_open = None;
         self.brewing_open = None;
@@ -5991,6 +6004,7 @@ impl App {
         self.redstone.notify_furnace_inventory(&self.world,pos);
         self.furnace_open = Some(pos);
         self.chest_open = None;
+        self.dispenser_open=None;
         self.enchant_open = None;
         self.anvil_open = None;
         self.brewing_open = None;
@@ -6052,6 +6066,7 @@ impl App {
         self.enchant_open = Some(pos);
         self.furnace_open = None;
         self.chest_open = None;
+        self.dispenser_open=None;
         self.anvil_open = None;
         self.brewing_open = None;
         self.ui_open = true;
@@ -6068,6 +6083,7 @@ impl App {
         self.anvil_open = Some(pos);
         self.furnace_open = None;
         self.chest_open = None;
+        self.dispenser_open=None;
         self.enchant_open = None;
         self.brewing_open = None;
         self.ui_open = true;
@@ -6085,6 +6101,7 @@ impl App {
         self.brewing_open = Some(pos);
         self.furnace_open = None;
         self.chest_open = None;
+        self.dispenser_open=None;
         self.enchant_open = None;
         self.anvil_open = None;
         self.machine_open = None;
@@ -6106,6 +6123,7 @@ impl App {
         self.cpu_open = None;
         self.furnace_open = None;
         self.chest_open = None;
+        self.dispenser_open=None;
         self.enchant_open = None;
         self.anvil_open = None;
         self.brewing_open = None;
@@ -6125,6 +6143,7 @@ impl App {
         self.terminal_scroll = TerminalScroll::new();
         self.furnace_open = None;
         self.chest_open = None;
+        self.dispenser_open=None;
         self.enchant_open = None;
         self.anvil_open = None;
         self.brewing_open = None;
@@ -6144,6 +6163,7 @@ impl App {
         self.cpu_open = Some(pos);
         self.furnace_open = None;
         self.chest_open = None;
+        self.dispenser_open=None;
         self.enchant_open = None;
         self.anvil_open = None;
         self.brewing_open = None;
@@ -6462,6 +6482,7 @@ impl App {
         self.trade_open = Some(villager_id);
         self.furnace_open = None;
         self.chest_open = None;
+        self.dispenser_open=None;
         self.enchant_open = None;
         self.anvil_open = None;
         self.brewing_open = None;
@@ -6620,6 +6641,7 @@ impl App {
         self.jump_double_tap.reset();
         self.furnace_open = None;
         self.chest_open = None;
+        self.dispenser_open=None;
         self.shulker_box_open = None;
         self.hopper_qa_open = None;
         self.horse_equipment_open = None;
@@ -6654,6 +6676,7 @@ impl App {
             && self.craft_grid.height == 2
             && self.furnace_open.is_none()
             && self.chest_open.is_none()
+            && self.dispenser_open.is_none()
             && self.shulker_box_open.is_none()
             && self.hopper_qa_open.is_none()
             && self.ender_chest_open.is_none()
@@ -6824,6 +6847,8 @@ impl App {
             self.horse_equipment_drop(id, all)
         } else if let Some(pos) = self.ender_chest_open {
             self.ender_chest_drop(pos, all)
+        } else if let Some(pos)=self.dispenser_open {
+            self.dispenser_drop(pos,all)
         } else if let Some(pos)=self.hopper_qa_open {
             self.hopper_qa_drop(pos,all)
         } else if let Some(pos) = self.shulker_box_open {
@@ -7645,6 +7670,7 @@ impl App {
             self.ender_chest_click(pos, right_button);
             return;
         }
+        if let Some(pos)=self.dispenser_open {self.dispenser_click(pos,right_button);return;}
         if let Some(pos) = self.hopper_qa_open {
             self.hopper_qa_click(pos,right_button);
             return;
@@ -8160,6 +8186,7 @@ impl App {
         // validação; remove o restante sem recontar os já explodidos.
         for f in self.world.prune_item_frames(None){self.frame_break_drops(f,creative_attacker);}
         self.explosion_drops(&destroyed, 3);
+        self.drain_dispenser_orphans();
         for &(pos,id) in &destroyed {
             if crate::campfire::is_campfire(id) { self.drop_campfire_contents(pos); }
         }
@@ -8476,8 +8503,16 @@ impl App {
         // nenhum item é emprestado ao arquivo de um mundo carregado depois.
         self.close_ui();
         self.prune_item_frame_support();self.prune_sign_support(None);
+        self.drain_dispenser_orphans();
         self.world.flush_observer_brewing();
-        for dim in &mut self.inactive{dim.world.flush_observer_brewing();}
+        for dim in &mut self.inactive{
+            dim.world.flush_observer_brewing();
+            dim.drops.extend(std::mem::take(&mut dim.world.dispensers.orphaned).into_iter().map(|(p,s)|DroppedItem::from_block(s,p)));
+        }
+        if !self.world.dispensers.valid(&self.world,&self.items)||self.inactive.iter().any(|d|!d.world.dispensers.valid(&d.world,&self.items)){
+            self.show_error("NÃO DEU PARA SALVAR","Inventário do ejetor/dispensador inválido. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
+            return false;
+        }
         if !self.world.valid_sign_records()||self.inactive.iter().any(|d|!d.world.valid_sign_records()){
             self.show_error("NÃO DEU PARA SALVAR","Texto de placas inválido. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
             return false;
@@ -9113,6 +9148,7 @@ impl App {
         if self.screen==ShellScreen::Playing && self.phantom_qa.is_some() {
             self.tick_phantom_qa(dt);
         }
+        if self.dispenser_open.is_some_and(|p|crate::dispenser::state(self.world.get_block(p)).is_none()){self.close_ui();}
         if self.ender_chest_open.is_some_and(|pos| !self.ender_chest_accessible(pos)) {
             self.close_ui();
         }
@@ -13370,6 +13406,8 @@ impl ApplicationHandler for App {
                         self.ender_chest_vertices()
                     } else if self.ui_open && self.horse_equipment_open.is_some() {
                         self.horse_equipment_vertices()
+                    } else if self.ui_open && self.dispenser_open.is_some(){
+                        self.dispenser_vertices()
                     } else if self.ui_open && self.hopper_qa_open.is_some() {
                         self.hopper_qa_vertices()
                     } else if self.ui_open && self.shulker_box_open.is_some() {

@@ -5110,6 +5110,15 @@ pub(crate) fn java_hopper_layout(width:u32,height:u32)->ChestLayout {
     }
 }
 
+pub(crate) fn dispenser_layout(width:u32,height:u32)->ChestLayout{
+    let (w,h)=(width.max(1),height.max(1));let panel_h=166.;
+    let scale=((w/320).min(h/240).max(1)as f32).min(w as f32/176.).min(h as f32/panel_h);
+    let (dx,dy)=(2.*scale/w as f32,2.*scale/h as f32);
+    let rect=|x,y,w,h|((x-88.)*dx,(panel_h*0.5-y-h)*dy,(x+w-88.)*dx,(panel_h*0.5-y)*dy);
+    let slot=|x,y|rect(x,y,16.,16.);
+    ChestLayout{chest:std::array::from_fn(|i|if i<9{slot(62.+(i%3)as f32*18.,17.+(i/3)as f32*18.)}else{(0.,0.,0.,0.)}),
+        chest_len:9,inventory:std::array::from_fn(|i|slot(8.+(i%9)as f32*18.,if i<9{142.}else{84.+((i-9)/9)as f32*18.})),panel:rect(0.,0.,176.,panel_h)}
+}
 pub fn build_java_chest_ui(
     aspect:f32,layout:&ChestLayout,chest:&[SlotView],inventory:&[SlotView;36],cursor:Option<SlotView>,
     mouse:(f32,f32),pack:&crate::texpack::TexturePack,
@@ -5122,7 +5131,7 @@ pub(crate) fn build_java_named_chest_ui(
     aspect:f32,layout:&ChestLayout,chest:&[SlotView],inventory:&[SlotView;36],cursor:Option<SlotView>,
     mouse:(f32,f32),pack:&crate::texpack::TexturePack,title:&str,
 )->Option<Vec<HudVertex>> {
-    let art=if layout.chest_len==5 {pack.hud().hopper_panel.as_ref()}
+    let art=if layout.chest_len==9 {pack.hud().dispenser_panel.as_ref()}else if layout.chest_len==5 {pack.hud().hopper_panel.as_ref()}
         else {pack.hud().chest_panels[usize::from(layout.chest_len>27)].as_ref()}?;
     let mut v=Vec::with_capacity(art.rects.len()*6+2048);
     push_screen_veil(&mut v);

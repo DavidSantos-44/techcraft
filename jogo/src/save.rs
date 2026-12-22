@@ -165,7 +165,7 @@ use crate::kinetic::{BeltItem, KineticNodeState};
 use crate::tech::{
     ConduitState, FaceConfig, FaceMode, MachineKind, MachineState, TechState, VoltageTier,
 };
-use crate::item::{Inventory, ItemId, ItemName, ItemStack, INVENTORY_SLOTS};
+use crate::item::{Inventory, ItemId, ItemName, ItemStack, ItemRegistry, INVENTORY_SLOTS};
 use crate::math::IVec3;
 use crate::math::Vec3;
 use crate::survival::{GameMode, SurvivalState};
@@ -243,6 +243,7 @@ const SHEEP_COLOR_FOOTER:&[u8;4]=b"SCF3";
 const SIGN_FOOTER:&[u8;4]=b"SGN1";
 const SIGN_ARCHIVE:&[u8;4]=b"SGT1";
 pub const SAVE_VERSION_OBSERVER:u32=59;
+pub const SAVE_VERSION_DISPENSER:u32=70;
 const OBSERVER_FOOTER:&[u8;4]=b"OBS1";
 const OBSERVER_ARCHIVE:&[u8;4]=b"OBT1";
 const AQUIFER_FOOTER: &[u8;4] = b"AQF1";
@@ -254,7 +255,7 @@ const ENDER_STORAGE_FOOTER: &[u8; 4] = b"END1";
 fn supported_save_version(version: u32) -> bool {
     (1..=SAVE_VERSION_DISCOVERY).contains(&version)
         || matches!(version, SAVE_VERSION_ENDER_STORAGE | SAVE_VERSION_DRAGON_TROPHY | SAVE_VERSION_CHORUS_FLOWER | SAVE_VERSION_ELYTRA_REPAIR | SAVE_VERSION_PHANTOM_REST)
-        || matches!(version, SAVE_VERSION_AQUIFER_PERIMETER | SAVE_VERSION_FOOD_EXHAUSTION | SAVE_VERSION_ABSORPTION | SAVE_VERSION_GENERAL_ITEM_FRAME | SAVE_VERSION_EFFECT_PHASE | SAVE_VERSION_SQUID | SAVE_VERSION_GLOW_FRAME | SAVE_VERSION_SIGNS | SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SHEEP_COLORS | SAVE_VERSION_OBSERVER)
+        || matches!(version, SAVE_VERSION_AQUIFER_PERIMETER | SAVE_VERSION_FOOD_EXHAUSTION | SAVE_VERSION_ABSORPTION | SAVE_VERSION_GENERAL_ITEM_FRAME | SAVE_VERSION_EFFECT_PHASE | SAVE_VERSION_SQUID | SAVE_VERSION_GLOW_FRAME | SAVE_VERSION_SIGNS | SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SHEEP_COLORS | SAVE_VERSION_OBSERVER | SAVE_VERSION_DISPENSER)
 }
 const DISCOVERY_FOOTER: &[u8;4] = b"RCP1";
 use crate::vanilla_data::recipe_discovery::DiscoverySave;
@@ -267,6 +268,7 @@ const SAVE_FEATURE_ENDER_CHEST: u16 = 32;
 const SAVE_FEATURE_DRAGON_TROPHY: u16 = 64;
 const SAVE_FEATURE_SIGN:u16=128;
 const SAVE_FEATURE_OBSERVER:u16=256;
+const SAVE_FEATURE_DISPENSER:u16=512;
 
 /// Altura do mundo até a v15 (y interno 0..127).
 pub const LEGACY_WORLD_HEIGHT: i32 = crate::chunk::LEGACY_WORLD_HEIGHT;
@@ -774,6 +776,7 @@ impl VanillaSavedSlots<'_> {
     fn has_item(&self, world: &World, item: ItemId) -> bool {
         let matches = |slot| saved_item_matches(slot, item);
         world.drop_records().iter().any(|drop| matches(Some(drop.stack)))
+            ||world.dispensers.inventories.values().any(|i|i.slots.iter().copied().any(matches))
             || self.chests.values().any(|chest| chest.slots.iter().copied().any(matches))
             || self.anvils.values().any(|a| matches(a.left) || matches(a.right))
             || self.furnaces.values().any(|f| f.inventory_slots().into_iter().any(matches))
@@ -1151,6 +1154,27 @@ fn game_to_bytes_body(
         let size=(out.len()-start)as u32;let inner:[u8;4]=out[4..8].try_into().unwrap();
         out.extend_from_slice(&size.to_le_bytes());out.extend_from_slice(&inner);out.extend_from_slice(OBSERVER_FOOTER);
         out[4..8].copy_from_slice(&SAVE_VERSION_OBSERVER.to_le_bytes());
+    }
+    let dispenser_item=[crate::item::ITEM_DROPPER,crate::item::ITEM_DISPENSER].into_iter().any(|item|
+        has_vanilla_item(item)||extras.tech.is_some_and(|t|tech_references_item(t,item))
+        ||others.iter().any(|(_,e)|e.tech.is_some_and(|t|tech_references_item(t,item)))
+        ||ender_storage.is_some_and(|c|c.slots.iter().any(|&s|saved_item_matches(s,item)))
+        ||std::iter::once(world).chain(others.iter().map(|(w,_)|*w)).any(|w|w.item_frames().iter().any(|f|saved_item_matches(f.content,item))));
+    if dispenser_item||chunk_features&SAVE_FEATURE_DISPENSER!=0{
+        let mut entries:Vec<_>=std::iter::once(world).chain(others.iter().map(|(w,_)|*w)).flat_map(|w|{
+            let timers:HashMap<_,_>=w.dispensers.records().map(|(p,left,_)|(p,left)).collect();
+            w.dispensers.inventories.iter().map(move |(&p,inv)|(w.dimension.id(),p,w.get_block(p),timers.get(&p).copied(),inv))
+        }).collect();
+        entries.sort_unstable_by_key(|(d,p,_,_,_)|(*d,p.x,p.y,p.z));
+        let start=out.len();out.extend_from_slice(b"DPR1");out.extend_from_slice(&(entries.len()as u32).to_le_bytes());
+        for (dim,p,id,timer,inv) in entries{
+            out.push(dim);for n in [p.x,p.y,p.z]{out.extend_from_slice(&n.to_le_bytes());}
+            out.extend_from_slice(&id.0.to_le_bytes());out.extend_from_slice(&timer.unwrap_or(u32::MAX).to_le_bytes());
+            for slot in inv.slots{write_slot(&mut out,slot);}
+        }
+        let len=(out.len()-start)as u32;let inner:[u8;4]=out[4..8].try_into().unwrap();
+        out.extend_from_slice(&len.to_le_bytes());out.extend_from_slice(&inner);out.extend_from_slice(b"DPT1");
+        out[4..8].copy_from_slice(&SAVE_VERSION_DISPENSER.to_le_bytes());
     }
     let crc = crc32(&out);
     out.extend_from_slice(&crc.to_le_bytes());
@@ -1900,6 +1924,7 @@ fn save_feature_bits(id:u16)->u16 {
     else if crate::block::dragon_head_pose(BlockId(id)).is_some() {SAVE_FEATURE_DRAGON_TROPHY}
     else if crate::sign::SignPose::from_id(BlockId(id)).is_some(){SAVE_FEATURE_SIGN}
     else if crate::observer::state(BlockId(id)).is_some(){SAVE_FEATURE_OBSERVER}
+    else if crate::dispenser::state(BlockId(id)).is_some(){SAVE_FEATURE_DISPENSER}
     else {0}
 }
 
@@ -2574,6 +2599,15 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         return Err(SaveError::UnsupportedVersion(actual_version));
     }
     let outermost_version=actual_version;
+    let (body,actual_version,dispenser_payload)=if actual_version==SAVE_VERSION_DISPENSER{
+        let f=body.len().checked_sub(12).filter(|&n|n>=8).ok_or(SaveError::Truncated)?;
+        if &body[f+8..]!=b"DPT1"{return Err(SaveError::CorruptChunk);}
+        let size=u32::from_le_bytes(body[f..f+4].try_into().unwrap())as usize;
+        let inner=u32::from_le_bytes(body[f+4..f+8].try_into().unwrap());
+        if inner<SAVE_VERSION||inner>=SAVE_VERSION_DISPENSER||!supported_save_version(inner){return Err(SaveError::CorruptChunk);}
+        let start=f.checked_sub(size).filter(|&n|n>=8).ok_or(SaveError::CorruptChunk)?;
+        (&body[..start],inner,Some(&body[start..f]))
+    }else{(body,actual_version,None)};
     let (body,actual_version,observer_payload)=if actual_version==SAVE_VERSION_OBSERVER{
         let footer=body.len().checked_sub(12).filter(|&i|i>=8).ok_or(SaveError::Truncated)?;
         if &body[footer+8..]!=OBSERVER_FOOTER{return Err(SaveError::CorruptChunk);}
@@ -2620,7 +2654,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
             return Err(SaveError::CorruptChunk);
         }
         let inner=u32::from_le_bytes(body[footer+4..footer+8].try_into().unwrap());
-        if inner<SAVE_VERSION||matches!(inner,SAVE_VERSION_SIGNS|SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SHEEP_COLORS | SAVE_VERSION_OBSERVER)||!supported_save_version(inner){return Err(SaveError::CorruptChunk);}
+        if inner<SAVE_VERSION||matches!(inner,SAVE_VERSION_SIGNS|SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SHEEP_COLORS | SAVE_VERSION_OBSERVER | SAVE_VERSION_DISPENSER)||!supported_save_version(inner){return Err(SaveError::CorruptChunk);}
         let start=footer.checked_sub(size).filter(|&i|i>=8).ok_or(SaveError::Truncated)?;
         (&body[..start],inner,Some(&body[start..footer]))
     }else{(body,sign_version,None)};
@@ -2630,7 +2664,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         let size=u32::from_le_bytes(body[footer..footer+4].try_into().unwrap())as usize;
         if size<6||size>6+14*crate::item_frame::MAX_FRAMES*3{return Err(SaveError::CorruptChunk);}
         let inner=u32::from_le_bytes(body[footer+4..footer+8].try_into().unwrap());
-        if inner<SAVE_VERSION||matches!(inner,SAVE_VERSION_GLOW_FRAME|SAVE_VERSION_SIGNS | SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SHEEP_COLORS | SAVE_VERSION_OBSERVER)||!supported_save_version(inner){return Err(SaveError::CorruptChunk);}
+        if inner<SAVE_VERSION||matches!(inner,SAVE_VERSION_GLOW_FRAME|SAVE_VERSION_SIGNS | SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SHEEP_COLORS | SAVE_VERSION_OBSERVER | SAVE_VERSION_DISPENSER)||!supported_save_version(inner){return Err(SaveError::CorruptChunk);}
         let start=footer.checked_sub(size).filter(|&i|i>=8).ok_or(SaveError::Truncated)?;
         (&body[..start],inner,Some(&body[start..footer]))
     }else{(body,glow_version,None)};
@@ -2639,7 +2673,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         if &body[footer+8..]!=SQUID_FOOTER{return Err(SaveError::CorruptChunk);}
         let size=u32::from_le_bytes(body[footer..footer+4].try_into().unwrap())as usize;
         let inner=u32::from_le_bytes(body[footer+4..footer+8].try_into().unwrap());
-        if inner<SAVE_VERSION||matches!(inner,SAVE_VERSION_SQUID|SAVE_VERSION_GLOW_FRAME|SAVE_VERSION_SIGNS | SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SHEEP_COLORS | SAVE_VERSION_OBSERVER)||!supported_save_version(inner){return Err(SaveError::CorruptChunk);}
+        if inner<SAVE_VERSION||matches!(inner,SAVE_VERSION_SQUID|SAVE_VERSION_GLOW_FRAME|SAVE_VERSION_SIGNS | SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SHEEP_COLORS | SAVE_VERSION_OBSERVER | SAVE_VERSION_DISPENSER)||!supported_save_version(inner){return Err(SaveError::CorruptChunk);}
         let start=footer.checked_sub(size).filter(|&i|i>=8).ok_or(SaveError::Truncated)?;
         (&body[..start],inner,Some(&body[start..footer]))
     }else{(body,squid_version,None)};
@@ -2648,7 +2682,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         if &body[footer+8..] != EFFECT_PHASE_FOOTER {return Err(SaveError::CorruptChunk);}
         let mask = u32::from_le_bytes(body[footer..footer+4].try_into().unwrap());
         let inner = u32::from_le_bytes(body[footer+4..footer+8].try_into().unwrap());
-        if inner < SAVE_VERSION || matches!(inner,SAVE_VERSION_EFFECT_PHASE | SAVE_VERSION_SQUID | SAVE_VERSION_GLOW_FRAME | SAVE_VERSION_SIGNS | SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SHEEP_COLORS | SAVE_VERSION_OBSERVER) || !supported_save_version(inner) {
+        if inner < SAVE_VERSION || matches!(inner,SAVE_VERSION_EFFECT_PHASE | SAVE_VERSION_SQUID | SAVE_VERSION_GLOW_FRAME | SAVE_VERSION_SIGNS | SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SHEEP_COLORS | SAVE_VERSION_OBSERVER | SAVE_VERSION_DISPENSER) || !supported_save_version(inner) {
             return Err(SaveError::CorruptChunk);
         }
         (&body[..footer],inner,Some(mask))
@@ -2658,7 +2692,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         let footer=body.len().checked_sub(8).filter(|&i|i>=8).ok_or(SaveError::Truncated)?;
         if &body[footer+4..]!=GENERAL_ITEM_FRAME_FOOTER{return Err(SaveError::CorruptChunk);}
         let inner=u32::from_le_bytes(body[footer..footer+4].try_into().unwrap());
-        if inner<SAVE_VERSION || matches!(inner,SAVE_VERSION_GENERAL_ITEM_FRAME|SAVE_VERSION_EFFECT_PHASE|SAVE_VERSION_SQUID | SAVE_VERSION_GLOW_FRAME | SAVE_VERSION_SIGNS | SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SHEEP_COLORS | SAVE_VERSION_OBSERVER) || !supported_save_version(inner){return Err(SaveError::CorruptChunk);}
+        if inner<SAVE_VERSION || matches!(inner,SAVE_VERSION_GENERAL_ITEM_FRAME|SAVE_VERSION_EFFECT_PHASE|SAVE_VERSION_SQUID | SAVE_VERSION_GLOW_FRAME | SAVE_VERSION_SIGNS | SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SHEEP_COLORS | SAVE_VERSION_OBSERVER | SAVE_VERSION_DISPENSER) || !supported_save_version(inner){return Err(SaveError::CorruptChunk);}
         (&body[..footer],inner)
     }else{(body,frame_outer_version)};
     let (body, food_version, absorption) = if absorption_version == SAVE_VERSION_ABSORPTION {
@@ -2667,7 +2701,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         let amount = f32::from_le_bytes(body[footer..footer+4].try_into().unwrap());
         let inner = u32::from_le_bytes(body[footer+4..footer+8].try_into().unwrap());
         if !(0.0..=1024.0).contains(&amount) || inner < SAVE_VERSION
-            || matches!(inner,SAVE_VERSION_ABSORPTION | SAVE_VERSION_GENERAL_ITEM_FRAME | SAVE_VERSION_EFFECT_PHASE | SAVE_VERSION_SQUID | SAVE_VERSION_GLOW_FRAME | SAVE_VERSION_SIGNS | SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SHEEP_COLORS | SAVE_VERSION_OBSERVER) || !supported_save_version(inner) { return Err(SaveError::CorruptChunk); }
+            || matches!(inner,SAVE_VERSION_ABSORPTION | SAVE_VERSION_GENERAL_ITEM_FRAME | SAVE_VERSION_EFFECT_PHASE | SAVE_VERSION_SQUID | SAVE_VERSION_GLOW_FRAME | SAVE_VERSION_SIGNS | SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SHEEP_COLORS | SAVE_VERSION_OBSERVER | SAVE_VERSION_DISPENSER) || !supported_save_version(inner) { return Err(SaveError::CorruptChunk); }
         (&body[..footer], inner, Some(amount))
     } else { (body, absorption_version, None) };
     let (body, aquifer_version, food_exhaustion) = if food_version == SAVE_VERSION_FOOD_EXHAUSTION {
@@ -2676,7 +2710,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         let value = f32::from_le_bytes(body[footer..footer+4].try_into().unwrap());
         let inner = u32::from_le_bytes(body[footer+4..footer+8].try_into().unwrap());
         if !(0.0..4.0).contains(&value) || inner < SAVE_VERSION
-            || matches!(inner, SAVE_VERSION_FOOD_EXHAUSTION | SAVE_VERSION_ABSORPTION | SAVE_VERSION_GENERAL_ITEM_FRAME | SAVE_VERSION_EFFECT_PHASE | SAVE_VERSION_SQUID | SAVE_VERSION_GLOW_FRAME | SAVE_VERSION_SIGNS | SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SHEEP_COLORS | SAVE_VERSION_OBSERVER) || !supported_save_version(inner) {
+            || matches!(inner, SAVE_VERSION_FOOD_EXHAUSTION | SAVE_VERSION_ABSORPTION | SAVE_VERSION_GENERAL_ITEM_FRAME | SAVE_VERSION_EFFECT_PHASE | SAVE_VERSION_SQUID | SAVE_VERSION_GLOW_FRAME | SAVE_VERSION_SIGNS | SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SHEEP_COLORS | SAVE_VERSION_OBSERVER | SAVE_VERSION_DISPENSER) || !supported_save_version(inner) {
             return Err(SaveError::CorruptChunk);
         }
         (&body[..footer], inner, Some(value))
@@ -2686,7 +2720,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         if &body[footer+8..] != AQUIFER_FOOTER {return Err(SaveError::CorruptChunk);}
         let len=u32::from_le_bytes(body[footer..footer+4].try_into().unwrap()) as usize;
         let inner=u32::from_le_bytes(body[footer+4..footer+8].try_into().unwrap());
-        if len<30 || inner<SAVE_VERSION || matches!(inner, SAVE_VERSION_AQUIFER_PERIMETER | SAVE_VERSION_FOOD_EXHAUSTION | SAVE_VERSION_ABSORPTION | SAVE_VERSION_GENERAL_ITEM_FRAME | SAVE_VERSION_EFFECT_PHASE | SAVE_VERSION_SQUID | SAVE_VERSION_GLOW_FRAME | SAVE_VERSION_SIGNS | SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SHEEP_COLORS | SAVE_VERSION_OBSERVER) || !supported_save_version(inner) {
+        if len<30 || inner<SAVE_VERSION || matches!(inner, SAVE_VERSION_AQUIFER_PERIMETER | SAVE_VERSION_FOOD_EXHAUSTION | SAVE_VERSION_ABSORPTION | SAVE_VERSION_GENERAL_ITEM_FRAME | SAVE_VERSION_EFFECT_PHASE | SAVE_VERSION_SQUID | SAVE_VERSION_GLOW_FRAME | SAVE_VERSION_SIGNS | SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SHEEP_COLORS | SAVE_VERSION_OBSERVER | SAVE_VERSION_DISPENSER) || !supported_save_version(inner) {
             return Err(SaveError::CorruptChunk);
         }
         let start=footer.checked_sub(len).filter(|&at|at>=8).ok_or(SaveError::Truncated)?;
@@ -2697,7 +2731,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
         if &body[footer+12..] != PHANTOM_REST_FOOTER { return Err(SaveError::CorruptChunk); }
         let ns=u64::from_le_bytes(body[footer..footer+8].try_into().unwrap());
         let inner=u32::from_le_bytes(body[footer+8..footer+12].try_into().unwrap());
-        if ns==0 || inner<SAVE_VERSION || matches!(inner, SAVE_VERSION_PHANTOM_REST | SAVE_VERSION_AQUIFER_PERIMETER | SAVE_VERSION_FOOD_EXHAUSTION | SAVE_VERSION_ABSORPTION | SAVE_VERSION_GENERAL_ITEM_FRAME | SAVE_VERSION_EFFECT_PHASE | SAVE_VERSION_SQUID | SAVE_VERSION_GLOW_FRAME | SAVE_VERSION_SIGNS | SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SHEEP_COLORS | SAVE_VERSION_OBSERVER) || !supported_save_version(inner) {
+        if ns==0 || inner<SAVE_VERSION || matches!(inner, SAVE_VERSION_PHANTOM_REST | SAVE_VERSION_AQUIFER_PERIMETER | SAVE_VERSION_FOOD_EXHAUSTION | SAVE_VERSION_ABSORPTION | SAVE_VERSION_GENERAL_ITEM_FRAME | SAVE_VERSION_EFFECT_PHASE | SAVE_VERSION_SQUID | SAVE_VERSION_GLOW_FRAME | SAVE_VERSION_SIGNS | SAVE_VERSION_BEES | SAVE_VERSION_BEE_AGES | SAVE_VERSION_SHEEP_COLORS | SAVE_VERSION_OBSERVER | SAVE_VERSION_DISPENSER) || !supported_save_version(inner) {
             return Err(SaveError::CorruptChunk);
         }
         let rest=crate::phantom_rest::RestClock::from_persisted(ns).ok_or(SaveError::CorruptChunk)?;
@@ -3045,6 +3079,33 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
     {
         return Err(SaveError::CorruptChunk);
     }
+    if let Some(payload)=dispenser_payload{
+        if !payload.starts_with(b"DPR1"){return Err(SaveError::CorruptChunk);}
+        let mut r=Reader{data:payload,at:4};let count=r.u32()?as usize;
+        if count>100_000||count>payload.len()/109{return Err(SaveError::CorruptChunk);}
+        let items=ItemRegistry::new();let mut prev=None;
+        for _ in 0..count{
+            let dim=r.u8()?;let p=IVec3::new(r.i32()?,r.i32()?,r.i32()?);let id=BlockId(r.u16()?);let timer=r.u32()?;
+            let key=(dim,p.x,p.y,p.z);if prev.is_some_and(|old|old>=key){return Err(SaveError::CorruptChunk);}prev=Some(key);
+            let d=Dimension::from_id(dim).ok_or(SaveError::CorruptChunk)?;
+            let w=if world.dimension==d{&mut world}else{&mut others.iter_mut().find(|w|w.dimension==d).ok_or(SaveError::CorruptChunk)?.world};
+            let state=crate::dispenser::state(id).ok_or(SaveError::CorruptChunk)?;
+            if !w.is_resident(p)||w.get_block(p)!=id{return Err(SaveError::CorruptChunk);}
+            let mut inv=crate::dispenser::Inventory::default();
+            for slot in &mut inv.slots{
+                let offset=r.at;*slot=r.slot(70)?;
+                let mut canonical=Vec::new();write_slot(&mut canonical,*slot);
+                if canonical.as_slice()!=&payload[offset..r.at]{return Err(SaveError::CorruptChunk);}
+                if slot.is_some_and(|s|items.get(s.item).is_none()||s.count>items.max_stack(s.item)||s.shulker_box.is_some()){return Err(SaveError::CorruptChunk);}
+            }
+            if w.dispensers.inventories.insert(p,inv).is_some(){return Err(SaveError::CorruptChunk);}
+            if timer!=u32::MAX&&!w.dispensers.restore(p,timer,state.kind){return Err(SaveError::CorruptChunk);}
+        }
+        if r.at!=payload.len(){return Err(SaveError::CorruptChunk);}
+        for w in std::iter::once(&world).chain(others.iter().map(|o|&o.world)){
+            if w.chunks().flat_map(|c|c.blocks()).filter(|&&id|crate::dispenser::state(id).is_some()).count()!=w.dispensers.inventories.len(){return Err(SaveError::CorruptChunk);}
+        }
+    }
     let mandatory_item = match version {
         SAVE_VERSION_COMPARATOR_ITEM => Some(crate::item::ITEM_COMPARATOR),
         SAVE_VERSION_SMOKER if chunk_features & SAVE_FEATURE_SMOKER == 0 =>
@@ -3063,7 +3124,7 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
     if (inner_version == SAVE_VERSION_DISCOVERY && player.is_none())
         || ((inner_version == SAVE_VERSION_DISCOVERY || ender_payload.is_some() || outer_version == SAVE_VERSION_DRAGON_TROPHY
             || chorus_version == SAVE_VERSION_CHORUS_FLOWER
-            || repair_version == SAVE_VERSION_ELYTRA_REPAIR || phantom_rest.is_some() || food_exhaustion.is_some() || absorption.is_some() || java_mask.is_some() || general_frame_version || squid_payload.is_some() || glow_payload.is_some() || sign_payload.is_some() || bee_payload.is_some() || bee_ages_payload.is_some() || sheep_version || observer_payload.is_some()) && r.at != body.len())
+            || repair_version == SAVE_VERSION_ELYTRA_REPAIR || phantom_rest.is_some() || food_exhaustion.is_some() || absorption.is_some() || java_mask.is_some() || general_frame_version || squid_payload.is_some() || glow_payload.is_some() || sign_payload.is_some() || bee_payload.is_some() || bee_ages_payload.is_some() || sheep_version || observer_payload.is_some() || dispenser_payload.is_some()) && r.at != body.len())
         || (outer_version != SAVE_VERSION_DRAGON_TROPHY && chunk_features & SAVE_FEATURE_DRAGON_TROPHY != 0)
         || (ender_payload.is_none() && chunk_features & SAVE_FEATURE_ENDER_CHEST != 0)
     {
@@ -3292,6 +3353,13 @@ pub fn game_from_bytes(data: &[u8]) -> Result<SaveGame, SaveError> {
             if !w.observers.valid(|p|w.get_block(p)){return Err(SaveError::CorruptChunk);}
         }
     }
+    let dispenser_item=[crate::item::ITEM_DROPPER,crate::item::ITEM_DISPENSER].into_iter().any(|item|
+        player_save_has_item(player.as_ref(),item)||tech_references_item(&tech,item)
+        ||others.iter().any(|d|tech_references_item(&d.tech,item))
+        ||player.as_ref().and_then(|p|p.survival.ender_storage()).is_some_and(|c|c.slots.iter().any(|&s|saved_item_matches(s,item)))
+        ||active_frame_slots.has_item(&world,item)||others.iter().any(|d|VanillaSavedSlots{furnaces:&d.furnaces,chests:&d.chests,enchanting:&d.enchanting,anvils:&d.anvils,brewing:Some(&d.brewing)}.has_item(&d.world,item))
+        ||std::iter::once(&world).chain(others.iter().map(|d|&d.world)).any(|w|w.item_frames().iter().any(|f|saved_item_matches(f.content,item))));
+    if dispenser_payload.is_some()!=(dispenser_item||chunk_features&SAVE_FEATURE_DISPENSER!=0){return Err(SaveError::CorruptChunk);}
     Ok(SaveGame {
         base_seed,
         dimension,
@@ -4843,5 +4911,39 @@ mod observer_save_extra_tests {
             assert_eq!(restored.tech,tech);
         }
         println!("OBSERVER_TECH_SAVE_OK carriers=5 v59=5");
+    }
+}
+
+#[cfg(test)]
+mod dispenser_save_tests{
+    use super::*;
+    use crate::{dispenser::{self as d,Kind,State},item::{ITEM_DIAMOND,ITEM_OBSERVER},redstone::Redstone};
+    #[test]
+    fn dispenser_v70_wraps_v59_and_rejects_corrupt_records(){
+        let mut world=World::new(57);let p=IVec3::new(8,150,8);world.set_block_quiet(p,crate::block::AIR);
+        world.set_block_quiet(p+IVec3::new(0,-1,0),crate::block::STONE);
+        let baseline=game_to_bytes(&world,None,&HashMap::new());
+        let id=d::block(State{kind:Kind::Dropper,facing:1,triggered:false});
+        world.set_block_quiet(p,id);
+        let items=ItemRegistry::new();
+        world.dispensers.inventories.get_mut(&p).unwrap().slots[8]=Some(ItemStack::new(&items,ITEM_OBSERVER,4));
+        world.dispensers.schedule(p,Kind::Dropper);world.dispensers.advance(0.05);
+        let bytes=game_to_bytes(&world,None,&HashMap::new());assert_eq!(save_version_of(&bytes),Some(70));
+        let mut game=game_from_bytes(&bytes).unwrap();
+        assert_eq!(game.world.dispensers.inventories[&p].slots[8].unwrap().count,4);
+        assert_eq!(game.world.dispensers.records().next(),Some((p,150000,Kind::Dropper)));
+        let mut r=Redstone::new();for _ in 0..2{r.tick(&mut game.world,0.05);assert!(r.take_dispense_events().is_empty());}
+        r.tick(&mut game.world,0.05);assert_eq!(r.take_dispense_events(),vec![(p,Kind::Dropper)]);
+        let foot=bytes.len()-4-12;let len=u32::from_le_bytes(bytes[foot..foot+4].try_into().unwrap())as usize;
+        assert_eq!(u32::from_le_bytes(bytes[foot+4..foot+8].try_into().unwrap()),59);
+        let start=foot-len;
+        let mut bad=bytes.clone();bad[start+8+15..start+8+19].copy_from_slice(&200001u32.to_le_bytes());
+        let n=bad.len()-4;let crc=crc32(&bad[..n]);bad[n..].copy_from_slice(&crc.to_le_bytes());assert!(game_from_bytes(&bad).is_err());
+        let mut bad=bytes.clone();bad[foot+4..foot+8].copy_from_slice(&70u32.to_le_bytes());
+        let n=bad.len()-4;let crc=crc32(&bad[..n]);bad[n..].copy_from_slice(&crc.to_le_bytes());assert!(game_from_bytes(&bad).is_err());
+        game.world.dispensers.inventories.get_mut(&p).unwrap().slots=[None;9];
+        game.world.set_block_quiet(p,crate::block::AIR);
+        assert_eq!(game_to_bytes(&game.world,None,&HashMap::new()),baseline);
+        let _=ITEM_DIAMOND;println!("DROPPER_SAVE_OK version=70 inner=59 pending=150000 corrupt=2 legacy=1");
     }
 }

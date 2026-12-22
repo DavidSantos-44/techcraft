@@ -543,7 +543,7 @@ fn tabelas_de_mapeamento_sao_consistentes() {
         let appended_model = (tex::TILE_DARK_OAK_LOG_TOP..=tex::TILE_SMOKER_TOP).contains(&spec.tile);
         let appended_palette=(tex::TILE_COLORED_WOOL_FIRST..=tex::TILE_DANDELION).contains(&spec.tile);
         let appended_observer=(tex::TILE_OBSERVER_FRONT..=tex::TILE_OBSERVER_TOP).contains(&spec.tile);
-        assert!((spec.tile as u32) < TILE_BASE_COUNT || appended_model || appended_palette || appended_observer,
+        assert!((spec.tile as u32) < TILE_BASE_COUNT || appended_model || appended_palette || appended_observer || (tex::TILE_DROPPER_FRONT..=tex::TILE_DISPENSER_VERTICAL).contains(&spec.tile),
             "tile não pertence a uma faixa importável: {}", spec.tile);
         assert!(tiles.insert(spec.tile), "tile duplicado no mapeamento: {}", spec.tile);
         assert!(!spec.paths.is_empty());
@@ -2377,4 +2377,21 @@ fn observador_usa_cinco_camadas_locais_distintas() {
     assert_eq!(atlas.len(),(tex::ATLAS_LAYERS*tex::TILE_SIZE*tex::TILE_SIZE*4)as usize);
     std::fs::remove_dir_all(dir).unwrap();
     println!("OBSERVER_LOCAL_ART_OK tiles=5 distinct=5 atlas=1");
+}
+
+#[test]
+fn ejetor_dispensador_textura_local_quatro_laminas(){
+    let dir=temp_dir("ejetor-local");let jar=dir.join("dropper.jar");
+    let paths=["assets/minecraft/textures/block/dropper_front.png",
+        "assets/minecraft/textures/block/dropper_front_vertical.png",
+        "assets/minecraft/textures/block/dispenser_front.png",
+        "assets/minecraft/textures/block/dispenser_front_vertical.png"];
+    let entries:Vec<_>=paths.iter().enumerate().map(|(i,&p)|(p,0u16,solid_png(16,16,[41+i as u8,108,192,255]))).collect();
+    std::fs::write(&jar,encode_zip(&entries)).unwrap();
+    let pack=load_from_path(&jar).unwrap();
+    for (i,tile) in (tex::TILE_DROPPER_FRONT..=tex::TILE_DISPENSER_VERTICAL).enumerate(){
+        assert_eq!(pack.tile(tile).unwrap().pixel(0,0),[41+i as u8,108,192,255]);
+    }
+    assert_eq!(tex::generate_atlas().len(),(tex::ATLAS_LAYERS*tex::TILE_SIZE*tex::TILE_SIZE*4)as usize);
+    std::fs::remove_dir_all(dir).unwrap();println!("DROPPER_ART_OK tiles=4 distinct=4 atlas=1");
 }
