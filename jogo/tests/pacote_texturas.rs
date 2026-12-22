@@ -2349,6 +2349,7 @@ fn jukebox_local_21_camadas_arte_sintetica_de_prova(){
     let pack=load_from_path(&jar).unwrap();
     assert_eq!(pack.tile(tex::TILE_JUKEBOX_SIDE).unwrap().pixel(0,0),[11,48,81,255]);
     assert_eq!(pack.tile(tex::TILE_JUKEBOX_TOP).unwrap().pixel(0,0),[21,58,91,255]);
+    assert!(pack.item_icon("toca-discos").is_some());
     for (i,&label) in DISC_LABELS.iter().enumerate(){
         assert_eq!(pack.tile(tex::TILE_JUKEBOX_DISC_FIRST+i as u16).unwrap().pixel(0,0),[i as u8+1,55,222,255]);
         assert_eq!(pack.item_icon(label).unwrap().pixel(0,0),[i as u8+1,55,222,255]);

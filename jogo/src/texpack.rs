@@ -1871,6 +1871,46 @@ macro_rules! ibh {
 }
 
 pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
+    #[cfg(feature="experimental-jukebox")]
+    ib!("toca-discos","block/jukebox_side","block/jukebox_top"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco 13","item/music_disc_13"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco cat","item/music_disc_cat"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco blocks","item/music_disc_blocks"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco chirp","item/music_disc_chirp"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco far","item/music_disc_far"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco mall","item/music_disc_mall"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco mellohi","item/music_disc_mellohi"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco stal","item/music_disc_stal"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco strad","item/music_disc_strad"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco ward","item/music_disc_ward"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco 11","item/music_disc_11"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco wait","item/music_disc_wait"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco pigstep","item/music_disc_pigstep"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco otherside","item/music_disc_otherside"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco 5","item/music_disc_5"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco relic","item/music_disc_relic"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco creator","item/music_disc_creator"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco creator music box","item/music_disc_creator_music_box"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco precipice","item/music_disc_precipice"),
     i!("corante branco", "item/white_dye"),
     i!("corante laranja", "item/orange_dye"),
     i!("corante magenta", "item/magenta_dye"),
