@@ -2,7 +2,7 @@ use jogo_voxel::{wolf::{self,WolfRecord},math::Vec3,mobs::MobKind,
     farm_save::FarmRecord,dye_palette::DyeColor,world::World,save};
 #[test]
 fn wolf_record_independent_legacy_and_colored_sheep(){
-    let r=WolfRecord{id:701,rng:9,pos:Vec3::new(8.5,150.,8.5),yaw:0.,health:40.,anger:0.,tamed:true,sitting:true};
+    let r=WolfRecord{id:701,rng:9,pos:Vec3::new(8.5,150.,8.5),yaw:0.,health:40.,anger:0.,tamed:true,sitting:true,armor:None};
     let wild=WolfRecord{id:703,rng:11,health:7.,anger:15.,tamed:false,sitting:false,..r};
     let rows=[r,wild];let encoded=wolf::encode(&rows).unwrap();assert_eq!(encoded.len(),6+41*2);
     assert_eq!(wolf::decode(&encoded).unwrap(),rows);

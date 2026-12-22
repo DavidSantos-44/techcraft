@@ -164,6 +164,7 @@ pub fn recipes() -> Vec<Recipe> {
             ITEM_CAULDRON,
             1,
         ),
+        Recipe::shaped("armadura de lobo", &[&[Some(crate::item::ITEM_ARMADILLO_SCUTE),None,None],&[Some(crate::item::ITEM_ARMADILLO_SCUTE);3],&[Some(crate::item::ITEM_ARMADILLO_SCUTE),None,Some(crate::item::ITEM_ARMADILLO_SCUTE)]],crate::item::ITEM_WOLF_ARMOR,1),
         Recipe::shaped("pincel", &[&[Some(crate::item::ITEM_FEATHER)],&[Some(crate::item::ITEM_COPPER_INGOT)],&[Some(crate::item::ITEM_STICK)]],crate::item::ITEM_BRUSH,1),
         Recipe::shaped("tesoura", &[&[n, i], &[i, n]], crate::item::ITEM_SHEARS, 1),
         Recipe::shaped("gravetos", &[&[p], &[p]], ITEM_STICK, 4),

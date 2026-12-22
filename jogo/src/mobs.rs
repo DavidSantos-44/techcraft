@@ -497,7 +497,7 @@ pub struct Mob {
     /// ecossistema (chave de desenvolvimento); None = mob comum.
     pub eco_id: Option<u64>,
     sheared: bool,
-    wolf_tamed:bool,wolf_sitting:bool,
+    wolf_tamed:bool,wolf_sitting:bool,wolf_armor:Option<crate::item::ItemStack>,
     armadillo_roll_left:f32,
     wool_color: crate::dye_palette::DyeColor,
     rng: u64,
@@ -534,7 +534,7 @@ impl Mob {
             effects: EffectSet::new(),
             eco_id: None,
             sheared: false,
-            wolf_tamed:false,wolf_sitting:false,armadillo_roll_left:0.,
+            wolf_tamed:false,wolf_sitting:false,wolf_armor:None,armadillo_roll_left:0.,
             wool_color: crate::dye_palette::DyeColor::White,
             rng: seed | 1,
         }
@@ -626,6 +626,15 @@ impl Mob {
     }
     pub fn wolf_tamed(&self)->bool{self.kind==MobKind::Wolf&&self.wolf_tamed}
     pub fn wolf_sitting(&self)->bool{self.wolf_tamed()&&self.wolf_sitting}
+    pub fn wolf_armor(&self)->Option<crate::item::ItemStack>{if self.kind==MobKind::Wolf{self.wolf_armor}else{None}}
+    pub(crate) fn wolf_equip_armor(&mut self,s:crate::item::ItemStack)->bool{
+        if !self.wolf_tamed()||self.health<=0.||self.is_juvenile()||self.eco_id.is_some()||self.wolf_armor.is_some()||!crate::wolf::valid_armor(s){return false;}
+        self.wolf_armor=Some(s);true
+    }
+    pub(crate) fn wolf_remove_armor(&mut self)->Option<crate::item::ItemStack>{
+        if !self.wolf_tamed()||self.health<=0.||self.eco_id.is_some(){return None;}
+        self.wolf_armor.take()
+    }
     pub fn wolf_angered(&self)->bool{self.kind==MobKind::Wolf&&!self.wolf_tamed&&self.aggro_timer>0.}
     pub fn wolf_can_tame(&self)->bool{self.kind==MobKind::Wolf&&!self.wolf_tamed&&!self.wolf_angered()&&self.health>0.}
     pub(crate) fn wolf_attempt_tame(&mut self)->crate::wolf::WolfUse{
@@ -647,11 +656,11 @@ impl Mob {
     pub(crate) fn wolf_record(&self)->Option<crate::wolf::WolfRecord>{
         (self.kind==MobKind::Wolf&&self.health>0.).then_some(crate::wolf::WolfRecord{
             id:self.id,rng:self.rng,pos:self.pos,yaw:self.yaw,health:self.health,
-            anger:self.aggro_timer,tamed:self.wolf_tamed,sitting:self.wolf_sitting})
+            anger:self.aggro_timer,tamed:self.wolf_tamed,sitting:self.wolf_sitting,armor:self.wolf_armor})
     }
     pub(crate) fn from_wolf_record(r:crate::wolf::WolfRecord)->Self{
         let mut m=Self::new(MobKind::Wolf,r.pos,r.rng);m.id=r.id;m.rng=r.rng;m.yaw=r.yaw;
-        m.health=r.health;m.aggro_timer=r.anger;m.wolf_tamed=r.tamed;m.wolf_sitting=r.sitting;m
+        m.health=r.health;m.aggro_timer=r.anger;m.wolf_tamed=r.tamed;m.wolf_sitting=r.sitting;m.wolf_armor=r.armor;m
     }
     pub fn wool_color(&self) -> crate::dye_palette::DyeColor { self.wool_color }
 

@@ -1619,6 +1619,7 @@ pub const TILE_SPECS: &[TileSpec] = &[
 // atlas quanto no resolvedor de modelos (uma tabela, não dois mapas).
 const EXTRA_EXACT_TILES: &[(u16, &str)] = &[
     (tex::TILE_ARMADILLO_SCUTE,"item/armadillo_scute"),(tex::TILE_BRUSH,"item/brush"),
+    (tex::TILE_WOLF_ARMOR_ITEM,"item/wolf_armor"),
     (tex::TILE_POTATO_CROP_0, "block/potatoes_stage0"),
     (tex::TILE_POTATO_CROP_0 + 1, "block/potatoes_stage1"),
     (tex::TILE_POTATO_CROP_0 + 2, "block/potatoes_stage2"),

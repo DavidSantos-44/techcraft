@@ -307,6 +307,7 @@ pub const ITEM_COD: ItemId = ItemId(606);
 pub const ITEM_COOKED_COD: ItemId = ItemId(607);
 pub const ITEM_ARMADILLO_SCUTE:ItemId=ItemId(777);
 pub const ITEM_BRUSH:ItemId=ItemId(778);
+pub const ITEM_WOLF_ARMOR:ItemId=ItemId(781);
 pub const ITEM_SHEARS: ItemId = ItemId(608);
 pub const SHEARS_DURABILITY: u16 = 238;
 
@@ -466,6 +467,7 @@ impl ItemDef {
             ITEM_FISHING_ROD => return Some(64),
             ITEM_BOW => return Some(BOW_MAX_DURABILITY),
             ITEM_SHIELD => return Some(SHIELD_MAX_DURABILITY),
+            ITEM_WOLF_ARMOR => return Some(crate::wolf::ARMOR_DURABILITY),
             _ => {}
         }
         self.tool.map(|t| t.max_durability).or_else(|| self.armor.map(|a| a.max_durability))
@@ -864,6 +866,7 @@ impl ItemRegistry {
         add(ItemDef{id:ITEM_BRUSH,name:"pincel",max_stack:1,places:None,
             tool:Some(ToolDef{kind:ToolKind::Brush,tier:0,speed:1.,max_durability:crate::armadillo::BRUSH_DURABILITY,attack_damage:1.}),
             armor:None,food:None,color:[0.68,0.44,0.24],tile:tex::TILE_BRUSH});
+        add(ItemDef{id:ITEM_WOLF_ARMOR,name:"armadura de lobo",max_stack:1,places:None,tool:None,armor:None,food:None,color:[0.62,0.43,0.31],tile:tex::TILE_WOLF_ARMOR_ITEM});
         // Baldes não empilham (clássico: balde cheio é 1; vazio empilha
         // 16 — aqui 16 também, para a troca na mão ser simples).
         for (id, name, max_stack, color, tile) in [

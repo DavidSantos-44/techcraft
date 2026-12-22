@@ -4,7 +4,7 @@ use jogo_voxel::{armadillo::{self,ArmadilloRecord},wolf::WolfRecord,world::World
 fn armadillo_nested_save_and_brush_recipe(){
     let mut world=World::new(114);
     let r=ArmadilloRecord{id:901,rng:901,pos:Vec3::new(8.5,150.,8.5),yaw:0.,health:12.,roll_left:2.5};
-    let w=WolfRecord{id:903,rng:903,pos:r.pos,yaw:0.,health:40.,anger:0.,tamed:true,sitting:true};
+    let w=WolfRecord{id:903,rng:903,pos:r.pos,yaw:0.,health:40.,anger:0.,tamed:true,sitting:true,armor:None};
     assert!(world.set_wolf_records(&[w]));
     let legacy=save::game_to_bytes(&world,None,&std::collections::HashMap::new());
     assert_eq!(save::game_from_bytes(&legacy).unwrap().versao,76);

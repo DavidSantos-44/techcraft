@@ -473,7 +473,8 @@ pub const TILE_WOLF_SHEET:u16=TILE_BEE_SHEET+4;
 pub const TILE_ARMADILLO_SCUTE:u16=TILE_WOLF_SHEET+3;
 pub const TILE_BRUSH:u16=TILE_ARMADILLO_SCUTE+1;
 pub const TILE_ARMADILLO_SHEET:u16=TILE_BRUSH+1;
-pub const ATLAS_LAYERS:u32=TILE_ARMADILLO_SHEET as u32+1;
+pub const TILE_WOLF_ARMOR_ITEM:u16=TILE_ARMADILLO_SHEET+1;
+pub const ATLAS_LAYERS:u32=TILE_WOLF_ARMOR_ITEM as u32+1;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -4513,6 +4514,12 @@ pub fn generate_atlas() -> Vec<u8> {
         }}
     }
     out.extend_from_slice(&crate::mob_model::procedural_sheet(crate::mob_model::EntitySheet::Armadillo));
+    // Original neutral project fallback; local item artwork overrides it.
+    for y in 0..TILE_SIZE as i32{for x in 0..TILE_SIZE as i32{
+        let (x,y)=(x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32);
+        let a=if (3..=12).contains(&x)&&(4..=9).contains(&y)||((3..=5).contains(&x)||(10..=12).contains(&x))&&(10..=13).contains(&y){[150,103,79,255]}else{[0,0,0,0]};
+        out.extend_from_slice(&a);
+    }}
     debug_assert_eq!(out.len(), (ATLAS_LAYERS * TILE_SIZE * TILE_SIZE * 4) as usize);
     out
 }
