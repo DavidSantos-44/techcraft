@@ -7119,7 +7119,7 @@ mod armor_status_hud_tests {
             (7,13.,4.,HeartStyle::Withered),(0,13.,0.,HeartStyle::Normal)]{
             let mut split1=false;let mut split2=false;
             let cached=cache.build(16./9.,0,slots,health,10.,None,false,0.,0,1.,false,abs,armor,style,Some(&mut split1));
-            let old=build_survival_hud_inner(16./9.,0,slots,health,10.,None,false,0.,0,1.,false,abs,armor,style,Some(&mut split2),None);
+            let old=build_survival_hud_inner(16./9.,0,slots,health,10.,None,false,0.,0,1.,false,abs,armor,style,Some(&mut split2),None,None);
             assert_eq!(split1,split2);assert_eq!(cached,old);
         }
         println!("ARMOR_STATUS_CACHE_OK changes=4 exact=1");
