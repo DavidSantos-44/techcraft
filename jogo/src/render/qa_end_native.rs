@@ -95,11 +95,13 @@ mod tests {
         let has_stations = std::env::var_os("TECHCRAFT_TEST_STATION_ROOM").as_deref() == Some(root.as_os_str());
         let has_squid=std::env::var_os("TECHCRAFT_TEST_GENERAL_SQUID_ROOT").as_deref()==Some(root.as_os_str());
         let has_sign=std::env::var_os("TECHCRAFT_TEST_GENERAL_SIGN_ROOT").as_deref()==Some(root.as_os_str());
+        let has_bees=std::env::var_os("TECHCRAFT_TEST_GENERAL_BEES_ROOT").as_deref()==Some(root.as_os_str());
+        let has_sheep=std::env::var_os("TECHCRAFT_TEST_GENERAL_SHEEP_ROOT").as_deref()==Some(root.as_os_str());
         let mut expected = vec!["qa-arvores-na-neve", "qa-nascente-subterranea", "qa-navio-do-end",
             "qa-phantom-relogio", "qa-texturas-no-criativo", "qa-texturas-no-mundo"];
         for (enabled, slug) in [(has_trail, "qa-travessia-do-end"), (has_pair, "qa-duas-nascentes"),
             (has_cat, "qa-gato"), (has_cave, "qa-caverna-profunda"),
-            (has_stations, "qa-recipientes-e-bigorna"),(has_squid,"qa-lulas-e-tinta"),(has_sign,"qa-placas-escreviveis")] {
+            (has_stations, "qa-recipientes-e-bigorna"),(has_squid,"qa-lulas-e-tinta"),(has_sign,"qa-placas-escreviveis"),(has_bees,"qa-abelhas-coleta-e-cria"),(has_sheep,"qa-ovelhas-e-cores")] {
             if enabled { expected.push(slug); }
         }
         expected.sort_unstable();
@@ -271,6 +273,33 @@ mod tests {
             assert_eq!(fs::read(&squid.save_path).unwrap(),squid_bytes);
             assert_eq!(fs::read(&sign.save_path).unwrap(),sign_bytes);
             println!("GENERAL_NEW_SCENES_APP_OK squid=2 signs=2 switch=3 source_unchanged=2");
+        }
+
+        if has_bees {
+            let bees=entry("qa-abelhas-coleta-e-cria");
+            let bytes=fs::read(&bees.save_path).unwrap();
+            app.load_save_with_phantom_scope(&bees.save_path,Some(&root),None,Some(&root),true).unwrap();
+            assert_eq!(app.world.bees.bees.len(),2);
+            assert_eq!(app.world.bees.hives.len(),3);
+            assert!(app.world.sign_texts().is_empty());
+            assert!(app.mobs.iter().all(|m|!m.kind.is_squid()));
+            app.load_save_with_phantom_scope(&snow.save_path,Some(&root),None,Some(&root),true).unwrap();
+            assert!(app.world.bees.bees.is_empty()&&app.world.bees.hives.is_empty());
+            assert_eq!(fs::read(&bees.save_path).unwrap(),bytes);
+            println!("GENERAL_BEES_MENU_OK hives=3 adults=2 switch=2 source_unchanged=1");
+        }
+
+        if has_sheep {
+            let sheep=entry("qa-ovelhas-e-cores");
+            let bytes=fs::read(&sheep.save_path).unwrap();
+            app.load_save_with_phantom_scope(&sheep.save_path,Some(&root),None,Some(&root),true).unwrap();
+            assert_eq!(app.mobs.iter().filter(|m|m.kind==crate::mobs::MobKind::Sheep&&m.farm_kept).count(),3);
+            assert!(app.world.bees.bees.is_empty());
+            assert!(app.world.sign_texts().is_empty());
+            app.load_save_with_phantom_scope(&snow.save_path,Some(&root),None,Some(&root),true).unwrap();
+            assert!(!app.mobs.iter().any(|m|m.id==((1u64<<63)|101)||m.id==((1u64<<63)|103)||m.id==((1u64<<63)|105)));
+            assert_eq!(fs::read(&sheep.save_path).unwrap(),bytes);
+            println!("GENERAL_SHEEP_MENU_OK adults=3 switch=2 source_unchanged=1");
         }
 
         // O arquivo que passou pelo lançador também é decodificado de verdade.
