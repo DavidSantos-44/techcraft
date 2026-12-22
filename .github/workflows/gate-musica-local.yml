@@ -1,0 +1,37 @@
+name: "TechCraft: transporte de música original local"
+on:
+  push:
+    branches: [dot/qa-musica-local-stream]
+permissions:
+  contents: read
+jobs:
+  music:
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: jogo
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Fase estéreo e leitura não bloqueante
+        run: |
+          $out = cargo test --locked --lib music_stream::tests -- --nocapture 2>&1 | ForEach-Object { "$_" }
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'MUSIC_STEREO_PHASE_OK rates=5 input=8197 packet=127 channels=2' -or $out -cnotcontains 'MUSIC_WORKER_FAILURE_OK nonblocking=4096 corrupt=1'){throw 'Falhou transporte'}
+      - name: Arquivo local, zip, mixer real e regressões de som
+        run: |
+          $out = cargo test --locked --test sons_externos -- --nocapture 2>&1 | ForEach-Object { "$_" }
+          $status=$LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or -not ($out -cmatch '^MUSIC_LOCAL_PACK_MIXER_OK sources=2 frames=[0-9]+ queue=4 block=4096 prior_loop=0$')){throw 'Falhou o mixer'}
+      - name: Regressões de jogo e integração opt-in
+        run: |
+          cargo test --locked --lib --features experimental-local-music
+          if($LASTEXITCODE -ne 0){throw 'Falhou regressão'}
+          cargo check --locked --all-targets --features render,audio,experimental-local-music
+          if($LASTEXITCODE -ne 0){throw 'Falhou integração'}

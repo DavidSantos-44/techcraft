@@ -927,3 +927,61 @@ fn audio_balde_asset_cache_e_fallback_sem_terceiros() {
     engine.play(Sound::BucketFill(FluidKind::Water), 1.0);
     assert_eq!(engine.active_voices(), 1, "usa fallback procedural");
 }
+
+#[test]
+fn musica_local_vorbis_fila_pasta_zip_e_mixer(){
+    use jogo_voxel::{music_stream::{StreamState,BLOCK_FRAMES,QUEUE_BLOCKS},audio::Mixer};
+    let dir=TempDir::new("music-local");
+    dir.write("pack/sounds/music/game/own-sine.ogg",FIXTURE_OGG);
+    dir.write("pack/sounds/music/menu/ignore.ogg",b"not ogg");
+    dir.write("pack/sounds/random/click.ogg",FIXTURE_OGG);
+    let zip=make_zip(&[("assets/minecraft/sounds/music/game/own-sine.ogg",FIXTURE_OGG),("assets/minecraft/sounds/music/menu/ignore.ogg",b"not ogg")]);
+    dir.write("pack.zip",&zip);
+    let mut results=Vec::new();
+    for path in [dir.path().join("pack"),dir.path().join("pack.zip")]{
+        let pack=load_from_path(&path,RATE).unwrap();
+        let(name,mut music)=pack.local_music(12345).unwrap();
+        assert_eq!(name,"sounds/music/game/own-sine.ogg");
+        // O fio possui a origem, inclusive Arc do ZIP; não depende
+        // do catálogo ou do cache de efeitos depois de iniciado.
+        drop(pack);
+        let mut frames=Vec::new();
+        let deadline=std::time::Instant::now()+std::time::Duration::from_secs(10);
+        loop{
+            if let Some(f)=music.next_frame(){assert_eq!(f[0].to_bits(),f[1].to_bits());frames.push(f);}
+            else{match music.state(){
+                StreamState::Ended=>break,
+                StreamState::Failed(e)=>panic!("{e}"),
+                _=>std::thread::yield_now(),
+            }}
+            assert!(std::time::Instant::now()<deadline);
+        }
+        assert!((7500..=10000).contains(&frames.len()));
+        results.push(frames);
+    }
+    assert_eq!(results[0],results[1]);
+    let pack=load_from_path(&dir.path().join("pack"),RATE).unwrap();
+    let(_,stream)=pack.local_music(0).unwrap();
+    let mut mixer=Mixer::new(RATE);mixer.set_loop(false,vec![0.25;16],1.);
+    mixer.set_local_music(stream,1.);
+    assert!(!mixer.has_loop(false));
+    let mut output=Vec::new();let deadline=std::time::Instant::now()+std::time::Duration::from_secs(10);
+    loop{
+        let mut f=[0.;2];mixer.render_stereo(&mut f);
+        match mixer.local_music_state().unwrap(){
+            StreamState::Ended=>break,
+            StreamState::Playing=>output.push(f),
+            StreamState::Failed(e)=>panic!("{e}"),
+            StreamState::Waiting=>std::thread::yield_now(),
+        }
+        assert!(std::time::Instant::now()<deadline);
+    }
+    assert_eq!(output.len(),results[0].len());
+    for(f,source)in output.iter().zip(&results[0]){
+        for ch in 0..2{
+            let x=source[ch];assert_eq!(f[ch].to_bits(),(x/(1.+x.abs())*1.5).clamp(-1.,1.).to_bits());
+        }
+    }
+    mixer.stop_local_music();assert!(mixer.local_music_state().is_none());
+    println!("MUSIC_LOCAL_PACK_MIXER_OK sources=2 frames={} queue={} block={} prior_loop=0",output.len(),QUEUE_BLOCKS,BLOCK_FRAMES);
+}

@@ -865,11 +865,13 @@ pub struct Mixer {
     voices: Vec<Voice>,
     next_age: u64,
     pub sample_rate: u32,
+    local_music: Option<crate::music_stream::MusicStream>,
+    local_music_gain: f32,
 }
 
 impl Mixer {
     pub fn new(sample_rate: u32) -> Self {
-        Self { voices: Vec::new(), next_age: 0, sample_rate }
+        Self { voices: Vec::new(), next_age: 0, sample_rate, local_music:None, local_music_gain:0. }
     }
 
     pub fn active_voices(&self) -> usize {
@@ -952,6 +954,18 @@ impl Mixer {
         });
     }
 
+    /// Música local ocupa o lugar do loop procedural. A stream não
+    /// passa pelo pan mono de efeitos, preservando L/R.
+    pub fn set_local_music(&mut self,stream:crate::music_stream::MusicStream,gain:f32){
+        self.voices.retain(|v|v.kind!=VoiceKind::Music);
+        self.local_music=Some(stream);self.local_music_gain=gain;
+    }
+    pub fn local_music_state(&self)->Option<&crate::music_stream::StreamState>{
+        self.local_music.as_ref().map(|m|m.state())
+    }
+    pub fn local_music_gain(&mut self,gain:f32){self.local_music_gain=gain.clamp(0.,1.);}
+    pub fn stop_local_music(&mut self){self.local_music=None;}
+
     /// Renderiza `frames` quadros estéreo intercalados (L,R,L,R...).
     /// Soft-clip no fim: a soma nunca passa de 1.0 em módulo.
     pub fn render_stereo(&mut self, out: &mut [f32]) {
@@ -983,6 +997,13 @@ impl Mixer {
                 voice.pos += 1;
                 out[frame * 2] += sample * left;
                 out[frame * 2 + 1] += sample * right;
+            }
+        }
+        if let Some(music)=self.local_music.as_mut(){
+            for frame in out.chunks_exact_mut(2){
+                if let Some([l,r])=music.next_frame(){
+                    frame[0]+=l*self.local_music_gain;frame[1]+=r*self.local_music_gain;
+                }
             }
         }
         self.voices.retain(|v| {
@@ -1045,6 +1066,8 @@ pub struct AudioEngine {
     /// pacote ao lado do executável. Evento sem arquivo no pacote
     /// cai para a síntese procedural, como sempre.
     sound_pack: Option<crate::soundpack::SoundPack>,
+    #[cfg(feature="experimental-local-music")]
+    local_music_qa: bool,
 }
 
 impl AudioEngine {
@@ -1059,7 +1082,6 @@ impl AudioEngine {
         // vira log e o jogo segue sem som.
         let opened = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             engine.open_output();
-            engine.apply_music();
         }));
         if opened.is_err() {
             crate::diag::warn("audio: panic ao abrir a saida; jogo segue sem som");
@@ -1082,6 +1104,11 @@ impl AudioEngine {
                 "sons externos: panic ao carregar o pacote; usando audio procedural",
             ),
         }
+        #[cfg(feature="experimental-local-music")]
+        {engine.local_music_qa=std::env::var("TECHCRAFT_MUSICA_LOCAL_QA").as_deref()==Ok("1");}
+        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(||engine.apply_music())).is_err(){
+            crate::diag::warn("audio: panic ao iniciar música; jogo segue sem música");
+        }
         crate::diag::info(&format!(
             "audio: pronto (saida ativa: {}, {} Hz)",
             engine.output_active, engine.sample_rate
@@ -1100,6 +1127,8 @@ impl AudioEngine {
             _stream: None,
             output_active: false,
             sound_pack: None,
+            #[cfg(feature="experimental-local-music")]
+            local_music_qa:false,
         }
     }
 
@@ -1300,10 +1329,24 @@ impl AudioEngine {
 
     fn apply_music(&mut self) {
         let gain = self.config.music_gain() * 0.8;
-        if let Ok(mut mixer) = self.mixer.lock() {
-            let samples = synth_music_loop(self.sample_rate, 0x5151_C0DE);
-            mixer.set_loop(false, samples, gain);
+        #[cfg(feature="experimental-local-music")]
+        if self.local_music_qa{
+            if let Ok(mut m)=self.mixer.lock(){
+                if m.local_music_state().is_some(){m.local_music_gain(gain);return;}
+                if gain<=0.001{return;}
+            }
+            if let Some((name,stream))=self.sound_pack.as_ref().and_then(|p|p.local_music(self.counter)){
+                crate::diag::info(&format!("QA música original local: {name}"));
+                if let Ok(mut m)=self.mixer.lock(){m.set_local_music(stream,gain);}
+                return;
+            }
+            crate::diag::warn("QA música: faixa local ausente; usando procedural");
         }
+        // Não sintetizar sob o lock do callback nem a cada mudança de
+        // volume. O estado antigo do loop e a síntese são idênticos.
+        let needs=gain>0.001&&self.mixer.lock().map(|m|!m.has_loop(false)).unwrap_or(false);
+        let samples=if needs{synth_music_loop(self.sample_rate,0x5151_C0DE)}else{Vec::new()};
+        if let Ok(mut m)=self.mixer.lock(){m.set_loop(false,samples,gain);}
     }
 
     /// Troca a configuração inteira de uma vez (tela de configurações
