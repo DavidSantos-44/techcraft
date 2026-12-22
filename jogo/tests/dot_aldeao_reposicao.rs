@@ -9,7 +9,9 @@ use jogo_voxel::{
 };
 const POS:Vec3=Vec3::new(8.5,81.,8.5);
 const VIEW:Vec3=Vec3::new(8.5,81.,5.5);
-const STATION:IVec3=IVec3::new(10,81,8);
+// Estação ocupa uma parede da célula: alcance real sem atravessar
+// pedra. Os dois blocos acima mantêm o recinto mesmo se a estação sair.
+const STATION:IVec3=IVec3::new(9,81,8);
 const HOME:IVec3=IVec3::new(8,81,8);
 
 fn fixture()->(World,Vec<Mob>,Inventory) {
@@ -24,6 +26,7 @@ fn fixture()->(World,Vec<Mob>,Inventory) {
     }}
     w.set_block(STATION,COMPOSTER);
     let mut m=Mob::new(MobKind::Villager,POS,17);
+    m.state=jogo_voxel::mobs::MobState::Work;m.think_timer=1000.;
     let mut data=VillagerData::new(Some(Profession::Farmer),HOME,HOME,STATION,HOME);
     let mut inventory=Inventory::new();
     for slot in &mut inventory.slots[0..6] {

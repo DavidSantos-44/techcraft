@@ -395,6 +395,9 @@ pub struct VillagerData {
     pub poi_timer: f32,
     /// Cadência transitória para recuperar POIs ausentes; não gravada.
     pub claim_timer: f32,
+    /// Prefixo de rota e espera de nova busca, transitórios.
+    pub poi_route: Option<crate::village_nav::RoutePrefix>,
+    pub poi_route_retry:f32,
 }
 
 impl VillagerData {
@@ -420,6 +423,8 @@ impl VillagerData {
             poi: None,
             poi_timer: 0.0,
             claim_timer:0.0,
+            poi_route:None,
+            poi_route_retry:0.,
         }
     }
 }
