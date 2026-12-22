@@ -11638,25 +11638,12 @@ impl App {
     ) {
         let (sin, cos) = yaw.sin_cos();
         let rotate_yaw = |v: Vec3| Vec3::new(v.x * cos + v.z * sin, v.y, -v.x * sin + v.z * cos);
+        let reuse=entity_four_corners();
         for part in parts {
             for face in crate::mob_model::part_faces(part) {
-                let n = rotate_yaw(face.normal);
-                for &i in &[0usize, 1, 2, 0, 2, 3] {
-                    let p = base + rotate_yaw(face.corners[i]);
-                    out.push(GpuVertex {
-                        position: [p.x, p.y, p.z],
-                        normal: [n.x, n.y, n.z],
-                        color: [
-                            tint[0] * face.shade,
-                            tint[1] * face.shade,
-                            tint[2] * face.shade,
-                            1.0,
-                        ],
-                        uv: face.uvs[i],
-                        tile: face.tile as u32,
-                        light,
-                    });
-                }
+                let n=rotate_yaw(face.normal);
+                emit_entity_face(out,face.corners,n,[tint[0]*face.shade,tint[1]*face.shade,tint[2]*face.shade,1.],
+                    face.uvs,face.tile as u32,light,reuse,|p|base+rotate_yaw(p));
             }
         }
     }
@@ -11738,7 +11725,7 @@ impl App {
             None
         };
         let pose = mob_pose_phase(
-            self.start.elapsed().as_secs_f32(),
+            entity_pose_clock(||self.start.elapsed().as_secs_f32()),
             mob.walk_phase,
             speed,
             mob.id,
@@ -11767,29 +11754,14 @@ impl App {
         let is_squid=mob.kind.is_squid();
         let orient=|v:Vec3|if is_squid{rotate_yaw(Vec3::new(v.x,v.y*pc-v.z*ps,v.y*ps+v.z*pc))}else{rotate_yaw(v)};
         let pivot=if mob.kind.is_squid(){Vec3::new(0.,0.4,0.)}else{Vec3::ZERO};
+        let reuse=entity_four_corners();
         for part in crate::mob_model::live_mob_parts(mob, &params) {
             for face in crate::mob_model::part_faces(&part) {
-                let n = orient(face.normal);
-                // UV de folha da face (retângulo exato na folha de
-                // entidade) ou tile inteiro p/ partes sem folha.
-                let uvs = face.uvs;
-                for &i in &[0usize, 1, 2, 0, 2, 3] {
-                    let p = if is_squid{base+pivot+orient(face.corners[i]*scale-pivot)}
-                        else{base+rotate_yaw(face.corners[i]*scale)};
-                    out.push(GpuVertex {
-                        position: [p.x, p.y, p.z],
-                        normal: [n.x, n.y, n.z],
-                        color: [
-                            tint[0] * face.shade,
-                            tint[1] * face.shade,
-                            tint[2] * face.shade,
-                            1.0,
-                        ],
-                        uv: uvs[i],
-                        tile: face.tile as u32,
-                        light,
-                    });
-                }
+                let n=orient(face.normal);
+                // Mesmo retângulo da folha, mesmos seis vértices.
+                emit_entity_face(out,face.corners,n,[tint[0]*face.shade,tint[1]*face.shade,tint[2]*face.shade,1.],
+                    face.uvs,face.tile as u32,light,reuse, |p|
+                        if is_squid{base+pivot+orient(p*scale-pivot)}else{base+rotate_yaw(p*scale)});
             }
         }
     }
@@ -12082,6 +12054,51 @@ fn push_box(
         [tile, tile, front_tile, tile, tile, tile], tint, light);
 }
 
+// Em produção a escolha é constante por build e não tem estado por face.
+// A fixture trava só o relógio de pose e escolhe as duas variantes na
+// mesma execução. Nada modifica o relógio real do jogo.
+#[cfg(all(test,feature="qa-entity-corners"))]
+thread_local! {
+    static ENTITY_FOUR_CORNERS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static ENTITY_POSE_CLOCK: std::cell::Cell<Option<f32>> = const { std::cell::Cell::new(None) };
+}
+#[inline]
+fn entity_four_corners()->bool {
+    #[cfg(all(test,feature="qa-entity-corners"))]
+    { ENTITY_FOUR_CORNERS.with(|v|v.get()) }
+    #[cfg(not(all(test,feature="qa-entity-corners")))]
+    { cfg!(feature="qa-entity-corners") }
+}
+#[inline]
+fn entity_pose_clock(now:impl FnOnce()->f32)->f32 {
+    #[cfg(all(test,feature="qa-entity-corners"))]
+    if let Some(t)=ENTITY_POSE_CLOCK.with(|v|v.get()) { return t; }
+    now()
+}
+/// A/B da expansão para o buffer de seis vértices. Ainda são dois
+/// triângulos não indexados, mesma ordem, normal, cor, UV, tile e luz.
+/// Reusar posições não altera cálculo nem introduz aproximação.
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn emit_entity_face(
+    out:&mut Vec<GpuVertex>,corners:[Vec3;4],normal:Vec3,color:[f32;4],
+    uvs:[[f32;2];4],tile:u32,light:[f32;2],reuse:bool,transform:impl Fn(Vec3)->Vec3,
+) {
+    const ORDER:[usize;6]=[0,1,2,0,2,3];
+    let emit=|out:&mut Vec<GpuVertex>,i,p:Vec3|out.push(GpuVertex{
+        position:[p.x,p.y,p.z],normal:[normal.x,normal.y,normal.z],color,uv:uvs[i],tile,light,
+    });
+    if reuse {
+        let world=corners.map(transform);
+        for i in ORDER { emit(out,i,world[i]); }
+    } else {
+        for i in ORDER { emit(out,i,transform(corners[i])); }
+    }
+}
+
+#[cfg(all(test,feature="qa-entity-corners"))]
+mod entity_corners_test;
+
 #[allow(clippy::too_many_arguments)]
 fn push_box_yaw_tiles(
     out: &mut Vec<GpuVertex>, origin: Vec3, min: Vec3, max: Vec3, yaw: f32,
@@ -12098,21 +12115,10 @@ fn push_box_yaw_tiles(
         (Vec3::new(-1.0, 0.0, 0.0), [Vec3::new(min.x, min.y, max.z), Vec3::new(min.x, max.y, max.z), Vec3::new(min.x, max.y, min.z), Vec3::new(min.x, min.y, min.z)], 0.68, tiles[4]),
         (Vec3::new(1.0, 0.0, 0.0), [Vec3::new(max.x, min.y, min.z), Vec3::new(max.x, max.y, min.z), Vec3::new(max.x, max.y, max.z), Vec3::new(max.x, min.y, max.z)], 0.62, tiles[5]),
     ];
-    for (normal, corners, shade, face_tile) in faces {
-        let n = rotate(normal);
-        let idx = [0usize, 1, 2, 0, 2, 3];
-        let uvs = [[0.0, 1.0], [0.0, 0.0], [1.0, 0.0], [1.0, 1.0]];
-        for &i in &idx {
-            let p = origin + rotate(corners[i]);
-            out.push(GpuVertex {
-                position: [p.x, p.y, p.z],
-                normal: [n.x, n.y, n.z],
-                color: [tint[0] * shade, tint[1] * shade, tint[2] * shade, 1.0],
-                uv: uvs[i],
-                tile: face_tile as u32,
-                light,
-            });
-        }
+    let reuse=entity_four_corners();
+    for (normal,corners,shade,face_tile) in faces {
+        emit_entity_face(out,corners,rotate(normal),[tint[0]*shade,tint[1]*shade,tint[2]*shade,1.],
+            [[0.,1.],[0.,0.],[1.,0.],[1.,1.]],face_tile as u32,light,reuse,|p|origin+rotate(p));
     }
 }
 
@@ -12173,21 +12179,10 @@ fn push_box_rot_tiles(
         (Vec3::new(-1.0, 0.0, 0.0), [Vec3::new(min.x, min.y, max.z), Vec3::new(min.x, max.y, max.z), Vec3::new(min.x, max.y, min.z), Vec3::new(min.x, min.y, min.z)], 0.76, tiles[4]),
         (Vec3::new(1.0, 0.0, 0.0), [Vec3::new(max.x, min.y, min.z), Vec3::new(max.x, max.y, min.z), Vec3::new(max.x, max.y, max.z), Vec3::new(max.x, min.y, max.z)], 0.58, tiles[5]),
     ];
-    for (normal, corners, shade, face_tile) in faces {
-        let n = rotate(normal);
-        let idx = [0usize, 1, 2, 0, 2, 3];
-        let uvs = [[0.0, 1.0], [0.0, 0.0], [1.0, 0.0], [1.0, 1.0]];
-        for &i in &idx {
-            let p = origin + rotate(corners[i]);
-            out.push(GpuVertex {
-                position: [p.x, p.y, p.z],
-                normal: [n.x, n.y, n.z],
-                color: [tint[0] * shade, tint[1] * shade, tint[2] * shade, 1.0],
-                uv: uvs[i],
-                tile: face_tile as u32,
-                light,
-            });
-        }
+    let reuse=entity_four_corners();
+    for (normal,corners,shade,face_tile) in faces {
+        emit_entity_face(out,corners,rotate(normal),[tint[0]*shade,tint[1]*shade,tint[2]*shade,1.],
+            [[0.,1.],[0.,0.],[1.,0.],[1.,1.]],face_tile as u32,light,reuse,|p|origin+rotate(p));
     }
 }
 
@@ -12216,21 +12211,10 @@ fn push_box_axis(
         (Vec3::new(-1.0, 0.0, 0.0), [Vec3::new(min.x, min.y, max.z), Vec3::new(min.x, max.y, max.z), Vec3::new(min.x, max.y, min.z), Vec3::new(min.x, min.y, min.z)], 0.76),
         (Vec3::new(1.0, 0.0, 0.0), [Vec3::new(max.x, min.y, min.z), Vec3::new(max.x, max.y, min.z), Vec3::new(max.x, max.y, max.z), Vec3::new(max.x, min.y, max.z)], 0.58),
     ];
-    for (normal, corners, shade) in faces {
-        let n = rotate(normal);
-        let idx = [0usize, 1, 2, 0, 2, 3];
-        let uvs = [[0.0, 1.0], [0.0, 0.0], [1.0, 0.0], [1.0, 1.0]];
-        for &i in &idx {
-            let p = center + rotate(corners[i]);
-            out.push(GpuVertex {
-                position: [p.x, p.y, p.z],
-                normal: [n.x, n.y, n.z],
-                color: [shade, shade, shade, 1.0],
-                uv: uvs[i],
-                tile: tile as u32,
-                light,
-            });
-        }
+    let reuse=entity_four_corners();
+    for (normal,corners,shade) in faces {
+        emit_entity_face(out,corners,rotate(normal),[shade,shade,shade,1.],
+            [[0.,1.],[0.,0.],[1.,0.],[1.,1.]],tile as u32,light,reuse,|p|center+rotate(p));
     }
 }
 
