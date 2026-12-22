@@ -1222,6 +1222,11 @@ pub fn piston_block(state: u8, facing: u8) -> BlockId {
 /// a caixa unitária. É aqui que porta fina, laje, escada, cama e fio
 /// de redstone ganham corpo sem complicar o chunk (só o ID muda).
 pub fn shape_boxes(id: BlockId) -> Vec<([f32; 3], [f32; 3])> {
+    // A placa usa a mesma caixa fina da seleção. Sua definição não
+    // é sólida, então collision_shape_boxes continua sem colisão.
+    if let Some(pose)=crate::sign::SignPose::from_id(id) {
+        return vec![pose.selection()];
+    }
     if repeater_state(id).is_some() || comparator_state(id).is_some() {
         return vec![([0.; 3], [1., 0.125, 1.])];
     }
