@@ -7147,13 +7147,15 @@ pub fn sign_edit_hud(edit:&crate::sign::EditSign,aspect:f32)->Vec<HudVertex>{
     let left=-0.48;let right=0.48;
     push_quad(&mut out,left,-0.42,right,0.45,[0.61,0.43,0.24,1.]);
     let font=crate::texpack::global().map(|p|&p.hud().inventory_font);
+    let rgb=if edit.style==crate::sign::SignStyle::default(){[0.04,0.02,0.01]}else{edit.style.rgb()};
+    let color=[rgb[0],rgb[1],rgb[2],1.];
     for i in 0..4{
         let line=&edit.text[i];let top=0.32-i as f32*0.18;
         if let Some(font)=font.filter(|f|inventory_font_width(line,f).is_some()){
             let width=inventory_font_width(line,font).unwrap_or(0.)*0.009;
-            push_inventory_font(&mut out,line,(-width*0.5,top),(0.009,0.016),[0.04,0.02,0.01,1.],font);
+            push_inventory_font(&mut out,line,(-width*0.5,top),(0.009,0.016),color,font);
         }else{
-            push_text_centered(&mut out,line,0.,top,0.023,aspect,[0.04,0.02,0.01,1.]);
+            push_text_centered(&mut out,line,0.,top,0.023,aspect,color);
         }
         if edit.line==i{
             push_quad(&mut out,left+0.02,top-0.12,right-0.02,top-0.117,[1.,1.,1.,0.8]);

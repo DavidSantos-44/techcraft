@@ -1,0 +1,52 @@
+name: "TechCraft: placas cor, brilho, cera QA"
+on:
+  push:
+    branches: ['dot/placas-estilo-vanilla']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  signed:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Provar cor, brilho, cera, migração e App
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --lib --test pacote_texturas --test final --test survival -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          foreach($marker in @('SIGN_STYLE_CORE_OK dyes=16 faces=2 wax=1 glow_toggle=1 legacy=55 version=61 reopen=1 malformed=1 reset=1','SIGN_STYLE_NESTED_OK dims=2 sign_records=2 bees=1 ages=1','SIGN_STYLE_APP_OK consumed=5 repeated=0 creative=1 faces=2 light_unchanged=1 outline=9 cache=1 wax_blocks=2 reopen=1 reset=1','SIGN_STATE_OK poses=20 sides=2 utf8=1 nested=1 reopens=1 malformed=1 text_reset=1','SIGN_APP_OK placed=1 edits=2 front=1 back=1 cache=1 reopened=1 support_drop=1' )){
+            if ($status -ne 0 -or $out -cnotcontains $marker){throw "Faltou $marker"}
+          }
+      - name: Preparador das placas sem sobrescrita
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $qa = Join-Path $env:RUNNER_TEMP "tc-bee-tree-$env:GITHUB_RUN_ID"
+          $out = @(cargo +stable run --locked --example dot_qa_placas_estilo -- $qa)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if($status -ne 0 -or $out -cnotcontains 'SIGN_STYLE_PREPARE_OK signs=2 editable=1 waxed=1 version=61 reopened=1'){throw 'Falha ao criar arena'}
+          $save = @(Get-ChildItem $qa -File -Recurse | Where-Object {$_.Extension -eq '.dvxl'})
+          if($save.Count -ne 1){throw 'Save não identificado'}
+          $hash = (Get-FileHash $save[0].FullName -Algorithm SHA256).Hash
+          $refusal = Start-Process -FilePath (Resolve-Path target/debug/examples/dot_qa_placas_estilo.exe) -ArgumentList @('"' + $qa + '"') -Wait -PassThru -NoNewWindow
+          if($refusal.ExitCode -eq 0 -or (Get-FileHash $save[0].FullName -Algorithm SHA256).Hash -cne $hash){throw 'Sobrescrita indevida'}
+          Write-Output 'SIGN_STYLE_PREPARE_REFUSAL_OK unchanged=1'
+      - name: Compilar jogo e preparadores
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio,qa-end-native,qa-cat-arena,experimental-end-new-world --all-targets

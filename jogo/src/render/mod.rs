@@ -2313,7 +2313,7 @@ struct App {
     /// Tela aberta: inventário (2x2), bancada (3x3) ou fornalha.
     ui_open: bool,
     sign_edit:Option<crate::sign::EditSign>,
-    sign_cache:std::cell::RefCell<HashMap<IVec3,(Dimension,crate::block::BlockId,crate::sign::SignText,Vec<(usize,[f32;2])>)>>,
+    sign_cache:std::cell::RefCell<HashMap<IVec3,(Dimension,crate::block::BlockId,crate::sign::SignText,Vec<(usize,[f32;2],bool)>)>>,
     sign_support_timer:f32,
     /// Posição da fornalha aberta, se a tela atual for dela.
     furnace_open: Option<IVec3>,
@@ -4714,7 +4714,12 @@ impl App {
             if !sneaking {
                 if initial_click{
                     let pose=crate::sign::SignPose::from_id(block.id).unwrap();
-                    self.open_sign(block.block,pose.side(block.block,eye));
+                    let side=pose.side(block.block,eye);
+                    if let Some(action)=self.held_stack().and_then(|s|crate::sign::StyleAction::from_item(s.item)){
+                        if self.world.apply_sign_style(block.block,side,action)&&self.survival.mode==GameMode::Survival{
+                            self.survival.inventory.consume_from(self.survival.inventory.selected,1);
+                        }
+                    }else{self.open_sign(block.block,side);}
                 }
                 return;
             }
@@ -6560,9 +6565,9 @@ impl App {
     }
 
     fn open_sign(&mut self,at:IVec3,side:usize){
-        let Some(text)=self.world.sign_texts().get(&at).map(|s|s.sides[side].clone())else{return;};
+        let Some((text,style))=self.world.sign_texts().get(&at).filter(|s|!s.waxed&&side<2).map(|s|(s.sides[side].clone(),s.styles[side]))else{return;};
         if self.ui_open{self.close_ui();}
-        self.sign_edit=Some(crate::sign::EditSign{at,id:self.world.get_block(at),side,line:0,text});
+        self.sign_edit=Some(crate::sign::EditSign{at,id:self.world.get_block(at),side,line:0,text,style});
         self.ui_open=true;self.keys.clear();self.mouse_left=false;self.mouse_right=false;
         self.set_grab(false);
     }
@@ -10907,14 +10912,26 @@ impl App {
                 row.0=self.world.dimension;row.1=id;row.2=text.clone();row.3.clear();
                 for (face,lines) in text.sides.iter().enumerate(){
                     for (i,line) in lines.iter().enumerate(){
-                        row.3.extend(crate::hud::sign_line_mesh(line).into_iter().map(|v|(face,[v[0],v[1]+0.185-i as f32*0.096])));
+                        let mesh=crate::hud::sign_line_mesh(line);
+                        let top=0.185-i as f32*0.096;
+                        if text.styles[face].glowing{
+                            // Oito deslocamentos de um pixel, construídos só
+                            // quando texto/estilo muda e não por frame.
+                            for y in -1..=1{for x in -1..=1{if x!=0||y!=0{
+                                row.3.extend(mesh.iter().map(|v|(face,[v[0]+x as f32*0.008,v[1]+top+y as f32*0.008],true)));
+                            }}}
+                        }
+                        row.3.extend(mesh.into_iter().map(|v|(face,[v[0],v[1]+top],false)));
                     }
                 }
             }
-            let light=self.light_at(center);
-            for &(_,xy) in row.3.iter().filter(|(face,_)|*face==side){
-                let p=center+normal*0.044+right*xy[0]+Vec3::new(0.,xy[1],0.);
-                out.push(GpuVertex{position:[p.x,p.y,p.z],normal:[normal.x,normal.y,normal.z],color:[0.018,0.012,0.007,1.],
+            let style=text.styles[side];
+            let light=if style.glowing{[1.,1.]}else{self.light_at(center)};
+            let fill=style.rgb();let outline=style.outline();
+            for &(_,xy,border) in row.3.iter().filter(|(face,_,_)|*face==side){
+                let (depth,color)=if border{(0.043,outline)}else{(0.044,fill)};
+                let p=center+normal*depth+right*xy[0]+Vec3::new(0.,xy[1],0.);
+                out.push(GpuVertex{position:[p.x,p.y,p.z],normal:[normal.x,normal.y,normal.z],color:[color[0],color[1],color[2],1.],
                     uv:[0.5,0.5],tile:crate::texture::TILE_WOOL as u32,light});
             }
         }
@@ -19627,7 +19644,7 @@ mod player_column_app_test {
 #[test]
 #[ignore = "precisa do cenário Geral de abelhas preparado"]
 fn geral_abelhas_coleta_e_cria_mesmo_save() {
-    use std::fs;
+    use std::{fs,path::PathBuf};
     use crate::{bee::Phase,item::{ITEM_HONEYCOMB,ITEM_HONEY_BOTTLE}};
     let root=PathBuf::from(std::env::var_os("TECHCRAFT_TEST_GENERAL_BEES_ROOT").unwrap());
     let entry=crate::shell::list_worlds(&root.join("mundos")).into_iter()
@@ -19674,4 +19691,56 @@ fn geral_abelhas_coleta_e_cria_mesmo_save() {
     assert_eq!(app.survival.inventory.count_item(ITEM_HONEY_BOTTLE),1);
     assert_eq!(app.drops.iter().filter(|d|d.stack.item==ITEM_HONEYCOMB).map(|d|u32::from(d.stack.count)).sum::<u32>(),3);
     println!("GENERAL_BEES_APP_OK full=2 comb=3 honey=1 fed=2 baby=1 reopen=1 before_save_unchanged=1");
+}
+
+#[cfg(test)]
+#[test]
+fn placa_estilo_qa_app_consumo_luz_faces_cera(){
+    use crate::{sign::{SignPose,SignStyle},dye_palette::DyeColor as C,item::{ITEM_HONEYCOMB,ITEM_GLOW_INK_SAC,ITEM_INK_SAC},save};
+    let mut app=App::build(AudioEngine::silent_for_test);app.world=World::new(61101);
+    let at=IVec3::new(8,160,8);let pose=SignPose::Standing(0);
+    app.world.set_block_quiet(pose.support(at),STONE);assert!(app.world.place_sign(at,pose));
+    app.world.set_sign_text(at,pose.id(),0,["Frente".into(),String::new(),String::new(),String::new()]);
+    app.world.set_sign_text(at,pose.id(),1,["Costas".into(),String::new(),String::new(),String::new()]);
+    app.survival.mode=GameMode::Survival;app.screen=ShellScreen::Playing;
+    let center=pose.center(at);
+    let aim=|a:&mut App,side:usize|{
+        let dir=pose.front()*if side==0{1.}else{-1.};
+        a.player=Player::new(center+dir*2.-Vec3::new(0.,1.62,0.));
+        let d=center-a.player.eye();a.player.yaw=(-d.x).atan2(-d.z);a.player.pitch=d.y.atan2((d.x*d.x+d.z*d.z).sqrt());a.grabbed=true;
+    };
+    let hold=|a:&mut App,item|{a.survival.inventory.slots[0]=Some(ItemStack::new(&a.items,item,2));};
+    aim(&mut app,0);hold(&mut app,C::Red.dye());app.use_right(true);app.use_right(true);
+    assert_eq!(app.survival.inventory.held().unwrap().count,1);
+    let mut normal=Vec::new();app.sign_vertices(&mut normal,None);assert!(!normal.is_empty());
+    let light=app.world.get_light(at);
+    hold(&mut app,ITEM_GLOW_INK_SAC);app.use_right(true);app.use_right(true);
+    assert_eq!(app.survival.inventory.held().unwrap().count,1);
+    let mut bright=Vec::new();app.sign_vertices(&mut bright,None);
+    assert_eq!(bright.len(),9*normal.len());assert!(bright.iter().all(|v|v.light==[1.,1.]));
+    assert_eq!(app.world.get_light(at),light);
+    let cache_len=app.sign_cache.borrow()[&at].3.len();bright.clear();app.sign_vertices(&mut bright,None);
+    assert_eq!(app.sign_cache.borrow()[&at].3.len(),cache_len);
+    aim(&mut app,1);hold(&mut app,C::Blue.dye());app.use_right(true);
+    assert_eq!(app.survival.inventory.held().unwrap().count,1);
+    let mut back=Vec::new();app.sign_vertices(&mut back,None);assert!(!back.is_empty());
+    assert_eq!(app.world.sign_texts()[&at].styles[1],SignStyle{color:C::Blue,glowing:false});
+    aim(&mut app,0);hold(&mut app,ITEM_INK_SAC);app.use_right(true);
+    assert_eq!(app.survival.inventory.held().unwrap().count,1);assert!(!app.world.sign_texts()[&at].styles[0].glowing);
+    app.survival.inventory.slots[0]=None;app.use_right(true);assert!(app.sign_edit.is_some());
+    assert_eq!(app.sign_edit.as_ref().unwrap().style.color,C::Red);app.close_ui();
+    app.survival.mode=GameMode::Creative;hold(&mut app,ITEM_GLOW_INK_SAC);app.use_right(true);
+    assert_eq!(app.survival.inventory.held().unwrap().count,2);
+    app.survival.mode=GameMode::Survival;hold(&mut app,ITEM_HONEYCOMB);app.use_right(true);app.use_right(true);
+    assert_eq!(app.survival.inventory.held().unwrap().count,1);
+    aim(&mut app,1);hold(&mut app,ITEM_GLOW_INK_SAC);app.use_right(true);
+    assert_eq!(app.survival.inventory.held().unwrap().count,2);
+    app.survival.inventory.slots[0]=None;app.use_right(true);assert!(app.sign_edit.is_none());
+    let bytes=save::world_to_bytes(&app.world);let saved=app.world.sign_texts()[&at].clone();app.world=save::game_from_bytes(&bytes).unwrap().world;
+    assert_eq!(app.world.sign_texts()[&at],saved);app.use_right(true);assert!(app.sign_edit.is_none());
+    app.world.set_block(pose.support(at),crate::block::AIR);app.prune_sign_support(Some(pose.support(at)));
+    assert!(app.world.get_block(at).is_air());assert_eq!(app.drops.iter().filter(|d|d.stack.item==crate::item::ITEM_OAK_SIGN).count(),1);
+    app.world.set_block_quiet(pose.support(at),STONE);assert!(app.world.place_sign(at,pose));
+    assert!(!app.world.sign_texts()[&at].decorated());
+    println!("SIGN_STYLE_APP_OK consumed=5 repeated=0 creative=1 faces=2 light_unchanged=1 outline=9 cache=1 wax_blocks=2 reopen=1 reset=1");
 }

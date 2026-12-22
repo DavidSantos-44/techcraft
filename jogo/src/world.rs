@@ -242,7 +242,15 @@ impl World {
     pub fn set_sign_text(&mut self,at:IVec3,id:BlockId,side:usize,text:[String;4])->bool{
         if side>1||self.get_block(at)!=id||crate::sign::SignPose::from_id(id).is_none()
             ||!text.iter().all(|s|crate::sign::valid_line(s)){return false;}
-        if let Some(sign)=self.sign_texts.get_mut(&at){sign.sides[side]=text;true}else{false}
+        if let Some(sign)=self.sign_texts.get_mut(&at){if sign.waxed{return false;}sign.sides[side]=text;true}else{false}
+    }
+    pub fn apply_sign_style(&mut self,at:IVec3,side:usize,action:crate::sign::StyleAction)->bool{
+        if !self.is_resident(at)||crate::sign::SignPose::from_id(self.get_block(at)).is_none(){return false;}
+        self.sign_texts.get_mut(&at).is_some_and(|s|s.apply(side,action))
+    }
+    pub(crate) fn restore_sign_style(&mut self,at:IVec3,styles:[crate::sign::SignStyle;2],waxed:bool)->bool{
+        let Some(s)=self.sign_texts.get_mut(&at)else{return false;};
+        s.styles=styles;s.waxed=waxed;true
     }
     pub(crate) fn restore_sign_texts(&mut self,texts:HashMap<IVec3,crate::sign::SignText>)->bool{
         if texts.len()>crate::sign::MAX_SIGNS||texts.iter().any(|(p,t)|
