@@ -1001,7 +1001,7 @@ impl App {
         );
     }
 
-    fn save_and_title(&mut self) {
+    pub(super) fn save_and_title(&mut self) {
         if self.screen == ShellScreen::Death {
             // Salva já renascido no spawn, não morto no lugar da morte.
             self.apply_respawn_position();

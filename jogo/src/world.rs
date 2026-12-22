@@ -102,6 +102,8 @@ pub struct World {
     pub(crate) jukeboxes:crate::jukebox::Jukeboxes,
     #[cfg(feature="experimental-jukebox")]
     pub(crate) jukebox_catalog:crate::jukebox::SongCatalog,
+    #[cfg(feature="experimental-jukebox")]
+    jukebox_removals:Vec<(IVec3,crate::jukebox::Ejected)>,
     ship_treasures: Vec<crate::ship_treasure::ShipTreasure>,
     // Revisões dos relights externos à fila de fluido. Uma ausência
     // tem None; reinserir nunca reutiliza a revisão do chunk anterior.
@@ -143,6 +145,8 @@ impl World {
             jukeboxes:Default::default(),
             #[cfg(feature="experimental-jukebox")]
             jukebox_catalog:Default::default(),
+            #[cfg(feature="experimental-jukebox")]
+            jukebox_removals:Vec::new(),
             ship_treasures: Vec::new(),
             external_light_revisions: HashMap::new(),
             next_light_revision: 0,
@@ -979,6 +983,8 @@ impl World {
         if old == id {
             return old;
         }
+        #[cfg(feature="experimental-jukebox")]
+        self.jukebox_block_replaced(p,old);
         if crate::sign::SignPose::from_id(old).is_some(){self.sign_texts.remove(&p);}
         if crate::sign::SignPose::from_id(id).is_some(){self.sign_texts.entry(p).or_default();}
         if matches!(old, crate::block::FURNACE | crate::block::SMOKER) {
@@ -1017,6 +1023,8 @@ impl World {
         if old == id {
             return old;
         }
+        #[cfg(feature="experimental-jukebox")]
+        self.jukebox_block_replaced(p,old);
         if crate::sign::SignPose::from_id(old).is_some(){self.sign_texts.remove(&p);}
         if crate::sign::SignPose::from_id(id).is_some(){self.sign_texts.entry(p).or_default();}
         if matches!(old, crate::block::FURNACE | crate::block::SMOKER) {
@@ -1181,6 +1189,17 @@ impl World {
     /// atualização de redstone e notificar transportador de áudio.
     pub fn jukebox_eject(&mut self,pos:IVec3)->Option<crate::jukebox::Ejected>{
         let a=self.jukebox_anchor(pos);self.jukeboxes.eject(a)
+    }
+    /// Tirar o bloco transfere o disco atomicamente, antes de outra
+    /// jukebox ocupar a mesma posição. Não altera loot de explosão:
+    /// é o conteúdo de um block entity, não o drop do bloco.
+    fn jukebox_block_replaced(&mut self,pos:IVec3,old:BlockId){
+        if old!=crate::jukebox::JUKEBOX_BLOCK{return;}
+        if let Some(record)=self.jukebox_eject(pos){self.jukebox_removals.push((pos,record));}
+    }
+    pub fn has_jukebox_removals(&self)->bool{!self.jukebox_removals.is_empty()}
+    pub fn take_jukebox_removals(&mut self)->Vec<(IVec3,crate::jukebox::Ejected)>{
+        std::mem::take(&mut self.jukebox_removals)
     }
     pub fn tick_jukeboxes(&mut self,active:impl Fn(ChunkPos)->bool)->Vec<crate::jukebox::Playback>{
         let chunks=&self.chunks;

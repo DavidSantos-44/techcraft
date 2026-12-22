@@ -835,6 +835,9 @@ pub fn game_to_bytes_with_discoveries(
         let mut boxes=Jukeboxes::default();
         let mut content=jukebox_player_content(Some(player));
         for (w,e) in std::iter::once((world,extras)).chain(others.iter().copied()){
+            // O App arquiva a ejeção como drop antes do snapshot;
+            // impedir callers diretos de perder esse conteúdo em trânsito.
+            if w.has_jukebox_removals(){return Err(SaveError::CorruptChunk);}
             content |= jukebox_world_content(w,VanillaSavedSlots::from(e),e.tech);
             for (&a,&r) in &w.jukeboxes.occupied{
                 if a.dimension!=w.dimension||boxes.occupied.insert(a,r).is_some(){return Err(SaveError::CorruptChunk);}

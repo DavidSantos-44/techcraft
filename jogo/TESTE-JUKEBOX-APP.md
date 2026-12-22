@@ -57,3 +57,18 @@ não deixa Stop ser descartado por clique rápido, e Started real tem
 prioridade sobre mero Resumed na mesma fila. Gate de eventos:
 duas dimensões nas mesmas coords, cap256, reset de escopo, estado
 final de Start/Stop. Sem transporte real nesta branch.
+
+## Remoção atômica antes do tick
+Os caminhos set_block e set_block_quiet transferem conteúdo de uma
+jukebox removida para a fila transitória do mesmo World. Recolocar
+outra jukebox no mesmo endereço antes do próximo tick não ressuscita
+o registro. App drena a fila antes da interação, tick, troca de
+dimensão e salvar (inclui dimensões inativas); o escritor rejeita
+chamadas diretas se ainda há disco por entregar, em vez de descartar.
+A quebra no Creative usa o mesmo conteúdo de block entity, sem dropar
+o bloco propriamente dito; causa externa não altera o loot de
+explosão, apenas entrega conteúdo. A comparação exata com a instalação
+Java ainda não foi realizada. Teste World recusa fila não entregue e
+valida uma entrega; teste App quebra Creative real, dois caminhos de
+remoção World com reposição, outra dimensão, dois retornos por botão
+Salvar e voltar ao menu, backup inalterado e quatro discos únicos.

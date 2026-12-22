@@ -7903,7 +7903,7 @@ impl App {
         self.stone_plates.release_where(&mut self.world,&mut self.redstone,|_,_|true);
         self.stone_plate_acc=0.0;
         #[cfg(feature="experimental-jukebox")]
-        self.stop_jukebox_dimension_audio();
+        {self.prune_jukeboxes();self.stop_jukebox_dimension_audio();}
         let from = self.world.dimension;
         // Garante o destino e guarda o estado atual como inativo dele:
         // troca campo a campo com o estado do destino e renomeia esse
@@ -8440,7 +8440,7 @@ impl App {
         self.close_ui();
         self.prune_item_frame_support();self.prune_sign_support(None);
         #[cfg(feature="experimental-jukebox")]
-        self.prune_jukeboxes();
+        {self.prune_jukeboxes();self.prune_inactive_jukeboxes();}
         if !self.world.valid_sign_records()||self.inactive.iter().any(|d|!d.world.valid_sign_records()){
             self.show_error("NÃO DEU PARA SALVAR","Texto de placas inválido. O arquivo anterior foi mantido.".into(),ShellScreen::Paused);
             return false;

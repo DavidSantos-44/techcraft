@@ -1,0 +1,44 @@
+name: "TechCraft: jukebox remoção atômica, menu e backup"
+on:
+  push:
+    branches: ['dot/jukebox-atomic-removal']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+jobs:
+  app:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Registro, troca antes do tick, recusa da fila não entregue
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features experimental-jukebox --test jukebox_world_save -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'JUKEBOX_REMOVAL_SAVE_OK replacement_empty=1 pending_rejected=1 drop=1 duplicate=0') {throw 'Remoção World/archive incompleta'}
+      - name: Quebra Creative, remoção por World, menu, backup e duas reaberturas
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --features render,audio,experimental-jukebox --lib render::jukebox_ui::tests -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or $out -cnotcontains 'JUKEBOX_REMOVAL_APP_OK creative=1 external=2 inactive=1 replacement_empty=2 menu=2 backup=1 duplicates=0' -or $out -cnotcontains 'JUKEBOX_APP_OK placed=1 consumed=1 compare=7 stopped=50 drop=1 reopened=2 version=67' -or $out -cnotcontains 'JUKEBOX_EVENTS_OK coalesced=1 resume_distinct=1 dimensions=2 cap=256 scope_reset=1') {throw 'Prova App incompleta'}
+      - name: Compilação normal sem feature experimental
+        working-directory: jogo
+        run: cargo +stable check --locked --features render,audio

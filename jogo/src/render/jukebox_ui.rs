@@ -38,6 +38,7 @@ impl App{
         (std::mem::take(&mut self.jukebox_event_overflow),std::mem::take(&mut self.jukebox_events))
     }
     pub(super) fn jukebox_interact(&mut self,pos:IVec3){
+        self.drain_jukebox_removals();
         if self.world.get_block(pos)!=JUKEBOX_BLOCK{return;}
         if self.world.jukebox_record(pos).is_some(){self.eject_jukebox(pos);return;}
         let selected=self.survival.inventory.selected;
@@ -49,14 +50,39 @@ impl App{
     }
     pub(super) fn eject_jukebox(&mut self,pos:IVec3){
         let Some(ejected)=self.world.jukebox_eject(pos)else{return;};
+        self.deliver_jukebox_ejection(pos,ejected);
+    }
+    fn deliver_jukebox_ejection(&mut self,pos:IVec3,ejected:crate::jukebox::Ejected){
+        // Consumir remoções antes de nova inserção (inclusive futura
+        // automação), preserva Stop antigo -> Start novo na ordem.
+        // Não deixar voz antiga sobreviver mesmo se o bloco foi reposto.
         if let Some(event)=ejected.playback{self.queue_jukebox_event(event);}
         self.drops.push(DroppedItem::from_block(ejected.stack,pos+IVec3::new(0,1,0)));
         self.redstone.notify(pos);
     }
+    fn drain_jukebox_removals(&mut self){
+        for (pos,ejected) in self.world.take_jukebox_removals(){
+            self.deliver_jukebox_ejection(pos,ejected);
+        }
+    }
     pub(super) fn prune_jukeboxes(&mut self){
+        self.drain_jukebox_removals();
         for pos in self.world.jukebox_orphans(){self.eject_jukebox(pos);}
     }
+    pub(super) fn prune_inactive_jukeboxes(&mut self){
+        for dim in &mut self.inactive {
+            let mut ejections=dim.world.take_jukebox_removals();
+            for pos in dim.world.jukebox_orphans(){
+                if let Some(ejected)=dim.world.jukebox_eject(pos){ejections.push((pos,ejected));}
+            }
+            for (pos,ejected) in ejections{
+                dim.drops.push(DroppedItem::from_block(ejected.stack,pos+IVec3::new(0,1,0)));
+                dim.redstone.notify(pos);
+            }
+        }
+    }
     pub(super) fn tick_jukeboxes(&mut self,dt:f32){
+        if self.world.has_jukebox_removals(){self.drain_jukebox_removals();}
         if self.world.jukeboxes.is_empty(){self.jukebox_tick_acc=0.;return;}
         self.jukebox_tick_acc+=dt.max(0.).min(0.25);
         let mut n=0;
@@ -213,6 +239,94 @@ mod tests{
         app.queue_jukebox_event(start);app.bind_jukebox_catalogs();
         assert_eq!(app.take_jukebox_events(),(true,vec![]));
         println!("JUKEBOX_EVENTS_OK coalesced=1 resume_distinct=1 dimensions=2 cap=256 scope_reset=1");
+    }
+
+    #[test]
+    fn jukebox_remocao_atomica_criativo_externo_menu_backup(){
+        struct Scratch(std::path::PathBuf);
+        impl Drop for Scratch{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+        let folder=Scratch(std::env::temp_dir().join(format!("tc-jukebox-removal-{}-{}",std::process::id(),
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos())));
+        std::fs::create_dir_all(&folder.0).unwrap();
+        let mut app=App::build(AudioEngine::silent_for_test);
+        assert!(app.create_world_from_menu(&folder.0,"Jukebox remoção",0,GameMode::Survival,None,None,false).unwrap());
+        let entry=app.current_world.clone().unwrap();
+        let before=std::fs::read(&entry.save_path).unwrap();
+        assert!(save::ensure_backup(&entry.save_path).unwrap());
+        let backup=save::backup_path(&entry.save_path);
+        let version_backup=save::version_backup_path(&entry.save_path,save_version_of(&before).unwrap());
+        assert_eq!(std::fs::read(&backup).unwrap(),before);
+        app.screen=ShellScreen::Playing;app.grabbed=true;
+        let at=app.player.pos.block_pos()+IVec3::new(0,10,0);
+        for x in -2..=3{for z in -2..=3{
+            app.world.set_block_quiet(at+IVec3::new(x,-1,z),STONE);
+            for y in 0..=2{app.world.set_block_quiet(at+IVec3::new(x,y,z),AIR);}
+        }}
+        app.world.set_jukebox_catalog(&catalog());
+        let id=disc_id("cat").unwrap();
+        let named=|name:&str|{let mut s=ItemStack::new(&app.items,id,1);s.name=ItemName::new(name);s};
+        let creative=named("Criativo");
+        let external=named("Externo");
+        let quiet=named("Silencioso");
+        let distant=named("Dimensão");
+        // A quebra real do jogador Creative não dropa o bloco, mas
+        // ejeta conteúdo do block entity uma vez (não loot do bloco).
+        app.survival.mode=GameMode::Creative;
+        app.world.set_block_quiet(at,JUKEBOX_BLOCK);
+        app.survival.inventory.selected=0;
+        app.survival.inventory.slots[0]=Some(creative);
+        app.jukebox_interact(at);
+        assert_eq!(app.survival.inventory.slots[0],Some(creative));
+        app.survival.inventory.slots[0]=None;
+        app.player=Player::new(Vec3::new(at.x as f32+0.5,at.y as f32,at.z as f32+2.5));
+        aim(&mut app,Vec3::new(at.x as f32+0.5,at.y as f32+0.5,at.z as f32+0.5));
+        app.mouse_left=true;app.break_tick(1.0);app.mouse_left=false;
+        assert_eq!(app.world.get_block(at),AIR);
+        assert_eq!(app.drops.iter().filter(|d|d.stack==creative).count(),1);
+        assert_eq!(app.drops.iter().filter(|d|d.stack.item==JUKEBOX_ITEM).count(),0);
+        app.survival.mode=GameMode::Survival;
+        // Ambos caminhos World removem o registro imediatamente.
+        // Recolocar antes do tick não pode ressuscitar o disco.
+        for (i,stack) in [external,quiet].into_iter().enumerate(){
+            let pos=at+IVec3::new(i as i32+1,0,0);
+            app.world.set_block_quiet(pos,JUKEBOX_BLOCK);
+            let mut slot=Some(stack);assert!(app.world.jukebox_insert(pos,&mut slot,GameMode::Survival).is_some());
+            assert!(slot.is_none());
+            if i==0{app.world.set_block(pos,AIR);}else{app.world.set_block_quiet(pos,AIR);}
+            app.world.set_block_quiet(pos,JUKEBOX_BLOCK);
+            assert!(app.world.jukebox_record(pos).is_none());
+        }
+        assert!(app.world.has_jukebox_removals());
+        let dimension=app.inactive[0].dimension;
+        let other=&mut app.inactive[0].world;
+        other.set_jukebox_catalog(&catalog());other.set_block_quiet(at,JUKEBOX_BLOCK);
+        assert!(other.jukebox_automation_insert(at,&mut Some(distant)).is_some());
+        other.set_block_quiet(at,AIR);
+        assert!(other.has_jukebox_removals());
+        // Nenhum tick entre remoção/reposição e a opção real Salvar e
+        // voltar ao menu. Também drena a dimensão inativa.
+        app.screen=ShellScreen::Paused;app.save_and_title();
+        assert_eq!(app.screen,ShellScreen::Title,"{}",app.error_message);
+        assert!(app.world.take_jukebox_removals().is_empty());
+        for stack in [creative,external,quiet]{assert_eq!(app.drops.iter().filter(|d|d.stack==stack).count(),1);}
+        let saved=save::load_game(&entry.save_path).unwrap();
+        assert_eq!(saved.versao,67);
+        for stack in [creative,external,quiet]{assert_eq!(saved.world.drop_records().iter().filter(|d|d.stack==stack).count(),1);}
+        let other=saved.others.iter().find(|d|d.dimension==dimension).unwrap();
+        assert_eq!(other.world.drop_records().iter().filter(|d|d.stack==distant).count(),1);
+        assert_eq!(saved.world.get_block(at+IVec3::new(1,0,0)),JUKEBOX_BLOCK);
+        assert!(saved.world.jukebox_record(at+IVec3::new(1,0,0)).is_none());
+        let mut reopened=App::build(AudioEngine::silent_for_test);
+        reopened.load_save_from(&entry.save_path).unwrap();
+        reopened.current_world=Some(entry.clone());reopened.screen=ShellScreen::Paused;
+        reopened.save_and_title();
+        assert_eq!(reopened.screen,ShellScreen::Title,"{}",reopened.error_message);
+        let final_save=save::load_game(&entry.save_path).unwrap();
+        for stack in [creative,external,quiet]{assert_eq!(final_save.world.drop_records().iter().filter(|d|d.stack==stack).count(),1);}
+        assert_eq!(final_save.others.iter().find(|d|d.dimension==dimension).unwrap().world.drop_records().iter().filter(|d|d.stack==distant).count(),1);
+        assert_eq!(std::fs::read(&backup).unwrap(),before);
+        assert_eq!(std::fs::read(&version_backup).unwrap(),before);
+        println!("JUKEBOX_REMOVAL_APP_OK creative=1 external=2 inactive=1 replacement_empty=2 menu=2 backup=1 duplicates=0");
     }
 
 }
