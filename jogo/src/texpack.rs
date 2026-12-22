@@ -1389,6 +1389,52 @@ pub const TILE_SPECS: &[TileSpec] = &[
     t!(tex::TILE_OBSERVER_BACK_ON, "block/observer_back_on"),
     t!(tex::TILE_OBSERVER_SIDE, "block/observer_side"),
     t!(tex::TILE_OBSERVER_TOP, "block/observer_top"),
+    #[cfg(feature="experimental-jukebox")]
+    t!(tex::TILE_JUKEBOX_SIDE,"block/jukebox_side"),
+    #[cfg(feature="experimental-jukebox")]
+    t!(tex::TILE_JUKEBOX_TOP,"block/jukebox_top"),
+    #[cfg(feature="experimental-jukebox")]
+    t!(tex::TILE_JUKEBOX_DISC_FIRST+0,"item/music_disc_13"),
+    #[cfg(feature="experimental-jukebox")]
+    t!(tex::TILE_JUKEBOX_DISC_FIRST+1,"item/music_disc_cat"),
+    #[cfg(feature="experimental-jukebox")]
+    t!(tex::TILE_JUKEBOX_DISC_FIRST+2,"item/music_disc_blocks"),
+    #[cfg(feature="experimental-jukebox")]
+    t!(tex::TILE_JUKEBOX_DISC_FIRST+3,"item/music_disc_chirp"),
+    #[cfg(feature="experimental-jukebox")]
+    t!(tex::TILE_JUKEBOX_DISC_FIRST+4,"item/music_disc_far"),
+    #[cfg(feature="experimental-jukebox")]
+    t!(tex::TILE_JUKEBOX_DISC_FIRST+5,"item/music_disc_mall"),
+    #[cfg(feature="experimental-jukebox")]
+    t!(tex::TILE_JUKEBOX_DISC_FIRST+6,"item/music_disc_mellohi"),
+    #[cfg(feature="experimental-jukebox")]
+    t!(tex::TILE_JUKEBOX_DISC_FIRST+7,"item/music_disc_stal"),
+    #[cfg(feature="experimental-jukebox")]
+    t!(tex::TILE_JUKEBOX_DISC_FIRST+8,"item/music_disc_strad"),
+    #[cfg(feature="experimental-jukebox")]
+    t!(tex::TILE_JUKEBOX_DISC_FIRST+9,"item/music_disc_ward"),
+    #[cfg(feature="experimental-jukebox")]
+    t!(tex::TILE_JUKEBOX_DISC_FIRST+10,"item/music_disc_11"),
+    #[cfg(feature="experimental-jukebox")]
+    t!(tex::TILE_JUKEBOX_DISC_FIRST+11,"item/music_disc_wait"),
+    #[cfg(feature="experimental-jukebox")]
+    t!(tex::TILE_JUKEBOX_DISC_FIRST+12,"item/music_disc_pigstep"),
+    #[cfg(feature="experimental-jukebox")]
+    t!(tex::TILE_JUKEBOX_DISC_FIRST+13,"item/music_disc_otherside"),
+    #[cfg(feature="experimental-jukebox")]
+    t!(tex::TILE_JUKEBOX_DISC_FIRST+14,"item/music_disc_5"),
+    #[cfg(feature="experimental-jukebox")]
+    t!(tex::TILE_JUKEBOX_DISC_FIRST+15,"item/music_disc_relic"),
+    #[cfg(feature="experimental-jukebox")]
+    t!(tex::TILE_JUKEBOX_DISC_FIRST+16,"item/music_disc_creator"),
+    #[cfg(feature="experimental-jukebox")]
+    t!(tex::TILE_JUKEBOX_DISC_FIRST+17,"item/music_disc_creator_music_box"),
+    #[cfg(feature="experimental-jukebox")]
+    t!(tex::TILE_JUKEBOX_DISC_FIRST+18,"item/music_disc_precipice"),
+    t!(tex::TILE_DROPPER_FRONT, "block/dropper_front"),
+    t!(tex::TILE_DROPPER_VERTICAL, "block/dropper_front_vertical"),
+    t!(tex::TILE_DISPENSER_FRONT, "block/dispenser_front"),
+    t!(tex::TILE_DISPENSER_VERTICAL, "block/dispenser_front_vertical"),
     t!(tex::TILE_CAKE_TOP, "block/cake_top"),
     t!(tex::TILE_CAKE_SIDE, "block/cake_side"),
     t!(tex::TILE_CAKE_BOTTOM, "block/cake_bottom"),
@@ -1699,6 +1745,48 @@ const EXTRA_EXACT_TILES: &[(u16, &str)] = &[
     (tex::TILE_CHAIN_ITEM,"item/chain"),
     (tex::TILE_STRIPPED_OAK_SIDE,"block/stripped_oak_log"),
     (tex::TILE_STRIPPED_OAK_TOP,"block/stripped_oak_log_top"),
+    #[cfg(feature="experimental-jukebox")]
+    (tex::TILE_JUKEBOX_SIDE,"block/jukebox_side"),
+    #[cfg(feature="experimental-jukebox")]
+    (tex::TILE_JUKEBOX_TOP,"block/jukebox_top"),
+    #[cfg(feature="experimental-jukebox")]
+    (tex::TILE_JUKEBOX_DISC_FIRST+0,"item/music_disc_13"),
+    #[cfg(feature="experimental-jukebox")]
+    (tex::TILE_JUKEBOX_DISC_FIRST+1,"item/music_disc_cat"),
+    #[cfg(feature="experimental-jukebox")]
+    (tex::TILE_JUKEBOX_DISC_FIRST+2,"item/music_disc_blocks"),
+    #[cfg(feature="experimental-jukebox")]
+    (tex::TILE_JUKEBOX_DISC_FIRST+3,"item/music_disc_chirp"),
+    #[cfg(feature="experimental-jukebox")]
+    (tex::TILE_JUKEBOX_DISC_FIRST+4,"item/music_disc_far"),
+    #[cfg(feature="experimental-jukebox")]
+    (tex::TILE_JUKEBOX_DISC_FIRST+5,"item/music_disc_mall"),
+    #[cfg(feature="experimental-jukebox")]
+    (tex::TILE_JUKEBOX_DISC_FIRST+6,"item/music_disc_mellohi"),
+    #[cfg(feature="experimental-jukebox")]
+    (tex::TILE_JUKEBOX_DISC_FIRST+7,"item/music_disc_stal"),
+    #[cfg(feature="experimental-jukebox")]
+    (tex::TILE_JUKEBOX_DISC_FIRST+8,"item/music_disc_strad"),
+    #[cfg(feature="experimental-jukebox")]
+    (tex::TILE_JUKEBOX_DISC_FIRST+9,"item/music_disc_ward"),
+    #[cfg(feature="experimental-jukebox")]
+    (tex::TILE_JUKEBOX_DISC_FIRST+10,"item/music_disc_11"),
+    #[cfg(feature="experimental-jukebox")]
+    (tex::TILE_JUKEBOX_DISC_FIRST+11,"item/music_disc_wait"),
+    #[cfg(feature="experimental-jukebox")]
+    (tex::TILE_JUKEBOX_DISC_FIRST+12,"item/music_disc_pigstep"),
+    #[cfg(feature="experimental-jukebox")]
+    (tex::TILE_JUKEBOX_DISC_FIRST+13,"item/music_disc_otherside"),
+    #[cfg(feature="experimental-jukebox")]
+    (tex::TILE_JUKEBOX_DISC_FIRST+14,"item/music_disc_5"),
+    #[cfg(feature="experimental-jukebox")]
+    (tex::TILE_JUKEBOX_DISC_FIRST+15,"item/music_disc_relic"),
+    #[cfg(feature="experimental-jukebox")]
+    (tex::TILE_JUKEBOX_DISC_FIRST+16,"item/music_disc_creator"),
+    #[cfg(feature="experimental-jukebox")]
+    (tex::TILE_JUKEBOX_DISC_FIRST+17,"item/music_disc_creator_music_box"),
+    #[cfg(feature="experimental-jukebox")]
+    (tex::TILE_JUKEBOX_DISC_FIRST+18,"item/music_disc_precipice"),
     (tex::TILE_DARK_OAK_LOG_TOP, "block/dark_oak_log_top"),
     (tex::TILE_PUMPKIN_SIDE, "block/pumpkin_side"),
     (tex::TILE_PUMPKIN_TOP, "block/pumpkin_top"),
@@ -1823,6 +1911,46 @@ macro_rules! ibh {
 }
 
 pub const ITEM_ICON_SPECS: &[ItemIconSpec] = &[
+    #[cfg(feature="experimental-jukebox")]
+    ib!("toca-discos","block/jukebox_side","block/jukebox_top"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco 13","item/music_disc_13"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco cat","item/music_disc_cat"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco blocks","item/music_disc_blocks"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco chirp","item/music_disc_chirp"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco far","item/music_disc_far"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco mall","item/music_disc_mall"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco mellohi","item/music_disc_mellohi"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco stal","item/music_disc_stal"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco strad","item/music_disc_strad"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco ward","item/music_disc_ward"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco 11","item/music_disc_11"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco wait","item/music_disc_wait"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco pigstep","item/music_disc_pigstep"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco otherside","item/music_disc_otherside"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco 5","item/music_disc_5"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco relic","item/music_disc_relic"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco creator","item/music_disc_creator"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco creator music box","item/music_disc_creator_music_box"),
+    #[cfg(feature="experimental-jukebox")]
+    i!("disco precipice","item/music_disc_precipice"),
     i!("corante branco", "item/white_dye"),
     i!("corante laranja", "item/orange_dye"),
     i!("corante magenta", "item/magenta_dye"),
@@ -2288,6 +2416,7 @@ pub struct HudSprites {
     pub anvil_error: Option<HudSpriteMesh>,
     pub chest_panels: [Option<HudSpriteMesh>;2],
     pub hopper_panel: Option<HudSpriteMesh>,
+    pub dispenser_panel:Option<HudSpriteMesh>,
     pub inventory_font: HashMap<char, HudSpriteMesh>,
     pub equipment_placeholders: [Option<HudSpriteMesh>; 5],
     pub heart_container: Option<Image>,
@@ -2705,6 +2834,10 @@ fn load_hud_sprites(source: &Source, warnings: &mut Vec<String>) -> HudSprites {
             .map(|sheet|sheet.crop_frac([0.,0.,176./256.,133./256.]).scaled_nearest(176,133))
             .map(|panel|HudSpriteMesh::bake(&panel))
             .filter(|mesh|!mesh.rects.is_empty()),
+        dispenser_panel:source.read_image(&texture_rel("gui/container/dispenser")).ok()
+            .filter(|sheet|sheet.width>=256&&sheet.width==sheet.height)
+            .map(|sheet|sheet.crop_frac([0.,0.,176./256.,166./256.]).scaled_nearest(176,166))
+            .map(|panel|HudSpriteMesh::bake(&panel)).filter(|mesh|!mesh.rects.is_empty()),
         inventory_font: load_inventory_font(source),
         equipment_placeholders: ["helmet", "chestplate", "leggings", "boots", "shield"]
             .map(|name| sprite(&format!("item/empty_armor_slot_{name}"), warnings)

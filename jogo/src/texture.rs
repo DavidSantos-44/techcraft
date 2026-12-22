@@ -503,7 +503,20 @@ pub const TILE_COOKED_COD:u16=TILE_RABBIT_HIDE+1;
 pub const TILE_CARROT_ON_A_STICK:u16=TILE_COOKED_COD+1;
 pub const TILE_PIG_SADDLE:u16=TILE_CARROT_ON_A_STICK+1;
 pub const TILE_WOLF_SHEET:u16=TILE_PIG_SADDLE+1;
-pub const ATLAS_LAYERS:u32=TILE_WOLF_SHEET as u32+3;
+#[cfg(feature="experimental-jukebox")]
+pub const TILE_JUKEBOX_SIDE:u16=TILE_WOLF_SHEET+3;
+#[cfg(feature="experimental-jukebox")]
+pub const TILE_JUKEBOX_TOP:u16=TILE_JUKEBOX_SIDE+1;
+#[cfg(feature="experimental-jukebox")]
+pub const TILE_JUKEBOX_DISC_FIRST:u16=TILE_JUKEBOX_TOP+1;
+#[cfg(feature="experimental-jukebox")]
+pub const TILE_DROPPER_FRONT:u16=TILE_JUKEBOX_DISC_FIRST+crate::jukebox::DISC_NAMES.len() as u16;
+#[cfg(not(feature="experimental-jukebox"))]
+pub const TILE_DROPPER_FRONT:u16=TILE_WOLF_SHEET+3;
+pub const TILE_DROPPER_VERTICAL:u16=TILE_DROPPER_FRONT+1;
+pub const TILE_DISPENSER_FRONT:u16=TILE_DROPPER_VERTICAL+1;
+pub const TILE_DISPENSER_VERTICAL:u16=TILE_DISPENSER_FRONT+1;
+pub const ATLAS_LAYERS: u32 = TILE_DISPENSER_VERTICAL as u32 + 1;
 
 /// Camada do atlas para (`tile`, variante por hash da célula do bloco).
 ///
@@ -2049,6 +2062,11 @@ fn pixel_legado16(tile: u16, x: i32, y: i32) -> [u8; 4] {
             let x=x-8;let y=y-8;
             if x*x+y*y>35 || (y < -4 && x.abs()>2){[0;4]}
             else{shade(if tile==TILE_INK_SAC{[0.12,0.15,0.23]}else{[0.18,0.8,0.73]},0.83+rand(tile,x+8,y+8,171)*0.27)}
+        }
+        TILE_DROPPER_FRONT | TILE_DROPPER_VERTICAL | TILE_DISPENSER_FRONT | TILE_DISPENSER_VERTICAL=>{
+            let center=if matches!(tile,TILE_DROPPER_VERTICAL|TILE_DISPENSER_VERTICAL){8}else{9};
+            if (5..=10).contains(&x)&&(center-3..=center+2).contains(&y){[30,30,30,255]}
+            else {stone_pixel(tile,x,y,[0.45,0.45,0.45])}
         }
         TILE_OBSERVER_FRONT | TILE_OBSERVER_BACK | TILE_OBSERVER_BACK_ON | TILE_OBSERVER_SIDE | TILE_OBSERVER_TOP=>{
             // Fallback procedural próprio. Arte do Java somente lida
@@ -4620,6 +4638,32 @@ pub fn generate_atlas() -> Vec<u8> {
     out.resize(out.len()+tile_bytes,0);
     for sheet in [crate::mob_model::EntitySheet::WolfWild,crate::mob_model::EntitySheet::WolfTame,crate::mob_model::EntitySheet::WolfAngry]{
         out.extend_from_slice(&crate::mob_model::procedural_sheet(sheet));
+    }
+    #[cfg(feature="experimental-jukebox")]
+    {
+        // Marcadores cinza neutros de QA, NÃO textura original.
+        // A fonte local substitui as 21 camadas uma vez ao abrir.
+        for top in [false,true]{
+            for y in 0..TILE_SIZE {for x in 0..TILE_SIZE {
+                let edge=x==0||y==0||x==TILE_SIZE-1||y==TILE_SIZE-1;
+                let value=if edge{90}else if top{155}else{120};
+                out.extend_from_slice(&[value,value,value,255]);
+            }}
+        }
+        for _ in crate::jukebox::DISC_NAMES{
+            for y in 0..TILE_SIZE {for x in 0..TILE_SIZE{
+                let dx=x as f32+0.5-TILE_SIZE as f32/2.;
+                let dy=y as f32+0.5-TILE_SIZE as f32/2.;
+                let d=dx*dx+dy*dy;
+                let value=if d<(TILE_SIZE as f32*0.12).powi(2){155}else{70};
+                out.extend_from_slice(&[value,value,value,if d<(TILE_SIZE as f32*0.44).powi(2){255}else{0}]);
+            }}
+        }
+    }
+    for tile in TILE_DROPPER_FRONT..=TILE_DISPENSER_VERTICAL {
+        for y in 0..TILE_SIZE as i32{for x in 0..TILE_SIZE as i32{
+            out.extend_from_slice(&pixel_legado16(tile,x*16/TILE_SIZE as i32,y*16/TILE_SIZE as i32));
+        }}
     }
     debug_assert_eq!(out.len(), (ATLAS_LAYERS * TILE_SIZE * TILE_SIZE * 4) as usize);
     out

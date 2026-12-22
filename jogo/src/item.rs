@@ -118,6 +118,8 @@ pub const ITEM_FLOWER_POT:ItemId=ItemId(772);
 pub const ITEM_BRICK:ItemId=ItemId(773);
 pub const ITEM_CLAY_BALL:ItemId=ItemId(774);
 pub const ITEM_CLAY:ItemId=ItemId(775);
+pub const ITEM_DROPPER:ItemId=ItemId(766);
+pub const ITEM_DISPENSER:ItemId=ItemId(767);
 pub const ITEM_LEATHER: ItemId = ItemId(123);
 pub const ITEM_SUGAR: ItemId = ItemId(124);
 pub const ITEM_BUCKET: ItemId = ItemId(125);
@@ -1397,7 +1399,19 @@ impl ItemRegistry {
         add(ItemDef{places:Some(crate::block::DANDELION),..material(crate::dye_palette::DANDELION_ITEM,
             "dente-de-leao",[0.82,0.74,0.16],tex::TILE_DANDELION)});
         add(material(crate::dye_palette::COCOA_BEANS_ITEM,"graos de cacau",[0.48,0.28,0.12],tex::TILE_WOOL));
+        #[cfg(feature="experimental-jukebox")]
+        {
+            add(ItemDef{places:Some(crate::jukebox::JUKEBOX_BLOCK),..material(
+                crate::jukebox::JUKEBOX_ITEM,"toca-discos",[0.55,0.43,0.33],tex::TILE_JUKEBOX_TOP)});
+            for (i,&label) in crate::jukebox::DISC_LABELS.iter().enumerate(){
+                add(ItemDef{max_stack:1,..material(ItemId(crate::jukebox::DISC_FIRST+i as u16),
+                    label,[0.25,0.25,0.25],tex::TILE_JUKEBOX_DISC_FIRST+i as u16)});
+            }
+        }
 
+        for (kind,name,tile) in [(crate::dispenser::Kind::Dropper,"ejetor",tex::TILE_DROPPER_FRONT),(crate::dispenser::Kind::Dispenser,"dispensador",tex::TILE_DISPENSER_FRONT)]{
+            add(ItemDef{places:Some(crate::dispenser::block(crate::dispenser::State{kind,facing:0,triggered:false})),..material(crate::dispenser::item(kind),name,[0.5;3],tile)});
+        }
         add(ItemDef{places:Some(crate::observer::FIRST),..material(ITEM_OBSERVER,"observador",[0.48,0.48,0.49],tex::TILE_OBSERVER_FRONT)});
         add(material(ITEM_PAINTING,"quadro",[0.67,0.49,0.31],tex::TILE_PAINTING_ITEM));
         Self { defs }
@@ -1424,6 +1438,7 @@ impl ItemRegistry {
         if crate::block::dragon_head_pose(block).is_some() { return Some(ITEM_DRAGON_HEAD); }
         if crate::hanging_sign::HangingPose::from_raw(block.0).is_some(){return Some(ITEM_OAK_HANGING_SIGN);}
         if crate::sign::SignPose::from_id(block).is_some(){return Some(ITEM_OAK_SIGN);}
+        if let Some(s)=crate::dispenser::state(block){return Some(crate::dispenser::item(s.kind));}
         if crate::observer::state(block).is_some(){return Some(ITEM_OBSERVER);}
         self.defs
             .iter()

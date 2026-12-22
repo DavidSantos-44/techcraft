@@ -286,6 +286,8 @@ pub fn recipes() -> Vec<Recipe> {
             &[Some(ITEM_REDSTONE_TORCH), Some(crate::item::ITEM_QUARTZ), Some(ITEM_REDSTONE_TORCH)],
             &[Some(ITEM_STONE), Some(ITEM_STONE), Some(ITEM_STONE)],
         ], crate::item::ITEM_COMPARATOR, 1),
+        Recipe::shaped("ejetor",&[&[c,c,c],&[c,None,c],&[c,r,c]],crate::item::ITEM_DROPPER,1),
+        Recipe::shaped("dispensador",&[&[c,c,c],&[c,Some(crate::item::ITEM_BOW),c],&[c,r,c]],crate::item::ITEM_DISPENSER,1),
         Recipe::shaped("observador", &[
             &[c,c,c],
             &[r,r,Some(crate::item::ITEM_QUARTZ)],
@@ -961,6 +963,12 @@ pub fn recipes() -> Vec<Recipe> {
         (vec![C::Blue,C::Red,C::Red,C::White],C::Magenta,4),
     ] {
         result.push(Recipe::shapeless(out.art().dye_name,inputs.into_iter().map(C::dye).collect(),out.dye(),count));
+    }
+    #[cfg(feature="experimental-jukebox")]
+    {
+        let mut recipe=Recipe::shaped("toca-discos",&[&[p,p,p],&[p,d,p],&[p,p,p]],crate::jukebox::JUKEBOX_ITEM,1);
+        recipe.initial_planks=Some((true,true));
+        result.push(recipe);
     }
     result
 }

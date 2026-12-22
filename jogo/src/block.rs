@@ -3104,6 +3104,22 @@ impl BlockRegistry {
         for _ in 765..796{r.defs.push(convert(custom("reserva isolada",[0.,0.,0.],tex::TILE_STONE,false)));}
         r.defs.push(convert(base("argila",[0.62,0.66,0.70],tex::TILE_CLAY).hardness(0.6).tool(ToolKind::Shovel,0).drop(it::ITEM_CLAY_BALL,4,4)));
         debug_assert_eq!(r.defs.len(),CLAY.0 as usize+1);
+        #[cfg(feature="experimental-jukebox")]
+        {
+            // Preencher somente ID reservado, sem renumerar.
+            let planks=r.defs[PLANKS.0 as usize];
+            r.defs[crate::jukebox::JUKEBOX_BLOCK.0 as usize]=BlockDef{name:"toca-discos",colors:[[0.55,0.43,0.33];3],
+                tiles:[tex::TILE_JUKEBOX_TOP,tex::TILE_JUKEBOX_SIDE,tex::TILE_JUKEBOX_SIDE],
+                hardness:2.,preferred_tool:Some(ToolKind::Axe),min_tool_tier:0,
+                drop:Some((crate::jukebox::JUKEBOX_ITEM,1,1)),..planks};
+        }
+        for raw in crate::dispenser::FIRST.0..=crate::dispenser::LAST.0 {
+            let s=crate::dispenser::state(BlockId(raw)).unwrap();
+            r.defs[raw as usize]=BlockDef{name:if s.kind==crate::dispenser::Kind::Dropper{"ejetor"}else{"dispensador"},colors:[[0.5,0.5,0.5];3],
+                tiles:[tex::TILE_FURNACE_TOP,tex::TILE_FURNACE_SIDE,tex::TILE_FURNACE_TOP],
+                hardness:3.5,preferred_tool:Some(ToolKind::Pickaxe),min_tool_tier:1,
+                drop:Some((crate::dispenser::item(s.kind),1,1)),xp_drop:(0,0),..stone};
+        }
         r
     }
 

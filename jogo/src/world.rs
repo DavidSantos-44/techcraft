@@ -106,6 +106,13 @@ pub struct World {
     sign_texts:HashMap<IVec3,crate::sign::SignText>,
     pub(crate) observers:crate::observer::ObserverQueue,
     armor_stands:Vec<crate::armor_stand::Stand>,
+    pub(crate) dispensers:crate::dispenser::Machines,
+    #[cfg(feature="experimental-jukebox")]
+    pub(crate) jukeboxes:crate::jukebox::Jukeboxes,
+    #[cfg(feature="experimental-jukebox")]
+    pub(crate) jukebox_catalog:crate::jukebox::SongCatalog,
+    #[cfg(feature="experimental-jukebox")]
+    jukebox_removals:Vec<(IVec3,crate::jukebox::Ejected)>,
     ship_treasures: Vec<crate::ship_treasure::ShipTreasure>,
     // Revisões dos relights externos à fila de fluido. Uma ausência
     // tem None; reinserir nunca reutiliza a revisão do chunk anterior.
@@ -150,6 +157,13 @@ impl World {
             sign_texts:HashMap::new(),
             observers:Default::default(),
             armor_stands:Vec::new(),
+            dispensers:Default::default(),
+            #[cfg(feature="experimental-jukebox")]
+            jukeboxes:Default::default(),
+            #[cfg(feature="experimental-jukebox")]
+            jukebox_catalog:Default::default(),
+            #[cfg(feature="experimental-jukebox")]
+            jukebox_removals:Vec::new(),
             ship_treasures: Vec::new(),
             external_light_revisions: HashMap::new(),
             next_light_revision: 0,
@@ -1155,6 +1169,8 @@ impl World {
             if !self.bees.place(p){return old;}
             if crate::bee::HivePose::from_id(id).is_some_and(|h|h.full){self.bees.hives.get_mut(&p).unwrap().honey=crate::bee::HONEY_MAX;}
         }
+        #[cfg(feature="experimental-jukebox")]
+        self.jukebox_block_replaced(p,old);
         if crate::sign::SignPose::from_id(old).is_some(){self.sign_texts.remove(&p);}
         if crate::sign::SignPose::from_id(id).is_some(){self.sign_texts.entry(p).or_default();}
         if matches!(old, crate::block::FURNACE | crate::block::SMOKER) {
@@ -1167,6 +1183,7 @@ impl World {
         let chunk = self.chunks.entry(cp).or_insert_with(|| Chunk::new(cp));
         chunk.set(p.x.rem_euclid(CHUNK_SIZE), p.y, p.z.rem_euclid(CHUNK_SIZE), id);
         chunk.edited = true;
+        self.dispensers.edit(p,old,id);
         self.observer_edit(p,old,id);
         self.registrar(MudancaMundo::Edicao(p));
         // Luz localizada: chunks afetados + vizinhos deles (a luz anda no
@@ -1200,6 +1217,8 @@ impl World {
             if !self.bees.place(p){return old;}
             if crate::bee::HivePose::from_id(id).is_some_and(|h|h.full){self.bees.hives.get_mut(&p).unwrap().honey=crate::bee::HONEY_MAX;}
         }
+        #[cfg(feature="experimental-jukebox")]
+        self.jukebox_block_replaced(p,old);
         if crate::sign::SignPose::from_id(old).is_some(){self.sign_texts.remove(&p);}
         if crate::sign::SignPose::from_id(id).is_some(){self.sign_texts.entry(p).or_default();}
         if matches!(old, crate::block::FURNACE | crate::block::SMOKER) {
@@ -1212,6 +1231,7 @@ impl World {
         let chunk = self.chunks.entry(cp).or_insert_with(|| Chunk::new(cp));
         chunk.set(p.x.rem_euclid(CHUNK_SIZE), p.y, p.z.rem_euclid(CHUNK_SIZE), id);
         chunk.edited = true;
+        self.dispensers.edit(p,old,id);
         self.observer_edit(p,old,id);
         self.registrar(MudancaMundo::Edicao(p));
         old
@@ -1320,5 +1340,74 @@ impl World {
         let lx = x.rem_euclid(CHUNK_SIZE);
         let lz = z.rem_euclid(CHUNK_SIZE);
         chunk.surface_height(lx,lz,&self.registry)
+    }
+}
+
+
+#[cfg(feature="experimental-jukebox")]
+impl World {
+    pub fn set_jukebox_catalog(&mut self,catalog:&crate::jukebox::SongCatalog){
+        self.jukebox_catalog=catalog.clone();
+    }
+    pub fn jukebox_anchor(&self,pos:IVec3)->crate::jukebox::Anchor{
+        crate::jukebox::Anchor{dimension:self.dimension,pos}
+    }
+    pub fn jukebox_record(&self,pos:IVec3)->Option<crate::jukebox::Record>{
+        self.jukeboxes.record(self.jukebox_anchor(pos))
+    }
+    pub fn jukebox_redstone(&self,pos:IVec3)->u8{
+        if self.get_block(pos)!=crate::jukebox::JUKEBOX_BLOCK{return 0;}
+        self.jukeboxes.redstone(self.jukebox_anchor(pos),&self.jukebox_catalog)
+    }
+    pub fn jukebox_comparator(&self,pos:IVec3)->u8{
+        if self.get_block(pos)!=crate::jukebox::JUKEBOX_BLOCK{return 0;}
+        self.jukeboxes.comparator(self.jukebox_anchor(pos),&self.jukebox_catalog)
+    }
+    pub fn jukebox_insert(&mut self,pos:IVec3,slot:&mut Option<crate::item::ItemStack>,mode:crate::survival::GameMode)->Option<crate::jukebox::Playback>{
+        if !self.is_resident(pos)||self.get_block(pos)!=crate::jukebox::JUKEBOX_BLOCK{return None;}
+        let anchor=self.jukebox_anchor(pos);
+        let event=self.jukeboxes.insert_player(anchor,slot,&self.jukebox_catalog,mode);
+        if event.is_some(){self.observer_sensor_edit(pos);}event
+    }
+    pub fn jukebox_automation_insert(&mut self,pos:IVec3,slot:&mut Option<crate::item::ItemStack>)->Option<crate::jukebox::Playback>{
+        if !self.is_resident(pos)||self.get_block(pos)!=crate::jukebox::JUKEBOX_BLOCK{return None;}
+        let a=self.jukebox_anchor(pos);
+        let event=self.jukeboxes.insert_automation(a,slot,&self.jukebox_catalog);
+        if event.is_some(){self.observer_sensor_edit(pos);}event
+    }
+    pub fn jukebox_automation_extract(&mut self,pos:IVec3,slots:&mut [Option<crate::item::ItemStack>])->bool{
+        if !self.is_resident(pos)||self.get_block(pos)!=crate::jukebox::JUKEBOX_BLOCK{return false;}
+        let a=self.jukebox_anchor(pos);
+        let extracted=self.jukeboxes.extract_automation(a,slots,&self.jukebox_catalog);
+        if extracted{self.observer_sensor_edit(pos);}extracted
+    }
+    /// Ejeção/remoção de bloco. Chamador é responsável por um drop,
+    /// atualização de redstone e notificar transportador de áudio.
+    pub fn jukebox_eject(&mut self,pos:IVec3)->Option<crate::jukebox::Ejected>{
+        let a=self.jukebox_anchor(pos);let record=self.jukeboxes.eject(a);
+        if record.is_some(){self.observer_sensor_edit(pos);}record
+    }
+    /// Tirar o bloco transfere o disco atomicamente, antes de outra
+    /// jukebox ocupar a mesma posição. Não altera loot de explosão:
+    /// é o conteúdo de um block entity, não o drop do bloco.
+    fn jukebox_block_replaced(&mut self,pos:IVec3,old:BlockId){
+        if old!=crate::jukebox::JUKEBOX_BLOCK{return;}
+        if let Some(record)=self.jukebox_eject(pos){self.jukebox_removals.push((pos,record));}
+    }
+    pub fn has_jukebox_removals(&self)->bool{!self.jukebox_removals.is_empty()}
+    pub fn take_jukebox_removals(&mut self)->Vec<(IVec3,crate::jukebox::Ejected)>{
+        std::mem::take(&mut self.jukebox_removals)
+    }
+    pub fn tick_jukeboxes(&mut self,active:impl Fn(ChunkPos)->bool)->Vec<crate::jukebox::Playback>{
+        let chunks=&self.chunks;
+        self.jukeboxes.tick(self.dimension,&self.jukebox_catalog,|p|{
+            let cp=ChunkPos::from_world(p.x,p.z);
+            active(cp)&&chunks.get(&cp).is_some_and(|c|c.get(p.x.rem_euclid(CHUNK_SIZE),p.y,p.z.rem_euclid(CHUNK_SIZE))==crate::jukebox::JUKEBOX_BLOCK)
+        })
+    }
+    pub(crate) fn jukebox_orphans(&self)->Vec<IVec3>{
+        let mut rows:Vec<_>=self.jukeboxes.occupied.keys().filter_map(|a|{
+            (self.is_resident(a.pos)&&self.get_block(a.pos)!=crate::jukebox::JUKEBOX_BLOCK).then_some(a.pos)
+        }).collect();rows.sort_unstable_by_key(|p|(p.x,p.y,p.z));rows
     }
 }

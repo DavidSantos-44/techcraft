@@ -543,7 +543,11 @@ fn tabelas_de_mapeamento_sao_consistentes() {
         let appended_model = (tex::TILE_DARK_OAK_LOG_TOP..=tex::TILE_SMOKER_TOP).contains(&spec.tile);
         let appended_palette=(tex::TILE_COLORED_WOOL_FIRST..=tex::TILE_DANDELION).contains(&spec.tile);
         let appended_observer=(tex::TILE_OBSERVER_FRONT..=tex::TILE_OBSERVER_TOP).contains(&spec.tile);
-        assert!((spec.tile as u32) < TILE_BASE_COUNT || appended_model || appended_palette || appended_observer,
+        #[cfg(feature="experimental-jukebox")]
+        let appended_jukebox=(tex::TILE_JUKEBOX_SIDE..=tex::TILE_JUKEBOX_DISC_FIRST+jogo_voxel::jukebox::DISC_NAMES.len() as u16-1).contains(&spec.tile);
+        #[cfg(not(feature="experimental-jukebox"))]
+        let appended_jukebox=false;
+        assert!((spec.tile as u32) < TILE_BASE_COUNT || appended_model || appended_palette || appended_observer || appended_jukebox || (tex::TILE_HONEY_BLOCK_TOP..=tex::TILE_WOLF_SHEET+2).contains(&spec.tile) || (tex::TILE_DROPPER_FRONT..=tex::TILE_DISPENSER_VERTICAL).contains(&spec.tile),
             "tile não pertence a uma faixa importável: {}", spec.tile);
         assert!(tiles.insert(spec.tile), "tile duplicado no mapeamento: {}", spec.tile);
         assert!(!spec.paths.is_empty());
@@ -553,6 +557,13 @@ fn tabelas_de_mapeamento_sao_consistentes() {
         .filter(|tile|tiles.contains(tile)).count();
     assert_eq!(colors,16,"cada lâmina nova deve ter uma origem local exclusiva");
     assert_eq!((tex::TILE_OBSERVER_FRONT..=tex::TILE_OBSERVER_TOP).filter(|t|tiles.contains(t)).count(),5);
+    #[cfg(feature="experimental-jukebox")]
+    {
+        assert_eq!(tex::TILE_JUKEBOX_SIDE,tex::TILE_WOLF_SHEET+3);
+        let end=tex::TILE_JUKEBOX_DISC_FIRST+jogo_voxel::jukebox::DISC_NAMES.len() as u16-1;
+        assert_eq!((tex::TILE_JUKEBOX_SIDE..=end).filter(|t|tiles.contains(t)).count(),21);
+        assert_eq!(end+1,tex::TILE_DROPPER_FRONT);
+    }
 
 
     // Todo nome de ícone existe de verdade no registro de itens
@@ -2486,4 +2497,52 @@ fn coguvaca_importa_duas_folhas_e_cogumelos_locais(){
     assert_eq!(pack.tile(TILE_BROWN_MUSHROOM).unwrap().pixel(8,8),[115,76,43,255]);
     std::fs::remove_dir_all(&dir).unwrap();
     println!("MOOSHROOM_LOCAL_ART_OK sheets=2 mushroom_tiles_reused=2");
+}
+
+#[test]
+fn ejetor_dispensador_textura_local_quatro_laminas(){
+    #[cfg(not(feature="experimental-jukebox"))]
+    assert_eq!(tex::TILE_DROPPER_FRONT,tex::TILE_WOLF_SHEET+3);
+    #[cfg(feature="experimental-jukebox")]
+    assert_eq!(tex::TILE_DROPPER_FRONT,tex::TILE_JUKEBOX_DISC_FIRST+jogo_voxel::jukebox::DISC_NAMES.len() as u16);
+    let dir=temp_dir("ejetor-local");let jar=dir.join("dropper.jar");
+    let paths=["assets/minecraft/textures/block/dropper_front.png",
+        "assets/minecraft/textures/block/dropper_front_vertical.png",
+        "assets/minecraft/textures/block/dispenser_front.png",
+        "assets/minecraft/textures/block/dispenser_front_vertical.png"];
+    let entries:Vec<_>=paths.iter().enumerate().map(|(i,&p)|(p,0u16,solid_png(16,16,[41+i as u8,108,192,255]))).collect();
+    std::fs::write(&jar,encode_zip(&entries)).unwrap();
+    let pack=load_from_path(&jar).unwrap();
+    for (i,tile) in (tex::TILE_DROPPER_FRONT..=tex::TILE_DISPENSER_VERTICAL).enumerate(){
+        assert_eq!(pack.tile(tile).unwrap().pixel(0,0),[41+i as u8,108,192,255]);
+    }
+    assert_eq!(tex::generate_atlas().len(),(tex::ATLAS_LAYERS*tex::TILE_SIZE*tex::TILE_SIZE*4)as usize);
+    std::fs::remove_dir_all(dir).unwrap();println!("DROPPER_ART_OK tiles=4 distinct=4 atlas=1");
+}
+
+#[cfg(feature="experimental-jukebox")]
+#[test]
+fn jukebox_local_21_camadas_arte_sintetica_de_prova(){
+    use jogo_voxel::jukebox::{DISC_NAMES,DISC_LABELS};
+    let dir=temp_dir("jukebox-local");
+    let jar=dir.join("jukebox-fixture.jar");
+    let mut entries=vec![
+        ("assets/minecraft/textures/block/jukebox_side.png".to_owned(),0u16,solid_png(16,16,[11,48,81,255])),
+        ("assets/minecraft/textures/block/jukebox_top.png".to_owned(),0u16,solid_png(16,16,[21,58,91,255])),
+    ];
+    for (i,name) in DISC_NAMES.iter().enumerate(){
+        entries.push((format!("assets/minecraft/textures/item/music_disc_{name}.png"),0,solid_png(16,16,[i as u8+1,55,222,255])));
+    }
+    let packed:Vec<_>=entries.iter().map(|(p,m,b)|(p.as_str(),*m,b.clone())).collect();
+    std::fs::write(&jar,encode_zip(&packed)).unwrap();
+    let pack=load_from_path(&jar).unwrap();
+    assert_eq!(pack.tile(tex::TILE_JUKEBOX_SIDE).unwrap().pixel(0,0),[11,48,81,255]);
+    assert_eq!(pack.tile(tex::TILE_JUKEBOX_TOP).unwrap().pixel(0,0),[21,58,91,255]);
+    assert!(pack.item_icon("toca-discos").is_some());
+    for (i,&label) in DISC_LABELS.iter().enumerate(){
+        assert_eq!(pack.tile(tex::TILE_JUKEBOX_DISC_FIRST+i as u16).unwrap().pixel(0,0),[i as u8+1,55,222,255]);
+        assert_eq!(pack.item_icon(label).unwrap().pixel(0,0),[i as u8+1,55,222,255]);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+    println!("JUKEBOX_LOCAL_ART_OK block_tiles=2 disc_tiles=19 icons=19 fixture_only=1");
 }

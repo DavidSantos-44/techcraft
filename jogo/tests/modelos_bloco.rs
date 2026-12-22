@@ -395,7 +395,7 @@ fn fallback_inteiro_sem_equivalente() {
     // Baú/cama estão no fallback conhecido (entidade no vanilla).
     assert!(known_fallbacks().iter().any(|(id, _)| *id == CHEST));
     // Mapa tem cobertura ampla e determinística.
-    assert_eq!(block_mappings().len(), 161+16+1+12+1+3+5+10); // Paleta, dente-de-leão, observador.
+    assert_eq!(block_mappings().len(), 161+16+1+12+1+3+5+10+24); // Paleta, dente-de-leão, observador.
     for color in jogo_voxel::dye_palette::DyeColor::ALL {
         assert!(block_mappings().iter().any(|m|m.block==color.block()&&m.blockstate==color.art().block_id));
     }
@@ -740,4 +740,47 @@ fn vaso_qa_modelos_locais_variantes(){
     assert!(BlockRegistry::new().get(CLAY).solid);
     assert_eq!(t::generate_atlas().len(),(t::ATLAS_LAYERS*t::TILE_SIZE*t::TILE_SIZE*4)as usize);
     println!("FLOWER_POT_LOCAL_MODEL_QA_OK states=9 empty_quads=6 filled_quads=8 clay=1 atlas_append=1");
+}
+
+#[test]
+fn dropper_dispenser_all_24_local_states_and_fallback(){
+    use jogo_voxel::{dispenser as d,texture::*};
+    let mut models=fixture_models();let mut states=HashMap::new();
+    let names=["north","south","east","west","up","down"];
+    let normals=[(2,-1),(2,1),(0,1),(0,-1),(1,1),(1,-1)];
+    let kinds=[(d::Kind::Dropper,"dropper"),(d::Kind::Dispenser,"dispenser")];
+    for (kind,base) in kinds{
+        let mut variants=Vec::new();
+        for facing in 0..6{for triggered in [false,true]{
+            let id=d::block(d::State{kind,facing,triggered});let name=format!("block/test_{}_{}_{}",base,facing,triggered);
+            let tex_names=normals.iter().map(|&(axis,sign)|match d::face_tile(id,axis,sign).unwrap(){
+                TILE_DROPPER_FRONT=>"dropper_front",TILE_DROPPER_VERTICAL=>"dropper_front_vertical",
+                TILE_DISPENSER_FRONT=>"dispenser_front",TILE_DISPENSER_VERTICAL=>"dispenser_front_vertical",
+                TILE_FURNACE_TOP=>"furnace_top",_=>"furnace_side",
+            }).collect::<Vec<_>>();
+            let textures=names.iter().zip(tex_names).map(|(side,t)|format!(r#""{side}":"block/{t}""#)).collect::<Vec<_>>().join(",");
+            models.insert(name.clone(),json(&format!(r#"{{"parent":"block/cube","textures":{{{textures}}}}}"#)));
+            variants.push(format!(r#""facing={},triggered={triggered}":{{"model":"{name}"}}"#,names[facing as usize]));
+        }}
+        states.insert(base.to_string(),json(&format!(r#"{{"variants":{{{}}}}}"#,variants.join(","))));
+    }
+    let registry=BlockRegistry::new();let baked=bake_models(&states,&models,registry.len());
+    for (kind,_) in kinds{for facing in 0..6{for triggered in [false,true]{
+        let id=d::block(d::State{kind,facing,triggered});
+        let quads=baked.quads(id).unwrap();assert_eq!(quads.len(),6);
+        for q in quads{
+            let axis=q.normal.iter().position(|n|n.abs()>0.5).unwrap();
+            assert_eq!(q.tile,d::face_tile(id,axis,q.normal[axis]as i32).unwrap());
+        }
+        let mut chunk=Chunk::new(ChunkPos::new(0,0));chunk.set(8,150,8,id);
+        for models in [None,Some(&baked)]{
+            let m=mesh_chunk_with_models(&chunk,&registry,|_|jogo_voxel::block::AIR,|_|(15,0),models);
+            assert_eq!(m.vertices.len(),24);
+            for v in m.vertices{
+                let axis=v.normal.iter().position(|n|n.abs()>0.5).unwrap();
+                assert_eq!(v.tile,u32::from(d::face_tile(id,axis,v.normal[axis]as i32).unwrap()));
+            }
+        }
+    }}}
+    println!("DROPPER_MODEL_OK states=24 quads=144 fallback=24");
 }
