@@ -1,4 +1,4 @@
-param([switch]$CheckOnly, [switch]$PrepararSemAbrir, [switch]$MundoNovo, [switch]$NascentesPiloto)
+param([switch]$CheckOnly, [switch]$PrepararSemAbrir, [switch]$MundoNovo, [switch]$NascentesPiloto, [switch]$MalhaAB)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
@@ -114,6 +114,12 @@ function Try-Prepare-Ship([string]$Tool, [string]$Java, [string]$QaRoot) {
 }
 
 try {
+    $malhaFlags=@('TECHCRAFT_MALHA_PARCIAL','TECHCRAFT_QA_MALHA_AB_ROOT','TECHCRAFT_QA_MALHA_AB_MODE')
+    foreach ($flag in $malhaFlags) { Remove-Item -LiteralPath ("Env:" + $flag) -ErrorAction SilentlyContinue }
+    if (-not $MalhaAB) {
+        if (@($malhaFlags | Where-Object {Test-Path -LiteralPath ("Env:" + $_)}).Count -ne 0) { throw 'Malha parcial herdada fora da bancada.' }
+        if ($PrepararSemAbrir) { Write-Output 'GENERAL_MESH_OPTIN_CLEAN_OK' }
+    }
     $qa = Join-Path $PSScriptRoot 'qa-end-nativo'
     $worlds = Join-Path $qa 'mundos'
     $exe = Join-Path $PSScriptRoot 'TechCraft-Visual-B.exe'
@@ -171,7 +177,24 @@ try {
     $java = if ($env:TECHCRAFT_JAVA_REF) { Compatible $env:TECHCRAFT_JAVA_REF } else { Resolve-Java }
     if (-not $java -and $env:TECHCRAFT_JAVA_REF -and -not $CheckOnly) { $java = Resolve-Java }
     if (-not $java) { throw 'Nenhum JAR local de Minecraft Java foi encontrado.' }
-    if ($MundoNovo -and $NascentesPiloto) { throw "Escolha um modo de mundo por vez." }
+    if (@(@($MundoNovo,$NascentesPiloto,$MalhaAB) | Where-Object {$_}).Count -gt 1) { throw "Escolha um modo de mundo por vez." }
+    if ($MalhaAB) {
+        $helper=Join-Path $PSScriptRoot 'Jogar-Malha-AB.ps1'
+        $prep=Join-Path $PSScriptRoot 'Preparar-Malha-AB.exe'
+        foreach ($file in @($helper,$prep,$exe)) {
+            $item=Get-Item -LiteralPath $file -Force
+            if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                throw 'A bancada M exige arquivos reais deste pacote.'
+            }
+        }
+        if ($CheckOnly) { Write-Output 'GENERAL_MESH_AB_PREFLIGHT_OK'; exit 0 }
+        if ($PrepararSemAbrir) {
+            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $helper -GameExe $exe -SceneExe $prep -JavaJar $java -PrepararSemAbrir
+        } else {
+            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $helper -GameExe $exe -SceneExe $prep -JavaJar $java
+        }
+        exit $LASTEXITCODE
+    }
     if ($MundoNovo -or $NascentesPiloto) {
         # A mesma cópia do jogo, mas outro diretório. Nenhuma bancada
         # ou atalho F7, e nenhum arquivo dentro dos mundos pessoais.

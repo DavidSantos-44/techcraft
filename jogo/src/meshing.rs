@@ -765,7 +765,7 @@ pub fn mesh_snapshot_sections(snapshot: &ChunkSnapshot, registry: &BlockRegistry
 /// Modelos bakeados globais (arquivo do David ao lado do exe), se
 /// houver e converteram algo. Consulta barata (OnceLock já resolvido
 /// na abertura); sem arquivo, `None` e o meshing é o de sempre.
-fn global_models() -> Option<&'static ModelBake> {
+pub(crate) fn global_models() -> Option<&'static ModelBake> {
     crate::vanilla_data::global()
         .map(|data| &data.models)
         .filter(|models| !models.is_empty())
@@ -2337,3 +2337,8 @@ mod furnace_faces_tests {
         }
     }
 }
+
+#[cfg(feature = "qa-mesh-sections")]
+mod section_reuse_probe;
+#[cfg(feature = "qa-mesh-sections")]
+pub use section_reuse_probe::{OwnedSectionBase, SectionReuseProbe};

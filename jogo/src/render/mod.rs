@@ -20,6 +20,10 @@
 mod city_banner;
 mod phantom_qa;
 mod phantom_draw;
+#[cfg(feature = "experimental-mesh-sections-app")]
+mod mesh_partial;
+#[cfg(feature = "experimental-mesh-sections-app")]
+mod mesh_ab;
 #[cfg(feature = "qa-cat-arena")]
 mod cat_arena;
 
@@ -356,6 +360,13 @@ struct GpuVertex {
     light: [f32; 2],
 }
 
+impl From<&crate::meshing::Vertex> for GpuVertex {
+    fn from(v:&crate::meshing::Vertex)->Self {
+        Self {position:v.position,normal:v.normal,color:v.color,uv:v.uv,tile:v.tile,light:v.light}
+    }
+}
+
+
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct Uniforms {
@@ -411,6 +422,8 @@ struct SectionBuffers {
 /// Buffers de um chunk divididos por seção de 16³, com a conectividade
 /// do occlusion culling calculada junto com a mesh na thread.
 struct ChunkBuffers {
+    #[cfg(feature = "experimental-mesh-sections-app")]
+    ticket: Option<crate::mesh_publication_probe::Ticket>,
     sections: Vec<SectionBuffers>,
     connectivity: [Connectivity; SECTIONS_PER_CHUNK],
 }
@@ -703,6 +716,8 @@ struct Gfx {
     shadow_resolution: u32,
     depth_view: wgpu::TextureView,
     chunks: HashMap<ChunkPos, ChunkBuffers>,
+    #[cfg(feature = "experimental-mesh-sections-app")]
+    mesh_device_lost: Arc<std::sync::atomic::AtomicBool>,
     /// Sobe a cada upload/remoção/limpeza de chunk: invalida o cache
     /// de occlusion e o shadow map (casters/conectividade mudaram).
     chunk_version: u64,
@@ -867,7 +882,13 @@ impl Gfx {
         device.on_uncaptured_error(Box::new(|error| {
             crate::diag::error(&format!("gpu: erro nao capturado do wgpu: {error}"));
         }));
-        device.set_device_lost_callback(|reason, message| {
+        #[cfg(feature = "experimental-mesh-sections-app")]
+        let mesh_device_lost = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        #[cfg(feature = "experimental-mesh-sections-app")]
+        let lost_flag = mesh_device_lost.clone();
+        device.set_device_lost_callback(move |reason, message| {
+            #[cfg(feature = "experimental-mesh-sections-app")]
+            lost_flag.store(true, std::sync::atomic::Ordering::Release);
             crate::diag::error(&format!(
                 "gpu: device perdido ({reason:?}): {message}"
             ));
@@ -1546,6 +1567,8 @@ impl Gfx {
             shadow_resolution,
             depth_view,
             chunks: HashMap::new(),
+            #[cfg(feature = "experimental-mesh-sections-app")]
+            mesh_device_lost,
             chunk_version: 0,
             shadow_cache: ShadowCache::default(),
             hud_buffer,
@@ -1744,29 +1767,24 @@ impl Gfx {
         vertices: &[crate::meshing::Vertex],
         indices: &[u32],
     ) -> Option<BufferPair> {
-        if indices.is_empty() {
-            return None;
-        }
-        let gpu_vertices: Vec<GpuVertex> = vertices
-            .iter()
-            .map(|v| GpuVertex {
-                position: v.position,
-                normal: v.normal,
-                color: v.color,
-                uv: v.uv,
-                tile: v.tile,
-                light: v.light,
-            })
-            .collect();
-        let vb = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        Self::upload_pair_device(&self.device,vertices,indices,false)
+    }
+
+    fn upload_pair_device(
+        device: &wgpu::Device, vertices: &[crate::meshing::Vertex], indices: &[u32], readback: bool,
+    ) -> Option<BufferPair> {
+        if indices.is_empty() { return None; }
+        let readback_usage=if readback {wgpu::BufferUsages::COPY_SRC}else{wgpu::BufferUsages::empty()};
+        let gpu_vertices: Vec<GpuVertex> = vertices.iter().map(GpuVertex::from).collect();
+        let vb = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("chunk-vertices"),
             contents: bytemuck::cast_slice(&gpu_vertices),
-            usage: wgpu::BufferUsages::VERTEX,
+            usage: wgpu::BufferUsages::VERTEX | readback_usage,
         });
-        let ib = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let ib = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("chunk-indices"),
             contents: bytemuck::cast_slice(indices),
-            usage: wgpu::BufferUsages::INDEX,
+            usage: wgpu::BufferUsages::INDEX | readback_usage,
         });
         Some((vb, ib, indices.len() as u32))
     }
@@ -1788,7 +1806,11 @@ impl Gfx {
                 quads: mesh.quad_count(),
             })
             .collect();
-        self.chunks.insert(pos, ChunkBuffers { sections, connectivity });
+        self.chunks.insert(pos, ChunkBuffers {
+            #[cfg(feature = "experimental-mesh-sections-app")]
+            ticket: None,
+            sections, connectivity
+        });
         self.chunk_version = self.chunk_version.wrapping_add(1);
         self.shadow_cache.invalidate();
     }
@@ -2353,6 +2375,10 @@ struct App {
     stream_epoch: u64,
     /// Resultados de meshing prontos esperando orçamento de upload.
     mesh_ready: VecDeque<MeshJobResult>,
+    #[cfg(feature = "experimental-mesh-sections-app")]
+    mesh_partial: Option<mesh_partial::State>,
+    #[cfg(feature = "experimental-mesh-sections-app")]
+    mesh_ab_probe: Option<mesh_ab::Probe>,
     /// Threads de geração e de meshing de chunks.
     generation: GenerationPool,
     city_profile: Option<save::end_city_profile::CityProfile>,
@@ -2428,6 +2454,11 @@ impl App {
         let mut app = Self::build(|| AudioEngine::new(std::path::PathBuf::from("audio.cfg")));
         // Título primeiro: migra save antigo, carrega configurações e
         // lista mundos. O mundo gerado vira o panorama de fundo.
+        #[cfg(feature = "experimental-mesh-sections-app")]
+        if std::env::var_os("TECHCRAFT_MALHA_PARCIAL").as_deref()==Some(std::ffi::OsStr::new("1")) {
+            app.enable_partial_meshing();
+            crate::diag::info("Ensaio explícito: malha parcial por seção");
+        }
         app.init_shell();
         app
     }
@@ -2617,6 +2648,10 @@ impl App {
             mesh_next_seq: 0,
             stream_epoch: 0,
             mesh_ready: VecDeque::new(),
+            #[cfg(feature = "experimental-mesh-sections-app")]
+            mesh_partial: None,
+            #[cfg(feature = "experimental-mesh-sections-app")]
+            mesh_ab_probe: None,
             // 3 + 3 threads no Ryzen 5600H (6 núcleos/12 threads):
             // sobra folga para a thread principal e o SO.
             generation: GenerationPool::new(3),
@@ -2688,6 +2723,10 @@ impl App {
         }
         self.mesh_next_seq += 1;
         self.mesh_version.insert(pos, self.mesh_next_seq);
+        #[cfg(feature = "experimental-mesh-sections-app")]
+        if let Some(state)=&mut self.mesh_partial {
+            state.gate.track_request(pos,self.stream_epoch,self.mesh_next_seq);
+        }
         if self.mesh_queued.insert(pos) {
             self.mesh_queue.push_back(pos);
         }
@@ -2768,6 +2807,8 @@ impl App {
             }
             prune_mesh_queue |= self.mesh_queued.remove(&pos);
             self.mesh_version.remove(&pos);
+            #[cfg(feature = "experimental-mesh-sections-app")]
+            if let Some(state)=&mut self.mesh_partial { state.gate.leave(pos); }
         }
         if prune_mesh_queue {
             // Remova os pedidos cancelados antes que a posição possa
@@ -2868,6 +2909,16 @@ impl App {
     }
 
     fn upload_ready(&mut self, budget: &mut FrameBudget) -> usize {
+        self.upload_ready_impl(budget,
+            #[cfg(feature = "experimental-mesh-sections-app")]
+            Self::upload_partial_result,
+        )
+    }
+
+    fn upload_ready_impl(&mut self,budget:&mut FrameBudget,
+        #[cfg(feature = "experimental-mesh-sections-app")]
+        mut partial_upload:impl FnMut(&mut Self,crate::jobs::PartialResult)->crate::mesh_publication_probe::Outcome,
+    )->usize {
         let mut uploaded = 0;
         let mut upload_budget = self.config.settings().upload_budget;
         while upload_budget > 0 && budget.allow(StreamQueue::Upload) {
@@ -2879,9 +2930,53 @@ impl App {
             {
                 continue; // ficou obsoleto esperando o upload
             }
+            #[cfg(feature = "experimental-mesh-sections-app")]
+            let ab_metrics = if result.pos == crate::mesh_ab_scene::POS
+                && self.mesh_ab_probe.as_ref().is_some_and(|p|p.pending()) {
+                if let Some(p)=&result.partial {
+                    Some((p.sections.iter().flatten().map(mesh_ab::mesh_bytes).sum::<usize>(),
+                        p.sections.iter().flatten().count(),
+                        matches!(p.work,crate::mesh_publication_probe::Work::Delta{..})))
+                }else{
+                    Some((result.sections.iter().map(mesh_ab::mesh_bytes).sum::<usize>(),result.sections.len(),false))
+                }
+            }else{None};
             let t = Instant::now();
+            #[cfg(feature = "experimental-mesh-sections-app")]
+            let result = {
+                let mut result=result;
+                if let Some(partial)=result.partial.take() {
+                    use crate::mesh_publication_probe::{Outcome,Work};
+                    let was_delta=matches!(partial.work,Work::Delta{..});
+                    let outcome=partial_upload(self,partial);
+                    budget.spend(StreamQueue::Upload,t.elapsed().as_secs_f32()*1000.0);
+                    upload_budget-=1;
+                    if matches!(outcome,Outcome::Published) {
+                        uploaded+=1;
+                        if let (Some(probe),Some((bytes,sections,delta)))=(&mut self.mesh_ab_probe,ab_metrics) {
+                            probe.upload(result.pos,result.seq,result.worker_elapsed.as_secs_f64()*1000.,
+                                t.elapsed().as_secs_f64()*1000.,bytes,sections,delta);
+                        }
+                    }
+                    else if outcome==Outcome::NeedFull || (was_delta && outcome==Outcome::UploadFailed) {
+                        self.queue_mesh(result.pos); // base invalidada: uma tentativa Full
+                    } else if outcome==Outcome::UploadFailed {
+                        // Falha de Full persistente (ex. VRAM insuficiente): não
+                        // girar retry a cada frame. Próxima edição/recriação
+                        // pede Full; buffers anteriores ficam intocados.
+                        crate::diag::error("malha parcial: Full rejeitado; aguarda edição/recriação");
+                    }
+                    continue;
+                }
+                result
+            };
             if let Some(gfx) = &mut self.gfx {
                 gfx.upload_chunk(result.pos, &result.sections, result.connectivity);
+                #[cfg(feature = "experimental-mesh-sections-app")]
+                if let (Some(probe),Some((bytes,sections,delta)))=(&mut self.mesh_ab_probe,ab_metrics) {
+                    probe.upload(result.pos,result.seq,result.worker_elapsed.as_secs_f64()*1000.,
+                        t.elapsed().as_secs_f64()*1000.,bytes,sections,delta);
+                }
             }
             budget.spend(StreamQueue::Upload, t.elapsed().as_secs_f32() * 1000.0);
             upload_budget -= 1;
@@ -2891,6 +2986,16 @@ impl App {
     }
 
     fn submit_snapshots(&mut self, budget: &mut FrameBudget) -> usize {
+        self.submit_snapshots_impl(budget,
+            #[cfg(feature = "experimental-mesh-sections-app")]
+            |app,pos|app.gfx.as_ref().and_then(|g|g.chunks.get(&pos)).and_then(|c|c.ticket),
+        )
+    }
+
+    fn submit_snapshots_impl(&mut self,budget:&mut FrameBudget,
+        #[cfg(feature = "experimental-mesh-sections-app")]
+        mut gpu_ticket:impl FnMut(&Self,ChunkPos)->Option<crate::mesh_publication_probe::Ticket>,
+    )->usize {
         let mut submitted = 0;
         let in_flight_cap = self.config.settings().mesh_in_flight;
         // Snapshot é copiado na thread principal (~1 ms cada): orçamento
@@ -2905,6 +3010,10 @@ impl App {
             (self.player.pos.z + (self.player.vel.z * 2.0).clamp(-64.0, 64.0)).floor() as i32,
         );
         while self.meshing.in_flight() < in_flight_cap && budget.allow(StreamQueue::Snapshot) {
+            #[cfg(feature = "experimental-mesh-sections-app")]
+            if self.mesh_partial.is_some() && self.meshing.in_flight()+self.mesh_ready.len() >= in_flight_cap {
+                break; // snapshots retidos: mesmo teto de resultados + trabalhos em voo
+            }
             if self.mesh_queue.is_empty() {
                 break;
             }
@@ -2943,9 +3052,29 @@ impl App {
             };
             let measured = self.snapshot_probe.as_ref().map(|_|t.elapsed().as_secs_f32()*1000.0);
             let seq = self.mesh_version.get(&pos).copied().unwrap_or(0);
-            self.meshing
-                .submit(self.stream_epoch, seq, snapshot, self.world.registry.clone());
+            #[cfg(feature = "experimental-mesh-sections-app")]
+            let snapshot=if self.mesh_partial.is_some() {
+                let ticket=gpu_ticket(self,pos);
+                let state=self.mesh_partial.as_mut().unwrap();
+                // Usa sequência real; nenhum contador paralelo e nenhum
+                // pedido fora do teto do pool/scheduler de streaming.
+                if !state.submit(&mut self.meshing,pos,snapshot,&self.world.registry,ticket) {
+                    self.queue_mesh(pos);
+                    break;
+                }
+                None
+            } else { Some(snapshot) };
+            #[cfg(feature = "experimental-mesh-sections-app")]
+            if let Some(snapshot)=snapshot {
+                self.meshing.submit(self.stream_epoch,seq,snapshot,self.world.registry.clone());
+            }
+            #[cfg(not(feature = "experimental-mesh-sections-app"))]
+            self.meshing.submit(self.stream_epoch,seq,snapshot,self.world.registry.clone());
             budget.spend(StreamQueue::Snapshot, t.elapsed().as_secs_f32() * 1000.0);
+            #[cfg(feature = "experimental-mesh-sections-app")]
+            if let Some(probe)=&mut self.mesh_ab_probe {
+                probe.capture(pos,seq,t.elapsed().as_secs_f64()*1000.);
+            }
             if let (Some(probe),Some(ms)) = (&mut self.snapshot_probe,measured) {
                 probe.record(ms,self.snapshot_legacy); // uma captura enviada ao pool
             }
@@ -7635,6 +7764,8 @@ impl App {
         self.campfire_view.clear();
         self.falling.suspend_all();
         self.stream_epoch = self.stream_epoch.wrapping_add(1);
+        #[cfg(feature = "experimental-mesh-sections-app")]
+        if let Some(state)=&mut self.mesh_partial {state.gate.reset_epoch(self.stream_epoch);}
         self.streamer = ChunkStreamer::new(StreamConfig {
             radius: self.config.radius,
             unload_margin: 1,
@@ -12124,6 +12255,33 @@ impl ApplicationHandler for App {
             self.settings = Settings::default();
             self.apply_settings(false);
         }
+        #[cfg(feature = "experimental-mesh-sections-app")]
+        match mesh_ab::Probe::from_env(self.mesh_partial.is_some()) {
+            Ok(None)=>{},
+            Ok(Some(probe))=>{
+                let expected=std::env::var_os("TECHCRAFT_JAVA_REF")
+                    .and_then(|p|std::fs::canonicalize(p).ok());
+                let valid=expected.as_ref().is_some_and(|expected|crate::texpack::global().is_some_and(|pack|{
+                    use crate::texture as t;
+                    std::fs::canonicalize(&pack.source_path).ok().as_ref()==Some(expected)
+                        && [t::TILE_STONE,t::TILE_DIRT,t::TILE_GRASS_TOP,t::TILE_WATER]
+                            .into_iter().all(|tile|pack.tile(tile).is_some())
+                }));
+                if qa.is_some()||!valid {
+                    self.startup_error=Some("Bancada malha exige a mesma referência Java local (sem outra QA)".into());
+                    event_loop.exit();return;
+                }
+                qa_entry=Some(probe.entry.clone());
+                self.settings=Settings::default();
+                self.settings.difficulty=crate::shell::Difficulty::Peaceful;
+                self.apply_settings(false);
+                self.mesh_ab_probe=Some(probe);
+            }
+            Err(error)=>{
+                self.startup_error=Some(error);
+                event_loop.exit();return;
+            }
+        }
         crate::diag::set_stage("janela: criando janela 1280x720");
         // Tela cheia persistida ja nasce aplicada (borderless no
         // monitor atual); F11/linha TELA CHEIA alternam depois.
@@ -12164,11 +12322,17 @@ impl ApplicationHandler for App {
             "{GAME_TITLE}: tela inicial (Jogar, Novo mundo, Configuracoes, Sair)."
         ));
         self.gfx = Some(gfx);
+        #[cfg(feature = "experimental-mesh-sections-app")]
+        self.mesh_device_replaced();
         self.reload_city_banners();
         // A janela nasceu no estado das configuracoes: nada a
         // reaplicar ate o jogador alternar (F11 ou configuracoes).
         self.fullscreen_applied = Some(self.settings.fullscreen);
         if let Some(entry) = qa_entry {
+            #[cfg(feature = "experimental-mesh-sections-app")]
+            if self.mesh_ab_probe.is_some() {
+                if let Some(gfx)=&self.gfx {gfx.window.set_title("Malha A/B: preparando e aquecendo");}
+            }
             self.start_loading("Preparando a mesma cena de terreno", shell_ui::PendingAction::Open(entry));
         }
         if let Some(gfx) = &self.gfx {
@@ -12563,6 +12727,15 @@ impl ApplicationHandler for App {
                 if self.screen == ShellScreen::Playing {
                     self.update(dt);
                     if self.terrain_probe.is_some() { self.day.time_of_day = 0.32; }
+                    #[cfg(feature = "experimental-mesh-sections-app")]
+                    if self.mesh_ab_probe.as_ref().is_some_and(|p|p.pending()
+                        && self.current_world.as_ref().is_some_and(|w|w.slug==p.entry.slug&&w.name==p.entry.name)) {
+                        self.day.time_of_day=0.32;
+                        self.weather.kind=WeatherKind::Clear;
+                        self.weather.remaining=360.;
+                        self.weather.intensity=0.;
+                        self.weather.flash=0.;
+                    }
                 } else if self.in_title_background() {
                     self.day.advance(dt.min(0.1) * 0.25);
                     self.audio.set_rain(0.0);
@@ -13547,6 +13720,11 @@ impl ApplicationHandler for App {
                                 crate::diag::info(&summary);
                             }
                         }
+                    }
+                    #[cfg(feature = "experimental-mesh-sections-app")]
+                    if let Some(mut probe)=self.mesh_ab_probe.take() {
+                        probe.frame(self,f64::from(dt)*1000.,cpu_sample);
+                        self.mesh_ab_probe=Some(probe);
                     }
                     // Carregamento: a tela já desenhou; agora executa
                     // abrir/criar mundo (ou volta da dimensão).

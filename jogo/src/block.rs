@@ -2989,6 +2989,18 @@ impl BlockRegistry {
         self.defs.get(id.0 as usize).unwrap_or(&self.defs[0])
     }
 
+    #[cfg(feature = "experimental-mesh-sections-app")]
+    pub(crate) fn same_definitions(&self, other:&Self)->bool {
+        // Rejeita até diferenças de sinal do zero; a equivalência da
+        // malha é de bytes, não apenas igualdade numérica de floats.
+        self.defs.len()==other.defs.len() && self.defs.iter().zip(&other.defs).all(|(a,b)| {
+            a==b && a.alpha.to_bits()==b.alpha.to_bits()
+                && a.hardness.to_bits()==b.hardness.to_bits()
+                && a.colors.iter().flatten().zip(b.colors.iter().flatten())
+                    .all(|(a,b)|a.to_bits()==b.to_bits())
+        })
+    }
+
     pub fn len(&self) -> usize {
         self.defs.len()
     }
