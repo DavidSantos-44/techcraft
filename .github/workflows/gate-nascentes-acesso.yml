@@ -1,0 +1,47 @@
+name: "TechCraft: acesso real simplificado à nascente natural confinada"
+on:
+  push:
+    branches: ['dot/nascentes-acesso-seguro']
+permissions:
+  contents: read
+env:
+  TECHCRAFT_UPDATE_URL: 'off'
+  TEXTURAS_MINECRAFT: 'off'
+jobs:
+  access:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jogo
+          shared-key: techcraft-windows
+          save-if: 'false'
+      - name: Nascente natural, veto corrente e duas ordens frias
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --release --features experimental-natural-springs --lib piloto_prepara_regiao_do_spawn_normal -- --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^SPRING_PILOT_NORMAL_OK seed=0 sources=2 writes=93 checks=6 chunks=25 edited=[1-9]') -or -not ($out -cmatch '^SPRING_PILOT_COLD_AB_OK seed=0 chunks=169 writes=93 reopens=1 orders=2$')) {throw 'Piloto mudou'}
+      - name: Poço seco único, escavação do topo ao fundo e reabertura
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --release --features experimental-natural-springs --lib seed0_nascente_acesso_por_poco_seco -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^SPRING_ACCESS_SHAFT_OK seed=0 top=.+ bottom=.+ water=.+ cuts=[1-9][0-9]* height=[1-9][0-9]* reopens=1 dry=1 writes_preserved=93$')) {throw 'Não provou acesso simplificado'}
+      - name: Preservar rota seca de referência
+        working-directory: jogo
+        shell: pwsh
+        run: |
+          $out = @(cargo +stable test --locked --release --features experimental-natural-springs --lib rota_seca_nascente_seed0 -- --ignored --nocapture)
+          $status = $LASTEXITCODE
+          $out | Write-Output
+          if ($status -ne 0 -or -not ($out -cmatch '^SPRING_MATRIX_SEED0_ROUTE_OK viewpoint=\(165, -15, 40\) water=\(169, -14, 42\) steps=140 excavate=151 ')) {throw 'Rota histórica mudou'}

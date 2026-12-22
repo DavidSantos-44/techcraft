@@ -510,4 +510,68 @@ mod pilot_matrix {
         assert_eq!(admitted+rejected,seeds.len());
         println!("SPRING_MATRIX_OK seeds={} admitted={admitted} rejected={rejected}",seeds.len());
     }
+
+    // Atalho de teste por escavação explícita em Criativo. Não muda
+    // criação, terreno original, posição de entrada nem água no save do piloto.
+    // O jogador pode fazer este poço 1×1; não é um túnel pré-construído.
+    #[test]
+    #[ignore="prova explícita da escavação vertical em cópia descartável"]
+    fn seed0_nascente_acesso_por_poco_seco() {
+        let p=prepare_new_world(0).expect("seed de referência admitida");
+        let mut original=World::new(p.seed);original.insert_chunks_batch(p.chunks.clone());
+        let spawn=IVec3::new(p.spawn.0,p.spawn.1,p.spawn.2);
+        let falling:Vec<_>=p.writes.iter().filter_map(|&(x,y,z,_,_)|{
+            let q=IVec3::new(x,y,z);
+            (water_flow_direction(&original,q).y < -1e-6).then_some(q)
+        }).collect();
+        let mut candidates=Vec::new();
+        for &water in &falling {for dy in -4..=3 {for dz in -4..=4 {for dx in -4..=4 {
+            let look=water+IVec3::new(dx,dy,dz);
+            if !dry_stance(&original,look)||!visible(&original,look,water){continue;}
+            let h=terrain_height(p.seed,look.x,look.z);
+            let Some(top)=((h+1)..=(h+3)).map(|y|IVec3::new(look.x,y,look.z))
+                .find(|&q|dry_stance(&original,q)) else{continue;};
+            if top.y-look.y>120||top.y<=look.y+2{continue;}
+            let shaft:Vec<_>=(look.y..top.y).map(|y|IVec3::new(look.x,y,look.z)).collect();
+            if !shaft.iter().all(|&q|excavable(&original,q)){continue;}
+            let cuts:Vec<_>=shaft.into_iter().rev().filter(|&q|original.get_block(q)!=AIR).collect();
+            if cuts.is_empty(){continue;}
+            candidates.push((top,look,water,cuts));
+        }}}}
+        candidates.sort_by_key(|(top,look,water,cuts)|(cuts.len(),distance(*top,spawn),key(*look),key(*water)));
+        let mut seen=HashSet::new();candidates.retain(|(_,look,_,_)|seen.insert(*look));
+        println!("SPRING_ACCESS_SHORTLIST candidates={}",candidates.len());
+        for (top,look,water,cuts) in candidates.into_iter().take(8) {
+            let mut world=World::new(p.seed);world.insert_chunks_batch(p.chunks.clone());
+            let mut fluid=FluidSystem::new();
+            // Escava da superfície ao fundo; inspeciona a cada corte.
+            // Nenhuma fonte é implantada, água ou piso removido.
+            // A sonda conserva o poço inteiro seco em cada onda.
+            let mut good=true;
+            for &q in &cuts {
+                world.set_block_quiet(q,AIR);fluid.notify_external_voxel_light(&mut world,&[q]);fluid.notify(q);
+                for _ in 0..5 {fluid.tick(&mut world,0.05);fluid.process_light_units(&mut world,None,4);}
+                if world.get_block(q)!=AIR {good=false;break;}
+            }
+            if !good{continue;}
+            for _ in 0..STEPS {fluid.tick(&mut world,0.05);fluid.process_light_units(&mut world,None,4);}
+            let remains_dry=|world:&World| (look.y..=top.y+1).all(|y|world.get_block(IVec3::new(look.x,y,look.z))==AIR)
+                && dry_stance(world,look) && visible(world,look,water)
+                && p.writes.iter().all(|&(x,y,z,_,id)|world.get_block(IVec3::new(x,y,z))==id);
+            if !fluid.spring_probe_quiescent()||fluid.light_backlog()!=0||!remains_dry(&world){continue;}
+            let bytes=world_to_bytes(&world);
+            let saved=world_from_bytes(&bytes).expect("codec de save existente");
+            let mut restored=World::new(p.seed);
+            let chunks:Vec<_>=p.chunks.iter().map(|c|saved.chunk(c.pos).cloned().unwrap_or_else(||c.clone())).collect();
+            restored.insert_chunks_batch(chunks);
+            let mut after=FluidSystem::new();
+            for cp in restored.chunk_positions(){after.notify_chunk_border(&restored,cp);if saved.contains_chunk(cp){after.notify_reopened_chunk_interior(&restored,cp);}}
+            for _ in 0..STEPS {after.tick(&mut restored,0.05);after.process_light_units(&mut restored,None,4);}
+            if !after.spring_probe_quiescent()||after.light_backlog()!=0||!remains_dry(&restored){continue;}
+            println!("SPRING_ACCESS_SHAFT_OK seed=0 top={:?} bottom={:?} water={:?} cuts={} height={} reopens=1 dry=1 writes_preserved={}",shown(top),shown(look),shown(water),cuts.len(),top.y-look.y,p.writes.len());
+            return;
+        }
+        panic!("Nenhum poço vertical seco comprovado na shortlist; preservar rota de 140 passos.");
+    }
+
 }
