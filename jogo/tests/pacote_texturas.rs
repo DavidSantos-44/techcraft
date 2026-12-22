@@ -2467,3 +2467,23 @@ fn vaso_qa_arte_local_ingredientes(){
     assert_eq!(pack.item_icon("tijolo").unwrap().pixel(0,0),[190,95,50,255]);
     std::fs::remove_dir_all(dir).unwrap();println!("FLOWER_POT_ART_QA_OK icons=3");
 }
+
+#[test]
+fn coguvaca_importa_duas_folhas_e_cogumelos_locais(){
+    use jogo_voxel::{mob_model::EntitySheet,texture::{TILE_RED_MUSHROOM,TILE_BROWN_MUSHROOM}};
+    let dir=temp_dir("mooshroom_local");
+    let root=dir.join("assets/minecraft/textures");
+    let entities=root.join("entity/cow");let blocks=root.join("block");
+    std::fs::create_dir_all(&entities).unwrap();std::fs::create_dir_all(&blocks).unwrap();
+    std::fs::write(entities.join("red_mooshroom.png"),solid_png(64,32,[175,34,40,255])).unwrap();
+    std::fs::write(entities.join("brown_mooshroom.png"),solid_png(64,32,[115,64,32,255])).unwrap();
+    std::fs::write(blocks.join("red_mushroom.png"),solid_png(16,16,[185,20,31,255])).unwrap();
+    std::fs::write(blocks.join("brown_mushroom.png"),solid_png(16,16,[115,76,43,255])).unwrap();
+    let pack=load_from_path(&dir).unwrap();
+    assert_eq!(pack.sheet(EntitySheet::MooshroomRed).unwrap().pixel(11,22),[175,34,40,255]);
+    assert_eq!(pack.sheet(EntitySheet::MooshroomBrown).unwrap().pixel(11,22),[115,64,32,255]);
+    assert_eq!(pack.tile(TILE_RED_MUSHROOM).unwrap().pixel(8,8),[185,20,31,255]);
+    assert_eq!(pack.tile(TILE_BROWN_MUSHROOM).unwrap().pixel(8,8),[115,76,43,255]);
+    std::fs::remove_dir_all(&dir).unwrap();
+    println!("MOOSHROOM_LOCAL_ART_OK sheets=2 mushroom_tiles_reused=2");
+}

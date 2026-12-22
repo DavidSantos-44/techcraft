@@ -418,6 +418,71 @@ fn lulas_moldura_luminosa_e_seis_rodapes_juntos() {
         assert_eq!(reopened.village_mobs[0].villager.unwrap().daily_restock,Some(DailyRestock{day:8,count:2}));
         world=reopened.world;
     }
+    // Animal envelopes in the very same world with 13 previous footers.
+    // Only adding the pig saddle footer may change the v66 byte stream.
+    let base63=serialize(&world,villager.clone());
+    let cow=FarmRecord{id:3001,kind:MobKind::MooshroomRed,pos:Vec3::new(11.5,162.,11.5),yaw:0.,health:10.,
+        juvenile_ticks:0,cooldown_ticks:0,sheared:false,wool_color:C::White,egg_seconds_left:None};
+    let brown=FarmRecord{id:3003,kind:MobKind::MooshroomBrown,..cow};
+    let pig=FarmRecord{id:3005,kind:MobKind::Pig,..cow};
+    let mut animals=colored.to_vec();animals.extend([cow,brown,pig]);
+    world.set_farm_records(&animals).unwrap();
+    let v66=serialize(&world,villager.clone());assert_eq!(save_version_of(&v66),Some(66));
+    assert!(world.set_pig_saddle_ids(&[3005]));
+    let mut first=None;
+    for _ in 0..2{
+        let v73=serialize(&world,villager.clone());assert_eq!(save_version_of(&v73),Some(73));
+        let mut tail=v73.len()-4;
+        for (magic,inner,variable) in [(b"PGS1",66,true),(b"MCF4",63,false),(b"PNF1",62,true),
+            (b"VRC2",59,true),(b"OBS1",58,true),(b"SCF3",57,false),(b"BGR2",56,true),(b"BEE2",55,true),
+            (b"SGN1",54,true),(b"GFI1",53,true),(b"SQI1",52,true),(b"EPH1",51,false),(b"IFM2",50,false),(b"ABS1",49,false)]{
+            assert_eq!(&v73[tail-4..tail],magic);
+            assert_eq!(u32::from_le_bytes(v73[tail-8..tail-4].try_into().unwrap()),inner);
+            tail-=if variable{12+u32::from_le_bytes(v73[tail-12..tail-8].try_into().unwrap())as usize}
+                else if matches!(magic,b"MCF4"|b"SCF3"|b"IFM2"){8}else{12};
+        }
+        assert_eq!(&v73[tail-4..tail],b"FEX1");
+        let outer=v73.len()-4-12;let start=outer-u32::from_le_bytes(v73[outer..outer+4].try_into().unwrap())as usize;
+        let mut stripped=v73[..start].to_vec();stripped[4..8].copy_from_slice(&66u32.to_le_bytes());
+        let crc=jogo_voxel::texpack::crc32(&stripped).to_le_bytes();stripped.extend_from_slice(&crc);
+        assert_eq!(stripped,v66,"PGS1 must not reserialize inner v66");
+        let loaded=game_from_bytes(&v73).unwrap();assert_eq!(loaded.versao,73);
+        assert_eq!(loaded.world.farm_records(),animals);assert_eq!(loaded.world.pig_saddle_ids(),&[3005]);
+        assert_eq!(loaded.world.paintings(),&[painting.clone()]);assert_eq!(loaded.world.bees,colony);
+        assert_eq!(loaded.world.get_block(obs),o::block(1,false));assert_eq!(loaded.world.squid_records(),&rows);
+        assert_eq!(loaded.world.sign_texts()[&sign_at].sides,[front.clone(),back.clone()]);
+        assert_eq!(loaded.world.item_frames(),&expected);assert_eq!(loaded.player.unwrap().survival,player.survival);
+        assert_eq!(loaded.village_mobs[0].villager.unwrap().daily_restock,Some(DailyRestock{day:8,count:2}));
+        if let Some(ref prior)=first{assert_eq!(prior,&v73);}else{first=Some(v73);}
+        world=loaded.world;
+    }
+    // WLF1 is a genuinely independent envelope; exact inner v73
+    // can be restored and validated, all fifteen lower footers intact.
+    let inner73=first.as_ref().unwrap().clone();
+    let pet=jogo_voxel::wolf::WolfRecord{id:3011,rng:9,pos:Vec3::new(8.5,163.,8.5),yaw:0.,health:40.,anger:0.,tamed:true,sitting:true};
+    let wild=jogo_voxel::wolf::WolfRecord{id:3013,rng:11,health:7.,anger:12.,tamed:false,sitting:false,..pet};
+    let wolves=[pet,wild];assert!(world.set_wolf_records(&wolves));
+    for _ in 0..2{
+        let bytes=serialize(&world,villager.clone());assert_eq!(save_version_of(&bytes),Some(76));
+        let tail=bytes.len()-4;assert_eq!(&bytes[tail-4..tail],b"WLF1");
+        assert_eq!(u32::from_le_bytes(bytes[tail-8..tail-4].try_into().unwrap()),73);
+        let start=tail-12-u32::from_le_bytes(bytes[tail-12..tail-8].try_into().unwrap())as usize;
+        let mut stripped=bytes[..start].to_vec();stripped[4..8].copy_from_slice(&73u32.to_le_bytes());
+        let crc=jogo_voxel::texpack::crc32(&stripped).to_le_bytes();stripped.extend_from_slice(&crc);
+        assert_eq!(stripped,inner73);
+        let reopened=game_from_bytes(&bytes).unwrap();assert_eq!(reopened.versao,76);
+        assert_eq!(reopened.world.wolf_records(),&wolves);assert_eq!(reopened.world.farm_records(),animals);
+        assert_eq!(reopened.world.pig_saddle_ids(),&[3005]);
+        world=reopened.world;
+    }
+    assert!(world.set_wolf_records(&[]));assert_eq!(serialize(&world,villager.clone()),inner73);
+    println!("GENERAL_ANIMALS_SIXTEEN_FOOTERS_OK wolves=76 pig=73 mooshroom=66 prior_footers=13 animals=7 reopens=2 inner_bytes=1 legacy_restored=1");
+    let mut wrong=first.unwrap();let n=wrong.len();
+    wrong[n-12..n-8].copy_from_slice(&73u32.to_le_bytes());crc_fix(&mut wrong);
+    assert!(game_from_bytes(&wrong).is_err());
+    assert!(world.set_pig_saddle_ids(&[]));assert_eq!(serialize(&world,villager.clone()),v66);
+    world.set_farm_records(&colored).unwrap();assert_eq!(serialize(&world,villager.clone()),base63);
+    println!("GENERAL_ANIMALS_FIFTEEN_FOOTERS_OK pig=73 mooshroom=66 prior_footers=13 animals=5 reopens=2 inner_bytes=1 corrupt=1 legacy_restored=1");
     assert_eq!(world.remove_painting(&painting),Some(painting));
     assert_eq!(serialize(&world,villager),baseline);
     println!("GENERAL_THIRTEEN_FOOTERS_OK painting=63 restock=62 observer=59 inner_bytes=1 reopens=2 removal=1");

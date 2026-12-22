@@ -264,7 +264,9 @@ pub const ITEM_FERMENTED_SPIDER_EYE: ItemId = ItemId(471);
 pub const ITEM_GHAST_TEAR: ItemId = ItemId(472);
 pub const ITEM_GLISTENING_MELON: ItemId = ItemId(473);
 pub const ITEM_GOLDEN_CARROT: ItemId = ItemId(474);
+pub const ITEM_CARROT_ON_A_STICK:ItemId=ItemId(770);
 pub const ITEM_RABBIT_FOOT: ItemId = ItemId(475);
+pub const ITEM_RABBIT_HIDE: ItemId = ItemId(768);
 pub const ITEM_CARROT: ItemId = ItemId(476);
 pub const ITEM_MELON_SLICE: ItemId = ItemId(477);
 pub const ITEM_MELON_SEEDS: ItemId = ItemId(478);
@@ -1175,7 +1177,9 @@ impl ItemRegistry {
             (ITEM_FERMENTED_SPIDER_EYE, "olho de aranha fermentado", 64, [0.55, 0.30, 0.55], tex::TILE_FERMENTED_SPIDER_EYE),
             (ITEM_GHAST_TEAR, "lagrima de ghast", 64, [0.88, 0.94, 0.98], tex::TILE_GHAST_TEAR),
             (ITEM_GLISTENING_MELON, "fatia de melancia reluzente", 64, [0.92, 0.40, 0.30], tex::TILE_GLISTENING_MELON),
+            (ITEM_CARROT_ON_A_STICK, "cenoura no graveto", 1, [0.75,0.45,0.16], tex::TILE_CARROT_ON_A_STICK),
             (ITEM_RABBIT_FOOT, "pe de coelho", 64, [0.88, 0.82, 0.74], tex::TILE_RABBIT_FOOT),
+            (ITEM_RABBIT_HIDE, "pele de coelho", 64, [0.68, 0.48, 0.35], tex::TILE_RABBIT_HIDE),
             (ITEM_PUMPKIN_SEEDS, "sementes de abobora", 64, [0.66, 0.60, 0.36], tex::TILE_PUMPKIN_SEEDS),
             (ITEM_MELON_SEEDS, "sementes de melancia", 64, [0.22, 0.18, 0.12], tex::TILE_MELON_SEEDS),
             (ITEM_MAGMA_CREAM, "creme de magma", 64, [0.92, 0.44, 0.14], tex::TILE_MAGMA_CREAM),
@@ -1205,7 +1209,7 @@ impl ItemRegistry {
         });
         for (id, name, hunger, saturation, color, tile) in [
             (ITEM_COD, "bacalhau cru", 2, 0.4, [0.62, 0.66, 0.7], tex::TILE_PUFFERFISH),
-            (ITEM_COOKED_COD, "bacalhau assado", 5, 6.0, [0.76, 0.57, 0.38], tex::TILE_COOKED_RABBIT),
+            (ITEM_COOKED_COD, "bacalhau assado", 5, 6.0, [0.76, 0.57, 0.38], tex::TILE_COOKED_COD),
             (ITEM_SALMON, "salmão cru", 2, 0.4, [0.72, 0.34, 0.32], tex::TILE_SALMON),
             (ITEM_COOKED_SALMON, "salmão assado", 6, 9.6, [0.77, 0.46, 0.31], tex::TILE_COOKED_SALMON),
             (ITEM_TROPICAL_FISH, "peixe tropical", 1, 0.2, [0.87, 0.42, 0.18], tex::TILE_TROPICAL_FISH),

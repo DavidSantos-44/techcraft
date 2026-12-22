@@ -134,6 +134,8 @@ pub fn recipes() -> Vec<Recipe> {
               &[n, Some(ITEM_LOG), n]],
             crate::item::ITEM_SMOKER, 1,
         ),
+        Recipe::shapeless("couro de pele de coelho", vec![crate::item::ITEM_RABBIT_HIDE;4], ITEM_LEATHER, 1),
+        Recipe::shaped("cenoura no graveto",&[&[Some(crate::item::ITEM_FISHING_ROD),None],&[None,Some(crate::item::ITEM_CARROT)]],crate::item::ITEM_CARROT_ON_A_STICK,1),
         Recipe::shapeless("tabuas", vec![ITEM_LOG], ITEM_PLANKS, 4),
         Recipe::shapeless("tabuas de tronco descascado", vec![crate::item::ITEM_STRIPPED_OAK_LOG], ITEM_PLANKS, 4),
         // Madeiras de bioma: pinheiro tem tábua própria (navio/templo);

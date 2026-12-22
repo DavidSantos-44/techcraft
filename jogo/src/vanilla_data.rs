@@ -639,6 +639,8 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("olho de aranha", &["item.minecraft.spider_eye"]),
     ("olho de aranha fermentado", &["item.minecraft.fermented_spider_eye"]),
     ("pe de coelho", &["item.minecraft.rabbit_foot"]),
+    ("pele de coelho", &["item.minecraft.rabbit_hide"]),
+    ("cenoura no graveto", &["item.minecraft.carrot_on_a_stick"]),
     ("vara de blaze", &["item.minecraft.blaze_rod"]),
     ("po de blaze", &["item.minecraft.blaze_powder"]),
     ("lagrima de ghast", &["item.minecraft.ghast_tear"]),
@@ -788,6 +790,7 @@ pub const NAME_MAP: &[(&str, &[&str])] = &[
     ("porco-zumbi", &["entity.minecraft.zombified_piglin", "entity.minecraft.zombie_pigman"]),
     ("aranha", &["entity.minecraft.spider"]),
     ("coelho", &["entity.minecraft.rabbit"]),
+    ("lobo", &["entity.minecraft.wolf"]),
     ("esqueleto wither", &["entity.minecraft.wither_skeleton"]),
     ("esqueleto", &["entity.minecraft.skeleton"]),
     ("creeper", &["entity.minecraft.creeper"]),
@@ -1833,6 +1836,8 @@ fn resolve_tag(
             }),
             "entity_type" => resolver.mob(id).map(|mob| {
                 out.mobs.insert(mob);
+                // Um único id Java representa ambas as variantes.
+                if mob==MobKind::MooshroomRed{out.mobs.insert(MobKind::MooshroomBrown);}
             }),
             _ => None,
         };

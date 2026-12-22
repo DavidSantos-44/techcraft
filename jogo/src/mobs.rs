@@ -58,10 +58,15 @@ pub enum MobKind {
     Chicken,
     Squid,
     GlowSquid,
+    MooshroomRed,
+    MooshroomBrown,
+    Wolf,
 }
 
 impl MobKind {
     pub fn is_squid(self)->bool{matches!(self,Self::Squid|Self::GlowSquid)}
+    pub fn is_mooshroom(self)->bool{matches!(self,Self::MooshroomRed|Self::MooshroomBrown)}
+    pub fn is_bovine(self)->bool{self==Self::Cow||self.is_mooshroom()}
     /// Morador de vila: persiste longe do jogador (congela a IA) em vez
     /// de dar despawn como mob comum.
     pub fn is_village_mob(self) -> bool {
@@ -105,6 +110,10 @@ pub fn mob_def(kind: MobKind) -> MobDef {
             burns_in_day:false,xp:(1,3),drop:(if kind==MobKind::Squid{crate::item::ITEM_INK_SAC}else{crate::item::ITEM_GLOW_INK_SAC},1,3),
             extra_drop:None,
         },
+        MobKind::Wolf=>MobDef{kind,name:"lobo",max_health:crate::wolf::WILD_HEALTH,speed:2.0,
+            half_width:0.3,height:0.85,hostile:false,neutral:true,home:Dimension::Overworld,
+            damage:0.,attack_range:0.,attack_cooldown_secs:0.,aggro_range:16.,burns_in_day:false,
+            xp:(0,0),drop:(crate::item::ITEM_BONE,0,0),extra_drop:None},
         MobKind::Pig => MobDef {
             kind,
             name: "porco",
@@ -143,9 +152,9 @@ pub fn mob_def(kind: MobKind) -> MobDef {
             drop: (ITEM_RAW_CHICKEN, 1, 1),
             extra_drop: Some((ITEM_FEATHER, 0, 2)),
         },
-        MobKind::Cow => MobDef {
+        MobKind::Cow | MobKind::MooshroomRed | MobKind::MooshroomBrown => MobDef {
             kind,
-            name: "vaca",
+            name: match kind{MobKind::MooshroomRed=>"coguvaca vermelha",MobKind::MooshroomBrown=>"coguvaca marrom",_=>"vaca"},
             max_health: 10.0,
             speed: 1.5,
             half_width: 0.45,
@@ -336,7 +345,7 @@ pub fn mob_def(kind: MobKind) -> MobDef {
             aggro_range: 0.0,
             burns_in_day: false,
             xp: (1, 3),
-            drop: (crate::item::ITEM_RAW_RABBIT, 0, 1),
+            drop: (crate::item::ITEM_RAW_RABBIT, 1, 1),
             // Pé raro: sorteio especial em death_loot_all (10%).
             extra_drop: Some((crate::item::ITEM_RABBIT_FOOT, 1, 1)),
         },
@@ -433,6 +442,7 @@ pub enum MobState {
     Flee,
     /// Animal comum atraído por alimento; não equivale a alimentação.
     FollowFood,
+    FollowOwner,
     /// Segue o par escolhido no último passo fixo de reprodução.
     Courtship,
 }
@@ -487,6 +497,9 @@ pub struct Mob {
     /// ecossistema (chave de desenvolvimento); None = mob comum.
     pub eco_id: Option<u64>,
     sheared: bool,
+    pig_saddled: bool,
+    pub(crate) pig_controlled: bool,
+    wolf_tamed:bool,wolf_sitting:bool,
     wool_color: crate::dye_palette::DyeColor,
     rng: u64,
 }
@@ -522,6 +535,8 @@ impl Mob {
             effects: EffectSet::new(),
             eco_id: None,
             sheared: false,
+            pig_saddled: false,pig_controlled:false,
+            wolf_tamed:false,wolf_sitting:false,
             wool_color: crate::dye_palette::DyeColor::White,
             rng: seed | 1,
         }
@@ -575,6 +590,7 @@ impl Mob {
 
     pub fn def(&self) -> MobDef {
         let mut def = mob_def(self.kind);
+        if self.kind==MobKind::Wolf&&self.wolf_tamed{def.max_health=crate::wolf::TAMED_HEALTH;def.neutral=false;}
         let scale = self.visual_scale();
         def.half_width *= scale;
         def.height *= scale;
@@ -593,6 +609,59 @@ impl Mob {
         }
     }
 
+    pub fn pig_saddled(&self)->bool{self.pig_saddled&&self.kind==MobKind::Pig}
+    pub(crate) fn restore_pig_saddle(&mut self,saddled:bool){
+        self.pig_saddled=saddled&&self.kind==MobKind::Pig&&!self.is_juvenile()&&self.eco_id.is_none();
+    }
+    pub(crate) fn saddle_pig(&mut self)->bool{
+        if self.kind!=MobKind::Pig||self.is_juvenile()||self.pig_saddled||self.health<=0.||self.eco_id.is_some(){return false;}
+        self.pig_saddled=true;self.farm_kept=true;true
+    }
+    pub(crate) fn steer_pig(&mut self,world:&World,yaw:f32,controlled:bool,dt:f32){
+        if !self.pig_saddled()||!dt.is_finite()||dt<=0.{return;}
+        let dt=dt.min(0.05);
+        // Use existing pig locomotion/collision; never interpret keys as horse movement.
+        // The ridden speed is not yet calibrated against Java nor boosted.
+        self.pig_controlled=true;
+        if controlled {self.yaw=yaw;self.vel.x=-yaw.sin()*self.def().speed;self.vel.z=-yaw.cos()*self.def().speed;}
+        else {self.vel.x=0.;self.vel.z=0.;}
+        self.vel.y=(self.vel.y-32.*dt).max(-55.);
+        let prior=self.pos;
+        let def=self.def();
+        let (pos,vel,_,_)=move_aabb(world,self.pos,self.vel,def.half_width.max(crate::physics::PLAYER_HALF_WIDTH),
+            def.height+crate::physics::PLAYER_HEIGHT,dt,0.6);
+        self.pos=pos;self.vel=vel;
+        let moved=self.pos-prior;self.walk_phase+=moved.x.hypot(moved.z)*2.2;
+    }
+    pub fn wolf_tamed(&self)->bool{self.kind==MobKind::Wolf&&self.wolf_tamed}
+    pub fn wolf_sitting(&self)->bool{self.wolf_tamed()&&self.wolf_sitting}
+    pub fn wolf_angered(&self)->bool{self.kind==MobKind::Wolf&&!self.wolf_tamed&&self.aggro_timer>0.}
+    pub fn wolf_can_tame(&self)->bool{self.kind==MobKind::Wolf&&!self.wolf_tamed&&!self.wolf_angered()&&self.health>0.}
+    pub(crate) fn wolf_attempt_tame(&mut self)->crate::wolf::WolfUse{
+        use crate::wolf::WolfUse;
+        if !self.wolf_can_tame(){return WolfUse::Ignored;}
+        // Xorshift's nonzero 64-bit cycle has a multiple of three states.
+        if self.next_rand()%3!=0{return WolfUse::Failed;}
+        self.wolf_tamed=true;self.wolf_sitting=true;self.health=crate::wolf::TAMED_HEALTH;
+        self.aggro_timer=0.;self.vel=Vec3::ZERO;self.state=MobState::Idle;
+        WolfUse::Tamed
+    }
+    pub(crate) fn wolf_toggle_sit(&mut self)->crate::wolf::WolfUse{
+        use crate::wolf::WolfUse;
+        if !self.wolf_tamed()||self.health<=0.{return WolfUse::Ignored;}
+        self.wolf_sitting=!self.wolf_sitting;self.state=MobState::Idle;
+        if self.wolf_sitting{self.vel.x=0.;self.vel.z=0.;}
+        WolfUse::OrderedSit(self.wolf_sitting)
+    }
+    pub(crate) fn wolf_record(&self)->Option<crate::wolf::WolfRecord>{
+        (self.kind==MobKind::Wolf&&self.health>0.).then_some(crate::wolf::WolfRecord{
+            id:self.id,rng:self.rng,pos:self.pos,yaw:self.yaw,health:self.health,
+            anger:self.aggro_timer,tamed:self.wolf_tamed,sitting:self.wolf_sitting})
+    }
+    pub(crate) fn from_wolf_record(r:crate::wolf::WolfRecord)->Self{
+        let mut m=Self::new(MobKind::Wolf,r.pos,r.rng);m.id=r.id;m.rng=r.rng;m.yaw=r.yaw;
+        m.health=r.health;m.aggro_timer=r.anger;m.wolf_tamed=r.tamed;m.wolf_sitting=r.sitting;m
+    }
     pub fn wool_color(&self) -> crate::dye_palette::DyeColor { self.wool_color }
 
     pub(crate) fn restore_wool_color(&mut self, color: crate::dye_palette::DyeColor) {
@@ -741,6 +810,7 @@ impl Mob {
                     if crate::dye_palette::DyeColor::from_wool(stack.item).is_some() { stack.item = self.wool_color().wool(); }
                 }
             }
+            if self.pig_saddled(){stacks.push(ItemStack::new(registry,crate::item::ITEM_SADDLE,1));}
             let def = self.def();
             let xp = if def.xp.1 > def.xp.0 {
                 def.xp.0 + (self.next_rand() % (def.xp.1 - def.xp.0 + 1) as u64) as u32
@@ -764,7 +834,7 @@ impl Mob {
             // Pé de coelho é raro (10%), não metade das mortes.
             if self.kind == MobKind::Rabbit
                 && item == crate::item::ITEM_RABBIT_FOOT
-                && self.next_rand() % 100 >= 10
+                && (!killed_by_player || self.next_rand() % 100 >= 10)
             {
                 continue;
             }
@@ -774,9 +844,17 @@ impl Mob {
                 min
             };
             if count > 0 {
-                let item = if self.kind == MobKind::Sheep && item == ITEM_WOOL { self.wool_color().wool() } else { item };
+                let item = if self.kind == MobKind::Sheep && item == ITEM_WOOL { self.wool_color().wool() }
+                    else if self.kind == MobKind::Rabbit && item == crate::item::ITEM_RAW_RABBIT && self.burn_timer>0. {
+                        crate::item::ITEM_COOKED_RABBIT
+                    } else { item };
                 stacks.push(ItemStack::new(registry, item, count));
             }
+        }
+        // Candidate fallback, independent of meat cooking. Runtime Java loot
+        // still takes precedence and is not supplemented here.
+        if self.kind==MobKind::Rabbit && self.next_rand()%2==0 {
+            stacks.push(ItemStack::new(registry,crate::item::ITEM_RABBIT_HIDE,1));
         }
         // Pool vanilla de zumbi: 2,5% sem Saque, uma das três
         // entradas equiprováveis. Só neste fallback, nunca soma
@@ -790,6 +868,7 @@ impl Mob {
         if self.kind == MobKind::WitherSkeleton && self.next_rand() % 1000 < 25 {
             stacks.push(ItemStack::new(registry, crate::item::ITEM_WITHER_SKULL, 1));
         }
+        if self.pig_saddled(){stacks.push(ItemStack::new(registry,crate::item::ITEM_SADDLE,1));}
         let xp = if def.xp.1 > def.xp.0 {
             def.xp.0 + (self.next_rand() % (def.xp.1 - def.xp.0 + 1) as u64) as u32
         } else {
@@ -802,6 +881,7 @@ impl Mob {
 /// Morte de mob num passo de IA (identidade + tipo + posição).
 #[derive(Clone, Copy, Debug)]
 pub struct MorteMob {
+    pub pig_saddled:bool,
     pub wool_color: crate::dye_palette::DyeColor,
     pub sheared: bool,
     pub juvenile: bool,
@@ -1263,6 +1343,7 @@ pub fn update_mobs_weather_with_plate_probe(
         }
         if mob.health <= 0.0 {
             outcome.deaths.push(MorteMob {
+                pig_saddled:mob.pig_saddled(),
                 juvenile: mob.is_juvenile(),
                 sheared: mob.is_sheared(),
                 wool_color: mob.wool_color(),
@@ -1274,6 +1355,9 @@ pub fn update_mobs_weather_with_plate_probe(
             return false;
         }
 
+        if mob.pig_controlled&&mob.kind==MobKind::Pig{
+            plate_contact(mob);return true; // motion/seat already serviced once by App
+        }
         let to_player = player_pos - mob.pos;
         let dist_player = to_player.length();
         let courtship = mob.courtship_target.filter(|&target| {
@@ -1310,10 +1394,10 @@ pub fn update_mobs_weather_with_plate_probe(
                 mob.vel.z = 0.0;
             }
         }
-        if (mob.farm_kept||mob.kind.is_squid()) && !world.is_resident(mob.pos.block_pos()) {
+        if (mob.farm_kept||mob.kind.is_squid()||mob.kind==MobKind::Wolf) && !world.is_resident(mob.pos.block_pos()) {
             return true; // o curral não some quando seu chunk sai do streaming
         }
-        if mob.kind.is_village_mob() || mob.farm_kept || mob.kind.is_squid() {
+        if mob.kind.is_village_mob() || mob.farm_kept || mob.kind.is_squid() || mob.kind==MobKind::Wolf {
             if dist_player > 80.0 {
                 return true; // longe: congela, mas não some
             }
@@ -1329,7 +1413,7 @@ pub fn update_mobs_weather_with_plate_probe(
             if !world.is_resident(mob.pos.block_pos()){return true;}
             mob.tick_squid(world,dt);
             if mob.health<=0.{
-                outcome.deaths.push(MorteMob{juvenile:false,wool_color:mob.wool_color(),sheared:false,id:mob.id,eco_id:None,kind:mob.kind,pos:mob.pos});
+                outcome.deaths.push(MorteMob{pig_saddled:mob.pig_saddled(),juvenile:false,wool_color:mob.wool_color(),sheared:false,id:mob.id,eco_id:None,kind:mob.kind,pos:mob.pos});
                 return false;
             }
             return true;
@@ -1371,6 +1455,7 @@ pub fn update_mobs_weather_with_plate_probe(
                     mob.hurt_timer = 0.35;
                     if mob.health <= 0.0 {
                         outcome.deaths.push(MorteMob {
+                pig_saddled:mob.pig_saddled(),
                 juvenile: mob.is_juvenile(),
                 sheared: mob.is_sheared(),
                 wool_color: mob.wool_color(),
@@ -1398,7 +1483,20 @@ pub fn update_mobs_weather_with_plate_probe(
         let mut strike: Option<(u64, Vec3)> = None;
         let mut graze_probe = false;
 
-        if let Some(target) = courtship {
+        if mob.wolf_tamed() {
+            if mob.wolf_sitting(){
+                mob.state=MobState::Idle;
+                if mob.hurt_timer<=0.{mob.vel.x=0.;mob.vel.z=0.;}
+            }else{
+                // Reuse the existing movement/collision path rather than
+                // teleporting across walls. Distances are a QA candidate.
+                let (dir,horizontal)=toward(mob.pos,player_pos);
+                mob.state=MobState::FollowOwner;
+                if horizontal>FOOD_FOLLOW_STOP_DISTANCE{
+                    wish=dir;mob.yaw=(-dir.x).atan2(-dir.z);
+                }else{mob.vel.x=0.;mob.vel.z=0.;}
+            }
+        } else if let Some(target) = courtship {
             mob.state = MobState::Courtship;
             let (dir, horizontal) = toward(mob.pos, target);
             if horizontal > 0.001 {
@@ -1888,7 +1986,7 @@ pub fn update_mobs_weather_with_plate_probe(
         // Golpe no jogador com cooldown.
         if (def.hostile || mob.aggro_timer > 0.0)
             && player_targetable
-            && !matches!(mob.kind, MobKind::Skeleton | MobKind::Creeper)
+            && !matches!(mob.kind, MobKind::Skeleton | MobKind::Creeper | MobKind::Wolf)
             && dist_player <= def.attack_range
             && mob.attack_cooldown <= 0.0
         {
@@ -2173,7 +2271,7 @@ impl Spawner {
         if world.dimension == Dimension::Final {
             return self.tick_final(world, mobs, player_pos, hostile_cap);
         }
-        let passive = mobs.iter().filter(|m| matches!(m.kind, MobKind::Pig | MobKind::Sheep | MobKind::Rabbit | MobKind::Cow | MobKind::Chicken)).count();
+        let passive = mobs.iter().filter(|m| matches!(m.kind, MobKind::Pig | MobKind::Sheep | MobKind::Rabbit | MobKind::Cow | MobKind::Chicken | MobKind::MooshroomRed | MobKind::MooshroomBrown)).count();
         let hostile = mobs
             .iter()
             .filter(|m| m.def().hostile || m.kind == MobKind::Enderman)
@@ -2246,7 +2344,7 @@ impl Spawner {
                         continue;
                     }
                 }
-                MobKind::PigZombie | MobKind::Villager | MobKind::Golem | MobKind::Blaze | MobKind::Ghast | MobKind::WitherSkeleton | MobKind::Squid | MobKind::GlowSquid => {
+                MobKind::PigZombie | MobKind::Villager | MobKind::Golem | MobKind::Blaze | MobKind::Ghast | MobKind::WitherSkeleton | MobKind::Squid | MobKind::GlowSquid | MobKind::MooshroomRed | MobKind::MooshroomBrown | MobKind::Wolf => {
                     // Não nasce pelo spawner comum (infernal/vila).
                     continue;
                 }

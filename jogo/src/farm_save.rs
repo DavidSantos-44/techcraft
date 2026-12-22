@@ -9,6 +9,17 @@ const ROW_BYTES: usize = 33;
 const MAGIC: &[u8; 4] = b"FAR1";
 const MAGIC_FUR: &[u8; 4] = b"FAR2";
 pub(crate) const MAGIC_COLOR: &[u8; 4] = b"FAR3";
+pub(crate) const MAGIC_MOOSHROOM: &[u8;4]=b"FAR4";
+
+/// Consulta no payload já validado: FAR4 pode conter lã colorida junto
+/// das duas espécies novas. Não muda o significado do envelope v58.
+pub(crate) fn has_sheep_color(data:&[u8])->bool{
+    if data.starts_with(MAGIC_COLOR){return true;}
+    if !data.starts_with(MAGIC_MOOSHROOM){return false;}
+    let Some(count)=data.get(4..6).map(|v|u16::from_le_bytes(v.try_into().unwrap())as usize)else{return false;};
+    data.get(6..6+count*ROW_BYTES).is_some_and(|rows|
+        rows.chunks_exact(ROW_BYTES).any(|row|row[0]&7==1&&row[0]&0x78!=0))
+}
 use crate::dye_palette::DyeColor;
 const SHORN: u8 = 0x80;
 const LAYING: &[u8; 4] = b"LAY1";
@@ -36,6 +47,8 @@ fn encode_kind(kind: MobKind) -> Option<u8> {
         MobKind::Rabbit => 3,
         MobKind::Cow => 4,
         MobKind::Chicken => 5,
+        MobKind::MooshroomRed=>6,
+        MobKind::MooshroomBrown=>7,
         _ => return None,
     })
 }
@@ -46,6 +59,8 @@ fn decode_kind(tag: u8) -> Option<MobKind> {
         3 => MobKind::Rabbit,
         4 => MobKind::Cow,
         5 => MobKind::Chicken,
+        6=>MobKind::MooshroomRed,
+        7=>MobKind::MooshroomBrown,
         _ => return None,
     })
 }
@@ -90,7 +105,8 @@ pub fn encode(rows: &[FarmRecord]) -> Result<Vec<u8>, FarmCodecError> {
     }
     let mut out = Vec::with_capacity(6 + ordered.len() * ROW_BYTES);
     let color_format = ordered.iter().any(|r| r.wool_color != DyeColor::White);
-    out.extend_from_slice(if color_format { MAGIC_COLOR } else if ordered.iter().any(|r| r.sheared) { MAGIC_FUR } else { MAGIC });
+    let mooshroom=ordered.iter().any(|r|r.kind.is_mooshroom());
+    out.extend_from_slice(if mooshroom{MAGIC_MOOSHROOM}else if color_format { MAGIC_COLOR } else if ordered.iter().any(|r| r.sheared) { MAGIC_FUR } else { MAGIC });
     out.extend_from_slice(&(ordered.len() as u16).to_le_bytes());
     for &r in &ordered {
         if !valid(r) {
@@ -123,10 +139,11 @@ pub fn encode(rows: &[FarmRecord]) -> Result<Vec<u8>, FarmCodecError> {
 /// Devolve a quantidade consumida para o save continuar lendo seções
 /// irmãs, como os metadados de correnteza RIV1.
 pub fn decode(data: &[u8]) -> Result<(Vec<FarmRecord>, usize), FarmCodecError> {
-    let (fur_format,color_format) = match data.get(..4) {
-        Some(magic) if magic == MAGIC => (false,false),
-        Some(magic) if magic == MAGIC_FUR => (true,false),
-        Some(magic) if magic == MAGIC_COLOR => (true,true),
+    let (fur_format,color_format,mooshroom_format) = match data.get(..4) {
+        Some(magic) if magic == MAGIC => (false,false,false),
+        Some(magic) if magic == MAGIC_FUR => (true,false,false),
+        Some(magic) if magic == MAGIC_COLOR => (true,true,false),
+        Some(magic) if magic == MAGIC_MOOSHROOM => (true,true,true),
         _ => return Err(FarmCodecError::BadMagic),
     };
     let count = u16::from_le_bytes(
@@ -145,6 +162,7 @@ pub fn decode(data: &[u8]) -> Result<(Vec<FarmRecord>, usize), FarmCodecError> {
     for row in body.chunks_exact(ROW_BYTES) {
         let tag = if color_format { row[0] & 7 } else if fur_format { row[0] & !SHORN } else { row[0] };
         let kind = decode_kind(tag).ok_or(FarmCodecError::InvalidRecord)?;
+        if kind.is_mooshroom()&&!mooshroom_format{return Err(FarmCodecError::InvalidRecord);}
         let id = u64::from_le_bytes(row[1..9].try_into().unwrap());
         let f32_at = |i: usize| f32::from_le_bytes(row[i..i + 4].try_into().unwrap());
         let u16_at = |i: usize| u16::from_le_bytes(row[i..i + 2].try_into().unwrap());
@@ -169,7 +187,8 @@ pub fn decode(data: &[u8]) -> Result<(Vec<FarmRecord>, usize), FarmCodecError> {
         prev = id;
         out.push(r);
     }
-    if color_format && !out.iter().any(|r|r.wool_color!=DyeColor::White) { return Err(FarmCodecError::InvalidRecord); }
+    if mooshroom_format && !out.iter().any(|r|r.kind.is_mooshroom()){return Err(FarmCodecError::InvalidRecord);}
+    if color_format && !mooshroom_format && !out.iter().any(|r|r.wool_color!=DyeColor::White) { return Err(FarmCodecError::InvalidRecord); }
     let suffix = &data[len..];
     if !suffix.starts_with(LAYING) {
         return Ok((out, len));
